@@ -196,3 +196,91 @@ async def api_clear_logs(_: str = Depends(verify_admin)):
 async def api_clear_trades(_: str = Depends(verify_admin)):
     clear_trades()
     return JSONResponse({"ok": True})
+
+
+# ================= BLOQUEO POR PIN (SITE GATE) =================
+import os as _pin_os
+import hmac as _pin_hmac
+import hashlib as _pin_hashlib
+from fastapi import Request as _PinRequest, Form as _PinForm
+from fastapi.responses import HTMLResponse as _PinHTML, RedirectResponse as _PinRedirect, JSONResponse as _PinJSON
+
+def _pin_cookie_token(pin: str) -> str:
+    return _pin_hashlib.sha256(f"kalshi-pin-gate::{pin}".encode("utf-8")).hexdigest()
+
+def _render_pin_page(error: str = "") -> str:
+    err_html = f'<div class="rounded-xl bg-rose-500/15 border border-rose-400/30 text-rose-300 text-xs px-3 py-2">{error}</div>' if error else ""
+    return f"""<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#04070f" />
+  <title>Acceso Privado · Kalshi Quant Pro</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="min-h-screen bg-[#04070f] text-slate-100 flex items-center justify-center p-4">
+  <form method="post" action="/pin" class="w-full max-w-xs rounded-3xl border border-white/10 bg-slate-900/80 backdrop-blur-xl p-6 shadow-2xl shadow-black/60 space-y-4">
+    <div class="text-center space-y-1">
+      <div class="text-2xl">🔐</div>
+      <h1 class="text-lg font-bold text-white tracking-tight">Kalshi Quant Pro</h1>
+      <p class="text-xs text-slate-400">Ingresa tu PIN de acceso privado</p>
+    </div>
+    {err_html}
+    <input type="password" name="pin" inputmode="numeric" autocomplete="current-password" autofocus required
+      placeholder="••••"
+      class="w-full text-center tracking-[0.4em] text-xl font-mono bg-slate-950/80 border border-white/15 rounded-2xl px-4 py-3 text-white outline-none focus:border-emerald-400/70" />
+    <button type="submit" class="w-full bg-gradient-to-r from-emerald-500 to-sky-500 hover:from-emerald-400 hover:to-sky-400 text-slate-950 font-bold text-sm py-3 rounded-2xl transition cursor-pointer">
+      Desbloquear panel
+    </button>
+  </form>
+</body>
+</html>"""
+
+@app.middleware("http")
+async def _panel_pin_middleware(request: _PinRequest, call_next):
+    expected_pin = (_pin_os.getenv("PANEL_PIN") or "").strip()
+    if not expected_pin:
+        return await call_next(request)
+
+    path = request.url.path
+    if path in ("/pin", "/logout", "/health", "/favicon.ico"):
+        return await call_next(request)
+
+    cookie_val = request.cookies.get("kalshi_pin_auth", "")
+    expected_token = _pin_cookie_token(expected_pin)
+    if cookie_val and _pin_hmac.compare_digest(cookie_val, expected_token):
+        return await call_next(request)
+
+    if path.startswith("/api/"):
+        return _PinJSON({"detail": "PIN requerido"}, status_code=401)
+    return _PinRedirect(url="/pin", status_code=303)
+
+@app.get("/pin", response_class=_PinHTML)
+async def _pin_get():
+    if not (_pin_os.getenv("PANEL_PIN") or "").strip():
+        return _PinRedirect(url="/", status_code=303)
+    return _PinHTML(_render_pin_page())
+
+@app.post("/pin")
+async def _pin_post(pin: str = _PinForm("")):
+    expected_pin = (_pin_os.getenv("PANEL_PIN") or "").strip()
+    if not expected_pin:
+        return _PinRedirect(url="/", status_code=303)
+    if _pin_hmac.compare_digest(pin.strip(), expected_pin):
+        resp = _PinRedirect(url="/", status_code=303)
+        resp.set_cookie(
+            key="kalshi_pin_auth",
+            value=_pin_cookie_token(expected_pin),
+            httponly=True,
+            samesite="lax",
+            max_age=60 * 60 * 24 * 14,
+        )
+        return resp
+    return _PinHTML(_render_pin_page("PIN incorrecto. Intenta de nuevo."), status_code=401)
+
+@app.get("/logout")
+async def _pin_logout():
+    resp = _PinRedirect(url="/pin", status_code=303)
+    resp.delete_cookie("kalshi_pin_auth")
+    return resp
