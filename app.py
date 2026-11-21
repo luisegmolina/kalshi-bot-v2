@@ -13,8 +13,13 @@ app = FastAPI(title="Kalshi Auto-Trading Bot v2")
 templates = Jinja2Templates(directory="templates")
 security = HTTPBasic()
 
-ADMIN_USER = os.getenv("ADMIN_USER", "admin")
-ADMIN_PASS = os.getenv("ADMIN_PASS", "cambia_esta_clave_123")
+ADMIN_USER = os.getenv("ADMIN_USER", "")
+ADMIN_PASS = os.getenv("ADMIN_PASS", "")
+
+if not ADMIN_USER or not ADMIN_PASS:
+    raise RuntimeError("Configura ADMIN_USER y ADMIN_PASS como variables de entorno antes de iniciar el panel.")
+if len(ADMIN_PASS) < 12:
+    raise RuntimeError("ADMIN_PASS debe tener al menos 12 caracteres.")
 
 
 def verify_admin(credentials: HTTPBasicCredentials = Depends(security)):
@@ -42,6 +47,8 @@ async def dashboard(request: Request, _: str = Depends(verify_admin)):
         "today_spend": get_today_spend(cfg["mode"]),
         "trades": get_recent_trades(),
         "logs": get_recent_logs(),
+        "open_positions": list(bot.open_positions.items()) if isinstance(bot.open_positions, dict) else [],
+        "allow_live": os.getenv("ALLOW_LIVE_TRADING", "0") == "1",
     })
 
 
@@ -58,6 +65,8 @@ async def api_live(_: str = Depends(verify_admin)):
         "today_spend": get_today_spend(cfg["mode"]),
         "trades": trades,
         "logs": logs,
+        "open_positions": [{"ticker": k, **v} for k, v in bot.open_positions.items()] if isinstance(bot.open_positions, dict) else [],
+        "allow_live": os.getenv("ALLOW_LIVE_TRADING", "0") == "1",
     })
 
 
@@ -88,6 +97,35 @@ async def update_config(
     kelly_fraction: float = Form(0.25),
     min_atr_pct: float = Form(0.04),
 ):
+    # Validación del lado servidor: los límites HTML se pueden omitir.
+    if mode not in {"demo", "live"}:
+        raise HTTPException(422, "Modo inválido.")
+    if strategy_mode not in {"pro_context", "auto_hybrid", "auto_trend", "auto_reversion", "manual"}:
+        raise HTTPException(422, "Estrategia inválida.")
+    if side not in {"yes", "no"}:
+        raise HTTPException(422, "Lado inválido.")
+    if not series_ticker.strip() or len(series_ticker.strip()) > 80:
+        raise HTTPException(422, "Ticker de serie inválido.")
+    if not (1 <= min_price_cents <= max_price_cents <= 99):
+        raise HTTPException(422, "Rango de precios inválido (1–99 y mínimo ≤ máximo).")
+    if not (0 <= min_minutes_left <= max_minutes_left <= 1440):
+        raise HTTPException(422, "Ventana de minutos inválida.")
+    if not (1 <= contracts_per_trade <= 10000):
+        raise HTTPException(422, "Número de contratos inválido.")
+    if not (0.01 <= max_daily_spend_usd <= 1_000_000):
+        raise HTTPException(422, "Límite diario inválido.")
+    if not (1 <= max_trades_per_market <= 100):
+        raise HTTPException(422, "Límite de operaciones por mercado inválido.")
+    if not (3 <= poll_interval_sec <= 3600):
+        raise HTTPException(422, "Intervalo de escaneo inválido.")
+    if not (0 <= tp_cents <= 99 and 0 <= sl_cents <= 99):
+        raise HTTPException(422, "Take Profit / Stop Loss inválido.")
+    if not (0 <= min_edge_cents <= 99 and 0 <= max_spread_cents <= 99):
+        raise HTTPException(422, "Edge / spread inválido.")
+    if not (0.05 <= kelly_fraction <= 0.50 and 0 <= min_atr_pct <= 10):
+        raise HTTPException(422, "Parámetros cuantitativos inválidos.")
+    if not (0 <= rsi_oversold < rsi_overbought <= 100):
+        raise HTTPException(422, "Los umbrales RSI deben cumplir sobreventa < sobrecompra.")
     current = get_config()
     updates = {
         "tp_cents": tp_cents,
@@ -120,6 +158,9 @@ async def update_config(
 
 @app.post("/start")
 async def start_bot(_: str = Depends(verify_admin)):
+    cfg = get_config()
+    if cfg.get("mode") == "live" and os.getenv("ALLOW_LIVE_TRADING") != "1":
+        raise HTTPException(403, "Trading LIVE bloqueado por seguridad. Define ALLOW_LIVE_TRADING=1 tras validar DEMO.")
     bot.start()
     return RedirectResponse("/", status_code=303)
 

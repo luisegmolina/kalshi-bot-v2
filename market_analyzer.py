@@ -158,14 +158,14 @@ def _rsi(closes: list[float], period: int = 14) -> float:
     avg_gain = sum(gains[-period:]) / period
     avg_loss = sum(losses[-period:]) / period
     if avg_loss == 0:
-        return 100.0
+        return 50.0 if avg_gain == 0 else 100.0
     rs = avg_gain / avg_loss
     return 100.0 - (100.0 / (1.0 + rs))
 
 
 def _atr_pct(candles: list[dict], period: int = 14) -> float:
     if len(candles) < period + 1:
-        return 0.05
+        return 0.0
     trs = []
     for i in range(1, len(candles)):
         h = candles[i]["high"]
@@ -213,7 +213,7 @@ def _normal_cdf(x: float) -> float:
     return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
 
 
-def _binary_fair_prob_yes(price: float, target_price: float, closes: list[float], minutes_left: float) -> float:
+def _binary_fair_prob_yes(price: float, target_price: float, closes: list[float], minutes_left: float, yes_is_above: bool = True) -> float:
     if not target_price or target_price <= 0 or price <= 0:
         return 0.5
 
@@ -234,7 +234,8 @@ def _binary_fair_prob_yes(price: float, target_price: float, closes: list[float]
         return 1.0 if price >= target_price else 0.0
 
     z = math.log(price / target_price) / sigma_t
-    prob = _normal_cdf(z)
+    prob_above = _normal_cdf(z)
+    prob = prob_above if yes_is_above else (1.0 - prob_above)
     return max(0.01, min(0.99, prob))
 
 
@@ -270,6 +271,7 @@ async def analyze_market(
     series_ticker: str,
     cfg: dict,
     target_price: float = None,
+    yes_is_above: bool = None,
     minutes_left: float = 7.5,
     yes_ask: int = None,
     no_ask: int = None,
@@ -287,7 +289,10 @@ async def analyze_market(
     )
 
     if composite_price and composite_price > 0:
+        # Actualizar OHLC de la vela en curso para conservar low ≤ close ≤ high.
         candles[-1]["close"] = composite_price
+        candles[-1]["high"] = max(candles[-1]["high"], composite_price)
+        candles[-1]["low"] = min(candles[-1]["low"], composite_price)
 
     closes = [c["close"] for c in candles]
     price = closes[-1]
@@ -305,7 +310,8 @@ async def analyze_market(
     chg_15m = ((price - c15) / c15) * 100.0 if c15 else 0.0
 
     # 1. Probabilidad real (+EV) usando precio compuesto USD
-    fair_prob_yes = _binary_fair_prob_yes(price, target_price, closes, minutes_left)
+    fair_prob_yes = (_binary_fair_prob_yes(price, target_price, closes, minutes_left, yes_is_above)
+                     if yes_is_above is not None else 0.5)
     fair_yes_cents = round(fair_prob_yes * 100.0, 1)
     fair_no_cents = round((1.0 - fair_prob_yes) * 100.0, 1)
 
@@ -315,7 +321,7 @@ async def analyze_market(
     # 4. Spread real del Order Book
     spread_yes = (yes_ask - yes_bid) if (yes_ask is not None and yes_bid is not None) else 0
     spread_no = (no_ask - no_bid) if (no_ask is not None and no_bid is not None) else 0
-    spread_cents = max(0, min(spread_yes, spread_no)) if (yes_bid is not None and no_bid is not None) else 0
+    spread_cents = max(0, spread_yes, spread_no) if (yes_bid is not None and no_bid is not None) else 0
 
     ema_gap_pct = ((ema5 - ema15) / ema15) * 100.0 if ema15 else 0.0
     if abs(ema_gap_pct) >= 0.08 or abs(chg_15m) >= 0.35:
@@ -454,6 +460,31 @@ async def analyze_market(
             reason = f"Híbrido Tendencia DOWN (3m={chg_3m:+.2f}%, Vol={vol_ratio:.1f}x)"
         else:
             reason = f"Híbrido esperando señal (RSI={rsi:.1f}, Régimen={regime})"
+
+    # Filtro universal de valor esperado: las estrategias de tendencia y
+    # reversión tampoco pueden saltarse el edge mínimo configurado.
+    if decision in ("yes", "no") and chosen_ask is not None:
+        selected_edge = (chosen_prob * 100.0) - float(chosen_ask)
+        if selected_edge < min_edge:
+            decision = "wait"
+            reason = (f"Señal descartada: edge estimado {selected_edge:+.1f}¢ "
+                      f"por debajo del mínimo {min_edge:.1f}¢.")
+        selected_spread = spread_yes if decision == "yes" else spread_no
+        if decision in ("yes", "no") and selected_spread > max_spread:
+            decision = "wait"
+            reason = f"Señal descartada: spread {selected_spread}¢ supera {max_spread}¢."
+
+    # Sin strike verificable no existe una probabilidad binaria defendible.
+    # Tampoco se opera si falta el ask del lado elegido.
+    if not target_price or target_price <= 0 or yes_is_above is None:
+        decision = "wait"
+        reason = "Strike o dirección YES (above/below) no verificable; se bloquea la entrada por seguridad."
+    if decision == "yes" and (yes_ask is None or not (1 <= yes_ask <= 99)):
+        decision = "wait"
+        reason = "Ask YES no disponible o inválido."
+    if decision == "no" and (no_ask is None or not (1 <= no_ask <= 99)):
+        decision = "wait"
+        reason = "Ask NO no disponible o inválido."
 
     base_contracts = int(cfg.get("contracts_per_trade", 1))
     use_kelly = bool(int(cfg.get("use_kelly", 1)))

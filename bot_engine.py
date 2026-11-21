@@ -9,6 +9,9 @@ from database import (
     record_trade,
     get_today_spend,
     get_market_trade_count,
+    get_open_positions,
+    save_position,
+    delete_position,
 )
 
 
@@ -40,6 +43,23 @@ def _extract_target_price(market: dict):
     return None
 
 
+
+def _market_yes_is_above(market: dict):
+    """Devuelve True/False solo si el contrato YES es inequívocamente above/below."""
+    strike_type = str(market.get("strike_type") or "").strip().lower()
+    if strike_type in {"greater", "greater_than", "above", "over"}:
+        return True
+    if strike_type in {"less", "less_than", "below", "under"}:
+        return False
+    text = " ".join(str(market.get(k) or "") for k in
+                    ("title", "subtitle", "yes_sub_title")).lower()
+    if re.search(r"\b(below|under|less than|lower than|at or below)\b", text):
+        return False
+    if re.search(r"\b(above|over|greater than|higher than|at least|at or above)\b", text):
+        return True
+    return None
+
+
 def _cents_from_market(market: dict, cents_key: str, dollars_key: str):
     val = market.get(cents_key)
     if val is not None:
@@ -68,8 +88,10 @@ class TradingBot:
     def start(self):
         if self.running:
             return
+        cfg = get_config()
+        self.open_positions = get_open_positions(cfg["mode"])
         self.running = True
-        log_event("INFO", "Bot INICIADO.")
+        log_event("INFO", f"Bot INICIADO. Posiciones recuperadas: {len(self.open_positions)}.")
         loop = asyncio.get_event_loop()
         self._task = loop.create_task(self._run_loop())
 
@@ -87,8 +109,8 @@ class TradingBot:
         try:
             client = KalshiClient(cfg["api_key_id"], cfg["private_key_pem"], cfg["mode"])
             cancelled = await client.cancel_all_orders()
-            self.open_positions.clear()
-            log_event("WARN", f"KILL SWITCH ejecutado. Órdenes canceladas: {cancelled}")
+            # Cancelar órdenes resting NO cierra posiciones ya ejecutadas.
+            log_event("WARN", f"KILL SWITCH: órdenes resting canceladas={cancelled}. Las posiciones abiertas NO se liquidaron.")
         except Exception as e:
             log_event("ERROR", f"Error en Kill Switch: {e}")
 
@@ -104,6 +126,29 @@ class TradingBot:
                 log_event("ERROR", f"Error en ciclo: {e}")
             await asyncio.sleep(interval)
 
+    async def _manage_saved_positions(self, client: KalshiClient, cfg: dict,
+                                     current_ticker: str = None,
+                                     current_yes_bid=None, current_no_bid=None):
+        for position_ticker in list(self.open_positions):
+            if position_ticker == current_ticker:
+                yes_bid, no_bid = current_yes_bid, current_no_bid
+            else:
+                try:
+                    market = await client.get_market(position_ticker)
+                    yes_bid = _cents_from_market(market, "yes_bid", "yes_bid_dollars")
+                    no_bid = _cents_from_market(market, "no_bid", "no_bid_dollars")
+                    if yes_bid is None or no_bid is None:
+                        book = await client.get_orderbook(position_ticker, depth=3)
+                        yes_levels, no_levels = book.get("yes") or [], book.get("no") or []
+                        if yes_bid is None and yes_levels:
+                            yes_bid = int(round(float(yes_levels[-1][0])))
+                        if no_bid is None and no_levels:
+                            no_bid = int(round(float(no_levels[-1][0])))
+                except Exception as exc:
+                    log_event("WARN", f"No se pudieron actualizar cotizaciones de posición {position_ticker}: {exc}")
+                    continue
+            await self._check_tp_sl(client, cfg, position_ticker, yes_bid, no_bid)
+
     async def _tick(self, cfg: dict):
         client = KalshiClient(cfg["api_key_id"], cfg["private_key_pem"], cfg["mode"])
 
@@ -116,6 +161,7 @@ class TradingBot:
         markets = await client.get_open_markets(series)
         if not markets:
             self.last_market_info = f"Sin mercados abiertos para {series}."
+            await self._manage_saved_positions(client, cfg)
             return
 
         now = datetime.now(timezone.utc)
@@ -128,6 +174,7 @@ class TradingBot:
 
         if not candidates:
             self.last_market_info = f"Sin bloques activos futuros en {series}."
+            await self._manage_saved_positions(client, cfg)
             return
 
         candidates.sort(key=lambda x: x[0])
@@ -144,10 +191,23 @@ class TradingBot:
             ob = await client.get_orderbook(ticker, depth=3)
             yes_levels = ob.get("yes") or []
             no_levels = ob.get("no") or []
+            # Kalshi devuelve bids YES y bids NO; el ask de cada lado es el
+            # complemento del mejor bid del lado opuesto.
             if yes_levels and yes_bid is None:
-                yes_bid = int(yes_levels[-1][0])
+                yes_bid = int(round(float(yes_levels[-1][0])))
             if no_levels and no_bid is None:
-                no_bid = int(no_levels[-1][0])
+                no_bid = int(round(float(no_levels[-1][0])))
+            if no_bid is not None and yes_ask is None:
+                yes_ask = 100 - no_bid
+            if yes_bid is not None and no_ask is None:
+                no_ask = 100 - yes_bid
+
+        # Mantener coherencia de cotizaciones complementarias incluso cuando
+        # el endpoint de mercados solo devuelve uno de los cuatro precios.
+        if no_bid is not None and yes_ask is None:
+            yes_ask = 100 - no_bid
+        if yes_bid is not None and no_ask is None:
+            no_ask = 100 - yes_bid
 
         spread_txt = ""
         if yes_ask is not None and yes_bid is not None:
@@ -158,8 +218,8 @@ class TradingBot:
             f"YES Ask: {yes_ask}¢ (Bid {yes_bid}¢) | NO Ask: {no_ask}¢ (Bid {no_bid}¢){spread_txt}"
         )
 
-        # 3. Revisar TP / SL en posiciones abiertas
-        await self._check_tp_sl(client, cfg, ticker, yes_bid, no_bid)
+        # 3. Revisar TP / SL en todas las posiciones abiertas y persistidas.
+        await self._manage_saved_positions(client, cfg, ticker, yes_bid, no_bid)
 
         # 4. Análisis técnico + Quant (+EV, ATR, Bollinger, VWAP, Volumen, Spread, Kelly)
         target_price = _extract_target_price(market)
@@ -170,6 +230,7 @@ class TradingBot:
             series_ticker=series,
             cfg=cfg,
             target_price=target_price,
+            yes_is_above=_market_yes_is_above(market),
             minutes_left=minutes_left,
             yes_ask=yes_ask,
             no_ask=no_ask,
@@ -198,18 +259,23 @@ class TradingBot:
         # 7. Validar precio de contrato y spread
         ask_price = yes_ask if decision == "yes" else no_ask
         bid_price = yes_bid if decision == "yes" else no_bid
-        if ask_price is None:
+        if ask_price is None or not (1 <= ask_price <= 99):
+            return
+        if bid_price is None or not (1 <= bid_price <= 99):
             return
 
         if not (int(cfg["min_price_cents"]) <= ask_price <= int(cfg["max_price_cents"])):
             return
 
         max_spread = int(cfg.get("max_spread_cents", 6))
-        if bid_price is not None and (ask_price - bid_price) > max_spread:
+        if bid_price is not None and (ask_price < bid_price or (ask_price - bid_price) > max_spread):
             return
 
         # 8. Tamaño de posición (Kelly Fraccionado o fijo)
-        contracts = int(analysis.get("kelly_contracts") or cfg["contracts_per_trade"])
+        if bool(int(cfg.get("use_kelly", 1))):
+            contracts = int(analysis.get("kelly_contracts", 0))
+        else:
+            contracts = int(cfg["contracts_per_trade"])
         if contracts < 1:
             return
 
@@ -226,13 +292,9 @@ class TradingBot:
         )
         raw_resp = res.get("response") or {}
         order_obj = raw_resp.get("order") or raw_resp
-        raw_filled = (
-            order_obj.get("fill_count")
-            or order_obj.get("filled_count")
-            or order_obj.get("taker_fill_count")
-            or order_obj.get("fill_count_fp")
-            or 0
-        )
+        raw_filled = next((order_obj.get(k) for k in
+                           ("fill_count_fp", "fill_count", "filled_count", "taker_fill_count")
+                           if order_obj.get(k) not in (None, "")), 0)
         try:
             filled = int(float(raw_filled))
         except Exception:
@@ -248,25 +310,44 @@ class TradingBot:
             )
             return
 
-        real_cost = (ask_price / 100.0) * filled
+        # Kalshi V2 puede informar el precio medio en dólares; usarlo cuando
+        # esté presente para no registrar el coste como si todos los fills fueran al límite.
+        avg_raw = order_obj.get("average_fill_price")
+        try:
+            avg_book_price = int(round(float(avg_raw) * 100)) if avg_raw is not None else None
+        except (TypeError, ValueError):
+            avg_book_price = None
+        # El endpoint V2 expresa los precios desde el libro YES: una compra NO
+        # se ejecuta como ask YES al precio complementario.
+        avg_price_cents = (100 - avg_book_price) if (decision == "no" and avg_book_price is not None) else (avg_book_price or ask_price)
+        avg_price_cents = max(1, min(99, avg_price_cents))
+        real_cost = (avg_price_cents / 100.0) * filled
+        new_fill_count = filled
         record_trade(
             mode=cfg["mode"],
             ticker=ticker,
             side=decision,
             contracts=filled,
-            price_cents=ask_price,
+            price_cents=avg_price_cents,
             cost_usd=real_cost,
             client_order_id=res.get("client_order_id", ""),
             reason=analysis.get("reason", ""),
         )
+        previous = self.open_positions.get(ticker)
+        if previous and previous.get("side") == decision:
+            total_contracts = int(previous["contracts"]) + filled
+            avg_price_cents = int(round((int(previous["entry_cents"]) * int(previous["contracts"]) +
+                                         avg_price_cents * filled) / total_contracts))
+            filled = total_contracts
         self.open_positions[ticker] = {
             "side": decision,
-            "entry_cents": ask_price,
+            "entry_cents": avg_price_cents,
             "contracts": filled,
         }
+        save_position(cfg["mode"], ticker, decision, avg_price_cents, filled)
         log_event(
             "TRADE",
-            f"[{cfg['mode'].upper()}] COMPRA REAL {filled}x {decision.upper()} en {ticker} @ {ask_price}¢ "
+            f"[{cfg['mode'].upper()}] COMPRA REAL {new_fill_count}x {decision.upper()} en {ticker} @ {avg_price_cents}¢ "
             f"(${real_cost:.2f}) | {analysis.get('reason', '')}",
         )
 
@@ -296,16 +377,12 @@ class TradingBot:
         if not trigger:
             return
 
-        res = await client.sell_position(ticker, side, contracts, current_bid)
+        res = await client.sell_position(ticker, side, contracts, current_bid, slippage_cents=(2 if trigger == "SL" else 0))
         raw_resp = res.get("response") or {}
         order_obj = raw_resp.get("order") or raw_resp
-        raw_filled = (
-            order_obj.get("fill_count")
-            or order_obj.get("filled_count")
-            or order_obj.get("taker_fill_count")
-            or order_obj.get("fill_count_fp")
-            or 0
-        )
+        raw_filled = next((order_obj.get(k) for k in
+                           ("fill_count_fp", "fill_count", "filled_count", "taker_fill_count")
+                           if order_obj.get(k) not in (None, "")), 0)
         try:
             filled = int(float(raw_filled))
         except Exception:
@@ -320,8 +397,10 @@ class TradingBot:
 
         if filled >= contracts:
             del self.open_positions[ticker]
+            delete_position(cfg["mode"], ticker)
         else:
             pos["contracts"] = contracts - filled
+            save_position(cfg["mode"], ticker, side, entry, contracts - filled)
 
         if trigger == "TP":
             log_event("TRADE", f"TAKE PROFIT +{diff}¢ en {ticker} ({filled}x {side.upper()} vendido @ {current_bid}¢)")

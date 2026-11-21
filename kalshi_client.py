@@ -1,6 +1,7 @@
 import base64
 import time
 import uuid
+from urllib.parse import urlencode
 import httpx
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa, ed25519
@@ -53,8 +54,7 @@ class KalshiClient:
     async def _request(self, method: str, path: str, json_body: dict = None) -> dict:
         headers = self._sign_headers(method, path)
         url = f"{self.base_url}{path}"
-        transport = httpx.AsyncHTTPTransport(local_address="0.0.0.0")
-        async with httpx.AsyncClient(timeout=10.0, transport=transport) as client:
+        async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.request(method, url, headers=headers, json=json_body)
             if resp.status_code >= 400:
                 raise RuntimeError(f"Kalshi HTTP {resp.status_code}: {resp.text}")
@@ -65,9 +65,13 @@ class KalshiClient:
         return round(data.get("balance", 0) / 100.0, 2)
 
     async def get_open_markets(self, series_ticker: str) -> list:
-        path = f"/trade-api/v2/markets?series_ticker={series_ticker}&status=open&limit=20"
+        path = f"/trade-api/v2/markets?{urlencode({'series_ticker': series_ticker, 'status': 'open', 'limit': 100})}"
         data = await self._request("GET", path)
         return data.get("markets", [])
+
+    async def get_market(self, ticker: str) -> dict:
+        data = await self._request("GET", f"/trade-api/v2/markets/{ticker}")
+        return data.get("market", data)
 
     async def get_orderbook(self, ticker: str, depth: int = 5) -> dict:
         """Obtiene el libro de órdenes real de Kalshi para evaluar liquidez y spread."""
@@ -80,8 +84,10 @@ class KalshiClient:
 
     async def place_limit_order(self, ticker: str, side: str, count: int, price_cents: int) -> dict:
         client_order_id = str(uuid.uuid4())
-        # +2c de margen para absorber movimiento de 1s (Kalshi llena al mejor precio disponible)
-        exec_cents = min(99, price_cents + 2)
+        if side not in {"yes", "no"} or not (1 <= int(price_cents) <= 99) or int(count) < 1:
+            raise ValueError("Parámetros de orden de compra inválidos.")
+        # Sin slippage oculto: el límite enviado coincide con el precio validado por riesgo.
+        exec_cents = int(price_cents)
 
         if side == "yes":
             book_side = "bid"
@@ -103,9 +109,12 @@ class KalshiClient:
         res = await self._request("POST", "/trade-api/v2/portfolio/events/orders", json_body=payload)
         return {"client_order_id": client_order_id, "response": res}
 
-    async def sell_position(self, ticker: str, side: str, count: int, bid_cents: int) -> dict:
+    async def sell_position(self, ticker: str, side: str, count: int, bid_cents: int, slippage_cents: int = 0) -> dict:
         client_order_id = str(uuid.uuid4())
-        exec_cents = max(1, bid_cents - 2)
+        if side not in {"yes", "no"} or not (1 <= int(bid_cents) <= 99) or int(count) < 1:
+            raise ValueError("Parámetros de orden de venta inválidos.")
+        # Salida IOC al bid observado; no alterar silenciosamente el precio de ejecución.
+        exec_cents = int(bid_cents)
 
         if side == "yes":
             book_side = "ask"
@@ -129,12 +138,20 @@ class KalshiClient:
         return {"client_order_id": client_order_id, "response": res}
 
     async def cancel_all_orders(self) -> int:
-        data = await self._request("GET", "/trade-api/v2/portfolio/orders?status=resting")
-        orders = data.get("orders", [])
         cancelled = 0
-        for o in orders:
-            oid = o.get("order_id")
-            if oid:
-                await self._request("DELETE", f"/trade-api/v2/portfolio/events/orders/{oid}")
-                cancelled += 1
+        cursor = None
+        # Paginar: un solo GET puede devolver únicamente una página de órdenes.
+        while True:
+            query = {"status": "resting", "limit": 200}
+            if cursor:
+                query["cursor"] = cursor
+            data = await self._request("GET", f"/trade-api/v2/portfolio/orders?{urlencode(query)}")
+            for order in data.get("orders", []):
+                order_id = order.get("order_id")
+                if order_id:
+                    await self._request("DELETE", f"/trade-api/v2/portfolio/events/orders/{order_id}")
+                    cancelled += 1
+            cursor = data.get("cursor")
+            if not cursor:
+                break
         return cancelled

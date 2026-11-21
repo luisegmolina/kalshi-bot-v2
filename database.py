@@ -2,7 +2,7 @@ import os
 import sqlite3
 from datetime import datetime, timezone
 
-DB_PATH = os.getenv("DB_PATH", "bot.db")
+DB_PATH = os.getenv("DB_PATH", "kalshi_bot.db")
 
 DEFAULT_CONFIG = {
     "mode": "demo",
@@ -148,6 +148,18 @@ def init_db():
         """)
 
         conn.execute("""
+            CREATE TABLE IF NOT EXISTS positions (
+                mode TEXT NOT NULL,
+                ticker TEXT NOT NULL,
+                side TEXT NOT NULL,
+                entry_cents INTEGER NOT NULL,
+                contracts INTEGER NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (mode, ticker)
+            )
+        """)
+
+        conn.execute("""
             CREATE TABLE IF NOT EXISTS logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 created_at TEXT NOT NULL,
@@ -261,3 +273,30 @@ def get_market_trade_count(mode: str, ticker: str) -> int:
             (mode, ticker),
         ).fetchone()
         return int(row["cnt"]) if row else 0
+
+
+def get_open_positions(mode: str) -> dict:
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT ticker, side, entry_cents, contracts FROM positions WHERE mode = ?",
+            (mode,),
+        ).fetchall()
+        return {r["ticker"]: {"side": r["side"], "entry_cents": int(r["entry_cents"]),
+                              "contracts": int(r["contracts"])} for r in rows}
+
+def save_position(mode: str, ticker: str, side: str, entry_cents: int, contracts: int):
+    now = datetime.now(timezone.utc).isoformat()
+    with _conn() as conn:
+        conn.execute("""
+            INSERT INTO positions (mode, ticker, side, entry_cents, contracts, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(mode, ticker) DO UPDATE SET
+                side=excluded.side, entry_cents=excluded.entry_cents,
+                contracts=excluded.contracts, updated_at=excluded.updated_at
+        """, (mode, ticker, side, int(entry_cents), int(contracts), now))
+        conn.commit()
+
+def delete_position(mode: str, ticker: str):
+    with _conn() as conn:
+        conn.execute("DELETE FROM positions WHERE mode = ? AND ticker = ?", (mode, ticker))
+        conn.commit()
