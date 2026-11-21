@@ -360,6 +360,90 @@ class TradingBot:
             f"(${real_cost:.2f}) | {analysis.get('reason', '')}",
         )
 
+    async def _final_minute_shield(self, client: KalshiClient, ticker: str, side: str, trigger: str) -> bool:
+        """Retorna True si debe BLOQUEAR la salida (SL o TP) en los últimos 60s."""
+        import math
+
+        meta_cache = getattr(self, "_final_min_meta", None)
+        if meta_cache is None:
+            meta_cache = {}
+            self._final_min_meta = meta_cache
+
+        samples_cache = getattr(self, "_final_min_samples", None)
+        if samples_cache is None:
+            samples_cache = {}
+            self._final_min_samples = samples_cache
+
+        # Cachear close_dt y target_price una sola vez por ticker
+        meta = meta_cache.get(ticker)
+        if meta is None:
+            try:
+                pm = await client.get_market(ticker)
+                mobj = (pm or {}).get("market") or pm or {}
+                close_dt = _parse_iso(mobj.get("close_time") or mobj.get("expiration_time"))
+                target = mobj.get("floor_strike") or mobj.get("cap_strike")
+                if target is None:
+                    la = getattr(self, "last_analysis", None) or {}
+                    target = la.get("target_price")
+                meta = {"close_dt": close_dt, "target": float(target) if target is not None else None}
+                meta_cache[ticker] = meta
+            except Exception:
+                return False
+
+        close_dt = meta.get("close_dt")
+        target = meta.get("target")
+        if not close_dt or target is None:
+            return False
+
+        secs_left = (close_dt - datetime.now(timezone.utc)).total_seconds()
+        if secs_left <= 0 or secs_left > 60.0:
+            return False
+
+        la = getattr(self, "last_analysis", None) or {}
+        spot = la.get("price") or la.get("btc_price") or la.get("spot_price")
+        if spot is None:
+            return False
+        spot = float(spot)
+        atr_pct = float(la.get("atr_pct") or 0.10)
+
+        # Registrar muestra del último minuto
+        pts = samples_cache.setdefault(ticker, [])
+        pts.append(spot)
+        if len(pts) > 60:
+            pts.pop(0)
+        avg_60s = sum(pts) / len(pts)
+
+        elapsed_s = max(1.0, 60.0 - secs_left)
+        rem_s = max(1.0, secs_left)
+        breakeven = (60.0 * target - elapsed_s * avg_60s) / rem_s
+
+        # Volatilidad esperada en los segundos restantes (mínimo 0.08% por minuto)
+        atr_usd = max(spot * (atr_pct / 100.0), spot * 0.0008)
+        sigma_rem = atr_usd * math.sqrt(rem_s / 60.0)
+
+        is_yes = (side == "yes")
+        winning_avg = (avg_60s >= target) if is_yes else (avg_60s < target)
+        margin = (spot - breakeven) if is_yes else (breakeven - spot)
+
+        if not winning_avg or margin <= 0:
+            return False
+
+        if trigger == "SL" and margin >= 1.5 * sigma_rem:
+            log_event(
+                "INFO",
+                f"🛡️ Escudo 60s bloqueó SL en {ticker} ({secs_left:.0f}s rest) | Avg ${avg_60s:.2f} vs Target ${target:.2f} | Breakeven ${breakeven:.2f}"
+            )
+            return True
+
+        if trigger == "TP" and secs_left <= 45.0 and margin >= 2.0 * sigma_rem:
+            log_event(
+                "INFO",
+                f"🛡️ Escudo 60s retuvo TP en {ticker} ({secs_left:.0f}s rest) para cobrar $1.00 | Avg ${avg_60s:.2f} vs Target ${target:.2f} | Breakeven ${breakeven:.2f}"
+            )
+            return True
+
+        return False
+
     async def _check_tp_sl(self, client: KalshiClient, cfg: dict, ticker: str, yes_bid: int, no_bid: int):
         pos = self.open_positions.get(ticker)
         if not pos:
@@ -384,6 +468,9 @@ class TradingBot:
             trigger = "SL"
 
         if not trigger:
+            return
+
+        if await self._final_minute_shield(client, ticker, side, trigger):
             return
 
         res = await client.sell_position(ticker, side, contracts, current_bid, slippage_cents=(2 if trigger == "SL" else 0))
