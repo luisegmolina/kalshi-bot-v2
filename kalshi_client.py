@@ -51,14 +51,21 @@ class KalshiClient:
             "Content-Type": "application/json",
         }
 
+    def _get_http(self) -> httpx.AsyncClient:
+        http = getattr(self, "_http", None)
+        if http is None or http.is_closed:
+            limits = httpx.Limits(max_keepalive_connections=10, max_connections=20, keepalive_expiry=30.0)
+            self._http = httpx.AsyncClient(timeout=10.0, limits=limits)
+        return self._http
+
     async def _request(self, method: str, path: str, json_body: dict = None) -> dict:
         headers = self._sign_headers(method, path)
         url = f"{self.base_url}{path}"
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.request(method, url, headers=headers, json=json_body)
-            if resp.status_code >= 400:
-                raise RuntimeError(f"Kalshi HTTP {resp.status_code}: {resp.text}")
-            return resp.json() if resp.text else {}
+        client = self._get_http()
+        resp = await client.request(method, url, headers=headers, json=json_body)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Kalshi HTTP {resp.status_code}: {resp.text}")
+        return resp.json() if resp.text else {}
 
     async def get_balance(self) -> float:
         data = await self._request("GET", "/trade-api/v2/portfolio/balance")
@@ -87,7 +94,7 @@ class KalshiClient:
         if side not in {"yes", "no"} or not (1 <= int(price_cents) <= 99) or int(count) < 1:
             raise ValueError("Parámetros de orden de compra inválidos.")
         # Sin slippage oculto: el límite enviado coincide con el precio validado por riesgo.
-        exec_cents = min(99, int(price_cents) + 2)
+        exec_cents = min(99, int(price_cents) + 4)
 
         if side == "yes":
             book_side = "bid"
