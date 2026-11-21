@@ -1229,27 +1229,7 @@
             showToast("Historial borrado correctamente");
             setTimeout(() => { btn.textContent = "🗑️ Borrar"; }, 1800);
           }
-          function switchTab(tabId) {
-      const valid = ["panel", "grafica", "trades", "logs", "ajustes"];
-      const target = valid.includes(tabId) ? tabId : "panel";
-      document.querySelectorAll(".tab-panel").forEach(el => {
-        el.classList.toggle("hidden", el.id !== "tab-" + target);
-      });
-      document.querySelectorAll(".tab-btn").forEach(btn => {
-        const active = btn.getAttribute("data-tab") === target;
-        btn.className = "tab-btn relative flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-semibold transition cursor-pointer " +
-          (active
-            ? "bg-gradient-to-r from-emerald-500/20 to-sky-500/20 text-white border border-emerald-400/35 shadow-sm"
-            : "text-slate-400 hover:text-slate-200 hover:bg-white/5 border border-transparent");
-      });
-      try { localStorage.setItem("kalshi_active_tab", target); } catch (_) {}
-      if (target === "grafica" && typeof initQuantChart === "function") {
-        initQuantChart();
-      }
-    }
-
-    switchTab((function () { try { return localStorage.getItem("kalshi_active_tab") || "panel"; } catch (_) { return "panel"; } })());
-    refrescarEnVivo();
+          refrescarEnVivo();
         }
       } catch (e) {
         console.warn("Error borrando logs:", e);
@@ -2234,6 +2214,26 @@
     }
 
     refrescarEnVivo();
+    window.switchTab = function(tabId) {
+      const valid = ["panel", "grafica", "trades", "logs", "ajustes"];
+      const target = valid.includes(tabId) ? tabId : "panel";
+      document.querySelectorAll(".tab-panel").forEach(el => {
+        el.classList.toggle("hidden", el.id !== "tab-" + target);
+      });
+      document.querySelectorAll(".tab-btn").forEach(btn => {
+        const active = btn.getAttribute("data-tab") === target;
+        btn.className = "tab-btn relative flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-semibold transition cursor-pointer " +
+          (active
+            ? "bg-gradient-to-r from-emerald-500/20 to-sky-500/20 text-white border border-emerald-400/35 shadow-sm"
+            : "text-slate-400 hover:text-slate-200 hover:bg-white/5 border border-transparent");
+      });
+      try { localStorage.setItem("kalshi_active_tab", target); } catch (_) {}
+      if (target === "grafica" && typeof initQuantChart === "function") {
+        initQuantChart();
+      }
+    };
+
+    window.switchTab((function () { try { return localStorage.getItem("kalshi_active_tab") || "panel"; } catch (_) { return "panel"; } })());
     setInterval(refrescarEnVivo, 2000);
   </script>
 
