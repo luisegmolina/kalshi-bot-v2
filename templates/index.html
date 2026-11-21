@@ -2603,7 +2603,14 @@
       }
 
       refreshAnalytics();
-      setInterval(attachFlattenButtons, 2000);
+      let _attachingFlatten = false;
+      const _flattenObs = new MutationObserver(() => {
+        if (_attachingFlatten) return;
+        _attachingFlatten = true;
+        try { attachFlattenButtons(); } finally { _attachingFlatten = false; }
+      });
+      _flattenObs.observe(document.body, { childList: true, subtree: true });
+      attachFlattenButtons();
       setInterval(refreshAnalytics, 8000);
     })();
   </script>
