@@ -12,10 +12,15 @@
     <!-- Header & Controles -->
     <div class="flex flex-wrap items-center justify-between gap-4 bg-slate-900 p-5 rounded-xl border border-slate-800">
       <div>
-        <h1 class="text-2xl font-bold">Kalshi Auto-Bot v2</h1>
+        <div class="flex items-center gap-3">
+          <h1 class="text-2xl font-bold">Kalshi Auto-Bot v2</h1>
+          <span id="liveSyncBadge" class="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700">
+            En vivo · --:--:--
+          </span>
+        </div>
         <p class="text-sm text-slate-400 mt-1">
           Estado:
-          <span class="font-semibold {{ 'text-emerald-400' if running else 'text-rose-400' }}">
+          <span id="liveStatus" class="font-semibold {{ 'text-emerald-400' if running else 'text-rose-400' }}">
             {{ 'EJECUTÁNDOSE' if running else 'DETENIDO' }}
           </span>
           · Modo:
@@ -25,7 +30,7 @@
           · Estrategia:
           <span class="font-semibold text-sky-400">{{ cfg.strategy_mode }}</span>
         </p>
-        <p class="text-xs text-slate-400 mt-1">{{ market_info }}</p>
+        <p id="liveMarketInfo" class="text-xs text-slate-400 mt-1">{{ market_info }}</p>
       </div>
 
       <div class="flex gap-2">
@@ -45,11 +50,13 @@
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
       <div class="bg-slate-900 p-4 rounded-xl border border-slate-800">
         <div class="text-xs text-slate-400">Balance en Kalshi</div>
-        <div class="text-2xl font-bold mt-1">{{ '$' ~ balance if balance is not none else '—' }}</div>
+        <div id="liveBalance" class="text-2xl font-bold mt-1">{{ '$' ~ balance if balance is not none else '—' }}</div>
       </div>
       <div class="bg-slate-900 p-4 rounded-xl border border-slate-800">
         <div class="text-xs text-slate-400">Gasto Hoy / Límite Diario</div>
-        <div class="text-2xl font-bold mt-1">${{ '%.2f'|format(today_spend) }} / ${{ '%.2f'|format(cfg.max_daily_spend_usd) }}</div>
+        <div class="text-2xl font-bold mt-1">
+          <span id="liveTodaySpend">${{ '%.2f'|format(today_spend) }}</span> / ${{ '%.2f'|format(cfg.max_daily_spend_usd) }}
+        </div>
       </div>
       <div class="bg-slate-900 p-4 rounded-xl border border-slate-800">
         <div class="text-xs text-slate-400">Mercado Objetivo</div>
@@ -60,39 +67,41 @@
     <!-- Motor de Análisis Técnico en Vivo -->
     <div class="bg-slate-900 p-5 rounded-xl border border-slate-800">
       <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-wider mb-3">Análisis Técnico en Vivo (Últimos 15–30 min)</h2>
-      {% if analysis %}
-      <div class="grid grid-cols-2 md:grid-cols-6 gap-3 text-sm">
-        <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
-          <div class="text-xs text-slate-400">{{ analysis.asset }} Spot</div>
-          <div class="font-bold text-base">${{ analysis.price }}</div>
-        </div>
-        <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
-          <div class="text-xs text-slate-400">EMA 5 / EMA 15</div>
-          <div class="font-bold">{{ analysis.ema5 }} / {{ analysis.ema15 }}</div>
-        </div>
-        <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
-          <div class="text-xs text-slate-400">RSI (14)</div>
-          <div class="font-bold">{{ analysis.rsi }}</div>
-        </div>
-        <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
-          <div class="text-xs text-slate-400">Cambio 3m / 15m</div>
-          <div class="font-bold">{{ '%+.2f'|format(analysis.chg_3m_pct) }}% / {{ '%+.2f'|format(analysis.chg_15m_pct) }}%</div>
-        </div>
-        <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
-          <div class="text-xs text-slate-400">Señal Bot</div>
-          <div class="font-bold uppercase {{ 'text-emerald-400' if analysis.decision == 'yes' else ('text-rose-400' if analysis.decision == 'no' else 'text-amber-400') }}">
-            {{ 'UP (YES)' if analysis.decision == 'yes' else ('DOWN (NO)' if analysis.decision == 'no' else 'ESPERAR') }}
+      <div id="liveAnalysisBox">
+        {% if analysis %}
+        <div class="grid grid-cols-2 md:grid-cols-6 gap-3 text-sm">
+          <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
+            <div class="text-xs text-slate-400">{{ analysis.asset }} Spot</div>
+            <div class="font-bold text-base">${{ analysis.price }}</div>
+          </div>
+          <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
+            <div class="text-xs text-slate-400">EMA 5 / EMA 15</div>
+            <div class="font-bold">{{ analysis.ema5 }} / {{ analysis.ema15 }}</div>
+          </div>
+          <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
+            <div class="text-xs text-slate-400">RSI (14)</div>
+            <div class="font-bold">{{ analysis.rsi }}</div>
+          </div>
+          <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
+            <div class="text-xs text-slate-400">Cambio 3m / 15m</div>
+            <div class="font-bold">{{ '%+.2f'|format(analysis.chg_3m_pct) }}% / {{ '%+.2f'|format(analysis.chg_15m_pct) }}%</div>
+          </div>
+          <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
+            <div class="text-xs text-slate-400">Señal Bot</div>
+            <div class="font-bold uppercase {{ 'text-emerald-400' if analysis.decision == 'yes' else ('text-rose-400' if analysis.decision == 'no' else 'text-amber-400') }}">
+              {{ 'UP (YES)' if analysis.decision == 'yes' else ('DOWN (NO)' if analysis.decision == 'no' else 'ESPERAR') }}
+            </div>
+          </div>
+          <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
+            <div class="text-xs text-slate-400">Target Kalshi</div>
+            <div class="font-bold">{{ '$' ~ analysis.target_price if analysis.target_price else '—' }}</div>
           </div>
         </div>
-        <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
-          <div class="text-xs text-slate-400">Target Kalshi</div>
-          <div class="font-bold">{{ '$' ~ analysis.target_price if analysis.target_price else '—' }}</div>
-        </div>
+        <p class="text-xs text-slate-400 mt-3"><span class="text-slate-200 font-semibold">Lectura:</span> {{ analysis.reason }}</p>
+        {% else %}
+        <p class="text-xs text-slate-500">Inicia el bot y espera unos segundos para ver los indicadores en vivo.</p>
+        {% endif %}
       </div>
-      <p class="text-xs text-slate-400 mt-3"><span class="text-slate-200 font-semibold">Lectura:</span> {{ analysis.reason }}</p>
-      {% else %}
-      <p class="text-xs text-slate-500">Inicia el bot y recarga la página en unos segundos para ver los indicadores en vivo.</p>
-      {% endif %}
     </div>
 
     <!-- Formulario de Configuración -->
@@ -135,7 +144,9 @@
 
       <div>
         <label class="block text-xs text-slate-400 mb-1">Clave Privada PEM (déjalo vacío para mantener la guardada)</label>
-        <textarea name="private_key_pem" rows="4" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2 font-mono text-xs" placeholder="-----BEGIN PRIVATE KEY-----&#10;...&#10;-----END PRIVATE KEY-----"></textarea>
+        <textarea name="private_key_pem" rows="4" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2 font-mono text-xs" placeholder="-----BEGIN PRIVATE KEY-----
+...
+-----END PRIVATE KEY-----"></textarea>
       </div>
 
       <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -223,7 +234,7 @@
             <thead class="text-slate-400 border-b border-slate-800">
               <tr><th class="py-2">Hora</th><th>Ticker</th><th>Lado</th><th>Precio</th><th>Costo</th></tr>
             </thead>
-            <tbody>
+            <tbody id="liveTradesBody">
               {% for t in trades %}
               <tr class="border-b border-slate-800/60" title="{{ t.reason }}">
                 <td class="py-1.5">{{ t.created_at[11:19] }}</td>
@@ -240,7 +251,7 @@
 
       <div class="bg-slate-900 p-5 rounded-xl border border-slate-800">
         <h3 class="font-semibold mb-3">Logs en Vivo</h3>
-        <div class="space-y-1 max-h-72 overflow-y-auto font-mono text-xs">
+        <div id="liveLogsBox" class="space-y-1 max-h-72 overflow-y-auto font-mono text-xs">
           {% for l in logs %}
           <div class="text-slate-300">
             <span class="text-slate-500">[{{ l.created_at[11:19] }}]</span>
@@ -253,6 +264,7 @@
     </div>
 
   </div>
+
   <script>
     const PRESETS = {
       sniper: {
@@ -347,7 +359,6 @@
       }
     }
 
-    // Si editas cualquier campo a mano, el selector pasa automáticamente a "Personalizada (Manual)"
     document.querySelectorAll("form input, form select").forEach((el) => {
       if (el.id !== "presetSelector") {
         el.addEventListener("input", () => {
@@ -357,6 +368,138 @@
         });
       }
     });
+
+    // --- Refresco en Tiempo Real cada 2 segundos ---
+    function escHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&")
+        .replace(/</g, "<")
+        .replace(/>/g, ">")
+        .replace(/"/g, """);
+    }
+
+    function fmtPct(val) {
+      const n = Number(val || 0);
+      return `${n >= 0 ? "+" : ""}${n.toFixed(2)}%`;
+    }
+
+    async function refrescarEnVivo() {
+      try {
+        const res = await fetch("/api/live", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+
+        // Indicador de hora de sincronización
+        const syncBadge = document.getElementById("liveSyncBadge");
+        if (syncBadge) {
+          const now = new Date().toLocaleTimeString([], { hour12: false });
+          syncBadge.textContent = `En vivo · ${now}`;
+        }
+
+        // Estado del bot
+        const statusEl = document.getElementById("liveStatus");
+        if (statusEl) {
+          statusEl.textContent = data.running ? "EJECUTÁNDOSE" : "DETENIDO";
+          statusEl.className = `font-semibold ${data.running ? "text-emerald-400" : "text-rose-400"}`;
+        }
+
+        // Info de mercado
+        const marketEl = document.getElementById("liveMarketInfo");
+        if (marketEl && data.market_info !== undefined && data.market_info !== null) {
+          marketEl.textContent = data.market_info;
+        }
+
+        // Balance y gasto diario
+        const balEl = document.getElementById("liveBalance");
+        if (balEl) {
+          balEl.textContent = data.balance !== null && data.balance !== undefined
+            ? `$${Number(data.balance).toFixed(2)}`
+            : "—";
+        }
+        const spendEl = document.getElementById("liveTodaySpend");
+        if (spendEl && data.today_spend !== undefined) {
+          spendEl.textContent = `$${Number(data.today_spend).toFixed(2)}`;
+        }
+
+        // Análisis técnico en vivo
+        const analysisBox = document.getElementById("liveAnalysisBox");
+        if (analysisBox && data.analysis) {
+          const a = data.analysis;
+          const sigColor = a.decision === "yes" ? "text-emerald-400" : (a.decision === "no" ? "text-rose-400" : "text-amber-400");
+          const sigText = a.decision === "yes" ? "UP (YES)" : (a.decision === "no" ? "DOWN (NO)" : "ESPERAR");
+          const targetTxt = a.target_price ? `$${escHtml(a.target_price)}` : "—";
+
+          analysisBox.innerHTML = `
+            <div class="grid grid-cols-2 md:grid-cols-6 gap-3 text-sm">
+              <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
+                <div class="text-xs text-slate-400">${escHtml(a.asset)} Spot</div>
+                <div class="font-bold text-base">$${escHtml(a.price)}</div>
+              </div>
+              <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
+                <div class="text-xs text-slate-400">EMA 5 / EMA 15</div>
+                <div class="font-bold">${escHtml(a.ema5)} / ${escHtml(a.ema15)}</div>
+              </div>
+              <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
+                <div class="text-xs text-slate-400">RSI (14)</div>
+                <div class="font-bold">${escHtml(a.rsi)}</div>
+              </div>
+              <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
+                <div class="text-xs text-slate-400">Cambio 3m / 15m</div>
+                <div class="font-bold">${fmtPct(a.chg_3m_pct)} / ${fmtPct(a.chg_15m_pct)}</div>
+              </div>
+              <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
+                <div class="text-xs text-slate-400">Señal Bot</div>
+                <div class="font-bold uppercase ${sigColor}">${sigText}</div>
+              </div>
+              <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
+                <div class="text-xs text-slate-400">Target Kalshi</div>
+                <div class="font-bold">${targetTxt}</div>
+              </div>
+            </div>
+            <p class="text-xs text-slate-400 mt-3"><span class="text-slate-200 font-semibold">Lectura:</span> ${escHtml(a.reason)}</p>
+          `;
+        }
+
+        // Últimas operaciones
+        const tradesBody = document.getElementById("liveTradesBody");
+        if (tradesBody && Array.isArray(data.trades)) {
+          tradesBody.innerHTML = data.trades.map((t) => {
+            const hora = (t.created_at || "").slice(11, 19);
+            const sideColor = t.side === "yes" ? "text-emerald-400" : "text-rose-400";
+            return `
+              <tr class="border-b border-slate-800/60" title="${escHtml(t.reason)}">
+                <td class="py-1.5">${escHtml(hora)}</td>
+                <td>${escHtml(t.ticker)}</td>
+                <td class="uppercase font-semibold ${sideColor}">${escHtml(t.side)}</td>
+                <td>${escHtml(t.price_cents)}¢ (x${escHtml(t.contracts)})</td>
+                <td>$${Number(t.cost_usd || 0).toFixed(2)}</td>
+              </tr>
+            `;
+          }).join("");
+        }
+
+        // Logs en vivo
+        const logsBox = document.getElementById("liveLogsBox");
+        if (logsBox && Array.isArray(data.logs)) {
+          logsBox.innerHTML = data.logs.map((l) => {
+            const hora = (l.created_at || "").slice(11, 19);
+            const lvlColor = l.level === "ERROR" ? "text-rose-400" : (l.level === "TRADE" ? "text-emerald-400" : "text-sky-400");
+            return `
+              <div class="text-slate-300">
+                <span class="text-slate-500">[${escHtml(hora)}]</span>
+                <span class="font-bold ${lvlColor}">${escHtml(l.level)}</span>:
+                ${escHtml(l.message)}
+              </div>
+            `;
+          }).join("");
+        }
+      } catch (err) {
+        console.warn("Error refrescando panel:", err);
+      }
+    }
+
+    refrescarEnVivo();
+    setInterval(refrescarEnVivo, 2000);
   </script>
 </body>
 </html>

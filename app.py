@@ -1,7 +1,7 @@
 import os
 import secrets
 from fastapi import FastAPI, Request, Form, Depends, HTTPException, status
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.templating import Jinja2Templates
 from database import init_db, get_config, save_config, get_recent_trades, get_recent_logs, get_today_spend
@@ -42,6 +42,22 @@ async def dashboard(request: Request, _: str = Depends(verify_admin)):
         "today_spend": get_today_spend(cfg["mode"]),
         "trades": get_recent_trades(),
         "logs": get_recent_logs(),
+    })
+
+
+@app.get("/api/live")
+async def api_live(_: str = Depends(verify_admin)):
+    cfg = get_config()
+    trades = [dict(t) if not isinstance(t, dict) else t for t in get_recent_trades()]
+    logs = [dict(l) if not isinstance(l, dict) else l for l in get_recent_logs()]
+    return JSONResponse({
+        "running": bot.running,
+        "balance": bot.last_balance,
+        "market_info": bot.last_market_info,
+        "analysis": bot.last_analysis,
+        "today_spend": get_today_spend(cfg["mode"]),
+        "trades": trades,
+        "logs": logs,
     })
 
 
