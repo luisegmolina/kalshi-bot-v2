@@ -373,6 +373,21 @@ class TradingBot:
             "contracts": filled,
         }
         save_position(cfg["mode"], ticker, decision, avg_price_cents, filled)
+        tp_cfg = int(cfg.get("tp_cents", 0))
+        if tp_cfg > 0:
+            prev_tp_oid = previous.get("tp_order_id") if previous else None
+            if prev_tp_oid:
+                await client.cancel_order(prev_tp_oid)
+            tp_target = min(99, avg_price_cents + tp_cfg)
+            try:
+                tp_res = await client.place_resting_sell_order(ticker, decision, filled, tp_target)
+                tp_oid = tp_res.get("order_id")
+                if tp_oid:
+                    self.open_positions[ticker]["tp_order_id"] = tp_oid
+                    self.open_positions[ticker]["tp_price"] = tp_target
+                    log_event("INFO", f"TP Maker colocado en libro: {filled}x {decision.upper()} en {ticker} @ {tp_target}¢")
+            except Exception as tp_err:
+                log_event("WARN", f"No se pudo colocar TP Maker en {ticker}: {tp_err}")
         log_event(
             "TRADE",
             f"[{cfg['mode'].upper()}] COMPRA REAL {new_fill_count}x {decision.upper()} en {ticker} @ {avg_price_cents}¢ "
@@ -475,6 +490,41 @@ class TradingBot:
         side = pos["side"]
         entry = pos["entry_cents"]
         contracts = pos["contracts"]
+
+        # Revisar si la orden TP Maker en el libro ya se llenó
+        tp_oid = pos.get("tp_order_id")
+        if tp_oid:
+            try:
+                ord_data = await client.get_order(tp_oid)
+                raw_f = next((ord_data.get(k) for k in ("fill_count_fp", "fill_count", "filled_count") if ord_data.get(k) not in (None, "")), 0)
+                filled_m = int(float(raw_f))
+                status_m = str(ord_data.get("status") or "").lower()
+                if filled_m > 0 and (filled_m >= contracts or status_m in ("executed", "canceled")):
+                    tp_exec = int(pos.get("tp_price") or (entry + tp))
+                    diff_m = tp_exec - entry
+                    pnl_m = (diff_m * filled_m) / 100.0
+                    payout_m = (tp_exec * filled_m) / 100.0
+                    if filled_m >= contracts:
+                        del self.open_positions[ticker]
+                        delete_position(cfg["mode"], ticker)
+                    else:
+                        pos["contracts"] = contracts - filled_m
+                        pos.pop("tp_order_id", None)
+                        save_position(cfg["mode"], ticker, side, entry, contracts - filled_m)
+                    record_trade(
+                        mode=cfg["mode"],
+                        ticker=ticker,
+                        side=f"{side} (TP)",
+                        contracts=filled_m,
+                        price_cents=tp_exec,
+                        cost_usd=0.0,
+                        client_order_id=tp_oid,
+                        reason=f"TAKE PROFIT MAKER {diff_m:+d}¢ | Entrada {entry}¢ -> Salida {tp_exec}¢ | Cobro ${payout_m:.2f} | PnL bruto {pnl_m:+.2f} USD",
+                    )
+                    log_event("TRADE", f"TAKE PROFIT MAKER {diff_m:+d}¢ en {ticker} ({filled_m}x {side.upper()} vendido @ {tp_exec}¢ | PnL {pnl_m:+.2f} USD)")
+                    return
+            except Exception:
+                pass
         current_bid = yes_bid if side == "yes" else no_bid
         if current_bid is None or int(current_bid) <= 0:
             return
@@ -494,6 +544,8 @@ class TradingBot:
         if await self._final_minute_shield(client, ticker, side, trigger):
             return
 
+        if pos.get("tp_order_id"):
+            await client.cancel_order(pos.pop("tp_order_id"))
         res = await client.sell_position(ticker, side, contracts, current_bid, slippage_cents=(2 if trigger == "SL" else 0))
         raw_resp = res.get("response") or {}
         order_obj = raw_resp.get("order") or raw_resp

@@ -239,6 +239,14 @@ def _binary_fair_prob_yes(price: float, target_price: float, closes: list[float]
     return max(0.01, min(0.99, prob))
 
 
+def _kalshi_taker_fee_cents(price_cents: int) -> float:
+    """Comisión Taker estimada de Kalshi en centavos por contrato: 7 * p * (1 - p)."""
+    if not price_cents or price_cents <= 0 or price_cents >= 100:
+        return 0.0
+    p = price_cents / 100.0
+    return round(7.0 * p * (1.0 - p), 2)
+
+
 def compute_kelly_contracts(
     fair_prob: float,
     price_cents: int,
@@ -250,7 +258,7 @@ def compute_kelly_contracts(
 ) -> int:
     if price_cents <= 1 or price_cents >= 99:
         return base_contracts
-    c = price_cents / 100.0
+    c = min(0.99, (price_cents + _kalshi_taker_fee_cents(price_cents)) / 100.0)
     p = max(0.01, min(0.99, fair_prob))
     if p <= c:
         return 0
@@ -315,8 +323,10 @@ async def analyze_market(
     fair_yes_cents = round(fair_prob_yes * 100.0, 1)
     fair_no_cents = round((1.0 - fair_prob_yes) * 100.0, 1)
 
-    edge_yes = round(fair_yes_cents - yes_ask, 1) if yes_ask else 0.0
-    edge_no = round(fair_no_cents - no_ask, 1) if no_ask else 0.0
+    fee_yes = _kalshi_taker_fee_cents(yes_ask) if yes_ask else 0.0
+    fee_no = _kalshi_taker_fee_cents(no_ask) if no_ask else 0.0
+    edge_yes = round(fair_yes_cents - yes_ask - fee_yes, 1) if yes_ask else 0.0
+    edge_no = round(fair_no_cents - no_ask - fee_no, 1) if no_ask else 0.0
 
     # 4. Spread real del Order Book
     spread_yes = (yes_ask - yes_bid) if (yes_ask is not None and yes_bid is not None) else 0

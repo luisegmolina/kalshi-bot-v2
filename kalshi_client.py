@@ -163,6 +163,49 @@ class KalshiClient:
         res = await self._request("POST", "/trade-api/v2/portfolio/events/orders", json_body=payload)
         return {"client_order_id": client_order_id, "response": res}
 
+    async def place_resting_sell_order(self, ticker: str, side: str, count: int, price_cents: int) -> dict:
+        """Coloca una orden límite GTC (Maker) en el libro para Take Profit."""
+        client_order_id = str(uuid.uuid4())
+        exec_cents = max(1, min(99, int(price_cents)))
+        if side == "yes":
+            book_side = "ask"
+            price_dollars = f"{exec_cents / 100:.4f}"
+        else:
+            book_side = "bid"
+            price_dollars = f"{(100 - exec_cents) / 100:.4f}"
+
+        payload = {
+            "ticker": ticker,
+            "side": book_side,
+            "count": f"{int(count):.2f}",
+            "price": price_dollars,
+            "time_in_force": "good_till_canceled",
+            "reduce_only": True,
+            "client_order_id": client_order_id,
+        }
+        res = await self._request("POST", "/trade-api/v2/portfolio/events/orders", json_body=payload)
+        order_obj = (res or {}).get("order") or res or {}
+        return {
+            "client_order_id": client_order_id,
+            "order_id": order_obj.get("order_id"),
+            "response": res,
+        }
+
+    async def get_order(self, order_id: str) -> dict:
+        if not order_id:
+            return {}
+        data = await self._request("GET", f"/trade-api/v2/portfolio/orders/{order_id}")
+        return (data or {}).get("order") or data or {}
+
+    async def cancel_order(self, order_id: str) -> bool:
+        if not order_id:
+            return False
+        try:
+            await self._request("DELETE", f"/trade-api/v2/portfolio/events/orders/{order_id}")
+            return True
+        except Exception:
+            return False
+
     async def cancel_all_orders(self) -> int:
         cancelled = 0
         cursor = None
