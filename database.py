@@ -23,7 +23,6 @@ DEFAULT_CONFIG = {
     "poll_interval_sec": 5,
     "tp_cents": 15,
     "sl_cents": 0,
-    # Nuevos parámetros Pro (+EV, Spread, Volatilidad, Kelly)
     "min_edge_cents": 5,
     "max_spread_cents": 6,
     "use_kelly": 1,
@@ -41,55 +40,97 @@ def _conn():
     return conn
 
 
+def _cast_value(key: str, val):
+    if val is None or key not in DEFAULT_CONFIG:
+        return val
+    default = DEFAULT_CONFIG[key]
+    try:
+        if isinstance(default, int):
+            return int(float(val))
+        if isinstance(default, float):
+            return float(val)
+        return str(val)
+    except Exception:
+        return default
+
+
+def _create_config_table(conn):
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS config (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            mode TEXT DEFAULT 'demo',
+            api_key_id TEXT DEFAULT '',
+            private_key_pem TEXT DEFAULT '',
+            series_ticker TEXT DEFAULT 'KXBTC15M',
+            strategy_mode TEXT DEFAULT 'pro_context',
+            side TEXT DEFAULT 'no',
+            rsi_overbought REAL DEFAULT 72.0,
+            rsi_oversold REAL DEFAULT 28.0,
+            min_price_cents INTEGER DEFAULT 12,
+            max_price_cents INTEGER DEFAULT 75,
+            min_minutes_left REAL DEFAULT 2.0,
+            max_minutes_left REAL DEFAULT 12.0,
+            contracts_per_trade INTEGER DEFAULT 3,
+            max_daily_spend_usd REAL DEFAULT 25.0,
+            max_trades_per_market INTEGER DEFAULT 1,
+            poll_interval_sec INTEGER DEFAULT 5,
+            tp_cents INTEGER DEFAULT 15,
+            sl_cents INTEGER DEFAULT 0,
+            min_edge_cents INTEGER DEFAULT 5,
+            max_spread_cents INTEGER DEFAULT 6,
+            use_kelly INTEGER DEFAULT 1,
+            kelly_fraction REAL DEFAULT 0.25,
+            min_atr_pct REAL DEFAULT 0.04
+        )
+    """)
+
+
 def init_db():
     with _conn() as conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS config (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                mode TEXT DEFAULT 'demo',
-                api_key_id TEXT DEFAULT '',
-                private_key_pem TEXT DEFAULT '',
-                series_ticker TEXT DEFAULT 'KXBTC15M',
-                strategy_mode TEXT DEFAULT 'pro_context',
-                side TEXT DEFAULT 'no',
-                rsi_overbought REAL DEFAULT 72.0,
-                rsi_oversold REAL DEFAULT 28.0,
-                min_price_cents INTEGER DEFAULT 12,
-                max_price_cents INTEGER DEFAULT 75,
-                min_minutes_left REAL DEFAULT 2.0,
-                max_minutes_left REAL DEFAULT 12.0,
-                contracts_per_trade INTEGER DEFAULT 3,
-                max_daily_spend_usd REAL DEFAULT 25.0,
-                max_trades_per_market INTEGER DEFAULT 1,
-                poll_interval_sec INTEGER DEFAULT 5,
-                tp_cents INTEGER DEFAULT 15,
-                sl_cents INTEGER DEFAULT 0,
-                min_edge_cents INTEGER DEFAULT 5,
-                max_spread_cents INTEGER DEFAULT 6,
-                use_kelly INTEGER DEFAULT 1,
-                kelly_fraction REAL DEFAULT 0.25,
-                min_atr_pct REAL DEFAULT 0.04
-            )
-        """)
-
-        # Migración automática segura para bases de datos existentes en Render
         existing_cols = {
             row["name"] for row in conn.execute("PRAGMA table_info(config)").fetchall()
         }
-        migrations = {
-            "tp_cents": "INTEGER DEFAULT 15",
-            "sl_cents": "INTEGER DEFAULT 0",
-            "min_edge_cents": "INTEGER DEFAULT 5",
-            "max_spread_cents": "INTEGER DEFAULT 6",
-            "use_kelly": "INTEGER DEFAULT 1",
-            "kelly_fraction": "REAL DEFAULT 0.25",
-            "min_atr_pct": "REAL DEFAULT 0.04",
-        }
-        for col, col_def in migrations.items():
-            if col not in existing_cols:
-                conn.execute(f"ALTER TABLE config ADD COLUMN {col} {col_def}")
+
+        # Si existe una tabla config vieja sin columna 'id', rescatar datos y migrar
+        preserved = {}
+        if existing_cols and "id" not in existing_cols:
+            if "key" in existing_cols and "value" in existing_cols:
+                for row in conn.execute("SELECT key, value FROM config").fetchall():
+                    k = row["key"]
+                    if k in DEFAULT_CONFIG:
+                        preserved[k] = _cast_value(k, row["value"])
+            else:
+                row = conn.execute("SELECT * FROM config LIMIT 1").fetchone()
+                if row:
+                    for k in row.keys():
+                        if k in DEFAULT_CONFIG and row[k] is not None:
+                            preserved[k] = _cast_value(k, row[k])
+
+            conn.execute("DROP TABLE config")
+            existing_cols = set()
+
+        _create_config_table(conn)
+
+        # Agregar columnas nuevas si venía de una versión anterior con 'id'
+        if existing_cols:
+            migrations = {
+                "tp_cents": "INTEGER DEFAULT 15",
+                "sl_cents": "INTEGER DEFAULT 0",
+                "min_edge_cents": "INTEGER DEFAULT 5",
+                "max_spread_cents": "INTEGER DEFAULT 6",
+                "use_kelly": "INTEGER DEFAULT 1",
+                "kelly_fraction": "REAL DEFAULT 0.25",
+                "min_atr_pct": "REAL DEFAULT 0.04",
+            }
+            for col, col_def in migrations.items():
+                if col not in existing_cols:
+                    conn.execute(f"ALTER TABLE config ADD COLUMN {col} {col_def}")
 
         conn.execute("INSERT OR IGNORE INTO config (id) VALUES (1)")
+
+        if preserved:
+            cols = ", ".join(f"{k} = ?" for k in preserved.keys())
+            conn.execute(f"UPDATE config SET {cols} WHERE id = 1", list(preserved.values()))
 
         conn.execute("""
             CREATE TABLE IF NOT EXISTS trades (
@@ -148,7 +189,6 @@ def log_event(level: str, message: str):
             "INSERT INTO logs (created_at, level, message) VALUES (?, ?, ?)",
             (now, level.upper(), message),
         )
-        # Mantener la tabla ligera (últimos 500 logs)
         conn.execute(
             "DELETE FROM logs WHERE id NOT IN (SELECT id FROM logs ORDER BY id DESC LIMIT 500)"
         )
