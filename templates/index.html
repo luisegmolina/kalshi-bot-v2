@@ -163,6 +163,28 @@
       </div>
     </section>
 
+        <!-- Barra de Pestañas -->
+    <nav id="mainTabs" class="sticky top-2 z-30 rounded-2xl border border-white/10 bg-slate-950/85 backdrop-blur-xl p-1.5 shadow-xl shadow-black/50 grid grid-cols-5 gap-1">
+      <button type="button" data-tab="panel" onclick="switchTab('panel')" class="tab-btn flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-semibold transition cursor-pointer">
+        <span>📊</span><span>Panel</span>
+      </button>
+      <button type="button" data-tab="grafica" onclick="switchTab('grafica')" class="tab-btn flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-semibold transition cursor-pointer">
+        <span>📈</span><span>Gráfica</span>
+      </button>
+      <button type="button" data-tab="trades" onclick="switchTab('trades')" class="tab-btn relative flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-semibold transition cursor-pointer">
+        <span>🧾</span><span>Trades</span>
+        <span id="tabPosBadge" class="hidden absolute top-1 right-1 sm:static sm:ml-0.5 px-1.5 py-0.2 rounded-full text-[9px] font-bold bg-emerald-500 text-slate-950">0</span>
+      </button>
+      <button type="button" data-tab="logs" onclick="switchTab('logs')" class="tab-btn flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-semibold transition cursor-pointer">
+        <span>💻</span><span>Logs</span>
+      </button>
+      <button type="button" data-tab="ajustes" onclick="switchTab('ajustes')" class="tab-btn flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-semibold transition cursor-pointer">
+        <span>⚙️</span><span>Ajustes</span>
+      </button>
+    </nav>
+
+    <!-- TAB 1: Panel -->
+    <div id="tab-panel" class="tab-panel space-y-5 sm:space-y-6">
     <!-- Métricas rápidas -->
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
       <div class="card-hover fade-up rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-5 shadow-xl shadow-black/30">
@@ -276,6 +298,10 @@
       </div>
     </section>
 
+    </div>
+
+    <!-- TAB 2: Gráfica -->
+    <div id="tab-grafica" class="tab-panel hidden space-y-5 sm:space-y-6">
     <!-- Gráfica Quant en Tiempo Real — MODO PRO -->
     <section id="quantChartSection" class="rounded-3xl border border-white/10 bg-[#0b0f17] p-5 shadow-2xl shadow-black/50 space-y-3">
       <div class="flex flex-wrap items-start justify-between gap-4">
@@ -326,6 +352,10 @@
 
 
     
+    </div>
+
+    <!-- TAB 3: Trades -->
+    <div id="tab-trades" class="tab-panel hidden space-y-5 sm:space-y-6">
     <!-- Posiciones Abiertas en Vivo -->
     <section class="fade-up rounded-3xl border border-emerald-400/20 bg-white/[0.04] backdrop-blur-xl p-5 sm:p-6 shadow-2xl shadow-black/40">
       <div class="flex items-center justify-between mb-3">
@@ -340,8 +370,7 @@
       </div>
     </section>
 
-    <!-- Trades y Logs -->
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 sm:gap-6">
+    <!-- Trades -->
       <div class="fade-up rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-5 sm:p-6 shadow-2xl shadow-black/40">
         <div class="flex items-center justify-between mb-4">
           <div class="flex items-center gap-2">
@@ -355,7 +384,7 @@
             <span class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-white/5 text-slate-400 border border-white/10">En vivo</span>
           </div>
         </div>
-        <div id="liveTradesWrap" class="max-h-80 overflow-y-auto pr-1 overflow-x-auto text-xs">
+        <div id="liveTradesWrap" class="max-h-[65vh] overflow-y-auto pr-1 overflow-x-auto text-xs">
           <table class="w-full text-left">
             <thead class="text-slate-500 border-b border-white/10">
               <tr><th class="py-2 pr-2 font-medium">Hora</th><th class="py-2 pr-2 font-medium">Ticker</th><th class="py-2 pr-2 font-medium">Lado</th><th class="py-2 pr-2 font-medium">Precio</th><th class="py-2 font-medium text-right">Costo</th></tr>
@@ -377,6 +406,10 @@
         </div>
       </div>
 
+      </div>
+
+    <!-- TAB 4: Logs -->
+    <div id="tab-logs" class="tab-panel hidden space-y-5 sm:space-y-6">
       <div class="fade-up rounded-3xl border border-white/10 bg-slate-950/80 backdrop-blur-xl p-5 sm:p-6 shadow-2xl shadow-black/40 overflow-hidden">
         <div class="flex items-center justify-between mb-4">
           <div class="flex items-center gap-2.5">
@@ -395,7 +428,7 @@
             <span class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-white/5 text-slate-400 border border-white/10 font-mono">terminal</span>
           </div>
         </div>
-        <div id="liveLogsBox" class="max-h-72 overflow-y-auto space-y-1.5 font-mono text-xs pr-1">
+        <div id="liveLogsBox" class="max-h-[68vh] overflow-y-auto space-y-1.5 font-mono text-xs pr-1">
           {% for l in logs %}
           <div class="text-slate-300 leading-relaxed">
             <span class="text-slate-500">[{{ l.created_at[11:19] }}]</span>
@@ -407,6 +440,8 @@
       </div>
     </div>
 
+    <!-- TAB 5: Ajustes -->
+    <div id="tab-ajustes" class="tab-panel hidden space-y-5 sm:space-y-6">
     <!-- Formulario de Configuración -->
     <form action="/config" method="post" class="fade-up rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-5 sm:p-6 space-y-6 shadow-2xl shadow-black/40">
       <div class="border-b border-white/10 pb-4 flex flex-wrap items-center justify-between gap-2">
@@ -642,6 +677,8 @@
         </button>
       </div>
     </form>
+
+    </div>
 
     <footer class="text-center pt-2 pb-4">
       <p class="text-[11px] text-slate-500">Panel privado · No compartas tu API Key ni tu clave privada · Los datos se actualizan cada 2 segundos</p>
@@ -1192,7 +1229,27 @@
             showToast("Historial borrado correctamente");
             setTimeout(() => { btn.textContent = "🗑️ Borrar"; }, 1800);
           }
-          refrescarEnVivo();
+          function switchTab(tabId) {
+      const valid = ["panel", "grafica", "trades", "logs", "ajustes"];
+      const target = valid.includes(tabId) ? tabId : "panel";
+      document.querySelectorAll(".tab-panel").forEach(el => {
+        el.classList.toggle("hidden", el.id !== "tab-" + target);
+      });
+      document.querySelectorAll(".tab-btn").forEach(btn => {
+        const active = btn.getAttribute("data-tab") === target;
+        btn.className = "tab-btn relative flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-semibold transition cursor-pointer " +
+          (active
+            ? "bg-gradient-to-r from-emerald-500/20 to-sky-500/20 text-white border border-emerald-400/35 shadow-sm"
+            : "text-slate-400 hover:text-slate-200 hover:bg-white/5 border border-transparent");
+      });
+      try { localStorage.setItem("kalshi_active_tab", target); } catch (_) {}
+      if (target === "grafica" && typeof initQuantChart === "function") {
+        initQuantChart();
+      }
+    }
+
+    switchTab((function () { try { return localStorage.getItem("kalshi_active_tab") || "panel"; } catch (_) { return "panel"; } })());
+    refrescarEnVivo();
         }
       } catch (e) {
         console.warn("Error borrando logs:", e);
@@ -2115,6 +2172,15 @@
         const posCnt = document.getElementById("openPosCount");
         if (posBox && Array.isArray(data.open_positions)) {
           if (posCnt) posCnt.textContent = data.open_positions.length + " activas";
+          const tb = document.getElementById("tabPosBadge");
+          if (tb) {
+            if (data.open_positions.length > 0) {
+              tb.textContent = data.open_positions.length;
+              tb.classList.remove("hidden");
+            } else {
+              tb.classList.add("hidden");
+            }
+          }
           if (data.open_positions.length === 0) {
             posBox.innerHTML = '<div class="col-span-full text-slate-500 py-3 text-center">Sin posiciones abiertas en este momento.</div>';
           } else {
