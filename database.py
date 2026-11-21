@@ -333,7 +333,7 @@ def get_today_spend(mode: str) -> float:
 def get_market_trade_count(mode: str, ticker: str) -> int:
     with _conn() as conn:
         row = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM trades WHERE mode = ? AND ticker = ?",
+            "SELECT COUNT(*) AS cnt FROM trades WHERE mode = ? AND ticker = ? AND side NOT LIKE '%(TP)%' AND side NOT LIKE '%(SL)%'",
             (mode, ticker),
         ).fetchone()
         return int(row["cnt"]) if row else 0

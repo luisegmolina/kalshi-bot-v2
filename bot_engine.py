@@ -283,7 +283,10 @@ class TradingBot:
         if not (min_m <= minutes_left <= max_m):
             return
 
-        # 6. Validar límite de trades por mercado
+        # 6. No abrir otra compra mientras haya una posición abierta en este ticker
+        if ticker in self.open_positions:
+            return
+
         mkt_trades = get_market_trade_count(cfg["mode"], ticker)
         if mkt_trades >= int(cfg["max_trades_per_market"]):
             return
