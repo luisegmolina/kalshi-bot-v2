@@ -17,6 +17,56 @@
         },
       },
     };
+
+    // --- WebSocket en tiempo real (tick a tick) ---
+    let lastLiveSpot = null;
+    function flashEl(el, isUp) {
+      if (!el) return;
+      el.classList.remove("flash-up", "flash-down");
+      void el.offsetWidth;
+      el.classList.add(isUp ? "flash-up" : "flash-down");
+    }
+
+    function iniciarWebSocketSpot() {
+      const tickerInput = document.querySelector("[name=series_ticker]");
+      const series = (tickerInput ? tickerInput.value : "KXBTC15M").toUpperCase();
+      let product = "BTC-USD";
+      if (series.includes("ETH")) product = "ETH-USD";
+      else if (series.includes("SOL")) product = "SOL-USD";
+      else if (series.includes("XRP")) product = "XRP-USD";
+
+      const ws = new WebSocket("wss://ws-feed.exchange.coinbase.com");
+      ws.onopen = () => {
+        ws.send(JSON.stringify({
+          type: "subscribe",
+          product_ids: [product],
+          channels: ["ticker"]
+        }));
+      };
+      ws.onmessage = (evt) => {
+        try {
+          const msg = JSON.parse(evt.data);
+          if (msg.type === "ticker" && msg.price) {
+            const p = parseFloat(msg.price);
+            const box = document.getElementById("liveAnalysisBox");
+            if (!box) return;
+            // Actualiza el primer valor de Spot en vivo sin esperar al backend
+            const spotEl = box.querySelector(".font-display.font-bold.text-base");
+            if (spotEl && spotEl.textContent.includes("$")) {
+              const vwapSpan = spotEl.querySelector("span");
+              const vwapHtml = vwapSpan ? " " + vwapSpan.outerHTML : "";
+              spotEl.innerHTML = "$" + p.toFixed(2) + vwapHtml;
+              if (lastLiveSpot !== null && p !== lastLiveSpot) {
+                flashEl(spotEl, p > lastLiveSpot);
+              }
+              lastLiveSpot = p;
+            }
+          }
+        } catch (e) {}
+      };
+      ws.onclose = () => setTimeout(iniciarWebSocketSpot, 3000);
+    }
+    iniciarWebSocketSpot();
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -59,6 +109,10 @@
       color: #ffffff;
       transform: scale(1.1);
     }
+    @keyframes flashUp { 0% { color: #34d399; text-shadow: 0 0 12px rgba(52,211,153,.8); } 100% { color: inherit; text-shadow: none; } }
+    @keyframes flashDown { 0% { color: #fb7185; text-shadow: 0 0 12px rgba(251,113,133,.8); } 100% { color: inherit; text-shadow: none; } }
+    .flash-up { animation: flashUp .6s ease-out; }
+    .flash-down { animation: flashDown .6s ease-out; }
   </style>
 </head>
 <body class="min-h-screen text-slate-100 p-4 sm:p-6 lg:p-8" style="background: radial-gradient(1100px 500px at 15% -10%, rgba(16,185,129,.14), transparent 60%), radial-gradient(900px 500px at 90% 0%, rgba(14,165,233,.14), transparent 55%), radial-gradient(700px 500px at 50% 110%, rgba(245,158,11,.08), transparent 60%), #04070f;">
@@ -203,7 +257,7 @@
           <h2 class="font-display text-base font-bold tracking-tight">Motor Quant & Análisis Técnico en Vivo</h2>
           <button type="button" class="help-btn" onclick="openHelp('quant_panel')">?</button>
         </div>
-        <span class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-white/5 text-slate-400 border border-white/10">Se actualiza solo cada 2s</span>
+        <span class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-white/5 text-slate-400 border border-white/10">Tiempo real · WebSocket + 1s</span>
       </div>
       <div id="liveAnalysisBox">
         {% if analysis %}
@@ -1163,7 +1217,7 @@
     }
 
     refrescarEnVivo();
-    setInterval(refrescarEnVivo, 2000);
+    setInterval(refrescarEnVivo, 1000);
   </script>
 </body>
 </html>
