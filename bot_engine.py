@@ -413,10 +413,26 @@ class TradingBot:
             pos["contracts"] = contracts - filled
             save_position(cfg["mode"], ticker, side, entry, contracts - filled)
 
+        pnl_usd = (diff * filled) / 100.0
+        payout_usd = (current_bid * filled) / 100.0
+        audit_reason = (
+            f"{'TAKE PROFIT' if trigger == 'TP' else 'STOP LOSS'} {diff:+d}¢ | "
+            f"Entrada {entry}¢ -> Salida {current_bid}¢ | Cobro ${payout_usd:.2f} | PnL bruto {pnl_usd:+.2f} USD"
+        )
+        record_trade(
+            mode=cfg["mode"],
+            ticker=ticker,
+            side=f"{side} ({trigger})",
+            contracts=filled,
+            price_cents=current_bid,
+            cost_usd=0.0,
+            client_order_id=res.get("client_order_id", ""),
+            reason=audit_reason,
+        )
         if trigger == "TP":
-            log_event("TRADE", f"TAKE PROFIT +{diff}¢ en {ticker} ({filled}x {side.upper()} vendido @ {current_bid}¢)")
+            log_event("TRADE", f"TAKE PROFIT +{diff}¢ en {ticker} ({filled}x {side.upper()} vendido @ {current_bid}¢ | PnL {pnl_usd:+.2f} USD)")
         else:
-            log_event("WARN", f"STOP LOSS {diff}¢ en {ticker} ({filled}x {side.upper()} vendido @ {current_bid}¢)")
+            log_event("WARN", f"STOP LOSS {diff}¢ en {ticker} ({filled}x {side.upper()} vendido @ {current_bid}¢ | PnL {pnl_usd:+.2f} USD)")
 
 
 bot = TradingBot()

@@ -1138,11 +1138,27 @@
         async function copiarTrades() {
       const tbody = document.getElementById("liveTradesBody");
       const btn = document.getElementById("copyTradesBtn");
-      if (!tbody) return;
-      const lines = Array.from(tbody.querySelectorAll("tr"))
-        .map(tr => Array.from(tr.querySelectorAll("td")).map(td => td.innerText.trim()).join(" | "))
-        .filter(Boolean)
-        .join("\n");
+      let lines = "";
+      if (Array.isArray(window._lastTrades) && window._lastTrades.length > 0) {
+        const header = "HORA | MODO | TICKER | LADO | PRECIO (CT) | COSTO | DETALLE AUDITORIA | ORDER_ID";
+        const rows = window._lastTrades.map(t => {
+          const hora = fmtLocalTime(t.created_at);
+          const modo = String(t.mode || "").toUpperCase();
+          const lado = String(t.side || "").toUpperCase();
+          const precio = (t.price_cents ?? "") + "¢ (x" + (t.contracts ?? "") + ")";
+          const costo = "$" + Number(t.cost_usd || 0).toFixed(2);
+          const detalle = String(t.reason || "").replace(/\s+/g, " ").trim();
+          const oid = String(t.client_order_id || "-");
+          return [hora, modo, t.ticker, lado, precio, costo, detalle, oid].join(" | ");
+        });
+        lines = [header, ...rows].join("\n");
+      } else if (tbody) {
+        lines = Array.from(tbody.querySelectorAll("tr"))
+          .map(tr => Array.from(tr.querySelectorAll("td")).map(td => td.innerText.trim().replace(/\n/g, " - ")).join(" | "))
+          .filter(Boolean)
+          .join("\n");
+      }
+      if (!lines) return;
       try {
         await navigator.clipboard.writeText(lines);
       } catch (e) {
@@ -1307,6 +1323,7 @@
           }
         }
 
+        window._lastTrades = Array.isArray(data.trades) ? data.trades : [];
         const tradesBody = document.getElementById("liveTradesBody");
         if (tradesBody && Array.isArray(data.trades)) {
           if (data.trades.length === 0) {
@@ -1317,7 +1334,7 @@
               const pillClass = t.side === "yes" ? "bg-emerald-500/15 text-emerald-300" : "bg-rose-500/15 text-rose-300";
               return '<tr class="border-b border-white/5 hover:bg-white/[0.03] transition" title="' + escHtml(t.reason) + '">' +
                 '<td class="py-2.5 pr-2 text-slate-400 font-mono">' + escHtml(hora) + '</td>' +
-                '<td class="py-2.5 pr-2 font-mono">' + escHtml(t.ticker) + '</td>' +
+                '<td class="py-2.5 pr-2 font-mono">' + escHtml(t.ticker) + (t.reason ? '<div class="text-[10px] text-slate-400 font-sans mt-0.5 leading-snug">' + escHtml(t.reason) + '</div>' : '') + '</td>' +
                 '<td class="py-2.5 pr-2"><span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold ' + pillClass + '">' + escHtml(String(t.side).toUpperCase()) + '</span></td>' +
                 '<td class="py-2.5 pr-2 font-semibold">' + escHtml(t.price_cents) + '¢ <span class="text-slate-500 font-normal">(x' + escHtml(t.contracts) + ')</span></td>' +
                 '<td class="py-2.5 text-right font-semibold">$' + Number(t.cost_usd || 0).toFixed(2) + '</td>' +
