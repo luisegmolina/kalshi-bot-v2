@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kalshi Bot v2 - Panel Admin</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen p-6">
+  <div class="max-w-6xl mx-auto space-y-6">
+
+    <!-- Header & Controles -->
+    <div class="flex flex-wrap items-center justify-between gap-4 bg-slate-900 p-5 rounded-xl border border-slate-800">
+      <div>
+        <h1 class="text-2xl font-bold">Kalshi Auto-Bot v2</h1>
+        <p class="text-sm text-slate-400 mt-1">
+          Estado:
+          <span class="font-semibold {{ 'text-emerald-400' if running else 'text-rose-400' }}">
+            {{ 'EJECUTÁNDOSE' if running else 'DETENIDO' }}
+          </span>
+          · Modo:
+          <span class="font-semibold {{ 'text-amber-400' if cfg.mode == 'demo' else 'text-red-500' }}">
+            {{ cfg.mode.upper() }}
+          </span>
+          · Estrategia:
+          <span class="font-semibold text-sky-400">{{ cfg.strategy_mode }}</span>
+        </p>
+        <p class="text-xs text-slate-400 mt-1">{{ market_info }}</p>
+      </div>
+
+      <div class="flex gap-2">
+        <form action="/start" method="post">
+          <button class="bg-emerald-600 hover:bg-emerald-500 px-4 py-2 rounded-lg font-semibold">Iniciar</button>
+        </form>
+        <form action="/stop" method="post">
+          <button class="bg-slate-700 hover:bg-slate-600 px-4 py-2 rounded-lg font-semibold">Detener</button>
+        </form>
+        <form action="/kill" method="post" onsubmit="return confirm('¿Detener bot y cancelar TODAS las órdenes abiertas?');">
+          <button class="bg-rose-700 hover:bg-rose-600 px-4 py-2 rounded-lg font-semibold">Kill Switch</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- Métricas rápidas -->
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div class="bg-slate-900 p-4 rounded-xl border border-slate-800">
+        <div class="text-xs text-slate-400">Balance en Kalshi</div>
+        <div class="text-2xl font-bold mt-1">{{ '$' ~ balance if balance is not none else '—' }}</div>
+      </div>
+      <div class="bg-slate-900 p-4 rounded-xl border border-slate-800">
+        <div class="text-xs text-slate-400">Gasto Hoy / Límite Diario</div>
+        <div class="text-2xl font-bold mt-1">${{ '%.2f'|format(today_spend) }} / ${{ '%.2f'|format(cfg.max_daily_spend_usd) }}</div>
+      </div>
+      <div class="bg-slate-900 p-4 rounded-xl border border-slate-800">
+        <div class="text-xs text-slate-400">Mercado Objetivo</div>
+        <div class="text-2xl font-bold mt-1">{{ cfg.series_ticker }}</div>
+      </div>
+    </div>
+
+    <!-- Motor de Análisis Técnico en Vivo -->
+    <div class="bg-slate-900 p-5 rounded-xl border border-slate-800">
+      <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-wider mb-3">Análisis Técnico en Vivo (Últimos 15–30 min)</h2>
+      {% if analysis %}
+      <div class="grid grid-cols-2 md:grid-cols-6 gap-3 text-sm">
+        <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
+          <div class="text-xs text-slate-400">{{ analysis.asset }} Spot</div>
+          <div class="font-bold text-base">${{ analysis.price }}</div>
+        </div>
+        <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
+          <div class="text-xs text-slate-400">EMA 5 / EMA 15</div>
+          <div class="font-bold">{{ analysis.ema5 }} / {{ analysis.ema15 }}</div>
+        </div>
+        <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
+          <div class="text-xs text-slate-400">RSI (14)</div>
+          <div class="font-bold">{{ analysis.rsi }}</div>
+        </div>
+        <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
+          <div class="text-xs text-slate-400">Cambio 3m / 15m</div>
+          <div class="font-bold">{{ '%+.2f'|format(analysis.chg_3m_pct) }}% / {{ '%+.2f'|format(analysis.chg_15m_pct) }}%</div>
+        </div>
+        <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
+          <div class="text-xs text-slate-400">Señal Bot</div>
+          <div class="font-bold uppercase {{ 'text-emerald-400' if analysis.decision == 'yes' else ('text-rose-400' if analysis.decision == 'no' else 'text-amber-400') }}">
+            {{ 'UP (YES)' if analysis.decision == 'yes' else ('DOWN (NO)' if analysis.decision == 'no' else 'ESPERAR') }}
+          </div>
+        </div>
+        <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
+          <div class="text-xs text-slate-400">Target Kalshi</div>
+          <div class="font-bold">{{ '$' ~ analysis.target_price if analysis.target_price else '—' }}</div>
+        </div>
+      </div>
+      <p class="text-xs text-slate-400 mt-3"><span class="text-slate-200 font-semibold">Lectura:</span> {{ analysis.reason }}</p>
+      {% else %}
+      <p class="text-xs text-slate-500">Inicia el bot y recarga la página en unos segundos para ver los indicadores en vivo.</p>
+      {% endif %}
+    </div>
+
+    <!-- Formulario de Configuración -->
+    <form action="/config" method="post" class="bg-slate-900 p-6 rounded-xl border border-slate-800 space-y-5">
+      <h2 class="text-lg font-semibold border-b border-slate-800 pb-2">Configuración General, Estrategia y Límites</h2>
+
+      <!-- Selector de Perfiles Preconfigurados -->
+      <div class="mb-6 p-4 bg-slate-800/70 border border-slate-700 rounded-xl">
+        <label class="block text-xs font-semibold text-blue-400 uppercase tracking-wider mb-2">
+          Perfil de Configuración (Presets)
+        </label>
+        <div class="flex flex-col md:flex-row gap-3 items-start md:items-center">
+          <select id="presetSelector" onchange="aplicarPreset(this.value)"
+            class="w-full md:w-1/2 bg-slate-900 border border-slate-600 text-white rounded-lg p-2.5 text-sm focus:border-blue-500 focus:outline-none">
+            <option value="custom">🛠️ Personalizada (Manual)</option>
+            <option value="sniper">🎯 Francotirador de Reversión (Recomendada)</option>
+            <option value="trend_close">🚀 Cierre de Tendencia (Recta Final)</option>
+            <option value="hybrid_tp">⚖️ Híbrido Balanceado (con TP/SL)</option>
+            <option value="quick_test">🧪 Prueba Rápida (1 Contrato / $2 Límite)</option>
+          </select>
+          <p id="presetDesc" class="text-xs text-slate-400">
+            Edita cualquier parámetro libremente y haz clic en Guardar Configuración.
+          </p>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Modo de Operación</label>
+          <select name="mode" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2">
+            <option value="demo" {{ 'selected' if cfg.mode == 'demo' }}>Modo Prueba (Demo)</option>
+            <option value="live" {{ 'selected' if cfg.mode == 'live' }}>Modo Real (Live)</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">API Key ID</label>
+          <input type="text" name="api_key_id" value="{{ cfg.api_key_id }}" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2" placeholder="ej. a1b2c3d4-..." />
+        </div>
+      </div>
+
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Clave Privada PEM (déjalo vacío para mantener la guardada)</label>
+        <textarea name="private_key_pem" rows="4" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2 font-mono text-xs" placeholder="-----BEGIN PRIVATE KEY-----&#10;...&#10;-----END PRIVATE KEY-----"></textarea>
+      </div>
+
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Serie (Ticker)</label>
+          <input type="text" name="series_ticker" value="{{ cfg.series_ticker }}" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2" placeholder="KXBTC15M o KXETH15M" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Motor de Estrategia</label>
+          <select name="strategy_mode" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2">
+            <option value="auto_hybrid" {{ 'selected' if cfg.strategy_mode == 'auto_hybrid' }}>Auto - Híbrido (Tendencia + Reversión)</option>
+            <option value="auto_trend" {{ 'selected' if cfg.strategy_mode == 'auto_trend' }}>Auto - Seguir Tendencia</option>
+            <option value="auto_reversion" {{ 'selected' if cfg.strategy_mode == 'auto_reversion' }}>Auto - Reversión (Pullbacks)</option>
+            <option value="manual" {{ 'selected' if cfg.strategy_mode == 'manual' }}>Manual (Lado Fijo)</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Lado Fijo (solo Manual)</label>
+          <select name="side" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2">
+            <option value="yes" {{ 'selected' if cfg.side == 'yes' }}>YES (Up)</option>
+            <option value="no" {{ 'selected' if cfg.side == 'no' }}>NO (Down)</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Escaneo (segundos)</label>
+          <input type="number" name="poll_interval_sec" value="{{ cfg.poll_interval_sec }}" min="3" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">RSI Sobrecompra (DOWN)</label>
+          <input type="number" step="1" name="rsi_overbought" value="{{ cfg.rsi_overbought }}" min="55" max="90" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">RSI Sobreventa (UP)</label>
+          <input type="number" step="1" name="rsi_oversold" value="{{ cfg.rsi_oversold }}" min="10" max="45" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Precio Mín Contrato (¢)</label>
+          <input type="number" name="min_price_cents" value="{{ cfg.min_price_cents }}" min="1" max="99" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Precio Máx Contrato (¢)</label>
+          <input type="number" name="max_price_cents" value="{{ cfg.max_price_cents }}" min="1" max="99" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Minutos Mín. Restantes</label>
+          <input type="number" step="0.5" name="min_minutes_left" value="{{ cfg.min_minutes_left }}" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Minutos Máx. Restantes</label>
+          <input type="number" step="0.5" name="max_minutes_left" value="{{ cfg.max_minutes_left }}" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Contratos / Trade</label>
+          <input type="number" name="contracts_per_trade" value="{{ cfg.contracts_per_trade }}" min="1" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Límite Diario ($)</label>
+          <input type="number" step="1" name="max_daily_spend_usd" value="{{ cfg.max_daily_spend_usd }}" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Máx. Trades / Mercado</label>
+          <input type="number" name="max_trades_per_market" value="{{ cfg.max_trades_per_market }}" min="1" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Take Profit (+¢, 0=Off)</label>
+          <input type="number" name="tp_cents" value="{{ cfg.tp_cents }}" min="0" max="90" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Stop Loss (-¢, 0=Off)</label>
+          <input type="number" name="sl_cents" value="{{ cfg.sl_cents }}" min="0" max="90" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2" />
+        </div>
+      </div>
+
+      <button type="submit" class="bg-blue-600 hover:bg-blue-500 px-5 py-2.5 rounded-lg font-semibold">
+        Guardar Configuración
+      </button>
+    </form>
+
+    <!-- Trades y Logs -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div class="bg-slate-900 p-5 rounded-xl border border-slate-800">
+        <h3 class="font-semibold mb-3">Últimas Operaciones</h3>
+        <div class="overflow-x-auto text-xs">
+          <table class="w-full text-left">
+            <thead class="text-slate-400 border-b border-slate-800">
+              <tr><th class="py-2">Hora</th><th>Ticker</th><th>Lado</th><th>Precio</th><th>Costo</th></tr>
+            </thead>
+            <tbody>
+              {% for t in trades %}
+              <tr class="border-b border-slate-800/60" title="{{ t.reason }}">
+                <td class="py-1.5">{{ t.created_at[11:19] }}</td>
+                <td>{{ t.ticker }}</td>
+                <td class="uppercase font-semibold {{ 'text-emerald-400' if t.side == 'yes' else 'text-rose-400' }}">{{ t.side }}</td>
+                <td>{{ t.price_cents }}¢ (x{{ t.contracts }})</td>
+                <td>${{ '%.2f'|format(t.cost_usd) }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="bg-slate-900 p-5 rounded-xl border border-slate-800">
+        <h3 class="font-semibold mb-3">Logs en Vivo</h3>
+        <div class="space-y-1 max-h-72 overflow-y-auto font-mono text-xs">
+          {% for l in logs %}
+          <div class="text-slate-300">
+            <span class="text-slate-500">[{{ l.created_at[11:19] }}]</span>
+            <span class="font-bold {{ 'text-rose-400' if l.level == 'ERROR' else ('text-emerald-400' if l.level == 'TRADE' else 'text-sky-400') }}">{{ l.level }}</span>:
+            {{ l.message }}
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+
+  </div>
+  <script>
+    const PRESETS = {
+      sniper: {
+        desc: "Busca picos extremos (RSI 72/28) para comprar barato (12¢–35¢) y evitar comisiones altas. Deja correr o toma ganancia en +15¢.",
+        values: {
+          strategy_mode: "auto_reversion",
+          poll_interval_sec: 5,
+          rsi_overbought: 72.0,
+          rsi_oversold: 28.0,
+          min_price_cents: 12,
+          max_price_cents: 35,
+          min_minutes_left: 4.0,
+          max_minutes_left: 11.0,
+          contracts_per_trade: 3,
+          max_daily_spend_usd: 15.0,
+          max_trades_per_market: 1,
+          tp_cents: 15,
+          sl_cents: 0
+        }
+      },
+      trend_close: {
+        desc: "Ignora los primeros 10 minutos y entra solo en la recta final (1.5–4.5m) a favor de la tendencia definida (60¢–78¢).",
+        values: {
+          strategy_mode: "auto_trend",
+          poll_interval_sec: 5,
+          rsi_overbought: 68.0,
+          rsi_oversold: 32.0,
+          min_price_cents: 60,
+          max_price_cents: 78,
+          min_minutes_left: 1.5,
+          max_minutes_left: 4.5,
+          contracts_per_trade: 2,
+          max_daily_spend_usd: 15.0,
+          max_trades_per_market: 1,
+          tp_cents: 0,
+          sl_cents: 0
+        }
+      },
+      hybrid_tp: {
+        desc: "Combina reversión y tendencia con Take Profit (+15¢) y Stop Loss (-15¢) activos para entradas intermedias.",
+        values: {
+          strategy_mode: "auto_hybrid",
+          poll_interval_sec: 5,
+          rsi_overbought: 68.0,
+          rsi_oversold: 32.0,
+          min_price_cents: 15,
+          max_price_cents: 60,
+          min_minutes_left: 3.0,
+          max_minutes_left: 12.0,
+          contracts_per_trade: 3,
+          max_daily_spend_usd: 20.0,
+          max_trades_per_market: 1,
+          tp_cents: 15,
+          sl_cents: 15
+        }
+      },
+      quick_test: {
+        desc: "Solo para pruebas: fuerza 1 contrato en modo Manual con límite diario de $2.00.",
+        values: {
+          strategy_mode: "manual",
+          poll_interval_sec: 3,
+          rsi_overbought: 68.0,
+          rsi_oversold: 32.0,
+          min_price_cents: 1,
+          max_price_cents: 99,
+          min_minutes_left: 0.5,
+          max_minutes_left: 15.0,
+          contracts_per_trade: 1,
+          max_daily_spend_usd: 2.0,
+          max_trades_per_market: 1,
+          tp_cents: 0,
+          sl_cents: 0
+        }
+      }
+    };
+
+    function aplicarPreset(key) {
+      const descEl = document.getElementById("presetDesc");
+      if (key === "custom" || !PRESETS[key]) {
+        descEl.textContent = "Modo manual: edita cualquier parámetro libremente y haz clic en Guardar Configuración.";
+        return;
+      }
+
+      const preset = PRESETS[key];
+      descEl.textContent = preset.desc + " (Recuerda pulsar Guardar Configuración)";
+
+      for (const [name, val] of Object.entries(preset.values)) {
+        const field = document.querySelector(`[name="${name}"]`);
+        if (field) {
+          field.value = val;
+        }
+      }
+    }
+
+    // Si editas cualquier campo a mano, el selector pasa automáticamente a "Personalizada (Manual)"
+    document.querySelectorAll("form input, form select").forEach((el) => {
+      if (el.id !== "presetSelector") {
+        el.addEventListener("input", () => {
+          document.getElementById("presetSelector").value = "custom";
+          document.getElementById("presetDesc").textContent =
+            "Configuración personalizada modificada manualmente. Pulsa Guardar Configuración para aplicar.";
+        });
+      }
+    });
+  </script>
+</body>
+</html>

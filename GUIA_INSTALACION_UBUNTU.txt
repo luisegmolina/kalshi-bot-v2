@@ -1,0 +1,96 @@
+========================================================================
+KALSHI AUTO-TRADING BOT v2 (ANALISIS DE VELAS + DECISION UP/DOWN)
+GUIA COMPLETA DE INSTALACION Y CONFIGURACION EN UBUNTU
+========================================================================
+
+1. QUE HACE ESTA VERSION v2
+---------------------------
+- Descarga velas reales de 1 minuto (ultimos 30 min) de BTC, ETH o SOL
+  desde Coinbase (con respaldo automatico en Kraken).
+- Calcula EMA 5, EMA 15, RSI (14), cambio de 3 min y cambio de 15 min.
+- Decide automaticamente entre UP (YES), DOWN (NO) o ESPERAR segun la
+  estrategia que elijas en el Panel Admin:
+    * auto_hybrid (Recomendado): Detecta picos sobrecomprados/sobrevendidos
+      para cazar reversiones y, si no hay extremos, sigue tendencias claras.
+    * auto_trend: Solo entra a favor del momentum (EMA5 vs EMA15).
+    * auto_reversion: Solo entra contra picos verticales (RSI extremo).
+    * manual: Fija un lado manualmente (YES o NO).
+- Respeta siempre tu rango de precio en centavos, ventana de tiempo
+  restante, limite de gasto diario y Kill Switch.
+
+
+2. INSTALACION EN UBUNTU
+------------------------
+1) Actualiza el sistema e instala Python y unzip:
+   sudo apt update && sudo apt upgrade -y
+   sudo apt install -y python3 python3-venv python3-pip unzip
+
+2) Sube kalshi-bot-v2.zip a tu servidor y descomprimelo:
+   unzip kalshi-bot-v2.zip
+   cd kalshi-bot-v2
+
+3) Crea el entorno virtual e instala las librerias:
+   python3 -m venv venv
+   source venv/bin/activate
+   pip install -r requirements.txt
+
+4) Prueba manual rapida:
+   export ADMIN_USER="admin"
+   export ADMIN_PASS="TuClaveSegura2026!"
+   uvicorn app:app --host 127.0.0.1 --port 8000
+
+5) Acceso seguro al Panel Admin:
+   - Si estas en el mismo PC: abre http://127.0.0.1:8000
+   - Si estas en un VPS remoto, abre un tunel SSH desde tu PC:
+     ssh -L 8000:127.0.0.1:8000 usuario@IP_DE_TU_SERVIDOR
+     Luego abre http://localhost:8000 en tu navegador.
+
+
+3. DEJARLO CORRIENDO 24/7 CON SYSTEMD
+-------------------------------------
+Crea el archivo de servicio:
+   sudo nano /etc/systemd/system/kalshi-bot.service
+
+Pega esto (cambia "ubuntu" por tu usuario real y cambia la clave):
+
+[Unit]
+Description=Kalshi Auto-Trading Bot v2
+After=network.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/kalshi-bot-v2
+Environment="ADMIN_USER=admin"
+Environment="ADMIN_PASS=TuClaveSegura2026!"
+ExecStart=/home/ubuntu/kalshi-bot-v2/venv/bin/uvicorn app:app --host 127.0.0.1 --port 8000
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+
+Activa y arranca el servicio:
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now kalshi-bot
+   sudo systemctl status kalshi-bot
+
+Para ver logs del sistema en vivo:
+   journalctl -u kalshi-bot -f
+
+
+4. CONFIGURACION RECOMENDADA PARA EMPEZAR (MODO DEMO)
+-----------------------------------------------------
+1) Modo de Operacion: Modo Prueba (Demo)
+2) Pega tu API Key ID y tu Clave Privada PEM del entorno Demo de Kalshi.
+3) Serie (Ticker): KXBTC15M (para BTC 15m) o KXETH15M (para ETH 15m).
+4) Motor de Estrategia: Auto - Hibrido (o Auto - Reversion si quieres
+   cazar cuotas baratas de 10c a 35c).
+5) Precio Min / Max Contrato:
+   - Para Reversion: Min 8c / Max 35c
+   - Para Hibrido o Tendencia: Min 15c / Max 65c
+6) Minutos Restantes: Min 3 / Max 12.
+7) Contratos / Trade: 5 o 10.
+8) Limite Diario ($): 25 o 50.
+9) Haz clic en "Guardar Configuracion" y luego en "Iniciar".
+10) Recarga el panel para ver la caja de "Analisis Tecnico en Vivo"
+    y confirmar que los indicadores y los logs funcionan sin errores.
