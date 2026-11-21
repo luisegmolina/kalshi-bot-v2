@@ -327,19 +327,20 @@
       </div>
     </section>
 
-    <!-- Gráfica Quant en Tiempo Real -->
-    <section id="quantChartSection" class="rounded-3xl border border-white/10 bg-[#0b0f17] p-5 shadow-2xl shadow-black/50 space-y-4">
+    <!-- Gráfica Quant en Tiempo Real — MODO PRO -->
+    <section id="quantChartSection" class="rounded-3xl border border-white/10 bg-[#0b0f17] p-5 shadow-2xl shadow-black/50 space-y-3">
       <div class="flex flex-wrap items-start justify-between gap-4">
         <div class="space-y-1">
           <div class="flex items-center gap-2">
             <span class="inline-flex h-2 w-2 rounded-full bg-amber-400 animate-pulse"></span>
-            <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">BTC 15m • Tiempo Real (WebSocket)</span>
+            <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400"><span id="qChartAsset">BTC</span> · Velas 1m · Tiempo Real (WebSocket)</span>
             <span id="qWsStatus" class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/25">LIVE</span>
           </div>
           <div class="flex flex-wrap items-baseline gap-3">
             <span id="qLiveBtcPrice" class="font-display text-3xl sm:text-4xl font-bold text-white tracking-tight tabular-nums">$--</span>
             <span id="qLiveDelta" class="text-sm font-mono font-semibold text-slate-400 tabular-nums">--</span>
           </div>
+          <p id="qOhlcLegend" class="text-[11px] font-mono text-slate-400">O -- · H -- · L -- · C -- · EMA5 -- · EMA15 --</p>
           <p id="quantChartMeta" class="text-xs text-slate-400">Target: -- • VWAP: --</p>
         </div>
 
@@ -352,8 +353,25 @@
         </div>
       </div>
 
-      <div class="relative h-64 sm:h-72 w-full rounded-2xl overflow-hidden bg-[#080b11] border border-white/5">
-        <canvas id="kalshiLiveCanvas" class="w-full h-full block"></canvas>
+      <!-- Controles pro: rango e indicadores -->
+      <div class="flex flex-wrap items-center gap-2 text-[11px]">
+        <div class="flex rounded-full bg-white/5 border border-white/10 overflow-hidden">
+          <button type="button" onclick="cambiarRangoQuant(45, this)" class="q-range-btn px-3 py-1.5 font-semibold bg-amber-500/20 text-amber-300">45m</button>
+          <button type="button" onclick="cambiarRangoQuant(120, this)" class="q-range-btn px-3 py-1.5 font-semibold text-slate-300 hover:bg-white/10">2h</button>
+        </div>
+        <button type="button" id="qToggleEma" onclick="toggleIndicadorQuant('ema')" class="px-2.5 py-1.5 rounded-full font-semibold bg-sky-500/15 text-sky-300 border border-sky-400/25">EMA 5/15 ✓</button>
+        <button type="button" id="qToggleBb" onclick="toggleIndicadorQuant('bb')" class="px-2.5 py-1.5 rounded-full font-semibold bg-fuchsia-500/15 text-fuchsia-300 border border-fuchsia-400/25">Bollinger ✓</button>
+        <button type="button" id="qToggleVol" onclick="toggleIndicadorQuant('vol')" class="px-2.5 py-1.5 rounded-full font-semibold bg-white/5 text-slate-300 border border-white/10">Volumen ✓</button>
+        <button type="button" id="qToggleRsi" onclick="toggleIndicadorQuant('rsi')" class="px-2.5 py-1.5 rounded-full font-semibold bg-white/5 text-slate-300 border border-white/10">RSI ✓</button>
+        <button type="button" id="qToggleTrades" onclick="toggleIndicadorQuant('trades')" class="px-2.5 py-1.5 rounded-full font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-400/25">Entradas ✓</button>
+        <span class="text-slate-500">Pasa el mouse sobre la gráfica para ver OHLC · clic para fijar el cursor</span>
+      </div>
+
+      <div class="relative h-80 sm:h-96 w-full rounded-2xl overflow-hidden bg-[#080b11] border border-white/5">
+        <canvas id="kalshiLiveCanvas" class="w-full h-full block cursor-crosshair"></canvas>
+      </div>
+      <div id="qRsiWrap" class="relative h-24 w-full rounded-2xl overflow-hidden bg-[#080b11] border border-white/5">
+        <canvas id="kalshiRsiCanvas" class="w-full h-full block cursor-crosshair"></canvas>
       </div>
     </section>
 
@@ -1384,18 +1402,58 @@
       });
     });
 
+    // ================= GRÁFICA PRO: velas 1m + EMA + Bollinger + Volumen + RSI =================
     window._kalshiChartState = {
-      points: [],
-      maxPoints: 240,
+      candles: [],        // {t (ms, inicio del minuto), o, h, l, c, v (BTC), ticks}
+      maxCandles: 180,
+      viewMinutes: 45,    // 45m o 120m
+      show: { ema: true, bb: true, vol: true, rsi: true, trades: true },
       target: null,
       vwap: null,
       regime: "",
       ticker: "",
+      product: "BTC-USD",
+      asset: "BTC",
       lastPrice: null,
       displayPrice: null,
       ws: null,
-      rafId: null
+      rafId: null,
+      seeded: false,
+      seedTries: 0,
+      hoverIdx: null,
+      hoverY: null,
+      pinnedIdx: null,
+      markers: [],        // {t, side, cents, ticker}
+      _geom: null,
+      _listeners: false
     };
+
+    function productoQuant() {
+      const inp = document.querySelector("[name=series_ticker]");
+      const s = (inp ? inp.value : "KXBTC15M").toUpperCase();
+      if (s.indexOf("ETH") !== -1) return { product: "ETH-USD", asset: "ETH" };
+      if (s.indexOf("SOL") !== -1) return { product: "SOL-USD", asset: "SOL" };
+      if (s.indexOf("XRP") !== -1) return { product: "XRP-USD", asset: "XRP" };
+      return { product: "BTC-USD", asset: "BTC" };
+    }
+
+    // Siembra inicial: velas reales de 1m de Coinbase (OHLCV) para tener historia
+    async function sembrarVelasQuant() {
+      const st = window._kalshiChartState;
+      try {
+        const res = await fetch("https://api.exchange.coinbase.com/products/" + st.product + "/candles?granularity=60");
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const rows = await res.json(); // [time, low, high, open, close, volume], descendente
+        const arr = rows.slice().reverse().map(function (r) {
+          return { t: r[0] * 1000, o: r[3], h: r[2], l: r[1], c: r[4], v: r[5], ticks: 0 };
+        });
+        st.candles = arr.slice(-st.maxCandles);
+        st.seeded = true;
+      } catch (e) {
+        st.seedTries++;
+        if (st.seedTries <= 3) setTimeout(sembrarVelasQuant, 10000);
+      }
+    }
 
     function conectarWebSocketBTC() {
       const st = window._kalshiChartState;
@@ -1405,7 +1463,7 @@
         const ws = new WebSocket("wss://ws-feed.exchange.coinbase.com");
         st.ws = ws;
         ws.onopen = () => {
-          ws.send(JSON.stringify({ type: "subscribe", product_ids: ["BTC-USD"], channels: ["ticker"] }));
+          ws.send(JSON.stringify({ type: "subscribe", product_ids: [st.product], channels: ["ticker", "matches"] }));
           if (badge) { badge.textContent = "LIVE WS"; badge.className = "text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/25"; }
         };
         ws.onmessage = (ev) => {
@@ -1413,8 +1471,9 @@
             const msg = JSON.parse(ev.data);
             if (msg.type === "ticker" && msg.price) {
               const price = parseFloat(msg.price);
-              if (!Number.isFinite(price)) return;
-              pushBtcTick(price);
+              if (Number.isFinite(price)) pushBtcTick(price);
+            } else if (msg.type === "match" && msg.price && msg.size) {
+              agregarVolumenMatch(parseFloat(msg.price), parseFloat(msg.size));
             }
           } catch (_) {}
         };
@@ -1426,20 +1485,27 @@
       } catch (_) {}
     }
 
+    function velaActualQuant(price) {
+      const st = window._kalshiChartState;
+      const bucket = Math.floor(Date.now() / 60000) * 60000;
+      let cur = st.candles[st.candles.length - 1];
+      if (!cur || cur.t !== bucket) {
+        cur = { t: bucket, o: price, h: price, l: price, c: price, v: 0, ticks: 0 };
+        st.candles.push(cur);
+        if (st.candles.length > st.maxCandles) st.candles.shift();
+      }
+      return cur;
+    }
+
     function pushBtcTick(price) {
       const st = window._kalshiChartState;
-      const now = Date.now();
       st.lastPrice = price;
       if (st.displayPrice == null) st.displayPrice = price;
-
-      const last = st.points[st.points.length - 1];
-      if (!last || now - last.t >= 200 || Math.abs(price - last.p) >= 0.5) {
-        st.points.push({ t: now, p: price });
-        if (st.points.length > st.maxPoints) st.points.shift();
-      } else {
-        last.p = price;
-        last.t = now;
-      }
+      const cur = velaActualQuant(price);
+      cur.h = Math.max(cur.h, price);
+      cur.l = Math.min(cur.l, price);
+      cur.c = price;
+      cur.ticks = (cur.ticks || 0) + 1;
 
       const priceEl = document.getElementById("qLiveBtcPrice");
       if (priceEl) {
@@ -1454,173 +1520,528 @@
       }
     }
 
-    function renderKalshiCanvas() {
-      const st = window._kalshiChartState;
-      const canvas = document.getElementById("kalshiLiveCanvas");
-      if (canvas) {
-        const dpr = window.devicePixelRatio || 1;
-        const rect = canvas.getBoundingClientRect();
-        if (rect.width > 0 && rect.height > 0) {
-          const w = Math.round(rect.width * dpr);
-          const h = Math.round(rect.height * dpr);
-          if (canvas.width !== w || canvas.height !== h) {
-            canvas.width = w;
-            canvas.height = h;
-          }
-          const ctx = canvas.getContext("2d");
-          ctx.save();
-          ctx.scale(dpr, dpr);
-          const W = rect.width;
-          const H = rect.height;
-          const padL = 12, padR = 76, padT = 18, padB = 18;
-          const plotW = W - padL - padR;
-          const plotH = H - padT - padB;
+    // Volumen real (BTC negociado) del canal "matches" de Coinbase
+    function agregarVolumenMatch(price, size) {
+      if (!Number.isFinite(price) || !Number.isFinite(size) || size <= 0) return;
+      const cur = velaActualQuant(price);
+      cur.v = (cur.v || 0) + size;
+    }
 
-          ctx.clearRect(0, 0, W, H);
+    // ---- Indicadores (se calculan en el navegador sobre las mismas velas 1m) ----
+    function emaSeries(vals, period) {
+      const k = 2 / (period + 1);
+      const out = new Array(vals.length).fill(null);
+      let prev = null;
+      for (let i = 0; i < vals.length; i++) {
+        if (vals[i] == null) continue;
+        prev = prev == null ? vals[i] : vals[i] * k + prev * (1 - k);
+        out[i] = prev;
+      }
+      return out;
+    }
 
-          if (st.lastPrice != null && st.displayPrice != null) {
-            st.displayPrice += (st.lastPrice - st.displayPrice) * 0.25;
-          }
+    function bollingerSeries(closes, period, mult) {
+      period = period || 20; mult = mult || 2;
+      const up = [], mid = [], dn = [];
+      for (let i = 0; i < closes.length; i++) {
+        if (i < period - 1) { up.push(null); mid.push(null); dn.push(null); continue; }
+        const w = closes.slice(i - period + 1, i + 1);
+        const m = w.reduce(function (a, b) { return a + b; }, 0) / period;
+        const sd = Math.sqrt(w.reduce(function (a, b) { return a + (b - m) * (b - m); }, 0) / period);
+        mid.push(m); up.push(m + mult * sd); dn.push(m - mult * sd);
+      }
+      return { up: up, mid: mid, dn: dn };
+    }
 
-          const pts = st.points;
-          if (pts.length >= 2) {
-            const vals = pts.map(x => x.p);
-            if (st.target != null) vals.push(st.target);
-            if (st.vwap != null) vals.push(st.vwap);
-            let minP = Math.min(...vals);
-            let maxP = Math.max(...vals);
-            const span = Math.max(maxP - minP, 12);
-            minP -= span * 0.14;
-            maxP += span * 0.14;
-
-            const yOf = (p) => padT + plotH - ((p - minP) / (maxP - minP)) * plotH;
-            const xOf = (i) => padL + (i / Math.max(pts.length - 1, 1)) * (plotW - 10);
-
-            // Guías horizontales sutiles + precios a la derecha
-            ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
-            ctx.textAlign = "left";
-            ctx.textBaseline = "middle";
-            for (let g = 0; g <= 3; g++) {
-              const frac = g / 3;
-              const priceLbl = maxP - frac * (maxP - minP);
-              const gy = padT + frac * plotH;
-              ctx.strokeStyle = "rgba(255,255,255,0.04)";
-              ctx.lineWidth = 1;
-              ctx.beginPath();
-              ctx.moveTo(padL, gy);
-              ctx.lineTo(W - padR, gy);
-              ctx.stroke();
-              ctx.fillStyle = "rgba(148,163,184,0.65)";
-              ctx.fillText("$" + priceLbl.toLocaleString("en-US", { maximumFractionDigits: 0 }), W - padR + 8, gy);
-            }
-
-            // Línea VWAP muy sutil
-            if (st.vwap != null) {
-              const vy = yOf(st.vwap);
-              ctx.save();
-              ctx.setLineDash([3, 4]);
-              ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
-              ctx.lineWidth = 1;
-              ctx.beginPath();
-              ctx.moveTo(padL, vy);
-              ctx.lineTo(W - padR, vy);
-              ctx.stroke();
-              ctx.restore();
-            }
-
-            // Línea TARGET estilo Kalshi
-            if (st.target != null) {
-              const ty = yOf(st.target);
-              ctx.save();
-              ctx.setLineDash([4, 4]);
-              ctx.strokeStyle = "rgba(148, 163, 184, 0.55)";
-              ctx.lineWidth = 1.2;
-              ctx.beginPath();
-              ctx.moveTo(padL, ty);
-              ctx.lineTo(W - padR, ty);
-              ctx.stroke();
-              ctx.restore();
-
-              ctx.fillStyle = "rgba(148, 163, 184, 0.85)";
-              ctx.font = "bold 9px ui-sans-serif, system-ui, sans-serif";
-              ctx.fillText("TARGET", padL + 6, ty - 8);
-            }
-
-            // Degradado bajo la línea naranja
-            const grad = ctx.createLinearGradient(0, padT, 0, padT + plotH);
-            grad.addColorStop(0, "rgba(245, 158, 11, 0.22)");
-            grad.addColorStop(1, "rgba(245, 158, 11, 0.0)");
-
-            ctx.beginPath();
-            for (let i = 0; i < pts.length; i++) {
-              const x = xOf(i);
-              const y = yOf(i === pts.length - 1 && st.displayPrice != null ? st.displayPrice : pts[i].p);
-              if (i === 0) ctx.moveTo(x, y);
-              else ctx.lineTo(x, y);
-            }
-            const lastX = xOf(pts.length - 1);
-            const lastY = yOf(st.displayPrice != null ? st.displayPrice : pts[pts.length - 1].p);
-
-            ctx.save();
-            ctx.lineTo(lastX, padT + plotH);
-            ctx.lineTo(xOf(0), padT + plotH);
-            ctx.closePath();
-            ctx.fillStyle = grad;
-            ctx.fill();
-            ctx.restore();
-
-            // Línea principal brillante estilo Kalshi
-            ctx.save();
-            ctx.strokeStyle = "#f59e0b";
-            ctx.lineWidth = 2.2;
-            ctx.lineJoin = "round";
-            ctx.lineCap = "round";
-            ctx.shadowColor = "rgba(245, 158, 11, 0.5)";
-            ctx.shadowBlur = 8;
-            ctx.beginPath();
-            for (let i = 0; i < pts.length; i++) {
-              const x = xOf(i);
-              const y = yOf(i === pts.length - 1 && st.displayPrice != null ? st.displayPrice : pts[i].p);
-              if (i === 0) ctx.moveTo(x, y);
-              else ctx.lineTo(x, y);
-            }
-            ctx.stroke();
-            ctx.restore();
-
-            // Punto pulsante en la punta
-            const pulse = (Math.sin(Date.now() / 220) + 1) * 0.5;
-            ctx.beginPath();
-            ctx.arc(lastX, lastY, 4 + pulse * 5, 0, Math.PI * 2);
-            ctx.fillStyle = "rgba(245, 158, 11, " + (0.35 - pulse * 0.25) + ")";
-            ctx.fill();
-
-            ctx.beginPath();
-            ctx.arc(lastX, lastY, 3.8, 0, Math.PI * 2);
-            ctx.fillStyle = "#fbbf24";
-            ctx.fill();
-            ctx.strokeStyle = "#0b0f17";
-            ctx.lineWidth = 1.5;
-            ctx.stroke();
-          } else {
-            ctx.fillStyle = "rgba(148,163,184,0.6)";
-            ctx.font = "12px ui-sans-serif, system-ui, sans-serif";
-            ctx.textAlign = "center";
-            ctx.fillText("Conectando stream en tiempo real de BTC-USD...", W / 2, H / 2);
-          }
-          ctx.restore();
+    function rsiSeries(closes, period) {
+      period = period || 14;
+      const out = new Array(closes.length).fill(null);
+      let gain = 0, loss = 0;
+      for (let i = 1; i < closes.length; i++) {
+        const ch = closes[i] - closes[i - 1];
+        const g = Math.max(ch, 0), l = Math.max(-ch, 0);
+        if (i <= period) {
+          gain += g; loss += l;
+          if (i === period) { const rs = (gain === 0 && loss === 0) ? 1 : (loss === 0 ? 100 : gain / loss); out[i] = 100 - 100 / (1 + rs); }
+        } else {
+          gain = (gain * (period - 1) + g) / period;
+          loss = (loss * (period - 1) + l) / period;
+          const rs = (gain === 0 && loss === 0) ? 1 : (loss === 0 ? 100 : gain / loss);
+          out[i] = 100 - 100 / (1 + rs);
         }
       }
+      return out;
+    }
+
+    function fmtPrecio(p) {
+      return "$" + Number(p).toLocaleString("en-US", { maximumFractionDigits: 0 });
+    }
+
+    function fmtHora(t) {
+      return new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+    }
+
+    function prepararCanvas(canvas) {
+      if (!canvas) return null;
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      const w = Math.round(rect.width * dpr);
+      const h = Math.round(rect.height * dpr);
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return { ctx: ctx, W: rect.width, H: rect.height };
+    }
+
+    function renderKalshiCanvas() {
+      const st = window._kalshiChartState;
+      const prep = prepararCanvas(document.getElementById("kalshiLiveCanvas"));
+      if (prep) {
+        const ctx = prep.ctx, W = prep.W, H = prep.H;
+        ctx.clearRect(0, 0, W, H);
+
+        if (st.lastPrice != null && st.displayPrice != null) {
+          st.displayPrice += (st.lastPrice - st.displayPrice) * 0.25;
+        }
+
+        const all = st.candles;
+        if (all.length < 2) {
+          ctx.fillStyle = "rgba(148,163,184,0.6)";
+          ctx.font = "12px ui-sans-serif, system-ui, sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText(st.seedTries > 0 ? "Conectando stream en tiempo real..." : "Cargando velas de 1 minuto...", W / 2, H / 2);
+        } else {
+          const vis = all.slice(-st.viewMinutes);
+          const closes = vis.map(function (c) { return c.c; });
+          const ema5 = emaSeries(closes, 5);
+          const ema15 = emaSeries(closes, 15);
+          const bb = bollingerSeries(closes, 20, 2);
+          const rsi = rsiSeries(closes, 14);
+
+          const padL = 8, padR = 78, padT = 16, padB = 20;
+          const showVol = st.show.vol;
+          const volH = showVol ? Math.round((H - padT - padB) * 0.22) : 0;
+          const priceH = (H - padT - padB) - volH - (showVol ? 8 : 0);
+          const volTop = padT + priceH + (showVol ? 8 : 0);
+          const plotW = W - padL - padR;
+          const slot = plotW / vis.length;
+
+          let minP = Infinity, maxP = -Infinity, maxV = 0;
+          vis.forEach(function (c) { if (c.l < minP) minP = c.l; if (c.h > maxP) maxP = c.h; if ((c.v || 0) > maxV) maxV = c.v || 0; });
+          if (st.target != null) { minP = Math.min(minP, st.target); maxP = Math.max(maxP, st.target); }
+          if (st.vwap != null) { minP = Math.min(minP, st.vwap); maxP = Math.max(maxP, st.vwap); }
+          if (st.show.bb) {
+            bb.up.forEach(function (v) { if (v != null) { minP = Math.min(minP, v); maxP = Math.max(maxP, v); } });
+            bb.dn.forEach(function (v) { if (v != null) { minP = Math.min(minP, v); maxP = Math.max(maxP, v); } });
+          }
+          const span = Math.max(maxP - minP, 12);
+          minP -= span * 0.08;
+          maxP += span * 0.08;
+
+          const yOf = function (p) { return padT + priceH - ((p - minP) / (maxP - minP)) * priceH; };
+          const xOf = function (i) { return padL + (i + 0.5) * slot; };
+          const priceAtY = function (y) { return minP + ((padT + priceH - y) / priceH) * (maxP - minP); };
+
+          // Zonas de ganancia/pérdida respecto al Target (YES gana arriba)
+          if (st.target != null) {
+            const ty = yOf(st.target);
+            ctx.fillStyle = "rgba(16,185,129,0.05)";
+            ctx.fillRect(padL, padT, plotW, Math.max(0, ty - padT));
+            ctx.fillStyle = "rgba(244,63,94,0.05)";
+            ctx.fillRect(padL, ty, plotW, Math.max(0, padT + priceH - ty));
+          }
+
+          // Rejilla + precios a la derecha
+          ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          for (let g = 0; g <= 3; g++) {
+            const frac = g / 3;
+            const priceLbl = maxP - frac * (maxP - minP);
+            const gy = padT + frac * priceH;
+            ctx.strokeStyle = "rgba(255,255,255,0.05)";
+            ctx.lineWidth = 1;
+            ctx.beginPath(); ctx.moveTo(padL, gy); ctx.lineTo(W - padR, gy); ctx.stroke();
+            ctx.fillStyle = "rgba(148,163,184,0.7)";
+            ctx.fillText(fmtPrecio(priceLbl), W - padR + 8, gy);
+          }
+
+          // Eje de tiempo (HH:MM)
+          ctx.fillStyle = "rgba(148,163,184,0.55)";
+          ctx.textAlign = "center";
+          const step = Math.max(1, Math.floor(vis.length / 6));
+          for (let i = 0; i < vis.length; i += step) {
+            ctx.fillText(fmtHora(vis[i].t), xOf(i), H - 8);
+          }
+
+          // Bollinger: banda + líneas
+          if (st.show.bb) {
+            ctx.beginPath();
+            let started = false;
+            for (let i = 0; i < vis.length; i++) {
+              if (bb.up[i] == null) continue;
+              const x = xOf(i), y = yOf(bb.up[i]);
+              if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+            }
+            for (let i = vis.length - 1; i >= 0; i--) {
+              if (bb.dn[i] == null) continue;
+              ctx.lineTo(xOf(i), yOf(bb.dn[i]));
+            }
+            ctx.closePath();
+            ctx.fillStyle = "rgba(217,70,239,0.05)";
+            ctx.fill();
+            [["up", "rgba(217,70,239,0.45)"], ["dn", "rgba(217,70,239,0.45)"]].forEach(function (pair) {
+              ctx.beginPath();
+              let st2 = false;
+              for (let i = 0; i < vis.length; i++) {
+                const v = bb[pair[0]][i];
+                if (v == null) continue;
+                const x = xOf(i), y = yOf(v);
+                if (!st2) { ctx.moveTo(x, y); st2 = true; } else ctx.lineTo(x, y);
+              }
+              ctx.strokeStyle = pair[1];
+              ctx.lineWidth = 1;
+              ctx.stroke();
+            });
+          }
+
+          // VWAP
+          if (st.vwap != null) {
+            const vy = yOf(st.vwap);
+            ctx.save();
+            ctx.setLineDash([3, 4]);
+            ctx.strokeStyle = "rgba(56,189,248,0.5)";
+            ctx.lineWidth = 1;
+            ctx.beginPath(); ctx.moveTo(padL, vy); ctx.lineTo(W - padR, vy); ctx.stroke();
+            ctx.restore();
+            ctx.fillStyle = "rgba(56,189,248,0.85)";
+            ctx.font = "bold 9px ui-sans-serif, system-ui, sans-serif";
+            ctx.textAlign = "left";
+            ctx.fillText("VWAP", padL + 6, vy - 8);
+          }
+
+          // TARGET
+          if (st.target != null) {
+            const ty = yOf(st.target);
+            ctx.save();
+            ctx.setLineDash([4, 4]);
+            ctx.strokeStyle = "rgba(226,232,240,0.7)";
+            ctx.lineWidth = 1.2;
+            ctx.beginPath(); ctx.moveTo(padL, ty); ctx.lineTo(W - padR, ty); ctx.stroke();
+            ctx.restore();
+            ctx.fillStyle = "rgba(226,232,240,0.9)";
+            ctx.font = "bold 9px ui-sans-serif, system-ui, sans-serif";
+            ctx.textAlign = "left";
+            ctx.fillText("TARGET " + fmtPrecio(st.target), padL + 6, ty - 8);
+          }
+
+          // EMA 5 / EMA 15
+          function dibujarLinea(serie, color, ancho) {
+            ctx.beginPath();
+            let started = false;
+            for (let i = 0; i < vis.length; i++) {
+              const v = serie[i];
+              if (v == null) continue;
+              const x = xOf(i), y = yOf(v);
+              if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+            }
+            ctx.strokeStyle = color;
+            ctx.lineWidth = ancho;
+            ctx.lineJoin = "round";
+            ctx.stroke();
+          }
+          if (st.show.ema) {
+            dibujarLinea(ema5, "rgba(56,189,248,0.9)", 1.5);
+            dibujarLinea(ema15, "rgba(245,158,11,0.9)", 1.5);
+          }
+
+          // Velas
+          const bodyW = Math.max(2, slot * 0.62);
+          vis.forEach(function (c, i) {
+            const up = c.c >= c.o;
+            const col = up ? "#10b981" : "#f43f5e";
+            const x = xOf(i);
+            ctx.strokeStyle = col;
+            ctx.lineWidth = 1;
+            ctx.beginPath(); ctx.moveTo(x, yOf(c.h)); ctx.lineTo(x, yOf(c.l)); ctx.stroke();
+            const yO = yOf(c.o), yC = yOf(c.c);
+            ctx.fillStyle = col;
+            const top = Math.min(yO, yC);
+            const hgt = Math.max(1.5, Math.abs(yC - yO));
+            ctx.fillRect(x - bodyW / 2, top, bodyW, hgt);
+          });
+
+          // Volumen (barras en la parte inferior)
+          if (showVol && maxV > 0) {
+            ctx.font = "9px ui-sans-serif, system-ui, sans-serif";
+            ctx.fillStyle = "rgba(148,163,184,0.6)";
+            ctx.textAlign = "left";
+            ctx.fillText("Vol (BTC)", padL + 2, volTop + 9);
+            vis.forEach(function (c, i) {
+              const up = c.c >= c.o;
+              const bh = Math.max(1, ((c.v || 0) / maxV) * (volH - 12));
+              ctx.fillStyle = up ? "rgba(16,185,129,0.45)" : "rgba(244,63,94,0.45)";
+              ctx.fillRect(xOf(i) - bodyW / 2, volTop + volH - bh, bodyW, bh);
+            });
+          }
+
+          // Marcadores de entradas del bot (▲ YES / ▼ NO sobre la vela de la hora del trade)
+          if (st.show.trades && st.markers.length) {
+            ctx.font = "bold 10px ui-sans-serif, system-ui, sans-serif";
+            st.markers.forEach(function (m) {
+              let idx = -1;
+              for (let i = vis.length - 1; i >= 0; i--) {
+                if (vis[i].t <= m.t) { idx = i; break; }
+              }
+              if (idx < 0) return;
+              const c = vis[idx];
+              const x = xOf(idx);
+              const isYes = String(m.side).toLowerCase() === "yes";
+              const col = isYes ? "#10b981" : "#f43f5e";
+              const y = isYes ? yOf(c.l) + 12 : yOf(c.h) - 12;
+              ctx.fillStyle = col;
+              ctx.beginPath();
+              if (isYes) { ctx.moveTo(x, y - 5); ctx.lineTo(x - 5, y + 4); ctx.lineTo(x + 5, y + 4); }
+              else { ctx.moveTo(x, y + 5); ctx.lineTo(x - 5, y - 4); ctx.lineTo(x + 5, y - 4); }
+              ctx.closePath();
+              ctx.fill();
+              ctx.textAlign = "left";
+              ctx.fillText(m.cents + "¢", x + 7, y + 3);
+            });
+          }
+
+          // Último precio: línea + etiqueta en el eje derecho
+          if (st.displayPrice != null) {
+            const ly = yOf(st.displayPrice);
+            const lastC = vis[vis.length - 1];
+            const up = st.displayPrice >= (lastC ? lastC.o : st.displayPrice);
+            const col = up ? "#10b981" : "#f43f5e";
+            ctx.save();
+            ctx.setLineDash([2, 3]);
+            ctx.strokeStyle = col;
+            ctx.globalAlpha = 0.7;
+            ctx.lineWidth = 1;
+            ctx.beginPath(); ctx.moveTo(padL, ly); ctx.lineTo(W - padR, ly); ctx.stroke();
+            ctx.restore();
+            ctx.fillStyle = col;
+            const lbl = fmtPrecio(st.displayPrice);
+            ctx.font = "bold 10px ui-monospace, monospace";
+            const tw = ctx.measureText(lbl).width + 10;
+            ctx.beginPath();
+            ctx.roundRect(W - padR + 2, ly - 8, tw, 16, 4);
+            ctx.fill();
+            ctx.fillStyle = "#0b0f17";
+            ctx.textAlign = "left";
+            ctx.fillText(lbl, W - padR + 7, ly + 0.5);
+          }
+
+          // Crosshair (mouse o clic fijado)
+          const effIdx = st.pinnedIdx != null ? st.pinnedIdx : st.hoverIdx;
+          if (effIdx != null && vis[effIdx]) {
+            const cx = xOf(effIdx);
+            ctx.save();
+            ctx.setLineDash([3, 3]);
+            ctx.strokeStyle = "rgba(226,232,240,0.4)";
+            ctx.lineWidth = 1;
+            ctx.beginPath(); ctx.moveTo(cx, padT); ctx.lineTo(cx, padT + priceH); ctx.stroke();
+            if (st.hoverY != null && st.hoverY >= padT && st.hoverY <= padT + priceH) {
+              ctx.beginPath(); ctx.moveTo(padL, st.hoverY); ctx.lineTo(W - padR, st.hoverY); ctx.stroke();
+              const hp = priceAtY(st.hoverY);
+              ctx.fillStyle = "rgba(226,232,240,0.85)";
+              ctx.font = "10px ui-monospace, monospace";
+              ctx.fillText(fmtPrecio(hp), W - padR + 8, st.hoverY);
+            }
+            ctx.restore();
+          }
+
+          // Leyenda OHLC de la vela bajo el cursor (o la última)
+          const li = effIdx != null ? effIdx : vis.length - 1;
+          const lc = vis[li];
+          const leg = document.getElementById("qOhlcLegend");
+          if (leg && lc) {
+            const e5 = ema5[li] != null ? " · EMA5 " + fmtPrecio(ema5[li]) : "";
+            const e15 = ema15[li] != null ? " · EMA15 " + fmtPrecio(ema15[li]) : "";
+            const r = rsi[li] != null ? " · RSI " + rsi[li].toFixed(1) : "";
+            leg.textContent = fmtHora(lc.t) + "  O " + fmtPrecio(lc.o) + " · H " + fmtPrecio(lc.h) + " · L " + fmtPrecio(lc.l) + " · C " + fmtPrecio(lc.c) + e5 + e15 + r;
+          }
+
+          st._geom = { padL: padL, padR: padR, padT: padT, padB: padB, slot: slot, vis: vis, yOf: yOf, minP: minP, maxP: maxP, priceH: priceH };
+        }
+      }
+      renderRsiCanvas();
       st.rafId = requestAnimationFrame(renderKalshiCanvas);
+    }
+
+    function renderRsiCanvas() {
+      const st = window._kalshiChartState;
+      if (!st.show.rsi) return;
+      const prep = prepararCanvas(document.getElementById("kalshiRsiCanvas"));
+      if (!prep) return;
+      const ctx = prep.ctx, W = prep.W, H = prep.H;
+      ctx.clearRect(0, 0, W, H);
+      const all = st.candles;
+      if (all.length < 16) {
+        ctx.fillStyle = "rgba(148,163,184,0.6)";
+        ctx.font = "11px ui-sans-serif, system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("RSI (14) — esperando velas...", W / 2, H / 2);
+        return;
+      }
+      const vis = all.slice(-st.viewMinutes);
+      const closes = vis.map(function (c) { return c.c; });
+      const rsi = rsiSeries(closes, 14);
+      const padL = 8, padR = 78, padT = 8, padB = 8;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+      const slot = plotW / vis.length;
+      const xOf = function (i) { return padL + (i + 0.5) * slot; };
+      const yOf = function (v) { return padT + (1 - v / 100) * plotH; };
+
+      // Zonas sobrecompra / sobreventa
+      ctx.fillStyle = "rgba(244,63,94,0.07)";
+      ctx.fillRect(padL, yOf(100), plotW, yOf(72) - yOf(100));
+      ctx.fillStyle = "rgba(16,185,129,0.07)";
+      ctx.fillRect(padL, yOf(28), plotW, yOf(0) - yOf(28));
+
+      ctx.font = "9px ui-monospace, monospace";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      [30, 50, 70].forEach(function (lvl) {
+        const gy = yOf(lvl);
+        ctx.strokeStyle = "rgba(255,255,255,0.06)";
+        ctx.beginPath(); ctx.moveTo(padL, gy); ctx.lineTo(W - padR, gy); ctx.stroke();
+        ctx.fillStyle = "rgba(148,163,184,0.6)";
+        ctx.fillText(String(lvl), W - padR + 8, gy);
+      });
+      ctx.fillStyle = "rgba(148,163,184,0.6)";
+      ctx.fillText("RSI 14", padL + 4, padT + 6);
+
+      ctx.beginPath();
+      let started = false;
+      for (let i = 0; i < vis.length; i++) {
+        const v = rsi[i];
+        if (v == null) continue;
+        const x = xOf(i), y = yOf(v);
+        if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = "#d946ef";
+      ctx.lineWidth = 1.5;
+      ctx.lineJoin = "round";
+      ctx.stroke();
+
+      const last = rsi[rsi.length - 1];
+      if (last != null) {
+        const ly = yOf(last);
+        const col = last >= 72 ? "#f43f5e" : (last <= 28 ? "#10b981" : "#d946ef");
+        ctx.fillStyle = col;
+        ctx.font = "bold 10px ui-monospace, monospace";
+        const lbl = last.toFixed(1);
+        const tw = ctx.measureText(lbl).width + 10;
+        ctx.beginPath();
+        ctx.roundRect(W - padR + 2, ly - 8, tw, 16, 4);
+        ctx.fill();
+        ctx.fillStyle = "#0b0f17";
+        ctx.fillText(lbl, W - padR + 7, ly + 0.5);
+      }
+
+      const effIdx = st.pinnedIdx != null ? st.pinnedIdx : st.hoverIdx;
+      if (effIdx != null && vis[effIdx]) {
+        const cx = xOf(effIdx);
+        ctx.save();
+        ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = "rgba(226,232,240,0.4)";
+        ctx.beginPath(); ctx.moveTo(cx, padT); ctx.lineTo(cx, padT + plotH); ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    function moverCursorQuant(ev) {
+      const st = window._kalshiChartState;
+      const g = st._geom;
+      if (!g || !g.vis || !g.vis.length) return;
+      const canvas = ev.currentTarget;
+      const rect = canvas.getBoundingClientRect();
+      const x = ev.clientX - rect.left;
+      const y = ev.clientY - rect.top;
+      const i = Math.round((x - g.padL) / g.slot - 0.5);
+      st.hoverIdx = Math.max(0, Math.min(g.vis.length - 1, i));
+      st.hoverY = y;
+    }
+
+    function fijarCursorQuant(ev) {
+      const st = window._kalshiChartState;
+      moverCursorQuant(ev);
+      if (st.pinnedIdx != null && st.pinnedIdx === st.hoverIdx) st.pinnedIdx = null;
+      else st.pinnedIdx = st.hoverIdx;
+    }
+
+    function salirCursorQuant() {
+      const st = window._kalshiChartState;
+      if (st.pinnedIdx == null) { st.hoverIdx = null; st.hoverY = null; }
     }
 
     function initQuantChart() {
       const st = window._kalshiChartState;
+      const prod = productoQuant();
+      st.product = prod.product;
+      st.asset = prod.asset;
+      const assetEl = document.getElementById("qChartAsset");
+      if (assetEl) assetEl.textContent = st.asset;
+      if (!st.seeded && st.seedTries === 0) sembrarVelasQuant();
       conectarWebSocketBTC();
+      if (!st._listeners) {
+        st._listeners = true;
+        ["kalshiLiveCanvas", "kalshiRsiCanvas"].forEach(function (id) {
+          const cv = document.getElementById(id);
+          if (!cv) return;
+          cv.addEventListener("mousemove", moverCursorQuant);
+          cv.addEventListener("mouseleave", salirCursorQuant);
+          cv.addEventListener("click", fijarCursorQuant);
+          cv.addEventListener("touchmove", function (ev) {
+            if (ev.touches && ev.touches[0]) {
+              moverCursorQuant({ currentTarget: cv, clientX: ev.touches[0].clientX, clientY: ev.touches[0].clientY });
+            }
+          }, { passive: true });
+        });
+      }
       if (!st.rafId) st.rafId = requestAnimationFrame(renderKalshiCanvas);
     }
 
     function limpiarGraficaQuant() {
-      window._kalshiChartState.points = [];
+      const st = window._kalshiChartState;
+      st.candles = [];
+      st.markers = [];
+      st.seeded = false;
+      st.seedTries = 0;
+      st.pinnedIdx = null;
+      st.hoverIdx = null;
+      sembrarVelasQuant();
+    }
+
+    function cambiarRangoQuant(min, btn) {
+      const st = window._kalshiChartState;
+      st.viewMinutes = min;
+      document.querySelectorAll(".q-range-btn").forEach(function (b) {
+        b.className = "q-range-btn px-3 py-1.5 font-semibold text-slate-300 hover:bg-white/10";
+      });
+      if (btn) btn.className = "q-range-btn px-3 py-1.5 font-semibold bg-amber-500/20 text-amber-300";
+    }
+
+    function toggleIndicadorQuant(key) {
+      const st = window._kalshiChartState;
+      st.show[key] = !st.show[key];
+      const btn = document.getElementById("qToggle" + key.charAt(0).toUpperCase() + key.slice(1));
+      if (btn) {
+        const on = st.show[key];
+        btn.textContent = btn.textContent.replace(on ? " —" : " ✓", on ? " ✓" : " —");
+        if (!on) btn.classList.add("opacity-50");
+        else btn.classList.remove("opacity-50");
+      }
+      if (key === "rsi") {
+        const wrap = document.getElementById("qRsiWrap");
+        if (wrap) wrap.classList.toggle("hidden", !st.show.rsi);
+      }
     }
 
     function actualizarGraficaQuant(data) {
@@ -1643,7 +2064,22 @@
       if (a.ticker || data.ticker) st.ticker = a.ticker || data.ticker;
 
       // Fallback si el WebSocket aún no ha recibido el primer tick
-      if (spot != null && st.points.length === 0) pushBtcTick(Number(spot));
+      if (spot != null && st.candles.length === 0) pushBtcTick(Number(spot));
+
+      // Marcadores de entradas del bot (del historial de trades)
+      if (Array.isArray(data.trades)) {
+        const seen = {};
+        st.markers.forEach(function (m) { seen[m.key] = true; });
+        data.trades.forEach(function (t) {
+          const key = t.client_order_id || (t.created_at + "|" + t.ticker);
+          if (seen[key]) return;
+          const ts = Date.parse(String(t.created_at).replace(" ", "T") + "Z");
+          if (!Number.isFinite(ts)) return;
+          seen[key] = true;
+          st.markers.push({ key: key, t: ts, side: t.side, cents: t.price_cents, ticker: t.ticker });
+        });
+        if (st.markers.length > 50) st.markers = st.markers.slice(-50);
+      }
 
       const meta = document.getElementById("quantChartMeta");
       if (meta) {
