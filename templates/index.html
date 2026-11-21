@@ -456,7 +456,7 @@
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5">
-              <label class="text-xs font-medium text-slate-300">API Key ID <button type="button" title="Identificador público de tu API Key creada en el panel de Kalshi." onclick="alert('API Key ID: Identificador público de tu API Key creada en el panel de Kalshi.')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
+              <label class="text-xs font-medium text-slate-300">API Key ID <button type="button" title="Identificador público de tu API Key creada en el panel de Kalshi." onclick="showModalInfo(\'Ayuda del parámetro\', \'API Key ID: Identificador público de tu API Key creada en el panel de Kalshi.\')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
               <button type="button" class="help-btn" onclick="openHelp('api_key_id')">?</button>
             </div>
             <input type="text" name="api_key_id" value="{{ cfg.api_key_id }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm font-mono outline-none focus:border-sky-400/60" placeholder="ej. a1b2c3d4-..." />
@@ -464,7 +464,7 @@
         </div>
         <div class="mt-4">
           <div class="flex items-center justify-between mb-1.5">
-            <label class="text-xs font-medium text-slate-300">Clave Privada PEM <span class="text-slate-500 font-normal">(déjalo vacío para mantener la guardada)</span> <button type="button" title="Tu clave privada RSA en formato PEM. Si ya la guardaste, déjalo vacío para mantenerla." onclick="alert('Clave Privada PEM: Tu clave privada RSA en formato PEM. Si ya la guardaste, déjalo vacío para mantenerla.')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
+            <label class="text-xs font-medium text-slate-300">Clave Privada PEM <span class="text-slate-500 font-normal">(déjalo vacío para mantener la guardada)</span> <button type="button" title="Tu clave privada RSA en formato PEM. Si ya la guardaste, déjalo vacío para mantenerla." onclick="showModalInfo(\'Ayuda del parámetro\', \'Clave Privada PEM: Tu clave privada RSA en formato PEM. Si ya la guardaste, déjalo vacío para mantenerla.\')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
             <button type="button" class="help-btn" onclick="openHelp('private_key_pem')">?</button>
           </div>
           <textarea name="private_key_pem" rows="3" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 font-mono text-xs outline-none focus:border-sky-400/60" placeholder="-----BEGIN PRIVATE KEY-----&#10;...&#10;-----END PRIVATE KEY-----"></textarea>
@@ -477,14 +477,14 @@
         <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
           <div>
             <div class="flex items-center justify-between mb-1.5">
-              <label class="text-xs font-medium text-slate-300">Serie (Ticker) <button type="button" title="Serie de contratos de Kalshi a operar (ej. KXBTC15M para Bitcoin 15 minutos)." onclick="alert('Serie (Ticker): Serie de contratos de Kalshi a operar (ej. KXBTC15M para Bitcoin 15 minutos).')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
+              <label class="text-xs font-medium text-slate-300">Serie (Ticker) <button type="button" title="Serie de contratos de Kalshi a operar (ej. KXBTC15M para Bitcoin 15 minutos)." onclick="showModalInfo(\'Ayuda del parámetro\', \'Serie (Ticker): Serie de contratos de Kalshi a operar (ej. KXBTC15M para Bitcoin 15 minutos).\')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
               <button type="button" class="help-btn" onclick="openHelp('series_ticker')">?</button>
             </div>
             <input type="text" name="series_ticker" value="{{ cfg.series_ticker }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm font-mono outline-none focus:border-sky-400/60" />
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5">
-              <label class="text-xs font-medium text-slate-300">Motor de Estrategia <button type="button" title="Algoritmo que decide las entradas. Pro Contexto combina +EV, tendencia y confluencias." onclick="alert('Motor de Estrategia: Algoritmo que decide las entradas. Pro Contexto combina +EV, tendencia y confluencias.')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
+              <label class="text-xs font-medium text-slate-300">Motor de Estrategia <button type="button" title="Algoritmo que decide las entradas. Pro Contexto combina +EV, tendencia y confluencias." onclick="showModalInfo(\'Ayuda del parámetro\', \'Motor de Estrategia: Algoritmo que decide las entradas. Pro Contexto combina +EV, tendencia y confluencias.\')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
               <button type="button" class="help-btn" onclick="openHelp('strategy_mode')">?</button>
             </div>
             <select name="strategy_mode" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60">
@@ -497,21 +497,21 @@
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5">
-              <label class="text-xs font-medium text-slate-300">Edge Mínimo +EV (¢) <button type="button" title="Ventaja matemática mínima (+EV en centavos) requerida entre el Valor Justo y el Ask para comprar." onclick="alert('Edge Mínimo: Ventaja matemática mínima (+EV en centavos) requerida entre el Valor Justo y el Ask para comprar.')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
+              <label class="text-xs font-medium text-slate-300">Edge Mínimo +EV (¢) <button type="button" title="Ventaja matemática mínima (+EV en centavos) requerida entre el Valor Justo y el Ask para comprar." onclick="showModalInfo(\'Ayuda del parámetro\', \'Edge Mínimo: Ventaja matemática mínima (+EV en centavos) requerida entre el Valor Justo y el Ask para comprar.\')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
               <button type="button" class="help-btn" onclick="openHelp('min_edge_cents')">?</button>
             </div>
             <input type="number" name="min_edge_cents" value="{{ cfg.min_edge_cents }}" min="1" max="40" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5">
-              <label class="text-xs font-medium text-slate-300">Spread Máximo (¢) <button type="button" title="Diferencia máxima permitida entre Bid y Ask. Evita entrar en mercados con poca liquidez." onclick="alert('Spread Máximo: Diferencia máxima permitida entre Bid y Ask. Evita entrar en mercados con poca liquidez.')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
+              <label class="text-xs font-medium text-slate-300">Spread Máximo (¢) <button type="button" title="Diferencia máxima permitida entre Bid y Ask. Evita entrar en mercados con poca liquidez." onclick="showModalInfo(\'Ayuda del parámetro\', \'Spread Máximo: Diferencia máxima permitida entre Bid y Ask. Evita entrar en mercados con poca liquidez.\')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
               <button type="button" class="help-btn" onclick="openHelp('max_spread_cents')">?</button>
             </div>
             <input type="number" name="max_spread_cents" value="{{ cfg.max_spread_cents }}" min="1" max="30" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5">
-              <label class="text-xs font-medium text-slate-300">Criterio de Kelly <button type="button" title="Calcula automáticamente el tamaño óptimo de contratos según tu ventaja y balance." onclick="alert('Criterio de Kelly: Calcula automáticamente el tamaño óptimo de contratos según tu ventaja y balance.')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
+              <label class="text-xs font-medium text-slate-300">Criterio de Kelly <button type="button" title="Calcula automáticamente el tamaño óptimo de contratos según tu ventaja y balance." onclick="showModalInfo(\'Ayuda del parámetro\', \'Criterio de Kelly: Calcula automáticamente el tamaño óptimo de contratos según tu ventaja y balance.\')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
               <button type="button" class="help-btn" onclick="openHelp('use_kelly')">?</button>
             </div>
             <select name="use_kelly" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60">
@@ -521,21 +521,21 @@
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5">
-              <label class="text-xs font-medium text-slate-300">Fracción Kelly (0.1–0.5) <button type="button" title="Porcentaje de Kelly a usar (0.25 = Quarter Kelly, recomendado para reducir volatilidad)." onclick="alert('Fracción Kelly: Porcentaje de Kelly a usar (0.25 = Quarter Kelly, recomendado para reducir volatilidad).')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
+              <label class="text-xs font-medium text-slate-300">Fracción Kelly (0.1–0.5) <button type="button" title="Porcentaje de Kelly a usar (0.25 = Quarter Kelly, recomendado para reducir volatilidad)." onclick="showModalInfo(\'Ayuda del parámetro\', \'Fracción Kelly: Porcentaje de Kelly a usar (0.25 = Quarter Kelly, recomendado para reducir volatilidad).\')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
               <button type="button" class="help-btn" onclick="openHelp('kelly_fraction')">?</button>
             </div>
             <input type="number" step="0.05" name="kelly_fraction" value="{{ cfg.kelly_fraction }}" min="0.05" max="0.50" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5">
-              <label class="text-xs font-medium text-slate-300">ATR Mínimo (%) <button type="button" title="Volatilidad mínima (%) de Bitcoin en velas de 1m para evitar mercados completamente planos." onclick="alert('ATR Mínimo: Volatilidad mínima (%) de Bitcoin en velas de 1m para evitar mercados completamente planos.')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
+              <label class="text-xs font-medium text-slate-300">ATR Mínimo (%) <button type="button" title="Volatilidad mínima (%) de Bitcoin en velas de 1m para evitar mercados completamente planos." onclick="showModalInfo(\'Ayuda del parámetro\', \'ATR Mínimo: Volatilidad mínima (%) de Bitcoin en velas de 1m para evitar mercados completamente planos.\')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
               <button type="button" class="help-btn" onclick="openHelp('min_atr_pct')">?</button>
             </div>
             <input type="number" step="0.01" name="min_atr_pct" value="{{ cfg.min_atr_pct }}" min="0.01" max="1.0" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5">
-              <label class="text-xs font-medium text-slate-300">Escaneo (segundos) <button type="button" title="Cada cuántos segundos el bot analiza el mercado y vigila tus posiciones abiertas." onclick="alert('Escaneo: Cada cuántos segundos el bot analiza el mercado y vigila tus posiciones abiertas.')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
+              <label class="text-xs font-medium text-slate-300">Escaneo (segundos) <button type="button" title="Cada cuántos segundos el bot analiza el mercado y vigila tus posiciones abiertas." onclick="showModalInfo(\'Ayuda del parámetro\', \'Escaneo: Cada cuántos segundos el bot analiza el mercado y vigila tus posiciones abiertas.\')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
               <button type="button" class="help-btn" onclick="openHelp('poll_interval_sec')">?</button>
             </div>
             <input type="number" name="poll_interval_sec" value="{{ cfg.poll_interval_sec }}" min="3" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
@@ -549,7 +549,7 @@
         <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
           <div>
             <div class="flex items-center justify-between mb-1.5">
-              <label class="text-xs font-medium text-slate-300">Lado Fijo (solo Manual) <button type="button" title="Solo se usa si eliges estrategia Manual (compra siempre YES o siempre NO)." onclick="alert('Lado Fijo: Solo se usa si eliges estrategia Manual (compra siempre YES o siempre NO).')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
+              <label class="text-xs font-medium text-slate-300">Lado Fijo (solo Manual) <button type="button" title="Solo se usa si eliges estrategia Manual (compra siempre YES o siempre NO)." onclick="showModalInfo(\'Ayuda del parámetro\', \'Lado Fijo: Solo se usa si eliges estrategia Manual (compra siempre YES o siempre NO).\')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
               <button type="button" class="help-btn" onclick="openHelp('side')">?</button>
             </div>
             <select name="side" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60">
@@ -559,28 +559,28 @@
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5">
-              <label class="text-xs font-medium text-slate-300">RSI Sobrecompra (DOWN) <button type="button" title="Nivel de RSI (ej. 72) a partir del cual se considera sobrecomprado (señal bajista)." onclick="alert('RSI Sobrecompra: Nivel de RSI (ej. 72) a partir del cual se considera sobrecomprado (señal bajista).')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
+              <label class="text-xs font-medium text-slate-300">RSI Sobrecompra (DOWN) <button type="button" title="Nivel de RSI (ej. 72) a partir del cual se considera sobrecomprado (señal bajista)." onclick="showModalInfo(\'Ayuda del parámetro\', \'RSI Sobrecompra: Nivel de RSI (ej. 72) a partir del cual se considera sobrecomprado (señal bajista).\')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
               <button type="button" class="help-btn" onclick="openHelp('rsi_overbought')">?</button>
             </div>
             <input type="number" step="1" name="rsi_overbought" value="{{ cfg.rsi_overbought }}" min="55" max="90" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5">
-              <label class="text-xs font-medium text-slate-300">RSI Sobreventa (UP) <button type="button" title="Nivel de RSI (ej. 28) por debajo del cual se considera sobrevendido (señal alcista)." onclick="alert('RSI Sobreventa: Nivel de RSI (ej. 28) por debajo del cual se considera sobrevendido (señal alcista).')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
+              <label class="text-xs font-medium text-slate-300">RSI Sobreventa (UP) <button type="button" title="Nivel de RSI (ej. 28) por debajo del cual se considera sobrevendido (señal alcista)." onclick="showModalInfo(\'Ayuda del parámetro\', \'RSI Sobreventa: Nivel de RSI (ej. 28) por debajo del cual se considera sobrevendido (señal alcista).\')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
               <button type="button" class="help-btn" onclick="openHelp('rsi_oversold')">?</button>
             </div>
             <input type="number" step="1" name="rsi_oversold" value="{{ cfg.rsi_oversold }}" min="10" max="45" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5">
-              <label class="text-xs font-medium text-slate-300">Precio Mín Contrato (¢) <button type="button" title="Precio mínimo del contrato en centavos para aceptar una entrada." onclick="alert('Precio Mín: Precio mínimo del contrato en centavos para aceptar una entrada.')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
+              <label class="text-xs font-medium text-slate-300">Precio Mín Contrato (¢) <button type="button" title="Precio mínimo del contrato en centavos para aceptar una entrada." onclick="showModalInfo(\'Ayuda del parámetro\', \'Precio Mín: Precio mínimo del contrato en centavos para aceptar una entrada.\')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
               <button type="button" class="help-btn" onclick="openHelp('min_price_cents')">?</button>
             </div>
             <input type="number" name="min_price_cents" value="{{ cfg.min_price_cents }}" min="1" max="99" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5">
-              <label class="text-xs font-medium text-slate-300">Precio Máx Contrato (¢) <button type="button" title="Precio máximo del contrato en centavos para evitar pagar demasiado caro." onclick="alert('Precio Máx: Precio máximo del contrato en centavos para evitar pagar demasiado caro.')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
+              <label class="text-xs font-medium text-slate-300">Precio Máx Contrato (¢) <button type="button" title="Precio máximo del contrato en centavos para evitar pagar demasiado caro." onclick="showModalInfo(\'Ayuda del parámetro\', \'Precio Máx: Precio máximo del contrato en centavos para evitar pagar demasiado caro.\')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
               <button type="button" class="help-btn" onclick="openHelp('max_price_cents')">?</button>
             </div>
             <input type="number" name="max_price_cents" value="{{ cfg.max_price_cents }}" min="1" max="99" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
@@ -594,42 +594,42 @@
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5">
-              <label class="text-xs font-medium text-slate-300">Minutos Máx. Restantes <button type="button" title="Tiempo máximo restante del bloque para empezar a buscar entradas." onclick="alert('Minutos Máx: Tiempo máximo restante del bloque para empezar a buscar entradas.')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
+              <label class="text-xs font-medium text-slate-300">Minutos Máx. Restantes <button type="button" title="Tiempo máximo restante del bloque para empezar a buscar entradas." onclick="showModalInfo(\'Ayuda del parámetro\', \'Minutos Máx: Tiempo máximo restante del bloque para empezar a buscar entradas.\')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
               <button type="button" class="help-btn" onclick="openHelp('max_minutes_left')">?</button>
             </div>
             <input type="number" step="0.5" name="max_minutes_left" value="{{ cfg.max_minutes_left }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5">
-              <label class="text-xs font-medium text-slate-300">Contratos Base / Trade <button type="button" title="Cantidad base de contratos por operación cuando Kelly está desactivado." onclick="alert('Contratos Base: Cantidad base de contratos por operación cuando Kelly está desactivado.')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
+              <label class="text-xs font-medium text-slate-300">Contratos Base / Trade <button type="button" title="Cantidad base de contratos por operación cuando Kelly está desactivado." onclick="showModalInfo(\'Ayuda del parámetro\', \'Contratos Base: Cantidad base de contratos por operación cuando Kelly está desactivado.\')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
               <button type="button" class="help-btn" onclick="openHelp('contracts_per_trade')">?</button>
             </div>
             <input type="number" name="contracts_per_trade" value="{{ cfg.contracts_per_trade }}" min="1" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5">
-              <label class="text-xs font-medium text-slate-300">Límite Diario ($) <button type="button" title="Tope máximo en dólares que el bot puede gastar en compras durante el día." onclick="alert('Límite Diario: Tope máximo en dólares que el bot puede gastar en compras durante el día.')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
+              <label class="text-xs font-medium text-slate-300">Límite Diario ($) <button type="button" title="Tope máximo en dólares que el bot puede gastar en compras durante el día." onclick="showModalInfo(\'Ayuda del parámetro\', \'Límite Diario: Tope máximo en dólares que el bot puede gastar en compras durante el día.\')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
               <button type="button" class="help-btn" onclick="openHelp('max_daily_spend_usd')">?</button>
             </div>
             <input type="number" step="1" name="max_daily_spend_usd" value="{{ cfg.max_daily_spend_usd }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5">
-              <label class="text-xs font-medium text-slate-300">Máx. Trades / Mercado <button type="button" title="Número máximo de compras permitidas dentro de un mismo bloque de 15 minutos." onclick="alert('Máx. Trades: Número máximo de compras permitidas dentro de un mismo bloque de 15 minutos.')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
+              <label class="text-xs font-medium text-slate-300">Máx. Trades / Mercado <button type="button" title="Número máximo de compras permitidas dentro de un mismo bloque de 15 minutos." onclick="showModalInfo(\'Ayuda del parámetro\', \'Máx. Trades: Número máximo de compras permitidas dentro de un mismo bloque de 15 minutos.\')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
               <button type="button" class="help-btn" onclick="openHelp('max_trades_per_market')">?</button>
             </div>
             <input type="number" name="max_trades_per_market" value="{{ cfg.max_trades_per_market }}" min="1" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5">
-              <label class="text-xs font-medium text-slate-300">Take Profit (+¢, 0=Off) <button type="button" title="Ganancia objetivo en centavos por contrato para vender automáticamente antes del cierre (0 = desactivado)." onclick="alert('Take Profit: Ganancia objetivo en centavos por contrato para vender automáticamente antes del cierre (0 = desactivado).')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
+              <label class="text-xs font-medium text-slate-300">Take Profit (+¢, 0=Off) <button type="button" title="Ganancia objetivo en centavos por contrato para vender automáticamente antes del cierre (0 = desactivado)." onclick="showModalInfo(\'Ayuda del parámetro\', \'Take Profit: Ganancia objetivo en centavos por contrato para vender automáticamente antes del cierre (0 = desactivado).\')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
               <button type="button" class="help-btn" onclick="openHelp('tp_cents')">?</button>
             </div>
             <input type="number" name="tp_cents" value="{{ cfg.tp_cents }}" min="0" max="90" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5">
-              <label class="text-xs font-medium text-slate-300">Stop Loss (-¢, 0=Off) <button type="button" title="Pérdida máxima en centavos por contrato para cerrar automáticamente y proteger capital (0 = desactivado)." onclick="alert('Stop Loss: Pérdida máxima en centavos por contrato para cerrar automáticamente y proteger capital (0 = desactivado).')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
+              <label class="text-xs font-medium text-slate-300">Stop Loss (-¢, 0=Off) <button type="button" title="Pérdida máxima en centavos por contrato para cerrar automáticamente y proteger capital (0 = desactivado)." onclick="showModalInfo(\'Ayuda del parámetro\', \'Stop Loss: Pérdida máxima en centavos por contrato para cerrar automáticamente y proteger capital (0 = desactivado).\')" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-300 border border-white/15 ml-1 cursor-pointer">?</button></label>
               <button type="button" class="help-btn" onclick="openHelp('sl_cents')">?</button>
             </div>
             <input type="number" name="sl_cents" value="{{ cfg.sl_cents }}" min="0" max="90" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
@@ -1134,6 +1134,7 @@
       }
       if (btn) {
         btn.textContent = "✅ Copiado";
+        showToast("Copiado al portapapeles");
         setTimeout(() => { btn.textContent = "📋 Copiar"; }, 1800);
       }
     }
@@ -1174,12 +1175,13 @@
       }
       if (btn) {
         btn.textContent = "✅ Copiado";
+        showToast("Copiado al portapapeles");
         setTimeout(() => { btn.textContent = "📋 Copiar"; }, 1800);
       }
     }
 
     async function borrarLogs() {
-      if (!confirm("¿Borrar todos los logs en vivo?")) return;
+      if (!(await showModalConfirm("Borrar logs en vivo", "¿Seguro que quieres limpiar toda la terminal de logs?", true))) return;
       const btn = document.getElementById("clearLogsBtn");
       try {
         const res = await fetch("/logs/clear", { method: "POST" });
@@ -1188,6 +1190,7 @@
           if (box) box.innerHTML = '<div class="text-slate-500 py-3 text-center">Logs limpiados.</div>';
           if (btn) {
             btn.textContent = "✅ Borrado";
+            showToast("Historial borrado correctamente");
             setTimeout(() => { btn.textContent = "🗑️ Borrar"; }, 1800);
           }
           refrescarEnVivo();
@@ -1198,7 +1201,7 @@
     }
 
         async function borrarTrades() {
-      if (!confirm("¿Borrar el historial de Últimas operaciones?")) return;
+      if (!(await showModalConfirm("Borrar historial", "¿Seguro que quieres borrar todas las operaciones registradas?", true))) return;
       const btn = document.getElementById("clearTradesBtn");
       try {
         const res = await fetch("/trades/clear", { method: "POST" });
@@ -1208,6 +1211,7 @@
           if (tbody) tbody.innerHTML = '<tr><td colspan="5" class="py-4 text-center text-slate-500">Sin operaciones registradas.</td></tr>';
           if (btn) {
             btn.textContent = "✅ Borrado";
+            showToast("Historial borrado correctamente");
             setTimeout(() => { btn.textContent = "🗑️ Borrar"; }, 1800);
           }
           refrescarEnVivo();
@@ -1231,6 +1235,72 @@
       if (!box || !btn) return;
       const collapsed = box.classList.toggle("hidden");
       btn.textContent = collapsed ? "▸ Expandir" : "▾ Recoger";
+    }
+
+        let _uiModalResolver = null;
+
+    function showToast(msg, isError = false) {
+      const t = document.getElementById("uiToast");
+      if (!t) return;
+      t.textContent = msg;
+      t.className = "fixed bottom-5 right-5 z-50 rounded-2xl backdrop-blur-xl px-4 py-3 text-xs font-semibold shadow-2xl shadow-black/50 border " +
+        (isError
+          ? "border-rose-400/30 bg-slate-900/95 text-rose-300"
+          : "border-emerald-400/30 bg-slate-900/95 text-emerald-300");
+      clearTimeout(window._uiToastTimer);
+      window._uiToastTimer = setTimeout(() => t.classList.add("hidden"), 2400);
+    }
+
+    function closeUiModal(result) {
+      const modal = document.getElementById("uiModal");
+      if (modal) modal.classList.add("hidden");
+      if (_uiModalResolver) {
+        const res = _uiModalResolver;
+        _uiModalResolver = null;
+        res(result);
+      }
+    }
+
+    function showModalInfo(title, msg) {
+      const modal = document.getElementById("uiModal");
+      const t = document.getElementById("uiModalTitle");
+      const m = document.getElementById("uiModalMsg");
+      const c = document.getElementById("uiModalCancel");
+      const ok = document.getElementById("uiModalOk");
+      if (!modal) return Promise.resolve(true);
+      t.textContent = title || "Información";
+      m.textContent = msg || "";
+      c.classList.add("hidden");
+      ok.textContent = "Entendido";
+      ok.className = "px-4 py-2 rounded-xl text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 transition cursor-pointer";
+      modal.classList.remove("hidden");
+      return new Promise(resolve => { _uiModalResolver = resolve; });
+    }
+
+    function showModalConfirm(title, msg, danger = true) {
+      const modal = document.getElementById("uiModal");
+      const t = document.getElementById("uiModalTitle");
+      const m = document.getElementById("uiModalMsg");
+      const c = document.getElementById("uiModalCancel");
+      const ok = document.getElementById("uiModalOk");
+      if (!modal) return Promise.resolve(false);
+      t.textContent = title || "Confirmar acción";
+      m.textContent = msg || "";
+      c.classList.remove("hidden");
+      ok.textContent = "Confirmar";
+      ok.className = danger
+        ? "px-4 py-2 rounded-xl text-xs font-semibold bg-rose-500 hover:bg-rose-400 text-white transition cursor-pointer"
+        : "px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-500 hover:bg-emerald-400 text-slate-950 transition cursor-pointer";
+      modal.classList.remove("hidden");
+      return new Promise(resolve => { _uiModalResolver = resolve; });
+    }
+
+    async function confirmFormSubmit(ev, title, msg) {
+      ev.preventDefault();
+      const form = ev.target;
+      const ok = await showModalConfirm(title, msg, true);
+      if (ok) form.submit();
+      return false;
     }
 
     async function refrescarEnVivo() {
@@ -1402,5 +1472,23 @@
     refrescarEnVivo();
     setInterval(refrescarEnVivo, 2000);
   </script>
+
+  <!-- Modal Estético Global -->
+  <div id="uiModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm">
+    <div class="w-full max-w-md rounded-3xl border border-white/15 bg-slate-900/95 shadow-2xl shadow-black/60 p-6 space-y-4">
+      <div class="flex items-start justify-between gap-3">
+        <h3 id="uiModalTitle" class="font-display text-base font-bold text-white tracking-tight">Aviso</h3>
+        <button type="button" onclick="closeUiModal(false)" class="text-slate-400 hover:text-white text-lg leading-none cursor-pointer">×</button>
+      </div>
+      <p id="uiModalMsg" class="text-sm text-slate-300 leading-relaxed"></p>
+      <div class="flex items-center justify-end gap-2 pt-2">
+        <button type="button" id="uiModalCancel" onclick="closeUiModal(false)" class="hidden px-4 py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/15 text-slate-200 border border-white/10 transition cursor-pointer">Cancelar</button>
+        <button type="button" id="uiModalOk" onclick="closeUiModal(true)" class="px-4 py-2 rounded-xl text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 transition cursor-pointer">Entendido</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Flotante -->
+  <div id="uiToast" class="hidden fixed bottom-5 right-5 z-50 rounded-2xl border border-emerald-400/30 bg-slate-900/95 backdrop-blur-xl px-4 py-3 text-xs font-semibold text-emerald-300 shadow-2xl shadow-black/50"></div>
 </body>
 </html>
