@@ -1,3 +1,5 @@
+import os
+from zoneinfo import ZoneInfo
 import time
 import asyncio
 import re
@@ -384,7 +386,11 @@ class TradingBot:
         # 6a. Filtro de horario de operación (hora local)
         h_start = int(cfg.get("trade_start_hour", 0))
         h_end = int(cfg.get("trade_end_hour", 23))
-        cur_hour = datetime.now().hour
+        tz_name = (os.getenv("BOT_TIMEZONE") or "America/Chicago").strip()
+        try:
+            cur_hour = datetime.now(ZoneInfo(tz_name)).hour
+        except Exception:
+            cur_hour = datetime.now().hour
         in_schedule = (h_start <= cur_hour <= h_end) if h_start <= h_end else (cur_hour >= h_start or cur_hour <= h_end)
         if not in_schedule:
             return
