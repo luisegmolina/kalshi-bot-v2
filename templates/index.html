@@ -2486,8 +2486,8 @@
 
   <script>
     (function initProSuite() {
-      window.cerrarPosicionManual = async function(ticker) {
-        if (!confirm("¿Cerrar ahora la posición abierta en " + ticker + " al mejor bid disponible?")) return;
+      window.cerrarPosicionManual = async function(ticker, btnEl) {
+        if (btnEl) { btnEl.disabled = true; btnEl.textContent = "Cerrando..."; }
         try {
           const r = await fetch("/api/position/close", {
             method: "POST",
@@ -2496,30 +2496,33 @@
           });
           const d = await r.json();
           if (d.ok) {
-            alert("Posición cerrada: " + d.filled + " ct @ " + d.price_cents + "¢ (PnL " + (d.pnl_usd >= 0 ? "+" : "") + d.pnl_usd.toFixed(2) + " USD)");
+            const msg = "Cerrada " + d.filled + " ct @ " + d.price_cents + "¢ (" + (d.pnl_usd >= 0 ? "+" : "") + Number(d.pnl_usd).toFixed(2) + " USD)";
+            if (typeof showToast === "function") showToast(msg);
             if (typeof refrescarEnVivo === "function") refrescarEnVivo();
           } else {
-            alert("No se pudo cerrar: " + (d.error || "error desconocido"));
+            if (typeof showToast === "function") showToast("Error: " + (d.error || "no se pudo cerrar"));
+            if (btnEl) { btnEl.disabled = false; btnEl.textContent = "✕ Cerrar"; }
           }
         } catch (e) {
-          alert("Error de red al cerrar posición.");
+          if (typeof showToast === "function") showToast("Error de red al cerrar.");
+          if (btnEl) { btnEl.disabled = false; btnEl.textContent = "✕ Cerrar"; }
         }
       };
 
       // Inyectar botón "Cerrar ahora" en tarjetas de posiciones abiertas
       function attachFlattenButtons() {
         document.querySelectorAll("div").forEach(el => {
-          const txt = el.textContent || "";
+          const txt = el.innerText || "";
           if (txt.includes("Entrada:") && txt.includes("ct") && !el.querySelector(".btn-flatten-pro")) {
             const m = txt.match(/KX[A-Z0-9-]+/);
             if (!m) return;
-            const tk = m[0];
+            const tk = m[0].trim();
             if (el.children.length <= 4 && el.className.includes("rounded")) {
               const btn = document.createElement("button");
               btn.type = "button";
               btn.className = "btn-flatten-pro ml-2 px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 border border-rose-400/30 text-[11px] font-bold transition cursor-pointer";
               btn.textContent = "✕ Cerrar";
-              btn.onclick = () => window.cerrarPosicionManual(tk);
+              btn.onclick = () => window.cerrarPosicionManual(tk, btn);
               el.appendChild(btn);
             }
           }
