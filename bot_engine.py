@@ -14,6 +14,7 @@ from database import (
     get_market_trade_count,
     get_today_realized_pnl,
     has_settlement_recorded,
+    send_system_push_alert,
     get_open_positions,
     save_position,
     delete_position,
@@ -418,6 +419,13 @@ class TradingBot:
                 if "LÍMITE PÉRDIDA DIARIA" not in (self.last_market_info or ""):
                     self.last_market_info = (self.last_market_info or "") + badge
                 now_ts = time.time()
+                today_day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+                if getattr(self, "_last_maxloss_push_day", "") != today_day:
+                    self._last_maxloss_push_day = today_day
+                    send_system_push_alert(
+                        "🛑 LÍMITE DE PÉRDIDA DIARIA",
+                        f"Modo: {str(cfg['mode']).upper()}\nPnL hoy: ${today_pnl:.2f} USD (tope -${abs(max_loss):.2f})\nCompras pausadas automáticamente. TP/SL siguen activos.",
+                    )
                 if now_ts - getattr(self, "_last_maxloss_log", 0.0) >= 900:
                     self._last_maxloss_log = now_ts
                     log_event("WARN", f"Compras pausadas por Límite de Pérdida Diaria (PnL hoy ${today_pnl:.2f} <= -${abs(max_loss):.2f}). TP/SL siguen activos.")

@@ -554,3 +554,64 @@ def get_analytics_summary(mode: str) -> dict:
         "today_pnl": get_today_realized_pnl(mode),
         "equity_curve": curve[-40:],
     }
+
+
+def send_system_push_alert(title: str, body: str):
+    """Envía una alerta push del sistema a ntfy y a todos los suscriptores Web Push."""
+    import threading
+    import urllib.request
+
+    topic = (os.getenv("NTFY_TOPIC") or "").strip()
+    if topic:
+        def _post_ntfy():
+            try:
+                req = urllib.request.Request(
+                    f"https://ntfy.sh/{topic}",
+                    data=body.encode("utf-8"),
+                    headers={
+                        "Title": title,
+                        "Priority": "5",
+                        "Tags": "octagonal_sign,warning",
+                    },
+                    method="POST",
+                )
+                urllib.request.urlopen(req, timeout=5)
+            except Exception:
+                pass
+        threading.Thread(target=_post_ntfy, daemon=True).start()
+
+    vapid_priv = (os.getenv("VAPID_PRIVATE_KEY") or "").strip()
+    vapid_sub = (os.getenv("VAPID_SUBJECT") or "mailto:admin@kalshi-bot.local").strip()
+    if not vapid_priv:
+        return
+    subs = get_push_subscriptions()
+    if not subs:
+        return
+
+    payload = _push_json.dumps({"title": title, "body": body, "url": "/"})
+
+    def _worker_webpush():
+        try:
+            from pywebpush import webpush, WebPushException
+        except Exception:
+            return
+        for s in subs:
+            try:
+                webpush(
+                    subscription_info={
+                        "endpoint": s["endpoint"],
+                        "keys": {"p256dh": s["p256dh"], "auth": s["auth"]},
+                    },
+                    data=payload,
+                    vapid_private_key=vapid_priv,
+                    vapid_claims={"sub": vapid_sub},
+                    ttl=300,
+                )
+            except WebPushException as ex:
+                if ex.response is not None and ex.response.status_code in (404, 410):
+                    delete_push_subscription(s["endpoint"])
+            except Exception:
+                pass
+
+    threading.Thread(target=_worker_webpush, daemon=True).start()
+
