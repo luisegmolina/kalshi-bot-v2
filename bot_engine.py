@@ -217,32 +217,47 @@ class TradingBot:
         if today_spend + est_cost > float(cfg["max_daily_spend_usd"]):
             return
 
-        # 9. Ejecutar orden límite en Kalshi
+        # 9. Ejecutar orden límite IOC en Kalshi y verificar llenado real
         res = await client.place_limit_order(
             ticker=ticker,
             side=decision,
             count=contracts,
             price_cents=ask_price,
         )
+        order_obj = (res.get("response") or {}).get("order") or {}
+        raw_filled = order_obj.get("fill_count") or order_obj.get("filled_count") or 0
+        try:
+            filled = int(float(raw_filled))
+        except Exception:
+            filled = 0
+
+        if filled <= 0:
+            log_event(
+                "WARN",
+                f"Orden IOC no llenada (0/{contracts}) en {ticker} @ {ask_price}¢ (el precio se movió antes de cruzar).",
+            )
+            return
+
+        real_cost = (ask_price / 100.0) * filled
         record_trade(
             mode=cfg["mode"],
             ticker=ticker,
             side=decision,
-            contracts=contracts,
+            contracts=filled,
             price_cents=ask_price,
-            cost_usd=est_cost,
+            cost_usd=real_cost,
             client_order_id=res.get("client_order_id", ""),
             reason=analysis.get("reason", ""),
         )
         self.open_positions[ticker] = {
             "side": decision,
             "entry_cents": ask_price,
-            "contracts": contracts,
+            "contracts": filled,
         }
         log_event(
             "TRADE",
-            f"[{cfg['mode'].upper()}] COMPRA {contracts}x {decision.upper()} en {ticker} @ {ask_price}¢ "
-            f"(${est_cost:.2f}) | {analysis.get('reason', '')}",
+            f"[{cfg['mode'].upper()}] COMPRA REAL {filled}x {decision.upper()} en {ticker} @ {ask_price}¢ "
+            f"(${real_cost:.2f}) | {analysis.get('reason', '')}",
         )
 
     async def _check_tp_sl(self, client: KalshiClient, cfg: dict, ticker: str, yes_bid: int, no_bid: int):
