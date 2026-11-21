@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Kalshi Bot v2 - Panel Admin</title>
+  <title>Kalshi Bot v2 - Quant Terminal Pro</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
@@ -22,8 +22,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
   <style>
-    select option { background-color: #0f172a; color: #f8fafc; }
     body { font-family: 'Inter', ui-sans-serif, system-ui, sans-serif; }
+    select option { background-color: #0f172a; color: #f8fafc; }
     ::-webkit-scrollbar { width: 8px; height: 8px; }
     ::-webkit-scrollbar-track { background: transparent; }
     ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 999px; }
@@ -52,7 +52,7 @@
           </div>
           <div>
             <div class="flex flex-wrap items-center gap-3">
-              <h1 class="font-display text-2xl sm:text-3xl font-bold tracking-tight">Kalshi <span class="text-transparent bg-clip-text bg-gradient-to-r from-emerald-300 to-sky-400">Auto-Bot v2</span></h1>
+              <h1 class="font-display text-2xl sm:text-3xl font-bold tracking-tight">Kalshi <span class="text-transparent bg-clip-text bg-gradient-to-r from-emerald-300 to-sky-400">Quant Pro v2</span></h1>
               <span id="liveSyncBadge" class="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-400/25">
                 <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 pulse-dot"></span>
                 En vivo · --:--:--
@@ -67,10 +67,10 @@
               <span class="font-semibold {{ 'text-amber-400' if cfg.mode == 'demo' else 'text-red-500' }}">
                 {{ cfg.mode.upper() }}
               </span>
-              <span class="text-slate-600 mx-1">·</span> Estrategia:
+              <span class="text-slate-600 mx-1">·</span> Motor:
               <span class="font-semibold text-sky-400">{{ cfg.strategy_mode }}</span>
             </p>
-            <p id="liveMarketInfo" class="text-xs text-slate-500 mt-0.5">{{ market_info }}</p>
+            <p id="liveMarketInfo" class="text-xs font-mono text-slate-400 mt-1">{{ market_info }}</p>
           </div>
         </div>
 
@@ -130,208 +130,55 @@
           Mercado objetivo
         </div>
         <div class="font-display text-3xl font-bold mt-2 tracking-tight">{{ cfg.series_ticker }}</div>
-        <div class="text-xs text-slate-500 mt-1">Serie activa · BTC 15 min</div>
+        <div class="text-xs text-slate-500 mt-1">Kelly: {{ 'ON' if cfg.use_kelly else 'OFF' }} · Edge mín: +{{ cfg.min_edge_cents }}¢</div>
       </div>
     </div>
 
-    <!-- Motor de Análisis Técnico en Vivo -->
+    <!-- Motor de Análisis Técnico & Quant en Vivo -->
     <section class="fade-up rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-5 sm:p-6 shadow-2xl shadow-black/40">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
-        <h2 class="font-display text-base font-bold tracking-tight">Análisis técnico en vivo</h2>
-        <span class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-white/5 text-slate-400 border border-white/10">Últimos 15–30 min · se actualiza cada 2 s</span>
+        <h2 class="font-display text-base font-bold tracking-tight">Motor Quant & Análisis Técnico en Vivo</h2>
+        <span class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-white/5 text-slate-400 border border-white/10">+EV · ATR · Bollinger · VWAP · Kelly · 2s</span>
       </div>
       <div id="liveAnalysisBox">
         {% if analysis %}
         {% set sig = analysis.decision %}
         <div class="rounded-2xl border p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4 {{ 'border-emerald-400/30 bg-gradient-to-r from-emerald-500/20 to-emerald-500/5' if sig == 'yes' else ('border-rose-400/30 bg-gradient-to-r from-rose-500/20 to-rose-500/5' if sig == 'no' else 'border-amber-400/30 bg-gradient-to-r from-amber-500/20 to-amber-500/5') }}">
           <div>
-            <div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">Señal del bot</div>
+            <div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">Señal del bot · {{ analysis.regime or 'ANALIZANDO' }}</div>
             <div class="font-display text-3xl sm:text-4xl font-bold mt-1 {{ 'text-emerald-300' if sig == 'yes' else ('text-rose-300' if sig == 'no' else 'text-amber-300') }}">{{ 'UP (YES)' if sig == 'yes' else ('DOWN (NO)' if sig == 'no' else 'ESPERAR') }}</div>
           </div>
           <div class="text-right">
-            <div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">Target Kalshi</div>
+            <div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">Target Kalshi · Confluencia {{ analysis.confluence_score or 0 }}/5</div>
             <div class="font-display text-2xl sm:text-3xl font-bold mt-1">{{ '$' ~ analysis.target_price if analysis.target_price else '—' }}</div>
           </div>
         </div>
-        <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 text-sm mt-4">
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm mt-4">
           <div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10">
-            <div class="text-xs text-slate-400">{{ analysis.asset }} Spot</div>
-            <div class="font-display font-bold text-lg mt-0.5">${{ analysis.price }}</div>
+            <div class="text-xs text-slate-400">{{ analysis.asset }} Spot / VWAP</div>
+            <div class="font-display font-bold text-base mt-0.5">${{ analysis.price }} <span class="text-xs text-slate-500">/ ${{ analysis.vwap or '—' }}</span></div>
           </div>
           <div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10">
-            <div class="text-xs text-slate-400">EMA 5 / EMA 15</div>
-            <div class="font-display font-bold text-lg mt-0.5">{{ analysis.ema5 }} / {{ analysis.ema15 }}</div>
-          </div>
-          <div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10 col-span-2 md:col-span-1">
-            <div class="text-xs text-slate-400">RSI (14)</div>
-            <div class="font-display font-bold text-lg mt-0.5">{{ analysis.rsi }}</div>
-            <div class="relative h-1.5 rounded-full mt-2.5 bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-500">
-              <div class="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 h-3.5 w-3.5 rounded-full bg-white border-2 border-slate-900 shadow" style="left: {{ analysis.rsi }}%;"></div>
-            </div>
-            <div class="flex justify-between text-[10px] text-slate-500 mt-1.5"><span>0</span><span>28 · 72</span><span>100</span></div>
+            <div class="text-xs text-slate-400">Valor Justo (+EV Edge)</div>
+            <div class="font-display font-bold text-base mt-0.5 text-sky-300">Y:{{ analysis.fair_yes_cents or 50 }}¢ ({{ '%+.1f'|format(analysis.edge_yes_cents or 0) }}) · N:{{ analysis.fair_no_cents or 50 }}¢ ({{ '%+.1f'|format(analysis.edge_no_cents or 0) }})</div>
           </div>
           <div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10">
-            <div class="text-xs text-slate-400">Cambio 3 min</div>
-            <div class="font-display font-bold text-lg mt-0.5 {{ 'text-emerald-400' if analysis.chg_3m_pct >= 0 else 'text-rose-400' }}">{{ '%+.2f'|format(analysis.chg_3m_pct) }}%</div>
+            <div class="text-xs text-slate-400">Volatilidad (ATR / BB%)</div>
+            <div class="font-display font-bold text-base mt-0.5">{{ analysis.atr_pct or 0 }}% · BB {{ analysis.bb_pos or 50 }}%</div>
           </div>
           <div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10">
-            <div class="text-xs text-slate-400">Cambio 15 min</div>
-            <div class="font-display font-bold text-lg mt-0.5 {{ 'text-emerald-400' if analysis.chg_15m_pct >= 0 else 'text-rose-400' }}">{{ '%+.2f'|format(analysis.chg_15m_pct) }}%</div>
+            <div class="text-xs text-slate-400">Volumen / Kelly / Spread</div>
+            <div class="font-display font-bold text-base mt-0.5">{{ analysis.vol_ratio or 1 }}x · {{ analysis.kelly_contracts or cfg.contracts_per_trade }} ct · {{ analysis.spread_cents or 0 }}¢</div>
           </div>
         </div>
         <p class="text-xs text-slate-400 mt-4 leading-relaxed"><span class="text-slate-200 font-semibold">Lectura:</span> {{ analysis.reason }}</p>
         {% else %}
         <div class="rounded-2xl border border-dashed border-white/15 bg-slate-950/50 p-8 text-center">
-          <div class="mx-auto h-11 w-11 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center">
-            <svg class="h-5 w-5 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 3 5-6"/></svg>
-          </div>
-          <p class="text-sm text-slate-400 mt-3">Inicia el bot y espera unos segundos para ver los indicadores en vivo.</p>
+          <p class="text-sm text-slate-400">Inicia el bot y espera unos segundos para ver el motor Quant (+EV, ATR, VWAP, Kelly) en vivo.</p>
         </div>
         {% endif %}
       </div>
     </section>
-
-    <!-- Formulario de Configuración -->
-    <form action="/config" method="post" class="fade-up rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-5 sm:p-6 space-y-6 shadow-2xl shadow-black/40">
-      <div class="border-b border-white/10 pb-4">
-        <h2 class="font-display text-lg font-bold tracking-tight">Configuración general, estrategia y límites</h2>
-        <p class="text-xs text-slate-400 mt-1">Los cambios se aplican al guardar. El modo Live opera con dinero real.</p>
-      </div>
-
-      <!-- Selector de Perfiles Preconfigurados -->
-      <div class="p-4 rounded-2xl bg-gradient-to-r from-sky-500/10 to-emerald-500/10 border border-sky-400/20">
-        <label class="block text-[11px] font-semibold text-sky-300 uppercase tracking-[0.16em] mb-2">Perfil de configuración (presets)</label>
-        <div class="flex flex-col md:flex-row gap-3 items-start md:items-center">
-          <select id="presetSelector" onchange="aplicarPreset(this.value)"
-            class="w-full md:w-1/2 bg-slate-950/80 border border-white/15 text-white rounded-xl px-3 py-2.5 text-sm focus:border-sky-400/70 focus:ring-2 focus:ring-sky-400/25 outline-none transition">
-            <option value="custom">Personalizada (Manual)</option>
-            <option value="sniper">Francotirador de Reversión (Recomendada)</option>
-            <option value="trend_close">Cierre de Tendencia (Recta Final)</option>
-            <option value="hybrid_tp">Híbrido Balanceado (con TP/SL)</option>
-            <option value="quick_test">Prueba Rápida (1 Contrato / $2 Límite)</option>
-          </select>
-          <p id="presetDesc" class="text-xs text-slate-400 leading-relaxed">
-            Edita cualquier parámetro libremente y haz clic en Guardar Configuración.
-          </p>
-        </div>
-      </div>
-
-      <div>
-        <h3 class="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 mb-3">Operación y acceso</h3>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Modo de Operación</label>
-            <select name="mode" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm focus:border-emerald-400/70 focus:ring-2 focus:ring-emerald-400/25 outline-none transition">
-              <option value="demo" {{ 'selected' if cfg.mode == 'demo' }}>Modo Prueba (Demo)</option>
-              <option value="live" {{ 'selected' if cfg.mode == 'live' }}>Modo Real (Live)</option>
-            </select>
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">API Key ID</label>
-            <input type="text" name="api_key_id" value="{{ cfg.api_key_id }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm font-mono placeholder:text-slate-500 focus:border-emerald-400/70 focus:ring-2 focus:ring-emerald-400/25 outline-none transition" placeholder="ej. a1b2c3d4-..." />
-          </div>
-        </div>
-        <div class="mt-4">
-          <label class="block text-xs font-medium text-slate-400 mb-1.5">Clave Privada PEM <span class="text-slate-500 font-normal">(déjalo vacío para mantener la guardada)</span></label>
-          <textarea name="private_key_pem" rows="3" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 font-mono text-xs placeholder:text-slate-500 focus:border-emerald-400/70 focus:ring-2 focus:ring-emerald-400/25 outline-none transition" placeholder="-----BEGIN PRIVATE KEY-----
-...
------END PRIVATE KEY-----"></textarea>
-        </div>
-      </div>
-
-      <div>
-        <h3 class="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 mb-3">Estrategia</h3>
-        <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Serie (Ticker)</label>
-            <input type="text" name="series_ticker" value="{{ cfg.series_ticker }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm font-mono placeholder:text-slate-500 focus:border-emerald-400/70 focus:ring-2 focus:ring-emerald-400/25 outline-none transition" placeholder="KXBTC15M o KXETH15M" />
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Motor de Estrategia</label>
-            <select name="strategy_mode" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm focus:border-emerald-400/70 focus:ring-2 focus:ring-emerald-400/25 outline-none transition">
-              <option value="auto_hybrid" {{ 'selected' if cfg.strategy_mode == 'auto_hybrid' }}>Auto - Híbrido (Tendencia + Reversión)</option>
-              <option value="auto_trend" {{ 'selected' if cfg.strategy_mode == 'auto_trend' }}>Auto - Seguir Tendencia</option>
-              <option value="auto_reversion" {{ 'selected' if cfg.strategy_mode == 'auto_reversion' }}>Auto - Reversión (Pullbacks)</option>
-              <option value="manual" {{ 'selected' if cfg.strategy_mode == 'manual' }}>Manual (Lado Fijo)</option>
-            </select>
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Lado Fijo (solo Manual)</label>
-            <select name="side" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm focus:border-emerald-400/70 focus:ring-2 focus:ring-emerald-400/25 outline-none transition">
-              <option value="yes" {{ 'selected' if cfg.side == 'yes' }}>YES (Up)</option>
-              <option value="no" {{ 'selected' if cfg.side == 'no' }}>NO (Down)</option>
-            </select>
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Escaneo (segundos)</label>
-            <input type="number" name="poll_interval_sec" value="{{ cfg.poll_interval_sec }}" min="3" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm focus:border-emerald-400/70 focus:ring-2 focus:ring-emerald-400/25 outline-none transition" />
-          </div>
-        </div>
-      </div>
-
-      <div>
-        <h3 class="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 mb-3">Señal y precio</h3>
-        <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">RSI Sobrecompra (DOWN)</label>
-            <input type="number" step="1" name="rsi_overbought" value="{{ cfg.rsi_overbought }}" min="55" max="90" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm focus:border-emerald-400/70 focus:ring-2 focus:ring-emerald-400/25 outline-none transition" />
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">RSI Sobreventa (UP)</label>
-            <input type="number" step="1" name="rsi_oversold" value="{{ cfg.rsi_oversold }}" min="10" max="45" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm focus:border-emerald-400/70 focus:ring-2 focus:ring-emerald-400/25 outline-none transition" />
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Precio Mín Contrato (¢)</label>
-            <input type="number" name="min_price_cents" value="{{ cfg.min_price_cents }}" min="1" max="99" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm focus:border-emerald-400/70 focus:ring-2 focus:ring-emerald-400/25 outline-none transition" />
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Precio Máx Contrato (¢)</label>
-            <input type="number" name="max_price_cents" value="{{ cfg.max_price_cents }}" min="1" max="99" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm focus:border-emerald-400/70 focus:ring-2 focus:ring-emerald-400/25 outline-none transition" />
-          </div>
-        </div>
-      </div>
-
-      <div>
-        <h3 class="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 mb-3">Tiempo, tamaño y riesgo</h3>
-        <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Minutos Mín. Restantes</label>
-            <input type="number" step="0.5" name="min_minutes_left" value="{{ cfg.min_minutes_left }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm focus:border-emerald-400/70 focus:ring-2 focus:ring-emerald-400/25 outline-none transition" />
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Minutos Máx. Restantes</label>
-            <input type="number" step="0.5" name="max_minutes_left" value="{{ cfg.max_minutes_left }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm focus:border-emerald-400/70 focus:ring-2 focus:ring-emerald-400/25 outline-none transition" />
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Contratos / Trade</label>
-            <input type="number" name="contracts_per_trade" value="{{ cfg.contracts_per_trade }}" min="1" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm focus:border-emerald-400/70 focus:ring-2 focus:ring-emerald-400/25 outline-none transition" />
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Límite Diario ($)</label>
-            <input type="number" step="1" name="max_daily_spend_usd" value="{{ cfg.max_daily_spend_usd }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm focus:border-emerald-400/70 focus:ring-2 focus:ring-emerald-400/25 outline-none transition" />
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Máx. Trades / Mercado</label>
-            <input type="number" name="max_trades_per_market" value="{{ cfg.max_trades_per_market }}" min="1" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm focus:border-emerald-400/70 focus:ring-2 focus:ring-emerald-400/25 outline-none transition" />
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Take Profit (+¢, 0=Off)</label>
-            <input type="number" name="tp_cents" value="{{ cfg.tp_cents }}" min="0" max="90" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm focus:border-emerald-400/70 focus:ring-2 focus:ring-emerald-400/25 outline-none transition" />
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Stop Loss (-¢, 0=Off)</label>
-            <input type="number" name="sl_cents" value="{{ cfg.sl_cents }}" min="0" max="90" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm focus:border-emerald-400/70 focus:ring-2 focus:ring-emerald-400/25 outline-none transition" />
-          </div>
-        </div>
-      </div>
-
-      <div class="pt-1">
-        <button type="submit" class="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-500 to-sky-500 hover:from-emerald-400 hover:to-sky-400 px-6 py-3 rounded-xl font-semibold shadow-lg shadow-emerald-500/25 transition">
-          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></svg>
-          Guardar Configuración
-        </button>
-      </div>
-    </form>
 
     <!-- Trades y Logs -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 sm:gap-6">
@@ -386,20 +233,202 @@
       </div>
     </div>
 
+    <!-- Formulario de Configuración -->
+    <form action="/config" method="post" class="fade-up rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-5 sm:p-6 space-y-6 shadow-2xl shadow-black/40">
+      <div class="border-b border-white/10 pb-4">
+        <h2 class="font-display text-lg font-bold tracking-tight">Configuración general, estrategia Quant y límites</h2>
+        <p class="text-xs text-slate-400 mt-1">Los cambios se aplican al guardar. El modo Live opera con dinero real.</p>
+      </div>
+
+      <!-- Selector de Perfiles Preconfigurados -->
+      <div class="p-4 rounded-2xl bg-gradient-to-r from-sky-500/10 to-emerald-500/10 border border-sky-400/20">
+        <label class="block text-[11px] font-semibold text-sky-300 uppercase tracking-[0.16em] mb-2">Perfil de configuración (presets)</label>
+        <div class="flex flex-col md:flex-row gap-3 items-start md:items-center">
+          <select id="presetSelector" onchange="aplicarPreset(this.value)"
+            class="w-full md:w-1/2 bg-slate-950/80 border border-white/15 text-white rounded-xl px-3 py-2.5 text-sm focus:border-sky-400/70 focus:ring-2 focus:ring-sky-400/25 outline-none transition">
+            <option value="custom">🛠️ Personalizada (Manual)</option>
+            <option value="pro_quant">🧠 Pro Contexto (+EV + Confluencias + Kelly)</option>
+            <option value="sniper">🎯 Francotirador de Reversión (Recomendada)</option>
+            <option value="trend_close">🚀 Cierre de Tendencia (Recta Final)</option>
+            <option value="hybrid_tp">⚖️ Híbrido Balanceado (con TP/SL)</option>
+            <option value="quick_test">🧪 Prueba Rápida (1 Contrato / $2 Límite)</option>
+          </select>
+          <p id="presetDesc" class="text-xs text-slate-400 leading-relaxed">
+            Selecciona un perfil institucional o edita cualquier parámetro libremente y guarda.
+          </p>
+        </div>
+      </div>
+
+      <div>
+        <h3 class="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 mb-3">Operación y acceso</h3>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">Modo de Operación</label>
+            <select name="mode" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none">
+              <option value="demo" {{ 'selected' if cfg.mode == 'demo' }}>Modo Prueba (Demo)</option>
+              <option value="live" {{ 'selected' if cfg.mode == 'live' }}>Modo Real (Live)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">API Key ID</label>
+            <input type="text" name="api_key_id" value="{{ cfg.api_key_id }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm font-mono outline-none" placeholder="ej. a1b2c3d4-..." />
+          </div>
+        </div>
+        <div class="mt-4">
+          <label class="block text-xs font-medium text-slate-400 mb-1.5">Clave Privada PEM <span class="text-slate-500 font-normal">(déjalo vacío para mantener la guardada)</span></label>
+          <textarea name="private_key_pem" rows="3" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 font-mono text-xs outline-none" placeholder="-----BEGIN PRIVATE KEY-----&#10;...&#10;-----END PRIVATE KEY-----"></textarea>
+        </div>
+      </div>
+
+      <div>
+        <h3 class="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 mb-3">Estrategia y filtros Quant (+EV / Spread / Kelly)</h3>
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">Serie (Ticker)</label>
+            <input type="text" name="series_ticker" value="{{ cfg.series_ticker }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm font-mono outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">Motor de Estrategia</label>
+            <select name="strategy_mode" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none">
+              <option value="pro_context" {{ 'selected' if cfg.strategy_mode == 'pro_context' }}>🧠 Pro Contexto (+EV + Confluencias)</option>
+              <option value="auto_hybrid" {{ 'selected' if cfg.strategy_mode == 'auto_hybrid' }}>Auto - Híbrido (Tendencia + Reversión)</option>
+              <option value="auto_trend" {{ 'selected' if cfg.strategy_mode == 'auto_trend' }}>Auto - Seguir Tendencia</option>
+              <option value="auto_reversion" {{ 'selected' if cfg.strategy_mode == 'auto_reversion' }}>Auto - Reversión (Pullbacks)</option>
+              <option value="manual" {{ 'selected' if cfg.strategy_mode == 'manual' }}>Manual (Lado Fijo)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">Edge Mínimo +EV (¢)</label>
+            <input type="number" name="min_edge_cents" value="{{ cfg.min_edge_cents }}" min="1" max="40" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">Spread Máximo (¢)</label>
+            <input type="number" name="max_spread_cents" value="{{ cfg.max_spread_cents }}" min="1" max="30" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">Criterio de Kelly</label>
+            <select name="use_kelly" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none">
+              <option value="1" {{ 'selected' if cfg.use_kelly == 1 }}>Activado (Dinámico)</option>
+              <option value="0" {{ 'selected' if cfg.use_kelly == 0 }}>Desactivado (Fijo)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">Fracción Kelly (0.1–0.5)</label>
+            <input type="number" step="0.05" name="kelly_fraction" value="{{ cfg.kelly_fraction }}" min="0.05" max="0.50" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">ATR Mínimo (%)</label>
+            <input type="number" step="0.01" name="min_atr_pct" value="{{ cfg.min_atr_pct }}" min="0.01" max="1.0" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">Escaneo (segundos)</label>
+            <input type="number" name="poll_interval_sec" value="{{ cfg.poll_interval_sec }}" min="3" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <h3 class="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 mb-3">Señal, precio y riesgo</h3>
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">Lado Fijo (solo Manual)</label>
+            <select name="side" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none">
+              <option value="yes" {{ 'selected' if cfg.side == 'yes' }}>YES (Up)</option>
+              <option value="no" {{ 'selected' if cfg.side == 'no' }}>NO (Down)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">RSI Sobrecompra (DOWN)</label>
+            <input type="number" step="1" name="rsi_overbought" value="{{ cfg.rsi_overbought }}" min="55" max="90" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">RSI Sobreventa (UP)</label>
+            <input type="number" step="1" name="rsi_oversold" value="{{ cfg.rsi_oversold }}" min="10" max="45" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">Precio Mín Contrato (¢)</label>
+            <input type="number" name="min_price_cents" value="{{ cfg.min_price_cents }}" min="1" max="99" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">Precio Máx Contrato (¢)</label>
+            <input type="number" name="max_price_cents" value="{{ cfg.max_price_cents }}" min="1" max="99" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">Minutos Mín. Restantes</label>
+            <input type="number" step="0.5" name="min_minutes_left" value="{{ cfg.min_minutes_left }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">Minutos Máx. Restantes</label>
+            <input type="number" step="0.5" name="max_minutes_left" value="{{ cfg.max_minutes_left }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">Contratos Base / Trade</label>
+            <input type="number" name="contracts_per_trade" value="{{ cfg.contracts_per_trade }}" min="1" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">Límite Diario ($)</label>
+            <input type="number" step="1" name="max_daily_spend_usd" value="{{ cfg.max_daily_spend_usd }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">Máx. Trades / Mercado</label>
+            <input type="number" name="max_trades_per_market" value="{{ cfg.max_trades_per_market }}" min="1" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">Take Profit (+¢, 0=Off)</label>
+            <input type="number" name="tp_cents" value="{{ cfg.tp_cents }}" min="0" max="90" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">Stop Loss (-¢, 0=Off)</label>
+            <input type="number" name="sl_cents" value="{{ cfg.sl_cents }}" min="0" max="90" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+          </div>
+        </div>
+      </div>
+
+      <div class="pt-1">
+        <button type="submit" class="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-500 to-sky-500 hover:from-emerald-400 hover:to-sky-400 px-6 py-3 rounded-xl font-semibold shadow-lg shadow-emerald-500/25 transition">
+          Guardar Configuración
+        </button>
+      </div>
+    </form>
+
     <footer class="text-center pt-2 pb-4">
       <p class="text-[11px] text-slate-500">Panel privado · No compartas tu API Key ni tu clave privada · Los datos se actualizan cada 2 segundos</p>
-      <p class="text-[11px] text-slate-600 mt-1">Kalshi Auto-Bot v2</p>
+      <p class="text-[11px] text-slate-600 mt-1">Kalshi Quant Pro v2</p>
     </footer>
 
   </div>
 
   <script>
     const PRESETS = {
+      pro_quant: {
+        desc: "🧠 Trader Humano Pro: exige ventaja matemática +EV (>=5¢), al menos 3/5 confluencias (VWAP, Bollinger, Volumen, Régimen), spread <=6¢ y tamaño Kelly 25%.",
+        values: {
+          strategy_mode: "pro_context",
+          poll_interval_sec: 5,
+          min_edge_cents: 5,
+          max_spread_cents: 6,
+          use_kelly: 1,
+          kelly_fraction: 0.25,
+          min_atr_pct: 0.04,
+          rsi_overbought: 72.0,
+          rsi_oversold: 28.0,
+          min_price_cents: 12,
+          max_price_cents: 75,
+          min_minutes_left: 2.0,
+          max_minutes_left: 12.0,
+          contracts_per_trade: 3,
+          max_daily_spend_usd: 25.0,
+          max_trades_per_market: 1,
+          tp_cents: 15,
+          sl_cents: 0
+        }
+      },
       sniper: {
-        desc: "Busca picos extremos (RSI 72/28) para comprar barato (12-35c) y evitar comisiones altas. Toma ganancia en +15c.",
+        desc: "🎯 Busca picos extremos (RSI 72/28 + Bollinger) para comprar barato (12-35¢) y evitar comisiones altas. Toma ganancia en +15¢.",
         values: {
           strategy_mode: "auto_reversion",
           poll_interval_sec: 5,
+          use_kelly: 0,
           rsi_overbought: 72.0,
           rsi_oversold: 28.0,
           min_price_cents: 12,
@@ -414,10 +443,11 @@
         }
       },
       trend_close: {
-        desc: "Ignora los primeros 10 minutos y entra solo en la recta final (1.5-4.5m) a favor de la tendencia definida (60-78c).",
+        desc: "🚀 Ignora los primeros 10 minutos y entra en la recta final (1.5-4.5m) a favor de la tendencia definida sobre VWAP (60-78¢).",
         values: {
           strategy_mode: "auto_trend",
           poll_interval_sec: 5,
+          use_kelly: 0,
           rsi_overbought: 68.0,
           rsi_oversold: 32.0,
           min_price_cents: 60,
@@ -432,10 +462,11 @@
         }
       },
       hybrid_tp: {
-        desc: "Combina reversion y tendencia con Take Profit (+15c) y Stop Loss (-15c) activos para entradas intermedias.",
+        desc: "⚖️ Combina reversión y tendencia con Take Profit (+15¢) y Stop Loss (-15¢) activos para entradas intermedias.",
         values: {
           strategy_mode: "auto_hybrid",
           poll_interval_sec: 5,
+          use_kelly: 0,
           rsi_overbought: 68.0,
           rsi_oversold: 32.0,
           min_price_cents: 15,
@@ -450,10 +481,11 @@
         }
       },
       quick_test: {
-        desc: "Solo para pruebas: fuerza 1 contrato en modo Manual con limite diario de $2.00.",
+        desc: "🧪 Solo para pruebas: fuerza 1 contrato en modo Manual con límite diario de $2.00.",
         values: {
           strategy_mode: "manual",
-          poll_interval_sec: 3,
+          poll_interval_sec: 5,
+          use_kelly: 0,
           rsi_overbought: 68.0,
           rsi_oversold: 32.0,
           min_price_cents: 1,
@@ -472,11 +504,11 @@
     function aplicarPreset(key) {
       const descEl = document.getElementById("presetDesc");
       if (key === "custom" || !PRESETS[key]) {
-        descEl.textContent = "Modo manual: edita cualquier parametro libremente y haz clic en Guardar Configuracion.";
+        descEl.textContent = "Modo manual: edita cualquier parámetro libremente y haz clic en Guardar Configuración.";
         return;
       }
       const preset = PRESETS[key];
-      descEl.textContent = preset.desc + " (Recuerda pulsar Guardar Configuracion)";
+      descEl.textContent = preset.desc + " (Recuerda pulsar Guardar Configuración)";
       for (const [name, val] of Object.entries(preset.values)) {
         const field = document.querySelector('[name="' + name + '"]');
         if (field) field.value = val;
@@ -488,7 +520,7 @@
         el.addEventListener("input", () => {
           document.getElementById("presetSelector").value = "custom";
           document.getElementById("presetDesc").textContent =
-            "Configuracion personalizada modificada manualmente. Pulsa Guardar Configuracion para aplicar.";
+            "Configuración personalizada modificada manualmente. Pulsa Guardar Configuración para aplicar.";
         });
       }
     });
@@ -502,6 +534,11 @@
     function fmtPct(val) {
       const n = Number(val || 0);
       return (n >= 0 ? "+" : "") + n.toFixed(2) + "%";
+    }
+
+    function fmtSigned(val) {
+      const n = Number(val || 0);
+      return (n >= 0 ? "+" : "") + n.toFixed(1);
     }
 
     async function refrescarEnVivo() {
@@ -564,38 +601,51 @@
           analysisBox.innerHTML =
             '<div class="rounded-2xl border p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4 ' + bannerClass + '">' +
               '<div>' +
-                '<div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">Señal del bot</div>' +
+                '<div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">Señal del bot · ' + escHtml(a.regime || 'ANALIZANDO') + '</div>' +
                 '<div class="font-display text-3xl sm:text-4xl font-bold mt-1 ' + bannerTextClass + '">' + sigText + '</div>' +
               '</div>' +
               '<div class="text-right">' +
-                '<div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">Target Kalshi</div>' +
+                '<div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">Target Kalshi · Confluencia ' + escHtml(a.confluence_score ?? 0) + '/5</div>' +
                 '<div class="font-display text-2xl sm:text-3xl font-bold mt-1">' + targetTxt + '</div>' +
               '</div>' +
             '</div>' +
-            '<div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 text-sm mt-4">' +
+            '<div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm mt-4">' +
               '<div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10">' +
-                '<div class="text-xs text-slate-400">' + escHtml(a.asset) + ' Spot</div>' +
-                '<div class="font-display font-bold text-lg mt-0.5">$' + escHtml(a.price) + '</div>' +
+                '<div class="text-xs text-slate-400">' + escHtml(a.asset) + ' Spot / VWAP</div>' +
+                '<div class="font-display font-bold text-base mt-0.5">$' + escHtml(a.price) + ' <span class="text-xs text-slate-500">/ $' + escHtml(a.vwap ?? '—') + '</span></div>' +
               '</div>' +
               '<div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10">' +
-                '<div class="text-xs text-slate-400">EMA 5 / EMA 15</div>' +
-                '<div class="font-display font-bold text-lg mt-0.5">' + escHtml(a.ema5) + ' / ' + escHtml(a.ema15) + '</div>' +
+                '<div class="text-xs text-slate-400">Valor Justo (+EV Edge)</div>' +
+                '<div class="font-display font-bold text-sm mt-1 text-sky-300">Y:' + escHtml(a.fair_yes_cents ?? 50) + '¢ (' + fmtSigned(a.edge_yes_cents) + ') · N:' + escHtml(a.fair_no_cents ?? 50) + '¢ (' + fmtSigned(a.edge_no_cents) + ')</div>' +
               '</div>' +
-              '<div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10 col-span-2 md:col-span-1">' +
-                '<div class="text-xs text-slate-400">RSI (14)</div>' +
-                '<div class="font-display font-bold text-lg mt-0.5">' + escHtml(a.rsi) + '</div>' +
-                '<div class="relative h-1.5 rounded-full mt-2.5 bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-500">' +
-                  '<div class="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 h-3.5 w-3.5 rounded-full bg-white border-2 border-slate-900 shadow" style="left: ' + escHtml(a.rsi) + '%;"></div>' +
+              '<div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10">' +
+                '<div class="text-xs text-slate-400">Volatilidad (ATR / BB%)</div>' +
+                '<div class="font-display font-bold text-base mt-0.5">' + escHtml(a.atr_pct ?? 0) + '% · BB ' + escHtml(a.bb_pos ?? 50) + '%</div>' +
+              '</div>' +
+              '<div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10">' +
+                '<div class="text-xs text-slate-400">Volumen / Kelly / Spread</div>' +
+                '<div class="font-display font-bold text-base mt-0.5">' + escHtml(a.vol_ratio ?? 1) + 'x · ' + escHtml(a.kelly_contracts ?? 1) + ' ct · ' + escHtml(a.spread_cents ?? 0) + '¢</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm mt-3">' +
+              '<div class="bg-slate-950/50 p-3 rounded-xl border border-white/5">' +
+                '<div class="text-[11px] text-slate-400">EMA 5 / EMA 15</div>' +
+                '<div class="font-mono text-xs font-bold mt-0.5">' + escHtml(a.ema5) + ' / ' + escHtml(a.ema15) + '</div>' +
+              '</div>' +
+              '<div class="bg-slate-950/50 p-3 rounded-xl border border-white/5">' +
+                '<div class="text-[11px] text-slate-400">RSI (14)</div>' +
+                '<div class="font-mono text-xs font-bold mt-0.5">' + escHtml(a.rsi) + '</div>' +
+                '<div class="relative h-1.5 rounded-full mt-1.5 bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-500">' +
+                  '<div class="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 h-3 w-3 rounded-full bg-white border-2 border-slate-900 shadow" style="left: ' + escHtml(a.rsi) + '%;"></div>' +
                 '</div>' +
-                '<div class="flex justify-between text-[10px] text-slate-500 mt-1.5"><span>0</span><span>28 · 72</span><span>100</span></div>' +
               '</div>' +
-              '<div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10">' +
-                '<div class="text-xs text-slate-400">Cambio 3 min</div>' +
-                '<div class="font-display font-bold text-lg mt-0.5 ' + (chg3 >= 0 ? 'text-emerald-400' : 'text-rose-400') + '">' + fmtPct(a.chg_3m_pct) + '</div>' +
+              '<div class="bg-slate-950/50 p-3 rounded-xl border border-white/5">' +
+                '<div class="text-[11px] text-slate-400">Cambio 3 min</div>' +
+                '<div class="font-mono text-xs font-bold mt-0.5 ' + (chg3 >= 0 ? 'text-emerald-400' : 'text-rose-400') + '">' + fmtPct(a.chg_3m_pct) + '</div>' +
               '</div>' +
-              '<div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10">' +
-                '<div class="text-xs text-slate-400">Cambio 15 min</div>' +
-                '<div class="font-display font-bold text-lg mt-0.5 ' + (chg15 >= 0 ? 'text-emerald-400' : 'text-rose-400') + '">' + fmtPct(a.chg_15m_pct) + '</div>' +
+              '<div class="bg-slate-950/50 p-3 rounded-xl border border-white/5">' +
+                '<div class="text-[11px] text-slate-400">Cambio 15 min</div>' +
+                '<div class="font-mono text-xs font-bold mt-0.5 ' + (chg15 >= 0 ? 'text-emerald-400' : 'text-rose-400') + '">' + fmtPct(a.chg_15m_pct) + '</div>' +
               '</div>' +
             '</div>' +
             '<p class="text-xs text-slate-400 mt-4 leading-relaxed"><span class="text-slate-200 font-semibold">Lectura:</span> ' + escHtml(a.reason) + '</p>';
@@ -631,7 +681,6 @@
               '<span class="text-slate-300">' + escHtml(l.message) + '</span>' +
             '</div>';
           }).join("");
-          //logsBox.scrollTop = logsBox.scrollHeight;
         }
       } catch (err) {
         console.warn("Error refrescando panel:", err);

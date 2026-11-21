@@ -69,6 +69,15 @@ class KalshiClient:
         data = await self._request("GET", path)
         return data.get("markets", [])
 
+    async def get_orderbook(self, ticker: str, depth: int = 5) -> dict:
+        """Obtiene el libro de órdenes real de Kalshi para evaluar liquidez y spread."""
+        path = f"/trade-api/v2/markets/{ticker}/orderbook?depth={depth}"
+        try:
+            data = await self._request("GET", path)
+            return data.get("orderbook", data)
+        except Exception:
+            return {}
+
     async def place_limit_order(self, ticker: str, side: str, count: int, price_cents: int) -> dict:
         client_order_id = str(uuid.uuid4())
 

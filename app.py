@@ -72,8 +72,8 @@ async def update_config(
     series_ticker: str = Form(...),
     strategy_mode: str = Form(...),
     side: str = Form("no"),
-    rsi_overbought: float = Form(68),
-    rsi_oversold: float = Form(32),
+    rsi_overbought: float = Form(72),
+    rsi_oversold: float = Form(28),
     min_price_cents: int = Form(...),
     max_price_cents: int = Form(...),
     min_minutes_left: float = Form(...),
@@ -82,6 +82,11 @@ async def update_config(
     max_daily_spend_usd: float = Form(...),
     max_trades_per_market: int = Form(...),
     poll_interval_sec: int = Form(...),
+    min_edge_cents: int = Form(5),
+    max_spread_cents: int = Form(6),
+    use_kelly: int = Form(1),
+    kelly_fraction: float = Form(0.25),
+    min_atr_pct: float = Form(0.04),
 ):
     current = get_config()
     updates = {
@@ -103,6 +108,11 @@ async def update_config(
         "max_daily_spend_usd": max_daily_spend_usd,
         "max_trades_per_market": max_trades_per_market,
         "poll_interval_sec": poll_interval_sec,
+        "min_edge_cents": min_edge_cents,
+        "max_spread_cents": max_spread_cents,
+        "use_kelly": use_kelly,
+        "kelly_fraction": kelly_fraction,
+        "min_atr_pct": min_atr_pct,
     }
     save_config(updates)
     return RedirectResponse("/", status_code=303)

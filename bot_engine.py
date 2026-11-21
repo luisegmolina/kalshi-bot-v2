@@ -1,218 +1,275 @@
 import asyncio
+import re
 from datetime import datetime, timezone
-from database import get_config, add_log, record_trade, get_today_spend, count_trades_for_ticker
 from kalshi_client import KalshiClient
 from market_analyzer import analyze_market
+from database import (
+    get_config,
+    log_event,
+    record_trade,
+    get_today_spend,
+    get_market_trade_count,
+)
+
+
+def _parse_iso(ts: str):
+    if not ts:
+        return None
+    try:
+        return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except Exception:
+        return None
+
+
+def _extract_target_price(market: dict):
+    """Extrae el precio objetivo (strike / floor_strike) del mercado de Kalshi."""
+    for key in ("floor_strike", "cap_strike", "strike_price"):
+        val = market.get(key)
+        if val is not None:
+            try:
+                return float(val)
+            except Exception:
+                pass
+    text = f"{market.get('title', '')} {market.get('subtitle', '')} {market.get('yes_sub_title', '')}"
+    m = re.search(r"\$([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]+)?)", text)
+    if m:
+        try:
+            return float(m.group(1).replace(",", ""))
+        except Exception:
+            pass
+    return None
+
+
+def _cents_from_market(market: dict, cents_key: str, dollars_key: str):
+    val = market.get(cents_key)
+    if val is not None:
+        try:
+            return int(round(float(val)))
+        except Exception:
+            pass
+    dval = market.get(dollars_key)
+    if dval is not None:
+        try:
+            return int(round(float(dval) * 100))
+        except Exception:
+            pass
+    return None
 
 
 class TradingBot:
     def __init__(self):
         self.running = False
-        self.task = None
+        self._task = None
         self.last_balance = None
-        self.last_market_info = "Sin escanear"
+        self.last_market_info = "Esperando inicio del bot..."
         self.last_analysis = None
-        self.open_position = None  # {"ticker", "side", "entry_price", "contracts"}
+        self.open_positions = {}  # ticker -> {"side": ..., "entry_cents": ..., "contracts": ...}
 
     def start(self):
         if self.running:
             return
         self.running = True
-        self.task = asyncio.create_task(self._loop())
-        add_log("INFO", "Bot INICIADO.")
+        log_event("INFO", "Bot INICIADO.")
+        loop = asyncio.get_event_loop()
+        self._task = loop.create_task(self._run_loop())
 
     def stop(self):
+        if not self.running:
+            return
         self.running = False
-        if self.task:
-            self.task.cancel()
-            self.task = None
-        add_log("WARN", "Bot DETENIDO manualmente.")
+        if self._task and not self._task.done():
+            self._task.cancel()
+        log_event("WARN", "Bot DETENIDO manualmente.")
 
     async def kill_switch(self):
         self.stop()
-        self.open_position = None
         cfg = get_config()
         try:
             client = KalshiClient(cfg["api_key_id"], cfg["private_key_pem"], cfg["mode"])
             cancelled = await client.cancel_all_orders()
-            add_log("WARN", f"KILL SWITCH activado: {cancelled} órdenes abiertas canceladas.")
-            return cancelled
+            self.open_positions.clear()
+            log_event("WARN", f"KILL SWITCH ejecutado. Órdenes canceladas: {cancelled}")
         except Exception as e:
-            add_log("ERROR", f"Error en Kill Switch: {e}")
-            raise
+            log_event("ERROR", f"Error en Kill Switch: {e}")
 
-    async def _loop(self):
+    async def _run_loop(self):
         while self.running:
             cfg = get_config()
+            interval = max(3, int(cfg.get("poll_interval_sec", 5)))
             try:
                 await self._tick(cfg)
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                add_log("ERROR", f"Error en ciclo: {e}")
-            await asyncio.sleep(cfg["poll_interval_sec"])
+                log_event("ERROR", f"Error en ciclo: {e}")
+            await asyncio.sleep(interval)
 
     async def _tick(self, cfg: dict):
-        if not cfg["api_key_id"] or not cfg["private_key_pem"]:
-            self.last_market_info = "Faltan claves API"
-            return
-
         client = KalshiClient(cfg["api_key_id"], cfg["private_key_pem"], cfg["mode"])
-        self.last_balance = await client.get_balance()
 
-        markets = await client.get_open_markets(cfg["series_ticker"])
+        # 1. Consultar balance
+        balance = await client.get_balance()
+        self.last_balance = balance
+
+        # 2. Buscar mercado abierto más cercano al cierre
+        series = cfg["series_ticker"]
+        markets = await client.get_open_markets(series)
         if not markets:
-            self.last_market_info = f"Sin mercados abiertos para {cfg['series_ticker']}"
+            self.last_market_info = f"Sin mercados abiertos para {series}."
             return
 
         now = datetime.now(timezone.utc)
-        active_markets = []
+        candidates = []
         for m in markets:
-            c_str = m.get("close_time", "").replace("Z", "+00:00")
-            if not c_str:
-                continue
-            c_dt = datetime.fromisoformat(c_str)
-            mins = (c_dt - now).total_seconds() / 60.0
-            if mins > 0:
-                active_markets.append((mins, m))
+            close_dt = _parse_iso(m.get("close_time") or m.get("expiration_time"))
+            if close_dt and close_dt > now:
+                mins_left = (close_dt - now).total_seconds() / 60.0
+                candidates.append((mins_left, m))
 
-        if not active_markets:
-            self.last_market_info = f"Sin mercados activos (>0m) para {cfg['series_ticker']}"
+        if not candidates:
+            self.last_market_info = f"Sin bloques activos futuros en {series}."
             return
 
-        active_markets.sort(key=lambda x: x[0])
-        minutes_left, market = active_markets[0]
-        ticker = market["ticker"]
+        candidates.sort(key=lambda x: x[0])
+        minutes_left, market = candidates[0]
+        ticker = market.get("ticker", "")
 
-        def _to_cents(cents_val, dollars_val):
-            if cents_val is not None:
-                return int(round(float(cents_val)))
-            if dollars_val is not None:
-                return int(round(float(dollars_val) * 100))
-            return None
+        yes_ask = _cents_from_market(market, "yes_ask", "yes_ask_dollars")
+        no_ask = _cents_from_market(market, "no_ask", "no_ask_dollars")
+        yes_bid = _cents_from_market(market, "yes_bid", "yes_bid_dollars")
+        no_bid = _cents_from_market(market, "no_bid", "no_bid_dollars")
 
-        yes_ask = _to_cents(market.get("yes_ask"), market.get("yes_ask_dollars"))
-        no_ask = _to_cents(market.get("no_ask"), market.get("no_ask_dollars"))
-        yes_bid = _to_cents(market.get("yes_bid"), market.get("yes_bid_dollars"))
-        no_bid = _to_cents(market.get("no_bid"), market.get("no_bid_dollars"))
+        # Si el bid viene vacío, intentar leerlo del Order Book real
+        if yes_bid is None or no_bid is None:
+            ob = await client.get_orderbook(ticker, depth=3)
+            yes_levels = ob.get("yes") or []
+            no_levels = ob.get("no") or []
+            if yes_levels and yes_bid is None:
+                yes_bid = int(yes_levels[-1][0])
+            if no_levels and no_bid is None:
+                no_bid = int(no_levels[-1][0])
 
-        # --- GESTIÓN DE TAKE PROFIT / STOP LOSS SI HAY POSICIÓN ABIERTA ---
-        if self.open_position:
-            if self.open_position["ticker"] != ticker:
-                # El mercado anterior ya venció
-                self.open_position = None
-            else:
-                pos = self.open_position
-                current_bid = yes_bid if pos["side"] == "yes" else no_bid
-                if current_bid is not None:
-                    pnl_cents = current_bid - pos["entry_price"]
-                    self.last_market_info = (
-                        f"{ticker} | Falta: {minutes_left:.1f}m | "
-                        f"Posición {pos['side'].upper()} @ {pos['entry_price']}¢ -> Bid: {current_bid}¢ ({pnl_cents:+d}¢)"
-                    )
-
-                    tp = cfg.get("tp_cents", 0)
-                    sl = cfg.get("sl_cents", 0)
-                    trigger = None
-                    if tp > 0 and pnl_cents >= tp:
-                        trigger = f"TAKE PROFIT (+{pnl_cents}¢)"
-                    elif sl > 0 and pnl_cents <= -sl:
-                        trigger = f"STOP LOSS ({pnl_cents}¢)"
-
-                    if trigger:
-                        # Vendemos 1¢ por debajo del bid para asegurar ejecución inmediata (IOC)
-                        sell_price = max(1, current_bid - 1)
-                        res = await client.sell_position(
-                            ticker=ticker,
-                            side=pos["side"],
-                            count=pos["contracts"],
-                            bid_cents=sell_price,
-                        )
-                        add_log(
-                            "TRADE",
-                            f"[{cfg['mode'].upper()}] VENTA ({trigger}) {pos['contracts']}x {pos['side'].upper()} "
-                            f"en {ticker} @ {sell_price}¢",
-                        )
-                        self.open_position = None
-                return
-
-        # --- FLUJO NORMAL DE ANÁLISIS Y ENTRADA ---
-        today_spend = get_today_spend(cfg["mode"])
-        if today_spend >= cfg["max_daily_spend_usd"]:
-            self.last_market_info = f"Límite diario alcanzado (${today_spend:.2f})"
-            return
-
-        target_price = market.get("floor_strike") or market.get("cap_strike")
-        try:
-            target_price = float(target_price) if target_price is not None else None
-        except (TypeError, ValueError):
-            target_price = None
-
-        analysis = await analyze_market(
-            series_ticker=cfg["series_ticker"],
-            strategy_mode=cfg["strategy_mode"],
-            manual_side=cfg["side"],
-            rsi_overbought=cfg["rsi_overbought"],
-            rsi_oversold=cfg["rsi_oversold"],
-            target_price=target_price,
-        )
-        self.last_analysis = analysis
+        spread_txt = ""
+        if yes_ask is not None and yes_bid is not None:
+            spread_txt = f" | Spread: {max(0, yes_ask - yes_bid)}¢"
 
         self.last_market_info = (
             f"{ticker} | Falta: {minutes_left:.1f}m | "
-            f"YES Ask: {yes_ask}¢ | NO Ask: {no_ask}¢"
+            f"YES Ask: {yes_ask}¢ (Bid {yes_bid}¢) | NO Ask: {no_ask}¢ (Bid {no_bid}¢){spread_txt}"
         )
 
-        if not (cfg["min_minutes_left"] <= minutes_left <= cfg["max_minutes_left"]):
-            return
+        # 3. Revisar TP / SL en posiciones abiertas
+        await self._check_tp_sl(client, cfg, ticker, yes_bid, no_bid)
 
-        if count_trades_for_ticker(cfg["mode"], ticker) >= cfg["max_trades_per_market"]:
-            return
+        # 4. Análisis técnico + Quant (+EV, ATR, Bollinger, VWAP, Volumen, Spread, Kelly)
+        target_price = _extract_target_price(market)
+        today_spend = get_today_spend(cfg["mode"])
+        remaining_daily = max(0.0, float(cfg["max_daily_spend_usd"]) - today_spend)
 
-        decision = analysis["decision"]
+        analysis = await analyze_market(
+            series_ticker=series,
+            cfg=cfg,
+            target_price=target_price,
+            minutes_left=minutes_left,
+            yes_ask=yes_ask,
+            no_ask=no_ask,
+            yes_bid=yes_bid,
+            no_bid=no_bid,
+            balance_usd=balance,
+            remaining_daily_usd=remaining_daily,
+        )
+        self.last_analysis = analysis
+
+        decision = analysis.get("decision", "wait")
         if decision not in ("yes", "no"):
             return
 
+        # 5. Validar ventana de tiempo
+        min_m = float(cfg["min_minutes_left"])
+        max_m = float(cfg["max_minutes_left"])
+        if not (min_m <= minutes_left <= max_m):
+            return
+
+        # 6. Validar límite de trades por mercado
+        mkt_trades = get_market_trade_count(cfg["mode"], ticker)
+        if mkt_trades >= int(cfg["max_trades_per_market"]):
+            return
+
+        # 7. Validar precio de contrato y spread
         ask_price = yes_ask if decision == "yes" else no_ask
-        if ask_price is None or not (cfg["min_price_cents"] <= ask_price <= cfg["max_price_cents"]):
+        bid_price = yes_bid if decision == "yes" else no_bid
+        if ask_price is None:
             return
 
-        order_cost = (ask_price / 100.0) * cfg["contracts_per_trade"]
-        if today_spend + order_cost > cfg["max_daily_spend_usd"]:
-            add_log("WARN", f"Orden omitida en {ticker}: excedería límite diario.")
+        if not (int(cfg["min_price_cents"]) <= ask_price <= int(cfg["max_price_cents"])):
             return
 
+        max_spread = int(cfg.get("max_spread_cents", 6))
+        if bid_price is not None and (ask_price - bid_price) > max_spread:
+            return
+
+        # 8. Tamaño de posición (Kelly Fraccionado o fijo)
+        contracts = int(analysis.get("kelly_contracts") or cfg["contracts_per_trade"])
+        if contracts < 1:
+            return
+
+        est_cost = (ask_price / 100.0) * contracts
+        if today_spend + est_cost > float(cfg["max_daily_spend_usd"]):
+            return
+
+        # 9. Ejecutar orden límite en Kalshi
         res = await client.place_limit_order(
             ticker=ticker,
             side=decision,
-            count=cfg["contracts_per_trade"],
-            price_cents=int(ask_price),
+            count=contracts,
+            price_cents=ask_price,
         )
         record_trade(
             mode=cfg["mode"],
             ticker=ticker,
             side=decision,
-            price_cents=int(ask_price),
-            contracts=cfg["contracts_per_trade"],
-            client_order_id=res["client_order_id"],
-            status="SUBMITTED",
-            reason=analysis["reason"],
+            contracts=contracts,
+            price_cents=ask_price,
+            cost_usd=est_cost,
+            client_order_id=res.get("client_order_id", ""),
+            reason=analysis.get("reason", ""),
         )
-
-        # Registrar posición abierta para vigilar TP/SL
-        if cfg.get("tp_cents", 0) > 0 or cfg.get("sl_cents", 0) > 0:
-            self.open_position = {
-                "ticker": ticker,
-                "side": decision,
-                "entry_price": int(ask_price),
-                "contracts": cfg["contracts_per_trade"],
-            }
-
-        add_log(
+        self.open_positions[ticker] = {
+            "side": decision,
+            "entry_cents": ask_price,
+            "contracts": contracts,
+        }
+        log_event(
             "TRADE",
-            f"[{cfg['mode'].upper()}] COMPRA {cfg['contracts_per_trade']}x {decision.upper()} "
-            f"en {ticker} @ {ask_price}¢ (${order_cost:.2f}) | {analysis['reason']}",
+            f"[{cfg['mode'].upper()}] COMPRA {contracts}x {decision.upper()} en {ticker} @ {ask_price}¢ "
+            f"(${est_cost:.2f}) | {analysis.get('reason', '')}",
         )
+
+    async def _check_tp_sl(self, client: KalshiClient, cfg: dict, ticker: str, yes_bid: int, no_bid: int):
+        pos = self.open_positions.get(ticker)
+        if not pos:
+            return
+        tp = int(cfg.get("tp_cents", 0))
+        sl = int(cfg.get("sl_cents", 0))
+        if tp <= 0 and sl <= 0:
+            return
+
+        side = pos["side"]
+        entry = pos["entry_cents"]
+        contracts = pos["contracts"]
+        current_bid = yes_bid if side == "yes" else no_bid
+        if current_bid is None:
+            return
+
+        diff = current_bid - entry
+        if tp > 0 and diff >= tp:
+            await client.sell_position(ticker, side, contracts, current_bid)
+            del self.open_positions[ticker]
+            log_event("TRADE", f"TAKE PROFIT +{diff}¢ en {ticker} ({side.upper()} vendido @ {current_bid}¢)")
+        elif sl > 0 and diff <= -sl:
+            await client.sell_position(ticker, side, contracts, current_bid)
+            del self.open_positions[ticker]
+            log_event("WARN", f"STOP LOSS {diff}¢ en {ticker} ({side.upper()} vendido @ {current_bid}¢)")
 
 
 bot = TradingBot()
