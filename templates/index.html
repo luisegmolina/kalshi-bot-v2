@@ -64,6 +64,10 @@
     .flash-up { animation: flashUp .6s ease-out; }
     .flash-down { animation: flashDown .6s ease-out; }
   </style>
+  <meta name="theme-color" content="#04070f" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230b0f17'/%3E%3Cpath d='M14 44l12-12 10 8 14-18' stroke='%2334d399' stroke-width='6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
 </head>
 <body class="min-h-screen text-slate-100 p-4 sm:p-6 lg:p-8" style="background: radial-gradient(1100px 500px at 15% -10%, rgba(16,185,129,.14), transparent 60%), radial-gradient(900px 500px at 90% 0%, rgba(14,165,233,.14), transparent 55%), radial-gradient(700px 500px at 50% 110%, rgba(245,158,11,.08), transparent 60%), #04070f;">
   <div class="max-w-6xl mx-auto space-y-5 sm:space-y-6">
@@ -85,6 +89,9 @@
               </span>
               <button type="button" onclick="toggleGuide()" class="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-400/30 transition">
                 📘 Guía rápida
+              </button>
+              <button type="button" id="alertsToggleBtn" onclick="toggleAlerts()" class="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-white/5 hover:bg-white/15 text-slate-300 border border-white/10 transition cursor-pointer">
+                🔕 Alertas
               </button>
             </div>
             <p class="text-sm text-slate-400 mt-1.5">
@@ -182,6 +189,20 @@
 
     <!-- TAB 1: Panel -->
     <div id="tab-panel" class="tab-panel space-y-5 sm:space-y-6">
+        <!-- Monitor Ventana 15m / Escudo 60s -->
+    <div id="window15mBar" class="rounded-2xl border border-white/10 bg-slate-950/70 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div class="flex items-center gap-2">
+        <span id="win15Dot" class="h-2 w-2 rounded-full bg-sky-400"></span>
+        <span id="win15Label" class="font-semibold text-slate-200">Bloque 15m en curso</span>
+      </div>
+      <div class="flex items-center gap-3 flex-1 max-w-md">
+        <div class="h-1.5 flex-1 rounded-full bg-white/10 overflow-hidden">
+          <div id="win15Progress" class="h-full rounded-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all duration-500" style="width: 0%"></div>
+        </div>
+        <span id="win15Clock" class="font-mono font-bold text-slate-100 tabular-nums">--:--</span>
+      </div>
+    </div>
+
     <!-- Métricas rápidas -->
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
       <div class="card-hover fade-up rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-5 shadow-xl shadow-black/30">
@@ -379,6 +400,24 @@
             <button type="button" id="clearTradesBtn" onclick="borrarTrades()" class="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 border border-rose-400/30 transition cursor-pointer">🗑️ Borrar</button>
             <button type="button" id="toggleTradesBtn" onclick="toggleTradesAccordion()" class="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 border border-white/15 transition cursor-pointer">▾ Recoger</button>
             <span class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-white/5 text-slate-400 border border-white/10">En vivo</span>
+          </div>
+        </div>
+                <div id="tradesAuditStrip" class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4 text-xs">
+          <div class="rounded-xl bg-slate-950/70 border border-white/10 px-3 py-2">
+            <div class="text-[10px] text-slate-400 uppercase">Trades</div>
+            <div id="statTotalTrades" class="font-display font-bold text-sm text-white mt-0.5">0</div>
+          </div>
+          <div class="rounded-xl bg-slate-950/70 border border-white/10 px-3 py-2">
+            <div class="text-[10px] text-slate-400 uppercase">YES / NO</div>
+            <div id="statYesNo" class="font-mono font-bold text-sm text-slate-200 mt-0.5">0 / 0</div>
+          </div>
+          <div class="rounded-xl bg-slate-950/70 border border-white/10 px-3 py-2">
+            <div class="text-[10px] text-slate-400 uppercase">Capital operado</div>
+            <div id="statTotalCost" class="font-mono font-bold text-sm text-emerald-300 mt-0.5">$0.00</div>
+          </div>
+          <div class="rounded-xl bg-slate-950/70 border border-white/10 px-3 py-2">
+            <div class="text-[10px] text-slate-400 uppercase">Precio medio</div>
+            <div id="statAvgCents" class="font-mono font-bold text-sm text-sky-300 mt-0.5">--¢</div>
           </div>
         </div>
         <div id="liveTradesWrap" class="max-h-96 overflow-y-auto pr-1 overflow-x-auto text-xs">
@@ -2171,6 +2210,7 @@
 
         actualizarGraficaQuant(data);
         window._lastTrades = Array.isArray(data.trades) ? data.trades : [];
+        actualizarAuditoriaYAlertas(window._lastTrades);
         const tradesBody = document.getElementById("liveTradesBody");
         if (tradesBody && Array.isArray(data.trades)) {
           if (data.trades.length === 0) {
@@ -2229,6 +2269,120 @@
     };
 
     window.switchTab((function () { try { return localStorage.getItem("kalshi_active_tab") || "panel"; } catch (_) { return "panel"; } })());
+    // --- Alertas sonoras + notificaciones ---
+    window._alertsEnabled = (function () { try { return localStorage.getItem("kalshi_alerts") === "1"; } catch (_) { return false; } })();
+    window._seenTradeId = null;
+
+    function updateAlertsBtn() {
+      const b = document.getElementById("alertsToggleBtn");
+      if (!b) return;
+      b.textContent = window._alertsEnabled ? "🔔 Alertas ON" : "🔕 Alertas";
+      b.className = "inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full border transition cursor-pointer " +
+        (window._alertsEnabled
+          ? "bg-emerald-500/15 text-emerald-300 border-emerald-400/30"
+          : "bg-white/5 hover:bg-white/15 text-slate-300 border-white/10");
+    }
+
+    function playTradeBeep(isYes) {
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        const ctx = new AC();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = isYes ? 780 : 520;
+        gain.gain.setValueAtTime(0.08, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.26);
+      } catch (_) {}
+    }
+
+    window.toggleAlerts = function() {
+      window._alertsEnabled = !window._alertsEnabled;
+      try { localStorage.setItem("kalshi_alerts", window._alertsEnabled ? "1" : "0"); } catch (_) {}
+      if (window._alertsEnabled) {
+        if ("Notification" in window && Notification.permission === "default") {
+          Notification.requestPermission().catch(() => {});
+        }
+        playTradeBeep(true);
+        showToast("Alertas activadas");
+      } else {
+        showToast("Alertas silenciadas");
+      }
+      updateAlertsBtn();
+    };
+    updateAlertsBtn();
+
+    function actualizarAuditoriaYAlertas(trades) {
+      if (!Array.isArray(trades)) return;
+      let yesCnt = 0, noCnt = 0, totalCost = 0, sumCents = 0;
+      trades.forEach(t => {
+        if (String(t.side || "").toLowerCase().startsWith("yes")) yesCnt++; else noCnt++;
+        totalCost += Number(t.cost_usd || 0);
+        sumCents += Number(t.price_cents || 0);
+      });
+      const elT = document.getElementById("statTotalTrades");
+      const elYN = document.getElementById("statYesNo");
+      const elC = document.getElementById("statTotalCost");
+      const elA = document.getElementById("statAvgCents");
+      if (elT) elT.textContent = String(trades.length);
+      if (elYN) elYN.textContent = yesCnt + " / " + noCnt;
+      if (elC) elC.textContent = "$" + totalCost.toFixed(2);
+      if (elA) elA.textContent = trades.length ? (sumCents / trades.length).toFixed(1) + "¢" : "--¢";
+
+      if (trades.length > 0) {
+        const latest = trades[0];
+        const key = latest.client_order_id || (latest.created_at + "|" + latest.ticker);
+        if (window._seenTradeId !== null && window._seenTradeId !== key && window._alertsEnabled) {
+          const isYes = String(latest.side || "").toLowerCase().startsWith("yes");
+          playTradeBeep(isYes);
+          const msg = String(latest.side || "").toUpperCase() + " x" + latest.contracts + " @ " + latest.price_cents + "¢ (" + latest.ticker + ")";
+          showToast("Nueva operación: " + msg);
+          if ("Notification" in window && Notification.permission === "granted") {
+            new Notification("Kalshi Quant Pro", { body: msg });
+          }
+        }
+        window._seenTradeId = key;
+      }
+    }
+
+    // --- Reloj de bloque 15m y modo Escudo 60s ---
+    function tickVentana15m() {
+      const now = new Date();
+      const secsInBlock = (now.getMinutes() % 15) * 60 + now.getSeconds();
+      const rem = 900 - secsInBlock;
+      const mm = String(Math.floor(rem / 60)).padStart(2, "0");
+      const ss = String(rem % 60).padStart(2, "0");
+      const clock = document.getElementById("win15Clock");
+      const bar = document.getElementById("win15Progress");
+      const lbl = document.getElementById("win15Label");
+      const dot = document.getElementById("win15Dot");
+      if (clock) clock.textContent = mm + ":" + ss;
+      if (rem <= 60) {
+        const fixedPct = Math.round(((60 - rem) / 60) * 100);
+        if (lbl) lbl.textContent = "🛡️ Último minuto (promedio 60s · " + fixedPct + "% fijado)";
+        if (dot) dot.className = "h-2 w-2 rounded-full bg-amber-400 animate-pulse";
+        if (bar) {
+          bar.style.width = fixedPct + "%";
+          bar.className = "h-full rounded-full bg-gradient-to-r from-amber-400 to-rose-500 transition-all duration-500";
+        }
+      } else {
+        const pct = Math.round((secsInBlock / 900) * 100);
+        if (lbl) lbl.textContent = "Bloque 15m en curso";
+        if (dot) dot.className = "h-2 w-2 rounded-full bg-sky-400";
+        if (bar) {
+          bar.style.width = pct + "%";
+          bar.className = "h-full rounded-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all duration-500";
+        }
+      }
+    }
+    tickVentana15m();
+    setInterval(tickVentana15m, 1000);
+
     setInterval(refrescarEnVivo, 2000);
   </script>
 
