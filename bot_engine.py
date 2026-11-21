@@ -411,8 +411,17 @@ class TradingBot:
 
         # 6c. Límite de pérdida neta diaria (Max Daily Loss)
         max_loss = float(cfg.get("max_daily_loss_usd", 20.0))
-        if max_loss > 0 and get_today_realized_pnl(cfg["mode"]) <= -abs(max_loss):
-            return
+        if max_loss > 0:
+            today_pnl = get_today_realized_pnl(cfg["mode"])
+            if today_pnl <= -abs(max_loss):
+                badge = f" | 🛑 LÍMITE PÉRDIDA DIARIA (${today_pnl:.2f} / -${abs(max_loss):.2f})"
+                if "LÍMITE PÉRDIDA DIARIA" not in (self.last_market_info or ""):
+                    self.last_market_info = (self.last_market_info or "") + badge
+                now_ts = time.time()
+                if now_ts - getattr(self, "_last_maxloss_log", 0.0) >= 900:
+                    self._last_maxloss_log = now_ts
+                    log_event("WARN", f"Compras pausadas por Límite de Pérdida Diaria (PnL hoy ${today_pnl:.2f} <= -${abs(max_loss):.2f}). TP/SL siguen activos.")
+                return
 
         mkt_trades = get_market_trade_count(cfg["mode"], ticker)
         if mkt_trades >= int(cfg["max_trades_per_market"]):
