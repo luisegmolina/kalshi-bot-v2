@@ -300,3 +300,9 @@ def delete_position(mode: str, ticker: str):
     with _conn() as conn:
         conn.execute("DELETE FROM positions WHERE mode = ? AND ticker = ?", (mode, ticker))
         conn.commit()
+
+
+def clear_logs():
+    with _conn() as conn:
+        conn.execute("DELETE FROM logs")
+        conn.commit()

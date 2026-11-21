@@ -349,7 +349,10 @@
             <h3 class="font-display font-bold tracking-tight">Últimas operaciones</h3>
             <button type="button" class="help-btn" onclick="openHelp('trades_table')">?</button>
           </div>
-          <span class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-white/5 text-slate-400 border border-white/10">En vivo</span>
+          <div class="flex items-center gap-2">
+            <button type="button" id="copyTradesBtn" onclick="copiarTrades()" class="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-sky-500/15 hover:bg-sky-500/30 text-sky-300 border border-sky-400/30 transition cursor-pointer">📋 Copiar</button>
+            <span class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-white/5 text-slate-400 border border-white/10">En vivo</span>
+          </div>
         </div>
         <div class="overflow-x-auto text-xs">
           <table class="w-full text-left">
@@ -386,6 +389,7 @@
           </div>
           <div class="flex items-center gap-2">
             <button type="button" id="copyLogsBtn" onclick="copiarLogs()" class="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-sky-500/15 hover:bg-sky-500/30 text-sky-300 border border-sky-400/30 transition cursor-pointer">📋 Copiar</button>
+            <button type="button" id="clearLogsBtn" onclick="borrarLogs()" class="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 border border-rose-400/30 transition cursor-pointer">🗑️ Borrar</button>
             <span class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-white/5 text-slate-400 border border-white/10 font-mono">terminal</span>
           </div>
         </div>
@@ -1128,6 +1132,49 @@
       if (btn) {
         btn.textContent = "✅ Copiado";
         setTimeout(() => { btn.textContent = "📋 Copiar"; }, 1800);
+      }
+    }
+
+        async function copiarTrades() {
+      const tbody = document.getElementById("liveTradesBody");
+      const btn = document.getElementById("copyTradesBtn");
+      if (!tbody) return;
+      const lines = Array.from(tbody.querySelectorAll("tr"))
+        .map(tr => Array.from(tr.querySelectorAll("td")).map(td => td.innerText.trim()).join(" | "))
+        .filter(Boolean)
+        .join("\n");
+      try {
+        await navigator.clipboard.writeText(lines);
+      } catch (e) {
+        const ta = document.createElement("textarea");
+        ta.value = lines;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      if (btn) {
+        btn.textContent = "✅ Copiado";
+        setTimeout(() => { btn.textContent = "📋 Copiar"; }, 1800);
+      }
+    }
+
+    async function borrarLogs() {
+      if (!confirm("¿Borrar todos los logs en vivo?")) return;
+      const btn = document.getElementById("clearLogsBtn");
+      try {
+        const res = await fetch("/logs/clear", { method: "POST" });
+        if (res.ok) {
+          const box = document.getElementById("liveLogsBox");
+          if (box) box.innerHTML = '<div class="text-slate-500 py-3 text-center">Logs limpiados.</div>';
+          if (btn) {
+            btn.textContent = "✅ Borrado";
+            setTimeout(() => { btn.textContent = "🗑️ Borrar"; }, 1800);
+          }
+          refrescarEnVivo();
+        }
+      } catch (e) {
+        console.warn("Error borrando logs:", e);
       }
     }
 
