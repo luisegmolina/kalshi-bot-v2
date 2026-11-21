@@ -224,17 +224,27 @@ class TradingBot:
             count=contracts,
             price_cents=ask_price,
         )
-        order_obj = (res.get("response") or {}).get("order") or {}
-        raw_filled = order_obj.get("fill_count") or order_obj.get("filled_count") or 0
+        raw_resp = res.get("response") or {}
+        order_obj = raw_resp.get("order") or raw_resp
+        raw_filled = (
+            order_obj.get("fill_count")
+            or order_obj.get("filled_count")
+            or order_obj.get("taker_fill_count")
+            or order_obj.get("fill_count_fp")
+            or 0
+        )
         try:
             filled = int(float(raw_filled))
         except Exception:
             filled = 0
 
+        if filled <= 0 and order_obj.get("status") == "executed":
+            filled = contracts
+
         if filled <= 0:
             log_event(
                 "WARN",
-                f"Orden IOC no llenada (0/{contracts}) en {ticker} @ {ask_price}¢ (el precio se movió antes de cruzar).",
+                f"Orden IOC no llenada (0/{contracts}) en {ticker} @ {ask_price}¢ | Respuesta Kalshi: {str(order_obj)[:180]}",
             )
             return
 
