@@ -123,7 +123,12 @@ class TradingBot:
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                log_event("ERROR", f"Error en ciclo: {e}")
+                err_str = str(e)
+                log_event("ERROR", f"Error en ciclo: {err_str}")
+                if "429" in err_str or "too_many_requests" in err_str.lower():
+                    log_event("WARN", "Rate limit Kalshi (429): pausando 15s para enfriar peticiones.")
+                    await asyncio.sleep(15)
+                    continue
             await asyncio.sleep(interval)
 
     async def _manage_saved_positions(self, client: KalshiClient, cfg: dict,
@@ -466,6 +471,8 @@ class TradingBot:
             trigger = "SL"
 
         if not trigger:
+            return
+        if trigger == "SL" and int(current_bid) <= 2:
             return
 
         if await self._final_minute_shield(client, ticker, side, trigger):
