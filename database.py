@@ -28,6 +28,12 @@ DEFAULT_CONFIG = {
     "use_kelly": 1,
     "kelly_fraction": 0.25,
     "min_atr_pct": 0.04,
+    "max_daily_loss_usd": 20.0,
+    "reentry_cooldown_sec": 60,
+    "maker_entry": 0,
+    "maker_timeout_sec": 12,
+    "trade_start_hour": 0,
+    "trade_end_hour": 23,
 }
 
 
@@ -80,7 +86,13 @@ def _create_config_table(conn):
             max_spread_cents INTEGER DEFAULT 6,
             use_kelly INTEGER DEFAULT 1,
             kelly_fraction REAL DEFAULT 0.25,
-            min_atr_pct REAL DEFAULT 0.04
+            min_atr_pct REAL DEFAULT 0.04,
+            max_daily_loss_usd REAL DEFAULT 20.0,
+            reentry_cooldown_sec INTEGER DEFAULT 60,
+            maker_entry INTEGER DEFAULT 0,
+            maker_timeout_sec INTEGER DEFAULT 12,
+            trade_start_hour INTEGER DEFAULT 0,
+            trade_end_hour INTEGER DEFAULT 23
         )
     """)
 
@@ -121,6 +133,12 @@ def init_db():
                 "use_kelly": "INTEGER DEFAULT 1",
                 "kelly_fraction": "REAL DEFAULT 0.25",
                 "min_atr_pct": "REAL DEFAULT 0.04",
+                "max_daily_loss_usd": "REAL DEFAULT 20.0",
+                "reentry_cooldown_sec": "INTEGER DEFAULT 60",
+                "maker_entry": "INTEGER DEFAULT 0",
+                "maker_timeout_sec": "INTEGER DEFAULT 12",
+                "trade_start_hour": "INTEGER DEFAULT 0",
+                "trade_end_hour": "INTEGER DEFAULT 23",
             }
             for col, col_def in migrations.items():
                 if col not in existing_cols:
@@ -279,6 +297,7 @@ def record_trade(
     client_order_id: str = "",
     reason: str = "",
     status: str = "placed",
+    pnl_usd: float = 0.0,
 ):
     now = datetime.now(timezone.utc).isoformat()
     with _conn() as conn:
@@ -294,6 +313,7 @@ def record_trade(
             "client_order_id": client_order_id,
             "reason": reason,
             "status": status,
+            "pnl_usd": round(float(pnl_usd or 0.0), 4),
         }
         valid = {k: v for k, v in data.items() if k in cols}
         col_names = ", ".join(valid.keys())
@@ -451,4 +471,70 @@ def _send_web_push_all(mode: str, ticker: str, side: str, contracts: int, price_
 
     import threading
     threading.Thread(target=_worker, daemon=True).start()
+
+
+def get_today_realized_pnl(mode: str) -> float:
+    today_prefix = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    with _conn() as conn:
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(trades)").fetchall()}
+        if "pnl_usd" not in cols:
+            return 0.0
+        row = conn.execute(
+            "SELECT COALESCE(SUM(pnl_usd), 0.0) AS total FROM trades WHERE mode = ? AND created_at LIKE ?",
+            (mode, f"{today_prefix}%"),
+        ).fetchone()
+        return round(float(row["total"]) if row else 0.0, 2)
+
+
+def has_settlement_recorded(mode: str, ticker: str) -> bool:
+    with _conn() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM trades WHERE mode = ? AND ticker = ? AND side LIKE '%(SETTLE%' LIMIT 1",
+            (mode, ticker),
+        ).fetchone()
+        return row is not None
+
+
+def get_all_trades_for_csv(mode: str, limit: int = 2000) -> list:
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM trades WHERE mode = ? ORDER BY id DESC LIMIT ?",
+            (mode, limit),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_analytics_summary(mode: str) -> dict:
+    with _conn() as conn:
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(trades)").fetchall()}
+        if "pnl_usd" not in cols:
+            return {"closed_trades": 0, "wins": 0, "losses": 0, "win_rate": 0.0, "total_pnl": 0.0, "today_pnl": 0.0, "equity_curve": []}
+        rows = conn.execute(
+            """SELECT created_at, ticker, side, pnl_usd FROM trades
+               WHERE mode = ? AND (side LIKE '%(TP)%' OR side LIKE '%(SL)%' OR side LIKE '%(CLOSE)%' OR side LIKE '%(SETTLE%')
+               ORDER BY id ASC""",
+            (mode,),
+        ).fetchall()
+    wins = losses = 0
+    cum = 0.0
+    curve = []
+    for r in rows:
+        p = float(r["pnl_usd"] or 0.0)
+        if p > 0:
+            wins += 1
+        elif p < 0:
+            losses += 1
+        cum = round(cum + p, 2)
+        curve.append({"ts": (r["created_at"] or "")[11:19], "pnl": cum, "ticker": r["ticker"]})
+    total = wins + losses
+    wr = round((wins / total) * 100.0, 1) if total > 0 else 0.0
+    return {
+        "closed_trades": total,
+        "wins": wins,
+        "losses": losses,
+        "win_rate": wr,
+        "total_pnl": round(cum, 2),
+        "today_pnl": get_today_realized_pnl(mode),
+        "equity_curve": curve[-40:],
+    }
 

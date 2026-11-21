@@ -219,6 +219,42 @@ class KalshiClient:
         except Exception:
             return False
 
+    async def place_resting_buy_order(self, ticker: str, side: str, count: int, price_cents: int) -> dict:
+        """Coloca una orden límite GTC (Maker) pasiva de compra dentro del spread."""
+        client_order_id = str(uuid.uuid4())
+        exec_cents = max(1, min(99, int(price_cents)))
+        if side == "yes":
+            book_side = "bid"
+            price_dollars = f"{exec_cents / 100:.4f}"
+        else:
+            book_side = "ask"
+            price_dollars = f"{(100 - exec_cents) / 100:.4f}"
+
+        payload = {
+            "ticker": ticker,
+            "side": book_side,
+            "count": f"{int(count):.2f}",
+            "price": price_dollars,
+            "time_in_force": "good_till_canceled",
+            "self_trade_prevention_type": "taker_at_cross",
+            "client_order_id": client_order_id,
+        }
+        res = await self._request("POST", "/trade-api/v2/portfolio/events/orders", json_body=payload)
+        order_obj = (res or {}).get("order") or res or {}
+        return {
+            "client_order_id": client_order_id,
+            "order_id": order_obj.get("order_id"),
+            "response": res,
+        }
+
+    async def get_settlements(self, limit: int = 30) -> list:
+        """Obtiene liquidaciones recientes de bloques expirados en Kalshi."""
+        try:
+            data = await self._request("GET", f"/trade-api/v2/portfolio/settlements?limit={int(limit)}")
+            return data.get("settlements") or []
+        except Exception:
+            return []
+
     async def cancel_all_orders(self) -> int:
         cancelled = 0
         cursor = None

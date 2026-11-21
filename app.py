@@ -105,6 +105,12 @@ async def update_config(
     use_kelly: int = Form(1),
     kelly_fraction: float = Form(0.25),
     min_atr_pct: float = Form(0.04),
+    max_daily_loss_usd: float = Form(20.0),
+    reentry_cooldown_sec: int = Form(60),
+    maker_entry: int = Form(0),
+    maker_timeout_sec: int = Form(12),
+    trade_start_hour: int = Form(0),
+    trade_end_hour: int = Form(23),
 ):
     # Validación del lado servidor: los límites HTML se pueden omitir.
     if mode not in {"demo", "live"}:
@@ -160,6 +166,12 @@ async def update_config(
         "use_kelly": use_kelly,
         "kelly_fraction": kelly_fraction,
         "min_atr_pct": min_atr_pct,
+        "max_daily_loss_usd": max_daily_loss_usd,
+        "reentry_cooldown_sec": reentry_cooldown_sec,
+        "maker_entry": maker_entry,
+        "maker_timeout_sec": maker_timeout_sec,
+        "trade_start_hour": trade_start_hour,
+        "trade_end_hour": trade_end_hour,
     }
     save_config(updates)
     return RedirectResponse("/", status_code=303)
@@ -336,4 +348,39 @@ async def _push_unsubscribe(request: Request):
     if endpoint:
         _del_push_sub(endpoint)
     return JSONResponse({"ok": True})
+
+# ================= PRO: FLATTEN, ANALYTICS & CSV EXPORT =================
+import csv as _csv, io as _io
+from fastapi.responses import Response as _ProResp
+from database import get_analytics_summary as _get_analytics, get_all_trades_for_csv as _get_csv_trades
+
+@app.get("/api/analytics")
+async def _api_analytics():
+    cfg = get_config()
+    return JSONResponse(_get_analytics(cfg["mode"]))
+
+@app.post("/api/position/close")
+async def _api_close_position(request: Request):
+    body = await request.json()
+    ticker = (body.get("ticker") or "").strip()
+    if not ticker:
+        raise HTTPException(400, "Falta ticker")
+    res = await bot.flatten_position(ticker)
+    return JSONResponse(res, status_code=(200 if res.get("ok") else 400))
+
+@app.get("/api/export/trades.csv")
+async def _api_export_csv():
+    cfg = get_config()
+    rows = _get_csv_trades(cfg["mode"])
+    buf = _io.StringIO()
+    cols = ["id", "created_at", "mode", "ticker", "side", "contracts", "price_cents", "cost_usd", "pnl_usd", "status", "reason", "client_order_id"]
+    w = _csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore")
+    w.writeheader()
+    for r in rows:
+        w.writerow(r)
+    return _ProResp(
+        content=buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="kalshi_trades_{cfg["mode"]}.csv"'},
+    )
 

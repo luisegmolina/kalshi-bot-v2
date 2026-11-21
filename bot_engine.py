@@ -10,6 +10,8 @@ from database import (
     record_trade,
     get_today_spend,
     get_market_trade_count,
+    get_today_realized_pnl,
+    has_settlement_recorded,
     get_open_positions,
     save_position,
     delete_position,
@@ -85,6 +87,9 @@ class TradingBot:
         self.last_market_info = "Esperando inicio del bot..."
         self.last_analysis = None
         self.open_positions = {}
+        self._last_close_ts = {}
+        self._last_settlement_sync = 0.0
+        self._last_arb_alert = {}
         self._last_pos_sync = {}
         self._client = None
         self._client_sig = None  # ticker -> {"side": ..., "entry_cents": ..., "contracts": ...}
@@ -124,6 +129,95 @@ class TradingBot:
             log_event("WARN", f"KILL SWITCH: órdenes resting canceladas={cancelled}. Las posiciones abiertas NO se liquidaron.")
         except Exception as e:
             log_event("ERROR", f"Error en Kill Switch: {e}")
+
+    async def flatten_position(self, ticker: str) -> dict:
+        """Cierra manualmente una posición abierta desde el panel web."""
+        cfg = get_config()
+        pos = self.open_positions.get(ticker)
+        if not pos:
+            return {"ok": False, "error": "La posición ya no está abierta."}
+        client = self._get_client(cfg)
+        side = pos["side"]
+        entry = int(pos["entry_cents"])
+        contracts = int(pos["contracts"])
+
+        if pos.get("tp_order_id"):
+            await client.cancel_order(pos.pop("tp_order_id"))
+
+        # Consultar mejor bid actual en el orderbook
+        ob = await client.get_orderbook(ticker, depth=3)
+        levels = (ob.get("yes") if side == "yes" else ob.get("no")) or []
+        bid_cents = _book_cents(levels[0][0]) if levels else 1
+        bid_cents = max(1, min(99, int(bid_cents or 1)))
+
+        res = await client.sell_position(ticker, side, contracts, bid_cents)
+        raw_resp = res.get("response") or {}
+        order_obj = raw_resp.get("order") or raw_resp
+        raw_filled = next((order_obj.get(k) for k in ("fill_count_fp", "fill_count", "filled_count", "taker_fill_count") if order_obj.get(k) not in (None, "")), 0)
+        filled = int(float(raw_filled or 0))
+        if filled <= 0:
+            return {"ok": False, "error": f"No hubo liquidez al bid {bid_cents}¢ para cerrar {ticker}."}
+
+        diff = bid_cents - entry
+        pnl_usd = round((diff * filled) / 100.0, 2)
+        payout_usd = round((bid_cents * filled) / 100.0, 2)
+        if filled >= contracts:
+            del self.open_positions[ticker]
+            delete_position(cfg["mode"], ticker)
+        else:
+            pos["contracts"] = contracts - filled
+            save_position(cfg["mode"], ticker, side, entry, contracts - filled)
+        self._last_close_ts[ticker] = time.time()
+
+        record_trade(
+            mode=cfg["mode"],
+            ticker=ticker,
+            side=f"{side} (CLOSE)",
+            contracts=filled,
+            price_cents=bid_cents,
+            cost_usd=0.0,
+            client_order_id=res.get("client_order_id", ""),
+            reason=f"CIERRE MANUAL PANEL {diff:+d}¢ | Entrada {entry}¢ -> Salida {bid_cents}¢ | Cobro ${payout_usd:.2f} | PnL {pnl_usd:+.2f} USD",
+            pnl_usd=pnl_usd,
+        )
+        log_event("TRADE", f"CIERRE MANUAL en {ticker}: {filled}x {side.upper()} @ {bid_cents}¢ | PnL {pnl_usd:+.2f} USD")
+        return {"ok": True, "filled": filled, "price_cents": bid_cents, "pnl_usd": pnl_usd}
+
+    async def _sync_settlements(self, client: KalshiClient, cfg: dict):
+        """Registra en SQLite las liquidaciones automáticas de bloques expirados."""
+        now_ts = time.time()
+        if now_ts - self._last_settlement_sync < 60:
+            return
+        self._last_settlement_sync = now_ts
+        series = (cfg.get("series_ticker") or "KXBTC15M").upper()
+        settlements = await client.get_settlements(limit=25)
+        for st in settlements:
+            tk = st.get("ticker") or ""
+            if not tk.startswith(series) or has_settlement_recorded(cfg["mode"], tk):
+                continue
+            yes_cnt = int(float(st.get("yes_count") or 0))
+            no_cnt = int(float(st.get("no_count") or 0))
+            if yes_cnt <= 0 and no_cnt <= 0:
+                continue
+            side = "yes" if yes_cnt >= no_cnt else "no"
+            cnt = yes_cnt if side == "yes" else no_cnt
+            revenue_cents = float(st.get("revenue") or 0.0)
+            cost_cents = float(st.get("yes_total_cost") if side == "yes" else st.get("no_total_cost") or 0.0)
+            fee_usd = float(st.get("fee_cost") or 0.0)
+            pnl_usd = round(((revenue_cents - cost_cents) / 100.0) - fee_usd, 2)
+            won = revenue_cents > 0
+            tag = "SETTLE WIN" if won else "SETTLE LOSS"
+            record_trade(
+                mode=cfg["mode"],
+                ticker=tk,
+                side=f"{side} ({tag})",
+                contracts=cnt,
+                price_cents=(100 if won else 0),
+                cost_usd=0.0,
+                reason=f"LIQUIDACIÓN KALSHI ({'GANADA' if won else 'PERDIDA'}) | Cobro ${revenue_cents/100:.2f} | Costo ${cost_cents/100:.2f} | PnL neto {pnl_usd:+.2f} USD",
+                pnl_usd=pnl_usd,
+            )
+            log_event("TRADE", f"{tag} en {tk}: {cnt}x {side.upper()} | PnL neto {pnl_usd:+.2f} USD")
 
     async def _run_loop(self):
         errors = 0
@@ -287,6 +381,24 @@ class TradingBot:
         if ticker in self.open_positions:
             return
 
+        # 6a. Filtro de horario de operación (hora local)
+        h_start = int(cfg.get("trade_start_hour", 0))
+        h_end = int(cfg.get("trade_end_hour", 23))
+        cur_hour = datetime.now().hour
+        in_schedule = (h_start <= cur_hour <= h_end) if h_start <= h_end else (cur_hour >= h_start or cur_hour <= h_end)
+        if not in_schedule:
+            return
+
+        # 6b. Cooldown obligatorio tras cierre en el mismo ticker
+        cooldown_s = max(0, int(cfg.get("reentry_cooldown_sec", 60)))
+        if cooldown_s > 0 and (time.time() - self._last_close_ts.get(ticker, 0)) < cooldown_s:
+            return
+
+        # 6c. Límite de pérdida neta diaria (Max Daily Loss)
+        max_loss = float(cfg.get("max_daily_loss_usd", 20.0))
+        if max_loss > 0 and get_today_realized_pnl(cfg["mode"]) <= -abs(max_loss):
+            return
+
         mkt_trades = get_market_trade_count(cfg["mode"], ticker)
         if mkt_trades >= int(cfg["max_trades_per_market"]):
             return
@@ -319,12 +431,33 @@ class TradingBot:
             return
 
         # 9. Ejecutar orden límite IOC en Kalshi y verificar llenado real
-        res = await client.place_limit_order(
-            ticker=ticker,
-            side=decision,
-            count=contracts,
-            price_cents=ask_price,
-        )
+        use_maker_entry = bool(int(cfg.get("maker_entry", 0)))
+        maker_timeout = max(4, min(30, int(cfg.get("maker_timeout_sec", 12))))
+        if use_maker_entry and bid_price is not None and (ask_price - bid_price) >= 2:
+            maker_px = min(ask_price - 1, bid_price + 1)
+            m_res = await client.place_resting_buy_order(ticker, decision, contracts, maker_px)
+            m_oid = m_res.get("order_id")
+            filled_m = 0
+            if m_oid:
+                log_event("INFO", f"Entrada MAKER colocada: {contracts}x {decision.upper()} en {ticker} @ {maker_px}¢ (esperando {maker_timeout}s)")
+                deadline = time.time() + maker_timeout
+                while time.time() < deadline:
+                    await asyncio.sleep(2)
+                    od = await client.get_order(m_oid)
+                    rf = next((od.get(k) for k in ("fill_count_fp", "fill_count", "filled_count") if od.get(k) not in (None, "")), 0)
+                    filled_m = int(float(rf or 0))
+                    if filled_m >= contracts or str(od.get("status") or "").lower() in ("executed", "canceled"):
+                        break
+                if filled_m < contracts:
+                    await client.cancel_order(m_oid)
+            res = {"client_order_id": m_res.get("client_order_id", ""), "response": {"order": {"fill_count": filled_m, "price": f"{(maker_px if decision=='yes' else 100-maker_px)/100:.4f}"}}, "fill_count": filled_m, "fill_price_cents": maker_px}
+        else:
+            res = await client.place_limit_order(
+                ticker=ticker,
+                side=decision,
+                count=contracts,
+                price_cents=ask_price,
+            )
         raw_resp = res.get("response") or {}
         order_obj = raw_resp.get("order") or raw_resp
         raw_filled = next((order_obj.get(k) for k in
@@ -502,6 +635,7 @@ class TradingBot:
                     await client.cancel_order(pos.pop("tp_order_id"))
                 del self.open_positions[ticker]
                 delete_position(cfg["mode"], ticker)
+                self._last_close_ts[ticker] = time.time()
                 log_event("INFO", f"Posición {ticker} ya no existe en Kalshi (cerrada manualmente): removida del panel.")
                 return
 
@@ -538,7 +672,9 @@ class TradingBot:
                         cost_usd=0.0,
                         client_order_id=tp_oid,
                         reason=f"TAKE PROFIT MAKER {diff_m:+d}¢ | Entrada {entry}¢ -> Salida {tp_exec}¢ | Cobro ${payout_m:.2f} | PnL bruto {pnl_m:+.2f} USD",
+                        pnl_usd=pnl_m,
                     )
+                    self._last_close_ts[ticker] = time.time()
                     log_event("TRADE", f"TAKE PROFIT MAKER {diff_m:+d}¢ en {ticker} ({filled_m}x {side.upper()} vendido @ {tp_exec}¢ | PnL {pnl_m:+.2f} USD)")
                     return
             except Exception:
