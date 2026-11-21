@@ -17,56 +17,6 @@
         },
       },
     };
-
-    // --- WebSocket en tiempo real (tick a tick) ---
-    let lastLiveSpot = null;
-    function flashEl(el, isUp) {
-      if (!el) return;
-      el.classList.remove("flash-up", "flash-down");
-      void el.offsetWidth;
-      el.classList.add(isUp ? "flash-up" : "flash-down");
-    }
-
-    function iniciarWebSocketSpot() {
-      const tickerInput = document.querySelector("[name=series_ticker]");
-      const series = (tickerInput ? tickerInput.value : "KXBTC15M").toUpperCase();
-      let product = "BTC-USD";
-      if (series.includes("ETH")) product = "ETH-USD";
-      else if (series.includes("SOL")) product = "SOL-USD";
-      else if (series.includes("XRP")) product = "XRP-USD";
-
-      const ws = new WebSocket("wss://ws-feed.exchange.coinbase.com");
-      ws.onopen = () => {
-        ws.send(JSON.stringify({
-          type: "subscribe",
-          product_ids: [product],
-          channels: ["ticker"]
-        }));
-      };
-      ws.onmessage = (evt) => {
-        try {
-          const msg = JSON.parse(evt.data);
-          if (msg.type === "ticker" && msg.price) {
-            const p = parseFloat(msg.price);
-            const box = document.getElementById("liveAnalysisBox");
-            if (!box) return;
-            // Actualiza el primer valor de Spot en vivo sin esperar al backend
-            const spotEl = box.querySelector(".font-display.font-bold.text-base");
-            if (spotEl && spotEl.textContent.includes("$")) {
-              const vwapSpan = spotEl.querySelector("span");
-              const vwapHtml = vwapSpan ? " " + vwapSpan.outerHTML : "";
-              spotEl.innerHTML = "$" + p.toFixed(2) + vwapHtml;
-              if (lastLiveSpot !== null && p !== lastLiveSpot) {
-                flashEl(spotEl, p > lastLiveSpot);
-              }
-              lastLiveSpot = p;
-            }
-          }
-        } catch (e) {}
-      };
-      ws.onclose = () => setTimeout(iniciarWebSocketSpot, 3000);
-    }
-    iniciarWebSocketSpot();
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -114,7 +64,6 @@
     .flash-up { animation: flashUp .6s ease-out; }
     .flash-down { animation: flashDown .6s ease-out; }
   </style>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 </head>
 <body class="min-h-screen text-slate-100 p-4 sm:p-6 lg:p-8" style="background: radial-gradient(1100px 500px at 15% -10%, rgba(16,185,129,.14), transparent 60%), radial-gradient(900px 500px at 90% 0%, rgba(14,165,233,.14), transparent 55%), radial-gradient(700px 500px at 50% 110%, rgba(245,158,11,.08), transparent 60%), #04070f;">
   <div class="max-w-6xl mx-auto space-y-5 sm:space-y-6">
@@ -129,7 +78,7 @@
           </div>
           <div>
             <div class="flex flex-wrap items-center gap-3">
-              <h1 class="font-display text-2xl sm:text-3xl font-bold tracking-tight">Kalshi <span class="text-transparent bg-clip-text bg-gradient-to-r from-emerald-300 to-sky-400">Quant Pro v2</span></h1>
+              <h1 class="font-display text-2xl sm:text-3xl font-bold tracking-tight">Kalshi <span class="text-transparent bg-clip-text bg-gradient-to-r from-emerald-300 to-sky-400">Quant Pro v{{ app_version | default('2.1') }}</span></h1>
               <span id="liveSyncBadge" class="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-400/25">
                 <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 pulse-dot"></span>
                 En vivo · --:--:--
@@ -167,7 +116,7 @@
               Detener
             </button>
           </form>
-          <form action="/kill" method="post" onsubmit="return confirm('¿Detener bot y cancelar TODAS las órdenes abiertas?');">
+          <form action="/kill" method="post" onsubmit="return confirmFormSubmit(event, 'Confirmar Kill Switch', '¿Detener el bot y cancelar TODAS las órdenes abiertas?');">
             <button title="Botón de emergencia: detiene el bot y cancela órdenes pendientes" class="inline-flex items-center gap-2 bg-gradient-to-r from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 px-4 py-2.5 rounded-xl font-semibold text-sm shadow-lg shadow-rose-500/25 transition">
               <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
               Kill Switch
@@ -446,7 +395,7 @@
             <span class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-white/5 text-slate-400 border border-white/10 font-mono">terminal</span>
           </div>
         </div>
-        <div id="liveLogsBox" class="max-h-72 overflow-y-auto space-y-1.5 max-h-72 overflow-y-auto font-mono text-xs pr-1">
+        <div id="liveLogsBox" class="max-h-72 overflow-y-auto space-y-1.5 font-mono text-xs pr-1">
           {% for l in logs %}
           <div class="text-slate-300 leading-relaxed">
             <span class="text-slate-500">[{{ l.created_at[11:19] }}]</span>
@@ -1353,55 +1302,6 @@
       return false;
     }
 
-        document.addEventListener("DOMContentLoaded", () => {
-      const form = document.querySelector('form[action="/config"]');
-      if (!form) return;
-      const fallbackHelp = {
-        "serie": "Serie de contratos de Kalshi a operar (ej. KXBTC15M para Bitcoin 15 minutos).",
-        "motor": "Algoritmo que decide las entradas. Pro Contexto combina +EV, tendencia y confluencias.",
-        "edge": "Ventaja matemática mínima (+EV en centavos) requerida entre el Valor Justo y el Ask para comprar.",
-        "spread": "Diferencia máxima permitida entre Bid y Ask. Evita entrar en mercados con poca liquidez.",
-        "criterio de kelly": "Calcula automáticamente el tamaño óptimo de contratos según tu ventaja y balance.",
-        "fracción kelly": "Porcentaje de Kelly a usar (0.25 = Quarter Kelly, recomendado para reducir volatilidad).",
-        "atr": "Volatilidad mínima (%) de Bitcoin en velas de 1m para evitar mercados completamente planos.",
-        "escaneo": "Cada cuántos segundos el bot analiza el mercado y vigila tus posiciones abiertas.",
-        "lado fijo": "Solo se usa si eliges estrategia Manual (compra siempre YES o siempre NO).",
-        "sobrecompra": "Nivel de RSI (ej. 72) a partir del cual se considera sobrecomprado (señal bajista).",
-        "sobreventa": "Nivel de RSI (ej. 28) por debajo del cual se considera sobrevendido (señal alcista).",
-        "precio mín": "Precio mínimo del contrato en centavos para aceptar una entrada.",
-        "precio máx": "Precio máximo del contrato en centavos para evitar pagar demasiado caro.",
-        "minutos min": "Tiempo mínimo restante del bloque de 15m para permitir nuevas entradas.",
-        "minutos máx": "Tiempo máximo restante del bloque para empezar a buscar entradas.",
-        "contratos base": "Cantidad base de contratos por operación cuando Kelly está desactivado.",
-        "límite diario": "Tope máximo en dólares que el bot puede gastar en compras durante el día.",
-        "máx. trades": "Número máximo de compras permitidas dentro de un mismo bloque de 15 minutos.",
-        "take profit": "Ganancia objetivo en centavos por contrato para vender automáticamente antes del cierre (0 = desactivado).",
-        "stop loss": "Pérdida máxima en centavos por contrato para cerrar automáticamente y proteger capital (0 = desactivado)."
-      };
-
-      form.querySelectorAll("button").forEach(btn => {
-        if (btn.textContent.trim() !== "?") return;
-        const container = btn.closest("div");
-        const labelEl = container ? container.querySelector("label") : null;
-        const labelText = labelEl ? labelEl.textContent.trim() : "Ayuda del parámetro";
-        let msg = btn.getAttribute("data-help") || btn.getAttribute("title") || btn.getAttribute("aria-label") || "";
-        if (!msg) {
-          const low = labelText.toLowerCase();
-          for (const [k, v] of Object.entries(fallbackHelp)) {
-            if (low.includes(k)) { msg = v; break; }
-          }
-        }
-        if (msg) {
-          btn.removeAttribute("onclick");
-          btn.addEventListener("click", (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            showModalInfo(labelText, msg);
-          });
-        }
-      });
-    });
-
     // ================= GRÁFICA PRO: velas 1m + EMA + Bollinger + Volumen + RSI =================
     window._kalshiChartState = {
       candles: [],        // {t (ms, inicio del minuto), o, h, l, c, v (BTC), ticks}
@@ -1797,7 +1697,7 @@
               if (idx < 0) return;
               const c = vis[idx];
               const x = xOf(idx);
-              const isYes = String(m.side).toLowerCase() === "yes";
+              const isYes = String(m.side || "").toLowerCase().startsWith("yes");
               const col = isYes ? "#10b981" : "#f43f5e";
               const y = isYes ? yOf(c.l) + 12 : yOf(c.h) - 12;
               ctx.fillStyle = col;
@@ -2238,7 +2138,7 @@
           } else {
             tradesBody.innerHTML = data.trades.map((t) => {
               const hora = fmtLocalTime(t.created_at);
-              const pillClass = t.side === "yes" ? "bg-emerald-500/15 text-emerald-300" : "bg-rose-500/15 text-rose-300";
+              const pillClass = String(t.side || "").toLowerCase().startsWith("yes") ? "bg-emerald-500/15 text-emerald-300" : "bg-rose-500/15 text-rose-300";
               return '<tr class="border-b border-white/5 hover:bg-white/[0.03] transition" title="' + escHtml(t.reason) + '">' +
                 '<td class="py-2.5 pr-2 text-slate-400 font-mono">' + escHtml(hora) + '</td>' +
                 '<td class="py-2.5 pr-2 font-mono">' + escHtml(t.ticker) + (t.reason ? '<div class="text-[10px] text-slate-400 font-sans mt-0.5 leading-snug">' + escHtml(t.reason) + '</div>' : '') + '</td>' +
