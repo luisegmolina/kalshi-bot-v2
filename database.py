@@ -473,17 +473,32 @@ def _send_web_push_all(mode: str, ticker: str, side: str, contracts: int, price_
     threading.Thread(target=_worker, daemon=True).start()
 
 
+import re as _pnl_re
+
+def _extract_pnl_usd(row) -> float:
+    try:
+        val = float(row["pnl_usd"] or 0.0)
+    except Exception:
+        val = 0.0
+    if val != 0.0:
+        return val
+    reason = str(row["reason"] or "")
+    m = _pnl_re.search(r"PnL[^+-]*([+-]?\d+(?:\.\d+)?)\s*USD", reason, _pnl_re.I)
+    return float(m.group(1)) if m else 0.0
+
+
 def get_today_realized_pnl(mode: str) -> float:
     today_prefix = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     with _conn() as conn:
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(trades)").fetchall()}
-        if "pnl_usd" not in cols:
-            return 0.0
-        row = conn.execute(
-            "SELECT COALESCE(SUM(pnl_usd), 0.0) AS total FROM trades WHERE mode = ? AND created_at LIKE ?",
+        pnl_sel = "pnl_usd" if "pnl_usd" in cols else "0.0 AS pnl_usd"
+        rows = conn.execute(
+            f"""SELECT {pnl_sel}, reason FROM trades
+                WHERE mode = ? AND created_at LIKE ?
+                AND (side LIKE '%(TP)%' OR side LIKE '%(SL)%' OR side LIKE '%(CLOSE)%' OR side LIKE '%(SETTLE%')""",
             (mode, f"{today_prefix}%"),
-        ).fetchone()
-        return round(float(row["total"]) if row else 0.0, 2)
+        ).fetchall()
+        return round(sum(_extract_pnl_usd(r) for r in rows), 2)
 
 
 def has_settlement_recorded(mode: str, ticker: str) -> bool:
@@ -510,7 +525,7 @@ def get_analytics_summary(mode: str) -> dict:
         if "pnl_usd" not in cols:
             return {"closed_trades": 0, "wins": 0, "losses": 0, "win_rate": 0.0, "total_pnl": 0.0, "today_pnl": 0.0, "equity_curve": []}
         rows = conn.execute(
-            """SELECT created_at, ticker, side, pnl_usd FROM trades
+            """SELECT created_at, ticker, side, pnl_usd, reason FROM trades
                WHERE mode = ? AND (side LIKE '%(TP)%' OR side LIKE '%(SL)%' OR side LIKE '%(CLOSE)%' OR side LIKE '%(SETTLE%')
                ORDER BY id ASC""",
             (mode,),
@@ -519,7 +534,7 @@ def get_analytics_summary(mode: str) -> dict:
     cum = 0.0
     curve = []
     for r in rows:
-        p = float(r["pnl_usd"] or 0.0)
+        p = _extract_pnl_usd(r)
         if p > 0:
             wins += 1
         elif p < 0:
