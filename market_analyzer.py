@@ -264,7 +264,7 @@ def compute_kelly_contracts(
     contracts = int(target_usd // c)
     if contracts < 1:
         contracts = 1 if remaining_daily_usd >= c else 0
-    return min(contracts, max(base_contracts * 4, 1))
+    return min(contracts, max(base_contracts, 1))
 
 
 async def analyze_market(
@@ -290,7 +290,7 @@ async def analyze_market(
 
     if composite_price and composite_price > 0:
         # Actualizar OHLC de la vela en curso para conservar low ≤ close ≤ high.
-        candles[-1]["close"] = composite_price
+        # composite_price usado solo como precio actual, sin contaminar velas
         candles[-1]["high"] = max(candles[-1]["high"], composite_price)
         candles[-1]["low"] = min(candles[-1]["low"], composite_price)
 
@@ -331,6 +331,18 @@ async def analyze_market(
     else:
         regime = "RANGO LATERAL"
 
+    if not target_price:
+        return {
+            "asset": asset, "price": round(price, 2), "ema5": round(ema5, 2), "ema15": round(ema15, 2),
+            "rsi": round(rsi, 1), "chg_3m_pct": round(chg_3m, 2), "chg_15m_pct": round(chg_15m, 2),
+            "decision": "wait", "target_price": None,
+            "reason": "Sin precio objetivo (strike) en el mercado: no se puede calcular ventaja sin target.",
+            "fair_yes_cents": 50.0, "fair_no_cents": 50.0, "edge_yes_cents": 0.0, "edge_no_cents": 0.0,
+            "atr_pct": round(atr_pct, 3), "bb_pos": round(bb_pos, 1), "vwap": round(vwap, 2),
+            "vol_ratio": round(vol_ratio, 2), "regime": regime, "confluence_score": 0,
+            "spread_cents": spread_cents, "kelly_contracts": 0,
+        }
+
     strategy = cfg.get("strategy_mode", "pro_context")
     rsi_ob = float(cfg.get("rsi_overbought", 72.0))
     rsi_os = float(cfg.get("rsi_oversold", 28.0))
@@ -350,7 +362,7 @@ async def analyze_market(
         chosen_ask = yes_ask if decision == "yes" else no_ask
         reason = f"Modo Manual activo -> lado fijo {decision.upper()}"
 
-    elif strategy == "pro_context":
+    elif strategy in ("pro_context", "pro_quant"):
         if atr_pct < min_atr:
             decision = "wait"
             reason = f"Volatilidad muy baja (ATR={atr_pct:.3f}% < {min_atr:.3f}%). Mercado muerto, esperando movimiento."

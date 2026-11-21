@@ -83,7 +83,16 @@ class TradingBot:
         self.last_balance = None
         self.last_market_info = "Esperando inicio del bot..."
         self.last_analysis = None
-        self.open_positions = {}  # ticker -> {"side": ..., "entry_cents": ..., "contracts": ...}
+        self.open_positions = {}
+        self._client = None
+        self._client_sig = None  # ticker -> {"side": ..., "entry_cents": ..., "contracts": ...}
+
+    def _get_client(self, cfg: dict):
+        sig = (cfg.get("api_key_id"), cfg.get("private_key_pem"), cfg.get("mode"))
+        if self._client is None or self._client_sig != sig:
+            self._client = self._get_client(cfg)
+            self._client_sig = sig
+        return self._client
 
     def start(self):
         if self.running:
@@ -107,7 +116,7 @@ class TradingBot:
         self.stop()
         cfg = get_config()
         try:
-            client = KalshiClient(cfg["api_key_id"], cfg["private_key_pem"], cfg["mode"])
+            client = self._get_client(cfg)
             cancelled = await client.cancel_all_orders()
             # Cancelar órdenes resting NO cierra posiciones ya ejecutadas.
             log_event("WARN", f"KILL SWITCH: órdenes resting canceladas={cancelled}. Las posiciones abiertas NO se liquidaron.")
@@ -115,16 +124,23 @@ class TradingBot:
             log_event("ERROR", f"Error en Kill Switch: {e}")
 
     async def _run_loop(self):
+        errors = 0
         while self.running:
             cfg = get_config()
             interval = max(3, int(cfg.get("poll_interval_sec", 5)))
             try:
                 await self._tick(cfg)
+                errors = 0
             except asyncio.CancelledError:
                 break
             except Exception as e:
                 err_str = str(e)
-                log_event("ERROR", f"Error en ciclo: {err_str}")
+                errors += 1
+                log_event("ERROR", f"Error en ciclo ({errors}/5): {err_str}")
+                if errors >= 5:
+                    log_event("ERROR", "Auto-parada: 5 errores seguidos. Bot DETENIDO.")
+                    self.running = False
+                    break
                 if "429" in err_str or "too_many_requests" in err_str.lower():
                     log_event("WARN", "Rate limit Kalshi (429): pausando 15s para enfriar peticiones.")
                     await asyncio.sleep(15)
@@ -166,7 +182,7 @@ class TradingBot:
             await self._check_tp_sl(client, cfg, position_ticker, yes_bid, no_bid)
 
     async def _tick(self, cfg: dict):
-        client = KalshiClient(cfg["api_key_id"], cfg["private_key_pem"], cfg["mode"])
+        client = self._get_client(cfg)
 
         # 1. Consultar balance
         balance = await client.get_balance()

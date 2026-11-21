@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import time
 import uuid
@@ -15,12 +16,18 @@ class KalshiClient:
         self.api_key_id = api_key_id.strip()
         self.base_url = DEMO_BASE_URL if mode == "demo" else LIVE_BASE_URL
         self.private_key = None
+        self._client = None
 
         if private_key_pem and private_key_pem.strip():
             self.private_key = serialization.load_pem_private_key(
                 private_key_pem.strip().encode("utf-8"),
                 password=None,
             )
+
+    def _get_client(self) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = httpx.AsyncClient(timeout=10.0)
+        return self._client
 
     def _sign_headers(self, method: str, path: str) -> dict:
         if not self.api_key_id or not self.private_key:
@@ -61,11 +68,23 @@ class KalshiClient:
     async def _request(self, method: str, path: str, json_body: dict = None) -> dict:
         headers = self._sign_headers(method, path)
         url = f"{self.base_url}{path}"
-        client = self._get_http()
-        resp = await client.request(method, url, headers=headers, json=json_body)
-        if resp.status_code >= 400:
-            raise RuntimeError(f"Kalshi HTTP {resp.status_code}: {resp.text}")
-        return resp.json() if resp.text else {}
+        client = self._get_client()
+        for attempt in range(4):
+            resp = await client.request(method, url, headers=headers, json=json_body)
+            if resp.status_code == 429:
+                if attempt >= 3:
+                    raise RuntimeError(f"Kalshi HTTP 429: {resp.text}")
+                retry_after = resp.headers.get("Retry-After")
+                try:
+                    wait = float(retry_after) if retry_after else (1.0 * (2 ** attempt))
+                except ValueError:
+                    wait = 1.0 * (2 ** attempt)
+                await asyncio.sleep(min(wait, 10.0))
+                continue
+            if resp.status_code >= 400:
+                raise RuntimeError(f"Kalshi HTTP {resp.status_code}: {resp.text}")
+            return resp.json() if resp.text else {}
+        raise RuntimeError(f"Kalshi HTTP 429: too many requests")
 
     async def get_balance(self) -> float:
         data = await self._request("GET", "/trade-api/v2/portfolio/balance")
