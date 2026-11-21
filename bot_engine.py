@@ -134,6 +134,17 @@ class TradingBot:
                 yes_bid, no_bid = current_yes_bid, current_no_bid
             else:
                 try:
+                    pm = await client.get_market(position_ticker)
+                    mobj = (pm or {}).get("market") or pm or {}
+                    st = str(mobj.get("status", "")).lower()
+                    if st in {"closed", "settled", "finalized", "determined"}:
+                        del self.open_positions[position_ticker]
+                        delete_position(cfg["mode"], position_ticker)
+                        log_event("INFO", f"Posición expirada/cerrada limpiada: {position_ticker}")
+                        continue
+                except Exception:
+                    pass
+                try:
                     market = await client.get_market(position_ticker)
                     yes_bid = _cents_from_market(market, "yes_bid", "yes_bid_dollars")
                     no_bid = _cents_from_market(market, "no_bid", "no_bid_dollars")
