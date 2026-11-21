@@ -116,11 +116,11 @@
         <div class="flex flex-col md:flex-row gap-3 items-start md:items-center">
           <select id="presetSelector" onchange="aplicarPreset(this.value)"
             class="w-full md:w-1/2 bg-slate-900 border border-slate-600 text-white rounded-lg p-2.5 text-sm focus:border-blue-500 focus:outline-none">
-            <option value="custom">🛠️ Personalizada (Manual)</option>
-            <option value="sniper">🎯 Francotirador de Reversión (Recomendada)</option>
-            <option value="trend_close">🚀 Cierre de Tendencia (Recta Final)</option>
-            <option value="hybrid_tp">⚖️ Híbrido Balanceado (con TP/SL)</option>
-            <option value="quick_test">🧪 Prueba Rápida (1 Contrato / $2 Límite)</option>
+            <option value="custom">Personalizada (Manual)</option>
+            <option value="sniper">Francotirador de Reversión (Recomendada)</option>
+            <option value="trend_close">Cierre de Tendencia (Recta Final)</option>
+            <option value="hybrid_tp">Híbrido Balanceado (con TP/SL)</option>
+            <option value="quick_test">Prueba Rápida (1 Contrato / $2 Límite)</option>
           </select>
           <p id="presetDesc" class="text-xs text-slate-400">
             Edita cualquier parámetro libremente y haz clic en Guardar Configuración.
@@ -268,7 +268,7 @@
   <script>
     const PRESETS = {
       sniper: {
-        desc: "Busca picos extremos (RSI 72/28) para comprar barato (12¢–35¢) y evitar comisiones altas. Deja correr o toma ganancia en +15¢.",
+        desc: "Busca picos extremos (RSI 72/28) para comprar barato (12-35c) y evitar comisiones altas. Toma ganancia en +15c.",
         values: {
           strategy_mode: "auto_reversion",
           poll_interval_sec: 5,
@@ -286,7 +286,7 @@
         }
       },
       trend_close: {
-        desc: "Ignora los primeros 10 minutos y entra solo en la recta final (1.5–4.5m) a favor de la tendencia definida (60¢–78¢).",
+        desc: "Ignora los primeros 10 minutos y entra solo en la recta final (1.5-4.5m) a favor de la tendencia definida (60-78c).",
         values: {
           strategy_mode: "auto_trend",
           poll_interval_sec: 5,
@@ -304,7 +304,7 @@
         }
       },
       hybrid_tp: {
-        desc: "Combina reversión y tendencia con Take Profit (+15¢) y Stop Loss (-15¢) activos para entradas intermedias.",
+        desc: "Combina reversion y tendencia con Take Profit (+15c) y Stop Loss (-15c) activos para entradas intermedias.",
         values: {
           strategy_mode: "auto_hybrid",
           poll_interval_sec: 5,
@@ -322,7 +322,7 @@
         }
       },
       quick_test: {
-        desc: "Solo para pruebas: fuerza 1 contrato en modo Manual con límite diario de $2.00.",
+        desc: "Solo para pruebas: fuerza 1 contrato en modo Manual con limite diario de $2.00.",
         values: {
           strategy_mode: "manual",
           poll_interval_sec: 3,
@@ -344,18 +344,14 @@
     function aplicarPreset(key) {
       const descEl = document.getElementById("presetDesc");
       if (key === "custom" || !PRESETS[key]) {
-        descEl.textContent = "Modo manual: edita cualquier parámetro libremente y haz clic en Guardar Configuración.";
+        descEl.textContent = "Modo manual: edita cualquier parametro libremente y haz clic en Guardar Configuracion.";
         return;
       }
-
       const preset = PRESETS[key];
-      descEl.textContent = preset.desc + " (Recuerda pulsar Guardar Configuración)";
-
+      descEl.textContent = preset.desc + " (Recuerda pulsar Guardar Configuracion)";
       for (const [name, val] of Object.entries(preset.values)) {
-        const field = document.querySelector(`[name="${name}"]`);
-        if (field) {
-          field.value = val;
-        }
+        const field = document.querySelector('[name="' + name + '"]');
+        if (field) field.value = val;
       }
     }
 
@@ -364,12 +360,11 @@
         el.addEventListener("input", () => {
           document.getElementById("presetSelector").value = "custom";
           document.getElementById("presetDesc").textContent =
-            "Configuración personalizada modificada manualmente. Pulsa Guardar Configuración para aplicar.";
+            "Configuracion personalizada modificada manualmente. Pulsa Guardar Configuracion para aplicar.";
         });
       }
     });
 
-    // --- Refresco en Tiempo Real cada 2 segundos ---
     function escHtml(str) {
       return String(str ?? "")
         .replace(/&/g, "&")
@@ -380,7 +375,7 @@
 
     function fmtPct(val) {
       const n = Number(val || 0);
-      return `${n >= 0 ? "+" : ""}${n.toFixed(2)}%`;
+      return (n >= 0 ? "+" : "") + n.toFixed(2) + "%";
     }
 
     async function refrescarEnVivo() {
@@ -389,108 +384,97 @@
         if (!res.ok) return;
         const data = await res.json();
 
-        // Indicador de hora de sincronización
         const syncBadge = document.getElementById("liveSyncBadge");
         if (syncBadge) {
           const now = new Date().toLocaleTimeString([], { hour12: false });
-          syncBadge.textContent = `En vivo · ${now}`;
+          syncBadge.textContent = "En vivo · " + now;
         }
 
-        // Estado del bot
         const statusEl = document.getElementById("liveStatus");
         if (statusEl) {
           statusEl.textContent = data.running ? "EJECUTÁNDOSE" : "DETENIDO";
-          statusEl.className = `font-semibold ${data.running ? "text-emerald-400" : "text-rose-400"}`;
+          statusEl.className = "font-semibold " + (data.running ? "text-emerald-400" : "text-rose-400");
         }
 
-        // Info de mercado
         const marketEl = document.getElementById("liveMarketInfo");
         if (marketEl && data.market_info !== undefined && data.market_info !== null) {
           marketEl.textContent = data.market_info;
         }
 
-        // Balance y gasto diario
         const balEl = document.getElementById("liveBalance");
         if (balEl) {
-          balEl.textContent = data.balance !== null && data.balance !== undefined
-            ? `$${Number(data.balance).toFixed(2)}`
+          balEl.textContent = (data.balance !== null && data.balance !== undefined)
+            ? "$" + Number(data.balance).toFixed(2)
             : "—";
         }
+
         const spendEl = document.getElementById("liveTodaySpend");
         if (spendEl && data.today_spend !== undefined) {
-          spendEl.textContent = `$${Number(data.today_spend).toFixed(2)}`;
+          spendEl.textContent = "$" + Number(data.today_spend).toFixed(2);
         }
 
-        // Análisis técnico en vivo
         const analysisBox = document.getElementById("liveAnalysisBox");
         if (analysisBox && data.analysis) {
           const a = data.analysis;
           const sigColor = a.decision === "yes" ? "text-emerald-400" : (a.decision === "no" ? "text-rose-400" : "text-amber-400");
           const sigText = a.decision === "yes" ? "UP (YES)" : (a.decision === "no" ? "DOWN (NO)" : "ESPERAR");
-          const targetTxt = a.target_price ? `$${escHtml(a.target_price)}` : "—";
+          const targetTxt = a.target_price ? "$" + escHtml(a.target_price) : "—";
 
-          analysisBox.innerHTML = `
-            <div class="grid grid-cols-2 md:grid-cols-6 gap-3 text-sm">
-              <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
-                <div class="text-xs text-slate-400">${escHtml(a.asset)} Spot</div>
-                <div class="font-bold text-base">$${escHtml(a.price)}</div>
-              </div>
-              <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
-                <div class="text-xs text-slate-400">EMA 5 / EMA 15</div>
-                <div class="font-bold">${escHtml(a.ema5)} / ${escHtml(a.ema15)}</div>
-              </div>
-              <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
-                <div class="text-xs text-slate-400">RSI (14)</div>
-                <div class="font-bold">${escHtml(a.rsi)}</div>
-              </div>
-              <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
-                <div class="text-xs text-slate-400">Cambio 3m / 15m</div>
-                <div class="font-bold">${fmtPct(a.chg_3m_pct)} / ${fmtPct(a.chg_15m_pct)}</div>
-              </div>
-              <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
-                <div class="text-xs text-slate-400">Señal Bot</div>
-                <div class="font-bold uppercase ${sigColor}">${sigText}</div>
-              </div>
-              <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
-                <div class="text-xs text-slate-400">Target Kalshi</div>
-                <div class="font-bold">${targetTxt}</div>
-              </div>
-            </div>
-            <p class="text-xs text-slate-400 mt-3"><span class="text-slate-200 font-semibold">Lectura:</span> ${escHtml(a.reason)}</p>
-          `;
+          analysisBox.innerHTML =
+            '<div class="grid grid-cols-2 md:grid-cols-6 gap-3 text-sm">' +
+              '<div class="bg-slate-950 p-3 rounded-lg border border-slate-800">' +
+                '<div class="text-xs text-slate-400">' + escHtml(a.asset) + ' Spot</div>' +
+                '<div class="font-bold text-base">$' + escHtml(a.price) + '</div>' +
+              '</div>' +
+              '<div class="bg-slate-950 p-3 rounded-lg border border-slate-800">' +
+                '<div class="text-xs text-slate-400">EMA 5 / EMA 15</div>' +
+                '<div class="font-bold">' + escHtml(a.ema5) + ' / ' + escHtml(a.ema15) + '</div>' +
+              '</div>' +
+              '<div class="bg-slate-950 p-3 rounded-lg border border-slate-800">' +
+                '<div class="text-xs text-slate-400">RSI (14)</div>' +
+                '<div class="font-bold">' + escHtml(a.rsi) + '</div>' +
+              '</div>' +
+              '<div class="bg-slate-950 p-3 rounded-lg border border-slate-800">' +
+                '<div class="text-xs text-slate-400">Cambio 3m / 15m</div>' +
+                '<div class="font-bold">' + fmtPct(a.chg_3m_pct) + ' / ' + fmtPct(a.chg_15m_pct) + '</div>' +
+              '</div>' +
+              '<div class="bg-slate-950 p-3 rounded-lg border border-slate-800">' +
+                '<div class="text-xs text-slate-400">Señal Bot</div>' +
+                '<div class="font-bold uppercase ' + sigColor + '">' + sigText + '</div>' +
+              '</div>' +
+              '<div class="bg-slate-950 p-3 rounded-lg border border-slate-800">' +
+                '<div class="text-xs text-slate-400">Target Kalshi</div>' +
+                '<div class="font-bold">' + targetTxt + '</div>' +
+              '</div>' +
+            '</div>' +
+            '<p class="text-xs text-slate-400 mt-3"><span class="text-slate-200 font-semibold">Lectura:</span> ' + escHtml(a.reason) + '</p>';
         }
 
-        // Últimas operaciones
         const tradesBody = document.getElementById("liveTradesBody");
         if (tradesBody && Array.isArray(data.trades)) {
           tradesBody.innerHTML = data.trades.map((t) => {
             const hora = (t.created_at || "").slice(11, 19);
             const sideColor = t.side === "yes" ? "text-emerald-400" : "text-rose-400";
-            return `
-              <tr class="border-b border-slate-800/60" title="${escHtml(t.reason)}">
-                <td class="py-1.5">${escHtml(hora)}</td>
-                <td>${escHtml(t.ticker)}</td>
-                <td class="uppercase font-semibold ${sideColor}">${escHtml(t.side)}</td>
-                <td>${escHtml(t.price_cents)}¢ (x${escHtml(t.contracts)})</td>
-                <td>$${Number(t.cost_usd || 0).toFixed(2)}</td>
-              </tr>
-            `;
+            return '<tr class="border-b border-slate-800/60" title="' + escHtml(t.reason) + '">' +
+              '<td class="py-1.5">' + escHtml(hora) + '</td>' +
+              '<td>' + escHtml(t.ticker) + '</td>' +
+              '<td class="uppercase font-semibold ' + sideColor + '">' + escHtml(t.side) + '</td>' +
+              '<td>' + escHtml(t.price_cents) + '¢ (x' + escHtml(t.contracts) + ')</td>' +
+              '<td>$' + Number(t.cost_usd || 0).toFixed(2) + '</td>' +
+            '</tr>';
           }).join("");
         }
 
-        // Logs en vivo
         const logsBox = document.getElementById("liveLogsBox");
         if (logsBox && Array.isArray(data.logs)) {
           logsBox.innerHTML = data.logs.map((l) => {
             const hora = (l.created_at || "").slice(11, 19);
             const lvlColor = l.level === "ERROR" ? "text-rose-400" : (l.level === "TRADE" ? "text-emerald-400" : "text-sky-400");
-            return `
-              <div class="text-slate-300">
-                <span class="text-slate-500">[${escHtml(hora)}]</span>
-                <span class="font-bold ${lvlColor}">${escHtml(l.level)}</span>:
-                ${escHtml(l.message)}
-              </div>
-            `;
+            return '<div class="text-slate-300">' +
+              '<span class="text-slate-500">[' + escHtml(hora) + ']</span> ' +
+              '<span class="font-bold ' + lvlColor + '">' + escHtml(l.level) + '</span>: ' +
+              escHtml(l.message) +
+            '</div>';
           }).join("");
         }
       } catch (err) {
