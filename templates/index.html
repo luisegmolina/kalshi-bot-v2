@@ -328,37 +328,32 @@
     </section>
 
     <!-- Gráfica Quant en Tiempo Real -->
-    <section id="quantChartSection" class="rounded-3xl border border-white/10 bg-slate-900/70 backdrop-blur-xl p-5 shadow-xl shadow-black/30 space-y-4">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 class="font-display text-base font-bold text-white flex items-center gap-2">
-            <span>📈</span> Gráfica Quant en Tiempo Real
-          </h2>
-          <p id="quantChartMeta" class="text-xs text-slate-400 mt-0.5">Esperando datos del ciclo en vivo...</p>
+    <section id="quantChartSection" class="rounded-3xl border border-white/10 bg-[#0b0f17] p-5 shadow-2xl shadow-black/50 space-y-4">
+      <div class="flex flex-wrap items-start justify-between gap-4">
+        <div class="space-y-1">
+          <div class="flex items-center gap-2">
+            <span class="inline-flex h-2 w-2 rounded-full bg-amber-400 animate-pulse"></span>
+            <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">BTC 15m • Tiempo Real (WebSocket)</span>
+            <span id="qWsStatus" class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/25">LIVE</span>
+          </div>
+          <div class="flex flex-wrap items-baseline gap-3">
+            <span id="qLiveBtcPrice" class="font-display text-3xl sm:text-4xl font-bold text-white tracking-tight tabular-nums">$--</span>
+            <span id="qLiveDelta" class="text-sm font-mono font-semibold text-slate-400 tabular-nums">--</span>
+          </div>
+          <p id="quantChartMeta" class="text-xs text-slate-400">Target: -- • VWAP: --</p>
         </div>
+
         <div class="flex flex-wrap items-center gap-2">
-          <span id="qBadgeAtr" class="text-[11px] font-mono px-2.5 py-1 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">ATR: --</span>
-          <span id="qBadgeSpread" class="text-[11px] font-mono px-2.5 py-1 rounded-full bg-slate-500/20 text-slate-300 border border-white/15">Spread: --</span>
-          <span id="qBadgeEv" class="text-[11px] font-mono px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-400/30">+EV: --</span>
-          <span id="qBadgeRsi" class="text-[11px] font-mono px-2.5 py-1 rounded-full bg-fuchsia-500/15 text-fuchsia-300 border border-fuchsia-400/30">RSI: --</span>
-          <button type="button" onclick="limpiarGraficaQuant()" class="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 border border-white/15 transition cursor-pointer">🔄 Reiniciar</button>
+          <span id="qBadgeFair" class="text-[11px] font-mono px-2.5 py-1 rounded-full bg-sky-500/15 text-sky-300 border border-sky-400/25">Fair YES: --</span>
+          <span id="qBadgeRsi" class="text-[11px] font-mono px-2.5 py-1 rounded-full bg-fuchsia-500/15 text-fuchsia-300 border border-fuchsia-400/25">RSI: --</span>
+          <span id="qBadgeAtr" class="text-[11px] font-mono px-2.5 py-1 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-400/25">ATR: --</span>
+          <span id="qBadgeSpread" class="text-[11px] font-mono px-2.5 py-1 rounded-full bg-white/5 text-slate-300 border border-white/10">Spread: --</span>
+          <button type="button" onclick="limpiarGraficaQuant()" class="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-white/5 hover:bg-white/15 text-slate-300 border border-white/10 transition cursor-pointer">🔄</button>
         </div>
       </div>
 
-      <!-- Gráfica 1: Precio BTC Spot, VWAP, Target, EMA 5 y EMA 15 -->
-      <div class="space-y-1">
-        <div class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">BTC Spot / VWAP / Target / EMAs (USD)</div>
-        <div class="relative h-56 sm:h-64 w-full">
-          <canvas id="btcPriceChart"></canvas>
-        </div>
-      </div>
-
-      <!-- Gráfica 2: Fair YES, Ask YES/NO, RSI, BB% y +EV -->
-      <div class="space-y-1 pt-2 border-t border-white/10">
-        <div class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Probabilidades (¢), RSI, Bollinger % y +EV</div>
-        <div class="relative h-56 sm:h-64 w-full">
-          <canvas id="quantLiveChart"></canvas>
-        </div>
+      <div class="relative h-64 sm:h-72 w-full rounded-2xl overflow-hidden bg-[#080b11] border border-white/5">
+        <canvas id="kalshiLiveCanvas" class="w-full h-full block"></canvas>
       </div>
     </section>
 
@@ -1389,184 +1384,284 @@
       });
     });
 
-    window._btcChart = null;
-    window._quantChart = null;
-    window._quantHistory = {
-      labels: [],
-      spot: [], vwap: [], target: [], ema5: [], ema15: [],
-      fairYes: [], askYes: [], askNo: [], rsi: [], bb: [], ev: []
+    window._kalshiChartState = {
+      points: [],
+      maxPoints: 240,
+      target: null,
+      vwap: null,
+      regime: "",
+      ticker: "",
+      lastPrice: null,
+      displayPrice: null,
+      ws: null,
+      rafId: null
     };
 
-    function initQuantChart() {
-      if (typeof Chart === "undefined") return;
-      const h = window._quantHistory;
-      const smoothLine = { tension: 0.4, cubicInterpolationMode: "monotone", pointRadius: 0, pointHoverRadius: 4 };
-
-      const btcCtx = document.getElementById("btcPriceChart");
-      if (btcCtx && !window._btcChart) {
-        window._btcChart = new Chart(btcCtx, {
-          type: "line",
-          data: {
-            labels: h.labels,
-            datasets: [
-              { label: "BTC Spot ($)", data: h.spot, borderColor: "#34d399", backgroundColor: "rgba(52,211,153,0.10)", borderWidth: 2.2, fill: true, ...smoothLine },
-              { label: "VWAP ($)", data: h.vwap, borderColor: "#fbbf24", borderDash: [5, 4], borderWidth: 1.8, ...smoothLine },
-              { label: "Target Kalshi ($)", data: h.target, borderColor: "#f43f5e", borderDash: [6, 4], borderWidth: 1.8, ...smoothLine },
-              { label: "EMA 5 ($)", data: h.ema5, borderColor: "#38bdf8", borderWidth: 1.5, ...smoothLine },
-              { label: "EMA 15 ($)", data: h.ema15, borderColor: "#a78bfa", borderWidth: 1.5, ...smoothLine }
-            ]
-          },
-          options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            animation: { duration: 450, easing: "easeOutQuart" },
-            interaction: { mode: "index", intersect: false },
-            plugins: {
-              legend: { labels: { color: "#cbd5e1", font: { size: 11 }, boxWidth: 12 } }
-            },
-            scales: {
-              x: { ticks: { color: "#94a3b8", maxTicksLimit: 10, font: { size: 10 } }, grid: { color: "rgba(255,255,255,0.05)" } },
-              y: {
-                position: "left",
-                ticks: {
-                  color: "#94a3b8",
-                  font: { size: 10 },
-                  callback: v => "$" + Number(v).toLocaleString("en-US", { maximumFractionDigits: 0 })
-                },
-                grid: { color: "rgba(255,255,255,0.06)" }
-              }
+    function conectarWebSocketBTC() {
+      const st = window._kalshiChartState;
+      if (st.ws && (st.ws.readyState === WebSocket.OPEN || st.ws.readyState === WebSocket.CONNECTING)) return;
+      const badge = document.getElementById("qWsStatus");
+      try {
+        const ws = new WebSocket("wss://ws-feed.exchange.coinbase.com");
+        st.ws = ws;
+        ws.onopen = () => {
+          ws.send(JSON.stringify({ type: "subscribe", product_ids: ["BTC-USD"], channels: ["ticker"] }));
+          if (badge) { badge.textContent = "LIVE WS"; badge.className = "text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/25"; }
+        };
+        ws.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg.type === "ticker" && msg.price) {
+              const price = parseFloat(msg.price);
+              if (!Number.isFinite(price)) return;
+              pushBtcTick(price);
             }
-          }
-        });
+          } catch (_) {}
+        };
+        ws.onclose = () => {
+          if (badge) { badge.textContent = "RECONECTANDO"; badge.className = "text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-400/25"; }
+          setTimeout(conectarWebSocketBTC, 2500);
+        };
+        ws.onerror = () => { try { ws.close(); } catch (_) {} };
+      } catch (_) {}
+    }
+
+    function pushBtcTick(price) {
+      const st = window._kalshiChartState;
+      const now = Date.now();
+      st.lastPrice = price;
+      if (st.displayPrice == null) st.displayPrice = price;
+
+      const last = st.points[st.points.length - 1];
+      if (!last || now - last.t >= 200 || Math.abs(price - last.p) >= 0.5) {
+        st.points.push({ t: now, p: price });
+        if (st.points.length > st.maxPoints) st.points.shift();
+      } else {
+        last.p = price;
+        last.t = now;
       }
 
-      const qCtx = document.getElementById("quantLiveChart");
-      if (qCtx && !window._quantChart) {
-        window._quantChart = new Chart(qCtx, {
-          type: "line",
-          data: {
-            labels: h.labels,
-            datasets: [
-              { label: "Fair YES (¢)", data: h.fairYes, borderColor: "#38bdf8", backgroundColor: "rgba(56,189,248,0.12)", borderWidth: 2, yAxisID: "y", ...smoothLine },
-              { label: "Ask YES (¢)", data: h.askYes, borderColor: "#34d399", borderWidth: 2, yAxisID: "y", ...smoothLine },
-              { label: "Ask NO (¢)", data: h.askNo, borderColor: "#fb7185", borderWidth: 2, yAxisID: "y", ...smoothLine },
-              { label: "RSI (14)", data: h.rsi, borderColor: "#e879f9", borderDash: [5, 4], borderWidth: 1.5, yAxisID: "y", ...smoothLine },
-              { label: "BB %", data: h.bb, borderColor: "#22d3ee", borderDash: [3, 3], borderWidth: 1.3, yAxisID: "y", ...smoothLine },
-              { type: "bar", label: "+EV (¢)", data: h.ev, backgroundColor: "rgba(251,191,36,0.35)", borderColor: "rgba(251,191,36,0.8)", borderWidth: 1, borderRadius: 4, yAxisID: "yEv" }
-            ]
-          },
-          options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            animation: { duration: 450, easing: "easeOutQuart" },
-            interaction: { mode: "index", intersect: false },
-            plugins: {
-              legend: { labels: { color: "#cbd5e1", font: { size: 11 }, boxWidth: 12 } }
-            },
-            scales: {
-              x: { ticks: { color: "#94a3b8", maxTicksLimit: 10, font: { size: 10 } }, grid: { color: "rgba(255,255,255,0.05)" } },
-              y: {
-                type: "linear", position: "left", min: 0, max: 100,
-                title: { display: true, text: "Precio (¢) / RSI / BB%", color: "#94a3b8", font: { size: 10 } },
-                ticks: { color: "#94a3b8", font: { size: 10 } },
-                grid: { color: "rgba(255,255,255,0.06)" }
-              },
-              yEv: {
-                type: "linear", position: "right", min: -15, max: 25,
-                title: { display: true, text: "+EV (¢)", color: "#fbbf24", font: { size: 10 } },
-                ticks: { color: "#fbbf24", font: { size: 10 } },
-                grid: { drawOnChartArea: false }
-              }
-            }
-          }
-        });
+      const priceEl = document.getElementById("qLiveBtcPrice");
+      if (priceEl) {
+        priceEl.textContent = "$" + price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      }
+      const deltaEl = document.getElementById("qLiveDelta");
+      if (deltaEl && st.target != null) {
+        const diff = price - st.target;
+        const up = diff >= 0;
+        deltaEl.textContent = (up ? "▲ +" : "▼ -") + "$" + Math.abs(diff).toFixed(2) + " vs Target";
+        deltaEl.className = "text-sm font-mono font-semibold tabular-nums " + (up ? "text-emerald-400" : "text-rose-400");
       }
     }
 
+    function renderKalshiCanvas() {
+      const st = window._kalshiChartState;
+      const canvas = document.getElementById("kalshiLiveCanvas");
+      if (canvas) {
+        const dpr = window.devicePixelRatio || 1;
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const w = Math.round(rect.width * dpr);
+          const h = Math.round(rect.height * dpr);
+          if (canvas.width !== w || canvas.height !== h) {
+            canvas.width = w;
+            canvas.height = h;
+          }
+          const ctx = canvas.getContext("2d");
+          ctx.save();
+          ctx.scale(dpr, dpr);
+          const W = rect.width;
+          const H = rect.height;
+          const padL = 12, padR = 76, padT = 18, padB = 18;
+          const plotW = W - padL - padR;
+          const plotH = H - padT - padB;
+
+          ctx.clearRect(0, 0, W, H);
+
+          if (st.lastPrice != null && st.displayPrice != null) {
+            st.displayPrice += (st.lastPrice - st.displayPrice) * 0.25;
+          }
+
+          const pts = st.points;
+          if (pts.length >= 2) {
+            const vals = pts.map(x => x.p);
+            if (st.target != null) vals.push(st.target);
+            if (st.vwap != null) vals.push(st.vwap);
+            let minP = Math.min(...vals);
+            let maxP = Math.max(...vals);
+            const span = Math.max(maxP - minP, 12);
+            minP -= span * 0.14;
+            maxP += span * 0.14;
+
+            const yOf = (p) => padT + plotH - ((p - minP) / (maxP - minP)) * plotH;
+            const xOf = (i) => padL + (i / Math.max(pts.length - 1, 1)) * (plotW - 10);
+
+            // Guías horizontales sutiles + precios a la derecha
+            ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
+            ctx.textAlign = "left";
+            ctx.textBaseline = "middle";
+            for (let g = 0; g <= 3; g++) {
+              const frac = g / 3;
+              const priceLbl = maxP - frac * (maxP - minP);
+              const gy = padT + frac * plotH;
+              ctx.strokeStyle = "rgba(255,255,255,0.04)";
+              ctx.lineWidth = 1;
+              ctx.beginPath();
+              ctx.moveTo(padL, gy);
+              ctx.lineTo(W - padR, gy);
+              ctx.stroke();
+              ctx.fillStyle = "rgba(148,163,184,0.65)";
+              ctx.fillText("$" + priceLbl.toLocaleString("en-US", { maximumFractionDigits: 0 }), W - padR + 8, gy);
+            }
+
+            // Línea VWAP muy sutil
+            if (st.vwap != null) {
+              const vy = yOf(st.vwap);
+              ctx.save();
+              ctx.setLineDash([3, 4]);
+              ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
+              ctx.lineWidth = 1;
+              ctx.beginPath();
+              ctx.moveTo(padL, vy);
+              ctx.lineTo(W - padR, vy);
+              ctx.stroke();
+              ctx.restore();
+            }
+
+            // Línea TARGET estilo Kalshi
+            if (st.target != null) {
+              const ty = yOf(st.target);
+              ctx.save();
+              ctx.setLineDash([4, 4]);
+              ctx.strokeStyle = "rgba(148, 163, 184, 0.55)";
+              ctx.lineWidth = 1.2;
+              ctx.beginPath();
+              ctx.moveTo(padL, ty);
+              ctx.lineTo(W - padR, ty);
+              ctx.stroke();
+              ctx.restore();
+
+              ctx.fillStyle = "rgba(148, 163, 184, 0.85)";
+              ctx.font = "bold 9px ui-sans-serif, system-ui, sans-serif";
+              ctx.fillText("TARGET", padL + 6, ty - 8);
+            }
+
+            // Degradado bajo la línea naranja
+            const grad = ctx.createLinearGradient(0, padT, 0, padT + plotH);
+            grad.addColorStop(0, "rgba(245, 158, 11, 0.22)");
+            grad.addColorStop(1, "rgba(245, 158, 11, 0.0)");
+
+            ctx.beginPath();
+            for (let i = 0; i < pts.length; i++) {
+              const x = xOf(i);
+              const y = yOf(i === pts.length - 1 && st.displayPrice != null ? st.displayPrice : pts[i].p);
+              if (i === 0) ctx.moveTo(x, y);
+              else ctx.lineTo(x, y);
+            }
+            const lastX = xOf(pts.length - 1);
+            const lastY = yOf(st.displayPrice != null ? st.displayPrice : pts[pts.length - 1].p);
+
+            ctx.save();
+            ctx.lineTo(lastX, padT + plotH);
+            ctx.lineTo(xOf(0), padT + plotH);
+            ctx.closePath();
+            ctx.fillStyle = grad;
+            ctx.fill();
+            ctx.restore();
+
+            // Línea principal brillante estilo Kalshi
+            ctx.save();
+            ctx.strokeStyle = "#f59e0b";
+            ctx.lineWidth = 2.2;
+            ctx.lineJoin = "round";
+            ctx.lineCap = "round";
+            ctx.shadowColor = "rgba(245, 158, 11, 0.5)";
+            ctx.shadowBlur = 8;
+            ctx.beginPath();
+            for (let i = 0; i < pts.length; i++) {
+              const x = xOf(i);
+              const y = yOf(i === pts.length - 1 && st.displayPrice != null ? st.displayPrice : pts[i].p);
+              if (i === 0) ctx.moveTo(x, y);
+              else ctx.lineTo(x, y);
+            }
+            ctx.stroke();
+            ctx.restore();
+
+            // Punto pulsante en la punta
+            const pulse = (Math.sin(Date.now() / 220) + 1) * 0.5;
+            ctx.beginPath();
+            ctx.arc(lastX, lastY, 4 + pulse * 5, 0, Math.PI * 2);
+            ctx.fillStyle = "rgba(245, 158, 11, " + (0.35 - pulse * 0.25) + ")";
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.arc(lastX, lastY, 3.8, 0, Math.PI * 2);
+            ctx.fillStyle = "#fbbf24";
+            ctx.fill();
+            ctx.strokeStyle = "#0b0f17";
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+          } else {
+            ctx.fillStyle = "rgba(148,163,184,0.6)";
+            ctx.font = "12px ui-sans-serif, system-ui, sans-serif";
+            ctx.textAlign = "center";
+            ctx.fillText("Conectando stream en tiempo real de BTC-USD...", W / 2, H / 2);
+          }
+          ctx.restore();
+        }
+      }
+      st.rafId = requestAnimationFrame(renderKalshiCanvas);
+    }
+
+    function initQuantChart() {
+      const st = window._kalshiChartState;
+      conectarWebSocketBTC();
+      if (!st.rafId) st.rafId = requestAnimationFrame(renderKalshiCanvas);
+    }
+
     function limpiarGraficaQuant() {
-      const h = window._quantHistory;
-      Object.keys(h).forEach(k => { h[k].length = 0; });
-      window._lastQuantSig = null;
-      if (window._btcChart) window._btcChart.update();
-      if (window._quantChart) window._quantChart.update();
+      window._kalshiChartState.points = [];
     }
 
     function actualizarGraficaQuant(data) {
       initQuantChart();
       if (!data) return;
+      const st = window._kalshiChartState;
       const a = data.analysis || data.last_analysis || {};
 
       const spot = a.btc_price ?? a.spot_price ?? a.spot ?? a.price ?? a.brti ?? null;
       const vwap = a.vwap ?? null;
       const target = a.target_price ?? a.strike_price ?? a.target ?? null;
-      const ema5 = a.ema5 ?? a.ema_5 ?? null;
-      const ema15 = a.ema15 ?? a.ema_15 ?? null;
-
       const fairYes = a.fair_yes ?? a.fair_yes_cents ?? (a.fair_prob != null ? Number(a.fair_prob) * 100 : null);
-      const fairNo = a.fair_no ?? a.fair_no_cents ?? (fairYes != null ? 100 - Number(fairYes) : null);
-      const evYes = a.ev_yes ?? a.edge_yes ?? a.yes_ev ?? a.yes_edge ?? null;
-      const evNo = a.ev_no ?? a.edge_no ?? a.no_ev ?? a.no_edge ?? null;
-      let ev = a.ev_cents ?? a.edge_cents ?? a.best_ev ?? a.edge ?? null;
-      if (ev == null && (evYes != null || evNo != null)) {
-        ev = Math.max(evYes != null ? Number(evYes) : -999, evNo != null ? Number(evNo) : -999);
-      }
-      let askYes = a.yes_ask ?? a.ask_yes ?? data.yes_ask ?? null;
-      let askNo = a.no_ask ?? a.ask_no ?? data.no_ask ?? null;
-      if (askYes == null && fairYes != null && evYes != null) askYes = Math.max(0, Math.min(100, Number(fairYes) - Number(evYes)));
-      if (askNo == null && fairNo != null && evNo != null) askNo = Math.max(0, Math.min(100, Number(fairNo) - Number(evNo)));
-
       const rsi = a.rsi ?? null;
-      const bb = a.bb_pct ?? a.bb_percent ?? a.bb ?? null;
       const atr = a.atr_pct ?? a.atr ?? null;
       const spread = a.spread ?? a.spread_cents ?? null;
 
-      if (spot == null && fairYes == null && rsi == null) return;
+      if (target != null) st.target = Number(target);
+      if (vwap != null) st.vwap = Number(vwap);
+      if (a.regime) st.regime = a.regime;
+      if (a.ticker || data.ticker) st.ticker = a.ticker || data.ticker;
 
-      const sig = [spot, vwap, target, ema5, ema15, fairYes, askYes, askNo, rsi, bb, ev].join("|");
-      if (window._lastQuantSig === sig && window._quantHistory.labels.length > 0) return;
-      window._lastQuantSig = sig;
-
-      const nowLabel = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-      const h = window._quantHistory;
-      h.labels.push(nowLabel);
-      h.spot.push(spot != null ? Number(spot) : null);
-      h.vwap.push(vwap != null ? Number(vwap) : null);
-      h.target.push(target != null ? Number(target) : null);
-      h.ema5.push(ema5 != null ? Number(ema5) : null);
-      h.ema15.push(ema15 != null ? Number(ema15) : null);
-      h.fairYes.push(fairYes != null ? Number(fairYes) : null);
-      h.askYes.push(askYes != null ? Number(askYes) : null);
-      h.askNo.push(askNo != null ? Number(askNo) : null);
-      h.rsi.push(rsi != null ? Number(rsi) : null);
-      h.bb.push(bb != null ? Number(bb) : null);
-      h.ev.push(ev != null ? Number(ev) : 0);
-
-      const MAX_PTS = 60;
-      if (h.labels.length > MAX_PTS) {
-        Object.keys(h).forEach(k => h[k].shift());
-      }
+      // Fallback si el WebSocket aún no ha recibido el primer tick
+      if (spot != null && st.points.length === 0) pushBtcTick(Number(spot));
 
       const meta = document.getElementById("quantChartMeta");
       if (meta) {
         const parts = [];
-        if (a.ticker || data.ticker) parts.push(a.ticker || data.ticker);
-        if (spot != null) parts.push("BTC $" + Number(spot).toLocaleString("en-US", { maximumFractionDigits: 2 }));
-        if (vwap != null) parts.push("VWAP $" + Number(vwap).toLocaleString("en-US", { maximumFractionDigits: 2 }));
-        if (target != null) parts.push("Target $" + Number(target).toLocaleString("en-US", { maximumFractionDigits: 2 }));
-        if (a.regime) parts.push(a.regime);
-        meta.textContent = parts.length ? parts.join(" • ") : "Actualizando cada ciclo en vivo";
+        if (st.target != null) parts.push("Target $" + st.target.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+        if (st.vwap != null) parts.push("VWAP $" + st.vwap.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+        if (st.regime) parts.push(st.regime);
+        meta.textContent = parts.length ? parts.join(" • ") : "Esperando datos del ciclo...";
       }
+
+      const bFair = document.getElementById("qBadgeFair");
+      if (bFair && fairYes != null) bFair.textContent = "Fair YES: " + Number(fairYes).toFixed(1) + "¢";
+      const bRsi = document.getElementById("qBadgeRsi");
+      if (bRsi && rsi != null) bRsi.textContent = "RSI: " + Number(rsi).toFixed(1);
       const bAtr = document.getElementById("qBadgeAtr");
       if (bAtr && atr != null) bAtr.textContent = "ATR: " + Number(atr).toFixed(3) + "%";
       const bSp = document.getElementById("qBadgeSpread");
       if (bSp && spread != null) bSp.textContent = "Spread: " + Number(spread) + "¢";
-      const bEv = document.getElementById("qBadgeEv");
-      if (bEv && ev != null) bEv.textContent = "+EV: " + (Number(ev) >= 0 ? "+" : "") + Number(ev).toFixed(1) + "¢";
-      const bRsi = document.getElementById("qBadgeRsi");
-      if (bRsi && rsi != null) bRsi.textContent = "RSI: " + Number(rsi).toFixed(1);
-
-      if (window._btcChart) window._btcChart.update();
-      if (window._quantChart) window._quantChart.update();
     }
 
     async function refrescarEnVivo() {
