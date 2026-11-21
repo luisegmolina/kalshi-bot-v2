@@ -90,7 +90,7 @@ class TradingBot:
     def _get_client(self, cfg: dict):
         sig = (cfg.get("api_key_id"), cfg.get("private_key_pem"), cfg.get("mode"))
         if self._client is None or self._client_sig != sig:
-            self._client = self._get_client(cfg)
+            self._client = KalshiClient(cfg["api_key_id"], cfg["private_key_pem"], cfg["mode"])
             self._client_sig = sig
         return self._client
 
