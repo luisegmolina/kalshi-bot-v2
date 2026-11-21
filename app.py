@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request, Form, Depends, HTTPException, status
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.templating import Jinja2Templates
-from database import init_db, get_config, save_config, get_recent_trades, get_recent_logs, clear_logs, get_today_spend
+from database import init_db, get_config, save_config, get_recent_trades, clear_trades, get_recent_logs, clear_logs, get_today_spend
 from bot_engine import bot
 
 init_db()
@@ -180,4 +180,10 @@ async def kill_bot(_: str = Depends(verify_admin)):
 @app.post("/logs/clear")
 async def api_clear_logs(_: str = Depends(verify_admin)):
     clear_logs()
+    return JSONResponse({"ok": True})
+
+
+@app.post("/trades/clear")
+async def api_clear_trades(_: str = Depends(verify_admin)):
+    clear_trades()
     return JSONResponse({"ok": True})

@@ -306,3 +306,9 @@ def clear_logs():
     with _conn() as conn:
         conn.execute("DELETE FROM logs")
         conn.commit()
+
+
+def clear_trades():
+    with _conn() as conn:
+        conn.execute("DELETE FROM trades")
+        conn.commit()
