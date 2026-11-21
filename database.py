@@ -204,16 +204,27 @@ def record_trade(
     cost_usd: float,
     client_order_id: str = "",
     reason: str = "",
+    status: str = "placed",
 ):
     now = datetime.now(timezone.utc).isoformat()
     with _conn() as conn:
-        conn.execute(
-            """
-            INSERT INTO trades (created_at, mode, ticker, side, contracts, price_cents, cost_usd, client_order_id, reason)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (now, mode, ticker, side, contracts, price_cents, round(cost_usd, 4), client_order_id, reason),
-        )
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(trades)").fetchall()}
+        data = {
+            "created_at": now,
+            "mode": mode,
+            "ticker": ticker,
+            "side": side,
+            "contracts": contracts,
+            "price_cents": price_cents,
+            "cost_usd": round(cost_usd, 4),
+            "client_order_id": client_order_id,
+            "reason": reason,
+            "status": status,
+        }
+        valid = {k: v for k, v in data.items() if k in cols}
+        col_names = ", ".join(valid.keys())
+        placeholders = ", ".join("?" for _ in valid)
+        conn.execute(f"INSERT INTO trades ({col_names}) VALUES ({placeholders})", list(valid.values()))
         conn.commit()
 
 
