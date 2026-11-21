@@ -180,6 +180,7 @@ class KalshiClient:
             "count": f"{int(count):.2f}",
             "price": price_dollars,
             "time_in_force": "good_till_canceled",
+            "self_trade_prevention_type": "taker_at_cross",
             "reduce_only": True,
             "client_order_id": client_order_id,
         }
