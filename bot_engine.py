@@ -287,14 +287,46 @@ class TradingBot:
             return
 
         diff = current_bid - entry
+        trigger = None
         if tp > 0 and diff >= tp:
-            await client.sell_position(ticker, side, contracts, current_bid)
-            del self.open_positions[ticker]
-            log_event("TRADE", f"TAKE PROFIT +{diff}¢ en {ticker} ({side.upper()} vendido @ {current_bid}¢)")
+            trigger = "TP"
         elif sl > 0 and diff <= -sl:
-            await client.sell_position(ticker, side, contracts, current_bid)
+            trigger = "SL"
+
+        if not trigger:
+            return
+
+        res = await client.sell_position(ticker, side, contracts, current_bid)
+        raw_resp = res.get("response") or {}
+        order_obj = raw_resp.get("order") or raw_resp
+        raw_filled = (
+            order_obj.get("fill_count")
+            or order_obj.get("filled_count")
+            or order_obj.get("taker_fill_count")
+            or order_obj.get("fill_count_fp")
+            or 0
+        )
+        try:
+            filled = int(float(raw_filled))
+        except Exception:
+            filled = 0
+
+        if filled <= 0 and order_obj.get("status") == "executed":
+            filled = contracts
+
+        if filled <= 0:
+            log_event("WARN", f"{trigger} no llenado (0/{contracts}) en {ticker} @ {current_bid}¢, reintentando en próximo ciclo.")
+            return
+
+        if filled >= contracts:
             del self.open_positions[ticker]
-            log_event("WARN", f"STOP LOSS {diff}¢ en {ticker} ({side.upper()} vendido @ {current_bid}¢)")
+        else:
+            pos["contracts"] = contracts - filled
+
+        if trigger == "TP":
+            log_event("TRADE", f"TAKE PROFIT +{diff}¢ en {ticker} ({filled}x {side.upper()} vendido @ {current_bid}¢)")
+        else:
+            log_event("WARN", f"STOP LOSS {diff}¢ en {ticker} ({filled}x {side.upper()} vendido @ {current_bid}¢)")
 
 
 bot = TradingBot()

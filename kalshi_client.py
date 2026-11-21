@@ -105,13 +105,14 @@ class KalshiClient:
 
     async def sell_position(self, ticker: str, side: str, count: int, bid_cents: int) -> dict:
         client_order_id = str(uuid.uuid4())
+        exec_cents = max(1, bid_cents - 2)
 
         if side == "yes":
             book_side = "ask"
-            price_dollars = f"{bid_cents / 100:.4f}"
+            price_dollars = f"{exec_cents / 100:.4f}"
         else:
             book_side = "bid"
-            price_dollars = f"{(100 - bid_cents) / 100:.4f}"
+            price_dollars = f"{(100 - exec_cents) / 100:.4f}"
 
         payload = {
             "ticker": ticker,
