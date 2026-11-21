@@ -1,4 +1,6 @@
+import asyncio
 import math
+import statistics
 import httpx
 
 BINANCE_ENDPOINTS = [
@@ -8,46 +10,89 @@ BINANCE_ENDPOINTS = [
 COINBASE_CANDLES_URL = "https://api.exchange.coinbase.com/products/{pair}/candles?granularity=60"
 
 
-def _asset_from_series(series_ticker: str) -> tuple[str, str, str]:
+def _asset_from_series(series_ticker: str) -> tuple[str, str, str, str]:
+    """Devuelve (asset, binance_sym, coinbase_pair, kraken_pair)."""
     s = (series_ticker or "KXBTC15M").upper()
     if "ETH" in s:
-        return "ETH", "ETHUSDT", "ETH-USD"
+        return "ETH", "ETHUSDT", "ETH-USD", "ETHUSD"
     if "SOL" in s:
-        return "SOL", "SOLUSDT", "SOL-USD"
+        return "SOL", "SOLUSDT", "SOL-USD", "SOLUSD"
     if "XRP" in s:
-        return "XRP", "XRPUSDT", "XRP-USD"
-    return "BTC", "BTCUSDT", "BTC-USD"
+        return "XRP", "XRPUSDT", "XRP-USD", "XRPUSD"
+    return "BTC", "BTCUSDT", "BTC-USD", "XBTUSD"
+
+
+async def _fetch_coinbase_spot(client: httpx.AsyncClient, asset: str):
+    try:
+        r = await client.get(f"https://api.coinbase.com/v2/prices/{asset}-USD/spot")
+        if r.status_code == 200:
+            return float(r.json()["data"]["amount"])
+    except Exception:
+        pass
+    return None
+
+
+async def _fetch_kraken_spot(client: httpx.AsyncClient, kraken_pair: str):
+    try:
+        r = await client.get("https://api.kraken.com/0/public/Ticker", params={"pair": kraken_pair})
+        if r.status_code == 200:
+            res = r.json().get("result", {})
+            if res:
+                first_val = next(iter(res.values()))
+                return float(first_val["c"][0])
+    except Exception:
+        pass
+    return None
+
+
+async def _fetch_bitstamp_spot(client: httpx.AsyncClient, asset: str):
+    try:
+        r = await client.get(f"https://www.bitstamp.net/api/v2/ticker/{asset.lower()}usd/")
+        if r.status_code == 200:
+            return float(r.json()["last"])
+    except Exception:
+        pass
+    return None
+
+
+async def _fetch_gemini_spot(client: httpx.AsyncClient, asset: str):
+    try:
+        r = await client.get(f"https://api.gemini.com/v1/pubticker/{asset.lower()}usd")
+        if r.status_code == 200:
+            return float(r.json()["last"])
+    except Exception:
+        pass
+    return None
+
+
+async def fetch_composite_usd_spot(asset: str, kraken_pair: str) -> tuple[float | None, int]:
+    """
+    Construye un BRTI sintético en USD consultando en paralelo
+    Coinbase, Kraken, Bitstamp y Gemini, devolviendo (mediana, num_fuentes).
+    """
+    async with httpx.AsyncClient(timeout=3.5) as client:
+        results = await asyncio.gather(
+            _fetch_coinbase_spot(client, asset),
+            _fetch_kraken_spot(client, kraken_pair),
+            _fetch_bitstamp_spot(client, asset),
+            _fetch_gemini_spot(client, asset),
+            return_exceptions=True,
+        )
+    valid = [p for p in results if isinstance(p, (int, float)) and p > 0]
+    if not valid:
+        return None, 0
+    return float(statistics.median(valid)), len(valid)
 
 
 async def fetch_candles_1m(series_ticker: str, limit: int = 45) -> tuple[str, list[dict]]:
     """
-    Descarga velas de 1 minuto (OHLCV) desde Binance US / Binance / Coinbase como respaldo.
-    Devuelve (asset_name, lista_de_velas ordenadas de antigua a reciente).
+    Descarga velas de 1 minuto (OHLCV) priorizando Coinbase USD (alineado con Kalshi/BRTI),
+    con Binance US / Binance como respaldo automático.
     """
-    asset, binance_sym, coinbase_pair = _asset_from_series(series_ticker)
+    asset, binance_sym, coinbase_pair, _ = _asset_from_series(series_ticker)
 
-    async with httpx.AsyncClient(timeout=8.0) as client:
-        for url in BINANCE_ENDPOINTS:
-            try:
-                r = await client.get(url, params={"symbol": binance_sym, "interval": "1m", "limit": limit})
-                if r.status_code == 200:
-                    raw = r.json()
-                    if isinstance(raw, list) and len(raw) >= 20:
-                        candles = [
-                            {
-                                "open": float(c[1]),
-                                "high": float(c[2]),
-                                "low": float(c[3]),
-                                "close": float(c[4]),
-                                "volume": float(c[5]),
-                            }
-                            for c in raw
-                        ]
-                        return asset, candles
-            except Exception:
-                continue
-
-        # Respaldo: Coinbase Exchange API
+    async with httpx.AsyncClient(timeout=6.0) as client:
+        # 1. Principal: Coinbase Exchange en USD real
         try:
             r = await client.get(COINBASE_CANDLES_URL.format(pair=coinbase_pair))
             if r.status_code == 200:
@@ -68,7 +113,28 @@ async def fetch_candles_1m(series_ticker: str, limit: int = 45) -> tuple[str, li
         except Exception:
             pass
 
-    raise RuntimeError(f"No se pudieron obtener velas 1m para {asset} desde Binance/Coinbase.")
+        # 2. Respaldo: Binance US / Binance
+        for url in BINANCE_ENDPOINTS:
+            try:
+                r = await client.get(url, params={"symbol": binance_sym, "interval": "1m", "limit": limit})
+                if r.status_code == 200:
+                    raw = r.json()
+                    if isinstance(raw, list) and len(raw) >= 20:
+                        candles = [
+                            {
+                                "open": float(c[1]),
+                                "high": float(c[2]),
+                                "low": float(c[3]),
+                                "close": float(c[4]),
+                                "volume": float(c[5]),
+                            }
+                            for c in raw
+                        ]
+                        return asset, candles
+            except Exception:
+                continue
+
+    raise RuntimeError(f"No se pudieron obtener velas 1m para {asset} desde Coinbase/Binance.")
 
 
 def _ema(values: list[float], period: int) -> float:
@@ -98,7 +164,6 @@ def _rsi(closes: list[float], period: int = 14) -> float:
 
 
 def _atr_pct(candles: list[dict], period: int = 14) -> float:
-    """Volatilidad ATR(14) expresada como porcentaje del precio actual."""
     if len(candles) < period + 1:
         return 0.05
     trs = []
@@ -114,7 +179,6 @@ def _atr_pct(candles: list[dict], period: int = 14) -> float:
 
 
 def _bollinger(closes: list[float], period: int = 20, mult: float = 2.0) -> tuple[float, float, float, float]:
-    """Devuelve (lower, mid, upper, bb_pos en 0..100%)."""
     window = closes[-period:] if len(closes) >= period else closes
     mid = sum(window) / len(window)
     var = sum((x - mid) ** 2 for x in window) / len(window)
@@ -129,7 +193,6 @@ def _bollinger(closes: list[float], period: int = 20, mult: float = 2.0) -> tupl
 
 
 def _vwap_and_volume(candles: list[dict], window: int = 20) -> tuple[float, float]:
-    """Calcula VWAP de los últimos N minutos y ratio de volumen actual vs promedio."""
     recent = candles[-window:] if len(candles) >= window else candles
     pv_sum = 0.0
     v_sum = 0.0
@@ -151,14 +214,9 @@ def _normal_cdf(x: float) -> float:
 
 
 def _binary_fair_prob_yes(price: float, target_price: float, closes: list[float], minutes_left: float) -> float:
-    """
-    1. Modelo de Valor Esperado (+EV / Black-Scholes Binario):
-    Estima P(S_T >= K) usando volatilidad realizada por minuto de los últimos 30m.
-    """
     if not target_price or target_price <= 0 or price <= 0:
         return 0.5
 
-    # Retornos logarítmicos por minuto
     rets = []
     for i in range(1, len(closes)):
         if closes[i - 1] > 0 and closes[i] > 0:
@@ -189,10 +247,6 @@ def compute_kelly_contracts(
     max_daily_spend_usd: float,
     remaining_daily_usd: float,
 ) -> int:
-    """
-    5. Gestión de Capital (Criterio de Kelly Fraccionado):
-    f* = (p - c) / (1 - c), donde p = probabilidad real, c = precio del contrato en USD.
-    """
     if price_cents <= 1 or price_cents >= 99:
         return base_contracts
     c = price_cents / 100.0
@@ -202,14 +256,13 @@ def compute_kelly_contracts(
 
     full_kelly = (p - c) / (1.0 - c)
     frac = max(0.05, min(0.50, float(kelly_fraction or 0.25)))
-    bet_fraction = min(full_kelly * frac, 0.12)  # Tope de seguridad 12% del balance por trade
+    bet_fraction = min(full_kelly * frac, 0.12)
 
     usable_bankroll = balance_usd if (balance_usd and balance_usd > 0) else max_daily_spend_usd
     target_usd = min(usable_bankroll * bet_fraction, remaining_daily_usd)
     contracts = int(target_usd // c)
     if contracts < 1:
         contracts = 1 if remaining_daily_usd >= c else 0
-    # Tope de seguridad para no exceder 4x el tamaño base configurado
     return min(contracts, max(base_contracts * 4, 1))
 
 
@@ -225,19 +278,20 @@ async def analyze_market(
     balance_usd: float = None,
     remaining_daily_usd: float = 25.0,
 ) -> dict:
-    """
-    Motor Quant unificado:
-      1. Modelo +EV (Black-Scholes Binario)
-      2. Volatilidad (ATR-14 y Bandas de Bollinger)
-      3. Volumen y VWAP
-      4. Spread y Liquidez de Kalshi
-      5. Criterio de Kelly Fraccionado
-      + Modo 'pro_context' (Trader Humano Profesional por Confluencias)
-    """
-    asset, candles = await fetch_candles_1m(series_ticker, limit=45)
-    closes = [c["close"] for c in candles]
+    asset, _, _, kraken_pair = _asset_from_series(series_ticker)
 
+    # Descargar velas 1m (Coinbase USD) y precio compuesto multi-exchange en paralelo
+    (_, candles), (composite_price, sources_count) = await asyncio.gather(
+        fetch_candles_1m(series_ticker, limit=45),
+        fetch_composite_usd_spot(asset, kraken_pair),
+    )
+
+    if composite_price and composite_price > 0:
+        candles[-1]["close"] = composite_price
+
+    closes = [c["close"] for c in candles]
     price = closes[-1]
+
     ema5 = _ema(closes[-20:], 5)
     ema15 = _ema(closes[-30:], 15)
     rsi = _rsi(closes, 14)
@@ -250,7 +304,7 @@ async def analyze_market(
     chg_3m = ((price - c3) / c3) * 100.0 if c3 else 0.0
     chg_15m = ((price - c15) / c15) * 100.0 if c15 else 0.0
 
-    # 1. Probabilidad real (+EV)
+    # 1. Probabilidad real (+EV) usando precio compuesto USD
     fair_prob_yes = _binary_fair_prob_yes(price, target_price, closes, minutes_left)
     fair_yes_cents = round(fair_prob_yes * 100.0, 1)
     fair_no_cents = round((1.0 - fair_prob_yes) * 100.0, 1)
@@ -263,7 +317,6 @@ async def analyze_market(
     spread_no = (no_ask - no_bid) if (no_ask is not None and no_bid is not None) else 0
     spread_cents = max(0, min(spread_yes, spread_no)) if (yes_bid is not None and no_bid is not None) else 0
 
-    # Clasificación de régimen de mercado (como un trader humano)
     ema_gap_pct = ((ema5 - ema15) / ema15) * 100.0 if ema15 else 0.0
     if abs(ema_gap_pct) >= 0.08 or abs(chg_15m) >= 0.35:
         regime = "TENDENCIA ALCISTA" if ema_gap_pct > 0 else "TENDENCIA BAJISTA"
@@ -292,27 +345,22 @@ async def analyze_market(
         reason = f"Modo Manual activo -> lado fijo {decision.upper()}"
 
     elif strategy == "pro_context":
-        # Máquina de estados + puntuación por confluencias (Trader Humano Pro)
         if atr_pct < min_atr:
             decision = "wait"
             reason = f"Volatilidad muy baja (ATR={atr_pct:.3f}% < {min_atr:.3f}%). Mercado muerto, esperando movimiento."
         else:
-            # Evaluar mejor lado por +EV
             best_side = "yes" if edge_yes >= edge_no else "no"
             best_edge = edge_yes if best_side == "yes" else edge_no
             best_ask = yes_ask if best_side == "yes" else no_ask
             best_spread = spread_yes if best_side == "yes" else spread_no
             best_prob = fair_prob_yes if best_side == "yes" else (1.0 - fair_prob_yes)
 
-            # Confluencias (0 a 5 puntos)
             reasons_hit = []
 
-            # C1: Ventaja matemática (+EV)
             if best_edge >= min_edge:
                 confluence_score += 2
                 reasons_hit.append(f"+EV +{best_edge:.1f}¢")
 
-            # C2: Ubicación respecto a VWAP / EMA
             if best_side == "yes" and (price >= vwap or ema5 > ema15):
                 confluence_score += 1
                 reasons_hit.append("Sobre VWAP/EMA")
@@ -320,7 +368,6 @@ async def analyze_market(
                 confluence_score += 1
                 reasons_hit.append("Bajo VWAP/EMA")
 
-            # C3: Extremo de Bollinger o RSI a favor del rebote/impulso
             if best_side == "yes" and (rsi <= rsi_os or bb_pos <= 18 or (regime == "TENDENCIA ALCISTA" and chg_3m > 0.05)):
                 confluence_score += 1
                 reasons_hit.append(f"RSI {rsi:.1f}/BB {bb_pos:.0f}%")
@@ -328,12 +375,10 @@ async def analyze_market(
                 confluence_score += 1
                 reasons_hit.append(f"RSI {rsi:.1f}/BB {bb_pos:.0f}%")
 
-            # C4: Confirmación de volumen real
             if vol_ratio >= 1.15:
                 confluence_score += 1
                 reasons_hit.append(f"Vol {vol_ratio:.1f}x")
 
-            # Filtro estricto de Spread y Confluencia mínima (>= 3 de 5 y +EV positivo)
             if best_spread > max_spread and best_spread > 0:
                 decision = "wait"
                 reason = f"Spread demasiado alto ({best_spread}¢ > {max_spread}¢). Evitando sobreprecio."
@@ -410,7 +455,6 @@ async def analyze_market(
         else:
             reason = f"Híbrido esperando señal (RSI={rsi:.1f}, Régimen={regime})"
 
-    # 5. Cálculo de contratos con Kelly Fraccionado (si está activado)
     base_contracts = int(cfg.get("contracts_per_trade", 1))
     use_kelly = bool(int(cfg.get("use_kelly", 1)))
     if use_kelly and decision in ("yes", "no") and chosen_ask:
@@ -426,6 +470,8 @@ async def analyze_market(
     else:
         kelly_contracts = base_contracts
 
+    src_tag = f" [BRTI {sources_count}/4 USD]" if sources_count > 0 else ""
+
     return {
         "asset": asset,
         "price": round(price, 2),
@@ -436,8 +482,7 @@ async def analyze_market(
         "chg_15m_pct": round(chg_15m, 2),
         "decision": decision,
         "target_price": round(target_price, 2) if target_price else None,
-        "reason": reason,
-        # Métricas Pro (+EV, Volatilidad, Volumen, Spread, Kelly)
+        "reason": f"{reason}{src_tag}",
         "fair_yes_cents": fair_yes_cents,
         "fair_no_cents": fair_no_cents,
         "edge_yes_cents": edge_yes,
