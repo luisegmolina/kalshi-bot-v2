@@ -197,21 +197,19 @@ class TradingBot:
         yes_bid = _cents_from_market(market, "yes_bid", "yes_bid_dollars")
         no_bid = _cents_from_market(market, "no_bid", "no_bid_dollars")
 
-        # Si el bid viene vacío, intentar leerlo del Order Book real
-        if yes_bid is None or no_bid is None:
+        # Leer SIEMPRE el Order Book en tiempo real para evitar precios cacheados de /markets
+        try:
             ob = await client.get_orderbook(ticker, depth=3)
             yes_levels = ob.get("yes") or []
             no_levels = ob.get("no") or []
-            # Kalshi devuelve bids YES y bids NO; el ask de cada lado es el
-            # complemento del mejor bid del lado opuesto.
-            if yes_levels and yes_bid is None:
+            if yes_levels:
                 yes_bid = int(round(float(yes_levels[-1][0])))
-            if no_levels and no_bid is None:
-                no_bid = int(round(float(no_levels[-1][0])))
-            if no_bid is not None and yes_ask is None:
-                yes_ask = 100 - no_bid
-            if yes_bid is not None and no_ask is None:
                 no_ask = 100 - yes_bid
+            if no_levels:
+                no_bid = int(round(float(no_levels[-1][0])))
+                yes_ask = 100 - no_bid
+        except Exception:
+            pass
 
         # Mantener coherencia de cotizaciones complementarias incluso cuando
         # el endpoint de mercados solo devuelve uno de los cuatro precios.
