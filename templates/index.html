@@ -164,7 +164,7 @@
     </section>
 
         <!-- Barra de Pestañas -->
-    <nav id="mainTabs" class="sticky top-2 z-30 rounded-2xl border border-white/10 bg-slate-950/85 backdrop-blur-xl p-1.5 shadow-xl shadow-black/50 grid grid-cols-5 gap-1">
+    <nav id="mainTabs" class="sticky top-2 z-30 rounded-2xl border border-white/10 bg-slate-950/85 backdrop-blur-xl p-1.5 shadow-xl shadow-black/50 grid grid-cols-4 gap-1">
       <button type="button" data-tab="panel" onclick="switchTab('panel')" class="tab-btn flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-semibold transition cursor-pointer">
         <span>📊</span><span>Panel</span>
       </button>
@@ -172,11 +172,8 @@
         <span>📈</span><span>Gráfica</span>
       </button>
       <button type="button" data-tab="trades" onclick="switchTab('trades')" class="tab-btn relative flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-semibold transition cursor-pointer">
-        <span>🧾</span><span>Trades</span>
+        <span>🧾</span><span>Trades/Logs</span>
         <span id="tabPosBadge" class="hidden absolute top-1 right-1 sm:static sm:ml-0.5 px-1.5 py-0.2 rounded-full text-[9px] font-bold bg-emerald-500 text-slate-950">0</span>
-      </button>
-      <button type="button" data-tab="logs" onclick="switchTab('logs')" class="tab-btn flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-semibold transition cursor-pointer">
-        <span>💻</span><span>Logs</span>
       </button>
       <button type="button" data-tab="ajustes" onclick="switchTab('ajustes')" class="tab-btn flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-semibold transition cursor-pointer">
         <span>⚙️</span><span>Ajustes</span>
@@ -384,7 +381,7 @@
             <span class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-white/5 text-slate-400 border border-white/10">En vivo</span>
           </div>
         </div>
-        <div id="liveTradesWrap" class="max-h-[65vh] overflow-y-auto pr-1 overflow-x-auto text-xs">
+        <div id="liveTradesWrap" class="max-h-96 overflow-y-auto pr-1 overflow-x-auto text-xs">
           <table class="w-full text-left">
             <thead class="text-slate-500 border-b border-white/10">
               <tr><th class="py-2 pr-2 font-medium">Hora</th><th class="py-2 pr-2 font-medium">Ticker</th><th class="py-2 pr-2 font-medium">Lado</th><th class="py-2 pr-2 font-medium">Precio</th><th class="py-2 font-medium text-right">Costo</th></tr>
@@ -406,10 +403,7 @@
         </div>
       </div>
 
-      </div>
-
-    <!-- TAB 4: Logs -->
-    <div id="tab-logs" class="tab-panel hidden space-y-5 sm:space-y-6">
+      
       <div class="fade-up rounded-3xl border border-white/10 bg-slate-950/80 backdrop-blur-xl p-5 sm:p-6 shadow-2xl shadow-black/40 overflow-hidden">
         <div class="flex items-center justify-between mb-4">
           <div class="flex items-center gap-2.5">
@@ -428,7 +422,7 @@
             <span class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-white/5 text-slate-400 border border-white/10 font-mono">terminal</span>
           </div>
         </div>
-        <div id="liveLogsBox" class="max-h-[68vh] overflow-y-auto space-y-1.5 font-mono text-xs pr-1">
+        <div id="liveLogsBox" class="max-h-96 overflow-y-auto space-y-1.5 font-mono text-xs pr-1">
           {% for l in logs %}
           <div class="text-slate-300 leading-relaxed">
             <span class="text-slate-500">[{{ l.created_at[11:19] }}]</span>
@@ -2215,7 +2209,8 @@
 
     refrescarEnVivo();
     window.switchTab = function(tabId) {
-      const valid = ["panel", "grafica", "trades", "logs", "ajustes"];
+      if (tabId === "logs") tabId = "trades";
+      const valid = ["panel", "grafica", "trades", "ajustes"];
       const target = valid.includes(tabId) ? tabId : "panel";
       document.querySelectorAll(".tab-panel").forEach(el => {
         el.classList.toggle("hidden", el.id !== "tab-" + target);
