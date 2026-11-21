@@ -114,6 +114,7 @@
     .flash-up { animation: flashUp .6s ease-out; }
     .flash-down { animation: flashDown .6s ease-out; }
   </style>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 </head>
 <body class="min-h-screen text-slate-100 p-4 sm:p-6 lg:p-8" style="background: radial-gradient(1100px 500px at 15% -10%, rgba(16,185,129,.14), transparent 60%), radial-gradient(900px 500px at 90% 0%, rgba(14,165,233,.14), transparent 55%), radial-gradient(700px 500px at 50% 110%, rgba(245,158,11,.08), transparent 60%), #04070f;">
   <div class="max-w-6xl mx-auto space-y-5 sm:space-y-6">
@@ -325,6 +326,27 @@
         {% endif %}
       </div>
     </section>
+
+    <!-- Gráfica Quant en Tiempo Real -->
+    <section id="quantChartSection" class="rounded-3xl border border-white/10 bg-slate-900/70 backdrop-blur-xl p-5 shadow-xl shadow-black/30 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="font-display text-base font-bold text-white flex items-center gap-2">
+            <span>📈</span> Gráfica Quant en Tiempo Real
+          </h2>
+          <p id="quantChartMeta" class="text-xs text-slate-400 mt-0.5">Esperando datos del ciclo en vivo...</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <span id="qBadgeEv" class="text-[11px] font-mono px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-400/30">+EV: --</span>
+          <span id="qBadgeRsi" class="text-[11px] font-mono px-2.5 py-1 rounded-full bg-fuchsia-500/15 text-fuchsia-300 border border-fuchsia-400/30">RSI: --</span>
+          <button type="button" onclick="limpiarGraficaQuant()" class="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 border border-white/15 transition cursor-pointer">🔄 Reiniciar</button>
+        </div>
+      </div>
+      <div class="relative h-64 sm:h-72 w-full">
+        <canvas id="quantLiveChart"></canvas>
+      </div>
+    </section>
+
 
     
     <!-- Posiciones Abiertas en Vivo -->
@@ -1352,6 +1374,161 @@
       });
     });
 
+        window._quantChart = null;
+    window._quantHistory = { labels: [], fairYes: [], askYes: [], askNo: [], rsi: [], ev: [] };
+
+    function initQuantChart() {
+      const ctx = document.getElementById("quantLiveChart");
+      if (!ctx || typeof Chart === "undefined") return;
+      if (window._quantChart) return;
+      window._quantChart = new Chart(ctx, {
+        type: "line",
+        data: {
+          labels: window._quantHistory.labels,
+          datasets: [
+            {
+              label: "Fair YES (¢)",
+              data: window._quantHistory.fairYes,
+              borderColor: "#38bdf8",
+              backgroundColor: "rgba(56, 189, 248, 0.12)",
+              borderWidth: 2,
+              tension: 0.25,
+              pointRadius: 2,
+              yAxisID: "y"
+            },
+            {
+              label: "Ask YES (¢)",
+              data: window._quantHistory.askYes,
+              borderColor: "#34d399",
+              borderWidth: 2,
+              tension: 0.2,
+              pointRadius: 2,
+              yAxisID: "y"
+            },
+            {
+              label: "Ask NO (¢)",
+              data: window._quantHistory.askNo,
+              borderColor: "#fb7185",
+              borderWidth: 2,
+              tension: 0.2,
+              pointRadius: 2,
+              yAxisID: "y"
+            },
+            {
+              label: "RSI",
+              data: window._quantHistory.rsi,
+              borderColor: "#e879f9",
+              borderDash: [5, 4],
+              borderWidth: 1.5,
+              tension: 0.25,
+              pointRadius: 0,
+              yAxisID: "y"
+            },
+            {
+              type: "bar",
+              label: "+EV (¢)",
+              data: window._quantHistory.ev,
+              backgroundColor: "rgba(251, 191, 36, 0.35)",
+              borderColor: "rgba(251, 191, 36, 0.8)",
+              borderWidth: 1,
+              borderRadius: 4,
+              yAxisID: "yEv"
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: false,
+          interaction: { mode: "index", intersect: false },
+          plugins: {
+            legend: {
+              labels: { color: "#cbd5e1", font: { size: 11 }, boxWidth: 12 }
+            }
+          },
+          scales: {
+            x: {
+              ticks: { color: "#94a3b8", maxTicksLimit: 10, font: { size: 10 } },
+              grid: { color: "rgba(255,255,255,0.05)" }
+            },
+            y: {
+              type: "linear",
+              position: "left",
+              min: 0,
+              max: 100,
+              title: { display: true, text: "Precio (¢) / RSI", color: "#94a3b8", font: { size: 10 } },
+              ticks: { color: "#94a3b8", font: { size: 10 } },
+              grid: { color: "rgba(255,255,255,0.06)" }
+            },
+            yEv: {
+              type: "linear",
+              position: "right",
+              suggestedMin: -10,
+              suggestedMax: 20,
+              title: { display: true, text: "+EV (¢)", color: "#fbbf24", font: { size: 10 } },
+              ticks: { color: "#fbbf24", font: { size: 10 } },
+              grid: { drawOnChartArea: false }
+            }
+          }
+        }
+      });
+    }
+
+    function limpiarGraficaQuant() {
+      const h = window._quantHistory;
+      h.labels.length = 0;
+      h.fairYes.length = 0;
+      h.askYes.length = 0;
+      h.askNo.length = 0;
+      h.rsi.length = 0;
+      h.ev.length = 0;
+      if (window._quantChart) window._quantChart.update();
+    }
+
+    function actualizarGraficaQuant(data) {
+      initQuantChart();
+      if (!window._quantChart || !data) return;
+      const a = data.analysis || data.last_analysis || {};
+      const fairYes = a.fair_yes ?? a.fair_yes_cents ?? (a.fair_prob != null ? Math.round(Number(a.fair_prob) * 100) : null);
+      const askYes = a.yes_ask ?? data.yes_ask ?? null;
+      const askNo = a.no_ask ?? data.no_ask ?? null;
+      const rsi = a.rsi ?? null;
+      const ev = a.ev_cents ?? a.edge_cents ?? a.best_ev ?? null;
+
+      if (fairYes == null && askYes == null && askNo == null && rsi == null) return;
+
+      const nowLabel = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      const h = window._quantHistory;
+      h.labels.push(nowLabel);
+      h.fairYes.push(fairYes != null ? Number(fairYes) : null);
+      h.askYes.push(askYes != null ? Number(askYes) : null);
+      h.askNo.push(askNo != null ? Number(askNo) : null);
+      h.rsi.push(rsi != null ? Number(rsi) : null);
+      h.ev.push(ev != null ? Number(ev) : 0);
+
+      const MAX_PTS = 60;
+      if (h.labels.length > MAX_PTS) {
+        h.labels.shift(); h.fairYes.shift(); h.askYes.shift();
+        h.askNo.shift(); h.rsi.shift(); h.ev.shift();
+      }
+
+      const meta = document.getElementById("quantChartMeta");
+      if (meta) {
+        const parts = [];
+        if (a.ticker || data.ticker) parts.push(a.ticker || data.ticker);
+        if (a.btc_price || a.spot_price) parts.push("BTC $" + Number(a.btc_price || a.spot_price).toLocaleString("en-US", { maximumFractionDigits: 2 }));
+        if (a.target_price || a.strike_price) parts.push("Target $" + Number(a.target_price || a.strike_price).toLocaleString("en-US", { maximumFractionDigits: 2 }));
+        if (a.regime) parts.push(a.regime);
+        meta.textContent = parts.length ? parts.join(" • ") : "Actualizando cada ciclo en vivo";
+      }
+      const bEv = document.getElementById("qBadgeEv");
+      if (bEv && ev != null) bEv.textContent = "+EV: " + (Number(ev) >= 0 ? "+" : "") + Number(ev).toFixed(1) + "¢";
+      const bRsi = document.getElementById("qBadgeRsi");
+      if (bRsi && rsi != null) bRsi.textContent = "RSI: " + Number(rsi).toFixed(1);
+
+      window._quantChart.update();
+    }
+
     async function refrescarEnVivo() {
       try {
         const res = await fetch("/api/live", { cache: "no-store" });
@@ -1481,6 +1658,7 @@
           }
         }
 
+        actualizarGraficaQuant(data);
         window._lastTrades = Array.isArray(data.trades) ? data.trades : [];
         const tradesBody = document.getElementById("liveTradesBody");
         if (tradesBody && Array.isArray(data.trades)) {
