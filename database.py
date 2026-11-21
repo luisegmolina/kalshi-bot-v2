@@ -472,17 +472,17 @@ def _send_web_push_all(mode: str, ticker: str, side: str, contracts: int, price_
     import threading
     threading.Thread(target=_worker, daemon=True).start()
 
-
 import re as _pnl_re
 
 def _extract_pnl_usd(row) -> float:
+    d = dict(row)
     try:
-        val = float(row["pnl_usd"] or 0.0)
+        val = float(d.get("pnl_usd") or 0.0)
     except Exception:
         val = 0.0
     if val != 0.0:
         return val
-    reason = str(row["reason"] or "")
+    reason = str(d.get("reason") or "")
     m = _pnl_re.search(r"PnL[^+-]*([+-]?\d+(?:\.\d+)?)\s*USD", reason, _pnl_re.I)
     return float(m.group(1)) if m else 0.0
 
@@ -492,10 +492,11 @@ def get_today_realized_pnl(mode: str) -> float:
     with _conn() as conn:
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(trades)").fetchall()}
         pnl_sel = "pnl_usd" if "pnl_usd" in cols else "0.0 AS pnl_usd"
+        reason_sel = "reason" if "reason" in cols else "'' AS reason"
         rows = conn.execute(
-            f"""SELECT {pnl_sel}, reason FROM trades
-                WHERE mode = ? AND created_at LIKE ?
-                AND (side LIKE '%(TP)%' OR side LIKE '%(SL)%' OR side LIKE '%(CLOSE)%' OR side LIKE '%(SETTLE%')""",
+            f"""SELECT {pnl_sel}, {reason_sel} FROM trades
+                WHERE LOWER(mode) = LOWER(?) AND created_at LIKE ?
+                AND (UPPER(side) LIKE '%(TP)%' OR UPPER(side) LIKE '%(SL)%' OR UPPER(side) LIKE '%(CLOSE)%' OR UPPER(side) LIKE '%(SETTLE%')""",
             (mode, f"{today_prefix}%"),
         ).fetchall()
         return round(sum(_extract_pnl_usd(r) for r in rows), 2)
@@ -504,7 +505,7 @@ def get_today_realized_pnl(mode: str) -> float:
 def has_settlement_recorded(mode: str, ticker: str) -> bool:
     with _conn() as conn:
         row = conn.execute(
-            "SELECT 1 FROM trades WHERE mode = ? AND ticker = ? AND side LIKE '%(SETTLE%' LIMIT 1",
+            "SELECT 1 FROM trades WHERE LOWER(mode) = LOWER(?) AND ticker = ? AND UPPER(side) LIKE '%(SETTLE%' LIMIT 1",
             (mode, ticker),
         ).fetchone()
         return row is not None
@@ -513,7 +514,7 @@ def has_settlement_recorded(mode: str, ticker: str) -> bool:
 def get_all_trades_for_csv(mode: str, limit: int = 2000) -> list:
     with _conn() as conn:
         rows = conn.execute(
-            "SELECT * FROM trades WHERE mode = ? ORDER BY id DESC LIMIT ?",
+            "SELECT * FROM trades WHERE LOWER(mode) = LOWER(?) ORDER BY id DESC LIMIT ?",
             (mode, limit),
         ).fetchall()
         return [dict(r) for r in rows]
@@ -522,12 +523,13 @@ def get_all_trades_for_csv(mode: str, limit: int = 2000) -> list:
 def get_analytics_summary(mode: str) -> dict:
     with _conn() as conn:
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(trades)").fetchall()}
-        if "pnl_usd" not in cols:
-            return {"closed_trades": 0, "wins": 0, "losses": 0, "win_rate": 0.0, "total_pnl": 0.0, "today_pnl": 0.0, "equity_curve": []}
+        pnl_sel = "pnl_usd" if "pnl_usd" in cols else "0.0 AS pnl_usd"
+        reason_sel = "reason" if "reason" in cols else "'' AS reason"
         rows = conn.execute(
-            """SELECT created_at, ticker, side, pnl_usd, reason FROM trades
-               WHERE mode = ? AND (side LIKE '%(TP)%' OR side LIKE '%(SL)%' OR side LIKE '%(CLOSE)%' OR side LIKE '%(SETTLE%')
-               ORDER BY id ASC""",
+            f"""SELECT created_at, ticker, side, {pnl_sel}, {reason_sel} FROM trades
+                WHERE LOWER(mode) = LOWER(?)
+                AND (UPPER(side) LIKE '%(TP)%' OR UPPER(side) LIKE '%(SL)%' OR UPPER(side) LIKE '%(CLOSE)%' OR UPPER(side) LIKE '%(SETTLE%')
+                ORDER BY id ASC""",
             (mode,),
         ).fetchall()
     wins = losses = 0
@@ -552,4 +554,3 @@ def get_analytics_summary(mode: str) -> dict:
         "today_pnl": get_today_realized_pnl(mode),
         "equity_curve": curve[-40:],
     }
-
