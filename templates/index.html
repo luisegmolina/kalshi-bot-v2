@@ -37,6 +37,28 @@
     .fade-up { animation: fadeUp .5s ease both; }
     @keyframes pulseDot { 0%,100% { box-shadow: 0 0 0 0 rgba(16,185,129,.55); } 50% { box-shadow: 0 0 0 7px rgba(16,185,129,0); } }
     .pulse-dot { animation: pulseDot 1.8s ease-out infinite; }
+    .help-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 18px;
+      height: 18px;
+      border-radius: 9999px;
+      background: rgba(56, 189, 248, 0.14);
+      color: #7dd3fc;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 1;
+      cursor: pointer;
+      transition: all .15s ease;
+      flex-shrink: 0;
+    }
+    .help-btn:hover {
+      background: rgba(56, 189, 248, 0.3);
+      color: #ffffff;
+      transform: scale(1.1);
+    }
   </style>
 </head>
 <body class="min-h-screen text-slate-100 p-4 sm:p-6 lg:p-8" style="background: radial-gradient(1100px 500px at 15% -10%, rgba(16,185,129,.14), transparent 60%), radial-gradient(900px 500px at 90% 0%, rgba(14,165,233,.14), transparent 55%), radial-gradient(700px 500px at 50% 110%, rgba(245,158,11,.08), transparent 60%), #04070f;">
@@ -57,6 +79,9 @@
                 <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 pulse-dot"></span>
                 En vivo · --:--:--
               </span>
+              <button type="button" onclick="toggleGuide()" class="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-400/30 transition">
+                📘 Guía rápida
+              </button>
             </div>
             <p class="text-sm text-slate-400 mt-1.5">
               Estado:
@@ -74,45 +99,79 @@
           </div>
         </div>
 
-        <div class="flex flex-wrap gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           <form action="/start" method="post">
-            <button class="inline-flex items-center gap-2 bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 px-4 py-2.5 rounded-xl font-semibold text-sm shadow-lg shadow-emerald-500/25 transition">
+            <button title="Enciende el bot para que analice y opere automáticamente" class="inline-flex items-center gap-2 bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 px-4 py-2.5 rounded-xl font-semibold text-sm shadow-lg shadow-emerald-500/25 transition">
               <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg>
               Iniciar
             </button>
           </form>
           <form action="/stop" method="post">
-            <button class="inline-flex items-center gap-2 bg-white/10 hover:bg-white/15 border border-white/10 px-4 py-2.5 rounded-xl font-semibold text-sm transition">
+            <button title="Pausa el bot sin cancelar órdenes ya abiertas" class="inline-flex items-center gap-2 bg-white/10 hover:bg-white/15 border border-white/10 px-4 py-2.5 rounded-xl font-semibold text-sm transition">
               <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
               Detener
             </button>
           </form>
           <form action="/kill" method="post" onsubmit="return confirm('¿Detener bot y cancelar TODAS las órdenes abiertas?');">
-            <button class="inline-flex items-center gap-2 bg-gradient-to-r from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 px-4 py-2.5 rounded-xl font-semibold text-sm shadow-lg shadow-rose-500/25 transition">
+            <button title="Botón de emergencia: detiene el bot y cancela órdenes pendientes" class="inline-flex items-center gap-2 bg-gradient-to-r from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 px-4 py-2.5 rounded-xl font-semibold text-sm shadow-lg shadow-rose-500/25 transition">
               <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
               Kill Switch
             </button>
           </form>
+          <button type="button" class="help-btn" onclick="openHelp('controls')" title="¿Qué hace cada botón?">?</button>
         </div>
       </div>
     </header>
 
+    <!-- Guía Rápida para Principiantes (Colapsable) -->
+    <section id="beginnerGuide" class="fade-up rounded-3xl border border-sky-400/25 bg-gradient-to-r from-sky-500/10 via-slate-900/80 to-emerald-500/10 backdrop-blur-xl p-5 shadow-xl">
+      <div class="flex items-start justify-between gap-4">
+        <div>
+          <h2 class="font-display text-base font-bold text-sky-300 flex items-center gap-2">
+            👋 ¿Primera vez aquí? Empieza en 3 pasos sencillos
+          </h2>
+          <p class="text-xs text-slate-400 mt-1">No necesitas saber trading. Haz clic en cualquier botón <span class="help-btn inline-flex mx-0.5">?</span> para ver una explicación fácil de cada opción.</p>
+        </div>
+        <button type="button" onclick="toggleGuide()" class="text-xs text-slate-400 hover:text-white px-2.5 py-1 rounded-lg bg-white/5 border border-white/10">Ocultar</button>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-4 text-xs">
+        <div class="rounded-2xl bg-slate-950/60 border border-white/10 p-3.5">
+          <div class="font-bold text-emerald-300 mb-1">1. Conecta tu cuenta Kalshi</div>
+          <p class="text-slate-300 leading-relaxed">Baja a <strong>Operación y acceso</strong>, pega tu <strong>API Key ID</strong> y tu <strong>Clave Privada PEM</strong>. Si quieres probar sin arriesgar dinero real, elige <strong>Modo Prueba (Demo)</strong>.</p>
+        </div>
+        <div class="rounded-2xl bg-slate-950/60 border border-white/10 p-3.5">
+          <div class="font-bold text-sky-300 mb-1">2. Elige un Perfil (Preset)</div>
+          <p class="text-slate-300 leading-relaxed">En <strong>Perfil de configuración</strong> selecciona <strong>🧠 Pro Contexto</strong> (recomendado) o <strong>🎯 Francotirador</strong>. Todo se llena solo. Luego pulsa <strong>Guardar Configuración</strong>.</p>
+        </div>
+        <div class="rounded-2xl bg-slate-950/60 border border-white/10 p-3.5">
+          <div class="font-bold text-amber-300 mb-1">3. Pulsa "Iniciar" y relájate</div>
+          <p class="text-slate-300 leading-relaxed">El bot trabaja 24/7 en la nube aunque cierres la página. Si ves <strong>ESPERAR</strong>, es normal: está protegiendo tu dinero hasta encontrar una oportunidad clara.</p>
+        </div>
+      </div>
+    </section>
+
     <!-- Métricas rápidas -->
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
       <div class="card-hover fade-up rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-5 shadow-xl shadow-black/30">
-        <div class="flex items-center gap-2 text-xs font-medium text-slate-400">
-          <span class="h-7 w-7 rounded-lg bg-emerald-500/15 text-emerald-300 flex items-center justify-center font-display font-bold">$</span>
-          Balance en Kalshi
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-2 text-xs font-medium text-slate-400">
+            <span class="h-7 w-7 rounded-lg bg-emerald-500/15 text-emerald-300 flex items-center justify-center font-display font-bold">$</span>
+            Balance en Kalshi
+          </div>
+          <button type="button" class="help-btn" onclick="openHelp('balance')">?</button>
         </div>
         <div id="liveBalance" class="font-display text-3xl font-bold mt-2 tracking-tight">{{ '$' ~ balance if balance is not none else '—' }}</div>
-        <div class="text-xs text-slate-500 mt-1">Cuenta Kalshi · USD</div>
+        <div class="text-xs text-slate-500 mt-1">Dinero disponible en tu cuenta · USD</div>
       </div>
       <div class="card-hover fade-up rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-5 shadow-xl shadow-black/30">
-        <div class="flex items-center gap-2 text-xs font-medium text-slate-400">
-          <span class="h-7 w-7 rounded-lg bg-amber-500/15 text-amber-300 flex items-center justify-center">
-            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 8v4l3 2"/><circle cx="12" cy="12" r="9"/></svg>
-          </span>
-          Gasto hoy / Límite diario
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-2 text-xs font-medium text-slate-400">
+            <span class="h-7 w-7 rounded-lg bg-amber-500/15 text-amber-300 flex items-center justify-center">
+              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 8v4l3 2"/><circle cx="12" cy="12" r="9"/></svg>
+            </span>
+            Gasto hoy / Límite diario
+          </div>
+          <button type="button" class="help-btn" onclick="openHelp('daily_spend')">?</button>
         </div>
         <div class="font-display text-3xl font-bold mt-2 tracking-tight">
           <span id="liveTodaySpend">${{ '%.2f'|format(today_spend) }}</span><span class="text-lg text-slate-500 font-semibold"> / ${{ '%.2f'|format(cfg.max_daily_spend_usd) }}</span>
@@ -120,61 +179,85 @@
         <div class="h-2 rounded-full bg-white/10 mt-3 overflow-hidden">
           <div id="liveSpendBar" data-limit="{{ cfg.max_daily_spend_usd }}" class="h-full rounded-full bg-gradient-to-r from-amber-400 to-rose-500 transition-all duration-500" style="width: {{ '%.1f'|format((today_spend / cfg.max_daily_spend_usd * 100) if cfg.max_daily_spend_usd else 0) }}%"></div>
         </div>
-        <div id="liveSpendPct" class="text-xs text-slate-500 mt-1.5">{{ '%.0f'|format((today_spend / cfg.max_daily_spend_usd * 100) if cfg.max_daily_spend_usd else 0) }}% del límite diario</div>
+        <div id="liveSpendPct" class="text-xs text-slate-500 mt-1.5">{{ '%.0f'|format((today_spend / cfg.max_daily_spend_usd * 100) if cfg.max_daily_spend_usd else 0) }}% del límite diario usado</div>
       </div>
       <div class="card-hover fade-up rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-5 shadow-xl shadow-black/30">
-        <div class="flex items-center gap-2 text-xs font-medium text-slate-400">
-          <span class="h-7 w-7 rounded-lg bg-sky-500/15 text-sky-300 flex items-center justify-center">
-            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v18"/><path d="M3 12h18"/></svg>
-          </span>
-          Mercado objetivo
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-2 text-xs font-medium text-slate-400">
+            <span class="h-7 w-7 rounded-lg bg-sky-500/15 text-sky-300 flex items-center justify-center">
+              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v18"/><path d="M3 12h18"/></svg>
+            </span>
+            Mercado objetivo
+          </div>
+          <button type="button" class="help-btn" onclick="openHelp('series_ticker')">?</button>
         </div>
         <div class="font-display text-3xl font-bold mt-2 tracking-tight">{{ cfg.series_ticker }}</div>
-        <div class="text-xs text-slate-500 mt-1">Kelly: {{ 'ON' if cfg.use_kelly else 'OFF' }} · Edge mín: +{{ cfg.min_edge_cents }}¢</div>
+        <div class="text-xs text-slate-500 mt-1">Kelly: {{ 'ON' if cfg.use_kelly else 'OFF' }} · Ventaja mín: +{{ cfg.min_edge_cents }}¢</div>
       </div>
     </div>
 
     <!-- Motor de Análisis Técnico & Quant en Vivo -->
     <section class="fade-up rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-5 sm:p-6 shadow-2xl shadow-black/40">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
-        <h2 class="font-display text-base font-bold tracking-tight">Motor Quant & Análisis Técnico en Vivo</h2>
-        <span class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-white/5 text-slate-400 border border-white/10">+EV · ATR · Bollinger · VWAP · Kelly · 2s</span>
+        <div class="flex items-center gap-2">
+          <h2 class="font-display text-base font-bold tracking-tight">Motor Quant & Análisis Técnico en Vivo</h2>
+          <button type="button" class="help-btn" onclick="openHelp('quant_panel')">?</button>
+        </div>
+        <span class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-white/5 text-slate-400 border border-white/10">Se actualiza solo cada 2s</span>
       </div>
       <div id="liveAnalysisBox">
         {% if analysis %}
         {% set sig = analysis.decision %}
         <div class="rounded-2xl border p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4 {{ 'border-emerald-400/30 bg-gradient-to-r from-emerald-500/20 to-emerald-500/5' if sig == 'yes' else ('border-rose-400/30 bg-gradient-to-r from-rose-500/20 to-rose-500/5' if sig == 'no' else 'border-amber-400/30 bg-gradient-to-r from-amber-500/20 to-amber-500/5') }}">
           <div>
-            <div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">Señal del bot · {{ analysis.regime or 'ANALIZANDO' }}</div>
+            <div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400 flex items-center gap-1.5">
+              Señal del bot · {{ analysis.regime or 'ANALIZANDO' }}
+              <button type="button" class="help-btn" onclick="openHelp('signal')">?</button>
+            </div>
             <div class="font-display text-3xl sm:text-4xl font-bold mt-1 {{ 'text-emerald-300' if sig == 'yes' else ('text-rose-300' if sig == 'no' else 'text-amber-300') }}">{{ 'UP (YES)' if sig == 'yes' else ('DOWN (NO)' if sig == 'no' else 'ESPERAR') }}</div>
           </div>
           <div class="text-right">
-            <div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">Target Kalshi · Confluencia {{ analysis.confluence_score or 0 }}/5</div>
+            <div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400 flex items-center justify-end gap-1.5">
+              Target Kalshi · Confluencia {{ analysis.confluence_score or 0 }}/5
+              <button type="button" class="help-btn" onclick="openHelp('target_confluence')">?</button>
+            </div>
             <div class="font-display text-2xl sm:text-3xl font-bold mt-1">{{ '$' ~ analysis.target_price if analysis.target_price else '—' }}</div>
           </div>
         </div>
         <div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm mt-4">
           <div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10">
-            <div class="text-xs text-slate-400">{{ analysis.asset }} Spot / VWAP</div>
+            <div class="text-xs text-slate-400 flex items-center justify-between">
+              <span>{{ analysis.asset }} Spot / VWAP</span>
+              <button type="button" class="help-btn" onclick="openHelp('spot_vwap')">?</button>
+            </div>
             <div class="font-display font-bold text-base mt-0.5">${{ analysis.price }} <span class="text-xs text-slate-500">/ ${{ analysis.vwap or '—' }}</span></div>
           </div>
           <div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10">
-            <div class="text-xs text-slate-400">Valor Justo (+EV Edge)</div>
-            <div class="font-display font-bold text-base mt-0.5 text-sky-300">Y:{{ analysis.fair_yes_cents or 50 }}¢ ({{ '%+.1f'|format(analysis.edge_yes_cents or 0) }}) · N:{{ analysis.fair_no_cents or 50 }}¢ ({{ '%+.1f'|format(analysis.edge_no_cents or 0) }})</div>
+            <div class="text-xs text-slate-400 flex items-center justify-between">
+              <span>Valor Justo (+EV Edge)</span>
+              <button type="button" class="help-btn" onclick="openHelp('fair_ev')">?</button>
+            </div>
+            <div class="font-display font-bold text-sm mt-1 text-sky-300">Y:{{ analysis.fair_yes_cents or 50 }}¢ ({{ '%+.1f'|format(analysis.edge_yes_cents or 0) }}) · N:{{ analysis.fair_no_cents or 50 }}¢ ({{ '%+.1f'|format(analysis.edge_no_cents or 0) }})</div>
           </div>
           <div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10">
-            <div class="text-xs text-slate-400">Volatilidad (ATR / BB%)</div>
+            <div class="text-xs text-slate-400 flex items-center justify-between">
+              <span>Volatilidad (ATR / BB%)</span>
+              <button type="button" class="help-btn" onclick="openHelp('atr_bb')">?</button>
+            </div>
             <div class="font-display font-bold text-base mt-0.5">{{ analysis.atr_pct or 0 }}% · BB {{ analysis.bb_pos or 50 }}%</div>
           </div>
           <div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10">
-            <div class="text-xs text-slate-400">Volumen / Kelly / Spread</div>
+            <div class="text-xs text-slate-400 flex items-center justify-between">
+              <span>Volumen / Kelly / Spread</span>
+              <button type="button" class="help-btn" onclick="openHelp('vol_kelly_spread')">?</button>
+            </div>
             <div class="font-display font-bold text-base mt-0.5">{{ analysis.vol_ratio or 1 }}x · {{ analysis.kelly_contracts or cfg.contracts_per_trade }} ct · {{ analysis.spread_cents or 0 }}¢</div>
           </div>
         </div>
         <p class="text-xs text-slate-400 mt-4 leading-relaxed"><span class="text-slate-200 font-semibold">Lectura:</span> {{ analysis.reason }}</p>
         {% else %}
         <div class="rounded-2xl border border-dashed border-white/15 bg-slate-950/50 p-8 text-center">
-          <p class="text-sm text-slate-400">Inicia el bot y espera unos segundos para ver el motor Quant (+EV, ATR, VWAP, Kelly) en vivo.</p>
+          <p class="text-sm text-slate-400">Pulsa <strong>Iniciar</strong> arriba y espera unos segundos para ver el análisis en vivo.</p>
         </div>
         {% endif %}
       </div>
@@ -184,7 +267,10 @@
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 sm:gap-6">
       <div class="fade-up rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-5 sm:p-6 shadow-2xl shadow-black/40">
         <div class="flex items-center justify-between mb-4">
-          <h3 class="font-display font-bold tracking-tight">Últimas operaciones</h3>
+          <div class="flex items-center gap-2">
+            <h3 class="font-display font-bold tracking-tight">Últimas operaciones</h3>
+            <button type="button" class="help-btn" onclick="openHelp('trades_table')">?</button>
+          </div>
           <span class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-white/5 text-slate-400 border border-white/10">En vivo</span>
         </div>
         <div class="overflow-x-auto text-xs">
@@ -218,6 +304,7 @@
               <span class="h-2.5 w-2.5 rounded-full bg-emerald-400/80"></span>
             </span>
             <h3 class="font-display font-bold tracking-tight">Logs en vivo</h3>
+            <button type="button" class="help-btn" onclick="openHelp('logs_box')">?</button>
           </div>
           <span class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-white/5 text-slate-400 border border-white/10 font-mono">terminal</span>
         </div>
@@ -235,14 +322,20 @@
 
     <!-- Formulario de Configuración -->
     <form action="/config" method="post" class="fade-up rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-5 sm:p-6 space-y-6 shadow-2xl shadow-black/40">
-      <div class="border-b border-white/10 pb-4">
-        <h2 class="font-display text-lg font-bold tracking-tight">Configuración general, estrategia Quant y límites</h2>
-        <p class="text-xs text-slate-400 mt-1">Los cambios se aplican al guardar. El modo Live opera con dinero real.</p>
+      <div class="border-b border-white/10 pb-4 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="font-display text-lg font-bold tracking-tight">Configuración general, estrategia Quant y límites</h2>
+          <p class="text-xs text-slate-400 mt-1">Toca el botón <span class="help-btn inline-flex mx-0.5">?</span> junto a cualquier campo para ver qué hace en palabras simples.</p>
+        </div>
+        <span class="text-[11px] px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-300 border border-amber-400/25">Recuerda pulsar Guardar abajo</span>
       </div>
 
       <!-- Selector de Perfiles Preconfigurados -->
       <div class="p-4 rounded-2xl bg-gradient-to-r from-sky-500/10 to-emerald-500/10 border border-sky-400/20">
-        <label class="block text-[11px] font-semibold text-sky-300 uppercase tracking-[0.16em] mb-2">Perfil de configuración (presets)</label>
+        <div class="flex items-center justify-between mb-2">
+          <label class="text-[11px] font-semibold text-sky-300 uppercase tracking-[0.16em]">Perfil de configuración (Presets rápidos)</label>
+          <button type="button" class="help-btn" onclick="openHelp('presets')">?</button>
+        </div>
         <div class="flex flex-col md:flex-row gap-3 items-start md:items-center">
           <select id="presetSelector" onchange="aplicarPreset(this.value)"
             class="w-full md:w-1/2 bg-slate-950/80 border border-white/15 text-white rounded-xl px-3 py-2.5 text-sm focus:border-sky-400/70 focus:ring-2 focus:ring-sky-400/25 outline-none transition">
@@ -253,140 +346,212 @@
             <option value="hybrid_tp">⚖️ Híbrido Balanceado (con TP/SL)</option>
             <option value="quick_test">🧪 Prueba Rápida (1 Contrato / $2 Límite)</option>
           </select>
-          <p id="presetDesc" class="text-xs text-slate-400 leading-relaxed">
-            Selecciona un perfil institucional o edita cualquier parámetro libremente y guarda.
+          <p id="presetDesc" class="text-xs text-slate-300 leading-relaxed">
+            Si no sabes qué números poner, elige un perfil aquí arriba y pulsa Guardar Configuración.
           </p>
         </div>
       </div>
 
+      <!-- Operación y acceso -->
       <div>
-        <h3 class="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 mb-3">Operación y acceso</h3>
+        <h3 class="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 mb-3">1. Operación y acceso a Kalshi</h3>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Modo de Operación</label>
-            <select name="mode" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none">
-              <option value="demo" {{ 'selected' if cfg.mode == 'demo' }}>Modo Prueba (Demo)</option>
-              <option value="live" {{ 'selected' if cfg.mode == 'live' }}>Modo Real (Live)</option>
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-xs font-medium text-slate-300">Modo de Operación</label>
+              <button type="button" class="help-btn" onclick="openHelp('mode')">?</button>
+            </div>
+            <select name="mode" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60">
+              <option value="demo" {{ 'selected' if cfg.mode == 'demo' }}>🧪 Modo Prueba (Demo - Sin dinero real)</option>
+              <option value="live" {{ 'selected' if cfg.mode == 'live' }}>⚡ Modo Real (Live - Dinero real)</option>
             </select>
           </div>
           <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">API Key ID</label>
-            <input type="text" name="api_key_id" value="{{ cfg.api_key_id }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm font-mono outline-none" placeholder="ej. a1b2c3d4-..." />
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-xs font-medium text-slate-300">API Key ID</label>
+              <button type="button" class="help-btn" onclick="openHelp('api_key_id')">?</button>
+            </div>
+            <input type="text" name="api_key_id" value="{{ cfg.api_key_id }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm font-mono outline-none focus:border-sky-400/60" placeholder="ej. a1b2c3d4-..." />
           </div>
         </div>
         <div class="mt-4">
-          <label class="block text-xs font-medium text-slate-400 mb-1.5">Clave Privada PEM <span class="text-slate-500 font-normal">(déjalo vacío para mantener la guardada)</span></label>
-          <textarea name="private_key_pem" rows="3" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 font-mono text-xs outline-none" placeholder="-----BEGIN PRIVATE KEY-----&#10;...&#10;-----END PRIVATE KEY-----"></textarea>
+          <div class="flex items-center justify-between mb-1.5">
+            <label class="text-xs font-medium text-slate-300">Clave Privada PEM <span class="text-slate-500 font-normal">(déjalo vacío para mantener la guardada)</span></label>
+            <button type="button" class="help-btn" onclick="openHelp('private_key_pem')">?</button>
+          </div>
+          <textarea name="private_key_pem" rows="3" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 font-mono text-xs outline-none focus:border-sky-400/60" placeholder="-----BEGIN PRIVATE KEY-----&#10;...&#10;-----END PRIVATE KEY-----"></textarea>
         </div>
       </div>
 
+      <!-- Estrategia y filtros Quant -->
       <div>
-        <h3 class="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 mb-3">Estrategia y filtros Quant (+EV / Spread / Kelly)</h3>
-        <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <h3 class="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 mb-3">2. Estrategia inteligente y filtros de calidad</h3>
+        <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
           <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Serie (Ticker)</label>
-            <input type="text" name="series_ticker" value="{{ cfg.series_ticker }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm font-mono outline-none" />
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-xs font-medium text-slate-300">Serie (Ticker)</label>
+              <button type="button" class="help-btn" onclick="openHelp('series_ticker')">?</button>
+            </div>
+            <input type="text" name="series_ticker" value="{{ cfg.series_ticker }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm font-mono outline-none focus:border-sky-400/60" />
           </div>
           <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Motor de Estrategia</label>
-            <select name="strategy_mode" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none">
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-xs font-medium text-slate-300">Motor de Estrategia</label>
+              <button type="button" class="help-btn" onclick="openHelp('strategy_mode')">?</button>
+            </div>
+            <select name="strategy_mode" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60">
               <option value="pro_context" {{ 'selected' if cfg.strategy_mode == 'pro_context' }}>🧠 Pro Contexto (+EV + Confluencias)</option>
-              <option value="auto_hybrid" {{ 'selected' if cfg.strategy_mode == 'auto_hybrid' }}>Auto - Híbrido (Tendencia + Reversión)</option>
-              <option value="auto_trend" {{ 'selected' if cfg.strategy_mode == 'auto_trend' }}>Auto - Seguir Tendencia</option>
-              <option value="auto_reversion" {{ 'selected' if cfg.strategy_mode == 'auto_reversion' }}>Auto - Reversión (Pullbacks)</option>
-              <option value="manual" {{ 'selected' if cfg.strategy_mode == 'manual' }}>Manual (Lado Fijo)</option>
+              <option value="auto_hybrid" {{ 'selected' if cfg.strategy_mode == 'auto_hybrid' }}>⚖️ Auto - Híbrido</option>
+              <option value="auto_trend" {{ 'selected' if cfg.strategy_mode == 'auto_trend' }}>🚀 Auto - Tendencia</option>
+              <option value="auto_reversion" {{ 'selected' if cfg.strategy_mode == 'auto_reversion' }}>🎯 Auto - Reversión</option>
+              <option value="manual" {{ 'selected' if cfg.strategy_mode == 'manual' }}>🛠️ Manual (Lado Fijo)</option>
             </select>
           </div>
           <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Edge Mínimo +EV (¢)</label>
-            <input type="number" name="min_edge_cents" value="{{ cfg.min_edge_cents }}" min="1" max="40" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-xs font-medium text-slate-300">Edge Mínimo +EV (¢)</label>
+              <button type="button" class="help-btn" onclick="openHelp('min_edge_cents')">?</button>
+            </div>
+            <input type="number" name="min_edge_cents" value="{{ cfg.min_edge_cents }}" min="1" max="40" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Spread Máximo (¢)</label>
-            <input type="number" name="max_spread_cents" value="{{ cfg.max_spread_cents }}" min="1" max="30" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-xs font-medium text-slate-300">Spread Máximo (¢)</label>
+              <button type="button" class="help-btn" onclick="openHelp('max_spread_cents')">?</button>
+            </div>
+            <input type="number" name="max_spread_cents" value="{{ cfg.max_spread_cents }}" min="1" max="30" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Criterio de Kelly</label>
-            <select name="use_kelly" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none">
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-xs font-medium text-slate-300">Criterio de Kelly</label>
+              <button type="button" class="help-btn" onclick="openHelp('use_kelly')">?</button>
+            </div>
+            <select name="use_kelly" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60">
               <option value="1" {{ 'selected' if cfg.use_kelly == 1 }}>Activado (Dinámico)</option>
               <option value="0" {{ 'selected' if cfg.use_kelly == 0 }}>Desactivado (Fijo)</option>
             </select>
           </div>
           <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Fracción Kelly (0.1–0.5)</label>
-            <input type="number" step="0.05" name="kelly_fraction" value="{{ cfg.kelly_fraction }}" min="0.05" max="0.50" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-xs font-medium text-slate-300">Fracción Kelly (0.1–0.5)</label>
+              <button type="button" class="help-btn" onclick="openHelp('kelly_fraction')">?</button>
+            </div>
+            <input type="number" step="0.05" name="kelly_fraction" value="{{ cfg.kelly_fraction }}" min="0.05" max="0.50" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">ATR Mínimo (%)</label>
-            <input type="number" step="0.01" name="min_atr_pct" value="{{ cfg.min_atr_pct }}" min="0.01" max="1.0" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-xs font-medium text-slate-300">ATR Mínimo (%)</label>
+              <button type="button" class="help-btn" onclick="openHelp('min_atr_pct')">?</button>
+            </div>
+            <input type="number" step="0.01" name="min_atr_pct" value="{{ cfg.min_atr_pct }}" min="0.01" max="1.0" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Escaneo (segundos)</label>
-            <input type="number" name="poll_interval_sec" value="{{ cfg.poll_interval_sec }}" min="3" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-xs font-medium text-slate-300">Escaneo (segundos)</label>
+              <button type="button" class="help-btn" onclick="openHelp('poll_interval_sec')">?</button>
+            </div>
+            <input type="number" name="poll_interval_sec" value="{{ cfg.poll_interval_sec }}" min="3" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
         </div>
       </div>
 
+      <!-- Señal, precio y riesgo -->
       <div>
-        <h3 class="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 mb-3">Señal, precio y riesgo</h3>
-        <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <h3 class="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 mb-3">3. Límites de precio, tiempo y protección de dinero</h3>
+        <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
           <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Lado Fijo (solo Manual)</label>
-            <select name="side" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none">
-              <option value="yes" {{ 'selected' if cfg.side == 'yes' }}>YES (Up)</option>
-              <option value="no" {{ 'selected' if cfg.side == 'no' }}>NO (Down)</option>
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-xs font-medium text-slate-300">Lado Fijo (solo Manual)</label>
+              <button type="button" class="help-btn" onclick="openHelp('side')">?</button>
+            </div>
+            <select name="side" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60">
+              <option value="yes" {{ 'selected' if cfg.side == 'yes' }}>🟢 YES (Sube)</option>
+              <option value="no" {{ 'selected' if cfg.side == 'no' }}>🔴 NO (Baja)</option>
             </select>
           </div>
           <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">RSI Sobrecompra (DOWN)</label>
-            <input type="number" step="1" name="rsi_overbought" value="{{ cfg.rsi_overbought }}" min="55" max="90" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-xs font-medium text-slate-300">RSI Sobrecompra (DOWN)</label>
+              <button type="button" class="help-btn" onclick="openHelp('rsi_overbought')">?</button>
+            </div>
+            <input type="number" step="1" name="rsi_overbought" value="{{ cfg.rsi_overbought }}" min="55" max="90" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">RSI Sobreventa (UP)</label>
-            <input type="number" step="1" name="rsi_oversold" value="{{ cfg.rsi_oversold }}" min="10" max="45" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-xs font-medium text-slate-300">RSI Sobreventa (UP)</label>
+              <button type="button" class="help-btn" onclick="openHelp('rsi_oversold')">?</button>
+            </div>
+            <input type="number" step="1" name="rsi_oversold" value="{{ cfg.rsi_oversold }}" min="10" max="45" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Precio Mín Contrato (¢)</label>
-            <input type="number" name="min_price_cents" value="{{ cfg.min_price_cents }}" min="1" max="99" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-xs font-medium text-slate-300">Precio Mín Contrato (¢)</label>
+              <button type="button" class="help-btn" onclick="openHelp('min_price_cents')">?</button>
+            </div>
+            <input type="number" name="min_price_cents" value="{{ cfg.min_price_cents }}" min="1" max="99" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Precio Máx Contrato (¢)</label>
-            <input type="number" name="max_price_cents" value="{{ cfg.max_price_cents }}" min="1" max="99" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-xs font-medium text-slate-300">Precio Máx Contrato (¢)</label>
+              <button type="button" class="help-btn" onclick="openHelp('max_price_cents')">?</button>
+            </div>
+            <input type="number" name="max_price_cents" value="{{ cfg.max_price_cents }}" min="1" max="99" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Minutos Mín. Restantes</label>
-            <input type="number" step="0.5" name="min_minutes_left" value="{{ cfg.min_minutes_left }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-xs font-medium text-slate-300">Minutos Mín. Restantes</label>
+              <button type="button" class="help-btn" onclick="openHelp('min_minutes_left')">?</button>
+            </div>
+            <input type="number" step="0.5" name="min_minutes_left" value="{{ cfg.min_minutes_left }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Minutos Máx. Restantes</label>
-            <input type="number" step="0.5" name="max_minutes_left" value="{{ cfg.max_minutes_left }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-xs font-medium text-slate-300">Minutos Máx. Restantes</label>
+              <button type="button" class="help-btn" onclick="openHelp('max_minutes_left')">?</button>
+            </div>
+            <input type="number" step="0.5" name="max_minutes_left" value="{{ cfg.max_minutes_left }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Contratos Base / Trade</label>
-            <input type="number" name="contracts_per_trade" value="{{ cfg.contracts_per_trade }}" min="1" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-xs font-medium text-slate-300">Contratos Base / Trade</label>
+              <button type="button" class="help-btn" onclick="openHelp('contracts_per_trade')">?</button>
+            </div>
+            <input type="number" name="contracts_per_trade" value="{{ cfg.contracts_per_trade }}" min="1" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Límite Diario ($)</label>
-            <input type="number" step="1" name="max_daily_spend_usd" value="{{ cfg.max_daily_spend_usd }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-xs font-medium text-slate-300">Límite Diario ($)</label>
+              <button type="button" class="help-btn" onclick="openHelp('max_daily_spend_usd')">?</button>
+            </div>
+            <input type="number" step="1" name="max_daily_spend_usd" value="{{ cfg.max_daily_spend_usd }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Máx. Trades / Mercado</label>
-            <input type="number" name="max_trades_per_market" value="{{ cfg.max_trades_per_market }}" min="1" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-xs font-medium text-slate-300">Máx. Trades / Mercado</label>
+              <button type="button" class="help-btn" onclick="openHelp('max_trades_per_market')">?</button>
+            </div>
+            <input type="number" name="max_trades_per_market" value="{{ cfg.max_trades_per_market }}" min="1" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Take Profit (+¢, 0=Off)</label>
-            <input type="number" name="tp_cents" value="{{ cfg.tp_cents }}" min="0" max="90" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-xs font-medium text-slate-300">Take Profit (+¢, 0=Off)</label>
+              <button type="button" class="help-btn" onclick="openHelp('tp_cents')">?</button>
+            </div>
+            <input type="number" name="tp_cents" value="{{ cfg.tp_cents }}" min="0" max="90" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
-            <label class="block text-xs font-medium text-slate-400 mb-1.5">Stop Loss (-¢, 0=Off)</label>
-            <input type="number" name="sl_cents" value="{{ cfg.sl_cents }}" min="0" max="90" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none" />
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-xs font-medium text-slate-300">Stop Loss (-¢, 0=Off)</label>
+              <button type="button" class="help-btn" onclick="openHelp('sl_cents')">?</button>
+            </div>
+            <input type="number" name="sl_cents" value="{{ cfg.sl_cents }}" min="0" max="90" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
         </div>
       </div>
 
       <div class="pt-1">
         <button type="submit" class="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-500 to-sky-500 hover:from-emerald-400 hover:to-sky-400 px-6 py-3 rounded-xl font-semibold shadow-lg shadow-emerald-500/25 transition">
-          Guardar Configuración
+          💾 Guardar Configuración
         </button>
       </div>
     </form>
@@ -398,7 +563,317 @@
 
   </div>
 
+  <!-- Modal de Ayuda Interactiva -->
+  <div id="helpModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-4" onclick="if(event.target === this) closeHelp()">
+    <div class="w-full max-w-md rounded-3xl border border-sky-400/30 bg-slate-900/95 p-6 shadow-2xl shadow-black/70 fade-up">
+      <div class="flex items-start justify-between gap-3">
+        <div class="flex items-center gap-2.5">
+          <span id="helpIcon" class="text-2xl">💡</span>
+          <h3 id="helpTitle" class="font-display text-lg font-bold text-white">Ayuda</h3>
+        </div>
+        <button type="button" onclick="closeHelp()" class="text-slate-400 hover:text-white text-lg leading-none px-2 py-1 rounded-lg bg-white/5">✕</button>
+      </div>
+      <div class="mt-4 space-y-3 text-sm text-slate-300 leading-relaxed">
+        <p id="helpDesc"></p>
+        <div id="helpExampleBox" class="rounded-2xl bg-slate-950/80 border border-white/10 p-3.5 text-xs">
+          <div class="font-semibold text-sky-300 mb-1">📌 Ejemplo sencillo</div>
+          <p id="helpExample" class="text-slate-300"></p>
+        </div>
+        <div id="helpRecBox" class="rounded-2xl bg-emerald-500/10 border border-emerald-400/25 p-3.5 text-xs">
+          <div class="font-semibold text-emerald-300 mb-1">✅ Recomendado para empezar</div>
+          <p id="helpRec" class="text-emerald-100"></p>
+        </div>
+      </div>
+      <div class="mt-5 text-right">
+        <button type="button" onclick="closeHelp()" class="bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs px-5 py-2.5 rounded-xl transition">Entendido</button>
+      </div>
+    </div>
+  </div>
+
   <script>
+    const HELP_DOCS = {
+      controls: {
+        icon: "🎛️",
+        title: "Controles del Bot",
+        desc: "Iniciar enciende el bot 24/7 en la nube. Detener lo pausa para que no haga nuevas compras. Kill Switch es el botón de emergencia: detiene el bot y cancela inmediatamente cualquier orden pendiente.",
+        example: "Si quieres cambiar tus ajustes con calma, dale a Detener, cambia tus valores, pulsa Guardar y luego Iniciar.",
+        rec: "Usa Iniciar solo después de haber guardado tus claves y elegido un Preset."
+      },
+      balance: {
+        icon: "💰",
+        title: "Balance en Kalshi",
+        desc: "Es el dinero real (o de prueba si estás en Demo) que tienes disponible en este momento dentro de tu cuenta de Kalshi.",
+        example: "Si dice $100.00, ese es tu saldo libre para comprar contratos.",
+        rec: "Verifica que coincida con tu cuenta de Kalshi al encender el bot."
+      },
+      daily_spend: {
+        icon: "🛡️",
+        title: "Gasto Hoy / Límite Diario",
+        desc: "Muestra cuánto dinero ha invertido el bot hoy comparado con el tope máximo que tú le permitiste. Cuando la barra llega al 100%, el bot deja de comprar hasta mañana.",
+        example: "Si tu límite es $25 y ya compró $25 hoy, no arriesgará ni un centavo más ese día.",
+        rec: "Empieza con un límite bajo ($10 a $25) mientras conoces el sistema."
+      },
+      quant_panel: {
+        icon: "🧠",
+        title: "Motor Quant en Vivo",
+        desc: "Aquí ves exactamente lo que está pensando el bot cada 2 segundos: el precio actual de Bitcoin, si hay ventaja matemática (+EV) y por qué decide comprar o esperar.",
+        example: "Si dice ESPERAR, no es un error: significa que el precio no es suficientemente bueno todavía.",
+        rec: "Lee siempre la línea de 'Lectura' abajo de las tarjetas para entender la decisión en español claro."
+      },
+      signal: {
+        icon: "🚦",
+        title: "Señal del Bot y Régimen",
+        desc: "Indica la decisión actual: UP (YES) apuesta a que el precio cerrará por encima del Target; DOWN (NO) a que cerrará por debajo; ESPERAR significa no entrar todavía.",
+        example: "TENDENCIA ALCISTA = el precio sube con fuerza. RANGO LATERAL = se mueve de lado. MERCADO MUERTO = casi no se mueve.",
+        rec: "Un buen bot pasa la mayor parte del tiempo en ESPERAR buscando solo entradas de alta calidad."
+      },
+      target_confluence: {
+        icon: "🎯",
+        title: "Target Kalshi y Confluencia (0 a 5)",
+        desc: "El Target es el precio exacto que Bitcoin debe superar (o quedar abajo) al terminar los 15 minutos para ganar. La Confluencia mide cuántas señales coinciden a la vez.",
+        example: "Confluencia 4/5 significa que 4 indicadores distintos están de acuerdo en la misma dirección.",
+        rec: "En modo Pro Contexto, el bot exige mínimo 3/5 para disparar."
+      },
+      spot_vwap: {
+        icon: "📈",
+        title: "Precio Spot y VWAP",
+        desc: "Spot es el precio real de Bitcoin en este segundo. VWAP es el precio promedio real ponderado por volumen de los últimos 20 minutos (donde están comprando los grandes jugadores).",
+        example: "Si Spot está por encima del VWAP, los compradores tienen el control.",
+        rec: "Es solo informativo; el bot lo usa automáticamente."
+      },
+      fair_ev: {
+        icon: "🧮",
+        title: "Valor Justo (+EV Edge)",
+        desc: "Calcula cuánto DEBERÍA costar el contrato según la matemática y lo compara con el precio de Kalshi. Un número positivo (+8¢) significa que estás comprando barato con ventaja a tu favor.",
+        example: "Si la matemática dice que vale 55¢ y Kalshi lo vende a 45¢, tienes +10¢ de ventaja (+EV).",
+        rec: "Operar solo con +EV positivo es la base de los fondos profesionales."
+      },
+      atr_bb: {
+        icon: "🌊",
+        title: "Volatilidad (ATR y Bollinger)",
+        desc: "ATR mide cuánto se mueve Bitcoin cada minuto. Bollinger (BB%) indica si el precio está muy estirado arriba (cerca de 100%) o muy caído abajo (cerca de 0%).",
+        example: "BB 90% = precio muy alto (posible rebote hacia abajo). BB 10% = precio muy bajo (posible rebote hacia arriba).",
+        rec: "Evita operar cuando el ATR es demasiado bajo (mercado sin movimiento)."
+      },
+      vol_kelly_spread: {
+        icon: "⚡",
+        title: "Volumen, Kelly y Spread",
+        desc: "Volumen (ej. 1.5x) indica si hay dinero real moviendo el precio. Kelly (ej. 3 ct) es cuántos contratos recomienda comprar. Spread es la diferencia entre compra y venta en Kalshi.",
+        example: "Spread de 2¢ es excelente (muy líquido). Spread de 15¢ es malo (muy caro entrar).",
+        rec: "El bot bloquea automáticamente entradas si el Spread es mayor al límite que configures."
+      },
+      trades_table: {
+        icon: "🧾",
+        title: "Últimas Operaciones",
+        desc: "Historial de todas las compras que el bot ha ejecutado. Si pasas el mouse encima de una fila, verás el motivo exacto por el que compró.",
+        example: "YES a 30¢ (x3) = compró 3 contratos a 30 centavos cada uno ($0.90 en total). Si gana, Kalshi paga $3.00.",
+        rec: "Revísalo al final del día para ver qué horarios y precios te dan mejores resultados."
+      },
+      logs_box: {
+        icon: "💻",
+        title: "Logs en Vivo (Terminal)",
+        desc: "Es el diario interno del bot. Muestra cuándo se inicia, cuándo compra (verde TRADE) o si ocurre algún problema de conexión (rojo ERROR).",
+        example: "Si ves un error rojo, cópialo para saber exactamente qué ajustar.",
+        rec: "Los mensajes más recientes aparecen siempre arriba."
+      },
+      presets: {
+        icon: "✨",
+        title: "Perfiles Preconfigurados (Presets)",
+        desc: "Son configuraciones listas para usar creadas por expertos. Al elegir uno, todos los campos de abajo se llenan automáticamente.",
+        example: "Elige 'Pro Contexto' para usar toda la inteligencia matemática del bot sin ajustar nada a mano.",
+        rec: "Usa 'Pro Contexto' o 'Francotirador de Reversión' y luego pulsa Guardar Configuración."
+      },
+      mode: {
+        icon: "🧪",
+        title: "Modo de Operación (Demo vs Live)",
+        desc: "Demo usa dinero ficticio en el servidor de pruebas de Kalshi. Live usa tu dinero real en tu cuenta principal.",
+        example: "Asegúrate de pegar las claves API que correspondan al modo que elijas (las claves Demo no sirven en Live y viceversa).",
+        rec: "Prueba 1 día en Demo o con $5-$10 en Live antes de subir el presupuesto."
+      },
+      api_key_id: {
+        icon: "🔑",
+        title: "API Key ID",
+        desc: "Es el identificador único de tu llave de Kalshi. Permite que el bot lea tu balance y envíe órdenes sin necesidad de tu contraseña personal.",
+        example: "Se ve como una serie de letras y números separados por guiones: a1b2c3d4-...",
+        rec: "Lo generas dentro de Kalshi en Configuración -> API Keys."
+      },
+      private_key_pem: {
+        icon: "🔐",
+        title: "Clave Privada PEM",
+        desc: "Es el archivo secreto (.key o .pem) que Kalshi te descarga una sola vez al crear tu API Key. Sirve para firmar de forma segura cada orden.",
+        example: "Empieza con -----BEGIN PRIVATE KEY----- y termina con -----END PRIVATE KEY-----.",
+        rec: "Una vez guardada, puedes dejar este cuadro vacío cuando cambies otros ajustes; el bot recordará tu clave."
+      },
+      series_ticker: {
+        icon: "🏷️",
+        title: "Serie (Ticker del Mercado)",
+        desc: "Indica en qué criptomoneda y mercado de 15 minutos va a operar el bot.",
+        example: "KXBTC15M = Bitcoin cada 15 minutos. KXETH15M = Ethereum cada 15 minutos.",
+        rec: "Deja KXBTC15M (es el mercado con mayor liquidez y mejores precios en Kalshi)."
+      },
+      strategy_mode: {
+        icon: "🤖",
+        title: "Motor de Estrategia",
+        desc: "Define cómo decide el bot cuándo comprar: Pro Contexto (el más completo, usa +EV y confluencias), Reversión (compra barato en rebotes), Tendencia (sigue movimientos fuertes) o Manual.",
+        example: "Pro Contexto actúa como un trader profesional: filtra mercados muertos y exige ventaja matemática.",
+        rec: "Usa 'Pro Contexto' para equilibrio total o 'Auto - Reversión' para buscar contratos baratos."
+      },
+      min_edge_cents: {
+        icon: "➕",
+        title: "Edge Mínimo +EV (centavos)",
+        desc: "Es la ventaja mínima en centavos que exiges entre el valor real calculado por el bot y el precio que cobra Kalshi.",
+        example: "Si pones 5, el bot solo comprará si cree que el contrato vale al menos 5¢ más de lo que cuesta.",
+        rec: "5¢ es el punto ideal. Si pones 10¢ operará menos veces pero mucho más selectivo."
+      },
+      max_spread_cents: {
+        icon: "↔️",
+        title: "Spread Máximo (centavos)",
+        desc: "Es la diferencia máxima permitida entre el precio de compra y el de venta en Kalshi. Protege tu cuenta contra precios inflados cuando hay poca gente operando.",
+        example: "Si el contrato se compra a 40¢ y se vende a 50¢, el spread es 10¢ (muy caro). Con límite 6¢, el bot evita esa trampa.",
+        rec: "Deja 6¢ para mercados normales de BTC."
+      },
+      use_kelly: {
+        icon: "📐",
+        title: "Criterio de Kelly (Tamaño Dinámico)",
+        desc: "Si está Activado, el bot calcula automáticamente cuántos contratos comprar según tu balance y qué tan buena sea la oportunidad. Si está Desactivado, siempre compra la cantidad fija que pongas en Contratos Base.",
+        example: "Si una señal tiene mucha ventaja (+15¢), Kelly compra un poco más; si es justa (+5¢), compra menos.",
+        rec: "Activado con Fracción 0.25 en modo Pro Contexto."
+      },
+      kelly_fraction: {
+        icon: "⚖️",
+        title: "Fracción Kelly (0.05 a 0.50)",
+        desc: "Controla qué tan agresivo es el cálculo de Kelly. Un número más bajo cuida más tu capital; uno más alto arriesga más por operación.",
+        example: "0.25 (un cuarto de Kelly) es el estándar profesional para crecer sin sufrir grandes caídas.",
+        rec: "Deja 0.25 (conservador/equilibrado). No subas de 0.35 si estás empezando."
+      },
+      min_atr_pct: {
+        icon: "📉",
+        title: "ATR Mínimo (% de Volatilidad)",
+        desc: "Filtro anti-mercado muerto. Si Bitcoin se mueve menos de este porcentaje por minuto, el bot decide no operar.",
+        example: "En 0.04%, si Bitcoin está prácticamente quieto, el bot espera a que vuelva la actividad.",
+        rec: "Deja 0.04%."
+      },
+      poll_interval_sec: {
+        icon: "⏱️",
+        title: "Escaneo (segundos)",
+        desc: "Cada cuántos segundos el bot revisa Kalshi y los precios de Bitcoin.",
+        example: "Con 5, el bot analiza el mercado 12 veces por minuto.",
+        rec: "Deja 5 segundos (más rápido puede hacer que Kalshi limite tus peticiones con error 429)."
+      },
+      side: {
+        icon: "↕️",
+        title: "Lado Fijo (solo Modo Manual)",
+        desc: "Solo se usa si pones el Motor de Estrategia en 'Manual'. Fuerza al bot a comprar siempre YES (sube) o siempre NO (baja).",
+        example: "Si usas Pro Contexto, Reversión o Tendencia, este campo se ignora automáticamente.",
+        rec: "No necesitas tocarlo salvo que quieras hacer una prueba manual."
+      },
+      rsi_overbought: {
+        icon: "🔥",
+        title: "RSI Sobrecompra (Señal DOWN)",
+        desc: "El RSI va de 0 a 100. Cuando supera este número, significa que Bitcoin subió demasiado rápido y podría corregir hacia abajo.",
+        example: "Con 72, el bot busca oportunidades de bajada (NO) cuando el RSI llega a 72 o más.",
+        rec: "72 para entradas muy seguras; 68 para entrar más seguido."
+      },
+      rsi_oversold: {
+        icon: "❄️",
+        title: "RSI Sobreventa (Señal UP)",
+        desc: "Cuando el RSI cae por debajo de este número, significa que Bitcoin bajó demasiado rápido y podría rebotar hacia arriba.",
+        example: "Con 28, el bot busca oportunidades de subida (YES) cuando el RSI cae a 28 o menos.",
+        rec: "28 para entradas muy seguras; 32 para entrar más seguido."
+      },
+      min_price_cents: {
+        icon: "🏷️",
+        title: "Precio Mínimo del Contrato (¢)",
+        desc: "Evita comprar contratos demasiado baratos (como 3¢ o 5¢) que casi nunca ganan porque Bitcoin está demasiado lejos del objetivo.",
+        example: "Con 12¢, el bot ignora boletos de lotería imposibles.",
+        rec: "12¢ a 15¢."
+      },
+      max_price_cents: {
+        icon: "💸",
+        title: "Precio Máximo del Contrato (¢)",
+        desc: "Evita pagar demasiado caro por un contrato donde arriesgas mucho para ganar muy pocos centavos.",
+        example: "Si pagas 90¢, arriesgas 90¢ para ganar solo 10¢. Con límite 75¢, mantienes una relación sana.",
+        rec: "75¢ en Pro Contexto, o 35¢ en Francotirador de Reversión."
+      },
+      min_minutes_left: {
+        icon: "⏳",
+        title: "Minutos Mínimos Restantes",
+        desc: "Deja de comprar cuando falta menos de este tiempo para que cierre el bloque de 15 minutos, evitando la locura de los últimos segundos.",
+        example: "Con 2.0, el bot no abrirá nuevas compras si faltan menos de 2 minutos para el cierre.",
+        rec: "2.0 minutos."
+      },
+      max_minutes_left: {
+        icon: "🕒",
+        title: "Minutos Máximos Restantes",
+        desc: "Espera a que pasen los primeros minutos del bloque antes de comprar, para que el mercado tome una dirección clara.",
+        example: "Con 12.0, el bot ignora los primeros 3 minutos de cada bloque de 15 minutos.",
+        rec: "11.0 a 12.0 minutos."
+      },
+      contracts_per_trade: {
+        icon: "📦",
+        title: "Contratos Base por Trade",
+        desc: "Cantidad de contratos que compra el bot en cada operación (si Kelly está desactivado, o como referencia base si Kelly está activado). Cada contrato ganador paga $1.00.",
+        example: "Si compras 3 contratos a 30¢, gastas $0.90 y si ganas recibes $3.00.",
+        rec: "Empieza con 1 a 3 contratos."
+      },
+      max_daily_spend_usd: {
+        icon: "🛑",
+        title: "Límite Diario ($ USD)",
+        desc: "Tu cinturón de seguridad más importante. Es el monto máximo total que el bot puede gastar en un mismo día.",
+        example: "Si pones $20, el bot jamás gastará más de $20 en compras durante ese día.",
+        rec: "$15 a $25 para empezar."
+      },
+      max_trades_per_market: {
+        icon: "1️⃣",
+        title: "Máximo de Trades por Mercado",
+        desc: "Cuántas veces puede comprar el bot dentro del mismo bloque de 15 minutos.",
+        example: "Con 1, hace una sola entrada limpia por bloque y no sobre-opera.",
+        rec: "Deja 1 (es lo más disciplinado y seguro)."
+      },
+      tp_cents: {
+        icon: "🎯",
+        title: "Take Profit (+¢, 0 = Desactivado)",
+        desc: "Cierra la operación automáticamente y asegura tu ganancia si el contrato sube esta cantidad de centavos antes de que terminen los 15 minutos.",
+        example: "Si compraste a 30¢ y pusiste TP = 15, el bot venderá automáticamente al llegar a 45¢ asegurando +50% de ganancia sin esperar al final.",
+        rec: "15¢ (o 0 si prefieres esperar siempre al cierre del bloque)."
+      },
+      sl_cents: {
+        icon: "✂️",
+        title: "Stop Loss (-¢, 0 = Desactivado)",
+        desc: "Vende automáticamente para cortar pérdidas si el contrato cae esta cantidad de centavos en tu contra.",
+        example: "Si compraste a 50¢ y pusiste SL = 15, venderá si cae a 35¢ para no perder todo.",
+        rec: "0 en estrategias de contratos baratos (12-35¢); 15¢ en estrategias intermedias."
+      }
+    };
+
+    function openHelp(key) {
+      const info = HELP_DOCS[key];
+      if (!info) return;
+      document.getElementById("helpIcon").textContent = info.icon || "💡";
+      document.getElementById("helpTitle").textContent = info.title || "Ayuda";
+      document.getElementById("helpDesc").textContent = info.desc || "";
+      document.getElementById("helpExample").textContent = info.example || "";
+      document.getElementById("helpRec").textContent = info.rec || "";
+      const modal = document.getElementById("helpModal");
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+    }
+
+    function closeHelp() {
+      const modal = document.getElementById("helpModal");
+      modal.classList.add("hidden");
+      modal.classList.remove("flex");
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeHelp();
+    });
+
+    function toggleGuide() {
+      const g = document.getElementById("beginnerGuide");
+      if (g) g.classList.toggle("hidden");
+    }
+
     const PRESETS = {
       pro_quant: {
         desc: "🧠 Trader Humano Pro: exige ventaja matemática +EV (>=5¢), al menos 3/5 confluencias (VWAP, Bollinger, Volumen, Régimen), spread <=6¢ y tamaño Kelly 25%.",
@@ -581,7 +1056,7 @@
           const pct = limit > 0 ? Math.min(100, (Number(data.today_spend) / limit) * 100) : 0;
           barEl.style.width = pct.toFixed(1) + "%";
           const pctEl = document.getElementById("liveSpendPct");
-          if (pctEl) pctEl.textContent = pct.toFixed(0) + "% del límite diario";
+          if (pctEl) pctEl.textContent = pct.toFixed(0) + "% del límite diario usado";
         }
 
         const analysisBox = document.getElementById("liveAnalysisBox");
@@ -601,29 +1076,29 @@
           analysisBox.innerHTML =
             '<div class="rounded-2xl border p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4 ' + bannerClass + '">' +
               '<div>' +
-                '<div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">Señal del bot · ' + escHtml(a.regime || 'ANALIZANDO') + '</div>' +
+                '<div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400 flex items-center gap-1.5">Señal del bot · ' + escHtml(a.regime || 'ANALIZANDO') + ' <button type="button" class="help-btn" onclick="openHelp(\'signal\')">?</button></div>' +
                 '<div class="font-display text-3xl sm:text-4xl font-bold mt-1 ' + bannerTextClass + '">' + sigText + '</div>' +
               '</div>' +
               '<div class="text-right">' +
-                '<div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">Target Kalshi · Confluencia ' + escHtml(a.confluence_score ?? 0) + '/5</div>' +
+                '<div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400 flex items-center justify-end gap-1.5">Target Kalshi · Confluencia ' + escHtml(a.confluence_score ?? 0) + '/5 <button type="button" class="help-btn" onclick="openHelp(\'target_confluence\')">?</button></div>' +
                 '<div class="font-display text-2xl sm:text-3xl font-bold mt-1">' + targetTxt + '</div>' +
               '</div>' +
             '</div>' +
             '<div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm mt-4">' +
               '<div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10">' +
-                '<div class="text-xs text-slate-400">' + escHtml(a.asset) + ' Spot / VWAP</div>' +
+                '<div class="text-xs text-slate-400 flex items-center justify-between"><span>' + escHtml(a.asset) + ' Spot / VWAP</span><button type="button" class="help-btn" onclick="openHelp(\'spot_vwap\')">?</button></div>' +
                 '<div class="font-display font-bold text-base mt-0.5">$' + escHtml(a.price) + ' <span class="text-xs text-slate-500">/ $' + escHtml(a.vwap ?? '—') + '</span></div>' +
               '</div>' +
               '<div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10">' +
-                '<div class="text-xs text-slate-400">Valor Justo (+EV Edge)</div>' +
+                '<div class="text-xs text-slate-400 flex items-center justify-between"><span>Valor Justo (+EV Edge)</span><button type="button" class="help-btn" onclick="openHelp(\'fair_ev\')">?</button></div>' +
                 '<div class="font-display font-bold text-sm mt-1 text-sky-300">Y:' + escHtml(a.fair_yes_cents ?? 50) + '¢ (' + fmtSigned(a.edge_yes_cents) + ') · N:' + escHtml(a.fair_no_cents ?? 50) + '¢ (' + fmtSigned(a.edge_no_cents) + ')</div>' +
               '</div>' +
               '<div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10">' +
-                '<div class="text-xs text-slate-400">Volatilidad (ATR / BB%)</div>' +
+                '<div class="text-xs text-slate-400 flex items-center justify-between"><span>Volatilidad (ATR / BB%)</span><button type="button" class="help-btn" onclick="openHelp(\'atr_bb\')">?</button></div>' +
                 '<div class="font-display font-bold text-base mt-0.5">' + escHtml(a.atr_pct ?? 0) + '% · BB ' + escHtml(a.bb_pos ?? 50) + '%</div>' +
               '</div>' +
               '<div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10">' +
-                '<div class="text-xs text-slate-400">Volumen / Kelly / Spread</div>' +
+                '<div class="text-xs text-slate-400 flex items-center justify-between"><span>Volumen / Kelly / Spread</span><button type="button" class="help-btn" onclick="openHelp(\'vol_kelly_spread\')">?</button></div>' +
                 '<div class="font-display font-bold text-base mt-0.5">' + escHtml(a.vol_ratio ?? 1) + 'x · ' + escHtml(a.kelly_contracts ?? 1) + ' ct · ' + escHtml(a.spread_cents ?? 0) + '¢</div>' +
               '</div>' +
             '</div>' +
