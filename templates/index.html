@@ -384,7 +384,10 @@
             <h3 class="font-display font-bold tracking-tight">Logs en vivo</h3>
             <button type="button" class="help-btn" onclick="openHelp('logs_box')">?</button>
           </div>
-          <span class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-white/5 text-slate-400 border border-white/10 font-mono">terminal</span>
+          <div class="flex items-center gap-2">
+            <button type="button" id="copyLogsBtn" onclick="copiarLogs()" class="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-sky-500/15 hover:bg-sky-500/30 text-sky-300 border border-sky-400/30 transition cursor-pointer">📋 Copiar</button>
+            <span class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-white/5 text-slate-400 border border-white/10 font-mono">terminal</span>
+          </div>
         </div>
         <div id="liveLogsBox" class="space-y-1.5 max-h-72 overflow-y-auto font-mono text-xs pr-1">
           {% for l in logs %}
@@ -1094,6 +1097,40 @@
       return (n >= 0 ? "+" : "") + n.toFixed(1);
     }
 
+        function fmtLocalTime(isoStr) {
+      if (!isoStr) return "--:--:--";
+      try {
+        const normalized = isoStr.includes("T") ? isoStr : isoStr.replace(" ", "T");
+        const withTz = /([zZ]|[+-]\d{2}:?\d{2})$/.test(normalized) ? normalized : normalized + "Z";
+        const d = new Date(withTz);
+        if (isNaN(d.getTime())) return String(isoStr).slice(11, 19);
+        return d.toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      } catch (e) {
+        return String(isoStr).slice(11, 19);
+      }
+    }
+
+    async function copiarLogs() {
+      const box = document.getElementById("liveLogsBox");
+      const btn = document.getElementById("copyLogsBtn");
+      if (!box) return;
+      const lines = Array.from(box.children).map(el => el.innerText.trim()).filter(Boolean).join("\n");
+      try {
+        await navigator.clipboard.writeText(lines);
+      } catch (e) {
+        const ta = document.createElement("textarea");
+        ta.value = lines;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      if (btn) {
+        btn.textContent = "✅ Copiado";
+        setTimeout(() => { btn.textContent = "📋 Copiar"; }, 1800);
+      }
+    }
+
     async function refrescarEnVivo() {
       try {
         const res = await fetch("/api/live", { cache: "no-store" });
@@ -1229,7 +1266,7 @@
             tradesBody.innerHTML = '<tr><td colspan="5" class="py-6 text-center text-slate-500">Sin operaciones todavía.</td></tr>';
           } else {
             tradesBody.innerHTML = data.trades.map((t) => {
-              const hora = (t.created_at || "").slice(11, 19);
+              const hora = fmtLocalTime(t.created_at);
               const pillClass = t.side === "yes" ? "bg-emerald-500/15 text-emerald-300" : "bg-rose-500/15 text-rose-300";
               return '<tr class="border-b border-white/5 hover:bg-white/[0.03] transition" title="' + escHtml(t.reason) + '">' +
                 '<td class="py-2.5 pr-2 text-slate-400 font-mono">' + escHtml(hora) + '</td>' +
@@ -1245,7 +1282,7 @@
         const logsBox = document.getElementById("liveLogsBox");
         if (logsBox && Array.isArray(data.logs)) {
           logsBox.innerHTML = data.logs.map((l) => {
-            const hora = (l.created_at || "").slice(11, 19);
+            const hora = fmtLocalTime(l.created_at);
             const lvlClass = l.level === "ERROR" ? "bg-rose-500/15 text-rose-300" : (l.level === "TRADE" ? "bg-emerald-500/15 text-emerald-300" : "bg-sky-500/15 text-sky-300");
             return '<div class="text-slate-300 leading-relaxed">' +
               '<span class="text-slate-500">[' + escHtml(hora) + ']</span> ' +
