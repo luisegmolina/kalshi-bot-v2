@@ -388,11 +388,20 @@ class TradingBot:
         h_end = int(cfg.get("trade_end_hour", 23))
         tz_name = (os.getenv("BOT_TIMEZONE") or "America/Chicago").strip()
         try:
-            cur_hour = datetime.now(ZoneInfo(tz_name)).hour
+            now_local = datetime.now(ZoneInfo(tz_name))
         except Exception:
-            cur_hour = datetime.now().hour
+            now_local = datetime.now()
+        cur_hour = now_local.hour
         in_schedule = (h_start <= cur_hour <= h_end) if h_start <= h_end else (cur_hour >= h_start or cur_hour <= h_end)
         if not in_schedule:
+            local_hm = now_local.strftime("%H:%M")
+            badge = f" | ⏰ PAUSADO POR HORARIO ({h_start:02d}-{h_end:02d}h · local {local_hm})"
+            if "PAUSADO POR HORARIO" not in (self.last_market_info or ""):
+                self.last_market_info = (self.last_market_info or "") + badge
+            now_ts = time.time()
+            if now_ts - getattr(self, "_last_schedule_log", 0.0) >= 900:
+                self._last_schedule_log = now_ts
+                log_event("INFO", f"Bot pausado por horario ({h_start:02d}:00-{h_end:02d}:59, hora local {local_hm}). TP/SL siguen activos.")
             return
 
         # 6b. Cooldown obligatorio tras cierre en el mismo ticker
