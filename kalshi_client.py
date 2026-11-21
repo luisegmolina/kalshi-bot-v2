@@ -191,6 +191,19 @@ class KalshiClient:
             "response": res,
         }
 
+    async def get_position_count(self, ticker: str) -> int | None:
+        """Devuelve la cantidad absoluta de contratos abiertos en Kalshi para un ticker."""
+        try:
+            data = await self._request("GET", f"/trade-api/v2/portfolio/positions?ticker={ticker}")
+            positions = data.get("market_positions") or data.get("positions") or []
+            for p in positions:
+                if p.get("ticker") == ticker:
+                    raw = p.get("position") if p.get("position") is not None else p.get("position_fp", 0)
+                    return abs(int(float(raw or 0)))
+            return 0
+        except Exception:
+            return None
+
     async def get_order(self, order_id: str) -> dict:
         if not order_id:
             return {}

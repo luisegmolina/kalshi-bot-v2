@@ -1,3 +1,4 @@
+import time
 import asyncio
 import re
 from datetime import datetime, timezone
@@ -84,6 +85,7 @@ class TradingBot:
         self.last_market_info = "Esperando inicio del bot..."
         self.last_analysis = None
         self.open_positions = {}
+        self._last_pos_sync = {}
         self._client = None
         self._client_sig = None  # ticker -> {"side": ..., "entry_cents": ..., "contracts": ...}
 
@@ -486,6 +488,19 @@ class TradingBot:
         sl = int(cfg.get("sl_cents", 0))
         if tp <= 0 and sl <= 0:
             return
+
+        # Verificar cada 15s si la posición fue cerrada manualmente en Kalshi
+        now_ts = time.time()
+        if now_ts - self._last_pos_sync.get(ticker, 0) >= 15:
+            self._last_pos_sync[ticker] = now_ts
+            real_qty = await client.get_position_count(ticker)
+            if real_qty == 0:
+                if pos.get("tp_order_id"):
+                    await client.cancel_order(pos.pop("tp_order_id"))
+                del self.open_positions[ticker]
+                delete_position(cfg["mode"], ticker)
+                log_event("INFO", f"Posición {ticker} ya no existe en Kalshi (cerrada manualmente): removida del panel.")
+                return
 
         side = pos["side"]
         entry = pos["entry_cents"]
