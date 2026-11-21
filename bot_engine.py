@@ -47,7 +47,7 @@ def _extract_target_price(market: dict):
 def _market_yes_is_above(market: dict):
     """Devuelve True/False solo si el contrato YES es inequívocamente above/below."""
     strike_type = str(market.get("strike_type") or "").strip().lower()
-    if strike_type in {"greater", "greater_than", "above", "over"}:
+    if strike_type in {"greater", "greater_than", "greater_or_equal", "above", "over"}:
         return True
     if strike_type in {"less", "less_than", "below", "under"}:
         return False
@@ -55,7 +55,7 @@ def _market_yes_is_above(market: dict):
                     ("title", "subtitle", "yes_sub_title")).lower()
     if re.search(r"\b(below|under|less than|lower than|at or below)\b", text):
         return False
-    if re.search(r"\b(above|over|greater than|higher than|at least|at or above)\b", text):
+    if re.search(r"\b(above|over|greater than|higher than|at least|at or above|price up|up in)\b", text) or (market.get("floor_strike") is not None and market.get("cap_strike") is None):
         return True
     return None
 
