@@ -309,8 +309,6 @@ class TradingBot:
         except Exception:
             filled = 0
 
-        if filled <= 0 and order_obj.get("status") == "executed":
-            filled = contracts
 
         if filled <= 0:
             log_event(
@@ -484,8 +482,6 @@ class TradingBot:
         except Exception:
             filled = 0
 
-        if filled <= 0 and order_obj.get("status") == "executed":
-            filled = contracts
 
         if filled <= 0:
             log_event("WARN", f"{trigger} no llenado (0/{contracts}) en {ticker} @ {current_bid}¢, reintentando en próximo ciclo.")
