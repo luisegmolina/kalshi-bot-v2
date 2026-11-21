@@ -1,3 +1,11 @@
+
+def get_app_version() -> str:
+    try:
+        with open("version.txt", "r", encoding="utf-8") as f:
+            return f.read().strip() or "2.1"
+    except Exception:
+        return "2.1"
+
 import os
 import secrets
 from fastapi import FastAPI, Request, Form, Depends, HTTPException, status
@@ -39,6 +47,7 @@ async def dashboard(request: Request, _: str = Depends(verify_admin)):
     cfg = get_config()
     return templates.TemplateResponse("index.html", {
         "request": request,
+            "app_version": get_app_version(),
         "cfg": cfg,
         "running": bot.running,
         "balance": bot.last_balance,
