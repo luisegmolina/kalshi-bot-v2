@@ -1392,8 +1392,10 @@
               borderColor: "#38bdf8",
               backgroundColor: "rgba(56, 189, 248, 0.12)",
               borderWidth: 2,
-              tension: 0.25,
-              pointRadius: 2,
+              tension: 0.4,
+              cubicInterpolationMode: "monotone",
+              pointRadius: 0,
+              pointHoverRadius: 4,
               yAxisID: "y"
             },
             {
@@ -1401,8 +1403,10 @@
               data: window._quantHistory.askYes,
               borderColor: "#34d399",
               borderWidth: 2,
-              tension: 0.2,
-              pointRadius: 2,
+              tension: 0.4,
+              cubicInterpolationMode: "monotone",
+              pointRadius: 0,
+              pointHoverRadius: 4,
               yAxisID: "y"
             },
             {
@@ -1410,8 +1414,10 @@
               data: window._quantHistory.askNo,
               borderColor: "#fb7185",
               borderWidth: 2,
-              tension: 0.2,
-              pointRadius: 2,
+              tension: 0.4,
+              cubicInterpolationMode: "monotone",
+              pointRadius: 0,
+              pointHoverRadius: 4,
               yAxisID: "y"
             },
             {
@@ -1420,8 +1426,10 @@
               borderColor: "#e879f9",
               borderDash: [5, 4],
               borderWidth: 1.5,
-              tension: 0.25,
+              tension: 0.4,
+              cubicInterpolationMode: "monotone",
               pointRadius: 0,
+              pointHoverRadius: 4,
               yAxisID: "y"
             },
             {
@@ -1439,7 +1447,7 @@
         options: {
           responsive: true,
           maintainAspectRatio: false,
-          animation: false,
+          animation: { duration: 450, easing: "easeOutQuart" },
           interaction: { mode: "index", intersect: false },
           plugins: {
             legend: {
@@ -1463,8 +1471,8 @@
             yEv: {
               type: "linear",
               position: "right",
-              suggestedMin: -10,
-              suggestedMax: 20,
+              min: -15,
+              max: 25,
               title: { display: true, text: "+EV (¢)", color: "#fbbf24", font: { size: 10 } },
               ticks: { color: "#fbbf24", font: { size: 10 } },
               grid: { drawOnChartArea: false }
@@ -1505,6 +1513,9 @@
 
       if (fairYes == null && askYes == null && askNo == null && rsi == null) return;
 
+      const sig = [fairYes, askYes, askNo, rsi, ev].join("|");
+      if (window._lastQuantSig === sig && window._quantHistory.labels.length > 0) return;
+      window._lastQuantSig = sig;
       const nowLabel = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
       const h = window._quantHistory;
       h.labels.push(nowLabel);
