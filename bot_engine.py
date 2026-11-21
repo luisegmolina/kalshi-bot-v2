@@ -364,7 +364,7 @@ class TradingBot:
         entry = pos["entry_cents"]
         contracts = pos["contracts"]
         current_bid = yes_bid if side == "yes" else no_bid
-        if current_bid is None:
+        if current_bid is None or int(current_bid) <= 0:
             return
 
         diff = current_bid - entry
