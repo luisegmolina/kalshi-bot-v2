@@ -207,6 +207,60 @@ def log_event(level: str, message: str):
         conn.commit()
 
 
+import threading
+import urllib.request
+
+def _send_phone_notification(mode: str, ticker: str, side: str, contracts: int, price_cents: int, cost_usd: float, reason: str):
+    topic = (os.getenv("NTFY_TOPIC") or "").strip()
+    if not topic:
+        return
+
+    side_up = str(side or "").upper()
+    is_sell = "(TP)" in side_up or "(SL)" in side_up
+    if "(TP)" in side_up:
+        title = f"TAKE PROFIT {ticker}"
+        tags = "white_check_mark,moneybag"
+        priority = "4"
+    elif "(SL)" in side_up:
+        title = f"STOP LOSS {ticker}"
+        tags = "rotating_light,chart_with_downwards_trend"
+        priority = "4"
+    else:
+        title = f"COMPRA {side_up} {ticker}"
+        tags = "chart_with_upwards_trend,zap"
+        priority = "3"
+
+    lines = [
+        f"Modo: {str(mode).upper()}",
+        f"Tipo: {'VENTA' if is_sell else 'COMPRA'} {side_up}",
+        f"Mercado: {ticker}",
+        f"Cantidad: {contracts} contratos @ {price_cents}c",
+    ]
+    if not is_sell:
+        lines.append(f"Costo: ${float(cost_usd):.2f} USD")
+    if reason:
+        lines.append(f"Detalle: {reason}")
+    body = "\n".join(lines).encode("utf-8")
+
+    def _post():
+        try:
+            req = urllib.request.Request(
+                f"https://ntfy.sh/{topic}",
+                data=body,
+                headers={
+                    "Title": title,
+                    "Priority": priority,
+                    "Tags": tags,
+                },
+                method="POST",
+            )
+            urllib.request.urlopen(req, timeout=5)
+        except Exception:
+            pass
+
+    threading.Thread(target=_post, daemon=True).start()
+
+
 def record_trade(
     mode: str,
     ticker: str,
@@ -238,6 +292,7 @@ def record_trade(
         placeholders = ", ".join("?" for _ in valid)
         conn.execute(f"INSERT INTO trades ({col_names}) VALUES ({placeholders})", list(valid.values()))
         conn.commit()
+    _send_phone_notification(mode, ticker, side, contracts, price_cents, cost_usd, reason)
 
 
 def get_recent_trades(limit: int = 25) -> list:
