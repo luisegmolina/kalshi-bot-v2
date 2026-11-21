@@ -244,7 +244,7 @@ async def _panel_pin_middleware(request: _PinRequest, call_next):
         return await call_next(request)
 
     path = request.url.path
-    if path in ("/pin", "/logout", "/health", "/favicon.ico"):
+    if path in ("/pin", "/logout", "/health", "/favicon.ico", "/sw.js"):
         return await call_next(request)
 
     cookie_val = request.cookies.get("kalshi_pin_auth", "")
@@ -284,3 +284,56 @@ async def _pin_logout():
     resp = _PinRedirect(url="/pin", status_code=303)
     resp.delete_cookie("kalshi_pin_auth")
     return resp
+
+# ================= WEB PUSH (SERVICE WORKER + SUSCRIPCIONES) =================
+from fastapi.responses import Response as _PushResp
+from database import save_push_subscription as _save_push_sub, delete_push_subscription as _del_push_sub
+
+_SW_JS = """self.addEventListener('push', function(event) {
+  let data = { title: 'Kalshi Quant Pro', body: 'Nueva operación ejecutada', url: '/' };
+  try { if (event.data) data = Object.assign(data, event.data.json()); } catch (_) {}
+  event.waitUntil(
+    self.registration.showNotification(data.title, {
+      body: data.body,
+      tag: 'kalshi-trade-' + Date.now(),
+      renotify: true,
+      vibrate: [180, 80, 180],
+      data: { url: data.url || '/' }
+    })
+  );
+});
+self.addEventListener('notificationclick', function(event) {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+  event.waitUntil(clients.openWindow(targetUrl));
+});
+"""
+
+@app.get("/sw.js")
+async def _service_worker():
+    return _PushResp(content=_SW_JS, media_type="application/javascript", headers={"Cache-Control": "no-cache"})
+
+@app.get("/api/push/vapid-key")
+async def _push_vapid_key():
+    return JSONResponse({"public_key": (os.getenv("VAPID_PUBLIC_KEY") or "").strip()})
+
+@app.post("/api/push/subscribe")
+async def _push_subscribe(request: Request):
+    body = await request.json()
+    endpoint = (body.get("endpoint") or "").strip()
+    keys = body.get("keys") or {}
+    p256dh = (keys.get("p256dh") or "").strip()
+    auth = (keys.get("auth") or "").strip()
+    if not (endpoint and p256dh and auth):
+        raise HTTPException(400, "Suscripción Web Push incompleta")
+    _save_push_sub(endpoint, p256dh, auth)
+    return JSONResponse({"ok": True})
+
+@app.post("/api/push/unsubscribe")
+async def _push_unsubscribe(request: Request):
+    body = await request.json()
+    endpoint = (body.get("endpoint") or "").strip()
+    if endpoint:
+        _del_push_sub(endpoint)
+    return JSONResponse({"ok": True})
+

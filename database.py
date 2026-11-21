@@ -167,6 +167,14 @@ def init_db():
                 message TEXT NOT NULL
             )
         """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS push_subscriptions (
+                endpoint TEXT PRIMARY KEY,
+                p256dh TEXT NOT NULL,
+                auth TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
         conn.commit()
 
 
@@ -293,6 +301,7 @@ def record_trade(
         conn.execute(f"INSERT INTO trades ({col_names}) VALUES ({placeholders})", list(valid.values()))
         conn.commit()
     _send_phone_notification(mode, ticker, side, contracts, price_cents, cost_usd, reason)
+    _send_web_push_all(mode, ticker, side, contracts, price_cents, cost_usd, reason)
 
 
 def get_recent_trades(limit: int = 25) -> list:
@@ -367,3 +376,79 @@ def clear_trades():
     with _conn() as conn:
         conn.execute("DELETE FROM trades")
         conn.commit()
+
+import json as _push_json
+
+def save_push_subscription(endpoint: str, p256dh: str, auth: str):
+    now = datetime.now(timezone.utc).isoformat()
+    with _conn() as conn:
+        conn.execute(
+            """INSERT INTO push_subscriptions (endpoint, p256dh, auth, created_at)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(endpoint) DO UPDATE SET p256dh=excluded.p256dh, auth=excluded.auth, created_at=excluded.created_at""",
+            (endpoint, p256dh, auth, now),
+        )
+        conn.commit()
+
+def delete_push_subscription(endpoint: str):
+    with _conn() as conn:
+        conn.execute("DELETE FROM push_subscriptions WHERE endpoint = ?", (endpoint,))
+        conn.commit()
+
+def get_push_subscriptions() -> list:
+    with _conn() as conn:
+        rows = conn.execute("SELECT endpoint, p256dh, auth FROM push_subscriptions").fetchall()
+        return [dict(r) for r in rows]
+
+def _send_web_push_all(mode: str, ticker: str, side: str, contracts: int, price_cents: int, cost_usd: float, reason: str):
+    vapid_priv = (os.getenv("VAPID_PRIVATE_KEY") or "").strip()
+    vapid_sub = (os.getenv("VAPID_SUBJECT") or "mailto:admin@kalshi-bot.local").strip()
+    if not vapid_priv:
+        return
+    subs = get_push_subscriptions()
+    if not subs:
+        return
+
+    side_up = str(side or "").upper()
+    is_sell = "(TP)" in side_up or "(SL)" in side_up
+    if "(TP)" in side_up:
+        title = f"✅ TAKE PROFIT · {ticker}"
+    elif "(SL)" in side_up:
+        title = f"🚨 STOP LOSS · {ticker}"
+    else:
+        title = f"⚡ COMPRA {side_up} · {ticker}"
+
+    lines = [
+        f"{str(mode).upper()} · {'VENTA' if is_sell else 'COMPRA'} {side_up}",
+        f"{contracts} ct @ {price_cents}¢" + ("" if is_sell else f" · Costo ${float(cost_usd):.2f}"),
+    ]
+    if reason:
+        lines.append(reason)
+    payload = _push_json.dumps({"title": title, "body": "\n".join(lines), "url": "/"})
+
+    def _worker():
+        try:
+            from pywebpush import webpush, WebPushException
+        except Exception:
+            return
+        for s in subs:
+            try:
+                webpush(
+                    subscription_info={
+                        "endpoint": s["endpoint"],
+                        "keys": {"p256dh": s["p256dh"], "auth": s["auth"]},
+                    },
+                    data=payload,
+                    vapid_private_key=vapid_priv,
+                    vapid_claims={"sub": vapid_sub},
+                    ttl=120,
+                )
+            except WebPushException as ex:
+                if ex.response is not None and ex.response.status_code in (404, 410):
+                    delete_push_subscription(s["endpoint"])
+            except Exception:
+                pass
+
+    import threading
+    threading.Thread(target=_worker, daemon=True).start()
+
