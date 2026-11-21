@@ -140,7 +140,7 @@ class KalshiClient:
         if side not in {"yes", "no"} or not (1 <= int(bid_cents) <= 99) or int(count) < 1:
             raise ValueError("Parámetros de orden de venta inválidos.")
         # Salida IOC al bid observado; no alterar silenciosamente el precio de ejecución.
-        exec_cents = int(bid_cents)
+        exec_cents = max(1, min(99, int(bid_cents) - max(0, int(slippage_cents or 0))))
 
         if side == "yes":
             book_side = "ask"
