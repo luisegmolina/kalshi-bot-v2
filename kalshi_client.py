@@ -80,20 +80,22 @@ class KalshiClient:
 
     async def place_limit_order(self, ticker: str, side: str, count: int, price_cents: int) -> dict:
         client_order_id = str(uuid.uuid4())
+        # +2c de margen para absorber movimiento de 1s (Kalshi llena al mejor precio disponible)
+        exec_cents = min(99, price_cents + 2)
 
         if side == "yes":
             book_side = "bid"
-            price_dollars = f"{price_cents / 100:.4f}"
+            price_dollars = f"{exec_cents / 100:.4f}"
         else:
             book_side = "ask"
-            price_dollars = f"{(100 - price_cents) / 100:.4f}"
+            price_dollars = f"{(100 - exec_cents) / 100:.4f}"
 
         payload = {
             "ticker": ticker,
             "side": book_side,
             "count": f"{count:.2f}",
             "price": price_dollars,
-            "time_in_force": "good_till_canceled",
+            "time_in_force": "immediate_or_cancel",
             "self_trade_prevention_type": "taker_at_cross",
             "client_order_id": client_order_id,
         }
