@@ -1489,11 +1489,19 @@
       initQuantChart();
       if (!window._quantChart || !data) return;
       const a = data.analysis || data.last_analysis || {};
-      const fairYes = a.fair_yes ?? a.fair_yes_cents ?? (a.fair_prob != null ? Math.round(Number(a.fair_prob) * 100) : null);
-      const askYes = a.yes_ask ?? data.yes_ask ?? null;
-      const askNo = a.no_ask ?? data.no_ask ?? null;
+      const fairYes = a.fair_yes ?? a.fair_yes_cents ?? (a.fair_prob != null ? Number(a.fair_prob) * 100 : null);
+      const fairNo = a.fair_no ?? a.fair_no_cents ?? (fairYes != null ? 100 - Number(fairYes) : null);
+      const evYes = a.ev_yes ?? a.edge_yes ?? a.yes_ev ?? a.yes_edge ?? null;
+      const evNo = a.ev_no ?? a.edge_no ?? a.no_ev ?? a.no_edge ?? null;
+      let ev = a.ev_cents ?? a.edge_cents ?? a.best_ev ?? a.edge ?? null;
+      if (ev == null && (evYes != null || evNo != null)) {
+        ev = Math.max(evYes != null ? Number(evYes) : -999, evNo != null ? Number(evNo) : -999);
+      }
+      let askYes = a.yes_ask ?? a.ask_yes ?? data.yes_ask ?? null;
+      let askNo = a.no_ask ?? a.ask_no ?? data.no_ask ?? null;
+      if (askYes == null && fairYes != null && evYes != null) askYes = Math.max(0, Math.min(100, Number(fairYes) - Number(evYes)));
+      if (askNo == null && fairNo != null && evNo != null) askNo = Math.max(0, Math.min(100, Number(fairNo) - Number(evNo)));
       const rsi = a.rsi ?? null;
-      const ev = a.ev_cents ?? a.edge_cents ?? a.best_ev ?? null;
 
       if (fairYes == null && askYes == null && askNo == null && rsi == null) return;
 
@@ -1516,7 +1524,8 @@
       if (meta) {
         const parts = [];
         if (a.ticker || data.ticker) parts.push(a.ticker || data.ticker);
-        if (a.btc_price || a.spot_price) parts.push("BTC $" + Number(a.btc_price || a.spot_price).toLocaleString("en-US", { maximumFractionDigits: 2 }));
+        const spot = a.btc_price ?? a.spot_price ?? a.spot ?? a.price ?? a.brti;
+        if (spot) parts.push("BTC $" + Number(spot).toLocaleString("en-US", { maximumFractionDigits: 2 }));
         if (a.target_price || a.strike_price) parts.push("Target $" + Number(a.target_price || a.strike_price).toLocaleString("en-US", { maximumFractionDigits: 2 }));
         if (a.regime) parts.push(a.regime);
         meta.textContent = parts.length ? parts.join(" • ") : "Actualizando cada ciclo en vivo";
