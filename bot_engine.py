@@ -293,7 +293,7 @@ class TradingBot:
                 log_event("WARN", "Suscripción vencida o cuenta suspendida. Bot detenido automáticamente.", user_id=self.user_id)
                 break
             cfg = get_config(self.user_id)
-            interval = max(3, int(cfg.get("poll_interval_sec", 5)))
+            interval = max(1, int(cfg.get("poll_interval_sec", 5)))
             try:
                 await self._tick(cfg)
                 errors = 0

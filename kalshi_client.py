@@ -113,7 +113,7 @@ class KalshiClient:
         if side not in {"yes", "no"} or not (1 <= int(price_cents) <= 99) or int(count) < 1:
             raise ValueError("Parámetros de orden de compra inválidos.")
         # Sin slippage oculto: el límite enviado coincide con el precio validado por riesgo.
-        exec_cents = min(99, int(price_cents) + 4)
+        exec_cents = max(1, min(99, int(price_cents)))
 
         if side == "yes":
             book_side = "bid"

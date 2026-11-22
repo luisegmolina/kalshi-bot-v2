@@ -512,7 +512,7 @@ async def update_config(
         "min_price_cents": min_price_cents, "max_price_cents": max_price_cents,
         "min_minutes_left": min_minutes_left, "max_minutes_left": max_minutes_left,
         "contracts_per_trade": contracts_per_trade, "max_daily_spend_usd": max_daily_spend_usd,
-        "max_trades_per_market": max_trades_per_market, "poll_interval_sec": poll_interval_sec,
+        "max_trades_per_market": max_trades_per_market, "poll_interval_sec": max(1, int(poll_interval_sec)),
         "min_edge_cents": min_edge_cents, "max_spread_cents": max_spread_cents,
         "use_kelly": use_kelly, "kelly_fraction": kelly_fraction, "min_atr_pct": min_atr_pct,
         "max_daily_loss_usd": max_daily_loss_usd, "reentry_cooldown_sec": reentry_cooldown_sec,
