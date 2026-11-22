@@ -1,88 +1,293 @@
+import csv
+import hashlib
+import hmac
+import io
+import os
+from fastapi import FastAPI, Request, Form, Depends, HTTPException
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse, Response
+from fastapi.templating import Jinja2Templates
+from database import (
+    init_db,
+    authenticate_user,
+    create_user,
+    get_user_by_id,
+    list_users,
+    is_subscription_active,
+    subscription_days_left,
+    extend_user_subscription,
+    set_user_active,
+    get_config,
+    save_config,
+    get_recent_trades,
+    clear_trades,
+    get_recent_logs,
+    clear_logs,
+    get_today_spend,
+    get_analytics_summary,
+    get_all_trades_for_csv,
+    save_push_subscription,
+    delete_push_subscription,
+)
+from bot_engine import bot_manager
+
 
 def get_app_version() -> str:
     try:
         with open("version.txt", "r", encoding="utf-8") as f:
-            return f.read().strip() or "2.1"
+            return f.read().strip() or "3.0-SaaS"
     except Exception:
-        return "2.1"
+        return "3.0-SaaS"
 
-import os
-import secrets
-from fastapi import FastAPI, Request, Form, Depends, HTTPException, status
-from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
-from fastapi.security import HTTPBasic, HTTPBasicCredentials
-from fastapi.templating import Jinja2Templates
-from database import init_db, get_config, save_config, get_recent_trades, clear_trades, get_recent_logs, clear_logs, get_today_spend
-from bot_engine import bot
 
-init_db()
-
-app = FastAPI(title="Kalshi Auto-Trading Bot v2")
-templates = Jinja2Templates(directory="templates")
-security = HTTPBasic()
-
-ADMIN_USER = os.getenv("ADMIN_USER", "")
-ADMIN_PASS = os.getenv("ADMIN_PASS", "")
-
-if not ADMIN_USER or not ADMIN_PASS:
-    raise RuntimeError("Configura ADMIN_USER y ADMIN_PASS como variables de entorno antes de iniciar el panel.")
+ADMIN_PASS = (os.getenv("ADMIN_PASS") or "").strip()
 if len(ADMIN_PASS) < 12:
     raise RuntimeError("ADMIN_PASS debe tener al menos 12 caracteres.")
 
+SECRET_KEY = (os.getenv("SECRET_KEY") or ADMIN_PASS).encode("utf-8")
+FREE_TRIAL_DAYS = int(os.getenv("FREE_TRIAL_DAYS", "0") or 0)
 
-def verify_admin(credentials: HTTPBasicCredentials = Depends(security)):
-    ok_user = secrets.compare_digest(credentials.username, ADMIN_USER)
-    ok_pass = secrets.compare_digest(credentials.password, ADMIN_PASS)
-    if not (ok_user and ok_pass):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Credenciales inválidas",
-            headers={"WWW-Authenticate": "Basic"},
-        )
-    return credentials.username
+init_db()
+app = FastAPI(title="Kalshi Quant Pro SaaS")
+templates = Jinja2Templates(directory="templates")
 
+
+def _sign_session(user_id: int) -> str:
+    uid_str = str(int(user_id))
+    sig = hmac.new(SECRET_KEY, f"session::{uid_str}".encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{uid_str}.{sig}"
+
+
+def _verify_session(cookie_val: str) -> int | None:
+    if not cookie_val or "." not in cookie_val:
+        return None
+    uid_str, sig = cookie_val.split(".", 1)
+    expected = hmac.new(SECRET_KEY, f"session::{uid_str}".encode("utf-8"), hashlib.sha256).hexdigest()
+    if hmac.compare_digest(sig, expected) and uid_str.isdigit():
+        return int(uid_str)
+    return None
+
+
+def get_current_user(request: Request) -> dict:
+    uid = _verify_session(request.cookies.get("kalshi_session", ""))
+    user = get_user_by_id(uid) if uid else None
+    if not user or not int(user.get("is_active") or 0):
+        raise HTTPException(status_code=401, detail="Sesión requerida")
+    return user
+
+
+def require_admin(user: dict = Depends(get_current_user)) -> dict:
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Solo Super Admin")
+    return user
+
+
+def _auth_page(title: str, action: str, btn_text: str, alt_link: str, alt_text: str, error: str = "") -> str:
+    err_html = f'<div class="rounded-xl bg-rose-500/15 border border-rose-400/30 text-rose-300 text-xs px-3 py-2">{error}</div>' if error else ""
+    return f"""<!DOCTYPE html>
+<html lang="es"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{title} · Kalshi Quant Pro</title><script src="https://cdn.tailwindcss.com"></script></head>
+<body class="min-h-screen bg-[#04070f] text-slate-100 flex items-center justify-center p-4">
+  <form method="post" action="{action}" class="w-full max-w-sm rounded-3xl border border-white/10 bg-slate-900/85 backdrop-blur-xl p-6 shadow-2xl space-y-4">
+    <div class="text-center space-y-1">
+      <div class="text-2xl">⚡</div>
+      <h1 class="text-xl font-bold text-white">{title}</h1>
+      <p class="text-xs text-slate-400">Kalshi Quant Pro · Plataforma de Trading</p>
+    </div>
+    {err_html}
+    <div class="space-y-2.5">
+      <input type="text" name="email" required placeholder="Correo o usuario" class="w-full bg-slate-950/80 border border-white/15 rounded-xl px-3.5 py-2.5 text-sm text-white outline-none focus:border-emerald-400" />
+      <input type="password" name="password" required minlength="8" placeholder="Contraseña (mín. 8 caracteres)" class="w-full bg-slate-950/80 border border-white/15 rounded-xl px-3.5 py-2.5 text-sm text-white outline-none focus:border-emerald-400" />
+    </div>
+    <button type="submit" class="w-full bg-gradient-to-r from-emerald-500 to-sky-500 hover:from-emerald-400 hover:to-sky-400 text-slate-950 font-bold text-sm py-3 rounded-xl transition cursor-pointer">{btn_text}</button>
+    <p class="text-center text-xs text-slate-400"><a href="{alt_link}" class="text-sky-300 hover:underline">{alt_text}</a></p>
+  </form>
+</body></html>"""
+
+
+@app.get("/login", response_class=HTMLResponse)
+async def login_get():
+    return HTMLResponse(_auth_page("Iniciar Sesión", "/login", "Entrar al Panel", "/register", "¿No tienes cuenta? Regístrate"))
+
+
+@app.post("/login")
+async def login_post(email: str = Form(...), password: str = Form(...)):
+    user = authenticate_user(email, password)
+    if not user:
+        return HTMLResponse(_auth_page("Iniciar Sesión", "/login", "Entrar al Panel", "/register", "¿No tienes cuenta? Regístrate", "Credenciales incorrectas."), status_code=401)
+    if not int(user.get("is_active") or 0):
+        return HTMLResponse(_auth_page("Iniciar Sesión", "/login", "Entrar al Panel", "/register", "¿No tienes cuenta? Regístrate", "Cuenta suspendida. Contacta al administrador."), status_code=403)
+    resp = RedirectResponse("/", status_code=303)
+    resp.set_cookie("kalshi_session", _sign_session(user["id"]), httponly=True, samesite="lax", max_age=60 * 60 * 24 * 14)
+    return resp
+
+
+@app.get("/register", response_class=HTMLResponse)
+async def register_get():
+    return HTMLResponse(_auth_page("Crear Cuenta", "/register", "Registrarme", "/login", "¿Ya tienes cuenta? Inicia sesión"))
+
+
+@app.post("/register")
+async def register_post(email: str = Form(...), password: str = Form(...)):
+    plan = "trial" if FREE_TRIAL_DAYS > 0 else "pending"
+    user = create_user(email, password, role="user", plan=plan, days=FREE_TRIAL_DAYS)
+    if not user:
+        return HTMLResponse(_auth_page("Crear Cuenta", "/register", "Registrarme", "/login", "¿Ya tienes cuenta? Inicia sesión", "Ese correo ya está registrado o la contraseña es muy corta."), status_code=400)
+    resp = RedirectResponse("/", status_code=303)
+    resp.set_cookie("kalshi_session", _sign_session(user["id"]), httponly=True, samesite="lax", max_age=60 * 60 * 24 * 14)
+    return resp
+
+
+@app.get("/logout")
+async def logout():
+    resp = RedirectResponse("/login", status_code=303)
+    resp.delete_cookie("kalshi_session")
+    return resp
+
+
+# ================= PANEL SUPER ADMIN =================
+
+@app.get("/admin", response_class=HTMLResponse)
+async def admin_panel(user: dict = Depends(require_admin)):
+    users = list_users()
+    running = bot_manager.running_ids()
+    rows_html = []
+    for u in users:
+        uid = u["id"]
+        sub_ok = is_subscription_active(u)
+        days = subscription_days_left(u)
+        days_lbl = "∞ Vitalicio" if days is None else (f"{days} días" if sub_ok else "Vencida")
+        bot_badge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300">ONLINE</span>' if uid in running else '<span class="px-2 py-0.5 rounded-full text-[10px] bg-white/10 text-slate-400">OFF</span>'
+        sub_badge = f'<span class="px-2 py-0.5 rounded-full text-[10px] font-bold {"bg-emerald-500/15 text-emerald-300" if sub_ok else "bg-rose-500/15 text-rose-300"}">{u["plan"].upper()} · {days_lbl}</span>'
+        actions = "" if u["role"] == "admin" else f"""
+          <form method="post" action="/admin/users/{uid}/extend" class="inline"><input type="hidden" name="plan" value="monthly"/><input type="hidden" name="days" value="30"/><button class="px-2 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 text-sky-300 text-[11px] font-semibold">+30d Mensual</button></form>
+          <form method="post" action="/admin/users/{uid}/extend" class="inline"><input type="hidden" name="plan" value="annual"/><input type="hidden" name="days" value="365"/><button class="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 text-[11px] font-semibold">+365d Anual</button></form>
+          <form method="post" action="/admin/users/{uid}/toggle" class="inline"><button class="px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 text-amber-300 text-[11px] font-semibold">{'Suspender' if u['is_active'] else 'Activar'}</button></form>
+          <form method="post" action="/admin/users/{uid}/stop-bot" class="inline"><button class="px-2 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 text-[11px] font-semibold">Stop Bot</button></form>
+        """
+        rows_html.append(f'<tr class="border-b border-white/5"><td class="py-3 pr-3 font-mono text-slate-400">#{uid}</td><td class="py-3 pr-3 font-semibold text-white">{u["email"]}</td><td class="py-3 pr-3">{sub_badge}</td><td class="py-3 pr-3">{bot_badge}</td><td class="py-3 flex flex-wrap gap-1.5">{actions}</td></tr>')
+
+    html = f"""<!DOCTYPE html>
+<html lang="es"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Super Admin · Kalshi Quant Pro</title><script src="https://cdn.tailwindcss.com"></script></head>
+<body class="min-h-screen bg-[#04070f] text-slate-100 p-4 sm:p-8">
+  <div class="max-w-5xl mx-auto space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 class="text-2xl font-bold text-white">👑 Panel Super Admin</h1>
+        <p class="text-xs text-slate-400">Usuarios registrados: {len(users)} · Bots activos ahora: {len(running)}</p>
+      </div>
+      <div class="flex gap-2">
+        <a href="/" class="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold">← Volver a mi Bot</a>
+        <a href="/logout" class="px-4 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 text-xs font-semibold">Salir</a>
+      </div>
+    </div>
+
+    <form method="post" action="/admin/users/create" class="rounded-2xl border border-white/10 bg-slate-900/70 p-4 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+      <div><label class="block text-[11px] text-slate-400 mb-1">Email del cliente</label><input name="email" required class="w-full bg-slate-950 border border-white/15 rounded-xl px-3 py-2 text-xs text-white" placeholder="cliente@correo.com"/></div>
+      <div><label class="block text-[11px] text-slate-400 mb-1">Contraseña inicial</label><input name="password" required minlength="8" class="w-full bg-slate-950 border border-white/15 rounded-xl px-3 py-2 text-xs text-white" placeholder="Mínimo 8 caracteres"/></div>
+      <div><label class="block text-[11px] text-slate-400 mb-1">Plan inicial</label>
+        <select name="plan" class="w-full bg-slate-950 border border-white/15 rounded-xl px-3 py-2 text-xs text-white">
+          <option value="monthly">Mensual (30 días)</option>
+          <option value="annual">Anual (365 días)</option>
+          <option value="trial">Prueba (7 días)</option>
+        </select>
+      </div>
+      <button type="submit" class="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs py-2.5 rounded-xl cursor-pointer">+ Crear Cliente</button>
+    </form>
+
+    <div class="rounded-2xl border border-white/10 bg-slate-900/70 p-4 overflow-x-auto">
+      <table class="w-full text-left text-xs">
+        <thead class="text-slate-400 border-b border-white/10"><tr><th class="py-2 pr-3">ID</th><th class="py-2 pr-3">Usuario</th><th class="py-2 pr-3">Suscripción</th><th class="py-2 pr-3">Bot</th><th class="py-2">Acciones</th></tr></thead>
+        <tbody>{''.join(rows_html)}</tbody>
+      </table>
+    </div>
+  </div>
+</body></html>"""
+    return HTMLResponse(html)
+
+
+@app.post("/admin/users/create")
+async def admin_create_user(_: dict = Depends(require_admin), email: str = Form(...), password: str = Form(...), plan: str = Form("monthly")):
+    days = 365 if plan == "annual" else (7 if plan == "trial" else 30)
+    create_user(email, password, role="user", plan=plan, days=days)
+    return RedirectResponse("/admin", status_code=303)
+
+
+@app.post("/admin/users/{uid}/extend")
+async def admin_extend_user(uid: int, _: dict = Depends(require_admin), plan: str = Form("monthly"), days: int = Form(30)):
+    extend_user_subscription(uid, plan, days)
+    return RedirectResponse("/admin", status_code=303)
+
+
+@app.post("/admin/users/{uid}/toggle")
+async def admin_toggle_user(uid: int, _: dict = Depends(require_admin)):
+    u = get_user_by_id(uid)
+    if u and u["role"] != "admin":
+        new_state = not bool(u["is_active"])
+        set_user_active(uid, new_state)
+        if not new_state:
+            bot_manager.get_bot(uid).stop("Cuenta suspendida por administrador.")
+    return RedirectResponse("/admin", status_code=303)
+
+
+@app.post("/admin/users/{uid}/stop-bot")
+async def admin_stop_bot(uid: int, _: dict = Depends(require_admin)):
+    bot_manager.get_bot(uid).stop("Detenido por administrador.")
+    return RedirectResponse("/admin", status_code=303)
+
+
+# ================= DASHBOARD Y APIs POR USUARIO =================
 
 @app.get("/", response_class=HTMLResponse)
-async def dashboard(request: Request, _: str = Depends(verify_admin)):
-    cfg = get_config()
+async def dashboard(request: Request):
+    uid = _verify_session(request.cookies.get("kalshi_session", ""))
+    user = get_user_by_id(uid) if uid else None
+    if not user or not int(user.get("is_active") or 0):
+        return RedirectResponse("/login", status_code=303)
+    b = bot_manager.get_bot(user["id"])
+    cfg = get_config(user["id"])
     return templates.TemplateResponse("index.html", {
         "request": request,
-            "app_version": get_app_version(),
+        "app_version": get_app_version(),
+        "user": user,
+        "sub_active": is_subscription_active(user),
+        "sub_days_left": subscription_days_left(user),
         "cfg": cfg,
-        "running": bot.running,
-        "balance": bot.last_balance,
-        "market_info": bot.last_market_info,
-        "analysis": bot.last_analysis,
-        "today_spend": get_today_spend(cfg["mode"]),
-        "trades": get_recent_trades(),
-        "logs": get_recent_logs(),
-        "open_positions": list(bot.open_positions.items()) if isinstance(bot.open_positions, dict) else [],
+        "running": b.running,
+        "balance": b.last_balance,
+        "market_info": b.last_market_info,
+        "analysis": b.last_analysis,
+        "today_spend": get_today_spend(cfg["mode"], user_id=user["id"]),
+        "trades": get_recent_trades(user_id=user["id"]),
+        "logs": get_recent_logs(user_id=user["id"]),
+        "open_positions": list(b.open_positions.items()),
         "allow_live": os.getenv("ALLOW_LIVE_TRADING", "0") == "1",
     })
 
 
 @app.get("/api/live")
-async def api_live(_: str = Depends(verify_admin)):
-    cfg = get_config()
-    trades = [dict(t) if not isinstance(t, dict) else t for t in get_recent_trades()]
-    logs = [dict(l) if not isinstance(l, dict) else l for l in get_recent_logs()]
+async def api_live(user: dict = Depends(get_current_user)):
+    uid = user["id"]
+    b = bot_manager.get_bot(uid)
+    cfg = get_config(uid)
     return JSONResponse({
-        "running": bot.running,
-        "balance": bot.last_balance,
-        "market_info": bot.last_market_info,
-        "analysis": bot.last_analysis,
-        "today_spend": get_today_spend(cfg["mode"]),
-        "trades": trades,
-        "logs": logs,
-        "open_positions": [{"ticker": k, **v} for k, v in bot.open_positions.items()] if isinstance(bot.open_positions, dict) else [],
-        "market_data": getattr(bot, "last_market_data", {}),
+        "running": b.running,
+        "balance": b.last_balance,
+        "market_info": b.last_market_info,
+        "analysis": b.last_analysis,
+        "today_spend": get_today_spend(cfg["mode"], user_id=uid),
+        "trades": get_recent_trades(user_id=uid),
+        "logs": get_recent_logs(user_id=uid),
+        "open_positions": [{"ticker": k, **v} for k, v in b.open_positions.items()],
+        "market_data": b.last_market_data,
         "allow_live": os.getenv("ALLOW_LIVE_TRADING", "0") == "1",
+        "sub_active": is_subscription_active(user),
     })
 
 
 @app.post("/config")
 async def update_config(
-    _: str = Depends(verify_admin),
+    user: dict = Depends(get_current_user),
     mode: str = Form(...),
     tp_cents: int = Form(0),
     sl_cents: int = Form(0),
@@ -113,284 +318,142 @@ async def update_config(
     trade_start_hour: int = Form(0),
     trade_end_hour: int = Form(23),
 ):
-    # Validación del lado servidor: los límites HTML se pueden omitir.
     if mode not in {"demo", "live"}:
         raise HTTPException(422, "Modo inválido.")
-    if strategy_mode not in {"pro_context", "round_winner", "auto_hybrid", "auto_trend", "auto_reversion", "manual", "copilot_manual"}:
+    if strategy_mode not in {"pro_context", "round_winner", "copilot_manual", "auto_hybrid", "auto_trend", "auto_reversion", "manual"}:
         raise HTTPException(422, "Estrategia inválida.")
-    if side not in {"yes", "no"}:
-        raise HTTPException(422, "Lado inválido.")
-    if not series_ticker.strip() or len(series_ticker.strip()) > 80:
-        raise HTTPException(422, "Ticker de serie inválido.")
-    if not (1 <= min_price_cents <= max_price_cents <= 99):
-        raise HTTPException(422, "Rango de precios inválido (1–99 y mínimo ≤ máximo).")
-    if not (0 <= min_minutes_left <= max_minutes_left <= 1440):
-        raise HTTPException(422, "Ventana de minutos inválida.")
-    if not (1 <= contracts_per_trade <= 10000):
-        raise HTTPException(422, "Número de contratos inválido.")
-    if not (0.01 <= max_daily_spend_usd <= 1_000_000):
-        raise HTTPException(422, "Límite diario inválido.")
-    if not (1 <= max_trades_per_market <= 100):
-        raise HTTPException(422, "Límite de operaciones por mercado inválido.")
-    if not (3 <= poll_interval_sec <= 3600):
-        raise HTTPException(422, "Intervalo de escaneo inválido.")
-    if not (0 <= tp_cents <= 99 and 0 <= sl_cents <= 99):
-        raise HTTPException(422, "Take Profit / Stop Loss inválido.")
-    if not (0 <= min_edge_cents <= 99 and 0 <= max_spread_cents <= 99):
-        raise HTTPException(422, "Edge / spread inválido.")
-    if not (0.05 <= kelly_fraction <= 0.50 and 0 <= min_atr_pct <= 10):
-        raise HTTPException(422, "Parámetros cuantitativos inválidos.")
-    if not (0 <= rsi_oversold < rsi_overbought <= 100):
-        raise HTTPException(422, "Los umbrales RSI deben cumplir sobreventa < sobrecompra.")
-    current = get_config()
-    updates = {
-        "tp_cents": tp_cents,
-        "sl_cents": sl_cents,
-        "mode": mode,
+    current = get_config(user["id"])
+    save_config({
+        "tp_cents": tp_cents, "sl_cents": sl_cents, "mode": mode,
         "api_key_id": api_key_id.strip(),
         "private_key_pem": private_key_pem.strip() if private_key_pem.strip() else current["private_key_pem"],
-        "series_ticker": series_ticker.upper().strip(),
-        "strategy_mode": strategy_mode,
-        "side": side,
-        "rsi_overbought": rsi_overbought,
-        "rsi_oversold": rsi_oversold,
-        "min_price_cents": min_price_cents,
-        "max_price_cents": max_price_cents,
-        "min_minutes_left": min_minutes_left,
-        "max_minutes_left": max_minutes_left,
-        "contracts_per_trade": contracts_per_trade,
-        "max_daily_spend_usd": max_daily_spend_usd,
-        "max_trades_per_market": max_trades_per_market,
-        "poll_interval_sec": poll_interval_sec,
-        "min_edge_cents": min_edge_cents,
-        "max_spread_cents": max_spread_cents,
-        "use_kelly": use_kelly,
-        "kelly_fraction": kelly_fraction,
-        "min_atr_pct": min_atr_pct,
-        "max_daily_loss_usd": max_daily_loss_usd,
-        "reentry_cooldown_sec": reentry_cooldown_sec,
-        "maker_entry": maker_entry,
-        "maker_timeout_sec": maker_timeout_sec,
-        "trade_start_hour": trade_start_hour,
-        "trade_end_hour": trade_end_hour,
-    }
-    save_config(updates)
+        "series_ticker": series_ticker.upper().strip(), "strategy_mode": strategy_mode, "side": side,
+        "rsi_overbought": rsi_overbought, "rsi_oversold": rsi_oversold,
+        "min_price_cents": min_price_cents, "max_price_cents": max_price_cents,
+        "min_minutes_left": min_minutes_left, "max_minutes_left": max_minutes_left,
+        "contracts_per_trade": contracts_per_trade, "max_daily_spend_usd": max_daily_spend_usd,
+        "max_trades_per_market": max_trades_per_market, "poll_interval_sec": poll_interval_sec,
+        "min_edge_cents": min_edge_cents, "max_spread_cents": max_spread_cents,
+        "use_kelly": use_kelly, "kelly_fraction": kelly_fraction, "min_atr_pct": min_atr_pct,
+        "max_daily_loss_usd": max_daily_loss_usd, "reentry_cooldown_sec": reentry_cooldown_sec,
+        "maker_entry": maker_entry, "maker_timeout_sec": maker_timeout_sec,
+        "trade_start_hour": trade_start_hour, "trade_end_hour": trade_end_hour,
+    }, user_id=user["id"])
     return RedirectResponse("/", status_code=303)
 
 
 @app.post("/start")
-async def start_bot(_: str = Depends(verify_admin)):
-    cfg = get_config()
+async def start_bot(user: dict = Depends(get_current_user)):
+    if not is_subscription_active(user):
+        raise HTTPException(402, "Tu suscripción venció o está pendiente. Activa un plan mensual o anual para iniciar el bot.")
+    cfg = get_config(user["id"])
     if cfg.get("mode") == "live" and os.getenv("ALLOW_LIVE_TRADING") != "1":
-        raise HTTPException(403, "Trading LIVE bloqueado por seguridad. Define ALLOW_LIVE_TRADING=1 tras validar DEMO.")
-    bot.start()
+        raise HTTPException(403, "Trading LIVE bloqueado en el servidor.")
+    bot_manager.get_bot(user["id"]).start()
     return RedirectResponse("/", status_code=303)
 
 
 @app.post("/stop")
-async def stop_bot(_: str = Depends(verify_admin)):
-    bot.stop()
+async def stop_bot(user: dict = Depends(get_current_user)):
+    bot_manager.get_bot(user["id"]).stop()
     return RedirectResponse("/", status_code=303)
 
 
 @app.post("/kill")
-async def kill_bot(_: str = Depends(verify_admin)):
-    await bot.kill_switch()
+async def kill_bot(user: dict = Depends(get_current_user)):
+    await bot_manager.get_bot(user["id"]).kill_switch()
     return RedirectResponse("/", status_code=303)
 
 
 @app.post("/logs/clear")
-async def api_clear_logs(_: str = Depends(verify_admin)):
-    clear_logs()
+async def api_clear_logs(user: dict = Depends(get_current_user)):
+    clear_logs(user_id=user["id"])
     return JSONResponse({"ok": True})
 
 
 @app.post("/trades/clear")
-async def api_clear_trades(_: str = Depends(verify_admin)):
-    clear_trades()
+async def api_clear_trades(user: dict = Depends(get_current_user)):
+    clear_trades(user_id=user["id"])
     return JSONResponse({"ok": True})
 
 
-# ================= BLOQUEO POR PIN (SITE GATE) =================
-import os as _pin_os
-import hmac as _pin_hmac
-import hashlib as _pin_hashlib
-from fastapi import Request as _PinRequest, Form as _PinForm
-from fastapi.responses import HTMLResponse as _PinHTML, RedirectResponse as _PinRedirect, JSONResponse as _PinJSON
-
-def _pin_cookie_token(pin: str) -> str:
-    return _pin_hashlib.sha256(f"kalshi-pin-gate::{pin}".encode("utf-8")).hexdigest()
-
-def _render_pin_page(error: str = "") -> str:
-    err_html = f'<div class="rounded-xl bg-rose-500/15 border border-rose-400/30 text-rose-300 text-xs px-3 py-2">{error}</div>' if error else ""
-    return f"""<!DOCTYPE html>
-<html lang="es">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#04070f" />
-  <title>Acceso Privado · Kalshi Quant Pro</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-</head>
-<body class="min-h-screen bg-[#04070f] text-slate-100 flex items-center justify-center p-4">
-  <form method="post" action="/pin" class="w-full max-w-xs rounded-3xl border border-white/10 bg-slate-900/80 backdrop-blur-xl p-6 shadow-2xl shadow-black/60 space-y-4">
-    <div class="text-center space-y-1">
-      <div class="text-2xl">🔐</div>
-      <h1 class="text-lg font-bold text-white tracking-tight">Kalshi Quant Pro</h1>
-      <p class="text-xs text-slate-400">Ingresa tu PIN de acceso privado</p>
-    </div>
-    {err_html}
-    <input type="password" name="pin" inputmode="numeric" autocomplete="current-password" autofocus required
-      placeholder="••••"
-      class="w-full text-center tracking-[0.4em] text-xl font-mono bg-slate-950/80 border border-white/15 rounded-2xl px-4 py-3 text-white outline-none focus:border-emerald-400/70" />
-    <button type="submit" class="w-full bg-gradient-to-r from-emerald-500 to-sky-500 hover:from-emerald-400 hover:to-sky-400 text-slate-950 font-bold text-sm py-3 rounded-2xl transition cursor-pointer">
-      Desbloquear panel
-    </button>
-  </form>
-</body>
-</html>"""
-
-@app.middleware("http")
-async def _panel_pin_middleware(request: _PinRequest, call_next):
-    expected_pin = (_pin_os.getenv("PANEL_PIN") or "").strip()
-    if not expected_pin:
-        return await call_next(request)
-
-    path = request.url.path
-    if path in ("/pin", "/logout", "/health", "/favicon.ico", "/sw.js"):
-        return await call_next(request)
-
-    cookie_val = request.cookies.get("kalshi_pin_auth", "")
-    expected_token = _pin_cookie_token(expected_pin)
-    if cookie_val and _pin_hmac.compare_digest(cookie_val, expected_token):
-        return await call_next(request)
-
-    if path.startswith("/api/"):
-        return _PinJSON({"detail": "PIN requerido"}, status_code=401)
-    return _PinRedirect(url="/pin", status_code=303)
-
-@app.get("/pin", response_class=_PinHTML)
-async def _pin_get():
-    if not (_pin_os.getenv("PANEL_PIN") or "").strip():
-        return _PinRedirect(url="/", status_code=303)
-    return _PinHTML(_render_pin_page())
-
-@app.post("/pin")
-async def _pin_post(pin: str = _PinForm("")):
-    expected_pin = (_pin_os.getenv("PANEL_PIN") or "").strip()
-    if not expected_pin:
-        return _PinRedirect(url="/", status_code=303)
-    if _pin_hmac.compare_digest(pin.strip(), expected_pin):
-        resp = _PinRedirect(url="/", status_code=303)
-        resp.set_cookie(
-            key="kalshi_pin_auth",
-            value=_pin_cookie_token(expected_pin),
-            httponly=True,
-            samesite="lax",
-            max_age=60 * 60 * 24 * 14,
-        )
-        return resp
-    return _PinHTML(_render_pin_page("PIN incorrecto. Intenta de nuevo."), status_code=401)
-
-@app.get("/logout")
-async def _pin_logout():
-    resp = _PinRedirect(url="/pin", status_code=303)
-    resp.delete_cookie("kalshi_pin_auth")
-    return resp
-
-# ================= WEB PUSH (SERVICE WORKER + SUSCRIPCIONES) =================
-from fastapi.responses import Response as _PushResp
-from database import save_push_subscription as _save_push_sub, delete_push_subscription as _del_push_sub
-
-_SW_JS = """self.addEventListener('push', function(event) {
-  let data = { title: 'Kalshi Quant Pro', body: 'Nueva operación ejecutada', url: '/' };
-  try { if (event.data) data = Object.assign(data, event.data.json()); } catch (_) {}
-  event.waitUntil(
-    self.registration.showNotification(data.title, {
-      body: data.body,
-      tag: 'kalshi-trade-' + Date.now(),
-      renotify: true,
-      vibrate: [180, 80, 180],
-      data: { url: data.url || '/' }
-    })
-  );
-});
-self.addEventListener('notificationclick', function(event) {
-  event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || '/';
-  event.waitUntil(clients.openWindow(targetUrl));
-});
-"""
-
-@app.get("/sw.js")
-async def _service_worker():
-    return _PushResp(content=_SW_JS, media_type="application/javascript", headers={"Cache-Control": "no-cache"})
-
-@app.get("/api/push/vapid-key")
-async def _push_vapid_key():
-    return JSONResponse({"public_key": (os.getenv("VAPID_PUBLIC_KEY") or "").strip()})
-
-@app.post("/api/push/subscribe")
-async def _push_subscribe(request: Request):
+@app.post("/api/manual/buy")
+async def api_manual_buy(request: Request, user: dict = Depends(get_current_user)):
+    if not is_subscription_active(user):
+        return JSONResponse({"ok": False, "error": "Suscripción vencida. Renueva tu plan para operar."}, status_code=402)
     body = await request.json()
-    endpoint = (body.get("endpoint") or "").strip()
-    keys = body.get("keys") or {}
-    p256dh = (keys.get("p256dh") or "").strip()
-    auth = (keys.get("auth") or "").strip()
-    if not (endpoint and p256dh and auth):
-        raise HTTPException(400, "Suscripción Web Push incompleta")
-    _save_push_sub(endpoint, p256dh, auth)
-    return JSONResponse({"ok": True})
+    res = await bot_manager.get_bot(user["id"]).manual_buy(body.get("side"), body.get("contracts"))
+    return JSONResponse(res, status_code=(200 if res.get("ok") else 400))
 
-@app.post("/api/push/unsubscribe")
-async def _push_unsubscribe(request: Request):
-    body = await request.json()
-    endpoint = (body.get("endpoint") or "").strip()
-    if endpoint:
-        _del_push_sub(endpoint)
-    return JSONResponse({"ok": True})
-
-# ================= PRO: FLATTEN, ANALYTICS & CSV EXPORT =================
-import csv as _csv, io as _io
-from fastapi.responses import Response as _ProResp
-from database import get_analytics_summary as _get_analytics, get_all_trades_for_csv as _get_csv_trades
-
-@app.get("/api/analytics")
-async def _api_analytics(_: str = Depends(verify_admin)):
-    cfg = get_config()
-    return JSONResponse(_get_analytics(cfg["mode"]))
 
 @app.post("/api/position/close")
-async def _api_close_position(request: Request, _: str = Depends(verify_admin)):
+async def api_close_position(request: Request, user: dict = Depends(get_current_user)):
     body = await request.json()
     ticker = (body.get("ticker") or "").strip()
     if not ticker:
         raise HTTPException(400, "Falta ticker")
-    res = await bot.flatten_position(ticker)
+    res = await bot_manager.get_bot(user["id"]).flatten_position(ticker)
     return JSONResponse(res, status_code=(200 if res.get("ok") else 400))
 
+
+@app.get("/api/analytics")
+async def api_analytics(user: dict = Depends(get_current_user)):
+    cfg = get_config(user["id"])
+    return JSONResponse(get_analytics_summary(cfg["mode"], user_id=user["id"]))
+
+
 @app.get("/api/export/trades.csv")
-async def _api_export_csv(_: str = Depends(verify_admin)):
-    cfg = get_config()
-    rows = _get_csv_trades(cfg["mode"])
-    buf = _io.StringIO()
+async def api_export_csv(user: dict = Depends(get_current_user)):
+    cfg = get_config(user["id"])
+    rows = get_all_trades_for_csv(cfg["mode"], user_id=user["id"])
+    buf = io.StringIO()
     cols = ["id", "created_at", "mode", "ticker", "side", "contracts", "price_cents", "cost_usd", "pnl_usd", "status", "reason", "client_order_id"]
-    w = _csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore")
+    w = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore")
     w.writeheader()
     for r in rows:
         w.writerow(r)
-    return _ProResp(
+    return Response(
         content=buf.getvalue(),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="kalshi_trades_{cfg["mode"]}.csv"'},
     )
 
 
+@app.get("/api/push/vapid-key")
+async def push_vapid_key():
+    return JSONResponse({"public_key": (os.getenv("VAPID_PUBLIC_KEY") or "").strip()})
 
-@app.post("/api/manual/buy")
-async def _api_manual_buy(request: Request, _: str = Depends(verify_admin)):
+
+@app.post("/api/push/subscribe")
+async def push_subscribe(request: Request, user: dict = Depends(get_current_user)):
     body = await request.json()
-    side = (body.get("side") or "").strip().lower()
-    contracts = body.get("contracts")
-    res = await bot.manual_buy(side, contracts)
-    return JSONResponse(res, status_code=(200 if res.get("ok") else 400))
+    endpoint = (body.get("endpoint") or "").strip()
+    keys = body.get("keys") or {}
+    if not (endpoint and keys.get("p256dh") and keys.get("auth")):
+        raise HTTPException(400, "Suscripción Web Push incompleta")
+    save_push_subscription(endpoint, keys["p256dh"].strip(), keys["auth"].strip(), user_id=user["id"])
+    return JSONResponse({"ok": True})
+
+
+@app.post("/api/push/unsubscribe")
+async def push_unsubscribe(request: Request, _: dict = Depends(get_current_user)):
+    body = await request.json()
+    if body.get("endpoint"):
+        delete_push_subscription(body["endpoint"].strip())
+    return JSONResponse({"ok": True})
+
+
+_SW_JS = """self.addEventListener('push', function(event) {
+  let data = { title: 'Kalshi Quant Pro', body: 'Nueva operación ejecutada', url: '/' };
+  try { if (event.data) data = Object.assign(data, event.data.json()); } catch (_) {}
+  event.waitUntil(self.registration.showNotification(data.title, { body: data.body, data: { url: data.url || '/' } }));
+});
+self.addEventListener('notificationclick', function(event) {
+  event.notification.close();
+  event.waitUntil(clients.openWindow((event.notification.data && event.notification.data.url) || '/'));
+});"""
+
+
+@app.get("/sw.js")
+async def service_worker():
+    return Response(content=_SW_JS, media_type="application/javascript", headers={"Cache-Control": "no-cache"})

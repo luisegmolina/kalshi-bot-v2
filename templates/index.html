@@ -72,6 +72,29 @@
 </head>
 <body class="min-h-screen text-slate-100 p-4 sm:p-6 lg:p-8" style="background: radial-gradient(1100px 500px at 15% -10%, rgba(16,185,129,.14), transparent 60%), radial-gradient(900px 500px at 90% 0%, rgba(14,165,233,.14), transparent 55%), radial-gradient(700px 500px at 50% 110%, rgba(245,158,11,.08), transparent 60%), #04070f;">
   <div class="max-w-6xl mx-auto space-y-5 sm:space-y-6">
+<!-- SAAS_USER_BAR -->
+    <div class="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/10 bg-slate-950/75 px-4 py-2 text-xs">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="text-slate-400">Cuenta:</span>
+        <span class="font-semibold text-white">{{ user.email }}</span>
+        {% if sub_active %}
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">
+            PLAN {{ user.plan.upper() }} · {{ 'VITALICIO' if sub_days_left is none else (sub_days_left ~ ' días') }}
+          </span>
+        {% else %}
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-300 border border-rose-400/30">
+            SUSCRIPCIÓN VENCIDA · Renueva para operar
+          </span>
+        {% endif %}
+      </div>
+      <div class="flex items-center gap-2">
+        {% if user.role == 'admin' %}
+          <a href="/admin" class="px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-400/30 font-bold">👑 Admin</a>
+        {% endif %}
+        <a href="/logout" class="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-slate-300 font-semibold">Salir</a>
+      </div>
+    </div>
+
 
     <!-- Header & Controles -->
     <header class="fade-up relative overflow-hidden rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-5 sm:p-6 shadow-2xl shadow-black/40">
