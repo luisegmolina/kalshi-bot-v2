@@ -516,12 +516,32 @@ def get_recent_logs(limit: int = 40, user_id: int = 1) -> list:
         return [dict(r) for r in rows]
 
 
+def _local_day_utc_bounds() -> tuple[str, str]:
+    """Devuelve (start_utc_iso, end_utc_iso) correspondientes al día actual en BOT_TIMEZONE."""
+    from zoneinfo import ZoneInfo
+
+    tz_name = (os.getenv("BOT_TIMEZONE") or "America/Chicago").strip()
+    try:
+        tz = ZoneInfo(tz_name)
+    except Exception:
+        tz = timezone.utc
+
+    now_local = datetime.now(tz)
+    start_local = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+    end_local = start_local + timedelta(days=1)
+
+    start_utc_iso = start_local.astimezone(timezone.utc).isoformat()
+    end_utc_iso = end_local.astimezone(timezone.utc).isoformat()
+    return start_utc_iso, end_utc_iso
+
+
 def get_today_spend(mode: str, user_id: int = 1) -> float:
-    today_prefix = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    start_utc, end_utc = _local_day_utc_bounds()
     with _conn() as conn:
         row = conn.execute(
-            "SELECT COALESCE(SUM(cost_usd), 0.0) AS total FROM trades WHERE user_id = ? AND mode = ? AND created_at LIKE ?",
-            (int(user_id), mode, f"{today_prefix}%"),
+            """SELECT COALESCE(SUM(cost_usd), 0.0) AS total FROM trades
+               WHERE user_id = ? AND LOWER(mode) = LOWER(?) AND created_at >= ? AND created_at < ?""",
+            (int(user_id), mode, start_utc, end_utc),
         ).fetchone()
         return round(float(row["total"]) if row else 0.0, 2)
 
@@ -651,13 +671,13 @@ def _extract_pnl_usd(row) -> float:
 
 
 def get_today_realized_pnl(mode: str, user_id: int = 1) -> float:
-    today_prefix = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    start_utc, end_utc = _local_day_utc_bounds()
     with _conn() as conn:
         rows = conn.execute(
             """SELECT pnl_usd, reason FROM trades
-               WHERE user_id = ? AND LOWER(mode) = LOWER(?) AND created_at LIKE ?
+               WHERE user_id = ? AND LOWER(mode) = LOWER(?) AND created_at >= ? AND created_at < ?
                AND (UPPER(side) LIKE '%(TP)%' OR UPPER(side) LIKE '%(SL)%' OR UPPER(side) LIKE '%(CLOSE)%' OR UPPER(side) LIKE '%(SETTLE%')""",
-            (int(user_id), mode, f"{today_prefix}%"),
+            (int(user_id), mode, start_utc, end_utc),
         ).fetchall()
         return round(sum(_extract_pnl_usd(r) for r in rows), 2)
 
