@@ -357,6 +357,7 @@
             <span class="inline-flex h-2 w-2 rounded-full bg-amber-400 animate-pulse"></span>
             <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400"><span id="qChartAsset">BTC</span> · Velas 1m · Tiempo Real (WebSocket)</span>
             <span id="qWsStatus" class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/25">LIVE</span>
+            <button type="button" data-rich-help="grafica_pro" class="help-btn">?</button>
           </div>
           <div class="flex flex-wrap items-baseline gap-3">
             <span id="qLiveBtcPrice" class="font-display text-3xl sm:text-4xl font-bold text-white tracking-tight tabular-nums">$--</span>
@@ -408,6 +409,7 @@
       <div class="flex items-center justify-between mb-3">
         <div class="flex items-center gap-2">
           <h3 class="font-display font-bold tracking-tight">📌 Posiciones abiertas en vivo</h3>
+          <button type="button" data-rich-help="posiciones_abiertas" class="help-btn">?</button>
           <span class="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-400/25">TP/SL vigilado</span>
         </div>
         <span id="openPosCount" class="text-xs font-mono text-slate-400">0 activas</span>
@@ -591,6 +593,7 @@
             <button type="button" id="btnTestKalshi" onclick="probarConexionKalshi(this)" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold bg-sky-500/20 hover:bg-sky-500/35 text-sky-300 border border-sky-400/35 transition cursor-pointer">
               🔌 Probar Conexión con Kalshi
             </button>
+            <button type="button" data-rich-help="test_connection" class="help-btn">?</button>
             <span id="testKalshiResult" class="text-xs font-medium text-slate-400"></span>
           </div>
         </div>
@@ -2728,13 +2731,6 @@
           trade_start_hour: 0,
           trade_end_hour: 23
         },
-        copiloto: {
-          badge: "🎮 COPILOTO MANUAL — SOLO RECOMENDACIONES EN VIVO",
-          color: "border-cyan-400/30 bg-cyan-500/[0.07] text-cyan-200",
-          how: "El bot analiza el mercado cada 4s y te muestra UP, DOWN, ESPERA, ESPERA CON CUIDADO o SAL AHORA sin abrir compras automáticas. Tú decides cuándo entrar y salir desde los botones del panel.",
-          example: "Ves la alerta 🟢 UP (SUBE) en el panel, pulsas Comprar UP y, si aparece 🚨 SAL AHORA, cierras en 1 clic.",
-          ideal: "Operar manualmente apoyado por el radar Quant del bot."
-        },
         ganar_ronda: {
           strategy: "round_winner",
           min_edge_cents: 4,
@@ -3118,6 +3114,13 @@
           example: "Entra 4x YES @ 30¢ ($1.20), cobra TP en 42¢ (+$0.48) y, tras 45s de cooldown, puede aprovechar otra jugada en el mismo bloque.",
           ideal: "Sesiones ágiles con movimientos cortos frecuentes."
         },
+        copiloto: {
+          badge: "🎮 COPILOTO MANUAL — SOLO RECOMENDACIONES EN VIVO",
+          color: "border-cyan-400/30 bg-cyan-500/[0.07] text-cyan-200",
+          how: "El bot analiza el mercado cada 4s y te muestra UP, DOWN, ESPERA, ESPERA CON CUIDADO o SAL AHORA sin abrir compras automáticas. Tú decides cuándo entrar y salir desde los botones del panel.",
+          example: "Ves la alerta 🟢 UP (SUBE) en el panel, pulsas Comprar UP y, si aparece 🚨 SAL AHORA, cierras en 1 clic.",
+          ideal: "Operar manualmente apoyado por el radar Quant del bot."
+        },
         ganar_ronda: {
           badge: "🏆 GANAR RONDA 15M — PRE-ANÁLISIS 60 MINUTOS",
           color: "border-amber-400/30 bg-amber-500/[0.07] text-amber-200",
@@ -3291,6 +3294,54 @@
   <script>
     (function initRichHelpSystem() {
       const HELP_DB = {
+        terminal_v3: {
+          title: "🎮 Terminal de Trading Kalshi v3.0",
+          desc: "Te permite operar manualmente en Kalshi en tiempo real (incluso con el bot automático detenido), viendo el libro de órdenes, calculando costo/ganancia al instante y recibiendo la recomendación Quant en vivo.",
+          example: "Si el radar marca 🟢 UP (SUBE) y ves buen precio en el botón Comprar UP, eliges tus contratos (1, 5, 10, 25 o MAX) y disparas en 1 clic.",
+          tip: "Úsala en modo Copiloto Manual o para aprovechar oportunidades puntuales sin encender el bot automático."
+        },
+        order_type_v3: {
+          title: "⚡ IOC Rápida vs 💎 Limit Maker",
+          desc: "IOC (Immediate or Cancel) compra al instante al mejor precio disponible (Ask). Limit Maker coloca tu orden en el libro al precio que elijas (o Bid+1¢) para entrar sin pagar comisión Taker.",
+          example: "Si UP está Bid 40¢ / Ask 44¢: con IOC compras ya a 44¢; con Limit Maker pones tu orden en 41¢ y ahorras 3¢ + comisión.",
+          tip: "Usa IOC cuando Bitcoin se mueve muy rápido y Limit Maker cuando el mercado está tranquilo."
+        },
+        cop_autotp_v3: {
+          title: "🎯 Auto-TP Maker (+¢)",
+          desc: "Al activar esta casilla, apenas se llene tu compra manual el sistema coloca automáticamente una orden de venta (Take Profit Maker) sumando los centavos indicados.",
+          example: "Si compras a 40¢ con Auto-TP +15¢ activado, se deja programada tu venta en 55¢ automáticamente.",
+          tip: "Ideal para asegurar ganancias sin tener que quedarte pegado a la pantalla."
+        },
+        cop_book_v3: {
+          title: "📖 Libro Kalshi (Top 3)",
+          desc: "Muestra los 3 mejores niveles de compra (Bid) y la cantidad de contratos disponibles en Kalshi para YES y NO en este instante.",
+          example: "YES 48¢ · 120 significa que hay gente dispuesta a comprar 120 contratos de YES a 48¢.",
+          tip: "Si ves muy pocos contratos (ej. 5 o 10), evita enviar órdenes grandes con IOC."
+        },
+        cop_orders_v3: {
+          title: "📋 Órdenes Pendientes en Kalshi",
+          desc: "Lista todas tus órdenes límite o Take Profit que están esperando llenarse en el libro de Kalshi. Puedes cancelar una sola con ✕ o todas a la vez.",
+          example: "Si pusiste una compra Limit Maker a 38¢ y el precio subió a 45¢, pulsa ✕ para cancelarla y liberar tu saldo.",
+          tip: "Revisa esta caja antes de cambiar de bloque de 15 minutos."
+        },
+        grafica_pro: {
+          title: "📈 Gráfica Quant en Tiempo Real",
+          desc: "Muestra velas de 1 minuto de Bitcoin por WebSocket junto con EMA 5/15, Bandas de Bollinger, VWAP, línea de Target de Kalshi, Volumen, RSI (14) y los triángulos de tus entradas.",
+          example: "Si las velas están por encima de la línea punteada TARGET (zona verde), los contratos YES están ganando ese bloque.",
+          tip: "Pasa el mouse sobre cualquier vela para ver su OHLC y haz clic para fijar el cursor."
+        },
+        posiciones_abiertas: {
+          title: "📌 Posiciones Abiertas en Vivo",
+          desc: "Muestra los contratos que tienes activos ahora mismo en Kalshi. Si el bot está encendido, vigila tu Take Profit y Stop Loss; también puedes cerrar manualmente en 1 clic con ✕ Cerrar.",
+          example: "Si vas ganando bien antes del último minuto, puedes pulsar ✕ Cerrar para cobrar de inmediato.",
+          tip: "Esta barra también aparece anclada abajo cuando tienes una operación abierta para que nunca la pierdas de vista."
+        },
+        test_connection: {
+          title: "🔌 Probar Conexión con Kalshi",
+          desc: "Verifica en vivo que tu API Key ID, tu Clave Privada PEM y el modo elegido (Demo o Live) sean válidos consultando tu balance real en Kalshi.",
+          example: "Si pegas llaves de Demo pero el selector está en Live, el botón te avisará al instante antes de iniciar el bot.",
+          tip: "Úsalo siempre después de pegar o cambiar tus claves API."
+        },
         kill_switch: {
           title: "⚠️ Kill Switch (Parada de Emergencia)",
           desc: "Detiene el bot de inmediato y cancela todas las órdenes abiertas en Kalshi (incluyendo órdenes TP Maker pendientes en el libro). No vende posiciones ya abiertas salvo que las cierres con el botón '✕ Cerrar'.",
@@ -4146,6 +4197,7 @@
         <div class="flex items-center gap-2">
           <span class="text-lg">🎮</span>
           <h2 class="font-display text-base font-bold tracking-tight text-white">Terminal de Trading Kalshi</h2>
+          <button type="button" data-rich-help="terminal_v3" class="help-btn">?</button>
           <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">v3.0 PRO</span>
           <span id="copTickerBadge" class="text-[10px] font-mono text-slate-400"></span>
         </div>
@@ -4154,6 +4206,7 @@
         <div class="inline-flex rounded-xl bg-slate-950 border border-white/10 p-1 text-[11px] font-bold">
           <button id="btnModeIoc" type="button" class="px-3 py-1 rounded-lg bg-sky-500/25 text-sky-300 border border-sky-400/30 cursor-pointer transition">⚡ IOC Rápida</button>
           <button id="btnModeLimit" type="button" class="px-3 py-1 rounded-lg text-slate-400 hover:text-white cursor-pointer transition">💎 Limit Maker</button>
+          <button type="button" data-rich-help="order_type_v3" class="help-btn ml-1 self-center">?</button>
         </div>
       </div>
 
@@ -4201,7 +4254,7 @@
           <label class="flex items-center justify-between gap-2 cursor-pointer">
             <span class="text-slate-300 font-semibold flex items-center gap-1.5">
               <input id="copAutoTpChk" type="checkbox" class="accent-emerald-400 rounded" />
-              Auto-TP Maker (+¢)
+              Auto-TP Maker (+¢) <button type="button" data-rich-help="cop_autotp_v3" class="help-btn">?</button>
             </span>
             <input id="copAutoTpVal" type="number" min="1" max="80" value="15" class="w-16 text-center font-mono font-bold bg-slate-900 border border-white/15 rounded-lg px-2 py-1 text-emerald-300 outline-none" />
           </label>
@@ -4213,7 +4266,7 @@
         <!-- Mini Libro de Órdenes (Top 3) -->
         <div class="rounded-2xl bg-slate-950/60 border border-white/10 p-3 space-y-1.5">
           <div class="flex items-center justify-between text-[10px] uppercase tracking-wider text-slate-400 font-bold">
-            <span>Libro Kalshi (Top 3)</span>
+            <span class="inline-flex items-center gap-1.5">Libro Kalshi (Top 3) <button type="button" data-rich-help="cop_book_v3" class="help-btn">?</button></span>
             <span class="font-mono text-slate-500">Bid · Qty</span>
           </div>
           <div class="grid grid-cols-2 gap-2 text-[11px] font-mono">
@@ -4226,7 +4279,7 @@
       <!-- Órdenes Pendientes en el Libro -->
       <div id="copOrdersWrap" class="hidden rounded-2xl bg-slate-950/60 border border-amber-400/20 p-3 space-y-2 text-xs">
         <div class="flex items-center justify-between">
-          <span class="font-bold text-amber-300">📋 Órdenes Pendientes en Kalshi (<span id="copOrdersCount">0</span>)</span>
+          <span class="font-bold text-amber-300 inline-flex items-center gap-1.5">📋 Órdenes Pendientes en Kalshi (<span id="copOrdersCount">0</span>) <button type="button" data-rich-help="cop_orders_v3" class="help-btn">?</button></span>
           <button id="btnCancelAllOrders" type="button" class="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 text-[11px] font-bold cursor-pointer">🗑️ Cancelar Todas</button>
         </div>
         <div id="copOrdersList" class="space-y-1.5"></div>
