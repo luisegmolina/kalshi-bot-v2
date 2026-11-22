@@ -525,6 +525,7 @@
             class="w-full md:w-1/2 bg-slate-950/80 border border-white/15 text-white rounded-xl px-3 py-2.5 text-sm focus:border-sky-400/70 focus:ring-2 focus:ring-sky-400/25 outline-none transition">
             <option value="custom">🛠️ Personalizada (Manual)</option>
             <optgroup label="── Perfiles Base ──">
+              <option value="micro">🪙 Micro Cuenta ($5–$50 · 1 ct · Tope -$3/día)</option>
               <option value="conservador">🛡️ Conservador (Alta Precisión · Riesgo Bajo)</option>
               <option value="fin_de_semana">🗓️ Fin de Semana (Anti-Ruido · Baja Liquidez)</option>
               <option value="equilibrado">🏆 Equilibrado Pro (Configuración Ganadora 15m)</option>
@@ -2562,6 +2563,32 @@
   <script>
     (function initWinningPresets() {
       const WINNING_PRESETS = {
+        micro: {
+          strategy: "pro_context",
+          min_edge_cents: 6,
+          max_spread_cents: 4,
+          use_kelly: 0,
+          kelly_fraction: 0.15,
+          min_atr_pct: 0.04,
+          poll_seconds: 5,
+          rsi_overbought: 73,
+          rsi_oversold: 27,
+          min_price_cents: 15,
+          max_price_cents: 55,
+          min_minutes_left: 2.5,
+          max_minutes_left: 11.5,
+          contracts: 1,
+          max_daily_spend_usd: 10,
+          max_trades_per_market: 1,
+          take_profit_cents: 15,
+          stop_loss_cents: 15,
+          max_daily_loss_usd: 3,
+          reentry_cooldown_sec: 90,
+          maker_entry: 0,
+          maker_timeout_sec: 12,
+          trade_start_hour: 0,
+          trade_end_hour: 23
+        },
         fin_de_semana: {
           strategy: "pro_context",
           min_edge_cents: 7,
@@ -3046,6 +3073,13 @@
           how: "Conserva tus valores actuales sin sobrescribirlos al cambiar de opción.",
           example: "Si modificaste algún campo a mano, se mantiene exactamente como lo dejaste.",
           ideal: "Ajustes finos manuales."
+        },
+        micro: {
+          badge: "🪙 MICRO CUENTA ($5–$50 USD) — 1 CONTRATO FIJO",
+          color: "border-teal-400/30 bg-teal-500/[0.07] text-teal-200",
+          how: "Diseñado para empezar con poco dinero (centavos por operación): usa 1 contrato fijo (Kelly desactivado para que nunca redondee a 0), precio máximo 55¢, Edge ≥+6¢, spread ≤4¢, TP +15¢, SL -15¢, 1 entrada por bloque y freno diario en -$3.",
+          example: "Compra 1x YES @ 35¢ ($0.35). Si toca TP en 50¢ gana +$0.15; si salta SL en 20¢ pierde -$0.15.",
+          ideal: "Cuentas nuevas de $5 a $50 USD o pruebas en LIVE arriesgando centavos."
         },
         fin_de_semana: {
           badge: "🗓️ FIN DE SEMANA — ANTI-RUIDO Y BAJA LIQUIDEZ",
@@ -4107,7 +4141,7 @@
         </div>
         <div class="flex items-center gap-2 text-xs">
           <span class="text-slate-400">Contratos:</span>
-          <input id="copilotQty" type="number" min="1" max="500" value="2" class="w-16 text-center font-mono font-bold bg-slate-950 border border-white/15 rounded-lg px-2 py-1 text-white outline-none focus:border-sky-400" />
+          <input id="copilotQty" type="number" min="1" max="5000" value="{{ cfg.contracts_per_trade }}" class="w-16 text-center font-mono font-bold bg-slate-950 border border-white/15 rounded-lg px-2 py-1 text-white outline-none focus:border-sky-400" />
         </div>
       </div>
 

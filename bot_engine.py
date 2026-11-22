@@ -442,6 +442,10 @@ class TradingBot:
             return
 
         contracts = int(analysis.get("kelly_contracts", 0)) if bool(int(cfg.get("use_kelly", 1))) else int(cfg["contracts_per_trade"])
+        # Ajustar al saldo real disponible (protege cuentas pequeñas si eligieron un perfil grande)
+        if balance is not None and ask_price > 0:
+            max_affordable = int((float(balance) * 0.95) // (ask_price / 100.0))
+            contracts = min(contracts, max_affordable)
         if contracts < 1 or today_spend + (ask_price / 100.0) * contracts > float(cfg["max_daily_spend_usd"]):
             return
 
