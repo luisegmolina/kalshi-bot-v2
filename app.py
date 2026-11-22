@@ -262,6 +262,12 @@ async def dashboard(request: Request):
         "logs": get_recent_logs(user_id=user["id"]),
         "open_positions": list(b.open_positions.items()),
         "allow_live": os.getenv("ALLOW_LIVE_TRADING", "0") == "1",
+        "plan_monthly_price": (os.getenv("PLAN_MONTHLY_PRICE") or "29").strip(),
+        "plan_annual_price": (os.getenv("PLAN_ANNUAL_PRICE") or "290").strip(),
+        "zelle_info": (os.getenv("ZELLE_INFO") or "").strip(),
+        "zelle_name": (os.getenv("ZELLE_NAME") or "").strip(),
+        "cashapp_tag": (os.getenv("CASHAPP_TAG") or "").strip().lstrip("$"),
+        "pay_whatsapp_url": (os.getenv("WHATSAPP_PAY_URL") or "").strip(),
     })
 
 

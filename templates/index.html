@@ -91,6 +91,11 @@
         {% if user.role == 'admin' %}
           <a href="/admin" class="px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-400/30 font-bold">👑 Admin</a>
         {% endif %}
+        {% if user.role != 'admin' %}
+          <button type="button" onclick="openSubModal()" class="px-3 py-1 rounded-lg font-bold cursor-pointer transition {{ 'bg-rose-500 hover:bg-rose-400 text-white animate-pulse' if not sub_active else 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-400/30' }}">
+            💳 {{ 'Renovar ahora' if not sub_active else 'Planes' }}
+          </button>
+        {% endif %}
         <a href="/logout" class="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-slate-300 font-semibold">Salir</a>
       </div>
     </div>
@@ -4256,6 +4261,96 @@
     syncCopilot();
     setInterval(syncCopilot, 2000);
   })();
+</script>
+
+
+<!-- SAAS_PAYMENT_MODAL -->
+<div id="subPayModal" class="hidden fixed inset-0 z-[9999] items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4" onclick="if(event.target===this) closeSubModal()">
+  <div class="w-full max-w-md rounded-3xl border border-emerald-400/30 bg-slate-900 p-6 shadow-2xl space-y-4">
+    <div class="flex items-start justify-between gap-3">
+      <div>
+        <h3 class="font-display text-lg font-bold text-white">💳 Activar o Renovar Suscripción</h3>
+        <p class="text-xs text-slate-400 mt-0.5">Cuenta: <span class="text-slate-200 font-semibold">{{ user.email }}</span></p>
+      </div>
+      <button type="button" onclick="closeSubModal()" class="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs text-slate-300 cursor-pointer">✕</button>
+    </div>
+
+    <!-- Precios -->
+    <div class="grid grid-cols-2 gap-2.5 text-center text-xs">
+      <div class="rounded-2xl border border-sky-400/25 bg-sky-500/10 p-3">
+        <div class="text-[10px] uppercase tracking-wider text-sky-300 font-bold">Plan Mensual</div>
+        <div class="font-display text-2xl font-extrabold text-white mt-0.5">${{ plan_monthly_price }}</div>
+        <div class="text-[11px] text-slate-400">30 días de acceso</div>
+      </div>
+      <div class="rounded-2xl border border-emerald-400/30 bg-emerald-500/10 p-3">
+        <div class="text-[10px] uppercase tracking-wider text-emerald-300 font-bold">Plan Anual</div>
+        <div class="font-display text-2xl font-extrabold text-white mt-0.5">${{ plan_annual_price }}</div>
+        <div class="text-[11px] text-slate-400">365 días · Ahorras</div>
+      </div>
+    </div>
+
+    <!-- Métodos de Pago -->
+    <div class="space-y-2.5 text-xs">
+      {% if zelle_info %}
+      <div class="rounded-2xl border border-purple-400/30 bg-purple-500/10 p-3.5 space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="font-bold text-purple-300 text-sm">⚡ Zelle</span>
+          {% if zelle_name %}<span class="text-[11px] text-slate-300">{{ zelle_name }}</span>{% endif %}
+        </div>
+        <div class="flex items-center justify-between gap-2 bg-slate-950/70 border border-white/10 rounded-xl px-3 py-2">
+          <span class="font-mono text-white truncate">{{ zelle_info }}</span>
+          <button type="button" onclick="copyPayText('{{ zelle_info }}', this)" class="shrink-0 px-2.5 py-1 rounded-lg bg-purple-500/25 hover:bg-purple-500/40 text-purple-200 font-bold cursor-pointer transition">📋 Copiar</button>
+        </div>
+      </div>
+      {% endif %}
+
+      {% if cashapp_tag %}
+      <div class="rounded-2xl border border-emerald-400/30 bg-emerald-500/10 p-3.5 space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="font-bold text-emerald-300 text-sm">💵 Cash App</span>
+          <a href="https://cash.app/${{ cashapp_tag }}" target="_blank" rel="noopener" class="text-[11px] font-bold text-emerald-300 hover:underline">Abrir Cash App →</a>
+        </div>
+        <div class="flex items-center justify-between gap-2 bg-slate-950/70 border border-white/10 rounded-xl px-3 py-2">
+          <span class="font-mono text-white truncate">${{ cashapp_tag }}</span>
+          <button type="button" onclick="copyPayText('${{ cashapp_tag }}', this)" class="shrink-0 px-2.5 py-1 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-200 font-bold cursor-pointer transition">📋 Copiar</button>
+        </div>
+      </div>
+      {% endif %}
+
+      {% if not zelle_info and not cashapp_tag %}
+      <div class="rounded-2xl border border-amber-400/30 bg-amber-500/10 p-3.5 text-amber-200">
+        Contacta al administrador para recibir los datos de Zelle o Cash App.
+      </div>
+      {% endif %}
+    </div>
+
+    <div class="rounded-xl bg-white/[0.04] border border-white/10 p-3 text-[11px] text-slate-300 leading-relaxed">
+      <strong>Paso final:</strong> Pon tu correo (<span class="text-white font-mono">{{ user.email }}</span>) en la nota del pago y envíanos la captura para activar tu cuenta al instante.
+    </div>
+
+    {% if pay_whatsapp_url %}
+    <a href="{{ pay_whatsapp_url }}?text=Hola%2C%20acabo%20de%20realizar%20el%20pago%20por%20Zelle%2FCash%20App%20para%20activar%20mi%20cuenta%20de%20Kalshi%20Quant%20Pro%3A%20{{ user.email | urlencode }}" target="_blank" rel="noopener" class="w-full flex items-center justify-center gap-2 py-3 rounded-2xl bg-gradient-to-r from-emerald-500 to-sky-500 hover:from-emerald-400 hover:to-sky-400 text-slate-950 font-bold text-xs shadow-lg transition">
+      💬 Enviar comprobante por WhatsApp
+    </a>
+    {% endif %}
+  </div>
+</div>
+<script>
+  function openSubModal() {
+    const m = document.getElementById("subPayModal");
+    if (m) { m.classList.remove("hidden"); m.classList.add("flex"); }
+  }
+  function closeSubModal() {
+    const m = document.getElementById("subPayModal");
+    if (m) { m.classList.add("hidden"); m.classList.remove("flex"); }
+  }
+  function copyPayText(txt, btn) {
+    navigator.clipboard.writeText(txt).then(() => {
+      const orig = btn.textContent;
+      btn.textContent = "✅ Copiado";
+      setTimeout(() => { btn.textContent = orig; }, 1600);
+    });
+  }
 </script>
 
 </body>
