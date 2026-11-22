@@ -1,8 +1,5 @@
 from html import escape as _esc
 import csv
-import io
-from fastapi.responses import Response
-import csv
 import hashlib
 import hmac
 import io
@@ -462,6 +459,8 @@ async def api_live(user: dict = Depends(get_current_user)):
         "market_data": b.last_market_data,
         "allow_live": os.getenv("ALLOW_LIVE_TRADING", "0") == "1",
         "sub_active": is_subscription_active(user),
+        "has_api_keys": _has_api_keys(cfg),
+        "close_only": bool(b.close_only),
     })
 
 
@@ -540,6 +539,13 @@ async def start_bot(request: Request, user: dict = Depends(get_current_user)):
     bot_manager.get_bot(user["id"]).start()
     record_audit(user["id"], user["email"], "BOT_START", details=f"Modo: {cfg.get('mode')} | Estrategia: {cfg.get('strategy_mode')}", ip_address=_client_ip(request))
     return RedirectResponse("/?flash_ok=Bot+iniciado+correctamente", status_code=303)
+
+
+@app.post("/api/bot/close-only")
+async def api_toggle_close_only(request: Request, user: dict = Depends(get_current_user)):
+    b = bot_manager.get_bot(user["id"])
+    b.close_only = not bool(b.close_only)
+    return JSONResponse({"ok": True, "close_only": b.close_only})
 
 
 @app.post("/stop")
@@ -669,6 +675,7 @@ async def api_test_connection(request: Request, user: dict = Depends(get_current
     if not api_key_id or not private_key_pem:
         return JSONResponse({"ok": False, "error": "Ingresa tu API Key ID y Clave Privada PEM primero."}, status_code=400)
 
+    client = None
     try:
         client = KalshiClient(api_key_id, private_key_pem, mode)
         balance = await client.get_balance()
@@ -680,6 +687,9 @@ async def api_test_connection(request: Request, user: dict = Depends(get_current
         if "401" in err or "403" in err:
             err = f"Kalshi rechazó las credenciales en modo {mode.upper()}. Verifica que tus llaves correspondan a {mode.upper()}."
         return JSONResponse({"ok": False, "error": err}, status_code=400)
+    finally:
+        if client is not None:
+            await client.close()
 
 
 # ================= TERMINAL DE TRADING MANUAL v3.0 =================
@@ -701,7 +711,7 @@ async def api_copilot_state(user: dict = Depends(get_current_user)):
         return JSONResponse({"ok": False, "has_keys": False, "orders": [], "book": {"yes": [], "no": []}})
 
     try:
-        client = KalshiClient(cfg["api_key_id"], cfg["private_key_pem"], cfg.get("mode", "demo"))
+        client = bot_manager.get_bot(user["id"])._get_client(cfg)
         series = (cfg.get("series_ticker") or "KXBTC15M").strip()
 
         mkts = await client.get_open_markets(series) or []
@@ -913,7 +923,7 @@ async def api_manual_order(request: Request, user: dict = Depends(get_current_us
     auto_tp = int(body.get("auto_tp_cents") or 0)
 
     try:
-        client = KalshiClient(cfg["api_key_id"], cfg["private_key_pem"], cfg.get("mode", "demo"))
+        client = bot_manager.get_bot(user["id"])._get_client(cfg)
         series = (cfg.get("series_ticker") or "KXBTC15M").strip()
         mkts = await client.get_open_markets(series) or []
         mkts.sort(key=lambda m: m.get("close_time") or m.get("expiration_time") or "")
@@ -954,8 +964,12 @@ async def api_manual_order(request: Request, user: dict = Depends(get_current_us
                 price = (100 - int(best_yes_bid)) if best_yes_bid is not None else (bot_md.get("no_ask") or mkt.get("no_ask") or 50)
             res = await client.place_limit_order(ticker, side, contracts, max(1, min(99, int(price))))
 
-        order_obj = (res or {}).get("order", res or {}) if isinstance(res, dict) else {}
-        filled = int(order_obj.get("fill_count") or order_obj.get("filled_count") or (contracts if order_type != "limit" else 0))
+        raw_resp = (res or {}).get("response") or res or {}
+        order_obj = raw_resp.get("order") or raw_resp if isinstance(raw_resp, dict) else {}
+        raw_filled = next((order_obj.get(k) for k in ("fill_count_fp", "fill_count", "filled_count", "taker_fill_count") if order_obj.get(k) not in (None, "")), 0)
+        filled = int(float(raw_filled or 0))
+        if order_type != "limit" and filled <= 0:
+            return JSONResponse({"ok": False, "error": f"Orden IOC no llenada en {ticker} @ {price}¢."}, status_code=400)
 
         tp_placed = None
         if auto_tp > 0 and filled > 0:
@@ -1022,7 +1036,7 @@ async def api_manual_cancel_order(request: Request, user: dict = Depends(get_cur
     if not oid or not _has_api_keys(cfg):
         return JSONResponse({"ok": False, "error": "Orden o claves inválidas."}, status_code=400)
     try:
-        client = KalshiClient(cfg["api_key_id"], cfg["private_key_pem"], cfg.get("mode", "demo"))
+        client = bot_manager.get_bot(user["id"])._get_client(cfg)
         await client.cancel_order(oid)
         _COPILOT_CACHE.pop(user["id"], None)
         record_audit(user["id"], user["email"], "MANUAL_CANCEL_ORDER", target=oid, ip_address=_client_ip(request))
@@ -1039,7 +1053,7 @@ async def api_manual_cancel_all(request: Request, user: dict = Depends(get_curre
     if not _has_api_keys(cfg):
         return JSONResponse({"ok": False, "error": "Claves API no configuradas."}, status_code=400)
     try:
-        client = KalshiClient(cfg["api_key_id"], cfg["private_key_pem"], cfg.get("mode", "demo"))
+        client = bot_manager.get_bot(user["id"])._get_client(cfg)
         canceled = await client.cancel_all_orders()
         _COPILOT_CACHE.pop(user["id"], None)
         record_audit(user["id"], user["email"], "MANUAL_CANCEL_ALL", details=f"{canceled} órdenes canceladas", ip_address=_client_ip(request))

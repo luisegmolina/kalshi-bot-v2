@@ -709,24 +709,32 @@ def get_analytics_summary(mode: str, user_id: int = 1) -> dict:
                ORDER BY id ASC""",
             (int(user_id), mode),
         ).fetchall()
-    wins = losses = 0
-    cum = 0.0
+    wins = losses = cur_loss_streak = max_loss_streak = 0
+    gross_win = gross_loss = cum = 0.0
     curve = []
     for r in rows:
         p = _extract_pnl_usd(r)
         if p > 0:
             wins += 1
+            gross_win += p
+            cur_loss_streak = 0
         elif p < 0:
             losses += 1
+            gross_loss += abs(p)
+            cur_loss_streak += 1
+            max_loss_streak = max(max_loss_streak, cur_loss_streak)
         cum = round(cum + p, 2)
         curve.append({"ts": (r["created_at"] or "")[11:19], "pnl": cum, "ticker": r["ticker"]})
     total = wins + losses
     wr = round((wins / total) * 100.0, 1) if total > 0 else 0.0
+    pf = round(gross_win / gross_loss, 2) if gross_loss > 0 else (round(gross_win, 2) if gross_win > 0 else 0.0)
     return {
         "closed_trades": total,
         "wins": wins,
         "losses": losses,
         "win_rate": wr,
+        "profit_factor": pf,
+        "max_loss_streak": max_loss_streak,
         "total_pnl": round(cum, 2),
         "today_pnl": get_today_realized_pnl(mode, user_id=user_id),
         "equity_curve": curve[-40:],

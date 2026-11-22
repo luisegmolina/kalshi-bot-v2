@@ -98,6 +98,9 @@ class TradingBot:
         self._last_pos_sync = {}
         self._client = None
         self._client_sig = None
+        self.close_only = False
+        self._consecutive_sl = 0
+        self._loss_streak_pause_until = 0.0
 
     def _get_client(self, cfg: dict):
         sig = (cfg.get("api_key_id"), cfg.get("private_key_pem"), cfg.get("mode"))
@@ -365,14 +368,14 @@ class TradingBot:
         no_bid = _cents_from_market(market, "no_bid", "no_bid_dollars")
 
         try:
-            ob = await client.get_orderbook(ticker, depth=3)
-            yes_levels, no_levels = ob.get("yes") or [], ob.get("no") or []
-            if yes_levels:
-                yes_bid = int(round(float(yes_levels[-1][0])))
-                no_ask = 100 - yes_bid
-            if no_levels:
-                no_bid = int(round(float(no_levels[-1][0])))
-                yes_ask = 100 - no_bid
+            ob = await client.get_orderbook(ticker, depth=5)
+            ob_s = KalshiClient.parse_orderbook_summary(ob, top_n=3)
+            if ob_s["yes_bid"] is not None:
+                yes_bid = ob_s["yes_bid"]
+                no_ask = ob_s["no_ask"]
+            if ob_s["no_bid"] is not None:
+                no_bid = ob_s["no_bid"]
+                yes_ask = ob_s["yes_ask"]
         except Exception:
             pass
 
@@ -399,7 +402,9 @@ class TradingBot:
             balance_usd=balance, remaining_daily_usd=remaining_daily,
         )
         self.last_analysis = analysis
-        if cfg.get("strategy_mode") == "copilot_manual":
+        if cfg.get("strategy_mode") == "copilot_manual" or self.close_only:
+            return
+        if time.time() < self._loss_streak_pause_until:
             return
 
         decision = analysis.get("decision", "wait")
@@ -460,14 +465,38 @@ class TradingBot:
         if contracts < 1 or today_spend + (ask_price / 100.0) * contracts > float(cfg["max_daily_spend_usd"]):
             return
 
-        res = await client.place_limit_order(ticker=ticker, side=decision, count=contracts, price_cents=ask_price)
-        raw_resp = res.get("response") or {}
-        order_obj = raw_resp.get("order") or raw_resp
-        raw_filled = next((order_obj.get(k) for k in ("fill_count_fp", "fill_count", "filled_count", "taker_fill_count") if order_obj.get(k) not in (None, "")), 0)
-        filled = int(float(raw_filled or 0))
-        if filled <= 0:
-            log_event("WARN", f"Orden IOC no llenada (0/{contracts}) en {ticker} @ {ask_price}¢", user_id=self.user_id)
-            return
+        use_maker = bool(int(cfg.get("maker_entry", 0) or 0)) and (ask_price - bid_price >= 2)
+        if use_maker:
+            maker_px = min(ask_price - 1, bid_price + 1)
+            maker_timeout = max(4, min(30, int(cfg.get("maker_timeout_sec", 12) or 12)))
+            res = await client.place_resting_buy_order(ticker=ticker, side=decision, count=contracts, price_cents=maker_px)
+            m_oid = res.get("order_id")
+            filled = 0
+            order_obj = {}
+            deadline = time.time() + maker_timeout
+            while m_oid and time.time() < deadline:
+                await asyncio.sleep(1.5)
+                order_obj = await client.get_order(m_oid)
+                raw_f = next((order_obj.get(k) for k in ("fill_count_fp", "fill_count", "filled_count") if order_obj.get(k) not in (None, "")), 0)
+                filled = int(float(raw_f or 0))
+                st_m = str(order_obj.get("status") or "").lower()
+                if filled >= contracts or st_m in ("executed", "canceled"):
+                    break
+            if m_oid and filled < contracts:
+                await client.cancel_order(m_oid)
+            if filled <= 0:
+                log_event("INFO", f"Entrada Maker expirada (0/{contracts}) en {ticker} @ {maker_px}¢ tras {maker_timeout}s.", user_id=self.user_id)
+                return
+            ask_price = maker_px
+        else:
+            res = await client.place_limit_order(ticker=ticker, side=decision, count=contracts, price_cents=ask_price)
+            raw_resp = res.get("response") or {}
+            order_obj = raw_resp.get("order") or raw_resp
+            raw_filled = next((order_obj.get(k) for k in ("fill_count_fp", "fill_count", "filled_count", "taker_fill_count") if order_obj.get(k) not in (None, "")), 0)
+            filled = int(float(raw_filled or 0))
+            if filled <= 0:
+                log_event("WARN", f"Orden IOC no llenada (0/{contracts}) en {ticker} @ {ask_price}¢", user_id=self.user_id)
+                return
 
         avg_raw = order_obj.get("average_fill_price")
         try:
@@ -573,7 +602,11 @@ class TradingBot:
         if current_bid is None or int(current_bid) <= 0:
             return
         diff = current_bid - entry
-        trigger = "TP" if (tp > 0 and diff >= tp) else ("SL" if (sl > 0 and diff <= -sl) else None)
+        if diff >= 8 and not pos.get("be_armed"):
+            pos["be_armed"] = True
+            log_event("INFO", f"Break-Even activado en {ticker} (+{diff}¢): protegiendo entrada @ {entry}¢.", user_id=self.user_id)
+        be_hit = bool(pos.get("be_armed")) and diff <= 0
+        trigger = "TP" if (tp > 0 and diff >= tp) else ("SL" if (be_hit or (sl > 0 and diff <= -sl)) else None)
         if not trigger or (trigger == "SL" and int(current_bid) <= 2):
             return
 
@@ -619,6 +652,14 @@ class TradingBot:
             pnl_usd=pnl_usd, user_id=self.user_id,
         )
         self._last_close_ts[ticker] = time.time()
+        if trigger == "TP" or pnl_usd >= 0:
+            self._consecutive_sl = 0
+        else:
+            self._consecutive_sl += 1
+            if self._consecutive_sl >= 2:
+                self._loss_streak_pause_until = time.time() + 600
+                self._consecutive_sl = 0
+                log_event("WARN", "Pausa automática de 10 min activada tras 2 Stop Loss seguidos.", user_id=self.user_id)
         log_event("TRADE" if trigger == "TP" else "WARN", f"{trigger} {diff:+d}¢ en {ticker} ({filled}x {side.upper()} vendido @ {current_bid}¢ | PnL {pnl_usd:+.2f} USD)", user_id=self.user_id)
 
 

@@ -58,12 +58,42 @@ class KalshiClient:
             "Content-Type": "application/json",
         }
 
-    def _get_http(self) -> httpx.AsyncClient:
-        http = getattr(self, "_http", None)
-        if http is None or http.is_closed:
-            limits = httpx.Limits(max_keepalive_connections=10, max_connections=20, keepalive_expiry=30.0)
-            self._http = httpx.AsyncClient(timeout=10.0, limits=limits)
-        return self._http
+    async def close(self):
+        if self._client is not None and not self._client.is_closed:
+            await self._client.aclose()
+            self._client = None
+
+    @staticmethod
+    def parse_orderbook_summary(raw_ob: dict, top_n: int = 3) -> dict:
+        ob_data = (raw_ob or {}).get("orderbook") or (raw_ob or {}).get("orderbook_fp") or raw_ob or {}
+        raw_yes = ob_data.get("yes") or ob_data.get("yes_dollars") or []
+        raw_no = ob_data.get("no") or ob_data.get("no_dollars") or []
+
+        def _parse(arr):
+            out = []
+            for item in arr:
+                if isinstance(item, (list, tuple)) and len(item) >= 2:
+                    p = float(item[0])
+                    q = int(float(item[1]))
+                    if q > 0:
+                        pc = int(round(p * 100)) if p <= 1.0 else int(round(p))
+                        if 1 <= pc <= 99:
+                            out.append([pc, q])
+            out.sort(key=lambda x: x[0], reverse=True)
+            return out[:top_n]
+
+        yes_lv = _parse(raw_yes)
+        no_lv = _parse(raw_no)
+        yes_bid = yes_lv[0][0] if yes_lv else None
+        no_bid = no_lv[0][0] if no_lv else None
+        return {
+            "yes_levels": yes_lv,
+            "no_levels": no_lv,
+            "yes_bid": yes_bid,
+            "no_bid": no_bid,
+            "yes_ask": (100 - no_bid) if no_bid is not None else None,
+            "no_ask": (100 - yes_bid) if yes_bid is not None else None,
+        }
 
     async def _request(self, method: str, path: str, json_body: dict = None) -> dict:
         headers = self._sign_headers(method, path)
