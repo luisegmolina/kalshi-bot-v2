@@ -492,3 +492,30 @@ self.addEventListener('notificationclick', function(event) {
 @app.get("/sw.js")
 async def service_worker():
     return Response(content=_SW_JS, media_type="application/javascript", headers={"Cache-Control": "no-cache"})
+
+
+@app.post("/api/test-connection")
+async def api_test_connection(request: Request, user: dict = Depends(get_current_user)):
+    from kalshi_client import KalshiClient
+    body = await request.json()
+    cfg = get_config(user["id"])
+    mode = (body.get("mode") or cfg.get("mode") or "demo").strip().lower()
+    if mode not in {"demo", "live"}:
+        return JSONResponse({"ok": False, "error": "Modo inválido (usa demo o live)."}, status_code=400)
+    api_key_id = (body.get("api_key_id") or cfg.get("api_key_id") or "").strip()
+    private_key_pem = (body.get("private_key_pem") or "").strip() or (cfg.get("private_key_pem") or "").strip()
+
+    if not api_key_id or not private_key_pem:
+        return JSONResponse({"ok": False, "error": "Ingresa tu API Key ID y Clave Privada PEM primero."}, status_code=400)
+
+    try:
+        client = KalshiClient(api_key_id, private_key_pem, mode)
+        balance = await client.get_balance()
+        return JSONResponse({"ok": True, "mode": mode, "balance": balance})
+    except ValueError as e:
+        return JSONResponse({"ok": False, "error": f"Clave PEM inválida: {e}"}, status_code=400)
+    except Exception as e:
+        err = str(e)
+        if "401" in err or "403" in err:
+            err = f"Kalshi rechazó las credenciales en modo {mode.upper()}. Verifica que tus llaves correspondan a {mode.upper()}."
+        return JSONResponse({"ok": False, "error": err}, status_code=400)
