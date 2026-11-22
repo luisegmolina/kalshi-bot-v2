@@ -422,7 +422,7 @@ async def dashboard(request: Request):
     cfg = get_config(user["id"])
     return templates.TemplateResponse("index.html", {
         "request": request,
-        "app_version": get_app_version(),
+        "app_version": "3.0",
         "user": user,
         "sub_active": is_subscription_active(user),
         "sub_days_left": subscription_days_left(user),
@@ -704,9 +704,7 @@ async def api_copilot_state(user: dict = Depends(get_current_user)):
         client = KalshiClient(cfg["api_key_id"], cfg["private_key_pem"], cfg.get("mode", "demo"))
         series = (cfg.get("series_ticker") or "KXBTC15M").strip()
 
-        # Buscar mercado abierto directamente por API v2
-        res_mkts = await client._request("GET", "/trade-api/v2/markets", params={"series_ticker": series, "status": "open", "limit": 5})
-        mkts = (res_mkts or {}).get("markets") or []
+        mkts = await client.get_open_markets(series) or []
         mkts.sort(key=lambda m: m.get("close_time") or m.get("expiration_time") or "")
         mkt = mkts[0] if mkts else None
         ticker = (mkt or {}).get("ticker")
@@ -715,7 +713,7 @@ async def api_copilot_state(user: dict = Depends(get_current_user)):
         yes_bid = yes_ask = no_bid = no_ask = None
 
         if ticker:
-            ob = await client._request("GET", f"/trade-api/v2/markets/{ticker}/orderbook")
+            ob = await client.get_orderbook(ticker, depth=5)
             ob_data = (ob or {}).get("orderbook", ob or {}) if isinstance(ob, dict) else {}
             raw_yes = ob_data.get("yes") or []
             raw_no = ob_data.get("no") or []
@@ -728,7 +726,7 @@ async def api_copilot_state(user: dict = Depends(get_current_user)):
 
         resting_orders = []
         try:
-            res_ord = await client._request("GET", "/trade-api/v2/portfolio/orders", params={"status": "resting", "limit": 20})
+            res_ord = await client._request("GET", "/trade-api/v2/portfolio/orders?status=resting&limit=20")
             for o in (res_ord or {}).get("orders", []):
                 resting_orders.append({
                     "order_id": o.get("order_id"),
@@ -757,6 +755,7 @@ async def api_copilot_state(user: dict = Depends(get_current_user)):
     except Exception as e:
         return JSONResponse({"ok": False, "error": str(e), "orders": [], "book": {"yes": [], "no": []}})
 
+
 @app.post("/api/manual/order")
 async def api_manual_order(request: Request, user: dict = Depends(get_current_user)):
     from kalshi_client import KalshiClient
@@ -782,14 +781,14 @@ async def api_manual_order(request: Request, user: dict = Depends(get_current_us
 
     try:
         client = KalshiClient(cfg["api_key_id"], cfg["private_key_pem"], cfg.get("mode", "demo"))
-        res_mkts = await client._request("GET", "/trade-api/v2/markets", params={"series_ticker": (cfg.get("series_ticker") or "KXBTC15M").strip(), "status": "open", "limit": 5})
-        mkts = sorted((res_mkts or {}).get("markets") or [], key=lambda m: m.get("close_time") or "")
+        mkts = await client.get_open_markets((cfg.get("series_ticker") or "KXBTC15M").strip()) or []
+        mkts.sort(key=lambda m: m.get("close_time") or m.get("expiration_time") or "")
         mkt = mkts[0] if mkts else None
         if not mkt or not mkt.get("ticker"):
             return JSONResponse({"ok": False, "error": "No hay mercado activo disponible."}, status_code=404)
         ticker = mkt["ticker"]
 
-        ob = await client._request("GET", f"/trade-api/v2/markets/{ticker}/orderbook")
+        ob = await client.get_orderbook(ticker, depth=5)
         ob_data = (ob or {}).get("orderbook", ob or {}) if isinstance(ob, dict) else {}
         raw_yes = sorted([[int(p), int(q)] for p, q in (ob_data.get("yes") or []) if int(q) > 0], key=lambda x: x[0], reverse=True)
         raw_no = sorted([[int(p), int(q)] for p, q in (ob_data.get("no") or []) if int(q) > 0], key=lambda x: x[0], reverse=True)
@@ -822,17 +821,7 @@ async def api_manual_order(request: Request, user: dict = Depends(get_current_us
         if auto_tp > 0 and filled > 0:
             tp_price = min(99, price + auto_tp)
             try:
-                tp_payload = {
-                    "ticker": ticker,
-                    "action": "sell",
-                    "side": side,
-                    "type": "limit",
-                    "count": filled,
-                    "client_order_id": f"mantp-{uuid.uuid4().hex[:10]}",
-                    "time_in_force": "good_till_canceled",
-                    "yes_price" if side == "yes" else "no_price": tp_price,
-                }
-                await client._request("POST", "/trade-api/v2/portfolio/orders", json_body=tp_payload)
+                await client.place_resting_sell_order(ticker, side, filled, tp_price)
                 tp_placed = tp_price
             except Exception:
                 pass
@@ -864,7 +853,7 @@ async def api_manual_cancel_order(request: Request, user: dict = Depends(get_cur
         return JSONResponse({"ok": False, "error": "Orden o claves inválidas."}, status_code=400)
     try:
         client = KalshiClient(cfg["api_key_id"], cfg["private_key_pem"], cfg.get("mode", "demo"))
-        await client._request("DELETE", f"/trade-api/v2/portfolio/orders/{oid}")
+        await client.cancel_order(oid)
         _COPILOT_CACHE.pop(user["id"], None)
         record_audit(user["id"], user["email"], "MANUAL_CANCEL_ORDER", target=oid, ip_address=_client_ip(request))
         return JSONResponse({"ok": True})
@@ -880,17 +869,7 @@ async def api_manual_cancel_all(request: Request, user: dict = Depends(get_curre
         return JSONResponse({"ok": False, "error": "Claves API no configuradas."}, status_code=400)
     try:
         client = KalshiClient(cfg["api_key_id"], cfg["private_key_pem"], cfg.get("mode", "demo"))
-        res_ord = await client._request("GET", "/trade-api/v2/portfolio/orders", params={"status": "resting", "limit": 50})
-        orders = (res_ord or {}).get("orders", [])
-        canceled = 0
-        for o in orders:
-            oid = o.get("order_id")
-            if oid:
-                try:
-                    await client._request("DELETE", f"/trade-api/v2/portfolio/orders/{oid}")
-                    canceled += 1
-                except Exception:
-                    pass
+        canceled = await client.cancel_all_orders()
         _COPILOT_CACHE.pop(user["id"], None)
         record_audit(user["id"], user["email"], "MANUAL_CANCEL_ALL", details=f"{canceled} órdenes canceladas", ip_address=_client_ip(request))
         return JSONResponse({"ok": True, "canceled": canceled})
