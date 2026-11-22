@@ -460,7 +460,7 @@ async def analyze_market(
                     f"Fair {fair_yes_cents if pre_bias=='yes' else fair_no_cents:.0f}¢ vs Ask {side_ask}¢"
                 )
 
-    elif strategy in ("pro_context", "pro_quant"):
+    elif strategy in ("pro_context", "pro_quant", "copilot_manual"):
         if atr_pct < min_atr:
             decision = "wait"
             reason = f"Volatilidad muy baja (ATR={atr_pct:.3f}% < {min_atr:.3f}%). Mercado muerto, esperando movimiento."

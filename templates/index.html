@@ -578,6 +578,7 @@
               <option value="auto_hybrid" {{ 'selected' if cfg.strategy_mode == 'auto_hybrid' }}>⚖️ Auto - Híbrido</option>
               <option value="auto_trend" {{ 'selected' if cfg.strategy_mode == 'auto_trend' }}>🚀 Auto - Tendencia</option>
               <option value="auto_reversion" {{ 'selected' if cfg.strategy_mode == 'auto_reversion' }}>🎯 Auto - Reversión</option>
+              <option value="copilot_manual" {{ 'selected' if cfg.strategy_mode == 'copilot_manual' }}>🎮 Copiloto Manual (Solo Recomendaciones)</option>
               <option value="manual" {{ 'selected' if cfg.strategy_mode == 'manual' }}>🛠️ Manual (Lado Fijo)</option>
             </select>
           </div>
@@ -4110,6 +4111,170 @@
     renderSimpleLogs();
     const obs = new MutationObserver(renderSimpleLogs);
     obs.observe(rawBox, { childList: true, subtree: true, characterData: true });
+  })();
+</script>
+
+
+<!-- MANUAL_COPILOT_MODULE -->
+<script>
+  (function initManualCopilot() {
+    const tabPanel = document.getElementById("tab-panel");
+    if (!tabPanel) return;
+
+    const card = document.createElement("section");
+    card.id = "manualCopilotCard";
+    card.className = "fade-up rounded-3xl border border-sky-400/25 bg-gradient-to-br from-slate-900/90 via-slate-950/90 to-slate-900/90 backdrop-blur-xl p-5 sm:p-6 shadow-2xl shadow-black/50 space-y-4";
+    card.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <span class="text-lg">🎮</span>
+          <h2 class="font-display text-base font-bold tracking-tight text-white">Copiloto Manual</h2>
+          <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-400/25">Tú decides · El bot te guía</span>
+        </div>
+        <div class="flex items-center gap-2 text-xs">
+          <span class="text-slate-400">Contratos:</span>
+          <input id="copilotQty" type="number" min="1" max="500" value="2" class="w-16 text-center font-mono font-bold bg-slate-950 border border-white/15 rounded-lg px-2 py-1 text-white outline-none focus:border-sky-400" />
+        </div>
+      </div>
+
+      <div id="copilotSignalBox" class="rounded-2xl border border-white/10 bg-slate-950/70 p-4 flex flex-wrap items-center justify-between gap-3 transition">
+        <div>
+          <div class="text-[10px] uppercase tracking-widest text-slate-400 font-semibold">Recomendación en vivo</div>
+          <div id="copilotSignalTitle" class="font-display text-2xl sm:text-3xl font-extrabold text-amber-300 mt-0.5">⏳ ESPERA</div>
+          <p id="copilotSignalReason" class="text-xs text-slate-400 mt-1">Analizando mercado de Bitcoin...</p>
+        </div>
+        <div id="copilotActionWrap" class="flex flex-wrap items-center gap-2">
+          <button id="btnManualUp" type="button" class="px-4 py-2.5 rounded-xl font-bold text-xs bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 border border-emerald-400/40 transition cursor-pointer">
+            🟢 Comprar UP <span id="copilotUpPx" class="font-mono ml-1">--¢</span>
+          </button>
+          <button id="btnManualDown" type="button" class="px-4 py-2.5 rounded-xl font-bold text-xs bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 border border-rose-400/40 transition cursor-pointer">
+            🔴 Comprar DOWN <span id="copilotDownPx" class="font-mono ml-1">--¢</span>
+          </button>
+          <button id="btnManualExit" type="button" class="hidden px-4 py-2.5 rounded-xl font-extrabold text-xs bg-rose-600 hover:bg-rose-500 text-white shadow-lg shadow-rose-600/30 transition cursor-pointer">
+            🚨 SALIR AHORA
+          </button>
+        </div>
+      </div>
+    `;
+
+    // Insertar justo después de las métricas rápidas (o al final de tab-panel)
+    tabPanel.insertBefore(card, tabPanel.children[2] || null);
+
+    let activeTicker = null;
+
+    async function doManualBuy(side, btn) {
+      const qty = parseInt(document.getElementById("copilotQty").value || "2", 10);
+      const orig = btn.innerHTML;
+      btn.disabled = true;
+      btn.textContent = "Enviando...";
+      try {
+        const r = await fetch("/api/manual/buy", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ side, contracts: qty })
+        });
+        const d = await r.json();
+        if (d.ok) {
+          if (typeof showToast === "function") showToast(`✅ Compra ${side.toUpperCase()} x${d.filled} @ ${d.price_cents}¢ ($${Number(d.cost_usd).toFixed(2)})`);
+          if (typeof refrescarEnVivo === "function") refrescarEnVivo();
+        } else {
+          if (typeof showToast === "function") showToast("⚠️ " + (d.error || "No se pudo comprar"), true);
+        }
+      } catch (_) {
+        if (typeof showToast === "function") showToast("Error de red al comprar", true);
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = orig;
+      }
+    }
+
+    document.getElementById("btnManualUp").addEventListener("click", function() { doManualBuy("yes", this); });
+    document.getElementById("btnManualDown").addEventListener("click", function() { doManualBuy("no", this); });
+    document.getElementById("btnManualExit").addEventListener("click", function() {
+      if (activeTicker && typeof window.cerrarPosicionManual === "function") {
+        window.cerrarPosicionManual(activeTicker, this);
+      }
+    });
+
+    async function syncCopilot() {
+      try {
+        const r = await fetch("/api/live", { cache: "no-store" });
+        if (!r.ok) return;
+        const data = await r.json();
+        const a = data.analysis || {};
+        const md = data.market_data || {};
+        const openPos = Array.isArray(data.open_positions) ? data.open_positions : [];
+
+        const upPx = document.getElementById("copilotUpPx");
+        const dnPx = document.getElementById("copilotDownPx");
+        if (upPx) upPx.textContent = md.yes_ask != null ? md.yes_ask + "¢" : "--¢";
+        if (dnPx) dnPx.textContent = md.no_ask != null ? md.no_ask + "¢" : "--¢";
+
+        const box = document.getElementById("copilotSignalBox");
+        const title = document.getElementById("copilotSignalTitle");
+        const reason = document.getElementById("copilotSignalReason");
+        const btnExit = document.getElementById("btnManualExit");
+
+        const curPos = openPos.find(p => p.ticker === md.ticker) || openPos[0] || null;
+        activeTicker = curPos ? curPos.ticker : null;
+
+        if (curPos) {
+          btnExit.classList.remove("hidden");
+          const isYes = String(curPos.side).toLowerCase() === "yes";
+          const curBid = isYes ? md.yes_bid : md.no_bid;
+          const diff = (curBid != null) ? (curBid - Number(curPos.entry_cents || 0)) : 0;
+          const flipped = (isYes && a.decision === "no") || (!isYes && a.decision === "yes");
+          const shouldExit = flipped || diff >= 14 || diff <= -10;
+
+          if (shouldExit) {
+            box.className = "rounded-2xl border border-rose-500/50 bg-rose-500/15 p-4 flex flex-wrap items-center justify-between gap-3 transition";
+            title.className = "font-display text-2xl sm:text-3xl font-extrabold text-rose-300 mt-0.5 animate-pulse";
+            title.textContent = "🚨 SAL AHORA";
+            reason.textContent = diff >= 14
+              ? `Buena ganancia disponible (+${diff}¢). Asegura el profit antes de que se dé la vuelta.`
+              : (flipped ? `El mercado giró en contra de tu posición ${isYes ? "UP" : "DOWN"}.` : `Caída de ${diff}¢ en tu posición. Protege tu capital.`);
+          } else {
+            box.className = "rounded-2xl border border-amber-400/35 bg-amber-500/10 p-4 flex flex-wrap items-center justify-between gap-3 transition";
+            title.className = "font-display text-2xl sm:text-3xl font-extrabold text-amber-300 mt-0.5";
+            title.textContent = "⚠️ ESPERA CON CUIDADO";
+            reason.textContent = `Tienes ${curPos.contracts}x ${isYes ? "UP" : "DOWN"} (Entrada ${curPos.entry_cents}¢ · Actual ${curBid ?? "--"}¢). Vigila el botón Salir Ahora.`;
+          }
+          return;
+        }
+
+        btnExit.classList.add("hidden");
+        const dec = a.decision || "wait";
+        const spread = Number(a.spread_cents || 0);
+        const rsi = Number(a.rsi || 50);
+        const mins = Number(md.minutes_left || 10);
+        const caution = (spread > 5) || (mins < 2.0) || (rsi >= 75 || rsi <= 25) || (a.regime === "MERCADO MUERTO");
+
+        if (dec === "yes") {
+          box.className = "rounded-2xl border border-emerald-400/40 bg-emerald-500/15 p-4 flex flex-wrap items-center justify-between gap-3 transition";
+          title.className = "font-display text-2xl sm:text-3xl font-extrabold text-emerald-300 mt-0.5";
+          title.textContent = "🟢 UP (SUBE)";
+          reason.textContent = a.reason || "Señal alcista con ventaja matemática (+EV).";
+        } else if (dec === "no") {
+          box.className = "rounded-2xl border border-rose-400/40 bg-rose-500/15 p-4 flex flex-wrap items-center justify-between gap-3 transition";
+          title.className = "font-display text-2xl sm:text-3xl font-extrabold text-rose-300 mt-0.5";
+          title.textContent = "🔴 DOWN (BAJA)";
+          reason.textContent = a.reason || "Señal bajista con ventaja matemática (+EV).";
+        } else if (caution) {
+          box.className = "rounded-2xl border border-amber-400/40 bg-amber-500/10 p-4 flex flex-wrap items-center justify-between gap-3 transition";
+          title.className = "font-display text-2xl sm:text-3xl font-extrabold text-amber-300 mt-0.5";
+          title.textContent = "⚠️ ESPERA CON CUIDADO";
+          reason.textContent = a.reason || "Condiciones delicadas (spread alto, poca liquidez o cierre cercano).";
+        } else {
+          box.className = "rounded-2xl border border-white/10 bg-slate-950/70 p-4 flex flex-wrap items-center justify-between gap-3 transition";
+          title.className = "font-display text-2xl sm:text-3xl font-extrabold text-slate-200 mt-0.5";
+          title.textContent = "⏳ ESPERA";
+          reason.textContent = a.reason || "Sin ventaja clara todavía. Esperando mejor precio.";
+        }
+      } catch (_) {}
+    }
+
+    syncCopilot();
+    setInterval(syncCopilot, 2000);
   })();
 </script>
 

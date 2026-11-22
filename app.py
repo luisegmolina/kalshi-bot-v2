@@ -75,6 +75,7 @@ async def api_live(_: str = Depends(verify_admin)):
         "trades": trades,
         "logs": logs,
         "open_positions": [{"ticker": k, **v} for k, v in bot.open_positions.items()] if isinstance(bot.open_positions, dict) else [],
+        "market_data": getattr(bot, "last_market_data", {}),
         "allow_live": os.getenv("ALLOW_LIVE_TRADING", "0") == "1",
     })
 
@@ -115,7 +116,7 @@ async def update_config(
     # Validación del lado servidor: los límites HTML se pueden omitir.
     if mode not in {"demo", "live"}:
         raise HTTPException(422, "Modo inválido.")
-    if strategy_mode not in {"pro_context", "round_winner", "auto_hybrid", "auto_trend", "auto_reversion", "manual"}:
+    if strategy_mode not in {"pro_context", "round_winner", "auto_hybrid", "auto_trend", "auto_reversion", "manual", "copilot_manual"}:
         raise HTTPException(422, "Estrategia inválida.")
     if side not in {"yes", "no"}:
         raise HTTPException(422, "Lado inválido.")
@@ -384,3 +385,12 @@ async def _api_export_csv():
         headers={"Content-Disposition": f'attachment; filename="kalshi_trades_{cfg["mode"]}.csv"'},
     )
 
+
+
+@app.post("/api/manual/buy")
+async def _api_manual_buy(request: Request, _: str = Depends(verify_admin)):
+    body = await request.json()
+    side = (body.get("side") or "").strip().lower()
+    contracts = body.get("contracts")
+    res = await bot.manual_buy(side, contracts)
+    return JSONResponse(res, status_code=(200 if res.get("ok") else 400))

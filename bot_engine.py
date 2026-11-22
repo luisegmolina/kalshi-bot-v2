@@ -95,6 +95,7 @@ class TradingBot:
         self._last_arb_alert = {}
         self._last_pos_sync = {}
         self._client = None
+        self.last_market_data = {}
         self._client_sig = None  # ticker -> {"side": ..., "entry_cents": ..., "contracts": ...}
 
     def _get_client(self, cfg: dict):
@@ -132,6 +133,84 @@ class TradingBot:
             log_event("WARN", f"KILL SWITCH: órdenes resting canceladas={cancelled}. Las posiciones abiertas NO se liquidaron.")
         except Exception as e:
             log_event("ERROR", f"Error en Kill Switch: {e}")
+
+    async def manual_buy(self, side: str, contracts: int = None) -> dict:
+        """Ejecuta una compra manual desde el Módulo Copiloto del panel web."""
+        side = str(side or "").strip().lower()
+        if side not in ("yes", "no"):
+            return {"ok": False, "error": "Lado inválido (usa yes o no)."}
+        cfg = get_config()
+        if cfg.get("mode") == "live" and os.getenv("ALLOW_LIVE_TRADING") != "1":
+            return {"ok": False, "error": "Modo LIVE bloqueado (falta ALLOW_LIVE_TRADING=1)."}
+
+        md = getattr(self, "last_market_data", None) or {}
+        ticker = md.get("ticker")
+        client = self._get_client(cfg)
+
+        if not ticker:
+            markets = await client.get_open_markets(cfg["series_ticker"])
+            now = datetime.now(timezone.utc)
+            cands = []
+            for m in markets:
+                cdt = _parse_iso(m.get("close_time") or m.get("expiration_time"))
+                if cdt and cdt > now:
+                    cands.append(((cdt - now).total_seconds() / 60.0, m))
+            if not cands:
+                return {"ok": False, "error": "No hay mercado abierto en este momento."}
+            cands.sort(key=lambda x: x[0])
+            ticker = cands[0][1].get("ticker", "")
+
+        # Leer orderbook fresco
+        ob = await client.get_orderbook(ticker, depth=3)
+        yes_levels = ob.get("yes") or []
+        no_levels = ob.get("no") or []
+        ask_price = None
+        if side == "yes" and no_levels:
+            ask_price = 100 - int(round(float(no_levels[-1][0])))
+        elif side == "no" and yes_levels:
+            ask_price = 100 - int(round(float(yes_levels[-1][0])))
+        if ask_price is None:
+            ask_price = md.get("yes_ask") if side == "yes" else md.get("no_ask")
+        if ask_price is None or not (1 <= int(ask_price) <= 99):
+            return {"ok": False, "error": f"Sin liquidez disponible para {side.upper()} en {ticker}."}
+
+        qty = max(1, int(contracts or cfg.get("contracts_per_trade", 2)))
+        res = await client.place_limit_order(ticker=ticker, side=side, count=qty, price_cents=int(ask_price))
+        raw_resp = res.get("response") or {}
+        order_obj = raw_resp.get("order") or raw_resp
+        raw_filled = next((order_obj.get(k) for k in ("fill_count_fp", "fill_count", "filled_count", "taker_fill_count") if order_obj.get(k) not in (None, "")), 0)
+        filled = int(float(raw_filled or 0))
+        if filled <= 0:
+            return {"ok": False, "error": f"Orden no llenada en {ticker} @ {ask_price}¢ (el precio se movió)."}
+
+        avg_raw = order_obj.get("average_fill_price")
+        try:
+            avg_book = int(round(float(avg_raw) * 100)) if avg_raw is not None else None
+        except Exception:
+            avg_book = None
+        avg_cents = (100 - avg_book) if (side == "no" and avg_book is not None) else (avg_book or int(ask_price))
+        avg_cents = max(1, min(99, avg_cents))
+        real_cost = round((avg_cents / 100.0) * filled, 2)
+
+        record_trade(
+            mode=cfg["mode"],
+            ticker=ticker,
+            side=side,
+            contracts=filled,
+            price_cents=avg_cents,
+            cost_usd=real_cost,
+            client_order_id=res.get("client_order_id", ""),
+            reason=f"COMPRA MANUAL COPILOTO -> {side.upper()} @ {avg_cents}¢",
+        )
+        prev = self.open_positions.get(ticker)
+        total_ct = filled
+        if prev and prev.get("side") == side:
+            total_ct = int(prev["contracts"]) + filled
+            avg_cents = int(round((int(prev["entry_cents"]) * int(prev["contracts"]) + avg_cents * filled) / total_ct))
+        self.open_positions[ticker] = {"side": side, "entry_cents": avg_cents, "contracts": total_ct}
+        save_position(cfg["mode"], ticker, side, avg_cents, total_ct)
+        log_event("TRADE", f"[{cfg['mode'].upper()}] COMPRA MANUAL {filled}x {side.upper()} en {ticker} @ {avg_cents}¢ (${real_cost:.2f})")
+        return {"ok": True, "ticker": ticker, "side": side, "filled": filled, "price_cents": avg_cents, "cost_usd": real_cost}
 
     async def flatten_position(self, ticker: str) -> dict:
         """Cierra manualmente una posición abierta desde el panel web."""
@@ -346,6 +425,14 @@ class TradingBot:
             f"{ticker} | Falta: {minutes_left:.1f}m | "
             f"YES Ask: {yes_ask}¢ (Bid {yes_bid}¢) | NO Ask: {no_ask}¢ (Bid {no_bid}¢){spread_txt}"
         )
+        self.last_market_data = {
+            "ticker": ticker,
+            "minutes_left": round(minutes_left, 2),
+            "yes_ask": yes_ask,
+            "no_ask": no_ask,
+            "yes_bid": yes_bid,
+            "no_bid": no_bid,
+        }
 
         # 3. Revisar TP / SL en todas las posiciones abiertas y persistidas.
         await self._manage_saved_positions(client, cfg, ticker, yes_bid, no_bid)
@@ -369,6 +456,8 @@ class TradingBot:
             remaining_daily_usd=remaining_daily,
         )
         self.last_analysis = analysis
+        if cfg.get("strategy_mode") == "copilot_manual":
+            return
 
         decision = analysis.get("decision", "wait")
         if decision not in ("yes", "no"):
