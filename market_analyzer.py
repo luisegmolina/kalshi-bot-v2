@@ -276,6 +276,28 @@ def compute_kelly_contracts(
 
 
 
+
+def _phase_tp_sl(cfg: dict, minutes_left: float) -> tuple[int, int, str]:
+    base_tp = max(0, int(cfg.get("tp_cents", 0) or 0))
+    base_sl = max(0, int(cfg.get("sl_cents", 0) or 0))
+    m_left = float(minutes_left or 0.0)
+
+    if m_left <= 2.5:
+        eff_tp = min(base_tp, 9) if base_tp > 0 else 0
+        eff_sl = min(base_sl, 9) if base_sl > 0 else 0
+        phase_lbl = "FINAL (<=2.5m)"
+    elif m_left > 11.5:
+        eff_tp = min(base_tp, 12) if base_tp > 0 else 0
+        eff_sl = min(base_sl, 10) if base_sl > 0 else 0
+        phase_lbl = "APERTURA (>11.5m)"
+    else:
+        eff_tp = max(base_tp, 18) if base_tp > 0 else 0
+        eff_sl = max(base_sl, 16) if base_sl > 0 else 0
+        phase_lbl = "MEDIA (2.5m-11.5m)"
+
+    return eff_tp, eff_sl, phase_lbl
+
+
 def _pre_round_context(candles: list[dict], closes: list[float]) -> dict:
     """Analiza el comportamiento previo de BTC (últimos 60 min) para definir sesgo de ronda 15m."""
     price = closes[-1]
@@ -737,4 +759,7 @@ async def analyze_market(
         "kelly_contracts": kelly_contracts,
         "macro_60m_label": ctx_60m["label"],
         "macro_60m_score": ctx_60m["score"],
+        "phase_tp_cents": _phase_tp_sl(cfg, minutes_left)[0],
+        "phase_sl_cents": _phase_tp_sl(cfg, minutes_left)[1],
+        "phase_label": _phase_tp_sl(cfg, minutes_left)[2],
     }

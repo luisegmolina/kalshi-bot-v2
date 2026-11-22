@@ -485,7 +485,13 @@ class TradingBot:
         self.open_positions[ticker] = {"side": decision, "entry_cents": avg_price_cents, "contracts": filled}
         save_position(cfg["mode"], ticker, decision, avg_price_cents, filled, user_id=self.user_id)
 
-        tp_cfg = int(cfg.get("tp_cents", 0))
+        is_automaton = cfg.get("strategy_mode") == "smart_15m_automaton"
+        tp_cfg = int(analysis.get("phase_tp_cents", cfg.get("tp_cents", 0))) if is_automaton else int(cfg.get("tp_cents", 0))
+        sl_cfg = int(analysis.get("phase_sl_cents", cfg.get("sl_cents", 0))) if is_automaton else int(cfg.get("sl_cents", 0))
+        if is_automaton:
+            self.open_positions[ticker]["tp_cents"] = tp_cfg
+            self.open_positions[ticker]["sl_cents"] = sl_cfg
+            save_position(cfg["mode"], ticker, decision, avg_price_cents, filled, user_id=self.user_id)
         if tp_cfg > 0:
             tp_target = min(99, avg_price_cents + tp_cfg)
             try:
@@ -502,7 +508,20 @@ class TradingBot:
         pos = self.open_positions.get(ticker)
         if not pos:
             return
-        tp, sl = int(cfg.get("tp_cents", 0)), int(cfg.get("sl_cents", 0))
+        is_auto = cfg.get("strategy_mode") == "smart_15m_automaton"
+        if is_auto and current_ticker == ticker and self.last_market_data.get("minutes_left") is not None:
+            m_left = float(self.last_market_data["minutes_left"])
+            if m_left <= 2.5:
+                tp = min(int(cfg.get("tp_cents", 0) or 0), 9) if int(cfg.get("tp_cents", 0) or 0) > 0 else 0
+                sl = min(int(cfg.get("sl_cents", 0) or 0), 9) if int(cfg.get("sl_cents", 0) or 0) > 0 else 0
+            elif m_left > 11.5:
+                tp = min(int(cfg.get("tp_cents", 0) or 0), 12) if int(cfg.get("tp_cents", 0) or 0) > 0 else 0
+                sl = min(int(cfg.get("sl_cents", 0) or 0), 10) if int(cfg.get("sl_cents", 0) or 0) > 0 else 0
+            else:
+                tp = max(int(cfg.get("tp_cents", 0) or 0), 18) if int(cfg.get("tp_cents", 0) or 0) > 0 else 0
+                sl = max(int(cfg.get("sl_cents", 0) or 0), 16) if int(cfg.get("sl_cents", 0) or 0) > 0 else 0
+        else:
+            tp, sl = int(pos.get("tp_cents", cfg.get("tp_cents", 0))), int(pos.get("sl_cents", cfg.get("sl_cents", 0)))
         if tp <= 0 and sl <= 0:
             return
 
