@@ -229,7 +229,7 @@ class TradingBot:
         # Consultar mejor bid actual en el orderbook
         ob = await client.get_orderbook(ticker, depth=3)
         levels = (ob.get("yes") if side == "yes" else ob.get("no")) or []
-        bid_cents = _book_cents(levels[0][0]) if levels else 1
+        bid_cents = int(round(float(levels[-1][0]))) if levels else 1
         bid_cents = max(1, min(99, int(bid_cents or 1)))
 
         res = await client.sell_position(ticker, side, contracts, bid_cents)
@@ -436,6 +436,7 @@ class TradingBot:
 
         # 3. Revisar TP / SL en todas las posiciones abiertas y persistidas.
         await self._manage_saved_positions(client, cfg, ticker, yes_bid, no_bid)
+        await self._sync_settlements(client, cfg)
 
         # 4. Análisis técnico + Quant (+EV, ATR, Bollinger, VWAP, Volumen, Spread, Kelly)
         target_price = _extract_target_price(market)

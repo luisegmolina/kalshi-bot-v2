@@ -356,12 +356,12 @@ from fastapi.responses import Response as _ProResp
 from database import get_analytics_summary as _get_analytics, get_all_trades_for_csv as _get_csv_trades
 
 @app.get("/api/analytics")
-async def _api_analytics():
+async def _api_analytics(_: str = Depends(verify_admin)):
     cfg = get_config()
     return JSONResponse(_get_analytics(cfg["mode"]))
 
 @app.post("/api/position/close")
-async def _api_close_position(request: Request):
+async def _api_close_position(request: Request, _: str = Depends(verify_admin)):
     body = await request.json()
     ticker = (body.get("ticker") or "").strip()
     if not ticker:
@@ -370,7 +370,7 @@ async def _api_close_position(request: Request):
     return JSONResponse(res, status_code=(200 if res.get("ok") else 400))
 
 @app.get("/api/export/trades.csv")
-async def _api_export_csv():
+async def _api_export_csv(_: str = Depends(verify_admin)):
     cfg = get_config()
     rows = _get_csv_trades(cfg["mode"])
     buf = _io.StringIO()
