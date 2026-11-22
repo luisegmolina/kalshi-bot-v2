@@ -1401,12 +1401,12 @@
       const t = document.getElementById("uiToast");
       if (!t) return;
       t.textContent = msg;
-      t.className = "fixed bottom-5 right-5 z-50 rounded-2xl backdrop-blur-xl px-4 py-3 text-xs font-semibold shadow-2xl shadow-black/50 border " +
+      t.className = "fixed top-5 right-5 z-[10000] max-w-sm rounded-2xl backdrop-blur-xl px-4 py-3 text-xs font-semibold shadow-2xl shadow-black/70 border " +
         (isError
           ? "border-rose-400/30 bg-slate-900/95 text-rose-300"
           : "border-emerald-400/30 bg-slate-900/95 text-emerald-300");
       clearTimeout(window._uiToastTimer);
-      window._uiToastTimer = setTimeout(() => t.classList.add("hidden"), 2400);
+      window._uiToastTimer = setTimeout(() => t.classList.add("hidden"), isError ? 5500 : 3000);
     }
 
     function closeUiModal(result) {
@@ -4372,13 +4372,31 @@
     if (goTab && typeof switchTab === "function") {
       switchTab(goTab);
     }
+
     if (err || ok) {
       const msg = err || ok;
       const isErr = Boolean(err);
+
+      // Banner visible arriba del contenedor principal
+      const container = document.querySelector("div.max-w-6xl");
+      if (container) {
+        const banner = document.createElement("div");
+        banner.className = "rounded-2xl border px-4 py-3 text-xs font-semibold flex items-center justify-between gap-3 shadow-lg " +
+          (isErr
+            ? "border-rose-400/40 bg-rose-500/15 text-rose-200"
+            : "border-emerald-400/40 bg-emerald-500/15 text-emerald-200");
+        banner.innerHTML = `
+          <span>${isErr ? "⚠️" : "✅"} ${msg.replace(/</g, "<")}</span>
+          <button type="button" onclick="this.parentElement.remove()" class="px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-white cursor-pointer">✕</button>
+        `;
+        container.insertBefore(banner, container.firstChild);
+      }
+
       if (typeof showToast === "function") {
         showToast((isErr ? "⚠️ " : "✅ ") + msg, isErr);
       }
     }
+
     if (openPay === "1" && typeof openSubModal === "function") {
       setTimeout(openSubModal, 250);
     }
