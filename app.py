@@ -780,7 +780,6 @@ async def api_copilot_state(user: dict = Depends(get_current_user)):
 @app.post("/api/manual/order")
 async def api_manual_order(request: Request, user: dict = Depends(get_current_user)):
     from kalshi_client import KalshiClient
-    import uuid
 
     if not is_subscription_active(user):
         return JSONResponse({"ok": False, "error": "Suscripción vencida. Renueva tu plan para operar."}, status_code=402)
@@ -802,45 +801,52 @@ async def api_manual_order(request: Request, user: dict = Depends(get_current_us
 
     try:
         client = KalshiClient(cfg["api_key_id"], cfg["private_key_pem"], cfg.get("mode", "demo"))
-        mkts = await client.get_open_markets((cfg.get("series_ticker") or "KXBTC15M").strip()) or []
+        series = (cfg.get("series_ticker") or "KXBTC15M").strip()
+        mkts = await client.get_open_markets(series) or []
         mkts.sort(key=lambda m: m.get("close_time") or m.get("expiration_time") or "")
         mkt = mkts[0] if mkts else None
         if not mkt or not mkt.get("ticker"):
             return JSONResponse({"ok": False, "error": "No hay mercado activo disponible."}, status_code=404)
         ticker = mkt["ticker"]
 
-        ob = await client.get_orderbook(ticker, depth=5)
-        ob_data = (ob or {}).get("orderbook", ob or {}) if isinstance(ob, dict) else {}
-        raw_yes = sorted([[int(p), int(q)] for p, q in (ob_data.get("yes") or []) if int(q) > 0], key=lambda x: x[0], reverse=True)
-        raw_no = sorted([[int(p), int(q)] for p, q in (ob_data.get("no") or []) if int(q) > 0], key=lambda x: x[0], reverse=True)
-        best_yes_bid = raw_yes[0][0] if raw_yes else (mkt.get("yes_bid") or 50)
-        best_no_bid = raw_no[0][0] if raw_no else (mkt.get("no_bid") or 50)
+        # Leer precios reales (soporta orderbook y orderbook_fp + fallback del bot)
+        raw_ob = await client._request("GET", f"/trade-api/v2/markets/{ticker}/orderbook?depth=5")
+        ob_data = (raw_ob or {}).get("orderbook") or (raw_ob or {}).get("orderbook_fp") or raw_ob or {}
+
+        def _best_bid(arr):
+            best = None
+            for item in (arr or []):
+                if isinstance(item, (list, tuple)) and len(item) >= 2 and float(item[1]) > 0:
+                    p = float(item[0])
+                    pc = int(round(p * 100)) if p <= 1.0 else int(round(p))
+                    if best is None or pc > best:
+                        best = pc
+            return best
+
+        bot_md = getattr(bot_manager.get_bot(user["id"]), "last_market_data", None) or {}
+        best_yes_bid = _best_bid(ob_data.get("yes") or ob_data.get("yes_dollars")) or bot_md.get("yes_bid") or mkt.get("yes_bid")
+        best_no_bid = _best_bid(ob_data.get("no") or ob_data.get("no_dollars")) or bot_md.get("no_bid") or mkt.get("no_bid")
 
         if order_type == "limit":
-            price = int(limit_cents) if limit_cents else (min(99, best_yes_bid + 1) if side == "yes" else min(99, best_no_bid + 1))
-            tif = "good_till_canceled"
+            if limit_cents:
+                price = int(limit_cents)
+            else:
+                base_bid = best_yes_bid if side == "yes" else best_no_bid
+                price = min(99, int(base_bid) + 1) if base_bid is not None else 50
+            res = await client.place_resting_buy_order(ticker, side, contracts, max(1, min(99, price)))
         else:
-            price = (100 - best_no_bid) if side == "yes" else (100 - best_yes_bid)
-            tif = "immediate_or_cancel"
+            if side == "yes":
+                price = (100 - int(best_no_bid)) if best_no_bid is not None else (bot_md.get("yes_ask") or mkt.get("yes_ask") or 50)
+            else:
+                price = (100 - int(best_yes_bid)) if best_yes_bid is not None else (bot_md.get("no_ask") or mkt.get("no_ask") or 50)
+            res = await client.place_limit_order(ticker, side, contracts, max(1, min(99, int(price))))
 
-        price = max(1, min(99, int(price)))
-        order_payload = {
-            "ticker": ticker,
-            "action": "buy",
-            "side": side,
-            "type": "limit",
-            "count": contracts,
-            "client_order_id": f"man-{uuid.uuid4().hex[:12]}",
-            "time_in_force": tif,
-            "yes_price" if side == "yes" else "no_price": price,
-        }
-        res = await client._request("POST", "/trade-api/v2/portfolio/orders", json_body=order_payload)
-        order_obj = (res or {}).get("order", res or {})
-        filled = int(order_obj.get("fill_count") or order_obj.get("filled_count") or (contracts if tif == "immediate_or_cancel" else 0))
+        order_obj = (res or {}).get("order", res or {}) if isinstance(res, dict) else {}
+        filled = int(order_obj.get("fill_count") or order_obj.get("filled_count") or (contracts if order_type != "limit" else 0))
 
         tp_placed = None
         if auto_tp > 0 and filled > 0:
-            tp_price = min(99, price + auto_tp)
+            tp_price = min(99, int(price) + auto_tp)
             try:
                 await client.place_resting_sell_order(ticker, side, filled, tp_price)
                 tp_placed = tp_price
@@ -854,15 +860,14 @@ async def api_manual_order(request: Request, user: dict = Depends(get_current_us
             "ticker": ticker,
             "side": side,
             "order_type": order_type,
-            "price_cents": price,
+            "price_cents": int(price),
             "contracts": contracts,
             "filled": filled,
             "tp_cents": tp_placed,
-            "cost_usd": round((contracts * price) / 100.0, 2),
+            "cost_usd": round((contracts * int(price)) / 100.0, 2),
         })
     except Exception as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
-
 
 @app.post("/api/manual/cancel-order")
 async def api_manual_cancel_order(request: Request, user: dict = Depends(get_current_user)):
