@@ -285,6 +285,20 @@ def init_db():
         if "user_id" not in ps_cols:
             conn.execute("ALTER TABLE push_subscriptions ADD COLUMN user_id INTEGER NOT NULL DEFAULT 1")
 
+        # 7. Tabla audit_logs (Auditoría global)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS audit_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL,
+                actor_id INTEGER,
+                actor_email TEXT NOT NULL,
+                action TEXT NOT NULL,
+                target TEXT DEFAULT '',
+                details TEXT DEFAULT '',
+                ip_address TEXT DEFAULT ''
+            )
+        """)
+
         conn.commit()
 
 
@@ -727,3 +741,68 @@ def send_system_push_alert(title: str, body: str, user_id: int = 1):
                 pass
 
     threading.Thread(target=_worker, daemon=True).start()
+
+
+# ================= AUDITORÍA Y GESTIÓN AVANZADA DE USUARIOS =================
+
+def record_audit(actor_id: int | None, actor_email: str, action: str, target: str = "", details: str = "", ip_address: str = ""):
+    now = datetime.now(timezone.utc).isoformat()
+    try:
+        with _conn() as conn:
+            conn.execute(
+                """INSERT INTO audit_logs (created_at, actor_id, actor_email, action, target, details, ip_address)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (now, actor_id, (actor_email or "sistema").strip(), action.upper().strip(), str(target or ""), str(details or ""), str(ip_address or "")),
+            )
+            conn.execute(
+                "DELETE FROM audit_logs WHERE id NOT IN (SELECT id FROM audit_logs ORDER BY id DESC LIMIT 2000)"
+            )
+            conn.commit()
+    except Exception:
+        pass
+
+
+def get_audit_logs(limit: int = 150, search: str = "") -> list:
+    q = (search or "").strip().lower()
+    with _conn() as conn:
+        if q:
+            like = f"%{q}%"
+            rows = conn.execute(
+                """SELECT * FROM audit_logs
+                   WHERE LOWER(actor_email) LIKE ? OR LOWER(action) LIKE ? OR LOWER(target) LIKE ? OR LOWER(details) LIKE ? OR LOWER(ip_address) LIKE ?
+                   ORDER BY id DESC LIMIT ?""",
+                (like, like, like, like, like, int(limit)),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?", (int(limit),)
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def reset_user_password(user_id: int, new_password: str) -> bool:
+    if not new_password or len(new_password.strip()) < 8:
+        return False
+    with _conn() as conn:
+        cur = conn.execute(
+            "UPDATE users SET password_hash = ? WHERE id = ?",
+            (hash_password(new_password.strip()), int(user_id)),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def delete_user_completely(user_id: int) -> bool:
+    uid = int(user_id)
+    with _conn() as conn:
+        u = conn.execute("SELECT role FROM users WHERE id = ?", (uid,)).fetchone()
+        if not u or u["role"] == "admin":
+            return False
+        conn.execute("DELETE FROM positions WHERE user_id = ?", (uid,))
+        conn.execute("DELETE FROM trades WHERE user_id = ?", (uid,))
+        conn.execute("DELETE FROM logs WHERE user_id = ?", (uid,))
+        conn.execute("DELETE FROM push_subscriptions WHERE user_id = ?", (uid,))
+        conn.execute("DELETE FROM config WHERE user_id = ?", (uid,))
+        conn.execute("DELETE FROM users WHERE id = ?", (uid,))
+        conn.commit()
+        return True

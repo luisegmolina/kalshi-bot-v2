@@ -27,6 +27,10 @@ from database import (
     get_all_trades_for_csv,
     save_push_subscription,
     delete_push_subscription,
+    record_audit,
+    get_audit_logs,
+    reset_user_password,
+    delete_user_completely,
 )
 from bot_engine import bot_manager
 
@@ -65,6 +69,14 @@ async def _pretty_http_exception_handler(request: Request, exc: HTTPException):
     target = "/admin" if path.startswith("/admin") else "/"
     return RedirectResponse(f"{target}?flash_err={msg}", status_code=303)
 
+
+
+
+def _client_ip(request: Request) -> str:
+    xff = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    if xff:
+        return xff
+    return request.client.host if request.client else ""
 
 
 def _sign_session(user_id: int) -> str:
@@ -126,12 +138,14 @@ async def login_get():
 
 
 @app.post("/login")
-async def login_post(email: str = Form(...), password: str = Form(...)):
+async def login_post(request: Request, email: str = Form(...), password: str = Form(...)):
     user = authenticate_user(email, password)
     if not user:
+        record_audit(None, email, "LOGIN_FAIL", details="Credenciales incorrectas", ip_address=_client_ip(request))
         return HTMLResponse(_auth_page("Iniciar Sesión", "/login", "Entrar al Panel", "/register", "¿No tienes cuenta? Regístrate", "Credenciales incorrectas."), status_code=401)
     if not int(user.get("is_active") or 0):
         return HTMLResponse(_auth_page("Iniciar Sesión", "/login", "Entrar al Panel", "/register", "¿No tienes cuenta? Regístrate", "Cuenta suspendida. Contacta al administrador."), status_code=403)
+    record_audit(user["id"], user["email"], "LOGIN_OK", details=f"Rol: {user['role']}", ip_address=_client_ip(request))
     resp = RedirectResponse("/", status_code=303)
     resp.set_cookie("kalshi_session", _sign_session(user["id"]), httponly=True, samesite="lax", max_age=60 * 60 * 24 * 14)
     return resp
@@ -143,11 +157,12 @@ async def register_get():
 
 
 @app.post("/register")
-async def register_post(email: str = Form(...), password: str = Form(...)):
+async def register_post(request: Request, email: str = Form(...), password: str = Form(...)):
     plan = "trial" if FREE_TRIAL_DAYS > 0 else "pending"
     user = create_user(email, password, role="user", plan=plan, days=FREE_TRIAL_DAYS)
     if not user:
         return HTMLResponse(_auth_page("Crear Cuenta", "/register", "Registrarme", "/login", "¿Ya tienes cuenta? Inicia sesión", "Ese correo ya está registrado o la contraseña es muy corta."), status_code=400)
+    record_audit(user["id"], user["email"], "REGISTER", details=f"Plan inicial: {plan}", ip_address=_client_ip(request))
     resp = RedirectResponse("/", status_code=303)
     resp.set_cookie("kalshi_session", _sign_session(user["id"]), httponly=True, samesite="lax", max_age=60 * 60 * 24 * 14)
     return resp
@@ -160,12 +175,22 @@ async def logout():
     return resp
 
 
-# ================= PANEL SUPER ADMIN =================
+# ================= PANEL SUPER ADMIN + AUDITORÍA =================
 
 @app.get("/admin", response_class=HTMLResponse)
-async def admin_panel(user: dict = Depends(require_admin)):
+async def admin_panel(request: Request, q: str = "", user: dict = Depends(require_admin)):
     users = list_users()
     running = bot_manager.running_ids()
+    audits = get_audit_logs(limit=150, search=q)
+    flash_ok = request.query_params.get("flash_ok", "")
+    flash_err = request.query_params.get("flash_err", "")
+
+    banner = ""
+    if flash_ok:
+        banner = f'<div class="rounded-2xl border border-emerald-400/35 bg-emerald-500/15 text-emerald-200 px-4 py-3 text-xs font-semibold">✅ {flash_ok}</div>'
+    elif flash_err:
+        banner = f'<div class="rounded-2xl border border-rose-400/35 bg-rose-500/15 text-rose-200 px-4 py-3 text-xs font-semibold">⚠️ {flash_err}</div>'
+
     rows_html = []
     for u in users:
         uid = u["id"]
@@ -174,22 +199,42 @@ async def admin_panel(user: dict = Depends(require_admin)):
         days_lbl = "∞ Vitalicio" if days is None else (f"{days} días" if sub_ok else "Vencida")
         bot_badge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300">ONLINE</span>' if uid in running else '<span class="px-2 py-0.5 rounded-full text-[10px] bg-white/10 text-slate-400">OFF</span>'
         sub_badge = f'<span class="px-2 py-0.5 rounded-full text-[10px] font-bold {"bg-emerald-500/15 text-emerald-300" if sub_ok else "bg-rose-500/15 text-rose-300"}">{u["plan"].upper()} · {days_lbl}</span>'
-        actions = "" if u["role"] == "admin" else f"""
-          <form method="post" action="/admin/users/{uid}/extend" class="inline"><input type="hidden" name="plan" value="monthly"/><input type="hidden" name="days" value="30"/><button class="px-2 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 text-sky-300 text-[11px] font-semibold">+30d Mensual</button></form>
-          <form method="post" action="/admin/users/{uid}/extend" class="inline"><input type="hidden" name="plan" value="annual"/><input type="hidden" name="days" value="365"/><button class="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 text-[11px] font-semibold">+365d Anual</button></form>
-          <form method="post" action="/admin/users/{uid}/toggle" class="inline"><button class="px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 text-amber-300 text-[11px] font-semibold">{'Suspender' if u['is_active'] else 'Activar'}</button></form>
-          <form method="post" action="/admin/users/{uid}/stop-bot" class="inline"><button class="px-2 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 text-[11px] font-semibold">Stop Bot</button></form>
+        safe_email = u["email"].replace("'", "")
+        actions = f'<button type="button" onclick="openResetModal({uid}, '{safe_email}')" class="px-2 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/35 text-indigo-300 text-[11px] font-semibold cursor-pointer">🔑 Pass</button>'
+        if u["role"] != "admin":
+            actions += f"""
+          <form method="post" action="/admin/users/{uid}/extend" class="inline"><input type="hidden" name="plan" value="monthly"/><input type="hidden" name="days" value="30"/><button class="px-2 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 text-sky-300 text-[11px] font-semibold cursor-pointer">+30d</button></form>
+          <form method="post" action="/admin/users/{uid}/extend" class="inline"><input type="hidden" name="plan" value="annual"/><input type="hidden" name="days" value="365"/><button class="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 text-[11px] font-semibold cursor-pointer">+365d</button></form>
+          <form method="post" action="/admin/users/{uid}/toggle" class="inline"><button class="px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 text-amber-300 text-[11px] font-semibold cursor-pointer">{'Suspender' if u['is_active'] else 'Activar'}</button></form>
+          <form method="post" action="/admin/users/{uid}/stop-bot" class="inline"><button class="px-2 py-1 rounded-lg bg-orange-500/20 hover:bg-orange-500/35 text-orange-300 text-[11px] font-semibold cursor-pointer">Stop Bot</button></form>
+          <form method="post" action="/admin/users/{uid}/delete" class="inline" onsubmit="return confirm('¿Eliminar definitivamente a {safe_email} y todos sus datos?');"><button class="px-2 py-1 rounded-lg bg-rose-600/25 hover:bg-rose-600/45 text-rose-300 text-[11px] font-semibold cursor-pointer">🗑️ Eliminar</button></form>
         """
         rows_html.append(f'<tr class="border-b border-white/5"><td class="py-3 pr-3 font-mono text-slate-400">#{uid}</td><td class="py-3 pr-3 font-semibold text-white">{u["email"]}</td><td class="py-3 pr-3">{sub_badge}</td><td class="py-3 pr-3">{bot_badge}</td><td class="py-3 flex flex-wrap gap-1.5">{actions}</td></tr>')
 
+    audit_rows = []
+    for a in audits:
+        ts = str(a.get("created_at") or "")[:19].replace("T", " ")
+        act = str(a.get("action") or "")
+        badge_cls = "bg-rose-500/15 text-rose-300" if any(k in act for k in ("FAIL", "DELETE", "KILL", "SUSPEND")) else ("bg-emerald-500/15 text-emerald-300" if any(k in act for k in ("OK", "START", "CREATE", "EXTEND")) else "bg-sky-500/15 text-sky-300")
+        audit_rows.append(
+            f'<tr class="border-b border-white/5 hover:bg-white/[0.02]">'
+            f'<td class="py-2 pr-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">{ts}</td>'
+            f'<td class="py-2 pr-3 font-semibold text-slate-200">{a.get("actor_email", "")}</td>'
+            f'<td class="py-2 pr-3"><span class="px-2 py-0.5 rounded-md text-[10px] font-bold {badge_cls}">{act}</span></td>'
+            f'<td class="py-2 pr-3 text-slate-300">{a.get("target", "")}</td>'
+            f'<td class="py-2 pr-3 text-slate-400">{a.get("details", "")}</td>'
+            f'<td class="py-2 font-mono text-[11px] text-slate-500">{a.get("ip_address", "")}</td>'
+            f'</tr>'
+        )
+
     html = f"""<!DOCTYPE html>
 <html lang="es"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Super Admin · Kalshi Quant Pro</title><script src="https://cdn.tailwindcss.com"></script></head>
+<title>Super Admin & Auditoría · Kalshi Quant Pro</title><script src="https://cdn.tailwindcss.com"></script></head>
 <body class="min-h-screen bg-[#04070f] text-slate-100 p-4 sm:p-8">
-  <div class="max-w-5xl mx-auto space-y-6">
+  <div class="max-w-6xl mx-auto space-y-6">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h1 class="text-2xl font-bold text-white">👑 Panel Super Admin</h1>
+        <h1 class="text-2xl font-bold text-white">👑 Panel Super Admin & Auditoría</h1>
         <p class="text-xs text-slate-400">Usuarios registrados: {len(users)} · Bots activos ahora: {len(running)}</p>
       </div>
       <div class="flex gap-2">
@@ -197,6 +242,8 @@ async def admin_panel(user: dict = Depends(require_admin)):
         <a href="/logout" class="px-4 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 text-xs font-semibold">Salir</a>
       </div>
     </div>
+
+    {banner}
 
     <form method="post" action="/admin/users/create" class="rounded-2xl border border-white/10 bg-slate-900/70 p-4 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
       <div><label class="block text-[11px] text-slate-400 mb-1">Email del cliente</label><input name="email" required class="w-full bg-slate-950 border border-white/15 rounded-xl px-3 py-2 text-xs text-white" placeholder="cliente@correo.com"/></div>
@@ -212,44 +259,151 @@ async def admin_panel(user: dict = Depends(require_admin)):
     </form>
 
     <div class="rounded-2xl border border-white/10 bg-slate-900/70 p-4 overflow-x-auto">
+      <h2 class="text-sm font-bold text-white mb-3">👥 Gestión de Usuarios</h2>
       <table class="w-full text-left text-xs">
         <thead class="text-slate-400 border-b border-white/10"><tr><th class="py-2 pr-3">ID</th><th class="py-2 pr-3">Usuario</th><th class="py-2 pr-3">Suscripción</th><th class="py-2 pr-3">Bot</th><th class="py-2">Acciones</th></tr></thead>
         <tbody>{''.join(rows_html)}</tbody>
       </table>
     </div>
+
+    <div class="rounded-2xl border border-white/10 bg-slate-900/70 p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-sm font-bold text-white">🔍 Registro de Auditoría del Sistema</h2>
+          <p class="text-[11px] text-slate-400">Últimos {len(audit_rows)} eventos registrados en la plataforma</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <form method="get" action="/admin" class="flex gap-1.5">
+            <input type="text" name="q" value="{q}" placeholder="Buscar email, acción o IP..." class="bg-slate-950 border border-white/15 rounded-xl px-3 py-1.5 text-xs text-white outline-none focus:border-sky-400" />
+            <button type="submit" class="px-3 py-1.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/35 text-sky-300 text-xs font-semibold cursor-pointer">Filtrar</button>
+          </form>
+          <a href="/admin/audit/export.csv" class="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 text-xs font-semibold">📥 CSV</a>
+        </div>
+      </div>
+      <div class="max-h-96 overflow-y-auto overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="text-slate-400 border-b border-white/10"><tr><th class="py-2 pr-3">Fecha (UTC)</th><th class="py-2 pr-3">Actor</th><th class="py-2 pr-3">Acción</th><th class="py-2 pr-3">Objetivo</th><th class="py-2 pr-3">Detalle</th><th class="py-2">IP</th></tr></thead>
+          <tbody>{''.join(audit_rows) or '<tr><td colspan="6" class="py-6 text-center text-slate-500">Sin eventos de auditoría todavía.</td></tr>'}</tbody>
+        </table>
+      </div>
+    </div>
   </div>
+
+  <!-- Modal Recuperar / Cambiar Contraseña -->
+  <div id="resetPassModal" class="hidden fixed inset-0 z-50 items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4" onclick="if(event.target===this) closeResetModal()">
+    <form id="resetPassForm" method="post" class="w-full max-w-sm rounded-3xl border border-indigo-400/30 bg-slate-900 p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="font-bold text-white text-base">🔑 Recuperar / Cambiar Contraseña</h3>
+        <button type="button" onclick="closeResetModal()" class="text-slate-400 hover:text-white cursor-pointer">✕</button>
+      </div>
+      <p class="text-xs text-slate-400">Usuario: <strong id="resetPassEmail" class="text-white"></strong></p>
+      <div class="flex gap-2">
+        <input id="resetPassInput" type="text" name="new_password" required minlength="8" placeholder="Nueva contraseña (mín. 8)" class="flex-1 bg-slate-950 border border-white/15 rounded-xl px-3 py-2 text-xs font-mono text-white" />
+        <button type="button" onclick="genTempPass()" class="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold text-sky-300 cursor-pointer">🎲 Generar</button>
+      </div>
+      <button type="submit" class="w-full py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white font-bold text-xs cursor-pointer">Guardar nueva contraseña</button>
+    </form>
+  </div>
+  <script>
+    function openResetModal(uid, email) {
+      document.getElementById("resetPassForm").action = "/admin/users/" + uid + "/reset-password";
+      document.getElementById("resetPassEmail").textContent = email;
+      document.getElementById("resetPassInput").value = "";
+      const m = document.getElementById("resetPassModal");
+      m.classList.remove("hidden"); m.classList.add("flex");
+    }
+    function closeResetModal() {
+      const m = document.getElementById("resetPassModal");
+      m.classList.add("hidden"); m.classList.remove("flex");
+    }
+    function genTempPass() {
+      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#";
+      let out = "";
+      for (let i = 0; i < 12; i++) out += chars[Math.floor(Math.random() * chars.length)];
+      const inp = document.getElementById("resetPassInput");
+      inp.value = out;
+      navigator.clipboard?.writeText(out);
+    }
+  </script>
 </body></html>"""
     return HTMLResponse(html)
 
 
 @app.post("/admin/users/create")
-async def admin_create_user(_: dict = Depends(require_admin), email: str = Form(...), password: str = Form(...), plan: str = Form("monthly")):
+async def admin_create_user(request: Request, admin: dict = Depends(require_admin), email: str = Form(...), password: str = Form(...), plan: str = Form("monthly")):
     days = 365 if plan == "annual" else (7 if plan == "trial" else 30)
-    create_user(email, password, role="user", plan=plan, days=days)
-    return RedirectResponse("/admin", status_code=303)
+    created = create_user(email, password, role="user", plan=plan, days=days)
+    if created:
+        record_audit(admin["id"], admin["email"], "ADMIN_CREATE_USER", target=email, details=f"Plan: {plan} ({days}d)", ip_address=_client_ip(request))
+        return RedirectResponse("/admin?flash_ok=Usuario+creado+correctamente", status_code=303)
+    return RedirectResponse("/admin?flash_err=No+se+pudo+crear+(email+duplicado+o+clave+corta)", status_code=303)
 
 
 @app.post("/admin/users/{uid}/extend")
-async def admin_extend_user(uid: int, _: dict = Depends(require_admin), plan: str = Form("monthly"), days: int = Form(30)):
+async def admin_extend_user(request: Request, uid: int, admin: dict = Depends(require_admin), plan: str = Form("monthly"), days: int = Form(30)):
+    u = get_user_by_id(uid)
     extend_user_subscription(uid, plan, days)
-    return RedirectResponse("/admin", status_code=303)
+    record_audit(admin["id"], admin["email"], "ADMIN_EXTEND_SUB", target=(u["email"] if u else f"#{uid}"), details=f"+{days}d ({plan})", ip_address=_client_ip(request))
+    return RedirectResponse("/admin?flash_ok=Suscripci%C3%B3n+actualizada", status_code=303)
 
 
 @app.post("/admin/users/{uid}/toggle")
-async def admin_toggle_user(uid: int, _: dict = Depends(require_admin)):
+async def admin_toggle_user(request: Request, uid: int, admin: dict = Depends(require_admin)):
     u = get_user_by_id(uid)
     if u and u["role"] != "admin":
         new_state = not bool(u["is_active"])
         set_user_active(uid, new_state)
         if not new_state:
             bot_manager.get_bot(uid).stop("Cuenta suspendida por administrador.")
-    return RedirectResponse("/admin", status_code=303)
+        record_audit(admin["id"], admin["email"], "ADMIN_ACTIVATE" if new_state else "ADMIN_SUSPEND", target=u["email"], ip_address=_client_ip(request))
+    return RedirectResponse("/admin?flash_ok=Estado+de+cuenta+actualizado", status_code=303)
 
 
 @app.post("/admin/users/{uid}/stop-bot")
-async def admin_stop_bot(uid: int, _: dict = Depends(require_admin)):
+async def admin_stop_bot(request: Request, uid: int, admin: dict = Depends(require_admin)):
+    u = get_user_by_id(uid)
     bot_manager.get_bot(uid).stop("Detenido por administrador.")
-    return RedirectResponse("/admin", status_code=303)
+    record_audit(admin["id"], admin["email"], "ADMIN_STOP_BOT", target=(u["email"] if u else f"#{uid}"), ip_address=_client_ip(request))
+    return RedirectResponse("/admin?flash_ok=Bot+detenido", status_code=303)
+
+
+@app.post("/admin/users/{uid}/reset-password")
+async def admin_reset_password(request: Request, uid: int, admin: dict = Depends(require_admin), new_password: str = Form(...)):
+    u = get_user_by_id(uid)
+    if not u:
+        return RedirectResponse("/admin?flash_err=Usuario+no+encontrado", status_code=303)
+    if reset_user_password(uid, new_password):
+        record_audit(admin["id"], admin["email"], "ADMIN_RESET_PASSWORD", target=u["email"], details="Contraseña restablecida por admin", ip_address=_client_ip(request))
+        return RedirectResponse("/admin?flash_ok=Contrase%C3%B1a+actualizada+correctamente", status_code=303)
+    return RedirectResponse("/admin?flash_err=La+contrase%C3%B1a+debe+tener+m%C3%ADnimo+8+caracteres", status_code=303)
+
+
+@app.post("/admin/users/{uid}/delete")
+async def admin_delete_user(request: Request, uid: int, admin: dict = Depends(require_admin)):
+    u = get_user_by_id(uid)
+    if not u or u["role"] == "admin":
+        return RedirectResponse("/admin?flash_err=No+se+puede+eliminar+esta+cuenta", status_code=303)
+    bot_manager.get_bot(uid).stop("Cuenta eliminada por administrador.")
+    if delete_user_completely(uid):
+        record_audit(admin["id"], admin["email"], "ADMIN_DELETE_USER", target=u["email"], details=f"ID #{uid} y datos eliminados", ip_address=_client_ip(request))
+        return RedirectResponse("/admin?flash_ok=Usuario+eliminado+definitivamente", status_code=303)
+    return RedirectResponse("/admin?flash_err=No+se+pudo+eliminar+el+usuario", status_code=303)
+
+
+@app.get("/admin/audit/export.csv")
+async def admin_export_audit(_: dict = Depends(require_admin)):
+    rows = get_audit_logs(limit=2000)
+    buf = io.StringIO()
+    cols = ["id", "created_at", "actor_id", "actor_email", "action", "target", "details", "ip_address"]
+    w = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore")
+    w.writeheader()
+    for r in rows:
+        w.writerow(r)
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="kalshi_audit_logs.csv"'},
+    )
 
 
 # ================= DASHBOARD Y APIs POR USUARIO =================
@@ -370,7 +524,7 @@ def _has_api_keys(cfg: dict) -> bool:
 
 
 @app.post("/start")
-async def start_bot(user: dict = Depends(get_current_user)):
+async def start_bot(request: Request, user: dict = Depends(get_current_user)):
     if not is_subscription_active(user):
         raise HTTPException(402, "Tu suscripción venció o está pendiente. Activa un plan mensual o anual para iniciar el bot.")
     cfg = get_config(user["id"])
@@ -380,21 +534,24 @@ async def start_bot(user: dict = Depends(get_current_user)):
     if cfg.get("mode") == "live" and os.getenv("ALLOW_LIVE_TRADING") != "1":
         raise HTTPException(403, "Trading LIVE bloqueado en el servidor.")
     bot_manager.get_bot(user["id"]).start()
+    record_audit(user["id"], user["email"], "BOT_START", details=f"Modo: {cfg.get('mode')} | Estrategia: {cfg.get('strategy_mode')}", ip_address=_client_ip(request))
     return RedirectResponse("/?flash_ok=Bot+iniciado+correctamente", status_code=303)
 
 
 @app.post("/stop")
-async def stop_bot(user: dict = Depends(get_current_user)):
+async def stop_bot(request: Request, user: dict = Depends(get_current_user)):
     bot_manager.get_bot(user["id"]).stop()
+    record_audit(user["id"], user["email"], "BOT_STOP", ip_address=_client_ip(request))
     return RedirectResponse("/?flash_ok=Bot+detenido+correctamente", status_code=303)
 
 
 @app.post("/kill")
-async def kill_bot(user: dict = Depends(get_current_user)):
+async def kill_bot(request: Request, user: dict = Depends(get_current_user)):
     if not _has_api_keys(get_config(user["id"])):
         msg = _url_quote("Aún no has configurado tus claves API de Kalshi en Ajustes.")
         return RedirectResponse(f"/?flash_err={msg}&go_tab=ajustes", status_code=303)
     await bot_manager.get_bot(user["id"]).kill_switch()
+    record_audit(user["id"], user["email"], "KILL_SWITCH", ip_address=_client_ip(request))
     return RedirectResponse("/?flash_ok=Kill+Switch+ejecutado", status_code=303)
 
 
