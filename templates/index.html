@@ -3903,5 +3903,203 @@
   })();
 </script>
 
+
+<!-- SIMPLE_BEGINNER_LOGS -->
+<script>
+  (function initSimpleLogsView() {
+    const rawBox = document.getElementById("liveLogsBox");
+    if (!rawBox) return;
+
+    const card = rawBox.closest("div.rounded-3xl") || rawBox.parentElement;
+    if (!card) return;
+
+    // Crear barra de modo Simple / Técnico
+    const toggleWrap = document.createElement("div");
+    toggleWrap.className = "flex items-center justify-between gap-2 mb-3";
+    toggleWrap.innerHTML = `
+      <span class="text-[11px] text-slate-400">Explicación en tiempo real de lo que hace el bot</span>
+      <div class="inline-flex rounded-lg bg-slate-900/90 p-0.5 border border-white/10 text-[11px]">
+        <button id="btnLogsSimple" type="button" class="px-2.5 py-1 rounded-md font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 transition cursor-pointer">
+          Modo Simple
+        </button>
+        <button id="btnLogsTech" type="button" class="px-2.5 py-1 rounded-md font-medium text-slate-400 hover:text-white transition cursor-pointer">
+          Técnico
+        </button>
+      </div>
+    `;
+
+    const simpleBox = document.createElement("div");
+    simpleBox.id = "simpleLogsBox";
+    simpleBox.className = "max-h-96 overflow-y-auto space-y-2 pr-1 text-xs";
+
+    rawBox.parentElement.insertBefore(toggleWrap, rawBox);
+    rawBox.parentElement.insertBefore(simpleBox, rawBox);
+
+    let mode = "simple";
+    const btnS = toggleWrap.querySelector("#btnLogsSimple");
+    const btnT = toggleWrap.querySelector("#btnLogsTech");
+
+    function applyMode() {
+      if (mode === "simple") {
+        simpleBox.style.display = "";
+        rawBox.style.display = "none";
+        btnS.className = "px-2.5 py-1 rounded-md font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 transition cursor-pointer";
+        btnT.className = "px-2.5 py-1 rounded-md font-medium text-slate-400 hover:text-white transition cursor-pointer";
+      } else {
+        simpleBox.style.display = "none";
+        rawBox.style.display = "";
+        btnT.className = "px-2.5 py-1 rounded-md font-semibold bg-sky-500/20 text-sky-300 border border-sky-400/30 transition cursor-pointer";
+        btnS.className = "px-2.5 py-1 rounded-md font-medium text-slate-400 hover:text-white transition cursor-pointer";
+      }
+    }
+
+    btnS.addEventListener("click", () => { mode = "simple"; applyMode(); });
+    btnT.addEventListener("click", () => { mode = "tech"; applyMode(); });
+    applyMode();
+
+    function translateLog(rawText) {
+      const timeMatch = rawText.match(/^\[(\d{2}:\d{2}:\d{2})\]/);
+      const hora = timeMatch ? timeMatch[1] : "";
+      const clean = rawText.replace(/^\[\d{2}:\d{2}:\d{2}\]\s*(INFO|WARN|TRADE|ERROR)\s*/i, "").trim();
+
+      // 1. Compra realizada
+      let m = clean.match(/COMPRA\s+(?:REAL|DEMO)?\s*(\d+)x\s+(YES|NO)\s+en\s+\S+\s+@\s*(\d+)¢\s*\(\$([\d.]+)\)/i);
+      if (m) {
+        const [, ct, side, cents, usd] = m;
+        const dir = side.toUpperCase() === "YES" ? "SUBE (Up)" : "BAJA (Down)";
+        return {
+          hora, icon: "🟢", tone: "border-sky-500/25 bg-sky-500/[0.06]",
+          title: `Compra realizada: ${ct} contratos a que Bitcoin ${dir}`,
+          detail: `Invertido: $${usd} (${cents}¢ por contrato). El bot detectó una buena oportunidad matemática.`
+        };
+      }
+
+      // 2. Take Profit cobrado
+      m = clean.match(/TAKE PROFIT(?:\s+MAKER)?\s+([+-]\d+)¢.*?\((\d+)x\s+(YES|NO)\s+vendido\s+@\s*(\d+)¢\s*\|\s*PnL\s*([+-][\d.]+)\s*USD\)/i);
+      if (m) {
+        const [, diff, ct, , price, pnl] = m;
+        return {
+          hora, icon: "💰", tone: "border-emerald-500/30 bg-emerald-500/[0.08]",
+          title: `¡Ganancia asegurada! +$${Math.abs(parseFloat(pnl)).toFixed(2)} USD`,
+          detail: `Se vendieron ${ct} contratos a ${price}¢ (${diff}¢ de subida). Dinero sumado a tu cuenta.`
+        };
+      }
+
+      // 3. Stop Loss ejecutado
+      m = clean.match(/STOP LOSS\s+([+-]?\d+)¢.*?\((\d+)x\s+(YES|NO)\s+vendido\s+@\s*(\d+)¢\s*\|\s*PnL\s*([+-][\d.]+)\s*USD\)/i);
+      if (m) {
+        const [, , ct, , price, pnl] = m;
+        return {
+          hora, icon: "🛡️", tone: "border-rose-500/30 bg-rose-500/[0.08]",
+          title: `Protección activada (Stop Loss): -$${Math.abs(parseFloat(pnl)).toFixed(2)} USD`,
+          detail: `El precio bajó y el bot vendió ${ct} contratos a ${price}¢ para evitar una pérdida mayor.`
+        };
+      }
+
+      // 4. TP Maker colocado en libro
+      m = clean.match(/TP Maker colocado en libro:\s*(\d+)x\s+(YES|NO).*?@\s*(\d+)¢/i);
+      if (m) {
+        const [, ct, , price] = m;
+        return {
+          hora, icon: "🎯", tone: "border-emerald-400/20 bg-white/[0.03]",
+          title: `Meta de ganancia programada en ${price}¢`,
+          detail: `Si el precio llega a ${price}¢, tus ${ct} contratos se venderán automáticamente sin comisión extra.`
+        };
+      }
+
+      // 5. Reintento SL o TP
+      if (/SL no llenado/i.test(clean)) {
+        return {
+          hora, icon: "⏳", tone: "border-amber-400/25 bg-amber-500/[0.06]",
+          title: "Intentando cerrar para proteger tu dinero...",
+          detail: "El mercado se movió rápido; el bot vuelve a intentar la venta en el siguiente segundo."
+        };
+      }
+      if (/TP no llenado/i.test(clean)) {
+        return {
+          hora, icon: "⏳", tone: "border-sky-400/20 bg-white/[0.03]",
+          title: "Esperando comprador para cobrar ganancia...",
+          detail: "El bot reintentará completar la venta en el próximo ciclo."
+        };
+      }
+
+      // 6. Bot iniciado / detenido / horario / pérdida diaria
+      if (/Bot INICIADO/i.test(clean)) {
+        return {
+          hora, icon: "▶️", tone: "border-emerald-400/20 bg-white/[0.03]",
+          title: "Bot encendido y vigilando el mercado",
+          detail: "Analizando Bitcoin cada pocos segundos en busca de buenas entradas."
+        };
+      }
+      if (/Bot DETENIDO/i.test(clean)) {
+        return {
+          hora, icon: "⏸️", tone: "border-amber-400/20 bg-white/[0.03]",
+          title: "Bot pausado manualmente",
+          detail: "No hará compras nuevas hasta que vuelvas a pulsar Iniciar."
+        };
+      }
+      if (/pausado por horario/i.test(clean)) {
+        return {
+          hora, icon: "🌙", tone: "border-indigo-400/20 bg-indigo-500/[0.06]",
+          title: "Descansando fuera de horario",
+          detail: "El bot está fuera de las horas permitidas. Tus operaciones abiertas siguen protegidas."
+        };
+      }
+      if (/ya no existe en Kalshi|expirada\/cerrada limpiada/i.test(clean)) {
+        return {
+          hora, icon: "✅", tone: "border-white/10 bg-white/[0.02]",
+          title: "Operación finalizada en Kalshi",
+          detail: "La posición ya se cerró o terminó el bloque de 15 minutos y se limpió del panel."
+        };
+      }
+      if (/Orden IOC no llenada/i.test(clean)) {
+        return {
+          hora, icon: "💨", tone: "border-white/10 bg-white/[0.02]",
+          title: "Oportunidad descartada (el precio se escapó)",
+          detail: "El precio cambió en el último instante y el bot prefirió no comprar caro."
+        };
+      }
+
+      // Fallback amigable para cualquier otro mensaje
+      return {
+        hora, icon: "ℹ️", tone: "border-white/10 bg-white/[0.02]",
+        title: clean,
+        detail: ""
+      };
+    }
+
+    function renderSimpleLogs() {
+      const items = Array.from(rawBox.children)
+        .map(el => (el.innerText || "").trim())
+        .filter(Boolean);
+
+      if (!items.length) {
+        simpleBox.innerHTML = `<div class="text-slate-500 py-4 text-center">Sin actividad todavía.</div>`;
+        return;
+      }
+
+      simpleBox.innerHTML = items.map(txt => {
+        const t = translateLog(txt);
+        return `
+          <div class="rounded-xl border ${t.tone} px-3 py-2.5 flex items-start gap-2.5">
+            <span class="text-base leading-none mt-0.5">${t.icon}</span>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-semibold text-slate-100 leading-snug">${t.title}</span>
+                ${t.hora ? `<span class="text-[10px] font-mono text-slate-500 shrink-0">${t.hora}</span>` : ""}
+              </div>
+              ${t.detail ? `<p class="text-[11px] text-slate-400 mt-0.5 leading-relaxed">${t.detail}</p>` : ""}
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    renderSimpleLogs();
+    const obs = new MutationObserver(renderSimpleLogs);
+    obs.observe(rawBox, { childList: true, subtree: true, characterData: true });
+  })();
+</script>
+
 </body>
 </html>
