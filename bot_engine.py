@@ -772,8 +772,10 @@ class TradingBot:
             reason=audit_reason,
         )
         if trigger == "TP":
+            self._last_close_ts[ticker] = time.time()
             log_event("TRADE", f"TAKE PROFIT +{diff}¢ en {ticker} ({filled}x {side.upper()} vendido @ {current_bid}¢ | PnL {pnl_usd:+.2f} USD)")
         else:
+            self._last_close_ts[ticker] = time.time()
             log_event("WARN", f"STOP LOSS {diff}¢ en {ticker} ({filled}x {side.upper()} vendido @ {current_bid}¢ | PnL {pnl_usd:+.2f} USD)")
 
 
