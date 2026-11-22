@@ -777,6 +777,68 @@ async def api_copilot_state(user: dict = Depends(get_current_user)):
     except Exception as e:
         return JSONResponse({"ok": False, "error": str(e), "orders": [], "book": {"yes": [], "no": []}})
 
+
+def _record_manual_db(uid: int, level: str, message: str, trade_row: dict = None, pos_row: dict = None):
+    from datetime import datetime, timezone
+    import database as _db
+
+    now = datetime.now(timezone.utc).isoformat()
+    try:
+        with _db._conn() as conn:
+            def _cols(table):
+                return {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+
+            # 1. Insertar en logs (Logs en vivo)
+            lcols = _cols("logs")
+            ldata = {"user_id": uid, "created_at": now, "level": level, "message": message}
+            ldata = {k: v for k, v in ldata.items() if k in lcols}
+            if ldata:
+                ks = ", ".join(ldata.keys())
+                qs = ", ".join(["?"] * len(ldata))
+                conn.execute(f"INSERT INTO logs ({ks}) VALUES ({qs})", tuple(ldata.values()))
+
+            # 2. Insertar en trades (Últimas operaciones + Gasto hoy)
+            if trade_row:
+                tcols = _cols("trades")
+                tdata = {"user_id": uid, "created_at": now, **trade_row}
+                tdata = {k: v for k, v in tdata.items() if k in tcols}
+                if tdata:
+                    ks = ", ".join(tdata.keys())
+                    qs = ", ".join(["?"] * len(tdata))
+                    conn.execute(f"INSERT INTO trades ({ks}) VALUES ({qs})", tuple(tdata.values()))
+
+            # 3. Registrar/actualizar en positions (Posiciones abiertas en vivo)
+            if pos_row:
+                pcols = _cols("positions")
+                tk = pos_row["ticker"]
+                sd = pos_row["side"]
+                add_ct = int(pos_row["contracts"])
+                px = int(pos_row["entry_cents"])
+                existing = conn.execute(
+                    "SELECT * FROM positions WHERE user_id = ? AND ticker = ?",
+                    (uid, tk),
+                ).fetchone()
+                if existing and str(existing["side"]).lower() == sd:
+                    old_ct = int(existing["contracts"])
+                    old_px = int(existing["entry_cents"])
+                    new_ct = old_ct + add_ct
+                    avg_px = int(round((old_ct * old_px + add_ct * px) / max(1, new_ct)))
+                    conn.execute(
+                        "UPDATE positions SET contracts = ?, entry_cents = ? WHERE user_id = ? AND ticker = ?",
+                        (new_ct, avg_px, uid, tk),
+                    )
+                else:
+                    pdata = {"user_id": uid, "created_at": now, **pos_row}
+                    pdata = {k: v for k, v in pdata.items() if k in pcols}
+                    if pdata:
+                        ks = ", ".join(pdata.keys())
+                        qs = ", ".join(["?"] * len(pdata))
+                        conn.execute(f"INSERT OR REPLACE INTO positions ({ks}) VALUES ({qs})", tuple(pdata.values()))
+            conn.commit()
+    except Exception:
+        pass
+
+
 @app.post("/api/manual/order")
 async def api_manual_order(request: Request, user: dict = Depends(get_current_user)):
     from kalshi_client import KalshiClient
@@ -855,6 +917,37 @@ async def api_manual_order(request: Request, user: dict = Depends(get_current_us
 
         _COPILOT_CACHE.pop(user["id"], None)
         record_audit(user["id"], user["email"], "MANUAL_ORDER", target=ticker, details=f"{order_type.upper()} {contracts}x {side.upper()} @ {price}¢ (filled={filled}, tp={tp_placed})", ip_address=_client_ip(request))
+        mode_str = str(cfg.get("mode", "demo")).lower()
+        mode_lbl = "REAL" if mode_str == "live" else "DEMO"
+        cost_usd_val = round(((filled if filled > 0 else contracts) * int(price)) / 100.0, 2)
+        if filled > 0:
+            log_msg = f"COMPRA {mode_lbl} {filled}x {side.upper()} en {ticker} @ {int(price)}¢ (${cost_usd_val:.2f}) | Manual {order_type.upper()}"
+            _record_manual_db(
+                user["id"],
+                "TRADE",
+                log_msg,
+                trade_row={
+                    "mode": mode_str,
+                    "ticker": ticker,
+                    "side": side,
+                    "price_cents": int(price),
+                    "contracts": filled,
+                    "cost_usd": cost_usd_val,
+                    "reason": f"Manual Terminal v3.0 ({order_type.upper()})",
+                    "client_order_id": str(order_obj.get("client_order_id") or order_obj.get("order_id") or ""),
+                    "pnl_usd": 0.0,
+                },
+                pos_row={
+                    "ticker": ticker,
+                    "side": side,
+                    "entry_cents": int(price),
+                    "contracts": filled,
+                },
+            )
+            if tp_placed:
+                _record_manual_db(user["id"], "INFO", f"TP Maker colocado en libro: {filled}x {side.upper()} en {ticker} @ {tp_placed}¢")
+        else:
+            _record_manual_db(user["id"], "INFO", f"Orden Limit Maker colocada: {contracts}x {side.upper()} en {ticker} @ {int(price)}¢ (pendiente en libro)")
         return JSONResponse({
             "ok": True,
             "ticker": ticker,
@@ -882,6 +975,7 @@ async def api_manual_cancel_order(request: Request, user: dict = Depends(get_cur
         await client.cancel_order(oid)
         _COPILOT_CACHE.pop(user["id"], None)
         record_audit(user["id"], user["email"], "MANUAL_CANCEL_ORDER", target=oid, ip_address=_client_ip(request))
+        _record_manual_db(user["id"], "INFO", f"Orden manual cancelada en Kalshi ({oid[:10]}...)")
         return JSONResponse({"ok": True})
     except Exception as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
@@ -898,6 +992,7 @@ async def api_manual_cancel_all(request: Request, user: dict = Depends(get_curre
         canceled = await client.cancel_all_orders()
         _COPILOT_CACHE.pop(user["id"], None)
         record_audit(user["id"], user["email"], "MANUAL_CANCEL_ALL", details=f"{canceled} órdenes canceladas", ip_address=_client_ip(request))
+        _record_manual_db(user["id"], "INFO", f"Canceladas {canceled} órdenes pendientes desde Terminal v3.0")
         return JSONResponse({"ok": True, "canceled": canceled})
     except Exception as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
