@@ -181,7 +181,6 @@ class KalshiClient:
             "price": price_dollars,
             "time_in_force": "good_till_canceled",
             "self_trade_prevention_type": "taker_at_cross",
-            "reduce_only": True,
             "client_order_id": client_order_id,
         }
         res = await self._request("POST", "/trade-api/v2/portfolio/events/orders", json_body=payload)
