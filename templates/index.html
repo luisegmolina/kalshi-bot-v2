@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Kalshi Bot v2 - Quant Terminal Pro</title>
+  <title>Kalshi Quant Pro v3.0 — Trading Terminal</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
@@ -111,7 +111,7 @@
           </div>
           <div>
             <div class="flex flex-wrap items-center gap-3">
-              <h1 class="font-display text-2xl sm:text-3xl font-bold tracking-tight">Kalshi <span class="text-transparent bg-clip-text bg-gradient-to-r from-emerald-300 to-sky-400">Quant Pro v{{ app_version | default('2.1') }}</span></h1>
+              <h1 class="font-display text-2xl sm:text-3xl font-bold tracking-tight">Kalshi <span class="text-transparent bg-clip-text bg-gradient-to-r from-emerald-300 to-sky-400">Quant Pro v{{ app_version | default('3.0') }}</span></h1>
               <span id="liveSyncBadge" class="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-400/25">
                 <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 pulse-dot"></span>
                 En vivo · --:--:--
@@ -810,7 +810,7 @@
 
     <footer class="text-center pt-2 pb-4">
       <p class="text-[11px] text-slate-500">Panel privado · No compartas tu API Key ni tu clave privada · Los datos se actualizan cada 2 segundos</p>
-      <p class="text-[11px] text-slate-600 mt-1">Kalshi Quant Pro v{{ app_version | default('2.1') }}</p>
+      <p class="text-[11px] text-slate-600 mt-1">Kalshi Quant Pro v{{ app_version | default('3.0') }}</p>
     </footer>
 
   </div>
@@ -4134,33 +4134,37 @@
 
 <!-- MANUAL_COPILOT_MODULE -->
 <script>
-  (function initManualCopilot() {
+  (function initManualCopilotV3() {
     const tabPanel = document.getElementById("tab-panel");
     if (!tabPanel) return;
 
     const card = document.createElement("section");
     card.id = "manualCopilotCard";
-    card.className = "fade-up rounded-3xl border border-sky-400/25 bg-gradient-to-br from-slate-900/90 via-slate-950/90 to-slate-900/90 backdrop-blur-xl p-5 sm:p-6 shadow-2xl shadow-black/50 space-y-4";
+    card.className = "fade-up rounded-3xl border border-sky-400/30 bg-gradient-to-br from-slate-900/95 via-slate-950/95 to-slate-900/95 backdrop-blur-xl p-5 sm:p-6 shadow-2xl shadow-black/50 space-y-4";
     card.innerHTML = `
-      <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-2">
           <span class="text-lg">🎮</span>
-          <h2 class="font-display text-base font-bold tracking-tight text-white">Copiloto Manual</h2>
-          <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-400/25">Tú decides · El bot te guía</span>
+          <h2 class="font-display text-base font-bold tracking-tight text-white">Terminal de Trading Kalshi</h2>
+          <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">v3.0 PRO</span>
+          <span id="copTickerBadge" class="text-[10px] font-mono text-slate-400"></span>
         </div>
-        <div class="flex items-center gap-2 text-xs">
-          <span class="text-slate-400">Contratos:</span>
-          <input id="copilotQty" type="number" min="1" max="5000" value="{{ cfg.contracts_per_trade }}" class="w-16 text-center font-mono font-bold bg-slate-950 border border-white/15 rounded-lg px-2 py-1 text-white outline-none focus:border-sky-400" />
+
+        <!-- Selector Tipo de Orden -->
+        <div class="inline-flex rounded-xl bg-slate-950 border border-white/10 p-1 text-[11px] font-bold">
+          <button id="btnModeIoc" type="button" class="px-3 py-1 rounded-lg bg-sky-500/25 text-sky-300 border border-sky-400/30 cursor-pointer transition">⚡ IOC Rápida</button>
+          <button id="btnModeLimit" type="button" class="px-3 py-1 rounded-lg text-slate-400 hover:text-white cursor-pointer transition">💎 Limit Maker</button>
         </div>
       </div>
 
+      <!-- Señal en vivo -->
       <div id="copilotSignalBox" class="rounded-2xl border border-white/10 bg-slate-950/70 p-4 flex flex-wrap items-center justify-between gap-3 transition">
-        <div>
-          <div class="text-[10px] uppercase tracking-widest text-slate-400 font-semibold">Recomendación en vivo</div>
+        <div class="min-w-0">
+          <div class="text-[10px] uppercase tracking-widest text-slate-400 font-semibold">Recomendación Quant en vivo</div>
           <div id="copilotSignalTitle" class="font-display text-2xl sm:text-3xl font-extrabold text-amber-300 mt-0.5">⏳ ESPERA</div>
-          <p id="copilotSignalReason" class="text-xs text-slate-400 mt-1">Analizando mercado de Bitcoin...</p>
+          <p id="copilotSignalReason" class="text-xs text-slate-400 mt-1">Conectando con libro de órdenes de Kalshi...</p>
         </div>
-        <div id="copilotActionWrap" class="flex flex-wrap items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           <button id="btnManualUp" type="button" class="px-4 py-2.5 rounded-xl font-bold text-xs bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 border border-emerald-400/40 transition cursor-pointer">
             🟢 Comprar UP <span id="copilotUpPx" class="font-mono ml-1">--¢</span>
           </button>
@@ -4168,62 +4172,227 @@
             🔴 Comprar DOWN <span id="copilotDownPx" class="font-mono ml-1">--¢</span>
           </button>
           <button id="btnManualExit" type="button" class="hidden px-4 py-2.5 rounded-xl font-extrabold text-xs bg-rose-600 hover:bg-rose-500 text-white shadow-lg shadow-rose-600/30 transition cursor-pointer">
-            🚨 SALIR AHORA
+            🚨 SALIR 100%
           </button>
         </div>
       </div>
+
+      <!-- Controles de Cantidad, Precio Límite, Auto-TP y Calculadora -->
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+        <div class="rounded-2xl bg-slate-950/60 border border-white/10 p-3 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-slate-400 font-semibold">Contratos</span>
+            <input id="copilotQty" type="number" min="1" max="5000" value="{{ cfg.contracts_per_trade }}" class="w-20 text-center font-mono font-bold bg-slate-900 border border-white/15 rounded-lg px-2 py-1 text-white outline-none focus:border-sky-400" />
+          </div>
+          <div class="flex flex-wrap gap-1">
+            <button type="button" data-qty="1" class="cop-qbtn flex-1 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 font-mono cursor-pointer">1</button>
+            <button type="button" data-qty="5" class="cop-qbtn flex-1 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 font-mono cursor-pointer">5</button>
+            <button type="button" data-qty="10" class="cop-qbtn flex-1 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 font-mono cursor-pointer">10</button>
+            <button type="button" data-qty="25" class="cop-qbtn flex-1 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 font-mono cursor-pointer">25</button>
+            <button type="button" data-qty="max" class="cop-qbtn flex-1 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 text-amber-300 font-bold cursor-pointer">MAX</button>
+          </div>
+        </div>
+
+        <div class="rounded-2xl bg-slate-950/60 border border-white/10 p-3 space-y-2">
+          <div id="copLimitWrap" class="hidden flex items-center justify-between gap-2">
+            <span class="text-purple-300 font-semibold">Precio Límite (¢)</span>
+            <input id="copLimitPrice" type="number" min="1" max="99" placeholder="Bid+1¢" class="w-20 text-center font-mono font-bold bg-slate-900 border border-purple-400/35 rounded-lg px-2 py-1 text-white outline-none" />
+          </div>
+          <label class="flex items-center justify-between gap-2 cursor-pointer">
+            <span class="text-slate-300 font-semibold flex items-center gap-1.5">
+              <input id="copAutoTpChk" type="checkbox" class="accent-emerald-400 rounded" />
+              Auto-TP Maker (+¢)
+            </span>
+            <input id="copAutoTpVal" type="number" min="1" max="80" value="15" class="w-16 text-center font-mono font-bold bg-slate-900 border border-white/15 rounded-lg px-2 py-1 text-emerald-300 outline-none" />
+          </label>
+          <div id="copCalcStrip" class="text-[11px] font-mono text-slate-400 pt-1 border-t border-white/5">
+            Costo: <span id="copEstCost" class="text-white">$--</span> · Max: <span id="copEstProfit" class="text-emerald-300">+$--</span> (<span id="copEstRoi">--%</span>)
+          </div>
+        </div>
+
+        <!-- Mini Libro de Órdenes (Top 3) -->
+        <div class="rounded-2xl bg-slate-950/60 border border-white/10 p-3 space-y-1.5">
+          <div class="flex items-center justify-between text-[10px] uppercase tracking-wider text-slate-400 font-bold">
+            <span>Libro Kalshi (Top 3)</span>
+            <span class="font-mono text-slate-500">Bid · Qty</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2 text-[11px] font-mono">
+            <div id="copBookYes" class="space-y-0.5 text-emerald-300/90"><div class="text-slate-600">YES --</div></div>
+            <div id="copBookNo" class="space-y-0.5 text-rose-300/90"><div class="text-slate-600">NO --</div></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Órdenes Pendientes en el Libro -->
+      <div id="copOrdersWrap" class="hidden rounded-2xl bg-slate-950/60 border border-amber-400/20 p-3 space-y-2 text-xs">
+        <div class="flex items-center justify-between">
+          <span class="font-bold text-amber-300">📋 Órdenes Pendientes en Kalshi (<span id="copOrdersCount">0</span>)</span>
+          <button id="btnCancelAllOrders" type="button" class="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 text-[11px] font-bold cursor-pointer">🗑️ Cancelar Todas</button>
+        </div>
+        <div id="copOrdersList" class="space-y-1.5"></div>
+      </div>
     `;
 
-    // Insertar justo después de las métricas rápidas (o al final de tab-panel)
     tabPanel.insertBefore(card, tabPanel.children[2] || null);
 
+    let orderType = "ioc";
     let activeTicker = null;
+    let lastBook = { yes_ask: null, no_ask: null, yes_bid: null, no_bid: null };
+    let lastBalance = 0;
 
-    async function doManualBuy(side, btn) {
-      const qty = parseInt(document.getElementById("copilotQty").value || "2", 10);
+    const btnIoc = document.getElementById("btnModeIoc");
+    const btnLim = document.getElementById("btnModeLimit");
+    const limWrap = document.getElementById("copLimitWrap");
+    const qtyEl = document.getElementById("copilotQty");
+    const limPxEl = document.getElementById("copLimitPrice");
+
+    function updateCalc() {
+      const q = Math.max(1, parseInt(qtyEl.value || "1", 10));
+      const refPx = (orderType === "limit" && limPxEl.value)
+        ? parseInt(limPxEl.value, 10)
+        : (lastBook.yes_ask || lastBook.no_ask || 50);
+      const cost = (q * refPx) / 100;
+      const maxProf = (q * (100 - refPx)) / 100;
+      const roi = cost > 0 ? (maxProf / cost) * 100 : 0;
+      document.getElementById("copEstCost").textContent = "$" + cost.toFixed(2);
+      document.getElementById("copEstProfit").textContent = "+$" + maxProf.toFixed(2);
+      document.getElementById("copEstRoi").textContent = roi.toFixed(0) + "%";
+    }
+
+    btnIoc.addEventListener("click", () => {
+      orderType = "ioc";
+      btnIoc.className = "px-3 py-1 rounded-lg bg-sky-500/25 text-sky-300 border border-sky-400/30 cursor-pointer transition";
+      btnLim.className = "px-3 py-1 rounded-lg text-slate-400 hover:text-white cursor-pointer transition";
+      limWrap.classList.add("hidden");
+      updateCalc();
+    });
+    btnLim.addEventListener("click", () => {
+      orderType = "limit";
+      btnLim.className = "px-3 py-1 rounded-lg bg-purple-500/25 text-purple-300 border border-purple-400/30 cursor-pointer transition";
+      btnIoc.className = "px-3 py-1 rounded-lg text-slate-400 hover:text-white cursor-pointer transition";
+      limWrap.classList.remove("hidden");
+      updateCalc();
+    });
+
+    card.querySelectorAll(".cop-qbtn").forEach(b => {
+      b.addEventListener("click", () => {
+        const v = b.getAttribute("data-qty");
+        if (v === "max") {
+          const px = lastBook.yes_ask || 50;
+          const maxCt = Math.max(1, Math.floor((lastBalance * 0.95) / (px / 100)));
+          qtyEl.value = String(maxCt);
+        } else {
+          qtyEl.value = v;
+        }
+        updateCalc();
+      });
+    });
+    qtyEl.addEventListener("input", updateCalc);
+    limPxEl.addEventListener("input", updateCalc);
+
+    async function doManualOrder(side, btn) {
+      const contracts = parseInt(qtyEl.value || "1", 10);
+      const limit_cents = (orderType === "limit" && limPxEl.value) ? parseInt(limPxEl.value, 10) : null;
+      const auto_tp_cents = document.getElementById("copAutoTpChk").checked ? parseInt(document.getElementById("copAutoTpVal").value || "15", 10) : 0;
+
       const orig = btn.innerHTML;
       btn.disabled = true;
-      btn.textContent = "Enviando...";
+      btn.textContent = "⏳ Enviando...";
       try {
-        const r = await fetch("/api/manual/buy", {
+        const r = await fetch("/api/manual/order", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ side, contracts: qty })
+          body: JSON.stringify({ side, order_type: orderType, contracts, limit_cents, auto_tp_cents })
         });
         const d = await r.json();
         if (d.ok) {
-          if (typeof showToast === "function") showToast(`✅ Compra ${side.toUpperCase()} x${d.filled} @ ${d.price_cents}¢ ($${Number(d.cost_usd).toFixed(2)})`);
+          const tpTxt = d.tp_cents ? ` · TP @ ${d.tp_cents}¢` : "";
+          showToast(`✅ ${d.order_type.toUpperCase()} ${d.side.toUpperCase()} x${d.contracts} @ ${d.price_cents}¢${tpTxt}`);
+          pollCopilotState();
           if (typeof refrescarEnVivo === "function") refrescarEnVivo();
         } else {
-          if (typeof showToast === "function") showToast("⚠️ " + (d.error || "No se pudo comprar"), true);
+          showToast("⚠️ " + (d.error || "No se pudo ejecutar la orden"), true);
         }
       } catch (_) {
-        if (typeof showToast === "function") showToast("Error de red al comprar", true);
+        showToast("❌ Error de red al enviar orden", true);
       } finally {
         btn.disabled = false;
         btn.innerHTML = orig;
       }
     }
 
-    document.getElementById("btnManualUp").addEventListener("click", function() { doManualBuy("yes", this); });
-    document.getElementById("btnManualDown").addEventListener("click", function() { doManualBuy("no", this); });
+    document.getElementById("btnManualUp").addEventListener("click", function() { doManualOrder("yes", this); });
+    document.getElementById("btnManualDown").addEventListener("click", function() { doManualOrder("no", this); });
     document.getElementById("btnManualExit").addEventListener("click", function() {
       if (activeTicker && typeof window.cerrarPosicionManual === "function") {
         window.cerrarPosicionManual(activeTicker, this);
       }
     });
 
-    window._syncCopilotData = function(data) {
+    window._cancelOneOrder = async function(oid) {
+      const r = await fetch("/api/manual/cancel-order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ order_id: oid })
+      });
+      const d = await r.json();
+      if (d.ok) { showToast("✅ Orden cancelada"); pollCopilotState(); }
+      else showToast("⚠️ " + (d.error || "No se pudo cancelar"), true);
+    };
+
+    document.getElementById("btnCancelAllOrders").addEventListener("click", async () => {
+      const r = await fetch("/api/manual/cancel-all", { method: "POST" });
+      const d = await r.json();
+      if (d.ok) { showToast(`✅ ${d.canceled} órdenes canceladas`); pollCopilotState(); }
+      else showToast("⚠️ " + (d.error || "Error al cancelar"), true);
+    });
+
+    async function pollCopilotState() {
       try {
-        if (!data) return;
-        const a = data.analysis || {};
-        const md = data.market_data || {};
-        const openPos = Array.isArray(data.open_positions) ? data.open_positions : [];
+        const r = await fetch("/api/copilot/state", { cache: "no-store" });
+        if (!r.ok) return;
+        const d = await r.json();
+        if (!d.ok) return;
+
+        lastBook = { yes_ask: d.yes_ask, no_ask: d.no_ask, yes_bid: d.yes_bid, no_bid: d.no_bid };
+        const tkEl = document.getElementById("copTickerBadge");
+        if (tkEl && d.ticker) tkEl.textContent = d.ticker;
 
         const upPx = document.getElementById("copilotUpPx");
         const dnPx = document.getElementById("copilotDownPx");
-        if (upPx) upPx.textContent = md.yes_ask != null ? md.yes_ask + "¢" : "--¢";
-        if (dnPx) dnPx.textContent = md.no_ask != null ? md.no_ask + "¢" : "--¢";
+        if (upPx) upPx.textContent = d.yes_ask != null ? d.yes_ask + "¢" : "--¢";
+        if (dnPx) dnPx.textContent = d.no_ask != null ? d.no_ask + "¢" : "--¢";
+
+        const by = document.getElementById("copBookYes");
+        const bn = document.getElementById("copBookNo");
+        if (by) by.innerHTML = (d.book?.yes?.length) ? d.book.yes.map(([p, q]) => `<div>YES ${p}¢ · ${q}</div>`).join("") : '<div class="text-slate-600">YES --</div>';
+        if (bn) bn.innerHTML = (d.book?.no?.length) ? d.book.no.map(([p, q]) => `<div>NO ${p}¢ · ${q}</div>`).join("") : '<div class="text-slate-600">NO --</div>';
+
+        const ordWrap = document.getElementById("copOrdersWrap");
+        const ordList = document.getElementById("copOrdersList");
+        const ordCnt = document.getElementById("copOrdersCount");
+        const orders = Array.isArray(d.orders) ? d.orders : [];
+        if (ordWrap && ordList && ordCnt) {
+          ordCnt.textContent = String(orders.length);
+          ordWrap.classList.toggle("hidden", orders.length === 0);
+          ordList.innerHTML = orders.map(o => `
+            <div class="flex items-center justify-between gap-2 rounded-xl bg-slate-900/90 border border-white/10 px-3 py-1.5">
+              <span class="font-mono text-slate-200">${String(o.action || "").toUpperCase()} ${o.count}x ${String(o.side || "").toUpperCase()} @ ${o.price}¢ <span class="text-slate-500">${o.ticker}</span></span>
+              <button type="button" onclick="window._cancelOneOrder('${o.order_id}')" class="px-2 py-0.5 rounded-md bg-rose-500/20 hover:bg-rose-500/40 text-rose-300 text-[11px] font-bold cursor-pointer">✕</button>
+            </div>
+          `).join("");
+        }
+        updateCalc();
+      } catch (_) {}
+    }
+
+    window._syncCopilotData = function(data) {
+      try {
+        if (!data) return;
+        if (data.balance != null) lastBalance = Number(data.balance);
+        const a = data.analysis || {};
+        const md = data.market_data || {};
+        const openPos = Array.isArray(data.open_positions) ? data.open_positions : [];
 
         const box = document.getElementById("copilotSignalBox");
         const title = document.getElementById("copilotSignalTitle");
@@ -4236,7 +4405,7 @@
         if (curPos) {
           btnExit.classList.remove("hidden");
           const isYes = String(curPos.side).toLowerCase() === "yes";
-          const curBid = isYes ? md.yes_bid : md.no_bid;
+          const curBid = isYes ? (lastBook.yes_bid ?? md.yes_bid) : (lastBook.no_bid ?? md.no_bid);
           const diff = (curBid != null) ? (curBid - Number(curPos.entry_cents || 0)) : 0;
           const flipped = (isYes && a.decision === "no") || (!isYes && a.decision === "yes");
           const shouldExit = flipped || diff >= 14 || diff <= -10;
@@ -4252,18 +4421,13 @@
             box.className = "rounded-2xl border border-amber-400/35 bg-amber-500/10 p-4 flex flex-wrap items-center justify-between gap-3 transition";
             title.className = "font-display text-2xl sm:text-3xl font-extrabold text-amber-300 mt-0.5";
             title.textContent = "⚠️ ESPERA CON CUIDADO";
-            reason.textContent = `Tienes ${curPos.contracts}x ${isYes ? "UP" : "DOWN"} (Entrada ${curPos.entry_cents}¢ · Actual ${curBid ?? "--"}¢). Vigila el botón Salir Ahora.`;
+            reason.textContent = `Tienes ${curPos.contracts}x ${isYes ? "UP" : "DOWN"} (Entrada ${curPos.entry_cents}¢ · Actual ${curBid ?? "--"}¢).`;
           }
           return;
         }
 
         btnExit.classList.add("hidden");
         const dec = a.decision || "wait";
-        const spread = Number(a.spread_cents || 0);
-        const rsi = Number(a.rsi || 50);
-        const mins = Number(md.minutes_left || 10);
-        const caution = (spread > 5) || (mins < 2.0) || (rsi >= 75 || rsi <= 25) || (a.regime === "MERCADO MUERTO");
-
         if (dec === "yes") {
           box.className = "rounded-2xl border border-emerald-400/40 bg-emerald-500/15 p-4 flex flex-wrap items-center justify-between gap-3 transition";
           title.className = "font-display text-2xl sm:text-3xl font-extrabold text-emerald-300 mt-0.5";
@@ -4274,21 +4438,17 @@
           title.className = "font-display text-2xl sm:text-3xl font-extrabold text-rose-300 mt-0.5";
           title.textContent = "🔴 DOWN (BAJA)";
           reason.textContent = a.reason || "Señal bajista con ventaja matemática (+EV).";
-        } else if (caution) {
-          box.className = "rounded-2xl border border-amber-400/40 bg-amber-500/10 p-4 flex flex-wrap items-center justify-between gap-3 transition";
-          title.className = "font-display text-2xl sm:text-3xl font-extrabold text-amber-300 mt-0.5";
-          title.textContent = "⚠️ ESPERA CON CUIDADO";
-          reason.textContent = a.reason || "Condiciones delicadas (spread alto, poca liquidez o cierre cercano).";
         } else {
           box.className = "rounded-2xl border border-white/10 bg-slate-950/70 p-4 flex flex-wrap items-center justify-between gap-3 transition";
           title.className = "font-display text-2xl sm:text-3xl font-extrabold text-slate-200 mt-0.5";
           title.textContent = "⏳ ESPERA";
-          reason.textContent = a.reason || "Sin ventaja clara todavía. Esperando mejor precio.";
+          reason.textContent = a.reason || "Libro en vivo listo. Puedes operar manualmente cuando quieras.";
         }
       } catch (_) {}
-    }
+    };
 
-    // Sincronizado automáticamente desde refrescarEnVivo() (cero peticiones duplicadas)
+    pollCopilotState();
+    setInterval(pollCopilotState, 3000);
   })();
 </script>
 

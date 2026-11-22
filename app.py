@@ -680,3 +680,213 @@ async def api_test_connection(request: Request, user: dict = Depends(get_current
         if "401" in err or "403" in err:
             err = f"Kalshi rechazó las credenciales en modo {mode.upper()}. Verifica que tus llaves correspondan a {mode.upper()}."
         return JSONResponse({"ok": False, "error": err}, status_code=400)
+
+
+# ================= TERMINAL DE TRADING MANUAL v3.0 =================
+_COPILOT_CACHE: dict = {}
+
+@app.get("/api/copilot/state")
+async def api_copilot_state(user: dict = Depends(get_current_user)):
+    import time
+    from kalshi_client import KalshiClient
+
+    uid = user["id"]
+    now = time.time()
+    cached = _COPILOT_CACHE.get(uid)
+    if cached and (now - cached["ts"] < 2.0):
+        return JSONResponse(cached["data"])
+
+    cfg = get_config(uid)
+    if not _has_api_keys(cfg):
+        return JSONResponse({"ok": False, "has_keys": False, "orders": [], "book": {"yes": [], "no": []}})
+
+    try:
+        client = KalshiClient(cfg["api_key_id"], cfg["private_key_pem"], cfg.get("mode", "demo"))
+        series = (cfg.get("series_ticker") or "KXBTC15M").strip()
+        mkt = await client.get_active_market(series)
+        ticker = (mkt or {}).get("ticker") if isinstance(mkt, dict) else None
+
+        yes_levels, no_levels = [], []
+        yes_bid = yes_ask = no_bid = no_ask = None
+
+        if ticker:
+            ob = await client.get_orderbook(ticker)
+            ob_data = (ob or {}).get("orderbook", ob or {}) if isinstance(ob, dict) else {}
+            raw_yes = ob_data.get("yes") or []
+            raw_no = ob_data.get("no") or []
+            yes_levels = sorted([[int(p), int(q)] for p, q in raw_yes if int(q) > 0], key=lambda x: x[0], reverse=True)[:3]
+            no_levels = sorted([[int(p), int(q)] for p, q in raw_no if int(q) > 0], key=lambda x: x[0], reverse=True)[:3]
+            yes_bid = yes_levels[0][0] if yes_levels else (mkt.get("yes_bid") if isinstance(mkt, dict) else None)
+            no_bid = no_levels[0][0] if no_levels else (mkt.get("no_bid") if isinstance(mkt, dict) else None)
+            yes_ask = (100 - no_bid) if no_bid is not None else (mkt.get("yes_ask") if isinstance(mkt, dict) else None)
+            no_ask = (100 - yes_bid) if yes_bid is not None else (mkt.get("no_ask") if isinstance(mkt, dict) else None)
+
+        resting_orders = []
+        try:
+            res_ord = await client._request("GET", "/trade-api/v2/portfolio/orders", params={"status": "resting", "limit": 20})
+            for o in (res_ord or {}).get("orders", []):
+                resting_orders.append({
+                    "order_id": o.get("order_id"),
+                    "ticker": o.get("ticker"),
+                    "side": o.get("side"),
+                    "action": o.get("action"),
+                    "count": o.get("remaining_count", o.get("count", 0)),
+                    "price": o.get("yes_price") if o.get("side") == "yes" else o.get("no_price"),
+                })
+        except Exception:
+            pass
+
+        payload = {
+            "ok": True,
+            "has_keys": True,
+            "ticker": ticker,
+            "yes_bid": yes_bid,
+            "yes_ask": yes_ask,
+            "no_bid": no_bid,
+            "no_ask": no_ask,
+            "book": {"yes": yes_levels, "no": no_levels},
+            "orders": resting_orders,
+        }
+        _COPILOT_CACHE[uid] = {"ts": now, "data": payload}
+        return JSONResponse(payload)
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e), "orders": [], "book": {"yes": [], "no": []}})
+
+
+@app.post("/api/manual/order")
+async def api_manual_order(request: Request, user: dict = Depends(get_current_user)):
+    from kalshi_client import KalshiClient
+    import uuid
+
+    if not is_subscription_active(user):
+        return JSONResponse({"ok": False, "error": "Suscripción vencida. Renueva tu plan para operar."}, status_code=402)
+    cfg = get_config(user["id"])
+    if not _has_api_keys(cfg):
+        return JSONResponse({"ok": False, "error": "Primero configura tus claves API en ⚙️ Ajustes."}, status_code=400)
+    if cfg.get("mode") == "live" and os.getenv("ALLOW_LIVE_TRADING") != "1":
+        return JSONResponse({"ok": False, "error": "Modo LIVE bloqueado por ALLOW_LIVE_TRADING."}, status_code=403)
+
+    body = await request.json()
+    side = str(body.get("side", "yes")).lower()
+    if side not in ("yes", "no"):
+        return JSONResponse({"ok": False, "error": "Lado inválido (yes/no)."}, status_code=400)
+
+    order_type = str(body.get("order_type", "ioc")).lower()
+    contracts = max(1, min(5000, int(body.get("contracts", 1))))
+    limit_cents = body.get("limit_cents")
+    auto_tp = int(body.get("auto_tp_cents") or 0)
+
+    try:
+        client = KalshiClient(cfg["api_key_id"], cfg["private_key_pem"], cfg.get("mode", "demo"))
+        mkt = await client.get_active_market((cfg.get("series_ticker") or "KXBTC15M").strip())
+        if not mkt or not mkt.get("ticker"):
+            return JSONResponse({"ok": False, "error": "No hay mercado activo disponible."}, status_code=404)
+        ticker = mkt["ticker"]
+
+        ob = await client.get_orderbook(ticker)
+        ob_data = (ob or {}).get("orderbook", ob or {}) if isinstance(ob, dict) else {}
+        raw_yes = sorted([[int(p), int(q)] for p, q in (ob_data.get("yes") or []) if int(q) > 0], key=lambda x: x[0], reverse=True)
+        raw_no = sorted([[int(p), int(q)] for p, q in (ob_data.get("no") or []) if int(q) > 0], key=lambda x: x[0], reverse=True)
+        best_yes_bid = raw_yes[0][0] if raw_yes else (mkt.get("yes_bid") or 50)
+        best_no_bid = raw_no[0][0] if raw_no else (mkt.get("no_bid") or 50)
+
+        if order_type == "limit":
+            price = int(limit_cents) if limit_cents else (min(99, best_yes_bid + 1) if side == "yes" else min(99, best_no_bid + 1))
+            tif = "good_till_canceled"
+        else:
+            price = (100 - best_no_bid) if side == "yes" else (100 - best_yes_bid)
+            tif = "immediate_or_cancel"
+
+        price = max(1, min(99, int(price)))
+        order_payload = {
+            "ticker": ticker,
+            "action": "buy",
+            "side": side,
+            "type": "limit",
+            "count": contracts,
+            "client_order_id": f"man-{uuid.uuid4().hex[:12]}",
+            "time_in_force": tif,
+            "yes_price" if side == "yes" else "no_price": price,
+        }
+        res = await client._request("POST", "/trade-api/v2/portfolio/orders", json_body=order_payload)
+        order_obj = (res or {}).get("order", res or {})
+        filled = int(order_obj.get("fill_count") or order_obj.get("filled_count") or (contracts if tif == "immediate_or_cancel" else 0))
+
+        tp_placed = None
+        if auto_tp > 0 and filled > 0:
+            tp_price = min(99, price + auto_tp)
+            try:
+                tp_payload = {
+                    "ticker": ticker,
+                    "action": "sell",
+                    "side": side,
+                    "type": "limit",
+                    "count": filled,
+                    "client_order_id": f"mantp-{uuid.uuid4().hex[:10]}",
+                    "time_in_force": "good_till_canceled",
+                    "yes_price" if side == "yes" else "no_price": tp_price,
+                }
+                await client._request("POST", "/trade-api/v2/portfolio/orders", json_body=tp_payload)
+                tp_placed = tp_price
+            except Exception:
+                pass
+
+        _COPILOT_CACHE.pop(user["id"], None)
+        record_audit(user["id"], user["email"], "MANUAL_ORDER", target=ticker, details=f"{order_type.upper()} {contracts}x {side.upper()} @ {price}¢ (filled={filled}, tp={tp_placed})", ip_address=_client_ip(request))
+        return JSONResponse({
+            "ok": True,
+            "ticker": ticker,
+            "side": side,
+            "order_type": order_type,
+            "price_cents": price,
+            "contracts": contracts,
+            "filled": filled,
+            "tp_cents": tp_placed,
+            "cost_usd": round((contracts * price) / 100.0, 2),
+        })
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+
+
+@app.post("/api/manual/cancel-order")
+async def api_manual_cancel_order(request: Request, user: dict = Depends(get_current_user)):
+    from kalshi_client import KalshiClient
+    cfg = get_config(user["id"])
+    body = await request.json()
+    oid = str(body.get("order_id") or "").strip()
+    if not oid or not _has_api_keys(cfg):
+        return JSONResponse({"ok": False, "error": "Orden o claves inválidas."}, status_code=400)
+    try:
+        client = KalshiClient(cfg["api_key_id"], cfg["private_key_pem"], cfg.get("mode", "demo"))
+        await client._request("DELETE", f"/trade-api/v2/portfolio/orders/{oid}")
+        _COPILOT_CACHE.pop(user["id"], None)
+        record_audit(user["id"], user["email"], "MANUAL_CANCEL_ORDER", target=oid, ip_address=_client_ip(request))
+        return JSONResponse({"ok": True})
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+
+
+@app.post("/api/manual/cancel-all")
+async def api_manual_cancel_all(request: Request, user: dict = Depends(get_current_user)):
+    from kalshi_client import KalshiClient
+    cfg = get_config(user["id"])
+    if not _has_api_keys(cfg):
+        return JSONResponse({"ok": False, "error": "Claves API no configuradas."}, status_code=400)
+    try:
+        client = KalshiClient(cfg["api_key_id"], cfg["private_key_pem"], cfg.get("mode", "demo"))
+        res_ord = await client._request("GET", "/trade-api/v2/portfolio/orders", params={"status": "resting", "limit": 50})
+        orders = (res_ord or {}).get("orders", [])
+        canceled = 0
+        for o in orders:
+            oid = o.get("order_id")
+            if oid:
+                try:
+                    await client._request("DELETE", f"/trade-api/v2/portfolio/orders/{oid}")
+                    canceled += 1
+                except Exception:
+                    pass
+        _COPILOT_CACHE.pop(user["id"], None)
+        record_audit(user["id"], user["email"], "MANUAL_CANCEL_ALL", details=f"{canceled} órdenes canceladas", ip_address=_client_ip(request))
+        return JSONResponse({"ok": True, "canceled": canceled})
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
