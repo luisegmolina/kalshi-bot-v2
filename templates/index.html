@@ -1275,18 +1275,40 @@
 
         function toggleTradesAccordion() {
       const wrap = document.getElementById("liveTradesWrap");
+      const feed = document.getElementById("kalshiCardsFeed");
       const btn = document.getElementById("toggleTradesBtn");
-      if (!wrap || !btn) return;
-      const collapsed = wrap.classList.toggle("hidden");
-      btn.textContent = collapsed ? "▸ Expandir" : "▾ Recoger";
+      if (!btn) return;
+      const isCollapsed = btn.dataset.collapsed === "1";
+      const nextCollapsed = !isCollapsed;
+      btn.dataset.collapsed = nextCollapsed ? "1" : "0";
+      [wrap, feed].forEach(el => {
+        if (!el) return;
+        el.classList.toggle("hidden", nextCollapsed);
+        el.style.display = nextCollapsed ? "none" : "";
+      });
+      if (!nextCollapsed && typeof window._applyTradesViewMode === "function") {
+        window._applyTradesViewMode();
+      }
+      btn.textContent = nextCollapsed ? "▸ Expandir" : "▾ Recoger";
     }
 
     function toggleLogsAccordion() {
       const box = document.getElementById("liveLogsBox");
+      const simple = document.getElementById("simpleLogsBox");
       const btn = document.getElementById("toggleLogsBtn");
-      if (!box || !btn) return;
-      const collapsed = box.classList.toggle("hidden");
-      btn.textContent = collapsed ? "▸ Expandir" : "▾ Recoger";
+      if (!btn) return;
+      const isCollapsed = btn.dataset.collapsed === "1";
+      const nextCollapsed = !isCollapsed;
+      btn.dataset.collapsed = nextCollapsed ? "1" : "0";
+      [box, simple].forEach(el => {
+        if (!el) return;
+        el.classList.toggle("hidden", nextCollapsed);
+        el.style.display = nextCollapsed ? "none" : "";
+      });
+      if (!nextCollapsed && typeof window._applyLogsViewMode === "function") {
+        window._applyLogsViewMode();
+      }
+      btn.textContent = nextCollapsed ? "▸ Expandir" : "▾ Recoger";
     }
 
         let _uiModalResolver = null;
@@ -3866,6 +3888,7 @@
       }
     }
 
+    window._applyTradesViewMode = applyMode;
     btnK.addEventListener("click", () => { mode = "kalshi"; applyMode(); });
     btnT.addEventListener("click", () => { mode = "table"; applyMode(); });
     applyMode();
@@ -4034,6 +4057,7 @@
       }
     }
 
+    window._applyLogsViewMode = applyMode;
     btnS.addEventListener("click", () => { mode = "simple"; applyMode(); });
     btnT.addEventListener("click", () => { mode = "tech"; applyMode(); });
     applyMode();
