@@ -2726,7 +2726,67 @@
 
       const sel = document.getElementById("presetSelector");
       if (!sel) return;
+      const PRESET_DOCS = {
+        custom: {
+          badge: "🛠️ PERSONALIZADA (MANUAL)",
+          color: "border-white/15 bg-white/[0.03] text-slate-200",
+          how: "Mantiene intactos tus valores actuales sin sobrescribir ningún campo. Ideal cuando ya ajustaste manualmente tu TP, SL, contratos o horario.",
+          example: "Por ejemplo, si partiste de Equilibrado Pro pero cambiaste Contratos Base a 5 y TP a +18¢, tus ajustes se respetan tal cual.",
+          ideal: "Usuarios que ya conocen su curva de equity y afinan parámetros a medida."
+        },
+        conservador: {
+          badge: "🛡️ CONSERVADOR — ALTA PRECISIÓN Y RIESGO BAJO",
+          color: "border-emerald-400/25 bg-emerald-500/[0.06] text-emerald-200",
+          how: "Exige ventaja matemática alta (+7¢ netos), spread muy cerrado (≤4¢) y volatilidad clara (ATR ≥0.05%). Solo hace 1 entrada por bloque de 15m (sin perseguir re-entradas), usa 2 contratos con Quarter-Kelly suave (0.15), opera de 07:00 a 22:59 local y corta el día automáticamente si llega a -$10.",
+          example: "En un bloque KXBTC15M, el modelo calcula Fair YES = 55¢ y el Ask está en 46¢ (Edge +7.4¢ neto, spread 2¢). Compra 2x YES @ 46¢ ($0.92), coloca TP Maker en 61¢ (+15¢ = +$0.30) y protege con SL en 36¢ (-10¢ = -$0.20). Al cerrar, espera al siguiente bloque.",
+          ideal: "Cuentas pequeñas, días de noticias inciertas o cuando priorizas Win Rate alto sobre cantidad de trades."
+        },
+        equilibrado: {
+          badge: "🏆 EQUILIBRADO PRO — CONFIGURACIÓN GANADORA 15M",
+          color: "border-sky-400/25 bg-sky-500/[0.06] text-sky-200",
+          how: "Es el balance óptimo para KXBTC15M: exige Edge ≥+5¢, spread ≤5¢ y ATR ≥0.04%. Opera 3 contratos base con Kelly 0.25, busca TP Maker de +16¢ y protege con SL de -12¢ (con 2¢ de slippage). Permite hasta 2 jugadas por bloque esperando 60s de cooldown tras cada cierre, con freno diario en -$20.",
+          example: "Compra 3x NO @ 35¢ ($1.05) con Fair 50¢ y confluencia 3/5. A los 3 minutos toca su TP Maker en 51¢ (+$0.48 bruto). Espera 60s de cooldown; si el bloque cambia de lado y aparece otra señal +EV ≥5¢, puede hacer una segunda entrada limpia.",
+          ideal: "Operación diaria principal 24/7 buscando crecimiento constante de la curva de equity."
+        },
+        scalper: {
+          badge: "⚡ SCALPER ACTIVO — TP RÁPIDO Y HASTA 3 RE-ENTRADAS",
+          color: "border-amber-400/25 bg-amber-500/[0.06] text-amber-200",
+          how: "Escanea más rápido (cada 4s) y acepta entradas desde Edge +4¢ y ATR 0.035% con ventana amplia (de 13m hasta 1.5m restantes). Usa 4 contratos base (Kelly 0.30), cobra rápido con TP +12¢ y corta pérdidas en -10¢. Permite hasta 3 operaciones por bloque con 45s de cooldown y tope diario de -$25.",
+          example: "Entra 4x YES @ 30¢ ($1.20) y sale rápido con TP Maker en 42¢ (+$0.48) en menos de 2 minutos. Tras 45s de pausa, aprovecha un retroceso y vuelve a entrar 4x YES @ 34¢ para cobrar otro +12¢ en el mismo bloque.",
+          ideal: "Sesiones con buen movimiento de BTC donde quieres exprimir varios rebotes cortos dentro de los 15 minutos."
+        },
+        maker: {
+          badge: "💎 MAKER PASIVO — COMPRA EN SPREAD Y AHORRO DE FEES",
+          color: "border-purple-400/25 bg-purple-500/[0.06] text-purple-200",
+          how: "Activa Entrada Maker Pasiva: en vez de pagar el Ask (comisión Taker), coloca una orden límite de compra 1¢ arriba del mejor Bid y espera hasta 14 segundos a que alguien se la llene; si no se llena, la cancela limpia sin perseguir el precio. Combina esto con TP Maker (+15¢) para ahorrar comisiones tanto al entrar como al salir.",
+          example: "El libro muestra Bid 38¢ / Ask 42¢ (spread 4¢). En vez de comprar caro a 42¢ + fee, el bot pone orden límite en 39¢ por 14s. Si se llena, ahorras 3¢ de spread + comisión Taker, y coloca tu TP Maker en 54¢ (+15¢).",
+          ideal: "Horarios con spreads de 2¢ a 7¢ donde ahorrar comisiones marca una gran diferencia en el PnL neto."
+        }
+      };
+
+      let descBox = document.getElementById("presetDescBoxPro");
+      if (!descBox) {
+        descBox = document.createElement("div");
+        descBox.id = "presetDescBoxPro";
+        descBox.className = "mt-3 rounded-xl border p-3.5 text-xs leading-relaxed space-y-2 transition";
+        const parentWrap = sel.closest("div.rounded-2xl") || sel.parentElement;
+        parentWrap.appendChild(descBox);
+      }
+
+      function renderPresetDoc(key) {
+        const d = PRESET_DOCS[key] || PRESET_DOCS.custom;
+        descBox.className = "mt-3 rounded-xl border p-3.5 text-xs leading-relaxed space-y-2 transition " + d.color;
+        descBox.innerHTML =
+          '<div class="font-display font-bold text-[11px] tracking-wider uppercase">' + d.badge + '</div>' +
+          '<p class="text-slate-200"><strong class="text-white">Cómo trabaja:</strong> ' + d.how + '</p>' +
+          '<div class="rounded-lg bg-slate-950/60 border border-white/10 p-2.5 text-slate-300"><strong class="text-sky-300">💡 Ejemplo real:</strong> ' + d.example + '</div>' +
+          '<p class="text-[11px] text-slate-300"><strong class="text-emerald-300">✅ Ideal para:</strong> ' + d.ideal + '</p>';
+      }
+
+      renderPresetDoc(sel.value || "custom");
+
       sel.addEventListener("change", function() {
+        renderPresetDoc(this.value);
         const p = WINNING_PRESETS[this.value];
         if (!p) return;
         const form = sel.closest("form") || document;
@@ -2833,9 +2893,9 @@
         },
         presets: {
           title: "🎛️ Perfiles de Configuración (Presets Rápidos)",
-          desc: "Rellena automáticamente todos los parámetros del bot con combinaciones probadas para distintos estilos de riesgo en KXBTC15M.",
-          example: "'Equilibrado Pro' carga Edge +5¢, TP +16¢, SL -12¢, Kelly 0.25 y 2 re-entradas con 60s de cooldown.",
-          tip: "Después de elegir un perfil, pulsa siempre '💾 Guardar Configuración' abajo."
+          desc: "Cada perfil ajusta automáticamente Edge +EV, Spread, ATR, Kelly, TP/SL, Re-entradas, Cooldown, Entrada Maker y Horario: 🛡️ Conservador (pocas entradas de altísima precisión), 🏆 Equilibrado Pro (balance ganador para 15m), ⚡ Scalper Activo (TP corto y hasta 3 jugadas por bloque) y 💎 Maker Pasivo (compra dentro del spread para ahorrar fees).",
+          example: "Si tienes poco capital o el mercado está muy volátil, elige 🛡️ Conservador (2 ct, tope -$10/día). Para operación diaria estándar, elige 🏆 Equilibrado Pro (3 ct, TP +16¢, SL -12¢).",
+          tip: "Al seleccionar un perfil verás su ficha completa debajo del menú. Recuerda pulsar '💾 Guardar Configuración' para aplicarlo."
         },
         mode: {
           title: "⚡ Modo de Operación",
