@@ -531,6 +531,7 @@
               <option value="scalper">⚡ Scalper Activo (TP Rápido · 3 Re-entradas)</option>
               <option value="maker">💎 Maker Pasivo (Compra en Spread · Ahorro de Fees)</option>
               <option value="ganar_ronda">🏆 Ganar Ronda 15m (Pre-Análisis 60m · 1 Disparo)</option>
+              <option value="copiloto">🎮 Copiloto Manual (Solo Recomendaciones · Tú Operas)</option>
             </optgroup>
             <optgroup label="── Escalado Progresivo (1 al 5) ──">
               <option value="nivel_1">1. Config. Invertir Más y Ganar Más (Nivel 1 · 6 ct)</option>
@@ -1121,121 +1122,6 @@
       if (g) g.classList.toggle("hidden");
     }
 
-    const PRESETS = {
-      pro_quant: {
-        desc: "🧠 Trader Humano Pro: exige ventaja matemática +EV (>=5¢), al menos 3/5 confluencias (VWAP, Bollinger, Volumen, Régimen), spread <=6¢ y tamaño Kelly 25%.",
-        values: {
-          strategy_mode: "pro_context",
-          poll_interval_sec: 5,
-          min_edge_cents: 5,
-          max_spread_cents: 6,
-          use_kelly: 1,
-          kelly_fraction: 0.25,
-          min_atr_pct: 0.04,
-          rsi_overbought: 72.0,
-          rsi_oversold: 28.0,
-          min_price_cents: 12,
-          max_price_cents: 75,
-          min_minutes_left: 2.0,
-          max_minutes_left: 12.0,
-          contracts_per_trade: 3,
-          max_daily_spend_usd: 25.0,
-          max_trades_per_market: 1,
-          tp_cents: 15,
-          sl_cents: 0
-        }
-      },
-      sniper: {
-        desc: "🎯 Busca picos extremos (RSI 72/28 + Bollinger) para comprar barato (12-35¢) y evitar comisiones altas. Toma ganancia en +15¢.",
-        values: {
-          strategy_mode: "auto_reversion",
-          poll_interval_sec: 5,
-          use_kelly: 0,
-          rsi_overbought: 72.0,
-          rsi_oversold: 28.0,
-          min_price_cents: 12,
-          max_price_cents: 35,
-          min_minutes_left: 4.0,
-          max_minutes_left: 11.0,
-          contracts_per_trade: 3,
-          max_daily_spend_usd: 15.0,
-          max_trades_per_market: 1,
-          tp_cents: 15,
-          sl_cents: 0
-        }
-      },
-      trend_close: {
-        desc: "🚀 Ignora los primeros 10 minutos y entra en la recta final (1.5-4.5m) a favor de la tendencia definida sobre VWAP (60-78¢).",
-        values: {
-          strategy_mode: "auto_trend",
-          poll_interval_sec: 5,
-          use_kelly: 0,
-          rsi_overbought: 68.0,
-          rsi_oversold: 32.0,
-          min_price_cents: 60,
-          max_price_cents: 78,
-          min_minutes_left: 1.5,
-          max_minutes_left: 4.5,
-          contracts_per_trade: 2,
-          max_daily_spend_usd: 15.0,
-          max_trades_per_market: 1,
-          tp_cents: 0,
-          sl_cents: 0
-        }
-      },
-      hybrid_tp: {
-        desc: "⚖️ Combina reversión y tendencia con Take Profit (+15¢) y Stop Loss (-15¢) activos para entradas intermedias.",
-        values: {
-          strategy_mode: "auto_hybrid",
-          poll_interval_sec: 5,
-          use_kelly: 0,
-          rsi_overbought: 68.0,
-          rsi_oversold: 32.0,
-          min_price_cents: 15,
-          max_price_cents: 60,
-          min_minutes_left: 3.0,
-          max_minutes_left: 12.0,
-          contracts_per_trade: 3,
-          max_daily_spend_usd: 20.0,
-          max_trades_per_market: 1,
-          tp_cents: 15,
-          sl_cents: 15
-        }
-      },
-      quick_test: {
-        desc: "🧪 Solo para pruebas: fuerza 1 contrato en modo Manual con límite diario de $2.00.",
-        values: {
-          strategy_mode: "manual",
-          poll_interval_sec: 5,
-          use_kelly: 0,
-          rsi_overbought: 68.0,
-          rsi_oversold: 32.0,
-          min_price_cents: 1,
-          max_price_cents: 99,
-          min_minutes_left: 0.5,
-          max_minutes_left: 15.0,
-          contracts_per_trade: 1,
-          max_daily_spend_usd: 2.0,
-          max_trades_per_market: 1,
-          tp_cents: 0,
-          sl_cents: 0
-        }
-      }
-    };
-
-    function aplicarPreset(key) {
-      const descEl = document.getElementById("presetDesc");
-      if (key === "custom" || !PRESETS[key]) {
-        descEl.textContent = "Modo manual: edita cualquier parámetro libremente y haz clic en Guardar Configuración.";
-        return;
-      }
-      const preset = PRESETS[key];
-      descEl.textContent = preset.desc + " (Recuerda pulsar Guardar Configuración)";
-      for (const [name, val] of Object.entries(preset.values)) {
-        const field = document.querySelector('[name="' + name + '"]');
-        if (field) field.value = val;
-      }
-    }
 
     document.querySelectorAll("form input, form select").forEach((el) => {
       if (el.id !== "presetSelector") {
@@ -2299,6 +2185,7 @@
         }
 
         actualizarGraficaQuant(data);
+        if (typeof window._syncCopilotData === 'function') window._syncCopilotData(data);
         window._lastTrades = Array.isArray(data.trades) ? data.trades : [];
         actualizarAuditoriaYAlertas(window._lastTrades);
         const tradesBody = document.getElementById("liveTradesBody");
@@ -2537,7 +2424,7 @@
   </div>
 
   <!-- Toast Flotante -->
-  <div id="uiToast" class="hidden fixed bottom-5 right-5 z-50 rounded-2xl border border-emerald-400/30 bg-slate-900/95 backdrop-blur-xl px-4 py-3 text-xs font-semibold text-emerald-300 shadow-2xl shadow-black/50"></div>
+  <div id="uiToast" class="hidden fixed top-5 right-5 z-[10000] rounded-2xl border border-emerald-400/30 bg-slate-900/95 backdrop-blur-xl px-4 py-3 text-xs font-semibold text-emerald-300 shadow-2xl shadow-black/50"></div>
 
   <script>
     (function initProSuite() {
@@ -2775,6 +2662,39 @@
           maker_timeout_sec: 10,
           trade_start_hour: 0,
           trade_end_hour: 23
+        },
+        copiloto: {
+          strategy: "copilot_manual",
+          min_edge_cents: 5,
+          max_spread_cents: 5,
+          use_kelly: 0,
+          kelly_fraction: 0.25,
+          min_atr_pct: 0.04,
+          poll_seconds: 4,
+          rsi_overbought: 72,
+          rsi_oversold: 28,
+          min_price_cents: 15,
+          max_price_cents: 75,
+          min_minutes_left: 2.0,
+          max_minutes_left: 12.5,
+          contracts: 2,
+          max_daily_spend_usd: 100,
+          max_trades_per_market: 2,
+          take_profit_cents: 15,
+          stop_loss_cents: 15,
+          max_daily_loss_usd: 20,
+          reentry_cooldown_sec: 45,
+          maker_entry: 0,
+          maker_timeout_sec: 12,
+          trade_start_hour: 0,
+          trade_end_hour: 23
+        },
+        copiloto: {
+          badge: "🎮 COPILOTO MANUAL — SOLO RECOMENDACIONES EN VIVO",
+          color: "border-cyan-400/30 bg-cyan-500/[0.07] text-cyan-200",
+          how: "El bot analiza el mercado cada 4s y te muestra UP, DOWN, ESPERA, ESPERA CON CUIDADO o SAL AHORA sin abrir compras automáticas. Tú decides cuándo entrar y salir desde los botones del panel.",
+          example: "Ves la alerta 🟢 UP (SUBE) en el panel, pulsas Comprar UP y, si aparece 🚨 SAL AHORA, cierras en 1 clic.",
+          ideal: "Operar manualmente apoyado por el radar Quant del bot."
         },
         ganar_ronda: {
           strategy: "round_winner",
@@ -3267,6 +3187,32 @@
           '<p class="text-[11px] text-slate-300"><strong class="text-emerald-300">✅ Ideal para:</strong> ' + d.ideal + '</p>';
       }
 
+      // Auto-detectar si la configuración actual coincide con un perfil
+      (function detectSavedPreset() {
+        const form = sel.closest("form") || document;
+        const FIELD_ALIASES = {
+          strategy: "strategy_mode",
+          poll_seconds: "poll_interval_sec",
+          contracts: "contracts_per_trade",
+          take_profit_cents: "tp_cents",
+          stop_loss_cents: "sl_cents"
+        };
+        const checkKeys = ["strategy", "min_edge_cents", "max_spread_cents", "contracts", "take_profit_cents", "stop_loss_cents", "max_trades_per_market", "maker_entry"];
+        for (const [key, cfg] of Object.entries(WINNING_PRESETS)) {
+          let match = true;
+          for (const k of checkKeys) {
+            const f = form.querySelector('[name="' + (FIELD_ALIASES[k] || k) + '"]');
+            if (!f || String(f.value).trim() !== String(cfg[k]).trim()) {
+              match = false;
+              break;
+            }
+          }
+          if (match) {
+            sel.value = key;
+            break;
+          }
+        }
+      })();
       renderPresetDoc(sel.value || "custom");
 
       sel.addEventListener("change", function() {
@@ -4221,11 +4167,9 @@
       }
     });
 
-    async function syncCopilot() {
+    window._syncCopilotData = function(data) {
       try {
-        const r = await fetch("/api/live", { cache: "no-store" });
-        if (!r.ok) return;
-        const data = await r.json();
+        if (!data) return;
         const a = data.analysis || {};
         const md = data.market_data || {};
         const openPos = Array.isArray(data.open_positions) ? data.open_positions : [];
@@ -4298,8 +4242,7 @@
       } catch (_) {}
     }
 
-    syncCopilot();
-    setInterval(syncCopilot, 2000);
+    // Sincronizado automáticamente desde refrescarEnVivo() (cero peticiones duplicadas)
   })();
 </script>
 
