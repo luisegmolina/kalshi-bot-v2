@@ -396,6 +396,7 @@ async def analyze_market(
             "spread_cents": spread_cents, "kelly_contracts": 0,
         }
 
+    ctx_60m = _pre_round_context(candles, closes)
     strategy = cfg.get("strategy_mode", "pro_context")
     rsi_ob = float(cfg.get("rsi_overbought", 72.0))
     rsi_os = float(cfg.get("rsi_oversold", 28.0))
@@ -495,10 +496,21 @@ async def analyze_market(
                 confluence_score += 1
                 reasons_hit.append(f"Vol {vol_ratio:.1f}x")
 
+            # Capa Macro 60m combinada con Pro Contexto / Copiloto
+            macro_bias = ctx_60m["bias"]
+            effective_min_edge = min_edge
+            if macro_bias == best_side:
+                confluence_score = min(5, confluence_score + 1)
+                reasons_hit.append(f"Macro60m {ctx_60m['label']}")
+            elif macro_bias in ("yes", "no") and macro_bias != best_side:
+                confluence_score = max(0, confluence_score - 1)
+                effective_min_edge = min_edge + 2.0
+                reasons_hit.append(f"Contra-Macro60m (-1)")
+
             if best_spread > max_spread and best_spread > 0:
                 decision = "wait"
                 reason = f"Spread demasiado alto ({best_spread}¢ > {max_spread}¢). Evitando sobreprecio."
-            elif best_edge < min_edge:
+            elif best_edge < effective_min_edge:
                 decision = "wait"
                 reason = (
                     f"Sin ventaja +EV suficiente (YES {edge_yes:+.1f}¢ / NO {edge_no:+.1f}¢ < +{min_edge:.0f}¢). "
@@ -571,6 +583,13 @@ async def analyze_market(
         else:
             reason = f"Híbrido esperando señal (RSI={rsi:.1f}, Régimen={regime})"
 
+    # Filtro Macro 60m para estrategias de tendencia (evita ir de frente contra la hora)
+    if strategy in ("auto_trend", "auto_hybrid") and decision in ("yes", "no"):
+        if ctx_60m["bias"] in ("yes", "no") and ctx_60m["bias"] != decision:
+            if not (rsi <= rsi_os or rsi >= rsi_ob):
+                decision = "wait"
+                reason = f"Bloqueado por Macro 60m ({ctx_60m['label']} {ctx_60m['score']}%): evitando entrar contra la tendencia horaria."
+
     # Filtro universal de valor esperado: las estrategias de tendencia y
     # reversión tampoco pueden saltarse el edge mínimo configurado.
     if decision in ("yes", "no") and chosen_ask is not None:
@@ -636,4 +655,6 @@ async def analyze_market(
         "confluence_score": confluence_score,
         "spread_cents": spread_cents,
         "kelly_contracts": kelly_contracts,
+        "macro_60m_label": ctx_60m["label"],
+        "macro_60m_score": ctx_60m["score"],
     }
