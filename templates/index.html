@@ -496,10 +496,11 @@
           <select id="presetSelector"
             class="w-full md:w-1/2 bg-slate-950/80 border border-white/15 text-white rounded-xl px-3 py-2.5 text-sm focus:border-sky-400/70 focus:ring-2 focus:ring-sky-400/25 outline-none transition">
             <option value="custom">🛠️ Personalizada (Manual)</option>
-            <option value="conservador">🛡️ Conservador (Alta Precisión · Riesgo Bajo)</option>
-            <option value="equilibrado">🏆 Equilibrado Pro (Configuración Ganadora 15m)</option>
-            <option value="scalper">⚡ Scalper Activo (TP Rápido · 3 Re-entradas)</option>
-            <option value="maker">💎 Maker Pasivo (Compra en Spread · Ahorro de Fees)</option>
+            <option value="nivel_1">1. Config. Invertir Más y Ganar Más (Nivel 1 · 6 ct)</option>
+            <option value="nivel_2">2. Config. Invertir Más y Ganar Más (Nivel 2 · 10 ct)</option>
+            <option value="nivel_3">3. Config. Invertir Más y Ganar Más (Nivel 3 · 15 ct)</option>
+            <option value="nivel_4">4. Config. Invertir Más y Ganar Más (Nivel 4 · 22 ct)</option>
+            <option value="nivel_5">5. Config. Invertir Más y Ganar Más (Nivel 5 · 30 ct)</option>
           </select>
           <p id="presetDesc" class="text-xs text-slate-300 leading-relaxed">
             Si no sabes qué números poner, elige un perfil aquí arriba y pulsa Guardar Configuración.
@@ -2614,37 +2615,10 @@
       setInterval(refreshAnalytics, 8000);
     })();
   </script>
-
   <script>
     (function initWinningPresets() {
       const WINNING_PRESETS = {
-        conservador: {
-          strategy: "pro_context",
-          min_edge_cents: 7,
-          max_spread_cents: 4,
-          use_kelly: 1,
-          kelly_fraction: 0.15,
-          min_atr_pct: 0.05,
-          poll_seconds: 5,
-          rsi_overbought: 74,
-          rsi_oversold: 26,
-          min_price_cents: 18,
-          max_price_cents: 70,
-          min_minutes_left: 3.0,
-          max_minutes_left: 11.0,
-          contracts: 2,
-          max_daily_spend_usd: 50,
-          max_trades_per_market: 1,
-          take_profit_cents: 15,
-          stop_loss_cents: 10,
-          max_daily_loss_usd: 10,
-          reentry_cooldown_sec: 90,
-          maker_entry: 0,
-          maker_timeout_sec: 12,
-          trade_start_hour: 7,
-          trade_end_hour: 22
-        },
-        equilibrado: {
+        nivel_1: {
           strategy: "pro_context",
           min_edge_cents: 5,
           max_spread_cents: 5,
@@ -2658,111 +2632,171 @@
           max_price_cents: 75,
           min_minutes_left: 2.0,
           max_minutes_left: 12.0,
-          contracts: 3,
-          max_daily_spend_usd: 100,
+          contracts: 6,
+          max_daily_spend_usd: 180,
           max_trades_per_market: 2,
-          take_profit_cents: 16,
-          stop_loss_cents: 12,
-          max_daily_loss_usd: 20,
+          take_profit_cents: 15,
+          stop_loss_cents: 11,
+          max_daily_loss_usd: 30,
           reentry_cooldown_sec: 60,
           maker_entry: 0,
           maker_timeout_sec: 12,
           trade_start_hour: 0,
           trade_end_hour: 23
         },
-        scalper: {
+        nivel_2: {
           strategy: "pro_context",
-          min_edge_cents: 4,
-          max_spread_cents: 6,
+          min_edge_cents: 5,
+          max_spread_cents: 5,
           use_kelly: 1,
           kelly_fraction: 0.30,
-          min_atr_pct: 0.035,
-          poll_seconds: 4,
-          rsi_overbought: 70,
-          rsi_oversold: 30,
-          min_price_cents: 12,
-          max_price_cents: 78,
-          min_minutes_left: 1.5,
-          max_minutes_left: 13.0,
-          contracts: 4,
-          max_daily_spend_usd: 150,
-          max_trades_per_market: 3,
-          take_profit_cents: 12,
-          stop_loss_cents: 10,
-          max_daily_loss_usd: 25,
-          reentry_cooldown_sec: 45,
-          maker_entry: 0,
-          maker_timeout_sec: 10,
-          trade_start_hour: 0,
-          trade_end_hour: 23
-        },
-        maker: {
-          strategy: "pro_context",
-          min_edge_cents: 4,
-          max_spread_cents: 7,
-          use_kelly: 1,
-          kelly_fraction: 0.25,
           min_atr_pct: 0.04,
           poll_seconds: 5,
           rsi_overbought: 72,
           rsi_oversold: 28,
           min_price_cents: 15,
           max_price_cents: 75,
-          min_minutes_left: 2.5,
-          max_minutes_left: 12.5,
-          contracts: 3,
-          max_daily_spend_usd: 100,
+          min_minutes_left: 2.0,
+          max_minutes_left: 12.0,
+          contracts: 10,
+          max_daily_spend_usd: 300,
           max_trades_per_market: 2,
-          take_profit_cents: 15,
+          take_profit_cents: 16,
           stop_loss_cents: 12,
-          max_daily_loss_usd: 20,
+          max_daily_loss_usd: 45,
           reentry_cooldown_sec: 60,
-          maker_entry: 1,
-          maker_timeout_sec: 14,
+          maker_entry: 0,
+          maker_timeout_sec: 12,
+          trade_start_hour: 0,
+          trade_end_hour: 23
+        },
+        nivel_3: {
+          strategy: "pro_context",
+          min_edge_cents: 5,
+          max_spread_cents: 4,
+          use_kelly: 1,
+          kelly_fraction: 0.32,
+          min_atr_pct: 0.04,
+          poll_seconds: 4,
+          rsi_overbought: 71,
+          rsi_oversold: 29,
+          min_price_cents: 16,
+          max_price_cents: 74,
+          min_minutes_left: 2.5,
+          max_minutes_left: 12.0,
+          contracts: 15,
+          max_daily_spend_usd: 450,
+          max_trades_per_market: 2,
+          take_profit_cents: 16,
+          stop_loss_cents: 12,
+          max_daily_loss_usd: 65,
+          reentry_cooldown_sec: 50,
+          maker_entry: 0,
+          maker_timeout_sec: 12,
+          trade_start_hour: 0,
+          trade_end_hour: 23
+        },
+        nivel_4: {
+          strategy: "pro_context",
+          min_edge_cents: 6,
+          max_spread_cents: 4,
+          use_kelly: 1,
+          kelly_fraction: 0.35,
+          min_atr_pct: 0.045,
+          poll_seconds: 4,
+          rsi_overbought: 71,
+          rsi_oversold: 29,
+          min_price_cents: 18,
+          max_price_cents: 72,
+          min_minutes_left: 2.5,
+          max_minutes_left: 11.5,
+          contracts: 22,
+          max_daily_spend_usd: 700,
+          max_trades_per_market: 2,
+          take_profit_cents: 18,
+          stop_loss_cents: 13,
+          max_daily_loss_usd: 95,
+          reentry_cooldown_sec: 45,
+          maker_entry: 0,
+          maker_timeout_sec: 12,
+          trade_start_hour: 0,
+          trade_end_hour: 23
+        },
+        nivel_5: {
+          strategy: "pro_context",
+          min_edge_cents: 6,
+          max_spread_cents: 4,
+          use_kelly: 1,
+          kelly_fraction: 0.38,
+          min_atr_pct: 0.045,
+          poll_seconds: 4,
+          rsi_overbought: 70,
+          rsi_oversold: 30,
+          min_price_cents: 18,
+          max_price_cents: 72,
+          min_minutes_left: 2.5,
+          max_minutes_left: 11.5,
+          contracts: 30,
+          max_daily_spend_usd: 1000,
+          max_trades_per_market: 3,
+          take_profit_cents: 18,
+          stop_loss_cents: 14,
+          max_daily_loss_usd: 135,
+          reentry_cooldown_sec: 45,
+          maker_entry: 0,
+          maker_timeout_sec: 12,
           trade_start_hour: 0,
           trade_end_hour: 23
         }
       };
 
-      const sel = document.getElementById("presetSelector");
-      if (!sel) return;
       const PRESET_DOCS = {
         custom: {
           badge: "🛠️ PERSONALIZADA (MANUAL)",
           color: "border-white/15 bg-white/[0.03] text-slate-200",
-          how: "Mantiene intactos tus valores actuales sin sobrescribir ningún campo. Ideal cuando ya ajustaste manualmente tu TP, SL, contratos o horario.",
-          example: "Por ejemplo, si partiste de Equilibrado Pro pero cambiaste Contratos Base a 5 y TP a +18¢, tus ajustes se respetan tal cual.",
-          ideal: "Usuarios que ya conocen su curva de equity y afinan parámetros a medida."
+          how: "Conserva tus valores actuales sin sobrescribirlos al cambiar de opción.",
+          example: "Si modificaste algún campo a mano, se mantiene exactamente como lo dejaste.",
+          ideal: "Ajustes finos manuales."
         },
-        conservador: {
-          badge: "🛡️ CONSERVADOR — ALTA PRECISIÓN Y RIESGO BAJO",
+        nivel_1: {
+          badge: "1. CONFIG. INVERTIR MÁS Y GANAR MÁS — NIVEL 1 (6 CT BASE)",
           color: "border-emerald-400/25 bg-emerald-500/[0.06] text-emerald-200",
-          how: "Exige ventaja matemática alta (+7¢ netos), spread muy cerrado (≤4¢) y volatilidad clara (ATR ≥0.05%). Solo hace 1 entrada por bloque de 15m (sin perseguir re-entradas), usa 2 contratos con Quarter-Kelly suave (0.15), opera de 07:00 a 22:59 local y corta el día automáticamente si llega a -$10.",
-          example: "En un bloque KXBTC15M, el modelo calcula Fair YES = 55¢ y el Ask está en 46¢ (Edge +7.4¢ neto, spread 2¢). Compra 2x YES @ 46¢ ($0.92), coloca TP Maker en 61¢ (+15¢ = +$0.30) y protege con SL en 36¢ (-10¢ = -$0.20). Al cerrar, espera al siguiente bloque.",
-          ideal: "Cuentas pequeñas, días de noticias inciertas o cuando priorizas Win Rate alto sobre cantidad de trades."
+          how: "Duplica el tamaño base respecto a 3 ct manteniendo filtros sólidos: Edge ≥+5¢, spread ≤5¢, Kelly 0.25, TP +15¢, SL -11¢, hasta 2 trades por bloque (60s cooldown), gasto diario hasta $180 y límite de pérdida diaria en -$30.",
+          example: "Compra 6x YES @ 40¢ ($2.40). Con TP Maker en 55¢ (+15¢) cobra +$0.90 bruto; si toca SL en 29¢ (-11¢) corta en -$0.66 bruto.",
+          ideal: "Primer escalón para subir ganancia por trade sin disparar el riesgo diario."
         },
-        equilibrado: {
-          badge: "🏆 EQUILIBRADO PRO — CONFIGURACIÓN GANADORA 15M",
+        nivel_2: {
+          badge: "2. CONFIG. INVERTIR MÁS Y GANAR MÁS — NIVEL 2 (10 CT BASE)",
           color: "border-sky-400/25 bg-sky-500/[0.06] text-sky-200",
-          how: "Es el balance óptimo para KXBTC15M: exige Edge ≥+5¢, spread ≤5¢ y ATR ≥0.04%. Opera 3 contratos base con Kelly 0.25, busca TP Maker de +16¢ y protege con SL de -12¢ (con 2¢ de slippage). Permite hasta 2 jugadas por bloque esperando 60s de cooldown tras cada cierre, con freno diario en -$20.",
-          example: "Compra 3x NO @ 35¢ ($1.05) con Fair 50¢ y confluencia 3/5. A los 3 minutos toca su TP Maker en 51¢ (+$0.48 bruto). Espera 60s de cooldown; si el bloque cambia de lado y aparece otra señal +EV ≥5¢, puede hacer una segunda entrada limpia.",
-          ideal: "Operación diaria principal 24/7 buscando crecimiento constante de la curva de equity."
+          how: "Sube a 10 contratos base y Kelly 0.30 con TP +16¢, SL -12¢, tope de gasto diario de $300 y freno diario de pérdida en -$45.",
+          example: "Compra 10x NO @ 35¢ ($3.50). Al llegar a TP en 51¢ (+16¢) suma +$1.60 bruto; si salta SL en 23¢ (-12¢) pierde -$1.20 bruto.",
+          ideal: "Crecimiento intermedio cuando ya verificaste buena liquidez en los niveles de precio que operas."
         },
-        scalper: {
-          badge: "⚡ SCALPER ACTIVO — TP RÁPIDO Y HASTA 3 RE-ENTRADAS",
+        nivel_3: {
+          badge: "3. CONFIG. INVERTIR MÁS Y GANAR MÁS — NIVEL 3 (15 CT BASE)",
           color: "border-amber-400/25 bg-amber-500/[0.06] text-amber-200",
-          how: "Escanea más rápido (cada 4s) y acepta entradas desde Edge +4¢ y ATR 0.035% con ventana amplia (de 13m hasta 1.5m restantes). Usa 4 contratos base (Kelly 0.30), cobra rápido con TP +12¢ y corta pérdidas en -10¢. Permite hasta 3 operaciones por bloque con 45s de cooldown y tope diario de -$25.",
-          example: "Entra 4x YES @ 30¢ ($1.20) y sale rápido con TP Maker en 42¢ (+$0.48) en menos de 2 minutos. Tras 45s de pausa, aprovecha un retroceso y vuelve a entrar 4x YES @ 34¢ para cobrar otro +12¢ en el mismo bloque.",
-          ideal: "Sesiones con buen movimiento de BTC donde quieres exprimir varios rebotes cortos dentro de los 15 minutos."
+          how: "Eleva la base a 15 contratos y Kelly 0.32, exige spread estricto ≤4¢ y precio entre 16¢ y 74¢ para evitar extremos, con TP +16¢, SL -12¢, 50s de cooldown, gasto diario hasta $450 y pérdida máxima diaria en -$65.",
+          example: "Compra 15x YES @ 38¢ ($5.70). Un TP de +16¢ en 54¢ genera +$2.40 bruto; si se gira a 26¢ (-12¢) el SL corta en -$1.80 bruto.",
+          ideal: "Sesiones activas donde buscas mayor retorno por trade exigiendo spreads limpios."
         },
-        maker: {
-          badge: "💎 MAKER PASIVO — COMPRA EN SPREAD Y AHORRO DE FEES",
-          color: "border-purple-400/25 bg-purple-500/[0.06] text-purple-200",
-          how: "Activa Entrada Maker Pasiva: en vez de pagar el Ask (comisión Taker), coloca una orden límite de compra 1¢ arriba del mejor Bid y espera hasta 14 segundos a que alguien se la llene; si no se llena, la cancela limpia sin perseguir el precio. Combina esto con TP Maker (+15¢) para ahorrar comisiones tanto al entrar como al salir.",
-          example: "El libro muestra Bid 38¢ / Ask 42¢ (spread 4¢). En vez de comprar caro a 42¢ + fee, el bot pone orden límite en 39¢ por 14s. Si se llena, ahorras 3¢ de spread + comisión Taker, y coloca tu TP Maker en 54¢ (+15¢).",
-          ideal: "Horarios con spreads de 2¢ a 7¢ donde ahorrar comisiones marca una gran diferencia en el PnL neto."
+        nivel_4: {
+          badge: "4. CONFIG. INVERTIR MÁS Y GANAR MÁS — NIVEL 4 (22 CT BASE)",
+          color: "border-orange-400/25 bg-orange-500/[0.06] text-orange-200",
+          how: "Escala a 22 contratos base y Kelly 0.35, subiendo la exigencia a Edge ≥+6¢ y ATR ≥0.045% para entrar solo en movimientos con fuerza. TP +18¢, SL -13¢, 45s de cooldown, gasto diario hasta $700 y freno diario en -$95.",
+          example: "Compra 22x NO @ 40¢ ($8.80). Con TP en 58¢ (+18¢) obtiene +$3.96 bruto; si activa SL en 27¢ (-13¢) limita a -$2.86 bruto.",
+          ideal: "Tramos de buena volatilidad con mayor capital comprometido por operación."
+        },
+        nivel_5: {
+          badge: "5. CONFIG. INVERTIR MÁS Y GANAR MÁS — NIVEL 5 (30 CT BASE)",
+          color: "border-rose-400/25 bg-rose-500/[0.06] text-rose-200",
+          how: "Máxima escala del escalador: 30 contratos base, Kelly 0.38, Edge ≥+6¢, spread ≤4¢, ATR ≥0.045%, TP +18¢, SL -14¢, hasta 3 trades por bloque (45s cooldown), gasto diario hasta $1,000 y límite de pérdida diaria en -$135.",
+          example: "Compra 30x YES @ 42¢ ($12.60). Al alcanzar TP en 60¢ (+18¢) entrega +$5.40 bruto; si salta SL en 28¢ (-14¢) corta en -$4.20 bruto.",
+          ideal: "Cuentas con mayor capital y tolerancia a oscilaciones diarias de hasta -$135."
         }
       };
+
+      const sel = document.getElementById("presetSelector");
+      if (!sel) return;
 
       let descBox = document.getElementById("presetDescBoxPro");
       if (!descBox) {
