@@ -526,6 +526,7 @@
             <option value="custom">🛠️ Personalizada (Manual)</option>
             <optgroup label="── Perfiles Base ──">
               <option value="conservador">🛡️ Conservador (Alta Precisión · Riesgo Bajo)</option>
+              <option value="fin_de_semana">🗓️ Fin de Semana (Anti-Ruido · Baja Liquidez)</option>
               <option value="equilibrado">🏆 Equilibrado Pro (Configuración Ganadora 15m)</option>
               <option value="scalper">⚡ Scalper Activo (TP Rápido · 3 Re-entradas)</option>
               <option value="maker">💎 Maker Pasivo (Compra en Spread · Ahorro de Fees)</option>
@@ -2671,6 +2672,32 @@
   <script>
     (function initWinningPresets() {
       const WINNING_PRESETS = {
+        fin_de_semana: {
+          strategy: "pro_context",
+          min_edge_cents: 7,
+          max_spread_cents: 4,
+          use_kelly: 1,
+          kelly_fraction: 0.15,
+          min_atr_pct: 0.045,
+          poll_seconds: 5,
+          rsi_overbought: 74,
+          rsi_oversold: 26,
+          min_price_cents: 18,
+          max_price_cents: 58,
+          min_minutes_left: 3.0,
+          max_minutes_left: 11.5,
+          contracts: 2,
+          max_daily_spend_usd: 40,
+          max_trades_per_market: 1,
+          take_profit_cents: 14,
+          stop_loss_cents: 18,
+          max_daily_loss_usd: 10,
+          reentry_cooldown_sec: 120,
+          maker_entry: 1,
+          maker_timeout_sec: 14,
+          trade_start_hour: 0,
+          trade_end_hour: 23
+        },
         conservador: {
           strategy: "pro_context",
           min_edge_cents: 7,
@@ -3096,6 +3123,13 @@
           how: "Conserva tus valores actuales sin sobrescribirlos al cambiar de opción.",
           example: "Si modificaste algún campo a mano, se mantiene exactamente como lo dejaste.",
           ideal: "Ajustes finos manuales."
+        },
+        fin_de_semana: {
+          badge: "🗓️ FIN DE SEMANA — ANTI-RUIDO Y BAJA LIQUIDEZ",
+          color: "border-indigo-400/30 bg-indigo-500/[0.07] text-indigo-200",
+          how: "Diseñado para sábados y domingos: exige Edge ≥+7¢ y spread ≤4¢, limita el precio máximo a 58¢, hace máximo 1 entrada por bloque con Entrada Maker Pasiva (14s) para ahorrar comisiones, usa 2 contratos (Kelly 0.15), TP rápido (+14¢), SL amplio (-18¢) contra latigazos y freno diario en -$10.",
+          example: "Coloca compra Maker 2x YES @ 42¢ ($0.84), aguanta el ruido sin saltar por -12¢ y cobra TP Maker en 56¢ (+$0.28).",
+          ideal: "Sábados, domingos o madrugadas con movimientos erráticos y poca liquidez."
         },
         conservador: {
           badge: "🛡️ CONSERVADOR — ALTA PRECISIÓN Y RIESGO BAJO",
