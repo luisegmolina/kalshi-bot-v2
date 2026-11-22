@@ -509,7 +509,7 @@ class TradingBot:
         if not pos:
             return
         is_auto = cfg.get("strategy_mode") == "smart_15m_automaton"
-        if is_auto and current_ticker == ticker and self.last_market_data.get("minutes_left") is not None:
+        if is_auto and ticker and self.last_market_data.get("minutes_left") is not None:
             m_left = float(self.last_market_data["minutes_left"])
             if m_left <= 2.5:
                 tp = min(int(cfg.get("tp_cents", 0) or 0), 9) if int(cfg.get("tp_cents", 0) or 0) > 0 else 0
