@@ -577,16 +577,31 @@ class TradingBot:
         if not trigger or (trigger == "SL" and int(current_bid) <= 2):
             return
 
+        if trigger == "SL":
+            sl_retries = int(pos.get("_sl_retries", 0))
+            eff_slip = min(10, 2 + (sl_retries * 3))
+        else:
+            sl_retries = 0
+            eff_slip = 0
+
         if pos.get("tp_order_id"):
             await client.cancel_order(pos.pop("tp_order_id"))
-        res = await client.sell_position(ticker, side, contracts, current_bid, slippage_cents=(2 if trigger == "SL" else 0))
+        res = await client.sell_position(ticker, side, contracts, current_bid, slippage_cents=eff_slip)
         raw_resp = res.get("response") or {}
         order_obj = raw_resp.get("order") or raw_resp
         raw_filled = next((order_obj.get(k) for k in ("fill_count_fp", "fill_count", "filled_count", "taker_fill_count") if order_obj.get(k) not in (None, "")), 0)
         filled = int(float(raw_filled or 0))
         if filled <= 0:
-            log_event("WARN", f"{trigger} no llenado (0/{contracts}) en {ticker} @ {current_bid}¢, reintentando.", user_id=self.user_id)
+            if trigger == "SL":
+                pos["_sl_retries"] = sl_retries + 1
+            now_warn = time.time()
+            last_warn = pos.get("_last_exit_warn_ts", 0.0)
+            if now_warn - last_warn >= 10.0:
+                pos["_last_exit_warn_ts"] = now_warn
+                log_event("WARN", f"{trigger} no llenado (0/{contracts}) en {ticker} @ {current_bid}¢ (slip {eff_slip}¢), reintentando.", user_id=self.user_id)
             return
+        pos.pop("_sl_retries", None)
+        pos.pop("_last_exit_warn_ts", None)
 
         if filled >= contracts:
             del self.open_positions[ticker]
