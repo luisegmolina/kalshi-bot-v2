@@ -397,7 +397,12 @@ async def analyze_market(
         }
 
     ctx_60m = _pre_round_context(candles, closes)
-    strategy = cfg.get("strategy_mode", "pro_context")
+    raw_strategy = cfg.get("strategy_mode", "pro_context")
+    endgame_round_winner = (
+        raw_strategy in ("pro_context", "pro_quant", "auto_hybrid", "auto_trend", "auto_reversion")
+        and (1.0 <= float(minutes_left or 0.0) <= 2.5)
+    )
+    strategy = "round_winner" if endgame_round_winner else raw_strategy
     rsi_ob = float(cfg.get("rsi_overbought", 72.0))
     rsi_os = float(cfg.get("rsi_oversold", 28.0))
     min_edge = float(cfg.get("min_edge_cents", 5))
@@ -455,8 +460,9 @@ async def analyze_market(
                 chosen_ask = side_ask
                 confluence_score = 4 if (on_winning_side and mom_ok) else 3
                 phase = "CONFIRMACIÓN" if minutes_left < 7.0 else "CONTINUACIÓN"
+                endgame_tag = " [CIERRE <=2.5m]" if endgame_round_winner else ""
                 reason = (
-                    f"RONDA 15M [{phase}] PRE-SESGO {ctx['label']} ({ctx['score']}%) -> {pre_bias.upper()} | "
+                    f"RONDA 15M [{phase}{endgame_tag}] PRE-SESGO {ctx['label']} ({ctx['score']}%) -> {pre_bias.upper()} | "
                     f"+EV +{side_edge:.1f}¢, 30m {ctx['chg_30m']:+.2f}%, VWAP60 ${ctx['vwap_60']:.0f} | "
                     f"Fair {fair_yes_cents if pre_bias=='yes' else fair_no_cents:.0f}¢ vs Ask {side_ask}¢"
                 )
