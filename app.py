@@ -703,23 +703,28 @@ async def api_copilot_state(user: dict = Depends(get_current_user)):
     try:
         client = KalshiClient(cfg["api_key_id"], cfg["private_key_pem"], cfg.get("mode", "demo"))
         series = (cfg.get("series_ticker") or "KXBTC15M").strip()
-        mkt = await client.get_active_market(series)
-        ticker = (mkt or {}).get("ticker") if isinstance(mkt, dict) else None
+
+        # Buscar mercado abierto directamente por API v2
+        res_mkts = await client._request("GET", "/trade-api/v2/markets", params={"series_ticker": series, "status": "open", "limit": 5})
+        mkts = (res_mkts or {}).get("markets") or []
+        mkts.sort(key=lambda m: m.get("close_time") or m.get("expiration_time") or "")
+        mkt = mkts[0] if mkts else None
+        ticker = (mkt or {}).get("ticker")
 
         yes_levels, no_levels = [], []
         yes_bid = yes_ask = no_bid = no_ask = None
 
         if ticker:
-            ob = await client.get_orderbook(ticker)
+            ob = await client._request("GET", f"/trade-api/v2/markets/{ticker}/orderbook")
             ob_data = (ob or {}).get("orderbook", ob or {}) if isinstance(ob, dict) else {}
             raw_yes = ob_data.get("yes") or []
             raw_no = ob_data.get("no") or []
             yes_levels = sorted([[int(p), int(q)] for p, q in raw_yes if int(q) > 0], key=lambda x: x[0], reverse=True)[:3]
             no_levels = sorted([[int(p), int(q)] for p, q in raw_no if int(q) > 0], key=lambda x: x[0], reverse=True)[:3]
-            yes_bid = yes_levels[0][0] if yes_levels else (mkt.get("yes_bid") if isinstance(mkt, dict) else None)
-            no_bid = no_levels[0][0] if no_levels else (mkt.get("no_bid") if isinstance(mkt, dict) else None)
-            yes_ask = (100 - no_bid) if no_bid is not None else (mkt.get("yes_ask") if isinstance(mkt, dict) else None)
-            no_ask = (100 - yes_bid) if yes_bid is not None else (mkt.get("no_ask") if isinstance(mkt, dict) else None)
+            yes_bid = yes_levels[0][0] if yes_levels else mkt.get("yes_bid")
+            no_bid = no_levels[0][0] if no_levels else mkt.get("no_bid")
+            yes_ask = (100 - no_bid) if no_bid is not None else mkt.get("yes_ask")
+            no_ask = (100 - yes_bid) if yes_bid is not None else mkt.get("no_ask")
 
         resting_orders = []
         try:
@@ -752,7 +757,6 @@ async def api_copilot_state(user: dict = Depends(get_current_user)):
     except Exception as e:
         return JSONResponse({"ok": False, "error": str(e), "orders": [], "book": {"yes": [], "no": []}})
 
-
 @app.post("/api/manual/order")
 async def api_manual_order(request: Request, user: dict = Depends(get_current_user)):
     from kalshi_client import KalshiClient
@@ -778,12 +782,14 @@ async def api_manual_order(request: Request, user: dict = Depends(get_current_us
 
     try:
         client = KalshiClient(cfg["api_key_id"], cfg["private_key_pem"], cfg.get("mode", "demo"))
-        mkt = await client.get_active_market((cfg.get("series_ticker") or "KXBTC15M").strip())
+        res_mkts = await client._request("GET", "/trade-api/v2/markets", params={"series_ticker": (cfg.get("series_ticker") or "KXBTC15M").strip(), "status": "open", "limit": 5})
+        mkts = sorted((res_mkts or {}).get("markets") or [], key=lambda m: m.get("close_time") or "")
+        mkt = mkts[0] if mkts else None
         if not mkt or not mkt.get("ticker"):
             return JSONResponse({"ok": False, "error": "No hay mercado activo disponible."}, status_code=404)
         ticker = mkt["ticker"]
 
-        ob = await client.get_orderbook(ticker)
+        ob = await client._request("GET", f"/trade-api/v2/markets/{ticker}/orderbook")
         ob_data = (ob or {}).get("orderbook", ob or {}) if isinstance(ob, dict) else {}
         raw_yes = sorted([[int(p), int(q)] for p, q in (ob_data.get("yes") or []) if int(q) > 0], key=lambda x: x[0], reverse=True)
         raw_no = sorted([[int(p), int(q)] for p, q in (ob_data.get("no") or []) if int(q) > 0], key=lambda x: x[0], reverse=True)
