@@ -713,16 +713,38 @@ async def api_copilot_state(user: dict = Depends(get_current_user)):
         yes_bid = yes_ask = no_bid = no_ask = None
 
         if ticker:
-            ob = await client.get_orderbook(ticker, depth=5)
-            ob_data = (ob or {}).get("orderbook", ob or {}) if isinstance(ob, dict) else {}
-            raw_yes = ob_data.get("yes") or []
-            raw_no = ob_data.get("no") or []
-            yes_levels = sorted([[int(p), int(q)] for p, q in raw_yes if int(q) > 0], key=lambda x: x[0], reverse=True)[:3]
-            no_levels = sorted([[int(p), int(q)] for p, q in raw_no if int(q) > 0], key=lambda x: x[0], reverse=True)[:3]
-            yes_bid = yes_levels[0][0] if yes_levels else mkt.get("yes_bid")
-            no_bid = no_levels[0][0] if no_levels else mkt.get("no_bid")
-            yes_ask = (100 - no_bid) if no_bid is not None else mkt.get("yes_ask")
-            no_ask = (100 - yes_bid) if yes_bid is not None else mkt.get("no_ask")
+            raw_ob = await client._request("GET", f"/trade-api/v2/markets/{ticker}/orderbook?depth=5")
+            ob_data = (raw_ob or {}).get("orderbook") or (raw_ob or {}).get("orderbook_fp") or raw_ob or {}
+
+            raw_yes = ob_data.get("yes") or ob_data.get("yes_dollars") or []
+            raw_no = ob_data.get("no") or ob_data.get("no_dollars") or []
+
+            def _parse_levels(arr):
+                out = []
+                for item in arr:
+                    if isinstance(item, (list, tuple)) and len(item) >= 2:
+                        p = float(item[0])
+                        q = int(float(item[1]))
+                        if q > 0:
+                            p_cents = int(round(p * 100)) if p <= 1.0 else int(round(p))
+                            out.append([p_cents, q])
+                out.sort(key=lambda x: x[0], reverse=True)
+                return out[:3]
+
+            yes_levels = _parse_levels(raw_yes)
+            no_levels = _parse_levels(raw_no)
+
+            yes_bid = yes_levels[0][0] if yes_levels else None
+            no_bid = no_levels[0][0] if no_levels else None
+            yes_ask = (100 - no_bid) if no_bid is not None else None
+            no_ask = (100 - yes_bid) if yes_bid is not None else None
+
+            # Fallback al estado en vivo del bot si el orderbook vino vacío
+            bot_md = getattr(bot_manager.get_bot(uid), "last_market_data", None) or {}
+            if yes_bid is None: yes_bid = bot_md.get("yes_bid") or (mkt or {}).get("yes_bid")
+            if no_bid is None: no_bid = bot_md.get("no_bid") or (mkt or {}).get("no_bid")
+            if yes_ask is None: yes_ask = bot_md.get("yes_ask") or (mkt or {}).get("yes_ask")
+            if no_ask is None: no_ask = bot_md.get("no_ask") or (mkt or {}).get("no_ask")
 
         resting_orders = []
         try:
@@ -754,7 +776,6 @@ async def api_copilot_state(user: dict = Depends(get_current_user)):
         return JSONResponse(payload)
     except Exception as e:
         return JSONResponse({"ok": False, "error": str(e), "orders": [], "book": {"yes": [], "no": []}})
-
 
 @app.post("/api/manual/order")
 async def api_manual_order(request: Request, user: dict = Depends(get_current_user)):
