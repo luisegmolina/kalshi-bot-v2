@@ -242,7 +242,7 @@
           </div>
           <button type="button" class="help-btn" onclick="openHelp('balance')">?</button>
         </div>
-        <div id="liveBalance" class="font-display text-3xl font-bold mt-2 tracking-tight">{{ '$' ~ balance if balance is not none else '—' }}</div>
+        <div id="liveBalance" class="font-display text-3xl font-bold mt-2 tracking-tight">{{ ('$' ~ balance) if balance is not none else ('No configurado' if not cfg.api_key_id else '—') }}</div>
         <div class="text-xs text-slate-500 mt-1">Dinero disponible en tu cuenta · USD</div>
       </div>
       <div class="card-hover fade-up rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-5 shadow-xl shadow-black/30">
@@ -578,7 +578,7 @@
               <label class="text-xs font-medium text-slate-300">API Key ID</label>
               <button type="button" class="help-btn" onclick="openHelp('api_key_id')">?</button>
             </div>
-            <input type="text" name="api_key_id" value="{{ cfg.api_key_id }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm font-mono outline-none focus:border-sky-400/60" placeholder="ej. a1b2c3d4-..." />
+            <input type="text" name="api_key_id" value="" autocomplete="off" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm font-mono outline-none focus:border-sky-400/60" placeholder="{{ ('••••••••••••' ~ cfg.api_key_id[-6:] ~ ' (guardada · déjalo vacío para mantener)') if cfg.api_key_id else 'ej. a1b2c3d4-...' }}" />
           </div>
         </div>
         <div class="mt-4">
@@ -658,7 +658,7 @@
               <label class="text-xs font-medium text-slate-300">ATR Mínimo (%)</label>
               <button type="button" class="help-btn" onclick="openHelp('min_atr_pct')">?</button>
             </div>
-            <input type="number" step="any" name="min_atr_pct" value="{{ cfg.min_atr_pct }}" min="0.01" max="1.0" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
+            <input type="number" step="any" name="min_atr_pct" value="{{ '%.4g'|format(cfg.min_atr_pct|float) }}" min="0.01" max="1.0" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5">
@@ -1882,6 +1882,8 @@
 
       const last = rsi[rsi.length - 1];
       if (last != null) {
+        const bRsi = document.getElementById("qBadgeRsi");
+        if (bRsi) bRsi.textContent = "RSI: " + last.toFixed(1);
         const ly = yOf(last);
         const col = last >= 72 ? "#f43f5e" : (last <= 28 ? "#10b981" : "#d946ef");
         ctx.fillStyle = col;
@@ -2075,9 +2077,16 @@
 
         const balEl = document.getElementById("liveBalance");
         if (balEl) {
-          balEl.textContent = (data.balance !== null && data.balance !== undefined)
-            ? "$" + Number(data.balance).toFixed(2)
-            : "—";
+          if (data.balance !== null && data.balance !== undefined) {
+            balEl.textContent = "$" + Number(data.balance).toFixed(2);
+            balEl.className = "font-display text-3xl font-bold mt-2 tracking-tight";
+          } else if (data.has_api_keys === false) {
+            balEl.textContent = "No configurado";
+            balEl.className = "font-display text-xl font-bold mt-3 text-amber-300 tracking-tight";
+          } else {
+            balEl.textContent = "—";
+            balEl.className = "font-display text-3xl font-bold mt-2 tracking-tight";
+          }
         }
 
         const spendEl = document.getElementById("liveTodaySpend");

@@ -505,7 +505,7 @@ async def update_config(
     current = get_config(user["id"])
     save_config({
         "tp_cents": tp_cents, "sl_cents": sl_cents, "mode": mode,
-        "api_key_id": api_key_id.strip(),
+        "api_key_id": api_key_id.strip() or (get_config(user["id"]).get("api_key_id") or ""),
         "private_key_pem": private_key_pem.strip() if private_key_pem.strip() else current["private_key_pem"],
         "series_ticker": series_ticker.upper().strip(), "strategy_mode": strategy_mode, "side": side,
         "rsi_overbought": rsi_overbought, "rsi_oversold": rsi_oversold,
