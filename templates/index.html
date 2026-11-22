@@ -3591,5 +3591,42 @@
       }, 1200);
     })();
   </script>
+
+<!-- STICKY_BLOCK_TIMER_FOOTER -->
+<script>
+  (function pinBlockTimerToFooter() {
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let node, targetEl = null;
+    while ((node = walker.nextNode())) {
+      if (node.nodeValue && node.nodeValue.includes("Bloque 15m en curso")) {
+        targetEl = node.parentElement;
+        break;
+      }
+    }
+    if (!targetEl) return;
+
+    // Subir al contenedor principal de la barra (el que incluye texto + barra + reloj)
+    const bar = targetEl.closest("div.rounded-full, div.rounded-2xl, div.rounded-xl, div.border") || targetEl.parentElement;
+    if (!bar) return;
+
+    const footerWrap = document.createElement("div");
+    footerWrap.id = "stickyBlockFooter";
+    footerWrap.className = "fixed bottom-0 left-0 right-0 z-50 bg-slate-950/90 backdrop-blur-md border-t border-white/10 px-3 py-2 shadow-[0_-8px_30px_rgba(0,0,0,0.45)]";
+
+    const inner = document.createElement("div");
+    inner.className = "max-w-7xl mx-auto";
+
+    bar.classList.remove("mb-4", "mb-6", "mt-4", "my-4");
+    bar.classList.add("m-0");
+
+    inner.appendChild(bar);
+    footerWrap.appendChild(inner);
+    document.body.appendChild(footerWrap);
+
+    // Espacio extra abajo para que el footer fijo no tape botones ni logs
+    document.body.style.paddingBottom = "72px";
+  })();
+</script>
+
 </body>
 </html>
