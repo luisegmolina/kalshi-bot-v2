@@ -1,0 +1,90 @@
+INFORME DE AUDITORIA - KALSHI QUANT PRO
+======================================
+
+ARCHIVOS REVISADOS
+------------------
+app.py, bot_engine.py, kalshi_client.py, market_analyzer.py, database.py,
+templates/index.html (plantilla activa), templates/index1.html y
+templates/index2.html (plantillas antiguas no usadas por app.py),
+requirements.txt, GUIA_INSTALACION_UBUNTU.txt y kalshi_bot.db.
+
+CORRECCIONES APLICADAS
+----------------------
+1. Kelly: un resultado de 0 contratos ahora bloquea la operacion; ya no se
+   reemplaza por el tamaño fijo.
+2. Persistencia: se crea una tabla SQLite de posiciones y se guardan entradas,
+   tamaños y precios medios; se actualiza con salidas parciales y se recupera
+   al reiniciar el bot.
+3. TP/SL: se revisan todas las posiciones persistidas, no solo el mercado que
+   se analiza para una nueva entrada.
+4. Kill Switch: ya no borra posiciones de memoria. El mensaje deja claro que
+   cancela ordenes pendientes, pero no liquida contratos ya ejecutados.
+5. Strike y direccion: la probabilidad YES distingue contratos above/below.
+   Si no se identifica strike o direccion con suficiente claridad, la entrada
+   se bloquea.
+6. Riesgo de ejecucion: se elimina el margen oculto de 2 centavos y el precio
+   limite coincide con el precio validado. Se exige bid valido y se rechazan
+   spreads cruzados o excesivos.
+7. Cotizaciones: se reconstruyen asks complementarios desde los bids YES/NO
+   cuando el endpoint no devuelve los cuatro precios.
+8. Precio medio: se interpreta la respuesta de precio desde el libro YES y se
+   convierte al precio NO complementario cuando corresponde.
+9. Indicadores: ATR insuficiente ya no devuelve volatilidad inventada; RSI en
+   mercado completamente plano devuelve 50; OHLC de la vela actual se ajusta
+   al precio spot compuesto.
+10. Estrategias: el edge minimo se aplica a todas las estrategias y el spread
+    se vuelve a comprobar antes de autorizar una señal.
+11. Base de datos: el programa usa por defecto kalshi_bot.db, que era el archivo
+    incluido en el ZIP y que antes se ignoraba al usar bot.db. Se migro el
+    esquema conservando configuracion, operaciones y logs.
+12. Seguridad: se eliminan credenciales admin por defecto; ADMIN_USER y
+    ADMIN_PASS son obligatorios y la contraseña debe tener 12+ caracteres.
+    El inicio en modo LIVE requiere ALLOW_LIVE_TRADING=1.
+13. Cancelacion: el Kill Switch pagina la lista de ordenes resting.
+14. Panel: se reduce el refresco AJAX de 1 a 2 segundos.
+
+ESTADO DE LA BASE DE DATOS ENTREGADA
+------------------------------------
+La base original tenia configurado mode=live y contenia API Key ID y clave
+privada PEM. Se conservaron los datos. Por seguridad, el bot no arrancara en
+LIVE salvo que se configure explicitamente ALLOW_LIVE_TRADING=1.
+La clave privada se guarda en SQLite en texto plano; protege kalshi_bot.db con
+permisos restrictivos y no compartas el ZIP sin retirar la base de datos.
+
+PRUEBAS EJECUTADAS
+------------------
+- Compilacion Python de los cinco modulos: OK.
+- Render de la plantilla Jinja: OK.
+- Sintaxis de los tres bloques JavaScript con Node: OK.
+- Pruebas unitarias de RSI, ATR, probabilidad above/below, Kelly, extracción
+  de strike y lectura de precios: OK.
+- Migracion SQLite en copia y en la base entregada; configuracion e historial
+  conservados: OK.
+- Pruebas HTTP ASGI: panel y API autenticados, validacion de configuracion y
+  bloqueo del arranque LIVE: OK.
+- Analisis con datos simulados: dirección YES ambigua bloquea la entrada: OK.
+
+LIMITACIONES QUE SIGUEN REQUIRIENDO VALIDACION
+----------------------------------------------
+- No se ejecuto una orden real ni se verifico conectividad con una cuenta
+  Kalshi: no se debe interpretar la auditoria como certificacion de trading.
+- Las posiciones que ya existian en Kalshi antes de instalar esta version no
+  se importan automaticamente a la nueva tabla local. Consultalas en Kalshi y
+  gestionarlas manualmente antes de confiar en TP/SL.
+- El modelo de probabilidad es una aproximacion lognormal con volatilidad de
+  velas de 1 minuto; no esta calibrado ni validado con backtesting fuera de
+  muestra. Puede estimar mal la probabilidad real.
+- El edge/Kelly no descuenta explicitamente todas las comisiones aplicables,
+  ni modela impacto de mercado, latencia o slippage efectivo.
+- El limite de gasto suma coste de compras registradas; no es un calculo de
+  patrimonio/riesgo neto y no libera presupuesto al cerrar posiciones.
+- No se ha añadido proteccion CSRF completa. Mantener el panel en localhost,
+  tunel SSH o proxy HTTPS y no exponerlo directamente a Internet.
+- index1.html e index2.html son plantillas heredadas; la aplicacion sirve
+  templates/index.html.
+
+RECOMENDACION
+-------------
+Mantener DEMO hasta implementar backtesting con datos historicos de Kalshi,
+incorporar comisiones reales al valor esperado, reconciliar posiciones desde
+la API y verificar fills parciales, cierres y reinicios en una cuenta demo.

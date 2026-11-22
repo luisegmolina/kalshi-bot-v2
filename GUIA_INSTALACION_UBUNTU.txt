@@ -5,8 +5,9 @@ GUIA COMPLETA DE INSTALACION Y CONFIGURACION EN UBUNTU
 
 1. QUE HACE ESTA VERSION v2
 ---------------------------
-- Descarga velas reales de 1 minuto (ultimos 30 min) de BTC, ETH o SOL
-  desde Coinbase (con respaldo automatico en Kraken).
+- Descarga velas reales de 1 minuto de BTC, ETH, SOL o XRP desde Coinbase
+  (con respaldo automatico en Binance). El precio spot compuesto consulta
+  Coinbase, Kraken, Bitstamp y Gemini cuando estan disponibles.
 - Calcula EMA 5, EMA 15, RSI (14), cambio de 3 min y cambio de 15 min.
 - Decide automaticamente entre UP (YES), DOWN (NO) o ESPERAR segun la
   estrategia que elijas en el Panel Admin:
@@ -15,8 +16,13 @@ GUIA COMPLETA DE INSTALACION Y CONFIGURACION EN UBUNTU
     * auto_trend: Solo entra a favor del momentum (EMA5 vs EMA15).
     * auto_reversion: Solo entra contra picos verticales (RSI extremo).
     * manual: Fija un lado manualmente (YES o NO).
-- Respeta siempre tu rango de precio en centavos, ventana de tiempo
-  restante, limite de gasto diario y Kill Switch.
+- Respeta rango de precio, ventana de tiempo, spread, limite diario y Kill Switch.
+- Las posiciones abiertas gestionadas por el bot se guardan en SQLite para
+  recuperarlas tras reiniciar el proceso. El Kill Switch cancela ordenes
+  pendientes, pero NO liquida posiciones ya ejecutadas.
+- El modelo probabilistico solo habilita operaciones si puede identificar
+  el strike y si YES significa inequívocamente above o below.
+- Kelly=0 bloquea la entrada; no se sustituye por el tamaño fijo.
 
 
 2. INSTALACION EN UBUNTU
@@ -34,9 +40,10 @@ GUIA COMPLETA DE INSTALACION Y CONFIGURACION EN UBUNTU
    source venv/bin/activate
    pip install -r requirements.txt
 
-4) Prueba manual rapida:
+4) Prueba manual rapida (credenciales obligatorias):
    export ADMIN_USER="admin"
-   export ADMIN_PASS="TuClaveSegura2026!"
+   export ADMIN_PASS="UnaClaveLargaYUnica_2026!"
+   # ADMIN_PASS debe tener al menos 12 caracteres.
    uvicorn app:app --host 127.0.0.1 --port 8000
 
 5) Acceso seguro al Panel Admin:
@@ -94,3 +101,24 @@ Para ver logs del sistema en vivo:
 9) Haz clic en "Guardar Configuracion" y luego en "Iniciar".
 10) Recarga el panel para ver la caja de "Analisis Tecnico en Vivo"
     y confirmar que los indicadores y los logs funcionan sin errores.
+
+
+5) SEGURIDAD Y OPERACION (IMPORTANTE)
+------------------------------------
+- No uses el modo LIVE hasta validar la estrategia en DEMO y revisar fills,
+  comisiones y resultados fuera de muestra. Ningun indicador garantiza ganancias.
+- El arranque LIVE queda bloqueado por defecto. Solo despues de asumir ese
+  riesgo, habilitalo explicitamente con ALLOW_LIVE_TRADING=1 en el servicio.
+  La base de datos incluida conserva tu modo original; revisalo antes de arrancar.
+- Usa una clave ADMIN_PASS unica de 12+ caracteres y limita el panel a localhost
+  o a un tunel SSH / proxy HTTPS. No publiques el puerto HTTP directamente.
+- El PEM se guarda en la base SQLite local en texto plano. Protege el archivo
+  y el directorio con permisos restrictivos (por ejemplo chmod 600 kalshi_bot.db).
+- Por defecto se utiliza kalshi_bot.db, la base de datos que acompana al proyecto.
+  Puedes cambiarla con la variable de entorno DB_PATH.
+- Haz copia de seguridad de bot.db antes de actualizar. No compartas el archivo
+  de base de datos ni la clave privada.
+- El Kill Switch cancela ordenes resting; verifica y gestiona manualmente las
+  posiciones abiertas si necesitas salir inmediatamente.
+- El sistema no es un asesor financiero. Comprueba la documentacion oficial
+  de Kalshi y realiza pruebas controladas antes de operar con dinero real.

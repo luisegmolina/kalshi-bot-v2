@@ -1,0 +1,314 @@
+import os
+import sqlite3
+from datetime import datetime, timezone
+
+DB_PATH = os.getenv("DB_PATH", "kalshi_bot.db")
+
+DEFAULT_CONFIG = {
+    "mode": "demo",
+    "api_key_id": "",
+    "private_key_pem": "",
+    "series_ticker": "KXBTC15M",
+    "strategy_mode": "pro_context",
+    "side": "no",
+    "rsi_overbought": 72.0,
+    "rsi_oversold": 28.0,
+    "min_price_cents": 12,
+    "max_price_cents": 75,
+    "min_minutes_left": 2.0,
+    "max_minutes_left": 12.0,
+    "contracts_per_trade": 3,
+    "max_daily_spend_usd": 25.0,
+    "max_trades_per_market": 1,
+    "poll_interval_sec": 5,
+    "tp_cents": 15,
+    "sl_cents": 0,
+    "min_edge_cents": 5,
+    "max_spread_cents": 6,
+    "use_kelly": 1,
+    "kelly_fraction": 0.25,
+    "min_atr_pct": 0.04,
+}
+
+
+def _conn():
+    db_dir = os.path.dirname(DB_PATH)
+    if db_dir:
+        os.makedirs(db_dir, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _cast_value(key: str, val):
+    if val is None or key not in DEFAULT_CONFIG:
+        return val
+    default = DEFAULT_CONFIG[key]
+    try:
+        if isinstance(default, int):
+            return int(float(val))
+        if isinstance(default, float):
+            return float(val)
+        return str(val)
+    except Exception:
+        return default
+
+
+def _create_config_table(conn):
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS config (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            mode TEXT DEFAULT 'demo',
+            api_key_id TEXT DEFAULT '',
+            private_key_pem TEXT DEFAULT '',
+            series_ticker TEXT DEFAULT 'KXBTC15M',
+            strategy_mode TEXT DEFAULT 'pro_context',
+            side TEXT DEFAULT 'no',
+            rsi_overbought REAL DEFAULT 72.0,
+            rsi_oversold REAL DEFAULT 28.0,
+            min_price_cents INTEGER DEFAULT 12,
+            max_price_cents INTEGER DEFAULT 75,
+            min_minutes_left REAL DEFAULT 2.0,
+            max_minutes_left REAL DEFAULT 12.0,
+            contracts_per_trade INTEGER DEFAULT 3,
+            max_daily_spend_usd REAL DEFAULT 25.0,
+            max_trades_per_market INTEGER DEFAULT 1,
+            poll_interval_sec INTEGER DEFAULT 5,
+            tp_cents INTEGER DEFAULT 15,
+            sl_cents INTEGER DEFAULT 0,
+            min_edge_cents INTEGER DEFAULT 5,
+            max_spread_cents INTEGER DEFAULT 6,
+            use_kelly INTEGER DEFAULT 1,
+            kelly_fraction REAL DEFAULT 0.25,
+            min_atr_pct REAL DEFAULT 0.04
+        )
+    """)
+
+
+def init_db():
+    with _conn() as conn:
+        existing_cols = {
+            row["name"] for row in conn.execute("PRAGMA table_info(config)").fetchall()
+        }
+
+        # Si existe una tabla config vieja sin columna 'id', rescatar datos y migrar
+        preserved = {}
+        if existing_cols and "id" not in existing_cols:
+            if "key" in existing_cols and "value" in existing_cols:
+                for row in conn.execute("SELECT key, value FROM config").fetchall():
+                    k = row["key"]
+                    if k in DEFAULT_CONFIG:
+                        preserved[k] = _cast_value(k, row["value"])
+            else:
+                row = conn.execute("SELECT * FROM config LIMIT 1").fetchone()
+                if row:
+                    for k in row.keys():
+                        if k in DEFAULT_CONFIG and row[k] is not None:
+                            preserved[k] = _cast_value(k, row[k])
+
+            conn.execute("DROP TABLE config")
+            existing_cols = set()
+
+        _create_config_table(conn)
+
+        # Agregar columnas nuevas si venía de una versión anterior con 'id'
+        if existing_cols:
+            migrations = {
+                "tp_cents": "INTEGER DEFAULT 15",
+                "sl_cents": "INTEGER DEFAULT 0",
+                "min_edge_cents": "INTEGER DEFAULT 5",
+                "max_spread_cents": "INTEGER DEFAULT 6",
+                "use_kelly": "INTEGER DEFAULT 1",
+                "kelly_fraction": "REAL DEFAULT 0.25",
+                "min_atr_pct": "REAL DEFAULT 0.04",
+            }
+            for col, col_def in migrations.items():
+                if col not in existing_cols:
+                    conn.execute(f"ALTER TABLE config ADD COLUMN {col} {col_def}")
+
+        conn.execute("INSERT OR IGNORE INTO config (id) VALUES (1)")
+
+        if preserved:
+            cols = ", ".join(f"{k} = ?" for k in preserved.keys())
+            conn.execute(f"UPDATE config SET {cols} WHERE id = 1", list(preserved.values()))
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS trades (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                ticker TEXT NOT NULL,
+                side TEXT NOT NULL,
+                contracts INTEGER NOT NULL,
+                price_cents INTEGER NOT NULL,
+                cost_usd REAL NOT NULL,
+                client_order_id TEXT,
+                reason TEXT DEFAULT ''
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS positions (
+                mode TEXT NOT NULL,
+                ticker TEXT NOT NULL,
+                side TEXT NOT NULL,
+                entry_cents INTEGER NOT NULL,
+                contracts INTEGER NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (mode, ticker)
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL,
+                level TEXT NOT NULL,
+                message TEXT NOT NULL
+            )
+        """)
+        conn.commit()
+
+
+def get_config() -> dict:
+    with _conn() as conn:
+        row = conn.execute("SELECT * FROM config WHERE id = 1").fetchone()
+        if not row:
+            return dict(DEFAULT_CONFIG)
+        cfg = dict(DEFAULT_CONFIG)
+        for k in row.keys():
+            if row[k] is not None:
+                cfg[k] = row[k]
+        return cfg
+
+
+def save_config(updates: dict):
+    allowed = set(DEFAULT_CONFIG.keys())
+    clean = {k: v for k, v in updates.items() if k in allowed}
+    if not clean:
+        return
+    cols = ", ".join(f"{k} = ?" for k in clean.keys())
+    vals = list(clean.values())
+    with _conn() as conn:
+        conn.execute(f"UPDATE config SET {cols} WHERE id = 1", vals)
+        conn.commit()
+
+
+def log_event(level: str, message: str):
+    now = datetime.now(timezone.utc).isoformat()
+    with _conn() as conn:
+        conn.execute(
+            "INSERT INTO logs (created_at, level, message) VALUES (?, ?, ?)",
+            (now, level.upper(), message),
+        )
+        conn.execute(
+            "DELETE FROM logs WHERE id NOT IN (SELECT id FROM logs ORDER BY id DESC LIMIT 500)"
+        )
+        conn.commit()
+
+
+def record_trade(
+    mode: str,
+    ticker: str,
+    side: str,
+    contracts: int,
+    price_cents: int,
+    cost_usd: float,
+    client_order_id: str = "",
+    reason: str = "",
+    status: str = "placed",
+):
+    now = datetime.now(timezone.utc).isoformat()
+    with _conn() as conn:
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(trades)").fetchall()}
+        data = {
+            "created_at": now,
+            "mode": mode,
+            "ticker": ticker,
+            "side": side,
+            "contracts": contracts,
+            "price_cents": price_cents,
+            "cost_usd": round(cost_usd, 4),
+            "client_order_id": client_order_id,
+            "reason": reason,
+            "status": status,
+        }
+        valid = {k: v for k, v in data.items() if k in cols}
+        col_names = ", ".join(valid.keys())
+        placeholders = ", ".join("?" for _ in valid)
+        conn.execute(f"INSERT INTO trades ({col_names}) VALUES ({placeholders})", list(valid.values()))
+        conn.commit()
+
+
+def get_recent_trades(limit: int = 25) -> list:
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM trades ORDER BY id DESC LIMIT ?", (limit,)
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_recent_logs(limit: int = 40) -> list:
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM logs ORDER BY id DESC LIMIT ?", (limit,)
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_today_spend(mode: str) -> float:
+    today_prefix = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    with _conn() as conn:
+        row = conn.execute(
+            "SELECT COALESCE(SUM(cost_usd), 0.0) AS total FROM trades WHERE mode = ? AND created_at LIKE ?",
+            (mode, f"{today_prefix}%"),
+        ).fetchone()
+        return round(float(row["total"]) if row else 0.0, 2)
+
+
+def get_market_trade_count(mode: str, ticker: str) -> int:
+    with _conn() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM trades WHERE mode = ? AND ticker = ?",
+            (mode, ticker),
+        ).fetchone()
+        return int(row["cnt"]) if row else 0
+
+
+def get_open_positions(mode: str) -> dict:
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT ticker, side, entry_cents, contracts FROM positions WHERE mode = ?",
+            (mode,),
+        ).fetchall()
+        return {r["ticker"]: {"side": r["side"], "entry_cents": int(r["entry_cents"]),
+                              "contracts": int(r["contracts"])} for r in rows}
+
+def save_position(mode: str, ticker: str, side: str, entry_cents: int, contracts: int):
+    now = datetime.now(timezone.utc).isoformat()
+    with _conn() as conn:
+        conn.execute("""
+            INSERT INTO positions (mode, ticker, side, entry_cents, contracts, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(mode, ticker) DO UPDATE SET
+                side=excluded.side, entry_cents=excluded.entry_cents,
+                contracts=excluded.contracts, updated_at=excluded.updated_at
+        """, (mode, ticker, side, int(entry_cents), int(contracts), now))
+        conn.commit()
+
+def delete_position(mode: str, ticker: str):
+    with _conn() as conn:
+        conn.execute("DELETE FROM positions WHERE mode = ? AND ticker = ?", (mode, ticker))
+        conn.commit()
+
+
+def clear_logs():
+    with _conn() as conn:
+        conn.execute("DELETE FROM logs")
+        conn.commit()
+
+
+def clear_trades():
+    with _conn() as conn:
+        conn.execute("DELETE FROM trades")
+        conn.commit()
