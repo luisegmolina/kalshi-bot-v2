@@ -493,14 +493,13 @@
           <button type="button" class="help-btn" onclick="openHelp('presets')">?</button>
         </div>
         <div class="flex flex-col md:flex-row gap-3 items-start md:items-center">
-          <select id="presetSelector" onchange="aplicarPreset(this.value)"
+          <select id="presetSelector"
             class="w-full md:w-1/2 bg-slate-950/80 border border-white/15 text-white rounded-xl px-3 py-2.5 text-sm focus:border-sky-400/70 focus:ring-2 focus:ring-sky-400/25 outline-none transition">
             <option value="custom">🛠️ Personalizada (Manual)</option>
-            <option value="pro_quant">🧠 Pro Contexto (+EV + Confluencias + Kelly)</option>
-            <option value="sniper">🎯 Francotirador de Reversión (Recomendada)</option>
-            <option value="trend_close">🚀 Cierre de Tendencia (Recta Final)</option>
-            <option value="hybrid_tp">⚖️ Híbrido Balanceado (con TP/SL)</option>
-            <option value="quick_test">🧪 Prueba Rápida (1 Contrato / $2 Límite)</option>
+            <option value="conservador">🛡️ Conservador (Alta Precisión · Riesgo Bajo)</option>
+            <option value="equilibrado">🏆 Equilibrado Pro (Configuración Ganadora 15m)</option>
+            <option value="scalper">⚡ Scalper Activo (TP Rápido · 3 Re-entradas)</option>
+            <option value="maker">💎 Maker Pasivo (Compra en Spread · Ahorro de Fees)</option>
           </select>
           <p id="presetDesc" class="text-xs text-slate-300 leading-relaxed">
             Si no sabes qué números poner, elige un perfil aquí arriba y pulsa Guardar Configuración.
@@ -2613,6 +2612,135 @@
       _flattenObs.observe(document.body, { childList: true, subtree: true });
       attachFlattenButtons();
       setInterval(refreshAnalytics, 8000);
+    })();
+  </script>
+
+  <script>
+    (function initWinningPresets() {
+      const WINNING_PRESETS = {
+        conservador: {
+          strategy: "pro_context",
+          min_edge_cents: 7,
+          max_spread_cents: 4,
+          use_kelly: 1,
+          kelly_fraction: 0.15,
+          min_atr_pct: 0.05,
+          poll_seconds: 5,
+          rsi_overbought: 74,
+          rsi_oversold: 26,
+          min_price_cents: 18,
+          max_price_cents: 70,
+          min_minutes_left: 3.0,
+          max_minutes_left: 11.0,
+          contracts: 2,
+          max_daily_spend_usd: 50,
+          max_trades_per_market: 1,
+          take_profit_cents: 15,
+          stop_loss_cents: 10,
+          max_daily_loss_usd: 10,
+          reentry_cooldown_sec: 90,
+          maker_entry: 0,
+          maker_timeout_sec: 12,
+          trade_start_hour: 7,
+          trade_end_hour: 22
+        },
+        equilibrado: {
+          strategy: "pro_context",
+          min_edge_cents: 5,
+          max_spread_cents: 5,
+          use_kelly: 1,
+          kelly_fraction: 0.25,
+          min_atr_pct: 0.04,
+          poll_seconds: 5,
+          rsi_overbought: 72,
+          rsi_oversold: 28,
+          min_price_cents: 15,
+          max_price_cents: 75,
+          min_minutes_left: 2.0,
+          max_minutes_left: 12.0,
+          contracts: 3,
+          max_daily_spend_usd: 100,
+          max_trades_per_market: 2,
+          take_profit_cents: 16,
+          stop_loss_cents: 12,
+          max_daily_loss_usd: 20,
+          reentry_cooldown_sec: 60,
+          maker_entry: 0,
+          maker_timeout_sec: 12,
+          trade_start_hour: 0,
+          trade_end_hour: 23
+        },
+        scalper: {
+          strategy: "pro_context",
+          min_edge_cents: 4,
+          max_spread_cents: 6,
+          use_kelly: 1,
+          kelly_fraction: 0.30,
+          min_atr_pct: 0.035,
+          poll_seconds: 4,
+          rsi_overbought: 70,
+          rsi_oversold: 30,
+          min_price_cents: 12,
+          max_price_cents: 78,
+          min_minutes_left: 1.5,
+          max_minutes_left: 13.0,
+          contracts: 4,
+          max_daily_spend_usd: 150,
+          max_trades_per_market: 3,
+          take_profit_cents: 12,
+          stop_loss_cents: 10,
+          max_daily_loss_usd: 25,
+          reentry_cooldown_sec: 45,
+          maker_entry: 0,
+          maker_timeout_sec: 10,
+          trade_start_hour: 0,
+          trade_end_hour: 23
+        },
+        maker: {
+          strategy: "pro_context",
+          min_edge_cents: 4,
+          max_spread_cents: 7,
+          use_kelly: 1,
+          kelly_fraction: 0.25,
+          min_atr_pct: 0.04,
+          poll_seconds: 5,
+          rsi_overbought: 72,
+          rsi_oversold: 28,
+          min_price_cents: 15,
+          max_price_cents: 75,
+          min_minutes_left: 2.5,
+          max_minutes_left: 12.5,
+          contracts: 3,
+          max_daily_spend_usd: 100,
+          max_trades_per_market: 2,
+          take_profit_cents: 15,
+          stop_loss_cents: 12,
+          max_daily_loss_usd: 20,
+          reentry_cooldown_sec: 60,
+          maker_entry: 1,
+          maker_timeout_sec: 14,
+          trade_start_hour: 0,
+          trade_end_hour: 23
+        }
+      };
+
+      const sel = document.getElementById("presetSelector");
+      if (!sel) return;
+      sel.addEventListener("change", function() {
+        const p = WINNING_PRESETS[this.value];
+        if (!p) return;
+        const form = sel.closest("form") || document;
+        Object.entries(p).forEach(([k, v]) => {
+          const field = form.querySelector('[name="' + k + '"]');
+          if (field) {
+            field.value = String(v);
+            field.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+        });
+        if (typeof showToast === "function") {
+          showToast("Perfil cargado. Pulsa Guardar Configuración abajo para aplicarlo.");
+        }
+      });
     })();
   </script>
 </body>
