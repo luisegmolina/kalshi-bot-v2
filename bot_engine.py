@@ -406,12 +406,17 @@ class TradingBot:
         if decision not in ("yes", "no"):
             return
 
-        in_endgame_rw = (
-            cfg.get("strategy_mode", "pro_context") in ("pro_context", "pro_quant", "auto_hybrid", "auto_trend", "auto_reversion")
-            and (1.0 <= float(minutes_left or 0.0) <= 2.5)
-        )
-        eff_min_left = min(float(cfg["min_minutes_left"]), 1.0) if in_endgame_rw else float(cfg["min_minutes_left"])
-        eff_max_left = max(float(cfg["max_minutes_left"]), 2.5) if in_endgame_rw else float(cfg["max_minutes_left"])
+        strat_cur = cfg.get("strategy_mode", "pro_context")
+        if strat_cur == "smart_15m_automaton":
+            eff_min_left = min(float(cfg["min_minutes_left"]), 1.0)
+            eff_max_left = max(float(cfg["max_minutes_left"]), 14.5)
+        else:
+            in_endgame_rw = (
+                strat_cur in ("pro_context", "pro_quant", "auto_hybrid", "auto_trend", "auto_reversion")
+                and (1.0 <= float(minutes_left or 0.0) <= 2.5)
+            )
+            eff_min_left = min(float(cfg["min_minutes_left"]), 1.0) if in_endgame_rw else float(cfg["min_minutes_left"])
+            eff_max_left = max(float(cfg["max_minutes_left"]), 2.5) if in_endgame_rw else float(cfg["max_minutes_left"])
         if not (eff_min_left <= minutes_left <= eff_max_left):
             return
         if ticker in self.open_positions:

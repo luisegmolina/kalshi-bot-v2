@@ -537,6 +537,80 @@ async def analyze_market(
                     f"{', '.join(reasons_hit)} | Fair {fair_yes_cents if best_side=='yes' else fair_no_cents:.0f}¢ vs Ask {best_ask}¢"
                 )
 
+    elif strategy == "smart_15m_automaton":
+        m_left = float(minutes_left or 0.0)
+        if atr_pct < min_atr:
+            decision = "wait"
+            reason = f"Autómata 15m: volatilidad baja (ATR={atr_pct:.3f}% < {min_atr:.3f}%). Esperando movimiento."
+        elif m_left > 11.5:
+            decision = "wait"
+            reason = f"Autómata 15m [Fase 1 · Apertura {m_left:.1f}m]: asentando strike y contexto de mercado."
+        elif m_left <= 2.5:
+            ctx = _pre_round_context(candles, closes)
+            pre_bias = ctx["bias"]
+            if pre_bias == "wait":
+                decision = "wait"
+                reason = f"Autómata 15m [Fase 3 · Cierre {m_left:.1f}m]: pre-sesgo 60m indeciso (30m={ctx['chg_30m']:+.2f}%)."
+            else:
+                side_edge = edge_yes if pre_bias == "yes" else edge_no
+                side_ask = yes_ask if pre_bias == "yes" else no_ask
+                side_spread = spread_yes if pre_bias == "yes" else spread_no
+                side_prob = fair_prob_yes if pre_bias == "yes" else (1.0 - fair_prob_yes)
+                exhausted = (pre_bias == "yes" and rsi >= 78.0) or (pre_bias == "no" and rsi <= 22.0)
+                if exhausted:
+                    decision = "wait"
+                    reason = f"Autómata 15m [Fase 3 · Cierre {m_left:.1f}m]: sesgo {ctx['label']} agotado (RSI={rsi:.1f})."
+                elif side_spread > max_spread and side_spread > 0:
+                    decision = "wait"
+                    reason = f"Autómata 15m [Fase 3 · Cierre {m_left:.1f}m]: spread alto ({side_spread}¢ > {max_spread}¢)."
+                elif side_edge < min_edge:
+                    decision = "wait"
+                    reason = f"Autómata 15m [Fase 3 · Cierre {m_left:.1f}m]: +EV insuficiente ({side_edge:+.1f}¢ < +{min_edge:.0f}¢)."
+                else:
+                    decision = pre_bias
+                    chosen_prob = side_prob
+                    chosen_ask = side_ask
+                    confluence_score = 4
+                    reason = (
+                        f"AUTÓMATA 15M [FASE 3 · CIERRE {m_left:.1f}m -> GANAR RONDA {ctx['label']}] -> {pre_bias.upper()} | "
+                        f"+EV +{side_edge:.1f}¢, 30m {ctx['chg_30m']:+.2f}%, VWAP60 ${ctx['vwap_60']:.0f} | "
+                        f"Fair {fair_yes_cents if pre_bias=='yes' else fair_no_cents:.0f}¢ vs Ask {side_ask}¢"
+                    )
+        else:
+            # Fase 2 (11.5m a >2.5m): adapta según régimen (Reversión en rango / Continuidad en tendencia)
+            rev_yes = (rsi <= rsi_os or bb_pos <= 18) and edge_yes >= min_edge and (spread_yes <= max_spread or spread_yes == 0)
+            rev_no = (rsi >= rsi_ob or bb_pos >= 82) and edge_no >= min_edge and (spread_no <= max_spread or spread_no == 0)
+            trend_yes = (regime == "TENDENCIA ALCISTA" or (ema5 > ema15 and price > vwap and chg_3m > 0.05)) and edge_yes >= min_edge and (spread_yes <= max_spread or spread_yes == 0)
+            trend_no = (regime == "TENDENCIA BAJISTA" or (ema5 < ema15 and price < vwap and chg_3m < -0.05)) and edge_no >= min_edge and (spread_no <= max_spread or spread_no == 0)
+
+            if rev_yes and edge_yes >= edge_no:
+                decision = "yes"
+                chosen_prob = fair_prob_yes
+                chosen_ask = yes_ask
+                confluence_score = 4
+                reason = f"AUTÓMATA 15M [FASE 2 · REVERSIÓN UP {m_left:.1f}m] -> YES | +EV +{edge_yes:.1f}¢, RSI {rsi:.1f}, BB {bb_pos:.0f}%"
+            elif rev_no and edge_no > edge_yes:
+                decision = "no"
+                chosen_prob = 1.0 - fair_prob_yes
+                chosen_ask = no_ask
+                confluence_score = 4
+                reason = f"AUTÓMATA 15M [FASE 2 · REVERSIÓN DOWN {m_left:.1f}m] -> NO | +EV +{edge_no:.1f}¢, RSI {rsi:.1f}, BB {bb_pos:.0f}%"
+            elif trend_yes and edge_yes >= edge_no:
+                decision = "yes"
+                chosen_prob = fair_prob_yes
+                chosen_ask = yes_ask
+                confluence_score = 3
+                reason = f"AUTÓMATA 15M [FASE 2 · TENDENCIA UP {m_left:.1f}m] -> YES | +EV +{edge_yes:.1f}¢, 3m {chg_3m:+.2f}%"
+            elif trend_no and edge_no > edge_yes:
+                decision = "no"
+                chosen_prob = 1.0 - fair_prob_yes
+                chosen_ask = no_ask
+                confluence_score = 3
+                reason = f"AUTÓMATA 15M [FASE 2 · TENDENCIA DOWN {m_left:.1f}m] -> NO | +EV +{edge_no:.1f}¢, 3m {chg_3m:+.2f}%"
+            else:
+                decision = "wait"
+                reason = f"Autómata 15m [Fase 2 · {m_left:.1f}m]: esperando +EV y confluencia (YES {edge_yes:+.1f}¢ / NO {edge_no:+.1f}¢, {regime})."
+
     elif strategy == "auto_reversion":
         if rsi <= rsi_os and (chg_3m <= -0.15 or bb_pos <= 15):
             decision = "yes"

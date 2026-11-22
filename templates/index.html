@@ -616,6 +616,7 @@
               <button type="button" class="help-btn" onclick="openHelp('strategy_mode')">?</button>
             </div>
             <select name="strategy_mode" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60">
+              <option value="smart_15m_automaton" {{ 'selected' if cfg.strategy_mode == 'smart_15m_automaton' }}>🤖 Autómata Inteligente 15m (Multi-Fase)</option>
               <option value="pro_context" {{ 'selected' if cfg.strategy_mode == 'pro_context' }}>🧠 Pro Contexto (+EV + Confluencias)</option>
               <option value="round_winner" {{ 'selected' if cfg.strategy_mode == 'round_winner' }}>🏆 Ganar Ronda 15m (Pre-Análisis 60m)</option>
               <option value="auto_hybrid" {{ 'selected' if cfg.strategy_mode == 'auto_hybrid' }}>⚖️ Auto - Híbrido</option>
