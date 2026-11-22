@@ -496,15 +496,27 @@
           <select id="presetSelector"
             class="w-full md:w-1/2 bg-slate-950/80 border border-white/15 text-white rounded-xl px-3 py-2.5 text-sm focus:border-sky-400/70 focus:ring-2 focus:ring-sky-400/25 outline-none transition">
             <option value="custom">🛠️ Personalizada (Manual)</option>
-            <option value="conservador">🛡️ Conservador (Alta Precisión · Riesgo Bajo)</option>
-            <option value="equilibrado">🏆 Equilibrado Pro (Configuración Ganadora 15m)</option>
-            <option value="scalper">⚡ Scalper Activo (TP Rápido · 3 Re-entradas)</option>
-            <option value="maker">💎 Maker Pasivo (Compra en Spread · Ahorro de Fees)</option>
-            <option value="nivel_1">1. Config. Invertir Más y Ganar Más (Nivel 1 · 6 ct)</option>
-            <option value="nivel_2">2. Config. Invertir Más y Ganar Más (Nivel 2 · 10 ct)</option>
-            <option value="nivel_3">3. Config. Invertir Más y Ganar Más (Nivel 3 · 15 ct)</option>
-            <option value="nivel_4">4. Config. Invertir Más y Ganar Más (Nivel 4 · 22 ct)</option>
-            <option value="nivel_5">5. Config. Invertir Más y Ganar Más (Nivel 5 · 30 ct)</option>
+            <optgroup label="── Perfiles Base ──">
+              <option value="conservador">🛡️ Conservador (Alta Precisión · Riesgo Bajo)</option>
+              <option value="equilibrado">🏆 Equilibrado Pro (Configuración Ganadora 15m)</option>
+              <option value="scalper">⚡ Scalper Activo (TP Rápido · 3 Re-entradas)</option>
+              <option value="maker">💎 Maker Pasivo (Compra en Spread · Ahorro de Fees)</option>
+            </optgroup>
+            <optgroup label="── Escalado Progresivo (1 al 5) ──">
+              <option value="nivel_1">1. Config. Invertir Más y Ganar Más (Nivel 1 · 6 ct)</option>
+              <option value="nivel_2">2. Config. Invertir Más y Ganar Más (Nivel 2 · 10 ct)</option>
+              <option value="nivel_3">3. Config. Invertir Más y Ganar Más (Nivel 3 · 15 ct)</option>
+              <option value="nivel_4">4. Config. Invertir Más y Ganar Más (Nivel 4 · 22 ct)</option>
+              <option value="nivel_5">5. Config. Invertir Más y Ganar Más (Nivel 5 · 30 ct)</option>
+            </optgroup>
+            <optgroup label="── Perfiles por Capital de Cuenta ($1,000 a $5,000+) ──">
+              <option value="cap_1000">💵 Cuenta $1,000 USD (20 ct · Tope -$60/día)</option>
+              <option value="cap_2000">💵 Cuenta $2,000 USD (35 ct · Tope -$110/día)</option>
+              <option value="cap_3000">💵 Cuenta $3,000 USD (50 ct · Tope -$150/día)</option>
+              <option value="cap_4000">💵 Cuenta $4,000 USD (65 ct · Tope -$200/día)</option>
+              <option value="cap_5000">💵 Cuenta $5,000 USD (80 ct · Tope -$250/día)</option>
+              <option value="cap_5000_plus">🐋 Cuenta $5,000+ USD Pro (100 ct · Tope -$350/día)</option>
+            </optgroup>
           </select>
           <p id="presetDesc" class="text-xs text-slate-300 leading-relaxed">
             Si no sabes qué números poner, elige un perfil aquí arriba y pulsa Guardar Configuración.
@@ -2855,6 +2867,162 @@
           maker_timeout_sec: 12,
           trade_start_hour: 0,
           trade_end_hour: 23
+        },
+        cap_1000: {
+          strategy: "pro_context",
+          min_edge_cents: 5,
+          max_spread_cents: 4,
+          use_kelly: 1,
+          kelly_fraction: 0.25,
+          min_atr_pct: 0.04,
+          poll_seconds: 5,
+          rsi_overbought: 72,
+          rsi_oversold: 28,
+          min_price_cents: 15,
+          max_price_cents: 75,
+          min_minutes_left: 2.0,
+          max_minutes_left: 12.0,
+          contracts: 20,
+          max_daily_spend_usd: 500,
+          max_trades_per_market: 2,
+          take_profit_cents: 16,
+          stop_loss_cents: 12,
+          max_daily_loss_usd: 60,
+          reentry_cooldown_sec: 60,
+          maker_entry: 0,
+          maker_timeout_sec: 12,
+          trade_start_hour: 0,
+          trade_end_hour: 23
+        },
+        cap_2000: {
+          strategy: "pro_context",
+          min_edge_cents: 5,
+          max_spread_cents: 4,
+          use_kelly: 1,
+          kelly_fraction: 0.25,
+          min_atr_pct: 0.045,
+          poll_seconds: 5,
+          rsi_overbought: 72,
+          rsi_oversold: 28,
+          min_price_cents: 16,
+          max_price_cents: 74,
+          min_minutes_left: 2.5,
+          max_minutes_left: 12.0,
+          contracts: 35,
+          max_daily_spend_usd: 1000,
+          max_trades_per_market: 2,
+          take_profit_cents: 16,
+          stop_loss_cents: 12,
+          max_daily_loss_usd: 110,
+          reentry_cooldown_sec: 60,
+          maker_entry: 0,
+          maker_timeout_sec: 12,
+          trade_start_hour: 0,
+          trade_end_hour: 23
+        },
+        cap_3000: {
+          strategy: "pro_context",
+          min_edge_cents: 6,
+          max_spread_cents: 4,
+          use_kelly: 1,
+          kelly_fraction: 0.25,
+          min_atr_pct: 0.045,
+          poll_seconds: 4,
+          rsi_overbought: 72,
+          rsi_oversold: 28,
+          min_price_cents: 18,
+          max_price_cents: 72,
+          min_minutes_left: 2.5,
+          max_minutes_left: 11.5,
+          contracts: 50,
+          max_daily_spend_usd: 1500,
+          max_trades_per_market: 2,
+          take_profit_cents: 16,
+          stop_loss_cents: 12,
+          max_daily_loss_usd: 150,
+          reentry_cooldown_sec: 60,
+          maker_entry: 0,
+          maker_timeout_sec: 12,
+          trade_start_hour: 0,
+          trade_end_hour: 23
+        },
+        cap_4000: {
+          strategy: "pro_context",
+          min_edge_cents: 6,
+          max_spread_cents: 3,
+          use_kelly: 1,
+          kelly_fraction: 0.25,
+          min_atr_pct: 0.045,
+          poll_seconds: 4,
+          rsi_overbought: 72,
+          rsi_oversold: 28,
+          min_price_cents: 18,
+          max_price_cents: 72,
+          min_minutes_left: 2.5,
+          max_minutes_left: 11.5,
+          contracts: 65,
+          max_daily_spend_usd: 2000,
+          max_trades_per_market: 2,
+          take_profit_cents: 16,
+          stop_loss_cents: 12,
+          max_daily_loss_usd: 200,
+          reentry_cooldown_sec: 60,
+          maker_entry: 0,
+          maker_timeout_sec: 12,
+          trade_start_hour: 0,
+          trade_end_hour: 23
+        },
+        cap_5000: {
+          strategy: "pro_context",
+          min_edge_cents: 6,
+          max_spread_cents: 3,
+          use_kelly: 1,
+          kelly_fraction: 0.25,
+          min_atr_pct: 0.05,
+          poll_seconds: 4,
+          rsi_overbought: 72,
+          rsi_oversold: 28,
+          min_price_cents: 18,
+          max_price_cents: 72,
+          min_minutes_left: 2.5,
+          max_minutes_left: 11.5,
+          contracts: 80,
+          max_daily_spend_usd: 2500,
+          max_trades_per_market: 2,
+          take_profit_cents: 15,
+          stop_loss_cents: 12,
+          max_daily_loss_usd: 250,
+          reentry_cooldown_sec: 60,
+          maker_entry: 0,
+          maker_timeout_sec: 12,
+          trade_start_hour: 0,
+          trade_end_hour: 23
+        },
+        cap_5000_plus: {
+          strategy: "pro_context",
+          min_edge_cents: 6,
+          max_spread_cents: 3,
+          use_kelly: 1,
+          kelly_fraction: 0.25,
+          min_atr_pct: 0.05,
+          poll_seconds: 4,
+          rsi_overbought: 72,
+          rsi_oversold: 28,
+          min_price_cents: 18,
+          max_price_cents: 72,
+          min_minutes_left: 2.5,
+          max_minutes_left: 11.5,
+          contracts: 100,
+          max_daily_spend_usd: 4000,
+          max_trades_per_market: 3,
+          take_profit_cents: 15,
+          stop_loss_cents: 12,
+          max_daily_loss_usd: 350,
+          reentry_cooldown_sec: 60,
+          maker_entry: 0,
+          maker_timeout_sec: 12,
+          trade_start_hour: 0,
+          trade_end_hour: 23
         }
       };
 
@@ -2928,6 +3096,48 @@
           how: "Máxima escala: 30 contratos base, Kelly 0.38, Edge ≥+6¢, spread ≤4¢, ATR ≥0.045%, TP +18¢, SL -14¢, hasta 3 trades por bloque (45s cooldown), gasto diario hasta $1,000 y pérdida máxima diaria de -$135.",
           example: "Compra 30x YES @ 42¢ ($12.60). TP en 60¢ (+18¢) genera +$5.40 bruto; SL en 28¢ (-14¢) corta en -$4.20 bruto.",
           ideal: "Cuentas con mayor capital y tolerancia a oscilaciones diarias de hasta -$135."
+        },
+        cap_1000: {
+          badge: "💵 PERFIL CUENTA $1,000 USD (20 CT BASE)",
+          color: "border-emerald-400/25 bg-emerald-500/[0.06] text-emerald-200",
+          how: "Calibrado para balances de ~$1,000: opera 20 contratos base con Kelly 0.25, Edge ≥+5¢, spread ≤4¢, TP +16¢, SL -12¢, gasto diario hasta $500 y freno diario en -$60 (6% de la cuenta).",
+          example: "Compra 20x YES @ 40¢ ($8.00). Al llenar TP Maker en 56¢ (+16¢) genera +$3.20 bruto; si salta SL en 28¢ (-12¢) corta en -$2.40 bruto.",
+          ideal: "Usuarios con $1,000 USD en Kalshi buscando crecimiento constante con riesgo diario controlado."
+        },
+        cap_2000: {
+          badge: "💵 PERFIL CUENTA $2,000 USD (35 CT BASE)",
+          color: "border-teal-400/25 bg-teal-500/[0.06] text-teal-200",
+          how: "Diseñado para cuentas de ~$2,000: 35 contratos base, Kelly 0.25, Edge ≥+5¢, spread ≤4¢, ATR ≥0.045%, TP +16¢, SL -12¢, gasto diario hasta $1,000 y freno diario en -$110 (5.5%).",
+          example: "Compra 35x NO @ 38¢ ($13.30). Con TP en 54¢ (+16¢) suma +$5.60 bruto; con SL en 26¢ (-12¢) limita a -$4.20 bruto.",
+          ideal: "Usuarios con $2,000 USD en balance."
+        },
+        cap_3000: {
+          badge: "💵 PERFIL CUENTA $3,000 USD (50 CT BASE)",
+          color: "border-sky-400/25 bg-sky-500/[0.06] text-sky-200",
+          how: "Para balances de ~$3,000: sube a 50 contratos base y exige Edge ≥+6¢ y precio entre 18¢ y 72¢ para proteger la ejecución. TP +16¢, SL -12¢, gasto diario hasta $1,500 y freno diario en -$150 (5%).",
+          example: "Compra 50x YES @ 40¢ ($20.00). Un TP de +16¢ en 56¢ aporta +$8.00 bruto; un SL en 28¢ (-12¢) corta en -$6.00 bruto.",
+          ideal: "Usuarios con $3,000 USD en Kalshi."
+        },
+        cap_4000: {
+          badge: "💵 PERFIL CUENTA $4,000 USD (65 CT BASE)",
+          color: "border-indigo-400/25 bg-indigo-500/[0.06] text-indigo-200",
+          how: "Para balances de ~$4,000: opera 65 contratos base exigiendo spread muy líquido (≤3¢) y Edge ≥+6¢. TP +16¢, SL -12¢, gasto diario hasta $2,000 y freno diario en -$200 (5%).",
+          example: "Compra 65x NO @ 40¢ ($26.00). Al tocar TP en 56¢ (+16¢) entrega +$10.40 bruto; SL en 28¢ (-12¢) corta en -$7.80 bruto.",
+          ideal: "Usuarios con $4,000 USD que priorizan liquidez limpia en el libro."
+        },
+        cap_5000: {
+          badge: "💵 PERFIL CUENTA $5,000 USD (80 CT BASE)",
+          color: "border-purple-400/25 bg-purple-500/[0.06] text-purple-200",
+          how: "Para balances de ~$5,000: 80 contratos base, spread ≤3¢, ATR ≥0.05% y Edge ≥+6¢. Usa TP +15¢ para asegurar llenado rápido en volumen alto, SL -12¢, gasto diario hasta $2,500 y freno diario en -$250 (5%).",
+          example: "Compra 80x YES @ 42¢ ($33.60). TP Maker en 57¢ (+15¢) genera +$12.00 bruto; SL en 30¢ (-12¢) limita a -$9.60 bruto.",
+          ideal: "Usuarios con $5,000 USD en Kalshi."
+        },
+        cap_5000_plus: {
+          badge: "🐋 PERFIL CUENTA $5,000+ USD PRO (100 CT BASE)",
+          color: "border-fuchsia-400/25 bg-fuchsia-500/[0.06] text-fuchsia-200",
+          how: "Escala institucional para cuentas superiores a $5,000: 100 contratos base, Kelly 0.25, spread ≤3¢, ATR ≥0.05%, Edge ≥+6¢, TP +15¢, SL -12¢, hasta 3 trades por bloque (60s cooldown), gasto diario hasta $4,000 y freno diario en -$350.",
+          example: "Compra 100x NO @ 40¢ ($40.00). Al llenar TP Maker en 55¢ (+15¢) suma +$15.00 bruto; si salta SL en 28¢ (-12¢) corta en -$12.00 bruto.",
+          ideal: "Cuentas de $5,000+ USD en horarios de máxima liquidez de BTC."
         }
       };
 
