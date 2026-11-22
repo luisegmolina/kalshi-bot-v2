@@ -275,6 +275,49 @@ def compute_kelly_contracts(
     return min(contracts, max(base_contracts, 1))
 
 
+
+def _pre_round_context(candles: list[dict], closes: list[float]) -> dict:
+    """Analiza el comportamiento previo de BTC (últimos 60 min) para definir sesgo de ronda 15m."""
+    price = closes[-1]
+    ema20 = _ema(closes, 20)
+    ema50 = _ema(closes, 50)
+    vwap_60, _ = _vwap_and_volume(candles, min(60, len(candles)))
+    c30 = closes[-31] if len(closes) >= 31 else closes[0]
+    chg_30m = ((price - c30) / c30) * 100.0 if c30 else 0.0
+
+    bull_pts = 0
+    bear_pts = 0
+    if ema20 > ema50:
+        bull_pts += 35
+    elif ema20 < ema50:
+        bear_pts += 35
+
+    if price > vwap_60:
+        bull_pts += 35
+    elif price < vwap_60:
+        bear_pts += 35
+
+    if chg_30m >= 0.10:
+        bull_pts += 30
+    elif chg_30m <= -0.10:
+        bear_pts += 30
+
+    if bull_pts >= 70:
+        bias, label, score = "yes", "ALCISTA", bull_pts
+    elif bear_pts >= 70:
+        bias, label, score = "no", "BAJISTA", bear_pts
+    else:
+        bias, label, score = "wait", "INDECISO", max(bull_pts, bear_pts)
+
+    return {
+        "bias": bias,
+        "label": label,
+        "score": score,
+        "vwap_60": vwap_60,
+        "chg_30m": chg_30m,
+    }
+
+
 async def analyze_market(
     series_ticker: str,
     cfg: dict,
@@ -292,7 +335,7 @@ async def analyze_market(
 
     # Descargar velas 1m (Coinbase USD) y precio compuesto multi-exchange en paralelo
     (_, candles), (composite_price, sources_count) = await asyncio.gather(
-        fetch_candles_1m(series_ticker, limit=45),
+        fetch_candles_1m(series_ticker, limit=60),
         fetch_composite_usd_spot(asset, kraken_pair),
     )
 
@@ -371,6 +414,51 @@ async def analyze_market(
         chosen_prob = fair_prob_yes if decision == "yes" else (1.0 - fair_prob_yes)
         chosen_ask = yes_ask if decision == "yes" else no_ask
         reason = f"Modo Manual activo -> lado fijo {decision.upper()}"
+
+    elif strategy == "round_winner":
+        ctx = _pre_round_context(candles, closes)
+        pre_bias = ctx["bias"]
+        if atr_pct < min_atr:
+            decision = "wait"
+            reason = f"Ronda 15m: volatilidad baja (ATR={atr_pct:.3f}% < {min_atr:.3f}%). Esperando dirección clara."
+        elif pre_bias == "wait":
+            decision = "wait"
+            reason = f"Pre-Análisis 60m INDECISO (30m={ctx['chg_30m']:+.2f}%, VWAP60=${ctx['vwap_60']:.0f}). Esperando sesgo claro."
+        else:
+            side_edge = edge_yes if pre_bias == "yes" else edge_no
+            side_ask = yes_ask if pre_bias == "yes" else no_ask
+            side_spread = spread_yes if pre_bias == "yes" else spread_no
+            side_prob = fair_prob_yes if pre_bias == "yes" else (1.0 - fair_prob_yes)
+            on_winning_side = (price >= target_price) if (pre_bias == "yes" and yes_is_above) else (
+                (price <= target_price) if (pre_bias == "no" and yes_is_above) else False
+            )
+
+            exhausted = (pre_bias == "yes" and rsi >= 78.0) or (pre_bias == "no" and rsi <= 22.0)
+            mom_ok = (chg_3m >= -0.02) if pre_bias == "yes" else (chg_3m <= 0.02)
+
+            if exhausted:
+                decision = "wait"
+                reason = f"Pre-Sesgo {ctx['label']} pero agotado (RSI={rsi:.1f}). Evitando entrar en pico extremo."
+            elif side_spread > max_spread and side_spread > 0:
+                decision = "wait"
+                reason = f"Ronda 15m: spread alto ({side_spread}¢ > {max_spread}¢)."
+            elif side_edge < min_edge:
+                decision = "wait"
+                reason = f"Pre-Sesgo {ctx['label']} ({ctx['score']}%) pero sin +EV suficiente ({side_edge:+.1f}¢ < +{min_edge:.0f}¢)."
+            elif minutes_left < 7.0 and not (on_winning_side and mom_ok):
+                decision = "wait"
+                reason = f"Confirmación tardía ({minutes_left:.1f}m): BTC aún no consolida del lado {pre_bias.upper()} del Target."
+            else:
+                decision = pre_bias
+                chosen_prob = side_prob
+                chosen_ask = side_ask
+                confluence_score = 4 if (on_winning_side and mom_ok) else 3
+                phase = "CONFIRMACIÓN" if minutes_left < 7.0 else "CONTINUACIÓN"
+                reason = (
+                    f"RONDA 15M [{phase}] PRE-SESGO {ctx['label']} ({ctx['score']}%) -> {pre_bias.upper()} | "
+                    f"+EV +{side_edge:.1f}¢, 30m {ctx['chg_30m']:+.2f}%, VWAP60 ${ctx['vwap_60']:.0f} | "
+                    f"Fair {fair_yes_cents if pre_bias=='yes' else fair_no_cents:.0f}¢ vs Ask {side_ask}¢"
+                )
 
     elif strategy in ("pro_context", "pro_quant"):
         if atr_pct < min_atr:

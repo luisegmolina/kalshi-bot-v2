@@ -115,7 +115,7 @@ async def update_config(
     # Validación del lado servidor: los límites HTML se pueden omitir.
     if mode not in {"demo", "live"}:
         raise HTTPException(422, "Modo inválido.")
-    if strategy_mode not in {"pro_context", "auto_hybrid", "auto_trend", "auto_reversion", "manual"}:
+    if strategy_mode not in {"pro_context", "round_winner", "auto_hybrid", "auto_trend", "auto_reversion", "manual"}:
         raise HTTPException(422, "Estrategia inválida.")
     if side not in {"yes", "no"}:
         raise HTTPException(422, "Lado inválido.")

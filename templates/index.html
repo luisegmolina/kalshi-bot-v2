@@ -501,6 +501,7 @@
               <option value="equilibrado">🏆 Equilibrado Pro (Configuración Ganadora 15m)</option>
               <option value="scalper">⚡ Scalper Activo (TP Rápido · 3 Re-entradas)</option>
               <option value="maker">💎 Maker Pasivo (Compra en Spread · Ahorro de Fees)</option>
+              <option value="ganar_ronda">🏆 Ganar Ronda 15m (Pre-Análisis 60m · 1 Disparo)</option>
             </optgroup>
             <optgroup label="── Escalado Progresivo (1 al 5) ──">
               <option value="nivel_1">1. Config. Invertir Más y Ganar Más (Nivel 1 · 6 ct)</option>
@@ -573,6 +574,7 @@
             </div>
             <select name="strategy_mode" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60">
               <option value="pro_context" {{ 'selected' if cfg.strategy_mode == 'pro_context' }}>🧠 Pro Contexto (+EV + Confluencias)</option>
+              <option value="round_winner" {{ 'selected' if cfg.strategy_mode == 'round_winner' }}>🏆 Ganar Ronda 15m (Pre-Análisis 60m)</option>
               <option value="auto_hybrid" {{ 'selected' if cfg.strategy_mode == 'auto_hybrid' }}>⚖️ Auto - Híbrido</option>
               <option value="auto_trend" {{ 'selected' if cfg.strategy_mode == 'auto_trend' }}>🚀 Auto - Tendencia</option>
               <option value="auto_reversion" {{ 'selected' if cfg.strategy_mode == 'auto_reversion' }}>🎯 Auto - Reversión</option>
@@ -2712,6 +2714,32 @@
           trade_start_hour: 0,
           trade_end_hour: 23
         },
+        ganar_ronda: {
+          strategy: "round_winner",
+          min_edge_cents: 4,
+          max_spread_cents: 5,
+          use_kelly: 1,
+          kelly_fraction: 0.25,
+          min_atr_pct: 0.04,
+          poll_seconds: 5,
+          rsi_overbought: 78,
+          rsi_oversold: 22,
+          min_price_cents: 35,
+          max_price_cents: 75,
+          min_minutes_left: 2.5,
+          max_minutes_left: 12.5,
+          contracts: 3,
+          max_daily_spend_usd: 100,
+          max_trades_per_market: 1,
+          take_profit_cents: 35,
+          stop_loss_cents: 25,
+          max_daily_loss_usd: 20,
+          reentry_cooldown_sec: 90,
+          maker_entry: 0,
+          maker_timeout_sec: 12,
+          trade_start_hour: 7,
+          trade_end_hour: 23
+        },
         maker: {
           strategy: "pro_context",
           min_edge_cents: 4,
@@ -3054,6 +3082,13 @@
           how: "Escanea cada 4s desde Edge +4¢ y ATR 0.035%, usa 4 contratos base (Kelly 0.30), TP rápido de +12¢, SL de -10¢, hasta 3 trades por bloque con 45s de cooldown y tope de pérdida diaria en -$25.",
           example: "Entra 4x YES @ 30¢ ($1.20), cobra TP en 42¢ (+$0.48) y, tras 45s de cooldown, puede aprovechar otra jugada en el mismo bloque.",
           ideal: "Sesiones ágiles con movimientos cortos frecuentes."
+        },
+        ganar_ronda: {
+          badge: "🏆 GANAR RONDA 15M — PRE-ANÁLISIS 60 MINUTOS",
+          color: "border-amber-400/30 bg-amber-500/[0.07] text-amber-200",
+          how: "Analiza los últimos 60 minutos de BTC (EMA 20/50, VWAP horario y tendencia 30m) para definir el sesgo antes de disparar. Hace máximo 1 entrada limpia por ronda (35¢–75¢), usa SL amplio (-25¢) para aguantar ruido y TP Maker alto (+35¢) para cobrar casi todo el bloque.",
+          example: "Si BTC lleva 30 min alcista sobre VWAP 60m, entra 3x YES @ 48¢ ($1.44) y busca cobrar en 83¢ (+$1.05) o al cierre en $1.00.",
+          ideal: "Jugar a ganar la ronda completa de 15 minutos sin que el ruido corto te saque."
         },
         maker: {
           badge: "💎 MAKER PASIVO — COMPRA EN SPREAD Y AHORRO DE FEES",
