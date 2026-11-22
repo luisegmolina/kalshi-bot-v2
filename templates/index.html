@@ -533,6 +533,7 @@
               <option value="equilibrado">🏆 Equilibrado Pro (Configuración Ganadora 15m)</option>
               <option value="scalper">⚡ Scalper Activo (TP Rápido · 3 Re-entradas)</option>
               <option value="maker">💎 Maker Pasivo (Compra en Spread · Ahorro de Fees)</option>
+              <option value="automata_15m">🤖 Autómata Inteligente 15m (Multi-Fase Coherente)</option>
               <option value="ganar_ronda">🏆 Ganar Ronda 15m (Pre-Análisis 60m · 1 Disparo)</option>
               <option value="copiloto">🎮 Copiloto Manual (Solo Recomendaciones · Tú Operas)</option>
             </optgroup>
@@ -2754,6 +2755,32 @@
           trade_start_hour: 0,
           trade_end_hour: 23
         },
+        automata_15m: {
+          strategy: "smart_15m_automaton",
+          min_edge_cents: 5,
+          max_spread_cents: 5,
+          use_kelly: 1,
+          kelly_fraction: 0.25,
+          min_atr_pct: 0.04,
+          poll_seconds: 5,
+          rsi_overbought: 72,
+          rsi_oversold: 28,
+          min_price_cents: 15,
+          max_price_cents: 75,
+          min_minutes_left: 1.0,
+          max_minutes_left: 14.0,
+          contracts: 3,
+          max_daily_spend_usd: 100,
+          max_trades_per_market: 2,
+          take_profit_cents: 16,
+          stop_loss_cents: 14,
+          max_daily_loss_usd: 20,
+          reentry_cooldown_sec: 60,
+          maker_entry: 0,
+          maker_timeout_sec: 12,
+          trade_start_hour: 0,
+          trade_end_hour: 23
+        },
         ganar_ronda: {
           strategy: "round_winner",
           min_edge_cents: 4,
@@ -3144,6 +3171,13 @@
           example: "Ves la alerta 🟢 UP (SUBE) en el panel, pulsas Comprar UP y, si aparece 🚨 SAL AHORA, cierras en 1 clic.",
           ideal: "Operar manualmente apoyado por el radar Quant del bot."
         },
+        automata_15m: {
+          badge: "🤖 AUTÓMATA INTELIGENTE 15M — MULTI-FASE COHERENTE",
+          color: "border-emerald-400/30 bg-emerald-500/[0.07] text-emerald-200",
+          how: "Adapta el análisis y el TP/SL a lo largo del bloque de 15 minutos: evita entradas impulsivas al inicio (>11.5m), busca reversión o tendencia con +EV en la fase media (11.5m–2.5m) y aplica el motor Ganar Ronda en el cierre (<=2.5m). Deja ventana de 1.0m a 14.0m, precios 15¢–75¢, TP 16¢, SL 14¢, hasta 2 trades por bloque y 60s de cooldown.",
+          example: "En la fase media toma una entrada en 28¢–55¢ con margen amplio; si entra en los últimos 2.5m, prioriza sesgo de 60m y asegura rápido.",
+          ideal: "Aprovechar toda la ventana de 15 minutos con parámetros alineados entre sí."
+        },
         ganar_ronda: {
           badge: "🏆 GANAR RONDA 15M — PRE-ANÁLISIS 60 MINUTOS",
           color: "border-amber-400/30 bg-amber-500/[0.07] text-amber-200",
@@ -3259,22 +3293,31 @@
           '<p class="text-[11px] text-slate-300"><strong class="text-emerald-300">✅ Ideal para:</strong> ' + d.ideal + '</p>';
       }
 
-      // Auto-detectar si la configuración actual coincide con un perfil
+      const FIELD_ALIASES = {
+        strategy: "strategy_mode",
+        poll_seconds: "poll_interval_sec",
+        contracts: "contracts_per_trade",
+        take_profit_cents: "tp_cents",
+        stop_loss_cents: "sl_cents"
+      };
+
+      function valuesMatch(a, b) {
+        const sa = String(a ?? "").trim();
+        const sb = String(b ?? "").trim();
+        if (sa === sb) return true;
+        const na = Number(sa);
+        const nb = Number(sb);
+        return sa !== "" && sb !== "" && Number.isFinite(na) && Number.isFinite(nb) && Math.abs(na - nb) < 1e-9;
+      }
+
+      // Auto-detectar si la configuración guardada coincide con todos los parámetros de un perfil
       (function detectSavedPreset() {
         const form = sel.closest("form") || document;
-        const FIELD_ALIASES = {
-          strategy: "strategy_mode",
-          poll_seconds: "poll_interval_sec",
-          contracts: "contracts_per_trade",
-          take_profit_cents: "tp_cents",
-          stop_loss_cents: "sl_cents"
-        };
-        const checkKeys = ["strategy", "min_edge_cents", "max_spread_cents", "contracts", "take_profit_cents", "stop_loss_cents", "max_trades_per_market", "maker_entry"];
         for (const [key, cfg] of Object.entries(WINNING_PRESETS)) {
           let match = true;
-          for (const k of checkKeys) {
+          for (const [k, v] of Object.entries(cfg)) {
             const f = form.querySelector('[name="' + (FIELD_ALIASES[k] || k) + '"]');
-            if (!f || String(f.value).trim() !== String(cfg[k]).trim()) {
+            if (!f || !valuesMatch(f.value, v)) {
               match = false;
               break;
             }
