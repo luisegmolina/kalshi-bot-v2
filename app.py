@@ -750,13 +750,22 @@ async def api_copilot_state(user: dict = Depends(get_current_user)):
         try:
             res_ord = await client._request("GET", "/trade-api/v2/portfolio/orders?status=resting&limit=20")
             for o in (res_ord or {}).get("orders", []):
+                sd = str(o.get("side") or "").lower()
+                px = o.get("yes_price") if sd == "yes" else o.get("no_price")
+                if px is None:
+                    px_d = o.get("yes_price_dollars") if sd == "yes" else o.get("no_price_dollars")
+                    if px_d is not None:
+                        px = int(round(float(px_d) * 100))
+                cnt = o.get("remaining_count")
+                if cnt is None:
+                    cnt = o.get("remaining_count_fp") or o.get("count") or o.get("initial_count_fp") or 0
                 resting_orders.append({
                     "order_id": o.get("order_id"),
                     "ticker": o.get("ticker"),
-                    "side": o.get("side"),
+                    "side": sd,
                     "action": o.get("action"),
-                    "count": o.get("remaining_count", o.get("count", 0)),
-                    "price": o.get("yes_price") if o.get("side") == "yes" else o.get("no_price"),
+                    "count": int(float(cnt)),
+                    "price": px if px is not None else "?",
                 })
         except Exception:
             pass
@@ -785,59 +794,101 @@ def _record_manual_db(uid: int, level: str, message: str, trade_row: dict = None
     now = datetime.now(timezone.utc).isoformat()
     try:
         with _db._conn() as conn:
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+
             def _cols(table):
                 return {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
 
-            # 1. Insertar en logs (Logs en vivo)
-            lcols = _cols("logs")
-            ldata = {"user_id": uid, "created_at": now, "level": level, "message": message}
-            ldata = {k: v for k, v in ldata.items() if k in lcols}
-            if ldata:
-                ks = ", ".join(ldata.keys())
-                qs = ", ".join(["?"] * len(ldata))
-                conn.execute(f"INSERT INTO logs ({ks}) VALUES ({qs})", tuple(ldata.values()))
+            # 1. Insertar en logs
+            if "logs" in tables:
+                try:
+                    lcols = _cols("logs")
+                    ldata = {"user_id": uid, "created_at": now, "level": level, "message": message}
+                    ldata = {k: v for k, v in ldata.items() if k in lcols}
+                    if ldata:
+                        ks = ", ".join(ldata.keys())
+                        qs = ", ".join(["?"] * len(ldata))
+                        conn.execute(f"INSERT INTO logs ({ks}) VALUES ({qs})", tuple(ldata.values()))
+                        conn.commit()
+                except Exception:
+                    pass
 
-            # 2. Insertar en trades (Últimas operaciones + Gasto hoy)
-            if trade_row:
-                tcols = _cols("trades")
-                tdata = {"user_id": uid, "created_at": now, **trade_row}
-                tdata = {k: v for k, v in tdata.items() if k in tcols}
-                if tdata:
-                    ks = ", ".join(tdata.keys())
-                    qs = ", ".join(["?"] * len(tdata))
-                    conn.execute(f"INSERT INTO trades ({ks}) VALUES ({qs})", tuple(tdata.values()))
+            # 2. Insertar en trades
+            if trade_row and "trades" in tables:
+                try:
+                    tcols = _cols("trades")
+                    tdata = {"user_id": uid, "created_at": now, **trade_row}
+                    tdata = {k: v for k, v in tdata.items() if k in tcols}
+                    if tdata:
+                        ks = ", ".join(tdata.keys())
+                        qs = ", ".join(["?"] * len(tdata))
+                        conn.execute(f"INSERT INTO trades ({ks}) VALUES ({qs})", tuple(tdata.values()))
+                        conn.commit()
+                except Exception:
+                    pass
 
-            # 3. Registrar/actualizar en positions (Posiciones abiertas en vivo)
-            if pos_row:
-                pcols = _cols("positions")
+            # 3. Guardar posición en tabla real (open_positions o positions)
+            pos_table = "open_positions" if "open_positions" in tables else ("positions" if "positions" in tables else None)
+            if pos_row and pos_table:
+                try:
+                    pcols = _cols(pos_table)
+                    tk = pos_row["ticker"]
+                    sd = pos_row["side"]
+                    add_ct = int(pos_row["contracts"])
+                    px = int(pos_row["entry_cents"])
+
+                    if "user_id" in pcols:
+                        existing = conn.execute(f"SELECT * FROM {pos_table} WHERE user_id = ? AND ticker = ?", (uid, tk)).fetchone()
+                    else:
+                        existing = conn.execute(f"SELECT * FROM {pos_table} WHERE ticker = ?", (tk,)).fetchone()
+
+                    if existing and str(existing["side"]).lower() == sd:
+                        old_ct = int(existing["contracts"])
+                        old_px = int(existing["entry_cents"])
+                        new_ct = old_ct + add_ct
+                        avg_px = int(round((old_ct * old_px + add_ct * px) / max(1, new_ct)))
+                        if "user_id" in pcols:
+                            conn.execute(f"UPDATE {pos_table} SET contracts = ?, entry_cents = ? WHERE user_id = ? AND ticker = ?", (new_ct, avg_px, uid, tk))
+                        else:
+                            conn.execute(f"UPDATE {pos_table} SET contracts = ?, entry_cents = ? WHERE ticker = ?", (new_ct, avg_px, tk))
+                    else:
+                        pdata = {"user_id": uid, "created_at": now, "updated_at": now, **pos_row}
+                        pdata = {k: v for k, v in pdata.items() if k in pcols}
+                        if pdata:
+                            ks = ", ".join(pdata.keys())
+                            qs = ", ".join(["?"] * len(pdata))
+                            conn.execute(f"INSERT OR REPLACE INTO {pos_table} ({ks}) VALUES ({qs})", tuple(pdata.values()))
+                    conn.commit()
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+    # 4. Sincronizar en memoria con el bot del usuario para que aparezca al instante en la barra inferior
+    if pos_row:
+        try:
+            bot = bot_manager.get_bot(uid)
+            if bot is not None and hasattr(bot, "open_positions") and isinstance(bot.open_positions, dict):
                 tk = pos_row["ticker"]
                 sd = pos_row["side"]
                 add_ct = int(pos_row["contracts"])
                 px = int(pos_row["entry_cents"])
-                existing = conn.execute(
-                    "SELECT * FROM positions WHERE user_id = ? AND ticker = ?",
-                    (uid, tk),
-                ).fetchone()
-                if existing and str(existing["side"]).lower() == sd:
-                    old_ct = int(existing["contracts"])
-                    old_px = int(existing["entry_cents"])
+                cur = bot.open_positions.get(tk)
+                if cur and str(cur.get("side", "")).lower() == sd:
+                    old_ct = int(cur.get("contracts", 0))
+                    old_px = int(cur.get("entry_cents", px))
                     new_ct = old_ct + add_ct
-                    avg_px = int(round((old_ct * old_px + add_ct * px) / max(1, new_ct)))
-                    conn.execute(
-                        "UPDATE positions SET contracts = ?, entry_cents = ? WHERE user_id = ? AND ticker = ?",
-                        (new_ct, avg_px, uid, tk),
-                    )
+                    cur["contracts"] = new_ct
+                    cur["entry_cents"] = int(round((old_ct * old_px + add_ct * px) / max(1, new_ct)))
                 else:
-                    pdata = {"user_id": uid, "created_at": now, **pos_row}
-                    pdata = {k: v for k, v in pdata.items() if k in pcols}
-                    if pdata:
-                        ks = ", ".join(pdata.keys())
-                        qs = ", ".join(["?"] * len(pdata))
-                        conn.execute(f"INSERT OR REPLACE INTO positions ({ks}) VALUES ({qs})", tuple(pdata.values()))
-            conn.commit()
-    except Exception:
-        pass
-
+                    bot.open_positions[tk] = {
+                        "ticker": tk,
+                        "side": sd,
+                        "entry_cents": px,
+                        "contracts": add_ct,
+                    }
+        except Exception:
+            pass
 
 @app.post("/api/manual/order")
 async def api_manual_order(request: Request, user: dict = Depends(get_current_user)):
