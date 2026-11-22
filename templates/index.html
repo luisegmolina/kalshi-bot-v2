@@ -3170,8 +3170,16 @@
         const p = WINNING_PRESETS[this.value];
         if (!p) return;
         const form = sel.closest("form") || document;
+        const FIELD_ALIASES = {
+          strategy: "strategy_mode",
+          poll_seconds: "poll_interval_sec",
+          contracts: "contracts_per_trade",
+          take_profit_cents: "tp_cents",
+          stop_loss_cents: "sl_cents"
+        };
         Object.entries(p).forEach(([k, v]) => {
-          const field = form.querySelector('[name="' + k + '"]');
+          const targetName = FIELD_ALIASES[k] || k;
+          const field = form.querySelector('[name="' + targetName + '"]');
           if (field) {
             field.value = String(v);
             field.dispatchEvent(new Event("change", { bubbles: true }));
