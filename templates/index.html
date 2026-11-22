@@ -3687,5 +3687,213 @@
   })();
 </script>
 
+
+<!-- KALSHI_STYLE_TRADE_CARDS -->
+<script>
+  (function initKalshiCardView() {
+    function findTradesTable() {
+      const tables = Array.from(document.querySelectorAll("table"));
+      return tables.find(t => {
+        const txt = (t.textContent || "").toUpperCase();
+        return txt.includes("TICKER") && (txt.includes("DETALLE") || txt.includes("ORDER_ID"));
+      });
+    }
+
+    const table = findTradesTable();
+    if (!table) return;
+
+    const tableWrap = table.closest("div.overflow-x-auto") || table.parentElement;
+    if (!tableWrap) return;
+
+    // Barra de alternancia Vista Kalshi / Tabla Técnica
+    const bar = document.createElement("div");
+    bar.className = "flex items-center justify-between gap-2 mb-3";
+    bar.innerHTML = `
+      <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Historial de Operaciones</span>
+      <div class="inline-flex rounded-lg bg-slate-900/90 p-1 border border-white/10 text-xs">
+        <button id="btnViewKalshi" type="button" class="px-3 py-1 rounded-md font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 transition">
+          Vista Kalshi
+        </button>
+        <button id="btnViewTable" type="button" class="px-3 py-1 rounded-md font-medium text-slate-400 hover:text-white transition">
+          Tabla Técnica
+        </button>
+      </div>
+    `;
+
+    const feed = document.createElement("div");
+    feed.id = "kalshiCardsFeed";
+    feed.className = "grid grid-cols-1 md:grid-cols-2 gap-3 mb-2";
+
+    tableWrap.parentElement.insertBefore(bar, tableWrap);
+    tableWrap.parentElement.insertBefore(feed, tableWrap);
+
+    let mode = "kalshi";
+    const btnK = bar.querySelector("#btnViewKalshi");
+    const btnT = bar.querySelector("#btnViewTable");
+
+    function applyMode() {
+      if (mode === "kalshi") {
+        feed.style.display = "";
+        tableWrap.style.display = "none";
+        btnK.className = "px-3 py-1 rounded-md font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 transition";
+        btnT.className = "px-3 py-1 rounded-md font-medium text-slate-400 hover:text-white transition";
+      } else {
+        feed.style.display = "none";
+        tableWrap.style.display = "";
+        btnT.className = "px-3 py-1 rounded-md font-semibold bg-sky-500/20 text-sky-300 border border-sky-400/30 transition";
+        btnK.className = "px-3 py-1 rounded-md font-medium text-slate-400 hover:text-white transition";
+      }
+    }
+
+    btnK.addEventListener("click", () => { mode = "kalshi"; applyMode(); });
+    btnT.addEventListener("click", () => { mode = "table"; applyMode(); });
+    applyMode();
+
+    function renderCards() {
+      const tbody = table.querySelector("tbody");
+      if (!tbody) return;
+      const rows = Array.from(tbody.querySelectorAll("tr"));
+
+      if (!rows.length || (rows.length === 1 && rows[0].querySelectorAll("td").length < 5)) {
+        feed.innerHTML = `<div class="col-span-full text-center text-xs text-slate-500 py-6 border border-white/5 rounded-2xl bg-slate-900/40">Sin operaciones registradas todavía.</div>`;
+        return;
+      }
+
+      const cardsHtml = rows.map(tr => {
+        const tds = Array.from(tr.querySelectorAll("td")).map(td => (td.textContent || "").trim());
+        if (tds.length < 7) return "";
+
+        const [hora, modo, ticker, ladoRaw, precioCt, costoRaw, detalle] = tds;
+        const ladoUp = ladoRaw.toUpperCase();
+        const isUp = ladoUp.startsWith("YES");
+        const isTP = ladoUp.includes("(TP)") || detalle.toUpperCase().includes("TAKE PROFIT");
+        const isSL = ladoUp.includes("(SL)") || detalle.toUpperCase().includes("STOP LOSS");
+        const isClosed = isTP || isSL;
+
+        const ctMatch = precioCt.match(/x(\d+)/i);
+        const contracts = ctMatch ? parseInt(ctMatch[1], 10) : 1;
+        const priceMatch = precioCt.match(/(\d+)\s*¢/);
+        const priceCents = priceMatch ? parseInt(priceMatch[1], 10) : 0;
+
+        const dirLabel = isUp ? "Up" : "Down";
+        const dirBadge = isUp
+          ? "bg-amber-500/15 text-amber-300 border-amber-400/30"
+          : "bg-rose-500/15 text-rose-300 border-rose-400/30";
+
+        const shortBlock = (ticker.split("-").slice(-2).join("-") || ticker);
+
+        if (isClosed) {
+          const entMatch = detalle.match(/Entrada\s+(\d+)\s*¢\s*->\s*Salida\s+(\d+)\s*¢/i);
+          const entryC = entMatch ? parseInt(entMatch[1], 10) : 0;
+          const exitC = entMatch ? parseInt(entMatch[2], 10) : priceCents;
+          const cobroMatch = detalle.match(/Cobro\s+\$([\d.]+)/i);
+          const paidOut = cobroMatch ? parseFloat(cobroMatch[1]) : (contracts * exitC / 100);
+          const pnlMatch = detalle.match(/PnL[^+-]*([+-][\d.]+)/i);
+          const pnl = pnlMatch ? parseFloat(pnlMatch[1]) : 0;
+          const cost = entryC > 0 ? (contracts * entryC / 100) : Math.max(0.01, paidOut - pnl);
+          const roi = cost > 0 ? (pnl / cost) * 100 : 0;
+
+          const win = pnl >= 0;
+          const accentBorder = win ? "border-emerald-500/30" : "border-rose-500/30";
+          const pnlColor = win ? "text-emerald-400" : "text-rose-400";
+          const statusTag = isTP
+            ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">CLOSED · TAKE PROFIT</span>`
+            : `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-300 border border-rose-400/30">CLOSED · STOP LOSS</span>`;
+
+          return `
+            <div class="rounded-2xl bg-[#0d1117] border ${accentBorder} p-4 shadow-lg flex flex-col justify-between gap-3">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="w-7 h-7 rounded-lg bg-amber-500 text-slate-950 font-black text-sm flex items-center justify-center">₿</span>
+                  <div>
+                    <div class="text-xs font-bold text-white leading-tight">BTC 15 min · <span class="text-slate-400 font-mono">${shortBlock}</span></div>
+                    <div class="text-[11px] text-slate-400">${hora} · ${modo}</div>
+                  </div>
+                </div>
+                ${statusTag}
+              </div>
+
+              <div class="flex items-center justify-between border-y border-white/5 py-2.5">
+                <div class="flex items-center gap-2">
+                  <span class="px-2.5 py-0.5 rounded-md text-xs font-bold border ${dirBadge}">${dirLabel}</span>
+                  <span class="text-xs text-slate-400">${contracts} contratos</span>
+                </div>
+                <div class="text-xs font-semibold text-slate-200">
+                  Chance: <span class="text-slate-400">${entryC || "?"}%</span> → <span class="${pnlColor}">${exitC}%</span>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-3 text-xs">
+                <div>
+                  <div class="text-[10px] uppercase tracking-wider text-slate-500">Cost</div>
+                  <div class="text-base font-bold text-white">$${cost.toFixed(2)}</div>
+                </div>
+                <div class="text-right">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-500">Paid Out</div>
+                  <div class="text-base font-bold ${pnlColor}">$${paidOut.toFixed(2)}</div>
+                </div>
+              </div>
+
+              <div class="flex items-center justify-between pt-2 border-t border-white/5 text-xs">
+                <span class="text-slate-400 font-medium">${win ? "Profit" : "Loss"}</span>
+                <span class="font-bold ${pnlColor}">${pnl >= 0 ? "+" : "-"}$${Math.abs(pnl).toFixed(2)} (${roi >= 0 ? "+" : ""}${roi.toFixed(1)}%)</span>
+              </div>
+            </div>
+          `;
+        } else {
+          const costNum = parseFloat(costoRaw.replace(/[^0-9.]/g, "")) || (contracts * priceCents / 100);
+          const maxPayout = contracts * 1.0;
+          const shortReason = detalle.split("|").slice(0, 2).join(" · ");
+
+          return `
+            <div class="rounded-2xl bg-[#0d1117] border border-sky-500/25 p-4 shadow-lg flex flex-col justify-between gap-3">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="w-7 h-7 rounded-lg bg-amber-500 text-slate-950 font-black text-sm flex items-center justify-center">₿</span>
+                  <div>
+                    <div class="text-xs font-bold text-white leading-tight">BTC 15 min · <span class="text-slate-400 font-mono">${shortBlock}</span></div>
+                    <div class="text-[11px] text-slate-400">${hora} · ${modo}</div>
+                  </div>
+                </div>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-500/15 text-sky-300 border border-sky-400/30">COMPRA · ENTRY</span>
+              </div>
+
+              <div class="flex items-center justify-between border-y border-white/5 py-2.5">
+                <div class="flex items-center gap-2">
+                  <span class="px-2.5 py-0.5 rounded-md text-xs font-bold border ${dirBadge}">${dirLabel}</span>
+                  <span class="text-xs text-slate-400">${contracts} contratos</span>
+                </div>
+                <div class="text-xs font-bold text-sky-300">${priceCents}% chance</div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-3 text-xs">
+                <div>
+                  <div class="text-[10px] uppercase tracking-wider text-slate-500">Cost</div>
+                  <div class="text-base font-bold text-white">$${costNum.toFixed(2)}</div>
+                </div>
+                <div class="text-right">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-500">Max Payout</div>
+                  <div class="text-base font-bold text-emerald-300">$${maxPayout.toFixed(2)}</div>
+                </div>
+              </div>
+
+              <div class="pt-2 border-t border-white/5 text-[11px] text-slate-400 truncate" title="${detalle.replace(/"/g, '"')}">
+                ${shortReason}
+              </div>
+            </div>
+          `;
+        }
+      }).join("");
+
+      feed.innerHTML = cardsHtml;
+    }
+
+    renderCards();
+    const tbody = table.querySelector("tbody") || table;
+    const obs = new MutationObserver(renderCards);
+    obs.observe(tbody, { childList: true, subtree: true, characterData: true });
+  })();
+</script>
+
 </body>
 </html>
