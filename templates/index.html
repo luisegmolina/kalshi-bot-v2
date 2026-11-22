@@ -4353,5 +4353,34 @@
   }
 </script>
 
+
+<!-- FLASH_MESSAGES_UI -->
+<script>
+  (function handleFlashMessages() {
+    const params = new URLSearchParams(window.location.search);
+    const err = params.get("flash_err");
+    const ok = params.get("flash_ok");
+    const openPay = params.get("open_pay");
+    const goTab = params.get("go_tab");
+
+    if (goTab && typeof switchTab === "function") {
+      switchTab(goTab);
+    }
+    if (err || ok) {
+      const msg = err || ok;
+      const isErr = Boolean(err);
+      if (typeof showToast === "function") {
+        showToast((isErr ? "⚠️ " : "✅ ") + msg, isErr);
+      }
+    }
+    if (openPay === "1" && typeof openSubModal === "function") {
+      setTimeout(openSubModal, 250);
+    }
+    if (err || ok || openPay || goTab) {
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+  })();
+</script>
+
 </body>
 </html>

@@ -50,6 +50,22 @@ init_db()
 app = FastAPI(title="Kalshi Quant Pro SaaS")
 templates = Jinja2Templates(directory="templates")
 
+from urllib.parse import quote as _url_quote
+
+@app.exception_handler(HTTPException)
+async def _pretty_http_exception_handler(request: Request, exc: HTTPException):
+    path = request.url.path or ""
+    if path.startswith("/api/"):
+        return JSONResponse({"detail": exc.detail, "ok": False, "error": str(exc.detail)}, status_code=exc.status_code)
+    if exc.status_code == 401:
+        return RedirectResponse("/login", status_code=303)
+    msg = _url_quote(str(exc.detail or "Ocurrió un error inesperado."))
+    if exc.status_code == 402:
+        return RedirectResponse(f"/?flash_err={msg}&open_pay=1", status_code=303)
+    target = "/admin" if path.startswith("/admin") else "/"
+    return RedirectResponse(f"{target}?flash_err={msg}", status_code=303)
+
+
 
 def _sign_session(user_id: int) -> str:
     uid_str = str(int(user_id))
@@ -345,7 +361,12 @@ async def update_config(
         "maker_entry": maker_entry, "maker_timeout_sec": maker_timeout_sec,
         "trade_start_hour": trade_start_hour, "trade_end_hour": trade_end_hour,
     }, user_id=user["id"])
-    return RedirectResponse("/", status_code=303)
+    return RedirectResponse("/?flash_ok=Configuraci%C3%B3n+guardada+correctamente", status_code=303)
+
+
+
+def _has_api_keys(cfg: dict) -> bool:
+    return bool((cfg.get("api_key_id") or "").strip() and (cfg.get("private_key_pem") or "").strip())
 
 
 @app.post("/start")
@@ -353,22 +374,28 @@ async def start_bot(user: dict = Depends(get_current_user)):
     if not is_subscription_active(user):
         raise HTTPException(402, "Tu suscripción venció o está pendiente. Activa un plan mensual o anual para iniciar el bot.")
     cfg = get_config(user["id"])
+    if not _has_api_keys(cfg):
+        msg = _url_quote("Primero configura tu API Key ID y Clave Privada PEM en Ajustes.")
+        return RedirectResponse(f"/?flash_err={msg}&go_tab=ajustes", status_code=303)
     if cfg.get("mode") == "live" and os.getenv("ALLOW_LIVE_TRADING") != "1":
         raise HTTPException(403, "Trading LIVE bloqueado en el servidor.")
     bot_manager.get_bot(user["id"]).start()
-    return RedirectResponse("/", status_code=303)
+    return RedirectResponse("/?flash_ok=Bot+iniciado+correctamente", status_code=303)
 
 
 @app.post("/stop")
 async def stop_bot(user: dict = Depends(get_current_user)):
     bot_manager.get_bot(user["id"]).stop()
-    return RedirectResponse("/", status_code=303)
+    return RedirectResponse("/?flash_ok=Bot+detenido+correctamente", status_code=303)
 
 
 @app.post("/kill")
 async def kill_bot(user: dict = Depends(get_current_user)):
+    if not _has_api_keys(get_config(user["id"])):
+        msg = _url_quote("Aún no has configurado tus claves API de Kalshi en Ajustes.")
+        return RedirectResponse(f"/?flash_err={msg}&go_tab=ajustes", status_code=303)
     await bot_manager.get_bot(user["id"]).kill_switch()
-    return RedirectResponse("/", status_code=303)
+    return RedirectResponse("/?flash_ok=Kill+Switch+ejecutado", status_code=303)
 
 
 @app.post("/logs/clear")
@@ -387,6 +414,8 @@ async def api_clear_trades(user: dict = Depends(get_current_user)):
 async def api_manual_buy(request: Request, user: dict = Depends(get_current_user)):
     if not is_subscription_active(user):
         return JSONResponse({"ok": False, "error": "Suscripción vencida. Renueva tu plan para operar."}, status_code=402)
+    if not _has_api_keys(get_config(user["id"])):
+        return JSONResponse({"ok": False, "error": "Primero configura tu API Key ID y Clave Privada PEM en ⚙️ Ajustes."}, status_code=400)
     body = await request.json()
     res = await bot_manager.get_bot(user["id"]).manual_buy(body.get("side"), body.get("contracts"))
     return JSONResponse(res, status_code=(200 if res.get("ok") else 400))
