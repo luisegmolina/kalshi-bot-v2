@@ -1,3 +1,7 @@
+from html import escape as _esc
+import csv
+import io
+from fastapi.responses import Response
 import csv
 import hashlib
 import hmac
@@ -187,9 +191,9 @@ async def admin_panel(request: Request, q: str = "", user: dict = Depends(requir
 
     banner = ""
     if flash_ok:
-        banner = f'<div class="rounded-2xl border border-emerald-400/35 bg-emerald-500/15 text-emerald-200 px-4 py-3 text-xs font-semibold">✅ {flash_ok}</div>'
+        banner = f'<div class="rounded-2xl border border-emerald-400/35 bg-emerald-500/15 text-emerald-200 px-4 py-3 text-xs font-semibold">✅ {_esc(flash_ok)}</div>'
     elif flash_err:
-        banner = f'<div class="rounded-2xl border border-rose-400/35 bg-rose-500/15 text-rose-200 px-4 py-3 text-xs font-semibold">⚠️ {flash_err}</div>'
+        banner = f'<div class="rounded-2xl border border-rose-400/35 bg-rose-500/15 text-rose-200 px-4 py-3 text-xs font-semibold">⚠️ {_esc(flash_err)}</div>'
 
     rows_html = []
     for u in users:
@@ -199,17 +203,17 @@ async def admin_panel(request: Request, q: str = "", user: dict = Depends(requir
         days_lbl = "∞ Vitalicio" if days is None else (f"{days} días" if sub_ok else "Vencida")
         bot_badge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300">ONLINE</span>' if uid in running else '<span class="px-2 py-0.5 rounded-full text-[10px] bg-white/10 text-slate-400">OFF</span>'
         sub_badge = f'<span class="px-2 py-0.5 rounded-full text-[10px] font-bold {"bg-emerald-500/15 text-emerald-300" if sub_ok else "bg-rose-500/15 text-rose-300"}">{u["plan"].upper()} · {days_lbl}</span>'
-        safe_email = u["email"].replace("'", "")
-        actions = f'<button type="button" onclick="openResetModal({uid}, '{safe_email}')" class="px-2 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/35 text-indigo-300 text-[11px] font-semibold cursor-pointer">🔑 Pass</button>'
+        email_attr = _esc(u["email"])
+        actions = f'<button type="button" data-uid="{uid}" data-email="{email_attr}" onclick="openResetModal(this.dataset.uid, this.dataset.email)" class="px-2 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/35 text-indigo-300 text-[11px] font-semibold cursor-pointer">🔑 Pass</button>'
         if u["role"] != "admin":
             actions += f"""
           <form method="post" action="/admin/users/{uid}/extend" class="inline"><input type="hidden" name="plan" value="monthly"/><input type="hidden" name="days" value="30"/><button class="px-2 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 text-sky-300 text-[11px] font-semibold cursor-pointer">+30d</button></form>
           <form method="post" action="/admin/users/{uid}/extend" class="inline"><input type="hidden" name="plan" value="annual"/><input type="hidden" name="days" value="365"/><button class="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 text-[11px] font-semibold cursor-pointer">+365d</button></form>
           <form method="post" action="/admin/users/{uid}/toggle" class="inline"><button class="px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 text-amber-300 text-[11px] font-semibold cursor-pointer">{'Suspender' if u['is_active'] else 'Activar'}</button></form>
           <form method="post" action="/admin/users/{uid}/stop-bot" class="inline"><button class="px-2 py-1 rounded-lg bg-orange-500/20 hover:bg-orange-500/35 text-orange-300 text-[11px] font-semibold cursor-pointer">Stop Bot</button></form>
-          <form method="post" action="/admin/users/{uid}/delete" class="inline" onsubmit="return confirm('¿Eliminar definitivamente a {safe_email} y todos sus datos?');"><button class="px-2 py-1 rounded-lg bg-rose-600/25 hover:bg-rose-600/45 text-rose-300 text-[11px] font-semibold cursor-pointer">🗑️ Eliminar</button></form>
+          <form method="post" action="/admin/users/{uid}/delete" class="inline" data-msg="¿Eliminar definitivamente a {email_attr} y todos sus datos?" onsubmit="return confirm(this.dataset.msg);"><button class="px-2 py-1 rounded-lg bg-rose-600/25 hover:bg-rose-600/45 text-rose-300 text-[11px] font-semibold cursor-pointer">🗑️ Eliminar</button></form>
         """
-        rows_html.append(f'<tr class="border-b border-white/5"><td class="py-3 pr-3 font-mono text-slate-400">#{uid}</td><td class="py-3 pr-3 font-semibold text-white">{u["email"]}</td><td class="py-3 pr-3">{sub_badge}</td><td class="py-3 pr-3">{bot_badge}</td><td class="py-3 flex flex-wrap gap-1.5">{actions}</td></tr>')
+        rows_html.append(f'<tr class="border-b border-white/5"><td class="py-3 pr-3 font-mono text-slate-400">#{uid}</td><td class="py-3 pr-3 font-semibold text-white">{email_attr}</td><td class="py-3 pr-3">{sub_badge}</td><td class="py-3 pr-3">{bot_badge}</td><td class="py-3 flex flex-wrap gap-1.5">{actions}</td></tr>')
 
     audit_rows = []
     for a in audits:
@@ -219,11 +223,11 @@ async def admin_panel(request: Request, q: str = "", user: dict = Depends(requir
         audit_rows.append(
             f'<tr class="border-b border-white/5 hover:bg-white/[0.02]">'
             f'<td class="py-2 pr-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">{ts}</td>'
-            f'<td class="py-2 pr-3 font-semibold text-slate-200">{a.get("actor_email", "")}</td>'
+            f'<td class="py-2 pr-3 font-semibold text-slate-200">{_esc(str(a.get("actor_email", "")))}</td>'
             f'<td class="py-2 pr-3"><span class="px-2 py-0.5 rounded-md text-[10px] font-bold {badge_cls}">{act}</span></td>'
-            f'<td class="py-2 pr-3 text-slate-300">{a.get("target", "")}</td>'
-            f'<td class="py-2 pr-3 text-slate-400">{a.get("details", "")}</td>'
-            f'<td class="py-2 font-mono text-[11px] text-slate-500">{a.get("ip_address", "")}</td>'
+            f'<td class="py-2 pr-3 text-slate-300">{_esc(str(a.get("target", "")))}</td>'
+            f'<td class="py-2 pr-3 text-slate-400">{_esc(str(a.get("details", "")))}</td>'
+            f'<td class="py-2 font-mono text-[11px] text-slate-500">{_esc(str(a.get("ip_address", "")))}</td>'
             f'</tr>'
         )
 
@@ -274,7 +278,7 @@ async def admin_panel(request: Request, q: str = "", user: dict = Depends(requir
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <form method="get" action="/admin" class="flex gap-1.5">
-            <input type="text" name="q" value="{q}" placeholder="Buscar email, acción o IP..." class="bg-slate-950 border border-white/15 rounded-xl px-3 py-1.5 text-xs text-white outline-none focus:border-sky-400" />
+            <input type="text" name="q" value="{_esc(q)}" placeholder="Buscar email, acción o IP..." class="bg-slate-950 border border-white/15 rounded-xl px-3 py-1.5 text-xs text-white outline-none focus:border-sky-400" />
             <button type="submit" class="px-3 py-1.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/35 text-sky-300 text-xs font-semibold cursor-pointer">Filtrar</button>
           </form>
           <a href="/admin/audit/export.csv" class="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 text-xs font-semibold">📥 CSV</a>
@@ -305,25 +309,25 @@ async def admin_panel(request: Request, q: str = "", user: dict = Depends(requir
     </form>
   </div>
   <script>
-    function openResetModal(uid, email) {
+    function openResetModal(uid, email) {{
       document.getElementById("resetPassForm").action = "/admin/users/" + uid + "/reset-password";
       document.getElementById("resetPassEmail").textContent = email;
       document.getElementById("resetPassInput").value = "";
       const m = document.getElementById("resetPassModal");
       m.classList.remove("hidden"); m.classList.add("flex");
-    }
-    function closeResetModal() {
+    }}
+    function closeResetModal() {{
       const m = document.getElementById("resetPassModal");
       m.classList.add("hidden"); m.classList.remove("flex");
-    }
-    function genTempPass() {
+    }}
+    function genTempPass() {{
       const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#";
-      let out = "";
-      for (let i = 0; i < 12; i++) out += chars[Math.floor(Math.random() * chars.length)];
-      const inp = document.getElementById("resetPassInput");
-      inp.value = out;
+      const buf = new Uint32Array(12);
+      crypto.getRandomValues(buf);
+      const out = Array.from(buf, n => chars[n % chars.length]).join("");
+      document.getElementById("resetPassInput").value = out;
       navigator.clipboard?.writeText(out);
-    }
+    }}
   </script>
 </body></html>"""
     return HTMLResponse(html)
