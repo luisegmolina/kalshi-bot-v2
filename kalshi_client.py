@@ -230,7 +230,7 @@ class KalshiClient:
                 if p.get("ticker") == ticker:
                     raw = p.get("position") if p.get("position") is not None else p.get("position_fp", 0)
                     val = abs(float(raw or 0.0))
-                    return 0 if val < 1e-6 else max(1, int(val))
+                    return 0 if val < 0.99 else int(val)
             return 0
         except Exception:
             return None
@@ -248,11 +248,11 @@ class KalshiClient:
                     continue
                 raw_pos = p.get("position") if p.get("position") is not None else p.get("position_fp", 0)
                 pos_float = float(raw_pos or 0.0)
-                if abs(pos_float) < 1e-6:
+                if abs(pos_float) < 0.99:
                     continue
                 side = "yes" if pos_float > 0 else "no"
                 cnt_float = abs(pos_float)
-                cnt = max(1, int(cnt_float))
+                cnt = int(cnt_float)
                 exp_raw = p.get("market_exposure")
                 if exp_raw is not None:
                     entry_cents = max(1, min(99, int(round(abs(float(exp_raw)) / max(0.01, cnt_float)))))

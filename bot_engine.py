@@ -378,7 +378,7 @@ class TradingBot:
                 "external": True,
             }
             save_position(cfg["mode"], tk, ep["side"], ep["entry_cents"], ep["contracts"], user_id=self.user_id, is_external=True)
-            log_event("INFO", f"Posición externa detectada en Kalshi: {ep['contracts']}x {ep['side'].upper()} en {tk} @ ~{ep['entry_cents']}¢ (solo monitoreo, sin SL automático).", user_id=self.user_id)
+            log_event("INFO", f"Posición externa detectada en Kalshi: {ep['contracts']}x {ep['side'].upper()} en {tk} @ ~{ep['entry_cents']}¢ (TP/SL, Break-Even y Trailing activos).", user_id=self.user_id)
 
     async def _sync_settlements(self, client: KalshiClient, cfg: dict):
         now_ts = time.time()
@@ -743,8 +743,6 @@ class TradingBot:
                 log_event("INFO", f"Posición {ticker} cerrada en Kalshi: removida del panel.", user_id=self.user_id)
                 return
 
-        if pos.get("external"):
-            return
         if tp <= 0 and sl <= 0:
             return
 
