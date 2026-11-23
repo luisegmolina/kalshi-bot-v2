@@ -682,6 +682,38 @@ async def analyze_market(
                     f"Margen ${dist_usd:.2f} (>= ${min_safe_dist:.2f}) | +EV +{win_edge:.1f}¢"
                 )
 
+    elif strategy == "chop_reversion":
+        if atr_pct < min_atr:
+            decision = "wait"
+            reason = f"Caza-Latigazos: mercado muy quieto (ATR={atr_pct:.3f}% < {min_atr:.3f}%). Esperando latigazo."
+        else:
+            spike_up = (rsi >= rsi_ob or bb_pos >= 88.0) and (chg_3m >= 0.12 or price > vwap * 1.0012)
+            spike_dn = (rsi <= rsi_os or bb_pos <= 12.0) and (chg_3m <= -0.12 or price < vwap * 0.9988)
+            if spike_dn and edge_yes >= min_edge and (spread_yes <= max_spread or spread_yes == 0):
+                decision = "yes"
+                chosen_prob = fair_prob_yes
+                chosen_ask = yes_ask
+                confluence_score = 4
+                reason = (
+                    f"CAZA-LATIGAZOS [REBOTE UP] -> YES @ {yes_ask}¢ | "
+                    f"+EV +{edge_yes:.1f}¢, RSI {rsi:.1f}, BB {bb_pos:.0f}%, 3m {chg_3m:+.2f}%"
+                )
+            elif spike_up and edge_no >= min_edge and (spread_no <= max_spread or spread_no == 0):
+                decision = "no"
+                chosen_prob = 1.0 - fair_prob_yes
+                chosen_ask = no_ask
+                confluence_score = 4
+                reason = (
+                    f"CAZA-LATIGAZOS [REBOTE DOWN] -> NO @ {no_ask}¢ | "
+                    f"+EV +{edge_no:.1f}¢, RSI {rsi:.1f}, BB {bb_pos:.0f}%, 3m {chg_3m:+.2f}%"
+                )
+            else:
+                decision = "wait"
+                reason = (
+                    f"Caza-Latigazos: esperando extremo real para rebote "
+                    f"(RSI={rsi:.1f}, BB={bb_pos:.0f}%, 3m={chg_3m:+.2f}%, +EV Y:{edge_yes:+.1f}¢/N:{edge_no:+.1f}¢)."
+                )
+
     elif strategy == "auto_reversion":
         if rsi <= rsi_os and (chg_3m <= -0.15 or bb_pos <= 15):
             decision = "yes"

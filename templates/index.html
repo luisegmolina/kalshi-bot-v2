@@ -587,6 +587,7 @@
             <option value="equilibrado">🏆 Equilibrado Pro (Diario 15m · 3 ct · Tope -$20/día)</option>
             <option value="automata_15m">🤖 Autómata Inteligente 15m (Multi-Fase · 3 ct)</option>
             <option value="maker">💎 Maker Pasivo (Ahorro de Fees · 3 ct)</option>
+            <option value="caza_latigazos">🌪️ Caza-Latigazos (Mercado Revuelto · 15¢–38¢ · 2 ct)</option>
             <option value="endgame_safe">🏁 Cierre Seguro (Último Minuto · 93¢–97¢ · 3 ct)</option>
             <option value="copiloto">🎮 Copiloto Manual (Solo Radar · Tú Operas)</option>
           </select>
@@ -667,6 +668,7 @@
               <option value="pro_context" {{ 'selected' if cfg.strategy_mode == 'pro_context' }}>🧠 Pro Contexto (+EV + Confluencias)</option>
               <option value="round_winner" {{ 'selected' if cfg.strategy_mode == 'round_winner' }}>🏆 Ganar Ronda 15m (Pre-Análisis 60m)</option>
               <option value="endgame_safe" {{ 'selected' if cfg.strategy_mode == 'endgame_safe' }}>🏁 Cierre Seguro (Último Minuto · 3x ATR)</option>
+              <option value="chop_reversion" {{ 'selected' if cfg.strategy_mode == 'chop_reversion' }}>🌪️ Caza-Latigazos (Rebote en Mercado Revuelto)</option>
               <option value="auto_hybrid" {{ 'selected' if cfg.strategy_mode == 'auto_hybrid' }}>⚖️ Auto - Híbrido</option>
               <option value="auto_trend" {{ 'selected' if cfg.strategy_mode == 'auto_trend' }}>🚀 Auto - Tendencia</option>
               <option value="auto_reversion" {{ 'selected' if cfg.strategy_mode == 'auto_reversion' }}>🎯 Auto - Reversión</option>
@@ -2951,6 +2953,34 @@
           trade_start_hour: 0,
           trade_end_hour: 23
         },
+        caza_latigazos: {
+          strategy: "chop_reversion",
+          min_edge_cents: 6,
+          max_spread_cents: 5,
+          use_kelly: 0,
+          kelly_fraction: 0.20,
+          min_atr_pct: 0.05,
+          max_atr_pct: 0.65,
+          poll_seconds: 3,
+          rsi_overbought: 74,
+          rsi_oversold: 26,
+          min_price_cents: 15,
+          max_price_cents: 38,
+          min_minutes_left: 2.5,
+          max_minutes_left: 12.5,
+          contracts: 2,
+          max_daily_spend_usd: 40,
+          max_trades_per_market: 1,
+          take_profit_cents: 12,
+          stop_loss_cents: 10,
+          max_daily_loss_usd: 12,
+          max_daily_profit_usd: 0,
+          reentry_cooldown_sec: 90,
+          maker_entry: 0,
+          maker_timeout_sec: 12,
+          trade_start_hour: 0,
+          trade_end_hour: 23
+        },
         endgame_safe: {
           strategy: "endgame_safe",
           min_edge_cents: 1,
@@ -3051,6 +3081,13 @@
           how: "Activa Entrada Maker Pasiva (best_bid+1¢, timeout 14s) junto con TP Maker (+15¢) para ahorrar comisiones en spreads de 2¢ a 7¢. 3 contratos, Kelly 0.25 y freno diario en -$20.",
           example: "Con Bid 38¢ / Ask 42¢, coloca orden límite en 39¢ en vez de pagar 42¢ + fee Taker.",
           ideal: "Reducir comisiones cuando hay spread abierto."
+        },
+        caza_latigazos: {
+          badge: "🌪️ CAZA-LATIGAZOS — REBOTE EN MERCADO REVUELTO",
+          color: "border-fuchsia-400/35 bg-fuchsia-500/[0.08] text-fuchsia-200",
+          how: "Diseñado para mercados que suben y bajan sin dirección: espera estirones extremos (RSI ≥74/≤26 o Bollinger ≥88%/≤12% + impulso 3m) y compra barato (15¢–38¢) el rebote contrario con +EV ≥+6¢. Tolera ATR hasta 0.65%, cobra rápido con TP Maker +12¢, corta en SL -10¢, 2 contratos fijos, 1 trade/bloque y freno diario -$12.",
+          example: "BTC pega un bajón violento de -0.18% en 3m (RSI 23) y YES cae a 24¢: compra 2x YES ($0.48) y deja TP Maker en 36¢ (+$0.24 rápido en el rebote).",
+          ideal: "Días muy volátiles o laterales donde las estrategias de tendencia sufren latigazos."
         },
         endgame_safe: {
           badge: "🏁 CIERRE SEGURO (ENDGAME) — ÚLTIMO MINUTO (57s–31s)",
@@ -5676,6 +5713,8 @@
       "🏆 Equilibrado Pro (Diario 15m · 3 ct · Tope -$20/día)": "🏆 Balanced Pro (Daily 15m · 3 ct · -$20/day cap)",
       "🤖 Autómata Inteligente 15m (Multi-Fase · 3 ct)": "🤖 Smart 15m Automaton (Multi-Phase · 3 ct)",
       "💎 Maker Pasivo (Ahorro de Fees · 3 ct)": "💎 Passive Maker (Fee Saver · 3 ct)",
+      "🌪️ Caza-Latigazos (Mercado Revuelto · 15¢–38¢ · 2 ct)": "🌪️ Whipsaw Hunter (Choppy Market · 15¢–38¢ · 2 ct)",
+      "🌪️ Caza-Latigazos (Rebote en Mercado Revuelto)": "🌪️ Whipsaw Hunter (Choppy Reversion)",
       "🏁 Cierre Seguro (Último Minuto · 93¢–97¢ · 3 ct)": "🏁 Safe Endgame (Final Minute · 93¢–97¢ · 3 ct)",
       "🏁 Cierre Seguro (Último Minuto · 3x ATR)": "🏁 Safe Endgame (Final Minute · 3x ATR)",
       "🎮 Copiloto Manual (Solo Radar · Tú Operas)": "🎮 Manual Copilot (Radar Only · You Trade)",
