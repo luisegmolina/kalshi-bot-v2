@@ -544,6 +544,9 @@ class TradingBot:
         if strat_cur == "smart_15m_automaton":
             eff_min_left = min(float(cfg["min_minutes_left"]), 1.0)
             eff_max_left = max(float(cfg["max_minutes_left"]), 14.5)
+        elif strat_cur == "endgame_safe":
+            eff_min_left = 0.50
+            eff_max_left = 1.00
         else:
             eff_min_left = float(cfg["min_minutes_left"])
             eff_max_left = float(cfg["max_minutes_left"])

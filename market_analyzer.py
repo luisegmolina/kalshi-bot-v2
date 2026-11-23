@@ -640,6 +640,48 @@ async def analyze_market(
                 decision = "wait"
                 reason = f"Autómata 15m [Fase 2 · {m_left:.1f}m]: esperando +EV y confluencia (YES {edge_yes:+.1f}¢ / NO {edge_no:+.1f}¢, {regime})."
 
+    elif strategy == "endgame_safe":
+        m_left = float(minutes_left or 0.0)
+        secs_left = int(round(m_left * 60.0))
+        if m_left > 0.95:
+            decision = "wait"
+            reason = f"Endgame Seguro: esperando ventana final (57s–31s). Faltan {secs_left}s."
+        elif m_left < 0.52:
+            decision = "wait"
+            reason = f"Endgame Seguro: últimos {secs_left}s (<31s), bloqueado antes del cierre."
+        elif target_price and yes_is_above is not None:
+            dist_usd = abs(price - target_price)
+            atr_usd = (max(atr_pct, 0.02) / 100.0) * price
+            min_safe_dist = max(3.0 * atr_usd, price * 0.0015)
+            above_target = price > target_price
+            win_side = ("yes" if above_target else "no") if yes_is_above else ("no" if above_target else "yes")
+            win_ask = yes_ask if win_side == "yes" else no_ask
+            win_edge = edge_yes if win_side == "yes" else edge_no
+            win_spread = spread_yes if win_side == "yes" else spread_no
+            win_prob = fair_prob_yes if win_side == "yes" else (1.0 - fair_prob_yes)
+
+            if dist_usd < min_safe_dist:
+                decision = "wait"
+                reason = f"Endgame Seguro ({secs_left}s): ventaja insuficiente (${dist_usd:.2f} < ${min_safe_dist:.2f} requeridos por 3x ATR)."
+            elif win_spread > max_spread and win_spread > 0:
+                decision = "wait"
+                reason = f"Endgame Seguro ({secs_left}s): spread alto ({win_spread}¢ > {max_spread}¢)."
+            elif win_ask is None or not (int(cfg.get("min_price_cents", 93)) <= win_ask <= int(cfg.get("max_price_cents", 97))):
+                decision = "wait"
+                reason = f"Endgame Seguro ({secs_left}s): {win_side.upper()} @ {win_ask}¢ fuera de rango ({cfg.get('min_price_cents', 93)}¢–{cfg.get('max_price_cents', 97)}¢)."
+            elif win_edge < min_edge:
+                decision = "wait"
+                reason = f"Endgame Seguro ({secs_left}s): sin +EV neto ({win_edge:+.1f}¢ < +{min_edge:.0f}¢)."
+            else:
+                decision = win_side
+                chosen_prob = win_prob
+                chosen_ask = win_ask
+                confluence_score = 5
+                reason = (
+                    f"ENDGAME SEGURO [{secs_left}s] -> {win_side.upper()} @ {win_ask}¢ | "
+                    f"Margen ${dist_usd:.2f} (>= ${min_safe_dist:.2f}) | +EV +{win_edge:.1f}¢"
+                )
+
     elif strategy == "auto_reversion":
         if rsi <= rsi_os and (chg_3m <= -0.15 or bb_pos <= 15):
             decision = "yes"

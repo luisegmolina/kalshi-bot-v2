@@ -755,6 +755,8 @@ def get_all_trades_for_csv(mode: str, limit: int = 2000, user_id: int = 1) -> li
 
 def _classify_strategy_label(reason_txt: str) -> str:
     txt = str(reason_txt or "").upper()
+    if "ENDGAME" in txt:
+        return "Endgame Seguro"
     if "AUTÓMATA 15M" in txt or "AUTOMATA 15M" in txt:
         return "Autómata 15m"
     if "RONDA 15M" in txt:

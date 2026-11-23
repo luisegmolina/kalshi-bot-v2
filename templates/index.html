@@ -587,6 +587,7 @@
             <option value="equilibrado">🏆 Equilibrado Pro (Diario 15m · 3 ct · Tope -$20/día)</option>
             <option value="automata_15m">🤖 Autómata Inteligente 15m (Multi-Fase · 3 ct)</option>
             <option value="maker">💎 Maker Pasivo (Ahorro de Fees · 3 ct)</option>
+            <option value="endgame_safe">🏁 Cierre Seguro (Último Minuto · 93¢–97¢ · 3 ct)</option>
             <option value="copiloto">🎮 Copiloto Manual (Solo Radar · Tú Operas)</option>
           </select>
           <button type="submit" class="w-full md:w-auto shrink-0 inline-flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-500 to-sky-500 hover:from-emerald-400 hover:to-sky-400 text-slate-950 font-bold text-xs px-5 py-2.5 rounded-xl shadow-lg shadow-emerald-500/25 transition cursor-pointer">
@@ -665,6 +666,7 @@
               <option value="smart_15m_automaton" {{ 'selected' if cfg.strategy_mode == 'smart_15m_automaton' }}>🤖 Autómata Inteligente 15m (Multi-Fase)</option>
               <option value="pro_context" {{ 'selected' if cfg.strategy_mode == 'pro_context' }}>🧠 Pro Contexto (+EV + Confluencias)</option>
               <option value="round_winner" {{ 'selected' if cfg.strategy_mode == 'round_winner' }}>🏆 Ganar Ronda 15m (Pre-Análisis 60m)</option>
+              <option value="endgame_safe" {{ 'selected' if cfg.strategy_mode == 'endgame_safe' }}>🏁 Cierre Seguro (Último Minuto · 3x ATR)</option>
               <option value="auto_hybrid" {{ 'selected' if cfg.strategy_mode == 'auto_hybrid' }}>⚖️ Auto - Híbrido</option>
               <option value="auto_trend" {{ 'selected' if cfg.strategy_mode == 'auto_trend' }}>🚀 Auto - Tendencia</option>
               <option value="auto_reversion" {{ 'selected' if cfg.strategy_mode == 'auto_reversion' }}>🎯 Auto - Reversión</option>
@@ -2949,6 +2951,34 @@
           trade_start_hour: 0,
           trade_end_hour: 23
         },
+        endgame_safe: {
+          strategy: "endgame_safe",
+          min_edge_cents: 1,
+          max_spread_cents: 4,
+          use_kelly: 0,
+          kelly_fraction: 0.15,
+          min_atr_pct: 0.02,
+          max_atr_pct: 0.30,
+          poll_seconds: 2,
+          rsi_overbought: 75,
+          rsi_oversold: 25,
+          min_price_cents: 93,
+          max_price_cents: 97,
+          min_minutes_left: 0.52,
+          max_minutes_left: 0.95,
+          contracts: 3,
+          max_daily_spend_usd: 25,
+          max_trades_per_market: 1,
+          take_profit_cents: 0,
+          stop_loss_cents: 0,
+          max_daily_loss_usd: 15,
+          max_daily_profit_usd: 0,
+          reentry_cooldown_sec: 60,
+          maker_entry: 0,
+          maker_timeout_sec: 10,
+          trade_start_hour: 0,
+          trade_end_hour: 23
+        },
         copiloto: {
           strategy: "copilot_manual",
           min_edge_cents: 5,
@@ -3021,6 +3051,13 @@
           how: "Activa Entrada Maker Pasiva (best_bid+1¢, timeout 14s) junto con TP Maker (+15¢) para ahorrar comisiones en spreads de 2¢ a 7¢. 3 contratos, Kelly 0.25 y freno diario en -$20.",
           example: "Con Bid 38¢ / Ask 42¢, coloca orden límite en 39¢ en vez de pagar 42¢ + fee Taker.",
           ideal: "Reducir comisiones cuando hay spread abierto."
+        },
+        endgame_safe: {
+          badge: "🏁 CIERRE SEGURO (ENDGAME) — ÚLTIMO MINUTO (57s–31s)",
+          color: "border-amber-400/35 bg-amber-500/[0.08] text-amber-200",
+          how: "Solo dispara entre 57s y 31s antes del cierre cuando el precio lleva al menos 3x ATR (mín. 0.15%) a favor del Target. Compra 3 contratos fijos entre 93¢ y 97¢ con +EV neto ≥+1¢ y espera liquidación (TP/SL=0). Freno diario -$15.",
+          example: "Faltan 40s, BTC está $160 arriba del Target y YES cuesta 95¢: compra 3x YES ($2.85) para cobrar $3.00 al cierre.",
+          ideal: "Probar capturas de cierre en el último minuto con riesgo controlado."
         },
         copiloto: {
           badge: "🎮 COPILOTO MANUAL — SOLO RADAR EN VIVO",
@@ -5639,6 +5676,8 @@
       "🏆 Equilibrado Pro (Diario 15m · 3 ct · Tope -$20/día)": "🏆 Balanced Pro (Daily 15m · 3 ct · -$20/day cap)",
       "🤖 Autómata Inteligente 15m (Multi-Fase · 3 ct)": "🤖 Smart 15m Automaton (Multi-Phase · 3 ct)",
       "💎 Maker Pasivo (Ahorro de Fees · 3 ct)": "💎 Passive Maker (Fee Saver · 3 ct)",
+      "🏁 Cierre Seguro (Último Minuto · 93¢–97¢ · 3 ct)": "🏁 Safe Endgame (Final Minute · 93¢–97¢ · 3 ct)",
+      "🏁 Cierre Seguro (Último Minuto · 3x ATR)": "🏁 Safe Endgame (Final Minute · 3x ATR)",
       "🎮 Copiloto Manual (Solo Radar · Tú Operas)": "🎮 Manual Copilot (Radar Only · You Trade)",
       "1. Operación y acceso a Kalshi": "1. Trading Mode & Kalshi Access",
       "Modo de Operación": "Trading Mode",

@@ -661,7 +661,7 @@ async def update_config(
 ):
     if mode not in {"demo", "live"}:
         raise HTTPException(422, "Modo inválido.")
-    if strategy_mode not in {"pro_context", "round_winner", "smart_15m_automaton", "copilot_manual", "auto_hybrid", "auto_trend", "auto_reversion", "manual"}:
+    if strategy_mode not in {"pro_context", "round_winner", "smart_15m_automaton", "endgame_safe", "copilot_manual", "auto_hybrid", "auto_trend", "auto_reversion", "manual"}:
         raise HTTPException(422, "Estrategia inválida.")
     if not (1 <= min_price_cents < max_price_cents <= 99):
         raise HTTPException(422, "Rango de precios inválido (requiere 1 <= mín < máx <= 99).")
