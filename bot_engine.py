@@ -232,8 +232,23 @@ class TradingBot:
 
         if pos.get("tp_order_id"):
             await client.cancel_order(pos.pop("tp_order_id"))
+        await client.cancel_ticker_orders(ticker)
 
-        # Verificar si la posición ya se cerró o liquidó en Kalshi
+        # Verificar estado del mercado en Kalshi
+        try:
+            pm = await client.get_market(ticker)
+            mobj = (pm or {}).get("market") or pm or {}
+            st = str(mobj.get("status", "")).lower()
+            if st in {"closed", "settled", "finalized", "determined"}:
+                del self.open_positions[ticker]
+                delete_position(cfg["mode"], ticker, user_id=self.user_id)
+                self._last_close_ts[ticker] = time.time()
+                log_event("INFO", f"Mercado {ticker} ya cerrado/liquidado: posición removida del panel.", user_id=self.user_id)
+                return {"ok": True, "filled": 0, "already_closed": True, "price_cents": entry, "pnl_usd": 0.0}
+        except Exception:
+            mobj = {}
+
+        # Verificar cantidad real en Kalshi
         real_cnt = await client.get_position_count(ticker)
         if real_cnt == 0:
             del self.open_positions[ticker]
@@ -241,22 +256,30 @@ class TradingBot:
             self._last_close_ts[ticker] = time.time()
             log_event("INFO", f"Posición {ticker} ya estaba cerrada en Kalshi: removida del panel.", user_id=self.user_id)
             return {"ok": True, "filled": 0, "already_closed": True, "price_cents": entry, "pnl_usd": 0.0}
-        if real_cnt is not None and real_cnt < contracts:
+        if real_cnt is not None and real_cnt > 0:
             contracts = int(real_cnt)
 
         ob = await client.get_orderbook(ticker, depth=5)
         ob_s = KalshiClient.parse_orderbook_summary(ob, top_n=3)
         raw_bid = ob_s["yes_bid"] if side == "yes" else ob_s["no_bid"]
+        if raw_bid is None and mobj:
+            raw_bid = _cents_from_market(mobj, "yes_bid", "yes_bid_dollars") if side == "yes" else _cents_from_market(mobj, "no_bid", "no_bid_dollars")
         if raw_bid is None:
             md = self.last_market_data or {}
-            raw_bid = md.get("yes_bid") if side == "yes" else md.get("no_bid")
-        bid_cents = max(1, min(99, int(raw_bid))) if raw_bid is not None else 1
+            if md.get("ticker") == ticker:
+                raw_bid = md.get("yes_bid") if side == "yes" else md.get("no_bid")
 
+        if raw_bid is None or int(raw_bid) < 1:
+            err_msg = f"Sin compradores en el libro (Bid 0¢) para cerrar {ticker} ahora."
+            log_event("WARN", f"Cierre manual {ticker}: {err_msg}", user_id=self.user_id)
+            return {"ok": False, "error": err_msg}
+
+        bid_cents = max(1, min(99, int(raw_bid)))
         filled = 0
         res = {}
         order_obj = {}
         last_err = None
-        for slip in (3, 6):
+        for slip in (3, 8):
             try:
                 res = await client.sell_position(ticker, side, contracts, bid_cents, slippage_cents=slip)
                 raw_resp = res.get("response") or {}
@@ -270,12 +293,12 @@ class TradingBot:
                 break
 
         if filled <= 0:
-            # Re-chequear por si se llenó/expiró justo durante el intento
             if await client.get_position_count(ticker) == 0:
                 del self.open_positions[ticker]
                 delete_position(cfg["mode"], ticker, user_id=self.user_id)
                 return {"ok": True, "filled": 0, "already_closed": True, "price_cents": bid_cents, "pnl_usd": 0.0}
             err_msg = last_err or f"Sin liquidez al bid {bid_cents}¢ para cerrar {ticker}."
+            log_event("WARN", f"Error cerrando {ticker}: {err_msg}", user_id=self.user_id)
             return {"ok": False, "error": err_msg}
 
         avg_raw = order_obj.get("average_fill_price")

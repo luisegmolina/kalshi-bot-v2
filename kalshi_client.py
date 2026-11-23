@@ -313,6 +313,20 @@ class KalshiClient:
         except Exception:
             return []
 
+    async def cancel_ticker_orders(self, ticker: str) -> int:
+        """Cancela todas las órdenes resting de un ticker específico para liberar contratos."""
+        cancelled = 0
+        try:
+            query = {"status": "resting", "ticker": ticker, "limit": 100}
+            data = await self._request("GET", f"/trade-api/v2/portfolio/orders?{urlencode(query)}")
+            for order in data.get("orders", []):
+                oid = order.get("order_id")
+                if oid and await self.cancel_order(oid):
+                    cancelled += 1
+        except Exception:
+            pass
+        return cancelled
+
     async def cancel_all_orders(self) -> int:
         cancelled = 0
         cursor = None

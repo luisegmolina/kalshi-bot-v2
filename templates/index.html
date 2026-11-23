@@ -1139,6 +1139,14 @@
       }
     };
 
+    /* GLOBAL_JUMP_TO_RADAR */
+    window.jumpToRadar = function() {
+      if (typeof switchTab === "function") switchTab("panel");
+      const target = document.getElementById("manualCopilotCard") || document.getElementById("liveAnalysisBox");
+      if (target) target.scrollIntoView({ behavior: "smooth", block: "center" });
+    };
+    window.updateFloatingSignal = function() {};
+
     function openHelp(key) {
       const info = HELP_DOCS[key];
       if (!info) return;
@@ -1284,38 +1292,7 @@
             showToast("Historial borrado correctamente");
             setTimeout(() => { btn.textContent = "🗑️ Borrar"; }, 1800);
           }
-          window.jumpToRadar = function() {
-      if (typeof switchTab === 'function') switchTab('panel');
-      const target = document.getElementById('manualCopilotCard') || document.getElementById('liveAnalysisBox');
-      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    };
-
-    function updateFloatingSignal(decision, isSalida) {
-      const pill = document.getElementById('floatingSignalPill');
-      const dot = document.getElementById('floatingSignalDot');
-      const txt = document.getElementById('floatingSignalText');
-      if (!pill || !dot || !txt) return;
-
-      if (isSalida) {
-        pill.className = "fixed bottom-14 right-2.5 sm:bottom-16 sm:right-4 z-40 flex items-center gap-1.5 px-3 py-1.5 rounded-full border shadow-2xl backdrop-blur-xl text-[10px] sm:text-xs font-black uppercase tracking-wider cursor-pointer border-rose-500 bg-rose-950 text-white animate-bounce shadow-rose-500/30";
-        dot.className = "h-2 w-2 rounded-full bg-rose-400 animate-ping";
-        txt.textContent = "🚨 SAL AHORA";
-      } else if (decision === "yes") {
-        pill.className = "fixed bottom-14 right-2.5 sm:bottom-16 sm:right-4 z-40 flex items-center gap-1.5 px-3 py-1.5 rounded-full border shadow-2xl backdrop-blur-xl text-[10px] sm:text-xs font-black uppercase tracking-wider cursor-pointer border-emerald-400/60 bg-emerald-950/90 text-emerald-300 shadow-emerald-500/20";
-        dot.className = "h-2 w-2 rounded-full bg-emerald-400 animate-pulse";
-        txt.textContent = "🟢 UP (SUBE)";
-      } else if (decision === "no") {
-        pill.className = "fixed bottom-14 right-2.5 sm:bottom-16 sm:right-4 z-40 flex items-center gap-1.5 px-3 py-1.5 rounded-full border shadow-2xl backdrop-blur-xl text-[10px] sm:text-xs font-black uppercase tracking-wider cursor-pointer border-rose-400/60 bg-rose-950/90 text-rose-300 shadow-rose-500/20";
-        dot.className = "h-2 w-2 rounded-full bg-rose-400 animate-pulse";
-        txt.textContent = "🔴 DOWN (BAJA)";
-      } else {
-        pill.className = "fixed bottom-14 right-2.5 sm:bottom-16 sm:right-4 z-40 flex items-center gap-1.5 px-3 py-1.5 rounded-full border shadow-2xl backdrop-blur-xl text-[10px] sm:text-xs font-black uppercase tracking-wider cursor-pointer border-amber-400/40 bg-slate-950/90 text-amber-300";
-        dot.className = "h-2 w-2 rounded-full bg-amber-400 animate-pulse";
-        txt.textContent = "⏳ ESPERA";
-      }
-    }
-
-    refrescarEnVivo();
+          refrescarEnVivo();
         }
       } catch (e) {
         console.warn("Error borrando logs:", e);
@@ -2616,6 +2593,7 @@
             if (typeof showToast === "function") showToast(msg, false);
             if (typeof refrescarEnVivo === "function") refrescarEnVivo();
           } else {
+            console.warn("Detalle cierre manual:", d);
             if (typeof showToast === "function") showToast("⚠️ " + (d.error || "No se pudo cerrar"), true);
             if (btnEl) { btnEl.disabled = false; btnEl.textContent = "✕ Cerrar"; }
           }
