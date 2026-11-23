@@ -430,6 +430,7 @@ async def analyze_market(
     min_edge = float(cfg.get("min_edge_cents", 5))
     max_spread = int(cfg.get("max_spread_cents", 6))
     min_atr = float(cfg.get("min_atr_pct", 0.04))
+    max_atr = float(cfg.get("max_atr_pct", 0.35) or 0.0)
 
     decision = "wait"
     reason = ""
@@ -691,6 +692,11 @@ async def analyze_market(
             if not (rsi <= rsi_os or rsi >= rsi_ob):
                 decision = "wait"
                 reason = f"Bloqueado por Macro 60m ({ctx_60m['label']} {ctx_60m['score']}%): evitando entrar contra la tendencia horaria."
+
+    # Filtro de volatilidad extrema: evita entrar en velas de noticias violentas
+    if strategy != "manual" and decision in ("yes", "no") and max_atr > 0 and atr_pct > max_atr:
+        decision = "wait"
+        reason = f"Volatilidad extrema (ATR={atr_pct:.3f}% > {max_atr:.3f}%). Pausando entrada en vela brusca."
 
     # Filtro universal de valor esperado: las estrategias de tendencia y
     # reversión tampoco pueden saltarse el edge mínimo configurado.

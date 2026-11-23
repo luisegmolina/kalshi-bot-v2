@@ -676,6 +676,13 @@
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5">
+              <label class="text-xs font-medium text-slate-300">ATR Máximo (%, 0=Off)</label>
+              <button type="button" data-rich-help="max_atr_pct" class="help-btn">?</button>
+            </div>
+            <input type="number" step="any" name="max_atr_pct" value="{{ '%.4g'|format((cfg.max_atr_pct if cfg.max_atr_pct is not none else 0.35)|float) }}" min="0" max="5.0" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
+          </div>
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
               <label class="text-xs font-medium text-slate-300">Escaneo (segundos)</label>
               <button type="button" class="help-btn" onclick="openHelp('poll_interval_sec')">?</button>
             </div>
@@ -786,6 +793,10 @@
           <div>
             <div class="flex items-center justify-between mb-1.5"><label class="block text-xs font-medium text-slate-300">Límite Pérdida Diaria ($ USD, 0=Off)</label><button type="button" data-rich-help="max_daily_loss_usd" class="w-4 h-4 rounded-full bg-sky-500/20 hover:bg-sky-500/40 text-sky-300 text-[10px] font-bold flex items-center justify-center cursor-pointer transition">?</button></div>
             <input type="number" step="any" min="0" name="max_daily_loss_usd" value="{{ cfg.max_daily_loss_usd or 20 }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
+          </div>
+          <div>
+            <div class="flex items-center justify-between mb-1.5"><label class="block text-xs font-medium text-slate-300">Meta Ganancia Diaria ($ USD, 0=Off)</label><button type="button" data-rich-help="max_daily_profit_usd" class="w-4 h-4 rounded-full bg-sky-500/20 hover:bg-sky-500/40 text-sky-300 text-[10px] font-bold flex items-center justify-center cursor-pointer transition">?</button></div>
+            <input type="number" step="any" min="0" name="max_daily_profit_usd" value="{{ cfg.max_daily_profit_usd or 0 }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5"><label class="block text-xs font-medium text-slate-300">Cooldown tras cierre (segundos)</label><button type="button" data-rich-help="reentry_cooldown_sec" class="w-4 h-4 rounded-full bg-sky-500/20 hover:bg-sky-500/40 text-sky-300 text-[10px] font-bold flex items-center justify-center cursor-pointer transition">?</button></div>
@@ -2575,7 +2586,8 @@
               '<div class="rounded-xl bg-slate-950/70 border border-white/10 p-3"><div class="text-slate-400">Profit Factor</div><div id="anProfitFactor" class="font-display font-bold text-base mt-0.5 text-emerald-300">0.00</div></div>' +
               '<div class="rounded-xl bg-slate-950/70 border border-white/10 p-3"><div class="text-slate-400">Racha Máx. SL</div><div id="anMaxStreak" class="font-display font-bold text-base mt-0.5 text-amber-300">0</div></div>' +
             '</div>' +
-            '<div id="anEquitySvg" class="mt-3 h-16 w-full rounded-xl bg-slate-950/60 border border-white/5 flex items-center justify-center text-[11px] text-slate-500">Esperando cierres registrados para graficar curva de equity...</div>';
+            '<div id="anEquitySvg" class="mt-3 h-16 w-full rounded-xl bg-slate-950/60 border border-white/5 flex items-center justify-center text-[11px] text-slate-500">Esperando cierres registrados para graficar curva de equity...</div>' +
+            '<div id="anBreakdownBox" class="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px]"></div>';
           tradesCard.parentElement.insertBefore(card, tradesCard);
         }
       }
@@ -2600,6 +2612,20 @@
           const ms = document.getElementById("anMaxStreak");
           if (pf) pf.textContent = Number(a.profit_factor || 0).toFixed(2);
           if (ms) ms.textContent = String(a.max_loss_streak || 0);
+          const bd = document.getElementById("anBreakdownBox");
+          if (bd) {
+            const strats = Array.isArray(a.by_strategy) ? a.by_strategy : [];
+            const hours = Array.isArray(a.by_hour) ? a.by_hour : [];
+            const sHtml = strats.length
+              ? strats.map(s => `<div class="flex items-center justify-between py-1 border-b border-white/5"><span>${s.name} <span class="text-slate-500">(${s.wins}/${s.trades})</span></span><span class="font-mono font-bold ${s.pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmt(s.pnl)}</span></div>`).join("")
+              : '<div class="text-slate-500 py-1">Sin cierres por estrategia todavía.</div>';
+            const hHtml = hours.length
+              ? hours.map(h => `<div class="flex items-center justify-between py-1 border-b border-white/5"><span class="font-mono">${h.hour} <span class="text-slate-500">(${h.wins}/${h.trades})</span></span><span class="font-mono font-bold ${h.pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmt(h.pnl)}</span></div>`).join("")
+              : '<div class="text-slate-500 py-1">Sin cierres por hora todavía.</div>';
+            bd.innerHTML =
+              '<div class="rounded-xl bg-slate-950/60 border border-white/10 p-3"><div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-1.5">🧠 Rendimiento por Estrategia</div>' + sHtml + '</div>' +
+              '<div class="rounded-xl bg-slate-950/60 border border-white/10 p-3 max-h-40 overflow-y-auto"><div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-1.5">🕒 Rendimiento por Hora Local</div>' + hHtml + '</div>';
+          }
 
           const svgBox = document.getElementById("anEquitySvg");
           const pts = a.equity_curve || [];
@@ -2640,6 +2666,7 @@
           use_kelly: 0,
           kelly_fraction: 0.15,
           min_atr_pct: 0.04,
+          max_atr_pct: 0.35,
           poll_seconds: 5,
           rsi_overbought: 73,
           rsi_oversold: 27,
@@ -2653,6 +2680,7 @@
           take_profit_cents: 15,
           stop_loss_cents: 15,
           max_daily_loss_usd: 3,
+          max_daily_profit_usd: 0,
           reentry_cooldown_sec: 90,
           maker_entry: 0,
           maker_timeout_sec: 12,
@@ -2666,6 +2694,7 @@
           use_kelly: 1,
           kelly_fraction: 0.15,
           min_atr_pct: 0.045,
+          max_atr_pct: 0.35,
           poll_seconds: 5,
           rsi_overbought: 74,
           rsi_oversold: 26,
@@ -2679,6 +2708,7 @@
           take_profit_cents: 14,
           stop_loss_cents: 18,
           max_daily_loss_usd: 10,
+          max_daily_profit_usd: 0,
           reentry_cooldown_sec: 120,
           maker_entry: 1,
           maker_timeout_sec: 14,
@@ -2692,6 +2722,7 @@
           use_kelly: 1,
           kelly_fraction: 0.15,
           min_atr_pct: 0.05,
+          max_atr_pct: 0.35,
           poll_seconds: 5,
           rsi_overbought: 74,
           rsi_oversold: 26,
@@ -2705,6 +2736,7 @@
           take_profit_cents: 15,
           stop_loss_cents: 10,
           max_daily_loss_usd: 10,
+          max_daily_profit_usd: 0,
           reentry_cooldown_sec: 90,
           maker_entry: 0,
           maker_timeout_sec: 12,
@@ -2718,6 +2750,7 @@
           use_kelly: 1,
           kelly_fraction: 0.25,
           min_atr_pct: 0.04,
+          max_atr_pct: 0.35,
           poll_seconds: 5,
           rsi_overbought: 72,
           rsi_oversold: 28,
@@ -2731,6 +2764,7 @@
           take_profit_cents: 16,
           stop_loss_cents: 12,
           max_daily_loss_usd: 20,
+          max_daily_profit_usd: 0,
           reentry_cooldown_sec: 60,
           maker_entry: 0,
           maker_timeout_sec: 12,
@@ -2744,6 +2778,7 @@
           use_kelly: 1,
           kelly_fraction: 0.30,
           min_atr_pct: 0.035,
+          max_atr_pct: 0.35,
           poll_seconds: 4,
           rsi_overbought: 70,
           rsi_oversold: 30,
@@ -2757,6 +2792,7 @@
           take_profit_cents: 12,
           stop_loss_cents: 10,
           max_daily_loss_usd: 25,
+          max_daily_profit_usd: 0,
           reentry_cooldown_sec: 45,
           maker_entry: 0,
           maker_timeout_sec: 10,
@@ -2770,6 +2806,7 @@
           use_kelly: 0,
           kelly_fraction: 0.25,
           min_atr_pct: 0.04,
+          max_atr_pct: 0.35,
           poll_seconds: 4,
           rsi_overbought: 72,
           rsi_oversold: 28,
@@ -2783,6 +2820,7 @@
           take_profit_cents: 15,
           stop_loss_cents: 15,
           max_daily_loss_usd: 20,
+          max_daily_profit_usd: 0,
           reentry_cooldown_sec: 45,
           maker_entry: 0,
           maker_timeout_sec: 12,
@@ -2796,6 +2834,7 @@
           use_kelly: 1,
           kelly_fraction: 0.25,
           min_atr_pct: 0.04,
+          max_atr_pct: 0.35,
           poll_seconds: 5,
           rsi_overbought: 72,
           rsi_oversold: 28,
@@ -2809,6 +2848,7 @@
           take_profit_cents: 16,
           stop_loss_cents: 14,
           max_daily_loss_usd: 20,
+          max_daily_profit_usd: 0,
           reentry_cooldown_sec: 60,
           maker_entry: 0,
           maker_timeout_sec: 12,
@@ -2822,6 +2862,7 @@
           use_kelly: 1,
           kelly_fraction: 0.25,
           min_atr_pct: 0.04,
+          max_atr_pct: 0.35,
           poll_seconds: 5,
           rsi_overbought: 78,
           rsi_oversold: 22,
@@ -2835,6 +2876,7 @@
           take_profit_cents: 35,
           stop_loss_cents: 25,
           max_daily_loss_usd: 20,
+          max_daily_profit_usd: 0,
           reentry_cooldown_sec: 90,
           maker_entry: 0,
           maker_timeout_sec: 12,
@@ -2848,6 +2890,7 @@
           use_kelly: 1,
           kelly_fraction: 0.25,
           min_atr_pct: 0.04,
+          max_atr_pct: 0.35,
           poll_seconds: 5,
           rsi_overbought: 72,
           rsi_oversold: 28,
@@ -2861,6 +2904,7 @@
           take_profit_cents: 15,
           stop_loss_cents: 12,
           max_daily_loss_usd: 20,
+          max_daily_profit_usd: 0,
           reentry_cooldown_sec: 60,
           maker_entry: 1,
           maker_timeout_sec: 14,
@@ -2874,6 +2918,7 @@
           use_kelly: 1,
           kelly_fraction: 0.25,
           min_atr_pct: 0.04,
+          max_atr_pct: 0.35,
           poll_seconds: 5,
           rsi_overbought: 72,
           rsi_oversold: 28,
@@ -2887,6 +2932,7 @@
           take_profit_cents: 15,
           stop_loss_cents: 11,
           max_daily_loss_usd: 30,
+          max_daily_profit_usd: 0,
           reentry_cooldown_sec: 60,
           maker_entry: 0,
           maker_timeout_sec: 12,
@@ -2900,6 +2946,7 @@
           use_kelly: 1,
           kelly_fraction: 0.30,
           min_atr_pct: 0.04,
+          max_atr_pct: 0.35,
           poll_seconds: 5,
           rsi_overbought: 72,
           rsi_oversold: 28,
@@ -2913,6 +2960,7 @@
           take_profit_cents: 16,
           stop_loss_cents: 12,
           max_daily_loss_usd: 45,
+          max_daily_profit_usd: 0,
           reentry_cooldown_sec: 60,
           maker_entry: 0,
           maker_timeout_sec: 12,
@@ -2926,6 +2974,7 @@
           use_kelly: 1,
           kelly_fraction: 0.32,
           min_atr_pct: 0.04,
+          max_atr_pct: 0.35,
           poll_seconds: 4,
           rsi_overbought: 71,
           rsi_oversold: 29,
@@ -2939,6 +2988,7 @@
           take_profit_cents: 16,
           stop_loss_cents: 12,
           max_daily_loss_usd: 65,
+          max_daily_profit_usd: 0,
           reentry_cooldown_sec: 50,
           maker_entry: 0,
           maker_timeout_sec: 12,
@@ -2952,6 +3002,7 @@
           use_kelly: 1,
           kelly_fraction: 0.35,
           min_atr_pct: 0.045,
+          max_atr_pct: 0.35,
           poll_seconds: 4,
           rsi_overbought: 71,
           rsi_oversold: 29,
@@ -2965,6 +3016,7 @@
           take_profit_cents: 18,
           stop_loss_cents: 13,
           max_daily_loss_usd: 95,
+          max_daily_profit_usd: 0,
           reentry_cooldown_sec: 45,
           maker_entry: 0,
           maker_timeout_sec: 12,
@@ -2978,6 +3030,7 @@
           use_kelly: 1,
           kelly_fraction: 0.38,
           min_atr_pct: 0.045,
+          max_atr_pct: 0.35,
           poll_seconds: 4,
           rsi_overbought: 70,
           rsi_oversold: 30,
@@ -2991,6 +3044,7 @@
           take_profit_cents: 18,
           stop_loss_cents: 14,
           max_daily_loss_usd: 135,
+          max_daily_profit_usd: 0,
           reentry_cooldown_sec: 45,
           maker_entry: 0,
           maker_timeout_sec: 12,
@@ -3004,6 +3058,7 @@
           use_kelly: 1,
           kelly_fraction: 0.25,
           min_atr_pct: 0.04,
+          max_atr_pct: 0.35,
           poll_seconds: 5,
           rsi_overbought: 72,
           rsi_oversold: 28,
@@ -3017,6 +3072,7 @@
           take_profit_cents: 16,
           stop_loss_cents: 12,
           max_daily_loss_usd: 60,
+          max_daily_profit_usd: 0,
           reentry_cooldown_sec: 60,
           maker_entry: 0,
           maker_timeout_sec: 12,
@@ -3030,6 +3086,7 @@
           use_kelly: 1,
           kelly_fraction: 0.25,
           min_atr_pct: 0.045,
+          max_atr_pct: 0.35,
           poll_seconds: 5,
           rsi_overbought: 72,
           rsi_oversold: 28,
@@ -3043,6 +3100,7 @@
           take_profit_cents: 16,
           stop_loss_cents: 12,
           max_daily_loss_usd: 110,
+          max_daily_profit_usd: 0,
           reentry_cooldown_sec: 60,
           maker_entry: 0,
           maker_timeout_sec: 12,
@@ -3056,6 +3114,7 @@
           use_kelly: 1,
           kelly_fraction: 0.25,
           min_atr_pct: 0.045,
+          max_atr_pct: 0.35,
           poll_seconds: 4,
           rsi_overbought: 72,
           rsi_oversold: 28,
@@ -3069,6 +3128,7 @@
           take_profit_cents: 16,
           stop_loss_cents: 12,
           max_daily_loss_usd: 150,
+          max_daily_profit_usd: 0,
           reentry_cooldown_sec: 60,
           maker_entry: 0,
           maker_timeout_sec: 12,
@@ -3082,6 +3142,7 @@
           use_kelly: 1,
           kelly_fraction: 0.25,
           min_atr_pct: 0.045,
+          max_atr_pct: 0.35,
           poll_seconds: 4,
           rsi_overbought: 72,
           rsi_oversold: 28,
@@ -3095,6 +3156,7 @@
           take_profit_cents: 16,
           stop_loss_cents: 12,
           max_daily_loss_usd: 200,
+          max_daily_profit_usd: 0,
           reentry_cooldown_sec: 60,
           maker_entry: 0,
           maker_timeout_sec: 12,
@@ -3108,6 +3170,7 @@
           use_kelly: 1,
           kelly_fraction: 0.25,
           min_atr_pct: 0.05,
+          max_atr_pct: 0.35,
           poll_seconds: 4,
           rsi_overbought: 72,
           rsi_oversold: 28,
@@ -3121,6 +3184,7 @@
           take_profit_cents: 15,
           stop_loss_cents: 12,
           max_daily_loss_usd: 250,
+          max_daily_profit_usd: 0,
           reentry_cooldown_sec: 60,
           maker_entry: 0,
           maker_timeout_sec: 12,
@@ -3134,6 +3198,7 @@
           use_kelly: 1,
           kelly_fraction: 0.25,
           min_atr_pct: 0.05,
+          max_atr_pct: 0.35,
           poll_seconds: 4,
           rsi_overbought: 72,
           rsi_oversold: 28,
@@ -3147,6 +3212,7 @@
           take_profit_cents: 15,
           stop_loss_cents: 12,
           max_daily_loss_usd: 350,
+          max_daily_profit_usd: 0,
           reentry_cooldown_sec: 60,
           maker_entry: 0,
           maker_timeout_sec: 12,
@@ -3670,6 +3736,18 @@
           example: "Si compras a 40¢ con SL = 12¢, cuando el bid toca 28¢ el bot envía venta inmediata hasta 26¢ para cerrar al primer intento.",
           tip: "Recomendado: 10¢ a 12¢. Evita dejarlo en 0 salvo que operes montos mínimos a vencimiento."
         },
+        max_atr_pct: {
+          title: "🌋 ATR Máximo (%, 0=Off)",
+          desc: "Techo de volatilidad extrema. Si Bitcoin se mueve más que este porcentaje promedio por vela de 1m (noticias bruscas o latigazos), el bot pausa nuevas entradas para evitar spreads inflados y slippage fuerte.",
+          example: "Con 0.35%, si sale una noticia y BTC salta $400 por minuto, el bot espera a que se calme antes de entrar.",
+          tip: "Recomendado: 0.35% (o 0 para desactivar)."
+        },
+        max_daily_profit_usd: {
+          title: "🎯 Meta Ganancia Diaria ($ USD, 0=Off)",
+          desc: "Techo de ganancia neta diaria. Si tu PnL realizado del día alcanza este objetivo, el bot activa automáticamente el modo 'Solo Cerrar' y te envía una alerta push para asegurar tu día verde.",
+          example: "Con 30, al llegar a +$30.00 netos hoy, deja de abrir compras nuevas pero termina de gestionar las posiciones abiertas.",
+          tip: "Útil para asegurar rachas buenas (0 = sin techo)."
+        },
         max_daily_loss_usd: {
           title: "🛑 Límite Pérdida Diaria ($ USD, 0=Off)",
           desc: "Freno de emergencia basado en tu PnL neto realizado del día. Si tus pérdidas netas alcanzan este monto, el bot pausa compras nuevas y te envía una alerta push al celular.",
@@ -3716,6 +3794,8 @@
 
       const TEXT_MAP = [
         ["límite pérdida diaria", "max_daily_loss_usd"],
+        ["meta ganancia diaria", "max_daily_profit_usd"],
+        ["atr máximo", "max_atr_pct"],
         ["cooldown tras cierre", "reentry_cooldown_sec"],
         ["entrada maker pasiva", "maker_entry"],
         ["timeout orden maker", "maker_timeout_sec"],
@@ -4726,7 +4806,7 @@
             ? "border-rose-400/40 bg-rose-500/15 text-rose-200"
             : "border-emerald-400/40 bg-emerald-500/15 text-emerald-200");
         banner.innerHTML = `
-          <span>${isErr ? "⚠️" : "✅"} ${msg.replace(/</g, "<")}</span>
+          <span>${isErr ? "⚠️" : "✅"} ${escHtml(msg)}</span>
           <button type="button" onclick="this.parentElement.remove()" class="px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-white cursor-pointer">✕</button>
         `;
         container.insertBefore(banner, container.firstChild);

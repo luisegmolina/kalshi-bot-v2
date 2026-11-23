@@ -37,7 +37,9 @@ DEFAULT_CONFIG = {
     "use_kelly": 1,
     "kelly_fraction": 0.25,
     "min_atr_pct": 0.04,
+    "max_atr_pct": 0.35,
     "max_daily_loss_usd": 20.0,
+    "max_daily_profit_usd": 0.0,
     "reentry_cooldown_sec": 60,
     "maker_entry": 0,
     "maker_timeout_sec": 12,
@@ -123,7 +125,9 @@ def _create_config_table(conn):
             use_kelly INTEGER DEFAULT 1,
             kelly_fraction REAL DEFAULT 0.25,
             min_atr_pct REAL DEFAULT 0.04,
+            max_atr_pct REAL DEFAULT 0.35,
             max_daily_loss_usd REAL DEFAULT 20.0,
+            max_daily_profit_usd REAL DEFAULT 0.0,
             reentry_cooldown_sec INTEGER DEFAULT 60,
             maker_entry INTEGER DEFAULT 0,
             maker_timeout_sec INTEGER DEFAULT 12,
@@ -181,7 +185,9 @@ def init_db():
             _create_config_table(conn)
             existing_cfg_cols = {r["name"] for r in conn.execute("PRAGMA table_info(config)").fetchall()}
             migrations = {
+                "max_atr_pct": "REAL DEFAULT 0.35",
                 "max_daily_loss_usd": "REAL DEFAULT 20.0",
+                "max_daily_profit_usd": "REAL DEFAULT 0.0",
                 "reentry_cooldown_sec": "INTEGER DEFAULT 60",
                 "maker_entry": "INTEGER DEFAULT 0",
                 "maker_timeout_sec": "INTEGER DEFAULT 12",
@@ -700,7 +706,34 @@ def get_all_trades_for_csv(mode: str, limit: int = 2000, user_id: int = 1) -> li
         return [dict(r) for r in rows]
 
 
+def _classify_strategy_label(reason_txt: str) -> str:
+    txt = str(reason_txt or "").upper()
+    if "AUTÓMATA 15M" in txt or "AUTOMATA 15M" in txt:
+        return "Autómata 15m"
+    if "RONDA 15M" in txt:
+        return "Ganar Ronda"
+    if "CONFLUENCIA" in txt:
+        return "Pro Contexto"
+    if "MANUAL" in txt or "COPILOTO" in txt:
+        return "Manual"
+    if "HÍBRIDO" in txt or "HIBRIDO" in txt:
+        return "Auto Híbrido"
+    if "TENDENCIA" in txt:
+        return "Auto Tendencia"
+    if "SOBREVENTA" in txt or "SOBRECOMPRA" in txt:
+        return "Auto Reversión"
+    return "Otro"
+
+
 def get_analytics_summary(mode: str, user_id: int = 1) -> dict:
+    from zoneinfo import ZoneInfo
+
+    tz_name = (os.getenv("BOT_TIMEZONE") or "America/Chicago").strip()
+    try:
+        local_tz = ZoneInfo(tz_name)
+    except Exception:
+        local_tz = timezone.utc
+
     with _conn() as conn:
         rows = conn.execute(
             """SELECT created_at, ticker, side, pnl_usd, reason FROM trades
@@ -709,9 +742,24 @@ def get_analytics_summary(mode: str, user_id: int = 1) -> dict:
                ORDER BY id ASC""",
             (int(user_id), mode),
         ).fetchall()
+        entry_rows = conn.execute(
+            """SELECT ticker, reason FROM trades
+               WHERE user_id = ? AND LOWER(mode) = LOWER(?)
+               AND side NOT LIKE '%(%'
+               ORDER BY id ASC""",
+            (int(user_id), mode),
+        ).fetchall()
+
+    ticker_strat = {}
+    for er in entry_rows:
+        ticker_strat[er["ticker"]] = _classify_strategy_label(er["reason"])
+
     wins = losses = cur_loss_streak = max_loss_streak = 0
     gross_win = gross_loss = cum = 0.0
     curve = []
+    by_strat = {}
+    by_hour = {}
+
     for r in rows:
         p = _extract_pnl_usd(r)
         if p > 0:
@@ -725,9 +773,30 @@ def get_analytics_summary(mode: str, user_id: int = 1) -> dict:
             max_loss_streak = max(max_loss_streak, cur_loss_streak)
         cum = round(cum + p, 2)
         curve.append({"ts": (r["created_at"] or "")[11:19], "pnl": cum, "ticker": r["ticker"]})
+
+        s_lbl = ticker_strat.get(r["ticker"]) or _classify_strategy_label(r["reason"])
+        st_rec = by_strat.setdefault(s_lbl, {"name": s_lbl, "trades": 0, "wins": 0, "pnl": 0.0})
+        st_rec["trades"] += 1
+        if p > 0:
+            st_rec["wins"] += 1
+        st_rec["pnl"] = round(st_rec["pnl"] + p, 2)
+
+        try:
+            dt_utc = datetime.fromisoformat(str(r["created_at"]).replace("Z", "+00:00"))
+            h_lbl = f"{dt_utc.astimezone(local_tz).hour:02d}:00"
+        except Exception:
+            h_lbl = "??:00"
+        h_rec = by_hour.setdefault(h_lbl, {"hour": h_lbl, "trades": 0, "wins": 0, "pnl": 0.0})
+        h_rec["trades"] += 1
+        if p > 0:
+            h_rec["wins"] += 1
+        h_rec["pnl"] = round(h_rec["pnl"] + p, 2)
+
     total = wins + losses
     wr = round((wins / total) * 100.0, 1) if total > 0 else 0.0
     pf = round(gross_win / gross_loss, 2) if gross_loss > 0 else (round(gross_win, 2) if gross_win > 0 else 0.0)
+    strat_list = sorted(by_strat.values(), key=lambda x: x["pnl"], reverse=True)
+    hour_list = sorted(by_hour.values(), key=lambda x: x["hour"])
     return {
         "closed_trades": total,
         "wins": wins,
@@ -738,6 +807,8 @@ def get_analytics_summary(mode: str, user_id: int = 1) -> dict:
         "total_pnl": round(cum, 2),
         "today_pnl": get_today_realized_pnl(mode, user_id=user_id),
         "equity_curve": curve[-40:],
+        "by_strategy": strat_list,
+        "by_hour": hour_list,
     }
 
 

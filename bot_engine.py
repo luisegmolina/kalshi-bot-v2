@@ -101,6 +101,9 @@ class TradingBot:
         self.close_only = False
         self._consecutive_sl = 0
         self._loss_streak_pause_until = 0.0
+        self._last_kalshi_import_sync = 0.0
+        self._daily_profit_hit_day = ""
+        self._daily_loss_hit_day = ""
 
     def _get_client(self, cfg: dict):
         sig = (cfg.get("api_key_id"), cfg.get("private_key_pem"), cfg.get("mode"))
@@ -251,6 +254,24 @@ class TradingBot:
         log_event("TRADE", f"CIERRE MANUAL en {ticker}: {filled}x {side.upper()} @ {bid_cents}¢ | PnL {pnl_usd:+.2f} USD", user_id=self.user_id)
         return {"ok": True, "filled": filled, "price_cents": bid_cents, "pnl_usd": pnl_usd}
 
+    async def _sync_external_positions(self, client: KalshiClient, cfg: dict):
+        now_ts = time.time()
+        if now_ts - self._last_kalshi_import_sync < 25:
+            return
+        self._last_kalshi_import_sync = now_ts
+        ext_list = await client.get_open_positions(cfg.get("series_ticker") or "KXBTC15M")
+        for ep in ext_list:
+            tk = ep["ticker"]
+            if tk in self.open_positions:
+                continue
+            self.open_positions[tk] = {
+                "side": ep["side"],
+                "entry_cents": ep["entry_cents"],
+                "contracts": ep["contracts"],
+            }
+            save_position(cfg["mode"], tk, ep["side"], ep["entry_cents"], ep["contracts"], user_id=self.user_id)
+            log_event("INFO", f"Posición importada desde Kalshi: {ep['contracts']}x {ep['side'].upper()} en {tk} @ ~{ep['entry_cents']}¢ (TP/SL vigilado).", user_id=self.user_id)
+
     async def _sync_settlements(self, client: KalshiClient, cfg: dict):
         now_ts = time.time()
         if now_ts - self._last_settlement_sync < 60:
@@ -384,6 +405,7 @@ class TradingBot:
         self.last_market_info = f"{ticker} | Falta: {minutes_left:.1f}m | YES Ask: {yes_ask}¢ (Bid {yes_bid}¢) | NO Ask: {no_ask}¢ (Bid {no_bid}¢){spread_txt}"
         self.last_market_data = {"ticker": ticker, "minutes_left": round(minutes_left, 2), "yes_ask": yes_ask, "no_ask": no_ask, "yes_bid": yes_bid, "no_bid": no_bid}
 
+        await self._sync_external_positions(client, cfg)
         await self._manage_saved_positions(client, cfg, ticker, yes_bid, no_bid)
         await self._sync_settlements(client, cfg)
 
@@ -437,10 +459,23 @@ class TradingBot:
         if cooldown_s > 0 and (time.time() - self._last_close_ts.get(ticker, 0)) < cooldown_s:
             return
 
-        max_loss = float(cfg.get("max_daily_loss_usd", 20.0))
-        if max_loss > 0:
+        max_loss = float(cfg.get("max_daily_loss_usd", 20.0) or 0.0)
+        max_profit = float(cfg.get("max_daily_profit_usd", 0.0) or 0.0)
+        if max_loss > 0 or max_profit > 0:
             today_pnl = get_today_realized_pnl(cfg["mode"], user_id=self.user_id)
-            if today_pnl <= -abs(max_loss):
+            local_day_key = now_local.strftime("%Y-%m-%d")
+            if max_profit > 0 and today_pnl >= abs(max_profit):
+                if self._daily_profit_hit_day != local_day_key:
+                    self._daily_profit_hit_day = local_day_key
+                    self.close_only = True
+                    log_event("TRADE", f"🎯 Meta de ganancia diaria alcanzada (+${today_pnl:.2f} >= +${max_profit:.2f}): activado modo Solo Cerrar.", user_id=self.user_id)
+                    send_system_push_alert("🎯 Meta diaria alcanzada", f"PnL hoy +${today_pnl:.2f} USD. Modo Solo Cerrar activado automáticamente.", user_id=self.user_id)
+                return
+            if max_loss > 0 and today_pnl <= -abs(max_loss):
+                if self._daily_loss_hit_day != local_day_key:
+                    self._daily_loss_hit_day = local_day_key
+                    log_event("WARN", f"🛑 Límite de pérdida diaria alcanzado (${today_pnl:.2f} <= -${abs(max_loss):.2f}): nuevas compras pausadas.", user_id=self.user_id)
+                    send_system_push_alert("🛑 Límite de pérdida diaria", f"PnL hoy ${today_pnl:.2f} USD. Nuevas compras pausadas hasta mañana.", user_id=self.user_id)
                 return
 
         if get_market_trade_count(cfg["mode"], ticker, user_id=self.user_id) >= int(cfg["max_trades_per_market"]):
@@ -534,7 +569,7 @@ class TradingBot:
         if not pos:
             return
         is_auto = cfg.get("strategy_mode") == "smart_15m_automaton"
-        if is_auto and ticker and self.last_market_data.get("minutes_left") is not None:
+        if is_auto and ticker == self.last_market_data.get("ticker") and self.last_market_data.get("minutes_left") is not None:
             m_left = float(self.last_market_data["minutes_left"])
             if m_left <= 2.5:
                 tp = min(int(cfg.get("tp_cents", 0) or 0), 9) if int(cfg.get("tp_cents", 0) or 0) > 0 else 0
