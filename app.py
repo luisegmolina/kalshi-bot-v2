@@ -755,6 +755,7 @@ async def api_test_connection(request: Request, user: dict = Depends(get_current
 
 # ================= TERMINAL DE TRADING MANUAL v3.0 =================
 _COPILOT_CACHE: dict = {}
+_PAST_CACHE: dict = {}
 
 @app.get("/api/copilot/state")
 async def api_copilot_state(user: dict = Depends(get_current_user)):
@@ -841,10 +842,61 @@ async def api_copilot_state(user: dict = Depends(get_current_user)):
         except Exception:
             pass
 
+        import re as _re
+        target_price = None
+        close_time = None
+        if mkt:
+            close_time = mkt.get("close_time") or mkt.get("expiration_time")
+            for k_st in ("floor_strike", "cap_strike", "strike_price"):
+                if mkt.get(k_st) is not None:
+                    try:
+                        target_price = float(mkt.get(k_st))
+                        break
+                    except Exception:
+                        pass
+            if target_price is None:
+                txt_m = f"{mkt.get('title', '')} {mkt.get('subtitle', '')} {mkt.get('yes_sub_title', '')}"
+                m_st = _re.search(r"\$([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]+)?)", txt_m)
+                if m_st:
+                    try:
+                        target_price = float(m_st.group(1).replace(",", ""))
+                    except Exception:
+                        pass
+
+        s_up = series.upper()
+        asset_lbl = "ETH" if "ETH" in s_up else ("SOL" if "SOL" in s_up else ("XRP" if "XRP" in s_up else "BTC"))
+
+        past_key = (cfg.get("mode"), s_up)
+        past_cached = _PAST_CACHE.get(past_key)
+        if past_cached and (now - past_cached["ts"] < 30.0):
+            past_results = past_cached["data"]
+        else:
+            past_results = []
+            try:
+                from urllib.parse import urlencode as _urlencode
+                q_past = _urlencode({"series_ticker": series, "status": "settled", "limit": 12})
+                res_past = await client._request("GET", f"/trade-api/v2/markets?{q_past}")
+                settled_mkts = (res_past or {}).get("markets") or []
+                settled_mkts.sort(key=lambda m: m.get("close_time") or m.get("expiration_time") or "", reverse=True)
+                for sm in settled_mkts:
+                    r_val = str(sm.get("result") or "").lower()
+                    if r_val in ("yes", "no"):
+                        past_results.append(r_val)
+                    if len(past_results) >= 5:
+                        break
+                past_results.reverse()
+            except Exception:
+                pass
+            _PAST_CACHE[past_key] = {"ts": now, "data": past_results}
+
         payload = {
             "ok": True,
             "has_keys": True,
             "ticker": ticker,
+            "asset": asset_lbl,
+            "target_price": target_price,
+            "close_time": close_time,
+            "past_results": past_results,
             "yes_bid": yes_bid,
             "yes_ask": yes_ask,
             "no_bid": no_bid,
