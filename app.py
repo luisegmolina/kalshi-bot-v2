@@ -1537,3 +1537,20 @@ async def api_manual_cancel_all(request: Request, user: dict = Depends(get_curre
         return JSONResponse({"ok": True, "canceled": canceled})
     except Exception as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+
+
+@app.post("/api/backtest")
+async def api_backtest(request: Request, user: dict = Depends(get_current_user)):
+    from backtester import run_presets_backtest
+    cfg = get_config(user["id"])
+    body = await request.json()
+    series = str(body.get("series_ticker") or cfg.get("series_ticker") or "KXBTC15M").strip().upper()
+    if series not in {"KXBTC15M", "KXETH15M", "KXSOL15M", "KXXRP15M"}:
+        return JSONResponse({"ok": False, "error": "Serie inválida."}, status_code=400)
+    hours = max(4, min(48, int(body.get("hours") or 24)))
+    fixed_ct = max(0, min(10, int(body.get("contracts") if body.get("contracts") is not None else 1)))
+    try:
+        res = await run_presets_backtest(series, cfg, hours=hours, fixed_contracts=fixed_ct)
+        return JSONResponse(res)
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=400)

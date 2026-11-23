@@ -562,6 +562,60 @@
 
     <!-- TAB 5: Ajustes -->
     <div id="tab-ajustes" class="tab-panel hidden space-y-5 sm:space-y-6">
+    <!-- Simulador Backtest 24h (Datos Reales Coinbase) -->
+    <section id="backtestProCard" class="fade-up rounded-3xl border border-indigo-400/25 bg-gradient-to-br from-indigo-500/[0.08] via-slate-900/80 to-sky-500/[0.06] backdrop-blur-xl p-4 sm:p-5 shadow-xl space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="font-display text-sm sm:text-base font-bold text-white flex items-center gap-2">
+            🧪 Simulador / Backtest con Datos Reales (Coinbase 1m)
+          </h2>
+          <p class="text-[11px] text-slate-400 mt-0.5">Compara todos los perfiles + tu configuración actual sin arriesgar dinero real (incluye spread y comisiones Taker/Maker de Kalshi).</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <select id="btSeries" class="bg-slate-950/85 border border-white/15 rounded-xl px-2.5 py-2 text-xs font-mono text-white outline-none">
+            <option value="KXBTC15M" {{ 'selected' if cfg.series_ticker == 'KXBTC15M' }}>BTC 15m</option>
+            <option value="KXETH15M" {{ 'selected' if cfg.series_ticker == 'KXETH15M' }}>ETH 15m</option>
+            <option value="KXSOL15M" {{ 'selected' if cfg.series_ticker == 'KXSOL15M' }}>SOL 15m</option>
+            <option value="KXXRP15M" {{ 'selected' if cfg.series_ticker == 'KXXRP15M' }}>XRP 15m</option>
+          </select>
+          <select id="btHours" class="bg-slate-950/85 border border-white/15 rounded-xl px-2.5 py-2 text-xs text-white outline-none">
+            <option value="6">Últimas 6h</option>
+            <option value="12">Últimas 12h</option>
+            <option value="24" selected>Últimas 24h</option>
+          </select>
+          <select id="btContracts" class="bg-slate-950/85 border border-white/15 rounded-xl px-2.5 py-2 text-xs text-white outline-none">
+            <option value="1" selected>1 contrato fijo</option>
+            <option value="2">2 contratos fijos</option>
+            <option value="3">3 contratos fijos</option>
+            <option value="0">Tamaño nativo</option>
+          </select>
+          <button type="button" id="btnRunBacktest" onclick="ejecutarBacktest24h(this)" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-indigo-500 to-sky-500 hover:from-indigo-400 hover:to-sky-400 text-slate-950 font-bold text-xs shadow-md transition cursor-pointer">
+            ▶️ Simular Presets
+          </button>
+        </div>
+      </div>
+      <div id="btResultWrap" class="hidden space-y-2.5">
+        <div id="btSummaryBar" class="rounded-xl bg-slate-950/75 border border-white/10 px-3.5 py-2 text-xs text-slate-300 flex flex-wrap items-center justify-between gap-2"></div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="text-[10px] uppercase tracking-wider text-slate-400 border-b border-white/10">
+              <tr>
+                <th class="py-2 pr-2">Perfil</th>
+                <th class="py-2 pr-2 text-center">Trades</th>
+                <th class="py-2 pr-2 text-center">W / L (WR)</th>
+                <th class="py-2 pr-2 text-right">PnL Neto</th>
+                <th class="py-2 pr-2 text-right">Fees</th>
+                <th class="py-2 pr-2 text-right">PF</th>
+                <th class="py-2 pr-2 text-right">Max DD</th>
+                <th class="py-2 text-right">Acción</th>
+              </tr>
+            </thead>
+            <tbody id="btResultsBody"></tbody>
+          </table>
+        </div>
+        <p class="text-[10px] text-slate-500">Nota: simula libros sintéticos sobre velas reales de 1m de Coinbase; sirve para comparar perfiles bajo la volatilidad reciente y detectar sobre-operación, no garantiza fills idénticos en Live.</p>
+      </div>
+    </section>
     <!-- Formulario de Configuración -->
     <form action="/config" method="post" class="fade-up rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-5 sm:p-6 space-y-6 shadow-2xl shadow-black/40">
       <div class="border-b border-white/10 pb-4 flex flex-wrap items-center justify-between gap-2">
@@ -6158,5 +6212,74 @@
 </script>
 <!-- /I18N_ES_EN_ENGINE -->
 
+
+<!-- BACKTEST_SIMULATOR_JS -->
+<script>
+  window.cargarPresetDesdeBacktest = function(key) {
+    const sel = document.getElementById("presetSelector");
+    if (!sel) return;
+    sel.value = key;
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+    sel.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+
+  window.ejecutarBacktest24h = async function(btn) {
+    const series_ticker = document.getElementById("btSeries")?.value || "KXBTC15M";
+    const hours = parseInt(document.getElementById("btHours")?.value || "24", 10);
+    const contracts = parseInt(document.getElementById("btContracts")?.value || "1", 10);
+    const wrap = document.getElementById("btResultWrap");
+    const tbody = document.getElementById("btResultsBody");
+    const sbar = document.getElementById("btSummaryBar");
+    const orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = "⏳ Simulando...";
+    try {
+      const r = await fetch("/api/backtest", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ series_ticker, hours, contracts })
+      });
+      const d = await r.json();
+      if (!d.ok) {
+        if (typeof showToast === "function") showToast("⚠️ " + (d.error || "Error ejecutando backtest"), true);
+        return;
+      }
+      if (wrap) wrap.classList.remove("hidden");
+      if (sbar) {
+        const bestTxt = d.best_label ? `<strong class="text-emerald-300">${escHtml(d.best_label)}</strong>` : "—";
+        sbar.innerHTML = `<span>📊 <strong>${escHtml(d.series_ticker)}</strong> · ${d.blocks_count} bloques de 15m (${d.hours}h · ${d.candles_count} velas reales)</span><span>Mejor perfil: ${bestTxt}</span>`;
+      }
+      if (tbody && Array.isArray(d.results)) {
+        tbody.innerHTML = d.results.map((row, idx) => {
+          const pnlCls = row.net_pnl > 0 ? "text-emerald-400" : (row.net_pnl < 0 ? "text-rose-400" : "text-slate-300");
+          const pnlTxt = (row.net_pnl >= 0 ? "+$" : "-$") + Math.abs(row.net_pnl).toFixed(2);
+          const isBest = idx === 0 && row.net_pnl > 0;
+          const rowBg = isBest ? "bg-emerald-500/[0.07]" : (row.key === "current" ? "bg-sky-500/[0.06]" : "");
+          const actBtn = row.key !== "current"
+            ? `<button type="button" onclick="cargarPresetDesdeBacktest('${escHtml(row.key)}')" class="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 border border-emerald-400/30 text-[11px] font-bold cursor-pointer">Usar</button>`
+            : `<span class="text-[10px] text-sky-300 font-semibold">Actual</span>`;
+          const ex = row.exits || {};
+          const tip = `TP:${ex.TP||0} · SL:${ex.SL||0} · BE:${ex.BE||0} · TRAIL:${ex.TRAIL||0} · SETTLE:${ex.SETTLE||0} · Entrada media:${row.avg_entry}¢`;
+          return `<tr class="border-b border-white/5 hover:bg-white/[0.03] ${rowBg}" title="${escHtml(tip)}">
+            <td class="py-2.5 pr-2 font-semibold text-white whitespace-nowrap">${escHtml(row.label)}<div class="text-[10px] text-slate-500 font-mono">${escHtml(tip)}</div></td>
+            <td class="py-2.5 pr-2 text-center font-mono">${row.trades}</td>
+            <td class="py-2.5 pr-2 text-center font-mono">${row.wins}/${row.losses} <span class="text-slate-400">(${row.win_rate.toFixed(1)}%)</span></td>
+            <td class="py-2.5 pr-2 text-right font-mono font-bold ${pnlCls}">${pnlTxt}</td>
+            <td class="py-2.5 pr-2 text-right font-mono text-amber-300/90">$${row.fees_usd.toFixed(2)}</td>
+            <td class="py-2.5 pr-2 text-right font-mono">${row.profit_factor.toFixed(2)}</td>
+            <td class="py-2.5 pr-2 text-right font-mono text-rose-300/80">-$${row.max_drawdown.toFixed(2)}</td>
+            <td class="py-2.5 text-right">${actBtn}</td>
+          </tr>`;
+        }).join("");
+      }
+      if (typeof showToast === "function") showToast(`✅ Simulación completada (${d.blocks_count} bloques reales)`);
+    } catch (_) {
+      if (typeof showToast === "function") showToast("❌ Error de red ejecutando backtest", true);
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  };
+</script>
 </body>
 </html>
