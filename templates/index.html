@@ -166,6 +166,24 @@
       </div>
     </header>
 
+    <!-- Aviso Legal / Descargo de Responsabilidad -->
+    <div id="legalRiskBanner" class="fade-up rounded-3xl border-2 border-amber-400/50 bg-gradient-to-r from-rose-950/85 via-amber-950/75 to-rose-950/85 backdrop-blur-xl p-5 sm:p-6 shadow-2xl shadow-rose-950/40">
+      <div class="flex flex-col sm:flex-row items-start sm:items-center gap-4">
+        <div class="h-12 w-12 shrink-0 rounded-2xl bg-amber-400/20 border border-amber-400/40 flex items-center justify-center text-2xl">
+          ⚠️
+        </div>
+        <div class="space-y-1.5">
+          <h2 class="font-display text-base sm:text-lg font-extrabold tracking-wide uppercase text-amber-300">
+            AVISO IMPORTANTE · USE ESTA WEB BAJO SU PROPIO RIESGO
+          </h2>
+          <p class="text-xs sm:text-sm text-amber-100/90 leading-relaxed">
+            <strong>No nos hacemos responsables por el uso de esta plataforma ni por pérdidas económicas, fallos técnicos, desconexiones, errores de ejecución o decisiones de trading.</strong>
+            El trading automatizado y manual en mercados de predicción conlleva un alto riesgo de pérdida total del capital invertido. Esta herramienta se ofrece únicamente con fines informativos y tecnológicos, no constituye asesoría financiera y <strong>su uso es estrictamente bajo su propio riesgo y responsabilidad</strong>.
+          </p>
+        </div>
+      </div>
+    </div>
+
     <!-- Aviso ALLOW_LIVE_TRADING -->
     <div id="liveGuardBanner" class="{{ 'hidden' if (cfg.mode != 'live' or allow_live) else '' }} rounded-2xl border border-rose-500/40 bg-rose-500/15 px-4 py-3 text-xs text-rose-200 flex items-center justify-between gap-3">
       <div>

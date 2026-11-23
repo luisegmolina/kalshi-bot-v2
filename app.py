@@ -129,6 +129,9 @@ def _auth_page(title: str, action: str, btn_text: str, alt_link: str, alt_text: 
     </div>
     <button type="submit" class="w-full bg-gradient-to-r from-emerald-500 to-sky-500 hover:from-emerald-400 hover:to-sky-400 text-slate-950 font-bold text-sm py-3 rounded-xl transition cursor-pointer">{btn_text}</button>
     <p class="text-center text-xs text-slate-400"><a href="{alt_link}" class="text-sky-300 hover:underline">{alt_text}</a></p>
+    <div class="rounded-2xl border border-amber-400/40 bg-amber-500/10 p-3 text-[11px] text-amber-200 leading-relaxed text-center">
+      <strong>⚠️ USE BAJO SU PROPIO RIESGO:</strong> No nos hacemos responsables por el uso de esta web, fallos técnicos ni pérdidas financieras derivadas de su operación.
+    </div>
   </form>
 </body></html>"""
 
