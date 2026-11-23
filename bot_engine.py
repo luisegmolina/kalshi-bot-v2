@@ -340,7 +340,7 @@ class TradingBot:
         log_event("TRADE", f"CIERRE MANUAL en {ticker}: {filled}x {side.upper()} @ {exec_cents}¢ | PnL {pnl_usd:+.2f} USD", user_id=self.user_id)
         return {"ok": True, "filled": filled, "price_cents": exec_cents, "pnl_usd": pnl_usd}
 
-    async def _sync_external_positions(self, client: KalshiClient, cfg: dict):
+    async def _sync_external_positions(self, client: KalshiClient, cfg: dict, active_ticker: str = ""):
         now_ts = time.time()
         if now_ts - self._last_kalshi_import_sync < 15:
             return
@@ -350,6 +350,8 @@ class TradingBot:
             return
         for ep in ext_list:
             tk = ep["ticker"]
+            if active_ticker and tk != active_ticker:
+                continue
             cur = self.open_positions.get(tk)
             if cur:
                 same_side = str(cur.get("side", "")).lower() == ep["side"]
@@ -373,9 +375,10 @@ class TradingBot:
                 "side": ep["side"],
                 "entry_cents": ep["entry_cents"],
                 "contracts": ep["contracts"],
+                "external": True,
             }
             save_position(cfg["mode"], tk, ep["side"], ep["entry_cents"], ep["contracts"], user_id=self.user_id)
-            log_event("INFO", f"Posición importada desde Kalshi: {ep['contracts']}x {ep['side'].upper()} en {tk} @ ~{ep['entry_cents']}¢ (TP/SL vigilado).", user_id=self.user_id)
+            log_event("INFO", f"Posición externa detectada en Kalshi: {ep['contracts']}x {ep['side'].upper()} en {tk} @ ~{ep['entry_cents']}¢ (solo monitoreo, sin SL automático).", user_id=self.user_id)
 
     async def _sync_settlements(self, client: KalshiClient, cfg: dict):
         now_ts = time.time()
@@ -513,7 +516,7 @@ class TradingBot:
         self.last_market_info = f"{ticker} | Falta: {minutes_left:.1f}m | YES Ask: {yes_ask}¢ (Bid {yes_bid}¢) | NO Ask: {no_ask}¢ (Bid {no_bid}¢){spread_txt}"
         self.last_market_data = {"ticker": ticker, "minutes_left": round(minutes_left, 2), "yes_ask": yes_ask, "no_ask": no_ask, "yes_bid": yes_bid, "no_bid": no_bid}
 
-        await self._sync_external_positions(client, cfg)
+        await self._sync_external_positions(client, cfg, active_ticker=ticker)
         await self._manage_saved_positions(client, cfg, ticker, yes_bid, no_bid)
         await self._sync_settlements(client, cfg)
 
@@ -740,6 +743,8 @@ class TradingBot:
                 log_event("INFO", f"Posición {ticker} cerrada en Kalshi: removida del panel.", user_id=self.user_id)
                 return
 
+        if pos.get("external"):
+            return
         if tp <= 0 and sl <= 0:
             return
 

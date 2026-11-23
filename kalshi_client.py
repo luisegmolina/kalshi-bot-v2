@@ -246,17 +246,18 @@ class KalshiClient:
                 if series_up and not tk.upper().startswith(series_up):
                     continue
                 raw_pos = p.get("position") if p.get("position") is not None else p.get("position_fp", 0)
-                pos_val = int(float(raw_pos or 0))
-                if pos_val == 0:
+                pos_float = float(raw_pos or 0.0)
+                if abs(pos_float) < 1e-6:
                     continue
-                side = "yes" if pos_val > 0 else "no"
-                cnt = abs(pos_val)
+                side = "yes" if pos_float > 0 else "no"
+                cnt_float = abs(pos_float)
+                cnt = max(1, int(cnt_float))
                 exp_raw = p.get("market_exposure")
                 if exp_raw is not None:
-                    entry_cents = max(1, min(99, int(round(abs(float(exp_raw)) / max(1, cnt)))))
+                    entry_cents = max(1, min(99, int(round(abs(float(exp_raw)) / max(0.01, cnt_float)))))
                 else:
                     exp_d = p.get("market_exposure_dollars")
-                    entry_cents = max(1, min(99, int(round((abs(float(exp_d)) * 100.0) / max(1, cnt))))) if exp_d is not None else 50
+                    entry_cents = max(1, min(99, int(round((abs(float(exp_d)) * 100.0) / max(0.01, cnt_float))))) if exp_d is not None else 50
                 out.append({"ticker": tk, "side": side, "contracts": cnt, "entry_cents": entry_cents})
             return out
         except Exception:
