@@ -90,16 +90,17 @@
 </head>
 <body class="min-h-screen text-slate-100 p-2 sm:p-5 lg:p-7" style="background: radial-gradient(1100px 500px at 15% -10%, rgba(16,185,129,.14), transparent 60%), radial-gradient(900px 500px at 90% 0%, rgba(14,165,233,.14), transparent 55%), radial-gradient(700px 500px at 50% 110%, rgba(245,158,11,.08), transparent 60%), #04070f;">
   <div id="mainAppContainer" class="max-w-[1440px] mx-auto space-y-2 sm:space-y-4">
-    <!-- Aviso Legal / Cinta de Noticias -->
-    <div id="legalRiskBanner" class="legal-ticker-wrap flex items-center overflow-hidden rounded-xl border border-amber-400/35 bg-gradient-to-r from-rose-950/85 via-amber-950/75 to-rose-950/85 px-2.5 py-1.5 text-[11px] text-amber-100 shadow-md">
-      <span class="shrink-0 mr-2.5 px-2 py-0.5 rounded-md bg-amber-400/20 border border-amber-400/40 text-amber-300 font-bold text-[10px] tracking-wider uppercase">
-        ⚠️ Aviso
-      </span>
-      <div class="relative flex-1 overflow-hidden whitespace-nowrap">
-        <div class="legal-ticker-track">
-          <span class="pr-16 font-medium">⚠️ AVISO IMPORTANTE · USE ESTA WEB BAJO SU PROPIO RIESGO — No nos hacemos responsables por el uso de esta plataforma ni por pérdidas económicas, fallos técnicos, desconexiones, errores de ejecución o decisiones de trading. El trading automatizado y manual conlleva alto riesgo de pérdida total del capital invertido y no constituye asesoría financiera.</span>
-          <span class="pr-16 font-medium" aria-hidden="true">⚠️ AVISO IMPORTANTE · USE ESTA WEB BAJO SU PROPIO RIESGO — No nos hacemos responsables por el uso de esta plataforma ni por pérdidas económicas, fallos técnicos, desconexiones, errores de ejecución o decisiones de trading. El trading automatizado y manual conlleva alto riesgo de pérdida total del capital invertido y no constituye asesoría financiera.</span>
-        </div>
+    <!-- Barra Superior de Señal en Vivo (Reemplazo del aviso) -->
+    <div id="topSignalBanner" onclick="jumpToRadar()" title="Toca para ir a la Terminal de Trading" class="flex items-center justify-between gap-2 overflow-hidden rounded-xl border border-amber-400/40 bg-slate-950/90 px-3 py-2 text-xs font-semibold shadow-md transition-all cursor-pointer text-amber-300">
+      <div class="flex items-center gap-2 min-w-0">
+        <span id="topSignalDot" class="h-2.5 w-2.5 rounded-full bg-amber-400 animate-pulse shrink-0"></span>
+        <span id="topSignalBadge" class="font-display font-black tracking-wide uppercase text-xs sm:text-sm shrink-0">⏳ ESPERA</span>
+        <span class="text-slate-600 hidden sm:inline shrink-0">|</span>
+        <span id="topSignalReason" class="text-[11px] text-slate-400 truncate">Analizando mercado en vivo...</span>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0 text-[10px] text-slate-400 font-mono">
+        <span class="px-1.5 py-0.5 rounded bg-white/5 border border-white/10 uppercase font-bold text-sky-300">RADAR</span>
+        <span class="text-slate-500">▾</span>
       </div>
     </div>
 
@@ -853,12 +854,6 @@
       <p class="text-[11px] text-slate-600 mt-1">Kalshi Quant Pro v{{ app_version | default('3.0') }}</p>
     </footer>
 
-  </div>
-
-  <!-- Floating Mini Radar Signal Badge (Esquina superior derecha, sin tapar botones) -->
-  <div id="floatingSignalPill" onclick="jumpToRadar()" title="Toca para ir a la Terminal" class="fixed top-14 right-2 sm:top-16 sm:right-4 z-40 flex items-center gap-1 px-2.5 py-1 rounded-full border shadow-xl backdrop-blur-xl text-[10px] font-black uppercase tracking-wider cursor-pointer border-amber-400/50 bg-slate-950/90 text-amber-300 transition-all active:scale-95">
-    <span id="floatingSignalDot" class="h-2 w-2 rounded-full bg-amber-400 animate-pulse"></span>
-    <span id="floatingSignalText">ESPERA</span>
   </div>
 
   <!-- Modal de Ayuda Interactiva -->
@@ -2307,40 +2302,48 @@
 
         actualizarGraficaQuant(data);
 
-        // Sincronización en vivo garantizada de la pastilla flotante de señal
-        const fPill = document.getElementById("floatingSignalPill");
-        const fDot = document.getElementById("floatingSignalDot");
-        const fTxt = document.getElementById("floatingSignalText");
-        if (fPill && fDot && fTxt) {
+        // Sincronización en vivo del cartel superior de señal
+        const sBan = document.getElementById("topSignalBanner");
+        const sDot = document.getElementById("topSignalDot");
+        const sBad = document.getElementById("topSignalBadge");
+        const sRea = document.getElementById("topSignalReason");
+        if (sBan && sDot && sBad) {
           const a = data.analysis || {};
           const dec = a.decision || "wait";
           const openPos = Array.isArray(data.open_positions) ? data.open_positions : [];
           const curPos = openPos.find(p => p.ticker === (data.market_data?.ticker)) || openPos[0] || null;
 
           let isExitUrgent = false;
+          let exitDiff = 0;
           if (curPos) {
             const isYes = String(curPos.side).toLowerCase() === "yes";
-            if ((isYes && dec === "no") || (!isYes && dec === "yes")) {
+            const curBid = isYes ? (data.market_data?.yes_bid) : (data.market_data?.no_bid);
+            if (curBid != null) exitDiff = curBid - Number(curPos.entry_cents || 0);
+            if ((isYes && dec === "no") || (!isYes && dec === "yes") || exitDiff <= -10) {
               isExitUrgent = true;
             }
           }
 
           if (isExitUrgent) {
-            fPill.className = "fixed top-14 right-2 sm:top-16 sm:right-4 z-40 flex items-center gap-1 px-2.5 py-1 rounded-full border shadow-2xl backdrop-blur-xl text-[10px] font-black uppercase tracking-wider cursor-pointer border-rose-500 bg-rose-950 text-white animate-bounce shadow-rose-500/40";
-            fDot.className = "h-2 w-2 rounded-full bg-rose-400 animate-ping";
-            fTxt.textContent = "🚨 SAL AHORA";
+            sBan.className = "flex items-center justify-between gap-2 overflow-hidden rounded-xl border border-rose-500 bg-rose-950/90 px-3 py-2 text-xs font-semibold shadow-lg shadow-rose-950/50 transition-all cursor-pointer text-white animate-pulse";
+            sDot.className = "h-2.5 w-2.5 rounded-full bg-rose-400 animate-ping shrink-0";
+            sBad.textContent = "🚨 SAL AHORA";
+            if (sRea) sRea.textContent = (curPos ? (String(curPos.side).toUpperCase() + " x" + curPos.contracts) : "") + " | Señal contraria / riesgo detectado";
           } else if (dec === "yes") {
-            fPill.className = "fixed top-14 right-2 sm:top-16 sm:right-4 z-40 flex items-center gap-1 px-2.5 py-1 rounded-full border shadow-xl backdrop-blur-xl text-[10px] font-black uppercase tracking-wider cursor-pointer border-emerald-400/70 bg-emerald-950/90 text-emerald-300 shadow-emerald-500/20";
-            fDot.className = "h-2 w-2 rounded-full bg-emerald-400 animate-pulse";
-            fTxt.textContent = "🟢 UP";
+            sBan.className = "flex items-center justify-between gap-2 overflow-hidden rounded-xl border border-emerald-400/60 bg-emerald-950/90 px-3 py-2 text-xs font-semibold shadow-md shadow-emerald-950/40 transition-all cursor-pointer text-emerald-300";
+            sDot.className = "h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0";
+            sBad.textContent = "🟢 UP (SUBE)";
+            if (sRea) sRea.textContent = a.reason || "Ventaja matemática +EV alcista";
           } else if (dec === "no") {
-            fPill.className = "fixed top-14 right-2 sm:top-16 sm:right-4 z-40 flex items-center gap-1 px-2.5 py-1 rounded-full border shadow-xl backdrop-blur-xl text-[10px] font-black uppercase tracking-wider cursor-pointer border-rose-400/70 bg-rose-950/90 text-rose-300 shadow-rose-500/20";
-            fDot.className = "h-2 w-2 rounded-full bg-rose-400 animate-pulse";
-            fTxt.textContent = "🔴 DOWN";
+            sBan.className = "flex items-center justify-between gap-2 overflow-hidden rounded-xl border border-rose-400/60 bg-rose-950/90 px-3 py-2 text-xs font-semibold shadow-md shadow-rose-950/40 transition-all cursor-pointer text-rose-300";
+            sDot.className = "h-2.5 w-2.5 rounded-full bg-rose-400 animate-pulse shrink-0";
+            sBad.textContent = "🔴 DOWN (BAJA)";
+            if (sRea) sRea.textContent = a.reason || "Ventaja matemática +EV bajista";
           } else {
-            fPill.className = "fixed top-14 right-2 sm:top-16 sm:right-4 z-40 flex items-center gap-1 px-2.5 py-1 rounded-full border shadow-xl backdrop-blur-xl text-[10px] font-black uppercase tracking-wider cursor-pointer border-amber-400/50 bg-slate-950/90 text-amber-300";
-            fDot.className = "h-2 w-2 rounded-full bg-amber-400 animate-pulse";
-            fTxt.textContent = "⏳ ESPERA";
+            sBan.className = "flex items-center justify-between gap-2 overflow-hidden rounded-xl border border-amber-400/40 bg-slate-950/90 px-3 py-2 text-xs font-semibold shadow-md transition-all cursor-pointer text-amber-300";
+            sDot.className = "h-2.5 w-2.5 rounded-full bg-amber-400 animate-pulse shrink-0";
+            sBad.textContent = "⏳ ESPERA";
+            if (sRea) sRea.textContent = a.reason || "Analizando mercado en vivo...";
           }
         }
         if (typeof window._syncCopilotData === 'function') window._syncCopilotData(data);
