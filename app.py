@@ -488,6 +488,7 @@ async def api_live(user: dict = Depends(get_current_user)):
 
 @app.post("/config")
 async def update_config(
+    request: Request,
     user: dict = Depends(get_current_user),
     mode: str = Form(...),
     tp_cents: int = Form(0),

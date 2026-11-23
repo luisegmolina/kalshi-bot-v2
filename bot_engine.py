@@ -654,7 +654,10 @@ class TradingBot:
                 return
 
         current_bid = yes_bid if side == "yes" else no_bid
-        if current_bid is None or int(current_bid) <= 0:
+        if current_bid is None:
+            return
+        current_bid = int(current_bid)
+        if current_bid <= 1 or current_bid >= 99:
             return
         diff = current_bid - entry
         if diff >= 14 and not pos.get("trail_armed"):
@@ -676,8 +679,8 @@ class TradingBot:
             log_event("INFO", f"Break-Even activado en {ticker} (+{diff}¢): protegiendo entrada @ {entry}¢.", user_id=self.user_id)
 
         trail_hit = bool(pos.get("trail_armed")) and diff <= 6
-        be_hit = bool(pos.get("be_armed")) and not pos.get("trail_armed") and diff <= 0
-        if tp > 0 and diff >= tp:
+        be_hit = bool(pos.get("be_armed")) and not pos.get("trail_armed") and (0 <= diff <= 1)
+        if tp > 0 and diff >= tp and current_bid < 95:
             trigger = "TP"
         elif trail_hit:
             trigger = "TRAIL"
@@ -691,7 +694,7 @@ class TradingBot:
         if not trigger or (trigger == "SL" and int(current_bid) <= 2):
             return
 
-        if trigger in ("SL", "BE", "TRAIL"):
+        if trigger in ("SL", "TRAIL"):
             sl_retries = int(pos.get("_sl_retries", 0))
             eff_slip = min(10, 2 + (sl_retries * 3))
         else:
