@@ -60,8 +60,10 @@ def _conn():
 
 
 def _fernet() -> Fernet:
-    raw_secret = (os.getenv("ENCRYPTION_KEY") or os.getenv("SECRET_KEY") or os.getenv("ADMIN_PASS") or "kalshi-default-secret").encode("utf-8")
-    key = base64.urlsafe_b64encode(hashlib.sha256(raw_secret).digest())
+    secret_str = (os.getenv("ENCRYPTION_KEY") or os.getenv("SECRET_KEY") or os.getenv("ADMIN_PASS") or "").strip()
+    if len(secret_str) < 12:
+        raise RuntimeError("Falta ENCRYPTION_KEY, SECRET_KEY o ADMIN_PASS (>=12 caracteres) para cifrar credenciales.")
+    key = base64.urlsafe_b64encode(hashlib.sha256(secret_str.encode("utf-8")).digest())
     return Fernet(key)
 
 

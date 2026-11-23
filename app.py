@@ -87,17 +87,35 @@ def _client_ip(request: Request) -> str:
 
 
 def _sign_session(user_id: int) -> str:
+    import time as _t
     uid_str = str(int(user_id))
-    sig = hmac.new(SECRET_KEY, f"session::{uid_str}".encode("utf-8"), hashlib.sha256).hexdigest()
-    return f"{uid_str}.{sig}"
+    exp = str(int(_t.time()) + 60 * 60 * 24 * 14)
+    u = get_user_by_id(int(user_id))
+    pw_tag = str((u or {}).get("password_hash") or "")[-12:]
+    payload = f"{uid_str}.{exp}"
+    sig = hmac.new(SECRET_KEY, f"session::{payload}::{pw_tag}".encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{payload}.{sig}"
 
 
 def _verify_session(cookie_val: str) -> int | None:
-    if not cookie_val or "." not in cookie_val:
+    import time as _t
+    if not cookie_val:
         return None
-    uid_str, sig = cookie_val.split(".", 1)
-    expected = hmac.new(SECRET_KEY, f"session::{uid_str}".encode("utf-8"), hashlib.sha256).hexdigest()
-    if hmac.compare_digest(sig, expected) and uid_str.isdigit():
+    parts = cookie_val.split(".")
+    if len(parts) != 3:
+        return None
+    uid_str, exp_str, sig = parts
+    if not (uid_str.isdigit() and exp_str.isdigit()):
+        return None
+    if int(exp_str) < int(_t.time()):
+        return None
+    u = get_user_by_id(int(uid_str))
+    if not u:
+        return None
+    pw_tag = str(u.get("password_hash") or "")[-12:]
+    payload = f"{uid_str}.{exp_str}"
+    expected = hmac.new(SECRET_KEY, f"session::{payload}::{pw_tag}".encode("utf-8"), hashlib.sha256).hexdigest()
+    if hmac.compare_digest(sig, expected):
         return int(uid_str)
     return None
 
@@ -555,6 +573,14 @@ async def update_config(
         raise HTTPException(422, "Fracción Kelly (0.05–0.50) o umbrales RSI inválidos.")
     if not (0 <= trade_start_hour <= 23 and 0 <= trade_end_hour <= 23):
         raise HTTPException(422, "Horario local inválido (0 a 23).")
+    if not (0 <= tp_cents <= 90 and 0 <= sl_cents <= 90):
+        raise HTTPException(422, "TP/SL fuera de rango (0 a 90¢).")
+    if not (1 <= min_edge_cents <= 40 and 1 <= max_spread_cents <= 30):
+        raise HTTPException(422, "Edge mínimo (1–40¢) o Spread máximo (1–30¢) inválido.")
+    if not (0.005 <= min_atr_pct <= 2.0) or not (0.0 <= max_atr_pct <= 5.0):
+        raise HTTPException(422, "Rango de ATR inválido.")
+    if not (4 <= maker_timeout_sec <= 30 and 0 <= reentry_cooldown_sec <= 900):
+        raise HTTPException(422, "Timeout Maker (4–30s) o Cooldown (0–900s) inválido.")
     current = get_config(user["id"])
     save_config({
         "tp_cents": tp_cents, "sl_cents": sl_cents, "mode": mode,
@@ -574,7 +600,13 @@ async def update_config(
     }, user_id=user["id"])
     from database import get_open_positions as _get_open_pos
     _COPILOT_CACHE.pop(user["id"], None)
-    bot_manager.get_bot(user["id"]).open_positions = _get_open_pos(mode, user_id=user["id"])
+    b_cfg = bot_manager.get_bot(user["id"])
+    if current.get("mode") != mode and b_cfg.running:
+        b_cfg.stop(f"Bot detenido por cambio de modo ({current.get('mode')} -> {mode}).")
+    if current.get("series_ticker") != series_ticker.upper().strip() or current.get("mode") != mode:
+        b_cfg.last_analysis = None
+        b_cfg.last_market_data = {}
+    b_cfg.open_positions = _get_open_pos(mode, user_id=user["id"])
     record_audit(
         user["id"],
         user["email"],
@@ -949,7 +981,8 @@ async def api_copilot_state(user: dict = Depends(get_current_user)):
             "book": {"yes": yes_levels, "no": no_levels},
             "orders": resting_orders,
         }
-        _COPILOT_CACHE[uid] = {"ts": now, "data": payload}
+        if ticker:
+            _COPILOT_CACHE[uid] = {"ts": now, "data": payload}
         return JSONResponse(payload)
     except Exception as e:
         return JSONResponse({"ok": False, "error": str(e), "orders": [], "book": {"yes": [], "no": []}})
@@ -1053,6 +1086,8 @@ def _record_manual_db(uid: int, level: str, message: str, trade_row: dict = None
                     new_ct = old_ct + add_ct
                     cur["contracts"] = new_ct
                     cur["entry_cents"] = int(round((old_ct * old_px + add_ct * px) / max(1, new_ct)))
+                    cur["trail_armed"] = False
+                    cur["be_armed"] = False
                 else:
                     bot.open_positions[tk] = {
                         "ticker": tk,
@@ -1080,12 +1115,13 @@ async def api_manual_order(request: Request, user: dict = Depends(get_current_us
     if side not in ("yes", "no"):
         return JSONResponse({"ok": False, "error": "Lado inválido (yes/no)."}, status_code=400)
 
-    order_type = str(body.get("order_type", "ioc")).lower()
-    contracts = max(1, min(100, int(body.get("contracts", 1))))
-    limit_cents = body.get("limit_cents")
-    auto_tp = int(body.get("auto_tp_cents") or 0)
-
     try:
+        order_type = str(body.get("order_type", "ioc")).lower()
+        if order_type not in ("ioc", "limit"):
+            return JSONResponse({"ok": False, "error": "Tipo de orden inválido."}, status_code=400)
+        contracts = max(1, min(100, int(body.get("contracts") or 1)))
+        limit_cents = body.get("limit_cents")
+        auto_tp = max(0, min(80, int(body.get("auto_tp_cents") or 0)))
         client = bot_manager.get_bot(user["id"])._get_client(cfg)
         series = (cfg.get("series_ticker") or "KXBTC15M").strip()
         mkts = await client.get_open_markets(series) or []
@@ -1145,28 +1181,20 @@ async def api_manual_order(request: Request, user: dict = Depends(get_current_us
         if filled > 0:
             avg_raw = order_obj.get("average_fill_price")
             try:
-                avg_book = int(round(float(avg_raw) * 100)) if avg_raw is not None else None
-            except Exception:
-                avg_book = None
-            if avg_book is not None:
-                price = max(1, min(99, (100 - avg_book) if side == "no" else avg_book))
-
-        tp_placed = None
-        tp_order_id = None
-        if auto_tp > 0 and filled > 0:
-            tp_price = min(99, int(price) + auto_tp)
-            try:
-                tp_res = await client.place_resting_sell_order(ticker, side, filled, tp_price)
-                tp_placed = tp_price
-                tp_order_id = (tp_res or {}).get("order_id")
+                if avg_raw is not None and str(avg_raw).strip() != "":
+                    val_f = float(avg_raw)
+                    avg_book = int(round(val_f * 100)) if val_f <= 1.0 else int(round(val_f))
+                    if 1 <= avg_book <= 99:
+                        price = max(1, min(99, (100 - avg_book) if side == "no" else avg_book))
             except Exception:
                 pass
 
         _COPILOT_CACHE.pop(user["id"], None)
-        record_audit(user["id"], user["email"], "MANUAL_ORDER", target=ticker, details=f"{order_type.upper()} {contracts}x {side.upper()} @ {price}¢ (filled={filled}, tp={tp_placed})", ip_address=_client_ip(request))
         mode_str = str(cfg.get("mode", "demo")).lower()
         mode_lbl = "REAL" if mode_str == "live" else "DEMO"
         cost_usd_val = round(((filled if filled > 0 else contracts) * int(price)) / 100.0, 2)
+        tp_placed = None
+        tp_order_id = None
         if filled > 0:
             log_msg = f"COMPRA {mode_lbl} {filled}x {side.upper()} en {ticker} @ {int(price)}¢ (${cost_usd_val:.2f}) | Manual {order_type.upper()}"
             _record_manual_db(
@@ -1192,17 +1220,29 @@ async def api_manual_order(request: Request, user: dict = Depends(get_current_us
                     "contracts": filled,
                 },
             )
-            if tp_placed:
+            if auto_tp > 0:
                 bot_cur = bot_manager.get_bot(user["id"])
-                if ticker in bot_cur.open_positions and tp_order_id:
-                    bot_cur.open_positions[ticker]["tp_order_id"] = tp_order_id
-                    bot_cur.open_positions[ticker]["tp_price"] = tp_placed
-                    from database import save_position as _save_pos
-                    p_mem = bot_cur.open_positions[ticker]
-                    _save_pos(mode_str, ticker, p_mem["side"], p_mem["entry_cents"], p_mem["contracts"], user_id=user["id"], tp_order_id=tp_order_id, tp_price=tp_placed)
-                _record_manual_db(user["id"], "INFO", f"TP Maker colocado en libro: {filled}x {side.upper()} en {ticker} @ {tp_placed}¢")
+                p_mem = bot_cur.open_positions.get(ticker)
+                if p_mem and p_mem.get("tp_order_id"):
+                    await client.cancel_order(p_mem.pop("tp_order_id"))
+                tp_qty = int(p_mem["contracts"]) if p_mem else filled
+                tp_base = int(p_mem["entry_cents"]) if p_mem else int(price)
+                tp_price = min(99, tp_base + auto_tp)
+                try:
+                    tp_res = await client.place_resting_sell_order(ticker, side, tp_qty, tp_price)
+                    tp_placed = tp_price
+                    tp_order_id = (tp_res or {}).get("order_id")
+                    if p_mem and tp_order_id:
+                        p_mem["tp_order_id"] = tp_order_id
+                        p_mem["tp_price"] = tp_placed
+                        from database import save_position as _save_pos
+                        _save_pos(mode_str, ticker, p_mem["side"], p_mem["entry_cents"], p_mem["contracts"], user_id=user["id"], tp_order_id=tp_order_id, tp_price=tp_placed)
+                    _record_manual_db(user["id"], "INFO", f"TP Maker colocado en libro: {tp_qty}x {side.upper()} en {ticker} @ {tp_placed}¢")
+                except Exception:
+                    pass
         else:
             _record_manual_db(user["id"], "INFO", f"Orden Limit Maker colocada: {contracts}x {side.upper()} en {ticker} @ {int(price)}¢ (pendiente en libro)")
+        record_audit(user["id"], user["email"], "MANUAL_ORDER", target=ticker, details=f"{order_type.upper()} {contracts}x {side.upper()} @ {price}¢ (filled={filled}, tp={tp_placed})", ip_address=_client_ip(request))
         return JSONResponse({
             "ok": True,
             "ticker": ticker,

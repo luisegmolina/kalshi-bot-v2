@@ -2150,13 +2150,13 @@
       }
 
       const bFair = document.getElementById("qBadgeFair");
-      if (bFair && fairYes != null) bFair.textContent = "Fair YES: " + Number(fairYes).toFixed(1) + "¢";
+      if (bFair) bFair.textContent = fairYes != null ? ("Fair YES: " + Number(fairYes).toFixed(1) + "¢") : "Fair YES: --";
       const bRsi = document.getElementById("qBadgeRsi");
       if (bRsi && rsi != null) bRsi.textContent = "RSI: " + Number(rsi).toFixed(1);
       const bAtr = document.getElementById("qBadgeAtr");
-      if (bAtr && atr != null) bAtr.textContent = "ATR: " + Number(atr).toFixed(3) + "%";
+      if (bAtr) bAtr.textContent = atr != null ? ("ATR: " + Number(atr).toFixed(3) + "%") : "ATR: --";
       const bSp = document.getElementById("qBadgeSpread");
-      if (bSp && spread != null) bSp.textContent = "Spread: " + Number(spread) + "¢";
+      if (bSp) bSp.textContent = spread != null ? ("Spread: " + Number(spread) + "¢") : "Spread: --";
     }
 
     async function refrescarEnVivo() {
@@ -2287,6 +2287,10 @@
               '</div>' +
             '</div>' +
             '<p class="text-xs text-slate-400 mt-4 leading-relaxed"><span class="text-slate-200 font-semibold">Lectura:</span> ' + escHtml(a.reason) + '</p>';
+        } else if (analysisBox) {
+          analysisBox.innerHTML = '<div class="rounded-2xl border border-dashed border-white/15 bg-slate-950/50 p-6 text-center"><p class="text-xs sm:text-sm text-slate-400">' +
+            (data.running ? 'Calculando nuevo análisis en vivo...' : 'Bot detenido · Pulsa <strong>Iniciar</strong> arriba para activar el radar de señales en vivo.') +
+            '</p></div>';
         }
 
         
@@ -2329,11 +2333,12 @@
         const sBad = document.getElementById("topSignalBadge");
         const sRea = document.getElementById("topSignalReason");
         if (sBan && sDot && sBad) {
-          const a = data.analysis || {};
+          const a = data.running ? (data.analysis || {}) : {};
           const dec = a.decision || "wait";
           const openPos = Array.isArray(data.open_positions) ? data.open_positions : [];
           const mdTk = data.market_data?.ticker || "";
-          const curPos = openPos.find(p => p.ticker === mdTk) || openPos[0] || null;
+          const viewTk = window._copilotTicker || mdTk;
+          const curPos = (viewTk ? openPos.find(p => p.ticker === viewTk) : null) || openPos[0] || null;
           const sameTk = Boolean(curPos && mdTk && curPos.ticker === mdTk);
 
           let isExitUrgent = false;
@@ -2380,6 +2385,11 @@
             sDot.className = "h-2.5 w-2.5 rounded-full bg-rose-400 animate-pulse shrink-0";
             sBad.textContent = "🔴 DOWN (BAJA)";
             if (sRea) sRea.textContent = a.reason || "Ventaja matemática +EV bajista";
+          } else if (!data.running) {
+            sBan.className = baseSticky + "border-slate-600/60 bg-slate-950/95 shadow-md text-slate-300";
+            sDot.className = "h-2.5 w-2.5 rounded-full bg-slate-500 shrink-0";
+            sBad.textContent = "⏸️ DETENIDO";
+            if (sRea) sRea.textContent = "Pulsa Iniciar para activar señales UP / DOWN / SAL AHORA en vivo";
           } else {
             sBan.className = baseSticky + "border-amber-400/40 bg-slate-950/95 shadow-md text-amber-300";
             sDot.className = "h-2.5 w-2.5 rounded-full bg-amber-400 animate-pulse shrink-0";
@@ -2732,7 +2742,6 @@
 
       async function refreshAnalytics() {
         ensureProWidgets();
-        attachFlattenButtons();
         try {
           const r = await fetch("/api/analytics", { cache: "no-store" });
           if (!r.ok) return;
@@ -4282,7 +4291,9 @@
       b.addEventListener("click", () => {
         const v = b.getAttribute("data-qty");
         if (v === "max") {
-          const px = lastBook.yes_ask || 50;
+          const limV = (orderType === "limit" && limPxEl.value) ? parseInt(limPxEl.value, 10) : null;
+          const asks = [lastBook.yes_ask, lastBook.no_ask].filter(x => Number.isFinite(x) && x >= 1 && x <= 99);
+          const px = limV || (asks.length ? Math.min(...asks) : 50);
           const maxCt = Math.max(1, Math.min(100, Math.floor((lastBalance * 0.95) / (px / 100))));
           qtyEl.value = String(maxCt);
         } else {
@@ -4564,6 +4575,7 @@
         const d = await r.json();
         if (!d.ok) return;
 
+        window._copilotTicker = d.ticker || null;
         lastBook = { yes_ask: d.yes_ask, no_ask: d.no_ask, yes_bid: d.yes_bid, no_bid: d.no_bid };
         if (d.target_price != null) termTarget = Number(d.target_price);
         if (d.close_time) {
@@ -4657,7 +4669,8 @@
         const cashWrap = document.getElementById("kTermCashOutWrap");
         const cashEst = document.getElementById("kTermCashOutEst");
 
-        const curPos = openPos.find(p => p.ticker === md.ticker) || openPos[0] || null;
+        const viewTk = window._copilotTicker || md.ticker || "";
+        const curPos = viewTk ? (openPos.find(p => p.ticker === viewTk) || null) : null;
         activeTicker = curPos ? curPos.ticker : null;
 
         if (curPos) {

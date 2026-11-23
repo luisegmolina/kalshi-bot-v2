@@ -83,6 +83,19 @@ def _cents_from_market(market: dict, cents_key: str, dollars_key: str):
     return None
 
 
+def _parse_fill_price_cents(avg_raw, side: str, fallback: int) -> int:
+    try:
+        if avg_raw is None or str(avg_raw).strip() == "":
+            return max(1, min(99, int(fallback)))
+        val = float(avg_raw)
+        avg_book = int(round(val * 100)) if val <= 1.0 else int(round(val))
+        if not (1 <= avg_book <= 99):
+            return max(1, min(99, int(fallback)))
+        return max(1, min(99, (100 - avg_book) if side == "no" else avg_book))
+    except Exception:
+        return max(1, min(99, int(fallback)))
+
+
 class TradingBot:
     def __init__(self, user_id: int = 1):
         self.user_id = int(user_id)
@@ -131,6 +144,7 @@ class TradingBot:
         if not self.running:
             return
         self.running = False
+        self.last_analysis = None
         if self._task and not self._task.done():
             self._task.cancel()
         log_event("WARN", reason, user_id=self.user_id)
@@ -197,13 +211,7 @@ class TradingBot:
         if filled <= 0:
             return {"ok": False, "error": f"Orden no llenada en {ticker} @ {ask_price}¢."}
 
-        avg_raw = order_obj.get("average_fill_price")
-        try:
-            avg_book = int(round(float(avg_raw) * 100)) if avg_raw is not None else None
-        except Exception:
-            avg_book = None
-        avg_cents = (100 - avg_book) if (side == "no" and avg_book is not None) else (avg_book or int(ask_price))
-        avg_cents = max(1, min(99, avg_cents))
+        avg_cents = _parse_fill_price_cents(order_obj.get("average_fill_price"), side, int(ask_price))
         real_cost = round((avg_cents / 100.0) * filled, 2)
 
         record_trade(
@@ -306,12 +314,7 @@ class TradingBot:
             log_event("WARN", f"Error cerrando {ticker}: {err_msg}", user_id=self.user_id)
             return {"ok": False, "error": err_msg}
 
-        avg_raw = order_obj.get("average_fill_price")
-        try:
-            avg_book = int(round(float(avg_raw) * 100)) if avg_raw is not None else None
-        except Exception:
-            avg_book = None
-        exec_cents = max(1, min(99, (100 - avg_book) if (side == "no" and avg_book is not None) else (avg_book or bid_cents)))
+        exec_cents = _parse_fill_price_cents(order_obj.get("average_fill_price"), side, bid_cents)
 
         diff = exec_cents - entry
         pnl_usd = round((diff * filled) / 100.0, 2)
@@ -453,6 +456,9 @@ class TradingBot:
             await self._check_tp_sl(client, cfg, position_ticker, yes_bid, no_bid)
 
     async def _tick(self, cfg: dict):
+        if cfg.get("mode") == "live" and os.getenv("ALLOW_LIVE_TRADING") != "1":
+            self.stop("Modo LIVE bloqueado por ALLOW_LIVE_TRADING en el servidor.")
+            return
         client = self._get_client(cfg)
         balance = await client.get_balance()
         self.last_balance = balance
@@ -625,12 +631,7 @@ class TradingBot:
                 log_event("WARN", f"Orden IOC no llenada (0/{contracts}) en {ticker} @ {ask_price}¢", user_id=self.user_id)
                 return
 
-        avg_raw = order_obj.get("average_fill_price")
-        try:
-            avg_book = int(round(float(avg_raw) * 100)) if avg_raw is not None else None
-        except Exception:
-            avg_book = None
-        avg_price_cents = max(1, min(99, (100 - avg_book) if (decision == "no" and avg_book is not None) else (avg_book or ask_price)))
+        avg_price_cents = _parse_fill_price_cents(order_obj.get("average_fill_price"), decision, ask_price)
         real_cost = (avg_price_cents / 100.0) * filled
         record_trade(
             mode=cfg["mode"], ticker=ticker, side=decision, contracts=filled,
