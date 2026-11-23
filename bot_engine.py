@@ -342,7 +342,7 @@ class TradingBot:
 
     async def _sync_external_positions(self, client: KalshiClient, cfg: dict, active_ticker: str = ""):
         now_ts = time.time()
-        if now_ts - self._last_kalshi_import_sync < 15:
+        if now_ts - self._last_kalshi_import_sync < 3:
             return
         self._last_kalshi_import_sync = now_ts
         ext_list = await client.get_open_positions(cfg.get("series_ticker") or "KXBTC15M")
@@ -420,7 +420,7 @@ class TradingBot:
                 log_event("WARN", "Suscripción vencida o cuenta suspendida. Bot detenido automáticamente.", user_id=self.user_id)
                 break
             cfg = get_config(self.user_id)
-            interval = max(3, int(cfg.get("poll_interval_sec", 5)))
+            interval = max(2, int(cfg.get("poll_interval_sec", 3)))
             try:
                 await self._tick(cfg)
                 errors = 0
@@ -732,7 +732,7 @@ class TradingBot:
                 pass
 
         now_ts = time.time()
-        if now_ts - self._last_pos_sync.get(ticker, 0) >= 15:
+        if now_ts - self._last_pos_sync.get(ticker, 0) >= 3:
             self._last_pos_sync[ticker] = now_ts
             if await client.get_position_count(ticker) == 0:
                 if pos.get("tp_order_id"):

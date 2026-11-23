@@ -14,7 +14,7 @@ _PUBLIC_HTTP_CLIENT: httpx.AsyncClient | None = None
 def _get_public_http() -> httpx.AsyncClient:
     global _PUBLIC_HTTP_CLIENT
     if _PUBLIC_HTTP_CLIENT is None or _PUBLIC_HTTP_CLIENT.is_closed:
-        _PUBLIC_HTTP_CLIENT = httpx.AsyncClient(timeout=5.0)
+        _PUBLIC_HTTP_CLIENT = httpx.AsyncClient(timeout=3.5, limits=httpx.Limits(max_connections=20, max_keepalive_connections=10))
     return _PUBLIC_HTTP_CLIENT
 
 

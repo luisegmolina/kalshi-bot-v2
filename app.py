@@ -693,7 +693,7 @@ async def update_config(
         "min_price_cents": min_price_cents, "max_price_cents": max_price_cents,
         "min_minutes_left": min_minutes_left, "max_minutes_left": max_minutes_left,
         "contracts_per_trade": contracts_per_trade, "max_daily_spend_usd": max_daily_spend_usd,
-        "max_trades_per_market": max_trades_per_market, "poll_interval_sec": max(3, int(poll_interval_sec)),
+        "max_trades_per_market": max_trades_per_market, "poll_interval_sec": max(2, int(poll_interval_sec)),
         "min_edge_cents": min_edge_cents, "max_spread_cents": max_spread_cents,
         "use_kelly": use_kelly, "kelly_fraction": kelly_fraction, "min_atr_pct": min_atr_pct, "max_atr_pct": max(0.0, float(max_atr_pct)),
         "max_daily_loss_usd": max(0.0, float(max_daily_loss_usd)), "max_daily_profit_usd": max(0.0, float(max_daily_profit_usd)), "reentry_cooldown_sec": reentry_cooldown_sec,
@@ -958,7 +958,7 @@ async def api_copilot_state(user: dict = Depends(get_current_user)):
     uid = user["id"]
     now = time.time()
     cached = _COPILOT_CACHE.get(uid)
-    if cached and (now - cached["ts"] < 5.0):
+    if cached and (now - cached["ts"] < 1.5):
         return JSONResponse(cached["data"])
 
     cfg = get_config(uid)
@@ -971,7 +971,7 @@ async def api_copilot_state(user: dict = Depends(get_current_user)):
         series = (cfg.get("series_ticker") or "KXBTC15M").strip()
 
         # Si el bot está detenido, refrescar balance y limpiar posiciones expiradas cada 15s
-        if not bot_inst.running and (now - getattr(bot_inst, "_last_idle_sync", 0.0) >= 15.0 or bot_inst.last_balance is None):
+        if not bot_inst.running and (now - getattr(bot_inst, "_last_idle_sync", 0.0) >= 3.0 or bot_inst.last_balance is None):
             bot_inst._last_idle_sync = now
             try:
                 bot_inst.last_balance = await client.get_balance()
