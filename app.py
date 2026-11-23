@@ -250,7 +250,7 @@ _ADMIN_I18N_SCRIPT = """<script>
 </script>"""
 
 def _auth_page(title: str, action: str, btn_text: str, alt_link: str, alt_text: str, error: str = "") -> str:
-    err_html = f'<div class="rounded-xl bg-rose-500/15 border border-rose-400/30 text-rose-300 text-xs px-3 py-2">{error}</div>' if error else ""
+    err_html = f'<div class="rounded-xl bg-rose-500/15 border border-rose-400/30 text-rose-300 text-xs px-3 py-2">{_esc(error)}</div>' if error else ""
     return f"""<!DOCTYPE html>
 <html lang="es"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>{title} · Kalshi Quant Pro</title><script src="https://cdn.tailwindcss.com"></script></head>
@@ -357,7 +357,7 @@ async def admin_panel(request: Request, q: str = "", user: dict = Depends(requir
         days = subscription_days_left(u)
         days_lbl = "∞ Vitalicio" if days is None else (f"{days} días" if sub_ok else "Vencida")
         bot_badge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300">ONLINE</span>' if uid in running else '<span class="px-2 py-0.5 rounded-full text-[10px] bg-white/10 text-slate-400">OFF</span>'
-        sub_badge = f'<span class="px-2 py-0.5 rounded-full text-[10px] font-bold {"bg-emerald-500/15 text-emerald-300" if sub_ok else "bg-rose-500/15 text-rose-300"}">{u["plan"].upper()} · {days_lbl}</span>'
+        sub_badge = f'<span class="px-2 py-0.5 rounded-full text-[10px] font-bold {"bg-emerald-500/15 text-emerald-300" if sub_ok else "bg-rose-500/15 text-rose-300"}">{_esc(str(u["plan"]).upper())} · {_esc(days_lbl)}</span>'
         email_attr = _esc(u["email"])
         actions = f'<button type="button" data-uid="{uid}" data-email="{email_attr}" onclick="openResetModal(this.dataset.uid, this.dataset.email)" class="px-2 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/35 text-indigo-300 text-[11px] font-semibold cursor-pointer">🔑 Pass</button>'
         if u["role"] != "admin":
@@ -398,7 +398,7 @@ async def admin_panel(request: Request, q: str = "", user: dict = Depends(requir
             f'<tr class="border-b border-white/5 hover:bg-white/[0.02]">'
             f'<td class="py-2 pr-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">{ts}</td>'
             f'<td class="py-2 pr-3 font-semibold text-slate-200">{_esc(str(a.get("actor_email", "")))}</td>'
-            f'<td class="py-2 pr-3"><span class="px-2 py-0.5 rounded-md text-[10px] font-bold {badge_cls}">{act}</span></td>'
+            f'<td class="py-2 pr-3"><span class="px-2 py-0.5 rounded-md text-[10px] font-bold {badge_cls}">{_esc(act)}</span></td>'
             f'<td class="py-2 pr-3 text-slate-300">{_esc(str(a.get("target", "")))}</td>'
             f'<td class="py-2 pr-3 text-slate-400">{_esc(str(a.get("details", "")))}</td>'
             f'<td class="py-2 font-mono text-[11px] text-slate-500">{_esc(str(a.get("ip_address", "")))}</td>'
@@ -687,6 +687,10 @@ async def update_config(
 ):
     if mode not in {"demo", "live"}:
         raise HTTPException(422, "Modo inválido.")
+    if side not in {"yes", "no"}:
+        raise HTTPException(422, "Lado fijo inválido (usa yes o no).")
+    use_kelly = 1 if int(use_kelly) else 0
+    maker_entry = 1 if int(maker_entry) else 0
     if strategy_mode not in {"pro_context", "round_winner", "smart_15m_automaton", "endgame_safe", "chop_reversion", "copilot_manual", "auto_hybrid", "auto_trend", "auto_reversion", "manual"}:
         raise HTTPException(422, "Estrategia inválida.")
     if not (1 <= min_price_cents < max_price_cents <= 99):
@@ -825,7 +829,8 @@ async def api_clear_logs(user: dict = Depends(get_current_user)):
 
 @app.post("/trades/clear")
 async def api_clear_trades(user: dict = Depends(get_current_user)):
-    clear_trades(user_id=user["id"])
+    cfg = get_config(user["id"])
+    clear_trades(user_id=user["id"], mode=cfg["mode"])
     return JSONResponse({"ok": True})
 
 
@@ -845,6 +850,8 @@ async def api_manual_buy(request: Request, user: dict = Depends(get_current_user
 
 @app.post("/api/position/close")
 async def api_close_position(request: Request, user: dict = Depends(get_current_user)):
+    if not _has_api_keys(get_config(user["id"])):
+        return JSONResponse({"ok": False, "error": "Claves API no configuradas en Ajustes."}, status_code=400)
     body = await request.json()
     ticker = (body.get("ticker") or "").strip()
     if not ticker:
@@ -1018,6 +1025,31 @@ async def api_copilot_state(user: dict = Depends(get_current_user)):
                     real_map = {p["ticker"]: p for p in real_pos if str(p["ticker"]).upper().startswith(allowed_prefixes)}
                     for old_tk in list(bot_inst.open_positions.keys()):
                         if old_tk not in real_map:
+                            old_p = bot_inst.open_positions.get(old_tk) or {}
+                            tp_oid_i = old_p.get("tp_order_id")
+                            if tp_oid_i:
+                                try:
+                                    from database import record_trade as _rec_tp_idle, log_event as _log_tp_idle
+                                    from bot_engine import _parse_fill_price_cents as _pf_idle
+                                    od_i = await client.get_order(tp_oid_i)
+                                    rf_i = next((od_i.get(k) for k in ("fill_count_fp", "fill_count", "filled_count") if od_i.get(k) not in (None, "")), 0)
+                                    fl_i = int(float(rf_i or 0))
+                                    if fl_i > 0:
+                                        sd_i = str(old_p.get("side") or "yes")
+                                        en_i = int(old_p.get("entry_cents") or 50)
+                                        px_i = _pf_idle(od_i.get("average_fill_price"), sd_i, int(old_p.get("tp_price") or en_i))
+                                        df_i = px_i - en_i
+                                        pnl_i = round((df_i * fl_i) / 100.0, 2)
+                                        pay_i = round((px_i * fl_i) / 100.0, 2)
+                                        _rec_tp_idle(
+                                            mode=cfg["mode"], ticker=old_tk, side=f"{sd_i} (TP)", contracts=fl_i,
+                                            price_cents=px_i, cost_usd=0.0, client_order_id=tp_oid_i,
+                                            reason=f"TAKE PROFIT MAKER {df_i:+d}¢ | Entrada {en_i}¢ -> Salida {px_i}¢ | Cobro ${pay_i:.2f} | PnL bruto {pnl_i:+.2f} USD",
+                                            pnl_usd=pnl_i, user_id=uid,
+                                        )
+                                        _log_tp_idle("TRADE", f"TAKE PROFIT MAKER {df_i:+d}¢ en {old_tk} ({fl_i}x {sd_i.upper()} vendido @ {px_i}¢ | PnL {pnl_i:+.2f} USD)", user_id=uid)
+                                except Exception:
+                                    pass
                             del bot_inst.open_positions[old_tk]
                             _del_pos(cfg["mode"], old_tk, user_id=uid)
                     for rtk, rp in real_map.items():
@@ -1070,10 +1102,11 @@ async def api_copilot_state(user: dict = Depends(get_current_user)):
 
             raw_bot_md = getattr(bot_manager.get_bot(uid), "last_market_data", None) or {}
             bot_md = raw_bot_md if raw_bot_md.get("ticker") == ticker else {}
-            if yes_bid is None: yes_bid = _valid_c(bot_md.get("yes_bid")) or _valid_c((mkt or {}).get("yes_bid"))
-            if no_bid is None: no_bid = _valid_c(bot_md.get("no_bid")) or _valid_c((mkt or {}).get("no_bid"))
-            if yes_ask is None: yes_ask = _valid_c(bot_md.get("yes_ask")) or _valid_c((mkt or {}).get("yes_ask"))
-            if no_ask is None: no_ask = _valid_c(bot_md.get("no_ask")) or _valid_c((mkt or {}).get("no_ask"))
+            from bot_engine import _cents_from_market as _cfm_cop
+            if yes_bid is None: yes_bid = _valid_c(bot_md.get("yes_bid")) or _valid_c(_cfm_cop(mkt or {}, "yes_bid", "yes_bid_dollars"))
+            if no_bid is None: no_bid = _valid_c(bot_md.get("no_bid")) or _valid_c(_cfm_cop(mkt or {}, "no_bid", "no_bid_dollars"))
+            if yes_ask is None: yes_ask = _valid_c(bot_md.get("yes_ask")) or _valid_c(_cfm_cop(mkt or {}, "yes_ask", "yes_ask_dollars"))
+            if no_ask is None: no_ask = _valid_c(bot_md.get("no_ask")) or _valid_c(_cfm_cop(mkt or {}, "no_ask", "no_ask_dollars"))
 
         resting_orders = []
         try:
@@ -1317,8 +1350,9 @@ async def api_manual_order(request: Request, user: dict = Depends(get_current_us
         ob_s = KalshiClient.parse_orderbook_summary(raw_ob, top_n=3)
         _raw_md = getattr(bot_manager.get_bot(user["id"]), "last_market_data", None) or {}
         bot_md = _raw_md if _raw_md.get("ticker") == ticker else {}
-        best_yes_bid = ob_s["yes_bid"] or bot_md.get("yes_bid") or mkt.get("yes_bid")
-        best_no_bid = ob_s["no_bid"] or bot_md.get("no_bid") or mkt.get("no_bid")
+        from bot_engine import _cents_from_market as _cfm_man
+        best_yes_bid = ob_s["yes_bid"] or bot_md.get("yes_bid") or _cfm_man(mkt, "yes_bid", "yes_bid_dollars")
+        best_no_bid = ob_s["no_bid"] or bot_md.get("no_bid") or _cfm_man(mkt, "no_bid", "no_bid_dollars")
 
         bot_inst = bot_manager.get_bot(user["id"])
         prev_pos = bot_inst.open_positions.get(ticker)
@@ -1333,9 +1367,9 @@ async def api_manual_order(request: Request, user: dict = Depends(get_current_us
                 price = min(99, int(base_bid) + 1) if base_bid is not None else None
         else:
             if side == "yes":
-                price = (100 - int(best_no_bid)) if best_no_bid is not None else (bot_md.get("yes_ask") or mkt.get("yes_ask"))
+                price = (100 - int(best_no_bid)) if best_no_bid is not None else (bot_md.get("yes_ask") or _cfm_man(mkt, "yes_ask", "yes_ask_dollars"))
             else:
-                price = (100 - int(best_yes_bid)) if best_yes_bid is not None else (bot_md.get("no_ask") or mkt.get("no_ask"))
+                price = (100 - int(best_yes_bid)) if best_yes_bid is not None else (bot_md.get("no_ask") or _cfm_man(mkt, "no_ask", "no_ask_dollars"))
 
         if price is None or not (1 <= int(price) <= 99):
             return JSONResponse({"ok": False, "error": "Sin precio de mercado en vivo disponible. Intenta de nuevo en unos segundos."}, status_code=400)

@@ -2163,7 +2163,8 @@
           if (st.asset && String(t.ticker || "").toUpperCase().indexOf(st.asset) === -1) return;
           const key = t.client_order_id || (t.created_at + "|" + t.ticker);
           if (seen[key]) return;
-          const ts = Date.parse(String(t.created_at).replace(" ", "T") + "Z");
+          const normIso = String(t.created_at || "").replace(" ", "T");
+          const ts = Date.parse(/([zZ]|[+-]\d{2}:?\d{2})$/.test(normIso) ? normIso : normIso + "Z");
           if (!Number.isFinite(ts)) return;
           seen[key] = true;
           st.markers.push({ key: key, t: ts, side: t.side, cents: t.price_cents, ticker: t.ticker });
@@ -2193,6 +2194,7 @@
     async function refrescarEnVivo() {
       try {
         const res = await fetch("/api/live", { cache: "no-store" });
+        if (res.status === 401) { window.location.href = "/login"; return; }
         if (!res.ok) return;
         const data = await res.json();
 
@@ -2416,6 +2418,11 @@
             sDot.className = "h-2.5 w-2.5 rounded-full bg-amber-400 animate-pulse shrink-0";
             sBad.textContent = `⚠️ ACTIVA · ${isYes ? "UP" : "DOWN"} x${curPos.contracts}`;
             if (sRea) sRea.textContent = `Entrada ${curPos.entry_cents}¢${diffTxt}${radarTag}`;
+          } else if (data.running && data.pause_reason) {
+            sBan.className = baseSticky + "border-indigo-400/50 bg-indigo-950/90 shadow-md text-indigo-200";
+            sDot.className = "h-2.5 w-2.5 rounded-full bg-indigo-400 animate-pulse shrink-0";
+            sBad.textContent = "⏸️ PAUSA TEMPORAL";
+            if (sRea) sRea.textContent = data.pause_reason;
           } else if (dec === "yes") {
             sBan.className = baseSticky + "border-emerald-400/60 bg-emerald-950/95 shadow-md shadow-emerald-950/40 text-emerald-300";
             sDot.className = "h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0";
@@ -2426,11 +2433,6 @@
             sDot.className = "h-2.5 w-2.5 rounded-full bg-rose-400 animate-pulse shrink-0";
             sBad.textContent = "🔴 DOWN (BAJA)";
             if (sRea) sRea.textContent = a.reason || "Ventaja matemática +EV bajista";
-          } else if (data.running && data.pause_reason) {
-            sBan.className = baseSticky + "border-indigo-400/50 bg-indigo-950/90 shadow-md text-indigo-200";
-            sDot.className = "h-2.5 w-2.5 rounded-full bg-indigo-400 animate-pulse shrink-0";
-            sBad.textContent = "⏸️ PAUSA TEMPORAL";
-            if (sRea) sRea.textContent = data.pause_reason;
           } else if (!data.running) {
             sBan.className = baseSticky + "border-slate-600/60 bg-slate-950/95 shadow-md text-slate-300";
             sDot.className = "h-2.5 w-2.5 rounded-full bg-slate-500 shrink-0";
@@ -4227,13 +4229,14 @@
 
         if (isClosed) {
           const entMatch = detalle.match(/Entrada\s+(\d+)\s*¢\s*->\s*Salida\s+(\d+)\s*¢/i);
-          const entryC = entMatch ? parseInt(entMatch[1], 10) : 0;
+          const costoMatch = detalle.match(/Costo\s+\$([\d.]+)/i);
           const exitC = entMatch ? parseInt(entMatch[2], 10) : priceCents;
           const cobroMatch = detalle.match(/Cobro\s+\$([\d.]+)/i);
           const paidOut = cobroMatch ? parseFloat(cobroMatch[1]) : (contracts * exitC / 100);
           const pnlMatch = detalle.match(/PnL[^+-]*([+-][\d.]+)/i);
           const pnl = (t.pnl_usd && Number(t.pnl_usd) !== 0) ? Number(t.pnl_usd) : (pnlMatch ? parseFloat(pnlMatch[1]) : 0);
-          const cost = entryC > 0 ? (contracts * entryC / 100) : Math.max(0.01, paidOut - pnl);
+          const cost = costoMatch ? parseFloat(costoMatch[1]) : (entMatch ? (contracts * parseInt(entMatch[1], 10) / 100) : Math.max(0.01, paidOut - pnl));
+          const entryC = entMatch ? parseInt(entMatch[1], 10) : (contracts > 0 && cost > 0 ? Math.min(99, Math.max(1, Math.round((cost / contracts) * 100))) : 0);
           const roi = cost > 0 ? (pnl / cost) * 100 : 0;
           const win = pnl >= 0;
           const accentBorder = win ? "border-emerald-500/30" : "border-rose-500/30";
@@ -4247,8 +4250,8 @@
                 <div class="flex items-center gap-2">
                   <span class="w-7 h-7 rounded-lg ${cardAsset.bg} font-black text-sm flex items-center justify-center">${cardAsset.icon}</span>
                   <div>
-                    <div class="text-xs font-bold text-white leading-tight">${cardAsset.code} 15 min · <span class="text-slate-400 font-mono">${shortBlock}</span></div>
-                    <div class="text-[11px] text-slate-400">${hora} · ${modo}</div>
+                    <div class="text-xs font-bold text-white leading-tight">${escHtml(cardAsset.code)} 15 min · <span class="text-slate-400 font-mono">${escHtml(shortBlock)}</span></div>
+                    <div class="text-[11px] text-slate-400">${escHtml(hora)} · ${escHtml(modo)}</div>
                   </div>
                 </div>
                 <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${tagCls}">${tagText}</span>
@@ -4281,8 +4284,8 @@
                 <div class="flex items-center gap-2">
                   <span class="w-7 h-7 rounded-lg ${cardAsset.bg} font-black text-sm flex items-center justify-center">${cardAsset.icon}</span>
                   <div>
-                    <div class="text-xs font-bold text-white leading-tight">${cardAsset.code} 15 min · <span class="text-slate-400 font-mono">${shortBlock}</span></div>
-                    <div class="text-[11px] text-slate-400">${hora} · ${modo}</div>
+                    <div class="text-xs font-bold text-white leading-tight">${escHtml(cardAsset.code)} 15 min · <span class="text-slate-400 font-mono">${escHtml(shortBlock)}</span></div>
+                    <div class="text-[11px] text-slate-400">${escHtml(hora)} · ${escHtml(modo)}</div>
                   </div>
                 </div>
                 <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-500/15 text-sky-300 border border-sky-400/30">COMPRA · ENTRY</span>
@@ -4298,7 +4301,7 @@
                 <div><div class="text-[10px] uppercase tracking-wider text-slate-500">Cost</div><div class="text-base font-bold text-white">$${costNum.toFixed(2)}</div></div>
                 <div class="text-right"><div class="text-[10px] uppercase tracking-wider text-slate-500">Max Payout</div><div class="text-base font-bold text-emerald-300">$${maxPayout.toFixed(2)}</div></div>
               </div>
-              <div class="pt-2 border-t border-white/5 text-[11px] text-slate-400 truncate">${shortReason}</div>
+              <div class="pt-2 border-t border-white/5 text-[11px] text-slate-400 truncate">${escHtml(shortReason)}</div>
             </div>`;
         }
       }).join("");
@@ -4370,37 +4373,63 @@
       const hora = timeMatch ? timeMatch[1] : "";
       const clean = rawText.replace(/^\[\d{2}:\d{2}:\d{2}\]\s*(INFO|WARN|TRADE|ERROR)\s*/i, "").trim();
 
-      // 1. Compra realizada
-      let m = clean.match(/COMPRA\s+(?:REAL|DEMO)?\s*(\d+)x\s+(YES|NO)\s+en\s+\S+\s+@\s*(\d+)¢\s*\(\$([\d.]+)\)/i);
+      const _assetOf = (tk) => {
+        const u = String(tk || "").toUpperCase();
+        return u.includes("ETH") ? "ETH" : (u.includes("SOL") ? "SOL" : (u.includes("XRP") ? "XRP" : "BTC"));
+      };
+
+      // 1. Compra realizada (auto o manual)
+      let m = clean.match(/COMPRA\s+(?:REAL|DEMO|MANUAL)?\s*(\d+)x\s+(YES|NO)\s+en\s+(\S+)\s+@\s*(\d+)¢\s*\(\$([\d.]+)\)/i);
       if (m) {
-        const [, ct, side, cents, usd] = m;
+        const [, ct, side, tk, cents, usd] = m;
         const dir = side.toUpperCase() === "YES" ? "SUBE (Up)" : "BAJA (Down)";
         return {
           hora, icon: "🟢", tone: "border-sky-500/25 bg-sky-500/[0.06]",
-          title: `Compra realizada: ${ct} contratos a que Bitcoin ${dir}`,
-          detail: `Invertido: $${usd} (${cents}¢ por contrato). El bot detectó una buena oportunidad matemática.`
+          title: `Compra realizada: ${ct} contratos a que ${_assetOf(tk)} ${dir}`,
+          detail: `Invertido: $${usd} (${cents}¢ por contrato) en ${tk}.`
         };
       }
 
-      // 2. Take Profit cobrado
-      m = clean.match(/TAKE PROFIT(?:\s+MAKER)?\s+([+-]\d+)¢.*?\((\d+)x\s+(YES|NO)\s+vendido\s+@\s*(\d+)¢\s*\|\s*PnL\s*([+-][\d.]+)\s*USD\)/i);
+      // 2. Take Profit / Trailing / Break-Even / Stop Loss
+      m = clean.match(/^(TAKE PROFIT(?:\s+MAKER)?|TP|TRAIL|BE|SL|STOP LOSS)\s+([+-]?\d+)¢\s+en\s+(\S+)\s*\((\d+)x\s+(YES|NO)\s+vendido\s+@\s*(\d+)¢\s*\|\s*PnL\s*([+-]?[\d.]+)\s*USD\)/i);
       if (m) {
-        const [, diff, ct, , price, pnl] = m;
+        const [, kind, diff, tk, ct, , price, pnl] = m;
+        const kUp = kind.toUpperCase();
+        const pnlNum = parseFloat(pnl);
+        const win = pnlNum >= 0;
+        const isSl = kUp === "SL" || kUp === "STOP LOSS";
+        const lbl = kUp.includes("TP") || kUp.includes("TAKE") ? "Take Profit" : (kUp === "TRAIL" ? "Trailing Stop" : (kUp === "BE" ? "Break-Even" : "Stop Loss"));
         return {
-          hora, icon: "💰", tone: "border-emerald-500/30 bg-emerald-500/[0.08]",
-          title: `¡Ganancia asegurada! +$${Math.abs(parseFloat(pnl)).toFixed(2)} USD`,
-          detail: `Se vendieron ${ct} contratos a ${price}¢ (${diff}¢ de subida). Dinero sumado a tu cuenta.`
+          hora, icon: isSl ? "🛡️" : "💰",
+          tone: win ? "border-emerald-500/30 bg-emerald-500/[0.08]" : "border-rose-500/30 bg-rose-500/[0.08]",
+          title: `${lbl} (${_assetOf(tk)}): ${win ? "+" : "-"}$${Math.abs(pnlNum).toFixed(2)} USD`,
+          detail: `Vendidos ${ct} contratos a ${price}¢ (${diff}¢) en ${tk}.`
         };
       }
 
-      // 3. Stop Loss ejecutado
-      m = clean.match(/STOP LOSS\s+([+-]?\d+)¢.*?\((\d+)x\s+(YES|NO)\s+vendido\s+@\s*(\d+)¢\s*\|\s*PnL\s*([+-][\d.]+)\s*USD\)/i);
+      // 3. Cierre manual o Liquidación Kalshi (SETTLE)
+      m = clean.match(/CIERRE MANUAL en (\S+):\s*(\d+)x\s+(YES|NO)\s*@\s*(\d+)¢\s*\|\s*PnL\s*([+-]?[\d.]+)\s*USD/i);
       if (m) {
-        const [, , ct, , price, pnl] = m;
+        const [, tk, ct, , price, pnl] = m;
+        const pnlNum = parseFloat(pnl);
+        const win = pnlNum >= 0;
         return {
-          hora, icon: "🛡️", tone: "border-rose-500/30 bg-rose-500/[0.08]",
-          title: `Protección activada (Stop Loss): -$${Math.abs(parseFloat(pnl)).toFixed(2)} USD`,
-          detail: `El precio bajó y el bot vendió ${ct} contratos a ${price}¢ para evitar una pérdida mayor.`
+          hora, icon: win ? "✅" : "✂️",
+          tone: win ? "border-emerald-500/30 bg-emerald-500/[0.08]" : "border-rose-500/30 bg-rose-500/[0.08]",
+          title: `Cierre manual (${_assetOf(tk)}): ${win ? "+" : "-"}$${Math.abs(pnlNum).toFixed(2)} USD`,
+          detail: `Vendidos ${ct} contratos a ${price}¢ en ${tk}.`
+        };
+      }
+      m = clean.match(/SETTLE\s+(WIN|LOSS)\s+en\s+(\S+):\s*(\d+)x\s+(YES|NO)\s*\|\s*PnL neto\s*([+-]?[\d.]+)\s*USD/i);
+      if (m) {
+        const [, res, tk, ct, side, pnl] = m;
+        const win = res.toUpperCase() === "WIN";
+        const pnlNum = parseFloat(pnl);
+        return {
+          hora, icon: win ? "🏆" : "📉",
+          tone: win ? "border-emerald-500/30 bg-emerald-500/[0.08]" : "border-rose-500/30 bg-rose-500/[0.08]",
+          title: `Liquidación Kalshi (${win ? "Ganada" : "Perdida"}): ${pnlNum >= 0 ? "+" : "-"}$${Math.abs(pnlNum).toFixed(2)} USD`,
+          detail: `${ct}x ${side.toUpperCase()} en ${tk}.`
         };
       }
 
@@ -4436,7 +4465,7 @@
         return {
           hora, icon: "▶️", tone: "border-emerald-400/20 bg-white/[0.03]",
           title: "Bot encendido y vigilando el mercado",
-          detail: "Analizando Bitcoin cada pocos segundos en busca de buenas entradas."
+          detail: "Analizando el mercado cada pocos segundos en busca de buenas entradas."
         };
       }
       if (/Bot DETENIDO/i.test(clean)) {
@@ -4493,10 +4522,10 @@
             <span class="text-base leading-none mt-0.5">${t.icon}</span>
             <div class="min-w-0 flex-1">
               <div class="flex items-center justify-between gap-2">
-                <span class="font-semibold text-slate-100 leading-snug">${t.title}</span>
-                ${t.hora ? `<span class="text-[10px] font-mono text-slate-500 shrink-0">${t.hora}</span>` : ""}
+                <span class="font-semibold text-slate-100 leading-snug">${escHtml(t.title)}</span>
+                ${t.hora ? `<span class="text-[10px] font-mono text-slate-500 shrink-0">${escHtml(t.hora)}</span>` : ""}
               </div>
-              ${t.detail ? `<p class="text-[11px] text-slate-400 mt-0.5 leading-relaxed">${t.detail}</p>` : ""}
+              ${t.detail ? `<p class="text-[11px] text-slate-400 mt-0.5 leading-relaxed">${escHtml(t.detail)}</p>` : ""}
             </div>
           </div>
         `;
@@ -5136,7 +5165,7 @@
           ordWrap.classList.toggle("hidden", orders.length === 0);
           ordList.innerHTML = orders.map(o => `
             <div class="flex items-center justify-between gap-2 rounded-xl bg-slate-900/90 border border-white/10 px-3 py-1.5">
-              <span class="font-mono text-slate-200">${String(o.action || "").toUpperCase()} ${o.count}x ${String(o.side || "").toUpperCase()} @ ${o.price}¢ <span class="text-slate-500">${o.ticker}</span></span>
+              <span class="font-mono text-slate-200">${String(o.action || "").toUpperCase()} ${o.count}x ${String(o.side || "").toUpperCase()} @ ${o.price}¢ <span class="text-slate-500">${escHtml(o.ticker)}</span></span>
               <button type="button" onclick="window._cancelOneOrder('${escHtml(o.order_id)}')" class="px-2 py-0.5 rounded-md bg-rose-500/20 hover:bg-rose-500/40 text-rose-300 text-[11px] font-bold cursor-pointer">✕</button>
             </div>
           `).join("");
@@ -5301,6 +5330,14 @@
         if (nowEl) nowEl.textContent = "$--";
         if (tgtEl) tgtEl.textContent = "$--";
         if (dEl) dEl.textContent = "--";
+        ["copTickerBadge", "kTermPastList"].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = "—"; });
+        ["copilotUpPx", "copilotDownPx"].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = "--%"; });
+        ["kTermUpMult", "kTermDownMult"].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = "--x"; });
+        const ttSw = document.getElementById("kTermTargetTime");
+        if (ttSw) ttSw.textContent = "Target actual";
+        window._copilotTicker = null;
+        lastBook = { yes_ask: null, no_ask: null, yes_bid: null, no_bid: null };
+        window._copilotBook = lastBook;
 
         const st = window._kalshiChartState;
         if (st) {
@@ -5613,6 +5650,7 @@
       "SOLO CERRAR": "CLOSE ONLY",
       "PAUSA TEMPORAL": "TEMP PAUSE",
       "⏸️ PAUSA TEMPORAL": "⏸️ TEMP PAUSE",
+      "⏸️ Pausa temporal:": "⏸️ Temporary pause:",
       "Iniciar": "Start",
       "Detener": "Stop",
       "🛡️ Cerrar": "🛡️ Close Only",

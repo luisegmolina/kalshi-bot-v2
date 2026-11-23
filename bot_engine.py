@@ -131,6 +131,12 @@ class TradingBot:
     def _get_client(self, cfg: dict):
         sig = (cfg.get("api_key_id"), cfg.get("private_key_pem"), cfg.get("mode"))
         if self._client is None or self._client_sig != sig:
+            old_client = self._client
+            if old_client is not None:
+                try:
+                    asyncio.get_running_loop().create_task(old_client.close())
+                except Exception:
+                    pass
             self._client = KalshiClient(cfg["api_key_id"], cfg["private_key_pem"], cfg["mode"])
             self._client_sig = sig
         return self._client
@@ -262,10 +268,17 @@ class TradingBot:
         entry = int(pos["entry_cents"])
         contracts = int(pos["contracts"])
 
+        had_tp_cancel = False
         if pos.get("tp_order_id"):
-            await client.cancel_order(pos.pop("tp_order_id"))
+            had_tp_cancel = await client.cancel_order(pos.pop("tp_order_id"))
+            pos.pop("tp_price", None)
+            save_position(
+                cfg["mode"], ticker, side, entry, contracts, user_id=self.user_id,
+                trail_armed=bool(pos.get("trail_armed")), be_armed=bool(pos.get("be_armed")),
+                is_external=bool(pos.get("external")),
+            )
         cancelled_n = await client.cancel_ticker_orders(ticker)
-        if cancelled_n > 0:
+        if had_tp_cancel or cancelled_n > 0:
             await asyncio.sleep(0.30)
 
         # Verificar estado del mercado en Kalshi
@@ -427,14 +440,9 @@ class TradingBot:
                 revenue_cents = float(st.get("revenue_dollars")) * 100.0
             else:
                 revenue_cents = 0.0
-            ck_c = "yes_total_cost" if side == "yes" else "no_total_cost"
-            ck_d = "yes_total_cost_dollars" if side == "yes" else "no_total_cost_dollars"
-            if st.get(ck_c) is not None:
-                cost_cents = float(st.get(ck_c))
-            elif st.get(ck_d) is not None:
-                cost_cents = float(st.get(ck_d)) * 100.0
-            else:
-                cost_cents = 0.0
+            yes_cost = float(st.get("yes_total_cost")) if st.get("yes_total_cost") is not None else (float(st.get("yes_total_cost_dollars")) * 100.0 if st.get("yes_total_cost_dollars") is not None else 0.0)
+            no_cost = float(st.get("no_total_cost")) if st.get("no_total_cost") is not None else (float(st.get("no_total_cost_dollars")) * 100.0 if st.get("no_total_cost_dollars") is not None else 0.0)
+            cost_cents = yes_cost + no_cost
             fee_usd = float(st.get("fee_cost") or 0.0)
             pnl_usd = round(((revenue_cents - cost_cents) / 100.0) - fee_usd, 2)
             won = revenue_cents > 0
@@ -457,6 +465,8 @@ class TradingBot:
             cfg = get_config(self.user_id)
             interval = max(2, int(cfg.get("poll_interval_sec", 3)))
             try:
+                if errors >= 5:
+                    self.pause_reason = ""
                 await self._tick(cfg)
                 if errors >= 5:
                     log_event("INFO", "✅ Conexión recuperada: bot reanudado automáticamente tras pausa temporal.", user_id=self.user_id)
@@ -584,10 +594,18 @@ class TradingBot:
             now_local = datetime.now()
         local_day_key = now_local.strftime("%Y-%m-%d")
 
-        if self.close_only and self._auto_close_only_day and self._auto_close_only_day != local_day_key:
-            self.close_only = False
-            self._auto_close_only_day = ""
-            log_event("INFO", "🌅 Nuevo día local: modo Solo Cerrar por meta diaria reiniciado automáticamente.", user_id=self.user_id)
+        if self.close_only and self._auto_close_only_day:
+            if self._auto_close_only_day != local_day_key:
+                self.close_only = False
+                self._auto_close_only_day = ""
+                log_event("INFO", "🌅 Nuevo día local: modo Solo Cerrar por meta diaria reiniciado automáticamente.", user_id=self.user_id)
+            else:
+                _mp_chk = float(cfg.get("max_daily_profit_usd", 0.0) or 0.0)
+                if _mp_chk <= 0 or get_today_realized_pnl(cfg["mode"], user_id=self.user_id) < abs(_mp_chk):
+                    self.close_only = False
+                    self._auto_close_only_day = ""
+                    self._daily_profit_hit_day = ""
+                    log_event("INFO", "▶️ Meta diaria ajustada/desactivada: modo Solo Cerrar liberado automáticamente.", user_id=self.user_id)
 
         if cfg.get("strategy_mode") == "copilot_manual":
             self.pause_reason = ""
@@ -684,10 +702,13 @@ class TradingBot:
 
         contracts = int(analysis.get("kelly_contracts", 0)) if bool(int(cfg.get("use_kelly", 1))) else int(cfg["contracts_per_trade"])
         # Ajustar al saldo real disponible (protege cuentas pequeñas si eligieron un perfil grande)
-        if balance is not None and ask_price > 0:
-            max_affordable = int((float(balance) * 0.95) // (ask_price / 100.0))
-            contracts = min(contracts, max_affordable)
-        if contracts < 1 or today_spend + (ask_price / 100.0) * contracts > float(cfg["max_daily_spend_usd"]):
+        if ask_price > 0:
+            if balance is not None:
+                max_affordable = int((float(balance) * 0.95) // (ask_price / 100.0))
+                contracts = min(contracts, max_affordable)
+            max_by_daily = int((remaining_daily + 1e-9) // (ask_price / 100.0))
+            contracts = min(contracts, max_by_daily)
+        if contracts < 1 or today_spend + (ask_price / 100.0) * contracts > float(cfg["max_daily_spend_usd"]) + 1e-9:
             return
 
         use_maker = bool(int(cfg.get("maker_entry", 0) or 0)) and (ask_price - bid_price >= 2)
@@ -782,6 +803,7 @@ class TradingBot:
 
         side, entry, contracts = pos["side"], pos["entry_cents"], pos["contracts"]
         tp_oid = pos.get("tp_order_id")
+        tp_check_failed = False
         if tp_oid:
             try:
                 ord_data = await client.get_order(tp_oid)
@@ -789,10 +811,11 @@ class TradingBot:
                 filled_m = int(float(raw_f or 0))
                 status_m = str(ord_data.get("status") or "").lower()
                 if filled_m > 0 and (filled_m >= contracts or status_m in ("executed", "canceled")):
-                    tp_exec = int(pos.get("tp_price") or (entry + tp))
+                    tp_fallback = int(pos.get("tp_price") or (entry + tp))
+                    tp_exec = _parse_fill_price_cents(ord_data.get("average_fill_price"), side, tp_fallback)
                     diff_m = tp_exec - entry
-                    pnl_m = (diff_m * filled_m) / 100.0
-                    payout_m = (tp_exec * filled_m) / 100.0
+                    pnl_m = round((diff_m * filled_m) / 100.0, 2)
+                    payout_m = round((tp_exec * filled_m) / 100.0, 2)
                     if filled_m >= contracts:
                         del self.open_positions[ticker]
                         delete_position(cfg["mode"], ticker, user_id=self.user_id)
@@ -819,12 +842,13 @@ class TradingBot:
                     save_position(
                         cfg["mode"], ticker, side, entry, contracts,
                         user_id=self.user_id, trail_armed=bool(pos.get("trail_armed")), be_armed=bool(pos.get("be_armed")),
+                        is_external=bool(pos.get("external")),
                     )
             except Exception:
-                pass
+                tp_check_failed = True
 
         now_ts = time.time()
-        if now_ts - self._last_pos_sync.get(ticker, 0) >= 3:
+        if not tp_check_failed and now_ts - self._last_pos_sync.get(ticker, 0) >= 3:
             self._last_pos_sync[ticker] = now_ts
             if await client.get_position_count(ticker) == 0:
                 if pos.get("tp_order_id"):

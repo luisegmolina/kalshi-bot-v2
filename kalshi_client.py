@@ -155,7 +155,7 @@ class KalshiClient:
         payload = {
             "ticker": ticker,
             "side": book_side,
-            "count": f"{count:.2f}",
+            "count": f"{int(count):.2f}",
             "price": price_dollars,
             "time_in_force": "immediate_or_cancel",
             "self_trade_prevention_type": "taker_at_cross",
@@ -182,7 +182,7 @@ class KalshiClient:
         payload = {
             "ticker": ticker,
             "side": book_side,
-            "count": f"{count:.2f}",
+            "count": f"{int(count):.2f}",
             "price": price_dollars,
             "time_in_force": "immediate_or_cancel",
             "self_trade_prevention_type": "taker_at_cross",
@@ -195,6 +195,8 @@ class KalshiClient:
 
     async def place_resting_sell_order(self, ticker: str, side: str, count: int, price_cents: int) -> dict:
         """Coloca una orden límite GTC (Maker) en el libro para Take Profit."""
+        if side not in {"yes", "no"} or not (1 <= int(price_cents) <= 99) or int(count) < 1:
+            raise ValueError("Parámetros de orden TP inválidos.")
         client_order_id = str(uuid.uuid4())
         exec_cents = max(1, min(99, int(price_cents)))
         if side == "yes":
@@ -282,6 +284,8 @@ class KalshiClient:
 
     async def place_resting_buy_order(self, ticker: str, side: str, count: int, price_cents: int) -> dict:
         """Coloca una orden límite GTC (Maker) pasiva de compra dentro del spread."""
+        if side not in {"yes", "no"} or not (1 <= int(price_cents) <= 99) or int(count) < 1:
+            raise ValueError("Parámetros de orden Maker inválidos.")
         client_order_id = str(uuid.uuid4())
         exec_cents = max(1, min(99, int(price_cents)))
         if side == "yes":

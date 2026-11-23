@@ -433,6 +433,10 @@ async def analyze_market(
             "atr_pct": round(atr_pct, 3), "bb_pos": round(bb_pos, 1), "vwap": round(vwap, p_dec0),
             "vol_ratio": round(vol_ratio, 2), "regime": regime, "confluence_score": 0,
             "spread_cents": spread_cents, "kelly_contracts": 0,
+            "macro_60m_label": "INDECISO", "macro_60m_score": 0,
+            "phase_tp_cents": _phase_tp_sl(cfg, minutes_left)[0],
+            "phase_sl_cents": _phase_tp_sl(cfg, minutes_left)[1],
+            "phase_label": _phase_tp_sl(cfg, minutes_left)[2],
         }
 
     ctx_60m = _pre_round_context(candles, closes)
@@ -472,9 +476,9 @@ async def analyze_market(
             side_ask = yes_ask if pre_bias == "yes" else no_ask
             side_spread = spread_yes if pre_bias == "yes" else spread_no
             side_prob = fair_prob_yes if pre_bias == "yes" else (1.0 - fair_prob_yes)
-            on_winning_side = (price >= target_price) if (pre_bias == "yes" and yes_is_above) else (
-                (price <= target_price) if (pre_bias == "no" and yes_is_above) else False
-            )
+            above_tgt = price >= target_price
+            yes_winning = above_tgt if yes_is_above else (not above_tgt)
+            on_winning_side = yes_winning if pre_bias == "yes" else (not yes_winning)
 
             exhausted = (pre_bias == "yes" and rsi >= 78.0) or (pre_bias == "no" and rsi <= 22.0)
             mom_ok = (chg_3m >= -0.02) if pre_bias == "yes" else (chg_3m <= 0.02)
@@ -800,7 +804,7 @@ async def analyze_market(
     # reversión tampoco pueden saltarse el edge mínimo configurado.
     if decision in ("yes", "no") and chosen_ask is not None:
         selected_edge = edge_yes if decision == "yes" else edge_no
-        if selected_edge < min_edge:
+        if strategy != "manual" and selected_edge < min_edge:
             decision = "wait"
             reason = (f"Señal descartada: edge estimado {selected_edge:+.1f}¢ "
                       f"por debajo del mínimo {min_edge:.1f}¢.")

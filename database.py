@@ -653,9 +653,12 @@ def clear_logs(user_id: int = 1):
         conn.commit()
 
 
-def clear_trades(user_id: int = 1):
+def clear_trades(user_id: int = 1, mode: str = None):
     with _conn() as conn:
-        conn.execute("DELETE FROM trades WHERE user_id = ?", (int(user_id),))
+        if mode:
+            conn.execute("DELETE FROM trades WHERE user_id = ? AND LOWER(mode) = LOWER(?)", (int(user_id), mode))
+        else:
+            conn.execute("DELETE FROM trades WHERE user_id = ?", (int(user_id),))
         conn.commit()
 
 
