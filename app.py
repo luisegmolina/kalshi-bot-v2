@@ -599,6 +599,22 @@ async def api_toggle_close_only(request: Request, user: dict = Depends(get_curre
     )
     return JSONResponse({"ok": True, "close_only": b.close_only})
 
+@app.post("/api/series/switch")
+async def api_switch_series(request: Request, user: dict = Depends(get_current_user)):
+    body = await request.json()
+    series = str(body.get("series_ticker") or "").strip().upper()
+    if series not in {"KXBTC15M", "KXETH15M", "KXSOL15M", "KXXRP15M"}:
+        return JSONResponse({"ok": False, "error": "Serie inválida."}, status_code=400)
+    uid = user["id"]
+    save_config({"series_ticker": series}, user_id=uid)
+    _COPILOT_CACHE.pop(uid, None)
+    b = bot_manager.get_bot(uid)
+    b.last_analysis = None
+    b.last_market_data = {}
+    b.last_market_info = f"Cambiando mercado a {series}..."
+    record_audit(uid, user["email"], "SERIES_SWITCH", target=series, details=f"Cambio rápido desde Terminal a {series}", ip_address=_client_ip(request))
+    return JSONResponse({"ok": True, "series_ticker": series})
+
 
 @app.post("/stop")
 async def stop_bot(request: Request, user: dict = Depends(get_current_user)):

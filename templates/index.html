@@ -298,7 +298,7 @@
           </div>
           <button type="button" class="help-btn hidden sm:inline-flex" onclick="openHelp('series_ticker')">?</button>
         </div>
-        <div class="font-display text-sm sm:text-2xl lg:text-3xl font-extrabold mt-1 sm:mt-2 tracking-tight truncate">{{ cfg.series_ticker }}</div>
+        <div id="liveSeriesCardVal" class="font-display text-sm sm:text-2xl lg:text-3xl font-extrabold mt-1 sm:mt-2 tracking-tight truncate">{{ cfg.series_ticker }}</div>
         <div class="hidden sm:block text-[11px] text-slate-500 mt-0.5 truncate">Kelly: {{ 'ON' if cfg.use_kelly else 'OFF' }} · +{{ cfg.min_edge_cents }}¢</div>
       </div>
     </div>
@@ -1477,6 +1477,23 @@
       }
     }
 
+    function _updateQuickAssetChip(productId, price, open24h) {
+      const asset = String(productId || "").split("-")[0];
+      const deltaEl = document.getElementById("qChipDelta_" + asset);
+      if (!deltaEl || !Number.isFinite(price)) return;
+      if (Number.isFinite(open24h) && open24h > 0) {
+        const diff = price - open24h;
+        const up = diff >= 0;
+        const abs = Math.abs(diff);
+        const dec = abs >= 100 ? 0 : (abs >= 1 ? 2 : 3);
+        deltaEl.textContent = (up ? "▲ $" : "▼ $") + abs.toFixed(dec);
+        deltaEl.className = "font-mono text-[10px] font-bold tabular-nums leading-tight " + (up ? "text-emerald-400" : "text-rose-400");
+      } else {
+        const dec = price >= 100 ? 0 : (price >= 1 ? 2 : 3);
+        deltaEl.textContent = "$" + price.toFixed(dec);
+      }
+    }
+
     function conectarWebSocketBTC() {
       const st = window._kalshiChartState;
       if (st.ws && (st.ws.readyState === WebSocket.OPEN || st.ws.readyState === WebSocket.CONNECTING)) return;
@@ -1485,7 +1502,13 @@
         const ws = new WebSocket("wss://ws-feed.exchange.coinbase.com");
         st.ws = ws;
         ws.onopen = () => {
-          ws.send(JSON.stringify({ type: "subscribe", product_ids: [st.product], channels: ["ticker", "matches"] }));
+          ws.send(JSON.stringify({
+            type: "subscribe",
+            channels: [
+              { name: "ticker", product_ids: ["BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD"] },
+              { name: "matches", product_ids: [st.product] }
+            ]
+          }));
           if (badge) { badge.textContent = "LIVE WS"; badge.className = "text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/25"; }
         };
         ws.onmessage = (ev) => {
@@ -1493,9 +1516,15 @@
             const msg = JSON.parse(ev.data);
             if (msg.type === "ticker" && msg.price) {
               const price = parseFloat(msg.price);
-              if (Number.isFinite(price)) pushBtcTick(price);
+              const open24 = msg.open_24h ? parseFloat(msg.open_24h) : NaN;
+              if (msg.product_id) _updateQuickAssetChip(msg.product_id, price, open24);
+              if (Number.isFinite(price) && (!msg.product_id || msg.product_id === st.product)) {
+                pushBtcTick(price);
+              }
             } else if (msg.type === "match" && msg.price && msg.size) {
-              agregarVolumenMatch(parseFloat(msg.price), parseFloat(msg.size));
+              if (!msg.product_id || msg.product_id === st.product) {
+                agregarVolumenMatch(parseFloat(msg.price), parseFloat(msg.size));
+              }
             }
           } catch (_) {}
         };
@@ -3952,8 +3981,40 @@
 
     const card = document.createElement("section");
     card.id = "manualCopilotCard";
-    card.className = "xl:col-span-5 fade-up rounded-3xl border border-white/10 bg-[#090c12] p-4 sm:p-5 shadow-2xl shadow-black/60 space-y-3.5";
+    card.className = "xl:col-span-5 fade-up rounded-3xl border border-white/10 bg-[#090c12] p-3.5 sm:p-5 shadow-2xl shadow-black/60 space-y-3";
     card.innerHTML = `
+      <!-- Barra rápida de activos estilo Kalshi (BTC / ETH / SOL / XRP) -->
+      <div id="kTermAssetBar" class="grid grid-cols-4 gap-1.5">
+        <button type="button" data-series="KXBTC15M" data-asset="BTC" class="kterm-asset-chip flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.08] px-2 py-1.5 text-left transition cursor-pointer min-w-0">
+          <span class="w-6 h-6 shrink-0 rounded-lg bg-amber-500 text-slate-950 font-black text-xs flex items-center justify-center">₿</span>
+          <div class="min-w-0">
+            <div class="text-[11px] font-extrabold text-white leading-tight">BTC</div>
+            <div id="qChipDelta_BTC" class="font-mono text-[10px] font-bold text-slate-400 tabular-nums leading-tight truncate">--</div>
+          </div>
+        </button>
+        <button type="button" data-series="KXETH15M" data-asset="ETH" class="kterm-asset-chip flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.08] px-2 py-1.5 text-left transition cursor-pointer min-w-0">
+          <span class="w-6 h-6 shrink-0 rounded-lg bg-indigo-500 text-white font-black text-xs flex items-center justify-center">Ξ</span>
+          <div class="min-w-0">
+            <div class="text-[11px] font-extrabold text-white leading-tight">ETH</div>
+            <div id="qChipDelta_ETH" class="font-mono text-[10px] font-bold text-slate-400 tabular-nums leading-tight truncate">--</div>
+          </div>
+        </button>
+        <button type="button" data-series="KXSOL15M" data-asset="SOL" class="kterm-asset-chip flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.08] px-2 py-1.5 text-left transition cursor-pointer min-w-0">
+          <span class="w-6 h-6 shrink-0 rounded-lg bg-gradient-to-br from-fuchsia-500 to-emerald-400 text-slate-950 font-black text-xs flex items-center justify-center">◎</span>
+          <div class="min-w-0">
+            <div class="text-[11px] font-extrabold text-white leading-tight">SOL</div>
+            <div id="qChipDelta_SOL" class="font-mono text-[10px] font-bold text-slate-400 tabular-nums leading-tight truncate">--</div>
+          </div>
+        </button>
+        <button type="button" data-series="KXXRP15M" data-asset="XRP" class="kterm-asset-chip flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.08] px-2 py-1.5 text-left transition cursor-pointer min-w-0">
+          <span class="w-6 h-6 shrink-0 rounded-lg bg-sky-400 text-slate-950 font-black text-xs flex items-center justify-center">✕</span>
+          <div class="min-w-0">
+            <div class="text-[11px] font-extrabold text-white leading-tight">XRP</div>
+            <div id="qChipDelta_XRP" class="font-mono text-[10px] font-bold text-slate-400 tabular-nums leading-tight truncate">--</div>
+          </div>
+        </button>
+      </div>
+
       <!-- Cabecera estilo Kalshi -->
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-2.5 min-w-0">
@@ -3967,7 +4028,7 @@
           </div>
         </div>
         <div class="flex items-center gap-2 shrink-0">
-          <span id="kTermCountdown" class="px-2.5 py-1 rounded-full bg-white/10 border border-white/10 font-mono text-xs font-bold text-slate-100 tabular-nums">--:--</span>
+          <span id="kTermCountdown" class="px-2.5 py-1 rounded-full bg-white/10 border border-white/10 font-mono text-xs font-bold text-slate-100 tabular-nums transition-colors">--:--</span>
           <div class="inline-flex rounded-xl bg-slate-950 border border-white/10 p-0.5 text-[10px] font-bold">
             <button id="btnModeIoc" type="button" class="px-2 py-1 rounded-lg bg-sky-500/25 text-sky-300 border border-sky-400/30 cursor-pointer transition">⚡ IOC</button>
             <button id="btnModeLimit" type="button" class="px-2 py-1 rounded-lg text-slate-400 hover:text-white cursor-pointer transition">💎 Limit</button>
@@ -3976,7 +4037,7 @@
       </div>
 
       <!-- Target vs Now -->
-      <div class="grid grid-cols-2 gap-3 pt-1">
+      <div class="grid grid-cols-2 gap-3 pt-0.5">
         <div>
           <div id="kTermTargetTime" class="text-[11px] text-slate-400 font-medium">Target actual</div>
           <div id="kTermTargetVal" class="font-display text-xl sm:text-2xl font-extrabold text-white tracking-tight tabular-nums">$--</div>
@@ -3991,13 +4052,13 @@
       </div>
 
       <!-- Gráfica de línea naranja estilo Kalshi -->
-      <div class="relative h-32 sm:h-48 lg:h-52 w-full rounded-2xl overflow-hidden bg-[#06080d] border border-white/5">
+      <div class="relative h-36 sm:h-48 lg:h-52 w-full rounded-2xl overflow-hidden bg-[#06080d] border border-white/5">
         <canvas id="kTermCanvas" class="w-full h-full block"></canvas>
       </div>
 
       <!-- Barra Past ▲▼ + Selector LIVE 5M 15M 1H -->
       <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.04] border border-white/10">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.04] border border-white/10">
           <span class="text-[11px] font-semibold text-slate-400">Past</span>
           <span id="kTermPastList" class="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500">—</span>
         </div>
@@ -4009,37 +4070,32 @@
         </div>
       </div>
 
-      <!-- Radar Quant + Posición abierta -->
-      <div id="copilotSignalBox" class="rounded-2xl border border-white/10 bg-slate-950/80 px-3.5 py-2.5 flex items-center justify-between gap-3 transition">
+      <!-- Radar Quant compacto -->
+      <div id="copilotSignalBox" class="rounded-2xl border border-white/10 bg-slate-950/80 px-3 py-2 flex items-center justify-between gap-2 transition">
         <div class="min-w-0">
-          <div id="copilotSignalTitle" class="font-display text-sm font-extrabold text-amber-300 truncate">⏳ ESPERA</div>
+          <div id="copilotSignalTitle" class="font-display text-xs sm:text-sm font-extrabold text-amber-300 truncate">⏳ ESPERA</div>
           <p id="copilotSignalReason" class="text-[11px] text-slate-400 truncate mt-0.5">Conectando con Kalshi...</p>
         </div>
-        <div class="flex items-center gap-2 shrink-0">
-          <span id="kTermPosPnl" class="hidden font-mono text-sm font-extrabold"></span>
-          <button id="btnManualExit" type="button" class="hidden min-h-[38px] px-3 py-1.5 rounded-xl font-extrabold text-xs bg-rose-600 hover:bg-rose-500 text-white shadow-lg shadow-rose-600/30 transition cursor-pointer">
-            🚨 SALIR
-          </button>
-        </div>
+        <span id="kTermPosPnl" class="hidden font-mono text-xs sm:text-sm font-extrabold shrink-0"></span>
       </div>
 
       <!-- Controles de contratos, precio límite y Auto-TP -->
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-        <div class="rounded-2xl bg-white/[0.03] border border-white/10 p-2.5 space-y-2">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+        <div class="rounded-2xl bg-white/[0.03] border border-white/10 p-2.5 space-y-1.5">
           <div class="flex items-center justify-between">
             <span class="text-slate-400 font-semibold">Contratos</span>
             <input id="copilotQty" type="number" min="1" max="100" value="{{ cfg.contracts_per_trade }}" class="w-20 text-center font-mono font-bold bg-slate-950 border border-white/15 rounded-lg px-2 py-1 text-white outline-none focus:border-sky-400" />
           </div>
           <div class="flex gap-1">
-            <button type="button" data-qty="1" class="cop-qbtn flex-1 min-h-[36px] rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 font-mono cursor-pointer">1</button>
-            <button type="button" data-qty="5" class="cop-qbtn flex-1 min-h-[36px] rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 font-mono cursor-pointer">5</button>
-            <button type="button" data-qty="10" class="cop-qbtn flex-1 min-h-[36px] rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 font-mono cursor-pointer">10</button>
-            <button type="button" data-qty="25" class="cop-qbtn flex-1 min-h-[36px] rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 font-mono cursor-pointer">25</button>
-            <button type="button" data-qty="max" class="cop-qbtn flex-1 min-h-[36px] rounded-lg bg-amber-500/15 hover:bg-amber-500/30 text-amber-300 font-bold cursor-pointer">MAX</button>
+            <button type="button" data-qty="1" class="cop-qbtn flex-1 min-h-[34px] rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 font-mono cursor-pointer">1</button>
+            <button type="button" data-qty="5" class="cop-qbtn flex-1 min-h-[34px] rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 font-mono cursor-pointer">5</button>
+            <button type="button" data-qty="10" class="cop-qbtn flex-1 min-h-[34px] rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 font-mono cursor-pointer">10</button>
+            <button type="button" data-qty="25" class="cop-qbtn flex-1 min-h-[34px] rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 font-mono cursor-pointer">25</button>
+            <button type="button" data-qty="max" class="cop-qbtn flex-1 min-h-[34px] rounded-lg bg-amber-500/15 hover:bg-amber-500/30 text-amber-300 font-bold cursor-pointer">MAX</button>
           </div>
         </div>
 
-        <div class="rounded-2xl bg-white/[0.03] border border-white/10 p-2.5 space-y-2">
+        <div class="rounded-2xl bg-white/[0.03] border border-white/10 p-2.5 space-y-1.5">
           <div id="copLimitWrap" class="hidden flex items-center justify-between gap-2">
             <span class="text-purple-300 font-semibold">Límite (¢)</span>
             <input id="copLimitPrice" type="number" min="1" max="99" placeholder="Bid+1¢" class="w-20 text-center font-mono font-bold bg-slate-950 border border-purple-400/35 rounded-lg px-2 py-1 text-white outline-none" />
@@ -4057,9 +4113,9 @@
         </div>
       </div>
 
-      <!-- Botón desplegable Order book (estilo Kalshi) -->
+      <!-- Botón desplegable Order book -->
       <div class="space-y-2">
-        <button id="btnToggleOrderBook" type="button" class="w-full py-2 rounded-xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/10 text-xs font-semibold text-slate-300 flex items-center justify-center gap-2 cursor-pointer transition">
+        <button id="btnToggleOrderBook" type="button" class="w-full py-1.5 rounded-xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/10 text-xs font-semibold text-slate-300 flex items-center justify-center gap-2 cursor-pointer transition">
           <span>📖 Order book</span>
           <span id="kTermBookArrow" class="text-[10px] text-slate-500">▾</span>
           <span id="copOrdersBadge" class="hidden px-1.5 py-0.5 rounded-full text-[10px] bg-amber-500/20 text-amber-300 font-bold">0</span>
@@ -4087,19 +4143,39 @@
         </div>
       </div>
 
-      <!-- Botones grandes Up / Down estilo Kalshi -->
-      <div class="grid grid-cols-2 gap-3 pt-1">
-        <div class="flex flex-col items-center gap-1">
-          <button id="btnManualUp" type="button" class="w-full min-h-[52px] rounded-full bg-[#00d285] hover:bg-[#10e294] active:scale-[0.98] text-slate-950 font-extrabold text-sm sm:text-base shadow-lg shadow-emerald-500/25 transition cursor-pointer">
+      <!-- Resumen de posición activa estilo Kalshi (Cost / Pays / Chance) -->
+      <div id="kTermPosStrip" class="hidden rounded-2xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 space-y-1 text-xs">
+        <div class="flex items-center justify-between gap-2">
+          <span id="kTermPosHeader" class="font-semibold text-slate-100 truncate">Down · Target Price: $--</span>
+          <span id="kTermPosChance" class="font-mono font-bold text-rose-400 shrink-0 tabular-nums">--% chance</span>
+        </div>
+        <div class="flex items-center justify-between gap-2 text-[11px] text-slate-400 font-mono">
+          <span id="kTermPosCost">Cost $0.00</span>
+          <span id="kTermPosPays">Pays $0</span>
+        </div>
+      </div>
+
+      <!-- Barra de acción inferior dinámica: Up/Down o [Tu Lado] + Cash out -->
+      <div class="grid grid-cols-2 gap-3 pt-0.5">
+        <div id="kTermBuyYesWrap" class="flex flex-col items-center gap-1">
+          <button id="btnManualUp" type="button" class="w-full min-h-[50px] rounded-full bg-[#00d285] hover:bg-[#10e294] active:scale-[0.98] text-slate-950 font-extrabold text-sm sm:text-base shadow-lg shadow-emerald-500/25 transition cursor-pointer">
             Up · <span id="copilotUpPx" class="tabular-nums">--%</span>
           </button>
           <span id="kTermUpMult" class="text-xs font-mono font-semibold text-slate-400 tabular-nums">--x</span>
         </div>
-        <div class="flex flex-col items-center gap-1">
-          <button id="btnManualDown" type="button" class="w-full min-h-[52px] rounded-full bg-[#ff5757] hover:bg-[#ff6d6d] active:scale-[0.98] text-slate-950 font-extrabold text-sm sm:text-base shadow-lg shadow-rose-500/25 transition cursor-pointer">
+
+        <div id="kTermBuyNoWrap" class="flex flex-col items-center gap-1">
+          <button id="btnManualDown" type="button" class="w-full min-h-[50px] rounded-full bg-[#ff5757] hover:bg-[#ff6d6d] active:scale-[0.98] text-slate-950 font-extrabold text-sm sm:text-base shadow-lg shadow-rose-500/25 transition cursor-pointer">
             Down · <span id="copilotDownPx" class="tabular-nums">--%</span>
           </button>
           <span id="kTermDownMult" class="text-xs font-mono font-semibold text-slate-400 tabular-nums">--x</span>
+        </div>
+
+        <div id="kTermCashOutWrap" class="hidden flex flex-col items-center gap-1">
+          <button id="btnManualCashOut" type="button" class="w-full min-h-[50px] rounded-full bg-white/[0.04] hover:bg-white/[0.12] active:scale-[0.98] text-white border border-white/25 font-extrabold text-sm sm:text-base shadow-lg transition cursor-pointer">
+            Cash out
+          </button>
+          <span id="kTermCashOutEst" class="text-xs font-mono font-semibold text-slate-400 tabular-nums">$0.00</span>
         </div>
       </div>
     `;
@@ -4117,6 +4193,7 @@
     let termCloseIso = null;
     let liveTicks = [];
     let lastRecordedPrice = null;
+    let termLivePnlUsd = null;
 
     const btnIoc = document.getElementById("btnModeIoc");
     const btnLim = document.getElementById("btnModeLimit");
@@ -4203,7 +4280,83 @@
         if (d.ok) {
           const tpTxt = d.tp_cents ? ` · TP @ ${d.tp_cents}¢` : "";
           showToast(`✅ ${d.order_type.toUpperCase()} ${d.side.toUpperCase()} x${d.contracts} @ ${d.price_cents}¢${tpTxt}`);
-          pollCopilotState();
+          function highlightActiveAssetChip(seriesTicker) {
+      const sUp = String(seriesTicker || "").toUpperCase();
+      card.querySelectorAll(".kterm-asset-chip").forEach(btn => {
+        const isActive = btn.getAttribute("data-series") === sUp;
+        btn.className = "kterm-asset-chip flex items-center gap-1.5 rounded-xl px-2 py-1.5 text-left transition cursor-pointer min-w-0 border " +
+          (isActive
+            ? "border-amber-400/70 bg-white/10 shadow-md shadow-amber-500/15"
+            : "border-white/10 bg-white/[0.03] hover:bg-white/[0.08] opacity-75 hover:opacity-100");
+      });
+    }
+
+    async function switchQuickAsset(seriesTicker, assetCode) {
+      const inpSeries = document.querySelector('[name="series_ticker"]');
+      if (inpSeries && inpSeries.value.toUpperCase() === seriesTicker) return;
+      highlightActiveAssetChip(seriesTicker);
+      try {
+        const r = await fetch("/api/series/switch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ series_ticker: seriesTicker })
+        });
+        const d = await r.json();
+        if (!d.ok) {
+          showToast("⚠️ " + (d.error || "No se pudo cambiar de mercado"), true);
+          return;
+        }
+        if (inpSeries) inpSeries.value = seriesTicker;
+        const cardVal = document.getElementById("liveSeriesCardVal");
+        if (cardVal) cardVal.textContent = seriesTicker;
+
+        // Reiniciar gráfica de la terminal y WebSocket al nuevo par
+        liveTicks = [];
+        lastRecordedPrice = null;
+        termTarget = null;
+        termCloseIso = null;
+        termLivePnlUsd = null;
+        const nowEl = document.getElementById("kTermNowVal");
+        const tgtEl = document.getElementById("kTermTargetVal");
+        const dEl = document.getElementById("kTermDelta");
+        if (nowEl) nowEl.textContent = "$--";
+        if (tgtEl) tgtEl.textContent = "$--";
+        if (dEl) dEl.textContent = "--";
+
+        const st = window._kalshiChartState;
+        if (st) {
+          const prod = productoQuant();
+          st.product = prod.product;
+          st.asset = prod.asset;
+          st.lastPrice = null;
+          st.displayPrice = null;
+          st.target = null;
+          st.vwap = null;
+          const assetEl = document.getElementById("qChartAsset");
+          if (assetEl) assetEl.textContent = st.asset;
+          if (st.ws) {
+            try { st.ws.onclose = null; st.ws.close(); } catch (_) {}
+            st.ws = null;
+          }
+          limpiarGraficaQuant();
+          conectarWebSocketBTC();
+        }
+        showToast("✅ Mercado cambiado a " + assetCode + " 15m (" + seriesTicker + ")");
+        pollCopilotState();
+        if (typeof refrescarEnVivo === "function") refrescarEnVivo();
+      } catch (_) {
+        showToast("❌ Error de red al cambiar de activo", true);
+      }
+    }
+
+    card.querySelectorAll(".kterm-asset-chip").forEach(btn => {
+      btn.addEventListener("click", () => {
+        switchQuickAsset(btn.getAttribute("data-series"), btn.getAttribute("data-asset"));
+      });
+    });
+    highlightActiveAssetChip(document.querySelector('[name="series_ticker"]')?.value || "KXBTC15M");
+
+    pollCopilotState();
           if (typeof refrescarEnVivo === "function") refrescarEnVivo();
         } else {
           showToast("⚠️ " + (d.error || "No se pudo ejecutar la orden"), true);
@@ -4218,9 +4371,14 @@
 
     document.getElementById("btnManualUp").addEventListener("click", function() { doManualOrder("yes", this); });
     document.getElementById("btnManualDown").addEventListener("click", function() { doManualOrder("no", this); });
-    document.getElementById("btnManualExit").addEventListener("click", function() {
-      if (activeTicker && typeof window.cerrarPosicionManual === "function") {
-        window.cerrarPosicionManual(activeTicker, this);
+    document.getElementById("btnManualCashOut").addEventListener("click", async function() {
+      if (!activeTicker || typeof window.cerrarPosicionManual !== "function") return;
+      try {
+        await window.cerrarPosicionManual(activeTicker, this);
+      } finally {
+        this.disabled = false;
+        this.textContent = "Cash out";
+        pollCopilotState();
       }
     });
 
@@ -4261,10 +4419,14 @@
       const mm = String(Math.floor(remSec / 60)).padStart(2, "0");
       const ss = String(remSec % 60).padStart(2, "0");
       el.textContent = mm + ":" + ss;
+      if (remSec <= 60) {
+        el.className = "px-2.5 py-1 rounded-full bg-amber-500/20 border border-amber-400/40 font-mono text-xs font-bold text-amber-300 tabular-nums transition-colors";
+      } else {
+        el.className = "px-2.5 py-1 rounded-full bg-white/10 border border-white/10 font-mono text-xs font-bold text-slate-100 tabular-nums transition-colors";
+      }
     }
     setInterval(updateTermCountdown, 1000);
 
-    // Captura ticks en vivo del WebSocket ya conectado en window._kalshiChartState
     setInterval(() => {
       const st = window._kalshiChartState;
       if (!st || st.lastPrice == null) return;
@@ -4323,7 +4485,7 @@
             ctx.textAlign = "center";
             ctx.fillText("Conectando gráfica en vivo...", W / 2, H / 2);
           } else {
-            const padL = 6, padR = 68, padT = 22, padB = 14;
+            const padL = 6, padR = 72, padT = 20, padB = 16;
             const plotW = W - padL - padR;
             const plotH = H - padT - padB;
 
@@ -4343,7 +4505,6 @@
             const xOf = i => padL + (i / (pts.length - 1)) * plotW;
             const yOf = p => padT + plotH - ((p - minP) / (maxP - minP)) * plotH;
 
-            // Etiquetas de precio a la derecha
             ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
             ctx.textAlign = "left";
             ctx.textBaseline = "middle";
@@ -4358,9 +4519,8 @@
               ctx.fillText(lbl, W - padR + 6, gy);
             }
 
-            // Línea TARGET punteada (fijada arriba/abajo si queda fuera de rango, como en Kalshi)
             if (tgt != null) {
-              const ty = tgtPinned === "top" ? 12 : (tgtPinned === "bottom" ? H - 10 : yOf(tgt));
+              const ty = tgtPinned === "top" ? 11 : (tgtPinned === "bottom" ? H - 10 : yOf(tgt));
               const tLabel = tgtPinned === "top" ? "TARGET ▲" : (tgtPinned === "bottom" ? "TARGET ▼" : "TARGET");
               ctx.save();
               ctx.setLineDash([4, 4]);
@@ -4378,7 +4538,6 @@
               ctx.fillText(tLabel, cx, ty);
             }
 
-            // Degradado naranja bajo la línea
             const grad = ctx.createLinearGradient(0, padT, 0, H);
             grad.addColorStop(0, "rgba(245,158,11,0.32)");
             grad.addColorStop(1, "rgba(245,158,11,0.0)");
@@ -4393,7 +4552,6 @@
             ctx.fillStyle = grad;
             ctx.fill();
 
-            // Línea naranja principal
             ctx.beginPath();
             pts.forEach((p, i) => {
               const x = xOf(i), y = yOf(p);
@@ -4404,12 +4562,33 @@
             ctx.lineJoin = "round";
             ctx.stroke();
 
-            // Punto brillante en el precio actual
             const lx = xOf(pts.length - 1), ly = yOf(pts[pts.length - 1]);
             ctx.beginPath(); ctx.arc(lx, ly, 7, 0, Math.PI * 2);
             ctx.fillStyle = "rgba(245,158,11,0.28)"; ctx.fill();
             ctx.beginPath(); ctx.arc(lx, ly, 3.8, 0, Math.PI * 2);
             ctx.fillStyle = "#fbbf24"; ctx.fill();
+
+            // Etiqueta flotante de PnL junto al punto cuando hay posición abierta
+            if (termLivePnlUsd !== null) {
+              const win = termLivePnlUsd >= 0;
+              const pnlTxt = (win ? "▲ $" : "▼ $") + Math.abs(termLivePnlUsd).toFixed(2);
+              ctx.font = "bold 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+              const bw = ctx.measureText(pnlTxt).width + 14;
+              const bh = 20;
+              const bx = Math.min(W - bw - 4, lx + 10);
+              const by = Math.max(4, Math.min(H - bh - 4, ly - bh / 2));
+              ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+              ctx.strokeStyle = win ? "rgba(52, 211, 153, 0.45)" : "rgba(251, 113, 133, 0.45)";
+              ctx.lineWidth = 1;
+              ctx.beginPath();
+              ctx.roundRect(bx, by, bw, bh, 10);
+              ctx.fill();
+              ctx.stroke();
+              ctx.fillStyle = win ? "#34d399" : "#fb7185";
+              ctx.textAlign = "center";
+              ctx.textBaseline = "middle";
+              ctx.fillText(pnlTxt, bx + bw / 2, by + bh / 2 + 0.5);
+            }
           }
         }
       }
@@ -4505,63 +4684,96 @@
         const box = document.getElementById("copilotSignalBox");
         const title = document.getElementById("copilotSignalTitle");
         const reason = document.getElementById("copilotSignalReason");
-        const btnExit = document.getElementById("btnManualExit");
         const pnlEl = document.getElementById("kTermPosPnl");
+
+        const posStrip = document.getElementById("kTermPosStrip");
+        const posHdr = document.getElementById("kTermPosHeader");
+        const posChance = document.getElementById("kTermPosChance");
+        const posCost = document.getElementById("kTermPosCost");
+        const posPays = document.getElementById("kTermPosPays");
+        const yesWrap = document.getElementById("kTermBuyYesWrap");
+        const noWrap = document.getElementById("kTermBuyNoWrap");
+        const cashWrap = document.getElementById("kTermCashOutWrap");
+        const cashEst = document.getElementById("kTermCashOutEst");
 
         const curPos = openPos.find(p => p.ticker === md.ticker) || openPos[0] || null;
         activeTicker = curPos ? curPos.ticker : null;
 
         if (curPos) {
-          btnExit.classList.remove("hidden");
           const isYes = String(curPos.side).toLowerCase() === "yes";
           const curBid = isYes ? (lastBook.yes_bid ?? md.yes_bid) : (lastBook.no_bid ?? md.no_bid);
-          const diff = (curBid != null) ? (curBid - Number(curPos.entry_cents || 0)) : 0;
-          const estVal = (curBid != null) ? ((curBid * Number(curPos.contracts || 0)) / 100) : 0;
+          const entryC = Number(curPos.entry_cents || 0);
+          const ct = Number(curPos.contracts || 0);
+          const costUsd = (entryC * ct) / 100;
+          const estVal = (curBid != null) ? ((curBid * ct) / 100) : 0;
+          const diff = (curBid != null) ? (curBid - entryC) : 0;
+          const pnlUsd = (curBid != null) ? (estVal - costUsd) : null;
+          termLivePnlUsd = pnlUsd;
+
+          // Mostrar resumen de posición y cambiar barra inferior a [Tu Lado] + [Cash out]
+          if (posStrip) posStrip.classList.remove("hidden");
+          const tgtTxt = termTarget != null ? fmtUsd2(termTarget) : "--";
+          if (posHdr) posHdr.textContent = (isYes ? "Up" : "Down") + " · Target Price: " + tgtTxt;
+          if (posChance) {
+            const chVal = curBid != null ? curBid : "--";
+            posChance.textContent = chVal + "% chance " + (diff >= 0 ? "▲" : "▼");
+            posChance.className = "font-mono font-bold shrink-0 tabular-nums " + (diff >= 0 ? "text-emerald-400" : "text-rose-400");
+          }
+          if (posCost) posCost.textContent = "Cost $" + costUsd.toFixed(2);
+          if (posPays) posPays.textContent = "Pays $" + ct;
+
+          if (yesWrap) yesWrap.classList.toggle("hidden", !isYes);
+          if (noWrap) noWrap.classList.toggle("hidden", isYes);
+          if (cashWrap) cashWrap.classList.remove("hidden");
+          if (cashEst) cashEst.textContent = "Est. $" + estVal.toFixed(2);
+
           const flipped = (isYes && a.decision === "no") || (!isYes && a.decision === "yes");
           const shouldExit = flipped || diff >= 14 || diff <= -10;
 
-          if (pnlEl) {
-            pnlEl.textContent = "$" + estVal.toFixed(2);
-            pnlEl.className = "font-mono text-sm font-extrabold " + (diff >= 0 ? "text-emerald-400" : "text-rose-400");
+          if (pnlEl && pnlUsd !== null) {
+            pnlEl.textContent = (pnlUsd >= 0 ? "+$" : "-$") + Math.abs(pnlUsd).toFixed(2);
+            pnlEl.className = "font-mono text-xs sm:text-sm font-extrabold shrink-0 " + (pnlUsd >= 0 ? "text-emerald-400" : "text-rose-400");
             pnlEl.classList.remove("hidden");
           }
 
           if (shouldExit) {
-            box.className = "rounded-2xl border border-rose-500/50 bg-rose-500/15 px-3.5 py-2.5 flex items-center justify-between gap-3 transition";
-            title.className = "font-display text-sm font-extrabold text-rose-300 animate-pulse truncate";
-            title.textContent = "🚨 SAL AHORA · " + (isYes ? "Up" : "Down") + " x" + curPos.contracts;
-            reason.textContent = `Entrada ${curPos.entry_cents}¢ → Actual ${curBid ?? "--"}¢ (${diff >= 0 ? "+" : ""}${diff}¢)`;
-            updateFloatingSignal(null, true);
+            box.className = "rounded-2xl border border-rose-500/50 bg-rose-500/15 px-3 py-2 flex items-center justify-between gap-2 transition";
+            title.className = "font-display text-xs sm:text-sm font-extrabold text-rose-300 animate-pulse truncate";
+            title.textContent = "🚨 SAL AHORA · " + (isYes ? "Up" : "Down") + " x" + ct;
+            reason.textContent = `Entrada ${entryC}¢ → Bid ${curBid ?? "--"}¢ (${diff >= 0 ? "+" : ""}${diff}¢)`;
           } else {
-            box.className = "rounded-2xl border border-amber-400/35 bg-amber-500/10 px-3.5 py-2.5 flex items-center justify-between gap-3 transition";
-            title.className = "font-display text-sm font-extrabold text-amber-300 truncate";
-            title.textContent = (isYes ? "Up" : "Down") + " x" + curPos.contracts + " · Activa";
-            reason.textContent = `Entrada ${curPos.entry_cents}¢ → Actual ${curBid ?? "--"}¢ (${diff >= 0 ? "+" : ""}${diff}¢)`;
+            box.className = "rounded-2xl border border-amber-400/35 bg-amber-500/10 px-3 py-2 flex items-center justify-between gap-2 transition";
+            title.className = "font-display text-xs sm:text-sm font-extrabold text-amber-300 truncate";
+            title.textContent = (isYes ? "Up" : "Down") + " x" + ct + " · Activa";
+            reason.textContent = `Entrada ${entryC}¢ → Bid ${curBid ?? "--"}¢ (${diff >= 0 ? "+" : ""}${diff}¢)`;
           }
           return;
         }
 
-        btnExit.classList.add("hidden");
+        // Sin posición abierta: restaurar Up + Down
+        termLivePnlUsd = null;
+        if (posStrip) posStrip.classList.add("hidden");
+        if (yesWrap) yesWrap.classList.remove("hidden");
+        if (noWrap) noWrap.classList.remove("hidden");
+        if (cashWrap) cashWrap.classList.add("hidden");
         if (pnlEl) pnlEl.classList.add("hidden");
+
         const dec = a.decision || "wait";
         if (dec === "yes") {
-          box.className = "rounded-2xl border border-emerald-400/40 bg-emerald-500/15 px-3.5 py-2.5 flex items-center justify-between gap-3 transition";
-          title.className = "font-display text-sm font-extrabold text-emerald-300 truncate";
+          box.className = "rounded-2xl border border-emerald-400/40 bg-emerald-500/15 px-3 py-2 flex items-center justify-between gap-2 transition";
+          title.className = "font-display text-xs sm:text-sm font-extrabold text-emerald-300 truncate";
           title.textContent = "🟢 Radar Quant: UP (SUBE)";
           reason.textContent = a.reason || "Señal alcista con +EV.";
-          updateFloatingSignal("yes", false);
         } else if (dec === "no") {
-          box.className = "rounded-2xl border border-rose-400/40 bg-rose-500/15 px-3.5 py-2.5 flex items-center justify-between gap-3 transition";
-          title.className = "font-display text-sm font-extrabold text-rose-300 truncate";
+          box.className = "rounded-2xl border border-rose-400/40 bg-rose-500/15 px-3 py-2 flex items-center justify-between gap-2 transition";
+          title.className = "font-display text-xs sm:text-sm font-extrabold text-rose-300 truncate";
           title.textContent = "🔴 Radar Quant: DOWN (BAJA)";
           reason.textContent = a.reason || "Señal bajista con +EV.";
-          updateFloatingSignal("no", false);
         } else {
-          box.className = "rounded-2xl border border-white/10 bg-slate-950/80 px-3.5 py-2.5 flex items-center justify-between gap-3 transition";
-          title.className = "font-display text-sm font-extrabold text-slate-200 truncate";
+          box.className = "rounded-2xl border border-white/10 bg-slate-950/80 px-3 py-2 flex items-center justify-between gap-2 transition";
+          title.className = "font-display text-xs sm:text-sm font-extrabold text-slate-200 truncate";
           title.textContent = "⏳ Radar Quant: ESPERA";
           reason.textContent = a.reason || "Listo para operar manualmente.";
-          updateFloatingSignal("wait", false);
         }
       } catch (_) {}
     };
