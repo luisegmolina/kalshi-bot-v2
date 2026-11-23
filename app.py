@@ -483,6 +483,7 @@ async def api_live(user: dict = Depends(get_current_user)):
         "sub_active": is_subscription_active(user),
         "has_api_keys": _has_api_keys(cfg),
         "close_only": bool(b.close_only),
+        "series_ticker": cfg["series_ticker"],
     })
 
 
@@ -770,6 +771,23 @@ async def api_test_connection(request: Request, user: dict = Depends(get_current
 
 
 # ================= TERMINAL DE TRADING MANUAL v3.0 =================
+def _pick_active_market(mkts: list) -> dict | None:
+    from datetime import datetime, timezone
+    now_dt = datetime.now(timezone.utc)
+    cands = []
+    for m in (mkts or []):
+        ts = m.get("close_time") or m.get("expiration_time") or ""
+        try:
+            cdt = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+        except Exception:
+            cdt = None
+        if cdt and cdt > now_dt:
+            cands.append((cdt, m))
+    if not cands:
+        return None
+    cands.sort(key=lambda x: x[0])
+    return cands[0][1]
+
 _COPILOT_CACHE: dict = {}
 _PAST_CACHE: dict = {}
 
@@ -793,8 +811,7 @@ async def api_copilot_state(user: dict = Depends(get_current_user)):
         series = (cfg.get("series_ticker") or "KXBTC15M").strip()
 
         mkts = await client.get_open_markets(series) or []
-        mkts.sort(key=lambda m: m.get("close_time") or m.get("expiration_time") or "")
-        mkt = mkts[0] if mkts else None
+        mkt = _pick_active_market(mkts)
         ticker = (mkt or {}).get("ticker")
 
         yes_levels, no_levels = [], []
@@ -802,37 +819,29 @@ async def api_copilot_state(user: dict = Depends(get_current_user)):
 
         if ticker:
             raw_ob = await client._request("GET", f"/trade-api/v2/markets/{ticker}/orderbook?depth=5")
-            ob_data = (raw_ob or {}).get("orderbook") or (raw_ob or {}).get("orderbook_fp") or raw_ob or {}
+            ob_s = KalshiClient.parse_orderbook_summary(raw_ob, top_n=3)
+            yes_levels = ob_s["yes_levels"]
+            no_levels = ob_s["no_levels"]
+            yes_bid = ob_s["yes_bid"]
+            no_bid = ob_s["no_bid"]
+            yes_ask = ob_s["yes_ask"]
+            no_ask = ob_s["no_ask"]
 
-            raw_yes = ob_data.get("yes") or ob_data.get("yes_dollars") or []
-            raw_no = ob_data.get("no") or ob_data.get("no_dollars") or []
+            def _valid_c(v):
+                if v is None:
+                    return None
+                try:
+                    iv = int(round(float(v)))
+                    return iv if 1 <= iv <= 99 else None
+                except Exception:
+                    return None
 
-            def _parse_levels(arr):
-                out = []
-                for item in arr:
-                    if isinstance(item, (list, tuple)) and len(item) >= 2:
-                        p = float(item[0])
-                        q = int(float(item[1]))
-                        if q > 0:
-                            p_cents = int(round(p * 100)) if p <= 1.0 else int(round(p))
-                            out.append([p_cents, q])
-                out.sort(key=lambda x: x[0], reverse=True)
-                return out[:3]
-
-            yes_levels = _parse_levels(raw_yes)
-            no_levels = _parse_levels(raw_no)
-
-            yes_bid = yes_levels[0][0] if yes_levels else None
-            no_bid = no_levels[0][0] if no_levels else None
-            yes_ask = (100 - no_bid) if no_bid is not None else None
-            no_ask = (100 - yes_bid) if yes_bid is not None else None
-
-            # Fallback al estado en vivo del bot si el orderbook vino vacío
-            bot_md = getattr(bot_manager.get_bot(uid), "last_market_data", None) or {}
-            if yes_bid is None: yes_bid = bot_md.get("yes_bid") or (mkt or {}).get("yes_bid")
-            if no_bid is None: no_bid = bot_md.get("no_bid") or (mkt or {}).get("no_bid")
-            if yes_ask is None: yes_ask = bot_md.get("yes_ask") or (mkt or {}).get("yes_ask")
-            if no_ask is None: no_ask = bot_md.get("no_ask") or (mkt or {}).get("no_ask")
+            raw_bot_md = getattr(bot_manager.get_bot(uid), "last_market_data", None) or {}
+            bot_md = raw_bot_md if raw_bot_md.get("ticker") == ticker else {}
+            if yes_bid is None: yes_bid = _valid_c(bot_md.get("yes_bid")) or _valid_c((mkt or {}).get("yes_bid"))
+            if no_bid is None: no_bid = _valid_c(bot_md.get("no_bid")) or _valid_c((mkt or {}).get("no_bid"))
+            if yes_ask is None: yes_ask = _valid_c(bot_md.get("yes_ask")) or _valid_c((mkt or {}).get("yes_ask"))
+            if no_ask is None: no_ask = _valid_c(bot_md.get("no_ask")) or _valid_c((mkt or {}).get("no_ask"))
 
         resting_orders = []
         try:
@@ -1055,8 +1064,7 @@ async def api_manual_order(request: Request, user: dict = Depends(get_current_us
         client = bot_manager.get_bot(user["id"])._get_client(cfg)
         series = (cfg.get("series_ticker") or "KXBTC15M").strip()
         mkts = await client.get_open_markets(series) or []
-        mkts.sort(key=lambda m: m.get("close_time") or m.get("expiration_time") or "")
-        mkt = mkts[0] if mkts else None
+        mkt = _pick_active_market(mkts)
         if not mkt or not mkt.get("ticker"):
             return JSONResponse({"ok": False, "error": "No hay mercado activo disponible."}, status_code=404)
         ticker = mkt["ticker"]
@@ -1075,7 +1083,8 @@ async def api_manual_order(request: Request, user: dict = Depends(get_current_us
                         best = pc
             return best
 
-        bot_md = getattr(bot_manager.get_bot(user["id"]), "last_market_data", None) or {}
+        _raw_md = getattr(bot_manager.get_bot(user["id"]), "last_market_data", None) or {}
+        bot_md = _raw_md if _raw_md.get("ticker") == ticker else {}
         best_yes_bid = _best_bid(ob_data.get("yes") or ob_data.get("yes_dollars")) or bot_md.get("yes_bid") or mkt.get("yes_bid")
         best_no_bid = _best_bid(ob_data.get("no") or ob_data.get("no_dollars")) or bot_md.get("no_bid") or mkt.get("no_bid")
 
@@ -1119,6 +1128,14 @@ async def api_manual_order(request: Request, user: dict = Depends(get_current_us
         filled = int(float(raw_filled or 0))
         if order_type != "limit" and filled <= 0:
             return JSONResponse({"ok": False, "error": f"Orden IOC no llenada en {ticker} @ {price}¢."}, status_code=400)
+        if filled > 0:
+            avg_raw = order_obj.get("average_fill_price")
+            try:
+                avg_book = int(round(float(avg_raw) * 100)) if avg_raw is not None else None
+            except Exception:
+                avg_book = None
+            if avg_book is not None:
+                price = max(1, min(99, (100 - avg_book) if side == "no" else avg_book))
 
         tp_placed = None
         tp_order_id = None

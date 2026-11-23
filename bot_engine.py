@@ -104,6 +104,11 @@ class TradingBot:
         self._last_kalshi_import_sync = 0.0
         self._daily_profit_hit_day = ""
         self._daily_loss_hit_day = ""
+        try:
+            _init_cfg = get_config(self.user_id)
+            self.open_positions = get_open_positions(_init_cfg["mode"], user_id=self.user_id)
+        except Exception:
+            self.open_positions = {}
 
     def _get_client(self, cfg: dict):
         sig = (cfg.get("api_key_id"), cfg.get("private_key_pem"), cfg.get("mode"))
@@ -119,7 +124,7 @@ class TradingBot:
         self.open_positions = get_open_positions(cfg["mode"], user_id=self.user_id)
         self.running = True
         log_event("INFO", f"Bot INICIADO. Posiciones recuperadas: {len(self.open_positions)}.", user_id=self.user_id)
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         self._task = loop.create_task(self._run_loop())
 
     def stop(self, reason: str = "Bot DETENIDO manualmente."):
@@ -316,7 +321,11 @@ class TradingBot:
             delete_position(cfg["mode"], ticker, user_id=self.user_id)
         else:
             pos["contracts"] = contracts - filled
-            save_position(cfg["mode"], ticker, side, entry, contracts - filled, user_id=self.user_id)
+            save_position(
+                cfg["mode"], ticker, side, entry, contracts - filled, user_id=self.user_id,
+                tp_order_id=pos.get("tp_order_id", ""), tp_price=pos.get("tp_price", 0),
+                trail_armed=bool(pos.get("trail_armed")), be_armed=bool(pos.get("be_armed")),
+            )
         self._last_close_ts[ticker] = time.time()
 
         record_trade(
@@ -330,7 +339,7 @@ class TradingBot:
 
     async def _sync_external_positions(self, client: KalshiClient, cfg: dict):
         now_ts = time.time()
-        if now_ts - self._last_kalshi_import_sync < 2:
+        if now_ts - self._last_kalshi_import_sync < 15:
             return
         self._last_kalshi_import_sync = now_ts
         ext_list = await client.get_open_positions(cfg.get("series_ticker") or "KXBTC15M")
@@ -338,13 +347,15 @@ class TradingBot:
             tk = ep["ticker"]
             cur = self.open_positions.get(tk)
             if cur:
-                if str(cur.get("side", "")).lower() == ep["side"] and int(cur.get("contracts", 0)) == ep["contracts"]:
+                same_side = str(cur.get("side", "")).lower() == ep["side"]
+                if same_side and int(cur.get("contracts", 0)) == ep["contracts"]:
                     continue
                 cur["side"] = ep["side"]
                 cur["contracts"] = ep["contracts"]
-                cur["entry_cents"] = ep["entry_cents"]
+                if not same_side:
+                    cur["entry_cents"] = ep["entry_cents"]
                 save_position(
-                    cfg["mode"], tk, ep["side"], ep["entry_cents"], ep["contracts"],
+                    cfg["mode"], tk, cur["side"], int(cur["entry_cents"]), cur["contracts"],
                     user_id=self.user_id,
                     tp_order_id=cur.get("tp_order_id", ""),
                     tp_price=cur.get("tp_price", 0),
@@ -675,8 +686,6 @@ class TradingBot:
                 sl = max(int(cfg.get("sl_cents", 0) or 0), 16) if int(cfg.get("sl_cents", 0) or 0) > 0 else 0
         else:
             tp, sl = int(pos.get("tp_cents", cfg.get("tp_cents", 0))), int(pos.get("sl_cents", cfg.get("sl_cents", 0)))
-        if tp <= 0 and sl <= 0:
-            return
 
         side, entry, contracts = pos["side"], pos["entry_cents"], pos["contracts"]
         tp_oid = pos.get("tp_order_id")
@@ -731,6 +740,9 @@ class TradingBot:
                 self._last_close_ts[ticker] = time.time()
                 log_event("INFO", f"Posición {ticker} cerrada en Kalshi: removida del panel.", user_id=self.user_id)
                 return
+
+        if tp <= 0 and sl <= 0:
+            return
 
         current_bid = yes_bid if side == "yes" else no_bid
         if current_bid is None:
@@ -804,7 +816,11 @@ class TradingBot:
             delete_position(cfg["mode"], ticker, user_id=self.user_id)
         else:
             pos["contracts"] = contracts - filled
-            save_position(cfg["mode"], ticker, side, entry, contracts - filled, user_id=self.user_id)
+            save_position(
+                cfg["mode"], ticker, side, entry, contracts - filled, user_id=self.user_id,
+                tp_order_id=pos.get("tp_order_id", ""), tp_price=pos.get("tp_price", 0),
+                trail_armed=bool(pos.get("trail_armed")), be_armed=bool(pos.get("be_armed")),
+            )
 
         pnl_usd = (diff * filled) / 100.0
         payout_usd = (current_bid * filled) / 100.0

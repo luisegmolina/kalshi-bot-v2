@@ -8,6 +8,14 @@ BINANCE_ENDPOINTS = [
     "https://api.binance.com/api/v3/klines",
 ]
 COINBASE_CANDLES_URL = "https://api.exchange.coinbase.com/products/{pair}/candles?granularity=60"
+_PUBLIC_HTTP_CLIENT: httpx.AsyncClient | None = None
+
+
+def _get_public_http() -> httpx.AsyncClient:
+    global _PUBLIC_HTTP_CLIENT
+    if _PUBLIC_HTTP_CLIENT is None or _PUBLIC_HTTP_CLIENT.is_closed:
+        _PUBLIC_HTTP_CLIENT = httpx.AsyncClient(timeout=5.0)
+    return _PUBLIC_HTTP_CLIENT
 
 
 def _asset_from_series(series_ticker: str) -> tuple[str, str, str, str]:
@@ -70,8 +78,8 @@ async def fetch_composite_usd_spot(asset: str, kraken_pair: str) -> tuple[float 
     Construye un BRTI sintético en USD consultando en paralelo
     Coinbase, Kraken, Bitstamp y Gemini, devolviendo (mediana, num_fuentes).
     """
-    async with httpx.AsyncClient(timeout=3.5) as client:
-        results = await asyncio.gather(
+    client = _get_public_http()
+    results = await asyncio.gather(
             _fetch_coinbase_spot(client, asset),
             _fetch_kraken_spot(client, kraken_pair),
             _fetch_bitstamp_spot(client, asset),
@@ -91,48 +99,48 @@ async def fetch_candles_1m(series_ticker: str, limit: int = 45) -> tuple[str, li
     """
     asset, binance_sym, coinbase_pair, _ = _asset_from_series(series_ticker)
 
-    async with httpx.AsyncClient(timeout=6.0) as client:
-        # 1. Principal: Coinbase Exchange en USD real
+    client = _get_public_http()
+    # 1. Principal: Coinbase Exchange en USD real
+    try:
+        r = await client.get(COINBASE_CANDLES_URL.format(pair=coinbase_pair))
+        if r.status_code == 200:
+            raw = r.json()
+            if isinstance(raw, list) and len(raw) >= 20:
+                raw_sorted = sorted(raw[:limit], key=lambda x: x[0])
+                candles = [
+                    {
+                        "low": float(c[1]),
+                        "high": float(c[2]),
+                        "open": float(c[3]),
+                        "close": float(c[4]),
+                        "volume": float(c[5]),
+                    }
+                    for c in raw_sorted
+                ]
+                return asset, candles
+    except Exception:
+        pass
+
+    # 2. Respaldo: Binance US / Binance
+    for url in BINANCE_ENDPOINTS:
         try:
-            r = await client.get(COINBASE_CANDLES_URL.format(pair=coinbase_pair))
+            r = await client.get(url, params={"symbol": binance_sym, "interval": "1m", "limit": limit})
             if r.status_code == 200:
                 raw = r.json()
                 if isinstance(raw, list) and len(raw) >= 20:
-                    raw_sorted = sorted(raw[:limit], key=lambda x: x[0])
                     candles = [
                         {
-                            "low": float(c[1]),
+                            "open": float(c[1]),
                             "high": float(c[2]),
-                            "open": float(c[3]),
+                            "low": float(c[3]),
                             "close": float(c[4]),
                             "volume": float(c[5]),
                         }
-                        for c in raw_sorted
+                        for c in raw
                     ]
                     return asset, candles
         except Exception:
-            pass
-
-        # 2. Respaldo: Binance US / Binance
-        for url in BINANCE_ENDPOINTS:
-            try:
-                r = await client.get(url, params={"symbol": binance_sym, "interval": "1m", "limit": limit})
-                if r.status_code == 200:
-                    raw = r.json()
-                    if isinstance(raw, list) and len(raw) >= 20:
-                        candles = [
-                            {
-                                "open": float(c[1]),
-                                "high": float(c[2]),
-                                "low": float(c[3]),
-                                "close": float(c[4]),
-                                "volume": float(c[5]),
-                            }
-                            for c in raw
-                        ]
-                        return asset, candles
-            except Exception:
-                continue
+            continue
 
     raise RuntimeError(f"No se pudieron obtener velas 1m para {asset} desde Coinbase/Binance.")
 
@@ -701,7 +709,7 @@ async def analyze_market(
     # Filtro universal de valor esperado: las estrategias de tendencia y
     # reversión tampoco pueden saltarse el edge mínimo configurado.
     if decision in ("yes", "no") and chosen_ask is not None:
-        selected_edge = (chosen_prob * 100.0) - float(chosen_ask)
+        selected_edge = edge_yes if decision == "yes" else edge_no
         if selected_edge < min_edge:
             decision = "wait"
             reason = (f"Señal descartada: edge estimado {selected_edge:+.1f}¢ "

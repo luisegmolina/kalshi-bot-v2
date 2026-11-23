@@ -244,7 +244,7 @@
     </nav>
 
     <!-- TAB 1: Panel -->
-    <div id="tab-panel" class="tab-panel space-y-5 sm:space-y-6">
+    <div id="tab-panel" class="tab-panel space-y-2.5 sm:space-y-5">
         <!-- Monitor Ventana 15m / Escudo 60s -->
     <div id="window15mBar" class="rounded-2xl border border-white/10 bg-slate-950/70 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
       <div class="flex items-center gap-2">
@@ -304,7 +304,7 @@
     </div>
 
     <!-- Grid 2 columnas en PC: Motor Quant + Terminal Manual -->
-    <div id="panelMainGrid" class="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+    <div id="panelMainGrid" class="grid grid-cols-1 xl:grid-cols-12 gap-3 sm:gap-5 items-start">
     <!-- Motor de Análisis Técnico & Quant en Vivo -->
     <section class="xl:col-span-7 fade-up rounded-2xl sm:rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-3 sm:p-5 lg:p-6 shadow-xl">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
@@ -1625,7 +1625,10 @@
     }
 
     function fmtPrecio(p) {
-      return "$" + Number(p).toLocaleString("en-US", { maximumFractionDigits: 0 });
+      const n = Number(p);
+      if (!Number.isFinite(n)) return "$--";
+      const dec = Math.abs(n) >= 1000 ? 0 : (Math.abs(n) >= 10 ? 2 : 4);
+      return "$" + n.toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec });
     }
 
     function fmtHora(t) {
@@ -1686,7 +1689,8 @@
             bb.up.forEach(function (v) { if (v != null) { minP = Math.min(minP, v); maxP = Math.max(maxP, v); } });
             bb.dn.forEach(function (v) { if (v != null) { minP = Math.min(minP, v); maxP = Math.max(maxP, v); } });
           }
-          const span = Math.max(maxP - minP, 12);
+          const midP = (minP + maxP) / 2 || 1;
+          const span = Math.max(maxP - minP, Math.abs(midP) * 0.0004, 0.001);
           minP -= span * 0.08;
           maxP += span * 0.08;
 
@@ -2172,11 +2176,16 @@
         }
         const coBtn = document.getElementById("btnCloseOnly");
         if (coBtn) {
-          coBtn.textContent = data.close_only ? "🛡️ Solo Cerrar: ON" : "🛡️ Solo Cerrar";
-          coBtn.className = "inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl font-semibold text-xs border transition cursor-pointer " +
+          coBtn.textContent = data.close_only ? "🛡️ Cerrar: ON" : "🛡️ Cerrar";
+          coBtn.className = "w-full sm:w-auto min-h-[38px] sm:min-h-[42px] justify-center inline-flex items-center gap-1 px-2 sm:px-3.5 py-1.5 sm:py-2 rounded-xl font-bold text-[11px] sm:text-xs border transition cursor-pointer " +
             (data.close_only
               ? "bg-amber-500/25 text-amber-200 border-amber-400/50 shadow-lg shadow-amber-500/20"
               : "bg-white/10 hover:bg-white/15 text-slate-200 border-white/15");
+        }
+        if (data.series_ticker) {
+          const sc = document.getElementById("liveSeriesCardVal");
+          if (sc) sc.textContent = data.series_ticker;
+          if (typeof window._highlightActiveAssetChip === "function") window._highlightActiveAssetChip(data.series_ticker);
         }
 
         const marketEl = document.getElementById("liveMarketInfo");
@@ -2188,13 +2197,13 @@
         if (balEl) {
           if (data.balance !== null && data.balance !== undefined) {
             balEl.textContent = "$" + Number(data.balance).toFixed(2);
-            balEl.className = "font-display text-3xl font-bold mt-2 tracking-tight";
+            balEl.className = "font-display text-sm sm:text-2xl lg:text-3xl font-extrabold mt-1 sm:mt-2 tracking-tight truncate";
           } else if (data.has_api_keys === false) {
-            balEl.textContent = "No configurado";
-            balEl.className = "font-display text-xl font-bold mt-3 text-amber-300 tracking-tight";
+            balEl.textContent = "No config";
+            balEl.className = "font-display text-xs sm:text-xl font-bold mt-1.5 sm:mt-2 text-amber-300 tracking-tight truncate";
           } else {
             balEl.textContent = "—";
-            balEl.className = "font-display text-3xl font-bold mt-2 tracking-tight";
+            balEl.className = "font-display text-sm sm:text-2xl lg:text-3xl font-extrabold mt-1 sm:mt-2 tracking-tight truncate";
           }
         }
 
@@ -3687,6 +3696,11 @@
           ? "bg-amber-500/15 text-amber-300 border-amber-400/30"
           : "bg-rose-500/15 text-rose-300 border-rose-400/30";
         const shortBlock = ticker.split("-").slice(-2).join("-") || ticker;
+        const tkUp = ticker.toUpperCase();
+        const cardAsset = tkUp.includes("ETH") ? { code: "ETH", icon: "Ξ", bg: "bg-indigo-500 text-white" }
+          : (tkUp.includes("SOL") ? { code: "SOL", icon: "◎", bg: "bg-emerald-400 text-slate-950" }
+          : (tkUp.includes("XRP") ? { code: "XRP", icon: "✕", bg: "bg-sky-400 text-slate-950" }
+          : { code: "BTC", icon: "₿", bg: "bg-amber-500 text-slate-950" }));
 
         if (isClosed) {
           const entMatch = detalle.match(/Entrada\s+(\d+)\s*¢\s*->\s*Salida\s+(\d+)\s*¢/i);
@@ -3708,9 +3722,9 @@
             <div class="rounded-2xl bg-[#0d1117] border ${accentBorder} p-4 shadow-lg flex flex-col justify-between gap-3">
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2">
-                  <span class="w-7 h-7 rounded-lg bg-amber-500 text-slate-950 font-black text-sm flex items-center justify-center">₿</span>
+                  <span class="w-7 h-7 rounded-lg ${cardAsset.bg} font-black text-sm flex items-center justify-center">${cardAsset.icon}</span>
                   <div>
-                    <div class="text-xs font-bold text-white leading-tight">BTC 15 min · <span class="text-slate-400 font-mono">${shortBlock}</span></div>
+                    <div class="text-xs font-bold text-white leading-tight">${cardAsset.code} 15 min · <span class="text-slate-400 font-mono">${shortBlock}</span></div>
                     <div class="text-[11px] text-slate-400">${hora} · ${modo}</div>
                   </div>
                 </div>
@@ -3742,9 +3756,9 @@
             <div class="rounded-2xl bg-[#0d1117] border border-sky-500/25 p-4 shadow-lg flex flex-col justify-between gap-3">
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2">
-                  <span class="w-7 h-7 rounded-lg bg-amber-500 text-slate-950 font-black text-sm flex items-center justify-center">₿</span>
+                  <span class="w-7 h-7 rounded-lg ${cardAsset.bg} font-black text-sm flex items-center justify-center">${cardAsset.icon}</span>
                   <div>
-                    <div class="text-xs font-bold text-white leading-tight">BTC 15 min · <span class="text-slate-400 font-mono">${shortBlock}</span></div>
+                    <div class="text-xs font-bold text-white leading-tight">${cardAsset.code} 15 min · <span class="text-slate-400 font-mono">${shortBlock}</span></div>
                     <div class="text-[11px] text-slate-400">${hora} · ${modo}</div>
                   </div>
                 </div>
@@ -4280,83 +4294,7 @@
         if (d.ok) {
           const tpTxt = d.tp_cents ? ` · TP @ ${d.tp_cents}¢` : "";
           showToast(`✅ ${d.order_type.toUpperCase()} ${d.side.toUpperCase()} x${d.contracts} @ ${d.price_cents}¢${tpTxt}`);
-          function highlightActiveAssetChip(seriesTicker) {
-      const sUp = String(seriesTicker || "").toUpperCase();
-      card.querySelectorAll(".kterm-asset-chip").forEach(btn => {
-        const isActive = btn.getAttribute("data-series") === sUp;
-        btn.className = "kterm-asset-chip flex items-center gap-1.5 rounded-xl px-2 py-1.5 text-left transition cursor-pointer min-w-0 border " +
-          (isActive
-            ? "border-amber-400/70 bg-white/10 shadow-md shadow-amber-500/15"
-            : "border-white/10 bg-white/[0.03] hover:bg-white/[0.08] opacity-75 hover:opacity-100");
-      });
-    }
-
-    async function switchQuickAsset(seriesTicker, assetCode) {
-      const inpSeries = document.querySelector('[name="series_ticker"]');
-      if (inpSeries && inpSeries.value.toUpperCase() === seriesTicker) return;
-      highlightActiveAssetChip(seriesTicker);
-      try {
-        const r = await fetch("/api/series/switch", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ series_ticker: seriesTicker })
-        });
-        const d = await r.json();
-        if (!d.ok) {
-          showToast("⚠️ " + (d.error || "No se pudo cambiar de mercado"), true);
-          return;
-        }
-        if (inpSeries) inpSeries.value = seriesTicker;
-        const cardVal = document.getElementById("liveSeriesCardVal");
-        if (cardVal) cardVal.textContent = seriesTicker;
-
-        // Reiniciar gráfica de la terminal y WebSocket al nuevo par
-        liveTicks = [];
-        lastRecordedPrice = null;
-        termTarget = null;
-        termCloseIso = null;
-        termLivePnlUsd = null;
-        const nowEl = document.getElementById("kTermNowVal");
-        const tgtEl = document.getElementById("kTermTargetVal");
-        const dEl = document.getElementById("kTermDelta");
-        if (nowEl) nowEl.textContent = "$--";
-        if (tgtEl) tgtEl.textContent = "$--";
-        if (dEl) dEl.textContent = "--";
-
-        const st = window._kalshiChartState;
-        if (st) {
-          const prod = productoQuant();
-          st.product = prod.product;
-          st.asset = prod.asset;
-          st.lastPrice = null;
-          st.displayPrice = null;
-          st.target = null;
-          st.vwap = null;
-          const assetEl = document.getElementById("qChartAsset");
-          if (assetEl) assetEl.textContent = st.asset;
-          if (st.ws) {
-            try { st.ws.onclose = null; st.ws.close(); } catch (_) {}
-            st.ws = null;
-          }
-          limpiarGraficaQuant();
-          conectarWebSocketBTC();
-        }
-        showToast("✅ Mercado cambiado a " + assetCode + " 15m (" + seriesTicker + ")");
-        pollCopilotState();
-        if (typeof refrescarEnVivo === "function") refrescarEnVivo();
-      } catch (_) {
-        showToast("❌ Error de red al cambiar de activo", true);
-      }
-    }
-
-    card.querySelectorAll(".kterm-asset-chip").forEach(btn => {
-      btn.addEventListener("click", () => {
-        switchQuickAsset(btn.getAttribute("data-series"), btn.getAttribute("data-asset"));
-      });
-    });
-    highlightActiveAssetChip(document.querySelector('[name="series_ticker"]')?.value || "KXBTC15M");
-
-    pollCopilotState();
+          pollCopilotState();
           if (typeof refrescarEnVivo === "function") refrescarEnVivo();
         } else {
           showToast("⚠️ " + (d.error || "No se pudo ejecutar la orden"), true);
@@ -4401,7 +4339,10 @@
     });
 
     function fmtUsd2(v) {
-      return "$" + Number(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const n = Number(v);
+      if (!Number.isFinite(n)) return "$--";
+      const dec = Math.abs(n) < 10 ? 4 : 2;
+      return "$" + n.toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec });
     }
 
     function updateTermCountdown() {
@@ -4490,15 +4431,17 @@
             const plotH = H - padT - padB;
 
             let minP = Math.min(...pts), maxP = Math.max(...pts);
+            const midBase = (minP + maxP) / 2 || 1;
+            const minRelSpan = Math.max(Math.abs(midBase) * 0.0003, 0.0008);
             const tgt = termTarget ?? st.target;
             let tgtPinned = null;
             if (tgt != null) {
-              const rawSpan = Math.max(maxP - minP, 10);
+              const rawSpan = Math.max(maxP - minP, minRelSpan);
               if (tgt > maxP + rawSpan * 0.65) tgtPinned = "top";
               else if (tgt < minP - rawSpan * 0.65) tgtPinned = "bottom";
               else { minP = Math.min(minP, tgt); maxP = Math.max(maxP, tgt); }
             }
-            const span = Math.max(maxP - minP, 8);
+            const span = Math.max(maxP - minP, minRelSpan);
             minP -= span * 0.12;
             maxP += span * 0.12;
 
@@ -4511,7 +4454,7 @@
             for (let g = 0; g <= 4; g++) {
               const frac = g / 4;
               const gy = padT + frac * plotH;
-              const lbl = "$" + Math.round(maxP - frac * (maxP - minP)).toLocaleString("en-US");
+              const lbl = fmtPrecio(maxP - frac * (maxP - minP));
               ctx.strokeStyle = "rgba(255,255,255,0.04)";
               ctx.lineWidth = 1;
               ctx.beginPath(); ctx.moveTo(padL, gy); ctx.lineTo(W - padR, gy); ctx.stroke();
@@ -4777,6 +4720,82 @@
         }
       } catch (_) {}
     };
+
+    function highlightActiveAssetChip(seriesTicker) {
+      const sUp = String(seriesTicker || "").toUpperCase();
+      card.querySelectorAll(".kterm-asset-chip").forEach(btn => {
+        const isActive = btn.getAttribute("data-series") === sUp;
+        btn.className = "kterm-asset-chip flex items-center gap-1.5 rounded-xl px-2 py-1.5 text-left transition cursor-pointer min-w-0 border " +
+          (isActive
+            ? "border-amber-400/70 bg-white/10 shadow-md shadow-amber-500/15"
+            : "border-white/10 bg-white/[0.03] hover:bg-white/[0.08] opacity-75 hover:opacity-100");
+      });
+    }
+    window._highlightActiveAssetChip = highlightActiveAssetChip;
+
+    async function switchQuickAsset(seriesTicker, assetCode) {
+      const inpSeries = document.querySelector('[name="series_ticker"]');
+      if (inpSeries && inpSeries.value.toUpperCase() === seriesTicker) return;
+      highlightActiveAssetChip(seriesTicker);
+      try {
+        const r = await fetch("/api/series/switch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ series_ticker: seriesTicker })
+        });
+        const d = await r.json();
+        if (!d.ok) {
+          showToast("⚠️ " + (d.error || "No se pudo cambiar de mercado"), true);
+          return;
+        }
+        if (inpSeries) inpSeries.value = seriesTicker;
+        const cardVal = document.getElementById("liveSeriesCardVal");
+        if (cardVal) cardVal.textContent = seriesTicker;
+
+        liveTicks = [];
+        lastRecordedPrice = null;
+        termTarget = null;
+        termCloseIso = null;
+        termLivePnlUsd = null;
+        const nowEl = document.getElementById("kTermNowVal");
+        const tgtEl = document.getElementById("kTermTargetVal");
+        const dEl = document.getElementById("kTermDelta");
+        if (nowEl) nowEl.textContent = "$--";
+        if (tgtEl) tgtEl.textContent = "$--";
+        if (dEl) dEl.textContent = "--";
+
+        const st = window._kalshiChartState;
+        if (st) {
+          const prod = productoQuant();
+          st.product = prod.product;
+          st.asset = prod.asset;
+          st.lastPrice = null;
+          st.displayPrice = null;
+          st.target = null;
+          st.vwap = null;
+          const assetEl = document.getElementById("qChartAsset");
+          if (assetEl) assetEl.textContent = st.asset;
+          if (st.ws) {
+            try { st.ws.onclose = null; st.ws.close(); } catch (_) {}
+            st.ws = null;
+          }
+          limpiarGraficaQuant();
+          conectarWebSocketBTC();
+        }
+        showToast("✅ Mercado cambiado a " + assetCode + " 15m (" + seriesTicker + ")");
+        pollCopilotState();
+        if (typeof refrescarEnVivo === "function") refrescarEnVivo();
+      } catch (_) {
+        showToast("❌ Error de red al cambiar de activo", true);
+      }
+    }
+
+    card.querySelectorAll(".kterm-asset-chip").forEach(btn => {
+      btn.addEventListener("click", () => {
+        switchQuickAsset(btn.getAttribute("data-series"), btn.getAttribute("data-asset"));
+      });
+    });
+    highlightActiveAssetChip(document.querySelector('[name="series_ticker"]')?.value || "KXBTC15M");
 
     pollCopilotState();
     setInterval(pollCopilotState, 5000);
