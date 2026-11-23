@@ -266,13 +266,28 @@ class TradingBot:
 
     async def _sync_external_positions(self, client: KalshiClient, cfg: dict):
         now_ts = time.time()
-        if now_ts - self._last_kalshi_import_sync < 25:
+        if now_ts - self._last_kalshi_import_sync < 2:
             return
         self._last_kalshi_import_sync = now_ts
         ext_list = await client.get_open_positions(cfg.get("series_ticker") or "KXBTC15M")
         for ep in ext_list:
             tk = ep["ticker"]
-            if tk in self.open_positions:
+            cur = self.open_positions.get(tk)
+            if cur:
+                if str(cur.get("side", "")).lower() == ep["side"] and int(cur.get("contracts", 0)) == ep["contracts"]:
+                    continue
+                cur["side"] = ep["side"]
+                cur["contracts"] = ep["contracts"]
+                cur["entry_cents"] = ep["entry_cents"]
+                save_position(
+                    cfg["mode"], tk, ep["side"], ep["entry_cents"], ep["contracts"],
+                    user_id=self.user_id,
+                    tp_order_id=cur.get("tp_order_id", ""),
+                    tp_price=cur.get("tp_price", 0),
+                    trail_armed=bool(cur.get("trail_armed")),
+                    be_armed=bool(cur.get("be_armed")),
+                )
+                log_event("INFO", f"Posición sincronizada desde Kalshi: {ep['contracts']}x {ep['side'].upper()} en {tk} @ ~{ep['entry_cents']}¢.", user_id=self.user_id)
                 continue
             self.open_positions[tk] = {
                 "side": ep["side"],
