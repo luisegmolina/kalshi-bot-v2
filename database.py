@@ -460,8 +460,8 @@ def _send_phone_notification(mode: str, ticker: str, side: str, contracts: int, 
     if not topic:
         return
     side_up = str(side or "").upper()
-    is_sell = "(TP)" in side_up or "(SL)" in side_up
-    title = f"TAKE PROFIT {ticker}" if "(TP)" in side_up else (f"STOP LOSS {ticker}" if "(SL)" in side_up else f"COMPRA {side_up} {ticker}")
+    is_sell = any(tag in side_up for tag in ("(TP)", "(SL)", "(BE)", "(TRAIL)", "(CLOSE)"))
+    title = f"TAKE PROFIT {ticker}" if "(TP)" in side_up else (f"TRAILING STOP {ticker}" if "(TRAIL)" in side_up else (f"BREAK-EVEN {ticker}" if "(BE)" in side_up else (f"STOP LOSS {ticker}" if "(SL)" in side_up else f"COMPRA {side_up} {ticker}")))
     body = f"Modo: {str(mode).upper()}\n{contracts} ct @ {price_cents}c\n{reason}".encode("utf-8")
 
     def _post():
@@ -551,7 +551,7 @@ def get_market_trade_count(mode: str, ticker: str, user_id: int = 1) -> int:
         row = conn.execute(
             """SELECT COUNT(*) AS cnt FROM trades
                WHERE user_id = ? AND mode = ? AND ticker = ?
-               AND side NOT LIKE '%(TP)%' AND side NOT LIKE '%(SL)%' AND side NOT LIKE '%(CLOSE)%' AND side NOT LIKE '%(SETTLE%'""",
+               AND side NOT LIKE '%(TP)%' AND side NOT LIKE '%(SL)%' AND side NOT LIKE '%(BE)%' AND side NOT LIKE '%(TRAIL)%' AND side NOT LIKE '%(CLOSE)%' AND side NOT LIKE '%(SETTLE%'""",
             (int(user_id), mode, ticker),
         ).fetchone()
         return int(row["cnt"]) if row else 0
@@ -630,8 +630,8 @@ def _send_web_push_all(mode: str, ticker: str, side: str, contracts: int, price_
     if not subs:
         return
     side_up = str(side or "").upper()
-    is_sell = "(TP)" in side_up or "(SL)" in side_up
-    title = f"✅ TAKE PROFIT · {ticker}" if "(TP)" in side_up else (f"🚨 STOP LOSS · {ticker}" if "(SL)" in side_up else f"⚡ COMPRA {side_up} · {ticker}")
+    is_sell = any(tag in side_up for tag in ("(TP)", "(SL)", "(BE)", "(TRAIL)", "(CLOSE)"))
+    title = f"✅ TAKE PROFIT · {ticker}" if "(TP)" in side_up else (f"🛡️ TRAILING STOP · {ticker}" if "(TRAIL)" in side_up else (f"🛡️ BREAK-EVEN · {ticker}" if "(BE)" in side_up else (f"🚨 STOP LOSS · {ticker}" if "(SL)" in side_up else f"⚡ COMPRA {side_up} · {ticker}")))
     lines = [f"{str(mode).upper()} · {'VENTA' if is_sell else 'COMPRA'} {side_up}", f"{contracts} ct @ {price_cents}¢" + ("" if is_sell else f" · Costo ${float(cost_usd):.2f}")]
     if reason:
         lines.append(reason)
@@ -676,7 +676,7 @@ def get_today_realized_pnl(mode: str, user_id: int = 1) -> float:
         rows = conn.execute(
             """SELECT pnl_usd, reason FROM trades
                WHERE user_id = ? AND LOWER(mode) = LOWER(?) AND created_at >= ? AND created_at < ?
-               AND (UPPER(side) LIKE '%(TP)%' OR UPPER(side) LIKE '%(SL)%' OR UPPER(side) LIKE '%(CLOSE)%' OR UPPER(side) LIKE '%(SETTLE%')""",
+               AND (UPPER(side) LIKE '%(TP)%' OR UPPER(side) LIKE '%(SL)%' OR UPPER(side) LIKE '%(BE)%' OR UPPER(side) LIKE '%(TRAIL)%' OR UPPER(side) LIKE '%(CLOSE)%' OR UPPER(side) LIKE '%(SETTLE%')""",
             (int(user_id), mode, start_utc, end_utc),
         ).fetchall()
         return round(sum(_extract_pnl_usd(r) for r in rows), 2)
@@ -705,7 +705,7 @@ def get_analytics_summary(mode: str, user_id: int = 1) -> dict:
         rows = conn.execute(
             """SELECT created_at, ticker, side, pnl_usd, reason FROM trades
                WHERE user_id = ? AND LOWER(mode) = LOWER(?)
-               AND (UPPER(side) LIKE '%(TP)%' OR UPPER(side) LIKE '%(SL)%' OR UPPER(side) LIKE '%(CLOSE)%' OR UPPER(side) LIKE '%(SETTLE%')
+               AND (UPPER(side) LIKE '%(TP)%' OR UPPER(side) LIKE '%(SL)%' OR UPPER(side) LIKE '%(BE)%' OR UPPER(side) LIKE '%(TRAIL)%' OR UPPER(side) LIKE '%(CLOSE)%' OR UPPER(side) LIKE '%(SETTLE%')
                ORDER BY id ASC""",
             (int(user_id), mode),
         ).fetchall()

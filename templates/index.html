@@ -3992,7 +3992,9 @@
         const isTP = ladoUp.includes("(TP)") || detalle.toUpperCase().includes("TAKE PROFIT");
         const isSL = ladoUp.includes("(SL)") || detalle.toUpperCase().includes("STOP LOSS");
         const isSettle = ladoUp.includes("SETTLE");
-        const isClosed = isTP || isSL || isSettle || ladoUp.includes("(CLOSE)");
+        const isBE = ladoUp.includes("(BE)") || detalle.toUpperCase().includes("BREAK-EVEN");
+        const isTrail = ladoUp.includes("(TRAIL)") || detalle.toUpperCase().includes("TRAILING STOP");
+        const isClosed = isTP || isSL || isBE || isTrail || isSettle || ladoUp.includes("(CLOSE)");
 
         const dirLabel = isUp ? "Up" : "Down";
         const dirBadge = isUp
@@ -4013,7 +4015,7 @@
           const win = pnl >= 0;
           const accentBorder = win ? "border-emerald-500/30" : "border-rose-500/30";
           const pnlColor = win ? "text-emerald-400" : "text-rose-400";
-          const tagText = isTP ? "CLOSED · TAKE PROFIT" : (isSL ? "CLOSED · STOP LOSS" : (isSettle ? "SETTLED" : "CLOSED"));
+          const tagText = isTP ? "CLOSED · TAKE PROFIT" : (isTrail ? "CLOSED · TRAILING" : (isBE ? "CLOSED · BREAK-EVEN" : (isSL ? "CLOSED · STOP LOSS" : (isSettle ? "SETTLED" : "CLOSED"))));
           const tagCls = win ? "bg-emerald-500/15 text-emerald-300 border-emerald-400/30" : "bg-rose-500/15 text-rose-300 border-rose-400/30";
 
           return `

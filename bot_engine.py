@@ -637,7 +637,7 @@ class TradingBot:
         raw_filled = next((order_obj.get(k) for k in ("fill_count_fp", "fill_count", "filled_count", "taker_fill_count") if order_obj.get(k) not in (None, "")), 0)
         filled = int(float(raw_filled or 0))
         if filled <= 0:
-            if trigger == "SL":
+            if trigger in ("SL", "BE", "TRAIL"):
                 pos["_sl_retries"] = sl_retries + 1
             now_warn = time.time()
             last_warn = pos.get("_last_exit_warn_ts", 0.0)
@@ -660,7 +660,7 @@ class TradingBot:
         record_trade(
             mode=cfg["mode"], ticker=ticker, side=f"{side} ({trigger})", contracts=filled,
             price_cents=current_bid, cost_usd=0.0, client_order_id=res.get("client_order_id", ""),
-            reason=f"{'TAKE PROFIT' if trigger == 'TP' else 'STOP LOSS'} {diff:+d}¢ | Entrada {entry}¢ -> Salida {current_bid}¢ | Cobro ${payout_usd:.2f} | PnL bruto {pnl_usd:+.2f} USD",
+            reason=f"{ {'TP': 'TAKE PROFIT', 'TRAIL': 'TRAILING STOP', 'BE': 'BREAK-EVEN'}.get(trigger, 'STOP LOSS') } {diff:+d}¢ | Entrada {entry}¢ -> Salida {current_bid}¢ | Cobro ${payout_usd:.2f} | PnL bruto {pnl_usd:+.2f} USD",
             pnl_usd=pnl_usd, user_id=self.user_id,
         )
         self._last_close_ts[ticker] = time.time()
@@ -673,7 +673,7 @@ class TradingBot:
                 self._consecutive_sl = 0
                 log_event("WARN", "Pausa automática de 10 min activada tras 2 Stop Loss seguidos.", user_id=self.user_id)
                 send_system_push_alert("⏸️ Pausa automática (10 min)", "El bot acumuló 2 Stop Loss seguidos y pausó nuevas entradas por 10 minutos.", user_id=self.user_id)
-        log_event("TRADE" if trigger == "TP" else "WARN", f"{trigger} {diff:+d}¢ en {ticker} ({filled}x {side.upper()} vendido @ {current_bid}¢ | PnL {pnl_usd:+.2f} USD)", user_id=self.user_id)
+        log_event("TRADE" if trigger in ("TP", "TRAIL", "BE") else "WARN", f"{trigger} {diff:+d}¢ en {ticker} ({filled}x {side.upper()} vendido @ {current_bid}¢ | PnL {pnl_usd:+.2f} USD)", user_id=self.user_id)
 
 
 class BotManager:
