@@ -260,7 +260,7 @@ class KalshiClient:
                 out.append({"ticker": tk, "side": side, "contracts": cnt, "entry_cents": entry_cents})
             return out
         except Exception:
-            return []
+            return None
 
     async def get_order(self, order_id: str) -> dict:
         if not order_id:

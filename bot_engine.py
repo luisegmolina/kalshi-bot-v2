@@ -346,6 +346,8 @@ class TradingBot:
             return
         self._last_kalshi_import_sync = now_ts
         ext_list = await client.get_open_positions(cfg.get("series_ticker") or "KXBTC15M")
+        if ext_list is None:
+            return
         for ep in ext_list:
             tk = ep["ticker"]
             cur = self.open_positions.get(tk)
@@ -822,12 +824,14 @@ class TradingBot:
                 trail_armed=bool(pos.get("trail_armed")), be_armed=bool(pos.get("be_armed")),
             )
 
-        pnl_usd = (diff * filled) / 100.0
-        payout_usd = (current_bid * filled) / 100.0
+        exec_cents = _parse_fill_price_cents(order_obj.get("average_fill_price"), side, current_bid)
+        real_diff = exec_cents - entry
+        pnl_usd = round((real_diff * filled) / 100.0, 2)
+        payout_usd = round((exec_cents * filled) / 100.0, 2)
         record_trade(
             mode=cfg["mode"], ticker=ticker, side=f"{side} ({trigger})", contracts=filled,
-            price_cents=current_bid, cost_usd=0.0, client_order_id=res.get("client_order_id", ""),
-            reason=f"{ {'TP': 'TAKE PROFIT', 'TRAIL': 'TRAILING STOP', 'BE': 'BREAK-EVEN'}.get(trigger, 'STOP LOSS') } {diff:+d}¢ | Entrada {entry}¢ -> Salida {current_bid}¢ | Cobro ${payout_usd:.2f} | PnL bruto {pnl_usd:+.2f} USD",
+            price_cents=exec_cents, cost_usd=0.0, client_order_id=res.get("client_order_id", ""),
+            reason=f"{ {'TP': 'TAKE PROFIT', 'TRAIL': 'TRAILING STOP', 'BE': 'BREAK-EVEN'}.get(trigger, 'STOP LOSS') } {real_diff:+d}¢ | Entrada {entry}¢ -> Salida {exec_cents}¢ | Cobro ${payout_usd:.2f} | PnL bruto {pnl_usd:+.2f} USD",
             pnl_usd=pnl_usd, user_id=self.user_id,
         )
         self._last_close_ts[ticker] = time.time()
@@ -840,7 +844,7 @@ class TradingBot:
                 self._consecutive_sl = 0
                 log_event("WARN", "Pausa automática de 10 min activada tras 2 Stop Loss seguidos.", user_id=self.user_id)
                 send_system_push_alert("⏸️ Pausa automática (10 min)", "El bot acumuló 2 Stop Loss seguidos y pausó nuevas entradas por 10 minutos.", user_id=self.user_id)
-        log_event("TRADE" if trigger in ("TP", "TRAIL", "BE") else "WARN", f"{trigger} {diff:+d}¢ en {ticker} ({filled}x {side.upper()} vendido @ {current_bid}¢ | PnL {pnl_usd:+.2f} USD)", user_id=self.user_id)
+        log_event("TRADE" if trigger in ("TP", "TRAIL", "BE") else "WARN", f"{trigger} {real_diff:+d}¢ en {ticker} ({filled}x {side.upper()} vendido @ {exec_cents}¢ | PnL {pnl_usd:+.2f} USD)", user_id=self.user_id)
 
 
 class BotManager:

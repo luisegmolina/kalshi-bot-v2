@@ -149,7 +149,7 @@ _AUTH_I18N_SCRIPT = """<script>
     "No nos hacemos responsables por el uso de esta web, fallos técnicos ni pérdidas financieras derivadas de su operación.":"We are not responsible for the use of this site, technical failures, or financial losses from trading."
   };
   const origT=new WeakMap(), origP=new WeakMap();
-  let lang=(localStorage.getItem("kalshi_lang")||"es").toLowerCase()==="en"?"en":"es";
+  let lang="es";try{const v=(localStorage.getItem("kalshi_lang")||"").toLowerCase();if(v==="en"||v==="es")lang=v;else{const m=document.cookie.match(/(?:^|;\s*)kalshi_lang=(en|es)\b/i);if(m)lang=m[1].toLowerCase();}}catch(_){}
   function apply(){
     const btn=document.getElementById("authLangBtn");
     if(btn) btn.textContent=lang==="en"?"🌐 ES":"🌐 EN";
@@ -193,10 +193,10 @@ _ADMIN_I18N_SCRIPT = """<script>
     "Sin eventos de auditoría todavía.":"No audit events yet.",
     "🔑 Recuperar / Cambiar Contraseña":"🔑 Reset / Change Password","🎲 Generar":"🎲 Generate","Guardar nueva contraseña":"Save new password",
     "cliente@correo.com":"client@email.com","Mínimo 8 caracteres":"Min. 8 characters","Buscar email, acción o IP...":"Search email, action or IP...",
-    "Nueva contraseña (mín. 8)":"New password (min. 8)"
+    "Nueva contraseña (mín. 8)":"New password (min. 8)","Usuario creado correctamente":"User created successfully","Suscripción actualizada":"Subscription updated","Estado de cuenta actualizado":"Account status updated","Bot detenido":"Bot stopped","Contraseña actualizada correctamente":"Password updated successfully","Usuario eliminado definitivamente":"User permanently deleted"
   };
   const origT=new WeakMap(), origP=new WeakMap();
-  let lang=(localStorage.getItem("kalshi_lang")||"es").toLowerCase()==="en"?"en":"es";
+  let lang="es";try{const v=(localStorage.getItem("kalshi_lang")||"").toLowerCase();if(v==="en"||v==="es")lang=v;else{const m=document.cookie.match(/(?:^|;\s*)kalshi_lang=(en|es)\b/i);if(m)lang=m[1].toLowerCase();}}catch(_){}
   function apply(){
     const btn=document.getElementById("adminLangBtn");
     if(btn) btn.textContent=lang==="en"?"🌐 ES":"🌐 EN";
@@ -822,6 +822,8 @@ async def api_close_position(request: Request, user: dict = Depends(get_current_
         raise HTTPException(400, "Falta ticker")
     res = await bot_manager.get_bot(user["id"]).flatten_position(ticker)
     if res.get("ok"):
+        _COPILOT_CACHE.pop(user["id"], None)
+        bot_manager.get_bot(user["id"])._last_idle_sync = 0.0
         record_audit(
             user["id"],
             user["email"],
@@ -978,15 +980,26 @@ async def api_copilot_state(user: dict = Depends(get_current_user)):
             try:
                 from database import delete_position as _del_pos, save_position as _sv_pos
                 real_pos = await client.get_open_positions("")
-                real_map = {p["ticker"]: p for p in real_pos}
-                for old_tk in list(bot_inst.open_positions.keys()):
-                    if old_tk not in real_map:
-                        del bot_inst.open_positions[old_tk]
-                        _del_pos(cfg["mode"], old_tk, user_id=uid)
-                for rtk, rp in real_map.items():
-                    if rtk not in bot_inst.open_positions:
-                        bot_inst.open_positions[rtk] = {"side": rp["side"], "entry_cents": rp["entry_cents"], "contracts": rp["contracts"]}
-                        _sv_pos(cfg["mode"], rtk, rp["side"], rp["entry_cents"], rp["contracts"], user_id=uid)
+                if real_pos is not None:
+                    allowed_prefixes = ("KXBTC15M", "KXETH15M", "KXSOL15M", "KXXRP15M", series.upper())
+                    real_map = {p["ticker"]: p for p in real_pos if str(p["ticker"]).upper().startswith(allowed_prefixes)}
+                    for old_tk in list(bot_inst.open_positions.keys()):
+                        if old_tk not in real_map:
+                            del bot_inst.open_positions[old_tk]
+                            _del_pos(cfg["mode"], old_tk, user_id=uid)
+                    for rtk, rp in real_map.items():
+                        cur_p = bot_inst.open_positions.get(rtk)
+                        if not cur_p:
+                            bot_inst.open_positions[rtk] = {"side": rp["side"], "entry_cents": rp["entry_cents"], "contracts": rp["contracts"]}
+                            _sv_pos(cfg["mode"], rtk, rp["side"], rp["entry_cents"], rp["contracts"], user_id=uid)
+                        elif cur_p.get("contracts") != rp["contracts"] or str(cur_p.get("side", "")).lower() != rp["side"]:
+                            cur_p["side"] = rp["side"]
+                            cur_p["contracts"] = rp["contracts"]
+                            _sv_pos(
+                                cfg["mode"], rtk, cur_p["side"], int(cur_p.get("entry_cents") or rp["entry_cents"]), cur_p["contracts"],
+                                user_id=uid, tp_order_id=cur_p.get("tp_order_id", ""), tp_price=cur_p.get("tp_price", 0),
+                                trail_armed=bool(cur_p.get("trail_armed")), be_armed=bool(cur_p.get("be_armed")),
+                            )
             except Exception:
                 pass
 

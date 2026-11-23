@@ -335,7 +335,7 @@
       <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
         <div class="flex items-center gap-2">
           <h2 class="font-display text-base font-bold tracking-tight">Motor Quant & Análisis Técnico en Vivo</h2>
-          <button type="button" class="help-btn" onclick="openHelp('quant_panel')">?</button>
+          <button type="button" data-rich-help="motor_quant" class="help-btn" onclick="openHelp('quant_panel')">?</button>
         </div>
         <span class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-white/5 text-slate-400 border border-white/10">Tiempo real · WebSocket + 1s</span>
       </div>
@@ -346,14 +346,14 @@
           <div>
             <div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400 flex items-center gap-1.5">
               Señal del bot · {{ analysis.regime or 'ANALIZANDO' }}
-              <button type="button" class="help-btn" onclick="openHelp('signal')">?</button>
+              <button type="button" data-rich-help="senal_bot" class="help-btn" onclick="openHelp('signal')">?</button>
             </div>
             <div class="font-display text-3xl sm:text-4xl font-bold mt-1 {{ 'text-emerald-300' if sig == 'yes' else ('text-rose-300' if sig == 'no' else 'text-amber-300') }}">{{ 'UP (YES)' if sig == 'yes' else ('DOWN (NO)' if sig == 'no' else 'ESPERAR') }}</div>
           </div>
           <div class="text-right">
             <div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400 flex items-center justify-end gap-1.5">
               Target Kalshi · Confluencia {{ analysis.confluence_score or 0 }}/5
-              <button type="button" class="help-btn" onclick="openHelp('target_confluence')">?</button>
+              <button type="button" data-rich-help="target_kalshi" class="help-btn" onclick="openHelp('target_confluence')">?</button>
             </div>
             <div class="font-display text-2xl sm:text-3xl font-bold mt-1">{{ '$' ~ analysis.target_price if analysis.target_price else '—' }}</div>
           </div>
@@ -362,28 +362,28 @@
           <div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10">
             <div class="text-xs text-slate-400 flex items-center justify-between">
               <span>{{ analysis.asset }} Spot / VWAP</span>
-              <button type="button" class="help-btn" onclick="openHelp('spot_vwap')">?</button>
+              <button type="button" data-rich-help="btc_vwap" class="help-btn" onclick="openHelp('spot_vwap')">?</button>
             </div>
             <div class="font-display font-bold text-base mt-0.5">${{ analysis.price }} <span class="text-xs text-slate-500">/ ${{ analysis.vwap or '—' }}</span></div>
           </div>
           <div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10">
             <div class="text-xs text-slate-400 flex items-center justify-between">
               <span>Valor Justo (+EV Edge)</span>
-              <button type="button" class="help-btn" onclick="openHelp('fair_ev')">?</button>
+              <button type="button" data-rich-help="valor_justo" class="help-btn" onclick="openHelp('fair_ev')">?</button>
             </div>
             <div class="font-display font-bold text-sm mt-1 text-sky-300">Y:{{ analysis.fair_yes_cents or 50 }}¢ ({{ '%+.1f'|format(analysis.edge_yes_cents or 0) }}) · N:{{ analysis.fair_no_cents or 50 }}¢ ({{ '%+.1f'|format(analysis.edge_no_cents or 0) }})</div>
           </div>
           <div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10">
             <div class="text-xs text-slate-400 flex items-center justify-between">
               <span>Volatilidad (ATR / BB%)</span>
-              <button type="button" class="help-btn" onclick="openHelp('atr_bb')">?</button>
+              <button type="button" data-rich-help="volatilidad" class="help-btn" onclick="openHelp('atr_bb')">?</button>
             </div>
             <div class="font-display font-bold text-base mt-0.5">{{ analysis.atr_pct or 0 }}% · BB {{ analysis.bb_pos or 50 }}%</div>
           </div>
           <div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10">
             <div class="text-xs text-slate-400 flex items-center justify-between">
               <span>Volumen / Kelly / Spread</span>
-              <button type="button" class="help-btn" onclick="openHelp('vol_kelly_spread')">?</button>
+              <button type="button" data-rich-help="volumen_kelly" class="help-btn" onclick="openHelp('vol_kelly_spread')">?</button>
             </div>
             <div class="font-display font-bold text-base mt-0.5">{{ analysis.vol_ratio or 1 }}x · {{ analysis.kelly_contracts or cfg.contracts_per_trade }} ct · {{ analysis.spread_cents or 0 }}¢</div>
           </div>
@@ -479,7 +479,7 @@
         <div class="flex items-center justify-between mb-4">
           <div class="flex items-center gap-2">
             <h3 class="font-display font-bold tracking-tight">Últimas operaciones</h3>
-            <button type="button" class="help-btn" onclick="openHelp('trades_table')">?</button>
+            <button type="button" data-rich-help="ultimas_operaciones" class="help-btn" onclick="openHelp('trades_table')">?</button>
           </div>
           <div class="flex items-center gap-2">
             <button type="button" id="copyTradesBtn" onclick="copiarTrades()" class="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-sky-500/15 hover:bg-sky-500/30 text-sky-300 border border-sky-400/30 transition cursor-pointer">📋 Copiar</button>
@@ -538,7 +538,7 @@
               <span class="h-2.5 w-2.5 rounded-full bg-emerald-400/80"></span>
             </span>
             <h3 class="font-display font-bold tracking-tight">Logs en vivo</h3>
-            <button type="button" class="help-btn" onclick="openHelp('logs_box')">?</button>
+            <button type="button" data-rich-help="logs_vivo" class="help-btn" onclick="openHelp('logs_box')">?</button>
           </div>
           <div class="flex items-center gap-2">
             <button type="button" id="copyLogsBtn" onclick="copiarLogs()" class="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-sky-500/15 hover:bg-sky-500/30 text-sky-300 border border-sky-400/30 transition cursor-pointer">📋 Copiar</button>
@@ -576,7 +576,7 @@
       <div class="p-4 rounded-2xl bg-gradient-to-r from-sky-500/10 to-emerald-500/10 border border-sky-400/20">
         <div class="flex items-center justify-between mb-2">
           <label class="text-[11px] font-semibold text-sky-300 uppercase tracking-[0.16em]">Perfil de configuración (Presets rápidos)</label>
-          <button type="button" class="help-btn" onclick="openHelp('presets')">?</button>
+          <button type="button" data-rich-help="presets" class="help-btn" onclick="openHelp('presets')">?</button>
         </div>
         <div class="flex flex-col md:flex-row gap-3 items-start md:items-center">
           <select id="presetSelector"
@@ -1691,7 +1691,7 @@
           ctx.fillStyle = "rgba(148,163,184,0.6)";
           ctx.font = "12px ui-sans-serif, system-ui, sans-serif";
           ctx.textAlign = "center";
-          ctx.fillText(st.seedTries > 0 ? "Conectando stream en tiempo real..." : "Cargando velas de 1 minuto...", W / 2, H / 2);
+          ctx.fillText(window._appLang === "en" ? (st.seedTries > 0 ? "Connecting live stream..." : "Loading 1-minute candles...") : (st.seedTries > 0 ? "Conectando stream en tiempo real..." : "Cargando velas de 1 minuto..."), W / 2, H / 2);
         } else {
           const vis = all.slice(-st.viewMinutes);
           const closes = vis.map(function (c) { return c.c; });
@@ -1967,7 +1967,7 @@
         ctx.fillStyle = "rgba(148,163,184,0.6)";
         ctx.font = "11px ui-sans-serif, system-ui, sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText("RSI (14) — esperando velas...", W / 2, H / 2);
+        ctx.fillText(window._appLang === "en" ? "RSI (14) — waiting for candles..." : "RSI (14) — esperando velas...", W / 2, H / 2);
         return;
       }
       const vis = all.slice(-st.viewMinutes);
@@ -2264,29 +2264,29 @@
           analysisBox.innerHTML =
             '<div class="rounded-2xl border p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4 ' + bannerClass + '">' +
               '<div>' +
-                '<div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400 flex items-center gap-1.5">Señal del bot · ' + escHtml(a.regime || 'ANALIZANDO') + ' <button type="button" class="help-btn" onclick="openHelp(\'signal\')">?</button></div>' +
+                '<div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400 flex items-center gap-1.5">Señal del bot · ' + escHtml(a.regime || 'ANALIZANDO') + ' <button type="button" data-rich-help="senal_bot" class="help-btn" onclick="openHelp(\'signal\')">?</button></div>' +
                 '<div class="font-display text-3xl sm:text-4xl font-bold mt-1 ' + bannerTextClass + '">' + sigText + '</div>' +
               '</div>' +
               '<div class="text-right">' +
-                '<div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400 flex items-center justify-end gap-1.5">Target Kalshi · Confluencia ' + escHtml(a.confluence_score ?? 0) + '/5 <button type="button" class="help-btn" onclick="openHelp(\'target_confluence\')">?</button></div>' +
+                '<div class="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400 flex items-center justify-end gap-1.5">Target Kalshi · Confluencia ' + escHtml(a.confluence_score ?? 0) + '/5 <button type="button" data-rich-help="target_kalshi" class="help-btn" onclick="openHelp(\'target_confluence\')">?</button></div>' +
                 '<div class="font-display text-2xl sm:text-3xl font-bold mt-1">' + targetTxt + '</div>' +
               '</div>' +
             '</div>' +
             '<div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm mt-4">' +
               '<div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10">' +
-                '<div class="text-xs text-slate-400 flex items-center justify-between"><span>' + escHtml(a.asset) + ' Spot / VWAP</span><button type="button" class="help-btn" onclick="openHelp(\'spot_vwap\')">?</button></div>' +
+                '<div class="text-xs text-slate-400 flex items-center justify-between"><span>' + escHtml(a.asset) + ' Spot / VWAP</span><button type="button" data-rich-help="btc_vwap" class="help-btn" onclick="openHelp(\'spot_vwap\')">?</button></div>' +
                 '<div class="font-display font-bold text-base mt-0.5">$' + escHtml(a.price) + ' <span class="text-xs text-slate-500">/ $' + escHtml(a.vwap ?? '—') + '</span></div>' +
               '</div>' +
               '<div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10">' +
-                '<div class="text-xs text-slate-400 flex items-center justify-between"><span>Valor Justo (+EV Edge)</span><button type="button" class="help-btn" onclick="openHelp(\'fair_ev\')">?</button></div>' +
+                '<div class="text-xs text-slate-400 flex items-center justify-between"><span>Valor Justo (+EV Edge)</span><button type="button" data-rich-help="valor_justo" class="help-btn" onclick="openHelp(\'fair_ev\')">?</button></div>' +
                 '<div class="font-display font-bold text-sm mt-1 text-sky-300">Y:' + escHtml(a.fair_yes_cents ?? 50) + '¢ (' + fmtSigned(a.edge_yes_cents) + ') · N:' + escHtml(a.fair_no_cents ?? 50) + '¢ (' + fmtSigned(a.edge_no_cents) + ')</div>' +
               '</div>' +
               '<div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10">' +
-                '<div class="text-xs text-slate-400 flex items-center justify-between"><span>Volatilidad (ATR / BB%)</span><button type="button" class="help-btn" onclick="openHelp(\'atr_bb\')">?</button></div>' +
+                '<div class="text-xs text-slate-400 flex items-center justify-between"><span>Volatilidad (ATR / BB%)</span><button type="button" data-rich-help="volatilidad" class="help-btn" onclick="openHelp(\'atr_bb\')">?</button></div>' +
                 '<div class="font-display font-bold text-base mt-0.5">' + escHtml(a.atr_pct ?? 0) + '% · BB ' + escHtml(a.bb_pos ?? 50) + '%</div>' +
               '</div>' +
               '<div class="bg-slate-950/70 p-3.5 rounded-xl border border-white/10">' +
-                '<div class="text-xs text-slate-400 flex items-center justify-between"><span>Volumen / Kelly / Spread</span><button type="button" class="help-btn" onclick="openHelp(\'vol_kelly_spread\')">?</button></div>' +
+                '<div class="text-xs text-slate-400 flex items-center justify-between"><span>Volumen / Kelly / Spread</span><button type="button" data-rich-help="volumen_kelly" class="help-btn" onclick="openHelp(\'vol_kelly_spread\')">?</button></div>' +
                 '<div class="font-display font-bold text-base mt-0.5">' + escHtml(a.vol_ratio ?? 1) + 'x · ' + escHtml(a.kelly_contracts ?? 1) + ' ct · ' + escHtml(a.spread_cents ?? 0) + '¢</div>' +
               '</div>' +
             '</div>' +
@@ -3209,7 +3209,7 @@
           short: "Compra contratos apostando a que el precio cerrará POR ENCIMA del Target al terminar los 15 minutos.",
           desc: "El porcentaje indica el precio actual en centavos (ej. 45% = 45¢ por contrato) y el número de abajo (ej. 2.22x) cuánto multiplica tu dinero si ganas.",
           example: "Con Target $63,000, si crees que cerrará en $63,050 o más, el lado ganador es UP.",
-          tip: "En modo LIVE (dinero real), el sistema te pedirá confirmar el monto antes de enviar la orden."
+          tip: "En modo LIVE (dinero real) la orden se envía al instante en 1 toque para no perder el precio."
         },
         btn_down: {
           title: "🔴 Botón DOWN (Apuesta a que BAJA)",
@@ -3722,8 +3722,87 @@
         return m;
       }
 
+      const HELP_EN = {
+        top_signal_banner: { title: "🚦 Live Sticky Signal Bar", short: "Always tells you whether to wait, buy UP/DOWN, or exit now. Tap to jump to the Terminal.", desc: "Stays pinned at the top while scrolling. Shows live radar status: WAIT, UP, DOWN, ACTIVE (open position), or EXIT NOW.", example: "If you are in Settings or Logs and it turns 🚨 EXIT NOW, tap it to jump straight to Cash out.", tip: "Green = up, red = down, amber = wait." },
+        btn_start: { title: "▶️ Start Auto Bot", short: "Runs the bot 24/7 in the cloud using your saved profile.", desc: "Starts automated scanning, entries, Take Profit, Break-Even, and Stop Loss management on the server even if you close the page.", example: "Pick a preset in Settings, click Save, then click Start.", tip: "Leave it stopped if you only want to trade manually." },
+        btn_stop: { title: "⏹️ Stop Bot", short: "Pauses the auto bot so it opens no new trades. Does not close existing positions.", desc: "Safely stops the automated loop while keeping your current open positions untouched.", example: "Click Stop when you want to pause or edit settings.", tip: "If you have an open trade and still want TP/SL managed, use Close Only instead." },
+        btn_close_only: { title: "🛡️ Close-Only Mode", short: "Blocks new buys while continuing to manage and close open positions automatically.", desc: "Stops opening new trades but keeps Take Profit, Break-Even, and Stop Loss active until all open positions close.", example: "Enable it before stepping away so current trades finish cleanly.", tip: "Highlights amber while active." },
+        btn_alerts: { title: "🔔 Sound & Push Alerts", short: "Plays a chime and sends push notifications on trades and daily limits.", desc: "Notifies you in real time on desktop or mobile when orders fill or daily limits trigger.", example: "Turn it on in your phone browser to track Take Profits hands-free.", tip: "Tap Allow if your browser asks for notification permission." },
+        btn_beginner_mode: { title: "💡 Beginner Hints Mode", short: "Shows step-by-step hints and plain-language reminders on screen.", desc: "Displays the contextual tip bar and terminal micro-guides. Turn it OFF anytime for a cleaner screen.", example: "Keep it ON during your first few sessions.", tip: "The '?' buttons and desktop hover tooltips stay available either way." },
+        tab_panel: { title: "📊 Dashboard Tab", short: "Balance, live Quant engine, and 1-click Trading Terminal.", desc: "Main screen with account metrics, live technical readout, and the Kalshi-style manual Terminal.", example: "Use this tab to monitor signals and execute fast trades.", tip: "Seeing WAIT most of the time is normal—it filters weak setups." },
+        tab_grafica: { title: "📈 Technical Chart Tab", short: "Pro 1m candlestick chart with EMA, Bollinger, Volume, RSI, and trade markers.", desc: "Full real-time WebSocket chart for BTC, ETH, SOL, or XRP with Kalshi Target line and entry triangles.", example: "Candles above the dashed TARGET line mean UP contracts are winning.", tip: "Hover candles for OHLC; click to pin the crosshair." },
+        tab_trades: { title: "🧾 Trades & Logs Tab", short: "Realized PnL analytics, win rate, trade cards, and plain-language live logs.", desc: "Tracks today/total PnL, Win Rate, Profit Factor, strategy/hour breakdowns, and Simple/Technical logs.", example: "Check hourly performance at the end of the day.", tip: "Use 📥 CSV to export all trades to Excel." },
+        tab_ajustes: { title: "⚙️ Settings & Presets Tab", short: "Connect Kalshi API keys, switch Demo/Live, and load ready-made profiles.", desc: "Configure credentials, pick one of the 6 presets (Micro, Conservative, Balanced, Smart 15m, Maker, Copilot), and set risk caps.", example: "Start with Micro/Test or Smart 15m Automaton and click Save Configuration.", tip: "Always click 💾 Save Configuration after changes." },
+        asset_bar: { title: "🪙 Quick Crypto Switcher", short: "Switch between BTC, ETH, SOL, and XRP 15m markets in 1 tap.", desc: "Shows 24h change for all 4 Kalshi 15-minute crypto markets and updates chart and prices instantly.", example: "If BTC is flat, tap ETH or SOL to inspect active moves.", tip: "BTC (KXBTC15M) usually has the deepest liquidity." },
+        window_15m: { title: "⏱️ 15-Minute Block Timer", short: "Exact countdown until the current 15-minute round settles.", desc: "Every contract expires every 15 minutes. Above Target pays $1.00 to UP; below Target pays $1.00 to DOWN.", example: "Under 60s it turns amber because final settlement averages the last 60 seconds.", tip: "Avoid chasing entries in the final seconds." },
+        qty_controls: { title: "📦 Contract Quantity", short: "Number of contracts to buy. Each winning contract pays $1.00 USD.", desc: "Enter 1–100 contracts or tap quick buttons (1, 5, 10, 25, MAX). Always check the estimated dollar cost below.", example: "5 contracts at 40¢ cost $2.00 and pay $5.00 if they win (+$3.00 profit).", tip: "Start with 1–3 contracts while learning." },
+        btn_up: { title: "🟢 UP Button (Bet Higher)", short: "Buys YES contracts betting price finishes ABOVE Target at expiration.", desc: "Shows current Ask price in cents (e.g. 45% = 45¢) and payout multiplier below (e.g. 2.22x).", example: "If Target is $63,000 and you expect $63,050+, buy UP.", tip: "In LIVE mode orders send immediately in 1 click so you don't miss the price." },
+        btn_down: { title: "🔴 DOWN Button (Bet Lower)", short: "Buys NO contracts betting price finishes BELOW Target at expiration.", desc: "Shows current Ask price in cents and payout multiplier below.", example: "If Target is $63,000 and you expect $62,950 or lower, buy DOWN.", tip: "You can exit early anytime with Cash out—no need to wait 15 minutes." },
+        btn_cash_out: { title: "💵 Cash out (Close Now)", short: "Sells your open position immediately at the best available Kalshi bid.", desc: "Cancels resting orders on this ticker and closes your position right away to lock gains or cut losses.", example: "Entered at $2.00 and Est. says $3.10? Tap Cash out to lock ~$3.10 now.", tip: "Use this when the top banner flashes 🚨 EXIT NOW." },
+        terminal_v3: { title: "🎮 Kalshi Trading Terminal v3.0", short: "Trade manually with live chart, orderbook, and 1-click Up/Down/Cash out.", desc: "Works even while the auto bot is stopped, showing live Target vs Now, past outcomes, and real-time PnL.", example: "Pick contracts, toggle IOC or Limit, and click Up or Down.", tip: "Check Auto-TP to automatically place a profit-taking Maker sell right after buying." },
+        order_type_v3: { title: "⚡ Fast IOC vs 💎 Limit Maker", short: "IOC buys immediately at the Ask. Limit waits in the book at your price to save fees.", desc: "IOC (Immediate or Cancel) fills right now. Limit Maker posts your price (or Bid+1¢) to get a better entry and lower fees.", example: "If Bid is 40¢ / Ask 44¢: IOC pays 44¢ now; Limit can bid 41¢.", tip: "Beginners usually prefer IOC for instant fills." },
+        cop_autotp_v3: { title: "🎯 Auto-TP Maker (+¢)", short: "Automatically places a Take Profit Maker sell order after your manual buy fills.", desc: "Adds your chosen cents to your entry price and posts a resting sell order with zero Taker exit fee.", example: "Buy at 40¢ with Auto-TP +15¢ -> places automatic sell at 55¢.", tip: "Great on mobile so you don't have to watch every tick." },
+        cop_book_v3: { title: "📖 Kalshi Order Book", short: "Expands top 3 live Bid levels and your pending resting orders.", desc: "Shows real liquidity waiting on YES and NO plus any resting Limit/TP orders you can cancel.", example: "YES 48¢ · 120 means 120 contracts are bid at 48¢.", tip: "Avoid large IOC orders if top-level quantity is very thin." },
+        cop_orders_v3: { title: "📋 Pending Kalshi Orders", short: "Resting Limit or Take Profit orders waiting to fill. Tap ✕ to cancel.", desc: "Lists all open resting orders on Kalshi so you can cancel individual orders or all at once.", example: "Cancel an unfilled Limit buy if price moved far away to free your cash.", tip: "Check here if balance looks reserved." },
+        grafica_pro: { title: "📈 Live Quant Chart", short: "1m WebSocket candles with EMA 5/15, Bollinger, VWAP, Target, Volume, and RSI.", desc: "Displays full technical context alongside Kalshi's Target line and entry markers.", example: "Green shaded zone above Target favors UP contracts.", tip: "Hover candles for OHLC and click to lock crosshair." },
+        posiciones_abiertas: { title: "📌 Live Open Positions", short: "Currently active Kalshi contracts. Click '✕ Close' to exit in 1 tap.", desc: "Shows ticker, entry price, size, and side. Managed automatically when the bot is running.", example: "Tap '✕ Close' anytime to exit early.", tip: "Pins to the bottom dock whenever a position is open." },
+        test_connection: { title: "🔌 Test Kalshi Connection", short: "Verifies your API Key ID, Private Key PEM, and Demo/Live mode live.", desc: "Fetches your real Kalshi balance using the credentials above before starting the bot.", example: "Catches Demo vs Live key mismatches right away.", tip: "Always test after updating API keys." },
+        kill_switch: { title: "⚠️ Kill Switch (Emergency Stop)", short: "Immediately stops the bot and cancels ALL resting orders on Kalshi.", desc: "Halts automated trading and wipes pending book orders. Does not market-sell filled positions (use Cash out or ✕ Close).", example: "Use during sudden news spikes to freeze all pending orders.", tip: "Asks for confirmation to prevent accidental taps." },
+        balance: { title: "💵 Kalshi Balance", short: "Available USD cash in your Kalshi account for new trades.", desc: "Shows free buying power (excludes funds currently tied up in open contracts).", example: "With $50 free, a $2 trade brings free balance to ~$48 until closed/settled.", tip: "If it says Not set, add your API keys in ⚙️ Settings." },
+        gasto_hoy: { title: "⏱️ Today Spend / Daily Limit", short: "Total capital spent on buys today vs your daily cap.", desc: "Blocks new buys once today's total spend reaches 100% of your configured daily limit.", example: "With a $25 cap, the bot stops buying after spending $25 today.", tip: "Start small ($10–$25) while learning." },
+        mercado_objetivo: { title: "🎯 Target Market", short: "Active 15-minute crypto series (BTC, ETH, SOL, or XRP).", desc: "Shows the current Kalshi series, Kelly sizing status, and minimum +EV edge required.", example: "Switch quickly using the 4 crypto chips in the Terminal.", tip: "KXBTC15M (Bitcoin) is recommended for highest liquidity." },
+        motor_quant: { title: "🧠 Quant Engine & Live Analysis", short: "Shows real-time fair value, edge, indicators, and why the bot waits or trades.", desc: "Combines a 4-exchange USD composite spot (synthetic BRTI) with technical indicators against Kalshi's orderbook.", example: "Read the 'Readout' line at the bottom to see which filter is active.", tip: "Waiting for high-quality +EV setups is how the edge works." },
+        senal_bot: { title: "🚦 Bot Signal & Regime", short: "Current decision: UP (YES), DOWN (NO), or WAIT.", desc: "Displays live trade signal plus market regime (Uptrend, Downtrend, Sideways Range, or Dead Market).", example: "DEAD MARKET means volatility is too low to trade safely.", tip: "Avoid fighting strong trend signals." },
+        target_kalshi: { title: "🎯 Kalshi Target & Confluence (0–5)", short: "Strike price to beat at expiration and how many filters agree (out of 5).", desc: "Target determines contract settlement. Confluence scores alignment across edge, VWAP/EMA, RSI/BB, volume, and 60m macro.", example: "4/5 confluence means four independent signals align.", tip: "Pro Context requires at least 3/5 to trigger." },
+        btc_vwap: { title: "📈 Spot Price / VWAP", short: "Live composite USD price compared against 20-minute volume-weighted average (VWAP).", desc: "VWAP reflects where heavy volume has traded over the last 20 minutes.", example: "Spot above VWAP signals buyer control; below signals seller pressure.", tip: "Factored automatically into the confluence score." },
+        valor_justo: { title: "⚖️ Fair Value (+EV Edge)", short: "Model-estimated fair contract value and net edge (after fees) vs Kalshi Ask.", desc: "Positive numbers (+6¢) mean the contract is underpriced relative to estimated probability.", example: "Y: 60¢ (+8.5¢) means YES is estimated worth 60¢ with +8.5¢ net edge.", tip: "Only positive net +EV entries have mathematical edge." },
+        volatilidad: { title: "🌊 Volatility (ATR / BB%)", short: "Per-minute movement speed (ATR) and Bollinger Band position (0–100%).", desc: "Low ATR = flat market. BB% near 0% = stretched low; near 100% = stretched high.", example: "ATR 0.06% with BB 12% can signal an oversold bounce.", tip: "Extreme low or high ATR is automatically filtered." },
+        volumen_kelly: { title: "📊 Volume / Kelly / Spread", short: "Relative volume, Kelly-suggested contract size, and Bid-Ask spread.", desc: "Volume >1.2x confirms activity; Kelly sizes positions by edge; Spread is the instant Bid/Ask gap.", example: "1¢–3¢ spread is tight; above 6¢ is expensive.", tip: "Wide spreads are blocked automatically." },
+        analitica_real: { title: "📊 Real Analytics (PnL & Win Rate)", short: "Today/total realized PnL, win rate, profit factor, and equity curve.", desc: "Computed from actual closed trades (TP, SL, BE, Trail, manual Close, and Kalshi Settlements).", example: "Profit Factor > 1.3 means wins outweigh losses.", tip: "Use the hourly breakdown to spot your best trading hours." },
+        ultimas_operaciones: { title: "🧾 Recent Trades", short: "History of entries and exits with exact cost, payout, and PnL.", desc: "Switch between Kalshi View cards and Technical Table, copy to clipboard, or export CSV.", example: "Green cards = closed profit; red cards = closed loss.", tip: "Review daily to refine your preset." },
+        logs_vivo: { title: "🖥️ Live Logs", short: "Minute-by-minute activity log in Simple Mode or Technical mode.", desc: "Explains starts, fills, TP Maker orders, skips, and any API errors.", example: "Simple Mode uses clear icons (🟢 Buy, 💰 Profit, 🛡️ Stop Loss).", tip: "Check the top line if the bot pauses." },
+        presets: { title: "🎛️ Quick Presets", short: "One-click profiles: Micro, Conservative, Balanced, Smart 15m, Maker, and Copilot.", desc: "Pre-fills all technical parameters for your risk style. Pick one and click Save Configuration.", example: "Use Micro/Test ($5–$50, 1 ct) for small accounts or Smart 15m for full automation.", tip: "Always click 💾 Save Configuration after picking a preset." },
+        mode: { title: "⚡ Trading Mode (Demo vs Live)", short: "Demo uses play money. Live uses real USD in your Kalshi account.", desc: "Switch between sandbox testing and live trading. Demo and Live use separate API keys.", example: "Test in Demo or start Live with the Micro preset (1 contract).", tip: "Switching mode while running automatically stops the bot for safety." },
+        api_key_id: { title: "🔑 API Key ID", short: "Public ID of your Kalshi API key (Settings -> API Keys in Kalshi).", desc: "Lets the bot read your balance and place orders without your Kalshi password.", example: "UUID format like a1b2c3d4-5678-...", tip: "Leave blank when editing other fields to keep your saved key." },
+        private_key_pem: { title: "🔐 Private Key PEM", short: "Secret .key/.pem file downloaded once from Kalshi when creating your API key.", desc: "Stored encrypted in the database to cryptographically sign your Kalshi requests.", example: "Starts with -----BEGIN PRIVATE KEY-----.", tip: "Never share it. Leave blank to keep the saved key." },
+        series_ticker: { title: "🏷️ Series Ticker", short: "Kalshi 15m market code (KXBTC15M, KXETH15M, KXSOL15M, or KXXRP15M).", desc: "Selects which cryptocurrency 15-minute series the bot trades.", example: "KXBTC15M = Bitcoin 15-minute markets.", tip: "You can also switch directly from the Terminal crypto chips." },
+        strategy: { title: "🧠 Strategy Engine", short: "Decision logic: Smart 15m Automaton, Pro Context, Round Winner, or Manual Copilot.", desc: "Controls how entries are generated. Smart 15m adapts by block phase; Copilot Manual only shows signals.", example: "Pick Manual Copilot if you only want radar alerts.", tip: "Recommended: Smart 15m Automaton or Pro Context." },
+        min_edge_cents: { title: "📐 Min +EV Edge (¢)", short: "Minimum net mathematical edge (in cents, after fees) required to buy.", desc: "Higher values mean fewer but more selective trades.", example: "At 5¢, buys only when fair value beats Ask + fees by at least 5¢.", tip: "Recommended: 5¢ (Balanced) or 6–7¢ (Conservative)." },
+        max_spread_cents: { title: "↔️ Max Spread (¢)", short: "Maximum Bid-Ask spread allowed before skipping an entry.", desc: "Prevents overpaying during thin liquidity.", example: "At 5¢, a 10¢ spread entry is automatically skipped.", tip: "Recommended: 4¢–6¢." },
+        use_kelly: { title: "📏 Kelly Criterion", short: "Enabled = dynamic sizing by edge & balance. Disabled = fixed contracts.", desc: "Scales contract count proportionally to +EV edge without exceeding your base contracts.", example: "Disable with 1 contract for tiny accounts ($5–$30).", tip: "Follow your chosen preset." },
+        kelly_fraction: { title: "➗ Kelly Fraction (0.05–0.50)", short: "Safety multiplier on Kelly sizing. Lower = smoother equity curve.", desc: "0.25 (Quarter Kelly) is a standard professional risk setting.", example: "0.15 for Conservative; 0.25 for Balanced.", tip: "Keep at or below 0.30 when starting." },
+        min_atr_pct: { title: "🌊 Min ATR (%)", short: "Minimum volatility filter to skip flat/dead markets.", desc: "Pauses entries when per-minute price movement falls below this threshold.", example: "0.04% filters quiet overnight chop.", tip: "Recommended: 0.04%." },
+        max_atr_pct: { title: "🌋 Max ATR (%, 0=Off)", short: "Volatility ceiling to pause entries during violent news spikes.", desc: "Prevents entering into extreme whipsaws with heavy slippage.", example: "At 0.35%, pauses entries during sudden multi-hundred-dollar candles.", tip: "Recommended: 0.35%." },
+        poll_seconds: { title: "⏱️ Scan Interval (sec)", short: "How often (in seconds, min 3s) the bot checks Kalshi and TP/SL.", desc: "Balances reaction speed against Kalshi API rate limits.", example: "5 seconds = 12 checks per minute.", tip: "Keep at 4–5 seconds." },
+        side: { title: "🧭 Fixed Side (Manual only)", short: "Used only when Strategy Engine is set to Manual.", desc: "Forces buys exclusively on YES or NO.", example: "Ignored by all automated strategies.", tip: "No need to change unless using Manual mode." },
+        rsi_overbought: { title: "🔥 RSI Overbought (DOWN)", short: "High RSI level signaling stretched rallies that may pull back.", desc: "Supports DOWN reversion entries when price is overextended.", example: "72 favors DOWN setups once RSI hits 72+.", tip: "Recommended: 72–74." },
+        rsi_oversold: { title: "❄️ RSI Oversold (UP)", short: "Low RSI level signaling stretched drops that may bounce.", desc: "Supports UP reversion entries when price is oversold.", example: "28 favors UP setups once RSI drops to 28 or lower.", tip: "Recommended: 26–28." },
+        min_price_cents: { title: "⬇️ Min Contract Price (¢)", short: "Filters out ultra-cheap longshot contracts that rarely pay.", desc: "Ignores contracts priced below this floor.", example: "15¢ skips 3¢–8¢ lottery tickets.", tip: "Recommended: 15¢–18¢." },
+        max_price_cents: { title: "⬆️ Max Contract Price (¢)", short: "Caps entry price to avoid risking 90¢ just to win 10¢.", desc: "Keeps risk/reward balanced on every entry.", example: "75¢ caps max cost at $0.75 per $1.00 payout.", tip: "Recommended: 55¢ (Micro) to 75¢ (Balanced)." },
+        min_minutes_left: { title: "⏳ Min Minutes Left", short: "Stops opening new trades once less than this time remains in the 15m block.", desc: "Avoids last-minute binary coin flips.", example: "2.0 stops new entries after minute 13:00.", tip: "Recommended: 2.0–3.0 min." },
+        max_minutes_left: { title: "⌛ Max Minutes Left", short: "Waits out the noisy opening minutes of each 15m block.", desc: "Lets the strike and early direction settle before entering.", example: "12.0 waits the first 3 minutes of every block.", tip: "Recommended: 11.0–12.5 min." },
+        contracts: { title: "📦 Base Contracts / Trade", short: "Contracts bought per trade (1–100). Each winner pays $1.00.", desc: "Base position size (or cap when Kelly is enabled).", example: "3 contracts at 40¢ cost $1.20 and pay $3.00 if they win.", tip: "Start with 1–3 contracts." },
+        max_daily_spend_usd: { title: "💳 Daily Spend Limit ($)", short: "Maximum total USD allowed for buys in a single day.", desc: "Hard daily spending cap to control exposure.", example: "$10 cap ensures no more than $10 is spent today.", tip: "Size to match your account." },
+        max_trades_per_market: { title: "🔁 Max Trades / 15m Block", short: "Maximum entries allowed within the same 15-minute round.", desc: "Only re-enters after the prior position closes and cooldown passes.", example: "1 = one clean shot per 15m block.", tip: "Recommended: 1 (Conservative/Micro) or 2 (Balanced)." },
+        take_profit_cents: { title: "💰 Take Profit (+¢, 0=Off)", short: "Automatically posts a Maker sell order to lock profit at +X¢.", desc: "Locks gains before expiration while saving Taker exit fees.", example: "Buy at 35¢ with TP 15 -> rests sell at 50¢.", tip: "Recommended: 15¢–18¢." },
+        stop_loss_cents: { title: "🛡️ Stop Loss (-¢, 0=Off)", short: "Cuts losses automatically if bid drops X¢ below entry.", desc: "Protects your balance when a trade moves strongly against you.", example: "Buy at 45¢ with SL 12 -> sells if bid hits 33¢.", tip: "Recommended: 10¢–16¢." },
+        max_daily_loss_usd: { title: "🛑 Max Daily Loss ($)", short: "Auto-brake: pauses new buys until tomorrow if daily realized loss hits this amount.", desc: "Protects your account against bad days and sends a push alert.", example: "At $10, reaching -$10.00 net today halts new entries.", tip: "Recommended: $3 (Micro) to $20 (Balanced)." },
+        max_daily_profit_usd: { title: "🎯 Daily Profit Target ($, 0=Off)", short: "Switches to Close-Only once daily net profit hits this goal.", desc: "Helps lock in green days without giving profits back.", example: "At $25, hitting +$25.00 net today stops new buys.", tip: "Optional: set 0 for no cap." },
+        reentry_cooldown_sec: { title: "🧊 Post-Close Cooldown (sec)", short: "Mandatory wait time after closing a trade before re-entering the same ticker.", desc: "Prevents jumping right back in after a Stop Loss.", example: "60s waits a full minute before re-evaluating.", tip: "Recommended: 60–90 seconds." },
+        maker_entry: { title: "💎 Passive Maker Entry", short: "Enabled = bids inside the spread to save fees. Disabled = fast IOC fills.", desc: "Posts a passive Limit buy (best_bid+1¢) instead of crossing the Ask.", example: "Disable for instant fills; enable to save fees on wider spreads.", tip: "Beginners: keep Disabled (Fast IOC)." },
+        maker_timeout_sec: { title: "⏲️ Maker Order Timeout (sec)", short: "Seconds to wait for a Passive Maker entry before canceling.", desc: "Applies only when Passive Maker Entry is enabled.", example: "12s cancels cleanly if unfilled.", tip: "Recommended: 12–14 seconds." },
+        trade_start_hour: { title: "🌅 Start Hour (0–23 local)", short: "Local hour when the bot may begin opening new trades.", desc: "Restricts trading to your preferred hours.", example: "Start 7 / End 22 trades from 7:00 AM to 10:59 PM.", tip: "Use 0 to 23 for 24/7 operation." },
+        trade_end_hour: { title: "🌙 End Hour (0–23 local)", short: "Last local hour (inclusive) to open new trades.", desc: "Existing positions remain protected outside these hours.", example: "23 trades through midnight.", tip: "Use 0 to 23 for 24/7 operation." },
+        guia_rapida: { title: "📘 Quick Guide — Start Safely", short: "Opens the 3-step guide to connect Kalshi, pick a preset, and trade.", desc: "1) Add API Key ID & PEM in ⚙️ Settings and Test Connection. 2) Pick a preset (Micro or Smart 15m) and Save. 3) Press Start (auto) or trade with Up/Down (manual).", example: "Practice in Demo or with 1 contract in Micro first.", tip: "Watch the top sticky bar for live Wait/Up/Down/Exit signals." }
+      };
+
+      function getHelpItem(key) {
+        if (window._appLang === "en" && HELP_EN[key]) return HELP_EN[key];
+        return HELP_DB[key] || null;
+      }
+
       function openRichHelp(key) {
-        const item = HELP_DB[key];
+        const item = getHelpItem(key);
         if (!item) return false;
         const m = ensureModal();
         m.querySelector("#rhTitle").textContent = item.title;
@@ -3741,7 +3820,7 @@
         if (el.id === "presetSelector") return "presets";
         if (el.name && NAME_TO_KEY[el.name]) return NAME_TO_KEY[el.name];
         const ownTxt = (el.innerText || "").trim().toLowerCase();
-        if (ownTxt.includes("guía") || ownTxt.includes("guia")) return "guia_rapida";
+        if (ownTxt.includes("guía") || ownTxt.includes("guia") || ownTxt.includes("guide")) return "guia_rapida";
         let box = el.parentElement;
         for (let i = 0; i < 3 && box; i++) {
           const inp = box.querySelector && box.querySelector("[name]");
@@ -3808,7 +3887,7 @@
           const el = e.target.closest(hoverSelector);
           if (!el || el === currentTarget) return;
           const key = el.id === "window15mBar" ? "window_15m" : detectKeyFromEl(el);
-          const item = key ? HELP_DB[key] : null;
+          const item = key ? getHelpItem(key) : null;
           if (!item) return;
           currentTarget = el;
           clearTimeout(tipTimer);
@@ -3871,7 +3950,7 @@
           msgEl.innerHTML = '<strong>Tienes una operación abierta:</strong> puedes dejar que el bot vigile tu TP/SL o tocar <strong>Cash out</strong> en la Terminal para cerrar ya.';
         } else if (!data.running) {
           msgEl.innerHTML = isLive
-            ? '<strong>⚡ Modo REAL (bot detenido):</strong> pulsa <strong>Iniciar</strong> para que opere solo, o usa <strong>Up / Down</strong> abajo (te pedirá confirmar antes de comprar).'
+            ? '<strong>⚡ Modo REAL (bot detenido):</strong> pulsa <strong>Iniciar</strong> para que opere solo, o usa <strong>Up / Down</strong> abajo (compra al instante en 1 toque; revisa tus contratos antes).'
             : '<strong>🧪 Modo PRUEBA (Demo):</strong> estás usando dinero ficticio. Pulsa <strong>Iniciar</strong> o prueba los botones <strong>Up / Down</strong> sin riesgo.';
         } else if (data.close_only) {
           msgEl.innerHTML = '<strong>🛡️ Modo Solo Cerrar activo:</strong> el bot no abrirá compras nuevas hasta que vuelvas a tocar ese botón.';
@@ -4783,7 +4862,7 @@
             ctx.fillStyle = "rgba(148,163,184,0.6)";
             ctx.font = "11px ui-sans-serif, system-ui, sans-serif";
             ctx.textAlign = "center";
-            ctx.fillText("Conectando gráfica en vivo...", W / 2, H / 2);
+            ctx.fillText(window._appLang === "en" ? "Connecting live chart..." : "Conectando gráfica en vivo...", W / 2, H / 2);
           } else {
             const padL = 6, padR = 72, padT = 20, padB = 16;
             const plotW = W - padL - padR;
@@ -5361,6 +5440,53 @@
 
     const EXACT_EN = {
       // Top bar & user bar
+      "Push activado en este dispositivo": "Push notifications enabled on this device",
+      "Alertas sonoras activadas": "Sound alerts enabled",
+      "Alertas silenciadas": "Alerts muted",
+      "Orden cancelada": "Order canceled",
+      "Error de red al enviar orden": "Network error sending order",
+      "Error de red al probar conexión.": "Network error testing connection.",
+      "Error de red al cambiar de activo": "Network error switching market",
+      "Error de red al cerrar.": "Network error closing position.",
+      "Kill Switch ejecutado": "Kill Switch executed",
+      "Contacta al administrador para recibir los datos de Zelle o Cash App.": "Contact the administrator to receive Zelle or Cash App payment details.",
+      "Paso final:": "Final step:",
+      "No necesitas saber trading. Haz clic en cualquier botón": "No trading experience needed. Click any",
+      "para ver una explicación fácil de cada opción.": "button for a simple explanation of each option.",
+      "Bot detenido · Pulsa": "Bot stopped · Press",
+      "arriba para activar el radar de señales en vivo.": "above to activate live radar signals.",
+      "arriba y espera unos segundos para ver el análisis en vivo.": "above and wait a few seconds for live analysis.",
+      "Pulsa": "Press",
+      "Entra a": "Go to",
+      ", pega tu API Key y Clave PEM de Kalshi y pulsa": ", paste your Kalshi API Key & PEM and click",
+      "Probar Conexión": "Test Connection",
+      "o usa": "or use",
+      "abajo (compra al instante en 1 toque; revisa tus contratos antes).": "below (1-tap instant buy; check your contract count first).",
+      "o prueba los botones": "or try the",
+      "sin riesgo.": "buttons risk-free.",
+      "observa las operaciones en": "watch trades in",
+      "antes de pasar a dinero real.": "before switching to real money.",
+      "(o pasa el mouse en PC) para ver qué significa cada opción antes de tocarla.": "(or hover on PC) to see what each option does before tapping.",
+      "Baja a": "Go to",
+      "Operación y acceso": "Trading Mode & Access",
+      ", pega tu": ", paste your",
+      "y tu": "and your",
+      ". Si quieres probar sin arriesgar dinero real, elige": ". To practice risk-free, pick",
+      "Modo Prueba (Demo)": "Test Mode (Demo)",
+      "En": "In",
+      "Perfil de configuración": "Configuration Profile",
+      "selecciona": "select",
+      "🧠 Pro Contexto": "🧠 Pro Context",
+      "(recomendado) o": "(recommended) or",
+      "🤖 Autómata Inteligente 15m": "🤖 Smart 15m Automaton",
+      ". Todo se llena solo. Luego pulsa": ". Everything fills automatically. Then press",
+      "Guardar Configuración": "Save Configuration",
+      "El bot trabaja 24/7 en la nube aunque cierres la página. Si ves": "The bot runs 24/7 in the cloud even if you close this page. Seeing",
+      ", es normal: está protegiendo tu dinero hasta encontrar una oportunidad clara.": "is normal—it protects your funds until a clear setup appears.",
+      "Agrega": "Add",
+      "en las Environment Variables de Render para operar con dinero real.": "to Render Environment Variables to enable real-money trading.",
+      "Pon tu correo (": "Include your email (",
+      ") en la nota del pago y envíanos la captura para activar tu cuenta al instante.": ") in the payment note and send us the screenshot for instant activation.",
       "Cuenta:": "Account:",
       "Salir": "Logout",
       "Planes": "Plans",
@@ -5607,6 +5733,18 @@
     };
 
     const PATTERNS_EN = [
+      [/^✅ Compra llenada: /, "✅ Buy filled: "],
+      [/^📌 Orden Limit colocada en libro: /, "📌 Limit order placed: "],
+      [/\(esperando comprador\)$/, "(waiting to fill)"],
+      [/^✅ (\d+) órdenes canceladas$/, "✅ $1 orders canceled"],
+      [/^⚠️ No se pudo ejecutar la orden$/, "⚠️ Order could not be executed"],
+      [/^⚠️ No se pudo cancelar$/, "⚠️ Could not cancel order"],
+      [/^⚠️ Error al cancelar$/, "⚠️ Error canceling orders"],
+      [/^⚠️ No se pudo cerrar$/, "⚠️ Could not close position"],
+      [/^📋 Pendientes \(/, "📋 Pending ("],
+      [/^Cambiando mercado a /, "Switching market to "],
+      [/^Sin mercados abiertos para /, "No open markets for "],
+      [/^Sin bloques activos futuros en /, "No upcoming active blocks for "],
       [/^En vivo · /, "Live · "],
       [/^PLAN ([A-Z]+) · VITALICIO$/, "PLAN $1 · LIFETIME"],
       [/^PLAN ([A-Z]+) · (\d+) días$/, "PLAN $1 · $2 days"],
@@ -5721,6 +5859,10 @@
       if (EXACT_EN[trimmed]) {
         return esStr.replace(trimmed, EXACT_EN[trimmed]);
       }
+      const prefM = trimmed.match(/^([✅⚠️❌📌🛡️▶️💡🔔🔕🚨🟢🔴⏳⏸️]+\s+)(.+)$/);
+      if (prefM && EXACT_EN[prefM[2]]) {
+        return esStr.replace(trimmed, prefM[1] + EXACT_EN[prefM[2]]);
+      }
       let out = esStr;
       for (let i = 0; i < PATTERNS_EN.length; i++) {
         out = out.replace(PATTERNS_EN[i][0], PATTERNS_EN[i][1]);
@@ -5732,7 +5874,7 @@
       let p = node.nodeType === 3 ? node.parentElement : node;
       while (p) {
         if (SKIP_TAGS.has(p.tagName)) return true;
-        if (p.id === "liveLogsBox") return true;
+        if (p.id === "liveLogsBox" || p.id === "langToggleBtn") return true;
         p = p.parentElement;
       }
       return false;
