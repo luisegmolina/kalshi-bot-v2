@@ -9,6 +9,7 @@ from kalshi_client import KalshiClient
 from market_analyzer import analyze_market
 from database import (
     get_config,
+    save_config,
     get_user_by_id,
     is_subscription_active,
     log_event,
@@ -17,6 +18,7 @@ from database import (
     get_market_trade_count,
     get_today_realized_pnl,
     has_settlement_recorded,
+    get_ticker_closed_pnl,
     send_system_push_alert,
     get_open_positions,
     save_position,
@@ -421,6 +423,11 @@ class TradingBot:
         if now_ts - self._last_settlement_sync < 60:
             return
         self._last_settlement_sync = now_ts
+        since_raw = str(cfg.get("settlements_since_ts") or "").strip()
+        since_dt = _parse_iso(since_raw)
+        if since_dt is None:
+            save_config({"settlements_since_ts": datetime.now(timezone.utc).isoformat()}, user_id=self.user_id)
+            return
         series = (cfg.get("series_ticker") or "KXBTC15M").upper()
         settlements = await client.get_settlements(limit=25)
         for st in settlements:
@@ -428,12 +435,16 @@ class TradingBot:
             allowed_settle = ("KXBTC15M", "KXETH15M", "KXSOL15M", "KXXRP15M", series)
             if not tk.upper().startswith(allowed_settle) or has_settlement_recorded(cfg["mode"], tk, user_id=self.user_id):
                 continue
-            yes_cnt = int(float(st.get("yes_count") if st.get("yes_count") is not None else (st.get("yes_count_fp") or 0)))
-            no_cnt = int(float(st.get("no_count") if st.get("no_count") is not None else (st.get("no_count_fp") or 0)))
-            if yes_cnt <= 0 and no_cnt <= 0:
+            st_dt = _parse_iso(st.get("settled_time") or st.get("created_time") or "")
+            if st_dt is None or st_dt <= since_dt:
                 continue
-            side = "yes" if yes_cnt >= no_cnt else "no"
-            cnt = yes_cnt if side == "yes" else no_cnt
+            yes_f = float(st.get("yes_count") if st.get("yes_count") is not None else (st.get("yes_count_fp") or 0))
+            no_f = float(st.get("no_count") if st.get("no_count") is not None else (st.get("no_count_fp") or 0))
+            net_f = yes_f - no_f
+            if abs(net_f) < 0.01:
+                continue
+            side = "yes" if net_f > 0 else "no"
+            cnt = max(1, int(round(abs(net_f))))
             if st.get("revenue") is not None:
                 revenue_cents = float(st.get("revenue"))
             elif st.get("revenue_dollars") is not None:
@@ -444,13 +455,18 @@ class TradingBot:
             no_cost = float(st.get("no_total_cost")) if st.get("no_total_cost") is not None else (float(st.get("no_total_cost_dollars")) * 100.0 if st.get("no_total_cost_dollars") is not None else 0.0)
             cost_cents = yes_cost + no_cost
             fee_usd = float(st.get("fee_cost") or 0.0)
-            pnl_usd = round(((revenue_cents - cost_cents) / 100.0) - fee_usd, 2)
+            paired_f = min(yes_f, no_f)
+            total_payout_cents = revenue_cents + (paired_f * 100.0)
+            market_pnl_usd = round(((total_payout_cents - cost_cents) / 100.0) - fee_usd, 2)
+            prev_closed_pnl = get_ticker_closed_pnl(cfg["mode"], tk, user_id=self.user_id)
+            pnl_usd = round(market_pnl_usd - prev_closed_pnl, 2)
+            eff_cost_usd = round(cost_cents / 100.0, 2) if paired_f < 0.01 else max(0.0, round((revenue_cents / 100.0) - pnl_usd, 2))
             won = revenue_cents > 0
             tag = "SETTLE WIN" if won else "SETTLE LOSS"
             record_trade(
                 mode=cfg["mode"], ticker=tk, side=f"{side} ({tag})", contracts=cnt,
                 price_cents=(100 if won else 0), cost_usd=0.0,
-                reason=f"LIQUIDACIÓN KALSHI ({'GANADA' if won else 'PERDIDA'}) | Cobro ${revenue_cents/100:.2f} | Costo ${cost_cents/100:.2f} | PnL neto {pnl_usd:+.2f} USD",
+                reason=f"LIQUIDACIÓN KALSHI ({'GANADA' if won else 'PERDIDA'}) | Cobro ${revenue_cents/100:.2f} | Costo ${eff_cost_usd:.2f} | PnL neto {pnl_usd:+.2f} USD",
                 pnl_usd=pnl_usd, user_id=self.user_id,
             )
             log_event("TRADE", f"{tag} en {tk}: {cnt}x {side.upper()} | PnL neto {pnl_usd:+.2f} USD", user_id=self.user_id)

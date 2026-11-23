@@ -733,8 +733,11 @@ async def update_config(
     from database import get_open_positions as _get_open_pos
     _COPILOT_CACHE.pop(user["id"], None)
     b_cfg = bot_manager.get_bot(user["id"])
-    if current.get("mode") != mode and b_cfg.running:
-        b_cfg.stop(f"Bot detenido por cambio de modo ({current.get('mode')} -> {mode}).")
+    if current.get("mode") != mode:
+        from datetime import datetime as _dt_sw, timezone as _tz_sw
+        save_config({"settlements_since_ts": _dt_sw.now(_tz_sw.utc).isoformat()}, user_id=user["id"])
+        if b_cfg.running:
+            b_cfg.stop(f"Bot detenido por cambio de modo ({current.get('mode')} -> {mode}).")
     if current.get("series_ticker") != series_ticker.upper().strip() or current.get("mode") != mode:
         b_cfg.last_analysis = None
         b_cfg.last_market_data = {}
@@ -831,6 +834,15 @@ async def api_clear_logs(user: dict = Depends(get_current_user)):
 async def api_clear_trades(user: dict = Depends(get_current_user)):
     cfg = get_config(user["id"])
     clear_trades(user_id=user["id"], mode=cfg["mode"])
+    b_tr = bot_manager.get_bot(user["id"])
+    b_tr._daily_loss_hit_day = ""
+    b_tr._daily_profit_hit_day = ""
+    b_tr._daily_spend_hit_day = ""
+    if b_tr._auto_close_only_day:
+        b_tr.close_only = False
+        b_tr._auto_close_only_day = ""
+    if "Límite" in (b_tr.pause_reason or "") or "Meta diaria" in (b_tr.pause_reason or ""):
+        b_tr.pause_reason = ""
     return JSONResponse({"ok": True})
 
 

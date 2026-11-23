@@ -46,6 +46,7 @@ DEFAULT_CONFIG = {
     "trade_start_hour": 0,
     "trade_end_hour": 23,
     "auto_running": 0,
+    "settlements_since_ts": "",
 }
 
 
@@ -136,7 +137,8 @@ def _create_config_table(conn):
             maker_timeout_sec INTEGER DEFAULT 12,
             trade_start_hour INTEGER DEFAULT 0,
             trade_end_hour INTEGER DEFAULT 23,
-            auto_running INTEGER DEFAULT 0
+            auto_running INTEGER DEFAULT 0,
+            settlements_since_ts TEXT DEFAULT ''
         )
     """)
 
@@ -198,6 +200,7 @@ def init_db():
                 "trade_start_hour": "INTEGER DEFAULT 0",
                 "trade_end_hour": "INTEGER DEFAULT 23",
                 "auto_running": "INTEGER DEFAULT 0",
+                "settlements_since_ts": "TEXT DEFAULT ''",
             }
             for col, col_def in migrations.items():
                 if col not in existing_cfg_cols:
@@ -654,11 +657,13 @@ def clear_logs(user_id: int = 1):
 
 
 def clear_trades(user_id: int = 1, mode: str = None):
+    now_iso = datetime.now(timezone.utc).isoformat()
     with _conn() as conn:
         if mode:
             conn.execute("DELETE FROM trades WHERE user_id = ? AND LOWER(mode) = LOWER(?)", (int(user_id), mode))
         else:
             conn.execute("DELETE FROM trades WHERE user_id = ?", (int(user_id),))
+        conn.execute("UPDATE config SET settlements_since_ts = ? WHERE user_id = ?", (now_iso, int(user_id)))
         conn.commit()
 
 
@@ -754,6 +759,17 @@ def has_settlement_recorded(mode: str, ticker: str, user_id: int = 1) -> bool:
             (int(user_id), mode, ticker),
         ).fetchone()
         return row is not None
+
+
+def get_ticker_closed_pnl(mode: str, ticker: str, user_id: int = 1) -> float:
+    with _conn() as conn:
+        rows = conn.execute(
+            """SELECT pnl_usd, reason FROM trades
+               WHERE user_id = ? AND LOWER(mode) = LOWER(?) AND ticker = ?
+               AND (UPPER(side) LIKE '%(TP)%' OR UPPER(side) LIKE '%(SL)%' OR UPPER(side) LIKE '%(BE)%' OR UPPER(side) LIKE '%(TRAIL)%' OR UPPER(side) LIKE '%(CLOSE)%')""",
+            (int(user_id), mode, ticker),
+        ).fetchall()
+        return round(sum(_extract_pnl_usd(r) for r in rows), 2)
 
 
 def get_all_trades_for_csv(mode: str, limit: int = 2000, user_id: int = 1) -> list:
