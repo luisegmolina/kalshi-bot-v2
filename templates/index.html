@@ -855,8 +855,8 @@
 
   </div>
 
-  <!-- Floating Mini Radar Signal Badge (Visible siempre en cualquier parte de la pantalla) -->
-  <div id="floatingSignalPill" onclick="jumpToRadar()" title="Toca para ir a la Terminal de Trading" class="fixed bottom-14 right-2.5 sm:bottom-16 sm:right-4 z-40 flex items-center gap-1.5 px-3 py-1.5 rounded-full border shadow-2xl backdrop-blur-xl text-[10px] sm:text-xs font-black uppercase tracking-wider cursor-pointer border-amber-400/50 bg-slate-950/90 text-amber-300 transition-all active:scale-95">
+  <!-- Floating Mini Radar Signal Badge (Esquina superior derecha, sin tapar botones) -->
+  <div id="floatingSignalPill" onclick="jumpToRadar()" title="Toca para ir a la Terminal" class="fixed top-14 right-2 sm:top-16 sm:right-4 z-40 flex items-center gap-1 px-2.5 py-1 rounded-full border shadow-xl backdrop-blur-xl text-[10px] font-black uppercase tracking-wider cursor-pointer border-amber-400/50 bg-slate-950/90 text-amber-300 transition-all active:scale-95">
     <span id="floatingSignalDot" class="h-2 w-2 rounded-full bg-amber-400 animate-pulse"></span>
     <span id="floatingSignalText">ESPERA</span>
   </div>
@@ -2306,6 +2306,43 @@
         }
 
         actualizarGraficaQuant(data);
+
+        // Sincronización en vivo garantizada de la pastilla flotante de señal
+        const fPill = document.getElementById("floatingSignalPill");
+        const fDot = document.getElementById("floatingSignalDot");
+        const fTxt = document.getElementById("floatingSignalText");
+        if (fPill && fDot && fTxt) {
+          const a = data.analysis || {};
+          const dec = a.decision || "wait";
+          const openPos = Array.isArray(data.open_positions) ? data.open_positions : [];
+          const curPos = openPos.find(p => p.ticker === (data.market_data?.ticker)) || openPos[0] || null;
+
+          let isExitUrgent = false;
+          if (curPos) {
+            const isYes = String(curPos.side).toLowerCase() === "yes";
+            if ((isYes && dec === "no") || (!isYes && dec === "yes")) {
+              isExitUrgent = true;
+            }
+          }
+
+          if (isExitUrgent) {
+            fPill.className = "fixed top-14 right-2 sm:top-16 sm:right-4 z-40 flex items-center gap-1 px-2.5 py-1 rounded-full border shadow-2xl backdrop-blur-xl text-[10px] font-black uppercase tracking-wider cursor-pointer border-rose-500 bg-rose-950 text-white animate-bounce shadow-rose-500/40";
+            fDot.className = "h-2 w-2 rounded-full bg-rose-400 animate-ping";
+            fTxt.textContent = "🚨 SAL AHORA";
+          } else if (dec === "yes") {
+            fPill.className = "fixed top-14 right-2 sm:top-16 sm:right-4 z-40 flex items-center gap-1 px-2.5 py-1 rounded-full border shadow-xl backdrop-blur-xl text-[10px] font-black uppercase tracking-wider cursor-pointer border-emerald-400/70 bg-emerald-950/90 text-emerald-300 shadow-emerald-500/20";
+            fDot.className = "h-2 w-2 rounded-full bg-emerald-400 animate-pulse";
+            fTxt.textContent = "🟢 UP";
+          } else if (dec === "no") {
+            fPill.className = "fixed top-14 right-2 sm:top-16 sm:right-4 z-40 flex items-center gap-1 px-2.5 py-1 rounded-full border shadow-xl backdrop-blur-xl text-[10px] font-black uppercase tracking-wider cursor-pointer border-rose-400/70 bg-rose-950/90 text-rose-300 shadow-rose-500/20";
+            fDot.className = "h-2 w-2 rounded-full bg-rose-400 animate-pulse";
+            fTxt.textContent = "🔴 DOWN";
+          } else {
+            fPill.className = "fixed top-14 right-2 sm:top-16 sm:right-4 z-40 flex items-center gap-1 px-2.5 py-1 rounded-full border shadow-xl backdrop-blur-xl text-[10px] font-black uppercase tracking-wider cursor-pointer border-amber-400/50 bg-slate-950/90 text-amber-300";
+            fDot.className = "h-2 w-2 rounded-full bg-amber-400 animate-pulse";
+            fTxt.textContent = "⏳ ESPERA";
+          }
+        }
         if (typeof window._syncCopilotData === 'function') window._syncCopilotData(data);
         window._lastTrades = Array.isArray(data.trades) ? data.trades : [];
         actualizarAuditoriaYAlertas(window._lastTrades);
