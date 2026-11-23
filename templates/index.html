@@ -75,6 +75,12 @@
     .legal-ticker-wrap:hover .legal-ticker-track {
       animation-play-state: paused;
     }
+    button, a, select, input { touch-action: manipulation; }
+    @media (max-width: 640px) {
+      .help-btn { width: 24px; height: 24px; font-size: 12px; }
+      input, select, textarea { font-size: 16px !important; min-height: 44px; }
+      .tab-btn { min-height: 48px; }
+    }
   </style>
   <meta name="theme-color" content="#04070f" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -83,7 +89,7 @@
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230b0f17'/%3E%3Cpath d='M14 44l12-12 10 8 14-18' stroke='%2334d399' stroke-width='6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
 </head>
 <body class="min-h-screen text-slate-100 p-4 sm:p-6 lg:p-8" style="background: radial-gradient(1100px 500px at 15% -10%, rgba(16,185,129,.14), transparent 60%), radial-gradient(900px 500px at 90% 0%, rgba(14,165,233,.14), transparent 55%), radial-gradient(700px 500px at 50% 110%, rgba(245,158,11,.08), transparent 60%), #04070f;">
-  <div class="max-w-6xl mx-auto space-y-5 sm:space-y-6">
+  <div id="mainAppContainer" class="max-w-[1440px] mx-auto space-y-4 sm:space-y-5">
     <!-- Aviso Legal / Cinta de Noticias -->
     <div id="legalRiskBanner" class="legal-ticker-wrap flex items-center overflow-hidden rounded-xl border border-amber-400/35 bg-gradient-to-r from-rose-950/85 via-amber-950/75 to-rose-950/85 px-2.5 py-1.5 text-[11px] text-amber-100 shadow-md">
       <span class="shrink-0 mr-2.5 px-2 py-0.5 rounded-md bg-amber-400/20 border border-amber-400/40 text-amber-300 font-bold text-[10px] tracking-wider uppercase">
@@ -164,29 +170,29 @@
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2">
-          <form action="/start" method="post">
-            <button title="Enciende el bot para que analice y opere automáticamente" class="inline-flex items-center gap-2 bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 px-4 py-2.5 rounded-xl font-semibold text-sm shadow-lg shadow-emerald-500/25 transition">
+        <div class="w-full lg:w-auto grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
+          <form action="/start" method="post" class="w-full sm:w-auto">
+            <button title="Enciende el bot para que analice y opere automáticamente" class="w-full sm:w-auto min-h-[44px] justify-center inline-flex items-center gap-2 bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 px-4 py-2.5 rounded-xl font-semibold text-sm shadow-lg shadow-emerald-500/25 transition cursor-pointer">
               <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg>
               Iniciar
             </button>
           </form>
-          <form action="/stop" method="post">
-            <button title="Pausa el bot sin cancelar órdenes ya abiertas" class="inline-flex items-center gap-2 bg-white/10 hover:bg-white/15 border border-white/10 px-4 py-2.5 rounded-xl font-semibold text-sm transition">
+          <form action="/stop" method="post" class="w-full sm:w-auto">
+            <button title="Pausa el bot sin cancelar órdenes ya abiertas" class="w-full sm:w-auto min-h-[44px] justify-center inline-flex items-center gap-2 bg-white/10 hover:bg-white/15 border border-white/10 px-4 py-2.5 rounded-xl font-semibold text-sm transition cursor-pointer">
               <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
               Detener
             </button>
           </form>
-          <form action="/kill" method="post" onsubmit="return confirmFormSubmit(event, 'Confirmar Kill Switch', '¿Detener el bot y cancelar TODAS las órdenes abiertas?');">
-            <button title="Botón de emergencia: detiene el bot y cancela órdenes pendientes" class="inline-flex items-center gap-2 bg-gradient-to-r from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 px-4 py-2.5 rounded-xl font-semibold text-sm shadow-lg shadow-rose-500/25 transition">
+          <form action="/kill" method="post" class="w-full sm:w-auto" onsubmit="return confirmFormSubmit(event, 'Confirmar Kill Switch', '¿Detener el bot y cancelar TODAS las órdenes abiertas?');">
+            <button title="Botón de emergencia: detiene el bot y cancela órdenes pendientes" class="w-full sm:w-auto min-h-[44px] justify-center inline-flex items-center gap-2 bg-gradient-to-r from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 px-4 py-2.5 rounded-xl font-semibold text-sm shadow-lg shadow-rose-500/25 transition cursor-pointer">
               <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
               Kill Switch
             </button>
           </form>
-          <button type="button" id="btnCloseOnly" onclick="toggleCloseOnly()" title="Deja de abrir compras nuevas pero sigue vigilando TP/SL de lo abierto" class="inline-flex items-center gap-1.5 bg-white/10 hover:bg-white/15 border border-white/15 px-3.5 py-2.5 rounded-xl font-semibold text-xs text-slate-200 transition cursor-pointer">
+          <button type="button" id="btnCloseOnly" onclick="toggleCloseOnly()" title="Deja de abrir compras nuevas pero sigue vigilando TP/SL de lo abierto" class="w-full sm:w-auto min-h-[44px] justify-center inline-flex items-center gap-1.5 bg-white/10 hover:bg-white/15 border border-white/15 px-3.5 py-2.5 rounded-xl font-semibold text-xs text-slate-200 transition cursor-pointer">
             🛡️ Solo Cerrar
           </button>
-          <button type="button" class="help-btn" onclick="openHelp('controls')" title="¿Qué hace cada botón?">?</button>
+          <button type="button" class="help-btn justify-self-start sm:justify-self-auto" onclick="openHelp('controls')" title="¿Qué hace cada botón?">?</button>
         </div>
       </div>
     </header>
@@ -306,8 +312,10 @@
       </div>
     </div>
 
+    <!-- Grid 2 columnas en PC: Motor Quant + Terminal Manual -->
+    <div id="panelMainGrid" class="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
     <!-- Motor de Análisis Técnico & Quant en Vivo -->
-    <section class="fade-up rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-5 sm:p-6 shadow-2xl shadow-black/40">
+    <section class="xl:col-span-7 fade-up rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-5 sm:p-6 shadow-2xl shadow-black/40">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
         <div class="flex items-center gap-2">
           <h2 class="font-display text-base font-bold tracking-tight">Motor Quant & Análisis Técnico en Vivo</h2>
@@ -372,6 +380,7 @@
         {% endif %}
       </div>
     </section>
+    </div>
 
     </div>
 
@@ -418,7 +427,7 @@
         <span class="text-slate-500">Pasa el mouse sobre la gráfica para ver OHLC · clic para fijar el cursor</span>
       </div>
 
-      <div class="relative h-80 sm:h-96 w-full rounded-2xl overflow-hidden bg-[#080b11] border border-white/5">
+      <div class="relative h-72 sm:h-96 lg:h-[460px] w-full rounded-2xl overflow-hidden bg-[#080b11] border border-white/5">
         <canvas id="kalshiLiveCanvas" class="w-full h-full block cursor-crosshair"></canvas>
       </div>
       <div id="qRsiWrap" class="relative h-24 w-full rounded-2xl overflow-hidden bg-[#080b11] border border-white/5">
@@ -447,8 +456,10 @@
       </div>
     </section>
 
+    <!-- Grid 2 columnas en PC: Trades + Logs -->
+    <div id="tradesLogsGrid" class="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
     <!-- Trades -->
-      <div class="fade-up rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-5 sm:p-6 shadow-2xl shadow-black/40">
+      <div class="xl:col-span-7 fade-up rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-5 sm:p-6 shadow-2xl shadow-black/40">
         <div class="flex items-center justify-between mb-4">
           <div class="flex items-center gap-2">
             <h3 class="font-display font-bold tracking-tight">Últimas operaciones</h3>
@@ -502,7 +513,7 @@
       </div>
 
       
-      <div class="fade-up rounded-3xl border border-white/10 bg-slate-950/80 backdrop-blur-xl p-5 sm:p-6 shadow-2xl shadow-black/40 overflow-hidden">
+      <div class="xl:col-span-5 fade-up rounded-3xl border border-white/10 bg-slate-950/80 backdrop-blur-xl p-5 sm:p-6 shadow-2xl shadow-black/40 overflow-hidden">
         <div class="flex items-center justify-between mb-4">
           <div class="flex items-center gap-2.5">
             <span class="flex gap-1.5">
@@ -520,7 +531,7 @@
             <span class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-white/5 text-slate-400 border border-white/10 font-mono">terminal</span>
           </div>
         </div>
-        <div id="liveLogsBox" class="max-h-96 overflow-y-auto space-y-1.5 font-mono text-xs pr-1">
+        <div id="liveLogsBox" class="max-h-[540px] overflow-y-auto space-y-1.5 font-mono text-xs pr-1">
           {% for l in logs %}
           <div class="text-slate-300 leading-relaxed">
             <span class="text-slate-500">[{{ l.created_at[11:19] }}]</span>
@@ -530,6 +541,7 @@
           {% endfor %}
         </div>
       </div>
+    </div>
     </div>
 
     <!-- TAB 5: Ajustes -->
@@ -570,8 +582,11 @@
         </div>
       </div>
 
+      <!-- Grid 2 columnas en PC para las 4 secciones de Ajustes -->
+      <div class="grid grid-cols-1 xl:grid-cols-2 gap-5 items-start">
+      <div class="space-y-5">
       <!-- Operación y acceso -->
-      <div>
+      <div class="rounded-2xl border border-white/10 bg-slate-950/45 p-4 sm:p-5">
         <h3 class="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 mb-3">1. Operación y acceso a Kalshi</h3>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
@@ -609,9 +624,9 @@
       </div>
 
       <!-- Estrategia y filtros Quant -->
-      <div>
+      <div class="rounded-2xl border border-white/10 bg-slate-950/45 p-4 sm:p-5">
         <h3 class="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 mb-3">2. Estrategia inteligente y filtros de calidad</h3>
-        <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div>
             <div class="flex items-center justify-between mb-1.5">
               <label class="text-xs font-medium text-slate-300">Serie (Ticker)</label>
@@ -696,10 +711,12 @@
         </div>
       </div>
 
+      </div>
+      <div class="space-y-5">
       <!-- Señal, precio y riesgo -->
-      <div>
+      <div class="rounded-2xl border border-white/10 bg-slate-950/45 p-4 sm:p-5">
         <h3 class="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 mb-3">3. Límites de precio, tiempo y protección de dinero</h3>
-        <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div>
             <div class="flex items-center justify-between mb-1.5">
               <label class="text-xs font-medium text-slate-300">Lado Fijo (solo Manual)</label>
@@ -792,9 +809,9 @@
 
 
       <!-- Protección Avanzada, Entrada Maker y Horario -->
-      <div>
+      <div class="rounded-2xl border border-white/10 bg-slate-950/45 p-4 sm:p-5">
         <h3 class="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 mb-3">4. Protección avanzada, Entrada Maker y Horario</h3>
-        <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div>
             <div class="flex items-center justify-between mb-1.5"><label class="block text-xs font-medium text-slate-300">Límite Pérdida Diaria ($ USD, 0=Off)</label><button type="button" data-rich-help="max_daily_loss_usd" class="w-4 h-4 rounded-full bg-sky-500/20 hover:bg-sky-500/40 text-sky-300 text-[10px] font-bold flex items-center justify-center cursor-pointer transition">?</button></div>
             <input type="number" step="any" min="0" name="max_daily_loss_usd" value="{{ cfg.max_daily_loss_usd or 20 }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
@@ -829,8 +846,11 @@
         </div>
       </div>
 
-      <div class="pt-1">
-        <button type="submit" class="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-500 to-sky-500 hover:from-emerald-400 hover:to-sky-400 px-6 py-3 rounded-xl font-semibold shadow-lg shadow-emerald-500/25 transition">
+      </div>
+      </div>
+
+      <div class="pt-1 flex justify-end">
+        <button type="submit" class="w-full sm:w-auto min-h-[48px] inline-flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-500 to-sky-500 hover:from-emerald-400 hover:to-sky-400 text-slate-950 px-8 py-3 rounded-xl font-bold shadow-lg shadow-emerald-500/25 transition cursor-pointer">
           💾 Guardar Configuración
         </button>
       </div>
@@ -2594,7 +2614,8 @@
             '</div>' +
             '<div id="anEquitySvg" class="mt-3 h-16 w-full rounded-xl bg-slate-950/60 border border-white/5 flex items-center justify-center text-[11px] text-slate-500">Esperando cierres registrados para graficar curva de equity...</div>' +
             '<div id="anBreakdownBox" class="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px]"></div>';
-          tradesCard.parentElement.insertBefore(card, tradesCard);
+          const tlGrid = document.getElementById("tradesLogsGrid");
+          if (tlGrid && tlGrid.parentElement) tlGrid.parentElement.insertBefore(card, tlGrid); else tradesCard.parentElement.insertBefore(card, tradesCard);
         }
       }
 
@@ -3449,7 +3470,7 @@
       footerWrap.id = "stickyBlockFooter";
       footerWrap.className = "fixed bottom-0 left-0 right-0 z-50 bg-slate-950/90 backdrop-blur-md border-t border-white/10 px-3 py-2 shadow-[0_-8px_30px_rgba(0,0,0,0.45)]";
       inner = document.createElement("div");
-      inner.className = "max-w-7xl mx-auto";
+      inner.className = "max-w-[1440px] mx-auto";
       footerWrap.appendChild(inner);
       document.body.appendChild(footerWrap);
     } else {
@@ -3480,7 +3501,7 @@
       footerWrap.id = "stickyBlockFooter";
       footerWrap.className = "fixed bottom-0 left-0 right-0 z-50 bg-slate-950/92 backdrop-blur-md border-t border-white/10 px-3 py-2 shadow-[0_-8px_30px_rgba(0,0,0,0.45)]";
       inner = document.createElement("div");
-      inner.className = "max-w-7xl mx-auto";
+      inner.className = "max-w-[1440px] mx-auto";
       footerWrap.appendChild(inner);
       document.body.appendChild(footerWrap);
     }
@@ -3532,7 +3553,7 @@
 
     const feed = document.createElement("div");
     feed.id = "kalshiCardsFeed";
-    feed.className = "grid grid-cols-1 md:grid-cols-2 gap-3 mb-2 max-h-96 overflow-y-auto pr-1";
+    feed.className = "grid grid-cols-1 md:grid-cols-2 gap-3 mb-2 max-h-[540px] overflow-y-auto pr-1";
 
     tableWrap.parentElement.insertBefore(bar, tableWrap);
     tableWrap.parentElement.insertBefore(feed, tableWrap);
@@ -3703,7 +3724,7 @@
 
     const simpleBox = document.createElement("div");
     simpleBox.id = "simpleLogsBox";
-    simpleBox.className = "max-h-96 overflow-y-auto space-y-2 pr-1 text-xs";
+    simpleBox.className = "max-h-[540px] overflow-y-auto space-y-2 pr-1 text-xs";
 
     rawBox.parentElement.insertBefore(toggleWrap, rawBox);
     rawBox.parentElement.insertBefore(simpleBox, rawBox);
@@ -3884,7 +3905,7 @@
 
     const card = document.createElement("section");
     card.id = "manualCopilotCard";
-    card.className = "fade-up rounded-3xl border border-sky-400/30 bg-gradient-to-br from-slate-900/95 via-slate-950/95 to-slate-900/95 backdrop-blur-xl p-5 sm:p-6 shadow-2xl shadow-black/50 space-y-4";
+    card.className = "xl:col-span-5 fade-up rounded-3xl border border-sky-400/30 bg-gradient-to-br from-slate-900/95 via-slate-950/95 to-slate-900/95 backdrop-blur-xl p-5 sm:p-6 shadow-2xl shadow-black/50 space-y-4";
     card.innerHTML = `
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-2">
@@ -3910,32 +3931,32 @@
           <div id="copilotSignalTitle" class="font-display text-2xl sm:text-3xl font-extrabold text-amber-300 mt-0.5">⏳ ESPERA</div>
           <p id="copilotSignalReason" class="text-xs text-slate-400 mt-1">Conectando con libro de órdenes de Kalshi...</p>
         </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <button id="btnManualUp" type="button" class="px-4 py-2.5 rounded-xl font-bold text-xs bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 border border-emerald-400/40 transition cursor-pointer">
+        <div class="w-full grid grid-cols-2 gap-2 pt-1">
+          <button id="btnManualUp" type="button" class="min-h-[46px] px-3 py-2.5 rounded-xl font-bold text-xs sm:text-sm bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 border border-emerald-400/40 transition cursor-pointer">
             🟢 Comprar UP <span id="copilotUpPx" class="font-mono ml-1">--¢</span>
           </button>
-          <button id="btnManualDown" type="button" class="px-4 py-2.5 rounded-xl font-bold text-xs bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 border border-rose-400/40 transition cursor-pointer">
+          <button id="btnManualDown" type="button" class="min-h-[46px] px-3 py-2.5 rounded-xl font-bold text-xs sm:text-sm bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 border border-rose-400/40 transition cursor-pointer">
             🔴 Comprar DOWN <span id="copilotDownPx" class="font-mono ml-1">--¢</span>
           </button>
-          <button id="btnManualExit" type="button" class="hidden px-4 py-2.5 rounded-xl font-extrabold text-xs bg-rose-600 hover:bg-rose-500 text-white shadow-lg shadow-rose-600/30 transition cursor-pointer">
+          <button id="btnManualExit" type="button" class="hidden col-span-2 min-h-[46px] px-4 py-2.5 rounded-xl font-extrabold text-xs sm:text-sm bg-rose-600 hover:bg-rose-500 text-white shadow-lg shadow-rose-600/30 transition cursor-pointer">
             🚨 SALIR 100%
           </button>
         </div>
       </div>
 
       <!-- Controles de Cantidad, Precio Límite, Auto-TP y Calculadora -->
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
         <div class="rounded-2xl bg-slate-950/60 border border-white/10 p-3 space-y-2">
           <div class="flex items-center justify-between">
             <span class="text-slate-400 font-semibold">Contratos</span>
             <input id="copilotQty" type="number" min="1" max="100" value="{{ cfg.contracts_per_trade }}" class="w-20 text-center font-mono font-bold bg-slate-900 border border-white/15 rounded-lg px-2 py-1 text-white outline-none focus:border-sky-400" />
           </div>
           <div class="flex flex-wrap gap-1">
-            <button type="button" data-qty="1" class="cop-qbtn flex-1 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 font-mono cursor-pointer">1</button>
-            <button type="button" data-qty="5" class="cop-qbtn flex-1 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 font-mono cursor-pointer">5</button>
-            <button type="button" data-qty="10" class="cop-qbtn flex-1 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 font-mono cursor-pointer">10</button>
-            <button type="button" data-qty="25" class="cop-qbtn flex-1 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 font-mono cursor-pointer">25</button>
-            <button type="button" data-qty="max" class="cop-qbtn flex-1 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 text-amber-300 font-bold cursor-pointer">MAX</button>
+            <button type="button" data-qty="1" class="cop-qbtn flex-1 min-h-[38px] py-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 font-mono cursor-pointer">1</button>
+            <button type="button" data-qty="5" class="cop-qbtn flex-1 min-h-[38px] py-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 font-mono cursor-pointer">5</button>
+            <button type="button" data-qty="10" class="cop-qbtn flex-1 min-h-[38px] py-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 font-mono cursor-pointer">10</button>
+            <button type="button" data-qty="25" class="cop-qbtn flex-1 min-h-[38px] py-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 font-mono cursor-pointer">25</button>
+            <button type="button" data-qty="max" class="cop-qbtn flex-1 min-h-[38px] py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 text-amber-300 font-bold cursor-pointer">MAX</button>
           </div>
         </div>
 
@@ -3957,7 +3978,7 @@
         </div>
 
         <!-- Mini Libro de Órdenes (Top 3) -->
-        <div class="rounded-2xl bg-slate-950/60 border border-white/10 p-3 space-y-1.5">
+        <div class="sm:col-span-2 rounded-2xl bg-slate-950/60 border border-white/10 p-3 space-y-1.5">
           <div class="flex items-center justify-between text-[10px] uppercase tracking-wider text-slate-400 font-bold">
             <span class="inline-flex items-center gap-1.5">Libro Kalshi (Top 3) <button type="button" data-rich-help="cop_book_v3" class="help-btn">?</button></span>
             <span class="font-mono text-slate-500">Bid · Qty</span>
@@ -3979,7 +4000,8 @@
       </div>
     `;
 
-    tabPanel.insertBefore(card, tabPanel.children[2] || null);
+    const panelGrid = document.getElementById("panelMainGrid");
+    if (panelGrid) panelGrid.appendChild(card); else tabPanel.insertBefore(card, tabPanel.children[2] || null);
 
     let orderType = "ioc";
     let activeTicker = null;
@@ -4307,7 +4329,7 @@
       const isErr = Boolean(err);
 
       // Banner visible arriba del contenedor principal
-      const container = document.querySelector("div.max-w-6xl");
+      const container = document.getElementById("mainAppContainer") || document.querySelector("div.max-w-6xl");
       if (container) {
         const banner = document.createElement("div");
         banner.className = "rounded-2xl border px-4 py-3 text-xs font-semibold flex items-center justify-between gap-3 shadow-lg " +
