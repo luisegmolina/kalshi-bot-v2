@@ -233,10 +233,11 @@ def _binary_fair_prob_yes(price: float, target_price: float, closes: list[float]
     if not target_price or target_price <= 0 or price <= 0:
         return 0.5
 
+    recent_closes = closes[-21:] if len(closes) >= 21 else closes
     rets = []
-    for i in range(1, len(closes)):
-        if closes[i - 1] > 0 and closes[i] > 0:
-            rets.append(math.log(closes[i] / closes[i - 1]))
+    for i in range(1, len(recent_closes)):
+        if recent_closes[i - 1] > 0 and recent_closes[i] > 0:
+            rets.append(math.log(recent_closes[i] / recent_closes[i - 1]))
     if len(rets) < 5:
         sigma_1m = 0.0008
     else:
@@ -621,8 +622,8 @@ async def analyze_market(
             # Fase 2 (11.5m a >2.5m): adapta según régimen (Reversión en rango / Continuidad en tendencia)
             rev_yes = (rsi <= rsi_os or bb_pos <= 18) and edge_yes >= min_edge and (spread_yes <= max_spread or spread_yes == 0)
             rev_no = (rsi >= rsi_ob or bb_pos >= 82) and edge_no >= min_edge and (spread_no <= max_spread or spread_no == 0)
-            trend_yes = (regime == "TENDENCIA ALCISTA" or (ema5 > ema15 and price > vwap and chg_3m > 0.05)) and edge_yes >= min_edge and (spread_yes <= max_spread or spread_yes == 0)
-            trend_no = (regime == "TENDENCIA BAJISTA" or (ema5 < ema15 and price < vwap and chg_3m < -0.05)) and edge_no >= min_edge and (spread_no <= max_spread or spread_no == 0)
+            trend_yes = (ema5 > ema15 and price > vwap and chg_3m >= 0.05 and ctx_60m["bias"] != "no") and edge_yes >= min_edge and (spread_yes <= max_spread or spread_yes == 0)
+            trend_no = (ema5 < ema15 and price < vwap and chg_3m <= -0.05 and ctx_60m["bias"] != "yes") and edge_no >= min_edge and (spread_no <= max_spread or spread_no == 0)
 
             if rev_yes and edge_yes >= edge_no:
                 decision = "yes"

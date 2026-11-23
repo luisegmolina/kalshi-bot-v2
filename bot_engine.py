@@ -885,7 +885,7 @@ class TradingBot:
         if current_bid <= 1 or current_bid >= 99:
             return
         diff = current_bid - entry
-        if diff >= 14 and not pos.get("trail_armed"):
+        if diff >= 16 and not pos.get("trail_armed"):
             pos["trail_armed"] = True
             pos["be_armed"] = True
             save_position(
@@ -893,18 +893,18 @@ class TradingBot:
                 tp_order_id=pos.get("tp_order_id", ""), tp_price=pos.get("tp_price", 0),
                 trail_armed=True, be_armed=True, is_external=bool(pos.get("external")),
             )
-            log_event("INFO", f"Trailing Stop activado en {ticker} (+{diff}¢): asegurando piso en +6¢ ({entry + 6}¢).", user_id=self.user_id)
-        elif diff >= 8 and not pos.get("be_armed"):
+            log_event("INFO", f"Trailing Stop activado en {ticker} (+{diff}¢): asegurando piso en +9¢ ({entry + 9}¢).", user_id=self.user_id)
+        elif diff >= 11 and not pos.get("be_armed"):
             pos["be_armed"] = True
             save_position(
                 cfg["mode"], ticker, side, entry, contracts, user_id=self.user_id,
                 tp_order_id=pos.get("tp_order_id", ""), tp_price=pos.get("tp_price", 0),
                 trail_armed=bool(pos.get("trail_armed")), be_armed=True, is_external=bool(pos.get("external")),
             )
-            log_event("INFO", f"Break-Even activado en {ticker} (+{diff}¢): protegiendo entrada @ {entry}¢.", user_id=self.user_id)
+            log_event("INFO", f"Break-Even activado en {ticker} (+{diff}¢): protegiendo piso neto en +4¢ ({entry + 4}¢).", user_id=self.user_id)
 
-        trail_hit = bool(pos.get("trail_armed")) and diff <= 6
-        be_hit = bool(pos.get("be_armed")) and not pos.get("trail_armed") and diff <= 1
+        trail_hit = bool(pos.get("trail_armed")) and diff <= 9
+        be_hit = bool(pos.get("be_armed")) and not pos.get("trail_armed") and diff <= 4
         if tp > 0 and diff >= tp:
             trigger = "TP"
         elif trail_hit:
