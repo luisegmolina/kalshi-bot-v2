@@ -162,14 +162,9 @@ class TradingBot:
             cands.sort(key=lambda x: x[0])
             ticker = cands[0][1].get("ticker", "")
 
-        ob = await client.get_orderbook(ticker, depth=3)
-        yes_levels = ob.get("yes") or []
-        no_levels = ob.get("no") or []
-        ask_price = None
-        if side == "yes" and no_levels:
-            ask_price = 100 - int(round(float(no_levels[-1][0])))
-        elif side == "no" and yes_levels:
-            ask_price = 100 - int(round(float(yes_levels[-1][0])))
+        ob = await client.get_orderbook(ticker, depth=5)
+        ob_s = KalshiClient.parse_orderbook_summary(ob, top_n=3)
+        ask_price = ob_s["yes_ask"] if side == "yes" else ob_s["no_ask"]
         if ask_price is None:
             ask_price = md.get("yes_ask") if side == "yes" else md.get("no_ask")
         if ask_price is None or not (1 <= int(ask_price) <= 99):
@@ -223,10 +218,10 @@ class TradingBot:
         if pos.get("tp_order_id"):
             await client.cancel_order(pos.pop("tp_order_id"))
 
-        ob = await client.get_orderbook(ticker, depth=3)
-        levels = (ob.get("yes") if side == "yes" else ob.get("no")) or []
-        bid_cents = int(round(float(levels[-1][0]))) if levels else 1
-        bid_cents = max(1, min(99, bid_cents))
+        ob = await client.get_orderbook(ticker, depth=5)
+        ob_s = KalshiClient.parse_orderbook_summary(ob, top_n=3)
+        raw_bid = ob_s["yes_bid"] if side == "yes" else ob_s["no_bid"]
+        bid_cents = max(1, min(99, int(raw_bid))) if raw_bid is not None else 1
 
         res = await client.sell_position(ticker, side, contracts, bid_cents)
         raw_resp = res.get("response") or {}
@@ -308,6 +303,7 @@ class TradingBot:
                 log_event("ERROR", f"Error en ciclo ({errors}/5): {err_str}", user_id=self.user_id)
                 if errors >= 5:
                     log_event("ERROR", "Auto-parada: 5 errores seguidos. Bot DETENIDO.", user_id=self.user_id)
+                    send_system_push_alert("🚨 Bot detenido por errores", f"5 errores seguidos en el ciclo: {err_str[:120]}", user_id=self.user_id)
                     self.running = False
                     break
                 if "429" in err_str or "too_many_requests" in err_str.lower():
@@ -602,15 +598,31 @@ class TradingBot:
         if current_bid is None or int(current_bid) <= 0:
             return
         diff = current_bid - entry
-        if diff >= 8 and not pos.get("be_armed"):
+        if diff >= 14 and not pos.get("trail_armed"):
+            pos["trail_armed"] = True
+            pos["be_armed"] = True
+            log_event("INFO", f"Trailing Stop activado en {ticker} (+{diff}¢): asegurando piso en +6¢ ({entry + 6}¢).", user_id=self.user_id)
+        elif diff >= 8 and not pos.get("be_armed"):
             pos["be_armed"] = True
             log_event("INFO", f"Break-Even activado en {ticker} (+{diff}¢): protegiendo entrada @ {entry}¢.", user_id=self.user_id)
-        be_hit = bool(pos.get("be_armed")) and diff <= 0
-        trigger = "TP" if (tp > 0 and diff >= tp) else ("SL" if (be_hit or (sl > 0 and diff <= -sl)) else None)
+
+        trail_hit = bool(pos.get("trail_armed")) and diff <= 6
+        be_hit = bool(pos.get("be_armed")) and not pos.get("trail_armed") and diff <= 0
+        if tp > 0 and diff >= tp:
+            trigger = "TP"
+        elif trail_hit:
+            trigger = "TRAIL"
+        elif be_hit:
+            trigger = "BE"
+        elif sl > 0 and diff <= -sl:
+            trigger = "SL"
+        else:
+            trigger = None
+
         if not trigger or (trigger == "SL" and int(current_bid) <= 2):
             return
 
-        if trigger == "SL":
+        if trigger in ("SL", "BE", "TRAIL"):
             sl_retries = int(pos.get("_sl_retries", 0))
             eff_slip = min(10, 2 + (sl_retries * 3))
         else:
@@ -652,7 +664,7 @@ class TradingBot:
             pnl_usd=pnl_usd, user_id=self.user_id,
         )
         self._last_close_ts[ticker] = time.time()
-        if trigger == "TP" or pnl_usd >= 0:
+        if trigger in ("TP", "TRAIL", "BE") or pnl_usd >= 0:
             self._consecutive_sl = 0
         else:
             self._consecutive_sl += 1
@@ -660,6 +672,7 @@ class TradingBot:
                 self._loss_streak_pause_until = time.time() + 600
                 self._consecutive_sl = 0
                 log_event("WARN", "Pausa automática de 10 min activada tras 2 Stop Loss seguidos.", user_id=self.user_id)
+                send_system_push_alert("⏸️ Pausa automática (10 min)", "El bot acumuló 2 Stop Loss seguidos y pausó nuevas entradas por 10 minutos.", user_id=self.user_id)
         log_event("TRADE" if trigger == "TP" else "WARN", f"{trigger} {diff:+d}¢ en {ticker} ({filled}x {side.upper()} vendido @ {current_bid}¢ | PnL {pnl_usd:+.2f} USD)", user_id=self.user_id)
 
 

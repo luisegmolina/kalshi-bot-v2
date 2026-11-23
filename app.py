@@ -972,11 +972,13 @@ async def api_manual_order(request: Request, user: dict = Depends(get_current_us
             return JSONResponse({"ok": False, "error": f"Orden IOC no llenada en {ticker} @ {price}¢."}, status_code=400)
 
         tp_placed = None
+        tp_order_id = None
         if auto_tp > 0 and filled > 0:
             tp_price = min(99, int(price) + auto_tp)
             try:
-                await client.place_resting_sell_order(ticker, side, filled, tp_price)
+                tp_res = await client.place_resting_sell_order(ticker, side, filled, tp_price)
                 tp_placed = tp_price
+                tp_order_id = (tp_res or {}).get("order_id")
             except Exception:
                 pass
 
@@ -1003,6 +1005,7 @@ async def api_manual_order(request: Request, user: dict = Depends(get_current_us
                     "pnl_usd": 0.0,
                 },
                 pos_row={
+                    "mode": mode_str,
                     "ticker": ticker,
                     "side": side,
                     "entry_cents": int(price),
@@ -1010,6 +1013,10 @@ async def api_manual_order(request: Request, user: dict = Depends(get_current_us
                 },
             )
             if tp_placed:
+                bot_cur = bot_manager.get_bot(user["id"])
+                if ticker in bot_cur.open_positions and tp_order_id:
+                    bot_cur.open_positions[ticker]["tp_order_id"] = tp_order_id
+                    bot_cur.open_positions[ticker]["tp_price"] = tp_placed
                 _record_manual_db(user["id"], "INFO", f"TP Maker colocado en libro: {filled}x {side.upper()} en {ticker} @ {tp_placed}¢")
         else:
             _record_manual_db(user["id"], "INFO", f"Orden Limit Maker colocada: {contracts}x {side.upper()} en {ticker} @ {int(price)}¢ (pendiente en libro)")

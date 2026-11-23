@@ -368,7 +368,7 @@ async def analyze_market(
         candles[-1]["low"] = min(candles[-1]["low"], composite_price)
 
     closes = [c["close"] for c in candles]
-    price = closes[-1]
+    price = float(composite_price) if (composite_price and composite_price > 0) else closes[-1]
 
     ema5 = _ema(closes[-20:], 5)
     ema15 = _ema(closes[-30:], 15)

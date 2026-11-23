@@ -158,6 +158,9 @@
               Kill Switch
             </button>
           </form>
+          <button type="button" id="btnCloseOnly" onclick="toggleCloseOnly()" title="Deja de abrir compras nuevas pero sigue vigilando TP/SL de lo abierto" class="inline-flex items-center gap-1.5 bg-white/10 hover:bg-white/15 border border-white/15 px-3.5 py-2.5 rounded-xl font-semibold text-xs text-slate-200 transition cursor-pointer">
+            🛡️ Solo Cerrar
+          </button>
           <button type="button" class="help-btn" onclick="openHelp('controls')" title="¿Qué hace cada botón?">?</button>
         </div>
       </div>
@@ -609,7 +612,13 @@
               <label class="text-xs font-medium text-slate-300">Serie (Ticker)</label>
               <button type="button" class="help-btn" onclick="openHelp('series_ticker')">?</button>
             </div>
-            <input type="text" name="series_ticker" value="{{ cfg.series_ticker }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm font-mono outline-none focus:border-sky-400/60" />
+            <input type="text" name="series_ticker" list="seriesPresetsList" value="{{ cfg.series_ticker }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm font-mono outline-none focus:border-sky-400/60" />
+            <datalist id="seriesPresetsList">
+              <option value="KXBTC15M">Bitcoin 15m</option>
+              <option value="KXETH15M">Ethereum 15m</option>
+              <option value="KXSOL15M">Solana 15m</option>
+              <option value="KXXRP15M">XRP 15m</option>
+            </datalist>
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5">
@@ -2093,8 +2102,16 @@
 
         const statusEl = document.getElementById("liveStatus");
         if (statusEl) {
-          statusEl.textContent = data.running ? "EJECUTÁNDOSE" : "DETENIDO";
-          statusEl.className = "font-semibold " + (data.running ? "text-emerald-400" : "text-rose-400");
+          statusEl.textContent = data.running ? (data.close_only ? "SOLO CERRAR" : "EJECUTÁNDOSE") : "DETENIDO";
+          statusEl.className = "font-semibold " + (data.running ? (data.close_only ? "text-amber-400" : "text-emerald-400") : "text-rose-400");
+        }
+        const coBtn = document.getElementById("btnCloseOnly");
+        if (coBtn) {
+          coBtn.textContent = data.close_only ? "🛡️ Solo Cerrar: ON" : "🛡️ Solo Cerrar";
+          coBtn.className = "inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl font-semibold text-xs border transition cursor-pointer " +
+            (data.close_only
+              ? "bg-amber-500/25 text-amber-200 border-amber-400/50 shadow-lg shadow-amber-500/20"
+              : "bg-white/10 hover:bg-white/15 text-slate-200 border-white/15");
         }
 
         const marketEl = document.getElementById("liveMarketInfo");
@@ -2265,6 +2282,17 @@
     }
 
     refrescarEnVivo();
+    window.toggleCloseOnly = async function() {
+      try {
+        const r = await fetch("/api/bot/close-only", { method: "POST" });
+        const d = await r.json();
+        if (d.ok) {
+          showToast(d.close_only ? "🛡️ Modo Solo Cerrar activado (no abrirá nuevas compras)" : "▶️ Modo normal restaurado");
+          refrescarEnVivo();
+        }
+      } catch (_) {}
+    };
+
     window.switchTab = function(tabId) {
       if (tabId === "logs") tabId = "trades";
       const valid = ["panel", "grafica", "trades", "ajustes"];
@@ -2539,11 +2567,13 @@
               '<h3 class="font-display font-bold text-sm tracking-tight">📊 Analítica Real (TP / SL / Settlements)</h3>' +
               '<span class="text-[11px] text-slate-400">PnL neto realizado</span>' +
             '</div>' +
-            '<div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">' +
+            '<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">' +
               '<div class="rounded-xl bg-slate-950/70 border border-white/10 p-3"><div class="text-slate-400">PnL Hoy</div><div id="anTodayPnl" class="font-display font-bold text-base mt-0.5">$0.00</div></div>' +
               '<div class="rounded-xl bg-slate-950/70 border border-white/10 p-3"><div class="text-slate-400">PnL Acumulado</div><div id="anTotalPnl" class="font-display font-bold text-base mt-0.5">$0.00</div></div>' +
               '<div class="rounded-xl bg-slate-950/70 border border-white/10 p-3"><div class="text-slate-400">Win Rate</div><div id="anWinRate" class="font-display font-bold text-base mt-0.5 text-sky-300">0%</div></div>' +
               '<div class="rounded-xl bg-slate-950/70 border border-white/10 p-3"><div class="text-slate-400">Ganadas / Perdidas</div><div id="anWL" class="font-display font-bold text-base mt-0.5">0 / 0</div></div>' +
+              '<div class="rounded-xl bg-slate-950/70 border border-white/10 p-3"><div class="text-slate-400">Profit Factor</div><div id="anProfitFactor" class="font-display font-bold text-base mt-0.5 text-emerald-300">0.00</div></div>' +
+              '<div class="rounded-xl bg-slate-950/70 border border-white/10 p-3"><div class="text-slate-400">Racha Máx. SL</div><div id="anMaxStreak" class="font-display font-bold text-base mt-0.5 text-amber-300">0</div></div>' +
             '</div>' +
             '<div id="anEquitySvg" class="mt-3 h-16 w-full rounded-xl bg-slate-950/60 border border-white/5 flex items-center justify-center text-[11px] text-slate-500">Esperando cierres registrados para graficar curva de equity...</div>';
           tradesCard.parentElement.insertBefore(card, tradesCard);
@@ -2566,6 +2596,10 @@
           if (tot) { tot.textContent = fmt(a.total_pnl || 0); tot.className = "font-display font-bold text-base mt-0.5 " + ((a.total_pnl || 0) >= 0 ? "text-emerald-400" : "text-rose-400"); }
           if (wr) wr.textContent = (a.win_rate || 0).toFixed(1) + "%";
           if (wl) wl.textContent = (a.wins || 0) + " / " + (a.losses || 0);
+          const pf = document.getElementById("anProfitFactor");
+          const ms = document.getElementById("anMaxStreak");
+          if (pf) pf.textContent = Number(a.profit_factor || 0).toFixed(2);
+          if (ms) ms.textContent = String(a.max_loss_streak || 0);
 
           const svgBox = document.getElementById("anEquitySvg");
           const pts = a.equity_curve || [];
