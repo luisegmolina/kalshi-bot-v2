@@ -2610,11 +2610,13 @@
           });
           const d = await r.json();
           if (d.ok) {
-            const msg = "Cerrada " + d.filled + " ct @ " + d.price_cents + "¢ (" + (d.pnl_usd >= 0 ? "+" : "") + Number(d.pnl_usd).toFixed(2) + " USD)";
-            if (typeof showToast === "function") showToast(msg);
+            const msg = d.already_closed
+              ? "Posición ya cerrada en Kalshi. Panel actualizado."
+              : ("Cerrada " + d.filled + " ct @ " + d.price_cents + "¢ (" + (d.pnl_usd >= 0 ? "+" : "") + Number(d.pnl_usd).toFixed(2) + " USD)");
+            if (typeof showToast === "function") showToast(msg, false);
             if (typeof refrescarEnVivo === "function") refrescarEnVivo();
           } else {
-            if (typeof showToast === "function") showToast("Error: " + (d.error || "no se pudo cerrar"));
+            if (typeof showToast === "function") showToast("⚠️ " + (d.error || "No se pudo cerrar"), true);
             if (btnEl) { btnEl.disabled = false; btnEl.textContent = "✕ Cerrar"; }
           }
         } catch (e) {

@@ -222,7 +222,9 @@ class TradingBot:
         cfg = get_config(self.user_id)
         pos = self.open_positions.get(ticker)
         if not pos:
-            return {"ok": False, "error": "La posición ya no está abierta."}
+            delete_position(cfg["mode"], ticker, user_id=self.user_id)
+            return {"ok": True, "filled": 0, "already_closed": True, "price_cents": 0, "pnl_usd": 0.0}
+
         client = self._get_client(cfg)
         side = pos["side"]
         entry = int(pos["entry_cents"])
@@ -231,22 +233,61 @@ class TradingBot:
         if pos.get("tp_order_id"):
             await client.cancel_order(pos.pop("tp_order_id"))
 
+        # Verificar si la posición ya se cerró o liquidó en Kalshi
+        real_cnt = await client.get_position_count(ticker)
+        if real_cnt == 0:
+            del self.open_positions[ticker]
+            delete_position(cfg["mode"], ticker, user_id=self.user_id)
+            self._last_close_ts[ticker] = time.time()
+            log_event("INFO", f"Posición {ticker} ya estaba cerrada en Kalshi: removida del panel.", user_id=self.user_id)
+            return {"ok": True, "filled": 0, "already_closed": True, "price_cents": entry, "pnl_usd": 0.0}
+        if real_cnt is not None and real_cnt < contracts:
+            contracts = int(real_cnt)
+
         ob = await client.get_orderbook(ticker, depth=5)
         ob_s = KalshiClient.parse_orderbook_summary(ob, top_n=3)
         raw_bid = ob_s["yes_bid"] if side == "yes" else ob_s["no_bid"]
+        if raw_bid is None:
+            md = self.last_market_data or {}
+            raw_bid = md.get("yes_bid") if side == "yes" else md.get("no_bid")
         bid_cents = max(1, min(99, int(raw_bid))) if raw_bid is not None else 1
 
-        res = await client.sell_position(ticker, side, contracts, bid_cents)
-        raw_resp = res.get("response") or {}
-        order_obj = raw_resp.get("order") or raw_resp
-        raw_filled = next((order_obj.get(k) for k in ("fill_count_fp", "fill_count", "filled_count", "taker_fill_count") if order_obj.get(k) not in (None, "")), 0)
-        filled = int(float(raw_filled or 0))
-        if filled <= 0:
-            return {"ok": False, "error": f"No hubo liquidez al bid {bid_cents}¢ para cerrar {ticker}."}
+        filled = 0
+        res = {}
+        order_obj = {}
+        last_err = None
+        for slip in (3, 6):
+            try:
+                res = await client.sell_position(ticker, side, contracts, bid_cents, slippage_cents=slip)
+                raw_resp = res.get("response") or {}
+                order_obj = raw_resp.get("order") or raw_resp
+                raw_filled = next((order_obj.get(k) for k in ("fill_count_fp", "fill_count", "filled_count", "taker_fill_count") if order_obj.get(k) not in (None, "")), 0)
+                filled = int(float(raw_filled or 0))
+                if filled > 0:
+                    break
+            except Exception as e:
+                last_err = str(e)
+                break
 
-        diff = bid_cents - entry
+        if filled <= 0:
+            # Re-chequear por si se llenó/expiró justo durante el intento
+            if await client.get_position_count(ticker) == 0:
+                del self.open_positions[ticker]
+                delete_position(cfg["mode"], ticker, user_id=self.user_id)
+                return {"ok": True, "filled": 0, "already_closed": True, "price_cents": bid_cents, "pnl_usd": 0.0}
+            err_msg = last_err or f"Sin liquidez al bid {bid_cents}¢ para cerrar {ticker}."
+            return {"ok": False, "error": err_msg}
+
+        avg_raw = order_obj.get("average_fill_price")
+        try:
+            avg_book = int(round(float(avg_raw) * 100)) if avg_raw is not None else None
+        except Exception:
+            avg_book = None
+        exec_cents = max(1, min(99, (100 - avg_book) if (side == "no" and avg_book is not None) else (avg_book or bid_cents)))
+
+        diff = exec_cents - entry
         pnl_usd = round((diff * filled) / 100.0, 2)
-        payout_usd = round((bid_cents * filled) / 100.0, 2)
+        payout_usd = round((exec_cents * filled) / 100.0, 2)
         if filled >= contracts:
             del self.open_positions[ticker]
             delete_position(cfg["mode"], ticker, user_id=self.user_id)
@@ -257,12 +298,12 @@ class TradingBot:
 
         record_trade(
             mode=cfg["mode"], ticker=ticker, side=f"{side} (CLOSE)", contracts=filled,
-            price_cents=bid_cents, cost_usd=0.0, client_order_id=res.get("client_order_id", ""),
-            reason=f"CIERRE MANUAL PANEL {diff:+d}¢ | Entrada {entry}¢ -> Salida {bid_cents}¢ | Cobro ${payout_usd:.2f} | PnL {pnl_usd:+.2f} USD",
+            price_cents=exec_cents, cost_usd=0.0, client_order_id=res.get("client_order_id", ""),
+            reason=f"CIERRE MANUAL PANEL {diff:+d}¢ | Entrada {entry}¢ -> Salida {exec_cents}¢ | Cobro ${payout_usd:.2f} | PnL {pnl_usd:+.2f} USD",
             pnl_usd=pnl_usd, user_id=self.user_id,
         )
-        log_event("TRADE", f"CIERRE MANUAL en {ticker}: {filled}x {side.upper()} @ {bid_cents}¢ | PnL {pnl_usd:+.2f} USD", user_id=self.user_id)
-        return {"ok": True, "filled": filled, "price_cents": bid_cents, "pnl_usd": pnl_usd}
+        log_event("TRADE", f"CIERRE MANUAL en {ticker}: {filled}x {side.upper()} @ {exec_cents}¢ | PnL {pnl_usd:+.2f} USD", user_id=self.user_id)
+        return {"ok": True, "filled": filled, "price_cents": exec_cents, "pnl_usd": pnl_usd}
 
     async def _sync_external_positions(self, client: KalshiClient, cfg: dict):
         now_ts = time.time()
