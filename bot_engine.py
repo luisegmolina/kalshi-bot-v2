@@ -245,7 +245,9 @@ class TradingBot:
 
         if pos.get("tp_order_id"):
             await client.cancel_order(pos.pop("tp_order_id"))
-        await client.cancel_ticker_orders(ticker)
+        cancelled_n = await client.cancel_ticker_orders(ticker)
+        if cancelled_n > 0:
+            await asyncio.sleep(0.30)
 
         # Verificar estado del mercado en Kalshi
         try:
@@ -368,6 +370,7 @@ class TradingBot:
                     tp_price=cur.get("tp_price", 0),
                     trail_armed=bool(cur.get("trail_armed")),
                     be_armed=bool(cur.get("be_armed")),
+                    is_external=bool(cur.get("external")),
                 )
                 log_event("INFO", f"Posición sincronizada desde Kalshi: {ep['contracts']}x {ep['side'].upper()} en {tk} @ ~{ep['entry_cents']}¢.", user_id=self.user_id)
                 continue
@@ -389,7 +392,8 @@ class TradingBot:
         settlements = await client.get_settlements(limit=25)
         for st in settlements:
             tk = st.get("ticker") or ""
-            if not tk.startswith(series) or has_settlement_recorded(cfg["mode"], tk, user_id=self.user_id):
+            allowed_settle = ("KXBTC15M", "KXETH15M", "KXSOL15M", "KXXRP15M", series)
+            if not tk.upper().startswith(allowed_settle) or has_settlement_recorded(cfg["mode"], tk, user_id=self.user_id):
                 continue
             yes_cnt = int(float(st.get("yes_count") or 0))
             no_cnt = int(float(st.get("no_count") or 0))
@@ -795,20 +799,35 @@ class TradingBot:
             eff_slip = min(10, 2 + (sl_retries * 3))
         elif trigger == "BE":
             sl_retries = int(pos.get("_sl_retries", 0))
-            eff_slip = 0 if diff >= 0 else min(6, 2 + (sl_retries * 2))
+            eff_slip = min(6, 1 + (sl_retries * 2))
         else:
             sl_retries = 0
             eff_slip = 0
 
         if pos.get("tp_order_id"):
             await client.cancel_order(pos.pop("tp_order_id"))
-        res = await client.sell_position(ticker, side, contracts, current_bid, slippage_cents=eff_slip)
+            pos.pop("tp_price", None)
+            save_position(
+                cfg["mode"], ticker, side, entry, contracts, user_id=self.user_id,
+                trail_armed=bool(pos.get("trail_armed")), be_armed=bool(pos.get("be_armed")),
+                is_external=bool(pos.get("external")),
+            )
+            await asyncio.sleep(0.30)
+        try:
+            res = await client.sell_position(ticker, side, contracts, current_bid, slippage_cents=eff_slip)
+        except Exception as sell_err:
+            pos["_sl_retries"] = sl_retries + 1
+            now_warn = time.time()
+            if now_warn - pos.get("_last_exit_warn_ts", 0.0) >= 8.0:
+                pos["_last_exit_warn_ts"] = now_warn
+                log_event("WARN", f"Error temporal ejecutando {trigger} en {ticker} @ {current_bid}¢: {sell_err}", user_id=self.user_id)
+            return
         raw_resp = res.get("response") or {}
         order_obj = raw_resp.get("order") or raw_resp
         raw_filled = next((order_obj.get(k) for k in ("fill_count_fp", "fill_count", "filled_count", "taker_fill_count") if order_obj.get(k) not in (None, "")), 0)
         filled = int(float(raw_filled or 0))
         if filled <= 0:
-            if trigger in ("SL", "TRAIL") or (trigger == "BE" and diff < 0):
+            if trigger in ("SL", "TRAIL", "BE"):
                 pos["_sl_retries"] = sl_retries + 1
             now_warn = time.time()
             last_warn = pos.get("_last_exit_warn_ts", 0.0)

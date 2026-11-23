@@ -96,10 +96,10 @@ class KalshiClient:
         }
 
     async def _request(self, method: str, path: str, json_body: dict = None) -> dict:
-        headers = self._sign_headers(method, path)
         url = f"{self.base_url}{path}"
         client = self._get_client()
         for attempt in range(4):
+            headers = self._sign_headers(method, path)
             resp = await client.request(method, url, headers=headers, json=json_body)
             if resp.status_code == 429:
                 if attempt >= 3:

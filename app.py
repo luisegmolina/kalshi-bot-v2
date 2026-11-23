@@ -620,6 +620,9 @@ async def api_live(user: dict = Depends(get_current_user)):
         "close_only": bool(b.close_only),
         "series_ticker": cfg["series_ticker"],
         "mode": cfg["mode"],
+        "tp_cents": int(cfg.get("tp_cents") or 0),
+        "sl_cents": int(cfg.get("sl_cents") or 0),
+        "strategy_mode": cfg.get("strategy_mode", "pro_context"),
     })
 
 
@@ -767,6 +770,7 @@ async def api_switch_series(request: Request, user: dict = Depends(get_current_u
     b.last_market_data = {}
     b.last_market_info = f"Cambiando mercado a {series}..."
     b._last_kalshi_import_sync = 0.0
+    b._last_idle_sync = 0.0
     record_audit(uid, user["email"], "SERIES_SWITCH", target=series, details=f"Cambio rápido desde Terminal a {series}", ip_address=_client_ip(request))
     return JSONResponse({"ok": True, "series_ticker": series})
 
@@ -993,12 +997,18 @@ async def api_copilot_state(user: dict = Depends(get_current_user)):
                             bot_inst.open_positions[rtk] = {"side": rp["side"], "entry_cents": rp["entry_cents"], "contracts": rp["contracts"], "external": True}
                             _sv_pos(cfg["mode"], rtk, rp["side"], rp["entry_cents"], rp["contracts"], user_id=uid, is_external=True)
                         elif cur_p.get("contracts") != rp["contracts"] or str(cur_p.get("side", "")).lower() != rp["side"]:
+                            same_sd = str(cur_p.get("side", "")).lower() == rp["side"]
                             cur_p["side"] = rp["side"]
                             cur_p["contracts"] = rp["contracts"]
+                            if not same_sd:
+                                cur_p["entry_cents"] = rp["entry_cents"]
+                                cur_p["trail_armed"] = False
+                                cur_p["be_armed"] = False
                             _sv_pos(
                                 cfg["mode"], rtk, cur_p["side"], int(cur_p.get("entry_cents") or rp["entry_cents"]), cur_p["contracts"],
                                 user_id=uid, tp_order_id=cur_p.get("tp_order_id", ""), tp_price=cur_p.get("tp_price", 0),
                                 trail_armed=bool(cur_p.get("trail_armed")), be_armed=bool(cur_p.get("be_armed")),
+                                is_external=bool(cur_p.get("external")),
                             )
             except Exception:
                 pass
@@ -1194,7 +1204,8 @@ def _record_manual_db(uid: int, level: str, message: str, trade_row: dict = None
                         new_ct = old_ct + add_ct
                         avg_px = int(round((old_ct * old_px + add_ct * px) / max(1, new_ct)))
                         if "user_id" in pcols and "mode" in pcols:
-                            conn.execute(f"UPDATE {pos_table} SET contracts = ?, entry_cents = ?, updated_at = ? WHERE user_id = ? AND mode = ? AND ticker = ?", (new_ct, avg_px, now, uid, p_mode, tk))
+                            reset_arms = ", trail_armed = 0, be_armed = 0" if ("trail_armed" in pcols and "be_armed" in pcols) else ""
+                            conn.execute(f"UPDATE {pos_table} SET contracts = ?, entry_cents = ?, updated_at = ?{reset_arms} WHERE user_id = ? AND mode = ? AND ticker = ?", (new_ct, avg_px, now, uid, p_mode, tk))
                         elif "user_id" in pcols:
                             conn.execute(f"UPDATE {pos_table} SET contracts = ?, entry_cents = ? WHERE user_id = ? AND ticker = ?", (new_ct, avg_px, uid, tk))
                         else:

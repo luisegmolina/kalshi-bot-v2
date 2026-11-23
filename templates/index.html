@@ -2381,16 +2381,21 @@
             const curBid = copBid ?? mdBid ?? null;
             const sameTk = sameMdTk;
             if (curBid != null) exitDiff = curBid - Number(curPos.entry_cents || 0);
+            const cfgSl = Number(data.sl_cents || 0);
+            const cfgTp = Number(data.tp_cents || 0);
+            const isEndgame = data.strategy_mode === "endgame_safe";
+            const warnTp = cfgTp > 0 ? Math.max(10, cfgTp - 2) : 14;
+            const warnSl = cfgSl > 0 ? cfgSl : (isEndgame ? 0 : 12);
             const flipped = sameTk && ((isYes && dec === "no") || (!isYes && dec === "yes"));
-            if (exitDiff !== null && exitDiff >= 14) {
+            if (exitDiff !== null && !isEndgame && exitDiff >= warnTp) {
               isExitUrgent = true;
               exitWhy = `Profit +${exitDiff}¢ disponible · Asegura ganancia`;
             } else if (flipped) {
               isExitUrgent = true;
               exitWhy = "Señal contraria detectada";
-            } else if (exitDiff !== null && exitDiff <= -10) {
+            } else if (exitDiff !== null && warnSl > 0 && exitDiff <= -warnSl) {
               isExitUrgent = true;
-              exitWhy = `Caída ${exitDiff}¢ · Protege tu capital`;
+              exitWhy = `Caída ${exitDiff}¢ (SL -${warnSl}¢) · Protege tu capital`;
             }
           }
 
@@ -3253,7 +3258,7 @@
         tab_ajustes: {
           title: "⚙️ Pestaña Ajustes y Perfiles",
           short: "Conecta tus llaves de Kalshi, cambia entre Prueba (Demo) y Real (Live) y elige tu perfil en 1 clic.",
-          desc: "Aquí configuras tus llaves API, escoges uno de los 6 perfiles listos para usar (como Micro, Conservador, Equilibrado o Autómata 15m) y defines tus límites de dinero.",
+          desc: "Aquí configuras tus llaves API, escoges uno de los 8 perfiles listos para usar (como Micro, Conservador, Equilibrado o Autómata 15m) y defines tus límites de dinero.",
           example: "Si eres nuevo, elige '🪙 Micro / Prueba' o '🤖 Autómata 15m' y pulsa Guardar Configuración.",
           tip: "Nunca olvides pulsar el botón verde '💾 Guardar Configuración' después de hacer cambios."
         },
@@ -3539,7 +3544,7 @@
         },
         poll_seconds: {
           title: "⏱️ Escaneo (segundos)",
-          short: "Cada cuántos segundos revisa el bot el mercado (mínimo 3s).",
+          short: "Cada cuántos segundos revisa el bot el mercado (mínimo 2s).",
           desc: "Controla la velocidad de revisión de precios y TP/SL.",
           example: "Con 5 segundos revisa 12 veces por minuto sin saturar la API de Kalshi.",
           tip: "Deja 4 o 5 segundos."
@@ -3806,7 +3811,7 @@
         tab_panel: { title: "📊 Dashboard Tab", short: "Balance, live Quant engine, and 1-click Trading Terminal.", desc: "Main screen with account metrics, live technical readout, and the Kalshi-style manual Terminal.", example: "Use this tab to monitor signals and execute fast trades.", tip: "Seeing WAIT most of the time is normal—it filters weak setups." },
         tab_grafica: { title: "📈 Technical Chart Tab", short: "Pro 1m candlestick chart with EMA, Bollinger, Volume, RSI, and trade markers.", desc: "Full real-time WebSocket chart for BTC, ETH, SOL, or XRP with Kalshi Target line and entry triangles.", example: "Candles above the dashed TARGET line mean UP contracts are winning.", tip: "Hover candles for OHLC; click to pin the crosshair." },
         tab_trades: { title: "🧾 Trades & Logs Tab", short: "Realized PnL analytics, win rate, trade cards, and plain-language live logs.", desc: "Tracks today/total PnL, Win Rate, Profit Factor, strategy/hour breakdowns, and Simple/Technical logs.", example: "Check hourly performance at the end of the day.", tip: "Use 📥 CSV to export all trades to Excel." },
-        tab_ajustes: { title: "⚙️ Settings & Presets Tab", short: "Connect Kalshi API keys, switch Demo/Live, and load ready-made profiles.", desc: "Configure credentials, pick one of the 6 presets (Micro, Conservative, Balanced, Smart 15m, Maker, Copilot), and set risk caps.", example: "Start with Micro/Test or Smart 15m Automaton and click Save Configuration.", tip: "Always click 💾 Save Configuration after changes." },
+        tab_ajustes: { title: "⚙️ Settings & Presets Tab", short: "Connect Kalshi API keys, switch Demo/Live, and load ready-made profiles.", desc: "Configure credentials, pick one of the 8 presets (Micro, Conservative, Balanced, Smart 15m, Maker, Copilot), and set risk caps.", example: "Start with Micro/Test or Smart 15m Automaton and click Save Configuration.", tip: "Always click 💾 Save Configuration after changes." },
         asset_bar: { title: "🪙 Quick Crypto Switcher", short: "Switch between BTC, ETH, SOL, and XRP 15m markets in 1 tap.", desc: "Shows 24h change for all 4 Kalshi 15-minute crypto markets and updates chart and prices instantly.", example: "If BTC is flat, tap ETH or SOL to inspect active moves.", tip: "BTC (KXBTC15M) usually has the deepest liquidity." },
         window_15m: { title: "⏱️ 15-Minute Block Timer", short: "Exact countdown until the current 15-minute round settles.", desc: "Every contract expires every 15 minutes. Above Target pays $1.00 to UP; below Target pays $1.00 to DOWN.", example: "Under 60s it turns amber because final settlement averages the last 60 seconds.", tip: "Avoid chasing entries in the final seconds." },
         qty_controls: { title: "📦 Contract Quantity", short: "Number of contracts to buy. Each winning contract pays $1.00 USD.", desc: "Enter 1–100 contracts or tap quick buttons (1, 5, 10, 25, MAX). Always check the estimated dollar cost below.", example: "5 contracts at 40¢ cost $2.00 and pay $5.00 if they win (+$3.00 profit).", tip: "Start with 1–3 contracts while learning." },
@@ -3847,7 +3852,7 @@
         kelly_fraction: { title: "➗ Kelly Fraction (0.05–0.50)", short: "Safety multiplier on Kelly sizing. Lower = smoother equity curve.", desc: "0.25 (Quarter Kelly) is a standard professional risk setting.", example: "0.15 for Conservative; 0.25 for Balanced.", tip: "Keep at or below 0.30 when starting." },
         min_atr_pct: { title: "🌊 Min ATR (%)", short: "Minimum volatility filter to skip flat/dead markets.", desc: "Pauses entries when per-minute price movement falls below this threshold.", example: "0.04% filters quiet overnight chop.", tip: "Recommended: 0.04%." },
         max_atr_pct: { title: "🌋 Max ATR (%, 0=Off)", short: "Volatility ceiling to pause entries during violent news spikes.", desc: "Prevents entering into extreme whipsaws with heavy slippage.", example: "At 0.35%, pauses entries during sudden multi-hundred-dollar candles.", tip: "Recommended: 0.35%." },
-        poll_seconds: { title: "⏱️ Scan Interval (sec)", short: "How often (in seconds, min 3s) the bot checks Kalshi and TP/SL.", desc: "Balances reaction speed against Kalshi API rate limits.", example: "5 seconds = 12 checks per minute.", tip: "Keep at 4–5 seconds." },
+        poll_seconds: { title: "⏱️ Scan Interval (sec)", short: "How often (in seconds, min 2s) the bot checks Kalshi and TP/SL.", desc: "Balances reaction speed against Kalshi API rate limits.", example: "5 seconds = 12 checks per minute.", tip: "Keep at 4–5 seconds." },
         side: { title: "🧭 Fixed Side (Manual only)", short: "Used only when Strategy Engine is set to Manual.", desc: "Forces buys exclusively on YES or NO.", example: "Ignored by all automated strategies.", tip: "No need to change unless using Manual mode." },
         rsi_overbought: { title: "🔥 RSI Overbought (DOWN)", short: "High RSI level signaling stretched rallies that may pull back.", desc: "Supports DOWN reversion entries when price is overextended.", example: "72 favors DOWN setups once RSI hits 72+.", tip: "Recommended: 72–74." },
         rsi_oversold: { title: "❄️ RSI Oversold (UP)", short: "Low RSI level signaling stretched drops that may bounce.", desc: "Supports UP reversion entries when price is oversold.", example: "28 favors UP setups once RSI drops to 28 or lower.", tip: "Recommended: 26–28." },
@@ -4806,8 +4811,6 @@
         if (d.ok) {
           const tpTxt = d.tp_cents ? ` · TP @ ${d.tp_cents}¢` : "";
           showToast(d.filled > 0 ? `✅ Compra llenada: ${d.side.toUpperCase()} x${d.filled} @ ${d.price_cents}¢${tpTxt}` : `📌 Orden Limit colocada en libro: ${d.side.toUpperCase()} x${d.contracts} @ ${d.price_cents}¢ (esperando comprador)`);
-          pollCopilotState();
-          if (typeof refrescarEnVivo === "function") refrescarEnVivo();
         } else {
           showToast("⚠️ " + (d.error || "No se pudo ejecutar la orden"), true);
         }
@@ -4816,6 +4819,8 @@
       } finally {
         btn.disabled = false;
         btn.innerHTML = orig;
+        pollCopilotState();
+        if (typeof refrescarEnVivo === "function") refrescarEnVivo();
       }
     }
 
@@ -5186,8 +5191,13 @@
           if (cashWrap) cashWrap.classList.remove("hidden");
           if (cashEst) cashEst.textContent = "Est. $" + estVal.toFixed(2);
 
+          const cfgSlC = Number(data.sl_cents || 0);
+          const cfgTpC = Number(data.tp_cents || 0);
+          const isEndgC = data.strategy_mode === "endgame_safe";
+          const warnTpC = cfgTpC > 0 ? Math.max(10, cfgTpC - 2) : 14;
+          const warnSlC = cfgSlC > 0 ? cfgSlC : (isEndgC ? 0 : 12);
           const flipped = (isYes && a.decision === "no") || (!isYes && a.decision === "yes");
-          const shouldExit = flipped || diff >= 14 || diff <= -10;
+          const shouldExit = flipped || (!isEndgC && diff >= warnTpC) || (warnSlC > 0 && diff <= -warnSlC);
 
           if (pnlEl && pnlUsd !== null) {
             pnlEl.textContent = (pnlUsd >= 0 ? "+$" : "-$") + Math.abs(pnlUsd).toFixed(2);
@@ -5909,6 +5919,13 @@
       [/compra al instante/g, "buys instantly"],
       [/espera tu precio\./g, "waits for your price."],
       [/· Activa$/g, "· Active"],
+      [/CAZA-LATIGAZOS — REBOTE EN MERCADO REVUELTO/g, "WHIPSAW HUNTER — CHOPPY MARKET REVERSION"],
+      [/CIERRE SEGURO \(ENDGAME\) — ÚLTIMO MINUTO \(57s–31s\)/g, "SAFE ENDGAME — FINAL MINUTE (57s–31s)"],
+      [/Endgame Seguro: esperando ventana final \(57s–31s\)\. Faltan (\d+)s\./g, "Safe Endgame: waiting for final window (57s–31s). $1s left."],
+      [/Endgame Seguro: últimos (\d+)s \(<31s\), bloqueado antes del cierre\./g, "Safe Endgame: final $1s (<31s), locked before close."],
+      [/Caza-Latigazos: esperando extremo real para rebote/g, "Whipsaw Hunter: waiting for extreme spike to fade"],
+      [/Caza-Latigazos: mercado muy quieto/g, "Whipsaw Hunter: market too flat"],
+      [/Caza-Latigazos: rebote (UP|DOWN) detectado pero (YES|NO) @ ([^ ]+) fuera de rango/g, "Whipsaw Hunter: $1 rebound detected but $2 @ $3 out of range"],
       [/PERSONALIZADA \(MANUAL\)/g, "CUSTOM (MANUAL)"],
       [/MICRO \/ PRUEBA \(\$5–\$50 USD\) — 1 CONTRATO FIJO/g, "MICRO / TEST ($5–$50 USD) — 1 FIXED CONTRACT"],
       [/CONSERVADOR — ALTA PRECISIÓN Y RIESGO BAJO/g, "CONSERVATIVE — HIGH PRECISION & LOW RISK"],

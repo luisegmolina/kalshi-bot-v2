@@ -569,7 +569,7 @@ def get_market_trade_count(mode: str, ticker: str, user_id: int = 1) -> int:
     with _conn() as conn:
         row = conn.execute(
             """SELECT COUNT(*) AS cnt FROM trades
-               WHERE user_id = ? AND mode = ? AND ticker = ?
+               WHERE user_id = ? AND LOWER(mode) = LOWER(?) AND ticker = ?
                AND side NOT LIKE '%(TP)%' AND side NOT LIKE '%(SL)%' AND side NOT LIKE '%(BE)%' AND side NOT LIKE '%(TRAIL)%' AND side NOT LIKE '%(CLOSE)%' AND side NOT LIKE '%(SETTLE%'""",
             (int(user_id), mode, ticker),
         ).fetchone()

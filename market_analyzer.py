@@ -689,24 +689,34 @@ async def analyze_market(
         else:
             spike_up = (rsi >= rsi_ob or bb_pos >= 88.0) and (chg_3m >= 0.12 or price > vwap * 1.0012)
             spike_dn = (rsi <= rsi_os or bb_pos <= 12.0) and (chg_3m <= -0.12 or price < vwap * 0.9988)
+            c_min_px = int(cfg.get("min_price_cents", 15))
+            c_max_px = int(cfg.get("max_price_cents", 38))
             if spike_dn and edge_yes >= min_edge and (spread_yes <= max_spread or spread_yes == 0):
-                decision = "yes"
-                chosen_prob = fair_prob_yes
-                chosen_ask = yes_ask
-                confluence_score = 4
-                reason = (
-                    f"CAZA-LATIGAZOS [REBOTE UP] -> YES @ {yes_ask}¢ | "
-                    f"+EV +{edge_yes:.1f}¢, RSI {rsi:.1f}, BB {bb_pos:.0f}%, 3m {chg_3m:+.2f}%"
-                )
+                if yes_ask is None or not (c_min_px <= yes_ask <= c_max_px):
+                    decision = "wait"
+                    reason = f"Caza-Latigazos: rebote UP detectado pero YES @ {yes_ask}¢ fuera de rango ({c_min_px}¢–{c_max_px}¢)."
+                else:
+                    decision = "yes"
+                    chosen_prob = fair_prob_yes
+                    chosen_ask = yes_ask
+                    confluence_score = 4
+                    reason = (
+                        f"CAZA-LATIGAZOS [REBOTE UP] -> YES @ {yes_ask}¢ | "
+                        f"+EV +{edge_yes:.1f}¢, RSI {rsi:.1f}, BB {bb_pos:.0f}%, 3m {chg_3m:+.2f}%"
+                    )
             elif spike_up and edge_no >= min_edge and (spread_no <= max_spread or spread_no == 0):
-                decision = "no"
-                chosen_prob = 1.0 - fair_prob_yes
-                chosen_ask = no_ask
-                confluence_score = 4
-                reason = (
-                    f"CAZA-LATIGAZOS [REBOTE DOWN] -> NO @ {no_ask}¢ | "
-                    f"+EV +{edge_no:.1f}¢, RSI {rsi:.1f}, BB {bb_pos:.0f}%, 3m {chg_3m:+.2f}%"
-                )
+                if no_ask is None or not (c_min_px <= no_ask <= c_max_px):
+                    decision = "wait"
+                    reason = f"Caza-Latigazos: rebote DOWN detectado pero NO @ {no_ask}¢ fuera de rango ({c_min_px}¢–{c_max_px}¢)."
+                else:
+                    decision = "no"
+                    chosen_prob = 1.0 - fair_prob_yes
+                    chosen_ask = no_ask
+                    confluence_score = 4
+                    reason = (
+                        f"CAZA-LATIGAZOS [REBOTE DOWN] -> NO @ {no_ask}¢ | "
+                        f"+EV +{edge_no:.1f}¢, RSI {rsi:.1f}, BB {bb_pos:.0f}%, 3m {chg_3m:+.2f}%"
+                    )
             else:
                 decision = "wait"
                 reason = (
