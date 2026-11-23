@@ -518,6 +518,7 @@ async def api_live(user: dict = Depends(get_current_user)):
         "has_api_keys": _has_api_keys(cfg),
         "close_only": bool(b.close_only),
         "series_ticker": cfg["series_ticker"],
+        "mode": cfg["mode"],
     })
 
 
@@ -584,7 +585,7 @@ async def update_config(
     current = get_config(user["id"])
     save_config({
         "tp_cents": tp_cents, "sl_cents": sl_cents, "mode": mode,
-        "api_key_id": api_key_id.strip() or (get_config(user["id"]).get("api_key_id") or ""),
+        "api_key_id": api_key_id.strip() or (current.get("api_key_id") or ""),
         "private_key_pem": private_key_pem.strip() if private_key_pem.strip() else current["private_key_pem"],
         "series_ticker": series_ticker.upper().strip(), "strategy_mode": strategy_mode, "side": side,
         "rsi_overbought": rsi_overbought, "rsi_oversold": rsi_oversold,
@@ -706,6 +707,9 @@ async def api_manual_buy(request: Request, user: dict = Depends(get_current_user
         return JSONResponse({"ok": False, "error": "Primero configura tu API Key ID y Clave Privada PEM en ⚙️ Ajustes."}, status_code=400)
     body = await request.json()
     res = await bot_manager.get_bot(user["id"]).manual_buy(body.get("side"), body.get("contracts"))
+    if res.get("ok"):
+        _COPILOT_CACHE.pop(user["id"], None)
+        record_audit(user["id"], user["email"], "MANUAL_BUY", target=str(res.get("ticker") or ""), details=f"{res.get('filled')}x {str(res.get('side')).upper()} @ {res.get('price_cents')}¢", ip_address=_client_ip(request))
     return JSONResponse(res, status_code=(200 if res.get("ok") else 400))
 
 
@@ -859,8 +863,31 @@ async def api_copilot_state(user: dict = Depends(get_current_user)):
         return JSONResponse({"ok": False, "has_keys": False, "orders": [], "book": {"yes": [], "no": []}})
 
     try:
-        client = bot_manager.get_bot(user["id"])._get_client(cfg)
+        bot_inst = bot_manager.get_bot(uid)
+        client = bot_inst._get_client(cfg)
         series = (cfg.get("series_ticker") or "KXBTC15M").strip()
+
+        # Si el bot está detenido, refrescar balance y limpiar posiciones expiradas cada 15s
+        if not bot_inst.running and (now - getattr(bot_inst, "_last_idle_sync", 0.0) >= 15.0 or bot_inst.last_balance is None):
+            bot_inst._last_idle_sync = now
+            try:
+                bot_inst.last_balance = await client.get_balance()
+            except Exception:
+                pass
+            try:
+                from database import delete_position as _del_pos, save_position as _sv_pos
+                real_pos = await client.get_open_positions("")
+                real_map = {p["ticker"]: p for p in real_pos}
+                for old_tk in list(bot_inst.open_positions.keys()):
+                    if old_tk not in real_map:
+                        del bot_inst.open_positions[old_tk]
+                        _del_pos(cfg["mode"], old_tk, user_id=uid)
+                for rtk, rp in real_map.items():
+                    if rtk not in bot_inst.open_positions:
+                        bot_inst.open_positions[rtk] = {"side": rp["side"], "entry_cents": rp["entry_cents"], "contracts": rp["contracts"]}
+                        _sv_pos(cfg["mode"], rtk, rp["side"], rp["entry_cents"], rp["contracts"], user_id=uid)
+            except Exception:
+                pass
 
         mkts = await client.get_open_markets(series) or []
         mkt = _pick_active_market(mkts)
@@ -969,6 +996,7 @@ async def api_copilot_state(user: dict = Depends(get_current_user)):
         payload = {
             "ok": True,
             "has_keys": True,
+            "balance": bot_inst.last_balance,
             "ticker": ticker,
             "asset": asset_lbl,
             "target_price": target_price,

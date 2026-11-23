@@ -648,7 +648,6 @@ class TradingBot:
         if is_automaton:
             self.open_positions[ticker]["tp_cents"] = tp_cfg
             self.open_positions[ticker]["sl_cents"] = sl_cfg
-            save_position(cfg["mode"], ticker, decision, avg_price_cents, filled, user_id=self.user_id)
         if tp_cfg > 0:
             tp_target = min(99, avg_price_cents + tp_cfg)
             try:
@@ -714,6 +713,7 @@ class TradingBot:
                         pnl_usd=pnl_m, user_id=self.user_id,
                     )
                     self._last_close_ts[ticker] = time.time()
+                    self._consecutive_sl = 0
                     log_event("TRADE", f"TAKE PROFIT MAKER {diff_m:+d}¢ en {ticker} ({filled_m}x {side.upper()} vendido @ {tp_exec}¢ | PnL {pnl_m:+.2f} USD)", user_id=self.user_id)
                     return
                 elif status_m == "canceled" and filled_m == 0:

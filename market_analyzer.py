@@ -415,13 +415,14 @@ async def analyze_market(
         regime = "RANGO LATERAL"
 
     if not target_price:
+        p_dec0 = 4 if price < 10 else 2
         return {
-            "asset": asset, "price": round(price, 2), "ema5": round(ema5, 2), "ema15": round(ema15, 2),
+            "asset": asset, "price": round(price, p_dec0), "ema5": round(ema5, p_dec0), "ema15": round(ema15, p_dec0),
             "rsi": round(rsi, 1), "chg_3m_pct": round(chg_3m, 2), "chg_15m_pct": round(chg_15m, 2),
             "decision": "wait", "target_price": None,
             "reason": "Sin precio objetivo (strike) en el mercado: no se puede calcular ventaja sin target.",
             "fair_yes_cents": 50.0, "fair_no_cents": 50.0, "edge_yes_cents": 0.0, "edge_no_cents": 0.0,
-            "atr_pct": round(atr_pct, 3), "bb_pos": round(bb_pos, 1), "vwap": round(vwap, 2),
+            "atr_pct": round(atr_pct, 3), "bb_pos": round(bb_pos, 1), "vwap": round(vwap, p_dec0),
             "vol_ratio": round(vol_ratio, 2), "regime": regime, "confluence_score": 0,
             "spread_cents": spread_cents, "kelly_contracts": 0,
         }
