@@ -134,6 +134,103 @@ def require_admin(user: dict = Depends(get_current_user)) -> dict:
     return user
 
 
+_AUTH_I18N_SCRIPT = """<script>
+(function(){
+  const D={
+    "Iniciar Sesión":"Sign In","Crear Cuenta":"Create Account","Entrar al Panel":"Enter Dashboard","Registrarme":"Sign Up",
+    "¿No tienes cuenta? Regístrate":"Don't have an account? Sign up","¿Ya tienes cuenta? Inicia sesión":"Already have an account? Sign in",
+    "Kalshi Quant Pro · Plataforma de Trading":"Kalshi Quant Pro · Trading Platform",
+    "Correo o usuario":"Email or username","Contraseña (mín. 8 caracteres)":"Password (min. 8 chars)",
+    "Credenciales incorrectas.":"Invalid credentials.",
+    "Cuenta suspendida. Contacta al administrador.":"Account suspended. Contact administrator.",
+    "Demasiados intentos fallidos. Espera 15 minutos.":"Too many failed attempts. Wait 15 minutes.",
+    "Ese correo ya está registrado o la contraseña es muy corta.":"Email already registered or password too short.",
+    "⚠️ USE BAJO SU PROPIO RIESGO:":"⚠️ USE AT YOUR OWN RISK:",
+    "No nos hacemos responsables por el uso de esta web, fallos técnicos ni pérdidas financieras derivadas de su operación.":"We are not responsible for the use of this site, technical failures, or financial losses from trading."
+  };
+  const origT=new WeakMap(), origP=new WeakMap();
+  let lang=(localStorage.getItem("kalshi_lang")||"es").toLowerCase()==="en"?"en":"es";
+  function apply(){
+    const btn=document.getElementById("authLangBtn");
+    if(btn) btn.textContent=lang==="en"?"🌐 ES":"🌐 EN";
+    const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
+    let n;
+    while((n=w.nextNode())){
+      if(n.parentElement && (n.parentElement.tagName==="SCRIPT"||n.parentElement.id==="authLangBtn")) continue;
+      const t=(n.nodeValue||"").trim();
+      if(!t) continue;
+      if(!origT.has(n)) origT.set(n,n.nodeValue);
+      const es=origT.get(n);
+      n.nodeValue=(lang==="en"&&D[es.trim()])?es.replace(es.trim(),D[es.trim()]):es;
+    }
+    document.querySelectorAll("input[placeholder]").forEach(el=>{
+      if(!origP.has(el)) origP.set(el,el.placeholder);
+      const es=origP.get(el);
+      el.placeholder=(lang==="en"&&D[es])?D[es]:es;
+    });
+  }
+  window._toggleAuthLang=function(){
+    lang=lang==="en"?"es":"en";
+    try{localStorage.setItem("kalshi_lang",lang);}catch(_){}
+    document.cookie="kalshi_lang="+lang+"; path=/; max-age=31536000; samesite=lax";
+    apply();
+  };
+  apply();
+})();
+</script>"""
+
+_ADMIN_I18N_SCRIPT = """<script>
+(function(){
+  const D={
+    "👑 Panel Super Admin & Auditoría":"👑 Super Admin & Audit Panel",
+    "← Volver a mi Bot":"← Back to my Bot","Salir":"Logout",
+    "Email del cliente":"Client email","Contraseña inicial":"Initial password","Plan inicial":"Initial plan",
+    "Mensual (30 días)":"Monthly (30 days)","Anual (365 días)":"Annual (365 days)","Prueba (7 días)":"Trial (7 days)",
+    "+ Crear Cliente":"+ Create Client","👥 Gestión de Usuarios":"👥 User Management",
+    "Usuario":"User","Suscripción":"Subscription","Acciones":"Actions","Suspender":"Suspend","Activar":"Activate","🗑️ Eliminar":"🗑️ Delete",
+    "🔍 Registro de Auditoría del Sistema":"🔍 System Audit Log","Filtrar":"Filter",
+    "Fecha (Local)":"Date (Local)","Acción":"Action","Objetivo":"Target","Detalle":"Details",
+    "Sin eventos de auditoría todavía.":"No audit events yet.",
+    "🔑 Recuperar / Cambiar Contraseña":"🔑 Reset / Change Password","🎲 Generar":"🎲 Generate","Guardar nueva contraseña":"Save new password",
+    "cliente@correo.com":"client@email.com","Mínimo 8 caracteres":"Min. 8 characters","Buscar email, acción o IP...":"Search email, action or IP...",
+    "Nueva contraseña (mín. 8)":"New password (min. 8)"
+  };
+  const origT=new WeakMap(), origP=new WeakMap();
+  let lang=(localStorage.getItem("kalshi_lang")||"es").toLowerCase()==="en"?"en":"es";
+  function apply(){
+    const btn=document.getElementById("adminLangBtn");
+    if(btn) btn.textContent=lang==="en"?"🌐 ES":"🌐 EN";
+    const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
+    let n;
+    while((n=w.nextNode())){
+      if(n.parentElement && (n.parentElement.tagName==="SCRIPT"||n.parentElement.id==="adminLangBtn")) continue;
+      const t=(n.nodeValue||"").trim();
+      if(!t) continue;
+      if(!origT.has(n)) origT.set(n,n.nodeValue);
+      const es=origT.get(n);
+      let out=es;
+      if(lang==="en"){
+        if(D[es.trim()]) out=es.replace(es.trim(),D[es.trim()]);
+        else out=es.replace("Usuarios registrados:","Registered users:").replace("Bots activos ahora:","Active bots now:").replace("Últimos ","Last ").replace(" eventos registrados en la plataforma"," events recorded on platform").replace(" días"," days").replace("∞ Vitalicio","∞ Lifetime").replace("Vencida","Expired");
+      }
+      n.nodeValue=out;
+    }
+    document.querySelectorAll("input[placeholder]").forEach(el=>{
+      if(!origP.has(el)) origP.set(el,el.placeholder);
+      const es=origP.get(el);
+      el.placeholder=(lang==="en"&&D[es])?D[es]:es;
+    });
+  }
+  window._toggleAdminLang=function(){
+    lang=lang==="en"?"es":"en";
+    try{localStorage.setItem("kalshi_lang",lang);}catch(_){}
+    document.cookie="kalshi_lang="+lang+"; path=/; max-age=31536000; samesite=lax";
+    apply();
+  };
+  apply();
+})();
+</script>"""
+
 def _auth_page(title: str, action: str, btn_text: str, alt_link: str, alt_text: str, error: str = "") -> str:
     err_html = f'<div class="rounded-xl bg-rose-500/15 border border-rose-400/30 text-rose-300 text-xs px-3 py-2">{error}</div>' if error else ""
     return f"""<!DOCTYPE html>
@@ -141,6 +238,7 @@ def _auth_page(title: str, action: str, btn_text: str, alt_link: str, alt_text: 
 <title>{title} · Kalshi Quant Pro</title><script src="https://cdn.tailwindcss.com"></script></head>
 <body class="min-h-screen bg-[#04070f] text-slate-100 flex items-center justify-center p-4">
   <form method="post" action="{action}" class="w-full max-w-sm rounded-3xl border border-white/10 bg-slate-900/85 backdrop-blur-xl p-6 shadow-2xl space-y-4">
+    <div class="flex justify-end"><button type="button" id="authLangBtn" onclick="_toggleAuthLang()" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold text-sky-200 border border-white/15 cursor-pointer">🌐 EN</button></div>
     <div class="text-center space-y-1">
       <div class="text-2xl">⚡</div>
       <h1 class="text-xl font-bold text-white">{title}</h1>
@@ -157,6 +255,7 @@ def _auth_page(title: str, action: str, btn_text: str, alt_link: str, alt_text: 
       <strong>⚠️ USE BAJO SU PROPIO RIESGO:</strong> No nos hacemos responsables por el uso de esta web, fallos técnicos ni pérdidas financieras derivadas de su operación.
     </div>
   </form>
+  {_AUTH_I18N_SCRIPT}
 </body></html>"""
 
 
@@ -295,6 +394,7 @@ async def admin_panel(request: Request, q: str = "", user: dict = Depends(requir
         <p class="text-xs text-slate-400">Usuarios registrados: {len(users)} · Bots activos ahora: {len(running)}</p>
       </div>
       <div class="flex gap-2">
+        <button type="button" id="adminLangBtn" onclick="_toggleAdminLang()" class="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-sky-200 border border-white/15 cursor-pointer">🌐 EN</button>
         <a href="/" class="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold">← Volver a mi Bot</a>
         <a href="/logout" class="px-4 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 text-xs font-semibold">Salir</a>
       </div>
@@ -382,6 +482,7 @@ async def admin_panel(request: Request, q: str = "", user: dict = Depends(requir
       navigator.clipboard?.writeText(out);
     }}
   </script>
+  {_ADMIN_I18N_SCRIPT}
 </body></html>"""
     return HTMLResponse(html)
 

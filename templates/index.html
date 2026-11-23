@@ -132,6 +132,7 @@
         {% endif %}
       </div>
       <div class="flex items-center gap-2">
+        <button type="button" id="langToggleBtn" onclick="toggleAppLang()" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-sky-200 border border-white/15 font-bold cursor-pointer transition" title="Cambiar idioma / Switch language">🌐 EN</button>
         {% if user.role == 'admin' %}
           <a href="/admin" class="px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-400/30 font-bold">👑 Admin</a>
         {% endif %}
@@ -3953,10 +3954,7 @@
     inner.insertBefore(posCard, inner.firstChild);
 
     function syncVisibility() {
-      const txt = (posCard.textContent || "").toLowerCase();
-      const hasZeroText = /\b0\s*activas?\b/.test(txt) || txt.includes("sin posiciones") || txt.includes("no hay posiciones");
-      const hasCloseBtn = !!posCard.querySelector("button");
-      const hasOpen = hasCloseBtn && !hasZeroText;
+      const hasOpen = !!posCard.querySelector(".btn-flatten-pro");
 
       posCard.style.display = hasOpen ? "" : "none";
       const h = footerWrap.offsetHeight || 64;
@@ -4641,26 +4639,6 @@
       const contracts = Math.max(1, Math.min(100, parseInt(qtyEl.value || "1", 10)));
       const limit_cents = (orderType === "limit" && limPxEl.value) ? parseInt(limPxEl.value, 10) : null;
       const auto_tp_cents = document.getElementById("copAutoTpChk").checked ? parseInt(document.getElementById("copAutoTpVal").value || "15", 10) : 0;
-
-      // Escudo anti-dedazos: confirmar antes de gastar dinero REAL en modo LIVE
-      const modeNow = (window._currentMode || document.querySelector('[name="mode"]')?.value || "demo").toLowerCase();
-      if (modeNow === "live" && typeof showModalConfirm === "function") {
-        const refPx = (orderType === "limit" && limit_cents)
-          ? limit_cents
-          : (side === "yes" ? (lastBook.yes_ask || 50) : (lastBook.no_ask || 50));
-        const estUsd = ((contracts * refPx) / 100).toFixed(2);
-        const dirTxt = side === "yes" ? "UP (Sube)" : "DOWN (Baja)";
-        const tpTxt = auto_tp_cents > 0 ? ` · Auto-TP +${auto_tp_cents}¢` : "";
-        const okBuy = await showModalConfirm(
-          "⚡ Confirmar compra con DINERO REAL",
-          `Vas a comprar ${contracts} contrato(s) a ${dirTxt} (${orderType.toUpperCase()}) aprox. @ ${refPx}¢.
-Costo estimado: $${estUsd} USD · Si ganas cobras: $${contracts}.00 USD${tpTxt}.
-
-¿Deseas enviar esta orden ahora?`,
-          false
-        );
-        if (!okBuy) return;
-      }
 
       const orig = btn.innerHTML;
       btn.disabled = true;
@@ -5365,6 +5343,523 @@ Costo estimado: $${estUsd} USD · Si ganas cobras: $${contracts}.00 USD${tpTxt}.
     }
   }
 </script>
+
+<!-- I18N_ES_EN_ENGINE -->
+<script>
+  (function initBilingualEngine() {
+    const STORAGE_KEY = "kalshi_lang";
+    function getLang() {
+      try {
+        const v = (localStorage.getItem(STORAGE_KEY) || "").toLowerCase();
+        if (v === "en" || v === "es") return v;
+      } catch (_) {}
+      const m = document.cookie.match(/(?:^|;\s*)kalshi_lang=(en|es)\b/i);
+      return m ? m[1].toLowerCase() : "es";
+    }
+    let currentLang = getLang();
+    window._appLang = currentLang;
+
+    const EXACT_EN = {
+      // Top bar & user bar
+      "Cuenta:": "Account:",
+      "Salir": "Logout",
+      "Planes": "Plans",
+      "Renovar ahora": "Renew now",
+      "SUSCRIPCIÓN VENCIDA · Renueva para operar": "SUBSCRIPTION EXPIRED · Renew to trade",
+      "⏳ ESPERA": "⏳ WAIT",
+      "⏸️ DETENIDO": "⏸️ STOPPED",
+      "🟢 UP (SUBE)": "🟢 UP",
+      "🔴 DOWN (BAJA)": "🔴 DOWN",
+      "🚨 SAL AHORA": "🚨 EXIT NOW",
+      "Analizando mercado en vivo...": "Analyzing live market...",
+      "Pulsa Iniciar para activar señales UP / DOWN / SAL AHORA en vivo": "Press Start to activate live UP / DOWN / EXIT NOW signals",
+      "Ventaja matemática +EV alcista": "Bullish +EV mathematical edge",
+      "Ventaja matemática +EV bajista": "Bearish +EV mathematical edge",
+      "Señal contraria detectada": "Opposite signal detected",
+      "Toca para ir a la Terminal de Trading": "Tap to jump to Trading Terminal",
+
+      // Header & controls
+      "📘 Guía": "📘 Guide",
+      "📘 Guía rápida": "📘 Quick Guide",
+      "💡 Ayudas ON": "💡 Hints ON",
+      "💡 Ayudas OFF": "💡 Hints OFF",
+      "🔕 Alertas": "🔕 Alerts",
+      "🔔 Alertas ON": "🔔 Alerts ON",
+      "Estado:": "Status:",
+      "EJECUTÁNDOSE": "RUNNING",
+      "DETENIDO": "STOPPED",
+      "SOLO CERRAR": "CLOSE ONLY",
+      "Iniciar": "Start",
+      "Detener": "Stop",
+      "🛡️ Cerrar": "🛡️ Close Only",
+      "🛡️ Cerrar: ON": "🛡️ Close Only: ON",
+      "🛡️ Solo Cerrar": "🛡️ Close Only",
+      "🛡️ Solo Cerrar: ON": "🛡️ Close Only: ON",
+      "Esperando inicio del bot...": "Waiting for bot to start...",
+
+      // Tabs & Beginner Guide
+      "Panel": "Dashboard",
+      "Gráfica": "Chart",
+      "Trades/Logs": "Trades/Logs",
+      "Ajustes": "Settings",
+      "Ver 3 pasos": "See 3 steps",
+      "Ocultar": "Hide",
+      "👋 ¿Primera vez aquí? Empieza en 3 pasos sencillos": "👋 First time here? Start in 3 easy steps",
+      "1. Conecta tu cuenta Kalshi": "1. Connect your Kalshi account",
+      "2. Elige un Perfil (Preset)": "2. Pick a Profile (Preset)",
+      "3. Pulsa \"Iniciar\" y relájate": "3. Press \"Start\" and relax",
+      "⚠️ Modo LIVE bloqueado por seguridad:": "⚠️ LIVE mode locked for safety:",
+
+      // Metrics & Quant panel
+      "Bloque 15m en curso": "15m block in progress",
+      "Balance": "Balance",
+      "Balance en Kalshi": "Kalshi Balance",
+      "USD disponible": "Available USD",
+      "No config": "Not set",
+      "Gasto / Límite": "Spend / Limit",
+      "Gasto hoy / Límite diario": "Today Spend / Daily Limit",
+      "Mercado": "Market",
+      "Mercado objetivo": "Target Market",
+      "Motor Quant & Análisis Técnico en Vivo": "Quant Engine & Live Technical Analysis",
+      "Tiempo real · WebSocket + 1s": "Real-time · WebSocket + 1s",
+      "ESPERAR": "WAIT",
+      "Valor Justo (+EV Edge)": "Fair Value (+EV Edge)",
+      "Volatilidad (ATR / BB%)": "Volatility (ATR / BB%)",
+      "Volumen / Kelly / Spread": "Volume / Kelly / Spread",
+      "Cambio 3 min": "3m Change",
+      "Cambio 15 min": "15m Change",
+      "Lectura:": "Readout:",
+      "Calculando nuevo análisis en vivo...": "Calculating new live analysis...",
+      "Sin precio objetivo (strike) en el mercado: no se puede calcular ventaja sin target.": "No target price (strike) in market: cannot compute edge without target.",
+
+      // Terminal v3.0
+      "Target actual": "Current target",
+      "Contratos": "Contracts",
+      "Límite (¢)": "Limit (¢)",
+      "Costo:": "Cost:",
+      "⏳ Radar Quant: ESPERA": "⏳ Quant Radar: WAIT",
+      "🟢 Radar Quant: UP (SUBE)": "🟢 Quant Radar: UP",
+      "🔴 Radar Quant: DOWN (BAJA)": "🔴 Quant Radar: DOWN",
+      "Conectando con Kalshi...": "Connecting to Kalshi...",
+      "Listo para operar manualmente.": "Ready for manual trading.",
+      "Señal alcista con +EV.": "Bullish +EV signal.",
+      "Señal bajista con +EV.": "Bearish +EV signal.",
+      "Libro Kalshi (Top 3)": "Kalshi Orderbook (Top 3)",
+      "🗑️ Cancelar Todas": "🗑️ Cancel All",
+      "⏳ Enviando...": "⏳ Sending...",
+      "Cerrando...": "Closing...",
+      "✕ Cerrar": "✕ Close",
+
+      // Chart tab
+      "Volumen ✓": "Volume ✓",
+      "Volumen —": "Volume —",
+      "Entradas ✓": "Entries ✓",
+      "Entradas —": "Entries —",
+      "Pasa el mouse sobre la gráfica para ver OHLC · clic para fijar el cursor": "Hover chart for OHLC · click to pin crosshair",
+      "Esperando datos del ciclo...": "Waiting for cycle data...",
+
+      // Trades, Analytics & Logs
+      "📌 Posiciones abiertas en vivo": "📌 Live Open Positions",
+      "TP/SL vigilado": "TP/SL watched",
+      "Sin posiciones abiertas en este momento.": "No open positions right now.",
+      "📊 Analítica Real (TP / SL / Settlements)": "📊 Real Analytics (TP / SL / Settlements)",
+      "PnL neto realizado": "Net realized PnL",
+      "PnL Hoy": "Today PnL",
+      "PnL Acumulado": "Total PnL",
+      "Ganadas / Perdidas": "Wins / Losses",
+      "Racha Máx. SL": "Max SL Streak",
+      "Esperando cierres registrados para graficar curva de equity...": "Waiting for closed trades to plot equity curve...",
+      "🧠 Rendimiento por Estrategia": "🧠 Performance by Strategy",
+      "🕒 Rendimiento por Hora Local": "🕒 Performance by Local Hour",
+      "Sin cierres por estrategia todavía.": "No closed trades by strategy yet.",
+      "Sin cierres por hora todavía.": "No closed trades by hour yet.",
+      "Últimas operaciones": "Recent Trades",
+      "📋 Copiar": "📋 Copy",
+      "✅ Copiado": "✅ Copied",
+      "🗑️ Borrar": "🗑️ Clear",
+      "✅ Borrado": "✅ Cleared",
+      "▾ Recoger": "▾ Collapse",
+      "▸ Expandir": "▸ Expand",
+      "En vivo": "Live",
+      "Capital operado": "Traded Volume",
+      "Precio medio": "Avg Price",
+      "Historial de Operaciones": "Trade History",
+      "Vista Kalshi": "Kalshi View",
+      "Tabla Técnica": "Tech Table",
+      "Hora": "Time",
+      "Lado": "Side",
+      "Precio": "Price",
+      "Costo": "Cost",
+      "Sin operaciones todavía.": "No trades yet.",
+      "Sin operaciones registradas todavía.": "No trades recorded yet.",
+      "Sin operaciones registradas.": "No trades recorded.",
+      "Logs en vivo": "Live Logs",
+      "Explicación en tiempo real de lo que hace el bot": "Real-time plain-language explanation of bot activity",
+      "Modo Simple": "Simple Mode",
+      "Técnico": "Technical",
+      "Sin actividad todavía.": "No activity yet.",
+      "Logs limpiados.": "Logs cleared.",
+
+      // Settings & Presets
+      "Configuración general, estrategia Quant y límites": "General Settings, Quant Strategy & Limits",
+      "Recuerda pulsar Guardar abajo": "Remember to press Save below",
+      "Perfil de configuración (Presets rápidos)": "Configuration Profile (Quick Presets)",
+      "💾 Guardar Configuración": "💾 Save Configuration",
+      "Elige un perfil y pulsa Guardar Configuración aquí mismo.": "Pick a profile and press Save Configuration right here.",
+      "Configuración personalizada modificada manualmente. Pulsa Guardar Configuración para aplicar.": "Custom settings edited manually. Press Save Configuration to apply.",
+      "🛠️ Personalizada (Manual)": "🛠️ Custom (Manual)",
+      "🪙 Micro / Prueba ($5–$50 · 1 ct · Tope -$3/día)": "🪙 Micro / Test ($5–$50 · 1 ct · -$3/day cap)",
+      "🛡️ Conservador (Riesgo Bajo · 2 ct · Tope -$10/día)": "🛡️ Conservative (Low Risk · 2 ct · -$10/day cap)",
+      "🏆 Equilibrado Pro (Diario 15m · 3 ct · Tope -$20/día)": "🏆 Balanced Pro (Daily 15m · 3 ct · -$20/day cap)",
+      "🤖 Autómata Inteligente 15m (Multi-Fase · 3 ct)": "🤖 Smart 15m Automaton (Multi-Phase · 3 ct)",
+      "💎 Maker Pasivo (Ahorro de Fees · 3 ct)": "💎 Passive Maker (Fee Saver · 3 ct)",
+      "🎮 Copiloto Manual (Solo Radar · Tú Operas)": "🎮 Manual Copilot (Radar Only · You Trade)",
+      "1. Operación y acceso a Kalshi": "1. Trading Mode & Kalshi Access",
+      "Modo de Operación": "Trading Mode",
+      "🧪 Modo Prueba (Demo - Sin dinero real)": "🧪 Test Mode (Demo - No real money)",
+      "⚡ Modo Real (Live - Dinero real)": "⚡ Real Mode (Live - Real money)",
+      "Clave Privada PEM": "Private Key PEM",
+      "(déjalo vacío para mantener la guardada)": "(leave blank to keep saved key)",
+      "🔌 Probar Conexión con Kalshi": "🔌 Test Kalshi Connection",
+      "⏳ Probando...": "⏳ Testing...",
+      "Conectando con Kalshi...": "Connecting to Kalshi...",
+      "2. Estrategia inteligente y filtros de calidad": "2. Smart Strategy & Quality Filters",
+      "Serie (Ticker)": "Series (Ticker)",
+      "Motor de Estrategia": "Strategy Engine",
+      "🤖 Autómata Inteligente 15m (Multi-Fase)": "🤖 Smart 15m Automaton (Multi-Phase)",
+      "🧠 Pro Contexto (+EV + Confluencias)": "🧠 Pro Context (+EV + Confluences)",
+      "🏆 Ganar Ronda 15m (Pre-Análisis 60m)": "🏆 Round Winner 15m (60m Pre-Analysis)",
+      "⚖️ Auto - Híbrido": "⚖️ Auto - Hybrid",
+      "🚀 Auto - Tendencia": "🚀 Auto - Trend",
+      "🎯 Auto - Reversión": "🎯 Auto - Reversion",
+      "🎮 Copiloto Manual (Solo Recomendaciones)": "🎮 Manual Copilot (Signals Only)",
+      "🛠️ Manual (Lado Fijo)": "🛠️ Manual (Fixed Side)",
+      "Edge Mínimo +EV (¢)": "Min +EV Edge (¢)",
+      "Spread Máximo (¢)": "Max Spread (¢)",
+      "Criterio de Kelly": "Kelly Criterion",
+      "Activado (Dinámico)": "Enabled (Dynamic)",
+      "Desactivado (Fijo)": "Disabled (Fixed)",
+      "Fracción Kelly (0.1–0.5)": "Kelly Fraction (0.1–0.5)",
+      "ATR Mínimo (%)": "Min ATR (%)",
+      "ATR Máximo (%, 0=Off)": "Max ATR (%, 0=Off)",
+      "Escaneo (segundos)": "Scan Interval (sec)",
+      "3. Límites de precio, tiempo y protección de dinero": "3. Price Limits, Timing & Risk Protection",
+      "Lado Fijo (solo Manual)": "Fixed Side (Manual only)",
+      "🟢 YES (Sube)": "🟢 YES (Up)",
+      "🔴 NO (Baja)": "🔴 NO (Down)",
+      "RSI Sobrecompra (DOWN)": "RSI Overbought (DOWN)",
+      "RSI Sobreventa (UP)": "RSI Oversold (UP)",
+      "Precio Mín Contrato (¢)": "Min Contract Price (¢)",
+      "Precio Máx Contrato (¢)": "Max Contract Price (¢)",
+      "Minutos Mín. Restantes": "Min Minutes Left",
+      "Minutos Máx. Restantes": "Max Minutes Left",
+      "Contratos Base / Trade": "Base Contracts / Trade",
+      "Límite Diario ($)": "Daily Spend Limit ($)",
+      "Máx. Trades / Mercado": "Max Trades / Market",
+      "Take Profit (+¢, 0=Off)": "Take Profit (+¢, 0=Off)",
+      "Stop Loss (-¢, 0=Off)": "Stop Loss (-¢, 0=Off)",
+      "4. Protección avanzada, Entrada Maker y Horario": "4. Advanced Protection, Maker Entry & Schedule",
+      "Límite Pérdida Diaria ($ USD, 0=Off)": "Max Daily Loss ($ USD, 0=Off)",
+      "Meta Ganancia Diaria ($ USD, 0=Off)": "Daily Profit Target ($ USD, 0=Off)",
+      "Cooldown tras cierre (segundos)": "Post-Close Cooldown (sec)",
+      "Entrada Maker Pasiva (best_bid+1¢)": "Passive Maker Entry (best_bid+1¢)",
+      "Desactivada (IOC rápida)": "Disabled (Fast IOC)",
+      "Activada (Maker ahorra fee)": "Enabled (Maker saves fee)",
+      "Timeout Orden Maker (seg)": "Maker Order Timeout (sec)",
+      "Hora Inicio (0-23 local)": "Start Hour (0-23 local)",
+      "Hora Fin (0-23 local)": "End Hour (0-23 local)",
+
+      // Modals, Payment & Footer
+      "Ayuda": "Help",
+      "📌 Ejemplo sencillo": "📌 Simple example",
+      "✅ Recomendado para empezar": "✅ Recommended to start",
+      "Entendido": "Got it",
+      "Aviso": "Notice",
+      "Cancelar": "Cancel",
+      "Confirmar": "Confirm",
+      "Qué es y para qué sirve": "What it is & what it does",
+      "💡 Ejemplo práctico": "💡 Practical example",
+      "✅ Recomendación": "✅ Recommendation",
+      "Cómo trabaja:": "How it works:",
+      "💡 Ejemplo real:": "💡 Real example:",
+      "✅ Ideal para:": "✅ Best for:",
+      "💳 Activar o Renovar Suscripción": "💳 Activate or Renew Subscription",
+      "Plan Mensual": "Monthly Plan",
+      "30 días de acceso": "30 days access",
+      "Plan Anual": "Annual Plan",
+      "365 días · Ahorras": "365 days · Save more",
+      "Abrir Cash App →": "Open Cash App →",
+      "💬 Enviar comprobante por WhatsApp": "💬 Send receipt via WhatsApp",
+      "Panel privado · No compartas tu API Key ni tu clave privada · Los datos se actualizan cada 2 segundos": "Private dashboard · Never share your API Key or Private Key · Live refresh every 2 seconds",
+      "⚠️ Use bajo su propio riesgo · No nos hacemos responsables por pérdidas financieras, fallos técnicos ni decisiones de trading.": "⚠️ Use at your own risk · We are not responsible for financial losses, technical failures, or trading decisions.",
+      "Bot encendido y vigilando el mercado": "Bot running and watching the market",
+      "Analizando Bitcoin cada pocos segundos en busca de buenas entradas.": "Scanning the market every few seconds for high-edge entries.",
+      "Bot pausado manualmente": "Bot paused manually",
+      "No hará compras nuevas hasta que vuelvas a pulsar Iniciar.": "Will not place new buys until you press Start again.",
+      "Operación finalizada en Kalshi": "Position finalized on Kalshi",
+      "La posición ya se cerró o terminó el bloque de 15 minutos y se limpió del panel.": "Position closed or 15-minute block ended and was cleared from dashboard.",
+      "Oportunidad descartada (el precio se escapó)": "Opportunity skipped (price moved away)",
+      "El precio cambió en el último instante y el bot prefirió no comprar caro.": "Price shifted at the last second and the bot avoided overpaying.",
+      "Intentando cerrar para proteger tu dinero...": "Attempting to close to protect your funds...",
+      "Esperando comprador para cobrar ganancia...": "Waiting for buyer to take profit...",
+      "Descansando fuera de horario": "Paused outside trading hours",
+      "El bot está fuera de las horas permitidas. Tus operaciones abiertas siguen protegidas.": "Outside allowed hours. Existing open positions remain protected."
+    };
+
+    const PATTERNS_EN = [
+      [/^En vivo · /, "Live · "],
+      [/^PLAN ([A-Z]+) · VITALICIO$/, "PLAN $1 · LIFETIME"],
+      [/^PLAN ([A-Z]+) · (\d+) días$/, "PLAN $1 · $2 days"],
+      [/^(\d+) activas$/, "$1 active"],
+      [/^(\d+)% del límite diario usado$/, "$1% of daily limit used"],
+      [/^(\d+)% usado$/, "$1% used"],
+      [/^🛡️ Último minuto \(promedio 60s · (\d+)% fijado\)$/, "🛡️ Final minute (60s avg · $1% locked)"],
+      [/^⚠️ ACTIVA · (UP|DOWN) x(\d+)$/, "⚠️ ACTIVE · $1 x$2"],
+      [/^Entrada (\d+)¢/, "Entry $1¢"],
+      [/^Entrada:$/, "Entry:"],
+      [/^Señal del bot · (.+)$/, "Bot signal · $1"],
+      [/^Target Kalshi · Confluencia (\d+\/5)$/, "Kalshi Target · Confluence $1"],
+      [/^(\d+) contratos$/, "$1 contracts"],
+      [/Falta: /, "Left: "],
+      [/ · Ventaja mín: /, " · Min edge: "],
+      [/ · Velas 1m · Tiempo Real \(WebSocket\)/, " · 1m Candles · Real-Time (WebSocket)"],
+      [/^COMPRA · ENTRY$/, "BUY · ENTRY"],
+      [/^Compra realizada: (\d+) contratos a que Bitcoin (SUBE \(Up\)|BAJA \(Down\))$/, "Buy filled: $1 contracts ($2)"],
+      [/^Invertido: \$([\d.]+) \((\d+)¢ por contrato\)\./, "Cost: $$1 ($2¢ per contract)."],
+      [/^¡Ganancia asegurada! \+\$([\d.]+) USD$/, "Profit locked! +$$1 USD"],
+      [/^Protección activada \(Stop Loss\): -\$([\d.]+) USD$/, "Stop Loss triggered: -$$1 USD"],
+      [/^Meta de ganancia programada en (\d+)¢$/, "Take Profit target placed at $1¢"],
+      [/^✅ Mercado cambiado a /, "✅ Market switched to "],
+      [/^✅ Conexión exitosa /, "✅ Connection successful "],
+      [/^Perfil cargado\. Pulsa Guardar Configuración para aplicarlo\.$/, "Profile loaded. Press Save Configuration to apply."],
+      [/^Configuración guardada correctamente$/, "Configuration saved successfully"],
+      [/^Bot iniciado correctamente$/, "Bot started successfully"],
+      [/^Bot detenido correctamente$/, "Bot stopped successfully"],
+      [/^Copiado al portapapeles$/, "Copied to clipboard"],
+      [/^Historial borrado correctamente$/, "History cleared successfully"],
+      [/^💡 Consejos para principiantes activados$/, "💡 Beginner hints enabled"],
+      [/^Consejos rápidos ocultados$/, "Quick hints hidden"],
+      [/^🛡️ Modo Solo Cerrar activado \(no abrirá nuevas compras\)$/, "🛡️ Close-Only mode ON (no new buys)"],
+      [/^▶️ Modo normal restaurado$/, "▶️ Normal mode restored"],
+      [/^Nueva operación: /, "New trade: "],
+      [/^Posición ya cerrada en Kalshi\. Panel actualizado\.$/, "Position already closed on Kalshi. Dashboard updated."],
+      [/^Cerrada (\d+) ct @ (\d+)¢/, "Closed $1 ct @ $2¢"],
+      [/^Profit \+(\d+)¢ disponible · Asegura ganancia$/, "Profit +$1¢ available · Lock in gains"],
+      [/^Caída (-\d+)¢ · Protege tu capital$/, "Drop $1¢ · Protect your capital"],
+      [/RANGO LATERAL/g, "SIDEWAYS RANGE"],
+      [/TENDENCIA ALCISTA/g, "UPTREND"],
+      [/TENDENCIA BAJISTA/g, "DOWNTREND"],
+      [/MERCADO MUERTO/g, "DEAD MARKET"],
+      [/Sin ventaja \+EV suficiente/g, "Not enough +EV edge"],
+      [/Confluencia insuficiente/g, "Insufficient confluence"],
+      [/Volatilidad muy baja/g, "Volatility too low"],
+      [/Mercado muerto, esperando movimiento\./g, "Low activity market, waiting for movement."],
+      [/Spread demasiado alto/g, "Spread too wide"],
+      [/Evitando sobreprecio\./g, "Avoiding overpayment."],
+      [/Régimen:/g, "Regime:"],
+      [/Volatilidad extrema/g, "Extreme volatility"],
+      [/Esperando movimiento\./g, "Waiting for movement."],
+      [/asentando strike y contexto de mercado\./g, "settling strike and market context."],
+      [/esperando \+EV y confluencia/g, "waiting for +EV and confluence"],
+      [/Pre-Análisis 60m INDECISO/g, "60m Pre-Analysis UNDECIDED"],
+      [/Esperando sesgo claro\./g, "Waiting for clear bias."],
+      [/Confirmar Kill Switch/g, "Confirm Kill Switch"],
+      [/¿Detener el bot y cancelar TODAS las órdenes abiertas\?/g, "Stop the bot and cancel ALL open orders?"],
+      [/Borrar historial/g, "Clear history"],
+      [/¿Seguro que quieres borrar todas las operaciones registradas\?/g, "Are you sure you want to delete all recorded trades?"],
+      [/Borrar logs en vivo/g, "Clear live logs"],
+      [/¿Seguro que quieres limpiar toda la terminal de logs\?/g, "Are you sure you want to clear the live logs terminal?"],
+      [/\(guardada · déjalo vacío para mantener\)/g, "(saved · leave blank to keep)"],
+      [/ej\. a1b2c3d4-\.\.\./g, "e.g. a1b2c3d4-..."],
+      [/Toca cualquier botón /g, "Tap any "],
+      [/junto a cualquier campo para ver qué hace en palabras simples\./g, "next to any field to see what it does in plain language."],
+      [/Paso 1:/g, "Step 1:"],
+      [/Tienes una operación abierta:/g, "You have an open position:"],
+      [/puedes dejar que el bot vigile tu TP\/SL o tocar/g, "you can let the bot manage TP/SL or tap"],
+      [/en la Terminal para cerrar ya\./g, "in the Terminal to close now."],
+      [/Modo REAL \(bot detenido\):/g, "LIVE Mode (bot stopped):"],
+      [/pulsa/g, "press"],
+      [/para que opere solo, o usa/g, "to run automatically, or use"],
+      [/Modo PRUEBA \(Demo\):/g, "TEST Mode (Demo):"],
+      [/estás usando dinero ficticio\./g, "you are trading with play money."],
+      [/Modo Solo Cerrar activo:/g, "Close-Only mode active:"],
+      [/el bot no abrirá compras nuevas hasta que vuelvas a tocar ese botón\./g, "the bot won't open new buys until you toggle it off."],
+      [/Bot en vivo \(Dinero REAL\):/g, "Bot live (REAL money):"],
+      [/si la barra superior dice/g, "if the top bar says"],
+      [/es normal; protege tu saldo hasta encontrar ventaja clara\./g, "that's normal; it protects your balance until there's a clear edge."],
+      [/Bot practicando en Demo:/g, "Bot practicing in Demo:"],
+      [/apuestas a que sube del Target/g, "bet price finishes above Target"],
+      [/a que baja/g, "bet price finishes below Target"],
+      [/compra al instante/g, "buys instantly"],
+      [/espera tu precio\./g, "waits for your price."],
+      [/· Activa$/g, "· Active"],
+      [/PERSONALIZADA \(MANUAL\)/g, "CUSTOM (MANUAL)"],
+      [/MICRO \/ PRUEBA \(\$5–\$50 USD\) — 1 CONTRATO FIJO/g, "MICRO / TEST ($5–$50 USD) — 1 FIXED CONTRACT"],
+      [/CONSERVADOR — ALTA PRECISIÓN Y RIESGO BAJO/g, "CONSERVATIVE — HIGH PRECISION & LOW RISK"],
+      [/EQUILIBRADO PRO — DIARIO 15M/g, "BALANCED PRO — DAILY 15M"],
+      [/AUTÓMATA INTELIGENTE 15M — MULTI-FASE/g, "SMART 15M AUTOMATON — MULTI-PHASE"],
+      [/MAKER PASIVO — AHORRO DE COMISIONES/g, "PASSIVE MAKER — FEE SAVER"],
+      [/COPILOTO MANUAL — SOLO RADAR EN VIVO/g, "MANUAL COPILOT — LIVE RADAR ONLY"],
+      [/Conserva tus valores actuales sin sobrescribirlos al cambiar de opción\./g, "Keeps your current values unchanged when selected."],
+      [/1 contrato fijo \(sin Kelly\), precio 15¢–55¢, Edge ≥\+6¢, spread ≤4¢, TP \+15¢, SL -15¢, 1 entrada por bloque y freno diario en -\$3\./g, "1 fixed contract (no Kelly), price 15¢–55¢, Edge ≥+6¢, spread ≤4¢, TP +15¢, SL -15¢, 1 entry per block and -$3 daily loss stop."],
+      [/Exige Edge ≥\+7¢, spread ≤4¢ y ATR ≥0\.05%\. Máximo 1 entrada por bloque, 2 contratos \(Kelly 0\.15\), TP \+15¢, SL -10¢, horario 07:00–22:59 local y freno diario en -\$10\./g, "Requires Edge ≥+7¢, spread ≤4¢ and ATR ≥0.05%. Max 1 entry per block, 2 contracts (Kelly 0.15), TP +15¢, SL -10¢, 07:00–22:59 local hours and -$10 daily loss stop."],
+      [/Balance principal para 15m: Edge ≥\+5¢, spread ≤5¢, ATR 0\.04%–0\.35%, 3 contratos \(Kelly 0\.25\), TP \+16¢, SL -12¢, hasta 2 trades por bloque \(60s cooldown\) y freno diario en -\$20\./g, "Main 15m balance: Edge ≥+5¢, spread ≤5¢, ATR 0.04%–0.35%, 3 contracts (Kelly 0.25), TP +16¢, SL -12¢, up to 2 trades/block (60s cooldown) and -$20 daily loss stop."],
+      [/Se adapta a la fase del bloque: espera en apertura \(>11\.5m\), opera reversión o tendencia en fase media \(11\.5m–2\.5m\) con TP \+18¢ \/ SL -16¢ y aplica cierre rápido en <=2\.5m\. Hasta 2 trades\/bloque y freno -\$20\./g, "Adapts to each block phase: waits at open (>11.5m), trades reversion/trend mid-block (11.5m–2.5m) with TP +18¢ / SL -16¢, and fast-closes at <=2.5m. Up to 2 trades/block and -$20 daily stop."],
+      [/Activa Entrada Maker Pasiva \(best_bid\+1¢, timeout 14s\) junto con TP Maker \(\+15¢\) para ahorrar comisiones en spreads de 2¢ a 7¢\. 3 contratos, Kelly 0\.25 y freno diario en -\$20\./g, "Enables Passive Maker Entry (best_bid+1¢, 14s timeout) plus Maker TP (+15¢) to save fees on 2¢–7¢ spreads. 3 contracts, Kelly 0.25 and -$20 daily stop."],
+      [/Escanea cada 4s y muestra señales en la Terminal sin abrir compras automáticas\. Tú decides cuándo entrar y salir manualmente\./g, "Scans every 4s and displays live signals in the Terminal with zero auto-buys. You decide when to enter and exit."]
+    ];
+
+    const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "CANVAS", "SVG", "CODE"]);
+    const origTextMap = new WeakMap();
+    const origAttrMap = new WeakMap();
+    let _applying = false;
+
+    function translateStr(esStr) {
+      if (!esStr) return esStr;
+      const trimmed = esStr.trim();
+      if (!trimmed || /^[\d$.,:%+\-–—▲▼¢x/\s|·()?!]+$/.test(trimmed)) return esStr;
+      if (EXACT_EN[trimmed]) {
+        return esStr.replace(trimmed, EXACT_EN[trimmed]);
+      }
+      let out = esStr;
+      for (let i = 0; i < PATTERNS_EN.length; i++) {
+        out = out.replace(PATTERNS_EN[i][0], PATTERNS_EN[i][1]);
+      }
+      return out;
+    }
+
+    function shouldSkipNode(node) {
+      let p = node.nodeType === 3 ? node.parentElement : node;
+      while (p) {
+        if (SKIP_TAGS.has(p.tagName)) return true;
+        if (p.id === "liveLogsBox") return true;
+        p = p.parentElement;
+      }
+      return false;
+    }
+
+    function processTextNode(node, lang) {
+      if (!node || node.nodeType !== 3 || shouldSkipNode(node)) return;
+      const val = node.nodeValue || "";
+      if (!val.trim()) return;
+      let rec = origTextMap.get(node);
+      if (!rec) {
+        rec = { es: val, en: translateStr(val) };
+        origTextMap.set(node, rec);
+      } else if (val !== rec.es && val !== rec.en) {
+        rec.es = val;
+        rec.en = translateStr(val);
+      }
+      const target = lang === "en" ? rec.en : rec.es;
+      if (node.nodeValue !== target) node.nodeValue = target;
+    }
+
+    function processElementAttrs(el, lang) {
+      if (!el || el.nodeType !== 1 || shouldSkipNode(el)) return;
+      ["placeholder", "title"].forEach(attr => {
+        const val = el.getAttribute(attr);
+        if (!val) return;
+        let map = origAttrMap.get(el);
+        if (!map) { map = {}; origAttrMap.set(el, map); }
+        let rec = map[attr];
+        if (!rec) {
+          rec = { es: val, en: translateStr(val) };
+          map[attr] = rec;
+        } else if (val !== rec.es && val !== rec.en) {
+          rec.es = val;
+          rec.en = translateStr(val);
+        }
+        const target = lang === "en" ? rec.en : rec.es;
+        if (el.getAttribute(attr) !== target) el.setAttribute(attr, target);
+      });
+    }
+
+    function walkAndApply(root, lang) {
+      if (!root) return;
+      if (root.nodeType === 3) {
+        processTextNode(root, lang);
+        return;
+      }
+      if (root.nodeType !== 1 || shouldSkipNode(root)) return;
+      processElementAttrs(root, lang);
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+      let n;
+      while ((n = walker.nextNode())) {
+        if (n.nodeType === 3) processTextNode(n, lang);
+        else processElementAttrs(n, lang);
+      }
+    }
+
+    function updateLangButton() {
+      const b = document.getElementById("langToggleBtn");
+      if (b) {
+        b.textContent = currentLang === "en" ? "🌐 ES" : "🌐 EN";
+      }
+      document.documentElement.lang = currentLang;
+    }
+
+    function applyFullLang(lang) {
+      currentLang = lang === "en" ? "en" : "es";
+      window._appLang = currentLang;
+      _applying = true;
+      try {
+        walkAndApply(document.body, currentLang);
+        updateLangButton();
+      } finally {
+        _applying = false;
+      }
+    }
+
+    window.toggleAppLang = function() {
+      const next = currentLang === "en" ? "es" : "en";
+      try { localStorage.setItem(STORAGE_KEY, next); } catch (_) {}
+      document.cookie = "kalshi_lang=" + next + "; path=/; max-age=31536000; samesite=lax";
+      applyFullLang(next);
+      if (typeof showToast === "function") {
+        showToast(next === "en" ? "🌐 Language switched to English" : "🌐 Idioma cambiado a Español");
+      }
+    };
+
+    // Observar cambios dinámicos del DOM (refrescos cada 2s, modales, tooltips) con batching ligero
+    const dirty = new Set();
+    let rafPending = false;
+    function flushDirty() {
+      rafPending = false;
+      if (currentLang !== "en" || dirty.size === 0) { dirty.clear(); return; }
+      _applying = true;
+      try {
+        dirty.forEach(n => walkAndApply(n, "en"));
+        dirty.clear();
+      } finally {
+        _applying = false;
+      }
+    }
+
+    const i18nObs = new MutationObserver(muts => {
+      if (_applying || currentLang !== "en") return;
+      for (let i = 0; i < muts.length; i++) {
+        const m = muts[i];
+        if (m.type === "characterData") {
+          dirty.add(m.target);
+        } else if (m.addedNodes && m.addedNodes.length) {
+          m.addedNodes.forEach(n => dirty.add(n));
+        }
+      }
+      if (dirty.size && !rafPending) {
+        rafPending = true;
+        requestAnimationFrame(flushDirty);
+      }
+    });
+    i18nObs.observe(document.body, { childList: true, subtree: true, characterData: true });
+
+    updateLangButton();
+    if (currentLang === "en") {
+      applyFullLang("en");
+      setTimeout(() => applyFullLang("en"), 600);
+    }
+  })();
+</script>
+<!-- /I18N_ES_EN_ENGINE -->
 
 </body>
 </html>
