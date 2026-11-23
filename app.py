@@ -506,6 +506,18 @@ async def update_config(
         raise HTTPException(422, "Modo inválido.")
     if strategy_mode not in {"pro_context", "round_winner", "smart_15m_automaton", "copilot_manual", "auto_hybrid", "auto_trend", "auto_reversion", "manual"}:
         raise HTTPException(422, "Estrategia inválida.")
+    if not (1 <= min_price_cents < max_price_cents <= 99):
+        raise HTTPException(422, "Rango de precios inválido (requiere 1 <= mín < máx <= 99).")
+    if not (0.0 <= min_minutes_left < max_minutes_left <= 15.0):
+        raise HTTPException(422, "Ventana de minutos inválida (requiere 0 <= mín < máx <= 15).")
+    if not (1 <= contracts_per_trade <= 100):
+        raise HTTPException(422, "Contratos base fuera de rango (1 a 100).")
+    if max_daily_spend_usd < 0 or not (1 <= max_trades_per_market <= 10):
+        raise HTTPException(422, "Límite diario o máximo de trades por mercado inválido.")
+    if not (0.05 <= kelly_fraction <= 0.50) or not (rsi_oversold < rsi_overbought):
+        raise HTTPException(422, "Fracción Kelly (0.05–0.50) o umbrales RSI inválidos.")
+    if not (0 <= trade_start_hour <= 23 and 0 <= trade_end_hour <= 23):
+        raise HTTPException(422, "Horario local inválido (0 a 23).")
     current = get_config(user["id"])
     save_config({
         "tp_cents": tp_cents, "sl_cents": sl_cents, "mode": mode,
@@ -516,7 +528,7 @@ async def update_config(
         "min_price_cents": min_price_cents, "max_price_cents": max_price_cents,
         "min_minutes_left": min_minutes_left, "max_minutes_left": max_minutes_left,
         "contracts_per_trade": contracts_per_trade, "max_daily_spend_usd": max_daily_spend_usd,
-        "max_trades_per_market": max_trades_per_market, "poll_interval_sec": max(1, int(poll_interval_sec)),
+        "max_trades_per_market": max_trades_per_market, "poll_interval_sec": max(3, int(poll_interval_sec)),
         "min_edge_cents": min_edge_cents, "max_spread_cents": max_spread_cents,
         "use_kelly": use_kelly, "kelly_fraction": kelly_fraction, "min_atr_pct": min_atr_pct, "max_atr_pct": max(0.0, float(max_atr_pct)),
         "max_daily_loss_usd": max(0.0, float(max_daily_loss_usd)), "max_daily_profit_usd": max(0.0, float(max_daily_profit_usd)), "reentry_cooldown_sec": reentry_cooldown_sec,
@@ -708,7 +720,7 @@ async def api_copilot_state(user: dict = Depends(get_current_user)):
     uid = user["id"]
     now = time.time()
     cached = _COPILOT_CACHE.get(uid)
-    if cached and (now - cached["ts"] < 2.0):
+    if cached and (now - cached["ts"] < 5.0):
         return JSONResponse(cached["data"])
 
     cfg = get_config(uid)
@@ -923,7 +935,7 @@ async def api_manual_order(request: Request, user: dict = Depends(get_current_us
         return JSONResponse({"ok": False, "error": "Lado inválido (yes/no)."}, status_code=400)
 
     order_type = str(body.get("order_type", "ioc")).lower()
-    contracts = max(1, min(5000, int(body.get("contracts", 1))))
+    contracts = max(1, min(100, int(body.get("contracts", 1))))
     limit_cents = body.get("limit_cents")
     auto_tp = int(body.get("auto_tp_cents") or 0)
 
@@ -955,19 +967,39 @@ async def api_manual_order(request: Request, user: dict = Depends(get_current_us
         best_yes_bid = _best_bid(ob_data.get("yes") or ob_data.get("yes_dollars")) or bot_md.get("yes_bid") or mkt.get("yes_bid")
         best_no_bid = _best_bid(ob_data.get("no") or ob_data.get("no_dollars")) or bot_md.get("no_bid") or mkt.get("no_bid")
 
+        bot_inst = bot_manager.get_bot(user["id"])
+        prev_pos = bot_inst.open_positions.get(ticker)
+        if prev_pos and str(prev_pos.get("side", "")).lower() != side:
+            return JSONResponse({"ok": False, "error": f"Ya tienes posición {str(prev_pos.get('side')).upper()} abierta en {ticker}. Ciérrala antes de operar el lado opuesto."}, status_code=400)
+
         if order_type == "limit":
-            if limit_cents:
+            if limit_cents is not None and str(limit_cents).strip() != "":
                 price = int(limit_cents)
             else:
                 base_bid = best_yes_bid if side == "yes" else best_no_bid
-                price = min(99, int(base_bid) + 1) if base_bid is not None else 50
-            res = await client.place_resting_buy_order(ticker, side, contracts, max(1, min(99, price)))
+                price = min(99, int(base_bid) + 1) if base_bid is not None else None
         else:
             if side == "yes":
-                price = (100 - int(best_no_bid)) if best_no_bid is not None else (bot_md.get("yes_ask") or mkt.get("yes_ask") or 50)
+                price = (100 - int(best_no_bid)) if best_no_bid is not None else (bot_md.get("yes_ask") or mkt.get("yes_ask"))
             else:
-                price = (100 - int(best_yes_bid)) if best_yes_bid is not None else (bot_md.get("no_ask") or mkt.get("no_ask") or 50)
-            res = await client.place_limit_order(ticker, side, contracts, max(1, min(99, int(price))))
+                price = (100 - int(best_yes_bid)) if best_yes_bid is not None else (bot_md.get("no_ask") or mkt.get("no_ask"))
+
+        if price is None or not (1 <= int(price) <= 99):
+            return JSONResponse({"ok": False, "error": "Sin precio de mercado en vivo disponible. Intenta de nuevo en unos segundos."}, status_code=400)
+
+        price = int(price)
+        est_cost = (price / 100.0) * contracts
+        bal = await client.get_balance()
+        if bal is not None and est_cost > float(bal) * 0.95:
+            return JSONResponse({"ok": False, "error": f"Saldo insuficiente (${bal:.2f}) para esta orden (${est_cost:.2f})."}, status_code=400)
+        today_sp = get_today_spend(cfg["mode"], user_id=user["id"])
+        if today_sp + est_cost > float(cfg["max_daily_spend_usd"]):
+            return JSONResponse({"ok": False, "error": f"Orden bloqueada por límite diario (${today_sp:.2f} + ${est_cost:.2f} > ${float(cfg['max_daily_spend_usd']):.2f})."}, status_code=400)
+
+        if order_type == "limit":
+            res = await client.place_resting_buy_order(ticker, side, contracts, price)
+        else:
+            res = await client.place_limit_order(ticker, side, contracts, price)
 
         raw_resp = (res or {}).get("response") or res or {}
         order_obj = raw_resp.get("order") or raw_resp if isinstance(raw_resp, dict) else {}
@@ -1022,6 +1054,9 @@ async def api_manual_order(request: Request, user: dict = Depends(get_current_us
                 if ticker in bot_cur.open_positions and tp_order_id:
                     bot_cur.open_positions[ticker]["tp_order_id"] = tp_order_id
                     bot_cur.open_positions[ticker]["tp_price"] = tp_placed
+                    from database import save_position as _save_pos
+                    p_mem = bot_cur.open_positions[ticker]
+                    _save_pos(mode_str, ticker, p_mem["side"], p_mem["entry_cents"], p_mem["contracts"], user_id=user["id"], tp_order_id=tp_order_id, tp_price=tp_placed)
                 _record_manual_db(user["id"], "INFO", f"TP Maker colocado en libro: {filled}x {side.upper()} en {ticker} @ {tp_placed}¢")
         else:
             _record_manual_db(user["id"], "INFO", f"Orden Limit Maker colocada: {contracts}x {side.upper()} en {ticker} @ {int(price)}¢ (pendiente en libro)")

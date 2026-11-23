@@ -325,8 +325,8 @@ class KalshiClient:
             for order in data.get("orders", []):
                 order_id = order.get("order_id")
                 if order_id:
-                    await self._request("DELETE", f"/trade-api/v2/portfolio/events/orders/{order_id}")
-                    cancelled += 1
+                    if await self.cancel_order(order_id):
+                        cancelled += 1
             cursor = data.get("cursor")
             if not cursor:
                 break

@@ -173,7 +173,17 @@ class TradingBot:
         if ask_price is None or not (1 <= int(ask_price) <= 99):
             return {"ok": False, "error": f"Sin liquidez disponible para {side.upper()} en {ticker}."}
 
-        qty = max(1, int(contracts or cfg.get("contracts_per_trade", 2)))
+        prev_open = self.open_positions.get(ticker)
+        if prev_open and str(prev_open.get("side", "")).lower() != side:
+            return {"ok": False, "error": f"Ya tienes posición {str(prev_open.get('side')).upper()} abierta en {ticker}. Ciérrala primero."}
+        qty = max(1, min(100, int(contracts or cfg.get("contracts_per_trade", 2))))
+        est_cost = (int(ask_price) / 100.0) * qty
+        bal = await client.get_balance()
+        if bal is not None and est_cost > float(bal) * 0.95:
+            return {"ok": False, "error": f"Saldo insuficiente (${bal:.2f}) para ${est_cost:.2f}."}
+        today_sp = get_today_spend(cfg["mode"], user_id=self.user_id)
+        if today_sp + est_cost > float(cfg["max_daily_spend_usd"]):
+            return {"ok": False, "error": f"Excede límite diario (${today_sp:.2f} + ${est_cost:.2f} > ${float(cfg['max_daily_spend_usd']):.2f})."}
         res = await client.place_limit_order(ticker=ticker, side=side, count=qty, price_cents=int(ask_price))
         raw_resp = res.get("response") or {}
         order_obj = raw_resp.get("order") or raw_resp
@@ -559,6 +569,10 @@ class TradingBot:
                 if tp_res.get("order_id"):
                     self.open_positions[ticker]["tp_order_id"] = tp_res["order_id"]
                     self.open_positions[ticker]["tp_price"] = tp_target
+                    save_position(
+                        cfg["mode"], ticker, decision, avg_price_cents, filled,
+                        user_id=self.user_id, tp_order_id=tp_res["order_id"], tp_price=tp_target,
+                    )
                     log_event("INFO", f"TP Maker colocado en libro: {filled}x {decision.upper()} en {ticker} @ {tp_target}¢", user_id=self.user_id)
             except Exception as tp_err:
                 log_event("WARN", f"No se pudo colocar TP Maker en {ticker}: {tp_err}", user_id=self.user_id)
@@ -585,18 +599,6 @@ class TradingBot:
         if tp <= 0 and sl <= 0:
             return
 
-        now_ts = time.time()
-        if now_ts - self._last_pos_sync.get(ticker, 0) >= 15:
-            self._last_pos_sync[ticker] = now_ts
-            if await client.get_position_count(ticker) == 0:
-                if pos.get("tp_order_id"):
-                    await client.cancel_order(pos.pop("tp_order_id"))
-                del self.open_positions[ticker]
-                delete_position(cfg["mode"], ticker, user_id=self.user_id)
-                self._last_close_ts[ticker] = time.time()
-                log_event("INFO", f"Posición {ticker} cerrada en Kalshi: removida del panel.", user_id=self.user_id)
-                return
-
         side, entry, contracts = pos["side"], pos["entry_cents"], pos["contracts"]
         tp_oid = pos.get("tp_order_id")
         if tp_oid:
@@ -616,7 +618,10 @@ class TradingBot:
                     else:
                         pos["contracts"] = contracts - filled_m
                         pos.pop("tp_order_id", None)
-                        save_position(cfg["mode"], ticker, side, entry, contracts - filled_m, user_id=self.user_id)
+                        save_position(
+                            cfg["mode"], ticker, side, entry, contracts - filled_m,
+                            user_id=self.user_id, trail_armed=bool(pos.get("trail_armed")), be_armed=bool(pos.get("be_armed")),
+                        )
                     record_trade(
                         mode=cfg["mode"], ticker=ticker, side=f"{side} (TP)", contracts=filled_m,
                         price_cents=tp_exec, cost_usd=0.0, client_order_id=tp_oid,
@@ -626,8 +631,27 @@ class TradingBot:
                     self._last_close_ts[ticker] = time.time()
                     log_event("TRADE", f"TAKE PROFIT MAKER {diff_m:+d}¢ en {ticker} ({filled_m}x {side.upper()} vendido @ {tp_exec}¢ | PnL {pnl_m:+.2f} USD)", user_id=self.user_id)
                     return
+                elif status_m == "canceled" and filled_m == 0:
+                    pos.pop("tp_order_id", None)
+                    pos.pop("tp_price", None)
+                    save_position(
+                        cfg["mode"], ticker, side, entry, contracts,
+                        user_id=self.user_id, trail_armed=bool(pos.get("trail_armed")), be_armed=bool(pos.get("be_armed")),
+                    )
             except Exception:
                 pass
+
+        now_ts = time.time()
+        if now_ts - self._last_pos_sync.get(ticker, 0) >= 15:
+            self._last_pos_sync[ticker] = now_ts
+            if await client.get_position_count(ticker) == 0:
+                if pos.get("tp_order_id"):
+                    await client.cancel_order(pos.pop("tp_order_id"))
+                del self.open_positions[ticker]
+                delete_position(cfg["mode"], ticker, user_id=self.user_id)
+                self._last_close_ts[ticker] = time.time()
+                log_event("INFO", f"Posición {ticker} cerrada en Kalshi: removida del panel.", user_id=self.user_id)
+                return
 
         current_bid = yes_bid if side == "yes" else no_bid
         if current_bid is None or int(current_bid) <= 0:
@@ -636,9 +660,19 @@ class TradingBot:
         if diff >= 14 and not pos.get("trail_armed"):
             pos["trail_armed"] = True
             pos["be_armed"] = True
+            save_position(
+                cfg["mode"], ticker, side, entry, contracts, user_id=self.user_id,
+                tp_order_id=pos.get("tp_order_id", ""), tp_price=pos.get("tp_price", 0),
+                trail_armed=True, be_armed=True,
+            )
             log_event("INFO", f"Trailing Stop activado en {ticker} (+{diff}¢): asegurando piso en +6¢ ({entry + 6}¢).", user_id=self.user_id)
         elif diff >= 8 and not pos.get("be_armed"):
             pos["be_armed"] = True
+            save_position(
+                cfg["mode"], ticker, side, entry, contracts, user_id=self.user_id,
+                tp_order_id=pos.get("tp_order_id", ""), tp_price=pos.get("tp_price", 0),
+                trail_armed=bool(pos.get("trail_armed")), be_armed=True,
+            )
             log_event("INFO", f"Break-Even activado en {ticker} (+{diff}¢): protegiendo entrada @ {entry}¢.", user_id=self.user_id)
 
         trail_hit = bool(pos.get("trail_armed")) and diff <= 6

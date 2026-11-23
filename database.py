@@ -263,6 +263,16 @@ def init_db():
                 )
             """)
 
+        p_cols_now = {r["name"] for r in conn.execute("PRAGMA table_info(positions)").fetchall()}
+        for col, col_def in {
+            "tp_order_id": "TEXT DEFAULT ''",
+            "tp_price": "INTEGER DEFAULT 0",
+            "trail_armed": "INTEGER DEFAULT 0",
+            "be_armed": "INTEGER DEFAULT 0",
+        }.items():
+            if col not in p_cols_now:
+                conn.execute(f"ALTER TABLE positions ADD COLUMN {col} {col_def}")
+
         # 5. Tabla logs
         conn.execute("""
             CREATE TABLE IF NOT EXISTS logs (
@@ -566,22 +576,52 @@ def get_market_trade_count(mode: str, ticker: str, user_id: int = 1) -> int:
 def get_open_positions(mode: str, user_id: int = 1) -> dict:
     with _conn() as conn:
         rows = conn.execute(
-            "SELECT ticker, side, entry_cents, contracts FROM positions WHERE user_id = ? AND mode = ?",
+            "SELECT ticker, side, entry_cents, contracts, tp_order_id, tp_price, trail_armed, be_armed FROM positions WHERE user_id = ? AND mode = ?",
             (int(user_id), mode),
         ).fetchall()
-        return {r["ticker"]: {"side": r["side"], "entry_cents": int(r["entry_cents"]), "contracts": int(r["contracts"])} for r in rows}
+        out = {}
+        for r in rows:
+            item = {
+                "side": r["side"],
+                "entry_cents": int(r["entry_cents"]),
+                "contracts": int(r["contracts"]),
+                "trail_armed": bool(r["trail_armed"] or 0),
+                "be_armed": bool(r["be_armed"] or 0),
+            }
+            if r["tp_order_id"]:
+                item["tp_order_id"] = str(r["tp_order_id"])
+            if r["tp_price"] and int(r["tp_price"]) > 0:
+                item["tp_price"] = int(r["tp_price"])
+            out[r["ticker"]] = item
+        return out
 
 
-def save_position(mode: str, ticker: str, side: str, entry_cents: int, contracts: int, user_id: int = 1):
+def save_position(
+    mode: str,
+    ticker: str,
+    side: str,
+    entry_cents: int,
+    contracts: int,
+    user_id: int = 1,
+    tp_order_id: str = "",
+    tp_price: int = 0,
+    trail_armed: bool = False,
+    be_armed: bool = False,
+):
     now = datetime.now(timezone.utc).isoformat()
     with _conn() as conn:
         conn.execute("""
-            INSERT INTO positions (user_id, mode, ticker, side, entry_cents, contracts, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO positions (user_id, mode, ticker, side, entry_cents, contracts, updated_at, tp_order_id, tp_price, trail_armed, be_armed)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(user_id, mode, ticker) DO UPDATE SET
                 side=excluded.side, entry_cents=excluded.entry_cents,
-                contracts=excluded.contracts, updated_at=excluded.updated_at
-        """, (int(user_id), mode, ticker, side, int(entry_cents), int(contracts), now))
+                contracts=excluded.contracts, updated_at=excluded.updated_at,
+                tp_order_id=excluded.tp_order_id, tp_price=excluded.tp_price,
+                trail_armed=excluded.trail_armed, be_armed=excluded.be_armed
+        """, (
+            int(user_id), mode, ticker, side, int(entry_cents), int(contracts), now,
+            str(tp_order_id or ""), int(tp_price or 0), 1 if trail_armed else 0, 1 if be_armed else 0,
+        ))
         conn.commit()
 
 
