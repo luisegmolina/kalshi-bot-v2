@@ -215,9 +215,28 @@ async def admin_panel(request: Request, q: str = "", user: dict = Depends(requir
         """
         rows_html.append(f'<tr class="border-b border-white/5"><td class="py-3 pr-3 font-mono text-slate-400">#{uid}</td><td class="py-3 pr-3 font-semibold text-white">{email_attr}</td><td class="py-3 pr-3">{sub_badge}</td><td class="py-3 pr-3">{bot_badge}</td><td class="py-3 flex flex-wrap gap-1.5">{actions}</td></tr>')
 
+    from datetime import datetime as _dt
+    from zoneinfo import ZoneInfo as _ZI
+    try:
+        _audit_tz = _ZI((os.getenv("BOT_TIMEZONE") or "America/Chicago").strip())
+    except Exception:
+        _audit_tz = None
+
+    def _fmt_audit_ts(raw_ts: str) -> str:
+        s = str(raw_ts or "").strip()
+        if not s:
+            return ""
+        try:
+            dt = _dt.fromisoformat(s.replace("Z", "+00:00"))
+            if _audit_tz is not None and dt.tzinfo is not None:
+                dt = dt.astimezone(_audit_tz)
+            return dt.strftime("%Y-%m-%d %H:%M:%S")
+        except Exception:
+            return s[:19].replace("T", " ")
+
     audit_rows = []
     for a in audits:
-        ts = str(a.get("created_at") or "")[:19].replace("T", " ")
+        ts = _fmt_audit_ts(a.get("created_at") or "")
         act = str(a.get("action") or "")
         badge_cls = "bg-rose-500/15 text-rose-300" if any(k in act for k in ("FAIL", "DELETE", "KILL", "SUSPEND")) else ("bg-emerald-500/15 text-emerald-300" if any(k in act for k in ("OK", "START", "CREATE", "EXTEND")) else "bg-sky-500/15 text-sky-300")
         audit_rows.append(
@@ -286,7 +305,7 @@ async def admin_panel(request: Request, q: str = "", user: dict = Depends(requir
       </div>
       <div class="max-h-96 overflow-y-auto overflow-x-auto">
         <table class="w-full text-left text-xs">
-          <thead class="text-slate-400 border-b border-white/10"><tr><th class="py-2 pr-3">Fecha (UTC)</th><th class="py-2 pr-3">Actor</th><th class="py-2 pr-3">Acción</th><th class="py-2 pr-3">Objetivo</th><th class="py-2 pr-3">Detalle</th><th class="py-2">IP</th></tr></thead>
+          <thead class="text-slate-400 border-b border-white/10"><tr><th class="py-2 pr-3">Fecha (Local)</th><th class="py-2 pr-3">Actor</th><th class="py-2 pr-3">Acción</th><th class="py-2 pr-3">Objetivo</th><th class="py-2 pr-3">Detalle</th><th class="py-2">IP</th></tr></thead>
           <tbody>{''.join(audit_rows) or '<tr><td colspan="6" class="py-6 text-center text-slate-500">Sin eventos de auditoría todavía.</td></tr>'}</tbody>
         </table>
       </div>
@@ -535,6 +554,14 @@ async def update_config(
         "maker_entry": maker_entry, "maker_timeout_sec": maker_timeout_sec,
         "trade_start_hour": trade_start_hour, "trade_end_hour": trade_end_hour,
     }, user_id=user["id"])
+    record_audit(
+        user["id"],
+        user["email"],
+        "CONFIG_SAVE",
+        target=series_ticker.upper().strip(),
+        details=f"Modo: {mode} | Motor: {strategy_mode} | Base: {contracts_per_trade} ct | Límite gasto: ${max_daily_spend_usd:.2f}",
+        ip_address=_client_ip(request),
+    )
     return RedirectResponse("/?flash_ok=Configuraci%C3%B3n+guardada+correctamente", status_code=303)
 
 
@@ -562,6 +589,13 @@ async def start_bot(request: Request, user: dict = Depends(get_current_user)):
 async def api_toggle_close_only(request: Request, user: dict = Depends(get_current_user)):
     b = bot_manager.get_bot(user["id"])
     b.close_only = not bool(b.close_only)
+    record_audit(
+        user["id"],
+        user["email"],
+        "CLOSE_ONLY_TOGGLE",
+        details="Solo Cerrar: ON" if b.close_only else "Solo Cerrar: OFF",
+        ip_address=_client_ip(request),
+    )
     return JSONResponse({"ok": True, "close_only": b.close_only})
 
 
@@ -612,6 +646,15 @@ async def api_close_position(request: Request, user: dict = Depends(get_current_
     if not ticker:
         raise HTTPException(400, "Falta ticker")
     res = await bot_manager.get_bot(user["id"]).flatten_position(ticker)
+    if res.get("ok"):
+        record_audit(
+            user["id"],
+            user["email"],
+            "MANUAL_CLOSE_POS",
+            target=ticker,
+            details=f"Cerrada {res.get('filled')}x @ {res.get('price_cents')}¢ | PnL {float(res.get('pnl_usd') or 0.0):+.2f} USD",
+            ip_address=_client_ip(request),
+        )
     return JSONResponse(res, status_code=(200 if res.get("ok") else 400))
 
 
