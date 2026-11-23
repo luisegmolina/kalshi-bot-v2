@@ -2204,8 +2204,9 @@
 
         const statusEl = document.getElementById("liveStatus");
         if (statusEl) {
-          statusEl.textContent = data.running ? (data.close_only ? "SOLO CERRAR" : "EJECUTÁNDOSE") : "DETENIDO";
-          statusEl.className = "font-semibold " + (data.running ? (data.close_only ? "text-amber-400" : "text-emerald-400") : "text-rose-400");
+          const isTempPause = Boolean(data.running && data.pause_reason);
+          statusEl.textContent = data.running ? (isTempPause ? "PAUSA TEMPORAL" : (data.close_only ? "SOLO CERRAR" : "EJECUTÁNDOSE")) : "DETENIDO";
+          statusEl.className = "font-semibold " + (data.running ? ((isTempPause || data.close_only) ? "text-amber-400" : "text-emerald-400") : "text-rose-400");
         }
         const coBtn = document.getElementById("btnCloseOnly");
         if (coBtn) {
@@ -2425,6 +2426,11 @@
             sDot.className = "h-2.5 w-2.5 rounded-full bg-rose-400 animate-pulse shrink-0";
             sBad.textContent = "🔴 DOWN (BAJA)";
             if (sRea) sRea.textContent = a.reason || "Ventaja matemática +EV bajista";
+          } else if (data.running && data.pause_reason) {
+            sBan.className = baseSticky + "border-indigo-400/50 bg-indigo-950/90 shadow-md text-indigo-200";
+            sDot.className = "h-2.5 w-2.5 rounded-full bg-indigo-400 animate-pulse shrink-0";
+            sBad.textContent = "⏸️ PAUSA TEMPORAL";
+            if (sRea) sRea.textContent = data.pause_reason;
           } else if (!data.running) {
             sBan.className = baseSticky + "border-slate-600/60 bg-slate-950/95 shadow-md text-slate-300";
             sDot.className = "h-2.5 w-2.5 rounded-full bg-slate-500 shrink-0";
@@ -4034,6 +4040,8 @@
           msgEl.innerHTML = isLive
             ? '<strong>⚡ Modo REAL (bot detenido):</strong> pulsa <strong>Iniciar</strong> para que opere solo, o usa <strong>Up / Down</strong> abajo (compra al instante en 1 toque; revisa tus contratos antes).'
             : '<strong>🧪 Modo PRUEBA (Demo):</strong> estás usando dinero ficticio. Pulsa <strong>Iniciar</strong> o prueba los botones <strong>Up / Down</strong> sin riesgo.';
+        } else if (data.pause_reason) {
+          msgEl.innerHTML = '<strong>⏸️ Pausa temporal:</strong> ' + escHtml(data.pause_reason);
         } else if (data.close_only) {
           msgEl.innerHTML = '<strong>🛡️ Modo Solo Cerrar activo:</strong> el bot no abrirá compras nuevas hasta que vuelvas a tocar ese botón.';
         } else {
@@ -5603,6 +5611,8 @@
       "EJECUTÁNDOSE": "RUNNING",
       "DETENIDO": "STOPPED",
       "SOLO CERRAR": "CLOSE ONLY",
+      "PAUSA TEMPORAL": "TEMP PAUSE",
+      "⏸️ PAUSA TEMPORAL": "⏸️ TEMP PAUSE",
       "Iniciar": "Start",
       "Detener": "Stop",
       "🛡️ Cerrar": "🛡️ Close Only",
@@ -5930,6 +5940,14 @@
       [/Caza-Latigazos: esperando extremo real para rebote/g, "Whipsaw Hunter: waiting for extreme spike to fade"],
       [/Caza-Latigazos: mercado muy quieto/g, "Whipsaw Hunter: market too flat"],
       [/Caza-Latigazos: rebote (UP|DOWN) detectado pero (YES|NO) @ ([^ ]+) fuera de rango/g, "Whipsaw Hunter: $1 rebound detected but $2 @ $3 out of range"],
+      [/^Fuera de horario \(([^)]+)\)\. Reanuda a las ([^.]+)\.$/, "Outside trading hours ($1). Resumes at $2."],
+      [/^Pausa (\d+m \d+s) tras 2 SL seguidos\. Reanuda solo\.$/, "Paused $1 after 2 consecutive SLs. Auto-resumes."],
+      [/^Error temporal de conexión \((\d+) fallos\)\. Reintentando en (\d+)s\.\.\.$/, "Temporary connection error ($1 fails). Retrying in $2s..."],
+      [/^Meta diaria alcanzada \(([^)]+)\)\. Reanuda mañana\.$/, "Daily profit target reached ($1). Resumes tomorrow."],
+      [/^Límite pérdida diaria \(([^)]+)\)\. Reanuda mañana\.$/, "Daily loss limit reached ($1). Resumes tomorrow."],
+      [/^Límite gasto diario \(([^)]+)\)\. Reanuda mañana\.$/, "Daily spend limit reached ($1). Resumes tomorrow."],
+      [/^Modo Solo Cerrar activo \(manual\)\.$/, "Close-Only mode active (manual)."],
+      [/^Meta diaria alcanzada · Reanuda mañana\.$/, "Daily profit target hit · Resumes tomorrow."],
       [/PERSONALIZADA \(MANUAL\)/g, "CUSTOM (MANUAL)"],
       [/MICRO \/ PRUEBA \(\$5–\$50 USD\) — 1 CONTRATO FIJO/g, "MICRO / TEST ($5–$50 USD) — 1 FIXED CONTRACT"],
       [/CONSERVADOR — ALTA PRECISIÓN Y RIESGO BAJO/g, "CONSERVATIVE — HIGH PRECISION & LOW RISK"],

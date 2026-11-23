@@ -45,6 +45,7 @@ DEFAULT_CONFIG = {
     "maker_timeout_sec": 12,
     "trade_start_hour": 0,
     "trade_end_hour": 23,
+    "auto_running": 0,
 }
 
 
@@ -134,7 +135,8 @@ def _create_config_table(conn):
             maker_entry INTEGER DEFAULT 0,
             maker_timeout_sec INTEGER DEFAULT 12,
             trade_start_hour INTEGER DEFAULT 0,
-            trade_end_hour INTEGER DEFAULT 23
+            trade_end_hour INTEGER DEFAULT 23,
+            auto_running INTEGER DEFAULT 0
         )
     """)
 
@@ -195,6 +197,7 @@ def init_db():
                 "maker_timeout_sec": "INTEGER DEFAULT 12",
                 "trade_start_hour": "INTEGER DEFAULT 0",
                 "trade_end_hour": "INTEGER DEFAULT 23",
+                "auto_running": "INTEGER DEFAULT 0",
             }
             for col, col_def in migrations.items():
                 if col not in existing_cfg_cols:

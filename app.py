@@ -54,6 +54,23 @@ FREE_TRIAL_DAYS = int(os.getenv("FREE_TRIAL_DAYS", "0") or 0)
 
 init_db()
 app = FastAPI(title="Kalshi Quant Pro SaaS")
+
+
+@app.on_event("startup")
+async def _resume_active_bots_on_startup():
+    from database import log_event as _log_boot
+    for u in list_users():
+        if not is_subscription_active(u):
+            continue
+        cfg = get_config(u["id"])
+        if int(cfg.get("auto_running") or 0) != 1 or not _has_api_keys(cfg):
+            continue
+        if cfg.get("mode") == "live" and os.getenv("ALLOW_LIVE_TRADING") != "1":
+            continue
+        b = bot_manager.get_bot(u["id"])
+        if not b.running:
+            b.start(persist=False)
+            _log_boot("INFO", "🔄 Bot reanudado automáticamente tras reinicio del servidor.", user_id=u["id"])
 templates = Jinja2Templates(directory="templates")
 
 from urllib.parse import quote as _url_quote
@@ -623,6 +640,7 @@ async def api_live(user: dict = Depends(get_current_user)):
         "sub_active": is_subscription_active(user),
         "has_api_keys": _has_api_keys(cfg),
         "close_only": bool(b.close_only),
+        "pause_reason": getattr(b, "pause_reason", ""),
         "series_ticker": cfg["series_ticker"],
         "mode": cfg["mode"],
         "tp_cents": int((b.last_analysis or {}).get("phase_tp_cents", cfg.get("tp_cents") or 0)) if cfg.get("strategy_mode") == "smart_15m_automaton" else int(cfg.get("tp_cents") or 0),
@@ -752,6 +770,8 @@ async def start_bot(request: Request, user: dict = Depends(get_current_user)):
 async def api_toggle_close_only(request: Request, user: dict = Depends(get_current_user)):
     b = bot_manager.get_bot(user["id"])
     b.close_only = not bool(b.close_only)
+    b._auto_close_only_day = ""
+    b.pause_reason = "Modo Solo Cerrar activo (manual)." if b.close_only else ""
     record_audit(
         user["id"],
         user["email"],

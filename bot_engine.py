@@ -117,7 +117,11 @@ class TradingBot:
         self._last_kalshi_import_sync = 0.0
         self._daily_profit_hit_day = ""
         self._daily_loss_hit_day = ""
+        self._daily_spend_hit_day = ""
         self._auto_close_only_day = ""
+        self.pause_reason = ""
+        self._schedule_paused = False
+        self._streak_paused = False
         try:
             _init_cfg = get_config(self.user_id)
             self.open_positions = get_open_positions(_init_cfg["mode"], user_id=self.user_id)
@@ -131,20 +135,32 @@ class TradingBot:
             self._client_sig = sig
         return self._client
 
-    def start(self):
+    def start(self, persist: bool = True):
         if self.running:
             return
         cfg = get_config(self.user_id)
         self.open_positions = get_open_positions(cfg["mode"], user_id=self.user_id)
         self.running = True
+        self.pause_reason = ""
+        self._schedule_paused = False
+        self._streak_paused = False
+        if persist:
+            from database import save_config as _save_cfg_run
+            _save_cfg_run({"auto_running": 1}, user_id=self.user_id)
         log_event("INFO", f"Bot INICIADO. Posiciones recuperadas: {len(self.open_positions)}.", user_id=self.user_id)
         loop = asyncio.get_running_loop()
         self._task = loop.create_task(self._run_loop())
 
-    def stop(self, reason: str = "Bot DETENIDO manualmente."):
+    def stop(self, reason: str = "Bot DETENIDO manualmente.", persist: bool = True):
+        if persist:
+            from database import save_config as _save_cfg_stop
+            _save_cfg_stop({"auto_running": 0}, user_id=self.user_id)
         if not self.running:
             return
         self.running = False
+        self.pause_reason = ""
+        self._schedule_paused = False
+        self._streak_paused = False
         self.last_analysis = None
         if self._task and not self._task.done():
             self._task.cancel()
@@ -436,27 +452,38 @@ class TradingBot:
         while self.running:
             user = get_user_by_id(self.user_id)
             if not is_subscription_active(user):
-                self.running = False
-                log_event("WARN", "Suscripción vencida o cuenta suspendida. Bot detenido automáticamente.", user_id=self.user_id)
+                self.stop("Suscripción vencida o cuenta suspendida. Bot detenido automáticamente.", persist=True)
                 break
             cfg = get_config(self.user_id)
             interval = max(2, int(cfg.get("poll_interval_sec", 3)))
             try:
                 await self._tick(cfg)
+                if errors >= 5:
+                    log_event("INFO", "✅ Conexión recuperada: bot reanudado automáticamente tras pausa temporal.", user_id=self.user_id)
                 errors = 0
             except asyncio.CancelledError:
                 break
             except Exception as e:
                 err_str = str(e)
                 errors += 1
-                log_event("ERROR", f"Error en ciclo ({errors}/5): {err_str}", user_id=self.user_id)
+                if errors <= 5 or errors % 5 == 0:
+                    log_event("ERROR", f"Error temporal en ciclo ({errors}): {err_str}", user_id=self.user_id)
                 if errors >= 5:
-                    log_event("ERROR", "Auto-parada: 5 errores seguidos. Bot DETENIDO.", user_id=self.user_id)
-                    send_system_push_alert("🚨 Bot detenido por errores", f"5 errores seguidos en el ciclo: {err_str[:120]}", user_id=self.user_id)
-                    self.running = False
-                    break
+                    backoff = min(300, 30 * (2 ** min(errors - 5, 4)))
+                    self.pause_reason = f"Error temporal de conexión ({errors} fallos). Reintentando en {backoff}s..."
+                    if errors == 5:
+                        log_event("WARN", f"⏸️ Pausa temporal por 5 errores seguidos: reintentando automáticamente cada {backoff}s–300s.", user_id=self.user_id)
+                        send_system_push_alert("⏸️ Pausa temporal por errores", f"5 errores seguidos ({err_str[:100]}). El bot reintentará automáticamente.", user_id=self.user_id)
+                    try:
+                        await asyncio.sleep(backoff)
+                    except asyncio.CancelledError:
+                        break
+                    continue
                 if "429" in err_str or "too_many_requests" in err_str.lower():
-                    await asyncio.sleep(15)
+                    try:
+                        await asyncio.sleep(15)
+                    except asyncio.CancelledError:
+                        break
                     continue
             await asyncio.sleep(interval)
 
@@ -552,17 +579,75 @@ class TradingBot:
         )
         self.last_analysis = analysis
         try:
-            _today_lbl = datetime.now(ZoneInfo((os.getenv("BOT_TIMEZONE") or "America/Chicago").strip())).strftime("%Y-%m-%d")
+            now_local = datetime.now(ZoneInfo((os.getenv("BOT_TIMEZONE") or "America/Chicago").strip()))
         except Exception:
-            _today_lbl = datetime.now().strftime("%Y-%m-%d")
-        if self.close_only and self._auto_close_only_day and self._auto_close_only_day != _today_lbl:
+            now_local = datetime.now()
+        local_day_key = now_local.strftime("%Y-%m-%d")
+
+        if self.close_only and self._auto_close_only_day and self._auto_close_only_day != local_day_key:
             self.close_only = False
             self._auto_close_only_day = ""
             log_event("INFO", "🌅 Nuevo día local: modo Solo Cerrar por meta diaria reiniciado automáticamente.", user_id=self.user_id)
-        if cfg.get("strategy_mode") == "copilot_manual" or self.close_only:
+
+        if cfg.get("strategy_mode") == "copilot_manual":
+            self.pause_reason = ""
             return
+        if self.close_only:
+            self.pause_reason = "Meta diaria alcanzada · Reanuda mañana." if self._auto_close_only_day else "Modo Solo Cerrar activo (manual)."
+            return
+
+        h_start, h_end = int(cfg.get("trade_start_hour", 0)), int(cfg.get("trade_end_hour", 23))
+        cur_hour = now_local.hour
+        in_schedule = (h_start <= cur_hour <= h_end) if h_start <= h_end else (cur_hour >= h_start or cur_hour <= h_end)
+        if not in_schedule:
+            self.pause_reason = f"Fuera de horario ({h_start:02d}:00–{h_end:02d}:59). Reanuda a las {h_start:02d}:00."
+            if not self._schedule_paused:
+                self._schedule_paused = True
+                log_event("INFO", f"🌙 Bot pausado por horario (pausa temporal · activo {h_start:02d}:00–{h_end:02d}:59). Reanudará automáticamente a las {h_start:02d}:00.", user_id=self.user_id)
+            return
+        elif self._schedule_paused:
+            self._schedule_paused = False
+            log_event("INFO", f"🌅 Horario activo ({h_start:02d}:00–{h_end:02d}:59): bot reanudado automáticamente.", user_id=self.user_id)
+
         if time.time() < self._loss_streak_pause_until:
+            rem_s = max(1, int(self._loss_streak_pause_until - time.time()))
+            self.pause_reason = f"Pausa {rem_s // 60}m {rem_s % 60:02d}s tras 2 SL seguidos. Reanuda solo."
+            self._streak_paused = True
             return
+        elif self._streak_paused:
+            self._streak_paused = False
+            log_event("INFO", "▶️ Pausa temporal tras 2 SL finalizada: reanudando entradas automáticamente.", user_id=self.user_id)
+
+        max_loss = float(cfg.get("max_daily_loss_usd", 20.0) or 0.0)
+        max_profit = float(cfg.get("max_daily_profit_usd", 0.0) or 0.0)
+        if max_loss > 0 or max_profit > 0:
+            today_pnl = get_today_realized_pnl(cfg["mode"], user_id=self.user_id)
+            if max_profit > 0 and today_pnl >= abs(max_profit):
+                self.pause_reason = f"Meta diaria alcanzada (+${today_pnl:.2f}). Reanuda mañana."
+                if self._daily_profit_hit_day != local_day_key:
+                    self._daily_profit_hit_day = local_day_key
+                    self._auto_close_only_day = local_day_key
+                    self.close_only = True
+                    log_event("TRADE", f"🎯 Meta de ganancia diaria alcanzada (+${today_pnl:.2f} >= +${max_profit:.2f}): pausa temporal hasta mañana.", user_id=self.user_id)
+                    send_system_push_alert("🎯 Meta diaria alcanzada", f"PnL hoy +${today_pnl:.2f} USD. Pausa temporal hasta mañana.", user_id=self.user_id)
+                return
+            if max_loss > 0 and today_pnl <= -abs(max_loss):
+                self.pause_reason = f"Límite pérdida diaria (${today_pnl:.2f}). Reanuda mañana."
+                if self._daily_loss_hit_day != local_day_key:
+                    self._daily_loss_hit_day = local_day_key
+                    log_event("WARN", f"🛑 Límite de pérdida diaria alcanzado (${today_pnl:.2f} <= -${abs(max_loss):.2f}): pausa temporal hasta mañana.", user_id=self.user_id)
+                    send_system_push_alert("🛑 Límite de pérdida diaria", f"PnL hoy ${today_pnl:.2f} USD. Pausa temporal hasta mañana.", user_id=self.user_id)
+                return
+
+        max_spend_cfg = float(cfg.get("max_daily_spend_usd") or 0.0)
+        if max_spend_cfg > 0 and today_spend >= max_spend_cfg:
+            self.pause_reason = f"Límite gasto diario (${today_spend:.2f}/${max_spend_cfg:.0f}). Reanuda mañana."
+            if self._daily_spend_hit_day != local_day_key:
+                self._daily_spend_hit_day = local_day_key
+                log_event("WARN", f"🛑 Límite de gasto diario alcanzado (${today_spend:.2f}/${max_spend_cfg:.2f}): pausa temporal hasta mañana.", user_id=self.user_id)
+            return
+
+        self.pause_reason = ""
 
         decision = analysis.get("decision", "wait")
         if decision not in ("yes", "no"):
@@ -583,39 +668,9 @@ class TradingBot:
         if ticker in self.open_positions:
             return
 
-        h_start, h_end = int(cfg.get("trade_start_hour", 0)), int(cfg.get("trade_end_hour", 23))
-        try:
-            now_local = datetime.now(ZoneInfo((os.getenv("BOT_TIMEZONE") or "America/Chicago").strip()))
-        except Exception:
-            now_local = datetime.now()
-        cur_hour = now_local.hour
-        in_schedule = (h_start <= cur_hour <= h_end) if h_start <= h_end else (cur_hour >= h_start or cur_hour <= h_end)
-        if not in_schedule:
-            return
-
         cooldown_s = max(0, int(cfg.get("reentry_cooldown_sec", 60)))
         if cooldown_s > 0 and (time.time() - self._last_close_ts.get(ticker, 0)) < cooldown_s:
             return
-
-        max_loss = float(cfg.get("max_daily_loss_usd", 20.0) or 0.0)
-        max_profit = float(cfg.get("max_daily_profit_usd", 0.0) or 0.0)
-        if max_loss > 0 or max_profit > 0:
-            today_pnl = get_today_realized_pnl(cfg["mode"], user_id=self.user_id)
-            local_day_key = now_local.strftime("%Y-%m-%d")
-            if max_profit > 0 and today_pnl >= abs(max_profit):
-                if self._daily_profit_hit_day != local_day_key:
-                    self._daily_profit_hit_day = local_day_key
-                    self._auto_close_only_day = local_day_key
-                    self.close_only = True
-                    log_event("TRADE", f"🎯 Meta de ganancia diaria alcanzada (+${today_pnl:.2f} >= +${max_profit:.2f}): activado modo Solo Cerrar.", user_id=self.user_id)
-                    send_system_push_alert("🎯 Meta diaria alcanzada", f"PnL hoy +${today_pnl:.2f} USD. Modo Solo Cerrar activado automáticamente.", user_id=self.user_id)
-                return
-            if max_loss > 0 and today_pnl <= -abs(max_loss):
-                if self._daily_loss_hit_day != local_day_key:
-                    self._daily_loss_hit_day = local_day_key
-                    log_event("WARN", f"🛑 Límite de pérdida diaria alcanzado (${today_pnl:.2f} <= -${abs(max_loss):.2f}): nuevas compras pausadas.", user_id=self.user_id)
-                    send_system_push_alert("🛑 Límite de pérdida diaria", f"PnL hoy ${today_pnl:.2f} USD. Nuevas compras pausadas hasta mañana.", user_id=self.user_id)
-                return
 
         if get_market_trade_count(cfg["mode"], ticker, user_id=self.user_id) >= int(cfg["max_trades_per_market"]):
             return
