@@ -990,8 +990,8 @@ async def api_copilot_state(user: dict = Depends(get_current_user)):
                     for rtk, rp in real_map.items():
                         cur_p = bot_inst.open_positions.get(rtk)
                         if not cur_p:
-                            bot_inst.open_positions[rtk] = {"side": rp["side"], "entry_cents": rp["entry_cents"], "contracts": rp["contracts"]}
-                            _sv_pos(cfg["mode"], rtk, rp["side"], rp["entry_cents"], rp["contracts"], user_id=uid)
+                            bot_inst.open_positions[rtk] = {"side": rp["side"], "entry_cents": rp["entry_cents"], "contracts": rp["contracts"], "external": True}
+                            _sv_pos(cfg["mode"], rtk, rp["side"], rp["entry_cents"], rp["contracts"], user_id=uid, is_external=True)
                         elif cur_p.get("contracts") != rp["contracts"] or str(cur_p.get("side", "")).lower() != rp["side"]:
                             cur_p["side"] = rp["side"]
                             cur_p["contracts"] = rp["contracts"]

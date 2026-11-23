@@ -229,7 +229,8 @@ class KalshiClient:
             for p in positions:
                 if p.get("ticker") == ticker:
                     raw = p.get("position") if p.get("position") is not None else p.get("position_fp", 0)
-                    return abs(int(float(raw or 0)))
+                    val = abs(float(raw or 0.0))
+                    return 0 if val < 1e-6 else max(1, int(val))
             return 0
         except Exception:
             return None
