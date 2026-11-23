@@ -1,3 +1,4 @@
+import asyncio
 from html import escape as _esc
 import csv
 import hashlib
@@ -269,6 +270,10 @@ async def login_post(request: Request, email: str = Form(...), password: str = F
     import time as _t
     ip = _client_ip(request) or "unknown"
     now_t = _t.time()
+    if len(_LOGIN_FAILS) > 500:
+        for _k in list(_LOGIN_FAILS.keys()):
+            if not any(now_t - _ts < 900 for _ts in _LOGIN_FAILS[_k]):
+                _LOGIN_FAILS.pop(_k, None)
     recent = [ts for ts in _LOGIN_FAILS.get(ip, []) if now_t - ts < 900]
     if len(recent) >= 5:
         record_audit(None, email, "LOGIN_FAIL", details="Bloqueado por demasiados intentos", ip_address=ip)
@@ -576,7 +581,7 @@ async def dashboard(request: Request):
     cfg = get_config(user["id"])
     return templates.TemplateResponse("index.html", {
         "request": request,
-        "app_version": "3.0",
+        "app_version": get_app_version(),
         "user": user,
         "sub_active": is_subscription_active(user),
         "sub_days_left": subscription_days_left(user),
@@ -586,7 +591,7 @@ async def dashboard(request: Request):
         "market_info": b.last_market_info,
         "analysis": b.last_analysis,
         "today_spend": get_today_spend(cfg["mode"], user_id=user["id"]),
-        "trades": get_recent_trades(user_id=user["id"]),
+        "trades": get_recent_trades(user_id=user["id"], mode=cfg["mode"]),
         "logs": get_recent_logs(user_id=user["id"]),
         "open_positions": list(b.open_positions.items()),
         "allow_live": os.getenv("ALLOW_LIVE_TRADING", "0") == "1",
@@ -610,7 +615,7 @@ async def api_live(user: dict = Depends(get_current_user)):
         "market_info": b.last_market_info,
         "analysis": b.last_analysis,
         "today_spend": get_today_spend(cfg["mode"], user_id=uid),
-        "trades": get_recent_trades(user_id=uid),
+        "trades": get_recent_trades(user_id=uid, mode=cfg["mode"]),
         "logs": get_recent_logs(user_id=uid),
         "open_positions": [{"ticker": k, **v} for k, v in b.open_positions.items()],
         "market_data": b.last_market_data,
@@ -620,8 +625,8 @@ async def api_live(user: dict = Depends(get_current_user)):
         "close_only": bool(b.close_only),
         "series_ticker": cfg["series_ticker"],
         "mode": cfg["mode"],
-        "tp_cents": int(cfg.get("tp_cents") or 0),
-        "sl_cents": int(cfg.get("sl_cents") or 0),
+        "tp_cents": int((b.last_analysis or {}).get("phase_tp_cents", cfg.get("tp_cents") or 0)) if cfg.get("strategy_mode") == "smart_15m_automaton" else int(cfg.get("tp_cents") or 0),
+        "sl_cents": int((b.last_analysis or {}).get("phase_sl_cents", cfg.get("sl_cents") or 0)) if cfg.get("strategy_mode") == "smart_15m_automaton" else int(cfg.get("sl_cents") or 0),
         "strategy_mode": cfg.get("strategy_mode", "pro_context"),
     })
 
@@ -979,6 +984,10 @@ async def api_copilot_state(user: dict = Depends(get_current_user)):
             bot_inst._last_idle_sync = now
             try:
                 bot_inst.last_balance = await client.get_balance()
+            except Exception:
+                pass
+            try:
+                await bot_inst._sync_settlements(client, cfg)
             except Exception:
                 pass
             try:
@@ -1373,11 +1382,15 @@ async def api_manual_order(request: Request, user: dict = Depends(get_current_us
                     "contracts": filled,
                 },
             )
+            bot_cur = bot_manager.get_bot(user["id"])
+            p_mem = bot_cur.open_positions.get(ticker)
+            if p_mem and p_mem.get("tp_order_id"):
+                await client.cancel_order(p_mem.pop("tp_order_id"))
+                p_mem.pop("tp_price", None)
+                from database import save_position as _save_pos_clr
+                _save_pos_clr(mode_str, ticker, p_mem["side"], p_mem["entry_cents"], p_mem["contracts"], user_id=user["id"])
+                await asyncio.sleep(0.30)
             if auto_tp > 0:
-                bot_cur = bot_manager.get_bot(user["id"])
-                p_mem = bot_cur.open_positions.get(ticker)
-                if p_mem and p_mem.get("tp_order_id"):
-                    await client.cancel_order(p_mem.pop("tp_order_id"))
                 tp_qty = int(p_mem["contracts"]) if p_mem else filled
                 tp_base = int(p_mem["entry_cents"]) if p_mem else int(price)
                 tp_price = min(99, tp_base + auto_tp)
@@ -1391,8 +1404,8 @@ async def api_manual_order(request: Request, user: dict = Depends(get_current_us
                         from database import save_position as _save_pos
                         _save_pos(mode_str, ticker, p_mem["side"], p_mem["entry_cents"], p_mem["contracts"], user_id=user["id"], tp_order_id=tp_order_id, tp_price=tp_placed)
                     _record_manual_db(user["id"], "INFO", f"TP Maker colocado en libro: {tp_qty}x {side.upper()} en {ticker} @ {tp_placed}¢")
-                except Exception:
-                    pass
+                except Exception as tp_ex:
+                    _record_manual_db(user["id"], "WARN", f"No se pudo colocar Auto-TP en {ticker}: {tp_ex}")
         else:
             _record_manual_db(user["id"], "INFO", f"Orden Limit Maker colocada: {contracts}x {side.upper()} en {ticker} @ {int(price)}¢ (pendiente en libro)")
         record_audit(user["id"], user["email"], "MANUAL_ORDER", target=ticker, details=f"{order_type.upper()} {contracts}x {side.upper()} @ {price}¢ (filled={filled}, tp={tp_placed})", ip_address=_client_ip(request))
@@ -1421,6 +1434,13 @@ async def api_manual_cancel_order(request: Request, user: dict = Depends(get_cur
     try:
         client = bot_manager.get_bot(user["id"])._get_client(cfg)
         await client.cancel_order(oid)
+        b_c1 = bot_manager.get_bot(user["id"])
+        from database import save_position as _sv_c1
+        for _tk, _p in list(b_c1.open_positions.items()):
+            if _p.get("tp_order_id") == oid:
+                _p.pop("tp_order_id", None)
+                _p.pop("tp_price", None)
+                _sv_c1(cfg["mode"], _tk, _p["side"], int(_p["entry_cents"]), int(_p["contracts"]), user_id=user["id"], trail_armed=bool(_p.get("trail_armed")), be_armed=bool(_p.get("be_armed")), is_external=bool(_p.get("external")))
         _COPILOT_CACHE.pop(user["id"], None)
         record_audit(user["id"], user["email"], "MANUAL_CANCEL_ORDER", target=oid, ip_address=_client_ip(request))
         _record_manual_db(user["id"], "INFO", f"Orden manual cancelada en Kalshi ({oid[:10]}...)")
@@ -1438,6 +1458,13 @@ async def api_manual_cancel_all(request: Request, user: dict = Depends(get_curre
     try:
         client = bot_manager.get_bot(user["id"])._get_client(cfg)
         canceled = await client.cancel_all_orders()
+        b_ca = bot_manager.get_bot(user["id"])
+        from database import save_position as _sv_ca
+        for _tk, _p in list(b_ca.open_positions.items()):
+            if _p.get("tp_order_id"):
+                _p.pop("tp_order_id", None)
+                _p.pop("tp_price", None)
+                _sv_ca(cfg["mode"], _tk, _p["side"], int(_p["entry_cents"]), int(_p["contracts"]), user_id=user["id"], trail_armed=bool(_p.get("trail_armed")), be_armed=bool(_p.get("be_armed")), is_external=bool(_p.get("external")))
         _COPILOT_CACHE.pop(user["id"], None)
         record_audit(user["id"], user["email"], "MANUAL_CANCEL_ALL", details=f"{canceled} órdenes canceladas", ip_address=_client_ip(request))
         _record_manual_db(user["id"], "INFO", f"Canceladas {canceled} órdenes pendientes desde Terminal v3.0")

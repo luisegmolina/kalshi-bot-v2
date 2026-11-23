@@ -117,6 +117,7 @@ class TradingBot:
         self._last_kalshi_import_sync = 0.0
         self._daily_profit_hit_day = ""
         self._daily_loss_hit_day = ""
+        self._auto_close_only_day = ""
         try:
             _init_cfg = get_config(self.user_id)
             self.open_positions = get_open_positions(_init_cfg["mode"], user_id=self.user_id)
@@ -224,6 +225,8 @@ class TradingBot:
         prev = self.open_positions.get(ticker)
         total_ct = filled
         if prev and prev.get("side") == side:
+            if prev.get("tp_order_id"):
+                await client.cancel_order(prev.pop("tp_order_id"))
             total_ct = int(prev["contracts"]) + filled
             avg_cents = int(round((int(prev["entry_cents"]) * int(prev["contracts"]) + avg_cents * filled) / total_ct))
         self.open_positions[ticker] = {"side": side, "entry_cents": avg_cents, "contracts": total_ct}
@@ -330,6 +333,7 @@ class TradingBot:
                 cfg["mode"], ticker, side, entry, contracts - filled, user_id=self.user_id,
                 tp_order_id=pos.get("tp_order_id", ""), tp_price=pos.get("tp_price", 0),
                 trail_armed=bool(pos.get("trail_armed")), be_armed=bool(pos.get("be_armed")),
+                is_external=bool(pos.get("external")),
             )
         self._last_close_ts[ticker] = time.time()
 
@@ -395,14 +399,26 @@ class TradingBot:
             allowed_settle = ("KXBTC15M", "KXETH15M", "KXSOL15M", "KXXRP15M", series)
             if not tk.upper().startswith(allowed_settle) or has_settlement_recorded(cfg["mode"], tk, user_id=self.user_id):
                 continue
-            yes_cnt = int(float(st.get("yes_count") or 0))
-            no_cnt = int(float(st.get("no_count") or 0))
+            yes_cnt = int(float(st.get("yes_count") if st.get("yes_count") is not None else (st.get("yes_count_fp") or 0)))
+            no_cnt = int(float(st.get("no_count") if st.get("no_count") is not None else (st.get("no_count_fp") or 0)))
             if yes_cnt <= 0 and no_cnt <= 0:
                 continue
             side = "yes" if yes_cnt >= no_cnt else "no"
             cnt = yes_cnt if side == "yes" else no_cnt
-            revenue_cents = float(st.get("revenue") or 0.0)
-            cost_cents = float(st.get("yes_total_cost") if side == "yes" else st.get("no_total_cost") or 0.0)
+            if st.get("revenue") is not None:
+                revenue_cents = float(st.get("revenue"))
+            elif st.get("revenue_dollars") is not None:
+                revenue_cents = float(st.get("revenue_dollars")) * 100.0
+            else:
+                revenue_cents = 0.0
+            ck_c = "yes_total_cost" if side == "yes" else "no_total_cost"
+            ck_d = "yes_total_cost_dollars" if side == "yes" else "no_total_cost_dollars"
+            if st.get(ck_c) is not None:
+                cost_cents = float(st.get(ck_c))
+            elif st.get(ck_d) is not None:
+                cost_cents = float(st.get(ck_d)) * 100.0
+            else:
+                cost_cents = 0.0
             fee_usd = float(st.get("fee_cost") or 0.0)
             pnl_usd = round(((revenue_cents - cost_cents) / 100.0) - fee_usd, 2)
             won = revenue_cents > 0
@@ -535,6 +551,14 @@ class TradingBot:
             balance_usd=balance, remaining_daily_usd=remaining_daily,
         )
         self.last_analysis = analysis
+        try:
+            _today_lbl = datetime.now(ZoneInfo((os.getenv("BOT_TIMEZONE") or "America/Chicago").strip())).strftime("%Y-%m-%d")
+        except Exception:
+            _today_lbl = datetime.now().strftime("%Y-%m-%d")
+        if self.close_only and self._auto_close_only_day and self._auto_close_only_day != _today_lbl:
+            self.close_only = False
+            self._auto_close_only_day = ""
+            log_event("INFO", "🌅 Nuevo día local: modo Solo Cerrar por meta diaria reiniciado automáticamente.", user_id=self.user_id)
         if cfg.get("strategy_mode") == "copilot_manual" or self.close_only:
             return
         if time.time() < self._loss_streak_pause_until:
@@ -581,6 +605,7 @@ class TradingBot:
             if max_profit > 0 and today_pnl >= abs(max_profit):
                 if self._daily_profit_hit_day != local_day_key:
                     self._daily_profit_hit_day = local_day_key
+                    self._auto_close_only_day = local_day_key
                     self.close_only = True
                     log_event("TRADE", f"🎯 Meta de ganancia diaria alcanzada (+${today_pnl:.2f} >= +${max_profit:.2f}): activado modo Solo Cerrar.", user_id=self.user_id)
                     send_system_push_alert("🎯 Meta diaria alcanzada", f"PnL hoy +${today_pnl:.2f} USD. Modo Solo Cerrar activado automáticamente.", user_id=self.user_id)
@@ -619,14 +644,19 @@ class TradingBot:
             filled = 0
             order_obj = {}
             deadline = time.time() + maker_timeout
-            while m_oid and time.time() < deadline:
-                await asyncio.sleep(1.5)
-                order_obj = await client.get_order(m_oid)
-                raw_f = next((order_obj.get(k) for k in ("fill_count_fp", "fill_count", "filled_count") if order_obj.get(k) not in (None, "")), 0)
-                filled = int(float(raw_f or 0))
-                st_m = str(order_obj.get("status") or "").lower()
-                if filled >= contracts or st_m in ("executed", "canceled"):
-                    break
+            try:
+                while m_oid and time.time() < deadline:
+                    await asyncio.sleep(1.5)
+                    order_obj = await client.get_order(m_oid)
+                    raw_f = next((order_obj.get(k) for k in ("fill_count_fp", "fill_count", "filled_count") if order_obj.get(k) not in (None, "")), 0)
+                    filled = int(float(raw_f or 0))
+                    st_m = str(order_obj.get("status") or "").lower()
+                    if filled >= contracts or st_m in ("executed", "canceled"):
+                        break
+            except asyncio.CancelledError:
+                if m_oid:
+                    await client.cancel_order(m_oid)
+                raise
             if m_oid and filled < contracts:
                 await client.cancel_order(m_oid)
             if filled <= 0:
@@ -716,7 +746,7 @@ class TradingBot:
                         pos.pop("tp_order_id", None)
                         save_position(
                             cfg["mode"], ticker, side, entry, contracts - filled_m,
-                            user_id=self.user_id, trail_armed=bool(pos.get("trail_armed")), be_armed=bool(pos.get("be_armed")),
+                            user_id=self.user_id, trail_armed=bool(pos.get("trail_armed")), be_armed=bool(pos.get("be_armed")), is_external=bool(pos.get("external")),
                         )
                     record_trade(
                         mode=cfg["mode"], ticker=ticker, side=f"{side} (TP)", contracts=filled_m,
@@ -766,7 +796,7 @@ class TradingBot:
             save_position(
                 cfg["mode"], ticker, side, entry, contracts, user_id=self.user_id,
                 tp_order_id=pos.get("tp_order_id", ""), tp_price=pos.get("tp_price", 0),
-                trail_armed=True, be_armed=True,
+                trail_armed=True, be_armed=True, is_external=bool(pos.get("external")),
             )
             log_event("INFO", f"Trailing Stop activado en {ticker} (+{diff}¢): asegurando piso en +6¢ ({entry + 6}¢).", user_id=self.user_id)
         elif diff >= 8 and not pos.get("be_armed"):
@@ -774,13 +804,13 @@ class TradingBot:
             save_position(
                 cfg["mode"], ticker, side, entry, contracts, user_id=self.user_id,
                 tp_order_id=pos.get("tp_order_id", ""), tp_price=pos.get("tp_price", 0),
-                trail_armed=bool(pos.get("trail_armed")), be_armed=True,
+                trail_armed=bool(pos.get("trail_armed")), be_armed=True, is_external=bool(pos.get("external")),
             )
             log_event("INFO", f"Break-Even activado en {ticker} (+{diff}¢): protegiendo entrada @ {entry}¢.", user_id=self.user_id)
 
         trail_hit = bool(pos.get("trail_armed")) and diff <= 6
         be_hit = bool(pos.get("be_armed")) and not pos.get("trail_armed") and diff <= 1
-        if tp > 0 and diff >= tp and current_bid < 95:
+        if tp > 0 and diff >= tp:
             trigger = "TP"
         elif trail_hit:
             trigger = "TRAIL"
@@ -847,6 +877,7 @@ class TradingBot:
                 cfg["mode"], ticker, side, entry, contracts - filled, user_id=self.user_id,
                 tp_order_id=pos.get("tp_order_id", ""), tp_price=pos.get("tp_price", 0),
                 trail_armed=bool(pos.get("trail_armed")), be_armed=bool(pos.get("be_armed")),
+                is_external=bool(pos.get("external")),
             )
 
         exec_cents = _parse_fill_price_cents(order_obj.get("average_fill_price"), side, current_bid)

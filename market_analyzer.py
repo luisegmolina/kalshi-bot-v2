@@ -158,13 +158,21 @@ def _ema(values: list[float], period: int) -> float:
 def _rsi(closes: list[float], period: int = 14) -> float:
     if len(closes) < period + 1:
         return 50.0
-    gains, losses = [], []
+    avg_gain = 0.0
+    avg_loss = 0.0
     for i in range(1, len(closes)):
         diff = closes[i] - closes[i - 1]
-        gains.append(max(diff, 0.0))
-        losses.append(max(-diff, 0.0))
-    avg_gain = sum(gains[-period:]) / period
-    avg_loss = sum(losses[-period:]) / period
+        g = max(diff, 0.0)
+        l = max(-diff, 0.0)
+        if i <= period:
+            avg_gain += g
+            avg_loss += l
+            if i == period:
+                avg_gain /= period
+                avg_loss /= period
+        else:
+            avg_gain = (avg_gain * (period - 1) + g) / period
+            avg_loss = (avg_loss * (period - 1) + l) / period
     if avg_loss == 0:
         return 50.0 if avg_gain == 0 else 100.0
     rs = avg_gain / avg_loss
@@ -548,7 +556,7 @@ async def analyze_market(
             elif best_edge < effective_min_edge:
                 decision = "wait"
                 reason = (
-                    f"Sin ventaja +EV suficiente (YES {edge_yes:+.1f}¢ / NO {edge_no:+.1f}¢ < +{min_edge:.0f}¢). "
+                    f"Sin ventaja +EV suficiente (YES {edge_yes:+.1f}¢ / NO {edge_no:+.1f}¢ < +{effective_min_edge:.0f}¢). "
                     f"Régimen: {regime}."
                 )
             elif confluence_score < 3:
@@ -800,6 +808,12 @@ async def analyze_market(
         if decision in ("yes", "no") and selected_spread > max_spread:
             decision = "wait"
             reason = f"Señal descartada: spread {selected_spread}¢ supera {max_spread}¢."
+        if decision in ("yes", "no") and strategy not in ("manual", "copilot_manual"):
+            c_min_p = int(cfg.get("min_price_cents", 1))
+            c_max_p = int(cfg.get("max_price_cents", 99))
+            if not (c_min_p <= int(chosen_ask) <= c_max_p):
+                decision = "wait"
+                reason = f"Señal descartada: Ask {chosen_ask}¢ fuera de rango ({c_min_p}¢–{c_max_p}¢)."
 
     # Sin strike verificable no existe una probabilidad binaria defendible.
     # Tampoco se opera si falta el ask del lado elegido.

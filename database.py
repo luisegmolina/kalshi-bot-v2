@@ -519,11 +519,17 @@ def record_trade(
     _send_web_push_all(mode, ticker, side, contracts, price_cents, cost_usd, reason, user_id=user_id)
 
 
-def get_recent_trades(limit: int = 25, user_id: int = 1) -> list:
+def get_recent_trades(limit: int = 25, user_id: int = 1, mode: str = None) -> list:
     with _conn() as conn:
-        rows = conn.execute(
-            "SELECT * FROM trades WHERE user_id = ? ORDER BY id DESC LIMIT ?", (int(user_id), limit)
-        ).fetchall()
+        if mode:
+            rows = conn.execute(
+                "SELECT * FROM trades WHERE user_id = ? AND LOWER(mode) = LOWER(?) ORDER BY id DESC LIMIT ?",
+                (int(user_id), mode, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM trades WHERE user_id = ? ORDER BY id DESC LIMIT ?", (int(user_id), limit)
+            ).fetchall()
         return [dict(r) for r in rows]
 
 

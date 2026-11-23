@@ -2159,6 +2159,8 @@
         const seen = {};
         st.markers.forEach(function (m) { seen[m.key] = true; });
         data.trades.forEach(function (t) {
+          if (String(t.side || "").indexOf("(") !== -1) return;
+          if (st.asset && String(t.ticker || "").toUpperCase().indexOf(st.asset) === -1) return;
           const key = t.client_order_id || (t.created_at + "|" + t.ticker);
           if (seen[key]) return;
           const ts = Date.parse(String(t.created_at).replace(" ", "T") + "Z");
@@ -2604,8 +2606,9 @@
 
     function actualizarAuditoriaYAlertas(trades) {
       if (!Array.isArray(trades)) return;
+      const entries = trades.filter(t => !String(t.side || "").includes("("));
       let yesCnt = 0, noCnt = 0, totalCost = 0, sumCents = 0;
-      trades.forEach(t => {
+      entries.forEach(t => {
         if (String(t.side || "").toLowerCase().startsWith("yes")) yesCnt++; else noCnt++;
         totalCost += Number(t.cost_usd || 0);
         sumCents += Number(t.price_cents || 0);
@@ -2614,10 +2617,10 @@
       const elYN = document.getElementById("statYesNo");
       const elC = document.getElementById("statTotalCost");
       const elA = document.getElementById("statAvgCents");
-      if (elT) elT.textContent = String(trades.length);
+      if (elT) elT.textContent = String(entries.length);
       if (elYN) elYN.textContent = yesCnt + " / " + noCnt;
       if (elC) elC.textContent = "$" + totalCost.toFixed(2);
-      if (elA) elA.textContent = trades.length ? (sumCents / trades.length).toFixed(1) + "¢" : "--¢";
+      if (elA) elA.textContent = entries.length ? (sumCents / entries.length).toFixed(1) + "¢" : "--¢";
 
       if (trades.length > 0) {
         const latest = trades[0];
@@ -2712,7 +2715,7 @@
             if (btnEl) { btnEl.disabled = false; btnEl.textContent = "✕ Cerrar"; }
           }
         } catch (e) {
-          if (typeof showToast === "function") showToast("Error de red al cerrar.");
+          if (typeof showToast === "function") showToast("Error de red al cerrar.", true);
           if (btnEl) { btnEl.disabled = false; btnEl.textContent = "✕ Cerrar"; }
         }
       };
@@ -2784,10 +2787,10 @@
             const strats = Array.isArray(a.by_strategy) ? a.by_strategy : [];
             const hours = Array.isArray(a.by_hour) ? a.by_hour : [];
             const sHtml = strats.length
-              ? strats.map(s => `<div class="flex items-center justify-between py-1 border-b border-white/5"><span>${s.name} <span class="text-slate-500">(${s.wins}/${s.trades})</span></span><span class="font-mono font-bold ${s.pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmt(s.pnl)}</span></div>`).join("")
+              ? strats.map(s => `<div class="flex items-center justify-between py-1 border-b border-white/5"><span>${escHtml(s.name)} <span class="text-slate-500">(${s.wins}/${s.trades})</span></span><span class="font-mono font-bold ${s.pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmt(s.pnl)}</span></div>`).join("")
               : '<div class="text-slate-500 py-1">Sin cierres por estrategia todavía.</div>';
             const hHtml = hours.length
-              ? hours.map(h => `<div class="flex items-center justify-between py-1 border-b border-white/5"><span class="font-mono">${h.hour} <span class="text-slate-500">(${h.wins}/${h.trades})</span></span><span class="font-mono font-bold ${h.pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmt(h.pnl)}</span></div>`).join("")
+              ? hours.map(h => `<div class="flex items-center justify-between py-1 border-b border-white/5"><span class="font-mono">${escHtml(h.hour)} <span class="text-slate-500">(${h.wins}/${h.trades})</span></span><span class="font-mono font-bold ${h.pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmt(h.pnl)}</span></div>`).join("")
               : '<div class="text-slate-500 py-1">Sin cierres por hora todavía.</div>';
             bd.innerHTML =
               '<div class="rounded-xl bg-slate-950/60 border border-white/10 p-3"><div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-1.5">🧠 Rendimiento por Estrategia</div>' + sHtml + '</div>' +
@@ -5126,7 +5129,7 @@
           ordList.innerHTML = orders.map(o => `
             <div class="flex items-center justify-between gap-2 rounded-xl bg-slate-900/90 border border-white/10 px-3 py-1.5">
               <span class="font-mono text-slate-200">${String(o.action || "").toUpperCase()} ${o.count}x ${String(o.side || "").toUpperCase()} @ ${o.price}¢ <span class="text-slate-500">${o.ticker}</span></span>
-              <button type="button" onclick="window._cancelOneOrder('${o.order_id}')" class="px-2 py-0.5 rounded-md bg-rose-500/20 hover:bg-rose-500/40 text-rose-300 text-[11px] font-bold cursor-pointer">✕</button>
+              <button type="button" onclick="window._cancelOneOrder('${escHtml(o.order_id)}')" class="px-2 py-0.5 rounded-md bg-rose-500/20 hover:bg-rose-500/40 text-rose-300 text-[11px] font-bold cursor-pointer">✕</button>
             </div>
           `).join("");
         }
@@ -5196,7 +5199,8 @@
           const isEndgC = data.strategy_mode === "endgame_safe";
           const warnTpC = cfgTpC > 0 ? Math.max(10, cfgTpC - 2) : 14;
           const warnSlC = cfgSlC > 0 ? cfgSlC : (isEndgC ? 0 : 12);
-          const flipped = (isYes && a.decision === "no") || (!isYes && a.decision === "yes");
+          const sameMdC = Boolean(data.running && md.ticker && curPos.ticker === md.ticker);
+          const flipped = sameMdC && ((isYes && a.decision === "no") || (!isYes && a.decision === "yes"));
           const shouldExit = flipped || (!isEndgC && diff >= warnTpC) || (warnSlC > 0 && diff <= -warnSlC);
 
           if (pnlEl && pnlUsd !== null) {
