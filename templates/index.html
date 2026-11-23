@@ -63,6 +63,18 @@
     @keyframes flashDown { 0% { color: #fb7185; text-shadow: 0 0 12px rgba(251,113,133,.8); } 100% { color: inherit; text-shadow: none; } }
     .flash-up { animation: flashUp .6s ease-out; }
     .flash-down { animation: flashDown .6s ease-out; }
+    @keyframes legalTickerScroll {
+      0% { transform: translateX(0); }
+      100% { transform: translateX(-50%); }
+    }
+    .legal-ticker-track {
+      display: flex;
+      width: max-content;
+      animation: legalTickerScroll 32s linear infinite;
+    }
+    .legal-ticker-wrap:hover .legal-ticker-track {
+      animation-play-state: paused;
+    }
   </style>
   <meta name="theme-color" content="#04070f" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -72,6 +84,19 @@
 </head>
 <body class="min-h-screen text-slate-100 p-4 sm:p-6 lg:p-8" style="background: radial-gradient(1100px 500px at 15% -10%, rgba(16,185,129,.14), transparent 60%), radial-gradient(900px 500px at 90% 0%, rgba(14,165,233,.14), transparent 55%), radial-gradient(700px 500px at 50% 110%, rgba(245,158,11,.08), transparent 60%), #04070f;">
   <div class="max-w-6xl mx-auto space-y-5 sm:space-y-6">
+    <!-- Aviso Legal / Cinta de Noticias -->
+    <div id="legalRiskBanner" class="legal-ticker-wrap flex items-center overflow-hidden rounded-xl border border-amber-400/35 bg-gradient-to-r from-rose-950/85 via-amber-950/75 to-rose-950/85 px-2.5 py-1.5 text-[11px] text-amber-100 shadow-md">
+      <span class="shrink-0 mr-2.5 px-2 py-0.5 rounded-md bg-amber-400/20 border border-amber-400/40 text-amber-300 font-bold text-[10px] tracking-wider uppercase">
+        ⚠️ Aviso
+      </span>
+      <div class="relative flex-1 overflow-hidden whitespace-nowrap">
+        <div class="legal-ticker-track">
+          <span class="pr-16 font-medium">⚠️ AVISO IMPORTANTE · USE ESTA WEB BAJO SU PROPIO RIESGO — No nos hacemos responsables por el uso de esta plataforma ni por pérdidas económicas, fallos técnicos, desconexiones, errores de ejecución o decisiones de trading. El trading automatizado y manual conlleva alto riesgo de pérdida total del capital invertido y no constituye asesoría financiera.</span>
+          <span class="pr-16 font-medium" aria-hidden="true">⚠️ AVISO IMPORTANTE · USE ESTA WEB BAJO SU PROPIO RIESGO — No nos hacemos responsables por el uso de esta plataforma ni por pérdidas económicas, fallos técnicos, desconexiones, errores de ejecución o decisiones de trading. El trading automatizado y manual conlleva alto riesgo de pérdida total del capital invertido y no constituye asesoría financiera.</span>
+        </div>
+      </div>
+    </div>
+
 <!-- SAAS_USER_BAR -->
     <div class="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/10 bg-slate-950/75 px-4 py-2 text-xs">
       <div class="flex flex-wrap items-center gap-2">
