@@ -1113,7 +1113,7 @@ async def api_manual_order(request: Request, user: dict = Depends(get_current_us
             "contracts": contracts,
             "filled": filled,
             "tp_cents": tp_placed,
-            "cost_usd": round((contracts * int(price)) / 100.0, 2),
+            "cost_usd": round((filled * int(price)) / 100.0, 2),
         })
     except Exception as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=400)

@@ -709,7 +709,7 @@ class TradingBot:
         raw_filled = next((order_obj.get(k) for k in ("fill_count_fp", "fill_count", "filled_count", "taker_fill_count") if order_obj.get(k) not in (None, "")), 0)
         filled = int(float(raw_filled or 0))
         if filled <= 0:
-            if trigger in ("SL", "BE", "TRAIL"):
+            if trigger in ("SL", "TRAIL"):
                 pos["_sl_retries"] = sl_retries + 1
             now_warn = time.time()
             last_warn = pos.get("_last_exit_warn_ts", 0.0)
