@@ -428,11 +428,8 @@ async def analyze_market(
 
     ctx_60m = _pre_round_context(candles, closes)
     raw_strategy = cfg.get("strategy_mode", "pro_context")
-    endgame_round_winner = (
-        raw_strategy in ("pro_context", "pro_quant", "auto_hybrid", "auto_trend", "auto_reversion")
-        and (1.0 <= float(minutes_left or 0.0) <= 2.5)
-    )
-    strategy = "round_winner" if endgame_round_winner else raw_strategy
+    endgame_round_winner = False
+    strategy = raw_strategy
     rsi_ob = float(cfg.get("rsi_overbought", 72.0))
     rsi_os = float(cfg.get("rsi_oversold", 28.0))
     min_edge = float(cfg.get("min_edge_cents", 5))
@@ -748,16 +745,17 @@ async def analyze_market(
 
     src_tag = f" [BRTI {sources_count}/4 USD]" if sources_count > 0 else ""
 
+    p_dec = 4 if price < 10 else 2
     return {
         "asset": asset,
-        "price": round(price, 2),
-        "ema5": round(ema5, 2),
-        "ema15": round(ema15, 2),
+        "price": round(price, p_dec),
+        "ema5": round(ema5, p_dec),
+        "ema15": round(ema15, p_dec),
         "rsi": round(rsi, 1),
         "chg_3m_pct": round(chg_3m, 2),
         "chg_15m_pct": round(chg_15m, 2),
         "decision": decision,
-        "target_price": round(target_price, 2) if target_price else None,
+        "target_price": round(target_price, p_dec) if target_price else None,
         "reason": f"{reason}{src_tag}",
         "fair_yes_cents": fair_yes_cents,
         "fair_no_cents": fair_no_cents,
@@ -765,7 +763,7 @@ async def analyze_market(
         "edge_no_cents": edge_no,
         "atr_pct": round(atr_pct, 3),
         "bb_pos": round(bb_pos, 1),
-        "vwap": round(vwap, 2),
+        "vwap": round(vwap, p_dec),
         "vol_ratio": round(vol_ratio, 2),
         "regime": regime,
         "confluence_score": confluence_score,

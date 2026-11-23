@@ -73,6 +73,12 @@ async def _pretty_http_exception_handler(request: Request, exc: HTTPException):
 
 
 
+_LOGIN_FAILS: dict[str, list[float]] = {}
+
+def _is_https(request: Request) -> bool:
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").lower()
+    return proto == "https"
+
 def _client_ip(request: Request) -> str:
     xff = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
     if xff:
@@ -143,15 +149,25 @@ async def login_get():
 
 @app.post("/login")
 async def login_post(request: Request, email: str = Form(...), password: str = Form(...)):
+    import time as _t
+    ip = _client_ip(request) or "unknown"
+    now_t = _t.time()
+    recent = [ts for ts in _LOGIN_FAILS.get(ip, []) if now_t - ts < 900]
+    if len(recent) >= 5:
+        record_audit(None, email, "LOGIN_FAIL", details="Bloqueado por demasiados intentos", ip_address=ip)
+        return HTMLResponse(_auth_page("Iniciar Sesión", "/login", "Entrar al Panel", "/register", "¿No tienes cuenta? Regístrate", "Demasiados intentos fallidos. Espera 15 minutos."), status_code=429)
     user = authenticate_user(email, password)
     if not user:
-        record_audit(None, email, "LOGIN_FAIL", details="Credenciales incorrectas", ip_address=_client_ip(request))
+        recent.append(now_t)
+        _LOGIN_FAILS[ip] = recent
+        record_audit(None, email, "LOGIN_FAIL", details="Credenciales incorrectas", ip_address=ip)
         return HTMLResponse(_auth_page("Iniciar Sesión", "/login", "Entrar al Panel", "/register", "¿No tienes cuenta? Regístrate", "Credenciales incorrectas."), status_code=401)
+    _LOGIN_FAILS.pop(ip, None)
     if not int(user.get("is_active") or 0):
         return HTMLResponse(_auth_page("Iniciar Sesión", "/login", "Entrar al Panel", "/register", "¿No tienes cuenta? Regístrate", "Cuenta suspendida. Contacta al administrador."), status_code=403)
-    record_audit(user["id"], user["email"], "LOGIN_OK", details=f"Rol: {user['role']}", ip_address=_client_ip(request))
+    record_audit(user["id"], user["email"], "LOGIN_OK", details=f"Rol: {user['role']}", ip_address=ip)
     resp = RedirectResponse("/", status_code=303)
-    resp.set_cookie("kalshi_session", _sign_session(user["id"]), httponly=True, samesite="lax", max_age=60 * 60 * 24 * 14)
+    resp.set_cookie("kalshi_session", _sign_session(user["id"]), httponly=True, secure=_is_https(request), samesite="lax", max_age=60 * 60 * 24 * 14)
     return resp
 
 
@@ -168,7 +184,7 @@ async def register_post(request: Request, email: str = Form(...), password: str 
         return HTMLResponse(_auth_page("Crear Cuenta", "/register", "Registrarme", "/login", "¿Ya tienes cuenta? Inicia sesión", "Ese correo ya está registrado o la contraseña es muy corta."), status_code=400)
     record_audit(user["id"], user["email"], "REGISTER", details=f"Plan inicial: {plan}", ip_address=_client_ip(request))
     resp = RedirectResponse("/", status_code=303)
-    resp.set_cookie("kalshi_session", _sign_session(user["id"]), httponly=True, samesite="lax", max_age=60 * 60 * 24 * 14)
+    resp.set_cookie("kalshi_session", _sign_session(user["id"]), httponly=True, secure=_is_https(request), samesite="lax", max_age=60 * 60 * 24 * 14)
     return resp
 
 
@@ -556,6 +572,9 @@ async def update_config(
         "maker_entry": maker_entry, "maker_timeout_sec": maker_timeout_sec,
         "trade_start_hour": trade_start_hour, "trade_end_hour": trade_end_hour,
     }, user_id=user["id"])
+    from database import get_open_positions as _get_open_pos
+    _COPILOT_CACHE.pop(user["id"], None)
+    bot_manager.get_bot(user["id"]).open_positions = _get_open_pos(mode, user_id=user["id"])
     record_audit(
         user["id"],
         user["email"],
@@ -613,6 +632,7 @@ async def api_switch_series(request: Request, user: dict = Depends(get_current_u
     b.last_analysis = None
     b.last_market_data = {}
     b.last_market_info = f"Cambiando mercado a {series}..."
+    b._last_kalshi_import_sync = 0.0
     record_audit(uid, user["email"], "SERIES_SWITCH", target=series, details=f"Cambio rápido desde Terminal a {series}", ip_address=_client_ip(request))
     return JSONResponse({"ok": True, "series_ticker": series})
 
@@ -985,7 +1005,10 @@ def _record_manual_db(uid: int, level: str, message: str, trade_row: dict = None
                     add_ct = int(pos_row["contracts"])
                     px = int(pos_row["entry_cents"])
 
-                    if "user_id" in pcols:
+                    p_mode = str(pos_row.get("mode") or "demo")
+                    if "user_id" in pcols and "mode" in pcols:
+                        existing = conn.execute(f"SELECT * FROM {pos_table} WHERE user_id = ? AND mode = ? AND ticker = ?", (uid, p_mode, tk)).fetchone()
+                    elif "user_id" in pcols:
                         existing = conn.execute(f"SELECT * FROM {pos_table} WHERE user_id = ? AND ticker = ?", (uid, tk)).fetchone()
                     else:
                         existing = conn.execute(f"SELECT * FROM {pos_table} WHERE ticker = ?", (tk,)).fetchone()
@@ -995,7 +1018,9 @@ def _record_manual_db(uid: int, level: str, message: str, trade_row: dict = None
                         old_px = int(existing["entry_cents"])
                         new_ct = old_ct + add_ct
                         avg_px = int(round((old_ct * old_px + add_ct * px) / max(1, new_ct)))
-                        if "user_id" in pcols:
+                        if "user_id" in pcols and "mode" in pcols:
+                            conn.execute(f"UPDATE {pos_table} SET contracts = ?, entry_cents = ?, updated_at = ? WHERE user_id = ? AND mode = ? AND ticker = ?", (new_ct, avg_px, now, uid, p_mode, tk))
+                        elif "user_id" in pcols:
                             conn.execute(f"UPDATE {pos_table} SET contracts = ?, entry_cents = ? WHERE user_id = ? AND ticker = ?", (new_ct, avg_px, uid, tk))
                         else:
                             conn.execute(f"UPDATE {pos_table} SET contracts = ?, entry_cents = ? WHERE ticker = ?", (new_ct, avg_px, tk))
@@ -1069,24 +1094,13 @@ async def api_manual_order(request: Request, user: dict = Depends(get_current_us
             return JSONResponse({"ok": False, "error": "No hay mercado activo disponible."}, status_code=404)
         ticker = mkt["ticker"]
 
-        # Leer precios reales (soporta orderbook y orderbook_fp + fallback del bot)
+        # Leer precios reales (soporta orderbook y orderbook_fp + validación 1..99)
         raw_ob = await client._request("GET", f"/trade-api/v2/markets/{ticker}/orderbook?depth=5")
-        ob_data = (raw_ob or {}).get("orderbook") or (raw_ob or {}).get("orderbook_fp") or raw_ob or {}
-
-        def _best_bid(arr):
-            best = None
-            for item in (arr or []):
-                if isinstance(item, (list, tuple)) and len(item) >= 2 and float(item[1]) > 0:
-                    p = float(item[0])
-                    pc = int(round(p * 100)) if p <= 1.0 else int(round(p))
-                    if best is None or pc > best:
-                        best = pc
-            return best
-
+        ob_s = KalshiClient.parse_orderbook_summary(raw_ob, top_n=3)
         _raw_md = getattr(bot_manager.get_bot(user["id"]), "last_market_data", None) or {}
         bot_md = _raw_md if _raw_md.get("ticker") == ticker else {}
-        best_yes_bid = _best_bid(ob_data.get("yes") or ob_data.get("yes_dollars")) or bot_md.get("yes_bid") or mkt.get("yes_bid")
-        best_no_bid = _best_bid(ob_data.get("no") or ob_data.get("no_dollars")) or bot_md.get("no_bid") or mkt.get("no_bid")
+        best_yes_bid = ob_s["yes_bid"] or bot_md.get("yes_bid") or mkt.get("yes_bid")
+        best_no_bid = ob_s["no_bid"] or bot_md.get("no_bid") or mkt.get("no_bid")
 
         bot_inst = bot_manager.get_bot(user["id"])
         prev_pos = bot_inst.open_positions.get(ticker)

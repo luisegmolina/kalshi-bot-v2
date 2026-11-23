@@ -90,8 +90,8 @@
 </head>
 <body class="min-h-screen text-slate-100 p-2 sm:p-5 lg:p-7" style="background: radial-gradient(1100px 500px at 15% -10%, rgba(16,185,129,.14), transparent 60%), radial-gradient(900px 500px at 90% 0%, rgba(14,165,233,.14), transparent 55%), radial-gradient(700px 500px at 50% 110%, rgba(245,158,11,.08), transparent 60%), #04070f;">
   <div id="mainAppContainer" class="max-w-[1440px] mx-auto space-y-2 sm:space-y-4">
-    <!-- Barra Superior de Señal en Vivo (Reemplazo del aviso) -->
-    <div id="topSignalBanner" onclick="jumpToRadar()" title="Toca para ir a la Terminal de Trading" class="flex items-center justify-between gap-2 overflow-hidden rounded-xl border border-amber-400/40 bg-slate-950/90 px-3 py-2 text-xs font-semibold shadow-md transition-all cursor-pointer text-amber-300">
+    <!-- Barra Superior de Señal en Vivo (Fija siempre visible al hacer scroll) -->
+    <div id="topSignalBanner" onclick="jumpToRadar()" title="Toca para ir a la Terminal de Trading" class="sticky top-1 z-40 backdrop-blur-xl flex items-center justify-between gap-2 overflow-hidden rounded-xl border border-amber-400/40 bg-slate-950/95 px-3 py-2 text-xs font-semibold shadow-lg transition-all cursor-pointer text-amber-300">
       <div class="flex items-center gap-2 min-w-0">
         <span id="topSignalDot" class="h-2.5 w-2.5 rounded-full bg-amber-400 animate-pulse shrink-0"></span>
         <span id="topSignalBadge" class="font-display font-black tracking-wide uppercase text-xs sm:text-sm shrink-0">⏳ ESPERA</span>
@@ -227,7 +227,7 @@
     </section>
 
         <!-- Barra de Pestañas -->
-    <nav id="mainTabs" class="sticky top-2 z-30 rounded-2xl border border-white/10 bg-slate-950/85 backdrop-blur-xl p-1.5 shadow-xl shadow-black/50 grid grid-cols-4 gap-1">
+    <nav id="mainTabs" class="sticky top-[46px] z-30 rounded-2xl border border-white/10 bg-slate-950/85 backdrop-blur-xl p-1.5 shadow-xl shadow-black/50 grid grid-cols-4 gap-1">
       <button type="button" data-tab="panel" onclick="switchTab('panel')" class="tab-btn flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-semibold transition cursor-pointer">
         <span>📊</span><span>Panel</span>
       </button>
@@ -851,6 +851,7 @@
 
     <footer class="text-center pt-2 pb-4">
       <p class="text-[11px] text-slate-500">Panel privado · No compartas tu API Key ni tu clave privada · Los datos se actualizan cada 2 segundos</p>
+      <p class="text-[10px] text-amber-300/75 mt-1">⚠️ Use bajo su propio riesgo · No nos hacemos responsables por pérdidas financieras, fallos técnicos ni decisiones de trading.</p>
       <p class="text-[11px] text-slate-600 mt-1">Kalshi Quant Pro v{{ app_version | default('3.0') }}</p>
     </footer>
 
@@ -1558,15 +1559,16 @@
       cur.c = price;
       cur.ticks = (cur.ticks || 0) + 1;
 
+      const pDec = Math.abs(price) < 10 ? 4 : 2;
       const priceEl = document.getElementById("qLiveBtcPrice");
       if (priceEl) {
-        priceEl.textContent = "$" + price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        priceEl.textContent = "$" + price.toLocaleString("en-US", { minimumFractionDigits: pDec, maximumFractionDigits: pDec });
       }
       const deltaEl = document.getElementById("qLiveDelta");
       if (deltaEl && st.target != null) {
         const diff = price - st.target;
         const up = diff >= 0;
-        deltaEl.textContent = (up ? "▲ +" : "▼ -") + "$" + Math.abs(diff).toFixed(2) + " vs Target";
+        deltaEl.textContent = (up ? "▲ +" : "▼ -") + "$" + Math.abs(diff).toFixed(pDec) + " vs Target";
         deltaEl.className = "text-sm font-mono font-semibold tabular-nums " + (up ? "text-emerald-400" : "text-rose-400");
       }
     }
@@ -1832,7 +1834,7 @@
             ctx.font = "9px ui-sans-serif, system-ui, sans-serif";
             ctx.fillStyle = "rgba(148,163,184,0.6)";
             ctx.textAlign = "left";
-            ctx.fillText("Vol (BTC)", padL + 2, volTop + 9);
+            ctx.fillText("Vol (" + st.asset + ")", padL + 2, volTop + 9);
             vis.forEach(function (c, i) {
               const up = c.c >= c.o;
               const bh = Math.max(1, ((c.v || 0) / maxV) * (volH - 12));
@@ -2307,17 +2309,21 @@
             posBox.innerHTML = data.open_positions.map((pos) => {
               const isYes = String(pos.side).toLowerCase() === "yes";
               const pill = isYes ? "bg-emerald-500/15 text-emerald-300" : "bg-rose-500/15 text-rose-300";
-              return '<div class="rounded-2xl bg-slate-950/75 border border-white/10 p-3.5 flex items-center justify-between gap-2">' +
-                '<div><div class="font-mono font-bold text-slate-200">' + escHtml(pos.ticker) + '</div>' +
-                '<div class="text-slate-400 mt-1">Entrada: <strong class="text-white">' + escHtml(pos.entry_cents) + '¢</strong> · ' + escHtml(pos.contracts) + ' ct</div></div>' +
-                '<span class="px-2.5 py-1 rounded-full text-[11px] font-bold ' + pill + '">' + escHtml(String(pos.side).toUpperCase()) + '</span></div>';
+              const safeTk = escHtml(pos.ticker).replace(/'/g, "");
+              return '<div class="rounded-2xl bg-slate-950/75 border border-white/10 p-3 flex items-center justify-between gap-2">' +
+                '<div class="min-w-0"><div class="font-mono font-bold text-slate-200 truncate">' + escHtml(pos.ticker) + '</div>' +
+                '<div class="text-slate-400 mt-0.5">Entrada: <strong class="text-white">' + escHtml(pos.entry_cents) + '¢</strong> · ' + escHtml(pos.contracts) + ' ct</div></div>' +
+                '<div class="flex items-center gap-1.5 shrink-0">' +
+                '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold ' + pill + '">' + escHtml(String(pos.side).toUpperCase()) + '</span>' +
+                '<button type="button" onclick="window.cerrarPosicionManual(\'' + safeTk + '\', this)" class="btn-flatten-pro px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 border border-rose-400/30 text-[11px] font-bold transition cursor-pointer">✕ Cerrar</button>' +
+                '</div></div>';
             }).join("");
           }
         }
 
         actualizarGraficaQuant(data);
 
-        // Sincronización en vivo del cartel superior de señal
+        // Sincronización en vivo del cartel superior de señal (sticky permanente)
         const sBan = document.getElementById("topSignalBanner");
         const sDot = document.getElementById("topSignalDot");
         const sBad = document.getElementById("topSignalBadge");
@@ -2326,36 +2332,56 @@
           const a = data.analysis || {};
           const dec = a.decision || "wait";
           const openPos = Array.isArray(data.open_positions) ? data.open_positions : [];
-          const curPos = openPos.find(p => p.ticker === (data.market_data?.ticker)) || openPos[0] || null;
+          const mdTk = data.market_data?.ticker || "";
+          const curPos = openPos.find(p => p.ticker === mdTk) || openPos[0] || null;
+          const sameTk = Boolean(curPos && mdTk && curPos.ticker === mdTk);
 
           let isExitUrgent = false;
-          let exitDiff = 0;
+          let exitDiff = null;
+          let exitWhy = "";
           if (curPos) {
             const isYes = String(curPos.side).toLowerCase() === "yes";
-            const curBid = isYes ? (data.market_data?.yes_bid) : (data.market_data?.no_bid);
+            const curBid = sameTk ? (isYes ? data.market_data?.yes_bid : data.market_data?.no_bid) : null;
             if (curBid != null) exitDiff = curBid - Number(curPos.entry_cents || 0);
-            if ((isYes && dec === "no") || (!isYes && dec === "yes") || exitDiff <= -10) {
+            const flipped = sameTk && ((isYes && dec === "no") || (!isYes && dec === "yes"));
+            if (exitDiff !== null && exitDiff >= 14) {
               isExitUrgent = true;
+              exitWhy = `Profit +${exitDiff}¢ disponible · Asegura ganancia`;
+            } else if (flipped) {
+              isExitUrgent = true;
+              exitWhy = "Señal contraria detectada";
+            } else if (exitDiff !== null && exitDiff <= -10) {
+              isExitUrgent = true;
+              exitWhy = `Caída ${exitDiff}¢ · Protege tu capital`;
             }
           }
 
+          const baseSticky = "sticky top-1 z-40 backdrop-blur-xl flex items-center justify-between gap-2 overflow-hidden rounded-xl border px-3 py-2 text-xs font-semibold transition-all cursor-pointer ";
           if (isExitUrgent) {
-            sBan.className = "flex items-center justify-between gap-2 overflow-hidden rounded-xl border border-rose-500 bg-rose-950/90 px-3 py-2 text-xs font-semibold shadow-lg shadow-rose-950/50 transition-all cursor-pointer text-white animate-pulse";
+            sBan.className = baseSticky + "border-rose-500 bg-rose-950/95 shadow-lg shadow-rose-950/60 text-white animate-pulse";
             sDot.className = "h-2.5 w-2.5 rounded-full bg-rose-400 animate-ping shrink-0";
             sBad.textContent = "🚨 SAL AHORA";
-            if (sRea) sRea.textContent = (curPos ? (String(curPos.side).toUpperCase() + " x" + curPos.contracts) : "") + " | Señal contraria / riesgo detectado";
+            if (sRea) sRea.textContent = (curPos ? (String(curPos.side).toUpperCase() + " x" + curPos.contracts + " · ") : "") + exitWhy;
+          } else if (curPos) {
+            const isYes = String(curPos.side).toLowerCase() === "yes";
+            const diffTxt = exitDiff !== null ? ` (${exitDiff >= 0 ? "+" : ""}${exitDiff}¢)` : "";
+            const radarTag = dec === "yes" ? " · Radar UP" : (dec === "no" ? " · Radar DOWN" : "");
+            sBan.className = baseSticky + "border-amber-400/60 bg-amber-950/90 shadow-md text-amber-200";
+            sDot.className = "h-2.5 w-2.5 rounded-full bg-amber-400 animate-pulse shrink-0";
+            sBad.textContent = `⚠️ ACTIVA · ${isYes ? "UP" : "DOWN"} x${curPos.contracts}`;
+            if (sRea) sRea.textContent = `Entrada ${curPos.entry_cents}¢${diffTxt}${radarTag}`;
           } else if (dec === "yes") {
-            sBan.className = "flex items-center justify-between gap-2 overflow-hidden rounded-xl border border-emerald-400/60 bg-emerald-950/90 px-3 py-2 text-xs font-semibold shadow-md shadow-emerald-950/40 transition-all cursor-pointer text-emerald-300";
+            sBan.className = baseSticky + "border-emerald-400/60 bg-emerald-950/95 shadow-md shadow-emerald-950/40 text-emerald-300";
             sDot.className = "h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0";
             sBad.textContent = "🟢 UP (SUBE)";
             if (sRea) sRea.textContent = a.reason || "Ventaja matemática +EV alcista";
           } else if (dec === "no") {
-            sBan.className = "flex items-center justify-between gap-2 overflow-hidden rounded-xl border border-rose-400/60 bg-rose-950/90 px-3 py-2 text-xs font-semibold shadow-md shadow-rose-950/40 transition-all cursor-pointer text-rose-300";
+            sBan.className = baseSticky + "border-rose-400/60 bg-rose-950/95 shadow-md shadow-rose-950/40 text-rose-300";
             sDot.className = "h-2.5 w-2.5 rounded-full bg-rose-400 animate-pulse shrink-0";
             sBad.textContent = "🔴 DOWN (BAJA)";
             if (sRea) sRea.textContent = a.reason || "Ventaja matemática +EV bajista";
           } else {
-            sBan.className = "flex items-center justify-between gap-2 overflow-hidden rounded-xl border border-amber-400/40 bg-slate-950/90 px-3 py-2 text-xs font-semibold shadow-md transition-all cursor-pointer text-amber-300";
+            sBan.className = baseSticky + "border-amber-400/40 bg-slate-950/95 shadow-md text-amber-300";
             sDot.className = "h-2.5 w-2.5 rounded-full bg-amber-400 animate-pulse shrink-0";
             sBad.textContent = "⏳ ESPERA";
             if (sRea) sRea.textContent = a.reason || "Analizando mercado en vivo...";
@@ -2757,14 +2783,6 @@
       }
 
       refreshAnalytics();
-      let _attachingFlatten = false;
-      const _flattenObs = new MutationObserver(() => {
-        if (_attachingFlatten) return;
-        _attachingFlatten = true;
-        try { attachFlattenButtons(); } finally { _attachingFlatten = false; }
-      });
-      _flattenObs.observe(document.body, { childList: true, subtree: true });
-      attachFlattenButtons();
       setInterval(refreshAnalytics, 8000);
     })();
   </script>

@@ -412,7 +412,7 @@ class TradingBot:
                 log_event("WARN", "Suscripción vencida o cuenta suspendida. Bot detenido automáticamente.", user_id=self.user_id)
                 break
             cfg = get_config(self.user_id)
-            interval = max(1, int(cfg.get("poll_interval_sec", 5)))
+            interval = max(3, int(cfg.get("poll_interval_sec", 5)))
             try:
                 await self._tick(cfg)
                 errors = 0
@@ -534,12 +534,8 @@ class TradingBot:
             eff_min_left = min(float(cfg["min_minutes_left"]), 1.0)
             eff_max_left = max(float(cfg["max_minutes_left"]), 14.5)
         else:
-            in_endgame_rw = (
-                strat_cur in ("pro_context", "pro_quant", "auto_hybrid", "auto_trend", "auto_reversion")
-                and (1.0 <= float(minutes_left or 0.0) <= 2.5)
-            )
-            eff_min_left = min(float(cfg["min_minutes_left"]), 1.0) if in_endgame_rw else float(cfg["min_minutes_left"])
-            eff_max_left = max(float(cfg["max_minutes_left"]), 2.5) if in_endgame_rw else float(cfg["max_minutes_left"])
+            eff_min_left = float(cfg["min_minutes_left"])
+            eff_max_left = float(cfg["max_minutes_left"])
         if not (eff_min_left <= minutes_left <= eff_max_left):
             return
         if ticker in self.open_positions:
@@ -770,7 +766,7 @@ class TradingBot:
             log_event("INFO", f"Break-Even activado en {ticker} (+{diff}¢): protegiendo entrada @ {entry}¢.", user_id=self.user_id)
 
         trail_hit = bool(pos.get("trail_armed")) and diff <= 6
-        be_hit = bool(pos.get("be_armed")) and not pos.get("trail_armed") and (0 <= diff <= 1)
+        be_hit = bool(pos.get("be_armed")) and not pos.get("trail_armed") and diff <= 1
         if tp > 0 and diff >= tp and current_bid < 95:
             trigger = "TP"
         elif trail_hit:
@@ -782,12 +778,15 @@ class TradingBot:
         else:
             trigger = None
 
-        if not trigger or (trigger == "SL" and int(current_bid) <= 2):
+        if not trigger or (trigger in ("SL", "BE") and int(current_bid) <= 2):
             return
 
         if trigger in ("SL", "TRAIL"):
             sl_retries = int(pos.get("_sl_retries", 0))
             eff_slip = min(10, 2 + (sl_retries * 3))
+        elif trigger == "BE":
+            sl_retries = int(pos.get("_sl_retries", 0))
+            eff_slip = 0 if diff >= 0 else min(6, 2 + (sl_retries * 2))
         else:
             sl_retries = 0
             eff_slip = 0
@@ -800,7 +799,7 @@ class TradingBot:
         raw_filled = next((order_obj.get(k) for k in ("fill_count_fp", "fill_count", "filled_count", "taker_fill_count") if order_obj.get(k) not in (None, "")), 0)
         filled = int(float(raw_filled or 0))
         if filled <= 0:
-            if trigger in ("SL", "TRAIL"):
+            if trigger in ("SL", "TRAIL") or (trigger == "BE" and diff < 0):
                 pos["_sl_retries"] = sl_retries + 1
             now_warn = time.time()
             last_warn = pos.get("_last_exit_warn_ts", 0.0)
