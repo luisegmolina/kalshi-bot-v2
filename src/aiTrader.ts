@@ -1,5 +1,6 @@
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 import type { ProbModelResult } from "./probModels.js";
+import { PRESETS_CFG } from "./presets.js";
 
 export const AI_MODEL_NAME = "gemini-4-hydrogen";
 
@@ -29,6 +30,12 @@ export interface AiMarketContext {
   macro_60m_label: string;
   macro_60m_score: number;
   prob_models: ProbModelResult;
+  quant_candidate?: {
+    side: "yes" | "no";
+    edge_cents: number;
+    confluence_score: number;
+    source: string;
+  } | null;
   recent_candles?: Array<{ close: number; high: number; low: number; volume: number }>;
   open_position?: { side: string; entry_cents: number; contracts: number } | null;
 }
@@ -41,15 +48,47 @@ export interface AiPrediction {
   confidence: number;
   fair_prob_yes: number;
   suggested_contracts_mult: number;
+  recommended_tp_cents: number;
+  recommended_sl_cents: number;
+  risk_flags: string[];
   reasoning: string;
   edge_yes_cents: number;
   edge_no_cents: number;
   generated_at: string;
+  latency_ms?: number;
   cached?: boolean;
   error?: string;
 }
 
+export interface AiStrategyRecommendation {
+  ok: boolean;
+  model: string;
+  recommended_preset: string;
+  preset_label: string;
+  confidence: number;
+  market_regime_note: string;
+  reasoning: string;
+  suggested_tweaks: {
+    min_edge_cents?: number;
+    tp_cents?: number;
+    sl_cents?: number;
+    maker_entry?: number;
+  };
+  generated_at: string;
+}
+
 const aiCache = new Map<string, { ts: number; prediction: AiPrediction }>();
+
+function getGeminiClient(): GoogleGenAI {
+  const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+  if (!apiKey) {
+    throw new Error("GEMINI_API_KEY no está configurada en el entorno del servidor.");
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+  });
+}
 
 export function buildMarketPrompt(ctx: AiMarketContext): string {
   const distUsd = ctx.target_price ? ctx.spot_price - ctx.target_price : 0;
@@ -58,6 +97,10 @@ export function buildMarketPrompt(ctx: AiMarketContext): string {
     .slice(-10)
     .map((c, idx) => `t-${10 - idx}:C=${c.close.toFixed(2)},H=${c.high.toFixed(2)},L=${c.low.toFixed(2)},V=${c.volume.toFixed(2)}`)
     .join(" | ");
+
+  const quantLine = ctx.quant_candidate
+    ? `- Señal candidata Quant (${ctx.quant_candidate.source}): ${ctx.quant_candidate.side.toUpperCase()} | Edge +${ctx.quant_candidate.edge_cents.toFixed(1)}c | Confluencia ${ctx.quant_candidate.confluence_score}/5`
+    : "";
 
   return [
     `Eres un trader cuantitativo experto en contratos binarios de 15 minutos en Kalshi (${ctx.series_ticker} · ${ctx.asset}).`,
@@ -71,6 +114,7 @@ export function buildMarketPrompt(ctx: AiMarketContext): string {
     `- Tiempo restante: ${ctx.minutes_left.toFixed(2)} min`,
     `- Libro Kalshi: YES Bid ${ctx.yes_bid ?? "--"}c / Ask ${ctx.yes_ask ?? "--"}c | NO Bid ${ctx.no_bid ?? "--"}c / Ask ${ctx.no_ask ?? "--"}c | Spread ${ctx.spread_cents}c`,
     `- Posición abierta: ${ctx.open_position ? `${ctx.open_position.side.toUpperCase()} x${ctx.open_position.contracts} @ ${ctx.open_position.entry_cents}c` : "Ninguna"}`,
+    quantLine,
     ``,
     `MODELOS CUANTITATIVOS DE PROBABILIDAD YES (fair_prob_yes):`,
     `- Ensemble Adaptativo: ${(ctx.prob_models.ensemble * 100).toFixed(1)}% (confianza modelos: ${ctx.prob_models.model_confidence}%)`,
@@ -88,10 +132,10 @@ export function buildMarketPrompt(ctx: AiMarketContext): string {
     candleTape ? `- Últimas velas 1m: ${candleTape}` : "",
     ``,
     `CRITERIOS DE DECISIÓN:`,
-    `1) Si no hay Target claro, liquidez nula, spread > 8c o la ventaja esperada (+EV tras comisiones) es débil, responde decision="wait".`,
-    `2) Elige "yes" o "no" SOLO si tu probabilidad justa estimada supera claramente el Ask de mercado + comisión taker (~1.7c).`,
-    `3) Sé estricto y disciplinado: espera si hay señales contradictorias o mercado muerto.`,
-    `4) Responde razonamiento conciso en español (máx. 220 caracteres).`,
+    `1) Si no hay Target claro, liquidez nula, spread > 7c o la ventaja esperada (+EV tras comisiones) es débil, responde decision="wait".`,
+    `2) Elige "yes" o "no" SOLO si tu probabilidad justa estimada supera claramente el Ask de mercado + comisión taker (~1.7c) y no estás comprando un pico agotado.`,
+    `3) Recomienda TP Maker óptimo (10–25c, o 0 si conviene liquidar al vencimiento) y SL óptimo (14–24c para evitar whipsaw, o 0 en cierre).`,
+    `4) Incluye 1–3 etiquetas cortas en risk_flags (máx 4 palabras cada una) y un razonamiento conciso en español (máx. 220 caracteres).`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -118,6 +162,19 @@ export function validateAiDecision(rawJson: any, ctx: AiMarketContext): Omit<AiP
   const multRaw = Number(rawJson?.suggested_contracts_mult);
   const suggestedMult = Number.isFinite(multRaw) ? Math.max(0.5, Math.min(1.5, Number(multRaw.toFixed(2)))) : 1.0;
 
+  const tpRaw = Number(rawJson?.recommended_tp_cents);
+  const recommendedTp = Number.isFinite(tpRaw) ? Math.max(0, Math.min(40, Math.round(tpRaw))) : 16;
+
+  const slRaw = Number(rawJson?.recommended_sl_cents);
+  const recommendedSl = Number.isFinite(slRaw) ? Math.max(0, Math.min(40, Math.round(slRaw))) : 18;
+
+  const riskFlags = Array.isArray(rawJson?.risk_flags)
+    ? rawJson.risk_flags
+        .map((x: any) => String(x || "").trim().slice(0, 40))
+        .filter(Boolean)
+        .slice(0, 3)
+    : [];
+
   const fairYesC = fairProbYes * 100;
   const fairNoC = (1 - fairProbYes) * 100;
   const edgeYes = ctx.yes_ask != null ? Number((fairYesC - ctx.yes_ask - kalshiFeeCentsApprox(ctx.yes_ask)).toFixed(1)) : 0;
@@ -140,6 +197,9 @@ export function validateAiDecision(rawJson: any, ctx: AiMarketContext): Omit<AiP
     confidence,
     fair_prob_yes: fairProbYes,
     suggested_contracts_mult: suggestedMult,
+    recommended_tp_cents: recommendedTp,
+    recommended_sl_cents: recommendedSl,
+    risk_flags: riskFlags,
     reasoning: reasoning.slice(0, 280),
     edge_yes_cents: edgeYes,
     edge_no_cents: edgeNo,
@@ -196,7 +256,7 @@ export async function runGeminiMarketPrediction(
   opts: { cacheTtlMs?: number; forceRefresh?: boolean } = {}
 ): Promise<AiPrediction> {
   const ttlMs = opts.cacheTtlMs ?? 18_000;
-  const cacheKey = `${ctx.series_ticker}::${ctx.ticker}::${ctx.yes_ask ?? "-"}::${ctx.no_ask ?? "-"}`;
+  const cacheKey = `${ctx.series_ticker}::${ctx.ticker}::${ctx.yes_ask ?? "-"}::${ctx.no_ask ?? "-"}::${ctx.quant_candidate?.side ?? "-"}`;
 
   if (!opts.forceRefresh) {
     const cached = aiCache.get(cacheKey);
@@ -205,17 +265,9 @@ export async function runGeminiMarketPrediction(
     }
   }
 
-  const apiKey = (process.env.GEMINI_API_KEY || "").trim();
-  if (!apiKey) {
-    throw new Error("GEMINI_API_KEY no está configurada en el entorno del servidor.");
-  }
-
-  const ai = new GoogleGenAI({
-    apiKey,
-    httpOptions: { headers: { "User-Agent": "aistudio-build" } },
-  });
-
+  const ai = getGeminiClient();
   const prompt = buildMarketPrompt(ctx);
+  const t0 = Date.now();
 
   let response: any;
   let lastErr: unknown;
@@ -246,6 +298,19 @@ export async function runGeminiMarketPrediction(
                 type: Type.NUMBER,
                 description: "Position sizing multiplier between 0.5 and 1.5",
               },
+              recommended_tp_cents: {
+                type: Type.NUMBER,
+                description: "Recommended Maker take-profit in cents (0 for settlement hold, or 10-25)",
+              },
+              recommended_sl_cents: {
+                type: Type.NUMBER,
+                description: "Recommended stop-loss in cents (0 for settlement hold, or 14-24)",
+              },
+              risk_flags: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: "1 to 3 concise tactical risk tags in Spanish",
+              },
               reasoning: {
                 type: Type.STRING,
                 description: "Short tactical explanation in Spanish under 220 chars",
@@ -260,7 +325,7 @@ export async function runGeminiMarketPrediction(
     } catch (err) {
       lastErr = err;
       if (attempt === 0 && isTransientGeminiError(err)) {
-        await new Promise((r) => setTimeout(r, 700));
+        await new Promise((r) => setTimeout(r, 600));
         continue;
       }
       throw new Error(formatGeminiErrorMessage(err));
@@ -288,6 +353,7 @@ export async function runGeminiMarketPrediction(
     ok: true,
     model: AI_MODEL_NAME,
     ...validated,
+    latency_ms: Date.now() - t0,
     generated_at: new Date().toISOString(),
     cached: false,
   };
@@ -298,4 +364,105 @@ export async function runGeminiMarketPrediction(
     if (oldestKey) aiCache.delete(oldestKey);
   }
   return result;
+}
+
+export async function runGeminiStrategyAdvisor(params: {
+  series_ticker: string;
+  asset: string;
+  regime: string;
+  atr_pct: number;
+  rsi: number;
+  spread_cents: number;
+  macro_60m_label: string;
+  macro_60m_score: number;
+  backtest_rows?: Array<{
+    key: string;
+    label: string;
+    trades: number;
+    win_rate: number;
+    profit_factor: number;
+    net_pnl: number;
+    max_drawdown: number;
+  }>;
+}): Promise<AiStrategyRecommendation> {
+  const ai = getGeminiClient();
+  const availableKeys = Object.keys(PRESETS_CFG);
+  const presetCatalog = availableKeys
+    .map((k) => {
+      const p = PRESETS_CFG[k];
+      return `- ${k}: ${p.label} | strat=${p.strategy_mode} | prob=${p.prob_model} | edge>=${p.min_edge_cents}c | TP=${p.tp_cents}c SL=${p.sl_cents}c | maker=${p.maker_entry}`;
+    })
+    .join("\n");
+
+  const btSummary = (params.backtest_rows || [])
+    .slice(0, 10)
+    .map(
+      (r) =>
+        `- ${r.key} (${r.label}): trades=${r.trades}, WR=${r.win_rate}%, PF=${r.profit_factor}, PnL=${r.net_pnl >= 0 ? "+" : ""}$${r.net_pnl.toFixed(2)}, DD=$${r.max_drawdown.toFixed(2)}`
+    )
+    .join("\n");
+
+  const prompt = [
+    `Eres un gestor cuantitativo seleccionando el mejor perfil de bot automático para Kalshi 15m (${params.series_ticker} · ${params.asset}).`,
+    `CONDICIONES ACTUALES EN VIVO:`,
+    `- Régimen: ${params.regime} | Macro 60m: ${params.macro_60m_label} (${params.macro_60m_score}%)`,
+    `- ATR 1m: ${params.atr_pct.toFixed(3)}% | RSI(14): ${params.rsi.toFixed(1)} | Spread actual: ${params.spread_cents}c`,
+    btSummary ? `\nRESULTADOS BACKTEST 24H RECIENTE:\n${btSummary}` : "",
+    `\nPERFILES DISPONIBLES (elige EXACTAMENTE una clave de esta lista):\n${presetCatalog}`,
+    `\nDevuelve el mejor perfil para maximizar expectativa neta con drawdown controlado y explica brevemente en español.`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const response = await ai.models.generateContent({
+    model: AI_MODEL_NAME,
+    contents: prompt,
+    config: {
+      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      responseMimeType: "application/json",
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          recommended_preset: { type: Type.STRING, description: "One exact preset key from the catalog" },
+          confidence: { type: Type.NUMBER, description: "Confidence 50-95" },
+          market_regime_note: { type: Type.STRING, description: "Short regime summary under 80 chars" },
+          reasoning: { type: Type.STRING, description: "Concise rationale in Spanish under 240 chars" },
+          suggested_min_edge_cents: { type: Type.NUMBER },
+          suggested_tp_cents: { type: Type.NUMBER },
+          suggested_sl_cents: { type: Type.NUMBER },
+          suggested_maker_entry: { type: Type.NUMBER },
+        },
+        required: ["recommended_preset", "confidence", "market_regime_note", "reasoning"],
+      },
+    },
+  });
+
+  const rawText = (response?.text || "").trim();
+  const parsed = JSON.parse(rawText || "{}");
+  const rawKey = String(parsed.recommended_preset || "ai_hibrido").trim();
+  const chosenKey = PRESETS_CFG[rawKey] ? rawKey : "ai_hibrido";
+  const presetObj = PRESETS_CFG[chosenKey];
+
+  return {
+    ok: true,
+    model: AI_MODEL_NAME,
+    recommended_preset: chosenKey,
+    preset_label: presetObj.label,
+    confidence: Math.max(50, Math.min(95, Math.round(Number(parsed.confidence || 72)))),
+    market_regime_note: String(parsed.market_regime_note || params.regime).slice(0, 100),
+    reasoning: String(parsed.reasoning || presetObj.summary).slice(0, 260),
+    suggested_tweaks: {
+      min_edge_cents: Number.isFinite(Number(parsed.suggested_min_edge_cents))
+        ? Math.max(1, Math.min(20, Math.round(Number(parsed.suggested_min_edge_cents))))
+        : presetObj.min_edge_cents,
+      tp_cents: Number.isFinite(Number(parsed.suggested_tp_cents))
+        ? Math.max(0, Math.min(40, Math.round(Number(parsed.suggested_tp_cents))))
+        : presetObj.tp_cents,
+      sl_cents: Number.isFinite(Number(parsed.suggested_sl_cents))
+        ? Math.max(0, Math.min(40, Math.round(Number(parsed.suggested_sl_cents))))
+        : presetObj.sl_cents,
+      maker_entry: Number(parsed.suggested_maker_entry) === 1 ? 1 : Number(presetObj.maker_entry || 0),
+    },
+    generated_at: new Date().toISOString(),
+  };
 }

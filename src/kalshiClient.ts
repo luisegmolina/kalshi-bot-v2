@@ -3,11 +3,202 @@ import crypto from "crypto";
 export const DEMO_BASE_URL = "https://demo-api.kalshi.co";
 export const LIVE_BASE_URL = "https://external-api.kalshi.com";
 
+export interface ParsedRestingOrder {
+  order_id: string;
+  client_order_id: string;
+  ticker: string;
+  side: "yes" | "no";
+  action: "buy" | "sell";
+  book_side: "bid" | "ask";
+  remaining_count: number;
+  filled_count: number;
+  total_count: number;
+  price_cents: number | null;
+  exchange_index: number | null;
+  status: string;
+}
+
+export interface FastOrderResult {
+  client_order_id: string;
+  order_id: string;
+  filled: number;
+  remaining: number;
+  avg_price_cents: number;
+  status: string;
+  exchange_index: number | null;
+  latency_ms: number;
+  response: any;
+}
+
+export interface AmendOrderParams {
+  ticker: string;
+  side: "yes" | "no";
+  action: "buy" | "sell";
+  priceCents: number;
+  remainingCount: number;
+  filledCount?: number;
+  clientOrderId?: string;
+  exchangeIndex?: number | null;
+  fallbackCancelReplace?: boolean;
+}
+
+export interface AmendOrderResult {
+  ok: boolean;
+  order_id: string;
+  client_order_id: string;
+  price_cents: number;
+  remaining_count: number;
+  total_count: number;
+  amended: boolean;
+  noop?: boolean;
+  replaced?: boolean;
+  latency_ms: number;
+  response: any;
+}
+
+/**
+ * Maps human (YES/NO + BUY/SELL + cents) into Kalshi Trade API v2 single-book event order fields.
+ * Kalshi V2 Events Order Book is quoted in YES-price space:
+ * - Buy YES @ p   => side="bid", price=p
+ * - Sell YES @ p  => side="ask", price=p
+ * - Buy NO @ p    => side="ask", price=(100 - p)
+ * - Sell NO @ p   => side="bid", price=(100 - p)
+ */
+export function toEventBookOrder(
+  side: "yes" | "no",
+  action: "buy" | "sell",
+  priceCents: number
+): { bookSide: "bid" | "ask"; priceDollars: string; execCents: number } {
+  if (side !== "yes" && side !== "no") {
+    throw new Error("Lado inválido (usa yes o no).");
+  }
+  if (action !== "buy" && action !== "sell") {
+    throw new Error("Acción inválida (usa buy o sell).");
+  }
+  const execCents = Math.max(1, Math.min(99, Math.trunc(priceCents)));
+  const bookSide: "bid" | "ask" =
+    (side === "yes" && action === "buy") || (side === "no" && action === "sell") ? "bid" : "ask";
+  const yesSpaceCents = side === "yes" ? execCents : 100 - execCents;
+  const priceDollars = (yesSpaceCents / 100).toFixed(4);
+  return { bookSide, priceDollars, execCents };
+}
+
+/**
+ * Extracts fill/status metadata consistently across Kalshi V2 event orders and legacy order payloads.
+ */
+export function extractOrderFill(rawResp: any, side: "yes" | "no", fallbackCents: number) {
+  const orderObj = rawResp?.order || rawResp || {};
+  const rawFilled =
+    orderObj.fill_count_fp ?? orderObj.fill_count ?? orderObj.filled_count ?? orderObj.taker_fill_count ?? 0;
+  const rawRem = orderObj.remaining_count_fp ?? orderObj.remaining_count ?? 0;
+  const filled = Math.max(0, Math.trunc(Number(rawFilled || 0)));
+  const remaining = Math.max(0, Math.trunc(Number(rawRem || 0)));
+
+  let avgPriceCents = Math.max(1, Math.min(99, Math.trunc(fallbackCents)));
+  const avgRaw = orderObj.average_fill_price;
+  if (avgRaw !== undefined && avgRaw !== null && String(avgRaw).trim() !== "") {
+    const val = Number(avgRaw);
+    if (Number.isFinite(val)) {
+      const avgBook = val <= 1.0 ? Math.round(val * 100) : Math.round(val);
+      if (avgBook >= 1 && avgBook <= 99) {
+        avgPriceCents = side === "no" ? 100 - avgBook : avgBook;
+      }
+    }
+  }
+
+  const exchangeIdx =
+    orderObj.exchange_index !== undefined && orderObj.exchange_index !== null && Number.isFinite(Number(orderObj.exchange_index))
+      ? Math.trunc(Number(orderObj.exchange_index))
+      : null;
+
+  return {
+    order_id: String(orderObj.order_id || ""),
+    client_order_id: String(orderObj.client_order_id || ""),
+    filled,
+    remaining,
+    avg_price_cents: avgPriceCents,
+    status: String(orderObj.status || "").toLowerCase(),
+    exchange_index: exchangeIdx,
+  };
+}
+
+/**
+ * Normalizes a Kalshi resting order whether returned in legacy (yes/no + action) or V2 event-book (bid/ask + price) format.
+ */
+export function parseRestingOrder(o: any): ParsedRestingOrder {
+  const rawSide = String(o?.side || "").trim().toLowerCase();
+  const rawAction = String(o?.action || "").trim().toLowerCase();
+
+  let side: "yes" | "no" = "yes";
+  let action: "buy" | "sell" = "buy";
+  let bookSide: "bid" | "ask" = "bid";
+  let priceCents: number | null = null;
+
+  if (rawSide === "bid" || rawSide === "ask") {
+    bookSide = rawSide;
+    side = "yes";
+    action = rawSide === "bid" ? "buy" : "sell";
+    const pRaw = o?.price ?? o?.yes_price_dollars ?? o?.yes_price;
+    if (pRaw !== undefined && pRaw !== null && Number.isFinite(Number(pRaw))) {
+      const pNum = Number(pRaw);
+      priceCents = pNum <= 1.0 ? Math.round(pNum * 100) : Math.round(pNum);
+    }
+  } else {
+    side = rawSide === "no" ? "no" : "yes";
+    action = rawAction === "sell" ? "sell" : "buy";
+    bookSide = (side === "yes" && action === "buy") || (side === "no" && action === "sell") ? "bid" : "ask";
+    let px = side === "yes" ? o?.yes_price : o?.no_price;
+    if (px == null) {
+      const pxD = side === "yes" ? o?.yes_price_dollars : o?.no_price_dollars;
+      if (pxD != null && Number.isFinite(Number(pxD))) {
+        px = Math.round(Number(pxD) * 100);
+      }
+    }
+    if (px == null && o?.price != null && Number.isFinite(Number(o.price))) {
+      const pNum = Number(o.price);
+      const yesPx = pNum <= 1.0 ? Math.round(pNum * 100) : Math.round(pNum);
+      px = side === "yes" ? yesPx : 100 - yesPx;
+    }
+    priceCents = px != null && Number.isFinite(Number(px)) ? Math.max(1, Math.min(99, Math.round(Number(px)))) : null;
+  }
+
+  const remaining = Math.max(
+    0,
+    Math.trunc(Number(o?.remaining_count_fp ?? o?.remaining_count ?? o?.count ?? o?.initial_count_fp ?? 0))
+  );
+  const filled = Math.max(0, Math.trunc(Number(o?.fill_count_fp ?? o?.fill_count ?? o?.filled_count ?? 0)));
+  const total = Math.max(
+    remaining + filled,
+    Math.trunc(Number(o?.initial_count_fp ?? o?.initial_count ?? o?.count ?? remaining + filled))
+  );
+
+  const exchangeIndex =
+    o?.exchange_index !== undefined && o?.exchange_index !== null && Number.isFinite(Number(o.exchange_index))
+      ? Math.trunc(Number(o.exchange_index))
+      : null;
+
+  return {
+    order_id: String(o?.order_id || ""),
+    client_order_id: String(o?.client_order_id || ""),
+    ticker: String(o?.ticker || ""),
+    side,
+    action,
+    book_side: bookSide,
+    remaining_count: remaining,
+    filled_count: filled,
+    total_count: total,
+    price_cents: priceCents,
+    exchange_index: exchangeIndex,
+    status: String(o?.status || "resting").toLowerCase(),
+  };
+}
+
 export class KalshiClient {
   apiKeyId: string;
   baseUrl: string;
   privateKey: crypto.KeyObject | null = null;
   keyType: "rsa" | "ed25519" | null = null;
+  lastLatencyMs = 0;
 
   constructor(apiKeyId: string, privateKeyPem: string, mode = "demo") {
     this.apiKeyId = (apiKeyId || "").trim();
@@ -53,11 +244,13 @@ export class KalshiClient {
       "KALSHI-ACCESS-TIMESTAMP": timestampMs,
       "KALSHI-ACCESS-SIGNATURE": signature.toString("base64"),
       "Content-Type": "application/json",
+      Accept: "application/json",
+      Connection: "keep-alive",
     };
   }
 
   async close(): Promise<void> {
-    // No-op with native fetch
+    // Persistent HTTP/1.1+2 connection pool is managed natively by Node/undici fetch.
   }
 
   static parseOrderbookSummary(rawOb: any, topN = 3) {
@@ -98,12 +291,22 @@ export class KalshiClient {
     };
   }
 
-  async request(method: string, path: string, jsonBody?: any): Promise<any> {
+  static toEventBookOrder = toEventBookOrder;
+  static parseRestingOrder = parseRestingOrder;
+  static extractOrderFill = extractOrderFill;
+
+  async request(method: string, path: string, jsonBody?: any, opts: { timeoutMs?: number; maxRetries?: number } = {}): Promise<any> {
     const url = `${this.baseUrl}${path}`;
-    for (let attempt = 0; attempt < 4; attempt++) {
+    const isOrderWrite = (method === "POST" || method === "DELETE") && path.includes("/orders");
+    const timeoutMs = opts.timeoutMs ?? (isOrderWrite ? 4500 : 8000);
+    const maxAttempts = opts.maxRetries !== undefined ? opts.maxRetries + 1 : 4;
+    const retryDelaysMs = [200, 500, 1000];
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const headers = this.signHeaders(method, path);
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 10_000);
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const t0 = Date.now();
       let resp: Response;
       try {
         resp = await fetch(url, {
@@ -115,18 +318,19 @@ export class KalshiClient {
       } finally {
         clearTimeout(timer);
       }
+      this.lastLatencyMs = Date.now() - t0;
 
       const txt = await resp.text();
       if (resp.status === 429) {
-        if (attempt >= 3) {
+        if (attempt >= maxAttempts - 1) {
           throw new Error(`Kalshi HTTP 429: ${txt}`);
         }
         const retryAfter = resp.headers.get("Retry-After");
-        let wait = 1.0 * Math.pow(2, attempt);
+        let waitMs = retryDelaysMs[Math.min(attempt, retryDelaysMs.length - 1)] + Math.floor(Math.random() * 80);
         if (retryAfter && Number.isFinite(Number(retryAfter))) {
-          wait = Number(retryAfter);
+          waitMs = Math.min(Number(retryAfter) * 1000, 5000);
         }
-        await new Promise((r) => setTimeout(r, Math.min(wait, 10) * 1000));
+        await new Promise((r) => setTimeout(r, waitMs));
         continue;
       }
       if (resp.status >= 400) {
@@ -146,127 +350,235 @@ export class KalshiClient {
     const qs = new URLSearchParams({
       series_ticker: seriesTicker,
       status: "open",
-      limit: "100",
+      limit: "50",
     }).toString();
     const data = await this.request("GET", `/trade-api/v2/markets?${qs}`);
     return data?.markets || [];
   }
 
   async getMarket(ticker: string): Promise<any> {
-    const data = await this.request("GET", `/trade-api/v2/markets/${ticker}`);
+    const data = await this.request("GET", `/trade-api/v2/markets/${encodeURIComponent(ticker)}`);
     return data?.market || data;
   }
 
   async getOrderbook(ticker: string, depth = 5): Promise<any> {
     try {
-      const data = await this.request("GET", `/trade-api/v2/markets/${ticker}/orderbook?depth=${depth}`);
+      const data = await this.request("GET", `/trade-api/v2/markets/${encodeURIComponent(ticker)}/orderbook?depth=${depth}`);
       return data?.orderbook || data;
     } catch {
       return {};
     }
   }
 
-  async placeLimitOrder(ticker: string, side: string, count: number, priceCents: number): Promise<any> {
-    const clientOrderId = crypto.randomUUID();
-    if (!["yes", "no"].includes(side) || priceCents < 1 || priceCents > 99 || count < 1) {
-      throw new Error("Parámetros de orden de compra inválidos.");
+  /**
+   * Unified ultra-fast order placement on Kalshi V2 /portfolio/events/orders.
+   */
+  async placeOrderFast(params: {
+    ticker: string;
+    side: "yes" | "no";
+    action: "buy" | "sell";
+    count: number;
+    priceCents: number;
+    orderType: "ioc" | "limit";
+    reduceOnly?: boolean;
+    postOnly?: boolean;
+    slippageCents?: number;
+  }): Promise<FastOrderResult> {
+    const { ticker, side, action, count, priceCents, orderType, reduceOnly = false, postOnly = false, slippageCents = 0 } = params;
+    const qty = Math.trunc(count);
+    if (!ticker || !["yes", "no"].includes(side) || !["buy", "sell"].includes(action) || priceCents < 1 || priceCents > 99 || qty < 1) {
+      throw new Error("Parámetros de orden inválidos.");
     }
-    const execCents = Math.max(1, Math.min(99, Math.trunc(priceCents)));
-    const bookSide = side === "yes" ? "bid" : "ask";
-    const priceDollars = side === "yes" ? (execCents / 100).toFixed(4) : ((100 - execCents) / 100).toFixed(4);
 
-    const payload = {
+    const slip = Math.max(0, Math.trunc(slippageCents || 0));
+    const adjustedCents =
+      orderType === "ioc" && slip > 0
+        ? action === "buy"
+          ? Math.min(99, Math.trunc(priceCents) + slip)
+          : Math.max(1, Math.trunc(priceCents) - slip)
+        : Math.trunc(priceCents);
+
+    const { bookSide, priceDollars, execCents } = toEventBookOrder(side, action, adjustedCents);
+    const clientOrderId = crypto.randomUUID();
+    const payload: Record<string, any> = {
       ticker,
       side: bookSide,
-      count: `${Math.trunc(count).toFixed(2)}`,
+      count: qty.toFixed(2),
       price: priceDollars,
-      time_in_force: "immediate_or_cancel",
+      time_in_force: orderType === "limit" ? "good_till_canceled" : "immediate_or_cancel",
       self_trade_prevention_type: "taker_at_cross",
       client_order_id: clientOrderId,
     };
+    if (reduceOnly) payload.reduce_only = true;
+    if (postOnly && orderType === "limit") payload.post_only = true;
 
+    const t0 = Date.now();
     const res = await this.request("POST", "/trade-api/v2/portfolio/events/orders", payload);
-    return { client_order_id: clientOrderId, response: res };
-  }
+    const latencyMs = Date.now() - t0;
+    const fill = extractOrderFill(res, side, execCents);
 
-  async sellPosition(ticker: string, side: string, count: number, bidCents: number, slippageCents = 0): Promise<any> {
-    const clientOrderId = crypto.randomUUID();
-    if (!["yes", "no"].includes(side) || bidCents < 1 || bidCents > 99 || count < 1) {
-      throw new Error("Parámetros de orden de venta inválidos.");
-    }
-    const execCents = Math.max(1, Math.min(99, Math.trunc(bidCents) - Math.max(0, Math.trunc(slippageCents || 0))));
-    const bookSide = side === "yes" ? "ask" : "bid";
-    const priceDollars = side === "yes" ? (execCents / 100).toFixed(4) : ((100 - execCents) / 100).toFixed(4);
-
-    const payload = {
-      ticker,
-      side: bookSide,
-      count: `${Math.trunc(count).toFixed(2)}`,
-      price: priceDollars,
-      time_in_force: "immediate_or_cancel",
-      self_trade_prevention_type: "taker_at_cross",
-      reduce_only: true,
-      client_order_id: clientOrderId,
-    };
-
-    const res = await this.request("POST", "/trade-api/v2/portfolio/events/orders", payload);
-    return { client_order_id: clientOrderId, response: res };
-  }
-
-  async placeRestingSellOrder(ticker: string, side: string, count: number, priceCents: number): Promise<any> {
-    if (!["yes", "no"].includes(side) || priceCents < 1 || priceCents > 99 || count < 1) {
-      throw new Error("Parámetros de orden TP inválidos.");
-    }
-    const clientOrderId = crypto.randomUUID();
-    const execCents = Math.max(1, Math.min(99, Math.trunc(priceCents)));
-    const bookSide = side === "yes" ? "ask" : "bid";
-    const priceDollars = side === "yes" ? (execCents / 100).toFixed(4) : ((100 - execCents) / 100).toFixed(4);
-
-    const payload = {
-      ticker,
-      side: bookSide,
-      count: `${Math.trunc(count).toFixed(2)}`,
-      price: priceDollars,
-      time_in_force: "good_till_canceled",
-      self_trade_prevention_type: "taker_at_cross",
-      client_order_id: clientOrderId,
-    };
-
-    const res = await this.request("POST", "/trade-api/v2/portfolio/events/orders", payload);
-    const orderObj = res?.order || res || {};
     return {
-      client_order_id: clientOrderId,
-      order_id: orderObj.order_id,
+      client_order_id: fill.client_order_id || clientOrderId,
+      order_id: fill.order_id,
+      filled: fill.filled,
+      remaining: fill.remaining,
+      avg_price_cents: fill.avg_price_cents,
+      status: fill.status,
+      exchange_index: fill.exchange_index,
+      latency_ms: latencyMs,
       response: res,
     };
   }
 
-  async placeRestingBuyOrder(ticker: string, side: string, count: number, priceCents: number): Promise<any> {
-    if (!["yes", "no"].includes(side) || priceCents < 1 || priceCents > 99 || count < 1) {
-      throw new Error("Parámetros de orden Maker inválidos.");
-    }
-    const clientOrderId = crypto.randomUUID();
-    const execCents = Math.max(1, Math.min(99, Math.trunc(priceCents)));
-    const bookSide = side === "yes" ? "bid" : "ask";
-    const priceDollars = side === "yes" ? (execCents / 100).toFixed(4) : ((100 - execCents) / 100).toFixed(4);
-
-    const payload = {
+  async placeLimitOrder(ticker: string, side: string, count: number, priceCents: number, slippageCents = 0): Promise<FastOrderResult> {
+    return this.placeOrderFast({
       ticker,
-      side: bookSide,
-      count: `${Math.trunc(count).toFixed(2)}`,
-      price: priceDollars,
-      time_in_force: "good_till_canceled",
-      self_trade_prevention_type: "taker_at_cross",
-      client_order_id: clientOrderId,
-    };
+      side: side === "no" ? "no" : "yes",
+      action: "buy",
+      count,
+      priceCents,
+      orderType: "ioc",
+      slippageCents,
+    });
+  }
 
-    const res = await this.request("POST", "/trade-api/v2/portfolio/events/orders", payload);
-    const orderObj = res?.order || res || {};
-    return {
-      client_order_id: clientOrderId,
-      order_id: orderObj.order_id,
-      response: res,
+  async sellPosition(ticker: string, side: string, count: number, bidCents: number, slippageCents = 0): Promise<FastOrderResult> {
+    return this.placeOrderFast({
+      ticker,
+      side: side === "no" ? "no" : "yes",
+      action: "sell",
+      count,
+      priceCents: bidCents,
+      orderType: "ioc",
+      reduceOnly: true,
+      slippageCents,
+    });
+  }
+
+  async placeRestingSellOrder(ticker: string, side: string, count: number, priceCents: number): Promise<FastOrderResult> {
+    return this.placeOrderFast({
+      ticker,
+      side: side === "no" ? "no" : "yes",
+      action: "sell",
+      count,
+      priceCents,
+      orderType: "limit",
+    });
+  }
+
+  async placeRestingBuyOrder(ticker: string, side: string, count: number, priceCents: number): Promise<FastOrderResult> {
+    return this.placeOrderFast({
+      ticker,
+      side: side === "no" ? "no" : "yes",
+      action: "buy",
+      count,
+      priceCents,
+      orderType: "limit",
+    });
+  }
+
+  /**
+   * In-place single-RTT order price/quantity amendment via Kalshi V2 /events/orders/{order_id}/amend.
+   * Preserves queue priority when decreasing size and avoids cancel+recreate round-trips.
+   */
+  async amendOrder(orderId: string, params: AmendOrderParams): Promise<AmendOrderResult> {
+    const oid = String(orderId || "").trim();
+    if (!oid) throw new Error("Falta order_id para actualizar la orden.");
+    const rem = Math.max(1, Math.trunc(params.remainingCount));
+    const filled = Math.max(0, Math.trunc(params.filledCount || 0));
+    const totalCount = rem + filled;
+    const { bookSide, priceDollars, execCents } = toEventBookOrder(params.side, params.action, params.priceCents);
+    const updatedClientOrderId = crypto.randomUUID();
+
+    const payload: Record<string, any> = {
+      ticker: params.ticker,
+      side: bookSide,
+      price: priceDollars,
+      count: totalCount.toFixed(2),
+      updated_client_order_id: updatedClientOrderId,
     };
+    if (params.clientOrderId) {
+      payload.client_order_id = params.clientOrderId;
+    }
+    if (params.exchangeIndex !== undefined && params.exchangeIndex !== null) {
+      payload.exchange_index = Math.trunc(params.exchangeIndex);
+    }
+
+    const t0 = Date.now();
+    try {
+      const res = await this.request(
+        "POST",
+        `/trade-api/v2/portfolio/events/orders/${encodeURIComponent(oid)}/amend`,
+        payload
+      );
+      const orderObj = res?.order || res || {};
+      return {
+        ok: true,
+        order_id: String(orderObj.order_id || oid),
+        client_order_id: String(orderObj.client_order_id || updatedClientOrderId),
+        price_cents: execCents,
+        remaining_count: rem,
+        total_count: totalCount,
+        amended: true,
+        latency_ms: Date.now() - t0,
+        response: res,
+      };
+    } catch (err: any) {
+      const msg = String(err?.message || err);
+      if (msg.includes("AMEND_ORDER_NO_OP") || msg.toLowerCase().includes("no_op")) {
+        return {
+          ok: true,
+          order_id: oid,
+          client_order_id: params.clientOrderId || updatedClientOrderId,
+          price_cents: execCents,
+          remaining_count: rem,
+          total_count: totalCount,
+          amended: false,
+          noop: true,
+          latency_ms: Date.now() - t0,
+          response: {},
+        };
+      }
+      if (params.fallbackCancelReplace) {
+        await this.cancelOrder(oid, {
+          marketTicker: params.ticker,
+          exchangeIndex: params.exchangeIndex ?? -1,
+        });
+        const created = await this.placeOrderFast({
+          ticker: params.ticker,
+          side: params.side,
+          action: params.action,
+          count: rem,
+          priceCents: execCents,
+          orderType: "limit",
+        });
+        return {
+          ok: true,
+          order_id: created.order_id,
+          client_order_id: created.client_order_id,
+          price_cents: execCents,
+          remaining_count: rem,
+          total_count: rem,
+          amended: false,
+          replaced: true,
+          latency_ms: Date.now() - t0,
+          response: created.response,
+        };
+      }
+      throw err;
+    }
+  }
+
+  async getRestingOrders(ticker?: string, limit = 50): Promise<ParsedRestingOrder[]> {
+    try {
+      const params: Record<string, string> = { status: "resting", limit: String(Math.trunc(limit)) };
+      if (ticker) params.ticker = ticker;
+      const qs = new URLSearchParams(params).toString();
+      const data = await this.request("GET", `/trade-api/v2/portfolio/orders?${qs}`);
+      return (data?.orders || []).map((o: any) => parseRestingOrder(o));
+    } catch {
+      return [];
+    }
   }
 
   async getPositionCount(ticker: string): Promise<number | null> {
@@ -286,7 +598,9 @@ export class KalshiClient {
     }
   }
 
-  async getOpenPositions(seriesTicker = ""): Promise<Array<{ ticker: string; side: "yes" | "no"; contracts: number; entry_cents: number }> | null> {
+  async getOpenPositions(
+    seriesTicker = ""
+  ): Promise<Array<{ ticker: string; side: "yes" | "no"; contracts: number; entry_cents: number }> | null> {
     try {
       const data = await this.request("GET", "/trade-api/v2/portfolio/positions?limit=100");
       const positions = data?.market_positions || data?.positions || [];
@@ -320,18 +634,85 @@ export class KalshiClient {
 
   async getOrder(orderId: string): Promise<any> {
     if (!orderId) return {};
-    const data = await this.request("GET", `/trade-api/v2/portfolio/orders/${orderId}`);
+    const data = await this.request("GET", `/trade-api/v2/portfolio/orders/${encodeURIComponent(orderId)}`);
     return data?.order || data || {};
   }
 
-  async cancelOrder(orderId: string): Promise<boolean> {
-    if (!orderId) return false;
+  /**
+   * Shard-routed single order cancel. Always sends exchange_index (-1 for auto-route if unknown)
+   * and market_ticker when available to prevent shard-miss 404s.
+   */
+  async cancelOrderFast(
+    orderId: string,
+    opts: { marketTicker?: string; exchangeIndex?: number | null } = {}
+  ): Promise<{ ok: boolean; latency_ms: number; error?: string }> {
+    if (!orderId) return { ok: false, latency_ms: 0, error: "missing_order_id" };
+    const qsParams = new URLSearchParams();
+    if (opts.marketTicker) qsParams.set("market_ticker", opts.marketTicker);
+    const exIdx =
+      opts.exchangeIndex !== undefined && opts.exchangeIndex !== null && Number.isFinite(Number(opts.exchangeIndex))
+        ? Math.trunc(Number(opts.exchangeIndex))
+        : -1;
+    qsParams.set("exchange_index", String(exIdx));
+    const path = `/trade-api/v2/portfolio/events/orders/${encodeURIComponent(orderId)}?${qsParams.toString()}`;
+    const t0 = Date.now();
     try {
-      await this.request("DELETE", `/trade-api/v2/portfolio/events/orders/${orderId}`);
-      return true;
-    } catch {
-      return false;
+      await this.request("DELETE", path);
+      return { ok: true, latency_ms: Date.now() - t0 };
+    } catch (e: any) {
+      return { ok: false, latency_ms: Date.now() - t0, error: e?.message || String(e) };
     }
+  }
+
+  async cancelOrder(orderId: string, opts: { marketTicker?: string; exchangeIndex?: number | null } = {}): Promise<boolean> {
+    const r = await this.cancelOrderFast(orderId, opts);
+    return r.ok;
+  }
+
+  /**
+   * Batch cancels up to 20 orders per RTT via Kalshi V2 /events/orders/batched,
+   * falling back to parallel Promise.allSettled if batched endpoint rejects.
+   */
+  async cancelBatchOrders(
+    orders: Array<{ order_id: string; ticker?: string; exchange_index?: number | null }>
+  ): Promise<{ canceled: number; latency_ms: number }> {
+    const valid = (orders || []).filter((o) => Boolean(o?.order_id));
+    if (!valid.length) return { canceled: 0, latency_ms: 0 };
+    const t0 = Date.now();
+    let canceled = 0;
+
+    for (let i = 0; i < valid.length; i += 20) {
+      const chunk = valid.slice(i, i + 20);
+      try {
+        const payload = {
+          orders: chunk.map((o) => ({
+            order_id: o.order_id,
+            ...(o.exchange_index !== undefined && o.exchange_index !== null
+              ? { exchange_index: Math.trunc(o.exchange_index) }
+              : { exchange_index: -1 }),
+          })),
+        };
+        const res = await this.request("DELETE", "/trade-api/v2/portfolio/events/orders/batched", payload);
+        if (Array.isArray(res?.orders)) {
+          canceled += res.orders.filter((r: any) => !r?.error).length;
+        } else {
+          canceled += chunk.length;
+        }
+      } catch {
+        const results = await Promise.allSettled(
+          chunk.map((o) =>
+            this.cancelOrder(o.order_id, {
+              marketTicker: o.ticker,
+              exchangeIndex: o.exchange_index ?? -1,
+            })
+          )
+        );
+        for (const r of results) {
+          if (r.status === "fulfilled" && r.value) canceled++;
+        }
+      }
+    }
+    return { canceled, latency_ms: Date.now() - t0 };
   }
 
   async getSettlements(limit = 30): Promise<any[]> {
@@ -344,20 +725,31 @@ export class KalshiClient {
   }
 
   async cancelTickerOrders(ticker: string): Promise<number> {
-    let cancelled = 0;
+    if (!ticker) return 0;
     try {
-      const qs = new URLSearchParams({ status: "resting", ticker, limit: "100" }).toString();
-      const data = await this.request("GET", `/trade-api/v2/portfolio/orders?${qs}`);
-      for (const order of data?.orders || []) {
-        if (order.order_id && (await this.cancelOrder(order.order_id))) {
-          cancelled++;
-        }
-      }
-    } catch {}
-    return cancelled;
+      const orders = await this.getRestingOrders(ticker, 100);
+      if (!orders.length) return 0;
+      const { canceled } = await this.cancelBatchOrders(orders);
+      return canceled;
+    } catch {
+      return 0;
+    }
   }
 
   async cancelAllOrders(): Promise<number> {
+    // Fast path: single-RTT global cancel on Kalshi V2
+    try {
+      const res = await this.request("DELETE", "/trade-api/v2/portfolio/events/orders");
+      if (Array.isArray(res?.orders)) return res.orders.length;
+      if (typeof res?.canceled_count === "number") return res.canceled_count;
+      if (typeof res?.cancelled_count === "number") return res.cancelled_count;
+      // Check if any resting orders remain; if 0, global cancel succeeded
+      const rem = await this.getRestingOrders(undefined, 20);
+      if (rem.length === 0) return 0;
+    } catch {
+      // Fall through to batched cancel of resting orders
+    }
+
     let cancelled = 0;
     let cursor: string | null = null;
     while (true) {
@@ -365,10 +757,10 @@ export class KalshiClient {
       if (cursor) params.cursor = cursor;
       const qs = new URLSearchParams(params).toString();
       const data = await this.request("GET", `/trade-api/v2/portfolio/orders?${qs}`);
-      for (const order of data?.orders || []) {
-        if (order.order_id && (await this.cancelOrder(order.order_id))) {
-          cancelled++;
-        }
+      const list = (data?.orders || []).map((o: any) => parseRestingOrder(o));
+      if (list.length > 0) {
+        const res = await this.cancelBatchOrders(list);
+        cancelled += res.canceled;
       }
       cursor = data?.cursor || null;
       if (!cursor) break;

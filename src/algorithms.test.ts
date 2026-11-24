@@ -9,12 +9,15 @@ import {
 import {
   computeKellyContracts,
   emaSeries,
+  kalshiMakerFeeCents,
   kalshiTakerFeeCents,
   rsiSeries,
   vwapSeries,
 } from "./marketAnalyzer.js";
 import { authenticateUser, decryptSecret, DEFAULT_CONFIG, encryptSecret, getAdminCredentials, initDb } from "./database.js";
 import { PRESETS_CFG, simulatePreset } from "./backtester.js";
+import { calcExitProtectionLevels, PRESET_KEYS } from "./presets.js";
+import { VALID_PROB_MODELS } from "./probModels.js";
 
 test("computeKellyContracts refuses sub-Kelly micro noise trades and sizes positive edges properly", () => {
   // Negative or sub-fee edge -> 0 contracts
@@ -135,3 +138,57 @@ test("getAdminCredentials honors 8-char ADMIN_PASS and syncs admin login via ini
     else process.env.ADMIN_PASS = prevPass;
   }
 });
+
+test("All 9 calibrated presets satisfy server validation rules and valid prob models", () => {
+  assert.equal(PRESET_KEYS.length, 9);
+  const validStrats = new Set([
+    "ai_quant_hybrid",
+    "pro_context",
+    "round_winner",
+    "smart_15m_automaton",
+    "endgame_safe",
+    "chop_reversion",
+    "copilot_manual",
+    "ai_gemini",
+  ]);
+  for (const key of PRESET_KEYS) {
+    const p = PRESETS_CFG[key];
+    assert.ok(p, `Missing preset ${key}`);
+    assert.ok(validStrats.has(p.strategy_mode), `Invalid strategy ${p.strategy_mode} in ${key}`);
+    assert.ok(VALID_PROB_MODELS.has(p.prob_model), `Invalid prob_model ${p.prob_model} in ${key}`);
+    assert.ok(p.min_price_cents >= 1 && p.min_price_cents < p.max_price_cents && p.max_price_cents <= 99, `Price bounds in ${key}`);
+    assert.ok(p.min_minutes_left >= 0 && p.min_minutes_left < p.max_minutes_left && p.max_minutes_left <= 15, `Minute bounds in ${key}`);
+    assert.ok(p.poll_interval_sec >= 1 && p.poll_interval_sec <= 300, `Poll interval in ${key}`);
+    assert.ok(p.min_edge_cents >= 1 && p.min_edge_cents <= 40, `Edge bounds in ${key}`);
+    assert.ok(p.max_spread_cents >= 1 && p.max_spread_cents <= 30, `Spread bounds in ${key}`);
+    assert.ok(p.kelly_fraction >= 0.05 && p.kelly_fraction <= 0.5, `Kelly bounds in ${key}`);
+    if (p.ai_min_confidence !== undefined) {
+      assert.ok(p.ai_min_confidence >= 40 && p.ai_min_confidence <= 95, `AI conf bounds in ${key}`);
+    }
+  }
+});
+
+test("calcExitProtectionLevels scales proportionally and disables on hold-to-settlement", () => {
+  const hold = calcExitProtectionLevels(0);
+  assert.equal(hold.enabled, false);
+
+  const tp16 = calcExitProtectionLevels(16);
+  assert.equal(tp16.enabled, true);
+  assert.ok(tp16.beFloor > 0 && tp16.beArm > tp16.beFloor);
+  assert.ok(tp16.trailFloor > tp16.beFloor && tp16.trailArm > tp16.beArm);
+  assert.ok(tp16.trailArm <= 16);
+
+  const tp12 = calcExitProtectionLevels(12);
+  assert.equal(tp12.enabled, true);
+  assert.ok(tp12.beArm < tp16.beArm);
+});
+
+test("kalshiMakerFeeCents is one-quarter of taker fee (rounded to 2 decimals)", () => {
+  const taker50 = kalshiTakerFeeCents(50);
+  const maker50 = kalshiMakerFeeCents(50);
+  assert.equal(taker50, 1.75);
+  assert.equal(maker50, 0.44);
+  assert.ok(Math.abs(maker50 - taker50 / 4) < 0.01);
+  assert.equal(kalshiMakerFeeCents(0), 0);
+});
+

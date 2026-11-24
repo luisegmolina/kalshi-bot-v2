@@ -20,6 +20,7 @@ import {
 } from "./database.js";
 import { KalshiClient } from "./kalshiClient.js";
 import { analyzeMarket } from "./marketAnalyzer.js";
+import { calcExitProtectionLevels } from "./presets.js";
 
 export function calcNetClosePnlUsd(
   entryCents: number,
@@ -114,6 +115,8 @@ export class TradingBot {
   private loopTimer: NodeJS.Timeout | null = null;
   private runToken = 0;
   lastBalance: number | null = null;
+  lastBalanceTs = 0;
+  activeMarketCache: { series: string; ts: number; market: any; closeMs: number } | null = null;
   lastMarketInfo = "Esperando inicio del bot...";
   lastAnalysis: any = null;
   lastMarketData: any = {};
@@ -151,8 +154,111 @@ export class TradingBot {
     if (!this.client || this.clientSig !== sig) {
       this.client = new KalshiClient(cfg.api_key_id, cfg.private_key_pem, cfg.mode);
       this.clientSig = sig;
+      this.activeMarketCache = null;
+      this.lastBalanceTs = 0;
     }
     return this.client;
+  }
+
+  async getActiveMarketFast(client: KalshiClient, series: string, force = false): Promise<any | null> {
+    const sUp = String(series || "KXBTC15M").trim().toUpperCase();
+    const nowMs = Date.now();
+    if (
+      !force &&
+      this.activeMarketCache &&
+      this.activeMarketCache.series === sUp &&
+      nowMs - this.activeMarketCache.ts < 5000 &&
+      this.activeMarketCache.closeMs > nowMs + 5000
+    ) {
+      return this.activeMarketCache.market;
+    }
+    const markets = await client.getOpenMarkets(sUp);
+    const cands: Array<[number, any]> = [];
+    for (const m of markets || []) {
+      const cMs = parseIsoMs(m.close_time || m.expiration_time);
+      if (cMs && cMs > nowMs) cands.push([cMs, m]);
+    }
+    if (!cands.length) {
+      this.activeMarketCache = null;
+      return null;
+    }
+    cands.sort((a, b) => a[0] - b[0]);
+    const [closeMs, market] = cands[0];
+    this.activeMarketCache = { series: sUp, ts: nowMs, market, closeMs };
+    return market;
+  }
+
+  async getBalanceFast(client: KalshiClient, force = false): Promise<number | null> {
+    const nowMs = Date.now();
+    if (!force && this.lastBalance !== null && nowMs - this.lastBalanceTs < 4000) {
+      return this.lastBalance;
+    }
+    const bal = await client.getBalance();
+    this.lastBalance = bal;
+    this.lastBalanceTs = Date.now();
+    return bal;
+  }
+
+  async upsertPositionTp(ticker: string, tpPriceCents: number) {
+    const cfg = getConfig(this.userId);
+    const pos = this.openPositions[ticker];
+    if (!pos) {
+      return { ok: false, error: `No hay posición abierta en ${ticker}.` };
+    }
+    const tpPx = Math.max(2, Math.min(99, Math.trunc(Number(tpPriceCents))));
+    if (!Number.isFinite(tpPx) || tpPx < 2 || tpPx > 99) {
+      return { ok: false, error: "Precio TP inválido (2 a 99¢)." };
+    }
+    const client = this.getClient(cfg);
+    const t0 = Date.now();
+    try {
+      let newOrderId = pos.tp_order_id || "";
+      let amended = false;
+      let replaced = false;
+      if (pos.tp_order_id) {
+        const res = await client.amendOrder(pos.tp_order_id, {
+          ticker,
+          side: pos.side,
+          action: "sell",
+          priceCents: tpPx,
+          remainingCount: pos.contracts,
+          fallbackCancelReplace: true,
+        });
+        newOrderId = res.order_id || pos.tp_order_id;
+        amended = Boolean(res.amended);
+        replaced = Boolean(res.replaced);
+      } else {
+        const res = await client.placeRestingSellOrder(ticker, pos.side, pos.contracts, tpPx);
+        newOrderId = res.order_id;
+      }
+      if (!newOrderId) {
+        return { ok: false, error: "Kalshi no devolvió ID de orden TP." };
+      }
+      pos.tp_order_id = newOrderId;
+      pos.tp_price = tpPx;
+      savePosition(cfg.mode, ticker, pos.side, pos.entry_cents, pos.contracts, {
+        user_id: this.userId,
+        tp_order_id: newOrderId,
+        tp_price: tpPx,
+        trail_armed: Boolean(pos.trail_armed),
+        be_armed: Boolean(pos.be_armed),
+        is_external: Boolean(pos.external),
+      });
+      const latencyMs = Date.now() - t0;
+      const verb = amended ? "actualizado in-place" : replaced ? "reemplazado" : "colocado";
+      logEvent("INFO", `TP Maker ${verb} en ${ticker}: ${pos.contracts}x ${pos.side.toUpperCase()} @ ${tpPx}¢ (${latencyMs}ms)`, this.userId);
+      return {
+        ok: true,
+        ticker,
+        tp_price: tpPx,
+        tp_order_id: newOrderId,
+        amended,
+        replaced,
+        latency_ms: latencyMs,
+      };
+    } catch (e: any) {
+      return { ok: false, error: e?.message || String(e), latency_ms: Date.now() - t0 };
+    }
   }
 
   start(persist = true): void {
@@ -202,6 +308,7 @@ export class TradingBot {
   }
 
   async manualBuy(sideRaw: string, contractsRaw?: number) {
+    const t0 = Date.now();
     const side = String(sideRaw || "").trim().toLowerCase();
     if (side !== "yes" && side !== "no") {
       return { ok: false, error: "Lado inválido (usa yes o no)." };
@@ -216,19 +323,15 @@ export class TradingBot {
     const client = this.getClient(cfg);
 
     if (!ticker) {
-      const markets = await client.getOpenMarkets(cfg.series_ticker);
-      const nowMs = Date.now();
-      const cands: Array<[number, any]> = [];
-      for (const m of markets) {
-        const cMs = parseIsoMs(m.close_time || m.expiration_time);
-        if (cMs && cMs > nowMs) cands.push([(cMs - nowMs) / 60_000, m]);
-      }
-      if (!cands.length) return { ok: false, error: "No hay mercado abierto en este momento." };
-      cands.sort((a, b) => a[0] - b[0]);
-      ticker = cands[0][1].ticker || "";
+      const mkt = await this.getActiveMarketFast(client, cfg.series_ticker);
+      if (!mkt?.ticker) return { ok: false, error: "No hay mercado abierto en este momento." };
+      ticker = String(mkt.ticker);
     }
 
-    const ob = await client.getOrderbook(ticker, 5);
+    const [ob, bal] = await Promise.all([
+      client.getOrderbook(ticker, 5),
+      this.getBalanceFast(client),
+    ]);
     const obS = KalshiClient.parseOrderbookSummary(ob, 3);
     let askPrice = side === "yes" ? obS.yes_ask : obS.no_ask;
     if (askPrice === null) askPrice = side === "yes" ? md.yes_ask : md.no_ask;
@@ -243,7 +346,6 @@ export class TradingBot {
 
     const qty = Math.max(1, Math.min(100, Math.trunc(Number(contractsRaw || cfg.contracts_per_trade || 2))));
     const estCost = (askPrice / 100) * qty;
-    const bal = await client.getBalance();
     if (bal !== null && estCost > bal * 0.95) {
       return { ok: false, error: `Saldo insuficiente ($${bal.toFixed(2)}) para $${estCost.toFixed(2)}.` };
     }
@@ -253,16 +355,14 @@ export class TradingBot {
     }
 
     const res = await client.placeLimitOrder(ticker, side, qty, askPrice);
-    const rawResp = res.response || {};
-    const orderObj = rawResp.order || rawResp;
-    const rawFilled = orderObj.fill_count_fp ?? orderObj.fill_count ?? orderObj.filled_count ?? orderObj.taker_fill_count ?? 0;
-    const filled = Math.trunc(Number(rawFilled || 0));
+    const filled = res.filled;
     if (filled <= 0) {
-      return { ok: false, error: `Orden no llenada en ${ticker} @ ${askPrice}¢.` };
+      return { ok: false, error: `Orden no llenada en ${ticker} @ ${askPrice}¢.`, latency_ms: Date.now() - t0 };
     }
 
-    let avgCents = parseFillPriceCents(orderObj.average_fill_price, side, askPrice);
+    let avgCents = res.avg_price_cents || askPrice;
     const realCost = Number(((avgCents / 100) * filled).toFixed(2));
+    this.lastBalanceTs = 0;
     recordTrade({
       mode: cfg.mode,
       ticker,
@@ -271,7 +371,7 @@ export class TradingBot {
       price_cents: avgCents,
       cost_usd: realCost,
       client_order_id: res.client_order_id || "",
-      reason: `COMPRA MANUAL COPILOTO -> ${side.toUpperCase()} @ ${avgCents}¢`,
+      reason: `COMPRA MANUAL COPILOTO -> ${side.toUpperCase()} @ ${avgCents}¢ (${res.latency_ms}ms)`,
       user_id: this.userId,
     });
 
@@ -279,7 +379,7 @@ export class TradingBot {
     let totalCt = filled;
     if (prev && prev.side === side) {
       if (prev.tp_order_id) {
-        await client.cancelOrder(prev.tp_order_id);
+        await client.cancelOrder(prev.tp_order_id, { marketTicker: ticker });
         delete prev.tp_order_id;
       }
       totalCt = prev.contracts + filled;
@@ -287,16 +387,17 @@ export class TradingBot {
     }
     this.openPositions[ticker] = { side: side as "yes" | "no", entry_cents: avgCents, contracts: totalCt };
     savePosition(cfg.mode, ticker, side as "yes" | "no", avgCents, totalCt, { user_id: this.userId });
-    logEvent("TRADE", `[${cfg.mode.toUpperCase()}] COMPRA MANUAL ${filled}x ${side.toUpperCase()} en ${ticker} @ ${avgCents}¢ ($${realCost.toFixed(2)})`, this.userId);
-    return { ok: true, ticker, side, filled, price_cents: avgCents, cost_usd: realCost };
+    logEvent("TRADE", `[${cfg.mode.toUpperCase()}] COMPRA MANUAL ${filled}x ${side.toUpperCase()} en ${ticker} @ ${avgCents}¢ ($${realCost.toFixed(2)}) · ${res.latency_ms}ms`, this.userId);
+    return { ok: true, ticker, side, filled, price_cents: avgCents, cost_usd: realCost, latency_ms: Date.now() - t0, kalshi_ms: res.latency_ms };
   }
 
   async flattenPosition(ticker: string) {
+    const t0 = Date.now();
     const cfg = getConfig(this.userId);
     const pos = this.openPositions[ticker];
     if (!pos) {
       deletePosition(cfg.mode, ticker, this.userId);
-      return { ok: true, filled: 0, already_closed: true, price_cents: 0, pnl_usd: 0 };
+      return { ok: true, filled: 0, already_closed: true, price_cents: 0, pnl_usd: 0, latency_ms: Date.now() - t0 };
     }
 
     const client = this.getClient(cfg);
@@ -304,9 +405,9 @@ export class TradingBot {
     const entry = Math.trunc(pos.entry_cents);
     let contracts = Math.trunc(pos.contracts);
 
-    let hadTpCancel = false;
+    const cancelJobs: Promise<any>[] = [client.cancelTickerOrders(ticker)];
     if (pos.tp_order_id) {
-      hadTpCancel = await client.cancelOrder(pos.tp_order_id);
+      cancelJobs.push(client.cancelOrder(pos.tp_order_id, { marketTicker: ticker }));
       delete pos.tp_order_id;
       delete pos.tp_price;
       savePosition(cfg.mode, ticker, side, entry, contracts, {
@@ -316,36 +417,38 @@ export class TradingBot {
         is_external: Boolean(pos.external),
       });
     }
-    const cancelledN = await client.cancelTickerOrders(ticker);
-    if (hadTpCancel || cancelledN > 0) {
-      await new Promise((r) => setTimeout(r, 300));
-    }
+    await Promise.allSettled(cancelJobs);
+
+    const [pmRes, realCntRes, obRes] = await Promise.allSettled([
+      client.getMarket(ticker),
+      client.getPositionCount(ticker),
+      client.getOrderbook(ticker, 5),
+    ]);
 
     let mobj: any = {};
-    try {
-      const pm = await client.getMarket(ticker);
-      mobj = pm?.market || pm || {};
+    if (pmRes.status === "fulfilled" && pmRes.value) {
+      mobj = pmRes.value?.market || pmRes.value || {};
       const st = String(mobj.status || "").toLowerCase();
       if (["closed", "settled", "finalized", "determined"].includes(st)) {
         delete this.openPositions[ticker];
         deletePosition(cfg.mode, ticker, this.userId);
         this.lastCloseTs[ticker] = Date.now() / 1000;
         logEvent("INFO", `Mercado ${ticker} ya cerrado/liquidado: posición removida del panel.`, this.userId);
-        return { ok: true, filled: 0, already_closed: true, price_cents: entry, pnl_usd: 0 };
+        return { ok: true, filled: 0, already_closed: true, price_cents: entry, pnl_usd: 0, latency_ms: Date.now() - t0 };
       }
-    } catch {}
+    }
 
-    const realCnt = await client.getPositionCount(ticker);
+    const realCnt = realCntRes.status === "fulfilled" ? realCntRes.value : null;
     if (realCnt === 0) {
       delete this.openPositions[ticker];
       deletePosition(cfg.mode, ticker, this.userId);
       this.lastCloseTs[ticker] = Date.now() / 1000;
       logEvent("INFO", `Posición ${ticker} ya estaba cerrada en Kalshi: removida del panel.`, this.userId);
-      return { ok: true, filled: 0, already_closed: true, price_cents: entry, pnl_usd: 0 };
+      return { ok: true, filled: 0, already_closed: true, price_cents: entry, pnl_usd: 0, latency_ms: Date.now() - t0 };
     }
     if (realCnt !== null && realCnt > 0) contracts = Math.trunc(realCnt);
 
-    const ob = await client.getOrderbook(ticker, 5);
+    const ob = obRes.status === "fulfilled" ? obRes.value : {};
     const obS = KalshiClient.parseOrderbookSummary(ob, 3);
     let rawBid = side === "yes" ? obS.yes_bid : obS.no_bid;
     if (rawBid === null && mobj) {
@@ -358,24 +461,27 @@ export class TradingBot {
     if (rawBid === null || rawBid < 1) {
       const errMsg = `Sin compradores en el libro (Bid 0¢) para cerrar ${ticker} ahora.`;
       logEvent("WARN", `Cierre manual ${ticker}: ${errMsg}`, this.userId);
-      return { ok: false, error: errMsg };
+      return { ok: false, error: errMsg, latency_ms: Date.now() - t0 };
     }
 
     const bidCents = Math.max(1, Math.min(99, Math.trunc(rawBid)));
     let filled = 0;
     let res: any = {};
-    let orderObj: any = {};
+    let execCents = bidCents;
     let lastErr: string | null = null;
     for (const slip of [3, 8]) {
       try {
         res = await client.sellPosition(ticker, side, contracts, bidCents, slip);
-        const rawResp = res.response || {};
-        orderObj = rawResp.order || rawResp;
-        const rawFilled = orderObj.fill_count_fp ?? orderObj.fill_count ?? orderObj.filled_count ?? orderObj.taker_fill_count ?? 0;
-        filled = Math.trunc(Number(rawFilled || 0));
+        filled = res.filled;
+        execCents = res.avg_price_cents || bidCents;
         if (filled > 0) break;
       } catch (e: any) {
-        lastErr = e?.message || String(e);
+        const msg = e?.message || String(e);
+        if (slip === 3 && /insufficient|lock|position/i.test(msg)) {
+          await new Promise((r) => setTimeout(r, 60));
+          continue;
+        }
+        lastErr = msg;
         break;
       }
     }
@@ -384,17 +490,17 @@ export class TradingBot {
       if ((await client.getPositionCount(ticker)) === 0) {
         delete this.openPositions[ticker];
         deletePosition(cfg.mode, ticker, this.userId);
-        return { ok: true, filled: 0, already_closed: true, price_cents: bidCents, pnl_usd: 0 };
+        return { ok: true, filled: 0, already_closed: true, price_cents: bidCents, pnl_usd: 0, latency_ms: Date.now() - t0 };
       }
       const errMsg = lastErr || `Sin liquidez al bid ${bidCents}¢ para cerrar ${ticker}.`;
       logEvent("WARN", `Error cerrando ${ticker}: ${errMsg}`, this.userId);
-      return { ok: false, error: errMsg };
+      return { ok: false, error: errMsg, latency_ms: Date.now() - t0 };
     }
 
-    const execCents = parseFillPriceCents(orderObj.average_fill_price, side, bidCents);
     const diff = execCents - entry;
     const { feesUsd, netUsd: pnlUsd } = calcNetClosePnlUsd(entry, execCents, filled, false, false);
     const payoutUsd = Number(((execCents * filled) / 100).toFixed(2));
+    this.lastBalanceTs = 0;
     if (filled >= contracts) {
       delete this.openPositions[ticker];
       deletePosition(cfg.mode, ticker, this.userId);
@@ -423,8 +529,9 @@ export class TradingBot {
       pnl_usd: pnlUsd,
       user_id: this.userId,
     });
-    logEvent("TRADE", `CIERRE MANUAL en ${ticker}: ${filled}x ${side.toUpperCase()} @ ${execCents}¢ | PnL neto ${pnlUsd >= 0 ? "+" : ""}${pnlUsd.toFixed(2)} USD`, this.userId);
-    return { ok: true, filled, price_cents: execCents, pnl_usd: pnlUsd };
+    const latencyMs = Date.now() - t0;
+    logEvent("TRADE", `CIERRE MANUAL en ${ticker}: ${filled}x ${side.toUpperCase()} @ ${execCents}¢ | PnL neto ${pnlUsd >= 0 ? "+" : ""}${pnlUsd.toFixed(2)} USD (${latencyMs}ms)`, this.userId);
+    return { ok: true, filled, price_cents: execCents, pnl_usd: pnlUsd, latency_ms: latencyMs };
   }
 
   private async syncExternalPositions(client: KalshiClient, cfg: BotConfig, activeTicker = ""): Promise<void> {
@@ -532,7 +639,7 @@ export class TradingBot {
         break;
       }
       const cfg = getConfig(this.userId);
-      const interval = Math.max(2, Math.trunc(Number(cfg.poll_interval_sec || 3)));
+      const interval = Math.max(1, Math.trunc(Number(cfg.poll_interval_sec || 2)));
       let waitMs = interval * 1000;
 
       try {
@@ -610,32 +717,38 @@ export class TradingBot {
       return;
     }
     const client = this.getClient(cfg);
-    const balance = await client.getBalance();
-    this.lastBalance = balance;
-
     const series = cfg.series_ticker;
-    const markets = await client.getOpenMarkets(series);
+    const [balance, markets] = await Promise.all([
+      client.getBalance(),
+      client.getOpenMarkets(series),
+    ]);
+    this.lastBalance = balance;
+    this.lastBalanceTs = Date.now();
+
     if (!markets.length) {
+      this.activeMarketCache = null;
       this.lastMarketInfo = `Sin mercados abiertos para ${series}.`;
       await this.manageSavedPositions(client, cfg);
       return;
     }
 
     const nowMs = Date.now();
-    const candidates: Array<[number, any]> = [];
+    const candidates: Array<[number, number, any]> = [];
     for (const m of markets) {
       const closeMs = parseIsoMs(m.close_time || m.expiration_time);
-      if (closeMs && closeMs > nowMs) candidates.push([(closeMs - nowMs) / 60_000, m]);
+      if (closeMs && closeMs > nowMs) candidates.push([(closeMs - nowMs) / 60_000, closeMs, m]);
     }
     if (!candidates.length) {
+      this.activeMarketCache = null;
       this.lastMarketInfo = `Sin bloques activos futuros en ${series}.`;
       await this.manageSavedPositions(client, cfg);
       return;
     }
 
     candidates.sort((a, b) => a[0] - b[0]);
-    const [minutesLeft, market] = candidates[0];
+    const [minutesLeft, closeMs, market] = candidates[0];
     const ticker = String(market.ticker || "");
+    this.activeMarketCache = { series: series.toUpperCase(), ts: nowMs, market, closeMs };
 
     let yesAsk = centsFromMarket(market, "yes_ask", "yes_ask_dollars");
     let noAsk = centsFromMarket(market, "no_ask", "no_ask_dollars");
@@ -662,9 +775,11 @@ export class TradingBot {
     this.lastMarketInfo = `${ticker} | Falta: ${minutesLeft.toFixed(1)}m | YES Ask: ${yesAsk}¢ (Bid ${yesBid}¢) | NO Ask: ${noAsk}¢ (Bid ${noBid}¢)${spreadTxt}`;
     this.lastMarketData = { ticker, minutes_left: Number(minutesLeft.toFixed(2)), yes_ask: yesAsk, no_ask: noAsk, yes_bid: yesBid, no_bid: noBid };
 
-    await this.syncExternalPositions(client, cfg, ticker);
+    await Promise.all([
+      this.syncExternalPositions(client, cfg, ticker),
+      this.syncSettlements(client, cfg),
+    ]);
     await this.manageSavedPositions(client, cfg, ticker, yesBid, noBid);
-    await this.syncSettlements(client, cfg);
 
     const targetPrice = extractTargetPrice(market);
     const todaySpend = getTodaySpend(cfg.mode, this.userId);
@@ -779,15 +894,15 @@ export class TradingBot {
     const decision = analysis.decision;
     if (decision !== "yes" && decision !== "no") return;
 
-    const stratCur = cfg.strategy_mode || "pro_context";
+    const stratCur = cfg.strategy_mode || "ai_quant_hybrid";
     let effMinLeft = Number(cfg.min_minutes_left);
     let effMaxLeft = Number(cfg.max_minutes_left);
     if (stratCur === "smart_15m_automaton") {
       effMinLeft = Math.min(effMinLeft, 1.0);
       effMaxLeft = Math.max(effMaxLeft, 14.5);
     } else if (stratCur === "endgame_safe") {
-      effMinLeft = 0.5;
-      effMaxLeft = 1.0;
+      effMinLeft = Math.max(0.3, Number(cfg.min_minutes_left ?? 0.45));
+      effMaxLeft = Math.min(2.5, Math.max(0.95, Number(cfg.max_minutes_left ?? 1.5)));
     }
     if (minutesLeft < effMinLeft || minutesLeft > effMaxLeft) return;
     if (this.openPositions[ticker]) return;
@@ -801,7 +916,13 @@ export class TradingBot {
     if (askPrice === null || bidPrice === null || askPrice < cfg.min_price_cents || askPrice > cfg.max_price_cents) return;
     if (askPrice < bidPrice || askPrice - bidPrice > Math.trunc(Number(cfg.max_spread_cents ?? 6))) return;
 
-    let contracts = Number(cfg.use_kelly ?? 1) ? Math.trunc(analysis.kelly_contracts || 0) : Math.trunc(cfg.contracts_per_trade);
+    const baseCap = Math.max(1, Math.min(100, Math.trunc(Number(cfg.contracts_per_trade || 2))));
+    let contracts = Number(cfg.use_kelly ?? 1) ? Math.trunc(analysis.kelly_contracts || 0) : baseCap;
+    const aiPred = analysis.ai_prediction;
+    if (aiPred && typeof aiPred.suggested_contracts_mult === "number" && (stratCur === "ai_quant_hybrid" || stratCur === "ai_gemini")) {
+      const mult = Math.max(0.5, Math.min(1.5, aiPred.suggested_contracts_mult));
+      contracts = Math.max(1, Math.min(Math.max(baseCap, contracts), Math.round(contracts * mult)));
+    }
     if (askPrice > 0) {
       if (balance !== null) {
         contracts = Math.min(contracts, Math.floor((balance * 0.95) / (askPrice / 100)));
@@ -817,19 +938,22 @@ export class TradingBot {
     const useMaker = Boolean(Number(cfg.maker_entry || 0)) && askPrice - bidPrice >= 2;
     if (useMaker) {
       const makerPx = Math.min(askPrice - 1, bidPrice + 1);
-      const makerTimeout = Math.max(4, Math.min(30, Math.trunc(Number(cfg.maker_timeout_sec || 12))));
+      const makerTimeout = Math.max(4, Math.min(30, Math.trunc(Number(cfg.maker_timeout_sec || 10))));
       res = await client.placeRestingBuyOrder(ticker, decision, contracts, makerPx);
       const mOid = res.order_id;
+      filled = res.filled || 0;
       const deadline = Date.now() + makerTimeout * 1000;
-      while (mOid && Date.now() < deadline && this.running) {
-        await new Promise((r) => setTimeout(r, 1500));
+      while (mOid && filled < contracts && Date.now() < deadline && this.running) {
+        await new Promise((r) => setTimeout(r, 350));
         orderObj = await client.getOrder(mOid);
         const rawF = orderObj.fill_count_fp ?? orderObj.fill_count ?? orderObj.filled_count ?? 0;
         filled = Math.trunc(Number(rawF || 0));
         const stM = String(orderObj.status || "").toLowerCase();
         if (filled >= contracts || stM === "executed" || stM === "canceled") break;
       }
-      if (mOid && filled < contracts) await client.cancelOrder(mOid);
+      if (mOid && filled < contracts) {
+        await client.cancelOrder(mOid, { marketTicker: ticker, exchangeIndex: res.exchange_index ?? -1 });
+      }
       if (filled <= 0) {
         logEvent("INFO", `Entrada Maker expirada (0/${contracts}) en ${ticker} @ ${makerPx}¢ tras ${makerTimeout}s.`, this.userId);
         return;
@@ -839,16 +963,16 @@ export class TradingBot {
       res = await client.placeLimitOrder(ticker, decision, contracts, askPrice);
       const rawResp = res.response || {};
       orderObj = rawResp.order || rawResp;
-      const rawF = orderObj.fill_count_fp ?? orderObj.fill_count ?? orderObj.filled_count ?? orderObj.taker_fill_count ?? 0;
-      filled = Math.trunc(Number(rawF || 0));
+      filled = res.filled;
       if (filled <= 0) {
-        logEvent("WARN", `Orden IOC no llenada (0/${contracts}) en ${ticker} @ ${askPrice}¢`, this.userId);
+        logEvent("WARN", `Orden IOC no llenada (0/${contracts}) en ${ticker} @ ${askPrice}¢ (${res.latency_ms}ms)`, this.userId);
         return;
       }
     }
 
-    const avgPriceCents = parseFillPriceCents(orderObj.average_fill_price, decision, askPrice);
+    const avgPriceCents = parseFillPriceCents(orderObj.average_fill_price, decision, res.avg_price_cents || askPrice);
     const realCost = (avgPriceCents / 100) * filled;
+    this.lastBalanceTs = 0;
     recordTrade({
       mode: cfg.mode,
       ticker,
@@ -864,9 +988,18 @@ export class TradingBot {
     savePosition(cfg.mode, ticker, decision, avgPriceCents, filled, { user_id: this.userId });
 
     const isAutomaton = cfg.strategy_mode === "smart_15m_automaton";
-    const tpCfg = isAutomaton ? Math.trunc(analysis.phase_tp_cents ?? cfg.tp_cents ?? 0) : Math.trunc(cfg.tp_cents ?? 0);
-    const slCfg = isAutomaton ? Math.trunc(analysis.phase_sl_cents ?? cfg.sl_cents ?? 0) : Math.trunc(cfg.sl_cents ?? 0);
-    if (isAutomaton) {
+    const isAiStrat = cfg.strategy_mode === "ai_quant_hybrid" || cfg.strategy_mode === "ai_gemini";
+    let tpCfg = isAutomaton ? Math.trunc(analysis.phase_tp_cents ?? cfg.tp_cents ?? 0) : Math.trunc(cfg.tp_cents ?? 0);
+    let slCfg = isAutomaton ? Math.trunc(analysis.phase_sl_cents ?? cfg.sl_cents ?? 0) : Math.trunc(cfg.sl_cents ?? 0);
+    if (isAiStrat && aiPred) {
+      if (tpCfg > 0 && aiPred.recommended_tp_cents >= 8 && aiPred.recommended_tp_cents <= 30) {
+        tpCfg = Math.round((tpCfg + aiPred.recommended_tp_cents) / 2);
+      }
+      if (slCfg > 0 && aiPred.recommended_sl_cents >= 8 && aiPred.recommended_sl_cents <= 30) {
+        slCfg = Math.round((slCfg + aiPred.recommended_sl_cents) / 2);
+      }
+    }
+    if (isAutomaton || isAiStrat) {
       this.openPositions[ticker].tp_cents = tpCfg;
       this.openPositions[ticker].sl_cents = slCfg;
     }
@@ -882,13 +1015,13 @@ export class TradingBot {
             tp_order_id: tpRes.order_id,
             tp_price: tpTarget,
           });
-          logEvent("INFO", `TP Maker colocado en libro: ${filled}x ${decision.toUpperCase()} en ${ticker} @ ${tpTarget}¢`, this.userId);
+          logEvent("INFO", `TP Maker colocado en libro: ${filled}x ${decision.toUpperCase()} en ${ticker} @ ${tpTarget}¢ (${tpRes.latency_ms}ms)`, this.userId);
         }
       } catch (tpErr: any) {
         logEvent("WARN", `No se pudo colocar TP Maker en ${ticker}: ${tpErr?.message || tpErr}`, this.userId);
       }
     }
-    logEvent("TRADE", `[${cfg.mode.toUpperCase()}] COMPRA REAL ${filled}x ${decision.toUpperCase()} en ${ticker} @ ${avgPriceCents}¢ ($${realCost.toFixed(2)}) | ${analysis.reason || ""}`, this.userId);
+    logEvent("TRADE", `[${cfg.mode.toUpperCase()}] COMPRA REAL ${filled}x ${decision.toUpperCase()} en ${ticker} @ ${avgPriceCents}¢ ($${realCost.toFixed(2)}) · ${res.latency_ms}ms | ${analysis.reason || ""}`, this.userId);
   }
 
   private async checkTpSl(
@@ -983,7 +1116,7 @@ export class TradingBot {
       this.lastPosSync[ticker] = nowTs;
       if ((await client.getPositionCount(ticker)) === 0) {
         if (pos.tp_order_id) {
-          await client.cancelOrder(pos.tp_order_id);
+          await client.cancelOrder(pos.tp_order_id, { marketTicker: ticker });
           delete pos.tp_order_id;
         }
         delete this.openPositions[ticker];
@@ -1001,33 +1134,36 @@ export class TradingBot {
     const currentBid = Math.trunc(rawBid);
     const diff = currentBid - entry;
 
-    if (diff >= 16 && !pos.trail_armed) {
-      pos.trail_armed = true;
-      pos.be_armed = true;
-      savePosition(cfg.mode, ticker, side, entry, contracts, {
-        user_id: this.userId,
-        tp_order_id: pos.tp_order_id || "",
-        tp_price: pos.tp_price || 0,
-        trail_armed: true,
-        be_armed: true,
-        is_external: Boolean(pos.external),
-      });
-      logEvent("INFO", `Trailing Stop activado en ${ticker} (+${diff}¢): asegurando piso en +9¢ (${entry + 9}¢).`, this.userId);
-    } else if (diff >= 11 && !pos.be_armed) {
-      pos.be_armed = true;
-      savePosition(cfg.mode, ticker, side, entry, contracts, {
-        user_id: this.userId,
-        tp_order_id: pos.tp_order_id || "",
-        tp_price: pos.tp_price || 0,
-        trail_armed: Boolean(pos.trail_armed),
-        be_armed: true,
-        is_external: Boolean(pos.external),
-      });
-      logEvent("INFO", `Break-Even activado en ${ticker} (+${diff}¢): protegiendo piso neto en +4¢ (${entry + 4}¢).`, this.userId);
+    const prot = calcExitProtectionLevels(tp);
+    if (prot.enabled) {
+      if (diff >= prot.trailArm && !pos.trail_armed) {
+        pos.trail_armed = true;
+        pos.be_armed = true;
+        savePosition(cfg.mode, ticker, side, entry, contracts, {
+          user_id: this.userId,
+          tp_order_id: pos.tp_order_id || "",
+          tp_price: pos.tp_price || 0,
+          trail_armed: true,
+          be_armed: true,
+          is_external: Boolean(pos.external),
+        });
+        logEvent("INFO", `Trailing Stop activado en ${ticker} (+${diff}¢): asegurando piso en +${prot.trailFloor}¢ (${entry + prot.trailFloor}¢).`, this.userId);
+      } else if (diff >= prot.beArm && !pos.be_armed) {
+        pos.be_armed = true;
+        savePosition(cfg.mode, ticker, side, entry, contracts, {
+          user_id: this.userId,
+          tp_order_id: pos.tp_order_id || "",
+          tp_price: pos.tp_price || 0,
+          trail_armed: Boolean(pos.trail_armed),
+          be_armed: true,
+          is_external: Boolean(pos.external),
+        });
+        logEvent("INFO", `Break-Even activado en ${ticker} (+${diff}¢): protegiendo piso neto en +${prot.beFloor}¢ (${entry + prot.beFloor}¢).`, this.userId);
+      }
     }
 
-    const trailHit = Boolean(pos.trail_armed) && diff <= 9;
-    const beHit = Boolean(pos.be_armed) && !pos.trail_armed && diff <= 4;
+    const trailHit = prot.enabled && Boolean(pos.trail_armed) && diff <= prot.trailFloor;
+    const beHit = prot.enabled && Boolean(pos.be_armed) && !pos.trail_armed && diff <= prot.beFloor;
     let trigger: "TP" | "TRAIL" | "BE" | "SL" | null = null;
     if (tp > 0 && diff >= tp) trigger = "TP";
     else if (trailHit) trigger = "TRAIL";
@@ -1045,7 +1181,7 @@ export class TradingBot {
           : 0;
 
     if (pos.tp_order_id) {
-      await client.cancelOrder(pos.tp_order_id);
+      await client.cancelOrder(pos.tp_order_id, { marketTicker: ticker });
       delete pos.tp_order_id;
       delete pos.tp_price;
       savePosition(cfg.mode, ticker, side, entry, contracts, {
@@ -1054,12 +1190,20 @@ export class TradingBot {
         be_armed: Boolean(pos.be_armed),
         is_external: Boolean(pos.external),
       });
-      await new Promise((r) => setTimeout(r, 300));
     }
 
     let res: any = {};
     try {
-      res = await client.sellPosition(ticker, side, contracts, currentBid, effSlip);
+      try {
+        res = await client.sellPosition(ticker, side, contracts, currentBid, effSlip);
+      } catch (firstErr: any) {
+        if (/insufficient|lock|position/i.test(String(firstErr?.message || ""))) {
+          await new Promise((r) => setTimeout(r, 60));
+          res = await client.sellPosition(ticker, side, contracts, currentBid, effSlip);
+        } else {
+          throw firstErr;
+        }
+      }
     } catch (sellErr: any) {
       pos._sl_retries = slRetries + 1;
       if (nowTs - (pos._last_exit_warn_ts || 0) >= 8) {

@@ -5,6 +5,7 @@ import {
   bollingerCalc,
   computeKellyContracts,
   ema,
+  kalshiMakerFeeCents,
   kalshiTakerFeeCents,
   normalCdf,
   phaseTpSl,
@@ -14,204 +15,15 @@ import {
   type Candle,
 } from "./marketAnalyzer.js";
 import { computeAllProbModels } from "./probModels.js";
+import { PRESETS_CFG, calcExitProtectionLevels } from "./presets.js";
+
+export { PRESETS_CFG };
 
 const COINBASE_CANDLES_URL = "https://api.exchange.coinbase.com/products/{pair}/candles";
 const BINANCE_ENDPOINTS = [
   "https://api.binance.us/api/v3/klines",
   "https://api.binance.com/api/v3/klines",
 ];
-
-export const PRESETS_CFG: Record<string, Partial<BotConfig> & { label: string }> = {
-  micro: {
-    label: "🪙 Micro / Prueba",
-    strategy_mode: "pro_context",
-    min_edge_cents: 6,
-    max_spread_cents: 4,
-    use_kelly: 0,
-    kelly_fraction: 0.15,
-    min_atr_pct: 0.04,
-    max_atr_pct: 0.35,
-    rsi_overbought: 73,
-    rsi_oversold: 27,
-    min_price_cents: 15,
-    max_price_cents: 55,
-    min_minutes_left: 2.5,
-    max_minutes_left: 11.5,
-    contracts_per_trade: 1,
-    max_daily_spend_usd: 10,
-    max_trades_per_market: 1,
-    tp_cents: 15,
-    sl_cents: 15,
-    max_daily_loss_usd: 3,
-    max_daily_profit_usd: 0,
-    reentry_cooldown_sec: 90,
-    maker_entry: 0,
-    trade_start_hour: 0,
-    trade_end_hour: 23,
-  },
-  conservador: {
-    label: "🛡️ Conservador",
-    strategy_mode: "pro_context",
-    min_edge_cents: 7,
-    max_spread_cents: 4,
-    use_kelly: 1,
-    kelly_fraction: 0.15,
-    min_atr_pct: 0.05,
-    max_atr_pct: 0.35,
-    rsi_overbought: 74,
-    rsi_oversold: 26,
-    min_price_cents: 18,
-    max_price_cents: 70,
-    min_minutes_left: 3.0,
-    max_minutes_left: 11.0,
-    contracts_per_trade: 2,
-    max_daily_spend_usd: 50,
-    max_trades_per_market: 1,
-    tp_cents: 15,
-    sl_cents: 10,
-    max_daily_loss_usd: 10,
-    max_daily_profit_usd: 0,
-    reentry_cooldown_sec: 90,
-    maker_entry: 0,
-    trade_start_hour: 7,
-    trade_end_hour: 22,
-  },
-  equilibrado: {
-    label: "🏆 Equilibrado Pro",
-    strategy_mode: "pro_context",
-    min_edge_cents: 5,
-    max_spread_cents: 5,
-    use_kelly: 1,
-    kelly_fraction: 0.25,
-    min_atr_pct: 0.04,
-    max_atr_pct: 0.35,
-    rsi_overbought: 72,
-    rsi_oversold: 28,
-    min_price_cents: 15,
-    max_price_cents: 75,
-    min_minutes_left: 2.0,
-    max_minutes_left: 12.0,
-    contracts_per_trade: 3,
-    max_daily_spend_usd: 100,
-    max_trades_per_market: 2,
-    tp_cents: 16,
-    sl_cents: 12,
-    max_daily_loss_usd: 20,
-    max_daily_profit_usd: 0,
-    reentry_cooldown_sec: 60,
-    maker_entry: 0,
-    trade_start_hour: 0,
-    trade_end_hour: 23,
-  },
-  automata_15m: {
-    label: "🤖 Autómata 15m",
-    strategy_mode: "smart_15m_automaton",
-    min_edge_cents: 5,
-    max_spread_cents: 5,
-    use_kelly: 1,
-    kelly_fraction: 0.25,
-    min_atr_pct: 0.04,
-    max_atr_pct: 0.35,
-    rsi_overbought: 72,
-    rsi_oversold: 28,
-    min_price_cents: 15,
-    max_price_cents: 75,
-    min_minutes_left: 1.0,
-    max_minutes_left: 14.0,
-    contracts_per_trade: 3,
-    max_daily_spend_usd: 100,
-    max_trades_per_market: 2,
-    tp_cents: 18,
-    sl_cents: 16,
-    max_daily_loss_usd: 20,
-    max_daily_profit_usd: 0,
-    reentry_cooldown_sec: 60,
-    maker_entry: 0,
-    trade_start_hour: 0,
-    trade_end_hour: 23,
-  },
-  maker: {
-    label: "💎 Maker Pasivo",
-    strategy_mode: "pro_context",
-    min_edge_cents: 4,
-    max_spread_cents: 7,
-    use_kelly: 1,
-    kelly_fraction: 0.25,
-    min_atr_pct: 0.04,
-    max_atr_pct: 0.35,
-    rsi_overbought: 72,
-    rsi_oversold: 28,
-    min_price_cents: 15,
-    max_price_cents: 75,
-    min_minutes_left: 2.5,
-    max_minutes_left: 12.5,
-    contracts_per_trade: 3,
-    max_daily_spend_usd: 100,
-    max_trades_per_market: 2,
-    tp_cents: 15,
-    sl_cents: 12,
-    max_daily_loss_usd: 20,
-    max_daily_profit_usd: 0,
-    reentry_cooldown_sec: 60,
-    maker_entry: 1,
-    trade_start_hour: 0,
-    trade_end_hour: 23,
-  },
-  caza_latigazos: {
-    label: "🌪️ Caza-Latigazos",
-    strategy_mode: "chop_reversion",
-    min_edge_cents: 6,
-    max_spread_cents: 5,
-    use_kelly: 0,
-    kelly_fraction: 0.2,
-    min_atr_pct: 0.05,
-    max_atr_pct: 0.65,
-    rsi_overbought: 74,
-    rsi_oversold: 26,
-    min_price_cents: 15,
-    max_price_cents: 38,
-    min_minutes_left: 2.0,
-    max_minutes_left: 14.0,
-    contracts_per_trade: 2,
-    max_daily_spend_usd: 40,
-    max_trades_per_market: 4,
-    tp_cents: 12,
-    sl_cents: 10,
-    max_daily_loss_usd: 12,
-    max_daily_profit_usd: 0,
-    reentry_cooldown_sec: 45,
-    maker_entry: 0,
-    trade_start_hour: 0,
-    trade_end_hour: 23,
-  },
-  endgame_safe: {
-    label: "🏁 Cierre Seguro",
-    strategy_mode: "endgame_safe",
-    min_edge_cents: 1,
-    max_spread_cents: 4,
-    use_kelly: 0,
-    kelly_fraction: 0.15,
-    min_atr_pct: 0.02,
-    max_atr_pct: 0.3,
-    rsi_overbought: 75,
-    rsi_oversold: 25,
-    min_price_cents: 93,
-    max_price_cents: 97,
-    min_minutes_left: 0.52,
-    max_minutes_left: 0.95,
-    contracts_per_trade: 3,
-    max_daily_spend_usd: 25,
-    max_trades_per_market: 1,
-    tp_cents: 0,
-    sl_cents: 0,
-    max_daily_loss_usd: 15,
-    max_daily_profit_usd: 0,
-    reentry_cooldown_sec: 60,
-    maker_entry: 0,
-    trade_start_hour: 0,
-    trade_end_hour: 23,
-  },
-};
 
 interface HistCandle extends Candle {
   ts: number;
@@ -411,10 +223,17 @@ function evaluateSignalSync(
   const fairProbYes = probModels.fair_prob_yes;
   const fairYesC = Number((fairProbYes * 100).toFixed(1));
   const fairNoC = Number(((1 - fairProbYes) * 100).toFixed(1));
-  const edgeYes = Number((fairYesC - yesAsk - kalshiTakerFeeCents(yesAsk)).toFixed(1));
-  const edgeNo = Number((fairNoC - noAsk - kalshiTakerFeeCents(noAsk)).toFixed(1));
   const spreadYes = Math.max(0, yesAsk - yesBid);
   const spreadNo = Math.max(0, noAsk - noBid);
+  const useMakerEdge = Boolean(Number(cfg.maker_entry ?? 0));
+  const effYesPx = useMakerEdge && spreadYes >= 2 ? Math.min(yesAsk - 1, yesBid + 1) : yesAsk;
+  const effNoPx = useMakerEdge && spreadNo >= 2 ? Math.min(noAsk - 1, noBid + 1) : noAsk;
+  const edgeYes = Number(
+    (fairYesC - effYesPx - (useMakerEdge && spreadYes >= 2 ? kalshiMakerFeeCents(effYesPx) : kalshiTakerFeeCents(effYesPx))).toFixed(1)
+  );
+  const edgeNo = Number(
+    (fairNoC - effNoPx - (useMakerEdge && spreadNo >= 2 ? kalshiMakerFeeCents(effNoPx) : kalshiTakerFeeCents(effNoPx))).toFixed(1)
+  );
 
   const emaGapPct = ema15 ? ((ema5 - ema15) / ema15) * 100 : 0;
   let regime = "RANGO LATERAL";
@@ -497,10 +316,10 @@ function evaluateSignalSync(
     }
   } else if (strategy === "chop_reversion") {
     if (atrPct >= minAtr) {
-      const spikeUp = (rsi >= rsiOb || bbPos >= 88) && (chg3m >= 0.12 || price > vwap * 1.0012);
-      const spikeDn = (rsi <= rsiOs || bbPos <= 12) && (chg3m <= -0.12 || price < vwap * 0.9988);
-      const cMin = Math.trunc(Number(cfg.min_price_cents ?? 15));
-      const cMax = Math.trunc(Number(cfg.max_price_cents ?? 38));
+      const spikeUp = (rsi >= rsiOb || bbPos >= 86) && (chg3m >= 0.1 || price > vwap * 1.001);
+      const spikeDn = (rsi <= rsiOs || bbPos <= 14) && (chg3m <= -0.1 || price < vwap * 0.999);
+      const cMin = Math.trunc(Number(cfg.min_price_cents ?? 16));
+      const cMax = Math.trunc(Number(cfg.max_price_cents ?? 46));
       if (spikeDn && edgeYes >= minEdge && spreadYes <= maxSpread && yesAsk >= cMin && yesAsk <= cMax) {
         decision = "yes"; chosenProb = fairProbYes; chosenAsk = yesAsk;
       } else if (spikeUp && edgeNo >= minEdge && spreadNo <= maxSpread && noAsk >= cMin && noAsk <= cMax) {
@@ -508,23 +327,25 @@ function evaluateSignalSync(
       }
     }
   } else if (strategy === "endgame_safe") {
-    if (minutesLeft >= 0.52 && minutesLeft <= 0.95) {
+    const winMax = Math.min(2.5, Math.max(0.95, Number(cfg.max_minutes_left ?? 1.5)));
+    const winMin = Math.max(0.3, Math.min(winMax - 0.1, Number(cfg.min_minutes_left ?? 0.45)));
+    if (minutesLeft >= winMin && minutesLeft <= winMax) {
       const distUsd = Math.abs(price - targetPrice);
       const atrUsd = (Math.max(atrPct, 0.02) / 100) * price;
-      const minSafeDist = Math.max(3.0 * atrUsd, price * 0.0015);
+      const minSafeDist = Math.max(2.0 * atrUsd, price * 0.0009);
       const winSide: "yes" | "no" = price > targetPrice ? "yes" : "no";
       const wAsk = winSide === "yes" ? yesAsk : noAsk;
       const wEdge = winSide === "yes" ? edgeYes : edgeNo;
       const wSp = winSide === "yes" ? spreadYes : spreadNo;
-      const cMin = Math.trunc(Number(cfg.min_price_cents ?? 93));
-      const cMax = Math.trunc(Number(cfg.max_price_cents ?? 97));
+      const cMin = Math.trunc(Number(cfg.min_price_cents ?? 84));
+      const cMax = Math.trunc(Number(cfg.max_price_cents ?? 96));
       if (distUsd >= minSafeDist && wSp <= maxSpread && wEdge >= minEdge && wAsk >= cMin && wAsk <= cMax) {
         decision = winSide;
         chosenProb = winSide === "yes" ? fairProbYes : 1 - fairProbYes;
         chosenAsk = wAsk;
       }
     }
-  } else if (strategy === "round_winner") {
+  } else if (strategy === "round_winner" || strategy === "ai_quant_hybrid" || strategy === "ai_gemini") {
     const preBias = ctx60m.bias;
     if (atrPct >= minAtr && (preBias === "yes" || preBias === "no")) {
       const sEdge = preBias === "yes" ? edgeYes : edgeNo;
@@ -660,13 +481,13 @@ export function simulatePreset(candles: HistCandle[], cfg: Partial<BotConfig>, f
     strat === "smart_15m_automaton"
       ? Math.min(Number(simCfg.min_minutes_left ?? 2), 1.0)
       : strat === "endgame_safe"
-        ? 0.5
+        ? Math.max(0.3, Number(simCfg.min_minutes_left ?? 0.45))
         : Number(simCfg.min_minutes_left ?? 2);
   const effMaxM =
     strat === "smart_15m_automaton"
       ? Math.max(Number(simCfg.max_minutes_left ?? 12), 14.5)
       : strat === "endgame_safe"
-        ? 1.0
+        ? Math.min(2.5, Math.max(0.95, Number(simCfg.max_minutes_left ?? 1.5)))
         : Number(simCfg.max_minutes_left ?? 12);
 
   const hStart = Math.trunc(Number(simCfg.trade_start_hour ?? 0));
@@ -702,6 +523,9 @@ export function simulatePreset(candles: HistCandle[], cfg: Partial<BotConfig>, f
     idxs.forEach((idx, kPos) => {
       const c = candles[idx];
       const mLeft = Math.max(0, (blockEndTs - (c.ts + 60)) / 60);
+      if (strat === "endgame_safe" && kPos === idxs.length - 2) {
+        evalSteps.push([idx, 1.25, true]);
+      }
       if (strat === "endgame_safe" && kPos === idxs.length - 1) {
         evalSteps.push([idx, 0.75, true]);
       }
@@ -728,17 +552,18 @@ export function simulatePreset(candles: HistCandle[], cfg: Partial<BotConfig>, f
         const bidFav = side === "yes" ? ybFav : nbFav;
         const bidClose = side === "yes" ? yb : nb;
 
+        const prot = calcExitProtectionLevels(tp);
         let exitTag: string | null = null;
         let exitPx = 0;
         let exitIsMaker = false;
         const advDiff = bidAdv - entry;
 
-        if (pos.trailArmed && advDiff <= 9 && bidAdv > 2) {
+        if (prot.trailEnabled && pos.trailArmed && advDiff <= prot.trailFloor && bidAdv > 2) {
           exitTag = "TRAIL";
-          exitPx = Math.max(1, Math.min(99, entry + 9 - 2));
-        } else if (pos.beArmed && !pos.trailArmed && advDiff <= 4 && bidAdv > 2) {
+          exitPx = Math.max(1, Math.min(99, entry + prot.trailFloor - 2));
+        } else if (prot.enabled && pos.beArmed && !pos.trailArmed && advDiff <= prot.beFloor && bidAdv > 2) {
           exitTag = "BE";
-          exitPx = Math.max(1, Math.min(99, entry + 4 - 1));
+          exitPx = Math.max(1, Math.min(99, entry + prot.beFloor - 1));
         } else if (sl > 0 && advDiff <= -sl && bidAdv > 2) {
           exitTag = "SL";
           exitPx = Math.max(1, Math.min(99, entry - sl - 2));
@@ -776,12 +601,12 @@ export function simulatePreset(candles: HistCandle[], cfg: Partial<BotConfig>, f
           exitCounts[exitTag]++;
           lastCloseTs = c.ts;
           pos = null;
-        } else {
+        } else if (prot.enabled) {
           const clDiff = bidClose - entry;
-          if (clDiff >= 16) {
+          if (prot.trailEnabled && clDiff >= prot.trailArm) {
             pos.trailArmed = true;
             pos.beArmed = true;
-          } else if (clDiff >= 11) {
+          } else if (clDiff >= prot.beArm) {
             pos.beArmed = true;
           }
         }
@@ -889,10 +714,23 @@ export async function runPresetsBacktest(
   const [asset, candles] = await fetchHistory1m(seriesTicker, hours);
   const rows: any[] = [];
   const curRes = simulatePreset(candles, userCfg, fixedContracts);
-  rows.push({ key: "current", label: "⚙️ Tu Config Actual", strategy: userCfg.strategy_mode || "", ...curRes });
+  rows.push({
+    key: "current",
+    label: "Tu Config Actual",
+    strategy: userCfg.strategy_mode || "",
+    prob_model: userCfg.prob_model || "ensemble",
+    ...curRes,
+  });
   for (const [key, pcfg] of Object.entries(PRESETS_CFG)) {
-    const res = simulatePreset(candles, { ...pcfg, prob_model: userCfg.prob_model || "ensemble" }, fixedContracts);
-    rows.push({ key, label: pcfg.label, strategy: pcfg.strategy_mode || "", ...res });
+    const modelToUse = pcfg.prob_model || userCfg.prob_model || "ensemble";
+    const res = simulatePreset(candles, { ...pcfg, prob_model: modelToUse }, fixedContracts);
+    rows.push({
+      key,
+      label: pcfg.label,
+      strategy: pcfg.strategy_mode || "",
+      prob_model: modelToUse,
+      ...res,
+    });
   }
   rows.sort((a, b) => b.net_pnl - a.net_pnl || b.profit_factor - a.profit_factor || b.win_rate - a.win_rate);
   const best = rows.find((r) => r.key !== "current" && r.trades > 0) || rows[0] || null;

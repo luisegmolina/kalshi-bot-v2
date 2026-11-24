@@ -283,6 +283,12 @@ export function kalshiTakerFeeCents(priceCents: number | null): number {
   return Number((7 * p * (1 - p)).toFixed(2));
 }
 
+export function kalshiMakerFeeCents(priceCents: number | null): number {
+  if (!priceCents || priceCents <= 0 || priceCents >= 100) return 0;
+  const p = priceCents / 100;
+  return Number((1.75 * p * (1 - p)).toFixed(2));
+}
+
 export function computeKellyContracts(
   fairProb: number,
   priceCents: number,
@@ -447,14 +453,17 @@ export async function analyzeMarket(params: {
   const fairYesCents = roundTo(fairProbYes * 100, 1);
   const fairNoCents = roundTo((1 - fairProbYes) * 100, 1);
 
-  const feeYes = yes_ask ? kalshiTakerFeeCents(yes_ask) : 0;
-  const feeNo = no_ask ? kalshiTakerFeeCents(no_ask) : 0;
-  const edgeYes = yes_ask ? roundTo(fairYesCents - yes_ask - feeYes, 1) : 0;
-  const edgeNo = no_ask ? roundTo(fairNoCents - no_ask - feeNo, 1) : 0;
-
-  const spreadYes = yes_ask !== null && yes_bid !== null ? yes_ask - yes_bid : 0;
-  const spreadNo = no_ask !== null && no_bid !== null ? no_ask - no_bid : 0;
+  const spreadYes = yes_ask !== null && yes_bid !== null ? Math.max(0, yes_ask - yes_bid) : 0;
+  const spreadNo = no_ask !== null && no_bid !== null ? Math.max(0, no_ask - no_bid) : 0;
   const spreadCents = yes_bid !== null && no_bid !== null ? Math.max(0, spreadYes, spreadNo) : 0;
+
+  const useMakerEdge = Boolean(Number(cfg.maker_entry || 0));
+  const effYesPx = useMakerEdge && yes_ask && yes_bid != null && spreadYes >= 2 ? Math.min(yes_ask - 1, yes_bid + 1) : yes_ask;
+  const effNoPx = useMakerEdge && no_ask && no_bid != null && spreadNo >= 2 ? Math.min(no_ask - 1, no_bid + 1) : no_ask;
+  const feeYes = effYesPx ? (useMakerEdge && spreadYes >= 2 ? kalshiMakerFeeCents(effYesPx) : kalshiTakerFeeCents(effYesPx)) : 0;
+  const feeNo = effNoPx ? (useMakerEdge && spreadNo >= 2 ? kalshiMakerFeeCents(effNoPx) : kalshiTakerFeeCents(effNoPx)) : 0;
+  const edgeYes = effYesPx ? roundTo(fairYesCents - effYesPx - feeYes, 1) : 0;
+  const edgeNo = effNoPx ? roundTo(fairNoCents - effNoPx - feeNo, 1) : 0;
 
   const emaGapPct = ema15 ? ((ema5 - ema15) / ema15) * 100 : 0;
   let regime = "RANGO LATERAL";
@@ -518,7 +527,122 @@ export async function analyzeMarket(params: {
   let chosenAsk: number | null = null;
   let aiPrediction: AiPrediction | null = null;
 
-  if (strategy === "ai_gemini") {
+  if (strategy === "ai_quant_hybrid") {
+    const minAiConf = Math.max(40, Math.min(95, Math.trunc(Number(cfg.ai_min_confidence ?? 65))));
+    if (atrPct < minAtr) {
+      reason = `IA + Quant: volatilidad baja (ATR=${atrPct.toFixed(3)}% < ${minAtr.toFixed(3)}%). Esperando actividad.`;
+    } else {
+      // Stage 1: Fast deterministic quant pre-screen (Macro 60m +EV OR strong Pro Context confluence)
+      let candSide: "yes" | "no" | null = null;
+      let candEdge = 0;
+      let candAsk: number | null = null;
+      let candSpread = 0;
+      let candScore = 0;
+      let candSource = "";
+
+      const preBias = ctx60m.bias;
+      if (preBias === "yes" || preBias === "no") {
+        const sEdge = preBias === "yes" ? edgeYes : edgeNo;
+        const sAsk = preBias === "yes" ? yes_ask : no_ask;
+        const sSp = preBias === "yes" ? spreadYes : spreadNo;
+        const aboveTgt = price >= target_price;
+        const yesWinning = yes_is_above ? aboveTgt : !aboveTgt;
+        const onWin = preBias === "yes" ? yesWinning : !yesWinning;
+        const momOk = preBias === "yes" ? chg3m >= -0.02 : chg3m <= 0.02;
+        const exhausted = (preBias === "yes" && rsi >= 78) || (preBias === "no" && rsi <= 22);
+        if (!exhausted && (sSp <= maxSpread || sSp === 0) && sEdge >= minEdge && (minutes_left >= 7.0 || (onWin && momOk))) {
+          candSide = preBias;
+          candEdge = sEdge;
+          candAsk = sAsk;
+          candSpread = sSp;
+          candScore = onWin && momOk ? 4 : 3;
+          candSource = `Macro60m ${ctx60m.label}`;
+        }
+      }
+
+      if (!candSide) {
+        const bestSide: "yes" | "no" = edgeYes >= edgeNo ? "yes" : "no";
+        const bestEdge = bestSide === "yes" ? edgeYes : edgeNo;
+        const bestAsk = bestSide === "yes" ? yes_ask : no_ask;
+        const bestSpread = bestSide === "yes" ? spreadYes : spreadNo;
+        let qScore = 0;
+        if (bestEdge >= minEdge + 1) qScore += 2;
+        if (bestSide === "yes" && (price >= vwap || ema5 > ema15)) qScore += 1;
+        else if (bestSide === "no" && (price <= vwap || ema5 < ema15)) qScore += 1;
+        if (bestSide === "yes" && (rsi <= rsiOs || bbPos <= 18 || (regime === "TENDENCIA ALCISTA" && chg3m > 0.05))) qScore += 1;
+        else if (bestSide === "no" && (rsi >= rsiOb || bbPos >= 82 || (regime === "TENDENCIA BAJISTA" && chg3m < -0.05))) qScore += 1;
+        if (volRatio >= 1.15) qScore += 1;
+        const effEdgeReq =
+          (ctx60m.bias === "yes" || ctx60m.bias === "no") && ctx60m.bias !== bestSide ? minEdge + 3 : minEdge + 1;
+        if ((bestSpread <= maxSpread || bestSpread === 0) && bestEdge >= effEdgeReq && qScore >= 3) {
+          candSide = bestSide;
+          candEdge = bestEdge;
+          candAsk = bestAsk;
+          candSpread = bestSpread;
+          candScore = qScore;
+          candSource = `Confluencia ${qScore}/5`;
+        }
+      }
+
+      if (!candSide || candAsk === null) {
+        reason = `IA + Quant esperando +EV (YES ${edgeYes >= 0 ? "+" : ""}${edgeYes.toFixed(1)}¢ / NO ${edgeNo >= 0 ? "+" : ""}${edgeNo.toFixed(1)}¢ · Macro ${ctx60m.label}).`;
+      } else {
+        // Stage 2: Real-time Gemini AI tactical confirmation & veto filter
+        try {
+          aiPrediction = await runGeminiMarketPrediction({
+            ticker,
+            series_ticker,
+            asset,
+            spot_price: price,
+            target_price,
+            yes_is_above,
+            minutes_left,
+            yes_bid,
+            yes_ask,
+            no_bid,
+            no_ask,
+            spread_cents: candSpread || spreadCents,
+            ema5,
+            ema15,
+            rsi,
+            atr_pct: atrPct,
+            bb_pos: bbPos,
+            vwap,
+            vol_ratio: volRatio,
+            chg_3m_pct: chg3m,
+            chg_15m_pct: chg15m,
+            regime,
+            macro_60m_label: ctx60m.label,
+            macro_60m_score: ctx60m.score,
+            prob_models: probModels,
+            quant_candidate: {
+              side: candSide,
+              edge_cents: candEdge,
+              confluence_score: candScore,
+              source: candSource,
+            },
+            recent_candles: candles.slice(-10),
+            open_position,
+          });
+
+          confluenceScore = Math.max(candScore, Math.min(5, Math.round(aiPrediction.confidence / 20)));
+          if (aiPrediction.decision === candSide && aiPrediction.confidence >= minAiConf) {
+            decision = candSide;
+            const quantProb = candSide === "yes" ? fairProbYes : 1 - fairProbYes;
+            const aiProb = candSide === "yes" ? aiPrediction.fair_prob_yes : 1 - aiPrediction.fair_prob_yes;
+            chosenProb = Number((0.55 * quantProb + 0.45 * aiProb).toFixed(4));
+            chosenAsk = candAsk;
+            reason = `IA + QUANT CONFIRMADO (${aiPrediction.confidence}% · ${candSource} · +EV +${candEdge.toFixed(1)}¢) -> ${candSide.toUpperCase()} | ${aiPrediction.reasoning}`;
+          } else {
+            reason = `IA VETÓ señal ${candSide.toUpperCase()} (${aiPrediction.decision.toUpperCase()} ${aiPrediction.confidence}%): ${aiPrediction.reasoning}`;
+          }
+        } catch (aiErr: any) {
+          // Graceful fallback only if Gemini key missing/transient? Never fabricate AI: keep wait and report error clearly
+          reason = `IA + Quant en espera (Gemini no disponible para confirmar ${candSide.toUpperCase()}): ${aiErr?.message || aiErr}`;
+        }
+      }
+    }
+  } else if (strategy === "ai_gemini") {
     const minAiConf = Math.max(40, Math.min(95, Math.trunc(Number(cfg.ai_min_confidence ?? 65))));
     if (atrPct < minAtr) {
       reason = `Gemini AI: mercado muerto (ATR=${atrPct.toFixed(3)}% < ${minAtr.toFixed(3)}%). Esperando actividad.`;
@@ -747,25 +871,27 @@ export async function analyzeMarket(params: {
   } else if (strategy === "endgame_safe") {
     const mLeft = Number(minutes_left || 0);
     const secsLeft = Math.round(mLeft * 60);
-    if (mLeft > 0.95) {
-      reason = `Endgame Seguro: esperando ventana final (57s–31s). Faltan ${secsLeft}s.`;
-    } else if (mLeft < 0.52) {
-      reason = `Endgame Seguro: últimos ${secsLeft}s (<31s), bloqueado antes del cierre.`;
+    const winMax = Math.min(2.5, Math.max(0.95, Number(cfg.max_minutes_left ?? 1.5)));
+    const winMin = Math.max(0.3, Math.min(winMax - 0.1, Number(cfg.min_minutes_left ?? 0.45)));
+    if (mLeft > winMax) {
+      reason = `Endgame Seguro: esperando ventana final (${Math.round(winMax * 60)}s–${Math.round(winMin * 60)}s). Faltan ${secsLeft}s.`;
+    } else if (mLeft < winMin) {
+      reason = `Endgame Seguro: últimos ${secsLeft}s (<${Math.round(winMin * 60)}s), bloqueado antes del cierre.`;
     } else if (target_price && yes_is_above !== null) {
       const distUsd = Math.abs(price - target_price);
       const atrUsd = (Math.max(atrPct, 0.02) / 100) * price;
-      const minSafeDist = Math.max(3.0 * atrUsd, price * 0.0015);
+      const minSafeDist = Math.max(2.0 * atrUsd, price * 0.0009);
       const aboveTarget = price > target_price;
       const winSide: "yes" | "no" = yes_is_above ? (aboveTarget ? "yes" : "no") : aboveTarget ? "no" : "yes";
       const winAsk = winSide === "yes" ? yes_ask : no_ask;
       const winEdge = winSide === "yes" ? edgeYes : edgeNo;
       const winSpread = winSide === "yes" ? spreadYes : spreadNo;
       const winProb = winSide === "yes" ? fairProbYes : 1 - fairProbYes;
-      const cMin = Math.trunc(Number(cfg.min_price_cents ?? 93));
-      const cMax = Math.trunc(Number(cfg.max_price_cents ?? 97));
+      const cMin = Math.trunc(Number(cfg.min_price_cents ?? 84));
+      const cMax = Math.trunc(Number(cfg.max_price_cents ?? 96));
 
       if (distUsd < minSafeDist) {
-        reason = `Endgame Seguro (${secsLeft}s): ventaja insuficiente ($${distUsd.toFixed(2)} < $${minSafeDist.toFixed(2)} requeridos por 3x ATR).`;
+        reason = `Endgame Seguro (${secsLeft}s): colchón insuficiente ($${distUsd.toFixed(2)} < $${minSafeDist.toFixed(2)} por 2x ATR).`;
       } else if (winSpread > maxSpread && winSpread > 0) {
         reason = `Endgame Seguro (${secsLeft}s): spread alto (${winSpread}¢ > ${maxSpread}¢).`;
       } else if (winAsk === null || winAsk < cMin || winAsk > cMax) {
@@ -784,10 +910,10 @@ export async function analyzeMarket(params: {
     if (atrPct < minAtr) {
       reason = `Caza-Latigazos: mercado muy quieto (ATR=${atrPct.toFixed(3)}% < ${minAtr.toFixed(3)}%). Esperando latigazo.`;
     } else {
-      const spikeUp = (rsi >= rsiOb || bbPos >= 88) && (chg3m >= 0.12 || price > vwap * 1.0012);
-      const spikeDn = (rsi <= rsiOs || bbPos <= 12) && (chg3m <= -0.12 || price < vwap * 0.9988);
-      const cMinPx = Math.trunc(Number(cfg.min_price_cents ?? 15));
-      const cMaxPx = Math.trunc(Number(cfg.max_price_cents ?? 38));
+      const spikeUp = (rsi >= rsiOb || bbPos >= 86) && (chg3m >= 0.1 || price > vwap * 1.001);
+      const spikeDn = (rsi <= rsiOs || bbPos <= 14) && (chg3m <= -0.1 || price < vwap * 0.999);
+      const cMinPx = Math.trunc(Number(cfg.min_price_cents ?? 16));
+      const cMaxPx = Math.trunc(Number(cfg.max_price_cents ?? 46));
       if (spikeDn && edgeYes >= minEdge && (spreadYes <= maxSpread || spreadYes === 0)) {
         if (yes_ask === null || yes_ask < cMinPx || yes_ask > cMaxPx) {
           reason = `Caza-Latigazos: rebote UP detectado pero YES @ ${yes_ask}¢ fuera de rango (${cMinPx}¢–${cMaxPx}¢).`;

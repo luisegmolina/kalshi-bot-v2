@@ -42,8 +42,9 @@ import {
 import { botManager, calcNetClosePnlUsd, centsFromMarket, parseFillPriceCents } from "./src/botEngine.js";
 import { KalshiClient } from "./src/kalshiClient.js";
 import { runPresetsBacktest } from "./src/backtester.js";
+import { PRESETS_CFG, PRESET_KEYS } from "./src/presets.js";
 import { VALID_PROB_MODELS, computeAllProbModels, type ProbModelKey } from "./src/probModels.js";
-import { runGeminiMarketPrediction, type AiMarketContext } from "./src/aiTrader.js";
+import { runGeminiMarketPrediction, runGeminiStrategyAdvisor, type AiMarketContext } from "./src/aiTrader.js";
 import {
   assetFromSeries,
   atrPctCalc,
@@ -803,7 +804,56 @@ app.get("/", (req, res) => {
     zelle_name: (process.env.ZELLE_NAME || "").trim(),
     cashapp_tag: (process.env.CASHAPP_TAG || "").trim().replace(/^\$/, ""),
     pay_whatsapp_url: (process.env.WHATSAPP_PAY_URL || "").trim(),
+    presets_cfg: PRESETS_CFG,
+    presets_json: JSON.stringify(PRESETS_CFG),
   });
+});
+
+app.get("/api/presets", (req, res) => {
+  getCurrentUser(req);
+  res.json({ ok: true, keys: PRESET_KEYS, presets: PRESETS_CFG });
+});
+
+app.post("/api/presets/apply", (req, res) => {
+  const user = getCurrentUser(req);
+  const key = String(req.body?.preset_key || "").trim();
+  const preset = PRESETS_CFG[key];
+  if (!preset) {
+    res.status(400).json({ ok: false, error: `Perfil desconocido: ${key}` });
+    return;
+  }
+  const patch: Partial<BotConfig> = {
+    strategy_mode: preset.strategy_mode,
+    prob_model: VALID_PROB_MODELS.has(preset.prob_model) ? preset.prob_model : "ensemble",
+    min_edge_cents: preset.min_edge_cents,
+    max_spread_cents: preset.max_spread_cents,
+    min_price_cents: preset.min_price_cents,
+    max_price_cents: preset.max_price_cents,
+    min_minutes_left: preset.min_minutes_left,
+    max_minutes_left: preset.max_minutes_left,
+    tp_cents: preset.tp_cents,
+    sl_cents: preset.sl_cents,
+    contracts_per_trade: preset.contracts_per_trade,
+    use_kelly: preset.use_kelly,
+    kelly_fraction: preset.kelly_fraction,
+    min_atr_pct: preset.min_atr_pct,
+    max_atr_pct: preset.max_atr_pct,
+    max_trades_per_market: preset.max_trades_per_market,
+    reentry_cooldown_sec: preset.reentry_cooldown_sec,
+    maker_entry: preset.maker_entry,
+    maker_timeout_sec: preset.maker_timeout_sec,
+    poll_interval_sec: Math.max(1, Math.trunc(preset.poll_interval_sec)),
+    max_daily_loss_usd: preset.max_daily_loss_usd,
+    max_daily_profit_usd: preset.max_daily_profit_usd,
+    ai_min_confidence: preset.ai_min_confidence ?? 65,
+  };
+  saveConfig(patch, user.id);
+  COPILOT_CACHE.delete(user.id);
+  const b = botManager.getBot(user.id);
+  b.lastAnalysis = null;
+  logEvent("INFO", `Perfil aplicado: ${preset.label} (${preset.strategy_mode} · ${preset.prob_model} · Edge ${preset.min_edge_cents}¢ · TP ${preset.tp_cents}¢ / SL ${preset.sl_cents}¢)`, user.id);
+  recordAudit(user.id, user.email, "PRESET_APPLY", key, `${preset.label} (${preset.strategy_mode} · ${preset.prob_model})`, clientIp(req));
+  res.json({ ok: true, preset_key: key, label: preset.label, config: getConfig(user.id) });
 });
 
 app.get("/api/live", (req, res) => {
@@ -883,6 +933,7 @@ app.post("/config", (req, res) => {
   if (mode !== "demo" && mode !== "live") throw new HttpError(422, "Modo inválido.");
   if (side !== "yes" && side !== "no") throw new HttpError(422, "Lado fijo inválido (usa yes o no).");
   const validStrats = new Set([
+    "ai_quant_hybrid",
     "pro_context",
     "round_winner",
     "smart_15m_automaton",
@@ -905,8 +956,8 @@ app.post("/config", (req, res) => {
   if (!(1 <= contracts_per_trade && contracts_per_trade <= 100)) {
     throw new HttpError(422, "Contratos base fuera de rango (1 a 100).");
   }
-  if (!Number.isFinite(poll_interval_sec) || poll_interval_sec < 2 || poll_interval_sec > 300) {
-    throw new HttpError(422, "Intervalo de escaneo inválido (2 a 300s).");
+  if (!Number.isFinite(poll_interval_sec) || poll_interval_sec < 1 || poll_interval_sec > 300) {
+    throw new HttpError(422, "Intervalo de escaneo inválido (1 a 300s).");
   }
   if (!Number.isFinite(max_daily_spend_usd) || max_daily_spend_usd < 0 || !(1 <= max_trades_per_market && max_trades_per_market <= 10)) {
     throw new HttpError(422, "Límite diario o máximo de trades por mercado inválido.");
@@ -957,7 +1008,7 @@ app.post("/config", (req, res) => {
       contracts_per_trade,
       max_daily_spend_usd,
       max_trades_per_market,
-      poll_interval_sec: Math.max(2, Math.trunc(poll_interval_sec)),
+      poll_interval_sec: Math.max(1, Math.trunc(poll_interval_sec)),
       min_edge_cents,
       max_spread_cents,
       use_kelly,
@@ -988,6 +1039,7 @@ app.post("/config", (req, res) => {
   if (current.series_ticker !== seriesUpper || current.mode !== mode) {
     bCfg.lastAnalysis = null;
     bCfg.lastMarketData = {};
+    bCfg.activeMarketCache = null;
   }
   bCfg.openPositions = getOpenPositions(mode, user.id);
   recordAudit(
@@ -1043,6 +1095,7 @@ app.post("/api/series/switch", (req, res) => {
   const b = botManager.getBot(uid);
   b.lastAnalysis = null;
   b.lastMarketData = {};
+  b.activeMarketCache = null;
   b.lastMarketInfo = `Cambiando mercado a ${series}...`;
   b.lastKalshiImportSync = 0;
   b.lastIdleSync = 0;
@@ -1136,6 +1189,33 @@ app.post("/api/position/close", async (req, res) => {
       "MANUAL_CLOSE_POS",
       ticker,
       `Cerrada ${result.filled}x @ ${result.price_cents}¢ | PnL ${Number(result.pnl_usd || 0) >= 0 ? "+" : ""}${Number(result.pnl_usd || 0).toFixed(2)} USD`,
+      clientIp(req)
+    );
+  }
+  res.status(result.ok ? 200 : 400).json(result);
+});
+
+app.post("/api/position/update-tp", async (req, res) => {
+  const user = getCurrentUser(req);
+  if (!hasApiKeys(getConfig(user.id))) {
+    res.status(400).json({ ok: false, error: "Claves API no configuradas en Ajustes." });
+    return;
+  }
+  const ticker = String(req.body?.ticker || "").trim();
+  const tpPriceCents = Math.trunc(Number(req.body?.tp_price_cents || 0));
+  if (!ticker || !Number.isFinite(tpPriceCents) || tpPriceCents < 2 || tpPriceCents > 99) {
+    res.status(400).json({ ok: false, error: "Ticker o precio TP inválido (2 a 99¢)." });
+    return;
+  }
+  const result = await botManager.getBot(user.id).upsertPositionTp(ticker, tpPriceCents);
+  if (result.ok) {
+    COPILOT_CACHE.delete(user.id);
+    recordAudit(
+      user.id,
+      user.email,
+      "POSITION_UPDATE_TP",
+      ticker,
+      `TP Maker -> ${result.tp_price}¢ (${result.amended ? "AMEND" : result.replaced ? "REPLACE" : "NEW"}, ${result.latency_ms}ms)`,
       clientIp(req)
     );
   }
@@ -1244,110 +1324,263 @@ function pickActiveMarket(mkts: any[]): any | null {
   return cands[0][1];
 }
 
+const PUBLIC_KALSHI_BASE = "https://api.elections.kalshi.com";
+const PUBLIC_KALSHI_CACHE = new Map<string, { ts: number; data: any }>();
+
+async function fetchPublicKalshiJson(path: string, timeoutMs = 4000): Promise<any> {
+  const res = await fetch(`${PUBLIC_KALSHI_BASE}${path}`, {
+    method: "GET",
+    headers: { Accept: "application/json", "User-Agent": "KalshiQuantPro/2.1" },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) throw new Error(`Public Kalshi HTTP ${res.status}`);
+  return await res.json();
+}
+
+async function fetchPublicKalshiSnapshot(series: string): Promise<{
+  mkt: any | null;
+  ticker: string | null;
+  target_price: number | null;
+  yes_is_above: boolean | null;
+  close_time: string | null;
+  yes_bid: number | null;
+  yes_ask: number | null;
+  no_bid: number | null;
+  no_ask: number | null;
+  yes_levels: Array<[number, number]>;
+  no_levels: Array<[number, number]>;
+  past_results: string[];
+  latency_ms: number;
+}> {
+  const sUp = series.trim().toUpperCase();
+  const nowSec = Date.now() / 1000;
+  const cached = PUBLIC_KALSHI_CACHE.get(sUp);
+  if (cached && nowSec - cached.ts < 1.5) return cached.data;
+
+  const t0 = Date.now();
+  const pastKey = `pub::${sUp}`;
+  const pastCached = PAST_CACHE.get(pastKey);
+  const needPast = !(pastCached && nowSec - pastCached.ts < 30.0);
+
+  const [openRes, pastRes] = await Promise.allSettled([
+    fetchPublicKalshiJson(`/trade-api/v2/markets?${new URLSearchParams({ series_ticker: sUp, status: "open", limit: "10" }).toString()}`),
+    needPast
+      ? fetchPublicKalshiJson(`/trade-api/v2/markets?${new URLSearchParams({ series_ticker: sUp, status: "settled", limit: "12" }).toString()}`)
+      : Promise.resolve(null),
+  ]);
+
+  const openMarkets = openRes.status === "fulfilled" && Array.isArray(openRes.value?.markets) ? openRes.value.markets : [];
+  const mkt = pickActiveMarket(openMarkets);
+  const ticker: string | null = mkt?.ticker || null;
+  const target_price = mkt ? extractTargetPrice(mkt) : null;
+  const yes_is_above = mkt ? marketYesIsAbove(mkt) : null;
+  const close_time = mkt ? (mkt.close_time || mkt.expiration_time || null) : null;
+
+  let yes_levels: Array<[number, number]> = [];
+  let no_levels: Array<[number, number]> = [];
+  let yes_bid: number | null = mkt ? centsFromMarket(mkt, "yes_bid", "yes_bid_dollars") : null;
+  let no_bid: number | null = mkt ? centsFromMarket(mkt, "no_bid", "no_bid_dollars") : null;
+  let yes_ask: number | null = mkt ? centsFromMarket(mkt, "yes_ask", "yes_ask_dollars") : null;
+  let no_ask: number | null = mkt ? centsFromMarket(mkt, "no_ask", "no_ask_dollars") : null;
+
+  if (ticker) {
+    try {
+      const rawOb = await fetchPublicKalshiJson(`/trade-api/v2/markets/${ticker}/orderbook?depth=5`, 3500);
+      const obS = KalshiClient.parseOrderbookSummary(rawOb, 3);
+      yes_levels = obS.yes_levels;
+      no_levels = obS.no_levels;
+      if (obS.yes_bid !== null) yes_bid = obS.yes_bid;
+      if (obS.no_bid !== null) no_bid = obS.no_bid;
+      if (obS.yes_ask !== null) yes_ask = obS.yes_ask;
+      if (obS.no_ask !== null) no_ask = obS.no_ask;
+    } catch {}
+  }
+
+  let past_results: string[] = pastCached ? pastCached.data : [];
+  if (needPast && pastRes.status === "fulfilled" && pastRes.value) {
+    const settledMkts = [...(pastRes.value?.markets || [])];
+    settledMkts.sort((a, b) =>
+      String(b.close_time || b.expiration_time || "").localeCompare(String(a.close_time || a.expiration_time || ""))
+    );
+    const nextPast: string[] = [];
+    for (const sm of settledMkts) {
+      const rVal = String(sm.result || "").toLowerCase();
+      if (rVal === "yes" || rVal === "no") nextPast.push(rVal);
+      if (nextPast.length >= 5) break;
+    }
+    nextPast.reverse();
+    past_results = nextPast;
+    PAST_CACHE.set(pastKey, { ts: nowSec, data: past_results });
+  }
+
+  const snap = {
+    mkt,
+    ticker,
+    target_price,
+    yes_is_above,
+    close_time,
+    yes_bid,
+    yes_ask,
+    no_bid,
+    no_ask,
+    yes_levels,
+    no_levels,
+    past_results,
+    latency_ms: Math.max(1, Date.now() - t0),
+  };
+  PUBLIC_KALSHI_CACHE.set(sUp, { ts: nowSec, data: snap });
+  return snap;
+}
+
 app.get("/api/copilot/state", async (req, res) => {
   const user = getCurrentUser(req);
   const uid = user.id;
   const now = Date.now() / 1000;
   const cached = COPILOT_CACHE.get(uid);
-  if (cached && now - cached.ts < 1.5) {
+  if (cached && now - cached.ts < 1.2) {
     res.json(cached.data);
     return;
   }
 
   const cfg = getConfig(uid);
   if (!hasApiKeys(cfg)) {
-    res.json({ ok: false, has_keys: false, orders: [], book: { yes: [], no: [] } });
-    return;
+    try {
+      const series = (cfg.series_ticker || "KXBTC15M").trim().toUpperCase();
+      const pub = await fetchPublicKalshiSnapshot(series);
+      const assetLbl = series.includes("ETH") ? "ETH" : series.includes("SOL") ? "SOL" : series.includes("XRP") ? "XRP" : "BTC";
+      const payload = {
+        ok: true,
+        has_keys: false,
+        mode: cfg.mode,
+        series,
+        asset: assetLbl,
+        ticker: pub.ticker,
+        target_price: pub.target_price,
+        close_time: pub.close_time,
+        yes_bid: pub.yes_bid,
+        yes_ask: pub.yes_ask,
+        no_bid: pub.no_bid,
+        no_ask: pub.no_ask,
+        book: { yes: pub.yes_levels, no: pub.no_levels },
+        orders: [],
+        past_results: pub.past_results,
+        balance: null,
+        kalshi_latency_ms: pub.latency_ms,
+      };
+      COPILOT_CACHE.set(uid, { ts: now, data: payload });
+      res.json(payload);
+      return;
+    } catch {
+      res.json({ ok: false, has_keys: false, orders: [], book: { yes: [], no: [] } });
+      return;
+    }
   }
 
   try {
     const botInst = botManager.getBot(uid);
     const client = botInst.getClient(cfg);
     const series = (cfg.series_ticker || "KXBTC15M").trim();
+    const sUp = series.toUpperCase();
+    const pastKey = `${cfg.mode}::${sUp}`;
+    const pastCached = PAST_CACHE.get(pastKey);
+    const needPast = !(pastCached && now - pastCached.ts < 30.0);
+    const needIdleSync = !botInst.running && (now - (botInst.lastIdleSync || 0) >= 3.0 || botInst.lastBalance === null);
 
-    if (!botInst.running && (now - (botInst.lastIdleSync || 0) >= 3.0 || botInst.lastBalance === null)) {
+    if (needIdleSync) {
       botInst.lastIdleSync = now;
-      try {
-        botInst.lastBalance = await client.getBalance();
-      } catch {}
-      try {
-        await botInst.syncSettlements(client, cfg);
-      } catch {}
-      try {
-        const realPos = await client.getOpenPositions("");
-        if (realPos !== null) {
-          const allowedPrefixes = ["KXBTC15M", "KXETH15M", "KXSOL15M", "KXXRP15M", series.toUpperCase()];
-          const realMap = new Map<string, (typeof realPos)[number]>();
-          for (const p of realPos) {
-            if (allowedPrefixes.some((pref) => p.ticker.toUpperCase().startsWith(pref))) {
-              realMap.set(p.ticker, p);
-            }
-          }
-          for (const oldTk of Object.keys(botInst.openPositions)) {
-            if (!realMap.has(oldTk)) {
-              const oldP = botInst.openPositions[oldTk];
-              if (oldP?.tp_order_id) {
-                try {
-                  const odI = await client.getOrder(oldP.tp_order_id);
-                  const rfI = odI.fill_count_fp ?? odI.fill_count ?? odI.filled_count ?? 0;
-                  const flI = Math.trunc(Number(rfI || 0));
-                  if (flI > 0) {
-                    const sdI = oldP.side || "yes";
-                    const enI = Math.trunc(oldP.entry_cents || 50);
-                    const pxI = parseFillPriceCents(odI.average_fill_price, sdI, Math.trunc(oldP.tp_price || enI));
-                    const dfI = pxI - enI;
-                    const { feesUsd: feesI, netUsd: pnlI } = calcNetClosePnlUsd(enI, pxI, flI, true, false);
-                    const payI = Number(((pxI * flI) / 100).toFixed(2));
-                    recordTrade({
-                      mode: cfg.mode,
-                      ticker: oldTk,
-                      side: `${sdI} (TP)`,
-                      contracts: flI,
-                      price_cents: pxI,
-                      cost_usd: 0.0,
-                      client_order_id: oldP.tp_order_id,
-                      reason: `TAKE PROFIT MAKER ${dfI >= 0 ? "+" : ""}${dfI}¢ | Entrada ${enI}¢ -> Salida ${pxI}¢ | Cobro $${payI.toFixed(2)} | Fees ~$${feesI.toFixed(2)} | PnL neto ${pnlI >= 0 ? "+" : ""}${pnlI.toFixed(2)} USD`,
-                      pnl_usd: pnlI,
-                      user_id: uid,
-                    });
-                    logEvent("TRADE", `TAKE PROFIT MAKER ${dfI >= 0 ? "+" : ""}${dfI}¢ en ${oldTk} (${flI}x ${sdI.toUpperCase()} vendido @ ${pxI}¢ | PnL neto ${pnlI >= 0 ? "+" : ""}${pnlI.toFixed(2)} USD)`, uid);
-                  }
-                } catch {}
-              }
-              delete botInst.openPositions[oldTk];
-              deletePosition(cfg.mode, oldTk, uid);
-            }
-          }
-          for (const [rtk, rp] of realMap.entries()) {
-            const curP = botInst.openPositions[rtk];
-            if (!curP) {
-              botInst.openPositions[rtk] = { side: rp.side, entry_cents: rp.entry_cents, contracts: rp.contracts, external: true };
-              savePosition(cfg.mode, rtk, rp.side, rp.entry_cents, rp.contracts, { user_id: uid, is_external: true });
-            } else if (curP.contracts !== rp.contracts || curP.side !== rp.side) {
-              const sameSd = curP.side === rp.side;
-              curP.side = rp.side;
-              curP.contracts = rp.contracts;
-              if (!sameSd) {
-                curP.entry_cents = rp.entry_cents;
-                curP.trail_armed = false;
-                curP.be_armed = false;
-              }
-              savePosition(cfg.mode, rtk, curP.side, curP.entry_cents || rp.entry_cents, curP.contracts, {
-                user_id: uid,
-                tp_order_id: curP.tp_order_id || "",
-                tp_price: curP.tp_price || 0,
-                trail_armed: Boolean(curP.trail_armed),
-                be_armed: Boolean(curP.be_armed),
-                is_external: Boolean(curP.external),
-              });
-            }
-          }
-        }
-      } catch {}
     }
 
-    const mkts = (await client.getOpenMarkets(series)) || [];
-    const mkt = pickActiveMarket(mkts);
+    const [mktRes, restingRes, pastRes, balRes, posRes] = await Promise.allSettled([
+      botInst.getActiveMarketFast(client, series, false),
+      client.getRestingOrders(undefined, 30),
+      needPast
+        ? client.request(
+            "GET",
+            `/trade-api/v2/markets?${new URLSearchParams({ series_ticker: series, status: "settled", limit: "12" }).toString()}`
+          )
+        : Promise.resolve(null),
+      needIdleSync ? client.getBalance() : Promise.resolve(null),
+      needIdleSync ? client.getOpenPositions("") : Promise.resolve(null),
+    ]);
+
+    if (needIdleSync) {
+      if (balRes.status === "fulfilled" && balRes.value !== null) {
+        botInst.lastBalance = balRes.value;
+        botInst.lastBalanceTs = Date.now();
+      }
+      botInst.syncSettlements(client, cfg).catch(() => {});
+      if (posRes.status === "fulfilled" && posRes.value !== null) {
+        const realPos = posRes.value;
+        const allowedPrefixes = ["KXBTC15M", "KXETH15M", "KXSOL15M", "KXXRP15M", sUp];
+        const realMap = new Map<string, (typeof realPos)[number]>();
+        for (const p of realPos) {
+          if (allowedPrefixes.some((pref) => p.ticker.toUpperCase().startsWith(pref))) {
+            realMap.set(p.ticker, p);
+          }
+        }
+        for (const oldTk of Object.keys(botInst.openPositions)) {
+          if (!realMap.has(oldTk)) {
+            const oldP = botInst.openPositions[oldTk];
+            if (oldP?.tp_order_id) {
+              try {
+                const odI = await client.getOrder(oldP.tp_order_id);
+                const rfI = odI.fill_count_fp ?? odI.fill_count ?? odI.filled_count ?? 0;
+                const flI = Math.trunc(Number(rfI || 0));
+                if (flI > 0) {
+                  const sdI = oldP.side || "yes";
+                  const enI = Math.trunc(oldP.entry_cents || 50);
+                  const pxI = parseFillPriceCents(odI.average_fill_price, sdI, Math.trunc(oldP.tp_price || enI));
+                  const dfI = pxI - enI;
+                  const { feesUsd: feesI, netUsd: pnlI } = calcNetClosePnlUsd(enI, pxI, flI, true, false);
+                  const payI = Number(((pxI * flI) / 100).toFixed(2));
+                  recordTrade({
+                    mode: cfg.mode,
+                    ticker: oldTk,
+                    side: `${sdI} (TP)`,
+                    contracts: flI,
+                    price_cents: pxI,
+                    cost_usd: 0.0,
+                    client_order_id: oldP.tp_order_id,
+                    reason: `TAKE PROFIT MAKER ${dfI >= 0 ? "+" : ""}${dfI}¢ | Entrada ${enI}¢ -> Salida ${pxI}¢ | Cobro $${payI.toFixed(2)} | Fees ~$${feesI.toFixed(2)} | PnL neto ${pnlI >= 0 ? "+" : ""}${pnlI.toFixed(2)} USD`,
+                    pnl_usd: pnlI,
+                    user_id: uid,
+                  });
+                  logEvent("TRADE", `TAKE PROFIT MAKER ${dfI >= 0 ? "+" : ""}${dfI}¢ en ${oldTk} (${flI}x ${sdI.toUpperCase()} vendido @ ${pxI}¢ | PnL neto ${pnlI >= 0 ? "+" : ""}${pnlI.toFixed(2)} USD)`, uid);
+                }
+              } catch {}
+            }
+            delete botInst.openPositions[oldTk];
+            deletePosition(cfg.mode, oldTk, uid);
+          }
+        }
+        for (const [rtk, rp] of realMap.entries()) {
+          const curP = botInst.openPositions[rtk];
+          if (!curP) {
+            botInst.openPositions[rtk] = { side: rp.side, entry_cents: rp.entry_cents, contracts: rp.contracts, external: true };
+            savePosition(cfg.mode, rtk, rp.side, rp.entry_cents, rp.contracts, { user_id: uid, is_external: true });
+          } else if (curP.contracts !== rp.contracts || curP.side !== rp.side) {
+            const sameSd = curP.side === rp.side;
+            curP.side = rp.side;
+            curP.contracts = rp.contracts;
+            if (!sameSd) {
+              curP.entry_cents = rp.entry_cents;
+              curP.trail_armed = false;
+              curP.be_armed = false;
+            }
+            savePosition(cfg.mode, rtk, curP.side, curP.entry_cents || rp.entry_cents, curP.contracts, {
+              user_id: uid,
+              tp_order_id: curP.tp_order_id || "",
+              tp_price: curP.tp_price || 0,
+              trail_armed: Boolean(curP.trail_armed),
+              be_armed: Boolean(curP.be_armed),
+              is_external: Boolean(curP.external),
+            });
+          }
+        }
+      }
+    }
+
+    const mkt = mktRes.status === "fulfilled" ? mktRes.value : null;
     const ticker = mkt?.ticker || null;
 
     let yesLevels: Array<[number, number]> = [];
@@ -1358,7 +1591,7 @@ app.get("/api/copilot/state", async (req, res) => {
     let noAsk: number | null = null;
 
     if (ticker) {
-      const rawOb = await client.request("GET", `/trade-api/v2/markets/${ticker}/orderbook?depth=5`);
+      const rawOb = await client.getOrderbook(ticker, 5);
       const obS = KalshiClient.parseOrderbookSummary(rawOb, 3);
       yesLevels = obS.yes_levels;
       noLevels = obS.no_levels;
@@ -1380,68 +1613,44 @@ app.get("/api/copilot/state", async (req, res) => {
       if (noAsk === null) noAsk = validC(botMd.no_ask) ?? validC(centsFromMarket(mkt, "no_ask", "no_ask_dollars"));
     }
 
-    const restingOrders: any[] = [];
-    try {
-      const resOrd = await client.request("GET", "/trade-api/v2/portfolio/orders?status=resting&limit=20");
-      for (const o of resOrd?.orders || []) {
-        const sd = String(o.side || "").toLowerCase();
-        let px = sd === "yes" ? o.yes_price : o.no_price;
-        if (px == null) {
-          const pxD = sd === "yes" ? o.yes_price_dollars : o.no_price_dollars;
-          if (pxD != null) px = Math.round(Number(pxD) * 100);
-        }
-        const cnt = o.remaining_count ?? o.remaining_count_fp ?? o.count ?? o.initial_count_fp ?? 0;
-        restingOrders.push({
-          order_id: o.order_id,
-          ticker: o.ticker,
-          side: sd,
-          action: o.action,
-          count: Math.trunc(Number(cnt)),
-          price: px != null ? px : "?",
-        });
-      }
-    } catch {}
+    const restingOrders =
+      restingRes.status === "fulfilled"
+        ? restingRes.value.map((o) => ({
+            order_id: o.order_id,
+            client_order_id: o.client_order_id,
+            ticker: o.ticker,
+            side: o.side,
+            action: o.action,
+            count: o.remaining_count,
+            filled_count: o.filled_count,
+            price: o.price_cents != null ? o.price_cents : "?",
+            exchange_index: o.exchange_index,
+          }))
+        : [];
 
     let targetPrice: number | null = null;
     let closeTime: string | null = null;
     if (mkt) {
       closeTime = mkt.close_time || mkt.expiration_time || null;
-      for (const kSt of ["floor_strike", "cap_strike", "strike_price"]) {
-        if (mkt[kSt] != null && Number.isFinite(Number(mkt[kSt]))) {
-          targetPrice = Number(mkt[kSt]);
-          break;
-        }
-      }
-      if (targetPrice === null) {
-        const txtM = `${mkt.title || ""} ${mkt.subtitle || ""} ${mkt.yes_sub_title || ""}`;
-        const mSt = txtM.match(/\$([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]+)?)/);
-        if (mSt) targetPrice = Number(mSt[1].replace(/,/g, ""));
-      }
+      targetPrice = extractTargetPrice(mkt);
     }
 
-    const sUp = series.toUpperCase();
     const assetLbl = sUp.includes("ETH") ? "ETH" : sUp.includes("SOL") ? "SOL" : sUp.includes("XRP") ? "XRP" : "BTC";
 
-    const pastKey = `${cfg.mode}::${sUp}`;
-    const pastCached = PAST_CACHE.get(pastKey);
-    let pastResults: string[] = [];
-    if (pastCached && now - pastCached.ts < 30.0) {
-      pastResults = pastCached.data;
-    } else {
-      try {
-        const qPast = new URLSearchParams({ series_ticker: series, status: "settled", limit: "12" }).toString();
-        const resPast = await client.request("GET", `/trade-api/v2/markets?${qPast}`);
-        const settledMkts = [...(resPast?.markets || [])];
-        settledMkts.sort((a, b) =>
-          String(b.close_time || b.expiration_time || "").localeCompare(String(a.close_time || a.expiration_time || ""))
-        );
-        for (const sm of settledMkts) {
-          const rVal = String(sm.result || "").toLowerCase();
-          if (rVal === "yes" || rVal === "no") pastResults.push(rVal);
-          if (pastResults.length >= 5) break;
-        }
-        pastResults.reverse();
-      } catch {}
+    let pastResults: string[] = pastCached ? pastCached.data : [];
+    if (needPast && pastRes.status === "fulfilled" && pastRes.value) {
+      const settledMkts = [...(pastRes.value?.markets || [])];
+      settledMkts.sort((a, b) =>
+        String(b.close_time || b.expiration_time || "").localeCompare(String(a.close_time || a.expiration_time || ""))
+      );
+      const nextPast: string[] = [];
+      for (const sm of settledMkts) {
+        const rVal = String(sm.result || "").toLowerCase();
+        if (rVal === "yes" || rVal === "no") nextPast.push(rVal);
+        if (nextPast.length >= 5) break;
+      }
+      nextPast.reverse();
+      pastResults = nextPast;
       PAST_CACHE.set(pastKey, { ts: now, data: pastResults });
     }
 
@@ -1460,6 +1669,7 @@ app.get("/api/copilot/state", async (req, res) => {
       no_ask: noAsk,
       book: { yes: yesLevels, no: noLevels },
       orders: restingOrders,
+      kalshi_latency_ms: client.lastLatencyMs,
     };
     if (ticker) COPILOT_CACHE.set(uid, { ts: now, data: payload });
     res.json(payload);
@@ -1469,6 +1679,7 @@ app.get("/api/copilot/state", async (req, res) => {
 });
 
 app.post("/api/manual/order", async (req, res) => {
+  const t0 = Date.now();
   const user = getCurrentUser(req);
   if (!isSubscriptionActive(user)) {
     res.status(402).json({ ok: false, error: "Suscripción vencida. Renueva tu plan para operar." });
@@ -1476,7 +1687,7 @@ app.post("/api/manual/order", async (req, res) => {
   }
   const cfg = getConfig(user.id);
   if (!hasApiKeys(cfg)) {
-    res.status(400).json({ ok: false, error: "Primero configura tus claves API en ⚙️ Ajustes." });
+    res.status(400).json({ ok: false, error: "Primero configura tus claves API en Ajustes." });
     return;
   }
   if (cfg.mode === "live" && process.env.ALLOW_LIVE_TRADING !== "1") {
@@ -1486,40 +1697,47 @@ app.post("/api/manual/order", async (req, res) => {
 
   const body = req.body || {};
   const side = String(body.side || "yes").toLowerCase() as "yes" | "no";
+  const action = String(body.action || "buy").toLowerCase() as "buy" | "sell";
   if (side !== "yes" && side !== "no") {
     res.status(400).json({ ok: false, error: "Lado inválido (yes/no)." });
     return;
   }
+  if (action !== "buy" && action !== "sell") {
+    res.status(400).json({ ok: false, error: "Acción inválida (buy/sell)." });
+    return;
+  }
 
   try {
-    const orderType = String(body.order_type || "ioc").toLowerCase();
+    const orderType = String(body.order_type || "ioc").toLowerCase() as "ioc" | "limit";
     if (orderType !== "ioc" && orderType !== "limit") {
-      res.status(400).json({ ok: false, error: "Tipo de orden inválido." });
+      res.status(400).json({ ok: false, error: "Tipo de orden inválido (ioc/limit)." });
       return;
     }
     const contracts = Math.max(1, Math.min(100, Math.trunc(Number(body.contracts || 1))));
-    const limitCents = body.limit_cents;
+    const limitCentsRaw = body.limit_cents;
+    const hasExplicitPrice = limitCentsRaw !== undefined && limitCentsRaw !== null && String(limitCentsRaw).trim() !== "";
+    const slippageCents = Math.max(0, Math.min(10, Math.trunc(Number(body.slippage_cents || 0))));
     const autoTp = Math.max(0, Math.min(80, Math.trunc(Number(body.auto_tp_cents || 0))));
+    const postOnly = Boolean(body.post_only);
+
     const botInst = botManager.getBot(user.id);
     const client = botInst.getClient(cfg);
-    const series = (cfg.series_ticker || "KXBTC15M").trim();
-    const mkts = (await client.getOpenMarkets(series)) || [];
-    const mkt = pickActiveMarket(mkts);
-    if (!mkt?.ticker) {
-      res.status(404).json({ ok: false, error: "No hay mercado activo disponible." });
-      return;
-    }
-    const ticker = mkt.ticker;
+    const series = (cfg.series_ticker || "KXBTC15M").trim().toUpperCase();
 
-    const rawOb = await client.request("GET", `/trade-api/v2/markets/${ticker}/orderbook?depth=5`);
-    const obS = KalshiClient.parseOrderbookSummary(rawOb, 3);
-    const rawMd = botInst.lastMarketData || {};
-    const botMd = rawMd.ticker === ticker ? rawMd : {};
-    const bestYesBid = obS.yes_bid ?? botMd.yes_bid ?? centsFromMarket(mkt, "yes_bid", "yes_bid_dollars");
-    const bestNoBid = obS.no_bid ?? botMd.no_bid ?? centsFromMarket(mkt, "no_bid", "no_bid_dollars");
+    // Resolve ticker with minimal RTT (reuse passed ticker or warm cache)
+    let ticker = String(body.ticker || "").trim();
+    let mkt: any = null;
+    if (!ticker || !ticker.toUpperCase().startsWith(series)) {
+      mkt = await botInst.getActiveMarketFast(client, series, false);
+      if (!mkt?.ticker) {
+        res.status(404).json({ ok: false, error: "No hay mercado activo disponible." });
+        return;
+      }
+      ticker = String(mkt.ticker);
+    }
 
     const prevPos = botInst.openPositions[ticker];
-    if (prevPos && prevPos.side !== side) {
+    if (action === "buy" && prevPos && prevPos.side !== side) {
       res.status(400).json({
         ok: false,
         error: `Ya tienes posición ${prevPos.side.toUpperCase()} abierta en ${ticker}. Ciérrala antes de operar el lado opuesto.`,
@@ -1528,56 +1746,99 @@ app.post("/api/manual/order", async (req, res) => {
     }
 
     let price: number | null = null;
-    if (orderType === "limit") {
-      if (limitCents !== undefined && limitCents !== null && String(limitCents).trim() !== "") {
-        price = Math.trunc(Number(limitCents));
-      } else {
-        const baseBid = side === "yes" ? bestYesBid : bestNoBid;
-        price = baseBid !== null ? Math.min(99, Math.trunc(baseBid) + 1) : null;
+    let bal: number | null = null;
+
+    if (orderType === "limit" && hasExplicitPrice) {
+      // 1-RTT Fast Path for Limit Maker with explicit price
+      price = Math.trunc(Number(limitCentsRaw));
+      if (action === "buy") {
+        bal = await botInst.getBalanceFast(client, false);
       }
     } else {
-      if (side === "yes") {
-        price = bestNoBid !== null ? 100 - Math.trunc(bestNoBid) : (botMd.yes_ask ?? centsFromMarket(mkt, "yes_ask", "yes_ask_dollars"));
+      // 2-RTT Fast Path: parallel orderbook + warm balance check
+      const [rawOb, balFetched] = await Promise.all([
+        client.getOrderbook(ticker, 5),
+        action === "buy" ? botInst.getBalanceFast(client, false) : Promise.resolve(null),
+      ]);
+      bal = balFetched;
+      const obS = KalshiClient.parseOrderbookSummary(rawOb, 3);
+      const rawMd = botInst.lastMarketData || {};
+      const botMd = rawMd.ticker === ticker ? rawMd : {};
+      const bestYesBid = obS.yes_bid ?? botMd.yes_bid ?? (mkt ? centsFromMarket(mkt, "yes_bid", "yes_bid_dollars") : null);
+      const bestNoBid = obS.no_bid ?? botMd.no_bid ?? (mkt ? centsFromMarket(mkt, "no_bid", "no_bid_dollars") : null);
+
+      if (orderType === "limit") {
+        const baseBid = side === "yes" ? bestYesBid : bestNoBid;
+        if (action === "buy") {
+          price = baseBid !== null ? Math.min(99, Math.trunc(baseBid) + 1) : null;
+        } else {
+          const askPx = side === "yes" ? (bestNoBid !== null ? 100 - bestNoBid : null) : (bestYesBid !== null ? 100 - bestYesBid : null);
+          price = askPx !== null ? Math.max(1, Math.trunc(askPx) - 1) : baseBid !== null ? Math.min(99, Math.trunc(baseBid) + 2) : null;
+        }
+      } else if (action === "buy") {
+        if (hasExplicitPrice) {
+          price = Math.trunc(Number(limitCentsRaw));
+        } else if (side === "yes") {
+          price = bestNoBid !== null ? 100 - Math.trunc(bestNoBid) : (botMd.yes_ask ?? (mkt ? centsFromMarket(mkt, "yes_ask", "yes_ask_dollars") : null));
+        } else {
+          price = bestYesBid !== null ? 100 - Math.trunc(bestYesBid) : (botMd.no_ask ?? (mkt ? centsFromMarket(mkt, "no_ask", "no_ask_dollars") : null));
+        }
       } else {
-        price = bestYesBid !== null ? 100 - Math.trunc(bestYesBid) : (botMd.no_ask ?? centsFromMarket(mkt, "no_ask", "no_ask_dollars"));
+        // IOC Sell: hit the best bid of our side
+        if (hasExplicitPrice) {
+          price = Math.trunc(Number(limitCentsRaw));
+        } else {
+          price = side === "yes" ? bestYesBid : bestNoBid;
+        }
       }
     }
 
-    if (price === null || price < 1 || price > 99) {
+    if (price === null || !Number.isFinite(price) || price < 1 || price > 99) {
       res.status(400).json({ ok: false, error: "Sin precio de mercado en vivo disponible. Intenta de nuevo en unos segundos." });
       return;
     }
 
     const estCost = (price / 100) * contracts;
-    const bal = await client.getBalance();
-    if (bal !== null && estCost > bal * 0.95) {
-      res.status(400).json({ ok: false, error: `Saldo insuficiente ($${bal.toFixed(2)}) para esta orden ($${estCost.toFixed(2)}).` });
-      return;
+    if (action === "buy") {
+      if (bal !== null && estCost > bal * 0.95) {
+        res.status(400).json({ ok: false, error: `Saldo insuficiente ($${bal.toFixed(2)}) para esta orden ($${estCost.toFixed(2)}).` });
+        return;
+      }
+      const todaySp = getTodaySpend(cfg.mode, user.id);
+      if (todaySp + estCost > Number(cfg.max_daily_spend_usd)) {
+        res.status(400).json({
+          ok: false,
+          error: `Orden bloqueada por límite diario ($${todaySp.toFixed(2)} + $${estCost.toFixed(2)} > $${Number(cfg.max_daily_spend_usd).toFixed(2)}).`,
+        });
+        return;
+      }
     }
-    const todaySp = getTodaySpend(cfg.mode, user.id);
-    if (todaySp + estCost > Number(cfg.max_daily_spend_usd)) {
+
+    const orderRes = await client.placeOrderFast({
+      ticker,
+      side,
+      action,
+      count: contracts,
+      priceCents: price,
+      orderType,
+      reduceOnly: action === "sell" && orderType === "ioc",
+      postOnly: postOnly && orderType === "limit",
+      slippageCents,
+    });
+
+    const filled = orderRes.filled;
+    if (orderType !== "limit" && filled <= 0) {
       res.status(400).json({
         ok: false,
-        error: `Orden bloqueada por límite diario ($${todaySp.toFixed(2)} + $${estCost.toFixed(2)} > $${Number(cfg.max_daily_spend_usd).toFixed(2)}).`,
+        error: `Orden IOC (${action.toUpperCase()}) no llenada en ${ticker} @ ${price}¢.`,
+        latency_ms: Date.now() - t0,
+        kalshi_ms: orderRes.latency_ms,
       });
       return;
     }
-
-    const orderRes =
-      orderType === "limit"
-        ? await client.placeRestingBuyOrder(ticker, side, contracts, price)
-        : await client.placeLimitOrder(ticker, side, contracts, price);
-
-    const rawResp = orderRes?.response || orderRes || {};
-    const orderObj = rawResp.order || rawResp;
-    const rawFilled = orderObj.fill_count_fp ?? orderObj.fill_count ?? orderObj.filled_count ?? orderObj.taker_fill_count ?? 0;
-    const filled = Math.trunc(Number(rawFilled || 0));
-    if (orderType !== "limit" && filled <= 0) {
-      res.status(400).json({ ok: false, error: `Orden IOC no llenada en ${ticker} @ ${price}¢.` });
-      return;
-    }
     if (filled > 0) {
-      price = parseFillPriceCents(orderObj.average_fill_price, side, price);
+      price = orderRes.avg_price_cents || price;
+      botInst.lastBalanceTs = 0;
     }
 
     COPILOT_CACHE.delete(user.id);
@@ -1585,9 +1846,10 @@ app.post("/api/manual/order", async (req, res) => {
     const modeLbl = modeStr === "live" ? "REAL" : "DEMO";
     const costUsdVal = Number((((filled > 0 ? filled : contracts) * price) / 100).toFixed(2));
     let tpPlaced: number | null = null;
+    let pnlUsdOut = 0;
 
-    if (filled > 0) {
-      const logMsg = `COMPRA ${modeLbl} ${filled}x ${side.toUpperCase()} en ${ticker} @ ${price}¢ ($${costUsdVal.toFixed(2)}) | Manual ${orderType.toUpperCase()}`;
+    if (filled > 0 && action === "buy") {
+      const logMsg = `COMPRA ${modeLbl} ${filled}x ${side.toUpperCase()} en ${ticker} @ ${price}¢ ($${costUsdVal.toFixed(2)}) · ${orderRes.latency_ms}ms | Manual ${orderType.toUpperCase()}`;
       logEvent("TRADE", logMsg, user.id);
       recordTrade({
         mode: modeStr,
@@ -1596,8 +1858,8 @@ app.post("/api/manual/order", async (req, res) => {
         price_cents: price,
         contracts: filled,
         cost_usd: costUsdVal,
-        reason: `Manual Terminal v3.0 (${orderType.toUpperCase()})`,
-        client_order_id: String(orderObj.client_order_id || orderObj.order_id || ""),
+        reason: `Terminal Manual (${orderType.toUpperCase()} · ${orderRes.latency_ms}ms)`,
+        client_order_id: orderRes.client_order_id || orderRes.order_id || "",
         pnl_usd: 0.0,
         user_id: user.id,
       });
@@ -1616,63 +1878,171 @@ app.post("/api/manual/order", async (req, res) => {
       }
 
       const pMem = botInst.openPositions[ticker];
-      if (pMem?.tp_order_id) {
-        await client.cancelOrder(pMem.tp_order_id);
+      savePosition(modeStr, ticker, pMem.side, pMem.entry_cents, pMem.contracts, {
+        user_id: user.id,
+        tp_order_id: pMem.tp_order_id || "",
+        tp_price: pMem.tp_price || 0,
+      });
+
+      if (autoTp > 0) {
+        const tpPrice = Math.min(99, pMem.entry_cents + autoTp);
+        const tpResult = await botInst.upsertPositionTp(ticker, tpPrice);
+        if (tpResult.ok) {
+          tpPlaced = tpResult.tp_price ?? tpPrice;
+        }
+      } else if (pMem.tp_order_id) {
+        await client.cancelOrder(pMem.tp_order_id, { marketTicker: ticker });
         delete pMem.tp_order_id;
         delete pMem.tp_price;
         savePosition(modeStr, ticker, pMem.side, pMem.entry_cents, pMem.contracts, { user_id: user.id });
-        await new Promise((r) => setTimeout(r, 300));
-      } else if (pMem) {
-        savePosition(modeStr, ticker, pMem.side, pMem.entry_cents, pMem.contracts, { user_id: user.id });
       }
-
-      if (autoTp > 0) {
-        const tpQty = pMem ? pMem.contracts : filled;
-        const tpBase = pMem ? pMem.entry_cents : price;
-        const tpPrice = Math.min(99, tpBase + autoTp);
-        try {
-          const tpRes = await client.placeRestingSellOrder(ticker, side, tpQty, tpPrice);
-          tpPlaced = tpPrice;
-          const tpOid = tpRes?.order_id;
-          if (pMem && tpOid) {
-            pMem.tp_order_id = tpOid;
-            pMem.tp_price = tpPlaced;
-            savePosition(modeStr, ticker, pMem.side, pMem.entry_cents, pMem.contracts, {
-              user_id: user.id,
-              tp_order_id: tpOid,
-              tp_price: tpPlaced,
-            });
-          }
-          logEvent("INFO", `TP Maker colocado en libro: ${tpQty}x ${side.toUpperCase()} en ${ticker} @ ${tpPlaced}¢`, user.id);
-        } catch (tpEx: any) {
-          logEvent("WARN", `No se pudo colocar Auto-TP en ${ticker}: ${tpEx?.message || tpEx}`, user.id);
+    } else if (filled > 0 && action === "sell") {
+      const cur = botInst.openPositions[ticker];
+      const entryCents = cur && cur.side === side ? cur.entry_cents : price;
+      const { feesUsd, netUsd } = calcNetClosePnlUsd(entryCents, price, filled, orderType === "limit", false);
+      pnlUsdOut = netUsd;
+      if (cur && cur.side === side) {
+        if (filled >= cur.contracts) {
+          delete botInst.openPositions[ticker];
+          deletePosition(modeStr, ticker, user.id);
+        } else {
+          cur.contracts -= filled;
+          savePosition(modeStr, ticker, cur.side, cur.entry_cents, cur.contracts, {
+            user_id: user.id,
+            tp_order_id: cur.tp_order_id || "",
+            tp_price: cur.tp_price || 0,
+          });
         }
       }
+      recordTrade({
+        mode: modeStr,
+        ticker,
+        side: `${side} (SELL)`,
+        price_cents: price,
+        contracts: filled,
+        cost_usd: 0.0,
+        reason: `VENTA MANUAL (${orderType.toUpperCase()} · ${orderRes.latency_ms}ms) | Entrada ${entryCents}¢ -> Salida ${price}¢ | Fees ~$${feesUsd.toFixed(2)} | PnL neto ${netUsd >= 0 ? "+" : ""}${netUsd.toFixed(2)} USD`,
+        client_order_id: orderRes.client_order_id || orderRes.order_id || "",
+        pnl_usd: netUsd,
+        user_id: user.id,
+      });
+      logEvent("TRADE", `VENTA ${modeLbl} ${filled}x ${side.toUpperCase()} en ${ticker} @ ${price}¢ | PnL neto ${netUsd >= 0 ? "+" : ""}${netUsd.toFixed(2)} USD (${orderRes.latency_ms}ms)`, user.id);
     } else {
-      logEvent("INFO", `Orden Limit Maker colocada: ${contracts}x ${side.toUpperCase()} en ${ticker} @ ${price}¢ (pendiente en libro)`, user.id);
+      logEvent("INFO", `Orden Limit Maker (${action.toUpperCase()}) colocada: ${contracts}x ${side.toUpperCase()} en ${ticker} @ ${price}¢ (${orderRes.latency_ms}ms)`, user.id);
     }
 
-    recordAudit(user.id, user.email, "MANUAL_ORDER", ticker, `${orderType.toUpperCase()} ${contracts}x ${side.toUpperCase()} @ ${price}¢ (filled=${filled}, tp=${tpPlaced})`, clientIp(req));
+    const totalMs = Date.now() - t0;
+    recordAudit(user.id, user.email, "MANUAL_ORDER", ticker, `${action.toUpperCase()} ${orderType.toUpperCase()} ${contracts}x ${side.toUpperCase()} @ ${price}¢ (filled=${filled}, tp=${tpPlaced}, ${totalMs}ms)`, clientIp(req));
     res.json({
       ok: true,
       ticker,
       side,
+      action,
       order_type: orderType,
+      order_id: orderRes.order_id,
       price_cents: price,
       contracts,
       filled,
       tp_cents: tpPlaced,
       cost_usd: Number(((filled * price) / 100).toFixed(2)),
+      pnl_usd: pnlUsdOut,
+      latency_ms: totalMs,
+      kalshi_ms: orderRes.latency_ms,
     });
   } catch (e: any) {
-    res.status(400).json({ ok: false, error: e?.message || String(e) });
+    res.status(400).json({ ok: false, error: e?.message || String(e), latency_ms: Date.now() - t0 });
+  }
+});
+
+app.post("/api/manual/amend-order", async (req, res) => {
+  const t0 = Date.now();
+  const user = getCurrentUser(req);
+  const cfg = getConfig(user.id);
+  if (!hasApiKeys(cfg)) {
+    res.status(400).json({ ok: false, error: "Claves API no configuradas." });
+    return;
+  }
+  const body = req.body || {};
+  const oid = String(body.order_id || "").trim();
+  const ticker = String(body.ticker || "").trim();
+  const side = String(body.side || "yes").toLowerCase() as "yes" | "no";
+  const action = String(body.action || "buy").toLowerCase() as "buy" | "sell";
+  const priceCents = Math.trunc(Number(body.price_cents || 0));
+  const contracts = Math.max(1, Math.min(100, Math.trunc(Number(body.contracts || 1))));
+  const filledCount = Math.max(0, Math.trunc(Number(body.filled_count || 0)));
+  const clientOrderId = body.client_order_id ? String(body.client_order_id).trim() : undefined;
+  const exchangeIndex =
+    body.exchange_index !== undefined && body.exchange_index !== null && String(body.exchange_index) !== ""
+      ? Math.trunc(Number(body.exchange_index))
+      : null;
+
+  if (!oid || !ticker || (side !== "yes" && side !== "no") || (action !== "buy" && action !== "sell") || priceCents < 1 || priceCents > 99) {
+    res.status(400).json({ ok: false, error: "Parámetros inválidos para actualizar la orden." });
+    return;
+  }
+
+  try {
+    const b = botManager.getBot(user.id);
+    const client = b.getClient(cfg);
+    const result = await client.amendOrder(oid, {
+      ticker,
+      side,
+      action,
+      priceCents,
+      remainingCount: contracts,
+      filledCount,
+      clientOrderId,
+      exchangeIndex,
+      fallbackCancelReplace: true,
+    });
+
+    // Keep openPositions TP pointer synchronized if amended order was our resting TP
+    const pos = b.openPositions[ticker];
+    if (pos && pos.tp_order_id === oid) {
+      pos.tp_order_id = result.order_id || oid;
+      pos.tp_price = result.price_cents;
+      savePosition(cfg.mode, ticker, pos.side, pos.entry_cents, pos.contracts, {
+        user_id: user.id,
+        tp_order_id: pos.tp_order_id,
+        tp_price: pos.tp_price,
+        trail_armed: Boolean(pos.trail_armed),
+        be_armed: Boolean(pos.be_armed),
+        is_external: Boolean(pos.external),
+      });
+    }
+
+    COPILOT_CACHE.delete(user.id);
+    const totalMs = Date.now() - t0;
+    const modeTag = result.noop ? "NOOP" : result.replaced ? "REPLACE" : "AMEND";
+    recordAudit(user.id, user.email, "MANUAL_AMEND_ORDER", ticker, `${oid.slice(0, 10)} -> ${contracts}x @ ${priceCents}¢ (${modeTag}, ${totalMs}ms)`, clientIp(req));
+    logEvent("INFO", `Orden actualizada (${modeTag}) en ${ticker}: ${contracts}x ${side.toUpperCase()} @ ${priceCents}¢ (${result.latency_ms}ms)`, user.id);
+    res.json({
+      ok: true,
+      order_id: result.order_id,
+      price_cents: result.price_cents,
+      contracts: result.remaining_count,
+      amended: result.amended,
+      replaced: Boolean(result.replaced),
+      noop: Boolean(result.noop),
+      latency_ms: totalMs,
+      kalshi_ms: result.latency_ms,
+    });
+  } catch (e: any) {
+    res.status(400).json({ ok: false, error: e?.message || String(e), latency_ms: Date.now() - t0 });
   }
 });
 
 app.post("/api/manual/cancel-order", async (req, res) => {
+  const t0 = Date.now();
   const user = getCurrentUser(req);
   const cfg = getConfig(user.id);
   const oid = String(req.body?.order_id || "").trim();
+  const marketTicker = String(req.body?.market_ticker || req.body?.ticker || "").trim() || undefined;
+  const exchangeIndex =
+    req.body?.exchange_index !== undefined && req.body?.exchange_index !== null && String(req.body?.exchange_index) !== ""
+      ? Math.trunc(Number(req.body.exchange_index))
+      : -1;
+
   if (!oid || !hasApiKeys(cfg)) {
     res.status(400).json({ ok: false, error: "Orden o claves inválidas." });
     return;
@@ -1680,7 +2050,11 @@ app.post("/api/manual/cancel-order", async (req, res) => {
   try {
     const b = botManager.getBot(user.id);
     const client = b.getClient(cfg);
-    await client.cancelOrder(oid);
+    const cancelRes = await client.cancelOrderFast(oid, { marketTicker, exchangeIndex });
+    if (!cancelRes.ok) {
+      res.status(400).json({ ok: false, error: cancelRes.error || "No se pudo cancelar la orden en Kalshi.", latency_ms: Date.now() - t0 });
+      return;
+    }
     for (const [tk, p] of Object.entries(b.openPositions)) {
       if (p.tp_order_id === oid) {
         delete p.tp_order_id;
@@ -1694,15 +2068,17 @@ app.post("/api/manual/cancel-order", async (req, res) => {
       }
     }
     COPILOT_CACHE.delete(user.id);
-    recordAudit(user.id, user.email, "MANUAL_CANCEL_ORDER", oid, "", clientIp(req));
-    logEvent("INFO", `Orden manual cancelada en Kalshi (${oid.slice(0, 10)}...)`, user.id);
-    res.json({ ok: true });
+    const totalMs = Date.now() - t0;
+    recordAudit(user.id, user.email, "MANUAL_CANCEL_ORDER", oid, `${marketTicker || ""} (${totalMs}ms)`, clientIp(req));
+    logEvent("INFO", `Orden cancelada en Kalshi (${oid.slice(0, 10)}... · ${cancelRes.latency_ms}ms)`, user.id);
+    res.json({ ok: true, latency_ms: totalMs, kalshi_ms: cancelRes.latency_ms });
   } catch (e: any) {
-    res.status(400).json({ ok: false, error: e?.message || String(e) });
+    res.status(400).json({ ok: false, error: e?.message || String(e), latency_ms: Date.now() - t0 });
   }
 });
 
 app.post("/api/manual/cancel-all", async (req, res) => {
+  const t0 = Date.now();
   const user = getCurrentUser(req);
   const cfg = getConfig(user.id);
   if (!hasApiKeys(cfg)) {
@@ -1726,11 +2102,12 @@ app.post("/api/manual/cancel-all", async (req, res) => {
       }
     }
     COPILOT_CACHE.delete(user.id);
-    recordAudit(user.id, user.email, "MANUAL_CANCEL_ALL", "", `${canceled} órdenes canceladas`, clientIp(req));
-    logEvent("INFO", `Canceladas ${canceled} órdenes pendientes desde Terminal v3.0`, user.id);
-    res.json({ ok: true, canceled });
+    const totalMs = Date.now() - t0;
+    recordAudit(user.id, user.email, "MANUAL_CANCEL_ALL", "", `${canceled} órdenes canceladas (${totalMs}ms)`, clientIp(req));
+    logEvent("INFO", `Canceladas ${canceled} órdenes pendientes (${totalMs}ms)`, user.id);
+    res.json({ ok: true, canceled, latency_ms: totalMs });
   } catch (e: any) {
-    res.status(400).json({ ok: false, error: e?.message || String(e) });
+    res.status(400).json({ ok: false, error: e?.message || String(e), latency_ms: Date.now() - t0 });
   }
 });
 
@@ -1802,6 +2179,26 @@ async function buildLiveAiContext(userId: number) {
         noBid = obS.no_bid ?? centsFromMarket(mkt, "no_bid", "no_bid_dollars");
         yesAsk = obS.yes_ask ?? centsFromMarket(mkt, "yes_ask", "yes_ask_dollars");
         noAsk = obS.no_ask ?? centsFromMarket(mkt, "no_ask", "no_ask_dollars");
+        if (targetPrice && targetPrice > 0 && yesIsAbove !== null) {
+          marketSource = "kalshi_live";
+        }
+      }
+    } catch {}
+  } else {
+    try {
+      const pub = await fetchPublicKalshiSnapshot(series);
+      if (pub.ticker) {
+        ticker = pub.ticker;
+        targetPrice = pub.target_price;
+        yesIsAbove = pub.yes_is_above;
+        const closeMs = Date.parse(String(pub.close_time || ""));
+        if (Number.isFinite(closeMs)) {
+          minutesLeft = Math.max(0.1, (closeMs - Date.now()) / 60000);
+        }
+        yesBid = pub.yes_bid;
+        noBid = pub.no_bid;
+        yesAsk = pub.yes_ask;
+        noAsk = pub.no_ask;
         if (targetPrice && targetPrice > 0 && yesIsAbove !== null) {
           marketSource = "kalshi_live";
         }
@@ -1896,6 +2293,8 @@ function serializeAiContext(ctx: AiMarketContext) {
     no_bid: ctx.no_bid,
     spread_cents: ctx.spread_cents,
     regime: ctx.regime,
+    macro_60m_label: ctx.macro_60m_label,
+    macro_60m_score: ctx.macro_60m_score,
     rsi: Number(ctx.rsi.toFixed(1)),
     atr_pct: Number(ctx.atr_pct.toFixed(3)),
     prob_models: ctx.prob_models,
@@ -2034,6 +2433,37 @@ app.post("/api/ai/predict", async (req, res) => {
   }
 });
 
+app.post("/api/ai/optimize-profile", async (req, res) => {
+  const user = getCurrentUser(req);
+  try {
+    const { ctx, marketSource } = await buildLiveAiContext(user.id);
+    const backtestRows = Array.isArray(req.body?.backtest_rows) ? req.body.backtest_rows : undefined;
+    const recommendation = await runGeminiStrategyAdvisor({
+      series_ticker: ctx.series_ticker,
+      asset: ctx.asset,
+      regime: ctx.regime,
+      atr_pct: ctx.atr_pct,
+      rsi: ctx.rsi,
+      spread_cents: ctx.spread_cents,
+      macro_60m_label: ctx.macro_60m_label,
+      macro_60m_score: ctx.macro_60m_score,
+      backtest_rows: backtestRows,
+    });
+    res.json({
+      ok: true,
+      market_source: marketSource,
+      recommendation,
+      context: serializeAiContext(ctx),
+    });
+  } catch (e: any) {
+    res.status(503).json({
+      ok: false,
+      model: "gemini-4-hydrogen",
+      error: e?.message || String(e),
+    });
+  }
+});
+
 app.post("/api/ai/trade", async (req, res) => {
   const user = getCurrentUser(req);
   if (!isSubscriptionActive(user)) {
@@ -2152,28 +2582,34 @@ app.post("/api/ai/trade", async (req, res) => {
       return;
     }
 
-    const orderRes = await client.placeLimitOrder(ctx.ticker, side, qty, askPx);
-    const rawResp = orderRes?.response || orderRes || {};
-    const orderObj = rawResp.order || rawResp;
-    const rawFilled = orderObj.fill_count_fp ?? orderObj.fill_count ?? orderObj.filled_count ?? orderObj.taker_fill_count ?? 0;
-    const filled = Math.trunc(Number(rawFilled || 0));
+    const tOrder = Date.now();
+    const orderRes = await client.placeOrderFast({
+      ticker: ctx.ticker,
+      side,
+      action: "buy",
+      count: qty,
+      priceCents: askPx,
+      orderType: "ioc",
+    });
+    const filled = orderRes.filled;
     if (filled <= 0) {
       res.json({
         ok: false,
         executed: false,
         prediction,
-        error: `Orden IA IOC no llenada en ${ctx.ticker} @ ${askPx}¢.`,
+        error: `Orden IA IOC no llenada en ${ctx.ticker} @ ${askPx}¢ (${orderRes.latency_ms}ms).`,
       });
       return;
     }
 
-    const fillPx = parseFillPriceCents(orderObj.average_fill_price, side, askPx);
+    const fillPx = orderRes.avg_price_cents || askPx;
     const costUsd = Number(((filled * fillPx) / 100).toFixed(2));
+    botInst.lastBalanceTs = 0;
     COPILOT_CACHE.delete(user.id);
 
     logEvent(
       "TRADE",
-      `IA GEMINI ${cfg.mode.toUpperCase()} ${filled}x ${side.toUpperCase()} en ${ctx.ticker} @ ${fillPx}¢ ($${costUsd.toFixed(2)}) | Conf ${prediction.confidence}% | ${prediction.reasoning}`,
+      `IA GEMINI ${cfg.mode.toUpperCase()} ${filled}x ${side.toUpperCase()} en ${ctx.ticker} @ ${fillPx}¢ ($${costUsd.toFixed(2)}) · ${orderRes.latency_ms}ms | Conf ${prediction.confidence}% | ${prediction.reasoning}`,
       user.id
     );
     recordTrade({
@@ -2183,8 +2619,8 @@ app.post("/api/ai/trade", async (req, res) => {
       price_cents: fillPx,
       contracts: filled,
       cost_usd: costUsd,
-      reason: `IA Gemini (${prediction.confidence}% conf · +${selEdge.toFixed(1)}¢ EV) | ${prediction.reasoning}`,
-      client_order_id: String(orderObj.client_order_id || orderObj.order_id || ""),
+      reason: `IA Gemini (${prediction.confidence}% conf · +${selEdge.toFixed(1)}¢ EV · ${orderRes.latency_ms}ms) | ${prediction.reasoning}`,
+      client_order_id: orderRes.client_order_id || orderRes.order_id || "",
       pnl_usd: 0,
       user_id: user.id,
     });
@@ -2200,12 +2636,21 @@ app.post("/api/ai/trade", async (req, res) => {
     const pos = botInst.openPositions[ctx.ticker];
     savePosition(cfg.mode, ctx.ticker, pos.side, pos.entry_cents, pos.contracts, { user_id: user.id });
 
+    // Place resting TP Maker if TP configured or recommended by Gemini
+    let tpPlaced: number | null = null;
+    const tpCfg = Math.trunc(cfg.tp_cents || prediction.recommended_tp_cents || 0);
+    if (tpCfg > 0) {
+      const tpPx = Math.min(99, pos.entry_cents + tpCfg);
+      const tpRes = await botInst.upsertPositionTp(ctx.ticker, tpPx);
+      if (tpRes.ok) tpPlaced = tpRes.tp_price ?? tpPx;
+    }
+
     recordAudit(
       user.id,
       user.email,
       "AI_GEMINI_TRADE",
       ctx.ticker,
-      `${filled}x ${side.toUpperCase()} @ ${fillPx}¢ (${prediction.confidence}% conf)`,
+      `${filled}x ${side.toUpperCase()} @ ${fillPx}¢ (${prediction.confidence}% conf · ${orderRes.latency_ms}ms)`,
       clientIp(req)
     );
 
@@ -2217,6 +2662,9 @@ app.post("/api/ai/trade", async (req, res) => {
       filled,
       price_cents: fillPx,
       cost_usd: costUsd,
+      tp_cents: tpPlaced,
+      latency_ms: Date.now() - tOrder,
+      kalshi_ms: orderRes.latency_ms,
       prediction,
     });
   } catch (e: any) {
