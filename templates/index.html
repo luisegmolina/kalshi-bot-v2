@@ -4105,7 +4105,11 @@
         stTxt.className = "text-[10px] font-mono font-semibold " + (j.running ? "text-emerald-400" : "text-slate-400");
 
         if (j.balance != null) document.getElementById("hdrBalance").textContent = "$" + Number(j.balance).toFixed(2);
-        document.getElementById("hdrDailySpend").innerHTML = `$${Number(j.today_spend || 0).toFixed(2)} <span class="text-slate-500 text-xs">/ $${Number(document.getElementById("cfg_max_daily_spend_usd")?.value || 100).toFixed(0)}</span>`;
+        const maxDailyCapHdr = j.cfg_limits?.max_daily_spend_usd != null
+          ? Number(j.cfg_limits.max_daily_spend_usd)
+          : Number(document.getElementById("cfg_max_daily_spend_usd")?.value || 100);
+        const capLabelHdr = maxDailyCapHdr > 0 ? `$${maxDailyCapHdr.toFixed(0)}` : "∞";
+        document.getElementById("hdrDailySpend").innerHTML = `$${Number(j.today_spend || 0).toFixed(2)} <span class="text-slate-500 text-xs">/ ${capLabelHdr}</span>`;
         document.getElementById("hdrActiveStrat").textContent = `${j.strategy_mode} · ${j.prob_model}`;
 
         const pb = document.getElementById("pauseBanner");

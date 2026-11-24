@@ -19,12 +19,17 @@ import {
   clearLogs,
   clearTrades,
   decryptSecret,
+  deduplicateTradeRecords,
+  deduplicateTrades,
   DEFAULT_CONFIG,
   deleteCustomPreset,
   encryptSecret,
   getAdminCredentials,
   getFilteredLogs,
   getRecentTrades,
+  getTickerClosedPnl,
+  getTodayRealizedPnl,
+  getTodaySpend,
   hasTradeRefRecorded,
   initDb,
   listCustomPresets,
@@ -290,6 +295,129 @@ test("Custom named presets save, list, strip sensitive credentials, and delete c
   assert.ok(all.some((p) => p.id === saved.id));
   assert.equal(deleteCustomPreset(saved.id, testUid), true);
   assert.equal(listCustomPresets(testUid).some((p) => p.id === saved.id), false);
+});
+
+test("deduplicateTradeRecords eliminates multi-leg synced Kalshi duplicates and opposite-side close mirrors", () => {
+  const now = new Date().toISOString();
+  const sample = [
+    // Primary bot buy of 3 YES @ 42c ($1.26), legacy row without order_id
+    {
+      id: 1, user_id: 1, created_at: now, mode: "live", ticker: "KXBTC15M-T1",
+      side: "yes", contracts: 3, price_cents: 42, cost_usd: 1.26,
+      client_order_id: "bot-uuid-1", reason: "IA + Quant compra", status: "placed", pnl_usd: 0,
+    },
+    // 3 partial fill legs imported from Kalshi /portfolio/fills for the exact same buy
+    {
+      id: 2, user_id: 1, created_at: now, mode: "live", ticker: "KXBTC15M-T1",
+      side: "yes", contracts: 1, price_cents: 42, cost_usd: 0.42,
+      client_order_id: "fill-leg-1", reason: "Sincronizado Kalshi LIVE (Compra · Taker)", status: "filled", pnl_usd: 0,
+    },
+    {
+      id: 3, user_id: 1, created_at: now, mode: "live", ticker: "KXBTC15M-T1",
+      side: "yes", contracts: 1, price_cents: 42, cost_usd: 0.42,
+      client_order_id: "fill-leg-2", reason: "Sincronizado Kalshi LIVE (Compra · Taker)", status: "filled", pnl_usd: 0,
+    },
+    {
+      id: 4, user_id: 1, created_at: now, mode: "live", ticker: "KXBTC15M-T1",
+      side: "yes", contracts: 1, price_cents: 42, cost_usd: 0.42,
+      client_order_id: "fill-leg-3", reason: "Sincronizado Kalshi LIVE (Compra · Taker)", status: "filled", pnl_usd: 0,
+    },
+    // Primary bot TP close of 3 YES @ 58c
+    {
+      id: 5, user_id: 1, created_at: now, mode: "live", ticker: "KXBTC15M-T1",
+      side: "yes (TP)", contracts: 3, price_cents: 58, cost_usd: 0,
+      client_order_id: "bot-tp-1", reason: "TAKE PROFIT MAKER +16c", status: "placed", pnl_usd: 0.45,
+    },
+    // Kalshi synced opposite-side mirror of that close (3 NO @ 42c)
+    {
+      id: 6, user_id: 1, created_at: now, mode: "live", ticker: "KXBTC15M-T1",
+      side: "no", contracts: 3, price_cents: 42, cost_usd: 1.26,
+      client_order_id: "fill-mirror-1", reason: "Sincronizado Kalshi LIVE (Compra · Maker)", status: "filled", pnl_usd: 0,
+    },
+    // Genuine external trade on a different ticker (must be kept and merged by order_id)
+    {
+      id: 7, user_id: 1, created_at: now, mode: "live", ticker: "KXETH15M-T2",
+      side: "no", contracts: 2, price_cents: 50, cost_usd: 1.0,
+      client_order_id: "ext-f1", order_id: "kalshi-ord-ext", fill_ids: ["ext-f1"],
+      reason: "Sincronizado Kalshi LIVE (Compra · Taker)", status: "filled", pnl_usd: 0,
+    },
+    {
+      id: 8, user_id: 1, created_at: now, mode: "live", ticker: "KXETH15M-T2",
+      side: "no", contracts: 3, price_cents: 50, cost_usd: 1.5,
+      client_order_id: "ext-f2", order_id: "kalshi-ord-ext", fill_ids: ["ext-f2"],
+      reason: "Sincronizado Kalshi LIVE (Compra · Taker)", status: "filled", pnl_usd: 0,
+    },
+  ];
+
+  const { trades: clean, removed } = deduplicateTradeRecords(sample);
+  assert.equal(removed, 5);
+  assert.equal(clean.length, 3);
+  const ethSynced = clean.find((t) => t.ticker === "KXETH15M-T2");
+  assert.ok(ethSynced);
+  assert.equal(ethSynced.contracts, 5);
+  assert.equal(ethSynced.cost_usd, 2.5);
+});
+
+test("getTodaySpend never double-counts order_id or closing trades and self-heals via deduplicateTrades", () => {
+  const testUid = 987657;
+  clearTrades(testUid, "live");
+  const nowIso = new Date().toISOString();
+
+  // Bot records buy with order_id
+  recordTrade({
+    mode: "live",
+    ticker: "KXBTC15M-SPEND",
+    side: "yes",
+    contracts: 5,
+    price_cents: 60,
+    cost_usd: 3.0,
+    client_order_id: "cli-buy-1",
+    order_id: "kalshi-oid-1",
+    reason: "IA + Quant",
+    created_at: nowIso,
+    silent: true,
+    user_id: testUid,
+  });
+  // Verify order_id lookup blocks re-sync
+  assert.equal(hasTradeRefRecorded("live", "kalshi-oid-1", testUid), true);
+
+  // Even if a duplicate synced fill slipped in without order_id, deduplicateTrades cleans it
+  recordTrade({
+    mode: "live",
+    ticker: "KXBTC15M-SPEND",
+    side: "yes",
+    contracts: 5,
+    price_cents: 60,
+    cost_usd: 3.0,
+    client_order_id: "kalshi-fill-dup-1",
+    reason: "Sincronizado Kalshi LIVE (Compra · Taker)",
+    created_at: nowIso,
+    silent: true,
+    user_id: testUid,
+  });
+  // Closing manual sell with PnL must not add to spend, and must count in realized PnL & ticker closed PnL
+  recordTrade({
+    mode: "live",
+    ticker: "KXBTC15M-SPEND",
+    side: "yes (SELL)",
+    contracts: 5,
+    price_cents: 70,
+    cost_usd: 0,
+    pnl_usd: 0.45,
+    client_order_id: "cli-sell-1",
+    order_id: "kalshi-oid-sell-1",
+    reason: "VENTA MANUAL",
+    created_at: nowIso,
+    silent: true,
+    user_id: testUid,
+  });
+
+  const removed = deduplicateTrades(testUid, "live");
+  assert.equal(removed, 1);
+  assert.equal(getTodaySpend("live", testUid), 3.0);
+  assert.equal(getTodayRealizedPnl("live", testUid), 0.45);
+  assert.equal(getTickerClosedPnl("live", "KXBTC15M-SPEND", testUid), 0.45);
+  clearTrades(testUid, "live");
 });
 
 

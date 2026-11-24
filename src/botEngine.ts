@@ -1,5 +1,8 @@
 import {
+  appendSyncedOrderFill,
+  deduplicateTrades,
   deletePosition,
+  findSyncedTradeByOrderId,
   getConfig,
   getLocalDateInfo,
   getMarketTradeCount,
@@ -8,6 +11,7 @@ import {
   getTodayRealizedPnl,
   getTodaySpend,
   getUserById,
+  hasMatchingPrimaryTradeNearby,
   hasSettlementRecorded,
   hasTradeRefRecorded,
   isSubscriptionActive,
@@ -358,9 +362,10 @@ export class TradingBot {
     if (bal !== null && estCost > bal * 0.95) {
       return { ok: false, error: `Saldo insuficiente ($${bal.toFixed(2)}) para $${estCost.toFixed(2)}.` };
     }
+    const maxDailyCap = Number(cfg.max_daily_spend_usd || 0);
     const todaySp = getTodaySpend(cfg.mode, this.userId);
-    if (todaySp + estCost > Number(cfg.max_daily_spend_usd)) {
-      return { ok: false, error: `Excede límite diario ($${todaySp.toFixed(2)} + $${estCost.toFixed(2)} > $${Number(cfg.max_daily_spend_usd).toFixed(2)}).` };
+    if (maxDailyCap > 0 && todaySp + estCost > maxDailyCap) {
+      return { ok: false, error: `Excede límite diario ($${todaySp.toFixed(2)} + $${estCost.toFixed(2)} > $${maxDailyCap.toFixed(2)}).` };
     }
 
     const res = await client.placeLimitOrder(ticker, side, qty, askPrice);
@@ -380,6 +385,7 @@ export class TradingBot {
       price_cents: avgCents,
       cost_usd: realCost,
       client_order_id: res.client_order_id || "",
+      order_id: res.order_id || "",
       reason: `COMPRA MANUAL COPILOTO -> ${side.toUpperCase()} @ ${avgCents}¢ (${res.latency_ms}ms)`,
       user_id: this.userId,
     });
@@ -534,6 +540,7 @@ export class TradingBot {
       price_cents: execCents,
       cost_usd: 0.0,
       client_order_id: res.client_order_id || "",
+      order_id: res.order_id || "",
       reason: `CIERRE MANUAL PANEL ${diff >= 0 ? "+" : ""}${diff}¢ | Entrada ${entry}¢ -> Salida ${execCents}¢ | Cobro $${payoutUsd.toFixed(2)} | Fees ~$${feesUsd.toFixed(2)} | PnL neto ${pnlUsd >= 0 ? "+" : ""}${pnlUsd.toFixed(2)} USD`,
       pnl_usd: pnlUsd,
       user_id: this.userId,
@@ -600,7 +607,23 @@ export class TradingBot {
     const settlements = settlesRes.status === "fulfilled" ? settlesRes.value : [];
     let syncedCount = 0;
 
-    // 1. Sync individual fills (captures Limit Maker fills, external Kalshi LIVE fills, and post-restart history)
+    // 1. Aggregate Kalshi fills by order_id so multi-leg fills count once and never duplicate bot/manual trades
+    interface AggFillGroup {
+      groupKey: string;
+      orderId: string;
+      clientOrderId: string;
+      ticker: string;
+      side: "yes" | "no";
+      isSell: boolean;
+      isMaker: boolean;
+      totalContracts: number;
+      weightedCentsSum: number;
+      fillIds: string[];
+      createdIso: string;
+      createdMs: number | null;
+    }
+
+    const fillGroups = new Map<string, AggFillGroup>();
     for (const fl of fills) {
       const tk = String(fl.ticker || fl.market_ticker || "").trim();
       if (!tk || !allowedPrefixes.some((p) => tk.toUpperCase().startsWith(p))) continue;
@@ -609,42 +632,119 @@ export class TradingBot {
       const fillMs = parseIsoMs(fillIso);
       if (fillMs !== null && fillMs <= sinceMs) continue;
 
-      const refIds = [
-        String(fl.trade_id || fl.fill_id || "").trim(),
-        String(fl.order_id || "").trim(),
-        String(fl.client_order_id || "").trim(),
-      ].filter(Boolean);
-      const primaryRef = refIds[0] || `fill_${tk}_${fillIso}`;
-      if (refIds.some((rid) => hasTradeRefRecorded(cfg.mode, rid, this.userId)) || hasTradeRefRecorded(cfg.mode, primaryRef, this.userId)) {
-        continue;
-      }
+      const fillId = String(fl.trade_id || fl.fill_id || "").trim();
+      const orderId = String(fl.order_id || "").trim();
+      const clientOid = String(fl.client_order_id || "").trim();
+
+      // Skip individual fills already recorded anywhere (client_order_id, order_id, or fill_ids)
+      if (fillId && hasTradeRefRecorded(cfg.mode, fillId, this.userId)) continue;
+      if (clientOid && hasTradeRefRecorded(cfg.mode, clientOid, this.userId)) continue;
 
       const rawSide = String(fl.side || "yes").toLowerCase();
       const side: "yes" | "no" = rawSide === "no" ? "no" : "yes";
       const action = String(fl.action || "buy").toLowerCase();
-      const cnt = Math.max(1, Math.round(Number(fl.count ?? fl.count_fp ?? 1)));
-      const rawPx =
-        side === "yes"
-          ? (fl.yes_price ?? (fl.yes_price_dollars != null ? Number(fl.yes_price_dollars) * 100 : null) ?? fl.price)
-          : (fl.no_price ?? (fl.no_price_dollars != null ? Number(fl.no_price_dollars) * 100 : null) ?? fl.price);
-      const pxCents = Math.max(1, Math.min(99, Math.round(Number(rawPx ?? 50))));
       const isSell = action === "sell";
-      const costUsd = isSell ? 0.0 : Number(((cnt * pxCents) / 100).toFixed(2));
-      const isHistorical = fillMs !== null && Date.now() - fillMs > 90_000;
+      const rawCnt = fl.count_fp != null && Number(fl.count_fp) > 0 ? Number(fl.count_fp) : Number(fl.count ?? 1);
+      const cnt = Math.max(1, Math.round(Number.isFinite(rawCnt) ? rawCnt : 1));
+
+      let rawPx: number | null = null;
+      const sidePxInt = side === "yes" ? fl.yes_price : fl.no_price;
+      const sidePxDollars = side === "yes" ? (fl.yes_price_dollars ?? fl.yes_price_fixed) : (fl.no_price_dollars ?? fl.no_price_fixed);
+      if (sidePxInt != null && Number.isFinite(Number(sidePxInt)) && Number(sidePxInt) > 0) {
+        const v = Number(sidePxInt);
+        rawPx = v > 0 && v < 1 ? v * 100 : v;
+      } else if (sidePxDollars != null && Number.isFinite(Number(sidePxDollars)) && Number(sidePxDollars) > 0) {
+        rawPx = Number(sidePxDollars) * 100;
+      } else if (fl.price != null && Number.isFinite(Number(fl.price)) && Number(fl.price) > 0) {
+        const v = Number(fl.price);
+        rawPx = v > 0 && v < 1 ? v * 100 : v;
+      }
+      const pxCents = Math.max(1, Math.min(99, Math.round(rawPx ?? 50)));
+      const effectiveFillId = fillId || `fill_${tk}_${fillIso}_${cnt}_${pxCents}`;
+      const groupKey = orderId ? `oid::${orderId}::${side}::${isSell ? "S" : "B"}` : `fid::${effectiveFillId}`;
+
+      const prev = fillGroups.get(groupKey);
+      if (prev) {
+        prev.totalContracts += cnt;
+        prev.weightedCentsSum += cnt * pxCents;
+        if (!prev.fillIds.includes(effectiveFillId)) prev.fillIds.push(effectiveFillId);
+        if (fillMs !== null && (prev.createdMs === null || fillMs > prev.createdMs)) {
+          prev.createdMs = fillMs;
+          prev.createdIso = fillIso;
+        }
+      } else {
+        fillGroups.set(groupKey, {
+          groupKey,
+          orderId,
+          clientOrderId: clientOid,
+          ticker: tk,
+          side,
+          isSell,
+          isMaker: fl.is_taker === false,
+          totalContracts: cnt,
+          weightedCentsSum: cnt * pxCents,
+          fillIds: [effectiveFillId],
+          createdIso: fillIso,
+          createdMs: fillMs,
+        });
+      }
+    }
+
+    for (const grp of fillGroups.values()) {
+      const avgPxCents = Math.max(1, Math.min(99, Math.round(grp.weightedCentsSum / Math.max(1, grp.totalContracts))));
+
+      // If order_id already belongs to an existing synced row, append any late partial fills cleanly
+      if (grp.orderId && findSyncedTradeByOrderId(cfg.mode, grp.orderId, this.userId)) {
+        const appended = appendSyncedOrderFill(
+          cfg.mode,
+          grp.orderId,
+          grp.totalContracts,
+          avgPxCents,
+          grp.fillIds,
+          grp.isSell,
+          this.userId
+        );
+        if (appended) syncedCount++;
+        continue;
+      }
+
+      // Skip if order_id already recorded on a primary (bot/manual/IA) trade
+      if (grp.orderId && hasTradeRefRecorded(cfg.mode, grp.orderId, this.userId)) continue;
+
+      // Safety net for legacy trades without order_id AND opposite-side closing fills
+      if (
+        hasMatchingPrimaryTradeNearby({
+          mode: cfg.mode,
+          ticker: grp.ticker,
+          side: grp.side,
+          isSell: grp.isSell,
+          priceCents: avgPxCents,
+          createdMs: grp.createdMs,
+          userId: this.userId,
+        })
+      ) {
+        continue;
+      }
+
+      const costUsd = grp.isSell ? 0.0 : Number(((grp.totalContracts * avgPxCents) / 100).toFixed(2));
+      const isHistorical = grp.createdMs !== null && Date.now() - grp.createdMs > 90_000;
+      const primaryRef = grp.clientOrderId || grp.orderId || grp.fillIds[0];
 
       recordTrade({
         mode: cfg.mode,
-        ticker: tk,
-        side: isSell ? `${side} (SELL)` : side,
-        contracts: cnt,
-        price_cents: pxCents,
+        ticker: grp.ticker,
+        side: grp.isSell ? `${grp.side} (SELL)` : grp.side,
+        contracts: grp.totalContracts,
+        price_cents: avgPxCents,
         cost_usd: costUsd,
         client_order_id: primaryRef,
-        reason: `Sincronizado Kalshi ${cfg.mode.toUpperCase()} (${isSell ? "Venta" : "Compra"} · ${fl.is_taker === false ? "Maker" : "Taker"})`,
+        order_id: grp.orderId || undefined,
+        fill_ids: grp.fillIds,
+        reason: `Sincronizado Kalshi ${cfg.mode.toUpperCase()} (${grp.isSell ? "Venta" : "Compra"} · ${grp.isMaker ? "Maker" : "Taker"})`,
         status: "filled",
         pnl_usd: 0.0,
         user_id: this.userId,
-        created_at: fillIso || undefined,
+        created_at: grp.createdIso || undefined,
         silent: isHistorical,
       });
       syncedCount++;
@@ -659,19 +759,44 @@ export class TradingBot {
       const stIso = String(st.settled_time || st.created_time || "").trim();
       const stMs = parseIsoMs(stIso);
       if (stMs === null || stMs <= sinceMs) continue;
-      const yesF = Number(st.yes_count ?? st.yes_count_fp ?? 0);
-      const noF = Number(st.no_count ?? st.no_count_fp ?? 0);
+      const yesF =
+        st.yes_count_fp != null && Number(st.yes_count_fp) > 0
+          ? Number(st.yes_count_fp)
+          : Number(st.yes_count ?? st.yes_count_fp ?? 0);
+      const noF =
+        st.no_count_fp != null && Number(st.no_count_fp) > 0
+          ? Number(st.no_count_fp)
+          : Number(st.no_count ?? st.no_count_fp ?? 0);
       const netF = yesF - noF;
       if (Math.abs(netF) < 0.01) continue;
       const side = netF > 0 ? "yes" : "no";
       const cnt = Math.max(1, Math.round(Math.abs(netF)));
 
       let revenueCents = 0;
-      if (st.revenue !== undefined && st.revenue !== null) revenueCents = Number(st.revenue);
-      else if (st.revenue_dollars !== undefined && st.revenue_dollars !== null) revenueCents = Number(st.revenue_dollars) * 100;
+      if (st.revenue_dollars != null && Number(st.revenue_dollars) > 0 && !(Number(st.revenue) > 0)) {
+        revenueCents = Number(st.revenue_dollars) * 100;
+      } else if (st.revenue !== undefined && st.revenue !== null) {
+        revenueCents = Number(st.revenue);
+      } else if (st.revenue_dollars !== undefined && st.revenue_dollars !== null) {
+        revenueCents = Number(st.revenue_dollars) * 100;
+      }
 
-      const yesCost = st.yes_total_cost != null ? Number(st.yes_total_cost) : st.yes_total_cost_dollars != null ? Number(st.yes_total_cost_dollars) * 100 : 0;
-      const noCost = st.no_total_cost != null ? Number(st.no_total_cost) : st.no_total_cost_dollars != null ? Number(st.no_total_cost_dollars) * 100 : 0;
+      const yesCost =
+        st.yes_total_cost_dollars != null && Number(st.yes_total_cost_dollars) > 0 && !(Number(st.yes_total_cost) > 0)
+          ? Number(st.yes_total_cost_dollars) * 100
+          : st.yes_total_cost != null
+          ? Number(st.yes_total_cost)
+          : st.yes_total_cost_dollars != null
+          ? Number(st.yes_total_cost_dollars) * 100
+          : 0;
+      const noCost =
+        st.no_total_cost_dollars != null && Number(st.no_total_cost_dollars) > 0 && !(Number(st.no_total_cost) > 0)
+          ? Number(st.no_total_cost_dollars) * 100
+          : st.no_total_cost != null
+          ? Number(st.no_total_cost)
+          : st.no_total_cost_dollars != null
+          ? Number(st.no_total_cost_dollars) * 100
+          : 0;
       const costCents = yesCost + noCost;
       const feeUsd = Number(st.fee_cost || 0);
       const pairedF = Math.min(yesF, noF);
@@ -705,6 +830,7 @@ export class TradingBot {
       logEvent("TRADE", `${tag} en ${tk}: ${cnt}x ${side.toUpperCase()} | PnL neto ${pnlUsd >= 0 ? "+" : ""}${pnlUsd.toFixed(2)} USD`, this.userId);
     }
 
+    deduplicateTrades(this.userId, cfg.mode);
     return syncedCount;
   }
 
@@ -874,7 +1000,8 @@ export class TradingBot {
 
     const targetPrice = extractTargetPrice(market);
     const todaySpend = getTodaySpend(cfg.mode, this.userId);
-    const remainingDaily = Math.max(0, Number(cfg.max_daily_spend_usd) - todaySpend);
+    const maxDailyCapTick = Number(cfg.max_daily_spend_usd || 0);
+    const remainingDaily = maxDailyCapTick > 0 ? Math.max(0, maxDailyCapTick - todaySpend) : 1_000_000;
 
     const analysis = await analyzeMarket({
       series_ticker: series,
@@ -1075,9 +1202,11 @@ export class TradingBot {
       if (balance !== null) {
         contracts = Math.min(contracts, Math.floor((balance * 0.95) / (askPrice / 100)));
       }
-      contracts = Math.min(contracts, Math.floor((remainingDaily + 1e-9) / (askPrice / 100)));
+      if (maxSpendCfg > 0) {
+        contracts = Math.min(contracts, Math.floor((remainingDaily + 1e-9) / (askPrice / 100)));
+      }
     }
-    if (contracts < 1 || todaySpend + (askPrice / 100) * contracts > Number(cfg.max_daily_spend_usd) + 1e-9) return;
+    if (contracts < 1 || (maxSpendCfg > 0 && todaySpend + (askPrice / 100) * contracts > maxSpendCfg + 1e-9)) return;
 
     let res: any = {};
     let orderObj: any = {};
@@ -1129,6 +1258,7 @@ export class TradingBot {
       price_cents: avgPriceCents,
       cost_usd: realCost,
       client_order_id: res.client_order_id || "",
+      order_id: res.order_id || "",
       reason: analysis.reason || "",
       user_id: this.userId,
     });
@@ -1236,6 +1366,7 @@ export class TradingBot {
             price_cents: tpExec,
             cost_usd: 0.0,
             client_order_id: tpOid,
+            order_id: tpOid,
             reason: `TAKE PROFIT MAKER ${diffM >= 0 ? "+" : ""}${diffM}¢ | Entrada ${entry}¢ -> Salida ${tpExec}¢ | Cobro $${payoutM.toFixed(2)} | Fees ~$${feesM.toFixed(2)} | PnL neto ${pnlM >= 0 ? "+" : ""}${pnlM.toFixed(2)} USD`,
             pnl_usd: pnlM,
             user_id: this.userId,
@@ -1405,6 +1536,7 @@ export class TradingBot {
       price_cents: execCents,
       cost_usd: 0.0,
       client_order_id: res.client_order_id || "",
+      order_id: res.order_id || "",
       reason: `${trigLabel} ${realDiff >= 0 ? "+" : ""}${realDiff}¢ | Entrada ${entry}¢ -> Salida ${execCents}¢ | Cobro $${payoutUsd.toFixed(2)} | Fees ~$${feesUsd.toFixed(2)} | PnL neto ${pnlUsd >= 0 ? "+" : ""}${pnlUsd.toFixed(2)} USD`,
       pnl_usd: pnlUsd,
       user_id: this.userId,

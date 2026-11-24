@@ -66,6 +66,8 @@ export interface TradeRecord {
   price_cents: number;
   cost_usd: number;
   client_order_id: string;
+  order_id?: string;
+  fill_ids?: string[];
   reason: string;
   status: string;
   pnl_usd: number;
@@ -301,6 +303,12 @@ function loadDbFromDisk(): void {
     nextLogId = Math.max(1, Number(snap.nextLogId || 1));
     nextAuditId = Math.max(1, Number(snap.nextAuditId || 1));
     nextCustomPresetId = Math.max(1, Number(snap.nextCustomPresetId || 1));
+    // Self-heal any historical duplicate Kalshi fill sync rows on load
+    const { trades: deduped, removed } = deduplicateTradeRecords(tradesList);
+    if (removed > 0) {
+      tradesList.length = 0;
+      tradesList.push(...deduped);
+    }
   } catch (err) {
     console.warn("[DB Load Warning]", err instanceof Error ? err.message : String(err));
   }
@@ -709,6 +717,8 @@ export function recordTrade(params: {
   price_cents: number;
   cost_usd: number;
   client_order_id?: string;
+  order_id?: string;
+  fill_ids?: string[];
   reason?: string;
   status?: string;
   pnl_usd?: number;
@@ -721,6 +731,10 @@ export function recordTrade(params: {
     params.created_at && Number.isFinite(Date.parse(params.created_at))
       ? new Date(params.created_at).toISOString()
       : new Date().toISOString();
+  const cleanOrderId = String(params.order_id || "").trim();
+  const cleanFillIds = Array.isArray(params.fill_ids)
+    ? Array.from(new Set(params.fill_ids.map((x) => String(x || "").trim()).filter(Boolean)))
+    : undefined;
   const row: TradeRecord = {
     id: nextTradeId++,
     user_id: uid,
@@ -731,7 +745,9 @@ export function recordTrade(params: {
     contracts: Math.trunc(params.contracts),
     price_cents: Math.trunc(params.price_cents),
     cost_usd: Number(Number(params.cost_usd || 0).toFixed(4)),
-    client_order_id: params.client_order_id || "",
+    client_order_id: String(params.client_order_id || "").trim(),
+    ...(cleanOrderId ? { order_id: cleanOrderId } : {}),
+    ...(cleanFillIds && cleanFillIds.length > 0 ? { fill_ids: cleanFillIds } : {}),
     reason: params.reason || "",
     status: params.status || "placed",
     pnl_usd: Number(Number(params.pnl_usd || 0).toFixed(4)),
@@ -798,15 +814,274 @@ export function getFilteredLogs(limit = 300, userId = 1, level = "", query = "")
   return out;
 }
 
+function isSyncedKalshiFillRow(t: TradeRecord): boolean {
+  const r = String(t.reason || "").trim().toLowerCase();
+  return r.startsWith("sincronizado kalshi");
+}
+
+function parseBaseSide(side: string): "yes" | "no" {
+  return String(side || "").trim().toLowerCase().startsWith("no") ? "no" : "yes";
+}
+
+function isSettlementSide(side: string): boolean {
+  return String(side || "").toUpperCase().includes("(SETTLE");
+}
+
+/**
+ * Pure deduplicator that removes duplicate "Sincronizado Kalshi" rows caused by
+ * Kalshi /portfolio/fills splitting an order across multiple fills or omitting client_order_id,
+ * merges partial fills sharing the same order_id, and removes duplicate settlements per ticker.
+ */
+export function deduplicateTradeRecords(trades: TradeRecord[]): { trades: TradeRecord[]; removed: number } {
+  if (!Array.isArray(trades) || trades.length <= 1) {
+    return { trades: Array.isArray(trades) ? trades.map((t) => ({ ...t })) : [], removed: 0 };
+  }
+
+  const out: TradeRecord[] = [];
+  let removed = 0;
+
+  // Separate primary (bot/manual/IA/settlement) trades from synced Kalshi fills
+  const primaryList: TradeRecord[] = [];
+  const syncedList: TradeRecord[] = [];
+  const seenSettlement = new Set<string>();
+
+  for (const raw of trades) {
+    const t: TradeRecord = { ...raw, ...(Array.isArray(raw.fill_ids) ? { fill_ids: [...raw.fill_ids] } : {}) };
+    if (isSettlementSide(t.side)) {
+      const sKey = `${t.user_id}::${String(t.mode || "").toLowerCase()}::${t.ticker}`;
+      if (seenSettlement.has(sKey)) {
+        removed++;
+        continue;
+      }
+      seenSettlement.add(sKey);
+      primaryList.push(t);
+    } else if (isSyncedKalshiFillRow(t)) {
+      syncedList.push(t);
+    } else {
+      primaryList.push(t);
+    }
+  }
+
+  // Index primary trade refs and contract budgets for fuzzy matching of legacy rows without order_id
+  const primaryRefs = new Set<string>();
+  const primaryMeta = primaryList
+    .filter((t) => !isSettlementSide(t.side))
+    .map((t) => {
+      const uid = Number(t.user_id);
+      const modeL = String(t.mode || "").toLowerCase();
+      const oid = String(t.order_id || "").trim().toLowerCase();
+      const cid = String(t.client_order_id || "").trim().toLowerCase();
+      if (oid) primaryRefs.add(`${uid}::${modeL}::${oid}`);
+      if (cid) primaryRefs.add(`${uid}::${modeL}::${cid}`);
+      if (Array.isArray(t.fill_ids)) {
+        for (const fid of t.fill_ids) {
+          const cf = String(fid || "").trim().toLowerCase();
+          if (cf) primaryRefs.add(`${uid}::${modeL}::${cf}`);
+        }
+      }
+      return {
+        trade: t,
+        uid,
+        modeL,
+        ticker: t.ticker,
+        baseSide: parseBaseSide(t.side),
+        isClose: isClosedSide(t.side),
+        tsMs: Date.parse(t.created_at) || 0,
+        priceCents: Number(t.price_cents || 0),
+        remainingContracts: Math.max(0, Math.trunc(Number(t.contracts || 0))),
+      };
+    });
+
+  // Merge synced rows sharing the exact same order_id first, while dropping any matching a primary trade
+  const mergedSyncedByOrder = new Map<string, TradeRecord>();
+  const keptSynced: TradeRecord[] = [];
+
+  for (const s of syncedList) {
+    const uid = Number(s.user_id);
+    const modeL = String(s.mode || "").toLowerCase();
+    const oid = String(s.order_id || "").trim().toLowerCase();
+    const cid = String(s.client_order_id || "").trim().toLowerCase();
+    const fillIds = Array.isArray(s.fill_ids) ? s.fill_ids.map((x) => String(x || "").trim().toLowerCase()).filter(Boolean) : [];
+
+    // 1. Exact ref match against a primary trade
+    if (
+      (oid && primaryRefs.has(`${uid}::${modeL}::${oid}`)) ||
+      (cid && primaryRefs.has(`${uid}::${modeL}::${cid}`)) ||
+      fillIds.some((fid) => primaryRefs.has(`${uid}::${modeL}::${fid}`))
+    ) {
+      removed++;
+      continue;
+    }
+
+    // 2. Fuzzy match against a primary trade on the same ticker within ±120s (handles legacy trades without order_id
+    //    AND Kalshi reporting closing sells as opposite-side buys!)
+    const sBase = parseBaseSide(s.side);
+    const sIsClose = isClosedSide(s.side);
+    const sMs = Date.parse(s.created_at) || 0;
+    const sPx = Number(s.price_cents || 0);
+    const sCnt = Math.max(1, Math.trunc(Number(s.contracts || 1)));
+
+    let matchedPrimary = false;
+    for (const pm of primaryMeta) {
+      if (pm.uid !== uid || pm.modeL !== modeL || pm.ticker !== s.ticker) continue;
+      if (pm.remainingContracts < sCnt) continue;
+      if (pm.tsMs > 0 && sMs > 0 && Math.abs(pm.tsMs - sMs) > 120_000) continue;
+
+      const sameSideSameAction = pm.baseSide === sBase && pm.isClose === sIsClose && Math.abs(pm.priceCents - sPx) <= 4;
+      const oppositeSideCloseMirror =
+        pm.isClose &&
+        !sIsClose &&
+        pm.baseSide !== sBase &&
+        Math.abs(pm.priceCents + sPx - 100) <= 4;
+
+      if (sameSideSameAction || oppositeSideCloseMirror) {
+        pm.remainingContracts -= sCnt;
+        matchedPrimary = true;
+        break;
+      }
+    }
+    if (matchedPrimary) {
+      removed++;
+      continue;
+    }
+
+    // 3. Aggregate multiple synced partial fills sharing the same non-empty order_id
+    if (oid) {
+      const mKey = `${uid}::${modeL}::${oid}::${sBase}::${sIsClose ? "close" : "open"}`;
+      const prev = mergedSyncedByOrder.get(mKey);
+      if (prev) {
+        const prevCnt = Math.max(1, Math.trunc(Number(prev.contracts || 1)));
+        const totCnt = prevCnt + sCnt;
+        const wPx = Math.round((prevCnt * Number(prev.price_cents || 0) + sCnt * sPx) / totCnt);
+        prev.contracts = totCnt;
+        prev.price_cents = Math.max(1, Math.min(99, wPx));
+        prev.cost_usd = sIsClose ? 0.0 : Number(((totCnt * prev.price_cents) / 100).toFixed(2));
+        const combinedFids = new Set<string>([
+          ...(Array.isArray(prev.fill_ids) ? prev.fill_ids : []),
+          ...(Array.isArray(s.fill_ids) ? s.fill_ids : []),
+          ...(s.client_order_id ? [s.client_order_id] : []),
+        ]);
+        prev.fill_ids = Array.from(combinedFids).filter(Boolean);
+        removed++;
+        continue;
+      }
+      mergedSyncedByOrder.set(mKey, s);
+    }
+
+    keptSynced.push(s);
+  }
+
+  out.push(...primaryList, ...keptSynced);
+  out.sort((a, b) => a.id - b.id);
+  return { trades: out, removed };
+}
+
+export function deduplicateTrades(userId?: number, mode?: string): number {
+  const { trades: deduped, removed } = deduplicateTradeRecords(tradesList);
+  if (removed > 0) {
+    tradesList.length = 0;
+    tradesList.push(...deduped);
+    schedulePersist(true);
+  }
+  void userId;
+  void mode;
+  return removed;
+}
+
+export function findSyncedTradeByOrderId(mode: string, orderId: string, userId = 1): TradeRecord | null {
+  const clean = String(orderId || "").trim().toLowerCase();
+  if (!clean) return null;
+  const uid = Number(userId);
+  const modeLower = mode.toLowerCase();
+  for (const t of tradesList) {
+    if (
+      t.user_id === uid &&
+      t.mode.toLowerCase() === modeLower &&
+      isSyncedKalshiFillRow(t) &&
+      String(t.order_id || "").trim().toLowerCase() === clean
+    ) {
+      return t;
+    }
+  }
+  return null;
+}
+
+export function appendSyncedOrderFill(
+  mode: string,
+  orderId: string,
+  addContracts: number,
+  addPriceCents: number,
+  newFillIds: string[],
+  isSell: boolean,
+  userId = 1
+): boolean {
+  const row = findSyncedTradeByOrderId(mode, orderId, userId);
+  if (!row) return false;
+  const existingFids = new Set<string>((row.fill_ids || []).map((x) => x.toLowerCase()));
+  const trulyNew = newFillIds.map((x) => String(x || "").trim()).filter((x) => x && !existingFids.has(x.toLowerCase()));
+  if (!trulyNew.length) return false;
+
+  const prevCnt = Math.max(0, Math.trunc(Number(row.contracts || 0)));
+  const addCnt = Math.max(1, Math.trunc(addContracts));
+  const totCnt = prevCnt + addCnt;
+  const wPx = totCnt > 0 ? Math.round((prevCnt * Number(row.price_cents || 50) + addCnt * addPriceCents) / totCnt) : addPriceCents;
+  row.contracts = totCnt;
+  row.price_cents = Math.max(1, Math.min(99, wPx));
+  row.cost_usd = isSell ? 0.0 : Number(((totCnt * row.price_cents) / 100).toFixed(2));
+  row.fill_ids = Array.from(new Set([...(row.fill_ids || []), ...trulyNew]));
+  schedulePersist(true);
+  return true;
+}
+
+export function hasMatchingPrimaryTradeNearby(params: {
+  mode: string;
+  ticker: string;
+  side: "yes" | "no";
+  isSell: boolean;
+  priceCents: number;
+  createdMs: number | null;
+  userId?: number;
+}): boolean {
+  const uid = Number(params.userId ?? 1);
+  const modeLower = params.mode.toLowerCase();
+  const targetMs = params.createdMs ?? Date.now();
+  for (const t of tradesList) {
+    if (t.user_id !== uid || t.mode.toLowerCase() !== modeLower || t.ticker !== params.ticker) continue;
+    if (isSyncedKalshiFillRow(t) || isSettlementSide(t.side)) continue;
+    const tMs = Date.parse(t.created_at) || 0;
+    if (tMs > 0 && Math.abs(tMs - targetMs) > 120_000) continue;
+    const tBase = parseBaseSide(t.side);
+    const tIsClose = isClosedSide(t.side);
+    const tPx = Number(t.price_cents || 0);
+    if (tBase === params.side && tIsClose === params.isSell && Math.abs(tPx - params.priceCents) <= 4) {
+      return true;
+    }
+    if (tIsClose && !params.isSell && tBase !== params.side && Math.abs(tPx + params.priceCents - 100) <= 4) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function getTodaySpend(mode: string, userId = 1): number {
   const uid = Number(userId);
   const modeLower = mode.toLowerCase();
   const { dayKey } = getLocalDateInfo();
+  const seenOrderKeys = new Set<string>();
   let sum = 0;
   for (const t of tradesList) {
-    if (t.user_id === uid && t.mode.toLowerCase() === modeLower && isSameLocalDay(t.created_at, dayKey)) {
-      sum += t.cost_usd;
+    if (t.user_id !== uid || t.mode.toLowerCase() !== modeLower || !isSameLocalDay(t.created_at, dayKey)) continue;
+    if (isClosedSide(t.side)) continue;
+    if (String(t.status || "").toLowerCase() === "canceled") continue;
+    if (Number(t.contracts || 0) <= 0 || Number(t.cost_usd || 0) <= 0) continue;
+    const oid = String(t.order_id || "").trim().toLowerCase();
+    const cid = String(t.client_order_id || "").trim().toLowerCase();
+    const dedupKey = oid ? `oid:${oid}` : cid ? `cid:${cid}` : "";
+    if (dedupKey) {
+      if (seenOrderKeys.has(dedupKey)) continue;
+      seenOrderKeys.add(dedupKey);
     }
+    sum += Number(t.cost_usd || 0);
   }
   return Number(sum.toFixed(2));
 }
@@ -817,17 +1092,8 @@ export function getMarketTradeCount(mode: string, ticker: string, userId = 1): n
   let cnt = 0;
   for (const t of tradesList) {
     if (t.user_id !== uid || t.mode.toLowerCase() !== modeLower || t.ticker !== ticker) continue;
-    const s = t.side.toUpperCase();
-    if (
-      s.includes("(TP)") ||
-      s.includes("(SL)") ||
-      s.includes("(BE)") ||
-      s.includes("(TRAIL)") ||
-      s.includes("(CLOSE)") ||
-      s.includes("(SETTLE")
-    ) {
-      continue;
-    }
+    if (isClosedSide(t.side)) continue;
+    if (String(t.status || "").toLowerCase() === "canceled") continue;
     cnt++;
   }
   return cnt;
@@ -949,13 +1215,14 @@ function extractPnlUsd(row: TradeRecord): number {
 }
 
 function isClosedSide(side: string): boolean {
-  const s = side.toUpperCase();
+  const s = String(side || "").toUpperCase();
   return (
     s.includes("(TP)") ||
     s.includes("(SL)") ||
     s.includes("(BE)") ||
     s.includes("(TRAIL)") ||
     s.includes("(CLOSE)") ||
+    s.includes("(SELL)") ||
     s.includes("(SETTLE")
   );
 }
@@ -995,12 +1262,15 @@ export function hasTradeRefRecorded(mode: string, refId: string, userId = 1): bo
   if (!clean) return false;
   const uid = Number(userId);
   const modeLower = mode.toLowerCase();
-  return tradesList.some(
-    (r) =>
-      r.user_id === uid &&
-      r.mode.toLowerCase() === modeLower &&
-      String(r.client_order_id || "").trim().toLowerCase() === clean
-  );
+  return tradesList.some((r) => {
+    if (r.user_id !== uid || r.mode.toLowerCase() !== modeLower) return false;
+    if (String(r.client_order_id || "").trim().toLowerCase() === clean) return true;
+    if (String(r.order_id || "").trim().toLowerCase() === clean) return true;
+    if (Array.isArray(r.fill_ids) && r.fill_ids.some((fid) => String(fid || "").trim().toLowerCase() === clean)) {
+      return true;
+    }
+    return false;
+  });
 }
 
 export function getTickerClosedPnl(mode: string, ticker: string, userId = 1): number {
@@ -1010,7 +1280,14 @@ export function getTickerClosedPnl(mode: string, ticker: string, userId = 1): nu
   for (const r of tradesList) {
     if (r.user_id !== uid || r.mode.toLowerCase() !== modeLower || r.ticker !== ticker) continue;
     const s = r.side.toUpperCase();
-    if (s.includes("(TP)") || s.includes("(SL)") || s.includes("(BE)") || s.includes("(TRAIL)") || s.includes("(CLOSE)")) {
+    if (
+      s.includes("(TP)") ||
+      s.includes("(SL)") ||
+      s.includes("(BE)") ||
+      s.includes("(TRAIL)") ||
+      s.includes("(CLOSE)") ||
+      s.includes("(SELL)")
+    ) {
       sum += extractPnlUsd(r);
     }
   }

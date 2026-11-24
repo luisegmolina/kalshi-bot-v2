@@ -2040,6 +2040,7 @@ app.get("/api/copilot/state", async (req, res) => {
                     price_cents: pxI,
                     cost_usd: 0.0,
                     client_order_id: oldP.tp_order_id,
+                    order_id: oldP.tp_order_id,
                     reason: `TAKE PROFIT MAKER ${dfI >= 0 ? "+" : ""}${dfI}¢ | Entrada ${enI}¢ -> Salida ${pxI}¢ | Cobro $${payI.toFixed(2)} | Fees ~$${feesI.toFixed(2)} | PnL neto ${pnlI >= 0 ? "+" : ""}${pnlI.toFixed(2)} USD`,
                     pnl_usd: pnlI,
                     user_id: uid,
@@ -2303,11 +2304,12 @@ app.post("/api/manual/order", async (req, res) => {
         res.status(400).json({ ok: false, error: `Saldo insuficiente ($${bal.toFixed(2)}) para esta orden ($${estCost.toFixed(2)}).` });
         return;
       }
+      const maxDailyCapManual = Number(cfg.max_daily_spend_usd || 0);
       const todaySp = getTodaySpend(cfg.mode, user.id);
-      if (todaySp + estCost > Number(cfg.max_daily_spend_usd)) {
+      if (maxDailyCapManual > 0 && todaySp + estCost > maxDailyCapManual) {
         res.status(400).json({
           ok: false,
-          error: `Orden bloqueada por límite diario ($${todaySp.toFixed(2)} + $${estCost.toFixed(2)} > $${Number(cfg.max_daily_spend_usd).toFixed(2)}).`,
+          error: `Orden bloqueada por límite diario ($${todaySp.toFixed(2)} + $${estCost.toFixed(2)} > $${maxDailyCapManual.toFixed(2)}).`,
         });
         return;
       }
@@ -2359,6 +2361,7 @@ app.post("/api/manual/order", async (req, res) => {
         cost_usd: costUsdVal,
         reason: `Terminal Manual (${orderType.toUpperCase()} · ${orderRes.latency_ms}ms)`,
         client_order_id: orderRes.client_order_id || orderRes.order_id || "",
+        order_id: orderRes.order_id || "",
         pnl_usd: 0.0,
         user_id: user.id,
       });
@@ -2422,6 +2425,7 @@ app.post("/api/manual/order", async (req, res) => {
         cost_usd: 0.0,
         reason: `VENTA MANUAL (${orderType.toUpperCase()} · ${orderRes.latency_ms}ms) | Entrada ${entryCents}¢ -> Salida ${price}¢ | Fees ~$${feesUsd.toFixed(2)} | PnL neto ${netUsd >= 0 ? "+" : ""}${netUsd.toFixed(2)} USD`,
         client_order_id: orderRes.client_order_id || orderRes.order_id || "",
+        order_id: orderRes.order_id || "",
         pnl_usd: netUsd,
         user_id: user.id,
       });
@@ -3052,22 +3056,23 @@ app.post("/api/ai/trade", async (req, res) => {
     }
 
     const bal = await client.getBalance();
+    const maxDailyCapAi = Number(cfg.max_daily_spend_usd || 0);
     const todaySp = getTodaySpend(cfg.mode, user.id);
-    const remainingDaily = Math.max(0, Number(cfg.max_daily_spend_usd) - todaySp);
+    const remainingDaily = maxDailyCapAi > 0 ? Math.max(0, maxDailyCapAi - todaySp) : 1_000_000;
     const chosenProb = side === "yes" ? prediction.fair_prob_yes : 1 - prediction.fair_prob_yes;
     const baseCt = Math.max(1, Math.trunc(Number(cfg.contracts_per_trade ?? 1)));
     const kellyCt = Number(cfg.use_kelly ?? 1)
-      ? computeKellyContracts(chosenProb, askPx, bal || 0, Number(cfg.kelly_fraction ?? 0.25), baseCt, Number(cfg.max_daily_spend_usd), remainingDaily)
+      ? computeKellyContracts(chosenProb, askPx, bal || 0, Number(cfg.kelly_fraction ?? 0.25), baseCt, maxDailyCapAi > 0 ? maxDailyCapAi : 1000, remainingDaily)
       : baseCt;
     const qty = Math.max(1, Math.min(100, Math.round(kellyCt * prediction.suggested_contracts_mult)));
     const estCost = ((qty * askPx) / 100) + (qty * kalshiTakerFeeCents(askPx)) / 100;
 
-    if (todaySp + estCost > Number(cfg.max_daily_spend_usd)) {
+    if (maxDailyCapAi > 0 && todaySp + estCost > maxDailyCapAi) {
       res.json({
         ok: false,
         executed: false,
         prediction,
-        error: `Límite de gasto diario alcanzado ($${todaySp.toFixed(2)} / $${Number(cfg.max_daily_spend_usd).toFixed(2)}).`,
+        error: `Límite de gasto diario alcanzado ($${todaySp.toFixed(2)} / $${maxDailyCapAi.toFixed(2)}).`,
       });
       return;
     }
@@ -3120,6 +3125,7 @@ app.post("/api/ai/trade", async (req, res) => {
       cost_usd: costUsd,
       reason: `IA Gemini (${prediction.confidence}% conf · +${selEdge.toFixed(1)}¢ EV · ${orderRes.latency_ms}ms) | ${prediction.reasoning}`,
       client_order_id: orderRes.client_order_id || orderRes.order_id || "",
+      order_id: orderRes.order_id || "",
       pnl_usd: 0,
       user_id: user.id,
     });
