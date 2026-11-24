@@ -6,9 +6,15 @@ services:
     buildCommand: npm install && npm run build
     startCommand: npm start
     healthCheckPath: /healthz
+    disk:
+      name: kalshi-data
+      mountPath: /var/data
+      sizeGB: 1
     envVars:
       - key: NODE_ENV
         value: production
+      - key: RENDER_DISK_PATH
+        value: /var/data
       - key: GEMINI_API_KEY
         sync: false
       - key: ADMIN_USER
@@ -16,6 +22,8 @@ services:
       - key: ADMIN_PASS
         sync: false
       - key: SECRET_KEY
+        generateValue: true
+      - key: ENCRYPTION_KEY
         generateValue: true
       - key: ALLOW_LIVE_TRADING
         value: "0"

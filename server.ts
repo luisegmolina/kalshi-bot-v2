@@ -23,6 +23,7 @@ import {
   getCustomPresetById,
   getFilteredLogs,
   getOpenPositions,
+  getPersistenceDiagnostics,
   getRecentLogs,
   getRecentTrades,
   getTodaySpend,
@@ -158,12 +159,22 @@ app.use((req, res, next) => {
 });
 
 app.get("/healthz", (_req, res) => {
+  const diag = getPersistenceDiagnostics();
   res.status(200).json({
     ok: true,
     status: "healthy",
     version: getAppVersion(),
     uptime_sec: Math.round(process.uptime()),
     active_bots: botManager.runningIds().size,
+    storage: {
+      env_configured: diag.env_configured,
+      persistent_disk_mounted: diag.is_separate_mount,
+      writable: diag.writable,
+      has_backup: diag.backup_exists,
+      users_count: diag.users_count,
+      configured_keys_count: diag.configured_keys_count,
+      warning: diag.warning,
+    },
     ts: new Date().toISOString(),
   });
 });

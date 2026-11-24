@@ -183,18 +183,60 @@ let nextAuditId = 1;
 let nextCustomPresetId = 1;
 let persistTimer: NodeJS.Timeout | null = null;
 let persistenceLoaded = false;
+let persistBlockedByCorruption = false;
+let lastPersistError: string | null = null;
+let lastPersistedAt: string | null = null;
+let customPersistPathOverride: string | null = null;
 
 function isTestRuntime(): boolean {
+  if (customPersistPathOverride) return false;
   return process.env.NODE_ENV === "test" || process.argv.some((a) => a.includes("--test"));
 }
 
-function getPersistFilePath(): string | null {
+export function setPersistPathForTest(filePath: string | null): void {
+  customPersistPathOverride = filePath;
+  persistenceLoaded = false;
+  persistBlockedByCorruption = false;
+  lastPersistError = null;
+  lastPersistedAt = null;
+  cachedDiskMasterKey = undefined;
+}
+
+export function resetInMemoryDbForTest(): void {
+  usersMap.clear();
+  configsMap.clear();
+  tradesList.length = 0;
+  positionsMap.clear();
+  logsList.length = 0;
+  pushSubsMap.clear();
+  auditLogsList.length = 0;
+  customPresetsList.length = 0;
+  nextUserId = 1;
+  nextTradeId = 1;
+  nextLogId = 1;
+  nextAuditId = 1;
+  nextCustomPresetId = 1;
+  persistenceLoaded = false;
+  persistBlockedByCorruption = false;
+  lastPersistError = null;
+}
+
+export function getPersistFilePath(): string | null {
+  if (customPersistPathOverride) return path.resolve(customPersistPathOverride);
   if (isTestRuntime()) return null;
   const explicit = (process.env.PERSIST_DB_PATH || "").trim();
   if (explicit) return path.resolve(explicit);
   const diskDir = (process.env.RENDER_DISK_PATH || process.env.DATA_DIR || "").trim();
   const baseDir = diskDir ? path.resolve(diskDir) : path.join(process.cwd(), "data");
   return path.join(baseDir, "kalshi-state.json");
+}
+
+function getBackupFilePath(filePath: string): string {
+  return `${filePath}.bak`;
+}
+
+function getMasterKeyFilePath(filePath: string): string {
+  return path.join(path.dirname(filePath), ".kalshi-master.key");
 }
 
 let persistInFlight = false;
@@ -219,25 +261,53 @@ function buildDbSnapshotJson(): string {
   });
 }
 
-export function flushDbToDisk(): void {
+function writeAtomicSyncWithFsync(filePath: string, content: string): void {
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
+  // Keep a rolling backup of the previous valid state before replacing
+  if (fs.existsSync(filePath)) {
+    try {
+      const stat = fs.statSync(filePath);
+      if (stat.size > 2) {
+        fs.copyFileSync(filePath, getBackupFilePath(filePath));
+      }
+    } catch {
+      // Best-effort backup copy
+    }
+  }
+  const tmpPath = `${filePath}.${process.pid}.tmp`;
+  const fd = fs.openSync(tmpPath, "w", 0o600);
+  try {
+    fs.writeFileSync(fd, content, "utf8");
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  fs.renameSync(tmpPath, filePath);
+}
+
+export function flushDbToDisk(): boolean {
   if (persistTimer) {
     clearTimeout(persistTimer);
     persistTimer = null;
   }
+  if (persistBlockedByCorruption) return false;
   const filePath = getPersistFilePath();
-  if (!filePath) return;
+  if (!filePath) return false;
   try {
-    const dir = path.dirname(filePath);
-    fs.mkdirSync(dir, { recursive: true });
-    const tmpPath = `${filePath}.${process.pid}.tmp`;
-    fs.writeFileSync(tmpPath, buildDbSnapshotJson(), { mode: 0o600 });
-    fs.renameSync(tmpPath, filePath);
+    writeAtomicSyncWithFsync(filePath, buildDbSnapshotJson());
+    lastPersistError = null;
+    lastPersistedAt = new Date().toISOString();
+    return true;
   } catch (err) {
-    console.warn("[DB Persist Warning]", err instanceof Error ? err.message : String(err));
+    lastPersistError = err instanceof Error ? err.message : String(err);
+    console.warn("[DB Persist Warning]", lastPersistError);
+    return false;
   }
 }
 
 async function flushDbToDiskAsync(): Promise<void> {
+  if (persistBlockedByCorruption) return;
   const filePath = getPersistFilePath();
   if (!filePath) return;
   if (persistInFlight) {
@@ -250,19 +320,43 @@ async function flushDbToDiskAsync(): Promise<void> {
       persistPending = false;
       const dir = path.dirname(filePath);
       await fs.promises.mkdir(dir, { recursive: true });
+      if (fs.existsSync(filePath)) {
+        try {
+          const stat = await fs.promises.stat(filePath);
+          if (stat.size > 2) {
+            await fs.promises.copyFile(filePath, getBackupFilePath(filePath));
+          }
+        } catch {
+          // Best-effort backup copy
+        }
+      }
       const tmpPath = `${filePath}.${process.pid}.async.tmp`;
-      await fs.promises.writeFile(tmpPath, buildDbSnapshotJson(), { mode: 0o600 });
+      const fh = await fs.promises.open(tmpPath, "w", 0o600);
+      try {
+        await fh.writeFile(buildDbSnapshotJson(), "utf8");
+        await fh.sync();
+      } finally {
+        await fh.close();
+      }
       await fs.promises.rename(tmpPath, filePath);
+      lastPersistError = null;
+      lastPersistedAt = new Date().toISOString();
     } while (persistPending);
   } catch (err) {
-    console.warn("[DB Async Persist Warning]", err instanceof Error ? err.message : String(err));
+    lastPersistError = err instanceof Error ? err.message : String(err);
+    console.warn("[DB Async Persist Warning]", lastPersistError);
   } finally {
     persistInFlight = false;
   }
 }
 
-function schedulePersist(immediate = false): void {
-  if (isTestRuntime()) return;
+function schedulePersist(immediate = false, durableSync = false): void {
+  if (isTestRuntime() || persistBlockedByCorruption) return;
+  if (durableSync) {
+    // Guaranteed synchronous fsync for critical identity & Kalshi API credential mutations
+    flushDbToDisk();
+    return;
+  }
   if (immediate) {
     if (persistTimer) {
       clearTimeout(persistTimer);
@@ -284,84 +378,185 @@ function schedulePersist(immediate = false): void {
   }
 }
 
-function loadDbFromDisk(): void {
-  if (persistenceLoaded) return;
+function applyParsedSnapshot(snap: any): void {
+  if (Array.isArray(snap.users)) {
+    usersMap.clear();
+    for (const u of snap.users) {
+      if (u && Number.isFinite(Number(u.id))) usersMap.set(Number(u.id), u);
+    }
+  }
+  if (Array.isArray(snap.configs)) {
+    configsMap.clear();
+    for (const c of snap.configs) {
+      if (c && Number.isFinite(Number(c.user_id))) configsMap.set(Number(c.user_id), c);
+    }
+  }
+  if (Array.isArray(snap.trades)) {
+    tradesList.length = 0;
+    tradesList.push(...snap.trades);
+  }
+  if (Array.isArray(snap.positions)) {
+    positionsMap.clear();
+    for (const entry of snap.positions) {
+      if (Array.isArray(entry) && entry.length === 2) {
+        positionsMap.set(String(entry[0]), entry[1]);
+      }
+    }
+  }
+  if (Array.isArray(snap.logs)) {
+    logsList.length = 0;
+    logsList.push(...snap.logs);
+  }
+  if (Array.isArray(snap.pushSubs)) {
+    pushSubsMap.clear();
+    for (const s of snap.pushSubs) {
+      if (s?.endpoint) pushSubsMap.set(s.endpoint, s);
+    }
+  }
+  if (Array.isArray(snap.auditLogs)) {
+    auditLogsList.length = 0;
+    auditLogsList.push(...snap.auditLogs);
+  }
+  if (Array.isArray(snap.customPresets)) {
+    customPresetsList.length = 0;
+    customPresetsList.push(...snap.customPresets);
+  }
+  nextUserId = Math.max(1, Number(snap.nextUserId || 1));
+  nextTradeId = Math.max(1, Number(snap.nextTradeId || 1));
+  nextLogId = Math.max(1, Number(snap.nextLogId || 1));
+  nextAuditId = Math.max(1, Number(snap.nextAuditId || 1));
+  nextCustomPresetId = Math.max(1, Number(snap.nextCustomPresetId || 1));
+  // Self-heal any historical duplicate Kalshi fill sync rows on load
+  const { trades: deduped, removed } = deduplicateTradeRecords(tradesList);
+  if (removed > 0) {
+    tradesList.length = 0;
+    tradesList.push(...deduped);
+  }
+}
+
+function tryReadSnapshotFile(candidatePath: string): { ok: boolean; snap?: any; exists: boolean; err?: string } {
+  if (!fs.existsSync(candidatePath)) return { ok: false, exists: false };
+  try {
+    const raw = fs.readFileSync(candidatePath, "utf8");
+    if (!raw.trim()) return { ok: false, exists: true, err: "Empty state file" };
+    const snap = JSON.parse(raw);
+    if (!snap || typeof snap !== "object") {
+      return { ok: false, exists: true, err: "Invalid snapshot structure" };
+    }
+    return { ok: true, exists: true, snap };
+  } catch (err) {
+    return { ok: false, exists: true, err: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+function loadDbFromDisk(): { loaded: boolean; recoveredFromBackup: boolean; fileExisted: boolean } {
+  if (persistenceLoaded) return { loaded: true, recoveredFromBackup: false, fileExisted: true };
   persistenceLoaded = true;
   const filePath = getPersistFilePath();
-  if (!filePath || !fs.existsSync(filePath)) return;
+  if (!filePath) return { loaded: false, recoveredFromBackup: false, fileExisted: false };
+
+  const primary = tryReadSnapshotFile(filePath);
+  if (primary.ok && primary.snap) {
+    applyParsedSnapshot(primary.snap);
+    return { loaded: true, recoveredFromBackup: false, fileExisted: true };
+  }
+
+  const backupPath = getBackupFilePath(filePath);
+  const backup = tryReadSnapshotFile(backupPath);
+  if (backup.ok && backup.snap) {
+    applyParsedSnapshot(backup.snap);
+    console.warn(`[DB Load Recovery] Recovered state from backup ${backupPath} (primary error: ${primary.err || "missing"})`);
+    return { loaded: true, recoveredFromBackup: true, fileExisted: true };
+  }
+
+  // If a non-empty primary file existed but BOTH primary and backup failed to parse,
+  // quarantine it and refuse to clobber it with an empty database!
+  if (primary.exists && primary.err) {
+    persistBlockedByCorruption = true;
+    lastPersistError = `Corrupt state file (${primary.err}); write protection active to prevent data loss.`;
+    try {
+      const quarantinePath = `${filePath}.corrupt-${Date.now()}.json`;
+      fs.copyFileSync(filePath, quarantinePath);
+      console.error(`[DB CORRUPTION GUARD] Quarantined unreadable state file to ${quarantinePath}. Refusing to overwrite.`);
+    } catch {
+      console.error(`[DB CORRUPTION GUARD] Unreadable state file (${primary.err}). Refusing to overwrite.`);
+    }
+  }
+  return { loaded: false, recoveredFromBackup: false, fileExisted: primary.exists };
+}
+
+let cachedDiskMasterKey: string | null | undefined = undefined;
+
+function getOrCreateDiskMasterKey(): string | null {
+  if (cachedDiskMasterKey !== undefined) return cachedDiskMasterKey;
+  const filePath = getPersistFilePath();
+  if (!filePath) {
+    cachedDiskMasterKey = null;
+    return null;
+  }
+  const keyPath = getMasterKeyFilePath(filePath);
   try {
-    const raw = fs.readFileSync(filePath, "utf8");
-    if (!raw.trim()) return;
-    const snap = JSON.parse(raw);
-    if (Array.isArray(snap.users)) {
-      usersMap.clear();
-      for (const u of snap.users) {
-        if (u && Number.isFinite(Number(u.id))) usersMap.set(Number(u.id), u);
+    if (fs.existsSync(keyPath)) {
+      const existing = fs.readFileSync(keyPath, "utf8").trim();
+      if (existing.length >= 16) {
+        cachedDiskMasterKey = existing;
+        return existing;
       }
     }
-    if (Array.isArray(snap.configs)) {
-      configsMap.clear();
-      for (const c of snap.configs) {
-        if (c && Number.isFinite(Number(c.user_id))) configsMap.set(Number(c.user_id), c);
-      }
+    const dir = path.dirname(keyPath);
+    fs.mkdirSync(dir, { recursive: true });
+    const generated = crypto.randomBytes(32).toString("hex");
+    const fd = fs.openSync(keyPath, "w", 0o600);
+    try {
+      fs.writeFileSync(fd, generated, "utf8");
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
     }
-    if (Array.isArray(snap.trades)) {
-      tradesList.length = 0;
-      tradesList.push(...snap.trades);
-    }
-    if (Array.isArray(snap.positions)) {
-      positionsMap.clear();
-      for (const entry of snap.positions) {
-        if (Array.isArray(entry) && entry.length === 2) {
-          positionsMap.set(String(entry[0]), entry[1]);
-        }
-      }
-    }
-    if (Array.isArray(snap.logs)) {
-      logsList.length = 0;
-      logsList.push(...snap.logs);
-    }
-    if (Array.isArray(snap.pushSubs)) {
-      pushSubsMap.clear();
-      for (const s of snap.pushSubs) {
-        if (s?.endpoint) pushSubsMap.set(s.endpoint, s);
-      }
-    }
-    if (Array.isArray(snap.auditLogs)) {
-      auditLogsList.length = 0;
-      auditLogsList.push(...snap.auditLogs);
-    }
-    if (Array.isArray(snap.customPresets)) {
-      customPresetsList.length = 0;
-      customPresetsList.push(...snap.customPresets);
-    }
-    nextUserId = Math.max(1, Number(snap.nextUserId || 1));
-    nextTradeId = Math.max(1, Number(snap.nextTradeId || 1));
-    nextLogId = Math.max(1, Number(snap.nextLogId || 1));
-    nextAuditId = Math.max(1, Number(snap.nextAuditId || 1));
-    nextCustomPresetId = Math.max(1, Number(snap.nextCustomPresetId || 1));
-    // Self-heal any historical duplicate Kalshi fill sync rows on load
-    const { trades: deduped, removed } = deduplicateTradeRecords(tradesList);
-    if (removed > 0) {
-      tradesList.length = 0;
-      tradesList.push(...deduped);
-    }
-  } catch (err) {
-    console.warn("[DB Load Warning]", err instanceof Error ? err.message : String(err));
+    cachedDiskMasterKey = generated;
+    return generated;
+  } catch {
+    cachedDiskMasterKey = null;
+    return null;
   }
 }
 
 function getSecretKeyMaterial(): string {
+  const envEnc = (process.env.ENCRYPTION_KEY || "").trim();
+  if (envEnc) return envEnc;
+  const diskKey = getOrCreateDiskMasterKey();
+  if (diskKey) return diskKey;
   return (
-    process.env.ENCRYPTION_KEY ||
     process.env.SECRET_KEY ||
     process.env.ADMIN_PASS ||
     "kalshi-quant-pro-dev-secret-2026"
   ).trim();
 }
 
+function getCandidateKeyMaterials(): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const push = (val?: string | null) => {
+    const t = (val || "").trim();
+    if (t && !seen.has(t)) {
+      seen.add(t);
+      out.push(t);
+    }
+  };
+  push(process.env.ENCRYPTION_KEY);
+  push(getOrCreateDiskMasterKey());
+  push(process.env.SECRET_KEY);
+  push(process.env.ADMIN_PASS);
+  push("kalshi-quant-pro-dev-secret-2026");
+  return out;
+}
+
+function deriveAesKey(material: string): Buffer {
+  return crypto.createHash("sha256").update(material).digest();
+}
+
 function getEncryptionKey(): Buffer {
-  return crypto.createHash("sha256").update(getSecretKeyMaterial()).digest();
+  return deriveAesKey(getSecretKeyMaterial());
 }
 
 export function encryptSecret(val: string): string {
@@ -376,18 +571,113 @@ export function encryptSecret(val: string): string {
 export function decryptSecret(val: string): string {
   if (!val) return "";
   if (!val.startsWith("enc::")) return val;
-  try {
-    const rest = val.slice(5);
-    const [ivB64, tagB64, dataB64] = rest.split(":");
-    const iv = Buffer.from(ivB64, "base64");
-    const tag = Buffer.from(tagB64, "base64");
-    const data = Buffer.from(dataB64, "base64");
-    const decipher = crypto.createDecipheriv("aes-256-gcm", getEncryptionKey(), iv);
-    decipher.setAuthTag(tag);
-    return Buffer.concat([decipher.update(data), decipher.final()]).toString("utf8");
-  } catch {
-    return "";
+  const rest = val.slice(5);
+  const [ivB64, tagB64, dataB64] = rest.split(":");
+  if (!ivB64 || !tagB64 || !dataB64) return "";
+  const iv = Buffer.from(ivB64, "base64");
+  const tag = Buffer.from(tagB64, "base64");
+  const data = Buffer.from(dataB64, "base64");
+  for (const material of getCandidateKeyMaterials()) {
+    try {
+      const decipher = crypto.createDecipheriv("aes-256-gcm", deriveAesKey(material), iv);
+      decipher.setAuthTag(tag);
+      return Buffer.concat([decipher.update(data), decipher.final()]).toString("utf8");
+    } catch {
+      // Try next candidate key material (handles env rotation cleanly)
+    }
   }
+  return "";
+}
+
+export interface PersistenceDiagnostics {
+  file_path: string | null;
+  env_configured: boolean;
+  dir_exists: boolean;
+  file_exists: boolean;
+  backup_exists: boolean;
+  writable: boolean;
+  is_separate_mount: boolean | null;
+  users_count: number;
+  configured_keys_count: number;
+  last_saved_at: string | null;
+  last_error: string | null;
+  warning: string | null;
+}
+
+export function getPersistenceDiagnostics(): PersistenceDiagnostics {
+  const filePath = getPersistFilePath();
+  const envConfigured = Boolean(
+    (process.env.PERSIST_DB_PATH || process.env.RENDER_DISK_PATH || process.env.DATA_DIR || "").trim()
+  );
+  let configuredKeysCount = 0;
+  for (const c of configsMap.values()) {
+    if ((c.api_key_id || "").trim() && decryptSecret(String(c.private_key_pem || "")).trim()) {
+      configuredKeysCount++;
+    }
+  }
+  if (!filePath) {
+    return {
+      file_path: null,
+      env_configured: envConfigured,
+      dir_exists: false,
+      file_exists: false,
+      backup_exists: false,
+      writable: false,
+      is_separate_mount: null,
+      users_count: usersMap.size,
+      configured_keys_count: configuredKeysCount,
+      last_saved_at: lastPersistedAt,
+      last_error: lastPersistError,
+      warning: "Persistencia en disco desactivada en modo test.",
+    };
+  }
+  const dir = path.dirname(filePath);
+  const dirExists = fs.existsSync(dir);
+  const fileExists = fs.existsSync(filePath);
+  const backupExists = fs.existsSync(getBackupFilePath(filePath));
+  let writable = false;
+  if (dirExists) {
+    try {
+      fs.accessSync(dir, fs.constants.W_OK);
+      writable = !persistBlockedByCorruption && !lastPersistError;
+    } catch {
+      writable = false;
+    }
+  }
+  let isSeparateMount: boolean | null = null;
+  if (dirExists && process.platform === "linux") {
+    try {
+      const dirStat = fs.statSync(dir);
+      const rootStat = fs.statSync("/");
+      isSeparateMount = dirStat.dev !== rootStat.dev;
+    } catch {
+      isSeparateMount = null;
+    }
+  }
+  let warning: string | null = null;
+  if (persistBlockedByCorruption) {
+    warning = lastPersistError;
+  } else if (lastPersistError) {
+    warning = `Error escribiendo en disco persistente: ${lastPersistError}`;
+  } else if (envConfigured && isSeparateMount === false) {
+    warning = `La ruta ${dir} está en el disco efímero del contenedor (no es un Persistent Disk montado). En Render debes crear/adjuntar un Disk montado en ${dir} desde la pestaña Disks (no basta con la variable RENDER_DISK_PATH).`;
+  } else if (!envConfigured && isSeparateMount === false) {
+    warning = "Usando almacenamiento local efímero (data/). Configura un Persistent Disk montado o base de datos externa para conservar datos entre despliegues.";
+  }
+  return {
+    file_path: filePath,
+    env_configured: envConfigured,
+    dir_exists: dirExists,
+    file_exists: fileExists,
+    backup_exists: backupExists,
+    writable,
+    is_separate_mount: isSeparateMount,
+    users_count: usersMap.size,
+    configured_keys_count: configuredKeysCount,
+    last_saved_at: lastPersistedAt,
+    last_error: lastPersistError,
+    warning,
+  };
 }
 
 export function hashPassword(password: string): string {
@@ -428,7 +718,8 @@ export function getAdminCredentials(): { adminUser: string; adminPass: string; i
 }
 
 export function initDb(): void {
-  loadDbFromDisk();
+  const loadInfo = loadDbFromDisk();
+  let mutated = false;
   const { adminUser, adminPass, isGeneratedFallback } = getAdminCredentials();
   const existingAdmin = Array.from(usersMap.values()).find((u) => u.role === "admin");
   if (!existingAdmin) {
@@ -444,17 +735,34 @@ export function initDb(): void {
       created_at: now,
     });
     nextUserId = Math.max(nextUserId, 2);
+    mutated = true;
   } else {
     // Keep admin account synced with env ADMIN_USER / ADMIN_PASS if configured
-    existingAdmin.email = adminUser;
-    if (!isGeneratedFallback) {
+    if (existingAdmin.email !== adminUser) {
+      existingAdmin.email = adminUser;
+      mutated = true;
+    }
+    if (!isGeneratedFallback && !verifyPassword(adminPass, existingAdmin.password_hash)) {
       existingAdmin.password_hash = hashPassword(adminPass);
+      mutated = true;
     }
   }
   if (!configsMap.has(1)) {
     configsMap.set(1, { user_id: 1, ...DEFAULT_CONFIG });
+    mutated = true;
   }
-  schedulePersist(true);
+  if (!persistBlockedByCorruption && (!loadInfo.fileExisted || loadInfo.recoveredFromBackup || mutated)) {
+    flushDbToDisk();
+  }
+  if (!isTestRuntime()) {
+    const diag = getPersistenceDiagnostics();
+    console.log(
+      `[Kalshi DB] Path=${diag.file_path} | SeparateMount=${String(diag.is_separate_mount)} | Writable=${diag.writable} | Users=${diag.users_count} | Keys=${diag.configured_keys_count}`
+    );
+    if (diag.warning) {
+      console.warn(`[Kalshi DB WARNING] ${diag.warning}`);
+    }
+  }
 }
 
 // ================= USERS & SUBSCRIPTIONS =================
@@ -488,7 +796,7 @@ export function createUser(
   if (!configsMap.has(uid)) {
     configsMap.set(uid, { user_id: uid, ...DEFAULT_CONFIG });
   }
-  schedulePersist(true);
+  schedulePersist(true, true);
   return { ...user };
 }
 
@@ -547,14 +855,14 @@ export function extendUserSubscription(userId: number, plan: string, days: numbe
   u.plan = plan;
   u.sub_expires_at = plan === "lifetime" ? null : new Date(base + Number(days) * 86400_000).toISOString();
   u.is_active = 1;
-  schedulePersist(true);
+  schedulePersist(true, true);
 }
 
 export function setUserActive(userId: number, active: boolean): void {
   const u = usersMap.get(Number(userId));
   if (u && u.role !== "admin") {
     u.is_active = active ? 1 : 0;
-    schedulePersist(true);
+    schedulePersist(true, true);
   }
 }
 
@@ -589,7 +897,7 @@ export function saveConfig(updates: Partial<BotConfig>, userId = 1): void {
     }
   }
   configsMap.set(uid, next);
-  schedulePersist(true);
+  schedulePersist(true, true);
 }
 
 // ================= TIMEZONE & LOCAL DAY HELPERS =================
@@ -1378,7 +1686,7 @@ export function resetUserPassword(userId: number, newPassword: string): boolean 
   const u = usersMap.get(Number(userId));
   if (!u) return false;
   u.password_hash = hashPassword(newPassword.trim());
-  schedulePersist(true);
+  schedulePersist(true, true);
   return true;
 }
 
@@ -1403,7 +1711,7 @@ export function deleteUserCompletely(userId: number): boolean {
   }
   configsMap.delete(uid);
   usersMap.delete(uid);
-  schedulePersist(true);
+  schedulePersist(true, true);
   return true;
 }
 
