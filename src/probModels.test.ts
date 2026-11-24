@@ -1,0 +1,112 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  calcProbGbmClassic,
+  calcProbOrnsteinUhlenbeck,
+  calcProbParkinsonDrift,
+  calcProbStudentTJumps,
+  computeAllProbModels,
+  normalCdf,
+  parkinsonSigma1m,
+  studentTCdf,
+  type ProbCandle,
+} from "./probModels.js";
+
+function makeCandles(base = 65000, step = 12, range = 30, count = 25): ProbCandle[] {
+  const out: ProbCandle[] = [];
+  for (let i = 0; i < count; i++) {
+    const open = base + i * step;
+    const close = open + step * 0.8;
+    const high = Math.max(open, close) + range * 0.6;
+    const low = Math.min(open, close) - range * 0.4;
+    out.push({ open, high, low, close, volume: 100 + i * 5 });
+  }
+  return out;
+}
+
+test("CDFs are symmetric and bounded", () => {
+  assert.ok(Math.abs(normalCdf(0) - 0.5) < 1e-6);
+  assert.ok(Math.abs(normalCdf(2) + normalCdf(-2) - 1) < 1e-6);
+  assert.ok(Math.abs(studentTCdf(0, 4.5) - 0.5) < 1e-6);
+  assert.ok(Math.abs(studentTCdf(2.5, 4.5) + studentTCdf(-2.5, 4.5) - 1) < 1e-5);
+  // Fat tail: Student-t puts more probability outside +2.5 sigma than Normal
+  assert.ok(1 - studentTCdf(2.5, 4.2) > 1 - normalCdf(2.5));
+});
+
+test("Parkinson range volatility rises when candle High-Low range expands", () => {
+  const tight = makeCandles(65000, 2, 10, 20);
+  const wide = makeCandles(65000, 2, 220, 20);
+  assert.ok(parkinsonSigma1m(wide) > parkinsonSigma1m(tight) * 3);
+});
+
+test("All 5 probability models are monotonic around target strike", () => {
+  const candles = makeCandles(65000, 15, 45, 30);
+  const closes = candles.map((c) => c.close);
+
+  const bullInputs = {
+    price: 65600,
+    targetPrice: 65200,
+    candles,
+    minutesLeft: 6,
+    yesIsAbove: true,
+    ema5: 65520,
+    ema15: 65380,
+    vwap: 65350,
+    rsi: 62,
+    atrPct: 0.11,
+    bbPos: 74,
+    chg3mPct: 0.18,
+    chg15mPct: 0.45,
+  };
+  const bearInputs = { ...bullInputs, price: 64800, chg3mPct: -0.18, chg15mPct: -0.45, ema5: 64900 };
+
+  assert.ok(calcProbGbmClassic(bullInputs.price, bullInputs.targetPrice, closes, 6, true) > 0.5);
+  assert.ok(calcProbGbmClassic(bearInputs.price, bearInputs.targetPrice, closes, 6, true) < 0.5);
+
+  assert.ok(calcProbParkinsonDrift(bullInputs) > calcProbParkinsonDrift(bearInputs));
+  assert.ok(calcProbStudentTJumps(bullInputs) > calcProbStudentTJumps(bearInputs));
+  assert.ok(calcProbOrnsteinUhlenbeck(bullInputs) > calcProbOrnsteinUhlenbeck(bearInputs));
+
+  const resBull = computeAllProbModels({ ...bullInputs, activeModel: "ensemble" });
+  const resBear = computeAllProbModels({ ...bearInputs, activeModel: "ensemble" });
+
+  assert.ok(resBull.fair_prob_yes > 0.5 && resBull.fair_prob_yes <= 0.99);
+  assert.ok(resBear.fair_prob_yes < 0.5 && resBear.fair_prob_yes >= 0.01);
+  assert.ok(resBull.model_confidence >= 0 && resBull.model_confidence <= 100);
+});
+
+test("yesIsAbove=false inverts probability direction properly", () => {
+  const candles = makeCandles(65000, 10, 40, 25);
+  const resAbove = computeAllProbModels({
+    price: 65500,
+    targetPrice: 65200,
+    candles,
+    minutesLeft: 5,
+    yesIsAbove: true,
+    ema5: 65450,
+    ema15: 65300,
+    vwap: 65320,
+    rsi: 60,
+    atrPct: 0.1,
+    bbPos: 65,
+    chg3mPct: 0.1,
+    chg15mPct: 0.3,
+  });
+  const resBelow = computeAllProbModels({
+    price: 65500,
+    targetPrice: 65200,
+    candles,
+    minutesLeft: 5,
+    yesIsAbove: false,
+    ema5: 65450,
+    ema15: 65300,
+    vwap: 65320,
+    rsi: 60,
+    atrPct: 0.1,
+    bbPos: 65,
+    chg3mPct: 0.1,
+    chg15mPct: 0.3,
+  });
+  assert.ok(resAbove.ensemble > 0.5);
+  assert.ok(resBelow.ensemble < 0.5);
+});

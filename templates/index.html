@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Kalshi Quant Pro v3.0 — Trading Terminal</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <script src="/vendor/d3.min.js"></script>
   <script>
     tailwind.config = {
       theme: {
@@ -123,7 +124,7 @@
         <span class="font-semibold text-white">{{ user.email }}</span>
         {% if sub_active %}
           <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">
-            PLAN {{ user.plan.upper() }} · {{ 'VITALICIO' if sub_days_left is none else (sub_days_left ~ ' días') }}
+            PLAN {{ (user.plan or '') | upper }} · {{ 'VITALICIO' if sub_days_left == null else (sub_days_left + ' días') }}
           </span>
         {% else %}
           <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-300 border border-rose-400/30">
@@ -173,7 +174,7 @@
             </div>
             <p class="text-xs text-slate-400 mt-0.5 truncate">
               Estado: <span id="liveStatus" class="font-semibold {{ 'text-emerald-400' if running else 'text-rose-400' }}">{{ 'EJECUTÁNDOSE' if running else 'DETENIDO' }}</span>
-              <span class="text-slate-600 mx-1">·</span> <span class="font-semibold {{ 'text-amber-400' if cfg.mode == 'demo' else 'text-red-500' }}">{{ cfg.mode.upper() }}</span>
+              <span class="text-slate-600 mx-1">·</span> <span class="font-semibold {{ 'text-amber-400' if cfg.mode == 'demo' else 'text-red-500' }}">{{ (cfg.mode or '') | upper }}</span>
               <span class="text-slate-600 mx-1">·</span> <span class="font-semibold text-sky-400 truncate">{{ cfg.strategy_mode }}</span>
             </p>
             <p id="liveMarketInfo" class="text-[11px] font-mono text-slate-400 truncate mt-0.5">{{ market_info }}</p>
@@ -294,7 +295,7 @@
           </div>
           <button type="button" data-rich-help="balance" class="help-btn" onclick="openHelp('balance')">?</button>
         </div>
-        <div id="liveBalance" class="font-display text-sm sm:text-2xl lg:text-3xl font-extrabold mt-1 sm:mt-2 tracking-tight truncate">{{ ('$' ~ balance) if balance is not none else ('No config' if not cfg.api_key_id else '—') }}</div>
+        <div id="liveBalance" class="font-display text-sm sm:text-2xl lg:text-3xl font-extrabold mt-1 sm:mt-2 tracking-tight truncate">{{ ('$' + ('%.2f'|format(balance))) if balance != null else ('No config' if not cfg.api_key_id else '—') }}</div>
         <div class="hidden sm:block text-[11px] text-slate-500 mt-0.5 truncate">USD disponible</div>
       </div>
 
@@ -328,10 +329,11 @@
       </div>
     </div>
 
-    <!-- Grid 2 columnas en PC: Motor Quant + Terminal Manual -->
+    <!-- Grid 2 columnas en PC: Motor Quant + IA + Terminal Manual -->
     <div id="panelMainGrid" class="grid grid-cols-1 xl:grid-cols-12 gap-3 sm:gap-5 items-start">
+    <div class="xl:col-span-7 space-y-3 sm:space-y-5">
     <!-- Motor de Análisis Técnico & Quant en Vivo -->
-    <section class="xl:col-span-7 fade-up rounded-2xl sm:rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-3 sm:p-5 lg:p-6 shadow-xl">
+    <section class="fade-up rounded-2xl sm:rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-3 sm:p-5 lg:p-6 shadow-xl">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
         <div class="flex items-center gap-2">
           <h2 class="font-display text-base font-bold tracking-tight">Motor Quant & Análisis Técnico en Vivo</h2>
@@ -355,7 +357,7 @@
               Target Kalshi · Confluencia {{ analysis.confluence_score or 0 }}/5
               <button type="button" data-rich-help="target_kalshi" class="help-btn" onclick="openHelp('target_confluence')">?</button>
             </div>
-            <div class="font-display text-2xl sm:text-3xl font-bold mt-1">{{ '$' ~ analysis.target_price if analysis.target_price else '—' }}</div>
+            <div class="font-display text-2xl sm:text-3xl font-bold mt-1">{{ ('$' + analysis.target_price) if analysis.target_price else '—' }}</div>
           </div>
         </div>
         <div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm mt-4">
@@ -395,7 +397,50 @@
         </div>
         {% endif %}
       </div>
+
+      <!-- Strip de Modelos de Probabilidad 15m -->
+      <div id="probModelsStrip" class="mt-4 rounded-2xl border border-white/10 bg-slate-950/65 p-3.5 space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex items-center gap-2">
+            <span class="font-display font-bold text-sky-300">🧮 Modelos de Probabilidad 15m (YES)</span>
+            <span id="probActiveBadge" class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-sky-500/15 text-sky-300 border border-sky-400/30">{{ cfg.prob_model or 'ensemble' }}</span>
+          </div>
+          <span id="probModelConfBadge" class="text-[11px] font-mono text-slate-400">Acuerdo: --%</span>
+        </div>
+        <div id="probModelsGrid" class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11px]">
+          <div class="rounded-xl bg-white/[0.03] border border-white/10 p-2"><div class="text-slate-400 truncate">Ensemble</div><div id="pmValEnsemble" class="font-mono font-bold text-sm text-emerald-300 mt-0.5">--%</div></div>
+          <div class="rounded-xl bg-white/[0.03] border border-white/10 p-2"><div class="text-slate-400 truncate">Parkinson+Drift</div><div id="pmValParkinson" class="font-mono font-bold text-sm text-slate-200 mt-0.5">--%</div></div>
+          <div class="rounded-xl bg-white/[0.03] border border-white/10 p-2"><div class="text-slate-400 truncate">Student-t</div><div id="pmValStudent" class="font-mono font-bold text-sm text-slate-200 mt-0.5">--%</div></div>
+          <div class="rounded-xl bg-white/[0.03] border border-white/10 p-2"><div class="text-slate-400 truncate">O-U Reversión</div><div id="pmValOu" class="font-mono font-bold text-sm text-slate-200 mt-0.5">--%</div></div>
+          <div class="rounded-xl bg-white/[0.03] border border-white/10 p-2 col-span-2 sm:col-span-1"><div class="text-slate-400 truncate">GBM Clásico</div><div id="pmValGbm" class="font-mono font-bold text-sm text-slate-200 mt-0.5">--%</div></div>
+        </div>
+      </div>
     </section>
+
+    <!-- Módulo Analista & Trader IA (Gemini) -->
+    <section id="aiQuantCard" class="fade-up rounded-2xl sm:rounded-3xl border border-indigo-400/25 bg-gradient-to-br from-indigo-500/[0.08] via-slate-900/80 to-sky-500/[0.06] backdrop-blur-xl p-4 sm:p-5 shadow-xl">
+      <div class="flex flex-wrap items-center justify-between gap-2.5 mb-3">
+        <div class="flex items-center gap-2">
+          <span class="h-8 w-8 rounded-xl bg-indigo-500/20 border border-indigo-400/35 flex items-center justify-center text-base">✨</span>
+          <div>
+            <h3 class="font-display text-sm sm:text-base font-bold text-white tracking-tight">Analista & Trader IA (Gemini)</h3>
+            <p class="text-[11px] text-slate-400">Evalúa modelos 15m, microestructura Kalshi y ejecuta con filtros +EV</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          <button type="button" id="btnAiPredict" onclick="window.runAiPredict(true, this)" class="px-3 py-1.5 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/35 text-indigo-200 border border-indigo-400/35 text-xs font-bold transition cursor-pointer">
+            🧠 Predecir con IA
+          </button>
+          <button type="button" id="btnAiTrade" onclick="window.runAiTrade(this)" class="px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-sky-500 hover:from-emerald-400 hover:to-sky-400 text-slate-950 text-xs font-extrabold shadow-md transition cursor-pointer">
+            ⚡ Operar con IA
+          </button>
+        </div>
+      </div>
+      <div id="aiResultBox" class="rounded-2xl bg-slate-950/75 border border-white/10 p-3.5 text-xs text-slate-300">
+        Pulsa <strong class="text-indigo-300">🧠 Predecir con IA</strong> para consultar el análisis de Gemini sobre los datos en vivo y los 5 modelos de probabilidad 15m, o elige <strong class="text-emerald-300">✨ IA Gemini Trader</strong> en Ajustes para operación autónoma.
+      </div>
+    </section>
+    </div>
     </div>
 
     </div>
@@ -475,13 +520,13 @@
     <!-- Grid 2 columnas en PC: Trades + Logs -->
     <div id="tradesLogsGrid" class="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
     <!-- Trades -->
-      <div class="xl:col-span-7 fade-up rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-5 sm:p-6 shadow-2xl shadow-black/40">
-        <div class="flex items-center justify-between mb-4">
-          <div class="flex items-center gap-2">
+      <div class="xl:col-span-7 min-w-0 fade-up rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-4 sm:p-6 shadow-2xl shadow-black/40 overflow-hidden">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div class="flex items-center gap-2 min-w-0">
             <h3 class="font-display font-bold tracking-tight">Últimas operaciones</h3>
             <button type="button" data-rich-help="ultimas_operaciones" class="help-btn" onclick="openHelp('trades_table')">?</button>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <button type="button" id="copyTradesBtn" onclick="copiarTrades()" class="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-sky-500/15 hover:bg-sky-500/30 text-sky-300 border border-sky-400/30 transition cursor-pointer">📋 Copiar</button>
             <button type="button" id="clearTradesBtn" onclick="borrarTrades()" class="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 border border-rose-400/30 transition cursor-pointer">🗑️ Borrar</button>
             <button type="button" id="toggleTradesBtn" onclick="toggleTradesAccordion()" class="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 border border-white/15 transition cursor-pointer">▾ Recoger</button>
@@ -514,9 +559,9 @@
             <tbody id="liveTradesBody">
               {% for t in trades %}
               <tr class="border-b border-white/5 hover:bg-white/[0.03] transition" title="{{ t.reason }}">
-                <td class="py-2.5 pr-2 text-slate-400 font-mono">{{ t.created_at[11:19] }}</td>
+                <td class="py-2.5 pr-2 text-slate-400 font-mono">{{ (t.created_at or '').slice(11, 19) }}</td>
                 <td class="py-2.5 pr-2 font-mono">{{ t.ticker }}</td>
-                <td class="py-2.5 pr-2"><span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold {{ 'bg-emerald-500/15 text-emerald-300' if t.side == 'yes' else 'bg-rose-500/15 text-rose-300' }}">{{ t.side.upper() }}</span></td>
+                <td class="py-2.5 pr-2"><span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold {{ 'bg-emerald-500/15 text-emerald-300' if t.side == 'yes' else 'bg-rose-500/15 text-rose-300' }}">{{ (t.side or '') | upper }}</span></td>
                 <td class="py-2.5 pr-2 font-semibold">{{ t.price_cents }}¢ <span class="text-slate-500 font-normal">(x{{ t.contracts }})</span></td>
                 <td class="py-2.5 text-right font-semibold">${{ '%.2f'|format(t.cost_usd) }}</td>
               </tr>
@@ -529,10 +574,10 @@
       </div>
 
       
-      <div class="xl:col-span-5 fade-up rounded-3xl border border-white/10 bg-slate-950/80 backdrop-blur-xl p-5 sm:p-6 shadow-2xl shadow-black/40 overflow-hidden">
-        <div class="flex items-center justify-between mb-4">
-          <div class="flex items-center gap-2.5">
-            <span class="flex gap-1.5">
+      <div class="xl:col-span-5 min-w-0 fade-up rounded-3xl border border-white/10 bg-slate-950/80 backdrop-blur-xl p-4 sm:p-6 shadow-2xl shadow-black/40 overflow-hidden">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="flex gap-1.5 shrink-0">
               <span class="h-2.5 w-2.5 rounded-full bg-rose-500/80"></span>
               <span class="h-2.5 w-2.5 rounded-full bg-amber-400/80"></span>
               <span class="h-2.5 w-2.5 rounded-full bg-emerald-400/80"></span>
@@ -540,7 +585,7 @@
             <h3 class="font-display font-bold tracking-tight">Logs en vivo</h3>
             <button type="button" data-rich-help="logs_vivo" class="help-btn" onclick="openHelp('logs_box')">?</button>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <button type="button" id="copyLogsBtn" onclick="copiarLogs()" class="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-sky-500/15 hover:bg-sky-500/30 text-sky-300 border border-sky-400/30 transition cursor-pointer">📋 Copiar</button>
             <button type="button" id="clearLogsBtn" onclick="borrarLogs()" class="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 border border-rose-400/30 transition cursor-pointer">🗑️ Borrar</button>
             <button type="button" id="toggleLogsBtn" onclick="toggleLogsAccordion()" class="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 border border-white/15 transition cursor-pointer">▾ Recoger</button>
@@ -550,7 +595,7 @@
         <div id="liveLogsBox" class="max-h-[540px] overflow-y-auto space-y-1.5 font-mono text-xs pr-1">
           {% for l in logs %}
           <div class="text-slate-300 leading-relaxed">
-            <span class="text-slate-500">[{{ l.created_at[11:19] }}]</span>
+            <span class="text-slate-500">[{{ (l.created_at or '').slice(11, 19) }}]</span>
             <span class="inline-flex px-1.5 py-px rounded text-[10px] font-bold {{ 'bg-rose-500/15 text-rose-300' if l.level == 'ERROR' else ('bg-emerald-500/15 text-emerald-300' if l.level == 'TRADE' else 'bg-sky-500/15 text-sky-300') }}">{{ l.level }}</span>
             <span class="text-slate-300">{{ l.message }}</span>
           </div>
@@ -676,7 +721,7 @@
               <label class="text-xs font-medium text-slate-300">API Key ID</label>
               <button type="button" class="help-btn" onclick="openHelp('api_key_id')">?</button>
             </div>
-            <input type="text" name="api_key_id" value="" autocomplete="off" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm font-mono outline-none focus:border-sky-400/60" placeholder="{{ ('••••••••••••' ~ cfg.api_key_id[-6:] ~ ' (guardada · déjalo vacío para mantener)') if cfg.api_key_id else 'ej. a1b2c3d4-...' }}" />
+            <input type="text" name="api_key_id" value="" autocomplete="off" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm font-mono outline-none focus:border-sky-400/60" placeholder="{{ ('••••••••••••' + cfg.api_key_id.slice(-6) + ' (guardada · déjalo vacío para mantener)') if cfg.api_key_id else 'ej. a1b2c3d4-...' }}" />
           </div>
         </div>
         <div class="mt-4">
@@ -720,6 +765,7 @@
             <select name="strategy_mode" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60">
               <option value="smart_15m_automaton" {{ 'selected' if cfg.strategy_mode == 'smart_15m_automaton' }}>🤖 Autómata Inteligente 15m (Multi-Fase)</option>
               <option value="pro_context" {{ 'selected' if cfg.strategy_mode == 'pro_context' }}>🧠 Pro Contexto (+EV + Confluencias)</option>
+              <option value="ai_gemini" {{ 'selected' if cfg.strategy_mode == 'ai_gemini' }}>✨ IA Gemini Trader (Análisis Autónomo)</option>
               <option value="round_winner" {{ 'selected' if cfg.strategy_mode == 'round_winner' }}>🏆 Ganar Ronda 15m (Pre-Análisis 60m)</option>
               <option value="endgame_safe" {{ 'selected' if cfg.strategy_mode == 'endgame_safe' }}>🏁 Cierre Seguro (Último Minuto · 3x ATR)</option>
               <option value="chop_reversion" {{ 'selected' if cfg.strategy_mode == 'chop_reversion' }}>🌪️ Caza-Latigazos (Rebote en Mercado Revuelto)</option>
@@ -729,6 +775,26 @@
               <option value="copilot_manual" {{ 'selected' if cfg.strategy_mode == 'copilot_manual' }}>🎮 Copiloto Manual (Solo Recomendaciones)</option>
               <option value="manual" {{ 'selected' if cfg.strategy_mode == 'manual' }}>🛠️ Manual (Lado Fijo)</option>
             </select>
+          </div>
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="probModelSelect" class="text-xs font-medium text-slate-300">Modelo Probabilidad 15m</label>
+              <span class="text-[10px] font-mono text-sky-300">Fair Value</span>
+            </div>
+            <select id="probModelSelect" name="prob_model" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60">
+              <option value="ensemble" {{ 'selected' if (cfg.prob_model or 'ensemble') == 'ensemble' }}>🧬 Ensemble Adaptativo (Recomendado)</option>
+              <option value="parkinson_drift" {{ 'selected' if cfg.prob_model == 'parkinson_drift' }}>📊 Parkinson + Drift Momentum</option>
+              <option value="student_t_jumps" {{ 'selected' if cfg.prob_model == 'student_t_jumps' }}>⚡ Student-t (Colas Pesadas / Saltos)</option>
+              <option value="mean_reversion_ou" {{ 'selected' if cfg.prob_model == 'mean_reversion_ou' }}>🧲 Ornstein-Uhlenbeck (Reversión)</option>
+              <option value="gbm_classic" {{ 'selected' if cfg.prob_model == 'gbm_classic' }}>📐 GBM Clásico (Gaussiano)</option>
+            </select>
+          </div>
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="aiMinConfInput" class="text-xs font-medium text-slate-300">Confianza Mínima IA (%)</label>
+              <span class="text-[10px] font-mono text-indigo-300">40–95%</span>
+            </div>
+            <input id="aiMinConfInput" type="number" name="ai_min_confidence" value="{{ cfg.ai_min_confidence if cfg.ai_min_confidence != null else 65 }}" min="40" max="95" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5">
@@ -773,7 +839,7 @@
               <label class="text-xs font-medium text-slate-300">ATR Máximo (%, 0=Off)</label>
               <button type="button" data-rich-help="max_atr_pct" class="help-btn">?</button>
             </div>
-            <input type="number" step="any" name="max_atr_pct" value="{{ '%.4g'|format((cfg.max_atr_pct if cfg.max_atr_pct is not none else 0.35)|float) }}" min="0" max="5.0" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
+            <input type="number" step="any" name="max_atr_pct" value="{{ '%.4g'|format((cfg.max_atr_pct if cfg.max_atr_pct != null else 0.35)|float) }}" min="0" max="5.0" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5">
@@ -888,15 +954,15 @@
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div>
             <div class="flex items-center justify-between mb-1.5"><label class="block text-xs font-medium text-slate-300">Límite Pérdida Diaria ($ USD, 0=Off)</label><button type="button" data-rich-help="max_daily_loss_usd" class="w-4 h-4 rounded-full bg-sky-500/20 hover:bg-sky-500/40 text-sky-300 text-[10px] font-bold flex items-center justify-center cursor-pointer transition">?</button></div>
-            <input type="number" step="any" min="0" name="max_daily_loss_usd" value="{{ cfg.max_daily_loss_usd or 20 }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
+            <input type="number" step="any" min="0" name="max_daily_loss_usd" value="{{ cfg.max_daily_loss_usd if cfg.max_daily_loss_usd != null else 20 }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5"><label class="block text-xs font-medium text-slate-300">Meta Ganancia Diaria ($ USD, 0=Off)</label><button type="button" data-rich-help="max_daily_profit_usd" class="w-4 h-4 rounded-full bg-sky-500/20 hover:bg-sky-500/40 text-sky-300 text-[10px] font-bold flex items-center justify-center cursor-pointer transition">?</button></div>
-            <input type="number" step="any" min="0" name="max_daily_profit_usd" value="{{ cfg.max_daily_profit_usd or 0 }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
+            <input type="number" step="any" min="0" name="max_daily_profit_usd" value="{{ cfg.max_daily_profit_usd if cfg.max_daily_profit_usd != null else 0 }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5"><label class="block text-xs font-medium text-slate-300">Cooldown tras cierre (segundos)</label><button type="button" data-rich-help="reentry_cooldown_sec" class="w-4 h-4 rounded-full bg-sky-500/20 hover:bg-sky-500/40 text-sky-300 text-[10px] font-bold flex items-center justify-center cursor-pointer transition">?</button></div>
-            <input type="number" step="5" min="0" name="reentry_cooldown_sec" value="{{ cfg.reentry_cooldown_sec or 60 }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
+            <input type="number" step="5" min="0" name="reentry_cooldown_sec" value="{{ cfg.reentry_cooldown_sec if cfg.reentry_cooldown_sec != null else 60 }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5"><label class="block text-xs font-medium text-slate-300">Entrada Maker Pasiva (best_bid+1¢)</label><button type="button" data-rich-help="maker_entry" class="w-4 h-4 rounded-full bg-sky-500/20 hover:bg-sky-500/40 text-sky-300 text-[10px] font-bold flex items-center justify-center cursor-pointer transition">?</button></div>
@@ -907,15 +973,15 @@
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5"><label class="block text-xs font-medium text-slate-300">Timeout Orden Maker (seg)</label><button type="button" data-rich-help="maker_timeout_sec" class="w-4 h-4 rounded-full bg-sky-500/20 hover:bg-sky-500/40 text-sky-300 text-[10px] font-bold flex items-center justify-center cursor-pointer transition">?</button></div>
-            <input type="number" min="4" max="30" name="maker_timeout_sec" value="{{ cfg.maker_timeout_sec or 12 }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
+            <input type="number" min="4" max="30" name="maker_timeout_sec" value="{{ cfg.maker_timeout_sec if cfg.maker_timeout_sec != null else 12 }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5"><label class="block text-xs font-medium text-slate-300">Hora Inicio (0-23 local)</label><button type="button" data-rich-help="trade_start_hour" class="w-4 h-4 rounded-full bg-sky-500/20 hover:bg-sky-500/40 text-sky-300 text-[10px] font-bold flex items-center justify-center cursor-pointer transition">?</button></div>
-            <input type="number" min="0" max="23" name="trade_start_hour" value="{{ cfg.trade_start_hour or 0 }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
+            <input type="number" min="0" max="23" name="trade_start_hour" value="{{ cfg.trade_start_hour if cfg.trade_start_hour != null else 0 }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
           <div>
             <div class="flex items-center justify-between mb-1.5"><label class="block text-xs font-medium text-slate-300">Hora Fin (0-23 local)</label><button type="button" data-rich-help="trade_end_hour" class="w-4 h-4 rounded-full bg-sky-500/20 hover:bg-sky-500/40 text-sky-300 text-[10px] font-bold flex items-center justify-center cursor-pointer transition">?</button></div>
-            <input type="number" min="0" max="23" name="trade_end_hour" value="{{ cfg.trade_end_hour if cfg.trade_end_hour is not none else 23 }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
+            <input type="number" min="0" max="23" name="trade_end_hour" value="{{ cfg.trade_end_hour if cfg.trade_end_hour != null else 23 }}" class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-sky-400/60" />
           </div>
         </div>
       </div>
@@ -932,7 +998,7 @@
 
     </div>
 
-    <footer class="text-center pt-2 pb-4">
+    <footer class="text-center pt-2 pb-16 sm:pb-6">
       <p class="text-[11px] text-slate-500">Panel privado · No compartas tu API Key ni tu clave privada · Los datos se actualizan cada 2 segundos</p>
       <p class="text-[10px] text-amber-300/75 mt-1">⚠️ Use bajo su propio riesgo · No nos hacemos responsables por pérdidas financieras, fallos técnicos ni decisiones de trading.</p>
       <p class="text-[11px] text-slate-600 mt-1">Kalshi Quant Pro v{{ app_version | default('3.0') }}</p>
@@ -2380,6 +2446,11 @@
             (data.running ? 'Calculando nuevo análisis en vivo...' : 'Bot detenido · Pulsa <strong>Iniciar</strong> arriba para activar el radar de señales en vivo.') +
             '</p></div>';
         }
+        if (data.analysis?.prob_models && typeof window._updateProbModelsStrip === "function") {
+          window._updateProbModelsStrip(data.analysis.prob_models, data.prob_model || "ensemble");
+        } else if (typeof window.refreshProbModelsPreview === "function") {
+          window.refreshProbModelsPreview(false);
+        }
 
         
         const posBox = document.getElementById("livePositionsBox");
@@ -2569,6 +2640,9 @@
       try { localStorage.setItem("kalshi_active_tab", target); } catch (_) {}
       if (target === "grafica" && typeof initQuantChart === "function") {
         initQuantChart();
+      }
+      if (target === "trades" && typeof window._redrawAnalyticsCharts === "function") {
+        requestAnimationFrame(() => window._redrawAnalyticsCharts());
       }
     };
 
@@ -2818,15 +2892,280 @@
               '<div class="rounded-xl bg-slate-950/70 border border-white/10 p-3"><div class="text-slate-400">Profit Factor</div><div id="anProfitFactor" class="font-display font-bold text-base mt-0.5 text-emerald-300">0.00</div></div>' +
               '<div class="rounded-xl bg-slate-950/70 border border-white/10 p-3"><div class="text-slate-400">Racha Máx. SL</div><div id="anMaxStreak" class="font-display font-bold text-base mt-0.5 text-amber-300">0</div></div>' +
             '</div>' +
-            '<div id="anEquitySvg" class="mt-3 h-16 w-full rounded-xl bg-slate-950/60 border border-white/5 flex items-center justify-center text-[11px] text-slate-500">Esperando cierres registrados para graficar curva de equity...</div>' +
+            '<div class="mt-4 rounded-2xl bg-slate-950/75 border border-white/10 p-3.5 sm:p-4">' +
+              '<div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">' +
+                '<div>' +
+                  '<div class="text-xs font-bold text-slate-200 flex items-center gap-2">' +
+                    '<span>📈 PnL Acumulado · Últimos 30 días</span>' +
+                    '<span id="anPnl30dBadge" class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-slate-800 text-slate-300 border border-white/10">$0.00</span>' +
+                  '</div>' +
+                  '<div class="text-[10px] text-slate-400">Curva D3 de PnL neto diario acumulado</div>' +
+                '</div>' +
+                '<div id="anPnl30dMeta" class="text-[11px] font-mono text-slate-400">30d: 0 cierres</div>' +
+              '</div>' +
+              '<div id="anPnl30dChart" data-testid="pnl-30d-d3-chart" class="relative w-full h-52 sm:h-64 select-none"></div>' +
+            '</div>' +
             '<div id="anBreakdownBox" class="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px]"></div>';
           const tlGrid = document.getElementById("tradesLogsGrid");
           if (tlGrid && tlGrid.parentElement) tlGrid.parentElement.insertBefore(card, tlGrid); else tradesCard.parentElement.insertBefore(card, tradesCard);
         }
       }
 
+      function renderD3Pnl30dChart(container, points) {
+        if (!container) return;
+        const d3Lib = window.d3;
+        if (!d3Lib) {
+          container.innerHTML = '<div class="h-full flex items-center justify-center text-xs text-slate-500">Cargando librería D3...</div>';
+          return;
+        }
+        const rect = container.getBoundingClientRect();
+        const fullW = Math.round(rect.width);
+        const fullH = Math.round(rect.height) || 220;
+        if (fullW < 80) return;
+
+        const pts = Array.isArray(points) && points.length ? points : [];
+        if (!pts.length) {
+          container.innerHTML = '<div class="h-full flex items-center justify-center text-xs text-slate-500">Sin datos de los últimos 30 días.</div>';
+          return;
+        }
+
+        const isMobile = fullW < 520;
+        const margin = { top: 14, right: 14, bottom: 26, left: isMobile ? 44 : 52 };
+        const w = Math.max(120, fullW - margin.left - margin.right);
+        const h = Math.max(80, fullH - margin.top - margin.bottom);
+
+        d3Lib.select(container).selectAll("*").remove();
+
+        const root = d3Lib.select(container);
+        const svg = root
+          .append("svg")
+          .attr("viewBox", `0 0 ${fullW} ${fullH}`)
+          .attr("width", "100%")
+          .attr("height", "100%")
+          .style("overflow", "visible");
+
+        const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+
+        const cumVals = pts.map((d) => Number(d.cumulative_pnl || 0));
+        let minY = Math.min(0, ...cumVals);
+        let maxY = Math.max(0, ...cumVals);
+        if (Math.abs(maxY - minY) < 0.01) {
+          minY = -5;
+          maxY = 5;
+        } else {
+          const pad = (maxY - minY) * 0.14;
+          minY -= pad;
+          maxY += pad;
+        }
+
+        const xScale = d3Lib
+          .scalePoint()
+          .domain(pts.map((_, i) => i))
+          .range([0, w])
+          .padding(0.2);
+
+        const yScale = d3Lib
+          .scaleLinear()
+          .domain([minY, maxY])
+          .nice(4)
+          .range([h, 0]);
+
+        const finalVal = cumVals[cumVals.length - 1] || 0;
+        const strokeColor = finalVal >= 0 ? "#34d399" : "#fb7185";
+        const gradId = "pnl30dGrad_" + (finalVal >= 0 ? "pos" : "neg");
+
+        const defs = svg.append("defs");
+        const grad = defs
+          .append("linearGradient")
+          .attr("id", gradId)
+          .attr("x1", "0%")
+          .attr("y1", "0%")
+          .attr("x2", "0%")
+          .attr("y2", "100%");
+        grad.append("stop").attr("offset", "0%").attr("stop-color", strokeColor).attr("stop-opacity", 0.34);
+        grad.append("stop").attr("offset", "100%").attr("stop-color", strokeColor).attr("stop-opacity", 0.02);
+
+        // Horizontal Gridlines
+        const yTicks = yScale.ticks(4);
+        g.append("g")
+          .selectAll("line")
+          .data(yTicks)
+          .join("line")
+          .attr("x1", 0)
+          .attr("x2", w)
+          .attr("y1", (d) => yScale(d))
+          .attr("y2", (d) => yScale(d))
+          .attr("stroke", "rgba(255,255,255,0.06)")
+          .attr("stroke-width", 1);
+
+        // Zero Baseline
+        const yZero = yScale(0);
+        g.append("line")
+          .attr("x1", 0)
+          .attr("x2", w)
+          .attr("y1", yZero)
+          .attr("y2", yZero)
+          .attr("stroke", "rgba(148,163,184,0.45)")
+          .attr("stroke-width", 1)
+          .attr("stroke-dasharray", "4 4");
+
+        // Y Axis
+        const fmtY = (v) => (v >= 0 ? "+$" : "-$") + Math.abs(v).toFixed(Math.abs(v) < 10 && v !== 0 ? 1 : 0);
+        const yAxis = d3Lib.axisLeft(yScale).ticks(4).tickSize(0).tickFormat(fmtY);
+        const yAxisG = g.append("g").call(yAxis);
+        yAxisG.select(".domain").remove();
+        yAxisG.selectAll("text").attr("fill", "#94a3b8").attr("font-size", "10px").attr("font-family", '"JetBrains Mono", monospace');
+
+        // X Axis (spaced evenly so ticks never overlap)
+        const step = isMobile ? 7 : 5;
+        const xTickIndices = [];
+        for (let i = 0; i < pts.length; i += step) xTickIndices.push(i);
+        if (xTickIndices[xTickIndices.length - 1] !== pts.length - 1 && pts.length - 1 - xTickIndices[xTickIndices.length - 1] >= 3) {
+          xTickIndices.push(pts.length - 1);
+        }
+        const xAxis = d3Lib
+          .axisBottom(xScale)
+          .tickValues(xTickIndices)
+          .tickSize(0)
+          .tickPadding(8)
+          .tickFormat((idx) => pts[idx]?.label || "");
+        const xAxisG = g.append("g").attr("transform", `translate(0,${h})`).call(xAxis);
+        xAxisG.select(".domain").attr("stroke", "rgba(255,255,255,0.12)");
+        xAxisG.selectAll("text").attr("fill", "#94a3b8").attr("font-size", "10px").attr("font-family", '"JetBrains Mono", monospace');
+
+        // Area + Line
+        const areaGen = d3Lib
+          .area()
+          .x((_, i) => xScale(i))
+          .y0(yZero)
+          .y1((d) => yScale(Number(d.cumulative_pnl || 0)))
+          .curve(d3Lib.curveMonotoneX);
+
+        const lineGen = d3Lib
+          .line()
+          .x((_, i) => xScale(i))
+          .y((d) => yScale(Number(d.cumulative_pnl || 0)))
+          .curve(d3Lib.curveMonotoneX);
+
+        g.append("path").datum(pts).attr("fill", `url(#${gradId})`).attr("d", areaGen);
+        g.append("path")
+          .datum(pts)
+          .attr("fill", "none")
+          .attr("stroke", strokeColor)
+          .attr("stroke-width", 2.4)
+          .attr("stroke-linecap", "round")
+          .attr("stroke-linejoin", "round")
+          .attr("d", lineGen);
+
+        // Dots on days with activity + endpoint
+        g.selectAll("circle.pnl-pt")
+          .data(pts.map((d, i) => ({ ...d, idx: i })).filter((d) => d.trades > 0 || d.idx === pts.length - 1))
+          .join("circle")
+          .attr("class", "pnl-pt")
+          .attr("cx", (d) => xScale(d.idx))
+          .attr("cy", (d) => yScale(Number(d.cumulative_pnl || 0)))
+          .attr("r", (d) => (d.idx === pts.length - 1 ? 4 : 3))
+          .attr("fill", (d) => (Number(d.daily_pnl || 0) >= 0 ? "#34d399" : "#fb7185"))
+          .attr("stroke", "#04070f")
+          .attr("stroke-width", 1.5);
+
+        const totalTrades30 = pts.reduce((acc, p) => acc + Number(p.trades || 0), 0);
+        if (totalTrades30 === 0 && cumVals.every((v) => v === 0)) {
+          root
+            .append("div")
+            .attr("class", "pointer-events-none absolute inset-0 flex items-center justify-center")
+            .html('<span class="px-3 py-1 rounded-full bg-slate-900/90 border border-white/10 text-[11px] text-slate-400">Sin cierres en los últimos 30 días · Base $0.00</span>');
+        }
+
+        // Hover Focus & Tooltip
+        const focusLine = g
+          .append("line")
+          .attr("y1", 0)
+          .attr("y2", h)
+          .attr("stroke", "rgba(148,163,184,0.4)")
+          .attr("stroke-dasharray", "3 3")
+          .style("opacity", 0);
+
+        const focusDot = g
+          .append("circle")
+          .attr("r", 5)
+          .attr("fill", strokeColor)
+          .attr("stroke", "#ffffff")
+          .attr("stroke-width", 1.8)
+          .style("opacity", 0);
+
+        const tooltip = root
+          .append("div")
+          .attr("class", "pointer-events-none hidden absolute z-20 rounded-xl border border-white/15 bg-slate-900/95 px-2.5 py-2 text-[11px] shadow-xl backdrop-blur-md whitespace-nowrap");
+
+        const fmtUsd = (v) => (v >= 0 ? "+$" : "-$") + Math.abs(v).toFixed(2);
+        const xs = pts.map((_, i) => xScale(i));
+
+        g.append("rect")
+          .attr("width", w)
+          .attr("height", h)
+          .attr("fill", "transparent")
+          .style("cursor", "crosshair")
+          .on("mousemove touchstart", function (event) {
+            const [mx] = d3Lib.pointer(event, this);
+            let bestIdx = 0;
+            let bestDist = Infinity;
+            for (let i = 0; i < xs.length; i++) {
+              const dist = Math.abs(xs[i] - mx);
+              if (dist < bestDist) {
+                bestDist = dist;
+                bestIdx = i;
+              }
+            }
+            const d = pts[bestIdx];
+            const px = xScale(bestIdx);
+            const py = yScale(Number(d.cumulative_pnl || 0));
+            focusLine.attr("x1", px).attr("x2", px).style("opacity", 1);
+            focusDot.attr("cx", px).attr("cy", py).style("opacity", 1);
+
+            const dailyCls = d.daily_pnl >= 0 ? "text-emerald-400" : "text-rose-400";
+            const cumCls = d.cumulative_pnl >= 0 ? "text-emerald-300" : "text-rose-300";
+            tooltip
+              .classed("hidden", false)
+              .html(
+                `<div class="font-mono font-bold text-slate-200">${escHtml(d.date)}</div>` +
+                `<div class="mt-0.5">Acumulado: <strong class="font-mono ${cumCls}">${fmtUsd(d.cumulative_pnl)}</strong></div>` +
+                `<div>Día: <strong class="font-mono ${dailyCls}">${fmtUsd(d.daily_pnl)}</strong> (${d.wins}W/${d.losses}L)</div>`
+              );
+            const leftPx = Math.min(fullW - 155, Math.max(8, margin.left + px - 65));
+            const topPx = Math.max(4, margin.top + py - 62);
+            tooltip.style("left", leftPx + "px").style("top", topPx + "px");
+          })
+          .on("mouseleave touchend", () => {
+            focusLine.style("opacity", 0);
+            focusDot.style("opacity", 0);
+            tooltip.classed("hidden", true);
+          });
+      }
+
+      window._redrawAnalyticsCharts = function () {
+        const el = document.getElementById("anPnl30dChart");
+        if (el && Array.isArray(window._lastPnl30dPoints)) {
+          renderD3Pnl30dChart(el, window._lastPnl30dPoints);
+        }
+      };
+
+      let _pnl30dObsAttached = false;
+      function attachPnl30dResizeObserver() {
+        const el = document.getElementById("anPnl30dChart");
+        if (!el || _pnl30dObsAttached || typeof ResizeObserver === "undefined") return;
+        _pnl30dObsAttached = true;
+        const ro = new ResizeObserver(() => {
+          if (Array.isArray(window._lastPnl30dPoints)) {
+            renderD3Pnl30dChart(el, window._lastPnl30dPoints);
+          }
+        });
+        ro.observe(el);
+      }
+
       async function refreshAnalytics() {
         ensureProWidgets();
+        attachPnl30dResizeObserver();
         try {
           const r = await fetch("/api/analytics", { cache: "no-store" });
           if (!r.ok) return;
@@ -2859,25 +3198,159 @@
               '<div class="rounded-xl bg-slate-950/60 border border-white/10 p-3 max-h-40 overflow-y-auto"><div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-1.5">🕒 Rendimiento por Hora Local</div>' + hHtml + '</div>';
           }
 
-          const svgBox = document.getElementById("anEquitySvg");
-          const pts = a.equity_curve || [];
-          if (svgBox && pts.length >= 2) {
-            const vals = pts.map(p => p.pnl);
-            const minV = Math.min(0, ...vals), maxV = Math.max(0.01, ...vals);
-            const span = (maxV - minV) || 1;
-            const coords = pts.map((p, i) => {
-              const x = (i / (pts.length - 1)) * 100;
-              const y = 90 - ((p.pnl - minV) / span) * 80;
-              return x.toFixed(1) + "," + y.toFixed(1);
-            }).join(" ");
-            const color = (vals[vals.length - 1] >= 0) ? "#34d399" : "#fb7185";
-            svgBox.innerHTML = '<svg viewBox="0 0 100 100" preserveAspectRatio="none" class="w-full h-full p-1"><polyline fill="none" stroke="' + color + '" stroke-width="2.2" points="' + coords + '" /></svg>';
+          const pnl30d = Array.isArray(a.pnl_30d) ? a.pnl_30d : [];
+          window._lastPnl30dPoints = pnl30d;
+          const badge30 = document.getElementById("anPnl30dBadge");
+          const meta30 = document.getElementById("anPnl30dMeta");
+          if (badge30 && pnl30d.length) {
+            const lastCum = Number(pnl30d[pnl30d.length - 1]?.cumulative_pnl || 0);
+            badge30.textContent = fmt(lastCum);
+            badge30.className = "px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border " +
+              (lastCum >= 0 ? "bg-emerald-500/15 text-emerald-300 border-emerald-400/30" : "bg-rose-500/15 text-rose-300 border-rose-400/30");
           }
+          if (meta30 && pnl30d.length) {
+            const tr30 = pnl30d.reduce((acc, d) => acc + Number(d.trades || 0), 0);
+            const wins30 = pnl30d.reduce((acc, d) => acc + Number(d.wins || 0), 0);
+            meta30.textContent = `30d: ${tr30} cierres (${wins30}W)`;
+          }
+          renderD3Pnl30dChart(document.getElementById("anPnl30dChart"), pnl30d);
         } catch (_) {}
       }
 
       refreshAnalytics();
       setInterval(refreshAnalytics, 8000);
+    })();
+
+    (function initProbModelsAndAi() {
+      const MODEL_LABELS = {
+        ensemble: "Ensemble Adaptativo",
+        parkinson_drift: "Parkinson + Drift",
+        student_t_jumps: "Student-t Saltos",
+        mean_reversion_ou: "O-U Reversión",
+        gbm_classic: "GBM Clásico",
+      };
+
+      window._updateProbModelsStrip = function (pm, activeModel) {
+        const active = activeModel || "ensemble";
+        const badge = document.getElementById("probActiveBadge");
+        const conf = document.getElementById("probModelConfBadge");
+        if (badge) badge.textContent = MODEL_LABELS[active] || active;
+        if (!pm) return;
+        const pct = (v) => Number.isFinite(Number(v)) ? (Number(v) * 100).toFixed(1) + "%" : "--%";
+        const map = [
+          ["pmValEnsemble", pm.ensemble, "ensemble"],
+          ["pmValParkinson", pm.parkinson_drift, "parkinson_drift"],
+          ["pmValStudent", pm.student_t_jumps, "student_t_jumps"],
+          ["pmValOu", pm.mean_reversion_ou, "mean_reversion_ou"],
+          ["pmValGbm", pm.gbm_classic, "gbm_classic"],
+        ];
+        map.forEach(([id, val, key]) => {
+          const el = document.getElementById(id);
+          if (!el) return;
+          el.textContent = pct(val);
+          const card = el.parentElement;
+          if (card) {
+            const isActive = key === active;
+            card.className = "rounded-xl border p-2 transition " +
+              (key === "gbm_classic" ? "col-span-2 sm:col-span-1 " : "") +
+              (isActive ? "bg-sky-500/15 border-sky-400/50" : "bg-white/[0.03] border-white/10");
+          }
+        });
+        if (conf && pm.model_confidence != null) {
+          conf.textContent = "Acuerdo: " + pm.model_confidence + "%";
+        }
+      };
+
+      let lastPreviewTs = 0;
+      let previewPending = false;
+      window.refreshProbModelsPreview = async function (force) {
+        const now = Date.now();
+        if (!force && (previewPending || now - lastPreviewTs < 12000)) return;
+        previewPending = true;
+        try {
+          const r = await fetch("/api/prob-models/live", { cache: "no-store" });
+          if (!r.ok) return;
+          const d = await r.json();
+          if (d?.ok && d?.context?.prob_models) {
+            lastPreviewTs = Date.now();
+            window._updateProbModelsStrip(d.context.prob_models, d.prob_model || document.getElementById("probModelSelect")?.value || "ensemble");
+          }
+        } catch (_) {
+        } finally {
+          previewPending = false;
+        }
+      };
+
+      function renderAiBox(d, isTrade) {
+        const box = document.getElementById("aiResultBox");
+        if (!box) return;
+        const ctx = d?.context || {};
+        if (ctx.prob_models) {
+          window._updateProbModelsStrip(ctx.prob_models, document.getElementById("probModelSelect")?.value || "ensemble");
+        }
+        if (!d || (!d.ok && !d.prediction)) {
+          box.innerHTML = `<div class="text-rose-300 font-semibold">⚠️ ${escHtml(d?.error || "Error consultando el modelo Gemini.")}</div>`;
+          return;
+        }
+        const p = d.prediction;
+        const decColor = p.decision === "yes" ? "text-emerald-300" : (p.decision === "no" ? "text-rose-300" : "text-amber-300");
+        const decText = p.decision === "yes" ? "🟢 UP (YES)" : (p.decision === "no" ? "🔴 DOWN (NO)" : "⏳ ESPERAR");
+        const tradeNote = isTrade
+          ? (d.executed
+              ? `<div class="mt-2 rounded-xl bg-emerald-500/15 border border-emerald-400/35 px-3 py-2 text-emerald-200 font-semibold">✅ Orden IA ejecutada: ${escHtml(d.filled)}x ${escHtml(String(d.side).toUpperCase())} en ${escHtml(d.ticker)} @ ${escHtml(d.price_cents)}¢ ($${Number(d.cost_usd || 0).toFixed(2)})</div>`
+              : `<div class="mt-2 rounded-xl bg-amber-500/10 border border-amber-400/30 px-3 py-2 text-amber-200">🛡️ No operada: ${escHtml(d.error || "Guardrail de riesgo activo")}</div>`)
+          : "";
+        const srcPill = d.market_source === "spot_preview"
+          ? '<span class="px-2 py-0.5 rounded-full text-[10px] bg-amber-500/15 text-amber-300 border border-amber-400/30">Preview Spot (sin claves Kalshi)</span>'
+          : '<span class="px-2 py-0.5 rounded-full text-[10px] bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">Kalshi Live</span>';
+        box.innerHTML =
+          `<div class="flex flex-wrap items-center justify-between gap-2">` +
+            `<div class="flex items-center gap-2"><span class="font-display text-sm font-extrabold ${decColor}">${decText}</span>${srcPill}</div>` +
+            `<div class="font-mono text-[11px] text-slate-300">Confianza: <strong>${escHtml(p.confidence)}%</strong> · Fair YES: <strong>${(Number(p.fair_prob_yes) * 100).toFixed(1)}%</strong> · Size: <strong>${escHtml(p.suggested_contracts_mult)}x</strong></div>` +
+          `</div>` +
+          `<p class="mt-1.5 text-slate-300 leading-relaxed">${escHtml(p.reasoning)}</p>` +
+          `<div class="mt-1.5 text-[10px] font-mono text-slate-500">Modelo: ${escHtml(p.model)} · Ticker: ${escHtml(p.ticker || ctx.series_ticker || "")}${p.cached ? " · caché" : ""}</div>` +
+          tradeNote;
+      }
+
+      window.runAiPredict = async function (force, btn) {
+        const orig = btn ? btn.innerHTML : "";
+        if (btn) { btn.disabled = true; btn.textContent = "⏳ Analizando..."; }
+        try {
+          const r = await fetch("/api/ai/predict", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ force: Boolean(force) }),
+          });
+          const d = await r.json();
+          renderAiBox(d, false);
+        } catch (_) {
+          renderAiBox({ ok: false, error: "Error de red llamando a /api/ai/predict." }, false);
+        } finally {
+          if (btn) { btn.disabled = false; btn.innerHTML = orig; }
+        }
+      };
+
+      window.runAiTrade = async function (btn) {
+        const orig = btn ? btn.innerHTML : "";
+        if (btn) { btn.disabled = true; btn.textContent = "⏳ Evaluando IA..."; }
+        try {
+          const r = await fetch("/api/ai/trade", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({}),
+          });
+          const d = await r.json();
+          renderAiBox(d, true);
+          if (d.executed && typeof refrescarEnVivo === "function") refrescarEnVivo();
+        } catch (_) {
+          renderAiBox({ ok: false, error: "Error de red llamando a /api/ai/trade." }, true);
+        } finally {
+          if (btn) { btn.disabled = false; btn.innerHTML = orig; }
+        }
+      };
+
+      window.refreshProbModelsPreview(true);
     })();
   </script>
   <script>
@@ -5413,6 +5886,7 @@
         }
         showToast("✅ Mercado cambiado a " + assetCode + " 15m (" + seriesTicker + ")");
         pollCopilotState();
+        if (typeof window.refreshProbModelsPreview === "function") window.refreshProbModelsPreview(true);
         if (typeof refrescarEnVivo === "function") refrescarEnVivo();
       } catch (_) {
         showToast("❌ Error de red al cambiar de activo", true);
@@ -5780,6 +6254,22 @@
       "Sin posiciones abiertas en este momento.": "No open positions right now.",
       "📊 Analítica Real (TP / SL / Settlements)": "📊 Real Analytics (TP / SL / Settlements)",
       "PnL neto realizado": "Net realized PnL",
+      "📈 PnL Acumulado · Últimos 30 días": "📈 Cumulative PnL · Last 30 Days",
+      "Curva D3 de PnL neto diario acumulado": "D3 cumulative daily net PnL curve",
+      "Sin cierres en los últimos 30 días · Base $0.00": "No closed trades in the last 30 days · $0.00 baseline",
+      "🧮 Modelos de Probabilidad 15m (YES)": "🧮 15m Probability Models (YES)",
+      "Analista & Trader IA (Gemini)": "AI Analyst & Trader (Gemini)",
+      "Evalúa modelos 15m, microestructura Kalshi y ejecuta con filtros +EV": "Evaluates 15m quant models, Kalshi orderbook & executes with +EV filters",
+      "🧠 Predecir con IA": "🧠 AI Predict",
+      "⚡ Operar con IA": "⚡ AI Trade",
+      "✨ IA Gemini Trader (Análisis Autónomo)": "✨ Gemini AI Trader (Autonomous)",
+      "Modelo Probabilidad 15m": "15m Probability Model",
+      "🧬 Ensemble Adaptativo (Recomendado)": "🧬 Adaptive Ensemble (Recommended)",
+      "📊 Parkinson + Drift Momentum": "📊 Parkinson + Drift Momentum",
+      "⚡ Student-t (Colas Pesadas / Saltos)": "⚡ Student-t (Fat Tails / Jumps)",
+      "🧲 Ornstein-Uhlenbeck (Reversión)": "🧲 Ornstein-Uhlenbeck (Mean Reversion)",
+      "📐 GBM Clásico (Gaussiano)": "📐 Classic GBM (Gaussian)",
+      "Confianza Mínima IA (%)": "Min AI Confidence (%)",
       "PnL Hoy": "Today PnL",
       "PnL Acumulado": "Total PnL",
       "Ganadas / Perdidas": "Wins / Losses",

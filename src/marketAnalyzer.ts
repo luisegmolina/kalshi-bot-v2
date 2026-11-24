@@ -1,0 +1,900 @@
+import type { BotConfig } from "./database.js";
+import { calcProbGbmClassic, computeAllProbModels, normalCdf } from "./probModels.js";
+import { runGeminiMarketPrediction, type AiPrediction } from "./aiTrader.js";
+
+export { normalCdf };
+
+const BINANCE_ENDPOINTS = [
+  "https://api.binance.us/api/v3/klines",
+  "https://api.binance.com/api/v3/klines",
+];
+
+export interface Candle {
+  ts?: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export function assetFromSeries(seriesTicker: string): [string, string, string, string] {
+  const s = (seriesTicker || "KXBTC15M").toUpperCase();
+  if (s.includes("ETH")) return ["ETH", "ETHUSDT", "ETH-USD", "ETHUSD"];
+  if (s.includes("SOL")) return ["SOL", "SOLUSDT", "SOL-USD", "SOLUSD"];
+  if (s.includes("XRP")) return ["XRP", "XRPUSDT", "XRP-USD", "XRPUSD"];
+  return ["BTC", "BTCUSDT", "BTC-USD", "XBTUSD"];
+}
+
+async function fetchJsonWithTimeout(url: string, timeoutMs = 3500): Promise<any | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const r = await fetch(url, { signal: controller.signal });
+    if (!r.ok) return null;
+    return await r.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchCoinbaseSpot(asset: string): Promise<number | null> {
+  const data = await fetchJsonWithTimeout(`https://api.coinbase.com/v2/prices/${asset}-USD/spot`);
+  const val = Number(data?.data?.amount);
+  return Number.isFinite(val) && val > 0 ? val : null;
+}
+
+async function fetchKrakenSpot(krakenPair: string): Promise<number | null> {
+  const data = await fetchJsonWithTimeout(`https://api.kraken.com/0/public/Ticker?pair=${encodeURIComponent(krakenPair)}`);
+  const res = data?.result;
+  if (res && typeof res === "object") {
+    const first = Object.values(res)[0] as any;
+    const val = Number(first?.c?.[0]);
+    return Number.isFinite(val) && val > 0 ? val : null;
+  }
+  return null;
+}
+
+async function fetchBitstampSpot(asset: string): Promise<number | null> {
+  const data = await fetchJsonWithTimeout(`https://www.bitstamp.net/api/v2/ticker/${asset.toLowerCase()}usd/`);
+  const val = Number(data?.last);
+  return Number.isFinite(val) && val > 0 ? val : null;
+}
+
+async function fetchGeminiSpot(asset: string): Promise<number | null> {
+  const data = await fetchJsonWithTimeout(`https://api.gemini.com/v1/pubticker/${asset.toLowerCase()}usd`);
+  const val = Number(data?.last);
+  return Number.isFinite(val) && val > 0 ? val : null;
+}
+
+function median(nums: number[]): number {
+  const sorted = [...nums].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 0) return (sorted[mid - 1] + sorted[mid]) / 2;
+  return sorted[mid];
+}
+
+export async function fetchCompositeUsdSpot(asset: string, krakenPair: string): Promise<[number | null, number]> {
+  const results = await Promise.all([
+    fetchCoinbaseSpot(asset),
+    fetchKrakenSpot(krakenPair),
+    fetchBitstampSpot(asset),
+    fetchGeminiSpot(asset),
+  ]);
+  const valid = results.filter((p): p is number => typeof p === "number" && p > 0);
+  if (!valid.length) return [null, 0];
+  return [median(valid), valid.length];
+}
+
+export async function fetchCandles1m(seriesTicker: string, limit = 45): Promise<[string, Candle[]]> {
+  const [asset, binanceSym, coinbasePair] = assetFromSeries(seriesTicker);
+
+  const cbRaw = await fetchJsonWithTimeout(
+    `https://api.exchange.coinbase.com/products/${coinbasePair}/candles?granularity=60`
+  );
+  if (Array.isArray(cbRaw) && cbRaw.length >= 20) {
+    const sorted = cbRaw.slice(0, limit).sort((a: any, b: any) => Number(a[0]) - Number(b[0]));
+    const candles: Candle[] = sorted.map((c: any) => ({
+      ts: Number(c[0]),
+      low: Number(c[1]),
+      high: Number(c[2]),
+      open: Number(c[3]),
+      close: Number(c[4]),
+      volume: Number(c[5]),
+    }));
+    return [asset, candles];
+  }
+
+  for (const url of BINANCE_ENDPOINTS) {
+    const bRaw = await fetchJsonWithTimeout(`${url}?symbol=${binanceSym}&interval=1m&limit=${limit}`);
+    if (Array.isArray(bRaw) && bRaw.length >= 20) {
+      const candles: Candle[] = bRaw.map((c: any) => ({
+        ts: Math.trunc(Number(c[0]) / 1000),
+        open: Number(c[1]),
+        high: Number(c[2]),
+        low: Number(c[3]),
+        close: Number(c[4]),
+        volume: Number(c[5]),
+      }));
+      return [asset, candles];
+    }
+  }
+
+  throw new Error(`No se pudieron obtener velas 1m para ${asset} desde Coinbase/Binance.`);
+}
+
+export function ema(values: number[], period: number): number {
+  if (!values.length) return 0;
+  const k = 2.0 / (period + 1);
+  let val = values[0];
+  for (let i = 1; i < values.length; i++) {
+    val = values[i] * k + val * (1 - k);
+  }
+  return val;
+}
+
+export function rsiCalc(closes: number[], period = 14): number {
+  if (closes.length < period + 1) return 50;
+  let avgGain = 0;
+  let avgLoss = 0;
+  for (let i = 1; i < closes.length; i++) {
+    const diff = closes[i] - closes[i - 1];
+    const g = Math.max(diff, 0);
+    const l = Math.max(-diff, 0);
+    if (i <= period) {
+      avgGain += g;
+      avgLoss += l;
+      if (i === period) {
+        avgGain /= period;
+        avgLoss /= period;
+      }
+    } else {
+      avgGain = (avgGain * (period - 1) + g) / period;
+      avgLoss = (avgLoss * (period - 1) + l) / period;
+    }
+  }
+  if (avgLoss === 0) return avgGain === 0 ? 50 : 100;
+  const rs = avgGain / avgLoss;
+  return 100 - 100 / (1 + rs);
+}
+
+export function atrPctCalc(candles: Candle[], period = 14): number {
+  if (candles.length < period + 1) return 0;
+  const trs: number[] = [];
+  for (let i = 1; i < candles.length; i++) {
+    const h = candles[i].high;
+    const l = candles[i].low;
+    const pc = candles[i - 1].close;
+    trs.push(Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc)));
+  }
+  const slice = trs.slice(-period);
+  const atr = slice.reduce((a, b) => a + b, 0) / period;
+  const price = candles[candles.length - 1].close;
+  return price > 0 ? (atr / price) * 100 : 0;
+}
+
+export function bollingerCalc(closes: number[], period = 20, mult = 2.0): [number, number, number, number] {
+  const window = closes.length >= period ? closes.slice(-period) : closes;
+  const mid = window.reduce((a, b) => a + b, 0) / window.length;
+  const variance = window.reduce((a, x) => a + (x - mid) ** 2, 0) / window.length;
+  const std = Math.sqrt(variance);
+  const upper = mid + mult * std;
+  const lower = mid - mult * std;
+  const pos = upper === lower ? 50 : ((closes[closes.length - 1] - lower) / (upper - lower)) * 100;
+  return [lower, mid, upper, pos];
+}
+
+export function vwapAndVolume(candles: Candle[], windowSize = 20): [number, number] {
+  const recent = candles.length >= windowSize ? candles.slice(-windowSize) : candles;
+  let pvSum = 0;
+  let vSum = 0;
+  for (const c of recent) {
+    const tp = (c.high + c.low + c.close) / 3;
+    pvSum += tp * c.volume;
+    vSum += c.volume;
+  }
+  const vwap = vSum > 0 ? pvSum / vSum : recent[recent.length - 1].close;
+  const prevVols = recent.slice(0, -1).map((c) => c.volume);
+  const avgVol = prevVols.length ? prevVols.reduce((a, b) => a + b, 0) / prevVols.length : 1;
+  const curVol = recent[recent.length - 1].volume;
+  const volRatio = avgVol > 0 ? curVol / avgVol : 1;
+  return [vwap, volRatio];
+}
+
+export function binaryFairProbYes(
+  price: number,
+  targetPrice: number | null,
+  closes: number[],
+  minutesLeft: number,
+  yesIsAbove = true
+): number {
+  return calcProbGbmClassic(price, targetPrice, closes, minutesLeft, yesIsAbove);
+}
+
+export function kalshiTakerFeeCents(priceCents: number | null): number {
+  if (!priceCents || priceCents <= 0 || priceCents >= 100) return 0;
+  const p = priceCents / 100;
+  return Number((7 * p * (1 - p)).toFixed(2));
+}
+
+export function computeKellyContracts(
+  fairProb: number,
+  priceCents: number,
+  balanceUsd: number,
+  kellyFraction: number,
+  baseContracts: number,
+  maxDailySpendUsd: number,
+  remainingDailyUsd: number
+): number {
+  if (priceCents <= 1 || priceCents >= 99) return baseContracts;
+  const c = Math.min(0.99, (priceCents + kalshiTakerFeeCents(priceCents)) / 100);
+  const p = Math.max(0.01, Math.min(0.99, fairProb));
+  if (p <= c) return 0;
+
+  const fullKelly = (p - c) / (1 - c);
+  const frac = Math.max(0.05, Math.min(0.5, Number(kellyFraction || 0.25)));
+  const betFraction = Math.min(fullKelly * frac, 0.12);
+
+  const usableBankroll = balanceUsd && balanceUsd > 0 ? balanceUsd : maxDailySpendUsd;
+  const targetUsd = Math.min(usableBankroll * betFraction, remainingDailyUsd);
+  let contracts = Math.floor(targetUsd / c);
+  if (contracts < 1) {
+    contracts = remainingDailyUsd >= c ? 1 : 0;
+  }
+  return Math.min(contracts, Math.max(baseContracts, 1));
+}
+
+export function phaseTpSl(cfg: Partial<BotConfig>, minutesLeft: number): [number, number, string] {
+  const baseTp = Math.max(0, Math.trunc(Number(cfg.tp_cents || 0)));
+  const baseSl = Math.max(0, Math.trunc(Number(cfg.sl_cents || 0)));
+  const mLeft = Number(minutesLeft || 0);
+  if (mLeft <= 2.5) {
+    return [baseTp > 0 ? Math.min(baseTp, 9) : 0, baseSl > 0 ? Math.min(baseSl, 9) : 0, "FINAL (<=2.5m)"];
+  }
+  if (mLeft > 11.5) {
+    return [baseTp > 0 ? Math.min(baseTp, 12) : 0, baseSl > 0 ? Math.min(baseSl, 10) : 0, "APERTURA (>11.5m)"];
+  }
+  return [baseTp > 0 ? Math.max(baseTp, 18) : 0, baseSl > 0 ? Math.max(baseSl, 16) : 0, "MEDIA (2.5m-11.5m)"];
+}
+
+export function preRoundContext(candles: Candle[], closes: number[]) {
+  const price = closes[closes.length - 1];
+  const ema20 = ema(closes, 20);
+  const ema50 = ema(closes, 50);
+  const [vwap60] = vwapAndVolume(candles, Math.min(60, candles.length));
+  const c30 = closes.length >= 31 ? closes[closes.length - 31] : closes[0];
+  const chg30m = c30 ? ((price - c30) / c30) * 100 : 0;
+
+  let bullPts = 0;
+  let bearPts = 0;
+  if (ema20 > ema50) bullPts += 35;
+  else if (ema20 < ema50) bearPts += 35;
+
+  if (price > vwap60) bullPts += 35;
+  else if (price < vwap60) bearPts += 35;
+
+  if (chg30m >= 0.1) bullPts += 30;
+  else if (chg30m <= -0.1) bearPts += 30;
+
+  let bias: "yes" | "no" | "wait" = "wait";
+  let label = "INDECISO";
+  let score = Math.max(bullPts, bearPts);
+  if (bullPts >= 70) {
+    bias = "yes";
+    label = "ALCISTA";
+    score = bullPts;
+  } else if (bearPts >= 70) {
+    bias = "no";
+    label = "BAJISTA";
+    score = bearPts;
+  }
+
+  return { bias, label, score, vwap_60: vwap60, chg_30m: chg30m };
+}
+
+function roundTo(val: number, dec: number): number {
+  const f = Math.pow(10, dec);
+  return Math.round(val * f) / f;
+}
+
+export async function analyzeMarket(params: {
+  series_ticker: string;
+  ticker?: string;
+  cfg: BotConfig;
+  target_price: number | null;
+  yes_is_above: boolean | null;
+  minutes_left: number;
+  yes_ask: number | null;
+  no_ask: number | null;
+  yes_bid: number | null;
+  no_bid: number | null;
+  balance_usd: number | null;
+  remaining_daily_usd: number;
+  open_position?: { side: string; entry_cents: number; contracts: number } | null;
+}) {
+  const {
+    series_ticker,
+    ticker = "",
+    cfg,
+    target_price,
+    yes_is_above,
+    minutes_left,
+    yes_ask,
+    no_ask,
+    yes_bid,
+    no_bid,
+    balance_usd,
+    remaining_daily_usd,
+    open_position = null,
+  } = params;
+
+  const [asset, , , krakenPair] = assetFromSeries(series_ticker);
+  const [[, candles], [compositePrice, sourcesCount]] = await Promise.all([
+    fetchCandles1m(series_ticker, 60),
+    fetchCompositeUsdSpot(asset, krakenPair),
+  ]);
+
+  if (compositePrice && compositePrice > 0) {
+    const last = candles[candles.length - 1];
+    last.high = Math.max(last.high, compositePrice);
+    last.low = Math.min(last.low, compositePrice);
+  }
+
+  const closes = candles.map((c) => c.close);
+  const price = compositePrice && compositePrice > 0 ? compositePrice : closes[closes.length - 1];
+
+  const ema5 = ema(closes.slice(-20), 5);
+  const ema15 = ema(closes.slice(-30), 15);
+  const rsi = rsiCalc(closes, 14);
+  const atrPct = atrPctCalc(candles, 14);
+  const [, , , bbPos] = bollingerCalc(closes, 20, 2.0);
+  const [vwap, volRatio] = vwapAndVolume(candles, 20);
+
+  const c3 = closes.length >= 4 ? closes[closes.length - 4] : closes[0];
+  const c15 = closes.length >= 16 ? closes[closes.length - 16] : closes[0];
+  const chg3m = c3 ? ((price - c3) / c3) * 100 : 0;
+  const chg15m = c15 ? ((price - c15) / c15) * 100 : 0;
+
+  const probModels = computeAllProbModels({
+    price,
+    targetPrice: target_price,
+    candles,
+    minutesLeft: minutes_left,
+    yesIsAbove: yes_is_above !== false,
+    ema5,
+    ema15,
+    vwap,
+    rsi,
+    atrPct,
+    bbPos,
+    chg3mPct: chg3m,
+    chg15mPct: chg15m,
+    yesAsk: yes_ask,
+    yesBid: yes_bid,
+    noAsk: no_ask,
+    noBid: no_bid,
+    activeModel: cfg.prob_model || "ensemble",
+  });
+
+  const fairProbYes = yes_is_above !== null ? probModels.fair_prob_yes : 0.5;
+  const fairYesCents = roundTo(fairProbYes * 100, 1);
+  const fairNoCents = roundTo((1 - fairProbYes) * 100, 1);
+
+  const feeYes = yes_ask ? kalshiTakerFeeCents(yes_ask) : 0;
+  const feeNo = no_ask ? kalshiTakerFeeCents(no_ask) : 0;
+  const edgeYes = yes_ask ? roundTo(fairYesCents - yes_ask - feeYes, 1) : 0;
+  const edgeNo = no_ask ? roundTo(fairNoCents - no_ask - feeNo, 1) : 0;
+
+  const spreadYes = yes_ask !== null && yes_bid !== null ? yes_ask - yes_bid : 0;
+  const spreadNo = no_ask !== null && no_bid !== null ? no_ask - no_bid : 0;
+  const spreadCents = yes_bid !== null && no_bid !== null ? Math.max(0, spreadYes, spreadNo) : 0;
+
+  const emaGapPct = ema15 ? ((ema5 - ema15) / ema15) * 100 : 0;
+  let regime = "RANGO LATERAL";
+  if (Math.abs(emaGapPct) >= 0.08 || Math.abs(chg15m) >= 0.35) {
+    regime = emaGapPct > 0 ? "TENDENCIA ALCISTA" : "TENDENCIA BAJISTA";
+  } else if (atrPct < Number(cfg.min_atr_pct ?? 0.04)) {
+    regime = "MERCADO MUERTO";
+  }
+
+  const [phTp, phSl, phLbl] = phaseTpSl(cfg, minutes_left);
+
+  if (!target_price) {
+    const pDec0 = price < 10 ? 4 : 2;
+    return {
+      asset,
+      price: roundTo(price, pDec0),
+      ema5: roundTo(ema5, pDec0),
+      ema15: roundTo(ema15, pDec0),
+      rsi: roundTo(rsi, 1),
+      chg_3m_pct: roundTo(chg3m, 2),
+      chg_15m_pct: roundTo(chg15m, 2),
+      decision: "wait" as "yes" | "no" | "wait",
+      target_price: null,
+      reason: "Sin precio objetivo (strike) en el mercado: no se puede calcular ventaja sin target.",
+      fair_yes_cents: 50.0,
+      fair_no_cents: 50.0,
+      edge_yes_cents: 0.0,
+      edge_no_cents: 0.0,
+      atr_pct: roundTo(atrPct, 3),
+      bb_pos: roundTo(bbPos, 1),
+      vwap: roundTo(vwap, pDec0),
+      vol_ratio: roundTo(volRatio, 2),
+      regime,
+      confluence_score: 0,
+      spread_cents: spreadCents,
+      kelly_contracts: 0,
+      macro_60m_label: "INDECISO",
+      macro_60m_score: 0,
+      phase_tp_cents: phTp,
+      phase_sl_cents: phSl,
+      phase_label: phLbl,
+      prob_models: probModels,
+      ai_prediction: null as AiPrediction | null,
+      candles_tail: candles.slice(-12),
+    };
+  }
+
+  const ctx60m = preRoundContext(candles, closes);
+  const strategy = cfg.strategy_mode || "pro_context";
+  const rsiOb = Number(cfg.rsi_overbought ?? 72);
+  const rsiOs = Number(cfg.rsi_oversold ?? 28);
+  const minEdge = Number(cfg.min_edge_cents ?? 5);
+  const maxSpread = Math.trunc(Number(cfg.max_spread_cents ?? 6));
+  const minAtr = Number(cfg.min_atr_pct ?? 0.04);
+  const maxAtr = Number(cfg.max_atr_pct ?? 0.35);
+
+  let decision: "yes" | "no" | "wait" = "wait";
+  let reason = "";
+  let confluenceScore = 0;
+  let chosenProb = 0.5;
+  let chosenAsk: number | null = null;
+  let aiPrediction: AiPrediction | null = null;
+
+  if (strategy === "ai_gemini") {
+    const minAiConf = Math.max(40, Math.min(95, Math.trunc(Number(cfg.ai_min_confidence ?? 65))));
+    if (atrPct < minAtr) {
+      reason = `Gemini AI: mercado muerto (ATR=${atrPct.toFixed(3)}% < ${minAtr.toFixed(3)}%). Esperando actividad.`;
+    } else {
+      try {
+        aiPrediction = await runGeminiMarketPrediction({
+          ticker,
+          series_ticker,
+          asset,
+          spot_price: price,
+          target_price,
+          yes_is_above,
+          minutes_left,
+          yes_bid,
+          yes_ask,
+          no_bid,
+          no_ask,
+          spread_cents: spreadCents,
+          ema5,
+          ema15,
+          rsi,
+          atr_pct: atrPct,
+          bb_pos: bbPos,
+          vwap,
+          vol_ratio: volRatio,
+          chg_3m_pct: chg3m,
+          chg_15m_pct: chg15m,
+          regime,
+          macro_60m_label: ctx60m.label,
+          macro_60m_score: ctx60m.score,
+          prob_models: probModels,
+          recent_candles: candles.slice(-10),
+          open_position,
+        });
+
+        const aiDec = aiPrediction.decision;
+        confluenceScore = Math.max(0, Math.min(5, Math.round(aiPrediction.confidence / 20)));
+        if (aiDec === "yes" || aiDec === "no") {
+          if (aiPrediction.confidence < minAiConf) {
+            reason = `GEMINI AI (${aiPrediction.confidence}% < ${minAiConf}% mín): ${aiPrediction.reasoning}`;
+          } else {
+            decision = aiDec;
+            chosenProb = aiDec === "yes" ? aiPrediction.fair_prob_yes : 1 - aiPrediction.fair_prob_yes;
+            chosenAsk = aiDec === "yes" ? yes_ask : no_ask;
+            reason = `GEMINI AI (${aiPrediction.confidence}% conf · Fair ${(chosenProb * 100).toFixed(0)}¢) -> ${aiDec.toUpperCase()} | ${aiPrediction.reasoning}`;
+          }
+        } else {
+          reason = `GEMINI AI ESPERA (${aiPrediction.confidence}%): ${aiPrediction.reasoning}`;
+        }
+      } catch (aiErr: any) {
+        reason = `GEMINI AI ERROR: ${aiErr?.message || aiErr}`;
+      }
+    }
+  } else if (strategy === "manual") {
+    decision = (cfg.side as "yes" | "no") || "no";
+    chosenProb = decision === "yes" ? fairProbYes : 1 - fairProbYes;
+    chosenAsk = decision === "yes" ? yes_ask : no_ask;
+    reason = `Modo Manual activo -> lado fijo ${decision.toUpperCase()}`;
+  } else if (strategy === "round_winner") {
+    const preBias = ctx60m.bias;
+    if (atrPct < minAtr) {
+      reason = `Ronda 15m: volatilidad baja (ATR=${atrPct.toFixed(3)}% < ${minAtr.toFixed(3)}%). Esperando dirección clara.`;
+    } else if (preBias === "wait") {
+      reason = `Pre-Análisis 60m INDECISO (30m=${ctx60m.chg_30m >= 0 ? "+" : ""}${ctx60m.chg_30m.toFixed(2)}%, VWAP60=$${ctx60m.vwap_60.toFixed(0)}). Esperando sesgo claro.`;
+    } else {
+      const sideEdge = preBias === "yes" ? edgeYes : edgeNo;
+      const sideAsk = preBias === "yes" ? yes_ask : no_ask;
+      const sideSpread = preBias === "yes" ? spreadYes : spreadNo;
+      const sideProb = preBias === "yes" ? fairProbYes : 1 - fairProbYes;
+      const aboveTgt = price >= target_price;
+      const yesWinning = yes_is_above ? aboveTgt : !aboveTgt;
+      const onWinningSide = preBias === "yes" ? yesWinning : !yesWinning;
+      const exhausted = (preBias === "yes" && rsi >= 78) || (preBias === "no" && rsi <= 22);
+      const momOk = preBias === "yes" ? chg3m >= -0.02 : chg3m <= 0.02;
+
+      if (exhausted) {
+        reason = `Pre-Sesgo ${ctx60m.label} pero agotado (RSI=${rsi.toFixed(1)}). Evitando entrar en pico extremo.`;
+      } else if (sideSpread > maxSpread && sideSpread > 0) {
+        reason = `Ronda 15m: spread alto (${sideSpread}¢ > ${maxSpread}¢).`;
+      } else if (sideEdge < minEdge) {
+        reason = `Pre-Sesgo ${ctx60m.label} (${ctx60m.score}%) pero sin +EV suficiente (${sideEdge >= 0 ? "+" : ""}${sideEdge.toFixed(1)}¢ < +${minEdge.toFixed(0)}¢).`;
+      } else if (minutes_left < 7.0 && !(onWinningSide && momOk)) {
+        reason = `Confirmación tardía (${minutes_left.toFixed(1)}m): BTC aún no consolida del lado ${preBias.toUpperCase()} del Target.`;
+      } else {
+        decision = preBias;
+        chosenProb = sideProb;
+        chosenAsk = sideAsk;
+        confluenceScore = onWinningSide && momOk ? 4 : 3;
+        const phase = minutes_left < 7.0 ? "CONFIRMACIÓN" : "CONTINUACIÓN";
+        reason = `RONDA 15M [${phase}] PRE-SESGO ${ctx60m.label} (${ctx60m.score}%) -> ${preBias.toUpperCase()} | +EV +${sideEdge.toFixed(1)}¢, 30m ${ctx60m.chg_30m >= 0 ? "+" : ""}${ctx60m.chg_30m.toFixed(2)}%, VWAP60 $${ctx60m.vwap_60.toFixed(0)} | Fair ${(preBias === "yes" ? fairYesCents : fairNoCents).toFixed(0)}¢ vs Ask ${sideAsk}¢`;
+      }
+    }
+  } else if (strategy === "pro_context" || strategy === "pro_quant" || strategy === "copilot_manual") {
+    if (atrPct < minAtr) {
+      reason = `Volatilidad muy baja (ATR=${atrPct.toFixed(3)}% < ${minAtr.toFixed(3)}%). Mercado muerto, esperando movimiento.`;
+    } else {
+      const bestSide: "yes" | "no" = edgeYes >= edgeNo ? "yes" : "no";
+      const bestEdge = bestSide === "yes" ? edgeYes : edgeNo;
+      const bestAsk = bestSide === "yes" ? yes_ask : no_ask;
+      const bestSpread = bestSide === "yes" ? spreadYes : spreadNo;
+      const bestProb = bestSide === "yes" ? fairProbYes : 1 - fairProbYes;
+      const reasonsHit: string[] = [];
+
+      if (bestEdge >= minEdge) {
+        confluenceScore += 2;
+        reasonsHit.push(`+EV +${bestEdge.toFixed(1)}¢`);
+      }
+      if (bestSide === "yes" && (price >= vwap || ema5 > ema15)) {
+        confluenceScore += 1;
+        reasonsHit.push("Sobre VWAP/EMA");
+      } else if (bestSide === "no" && (price <= vwap || ema5 < ema15)) {
+        confluenceScore += 1;
+        reasonsHit.push("Bajo VWAP/EMA");
+      }
+      if (bestSide === "yes" && (rsi <= rsiOs || bbPos <= 18 || (regime === "TENDENCIA ALCISTA" && chg3m > 0.05))) {
+        confluenceScore += 1;
+        reasonsHit.push(`RSI ${rsi.toFixed(1)}/BB ${bbPos.toFixed(0)}%`);
+      } else if (bestSide === "no" && (rsi >= rsiOb || bbPos >= 82 || (regime === "TENDENCIA BAJISTA" && chg3m < -0.05))) {
+        confluenceScore += 1;
+        reasonsHit.push(`RSI ${rsi.toFixed(1)}/BB ${bbPos.toFixed(0)}%`);
+      }
+      if (volRatio >= 1.15) {
+        confluenceScore += 1;
+        reasonsHit.push(`Vol ${volRatio.toFixed(1)}x`);
+      }
+
+      let effectiveMinEdge = minEdge;
+      if (ctx60m.bias === bestSide) {
+        confluenceScore = Math.min(5, confluenceScore + 1);
+        reasonsHit.push(`Macro60m ${ctx60m.label}`);
+      } else if ((ctx60m.bias === "yes" || ctx60m.bias === "no") && ctx60m.bias !== bestSide) {
+        confluenceScore = Math.max(0, confluenceScore - 1);
+        effectiveMinEdge = minEdge + 2.0;
+        reasonsHit.push("Contra-Macro60m (-1)");
+      }
+
+      if (bestSpread > maxSpread && bestSpread > 0) {
+        reason = `Spread demasiado alto (${bestSpread}¢ > ${maxSpread}¢). Evitando sobreprecio.`;
+      } else if (bestEdge < effectiveMinEdge) {
+        reason = `Sin ventaja +EV suficiente (YES ${edgeYes >= 0 ? "+" : ""}${edgeYes.toFixed(1)}¢ / NO ${edgeNo >= 0 ? "+" : ""}${edgeNo.toFixed(1)}¢ < +${effectiveMinEdge.toFixed(0)}¢). Régimen: ${regime}.`;
+      } else if (confluenceScore < 3) {
+        reason = `Confluencia insuficiente (${confluenceScore}/5) para ${bestSide.toUpperCase()} (+EV ${bestEdge >= 0 ? "+" : ""}${bestEdge.toFixed(1)}¢, Régimen: ${regime}).`;
+      } else {
+        decision = bestSide;
+        chosenProb = bestProb;
+        chosenAsk = bestAsk;
+        reason = `CONFLUENCIA ${confluenceScore}/5 (${regime}) -> ${bestSide.toUpperCase()} | ${reasonsHit.join(", ")} | Fair ${(bestSide === "yes" ? fairYesCents : fairNoCents).toFixed(0)}¢ vs Ask ${bestAsk}¢`;
+      }
+    }
+  } else if (strategy === "smart_15m_automaton") {
+    const mLeft = Number(minutes_left || 0);
+    if (atrPct < minAtr) {
+      reason = `Autómata 15m: volatilidad baja (ATR=${atrPct.toFixed(3)}% < ${minAtr.toFixed(3)}%). Esperando movimiento.`;
+    } else if (mLeft > 11.5) {
+      reason = `Autómata 15m [Fase 1 · Apertura ${mLeft.toFixed(1)}m]: asentando strike y contexto de mercado.`;
+    } else if (mLeft <= 2.5) {
+      const preBias = ctx60m.bias;
+      if (preBias === "wait") {
+        reason = `Autómata 15m [Fase 3 · Cierre ${mLeft.toFixed(1)}m]: pre-sesgo 60m indeciso (30m=${ctx60m.chg_30m >= 0 ? "+" : ""}${ctx60m.chg_30m.toFixed(2)}%).`;
+      } else {
+        const sideEdge = preBias === "yes" ? edgeYes : edgeNo;
+        const sideAsk = preBias === "yes" ? yes_ask : no_ask;
+        const sideSpread = preBias === "yes" ? spreadYes : spreadNo;
+        const sideProb = preBias === "yes" ? fairProbYes : 1 - fairProbYes;
+        const exhausted = (preBias === "yes" && rsi >= 78) || (preBias === "no" && rsi <= 22);
+        if (exhausted) {
+          reason = `Autómata 15m [Fase 3 · Cierre ${mLeft.toFixed(1)}m]: sesgo ${ctx60m.label} agotado (RSI=${rsi.toFixed(1)}).`;
+        } else if (sideSpread > maxSpread && sideSpread > 0) {
+          reason = `Autómata 15m [Fase 3 · Cierre ${mLeft.toFixed(1)}m]: spread alto (${sideSpread}¢ > ${maxSpread}¢).`;
+        } else if (sideEdge < minEdge) {
+          reason = `Autómata 15m [Fase 3 · Cierre ${mLeft.toFixed(1)}m]: +EV insuficiente (${sideEdge >= 0 ? "+" : ""}${sideEdge.toFixed(1)}¢ < +${minEdge.toFixed(0)}¢).`;
+        } else {
+          decision = preBias;
+          chosenProb = sideProb;
+          chosenAsk = sideAsk;
+          confluenceScore = 4;
+          reason = `AUTÓMATA 15M [FASE 3 · CIERRE ${mLeft.toFixed(1)}m -> GANAR RONDA ${ctx60m.label}] -> ${preBias.toUpperCase()} | +EV +${sideEdge.toFixed(1)}¢, 30m ${ctx60m.chg_30m >= 0 ? "+" : ""}${ctx60m.chg_30m.toFixed(2)}%, VWAP60 $${ctx60m.vwap_60.toFixed(0)} | Fair ${(preBias === "yes" ? fairYesCents : fairNoCents).toFixed(0)}¢ vs Ask ${sideAsk}¢`;
+        }
+      }
+    } else {
+      const revYes = (rsi <= rsiOs || bbPos <= 18) && edgeYes >= minEdge && (spreadYes <= maxSpread || spreadYes === 0);
+      const revNo = (rsi >= rsiOb || bbPos >= 82) && edgeNo >= minEdge && (spreadNo <= maxSpread || spreadNo === 0);
+      const trendYes =
+        ema5 > ema15 &&
+        price > vwap &&
+        chg3m >= 0.05 &&
+        ctx60m.bias !== "no" &&
+        edgeYes >= minEdge &&
+        (spreadYes <= maxSpread || spreadYes === 0);
+      const trendNo =
+        ema5 < ema15 &&
+        price < vwap &&
+        chg3m <= -0.05 &&
+        ctx60m.bias !== "yes" &&
+        edgeNo >= minEdge &&
+        (spreadNo <= maxSpread || spreadNo === 0);
+
+      if (revYes && edgeYes >= edgeNo) {
+        decision = "yes";
+        chosenProb = fairProbYes;
+        chosenAsk = yes_ask;
+        confluenceScore = 4;
+        reason = `AUTÓMATA 15M [FASE 2 · REVERSIÓN UP ${mLeft.toFixed(1)}m] -> YES | +EV +${edgeYes.toFixed(1)}¢, RSI ${rsi.toFixed(1)}, BB ${bbPos.toFixed(0)}%`;
+      } else if (revNo && edgeNo > edgeYes) {
+        decision = "no";
+        chosenProb = 1 - fairProbYes;
+        chosenAsk = no_ask;
+        confluenceScore = 4;
+        reason = `AUTÓMATA 15M [FASE 2 · REVERSIÓN DOWN ${mLeft.toFixed(1)}m] -> NO | +EV +${edgeNo.toFixed(1)}¢, RSI ${rsi.toFixed(1)}, BB ${bbPos.toFixed(0)}%`;
+      } else if (trendYes && edgeYes >= edgeNo) {
+        decision = "yes";
+        chosenProb = fairProbYes;
+        chosenAsk = yes_ask;
+        confluenceScore = 3;
+        reason = `AUTÓMATA 15M [FASE 2 · TENDENCIA UP ${mLeft.toFixed(1)}m] -> YES | +EV +${edgeYes.toFixed(1)}¢, 3m ${chg3m >= 0 ? "+" : ""}${chg3m.toFixed(2)}%`;
+      } else if (trendNo && edgeNo > edgeYes) {
+        decision = "no";
+        chosenProb = 1 - fairProbYes;
+        chosenAsk = no_ask;
+        confluenceScore = 3;
+        reason = `AUTÓMATA 15M [FASE 2 · TENDENCIA DOWN ${mLeft.toFixed(1)}m] -> NO | +EV +${edgeNo.toFixed(1)}¢, 3m ${chg3m >= 0 ? "+" : ""}${chg3m.toFixed(2)}%`;
+      } else {
+        reason = `Autómata 15m [Fase 2 · ${mLeft.toFixed(1)}m]: esperando +EV y confluencia (YES ${edgeYes >= 0 ? "+" : ""}${edgeYes.toFixed(1)}¢ / NO ${edgeNo >= 0 ? "+" : ""}${edgeNo.toFixed(1)}¢, ${regime}).`;
+      }
+    }
+  } else if (strategy === "endgame_safe") {
+    const mLeft = Number(minutes_left || 0);
+    const secsLeft = Math.round(mLeft * 60);
+    if (mLeft > 0.95) {
+      reason = `Endgame Seguro: esperando ventana final (57s–31s). Faltan ${secsLeft}s.`;
+    } else if (mLeft < 0.52) {
+      reason = `Endgame Seguro: últimos ${secsLeft}s (<31s), bloqueado antes del cierre.`;
+    } else if (target_price && yes_is_above !== null) {
+      const distUsd = Math.abs(price - target_price);
+      const atrUsd = (Math.max(atrPct, 0.02) / 100) * price;
+      const minSafeDist = Math.max(3.0 * atrUsd, price * 0.0015);
+      const aboveTarget = price > target_price;
+      const winSide: "yes" | "no" = yes_is_above ? (aboveTarget ? "yes" : "no") : aboveTarget ? "no" : "yes";
+      const winAsk = winSide === "yes" ? yes_ask : no_ask;
+      const winEdge = winSide === "yes" ? edgeYes : edgeNo;
+      const winSpread = winSide === "yes" ? spreadYes : spreadNo;
+      const winProb = winSide === "yes" ? fairProbYes : 1 - fairProbYes;
+      const cMin = Math.trunc(Number(cfg.min_price_cents ?? 93));
+      const cMax = Math.trunc(Number(cfg.max_price_cents ?? 97));
+
+      if (distUsd < minSafeDist) {
+        reason = `Endgame Seguro (${secsLeft}s): ventaja insuficiente ($${distUsd.toFixed(2)} < $${minSafeDist.toFixed(2)} requeridos por 3x ATR).`;
+      } else if (winSpread > maxSpread && winSpread > 0) {
+        reason = `Endgame Seguro (${secsLeft}s): spread alto (${winSpread}¢ > ${maxSpread}¢).`;
+      } else if (winAsk === null || winAsk < cMin || winAsk > cMax) {
+        reason = `Endgame Seguro (${secsLeft}s): ${winSide.toUpperCase()} @ ${winAsk}¢ fuera de rango (${cMin}¢–${cMax}¢).`;
+      } else if (winEdge < minEdge) {
+        reason = `Endgame Seguro (${secsLeft}s): sin +EV neto (${winEdge >= 0 ? "+" : ""}${winEdge.toFixed(1)}¢ < +${minEdge.toFixed(0)}¢).`;
+      } else {
+        decision = winSide;
+        chosenProb = winProb;
+        chosenAsk = winAsk;
+        confluenceScore = 5;
+        reason = `ENDGAME SEGURO [${secsLeft}s] -> ${winSide.toUpperCase()} @ ${winAsk}¢ | Margen $${distUsd.toFixed(2)} (>= $${minSafeDist.toFixed(2)}) | +EV +${winEdge.toFixed(1)}¢`;
+      }
+    }
+  } else if (strategy === "chop_reversion") {
+    if (atrPct < minAtr) {
+      reason = `Caza-Latigazos: mercado muy quieto (ATR=${atrPct.toFixed(3)}% < ${minAtr.toFixed(3)}%). Esperando latigazo.`;
+    } else {
+      const spikeUp = (rsi >= rsiOb || bbPos >= 88) && (chg3m >= 0.12 || price > vwap * 1.0012);
+      const spikeDn = (rsi <= rsiOs || bbPos <= 12) && (chg3m <= -0.12 || price < vwap * 0.9988);
+      const cMinPx = Math.trunc(Number(cfg.min_price_cents ?? 15));
+      const cMaxPx = Math.trunc(Number(cfg.max_price_cents ?? 38));
+      if (spikeDn && edgeYes >= minEdge && (spreadYes <= maxSpread || spreadYes === 0)) {
+        if (yes_ask === null || yes_ask < cMinPx || yes_ask > cMaxPx) {
+          reason = `Caza-Latigazos: rebote UP detectado pero YES @ ${yes_ask}¢ fuera de rango (${cMinPx}¢–${cMaxPx}¢).`;
+        } else {
+          decision = "yes";
+          chosenProb = fairProbYes;
+          chosenAsk = yes_ask;
+          confluenceScore = 4;
+          reason = `CAZA-LATIGAZOS [REBOTE UP] -> YES @ ${yes_ask}¢ | +EV +${edgeYes.toFixed(1)}¢, RSI ${rsi.toFixed(1)}, BB ${bbPos.toFixed(0)}%, 3m ${chg3m >= 0 ? "+" : ""}${chg3m.toFixed(2)}%`;
+        }
+      } else if (spikeUp && edgeNo >= minEdge && (spreadNo <= maxSpread || spreadNo === 0)) {
+        if (no_ask === null || no_ask < cMinPx || no_ask > cMaxPx) {
+          reason = `Caza-Latigazos: rebote DOWN detectado pero NO @ ${no_ask}¢ fuera de rango (${cMinPx}¢–${cMaxPx}¢).`;
+        } else {
+          decision = "no";
+          chosenProb = 1 - fairProbYes;
+          chosenAsk = no_ask;
+          confluenceScore = 4;
+          reason = `CAZA-LATIGAZOS [REBOTE DOWN] -> NO @ ${no_ask}¢ | +EV +${edgeNo.toFixed(1)}¢, RSI ${rsi.toFixed(1)}, BB ${bbPos.toFixed(0)}%, 3m ${chg3m >= 0 ? "+" : ""}${chg3m.toFixed(2)}%`;
+        }
+      } else {
+        reason = `Caza-Latigazos: esperando extremo real para rebote (RSI=${rsi.toFixed(1)}, BB=${bbPos.toFixed(0)}%, 3m=${chg3m >= 0 ? "+" : ""}${chg3m.toFixed(2)}%, +EV Y:${edgeYes.toFixed(1)}¢/N:${edgeNo.toFixed(1)}¢).`;
+      }
+    }
+  } else if (strategy === "auto_reversion") {
+    if (rsi <= rsiOs && (chg3m <= -0.15 || bbPos <= 15)) {
+      decision = "yes";
+      chosenProb = fairProbYes;
+      chosenAsk = yes_ask;
+      reason = `Sobreventa fuerte (RSI=${rsi.toFixed(1)}, BB=${bbPos.toFixed(0)}%, 3m=${chg3m.toFixed(2)}%) -> Rebote UP`;
+    } else if (rsi >= rsiOb && (chg3m >= 0.15 || bbPos >= 85)) {
+      decision = "no";
+      chosenProb = 1 - fairProbYes;
+      chosenAsk = no_ask;
+      reason = `Sobrecompra fuerte (RSI=${rsi.toFixed(1)}, BB=${bbPos.toFixed(0)}%, 3m=${chg3m.toFixed(2)}%) -> Corrección DOWN`;
+    } else {
+      reason = `Sin extremo de reversión (RSI=${rsi.toFixed(1)}, BB=${bbPos.toFixed(0)}%, 3m=${chg3m.toFixed(2)}%)`;
+    }
+  } else if (strategy === "auto_trend") {
+    if (ema5 > ema15 && price > vwap && chg3m > 0.05) {
+      decision = "yes";
+      chosenProb = fairProbYes;
+      chosenAsk = yes_ask;
+      reason = `Tendencia alcista confirmada (EMA5>EMA15, >VWAP, 3m=${chg3m.toFixed(2)}%) -> UP`;
+    } else if (ema5 < ema15 && price < vwap && chg3m < -0.05) {
+      decision = "no";
+      chosenProb = 1 - fairProbYes;
+      chosenAsk = no_ask;
+      reason = `Tendencia bajista confirmada (EMA5<EMA15, <VWAP, 3m=${chg3m.toFixed(2)}%) -> DOWN`;
+    } else {
+      reason = `Sin tendencia clara (EMA5=${ema5.toFixed(1)}, EMA15=${ema15.toFixed(1)}, VWAP=${vwap.toFixed(1)})`;
+    }
+  } else {
+    if (rsi <= rsiOs && bbPos <= 20) {
+      decision = "yes";
+      chosenProb = fairProbYes;
+      chosenAsk = yes_ask;
+      reason = `Híbrido Reversión UP (RSI=${rsi.toFixed(1)}, BB=${bbPos.toFixed(0)}%)`;
+    } else if (rsi >= rsiOb && bbPos >= 80) {
+      decision = "no";
+      chosenProb = 1 - fairProbYes;
+      chosenAsk = no_ask;
+      reason = `Híbrido Reversión DOWN (RSI=${rsi.toFixed(1)}, BB=${bbPos.toFixed(0)}%)`;
+    } else if (ema5 > ema15 && chg3m > 0.08 && volRatio >= 1.1) {
+      decision = "yes";
+      chosenProb = fairProbYes;
+      chosenAsk = yes_ask;
+      reason = `Híbrido Tendencia UP (3m=${chg3m.toFixed(2)}%, Vol=${volRatio.toFixed(1)}x)`;
+    } else if (ema5 < ema15 && chg3m < -0.08 && volRatio >= 1.1) {
+      decision = "no";
+      chosenProb = 1 - fairProbYes;
+      chosenAsk = no_ask;
+      reason = `Híbrido Tendencia DOWN (3m=${chg3m.toFixed(2)}%, Vol=${volRatio.toFixed(1)}x)`;
+    } else {
+      reason = `Híbrido esperando señal (RSI=${rsi.toFixed(1)}, Régimen=${regime})`;
+    }
+  }
+
+  if ((strategy === "auto_trend" || strategy === "auto_hybrid") && (decision === "yes" || decision === "no")) {
+    if ((ctx60m.bias === "yes" || ctx60m.bias === "no") && ctx60m.bias !== decision && !(rsi <= rsiOs || rsi >= rsiOb)) {
+      decision = "wait";
+      reason = `Bloqueado por Macro 60m (${ctx60m.label} ${ctx60m.score}%): evitando entrar contra la tendencia horaria.`;
+    }
+  }
+
+  if (strategy !== "manual" && (decision === "yes" || decision === "no") && maxAtr > 0 && atrPct > maxAtr) {
+    decision = "wait";
+    reason = `Volatilidad extrema (ATR=${atrPct.toFixed(3)}% > ${maxAtr.toFixed(3)}%). Pausando entrada en vela brusca.`;
+  }
+
+  if ((decision === "yes" || decision === "no") && chosenAsk !== null) {
+    const selectedEdge = decision === "yes" ? edgeYes : edgeNo;
+    if (strategy !== "manual" && selectedEdge < minEdge) {
+      decision = "wait";
+      reason = `Señal descartada: edge estimado ${selectedEdge >= 0 ? "+" : ""}${selectedEdge.toFixed(1)}¢ por debajo del mínimo ${minEdge.toFixed(1)}¢.`;
+    }
+    const selectedSpread = decision === "yes" ? spreadYes : spreadNo;
+    if ((decision === "yes" || decision === "no") && selectedSpread > maxSpread) {
+      decision = "wait";
+      reason = `Señal descartada: spread ${selectedSpread}¢ supera ${maxSpread}¢.`;
+    }
+    if ((decision === "yes" || decision === "no") && strategy !== "manual" && strategy !== "copilot_manual") {
+      const cMinP = Math.trunc(Number(cfg.min_price_cents ?? 1));
+      const cMaxP = Math.trunc(Number(cfg.max_price_cents ?? 99));
+      if (chosenAsk < cMinP || chosenAsk > cMaxP) {
+        decision = "wait";
+        reason = `Señal descartada: Ask ${chosenAsk}¢ fuera de rango (${cMinP}¢–${cMaxP}¢).`;
+      }
+    }
+  }
+
+  if (!target_price || target_price <= 0 || yes_is_above === null) {
+    decision = "wait";
+    reason = "Strike o dirección YES (above/below) no verificable; se bloquea la entrada por seguridad.";
+  }
+  if (decision === "yes" && (yes_ask === null || yes_ask < 1 || yes_ask > 99)) {
+    decision = "wait";
+    reason = "Ask YES no disponible o inválido.";
+  }
+  if (decision === "no" && (no_ask === null || no_ask < 1 || no_ask > 99)) {
+    decision = "wait";
+    reason = "Ask NO no disponible o inválido.";
+  }
+
+  const baseContracts = Math.trunc(Number(cfg.contracts_per_trade ?? 1));
+  const useKelly = Boolean(Number(cfg.use_kelly ?? 1));
+  const kellyContracts =
+    useKelly && (decision === "yes" || decision === "no") && chosenAsk
+      ? computeKellyContracts(
+          chosenProb,
+          chosenAsk,
+          balance_usd || 0,
+          Number(cfg.kelly_fraction ?? 0.25),
+          baseContracts,
+          Number(cfg.max_daily_spend_usd ?? 25),
+          remaining_daily_usd
+        )
+      : baseContracts;
+
+  const srcTag = sourcesCount > 0 ? ` [BRTI ${sourcesCount}/4 USD]` : "";
+  const pDec = price < 10 ? 4 : 2;
+
+  return {
+    asset,
+    price: roundTo(price, pDec),
+    ema5: roundTo(ema5, pDec),
+    ema15: roundTo(ema15, pDec),
+    rsi: roundTo(rsi, 1),
+    chg_3m_pct: roundTo(chg3m, 2),
+    chg_15m_pct: roundTo(chg15m, 2),
+    decision,
+    target_price: target_price ? roundTo(target_price, pDec) : null,
+    reason: `${reason}${srcTag}`,
+    fair_yes_cents: fairYesCents,
+    fair_no_cents: fairNoCents,
+    edge_yes_cents: edgeYes,
+    edge_no_cents: edgeNo,
+    atr_pct: roundTo(atrPct, 3),
+    bb_pos: roundTo(bbPos, 1),
+    vwap: roundTo(vwap, pDec),
+    vol_ratio: roundTo(volRatio, 2),
+    regime,
+    confluence_score: confluenceScore,
+    spread_cents: spreadCents,
+    kelly_contracts: kellyContracts,
+    macro_60m_label: ctx60m.label,
+    macro_60m_score: ctx60m.score,
+    phase_tp_cents: phTp,
+    phase_sl_cents: phSl,
+    phase_label: phLbl,
+    prob_models: probModels,
+    ai_prediction: aiPrediction,
+    candles_tail: candles.slice(-12),
+  };
+}

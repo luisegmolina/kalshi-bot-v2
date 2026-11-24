@@ -1,0 +1,8 @@
+{
+  "name": "Kalshi Quant Pro",
+  "description": "Multi-user algorithmic trading terminal and quant analyzer for Kalshi 15-minute crypto markets.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

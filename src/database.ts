@@ -1,0 +1,802 @@
+import crypto from "crypto";
+import { buildAnalyticsSummary } from "./analytics.js";
+
+export interface User {
+  id: number;
+  email: string;
+  password_hash: string;
+  role: "admin" | "user";
+  is_active: number;
+  plan: string;
+  sub_expires_at: string | null;
+  created_at: string;
+}
+
+export interface BotConfig {
+  user_id: number;
+  mode: "demo" | "live";
+  api_key_id: string;
+  private_key_pem: string;
+  series_ticker: string;
+  strategy_mode: string;
+  side: "yes" | "no";
+  rsi_overbought: number;
+  rsi_oversold: number;
+  min_price_cents: number;
+  max_price_cents: number;
+  min_minutes_left: number;
+  max_minutes_left: number;
+  contracts_per_trade: number;
+  max_daily_spend_usd: number;
+  max_trades_per_market: number;
+  poll_interval_sec: number;
+  tp_cents: number;
+  sl_cents: number;
+  min_edge_cents: number;
+  max_spread_cents: number;
+  use_kelly: number;
+  kelly_fraction: number;
+  min_atr_pct: number;
+  max_atr_pct: number;
+  max_daily_loss_usd: number;
+  max_daily_profit_usd: number;
+  reentry_cooldown_sec: number;
+  maker_entry: number;
+  maker_timeout_sec: number;
+  trade_start_hour: number;
+  trade_end_hour: number;
+  auto_running: number;
+  settlements_since_ts: string;
+  prob_model: string;
+  ai_min_confidence: number;
+}
+
+export interface TradeRecord {
+  id: number;
+  user_id: number;
+  created_at: string;
+  mode: string;
+  ticker: string;
+  side: string;
+  contracts: number;
+  price_cents: number;
+  cost_usd: number;
+  client_order_id: string;
+  reason: string;
+  status: string;
+  pnl_usd: number;
+}
+
+export interface OpenPosition {
+  side: "yes" | "no";
+  entry_cents: number;
+  contracts: number;
+  tp_order_id?: string;
+  tp_price?: number;
+  tp_cents?: number;
+  sl_cents?: number;
+  trail_armed?: boolean;
+  be_armed?: boolean;
+  external?: boolean;
+  _sl_retries?: number;
+  _last_exit_warn_ts?: number;
+}
+
+export interface LogRecord {
+  id: number;
+  user_id: number;
+  created_at: string;
+  level: string;
+  message: string;
+}
+
+export interface PushSubscriptionRecord {
+  endpoint: string;
+  user_id: number;
+  p256dh: string;
+  auth: string;
+  created_at: string;
+}
+
+export interface AuditLogRecord {
+  id: number;
+  created_at: string;
+  actor_id: number | null;
+  actor_email: string;
+  action: string;
+  target: string;
+  details: string;
+  ip_address: string;
+}
+
+export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
+  mode: "demo",
+  api_key_id: "",
+  private_key_pem: "",
+  series_ticker: "KXBTC15M",
+  strategy_mode: "pro_context",
+  side: "no",
+  rsi_overbought: 72.0,
+  rsi_oversold: 28.0,
+  min_price_cents: 12,
+  max_price_cents: 75,
+  min_minutes_left: 2.0,
+  max_minutes_left: 12.0,
+  contracts_per_trade: 3,
+  max_daily_spend_usd: 25.0,
+  max_trades_per_market: 1,
+  poll_interval_sec: 5,
+  tp_cents: 15,
+  sl_cents: 0,
+  min_edge_cents: 5,
+  max_spread_cents: 6,
+  use_kelly: 1,
+  kelly_fraction: 0.25,
+  min_atr_pct: 0.04,
+  max_atr_pct: 0.35,
+  max_daily_loss_usd: 20.0,
+  max_daily_profit_usd: 0.0,
+  reentry_cooldown_sec: 60,
+  maker_entry: 0,
+  maker_timeout_sec: 12,
+  trade_start_hour: 0,
+  trade_end_hour: 23,
+  auto_running: 0,
+  settlements_since_ts: "",
+  prob_model: "ensemble",
+  ai_min_confidence: 65,
+};
+
+// In-memory store (migrated from SQLite for AI Studio ephemeral container)
+const usersMap = new Map<number, User>();
+const configsMap = new Map<number, BotConfig>();
+const tradesList: TradeRecord[] = [];
+const positionsMap = new Map<string, OpenPosition & { user_id: number; mode: string; ticker: string; updated_at: string }>();
+const logsList: LogRecord[] = [];
+const pushSubsMap = new Map<string, PushSubscriptionRecord>();
+const auditLogsList: AuditLogRecord[] = [];
+
+let nextUserId = 1;
+let nextTradeId = 1;
+let nextLogId = 1;
+let nextAuditId = 1;
+
+function getSecretKeyMaterial(): string {
+  return (
+    process.env.ENCRYPTION_KEY ||
+    process.env.SECRET_KEY ||
+    process.env.ADMIN_PASS ||
+    "kalshi-quant-pro-dev-secret-2026"
+  ).trim();
+}
+
+function getEncryptionKey(): Buffer {
+  return crypto.createHash("sha256").update(getSecretKeyMaterial()).digest();
+}
+
+export function encryptSecret(val: string): string {
+  if (!val || val.startsWith("enc::")) return val || "";
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", getEncryptionKey(), iv);
+  const enc = Buffer.concat([cipher.update(val, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `enc::${iv.toString("base64")}:${tag.toString("base64")}:${enc.toString("base64")}`;
+}
+
+export function decryptSecret(val: string): string {
+  if (!val) return "";
+  if (!val.startsWith("enc::")) return val;
+  try {
+    const rest = val.slice(5);
+    const [ivB64, tagB64, dataB64] = rest.split(":");
+    const iv = Buffer.from(ivB64, "base64");
+    const tag = Buffer.from(tagB64, "base64");
+    const data = Buffer.from(dataB64, "base64");
+    const decipher = crypto.createDecipheriv("aes-256-gcm", getEncryptionKey(), iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(data), decipher.final()]).toString("utf8");
+  } catch {
+    return "";
+  }
+}
+
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const dk = crypto.pbkdf2Sync(password, salt, 120_000, 32, "sha256").toString("hex");
+  return `pbkdf2$${salt}$${dk}`;
+}
+
+export function verifyPassword(password: string, stored: string): boolean {
+  try {
+    const parts = stored.split("$");
+    if (parts.length !== 3) return false;
+    const [, salt, expectedHex] = parts;
+    const dk = crypto.pbkdf2Sync(password, salt, 120_000, 32, "sha256").toString("hex");
+    const a = Buffer.from(dk, "hex");
+    const b = Buffer.from(expectedHex, "hex");
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+  } catch {
+    return false;
+  }
+}
+
+export function getAdminCredentials(): { adminUser: string; adminPass: string; isGeneratedFallback: boolean } {
+  const adminUser = (process.env.ADMIN_USER || "admin").trim().toLowerCase();
+  const envPass = (process.env.ADMIN_PASS || "").trim();
+  if (envPass.length >= 12) {
+    return { adminUser, adminPass: envPass, isGeneratedFallback: false };
+  }
+  return { adminUser, adminPass: "kalshi_admin_2026", isGeneratedFallback: true };
+}
+
+export function initDb(): void {
+  const { adminUser, adminPass } = getAdminCredentials();
+  const existingAdmin = Array.from(usersMap.values()).find((u) => u.role === "admin");
+  if (!existingAdmin) {
+    const now = new Date().toISOString();
+    usersMap.set(1, {
+      id: 1,
+      email: adminUser,
+      password_hash: hashPassword(adminPass),
+      role: "admin",
+      is_active: 1,
+      plan: "lifetime",
+      sub_expires_at: null,
+      created_at: now,
+    });
+    nextUserId = Math.max(nextUserId, 2);
+  }
+  if (!configsMap.has(1)) {
+    configsMap.set(1, { user_id: 1, ...DEFAULT_CONFIG });
+  }
+}
+
+// ================= USERS & SUBSCRIPTIONS =================
+
+export function createUser(
+  email: string,
+  password: string,
+  role: "admin" | "user" = "user",
+  plan = "pending",
+  days = 0
+): User | null {
+  const emailClean = (email || "").trim().toLowerCase();
+  if (!emailClean || !password || password.length < 8) return null;
+  for (const u of usersMap.values()) {
+    if (u.email.toLowerCase() === emailClean) return null;
+  }
+  const now = new Date();
+  const expires = days > 0 ? new Date(now.getTime() + days * 86400_000).toISOString() : null;
+  const uid = nextUserId++;
+  const user: User = {
+    id: uid,
+    email: emailClean,
+    password_hash: hashPassword(password),
+    role,
+    is_active: 1,
+    plan,
+    sub_expires_at: expires,
+    created_at: now.toISOString(),
+  };
+  usersMap.set(uid, user);
+  if (!configsMap.has(uid)) {
+    configsMap.set(uid, { user_id: uid, ...DEFAULT_CONFIG });
+  }
+  return { ...user };
+}
+
+export function authenticateUser(email: string, password: string): User | null {
+  const emailClean = (email || "").trim().toLowerCase();
+  for (const u of usersMap.values()) {
+    if (u.email.toLowerCase() === emailClean) {
+      if (verifyPassword(password, u.password_hash)) {
+        return { ...u };
+      }
+      return null;
+    }
+  }
+  return null;
+}
+
+export function getUserById(userId: number | null | undefined): User | null {
+  if (!userId) return null;
+  const u = usersMap.get(Number(userId));
+  return u ? { ...u } : null;
+}
+
+export function listUsers(): User[] {
+  return Array.from(usersMap.values())
+    .sort((a, b) => a.id - b.id)
+    .map((u) => ({ ...u }));
+}
+
+export function isSubscriptionActive(user: User | null): boolean {
+  if (!user || !Number(user.is_active || 0)) return false;
+  if (user.role === "admin" || user.plan === "lifetime") return true;
+  if (!user.sub_expires_at) return false;
+  const expMs = Date.parse(user.sub_expires_at);
+  return Number.isFinite(expMs) && expMs > Date.now();
+}
+
+export function subscriptionDaysLeft(user: User | null): number | null {
+  if (!user) return 0;
+  if (user.role === "admin" || user.plan === "lifetime") return null;
+  if (!user.sub_expires_at) return 0;
+  const expMs = Date.parse(user.sub_expires_at);
+  if (!Number.isFinite(expMs)) return 0;
+  const deltaSec = (expMs - Date.now()) / 1000;
+  return Math.max(0, Math.floor(deltaSec / 86400) + (deltaSec > 0 ? 1 : 0));
+}
+
+export function extendUserSubscription(userId: number, plan: string, days: number): void {
+  const u = usersMap.get(Number(userId));
+  if (!u) return;
+  const now = Date.now();
+  let base = now;
+  if (u.sub_expires_at) {
+    const cur = Date.parse(u.sub_expires_at);
+    if (Number.isFinite(cur) && cur > now) base = cur;
+  }
+  u.plan = plan;
+  u.sub_expires_at = plan === "lifetime" ? null : new Date(base + Number(days) * 86400_000).toISOString();
+  u.is_active = 1;
+}
+
+export function setUserActive(userId: number, active: boolean): void {
+  const u = usersMap.get(Number(userId));
+  if (u && u.role !== "admin") {
+    u.is_active = active ? 1 : 0;
+  }
+}
+
+// ================= CONFIG PER USER =================
+
+export function getConfig(userId = 1): BotConfig {
+  const uid = Number(userId);
+  let cfg = configsMap.get(uid);
+  if (!cfg) {
+    cfg = { user_id: uid, ...DEFAULT_CONFIG };
+    configsMap.set(uid, cfg);
+  }
+  return {
+    ...DEFAULT_CONFIG,
+    ...cfg,
+    user_id: uid,
+    private_key_pem: decryptSecret(String(cfg.private_key_pem || "")),
+  };
+}
+
+export function saveConfig(updates: Partial<BotConfig>, userId = 1): void {
+  const uid = Number(userId);
+  const existing = configsMap.get(uid) || { user_id: uid, ...DEFAULT_CONFIG };
+  const allowed = new Set(Object.keys(DEFAULT_CONFIG));
+  const next: BotConfig = { ...existing };
+  for (const [k, v] of Object.entries(updates)) {
+    if (!allowed.has(k) || v === undefined) continue;
+    if (k === "private_key_pem" && v) {
+      (next as any)[k] = encryptSecret(String(v));
+    } else {
+      (next as any)[k] = v;
+    }
+  }
+  configsMap.set(uid, next);
+}
+
+// ================= TIMEZONE & LOCAL DAY HELPERS =================
+
+export function getLocalDateInfo(date = new Date()): { dayKey: string; hour: number; tzName: string } {
+  const tzName = (process.env.BOT_TIMEZONE || "America/Chicago").trim();
+  try {
+    const fmt = new Intl.DateTimeFormat("en-CA", {
+      timeZone: tzName,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      hour12: false,
+    });
+    const parts = fmt.formatToParts(date);
+    const map: Record<string, string> = {};
+    for (const p of parts) map[p.type] = p.value;
+    const h = Number(map.hour || 0) % 24;
+    return { dayKey: `${map.year}-${map.month}-${map.day}`, hour: h, tzName };
+  } catch {
+    const iso = date.toISOString();
+    return { dayKey: iso.slice(0, 10), hour: date.getUTCHours(), tzName: "UTC" };
+  }
+}
+
+function isSameLocalDay(isoTs: string, targetDayKey: string): boolean {
+  const ms = Date.parse(isoTs);
+  if (!Number.isFinite(ms)) return false;
+  return getLocalDateInfo(new Date(ms)).dayKey === targetDayKey;
+}
+
+// ================= LOGS, TRADES & POSITIONS =================
+
+export function logEvent(level: string, message: string, userId = 1): void {
+  const uid = Number(userId);
+  logsList.push({
+    id: nextLogId++,
+    user_id: uid,
+    created_at: new Date().toISOString(),
+    level: level.toUpperCase(),
+    message,
+  });
+  // Cap at 400 logs per user
+  let count = 0;
+  for (let i = logsList.length - 1; i >= 0; i--) {
+    if (logsList[i].user_id === uid) {
+      count++;
+      if (count > 400) {
+        logsList.splice(i, 1);
+      }
+    }
+  }
+}
+
+function sendPhoneNotification(
+  mode: string,
+  ticker: string,
+  side: string,
+  contracts: number,
+  priceCents: number,
+  _costUsd: number,
+  reason: string,
+  userId = 1
+): void {
+  if (Number(userId) !== 1) return;
+  const topic = (process.env.NTFY_TOPIC || "").trim();
+  if (!topic) return;
+  const sideUp = String(side || "").toUpperCase();
+  const title = sideUp.includes("(TP)")
+    ? `TAKE PROFIT ${ticker}`
+    : sideUp.includes("(TRAIL)")
+      ? `TRAILING STOP ${ticker}`
+      : sideUp.includes("(BE)")
+        ? `BREAK-EVEN ${ticker}`
+        : sideUp.includes("(SL)")
+          ? `STOP LOSS ${ticker}`
+          : `COMPRA ${sideUp} ${ticker}`;
+  const body = `Modo: ${String(mode).toUpperCase()}\n${contracts} ct @ ${priceCents}c\n${reason}`;
+  fetch(`https://ntfy.sh/${topic}`, {
+    method: "POST",
+    headers: { Title: title },
+    body,
+  }).catch(() => {});
+}
+
+export function recordTrade(params: {
+  mode: string;
+  ticker: string;
+  side: string;
+  contracts: number;
+  price_cents: number;
+  cost_usd: number;
+  client_order_id?: string;
+  reason?: string;
+  status?: string;
+  pnl_usd?: number;
+  user_id?: number;
+}): void {
+  const uid = Number(params.user_id ?? 1);
+  const row: TradeRecord = {
+    id: nextTradeId++,
+    user_id: uid,
+    created_at: new Date().toISOString(),
+    mode: params.mode,
+    ticker: params.ticker,
+    side: params.side,
+    contracts: Math.trunc(params.contracts),
+    price_cents: Math.trunc(params.price_cents),
+    cost_usd: Number(Number(params.cost_usd || 0).toFixed(4)),
+    client_order_id: params.client_order_id || "",
+    reason: params.reason || "",
+    status: params.status || "placed",
+    pnl_usd: Number(Number(params.pnl_usd || 0).toFixed(4)),
+  };
+  tradesList.push(row);
+  sendPhoneNotification(params.mode, params.ticker, params.side, params.contracts, params.price_cents, params.cost_usd, params.reason || "", uid);
+}
+
+export function getRecentTrades(limit = 25, userId = 1, mode?: string): TradeRecord[] {
+  const uid = Number(userId);
+  const modeLower = mode ? mode.toLowerCase() : null;
+  const out: TradeRecord[] = [];
+  for (let i = tradesList.length - 1; i >= 0 && out.length < limit; i--) {
+    const t = tradesList[i];
+    if (t.user_id !== uid) continue;
+    if (modeLower && t.mode.toLowerCase() !== modeLower) continue;
+    out.push({ ...t });
+  }
+  return out;
+}
+
+export function getRecentLogs(limit = 40, userId = 1): LogRecord[] {
+  const uid = Number(userId);
+  const out: LogRecord[] = [];
+  for (let i = logsList.length - 1; i >= 0 && out.length < limit; i--) {
+    if (logsList[i].user_id === uid) {
+      out.push({ ...logsList[i] });
+    }
+  }
+  return out;
+}
+
+export function getTodaySpend(mode: string, userId = 1): number {
+  const uid = Number(userId);
+  const modeLower = mode.toLowerCase();
+  const { dayKey } = getLocalDateInfo();
+  let sum = 0;
+  for (const t of tradesList) {
+    if (t.user_id === uid && t.mode.toLowerCase() === modeLower && isSameLocalDay(t.created_at, dayKey)) {
+      sum += t.cost_usd;
+    }
+  }
+  return Number(sum.toFixed(2));
+}
+
+export function getMarketTradeCount(mode: string, ticker: string, userId = 1): number {
+  const uid = Number(userId);
+  const modeLower = mode.toLowerCase();
+  let cnt = 0;
+  for (const t of tradesList) {
+    if (t.user_id !== uid || t.mode.toLowerCase() !== modeLower || t.ticker !== ticker) continue;
+    const s = t.side.toUpperCase();
+    if (
+      s.includes("(TP)") ||
+      s.includes("(SL)") ||
+      s.includes("(BE)") ||
+      s.includes("(TRAIL)") ||
+      s.includes("(CLOSE)") ||
+      s.includes("(SETTLE")
+    ) {
+      continue;
+    }
+    cnt++;
+  }
+  return cnt;
+}
+
+function posKey(userId: number, mode: string, ticker: string): string {
+  return `${Number(userId)}::${mode}::${ticker}`;
+}
+
+export function getOpenPositions(mode: string, userId = 1): Record<string, OpenPosition> {
+  const uid = Number(userId);
+  const out: Record<string, OpenPosition> = {};
+  for (const p of positionsMap.values()) {
+    if (p.user_id === uid && p.mode === mode) {
+      const item: OpenPosition = {
+        side: p.side,
+        entry_cents: p.entry_cents,
+        contracts: p.contracts,
+        trail_armed: Boolean(p.trail_armed),
+        be_armed: Boolean(p.be_armed),
+        external: Boolean(p.external),
+      };
+      if (p.tp_order_id) item.tp_order_id = p.tp_order_id;
+      if (p.tp_price && p.tp_price > 0) item.tp_price = p.tp_price;
+      out[p.ticker] = item;
+    }
+  }
+  return out;
+}
+
+export function savePosition(
+  mode: string,
+  ticker: string,
+  side: "yes" | "no",
+  entryCents: number,
+  contracts: number,
+  opts: {
+    user_id?: number;
+    tp_order_id?: string;
+    tp_price?: number;
+    trail_armed?: boolean;
+    be_armed?: boolean;
+    is_external?: boolean;
+  } = {}
+): void {
+  const uid = Number(opts.user_id ?? 1);
+  positionsMap.set(posKey(uid, mode, ticker), {
+    user_id: uid,
+    mode,
+    ticker,
+    side,
+    entry_cents: Math.trunc(entryCents),
+    contracts: Math.trunc(contracts),
+    updated_at: new Date().toISOString(),
+    tp_order_id: opts.tp_order_id || "",
+    tp_price: opts.tp_price || 0,
+    trail_armed: Boolean(opts.trail_armed),
+    be_armed: Boolean(opts.be_armed),
+    external: Boolean(opts.is_external),
+  });
+}
+
+export function deletePosition(mode: string, ticker: string, userId = 1): void {
+  positionsMap.delete(posKey(Number(userId), mode, ticker));
+}
+
+export function clearLogs(userId = 1): void {
+  const uid = Number(userId);
+  for (let i = logsList.length - 1; i >= 0; i--) {
+    if (logsList[i].user_id === uid) logsList.splice(i, 1);
+  }
+}
+
+export function clearTrades(userId = 1, mode?: string): void {
+  const uid = Number(userId);
+  const modeLower = mode ? mode.toLowerCase() : null;
+  for (let i = tradesList.length - 1; i >= 0; i--) {
+    const t = tradesList[i];
+    if (t.user_id === uid && (!modeLower || t.mode.toLowerCase() === modeLower)) {
+      tradesList.splice(i, 1);
+    }
+  }
+  saveConfig({ settlements_since_ts: new Date().toISOString() }, uid);
+}
+
+export function savePushSubscription(endpoint: string, p256dh: string, auth: string, userId = 1): void {
+  pushSubsMap.set(endpoint, {
+    endpoint,
+    user_id: Number(userId),
+    p256dh,
+    auth,
+    created_at: new Date().toISOString(),
+  });
+}
+
+export function deletePushSubscription(endpoint: string): void {
+  pushSubsMap.delete(endpoint);
+}
+
+export function getPushSubscriptions(userId = 1): PushSubscriptionRecord[] {
+  const uid = Number(userId);
+  return Array.from(pushSubsMap.values()).filter((s) => s.user_id === uid);
+}
+
+export function sendSystemPushAlert(_title: string, _body: string, _userId = 1): void {
+  // Web push requires VAPID keys and external push service; no-op when unconfigured.
+}
+
+function extractPnlUsd(row: TradeRecord): number {
+  const val = Number(row.pnl_usd || 0);
+  if (val !== 0) return val;
+  const m = String(row.reason || "").match(/PnL[^+-]*([+-]?\d+(?:\.\d+)?)\s*USD/i);
+  return m ? Number(m[1]) : 0;
+}
+
+function isClosedSide(side: string): boolean {
+  const s = side.toUpperCase();
+  return (
+    s.includes("(TP)") ||
+    s.includes("(SL)") ||
+    s.includes("(BE)") ||
+    s.includes("(TRAIL)") ||
+    s.includes("(CLOSE)") ||
+    s.includes("(SETTLE")
+  );
+}
+
+export function getTodayRealizedPnl(mode: string, userId = 1): number {
+  const uid = Number(userId);
+  const modeLower = mode.toLowerCase();
+  const { dayKey } = getLocalDateInfo();
+  let sum = 0;
+  for (const r of tradesList) {
+    if (
+      r.user_id === uid &&
+      r.mode.toLowerCase() === modeLower &&
+      isSameLocalDay(r.created_at, dayKey) &&
+      isClosedSide(r.side)
+    ) {
+      sum += extractPnlUsd(r);
+    }
+  }
+  return Number(sum.toFixed(2));
+}
+
+export function hasSettlementRecorded(mode: string, ticker: string, userId = 1): boolean {
+  const uid = Number(userId);
+  const modeLower = mode.toLowerCase();
+  return tradesList.some(
+    (r) =>
+      r.user_id === uid &&
+      r.mode.toLowerCase() === modeLower &&
+      r.ticker === ticker &&
+      r.side.toUpperCase().includes("(SETTLE")
+  );
+}
+
+export function getTickerClosedPnl(mode: string, ticker: string, userId = 1): number {
+  const uid = Number(userId);
+  const modeLower = mode.toLowerCase();
+  let sum = 0;
+  for (const r of tradesList) {
+    if (r.user_id !== uid || r.mode.toLowerCase() !== modeLower || r.ticker !== ticker) continue;
+    const s = r.side.toUpperCase();
+    if (s.includes("(TP)") || s.includes("(SL)") || s.includes("(BE)") || s.includes("(TRAIL)") || s.includes("(CLOSE)")) {
+      sum += extractPnlUsd(r);
+    }
+  }
+  return Number(sum.toFixed(2));
+}
+
+export function getAllTradesForCsv(mode: string, limit = 2000, userId = 1): TradeRecord[] {
+  return getRecentTrades(limit, userId, mode);
+}
+
+export function getAnalyticsSummary(mode: string, userId = 1) {
+  return buildAnalyticsSummary(tradesList, mode, Number(userId));
+}
+
+// ================= AUDIT & USER MANAGEMENT =================
+
+export function recordAudit(
+  actorId: number | null,
+  actorEmail: string,
+  action: string,
+  target = "",
+  details = "",
+  ipAddress = ""
+): void {
+  auditLogsList.push({
+    id: nextAuditId++,
+    created_at: new Date().toISOString(),
+    actor_id: actorId,
+    actor_email: (actorEmail || "sistema").trim(),
+    action: action.toUpperCase().trim(),
+    target: String(target || ""),
+    details: String(details || ""),
+    ip_address: String(ipAddress || ""),
+  });
+  if (auditLogsList.length > 2000) {
+    auditLogsList.splice(0, auditLogsList.length - 2000);
+  }
+}
+
+export function getAuditLogs(limit = 150, search = ""): AuditLogRecord[] {
+  const q = (search || "").trim().toLowerCase();
+  const out: AuditLogRecord[] = [];
+  for (let i = auditLogsList.length - 1; i >= 0 && out.length < limit; i--) {
+    const a = auditLogsList[i];
+    if (q) {
+      const hay = `${a.actor_email} ${a.action} ${a.target} ${a.details} ${a.ip_address}`.toLowerCase();
+      if (!hay.includes(q)) continue;
+    }
+    out.push({ ...a });
+  }
+  return out;
+}
+
+export function resetUserPassword(userId: number, newPassword: string): boolean {
+  if (!newPassword || newPassword.trim().length < 8) return false;
+  const u = usersMap.get(Number(userId));
+  if (!u) return false;
+  u.password_hash = hashPassword(newPassword.trim());
+  return true;
+}
+
+export function deleteUserCompletely(userId: number): boolean {
+  const uid = Number(userId);
+  const u = usersMap.get(uid);
+  if (!u || u.role === "admin") return false;
+  for (const [k, p] of positionsMap.entries()) {
+    if (p.user_id === uid) positionsMap.delete(k);
+  }
+  for (let i = tradesList.length - 1; i >= 0; i--) {
+    if (tradesList[i].user_id === uid) tradesList.splice(i, 1);
+  }
+  for (let i = logsList.length - 1; i >= 0; i--) {
+    if (logsList[i].user_id === uid) logsList.splice(i, 1);
+  }
+  for (const [k, s] of pushSubsMap.entries()) {
+    if (s.user_id === uid) pushSubsMap.delete(k);
+  }
+  configsMap.delete(uid);
+  usersMap.delete(uid);
+  return true;
+}
