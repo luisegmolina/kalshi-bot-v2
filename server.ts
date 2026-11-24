@@ -9,6 +9,7 @@ import {
   clearLogs,
   clearTrades,
   createUser,
+  deleteCustomPreset,
   deletePosition,
   deletePushSubscription,
   deleteUserCompletely,
@@ -19,6 +20,8 @@ import {
   getAnalyticsSummary,
   getAuditLogs,
   getConfig,
+  getCustomPresetById,
+  getFilteredLogs,
   getOpenPositions,
   getRecentLogs,
   getRecentTrades,
@@ -26,26 +29,30 @@ import {
   getUserById,
   initDb,
   isSubscriptionActive,
+  listCustomPresets,
   listUsers,
   logEvent,
   recordAudit,
   recordTrade,
   resetUserPassword,
   saveConfig,
+  saveCustomPreset,
   savePosition,
   savePushSubscription,
+  sendTestPhoneNotification,
   setUserActive,
   subscriptionDaysLeft,
   type BotConfig,
   type User,
 } from "./src/database.js";
 import { botManager, calcNetClosePnlUsd, centsFromMarket, parseFillPriceCents } from "./src/botEngine.js";
-import { KalshiClient } from "./src/kalshiClient.js";
+import { KalshiClient, formatKalshiErrorMessage } from "./src/kalshiClient.js";
 import { runPresetsBacktest } from "./src/backtester.js";
 import { PRESETS_CFG, PRESET_KEYS } from "./src/presets.js";
 import { VALID_PROB_MODELS, computeAllProbModels, type ProbModelKey } from "./src/probModels.js";
 import { formatGeminiErrorMessage, runGeminiMarketPrediction, runGeminiStrategyAdvisor, type AiMarketContext } from "./src/aiTrader.js";
 import {
+  analyzeMarket,
   assetFromSeries,
   atrPctCalc,
   bollingerCalc,
@@ -162,6 +169,28 @@ app.get("/styles.css", (_req, res) => {
   res.setHeader("Content-Type", "text/css; charset=utf-8");
   res.setHeader("Cache-Control", "public, max-age=3600");
   res.sendFile(cssPath);
+});
+
+app.get(["/favicon.svg", "/favicon.ico", "/icon.svg"], (_req, res) => {
+  const iconPath = path.join(process.cwd(), "public", "favicon.svg");
+  if (!fs.existsSync(iconPath)) {
+    res.status(404).end();
+    return;
+  }
+  res.setHeader("Content-Type", "image/svg+xml; charset=utf-8");
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.sendFile(iconPath);
+});
+
+app.get("/manifest.json", (_req, res) => {
+  const manifestPath = path.join(process.cwd(), "public", "manifest.json");
+  if (!fs.existsSync(manifestPath)) {
+    res.status(404).end();
+    return;
+  }
+  res.setHeader("Content-Type", "application/manifest+json; charset=utf-8");
+  res.setHeader("Cache-Control", "public, max-age=3600");
+  res.sendFile(manifestPath);
 });
 
 app.get("/vendor/d3.min.js", (_req, res) => {
@@ -421,6 +450,10 @@ function authPage(title: string, action: string, btnText: string, altLink: strin
   return `<!DOCTYPE html>
 <html lang="es"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>${escHtml(title)} · Kalshi Quant Pro</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+<link rel="apple-touch-icon" href="/favicon.svg" />
+<link rel="manifest" href="/manifest.json" />
+<meta name="theme-color" content="#060911" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -428,8 +461,8 @@ function authPage(title: string, action: string, btnText: string, altLink: strin
 <body class="min-h-screen bg-[#060911] text-slate-100 flex items-center justify-center p-4 font-sans antialiased">
   <form method="post" action="${action}" class="w-full max-w-sm rounded-xl border border-white/10 bg-[#0b111e] p-6 space-y-5">
     <div class="flex items-center justify-between">
-      <div class="flex items-center gap-2">
-        <span class="inline-flex h-7 w-7 items-center justify-center rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 font-mono text-xs font-semibold">KQ</span>
+      <div class="flex items-center gap-2.5">
+        <img src="/favicon.svg" alt="Kalshi Quant Pro" class="h-7 w-7 rounded-md shrink-0" />
         <span class="text-xs font-semibold tracking-tight text-slate-300">Kalshi Quant Pro</span>
       </div>
       <button type="button" id="authLangBtn" onclick="_toggleAuthLang()" class="px-2.5 py-1 rounded-md bg-white/[0.04] hover:bg-white/[0.08] text-[11px] font-medium text-slate-300 border border-white/10 cursor-pointer">EN</button>
@@ -570,9 +603,9 @@ app.get("/admin", (req, res) => {
 
   let banner = "";
   if (flashOk) {
-    banner = `<div class="rounded-xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-200 px-4 py-2.5 text-xs font-medium">${escHtml(flashOk)}</div>`;
+    banner = `<div id="adminFlashBanner" class="flex items-center justify-between gap-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-200 px-4 py-2.5 text-xs font-medium shadow-lg transition-opacity duration-300"><span>${escHtml(flashOk)}</span><button type="button" onclick="this.parentElement.remove()" class="text-emerald-300/70 hover:text-white cursor-pointer">✕</button></div>`;
   } else if (flashErr) {
-    banner = `<div class="rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-200 px-4 py-2.5 text-xs font-medium">${escHtml(flashErr)}</div>`;
+    banner = `<div id="adminFlashBanner" class="flex items-center justify-between gap-3 rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-200 px-4 py-2.5 text-xs font-medium shadow-lg transition-opacity duration-300"><span>${escHtml(flashErr)}</span><button type="button" onclick="this.parentElement.remove()" class="text-rose-300/70 hover:text-white cursor-pointer">✕</button></div>`;
   }
 
   const rowsHtml = users.map((u) => {
@@ -612,6 +645,9 @@ app.get("/admin", (req, res) => {
   const html = `<!DOCTYPE html>
 <html lang="es"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Super Admin & Auditoría · Kalshi Quant Pro</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+<link rel="apple-touch-icon" href="/favicon.svg" />
+<link rel="manifest" href="/manifest.json" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -705,6 +741,18 @@ app.get("/admin", (req, res) => {
       document.getElementById("resetPassInput").value = out;
       navigator.clipboard?.writeText(out);
     }
+    (function autoDismissAdminFlash() {
+      const fb = document.getElementById("adminFlashBanner");
+      if (fb) {
+        try {
+          const u = new URL(window.location.href);
+          u.searchParams.delete("flash_ok");
+          u.searchParams.delete("flash_err");
+          window.history.replaceState({}, "", u.pathname + u.search);
+        } catch {}
+        setTimeout(() => { fb.style.opacity = "0"; setTimeout(() => fb.remove(), 320); }, 5000);
+      }
+    })();
   </script>
   ${ADMIN_I18N_SCRIPT}
 </body></html>`;
@@ -834,8 +882,8 @@ app.get("/", (req, res) => {
     market_info: b.lastMarketInfo,
     analysis: b.lastAnalysis,
     today_spend: getTodaySpend(cfg.mode, user.id),
-    trades: getRecentTrades(25, user.id, cfg.mode),
-    logs: getRecentLogs(40, user.id),
+    trades: getRecentTrades(60, user.id, cfg.mode),
+    logs: getRecentLogs(120, user.id),
     open_positions: Object.entries(b.openPositions),
     allow_live: process.env.ALLOW_LIVE_TRADING === "1",
     plan_monthly_price: (process.env.PLAN_MONTHLY_PRICE || "29").trim(),
@@ -846,12 +894,91 @@ app.get("/", (req, res) => {
     pay_whatsapp_url: (process.env.WHATSAPP_PAY_URL || "").trim(),
     presets_cfg: PRESETS_CFG,
     presets_json: JSON.stringify(PRESETS_CFG),
+    custom_presets: listCustomPresets(user.id),
+    custom_presets_json: JSON.stringify(listCustomPresets(user.id)),
   });
 });
 
 app.get("/api/presets", (req, res) => {
   getCurrentUser(req);
   res.json({ ok: true, keys: PRESET_KEYS, presets: PRESETS_CFG });
+});
+
+app.get("/api/custom-presets", (req, res) => {
+  const user = getCurrentUser(req);
+  res.json({ ok: true, presets: listCustomPresets(user.id) });
+});
+
+app.post("/api/custom-presets", (req, res) => {
+  const user = getCurrentUser(req);
+  const name = String(req.body?.name || "").trim();
+  const description = String(req.body?.description || "").trim();
+  if (name.length < 2 || name.length > 48) {
+    res.status(400).json({ ok: false, error: "El nombre del perfil debe tener entre 2 y 48 caracteres." });
+    return;
+  }
+  const currentCfg = getConfig(user.id);
+  const rawSettings =
+    req.body?.settings && typeof req.body.settings === "object"
+      ? req.body.settings
+      : req.body?.params && typeof req.body.params === "object"
+      ? req.body.params
+      : currentCfg;
+  const merged: Partial<BotConfig> = { ...currentCfg };
+  const numKeys: Array<keyof BotConfig> = [
+    "rsi_overbought", "rsi_oversold", "min_price_cents", "max_price_cents", "min_minutes_left",
+    "max_minutes_left", "contracts_per_trade", "max_daily_spend_usd", "max_trades_per_market",
+    "poll_interval_sec", "tp_cents", "sl_cents", "min_edge_cents", "max_spread_cents",
+    "use_kelly", "kelly_fraction", "min_atr_pct", "max_atr_pct", "max_daily_loss_usd",
+    "max_daily_profit_usd", "reentry_cooldown_sec", "maker_entry", "maker_timeout_sec",
+    "trade_start_hour", "trade_end_hour", "ai_min_confidence",
+  ];
+  for (const k of numKeys) {
+    if (rawSettings[k] !== undefined && rawSettings[k] !== "") {
+      const n = Number(rawSettings[k]);
+      if (Number.isFinite(n)) (merged as any)[k] = n;
+    }
+  }
+  if (rawSettings.series_ticker) merged.series_ticker = String(rawSettings.series_ticker).trim().toUpperCase();
+  if (rawSettings.strategy_mode) merged.strategy_mode = String(rawSettings.strategy_mode).trim();
+  const pmCandidate = String(rawSettings.prob_model || "");
+  if (pmCandidate && VALID_PROB_MODELS.has(pmCandidate as any)) {
+    merged.prob_model = pmCandidate;
+  }
+  if (rawSettings.side === "yes" || rawSettings.side === "no") merged.side = rawSettings.side;
+
+  const saved = saveCustomPreset(user.id, name, description, merged);
+  logEvent("INFO", `Configuración personalizada guardada: "${saved.name}" (${saved.settings.strategy_mode || currentCfg.strategy_mode} · ${saved.settings.prob_model || currentCfg.prob_model}).`, user.id);
+  recordAudit(user.id, user.email, "CUSTOM_PRESET_SAVE", saved.name, `ID #${saved.id}`, clientIp(req));
+  res.json({ ok: true, preset: saved, presets: listCustomPresets(user.id) });
+});
+
+app.post("/api/custom-presets/:id/apply", (req, res) => {
+  const user = getCurrentUser(req);
+  const preset = getCustomPresetById(Number(req.params.id), user.id);
+  if (!preset) {
+    res.status(404).json({ ok: false, error: "Configuración personalizada no encontrada." });
+    return;
+  }
+  saveConfig(preset.settings, user.id);
+  COPILOT_CACHE.delete(user.id);
+  const b = botManager.getBot(user.id);
+  b.lastAnalysis = null;
+  logEvent("INFO", `Perfil personalizado activado: "${preset.name}" (${preset.settings.strategy_mode || ""} · ${preset.settings.prob_model || ""}).`, user.id);
+  recordAudit(user.id, user.email, "CUSTOM_PRESET_APPLY", preset.name, `ID #${preset.id}`, clientIp(req));
+  res.json({ ok: true, preset, config: getConfig(user.id) });
+});
+
+app.delete("/api/custom-presets/:id", (req, res) => {
+  const user = getCurrentUser(req);
+  const preset = getCustomPresetById(Number(req.params.id), user.id);
+  if (!preset) {
+    res.status(404).json({ ok: false, error: "Configuración personalizada no encontrada." });
+    return;
+  }
+  deleteCustomPreset(preset.id, user.id);
+  recordAudit(user.id, user.email, "CUSTOM_PRESET_DELETE", preset.name, `ID #${preset.id}`, clientIp(req));
+  res.json({ ok: true, presets: listCustomPresets(user.id) });
 });
 
 app.post("/api/presets/apply", (req, res) => {
@@ -896,19 +1023,74 @@ app.post("/api/presets/apply", (req, res) => {
   res.json({ ok: true, preset_key: key, label: preset.label, config: getConfig(user.id) });
 });
 
-app.get("/api/live", (req, res) => {
+const PREVIEW_ANALYSIS_CACHE = new Map<string, { ts: number; data: any }>();
+
+async function getLiveAnalysisSnapshot(uid: number, cfg: BotConfig, b: ReturnType<typeof botManager.getBot>) {
+  if (b.running && b.lastAnalysis) return b.lastAnalysis;
+  const series = (cfg.series_ticker || "KXBTC15M").trim().toUpperCase();
+  const cacheKey = `${uid}::${series}::${cfg.strategy_mode}::${cfg.prob_model}::${cfg.min_edge_cents}`;
+  const now = Date.now();
+  const cached = PREVIEW_ANALYSIS_CACHE.get(cacheKey);
+  if (cached && now - cached.ts < 6000) return cached.data;
+
+  try {
+    const cop = COPILOT_CACHE.get(uid)?.data;
+    const snap = cop && cop.series === series ? cop : await fetchPublicKalshiSnapshot(series);
+    let minutesLeft = 7.5;
+    if (snap?.close_time) {
+      const remMs = Date.parse(snap.close_time) - now;
+      if (Number.isFinite(remMs) && remMs > 0) minutesLeft = Number((remMs / 60_000).toFixed(2));
+    }
+    const previewCfg: BotConfig = {
+      ...cfg,
+      strategy_mode: cfg.strategy_mode === "ai_gemini" || cfg.strategy_mode === "ai_quant_hybrid" ? "pro_context" : cfg.strategy_mode,
+    };
+    const todaySpend = getTodaySpend(cfg.mode, uid);
+    const analysis = await analyzeMarket({
+      series_ticker: series,
+      ticker: snap?.ticker || `${series}-LIVE`,
+      cfg: previewCfg,
+      target_price: snap?.target_price ?? null,
+      yes_is_above: true,
+      minutes_left: minutesLeft,
+      yes_ask: snap?.yes_ask ?? null,
+      no_ask: snap?.no_ask ?? null,
+      yes_bid: snap?.yes_bid ?? null,
+      no_bid: snap?.no_bid ?? null,
+      balance_usd: b.lastBalance ?? 100,
+      remaining_daily_usd: Math.max(0, Number(cfg.max_daily_spend_usd || 100) - todaySpend),
+      open_position: snap?.ticker ? b.openPositions[snap.ticker] || null : null,
+    });
+    const out = {
+      ...analysis,
+      minutes_left: minutesLeft,
+      yes_ask: snap?.yes_ask ?? null,
+      no_ask: snap?.no_ask ?? null,
+      yes_bid: snap?.yes_bid ?? null,
+      no_bid: snap?.no_bid ?? null,
+      preview_mode: !b.running,
+    };
+    PREVIEW_ANALYSIS_CACHE.set(cacheKey, { ts: now, data: out });
+    return out;
+  } catch {
+    return b.lastAnalysis || null;
+  }
+}
+
+app.get("/api/live", async (req, res) => {
   const user = getCurrentUser(req);
   const uid = user.id;
   const b = botManager.getBot(uid);
   const cfg = getConfig(uid);
+  const liveAnalysis = await getLiveAnalysisSnapshot(uid, cfg, b);
   res.json({
     running: b.running,
     balance: b.lastBalance,
     market_info: b.lastMarketInfo,
-    analysis: b.lastAnalysis,
+    analysis: liveAnalysis,
     today_spend: getTodaySpend(cfg.mode, uid),
-    trades: getRecentTrades(25, uid, cfg.mode),
-    logs: getRecentLogs(40, uid),
+    trades: getRecentTrades(60, uid, cfg.mode),
+    logs: getRecentLogs(150, uid),
     open_positions: Object.entries(b.openPositions).map(([ticker, v]) => ({ ticker, ...v })),
     market_data: b.lastMarketData,
     allow_live: process.env.ALLOW_LIVE_TRADING === "1",
@@ -920,15 +1102,27 @@ app.get("/api/live", (req, res) => {
     mode: cfg.mode,
     tp_cents:
       cfg.strategy_mode === "smart_15m_automaton"
-        ? Math.trunc(b.lastAnalysis?.phase_tp_cents ?? cfg.tp_cents ?? 0)
+        ? Math.trunc(liveAnalysis?.phase_tp_cents ?? cfg.tp_cents ?? 0)
         : Math.trunc(cfg.tp_cents ?? 0),
     sl_cents:
       cfg.strategy_mode === "smart_15m_automaton"
-        ? Math.trunc(b.lastAnalysis?.phase_sl_cents ?? cfg.sl_cents ?? 0)
+        ? Math.trunc(liveAnalysis?.phase_sl_cents ?? cfg.sl_cents ?? 0)
         : Math.trunc(cfg.sl_cents ?? 0),
     strategy_mode: cfg.strategy_mode || "pro_context",
     prob_model: cfg.prob_model || "ensemble",
     ai_min_confidence: cfg.ai_min_confidence ?? 65,
+    ntfy_configured: Boolean((cfg.ntfy_topic || "").trim() || (uid === 1 && (process.env.NTFY_TOPIC || "").trim())),
+    cfg_limits: {
+      min_edge_cents: Number(cfg.min_edge_cents ?? 6),
+      max_spread_cents: Number(cfg.max_spread_cents ?? 5),
+      min_minutes_left: Number(cfg.min_minutes_left ?? 2),
+      max_minutes_left: Number(cfg.max_minutes_left ?? 12.5),
+      min_atr_pct: Number(cfg.min_atr_pct ?? 0.04),
+      max_atr_pct: Number(cfg.max_atr_pct ?? 0.38),
+      min_price_cents: Number(cfg.min_price_cents ?? 22),
+      max_price_cents: Number(cfg.max_price_cents ?? 78),
+      max_daily_spend_usd: Number(cfg.max_daily_spend_usd ?? 100),
+    },
   });
 });
 
@@ -1029,6 +1223,8 @@ app.post("/config", (req, res) => {
 
   const current = getConfig(user.id);
   const seriesUpper = series_ticker.toUpperCase().trim();
+  const rawNtfy = String(b.ntfy_topic ?? current.ntfy_topic ?? "").trim();
+  const cleanNtfy = rawNtfy === "" ? "" : /^[a-zA-Z0-9_-]{3,64}$/.test(rawNtfy) ? rawNtfy : current.ntfy_topic || "";
   saveConfig(
     {
       tp_cents,
@@ -1064,6 +1260,7 @@ app.post("/config", (req, res) => {
       trade_end_hour,
       prob_model,
       ai_min_confidence: Math.trunc(ai_min_confidence),
+      ntfy_topic: cleanNtfy,
     },
     user.id
   );
@@ -1071,7 +1268,9 @@ app.post("/config", (req, res) => {
   COPILOT_CACHE.delete(user.id);
   const bCfg = botManager.getBot(user.id);
   if (current.mode !== mode) {
-    saveConfig({ settlements_since_ts: new Date().toISOString() }, user.id);
+    // Use 7-day lookback when switching mode so recent LIVE fills/settlements are imported instead of discarded
+    saveConfig({ settlements_since_ts: new Date(Date.now() - 7 * 86400_000).toISOString() }, user.id);
+    bCfg.lastSettlementSync = 0;
     if (bCfg.running) {
       bCfg.stop(`Bot detenido por cambio de modo (${current.mode} -> ${mode}).`);
     }
@@ -1262,10 +1461,41 @@ app.post("/api/position/update-tp", async (req, res) => {
   res.status(result.ok ? 200 : 400).json(result);
 });
 
-app.get("/api/analytics", (req, res) => {
+app.get("/api/analytics", async (req, res) => {
   const user = getCurrentUser(req);
   const cfg = getConfig(user.id);
-  res.json(getAnalyticsSummary(cfg.mode, user.id));
+  if (hasApiKeys(cfg)) {
+    try {
+      const b = botManager.getBot(user.id);
+      const client = b.getClient(cfg);
+      await b.syncKalshiHistory(client, cfg, false);
+    } catch {}
+  }
+  const summary = getAnalyticsSummary(cfg.mode, user.id);
+  res.json({
+    ...summary,
+    mode: cfg.mode,
+    trades: getRecentTrades(60, user.id, cfg.mode),
+  });
+});
+
+app.post("/api/trades/sync", async (req, res) => {
+  const user = getCurrentUser(req);
+  const cfg = getConfig(user.id);
+  if (!hasApiKeys(cfg)) {
+    res.status(400).json({ ok: false, error: "Configura tu API Key ID y Clave Privada PEM para sincronizar historial desde Kalshi." });
+    return;
+  }
+  try {
+    const b = botManager.getBot(user.id);
+    const client = b.getClient(cfg);
+    const synced = await b.syncKalshiHistory(client, cfg, true);
+    const trades = getRecentTrades(60, user.id, cfg.mode);
+    const analytics = getAnalyticsSummary(cfg.mode, user.id);
+    res.json({ ok: true, synced, mode: cfg.mode, trades, analytics });
+  } catch (e: any) {
+    res.status(400).json({ ok: false, error: formatKalshiErrorMessage(e) });
+  }
 });
 
 app.get("/api/export/trades.csv", (req, res) => {
@@ -1280,6 +1510,32 @@ app.get("/api/export/trades.csv", (req, res) => {
   res.setHeader("Content-Type", "text/csv; charset=utf-8");
   res.setHeader("Content-Disposition", `attachment; filename="kalshi_trades_${cfg.mode}.csv"`);
   res.status(200).send(lines.join("\n"));
+});
+
+app.get("/api/export/logs.csv", (req, res) => {
+  const user = getCurrentUser(req);
+  const level = String(req.query.level || "").trim().toUpperCase();
+  const q = String(req.query.q || "").trim();
+  const rows = getFilteredLogs(1000, user.id, level, q);
+  const cols = ["id", "created_at", "level", "message"];
+  const lines = [cols.join(",")];
+  for (const r of rows) {
+    lines.push(cols.map((c) => toCsvCell((r as any)[c])).join(","));
+  }
+  const suffix = level && level !== "ALL" ? `_${level.toLowerCase()}` : "";
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="kalshi_logs${suffix}.csv"`);
+  res.status(200).send(lines.join("\n"));
+});
+
+app.post("/api/alerts/test", async (req, res) => {
+  const user = getCurrentUser(req);
+  const topicOverride = req.body?.ntfy_topic !== undefined ? String(req.body.ntfy_topic).trim() : undefined;
+  if (topicOverride && /^[a-zA-Z0-9_-]{3,64}$/.test(topicOverride)) {
+    saveConfig({ ntfy_topic: topicOverride }, user.id);
+  }
+  const result = await sendTestPhoneNotification(user.id, topicOverride);
+  res.status(result.ok ? 200 : 400).json(result);
 });
 
 app.get("/api/push/vapid-key", (_req, res) => {
@@ -1308,7 +1564,13 @@ app.post("/api/push/unsubscribe", (req, res) => {
 const SW_JS = `self.addEventListener('push', function(event) {
   let data = { title: 'Kalshi Quant Pro', body: 'Nueva operación ejecutada', url: '/' };
   try { if (event.data) data = Object.assign(data, event.data.json()); } catch (_) {}
-  event.waitUntil(self.registration.showNotification(data.title, { body: data.body, data: { url: data.url || '/' } }));
+  event.waitUntil(self.registration.showNotification(data.title, {
+    body: data.body,
+    icon: '/favicon.svg',
+    badge: '/favicon.svg',
+    vibrate: [140, 60, 140],
+    data: { url: data.url || '/' }
+  }));
 });
 self.addEventListener('notificationclick', function(event) {
   event.notification.close();
@@ -1341,11 +1603,7 @@ app.post("/api/test-connection", async (req, res) => {
     const balance = await client.getBalance();
     res.json({ ok: true, mode, balance });
   } catch (e: any) {
-    let err = e?.message || String(e);
-    if (err.includes("401") || err.includes("403")) {
-      err = `Kalshi rechazó las credenciales en modo ${mode.toUpperCase()}. Verifica que tus llaves correspondan a ${mode.toUpperCase()}.`;
-    }
-    res.status(400).json({ ok: false, error: err });
+    res.status(400).json({ ok: false, error: formatKalshiErrorMessage(e) });
   }
 });
 
@@ -1990,7 +2248,7 @@ app.post("/api/manual/order", async (req, res) => {
       kalshi_ms: orderRes.latency_ms,
     });
   } catch (e: any) {
-    res.status(400).json({ ok: false, error: e?.message || String(e), latency_ms: Date.now() - t0 });
+    res.status(400).json({ ok: false, error: formatKalshiErrorMessage(e), latency_ms: Date.now() - t0 });
   }
 });
 
@@ -2068,7 +2326,7 @@ app.post("/api/manual/amend-order", async (req, res) => {
       kalshi_ms: result.latency_ms,
     });
   } catch (e: any) {
-    res.status(400).json({ ok: false, error: e?.message || String(e), latency_ms: Date.now() - t0 });
+    res.status(400).json({ ok: false, error: formatKalshiErrorMessage(e), latency_ms: Date.now() - t0 });
   }
 });
 
@@ -2113,7 +2371,7 @@ app.post("/api/manual/cancel-order", async (req, res) => {
     logEvent("INFO", `Orden cancelada en Kalshi (${oid.slice(0, 10)}... · ${cancelRes.latency_ms}ms)`, user.id);
     res.json({ ok: true, latency_ms: totalMs, kalshi_ms: cancelRes.latency_ms });
   } catch (e: any) {
-    res.status(400).json({ ok: false, error: e?.message || String(e), latency_ms: Date.now() - t0 });
+    res.status(400).json({ ok: false, error: formatKalshiErrorMessage(e), latency_ms: Date.now() - t0 });
   }
 });
 
@@ -2147,7 +2405,7 @@ app.post("/api/manual/cancel-all", async (req, res) => {
     logEvent("INFO", `Canceladas ${canceled} órdenes pendientes (${totalMs}ms)`, user.id);
     res.json({ ok: true, canceled, latency_ms: totalMs });
   } catch (e: any) {
-    res.status(400).json({ ok: false, error: e?.message || String(e), latency_ms: Date.now() - t0 });
+    res.status(400).json({ ok: false, error: formatKalshiErrorMessage(e), latency_ms: Date.now() - t0 });
   }
 });
 
@@ -2712,7 +2970,7 @@ app.post("/api/ai/trade", async (req, res) => {
       ok: false,
       executed: false,
       model: "gemini-4-hydrogen",
-      error: e?.message || String(e),
+      error: formatKalshiErrorMessage(formatGeminiErrorMessage(e)),
     });
   }
 });

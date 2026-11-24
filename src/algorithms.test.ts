@@ -14,7 +14,24 @@ import {
   rsiSeries,
   vwapSeries,
 } from "./marketAnalyzer.js";
-import { authenticateUser, decryptSecret, DEFAULT_CONFIG, encryptSecret, getAdminCredentials, initDb } from "./database.js";
+import {
+  authenticateUser,
+  clearLogs,
+  clearTrades,
+  decryptSecret,
+  DEFAULT_CONFIG,
+  deleteCustomPreset,
+  encryptSecret,
+  getAdminCredentials,
+  getFilteredLogs,
+  getRecentTrades,
+  hasTradeRefRecorded,
+  initDb,
+  listCustomPresets,
+  logEvent,
+  recordTrade,
+  saveCustomPreset,
+} from "./database.js";
 import { PRESETS_CFG, simulatePreset } from "./backtester.js";
 import { calcExitProtectionLevels, PRESET_KEYS } from "./presets.js";
 import { VALID_PROB_MODELS } from "./probModels.js";
@@ -191,4 +208,88 @@ test("kalshiMakerFeeCents is one-quarter of taker fee (rounded to 2 decimals)", 
   assert.ok(Math.abs(maker50 - taker50 / 4) < 0.01);
   assert.equal(kalshiMakerFeeCents(0), 0);
 });
+
+test("LIVE trade history preserves custom timestamps, deduplicates refs, and sorts newest first", () => {
+  const testUid = 987654;
+  clearTrades(testUid, "live");
+  recordTrade({
+    ticker: "KXBTC15M-OLD",
+    side: "yes",
+    contracts: 2,
+    price_cents: 45,
+    cost_usd: 0.9,
+    mode: "live",
+    client_order_id: "fill-001",
+    reason: "Kalshi fill",
+    created_at: "2026-11-20T10:00:00.000Z",
+    silent: true,
+    user_id: testUid,
+  });
+  recordTrade({
+    ticker: "KXBTC15M-NEW",
+    side: "yes (TP)",
+    contracts: 2,
+    price_cents: 60,
+    cost_usd: 0,
+    pnl_usd: 0.3,
+    mode: "live",
+    client_order_id: "fill-002",
+    reason: "Kalshi TP",
+    created_at: "2026-11-21T12:00:00.000Z",
+    silent: true,
+    user_id: testUid,
+  });
+
+  assert.equal(hasTradeRefRecorded("live", "fill-001", testUid), true);
+  assert.equal(hasTradeRefRecorded("live", "fill-missing", testUid), false);
+
+  const list = getRecentTrades(10, testUid, "live");
+  assert.equal(list.length, 2);
+  assert.equal(list[0].ticker, "KXBTC15M-NEW");
+  assert.equal(list[1].ticker, "KXBTC15M-OLD");
+  clearTrades(testUid, "live");
+});
+
+test("getFilteredLogs filters by level and search query accurately", () => {
+  const testUid = 987655;
+  clearLogs(testUid);
+  logEvent("INFO", "Escaneando KXBTC15M ronda", testUid);
+  logEvent("TRADE", "COMPRA 2x YES @ 44c KXBTC15M", testUid);
+  logEvent("ERROR", "Saldo insuficiente en Kalshi", testUid);
+
+  assert.equal(getFilteredLogs(50, testUid, "TRADE").length, 1);
+  assert.equal(getFilteredLogs(50, testUid, "ERROR").length, 1);
+  assert.equal(getFilteredLogs(50, testUid, "ALL", "kxbtc15m").length, 2);
+  assert.equal(getFilteredLogs(50, testUid, "TRADE", "saldo").length, 0);
+  clearLogs(testUid);
+});
+
+test("Custom named presets save, list, strip sensitive credentials, and delete cleanly", () => {
+  const testUid = 987656;
+  const saved = saveCustomPreset(
+    testUid,
+    "Mi BTC Noche",
+    "Edge 9c con TP 16c",
+    {
+      ...DEFAULT_CONFIG,
+      min_edge_cents: 9,
+      tp_cents: 16,
+      api_key_id: "SECRET_SHOULD_NOT_BE_SAVED",
+      private_key_pem: "PRIVATE_KEY_SHOULD_NOT_BE_SAVED",
+      mode: "live",
+    } as any
+  );
+  assert.ok(saved.id);
+  assert.equal(saved.name, "Mi BTC Noche");
+  assert.equal(saved.settings.min_edge_cents, 9);
+  assert.equal((saved.settings as any).api_key_id, undefined);
+  assert.equal((saved.settings as any).private_key_pem, undefined);
+  assert.equal((saved.settings as any).mode, undefined);
+
+  const all = listCustomPresets(testUid);
+  assert.ok(all.some((p) => p.id === saved.id));
+  assert.equal(deleteCustomPreset(saved.id, testUid), true);
+  assert.equal(listCustomPresets(testUid).some((p) => p.id === saved.id), false);
+});
+
 

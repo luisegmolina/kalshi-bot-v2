@@ -6,6 +6,7 @@ import {
   toEventBookOrder,
   parseRestingOrder,
   extractOrderFill,
+  formatKalshiErrorMessage,
 } from "./kalshiClient.js";
 
 const { privateKey } = crypto.generateKeyPairSync("rsa", {
@@ -241,4 +242,52 @@ describe("KalshiClient ultra-fast V2 endpoints", () => {
     assert.equal(calls.length, 3);
     assert.ok(calls[0].includes("/events/orders/batched"));
   });
+
+  it("extractOrderFill sums taker_fill_count + maker_fill_count and handles executed fallback", () => {
+    const splitFill = extractOrderFill(
+      {
+        order: {
+          order_id: "o-split",
+          taker_fill_count_fp: "2.00",
+          maker_fill_count_fp: "3.00",
+          remaining_count_fp: "0.00",
+          yes_price: 52,
+          status: "executed",
+        },
+      },
+      "yes",
+      52
+    );
+    assert.equal(splitFill.filled, 5);
+    assert.equal(splitFill.avg_price_cents, 52);
+
+    const execFallback = extractOrderFill(
+      {
+        order: {
+          order_id: "o-exec",
+          status: "executed",
+          initial_count_fp: "4.00",
+          remaining_count_fp: "0.00",
+        },
+      },
+      "yes",
+      60
+    );
+    assert.equal(execFallback.filled, 4);
+  });
+
+  it("formatKalshiErrorMessage converts raw HTTP/JSON Kalshi errors into clean Spanish messages", () => {
+    const e401 = formatKalshiErrorMessage('Kalshi HTTP 401: {"error":{"code":"unauthorized","message":"bad sig"}}');
+    assert.ok(e401.toLowerCase().includes("credenciales") || e401.toLowerCase().includes("api key"));
+
+    const eBal = formatKalshiErrorMessage('Kalshi HTTP 400: {"error":{"code":"insufficient_balance","message":"not enough cash"}}');
+    assert.ok(eBal.toLowerCase().includes("saldo insuficiente"));
+
+    const eClosed = formatKalshiErrorMessage('Kalshi HTTP 400: {"error":{"code":"market_closed","message":"Market is closed"}}');
+    assert.ok(eClosed.toLowerCase().includes("cerró") || eClosed.toLowerCase().includes("cerrado"));
+
+    const e429 = formatKalshiErrorMessage("Kalshi HTTP 429: too many requests");
+    assert.ok(e429.toLowerCase().includes("peticiones") || e429.includes("429"));
+  });
 });
+

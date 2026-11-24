@@ -9,6 +9,7 @@ import {
   getTodaySpend,
   getUserById,
   hasSettlementRecorded,
+  hasTradeRefRecorded,
   isSubscriptionActive,
   logEvent,
   recordTrade,
@@ -18,7 +19,7 @@ import {
   type BotConfig,
   type OpenPosition,
 } from "./database.js";
-import { KalshiClient } from "./kalshiClient.js";
+import { KalshiClient, formatKalshiErrorMessage } from "./kalshiClient.js";
 import { analyzeMarket } from "./marketAnalyzer.js";
 import { calcExitProtectionLevels } from "./presets.js";
 
@@ -122,7 +123,7 @@ export class TradingBot {
   lastMarketData: any = {};
   openPositions: Record<string, OpenPosition> = {};
   private lastCloseTs: Record<string, number> = {};
-  private lastSettlementSync = 0;
+  lastSettlementSync = 0;
   private lastPosSync: Record<string, number> = {};
   private client: KalshiClient | null = null;
   private clientSig = "";
@@ -568,25 +569,87 @@ export class TradingBot {
     }
   }
 
-  async syncSettlements(client: KalshiClient, cfg: BotConfig): Promise<void> {
+  async syncKalshiHistory(client: KalshiClient, cfg: BotConfig, force = false): Promise<number> {
     const nowTs = Date.now() / 1000;
-    if (nowTs - this.lastSettlementSync < 60) return;
+    if (!force && nowTs - this.lastSettlementSync < 15) return 0;
     this.lastSettlementSync = nowTs;
-    const sinceMs = parseIsoMs(cfg.settlements_since_ts);
-    if (sinceMs === null) {
-      saveConfig({ settlements_since_ts: new Date().toISOString() }, this.userId);
-      return;
-    }
-    const series = (cfg.series_ticker || "KXBTC15M").toUpperCase();
-    const settlements = await client.getSettlements(25);
-    const allowedSettle = ["KXBTC15M", "KXETH15M", "KXSOL15M", "KXXRP15M", series];
 
-    for (const st of settlements) {
-      const tk = String(st.ticker || "");
-      if (!allowedSettle.some((p) => tk.toUpperCase().startsWith(p)) || hasSettlementRecorded(cfg.mode, tk, this.userId)) {
+    let sinceMs = parseIsoMs(cfg.settlements_since_ts);
+    if (sinceMs === null) {
+      // Default to 7-day lookback instead of discarding prior LIVE trades on first sync / restart
+      const sevenDaysAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
+      sinceMs = Date.parse(sevenDaysAgo);
+      saveConfig({ settlements_since_ts: sevenDaysAgo }, this.userId);
+    }
+
+    const series = (cfg.series_ticker || "KXBTC15M").toUpperCase();
+    const allowedPrefixes = ["KXBTC15M", "KXETH15M", "KXSOL15M", "KXXRP15M", series];
+    const [fillsRes, settlesRes] = await Promise.allSettled([
+      client.getFills(60),
+      client.getSettlements(30),
+    ]);
+    const fills = fillsRes.status === "fulfilled" ? fillsRes.value : [];
+    const settlements = settlesRes.status === "fulfilled" ? settlesRes.value : [];
+    let syncedCount = 0;
+
+    // 1. Sync individual fills (captures Limit Maker fills, external Kalshi LIVE fills, and post-restart history)
+    for (const fl of fills) {
+      const tk = String(fl.ticker || fl.market_ticker || "").trim();
+      if (!tk || !allowedPrefixes.some((p) => tk.toUpperCase().startsWith(p))) continue;
+
+      const fillIso = String(fl.created_time || fl.ts || "").trim();
+      const fillMs = parseIsoMs(fillIso);
+      if (fillMs !== null && fillMs <= sinceMs) continue;
+
+      const refIds = [
+        String(fl.trade_id || fl.fill_id || "").trim(),
+        String(fl.order_id || "").trim(),
+        String(fl.client_order_id || "").trim(),
+      ].filter(Boolean);
+      const primaryRef = refIds[0] || `fill_${tk}_${fillIso}`;
+      if (refIds.some((rid) => hasTradeRefRecorded(cfg.mode, rid, this.userId)) || hasTradeRefRecorded(cfg.mode, primaryRef, this.userId)) {
         continue;
       }
-      const stMs = parseIsoMs(st.settled_time || st.created_time || "");
+
+      const rawSide = String(fl.side || "yes").toLowerCase();
+      const side: "yes" | "no" = rawSide === "no" ? "no" : "yes";
+      const action = String(fl.action || "buy").toLowerCase();
+      const cnt = Math.max(1, Math.round(Number(fl.count ?? fl.count_fp ?? 1)));
+      const rawPx =
+        side === "yes"
+          ? (fl.yes_price ?? (fl.yes_price_dollars != null ? Number(fl.yes_price_dollars) * 100 : null) ?? fl.price)
+          : (fl.no_price ?? (fl.no_price_dollars != null ? Number(fl.no_price_dollars) * 100 : null) ?? fl.price);
+      const pxCents = Math.max(1, Math.min(99, Math.round(Number(rawPx ?? 50))));
+      const isSell = action === "sell";
+      const costUsd = isSell ? 0.0 : Number(((cnt * pxCents) / 100).toFixed(2));
+      const isHistorical = fillMs !== null && Date.now() - fillMs > 90_000;
+
+      recordTrade({
+        mode: cfg.mode,
+        ticker: tk,
+        side: isSell ? `${side} (SELL)` : side,
+        contracts: cnt,
+        price_cents: pxCents,
+        cost_usd: costUsd,
+        client_order_id: primaryRef,
+        reason: `Sincronizado Kalshi ${cfg.mode.toUpperCase()} (${isSell ? "Venta" : "Compra"} · ${fl.is_taker === false ? "Maker" : "Taker"})`,
+        status: "filled",
+        pnl_usd: 0.0,
+        user_id: this.userId,
+        created_at: fillIso || undefined,
+        silent: isHistorical,
+      });
+      syncedCount++;
+    }
+
+    // 2. Sync market settlements (win/loss expiration payouts)
+    for (const st of settlements) {
+      const tk = String(st.ticker || "");
+      if (!allowedPrefixes.some((p) => tk.toUpperCase().startsWith(p)) || hasSettlementRecorded(cfg.mode, tk, this.userId)) {
+        continue;
+      }
+      const stIso = String(st.settled_time || st.created_time || "").trim();
+      const stMs = parseIsoMs(stIso);
       if (stMs === null || stMs <= sinceMs) continue;
       const yesF = Number(st.yes_count ?? st.yes_count_fp ?? 0);
       const noF = Number(st.no_count ?? st.no_count_fp ?? 0);
@@ -611,6 +674,8 @@ export class TradingBot {
       const effCostUsd = pairedF < 0.01 ? Number((costCents / 100).toFixed(2)) : Math.max(0, Number(((revenueCents / 100) - pnlUsd).toFixed(2)));
       const won = revenueCents > 0;
       const tag = won ? "SETTLE WIN" : "SETTLE LOSS";
+      const isHistorical = Date.now() - stMs > 120_000;
+
       recordTrade({
         mode: cfg.mode,
         ticker: tk,
@@ -621,13 +686,22 @@ export class TradingBot {
         reason: `LIQUIDACIÓN KALSHI (${won ? "GANADA" : "PERDIDA"}) | Cobro $${(revenueCents / 100).toFixed(2)} | Costo $${effCostUsd.toFixed(2)} | PnL neto ${pnlUsd >= 0 ? "+" : ""}${pnlUsd.toFixed(2)} USD`,
         pnl_usd: pnlUsd,
         user_id: this.userId,
+        created_at: stIso || undefined,
+        silent: isHistorical,
       });
+      syncedCount++;
       if (this.openPositions[tk]) {
         delete this.openPositions[tk];
         deletePosition(cfg.mode, tk, this.userId);
       }
       logEvent("TRADE", `${tag} en ${tk}: ${cnt}x ${side.toUpperCase()} | PnL neto ${pnlUsd >= 0 ? "+" : ""}${pnlUsd.toFixed(2)} USD`, this.userId);
     }
+
+    return syncedCount;
+  }
+
+  async syncSettlements(client: KalshiClient, cfg: BotConfig): Promise<void> {
+    await this.syncKalshiHistory(client, cfg, false);
   }
 
   private async runLoop(token: number): Promise<void> {
@@ -1208,7 +1282,7 @@ export class TradingBot {
       pos._sl_retries = slRetries + 1;
       if (nowTs - (pos._last_exit_warn_ts || 0) >= 8) {
         pos._last_exit_warn_ts = nowTs;
-        logEvent("WARN", `Error temporal ejecutando ${trigger} en ${ticker} @ ${currentBid}¢: ${sellErr?.message || sellErr}`, this.userId);
+        logEvent("WARN", `Error temporal ejecutando ${trigger} en ${ticker} @ ${currentBid}¢: ${formatKalshiErrorMessage(sellErr)}`, this.userId);
       }
       return;
     }

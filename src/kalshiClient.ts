@@ -84,15 +84,84 @@ export function toEventBookOrder(
 }
 
 /**
+ * Formats raw Kalshi HTTP / JSON error messages into clean, human-readable Spanish strings.
+ */
+export function formatKalshiErrorMessage(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err || "Error desconocido de Kalshi.");
+  const trimmed = raw.trim();
+  if (!trimmed) return "Error desconocido al comunicar con Kalshi.";
+
+  // Extract JSON body if present (e.g. "Kalshi HTTP 400: {\"error\":{...}}")
+  const httpMatch = trimmed.match(/Kalshi HTTP (\d{3}):\s*([\s\S]*)/i);
+  const statusCode = httpMatch ? Number(httpMatch[1]) : null;
+  const bodyStr = httpMatch ? httpMatch[2].trim() : trimmed;
+
+  let code = "";
+  let message = "";
+  const jsonStart = bodyStr.indexOf("{");
+  if (jsonStart >= 0) {
+    try {
+      const parsed = JSON.parse(bodyStr.slice(jsonStart));
+      const errObj = parsed?.error || parsed;
+      code = String(errObj?.code || parsed?.code || "").toLowerCase().trim();
+      message = String(errObj?.message || errObj?.details || parsed?.message || "").trim();
+    } catch {
+      // Not valid JSON, fall through
+    }
+  }
+
+  const hay = `${code} ${message} ${trimmed}`.toLowerCase();
+  if (statusCode === 401 || statusCode === 403 || hay.includes("unauthorized") || hay.includes("invalid_signature") || hay.includes("authentication")) {
+    return "Kalshi rechazó las credenciales API. Verifica tu API Key ID, Clave Privada PEM y que el modo (DEMO/LIVE) coincida.";
+  }
+  if (hay.includes("insufficient_balance") || hay.includes("insufficient funds") || hay.includes("not enough balance")) {
+    return "Saldo insuficiente en tu cuenta Kalshi para ejecutar esta orden.";
+  }
+  if (hay.includes("insufficient_position") || hay.includes("not enough contracts") || hay.includes("insufficient contracts")) {
+    return "No tienes contratos suficientes disponibles para vender (revisa si hay una orden TP abierta bloqueándolos).";
+  }
+  if (hay.includes("market_closed") || hay.includes("not_open") || hay.includes("market is not active") || hay.includes("trading_closed")) {
+    return "El mercado de 15 minutos ya cerró o está en transición a la siguiente ronda. Intenta en unos segundos.";
+  }
+  if (hay.includes("post_only") || hay.includes("would_cross")) {
+    return "La orden Limit Maker cruzaría el libro inmediatamente; ajusta el precio 1¢ por debajo del Ask.";
+  }
+  if (statusCode === 429 || hay.includes("rate_limit") || hay.includes("too many requests")) {
+    return "Límite temporal de peticiones en Kalshi (429). Reintenta en 2 segundos.";
+  }
+  if ((statusCode !== null && statusCode >= 500) || hay.includes("service unavailable") || hay.includes("bad gateway")) {
+    return "El servidor de Kalshi reporta saturación temporal (5xx). Reintenta en unos segundos.";
+  }
+  if (hay.includes("timeout") || hay.includes("abort")) {
+    return "Tiempo de espera agotado conectando con Kalshi. Verifica tu conexión e intenta nuevamente.";
+  }
+
+  if (message) {
+    return statusCode ? `Kalshi (${statusCode}): ${message}` : `Kalshi: ${message}`;
+  }
+  return trimmed.length > 220 ? `${trimmed.slice(0, 217)}...` : trimmed;
+}
+
+/**
  * Extracts fill/status metadata consistently across Kalshi V2 event orders and legacy order payloads.
  */
 export function extractOrderFill(rawResp: any, side: "yes" | "no", fallbackCents: number) {
   const orderObj = rawResp?.order || rawResp || {};
-  const rawFilled =
-    orderObj.fill_count_fp ?? orderObj.fill_count ?? orderObj.filled_count ?? orderObj.taker_fill_count ?? 0;
+  const takerFill = Number(orderObj.taker_fill_count_fp ?? orderObj.taker_fill_count ?? 0);
+  const makerFill = Number(orderObj.maker_fill_count_fp ?? orderObj.maker_fill_count ?? 0);
+  const combinedTm = (Number.isFinite(takerFill) ? takerFill : 0) + (Number.isFinite(makerFill) ? makerFill : 0);
+  const directFilled =
+    orderObj.fill_count_fp ?? orderObj.fill_count ?? orderObj.filled_count ?? (combinedTm > 0 ? combinedTm : 0);
   const rawRem = orderObj.remaining_count_fp ?? orderObj.remaining_count ?? 0;
-  const filled = Math.max(0, Math.trunc(Number(rawFilled || 0)));
+  const status = String(orderObj.status || "").toLowerCase();
+  let filled = Math.max(0, Math.trunc(Number(directFilled || 0)));
   const remaining = Math.max(0, Math.trunc(Number(rawRem || 0)));
+  if (filled === 0 && status === "executed" && remaining === 0) {
+    const initialCt = Number(orderObj.initial_count_fp ?? orderObj.initial_count ?? orderObj.count_fp ?? orderObj.count ?? 0);
+    if (Number.isFinite(initialCt) && initialCt > 0) {
+      filled = Math.trunc(initialCt);
+    }
+  }
 
   let avgPriceCents = Math.max(1, Math.min(99, Math.trunc(fallbackCents)));
   const avgRaw = orderObj.average_fill_price;
@@ -117,7 +186,7 @@ export function extractOrderFill(rawResp: any, side: "yes" | "no", fallbackCents
     filled,
     remaining,
     avg_price_cents: avgPriceCents,
-    status: String(orderObj.status || "").toLowerCase(),
+    status,
     exchange_index: exchangeIdx,
   };
 }
@@ -719,6 +788,15 @@ export class KalshiClient {
     try {
       const data = await this.request("GET", `/trade-api/v2/portfolio/settlements?limit=${Math.trunc(limit)}`);
       return data?.settlements || [];
+    } catch {
+      return [];
+    }
+  }
+
+  async getFills(limit = 60): Promise<any[]> {
+    try {
+      const data = await this.request("GET", `/trade-api/v2/portfolio/fills?limit=${Math.trunc(limit)}`);
+      return data?.fills || [];
     } catch {
       return [];
     }

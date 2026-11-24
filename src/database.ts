@@ -51,6 +51,7 @@ export interface BotConfig {
   settlements_since_ts: string;
   prob_model: string;
   ai_min_confidence: number;
+  ntfy_topic: string;
 }
 
 export interface TradeRecord {
@@ -111,6 +112,16 @@ export interface AuditLogRecord {
   ip_address: string;
 }
 
+export interface CustomPresetRecord {
+  id: number;
+  user_id: number;
+  name: string;
+  description: string;
+  created_at: string;
+  updated_at: string;
+  settings: Partial<BotConfig>;
+}
+
 export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   mode: "demo",
   api_key_id: "",
@@ -147,6 +158,7 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   settlements_since_ts: "",
   prob_model: "ensemble",
   ai_min_confidence: 65,
+  ntfy_topic: "",
 };
 
 // In-memory store (migrated from SQLite for AI Studio ephemeral container)
@@ -157,12 +169,14 @@ const positionsMap = new Map<string, OpenPosition & { user_id: number; mode: str
 const logsList: LogRecord[] = [];
 const pushSubsMap = new Map<string, PushSubscriptionRecord>();
 const auditLogsList: AuditLogRecord[] = [];
+const customPresetsList: CustomPresetRecord[] = [];
 
 // Atomic file-backed persistence (skipped automatically during unit tests)
 let nextUserId = 1;
 let nextTradeId = 1;
 let nextLogId = 1;
 let nextAuditId = 1;
+let nextCustomPresetId = 1;
 let persistTimer: NodeJS.Timeout | null = null;
 let persistenceLoaded = false;
 
@@ -195,6 +209,7 @@ export function flushDbToDisk(): void {
       nextTradeId,
       nextLogId,
       nextAuditId,
+      nextCustomPresetId,
       users: Array.from(usersMap.values()),
       configs: Array.from(configsMap.values()),
       trades: tradesList.slice(-2500),
@@ -202,6 +217,7 @@ export function flushDbToDisk(): void {
       logs: logsList.slice(-800),
       pushSubs: Array.from(pushSubsMap.values()),
       auditLogs: auditLogsList.slice(-2000),
+      customPresets: customPresetsList.slice(-500),
     };
     const tmpPath = `${filePath}.${process.pid}.tmp`;
     fs.writeFileSync(tmpPath, JSON.stringify(snapshot), { mode: 0o600 });
@@ -274,10 +290,15 @@ function loadDbFromDisk(): void {
       auditLogsList.length = 0;
       auditLogsList.push(...snap.auditLogs);
     }
+    if (Array.isArray(snap.customPresets)) {
+      customPresetsList.length = 0;
+      customPresetsList.push(...snap.customPresets);
+    }
     nextUserId = Math.max(1, Number(snap.nextUserId || 1));
     nextTradeId = Math.max(1, Number(snap.nextTradeId || 1));
     nextLogId = Math.max(1, Number(snap.nextLogId || 1));
     nextAuditId = Math.max(1, Number(snap.nextAuditId || 1));
+    nextCustomPresetId = Math.max(1, Number(snap.nextCustomPresetId || 1));
   } catch (err) {
     console.warn("[DB Load Warning]", err instanceof Error ? err.message : String(err));
   }
@@ -578,35 +599,104 @@ export function logEvent(level: string, message: string, userId = 1): void {
   schedulePersist(false);
 }
 
+function resolveNtfyTopic(userId = 1, overrideTopic?: string): string {
+  if (overrideTopic !== undefined) {
+    const clean = String(overrideTopic || "").trim();
+    return /^[a-zA-Z0-9_-]{3,64}$/.test(clean) ? clean : "";
+  }
+  const cfg = configsMap.get(Number(userId));
+  const userTopic = String(cfg?.ntfy_topic || "").trim();
+  if (/^[a-zA-Z0-9_-]{3,64}$/.test(userTopic)) return userTopic;
+  if (Number(userId) === 1) {
+    const envTopic = (process.env.NTFY_TOPIC || "").trim();
+    if (/^[a-zA-Z0-9_-]{3,64}$/.test(envTopic)) return envTopic;
+  }
+  return "";
+}
+
 function sendPhoneNotification(
   mode: string,
   ticker: string,
   side: string,
   contracts: number,
   priceCents: number,
-  _costUsd: number,
+  costUsd: number,
+  pnlUsd: number,
   reason: string,
   userId = 1
 ): void {
-  if (Number(userId) !== 1) return;
-  const topic = (process.env.NTFY_TOPIC || "").trim();
-  if (!/^[a-zA-Z0-9_-]{3,64}$/.test(topic)) return;
+  const topic = resolveNtfyTopic(userId);
+  if (!topic) return;
   const sideUp = String(side || "").toUpperCase();
-  const title = sideUp.includes("(TP)")
-    ? `TAKE PROFIT ${ticker}`
-    : sideUp.includes("(TRAIL)")
-      ? `TRAILING STOP ${ticker}`
-      : sideUp.includes("(BE)")
-        ? `BREAK-EVEN ${ticker}`
-        : sideUp.includes("(SL)")
-          ? `STOP LOSS ${ticker}`
-          : `COMPRA ${sideUp} ${ticker}`;
-  const body = `Modo: ${String(mode).toUpperCase()}\n${contracts} ct @ ${priceCents}c\n${reason}`;
+  let title = `COMPRA ${sideUp} · ${ticker}`;
+  let tags = "chart_with_upwards_trend,moneybag";
+  if (sideUp.includes("(TP)")) {
+    title = `TAKE PROFIT · ${ticker}`;
+    tags = "dart,white_check_mark";
+  } else if (sideUp.includes("(TRAIL)")) {
+    title = `TRAILING STOP · ${ticker}`;
+    tags = "chart_with_upwards_trend,shield";
+  } else if (sideUp.includes("(BE)")) {
+    title = `BREAK-EVEN · ${ticker}`;
+    tags = "shield";
+  } else if (sideUp.includes("(SL)")) {
+    title = `STOP LOSS · ${ticker}`;
+    tags = "octagonal_sign,warning";
+  } else if (sideUp.includes("(CLOSE)") || sideUp.includes("(SELL)")) {
+    title = `VENTA ${sideUp.split(" ")[0]} · ${ticker}`;
+    tags = pnlUsd >= 0 ? "money_with_wings,white_check_mark" : "money_with_wings";
+  } else if (sideUp.includes("(SETTLE WIN)")) {
+    title = `LIQUIDACION GANADA · ${ticker}`;
+    tags = "trophy,white_check_mark";
+  } else if (sideUp.includes("(SETTLE LOSS)")) {
+    title = `LIQUIDACION PERDIDA · ${ticker}`;
+    tags = "x";
+  }
+
+  const pnlLine =
+    pnlUsd !== 0
+      ? `PnL neto: ${pnlUsd >= 0 ? "+" : ""}$${pnlUsd.toFixed(2)} USD`
+      : `Costo: $${Number(costUsd || 0).toFixed(2)} USD`;
+  const body = `Modo: ${String(mode).toUpperCase()}\nOperación: ${contracts}x ${sideUp} @ ${priceCents}c\n${pnlLine}\n${reason}`;
   fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
     method: "POST",
-    headers: { Title: title },
+    headers: {
+      Title: title,
+      Tags: tags,
+      Priority: sideUp.includes("(SL)") ? "4" : "3",
+    },
     body,
   }).catch(() => {});
+}
+
+export async function sendTestPhoneNotification(
+  userId = 1,
+  topicOverride?: string
+): Promise<{ ok: boolean; topic?: string; error?: string }> {
+  const topic = resolveNtfyTopic(userId, topicOverride);
+  if (!topic) {
+    return {
+      ok: false,
+      error: "Ingresa un nombre de canal ntfy válido (3 a 64 caracteres: letras, números, - o _).",
+    };
+  }
+  try {
+    const resp = await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
+      method: "POST",
+      headers: {
+        Title: "Kalshi Quant Pro - Alerta de Prueba",
+        Tags: "white_check_mark,bell",
+        Priority: "3",
+      },
+      body: "Las alertas al celular para compras y ventas en Kalshi Quant Pro están conectadas correctamente.",
+    });
+    if (!resp.ok) {
+      return { ok: false, error: `ntfy.sh respondió HTTP ${resp.status}. Verifica tu canal.` };
+    }
+    return { ok: true, topic };
+  } catch (e: any) {
+    return { ok: false, error: `Error enviando alerta a ntfy.sh: ${e?.message || e}` };
+  }
 }
 
 export function recordTrade(params: {
@@ -621,12 +711,18 @@ export function recordTrade(params: {
   status?: string;
   pnl_usd?: number;
   user_id?: number;
+  created_at?: string;
+  silent?: boolean;
 }): void {
   const uid = Number(params.user_id ?? 1);
+  const createdIso =
+    params.created_at && Number.isFinite(Date.parse(params.created_at))
+      ? new Date(params.created_at).toISOString()
+      : new Date().toISOString();
   const row: TradeRecord = {
     id: nextTradeId++,
     user_id: uid,
-    created_at: new Date().toISOString(),
+    created_at: createdIso,
     mode: params.mode,
     ticker: params.ticker,
     side: params.side,
@@ -640,20 +736,38 @@ export function recordTrade(params: {
   };
   tradesList.push(row);
   schedulePersist(true);
-  sendPhoneNotification(params.mode, params.ticker, params.side, params.contracts, params.price_cents, params.cost_usd, params.reason || "", uid);
+  if (!params.silent) {
+    sendPhoneNotification(
+      params.mode,
+      params.ticker,
+      params.side,
+      params.contracts,
+      params.price_cents,
+      params.cost_usd,
+      Number(params.pnl_usd || 0),
+      params.reason || "",
+      uid
+    );
+  }
 }
 
 export function getRecentTrades(limit = 25, userId = 1, mode?: string): TradeRecord[] {
   const uid = Number(userId);
   const modeLower = mode ? mode.toLowerCase() : null;
-  const out: TradeRecord[] = [];
-  for (let i = tradesList.length - 1; i >= 0 && out.length < limit; i--) {
+  const filtered: TradeRecord[] = [];
+  for (let i = 0; i < tradesList.length; i++) {
     const t = tradesList[i];
     if (t.user_id !== uid) continue;
     if (modeLower && t.mode.toLowerCase() !== modeLower) continue;
-    out.push({ ...t });
+    filtered.push({ ...t });
   }
-  return out;
+  filtered.sort((a, b) => {
+    const tb = Date.parse(b.created_at) || 0;
+    const ta = Date.parse(a.created_at) || 0;
+    if (tb !== ta) return tb - ta;
+    return b.id - a.id;
+  });
+  return filtered.slice(0, Math.max(1, limit));
 }
 
 export function getRecentLogs(limit = 40, userId = 1): LogRecord[] {
@@ -663,6 +777,21 @@ export function getRecentLogs(limit = 40, userId = 1): LogRecord[] {
     if (logsList[i].user_id === uid) {
       out.push({ ...logsList[i] });
     }
+  }
+  return out;
+}
+
+export function getFilteredLogs(limit = 300, userId = 1, level = "", query = ""): LogRecord[] {
+  const uid = Number(userId);
+  const lvl = String(level || "").trim().toUpperCase();
+  const q = String(query || "").trim().toLowerCase();
+  const out: LogRecord[] = [];
+  for (let i = logsList.length - 1; i >= 0 && out.length < limit; i--) {
+    const item = logsList[i];
+    if (item.user_id !== uid) continue;
+    if (lvl && lvl !== "ALL" && item.level.toUpperCase() !== lvl) continue;
+    if (q && !item.message.toLowerCase().includes(q) && !item.level.toLowerCase().includes(q)) continue;
+    out.push({ ...item });
   }
   return out;
 }
@@ -859,6 +988,19 @@ export function hasSettlementRecorded(mode: string, ticker: string, userId = 1):
   );
 }
 
+export function hasTradeRefRecorded(mode: string, refId: string, userId = 1): boolean {
+  const clean = String(refId || "").trim().toLowerCase();
+  if (!clean) return false;
+  const uid = Number(userId);
+  const modeLower = mode.toLowerCase();
+  return tradesList.some(
+    (r) =>
+      r.user_id === uid &&
+      r.mode.toLowerCase() === modeLower &&
+      String(r.client_order_id || "").trim().toLowerCase() === clean
+  );
+}
+
 export function getTickerClosedPnl(mode: string, ticker: string, userId = 1): number {
   const uid = Number(userId);
   const modeLower = mode.toLowerCase();
@@ -946,8 +1088,119 @@ export function deleteUserCompletely(userId: number): boolean {
   for (const [k, s] of pushSubsMap.entries()) {
     if (s.user_id === uid) pushSubsMap.delete(k);
   }
+  for (let i = customPresetsList.length - 1; i >= 0; i--) {
+    if (customPresetsList[i].user_id === uid) customPresetsList.splice(i, 1);
+  }
   configsMap.delete(uid);
   usersMap.delete(uid);
+  schedulePersist(true);
+  return true;
+}
+
+// ================= CUSTOM USER PRESETS =================
+
+const PRESET_SAFE_KEYS: ReadonlyArray<keyof BotConfig> = [
+  "series_ticker",
+  "strategy_mode",
+  "prob_model",
+  "side",
+  "rsi_overbought",
+  "rsi_oversold",
+  "min_price_cents",
+  "max_price_cents",
+  "min_minutes_left",
+  "max_minutes_left",
+  "contracts_per_trade",
+  "max_daily_spend_usd",
+  "max_trades_per_market",
+  "poll_interval_sec",
+  "tp_cents",
+  "sl_cents",
+  "min_edge_cents",
+  "max_spread_cents",
+  "use_kelly",
+  "kelly_fraction",
+  "min_atr_pct",
+  "max_atr_pct",
+  "max_daily_loss_usd",
+  "max_daily_profit_usd",
+  "reentry_cooldown_sec",
+  "maker_entry",
+  "maker_timeout_sec",
+  "trade_start_hour",
+  "trade_end_hour",
+  "ai_min_confidence",
+];
+
+function sanitizePresetSettings(input: Partial<BotConfig>): Partial<BotConfig> {
+  const clean: Partial<BotConfig> = {};
+  for (const key of PRESET_SAFE_KEYS) {
+    if (input[key] !== undefined) {
+      (clean as any)[key] = input[key];
+    }
+  }
+  return clean;
+}
+
+export function listCustomPresets(userId = 1): CustomPresetRecord[] {
+  const uid = Number(userId);
+  return customPresetsList
+    .filter((p) => p.user_id === uid)
+    .sort((a, b) => (Date.parse(b.updated_at) || 0) - (Date.parse(a.updated_at) || 0))
+    .map((p) => ({ ...p, settings: { ...p.settings } }));
+}
+
+export function getCustomPresetById(id: number, userId = 1): CustomPresetRecord | null {
+  const uid = Number(userId);
+  const pid = Math.trunc(Number(id));
+  const found = customPresetsList.find((p) => p.id === pid && p.user_id === uid);
+  return found ? { ...found, settings: { ...found.settings } } : null;
+}
+
+export function saveCustomPreset(
+  userId: number,
+  name: string,
+  description: string,
+  settings: Partial<BotConfig>
+): CustomPresetRecord {
+  const uid = Number(userId);
+  const cleanName = String(name || "").trim().slice(0, 48);
+  const cleanDesc = String(description || "").trim().slice(0, 140);
+  const safeSettings = sanitizePresetSettings(settings);
+  const nowIso = new Date().toISOString();
+
+  const existing = customPresetsList.find(
+    (p) => p.user_id === uid && p.name.toLowerCase() === cleanName.toLowerCase()
+  );
+  if (existing) {
+    existing.name = cleanName;
+    existing.description = cleanDesc;
+    existing.settings = { ...existing.settings, ...safeSettings };
+    existing.updated_at = nowIso;
+    schedulePersist(true);
+    return { ...existing, settings: { ...existing.settings } };
+  }
+
+  const record: CustomPresetRecord = {
+    id: nextCustomPresetId++,
+    user_id: uid,
+    name: cleanName,
+    description: cleanDesc,
+    created_at: nowIso,
+    updated_at: nowIso,
+    settings: safeSettings,
+  };
+  customPresetsList.push(record);
+  schedulePersist(true);
+  return { ...record, settings: { ...record.settings } };
+}
+
+export function deleteCustomPreset(id: number, userId = 1): boolean {
+  const uid = Number(userId);
+  const pid = Math.trunc(Number(id));
+  const idx = customPresetsList.findIndex((p) => p.id === pid && p.user_id === uid);
+  if (idx < 0) return false;
+  customPresetsList.splice(idx, 1);
   schedulePersist(true);
   return true;
 }

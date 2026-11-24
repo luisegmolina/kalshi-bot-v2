@@ -10,6 +10,10 @@
   <meta name="theme-color" content="#090D16" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Kalshi Quant" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="apple-touch-icon" href="/favicon.svg" />
+  <link rel="manifest" href="/manifest.json" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -50,6 +54,40 @@
       transition: border-color 0.14s ease;
     }
     .field:focus { border-color: #38BDF8; }
+    .help-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 17px;
+      height: 17px;
+      border-radius: 9999px;
+      background: rgba(56, 189, 248, 0.12);
+      color: #7DD3FC;
+      border: 1px solid rgba(56, 189, 248, 0.32);
+      font-family: 'JetBrains Mono', ui-monospace, monospace;
+      font-size: 10px;
+      font-weight: 700;
+      line-height: 1;
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+      flex-shrink: 0;
+      vertical-align: middle;
+    }
+    .help-btn:hover {
+      background: rgba(56, 189, 248, 0.28);
+      border-color: rgba(125, 211, 252, 0.7);
+      color: #FFFFFF;
+    }
+    @keyframes flashProgress {
+      from { transform: scaleX(1); }
+      to { transform: scaleX(0); }
+    }
+    .flash-progress-bar {
+      transform-origin: left center;
+      animation-name: flashProgress;
+      animation-timing-function: linear;
+      animation-fill-mode: forwards;
+    }
     @media (max-width: 640px) {
       input, select, textarea { font-size: 16px !important; min-height: 40px; }
     }
@@ -73,15 +111,35 @@
 <body class="min-h-screen antialiased selection:bg-emerald-500/25 selection:text-emerald-200">
   <div id="d3Tooltip"></div>
 
-  <!-- Toast feedback bar -->
-  <div id="toastBar" class="hidden fixed bottom-5 right-5 z-50 max-w-md rounded-lg border px-4 py-3 text-xs font-medium shadow-2xl"></div>
+  <!-- Contextual Help Modal (triggered by "?" buttons across the UI) -->
+  <div id="helpModal" class="hidden fixed inset-0 z-50 items-center justify-center bg-black/70 backdrop-blur-xs p-4" onclick="if(event.target===this) closeHelp()">
+    <div class="w-full max-w-md rounded-xl border border-sky-500/30 bg-[#0E1627] shadow-2xl overflow-hidden">
+      <div class="px-4 py-3 border-b border-white/[0.08] bg-[#121D33] flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-300 font-mono text-xs font-bold">?</span>
+          <h3 id="helpModalTitle" class="text-sm font-bold text-white truncate">Ayuda</h3>
+        </div>
+        <button type="button" onclick="closeHelp()" class="h-7 w-7 rounded-md bg-white/[0.05] hover:bg-white/[0.12] text-slate-300 hover:text-white text-xs font-bold cursor-pointer">✕</button>
+      </div>
+      <div class="p-4 space-y-3">
+        <p id="helpModalBody" class="text-xs text-slate-200 leading-relaxed"></p>
+        <div id="helpModalTip" class="hidden rounded-lg border border-emerald-500/25 bg-emerald-500/[0.07] px-3 py-2 text-[11px] text-emerald-200 leading-relaxed"></div>
+      </div>
+      <div class="px-4 py-2.5 border-t border-white/[0.06] bg-[#0A101D] flex justify-end">
+        <button type="button" onclick="closeHelp()" class="px-3.5 py-1.5 rounded-md bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/35 text-sky-200 text-xs font-semibold cursor-pointer">Entendido</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast feedback card -->
+  <div id="toastBar" class="hidden fixed bottom-4 right-4 left-4 sm:left-auto z-50 sm:w-[380px] rounded-xl border p-3.5 shadow-2xl backdrop-blur-md transition-all duration-200"></div>
 
   <div class="min-h-screen flex flex-col lg:flex-row">
     <!-- Persistent Left Navigation Rail (244px) -->
     <aside class="hidden lg:flex lg:flex-col lg:w-[244px] shrink-0 bg-[#0C1220] border-r border-white/[0.08] sticky top-0 h-screen select-none">
       <div class="h-14 px-4 flex items-center justify-between border-b border-white/[0.08]">
         <div class="flex items-center gap-2.5 min-w-0">
-          <span class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-emerald-500/15 border border-emerald-500/35 text-emerald-400 font-mono text-xs font-bold">KQ</span>
+          <img src="/favicon.svg" alt="Kalshi Quant Pro" class="h-7 w-7 shrink-0 rounded-md" />
           <div class="min-w-0">
             <div class="text-sm font-bold tracking-tight text-white truncate">Kalshi Quant Pro</div>
             <div class="text-[10px] font-mono text-slate-400 uppercase tracking-wider">v{{ app_version }} · {{ cfg.mode | upper }}</div>
@@ -156,8 +214,8 @@
             <button type="button" id="closeOnlyBtn" onclick="toggleCloseOnly()" class="py-1.5 px-2 rounded-md bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.09] text-[11px] font-semibold text-slate-300 transition-colors cursor-pointer">
               Solo Cerrar
             </button>
-            <form method="post" action="/kill" onsubmit="return confirm('¿Activar Kill Switch? Detiene el bot y cancela todas las órdenes pendientes en Kalshi.');">
-              <button type="submit" class="w-full py-1.5 px-2 rounded-md bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-[11px] font-semibold text-rose-300 transition-colors cursor-pointer">
+            <form id="killSwitchForm" method="post" action="/kill">
+              <button type="button" id="killSwitchBtn" onclick="confirmKillSwitch(this)" class="w-full py-1.5 px-2 rounded-md bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-[11px] font-semibold text-rose-300 transition-colors cursor-pointer">
                 Kill Switch
               </button>
             </form>
@@ -183,13 +241,13 @@
     <!-- Main Workspace Column -->
     <div class="flex-1 min-w-0 flex flex-col">
       <!-- Top Operational Bar -->
-      <header class="sticky top-0 z-30 h-14 bg-[#090D16]/95 backdrop-blur border-b border-white/[0.08] px-4 lg:px-6 flex items-center justify-between gap-3">
-        <div class="flex items-center gap-4 min-w-0">
+      <header class="sticky top-0 z-30 h-14 bg-[#090D16]/95 backdrop-blur border-b border-white/[0.08] px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-3">
+        <div class="flex items-center gap-3 min-w-0">
           <div class="flex lg:hidden items-center gap-2 shrink-0">
-            <span class="inline-flex h-7 w-7 items-center justify-center rounded-md bg-emerald-500/15 border border-emerald-500/35 text-emerald-400 font-mono text-xs font-bold">KQ</span>
+            <img src="/favicon.svg" alt="Kalshi Quant Pro" class="h-7 w-7 rounded-md" />
           </div>
           <div class="min-w-0">
-            <div class="flex items-center gap-2.5">
+            <div class="flex items-center gap-2">
               <span id="hdrTicker" class="font-mono text-xs sm:text-sm font-bold text-white truncate">{{ cfg.series_ticker }}</span>
               <span class="text-slate-600">|</span>
               <span id="hdrCountdown" class="font-mono text-xs sm:text-sm font-bold text-sky-400 tabular-nums">--:--</span>
@@ -197,25 +255,34 @@
             <div class="hidden sm:flex items-center gap-3 text-[11px] text-slate-400 font-mono tabular-nums">
               <span>Spot <strong id="hdrSpot" class="text-slate-200">--</strong></span>
               <span>Strike <strong id="hdrStrike" class="text-slate-200">--</strong></span>
-              <span id="hdrActiveStrat" class="text-sky-300 truncate max-w-[260px]">{{ cfg.strategy_mode }}</span>
+              <span id="hdrActiveStrat" class="text-sky-300 truncate max-w-[240px]">{{ cfg.strategy_mode }}</span>
             </div>
           </div>
         </div>
 
-        <div class="flex items-center gap-4 shrink-0">
-          <div class="text-right">
+        <div class="flex items-center gap-2 sm:gap-3.5 shrink-0">
+          <!-- Phone Push Alerts Toggle -->
+          <button type="button" id="btnPhoneAlerts" onclick="toggleBrowserAlerts()" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.1] text-[11px] font-semibold text-slate-300 transition-colors cursor-pointer" title="Notificaciones al celular en compras y ventas">
+            <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M14.857 17.082a23.848 23.848 0 005.454-1.31A8.967 8.967 0 0118 9.75v-.7V9A6 6 0 006 9v.75a8.967 8.967 0 01-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 01-5.714 0m5.714 0a3 3 0 11-5.714 0"/></svg>
+            <span id="btnPhoneAlertsText" class="hidden md:inline">Alertas</span>
+          </button>
+
+          <!-- Language Switcher ES / EN -->
+          <button type="button" id="btnLangToggle" onclick="toggleAppLang()" class="px-2.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.1] font-mono text-[11px] font-bold text-sky-300 transition-colors cursor-pointer" title="Cambiar idioma / Switch language">EN</button>
+
+          <div class="text-right border-l border-white/[0.08] pl-2.5 sm:pl-3.5">
             <div class="text-[10px] font-mono uppercase tracking-wider text-slate-500">Saldo Kalshi</div>
-            <div id="hdrBalance" class="font-mono text-sm font-bold text-white tabular-nums">
+            <div id="hdrBalance" class="font-mono text-xs sm:text-sm font-bold text-white tabular-nums">
               {% if balance != none %}${{ "%.2f" | format(balance) }}{% else %}--{% endif %}
             </div>
           </div>
-          <div class="hidden sm:block text-right border-l border-white/[0.08] pl-4">
+          <div class="hidden sm:block text-right border-l border-white/[0.08] pl-3.5">
             <div class="text-[10px] font-mono uppercase tracking-wider text-slate-500">Gasto Hoy</div>
             <div id="hdrDailySpend" class="font-mono text-sm font-semibold text-slate-300 tabular-nums">
               ${{ "%.2f" | format(today_spend) }} <span class="text-slate-500 text-xs">/ ${{ "%.0f" | format(cfg.max_daily_spend_usd) }}</span>
             </div>
           </div>
-          <div class="hidden md:block text-right border-l border-white/[0.08] pl-4">
+          <div class="hidden md:block text-right border-l border-white/[0.08] pl-3.5">
             <div class="text-[10px] font-mono uppercase tracking-wider text-slate-500">Latencia API</div>
             <div id="hdrLatency" class="font-mono text-xs font-semibold text-emerald-400 tabular-nums">-- ms</div>
           </div>
@@ -241,21 +308,26 @@
           <button type="button" onclick="switchSeries('KXSOL15M')" data-series="KXSOL15M" class="series-btn py-1.5 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXSOL15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07]{% endif %}">SOL</button>
           <button type="button" onclick="switchSeries('KXXRP15M')" data-series="KXXRP15M" class="series-btn py-1.5 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXXRP15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07]{% endif %}">XRP</button>
         </div>
-        <form id="mobStartBotForm" method="post" action="/bot/start" class="shrink-0 {% if running %}hidden{% endif %}">
+        <form id="mobStartBotForm" method="post" action="/start" class="shrink-0 {% if running %}hidden{% endif %}">
           <button type="submit" class="px-3 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs cursor-pointer">Iniciar Bot</button>
         </form>
-        <form id="mobStopBotForm" method="post" action="/bot/stop" class="shrink-0 {% if not running %}hidden{% endif %}">
+        <form id="mobStopBotForm" method="post" action="/stop" class="shrink-0 {% if not running %}hidden{% endif %}">
           <button type="submit" class="px-3 py-1.5 rounded-md bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 font-bold text-xs cursor-pointer">Detener</button>
         </form>
       </div>
 
-      <!-- Flash / Alert Banners -->
+      <!-- Flash / Alert Banners (auto-dismissing & styled) -->
       <div id="flashContainer" class="px-4 lg:px-6 pt-3 empty:hidden"></div>
-      <div id="pauseBanner" class="hidden mx-4 lg:mx-6 mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-200 font-medium"></div>
+      <div id="pauseBanner" class="hidden mx-4 lg:mx-6 mt-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-100 font-medium shadow-md"></div>
       {% if not cfg.api_key_id or not cfg.private_key_pem %}
-      <div id="apiBanner" class="mx-4 lg:mx-6 mt-3 rounded-lg border border-sky-500/30 bg-sky-500/[0.07] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-sky-200">
-        <span>Conecta tu API Key ID y Clave Privada PEM de Kalshi (Demo o Live) para habilitar ejecución automática y órdenes en vivo.</span>
-        <button type="button" onclick="switchView('config')" class="px-3 py-1 rounded-md bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/35 text-sky-200 font-semibold cursor-pointer">Configurar API</button>
+      <div id="apiBanner" class="mx-4 lg:mx-6 mt-3 rounded-xl border border-sky-500/35 bg-[#0D1A2D] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-sky-100 shadow-md">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sky-500/20 border border-sky-400/35 text-sky-300">
+            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1121.75 8.25z"/></svg>
+          </span>
+          <span>Conecta tu API Key ID y Clave Privada PEM de Kalshi (Demo o Live) para habilitar ejecución automática y órdenes en vivo.</span>
+        </div>
+        <button type="button" onclick="switchView('config')" class="px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-semibold cursor-pointer shrink-0">Configurar API</button>
       </div>
       {% endif %}
 
@@ -271,8 +343,9 @@
             <!-- Left 8 Cols: Live 15m Chart & Quant Radar -->
             <div class="xl:col-span-8 panel overflow-hidden">
               <div class="px-4 py-3 border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-2">
-                <div class="flex items-center gap-3">
+                <div class="flex items-center gap-2.5">
                   <h1 class="text-sm font-bold text-white tracking-tight">Mercado 15m en Tiempo Real</h1>
+                  <button type="button" class="help-btn" onclick="openHelp('chart')" aria-label="Ayuda Gráfica">?</button>
                   <span id="chartAssetLabel" class="font-mono text-xs text-slate-400">{{ cfg.series_ticker }} · 1m</span>
                   <div id="pastResultsRow" class="hidden sm:flex items-center gap-1 ml-2 text-[10px] font-mono"></div>
                 </div>
@@ -299,22 +372,22 @@
               <!-- Live Bot Radar Readout -->
               <div class="px-4 py-3 border-t border-white/[0.07] bg-[#0D1422] grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                 <div>
-                  <div class="text-[10px] font-mono uppercase tracking-wider text-slate-500">Señal Bot</div>
+                  <div class="text-[10px] font-mono uppercase tracking-wider text-slate-500 flex items-center gap-1"><span>Señal Bot</span><button type="button" class="help-btn" onclick="openHelp('radar_decision')">?</button></div>
                   <div id="radarDecision" class="font-mono font-bold text-slate-200 mt-0.5">ESPERANDO</div>
                 </div>
                 <div>
-                  <div class="text-[10px] font-mono uppercase tracking-wider text-slate-500">Edge Cuantitativo</div>
+                  <div class="text-[10px] font-mono uppercase tracking-wider text-slate-500 flex items-center gap-1"><span>Edge Cuantitativo</span><button type="button" class="help-btn" onclick="openHelp('edge')">?</button></div>
                   <div id="radarEdge" class="font-mono font-bold text-slate-200 mt-0.5 tabular-nums">--</div>
                 </div>
                 <div>
-                  <div class="text-[10px] font-mono uppercase tracking-wider text-slate-500">Régimen / Macro 60m</div>
+                  <div class="text-[10px] font-mono uppercase tracking-wider text-slate-500 flex items-center gap-1"><span>Régimen / Macro 60m</span><button type="button" class="help-btn" onclick="openHelp('macro')">?</button></div>
                   <div id="radarRegime" class="font-mono font-semibold text-slate-300 mt-0.5 truncate">--</div>
                 </div>
                 <div>
-                  <div class="text-[10px] font-mono uppercase tracking-wider text-slate-500">Confluencia</div>
+                  <div class="text-[10px] font-mono uppercase tracking-wider text-slate-500 flex items-center gap-1"><span>Confluencia</span><button type="button" class="help-btn" onclick="openHelp('confluence')">?</button></div>
                   <div id="radarConfluence" class="font-mono font-semibold text-slate-300 mt-0.5 tabular-nums">--</div>
                 </div>
-                <div class="col-span-2 sm:col-span-4 pt-2 border-t border-white/[0.06] text-[11px] text-slate-400 leading-relaxed" id="radarReason">
+                <div class="col-span-2 sm:col-span-4 pt-2 border-t border-white/[0.06] text-[11px] text-slate-300 leading-relaxed" id="radarReason">
                   Inicia el bot o consulta el Cerebro IA Gemini para evaluar la ronda activa de 15 minutos.
                 </div>
               </div>
@@ -324,7 +397,10 @@
             <div class="xl:col-span-4 panel p-4 space-y-4">
               <div class="flex items-center justify-between border-b border-white/[0.07] pb-3">
                 <div>
-                  <h2 class="text-sm font-bold text-white tracking-tight">Ejecución Rápida Kalshi</h2>
+                  <div class="flex items-center gap-2">
+                    <h2 class="text-sm font-bold text-white tracking-tight">Ejecución Rápida Kalshi</h2>
+                    <button type="button" class="help-btn" onclick="openHelp('execution')">?</button>
+                  </div>
                   <p class="text-[11px] text-slate-400">Ruta directa V2 · 1-RTT Limit / 2-RTT IOC</p>
                 </div>
                 <span id="execLatencyTag" class="font-mono text-[11px] text-emerald-400 tabular-nums">Listo</span>
@@ -357,7 +433,7 @@
               <!-- Order Type & Contracts -->
               <div class="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label class="block text-[11px] text-slate-400 mb-1">Tipo de Orden</label>
+                  <label class="flex items-center gap-1.5 text-[11px] text-slate-400 mb-1"><span>Tipo de Orden</span><button type="button" class="help-btn" onclick="openHelp('order_type')">?</button></label>
                   <select id="ordType" onchange="onOrderTypeChange()" class="field font-mono">
                     <option value="ioc">IOC (Inmediata)</option>
                     <option value="limit">Limit Maker (Libro)</option>
@@ -386,7 +462,7 @@
                   <input id="ordPrice" type="number" min="1" max="99" placeholder="Auto (Ask/Bid)" class="field font-mono tabular-nums" />
                 </div>
                 <div id="autoTpWrap">
-                  <label class="block text-[11px] text-slate-400 mb-1">Auto-TP (+¢)</label>
+                  <label class="flex items-center gap-1.5 text-[11px] text-slate-400 mb-1"><span>Auto-TP (+¢)</span><button type="button" class="help-btn" onclick="openHelp('auto_tp')">?</button></label>
                   <input id="ordAutoTp" type="number" min="0" max="80" value="{{ cfg.tp_cents }}" class="field font-mono tabular-nums" />
                 </div>
               </div>
@@ -410,12 +486,12 @@
                   Comprar NO
                 </button>
               </div>
-              <div id="orderResultMsg" class="hidden rounded-md px-3 py-2 text-[11px] font-mono"></div>
+              <div id="orderResultMsg" class="hidden rounded-lg px-3 py-2.5 text-[11px] font-mono"></div>
 
               <!-- Clickable Top-3 Orderbook Depth -->
               <div class="pt-3 border-t border-white/[0.07]">
                 <div class="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-500 mb-2">
-                  <span>Libro Top 3 (clic = fija precio)</span>
+                  <span class="flex items-center gap-1.5"><span>Libro Top 3 (clic = fija precio)</span><button type="button" class="help-btn" onclick="openHelp('orderbook')">?</button></span>
                   <span id="bookSpreadTxt">Spread --¢</span>
                 </div>
                 <div class="grid grid-cols-2 gap-3 text-xs font-mono tabular-nums">
@@ -436,13 +512,144 @@
             </div>
           </div>
 
+          <!-- REAL-TIME BOT ANALYSIS VISUALIZER (Under-the-hood engine view) -->
+          <div id="botEngineVisualPanel" class="panel p-4 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <span id="engPulseDot" class="h-2.5 w-2.5 rounded-full bg-sky-400 animate-pulse shrink-0"></span>
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2">
+                    <h2 class="text-sm font-bold text-white tracking-tight">Motor de Análisis del Bot en Tiempo Real</h2>
+                    <button type="button" class="help-btn" onclick="openHelp('bot_engine')">?</button>
+                  </div>
+                  <p class="text-[11px] text-slate-400">Radiografía en vivo de las compuertas matemáticas, edge neto y telemetría que evalúa el bot antes de entrar.</p>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <span id="engModeTag" class="px-2.5 py-1 rounded-md bg-sky-500/15 border border-sky-500/30 font-mono text-[11px] font-semibold text-sky-300">ESCANEO EN VIVO</span>
+                <span id="engVerdictPill" class="px-2.5 py-1 rounded-md bg-white/[0.06] border border-white/10 font-mono text-[11px] font-bold text-slate-200">EVALUANDO...</span>
+              </div>
+            </div>
+
+            <!-- Fair Value vs Market Price Tug-of-War Meter -->
+            <div class="rounded-lg bg-[#090D16] border border-white/[0.07] p-3.5 space-y-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums">
+                <div class="flex items-center gap-3">
+                  <span class="text-slate-400">Fair Modelo YES: <strong id="engFairYes" class="text-emerald-400">--¢</strong></span>
+                  <span class="text-slate-600">vs</span>
+                  <span class="text-slate-400">Mercado Ask YES: <strong id="engMktYes" class="text-amber-300">--¢</strong></span>
+                </div>
+                <div class="flex items-center gap-3">
+                  <span class="text-emerald-400">Edge YES: <strong id="engEdgeYes">--¢</strong></span>
+                  <span class="text-rose-400">Edge NO: <strong id="engEdgeNo">--¢</strong></span>
+                </div>
+              </div>
+              <!-- Visual Bar: 0 to 100 cents -->
+              <div class="relative h-6 rounded-md bg-[#11192A] border border-white/[0.06] overflow-hidden">
+                <!-- 50% center marker -->
+                <div class="absolute top-0 bottom-0 left-1/2 w-px bg-white/15"></div>
+                <!-- Fair Value fill bar -->
+                <div id="engFairBar" class="absolute top-1 bottom-1 left-0 rounded-r bg-emerald-500/35 border-r-2 border-emerald-400 transition-all duration-500" style="width: 50%"></div>
+                <!-- Market Ask marker pin -->
+                <div id="engMktPin" class="absolute top-0 bottom-0 w-1 bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)] transition-all duration-500" style="left: 50%"></div>
+                <div class="absolute inset-0 flex items-center justify-between px-2.5 text-[10px] font-mono text-slate-400 pointer-events-none">
+                  <span>0¢ (NO)</span>
+                  <span>50¢</span>
+                  <span>100¢ (YES)</span>
+                </div>
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                <span class="flex items-center gap-3 font-mono text-[10px]">
+                  <span><span class="inline-block w-2.5 h-2 rounded-xs bg-emerald-400/70 mr-1 align-middle"></span>Probabilidad Justa Modelo</span>
+                  <span><span class="inline-block w-1.5 h-3 rounded-xs bg-amber-400 mr-1 align-middle"></span>Precio Ask Kalshi</span>
+                </span>
+                <span id="engEdgeSummary" class="font-mono text-[11px] text-slate-300">Calculando ventaja neta tras fees...</span>
+              </div>
+            </div>
+
+            <!-- 6 Visual Decision Gates (Pass / Wait / Block) -->
+            <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2.5" id="engGatesGrid">
+              <div id="gateWindow" class="rounded-lg bg-[#090D16] border border-white/[0.07] p-2.5 space-y-1">
+                <div class="flex items-center justify-between text-[10px] font-mono uppercase text-slate-400"><span>1. Ventana</span><span class="gate-status font-bold">--</span></div>
+                <div class="gate-val font-mono text-xs font-bold text-white tabular-nums">--</div>
+                <div class="gate-sub text-[10px] text-slate-500 truncate">--</div>
+              </div>
+              <div id="gateSpread" class="rounded-lg bg-[#090D16] border border-white/[0.07] p-2.5 space-y-1">
+                <div class="flex items-center justify-between text-[10px] font-mono uppercase text-slate-400"><span>2. Spread</span><span class="gate-status font-bold">--</span></div>
+                <div class="gate-val font-mono text-xs font-bold text-white tabular-nums">--</div>
+                <div class="gate-sub text-[10px] text-slate-500 truncate">--</div>
+              </div>
+              <div id="gateEdge" class="rounded-lg bg-[#090D16] border border-white/[0.07] p-2.5 space-y-1">
+                <div class="flex items-center justify-between text-[10px] font-mono uppercase text-slate-400"><span>3. Edge +EV</span><span class="gate-status font-bold">--</span></div>
+                <div class="gate-val font-mono text-xs font-bold text-white tabular-nums">--</div>
+                <div class="gate-sub text-[10px] text-slate-500 truncate">--</div>
+              </div>
+              <div id="gateConf" class="rounded-lg bg-[#090D16] border border-white/[0.07] p-2.5 space-y-1">
+                <div class="flex items-center justify-between text-[10px] font-mono uppercase text-slate-400"><span>4. Confluencia</span><span class="gate-status font-bold">--</span></div>
+                <div class="gate-val font-mono text-xs font-bold text-white tabular-nums">--</div>
+                <div class="gate-sub text-[10px] text-slate-500 truncate">--</div>
+              </div>
+              <div id="gateAtr" class="rounded-lg bg-[#090D16] border border-white/[0.07] p-2.5 space-y-1">
+                <div class="flex items-center justify-between text-[10px] font-mono uppercase text-slate-400"><span>5. Volat. ATR</span><span class="gate-status font-bold">--</span></div>
+                <div class="gate-val font-mono text-xs font-bold text-white tabular-nums">--</div>
+                <div class="gate-sub text-[10px] text-slate-500 truncate">--</div>
+              </div>
+              <div id="gateMacro" class="rounded-lg bg-[#090D16] border border-white/[0.07] p-2.5 space-y-1">
+                <div class="flex items-center justify-between text-[10px] font-mono uppercase text-slate-400"><span>6. Macro & Kelly</span><span class="gate-status font-bold">--</span></div>
+                <div class="gate-val font-mono text-xs font-bold text-white tabular-nums">--</div>
+                <div class="gate-sub text-[10px] text-slate-500 truncate">--</div>
+              </div>
+            </div>
+
+            <!-- 4 Live Telemetry Gauges -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 text-xs font-mono">
+              <div class="rounded-lg bg-[#090D16] border border-white/[0.06] p-3 space-y-1.5">
+                <div class="flex items-center justify-between text-[11px]"><span class="text-slate-400">RSI (14)</span><strong id="engRsiVal" class="text-white tabular-nums">--</strong></div>
+                <div class="relative h-2 rounded-full bg-white/[0.07] overflow-hidden">
+                  <div class="absolute left-0 top-0 bottom-0 w-[25%] bg-emerald-500/20"></div>
+                  <div class="absolute right-0 top-0 bottom-0 w-[25%] bg-rose-500/20"></div>
+                  <div id="engRsiBar" class="h-full bg-sky-400 rounded-full transition-all duration-500" style="width: 50%"></div>
+                </div>
+                <div class="flex justify-between text-[9px] text-slate-500"><span>Sobreventa 25</span><span>50</span><span>Sobrecompra 75</span></div>
+              </div>
+
+              <div class="rounded-lg bg-[#090D16] border border-white/[0.06] p-3 space-y-1.5">
+                <div class="flex items-center justify-between text-[11px]"><span class="text-slate-400">Bollinger %B</span><strong id="engBbVal" class="text-white tabular-nums">--</strong></div>
+                <div class="relative h-2 rounded-full bg-white/[0.07] overflow-hidden">
+                  <div id="engBbBar" class="h-full bg-violet-400 rounded-full transition-all duration-500" style="width: 50%"></div>
+                </div>
+                <div class="flex justify-between text-[9px] text-slate-500"><span>Banda Inf 0%</span><span>Media</span><span>Banda Sup 100%</span></div>
+              </div>
+
+              <div class="rounded-lg bg-[#090D16] border border-white/[0.06] p-3 space-y-1.5">
+                <div class="flex items-center justify-between text-[11px]"><span class="text-slate-400">Momentum 3m / 15m</span><strong id="engMomVal" class="text-white tabular-nums">--</strong></div>
+                <div class="relative h-2 rounded-full bg-white/[0.07] overflow-hidden">
+                  <div class="absolute left-1/2 top-0 bottom-0 w-px bg-white/25"></div>
+                  <div id="engMomBar" class="h-full bg-emerald-400 rounded-full transition-all duration-500" style="width: 50%"></div>
+                </div>
+                <div id="engEmaLabel" class="text-[9px] text-slate-500 truncate">EMA5 vs EMA15 / VWAP: --</div>
+              </div>
+
+              <div class="rounded-lg bg-[#090D16] border border-white/[0.06] p-3 space-y-1.5">
+                <div class="flex items-center justify-between text-[11px]"><span class="text-slate-400">Volumen Relativo</span><strong id="engVolVal" class="text-white tabular-nums">--</strong></div>
+                <div class="relative h-2 rounded-full bg-white/[0.07] overflow-hidden">
+                  <div id="engVolBar" class="h-full bg-amber-400 rounded-full transition-all duration-500" style="width: 35%"></div>
+                </div>
+                <div id="engDistStrike" class="text-[9px] text-slate-500 truncate">Distancia al Strike: --</div>
+              </div>
+            </div>
+          </div>
+
           <!-- Row 2: AI + 5 Quant Models (6) & Positions + Resting Orders with Inline Amend/Cancel (6) -->
           <div class="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
             <!-- Left 6 Cols: Cerebro IA Gemini + 5-Model Quantitative Consensus -->
             <div class="xl:col-span-6 panel p-4 space-y-4">
               <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3">
                 <div>
-                  <h2 class="text-sm font-bold text-white tracking-tight">Cerebro IA Gemini & Consenso 5 Modelos</h2>
+                  <div class="flex items-center gap-2">
+                    <h2 class="text-sm font-bold text-white tracking-tight">Cerebro IA Gemini & Consenso 5 Modelos</h2>
+                    <button type="button" class="help-btn" onclick="openHelp('ai_brain')">?</button>
+                  </div>
                   <p class="text-[11px] text-slate-400">Modelo probabilístico activo: <strong id="activeModelLabel" class="font-mono text-sky-300">{{ cfg.prob_model }}</strong></p>
                 </div>
                 <div class="flex items-center gap-2">
@@ -492,7 +699,10 @@
               <div class="space-y-2.5">
                 <div class="flex items-center justify-between border-b border-white/[0.07] pb-2.5">
                   <div>
-                    <h2 class="text-sm font-bold text-white tracking-tight">Posiciones Abiertas</h2>
+                    <div class="flex items-center gap-2">
+                      <h2 class="text-sm font-bold text-white tracking-tight">Posiciones Abiertas</h2>
+                      <button type="button" class="help-btn" onclick="openHelp('positions')">?</button>
+                    </div>
                     <p class="text-[11px] text-slate-400">Edita el Take Profit Maker in-place (1 RTT) o cierra al instante</p>
                   </div>
                   <span id="openPosCountBadge" class="font-mono text-xs text-slate-400 tabular-nums">{{ open_positions | length }}</span>
@@ -506,7 +716,10 @@
               <div class="space-y-2.5 pt-4 border-t border-white/[0.08]">
                 <div class="flex items-center justify-between">
                   <div>
-                    <h2 class="text-sm font-bold text-white tracking-tight">Órdenes en Libro (Resting)</h2>
+                    <div class="flex items-center gap-2">
+                      <h2 class="text-sm font-bold text-white tracking-tight">Órdenes en Libro (Resting)</h2>
+                      <button type="button" class="help-btn" onclick="openHelp('resting_orders')">?</button>
+                    </div>
                     <p class="text-[11px] text-slate-400">Actualiza precio/cantidad vía <code class="font-mono text-sky-300">/amend</code> o cancela con ruteo de shard</p>
                   </div>
                   <button type="button" onclick="cancelAllOrders()" class="px-2.5 py-1 rounded-md bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-[11px] font-semibold cursor-pointer">
@@ -528,7 +741,7 @@
           <!-- Gemini Strategy Advisor Banner -->
           <div class="panel p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div class="space-y-1 max-w-2xl">
-              <div class="text-[11px] font-mono uppercase tracking-wider text-sky-400">Optimizador Automático Gemini</div>
+              <div class="text-[11px] font-mono uppercase tracking-wider text-sky-400 flex items-center gap-2"><span>Optimizador Automático Gemini</span><button type="button" class="help-btn" onclick="openHelp('ai_advisor')">?</button></div>
               <h2 class="text-base font-bold text-white tracking-tight">Selecciona la estrategia más rentable para el régimen actual</h2>
               <p class="text-xs text-slate-400 leading-relaxed">
                 Cada perfil está calibrado empíricamente sobre 12,000 velas reales de 1m (BTC, ETH, SOL, XRP). Consulta al Asesor IA para elegir el mejor perfil ahora o corre un backtest real en vivo.
@@ -558,6 +771,27 @@
             </div>
             <p id="advisorReason" class="text-xs text-slate-200 leading-relaxed"></p>
             <div id="advisorRegime" class="text-[11px] font-mono text-slate-400"></div>
+          </div>
+
+          <!-- User's Saved Custom Configurations -->
+          <div id="customPresetsSection" class="panel p-4 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-3">
+              <div>
+                <div class="flex items-center gap-2">
+                  <h3 class="text-sm font-bold text-white">Mis Configuraciones Guardadas</h3>
+                  <button type="button" class="help-btn" onclick="openHelp('custom_presets')">?</button>
+                </div>
+                <p class="text-[11px] text-slate-400">Guarda tus propios parámetros con el nombre que prefieras para cambiar entre ellos con un clic.</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <input type="text" id="quickPresetName" maxlength="48" placeholder="Ej. BTC Scalping Noche" class="bg-[#0B101C] border border-white/15 focus:border-sky-400 rounded-md px-2.5 py-1.5 text-xs text-slate-100 outline-none w-44 sm:w-52" />
+                <input type="text" id="quickPresetDesc" maxlength="120" placeholder="Nota opcional..." class="bg-[#0B101C] border border-white/15 focus:border-sky-400 rounded-md px-2.5 py-1.5 text-xs text-slate-100 outline-none w-40 sm:w-48 hidden sm:block" />
+                <button type="button" onclick="saveCustomPresetFromQuick()" class="px-3.5 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs cursor-pointer shrink-0">
+                  + Guardar Actual
+                </button>
+              </div>
+            </div>
+            <div id="customPresetsGrid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3"></div>
           </div>
 
           <!-- 9 Calibrated Strategy Presets Grid -->
@@ -602,7 +836,10 @@
           <div class="panel p-4 space-y-4">
             <div class="flex flex-wrap items-end justify-between gap-3 border-b border-white/[0.07] pb-3">
               <div>
-                <h3 class="text-sm font-bold text-white">Backtest Empírico Real (Velas 1m en Vivo)</h3>
+                <div class="flex items-center gap-2">
+                  <h3 class="text-sm font-bold text-white">Backtest Empírico Real (Velas 1m en Vivo)</h3>
+                  <button type="button" class="help-btn" onclick="openHelp('backtest')">?</button>
+                </div>
                 <p class="text-[11px] text-slate-400">Simula los 9 perfiles con fees exactos de Kalshi (Taker 7% / Maker 1.75%), spread realista y protección BE/Trail.</p>
               </div>
               <div class="flex flex-wrap items-center gap-2">
@@ -683,7 +920,10 @@
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
             <div class="lg:col-span-8 panel p-4 space-y-3">
               <div class="flex items-center justify-between">
-                <h3 class="text-sm font-bold text-white">Curva de Equity Realizada (30 días)</h3>
+                <div class="flex items-center gap-2">
+                  <h3 class="text-sm font-bold text-white">Curva de Equity Realizada (30 días)</h3>
+                  <button type="button" class="help-btn" onclick="openHelp('analytics_equity')">?</button>
+                </div>
                 <button type="button" onclick="loadAnalytics()" class="font-mono text-[11px] text-sky-400 hover:text-sky-300 cursor-pointer">Refrescar</button>
               </div>
               <div id="equityChartD3" class="w-full h-[230px] bg-[#090D16] rounded-lg border border-white/[0.06]"></div>
@@ -700,13 +940,17 @@
           <div class="grid grid-cols-1 xl:grid-cols-12 gap-5">
             <div class="xl:col-span-7 panel p-4 space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
-                <h3 class="text-sm font-bold text-white">Historial de Operaciones ({{ cfg.mode | upper }})</h3>
                 <div class="flex items-center gap-2">
+                  <h3 id="tradesHistoryTitle" class="text-sm font-bold text-white">Historial de Operaciones ({{ cfg.mode | upper }})</h3>
+                  <button type="button" class="help-btn" onclick="openHelp('trades_history')">?</button>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <button type="button" id="btnSyncTrades" onclick="syncKalshiTrades()" class="px-2.5 py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-[11px] font-semibold text-sky-200 cursor-pointer">Sincronizar Kalshi</button>
                   <a href="/api/export/trades.csv" class="px-2.5 py-1 rounded bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] text-[11px] font-semibold text-slate-300">Exportar CSV</a>
-                  <button type="button" onclick="clearTradesHistory()" class="px-2.5 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-[11px] font-semibold text-rose-300 cursor-pointer">Limpiar</button>
+                  <button type="button" id="btnClearTrades" onclick="clearTradesHistory(this)" class="px-2.5 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-[11px] font-semibold text-rose-300 cursor-pointer">Limpiar</button>
                 </div>
               </div>
-              <div class="overflow-x-auto max-h-[360px] overflow-y-auto">
+              <div class="overflow-x-auto max-h-[380px] overflow-y-auto">
                 <table class="w-full text-left text-xs">
                   <thead class="text-[10px] font-mono uppercase tracking-wider text-slate-500 border-b border-white/[0.08] sticky top-0 bg-[#101725]">
                     <tr>
@@ -725,7 +969,7 @@
                       <td class="py-2 pr-3 font-mono text-[11px] text-slate-200 whitespace-nowrap">{{ t.ticker }}</td>
                       <td class="py-2 pr-3 font-mono text-[11px] font-semibold {% if 'yes' in t.side %}text-emerald-400{% else %}text-rose-400{% endif %}">{{ t.side | upper }}</td>
                       <td class="py-2 pr-3 font-mono text-[11px] text-slate-300 text-right tabular-nums">{{ t.contracts }}×{{ t.price_cents }}¢</td>
-                      <td class="py-2 pr-3 font-mono text-[11px] text-right tabular-nums {% if t.pnl_usd > 0 %}text-emerald-400{% elif t.pnl_usd < 0 %}text-rose-400{% else %}text-slate-500{% endif %}">{% if t.pnl_usd %}{{ "%+.1f" | format(t.pnl_usd) }}{% else %}--{% endif %}</td>
+                      <td class="py-2 pr-3 font-mono text-[11px] text-right tabular-nums {% if t.pnl_usd > 0 %}text-emerald-400{% elif t.pnl_usd < 0 %}text-rose-400{% else %}text-slate-500{% endif %}">{% if t.pnl_usd %}{{ "%+.2f" | format(t.pnl_usd) }}{% else %}--{% endif %}</td>
                       <td class="py-2 text-[11px] text-slate-400 max-w-[220px] truncate" title="{{ t.reason }}">{{ t.reason }}</td>
                     </tr>
                     {% else %}
@@ -737,11 +981,30 @@
             </div>
 
             <div class="xl:col-span-5 panel p-4 space-y-3">
-              <div class="flex items-center justify-between">
-                <h3 class="text-sm font-bold text-white">Bitácora de Ejecución</h3>
-                <button type="button" onclick="clearEventLogs()" class="px-2.5 py-1 rounded bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.09] text-[11px] font-semibold text-slate-300 cursor-pointer">Limpiar Logs</button>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <h3 class="text-sm font-bold text-white">Bitácora de Ejecución</h3>
+                  <button type="button" class="help-btn" onclick="openHelp('logs')">?</button>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <button type="button" id="btnExportLogs" onclick="exportFilteredLogs()" class="px-2.5 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[11px] font-semibold text-emerald-300 cursor-pointer">Exportar CSV</button>
+                  <button type="button" onclick="clearEventLogs()" class="px-2.5 py-1 rounded bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.09] text-[11px] font-semibold text-slate-300 cursor-pointer">Limpiar Logs</button>
+                </div>
               </div>
-              <div id="logsContainer" class="max-h-[360px] overflow-y-auto space-y-1.5 font-mono text-[11px] bg-[#090D16] rounded-lg border border-white/[0.06] p-3">
+
+              <!-- Log Filters Toolbar -->
+              <div class="space-y-2">
+                <div class="flex flex-wrap items-center gap-1.5" id="logLevelFilters">
+                  <button type="button" data-level="ALL" onclick="setLogLevelFilter('ALL')" class="log-filter-btn px-2 py-1 rounded-md font-mono text-[10px] font-bold bg-sky-500/20 text-sky-200 border border-sky-500/40 cursor-pointer">TODOS <span id="cntLogAll" class="opacity-75">0</span></button>
+                  <button type="button" data-level="TRADE" onclick="setLogLevelFilter('TRADE')" class="log-filter-btn px-2 py-1 rounded-md font-mono text-[10px] font-bold bg-white/[0.03] text-emerald-400 border border-white/[0.08] cursor-pointer">TRADE <span id="cntLogTrade" class="opacity-75">0</span></button>
+                  <button type="button" data-level="INFO" onclick="setLogLevelFilter('INFO')" class="log-filter-btn px-2 py-1 rounded-md font-mono text-[10px] font-bold bg-white/[0.03] text-sky-400 border border-white/[0.08] cursor-pointer">INFO <span id="cntLogInfo" class="opacity-75">0</span></button>
+                  <button type="button" data-level="WARN" onclick="setLogLevelFilter('WARN')" class="log-filter-btn px-2 py-1 rounded-md font-mono text-[10px] font-bold bg-white/[0.03] text-amber-400 border border-white/[0.08] cursor-pointer">WARN <span id="cntLogWarn" class="opacity-75">0</span></button>
+                  <button type="button" data-level="ERROR" onclick="setLogLevelFilter('ERROR')" class="log-filter-btn px-2 py-1 rounded-md font-mono text-[10px] font-bold bg-white/[0.03] text-rose-400 border border-white/[0.08] cursor-pointer">ERROR <span id="cntLogError" class="opacity-75">0</span></button>
+                </div>
+                <input type="text" id="logSearchInput" oninput="onLogSearchChange()" placeholder="Buscar en logs por ticker, motivo o error..." class="field text-xs py-1.5" />
+              </div>
+
+              <div id="logsContainer" class="max-h-[320px] overflow-y-auto space-y-1.5 font-mono text-[11px] bg-[#090D16] rounded-lg border border-white/[0.06] p-3">
                 {% for lg in logs %}
                 <div class="leading-relaxed border-b border-white/[0.04] pb-1">
                   <span class="text-slate-500">{{ lg.created_at.slice(11, 19) if lg.created_at else '' }}</span>
@@ -765,14 +1028,17 @@
             <div class="panel p-5 space-y-4">
               <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3">
                 <div>
-                  <h2 class="text-sm font-bold text-white">1. Conexión API Kalshi (V2 Cifrado AES-256)</h2>
+                  <div class="flex items-center gap-2">
+                    <h2 class="text-sm font-bold text-white">1. Conexión API Kalshi (V2 Cifrado AES-256)</h2>
+                    <button type="button" class="help-btn" onclick="openHelp('api_keys')">?</button>
+                  </div>
                   <p class="text-[11px] text-slate-400">Tus claves privadas se cifran en el servidor y nunca se exponen al navegador.</p>
                 </div>
                 <button type="button" id="btnTestConn" onclick="testKalshiConnection()" class="px-3.5 py-1.5 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-200 text-xs font-semibold cursor-pointer">
                   Probar Conexión
                 </button>
               </div>
-              <div id="connTestResult" class="hidden rounded-md px-3 py-2 text-xs font-mono"></div>
+              <div id="connTestResult" class="hidden rounded-lg px-3.5 py-2.5 text-xs font-mono"></div>
 
               <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
@@ -796,7 +1062,10 @@
             <!-- Section 2: Autonomous Engine & AI -->
             <div class="panel p-5 space-y-4">
               <div class="border-b border-white/[0.07] pb-3">
-                <h2 class="text-sm font-bold text-white">2. Motor Autónomo, Estrategia e Inteligencia Artificial</h2>
+                <div class="flex items-center gap-2">
+                  <h2 class="text-sm font-bold text-white">2. Motor Autónomo, Estrategia e Inteligencia Artificial</h2>
+                  <button type="button" class="help-btn" onclick="openHelp('motor_config')">?</button>
+                </div>
                 <p class="text-[11px] text-slate-400">Configura el cerebro principal del bot de 15 minutos y la velocidad de escaneo.</p>
               </div>
 
@@ -869,7 +1138,10 @@
             <!-- Section 3: Quantitative Filters & Risk Management -->
             <div class="panel p-5 space-y-4">
               <div class="border-b border-white/[0.07] pb-3">
-                <h2 class="text-sm font-bold text-white">3. Filtros +EV, Take Profit / Stop Loss y Gestión de Capital</h2>
+                <div class="flex items-center gap-2">
+                  <h2 class="text-sm font-bold text-white">3. Filtros +EV, Take Profit / Stop Loss y Gestión de Capital</h2>
+                  <button type="button" class="help-btn" onclick="openHelp('risk_config')">?</button>
+                </div>
               </div>
 
               <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
@@ -961,10 +1233,64 @@
               <input type="hidden" name="rsi_oversold" value="{{ cfg.rsi_oversold or 28 }}" />
             </div>
 
-            <div class="flex items-center justify-end gap-3">
-              <button type="submit" class="px-6 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs transition-colors cursor-pointer">
-                Guardar Configuración
-              </button>
+            <!-- Section 4: Mobile Push Notifications (Buys & Sells) -->
+            <div class="panel p-5 space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3">
+                <div>
+                  <div class="flex items-center gap-2">
+                    <h2 class="text-sm font-bold text-white">4. Notificaciones al Celular (Compras, Ventas, TP y SL)</h2>
+                    <button type="button" class="help-btn" onclick="openHelp('mobile_alerts')">?</button>
+                  </div>
+                  <p class="text-[11px] text-slate-400">Recibe alertas instantáneas en tu teléfono cada vez que el bot o tú compren, vendan o liquiden una operación.</p>
+                </div>
+                <button type="button" id="btnConfigPhoneAlerts" onclick="toggleBrowserAlerts()" class="px-3.5 py-1.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-200 text-xs font-semibold cursor-pointer">
+                  Activar Alertas en este Dispositivo
+                </button>
+              </div>
+
+              <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+                <div class="md:col-span-6">
+                  <label class="flex items-center gap-1.5 text-xs text-slate-300 mb-1">
+                    <span>Canal ntfy.sh (alertas push incluso con la web cerrada)</span>
+                    <button type="button" class="help-btn" onclick="openHelp('ntfy_topic')">?</button>
+                  </label>
+                  <input type="text" name="ntfy_topic" id="cfg_ntfy_topic" value="{{ cfg.ntfy_topic }}" placeholder="ej. mi-kalshi-alertas-2026" class="field font-mono" autocomplete="off" />
+                </div>
+                <div class="md:col-span-3">
+                  <button type="button" id="btnTestNtfy" onclick="testPhoneAlert()" class="w-full py-2 px-3 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-200 text-xs font-semibold cursor-pointer">
+                    Enviar Alerta de Prueba
+                  </button>
+                </div>
+                <div class="md:col-span-3 text-[11px] text-slate-400 leading-snug">
+                  Instala la app gratis <strong class="text-slate-200">ntfy</strong> en iOS/Android y suscríbete al mismo canal.
+                </div>
+              </div>
+              <div id="alertTestResult" class="hidden rounded-lg px-3.5 py-2.5 text-xs font-mono"></div>
+            </div>
+
+            <!-- Section 5: Save as Named Custom Profile + Save Config -->
+            <div class="panel p-5 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+              <div class="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="flex items-center gap-1.5 text-xs text-slate-300 mb-1">
+                    <span>Guardar esta configuración con un nombre</span>
+                    <button type="button" class="help-btn" onclick="openHelp('custom_presets')">?</button>
+                  </label>
+                  <input type="text" id="cfgSavePresetName" maxlength="48" placeholder="Ej. Mi Estrategia BTC LIVE" class="field" />
+                </div>
+                <div>
+                  <label class="block text-xs text-slate-300 mb-1">Descripción opcional</label>
+                  <input type="text" id="cfgSavePresetDesc" maxlength="120" placeholder="Ej. Edge 8c, TP 15c, horario NY" class="field" />
+                </div>
+              </div>
+              <div class="flex flex-wrap items-center justify-end gap-2.5 shrink-0">
+                <button type="button" onclick="saveCustomPresetFromConfig()" class="px-4 py-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-200 font-bold text-xs transition-colors cursor-pointer">
+                  Guardar como Perfil
+                </button>
+                <button type="submit" class="px-6 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs transition-colors cursor-pointer">
+                  Guardar Configuración
+                </button>
+              </div>
             </div>
           </form>
         </section>
@@ -974,6 +1300,7 @@
 
   <!-- Server-injected presets catalog (single source of truth) -->
   <script id="presetsDataJson" type="application/json">{{ presets_json | safe }}</script>
+  <script id="customPresetsDataJson" type="application/json">{{ custom_presets_json | safe }}</script>
 
   <script>
     const PRESETS = (() => {
@@ -981,8 +1308,15 @@
       catch { return {}; }
     })();
 
+    const INITIAL_CUSTOM_PRESETS = (() => {
+      try { return JSON.parse(document.getElementById("customPresetsDataJson").textContent || "[]"); }
+      catch { return []; }
+    })();
+
     const STATE = {
       view: "command",
+      lang: (localStorage.getItem("kalshi_lang") || (document.cookie.match(/kalshi_lang=(en|es)/)?.[1]) || "es") === "en" ? "en" : "es",
+      mode: "{{ cfg.mode or 'demo' }}",
       series: "{{ cfg.series_ticker }}",
       strategyMode: "{{ cfg.strategy_mode }}",
       probModel: "{{ cfg.prob_model }}",
@@ -990,6 +1324,14 @@
       orderInFlight: false,
       copilot: { ticker: null, yes_bid: null, yes_ask: null, no_bid: null, no_ask: null, close_time: null, orders: [] },
       live: { open_positions: [], market_data: {} },
+      customPresets: Array.isArray(INITIAL_CUSTOM_PRESETS) ? INITIAL_CUSTOM_PRESETS : [],
+      logsCache: [],
+      logLevel: "ALL",
+      logQuery: "",
+      seenTradeIds: new Set(),
+      tradesBootstrapped: false,
+      browserAlertsEnabled: localStorage.getItem("kalshi_browser_alerts") === "1",
+      swRegistration: null,
       chartLimit: 120,
       lastBacktestRows: null,
       editingOrderId: null,
@@ -1004,6 +1346,10 @@
     let vwapSeries = null;
     let strikeLine = null;
 
+    function tr(es, en) {
+      return STATE.lang === "en" ? en : es;
+    }
+
     function esc(s) {
       return String(s ?? "")
         .replace(/&/g, "&amp;")
@@ -1013,19 +1359,905 @@
         .replace(/'/g, "&#39;");
     }
 
-    function showToast(msg, tone = "info") {
-      const el = document.getElementById("toastBar");
-      const styles = {
-        ok: "bg-[#0d1f19] border-emerald-500/40 text-emerald-200",
-        err: "bg-[#221017] border-rose-500/40 text-rose-200",
-        info: "bg-[#101a2e] border-sky-500/40 text-sky-200",
+    // ================= STYLED MESSAGES & ERROR SANITIZER =================
+
+    function sanitizeErrorText(raw) {
+      let s = String(raw ?? "").trim();
+      if (!s) return tr("Ocurrió un error inesperado.", "An unexpected error occurred.");
+      const jsonIdx = s.indexOf("{");
+      if (jsonIdx !== -1 && s.includes("}")) {
+        try {
+          const parsed = JSON.parse(s.slice(jsonIdx));
+          const inner = parsed?.error?.message || parsed?.message || parsed?.error?.code || parsed?.code;
+          if (inner && typeof inner === "string") s = inner;
+        } catch {}
+      }
+      const lower = s.toLowerCase();
+      if (lower.includes("503") || lower.includes("high demand") || lower.includes("unavailable")) {
+        return tr("El servicio IA está saturado temporalmente (503). Reintenta en unos segundos.", "AI service is temporarily busy (503). Please retry in a few seconds.");
+      }
+      if (lower.includes("insufficient_balance") || lower.includes("insufficient funds")) {
+        return tr("Saldo insuficiente en tu cuenta Kalshi para ejecutar esta orden.", "Insufficient balance in your Kalshi account for this order.");
+      }
+      if (lower.includes("unauthorized") || lower.includes("401")) {
+        return tr("Credenciales de Kalshi inválidas o expiradas. Revisa tu API Key ID y Clave PEM.", "Invalid or expired Kalshi credentials. Check your API Key ID and PEM Key.");
+      }
+      if (s.length > 260) s = s.slice(0, 257) + "...";
+      return s;
+    }
+
+    function getToneConfig(tone) {
+      const configs = {
+        ok: {
+          title: tr("Completado", "Success"),
+          toastCls: "bg-[#0B1E17]/95 border-emerald-500/45 text-emerald-100",
+          bannerCls: "bg-[#0B1E17] border-emerald-500/40 text-emerald-100",
+          inlineCls: "bg-emerald-500/10 border-emerald-500/35 text-emerald-100",
+          iconBg: "bg-emerald-500/20 text-emerald-300 border-emerald-400/35",
+          barBg: "bg-emerald-400",
+          svg: '<path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5"/>',
+        },
+        err: {
+          title: tr("Atención / Error", "Error"),
+          toastCls: "bg-[#220E15]/95 border-rose-500/45 text-rose-100",
+          bannerCls: "bg-[#220E15] border-rose-500/40 text-rose-100",
+          inlineCls: "bg-rose-500/10 border-rose-500/35 text-rose-100",
+          iconBg: "bg-rose-500/20 text-rose-300 border-rose-400/35",
+          barBg: "bg-rose-400",
+          svg: '<path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z"/>',
+        },
+        warn: {
+          title: tr("Aviso", "Notice"),
+          toastCls: "bg-[#211A0C]/95 border-amber-500/45 text-amber-100",
+          bannerCls: "bg-[#211A0C] border-amber-500/40 text-amber-100",
+          inlineCls: "bg-amber-500/10 border-amber-500/35 text-amber-100",
+          iconBg: "bg-amber-500/20 text-amber-300 border-amber-400/35",
+          barBg: "bg-amber-400",
+          svg: '<path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z"/>',
+        },
+        info: {
+          title: tr("Información", "Info"),
+          toastCls: "bg-[#0D192D]/95 border-sky-500/45 text-sky-100",
+          bannerCls: "bg-[#0D192D] border-sky-500/40 text-sky-100",
+          inlineCls: "bg-sky-500/10 border-sky-500/35 text-sky-100",
+          iconBg: "bg-sky-500/20 text-sky-300 border-sky-400/35",
+          barBg: "bg-sky-400",
+          svg: '<path stroke-linecap="round" stroke-linejoin="round" d="M11.25 11.25l.041-.02a.75.75 0 011.063.852l-.708 2.836a.75.75 0 001.063.853l.041-.021M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-9-3.75h.008v.008H12V8.25z"/>',
+        },
       };
-      el.className = "fixed bottom-5 right-5 z-50 max-w-md rounded-lg border px-4 py-3 text-xs font-medium shadow-2xl " + (styles[tone] || styles.info);
-      el.textContent = msg;
+      return configs[tone] || configs.info;
+    }
+
+    function showToast(msg, tone = "info", customTitle = null) {
+      const el = document.getElementById("toastBar");
+      if (!el) return;
+      const cfg = getToneConfig(tone);
+      const clean = tone === "err" ? sanitizeErrorText(msg) : String(msg ?? "");
+      const title = customTitle || cfg.title;
+      const duration = tone === "err" || tone === "warn" ? 7000 : 4500;
+      el.className = "fixed bottom-4 right-4 left-4 sm:left-auto z-50 sm:w-[390px] rounded-xl border p-3.5 shadow-2xl backdrop-blur-md transition-all duration-200 " + cfg.toastCls;
+      el.innerHTML = `
+        <div class="flex items-start gap-2.5">
+          <span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${cfg.iconBg}">
+            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">${cfg.svg}</svg>
+          </span>
+          <div class="min-w-0 flex-1">
+            <div class="text-[11px] font-mono font-bold uppercase tracking-wider opacity-90">${esc(title)}</div>
+            <div class="text-xs leading-relaxed mt-0.5 break-words">${esc(clean)}</div>
+          </div>
+          <button type="button" onclick="document.getElementById('toastBar').classList.add('hidden')" class="h-6 w-6 shrink-0 rounded-md hover:bg-white/10 text-xs font-bold opacity-75 hover:opacity-100 cursor-pointer">✕</button>
+        </div>
+      `;
       el.classList.remove("hidden");
       clearTimeout(el._timer);
-      el._timer = setTimeout(() => el.classList.add("hidden"), 4500);
+      el._timer = setTimeout(() => el.classList.add("hidden"), duration);
     }
+
+    function setInlineNotice(el, tone, msg) {
+      if (!el) return;
+      const cfg = getToneConfig(tone);
+      const clean = tone === "err" ? sanitizeErrorText(msg) : String(msg ?? "");
+      el.className = "rounded-lg border px-3 py-2 text-xs leading-snug flex items-start gap-2 " + cfg.inlineCls;
+      el.innerHTML = `
+        <span class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${cfg.iconBg} mt-0.5">
+          <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">${cfg.svg}</svg>
+        </span>
+        <span class="font-mono text-[11px] break-words flex-1">${esc(clean)}</span>
+      `;
+      el.classList.remove("hidden");
+    }
+
+    function showTopFlash(msg, tone = "ok") {
+      const fc = document.getElementById("flashContainer");
+      if (!fc) return;
+      const cfg = getToneConfig(tone);
+      const clean = tone === "err" ? sanitizeErrorText(msg) : String(msg ?? "");
+      const durationMs = tone === "err" ? 8000 : 4500;
+      const id = "flash_" + Date.now();
+      fc.innerHTML = `
+        <div id="${id}" class="relative overflow-hidden rounded-xl border ${cfg.bannerCls} px-4 py-3 shadow-lg transition-all duration-300">
+          <div class="flex items-start justify-between gap-3">
+            <div class="flex items-start gap-2.5 min-w-0">
+              <span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${cfg.iconBg}">
+                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">${cfg.svg}</svg>
+              </span>
+              <div class="min-w-0">
+                <div class="text-[11px] font-mono font-bold uppercase tracking-wider opacity-90">${esc(cfg.title)}</div>
+                <div class="text-xs font-medium leading-relaxed mt-0.5 break-words">${esc(clean)}</div>
+              </div>
+            </div>
+            <button type="button" onclick="dismissTopFlash('${id}')" class="h-6 w-6 shrink-0 rounded-md hover:bg-white/10 text-xs font-bold opacity-75 hover:opacity-100 cursor-pointer" aria-label="Cerrar">✕</button>
+          </div>
+          <div class="absolute bottom-0 left-0 right-0 h-0.5 bg-white/10">
+            <div class="h-full ${cfg.barBg} flash-progress-bar" style="animation-duration: ${durationMs}ms;"></div>
+          </div>
+        </div>
+      `;
+      const card = document.getElementById(id);
+      if (!card) return;
+      let timer = setTimeout(() => dismissTopFlash(id), durationMs);
+      card.addEventListener("mouseenter", () => {
+        clearTimeout(timer);
+        const bar = card.querySelector(".flash-progress-bar");
+        if (bar) bar.style.animationPlayState = "paused";
+      });
+      card.addEventListener("mouseleave", () => {
+        const bar = card.querySelector(".flash-progress-bar");
+        if (bar) bar.style.animationPlayState = "running";
+        timer = setTimeout(() => dismissTopFlash(id), 2500);
+      });
+    }
+
+    function dismissTopFlash(id) {
+      const card = document.getElementById(id);
+      if (!card) return;
+      card.style.opacity = "0";
+      card.style.transform = "translateY(-6px)";
+      setTimeout(() => {
+        if (card.parentNode) card.parentNode.removeChild(card);
+      }, 280);
+    }
+
+    function confirmKillSwitch(btn) {
+      if (btn.dataset.armed === "1") {
+        btn.form?.submit();
+        return;
+      }
+      btn.dataset.armed = "1";
+      const orig = btn.textContent;
+      btn.textContent = tr("Confirmar Kill Switch", "Confirm Kill Switch");
+      btn.className = "w-full py-1.5 rounded-md bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold transition-colors cursor-pointer";
+      showToast(tr("Pulsa de nuevo en los próximos 5s para ejecutar Kill Switch (cancelar órdenes + cerrar posiciones).", "Click again within 5s to execute Kill Switch (cancel orders + close positions)."), "warn");
+      setTimeout(() => {
+        btn.dataset.armed = "0";
+        btn.textContent = orig;
+        btn.className = "w-full py-1.5 rounded-md bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-[11px] font-semibold transition-colors cursor-pointer";
+      }, 5000);
+    }
+
+    // ================= CONTEXTUAL "?" HELP MODAL =================
+
+    const HELP_TOPICS = {
+      chart: {
+        es: {
+          title: "Gráfica en Vivo 1m + Strike de la Ronda",
+          body: "Muestra el precio real en tiempo real del activo subyacente (BTC, ETH, SOL o XRP) en velas de 1 minuto junto a EMA5 (celeste), EMA15 (ámbar) y VWAP (violeta). La línea punteada verde marca el Strike (precio objetivo) que decide si la ronda de 15m cierra en YES o NO.",
+          tip: "Consejo: Si el precio está muy cerca del Strike con menos de 3 minutos restantes, la volatilidad en Kalshi aumenta drásticamente.",
+        },
+        en: {
+          title: "Live 1m Chart + Round Strike",
+          body: "Displays real-time 1-minute candlesticks for the underlying asset (BTC, ETH, SOL, or XRP) with EMA5 (sky), EMA15 (amber), and VWAP (violet). The dashed green line is the Strike price determining whether the 15m contract settles YES or NO.",
+          tip: "Tip: When spot is close to the Strike with under 3 minutes left, binary contract swings intensify rapidly.",
+        },
+      },
+      radar_decision: {
+        es: {
+          title: "Señal del Bot (YES / NO / ESPERAR)",
+          body: "Indica el veredicto instantáneo del motor cuantitativo e IA tras evaluar las 6 compuertas matemáticas. Solo cambia a YES o NO cuando todas las condiciones de ventana, spread, edge neto (+EV) y riesgo se cumplen.",
+          tip: "Incluso con el bot detenido, el radar escanea el mercado cada pocos segundos para que veas qué decidiría.",
+        },
+        en: {
+          title: "Bot Signal (YES / NO / WAIT)",
+          body: "Shows the real-time verdict of the quant and AI engine after checking all 6 mathematical gates. It only triggers YES or NO when window, spread, net edge (+EV), and risk limits all pass.",
+          tip: "Even when the bot is stopped, the radar scans live so you can preview its decisions.",
+        },
+      },
+      edge: {
+        es: {
+          title: "Edge Cuantitativo (+EV Neto)",
+          body: "Es la ventaja matemática estimada en centavos: Probabilidad Justa del modelo menos el precio Ask de Kalshi, descontando las comisiones de Kalshi (Taker 7% o Maker 1.75%). Un Edge de +8¢ significa que el contrato está 8 centavos más barato de su valor real.",
+          tip: "Operar solo con Edge positivo (+6¢ a +10¢) es lo que separa una estrategia ganadora del azar.",
+        },
+        en: {
+          title: "Quantitative Edge (Net +EV)",
+          body: "Estimated mathematical advantage in cents: Model Fair Probability minus Kalshi Ask price, net of Kalshi fees (7% Taker or 1.75% Maker). A +8¢ edge means the contract is priced 8 cents below fair value.",
+          tip: "Only trading positive net edge (+6¢ to +10¢) drives long-term profitability.",
+        },
+      },
+      macro: {
+        es: {
+          title: "Régimen de Mercado y Tendencia Macro 60m",
+          body: "Clasifica si el mercado está en tendencia alcista, bajista o lateral/rango durante la última hora usando EMA20/EMA50 y ADX. El bot evita apostar en contra de impulsos macro fuertes.",
+          tip: "En tendencias limpias funcionan mejor 'Ganar Ronda' o 'IA + Quant Híbrido'; en laterales brilla 'Caza-Latigazos'.",
+        },
+        en: {
+          title: "Market Regime & 60m Macro Trend",
+          body: "Classifies whether the past hour is trending up, trending down, or ranging using EMA20/EMA50 and ADX. The bot avoids fighting strong macro trends.",
+          tip: "In clean trends use 'Round Winner' or 'AI + Quant Hybrid'; in chop use 'Reversion'.",
+        },
+      },
+      confluence: {
+        es: {
+          title: "Score de Confluencia Técnica (0 a 6)",
+          body: "Mide cuántos indicadores independientes apuntan en la misma dirección: EMA5/15, VWAP, RSI, Bollinger, Momentum 3m y Volumen Relativo. Mayor confluencia = señal más sólida.",
+          tip: "Una confluencia de 4/6 o superior con Edge positivo ofrece el mejor balance entre tasa de acierto y frecuencia.",
+        },
+        en: {
+          title: "Technical Confluence Score (0 to 6)",
+          body: "Counts how many independent indicators agree on direction: EMA5/15, VWAP, RSI, Bollinger, 3m Momentum, and Relative Volume. Higher confluence means higher signal quality.",
+          tip: "4/6 or higher confluence paired with positive edge delivers the best win-rate balance.",
+        },
+      },
+      execution: {
+        es: {
+          title: "Ejecución Directa Kalshi V2 (Baja Latencia)",
+          body: "Envía órdenes firmadas directamente a la API V2 de Kalshi con conexiones persistentes HTTP/2. Puedes alternar entre Comprar o Vender contratos YES y NO al instante.",
+          tip: "Usa los botones rápidos de cantidad (1, 2, 5, 10) y haz clic en el libro para fijar precios sin teclear.",
+        },
+        en: {
+          title: "Direct Kalshi V2 Execution (Low Latency)",
+          body: "Routes cryptographically signed orders straight to Kalshi V2 over persistent connections. Switch between Buying or Selling YES/NO contracts in one click.",
+          tip: "Use quick quantity buttons (1, 2, 5, 10) and click orderbook prices to prefill instantly.",
+        },
+      },
+      order_type: {
+        es: {
+          title: "Tipos de Orden (IOC vs Limit Maker)",
+          body: "IOC (Inmediata o Cancela) ejecuta al instante contra el mejor precio disponible (comisión Taker 7%). Limit Maker (Post-Only) coloca tu orden en el libro sin cruzar el spread y reduce la comisión un 75% (solo 1.75%).",
+          tip: "Usa Limit Maker para entrar con calma ahorrando comisiones; usa IOC cuando necesites entrar o salir ya.",
+        },
+        en: {
+          title: "Order Types (IOC vs Limit Maker)",
+          body: "IOC (Immediate-or-Cancel) fills instantly against the book (7% Taker fee). Limit Maker (Post-Only) rests on the book without crossing the spread, cutting fees by 75% (only 1.75%).",
+          tip: "Use Limit Maker to save fees on entries; use IOC when instant execution matters.",
+        },
+      },
+      auto_tp: {
+        es: {
+          title: "Auto-TP (+¢ Take Profit Automático)",
+          body: "Si ingresas un valor mayor a 0 (ej. 15), al llenarse tu compra se colocará automáticamente una orden Limit Maker de venta a tu precio de entrada + ese monto en centavos.",
+          tip: "Ejemplo: Compras a 45¢ con Auto-TP +15¢ → el sistema coloca automáticamente venta a 60¢.",
+        },
+        en: {
+          title: "Auto-TP (+¢ Automatic Take Profit)",
+          body: "When set above 0 (e.g., 15), once your buy fills, a Limit Maker sell order is automatically placed at entry price + that many cents.",
+          tip: "Example: Buy at 45¢ with +15¢ Auto-TP → automatically lists a resting sell at 60¢.",
+        },
+      },
+      orderbook: {
+        es: {
+          title: "Libro de Órdenes Top 3 en Tiempo Real",
+          body: "Muestra los 3 mejores niveles de compra (Bids) para YES y NO con su liquidez en contratos. Haz clic sobre cualquier nivel para rellenar automáticamente tu precio Limit Maker.",
+          tip: "Un spread pequeño (1–4¢) indica alta liquidez y menor deslizamiento.",
+        },
+        en: {
+          title: "Live Top-3 Orderbook",
+          body: "Displays the top 3 bid levels for YES and NO with available contract depth. Click any price row to auto-fill your Limit Maker price input.",
+          tip: "Tight spreads (1–4¢) indicate healthy liquidity and minimal slippage.",
+        },
+      },
+      bot_engine: {
+        es: {
+          title: "Motor de Análisis del Bot en Tiempo Real",
+          body: "Visualiza exactamente lo que el bot calcula por debajo en cada ciclo: la barra de Fair Value vs Precio Kalshi (cuánta ventaja hay), las 6 compuertas que deben ponerse en verde (OK) para disparar una orden y los 4 medidores técnicos en vivo (RSI, Bollinger, Momentum y Volumen).",
+          tip: "Si ves una compuerta en ámbar o rojo, esa es la razón exacta por la que el bot está protegiendo tu capital y esperando.",
+        },
+        en: {
+          title: "Real-Time Bot Analysis Engine",
+          body: "Reveals what the bot calculates under the hood every cycle: the Fair Value vs Kalshi Ask tug-of-war bar, the 6 decision gates that must turn green (PASS) to place a trade, and 4 live technical gauges (RSI, Bollinger, Momentum, Volume).",
+          tip: "If any gate shows amber or red, that is the exact safeguard keeping the bot on standby.",
+        },
+      },
+      ai_brain: {
+        es: {
+          title: "Cerebro IA Gemini & Consenso de 5 Modelos",
+          body: "Combina 5 modelos matemáticos (Ensemble, Student-t con saltos, Parkinson, Ornstein-Uhlenbeck y Black-Scholes) con el razonamiento contextual de Gemini para validar entradas y sugerir TP/SL.",
+          tip: "Pulsa 'Analizar IA' para una segunda opinión inmediata o 'Ejecutar IA' para operar si la IA detecta valor.",
+        },
+        en: {
+          title: "Gemini AI Brain & 5-Model Consensus",
+          body: "Combines 5 mathematical pricing models (Ensemble, Student-t Jumps, Parkinson, Ornstein-Uhlenbeck, and Black-Scholes) with Gemini contextual reasoning to validate setups and recommend TP/SL.",
+          tip: "Click 'Analyze AI' for an instant verdict or 'Execute AI' to trade when AI spots +EV.",
+        },
+      },
+      positions: {
+        es: {
+          title: "Posiciones Abiertas & Gestión In-Place",
+          body: "Muestra tus contratos activos sincronizados con Kalshi, el PnL flotante en vivo y un editor rápido para colocar o mover tu Take Profit en 1 solo viaje de red (/amend), o cerrar al instante al mejor bid.",
+          tip: "Editar el TP aquí modifica tu orden resting en Kalshi sin perder prioridad innecesariamente.",
+        },
+        en: {
+          title: "Open Positions & In-Place Management",
+          body: "Shows active contracts synced with Kalshi, live unrealized PnL, and an inline editor to place or amend your Take Profit in 1 network round-trip (/amend), or close immediately at best bid.",
+          tip: "Updating TP here amends your live Kalshi order directly.",
+        },
+      },
+      resting_orders: {
+        es: {
+          title: "Órdenes en Libro (Resting)",
+          body: "Lista todas las órdenes límite pendientes en Kalshi. Puedes editar precio y cantidad in-place vía /amend, cancelar individualmente o cancelar todas de un clic.",
+          tip: "Si una orden Maker se llena en Kalshi, se sincronizará automáticamente en tu Historial de Operaciones.",
+        },
+        en: {
+          title: "Resting Orders in Book",
+          body: "Lists all open limit orders resting on Kalshi. Edit price/quantity in-place via /amend, cancel individually, or cancel all at once.",
+          tip: "Once a Maker order fills on Kalshi, it syncs automatically into your Trade History.",
+        },
+      },
+      ai_advisor: {
+        es: {
+          title: "Optimizador Automático Gemini",
+          body: "Evalúa la volatilidad actual, tendencia y resultados recientes de backtest para recomendarte cuál de los perfiles calibrados es más rentable en este momento.",
+          tip: "Corre primero un Backtest 24h y luego consulta al Optimizador para una recomendación respaldada por datos.",
+        },
+        en: {
+          title: "Gemini Automatic Strategy Optimizer",
+          body: "Evaluates current volatility, trend regime, and recent backtest results to recommend the highest-expectancy profile right now.",
+          tip: "Run a 24h Backtest first, then ask the Optimizer for a data-backed recommendation.",
+        },
+      },
+      custom_presets: {
+        es: {
+          title: "Configuraciones Personalizadas con Nombre",
+          body: "Te permite guardar cualquier combinación de estrategia, modelo, Edge, TP/SL, Kelly y horarios con el nombre que elijas. Tus claves API nunca se guardan dentro del perfil, así que es 100% seguro alternar entre perfiles en DEMO o LIVE.",
+          tip: "Guarda tus perfiles favoritos (ej. 'BTC Mañana Agresivo', 'ETH Seguro Noche') y actívalos en 1 clic.",
+        },
+        en: {
+          title: "Named Custom Configurations",
+          body: "Save any combination of strategy, model, Edge, TP/SL, Kelly, and schedule under your own custom name. API keys are never stored inside presets, making switching safe across DEMO and LIVE.",
+          tip: "Create favorites like 'BTC Morning Aggressive' or 'ETH Safe Night' and activate them in 1 click.",
+        },
+      },
+      backtest: {
+        es: {
+          title: "Backtest Empírico Real (Velas 1m)",
+          body: "Descarga velas reales recientes de 1 minuto y simula todas las rondas de 15 minutos con comisiones exactas de Kalshi (Taker 7%, Maker 1.75%), spread realista y protección Break-Even/Trail.",
+          tip: "Compara Win Rate, Profit Factor (>1.2 es bueno) y Drawdown Máximo antes de activar un perfil.",
+        },
+        en: {
+          title: "Real Empirical Backtest (1m Candles)",
+          body: "Fetches recent real 1-minute candles and simulates 15-minute rounds with exact Kalshi fees (7% Taker, 1.75% Maker), realistic spreads, and Break-Even/Trail exits.",
+          tip: "Compare Win Rate, Profit Factor (>1.2 is strong), and Max Drawdown before activating a profile.",
+        },
+      },
+      analytics_equity: {
+        es: {
+          title: "Curva de Equity Realizada (30 días)",
+          body: "Grafica tu ganancia o pérdida acumulada en dólares a partir de operaciones cerradas y liquidaciones sincronizadas en los últimos 30 días para el modo actual (DEMO o LIVE).",
+          tip: "Usa el botón 'Sincronizar Kalshi' si realizaste cierres o liquidaciones mientras la web estaba cerrada.",
+        },
+        en: {
+          title: "Realized Equity Curve (30 Days)",
+          body: "Plots cumulative dollar PnL from closed trades and settlements over the last 30 days for the active mode (DEMO or LIVE).",
+          tip: "Click 'Sync Kalshi' if settlements or fills occurred while the dashboard was closed.",
+        },
+      },
+      trades_history: {
+        es: {
+          title: "Historial de Operaciones (DEMO / LIVE)",
+          body: "Registra compras, ventas, TP, SL, cierres manuales y liquidaciones (SETTLE) del modo actual. Se sincroniza automáticamente con /portfolio/fills y /portfolio/settlements de Kalshi (últimos 7 días) para que nunca falte una operación.",
+          tip: "Pulsa 'Sincronizar Kalshi' para traer de inmediato fills recientes o liquidaciones realizadas directamente en Kalshi.",
+        },
+        en: {
+          title: "Trade History (DEMO / LIVE)",
+          body: "Tracks buys, sells, TP, SL, manual closes, and settlements for the active mode. Automatically syncs with Kalshi /portfolio/fills and /portfolio/settlements (7-day lookback) so no execution is missed.",
+          tip: "Click 'Sync Kalshi' to immediately pull recent fills or settlements executed on Kalshi.",
+        },
+      },
+      logs: {
+        es: {
+          title: "Bitácora de Ejecución, Filtros y Exportación",
+          body: "Muestra cada evento interno del bot y tus órdenes en tiempo real. Filtra por nivel (TRADE, INFO, WARN, ERROR), busca por ticker o palabra clave y exporta exactamente los logs filtrados a CSV.",
+          tip: "Filtra por 'TRADE' para ver solo entradas/salidas o por 'ERROR' para diagnosticar rechazos de API.",
+        },
+        en: {
+          title: "Execution Logs, Filters & CSV Export",
+          body: "Streams every internal bot event and order update in real time. Filter by severity (TRADE, INFO, WARN, ERROR), search by ticker or keyword, and export the exact filtered view to CSV.",
+          tip: "Filter by 'TRADE' for executions only or 'ERROR' to quickly inspect API rejections.",
+        },
+      },
+      api_keys: {
+        es: {
+          title: "Conexión API Kalshi V2 (Cifrado AES-256)",
+          body: "Obtén tu API Key ID y archivo de clave privada RSA (.pem) desde el panel de Kalshi (Account → API Keys). Al guardar, tu clave privada se cifra con AES-256-GCM en el servidor.",
+          tip: "Usa 'Probar Conexión' antes de guardar para validar saldo y latencia sin riesgo.",
+        },
+        en: {
+          title: "Kalshi V2 API Connection (AES-256 Encrypted)",
+          body: "Generate your API Key ID and RSA private key (.pem) in Kalshi (Account → API Keys). On save, your private key is encrypted with AES-256-GCM on the server.",
+          tip: "Use 'Test Connection' before saving to verify credentials, balance, and latency.",
+        },
+      },
+      motor_config: {
+        es: {
+          title: "Motor Autónomo, Estrategia e IA",
+          body: "Define el activo de 15m, la estrategia principal, el modelo probabilístico y la cadencia de escaneo (en segundos). Un escaneo de 1–2s ofrece máxima velocidad en Kalshi.",
+          tip: "Si eliges 'Limit Maker', el bot colocará órdenes post-only para pagar 1.75% de comisión y esperará hasta el Timeout Maker antes de cancelar si no se llena.",
+        },
+        en: {
+          title: "Autonomous Engine, Strategy & AI",
+          body: "Selects the 15m market series, primary strategy, probability model, and scan interval (seconds). 1–2s polling gives ultra-fast Kalshi execution.",
+          tip: "Choosing 'Limit Maker' posts maker orders for 1.75% fees and cancels after Maker Timeout if unfilled.",
+        },
+      },
+      risk_config: {
+        es: {
+          title: "Filtros +EV, TP/SL y Gestión de Capital",
+          body: "Controla el umbral mínimo de Edge, Spread máximo permitido, rango de precio en centavos, ventana de minutos restantes, Take Profit / Stop Loss, Sizing Kelly y topes diarios de gasto, pérdida y ganancia.",
+          tip: "Configurar Pérdida Diaria Máx y Meta Ganancia Día protege tus utilidades automáticamente.",
+        },
+        en: {
+          title: "+EV Filters, TP/SL & Risk Management",
+          body: "Controls minimum net edge, max allowed spread, contract price bounds, remaining-minutes window, Take Profit / Stop Loss, Kelly sizing, and daily spend/loss/profit circuit breakers.",
+          tip: "Setting Daily Max Loss and Daily Profit Target automatically protects your capital.",
+        },
+      },
+      mobile_alerts: {
+        es: {
+          title: "Notificaciones al Celular en Compras y Ventas",
+          body: "Tienes dos formas instantáneas de recibir alertas cada vez que se ejecute una compra, venta, TP, SL o liquidación: 1) Alertas del navegador/PWA en este dispositivo (botón verde), y 2) Canal ntfy.sh para recibir notificaciones push en iOS/Android incluso con la web cerrada.",
+          tip: "Activa ambos métodos para no perderte ninguna operación desde tu teléfono.",
+        },
+        en: {
+          title: "Mobile Notifications on Buys & Sells",
+          body: "Get instant alerts on every buy, sell, TP, SL, or settlement via two channels: 1) Browser/PWA device notifications (green button), and 2) an ntfy.sh topic for native iOS/Android push notifications even when the web app is closed.",
+          tip: "Enable both methods so you never miss an execution on your phone.",
+        },
+      },
+      ntfy_topic: {
+        es: {
+          title: "¿Cómo configurar tu canal ntfy.sh en 30 segundos?",
+          body: "1. Descarga la app gratuita 'ntfy' en App Store (iOS) o Google Play (Android). 2. Inventa un nombre único difícil de adivinar (ej. 'mi-kalshi-btc-9482') y suscríbete en la app. 3. Escribe exactamente ese mismo nombre aquí, guarda la configuración y pulsa 'Enviar Alerta de Prueba'.",
+          tip: "No requiere cuenta ni tarjeta y funciona en segundo plano 24/7.",
+        },
+        en: {
+          title: "How to set up your ntfy.sh channel in 30 seconds",
+          body: "1. Install the free 'ntfy' app on iOS App Store or Google Play. 2. Pick a unique private topic name (e.g. 'my-kalshi-btc-9482') and subscribe inside the app. 3. Enter that exact same topic here, save config, and click 'Send Test Alert'.",
+          tip: "No account or credit card required — works reliably in the background 24/7.",
+        },
+      },
+    };
+
+    function openHelp(key) {
+      const entry = HELP_TOPICS[key];
+      const langPack = entry ? (entry[STATE.lang] || entry.es) : {
+        title: tr("Ayuda", "Help"),
+        body: tr("Esta sección te permite supervisar y controlar tu operativa cuantitativa en Kalshi 15m.", "This section helps you monitor and control your Kalshi 15m quantitative trading."),
+        tip: "",
+      };
+      const modal = document.getElementById("helpModal");
+      if (!modal) return;
+      document.getElementById("helpModalTitle").textContent = langPack.title;
+      document.getElementById("helpModalBody").textContent = langPack.body;
+      const tipEl = document.getElementById("helpModalTip");
+      if (langPack.tip) {
+        tipEl.textContent = langPack.tip;
+        tipEl.classList.remove("hidden");
+      } else {
+        tipEl.classList.add("hidden");
+      }
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+    }
+
+    function closeHelp() {
+      const modal = document.getElementById("helpModal");
+      if (!modal) return;
+      modal.classList.add("hidden");
+      modal.classList.remove("flex");
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeHelp();
+    });
+
+    // ================= BILINGUAL ES / EN ENGINE =================
+
+    const ORIG_TEXT_NODE_MAP = new WeakMap();
+    const ORIG_PLACEHOLDER_MAP = new WeakMap();
+
+    const I18N_ES_TO_EN = {
+      "Centro de Mando": "Command Center",
+      "Estrategias & IA": "Strategies & AI",
+      "Analítica & Historial": "Analytics & History",
+      "Configuración & API": "Settings & API",
+      "Mercado 15m": "15m Market",
+      "Control Bot": "Bot Control",
+      "ACTIVO": "RUNNING",
+      "DETENIDO": "STOPPED",
+      "Iniciar Bot Automático": "Start Auto Bot",
+      "Detener Bot": "Stop Bot",
+      "Solo Cerrar": "Close Only",
+      "Kill Switch": "Kill Switch",
+      "Vitalicio": "Lifetime",
+      "Plan vencido": "Plan expired",
+      "Salir": "Sign Out",
+      "Alertas": "Alerts",
+      "Alertas ON": "Alerts ON",
+      "Saldo Kalshi": "Kalshi Balance",
+      "Gasto Hoy": "Spent Today",
+      "Latencia API": "API Latency",
+      "Mando": "Command",
+      "Estrategias": "Strategies",
+      "Analítica": "Analytics",
+      "Ajustes": "Settings",
+      "Iniciar Bot": "Start Bot",
+      "Detener": "Stop",
+      "Conecta tu API Key ID y Clave Privada PEM de Kalshi (Demo o Live) para habilitar ejecución automática y órdenes en vivo.": "Connect your Kalshi API Key ID and Private PEM Key (Demo or Live) to enable auto-trading and live orders.",
+      "Configurar API": "Configure API",
+      "Señal Bot": "Bot Signal",
+      "Edge Cuantitativo": "Quant Edge",
+      "Régimen / Macro 60m": "Regime / 60m Macro",
+      "Confluencia": "Confluence",
+      "Ejecución Directa Kalshi V2": "Direct Kalshi V2 Execution",
+      "Comprar": "Buy",
+      "Vender": "Sell",
+      "Tipo de Orden": "Order Type",
+      "IOC (Inmediata)": "IOC (Immediate)",
+      "Limit Maker (Post-Only)": "Limit Maker (Post-Only)",
+      "Precio ¢": "Price ¢",
+      "Contratos": "Contracts",
+      "Auto-TP (+¢)": "Auto-TP (+¢)",
+      "Comprar YES": "Buy YES",
+      "Comprar NO": "Buy NO",
+      "Vender YES": "Sell YES",
+      "Vender NO": "Sell NO",
+      "Libro Top 3 (clic = fija precio)": "Top 3 Book (click = set price)",
+      "Motor de Análisis del Bot en Tiempo Real": "Real-Time Bot Analysis Engine",
+      "Radiografía en vivo de las compuertas matemáticas, edge neto y telemetría que evalúa el bot antes de entrar.": "Live X-ray of the mathematical gates, net edge, and telemetry evaluated by the bot before entry.",
+      "ESCANEO EN VIVO": "LIVE SCAN",
+      "BOT ACTIVO": "BOT ACTIVE",
+      "EVALUANDO...": "EVALUATING...",
+      "Probabilidad Justa Modelo": "Model Fair Probability",
+      "Precio Ask Kalshi": "Kalshi Ask Price",
+      "Calculando ventaja neta tras fees...": "Computing net edge after fees...",
+      "1. Ventana": "1. Window",
+      "2. Spread": "2. Spread",
+      "3. Edge +EV": "3. Edge +EV",
+      "4. Confluencia": "4. Confluence",
+      "5. Volat. ATR": "5. ATR Volat.",
+      "6. Macro & Kelly": "6. Macro & Kelly",
+      "Sobreventa 25": "Oversold 25",
+      "Sobrecompra 75": "Overbought 75",
+      "Banda Inf 0%": "Lower Band 0%",
+      "Media": "Mid",
+      "Banda Sup 100%": "Upper Band 100%",
+      "Volumen Relativo": "Relative Volume",
+      "Cerebro IA Gemini & Consenso 5 Modelos": "Gemini AI Brain & 5-Model Consensus",
+      "Analizar IA": "Analyze AI",
+      "Ejecutar IA": "Execute AI",
+      "SIN ANÁLISIS": "NO ANALYSIS",
+      "Comparativa 5 Modelos P(YES) vs Mercado": "5-Model P(YES) vs Market Comparison",
+      "Actualizar": "Refresh",
+      "Posiciones Abiertas": "Open Positions",
+      "Edita el Take Profit Maker in-place (1 RTT) o cierra al instante": "Edit Take Profit Maker in-place (1 RTT) or close immediately",
+      "Sin posiciones abiertas en este momento.": "No open positions right now.",
+      "Órdenes en Libro (Resting)": "Resting Orders",
+      "Cancelar Todas": "Cancel All",
+      "Sin órdenes resting pendientes en Kalshi.": "No pending resting orders on Kalshi.",
+      "Optimizador Automático Gemini": "Gemini Auto Optimizer",
+      "Selecciona la estrategia más rentable para el régimen actual": "Select the most profitable strategy for the current regime",
+      "Cada perfil está calibrado empíricamente sobre 12,000 velas reales de 1m (BTC, ETH, SOL, XRP). Consulta al Asesor IA para elegir el mejor perfil ahora o corre un backtest real en vivo.": "Each profile is empirically calibrated on 12,000 real 1m candles (BTC, ETH, SOL, XRP). Ask the AI Advisor or run a live empirical backtest.",
+      "Recomendar Estrategia IA": "Recommend AI Strategy",
+      "Ejecutar Backtest 24h": "Run 24h Backtest",
+      "Recomendación IA:": "AI Recommendation:",
+      "Activar Perfil Recomendado": "Activate Recommended Profile",
+      "Mis Configuraciones Guardadas": "My Saved Configurations",
+      "Guarda tus propios parámetros con el nombre que prefieras para cambiar entre ellos con un clic.": "Save your own parameter sets under any custom name and switch between them in one click.",
+      "+ Guardar Actual": "+ Save Current",
+      "Activar Ahora": "Activate Now",
+      "Editar": "Edit",
+      "Modelo": "Model",
+      "Rango ¢": "Range ¢",
+      "Ventana": "Window",
+      "Entrada": "Entry",
+      "Backtest Empírico Real (Velas 1m en Vivo)": "Real Empirical Backtest (Live 1m Candles)",
+      "Simula los 9 perfiles con fees exactos de Kalshi (Taker 7% / Maker 1.75%), spread realista y protección BE/Trail.": "Simulates all 9 profiles with exact Kalshi fees (7% Taker / 1.75% Maker), realistic spreads, and BE/Trail protection.",
+      "Correr Backtest": "Run Backtest",
+      "Perfil": "Profile",
+      "PnL Neto": "Net PnL",
+      "Acción": "Action",
+      "Sin resultados de backtest todavía.": "No backtest results yet.",
+      "PnL Neto Realizado": "Realized Net PnL",
+      "Racha Máx. Pérdidas": "Max Loss Streak",
+      "Curva de Equity Realizada (30 días)": "Realized Equity Curve (30 Days)",
+      "Refrescar": "Refresh",
+      "Rendimiento por Tipo de Salida": "Performance by Exit Type",
+      "Sin cierres registrados todavía.": "No closed trades recorded yet.",
+      "Sincronizar Kalshi": "Sync Kalshi",
+      "Exportar CSV": "Export CSV",
+      "Limpiar": "Clear",
+      "Hora": "Time",
+      "Lado": "Side",
+      "Cant × ¢": "Qty × ¢",
+      "Detalle": "Detail",
+      "Sin operaciones registradas todavía.": "No trades recorded yet.",
+      "Bitácora de Ejecución": "Execution Logs",
+      "Limpiar Logs": "Clear Logs",
+      "Sin eventos recientes.": "No recent events.",
+      "1. Conexión API Kalshi (V2 Cifrado AES-256)": "1. Kalshi API Connection (V2 AES-256 Encrypted)",
+      "Tus claves privadas se cifran en el servidor y nunca se exponen al navegador.": "Your private keys are encrypted on the server and never exposed to the browser.",
+      "Probar Conexión": "Test Connection",
+      "Entorno Kalshi": "Kalshi Environment",
+      "Clave Privada PEM (dejar vacío para mantener la guardada)": "Private PEM Key (leave empty to keep existing)",
+      "2. Motor Autónomo, Estrategia e Inteligencia Artificial": "2. Autonomous Engine, Strategy & AI",
+      "Configura el cerebro principal del bot de 15 minutos y la velocidad de escaneo.": "Configure the core 15-minute bot engine and scan speed.",
+      "Serie 15m": "15m Series",
+      "Motor de Estrategia": "Strategy Engine",
+      "Modelo de Probabilidad": "Probability Model",
+      "Confianza Mínima IA (%)": "Min AI Confidence (%)",
+      "Escaneo Rápido (seg, mín 1)": "Fast Scan (sec, min 1)",
+      "Modo de Entrada": "Entry Mode",
+      "Timeout Maker (seg)": "Maker Timeout (sec)",
+      "Cooldown Re-entrada (seg)": "Re-entry Cooldown (sec)",
+      "3. Filtros +EV, Take Profit / Stop Loss y Gestión de Capital": "3. +EV Filters, Take Profit / Stop Loss & Risk Management",
+      "Edge Mínimo (¢)": "Min Edge (¢)",
+      "Spread Máx (¢)": "Max Spread (¢)",
+      "Precio Mín (¢)": "Min Price (¢)",
+      "Precio Máx (¢)": "Max Price (¢)",
+      "Minutos Mín": "Min Minutes",
+      "Minutos Máx": "Max Minutes",
+      "Take Profit (+¢, 0=Hold)": "Take Profit (+¢, 0=Hold)",
+      "Stop Loss (-¢, 0=Off)": "Stop Loss (-¢, 0=Off)",
+      "Contratos Base": "Base Contracts",
+      "Sizing Kelly": "Kelly Sizing",
+      "Fracción Kelly": "Kelly Fraction",
+      "Máx Trades / Ronda": "Max Trades / Round",
+      "Gasto Diario Máx ($)": "Max Daily Spend ($)",
+      "Pérdida Diaria Máx ($)": "Max Daily Loss ($)",
+      "Meta Ganancia Día ($)": "Daily Profit Target ($)",
+      "ATR Mín (%)": "Min ATR (%)",
+      "ATR Máx (%)": "Max ATR (%)",
+      "Horario (Inicio–Fin)": "Trading Hours (Start–End)",
+      "4. Notificaciones al Celular (Compras, Ventas, TP y SL)": "4. Mobile Notifications (Buys, Sells, TP & SL)",
+      "Recibe alertas instantáneas en tu teléfono cada vez que el bot o tú compren, vendan o liquiden una operación.": "Receive instant alerts on your phone whenever the bot or you buy, sell, or settle a trade.",
+      "Activar Alertas en este Dispositivo": "Enable Alerts on this Device",
+      "Canal ntfy.sh (alertas push incluso con la web cerrada)": "ntfy.sh Topic (push alerts even when web is closed)",
+      "Enviar Alerta de Prueba": "Send Test Alert",
+      "Guardar esta configuración con un nombre": "Save this configuration under a name",
+      "Descripción opcional": "Optional description",
+      "Guardar como Perfil": "Save as Profile",
+      "Guardar Configuración": "Save Configuration",
+      "Entendido": "Got it",
+      "Ayuda": "Help",
+    };
+
+    const PLACEHOLDER_ES_TO_EN = {
+      "Buscar en logs por ticker, motivo o error...": "Search logs by ticker, reason or error...",
+      "Ej. BTC Scalping Noche": "e.g. BTC Night Scalping",
+      "Nota opcional...": "Optional note...",
+      "Ej. Mi Estrategia BTC LIVE": "e.g. My BTC LIVE Strategy",
+      "Ej. Edge 8c, TP 15c, horario NY": "e.g. Edge 8c, TP 15c, NY session",
+      "ej. mi-kalshi-alertas-2026": "e.g. my-kalshi-alerts-2026",
+      "Auto (Ask/Bid)": "Auto (Ask/Bid)",
+      "Precio Maker ¢": "Maker Price ¢",
+    };
+
+    function applyAppLang(lang) {
+      STATE.lang = lang === "en" ? "en" : "es";
+      localStorage.setItem("kalshi_lang", STATE.lang);
+      document.cookie = `kalshi_lang=${STATE.lang}; path=/; max-age=31536000; SameSite=Lax`;
+      document.documentElement.lang = STATE.lang;
+
+      const langBtn = document.getElementById("btnLangToggle");
+      if (langBtn) langBtn.textContent = STATE.lang === "es" ? "EN" : "ES";
+
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+        acceptNode(node) {
+          const p = node.parentElement;
+          if (!p) return NodeFilter.FILTER_REJECT;
+          const tag = p.tagName;
+          if (tag === "SCRIPT" || tag === "STYLE" || tag === "TEXTAREA") return NodeFilter.FILTER_REJECT;
+          if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+          return NodeFilter.FILTER_ACCEPT;
+        },
+      });
+      let n;
+      while ((n = walker.nextNode())) {
+        if (!ORIG_TEXT_NODE_MAP.has(n)) ORIG_TEXT_NODE_MAP.set(n, n.nodeValue);
+        const orig = ORIG_TEXT_NODE_MAP.get(n);
+        if (STATE.lang === "es") {
+          if (n.nodeValue !== orig) n.nodeValue = orig;
+        } else {
+          const trimmed = orig.trim();
+          const mapped = I18N_ES_TO_EN[trimmed];
+          if (mapped) {
+            const lead = orig.match(/^\s*/)?.[0] || "";
+            const trail = orig.match(/\s*$/)?.[0] || "";
+            n.nodeValue = lead + mapped + trail;
+          } else if (trimmed.startsWith("Historial de Operaciones (")) {
+            n.nodeValue = orig.replace("Historial de Operaciones", "Trade History");
+          } else if (trimmed.startsWith("TODOS")) {
+            n.nodeValue = orig.replace("TODOS", "ALL");
+          }
+        }
+      }
+
+      document.querySelectorAll("input[placeholder], textarea[placeholder]").forEach((el) => {
+        if (!ORIG_PLACEHOLDER_MAP.has(el)) ORIG_PLACEHOLDER_MAP.set(el, el.getAttribute("placeholder") || "");
+        const orig = ORIG_PLACEHOLDER_MAP.get(el);
+        if (STATE.lang === "es") {
+          el.setAttribute("placeholder", orig);
+        } else if (PLACEHOLDER_ES_TO_EN[orig]) {
+          el.setAttribute("placeholder", PLACEHOLDER_ES_TO_EN[orig]);
+        }
+      });
+
+      updateAlertButtonsUi();
+      renderCustomPresets();
+      if (STATE.live?.analysis) renderBotEngineVisual(STATE.live.analysis, STATE.live.cfg_limits, STATE.live.running);
+      if (Array.isArray(STATE.live?.trades)) renderTradesTable(STATE.live.trades, STATE.live.mode || STATE.mode);
+    }
+
+    function toggleAppLang() {
+      const next = STATE.lang === "es" ? "en" : "es";
+      applyAppLang(next);
+      showToast(next === "en" ? "Interface switched to English." : "Interfaz cambiada a Español.", "info");
+    }
+
+    // ================= MOBILE / BROWSER PUSH NOTIFICATIONS =================
+
+    async function initBrowserAlerts() {
+      if ("serviceWorker" in navigator) {
+        try {
+          STATE.swRegistration = await navigator.serviceWorker.register("/sw.js");
+        } catch {}
+      }
+      if ("Notification" in window && Notification.permission === "granted" && localStorage.getItem("kalshi_browser_alerts") !== "0") {
+        STATE.browserAlertsEnabled = true;
+      }
+      updateAlertButtonsUi();
+    }
+
+    function updateAlertButtonsUi() {
+      const granted = "Notification" in window && Notification.permission === "granted" && STATE.browserAlertsEnabled;
+      const ntfyOn = Boolean(STATE.live?.ntfy_configured || (document.getElementById("cfg_ntfy_topic")?.value || "").trim());
+      const active = granted || ntfyOn;
+
+      const hdrBtn = document.getElementById("btnPhoneAlerts");
+      const hdrTxt = document.getElementById("btnPhoneAlertsText");
+      if (hdrBtn) {
+        hdrBtn.className = "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer " +
+          (active
+            ? "bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-200"
+            : "bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.1] text-slate-300");
+      }
+      if (hdrTxt) {
+        hdrTxt.textContent = active ? tr("Alertas ON", "Alerts ON") : tr("Alertas", "Alerts");
+      }
+
+      const cfgBtn = document.getElementById("btnConfigPhoneAlerts");
+      if (cfgBtn) {
+        cfgBtn.textContent = granted
+          ? tr("Alertas Activas en este Dispositivo ✓", "Device Alerts Active ✓")
+          : tr("Activar Alertas en este Dispositivo", "Enable Alerts on this Device");
+        cfgBtn.className = "px-3.5 py-1.5 rounded-md border text-xs font-semibold cursor-pointer " +
+          (granted
+            ? "bg-emerald-500/20 border-emerald-400/45 text-emerald-200"
+            : "bg-sky-500/15 hover:bg-sky-500/25 border-sky-500/35 text-sky-200");
+      }
+    }
+
+    async function toggleBrowserAlerts() {
+      if (!("Notification" in window)) {
+        showToast(tr("Este navegador no soporta alertas locales. Configura un canal ntfy.sh en Ajustes para alertas push al celular.", "This browser doesn't support local notifications. Configure an ntfy.sh topic in Settings for phone push alerts."), "warn");
+        switchView("config");
+        return;
+      }
+      if (Notification.permission === "denied") {
+        showToast(tr("Las notificaciones están bloqueadas en el navegador. Habilítalas en permisos del sitio o usa tu canal ntfy.sh en Ajustes.", "Notifications are blocked in your browser. Enable them in site permissions or use ntfy.sh in Settings."), "warn");
+        return;
+      }
+      if (Notification.permission === "granted" && STATE.browserAlertsEnabled) {
+        STATE.browserAlertsEnabled = false;
+        localStorage.setItem("kalshi_browser_alerts", "0");
+        updateAlertButtonsUi();
+        showToast(tr("Alertas locales del navegador pausadas (ntfy.sh sigue activo si está configurado).", "Browser alerts paused (ntfy.sh remains active if configured)."), "info");
+        return;
+      }
+      const perm = await Notification.requestPermission();
+      if (perm === "granted") {
+        STATE.browserAlertsEnabled = true;
+        localStorage.setItem("kalshi_browser_alerts", "1");
+        updateAlertButtonsUi();
+        showToast(tr("Alertas al celular/dispositivo activadas. Te avisaremos en cada compra y venta.", "Device alerts enabled! You'll be notified on every buy and sell."), "ok");
+        sendLocalOsNotification(
+          tr("Kalshi Quant Pro — Alertas Activas", "Kalshi Quant Pro — Alerts Active"),
+          tr("Recibirás avisos inmediatos en cada compra, venta, TP y SL.", "You will receive instant alerts on every buy, sell, TP, and SL.")
+        );
+      } else {
+        showToast(tr("Permiso de notificaciones no concedido.", "Notification permission not granted."), "warn");
+      }
+    }
+
+    async function sendLocalOsNotification(title, body, tag = "kalshi-trade") {
+      if (!("Notification" in window) || Notification.permission !== "granted" || !STATE.browserAlertsEnabled) return;
+      try {
+        if (STATE.swRegistration && typeof STATE.swRegistration.showNotification === "function") {
+          await STATE.swRegistration.showNotification(title, {
+            body,
+            icon: "/favicon.svg",
+            badge: "/favicon.svg",
+            tag,
+            renotify: true,
+            vibrate: [140, 60, 140],
+          });
+        } else {
+          new Notification(title, { body, icon: "/favicon.svg", tag });
+        }
+      } catch {}
+    }
+
+    function notifyTradeOnDevice(t) {
+      const sideStr = String(t.side || "").toLowerCase();
+      const isClose = sideStr.includes("sell") || sideStr.includes("tp") || sideStr.includes("sl") || sideStr.includes("be") || sideStr.includes("trail") || sideStr.includes("close") || sideStr.includes("settle") || Number(t.pnl_usd || 0) !== 0;
+      const pnl = Number(t.pnl_usd || 0);
+      const pnlTxt = pnl !== 0 ? ` · PnL ${pnl >= 0 ? "+" : ""}$${pnl.toFixed(2)}` : "";
+      const title = isClose
+        ? tr(`Venta/Cierre ${String(t.side || "").toUpperCase()} · ${t.ticker}`, `Sell/Close ${String(t.side || "").toUpperCase()} · ${t.ticker}`)
+        : tr(`Compra ${String(t.side || "").toUpperCase()} · ${t.ticker}`, `Buy ${String(t.side || "").toUpperCase()} · ${t.ticker}`);
+      const body = `${t.contracts}× @ ${t.price_cents}¢${pnlTxt}${t.reason ? " · " + t.reason : ""}`;
+      showToast(`${title} — ${body}`, isClose ? (pnl >= 0 ? "ok" : "warn") : "info", isClose ? tr("Operación Cerrada", "Trade Closed") : tr("Nueva Compra", "New Buy"));
+      sendLocalOsNotification(title, body, "kalshi-trade-" + t.id);
+    }
+
+    async function testPhoneAlert() {
+      const btn = document.getElementById("btnTestNtfy");
+      const box = document.getElementById("alertTestResult");
+      const topic = (document.getElementById("cfg_ntfy_topic")?.value || "").trim();
+      btn.disabled = true;
+      btn.textContent = tr("Enviando...", "Sending...");
+
+      let localSent = false;
+      if ("Notification" in window && Notification.permission === "granted" && STATE.browserAlertsEnabled) {
+        await sendLocalOsNotification(
+          tr("Prueba de Alerta — Kalshi Quant Pro", "Test Alert — Kalshi Quant Pro"),
+          tr("Las alertas de compras y ventas en este dispositivo funcionan correctamente.", "Buy and sell alerts on this device are working properly."),
+          "kalshi-test"
+        );
+        localSent = true;
+      }
+
+      try {
+        if (!topic) {
+          if (localSent) {
+            setInlineNotice(box, "ok", tr("Alerta enviada a este dispositivo. Si quieres push con la web cerrada, agrega un canal ntfy.sh.", "Alert sent to this device. Add an ntfy.sh topic for background mobile push alerts."));
+          } else {
+            setInlineNotice(box, "warn", tr("Escribe un canal ntfy.sh o activa primero las alertas de este dispositivo.", "Enter an ntfy.sh topic or enable browser alerts on this device first."));
+          }
+          return;
+        }
+        const r = await fetch("/api/alerts/test", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ntfy_topic: topic }),
+        });
+        const j = await r.json();
+        if (j.ok) {
+          setInlineNotice(box, "ok", tr(`Alerta push enviada al canal "${j.topic}". Revisa la app ntfy en tu celular.`, `Push alert sent to topic "${j.topic}". Check the ntfy app on your phone.`));
+          showToast(tr(`Alerta de prueba enviada a ntfy/${j.topic}`, `Test alert sent to ntfy/${j.topic}`), "ok");
+        } else {
+          setInlineNotice(box, "err", j.error || tr("No se pudo enviar la alerta push.", "Could not send push alert."));
+        }
+      } catch {
+        setInlineNotice(box, "err", tr("Error de red enviando alerta de prueba.", "Network error sending test alert."));
+      } finally {
+        btn.disabled = false;
+        btn.textContent = tr("Enviar Alerta de Prueba", "Send Test Alert");
+      }
+    }
+
+    // ================= NAVIGATION =================
 
     function switchView(name) {
       STATE.view = name;
@@ -1057,7 +2289,7 @@
         setTimeout(() => {
           if (tvChart) {
             const c = document.getElementById("tvChartContainer");
-            tvChart.applyOptions({ width: c.clientWidth });
+            if (c && c.clientWidth > 0) tvChart.applyOptions({ width: c.clientWidth });
           }
           refreshProbModels();
         }, 40);
@@ -1065,6 +2297,7 @@
         loadAnalytics();
       } else if (name === "strategies") {
         highlightActivePresetCard();
+        renderCustomPresets();
       }
     }
 
@@ -1084,7 +2317,7 @@
           body: JSON.stringify({ series_ticker: series }),
         });
         const j = await r.json();
-        if (!j.ok) return showToast(j.error || "Error cambiando serie", "err");
+        if (!j.ok) return showToast(j.error || tr("Error cambiando serie", "Error switching series"), "err");
         STATE.series = series;
         document.querySelectorAll(".series-btn").forEach((b) => {
           const on = b.dataset.series === series;
@@ -1095,12 +2328,13 @@
         if (cfgSel) cfgSel.value = series;
         const btSel = document.getElementById("btSeries");
         if (btSel) btSel.value = series;
-        showToast("Mercado cambiado a " + series, "ok");
+        showToast(tr("Mercado cambiado a ", "Market switched to ") + series, "ok");
         loadChart(STATE.chartLimit);
         pollCopilot();
+        pollLive();
         refreshProbModels();
-      } catch (e) {
-        showToast("Error de red cambiando serie", "err");
+      } catch {
+        showToast(tr("Error de red cambiando serie", "Network error switching series"), "err");
       }
     }
 
@@ -1113,7 +2347,9 @@
           btn.classList.toggle("bg-amber-500/20", j.close_only);
           btn.classList.toggle("text-amber-200", j.close_only);
           btn.classList.toggle("border-amber-500/35", j.close_only);
-          showToast(j.close_only ? "Solo Cerrar activado (no abrirá nuevas entradas)" : "Solo Cerrar desactivado", "info");
+          showToast(j.close_only
+            ? tr("Solo Cerrar activado (no abrirá nuevas entradas)", "Close-Only enabled (no new entries)")
+            : tr("Solo Cerrar desactivado", "Close-Only disabled"), "info");
         }
       } catch {}
     }
@@ -1131,14 +2367,14 @@
       if (act === "buy") {
         buyBtn.className = "py-1.5 rounded-md text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 cursor-pointer transition-colors";
         sellBtn.className = "py-1.5 rounded-md text-xs font-bold text-slate-400 hover:text-white border border-transparent cursor-pointer transition-colors";
-        btnY.textContent = "Comprar YES";
-        btnN.textContent = "Comprar NO";
+        btnY.textContent = tr("Comprar YES", "Buy YES");
+        btnN.textContent = tr("Comprar NO", "Buy NO");
         tpWrap.classList.remove("opacity-40");
       } else {
         sellBtn.className = "py-1.5 rounded-md text-xs font-bold bg-rose-500/20 text-rose-300 border border-rose-500/35 cursor-pointer transition-colors";
         buyBtn.className = "py-1.5 rounded-md text-xs font-bold text-slate-400 hover:text-white border border-transparent cursor-pointer transition-colors";
-        btnY.textContent = "Vender YES";
-        btnN.textContent = "Vender NO";
+        btnY.textContent = tr("Vender YES", "Sell YES");
+        btnN.textContent = tr("Vender NO", "Sell NO");
         tpWrap.classList.add("opacity-40");
       }
     }
@@ -1150,7 +2386,7 @@
     function onOrderTypeChange() {
       const t = document.getElementById("ordType").value;
       const px = document.getElementById("ordPrice");
-      px.placeholder = t === "limit" ? "Precio Maker ¢" : "Auto (Ask/Bid)";
+      px.placeholder = t === "limit" ? tr("Precio Maker ¢", "Maker Price ¢") : tr("Auto (Ask/Bid)", "Auto (Ask/Bid)");
     }
 
     function fillQuickPrice(mode, forcedSide) {
@@ -1168,7 +2404,7 @@
         document.getElementById("ordPrice").value = String(val);
         onOrderTypeChange();
       } else {
-        showToast("Aún sin cotización en vivo para rellenar precio.", "info");
+        showToast(tr("Aún sin cotización en vivo para rellenar precio.", "Waiting for live quotes to prefill price."), "info");
       }
     }
 
@@ -1176,7 +2412,7 @@
       document.getElementById("ordType").value = "limit";
       document.getElementById("ordPrice").value = String(bidCents);
       onOrderTypeChange();
-      showToast(`Precio fijado en ${bidCents}¢ (${side.toUpperCase()} Limit Maker)`, "info");
+      showToast(tr(`Precio fijado en ${bidCents}¢ (${side.toUpperCase()} Limit Maker)`, `Price set to ${bidCents}¢ (${side.toUpperCase()} Limit Maker)`), "info");
     }
 
     async function sendManualOrder(side) {
@@ -1187,8 +2423,7 @@
       const msgBox = document.getElementById("orderResultMsg");
       btnY.disabled = true;
       btnN.disabled = true;
-      msgBox.className = "rounded-md px-3 py-2 text-[11px] font-mono bg-sky-500/10 border border-sky-500/25 text-sky-200";
-      msgBox.textContent = "Enviando orden directa a Kalshi V2...";
+      setInlineNotice(msgBox, "info", tr("Enviando orden directa a Kalshi V2...", "Routing direct order to Kalshi V2..."));
 
       const payload = {
         side,
@@ -1210,21 +2445,20 @@
         if (j.ok) {
           const lat = j.kalshi_ms != null ? `${j.latency_ms}ms (Kalshi ${j.kalshi_ms}ms)` : `${j.latency_ms || "--"}ms`;
           document.getElementById("execLatencyTag").textContent = lat;
-          const verb = j.filled > 0 ? `Llenada ${j.filled}x` : `Resting ${j.contracts}x`;
+          const verb = j.filled > 0 ? tr(`Llenada ${j.filled}x`, `Filled ${j.filled}x`) : `Resting ${j.contracts}x`;
           const tpTxt = j.tp_cents ? ` · TP @ ${j.tp_cents}¢` : "";
-          msgBox.className = "rounded-md px-3 py-2 text-[11px] font-mono bg-emerald-500/10 border border-emerald-500/30 text-emerald-200";
-          msgBox.textContent = `${verb} ${j.action.toUpperCase()} ${j.side.toUpperCase()} @ ${j.price_cents}¢${tpTxt} · ${lat}`;
-          showToast(msgBox.textContent, "ok");
+          const summary = `${verb} ${j.action.toUpperCase()} ${j.side.toUpperCase()} @ ${j.price_cents}¢${tpTxt} · ${lat}`;
+          setInlineNotice(msgBox, "ok", summary);
+          showToast(summary, "ok");
           pollCopilot();
           pollLive();
         } else {
-          msgBox.className = "rounded-md px-3 py-2 text-[11px] font-mono bg-rose-500/10 border border-rose-500/30 text-rose-200";
-          msgBox.textContent = j.error || "Error enviando orden";
-          showToast(j.error || "Error enviando orden", "err");
+          const errTxt = sanitizeErrorText(j.error || tr("Error enviando orden", "Order submission failed"));
+          setInlineNotice(msgBox, "err", errTxt);
+          showToast(errTxt, "err");
         }
-      } catch (e) {
-        msgBox.className = "rounded-md px-3 py-2 text-[11px] font-mono bg-rose-500/10 border border-rose-500/30 text-rose-200";
-        msgBox.textContent = "Error de conexión al enviar la orden.";
+      } catch {
+        setInlineNotice(msgBox, "err", tr("Error de conexión al enviar la orden.", "Connection error while sending order."));
       } finally {
         STATE.orderInFlight = false;
         btnY.disabled = false;
@@ -1233,7 +2467,7 @@
     }
 
     async function closePosition(ticker) {
-      showToast(`Cerrando posición ${ticker}...`, "info");
+      showToast(tr(`Cerrando posición ${ticker}...`, `Closing position ${ticker}...`), "info");
       try {
         const r = await fetch("/api/position/close", {
           method: "POST",
@@ -1243,22 +2477,22 @@
         const j = await r.json();
         if (j.ok) {
           const msg = j.already_closed
-            ? `Posición ${ticker} sincronizada (ya cerrada).`
-            : `Cerrada ${j.filled}x en ${ticker} @ ${j.price_cents}¢ · PnL ${j.pnl_usd >= 0 ? "+" : ""}$${Number(j.pnl_usd || 0).toFixed(2)} (${j.latency_ms || "--"}ms)`;
+            ? tr(`Posición ${ticker} sincronizada (ya cerrada).`, `Position ${ticker} synced (already closed).`)
+            : tr(`Cerrada ${j.filled}x en ${ticker} @ ${j.price_cents}¢ · PnL ${j.pnl_usd >= 0 ? "+" : ""}$${Number(j.pnl_usd || 0).toFixed(2)} (${j.latency_ms || "--"}ms)`, `Closed ${j.filled}x on ${ticker} @ ${j.price_cents}¢ · PnL ${j.pnl_usd >= 0 ? "+" : ""}$${Number(j.pnl_usd || 0).toFixed(2)} (${j.latency_ms || "--"}ms)`);
           showToast(msg, "ok");
           pollLive();
           pollCopilot();
         } else {
-          showToast(j.error || "No se pudo cerrar la posición", "err");
+          showToast(j.error || tr("No se pudo cerrar la posición", "Could not close position"), "err");
         }
       } catch {
-        showToast("Error de red cerrando posición", "err");
+        showToast(tr("Error de red cerrando posición", "Network error closing position"), "err");
       }
     }
 
     async function updatePositionTp(ticker, inputId) {
       const val = Number(document.getElementById(inputId)?.value || 0);
-      if (!val || val < 2 || val > 99) return showToast("Ingresa un precio TP entre 2 y 99¢", "err");
+      if (!val || val < 2 || val > 99) return showToast(tr("Ingresa un precio TP entre 2 y 99¢", "Enter a TP price between 2 and 99¢"), "err");
       try {
         const r = await fetch("/api/position/update-tp", {
           method: "POST",
@@ -1267,15 +2501,15 @@
         });
         const j = await r.json();
         if (j.ok) {
-          const verb = j.amended ? "actualizado in-place" : j.replaced ? "reemplazado" : "colocado";
+          const verb = j.amended ? tr("actualizado in-place", "amended in-place") : j.replaced ? tr("reemplazado", "replaced") : tr("colocado", "placed");
           showToast(`TP ${verb} @ ${j.tp_price}¢ (${j.latency_ms}ms)`, "ok");
           pollLive();
           pollCopilot();
         } else {
-          showToast(j.error || "Error actualizando TP", "err");
+          showToast(j.error || tr("Error actualizando TP", "Error updating TP"), "err");
         }
       } catch {
-        showToast("Error de red actualizando TP", "err");
+        showToast(tr("Error de red actualizando TP", "Network error updating TP"), "err");
       }
     }
 
@@ -1289,7 +2523,7 @@
       if (!ord) return;
       const newPx = Number(document.getElementById("amendPx_" + orderId)?.value || ord.price);
       const newQty = Number(document.getElementById("amendQty_" + orderId)?.value || ord.count);
-      if (newPx < 1 || newPx > 99 || newQty < 1) return showToast("Precio (1–99¢) o cantidad inválida.", "err");
+      if (newPx < 1 || newPx > 99 || newQty < 1) return showToast(tr("Precio (1–99¢) o cantidad inválida.", "Invalid price (1–99¢) or quantity."), "err");
 
       try {
         const r = await fetch("/api/manual/amend-order", {
@@ -1310,15 +2544,15 @@
         const j = await r.json();
         if (j.ok) {
           STATE.editingOrderId = null;
-          const mode = j.noop ? "sin cambios" : j.replaced ? "reemplazada" : "actualizada in-place";
-          showToast(`Orden ${mode}: ${j.contracts}x @ ${j.price_cents}¢ (${j.kalshi_ms ?? j.latency_ms}ms)`, "ok");
+          const mode = j.noop ? tr("sin cambios", "unchanged") : j.replaced ? tr("reemplazada", "replaced") : tr("actualizada in-place", "amended in-place");
+          showToast(tr(`Orden ${mode}: ${j.contracts}x @ ${j.price_cents}¢ (${j.kalshi_ms ?? j.latency_ms}ms)`, `Order ${mode}: ${j.contracts}x @ ${j.price_cents}¢ (${j.kalshi_ms ?? j.latency_ms}ms)`), "ok");
           pollCopilot();
           pollLive();
         } else {
-          showToast(j.error || "Error actualizando orden", "err");
+          showToast(j.error || tr("Error actualizando orden", "Error amending order"), "err");
         }
       } catch {
-        showToast("Error de red actualizando orden", "err");
+        showToast(tr("Error de red actualizando orden", "Network error amending order"), "err");
       }
     }
 
@@ -1331,14 +2565,14 @@
         });
         const j = await r.json();
         if (j.ok) {
-          showToast(`Orden cancelada (${j.kalshi_ms ?? j.latency_ms}ms)`, "ok");
+          showToast(tr(`Orden cancelada (${j.kalshi_ms ?? j.latency_ms}ms)`, `Order canceled (${j.kalshi_ms ?? j.latency_ms}ms)`), "ok");
           pollCopilot();
           pollLive();
         } else {
-          showToast(j.error || "Error cancelando orden", "err");
+          showToast(j.error || tr("Error cancelando orden", "Error canceling order"), "err");
         }
       } catch {
-        showToast("Error de red cancelando orden", "err");
+        showToast(tr("Error de red cancelando orden", "Network error canceling order"), "err");
       }
     }
 
@@ -1347,14 +2581,220 @@
         const r = await fetch("/api/manual/cancel-all", { method: "POST" });
         const j = await r.json();
         if (j.ok) {
-          showToast(`Canceladas ${j.canceled} órdenes pendientes (${j.latency_ms}ms)`, "ok");
+          showToast(tr(`Canceladas ${j.canceled} órdenes pendientes (${j.latency_ms}ms)`, `Canceled ${j.canceled} pending orders (${j.latency_ms}ms)`), "ok");
           pollCopilot();
           pollLive();
         } else {
-          showToast(j.error || "Error cancelando órdenes", "err");
+          showToast(j.error || tr("Error cancelando órdenes", "Error canceling orders"), "err");
         }
       } catch {
-        showToast("Error de red cancelando órdenes", "err");
+        showToast(tr("Error de red cancelando órdenes", "Network error canceling orders"), "err");
+      }
+    }
+
+    // ================= REAL-TIME BOT ANALYSIS VISUALIZER =================
+
+    function setGateVisual(id, status, valText, subText) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const styles = {
+        pass: { box: "rounded-lg bg-emerald-500/[0.06] border border-emerald-500/35 p-2.5 space-y-1", badge: "text-emerald-400", label: "OK" },
+        wait: { box: "rounded-lg bg-amber-500/[0.06] border border-amber-500/35 p-2.5 space-y-1", badge: "text-amber-300", label: tr("ESPERA", "WAIT") },
+        block: { box: "rounded-lg bg-rose-500/[0.06] border border-rose-500/35 p-2.5 space-y-1", badge: "text-rose-400", label: tr("BLOQ", "BLOCK") },
+        idle: { box: "rounded-lg bg-[#090D16] border border-white/[0.07] p-2.5 space-y-1", badge: "text-slate-500", label: "--" },
+      };
+      const st = styles[status] || styles.idle;
+      el.className = st.box;
+      const badgeEl = el.querySelector(".gate-status");
+      const valEl = el.querySelector(".gate-val");
+      const subEl = el.querySelector(".gate-sub");
+      if (badgeEl) {
+        badgeEl.textContent = st.label;
+        badgeEl.className = "gate-status font-bold " + st.badge;
+      }
+      if (valEl) valEl.textContent = valText;
+      if (subEl) subEl.textContent = subText;
+    }
+
+    function renderBotEngineVisual(an, cfgLimits, running) {
+      if (!an) return;
+      const lim = cfgLimits || {
+        min_edge_cents: Number(document.getElementById("cfg_min_edge_cents")?.value || 8),
+        max_spread_cents: Number(document.getElementById("cfg_max_spread_cents")?.value || 6),
+        min_minutes_left: Number(document.getElementById("cfg_min_minutes_left")?.value || 2),
+        max_minutes_left: Number(document.getElementById("cfg_max_minutes_left")?.value || 12),
+        min_atr_pct: Number(document.getElementById("cfg_min_atr_pct")?.value || 0.03),
+        max_atr_pct: Number(document.getElementById("cfg_max_atr_pct")?.value || 0.55),
+        min_price_cents: Number(document.getElementById("cfg_min_price_cents")?.value || 20),
+        max_price_cents: Number(document.getElementById("cfg_max_price_cents")?.value || 78),
+        contracts_per_trade: Number(document.getElementById("cfg_contracts_per_trade")?.value || 1),
+      };
+
+      const dot = document.getElementById("engPulseDot");
+      const modeTag = document.getElementById("engModeTag");
+      const verdictPill = document.getElementById("engVerdictPill");
+      if (dot) dot.className = "h-2.5 w-2.5 rounded-full animate-pulse shrink-0 " + (running ? "bg-emerald-400" : "bg-sky-400");
+      if (modeTag) {
+        modeTag.textContent = running ? tr("BOT ACTIVO", "BOT ACTIVE") : tr("ESCANEO EN VIVO", "LIVE SCAN");
+        modeTag.className = "px-2.5 py-1 rounded-md font-mono text-[11px] font-semibold border " +
+          (running ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300" : "bg-sky-500/15 border-sky-500/30 text-sky-300");
+      }
+
+      const dec = String(an.decision || "wait").toLowerCase();
+      if (verdictPill) {
+        if (dec === "yes") {
+          verdictPill.textContent = tr("SEÑAL COMPRA YES", "BUY YES SIGNAL");
+          verdictPill.className = "px-2.5 py-1 rounded-md bg-emerald-500/20 border border-emerald-400/45 font-mono text-[11px] font-bold text-emerald-200";
+        } else if (dec === "no") {
+          verdictPill.textContent = tr("SEÑAL COMPRA NO", "BUY NO SIGNAL");
+          verdictPill.className = "px-2.5 py-1 rounded-md bg-rose-500/20 border border-rose-400/45 font-mono text-[11px] font-bold text-rose-200";
+        } else {
+          verdictPill.textContent = tr("ESPERANDO ENTRADA", "STANDING BY");
+          verdictPill.className = "px-2.5 py-1 rounded-md bg-white/[0.06] border border-white/10 font-mono text-[11px] font-bold text-slate-300";
+        }
+      }
+
+      // Fair Value vs Market Ask meter
+      const fairYes = Number(an.fair_yes_cents ?? (Number(an.prob_yes ?? 0.5) * 100));
+      const mktYes = an.yes_ask != null ? Number(an.yes_ask) : (STATE.copilot.yes_ask != null ? Number(STATE.copilot.yes_ask) : null);
+      const edgeYes = Number(an.edge_yes_cents ?? an.edge_yes ?? 0);
+      const edgeNo = Number(an.edge_no_cents ?? an.edge_no ?? 0);
+      const bestEdge = Math.max(edgeYes, edgeNo);
+      const bestSide = edgeYes >= edgeNo ? "YES" : "NO";
+
+      document.getElementById("engFairYes").textContent = `${fairYes.toFixed(1)}¢`;
+      document.getElementById("engMktYes").textContent = mktYes != null ? `${mktYes}¢` : "--¢";
+      document.getElementById("engEdgeYes").textContent = `${edgeYes >= 0 ? "+" : ""}${edgeYes.toFixed(1)}¢`;
+      document.getElementById("engEdgeNo").textContent = `${edgeNo >= 0 ? "+" : ""}${edgeNo.toFixed(1)}¢`;
+
+      const fairBar = document.getElementById("engFairBar");
+      if (fairBar) {
+        const clampedFair = Math.max(2, Math.min(98, fairYes));
+        fairBar.style.width = clampedFair.toFixed(1) + "%";
+        fairBar.className = "absolute top-1 bottom-1 left-0 rounded-r border-r-2 transition-all duration-500 " +
+          (fairYes >= 50 ? "bg-emerald-500/35 border-emerald-400" : "bg-rose-500/30 border-rose-400");
+      }
+      const mktPin = document.getElementById("engMktPin");
+      if (mktPin && mktYes != null) {
+        mktPin.style.left = Math.max(1, Math.min(99, mktYes)) + "%";
+      }
+      const edgeSum = document.getElementById("engEdgeSummary");
+      if (edgeSum) {
+        edgeSum.textContent = bestEdge >= lim.min_edge_cents
+          ? tr(`Ventaja +EV detectada en ${bestSide}: +${bestEdge.toFixed(1)}¢ (mín ${lim.min_edge_cents}¢)`, `+EV detected on ${bestSide}: +${bestEdge.toFixed(1)}¢ (min ${lim.min_edge_cents}¢)`)
+          : tr(`Mejor lado ${bestSide} (${bestEdge >= 0 ? "+" : ""}${bestEdge.toFixed(1)}¢) · requiere ≥ +${lim.min_edge_cents}¢`, `Best side ${bestSide} (${bestEdge >= 0 ? "+" : ""}${bestEdge.toFixed(1)}¢) · needs ≥ +${lim.min_edge_cents}¢`);
+      }
+
+      // Gate 1: Window
+      const minLeft = Number(an.minutes_left ?? 0);
+      const winOk = minLeft >= lim.min_minutes_left && minLeft <= lim.max_minutes_left;
+      setGateVisual(
+        "gateWindow",
+        winOk ? "pass" : "wait",
+        `${minLeft.toFixed(1)}m`,
+        `${lim.min_minutes_left}–${lim.max_minutes_left}m`
+      );
+
+      // Gate 2: Spread
+      const rawSpr = an.spread_cents ?? an.spread;
+      const spr = rawSpr != null
+        ? Number(rawSpr)
+        : (STATE.copilot.yes_ask != null && STATE.copilot.yes_bid != null ? Math.max(0, STATE.copilot.yes_ask - STATE.copilot.yes_bid) : null);
+      const sprOk = spr != null && spr <= lim.max_spread_cents;
+      setGateVisual(
+        "gateSpread",
+        spr == null ? "idle" : sprOk ? "pass" : "block",
+        spr != null ? `${spr}¢` : "--",
+        tr(`Máx ${lim.max_spread_cents}¢`, `Max ${lim.max_spread_cents}¢`)
+      );
+
+      // Gate 3: Net Edge +EV
+      const edgeOk = bestEdge >= lim.min_edge_cents;
+      setGateVisual(
+        "gateEdge",
+        edgeOk ? "pass" : bestEdge > 0 ? "wait" : "block",
+        `${bestEdge >= 0 ? "+" : ""}${bestEdge.toFixed(1)}¢`,
+        `${bestSide} · ≥+${lim.min_edge_cents}¢`
+      );
+
+      // Gate 4: Confluence
+      const conf = Number(an.confluence_score ?? 0);
+      const confStatus = conf >= 4 ? "pass" : conf >= 2 ? "wait" : "block";
+      setGateVisual(
+        "gateConf",
+        confStatus,
+        `${conf}/6`,
+        an.regime || "--"
+      );
+
+      // Gate 5: ATR Volatility
+      const atr = Number(an.atr_pct ?? 0);
+      const atrLow = atr < lim.min_atr_pct;
+      const atrHigh = lim.max_atr_pct > 0 && atr > lim.max_atr_pct;
+      setGateVisual(
+        "gateAtr",
+        atrLow || atrHigh ? "block" : "pass",
+        `${atr.toFixed(3)}%`,
+        `${lim.min_atr_pct}–${lim.max_atr_pct || "∞"}%`
+      );
+
+      // Gate 6: Macro & Kelly
+      const macroLbl = an.macro_60m_label || "--";
+      const kellyC = Number(an.kelly_contracts ?? lim.contracts_per_trade ?? 1);
+      setGateVisual(
+        "gateMacro",
+        dec !== "wait" ? "pass" : "wait",
+        `${kellyC}× ${tr("cont.", "cts")}`,
+        macroLbl
+      );
+
+      // 4 Telemetry Gauges
+      const rsi = Number(an.rsi ?? 50);
+      document.getElementById("engRsiVal").textContent = rsi.toFixed(1);
+      const rsiBar = document.getElementById("engRsiBar");
+      if (rsiBar) {
+        rsiBar.style.width = Math.max(2, Math.min(98, rsi)) + "%";
+        rsiBar.className = "h-full rounded-full transition-all duration-500 " +
+          (rsi >= 72 ? "bg-rose-400" : rsi <= 28 ? "bg-emerald-400" : "bg-sky-400");
+      }
+
+      const rawBb = an.bb_pos != null ? Number(an.bb_pos) : (an.bb_position != null ? Number(an.bb_position) * 100 : 50);
+      const bbPct = Math.max(0, Math.min(100, rawBb));
+      document.getElementById("engBbVal").textContent = `${bbPct.toFixed(0)}%`;
+      const bbBar = document.getElementById("engBbBar");
+      if (bbBar) bbBar.style.width = Math.max(2, Math.min(98, bbPct)) + "%";
+
+      const mom3 = Number(an.chg_3m_pct ?? an.mom_3m ?? 0);
+      const mom15 = Number(an.chg_15m_pct ?? an.mom_15m ?? 0);
+      document.getElementById("engMomVal").textContent = `${mom3 >= 0 ? "+" : ""}${mom3.toFixed(2)}% / ${mom15 >= 0 ? "+" : ""}${mom15.toFixed(2)}%`;
+      const momBar = document.getElementById("engMomBar");
+      if (momBar) {
+        const momScore = Math.max(5, Math.min(95, 50 + mom3 * 120));
+        momBar.style.width = momScore.toFixed(0) + "%";
+        momBar.className = "h-full rounded-full transition-all duration-500 " + (mom3 >= 0 ? "bg-emerald-400" : "bg-rose-400");
+      }
+      const spotPx = Number(an.price ?? an.spot ?? 0);
+      const strikePx = Number(an.target_price ?? 0);
+      const emaLbl = document.getElementById("engEmaLabel");
+      if (emaLbl) {
+        const emaRel = Number(an.ema5 || 0) >= Number(an.ema15 || 0) ? "EMA5 > EMA15 ↑" : "EMA5 < EMA15 ↓";
+        const vwapRel = spotPx >= Number(an.vwap || 0) ? "Spot > VWAP" : "Spot < VWAP";
+        emaLbl.textContent = `${emaRel} · ${vwapRel}`;
+      }
+
+      const volR = Number(an.vol_ratio ?? 1);
+      document.getElementById("engVolVal").textContent = `${volR.toFixed(2)}×`;
+      const volBar = document.getElementById("engVolBar");
+      if (volBar) {
+        volBar.style.width = Math.max(5, Math.min(100, (volR / 2.5) * 100)).toFixed(0) + "%";
+        volBar.className = "h-full rounded-full transition-all duration-500 " + (volR >= 1.3 ? "bg-amber-400" : "bg-slate-400");
+      }
+      const distEl = document.getElementById("engDistStrike");
+      if (distEl) {
+        const dPct = an.dist_pct != null
+          ? Number(an.dist_pct)
+          : (spotPx > 0 && strikePx > 0 ? ((spotPx - strikePx) / strikePx) * 100 : 0);
+        distEl.textContent = tr("Distancia al Strike: ", "Distance to Strike: ") + `${dPct >= 0 ? "+" : ""}${dPct.toFixed(3)}%`;
       }
     }
 
@@ -1363,7 +2803,7 @@
     async function runAiPredict(force = false) {
       const btn = document.getElementById("btnAiPredict");
       btn.disabled = true;
-      btn.textContent = "Analizando...";
+      btn.textContent = tr("Analizando...", "Analyzing...");
       try {
         const r = await fetch("/api/ai/predict", {
           method: "POST",
@@ -1372,17 +2812,18 @@
         });
         const j = await r.json();
         if (!j.ok) {
-          showToast(j.error || "Error consultando IA Gemini", "err");
-          document.getElementById("aiReasoningTxt").textContent = j.error || "No se pudo obtener predicción IA.";
+          const clean = sanitizeErrorText(j.error || tr("Error consultando IA Gemini", "Gemini AI query failed"));
+          showToast(clean, "err");
+          document.getElementById("aiReasoningTxt").textContent = clean;
           return;
         }
         renderAiPrediction(j.prediction);
         if (j.context?.prob_models) renderProbModelsD3(j.context.prob_models, j.context.yes_ask);
       } catch {
-        showToast("Error de conexión con Gemini", "err");
+        showToast(tr("Error de conexión con Gemini", "Connection error with Gemini"), "err");
       } finally {
         btn.disabled = false;
-        btn.textContent = "Analizar IA";
+        btn.textContent = tr("Analizar IA", "Analyze AI");
       }
     }
 
@@ -1390,15 +2831,15 @@
       if (!p) return;
       const decEl = document.getElementById("aiDecisionBadge");
       const decMap = {
-        yes: ["COMPRAR YES", "text-emerald-400"],
-        no: ["COMPRAR NO", "text-rose-400"],
-        wait: ["ESPERAR", "text-amber-300"],
+        yes: [tr("COMPRAR YES", "BUY YES"), "text-emerald-400"],
+        no: [tr("COMPRAR NO", "BUY NO"), "text-rose-400"],
+        wait: [tr("ESPERAR", "WAIT"), "text-amber-300"],
       };
-      const [lbl, cls] = decMap[p.decision] || ["ESPERAR", "text-slate-300"];
+      const [lbl, cls] = decMap[p.decision] || [tr("ESPERAR", "WAIT"), "text-slate-300"];
       decEl.textContent = lbl;
       decEl.className = "font-mono text-sm font-bold " + cls;
-      document.getElementById("aiConfidenceTxt").textContent = `Confianza ${p.confidence}%`;
-      document.getElementById("aiLatencyTxt").textContent = p.latency_ms ? `${p.latency_ms}ms · ${p.model || "gemini-4-hydrogen"}` : (p.model || "");
+      document.getElementById("aiConfidenceTxt").textContent = `${tr("Confianza", "Confidence")} ${p.confidence}%`;
+      document.getElementById("aiLatencyTxt").textContent = p.latency_ms ? `${p.latency_ms}ms · ${p.model || "gemini"}` : (p.model || "");
       document.getElementById("aiProbYes").textContent = `${(Number(p.fair_prob_yes || 0.5) * 100).toFixed(1)}%`;
       document.getElementById("aiEdgeYes").textContent = `${p.edge_yes_cents >= 0 ? "+" : ""}${Number(p.edge_yes_cents || 0).toFixed(1)}¢`;
       document.getElementById("aiEdgeNo").textContent = `${p.edge_no_cents >= 0 ? "+" : ""}${Number(p.edge_no_cents || 0).toFixed(1)}¢`;
@@ -1407,7 +2848,7 @@
 
       const rf = document.getElementById("aiRiskFlags");
       if (Array.isArray(p.risk_flags) && p.risk_flags.length) {
-        rf.textContent = "Alertas de riesgo: " + p.risk_flags.join(" · ");
+        rf.textContent = tr("Alertas de riesgo: ", "Risk flags: ") + p.risk_flags.join(" · ");
         rf.classList.remove("hidden");
       } else {
         rf.classList.add("hidden");
@@ -1417,30 +2858,30 @@
     async function runAiTrade() {
       const btn = document.getElementById("btnAiTrade");
       btn.disabled = true;
-      btn.textContent = "Ejecutando...";
+      btn.textContent = tr("Ejecutando...", "Executing...");
       try {
         const r = await fetch("/api/ai/trade", { method: "POST" });
         const j = await r.json();
         if (j.prediction) renderAiPrediction(j.prediction);
         if (j.ok && j.executed) {
-          showToast(`IA ejecutó ${j.filled}x ${j.side.toUpperCase()} @ ${j.price_cents}¢ (${j.kalshi_ms ?? j.latency_ms}ms)`, "ok");
+          showToast(tr(`IA ejecutó ${j.filled}x ${j.side.toUpperCase()} @ ${j.price_cents}¢ (${j.kalshi_ms ?? j.latency_ms}ms)`, `AI executed ${j.filled}x ${j.side.toUpperCase()} @ ${j.price_cents}¢ (${j.kalshi_ms ?? j.latency_ms}ms)`), "ok");
           pollLive();
           pollCopilot();
         } else {
-          showToast(j.error || "IA decidió no ejecutar orden en este momento.", "info");
+          showToast(j.error || tr("IA decidió no ejecutar orden en este momento.", "AI decided not to place a trade right now."), "info");
         }
       } catch {
-        showToast("Error ejecutando señal IA", "err");
+        showToast(tr("Error ejecutando señal IA", "Error executing AI signal"), "err");
       } finally {
         btn.disabled = false;
-        btn.textContent = "Ejecutar IA";
+        btn.textContent = tr("Ejecutar IA", "Execute AI");
       }
     }
 
     async function runStrategyAdvisor() {
       const btn = document.getElementById("btnAdvisorRun");
       btn.disabled = true;
-      btn.textContent = "Evaluando régimen...";
+      btn.textContent = tr("Evaluando régimen...", "Evaluating regime...");
       try {
         const r = await fetch("/api/ai/optimize-profile", {
           method: "POST",
@@ -1449,26 +2890,26 @@
         });
         const j = await r.json();
         if (!j.ok || !j.recommendation) {
-          return showToast(j.error || "No se pudo obtener recomendación IA", "err");
+          return showToast(j.error || tr("No se pudo obtener recomendación IA", "Could not fetch AI recommendation"), "err");
         }
         const rec = j.recommendation;
         const box = document.getElementById("advisorResultBox");
         document.getElementById("advisorPresetLabel").textContent = rec.preset_label || rec.recommended_preset;
-        document.getElementById("advisorConf").textContent = `Confianza ${rec.confidence}%`;
+        document.getElementById("advisorConf").textContent = `${tr("Confianza", "Confidence")} ${rec.confidence}%`;
         document.getElementById("advisorReason").textContent = rec.reasoning;
         const tw = rec.suggested_tweaks || {};
         const twTxt = tw.min_edge_cents != null
-          ? ` · Sugerido: Edge ${tw.min_edge_cents}¢ · TP +${tw.tp_cents ?? 0}¢ / SL -${tw.sl_cents ?? 0}¢ · ${tw.maker_entry ? "Maker" : "IOC"}`
+          ? ` · ${tr("Sugerido", "Suggested")}: Edge ${tw.min_edge_cents}¢ · TP +${tw.tp_cents ?? 0}¢ / SL -${tw.sl_cents ?? 0}¢ · ${tw.maker_entry ? "Maker" : "IOC"}`
           : "";
-        document.getElementById("advisorRegime").textContent = `Régimen: ${rec.market_regime_note}${twTxt}`;
+        document.getElementById("advisorRegime").textContent = `${tr("Régimen", "Regime")}: ${rec.market_regime_note}${twTxt}`;
         document.getElementById("advisorApplyBtn").onclick = () => applyPresetNow(rec.recommended_preset);
         box.classList.remove("hidden");
-        showToast(`Gemini recomienda: ${rec.preset_label}`, "ok");
+        showToast(tr(`Gemini recomienda: ${rec.preset_label}`, `Gemini recommends: ${rec.preset_label}`), "ok");
       } catch {
-        showToast("Error consultando Asesor IA", "err");
+        showToast(tr("Error consultando Asesor IA", "Error querying AI Advisor"), "err");
       } finally {
         btn.disabled = false;
-        btn.textContent = "Recomendar Estrategia IA";
+        btn.textContent = tr("Recomendar Estrategia IA", "Recommend AI Strategy");
       }
     }
 
@@ -1480,27 +2921,28 @@
           body: JSON.stringify({ preset_key: presetKey }),
         });
         const j = await r.json();
-        if (!j.ok) return showToast(j.error || "Error aplicando perfil", "err");
+        if (!j.ok) return showToast(j.error || tr("Error aplicando perfil", "Error applying profile"), "err");
         STATE.strategyMode = j.config.strategy_mode;
         STATE.probModel = j.config.prob_model;
         syncFormFromConfig(j.config);
         highlightActivePresetCard();
-        document.getElementById("hdrActiveStrat").textContent = j.config.strategy_mode;
+        document.getElementById("hdrActiveStrat").textContent = `${j.config.strategy_mode} · ${j.config.prob_model}`;
         document.getElementById("activeModelLabel").textContent = j.config.prob_model;
-        showToast(`Perfil "${j.label}" activado y guardado.`, "ok");
+        showToast(tr(`Perfil "${j.label}" activado y guardado.`, `Profile "${j.label}" activated and saved.`), "ok");
         pollLive();
       } catch {
-        showToast("Error de red aplicando perfil", "err");
+        showToast(tr("Error de red aplicando perfil", "Network error applying profile"), "err");
       }
     }
 
     function syncFormFromConfig(c) {
       const fields = [
-        "strategy_mode", "prob_model", "min_edge_cents", "max_spread_cents", "min_price_cents",
+        "series_ticker", "strategy_mode", "prob_model", "min_edge_cents", "max_spread_cents", "min_price_cents",
         "max_price_cents", "min_minutes_left", "max_minutes_left", "tp_cents", "sl_cents",
         "contracts_per_trade", "use_kelly", "kelly_fraction", "min_atr_pct", "max_atr_pct",
         "max_trades_per_market", "reentry_cooldown_sec", "maker_entry", "maker_timeout_sec",
-        "poll_interval_sec", "max_daily_loss_usd", "max_daily_profit_usd", "ai_min_confidence",
+        "poll_interval_sec", "max_daily_spend_usd", "max_daily_loss_usd", "max_daily_profit_usd",
+        "ai_min_confidence", "trade_start_hour", "trade_end_hour",
       ];
       for (const f of fields) {
         const el = document.getElementById("cfg_" + f);
@@ -1508,18 +2950,205 @@
       }
     }
 
+    function collectConfigParamsFromForm() {
+      const numVal = (id) => Number(document.getElementById(id)?.value);
+      const strVal = (id) => String(document.getElementById(id)?.value || "");
+      return {
+        series_ticker: strVal("cfg_series_ticker"),
+        strategy_mode: strVal("cfg_strategy_mode"),
+        prob_model: strVal("cfg_prob_model"),
+        ai_min_confidence: numVal("cfg_ai_min_confidence"),
+        poll_interval_sec: numVal("cfg_poll_interval_sec"),
+        maker_entry: numVal("cfg_maker_entry"),
+        maker_timeout_sec: numVal("cfg_maker_timeout_sec"),
+        reentry_cooldown_sec: numVal("cfg_reentry_cooldown_sec"),
+        min_edge_cents: numVal("cfg_min_edge_cents"),
+        max_spread_cents: numVal("cfg_max_spread_cents"),
+        min_price_cents: numVal("cfg_min_price_cents"),
+        max_price_cents: numVal("cfg_max_price_cents"),
+        min_minutes_left: numVal("cfg_min_minutes_left"),
+        max_minutes_left: numVal("cfg_max_minutes_left"),
+        tp_cents: numVal("cfg_tp_cents"),
+        sl_cents: numVal("cfg_sl_cents"),
+        contracts_per_trade: numVal("cfg_contracts_per_trade"),
+        use_kelly: numVal("cfg_use_kelly"),
+        kelly_fraction: numVal("cfg_kelly_fraction"),
+        max_trades_per_market: numVal("cfg_max_trades_per_market"),
+        max_daily_spend_usd: numVal("cfg_max_daily_spend_usd"),
+        max_daily_loss_usd: numVal("cfg_max_daily_loss_usd"),
+        max_daily_profit_usd: numVal("cfg_max_daily_profit_usd"),
+        min_atr_pct: numVal("cfg_min_atr_pct"),
+        max_atr_pct: numVal("cfg_max_atr_pct"),
+        trade_start_hour: numVal("cfg_trade_start_hour"),
+        trade_end_hour: numVal("cfg_trade_end_hour"),
+      };
+    }
+
     function loadPresetToForm(presetKey) {
       const p = PRESETS[presetKey];
       if (!p) return;
       syncFormFromConfig(p);
       switchView("config");
-      showToast(`Parámetros de "${p.label}" cargados en Ajustes. Pulsa Guardar para confirmar.`, "info");
+      showToast(tr(`Parámetros de "${p.label}" cargados en Ajustes. Pulsa Guardar para confirmar.`, `Parameters from "${p.label}" loaded into Settings. Click Save to apply.`), "info");
     }
+
+    // ================= CUSTOM NAMED PRESETS =================
+
+    function renderCustomPresets() {
+      const grid = document.getElementById("customPresetsGrid");
+      if (!grid) return;
+      const list = STATE.customPresets || [];
+      if (!list.length) {
+        grid.innerHTML = `<div class="col-span-full rounded-lg border border-dashed border-white/[0.1] bg-[#090D16]/60 px-4 py-5 text-center text-xs text-slate-400">
+          ${esc(tr("Aún no tienes configuraciones personalizadas. Escribe un nombre arriba y pulsa '+ Guardar Actual' o guárdala desde Ajustes.", "You don't have saved custom configurations yet. Enter a name above and click '+ Save Current', or save directly from Settings."))}
+        </div>`;
+        return;
+      }
+      grid.innerHTML = list.map((p) => {
+        const cfg = p.settings || p.params || {};
+        const tpTxt = Number(cfg.tp_cents || 0) > 0 ? `+${cfg.tp_cents}¢` : "Hold";
+        const slTxt = Number(cfg.sl_cents || 0) > 0 ? `-${cfg.sl_cents}¢` : "Off";
+        const entryTxt = Number(cfg.maker_entry || 0) === 1 ? "Maker" : "IOC";
+        return `<div class="rounded-lg bg-[#090D16] border border-sky-500/25 p-3.5 flex flex-col justify-between gap-2.5">
+          <div class="space-y-1.5">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <h4 class="text-xs font-bold text-white truncate">${esc(p.name)}</h4>
+                <div class="font-mono text-[10px] text-sky-300 truncate">${esc(cfg.series_ticker || "")} · ${esc(cfg.strategy_mode || "")}</div>
+              </div>
+              <span class="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 font-mono text-[9px] text-sky-300 shrink-0">${esc(tr("PROPIO", "CUSTOM"))}</span>
+            </div>
+            ${p.description ? `<p class="text-[11px] text-slate-400 line-clamp-2">${esc(p.description)}</p>` : ""}
+            <div class="grid grid-cols-3 gap-1.5 pt-1.5 border-t border-white/[0.06] font-mono text-[10px] text-slate-300 tabular-nums">
+              <div><span class="text-slate-500 block text-[9px]">Edge/Spr</span>${cfg.min_edge_cents ?? "--"}¢/${cfg.max_spread_cents ?? "--"}¢</div>
+              <div><span class="text-slate-500 block text-[9px]">TP / SL</span>${tpTxt}/${slTxt}</div>
+              <div><span class="text-slate-500 block text-[9px]">${esc(tr("Entrada", "Entry"))}</span>${entryTxt} · ${cfg.contracts_per_trade ?? 1}×</div>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 pt-2 border-t border-white/[0.06]">
+            <button type="button" onclick="applyCustomPreset('${esc(p.id)}')" class="flex-1 py-1.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 font-bold text-[11px] cursor-pointer">${esc(tr("Activar", "Activate"))}</button>
+            <button type="button" onclick="loadCustomPresetToForm('${esc(p.id)}')" class="px-2.5 py-1.5 rounded-md bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-slate-300 text-[11px] font-semibold cursor-pointer">${esc(tr("Editar", "Edit"))}</button>
+            <button type="button" onclick="deleteCustomPresetById('${esc(p.id)}', this)" class="px-2 py-1.5 rounded-md bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-[11px] font-semibold cursor-pointer" title="${esc(tr("Eliminar", "Delete"))}">✕</button>
+          </div>
+        </div>`;
+      }).join("");
+    }
+
+    async function saveCustomPresetRequest(name, description, settings) {
+      const cleanName = String(name || "").trim();
+      if (cleanName.length < 2) {
+        showToast(tr("Escribe un nombre de al menos 2 caracteres para tu configuración.", "Enter a name of at least 2 characters for your configuration."), "warn");
+        return false;
+      }
+      try {
+        const r = await fetch("/api/custom-presets", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: cleanName, description: String(description || "").trim(), settings }),
+        });
+        const j = await r.json();
+        if (!j.ok) {
+          showToast(j.error || tr("Error guardando configuración personalizada", "Error saving custom preset"), "err");
+          return false;
+        }
+        STATE.customPresets = j.presets || [];
+        renderCustomPresets();
+        showToast(tr(`Configuración "${cleanName}" guardada en tus perfiles.`, `Configuration "${cleanName}" saved to your profiles.`), "ok");
+        return true;
+      } catch {
+        showToast(tr("Error de red guardando configuración", "Network error saving configuration"), "err");
+        return false;
+      }
+    }
+
+    async function saveCustomPresetFromQuick() {
+      const nameEl = document.getElementById("quickPresetName");
+      const descEl = document.getElementById("quickPresetDesc");
+      const ok = await saveCustomPresetRequest(nameEl?.value, descEl?.value, undefined);
+      if (ok) {
+        if (nameEl) nameEl.value = "";
+        if (descEl) descEl.value = "";
+      }
+    }
+
+    async function saveCustomPresetFromConfig() {
+      const nameEl = document.getElementById("cfgSavePresetName");
+      const descEl = document.getElementById("cfgSavePresetDesc");
+      const settings = collectConfigParamsFromForm();
+      const ok = await saveCustomPresetRequest(nameEl?.value, descEl?.value, settings);
+      if (ok) {
+        if (nameEl) nameEl.value = "";
+        if (descEl) descEl.value = "";
+      }
+    }
+
+    async function applyCustomPreset(id) {
+      try {
+        const r = await fetch(`/api/custom-presets/${encodeURIComponent(id)}/apply`, { method: "POST" });
+        const j = await r.json();
+        if (!j.ok) return showToast(j.error || tr("Error aplicando perfil personalizado", "Error applying custom profile"), "err");
+        STATE.strategyMode = j.config.strategy_mode;
+        STATE.probModel = j.config.prob_model;
+        if (j.config.series_ticker) STATE.series = j.config.series_ticker;
+        syncFormFromConfig(j.config);
+        highlightActivePresetCard();
+        document.getElementById("hdrActiveStrat").textContent = `${j.config.strategy_mode} · ${j.config.prob_model}`;
+        document.getElementById("activeModelLabel").textContent = j.config.prob_model;
+        showToast(tr(`Configuración "${j.preset?.name}" activada.`, `Configuration "${j.preset?.name}" activated.`), "ok");
+        pollLive();
+        pollCopilot();
+      } catch {
+        showToast(tr("Error de red aplicando perfil", "Network error applying profile"), "err");
+      }
+    }
+
+    function loadCustomPresetToForm(id) {
+      const p = (STATE.customPresets || []).find((x) => String(x.id) === String(id));
+      if (!p) return;
+      syncFormFromConfig(p.settings || p.params || {});
+      const nameIn = document.getElementById("cfgSavePresetName");
+      const descIn = document.getElementById("cfgSavePresetDesc");
+      if (nameIn) nameIn.value = p.name || "";
+      if (descIn) descIn.value = p.description || "";
+      switchView("config");
+      showToast(tr(`"${p.name}" cargado en Ajustes. Edita y pulsa Guardar o Guardar como Perfil.`, `"${p.name}" loaded in Settings. Edit and save or overwrite profile.`), "info");
+    }
+
+    async function deleteCustomPresetById(id, btn) {
+      if (btn && btn.dataset.armed !== "1") {
+        btn.dataset.armed = "1";
+        btn.textContent = tr("¿Borrar?", "Sure?");
+        btn.className = "px-2 py-1.5 rounded-md bg-rose-600 text-white text-[11px] font-bold cursor-pointer";
+        setTimeout(() => {
+          if (btn && btn.dataset.armed === "1") {
+            btn.dataset.armed = "0";
+            btn.textContent = "✕";
+            btn.className = "px-2 py-1.5 rounded-md bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-[11px] font-semibold cursor-pointer";
+          }
+        }, 4000);
+        return;
+      }
+      try {
+        const r = await fetch(`/api/custom-presets/${encodeURIComponent(id)}`, { method: "DELETE" });
+        const j = await r.json();
+        if (j.ok) {
+          STATE.customPresets = j.presets || [];
+          renderCustomPresets();
+          showToast(tr("Configuración eliminada.", "Configuration deleted."), "ok");
+        } else {
+          showToast(j.error || tr("No se pudo eliminar", "Could not delete"), "err");
+        }
+      } catch {
+        showToast(tr("Error de red eliminando configuración", "Network error deleting configuration"), "err");
+      }
+    }
+
+    // ================= BACKTEST =================
 
     async function runBacktestNow() {
       const btn = document.getElementById("btnRunBt");
       btn.disabled = true;
-      btn.textContent = "Simulando...";
+      btn.textContent = tr("Simulando...", "Simulating...");
       const series = document.getElementById("btSeries").value;
       const hours = Number(document.getElementById("btHours").value || 24);
       const contracts = Number(document.getElementById("btContracts").value || 1);
@@ -1532,12 +3161,12 @@
         });
         const j = await r.json();
         if (!j.ok) {
-          showToast(j.error || "Error en backtest", "err");
+          showToast(j.error || tr("Error en backtest", "Backtest failed"), "err");
           return;
         }
         STATE.lastBacktestRows = j.results || [];
         document.getElementById("btMeta").textContent =
-          `${j.asset} (${j.series_ticker}) · ${j.candles_count} velas 1m · ${j.blocks_count} rondas de 15m evaluadas · Mejor perfil: ${j.best_label || "--"}`;
+          `${j.asset} (${j.series_ticker}) · ${j.candles_count} ${tr("velas 1m", "1m candles")} · ${j.blocks_count} ${tr("rondas de 15m evaluadas", "15m rounds tested")} · ${tr("Mejor perfil", "Best profile")}: ${j.best_label || "--"}`;
 
         const tbody = document.getElementById("btTableBody");
         tbody.innerHTML = (j.results || []).map((row) => {
@@ -1546,8 +3175,8 @@
           const pnlCls = pnl > 0 ? "text-emerald-400" : pnl < 0 ? "text-rose-400" : "text-slate-400";
           const pfTxt = row.profit_factor === null || row.profit_factor === undefined ? "∞" : Number(row.profit_factor).toFixed(2);
           const actionCell = row.key === "current"
-            ? '<span class="text-[11px] font-sans text-slate-500">Actual</span>'
-            : `<button type="button" onclick="applyPresetNow('${esc(row.key)}')" class="px-2.5 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-[11px] font-sans font-semibold cursor-pointer">Activar</button>`;
+            ? `<span class="text-[11px] font-sans text-slate-500">${esc(tr("Actual", "Current"))}</span>`
+            : `<button type="button" onclick="applyPresetNow('${esc(row.key)}')" class="px-2.5 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-[11px] font-sans font-semibold cursor-pointer">${esc(tr("Activar", "Activate"))}</button>`;
           return `<tr class="border-b border-white/[0.05] hover:bg-white/[0.02]">
             <td class="py-2.5 pr-3 font-sans font-semibold text-white">${esc(row.label)}</td>
             <td class="py-2.5 pr-3 text-slate-400 text-[11px]">${esc(row.prob_model || "")}</td>
@@ -1559,12 +3188,12 @@
             <td class="py-2.5 text-right">${actionCell}</td>
           </tr>`;
         }).join("");
-        showToast("Backtest completado con velas reales.", "ok");
+        showToast(tr("Backtest completado con velas reales.", "Backtest completed on real candles."), "ok");
       } catch {
-        showToast("Error ejecutando backtest", "err");
+        showToast(tr("Error ejecutando backtest", "Error running backtest"), "err");
       } finally {
         btn.disabled = false;
-        btn.textContent = "Correr Backtest";
+        btn.textContent = tr("Correr Backtest", "Run Backtest");
       }
     }
 
@@ -1671,49 +3300,6 @@
         if (j.ok && j.context?.prob_models) {
           document.getElementById("activeModelLabel").textContent = j.prob_model || STATE.probModel;
           renderProbModelsD3(j.context.prob_models, j.context.yes_ask);
-
-          // Hydrate quant radar preview immediately even while bot is stopped
-          if (!STATE.live?.analysis) {
-            const c = j.context;
-            const pm = c.prob_models;
-            const modelProb = (key) => {
-              const v = pm.models?.[key];
-              return typeof v === "number" ? v : (v?.prob_yes ?? 0.5);
-            };
-            const activeProb = typeof pm.fair_prob_yes === "number" ? pm.fair_prob_yes : modelProb(pm.active_model || j.prob_model || "ensemble");
-            const fairYesCents = activeProb * 100;
-            const fairNoCents = (1 - activeProb) * 100;
-            const edgeYes = c.yes_ask != null ? fairYesCents - Number(c.yes_ask) : null;
-            const edgeNo = c.no_ask != null ? fairNoCents - Number(c.no_ask) : null;
-            let bestSide = "WAIT";
-            let bestEdge = null;
-            if (edgeYes != null && edgeNo != null) {
-              if (edgeYes >= edgeNo) { bestEdge = edgeYes; bestSide = edgeYes >= 4 ? "YES" : "WAIT"; }
-              else { bestEdge = edgeNo; bestSide = edgeNo >= 4 ? "NO" : "WAIT"; }
-            }
-            const decEl = document.getElementById("radarDecision");
-            if (decEl) {
-              decEl.textContent = bestSide === "WAIT" ? "ESPERANDO" : `${bestSide} (+EV)`;
-              decEl.className = "font-mono font-bold mt-0.5 " + (bestSide === "YES" ? "text-emerald-400" : bestSide === "NO" ? "text-rose-400" : "text-slate-300");
-            }
-            const edgeEl = document.getElementById("radarEdge");
-            if (edgeEl && bestEdge != null) {
-              edgeEl.textContent = `${bestEdge >= 0 ? "+" : ""}${bestEdge.toFixed(1)}¢`;
-              edgeEl.className = "font-mono font-bold mt-0.5 tabular-nums " + (bestEdge >= 5 ? "text-emerald-400" : bestEdge > 0 ? "text-sky-300" : "text-slate-400");
-            }
-            const regEl = document.getElementById("radarRegime");
-            if (regEl) regEl.textContent = `${c.regime || "--"}${c.macro_60m_label ? " · " + c.macro_60m_label : ""}`;
-            const confEl = document.getElementById("radarConfluence");
-            if (confEl) {
-              const vals = Object.values(pm.models || {}).map((v) => (typeof v === "number" ? v : (v?.prob_yes ?? 0.5)));
-              const agreed = vals.filter((p) => (activeProb >= 0.5 ? p >= 0.5 : p < 0.5)).length;
-              confEl.textContent = `${agreed}/${vals.length || 5} modelos`;
-            }
-            const reasonEl = document.getElementById("radarReason");
-            if (reasonEl && bestEdge != null) {
-              reasonEl.textContent = `Fair YES ${fairYesCents.toFixed(1)}¢ vs Ask ${c.yes_ask ?? "--"}¢ · Fair NO ${fairNoCents.toFixed(1)}¢ vs Ask ${c.no_ask ?? "--"}¢ · RSI ${c.rsi} · ATR ${c.atr_pct}%.`;
-            }
-          }
         }
       } catch {}
     }
@@ -1785,14 +3371,12 @@
         .attr("font-size", "10.5px")
         .text((d) => `${(d.prob * 100).toFixed(1)}%`);
 
-      // 50% midline
       svg.append("line")
         .attr("x1", x(50)).attr("x2", x(50))
         .attr("y1", mt).attr("y2", h - mb)
         .attr("stroke", "rgba(255,255,255,0.18)")
         .attr("stroke-dasharray", "3,3");
 
-      // Market YES ask reference line
       if (yesAskCents != null && yesAskCents >= 1 && yesAskCents <= 99) {
         svg.append("line")
           .attr("x1", x(yesAskCents)).attr("x2", x(yesAskCents))
@@ -1802,7 +3386,65 @@
       }
     }
 
-    // ================= ANALYTICS & LOGS =================
+    // ================= ANALYTICS, TRADES HISTORY & LOG FILTERS =================
+
+    function renderTradesTable(trades, mode) {
+      const titleEl = document.getElementById("tradesHistoryTitle");
+      if (titleEl && mode) {
+        titleEl.textContent = `${tr("Historial de Operaciones", "Trade History")} (${String(mode).toUpperCase()})`;
+      }
+      const tbody = document.getElementById("tradesTableBody");
+      if (!tbody) return;
+      if (!Array.isArray(trades) || !trades.length) {
+        tbody.innerHTML = `<tr><td colspan="6" class="py-6 text-center text-slate-500">${esc(tr("Sin operaciones registradas todavía. Pulsa 'Sincronizar Kalshi' para importar tu historial reciente.", "No trades recorded yet. Click 'Sync Kalshi' to import recent executions."))}</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = trades.map((t) => {
+        const ts = String(t.created_at || "").replace("T", " ").slice(5, 19);
+        const sideLower = String(t.side || "").toLowerCase();
+        const sideCls = sideLower.includes("yes") ? "text-emerald-400" : "text-rose-400";
+        const pnl = Number(t.pnl_usd || 0);
+        const pnlCls = pnl > 0 ? "text-emerald-400 font-semibold" : pnl < 0 ? "text-rose-400 font-semibold" : "text-slate-500";
+        const pnlTxt = pnl !== 0 ? `${pnl >= 0 ? "+" : ""}$${pnl.toFixed(2)}` : "--";
+        return `<tr class="hover:bg-white/[0.02]">
+          <td class="py-2 pr-3 font-mono text-[11px] text-slate-400 whitespace-nowrap tabular-nums">${esc(ts)}</td>
+          <td class="py-2 pr-3 font-mono text-[11px] text-slate-200 whitespace-nowrap">${esc(t.ticker)}</td>
+          <td class="py-2 pr-3 font-mono text-[11px] font-semibold ${sideCls} whitespace-nowrap">${esc(String(t.side || "").toUpperCase())}</td>
+          <td class="py-2 pr-3 font-mono text-[11px] text-slate-300 text-right tabular-nums whitespace-nowrap">${t.contracts}×${t.price_cents}¢</td>
+          <td class="py-2 pr-3 font-mono text-[11px] text-right tabular-nums whitespace-nowrap ${pnlCls}">${pnlTxt}</td>
+          <td class="py-2 text-[11px] text-slate-400 max-w-[240px] truncate" title="${esc(t.reason || "")}">${esc(t.reason || "")}</td>
+        </tr>`;
+      }).join("");
+    }
+
+    async function syncKalshiTrades() {
+      const btn = document.getElementById("btnSyncTrades");
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = tr("Sincronizando...", "Syncing...");
+      }
+      try {
+        const r = await fetch("/api/trades/sync", { method: "POST" });
+        const j = await r.json();
+        if (!j.ok) {
+          showToast(j.error || tr("No se pudo sincronizar con Kalshi.", "Could not sync with Kalshi."), "err");
+          return;
+        }
+        if (Array.isArray(j.trades)) renderTradesTable(j.trades, j.mode || STATE.mode);
+        await loadAnalytics();
+        const msg = j.imported > 0
+          ? tr(`Sincronizadas ${j.imported} operaciones desde Kalshi (${String(j.mode || "").toUpperCase()}).`, `Synced ${j.imported} trades from Kalshi (${String(j.mode || "").toUpperCase()}).`)
+          : tr(`Historial ${String(j.mode || "").toUpperCase()} al día (${j.total_trades || 0} operaciones).`, `${String(j.mode || "").toUpperCase()} history up to date (${j.total_trades || 0} trades).`);
+        showToast(msg, "ok");
+      } catch {
+        showToast(tr("Error de red sincronizando Kalshi", "Network error syncing Kalshi"), "err");
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = tr("Sincronizar Kalshi", "Sync Kalshi");
+        }
+      }
+    }
 
     async function loadAnalytics() {
       try {
@@ -1814,16 +3456,17 @@
         const kpiNet = document.getElementById("kpiNetPnl");
         kpiNet.textContent = `${net >= 0 ? "+" : ""}$${net.toFixed(2)}`;
         kpiNet.className = "mt-1.5 font-mono text-xl font-bold tabular-nums " + (net >= 0 ? "text-emerald-400" : "text-rose-400");
-        document.getElementById("kpiTradesTotal").textContent = `${closed} operaciones cerradas`;
+        document.getElementById("kpiTradesTotal").textContent = `${closed} ${tr("operaciones cerradas", "closed trades")}`;
         document.getElementById("kpiWinRate").textContent = `${Number(a.win_rate ?? 0).toFixed(1)}%`;
-        document.getElementById("kpiWinLoss").textContent = `${a.wins || 0}G / ${a.losses || 0}P`;
+        document.getElementById("kpiWinLoss").textContent = `${a.wins || 0}${tr("G", "W")} / ${a.losses || 0}${tr("P", "L")}`;
         document.getElementById("kpiPF").textContent = a.profit_factor != null ? Number(a.profit_factor).toFixed(2) : "0.00";
-        document.getElementById("kpiExpectancy").textContent = `Expectativa ${exp >= 0 ? "+" : ""}$${exp.toFixed(2)}/trade`;
-        document.getElementById("kpiMaxDd").textContent = `${a.max_loss_streak || 0} pérdidas seg.`;
-        document.getElementById("kpiTodayPnl").textContent = `Hoy: ${Number(a.today_pnl || 0) >= 0 ? "+" : ""}$${Number(a.today_pnl || 0).toFixed(2)}`;
+        document.getElementById("kpiExpectancy").textContent = `${tr("Expectativa", "Expectancy")} ${exp >= 0 ? "+" : ""}$${exp.toFixed(2)}/trade`;
+        document.getElementById("kpiMaxDd").textContent = `${a.max_loss_streak || 0} ${tr("pérdidas seg.", "loss streak")}`;
+        document.getElementById("kpiTodayPnl").textContent = `${tr("Hoy", "Today")}: ${Number(a.today_pnl || 0) >= 0 ? "+" : ""}$${Number(a.today_pnl || 0).toFixed(2)}`;
 
         renderEquityD3(a.pnl_30d || []);
         renderStrategyBreakdown(a.by_strategy || []);
+        if (Array.isArray(a.trades)) renderTradesTable(a.trades, a.mode || STATE.mode);
       } catch {}
     }
 
@@ -1832,7 +3475,7 @@
       if (!container || typeof d3 === "undefined") return;
       container.innerHTML = "";
       if (!points.length) {
-        container.innerHTML = '<div class="h-full flex items-center justify-center text-xs text-slate-500">Sin historial cerrado en los últimos 30 días.</div>';
+        container.innerHTML = `<div class="h-full flex items-center justify-center text-xs text-slate-500">${esc(tr("Sin historial cerrado en los últimos 30 días.", "No closed history in the last 30 days."))}</div>`;
         return;
       }
       const w = Math.max(300, container.clientWidth);
@@ -1864,37 +3507,133 @@
     function renderStrategyBreakdown(rows) {
       const box = document.getElementById("strategyBreakdownD3");
       if (!Array.isArray(rows) || !rows.length) {
-        box.innerHTML = '<div class="text-slate-500 py-8 text-center font-sans">Sin cierres registrados todavía.</div>';
+        box.innerHTML = `<div class="text-slate-500 py-8 text-center font-sans">${esc(tr("Sin cierres registrados todavía.", "No closed trades recorded yet."))}</div>`;
         return;
       }
       box.innerHTML = rows.map((r) => {
         const pnl = Number(r.pnl_usd ?? r.pnl ?? 0);
         const cls = pnl >= 0 ? "text-emerald-400" : "text-rose-400";
         return `<div class="flex items-center justify-between py-2 border-b border-white/[0.05]">
-          <span class="text-slate-300 truncate pr-2">${esc(r.label || r.name || r.type || "Salida")}</span>
+          <span class="text-slate-300 truncate pr-2">${esc(r.label || r.name || r.type || tr("Salida", "Exit"))}</span>
           <span class="tabular-nums ${cls}">${pnl >= 0 ? "+" : ""}$${pnl.toFixed(2)} <span class="text-slate-500">(${r.count ?? r.trades ?? 0})</span></span>
         </div>`;
       }).join("");
     }
 
-    async function clearTradesHistory() {
-      if (!confirm("¿Limpiar historial de operaciones del modo actual?")) return;
+    async function clearTradesHistory(btn) {
+      if (btn && btn.dataset.armed !== "1") {
+        btn.dataset.armed = "1";
+        const orig = btn.textContent;
+        btn.textContent = tr("¿Confirmar?", "Confirm?");
+        btn.className = "px-2.5 py-1 rounded bg-rose-600 text-white text-[11px] font-bold cursor-pointer";
+        showToast(tr("Pulsa '¿Confirmar?' de nuevo para limpiar el historial del modo actual.", "Click 'Confirm?' again to clear trade history for the active mode."), "warn");
+        setTimeout(() => {
+          if (btn && btn.dataset.armed === "1") {
+            btn.dataset.armed = "0";
+            btn.textContent = orig;
+            btn.className = "px-2.5 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-[11px] font-semibold text-rose-300 cursor-pointer";
+          }
+        }, 4500);
+        return;
+      }
+      if (btn) {
+        btn.dataset.armed = "0";
+        btn.textContent = tr("Limpiar", "Clear");
+        btn.className = "px-2.5 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-[11px] font-semibold text-rose-300 cursor-pointer";
+      }
       await fetch("/trades/clear", { method: "POST" });
-      showToast("Historial limpiado.", "ok");
+      showToast(tr("Historial limpiado.", "Trade history cleared."), "ok");
       pollLive();
       loadAnalytics();
     }
 
+    function setLogLevelFilter(level) {
+      STATE.logLevel = level;
+      document.querySelectorAll(".log-filter-btn").forEach((b) => {
+        const active = b.dataset.level === level;
+        const lv = b.dataset.level;
+        const baseColors = {
+          ALL: active ? "bg-sky-500/20 text-sky-200 border-sky-500/45" : "bg-white/[0.03] text-slate-300 border-white/[0.08]",
+          TRADE: active ? "bg-emerald-500/20 text-emerald-200 border-emerald-500/45" : "bg-white/[0.03] text-emerald-400 border-white/[0.08]",
+          INFO: active ? "bg-sky-500/20 text-sky-200 border-sky-500/45" : "bg-white/[0.03] text-sky-400 border-white/[0.08]",
+          WARN: active ? "bg-amber-500/20 text-amber-200 border-amber-500/45" : "bg-white/[0.03] text-amber-400 border-white/[0.08]",
+          ERROR: active ? "bg-rose-500/20 text-rose-200 border-rose-500/45" : "bg-white/[0.03] text-rose-400 border-white/[0.08]",
+        };
+        b.className = "log-filter-btn px-2 py-1 rounded-md font-mono text-[10px] font-bold border cursor-pointer " + (baseColors[lv] || baseColors.ALL);
+      });
+      renderFilteredLogs();
+    }
+
+    function onLogSearchChange() {
+      STATE.logQuery = String(document.getElementById("logSearchInput")?.value || "").trim().toLowerCase();
+      renderFilteredLogs();
+    }
+
+    function renderFilteredLogs() {
+      const box = document.getElementById("logsContainer");
+      if (!box) return;
+      const all = Array.isArray(STATE.logsCache) ? STATE.logsCache : [];
+      const counts = { ALL: all.length, TRADE: 0, INFO: 0, WARN: 0, ERROR: 0 };
+      for (const lg of all) {
+        const lv = String(lg.level || "INFO").toUpperCase();
+        if (counts[lv] != null) counts[lv]++;
+      }
+      const setTxt = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = String(v); };
+      setTxt("cntLogAll", counts.ALL);
+      setTxt("cntLogTrade", counts.TRADE);
+      setTxt("cntLogInfo", counts.INFO);
+      setTxt("cntLogWarn", counts.WARN);
+      setTxt("cntLogError", counts.ERROR);
+
+      const filtered = all.filter((lg) => {
+        const lv = String(lg.level || "INFO").toUpperCase();
+        if (STATE.logLevel !== "ALL" && lv !== STATE.logLevel) return false;
+        if (STATE.logQuery) {
+          const hay = `${lv} ${lg.message || ""} ${lg.created_at || ""}`.toLowerCase();
+          if (!hay.includes(STATE.logQuery)) return false;
+        }
+        return true;
+      });
+
+      if (!filtered.length) {
+        box.innerHTML = `<div class="text-slate-500 py-4 text-center">${esc(all.length ? tr("Ningún evento coincide con el filtro.", "No log entries match your filter.") : tr("Sin eventos recientes.", "No recent events."))}</div>`;
+        return;
+      }
+
+      box.innerHTML = filtered.map((lg) => {
+        const lv = String(lg.level || "INFO").toUpperCase();
+        const cls = lv === "ERROR" ? "text-rose-400" : lv === "WARN" ? "text-amber-400" : lv === "TRADE" ? "text-emerald-400" : "text-sky-400";
+        const ts = String(lg.created_at || "").slice(11, 19);
+        return `<div class="leading-relaxed border-b border-white/[0.04] pb-1"><span class="text-slate-500">${esc(ts)}</span> <span class="font-bold ${cls}">[${esc(lv)}]</span> <span class="text-slate-300">${esc(lg.message)}</span></div>`;
+      }).join("");
+    }
+
+    function exportFilteredLogs() {
+      const qs = new URLSearchParams();
+      if (STATE.logLevel && STATE.logLevel !== "ALL") qs.set("level", STATE.logLevel);
+      if (STATE.logQuery) qs.set("q", STATE.logQuery);
+      const url = "/api/export/logs.csv" + (qs.toString() ? "?" + qs.toString() : "");
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "kalshi_logs.csv";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      showToast(tr("Exportando logs filtrados a CSV...", "Exporting filtered logs to CSV..."), "ok");
+    }
+
     async function clearEventLogs() {
       await fetch("/logs/clear", { method: "POST" });
-      document.getElementById("logsContainer").innerHTML = '<div class="text-slate-500">Sin eventos recientes.</div>';
+      STATE.logsCache = [];
+      renderFilteredLogs();
+      showToast(tr("Bitácora de logs limpiada.", "Execution logs cleared."), "ok");
     }
 
     async function testKalshiConnection() {
       const btn = document.getElementById("btnTestConn");
       const box = document.getElementById("connTestResult");
       btn.disabled = true;
-      btn.textContent = "Probando...";
+      btn.textContent = tr("Probando...", "Testing...");
       const t0 = performance.now();
       try {
         const r = await fetch("/api/test-connection", {
@@ -1909,18 +3648,15 @@
         const j = await r.json();
         const ms = Math.round(performance.now() - t0);
         if (j.ok) {
-          box.className = "rounded-md px-3 py-2 text-xs font-mono bg-emerald-500/10 border border-emerald-500/30 text-emerald-200";
-          box.textContent = `Conexión ${j.mode.toUpperCase()} exitosa · Saldo: $${Number(j.balance || 0).toFixed(2)} · Latencia: ${ms}ms`;
+          setInlineNotice(box, "ok", tr(`Conexión ${j.mode.toUpperCase()} exitosa · Saldo: $${Number(j.balance || 0).toFixed(2)} · Latencia: ${ms}ms`, `${j.mode.toUpperCase()} connection succeeded · Balance: $${Number(j.balance || 0).toFixed(2)} · Latency: ${ms}ms`));
         } else {
-          box.className = "rounded-md px-3 py-2 text-xs font-mono bg-rose-500/10 border border-rose-500/30 text-rose-200";
-          box.textContent = j.error || "Conexión rechazada";
+          setInlineNotice(box, "err", j.error || tr("Conexión rechazada", "Connection rejected"));
         }
       } catch {
-        box.className = "rounded-md px-3 py-2 text-xs font-mono bg-rose-500/10 border border-rose-500/30 text-rose-200";
-        box.textContent = "Error de red probando conexión.";
+        setInlineNotice(box, "err", tr("Error de red probando conexión.", "Network error testing connection."));
       } finally {
         btn.disabled = false;
-        btn.textContent = "Probar Conexión";
+        btn.textContent = tr("Probar Conexión", "Test Connection");
       }
     }
 
@@ -1932,7 +3668,7 @@
       document.getElementById("navPosCount").textContent = String(positions.length);
 
       if (!positions.length) {
-        box.innerHTML = '<div class="text-slate-500 py-3 text-center">Sin posiciones abiertas en este momento.</div>';
+        box.innerHTML = `<div class="text-slate-500 py-3 text-center">${esc(tr("Sin posiciones abiertas en este momento.", "No open positions right now."))}</div>`;
         return;
       }
 
@@ -1961,11 +3697,11 @@
               <span class="text-[11px] font-mono text-slate-400">TP ¢:</span>
               <input id="${safeId}" type="number" min="2" max="99" value="${curTpVal}" class="w-16 bg-[#101725] border border-white/15 rounded px-2 py-1 text-xs font-mono text-white tabular-nums outline-none focus:border-sky-400" />
               <button type="button" onclick="updatePositionTp('${esc(p.ticker)}', '${safeId}')" class="px-2.5 py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-200 text-[11px] font-semibold cursor-pointer">
-                ${p.tp_order_id ? "Actualizar TP" : "Poner TP"}
+                ${p.tp_order_id ? esc(tr("Actualizar TP", "Update TP")) : esc(tr("Poner TP", "Set TP"))}
               </button>
             </div>
             <button type="button" onclick="closePosition('${esc(p.ticker)}')" class="px-3 py-1 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-[11px] font-semibold cursor-pointer">
-              Cerrar Ahora
+              ${esc(tr("Cerrar Ahora", "Close Now"))}
             </button>
           </div>
         </div>`;
@@ -1975,7 +3711,7 @@
     function renderRestingOrders(orders) {
       const box = document.getElementById("restingOrdersList");
       if (!orders.length) {
-        box.innerHTML = '<div class="text-slate-500 py-3 text-center">Sin órdenes resting pendientes en Kalshi.</div>';
+        box.innerHTML = `<div class="text-slate-500 py-3 text-center">${esc(tr("Sin órdenes resting pendientes en Kalshi.", "No pending resting orders on Kalshi."))}</div>`;
         return;
       }
 
@@ -1984,12 +3720,12 @@
         const sideCls = o.side === "yes" ? "text-emerald-400" : "text-rose-400";
         const editRow = isEditing
           ? `<div class="mt-2 pt-2 border-t border-white/[0.06] flex flex-wrap items-center gap-2">
-               <label class="text-[10px] font-mono text-slate-400">Precio ¢</label>
+               <label class="text-[10px] font-mono text-slate-400">${esc(tr("Precio ¢", "Price ¢"))}</label>
                <input id="amendPx_${esc(o.order_id)}" type="number" min="1" max="99" value="${o.price === '?' ? 50 : o.price}" class="w-16 bg-[#101725] border border-sky-400/50 rounded px-2 py-1 text-xs font-mono text-white tabular-nums" />
-               <label class="text-[10px] font-mono text-slate-400">Cant</label>
+               <label class="text-[10px] font-mono text-slate-400">${esc(tr("Cant", "Qty"))}</label>
                <input id="amendQty_${esc(o.order_id)}" type="number" min="1" max="100" value="${o.count}" class="w-16 bg-[#101725] border border-sky-400/50 rounded px-2 py-1 text-xs font-mono text-white tabular-nums" />
-               <button type="button" onclick="saveAmendOrder('${esc(o.order_id)}')" class="px-2.5 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-[#04140c] text-[11px] font-bold cursor-pointer">Guardar</button>
-               <button type="button" onclick="toggleEditOrder('${esc(o.order_id)}')" class="px-2 py-1 rounded bg-white/[0.05] text-slate-300 text-[11px] cursor-pointer">Cerrar</button>
+               <button type="button" onclick="saveAmendOrder('${esc(o.order_id)}')" class="px-2.5 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-[#04140c] text-[11px] font-bold cursor-pointer">${esc(tr("Guardar", "Save"))}</button>
+               <button type="button" onclick="toggleEditOrder('${esc(o.order_id)}')" class="px-2 py-1 rounded bg-white/[0.05] text-slate-300 text-[11px] cursor-pointer">${esc(tr("Cerrar", "Close"))}</button>
              </div>`
           : "";
 
@@ -2002,8 +3738,8 @@
               <span class="text-slate-500 truncate">${esc(o.ticker)}</span>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
-              <button type="button" onclick="toggleEditOrder('${esc(o.order_id)}')" class="px-2 py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-200 text-[11px] font-semibold cursor-pointer">Editar</button>
-              <button type="button" onclick="cancelSingleOrder('${esc(o.order_id)}', '${esc(o.ticker)}', ${o.exchange_index ?? -1})" class="px-2 py-1 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-[11px] font-semibold cursor-pointer">Cancelar</button>
+              <button type="button" onclick="toggleEditOrder('${esc(o.order_id)}')" class="px-2 py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-200 text-[11px] font-semibold cursor-pointer">${esc(tr("Editar", "Edit"))}</button>
+              <button type="button" onclick="cancelSingleOrder('${esc(o.order_id)}', '${esc(o.ticker)}', ${o.exchange_index ?? -1})" class="px-2 py-1 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-[11px] font-semibold cursor-pointer">${esc(tr("Cancelar", "Cancel"))}</button>
             </div>
           </div>
           ${editRow}
@@ -2036,14 +3772,14 @@
         const noLv = j.book?.no || [];
         document.getElementById("bookYesRows").innerHTML = yesLv.length
           ? yesLv.map(([px, qty]) => `<button type="button" onclick="clickBookLevel('yes', ${px})" class="w-full flex justify-between px-2 py-1 rounded bg-emerald-500/[0.07] hover:bg-emerald-500/15 text-emerald-300 cursor-pointer"><span>${px}¢</span><span>${qty}</span></button>`).join("")
-          : '<div class="text-slate-600 py-1">Sin profundidad</div>';
+          : `<div class="text-slate-600 py-1">${esc(tr("Sin profundidad", "No depth"))}</div>`;
         document.getElementById("bookNoRows").innerHTML = noLv.length
           ? noLv.map(([px, qty]) => `<button type="button" onclick="clickBookLevel('no', ${px})" class="w-full flex justify-between px-2 py-1 rounded bg-rose-500/[0.07] hover:bg-rose-500/15 text-rose-300 cursor-pointer"><span>${px}¢</span><span>${qty}</span></button>`).join("")
-          : '<div class="text-slate-600 py-1">Sin profundidad</div>';
+          : `<div class="text-slate-600 py-1">${esc(tr("Sin profundidad", "No depth"))}</div>`;
 
         const pastRow = document.getElementById("pastResultsRow");
         if (Array.isArray(j.past_results) && j.past_results.length) {
-          pastRow.innerHTML = '<span class="text-slate-500 mr-1">Últ 5:</span>' + j.past_results.map((v) =>
+          pastRow.innerHTML = `<span class="text-slate-500 mr-1">${esc(tr("Últ 5:", "Last 5:"))}</span>` + j.past_results.map((v) =>
             `<span class="px-1.5 py-0.5 rounded font-bold ${v === "yes" ? "bg-emerald-500/15 text-emerald-400" : "bg-rose-500/15 text-rose-400"}">${v === "yes" ? "Y" : "N"}</span>`
           ).join("");
         }
@@ -2063,6 +3799,7 @@
         const r = await fetch("/api/live");
         const j = await r.json();
         STATE.live = j;
+        if (j.mode) STATE.mode = j.mode;
         STATE.strategyMode = j.strategy_mode || STATE.strategyMode;
         STATE.probModel = j.prob_model || STATE.probModel;
 
@@ -2071,7 +3808,7 @@
         document.getElementById("mobStartBotForm")?.classList.toggle("hidden", Boolean(j.running));
         document.getElementById("mobStopBotForm")?.classList.toggle("hidden", !Boolean(j.running));
         const stTxt = document.getElementById("sidebarStateText");
-        stTxt.textContent = j.running ? "ACTIVO" : "DETENIDO";
+        stTxt.textContent = j.running ? tr("ACTIVO", "RUNNING") : tr("DETENIDO", "STOPPED");
         stTxt.className = "text-[10px] font-mono font-semibold " + (j.running ? "text-emerald-400" : "text-slate-400");
 
         if (j.balance != null) document.getElementById("hdrBalance").textContent = "$" + Number(j.balance).toFixed(2);
@@ -2080,8 +3817,8 @@
 
         const pb = document.getElementById("pauseBanner");
         if (j.pause_reason) {
-          pb.textContent = j.pause_reason;
-          pb.classList.remove("hidden");
+          setInlineNotice(pb, "warn", j.pause_reason);
+          pb.className = "mx-4 lg:mx-6 mt-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-100 flex items-center gap-2.5 shadow-md";
         } else {
           pb.classList.add("hidden");
         }
@@ -2090,26 +3827,48 @@
         if (an) {
           const dec = String(an.decision || "wait").toUpperCase();
           const decEl = document.getElementById("radarDecision");
-          decEl.textContent = dec;
+          decEl.textContent = dec === "WAIT" ? tr("ESPERANDO", "WAIT") : dec;
           decEl.className = "font-mono font-bold mt-0.5 " + (dec === "YES" ? "text-emerald-400" : dec === "NO" ? "text-rose-400" : "text-slate-300");
-          const bestEdge = Math.max(Number(an.edge_yes || 0), Number(an.edge_no || 0));
-          document.getElementById("radarEdge").textContent = `${bestEdge >= 0 ? "+" : ""}${bestEdge.toFixed(1)}¢`;
-          document.getElementById("radarRegime").textContent = `${an.regime || "--"} · ${an.macro_60m_label || ""}`;
+          const bestEdge = Math.max(Number(an.edge_yes_cents ?? an.edge_yes ?? 0), Number(an.edge_no_cents ?? an.edge_no ?? 0));
+          const edgeEl = document.getElementById("radarEdge");
+          edgeEl.textContent = `${bestEdge >= 0 ? "+" : ""}${bestEdge.toFixed(1)}¢`;
+          edgeEl.className = "font-mono font-bold mt-0.5 tabular-nums " + (bestEdge >= 6 ? "text-emerald-400" : bestEdge > 0 ? "text-sky-300" : "text-slate-400");
+          document.getElementById("radarRegime").textContent = `${an.regime || "--"}${an.macro_60m_label ? " · " + an.macro_60m_label : ""}`;
           document.getElementById("radarConfluence").textContent = `${an.confluence_score ?? "--"}/6`;
           document.getElementById("radarReason").textContent = an.reason || "";
           if (an.ai_prediction) renderAiPrediction(an.ai_prediction);
+          renderBotEngineVisual(an, j.cfg_limits, Boolean(j.running));
         }
 
         renderOpenPositions(j.open_positions || [], j.market_data || {});
 
-        // Live logs refresh
-        if (Array.isArray(j.logs) && j.logs.length) {
-          document.getElementById("logsContainer").innerHTML = j.logs.map((lg) => {
-            const cls = lg.level === "ERROR" ? "text-rose-400" : lg.level === "WARN" ? "text-amber-400" : lg.level === "TRADE" ? "text-emerald-400" : "text-sky-400";
-            const ts = String(lg.created_at || "").slice(11, 19);
-            return `<div class="leading-relaxed border-b border-white/[0.04] pb-1"><span class="text-slate-500">${esc(ts)}</span> <span class="font-bold ${cls}">[${esc(lg.level)}]</span> <span class="text-slate-300">${esc(lg.message)}</span></div>`;
-          }).join("");
+        // Dynamic LIVE/DEMO Trade History + Buy/Sell Phone Notifications
+        if (Array.isArray(j.trades)) {
+          renderTradesTable(j.trades, j.mode || STATE.mode);
+          if (!STATE.tradesBootstrapped) {
+            for (const t of j.trades) STATE.seenTradeIds.add(t.id);
+            STATE.tradesBootstrapped = true;
+          } else {
+            const nowMs = Date.now();
+            for (const t of j.trades) {
+              if (!STATE.seenTradeIds.has(t.id)) {
+                STATE.seenTradeIds.add(t.id);
+                const tMs = Date.parse(t.created_at || "");
+                const ageMs = Number.isFinite(tMs) ? Math.abs(nowMs - tMs) : 0;
+                if (ageMs <= 180_000) {
+                  notifyTradeOnDevice(t);
+                }
+              }
+            }
+          }
         }
+
+        // Live filtered logs refresh
+        if (Array.isArray(j.logs)) {
+          STATE.logsCache = j.logs;
+          renderFilteredLogs();
+        }
+        updateAlertButtonsUi();
       } catch {} finally {
         STATE.pollLiveBusy = false;
       }
@@ -2138,14 +3897,23 @@
       const flashOk = qs.get("flash_ok");
       const flashErr = qs.get("flash_err");
       const goTab = qs.get("go_tab");
-      const fc = document.getElementById("flashContainer");
       if (flashOk) {
-        fc.innerHTML = `<div class="rounded-lg border border-emerald-500/35 bg-emerald-500/10 text-emerald-200 px-4 py-2.5 text-xs font-medium">${esc(flashOk)}</div>`;
+        showTopFlash(flashOk, "ok");
       } else if (flashErr) {
-        fc.innerHTML = `<div class="rounded-lg border border-rose-500/35 bg-rose-500/10 text-rose-200 px-4 py-2.5 text-xs font-medium">${esc(flashErr)}</div>`;
+        showTopFlash(flashErr, "err");
+      }
+      if (flashOk || flashErr || goTab) {
+        qs.delete("flash_ok");
+        qs.delete("flash_err");
+        qs.delete("go_tab");
+        const cleanUrl = window.location.pathname + (qs.toString() ? "?" + qs.toString() : "");
+        window.history.replaceState({}, "", cleanUrl);
       }
       if (goTab === "ajustes") switchView("config");
 
+      initBrowserAlerts();
+      renderCustomPresets();
+      applyAppLang(STATE.lang);
       initTvChart();
       loadChart(120);
       refreshProbModels();

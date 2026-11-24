@@ -1,0 +1,18 @@
+{
+  "name": "Kalshi Quant Pro",
+  "short_name": "Kalshi Quant",
+  "description": "Bot autónomo de trading cuantitativo e IA para mercados Kalshi de 15 minutos.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090D16",
+  "theme_color": "#090D16",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
