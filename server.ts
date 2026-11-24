@@ -98,17 +98,16 @@ app.use((req, res, next) => {
   if (req.path.startsWith("/api/")) {
     res.setHeader("Cache-Control", "no-store");
   }
-  if (req.method === "POST" && req.headers.origin) {
-    try {
-      const originHost = new URL(String(req.headers.origin)).host.toLowerCase().replace(/:(80|443)$/, "");
-      const candidateHosts = [
-        String(req.headers["x-forwarded-host"] || ""),
-        String(req.headers.host || ""),
-      ]
-        .flatMap((h) => h.split(","))
-        .map((h) => h.trim().toLowerCase().replace(/:(80|443)$/, ""))
-        .filter(Boolean);
-      if (candidateHosts.length > 0 && !candidateHosts.includes(originHost)) {
+  const isMutating = req.method === "POST" || req.method === "PUT" || req.method === "PATCH" || req.method === "DELETE";
+  if (isMutating && req.headers.origin) {
+    const rawOrigin = String(req.headers.origin).trim();
+    const secFetchSite = String(req.headers["sec-fetch-site"] || "").toLowerCase();
+    const hasCustomHeader = Boolean(req.headers["x-requested-with"]);
+    const isAuthForm = req.path === "/login" || req.path === "/register";
+
+    // Mobile WebViews / in-app browsers sometimes emit "Origin: null" on unauthenticated login/register forms
+    if (rawOrigin === "null") {
+      if (!isAuthForm && !hasCustomHeader) {
         if (req.path.startsWith("/api/")) {
           res.status(403).json({ ok: false, error: "Origen no autorizado." });
         } else {
@@ -116,9 +115,28 @@ app.use((req, res, next) => {
         }
         return;
       }
-    } catch {
-      res.status(403).json({ ok: false, error: "Cabecera Origin inválida." });
-      return;
+    } else if (secFetchSite !== "same-origin" && !hasCustomHeader) {
+      try {
+        const originHost = new URL(rawOrigin).host.toLowerCase().replace(/:(80|443)$/, "");
+        const candidateHosts = [
+          String(req.headers["x-forwarded-host"] || ""),
+          String(req.headers.host || ""),
+        ]
+          .flatMap((h) => h.split(","))
+          .map((h) => h.trim().toLowerCase().replace(/:(80|443)$/, ""))
+          .filter(Boolean);
+        if (candidateHosts.length > 0 && !candidateHosts.includes(originHost)) {
+          if (req.path.startsWith("/api/")) {
+            res.status(403).json({ ok: false, error: "Origen no autorizado." });
+          } else {
+            res.status(403).send("Origen no autorizado.");
+          }
+          return;
+        }
+      } catch {
+        res.status(403).json({ ok: false, error: "Cabecera Origin inválida." });
+        return;
+      }
     }
   }
   next();
@@ -202,7 +220,12 @@ function isHttps(req: Request): boolean {
     .split(",")[0]
     .trim()
     .toLowerCase();
-  return req.secure || proto === "https";
+  if (req.secure || proto === "https") return true;
+  const forwarded = String(req.headers["forwarded"] || "").toLowerCase();
+  if (forwarded.includes("proto=https")) return true;
+  const origin = String(req.headers.origin || "").toLowerCase();
+  const referer = String(req.headers.referer || "").toLowerCase();
+  return origin.startsWith("https://") || referer.startsWith("https://");
 }
 
 function setSessionCookie(req: Request, res: Response, userId: number): void {
@@ -406,16 +429,23 @@ function authPage(title: string, action: string, btnText: string, altLink: strin
       <p class="text-xs text-slate-400">Kalshi Quant Pro · Plataforma de Trading</p>
     </div>
     ${errHtml}
-    <div class="space-y-3">
-      <input type="text" name="email" required placeholder="Correo o usuario" class="w-full bg-[#060911] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-white outline-none focus:border-emerald-500 transition-colors" />
-      <input type="password" name="password" required ${action === "/register" ? 'minlength="8" placeholder="Contraseña (mín. 8 caracteres)"' : 'placeholder="Contraseña"'} class="w-full bg-[#060911] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-white outline-none focus:border-emerald-500 transition-colors" />
+    <div id="cookieWarn" class="hidden rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs px-3 py-2">
+      Las cookies parecen bloqueadas en este navegador. Abre el enlace directamente en Chrome o Safari para iniciar sesión.
     </div>
-    <button type="submit" class="w-full bg-emerald-500 hover:bg-emerald-400 text-[#04100b] font-semibold text-sm py-2.5 rounded-lg transition-colors cursor-pointer">${escHtml(btnText)}</button>
+    <div class="space-y-3">
+      <input type="text" name="email" required autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username" inputmode="email" placeholder="Correo o usuario" class="w-full bg-[#060911] border border-white/10 rounded-lg px-3.5 py-2.5 text-base text-white outline-none focus:border-emerald-500 transition-colors" />
+      <div class="relative">
+        <input id="authPasswordInput" type="password" name="password" required autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="${action === "/register" ? "new-password" : "current-password"}" ${action === "/register" ? 'minlength="8" placeholder="Contraseña (mín. 8 caracteres)"' : 'placeholder="Contraseña"'} class="w-full bg-[#060911] border border-white/10 rounded-lg pl-3.5 pr-16 py-2.5 text-base text-white outline-none focus:border-emerald-500 transition-colors" />
+        <button type="button" id="togglePwBtn" onclick="(function(){var i=document.getElementById('authPasswordInput'),b=document.getElementById('togglePwBtn');if(!i||!b)return;var show=i.type==='password';i.type=show?'text':'password';b.textContent=show?'Ocultar':'Ver';})()" class="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 rounded text-[11px] font-medium text-slate-400 hover:text-white cursor-pointer">Ver</button>
+      </div>
+    </div>
+    <button type="submit" class="w-full bg-emerald-500 hover:bg-emerald-400 text-[#04100b] font-semibold text-sm py-3 rounded-lg transition-colors cursor-pointer">${escHtml(btnText)}</button>
     <p class="text-center text-xs text-slate-400"><a href="${altLink}" class="text-sky-400 hover:text-sky-300 hover:underline">${escHtml(altText)}</a></p>
     <div class="rounded-lg border border-amber-500/25 bg-amber-500/5 p-3 text-[11px] text-amber-200/90 leading-relaxed">
       <strong>⚠️ USE BAJO SU PROPIO RIESGO:</strong> No nos hacemos responsables por el uso de esta web, fallos técnicos ni pérdidas financieras derivadas de su operación.
     </div>
   </form>
+  <script>if(typeof navigator!=="undefined"&&navigator.cookieEnabled===false){var cw=document.getElementById("cookieWarn");if(cw)cw.classList.remove("hidden");}</script>
   ${AUTH_I18N_SCRIPT}
 </body></html>`;
 }
@@ -427,9 +457,10 @@ app.get("/login", (_req, res) => {
 });
 
 app.post("/login", (req, res) => {
-  const email = String(req.body?.email || "");
+  const email = String(req.body?.email || "").trim();
   const password = String(req.body?.password || "");
   const ip = clientIp(req) || "unknown";
+  const rateKey = `${ip}::${email.toLowerCase()}`;
   const nowT = Date.now() / 1000;
 
   if (LOGIN_FAILS.size > 500) {
@@ -437,8 +468,8 @@ app.post("/login", (req, res) => {
       if (!tsArr.some((ts) => nowT - ts < 900)) LOGIN_FAILS.delete(k);
     }
   }
-  const recent = (LOGIN_FAILS.get(ip) || []).filter((ts) => nowT - ts < 900);
-  if (recent.length >= 5) {
+  const recent = (LOGIN_FAILS.get(rateKey) || []).filter((ts) => nowT - ts < 900);
+  if (recent.length >= 6) {
     recordAudit(null, email, "LOGIN_FAIL", "", "Bloqueado por demasiados intentos", ip);
     res.status(429).send(authPage("Iniciar Sesión", "/login", "Entrar al Panel", "/register", "¿No tienes cuenta? Regístrate", "Demasiados intentos fallidos. Espera 15 minutos."));
     return;
@@ -447,12 +478,12 @@ app.post("/login", (req, res) => {
   const user = authenticateUser(email, password);
   if (!user) {
     recent.push(nowT);
-    LOGIN_FAILS.set(ip, recent);
+    LOGIN_FAILS.set(rateKey, recent);
     recordAudit(null, email, "LOGIN_FAIL", "", "Credenciales incorrectas", ip);
     res.status(401).send(authPage("Iniciar Sesión", "/login", "Entrar al Panel", "/register", "¿No tienes cuenta? Regístrate", "Credenciales incorrectas."));
     return;
   }
-  LOGIN_FAILS.delete(ip);
+  LOGIN_FAILS.delete(rateKey);
   if (!Number(user.is_active || 0)) {
     res.status(403).send(authPage("Iniciar Sesión", "/login", "Entrar al Panel", "/register", "¿No tienes cuenta? Regístrate", "Cuenta suspendida. Contacta al administrador."));
     return;

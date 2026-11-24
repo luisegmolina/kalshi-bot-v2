@@ -235,11 +235,30 @@
       </header>
 
       <!-- Mobile Tab Bar -->
-      <div class="flex lg:hidden border-b border-white/[0.08] bg-[#0C1220] px-2 py-1.5 gap-1 overflow-x-auto">
-        <button type="button" onclick="switchView('command')" class="mob-nav-btn shrink-0 px-3 py-1.5 rounded-md text-xs font-semibold bg-white/10 text-white" data-view="command">Mando</button>
-        <button type="button" onclick="switchView('strategies')" class="mob-nav-btn shrink-0 px-3 py-1.5 rounded-md text-xs font-semibold text-slate-400" data-view="strategies">Estrategias & IA</button>
-        <button type="button" onclick="switchView('analytics')" class="mob-nav-btn shrink-0 px-3 py-1.5 rounded-md text-xs font-semibold text-slate-400" data-view="analytics">Analítica</button>
-        <button type="button" onclick="switchView('config')" class="mob-nav-btn shrink-0 px-3 py-1.5 rounded-md text-xs font-semibold text-slate-400" data-view="config">Ajustes</button>
+      <div class="flex lg:hidden items-center justify-between border-b border-white/[0.08] bg-[#0C1220] px-2 py-1.5 gap-1 overflow-x-auto">
+        <div class="flex items-center gap-1">
+          <button type="button" onclick="switchView('command')" class="mob-nav-btn shrink-0 px-2.5 py-1.5 rounded-md text-xs font-semibold bg-white/10 text-white" data-view="command">Mando</button>
+          <button type="button" onclick="switchView('strategies')" class="mob-nav-btn shrink-0 px-2.5 py-1.5 rounded-md text-xs font-semibold text-slate-400" data-view="strategies">Estrategias</button>
+          <button type="button" onclick="switchView('analytics')" class="mob-nav-btn shrink-0 px-2.5 py-1.5 rounded-md text-xs font-semibold text-slate-400" data-view="analytics">Analítica</button>
+          <button type="button" onclick="switchView('config')" class="mob-nav-btn shrink-0 px-2.5 py-1.5 rounded-md text-xs font-semibold text-slate-400" data-view="config">Ajustes</button>
+        </div>
+        <a href="/logout" class="shrink-0 px-2 py-1.5 text-[11px] font-medium text-slate-400 hover:text-rose-300">Salir</a>
+      </div>
+
+      <!-- Mobile Asset & Bot Control Strip -->
+      <div class="flex lg:hidden items-center justify-between gap-2 border-b border-white/[0.08] bg-[#090D16] px-3 py-2">
+        <div class="grid grid-cols-4 gap-1 flex-1">
+          <button type="button" onclick="switchSeries('KXBTC15M')" data-series="KXBTC15M" class="series-btn py-1.5 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXBTC15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07]{% endif %}">BTC</button>
+          <button type="button" onclick="switchSeries('KXETH15M')" data-series="KXETH15M" class="series-btn py-1.5 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXETH15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07]{% endif %}">ETH</button>
+          <button type="button" onclick="switchSeries('KXSOL15M')" data-series="KXSOL15M" class="series-btn py-1.5 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXSOL15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07]{% endif %}">SOL</button>
+          <button type="button" onclick="switchSeries('KXXRP15M')" data-series="KXXRP15M" class="series-btn py-1.5 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXXRP15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07]{% endif %}">XRP</button>
+        </div>
+        <form id="mobStartBotForm" method="post" action="/bot/start" class="shrink-0 {% if running %}hidden{% endif %}">
+          <button type="submit" class="px-3 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs cursor-pointer">Iniciar Bot</button>
+        </form>
+        <form id="mobStopBotForm" method="post" action="/bot/stop" class="shrink-0 {% if not running %}hidden{% endif %}">
+          <button type="submit" class="px-3 py-1.5 rounded-md bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 font-bold text-xs cursor-pointer">Detener</button>
+        </form>
       </div>
 
       <!-- Flash / Alert Banners -->
@@ -2061,6 +2080,8 @@
 
         document.getElementById("startBotForm").classList.toggle("hidden", Boolean(j.running));
         document.getElementById("stopBotForm").classList.toggle("hidden", !Boolean(j.running));
+        document.getElementById("mobStartBotForm")?.classList.toggle("hidden", Boolean(j.running));
+        document.getElementById("mobStopBotForm")?.classList.toggle("hidden", !Boolean(j.running));
         const stTxt = document.getElementById("sidebarStateText");
         stTxt.textContent = j.running ? "ACTIVO" : "DETENIDO";
         stTxt.className = "text-[10px] font-mono font-semibold " + (j.running ? "text-emerald-400" : "text-slate-400");
