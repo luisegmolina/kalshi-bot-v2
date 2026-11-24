@@ -1,0 +1,440 @@
+import type { BotConfig } from "./database.js";
+import { PRESETS_CFG, type PresetDefinition } from "./presets.js";
+import { VALID_PROB_MODELS } from "./probModels.js";
+
+export interface AutoProfileMarketSnapshot {
+  regime?: string | null;
+  macro_60m_score?: number | null;
+  macro_60m_label?: string | null;
+  atr_pct?: number | null;
+  spread_cents?: number | null;
+  rsi?: number | null;
+  bb_pos?: number | null; // 0..100
+  vol_ratio?: number | null;
+  minutes_left?: number | null;
+  yes_ask?: number | null;
+  no_ask?: number | null;
+  dist_atr_ratio?: number | null;
+  ai_available?: boolean;
+  balance_usd?: number | null;
+}
+
+export interface ProfileScoreItem {
+  key: string;
+  label: string;
+  badge: string;
+  score: number;
+  fit_es: string;
+  fit_en: string;
+}
+
+export interface AutoProfileSelectionResult {
+  recommended_key: string;
+  label: string;
+  short_label: string;
+  badge: string;
+  confidence: number;
+  market_condition_es: string;
+  market_condition_en: string;
+  reason_es: string;
+  reason_en: string;
+  metrics: {
+    regime: string;
+    macro_60m_score: number;
+    atr_pct: number;
+    spread_cents: number | null;
+    rsi: number;
+    bb_pos: number;
+    vol_ratio: number;
+    minutes_left: number;
+    ai_available: boolean;
+  };
+  top_candidates: ProfileScoreItem[];
+  evaluated_at: string;
+}
+
+const ADAPTIVE_STRATEGY_KEYS: Array<keyof BotConfig> = [
+  "strategy_mode",
+  "prob_model",
+  "min_edge_cents",
+  "max_spread_cents",
+  "min_price_cents",
+  "max_price_cents",
+  "min_minutes_left",
+  "max_minutes_left",
+  "tp_cents",
+  "sl_cents",
+  "use_kelly",
+  "kelly_fraction",
+  "min_atr_pct",
+  "max_atr_pct",
+  "rsi_overbought",
+  "rsi_oversold",
+  "max_trades_per_market",
+  "reentry_cooldown_sec",
+  "maker_entry",
+  "maker_timeout_sec",
+  "poll_interval_sec",
+  "ai_min_confidence",
+];
+
+/**
+ * Extracts ONLY safe strategy/filter/execution fields from a preset so auto-switching
+ * NEVER overwrites API keys, mode (demo/live), series_ticker, contracts_per_trade,
+ * daily spend/loss/profit caps, schedule hours, ntfy_topic, or auto_select_profile.
+ */
+export function extractAdaptivePresetPatch(presetKey: string): Partial<BotConfig> {
+  const preset = PRESETS_CFG[presetKey];
+  if (!preset) return {};
+  const patch: Partial<BotConfig> = {};
+  for (const k of ADAPTIVE_STRATEGY_KEYS) {
+    const val = (preset as any)[k];
+    if (val !== undefined) {
+      (patch as any)[k] = val;
+    }
+  }
+  if (patch.prob_model && !VALID_PROB_MODELS.has(patch.prob_model as any)) {
+    patch.prob_model = "ensemble";
+  }
+  if (patch.poll_interval_sec !== undefined) {
+    patch.poll_interval_sec = Math.max(1, Math.trunc(Number(patch.poll_interval_sec || 2)));
+  }
+  if (patch.ai_min_confidence === undefined) {
+    patch.ai_min_confidence = 65;
+  }
+  return patch;
+}
+
+/**
+ * Identifies which built-in preset currently matches the bot's active configuration.
+ */
+export function detectActivePresetKey(cfg: Partial<BotConfig>): string | null {
+  const strat = String(cfg.strategy_mode || "");
+  const model = String(cfg.prob_model || "");
+  const maker = Number(cfg.maker_entry || 0) ? 1 : 0;
+
+  if (strat === "ai_quant_hybrid") return "ai_hibrido";
+  if (strat === "round_winner") return "ganar_ronda";
+  if (strat === "smart_15m_automaton") return "automata_15m";
+  if (strat === "chop_reversion") return "caza_latigazos";
+  if (strat === "endgame_safe") return "endgame_safe";
+
+  if (strat === "pro_context") {
+    if (maker === 1) return "maker";
+    if (Number(cfg.use_kelly || 0) === 0 && Number(cfg.contracts_per_trade || 0) === 1 && Number(cfg.max_daily_spend_usd || 0) <= 20) {
+      return "micro";
+    }
+    if (Number(cfg.kelly_fraction || 0.25) <= 0.19 && Number(cfg.max_spread_cents || 5) <= 4) {
+      return "conservador";
+    }
+    if (model === "student_t_jumps") return "equilibrado";
+  }
+  return null;
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function num(v: unknown, fallback: number): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+/**
+ * Pure deterministic market-regime scoring engine that selects the optimal calibrated
+ * strategy profile from PRESETS_CFG based on real-time market microstructure & volatility.
+ */
+export function selectBestProfileForMarket(snapshot: AutoProfileMarketSnapshot): AutoProfileSelectionResult {
+  const regimeRaw = String(snapshot.regime || "NEUTRAL").trim().toUpperCase();
+  const isTrend = regimeRaw.includes("TENDENCIA") || regimeRaw.includes("TREND");
+  const isRange = regimeRaw.includes("RANGO") || regimeRaw.includes("CHOP") || regimeRaw.includes("LATERAL");
+  const rawMacro = num(snapshot.macro_60m_score, 0);
+  // marketAnalyzer emits macro_60m_score in [-100, +100]; also support legacy [-3, +3] callers cleanly
+  const macroScore = Math.round(
+    Math.abs(rawMacro) > 0 && Math.abs(rawMacro) <= 3
+      ? clamp((rawMacro / 3) * 100, -100, 100)
+      : clamp(rawMacro, -100, 100)
+  );
+  const absMacro = Math.abs(macroScore);
+  const strongMacro = absMacro >= 60;
+  const modMacro = absMacro >= 30;
+  const atrPct = Math.max(0, num(snapshot.atr_pct, 0.12));
+  const spread =
+    snapshot.spread_cents !== undefined && snapshot.spread_cents !== null && Number.isFinite(Number(snapshot.spread_cents))
+      ? Math.max(0, Number(snapshot.spread_cents))
+      : null;
+  const rsi = clamp(num(snapshot.rsi, 50), 0, 100);
+  const bbPos = clamp(num(snapshot.bb_pos, 50), 0, 100);
+  const volRatio = Math.max(0, num(snapshot.vol_ratio, 1.0));
+  const minutesLeft = clamp(num(snapshot.minutes_left, 7.5), 0, 15);
+  const yesAsk = snapshot.yes_ask != null && Number.isFinite(Number(snapshot.yes_ask)) ? Number(snapshot.yes_ask) : null;
+  const noAsk = snapshot.no_ask != null && Number.isFinite(Number(snapshot.no_ask)) ? Number(snapshot.no_ask) : null;
+  const favAsk = yesAsk !== null && noAsk !== null ? Math.max(yesAsk, noAsk) : (yesAsk ?? noAsk ?? null);
+  const distAtr = snapshot.dist_atr_ratio != null && Number.isFinite(Number(snapshot.dist_atr_ratio)) ? Math.abs(Number(snapshot.dist_atr_ratio)) : null;
+  const aiAvailable = Boolean(snapshot.ai_available);
+  const balanceUsd = snapshot.balance_usd != null && Number.isFinite(Number(snapshot.balance_usd)) ? Number(snapshot.balance_usd) : null;
+
+  const rsiExtreme = rsi <= 30 || rsi >= 70;
+  const bbExtreme = bbPos <= 16 || bbPos >= 84;
+  const isEndgameWindow = minutesLeft >= 0.35 && minutesLeft <= 2.1;
+  const hasEndgameSetup = isEndgameWindow && (favAsk === null || (favAsk >= 80 && favAsk <= 97)) && (distAtr === null || distAtr >= 1.6);
+  const isExtremeVol = atrPct >= 0.42;
+  const isElevatedVol = atrPct >= 0.28 && atrPct < 0.42;
+  const isDeadVol = atrPct > 0 && atrPct < 0.045;
+  const isWideSpread = spread !== null && spread >= 4 && spread <= 7;
+  const isIlliquidSpread = spread !== null && spread >= 8;
+  const isTightSpread = spread !== null && spread <= 3;
+
+  // Classify dominant market condition for clear user display
+  let condEs = "Mercado Equilibrado";
+  let condEn = "Balanced Market";
+  if (balanceUsd !== null && balanceUsd > 0 && balanceUsd < 20) {
+    condEs = "Cuenta Pequeña (<$20)";
+    condEn = "Small Balance (<$20)";
+  } else if (hasEndgameSetup) {
+    condEs = "Cierre Endgame (≤2m)";
+    condEn = "Endgame Closing Window (≤2m)";
+  } else if (isExtremeVol || isIlliquidSpread) {
+    condEs = isIlliquidSpread ? "Libro Poco Líquido (Spread ≥8¢)" : "Volatilidad Extrema (ATR Alto)";
+    condEn = isIlliquidSpread ? "Thin Orderbook (Spread ≥8¢)" : "Extreme Volatility (High ATR)";
+  } else if (isWideSpread) {
+    condEs = `Spread Amplio (${spread}¢)`;
+    condEn = `Wide Spread (${spread}¢)`;
+  } else if ((isRange || isElevatedVol) && (rsiExtreme || bbExtreme)) {
+    condEs = "Lateral / Latigazos Extremos";
+    condEn = "Ranging / Mean-Reversion Whipsaws";
+  } else if (strongMacro && isTrend) {
+    condEs = macroScore > 0 ? "Tendencia Alcista Fuerte 60m" : "Tendencia Bajista Fuerte 60m";
+    condEn = macroScore > 0 ? "Strong 60m Uptrend" : "Strong 60m Downtrend";
+  } else if (isDeadVol) {
+    condEs = "Volatilidad Muy Baja (Calma)";
+    condEn = "Ultra-Low Volatility (Calm)";
+  } else if (isRange && strongMacro) {
+    condEs = macroScore > 0 ? "Rango con Sesgo Alcista 60m" : "Rango con Sesgo Bajista 60m";
+    condEn = macroScore > 0 ? "Range with 60m Bullish Bias" : "Range with 60m Bearish Bias";
+  } else if (isRange) {
+    condEs = "Mercado Lateral / Rango";
+    condEn = "Ranging / Sideways Market";
+  } else if (isTrend) {
+    condEs = "Tendencia Moderada";
+    condEn = "Moderate Trend";
+  }
+
+  const scores: Record<string, { score: number; fit_es: string; fit_en: string }> = {
+    ai_hibrido: {
+      score: 52,
+      fit_es: "Combina consenso cuantitativo +EV con filtro contextual Gemini IA.",
+      fit_en: "Combines +EV quant consensus with real-time Gemini AI filtering.",
+    },
+    ganar_ronda: {
+      score: 54,
+      fit_es: "Alineado con la tendencia macro horaria (EMA20/50 + VWAP60).",
+      fit_en: "Aligned with the 60m macro trend (EMA20/50 + VWAP60).",
+    },
+    equilibrado: {
+      score: 56,
+      fit_es: "Balance óptimo de frecuencia y colas pesadas Student-t.",
+      fit_en: "Optimal signal frequency with heavy-tailed Student-t modeling.",
+    },
+    automata_15m: {
+      score: 53,
+      fit_es: "Adapta TP/SL automáticamente en las 3 fases de la ronda de 15m.",
+      fit_en: "Adapts TP/SL across all 3 phases of the 15m round.",
+    },
+    maker: {
+      score: 48,
+      fit_es: "Órdenes Limit Maker Post-Only reducen comisiones 75% (1.75% vs 7%).",
+      fit_en: "Post-Only Limit Maker orders cut fees by 75% (1.75% vs 7%).",
+    },
+    conservador: {
+      score: 50,
+      fit_es: "Máxima selectividad (+8¢ edge) y Kelly prudente (0.18) para proteger capital.",
+      fit_en: "Strict selectivity (+8¢ edge) and prudent Kelly (0.18) for capital defense.",
+    },
+    caza_latigazos: {
+      score: 44,
+      fit_es: "Captura rebotes asimétricos tras extremos de RSI y Bollinger.",
+      fit_en: "Captures asymmetric reversals after extreme RSI and Bollinger spikes.",
+    },
+    endgame_safe: {
+      score: 36,
+      fit_es: "Especialista en cierre final (27–90s) con colchón ≥2x ATR al strike.",
+      fit_en: "Specialist for final 27–90s settlements with ≥2x ATR strike cushion.",
+    },
+    micro: {
+      score: 28,
+      fit_es: "Lote fijo de 1 contrato para cuentas pequeñas y control estricto de riesgo.",
+      fit_en: "Fixed 1-contract sizing for small accounts and tight risk control.",
+    },
+  };
+
+  // 1. Small account safeguard
+  if (balanceUsd !== null && balanceUsd > 0 && balanceUsd < 20) {
+    scores.micro.score += 64;
+    scores.micro.fit_es = `Saldo bajo ($${balanceUsd.toFixed(2)}): protege tu cuenta operando 1 contrato fijo con +8¢ EV.`;
+    scores.micro.fit_en = `Small balance ($${balanceUsd.toFixed(2)}): protects equity using fixed 1-contract sizing with +8¢ EV.`;
+  }
+
+  // 2. Endgame closing window
+  if (hasEndgameSetup) {
+    scores.endgame_safe.score += 54;
+    if (favAsk !== null && favAsk >= 84 && favAsk <= 96) scores.endgame_safe.score += 12;
+    if (distAtr !== null && distAtr >= 2.0) scores.endgame_safe.score += 10;
+    scores.endgame_safe.fit_es = `Quedan ${minutesLeft.toFixed(1)}m con colchón sólido al strike: ventana ideal para liquidación segura.`;
+    scores.endgame_safe.fit_en = `${minutesLeft.toFixed(1)}m remaining with solid strike cushion: ideal high-probability closing window.`;
+  } else if (minutesLeft > 3.0) {
+    scores.endgame_safe.score -= 18;
+  }
+
+  // 3. Spread / orderbook liquidity
+  if (isWideSpread) {
+    scores.maker.score += 36;
+    if (spread! >= 5) scores.maker.score += 8;
+    scores.maker.fit_es = `Spread amplio (${spread}¢): entrar con Limit Maker ahorra 75% en comisiones y evita cruzar el libro.`;
+    scores.maker.fit_en = `Wide spread (${spread}¢): Limit Maker entry saves 75% in fees and avoids crossing the spread.`;
+    scores.equilibrado.score -= 6;
+    scores.ganar_ronda.score -= 6;
+  } else if (isIlliquidSpread) {
+    scores.conservador.score += 34;
+    scores.maker.score += 14;
+    scores.conservador.fit_es = `Spread muy alto (${spread}¢): modo defensivo bloquea entradas caras hasta que mejore la liquidez.`;
+    scores.conservador.fit_en = `Very wide spread (${spread}¢): defensive profile blocks costly fills until liquidity returns.`;
+  } else if (isTightSpread) {
+    scores.equilibrado.score += 8;
+    scores.ganar_ronda.score += 8;
+    scores.ai_hibrido.score += 8;
+    scores.automata_15m.score += 6;
+  }
+
+  // 4. Volatility (ATR)
+  if (isExtremeVol) {
+    scores.conservador.score += 34;
+    scores.caza_latigazos.score += 16;
+    scores.ganar_ronda.score -= 10;
+    scores.ai_hibrido.score -= 6;
+    scores.conservador.fit_es = `Volatilidad extrema (ATR ${atrPct.toFixed(2)}%): reduce Kelly y exige mayor filtro para evitar barridas.`;
+    scores.conservador.fit_en = `Extreme volatility (ATR ${atrPct.toFixed(2)}%): cuts Kelly exposure and enforces strict filtering.`;
+  } else if (isDeadVol) {
+    scores.conservador.score += 22;
+    scores.automata_15m.score += 10;
+    scores.caza_latigazos.score -= 14;
+    scores.conservador.fit_es = `Volatilidad muy baja (ATR ${atrPct.toFixed(3)}%): preserva capital evitando falsos rompimientos.`;
+    scores.conservador.fit_en = `Ultra-low volatility (ATR ${atrPct.toFixed(3)}%): preserves capital by filtering noise.`;
+  } else if (atrPct >= 0.06 && atrPct <= 0.28) {
+    scores.equilibrado.score += 12;
+    scores.ai_hibrido.score += 10;
+    scores.ganar_ronda.score += 10;
+    scores.automata_15m.score += 10;
+  } else if (isElevatedVol) {
+    scores.caza_latigazos.score += 14;
+    scores.equilibrado.score += 6;
+    scores.conservador.score += 8;
+  }
+
+  // 5. Trend vs Range + Macro 60m (-100..+100%)
+  if (strongMacro && isTrend) {
+    scores.ganar_ronda.score += 30;
+    scores.ai_hibrido.score += 24;
+    scores.automata_15m.score += 12;
+    scores.caza_latigazos.score -= 14;
+    scores.ganar_ronda.fit_es = `Tendencia 60m marcada (Macro ${macroScore > 0 ? "+" : ""}${macroScore}%): operar a favor del flujo horario maximiza tasa de acierto.`;
+    scores.ganar_ronda.fit_en = `Strong 60m trend (Macro ${macroScore > 0 ? "+" : ""}${macroScore}%): trading with hourly flow maximizes win rate.`;
+  } else if (modMacro && isTrend) {
+    scores.ai_hibrido.score += 14;
+    scores.ganar_ronda.score += 14;
+    scores.equilibrado.score += 12;
+  } else if (isRange) {
+    if (rsiExtreme || bbExtreme) {
+      scores.caza_latigazos.score += 46;
+      scores.automata_15m.score += 10;
+      scores.ganar_ronda.score -= 10;
+      scores.caza_latigazos.fit_es = `Mercado lateral con extremos (RSI ${rsi.toFixed(0)}, BB ${bbPos.toFixed(0)}%): ideal para capturar rebotes asimétricos.`;
+      scores.caza_latigazos.fit_en = `Ranging market at extremes (RSI ${rsi.toFixed(0)}, BB ${bbPos.toFixed(0)}%): ideal for asymmetric mean reversion.`;
+    } else if (strongMacro) {
+      scores.ganar_ronda.score += 18;
+      scores.ai_hibrido.score += 16;
+      scores.automata_15m.score += 12;
+      scores.ganar_ronda.fit_es = `Rango corto con sesgo horario fuerte (Macro ${macroScore > 0 ? "+" : ""}${macroScore}%): favorece entradas a favor del flujo 60m.`;
+      scores.ganar_ronda.fit_en = `Short-term range with strong hourly bias (Macro ${macroScore > 0 ? "+" : ""}${macroScore}%): favors 60m trend alignment.`;
+    } else {
+      scores.caza_latigazos.score += 22;
+      scores.automata_15m.score += 14;
+      scores.ganar_ronda.score -= 8;
+    }
+  } else {
+    // Mixed / neutral regime
+    scores.automata_15m.score += 14;
+    scores.equilibrado.score += 12;
+  }
+
+  // 6. RSI / Bollinger extremes outside strong trend
+  if ((rsiExtreme || bbExtreme) && !strongMacro && !isExtremeVol && !isWideSpread) {
+    scores.caza_latigazos.score += 18;
+    if (volRatio >= 1.4) scores.caza_latigazos.score += 6;
+  }
+
+  // 7. Round phase bonus for 3-phase automaton (early opening or late transition)
+  if ((minutesLeft >= 11.5 || (minutesLeft >= 2.2 && minutesLeft <= 4.0)) && !isWideSpread && !isExtremeVol && !strongMacro) {
+    scores.automata_15m.score += 14;
+    scores.automata_15m.fit_es = `Fase de transición (${minutesLeft.toFixed(1)}m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente.`;
+    scores.automata_15m.fit_en = `Transitional round phase (${minutesLeft.toFixed(1)}m left): 15m Automaton dynamically adapts rules and TP/SL.`;
+  }
+
+  // 8. AI availability adjustment (never force AI profile if Gemini API key is missing)
+  if (aiAvailable) {
+    scores.ai_hibrido.score += 12;
+    if (isTrend && !isExtremeVol && !isWideSpread && !hasEndgameSetup) {
+      scores.ai_hibrido.fit_es = `Gemini IA activa + tendencia limpia (ATR ${atrPct.toFixed(2)}%): validación híbrida filtra trampas en tiempo real.`;
+      scores.ai_hibrido.fit_en = `Gemini AI active + clean trend (ATR ${atrPct.toFixed(2)}%): hybrid validation filters traps in real time.`;
+    }
+  } else {
+    scores.ai_hibrido.score -= 28;
+  }
+
+  // Rank candidates
+  const ranked: ProfileScoreItem[] = Object.entries(scores)
+    .map(([key, info]) => {
+      const def: PresetDefinition | undefined = PRESETS_CFG[key];
+      return {
+        key,
+        label: def?.label || key,
+        badge: def?.badge || "",
+        score: Math.round(clamp(info.score, 10, 100)),
+        fit_es: info.fit_es,
+        fit_en: info.fit_en,
+      };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  const best = ranked[0];
+  const second = ranked[1];
+  const gap = Math.max(0, best.score - (second?.score ?? 50));
+  const confidence = Math.round(clamp(62 + gap * 1.4 + Math.max(0, best.score - 65) * 0.45, 58, 96));
+  const bestDef = PRESETS_CFG[best.key];
+
+  return {
+    recommended_key: best.key,
+    label: bestDef?.label || best.label,
+    short_label: bestDef?.short_label || best.label,
+    badge: bestDef?.badge || best.badge,
+    confidence,
+    market_condition_es: condEs,
+    market_condition_en: condEn,
+    reason_es: best.fit_es,
+    reason_en: best.fit_en,
+    metrics: {
+      regime: regimeRaw,
+      macro_60m_score: macroScore,
+      atr_pct: Number(atrPct.toFixed(4)),
+      spread_cents: spread,
+      rsi: Number(rsi.toFixed(1)),
+      bb_pos: Number(bbPos.toFixed(0)),
+      vol_ratio: Number(volRatio.toFixed(2)),
+      minutes_left: Number(minutesLeft.toFixed(2)),
+      ai_available: aiAvailable,
+    },
+    top_candidates: ranked.slice(0, 3),
+    evaluated_at: new Date().toISOString(),
+  };
+}

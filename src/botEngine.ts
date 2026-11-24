@@ -22,6 +22,12 @@ import {
 import { KalshiClient, formatKalshiErrorMessage } from "./kalshiClient.js";
 import { analyzeMarket } from "./marketAnalyzer.js";
 import { calcExitProtectionLevels } from "./presets.js";
+import {
+  detectActivePresetKey,
+  extractAdaptivePresetPatch,
+  selectBestProfileForMarket,
+  type AutoProfileSelectionResult,
+} from "./autoProfileSelector.js";
 
 export function calcNetClosePnlUsd(
   entryCents: number,
@@ -120,6 +126,8 @@ export class TradingBot {
   activeMarketCache: { series: string; ts: number; market: any; closeMs: number } | null = null;
   lastMarketInfo = "Esperando inicio del bot...";
   lastAnalysis: any = null;
+  lastAutoProfileDecision: AutoProfileSelectionResult | null = null;
+  private lastAutoProfileSwitchTs = 0;
   lastMarketData: any = {};
   openPositions: Record<string, OpenPosition> = {};
   private lastCloseTs: Record<string, number> = {};
@@ -875,6 +883,54 @@ export class TradingBot {
       open_position: this.openPositions[ticker] || null,
     });
     this.lastAnalysis = analysis;
+
+    // Evaluate optimal strategy profile for the current real-time market regime
+    const spreadCents =
+      yesAsk !== null && yesBid !== null ? Math.max(0, yesAsk - yesBid) : (analysis?.spread_cents ?? null);
+    const spotPx = Number(analysis?.price ?? 0);
+    const atrPctVal = Number(analysis?.atr_pct ?? 0);
+    const distAtrRatio =
+      targetPrice && spotPx > 0 && atrPctVal > 0
+        ? Math.abs(((spotPx - targetPrice) / targetPrice) * 100) / atrPctVal
+        : null;
+    const autoDecision = selectBestProfileForMarket({
+      regime: analysis?.regime,
+      macro_60m_score: analysis?.macro_60m_score,
+      macro_60m_label: analysis?.macro_60m_label,
+      atr_pct: analysis?.atr_pct,
+      spread_cents: spreadCents,
+      rsi: analysis?.rsi,
+      bb_pos: analysis?.bb_pos,
+      vol_ratio: analysis?.vol_ratio,
+      minutes_left: minutesLeft,
+      yes_ask: yesAsk,
+      no_ask: noAsk,
+      dist_atr_ratio: distAtrRatio,
+      ai_available: Boolean((process.env.GEMINI_API_KEY || "").trim()),
+      balance_usd: balance,
+    });
+    this.lastAutoProfileDecision = autoDecision;
+
+    if (
+      Number(cfg.auto_select_profile || 0) === 1 &&
+      Object.keys(this.openPositions).length === 0 &&
+      Date.now() - this.lastAutoProfileSwitchTs >= 180_000
+    ) {
+      const currentKey = detectActivePresetKey(cfg);
+      if (autoDecision.recommended_key !== currentKey && autoDecision.confidence >= 68) {
+        const patch = extractAdaptivePresetPatch(autoDecision.recommended_key);
+        if (Object.keys(patch).length > 0) {
+          saveConfig(patch, this.userId);
+          Object.assign(cfg, patch);
+          this.lastAutoProfileSwitchTs = Date.now();
+          logEvent(
+            "INFO",
+            `Auto-Perfil adaptó estrategia a "${autoDecision.label}" (${autoDecision.market_condition_es} · ${autoDecision.confidence}%): ${autoDecision.reason_es}`,
+            this.userId
+          );
+        }
+      }
+    }
 
     const { dayKey: localDayKey, hour: curHour } = getLocalDateInfo();
 

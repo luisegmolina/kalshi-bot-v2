@@ -49,6 +49,12 @@ import { botManager, calcNetClosePnlUsd, centsFromMarket, parseFillPriceCents } 
 import { KalshiClient, formatKalshiErrorMessage } from "./src/kalshiClient.js";
 import { runPresetsBacktest } from "./src/backtester.js";
 import { PRESETS_CFG, PRESET_KEYS } from "./src/presets.js";
+import {
+  detectActivePresetKey,
+  extractAdaptivePresetPatch,
+  selectBestProfileForMarket,
+  type AutoProfileSelectionResult,
+} from "./src/autoProfileSelector.js";
 import { VALID_PROB_MODELS, computeAllProbModels, type ProbModelKey } from "./src/probModels.js";
 import { formatGeminiErrorMessage, runGeminiMarketPrediction, runGeminiStrategyAdvisor, type AiMarketContext } from "./src/aiTrader.js";
 import {
@@ -445,7 +451,7 @@ const ADMIN_I18N_SCRIPT = `<script>
 
 function authPage(title: string, action: string, btnText: string, altLink: string, altText: string, error = ""): string {
   const errHtml = error
-    ? `<div class="rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs px-3 py-2">${escHtml(error)}</div>`
+    ? `<div class="msg-inline msg-tone-err text-xs font-medium">${escHtml(error)}</div>`
     : "";
   return `<!DOCTYPE html>
 <html lang="es"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -472,7 +478,7 @@ function authPage(title: string, action: string, btnText: string, altLink: strin
       <p class="text-xs text-slate-400">Kalshi Quant Pro · Plataforma de Trading</p>
     </div>
     ${errHtml}
-    <div id="cookieWarn" class="hidden rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs px-3 py-2">
+    <div id="cookieWarn" class="hidden msg-inline msg-tone-warn text-xs font-medium">
       Las cookies parecen bloqueadas en este navegador. Abre el enlace directamente en Chrome o Safari para iniciar sesión.
     </div>
     <div class="space-y-3">
@@ -484,7 +490,7 @@ function authPage(title: string, action: string, btnText: string, altLink: strin
     </div>
     <button type="submit" class="w-full bg-emerald-500 hover:bg-emerald-400 text-[#04100b] font-semibold text-sm py-3 rounded-lg transition-colors cursor-pointer">${escHtml(btnText)}</button>
     <p class="text-center text-xs text-slate-400"><a href="${altLink}" class="text-sky-400 hover:text-sky-300 hover:underline">${escHtml(altText)}</a></p>
-    <div class="rounded-lg border border-amber-500/25 bg-amber-500/5 p-3 text-[11px] text-amber-200/90 leading-relaxed">
+    <div class="msg-inline msg-tone-warn text-[11px] leading-relaxed">
       <strong>⚠️ USE BAJO SU PROPIO RIESGO:</strong> No nos hacemos responsables por el uso de esta web, fallos técnicos ni pérdidas financieras derivadas de su operación.
     </div>
   </form>
@@ -603,9 +609,9 @@ app.get("/admin", (req, res) => {
 
   let banner = "";
   if (flashOk) {
-    banner = `<div id="adminFlashBanner" class="flex items-center justify-between gap-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-200 px-4 py-2.5 text-xs font-medium shadow-lg transition-opacity duration-300"><span>${escHtml(flashOk)}</span><button type="button" onclick="this.parentElement.remove()" class="text-emerald-300/70 hover:text-white cursor-pointer">✕</button></div>`;
+    banner = `<div id="adminFlashBanner" class="msg-banner msg-tone-ok flex items-center justify-between gap-3 text-xs font-semibold transition-opacity duration-300"><span class="msg-body-text">${escHtml(flashOk)}</span><button type="button" onclick="this.parentElement.remove()" class="msg-close-btn h-6 w-6 rounded-md text-xs font-bold cursor-pointer">✕</button></div>`;
   } else if (flashErr) {
-    banner = `<div id="adminFlashBanner" class="flex items-center justify-between gap-3 rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-200 px-4 py-2.5 text-xs font-medium shadow-lg transition-opacity duration-300"><span>${escHtml(flashErr)}</span><button type="button" onclick="this.parentElement.remove()" class="text-rose-300/70 hover:text-white cursor-pointer">✕</button></div>`;
+    banner = `<div id="adminFlashBanner" class="msg-banner msg-tone-err flex items-center justify-between gap-3 text-xs font-semibold transition-opacity duration-300"><span class="msg-body-text">${escHtml(flashErr)}</span><button type="button" onclick="this.parentElement.remove()" class="msg-close-btn h-6 w-6 rounded-md text-xs font-bold cursor-pointer">✕</button></div>`;
   }
 
   const rowsHtml = users.map((u) => {
@@ -1023,6 +1029,142 @@ app.post("/api/presets/apply", (req, res) => {
   res.json({ ok: true, preset_key: key, label: preset.label, config: getConfig(user.id) });
 });
 
+function buildAutoProfileDecisionFromAnalysis(
+  analysis: any,
+  balanceUsd: number | null
+): AutoProfileSelectionResult {
+  const yesAsk = analysis?.yes_ask != null ? Number(analysis.yes_ask) : null;
+  const noAsk = analysis?.no_ask != null ? Number(analysis.no_ask) : null;
+  const yesBid = analysis?.yes_bid != null ? Number(analysis.yes_bid) : null;
+  const spreadCents =
+    analysis?.spread_cents != null
+      ? Number(analysis.spread_cents)
+      : yesAsk !== null && yesBid !== null
+      ? Math.max(0, yesAsk - yesBid)
+      : null;
+  const spotPx = Number(analysis?.price ?? analysis?.spot ?? 0);
+  const targetPx = analysis?.target_price != null ? Number(analysis.target_price) : null;
+  const atrPct = Number(analysis?.atr_pct ?? 0);
+  const distAtrRatio =
+    targetPx && spotPx > 0 && atrPct > 0
+      ? Math.abs(((spotPx - targetPx) / targetPx) * 100) / atrPct
+      : null;
+
+  return selectBestProfileForMarket({
+    regime: analysis?.regime,
+    macro_60m_score: analysis?.macro_60m_score,
+    macro_60m_label: analysis?.macro_60m_label,
+    atr_pct: analysis?.atr_pct,
+    spread_cents: spreadCents,
+    rsi: analysis?.rsi,
+    bb_pos: analysis?.bb_pos,
+    vol_ratio: analysis?.vol_ratio,
+    minutes_left: analysis?.minutes_left,
+    yes_ask: yesAsk,
+    no_ask: noAsk,
+    dist_atr_ratio: distAtrRatio,
+    ai_available: Boolean((process.env.GEMINI_API_KEY || "").trim()),
+    balance_usd: balanceUsd,
+  });
+}
+
+app.post("/api/presets/auto-select", async (req, res) => {
+  const user = getCurrentUser(req);
+  const b = botManager.getBot(user.id);
+  const cfg = getConfig(user.id);
+  const shouldApply = req.body?.apply !== false;
+  const liveAnalysis = await getLiveAnalysisSnapshot(user.id, cfg, b);
+  const recommendation = buildAutoProfileDecisionFromAnalysis(liveAnalysis, b.lastBalance);
+  b.lastAutoProfileDecision = recommendation;
+
+  const prevKey = detectActivePresetKey(cfg);
+  let applied = false;
+  let changed = false;
+
+  if (shouldApply) {
+    const patch = extractAdaptivePresetPatch(recommendation.recommended_key);
+    if (Object.keys(patch).length > 0) {
+      changed = prevKey !== recommendation.recommended_key;
+      saveConfig(patch, user.id);
+      COPILOT_CACHE.delete(user.id);
+      b.lastAnalysis = null;
+      applied = true;
+      logEvent(
+        "INFO",
+        `Auto-Perfil seleccionó "${recommendation.label}" (${recommendation.market_condition_es} · ${recommendation.confidence}%): ${recommendation.reason_es}`,
+        user.id
+      );
+      recordAudit(
+        user.id,
+        user.email,
+        "AUTO_PROFILE_SELECT",
+        recommendation.recommended_key,
+        `${recommendation.label} (${recommendation.market_condition_es} · ${recommendation.confidence}%)`,
+        clientIp(req)
+      );
+    }
+  }
+
+  const updatedCfg = getConfig(user.id);
+  res.json({
+    ok: true,
+    applied,
+    changed,
+    active_preset_key: detectActivePresetKey(updatedCfg),
+    recommendation,
+    config: updatedCfg,
+  });
+});
+
+app.post("/api/bot/auto-profile", async (req, res) => {
+  const user = getCurrentUser(req);
+  const b = botManager.getBot(user.id);
+  const cfg = getConfig(user.id);
+  const nextVal =
+    req.body?.enabled !== undefined
+      ? (req.body.enabled ? 1 : 0)
+      : (Number(cfg.auto_select_profile || 0) ? 0 : 1);
+
+  saveConfig({ auto_select_profile: nextVal }, user.id);
+  let recommendation: AutoProfileSelectionResult | null = b.lastAutoProfileDecision;
+
+  if (nextVal === 1 && req.body?.apply_now !== false && Object.keys(b.openPositions).length === 0) {
+    const liveAnalysis = await getLiveAnalysisSnapshot(user.id, getConfig(user.id), b);
+    recommendation = buildAutoProfileDecisionFromAnalysis(liveAnalysis, b.lastBalance);
+    b.lastAutoProfileDecision = recommendation;
+    const patch = extractAdaptivePresetPatch(recommendation.recommended_key);
+    if (Object.keys(patch).length > 0) {
+      saveConfig(patch, user.id);
+      COPILOT_CACHE.delete(user.id);
+      b.lastAnalysis = null;
+    }
+  }
+
+  logEvent(
+    "INFO",
+    nextVal === 1
+      ? `Auto-Perfil continuo ACTIVADO.${recommendation ? ` Perfil activo: "${recommendation.label}" (${recommendation.market_condition_es}).` : ""}`
+      : "Auto-Perfil continuo DESACTIVADO (modo manual).",
+    user.id
+  );
+  recordAudit(
+    user.id,
+    user.email,
+    "AUTO_PROFILE_TOGGLE",
+    nextVal === 1 ? "ON" : "OFF",
+    recommendation ? `${recommendation.label} (${recommendation.confidence}%)` : "",
+    clientIp(req)
+  );
+  const updatedCfg = getConfig(user.id);
+  res.json({
+    ok: true,
+    auto_select_profile: nextVal,
+    active_preset_key: detectActivePresetKey(updatedCfg),
+    recommendation,
+    config: updatedCfg,
+  });
+});
+
 const PREVIEW_ANALYSIS_CACHE = new Map<string, { ts: number; data: any }>();
 
 async function getLiveAnalysisSnapshot(uid: number, cfg: BotConfig, b: ReturnType<typeof botManager.getBot>) {
@@ -1083,11 +1225,20 @@ app.get("/api/live", async (req, res) => {
   const b = botManager.getBot(uid);
   const cfg = getConfig(uid);
   const liveAnalysis = await getLiveAnalysisSnapshot(uid, cfg, b);
+  const autoProfileDecision =
+    b.running && b.lastAutoProfileDecision
+      ? b.lastAutoProfileDecision
+      : liveAnalysis
+      ? buildAutoProfileDecisionFromAnalysis(liveAnalysis, b.lastBalance)
+      : null;
   res.json({
     running: b.running,
     balance: b.lastBalance,
     market_info: b.lastMarketInfo,
     analysis: liveAnalysis,
+    auto_select_profile: Number(cfg.auto_select_profile || 0),
+    active_preset_key: detectActivePresetKey(cfg),
+    auto_profile_decision: autoProfileDecision,
     today_spend: getTodaySpend(cfg.mode, uid),
     trades: getRecentTrades(60, uid, cfg.mode),
     logs: getRecentLogs(150, uid),
@@ -1261,6 +1412,7 @@ app.post("/config", (req, res) => {
       prob_model,
       ai_min_confidence: Math.trunc(ai_min_confidence),
       ntfy_topic: cleanNtfy,
+      auto_select_profile: Number(b.auto_select_profile ?? current.auto_select_profile ?? 0) ? 1 : 0,
     },
     user.id
   );

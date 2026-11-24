@@ -52,6 +52,7 @@ export interface BotConfig {
   prob_model: string;
   ai_min_confidence: number;
   ntfy_topic: string;
+  auto_select_profile: number;
 }
 
 export interface TradeRecord {
@@ -159,6 +160,7 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   prob_model: "ensemble",
   ai_min_confidence: 65,
   ntfy_topic: "",
+  auto_select_profile: 0,
 };
 
 // In-memory store (migrated from SQLite for AI Studio ephemeral container)

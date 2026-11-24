@@ -112,27 +112,27 @@
   <div id="d3Tooltip"></div>
 
   <!-- Contextual Help Modal (triggered by "?" buttons across the UI) -->
-  <div id="helpModal" class="hidden fixed inset-0 z-50 items-center justify-center bg-black/70 backdrop-blur-xs p-4" onclick="if(event.target===this) closeHelp()">
-    <div class="w-full max-w-md rounded-xl border border-sky-500/30 bg-[#0E1627] shadow-2xl overflow-hidden">
-      <div class="px-4 py-3 border-b border-white/[0.08] bg-[#121D33] flex items-center justify-between gap-3">
+  <div id="helpModal" class="hidden fixed inset-0 z-50 items-center justify-center msg-modal-backdrop p-4" onclick="if(event.target===this) closeHelp()">
+    <div class="w-full max-w-md rounded-xl msg-modal-card overflow-hidden">
+      <div class="px-4 py-3 msg-modal-header flex items-center justify-between gap-3">
         <div class="flex items-center gap-2 min-w-0">
-          <span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-300 font-mono text-xs font-bold">?</span>
+          <span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border msg-icon-info font-mono text-xs font-bold">?</span>
           <h3 id="helpModalTitle" class="text-sm font-bold text-white truncate">Ayuda</h3>
         </div>
-        <button type="button" onclick="closeHelp()" class="h-7 w-7 rounded-md bg-white/[0.05] hover:bg-white/[0.12] text-slate-300 hover:text-white text-xs font-bold cursor-pointer">✕</button>
+        <button type="button" onclick="closeHelp()" class="h-7 w-7 rounded-md msg-close-btn text-xs font-bold cursor-pointer">✕</button>
       </div>
       <div class="p-4 space-y-3">
-        <p id="helpModalBody" class="text-xs text-slate-200 leading-relaxed"></p>
-        <div id="helpModalTip" class="hidden rounded-lg border border-emerald-500/25 bg-emerald-500/[0.07] px-3 py-2 text-[11px] text-emerald-200 leading-relaxed"></div>
+        <p id="helpModalBody" class="text-xs msg-body-text leading-relaxed"></p>
+        <div id="helpModalTip" class="hidden rounded-lg msg-modal-tip px-3 py-2 text-[11px] leading-relaxed font-medium"></div>
       </div>
-      <div class="px-4 py-2.5 border-t border-white/[0.06] bg-[#0A101D] flex justify-end">
-        <button type="button" onclick="closeHelp()" class="px-3.5 py-1.5 rounded-md bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/35 text-sky-200 text-xs font-semibold cursor-pointer">Entendido</button>
+      <div class="px-4 py-2.5 border-t border-white/[0.1] bg-[#0A111F] flex justify-end">
+        <button type="button" onclick="closeHelp()" class="px-3.5 py-1.5 rounded-md bg-sky-500 hover:bg-sky-400 text-[#04101d] text-xs font-bold cursor-pointer">Entendido</button>
       </div>
     </div>
   </div>
 
-  <!-- Toast feedback card -->
-  <div id="toastBar" class="hidden fixed bottom-4 right-4 left-4 sm:left-auto z-50 sm:w-[380px] rounded-xl border p-3.5 shadow-2xl backdrop-blur-md transition-all duration-200"></div>
+  <!-- Toast feedback card (100% solid opaque high-contrast) -->
+  <div id="toastBar" class="hidden msg-toast msg-tone-info"></div>
 
   <div class="min-h-screen flex flex-col lg:flex-row">
     <!-- Persistent Left Navigation Rail (244px) -->
@@ -316,18 +316,18 @@
         </form>
       </div>
 
-      <!-- Flash / Alert Banners (auto-dismissing & styled) -->
+      <!-- Flash / Alert Banners (auto-dismissing & 100% solid opaque) -->
       <div id="flashContainer" class="px-4 lg:px-6 pt-3 empty:hidden"></div>
-      <div id="pauseBanner" class="hidden mx-4 lg:mx-6 mt-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-100 font-medium shadow-md"></div>
+      <div id="pauseBanner" class="hidden mx-4 lg:mx-6 mt-3 msg-banner msg-tone-warn text-xs font-medium"></div>
       {% if not cfg.api_key_id or not cfg.private_key_pem %}
-      <div id="apiBanner" class="mx-4 lg:mx-6 mt-3 rounded-xl border border-sky-500/35 bg-[#0D1A2D] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-sky-100 shadow-md">
+      <div id="apiBanner" class="mx-4 lg:mx-6 mt-3 msg-banner msg-tone-info flex flex-wrap items-center justify-between gap-3 text-xs">
         <div class="flex items-center gap-2.5 min-w-0">
-          <span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sky-500/20 border border-sky-400/35 text-sky-300">
+          <span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border msg-icon-info">
             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1121.75 8.25z"/></svg>
           </span>
-          <span>Conecta tu API Key ID y Clave Privada PEM de Kalshi (Demo o Live) para habilitar ejecución automática y órdenes en vivo.</span>
+          <span class="msg-body-text font-medium">Conecta tu API Key ID y Clave Privada PEM de Kalshi (Demo o Live) para habilitar ejecución automática y órdenes en vivo.</span>
         </div>
-        <button type="button" onclick="switchView('config')" class="px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-semibold cursor-pointer shrink-0">Configurar API</button>
+        <button type="button" onclick="switchView('config')" class="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-[#04101d] font-bold cursor-pointer shrink-0">Configurar API</button>
       </div>
       {% endif %}
 
@@ -638,6 +638,29 @@
                 <div id="engDistStrike" class="text-[9px] text-slate-500 truncate">Distancia al Strike: --</div>
               </div>
             </div>
+
+            <!-- Real-Time Market-Adaptive Auto-Profile Strip -->
+            <div class="rounded-lg bg-[#0B1322] border border-emerald-500/30 p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div class="min-w-0 space-y-0.5">
+                <div class="flex flex-wrap items-center gap-2 text-xs">
+                  <span class="font-mono text-[10px] uppercase tracking-wider text-emerald-400 font-bold">Auto-Selector de Mercado</span>
+                  <button type="button" class="help-btn" onclick="openHelp('auto_profile')" aria-label="Ayuda Auto-Perfil">?</button>
+                  <span id="cmdAutoCondition" class="font-mono text-[11px] text-sky-300 font-semibold">Analizando mercado...</span>
+                  <span class="text-slate-600">→</span>
+                  <strong id="cmdAutoBestLabel" class="text-white font-bold">--</strong>
+                  <span id="cmdAutoConf" class="font-mono text-[11px] text-emerald-300 tabular-nums"></span>
+                </div>
+                <p id="cmdAutoReason" class="text-[11px] text-slate-300 truncate">Evalúa régimen, ATR, spread, tendencia 60m y fase de ronda para elegir el mejor perfil.</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2 shrink-0">
+                <button type="button" id="btnCmdAutoSelect" onclick="runAutoSelectProfile(true)" class="px-3 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs transition-colors cursor-pointer">
+                  Auto-Perfil Ahora
+                </button>
+                <button type="button" id="btnCmdAutoToggle" onclick="toggleAutoProfileMode()" class="px-3 py-1.5 rounded-md border text-xs font-semibold transition-colors cursor-pointer {% if cfg.auto_select_profile %}bg-emerald-500/20 border-emerald-400/50 text-emerald-200{% else %}bg-white/[0.04] hover:bg-white/[0.09] border-white/15 text-slate-300{% endif %}">
+                  {% if cfg.auto_select_profile %}Auto-Cambio: ON{% else %}Auto-Cambio: OFF{% endif %}
+                </button>
+              </div>
+            </div>
           </div>
 
           <!-- Row 2: AI + 5 Quant Models (6) & Positions + Resting Orders with Inline Amend/Cancel (6) -->
@@ -738,39 +761,66 @@
         <!-- VIEW 2: ESTRATEGIAS & IA                                   -->
         <!-- ========================================================== -->
         <section id="view-strategies" class="view-section hidden space-y-5">
-          <!-- Gemini Strategy Advisor Banner -->
-          <div class="panel p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <!-- Market-Adaptive Auto-Selector & Gemini Strategy Advisor Banner -->
+          <div class="panel p-4 sm:p-5 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
             <div class="space-y-1 max-w-2xl">
-              <div class="text-[11px] font-mono uppercase tracking-wider text-sky-400 flex items-center gap-2"><span>Optimizador Automático Gemini</span><button type="button" class="help-btn" onclick="openHelp('ai_advisor')">?</button></div>
-              <h2 class="text-base font-bold text-white tracking-tight">Selecciona la estrategia más rentable para el régimen actual</h2>
+              <div class="text-[11px] font-mono uppercase tracking-wider text-emerald-400 flex items-center gap-2">
+                <span>Selector Automático de Perfil & Optimizador IA</span>
+                <button type="button" class="help-btn" onclick="openHelp('auto_profile')" aria-label="Ayuda Selector Automático">?</button>
+              </div>
+              <h2 class="text-base font-bold text-white tracking-tight">Selecciona automáticamente el mejor perfil para el mercado actual</h2>
               <p class="text-xs text-slate-400 leading-relaxed">
-                Cada perfil está calibrado empíricamente sobre 12,000 velas reales de 1m (BTC, ETH, SOL, XRP). Consulta al Asesor IA para elegir el mejor perfil ahora o corre un backtest real en vivo.
+                Analiza al instante tendencia 60m, volatilidad ATR, spread del libro, RSI/Bollinger y fase de la ronda 15m para activar el perfil más rentable sin tocar tus límites de capital ni claves API.
               </p>
             </div>
             <div class="flex flex-wrap items-center gap-2 shrink-0">
-              <button type="button" id="btnAdvisorRun" onclick="runStrategyAdvisor()" class="px-4 py-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-[#05101c] font-bold text-xs transition-colors cursor-pointer">
+              <button type="button" id="btnStratAutoSelect" onclick="runAutoSelectProfile(true)" class="px-4 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs transition-colors cursor-pointer">
+                Auto-Seleccionar Mejor Perfil
+              </button>
+              <button type="button" id="btnStratAutoToggle" onclick="toggleAutoProfileMode()" class="px-3.5 py-2.5 rounded-lg border text-xs font-bold transition-colors cursor-pointer {% if cfg.auto_select_profile %}bg-emerald-500/20 border-emerald-400/50 text-emerald-200{% else %}bg-white/[0.05] hover:bg-white/[0.1] border-white/15 text-slate-200{% endif %}">
+                {% if cfg.auto_select_profile %}Auto-Cambio Continuo: ON{% else %}Auto-Cambio Continuo: OFF{% endif %}
+              </button>
+              <button type="button" id="btnAdvisorRun" onclick="runStrategyAdvisor()" class="px-3.5 py-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-[#05101c] font-bold text-xs transition-colors cursor-pointer">
                 Recomendar Estrategia IA
               </button>
-              <button type="button" onclick="runBacktestNow()" class="px-4 py-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] border border-white/10 text-white font-semibold text-xs transition-colors cursor-pointer">
+              <button type="button" onclick="runBacktestNow()" class="px-3.5 py-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] border border-white/10 text-white font-semibold text-xs transition-colors cursor-pointer">
                 Ejecutar Backtest 24h
               </button>
             </div>
           </div>
 
-          <!-- Advisor Result Box -->
-          <div id="advisorResultBox" class="hidden panel p-4 border-sky-500/35 bg-sky-500/[0.05] space-y-2.5">
+          <!-- Solid Opaque Auto-Profile Result Box -->
+          <div id="autoProfileResultBox" class="hidden msg-banner msg-tone-ok space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2.5">
+                <span class="font-mono text-[11px] uppercase font-bold msg-title-ok">Mejor Perfil Detectado:</span>
+                <strong id="autoProfLabel" class="text-sm text-white font-extrabold"></strong>
+                <span id="autoProfCond" class="px-2 py-0.5 rounded bg-[#064e3b] border border-emerald-400/50 font-mono text-[11px] font-bold text-emerald-200"></span>
+                <span id="autoProfConf" class="font-mono text-xs font-bold text-emerald-300 tabular-nums"></span>
+              </div>
+              <button type="button" id="autoProfApplyBtn" class="px-3.5 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs cursor-pointer">
+                Aplicar Ahora
+              </button>
+            </div>
+            <p id="autoProfReason" class="text-xs msg-body-text leading-relaxed font-medium"></p>
+            <div id="autoProfMetrics" class="text-[11px] font-mono text-emerald-200/90 tabular-nums"></div>
+            <div id="autoProfTop3" class="grid grid-cols-1 md:grid-cols-3 gap-2 pt-2 border-t border-emerald-400/25"></div>
+          </div>
+
+          <!-- Advisor Result Box (100% Solid Opaque) -->
+          <div id="advisorResultBox" class="hidden msg-banner msg-tone-info space-y-2.5">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-3">
-                <span class="font-mono text-xs uppercase text-sky-400 font-bold">Recomendación IA:</span>
+                <span class="font-mono text-xs uppercase msg-title-info font-bold">Recomendación IA:</span>
                 <strong id="advisorPresetLabel" class="text-sm text-white"></strong>
-                <span id="advisorConf" class="font-mono text-xs text-emerald-400 tabular-nums"></span>
+                <span id="advisorConf" class="font-mono text-xs text-emerald-300 font-bold tabular-nums"></span>
               </div>
               <button type="button" id="advisorApplyBtn" class="px-3.5 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs cursor-pointer">
                 Activar Perfil Recomendado
               </button>
             </div>
-            <p id="advisorReason" class="text-xs text-slate-200 leading-relaxed"></p>
-            <div id="advisorRegime" class="text-[11px] font-mono text-slate-400"></div>
+            <p id="advisorReason" class="text-xs msg-body-text leading-relaxed"></p>
+            <div id="advisorRegime" class="text-[11px] font-mono text-sky-200"></div>
           </div>
 
           <!-- User's Saved Custom Configurations -->
@@ -1132,6 +1182,17 @@
                   <label class="block text-xs text-slate-300 mb-1">Cooldown Re-entrada (seg)</label>
                   <input type="number" name="reentry_cooldown_sec" id="cfg_reentry_cooldown_sec" min="0" max="900" value="{{ cfg.reentry_cooldown_sec }}" class="field font-mono tabular-nums" />
                 </div>
+
+                <div class="sm:col-span-2 lg:col-span-4 pt-1">
+                  <label class="flex items-center gap-1.5 text-xs text-slate-300 mb-1">
+                    <span>Auto-Selector de Perfil según el Mercado</span>
+                    <button type="button" class="help-btn" onclick="openHelp('auto_profile')">?</button>
+                  </label>
+                  <select name="auto_select_profile" id="cfg_auto_select_profile" class="field">
+                    <option value="0" {% if not cfg.auto_select_profile %}selected{% endif %}>Manual — Mantener el perfil elegido</option>
+                    <option value="1" {% if cfg.auto_select_profile %}selected{% endif %}>Automático — Cambiar al mejor perfil según el régimen del mercado (entre operaciones)</option>
+                  </select>
+                </div>
               </div>
             </div>
 
@@ -1320,6 +1381,8 @@
       series: "{{ cfg.series_ticker }}",
       strategyMode: "{{ cfg.strategy_mode }}",
       probModel: "{{ cfg.prob_model }}",
+      autoSelectProfile: Number("{{ cfg.auto_select_profile or 0 }}") === 1,
+      lastAutoDecision: null,
       orderAction: "buy",
       orderInFlight: false,
       copilot: { ticker: null, yes_bid: null, yes_ask: null, no_bid: null, no_ask: null, close_time: null, orders: [] },
@@ -1390,37 +1453,33 @@
       const configs = {
         ok: {
           title: tr("Completado", "Success"),
-          toastCls: "bg-[#0B1E17]/95 border-emerald-500/45 text-emerald-100",
-          bannerCls: "bg-[#0B1E17] border-emerald-500/40 text-emerald-100",
-          inlineCls: "bg-emerald-500/10 border-emerald-500/35 text-emerald-100",
-          iconBg: "bg-emerald-500/20 text-emerald-300 border-emerald-400/35",
+          toneCls: "msg-tone-ok",
+          titleCls: "msg-title-ok",
+          iconCls: "msg-icon-ok",
           barBg: "bg-emerald-400",
           svg: '<path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5"/>',
         },
         err: {
           title: tr("Atención / Error", "Error"),
-          toastCls: "bg-[#220E15]/95 border-rose-500/45 text-rose-100",
-          bannerCls: "bg-[#220E15] border-rose-500/40 text-rose-100",
-          inlineCls: "bg-rose-500/10 border-rose-500/35 text-rose-100",
-          iconBg: "bg-rose-500/20 text-rose-300 border-rose-400/35",
+          toneCls: "msg-tone-err",
+          titleCls: "msg-title-err",
+          iconCls: "msg-icon-err",
           barBg: "bg-rose-400",
           svg: '<path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z"/>',
         },
         warn: {
           title: tr("Aviso", "Notice"),
-          toastCls: "bg-[#211A0C]/95 border-amber-500/45 text-amber-100",
-          bannerCls: "bg-[#211A0C] border-amber-500/40 text-amber-100",
-          inlineCls: "bg-amber-500/10 border-amber-500/35 text-amber-100",
-          iconBg: "bg-amber-500/20 text-amber-300 border-amber-400/35",
+          toneCls: "msg-tone-warn",
+          titleCls: "msg-title-warn",
+          iconCls: "msg-icon-warn",
           barBg: "bg-amber-400",
           svg: '<path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z"/>',
         },
         info: {
           title: tr("Información", "Info"),
-          toastCls: "bg-[#0D192D]/95 border-sky-500/45 text-sky-100",
-          bannerCls: "bg-[#0D192D] border-sky-500/40 text-sky-100",
-          inlineCls: "bg-sky-500/10 border-sky-500/35 text-sky-100",
-          iconBg: "bg-sky-500/20 text-sky-300 border-sky-400/35",
+          toneCls: "msg-tone-info",
+          titleCls: "msg-title-info",
+          iconCls: "msg-icon-info",
           barBg: "bg-sky-400",
           svg: '<path stroke-linecap="round" stroke-linejoin="round" d="M11.25 11.25l.041-.02a.75.75 0 011.063.852l-.708 2.836a.75.75 0 001.063.853l.041-.021M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-9-3.75h.008v.008H12V8.25z"/>',
         },
@@ -1435,17 +1494,17 @@
       const clean = tone === "err" ? sanitizeErrorText(msg) : String(msg ?? "");
       const title = customTitle || cfg.title;
       const duration = tone === "err" || tone === "warn" ? 7000 : 4500;
-      el.className = "fixed bottom-4 right-4 left-4 sm:left-auto z-50 sm:w-[390px] rounded-xl border p-3.5 shadow-2xl backdrop-blur-md transition-all duration-200 " + cfg.toastCls;
+      el.className = "msg-toast " + cfg.toneCls;
       el.innerHTML = `
         <div class="flex items-start gap-2.5">
-          <span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${cfg.iconBg}">
-            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">${cfg.svg}</svg>
+          <span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${cfg.iconCls}">
+            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4">${cfg.svg}</svg>
           </span>
           <div class="min-w-0 flex-1">
-            <div class="text-[11px] font-mono font-bold uppercase tracking-wider opacity-90">${esc(title)}</div>
-            <div class="text-xs leading-relaxed mt-0.5 break-words">${esc(clean)}</div>
+            <div class="text-[11px] font-mono font-bold uppercase tracking-wider ${cfg.titleCls}">${esc(title)}</div>
+            <div class="text-xs font-medium msg-body-text leading-relaxed mt-0.5 break-words">${esc(clean)}</div>
           </div>
-          <button type="button" onclick="document.getElementById('toastBar').classList.add('hidden')" class="h-6 w-6 shrink-0 rounded-md hover:bg-white/10 text-xs font-bold opacity-75 hover:opacity-100 cursor-pointer">✕</button>
+          <button type="button" onclick="document.getElementById('toastBar').classList.add('hidden')" class="h-6 w-6 shrink-0 rounded-md msg-close-btn text-xs font-bold cursor-pointer" aria-label="Cerrar">✕</button>
         </div>
       `;
       el.classList.remove("hidden");
@@ -1457,12 +1516,12 @@
       if (!el) return;
       const cfg = getToneConfig(tone);
       const clean = tone === "err" ? sanitizeErrorText(msg) : String(msg ?? "");
-      el.className = "rounded-lg border px-3 py-2 text-xs leading-snug flex items-start gap-2 " + cfg.inlineCls;
+      el.className = "msg-inline flex items-start gap-2.5 text-xs leading-snug " + cfg.toneCls;
       el.innerHTML = `
-        <span class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${cfg.iconBg} mt-0.5">
-          <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">${cfg.svg}</svg>
+        <span class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${cfg.iconCls} mt-0.5">
+          <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4">${cfg.svg}</svg>
         </span>
-        <span class="font-mono text-[11px] break-words flex-1">${esc(clean)}</span>
+        <span class="font-mono text-[11px] font-medium msg-body-text break-words flex-1">${esc(clean)}</span>
       `;
       el.classList.remove("hidden");
     }
@@ -1475,20 +1534,20 @@
       const durationMs = tone === "err" ? 8000 : 4500;
       const id = "flash_" + Date.now();
       fc.innerHTML = `
-        <div id="${id}" class="relative overflow-hidden rounded-xl border ${cfg.bannerCls} px-4 py-3 shadow-lg transition-all duration-300">
+        <div id="${id}" class="relative overflow-hidden msg-banner ${cfg.toneCls} transition-all duration-300">
           <div class="flex items-start justify-between gap-3">
             <div class="flex items-start gap-2.5 min-w-0">
-              <span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${cfg.iconBg}">
-                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">${cfg.svg}</svg>
+              <span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${cfg.iconCls}">
+                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4">${cfg.svg}</svg>
               </span>
               <div class="min-w-0">
-                <div class="text-[11px] font-mono font-bold uppercase tracking-wider opacity-90">${esc(cfg.title)}</div>
-                <div class="text-xs font-medium leading-relaxed mt-0.5 break-words">${esc(clean)}</div>
+                <div class="text-[11px] font-mono font-bold uppercase tracking-wider ${cfg.titleCls}">${esc(cfg.title)}</div>
+                <div class="text-xs font-semibold msg-body-text leading-relaxed mt-0.5 break-words">${esc(clean)}</div>
               </div>
             </div>
-            <button type="button" onclick="dismissTopFlash('${id}')" class="h-6 w-6 shrink-0 rounded-md hover:bg-white/10 text-xs font-bold opacity-75 hover:opacity-100 cursor-pointer" aria-label="Cerrar">✕</button>
+            <button type="button" onclick="dismissTopFlash('${id}')" class="h-6 w-6 shrink-0 rounded-md msg-close-btn text-xs font-bold cursor-pointer" aria-label="Cerrar">✕</button>
           </div>
-          <div class="absolute bottom-0 left-0 right-0 h-0.5 bg-white/10">
+          <div class="absolute bottom-0 left-0 right-0 h-1 bg-black/40">
             <div class="h-full ${cfg.barBg} flash-progress-bar" style="animation-duration: ${durationMs}ms;"></div>
           </div>
         </div>
@@ -1692,6 +1751,18 @@
           title: "Resting Orders in Book",
           body: "Lists all open limit orders resting on Kalshi. Edit price/quantity in-place via /amend, cancel individually, or cancel all at once.",
           tip: "Once a Maker order fills on Kalshi, it syncs automatically into your Trade History.",
+        },
+      },
+      auto_profile: {
+        es: {
+          title: "Selector Automático de Perfil según el Mercado",
+          body: "Evalúa en tiempo real 8 variables del mercado actual (tendencia macro 60m, volatilidad ATR, spread del libro Kalshi, extremos de RSI/Bollinger, volumen relativo, minutos restantes de la ronda y disponibilidad de IA) para elegir automáticamente el perfil óptimo: Ganar Ronda / IA+Quant en tendencias limpias, Maker Pro cuando el spread es amplio, Caza-Latigazos en rangos con extremos, Conservador en volatilidad extrema y Endgame Seguro en los últimos 2 minutos.",
+          tip: "Al activar 'Auto-Cambio Continuo', el bot se adapta solo entre operaciones (nunca a mitad de una posición abierta) y jamás modifica tus claves API, modo DEMO/LIVE ni topes diarios de capital.",
+        },
+        en: {
+          title: "Market-Adaptive Auto-Profile Selector",
+          body: "Scores 8 live market factors in real time (60m macro trend, ATR volatility, Kalshi book spread, RSI/Bollinger extremes, relative volume, round minutes remaining, and AI availability) to automatically pick the strongest profile: Round Winner / AI+Quant in clean trends, Maker Pro on wide spreads, Reversion in choppy extremes, Conservative under extreme volatility, and Safe Endgame in the final 2 minutes.",
+          tip: "When 'Continuous Auto-Switch' is ON, the bot adapts automatically between trades (never mid-position) and never alters your API keys, DEMO/LIVE mode, or daily spend caps.",
         },
       },
       ai_advisor: {
@@ -2030,6 +2101,19 @@
       "Guardar Configuración": "Save Configuration",
       "Entendido": "Got it",
       "Ayuda": "Help",
+      "Auto-Selector de Mercado": "Market Auto-Selector",
+      "Auto-Perfil Ahora": "Auto-Profile Now",
+      "Auto-Cambio: ON": "Auto-Switch: ON",
+      "Auto-Cambio: OFF": "Auto-Switch: OFF",
+      "Selector Automático de Perfil & Optimizador IA": "Auto-Profile Selector & AI Optimizer",
+      "Selecciona automáticamente el mejor perfil para el mercado actual": "Automatically select the best profile for the current market",
+      "Analiza al instante tendencia 60m, volatilidad ATR, spread del libro, RSI/Bollinger y fase de la ronda 15m para activar el perfil más rentable sin tocar tus límites de capital ni claves API.": "Instantly analyzes 60m trend, ATR volatility, Kalshi spread, RSI/Bollinger, and 15m round phase to activate the strongest profile without touching your capital caps or API keys.",
+      "Auto-Seleccionar Mejor Perfil": "Auto-Select Best Profile",
+      "Auto-Cambio Continuo: ON": "Continuous Auto-Switch: ON",
+      "Auto-Cambio Continuo: OFF": "Continuous Auto-Switch: OFF",
+      "Mejor Perfil Detectado:": "Best Profile Detected:",
+      "Aplicar Ahora": "Apply Now",
+      "Auto-Selector de Perfil según el Mercado": "Market-Adaptive Auto-Profile Selector",
     };
 
     const PLACEHOLDER_ES_TO_EN = {
@@ -2094,6 +2178,8 @@
       });
 
       updateAlertButtonsUi();
+      updateAutoProfileButtonsUi();
+      if (STATE.lastAutoDecision) renderAutoProfileSummary(STATE.lastAutoDecision, false);
       renderCustomPresets();
       if (STATE.live?.analysis) renderBotEngineVisual(STATE.live.analysis, STATE.live.cfg_limits, STATE.live.running);
       if (Array.isArray(STATE.live?.trades)) renderTradesTable(STATE.live.trades, STATE.live.mode || STATE.mode);
@@ -2935,6 +3021,179 @@
       }
     }
 
+    // ================= MARKET-ADAPTIVE AUTO-PROFILE SELECTOR =================
+
+    function updateAutoProfileButtonsUi() {
+      const on = Boolean(STATE.autoSelectProfile);
+      const cmdBtn = document.getElementById("btnCmdAutoToggle");
+      if (cmdBtn) {
+        cmdBtn.textContent = on ? tr("Auto-Cambio: ON", "Auto-Switch: ON") : tr("Auto-Cambio: OFF", "Auto-Switch: OFF");
+        cmdBtn.className =
+          "px-3 py-1.5 rounded-md border text-xs font-semibold transition-colors cursor-pointer " +
+          (on
+            ? "bg-emerald-500/20 border-emerald-400/50 text-emerald-200"
+            : "bg-white/[0.04] hover:bg-white/[0.09] border-white/15 text-slate-300");
+      }
+      const stratBtn = document.getElementById("btnStratAutoToggle");
+      if (stratBtn) {
+        stratBtn.textContent = on
+          ? tr("Auto-Cambio Continuo: ON", "Continuous Auto-Switch: ON")
+          : tr("Auto-Cambio Continuo: OFF", "Continuous Auto-Switch: OFF");
+        stratBtn.className =
+          "px-3.5 py-2.5 rounded-lg border text-xs font-bold transition-colors cursor-pointer " +
+          (on
+            ? "bg-emerald-500/20 border-emerald-400/50 text-emerald-200"
+            : "bg-white/[0.05] hover:bg-white/[0.1] border-white/15 text-slate-200");
+      }
+      const cfgSel = document.getElementById("cfg_auto_select_profile");
+      if (cfgSel) cfgSel.value = on ? "1" : "0";
+    }
+
+    function renderAutoProfileSummary(rec, showResultBox = false) {
+      if (!rec) return;
+      STATE.lastAutoDecision = rec;
+      const cond = STATE.lang === "en" ? (rec.market_condition_en || rec.market_condition_es) : rec.market_condition_es;
+      const reason = STATE.lang === "en" ? (rec.reason_en || rec.reason_es) : rec.reason_es;
+
+      const cCond = document.getElementById("cmdAutoCondition");
+      const cBest = document.getElementById("cmdAutoBestLabel");
+      const cConf = document.getElementById("cmdAutoConf");
+      const cReason = document.getElementById("cmdAutoReason");
+      if (cCond) cCond.textContent = cond || "--";
+      if (cBest) cBest.textContent = rec.label || rec.recommended_key;
+      if (cConf) cConf.textContent = `(${rec.confidence}%)`;
+      if (cReason) cReason.textContent = reason || "";
+
+      const box = document.getElementById("autoProfileResultBox");
+      if (box) {
+        const lblEl = document.getElementById("autoProfLabel");
+        const condEl = document.getElementById("autoProfCond");
+        const confEl = document.getElementById("autoProfConf");
+        const rsnEl = document.getElementById("autoProfReason");
+        const metEl = document.getElementById("autoProfMetrics");
+        const top3El = document.getElementById("autoProfTop3");
+        const applyBtn = document.getElementById("autoProfApplyBtn");
+
+        if (lblEl) lblEl.textContent = rec.label || rec.recommended_key;
+        if (condEl) condEl.textContent = cond || "--";
+        if (confEl) confEl.textContent = `${tr("Confianza", "Confidence")} ${rec.confidence}%`;
+        if (rsnEl) rsnEl.textContent = reason || "";
+
+        if (metEl && rec.metrics) {
+          const m = rec.metrics;
+          const sprTxt = m.spread_cents != null ? `${m.spread_cents}¢` : "--";
+          metEl.textContent = `${tr("Régimen", "Regime")}: ${m.regime} · Macro60m: ${m.macro_60m_score >= 0 ? "+" : ""}${m.macro_60m_score}% · ATR: ${Number(m.atr_pct || 0).toFixed(3)}% · Spread: ${sprTxt} · RSI: ${m.rsi} · ${tr("Falta", "Left")}: ${m.minutes_left}m`;
+        }
+
+        if (top3El && Array.isArray(rec.top_candidates)) {
+          top3El.innerHTML = rec.top_candidates
+            .map((c, idx) => {
+              const fit = STATE.lang === "en" ? (c.fit_en || c.fit_es) : c.fit_es;
+              const isFirst = idx === 0;
+              return `<div class="rounded-lg border ${isFirst ? "border-emerald-400/60 bg-[#063425]" : "border-white/15 bg-[#091815]"} p-2.5 space-y-1">
+                <div class="flex items-center justify-between gap-2 text-xs">
+                  <span class="font-bold text-white truncate">#${idx + 1} ${esc(c.label)}</span>
+                  <span class="font-mono text-[11px] font-bold ${isFirst ? "text-emerald-300" : "text-slate-300"} tabular-nums">${c.score}/100</span>
+                </div>
+                <p class="text-[11px] text-slate-200 leading-snug">${esc(fit)}</p>
+              </div>`;
+            })
+            .join("");
+        }
+
+        if (applyBtn) {
+          applyBtn.onclick = () => applyPresetNow(rec.recommended_key);
+        }
+
+        if (showResultBox) {
+          box.classList.remove("hidden");
+        }
+      }
+    }
+
+    async function runAutoSelectProfile(applyNow = true) {
+      const btn1 = document.getElementById("btnCmdAutoSelect");
+      const btn2 = document.getElementById("btnStratAutoSelect");
+      if (btn1) { btn1.disabled = true; btn1.textContent = tr("Evaluando...", "Evaluating..."); }
+      if (btn2) { btn2.disabled = true; btn2.textContent = tr("Evaluando mercado...", "Evaluating market..."); }
+      try {
+        const r = await fetch("/api/presets/auto-select", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ apply: applyNow }),
+        });
+        const j = await r.json();
+        if (!j.ok || !j.recommendation) {
+          showToast(j.error || tr("No se pudo evaluar el perfil automático.", "Could not evaluate auto-profile."), "err");
+          return;
+        }
+        const rec = j.recommendation;
+        renderAutoProfileSummary(rec, true);
+        if (j.config) {
+          STATE.strategyMode = j.config.strategy_mode;
+          STATE.probModel = j.config.prob_model;
+          syncFormFromConfig(j.config);
+          highlightActivePresetCard();
+          document.getElementById("hdrActiveStrat").textContent = `${j.config.strategy_mode} · ${j.config.prob_model}`;
+          document.getElementById("activeModelLabel").textContent = j.config.prob_model;
+        }
+        const cond = STATE.lang === "en" ? rec.market_condition_en : rec.market_condition_es;
+        showToast(
+          tr(
+            `Auto-Perfil activó "${rec.label}" para ${cond} (${rec.confidence}%).`,
+            `Auto-Profile activated "${rec.label}" for ${cond} (${rec.confidence}%).`
+          ),
+          "ok",
+          tr("Perfil Óptimo Aplicado", "Optimal Profile Applied")
+        );
+        pollLive();
+      } catch {
+        showToast(tr("Error de red calculando el perfil óptimo.", "Network error computing optimal profile."), "err");
+      } finally {
+        if (btn1) { btn1.disabled = false; btn1.textContent = tr("Auto-Perfil Ahora", "Auto-Profile Now"); }
+        if (btn2) { btn2.disabled = false; btn2.textContent = tr("Auto-Seleccionar Mejor Perfil", "Auto-Select Best Profile"); }
+      }
+    }
+
+    async function toggleAutoProfileMode() {
+      const nextEnabled = !STATE.autoSelectProfile;
+      try {
+        const r = await fetch("/api/bot/auto-profile", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: nextEnabled, apply_now: nextEnabled }),
+        });
+        const j = await r.json();
+        if (!j.ok) {
+          showToast(j.error || tr("Error cambiando modo Auto-Perfil", "Error toggling Auto-Profile mode"), "err");
+          return;
+        }
+        STATE.autoSelectProfile = Number(j.auto_select_profile || 0) === 1;
+        updateAutoProfileButtonsUi();
+        if (j.recommendation) renderAutoProfileSummary(j.recommendation, STATE.autoSelectProfile);
+        if (j.config) {
+          STATE.strategyMode = j.config.strategy_mode;
+          STATE.probModel = j.config.prob_model;
+          syncFormFromConfig(j.config);
+          highlightActivePresetCard();
+          document.getElementById("hdrActiveStrat").textContent = `${j.config.strategy_mode} · ${j.config.prob_model}`;
+          document.getElementById("activeModelLabel").textContent = j.config.prob_model;
+        }
+        showToast(
+          STATE.autoSelectProfile
+            ? tr(
+                `Auto-Cambio Continuo ACTIVADO. Perfil actual: "${j.recommendation?.label || STATE.strategyMode}".`,
+                `Continuous Auto-Switch ENABLED. Active profile: "${j.recommendation?.label || STATE.strategyMode}".`
+              )
+            : tr("Auto-Cambio Continuo DESACTIVADO (modo manual).", "Continuous Auto-Switch DISABLED (manual mode)."),
+          STATE.autoSelectProfile ? "ok" : "info"
+        );
+        pollLive();
+      } catch {
+        showToast(tr("Error de red actualizando Auto-Perfil", "Network error updating Auto-Profile"), "err");
+      }
+    }
+
     function syncFormFromConfig(c) {
       const fields = [
         "series_ticker", "strategy_mode", "prob_model", "min_edge_cents", "max_spread_cents", "min_price_cents",
@@ -2942,7 +3201,7 @@
         "contracts_per_trade", "use_kelly", "kelly_fraction", "min_atr_pct", "max_atr_pct",
         "max_trades_per_market", "reentry_cooldown_sec", "maker_entry", "maker_timeout_sec",
         "poll_interval_sec", "max_daily_spend_usd", "max_daily_loss_usd", "max_daily_profit_usd",
-        "ai_min_confidence", "trade_start_hour", "trade_end_hour",
+        "ai_min_confidence", "trade_start_hour", "trade_end_hour", "auto_select_profile",
       ];
       for (const f of fields) {
         const el = document.getElementById("cfg_" + f);
@@ -3802,6 +4061,13 @@
         if (j.mode) STATE.mode = j.mode;
         STATE.strategyMode = j.strategy_mode || STATE.strategyMode;
         STATE.probModel = j.prob_model || STATE.probModel;
+        if (j.auto_select_profile !== undefined) {
+          STATE.autoSelectProfile = Number(j.auto_select_profile || 0) === 1;
+          updateAutoProfileButtonsUi();
+        }
+        if (j.auto_profile_decision) {
+          renderAutoProfileSummary(j.auto_profile_decision, false);
+        }
 
         document.getElementById("startBotForm").classList.toggle("hidden", Boolean(j.running));
         document.getElementById("stopBotForm").classList.toggle("hidden", !Boolean(j.running));
@@ -3818,7 +4084,7 @@
         const pb = document.getElementById("pauseBanner");
         if (j.pause_reason) {
           setInlineNotice(pb, "warn", j.pause_reason);
-          pb.className = "mx-4 lg:mx-6 mt-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-100 flex items-center gap-2.5 shadow-md";
+          pb.className = "mx-4 lg:mx-6 mt-3 msg-banner msg-tone-warn text-xs flex items-center gap-2.5";
         } else {
           pb.classList.add("hidden");
         }
