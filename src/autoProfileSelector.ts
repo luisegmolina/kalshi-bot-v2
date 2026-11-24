@@ -121,7 +121,7 @@ export function detectActivePresetKey(cfg: Partial<BotConfig>): string | null {
 
   if (strat === "pro_context") {
     if (maker === 1) return "maker";
-    if (Number(cfg.use_kelly || 0) === 0 && Number(cfg.contracts_per_trade || 0) === 1 && Number(cfg.max_daily_spend_usd || 0) <= 20) {
+    if (Number(cfg.use_kelly || 0) === 0 && Number(cfg.max_price_cents || 76) <= 68 && Number(cfg.max_spread_cents || 5) <= 4) {
       return "micro";
     }
     if (Number(cfg.kelly_fraction || 0.25) <= 0.19 && Number(cfg.max_spread_cents || 5) <= 4) {
@@ -130,6 +130,17 @@ export function detectActivePresetKey(cfg: Partial<BotConfig>): string | null {
     if (model === "student_t_jumps") return "equilibrado";
   }
   return null;
+}
+
+/**
+ * Returns the relative exposure multiplier (0.5x .. 1.0x) associated with the active strategy profile
+ * so conservative/defensive profiles scale down USD size proportionally at ANY account balance ($20 to $100k+).
+ */
+export function getActiveProfileRiskMult(cfg: Partial<BotConfig>): number {
+  const key = detectActivePresetKey(cfg);
+  if (!key || !PRESETS_CFG[key]) return 1.0;
+  const m = Number(PRESETS_CFG[key].risk_mult);
+  return Number.isFinite(m) && m > 0 ? m : 1.0;
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -275,16 +286,20 @@ export function selectBestProfileForMarket(snapshot: AutoProfileMarketSnapshot):
     },
     micro: {
       score: 28,
-      fit_es: "Lote fijo de 1 contrato para cuentas pequeñas y control estricto de riesgo.",
-      fit_en: "Fixed 1-contract sizing for small accounts and tight risk control.",
+      fit_es: "Exposición reducida (0.5x de tu escala USD) y filtro estricto +8¢ EV para defensa de capital.",
+      fit_en: "Half exposure (0.5x of your USD capital scale) and strict +8¢ EV filter for capital defense.",
     },
   };
 
-  // 1. Small account safeguard
+  // 1. Small account safeguard (<$20) & High-Capital ($2,500+) fee/liquidity awareness
   if (balanceUsd !== null && balanceUsd > 0 && balanceUsd < 20) {
     scores.micro.score += 64;
-    scores.micro.fit_es = `Saldo bajo ($${balanceUsd.toFixed(2)}): protege tu cuenta operando 1 contrato fijo con +8¢ EV.`;
-    scores.micro.fit_en = `Small balance ($${balanceUsd.toFixed(2)}): protects equity using fixed 1-contract sizing with +8¢ EV.`;
+    scores.micro.fit_es = `Saldo bajo ($${balanceUsd.toFixed(2)}): protege tu cuenta operando tamaño mínimo controlado con +8¢ EV.`;
+    scores.micro.fit_en = `Small balance ($${balanceUsd.toFixed(2)}): protects equity using controlled minimum sizing with +8¢ EV.`;
+  } else if (balanceUsd !== null && balanceUsd >= 2500 && spread !== null && spread >= 3 && spread <= 7) {
+    scores.maker.score += 8;
+    scores.maker.fit_es = `Cuenta de alto capital ($${balanceUsd.toLocaleString("en-US", { maximumFractionDigits: 0 })}) con spread ${spread}¢: Limit Maker ahorra 75% en comisiones USD y evita barrer el libro.`;
+    scores.maker.fit_en = `High-capital account ($${balanceUsd.toLocaleString("en-US", { maximumFractionDigits: 0 })}) with ${spread}¢ spread: Limit Maker saves 75% in USD fees and avoids sweeping the book.`;
   }
 
   // 2. Endgame closing window

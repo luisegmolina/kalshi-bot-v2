@@ -68,6 +68,21 @@ import {
 import { VALID_PROB_MODELS, computeAllProbModels, type ProbModelKey } from "./src/probModels.js";
 import { classifyGeminiHttpStatus, formatGeminiErrorMessage, runGeminiMarketPrediction, runGeminiStrategyAdvisor, type AiMarketContext } from "./src/aiTrader.js";
 import {
+  CAPITAL_TIERS,
+  CAPITAL_TIER_KEYS,
+  computeDynamicPositionSize,
+  detectActiveCapitalTier,
+  extractCapitalTierPatch,
+  HARD_MAX_CONTRACTS_PER_ORDER,
+  HARD_MAX_ORDER_USD,
+  planLiquidityProtectedOrder,
+  VALID_LIQUIDITY_GUARD_MODES,
+  VALID_SIZING_MODES,
+  type LiquidityGuardMode,
+  type OrderbookLevelsLike,
+  type SizingMode,
+} from "./src/positionSizing.js";
+import {
   analyzeMarket,
   assetFromSeries,
   atrPctCalc,
@@ -1028,6 +1043,11 @@ app.get("/", (req, res) => {
     pay_whatsapp_url: (process.env.WHATSAPP_PAY_URL || "").trim(),
     presets_cfg: PRESETS_CFG,
     presets_json: JSON.stringify(PRESETS_CFG),
+    capital_tiers: CAPITAL_TIERS,
+    capital_tiers_json: JSON.stringify(CAPITAL_TIERS),
+    active_capital_tier: detectActiveCapitalTier(cfg),
+    hard_max_order_usd: HARD_MAX_ORDER_USD,
+    hard_max_contracts: HARD_MAX_CONTRACTS_PER_ORDER,
     custom_presets: listCustomPresets(user.id),
     custom_presets_json: JSON.stringify(listCustomPresets(user.id)),
     totp_enabled: getUserTotpState(user.id).enabled,
@@ -1036,7 +1056,36 @@ app.get("/", (req, res) => {
 
 app.get("/api/presets", (req, res) => {
   getCurrentUser(req);
-  res.json({ ok: true, keys: PRESET_KEYS, presets: PRESETS_CFG });
+  res.json({ ok: true, keys: PRESET_KEYS, presets: PRESETS_CFG, capital_tiers: CAPITAL_TIERS, capital_tier_keys: CAPITAL_TIER_KEYS });
+});
+
+app.post("/api/capital-tiers/apply", (req, res) => {
+  const user = getCurrentUser(req);
+  const tierKey = String(req.body?.tier_key || "").trim();
+  const patch = extractCapitalTierPatch(tierKey);
+  if (!Object.keys(patch).length) {
+    res.status(400).json({ ok: false, error: `Escala de capital desconocida: ${tierKey}` });
+    return;
+  }
+  const tier = CAPITAL_TIERS[tierKey as keyof typeof CAPITAL_TIERS];
+  saveConfig(patch, user.id);
+  COPILOT_CACHE.delete(user.id);
+  const b = botManager.getBot(user.id);
+  b.lastAnalysis = null;
+  logEvent(
+    "INFO",
+    `Escala de capital aplicada: ${tier.label_es} (${tier.order_size_pct}% saldo con Kelly · Tope $${tier.max_order_usd}/orden · Pérdida máx. $${tier.max_daily_loss_usd}/día). Estrategia intacta.`,
+    user.id
+  );
+  recordAudit(user.id, user.email, "CAPITAL_TIER_APPLY", tierKey, `${tier.label_es} (${tier.summary_es})`, clientIp(req));
+  const updated = getConfig(user.id);
+  res.json({
+    ok: true,
+    tier_key: tierKey,
+    label: tier.label_es,
+    active_capital_tier: detectActiveCapitalTier(updated),
+    config: updated,
+  });
 });
 
 app.get("/api/custom-presets", (req, res) => {
@@ -1103,37 +1152,18 @@ app.post("/api/presets/apply", (req, res) => {
     res.status(400).json({ ok: false, error: `Perfil desconocido: ${key}` });
     return;
   }
-  const patch: Partial<BotConfig> = {
-    strategy_mode: preset.strategy_mode,
-    prob_model: VALID_PROB_MODELS.has(preset.prob_model) ? preset.prob_model : "ensemble",
-    min_edge_cents: preset.min_edge_cents,
-    max_spread_cents: preset.max_spread_cents,
-    min_price_cents: preset.min_price_cents,
-    max_price_cents: preset.max_price_cents,
-    min_minutes_left: preset.min_minutes_left,
-    max_minutes_left: preset.max_minutes_left,
-    tp_cents: preset.tp_cents,
-    sl_cents: preset.sl_cents,
-    contracts_per_trade: preset.contracts_per_trade,
-    use_kelly: preset.use_kelly,
-    kelly_fraction: preset.kelly_fraction,
-    min_atr_pct: preset.min_atr_pct,
-    max_atr_pct: preset.max_atr_pct,
-    max_trades_per_market: preset.max_trades_per_market,
-    reentry_cooldown_sec: preset.reentry_cooldown_sec,
-    maker_entry: preset.maker_entry,
-    maker_timeout_sec: preset.maker_timeout_sec,
-    poll_interval_sec: Math.max(1, Math.trunc(preset.poll_interval_sec)),
-    max_daily_loss_usd: preset.max_daily_loss_usd,
-    max_daily_profit_usd: preset.max_daily_profit_usd,
-    ai_min_confidence: preset.ai_min_confidence ?? 65,
-  };
+  // Strategy-only patch: NEVER overwrites user's capital scale, sizing_mode, order_size_pct/usd, max_order_usd, contracts_per_trade, or daily limits!
+  const patch = extractAdaptivePresetPatch(key);
   saveConfig(patch, user.id);
   COPILOT_CACHE.delete(user.id);
   const b = botManager.getBot(user.id);
   b.lastAnalysis = null;
-  logEvent("INFO", `Perfil aplicado: ${preset.label} (${preset.strategy_mode} · ${preset.prob_model} · Edge ${preset.min_edge_cents}¢ · TP ${preset.tp_cents}¢ / SL ${preset.sl_cents}¢)`, user.id);
-  recordAudit(user.id, user.email, "PRESET_APPLY", key, `${preset.label} (${preset.strategy_mode} · ${preset.prob_model})`, clientIp(req));
+  logEvent(
+    "INFO",
+    `Estrategia aplicada: ${preset.label} (${preset.strategy_mode} · ${preset.prob_model} · Edge ${preset.min_edge_cents}¢ · TP ${preset.tp_cents}¢ / SL ${preset.sl_cents}¢) — Capital y límites conservados.`,
+    user.id
+  );
+  recordAudit(user.id, user.email, "PRESET_APPLY", key, `${preset.label} (${preset.strategy_mode} · ${preset.prob_model}, capital intacto)`, clientIp(req));
   res.json({ ok: true, preset_key: key, label: preset.label, config: getConfig(user.id) });
 });
 
@@ -1400,6 +1430,7 @@ app.get("/api/live", async (req, res) => {
     analysis: liveAnalysis,
     auto_select_profile: Number(cfg.auto_select_profile || 0),
     active_preset_key: detectActivePresetKey(cfg),
+    active_capital_tier: detectActiveCapitalTier(cfg),
     auto_profile_decision: autoProfileDecision,
     today_spend: getTodaySpend(cfg.mode, uid),
     trades: getRecentTrades(60, uid, cfg.mode),
@@ -1446,7 +1477,15 @@ app.get("/api/live", async (req, res) => {
       min_price_cents: Number(cfg.min_price_cents ?? 22),
       max_price_cents: Number(cfg.max_price_cents ?? 78),
       max_daily_spend_usd: Number(cfg.max_daily_spend_usd ?? 100),
-      contracts_per_trade: Number(cfg.contracts_per_trade ?? 1),
+      contracts_per_trade: Number(cfg.contracts_per_trade ?? 3),
+      sizing_mode: cfg.sizing_mode || "pct_balance",
+      order_size_pct: Number(cfg.order_size_pct ?? 4),
+      order_size_usd: Number(cfg.order_size_usd ?? 100),
+      max_order_usd: Number(cfg.max_order_usd ?? HARD_MAX_ORDER_USD),
+      liquidity_guard_mode: cfg.liquidity_guard_mode || "maker_overflow",
+      max_book_impact_cents: Number(cfg.max_book_impact_cents ?? 1),
+      hard_max_order_usd: HARD_MAX_ORDER_USD,
+      hard_max_contracts: HARD_MAX_CONTRACTS_PER_ORDER,
     },
   });
 });
@@ -1488,6 +1527,20 @@ app.post("/config", (req, res) => {
   const rawProbModel = String(b.prob_model || "ensemble").trim() as ProbModelKey;
   const prob_model: ProbModelKey = VALID_PROB_MODELS.has(rawProbModel) ? rawProbModel : "ensemble";
   const ai_min_confidence = Number(b.ai_min_confidence ?? 65);
+  const current = getConfig(user.id);
+  const rawSizingMode = String(b.sizing_mode ?? current.sizing_mode ?? "pct_balance").trim();
+  const sizing_mode: SizingMode = VALID_SIZING_MODES.has(rawSizingMode as SizingMode) ? (rawSizingMode as SizingMode) : "pct_balance";
+  const order_size_pct = Number(b.order_size_pct ?? current.order_size_pct ?? 4.0);
+  const order_size_usd = Number(b.order_size_usd ?? current.order_size_usd ?? 100.0);
+  const max_order_usd = Number(b.max_order_usd ?? current.max_order_usd ?? HARD_MAX_ORDER_USD);
+  const rawLiqGuard = String(b.liquidity_guard_mode ?? current.liquidity_guard_mode ?? "maker_overflow").trim();
+  const liquidity_guard_mode: LiquidityGuardMode = VALID_LIQUIDITY_GUARD_MODES.has(rawLiqGuard as LiquidityGuardMode)
+    ? (rawLiqGuard as LiquidityGuardMode)
+    : "maker_overflow";
+  const max_book_impact_cents = Number(b.max_book_impact_cents ?? current.max_book_impact_cents ?? 1);
+
+  const multi_series_scan = Number(b.multi_series_scan ?? current.multi_series_scan ?? 0) ? 1 : 0;
+  const max_total_open_positions = Math.trunc(Number(b.max_total_open_positions ?? current.max_total_open_positions ?? 2));
 
   if (mode !== "demo" && mode !== "live") throw new HttpError(422, "Modo inválido.");
   if (side !== "yes" && side !== "no") throw new HttpError(422, "Lado fijo inválido (usa yes o no).");
@@ -1519,12 +1572,19 @@ app.post("/config", (req, res) => {
     max_daily_loss_usd,
     max_daily_profit_usd,
     ai_min_confidence,
+    multi_series_scan,
+    max_total_open_positions,
+    sizing_mode,
+    order_size_pct,
+    order_size_usd,
+    max_order_usd,
+    liquidity_guard_mode,
+    max_book_impact_cents,
   });
   if (configValidationErr) {
     throw new HttpError(422, configValidationErr);
   }
 
-  const current = getConfig(user.id);
   const totpCfgState = getUserTotpState(user.id);
   if (current.mode !== "live" && mode === "live" && totpCfgState.enabled) {
     const codeLive = String(b.totp_code_live || "").trim();
@@ -1535,11 +1595,6 @@ app.post("/config", (req, res) => {
       );
     }
   }
-  const multi_series_scan = Number(b.multi_series_scan ?? current.multi_series_scan ?? 0) ? 1 : 0;
-  const max_total_open_positions = Math.max(
-    1,
-    Math.min(4, Math.trunc(Number(b.max_total_open_positions ?? current.max_total_open_positions ?? 2)))
-  );
   const rawNtfy = String(b.ntfy_topic ?? current.ntfy_topic ?? "").trim();
   const cleanNtfy = rawNtfy === "" ? "" : /^[a-zA-Z0-9_-]{3,64}$/.test(rawNtfy) ? rawNtfy : current.ntfy_topic || "";
   saveConfig(
@@ -1582,6 +1637,12 @@ app.post("/config", (req, res) => {
       auto_select_profile: Number(b.auto_select_profile ?? current.auto_select_profile ?? 0) ? 1 : 0,
       multi_series_scan,
       max_total_open_positions,
+      sizing_mode,
+      order_size_pct,
+      order_size_usd,
+      max_order_usd,
+      liquidity_guard_mode,
+      max_book_impact_cents: Math.trunc(max_book_impact_cents),
     },
     user.id
   );
@@ -2460,7 +2521,10 @@ app.post("/api/manual/order", async (req, res) => {
       res.status(400).json({ ok: false, error: "Tipo de orden inválido (ioc/limit)." });
       return;
     }
-    const contracts = Math.max(1, Math.min(100, Math.trunc(Number(body.contracts || 1))));
+    const rawUsdAmount = body.usd_amount !== undefined && body.usd_amount !== null && String(body.usd_amount).trim() !== ""
+      ? Number(body.usd_amount)
+      : null;
+    const requestedContracts = Math.max(1, Math.min(HARD_MAX_CONTRACTS_PER_ORDER, Math.trunc(Number(body.contracts || 1))));
     const limitCentsRaw = body.limit_cents;
     const hasExplicitPrice = limitCentsRaw !== undefined && limitCentsRaw !== null && String(limitCentsRaw).trim() !== "";
     const slippageCents = Math.max(0, Math.min(10, Math.trunc(Number(body.slippage_cents || 0))));
@@ -2494,6 +2558,7 @@ app.post("/api/manual/order", async (req, res) => {
 
     let price: number | null = null;
     let bal: number | null = null;
+    let latestObSummary: OrderbookLevelsLike | null = client.getCachedOrderbookSummary(ticker, 400);
 
     if (orderType === "limit" && hasExplicitPrice) {
       // 1-RTT Fast Path for Limit Maker with explicit price
@@ -2521,6 +2586,7 @@ app.post("/api/manual/order", async (req, res) => {
         bal = balFetched;
         obS = KalshiClient.parseOrderbookSummary(rawOb, 3);
       }
+      latestObSummary = obS;
       const rawMd = botInst.lastMarketData || {};
       const botMd = rawMd.ticker === ticker ? rawMd : {};
       const bestYesBid = obS.yes_bid ?? botMd.yes_bid ?? (mkt ? centsFromMarket(mkt, "yes_bid", "yes_bid_dollars") : null);
@@ -2551,8 +2617,22 @@ app.post("/api/manual/order", async (req, res) => {
       return;
     }
 
+    const maxOrderUsdAllowed = Math.min(HARD_MAX_ORDER_USD, Math.max(1, Number(cfg.max_order_usd ?? HARD_MAX_ORDER_USD)));
+    let contracts = requestedContracts;
+    if (rawUsdAmount !== null && Number.isFinite(rawUsdAmount) && rawUsdAmount > 0) {
+      const clampedUsd = Math.min(rawUsdAmount, maxOrderUsdAllowed);
+      contracts = Math.max(1, Math.min(HARD_MAX_CONTRACTS_PER_ORDER, Math.floor(clampedUsd / (price / 100))));
+    }
+
     const estCost = (price / 100) * contracts;
     if (action === "buy") {
+      if (estCost > maxOrderUsdAllowed + 0.01) {
+        res.status(400).json({
+          ok: false,
+          error: `Orden de $${estCost.toFixed(2)} excede tu tope de seguridad por operación ($${maxOrderUsdAllowed.toFixed(2)}). Ajusta tu escala de capital si deseas elevarlo hasta $${HARD_MAX_ORDER_USD}.`,
+        });
+        return;
+      }
       if (bal !== null && estCost > bal * 0.95) {
         res.status(400).json({ ok: false, error: `Saldo insuficiente ($${bal.toFixed(2)}) para esta orden ($${estCost.toFixed(2)}).` });
         return;
@@ -2568,20 +2648,93 @@ app.post("/api/manual/order", async (req, res) => {
       }
     }
 
-    const orderRes = await client.placeOrderFast({
-      ticker,
-      side,
-      action,
-      count: contracts,
-      priceCents: price,
-      orderType,
-      reduceOnly: action === "sell" && orderType === "ioc",
-      postOnly: postOnly && orderType === "limit",
-      slippageCents,
-    });
+    let orderRes: any = { order_id: "", client_order_id: "", filled: 0, avg_price_cents: price, latency_ms: 0 };
+    let filled = 0;
+    let makerOverflowOrderId: string | null = null;
+    let makerOverflowContracts = 0;
+    let makerOverflowPriceCents: number | null = null;
 
-    const filled = orderRes.filled;
-    if (orderType !== "limit" && filled <= 0) {
+    if (action === "buy" && orderType === "ioc" && !hasExplicitPrice && body.bypass_liquidity_guard !== true) {
+      const liqPlan = planLiquidityProtectedOrder({
+        desiredContracts: contracts,
+        side,
+        targetAskCents: price,
+        orderbook: latestObSummary,
+        guardMode: (cfg.liquidity_guard_mode || "maker_overflow") as LiquidityGuardMode,
+        maxBookImpactCents: Math.trunc(Number(cfg.max_book_impact_cents ?? 1)),
+      });
+      if (liqPlan.iocContracts > 0) {
+        orderRes = await client.placeOrderFast({
+          ticker,
+          side,
+          action,
+          count: liqPlan.iocContracts,
+          priceCents: liqPlan.iocPriceCents,
+          orderType: "ioc",
+          slippageCents,
+        });
+        filled = orderRes.filled;
+        if (filled > 0) {
+          price = orderRes.avg_price_cents || liqPlan.iocPriceCents;
+        }
+      }
+      const remForMaker =
+        liqPlan.guardMode === "maker_overflow" && liqPlan.wasProtected ? Math.max(0, contracts - filled) : liqPlan.makerContracts;
+      if (remForMaker > 0 && liqPlan.guardMode === "maker_overflow") {
+        try {
+          const mRes = await client
+            .placeOrderFast({
+              ticker,
+              side,
+              action: "buy",
+              count: remForMaker,
+              priceCents: liqPlan.makerPriceCents,
+              orderType: "limit",
+              postOnly: true,
+            })
+            .catch(async () =>
+              client.placeOrderFast({
+                ticker,
+                side,
+                action: "buy",
+                count: remForMaker,
+                priceCents: liqPlan.makerPriceCents,
+                orderType: "limit",
+                postOnly: false,
+              })
+            );
+          if (mRes.filled > 0) filled += mRes.filled;
+          makerOverflowOrderId = mRes.order_id || null;
+          makerOverflowContracts = Math.max(0, remForMaker - (mRes.filled || 0));
+          makerOverflowPriceCents = liqPlan.makerPriceCents;
+          if (!orderRes.order_id && mRes.order_id) {
+            orderRes = mRes;
+          }
+          logEvent(
+            "INFO",
+            `Protección anti-barrido manual en ${ticker}: ${filled}x IOC + ${makerOverflowContracts}x Limit Maker @ ${liqPlan.makerPriceCents}¢.`,
+            user.id
+          );
+        } catch (mErr: any) {
+          logEvent("WARN", `Remanente Limit Maker manual falló: ${formatKalshiErrorMessage(mErr)}`, user.id);
+        }
+      }
+    } else {
+      orderRes = await client.placeOrderFast({
+        ticker,
+        side,
+        action,
+        count: contracts,
+        priceCents: price,
+        orderType,
+        reduceOnly: action === "sell" && orderType === "ioc",
+        postOnly: postOnly && orderType === "limit",
+        slippageCents,
+      });
+      filled = orderRes.filled;
+    }
+
+    if (orderType !== "limit" && filled <= 0 && !makerOverflowOrderId) {
       res.status(400).json({
         ok: false,
         error: `Orden IOC (${action.toUpperCase()}) no llenada en ${ticker} @ ${price}¢.`,
@@ -2699,6 +2852,9 @@ app.post("/api/manual/order", async (req, res) => {
       price_cents: price,
       contracts,
       filled,
+      maker_overflow_order_id: makerOverflowOrderId,
+      maker_overflow_contracts: makerOverflowContracts,
+      maker_overflow_price_cents: makerOverflowPriceCents,
       tp_cents: tpPlaced,
       cost_usd: Number(((filled * price) / 100).toFixed(2)),
       pnl_usd: pnlUsdOut,
@@ -2724,7 +2880,7 @@ app.post("/api/manual/amend-order", async (req, res) => {
   const side = String(body.side || "yes").toLowerCase() as "yes" | "no";
   const action = String(body.action || "buy").toLowerCase() as "buy" | "sell";
   const priceCents = Math.trunc(Number(body.price_cents || 0));
-  const contracts = Math.max(1, Math.min(100, Math.trunc(Number(body.contracts || 1))));
+  const contracts = Math.max(1, Math.min(HARD_MAX_CONTRACTS_PER_ORDER, Math.trunc(Number(body.contracts || 1))));
   const filledCount = Math.max(0, Math.trunc(Number(body.filled_count || 0)));
   const clientOrderId = body.client_order_id ? String(body.client_order_id).trim() : undefined;
   const exchangeIndex =
@@ -3355,11 +3511,21 @@ app.post("/api/ai/trade", async (req, res) => {
     const todayLossAi = getTodaySpend(cfg.mode, user.id);
     const remainingDaily = maxDailyCapAi > 0 ? Math.max(0, maxDailyCapAi - todayLossAi) : 1_000_000;
     const chosenProb = side === "yes" ? prediction.fair_prob_yes : 1 - prediction.fair_prob_yes;
-    const baseCt = Math.max(1, Math.trunc(Number(cfg.contracts_per_trade ?? 1)));
-    const kellyCt = Number(cfg.use_kelly ?? 1)
-      ? computeKellyContracts(chosenProb, execAskAi, bal || 0, Number(cfg.kelly_fraction ?? 0.25), baseCt, maxDailyCapAi > 0 ? maxDailyCapAi : 1000, remainingDaily)
-      : baseCt;
-    const qty = Math.max(1, Math.min(100, Math.round(kellyCt * prediction.suggested_contracts_mult)));
+    const aiSizing = computeDynamicPositionSize({
+      sizingMode: (cfg.sizing_mode || "pct_balance") as SizingMode,
+      orderSizePct: Number(cfg.order_size_pct ?? 4),
+      orderSizeUsd: Number(cfg.order_size_usd ?? 100),
+      contractsPerTrade: Math.max(1, Math.min(HARD_MAX_CONTRACTS_PER_ORDER, Math.trunc(Number(cfg.contracts_per_trade ?? 3)))),
+      maxOrderUsd: Math.min(HARD_MAX_ORDER_USD, Math.max(1, Number(cfg.max_order_usd ?? HARD_MAX_ORDER_USD))),
+      useKelly: Boolean(Number(cfg.use_kelly ?? 1)),
+      kellyFraction: Number(cfg.kelly_fraction ?? 0.25),
+      fairProb: chosenProb,
+      priceCents: execAskAi,
+      balanceUsd: bal,
+      remainingDailyUsd: remainingDaily,
+      aiContractsMult: prediction.suggested_contracts_mult,
+    });
+    const qty = Math.max(1, aiSizing.contracts);
     const estCost = ((qty * execAskAi) / 100) + (qty * kalshiTakerFeeCents(execAskAi)) / 100;
 
     if (maxDailyCapAi > 0 && todayLossAi >= maxDailyCapAi) {
@@ -3381,22 +3547,71 @@ app.post("/api/ai/trade", async (req, res) => {
       return;
     }
 
-    const tOrder = Date.now();
-    const orderRes = await client.placeOrderFast({
-      ticker: ctx.ticker,
+    const liqPlanAi = planLiquidityProtectedOrder({
+      desiredContracts: qty,
       side,
-      action: "buy",
-      count: qty,
-      priceCents: execAskAi,
-      orderType: "ioc",
+      targetAskCents: execAskAi,
+      orderbook: freshObAiS,
+      guardMode: (cfg.liquidity_guard_mode || "maker_overflow") as LiquidityGuardMode,
+      maxBookImpactCents: Math.trunc(Number(cfg.max_book_impact_cents ?? 1)),
     });
-    const filled = orderRes.filled;
+    const tOrder = Date.now();
+    let orderRes: any = { order_id: "", client_order_id: "", filled: 0, avg_price_cents: execAskAi, latency_ms: 0 };
+    let filled = 0;
+    if (liqPlanAi.iocContracts > 0) {
+      orderRes = await client.placeOrderFast({
+        ticker: ctx.ticker,
+        side,
+        action: "buy",
+        count: liqPlanAi.iocContracts,
+        priceCents: liqPlanAi.iocPriceCents,
+        orderType: "ioc",
+      });
+      filled = orderRes.filled;
+    }
+    const aiMakerOverflow =
+      liqPlanAi.guardMode === "maker_overflow" && liqPlanAi.wasProtected
+        ? Math.max(0, qty - filled)
+        : liqPlanAi.makerContracts;
+    if (aiMakerOverflow > 0 && liqPlanAi.guardMode === "maker_overflow") {
+      try {
+        const mRes = await client
+          .placeOrderFast({
+            ticker: ctx.ticker,
+            side,
+            action: "buy",
+            count: aiMakerOverflow,
+            priceCents: liqPlanAi.makerPriceCents,
+            orderType: "limit",
+            postOnly: true,
+          })
+          .catch(async () =>
+            client.placeOrderFast({
+              ticker: ctx.ticker,
+              side,
+              action: "buy",
+              count: aiMakerOverflow,
+              priceCents: liqPlanAi.makerPriceCents,
+              orderType: "limit",
+              postOnly: false,
+            })
+          );
+        if (mRes.filled > 0) filled += mRes.filled;
+        logEvent(
+          "INFO",
+          `IA anti-barrido en ${ctx.ticker}: ${filled}x IOC + ${Math.max(0, aiMakerOverflow - (mRes.filled || 0))}x Limit Maker @ ${liqPlanAi.makerPriceCents}¢.`,
+          user.id
+        );
+      } catch {
+        // Best-effort overflow maker leg
+      }
+    }
     if (filled <= 0) {
       res.json({
         ok: false,
         executed: false,
         prediction,
-        error: `Orden IA IOC no llenada en ${ctx.ticker} @ ${askPx}¢ (${orderRes.latency_ms}ms).`,
+        error: `Orden IA IOC no llenada en ${ctx.ticker} @ ${execAskAi}¢ (${orderRes.latency_ms}ms).`,
       });
       return;
     }
@@ -3499,9 +3714,17 @@ app.post("/api/backtest", async (req, res) => {
     return;
   }
   const hours = Math.max(4, Math.min(48, Math.trunc(Number(req.body?.hours || 24))));
-  const fixedCt = Math.max(0, Math.min(10, Math.trunc(Number(req.body?.contracts ?? 1))));
+  const rawUsdPerTrade = req.body?.usd_per_trade !== undefined ? Number(req.body.usd_per_trade) : 0;
+  const usdPerTrade =
+    rawUsdPerTrade === -1
+      ? -1
+      : Number.isFinite(rawUsdPerTrade) && rawUsdPerTrade > 0
+      ? Math.min(HARD_MAX_ORDER_USD, rawUsdPerTrade)
+      : 0;
+  const fixedCt = Math.max(0, Math.min(HARD_MAX_CONTRACTS_PER_ORDER, Math.trunc(Number(req.body?.contracts ?? 1))));
   try {
-    const result = await runPresetsBacktest(series, cfg, hours, fixedCt);
+    const liveBal = botManager.getBot(user.id).lastBalance;
+    const result = await runPresetsBacktest(series, cfg, hours, fixedCt, usdPerTrade, liveBal);
     res.json(result);
   } catch (e: any) {
     res.status(400).json({ ok: false, error: e?.message || String(e) });

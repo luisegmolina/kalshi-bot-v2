@@ -16,6 +16,8 @@ import {
 } from "./marketAnalyzer.js";
 import { computeAllProbModels } from "./probModels.js";
 import { PRESETS_CFG, calcExitProtectionLevels } from "./presets.js";
+import { extractAdaptivePresetPatch, getActiveProfileRiskMult } from "./autoProfileSelector.js";
+import { computeDynamicPositionSize, HARD_MAX_CONTRACTS_PER_ORDER, HARD_MAX_ORDER_USD, type SizingMode } from "./positionSizing.js";
 
 export { PRESETS_CFG };
 
@@ -408,18 +410,38 @@ function evaluateSignalSync(
     return ["wait", 0, 0, 0];
   }
 
-  const baseCt = Math.trunc(Number(cfg.contracts_per_trade ?? 1));
-  const ct = Number(cfg.use_kelly ?? 0)
-    ? computeKellyContracts(
-        chosenProb,
-        chosenAsk,
-        balanceUsd,
-        Number(cfg.kelly_fraction ?? 0.25),
-        baseCt,
-        Number(cfg.max_daily_spend_usd ?? 25),
-        remainingDailyUsd
-      )
-    : baseCt;
+  const baseCt = Math.max(1, Math.min(HARD_MAX_CONTRACTS_PER_ORDER, Math.trunc(Number(cfg.contracts_per_trade ?? 1))));
+  const sizingModeCfg = (cfg.sizing_mode || "contracts") as SizingMode;
+  let ct: number;
+  if (sizingModeCfg === "pct_balance" || sizingModeCfg === "usd") {
+    const dyn = computeDynamicPositionSize({
+      sizingMode: sizingModeCfg,
+      orderSizePct: Number(cfg.order_size_pct ?? 4),
+      orderSizeUsd: Number(cfg.order_size_usd ?? 100),
+      contractsPerTrade: baseCt,
+      maxOrderUsd: Number(cfg.max_order_usd ?? HARD_MAX_ORDER_USD),
+      useKelly: Boolean(Number(cfg.use_kelly ?? 0)),
+      kellyFraction: Number(cfg.kelly_fraction ?? 0.25),
+      fairProb: chosenProb,
+      priceCents: chosenAsk,
+      balanceUsd,
+      remainingDailyUsd,
+      profileRiskMult: getActiveProfileRiskMult(cfg),
+    });
+    ct = dyn.contracts;
+  } else {
+    ct = Number(cfg.use_kelly ?? 0)
+      ? computeKellyContracts(
+          chosenProb,
+          chosenAsk,
+          balanceUsd,
+          Number(cfg.kelly_fraction ?? 0.25),
+          baseCt,
+          Number(cfg.max_daily_spend_usd ?? 25),
+          remainingDailyUsd
+        )
+      : baseCt;
+  }
 
   const [tpEff, slEff] =
     strategy === "smart_15m_automaton"
@@ -432,6 +454,7 @@ function evaluateSignalSync(
 export function simulatePreset(candles: HistCandle[], cfg: Partial<BotConfig>, fixedContracts = 1, startBalance = 100.0) {
   const simCfg: Partial<BotConfig> = { ...cfg };
   if (fixedContracts && fixedContracts > 0) {
+    simCfg.sizing_mode = "contracts";
     simCfg.contracts_per_trade = Math.trunc(fixedContracts);
     simCfg.use_kelly = 0;
   }
@@ -709,11 +732,58 @@ export async function runPresetsBacktest(
   seriesTicker: string,
   userCfg: BotConfig,
   hours = 24,
-  fixedContracts = 1
+  fixedContracts = 1,
+  usdPerTrade = 0,
+  liveBalanceUsd: number | null = null
 ) {
   const [asset, candles] = await fetchHistory1m(seriesTicker, hours);
   const rows: any[] = [];
-  const curRes = simulatePreset(candles, userCfg, fixedContracts);
+
+  // Determine simulation bankroll & capital scale:
+  // - usdPerTrade === -1 => use user's real active Capital Scale & balance
+  // - usdPerTrade > 0    => simulate explicit USD ticket per trade ($25 .. $25,000) with matching bankroll & daily caps
+  // - else               => fixed contracts mode
+  let baseSimCfg: Partial<BotConfig> = { ...userCfg };
+  let simFixedContracts = fixedContracts;
+  let simStartBalance = Math.max(100, Number(liveBalanceUsd || 0));
+
+  if (usdPerTrade === -1) {
+    simFixedContracts = 0;
+    const estOrderUsd =
+      userCfg.sizing_mode === "usd"
+        ? Number(userCfg.order_size_usd || 100)
+        : userCfg.sizing_mode === "pct_balance"
+        ? Math.max(25, (simStartBalance > 0 ? simStartBalance : 1000) * (Number(userCfg.order_size_pct || 4) / 100))
+        : Math.max(10, Number(userCfg.contracts_per_trade || 3) * 0.5);
+    if (!liveBalanceUsd || liveBalanceUsd <= 0) {
+      simStartBalance = Math.max(1000, estOrderUsd * 25);
+    }
+  } else if (usdPerTrade > 0) {
+    simFixedContracts = 0;
+    const cleanUsd = Math.max(1, Math.min(HARD_MAX_ORDER_USD, Number(usdPerTrade)));
+    simStartBalance = Math.max(cleanUsd * 20, 500);
+    baseSimCfg = {
+      ...userCfg,
+      sizing_mode: "usd",
+      order_size_usd: cleanUsd,
+      max_order_usd: Math.max(cleanUsd, Number(userCfg.max_order_usd || HARD_MAX_ORDER_USD)),
+      use_kelly: 0,
+      max_daily_spend_usd: cleanUsd * 8,
+      max_daily_loss_usd: cleanUsd * 8,
+      max_daily_profit_usd: 0,
+    };
+  } else {
+    const cleanCt = Math.max(1, Math.min(HARD_MAX_CONTRACTS_PER_ORDER, Math.trunc(fixedContracts || 1)));
+    simFixedContracts = cleanCt;
+    simStartBalance = Math.max(100, cleanCt * 20);
+    baseSimCfg = {
+      ...userCfg,
+      max_daily_spend_usd: Math.max(Number(userCfg.max_daily_spend_usd || 100), cleanCt * 8),
+      max_daily_loss_usd: Math.max(Number(userCfg.max_daily_loss_usd || 20), cleanCt * 8),
+    };
+  }
+
+  const curRes = simulatePreset(candles, baseSimCfg, simFixedContracts, simStartBalance);
   rows.push({
     key: "current",
     label: "Tu Config Actual",
@@ -723,7 +793,15 @@ export async function runPresetsBacktest(
   });
   for (const [key, pcfg] of Object.entries(PRESETS_CFG)) {
     const modelToUse = pcfg.prob_model || userCfg.prob_model || "ensemble";
-    const res = simulatePreset(candles, { ...pcfg, prob_model: modelToUse }, fixedContracts);
+    const stratPatch = extractAdaptivePresetPatch(key);
+    const mergedPresetSim: Partial<BotConfig> = {
+      ...baseSimCfg,
+      ...stratPatch,
+      prob_model: modelToUse,
+      // When user explicitly selected fixed USD ticket (e.g. $500/trade), evaluate pure ticket without Kelly zeroing
+      use_kelly: usdPerTrade > 0 ? 0 : (stratPatch.use_kelly ?? baseSimCfg.use_kelly ?? 1),
+    };
+    const res = simulatePreset(candles, mergedPresetSim, simFixedContracts, simStartBalance);
     rows.push({
       key,
       label: pcfg.label,
@@ -741,7 +819,9 @@ export async function runPresetsBacktest(
     series_ticker: seriesTicker.toUpperCase(),
     prob_model: userCfg.prob_model || "ensemble",
     hours: Math.trunc(hours),
-    fixed_contracts: Math.trunc(fixedContracts),
+    fixed_contracts: Math.trunc(simFixedContracts),
+    usd_per_trade: usdPerTrade,
+    start_balance: simStartBalance,
     candles_count: candles.length,
     blocks_count: rows.length ? rows[0].blocks : 0,
     best_preset: best ? best.key : null,

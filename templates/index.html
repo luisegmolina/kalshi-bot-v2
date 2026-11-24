@@ -255,7 +255,10 @@
             <div class="hidden sm:flex items-center gap-3 text-[11px] text-slate-400 font-mono tabular-nums">
               <span>Spot <strong id="hdrSpot" class="text-slate-200">--</strong></span>
               <span>Strike <strong id="hdrStrike" class="text-slate-200">--</strong></span>
-              <span id="hdrActiveStrat" class="text-sky-300 truncate max-w-[240px]">{{ cfg.strategy_mode }}</span>
+              <span id="hdrActiveStrat" class="text-sky-300 truncate max-w-[200px]">{{ cfg.strategy_mode }}</span>
+              <button type="button" id="hdrCapitalPill" onclick="switchView('strategies')" class="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-[10px] font-bold cursor-pointer truncate max-w-[210px]" title="Escala de Capital USD activa (clic para ajustar)">
+                {{ cfg.order_size_pct or 4 }}% Saldo · Máx ${{ cfg.max_order_usd | round | int if cfg.max_order_usd else 5000 }}
+              </button>
             </div>
           </div>
         </div>
@@ -433,7 +436,7 @@
                 </div>
               </div>
 
-              <!-- Order Type & Contracts -->
+              <!-- Order Type & Size (USD / Contracts Toggle) -->
               <div class="grid grid-cols-2 gap-2.5">
                 <div>
                   <label class="flex items-center gap-1.5 text-[11px] text-slate-400 mb-1"><span>Tipo de Orden</span><button type="button" class="help-btn" onclick="openHelp('order_type')">?</button></label>
@@ -443,19 +446,32 @@
                   </select>
                 </div>
                 <div>
-                  <label class="block text-[11px] text-slate-400 mb-1">Contratos</label>
-                  <input id="ordContracts" type="number" min="1" max="100" value="{{ cfg.contracts_per_trade }}" class="field font-mono tabular-nums" />
+                  <div class="flex items-center justify-between mb-1">
+                    <label id="ordSizeLabel" class="text-[11px] text-slate-400">Monto (USD)</label>
+                    <div class="inline-flex rounded bg-[#090D16] border border-white/[0.08] p-0.5 text-[10px] font-mono">
+                      <button type="button" id="ordUnitUsdBtn" onclick="setManualOrderUnit('usd')" class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold cursor-pointer transition-colors">USD</button>
+                      <button type="button" id="ordUnitCtBtn" onclick="setManualOrderUnit('contracts')" class="px-1.5 py-0.5 rounded text-slate-400 hover:text-white cursor-pointer transition-colors">Ct</button>
+                    </div>
+                  </div>
+                  <input id="ordContracts" type="number" min="1" max="25000" step="1" value="{{ cfg.order_size_usd | round | int if cfg.order_size_usd else 100 }}" oninput="updateManualOrderPreview()" class="field font-mono tabular-nums" />
                 </div>
               </div>
 
-              <!-- Quick Qty Chips -->
-              <div class="flex items-center gap-1.5">
-                <span class="text-[10px] font-mono uppercase text-slate-500 mr-1">Cant:</span>
-                <button type="button" onclick="setQty(1)" class="px-2 py-0.5 rounded bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] font-mono text-[11px] text-slate-300 cursor-pointer">1</button>
-                <button type="button" onclick="setQty(2)" class="px-2 py-0.5 rounded bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] font-mono text-[11px] text-slate-300 cursor-pointer">2</button>
-                <button type="button" onclick="setQty(5)" class="px-2 py-0.5 rounded bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] font-mono text-[11px] text-slate-300 cursor-pointer">5</button>
-                <button type="button" onclick="setQty(10)" class="px-2 py-0.5 rounded bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] font-mono text-[11px] text-slate-300 cursor-pointer">10</button>
-                <button type="button" onclick="setQty(25)" class="px-2 py-0.5 rounded bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] font-mono text-[11px] text-slate-300 cursor-pointer">25</button>
+              <!-- Quick Size Chips + Live Estimate / Book Depth Preview -->
+              <div class="space-y-1.5">
+                <div id="ordQuickChipsRow" class="flex flex-wrap items-center gap-1.5">
+                  <span class="text-[10px] font-mono uppercase text-slate-500 mr-0.5">Monto:</span>
+                  <button type="button" onclick="setQty(25)" class="px-2 py-0.5 rounded bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] font-mono text-[11px] text-slate-300 cursor-pointer tabular-nums">$25</button>
+                  <button type="button" onclick="setQty(100)" class="px-2 py-0.5 rounded bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] font-mono text-[11px] text-slate-300 cursor-pointer tabular-nums">$100</button>
+                  <button type="button" onclick="setQty(500)" class="px-2 py-0.5 rounded bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] font-mono text-[11px] text-slate-300 cursor-pointer tabular-nums">$500</button>
+                  <button type="button" onclick="setQty(1500)" class="px-2 py-0.5 rounded bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] font-mono text-[11px] text-slate-300 cursor-pointer tabular-nums">$1.5K</button>
+                  <button type="button" onclick="setQty(5000)" class="px-2 py-0.5 rounded bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] font-mono text-[11px] text-slate-300 cursor-pointer tabular-nums">$5K</button>
+                  <button type="button" onclick="setQty(10000)" class="px-2 py-0.5 rounded bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] font-mono text-[11px] text-slate-300 cursor-pointer tabular-nums">$10K</button>
+                </div>
+                <div id="ordSizePreview" class="text-[11px] font-mono text-slate-400 tabular-nums flex flex-wrap items-center justify-between gap-2">
+                  <span>Estimado: --</span>
+                  <span id="ordDepthHint" class="text-slate-500"></span>
+                </div>
               </div>
 
               <!-- Price + Auto-TP / Slippage -->
@@ -499,13 +515,13 @@
                 </div>
                 <div class="grid grid-cols-2 gap-3 text-xs font-mono tabular-nums">
                   <div>
-                    <div class="text-[10px] text-emerald-400/90 mb-1 flex justify-between"><span>YES Bid</span><span>Cant</span></div>
+                    <div class="text-[10px] text-emerald-400/90 mb-1 flex justify-between"><span>YES Bid ($/¢)</span><span>Ct · USD</span></div>
                     <div id="bookYesRows" class="space-y-1 text-slate-400 text-[11px]">
                       <div class="text-slate-600">--</div>
                     </div>
                   </div>
                   <div>
-                    <div class="text-[10px] text-rose-400/90 mb-1 flex justify-between"><span>NO Bid</span><span>Cant</span></div>
+                    <div class="text-[10px] text-rose-400/90 mb-1 flex justify-between"><span>NO Bid ($/¢)</span><span>Ct · USD</span></div>
                     <div id="bookNoRows" class="space-y-1 text-slate-400 text-[11px]">
                       <div class="text-slate-600">--</div>
                     </div>
@@ -598,7 +614,7 @@
                 <div class="gate-sub text-[10px] text-slate-500 truncate">--</div>
               </div>
               <div id="gateMacro" class="rounded-lg bg-[#090D16] border border-white/[0.07] p-2.5 space-y-1">
-                <div class="flex items-center justify-between text-[10px] font-mono uppercase text-slate-400"><span>6. Macro & Kelly</span><span class="gate-status font-bold">--</span></div>
+                <div class="flex items-center justify-between text-[10px] font-mono uppercase text-slate-400"><span>6. Tamaño USD &amp; Macro</span><span class="gate-status font-bold">--</span></div>
                 <div class="gate-val font-mono text-xs font-bold text-white tabular-nums">--</div>
                 <div class="gate-sub text-[10px] text-slate-500 truncate">--</div>
               </div>
@@ -846,6 +862,47 @@
             <div id="advisorRegime" class="text-[11px] font-mono text-sky-200"></div>
           </div>
 
+          <!-- Independent Capital Scale Selector (Decoupled from Strategy Presets — Top of Strategies) -->
+          <div id="capitalScaleSection" class="panel p-4 sm:p-5 space-y-3.5 border-emerald-500/30">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3">
+              <div>
+                <h3 class="text-sm font-bold text-white tracking-tight">1. Escala de Capital en USD (Independiente de la Estrategia)</h3>
+                <p class="text-[11px] text-slate-400">
+                  Opera desde $15 hasta $25,000 por orden. Los perfiles de abajo ya NO fuerzan centavos ni 1–3 contratos: escalan automáticamente en dólares según tu saldo y protegen órdenes grandes con <strong class="text-emerald-300">IOC + Resto Limit Maker</strong> para no barrer el libro.
+                </p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <div id="activeCapitalSummary" class="px-2.5 py-1 rounded-md bg-emerald-500/15 border border-emerald-500/35 font-mono text-[11px] text-emerald-300 font-bold tabular-nums whitespace-nowrap">
+                  {{ cfg.order_size_pct or 4 }}% saldo · Tope ${{ cfg.max_order_usd | round | int if cfg.max_order_usd else 5000 }} · IOC+Maker
+                </div>
+                <button type="button" onclick="switchView('config')" class="px-2.5 py-1 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-[11px] font-semibold text-slate-200 cursor-pointer">
+                  Personalizar USD
+                </button>
+              </div>
+            </div>
+            <div id="capitalTiersGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              {% for tkey, t in capital_tiers %}
+              <button
+                type="button"
+                data-capital-tier="{{ tkey }}"
+                onclick="applyCapitalTierNow('{{ tkey }}')"
+                class="capital-tier-card text-left rounded-lg bg-[#090D16] border border-white/[0.09] hover:border-emerald-400/50 p-3.5 transition-colors cursor-pointer space-y-1.5"
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs font-bold text-white">{{ t.label_es }}</span>
+                  <span class="font-mono text-[10px] text-sky-300 tabular-nums">{{ t.range_label }}</span>
+                </div>
+                <div class="font-mono text-[11px] text-emerald-300 font-semibold tabular-nums">
+                  {{ t.order_size_pct }}% saldo · Máx ${{ t.max_order_usd | round | int }}/orden
+                </div>
+                <div class="text-[10px] text-slate-400 leading-snug">
+                  Tope pérdida ${{ t.max_daily_loss_usd | round | int }}/día · IOC+Maker
+                </div>
+              </button>
+              {% endfor %}
+            </div>
+          </div>
+
           <!-- User's Saved Custom Configurations -->
           <div id="customPresetsSection" class="panel p-4 space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-3">
@@ -854,10 +911,10 @@
                   <h3 class="text-sm font-bold text-white">Mis Configuraciones Guardadas</h3>
                   <button type="button" class="help-btn" onclick="openHelp('custom_presets')">?</button>
                 </div>
-                <p class="text-[11px] text-slate-400">Guarda tus propios parámetros con el nombre que prefieras para cambiar entre ellos con un clic.</p>
+                <p class="text-[11px] text-slate-400">Guarda combinaciones completas de estrategia + escala USD con el nombre que prefieras.</p>
               </div>
               <div class="flex flex-wrap items-center gap-2">
-                <input type="text" id="quickPresetName" maxlength="48" placeholder="Ej. BTC Scalping Noche" class="bg-[#0B101C] border border-white/15 focus:border-sky-400 rounded-md px-2.5 py-1.5 text-xs text-slate-100 outline-none w-44 sm:w-52" />
+                <input type="text" id="quickPresetName" maxlength="48" placeholder="Ej. BTC $1,500 Institucional" class="bg-[#0B101C] border border-white/15 focus:border-sky-400 rounded-md px-2.5 py-1.5 text-xs text-slate-100 outline-none w-44 sm:w-52" />
                 <input type="text" id="quickPresetDesc" maxlength="120" placeholder="Nota opcional..." class="bg-[#0B101C] border border-white/15 focus:border-sky-400 rounded-md px-2.5 py-1.5 text-xs text-slate-100 outline-none w-40 sm:w-48 hidden sm:block" />
                 <button type="button" onclick="saveCustomPresetFromQuick()" class="px-3.5 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs cursor-pointer shrink-0">
                   + Guardar Actual
@@ -867,29 +924,52 @@
             <div id="customPresetsGrid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3"></div>
           </div>
 
-          <!-- 9 Calibrated Strategy Presets Grid -->
+          <!-- 9 Calibrated Strategy Presets Grid (with Live USD Simulation per Card) -->
           <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4" id="presetsGrid">
             {% for key, p in presets_cfg %}
-            <div class="panel p-4 flex flex-col justify-between gap-3 preset-card" data-preset-key="{{ key }}" data-strategy="{{ p.strategy_mode }}" data-model="{{ p.prob_model }}">
+            <div
+              class="panel p-4 flex flex-col justify-between gap-3 preset-card"
+              data-preset-key="{{ key }}"
+              data-strategy="{{ p.strategy_mode }}"
+              data-model="{{ p.prob_model }}"
+              data-risk-mult="{{ p.risk_mult or 1 }}"
+              data-tp="{{ p.tp_cents }}"
+              data-sl="{{ p.sl_cents }}"
+              data-maker="{{ p.maker_entry }}"
+              data-min-px="{{ p.min_price_cents }}"
+              data-max-px="{{ p.max_price_cents }}"
+            >
               <div class="space-y-2">
                 <div class="flex items-start justify-between gap-2">
                   <div>
                     <h3 class="text-sm font-bold text-white">{{ p.label }}</h3>
                     <p class="text-[11px] font-mono text-sky-300/90 mt-0.5">{{ p.badge }}</p>
                   </div>
-                  <span class="font-mono text-[10px] uppercase tracking-wider text-slate-400 shrink-0">{{ p.risk_tier }}</span>
+                  <span class="font-mono text-[10px] uppercase tracking-wider text-slate-400 shrink-0">{{ p.risk_tier }} · {{ ((p.risk_mult or 1) * 100) | round | int }}%</span>
                 </div>
                 <p class="text-xs text-slate-400 leading-relaxed">{{ p.summary }}</p>
                 <div class="text-[11px] text-slate-500">Ideal: <span class="text-slate-300">{{ p.optimal_for }}</span></div>
 
+                <!-- Live USD Impact Box tailored to user's active Capital Scale / Balance -->
+                <div class="preset-usd-sim rounded-md bg-emerald-500/[0.06] border border-emerald-500/25 px-2.5 py-2 font-mono text-[11px] tabular-nums space-y-0.5">
+                  <div class="flex items-center justify-between text-emerald-200">
+                    <span>Tu Ticket USD est.:</span>
+                    <strong class="sim-ticket text-white">--</strong>
+                  </div>
+                  <div class="flex items-center justify-between text-[10px] text-slate-300">
+                    <span class="sim-tpsl">TP / SL en USD: --</span>
+                    <span class="sim-liq text-sky-300">IOC+Maker</span>
+                  </div>
+                </div>
+
                 <!-- Key Calibrated Numbers -->
                 <div class="grid grid-cols-3 gap-2 pt-2 border-t border-white/[0.06] font-mono text-[11px] tabular-nums">
                   <div><span class="text-[10px] text-slate-500 block">Modelo</span><span class="text-slate-200">{% if p.prob_model == 'student_t_jumps' %}Student-t{% elif p.prob_model == 'parkinson_drift' %}Parkinson{% elif p.prob_model == 'mean_reversion_ou' %}OU-Rev{% elif p.prob_model == 'gbm_classic' %}GBM{% else %}Ensemble{% endif %}</span></div>
-                  <div><span class="text-[10px] text-slate-500 block">Edge / Spr</span><span class="text-slate-200">{{ p.min_edge_cents }}¢ / {{ p.max_spread_cents }}¢</span></div>
-                  <div><span class="text-[10px] text-slate-500 block">TP / SL</span><span class="text-slate-200">{% if p.tp_cents > 0 %}+{{ p.tp_cents }}¢{% else %}Hold{% endif %} / {% if p.sl_cents > 0 %}-{{ p.sl_cents }}¢{% else %}Off{% endif %}</span></div>
-                  <div><span class="text-[10px] text-slate-500 block">Rango ¢</span><span class="text-slate-300">{{ p.min_price_cents }}–{{ p.max_price_cents }}¢</span></div>
+                  <div><span class="text-[10px] text-slate-500 block">Edge / Spr</span><span class="text-slate-200">+${{ "%.2f" | format(p.min_edge_cents / 100) }} ({{ p.min_edge_cents }}¢) / {{ p.max_spread_cents }}¢</span></div>
+                  <div><span class="text-[10px] text-slate-500 block">TP / SL</span><span class="text-slate-200">{% if p.tp_cents > 0 %}+{{ p.tp_cents }}¢{% else %}Hold $1{% endif %} / {% if p.sl_cents > 0 %}-{{ p.sl_cents }}¢{% else %}Off{% endif %}</span></div>
+                  <div><span class="text-[10px] text-slate-500 block">Precio $</span><span class="text-slate-300">${{ "%.2f" | format(p.min_price_cents / 100) }}–${{ "%.2f" | format(p.max_price_cents / 100) }}</span></div>
                   <div><span class="text-[10px] text-slate-500 block">Ventana</span><span class="text-slate-300">{{ p.min_minutes_left }}–{{ p.max_minutes_left }}m</span></div>
-                  <div><span class="text-[10px] text-slate-500 block">Entrada</span><span class="text-slate-300">{% if p.maker_entry == 1 %}Maker{% else %}IOC{% endif %} · {{ p.poll_interval_sec }}s</span></div>
+                  <div><span class="text-[10px] text-slate-500 block">Entrada</span><span class="text-slate-300">{% if p.maker_entry == 1 %}Maker 1.75%{% else %}IOC+Maker{% endif %}</span></div>
                 </div>
               </div>
 
@@ -928,9 +1008,13 @@
                   <option value="48">48 horas</option>
                 </select>
                 <select id="btContracts" class="field w-auto font-mono text-xs">
-                  <option value="1" selected>1 contrato</option>
-                  <option value="2">2 contratos</option>
-                  <option value="5">5 contratos</option>
+                  <option value="usd:-1" selected>Mi Escala USD Actual</option>
+                  <option value="usd:25">$25 USD / orden</option>
+                  <option value="usd:100">$100 USD / orden</option>
+                  <option value="usd:500">$500 USD / orden</option>
+                  <option value="usd:1500">$1,500 USD / orden</option>
+                  <option value="usd:5000">$5,000 USD / orden</option>
+                  <option value="ct:1">1 contrato (unitario)</option>
                 </select>
                 <button type="button" id="btnRunBt" onclick="runBacktestNow()" class="px-4 py-2 rounded-md bg-sky-500 hover:bg-sky-400 text-[#04101d] font-bold text-xs cursor-pointer">
                   Correr Backtest
@@ -1050,7 +1134,7 @@
                       <th class="py-2 pr-3">Hora</th>
                       <th class="py-2 pr-3">Ticker</th>
                       <th class="py-2 pr-3">Lado</th>
-                      <th class="py-2 pr-3 text-right">Cant × ¢</th>
+                      <th class="py-2 pr-3 text-right">Monto USD · Precio</th>
                       <th class="py-2 pr-3 text-right">PnL</th>
                       <th class="py-2">Detalle</th>
                     </tr>
@@ -1061,7 +1145,7 @@
                       <td class="py-2 pr-3 font-mono text-[11px] text-slate-400 whitespace-nowrap tabular-nums">{{ t.created_at.slice(11, 19) if t.created_at else '' }}</td>
                       <td class="py-2 pr-3 font-mono text-[11px] text-slate-200 whitespace-nowrap">{{ t.ticker }}</td>
                       <td class="py-2 pr-3 font-mono text-[11px] font-semibold {% if 'yes' in t.side %}text-emerald-400{% else %}text-rose-400{% endif %}">{{ t.side | upper }}</td>
-                      <td class="py-2 pr-3 font-mono text-[11px] text-slate-300 text-right tabular-nums">{{ t.contracts }}×{{ t.price_cents }}¢</td>
+                      <td class="py-2 pr-3 font-mono text-[11px] text-slate-200 text-right tabular-nums whitespace-nowrap">${{ "%.2f" | format((t.contracts * t.price_cents) / 100) }} <span class="text-slate-500">({{ t.contracts }}×${{ "%.2f" | format(t.price_cents / 100) }})</span></td>
                       <td class="py-2 pr-3 font-mono text-[11px] text-right tabular-nums {% if t.pnl_usd > 0 %}text-emerald-400{% elif t.pnl_usd < 0 %}text-rose-400{% else %}text-slate-500{% endif %}">{% if t.pnl_usd %}{{ "%+.2f" | format(t.pnl_usd) }}{% else %}--{% endif %}</td>
                       <td class="py-2 text-[11px] text-slate-400 max-w-[220px] truncate" title="{{ t.reason }}">{{ t.reason }}</td>
                     </tr>
@@ -1256,12 +1340,23 @@
               </div>
             </div>
 
-            <!-- Section 3: Quantitative Filters & Risk Management -->
+            <!-- Section 3: Quantitative Filters & High-Capital USD Risk Management -->
             <div class="panel p-5 space-y-4">
-              <div class="border-b border-white/[0.07] pb-3">
-                <div class="flex items-center gap-2">
-                  <h2 class="text-sm font-bold text-white">3. Filtros +EV, Take Profit / Stop Loss y Gestión de Capital</h2>
-                  <button type="button" class="help-btn" onclick="openHelp('risk_config')">?</button>
+              <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3">
+                <div>
+                  <div class="flex items-center gap-2">
+                    <h2 class="text-sm font-bold text-white">3. Escala de Capital en USD, Liquidez Grandes Órdenes y Filtros +EV</h2>
+                    <button type="button" class="help-btn" onclick="openHelp('risk_config')">?</button>
+                  </div>
+                  <p class="text-[11px] text-slate-400">Configura tu tamaño por operación en dólares o % del saldo (hasta $25,000 / 25,000 contratos) con protección automática contra barrido del libro.</p>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="text-[10px] font-mono uppercase text-slate-400 mr-1">Escala Rápida:</span>
+                  {% for tkey, t in capital_tiers %}
+                  <button type="button" data-capital-tier="{{ tkey }}" onclick="applyCapitalTierNow('{{ tkey }}')" class="capital-tier-card px-2.5 py-1 rounded-md border border-white/[0.09] bg-[#090D16] hover:border-emerald-400/50 font-mono text-[11px] text-slate-200 font-semibold cursor-pointer">
+                    {{ t.label_es }}
+                  </button>
+                  {% endfor %}
                 </div>
               </div>
 
@@ -1300,19 +1395,51 @@
                   <input type="number" name="sl_cents" id="cfg_sl_cents" min="0" max="90" value="{{ cfg.sl_cents }}" class="field font-mono tabular-nums" />
                 </div>
                 <div>
-                  <label class="block text-[11px] text-slate-400 mb-1">Contratos Base</label>
-                  <input type="number" name="contracts_per_trade" id="cfg_contracts_per_trade" min="1" max="100" value="{{ cfg.contracts_per_trade }}" class="field font-mono tabular-nums" />
+                  <label class="block text-[11px] text-slate-400 mb-1">Modo de Tamaño</label>
+                  <select name="sizing_mode" id="cfg_sizing_mode" onchange="onSizingModeChange()" class="field">
+                    <option value="pct_balance" {% if (cfg.sizing_mode or 'pct_balance') == 'pct_balance' %}selected{% endif %}>% del Saldo + Kelly</option>
+                    <option value="usd" {% if cfg.sizing_mode == 'usd' %}selected{% endif %}>Monto Fijo USD ($)</option>
+                    <option value="contracts" {% if cfg.sizing_mode == 'contracts' %}selected{% endif %}>Contratos Fijos (1–50,000)</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[11px] text-slate-400 mb-1">% Saldo / Orden</label>
+                  <input type="number" step="0.25" name="order_size_pct" id="cfg_order_size_pct" min="0.25" max="50" value="{{ cfg.order_size_pct or 4 }}" oninput="renderPresetsUsdSimulations()" class="field font-mono tabular-nums" />
+                </div>
+                <div>
+                  <label class="block text-[11px] text-slate-400 mb-1">Monto Fijo USD ($)</label>
+                  <input type="number" step="1" name="order_size_usd" id="cfg_order_size_usd" min="1" max="25000" value="{{ cfg.order_size_usd or 100 }}" oninput="renderPresetsUsdSimulations()" class="field font-mono tabular-nums" />
+                </div>
+                <div>
+                  <label class="block text-[11px] text-slate-400 mb-1">Tope Máx / Orden ($)</label>
+                  <input type="number" step="1" name="max_order_usd" id="cfg_max_order_usd" min="1" max="25000" value="{{ cfg.max_order_usd or 5000 }}" oninput="renderPresetsUsdSimulations()" class="field font-mono tabular-nums" />
+                </div>
+                <div>
+                  <label class="block text-[11px] text-slate-400 mb-1">Contratos Base (1–50,000)</label>
+                  <input type="number" name="contracts_per_trade" id="cfg_contracts_per_trade" min="1" max="50000" value="{{ cfg.contracts_per_trade }}" oninput="renderPresetsUsdSimulations()" class="field font-mono tabular-nums" />
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Sizing Kelly</label>
                   <select name="use_kelly" id="cfg_use_kelly" class="field">
                     <option value="1" {% if cfg.use_kelly %}selected{% endif %}>Activo (Dinámico)</option>
-                    <option value="0" {% if not cfg.use_kelly %}selected{% endif %}>Fijo (Base)</option>
+                    <option value="0" {% if not cfg.use_kelly %}selected{% endif %}>Fijo (Sin Kelly)</option>
                   </select>
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Fracción Kelly</label>
                   <input type="number" step="0.01" name="kelly_fraction" id="cfg_kelly_fraction" min="0.05" max="0.50" value="{{ cfg.kelly_fraction }}" class="field font-mono tabular-nums" />
+                </div>
+                <div>
+                  <label class="block text-[11px] text-slate-400 mb-1">Protección Anti-Barrido</label>
+                  <select name="liquidity_guard_mode" id="cfg_liquidity_guard_mode" class="field">
+                    <option value="maker_overflow" {% if (cfg.liquidity_guard_mode or 'maker_overflow') == 'maker_overflow' %}selected{% endif %}>IOC + Resto Limit Maker</option>
+                    <option value="cap_to_book" {% if cfg.liquidity_guard_mode == 'cap_to_book' %}selected{% endif %}>Recortar IOC al libro</option>
+                    <option value="off" {% if cfg.liquidity_guard_mode == 'off' %}selected{% endif %}>Desactivado (Directo)</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[11px] text-slate-400 mb-1">Impacto Máx Libro (¢)</label>
+                  <input type="number" name="max_book_impact_cents" id="cfg_max_book_impact_cents" min="0" max="5" value="{{ cfg.max_book_impact_cents if cfg.max_book_impact_cents is not none else 1 }}" class="field font-mono tabular-nums" />
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Máx Trades / Ronda</label>
@@ -1475,11 +1602,17 @@
 
   <!-- Server-injected presets catalog (single source of truth) -->
   <script id="presetsDataJson" type="application/json">{{ presets_json | safe }}</script>
+  <script id="capitalTiersDataJson" type="application/json">{{ capital_tiers_json | safe }}</script>
   <script id="customPresetsDataJson" type="application/json">{{ custom_presets_json | safe }}</script>
 
   <script>
     const PRESETS = (() => {
       try { return JSON.parse(document.getElementById("presetsDataJson").textContent || "{}"); }
+      catch { return {}; }
+    })();
+
+    const CAPITAL_TIERS = (() => {
+      try { return JSON.parse(document.getElementById("capitalTiersDataJson").textContent || "{}"); }
       catch { return {}; }
     })();
 
@@ -1495,6 +1628,8 @@
       series: "{{ cfg.series_ticker }}",
       strategyMode: "{{ cfg.strategy_mode }}",
       probModel: "{{ cfg.prob_model }}",
+      activeCapitalTier: "{{ active_capital_tier or 'custom' }}",
+      manualOrderUnit: "usd",
       autoSelectProfile: Number("{{ cfg.auto_select_profile or 0 }}") === 1,
       multiSeriesScan: Number("{{ cfg.multi_series_scan or 0 }}") === 1,
       maxTotalOpenPositions: Number("{{ cfg.max_total_open_positions or 2 }}"),
@@ -2318,6 +2453,37 @@
       "Verificar y Activar 2FA": "Verify & Enable 2FA",
       "Desactivar 2FA": "Disable 2FA",
       "Código 2FA Authenticator (6 dígitos — requerido solo al cambiar de DEMO a LIVE)": "2FA Authenticator Code (6 digits — required only when switching DEMO to LIVE)",
+      "1. Escala de Capital en USD (Independiente de la Estrategia)": "1. USD Capital Scale (Independent of Strategy)",
+      "Personalizar USD": "Customize USD",
+      "Tu Ticket USD est.:": "Your Est. USD Ticket:",
+      "6. Tamaño USD & Macro": "6. USD Size & Macro",
+      "Monto USD · Precio": "USD Notional · Price",
+      "3. Escala de Capital en USD, Liquidez Grandes Órdenes y Filtros +EV": "3. USD Capital Scale, Large-Order Liquidity & +EV Filters",
+      "Escala Rápida:": "Quick Scale:",
+      "Modo de Tamaño": "Sizing Mode",
+      "% del Saldo + Kelly": "% of Balance + Kelly",
+      "Monto Fijo USD ($)": "Fixed USD ($)",
+      "Contratos Fijos (1–25,000)": "Fixed Contracts (1–25,000)",
+      "% Saldo / Orden": "% Balance / Order",
+      "Tope Máx / Orden ($)": "Max Cap / Order ($)",
+      "Contratos Base (1–25,000)": "Base Contracts (1–25,000)",
+      "Fijo (Sin Kelly)": "Fixed (No Kelly)",
+      "Protección Anti-Barrido": "Anti-Sweep Protection",
+      "IOC + Resto Limit Maker": "IOC + Limit Maker Overflow",
+      "Recortar IOC al libro": "Cap IOC to Book Depth",
+      "Desactivado (Directo)": "Off (Direct)",
+      "Impacto Máx Libro (¢)": "Max Book Impact (¢)",
+      "Monto (USD)": "Amount (USD)",
+      "Mi Escala USD Actual": "My Current USD Scale",
+      "$25 USD / orden": "$25 USD / order",
+      "$100 USD / orden": "$100 USD / order",
+      "$500 USD / orden": "$500 USD / order",
+      "$1,500 USD / orden": "$1,500 USD / order",
+      "$5,000 USD / orden": "$5,000 USD / order",
+      "1 contrato (unitario)": "1 contract (unit)",
+      "Estándar": "Standard",
+      "Institucional": "Institutional",
+      "Whale / Desk": "Whale / Desk",
     };
 
     const PLACEHOLDER_ES_TO_EN = {
@@ -2393,6 +2559,7 @@
       updateAutoProfileButtonsUi();
       if (STATE.lastAutoDecision) renderAutoProfileSummary(STATE.lastAutoDecision, false);
       renderCustomPresets();
+      highlightActiveCapitalTier();
       if (STATE.live?.analysis) renderBotEngineVisual(STATE.live.analysis, STATE.live.cfg_limits, STATE.live.running, STATE.live.market_data);
       if (Array.isArray(STATE.live?.trades)) renderTradesTable(STATE.live.trades, STATE.live.mode || STATE.mode);
     }
@@ -2738,14 +2905,92 @@
       }
     }
 
+    function setManualOrderUnit(unit) {
+      STATE.manualOrderUnit = unit === "contracts" ? "contracts" : "usd";
+      const isUsd = STATE.manualOrderUnit === "usd";
+      const btnUsd = document.getElementById("ordUnitUsdBtn");
+      const btnCt = document.getElementById("ordUnitCtBtn");
+      const lbl = document.getElementById("ordSizeLabel");
+      const inp = document.getElementById("ordContracts");
+      const chipsRow = document.getElementById("ordQuickChipsRow");
+
+      if (btnUsd && btnCt) {
+        btnUsd.className = isUsd
+          ? "px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold cursor-pointer transition-colors"
+          : "px-1.5 py-0.5 rounded text-slate-400 hover:text-white cursor-pointer transition-colors";
+        btnCt.className = !isUsd
+          ? "px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold cursor-pointer transition-colors"
+          : "px-1.5 py-0.5 rounded text-slate-400 hover:text-white cursor-pointer transition-colors";
+      }
+      if (lbl) lbl.textContent = isUsd ? tr("Monto (USD)", "Amount (USD)") : tr("Contratos", "Contracts");
+      if (inp) {
+        inp.max = "25000";
+        if (Number(inp.value) > 25000) inp.value = "25000";
+        if (!isUsd && Number(inp.value) < 1) inp.value = "10";
+      }
+      if (chipsRow) {
+        if (isUsd) {
+          chipsRow.innerHTML =
+            `<span class="text-[10px] font-mono uppercase text-slate-500 mr-0.5">${esc(tr("Monto:", "Size:"))}</span>` +
+            [[25, "$25"], [100, "$100"], [500, "$500"], [1500, "$1.5K"], [5000, "$5K"], [10000, "$10K"]]
+              .map(([v, txt]) => `<button type="button" onclick="setQty(${v})" class="px-2 py-0.5 rounded bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] font-mono text-[11px] text-slate-300 cursor-pointer tabular-nums">${txt}</button>`)
+              .join("");
+        } else {
+          chipsRow.innerHTML =
+            `<span class="text-[10px] font-mono uppercase text-slate-500 mr-0.5">${esc(tr("Cant:", "Qty:"))}</span>` +
+            [[10, "10"], [100, "100"], [500, "500"], [2500, "2.5K"], [10000, "10K"]]
+              .map(([v, txt]) => `<button type="button" onclick="setQty(${v})" class="px-2 py-0.5 rounded bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] font-mono text-[11px] text-slate-300 cursor-pointer tabular-nums">${txt}</button>`)
+              .join("");
+        }
+      }
+      updateManualOrderPreview();
+    }
+
     function setQty(n) {
-      document.getElementById("ordContracts").value = String(n);
+      const inp = document.getElementById("ordContracts");
+      if (inp) inp.value = String(n);
+      updateManualOrderPreview();
+    }
+
+    function updateManualOrderPreview() {
+      const prevEl = document.getElementById("ordSizePreview");
+      if (!prevEl) return;
+      const rawVal = Math.max(0, Number(document.getElementById("ordContracts")?.value || 0));
+      const explicitPx = Number(document.getElementById("ordPrice")?.value || 0);
+      const c = STATE.copilot || {};
+      const refAsk = explicitPx >= 1 && explicitPx <= 99 ? explicitPx : (c.yes_ask || c.no_ask || 50);
+      const yesAskRows = Array.isArray(c.book?.no) ? c.book.no : [];
+      const noAskRows = Array.isArray(c.book?.yes) ? c.book.yes : [];
+      const sumDepth = (rows) => rows.reduce((acc, lv) => acc + Math.max(0, Number(lv?.[1] || 0)), 0);
+      const bestDepth = Math.max(sumDepth(yesAskRows), sumDepth(noAskRows));
+      const bestDepthUsd = (bestDepth * refAsk) / 100;
+
+      let estCt = 0;
+      let estUsd = 0;
+      if (STATE.manualOrderUnit === "usd") {
+        estUsd = Math.min(25000, rawVal);
+        estCt = refAsk > 0 ? Math.max(0, Math.min(25000, Math.floor(estUsd / (refAsk / 100)))) : 0;
+        estUsd = (estCt * refAsk) / 100;
+      } else {
+        estCt = Math.min(25000, Math.trunc(rawVal));
+        estUsd = (estCt * refAsk) / 100;
+      }
+      const payoutUsd = estCt * 1.0;
+      const netProfitWin = Math.max(0, payoutUsd - estUsd - 0.07 * (refAsk / 100) * (1 - refAsk / 100) * estCt);
+
+      const depthWarn = bestDepth > 0 && estCt > bestDepth
+        ? `<span class="text-amber-300">${esc(tr(`Libro $${bestDepthUsd.toFixed(0)} (${bestDepth}ct) → IOC+Maker`, `Book $${bestDepthUsd.toFixed(0)} (${bestDepth}ct) → IOC+Maker`))}</span>`
+        : bestDepth > 0
+        ? `<span class="text-slate-500">${esc(tr(`Liquidez Ask: ~$${bestDepthUsd.toFixed(0)} (${bestDepth}ct)`, `Ask Liquidity: ~$${bestDepthUsd.toFixed(0)} (${bestDepth}ct)`))}</span>`
+        : "";
+      prevEl.innerHTML = `<span><strong class="text-emerald-300">$${estUsd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong> <span class="text-slate-400">(${estCt.toLocaleString("en-US")} ct @ $${(refAsk / 100).toFixed(2)})</span> · ${esc(tr("Si gana:", "Win net:"))} <strong class="text-white">+$${netProfitWin.toLocaleString("en-US", { maximumFractionDigits: 0 })}</strong></span>${depthWarn}`;
     }
 
     function onOrderTypeChange() {
       const t = document.getElementById("ordType").value;
       const px = document.getElementById("ordPrice");
       px.placeholder = t === "limit" ? tr("Precio Maker ¢", "Maker Price ¢") : tr("Auto (Ask/Bid)", "Auto (Ask/Bid)");
+      updateManualOrderPreview();
     }
 
     function fillQuickPrice(mode, forcedSide) {
@@ -2784,11 +3029,13 @@
       btnN.disabled = true;
       setInlineNotice(msgBox, "info", tr("Enviando orden directa a Kalshi V2...", "Routing direct order to Kalshi V2..."));
 
+      const rawSize = Number(document.getElementById("ordContracts").value || 1);
       const payload = {
         side,
         action: STATE.orderAction,
         order_type: document.getElementById("ordType").value,
-        contracts: Number(document.getElementById("ordContracts").value || 1),
+        contracts: STATE.manualOrderUnit === "contracts" ? rawSize : 1,
+        usd_amount: STATE.manualOrderUnit === "usd" ? rawSize : undefined,
         limit_cents: document.getElementById("ordPrice").value,
         auto_tp_cents: STATE.orderAction === "buy" ? Number(document.getElementById("ordAutoTp").value || 0) : 0,
         ticker: STATE.copilot.ticker || "",
@@ -2805,8 +3052,11 @@
           const lat = j.kalshi_ms != null ? `${j.latency_ms}ms (Kalshi ${j.kalshi_ms}ms)` : `${j.latency_ms || "--"}ms`;
           document.getElementById("execLatencyTag").textContent = lat;
           const verb = j.filled > 0 ? tr(`Llenada ${j.filled}x`, `Filled ${j.filled}x`) : `Resting ${j.contracts}x`;
+          const makerTxt = j.maker_overflow_contracts > 0
+            ? ` + ${j.maker_overflow_contracts}x Limit Maker @ ${j.maker_overflow_price_cents}¢`
+            : "";
           const tpTxt = j.tp_cents ? ` · TP @ ${j.tp_cents}¢` : "";
-          const summary = `${verb} ${j.action.toUpperCase()} ${j.side.toUpperCase()} @ ${j.price_cents}¢${tpTxt} · ${lat}`;
+          const summary = `${verb} ${j.action.toUpperCase()} ${j.side.toUpperCase()} @ ${j.price_cents}¢${makerTxt}${tpTxt} · ${lat}`;
           setInlineNotice(msgBox, "ok", summary);
           showToast(summary, "ok");
           pollCopilot();
@@ -3172,13 +3422,17 @@
         `${lim.min_atr_pct}–${lim.max_atr_pct || "∞"}%`
       );
 
-      // Gate 6: Macro & Kelly
+      // Gate 6: USD Size & Macro
       const macroLbl = an.macro_60m_label || "--";
       const kellyC = Number(an.kelly_contracts ?? lim.contracts_per_trade ?? 1);
+      const targetUsd = Number(an.sizing_target_usd || 0) > 0
+        ? Number(an.sizing_target_usd)
+        : (kellyC * ((mktYes || 50) / 100));
+      const usdFmt = targetUsd >= 100 ? `$${Math.round(targetUsd).toLocaleString("en-US")}` : `$${targetUsd.toFixed(2)}`;
       setGateVisual(
         "gateMacro",
         dec !== "wait" ? "pass" : "wait",
-        `${kellyC}× ${tr("cont.", "cts")}`,
+        `${usdFmt} (${kellyC.toLocaleString("en-US")}ct)`,
         macroLbl
       );
 
@@ -3353,6 +3607,141 @@
       }
     }
 
+    function computeBaseOrderUsdEstimate(limitsObj) {
+      const lim = limitsObj || STATE.live?.cfg_limits || {};
+      const mode = lim.sizing_mode || document.getElementById("cfg_sizing_mode")?.value || "pct_balance";
+      const pct = Number(lim.order_size_pct ?? document.getElementById("cfg_order_size_pct")?.value ?? 4);
+      const fixedUsd = Number(lim.order_size_usd ?? document.getElementById("cfg_order_size_usd")?.value ?? 100);
+      const maxUsd = Number(lim.max_order_usd ?? document.getElementById("cfg_max_order_usd")?.value ?? 5000);
+      const baseCt = Number(lim.contracts_per_trade ?? document.getElementById("cfg_contracts_per_trade")?.value ?? 3);
+      const liveBal = STATE.live?.balance != null ? Number(STATE.live.balance) : (STATE.copilot?.balance != null ? Number(STATE.copilot.balance) : null);
+      const refBankroll = liveBal && liveBal > 0 ? liveBal : Math.max(fixedUsd * 10, 1000);
+
+      let usd = 100;
+      if (mode === "pct_balance") {
+        usd = Math.min(maxUsd, refBankroll * (pct / 100));
+      } else if (mode === "usd") {
+        usd = Math.min(maxUsd, fixedUsd);
+      } else {
+        usd = Math.min(maxUsd, baseCt * 0.5);
+      }
+      return Math.max(0.5, usd);
+    }
+
+    function renderPresetsUsdSimulations(limitsObj) {
+      const baseUsd = computeBaseOrderUsdEstimate(limitsObj);
+      const lim = limitsObj || STATE.live?.cfg_limits || {};
+      const guardMode = lim.liquidity_guard_mode || document.getElementById("cfg_liquidity_guard_mode")?.value || "maker_overflow";
+      const fmtUsd = (v) => v >= 100 ? `$${Math.round(v).toLocaleString("en-US")}` : `$${v.toFixed(2)}`;
+
+      document.querySelectorAll(".preset-card").forEach((card) => {
+        const mult = Number(card.getAttribute("data-risk-mult") || 1);
+        const tp = Number(card.getAttribute("data-tp") || 0);
+        const sl = Number(card.getAttribute("data-sl") || 0);
+        const isMaker = Number(card.getAttribute("data-maker") || 0) === 1;
+        const minPx = Number(card.getAttribute("data-min-px") || 25);
+        const maxPx = Number(card.getAttribute("data-max-px") || 75);
+        const refEntryCents = Math.max(10, Math.min(95, Math.round((minPx + maxPx) / 2)));
+
+        const ticketUsd = Math.max(0.5, baseUsd * mult);
+        const estCt = Math.max(1, Math.round(ticketUsd / (refEntryCents / 100)));
+        const actualTicket = (estCt * refEntryCents) / 100;
+
+        const tpProfitUsd = tp > 0 ? (estCt * tp) / 100 : (estCt * (100 - refEntryCents)) / 100;
+        const slLossUsd = sl > 0 ? (estCt * sl) / 100 : actualTicket;
+
+        const tEl = card.querySelector(".sim-ticket");
+        const tpslEl = card.querySelector(".sim-tpsl");
+        const liqEl = card.querySelector(".sim-liq");
+        if (tEl) tEl.textContent = `~${fmtUsd(actualTicket)} (${estCt.toLocaleString("en-US")} ct)`;
+        if (tpslEl) {
+          tpslEl.innerHTML = tp > 0
+            ? `TP <strong class="text-emerald-300">+${fmtUsd(tpProfitUsd)}</strong> / SL <strong class="text-rose-300">-${fmtUsd(slLossUsd)}</strong>`
+            : `${esc(tr("Cierre $1:", "Settle $1:"))} <strong class="text-emerald-300">+${fmtUsd(tpProfitUsd)}</strong>`;
+        }
+        if (liqEl) {
+          liqEl.textContent = isMaker
+            ? "Maker 1.75%"
+            : guardMode === "off"
+            ? tr("IOC Directo", "Direct IOC")
+            : guardMode === "cap_to_book"
+            ? tr("Recorte Libro", "Book Cap")
+            : "IOC+Maker";
+        }
+      });
+    }
+
+    function highlightActiveCapitalTier(limitsObj) {
+      const activeKey = STATE.activeCapitalTier || "custom";
+      document.querySelectorAll(".capital-tier-card").forEach((el) => {
+        const k = el.getAttribute("data-capital-tier");
+        const isActive = k === activeKey;
+        el.classList.toggle("border-emerald-400/70", isActive);
+        el.classList.toggle("bg-emerald-500/[0.08]", isActive);
+        el.classList.toggle("border-white/[0.09]", !isActive);
+        el.classList.toggle("bg-[#090D16]", !isActive);
+      });
+      const lim = limitsObj || STATE.live?.cfg_limits;
+      if (lim) {
+        const mode = lim.sizing_mode || "pct_balance";
+        const modeLabel =
+          mode === "pct_balance"
+            ? `${lim.order_size_pct ?? 4}% ${tr("Saldo + Kelly", "Bal + Kelly")}`
+            : mode === "usd"
+            ? `$${Number(lim.order_size_usd ?? 100).toLocaleString("en-US")} ${tr("USD fijo", "fixed USD")}`
+            : `${Number(lim.contracts_per_trade ?? 3).toLocaleString("en-US")} ct`;
+        const capTxt = `${tr("Máx", "Max")} $${Number(lim.max_order_usd ?? 5000).toLocaleString("en-US")}`;
+        const guardTxt =
+          lim.liquidity_guard_mode === "off"
+            ? tr("Directo", "Direct")
+            : lim.liquidity_guard_mode === "cap_to_book"
+            ? tr("Recorte IOC", "IOC Cap")
+            : "IOC+Maker";
+        const summaryText = `${modeLabel} · ${capTxt} · ${guardTxt}`;
+        const sumEl = document.getElementById("activeCapitalSummary");
+        if (sumEl) sumEl.textContent = summaryText;
+        const hdrPill = document.getElementById("hdrCapitalPill");
+        if (hdrPill) hdrPill.textContent = `${modeLabel} · ${capTxt}`;
+      }
+      renderPresetsUsdSimulations(lim);
+    }
+
+    async function applyCapitalTierNow(tierKey) {
+      try {
+        const r = await fetch("/api/capital-tiers/apply", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tier_key: tierKey }),
+        });
+        const j = await r.json();
+        if (!j.ok) return showToast(j.error || tr("Error aplicando escala de capital", "Error applying capital scale"), "err");
+        STATE.activeCapitalTier = j.active_capital_tier || tierKey;
+        syncFormFromConfig(j.config);
+        highlightActiveCapitalTier(j.config);
+        if (STATE.manualOrderUnit === "usd" && j.config?.order_size_usd) {
+          setQty(Math.round(Number(j.config.order_size_usd)));
+        }
+        showToast(
+          tr(`Escala "${j.label}" aplicada sin modificar tu estrategia.`, `Capital scale "${j.label}" applied without changing your strategy.`),
+          "ok"
+        );
+        pollLive();
+      } catch {
+        showToast(tr("Error de red aplicando escala de capital", "Network error applying capital scale"), "err");
+      }
+    }
+
+    function onSizingModeChange() {
+      const m = document.getElementById("cfg_sizing_mode")?.value || "pct_balance";
+      const pctEl = document.getElementById("cfg_order_size_pct");
+      const usdEl = document.getElementById("cfg_order_size_usd");
+      const ctEl = document.getElementById("cfg_contracts_per_trade");
+      if (pctEl) pctEl.parentElement?.classList.toggle("opacity-50", m !== "pct_balance");
+      if (usdEl) usdEl.parentElement?.classList.toggle("opacity-50", m !== "usd");
+      if (ctEl) ctEl.parentElement?.classList.toggle("opacity-50", m !== "contracts");
+      renderPresetsUsdSimulations();
+    }
+
     async function applyPresetNow(presetKey) {
       try {
         const r = await fetch("/api/presets/apply", {
@@ -3368,7 +3757,10 @@
         highlightActivePresetCard();
         document.getElementById("hdrActiveStrat").textContent = `${j.config.strategy_mode} · ${j.config.prob_model}`;
         document.getElementById("activeModelLabel").textContent = j.config.prob_model;
-        showToast(tr(`Perfil "${j.label}" activado y guardado.`, `Profile "${j.label}" activated and saved.`), "ok");
+        showToast(
+          tr(`Estrategia "${j.label}" activada (tu escala de capital y límites se conservan).`, `Strategy "${j.label}" activated (your capital scale and limits are preserved).`),
+          "ok"
+        );
         pollLive();
       } catch {
         showToast(tr("Error de red aplicando perfil", "Network error applying profile"), "err");
@@ -3557,11 +3949,14 @@
         "poll_interval_sec", "max_daily_spend_usd", "max_daily_loss_usd", "max_daily_profit_usd",
         "ai_min_confidence", "trade_start_hour", "trade_end_hour", "auto_schedule_start", "auto_select_profile",
         "multi_series_scan", "max_total_open_positions",
+        "sizing_mode", "order_size_pct", "order_size_usd", "max_order_usd",
+        "liquidity_guard_mode", "max_book_impact_cents",
       ];
       for (const f of fields) {
         const el = document.getElementById("cfg_" + f);
         if (el && c[f] !== undefined && c[f] !== null) el.value = String(c[f]);
       }
+      onSizingModeChange();
     }
 
     function collectConfigParamsFromForm() {
@@ -3585,6 +3980,12 @@
         tp_cents: numVal("cfg_tp_cents"),
         sl_cents: numVal("cfg_sl_cents"),
         contracts_per_trade: numVal("cfg_contracts_per_trade"),
+        sizing_mode: strVal("cfg_sizing_mode"),
+        order_size_pct: numVal("cfg_order_size_pct"),
+        order_size_usd: numVal("cfg_order_size_usd"),
+        max_order_usd: numVal("cfg_max_order_usd"),
+        liquidity_guard_mode: strVal("cfg_liquidity_guard_mode"),
+        max_book_impact_cents: numVal("cfg_max_book_impact_cents"),
         use_kelly: numVal("cfg_use_kelly"),
         kelly_fraction: numVal("cfg_kelly_fraction"),
         max_trades_per_market: numVal("cfg_max_trades_per_market"),
@@ -3673,6 +4074,8 @@
       box.innerHTML = rows.map((item) => {
         const dec = String(item.decision || "wait").toUpperCase();
         const edge = Number(item.best_edge_cents || 0);
+        const tUsd = Number(item.target_usd || 0);
+        const usdTxt = tUsd > 0 ? (tUsd >= 100 ? `~$${Math.round(tUsd).toLocaleString("en-US")}` : `~$${tUsd.toFixed(0)}`) : "";
         const asset = String(item.series || "").replace("KX", "").replace("15M", "");
         const decCls = dec === "YES" ? "text-emerald-400" : dec === "NO" ? "text-rose-400" : "text-slate-400";
         const cardBorder = item.has_open_position
@@ -3687,7 +4090,7 @@
           </div>
           <div class="flex items-center justify-between text-[10px] text-slate-400 tabular-nums">
             <span>Edge ${edge >= 0 ? "+" : ""}${edge.toFixed(1)}¢</span>
-            <span>Spr ${item.spread_cents != null ? item.spread_cents + "¢" : "--"}</span>
+            <span>${usdTxt ? `<strong class="text-emerald-300">${usdTxt}</strong> · ` : ""}Spr ${item.spread_cents != null ? item.spread_cents + "¢" : "--"}</span>
           </div>
           <div class="text-[9px] text-slate-500 truncate">${item.has_open_position ? "● " + esc(tr("Posición abierta", "Open position")) : esc(item.ticker || "--")}</div>
         </div>`;
@@ -3782,9 +4185,11 @@
     function loadPresetToForm(presetKey) {
       const p = PRESETS[presetKey];
       if (!p) return;
-      syncFormFromConfig(p);
+      // Preserve user's capital & daily risk fields when loading a strategy preset into Settings
+      const { contracts_per_trade, max_daily_spend_usd, max_daily_loss_usd, max_daily_profit_usd, ...strategyOnly } = p;
+      syncFormFromConfig(strategyOnly);
       switchView("config");
-      showToast(tr(`Parámetros de "${p.label}" cargados en Ajustes. Pulsa Guardar para confirmar.`, `Parameters from "${p.label}" loaded into Settings. Click Save to apply.`), "info");
+      showToast(tr(`Estrategia "${p.label}" cargada en Ajustes (tu capital se conservó). Pulsa Guardar para confirmar.`, `Strategy "${p.label}" loaded into Settings (your capital was preserved). Click Save to apply.`), "info");
     }
 
     // ================= CUSTOM NAMED PRESETS =================
@@ -3804,6 +4209,13 @@
         const tpTxt = Number(cfg.tp_cents || 0) > 0 ? `+${cfg.tp_cents}¢` : "Hold";
         const slTxt = Number(cfg.sl_cents || 0) > 0 ? `-${cfg.sl_cents}¢` : "Off";
         const entryTxt = Number(cfg.maker_entry || 0) === 1 ? "Maker" : "IOC";
+        const sMode = cfg.sizing_mode || "pct_balance";
+        const sizeBadge =
+          sMode === "pct_balance"
+            ? `${cfg.order_size_pct ?? 4}% ($${Number(cfg.max_order_usd ?? 5000).toLocaleString("en-US")})`
+            : sMode === "usd"
+            ? `$${Number(cfg.order_size_usd ?? 100).toLocaleString("en-US")} USD`
+            : `${Number(cfg.contracts_per_trade ?? 1).toLocaleString("en-US")} ct`;
         return `<div class="rounded-lg bg-[#090D16] border border-sky-500/25 p-3.5 flex flex-col justify-between gap-2.5">
           <div class="space-y-1.5">
             <div class="flex items-start justify-between gap-2">
@@ -3817,7 +4229,7 @@
             <div class="grid grid-cols-3 gap-1.5 pt-1.5 border-t border-white/[0.06] font-mono text-[10px] text-slate-300 tabular-nums">
               <div><span class="text-slate-500 block text-[9px]">Edge/Spr</span>${cfg.min_edge_cents ?? "--"}¢/${cfg.max_spread_cents ?? "--"}¢</div>
               <div><span class="text-slate-500 block text-[9px]">TP / SL</span>${tpTxt}/${slTxt}</div>
-              <div><span class="text-slate-500 block text-[9px]">${esc(tr("Entrada", "Entry"))}</span>${entryTxt} · ${cfg.contracts_per_trade ?? 1}×</div>
+              <div><span class="text-slate-500 block text-[9px]">${esc(tr("Escala USD", "USD Scale"))}</span><strong class="text-emerald-300">${esc(sizeBadge)}</strong> · ${entryTxt}</div>
             </div>
           </div>
           <div class="flex items-center gap-1.5 pt-2 border-t border-white/[0.06]">
@@ -3951,13 +4363,23 @@
       btn.textContent = tr("Simulando...", "Simulating...");
       const series = document.getElementById("btSeries").value;
       const hours = Number(document.getElementById("btHours").value || 24);
-      const contracts = Number(document.getElementById("btContracts").value || 1);
+      const rawStake = String(document.getElementById("btContracts").value || "usd:-1");
+      let contracts = 1;
+      let usd_per_trade = 0;
+      if (rawStake.startsWith("usd:")) {
+        usd_per_trade = Number(rawStake.slice(4));
+        contracts = 0;
+      } else if (rawStake.startsWith("ct:")) {
+        contracts = Number(rawStake.slice(3)) || 1;
+      } else {
+        contracts = Number(rawStake) || 1;
+      }
 
       try {
         const r = await fetch("/api/backtest", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ series_ticker: series, hours, contracts }),
+          body: JSON.stringify({ series_ticker: series, hours, contracts, usd_per_trade }),
         });
         const j = await r.json();
         if (!j.ok) {
@@ -3965,8 +4387,13 @@
           return;
         }
         STATE.lastBacktestRows = j.results || [];
+        const scaleNote = j.usd_per_trade === -1
+          ? tr(`Tu Escala USD (Capital base $${Number(j.start_balance || 1000).toLocaleString("en-US")})`, `Your USD Scale (Bankroll $${Number(j.start_balance || 1000).toLocaleString("en-US")})`)
+          : j.usd_per_trade > 0
+          ? `$${Number(j.usd_per_trade).toLocaleString("en-US")} USD/orden`
+          : `${j.fixed_contracts} ct`;
         document.getElementById("btMeta").textContent =
-          `${j.asset} (${j.series_ticker}) · ${j.candles_count} ${tr("velas 1m", "1m candles")} · ${j.blocks_count} ${tr("rondas de 15m evaluadas", "15m rounds tested")} · ${tr("Mejor perfil", "Best profile")}: ${j.best_label || "--"}`;
+          `${j.asset} (${j.series_ticker}) · ${scaleNote} · ${j.candles_count} ${tr("velas 1m", "1m candles")} · ${j.blocks_count} ${tr("rondas 15m", "15m rounds")} · ${tr("Mejor perfil", "Best profile")}: ${j.best_label || "--"}`;
 
         const tbody = document.getElementById("btTableBody");
         tbody.innerHTML = (j.results || []).map((row) => {
@@ -4237,11 +4664,13 @@
         const pnl = Number(t.pnl_usd || 0);
         const pnlCls = pnl > 0 ? "text-emerald-400 font-semibold" : pnl < 0 ? "text-rose-400 font-semibold" : "text-slate-500";
         const pnlTxt = pnl !== 0 ? `${pnl >= 0 ? "+" : ""}$${pnl.toFixed(2)}` : "--";
+        const notionalUsd = Number(t.cost_usd || 0) > 0 ? Number(t.cost_usd) : (Number(t.contracts || 0) * Number(t.price_cents || 0)) / 100;
+        const unitDollars = (Number(t.price_cents || 0) / 100).toFixed(2);
         return `<tr class="hover:bg-white/[0.02]">
           <td class="py-2 pr-3 font-mono text-[11px] text-slate-400 whitespace-nowrap tabular-nums">${esc(ts)}</td>
           <td class="py-2 pr-3 font-mono text-[11px] text-slate-200 whitespace-nowrap">${esc(t.ticker)}</td>
           <td class="py-2 pr-3 font-mono text-[11px] font-semibold ${sideCls} whitespace-nowrap">${esc(String(t.side || "").toUpperCase())}</td>
-          <td class="py-2 pr-3 font-mono text-[11px] text-slate-300 text-right tabular-nums whitespace-nowrap">${t.contracts}×${t.price_cents}¢</td>
+          <td class="py-2 pr-3 font-mono text-[11px] text-slate-200 text-right tabular-nums whitespace-nowrap">$${notionalUsd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span class="text-slate-500">(${Number(t.contracts || 0).toLocaleString("en-US")}×$${unitDollars})</span></td>
           <td class="py-2 pr-3 font-mono text-[11px] text-right tabular-nums whitespace-nowrap ${pnlCls}">${pnlTxt}</td>
           <td class="py-2 text-[11px] text-slate-400 max-w-[240px] truncate" title="${esc(t.reason || "")}">${esc(t.reason || "")}</td>
         </tr>`;
@@ -4563,8 +4992,10 @@
         if (curBid == null) return '<span class="text-slate-500">--</span>';
         const diff = curBid - p.entry_cents;
         const usd = (diff * p.contracts) / 100;
+        const mktVal = (curBid * p.contracts) / 100;
+        const roiPct = p.entry_cents > 0 ? (diff / p.entry_cents) * 100 : 0;
         const cls = usd >= 0 ? "text-emerald-400" : "text-rose-400";
-        return `<span class="text-slate-400 mr-1.5">Bid ${curBid}¢</span><span class="${cls} font-bold">${usd >= 0 ? "+" : ""}$${usd.toFixed(2)} (${diff >= 0 ? "+" : ""}${diff}¢)</span>`;
+        return `<span class="text-slate-400 mr-1.5">Val $${mktVal.toFixed(2)} (Bid $${(curBid / 100).toFixed(2)})</span><span class="${cls} font-bold">${usd >= 0 ? "+" : ""}$${usd.toFixed(2)} (${roiPct >= 0 ? "+" : ""}${roiPct.toFixed(1)}%)</span>`;
       };
 
       const sig = positions
@@ -4589,23 +5020,27 @@
         const safeKey = p.ticker.replace(/[^a-zA-Z0-9_]/g, "_");
         const safeId = "tpIn_" + safeKey;
         const curTpVal = p.tp_price || Math.min(99, p.entry_cents + 15);
+        const investedUsd = (p.contracts * p.entry_cents) / 100;
+        const tpProfitUsd = ((curTpVal - p.entry_cents) * p.contracts) / 100;
         const manualBadge = p.external
           ? `<span class="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[9px] font-bold">MANUAL</span>`
           : "";
         return `<div class="rounded-lg bg-[#090D16] border border-white/[0.07] p-3 space-y-2">
           <div class="flex flex-wrap items-center justify-between gap-2 font-mono">
-            <div class="flex items-center gap-2">
-              <span class="font-bold ${p.side === "yes" ? "text-emerald-400" : "text-rose-400"}">${p.contracts}× ${p.side.toUpperCase()}</span>
-              <span class="text-slate-300 text-[11px]">${esc(p.ticker)}</span>
-              <span class="text-slate-400 text-[11px]">@ ${p.entry_cents}¢</span>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="font-bold ${p.side === "yes" ? "text-emerald-400" : "text-rose-400"}">${Number(p.contracts).toLocaleString("en-US")}× ${p.side.toUpperCase()}</span>
+              <span class="text-white font-bold text-[11px]">$${investedUsd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+              <span class="text-slate-400 text-[11px]">@ $${(p.entry_cents / 100).toFixed(2)} (${p.entry_cents}¢)</span>
+              <span class="text-slate-500 text-[10px]">${esc(p.ticker)}</span>
               ${manualBadge}
             </div>
             <div id="posUpnl_${safeKey}" class="tabular-nums text-[11px]">${formatUpnl(p)}</div>
           </div>
           <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.05]">
-            <div class="flex items-center gap-1.5">
+            <div class="flex flex-wrap items-center gap-1.5">
               <span class="text-[11px] font-mono text-slate-400">TP ¢:</span>
               <input id="${safeId}" type="number" min="2" max="99" value="${curTpVal}" class="w-16 bg-[#101725] border border-white/15 rounded px-2 py-1 text-xs font-mono text-white tabular-nums outline-none focus:border-sky-400" />
+              <span class="text-[10px] font-mono text-emerald-300 tabular-nums">(${tpProfitUsd >= 0 ? "+" : ""}$${tpProfitUsd.toFixed(2)})</span>
               <button type="button" onclick="updatePositionTp('${esc(p.ticker)}', '${safeId}')" class="px-2.5 py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-200 text-[11px] font-semibold cursor-pointer">
                 ${p.tp_order_id ? esc(tr("Actualizar TP", "Update TP")) : esc(tr("Poner TP", "Set TP"))}
               </button>
@@ -4628,12 +5063,14 @@
       box.innerHTML = orders.map((o) => {
         const isEditing = STATE.editingOrderId === o.order_id;
         const sideCls = o.side === "yes" ? "text-emerald-400" : "text-rose-400";
+        const pxNum = Number(o.price);
+        const ordUsd = Number.isFinite(pxNum) ? ((Number(o.count || 0) * pxNum) / 100) : null;
         const editRow = isEditing
           ? `<div class="mt-2 pt-2 border-t border-white/[0.06] flex flex-wrap items-center gap-2">
                <label class="text-[10px] font-mono text-slate-400">${esc(tr("Precio ¢", "Price ¢"))}</label>
                <input id="amendPx_${esc(o.order_id)}" type="number" min="1" max="99" value="${o.price === '?' ? 50 : o.price}" class="w-16 bg-[#101725] border border-sky-400/50 rounded px-2 py-1 text-xs font-mono text-white tabular-nums" />
                <label class="text-[10px] font-mono text-slate-400">${esc(tr("Cant", "Qty"))}</label>
-               <input id="amendQty_${esc(o.order_id)}" type="number" min="1" max="100" value="${o.count}" class="w-16 bg-[#101725] border border-sky-400/50 rounded px-2 py-1 text-xs font-mono text-white tabular-nums" />
+               <input id="amendQty_${esc(o.order_id)}" type="number" min="1" max="25000" value="${o.count}" class="w-24 bg-[#101725] border border-sky-400/50 rounded px-2 py-1 text-xs font-mono text-white tabular-nums" />
                <button type="button" onclick="saveAmendOrder('${esc(o.order_id)}')" class="px-2.5 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-[#04140c] text-[11px] font-bold cursor-pointer">${esc(tr("Guardar", "Save"))}</button>
                <button type="button" onclick="toggleEditOrder('${esc(o.order_id)}')" class="px-2 py-1 rounded bg-white/[0.05] text-slate-300 text-[11px] cursor-pointer">${esc(tr("Cerrar", "Close"))}</button>
              </div>`
@@ -4641,10 +5078,10 @@
 
         return `<div class="rounded-lg bg-[#090D16] border border-white/[0.07] p-2.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="font-mono text-[11px] flex items-center gap-2 min-w-0">
+            <div class="font-mono text-[11px] flex flex-wrap items-center gap-2 min-w-0">
               <span class="uppercase text-slate-400">${esc(o.action)}</span>
-              <span class="font-bold ${sideCls}">${o.count}× ${esc(o.side).toUpperCase()}</span>
-              <span class="text-white font-bold tabular-nums">@ ${o.price}¢</span>
+              <span class="font-bold ${sideCls}">${Number(o.count || 0).toLocaleString("en-US")}× ${esc(o.side).toUpperCase()}</span>
+              <span class="text-white font-bold tabular-nums">${ordUsd != null ? `$${ordUsd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ` : ""}@ $${Number.isFinite(pxNum) ? (pxNum / 100).toFixed(2) : "?"} (${o.price}¢)</span>
               <span class="text-slate-500 truncate">${esc(o.ticker)}</span>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
@@ -4677,15 +5114,20 @@
         document.getElementById("qNoAsk").textContent = j.no_ask ?? "--";
 
         const spr = j.yes_ask != null && j.yes_bid != null ? Math.max(0, j.yes_ask - j.yes_bid) : null;
-        document.getElementById("bookSpreadTxt").textContent = spr != null ? `Spread ${spr}¢` : "Spread --¢";
+        document.getElementById("bookSpreadTxt").textContent = spr != null ? `Spread ${spr}¢ ($${(spr / 100).toFixed(2)})` : "Spread --¢";
 
         const yesLv = j.book?.yes || [];
         const noLv = j.book?.no || [];
+        const fmtBookLv = (px, qty) => {
+          const usd = (Number(px) * Number(qty)) / 100;
+          const usdStr = usd >= 100 ? `$${Math.round(usd).toLocaleString("en-US")}` : `$${usd.toFixed(0)}`;
+          return `<span>$${(Number(px) / 100).toFixed(2)} (${px}¢)</span><span>${Number(qty).toLocaleString("en-US")} · <strong>${usdStr}</strong></span>`;
+        };
         document.getElementById("bookYesRows").innerHTML = yesLv.length
-          ? yesLv.map(([px, qty]) => `<button type="button" onclick="clickBookLevel('yes', ${px})" class="w-full flex justify-between px-2 py-1 rounded bg-emerald-500/[0.07] hover:bg-emerald-500/15 text-emerald-300 cursor-pointer"><span>${px}¢</span><span>${qty}</span></button>`).join("")
+          ? yesLv.map(([px, qty]) => `<button type="button" onclick="clickBookLevel('yes', ${px})" class="w-full flex justify-between px-2 py-1 rounded bg-emerald-500/[0.07] hover:bg-emerald-500/15 text-emerald-300 cursor-pointer">${fmtBookLv(px, qty)}</button>`).join("")
           : `<div class="text-slate-600 py-1">${esc(tr("Sin profundidad", "No depth"))}</div>`;
         document.getElementById("bookNoRows").innerHTML = noLv.length
-          ? noLv.map(([px, qty]) => `<button type="button" onclick="clickBookLevel('no', ${px})" class="w-full flex justify-between px-2 py-1 rounded bg-rose-500/[0.07] hover:bg-rose-500/15 text-rose-300 cursor-pointer"><span>${px}¢</span><span>${qty}</span></button>`).join("")
+          ? noLv.map(([px, qty]) => `<button type="button" onclick="clickBookLevel('no', ${px})" class="w-full flex justify-between px-2 py-1 rounded bg-rose-500/[0.07] hover:bg-rose-500/15 text-rose-300 cursor-pointer">${fmtBookLv(px, qty)}</button>`).join("")
           : `<div class="text-slate-600 py-1">${esc(tr("Sin profundidad", "No depth"))}</div>`;
 
         const pastRow = document.getElementById("pastResultsRow");
@@ -4703,6 +5145,7 @@
         if (!STATE.editingOrderId) {
           renderRestingOrders(j.orders || []);
         }
+        updateManualOrderPreview();
       } catch {} finally {
         STATE.pollCopilotBusy = false;
       }
@@ -4718,6 +5161,10 @@
         if (j.mode) STATE.mode = j.mode;
         STATE.strategyMode = j.strategy_mode || STATE.strategyMode;
         STATE.probModel = j.prob_model || STATE.probModel;
+        if (j.active_capital_tier) {
+          STATE.activeCapitalTier = j.active_capital_tier;
+        }
+        highlightActiveCapitalTier(j.cfg_limits);
         if (j.auto_select_profile !== undefined) {
           STATE.autoSelectProfile = Number(j.auto_select_profile || 0) === 1;
           updateAutoProfileButtonsUi();
@@ -4860,6 +5307,9 @@
       initBrowserAlerts();
       renderCustomPresets();
       applyAppLang(STATE.lang);
+      setManualOrderUnit("usd");
+      onSizingModeChange();
+      highlightActiveCapitalTier();
       initTvChart();
       loadChart(120);
       refreshProbModels();

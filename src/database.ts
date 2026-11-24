@@ -61,6 +61,12 @@ export interface BotConfig {
   auto_select_profile: number;
   multi_series_scan: number;
   max_total_open_positions: number;
+  sizing_mode: "pct_balance" | "usd" | "contracts";
+  order_size_pct: number;
+  order_size_usd: number;
+  max_order_usd: number;
+  liquidity_guard_mode: "maker_overflow" | "cap_to_book" | "off";
+  max_book_impact_cents: number;
 }
 
 export interface TradeRecord {
@@ -177,6 +183,12 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   auto_select_profile: 0,
   multi_series_scan: 0,
   max_total_open_positions: 2,
+  sizing_mode: "pct_balance",
+  order_size_pct: 4.0,
+  order_size_usd: 100.0,
+  max_order_usd: 5000.0,
+  liquidity_guard_mode: "maker_overflow",
+  max_book_impact_cents: 1,
 };
 
 // In-memory store (migrated from SQLite for AI Studio ephemeral container)
@@ -1880,6 +1892,12 @@ const PRESET_SAFE_KEYS: ReadonlyArray<keyof BotConfig> = [
   "multi_series_scan",
   "max_total_open_positions",
   "ai_min_confidence",
+  "sizing_mode",
+  "order_size_pct",
+  "order_size_usd",
+  "max_order_usd",
+  "liquidity_guard_mode",
+  "max_book_impact_cents",
 ];
 
 function sanitizePresetSettings(input: Partial<BotConfig>): Partial<BotConfig> {
