@@ -121,7 +121,7 @@ export function detectActivePresetKey(cfg: Partial<BotConfig>): string | null {
 
   if (strat === "pro_context") {
     if (maker === 1) return "maker";
-    if (Number(cfg.use_kelly || 0) === 0 && Number(cfg.contracts_per_trade || 0) === 1 && Number(cfg.max_daily_spend_usd || 0) <= 20) {
+    if (Number(cfg.use_kelly || 0) === 0 && Number(cfg.max_price_cents || 76) <= 68 && Number(cfg.max_spread_cents || 5) <= 4) {
       return "micro";
     }
     if (Number(cfg.kelly_fraction || 0.25) <= 0.19 && Number(cfg.max_spread_cents || 5) <= 4) {

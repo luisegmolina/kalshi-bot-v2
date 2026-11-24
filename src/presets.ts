@@ -205,7 +205,7 @@ export const PRESETS_CFG: Record<string, PresetDefinition> = {
     key: "conservador",
     label: "Conservador +EV",
     short_label: "Conservador",
-    badge: "Edge 8¢ · Kelly 0.18 · Meta $25",
+    badge: "Edge 8¢ · Kelly 0.18 · Spread ≤4¢",
     risk_tier: "bajo",
     accent: "sky",
     strategy_mode: "pro_context",
@@ -235,8 +235,8 @@ export const PRESETS_CFG: Record<string, PresetDefinition> = {
     poll_interval_sec: 2,
     trade_start_hour: 0,
     trade_end_hour: 23,
-    summary: "Alta selectividad (+8¢ neto), spread ≤4¢, Kelly prudente (0.18) y meta diaria automática con tope de pérdida estricto.",
-    optimal_for: "Preservación de capital y curva suave",
+    summary: "Alta selectividad (+8¢ neto), spread ≤4¢ y Kelly prudente (0.18). Conserva intacta tu escala de capital y límites diarios.",
+    optimal_for: "Preservación de capital y curva suave a cualquier escala",
   },
   caza_latigazos: {
     key: "caza_latigazos",
@@ -314,9 +314,9 @@ export const PRESETS_CFG: Record<string, PresetDefinition> = {
   },
   micro: {
     key: "micro",
-    label: "Micro / Prueba",
-    short_label: "Micro",
-    badge: "1 ct fijo · $15/día · Student-t",
+    label: "Defensivo / Prueba",
+    short_label: "Defensivo",
+    badge: "Sin Kelly · Edge 8¢ · Student-t",
     risk_tier: "bajo",
     accent: "slate",
     strategy_mode: "pro_context",
@@ -346,8 +346,8 @@ export const PRESETS_CFG: Record<string, PresetDefinition> = {
     poll_interval_sec: 2,
     trade_start_hour: 0,
     trade_end_hour: 23,
-    summary: "Lote mínimo fijo de 1 contrato con filtro estricto +8¢ EV para validar ejecución en vivo con riesgo mínimo.",
-    optimal_for: "Cuentas pequeñas ($15–$50) y validación inicial",
+    summary: "Filtro estricto +8¢ EV con spread ≤4¢ y rango 22–68¢ usando tamaño plano sin Kelly. Respeta tu escala de capital activa.",
+    optimal_for: "Entradas ultra selectivas o validación controlada",
   },
 };
 

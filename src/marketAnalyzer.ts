@@ -1,4 +1,5 @@
 import type { BotConfig } from "./database.js";
+import { computeDynamicPositionSize, HARD_MAX_ORDER_USD, type SizingMode } from "./positionSizing.js";
 import { calcProbGbmClassic, computeAllProbModels, normalCdf } from "./probModels.js";
 import { runGeminiMarketPrediction, type AiPrediction } from "./aiTrader.js";
 
@@ -1101,20 +1102,33 @@ export async function analyzeMarket(params: {
     reason = "Ask NO no disponible o inválido.";
   }
 
-  const baseContracts = Math.trunc(Number(cfg.contracts_per_trade ?? 1));
+  const baseContracts = Math.trunc(Number(cfg.contracts_per_trade ?? 3));
   const useKelly = Boolean(Number(cfg.use_kelly ?? 1));
-  const kellyContracts =
-    useKelly && (decision === "yes" || decision === "no") && chosenAsk
-      ? computeKellyContracts(
-          chosenProb,
-          chosenAsk,
-          balance_usd || 0,
-          Number(cfg.kelly_fraction ?? 0.25),
-          baseContracts,
-          Number(cfg.max_daily_spend_usd ?? 25),
-          remaining_daily_usd
-        )
-      : baseContracts;
+  const sizingMode = (cfg.sizing_mode || "pct_balance") as SizingMode;
+  const dynamicSizing =
+    (decision === "yes" || decision === "no") && chosenAsk
+      ? computeDynamicPositionSize({
+          sizingMode,
+          orderSizePct: Number(cfg.order_size_pct ?? 4),
+          orderSizeUsd: Number(cfg.order_size_usd ?? 100),
+          contractsPerTrade: baseContracts,
+          maxOrderUsd: Number(cfg.max_order_usd ?? HARD_MAX_ORDER_USD),
+          useKelly,
+          kellyFraction: Number(cfg.kelly_fraction ?? 0.25),
+          fairProb: chosenProb,
+          priceCents: chosenAsk,
+          balanceUsd: balance_usd,
+          remainingDailyUsd: remaining_daily_usd,
+        })
+      : {
+          contracts: baseContracts,
+          targetUsd: 0,
+          effectiveCapUsd: Number(cfg.max_order_usd ?? HARD_MAX_ORDER_USD),
+          kellyBetFraction: 0,
+          sizingMode,
+          cappedBy: "none" as const,
+        };
+  const kellyContracts = dynamicSizing.contracts;
 
   if (useKelly && strategy !== "manual" && (decision === "yes" || decision === "no") && chosenAsk && kellyContracts < 1) {
     decision = "wait";
@@ -1152,6 +1166,9 @@ export async function analyzeMarket(params: {
     confluence_score: Math.max(0, Math.min(6, Math.trunc(confluenceScore))),
     spread_cents: spreadCents,
     kelly_contracts: kellyContracts,
+    sizing_target_usd: dynamicSizing.targetUsd,
+    sizing_mode: dynamicSizing.sizingMode,
+    sizing_capped_by: dynamicSizing.cappedBy,
     macro_60m_label: ctx60m.label,
     macro_60m_score: ctx60m.score,
     phase_tp_cents: phTp,

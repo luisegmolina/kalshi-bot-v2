@@ -33,6 +33,15 @@ import {
   type AutoProfileSelectionResult,
 } from "./autoProfileSelector.js";
 import { buildExitSlippageSchedule, evaluateFreshEntryPrice } from "./executionOptimizer.js";
+import {
+  computeDynamicPositionSize,
+  HARD_MAX_CONTRACTS_PER_ORDER,
+  HARD_MAX_ORDER_USD,
+  planLiquidityProtectedOrder,
+  type LiquidityGuardMode,
+  type OrderbookLevelsLike,
+  type SizingMode,
+} from "./positionSizing.js";
 
 export function calcNetClosePnlUsd(
   entryCents: number,
@@ -361,7 +370,12 @@ export class TradingBot {
       return { ok: false, error: `Ya tienes posición ${prevOpen.side.toUpperCase()} abierta en ${ticker}. Ciérrala primero.` };
     }
 
-    const qty = Math.max(1, Math.min(100, Math.trunc(Number(contractsRaw || cfg.contracts_per_trade || 2))));
+    const maxOrderUsdManual = Math.min(HARD_MAX_ORDER_USD, Math.max(1, Number(cfg.max_order_usd || HARD_MAX_ORDER_USD)));
+    const maxCtByUsd = Math.max(1, Math.floor(maxOrderUsdManual / (askPrice / 100)));
+    const qty = Math.max(
+      1,
+      Math.min(HARD_MAX_CONTRACTS_PER_ORDER, maxCtByUsd, Math.trunc(Number(contractsRaw || cfg.contracts_per_trade || 2)))
+    );
     const estCost = (askPrice / 100) * qty;
     if (bal !== null && estCost > bal * 0.95) {
       return { ok: false, error: `Saldo insuficiente ($${bal.toFixed(2)}) para $${estCost.toFixed(2)}.` };
@@ -1092,8 +1106,10 @@ export class TradingBot {
       }
     });
 
+    let latestObSummary: OrderbookLevelsLike | null = null;
     if (obRes.status === "fulfilled" && obRes.value) {
       const obS = KalshiClient.parseOrderbookSummary(obRes.value, 3);
+      latestObSummary = obS;
       if (obS.yes_bid !== null) {
         yesBid = obS.yes_bid;
         noAsk = obS.no_ask;
@@ -1326,17 +1342,15 @@ export class TradingBot {
     if (askPrice === null || bidPrice === null || askPrice < cfg.min_price_cents || askPrice > cfg.max_price_cents) return;
     if (askPrice < bidPrice || askPrice - bidPrice > Math.trunc(Number(cfg.max_spread_cents ?? 6))) return;
 
-    const baseCap = Math.max(1, Math.min(100, Math.trunc(Number(cfg.contracts_per_trade || 2))));
-    let contracts = Number(cfg.use_kelly ?? 1) ? Math.trunc(analysis.kelly_contracts || 0) : baseCap;
     const aiPred = analysis.ai_prediction;
-    if (aiPred && typeof aiPred.suggested_contracts_mult === "number" && (stratCur === "ai_quant_hybrid" || stratCur === "ai_gemini")) {
-      const mult = Math.max(0.5, Math.min(1.5, aiPred.suggested_contracts_mult));
-      contracts = Math.max(1, Math.min(Math.max(baseCap, contracts), Math.round(contracts * mult)));
-    }
-    if (askPrice > 0 && balance !== null) {
-      contracts = Math.min(contracts, Math.floor((balance * 0.95) / (askPrice / 100)));
-    }
-    if (contracts < 1 || (maxSpendCfg > 0 && todaySpend >= maxSpendCfg)) return;
+    const aiMult =
+      aiPred && typeof aiPred.suggested_contracts_mult === "number" && (stratCur === "ai_quant_hybrid" || stratCur === "ai_gemini")
+        ? Math.max(0.5, Math.min(1.5, aiPred.suggested_contracts_mult))
+        : 1;
+    const fairSideProb =
+      decision === "yes"
+        ? Number(analysis?.fair_yes_cents ?? (Number(analysis?.prob_models?.ensemble ?? 0.5) * 100)) / 100
+        : Number(analysis?.fair_no_cents ?? ((1 - Number(analysis?.prob_models?.ensemble ?? 0.5)) * 100)) / 100;
 
     let res: any = {};
     let orderObj: any = {};
@@ -1348,12 +1362,10 @@ export class TradingBot {
     if (Date.now() - obFetchedAtMs > 180) {
       const freshOb = await client.getOrderbook(ticker, 3);
       const freshS = KalshiClient.parseOrderbookSummary(freshOb, 3);
+      latestObSummary = freshS;
       const liveAsk = decision === "yes" ? freshS.yes_ask : freshS.no_ask;
       const liveBid = decision === "yes" ? freshS.yes_bid : freshS.no_bid;
-      const fairSideCents =
-        decision === "yes"
-          ? Number(analysis?.fair_yes_cents ?? (Number(analysis?.prob_models?.ensemble ?? 0.5) * 100))
-          : Number(analysis?.fair_no_cents ?? ((1 - Number(analysis?.prob_models?.ensemble ?? 0.5)) * 100));
+      const fairSideCents = fairSideProb * 100;
       const guard = evaluateFreshEntryPrice({
         plannedAsk: askPrice,
         liveAsk,
@@ -1372,6 +1384,23 @@ export class TradingBot {
       askPrice = guard.execAsk;
       if (liveBid !== null) freshBid = liveBid;
     }
+
+    const sizing = computeDynamicPositionSize({
+      sizingMode: (cfg.sizing_mode || "pct_balance") as SizingMode,
+      orderSizePct: Number(cfg.order_size_pct ?? 4),
+      orderSizeUsd: Number(cfg.order_size_usd ?? 100),
+      contractsPerTrade: Math.max(1, Math.min(HARD_MAX_CONTRACTS_PER_ORDER, Math.trunc(Number(cfg.contracts_per_trade || 3)))),
+      maxOrderUsd: Math.min(HARD_MAX_ORDER_USD, Math.max(1, Number(cfg.max_order_usd ?? HARD_MAX_ORDER_USD))),
+      useKelly: Boolean(Number(cfg.use_kelly ?? 1)),
+      kellyFraction: Number(cfg.kelly_fraction ?? 0.25),
+      fairProb: fairSideProb,
+      priceCents: askPrice,
+      balanceUsd: balance,
+      remainingDailyUsd: remainingDaily,
+      aiContractsMult: aiMult,
+    });
+    let contracts = sizing.contracts;
+    if (contracts < 1 || (maxSpendCfg > 0 && todaySpend >= maxSpendCfg)) return;
 
     const useMaker = Boolean(Number(cfg.maker_entry || 0)) && askPrice - freshBid >= 2;
     if (useMaker) {
@@ -1398,12 +1427,85 @@ export class TradingBot {
       }
       askPrice = makerPx;
     } else {
-      res = await client.placeLimitOrder(ticker, decision, contracts, askPrice, 0);
-      const rawResp = res.response || {};
-      orderObj = rawResp.order || rawResp;
-      filled = res.filled;
+      const liqPlan = planLiquidityProtectedOrder({
+        desiredContracts: contracts,
+        side: decision,
+        targetAskCents: askPrice,
+        orderbook: latestObSummary,
+        guardMode: (cfg.liquidity_guard_mode || "maker_overflow") as LiquidityGuardMode,
+        maxBookImpactCents: Math.trunc(Number(cfg.max_book_impact_cents ?? 1)),
+      });
+
+      if (liqPlan.iocContracts <= 0 && liqPlan.makerContracts <= 0) {
+        logEvent(
+          "INFO",
+          `Protección anti-barrido pausó entrada en ${ticker}: liquidez insuficiente en Ask ${askPrice}¢ (libro=${liqPlan.availableAtAsk} ct).`,
+          this.userId
+        );
+        return;
+      }
+
+      if (liqPlan.iocContracts > 0) {
+        res = await client.placeLimitOrder(ticker, decision, liqPlan.iocContracts, liqPlan.iocPriceCents, 0);
+        const rawResp = res.response || {};
+        orderObj = rawResp.order || rawResp;
+        filled = res.filled;
+        askPrice = liqPlan.iocPriceCents;
+      }
+
+      // Overflow excess contracts into a resting Limit Maker order (no book sweeping, 1.75% maker fee)
+      const overflowContracts =
+        liqPlan.guardMode === "maker_overflow" && liqPlan.wasProtected
+          ? Math.max(0, contracts - filled)
+          : liqPlan.makerContracts;
+      if (overflowContracts > 0 && liqPlan.guardMode === "maker_overflow") {
+        try {
+          let makerRes = await client
+            .placeOrderFast({
+              ticker,
+              side: decision,
+              action: "buy",
+              count: overflowContracts,
+              priceCents: liqPlan.makerPriceCents,
+              orderType: "limit",
+              postOnly: true,
+            })
+            .catch(async () =>
+              client.placeOrderFast({
+                ticker,
+                side: decision,
+                action: "buy",
+                count: overflowContracts,
+                priceCents: liqPlan.makerPriceCents,
+                orderType: "limit",
+                postOnly: false,
+              })
+            );
+          const makerImmediateFill = makerRes.filled || 0;
+          if (makerImmediateFill > 0) {
+            filled += makerImmediateFill;
+          }
+          logEvent(
+            "INFO",
+            `Protección anti-barrido en ${ticker}: ${filled}x llenados IOC + ${Math.max(0, overflowContracts - makerImmediateFill)}x Limit Maker @ ${liqPlan.makerPriceCents}¢ (profundidad Ask=${liqPlan.availableAtAsk} ct).`,
+            this.userId
+          );
+          if (filled <= 0 && makerRes.order_id) {
+            return;
+          }
+        } catch (mErr: any) {
+          logEvent("WARN", `Remanente Limit Maker no colocado (${overflowContracts}x @ ${liqPlan.makerPriceCents}¢): ${formatKalshiErrorMessage(mErr)}`, this.userId);
+        }
+      } else if (liqPlan.wasProtected && liqPlan.guardMode === "cap_to_book") {
+        logEvent(
+          "INFO",
+          `Protección anti-barrido recortó orden en ${ticker} de ${contracts}x a ${liqPlan.iocContracts}x según liquidez del libro (${liqPlan.availableWithinImpact} ct).`,
+          this.userId
+        );
+      }
+
       if (filled <= 0) {
-        logEvent("WARN", `Orden IOC no llenada (0/${contracts}) en ${ticker} @ ${askPrice}¢ (${res.latency_ms}ms)`, this.userId);
+        logEvent("WARN", `Orden IOC no llenada (0/${liqPlan.iocContracts || contracts}) en ${ticker} @ ${askPrice}¢ (${res.latency_ms || 0}ms)`, this.userId);
         return;
       }
     }

@@ -1,5 +1,13 @@
 import type { BotConfig } from "./database.js";
 import { VALID_PROB_MODELS } from "./probModels.js";
+import {
+  HARD_MAX_CONTRACTS_PER_ORDER,
+  HARD_MAX_ORDER_USD,
+  VALID_LIQUIDITY_GUARD_MODES,
+  VALID_SIZING_MODES,
+  type LiquidityGuardMode,
+  type SizingMode,
+} from "./positionSizing.js";
 
 export const VALID_SERIES_TICKERS = new Set<string>([
   "KXBTC15M",
@@ -51,6 +59,12 @@ export interface ConfigValidationInput {
   max_daily_loss_usd: number;
   max_daily_profit_usd: number;
   ai_min_confidence: number;
+  sizing_mode?: string;
+  order_size_pct?: number;
+  order_size_usd?: number;
+  max_order_usd?: number;
+  liquidity_guard_mode?: string;
+  max_book_impact_cents?: number;
 }
 
 /**
@@ -71,8 +85,8 @@ export function validateBotConfigInput(v: ConfigValidationInput): string | null 
   if (!(0.0 <= v.min_minutes_left && v.min_minutes_left < v.max_minutes_left && v.max_minutes_left <= 15.0)) {
     return "Ventana de minutos inválida (requiere 0 <= mín < máx <= 15).";
   }
-  if (!(1 <= v.contracts_per_trade && v.contracts_per_trade <= 100)) {
-    return "Contratos base fuera de rango (1 a 100).";
+  if (!(1 <= v.contracts_per_trade && v.contracts_per_trade <= HARD_MAX_CONTRACTS_PER_ORDER)) {
+    return `Contratos base fuera de rango (1 a ${HARD_MAX_CONTRACTS_PER_ORDER.toLocaleString("en-US")}).`;
   }
   if (!Number.isFinite(v.poll_interval_sec) || v.poll_interval_sec < 1 || v.poll_interval_sec > 300) {
     return "Intervalo de escaneo inválido (1 a 300s).";
@@ -106,6 +120,24 @@ export function validateBotConfigInput(v: ConfigValidationInput): string | null 
   }
   if (!Number.isFinite(v.ai_min_confidence) || v.ai_min_confidence < 40 || v.ai_min_confidence > 95) {
     return "Confianza mínima IA fuera de rango (40 a 95%).";
+  }
+  if (v.sizing_mode !== undefined && !VALID_SIZING_MODES.has(v.sizing_mode as SizingMode)) {
+    return "Modo de tamaño inválido (usa pct_balance, usd o contracts).";
+  }
+  if (v.order_size_pct !== undefined && (!Number.isFinite(v.order_size_pct) || v.order_size_pct < 0.25 || v.order_size_pct > 50)) {
+    return "Porcentaje por operación fuera de rango (0.25% a 50%).";
+  }
+  if (v.order_size_usd !== undefined && (!Number.isFinite(v.order_size_usd) || v.order_size_usd < 1 || v.order_size_usd > HARD_MAX_ORDER_USD)) {
+    return `Monto fijo USD fuera de rango ($1 a $${HARD_MAX_ORDER_USD.toLocaleString("en-US")}).`;
+  }
+  if (v.max_order_usd !== undefined && (!Number.isFinite(v.max_order_usd) || v.max_order_usd < 1 || v.max_order_usd > HARD_MAX_ORDER_USD)) {
+    return `Tope máximo por operación fuera de rango ($1 a $${HARD_MAX_ORDER_USD.toLocaleString("en-US")}).`;
+  }
+  if (v.liquidity_guard_mode !== undefined && !VALID_LIQUIDITY_GUARD_MODES.has(v.liquidity_guard_mode as LiquidityGuardMode)) {
+    return "Modo anti-barrido inválido (usa maker_overflow, cap_to_book u off).";
+  }
+  if (v.max_book_impact_cents !== undefined && (!Number.isFinite(v.max_book_impact_cents) || v.max_book_impact_cents < 0 || v.max_book_impact_cents > 5)) {
+    return "Impacto máximo en libro fuera de rango (0 a 5¢).";
   }
   return null;
 }
@@ -146,7 +178,9 @@ export function sanitizeCustomPresetSettings(
   merged.max_price_cents = maxPx;
   merged.min_minutes_left = minMin;
   merged.max_minutes_left = maxMin;
-  merged.contracts_per_trade = Math.trunc(clamp(num("contracts_per_trade", currentCfg.contracts_per_trade), 1, 100));
+  merged.contracts_per_trade = Math.trunc(
+    clamp(num("contracts_per_trade", currentCfg.contracts_per_trade), 1, HARD_MAX_CONTRACTS_PER_ORDER)
+  );
   merged.max_daily_spend_usd = Math.max(0, num("max_daily_spend_usd", currentCfg.max_daily_spend_usd));
   merged.max_trades_per_market = Math.trunc(clamp(num("max_trades_per_market", currentCfg.max_trades_per_market), 1, 10));
   merged.poll_interval_sec = Math.trunc(clamp(num("poll_interval_sec", currentCfg.poll_interval_sec), 1, 300));
@@ -166,7 +200,17 @@ export function sanitizeCustomPresetSettings(
   merged.trade_start_hour = Math.trunc(clamp(num("trade_start_hour", currentCfg.trade_start_hour), 0, 23));
   merged.trade_end_hour = Math.trunc(clamp(num("trade_end_hour", currentCfg.trade_end_hour), 0, 23));
   merged.ai_min_confidence = Math.trunc(clamp(num("ai_min_confidence", currentCfg.ai_min_confidence), 40, 95));
+  merged.order_size_pct = Number(clamp(num("order_size_pct", currentCfg.order_size_pct ?? 4), 0.25, 50).toFixed(2));
+  merged.order_size_usd = Number(clamp(num("order_size_usd", currentCfg.order_size_usd ?? 100), 1, HARD_MAX_ORDER_USD).toFixed(2));
+  merged.max_order_usd = Number(clamp(num("max_order_usd", currentCfg.max_order_usd ?? HARD_MAX_ORDER_USD), 1, HARD_MAX_ORDER_USD).toFixed(2));
+  merged.max_book_impact_cents = Math.trunc(clamp(num("max_book_impact_cents", currentCfg.max_book_impact_cents ?? 1), 0, 5));
 
+  if (rawSettings.sizing_mode && VALID_SIZING_MODES.has(String(rawSettings.sizing_mode) as SizingMode)) {
+    merged.sizing_mode = String(rawSettings.sizing_mode) as SizingMode;
+  }
+  if (rawSettings.liquidity_guard_mode && VALID_LIQUIDITY_GUARD_MODES.has(String(rawSettings.liquidity_guard_mode) as LiquidityGuardMode)) {
+    merged.liquidity_guard_mode = String(rawSettings.liquidity_guard_mode) as LiquidityGuardMode;
+  }
   if (rawSettings.series_ticker) {
     const s = String(rawSettings.series_ticker).trim().toUpperCase();
     if (VALID_SERIES_TICKERS.has(s)) merged.series_ticker = s;
