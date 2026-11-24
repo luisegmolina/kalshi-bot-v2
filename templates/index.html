@@ -728,7 +728,10 @@
                     </div>
                     <p class="text-[11px] text-slate-400">Edita el Take Profit Maker in-place (1 RTT) o cierra al instante</p>
                   </div>
-                  <span id="openPosCountBadge" class="font-mono text-xs text-slate-400 tabular-nums">{{ open_positions | length }}</span>
+                  <div class="flex items-center gap-2">
+                    <button type="button" id="btnFastSyncPos" onclick="pollCopilot(true)" class="px-2 py-0.5 rounded bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 font-mono text-[10px] font-semibold text-sky-300 cursor-pointer" title="Sincronizar posiciones de Kalshi ahora">Sync</button>
+                    <span id="openPosCountBadge" class="font-mono text-xs text-slate-400 tabular-nums">{{ open_positions | length }}</span>
+                  </div>
                 </div>
                 <div id="openPositionsList" class="space-y-2 text-xs">
                   <div class="text-slate-500 py-3 text-center">Sin posiciones abiertas en este momento.</div>
@@ -2909,6 +2912,10 @@
           : (spotPx > 0 && strikePx > 0 ? ((spotPx - strikePx) / strikePx) * 100 : 0);
         distEl.textContent = tr("Distancia al Strike: ", "Distance to Strike: ") + `${dPct >= 0 ? "+" : ""}${dPct.toFixed(3)}%`;
       }
+
+      if (an.prob_models) {
+        renderProbModelsD3(an.prob_models, mktYes);
+      }
     }
 
     // ================= AI ENGINE & STRATEGY ADVISOR =================
@@ -3520,6 +3527,7 @@
 
       window.addEventListener("resize", () => {
         if (tvChart && container.clientWidth > 0) tvChart.applyOptions({ width: container.clientWidth });
+        if (STATE.lastProbModels) renderProbModelsD3(STATE.lastProbModels.pm, STATE.lastProbModels.ask);
       });
     }
 
@@ -3565,17 +3573,19 @@
             title: "Strike",
           });
         }
-        if (Array.isArray(j.markers) && j.markers.length) {
-          candleSeries.setMarkers(
-            j.markers.map((m) => ({
-              time: m.time,
-              position: String(m.side).includes("yes") ? "belowBar" : "aboveBar",
-              color: String(m.side).includes("yes") ? "#10B981" : "#F43F5E",
-              shape: String(m.side).includes("yes") ? "arrowUp" : "arrowDown",
-              text: `${String(m.side).toUpperCase().slice(0, 3)} ${m.price_cents}¢`,
-            }))
-          );
-        }
+        const markersList = Array.isArray(j.markers)
+          ? j.markers
+              .slice()
+              .sort((a, b) => Number(a.time || 0) - Number(b.time || 0))
+              .map((m) => ({
+                time: m.time,
+                position: String(m.side).toLowerCase().includes("yes") ? "belowBar" : "aboveBar",
+                color: String(m.side).toLowerCase().includes("yes") ? "#10B981" : "#F43F5E",
+                shape: String(m.side).toLowerCase().includes("yes") ? "arrowUp" : "arrowDown",
+                text: `${String(m.side).toUpperCase().slice(0, 3)} ${m.price_cents}¢`,
+              }))
+          : [];
+        candleSeries.setMarkers(markersList);
       } catch {}
     }
 
@@ -3592,28 +3602,34 @@
 
     function renderProbModelsD3(pm, yesAskCents) {
       const container = document.getElementById("probModelsD3");
-      if (!container || typeof d3 === "undefined" || !pm?.models) return;
-      container.innerHTML = "";
+      const src = pm?.models || pm;
+      if (!container || typeof d3 === "undefined" || !src) return;
       const valOf = (k) => {
-        const v = pm.models[k];
-        return typeof v === "number" ? v : (v?.prob_yes ?? 0.5);
+        const v = src[k];
+        if (typeof v === "number" && Number.isFinite(v)) return v;
+        if (v && typeof v.prob_yes === "number" && Number.isFinite(v.prob_yes)) return v.prob_yes;
+        return null;
       };
-      const rows = [
+      const rawRows = [
         { key: "ensemble", label: "Ensemble", prob: valOf("ensemble") },
         { key: "student_t_jumps", label: "Student-t", prob: valOf("student_t_jumps") },
         { key: "parkinson_drift", label: "Parkinson", prob: valOf("parkinson_drift") },
         { key: "mean_reversion_ou", label: "OU Rev.", prob: valOf("mean_reversion_ou") },
         { key: "gbm_classic", label: "GBM", prob: valOf("gbm_classic") },
-      ];
+      ].filter((r) => r.prob !== null);
+      if (!rawRows.length) return;
+
+      STATE.lastProbModels = { pm: src, ask: yesAskCents };
+      container.innerHTML = "";
       const w = Math.max(260, container.clientWidth - 16);
       const h = 168;
-      const ml = 76, mr = 46, mt = 8, mb = 18;
+      const ml = 76, mr = 46, mt = 14, mb = 14;
       const svg = d3.select(container).append("svg").attr("width", w).attr("height", h);
       const x = d3.scaleLinear().domain([0, 100]).range([ml, w - mr]);
-      const y = d3.scaleBand().domain(rows.map((r) => r.label)).range([mt, h - mb]).padding(0.28);
+      const y = d3.scaleBand().domain(rawRows.map((r) => r.label)).range([mt, h - mb]).padding(0.26);
 
       svg.selectAll(".bg-bar")
-        .data(rows)
+        .data(rawRows)
         .enter()
         .append("rect")
         .attr("x", ml)
@@ -3624,18 +3640,18 @@
         .attr("fill", "rgba(255,255,255,0.04)");
 
       svg.selectAll(".val-bar")
-        .data(rows)
+        .data(rawRows)
         .enter()
         .append("rect")
         .attr("x", ml)
         .attr("y", (d) => y(d.label))
-        .attr("width", (d) => Math.max(2, x(d.prob * 100) - ml))
+        .attr("width", (d) => Math.max(2, x(Math.max(0, Math.min(100, d.prob * 100))) - ml))
         .attr("height", y.bandwidth())
         .attr("rx", 3)
         .attr("fill", (d) => (d.key === STATE.probModel ? "#38BDF8" : d.prob >= 0.5 ? "#10B981" : "#F43F5E"));
 
       svg.selectAll(".lbl")
-        .data(rows)
+        .data(rawRows)
         .enter()
         .append("text")
         .attr("x", ml - 6)
@@ -3647,7 +3663,7 @@
         .text((d) => d.label);
 
       svg.selectAll(".pct")
-        .data(rows)
+        .data(rawRows)
         .enter()
         .append("text")
         .attr("x", w - mr + 6)
@@ -3664,11 +3680,20 @@
         .attr("stroke-dasharray", "3,3");
 
       if (yesAskCents != null && yesAskCents >= 1 && yesAskCents <= 99) {
+        const askX = x(yesAskCents);
         svg.append("line")
-          .attr("x1", x(yesAskCents)).attr("x2", x(yesAskCents))
+          .attr("x1", askX).attr("x2", askX)
           .attr("y1", mt).attr("y2", h - mb)
           .attr("stroke", "#F59E0B")
-          .attr("stroke-width", 1.5);
+          .attr("stroke-width", 1.75);
+        svg.append("text")
+          .attr("x", Math.max(ml + 20, Math.min(w - mr - 20, askX)))
+          .attr("y", 10)
+          .attr("text-anchor", "middle")
+          .attr("fill", "#FBBF24")
+          .attr("font-family", "JetBrains Mono, monospace")
+          .attr("font-size", "9.5px")
+          .text(`Ask ${Math.round(yesAskCents)}¢`);
       }
     }
 
@@ -3718,9 +3743,11 @@
         }
         if (Array.isArray(j.trades)) renderTradesTable(j.trades, j.mode || STATE.mode);
         await loadAnalytics();
-        const msg = j.imported > 0
-          ? tr(`Sincronizadas ${j.imported} operaciones desde Kalshi (${String(j.mode || "").toUpperCase()}).`, `Synced ${j.imported} trades from Kalshi (${String(j.mode || "").toUpperCase()}).`)
-          : tr(`Historial ${String(j.mode || "").toUpperCase()} al día (${j.total_trades || 0} operaciones).`, `${String(j.mode || "").toUpperCase()} history up to date (${j.total_trades || 0} trades).`);
+        const importedCount = Number(j.imported ?? j.synced ?? 0);
+        const totalCount = Number(j.total_trades ?? (Array.isArray(j.trades) ? j.trades.length : 0));
+        const msg = importedCount > 0
+          ? tr(`Sincronizadas ${importedCount} operaciones desde Kalshi (${String(j.mode || "").toUpperCase()}).`, `Synced ${importedCount} trades from Kalshi (${String(j.mode || "").toUpperCase()}).`)
+          : tr(`Historial ${String(j.mode || "").toUpperCase()} al día (${totalCount} operaciones).`, `${String(j.mode || "").toUpperCase()} history up to date (${totalCount} trades).`);
         showToast(msg, "ok");
       } catch {
         showToast(tr("Error de red sincronizando Kalshi", "Network error syncing Kalshi"), "err");
@@ -3953,30 +3980,57 @@
       document.getElementById("openPosCountBadge").textContent = String(positions.length);
       document.getElementById("navPosCount").textContent = String(positions.length);
 
+      const quoteSrc = (md && md.ticker) ? md : (STATE.copilot?.ticker ? STATE.copilot : md);
+
       if (!positions.length) {
+        STATE.lastOpenPosSig = "";
         box.innerHTML = `<div class="text-slate-500 py-3 text-center">${esc(tr("Sin posiciones abiertas en este momento.", "No open positions right now."))}</div>`;
         return;
       }
 
-      box.innerHTML = positions.map((p) => {
-        const curBid = md?.ticker === p.ticker ? (p.side === "yes" ? md.yes_bid : md.no_bid) : null;
-        let uPnlHtml = '<span class="text-slate-500">--</span>';
-        if (curBid != null) {
-          const diff = curBid - p.entry_cents;
-          const usd = (diff * p.contracts) / 100;
-          const cls = usd >= 0 ? "text-emerald-400" : "text-rose-400";
-          uPnlHtml = `<span class="${cls} font-bold">${usd >= 0 ? "+" : ""}$${usd.toFixed(2)} (${diff >= 0 ? "+" : ""}${diff}¢)</span>`;
+      const formatUpnl = (p) => {
+        const curBid = quoteSrc?.ticker === p.ticker ? (p.side === "yes" ? quoteSrc.yes_bid : quoteSrc.no_bid) : null;
+        if (curBid == null) return '<span class="text-slate-500">--</span>';
+        const diff = curBid - p.entry_cents;
+        const usd = (diff * p.contracts) / 100;
+        const cls = usd >= 0 ? "text-emerald-400" : "text-rose-400";
+        return `<span class="text-slate-400 mr-1.5">Bid ${curBid}¢</span><span class="${cls} font-bold">${usd >= 0 ? "+" : ""}$${usd.toFixed(2)} (${diff >= 0 ? "+" : ""}${diff}¢)</span>`;
+      };
+
+      const sig = positions
+        .map((p) => `${p.ticker}:${p.side}:${p.contracts}:${p.entry_cents}:${p.tp_order_id || ""}:${p.tp_price || ""}:${p.external ? 1 : 0}`)
+        .join("|");
+
+      const activeId = document.activeElement?.id || "";
+      const typingInTp = activeId.startsWith("tpIn_");
+
+      // Fast in-place PnL update without destroying DOM or stealing input focus during 750ms polling
+      if (sig === STATE.lastOpenPosSig || typingInTp) {
+        for (const p of positions) {
+          const safeKey = p.ticker.replace(/[^a-zA-Z0-9_]/g, "_");
+          const pnlEl = document.getElementById("posUpnl_" + safeKey);
+          if (pnlEl) pnlEl.innerHTML = formatUpnl(p);
         }
-        const safeId = "tpIn_" + p.ticker.replace(/[^a-zA-Z0-9_]/g, "_");
+        if (sig === STATE.lastOpenPosSig) return;
+      }
+
+      STATE.lastOpenPosSig = sig;
+      box.innerHTML = positions.map((p) => {
+        const safeKey = p.ticker.replace(/[^a-zA-Z0-9_]/g, "_");
+        const safeId = "tpIn_" + safeKey;
         const curTpVal = p.tp_price || Math.min(99, p.entry_cents + 15);
+        const manualBadge = p.external
+          ? `<span class="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[9px] font-bold">MANUAL</span>`
+          : "";
         return `<div class="rounded-lg bg-[#090D16] border border-white/[0.07] p-3 space-y-2">
           <div class="flex flex-wrap items-center justify-between gap-2 font-mono">
             <div class="flex items-center gap-2">
               <span class="font-bold ${p.side === "yes" ? "text-emerald-400" : "text-rose-400"}">${p.contracts}× ${p.side.toUpperCase()}</span>
               <span class="text-slate-300 text-[11px]">${esc(p.ticker)}</span>
               <span class="text-slate-400 text-[11px]">@ ${p.entry_cents}¢</span>
+              ${manualBadge}
             </div>
-            <div class="tabular-nums text-[11px]">${uPnlHtml}</div>
+            <div id="posUpnl_${safeKey}" class="tabular-nums text-[11px]">${formatUpnl(p)}</div>
           </div>
           <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.05]">
             <div class="flex items-center gap-1.5">
@@ -4033,11 +4087,12 @@
       }).join("");
     }
 
-    async function pollCopilot() {
-      if (STATE.pollCopilotBusy) return;
+    async function pollCopilot(force = false) {
+      if (STATE.pollCopilotBusy && !force) return;
       STATE.pollCopilotBusy = true;
       try {
-        const r = await fetch("/api/copilot/state");
+        const url = force ? "/api/copilot/state?force=1" : "/api/copilot/state";
+        const r = await fetch(url, { cache: "no-store" });
         const j = await r.json();
         if (!j.ok) return;
         STATE.copilot = j;
@@ -4068,6 +4123,11 @@
           pastRow.innerHTML = `<span class="text-slate-500 mr-1">${esc(tr("Últ 5:", "Last 5:"))}</span>` + j.past_results.map((v) =>
             `<span class="px-1.5 py-0.5 rounded font-bold ${v === "yes" ? "bg-emerald-500/15 text-emerald-400" : "bg-rose-500/15 text-rose-400"}">${v === "yes" ? "Y" : "N"}</span>`
           ).join("");
+        }
+
+        // Ultra-fast sub-second render of manual & bot Kalshi open positions + live unrealized PnL
+        if (Array.isArray(j.open_positions)) {
+          renderOpenPositions(j.open_positions, j);
         }
 
         if (!STATE.editingOrderId) {
@@ -4198,15 +4258,17 @@
       const flashOk = qs.get("flash_ok");
       const flashErr = qs.get("flash_err");
       const goTab = qs.get("go_tab");
+      const openPay = qs.get("open_pay");
       if (flashOk) {
         showTopFlash(flashOk, "ok");
       } else if (flashErr) {
         showTopFlash(flashErr, "err");
       }
-      if (flashOk || flashErr || goTab) {
+      if (flashOk || flashErr || goTab || openPay) {
         qs.delete("flash_ok");
         qs.delete("flash_err");
         qs.delete("go_tab");
+        qs.delete("open_pay");
         const cleanUrl = window.location.pathname + (qs.toString() ? "?" + qs.toString() : "");
         window.history.replaceState({}, "", cleanUrl);
       }
@@ -4219,14 +4281,30 @@
       loadChart(120);
       refreshProbModels();
       pollLive();
-      pollCopilot();
+      pollCopilot(true);
       updateCountdown();
       highlightActivePresetCard();
 
+      // Instant zero-cache position sync the millisecond the user returns from Kalshi tab/app
+      window.addEventListener("focus", () => { pollCopilot(true); });
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) {
+          pollCopilot(true);
+          pollLive();
+        }
+      });
+
+      // Adaptive sub-second fast polling loop (750ms visible, 3000ms hidden) for manual Kalshi positions & live PnL
+      async function fastCopilotLoop() {
+        await pollCopilot(false);
+        const delayMs = document.hidden ? 3000 : 750;
+        setTimeout(fastCopilotLoop, delayMs);
+      }
+      setTimeout(fastCopilotLoop, 750);
+
       setInterval(updateCountdown, 1000);
-      setInterval(pollLive, 2500);
-      setInterval(pollCopilot, 2200);
-      setInterval(() => { if (STATE.view === "command") loadChart(STATE.chartLimit); }, 15000);
+      setInterval(() => { if (!document.hidden) pollLive(); }, 2200);
+      setInterval(() => { if (!document.hidden && STATE.view === "command") loadChart(STATE.chartLimit); }, 15000);
     })();
   </script>
 </body>

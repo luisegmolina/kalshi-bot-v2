@@ -143,6 +143,7 @@ export class TradingBot {
   private consecutiveSl = 0;
   private lossStreakPauseUntil = 0;
   lastKalshiImportSync = 0;
+  lastFastPosSync = 0;
   lastIdleSync = 0;
   dailyProfitHitDay = "";
   dailyLossHitDay = "";
@@ -550,38 +551,122 @@ export class TradingBot {
     return { ok: true, filled, price_cents: execCents, pnl_usd: pnlUsd, latency_ms: latencyMs };
   }
 
-  private async syncExternalPositions(client: KalshiClient, cfg: BotConfig, activeTicker = ""): Promise<void> {
+  async syncExternalPositions(
+    client: KalshiClient,
+    cfg: BotConfig,
+    prefetchedPositions?: Array<{ ticker: string; side: "yes" | "no"; contracts: number; entry_cents: number }> | null,
+    force = false
+  ): Promise<boolean> {
     const nowTs = Date.now() / 1000;
-    if (nowTs - this.lastKalshiImportSync < 3) return;
-    this.lastKalshiImportSync = nowTs;
-    const extList = await client.getOpenPositions(cfg.series_ticker || "KXBTC15M");
-    if (!extList) return;
-
-    for (const ep of extList) {
-      const tk = ep.ticker;
-      if (activeTicker && tk !== activeTicker) continue;
-      const cur = this.openPositions[tk];
-      if (cur) {
-        const sameSide = cur.side === ep.side;
-        if (sameSide && cur.contracts === ep.contracts) continue;
-        cur.side = ep.side;
-        cur.contracts = ep.contracts;
-        if (!sameSide) cur.entry_cents = ep.entry_cents;
-        savePosition(cfg.mode, tk, cur.side, cur.entry_cents, cur.contracts, {
-          user_id: this.userId,
-          tp_order_id: cur.tp_order_id || "",
-          tp_price: cur.tp_price || 0,
-          trail_armed: Boolean(cur.trail_armed),
-          be_armed: Boolean(cur.be_armed),
-          is_external: Boolean(cur.external),
-        });
-        logEvent("INFO", `Posición sincronizada desde Kalshi: ${ep.contracts}x ${ep.side.toUpperCase()} en ${tk} @ ~${ep.entry_cents}¢.`, this.userId);
-      } else {
-        this.openPositions[tk] = { side: ep.side, entry_cents: ep.entry_cents, contracts: ep.contracts, external: true };
-        savePosition(cfg.mode, tk, ep.side, ep.entry_cents, ep.contracts, { user_id: this.userId, is_external: true });
-        logEvent("INFO", `Posición externa detectada en Kalshi: ${ep.contracts}x ${ep.side.toUpperCase()} en ${tk} @ ~${ep.entry_cents}¢ (TP/SL, Break-Even y Trailing activos).`, this.userId);
-      }
+    if (!force && prefetchedPositions === undefined && nowTs - this.lastKalshiImportSync < 0.5) {
+      return false;
     }
+    this.lastKalshiImportSync = nowTs;
+    this.lastFastPosSync = nowTs;
+
+    const extList =
+      prefetchedPositions !== undefined ? prefetchedPositions : await client.getOpenPositions("");
+    if (!extList) return false;
+
+    const seriesUp = (cfg.series_ticker || "KXBTC15M").trim().toUpperCase();
+    const allowedPrefixes = ["KXBTC15M", "KXETH15M", "KXSOL15M", "KXXRP15M", seriesUp];
+    const diff = reconcileKalshiPositions(this.openPositions, extList, allowedPrefixes);
+    let changed = false;
+
+    // 1. Immediately clear positions closed manually on Kalshi (or filled via TP Maker)
+    for (const removedTk of diff.removed) {
+      const oldP = this.openPositions[removedTk];
+      if (oldP?.tp_order_id) {
+        try {
+          const odI = await client.getOrder(oldP.tp_order_id);
+          const rfI = odI.fill_count_fp ?? odI.fill_count ?? odI.filled_count ?? 0;
+          const flI = Math.trunc(Number(rfI || 0));
+          if (flI > 0) {
+            const sdI = oldP.side || "yes";
+            const enI = Math.trunc(oldP.entry_cents || 50);
+            const pxI = parseFillPriceCents(odI.average_fill_price, sdI, Math.trunc(oldP.tp_price || enI));
+            const dfI = pxI - enI;
+            const { feesUsd: feesI, netUsd: pnlI } = calcNetClosePnlUsd(enI, pxI, flI, true, false);
+            const payI = Number(((pxI * flI) / 100).toFixed(2));
+            recordTrade({
+              mode: cfg.mode,
+              ticker: removedTk,
+              side: `${sdI} (TP)`,
+              contracts: flI,
+              price_cents: pxI,
+              cost_usd: 0.0,
+              client_order_id: oldP.tp_order_id,
+              order_id: oldP.tp_order_id,
+              reason: `TAKE PROFIT MAKER ${dfI >= 0 ? "+" : ""}${dfI}¢ | Entrada ${enI}¢ -> Salida ${pxI}¢ | Cobro $${payI.toFixed(2)} | Fees ~$${feesI.toFixed(2)} | PnL neto ${pnlI >= 0 ? "+" : ""}${pnlI.toFixed(2)} USD`,
+              pnl_usd: pnlI,
+              user_id: this.userId,
+            });
+            logEvent(
+              "TRADE",
+              `TAKE PROFIT MAKER ${dfI >= 0 ? "+" : ""}${dfI}¢ en ${removedTk} (${flI}x ${sdI.toUpperCase()} vendido @ ${pxI}¢ | PnL neto ${pnlI >= 0 ? "+" : ""}${pnlI.toFixed(2)} USD)`,
+              this.userId
+            );
+          }
+        } catch {}
+      }
+      delete this.openPositions[removedTk];
+      deletePosition(cfg.mode, removedTk, this.userId);
+      changed = true;
+    }
+
+    // 2. Immediately add newly opened manual Kalshi positions
+    for (const ep of diff.added) {
+      this.openPositions[ep.ticker] = {
+        side: ep.side,
+        entry_cents: ep.entry_cents,
+        contracts: ep.contracts,
+        external: true,
+      };
+      savePosition(cfg.mode, ep.ticker, ep.side, ep.entry_cents, ep.contracts, {
+        user_id: this.userId,
+        is_external: true,
+      });
+      logEvent(
+        "INFO",
+        `Posición manual detectada en Kalshi: ${ep.contracts}x ${ep.side.toUpperCase()} en ${ep.ticker} @ ~${ep.entry_cents}¢ (monitoreo ultra-rápido activo).`,
+        this.userId
+      );
+      changed = true;
+    }
+
+    // 3. Immediately apply contract count or side changes from Kalshi
+    for (const ep of diff.updated) {
+      const cur = this.openPositions[ep.ticker];
+      if (!cur) continue;
+      const sameSide = cur.side === ep.side;
+      cur.side = ep.side;
+      cur.contracts = ep.contracts;
+      if (!sameSide) {
+        cur.entry_cents = ep.entry_cents;
+        cur.trail_armed = false;
+        cur.be_armed = false;
+        delete cur.tp_order_id;
+        delete cur.tp_price;
+      } else if (ep.entry_cents > 0 && cur.external) {
+        cur.entry_cents = ep.entry_cents;
+      }
+      savePosition(cfg.mode, ep.ticker, cur.side, cur.entry_cents || ep.entry_cents, cur.contracts, {
+        user_id: this.userId,
+        tp_order_id: cur.tp_order_id || "",
+        tp_price: cur.tp_price || 0,
+        trail_armed: Boolean(cur.trail_armed),
+        be_armed: Boolean(cur.be_armed),
+        is_external: Boolean(cur.external),
+      });
+      logEvent(
+        "INFO",
+        `Posición actualizada desde Kalshi: ${ep.contracts}x ${ep.side.toUpperCase()} en ${ep.ticker} @ ~${cur.entry_cents}¢.`,
+        this.userId
+      );
+      changed = true;
+    }
+
+    return changed;
   }
 
   async syncKalshiHistory(client: KalshiClient, cfg: BotConfig, force = false): Promise<number> {
@@ -878,6 +963,10 @@ export class TradingBot {
       }
 
       if (!this.running || token !== this.runToken) break;
+      // When any position is open (bot or manual Kalshi), tighten protection cycle to <=800ms to prevent price slippage
+      if (errors === 0 && Object.keys(this.openPositions).length > 0) {
+        waitMs = Math.min(waitMs, 800);
+      }
       await new Promise<void>((resolve) => {
         this.loopTimer = setTimeout(() => {
           this.loopTimer = null;
@@ -963,9 +1052,14 @@ export class TradingBot {
     let yesBid = centsFromMarket(market, "yes_bid", "yes_bid_dollars");
     let noBid = centsFromMarket(market, "no_bid", "no_bid_dollars");
 
-    try {
-      const ob = await client.getOrderbook(ticker, 5);
-      const obS = KalshiClient.parseOrderbookSummary(ob, 3);
+    // Fetch orderbook AND live Kalshi open positions in parallel (0 extra RTT for manual position detection)
+    const [obRes, extPosRes] = await Promise.allSettled([
+      client.getOrderbook(ticker, 5),
+      client.getOpenPositions(""),
+    ]);
+
+    if (obRes.status === "fulfilled" && obRes.value) {
+      const obS = KalshiClient.parseOrderbookSummary(obRes.value, 3);
       if (obS.yes_bid !== null) {
         yesBid = obS.yes_bid;
         noAsk = obS.no_ask;
@@ -974,7 +1068,7 @@ export class TradingBot {
         noBid = obS.no_bid;
         yesAsk = obS.yes_ask;
       }
-    } catch {}
+    }
 
     if (noBid !== null && yesAsk === null) yesAsk = 100 - noBid;
     if (yesBid !== null && noAsk === null) noAsk = 100 - yesBid;
@@ -992,8 +1086,9 @@ export class TradingBot {
       no_bid: noBid,
     };
 
+    const prefetchedPos = extPosRes.status === "fulfilled" ? extPosRes.value : undefined;
     await Promise.all([
-      this.syncExternalPositions(client, cfg, ticker),
+      this.syncExternalPositions(client, cfg, prefetchedPos, true),
       this.syncSettlements(client, cfg),
     ]);
     await this.manageSavedPositions(client, cfg, ticker, yesBid, noBid);
@@ -1580,6 +1675,60 @@ class BotManager {
     }
     return out;
   }
+}
+
+export interface KalshiRemotePosition {
+  ticker: string;
+  side: "yes" | "no";
+  contracts: number;
+  entry_cents: number;
+}
+
+export interface PositionReconcileDiff {
+  added: KalshiRemotePosition[];
+  updated: KalshiRemotePosition[];
+  removed: string[];
+}
+
+/**
+ * Pure diff helper comparing locally tracked open positions against Kalshi's
+ * live portfolio positions across allowed 15m crypto prefixes.
+ */
+export function reconcileKalshiPositions(
+  currentMap: Record<string, OpenPosition>,
+  remoteList: KalshiRemotePosition[],
+  allowedPrefixes: string[]
+): PositionReconcileDiff {
+  const normPrefixes = allowedPrefixes.map((p) => String(p || "").trim().toUpperCase()).filter(Boolean);
+  const remoteMap = new Map<string, KalshiRemotePosition>();
+  for (const rp of remoteList || []) {
+    const tk = String(rp.ticker || "").trim();
+    if (!tk || rp.contracts <= 0) continue;
+    if (normPrefixes.length > 0 && !normPrefixes.some((pref) => tk.toUpperCase().startsWith(pref))) {
+      continue;
+    }
+    remoteMap.set(tk, rp);
+  }
+
+  const removed: string[] = [];
+  for (const oldTk of Object.keys(currentMap || {})) {
+    if (!remoteMap.has(oldTk)) {
+      removed.push(oldTk);
+    }
+  }
+
+  const added: KalshiRemotePosition[] = [];
+  const updated: KalshiRemotePosition[] = [];
+  for (const [tk, rp] of remoteMap.entries()) {
+    const cur = currentMap?.[tk];
+    if (!cur) {
+      added.push(rp);
+    } else if (cur.side !== rp.side || cur.contracts !== rp.contracts) {
+      updated.push(rp);
+    }
+  }
+
+  return { added, updated, removed };
 }
 
 export const botManager = new BotManager();

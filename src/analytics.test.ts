@@ -70,3 +70,19 @@ test("buildAnalyticsSummary handles empty trades cleanly with 30 zero points", (
   assert.equal(summary.pnl_30d.length, 30);
   assert.ok(summary.pnl_30d.every((p) => p.cumulative_pnl === 0 && p.daily_pnl === 0));
 });
+
+test("buildAnalyticsSummary includes manual (SELL) closures in KPIs and equity curve", () => {
+  const now = new Date("2026-11-23T18:00:00.000Z");
+  const trades: TradeRecord[] = [
+    makeTrade({ id: 10, side: "yes", pnl_usd: 0, cost_usd: 2.5, created_at: now.toISOString() }),
+    makeTrade({ id: 11, side: "yes (SELL)", pnl_usd: 1.75, cost_usd: 0, created_at: now.toISOString() }),
+    makeTrade({ id: 12, side: "no (SELL)", pnl_usd: -0.5, cost_usd: 0, created_at: now.toISOString() }),
+  ];
+  const summary = buildAnalyticsSummary(trades, "demo", 1, now);
+  assert.equal(summary.closed_trades, 2);
+  assert.equal(summary.wins, 1);
+  assert.equal(summary.losses, 1);
+  assert.equal(summary.win_rate, 50);
+  assert.equal(summary.total_pnl, 1.25);
+  assert.equal(summary.today_pnl, 1.25);
+});

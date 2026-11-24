@@ -400,16 +400,20 @@ const AUTH_I18N_SCRIPT = `<script>
 const ADMIN_I18N_SCRIPT = `<script>
 (function(){
   const D={
-    "👑 Panel Super Admin & Auditoría":"👑 Super Admin & Audit Panel",
+    "Panel Super Admin & Auditoría":"Super Admin & Audit Panel",
+    "👑 Panel Super Admin & Auditoría":"Super Admin & Audit Panel",
     "← Volver a mi Bot":"← Back to my Bot","Salir":"Logout",
     "Email del cliente":"Client email","Contraseña inicial":"Initial password","Plan inicial":"Initial plan",
     "Mensual (30 días)":"Monthly (30 days)","Anual (365 días)":"Annual (365 days)","Prueba (7 días)":"Trial (7 days)",
     "+ Crear Cliente":"+ Create Client","Gestión de Usuarios":"User Management",
-    "Usuario":"User","Suscripción":"Subscription","Acciones":"Actions","Suspender":"Suspend","Activar":"Activate","Eliminar":"Delete",
+    "Usuario":"User","Usuario:":"User:","Suscripción":"Subscription","Acciones":"Actions",
+    "Clave":"Password","Suspender":"Suspend","Activar":"Activate","Eliminar":"Delete",
     "Registro de Auditoría del Sistema":"System Audit Log","Filtrar":"Filter",
     "Fecha (Local)":"Date (Local)","Acción":"Action","Objetivo":"Target","Detalle":"Details",
     "Sin eventos de auditoría todavía.":"No audit events yet.",
     "Recuperar / Cambiar Contraseña":"Reset / Change Password","Generar":"Generate","Guardar nueva contraseña":"Save new password",
+    "Confirmar Eliminación":"Confirm Deletion","Cancelar":"Cancel","Eliminar definitivamente":"Delete permanently",
+    "¿Eliminar definitivamente a este usuario y todos sus datos?":"Permanently delete this user and all their data?",
     "cliente@correo.com":"client@email.com","Mínimo 8 caracteres":"Min. 8 characters","Buscar email, acción o IP...":"Search email, action or IP...",
     "Nueva contraseña (mín. 8)":"New password (min. 8)","Usuario creado correctamente":"User created successfully","Suscripción actualizada":"Subscription updated","Estado de cuenta actualizado":"Account status updated","Bot detenido":"Bot stopped","Contraseña actualizada correctamente":"Password updated successfully","Usuario eliminado definitivamente":"User permanently deleted"
   };
@@ -417,7 +421,7 @@ const ADMIN_I18N_SCRIPT = `<script>
   let lang="es";try{const v=(localStorage.getItem("kalshi_lang")||"").toLowerCase();if(v==="en"||v==="es")lang=v;else{const m=document.cookie.match(/(?:^|;\\s*)kalshi_lang=(en|es)\\b/i);if(m)lang=m[1].toLowerCase();}}catch(_){}
   function apply(){
     const btn=document.getElementById("adminLangBtn");
-    if(btn) btn.textContent=lang==="en"?"🌐 ES":"🌐 EN";
+    if(btn) btn.textContent=lang==="en"?"ES":"EN";
     const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
     let n;
     while((n=w.nextNode())){
@@ -631,7 +635,7 @@ app.get("/admin", (req, res) => {
         <form method="post" action="/admin/users/${uid}/extend" class="inline"><input type="hidden" name="plan" value="annual"/><input type="hidden" name="days" value="365"/><button class="px-2 py-1 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/25 text-emerald-300 text-[11px] font-medium cursor-pointer">+365d</button></form>
         <form method="post" action="/admin/users/${uid}/toggle" class="inline"><button class="px-2 py-1 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/25 text-amber-300 text-[11px] font-medium cursor-pointer">${u.is_active ? "Suspender" : "Activar"}</button></form>
         <form method="post" action="/admin/users/${uid}/stop-bot" class="inline"><button class="px-2 py-1 rounded-md bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-slate-300 text-[11px] font-medium cursor-pointer">Stop Bot</button></form>
-        <form method="post" action="/admin/users/${uid}/delete" class="inline" data-msg="¿Eliminar definitivamente a ${emailAttr} y todos sus datos?" onsubmit="return confirm(this.dataset.msg);"><button class="px-2 py-1 rounded-md bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/25 text-rose-300 text-[11px] font-medium cursor-pointer">Eliminar</button></form>
+        <button type="button" data-uid="${uid}" data-email="${emailAttr}" onclick="openDeleteModal(this.dataset.uid, this.dataset.email)" class="px-2 py-1 rounded-md bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/25 text-rose-300 text-[11px] font-medium cursor-pointer">Eliminar</button>
       `;
     }
     return `<tr class="border-b border-white/[0.06] hover:bg-white/[0.02]"><td class="py-3 pr-3 font-mono text-slate-400 tabular-nums">#${uid}</td><td class="py-3 pr-3 font-semibold text-white">${emailAttr}</td><td class="py-3 pr-3">${subBadge}</td><td class="py-3 pr-3">${botBadge}</td><td class="py-3 flex flex-wrap gap-1.5">${actions}</td></tr>`;
@@ -702,7 +706,7 @@ app.get("/admin", (req, res) => {
             <input type="text" name="q" value="${escHtml(q)}" placeholder="Buscar email, acción o IP..." class="bg-[#060911] border border-white/10 rounded-lg px-3 py-1.5 text-xs text-white outline-none focus:border-sky-400" />
             <button type="submit" class="px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/25 text-sky-300 text-xs font-semibold cursor-pointer">Filtrar</button>
           </form>
-          <a href="/admin/audit/export.csv" class="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/25 text-emerald-300 text-xs font-semibold">CSV</a>
+          <a href="/admin/audit/export.csv${q ? `?q=${encodeURIComponent(q)}` : ""}" class="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/25 text-emerald-300 text-xs font-semibold">CSV</a>
         </div>
       </div>
       <div class="max-h-96 overflow-y-auto overflow-x-auto">
@@ -727,6 +731,20 @@ app.get("/admin", (req, res) => {
       <button type="submit" class="w-full py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04100b] font-bold text-xs cursor-pointer">Guardar nueva contraseña</button>
     </form>
   </div>
+  <div id="deleteUserModal" class="hidden fixed inset-0 z-50 items-center justify-center bg-black/75 p-4" onclick="if(event.target===this) closeDeleteModal()">
+    <form id="deleteUserForm" method="post" class="w-full max-w-sm rounded-xl border border-rose-500/30 bg-[#0b111e] p-5 space-y-4">
+      <div class="flex items-center justify-between border-b border-white/[0.08] pb-2.5">
+        <h3 class="font-bold text-rose-300 text-sm">Confirmar Eliminación</h3>
+        <button type="button" onclick="closeDeleteModal()" class="text-slate-400 hover:text-white cursor-pointer">✕</button>
+      </div>
+      <p class="text-xs text-slate-300">¿Eliminar definitivamente a este usuario y todos sus datos?</p>
+      <p class="text-xs font-mono text-white bg-[#060911] border border-white/10 rounded-lg px-3 py-2" id="deleteUserEmail"></p>
+      <div class="flex gap-2 justify-end">
+        <button type="button" onclick="closeDeleteModal()" class="px-3.5 py-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-semibold text-slate-200 cursor-pointer">Cancelar</button>
+        <button type="submit" class="px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs cursor-pointer">Eliminar definitivamente</button>
+      </div>
+    </form>
+  </div>
   <script>
     function openResetModal(uid, email) {
       document.getElementById("resetPassForm").action = "/admin/users/" + uid + "/reset-password";
@@ -737,6 +755,16 @@ app.get("/admin", (req, res) => {
     }
     function closeResetModal() {
       const m = document.getElementById("resetPassModal");
+      m.classList.add("hidden"); m.classList.remove("flex");
+    }
+    function openDeleteModal(uid, email) {
+      document.getElementById("deleteUserForm").action = "/admin/users/" + uid + "/delete";
+      document.getElementById("deleteUserEmail").textContent = email;
+      const m = document.getElementById("deleteUserModal");
+      m.classList.remove("hidden"); m.classList.add("flex");
+    }
+    function closeDeleteModal() {
+      const m = document.getElementById("deleteUserModal");
       m.classList.add("hidden"); m.classList.remove("flex");
     }
     function genTempPass() {
@@ -848,14 +876,19 @@ app.post("/admin/users/:uid/delete", (req, res) => {
 });
 
 function toCsvCell(val: any): string {
-  const s = String(val ?? "");
+  let s = String(val ?? "");
+  // Neutralize spreadsheet formula triggers on non-numeric text values
+  if (/^[=+\-@\t\r]/.test(s) && !/^[+-]?\d+(?:\.\d+)?$/.test(s)) {
+    s = "'" + s;
+  }
   if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
   return s;
 }
 
 app.get("/admin/audit/export.csv", (req, res) => {
   requireAdmin(req);
-  const rows = getAuditLogs(2000);
+  const q = String(req.query.q || "").trim();
+  const rows = getAuditLogs(2000, q);
   const cols = ["id", "created_at", "actor_id", "actor_email", "action", "target", "details", "ip_address"];
   const lines = [cols.join(",")];
   for (const r of rows) {
@@ -1230,7 +1263,7 @@ async function getLiveAnalysisSnapshot(uid: number, cfg: BotConfig, b: ReturnTyp
       ticker: snap?.ticker || `${series}-LIVE`,
       cfg: previewCfg,
       target_price: snap?.target_price ?? null,
-      yes_is_above: true,
+      yes_is_above: snap?.yes_is_above ?? true,
       minutes_left: minutesLeft,
       yes_ask: snap?.yes_ask ?? null,
       no_ask: snap?.no_ask ?? null,
@@ -1693,7 +1726,7 @@ app.post("/api/trades/sync", async (req, res) => {
     const synced = await b.syncKalshiHistory(client, cfg, true);
     const trades = getRecentTrades(60, user.id, cfg.mode);
     const analytics = getAnalyticsSummary(cfg.mode, user.id);
-    res.json({ ok: true, synced, mode: cfg.mode, trades, analytics });
+    res.json({ ok: true, synced, imported: synced, total_trades: trades.length, mode: cfg.mode, trades, analytics });
   } catch (e: any) {
     res.status(400).json({ ok: false, error: formatKalshiErrorMessage(e) });
   }
@@ -1935,13 +1968,15 @@ app.get("/api/copilot/state", async (req, res) => {
   const user = getCurrentUser(req);
   const uid = user.id;
   const now = Date.now() / 1000;
+  const forceFresh = String(req.query.force || "") === "1";
   const cached = COPILOT_CACHE.get(uid);
-  if (cached && now - cached.ts < 1.2) {
+  if (!forceFresh && cached && now - cached.ts < 0.4) {
     res.json(cached.data);
     return;
   }
 
   const cfg = getConfig(uid);
+  const botInstPreview = botManager.getBot(uid);
   if (!hasApiKeys(cfg)) {
     try {
       const series = (cfg.series_ticker || "KXBTC15M").trim().toUpperCase();
@@ -1955,6 +1990,7 @@ app.get("/api/copilot/state", async (req, res) => {
         asset: assetLbl,
         ticker: pub.ticker,
         target_price: pub.target_price,
+        yes_is_above: pub.yes_is_above,
         close_time: pub.close_time,
         yes_bid: pub.yes_bid,
         yes_ask: pub.yes_ask,
@@ -1962,6 +1998,7 @@ app.get("/api/copilot/state", async (req, res) => {
         no_ask: pub.no_ask,
         book: { yes: pub.yes_levels, no: pub.no_levels },
         orders: [],
+        open_positions: Object.entries(botInstPreview.openPositions).map(([t, v]) => ({ ticker: t, ...v })),
         past_results: pub.past_results,
         balance: null,
         kalshi_latency_ms: pub.latency_ms,
@@ -1970,27 +2007,30 @@ app.get("/api/copilot/state", async (req, res) => {
       res.json(payload);
       return;
     } catch {
-      res.json({ ok: false, has_keys: false, orders: [], book: { yes: [], no: [] } });
+      res.json({ ok: false, has_keys: false, orders: [], open_positions: [], book: { yes: [], no: [] } });
       return;
     }
   }
 
   try {
-    const botInst = botManager.getBot(uid);
+    const tPos0 = Date.now();
+    const botInst = botInstPreview;
     const client = botInst.getClient(cfg);
     const series = (cfg.series_ticker || "KXBTC15M").trim();
     const sUp = series.toUpperCase();
     const pastKey = `${cfg.mode}::${sUp}`;
     const pastCached = PAST_CACHE.get(pastKey);
     const needPast = !(pastCached && now - pastCached.ts < 30.0);
-    const needIdleSync = !botInst.running && (now - (botInst.lastIdleSync || 0) >= 3.0 || botInst.lastBalance === null);
 
-    if (needIdleSync) {
-      botInst.lastIdleSync = now;
-    }
+    // Ultra-fast Kalshi manual position sync: runs in parallel EVERY ~0.5s (both idle AND running) or immediately on ?force=1
+    const needFastPosSync = forceFresh || now - (botInst.lastFastPosSync || 0) >= 0.5;
+    const needBalanceSync = forceFresh || (!botInst.running && (now - (botInst.lastIdleSync || 0) >= 2.0 || botInst.lastBalance === null));
+
+    if (needFastPosSync) botInst.lastFastPosSync = now;
+    if (needBalanceSync) botInst.lastIdleSync = now;
 
     const [mktRes, restingRes, pastRes, balRes, posRes] = await Promise.allSettled([
-      botInst.getActiveMarketFast(client, series, false),
+      botInst.getActiveMarketFast(client, series, forceFresh),
       client.getRestingOrders(undefined, 30),
       needPast
         ? client.request(
@@ -1998,86 +2038,20 @@ app.get("/api/copilot/state", async (req, res) => {
             `/trade-api/v2/markets?${new URLSearchParams({ series_ticker: series, status: "settled", limit: "12" }).toString()}`
           )
         : Promise.resolve(null),
-      needIdleSync ? client.getBalance() : Promise.resolve(null),
-      needIdleSync ? client.getOpenPositions("") : Promise.resolve(null),
+      needBalanceSync ? client.getBalance() : Promise.resolve(null),
+      needFastPosSync ? client.getOpenPositions("") : Promise.resolve(null),
     ]);
 
-    if (needIdleSync) {
+    if (needBalanceSync) {
       if (balRes.status === "fulfilled" && balRes.value !== null) {
         botInst.lastBalance = balRes.value;
         botInst.lastBalanceTs = Date.now();
       }
       botInst.syncSettlements(client, cfg).catch(() => {});
-      if (posRes.status === "fulfilled" && posRes.value !== null) {
-        const realPos = posRes.value;
-        const allowedPrefixes = ["KXBTC15M", "KXETH15M", "KXSOL15M", "KXXRP15M", sUp];
-        const realMap = new Map<string, (typeof realPos)[number]>();
-        for (const p of realPos) {
-          if (allowedPrefixes.some((pref) => p.ticker.toUpperCase().startsWith(pref))) {
-            realMap.set(p.ticker, p);
-          }
-        }
-        for (const oldTk of Object.keys(botInst.openPositions)) {
-          if (!realMap.has(oldTk)) {
-            const oldP = botInst.openPositions[oldTk];
-            if (oldP?.tp_order_id) {
-              try {
-                const odI = await client.getOrder(oldP.tp_order_id);
-                const rfI = odI.fill_count_fp ?? odI.fill_count ?? odI.filled_count ?? 0;
-                const flI = Math.trunc(Number(rfI || 0));
-                if (flI > 0) {
-                  const sdI = oldP.side || "yes";
-                  const enI = Math.trunc(oldP.entry_cents || 50);
-                  const pxI = parseFillPriceCents(odI.average_fill_price, sdI, Math.trunc(oldP.tp_price || enI));
-                  const dfI = pxI - enI;
-                  const { feesUsd: feesI, netUsd: pnlI } = calcNetClosePnlUsd(enI, pxI, flI, true, false);
-                  const payI = Number(((pxI * flI) / 100).toFixed(2));
-                  recordTrade({
-                    mode: cfg.mode,
-                    ticker: oldTk,
-                    side: `${sdI} (TP)`,
-                    contracts: flI,
-                    price_cents: pxI,
-                    cost_usd: 0.0,
-                    client_order_id: oldP.tp_order_id,
-                    order_id: oldP.tp_order_id,
-                    reason: `TAKE PROFIT MAKER ${dfI >= 0 ? "+" : ""}${dfI}¢ | Entrada ${enI}¢ -> Salida ${pxI}¢ | Cobro $${payI.toFixed(2)} | Fees ~$${feesI.toFixed(2)} | PnL neto ${pnlI >= 0 ? "+" : ""}${pnlI.toFixed(2)} USD`,
-                    pnl_usd: pnlI,
-                    user_id: uid,
-                  });
-                  logEvent("TRADE", `TAKE PROFIT MAKER ${dfI >= 0 ? "+" : ""}${dfI}¢ en ${oldTk} (${flI}x ${sdI.toUpperCase()} vendido @ ${pxI}¢ | PnL neto ${pnlI >= 0 ? "+" : ""}${pnlI.toFixed(2)} USD)`, uid);
-                }
-              } catch {}
-            }
-            delete botInst.openPositions[oldTk];
-            deletePosition(cfg.mode, oldTk, uid);
-          }
-        }
-        for (const [rtk, rp] of realMap.entries()) {
-          const curP = botInst.openPositions[rtk];
-          if (!curP) {
-            botInst.openPositions[rtk] = { side: rp.side, entry_cents: rp.entry_cents, contracts: rp.contracts, external: true };
-            savePosition(cfg.mode, rtk, rp.side, rp.entry_cents, rp.contracts, { user_id: uid, is_external: true });
-          } else if (curP.contracts !== rp.contracts || curP.side !== rp.side) {
-            const sameSd = curP.side === rp.side;
-            curP.side = rp.side;
-            curP.contracts = rp.contracts;
-            if (!sameSd) {
-              curP.entry_cents = rp.entry_cents;
-              curP.trail_armed = false;
-              curP.be_armed = false;
-            }
-            savePosition(cfg.mode, rtk, curP.side, curP.entry_cents || rp.entry_cents, curP.contracts, {
-              user_id: uid,
-              tp_order_id: curP.tp_order_id || "",
-              tp_price: curP.tp_price || 0,
-              trail_armed: Boolean(curP.trail_armed),
-              be_armed: Boolean(curP.be_armed),
-              is_external: Boolean(curP.external),
-            });
-          }
-        }
-      }
+    }
+
+    if (needFastPosSync && posRes.status === "fulfilled" && posRes.value !== null) {
+      await botInst.syncExternalPositions(client, cfg, posRes.value, true);
     }
 
     const mkt = mktRes.status === "fulfilled" ? mktRes.value : null;
@@ -2111,6 +2085,17 @@ app.get("/api/copilot/state", async (req, res) => {
       if (noBid === null) noBid = validC(botMd.no_bid) ?? validC(centsFromMarket(mkt, "no_bid", "no_bid_dollars"));
       if (yesAsk === null) yesAsk = validC(botMd.yes_ask) ?? validC(centsFromMarket(mkt, "yes_ask", "yes_ask_dollars"));
       if (noAsk === null) noAsk = validC(botMd.no_ask) ?? validC(centsFromMarket(mkt, "no_ask", "no_ask_dollars"));
+
+      // Keep bot's latest market quotes warm for instant unrealized PnL rendering
+      botInst.lastMarketData = {
+        ...botInst.lastMarketData,
+        ticker,
+        close_time: mkt?.close_time || mkt?.expiration_time || botInst.lastMarketData?.close_time || null,
+        yes_bid: yesBid,
+        yes_ask: yesAsk,
+        no_bid: noBid,
+        no_ask: noAsk,
+      };
     }
 
     const restingOrders =
@@ -2129,10 +2114,12 @@ app.get("/api/copilot/state", async (req, res) => {
         : [];
 
     let targetPrice: number | null = null;
+    let yesIsAbove: boolean | null = null;
     let closeTime: string | null = null;
     if (mkt) {
       closeTime = mkt.close_time || mkt.expiration_time || null;
       targetPrice = extractTargetPrice(mkt);
+      yesIsAbove = marketYesIsAbove(mkt);
     }
 
     const assetLbl = sUp.includes("ETH") ? "ETH" : sUp.includes("SOL") ? "SOL" : sUp.includes("XRP") ? "XRP" : "BTC";
@@ -2157,10 +2144,12 @@ app.get("/api/copilot/state", async (req, res) => {
     const payload = {
       ok: true,
       has_keys: true,
+      series: sUp,
       balance: botInst.lastBalance,
       ticker,
       asset: assetLbl,
       target_price: targetPrice,
+      yes_is_above: yesIsAbove,
       close_time: closeTime,
       past_results: pastResults,
       yes_bid: yesBid,
@@ -2169,12 +2158,14 @@ app.get("/api/copilot/state", async (req, res) => {
       no_ask: noAsk,
       book: { yes: yesLevels, no: noLevels },
       orders: restingOrders,
+      open_positions: Object.entries(botInst.openPositions).map(([t, v]) => ({ ticker: t, ...v })),
       kalshi_latency_ms: client.lastLatencyMs,
+      pos_sync_ms: Date.now() - tPos0,
     };
     if (ticker) COPILOT_CACHE.set(uid, { ts: now, data: payload });
     res.json(payload);
   } catch (e: any) {
-    res.json({ ok: false, error: e?.message || String(e), orders: [], book: { yes: [], no: [] } });
+    res.json({ ok: false, error: e?.message || String(e), orders: [], open_positions: [], book: { yes: [], no: [] } });
   }
 });
 
@@ -2850,8 +2841,9 @@ app.get("/api/candles", async (req, res) => {
     }
 
     const firstTs = candles[0]?.ts || 0;
+    const seenMarkerKeys = new Set<string>();
     const recentTrades = getRecentTrades(40, user.id, cfg.mode)
-      .filter((t) => String(t.ticker || "").toUpperCase().startsWith(series))
+      .filter((t) => String(t.ticker || "").toUpperCase().startsWith(series) && Number(t.price_cents || 0) >= 1)
       .map((t) => {
         const tsSec = Math.floor(Date.parse(t.created_at) / 1000 / 60) * 60;
         return {
@@ -2863,7 +2855,14 @@ app.get("/api/candles", async (req, res) => {
           ticker: t.ticker,
         };
       })
-      .filter((m) => Number.isFinite(m.time) && m.time >= firstTs);
+      .filter((m) => Number.isFinite(m.time) && m.time >= firstTs)
+      .sort((a, b) => a.time - b.time)
+      .filter((m) => {
+        const key = `${m.time}::${String(m.side).toLowerCase().includes("yes") ? "yes" : "no"}`;
+        if (seenMarkerKeys.has(key)) return false;
+        seenMarkerKeys.add(key);
+        return true;
+      });
 
     res.json({
       ok: true,

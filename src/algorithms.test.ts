@@ -5,8 +5,10 @@ import {
   extractTargetPrice,
   marketYesIsAbove,
   parseFillPriceCents,
+  reconcileKalshiPositions,
 } from "./botEngine.js";
 import {
+  computeConfluenceScore,
   computeKellyContracts,
   emaSeries,
   kalshiMakerFeeCents,
@@ -419,5 +421,107 @@ test("getTodaySpend never double-counts order_id or closing trades and self-heal
   assert.equal(getTickerClosedPnl("live", "KXBTC15M-SPEND", testUid), 0.45);
   clearTrades(testUid, "live");
 });
+
+test("computeConfluenceScore computes full 0..6 range accurately for YES and NO sides", () => {
+  // All 6 factors aligned for YES -> 6/6
+  const perfectYes = computeConfluenceScore({
+    edgeYes: 9.5,
+    edgeNo: -4.0,
+    minEdge: 6,
+    spreadYes: 2,
+    spreadNo: 2,
+    maxSpread: 5,
+    price: 60600,
+    vwap: 60500,
+    ema5: 60580,
+    ema15: 60520,
+    rsi: 54,
+    rsiOb: 72,
+    rsiOs: 28,
+    bbPos: 65,
+    chg3m: 0.08,
+    atrPct: 0.12,
+    minAtr: 0.04,
+    maxAtr: 0.38,
+    volRatio: 1.4,
+    macroBias: "yes",
+    yesWinningStrike: true,
+  });
+  assert.equal(perfectYes, 6);
+
+  // Typical mixed market (no +EV yet, but EMA/VWAP, Macro 60m, healthy ATR/spread, and above strike align) -> 4/6 (not stuck at 0/6!)
+  const mixedYes = computeConfluenceScore({
+    edgeYes: 2.9,
+    edgeNo: -7.3,
+    minEdge: 6,
+    spreadYes: 1,
+    spreadNo: 1,
+    maxSpread: 5,
+    price: 60603,
+    vwap: 60550,
+    ema5: 60590,
+    ema15: 60560,
+    rsi: 59,
+    rsiOb: 72,
+    rsiOs: 28,
+    bbPos: 66,
+    chg3m: -0.02,
+    atrPct: 0.096,
+    minAtr: 0.04,
+    maxAtr: 0.38,
+    volRatio: 0.21,
+    macroBias: "yes",
+    yesWinningStrike: true,
+  });
+  assert.equal(mixedYes, 4);
+
+  // Adverse dead/wide-spread market opposing best side -> 0/6
+  const zeroScore = computeConfluenceScore({
+    edgeYes: -2.0,
+    edgeNo: -5.0,
+    minEdge: 6,
+    spreadYes: 12,
+    spreadNo: 12,
+    maxSpread: 5,
+    price: 60400,
+    vwap: 60600,
+    ema5: 60450,
+    ema15: 60550,
+    rsi: 55,
+    rsiOb: 72,
+    rsiOs: 28,
+    bbPos: 50,
+    chg3m: -0.05,
+    atrPct: 0.01,
+    minAtr: 0.04,
+    maxAtr: 0.38,
+    volRatio: 0.5,
+    macroBias: "no",
+    yesWinningStrike: false,
+  });
+  assert.equal(zeroScore, 0);
+});
+
+test("reconcileKalshiPositions detects manual opens, updates, and closes immediately across 15m crypto series", () => {
+  const current = {
+    "KXBTC15M-OLD": { side: "yes" as const, entry_cents: 52, contracts: 5, external: true },
+    "KXETH15M-LIVE": { side: "no" as const, entry_cents: 45, contracts: 3, external: true },
+    "KXSOL15M-SAME": { side: "yes" as const, entry_cents: 60, contracts: 2, external: false },
+  };
+  const remote = [
+    { ticker: "KXETH15M-LIVE", side: "no" as const, contracts: 8, entry_cents: 47 }, // increased contracts manually
+    { ticker: "KXSOL15M-SAME", side: "yes" as const, contracts: 2, entry_cents: 60 }, // unchanged
+    { ticker: "KXBTC15M-NEW", side: "yes" as const, contracts: 10, entry_cents: 55 }, // brand new manual Kalshi position
+    { ticker: "PRES-2028-OTHER", side: "yes" as const, contracts: 5, entry_cents: 50 }, // unrelated Kalshi market -> ignored
+  ];
+  const diff = reconcileKalshiPositions(current, remote, ["KXBTC15M", "KXETH15M", "KXSOL15M", "KXXRP15M"]);
+  assert.deepEqual(diff.removed, ["KXBTC15M-OLD"]);
+  assert.equal(diff.added.length, 1);
+  assert.equal(diff.added[0].ticker, "KXBTC15M-NEW");
+  assert.equal(diff.updated.length, 1);
+  assert.equal(diff.updated[0].ticker, "KXETH15M-LIVE");
+  assert.equal(diff.updated[0].contracts, 8);
+});
+
 
 

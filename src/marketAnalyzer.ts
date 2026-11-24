@@ -488,6 +488,11 @@ export async function analyzeMarket(params: {
       decision: "wait" as "yes" | "no" | "wait",
       target_price: null,
       reason: "Sin precio objetivo (strike) en el mercado: no se puede calcular ventaja sin target.",
+      minutes_left: roundTo(Math.max(0, Number(minutes_left || 0)), 2),
+      yes_ask,
+      no_ask,
+      yes_bid,
+      no_bid,
       fair_yes_cents: 50.0,
       fair_no_cents: 50.0,
       edge_yes_cents: 0.0,
@@ -520,9 +525,35 @@ export async function analyzeMarket(params: {
   const minAtr = Number(cfg.min_atr_pct ?? 0.04);
   const maxAtr = Number(cfg.max_atr_pct ?? 0.35);
 
+  const aboveStrike = price >= target_price;
+  const yesWinningStrike = yes_is_above === false ? !aboveStrike : aboveStrike;
+  const liveConfluence = computeConfluenceScore({
+    edgeYes,
+    edgeNo,
+    minEdge,
+    spreadYes,
+    spreadNo,
+    maxSpread,
+    price,
+    vwap,
+    ema5,
+    ema15,
+    rsi,
+    rsiOb,
+    rsiOs,
+    bbPos,
+    chg3m,
+    atrPct,
+    minAtr,
+    maxAtr,
+    volRatio,
+    macroBias: ctx60m.bias,
+    yesWinningStrike,
+  });
+
   let decision: "yes" | "no" | "wait" = "wait";
   let reason = "";
-  let confluenceScore = 0;
+  let confluenceScore = liveConfluence;
   let chosenProb = 0.5;
   let chosenAsk: number | null = null;
   let aiPrediction: AiPrediction | null = null;
@@ -625,7 +656,7 @@ export async function analyzeMarket(params: {
             open_position,
           });
 
-          confluenceScore = Math.max(candScore, Math.min(5, Math.round(aiPrediction.confidence / 20)));
+          confluenceScore = Math.min(6, Math.max(liveConfluence, candScore, Math.round(aiPrediction.confidence / 17)));
           if (aiPrediction.decision === candSide && aiPrediction.confidence >= minAiConf) {
             decision = candSide;
             const quantProb = candSide === "yes" ? fairProbYes : 1 - fairProbYes;
@@ -679,7 +710,7 @@ export async function analyzeMarket(params: {
         });
 
         const aiDec = aiPrediction.decision;
-        confluenceScore = Math.max(0, Math.min(5, Math.round(aiPrediction.confidence / 20)));
+        confluenceScore = Math.min(6, Math.max(liveConfluence, Math.round(aiPrediction.confidence / 17)));
         if (aiDec === "yes" || aiDec === "no") {
           if (aiPrediction.confidence < minAiConf) {
             reason = `GEMINI AI (${aiPrediction.confidence}% < ${minAiConf}% mín): ${aiPrediction.reasoning}`;
@@ -745,51 +776,53 @@ export async function analyzeMarket(params: {
       const bestSpread = bestSide === "yes" ? spreadYes : spreadNo;
       const bestProb = bestSide === "yes" ? fairProbYes : 1 - fairProbYes;
       const reasonsHit: string[] = [];
+      let proScore = 0;
 
       if (bestEdge >= minEdge) {
-        confluenceScore += 2;
+        proScore += 2;
         reasonsHit.push(`+EV +${bestEdge.toFixed(1)}¢`);
       }
       if (bestSide === "yes" && (price >= vwap || ema5 > ema15)) {
-        confluenceScore += 1;
+        proScore += 1;
         reasonsHit.push("Sobre VWAP/EMA");
       } else if (bestSide === "no" && (price <= vwap || ema5 < ema15)) {
-        confluenceScore += 1;
+        proScore += 1;
         reasonsHit.push("Bajo VWAP/EMA");
       }
       if (bestSide === "yes" && (rsi <= rsiOs || bbPos <= 18 || (regime === "TENDENCIA ALCISTA" && chg3m > 0.05))) {
-        confluenceScore += 1;
+        proScore += 1;
         reasonsHit.push(`RSI ${rsi.toFixed(1)}/BB ${bbPos.toFixed(0)}%`);
       } else if (bestSide === "no" && (rsi >= rsiOb || bbPos >= 82 || (regime === "TENDENCIA BAJISTA" && chg3m < -0.05))) {
-        confluenceScore += 1;
+        proScore += 1;
         reasonsHit.push(`RSI ${rsi.toFixed(1)}/BB ${bbPos.toFixed(0)}%`);
       }
       if (volRatio >= 1.15) {
-        confluenceScore += 1;
+        proScore += 1;
         reasonsHit.push(`Vol ${volRatio.toFixed(1)}x`);
       }
 
       let effectiveMinEdge = minEdge;
       if (ctx60m.bias === bestSide) {
-        confluenceScore = Math.min(5, confluenceScore + 1);
+        proScore = Math.min(5, proScore + 1);
         reasonsHit.push(`Macro60m ${ctx60m.label}`);
       } else if ((ctx60m.bias === "yes" || ctx60m.bias === "no") && ctx60m.bias !== bestSide) {
-        confluenceScore = Math.max(0, confluenceScore - 1);
+        proScore = Math.max(0, proScore - 1);
         effectiveMinEdge = minEdge + 2.0;
         reasonsHit.push("Contra-Macro60m (-1)");
       }
+      confluenceScore = Math.min(6, Math.max(liveConfluence, proScore));
 
       if (bestSpread > maxSpread && bestSpread > 0) {
         reason = `Spread demasiado alto (${bestSpread}¢ > ${maxSpread}¢). Evitando sobreprecio.`;
       } else if (bestEdge < effectiveMinEdge) {
         reason = `Sin ventaja +EV suficiente (YES ${edgeYes >= 0 ? "+" : ""}${edgeYes.toFixed(1)}¢ / NO ${edgeNo >= 0 ? "+" : ""}${edgeNo.toFixed(1)}¢ < +${effectiveMinEdge.toFixed(0)}¢). Régimen: ${regime}.`;
-      } else if (confluenceScore < 3) {
-        reason = `Confluencia insuficiente (${confluenceScore}/5) para ${bestSide.toUpperCase()} (+EV ${bestEdge >= 0 ? "+" : ""}${bestEdge.toFixed(1)}¢, Régimen: ${regime}).`;
+      } else if (proScore < 3) {
+        reason = `Confluencia insuficiente (${proScore}/5) para ${bestSide.toUpperCase()} (+EV ${bestEdge >= 0 ? "+" : ""}${bestEdge.toFixed(1)}¢, Régimen: ${regime}).`;
       } else {
         decision = bestSide;
         chosenProb = bestProb;
         chosenAsk = bestAsk;
-        reason = `CONFLUENCIA ${confluenceScore}/5 (${regime}) -> ${bestSide.toUpperCase()} | ${reasonsHit.join(", ")} | Fair ${(bestSide === "yes" ? fairYesCents : fairNoCents).toFixed(0)}¢ vs Ask ${bestAsk}¢`;
+        reason = `CONFLUENCIA ${proScore}/5 (${regime}) -> ${bestSide.toUpperCase()} | ${reasonsHit.join(", ")} | Fair ${(bestSide === "yes" ? fairYesCents : fairNoCents).toFixed(0)}¢ vs Ask ${bestAsk}¢`;
       }
     }
   } else if (strategy === "smart_15m_automaton") {
@@ -1086,7 +1119,7 @@ export async function analyzeMarket(params: {
     vwap: roundTo(vwap, pDec),
     vol_ratio: roundTo(volRatio, 2),
     regime,
-    confluence_score: confluenceScore,
+    confluence_score: Math.max(0, Math.min(6, Math.trunc(confluenceScore))),
     spread_cents: spreadCents,
     kelly_contracts: kellyContracts,
     macro_60m_label: ctx60m.label,
@@ -1098,4 +1131,71 @@ export async function analyzeMarket(params: {
     ai_prediction: aiPrediction,
     candles_tail: candles.slice(-12),
   };
+}
+
+export interface ConfluenceScoreParams {
+  edgeYes: number;
+  edgeNo: number;
+  minEdge: number;
+  spreadYes: number;
+  spreadNo: number;
+  maxSpread: number;
+  price: number;
+  vwap: number;
+  ema5: number;
+  ema15: number;
+  rsi: number;
+  rsiOb: number;
+  rsiOs: number;
+  bbPos: number;
+  chg3m: number;
+  atrPct: number;
+  minAtr: number;
+  maxAtr: number;
+  volRatio: number;
+  macroBias: "yes" | "no" | "wait";
+  yesWinningStrike: boolean;
+}
+
+/**
+ * Universal real-time 6-factor quantitative confluence score (0..6) evaluated
+ * continuously for the highest-EV side regardless of the active strategy mode.
+ */
+export function computeConfluenceScore(p: ConfluenceScoreParams): number {
+  const bestSide: "yes" | "no" = p.edgeYes >= p.edgeNo ? "yes" : "no";
+  const bestEdge = bestSide === "yes" ? p.edgeYes : p.edgeNo;
+  const bestSpread = bestSide === "yes" ? p.spreadYes : p.spreadNo;
+
+  let score = 0;
+
+  // 1. Net +EV Edge meets configured minimum threshold
+  if (bestEdge >= p.minEdge) score += 1;
+
+  // 2. Short-term micro-trend / VWAP structure aligned with best side
+  if (bestSide === "yes" ? (p.ema5 > p.ema15 || p.price >= p.vwap) : (p.ema5 < p.ema15 || p.price <= p.vwap)) {
+    score += 1;
+  }
+
+  // 3. Macro 60m directional bias aligned with best side
+  if (p.macroBias === bestSide) score += 1;
+
+  // 4. Momentum / RSI-Bollinger support (either mean-reversion extreme or aligned impulse)
+  if (
+    bestSide === "yes"
+      ? (p.rsi <= p.rsiOs || p.bbPos <= 22 || p.chg3m > 0.04)
+      : (p.rsi >= p.rsiOb || p.bbPos >= 78 || p.chg3m < -0.04)
+  ) {
+    score += 1;
+  }
+
+  // 5. Healthy volatility band & tight orderbook spread
+  const atrHealthy = p.atrPct >= p.minAtr && (p.maxAtr <= 0 || p.atrPct <= p.maxAtr);
+  const spreadHealthy = bestSpread <= p.maxSpread;
+  if (atrHealthy && spreadHealthy) score += 1;
+
+  // 6. Strike position advantage OR volume expansion confirmation
+  const onWinningSide = bestSide === "yes" ? p.yesWinningStrike : !p.yesWinningStrike;
+  if (onWinningSide || p.volRatio >= 1.15) score += 1;
+
+  return Math.max(0, Math.min(6, score));
 }

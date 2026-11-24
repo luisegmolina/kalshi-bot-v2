@@ -62,6 +62,7 @@ export function isClosedTradeSide(side: string): boolean {
     s.includes("(BE)") ||
     s.includes("(TRAIL)") ||
     s.includes("(CLOSE)") ||
+    s.includes("(SELL)") ||
     s.includes("(SETTLE")
   );
 }
