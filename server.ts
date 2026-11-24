@@ -13,6 +13,7 @@ import {
   deletePushSubscription,
   deleteUserCompletely,
   extendUserSubscription,
+  flushDbToDisk,
   getAdminCredentials,
   getAllTradesForCsv,
   getAnalyticsSummary,
@@ -38,7 +39,7 @@ import {
   type BotConfig,
   type User,
 } from "./src/database.js";
-import { botManager, centsFromMarket, parseFillPriceCents } from "./src/botEngine.js";
+import { botManager, calcNetClosePnlUsd, centsFromMarket, parseFillPriceCents } from "./src/botEngine.js";
 import { KalshiClient } from "./src/kalshiClient.js";
 import { runPresetsBacktest } from "./src/backtester.js";
 import { VALID_PROB_MODELS, computeAllProbModels, type ProbModelKey } from "./src/probModels.js";
@@ -49,12 +50,15 @@ import {
   bollingerCalc,
   computeKellyContracts,
   ema,
+  emaSeries,
   fetchCandles1m,
   fetchCompositeUsdSpot,
   kalshiTakerFeeCents,
   preRoundContext,
   rsiCalc,
+  rsiSeries,
   vwapAndVolume,
+  vwapSeries,
 } from "./src/marketAnalyzer.js";
 import { extractTargetPrice, marketYesIsAbove } from "./src/botEngine.js";
 
@@ -66,8 +70,9 @@ function getAppVersion(): string {
   }
 }
 
-const { adminUser, adminPass, isGeneratedFallback } = getAdminCredentials();
-const SECRET_KEY = Buffer.from((process.env.SECRET_KEY || adminPass).trim(), "utf8");
+const { adminUser, isGeneratedFallback } = getAdminCredentials();
+const ENV_SECRET = (process.env.SECRET_KEY || "").trim();
+const SECRET_KEY = Buffer.from(ENV_SECRET || crypto.randomBytes(32).toString("hex"), "utf8");
 const FREE_TRIAL_DAYS = Number(process.env.FREE_TRIAL_DAYS ?? "7") || 0;
 
 initDb();
@@ -77,10 +82,48 @@ if (isGeneratedFallback) {
 }
 
 const app = express();
+app.disable("x-powered-by");
 app.set("trust proxy", true);
-app.use(express.urlencoded({ extended: true }));
-app.use(express.json());
+app.use(express.urlencoded({ extended: true, limit: "256kb" }));
+app.use(express.json({ limit: "256kb" }));
 app.use(cookieParser());
+
+// Security headers (iframe-safe for preview embedding) & same-origin check on mutating routes
+app.use((req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  if (req.path.startsWith("/api/")) {
+    res.setHeader("Cache-Control", "no-store");
+  }
+  if (req.method === "POST" && req.headers.origin) {
+    try {
+      const originHost = new URL(String(req.headers.origin)).host.toLowerCase();
+      const expectedHost = String(req.headers["x-forwarded-host"] || req.headers.host || "")
+        .split(",")[0]
+        .trim()
+        .toLowerCase();
+      if (expectedHost && originHost !== expectedHost) {
+        res.status(403).json({ ok: false, error: "Origen no autorizado." });
+        return;
+      }
+    } catch {
+      res.status(403).json({ ok: false, error: "Cabecera Origin inválida." });
+      return;
+    }
+  }
+  next();
+});
+
+app.get("/healthz", (_req, res) => {
+  res.status(200).json({
+    ok: true,
+    status: "healthy",
+    version: getAppVersion(),
+    uptime_sec: Math.round(process.uptime()),
+    active_bots: botManager.runningIds().size,
+    ts: new Date().toISOString(),
+  });
+});
 
 app.get("/vendor/d3.min.js", (_req, res) => {
   const d3Path = path.join(process.cwd(), "node_modules", "d3", "dist", "d3.min.js");
@@ -91,6 +134,23 @@ app.get("/vendor/d3.min.js", (_req, res) => {
   res.setHeader("Content-Type", "application/javascript; charset=utf-8");
   res.setHeader("Cache-Control", "public, max-age=86400");
   res.sendFile(d3Path);
+});
+
+app.get("/vendor/lightweight-charts.js", (_req, res) => {
+  const lwcPath = path.join(
+    process.cwd(),
+    "node_modules",
+    "lightweight-charts",
+    "dist",
+    "lightweight-charts.standalone.production.js"
+  );
+  if (!fs.existsSync(lwcPath)) {
+    res.status(404).send("lightweight-charts bundle not found");
+    return;
+  }
+  res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.sendFile(lwcPath);
 });
 
 // Configure Nunjucks for templates/index.html
@@ -251,12 +311,12 @@ const ADMIN_I18N_SCRIPT = `<script>
     "← Volver a mi Bot":"← Back to my Bot","Salir":"Logout",
     "Email del cliente":"Client email","Contraseña inicial":"Initial password","Plan inicial":"Initial plan",
     "Mensual (30 días)":"Monthly (30 days)","Anual (365 días)":"Annual (365 days)","Prueba (7 días)":"Trial (7 days)",
-    "+ Crear Cliente":"+ Create Client","👥 Gestión de Usuarios":"👥 User Management",
-    "Usuario":"User","Suscripción":"Subscription","Acciones":"Actions","Suspender":"Suspend","Activar":"Activate","🗑️ Eliminar":"🗑️ Delete",
-    "🔍 Registro de Auditoría del Sistema":"🔍 System Audit Log","Filtrar":"Filter",
+    "+ Crear Cliente":"+ Create Client","Gestión de Usuarios":"User Management",
+    "Usuario":"User","Suscripción":"Subscription","Acciones":"Actions","Suspender":"Suspend","Activar":"Activate","Eliminar":"Delete",
+    "Registro de Auditoría del Sistema":"System Audit Log","Filtrar":"Filter",
     "Fecha (Local)":"Date (Local)","Acción":"Action","Objetivo":"Target","Detalle":"Details",
     "Sin eventos de auditoría todavía.":"No audit events yet.",
-    "🔑 Recuperar / Cambiar Contraseña":"🔑 Reset / Change Password","🎲 Generar":"🎲 Generate","Guardar nueva contraseña":"Save new password",
+    "Recuperar / Cambiar Contraseña":"Reset / Change Password","Generar":"Generate","Guardar nueva contraseña":"Save new password",
     "cliente@correo.com":"client@email.com","Mínimo 8 caracteres":"Min. 8 characters","Buscar email, acción o IP...":"Search email, action or IP...",
     "Nueva contraseña (mín. 8)":"New password (min. 8)","Usuario creado correctamente":"User created successfully","Suscripción actualizada":"Subscription updated","Estado de cuenta actualizado":"Account status updated","Bot detenido":"Bot stopped","Contraseña actualizada correctamente":"Password updated successfully","Usuario eliminado definitivamente":"User permanently deleted"
   };
@@ -298,27 +358,37 @@ const ADMIN_I18N_SCRIPT = `<script>
 
 function authPage(title: string, action: string, btnText: string, altLink: string, altText: string, error = ""): string {
   const errHtml = error
-    ? `<div class="rounded-xl bg-rose-500/15 border border-rose-400/30 text-rose-300 text-xs px-3 py-2">${escHtml(error)}</div>`
+    ? `<div class="rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs px-3 py-2">${escHtml(error)}</div>`
     : "";
   return `<!DOCTYPE html>
 <html lang="es"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>${escHtml(title)} · Kalshi Quant Pro</title><script src="https://cdn.tailwindcss.com"></script></head>
-<body class="min-h-screen bg-[#04070f] text-slate-100 flex items-center justify-center p-4">
-  <form method="post" action="${action}" class="w-full max-w-sm rounded-3xl border border-white/10 bg-slate-900/85 backdrop-blur-xl p-6 shadow-2xl space-y-4">
-    <div class="flex justify-end"><button type="button" id="authLangBtn" onclick="_toggleAuthLang()" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold text-sky-200 border border-white/15 cursor-pointer">🌐 EN</button></div>
-    <div class="text-center space-y-1">
-      <div class="text-2xl">⚡</div>
-      <h1 class="text-xl font-bold text-white">${escHtml(title)}</h1>
+<title>${escHtml(title)} · Kalshi Quant Pro</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<script src="https://cdn.tailwindcss.com"></script>
+<script>tailwind.config={theme:{extend:{fontFamily:{sans:['"Plus Jakarta Sans"','system-ui','sans-serif'],mono:['"JetBrains Mono"','monospace']}}}}</script></head>
+<body class="min-h-screen bg-[#060911] text-slate-100 flex items-center justify-center p-4 font-sans antialiased">
+  <form method="post" action="${action}" class="w-full max-w-sm rounded-xl border border-white/10 bg-[#0b111e] p-6 space-y-5">
+    <div class="flex items-center justify-between">
+      <div class="flex items-center gap-2">
+        <span class="inline-flex h-7 w-7 items-center justify-center rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 font-mono text-xs font-semibold">KQ</span>
+        <span class="text-xs font-semibold tracking-tight text-slate-300">Kalshi Quant Pro</span>
+      </div>
+      <button type="button" id="authLangBtn" onclick="_toggleAuthLang()" class="px-2.5 py-1 rounded-md bg-white/[0.04] hover:bg-white/[0.08] text-[11px] font-medium text-slate-300 border border-white/10 cursor-pointer">EN</button>
+    </div>
+    <div class="space-y-1">
+      <h1 class="text-xl font-bold tracking-tight text-white">${escHtml(title)}</h1>
       <p class="text-xs text-slate-400">Kalshi Quant Pro · Plataforma de Trading</p>
     </div>
     ${errHtml}
-    <div class="space-y-2.5">
-      <input type="text" name="email" required placeholder="Correo o usuario" class="w-full bg-slate-950/80 border border-white/15 rounded-xl px-3.5 py-2.5 text-sm text-white outline-none focus:border-emerald-400" />
-      <input type="password" name="password" required minlength="8" placeholder="Contraseña (mín. 8 caracteres)" class="w-full bg-slate-950/80 border border-white/15 rounded-xl px-3.5 py-2.5 text-sm text-white outline-none focus:border-emerald-400" />
+    <div class="space-y-3">
+      <input type="text" name="email" required placeholder="Correo o usuario" class="w-full bg-[#060911] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-white outline-none focus:border-emerald-500 transition-colors" />
+      <input type="password" name="password" required minlength="8" placeholder="Contraseña (mín. 8 caracteres)" class="w-full bg-[#060911] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-white outline-none focus:border-emerald-500 transition-colors" />
     </div>
-    <button type="submit" class="w-full bg-gradient-to-r from-emerald-500 to-sky-500 hover:from-emerald-400 hover:to-sky-400 text-slate-950 font-bold text-sm py-3 rounded-xl transition cursor-pointer">${escHtml(btnText)}</button>
-    <p class="text-center text-xs text-slate-400"><a href="${altLink}" class="text-sky-300 hover:underline">${escHtml(altText)}</a></p>
-    <div class="rounded-2xl border border-amber-400/40 bg-amber-500/10 p-3 text-[11px] text-amber-200 leading-relaxed text-center">
+    <button type="submit" class="w-full bg-emerald-500 hover:bg-emerald-400 text-[#04100b] font-semibold text-sm py-2.5 rounded-lg transition-colors cursor-pointer">${escHtml(btnText)}</button>
+    <p class="text-center text-xs text-slate-400"><a href="${altLink}" class="text-sky-400 hover:text-sky-300 hover:underline">${escHtml(altText)}</a></p>
+    <div class="rounded-lg border border-amber-500/25 bg-amber-500/5 p-3 text-[11px] text-amber-200/90 leading-relaxed">
       <strong>⚠️ USE BAJO SU PROPIO RIESGO:</strong> No nos hacemos responsables por el uso de esta web, fallos técnicos ni pérdidas financieras derivadas de su operación.
     </div>
   </form>
@@ -438,9 +508,9 @@ app.get("/admin", (req, res) => {
 
   let banner = "";
   if (flashOk) {
-    banner = `<div class="rounded-2xl border border-emerald-400/35 bg-emerald-500/15 text-emerald-200 px-4 py-3 text-xs font-semibold">✅ ${escHtml(flashOk)}</div>`;
+    banner = `<div class="rounded-xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-200 px-4 py-2.5 text-xs font-medium">${escHtml(flashOk)}</div>`;
   } else if (flashErr) {
-    banner = `<div class="rounded-2xl border border-rose-400/35 bg-rose-500/15 text-rose-200 px-4 py-3 text-xs font-semibold">⚠️ ${escHtml(flashErr)}</div>`;
+    banner = `<div class="rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-200 px-4 py-2.5 text-xs font-medium">${escHtml(flashErr)}</div>`;
   }
 
   const rowsHtml = users.map((u) => {
@@ -449,104 +519,109 @@ app.get("/admin", (req, res) => {
     const days = subscriptionDaysLeft(u);
     const daysLbl = days === null ? "∞ Vitalicio" : subOk ? `${days} días` : "Vencida";
     const botBadge = running.has(uid)
-      ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300">ONLINE</span>'
-      : '<span class="px-2 py-0.5 rounded-full text-[10px] bg-white/10 text-slate-400">OFF</span>';
-    const subBadge = `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${subOk ? "bg-emerald-500/15 text-emerald-300" : "bg-rose-500/15 text-rose-300"}">${escHtml(String(u.plan).toUpperCase())} · ${escHtml(daysLbl)}</span>`;
+      ? '<span class="inline-flex items-center gap-1.5 text-[11px] font-mono font-semibold text-emerald-400"><span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span>ONLINE</span>'
+      : '<span class="inline-flex items-center gap-1.5 text-[11px] font-mono text-slate-500"><span class="h-1.5 w-1.5 rounded-full bg-slate-600"></span>OFF</span>';
+    const subBadge = `<span class="text-[11px] font-mono font-medium ${subOk ? "text-emerald-300" : "text-rose-400"}">${escHtml(String(u.plan).toUpperCase())} · ${escHtml(daysLbl)}</span>`;
     const emailAttr = escHtml(u.email);
-    let actions = `<button type="button" data-uid="${uid}" data-email="${emailAttr}" onclick="openResetModal(this.dataset.uid, this.dataset.email)" class="px-2 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/35 text-indigo-300 text-[11px] font-semibold cursor-pointer">🔑 Pass</button>`;
+    let actions = `<button type="button" data-uid="${uid}" data-email="${emailAttr}" onclick="openResetModal(this.dataset.uid, this.dataset.email)" class="px-2.5 py-1 rounded-md bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-slate-200 text-[11px] font-medium cursor-pointer">Clave</button>`;
     if (u.role !== "admin") {
       actions += `
-        <form method="post" action="/admin/users/${uid}/extend" class="inline"><input type="hidden" name="plan" value="monthly"/><input type="hidden" name="days" value="30"/><button class="px-2 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 text-sky-300 text-[11px] font-semibold cursor-pointer">+30d</button></form>
-        <form method="post" action="/admin/users/${uid}/extend" class="inline"><input type="hidden" name="plan" value="annual"/><input type="hidden" name="days" value="365"/><button class="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 text-[11px] font-semibold cursor-pointer">+365d</button></form>
-        <form method="post" action="/admin/users/${uid}/toggle" class="inline"><button class="px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 text-amber-300 text-[11px] font-semibold cursor-pointer">${u.is_active ? "Suspender" : "Activar"}</button></form>
-        <form method="post" action="/admin/users/${uid}/stop-bot" class="inline"><button class="px-2 py-1 rounded-lg bg-orange-500/20 hover:bg-orange-500/35 text-orange-300 text-[11px] font-semibold cursor-pointer">Stop Bot</button></form>
-        <form method="post" action="/admin/users/${uid}/delete" class="inline" data-msg="¿Eliminar definitivamente a ${emailAttr} y todos sus datos?" onsubmit="return confirm(this.dataset.msg);"><button class="px-2 py-1 rounded-lg bg-rose-600/25 hover:bg-rose-600/45 text-rose-300 text-[11px] font-semibold cursor-pointer">🗑️ Eliminar</button></form>
+        <form method="post" action="/admin/users/${uid}/extend" class="inline"><input type="hidden" name="plan" value="monthly"/><input type="hidden" name="days" value="30"/><button class="px-2 py-1 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/25 text-sky-300 text-[11px] font-medium cursor-pointer">+30d</button></form>
+        <form method="post" action="/admin/users/${uid}/extend" class="inline"><input type="hidden" name="plan" value="annual"/><input type="hidden" name="days" value="365"/><button class="px-2 py-1 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/25 text-emerald-300 text-[11px] font-medium cursor-pointer">+365d</button></form>
+        <form method="post" action="/admin/users/${uid}/toggle" class="inline"><button class="px-2 py-1 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/25 text-amber-300 text-[11px] font-medium cursor-pointer">${u.is_active ? "Suspender" : "Activar"}</button></form>
+        <form method="post" action="/admin/users/${uid}/stop-bot" class="inline"><button class="px-2 py-1 rounded-md bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-slate-300 text-[11px] font-medium cursor-pointer">Stop Bot</button></form>
+        <form method="post" action="/admin/users/${uid}/delete" class="inline" data-msg="¿Eliminar definitivamente a ${emailAttr} y todos sus datos?" onsubmit="return confirm(this.dataset.msg);"><button class="px-2 py-1 rounded-md bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/25 text-rose-300 text-[11px] font-medium cursor-pointer">Eliminar</button></form>
       `;
     }
-    return `<tr class="border-b border-white/5"><td class="py-3 pr-3 font-mono text-slate-400">#${uid}</td><td class="py-3 pr-3 font-semibold text-white">${emailAttr}</td><td class="py-3 pr-3">${subBadge}</td><td class="py-3 pr-3">${botBadge}</td><td class="py-3 flex flex-wrap gap-1.5">${actions}</td></tr>`;
+    return `<tr class="border-b border-white/[0.06] hover:bg-white/[0.02]"><td class="py-3 pr-3 font-mono text-slate-400 tabular-nums">#${uid}</td><td class="py-3 pr-3 font-semibold text-white">${emailAttr}</td><td class="py-3 pr-3">${subBadge}</td><td class="py-3 pr-3">${botBadge}</td><td class="py-3 flex flex-wrap gap-1.5">${actions}</td></tr>`;
   });
 
   const auditRows = audits.map((a) => {
     const ts = fmtAuditTs(a.created_at);
     const act = String(a.action || "");
-    const badgeCls = ["FAIL", "DELETE", "KILL", "SUSPEND"].some((k) => act.includes(k))
-      ? "bg-rose-500/15 text-rose-300"
+    const actCls = ["FAIL", "DELETE", "KILL", "SUSPEND"].some((k) => act.includes(k))
+      ? "text-rose-400"
       : ["OK", "START", "CREATE", "EXTEND"].some((k) => act.includes(k))
-        ? "bg-emerald-500/15 text-emerald-300"
-        : "bg-sky-500/15 text-sky-300";
-    return `<tr class="border-b border-white/5 hover:bg-white/[0.02]"><td class="py-2 pr-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">${ts}</td><td class="py-2 pr-3 font-semibold text-slate-200">${escHtml(a.actor_email)}</td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${badgeCls}">${escHtml(act)}</span></td><td class="py-2 pr-3 text-slate-300">${escHtml(a.target)}</td><td class="py-2 pr-3 text-slate-400">${escHtml(a.details)}</td><td class="py-2 font-mono text-[11px] text-slate-500">${escHtml(a.ip_address)}</td></tr>`;
+        ? "text-emerald-400"
+        : "text-sky-400";
+    return `<tr class="border-b border-white/[0.05] hover:bg-white/[0.02]"><td class="py-2 pr-3 font-mono text-[11px] text-slate-400 whitespace-nowrap tabular-nums">${ts}</td><td class="py-2 pr-3 font-medium text-slate-200">${escHtml(a.actor_email)}</td><td class="py-2 pr-3 font-mono text-[11px] font-semibold ${actCls}">${escHtml(act)}</td><td class="py-2 pr-3 text-slate-300">${escHtml(a.target)}</td><td class="py-2 pr-3 text-slate-400">${escHtml(a.details)}</td><td class="py-2 font-mono text-[11px] text-slate-500 tabular-nums">${escHtml(a.ip_address)}</td></tr>`;
   });
 
   const html = `<!DOCTYPE html>
 <html lang="es"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Super Admin & Auditoría · Kalshi Quant Pro</title><script src="https://cdn.tailwindcss.com"></script></head>
-<body class="min-h-screen bg-[#04070f] text-slate-100 p-4 sm:p-8">
-  <div class="max-w-6xl mx-auto space-y-6">
-    <div class="flex flex-wrap items-center justify-between gap-3">
+<title>Super Admin & Auditoría · Kalshi Quant Pro</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<script src="https://cdn.tailwindcss.com"></script>
+<script>tailwind.config={theme:{extend:{fontFamily:{sans:['"Plus Jakarta Sans"','system-ui','sans-serif'],mono:['"JetBrains Mono"','monospace']}}}}</script></head>
+<body class="min-h-screen bg-[#060911] text-slate-100 p-4 sm:p-8 font-sans antialiased">
+  <div class="max-w-6xl mx-auto space-y-5">
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
       <div>
-        <h1 class="text-2xl font-bold text-white">👑 Panel Super Admin & Auditoría</h1>
-        <p class="text-xs text-slate-400">Usuarios registrados: ${users.length} · Bots activos ahora: ${running.size}</p>
+        <h1 class="text-xl font-bold tracking-tight text-white">Panel Super Admin & Auditoría</h1>
+        <p class="text-xs text-slate-400 font-mono tabular-nums mt-0.5">Usuarios registrados: ${users.length} · Bots activos ahora: ${running.size}</p>
       </div>
       <div class="flex gap-2">
-        <button type="button" id="adminLangBtn" onclick="_toggleAdminLang()" class="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-sky-200 border border-white/15 cursor-pointer">🌐 EN</button>
-        <a href="/" class="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold">← Volver a mi Bot</a>
-        <a href="/logout" class="px-4 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 text-xs font-semibold">Salir</a>
+        <button type="button" id="adminLangBtn" onclick="_toggleAdminLang()" class="px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-xs font-medium text-slate-200 border border-white/10 cursor-pointer">EN</button>
+        <a href="/" class="px-3.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-xs font-medium text-slate-200">← Volver a mi Bot</a>
+        <a href="/logout" class="px-3.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/25 text-rose-300 text-xs font-medium">Salir</a>
       </div>
     </div>
     ${banner}
-    <form method="post" action="/admin/users/create" class="rounded-2xl border border-white/10 bg-slate-900/70 p-4 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
-      <div><label class="block text-[11px] text-slate-400 mb-1">Email del cliente</label><input name="email" required class="w-full bg-slate-950 border border-white/15 rounded-xl px-3 py-2 text-xs text-white" placeholder="cliente@correo.com"/></div>
-      <div><label class="block text-[11px] text-slate-400 mb-1">Contraseña inicial</label><input name="password" required minlength="8" class="w-full bg-slate-950 border border-white/15 rounded-xl px-3 py-2 text-xs text-white" placeholder="Mínimo 8 caracteres"/></div>
+    <form method="post" action="/admin/users/create" class="rounded-[10px] border border-white/[0.08] bg-[#0b111e] p-4 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+      <div><label class="block text-[11px] text-slate-400 mb-1">Email del cliente</label><input name="email" required class="w-full bg-[#060911] border border-white/10 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-sky-400" placeholder="cliente@correo.com"/></div>
+      <div><label class="block text-[11px] text-slate-400 mb-1">Contraseña inicial</label><input name="password" required minlength="8" class="w-full bg-[#060911] border border-white/10 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-sky-400" placeholder="Mínimo 8 caracteres"/></div>
       <div><label class="block text-[11px] text-slate-400 mb-1">Plan inicial</label>
-        <select name="plan" class="w-full bg-slate-950 border border-white/15 rounded-xl px-3 py-2 text-xs text-white">
+        <select name="plan" class="w-full bg-[#060911] border border-white/10 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-sky-400">
           <option value="monthly">Mensual (30 días)</option>
           <option value="annual">Anual (365 días)</option>
           <option value="trial">Prueba (7 días)</option>
         </select>
       </div>
-      <button type="submit" class="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs py-2.5 rounded-xl cursor-pointer">+ Crear Cliente</button>
+      <button type="submit" class="bg-emerald-500 hover:bg-emerald-400 text-[#04100b] font-bold text-xs py-2 rounded-lg cursor-pointer">+ Crear Cliente</button>
     </form>
-    <div class="rounded-2xl border border-white/10 bg-slate-900/70 p-4 overflow-x-auto">
-      <h2 class="text-sm font-bold text-white mb-3">👥 Gestión de Usuarios</h2>
+    <div class="rounded-[10px] border border-white/[0.08] bg-[#0b111e] p-4 overflow-x-auto">
+      <h2 class="text-sm font-bold text-white mb-3">Gestión de Usuarios</h2>
       <table class="w-full text-left text-xs">
-        <thead class="text-slate-400 border-b border-white/10"><tr><th class="py-2 pr-3">ID</th><th class="py-2 pr-3">Usuario</th><th class="py-2 pr-3">Suscripción</th><th class="py-2 pr-3">Bot</th><th class="py-2">Acciones</th></tr></thead>
+        <thead class="text-slate-400 border-b border-white/[0.08]"><tr><th class="py-2 pr-3">ID</th><th class="py-2 pr-3">Usuario</th><th class="py-2 pr-3">Suscripción</th><th class="py-2 pr-3">Bot</th><th class="py-2">Acciones</th></tr></thead>
         <tbody>${rowsHtml.join("")}</tbody>
       </table>
     </div>
-    <div class="rounded-2xl border border-white/10 bg-slate-900/70 p-4 space-y-3">
+    <div class="rounded-[10px] border border-white/[0.08] bg-[#0b111e] p-4 space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 class="text-sm font-bold text-white">🔍 Registro de Auditoría del Sistema</h2>
+          <h2 class="text-sm font-bold text-white">Registro de Auditoría del Sistema</h2>
           <p class="text-[11px] text-slate-400">Últimos ${auditRows.length} eventos registrados en la plataforma</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <form method="get" action="/admin" class="flex gap-1.5">
-            <input type="text" name="q" value="${escHtml(q)}" placeholder="Buscar email, acción o IP..." class="bg-slate-950 border border-white/15 rounded-xl px-3 py-1.5 text-xs text-white outline-none focus:border-sky-400" />
-            <button type="submit" class="px-3 py-1.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/35 text-sky-300 text-xs font-semibold cursor-pointer">Filtrar</button>
+            <input type="text" name="q" value="${escHtml(q)}" placeholder="Buscar email, acción o IP..." class="bg-[#060911] border border-white/10 rounded-lg px-3 py-1.5 text-xs text-white outline-none focus:border-sky-400" />
+            <button type="submit" class="px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/25 text-sky-300 text-xs font-semibold cursor-pointer">Filtrar</button>
           </form>
-          <a href="/admin/audit/export.csv" class="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 text-xs font-semibold">📥 CSV</a>
+          <a href="/admin/audit/export.csv" class="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/25 text-emerald-300 text-xs font-semibold">CSV</a>
         </div>
       </div>
       <div class="max-h-96 overflow-y-auto overflow-x-auto">
         <table class="w-full text-left text-xs">
-          <thead class="text-slate-400 border-b border-white/10"><tr><th class="py-2 pr-3">Fecha (Local)</th><th class="py-2 pr-3">Actor</th><th class="py-2 pr-3">Acción</th><th class="py-2 pr-3">Objetivo</th><th class="py-2 pr-3">Detalle</th><th class="py-2">IP</th></tr></thead>
+          <thead class="text-slate-400 border-b border-white/[0.08]"><tr><th class="py-2 pr-3">Fecha (Local)</th><th class="py-2 pr-3">Actor</th><th class="py-2 pr-3">Acción</th><th class="py-2 pr-3">Objetivo</th><th class="py-2 pr-3">Detalle</th><th class="py-2">IP</th></tr></thead>
           <tbody>${auditRows.join("") || '<tr><td colspan="6" class="py-6 text-center text-slate-500">Sin eventos de auditoría todavía.</td></tr>'}</tbody>
         </table>
       </div>
     </div>
   </div>
-  <div id="resetPassModal" class="hidden fixed inset-0 z-50 items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4" onclick="if(event.target===this) closeResetModal()">
-    <form id="resetPassForm" method="post" class="w-full max-w-sm rounded-3xl border border-indigo-400/30 bg-slate-900 p-6 shadow-2xl space-y-4">
-      <div class="flex items-center justify-between">
-        <h3 class="font-bold text-white text-base">🔑 Recuperar / Cambiar Contraseña</h3>
+  <div id="resetPassModal" class="hidden fixed inset-0 z-50 items-center justify-center bg-black/75 p-4" onclick="if(event.target===this) closeResetModal()">
+    <form id="resetPassForm" method="post" class="w-full max-w-sm rounded-xl border border-white/15 bg-[#0b111e] p-5 space-y-4">
+      <div class="flex items-center justify-between border-b border-white/[0.08] pb-2.5">
+        <h3 class="font-bold text-white text-sm">Recuperar / Cambiar Contraseña</h3>
         <button type="button" onclick="closeResetModal()" class="text-slate-400 hover:text-white cursor-pointer">✕</button>
       </div>
       <p class="text-xs text-slate-400">Usuario: <strong id="resetPassEmail" class="text-white"></strong></p>
       <div class="flex gap-2">
-        <input id="resetPassInput" type="text" name="new_password" required minlength="8" placeholder="Nueva contraseña (mín. 8)" class="flex-1 bg-slate-950 border border-white/15 rounded-xl px-3 py-2 text-xs font-mono text-white" />
-        <button type="button" onclick="genTempPass()" class="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold text-sky-300 cursor-pointer">🎲 Generar</button>
+        <input id="resetPassInput" type="text" name="new_password" required minlength="8" placeholder="Nueva contraseña (mín. 8)" class="flex-1 bg-[#060911] border border-white/10 rounded-lg px-3 py-2 text-xs font-mono text-white outline-none focus:border-sky-400" />
+        <button type="button" onclick="genTempPass()" class="px-3 py-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-semibold text-sky-300 cursor-pointer">Generar</button>
       </div>
-      <button type="submit" class="w-full py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white font-bold text-xs cursor-pointer">Guardar nueva contraseña</button>
+      <button type="submit" class="w-full py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04100b] font-bold text-xs cursor-pointer">Guardar nueva contraseña</button>
     </form>
   </div>
   <script>
@@ -1201,7 +1276,7 @@ app.get("/api/copilot/state", async (req, res) => {
                     const enI = Math.trunc(oldP.entry_cents || 50);
                     const pxI = parseFillPriceCents(odI.average_fill_price, sdI, Math.trunc(oldP.tp_price || enI));
                     const dfI = pxI - enI;
-                    const pnlI = Number(((dfI * flI) / 100).toFixed(2));
+                    const { feesUsd: feesI, netUsd: pnlI } = calcNetClosePnlUsd(enI, pxI, flI, true, false);
                     const payI = Number(((pxI * flI) / 100).toFixed(2));
                     recordTrade({
                       mode: cfg.mode,
@@ -1211,11 +1286,11 @@ app.get("/api/copilot/state", async (req, res) => {
                       price_cents: pxI,
                       cost_usd: 0.0,
                       client_order_id: oldP.tp_order_id,
-                      reason: `TAKE PROFIT MAKER ${dfI >= 0 ? "+" : ""}${dfI}¢ | Entrada ${enI}¢ -> Salida ${pxI}¢ | Cobro $${payI.toFixed(2)} | PnL bruto ${pnlI >= 0 ? "+" : ""}${pnlI.toFixed(2)} USD`,
+                      reason: `TAKE PROFIT MAKER ${dfI >= 0 ? "+" : ""}${dfI}¢ | Entrada ${enI}¢ -> Salida ${pxI}¢ | Cobro $${payI.toFixed(2)} | Fees ~$${feesI.toFixed(2)} | PnL neto ${pnlI >= 0 ? "+" : ""}${pnlI.toFixed(2)} USD`,
                       pnl_usd: pnlI,
                       user_id: uid,
                     });
-                    logEvent("TRADE", `TAKE PROFIT MAKER ${dfI >= 0 ? "+" : ""}${dfI}¢ en ${oldTk} (${flI}x ${sdI.toUpperCase()} vendido @ ${pxI}¢ | PnL ${pnlI >= 0 ? "+" : ""}${pnlI.toFixed(2)} USD)`, uid);
+                    logEvent("TRADE", `TAKE PROFIT MAKER ${dfI >= 0 ? "+" : ""}${dfI}¢ en ${oldTk} (${flI}x ${sdI.toUpperCase()} vendido @ ${pxI}¢ | PnL neto ${pnlI >= 0 ? "+" : ""}${pnlI.toFixed(2)} USD)`, uid);
                   }
                 } catch {}
               }
@@ -1807,6 +1882,95 @@ function serializeAiContext(ctx: AiMarketContext) {
   };
 }
 
+app.get("/api/candles", async (req, res) => {
+  const user = getCurrentUser(req);
+  const cfg = getConfig(user.id);
+  const botInst = botManager.getBot(user.id);
+  const rawSeries = String(req.query.series || cfg.series_ticker || "KXBTC15M").trim().toUpperCase();
+  const series = ["KXBTC15M", "KXETH15M", "KXSOL15M", "KXXRP15M"].includes(rawSeries)
+    ? rawSeries
+    : cfg.series_ticker || "KXBTC15M";
+  const limit = Math.max(30, Math.min(240, Math.trunc(Number(req.query.limit || 120))));
+
+  try {
+    const [asset, , , krakenPair] = assetFromSeries(series);
+    const [[, candles], [compositeSpot, sourcesCount]] = await Promise.all([
+      fetchCandles1m(series, limit),
+      fetchCompositeUsdSpot(asset, krakenPair),
+    ]);
+    if (compositeSpot && compositeSpot > 0 && candles.length > 0) {
+      const last = candles[candles.length - 1];
+      last.close = compositeSpot;
+      last.high = Math.max(last.high, compositeSpot);
+      last.low = Math.min(last.low, compositeSpot);
+    }
+
+    const closes = candles.map((c) => c.close);
+    const ema5Arr = emaSeries(closes, 5);
+    const ema15Arr = emaSeries(closes, 15);
+    const vwapArr = vwapSeries(candles, 20);
+    const rsiArr = rsiSeries(closes, 14);
+    const spot = compositeSpot && compositeSpot > 0 ? compositeSpot : closes[closes.length - 1];
+
+    const lastAn = botInst.lastAnalysis;
+    const lastMd = botInst.lastMarketData || {};
+    const ticker = lastMd.ticker && String(lastMd.ticker).toUpperCase().startsWith(series) ? String(lastMd.ticker) : `${series}-PREVIEW`;
+    const minutesLeft =
+      lastMd.ticker && String(lastMd.ticker).toUpperCase().startsWith(series) && lastMd.minutes_left != null
+        ? Number(lastMd.minutes_left)
+        : Math.max(0.5, 15 - ((new Date().getMinutes() % 15) + new Date().getSeconds() / 60));
+    let targetPrice =
+      lastAn && lastAn.asset === asset && lastAn.target_price ? Number(lastAn.target_price) : null;
+    if (!targetPrice && candles.length > 0) {
+      const blockStartSec = Math.floor(Date.now() / 1000 / 900) * 900;
+      const blockCandle = candles.find((c) => Number(c.ts || 0) >= blockStartSec) || candles[Math.max(0, candles.length - 15)];
+      if (blockCandle?.open) targetPrice = Number(blockCandle.open);
+    }
+
+    const firstTs = candles[0]?.ts || 0;
+    const recentTrades = getRecentTrades(40, user.id, cfg.mode)
+      .filter((t) => String(t.ticker || "").toUpperCase().startsWith(series))
+      .map((t) => {
+        const tsSec = Math.floor(Date.parse(t.created_at) / 1000 / 60) * 60;
+        return {
+          time: tsSec,
+          side: t.side,
+          price_cents: t.price_cents,
+          contracts: t.contracts,
+          pnl_usd: t.pnl_usd,
+          ticker: t.ticker,
+        };
+      })
+      .filter((m) => Number.isFinite(m.time) && m.time >= firstTs);
+
+    res.json({
+      ok: true,
+      series,
+      asset,
+      spot,
+      sources_count: sourcesCount,
+      ticker,
+      target_price: targetPrice,
+      minutes_left: Number(minutesLeft.toFixed(2)),
+      candles: candles.map((c, idx) => ({
+        time: Number(c.ts || 0),
+        open: c.open,
+        high: c.high,
+        low: c.low,
+        close: c.close,
+        volume: c.volume,
+        ema5: Number((ema5Arr[idx] ?? c.close).toFixed(spot < 10 ? 4 : 2)),
+        ema15: Number((ema15Arr[idx] ?? c.close).toFixed(spot < 10 ? 4 : 2)),
+        vwap: Number((vwapArr[idx] ?? c.close).toFixed(spot < 10 ? 4 : 2)),
+        rsi: Number((rsiArr[idx] ?? 50).toFixed(1)),
+      })),
+      markers: recentTrades,
+    });
+  } catch (e: any) {
+    res.status(503).json({ ok: false, error: e?.message || String(e) });
+  }
+});
+
 app.get("/api/prob-models/live", async (req, res) => {
   const user = getCurrentUser(req);
   try {
@@ -2085,10 +2249,32 @@ app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
     return;
   }
   console.error("[Server Error]", err);
-  res.status(500).json({ ok: false, error: err?.message || "Internal server error" });
+  if (req.path.startsWith("/api/")) {
+    res.status(500).json({ ok: false, error: "Internal server error" });
+    return;
+  }
+  res.status(500).send("Error interno del servidor.");
 });
 
 const PORT = Number(process.env.PORT || 3000);
-app.listen(PORT, "0.0.0.0", () => {
+const server = app.listen(PORT, "0.0.0.0", () => {
   console.log(`Kalshi Quant Pro server listening on http://0.0.0.0:${PORT}`);
 });
+
+function gracefulShutdown(signal: string) {
+  console.log(`[Server] Received ${signal}, flushing state and closing gracefully...`);
+  for (const uid of botManager.runningIds()) {
+    botManager.getBot(uid).stop(`Servidor reiniciando (${signal}).`, false);
+  }
+  flushDbToDisk();
+  server.close(() => {
+    process.exit(0);
+  });
+  setTimeout(() => {
+    flushDbToDisk();
+    process.exit(0);
+  }, 4000).unref();
+}
+
+process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
+process.on("SIGINT", () => gracefulShutdown("SIGINT"));

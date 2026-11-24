@@ -243,7 +243,7 @@ async function fetchJson(url: string, timeoutMs = 8000): Promise<any | null> {
 
 export async function fetchHistory1m(seriesTicker: string, hours = 24): Promise<[string, HistCandle[]]> {
   const hrs = Math.max(4, Math.min(48, Math.trunc(hours || 24)));
-  const [asset, binanceSym, coinbasePair] = assetFromSeries(seriesTicker);
+  const [asset, binanceSym, coinbasePair, krakenPair] = assetFromSeries(seriesTicker);
   const totalMins = (hrs + 2) * 60;
   const endMs = Math.floor(Date.now() / 60_000) * 60_000;
   const startLimitMs = endMs - totalMins * 60_000;
@@ -304,6 +304,30 @@ export async function fetchHistory1m(seriesTicker: string, hours = 24): Promise<
         if (rows.length < 1000) break;
       }
       if (byTs.size >= hrs * 50) break;
+    }
+  }
+
+  if (byTs.size < 240 && krakenPair) {
+    const sinceSec = Math.floor(startLimitMs / 1000);
+    const krData = await fetchJson(`https://api.kraken.com/0/public/OHLC?pair=${encodeURIComponent(krakenPair)}&interval=1&since=${sinceSec}`);
+    const krRes = krData?.result;
+    if (krRes && typeof krRes === "object") {
+      const kKey = Object.keys(krRes).find((k) => k !== "last" && Array.isArray(krRes[k]));
+      if (kKey) {
+        for (const c of krRes[kKey]) {
+          const ts = Math.trunc(Number(c[0]));
+          if (ts > 0) {
+            byTs.set(ts, {
+              ts,
+              open: Number(c[1]),
+              high: Number(c[2]),
+              low: Number(c[3]),
+              close: Number(c[4]),
+              volume: Number(c[6] ?? c[5] ?? 0),
+            });
+          }
+        }
+      }
     }
   }
 
@@ -584,7 +608,7 @@ function evaluateSignalSync(
   return [decision, ct, tpEff, slEff];
 }
 
-function simulatePreset(candles: HistCandle[], cfg: Partial<BotConfig>, fixedContracts = 1, startBalance = 100.0) {
+export function simulatePreset(candles: HistCandle[], cfg: Partial<BotConfig>, fixedContracts = 1, startBalance = 100.0) {
   const simCfg: Partial<BotConfig> = { ...cfg };
   if (fixedContracts && fixedContracts > 0) {
     simCfg.contracts_per_trade = Math.trunc(fixedContracts);

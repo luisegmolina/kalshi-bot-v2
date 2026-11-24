@@ -110,3 +110,46 @@ test("yesIsAbove=false inverts probability direction properly", () => {
   assert.ok(resAbove.ensemble > 0.5);
   assert.ok(resBelow.ensemble < 0.5);
 });
+
+test("Volatility estimators resist single-candle outlier wicks via Winsorization", () => {
+  const baseCandles = makeCandles(65000, 5, 35, 30);
+  const cleanSigma = parkinsonSigma1m(baseCandles);
+
+  const outlierCandles = baseCandles.map((c, idx) =>
+    idx === 15 ? { ...c, high: c.open * 1.18, low: c.open * 0.82 } : { ...c }
+  );
+  const outlierSigma = parkinsonSigma1m(outlierCandles);
+
+  // Winsorization should keep sigma bounded instead of exploding 10x+
+  assert.ok(outlierSigma < cleanSigma * 3.0, `Expected bounded sigma, got ${outlierSigma} vs ${cleanSigma}`);
+});
+
+test("Dead 1c/99c Kalshi orderbook quotes do not pull fair probability toward 50%", () => {
+  const candles = makeCandles(65000, 12, 35, 28);
+  const baseParams = {
+    price: 65900,
+    targetPrice: 65200,
+    candles,
+    minutesLeft: 4,
+    yesIsAbove: true,
+    ema5: 65820,
+    ema15: 65500,
+    vwap: 65450,
+    rsi: 68,
+    atrPct: 0.1,
+    bbPos: 82,
+    chg3mPct: 0.25,
+    chg15mPct: 0.65,
+    activeModel: "ensemble",
+  };
+  const noBook = computeAllProbModels(baseParams);
+  const deadBook = computeAllProbModels({
+    ...baseParams,
+    yesBid: 1,
+    yesAsk: 99,
+    noBid: 1,
+    noAsk: 99,
+  });
+  assert.ok(Math.abs(noBook.fair_prob_yes - deadBook.fair_prob_yes) < 1e-6);
+});
+

@@ -127,49 +127,70 @@ export function studentTCdf(tVal: number, df = 4.5): number {
   return Math.max(0.0001, Math.min(0.9999, cdf));
 }
 
+function winsorizePositive(vals: number[], mult = 3.5, minFloor = 1e-9): number[] {
+  if (vals.length < 6) return vals;
+  const sorted = [...vals].sort((a, b) => a - b);
+  const med = sorted[Math.floor(sorted.length / 2)] || 0;
+  const cap = Math.max(med * mult, minFloor);
+  return vals.map((v) => Math.min(v, cap));
+}
+
 export function closeToCloseSigma1m(closes: number[], lookback = 20): number {
   const recent = closes.length >= lookback + 1 ? closes.slice(-(lookback + 1)) : closes;
   const rets: number[] = [];
   for (let i = 1; i < recent.length; i++) {
     if (recent[i - 1] > 0 && recent[i] > 0) {
-      rets.push(Math.log(recent[i] / recent[i - 1]));
+      const r = Math.log(recent[i] / recent[i - 1]);
+      if (Number.isFinite(r)) rets.push(r);
     }
   }
   if (rets.length < 5) return 0.0008;
   const mean = rets.reduce((a, b) => a + b, 0) / rets.length;
-  const variance = rets.reduce((a, r) => a + (r - mean) ** 2, 0) / Math.max(rets.length - 1, 1);
+  const absDev = winsorizePositive(rets.map((r) => Math.abs(r - mean)), 3.5, 0.0005);
+  const variance = absDev.reduce((a, d) => a + d * d, 0) / Math.max(absDev.length - 1, 1);
   return Math.max(Math.sqrt(variance), 0.00025);
 }
 
 /**
  * Parkinson + Garman-Klass blended intra-bar volatility estimator per 1m bar.
- * Captures high/low excursion faster than close-to-close alone.
+ * Captures high/low excursion faster than close-to-close alone, with Winsorized outlier cap.
  */
 export function parkinsonSigma1m(candles: ProbCandle[], lookback = 18): number {
   const recent = candles.length >= lookback ? candles.slice(-lookback) : candles;
   if (recent.length < 3) return 0.0008;
 
-  let parkSum = 0;
-  let gkSum = 0;
-  let count = 0;
   const ln2x4 = 4 * Math.LN2;
   const gkConst = 2 * Math.LN2 - 1;
+  const validBars: Array<{ w: number; parkVar: number; gkVar: number }> = [];
 
   for (let i = 0; i < recent.length; i++) {
     const c = recent[i];
     if (c.high > 0 && c.low > 0 && c.high >= c.low && c.open > 0 && c.close > 0) {
-      // Weight newer candles slightly higher for fast 15m volatility adaptation
       const w = 0.65 + 0.7 * (i / Math.max(1, recent.length - 1));
       const hl = Math.log(c.high / c.low);
       const co = Math.log(c.close / c.open);
-      parkSum += w * ((hl * hl) / ln2x4);
-      const gkBar = Math.max(0, 0.5 * hl * hl - gkConst * co * co);
-      gkSum += w * gkBar;
-      count += w;
+      const parkVar = (hl * hl) / ln2x4;
+      const gkVar = Math.max(0, 0.5 * hl * hl - gkConst * co * co);
+      if (Number.isFinite(parkVar) && Number.isFinite(gkVar)) {
+        validBars.push({ w, parkVar, gkVar });
+      }
     }
   }
-  if (count <= 0) return 0.0008;
-  const varBlend = 0.55 * (parkSum / count) + 0.45 * (gkSum / count);
+  if (!validBars.length) return 0.0008;
+
+  const winsPark = winsorizePositive(validBars.map((b) => b.parkVar), 6.0, 1e-8);
+  const winsGk = winsorizePositive(validBars.map((b) => b.gkVar), 6.0, 1e-8);
+  let parkSum = 0;
+  let gkSum = 0;
+  let weightSum = 0;
+  for (let i = 0; i < validBars.length; i++) {
+    const w = validBars[i].w;
+    parkSum += w * winsPark[i];
+    gkSum += w * winsGk[i];
+    weightSum += w;
+  }
+  if (weightSum <= 0) return 0.0008;
+  const varBlend = 0.55 * (parkSum / weightSum) + 0.45 * (gkSum / weightSum);
   return Math.max(Math.sqrt(Math.max(varBlend, 0)), 0.00025);
 }
 
@@ -373,8 +394,14 @@ export function computeAllProbModels(inputs: ProbModelInputs): ProbModelResult {
 
   let ensembleRaw = wGbm * gbm + wPark * parkDrift + wStu * stuT + wOu * ouRev;
 
-  // Light Bayesian log-odds shrinkage toward Kalshi liquid orderbook mid (max 15% weight when spread <= 6c)
-  if (impliedMidYes !== null && inputs.yesAsk != null && inputs.yesBid != null) {
+  // Light Bayesian log-odds shrinkage toward Kalshi liquid orderbook mid (strictly two-sided non-extreme quotes)
+  if (
+    impliedMidYes !== null &&
+    inputs.yesAsk != null &&
+    inputs.yesBid != null &&
+    inputs.yesBid >= 2 &&
+    inputs.yesAsk <= 98
+  ) {
     const spread = Math.max(0, inputs.yesAsk - inputs.yesBid);
     if (spread <= 6) {
       const bookWeight = spread <= 2 ? 0.14 : spread <= 4 ? 0.10 : 0.06;

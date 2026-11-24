@@ -76,7 +76,20 @@ function median(nums: number[]): number {
   return sorted[mid];
 }
 
+interface CacheEntry<T> {
+  ts: number;
+  data: T;
+}
+const SPOT_CACHE = new Map<string, CacheEntry<[number | null, number]>>();
+const CANDLE_CACHE = new Map<string, CacheEntry<[string, Candle[]]>>();
+
 export async function fetchCompositeUsdSpot(asset: string, krakenPair: string): Promise<[number | null, number]> {
+  const key = `${asset}::${krakenPair}`.toUpperCase();
+  const now = Date.now();
+  const cached = SPOT_CACHE.get(key);
+  if (cached && now - cached.ts < 3000) {
+    return cached.data;
+  }
   const results = await Promise.all([
     fetchCoinbaseSpot(asset),
     fetchKrakenSpot(krakenPair),
@@ -84,18 +97,30 @@ export async function fetchCompositeUsdSpot(asset: string, krakenPair: string): 
     fetchGeminiSpot(asset),
   ]);
   const valid = results.filter((p): p is number => typeof p === "number" && p > 0);
-  if (!valid.length) return [null, 0];
-  return [median(valid), valid.length];
+  if (!valid.length) {
+    if (cached && now - cached.ts < 45_000) return cached.data;
+    return [null, 0];
+  }
+  const res: [number | null, number] = [median(valid), valid.length];
+  SPOT_CACHE.set(key, { ts: now, data: res });
+  return res;
 }
 
 export async function fetchCandles1m(seriesTicker: string, limit = 45): Promise<[string, Candle[]]> {
   const [asset, binanceSym, coinbasePair] = assetFromSeries(seriesTicker);
+  const safeLimit = Math.max(20, Math.min(300, Math.trunc(limit)));
+  const cacheKey = `${asset}::${safeLimit}`;
+  const now = Date.now();
+  const cached = CANDLE_CACHE.get(cacheKey);
+  if (cached && now - cached.ts < 8000) {
+    return [cached.data[0], cached.data[1].map((c) => ({ ...c }))];
+  }
 
   const cbRaw = await fetchJsonWithTimeout(
     `https://api.exchange.coinbase.com/products/${coinbasePair}/candles?granularity=60`
   );
   if (Array.isArray(cbRaw) && cbRaw.length >= 20) {
-    const sorted = cbRaw.slice(0, limit).sort((a: any, b: any) => Number(a[0]) - Number(b[0]));
+    const sorted = cbRaw.slice(0, safeLimit).sort((a: any, b: any) => Number(a[0]) - Number(b[0]));
     const candles: Candle[] = sorted.map((c: any) => ({
       ts: Number(c[0]),
       low: Number(c[1]),
@@ -104,11 +129,12 @@ export async function fetchCandles1m(seriesTicker: string, limit = 45): Promise<
       close: Number(c[4]),
       volume: Number(c[5]),
     }));
-    return [asset, candles];
+    CANDLE_CACHE.set(cacheKey, { ts: now, data: [asset, candles] });
+    return [asset, candles.map((c) => ({ ...c }))];
   }
 
   for (const url of BINANCE_ENDPOINTS) {
-    const bRaw = await fetchJsonWithTimeout(`${url}?symbol=${binanceSym}&interval=1m&limit=${limit}`);
+    const bRaw = await fetchJsonWithTimeout(`${url}?symbol=${binanceSym}&interval=1m&limit=${safeLimit}`);
     if (Array.isArray(bRaw) && bRaw.length >= 20) {
       const candles: Candle[] = bRaw.map((c: any) => ({
         ts: Math.trunc(Number(c[0]) / 1000),
@@ -118,25 +144,40 @@ export async function fetchCandles1m(seriesTicker: string, limit = 45): Promise<
         close: Number(c[4]),
         volume: Number(c[5]),
       }));
-      return [asset, candles];
+      CANDLE_CACHE.set(cacheKey, { ts: now, data: [asset, candles] });
+      return [asset, candles.map((c) => ({ ...c }))];
     }
+  }
+
+  if (cached && now - cached.ts < 60_000) {
+    return [cached.data[0], cached.data[1].map((c) => ({ ...c }))];
   }
 
   throw new Error(`No se pudieron obtener velas 1m para ${asset} desde Coinbase/Binance.`);
 }
 
-export function ema(values: number[], period: number): number {
-  if (!values.length) return 0;
+export function emaSeries(values: number[], period: number): number[] {
+  if (!values.length) return [];
   const k = 2.0 / (period + 1);
+  const out: number[] = [values[0]];
   let val = values[0];
   for (let i = 1; i < values.length; i++) {
     val = values[i] * k + val * (1 - k);
+    out.push(val);
   }
-  return val;
+  return out;
 }
 
-export function rsiCalc(closes: number[], period = 14): number {
-  if (closes.length < period + 1) return 50;
+export function ema(values: number[], period: number): number {
+  if (!values.length) return 0;
+  const arr = emaSeries(values, period);
+  return arr[arr.length - 1];
+}
+
+export function rsiSeries(closes: number[], period = 14): number[] {
+  if (!closes.length) return [];
+  const out: number[] = new Array(closes.length).fill(50);
+  if (closes.length < period + 1) return out;
   let avgGain = 0;
   let avgLoss = 0;
   for (let i = 1; i < closes.length; i++) {
@@ -149,15 +190,21 @@ export function rsiCalc(closes: number[], period = 14): number {
       if (i === period) {
         avgGain /= period;
         avgLoss /= period;
+        out[i] = avgLoss === 0 ? (avgGain === 0 ? 50 : 100) : 100 - 100 / (1 + avgGain / avgLoss);
       }
     } else {
       avgGain = (avgGain * (period - 1) + g) / period;
       avgLoss = (avgLoss * (period - 1) + l) / period;
+      out[i] = avgLoss === 0 ? (avgGain === 0 ? 50 : 100) : 100 - 100 / (1 + avgGain / avgLoss);
     }
   }
-  if (avgLoss === 0) return avgGain === 0 ? 50 : 100;
-  const rs = avgGain / avgLoss;
-  return 100 - 100 / (1 + rs);
+  return out;
+}
+
+export function rsiCalc(closes: number[], period = 14): number {
+  if (closes.length < period + 1) return 50;
+  const arr = rsiSeries(closes, period);
+  return arr[arr.length - 1];
 }
 
 export function atrPctCalc(candles: Candle[], period = 14): number {
@@ -184,6 +231,23 @@ export function bollingerCalc(closes: number[], period = 20, mult = 2.0): [numbe
   const lower = mid - mult * std;
   const pos = upper === lower ? 50 : ((closes[closes.length - 1] - lower) / (upper - lower)) * 100;
   return [lower, mid, upper, pos];
+}
+
+export function vwapSeries(candles: Candle[], windowSize = 20): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < candles.length; i++) {
+    const start = Math.max(0, i - windowSize + 1);
+    let pvSum = 0;
+    let vSum = 0;
+    for (let j = start; j <= i; j++) {
+      const c = candles[j];
+      const tp = (c.high + c.low + c.close) / 3;
+      pvSum += tp * c.volume;
+      vSum += c.volume;
+    }
+    out.push(vSum > 0 ? pvSum / vSum : candles[i].close);
+  }
+  return out;
 }
 
 export function vwapAndVolume(candles: Candle[], windowSize = 20): [number, number] {
@@ -228,7 +292,7 @@ export function computeKellyContracts(
   maxDailySpendUsd: number,
   remainingDailyUsd: number
 ): number {
-  if (priceCents <= 1 || priceCents >= 99) return baseContracts;
+  if (priceCents <= 1 || priceCents >= 99) return 0;
   const c = Math.min(0.99, (priceCents + kalshiTakerFeeCents(priceCents)) / 100);
   const p = Math.max(0.01, Math.min(0.99, fairProb));
   if (p <= c) return 0;
@@ -241,7 +305,8 @@ export function computeKellyContracts(
   const targetUsd = Math.min(usableBankroll * betFraction, remainingDailyUsd);
   let contracts = Math.floor(targetUsd / c);
   if (contracts < 1) {
-    contracts = remainingDailyUsd >= c ? 1 : 0;
+    // Only round up to 1 minimum contract when Kelly allocation covers >=45% of 1 contract and edge >= 1.5c
+    contracts = remainingDailyUsd >= c && targetUsd >= c * 0.45 && p >= c + 0.015 ? 1 : 0;
   }
   return Math.min(contracts, Math.max(baseContracts, 1));
 }
@@ -861,6 +926,11 @@ export async function analyzeMarket(params: {
           remaining_daily_usd
         )
       : baseContracts;
+
+  if (useKelly && strategy !== "manual" && (decision === "yes" || decision === "no") && chosenAsk && kellyContracts < 1) {
+    decision = "wait";
+    reason = `Kelly fraccional sugiere 0 contratos para este margen (${reason})`;
+  }
 
   const srcTag = sourcesCount > 0 ? ` [BRTI ${sourcesCount}/4 USD]` : "";
   const pDec = price < 10 ? 4 : 2;

@@ -21,6 +21,26 @@ import {
 import { KalshiClient } from "./kalshiClient.js";
 import { analyzeMarket } from "./marketAnalyzer.js";
 
+export function calcNetClosePnlUsd(
+  entryCents: number,
+  execCents: number,
+  filled: number,
+  exitIsMaker = false,
+  entryIsMaker = false
+): { grossUsd: number; feesUsd: number; netUsd: number } {
+  const n = Math.max(0, Math.trunc(filled));
+  const eP = Math.max(1, Math.min(99, entryCents)) / 100;
+  const xP = Math.max(1, Math.min(99, execCents)) / 100;
+  const grossUsd = Number((((execCents - entryCents) * n) / 100).toFixed(2));
+  const entryRate = entryIsMaker ? 0.0175 : 0.07;
+  const exitRate = exitIsMaker ? 0.0175 : 0.07;
+  const entryFee = entryRate * eP * (1 - eP) * n;
+  const exitFee = exitRate * xP * (1 - xP) * n;
+  const feesUsd = Number((entryFee + exitFee).toFixed(2));
+  const netUsd = Number((grossUsd - feesUsd).toFixed(2));
+  return { grossUsd, feesUsd, netUsd };
+}
+
 function parseIsoMs(ts?: string | null): number | null {
   if (!ts) return null;
   const ms = Date.parse(String(ts));
@@ -373,7 +393,7 @@ export class TradingBot {
 
     const execCents = parseFillPriceCents(orderObj.average_fill_price, side, bidCents);
     const diff = execCents - entry;
-    const pnlUsd = Number(((diff * filled) / 100).toFixed(2));
+    const { feesUsd, netUsd: pnlUsd } = calcNetClosePnlUsd(entry, execCents, filled, false, false);
     const payoutUsd = Number(((execCents * filled) / 100).toFixed(2));
     if (filled >= contracts) {
       delete this.openPositions[ticker];
@@ -399,11 +419,11 @@ export class TradingBot {
       price_cents: execCents,
       cost_usd: 0.0,
       client_order_id: res.client_order_id || "",
-      reason: `CIERRE MANUAL PANEL ${diff >= 0 ? "+" : ""}${diff}¢ | Entrada ${entry}¢ -> Salida ${execCents}¢ | Cobro $${payoutUsd.toFixed(2)} | PnL ${pnlUsd >= 0 ? "+" : ""}${pnlUsd.toFixed(2)} USD`,
+      reason: `CIERRE MANUAL PANEL ${diff >= 0 ? "+" : ""}${diff}¢ | Entrada ${entry}¢ -> Salida ${execCents}¢ | Cobro $${payoutUsd.toFixed(2)} | Fees ~$${feesUsd.toFixed(2)} | PnL neto ${pnlUsd >= 0 ? "+" : ""}${pnlUsd.toFixed(2)} USD`,
       pnl_usd: pnlUsd,
       user_id: this.userId,
     });
-    logEvent("TRADE", `CIERRE MANUAL en ${ticker}: ${filled}x ${side.toUpperCase()} @ ${execCents}¢ | PnL ${pnlUsd >= 0 ? "+" : ""}${pnlUsd.toFixed(2)} USD`, this.userId);
+    logEvent("TRADE", `CIERRE MANUAL en ${ticker}: ${filled}x ${side.toUpperCase()} @ ${execCents}¢ | PnL neto ${pnlUsd >= 0 ? "+" : ""}${pnlUsd.toFixed(2)} USD`, this.userId);
     return { ok: true, filled, price_cents: execCents, pnl_usd: pnlUsd };
   }
 
@@ -495,6 +515,10 @@ export class TradingBot {
         pnl_usd: pnlUsd,
         user_id: this.userId,
       });
+      if (this.openPositions[tk]) {
+        delete this.openPositions[tk];
+        deletePosition(cfg.mode, tk, this.userId);
+      }
       logEvent("TRADE", `${tag} en ${tk}: ${cnt}x ${side.toUpperCase()} | PnL neto ${pnlUsd >= 0 ? "+" : ""}${pnlUsd.toFixed(2)} USD`, this.userId);
     }
   }
@@ -908,7 +932,7 @@ export class TradingBot {
           const tpFallback = Math.trunc(pos.tp_price || entry + tp);
           const tpExec = parseFillPriceCents(ordData.average_fill_price, side, tpFallback);
           const diffM = tpExec - entry;
-          const pnlM = Number(((diffM * filledM) / 100).toFixed(2));
+          const { feesUsd: feesM, netUsd: pnlM } = calcNetClosePnlUsd(entry, tpExec, filledM, true, false);
           const payoutM = Number(((tpExec * filledM) / 100).toFixed(2));
           if (filledM >= contracts) {
             delete this.openPositions[ticker];
@@ -931,13 +955,13 @@ export class TradingBot {
             price_cents: tpExec,
             cost_usd: 0.0,
             client_order_id: tpOid,
-            reason: `TAKE PROFIT MAKER ${diffM >= 0 ? "+" : ""}${diffM}¢ | Entrada ${entry}¢ -> Salida ${tpExec}¢ | Cobro $${payoutM.toFixed(2)} | PnL bruto ${pnlM >= 0 ? "+" : ""}${pnlM.toFixed(2)} USD`,
+            reason: `TAKE PROFIT MAKER ${diffM >= 0 ? "+" : ""}${diffM}¢ | Entrada ${entry}¢ -> Salida ${tpExec}¢ | Cobro $${payoutM.toFixed(2)} | Fees ~$${feesM.toFixed(2)} | PnL neto ${pnlM >= 0 ? "+" : ""}${pnlM.toFixed(2)} USD`,
             pnl_usd: pnlM,
             user_id: this.userId,
           });
           this.lastCloseTs[ticker] = Date.now() / 1000;
           this.consecutiveSl = 0;
-          logEvent("TRADE", `TAKE PROFIT MAKER ${diffM >= 0 ? "+" : ""}${diffM}¢ en ${ticker} (${filledM}x ${side.toUpperCase()} vendido @ ${tpExec}¢ | PnL ${pnlM >= 0 ? "+" : ""}${pnlM.toFixed(2)} USD)`, this.userId);
+          logEvent("TRADE", `TAKE PROFIT MAKER ${diffM >= 0 ? "+" : ""}${diffM}¢ en ${ticker} (${filledM}x ${side.toUpperCase()} vendido @ ${tpExec}¢ | PnL neto ${pnlM >= 0 ? "+" : ""}${pnlM.toFixed(2)} USD)`, this.userId);
           return;
         } else if (statusM === "canceled" && filledM === 0) {
           delete pos.tp_order_id;
@@ -1078,7 +1102,7 @@ export class TradingBot {
 
     const execCents = parseFillPriceCents(orderObj.average_fill_price, side, currentBid);
     const realDiff = execCents - entry;
-    const pnlUsd = Number(((realDiff * filled) / 100).toFixed(2));
+    const { feesUsd, netUsd: pnlUsd } = calcNetClosePnlUsd(entry, execCents, filled, false, false);
     const payoutUsd = Number(((execCents * filled) / 100).toFixed(2));
     const trigLabel = trigger === "TP" ? "TAKE PROFIT" : trigger === "TRAIL" ? "TRAILING STOP" : trigger === "BE" ? "BREAK-EVEN" : "STOP LOSS";
     recordTrade({
@@ -1089,7 +1113,7 @@ export class TradingBot {
       price_cents: execCents,
       cost_usd: 0.0,
       client_order_id: res.client_order_id || "",
-      reason: `${trigLabel} ${realDiff >= 0 ? "+" : ""}${realDiff}¢ | Entrada ${entry}¢ -> Salida ${execCents}¢ | Cobro $${payoutUsd.toFixed(2)} | PnL bruto ${pnlUsd >= 0 ? "+" : ""}${pnlUsd.toFixed(2)} USD`,
+      reason: `${trigLabel} ${realDiff >= 0 ? "+" : ""}${realDiff}¢ | Entrada ${entry}¢ -> Salida ${execCents}¢ | Cobro $${payoutUsd.toFixed(2)} | Fees ~$${feesUsd.toFixed(2)} | PnL neto ${pnlUsd >= 0 ? "+" : ""}${pnlUsd.toFixed(2)} USD`,
       pnl_usd: pnlUsd,
       user_id: this.userId,
     });
@@ -1106,7 +1130,7 @@ export class TradingBot {
     }
     logEvent(
       trigger === "SL" ? "WARN" : "TRADE",
-      `${trigger} ${realDiff >= 0 ? "+" : ""}${realDiff}¢ en ${ticker} (${filled}x ${side.toUpperCase()} vendido @ ${execCents}¢ | PnL ${pnlUsd >= 0 ? "+" : ""}${pnlUsd.toFixed(2)} USD)`,
+      `${trigger} ${realDiff >= 0 ? "+" : ""}${realDiff}¢ en ${ticker} (${filled}x ${side.toUpperCase()} vendido @ ${execCents}¢ | PnL neto ${pnlUsd >= 0 ? "+" : ""}${pnlUsd.toFixed(2)} USD)`,
       this.userId
     );
   }

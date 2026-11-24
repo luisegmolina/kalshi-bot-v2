@@ -1,4 +1,6 @@
 import crypto from "crypto";
+import fs from "fs";
+import path from "path";
 import { buildAnalyticsSummary } from "./analytics.js";
 
 export interface User {
@@ -156,10 +158,130 @@ const logsList: LogRecord[] = [];
 const pushSubsMap = new Map<string, PushSubscriptionRecord>();
 const auditLogsList: AuditLogRecord[] = [];
 
+// Atomic file-backed persistence (skipped automatically during unit tests)
 let nextUserId = 1;
 let nextTradeId = 1;
 let nextLogId = 1;
 let nextAuditId = 1;
+let persistTimer: NodeJS.Timeout | null = null;
+let persistenceLoaded = false;
+
+function isTestRuntime(): boolean {
+  return process.env.NODE_ENV === "test" || process.argv.some((a) => a.includes("--test"));
+}
+
+function getPersistFilePath(): string | null {
+  if (isTestRuntime()) return null;
+  const explicit = (process.env.PERSIST_DB_PATH || "").trim();
+  if (explicit) return path.resolve(explicit);
+  const diskDir = (process.env.RENDER_DISK_PATH || process.env.DATA_DIR || "").trim();
+  const baseDir = diskDir ? path.resolve(diskDir) : path.join(process.cwd(), "data");
+  return path.join(baseDir, "kalshi-state.json");
+}
+
+export function flushDbToDisk(): void {
+  if (persistTimer) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  const filePath = getPersistFilePath();
+  if (!filePath) return;
+  try {
+    const dir = path.dirname(filePath);
+    fs.mkdirSync(dir, { recursive: true });
+    const snapshot = {
+      version: 1,
+      nextUserId,
+      nextTradeId,
+      nextLogId,
+      nextAuditId,
+      users: Array.from(usersMap.values()),
+      configs: Array.from(configsMap.values()),
+      trades: tradesList.slice(-2500),
+      positions: Array.from(positionsMap.entries()),
+      logs: logsList.slice(-800),
+      pushSubs: Array.from(pushSubsMap.values()),
+      auditLogs: auditLogsList.slice(-2000),
+    };
+    const tmpPath = `${filePath}.${process.pid}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(snapshot), { mode: 0o600 });
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    console.warn("[DB Persist Warning]", err instanceof Error ? err.message : String(err));
+  }
+}
+
+function schedulePersist(immediate = false): void {
+  if (isTestRuntime()) return;
+  if (immediate) {
+    flushDbToDisk();
+    return;
+  }
+  if (persistTimer) return;
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    flushDbToDisk();
+  }, 250);
+  if (typeof persistTimer.unref === "function") {
+    persistTimer.unref();
+  }
+}
+
+function loadDbFromDisk(): void {
+  if (persistenceLoaded) return;
+  persistenceLoaded = true;
+  const filePath = getPersistFilePath();
+  if (!filePath || !fs.existsSync(filePath)) return;
+  try {
+    const raw = fs.readFileSync(filePath, "utf8");
+    if (!raw.trim()) return;
+    const snap = JSON.parse(raw);
+    if (Array.isArray(snap.users)) {
+      usersMap.clear();
+      for (const u of snap.users) {
+        if (u && Number.isFinite(Number(u.id))) usersMap.set(Number(u.id), u);
+      }
+    }
+    if (Array.isArray(snap.configs)) {
+      configsMap.clear();
+      for (const c of snap.configs) {
+        if (c && Number.isFinite(Number(c.user_id))) configsMap.set(Number(c.user_id), c);
+      }
+    }
+    if (Array.isArray(snap.trades)) {
+      tradesList.length = 0;
+      tradesList.push(...snap.trades);
+    }
+    if (Array.isArray(snap.positions)) {
+      positionsMap.clear();
+      for (const entry of snap.positions) {
+        if (Array.isArray(entry) && entry.length === 2) {
+          positionsMap.set(String(entry[0]), entry[1]);
+        }
+      }
+    }
+    if (Array.isArray(snap.logs)) {
+      logsList.length = 0;
+      logsList.push(...snap.logs);
+    }
+    if (Array.isArray(snap.pushSubs)) {
+      pushSubsMap.clear();
+      for (const s of snap.pushSubs) {
+        if (s?.endpoint) pushSubsMap.set(s.endpoint, s);
+      }
+    }
+    if (Array.isArray(snap.auditLogs)) {
+      auditLogsList.length = 0;
+      auditLogsList.push(...snap.auditLogs);
+    }
+    nextUserId = Math.max(1, Number(snap.nextUserId || 1));
+    nextTradeId = Math.max(1, Number(snap.nextTradeId || 1));
+    nextLogId = Math.max(1, Number(snap.nextLogId || 1));
+    nextAuditId = Math.max(1, Number(snap.nextAuditId || 1));
+  } catch (err) {
+    console.warn("[DB Load Warning]", err instanceof Error ? err.message : String(err));
+  }
+}
 
 function getSecretKeyMaterial(): string {
   return (
@@ -231,6 +353,7 @@ export function getAdminCredentials(): { adminUser: string; adminPass: string; i
 }
 
 export function initDb(): void {
+  loadDbFromDisk();
   const { adminUser, adminPass } = getAdminCredentials();
   const existingAdmin = Array.from(usersMap.values()).find((u) => u.role === "admin");
   if (!existingAdmin) {
@@ -246,10 +369,17 @@ export function initDb(): void {
       created_at: now,
     });
     nextUserId = Math.max(nextUserId, 2);
+  } else {
+    // Keep admin account synced with env ADMIN_USER / ADMIN_PASS if configured
+    existingAdmin.email = adminUser;
+    if ((process.env.ADMIN_PASS || "").trim().length >= 12) {
+      existingAdmin.password_hash = hashPassword(adminPass);
+    }
   }
   if (!configsMap.has(1)) {
     configsMap.set(1, { user_id: 1, ...DEFAULT_CONFIG });
   }
+  schedulePersist(true);
 }
 
 // ================= USERS & SUBSCRIPTIONS =================
@@ -283,6 +413,7 @@ export function createUser(
   if (!configsMap.has(uid)) {
     configsMap.set(uid, { user_id: uid, ...DEFAULT_CONFIG });
   }
+  schedulePersist(true);
   return { ...user };
 }
 
@@ -341,12 +472,14 @@ export function extendUserSubscription(userId: number, plan: string, days: numbe
   u.plan = plan;
   u.sub_expires_at = plan === "lifetime" ? null : new Date(base + Number(days) * 86400_000).toISOString();
   u.is_active = 1;
+  schedulePersist(true);
 }
 
 export function setUserActive(userId: number, active: boolean): void {
   const u = usersMap.get(Number(userId));
   if (u && u.role !== "admin") {
     u.is_active = active ? 1 : 0;
+    schedulePersist(true);
   }
 }
 
@@ -381,6 +514,7 @@ export function saveConfig(updates: Partial<BotConfig>, userId = 1): void {
     }
   }
   configsMap.set(uid, next);
+  schedulePersist(true);
 }
 
 // ================= TIMEZONE & LOCAL DAY HELPERS =================
@@ -434,6 +568,7 @@ export function logEvent(level: string, message: string, userId = 1): void {
       }
     }
   }
+  schedulePersist(false);
 }
 
 function sendPhoneNotification(
@@ -448,7 +583,7 @@ function sendPhoneNotification(
 ): void {
   if (Number(userId) !== 1) return;
   const topic = (process.env.NTFY_TOPIC || "").trim();
-  if (!topic) return;
+  if (!/^[a-zA-Z0-9_-]{3,64}$/.test(topic)) return;
   const sideUp = String(side || "").toUpperCase();
   const title = sideUp.includes("(TP)")
     ? `TAKE PROFIT ${ticker}`
@@ -460,7 +595,7 @@ function sendPhoneNotification(
           ? `STOP LOSS ${ticker}`
           : `COMPRA ${sideUp} ${ticker}`;
   const body = `Modo: ${String(mode).toUpperCase()}\n${contracts} ct @ ${priceCents}c\n${reason}`;
-  fetch(`https://ntfy.sh/${topic}`, {
+  fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
     method: "POST",
     headers: { Title: title },
     body,
@@ -497,6 +632,7 @@ export function recordTrade(params: {
     pnl_usd: Number(Number(params.pnl_usd || 0).toFixed(4)),
   };
   tradesList.push(row);
+  schedulePersist(true);
   sendPhoneNotification(params.mode, params.ticker, params.side, params.contracts, params.price_cents, params.cost_usd, params.reason || "", uid);
 }
 
@@ -614,10 +750,12 @@ export function savePosition(
     be_armed: Boolean(opts.be_armed),
     external: Boolean(opts.is_external),
   });
+  schedulePersist(true);
 }
 
 export function deletePosition(mode: string, ticker: string, userId = 1): void {
   positionsMap.delete(posKey(Number(userId), mode, ticker));
+  schedulePersist(true);
 }
 
 export function clearLogs(userId = 1): void {
@@ -625,6 +763,7 @@ export function clearLogs(userId = 1): void {
   for (let i = logsList.length - 1; i >= 0; i--) {
     if (logsList[i].user_id === uid) logsList.splice(i, 1);
   }
+  schedulePersist(false);
 }
 
 export function clearTrades(userId = 1, mode?: string): void {
@@ -647,10 +786,12 @@ export function savePushSubscription(endpoint: string, p256dh: string, auth: str
     auth,
     created_at: new Date().toISOString(),
   });
+  schedulePersist(false);
 }
 
 export function deletePushSubscription(endpoint: string): void {
   pushSubsMap.delete(endpoint);
+  schedulePersist(false);
 }
 
 export function getPushSubscriptions(userId = 1): PushSubscriptionRecord[] {
@@ -756,6 +897,7 @@ export function recordAudit(
   if (auditLogsList.length > 2000) {
     auditLogsList.splice(0, auditLogsList.length - 2000);
   }
+  schedulePersist(false);
 }
 
 export function getAuditLogs(limit = 150, search = ""): AuditLogRecord[] {
@@ -777,6 +919,7 @@ export function resetUserPassword(userId: number, newPassword: string): boolean 
   const u = usersMap.get(Number(userId));
   if (!u) return false;
   u.password_hash = hashPassword(newPassword.trim());
+  schedulePersist(true);
   return true;
 }
 
@@ -798,5 +941,6 @@ export function deleteUserCompletely(userId: number): boolean {
   }
   configsMap.delete(uid);
   usersMap.delete(uid);
+  schedulePersist(true);
   return true;
 }

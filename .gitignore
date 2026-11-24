@@ -1,5 +1,11 @@
+node_modules/
+dist/
+data/
+.env
+.playwright-cli/
 venv/
 __pycache__/
 *.db
 *.key
 *.pem
+
