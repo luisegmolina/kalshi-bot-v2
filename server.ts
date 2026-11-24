@@ -79,6 +79,8 @@ initDb();
 
 if (isGeneratedFallback) {
   console.warn(`[Kalshi Quant Pro] ADMIN_PASS not set; initialized default admin user "${adminUser}" for preview.`);
+} else {
+  console.log(`[Kalshi Quant Pro] Admin user "${adminUser}" synced from environment variables.`);
 }
 
 const app = express();
@@ -97,13 +99,20 @@ app.use((req, res, next) => {
   }
   if (req.method === "POST" && req.headers.origin) {
     try {
-      const originHost = new URL(String(req.headers.origin)).host.toLowerCase();
-      const expectedHost = String(req.headers["x-forwarded-host"] || req.headers.host || "")
-        .split(",")[0]
-        .trim()
-        .toLowerCase();
-      if (expectedHost && originHost !== expectedHost) {
-        res.status(403).json({ ok: false, error: "Origen no autorizado." });
+      const originHost = new URL(String(req.headers.origin)).host.toLowerCase().replace(/:(80|443)$/, "");
+      const candidateHosts = [
+        String(req.headers["x-forwarded-host"] || ""),
+        String(req.headers.host || ""),
+      ]
+        .flatMap((h) => h.split(","))
+        .map((h) => h.trim().toLowerCase().replace(/:(80|443)$/, ""))
+        .filter(Boolean);
+      if (candidateHosts.length > 0 && !candidateHosts.includes(originHost)) {
+        if (req.path.startsWith("/api/")) {
+          res.status(403).json({ ok: false, error: "Origen no autorizado." });
+        } else {
+          res.status(403).send("Origen no autorizado.");
+        }
         return;
       }
     } catch {
@@ -188,8 +197,22 @@ function escHtml(s: any): string {
 }
 
 function isHttps(req: Request): boolean {
-  const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "").toLowerCase();
-  return proto === "https";
+  const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "")
+    .split(",")[0]
+    .trim()
+    .toLowerCase();
+  return req.secure || proto === "https";
+}
+
+function setSessionCookie(req: Request, res: Response, userId: number): void {
+  const https = isHttps(req);
+  res.cookie("kalshi_session", signSession(userId), {
+    httpOnly: true,
+    secure: https,
+    sameSite: https ? "none" : "lax",
+    partitioned: https,
+    maxAge: 14 * 24 * 60 * 60 * 1000,
+  } as any);
 }
 
 function clientIp(req: Request): string {
@@ -265,7 +288,7 @@ const AUTH_I18N_SCRIPT = `<script>
     "Iniciar Sesión":"Sign In","Crear Cuenta":"Create Account","Entrar al Panel":"Enter Dashboard","Registrarme":"Sign Up",
     "¿No tienes cuenta? Regístrate":"Don't have an account? Sign up","¿Ya tienes cuenta? Inicia sesión":"Already have an account? Sign in",
     "Kalshi Quant Pro · Plataforma de Trading":"Kalshi Quant Pro · Trading Platform",
-    "Correo o usuario":"Email or username","Contraseña (mín. 8 caracteres)":"Password (min. 8 chars)",
+    "Correo o usuario":"Email or username","Contraseña":"Password","Contraseña (mín. 8 caracteres)":"Password (min. 8 chars)",
     "Credenciales incorrectas.":"Invalid credentials.",
     "Cuenta suspendida. Contacta al administrador.":"Account suspended. Contact administrator.",
     "Demasiados intentos fallidos. Espera 15 minutos.":"Too many failed attempts. Wait 15 minutes.",
@@ -384,7 +407,7 @@ function authPage(title: string, action: string, btnText: string, altLink: strin
     ${errHtml}
     <div class="space-y-3">
       <input type="text" name="email" required placeholder="Correo o usuario" class="w-full bg-[#060911] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-white outline-none focus:border-emerald-500 transition-colors" />
-      <input type="password" name="password" required minlength="8" placeholder="Contraseña (mín. 8 caracteres)" class="w-full bg-[#060911] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-white outline-none focus:border-emerald-500 transition-colors" />
+      <input type="password" name="password" required ${action === "/register" ? 'minlength="8" placeholder="Contraseña (mín. 8 caracteres)"' : 'placeholder="Contraseña"'} class="w-full bg-[#060911] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-white outline-none focus:border-emerald-500 transition-colors" />
     </div>
     <button type="submit" class="w-full bg-emerald-500 hover:bg-emerald-400 text-[#04100b] font-semibold text-sm py-2.5 rounded-lg transition-colors cursor-pointer">${escHtml(btnText)}</button>
     <p class="text-center text-xs text-slate-400"><a href="${altLink}" class="text-sky-400 hover:text-sky-300 hover:underline">${escHtml(altText)}</a></p>
@@ -435,12 +458,7 @@ app.post("/login", (req, res) => {
   }
 
   recordAudit(user.id, user.email, "LOGIN_OK", "", `Rol: ${user.role}`, ip);
-  res.cookie("kalshi_session", signSession(user.id), {
-    httpOnly: true,
-    secure: isHttps(req),
-    sameSite: "lax",
-    maxAge: 14 * 24 * 60 * 60 * 1000,
-  });
+  setSessionCookie(req, res, user.id);
   res.redirect(303, "/");
 });
 
@@ -458,17 +476,19 @@ app.post("/register", (req, res) => {
     return;
   }
   recordAudit(user.id, user.email, "REGISTER", "", `Plan inicial: ${plan}`, clientIp(req));
-  res.cookie("kalshi_session", signSession(user.id), {
-    httpOnly: true,
-    secure: isHttps(req),
-    sameSite: "lax",
-    maxAge: 14 * 24 * 60 * 60 * 1000,
-  });
+  setSessionCookie(req, res, user.id);
   res.redirect(303, "/");
 });
 
-app.get("/logout", (_req, res) => {
-  res.clearCookie("kalshi_session");
+app.get("/logout", (req, res) => {
+  const https = isHttps(req);
+  res.clearCookie("kalshi_session", {
+    path: "/",
+    httpOnly: true,
+    secure: https,
+    sameSite: https ? "none" : "lax",
+    partitioned: https,
+  } as any);
   res.redirect(303, "/login");
 });
 

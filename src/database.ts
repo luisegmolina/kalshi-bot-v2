@@ -344,9 +344,16 @@ export function verifyPassword(password: string, stored: string): boolean {
 }
 
 export function getAdminCredentials(): { adminUser: string; adminPass: string; isGeneratedFallback: boolean } {
-  const adminUser = (process.env.ADMIN_USER || "admin").trim().toLowerCase();
-  const envPass = (process.env.ADMIN_PASS || "").trim();
-  if (envPass.length >= 12) {
+  const adminUser = (
+    process.env.ADMIN_USER ||
+    process.env.ADMIN_USERNAME ||
+    process.env.ADMIN_EMAIL ||
+    "admin"
+  )
+    .trim()
+    .toLowerCase();
+  const envPass = (process.env.ADMIN_PASS || process.env.ADMIN_PASSWORD || "").trim();
+  if (envPass.length > 0) {
     return { adminUser, adminPass: envPass, isGeneratedFallback: false };
   }
   return { adminUser, adminPass: "kalshi_admin_2026", isGeneratedFallback: true };
@@ -354,7 +361,7 @@ export function getAdminCredentials(): { adminUser: string; adminPass: string; i
 
 export function initDb(): void {
   loadDbFromDisk();
-  const { adminUser, adminPass } = getAdminCredentials();
+  const { adminUser, adminPass, isGeneratedFallback } = getAdminCredentials();
   const existingAdmin = Array.from(usersMap.values()).find((u) => u.role === "admin");
   if (!existingAdmin) {
     const now = new Date().toISOString();
@@ -372,7 +379,7 @@ export function initDb(): void {
   } else {
     // Keep admin account synced with env ADMIN_USER / ADMIN_PASS if configured
     existingAdmin.email = adminUser;
-    if ((process.env.ADMIN_PASS || "").trim().length >= 12) {
+    if (!isGeneratedFallback) {
       existingAdmin.password_hash = hashPassword(adminPass);
     }
   }

@@ -13,7 +13,7 @@ import {
   rsiSeries,
   vwapSeries,
 } from "./marketAnalyzer.js";
-import { decryptSecret, DEFAULT_CONFIG, encryptSecret } from "./database.js";
+import { authenticateUser, decryptSecret, DEFAULT_CONFIG, encryptSecret, getAdminCredentials, initDb } from "./database.js";
 import { PRESETS_CFG, simulatePreset } from "./backtester.js";
 
 test("computeKellyContracts refuses sub-Kelly micro noise trades and sizes positive edges properly", () => {
@@ -111,4 +111,27 @@ test("simulatePreset evaluates synthetic 15m blocks with net fees and drawdown m
   assert.ok(Number.isFinite(res.net_pnl));
   assert.ok(Number.isFinite(res.max_drawdown) && res.max_drawdown >= 0);
   assert.ok(Number.isFinite(res.fees_usd) && res.fees_usd >= 0);
+});
+
+test("getAdminCredentials honors 8-char ADMIN_PASS and syncs admin login via initDb", () => {
+  const prevUser = process.env.ADMIN_USER;
+  const prevPass = process.env.ADMIN_PASS;
+  try {
+    process.env.ADMIN_USER = "LuisAdmin";
+    process.env.ADMIN_PASS = "clave1234";
+    const creds = getAdminCredentials();
+    assert.equal(creds.adminUser, "luisadmin");
+    assert.equal(creds.adminPass, "clave1234");
+    assert.equal(creds.isGeneratedFallback, false);
+
+    initDb();
+    const okUser = authenticateUser("LuisAdmin", "clave1234");
+    assert.ok(okUser && okUser.role === "admin");
+    assert.equal(authenticateUser("LuisAdmin", "wrongpass"), null);
+  } finally {
+    if (prevUser === undefined) delete process.env.ADMIN_USER;
+    else process.env.ADMIN_USER = prevUser;
+    if (prevPass === undefined) delete process.env.ADMIN_PASS;
+    else process.env.ADMIN_PASS = prevPass;
+  }
 });
