@@ -51,6 +51,8 @@ export interface ConfigValidationInput {
   max_daily_loss_usd: number;
   max_daily_profit_usd: number;
   ai_min_confidence: number;
+  multi_series_scan?: number;
+  max_total_open_positions?: number;
 }
 
 /**
@@ -106,6 +108,12 @@ export function validateBotConfigInput(v: ConfigValidationInput): string | null 
   }
   if (!Number.isFinite(v.ai_min_confidence) || v.ai_min_confidence < 40 || v.ai_min_confidence > 95) {
     return "Confianza mínima IA fuera de rango (40 a 95%).";
+  }
+  if (
+    v.max_total_open_positions !== undefined &&
+    (!Number.isFinite(v.max_total_open_positions) || v.max_total_open_positions < 1 || v.max_total_open_positions > 4)
+  ) {
+    return "Máximo de posiciones simultáneas fuera de rango (1 a 4).";
   }
   return null;
 }
@@ -165,6 +173,11 @@ export function sanitizeCustomPresetSettings(
   merged.maker_timeout_sec = Math.trunc(clamp(num("maker_timeout_sec", currentCfg.maker_timeout_sec), 4, 30));
   merged.trade_start_hour = Math.trunc(clamp(num("trade_start_hour", currentCfg.trade_start_hour), 0, 23));
   merged.trade_end_hour = Math.trunc(clamp(num("trade_end_hour", currentCfg.trade_end_hour), 0, 23));
+  merged.auto_schedule_start = num("auto_schedule_start", currentCfg.auto_schedule_start ?? 1) ? 1 : 0;
+  merged.multi_series_scan = num("multi_series_scan", currentCfg.multi_series_scan ?? 0) ? 1 : 0;
+  merged.max_total_open_positions = Math.trunc(
+    clamp(num("max_total_open_positions", currentCfg.max_total_open_positions ?? 2), 1, 4)
+  );
   merged.ai_min_confidence = Math.trunc(clamp(num("ai_min_confidence", currentCfg.ai_min_confidence), 40, 95));
 
   if (rawSettings.series_ticker) {

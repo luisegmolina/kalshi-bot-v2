@@ -2,6 +2,7 @@ import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import { buildAnalyticsSummary } from "./analytics.js";
+import { getOrCreateVapidKeys, sendWebPushMessage } from "./webPush.js";
 
 export interface User {
   id: number;
@@ -12,6 +13,9 @@ export interface User {
   plan: string;
   sub_expires_at: string | null;
   created_at: string;
+  totp_enabled?: number;
+  totp_secret?: string;
+  pending_totp_secret?: string;
 }
 
 export interface BotConfig {
@@ -48,11 +52,15 @@ export interface BotConfig {
   trade_start_hour: number;
   trade_end_hour: number;
   auto_running: number;
+  stopped_by_user: number;
+  auto_schedule_start: number;
   settlements_since_ts: string;
   prob_model: string;
   ai_min_confidence: number;
   ntfy_topic: string;
   auto_select_profile: number;
+  multi_series_scan: number;
+  max_total_open_positions: number;
 }
 
 export interface TradeRecord {
@@ -71,6 +79,8 @@ export interface TradeRecord {
   reason: string;
   status: string;
   pnl_usd: number;
+  predicted_prob_yes?: number;
+  model_probs?: Record<string, number>;
 }
 
 export interface OpenPosition {
@@ -158,11 +168,15 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   trade_start_hour: 0,
   trade_end_hour: 23,
   auto_running: 0,
+  stopped_by_user: 0,
+  auto_schedule_start: 1,
   settlements_since_ts: "",
   prob_model: "ensemble",
   ai_min_confidence: 65,
   ntfy_topic: "",
   auto_select_profile: 0,
+  multi_series_scan: 0,
+  max_total_open_positions: 2,
 };
 
 // In-memory store (migrated from SQLite for AI Studio ephemeral container)
@@ -190,7 +204,11 @@ let customPersistPathOverride: string | null = null;
 
 function isTestRuntime(): boolean {
   if (customPersistPathOverride) return false;
-  return process.env.NODE_ENV === "test" || process.argv.some((a) => a.includes("--test"));
+  return (
+    process.env.NODE_ENV === "test" ||
+    Boolean(process.env.NODE_TEST_CONTEXT) ||
+    process.argv.some((a) => a.includes("--test") || a.endsWith(".test.ts") || a.endsWith(".test.js"))
+  );
 }
 
 export function setPersistPathForTest(filePath: string | null): void {
@@ -866,6 +884,50 @@ export function setUserActive(userId: number, active: boolean): void {
   }
 }
 
+export function getUserTotpState(userId: number): {
+  enabled: boolean;
+  secret: string;
+  pendingSecret: string;
+} {
+  const u = usersMap.get(Number(userId));
+  if (!u) return { enabled: false, secret: "", pendingSecret: "" };
+  const secret = u.totp_secret ? decryptSecret(String(u.totp_secret)) : "";
+  const pendingSecret = u.pending_totp_secret ? decryptSecret(String(u.pending_totp_secret)) : "";
+  return {
+    enabled: Boolean(Number(u.totp_enabled || 0) && secret),
+    secret,
+    pendingSecret,
+  };
+}
+
+export function setPendingUserTotpSecret(userId: number, rawSecret: string): boolean {
+  const u = usersMap.get(Number(userId));
+  if (!u || !rawSecret) return false;
+  u.pending_totp_secret = encryptSecret(rawSecret.trim());
+  schedulePersist(true, true);
+  return true;
+}
+
+export function enableUserTotp(userId: number, rawSecret: string): boolean {
+  const u = usersMap.get(Number(userId));
+  if (!u || !rawSecret) return false;
+  u.totp_secret = encryptSecret(rawSecret.trim());
+  u.totp_enabled = 1;
+  delete u.pending_totp_secret;
+  schedulePersist(true, true);
+  return true;
+}
+
+export function disableUserTotp(userId: number): boolean {
+  const u = usersMap.get(Number(userId));
+  if (!u) return false;
+  u.totp_enabled = 0;
+  delete u.totp_secret;
+  delete u.pending_totp_secret;
+  schedulePersist(true, true);
+  return true;
+}
+
 // ================= CONFIG PER USER =================
 
 export function getConfig(userId = 1): BotConfig {
@@ -922,6 +984,13 @@ export function getLocalDateInfo(date = new Date()): { dayKey: string; hour: num
     const iso = date.toISOString();
     return { dayKey: iso.slice(0, 10), hour: date.getUTCHours(), tzName: "UTC" };
   }
+}
+
+export function isWithinTradingSchedule(curHour: number, startHour: number, endHour: number): boolean {
+  const h = ((Math.trunc(Number(curHour || 0)) % 24) + 24) % 24;
+  const s = Math.max(0, Math.min(23, Math.trunc(Number(startHour ?? 0))));
+  const e = Math.max(0, Math.min(23, Math.trunc(Number(endHour ?? 23))));
+  return s <= e ? h >= s && h <= e : h >= s || h <= e;
 }
 
 function isSameLocalDay(isoTs: string, targetDayKey: string): boolean {
@@ -981,7 +1050,8 @@ function sendPhoneNotification(
   userId = 1
 ): void {
   const topic = resolveNtfyTopic(userId);
-  if (!topic) return;
+  const subsCount = getPushSubscriptions(userId).length;
+  if (!topic && subsCount === 0) return;
   const sideUp = String(side || "").toUpperCase();
   let title = `COMPRA ${sideUp} · ${ticker}`;
   let tags = "chart_with_upwards_trend,moneybag";
@@ -1013,6 +1083,12 @@ function sendPhoneNotification(
       ? `PnL neto: ${pnlUsd >= 0 ? "+" : ""}$${pnlUsd.toFixed(2)} USD`
       : `Costo: $${Number(costUsd || 0).toFixed(2)} USD`;
   const body = `Modo: ${String(mode).toUpperCase()}\nOperación: ${contracts}x ${sideUp} @ ${priceCents}c\n${pnlLine}\n${reason}`;
+
+  // 1. Dispatch native Web Push VAPID notifications to subscribed browsers / PWAs (works with browser closed)
+  dispatchUserWebPush(userId, title, `${contracts}x ${sideUp} @ ${priceCents}¢ · ${pnlLine}`, "/").catch(() => {});
+
+  // 2. Dispatch ntfy.sh mobile push if configured
+  if (!topic) return;
   fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
     method: "POST",
     headers: {
@@ -1070,6 +1146,8 @@ export function recordTrade(params: {
   user_id?: number;
   created_at?: string;
   silent?: boolean;
+  predicted_prob_yes?: number;
+  model_probs?: Record<string, number>;
 }): void {
   const uid = Number(params.user_id ?? 1);
   const createdIso =
@@ -1080,6 +1158,20 @@ export function recordTrade(params: {
   const cleanFillIds = Array.isArray(params.fill_ids)
     ? Array.from(new Set(params.fill_ids.map((x) => String(x || "").trim()).filter(Boolean)))
     : undefined;
+  const predProb =
+    params.predicted_prob_yes !== undefined && Number.isFinite(Number(params.predicted_prob_yes))
+      ? Number(Math.max(0.01, Math.min(0.99, Number(params.predicted_prob_yes))).toFixed(4))
+      : undefined;
+  let cleanModelProbs: Record<string, number> | undefined;
+  if (params.model_probs && typeof params.model_probs === "object") {
+    cleanModelProbs = {};
+    for (const [mk, mv] of Object.entries(params.model_probs)) {
+      if (Number.isFinite(Number(mv))) {
+        cleanModelProbs[mk] = Number(Math.max(0.01, Math.min(0.99, Number(mv))).toFixed(4));
+      }
+    }
+    if (Object.keys(cleanModelProbs).length === 0) cleanModelProbs = undefined;
+  }
   const row: TradeRecord = {
     id: nextTradeId++,
     user_id: uid,
@@ -1093,6 +1185,8 @@ export function recordTrade(params: {
     client_order_id: String(params.client_order_id || "").trim(),
     ...(cleanOrderId ? { order_id: cleanOrderId } : {}),
     ...(cleanFillIds && cleanFillIds.length > 0 ? { fill_ids: cleanFillIds } : {}),
+    ...(predProb !== undefined ? { predicted_prob_yes: predProb } : {}),
+    ...(cleanModelProbs ? { model_probs: cleanModelProbs } : {}),
     reason: params.reason || "",
     status: params.status || "placed",
     pnl_usd: Number(Number(params.pnl_usd || 0).toFixed(4)),
@@ -1534,8 +1628,43 @@ export function getPushSubscriptions(userId = 1): PushSubscriptionRecord[] {
   return Array.from(pushSubsMap.values()).filter((s) => s.user_id === uid);
 }
 
-export function sendSystemPushAlert(_title: string, _body: string, _userId = 1): void {
-  // Web push requires VAPID keys and external push service; no-op when unconfigured.
+export function getVapidPublicKey(): string {
+  const envPub = (process.env.VAPID_PUBLIC_KEY || "").trim();
+  if (envPub && (process.env.VAPID_PRIVATE_KEY_JWK || "").trim()) {
+    return envPub;
+  }
+  return getOrCreateVapidKeys(getPersistFilePath()).publicKey;
+}
+
+export async function dispatchUserWebPush(
+  userId: number,
+  title: string,
+  body: string,
+  url = "/"
+): Promise<{ sent: number; removed: number }> {
+  if (isTestRuntime()) return { sent: 0, removed: 0 };
+  const subs = getPushSubscriptions(userId);
+  if (!subs.length) return { sent: 0, removed: 0 };
+  const vapid = getOrCreateVapidKeys(getPersistFilePath());
+  let sent = 0;
+  let removed = 0;
+  const results = await Promise.allSettled(
+    subs.map((s) => sendWebPushMessage({ endpoint: s.endpoint, p256dh: s.p256dh, auth: s.auth }, { title, body, url }, vapid))
+  );
+  results.forEach((r, idx) => {
+    if (r.status === "fulfilled") {
+      if (r.value.ok) sent++;
+      else if (r.value.expired) {
+        deletePushSubscription(subs[idx].endpoint);
+        removed++;
+      }
+    }
+  });
+  return { sent, removed };
+}
+
+export function sendSystemPushAlert(title: string, body: string, userId = 1): void {
+  dispatchUserWebPush(userId, title, body, "/").catch(() => {});
 }
 
 function extractPnlUsd(row: TradeRecord): number {
@@ -1747,6 +1876,9 @@ const PRESET_SAFE_KEYS: ReadonlyArray<keyof BotConfig> = [
   "maker_timeout_sec",
   "trade_start_hour",
   "trade_end_hour",
+  "auto_schedule_start",
+  "multi_series_scan",
+  "max_total_open_positions",
   "ai_min_confidence",
 ];
 

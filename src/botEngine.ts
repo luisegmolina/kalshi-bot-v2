@@ -15,6 +15,8 @@ import {
   hasSettlementRecorded,
   hasTradeRefRecorded,
   isSubscriptionActive,
+  isWithinTradingSchedule,
+  listUsers,
   logEvent,
   recordTrade,
   saveConfig,
@@ -121,14 +123,35 @@ export function parseFillPriceCents(avgRaw: any, side: string, fallback: number)
   }
 }
 
+export interface MultiScanItem {
+  series: string;
+  asset: string;
+  ticker: string;
+  minutes_left: number;
+  yes_ask: number | null;
+  no_ask: number | null;
+  spread_cents: number | null;
+  decision: "yes" | "no" | "wait";
+  best_side: "yes" | "no";
+  best_edge_cents: number;
+  confluence_score: number;
+  regime: string;
+}
+
+const ALL_CRYPTO_15M_SERIES = ["KXBTC15M", "KXETH15M", "KXSOL15M", "KXXRP15M"] as const;
+
 export class TradingBot {
   userId: number;
   running = false;
   private loopTimer: NodeJS.Timeout | null = null;
+  private loopWakeResolver: (() => void) | null = null;
   private runToken = 0;
   lastBalance: number | null = null;
   lastBalanceTs = 0;
   activeMarketCache: { series: string; ts: number; market: any; closeMs: number } | null = null;
+  private activeMarketsBySeries = new Map<string, { ts: number; market: any; closeMs: number }>();
+  lastMultiScan: MultiScanItem[] = [];
+  wsConnected = false;
   lastMarketInfo = "Esperando inicio del bot...";
   lastAnalysis: any = null;
   lastAutoProfileDecision: AutoProfileSelectionResult | null = null;
@@ -151,7 +174,7 @@ export class TradingBot {
   dailySpendHitDay = "";
   autoCloseOnlyDay = "";
   pauseReason = "";
-  private schedulePaused = false;
+  schedulePaused = false;
   private streakPaused = false;
 
   constructor(userId = 1) {
@@ -167,27 +190,39 @@ export class TradingBot {
   getClient(cfg: BotConfig): KalshiClient {
     const sig = `${cfg.api_key_id}::${cfg.private_key_pem}::${cfg.mode}`;
     if (!this.client || this.clientSig !== sig) {
+      if (this.client) {
+        this.client.close().catch(() => {});
+      }
       this.client = new KalshiClient(cfg.api_key_id, cfg.private_key_pem, cfg.mode);
       this.client.warmup();
       this.clientSig = sig;
       this.activeMarketCache = null;
+      this.activeMarketsBySeries.clear();
       this.lastBalanceTs = 0;
     }
     return this.client;
   }
 
+  private triggerWsFillSync(): void {
+    this.lastKalshiImportSync = 0;
+    this.lastFastPosSync = 0;
+    this.lastBalanceTs = 0;
+    if (this.loopTimer && this.loopWakeResolver) {
+      clearTimeout(this.loopTimer);
+      this.loopTimer = null;
+      const wake = this.loopWakeResolver;
+      this.loopWakeResolver = null;
+      wake();
+    }
+  }
+
   async getActiveMarketFast(client: KalshiClient, series: string, force = false): Promise<any | null> {
     const sUp = String(series || "KXBTC15M").trim().toUpperCase();
     const nowMs = Date.now();
-    // 15m round market ticker stays constant until close; cache up to 30s when >15s remain
-    if (
-      !force &&
-      this.activeMarketCache &&
-      this.activeMarketCache.series === sUp &&
-      nowMs - this.activeMarketCache.ts < 30_000 &&
-      this.activeMarketCache.closeMs > nowMs + 15_000
-    ) {
-      return this.activeMarketCache.market;
+    // 15m round market ticker stays constant until close; cache up to 30s per series when >15s remain
+    const cachedEntry = this.activeMarketsBySeries.get(sUp);
+    if (!force && cachedEntry && nowMs - cachedEntry.ts < 30_000 && cachedEntry.closeMs > nowMs + 15_000) {
+      return cachedEntry.market;
     }
     const markets = await client.getOpenMarkets(sUp);
     const cands: Array<[number, any]> = [];
@@ -196,11 +231,13 @@ export class TradingBot {
       if (cMs && cMs > nowMs) cands.push([cMs, m]);
     }
     if (!cands.length) {
-      this.activeMarketCache = null;
+      this.activeMarketsBySeries.delete(sUp);
+      if (this.activeMarketCache?.series === sUp) this.activeMarketCache = null;
       return null;
     }
     cands.sort((a, b) => a[0] - b[0]);
     const [closeMs, market] = cands[0];
+    this.activeMarketsBySeries.set(sUp, { ts: nowMs, market, closeMs });
     this.activeMarketCache = { series: sUp, ts: nowMs, market, closeMs };
     return market;
   }
@@ -278,8 +315,13 @@ export class TradingBot {
     }
   }
 
-  start(persist = true): void {
-    if (this.running) return;
+  start(persist = true, startLogMsg?: string): void {
+    if (this.running) {
+      if (persist) {
+        saveConfig({ auto_running: 1, stopped_by_user: 0 }, this.userId);
+      }
+      return;
+    }
     const cfg = getConfig(this.userId);
     this.openPositions = getOpenPositions(cfg.mode, this.userId);
     this.running = true;
@@ -287,16 +329,20 @@ export class TradingBot {
     this.schedulePaused = false;
     this.streakPaused = false;
     if (persist) {
-      saveConfig({ auto_running: 1 }, this.userId);
+      saveConfig({ auto_running: 1, stopped_by_user: 0 }, this.userId);
     }
-    logEvent("INFO", `Bot INICIADO. Posiciones recuperadas: ${Object.keys(this.openPositions).length}.`, this.userId);
+    logEvent(
+      "INFO",
+      startLogMsg || `Bot INICIADO. Posiciones recuperadas: ${Object.keys(this.openPositions).length}.`,
+      this.userId
+    );
     const token = ++this.runToken;
     this.runLoop(token).catch(() => {});
   }
 
   stop(reason = "Bot DETENIDO manualmente.", persist = true): void {
     if (persist) {
-      saveConfig({ auto_running: 0 }, this.userId);
+      saveConfig({ auto_running: 0, stopped_by_user: 1 }, this.userId);
     }
     if (!this.running) return;
     this.running = false;
@@ -305,11 +351,52 @@ export class TradingBot {
       clearTimeout(this.loopTimer);
       this.loopTimer = null;
     }
+    this.loopWakeResolver = null;
+    if (this.client) {
+      this.client.close().catch(() => {});
+    }
+    this.wsConnected = false;
     this.pauseReason = "";
     this.schedulePaused = false;
     this.streakPaused = false;
     this.lastAnalysis = null;
     logEvent("WARN", reason, this.userId);
+  }
+
+  async flattenAllPositions(): Promise<{
+    ok: boolean;
+    closed: number;
+    failed: number;
+    total_pnl_usd: number;
+    errors: string[];
+  }> {
+    const tickers = Object.keys(this.openPositions);
+    if (!tickers.length) {
+      return { ok: true, closed: 0, failed: 0, total_pnl_usd: 0, errors: [] };
+    }
+    const results = await Promise.allSettled(tickers.map((tk) => this.flattenPosition(tk)));
+    let closed = 0;
+    let failed = 0;
+    let totalPnl = 0;
+    const errors: string[] = [];
+    results.forEach((r, idx) => {
+      const tk = tickers[idx];
+      if (r.status === "fulfilled" && r.value.ok) {
+        closed++;
+        totalPnl += Number(r.value.pnl_usd || 0);
+      } else {
+        failed++;
+        const errTxt = r.status === "fulfilled" ? r.value.error || "Error cerrando" : String(r.reason);
+        errors.push(`${tk}: ${errTxt}`);
+      }
+    });
+    return {
+      ok: failed === 0,
+      closed,
+      failed,
+      total_pnl_usd: Number(totalPnl.toFixed(2)),
+      errors,
+    };
   }
 
   async killSwitch(): Promise<void> {
@@ -920,22 +1007,61 @@ export class TradingBot {
     await this.syncKalshiHistory(client, cfg, false);
   }
 
+  private pruneStaleTickerMaps(nowSec: number): void {
+    const closeKeys = Object.keys(this.lastCloseTs);
+    if (closeKeys.length > 60) {
+      for (const k of closeKeys) {
+        if (nowSec - (this.lastCloseTs[k] || 0) > 3600) delete this.lastCloseTs[k];
+      }
+    }
+    const syncKeys = Object.keys(this.lastPosSync);
+    if (syncKeys.length > 60) {
+      for (const k of syncKeys) {
+        if (nowSec - (this.lastPosSync[k] || 0) > 3600) delete this.lastPosSync[k];
+      }
+    }
+  }
+
   private async runLoop(token: number): Promise<void> {
     let errors = 0;
+    let subPausedLogged = false;
     while (this.running && token === this.runToken) {
       const user = getUserById(this.userId);
-      if (!isSubscriptionActive(user)) {
-        this.stop("Suscripción vencida o cuenta suspendida. Bot detenido automáticamente.", true);
+      if (!user) {
+        // User account permanently deleted
+        this.running = false;
         break;
       }
+      if (!isSubscriptionActive(user)) {
+        // Never shut down the bot on temporary subscription expiry; pause and auto-resume once renewed
+        this.pauseReason = "Suscripción vencida o cuenta inactiva · En espera de renovación (reanudará solo).";
+        if (!subPausedLogged) {
+          subPausedLogged = true;
+          logEvent("WARN", "⏸️ Suscripción vencida o inactiva: bot en espera automática (no cerrado).", this.userId);
+        }
+        await new Promise<void>((resolve) => {
+          this.loopTimer = setTimeout(() => {
+            this.loopTimer = null;
+            resolve();
+          }, 15_000);
+        });
+        continue;
+      }
+      if (subPausedLogged) {
+        subPausedLogged = false;
+        this.pauseReason = "";
+        logEvent("INFO", "✅ Suscripción activa: bot reanudado automáticamente.", this.userId);
+      }
+
       const cfg = getConfig(this.userId);
       const interval = Math.max(1, Math.trunc(Number(cfg.poll_interval_sec || 2)));
       let waitMs = interval * 1000;
 
       try {
-        if (errors >= 5) this.pauseReason = "";
+        const wasInErrorPause = errors >= 5;
+        if (wasInErrorPause) this.pauseReason = "";
         await this.tick(cfg);
-        if (errors >= 5) {
+        if (wasInErrorPause) {
           logEvent("INFO", "✅ Conexión recuperada: bot reanudado automáticamente tras pausa temporal.", this.userId);
         }
         errors = 0;
@@ -947,26 +1073,32 @@ export class TradingBot {
           logEvent("ERROR", `Error temporal en ciclo (${errors}): ${errStr}`, this.userId);
         }
         if (errors >= 5) {
-          const backoff = Math.min(300, 30 * Math.pow(2, Math.min(errors - 5, 4)));
-          this.pauseReason = `Error temporal de conexión (${errors} fallos). Reintentando en ${backoff}s...`;
+          const backoff = Math.min(60, 10 * Math.pow(2, Math.min(errors - 5, 3)));
+          this.pauseReason = `Error temporal de conexión (${errors} fallos). Reintentando automáticamente en ${backoff}s...`;
           if (errors === 5) {
-            logEvent("WARN", `⏸️ Pausa temporal por 5 errores seguidos: reintentando automáticamente cada ${backoff}s–300s.`, this.userId);
+            logEvent("WARN", `⏸️ Pausa temporal por 5 errores seguidos: reintentando automáticamente cada ${backoff}s–60s (el bot sigue activo).`, this.userId);
             sendSystemPushAlert("⏸️ Pausa temporal por errores", `5 errores seguidos (${errStr.slice(0, 100)}).`, this.userId);
           }
           waitMs = backoff * 1000;
         } else if (errStr.includes("429") || errStr.toLowerCase().includes("too_many_requests")) {
-          waitMs = 15_000;
+          waitMs = 10_000;
         }
       }
 
       if (!this.running || token !== this.runToken) break;
+      const hasOpenPos = Object.keys(this.openPositions).length > 0;
       // When any position is open (bot or manual Kalshi), tighten protection cycle to <=450ms to capture exact prices
-      if (errors === 0 && Object.keys(this.openPositions).length > 0) {
+      if (errors === 0 && hasOpenPos) {
         waitMs = Math.min(waitMs, 450);
+      } else if (errors === 0 && this.schedulePaused && !hasOpenPos) {
+        // Gentle standby cadence outside schedule hours while no positions are open
+        waitMs = Math.min(Math.max(waitMs, 5_000), 10_000);
       }
       await new Promise<void>((resolve) => {
+        this.loopWakeResolver = resolve;
         this.loopTimer = setTimeout(() => {
           this.loopTimer = null;
+          this.loopWakeResolver = null;
           resolve();
         }, waitMs);
       });
@@ -996,8 +1128,7 @@ export class TradingBot {
     if (needFetchTickers.length > 0) {
       await Promise.allSettled(
         needFetchTickers.map(async (tk) => {
-          const rawOb = await client.getOrderbook(tk, 3);
-          const obS = KalshiClient.parseOrderbookSummary(rawOb, 3);
+          const { summary: obS } = await client.getLiveOrderbookSummaryFast(tk, 3);
           if (obS.yes_bid !== null || obS.no_bid !== null) {
             const sp =
               obS.yes_ask !== null && obS.yes_bid !== null ? Math.max(0, obS.yes_ask - obS.yes_bid) : null;
@@ -1039,12 +1170,85 @@ export class TradingBot {
   }
 
   private async tick(cfg: BotConfig): Promise<void> {
-    if (cfg.mode === "live" && process.env.ALLOW_LIVE_TRADING !== "1") {
-      this.stop("Modo LIVE bloqueado por ALLOW_LIVE_TRADING en el servidor.");
+    const nowSec = Date.now() / 1000;
+    this.pruneStaleTickerMaps(nowSec);
+
+    if (!(cfg.api_key_id || "").trim() || !(cfg.private_key_pem || "").trim()) {
+      this.pauseReason = "Configura tu API Key ID y Clave Privada PEM en Ajustes · El bot arrancará solo al guardarlas.";
       return;
     }
+    if (cfg.mode === "live" && process.env.ALLOW_LIVE_TRADING !== "1") {
+      // Never auto-stop the bot; hold in standby until LIVE is enabled or user switches to DEMO
+      this.pauseReason = "Modo LIVE bloqueado en el servidor (ALLOW_LIVE_TRADING) · Cambia a DEMO o habilita LIVE.";
+      return;
+    }
+
+    const { dayKey: localDayKey, hour: curHour } = getLocalDateInfo();
+
+    // 1. Evaluate daily limit rollovers immediately so a new local day always unlocks yesterday's caps
+    if (this.closeOnly && this.autoCloseOnlyDay) {
+      if (this.autoCloseOnlyDay !== localDayKey) {
+        this.closeOnly = false;
+        this.autoCloseOnlyDay = "";
+        this.dailyProfitHitDay = "";
+        logEvent("INFO", "🌅 Nuevo día local: modo Solo Cerrar por meta diaria reiniciado automáticamente.", this.userId);
+      } else {
+        const mpChk = Number(cfg.max_daily_profit_usd || 0);
+        if (mpChk <= 0 || getTodayRealizedPnl(cfg.mode, this.userId) < Math.abs(mpChk)) {
+          this.closeOnly = false;
+          this.autoCloseOnlyDay = "";
+          this.dailyProfitHitDay = "";
+          logEvent("INFO", "▶️ Meta diaria ajustada/desactivada: modo Solo Cerrar liberado automáticamente.", this.userId);
+        }
+      }
+    }
+    if (this.dailyLossHitDay && this.dailyLossHitDay !== localDayKey) {
+      this.dailyLossHitDay = "";
+      logEvent("INFO", "🌅 Nuevo día local: límite de pérdida diaria reiniciado automáticamente.", this.userId);
+    }
+    if (this.dailySpendHitDay && this.dailySpendHitDay !== localDayKey) {
+      this.dailySpendHitDay = "";
+      logEvent("INFO", "🌅 Nuevo día local: límite de gasto diario reiniciado automáticamente.", this.userId);
+    }
+
+    // 2. Evaluate trading schedule BEFORE heavy analysis/AI calls so out-of-hours standby never burns AI quota
+    //    and schedule resumption happens the exact second the window opens even between 15m rounds.
+    const hStart = Math.max(0, Math.min(23, Math.trunc(Number(cfg.trade_start_hour ?? 0))));
+    const hEnd = Math.max(0, Math.min(23, Math.trunc(Number(cfg.trade_end_hour ?? 23))));
+    const hStartStr = String(hStart).padStart(2, "0");
+    const hEndStr = String(hEnd).padStart(2, "0");
+    const inSchedule = isWithinTradingSchedule(curHour, hStart, hEnd);
+
     const client = this.getClient(cfg);
     const series = cfg.series_ticker;
+
+    if (!inSchedule && cfg.strategy_mode !== "copilot_manual") {
+      // Keep open positions 100% protected (TP/SL/Settlements) even while outside entry schedule hours!
+      if (Object.keys(this.openPositions).length > 0 || nowSec - this.lastKalshiImportSync >= 15) {
+        await this.syncExternalPositions(client, cfg, undefined, false);
+        this.syncSettlements(client, cfg).catch(() => {});
+        await this.manageSavedPositions(client, cfg);
+      }
+      this.pauseReason = `Fuera de horario (${hStartStr}:00–${hEndStr}:59). Arranque automático a las ${hStartStr}:00.`;
+      if (!this.schedulePaused) {
+        this.schedulePaused = true;
+        logEvent(
+          "INFO",
+          `🌙 Bot en espera por horario (activo ${hStartStr}:00–${hEndStr}:59 · arrancará automáticamente a las ${hStartStr}:00).`,
+          this.userId
+        );
+      }
+      return;
+    } else if (this.schedulePaused) {
+      this.schedulePaused = false;
+      this.pauseReason = "";
+      logEvent(
+        "INFO",
+        `🌅 Horario activo (${hStartStr}:00–${hEndStr}:59): bot arrancado/reanudado automáticamente.`,
+        this.userId
+      );
+    }
+
     // Reuse warm cached balance (8s TTL) and active 15m market (30s TTL) -> 0 RTT on normal ticks!
     const [balance, market] = await Promise.all([
       this.getBalanceFast(client, false),
@@ -1053,7 +1257,10 @@ export class TradingBot {
 
     if (!market?.ticker) {
       this.activeMarketCache = null;
-      this.lastMarketInfo = `Sin mercados abiertos para ${series}.`;
+      this.lastMarketInfo = `Sin mercados abiertos para ${series} (esperando siguiente ronda).`;
+      if (!this.closeOnly && nowSec >= this.lossStreakPauseUntil && !this.dailyLossHitDay && !this.dailySpendHitDay) {
+        this.pauseReason = "";
+      }
       await this.manageSavedPositions(client, cfg);
       return;
     }
@@ -1063,6 +1270,9 @@ export class TradingBot {
     if (!closeMs || closeMs <= nowMs) {
       this.activeMarketCache = null;
       this.lastMarketInfo = `Cambiando a la siguiente ronda 15m en ${series}...`;
+      if (!this.closeOnly && nowSec >= this.lossStreakPauseUntil && !this.dailyLossHitDay && !this.dailySpendHitDay) {
+        this.pauseReason = "";
+      }
       await this.manageSavedPositions(client, cfg);
       return;
     }
@@ -1075,14 +1285,19 @@ export class TradingBot {
     let yesBid = centsFromMarket(market, "yes_bid", "yes_bid_dollars");
     let noBid = centsFromMarket(market, "no_bid", "no_bid_dollars");
 
-    // 1-RTT Parallel Hot Batch: orderbook + live open positions + any resting TP order checks ALL AT ONCE
+    // Subscribe Kalshi V2 WebSocket L2 + Fill stream for active ticker & open positions (<30ms updates, automatic HTTP fallback)
+    client.ensureWsStream([ticker, ...Object.keys(this.openPositions)], () => this.triggerWsFillSync());
+    this.wsConnected = client.isWsConnected();
+
+    // 1-RTT Parallel Hot Batch: WS/HTTP orderbook + live open positions + any resting TP order checks ALL AT ONCE
     const tpCheckEntries = Object.entries(this.openPositions).filter(([, p]) => Boolean(p?.tp_order_id));
-    const [obRes, extPosRes, ...tpResList] = await Promise.allSettled([
-      client.getOrderbook(ticker, 3),
+    const [obFastRes, extPosRes, ...tpResList] = await Promise.allSettled([
+      client.getLiveOrderbookSummaryFast(ticker, 3),
       client.getOpenPositions(""),
       ...tpCheckEntries.map(([, p]) => client.getOrder(p.tp_order_id!)),
     ]);
     const obFetchedAtMs = Date.now();
+    this.wsConnected = client.isWsConnected();
 
     const prefetchedTpOrders: Record<string, any> = {};
     tpCheckEntries.forEach(([tk], idx) => {
@@ -1092,8 +1307,8 @@ export class TradingBot {
       }
     });
 
-    if (obRes.status === "fulfilled" && obRes.value) {
-      const obS = KalshiClient.parseOrderbookSummary(obRes.value, 3);
+    if (obFastRes.status === "fulfilled" && obFastRes.value?.summary) {
+      const obS = obFastRes.value.summary;
       if (obS.yes_bid !== null) {
         yesBid = obS.yes_bid;
         noAsk = obS.no_ask;
@@ -1212,46 +1427,13 @@ export class TradingBot {
       }
     }
 
-    const { dayKey: localDayKey, hour: curHour } = getLocalDateInfo();
-
-    if (this.closeOnly && this.autoCloseOnlyDay) {
-      if (this.autoCloseOnlyDay !== localDayKey) {
-        this.closeOnly = false;
-        this.autoCloseOnlyDay = "";
-        logEvent("INFO", "🌅 Nuevo día local: modo Solo Cerrar por meta diaria reiniciado automáticamente.", this.userId);
-      } else {
-        const mpChk = Number(cfg.max_daily_profit_usd || 0);
-        if (mpChk <= 0 || getTodayRealizedPnl(cfg.mode, this.userId) < Math.abs(mpChk)) {
-          this.closeOnly = false;
-          this.autoCloseOnlyDay = "";
-          this.dailyProfitHitDay = "";
-          logEvent("INFO", "▶️ Meta diaria ajustada/desactivada: modo Solo Cerrar liberado automáticamente.", this.userId);
-        }
-      }
-    }
-
     if (cfg.strategy_mode === "copilot_manual") {
       this.pauseReason = "";
       return;
     }
     if (this.closeOnly) {
-      this.pauseReason = this.autoCloseOnlyDay ? "Meta diaria alcanzada · Reanuda mañana." : "Modo Solo Cerrar activo (manual).";
+      this.pauseReason = this.autoCloseOnlyDay ? "Meta diaria alcanzada · Reanuda automáticamente mañana." : "Modo Solo Cerrar activo (manual).";
       return;
-    }
-
-    const hStart = Math.trunc(Number(cfg.trade_start_hour ?? 0));
-    const hEnd = Math.trunc(Number(cfg.trade_end_hour ?? 23));
-    const inSchedule = hStart <= hEnd ? curHour >= hStart && curHour <= hEnd : curHour >= hStart || curHour <= hEnd;
-    if (!inSchedule) {
-      this.pauseReason = `Fuera de horario (${String(hStart).padStart(2, "0")}:00–${String(hEnd).padStart(2, "0")}:59). Reanuda a las ${String(hStart).padStart(2, "0")}:00.`;
-      if (!this.schedulePaused) {
-        this.schedulePaused = true;
-        logEvent("INFO", `🌙 Bot pausado por horario (pausa temporal · activo ${String(hStart).padStart(2, "0")}:00–${String(hEnd).padStart(2, "0")}:59).`, this.userId);
-      }
-      return;
-    } else if (this.schedulePaused) {
-      this.schedulePaused = false;
-      logEvent("INFO", `🌅 Horario activo (${String(hStart).padStart(2, "0")}:00–${String(hEnd).padStart(2, "0")}:59): bot reanudado automáticamente.`, this.userId);
     }
 
     const nowTs = Date.now() / 1000;
@@ -1301,34 +1483,180 @@ export class TradingBot {
 
     this.pauseReason = "";
 
-    const decision = analysis.decision;
-    if (decision !== "yes" && decision !== "no") return;
-
+    const multiScanEnabled = Number(cfg.multi_series_scan || 0) === 1;
+    const maxTotalPos = Math.max(1, Math.min(4, Math.trunc(Number(cfg.max_total_open_positions ?? 2))));
     const stratCur = cfg.strategy_mode || "ai_quant_hybrid";
-    let effMinLeft = Number(cfg.min_minutes_left);
-    let effMaxLeft = Number(cfg.max_minutes_left);
-    if (stratCur === "smart_15m_automaton") {
-      effMinLeft = Math.min(effMinLeft, 1.0);
-      effMaxLeft = Math.max(effMaxLeft, 14.5);
-    } else if (stratCur === "endgame_safe") {
-      effMinLeft = Math.max(0.3, Number(cfg.min_minutes_left ?? 0.45));
-      effMaxLeft = Math.min(2.5, Math.max(0.95, Number(cfg.max_minutes_left ?? 1.5)));
-    }
-    if (minutesLeft < effMinLeft || minutesLeft > effMaxLeft) return;
-    if (this.openPositions[ticker]) return;
-
+    const computeWindowBounds = () => {
+      let minL = Number(cfg.min_minutes_left);
+      let maxL = Number(cfg.max_minutes_left);
+      if (stratCur === "smart_15m_automaton") {
+        minL = Math.min(minL, 1.0);
+        maxL = Math.max(maxL, 14.5);
+      } else if (stratCur === "endgame_safe") {
+        minL = Math.max(0.3, Number(cfg.min_minutes_left ?? 0.45));
+        maxL = Math.min(2.5, Math.max(0.95, Number(cfg.max_minutes_left ?? 1.5)));
+      }
+      return [minL, maxL] as const;
+    };
+    const [effMinLeft, effMaxLeft] = computeWindowBounds();
     const cooldownS = Math.max(0, Math.trunc(Number(cfg.reentry_cooldown_sec ?? 60)));
-    if (cooldownS > 0 && nowTs - (this.lastCloseTs[ticker] || 0) < cooldownS) return;
-    if (getMarketTradeCount(cfg.mode, ticker, this.userId) >= Math.trunc(Number(cfg.max_trades_per_market))) return;
 
-    let askPrice = decision === "yes" ? yesAsk : noAsk;
-    const bidPrice = decision === "yes" ? yesBid : noBid;
-    if (askPrice === null || bidPrice === null || askPrice < cfg.min_price_cents || askPrice > cfg.max_price_cents) return;
-    if (askPrice < bidPrice || askPrice - bidPrice > Math.trunc(Number(cfg.max_spread_cents ?? 6))) return;
+    interface EntryCandidate {
+      series: string;
+      ticker: string;
+      minutesLeft: number;
+      yesAsk: number | null;
+      noAsk: number | null;
+      yesBid: number | null;
+      noBid: number | null;
+      obFetchedAtMs: number;
+      analysis: any;
+      edgeScore: number;
+    }
+
+    const buildScanItem = (sCode: string, tkCode: string, mLeft: number, yA: number | null, nA: number | null, spC: number | null, an: any): MultiScanItem => {
+      const eY = Number(an?.edge_yes_cents ?? 0);
+      const eN = Number(an?.edge_no_cents ?? 0);
+      const bestSide: "yes" | "no" = eY >= eN ? "yes" : "no";
+      return {
+        series: sCode,
+        asset: String(an?.asset || sCode.replace(/^KX|15M$/g, "")),
+        ticker: tkCode,
+        minutes_left: Number(mLeft.toFixed(2)),
+        yes_ask: yA,
+        no_ask: nA,
+        spread_cents: spC,
+        decision: (an?.decision === "yes" || an?.decision === "no") ? an.decision : "wait",
+        best_side: bestSide,
+        best_edge_cents: Number(Math.max(eY, eN).toFixed(1)),
+        confluence_score: Number(an?.confluence_score ?? 0),
+        regime: String(an?.regime || "--"),
+      };
+    };
+
+    const candidates: EntryCandidate[] = [];
+    const scanSummary: MultiScanItem[] = [
+      buildScanItem(series.toUpperCase(), ticker, minutesLeft, yesAsk, noAsk, curSpreadCents, analysis),
+    ];
+
+    const primaryEdge = analysis.decision === "yes" ? Number(analysis.edge_yes_cents ?? 0) : Number(analysis.edge_no_cents ?? 0);
+    candidates.push({
+      series: series.toUpperCase(),
+      ticker,
+      minutesLeft,
+      yesAsk,
+      noAsk,
+      yesBid,
+      noBid,
+      obFetchedAtMs,
+      analysis,
+      edgeScore: primaryEdge + Number(analysis.confluence_score ?? 0) * 0.35,
+    });
+
+    // Multi-Market 4x Simultaneous Scanner: evaluate the remaining 15m crypto series in parallel and pick highest +EV
+    if (multiScanEnabled) {
+      const otherSeries = ALL_CRYPTO_15M_SERIES.filter((s) => s !== series.toUpperCase());
+      const fastScanCfg: BotConfig = {
+        ...cfg,
+        strategy_mode:
+          cfg.strategy_mode === "ai_gemini" || cfg.strategy_mode === "ai_quant_hybrid"
+            ? "pro_context"
+            : cfg.strategy_mode,
+      };
+      const otherResults = await Promise.allSettled(
+        otherSeries.map(async (sCode) => {
+          const mkt = await this.getActiveMarketFast(client, sCode, false);
+          if (!mkt?.ticker) return null;
+          const cMs = parseIsoMs(mkt.close_time || mkt.expiration_time);
+          if (!cMs || cMs <= Date.now()) return null;
+          const tk = String(mkt.ticker);
+          const mLeft = (cMs - Date.now()) / 60_000;
+          client.ensureWsStream([tk], () => this.triggerWsFillSync());
+          const { summary: obS } = await client.getLiveOrderbookSummaryFast(tk, 3);
+          const fetchedMs = Date.now();
+          let yBid = obS.yes_bid ?? centsFromMarket(mkt, "yes_bid", "yes_bid_dollars");
+          let nBid = obS.no_bid ?? centsFromMarket(mkt, "no_bid", "no_bid_dollars");
+          let yAsk = obS.yes_ask ?? centsFromMarket(mkt, "yes_ask", "yes_ask_dollars");
+          let nAsk = obS.no_ask ?? centsFromMarket(mkt, "no_ask", "no_ask_dollars");
+          if (nBid !== null && yAsk === null) yAsk = 100 - nBid;
+          if (yBid !== null && nAsk === null) nAsk = 100 - yBid;
+          const sp = yAsk !== null && yBid !== null ? Math.max(0, yAsk - yBid) : null;
+
+          const an = await analyzeMarket({
+            series_ticker: sCode,
+            ticker: tk,
+            cfg: fastScanCfg,
+            target_price: extractTargetPrice(mkt),
+            yes_is_above: marketYesIsAbove(mkt),
+            minutes_left: mLeft,
+            yes_ask: yAsk,
+            no_ask: nAsk,
+            yes_bid: yBid,
+            no_bid: nBid,
+            balance_usd: balance,
+            remaining_daily_usd: remainingDaily,
+            open_position: this.openPositions[tk] || null,
+          });
+          return { sCode, mkt, tk, mLeft, yAsk, nAsk, yBid, nBid, sp, fetchedMs, an };
+        })
+      );
+
+      for (const r of otherResults) {
+        if (r.status === "fulfilled" && r.value) {
+          const v = r.value;
+          scanSummary.push(buildScanItem(v.sCode, v.tk, v.mLeft, v.yAsk, v.nAsk, v.sp, v.an));
+          const decEdge = v.an.decision === "yes" ? Number(v.an.edge_yes_cents ?? 0) : Number(v.an.edge_no_cents ?? 0);
+          candidates.push({
+            series: v.sCode,
+            ticker: v.tk,
+            minutesLeft: v.mLeft,
+            yesAsk: v.yAsk,
+            noAsk: v.nAsk,
+            yesBid: v.yBid,
+            noBid: v.nBid,
+            obFetchedAtMs: v.fetchedMs,
+            analysis: v.an,
+            edgeScore: decEdge + Number(v.an.confluence_score ?? 0) * 0.35,
+          });
+        }
+      }
+      scanSummary.sort((a, b) => b.best_edge_cents - a.best_edge_cents);
+    }
+    this.lastMultiScan = scanSummary;
+
+    if (multiScanEnabled && Object.keys(this.openPositions).length >= maxTotalPos) {
+      return;
+    }
+
+    // Filter actionable candidates passing all execution & risk gates, then pick highest net +EV score
+    const eligible = candidates
+      .filter((c) => {
+        const dec = c.analysis?.decision;
+        if (dec !== "yes" && dec !== "no") return false;
+        if (c.minutesLeft < effMinLeft || c.minutesLeft > effMaxLeft) return false;
+        if (this.openPositions[c.ticker]) return false;
+        if (cooldownS > 0 && nowTs - (this.lastCloseTs[c.ticker] || 0) < cooldownS) return false;
+        if (getMarketTradeCount(cfg.mode, c.ticker, this.userId) >= Math.trunc(Number(cfg.max_trades_per_market))) return false;
+        const aPx = dec === "yes" ? c.yesAsk : c.noAsk;
+        const bPx = dec === "yes" ? c.yesBid : c.noBid;
+        if (aPx === null || bPx === null || aPx < cfg.min_price_cents || aPx > cfg.max_price_cents) return false;
+        if (aPx < bPx || aPx - bPx > Math.trunc(Number(cfg.max_spread_cents ?? 6))) return false;
+        return true;
+      })
+      .sort((a, b) => b.edgeScore - a.edgeScore);
+
+    if (!eligible.length) return;
+    const chosen = eligible[0];
+    const execTicker = chosen.ticker;
+    const execAnalysis = chosen.analysis;
+    const decision: "yes" | "no" = execAnalysis.decision;
+
+    let askPrice = (decision === "yes" ? chosen.yesAsk : chosen.noAsk)!;
+    const bidPrice = (decision === "yes" ? chosen.yesBid : chosen.noBid)!;
 
     const baseCap = Math.max(1, Math.min(100, Math.trunc(Number(cfg.contracts_per_trade || 2))));
-    let contracts = Number(cfg.use_kelly ?? 1) ? Math.trunc(analysis.kelly_contracts || 0) : baseCap;
-    const aiPred = analysis.ai_prediction;
+    let contracts = Number(cfg.use_kelly ?? 1) ? Math.trunc(execAnalysis.kelly_contracts || 0) : baseCap;
+    const aiPred = execAnalysis.ai_prediction;
     if (aiPred && typeof aiPred.suggested_contracts_mult === "number" && (stratCur === "ai_quant_hybrid" || stratCur === "ai_gemini")) {
       const mult = Math.max(0.5, Math.min(1.5, aiPred.suggested_contracts_mult));
       contracts = Math.max(1, Math.min(Math.max(baseCap, contracts), Math.round(contracts * mult)));
@@ -1342,18 +1670,17 @@ export class TradingBot {
     let orderObj: any = {};
     let filled = 0;
 
-    // Pre-Entry Anti-Slippage Guard: if analyzeMarket/AI took >180ms, re-check live top-3 orderbook
+    // Pre-Entry Anti-Slippage Guard: if analyzeMarket/AI took >180ms, re-check live top-3 orderbook (WS or HTTP)
     // right before sending BUY so we NEVER overpay if price jumped, and capture cheaper fills if it dipped.
     let freshBid = bidPrice;
-    if (Date.now() - obFetchedAtMs > 180) {
-      const freshOb = await client.getOrderbook(ticker, 3);
-      const freshS = KalshiClient.parseOrderbookSummary(freshOb, 3);
+    if (Date.now() - chosen.obFetchedAtMs > 180) {
+      const { summary: freshS } = await client.getLiveOrderbookSummaryFast(execTicker, 3);
       const liveAsk = decision === "yes" ? freshS.yes_ask : freshS.no_ask;
       const liveBid = decision === "yes" ? freshS.yes_bid : freshS.no_bid;
       const fairSideCents =
         decision === "yes"
-          ? Number(analysis?.fair_yes_cents ?? (Number(analysis?.prob_models?.ensemble ?? 0.5) * 100))
-          : Number(analysis?.fair_no_cents ?? ((1 - Number(analysis?.prob_models?.ensemble ?? 0.5)) * 100));
+          ? Number(execAnalysis?.fair_yes_cents ?? (Number(execAnalysis?.prob_models?.ensemble ?? 0.5) * 100))
+          : Number(execAnalysis?.fair_no_cents ?? ((1 - Number(execAnalysis?.prob_models?.ensemble ?? 0.5)) * 100));
       const guard = evaluateFreshEntryPrice({
         plannedAsk: askPrice,
         liveAsk,
@@ -1366,7 +1693,7 @@ export class TradingBot {
         maxDriftCents: 1,
       });
       if (!guard.allowed) {
-        logEvent("INFO", `Protección anti-slippage en ${ticker} (${decision.toUpperCase()}): ${guard.reason}`, this.userId);
+        logEvent("INFO", `Protección anti-slippage en ${execTicker} (${decision.toUpperCase()}): ${guard.reason}`, this.userId);
         return;
       }
       askPrice = guard.execAsk;
@@ -1377,7 +1704,7 @@ export class TradingBot {
     if (useMaker) {
       const makerPx = Math.min(askPrice - 1, freshBid + 1);
       const makerTimeout = Math.max(4, Math.min(30, Math.trunc(Number(cfg.maker_timeout_sec || 10))));
-      res = await client.placeRestingBuyOrder(ticker, decision, contracts, makerPx);
+      res = await client.placeRestingBuyOrder(execTicker, decision, contracts, makerPx);
       const mOid = res.order_id;
       filled = res.filled || 0;
       const deadline = Date.now() + makerTimeout * 1000;
@@ -1390,20 +1717,20 @@ export class TradingBot {
         if (filled >= contracts || stM === "executed" || stM === "canceled") break;
       }
       if (mOid && filled < contracts) {
-        await client.cancelOrder(mOid, { marketTicker: ticker, exchangeIndex: res.exchange_index ?? -1 });
+        await client.cancelOrder(mOid, { marketTicker: execTicker, exchangeIndex: res.exchange_index ?? -1 });
       }
       if (filled <= 0) {
-        logEvent("INFO", `Entrada Maker expirada (0/${contracts}) en ${ticker} @ ${makerPx}¢ tras ${makerTimeout}s.`, this.userId);
+        logEvent("INFO", `Entrada Maker expirada (0/${contracts}) en ${execTicker} @ ${makerPx}¢ tras ${makerTimeout}s.`, this.userId);
         return;
       }
       askPrice = makerPx;
     } else {
-      res = await client.placeLimitOrder(ticker, decision, contracts, askPrice, 0);
+      res = await client.placeLimitOrder(execTicker, decision, contracts, askPrice, 0);
       const rawResp = res.response || {};
       orderObj = rawResp.order || rawResp;
       filled = res.filled;
       if (filled <= 0) {
-        logEvent("WARN", `Orden IOC no llenada (0/${contracts}) en ${ticker} @ ${askPrice}¢ (${res.latency_ms}ms)`, this.userId);
+        logEvent("WARN", `Orden IOC no llenada (0/${contracts}) en ${execTicker} @ ${askPrice}¢ (${res.latency_ms}ms)`, this.userId);
         return;
       }
     }
@@ -1411,25 +1738,44 @@ export class TradingBot {
     const avgPriceCents = parseFillPriceCents(orderObj.average_fill_price, decision, res.avg_price_cents || askPrice);
     const realCost = (avgPriceCents / 100) * filled;
     this.lastBalanceTs = 0;
+
+    // Persist 5-model probability predictions on entry for Empirical Brier Calibration
+    const pm = execAnalysis?.prob_models;
+    const modelProbs = pm
+      ? {
+          ensemble: Number(pm.ensemble ?? 0.5),
+          student_t_jumps: Number(pm.student_t_jumps ?? 0.5),
+          parkinson_drift: Number(pm.parkinson_drift ?? 0.5),
+          mean_reversion_ou: Number(pm.mean_reversion_ou ?? 0.5),
+          gbm_classic: Number(pm.gbm_classic ?? 0.5),
+        }
+      : undefined;
+    const predProbYes = Number(
+      aiPred?.fair_prob_yes ?? pm?.fair_prob_yes ?? (Number(execAnalysis?.fair_yes_cents ?? 50) / 100)
+    );
+
+    const multiTag = multiScanEnabled && chosen.series !== series.toUpperCase() ? `[MULTI-4X ${chosen.series}] ` : "";
     recordTrade({
       mode: cfg.mode,
-      ticker,
+      ticker: execTicker,
       side: decision,
       contracts: filled,
       price_cents: avgPriceCents,
       cost_usd: realCost,
       client_order_id: res.client_order_id || "",
       order_id: res.order_id || "",
-      reason: analysis.reason || "",
+      reason: `${multiTag}${execAnalysis.reason || ""}`,
       user_id: this.userId,
+      predicted_prob_yes: predProbYes,
+      model_probs: modelProbs,
     });
-    this.openPositions[ticker] = { side: decision, entry_cents: avgPriceCents, contracts: filled };
-    savePosition(cfg.mode, ticker, decision, avgPriceCents, filled, { user_id: this.userId });
+    this.openPositions[execTicker] = { side: decision, entry_cents: avgPriceCents, contracts: filled };
+    savePosition(cfg.mode, execTicker, decision, avgPriceCents, filled, { user_id: this.userId });
 
     const isAutomaton = cfg.strategy_mode === "smart_15m_automaton";
     const isAiStrat = cfg.strategy_mode === "ai_quant_hybrid" || cfg.strategy_mode === "ai_gemini";
-    let tpCfg = isAutomaton ? Math.trunc(analysis.phase_tp_cents ?? cfg.tp_cents ?? 0) : Math.trunc(cfg.tp_cents ?? 0);
-    let slCfg = isAutomaton ? Math.trunc(analysis.phase_sl_cents ?? cfg.sl_cents ?? 0) : Math.trunc(cfg.sl_cents ?? 0);
+    let tpCfg = isAutomaton ? Math.trunc(execAnalysis.phase_tp_cents ?? cfg.tp_cents ?? 0) : Math.trunc(cfg.tp_cents ?? 0);
+    let slCfg = isAutomaton ? Math.trunc(execAnalysis.phase_sl_cents ?? cfg.sl_cents ?? 0) : Math.trunc(cfg.sl_cents ?? 0);
     if (isAiStrat && aiPred) {
       if (tpCfg > 0 && aiPred.recommended_tp_cents >= 8 && aiPred.recommended_tp_cents <= 30) {
         tpCfg = Math.round((tpCfg + aiPred.recommended_tp_cents) / 2);
@@ -1439,28 +1785,28 @@ export class TradingBot {
       }
     }
     if (isAutomaton || isAiStrat) {
-      this.openPositions[ticker].tp_cents = tpCfg;
-      this.openPositions[ticker].sl_cents = slCfg;
+      this.openPositions[execTicker].tp_cents = tpCfg;
+      this.openPositions[execTicker].sl_cents = slCfg;
     }
     if (tpCfg > 0) {
       const tpTarget = Math.min(99, avgPriceCents + tpCfg);
       try {
-        const tpRes = await client.placeRestingSellOrder(ticker, decision, filled, tpTarget);
+        const tpRes = await client.placeRestingSellOrder(execTicker, decision, filled, tpTarget);
         if (tpRes.order_id) {
-          this.openPositions[ticker].tp_order_id = tpRes.order_id;
-          this.openPositions[ticker].tp_price = tpTarget;
-          savePosition(cfg.mode, ticker, decision, avgPriceCents, filled, {
+          this.openPositions[execTicker].tp_order_id = tpRes.order_id;
+          this.openPositions[execTicker].tp_price = tpTarget;
+          savePosition(cfg.mode, execTicker, decision, avgPriceCents, filled, {
             user_id: this.userId,
             tp_order_id: tpRes.order_id,
             tp_price: tpTarget,
           });
-          logEvent("INFO", `TP Maker colocado en libro: ${filled}x ${decision.toUpperCase()} en ${ticker} @ ${tpTarget}¢ (${tpRes.latency_ms}ms)`, this.userId);
+          logEvent("INFO", `TP Maker colocado en libro: ${filled}x ${decision.toUpperCase()} en ${execTicker} @ ${tpTarget}¢ (${tpRes.latency_ms}ms)`, this.userId);
         }
       } catch (tpErr: any) {
-        logEvent("WARN", `No se pudo colocar TP Maker en ${ticker}: ${tpErr?.message || tpErr}`, this.userId);
+        logEvent("WARN", `No se pudo colocar TP Maker en ${execTicker}: ${tpErr?.message || tpErr}`, this.userId);
       }
     }
-    logEvent("TRADE", `[${cfg.mode.toUpperCase()}] COMPRA REAL ${filled}x ${decision.toUpperCase()} en ${ticker} @ ${avgPriceCents}¢ ($${realCost.toFixed(2)}) · ${res.latency_ms}ms | ${analysis.reason || ""}`, this.userId);
+    logEvent("TRADE", `[${cfg.mode.toUpperCase()}] COMPRA REAL ${filled}x ${decision.toUpperCase()} en ${execTicker} @ ${avgPriceCents}¢ ($${realCost.toFixed(2)}) · ${res.latency_ms}ms | ${multiTag}${execAnalysis.reason || ""}`, this.userId);
   }
 
   private async checkTpSl(
@@ -1716,6 +2062,7 @@ export class TradingBot {
 
 class BotManager {
   private bots = new Map<number, TradingBot>();
+  private supervisorTimer: NodeJS.Timeout | null = null;
 
   getBot(userId: number): TradingBot {
     const uid = Math.trunc(userId);
@@ -1733,6 +2080,82 @@ class BotManager {
       if (b.running) out.add(uid);
     }
     return out;
+  }
+
+  /**
+   * Restores any bot that was active prior to a server restart (`auto_running === 1`)
+   * AND automatically starts bots whose configured trading schedule (`trade_start_hour`..`trade_end_hour`)
+   * is currently active, UNLESS the user explicitly stopped the bot (`stopped_by_user === 1`).
+   */
+  superviseOnce(nowDate = new Date()): number {
+    let started = 0;
+    const users = listUsers();
+    const { hour: curHour } = getLocalDateInfo(nowDate);
+    for (const u of users) {
+      if (!isSubscriptionActive(u)) continue;
+      const cfg = getConfig(u.id);
+      const b = this.getBot(u.id);
+      if (b.running) continue;
+      if (Number(cfg.stopped_by_user || 0) === 1) continue;
+
+      const hasKeys = Boolean((cfg.api_key_id || "").trim() && (cfg.private_key_pem || "").trim());
+      const modeAllowed = cfg.mode !== "live" || process.env.ALLOW_LIVE_TRADING === "1";
+
+      // 1. Restore bots that were left running before process restart / deploy
+      if (Number(cfg.auto_running || 0) === 1 && hasKeys) {
+        b.start(false, "♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).");
+        started++;
+        continue;
+      }
+
+      // 2. Auto-start when trading schedule limits are met (unless manually stopped by user)
+      if (
+        Number(cfg.auto_schedule_start ?? 1) === 1 &&
+        hasKeys &&
+        modeAllowed &&
+        cfg.strategy_mode !== "copilot_manual"
+      ) {
+        const hStart = Math.max(0, Math.min(23, Math.trunc(Number(cfg.trade_start_hour ?? 0))));
+        const hEnd = Math.max(0, Math.min(23, Math.trunc(Number(cfg.trade_end_hour ?? 23))));
+        if (isWithinTradingSchedule(curHour, hStart, hEnd)) {
+          const hs = String(hStart).padStart(2, "0");
+          const he = String(hEnd).padStart(2, "0");
+          b.start(true, `⏰ Límites de horario cumplidos (${hs}:00–${he}:59): bot arrancado automáticamente.`);
+          started++;
+        }
+      }
+    }
+    return started;
+  }
+
+  startSupervisor(intervalMs = 15_000): void {
+    this.stopSupervisor();
+    try {
+      this.superviseOnce();
+    } catch {}
+    this.supervisorTimer = setInterval(() => {
+      try {
+        this.superviseOnce();
+      } catch {}
+    }, Math.max(2_000, intervalMs));
+    if (typeof this.supervisorTimer.unref === "function") {
+      this.supervisorTimer.unref();
+    }
+  }
+
+  stopSupervisor(): void {
+    if (this.supervisorTimer) {
+      clearInterval(this.supervisorTimer);
+      this.supervisorTimer = null;
+    }
+  }
+
+  resetForTest(): void {
+    this.stopSupervisor();
+    for (const b of this.bots.values()) {
+      b.stop("Test cleanup", false);
+    }
+    this.bots.clear();
   }
 }
 

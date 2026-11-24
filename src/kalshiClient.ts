@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { KalshiWsStream } from "./kalshiWs.js";
 
 export const DEMO_BASE_URL = "https://demo-api.kalshi.co";
 export const LIVE_BASE_URL = "https://external-api.kalshi.com";
@@ -191,12 +192,21 @@ export function extractOrderFill(rawResp: any, side: "yes" | "no", fallbackCents
   };
 }
 
+export interface ParseRestingOrderHint {
+  noPositionTpOrderIds?: ReadonlySet<string>;
+  openNoTickers?: ReadonlySet<string>;
+}
+
 /**
  * Normalizes a Kalshi resting order whether returned in legacy (yes/no + action) or V2 event-book (bid/ask + price) format.
+ * When optional position hints are supplied, V2 event-book resting orders belonging to an open NO position (e.g. TP Maker)
+ * are mapped back into human NO space (SELL NO @ 100 - yesPx) so UI display and /amend stay 100% consistent.
  */
-export function parseRestingOrder(o: any): ParsedRestingOrder {
+export function parseRestingOrder(o: any, hint?: ParseRestingOrderHint): ParsedRestingOrder {
   const rawSide = String(o?.side || "").trim().toLowerCase();
   const rawAction = String(o?.action || "").trim().toLowerCase();
+  const oidStr = String(o?.order_id || "");
+  const tkStr = String(o?.ticker || "");
 
   let side: "yes" | "no" = "yes";
   let action: "buy" | "sell" = "buy";
@@ -205,12 +215,22 @@ export function parseRestingOrder(o: any): ParsedRestingOrder {
 
   if (rawSide === "bid" || rawSide === "ask") {
     bookSide = rawSide;
-    side = "yes";
-    action = rawSide === "bid" ? "buy" : "sell";
     const pRaw = o?.price ?? o?.yes_price_dollars ?? o?.yes_price;
+    let yesBookCents: number | null = null;
     if (pRaw !== undefined && pRaw !== null && Number.isFinite(Number(pRaw))) {
       const pNum = Number(pRaw);
-      priceCents = pNum <= 1.0 ? Math.round(pNum * 100) : Math.round(pNum);
+      yesBookCents = pNum <= 1.0 ? Math.round(pNum * 100) : Math.round(pNum);
+    }
+    const isKnownNoTp = Boolean(oidStr && hint?.noPositionTpOrderIds?.has(oidStr));
+    const isReduceOnlyNo = Boolean(o?.reduce_only && rawSide === "bid" && tkStr && hint?.openNoTickers?.has(tkStr));
+    if (isKnownNoTp || isReduceOnlyNo) {
+      side = "no";
+      action = rawSide === "bid" ? "sell" : "buy";
+      priceCents = yesBookCents !== null ? Math.max(1, Math.min(99, 100 - yesBookCents)) : null;
+    } else {
+      side = "yes";
+      action = rawSide === "bid" ? "buy" : "sell";
+      priceCents = yesBookCents !== null ? Math.max(1, Math.min(99, yesBookCents)) : null;
     }
   } else {
     side = rawSide === "no" ? "no" : "yes";
@@ -264,16 +284,19 @@ export function parseRestingOrder(o: any): ParsedRestingOrder {
 
 export class KalshiClient {
   apiKeyId: string;
+  mode: string;
   baseUrl: string;
   privateKey: crypto.KeyObject | null = null;
   keyType: "rsa" | "ed25519" | null = null;
   lastLatencyMs = 0;
   private orderbookCache = new Map<string, { ts: number; raw: any; summary: ReturnType<typeof KalshiClient.parseOrderbookSummary> }>();
   private warmedUp = false;
+  private wsStream: KalshiWsStream | null = null;
 
   constructor(apiKeyId: string, privateKeyPem: string, mode = "demo") {
     this.apiKeyId = (apiKeyId || "").trim();
-    this.baseUrl = mode === "demo" ? DEMO_BASE_URL : LIVE_BASE_URL;
+    this.mode = mode === "live" ? "live" : "demo";
+    this.baseUrl = this.mode === "demo" ? DEMO_BASE_URL : LIVE_BASE_URL;
 
     if (privateKeyPem && privateKeyPem.trim()) {
       this.privateKey = crypto.createPrivateKey({
@@ -321,7 +344,58 @@ export class KalshiClient {
   }
 
   async close(): Promise<void> {
-    // Persistent HTTP/1.1+2 connection pool is managed natively by Node/undici fetch.
+    if (this.wsStream) {
+      this.wsStream.close();
+      this.wsStream = null;
+    }
+  }
+
+  ensureWsStream(tickers: string[], onFill?: (fillMsg: any) => void): void {
+    if (!this.apiKeyId || !this.privateKey || !this.keyType || process.env.NODE_ENV === "test") return;
+    if (!this.wsStream) {
+      this.wsStream = new KalshiWsStream(this.mode, (method, path) => this.signHeaders(method, path));
+    }
+    if (onFill) {
+      this.wsStream.onFillCallback = onFill;
+    }
+    this.wsStream.ensureSubscribed(tickers);
+  }
+
+  isWsConnected(): boolean {
+    return Boolean(this.wsStream?.isConnected());
+  }
+
+  getWsLastMessageMs(): number {
+    return this.wsStream?.lastMessageAtMs || 0;
+  }
+
+  /**
+   * Returns top-3 orderbook summary in 0ms from the live Kalshi V2 WebSocket L2 stream when fresh,
+   * falling back seamlessly to HTTP /orderbook?depth=3 if WS is connecting or stale.
+   */
+  async getLiveOrderbookSummaryFast(
+    ticker: string,
+    depth = 3
+  ): Promise<{ summary: ReturnType<typeof KalshiClient.parseOrderbookSummary>; source: "ws" | "cache" | "http" }> {
+    const wsBook = this.wsStream?.getBookSummary(ticker, 3500);
+    if (wsBook) {
+      const summary = {
+        yes_levels: wsBook.yes_levels,
+        no_levels: wsBook.no_levels,
+        yes_bid: wsBook.yes_bid,
+        no_bid: wsBook.no_bid,
+        yes_ask: wsBook.yes_ask,
+        no_ask: wsBook.no_ask,
+      };
+      this.orderbookCache.set(ticker, { ts: wsBook.updated_at_ms, raw: wsBook, summary });
+      return { summary, source: "ws" };
+    }
+    const cached = this.getCachedOrderbookSummary(ticker, 250);
+    if (cached) {
+      return { summary: cached, source: "cache" };
+    }
+    const raw = await this.getOrderbook(ticker, depth);
+    return { summary: KalshiClient.parseOrderbookSummary(raw, 3), source: "http" };
   }
 
   /**
@@ -465,8 +539,18 @@ export class KalshiClient {
         maxRetries: 1,
       });
       const raw = data?.orderbook || data;
+      const nowMs = Date.now();
+      if (this.orderbookCache.size > 60) {
+        for (const [k, v] of this.orderbookCache.entries()) {
+          if (nowMs - v.ts > 60_000) this.orderbookCache.delete(k);
+        }
+        if (this.orderbookCache.size > 80) {
+          const oldestKey = this.orderbookCache.keys().next().value;
+          if (oldestKey) this.orderbookCache.delete(oldestKey);
+        }
+      }
       this.orderbookCache.set(ticker, {
-        ts: Date.now(),
+        ts: nowMs,
         raw,
         summary: KalshiClient.parseOrderbookSummary(raw, 3),
       });
@@ -675,13 +759,13 @@ export class KalshiClient {
     }
   }
 
-  async getRestingOrders(ticker?: string, limit = 50): Promise<ParsedRestingOrder[]> {
+  async getRestingOrders(ticker?: string, limit = 50, hint?: ParseRestingOrderHint): Promise<ParsedRestingOrder[]> {
     try {
       const params: Record<string, string> = { status: "resting", limit: String(Math.trunc(limit)) };
       if (ticker) params.ticker = ticker;
       const qs = new URLSearchParams(params).toString();
       const data = await this.request("GET", `/trade-api/v2/portfolio/orders?${qs}`);
-      return (data?.orders || []).map((o: any) => parseRestingOrder(o));
+      return (data?.orders || []).map((o: any) => parseRestingOrder(o, hint));
     } catch {
       return [];
     }

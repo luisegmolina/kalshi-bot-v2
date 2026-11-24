@@ -13,6 +13,9 @@ import {
   deletePosition,
   deletePushSubscription,
   deleteUserCompletely,
+  disableUserTotp,
+  dispatchUserWebPush,
+  enableUserTotp,
   extendUserSubscription,
   flushDbToDisk,
   getAdminCredentials,
@@ -22,12 +25,15 @@ import {
   getConfig,
   getCustomPresetById,
   getFilteredLogs,
+  getLocalDateInfo,
   getOpenPositions,
   getPersistenceDiagnostics,
   getRecentLogs,
   getRecentTrades,
   getTodaySpend,
   getUserById,
+  getUserTotpState,
+  getVapidPublicKey,
   initDb,
   isSubscriptionActive,
   listCustomPresets,
@@ -41,11 +47,14 @@ import {
   savePosition,
   savePushSubscription,
   sendTestPhoneNotification,
+  setPendingUserTotpSecret,
   setUserActive,
   subscriptionDaysLeft,
+  verifyPassword,
   type BotConfig,
   type User,
 } from "./src/database.js";
+import { buildOtpAuthUri, generateTotpSecret, verifyTotpCode } from "./src/totp.js";
 import { botManager, calcNetClosePnlUsd, centsFromMarket, parseFillPriceCents } from "./src/botEngine.js";
 import { KalshiClient, formatKalshiErrorMessage } from "./src/kalshiClient.js";
 import { runPresetsBacktest } from "./src/backtester.js";
@@ -115,10 +124,18 @@ app.use((req, res, next) => {
     res.setHeader("Cache-Control", "no-store");
   }
   const isMutating = req.method === "POST" || req.method === "PUT" || req.method === "PATCH" || req.method === "DELETE";
+  const secFetchSite = String(req.headers["sec-fetch-site"] || "").toLowerCase();
+  const hasCustomHeader = Boolean(req.headers["x-requested-with"]);
+  if (isMutating && secFetchSite === "cross-site" && !hasCustomHeader) {
+    if (req.path.startsWith("/api/")) {
+      res.status(403).json({ ok: false, error: "Origen cruzado no autorizado." });
+    } else {
+      res.status(403).send("Origen cruzado no autorizado.");
+    }
+    return;
+  }
   if (isMutating && req.headers.origin) {
     const rawOrigin = String(req.headers.origin).trim();
-    const secFetchSite = String(req.headers["sec-fetch-site"] || "").toLowerCase();
-    const hasCustomHeader = Boolean(req.headers["x-requested-with"]);
     const isAuthForm = req.path === "/login" || req.path === "/register";
 
     // Mobile WebViews / in-app browsers sometimes emit "Origin: null" on unauthenticated login/register forms
@@ -473,10 +490,28 @@ const ADMIN_I18N_SCRIPT = `<script>
 })();
 </script>`;
 
-function authPage(title: string, action: string, btnText: string, altLink: string, altText: string, error = ""): string {
+function authPage(
+  title: string,
+  action: string,
+  btnText: string,
+  altLink: string,
+  altText: string,
+  error = "",
+  totpStep?: { email: string; password: string }
+): string {
   const errHtml = error
     ? `<div class="msg-inline msg-tone-err text-xs font-medium">${escHtml(error)}</div>`
     : "";
+  const fieldsHtml = totpStep
+    ? `<input type="hidden" name="email" value="${escHtml(totpStep.email)}" />
+       <input type="hidden" name="password" value="${escHtml(totpStep.password)}" />
+       <div class="msg-inline msg-tone-info text-xs">Ingresa el código de 6 dígitos de tu app Authenticator para <strong>${escHtml(totpStep.email)}</strong>.</div>
+       <input type="text" name="totp_code" required autofocus inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="000000" class="w-full bg-[#060911] border border-sky-500/40 rounded-lg px-3.5 py-3 text-center font-mono text-xl tracking-[0.35em] text-white outline-none focus:border-emerald-500 transition-colors" />`
+    : `<input type="text" name="email" required autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username" inputmode="email" placeholder="Correo o usuario" class="w-full bg-[#060911] border border-white/10 rounded-lg px-3.5 py-2.5 text-base text-white outline-none focus:border-emerald-500 transition-colors" />
+       <div class="relative">
+         <input id="authPasswordInput" type="password" name="password" required autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="${action === "/register" ? "new-password" : "current-password"}" ${action === "/register" ? 'minlength="8" placeholder="Contraseña (mín. 8 caracteres)"' : 'placeholder="Contraseña"'} class="w-full bg-[#060911] border border-white/10 rounded-lg pl-3.5 pr-16 py-2.5 text-base text-white outline-none focus:border-emerald-500 transition-colors" />
+         <button type="button" id="togglePwBtn" onclick="(function(){var i=document.getElementById('authPasswordInput'),b=document.getElementById('togglePwBtn');if(!i||!b)return;var show=i.type==='password';i.type=show?'text':'password';var en=document.documentElement.lang==='en';b.textContent=show?(en?'Hide':'Ocultar'):(en?'Show':'Ver');})()" class="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 rounded text-[11px] font-medium text-slate-400 hover:text-white cursor-pointer">Ver</button>
+       </div>`;
   return `<!DOCTYPE html>
 <html lang="es"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>${escHtml(title)} · Kalshi Quant Pro</title>
@@ -506,11 +541,7 @@ function authPage(title: string, action: string, btnText: string, altLink: strin
       Las cookies parecen bloqueadas en este navegador. Abre el enlace directamente en Chrome o Safari para iniciar sesión.
     </div>
     <div class="space-y-3">
-      <input type="text" name="email" required autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username" inputmode="email" placeholder="Correo o usuario" class="w-full bg-[#060911] border border-white/10 rounded-lg px-3.5 py-2.5 text-base text-white outline-none focus:border-emerald-500 transition-colors" />
-      <div class="relative">
-        <input id="authPasswordInput" type="password" name="password" required autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="${action === "/register" ? "new-password" : "current-password"}" ${action === "/register" ? 'minlength="8" placeholder="Contraseña (mín. 8 caracteres)"' : 'placeholder="Contraseña"'} class="w-full bg-[#060911] border border-white/10 rounded-lg pl-3.5 pr-16 py-2.5 text-base text-white outline-none focus:border-emerald-500 transition-colors" />
-        <button type="button" id="togglePwBtn" onclick="(function(){var i=document.getElementById('authPasswordInput'),b=document.getElementById('togglePwBtn');if(!i||!b)return;var show=i.type==='password';i.type=show?'text':'password';var en=document.documentElement.lang==='en';b.textContent=show?(en?'Hide':'Ocultar'):(en?'Show':'Ver');})()" class="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 rounded text-[11px] font-medium text-slate-400 hover:text-white cursor-pointer">Ver</button>
-      </div>
+      ${fieldsHtml}
     </div>
     <button type="submit" class="w-full bg-emerald-500 hover:bg-emerald-400 text-[#04100b] font-semibold text-sm py-3 rounded-lg transition-colors cursor-pointer">${escHtml(btnText)}</button>
     <p class="text-center text-xs text-slate-400"><a href="${altLink}" class="text-sky-400 hover:text-sky-300 hover:underline">${escHtml(altText)}</a></p>
@@ -556,13 +587,41 @@ app.post("/login", (req, res) => {
     res.status(401).send(authPage("Iniciar Sesión", "/login", "Entrar al Panel", "/register", "¿No tienes cuenta? Regístrate", "Credenciales incorrectas."));
     return;
   }
-  LOGIN_FAILS.delete(rateKey);
   if (!Number(user.is_active || 0)) {
     res.status(403).send(authPage("Iniciar Sesión", "/login", "Entrar al Panel", "/register", "¿No tienes cuenta? Regístrate", "Cuenta suspendida. Contacta al administrador."));
     return;
   }
 
-  recordAudit(user.id, user.email, "LOGIN_OK", "", `Rol: ${user.role}`, ip);
+  const totpState = getUserTotpState(user.id);
+  if (totpState.enabled) {
+    const totpCode = String(req.body?.totp_code || "").trim();
+    if (!totpCode) {
+      res.status(200).send(
+        authPage("Verificación 2FA", "/login", "Verificar Código", "/login", "← Cambiar cuenta", "", { email, password })
+      );
+      return;
+    }
+    if (!verifyTotpCode(totpState.secret, totpCode)) {
+      recent.push(nowT);
+      LOGIN_FAILS.set(rateKey, recent);
+      recordAudit(user.id, user.email, "LOGIN_2FA_FAIL", "", "Código 2FA incorrecto", ip);
+      res.status(401).send(
+        authPage(
+          "Verificación 2FA",
+          "/login",
+          "Verificar Código",
+          "/login",
+          "← Cambiar cuenta",
+          "Código 2FA inválido o expirado.",
+          { email, password }
+        )
+      );
+      return;
+    }
+  }
+  LOGIN_FAILS.delete(rateKey);
+
+  recordAudit(user.id, user.email, "LOGIN_OK", "", `Rol: ${user.role}${totpState.enabled ? " · 2FA" : ""}`, ip);
   setSessionCookie(req, res, user.id);
   res.redirect(303, "/");
 });
@@ -971,6 +1030,7 @@ app.get("/", (req, res) => {
     presets_json: JSON.stringify(PRESETS_CFG),
     custom_presets: listCustomPresets(user.id),
     custom_presets_json: JSON.stringify(listCustomPresets(user.id)),
+    totp_enabled: getUserTotpState(user.id).enabled,
   });
 });
 
@@ -1298,6 +1358,12 @@ async function getLiveAnalysisSnapshot(uid: number, cfg: BotConfig, b: ReturnTyp
       no_bid: snap?.no_bid ?? null,
       preview_mode: !b.running,
     };
+    if (PREVIEW_ANALYSIS_CACHE.size > 150) {
+      for (const [k, v] of PREVIEW_ANALYSIS_CACHE.entries()) {
+        if (now - v.ts > 30_000) PREVIEW_ANALYSIS_CACHE.delete(k);
+      }
+      if (PREVIEW_ANALYSIS_CACHE.size > 150) PREVIEW_ANALYSIS_CACHE.clear();
+    }
     PREVIEW_ANALYSIS_CACHE.set(cacheKey, { ts: now, data: out });
     return out;
   } catch {
@@ -1345,6 +1411,17 @@ app.get("/api/live", async (req, res) => {
     has_api_keys: hasApiKeys(cfg),
     close_only: Boolean(b.closeOnly),
     pause_reason: b.pauseReason || "",
+    schedule_paused: Boolean(b.schedulePaused),
+    stopped_by_user: Number(cfg.stopped_by_user || 0),
+    auto_schedule_start: Number(cfg.auto_schedule_start ?? 1),
+    trade_start_hour: Math.trunc(Number(cfg.trade_start_hour ?? 0)),
+    trade_end_hour: Math.trunc(Number(cfg.trade_end_hour ?? 23)),
+    bot_timezone: getLocalDateInfo().tzName,
+    ws_connected: Boolean(b.wsConnected),
+    multi_series_scan: Number(cfg.multi_series_scan || 0),
+    max_total_open_positions: Math.trunc(Number(cfg.max_total_open_positions ?? 2)),
+    multi_scan: b.lastMultiScan || [],
+    totp_enabled: getUserTotpState(uid).enabled,
     series_ticker: cfg.series_ticker,
     mode: cfg.mode,
     tp_cents:
@@ -1448,6 +1525,21 @@ app.post("/config", (req, res) => {
   }
 
   const current = getConfig(user.id);
+  const totpCfgState = getUserTotpState(user.id);
+  if (current.mode !== "live" && mode === "live" && totpCfgState.enabled) {
+    const codeLive = String(b.totp_code_live || "").trim();
+    if (!verifyTotpCode(totpCfgState.secret, codeLive)) {
+      throw new HttpError(
+        422,
+        "Protección 2FA activa: ingresa tu código Authenticator de 6 dígitos en la sección 1 para cambiar a modo LIVE."
+      );
+    }
+  }
+  const multi_series_scan = Number(b.multi_series_scan ?? current.multi_series_scan ?? 0) ? 1 : 0;
+  const max_total_open_positions = Math.max(
+    1,
+    Math.min(4, Math.trunc(Number(b.max_total_open_positions ?? current.max_total_open_positions ?? 2)))
+  );
   const rawNtfy = String(b.ntfy_topic ?? current.ntfy_topic ?? "").trim();
   const cleanNtfy = rawNtfy === "" ? "" : /^[a-zA-Z0-9_-]{3,64}$/.test(rawNtfy) ? rawNtfy : current.ntfy_topic || "";
   saveConfig(
@@ -1483,10 +1575,13 @@ app.post("/config", (req, res) => {
       maker_timeout_sec,
       trade_start_hour,
       trade_end_hour,
+      auto_schedule_start: Number(b.auto_schedule_start ?? current.auto_schedule_start ?? 1) ? 1 : 0,
       prob_model,
       ai_min_confidence: Math.trunc(ai_min_confidence),
       ntfy_topic: cleanNtfy,
       auto_select_profile: Number(b.auto_select_profile ?? current.auto_select_profile ?? 0) ? 1 : 0,
+      multi_series_scan,
+      max_total_open_positions,
     },
     user.id
   );
@@ -1497,8 +1592,9 @@ app.post("/config", (req, res) => {
     // Use 7-day lookback when switching mode so recent LIVE fills/settlements are imported instead of discarded
     saveConfig({ settlements_since_ts: new Date(Date.now() - 7 * 86400_000).toISOString() }, user.id);
     bCfg.lastSettlementSync = 0;
+    // Never stop the bot on config/mode save — seamlessly switch mode context and keep running unless user stops it
     if (bCfg.running) {
-      bCfg.stop(`Bot detenido por cambio de modo (${current.mode} -> ${mode}).`);
+      logEvent("INFO", `Entorno actualizado en caliente (${current.mode.toUpperCase()} -> ${mode.toUpperCase()}) sin cerrar el bot.`, user.id);
     }
   }
   if (current.series_ticker !== seriesUpper || current.mode !== mode) {
@@ -1507,6 +1603,10 @@ app.post("/config", (req, res) => {
     bCfg.activeMarketCache = null;
   }
   bCfg.openPositions = getOpenPositions(mode, user.id);
+  // Trigger schedule supervisor immediately so if schedule limits & API keys are satisfied (and user didn't stop it), it auto-starts right away
+  try {
+    botManager.superviseOnce();
+  } catch {}
   recordAudit(
     user.id,
     user.email,
@@ -1545,6 +1645,93 @@ app.post("/api/bot/close-only", (req, res) => {
   b.pauseReason = b.closeOnly ? "Modo Solo Cerrar activo (manual)." : "";
   recordAudit(user.id, user.email, "CLOSE_ONLY_TOGGLE", "", b.closeOnly ? "Solo Cerrar: ON" : "Solo Cerrar: OFF", clientIp(req));
   res.json({ ok: true, close_only: b.closeOnly });
+});
+
+app.post("/api/bot/multi-series", (req, res) => {
+  const user = getCurrentUser(req);
+  const cfg = getConfig(user.id);
+  const nextVal =
+    req.body?.enabled !== undefined
+      ? req.body.enabled
+        ? 1
+        : 0
+      : Number(cfg.multi_series_scan || 0)
+        ? 0
+        : 1;
+  const maxPos =
+    req.body?.max_total_open_positions !== undefined
+      ? Math.max(1, Math.min(4, Math.trunc(Number(req.body.max_total_open_positions || 2))))
+      : Math.max(1, Math.min(4, Math.trunc(Number(cfg.max_total_open_positions || 2))));
+  saveConfig({ multi_series_scan: nextVal, max_total_open_positions: maxPos }, user.id);
+  logEvent(
+    "INFO",
+    nextVal === 1
+      ? `Escaneo Multi-Mercado Simultáneo 4x ACTIVADO (BTC + ETH + SOL + XRP · máx ${maxPos} posiciones simultáneas).`
+      : `Escaneo Multi-Mercado DESACTIVADO (operando solo ${cfg.series_ticker}).`,
+    user.id
+  );
+  recordAudit(
+    user.id,
+    user.email,
+    "MULTI_SERIES_TOGGLE",
+    nextVal === 1 ? "ON" : "OFF",
+    `Max posiciones=${maxPos}`,
+    clientIp(req)
+  );
+  res.json({
+    ok: true,
+    multi_series_scan: nextVal,
+    max_total_open_positions: maxPos,
+    config: getConfig(user.id),
+  });
+});
+
+app.get("/api/security/2fa/status", (req, res) => {
+  const user = getCurrentUser(req);
+  res.json({ ok: true, enabled: getUserTotpState(user.id).enabled });
+});
+
+app.post("/api/security/2fa/setup", (req, res) => {
+  const user = getCurrentUser(req);
+  const secret = generateTotpSecret();
+  setPendingUserTotpSecret(user.id, secret);
+  const otpauth_uri = buildOtpAuthUri(user.email, secret, "KalshiQuantPro");
+  res.json({ ok: true, secret, otpauth_uri });
+});
+
+app.post("/api/security/2fa/enable", (req, res) => {
+  const user = getCurrentUser(req);
+  const code = String(req.body?.code || "").trim();
+  const state = getUserTotpState(user.id);
+  if (!state.pendingSecret) {
+    res.status(400).json({ ok: false, error: "Primero pulsa 'Generar Clave 2FA' para iniciar la configuración." });
+    return;
+  }
+  if (!verifyTotpCode(state.pendingSecret, code)) {
+    res.status(400).json({ ok: false, error: "Código de 6 dígitos inválido. Verifica la hora de tu teléfono e intenta de nuevo." });
+    return;
+  }
+  enableUserTotp(user.id, state.pendingSecret);
+  recordAudit(user.id, user.email, "2FA_ENABLED", "", "TOTP 6 dígitos activado", clientIp(req));
+  logEvent("INFO", "Seguridad 2FA (Authenticator) ACTIVADA en tu cuenta.", user.id);
+  res.json({ ok: true, enabled: true });
+});
+
+app.post("/api/security/2fa/disable", (req, res) => {
+  const user = getCurrentUser(req);
+  const code = String(req.body?.code || "").trim();
+  const password = String(req.body?.password || "");
+  const state = getUserTotpState(user.id);
+  const validCode = state.secret && verifyTotpCode(state.secret, code);
+  const validPw = password && verifyPassword(password, user.password_hash);
+  if (!validCode && !validPw) {
+    res.status(400).json({ ok: false, error: "Ingresa tu código 2FA actual o tu contraseña de acceso para desactivar 2FA." });
+    return;
+  }
+  disableUserTotp(user.id);
+  recordAudit(user.id, user.email, "2FA_DISABLED", "", "", clientIp(req));
+  logEvent("WARN", "Seguridad 2FA desactivada manualmente.", user.id);
+  res.json({ ok: true, enabled: false });
 });
 
 app.post("/api/series/switch", (req, res) => {
@@ -1665,6 +1852,27 @@ app.post("/api/position/close", async (req, res) => {
   res.status(result.ok ? 200 : 400).json(result);
 });
 
+app.post("/api/positions/close-all", async (req, res) => {
+  const user = getCurrentUser(req);
+  if (!hasApiKeys(getConfig(user.id))) {
+    res.status(400).json({ ok: false, error: "Claves API no configuradas en Ajustes." });
+    return;
+  }
+  const b = botManager.getBot(user.id);
+  const summary = await b.flattenAllPositions();
+  COPILOT_CACHE.delete(user.id);
+  b.lastIdleSync = 0;
+  recordAudit(
+    user.id,
+    user.email,
+    "MANUAL_CLOSE_ALL_POS",
+    "",
+    `Cerradas=${summary.closed}, Fallidas=${summary.failed}, PnL=${summary.total_pnl_usd >= 0 ? "+" : ""}${summary.total_pnl_usd.toFixed(2)} USD`,
+    clientIp(req)
+  );
+  res.status(summary.ok || summary.closed > 0 ? 200 : 400).json(summary);
+});
+
 app.post("/api/position/update-tp", async (req, res) => {
   const user = getCurrentUser(req);
   if (!hasApiKeys(getConfig(user.id))) {
@@ -1765,12 +1973,31 @@ app.post("/api/alerts/test", async (req, res) => {
   if (topicOverride && /^[a-zA-Z0-9_-]{3,64}$/.test(topicOverride)) {
     saveConfig({ ntfy_topic: topicOverride }, user.id);
   }
-  const result = await sendTestPhoneNotification(user.id, topicOverride);
-  res.status(result.ok ? 200 : 400).json(result);
+  const [ntfyRes, wpRes] = await Promise.all([
+    topicOverride || (getConfig(user.id).ntfy_topic || "").trim()
+      ? sendTestPhoneNotification(user.id, topicOverride)
+      : Promise.resolve({ ok: false, error: "" }),
+    dispatchUserWebPush(
+      user.id,
+      "Kalshi Quant Pro — Alerta Web Push",
+      "Notificaciones nativas VAPID activas (funcionan incluso con el navegador cerrado).",
+      "/"
+    ),
+  ]);
+  if (ntfyRes.ok) {
+    res.status(200).json({ ...ntfyRes, web_push_sent: wpRes.sent });
+    return;
+  }
+  if (wpRes.sent > 0) {
+    res.status(200).json({ ok: true, topic: "WebPush VAPID", web_push_sent: wpRes.sent });
+    return;
+  }
+  const fallback = await sendTestPhoneNotification(user.id, topicOverride);
+  res.status(fallback.ok ? 200 : 400).json(fallback);
 });
 
 app.get("/api/push/vapid-key", (_req, res) => {
-  res.json({ public_key: (process.env.VAPID_PUBLIC_KEY || "").trim() });
+  res.json({ public_key: getVapidPublicKey() });
 });
 
 app.post("/api/push/subscribe", (req, res) => {
@@ -1957,6 +2184,8 @@ async function fetchPublicKalshiSnapshot(series: string): Promise<{
     past_results,
     latency_ms: Math.max(1, Date.now() - t0),
   };
+  if (PUBLIC_KALSHI_CACHE.size > 50) PUBLIC_KALSHI_CACHE.clear();
+  if (PAST_CACHE.size > 80) PAST_CACHE.clear();
   PUBLIC_KALSHI_CACHE.set(sUp, { ts: nowSec, data: snap });
   return snap;
 }
@@ -2035,9 +2264,18 @@ app.get("/api/copilot/state", async (req, res) => {
         ? String(botInst.activeMarketCache.market?.ticker || "")
         : "";
 
+    const noPositionTpOrderIds = new Set<string>();
+    const openNoTickers = new Set<string>();
+    for (const [tkPos, pObj] of Object.entries(botInst.openPositions)) {
+      if (pObj?.side === "no") {
+        openNoTickers.add(tkPos);
+        if (pObj.tp_order_id) noPositionTpOrderIds.add(pObj.tp_order_id);
+      }
+    }
+
     const [mktRes, restingRes, pastRes, balRes, posRes, prefetchedObRes] = await Promise.allSettled([
       botInst.getActiveMarketFast(client, series, forceFresh),
-      client.getRestingOrders(undefined, 30),
+      client.getRestingOrders(undefined, 30, { noPositionTpOrderIds, openNoTickers }),
       needPast
         ? client.request(
             "GET",
@@ -2072,11 +2310,15 @@ app.get("/api/copilot/state", async (req, res) => {
     let noAsk: number | null = null;
 
     if (ticker) {
-      const rawOb =
-        warmTicker && warmTicker === ticker && prefetchedObRes.status === "fulfilled" && prefetchedObRes.value
-          ? prefetchedObRes.value
-          : await client.getOrderbook(ticker, 3);
-      const obS = KalshiClient.parseOrderbookSummary(rawOb, 3);
+      client.ensureWsStream([ticker]);
+      botInst.wsConnected = client.isWsConnected();
+      let obS: ReturnType<typeof KalshiClient.parseOrderbookSummary>;
+      if (warmTicker && warmTicker === ticker && prefetchedObRes.status === "fulfilled" && prefetchedObRes.value) {
+        obS = KalshiClient.parseOrderbookSummary(prefetchedObRes.value, 3);
+      } else {
+        const fastOb = await client.getLiveOrderbookSummaryFast(ticker, 3);
+        obS = fastOb.summary;
+      }
       yesLevels = obS.yes_levels;
       noLevels = obS.no_levels;
       yesBid = obS.yes_bid;
@@ -2170,9 +2412,13 @@ app.get("/api/copilot/state", async (req, res) => {
       orders: restingOrders,
       open_positions: Object.entries(botInst.openPositions).map(([t, v]) => ({ ticker: t, ...v })),
       kalshi_latency_ms: client.lastLatencyMs,
+      ws_connected: client.isWsConnected(),
       pos_sync_ms: Date.now() - tPos0,
     };
-    if (ticker) COPILOT_CACHE.set(uid, { ts: now, data: payload });
+    if (ticker) {
+      if (COPILOT_CACHE.size > 200) COPILOT_CACHE.clear();
+      COPILOT_CACHE.set(uid, { ts: now, data: payload });
+    }
     res.json(payload);
   } catch (e: any) {
     res.json({ ok: false, error: e?.message || String(e), orders: [], open_positions: [], book: { yes: [], no: [] } });
@@ -3165,6 +3411,7 @@ app.post("/api/ai/trade", async (req, res) => {
       `IA GEMINI ${cfg.mode.toUpperCase()} ${filled}x ${side.toUpperCase()} en ${ctx.ticker} @ ${fillPx}¢ ($${costUsd.toFixed(2)}) · ${orderRes.latency_ms}ms | Conf ${prediction.confidence}% | ${prediction.reasoning}`,
       user.id
     );
+    const pmAi = ctx.prob_models;
     recordTrade({
       mode: cfg.mode,
       ticker: ctx.ticker,
@@ -3177,6 +3424,16 @@ app.post("/api/ai/trade", async (req, res) => {
       order_id: orderRes.order_id || "",
       pnl_usd: 0,
       user_id: user.id,
+      predicted_prob_yes: prediction.fair_prob_yes,
+      model_probs: pmAi
+        ? {
+            ensemble: pmAi.ensemble,
+            student_t_jumps: pmAi.student_t_jumps,
+            parkinson_drift: pmAi.parkinson_drift,
+            mean_reversion_ou: pmAi.mean_reversion_ou,
+            gbm_classic: pmAi.gbm_classic,
+          }
+        : undefined,
     });
 
     const cur = botInst.openPositions[ctx.ticker];
@@ -3268,6 +3525,10 @@ app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
       res.redirect(303, `/?flash_err=${msg}&open_pay=1`);
       return;
     }
+    if (reqPath === "/config") {
+      res.redirect(303, `/?flash_err=${msg}&go_tab=ajustes`);
+      return;
+    }
     const target = reqPath.startsWith("/admin") ? "/admin" : "/";
     res.redirect(303, `${target}?flash_err=${msg}`);
     return;
@@ -3280,13 +3541,29 @@ app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
   res.status(500).send("Error interno del servidor.");
 });
 
+// Prevent isolated async network/socket rejections from terminating the Node server and closing active bots
+process.on("unhandledRejection", (reason) => {
+  console.error("[Server Warning] Unhandled promise rejection (kept alive):", reason);
+});
+
+process.on("uncaughtException", (err) => {
+  console.error("[Server Error] Uncaught exception (flushing DB & keeping bots alive):", err);
+  try {
+    flushDbToDisk();
+  } catch {}
+});
+
 const PORT = Number(process.env.PORT || 3000);
 const server = app.listen(PORT, "0.0.0.0", () => {
   console.log(`Kalshi Quant Pro server listening on http://0.0.0.0:${PORT}`);
+  if (process.env.NODE_ENV !== "test") {
+    botManager.startSupervisor(15_000);
+  }
 });
 
 function gracefulShutdown(signal: string) {
   console.log(`[Server] Received ${signal}, flushing state and closing gracefully...`);
+  botManager.stopSupervisor();
   for (const uid of botManager.runningIds()) {
     botManager.getBot(uid).stop(`Servidor reiniciando (${signal}).`, false);
   }

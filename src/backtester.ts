@@ -473,7 +473,6 @@ export function simulatePreset(candles: HistCandle[], cfg: Partial<BotConfig>, f
   let consecutiveSl = 0;
   let pauseUntilTs = 0;
 
-  const dailySpend = new Map<string, number>();
   const dailyPnl = new Map<string, number>();
 
   const strat = simCfg.strategy_mode || "pro_context";
@@ -621,9 +620,11 @@ export function simulatePreset(candles: HistCandle[], cfg: Partial<BotConfig>, f
       if (!inSched) continue;
       if (maxLoss > 0 && (dailyPnl.get(dayKey) || 0) <= -Math.abs(maxLoss)) continue;
       if (maxProfit > 0 && (dailyPnl.get(dayKey) || 0) >= Math.abs(maxProfit)) continue;
-      const spentToday = dailySpend.get(dayKey) || 0;
-      const remDaily = Math.max(0, maxSpend - spentToday);
-      if (maxSpend > 0 && remDaily <= 0.01) continue;
+      // Match production getTodaySpend(): track only net realized daily losses, not gross turnover
+      const realizedToday = dailyPnl.get(dayKey) || 0;
+      const spentToday = realizedToday < 0 ? Math.abs(realizedToday) : 0;
+      const remDaily = maxSpend > 0 ? Math.max(0, maxSpend - spentToday) : 1_000_000;
+      if (maxSpend > 0 && spentToday >= maxSpend) continue;
 
       const wEval = isEndgameProbe
         ? [...window60.slice(0, -1), { ...c, close: c.open, high: c.open, low: c.open }]
@@ -652,10 +653,9 @@ export function simulatePreset(candles: HistCandle[], cfg: Partial<BotConfig>, f
       }
 
       const costUsd = (entryPx / 100) * ct;
-      if (costUsd > balance * 0.95 || (maxSpend > 0 && spentToday + costUsd > maxSpend + 1e-9)) continue;
+      if (costUsd > balance * 0.95) continue;
 
       balance = Number((balance - costUsd - entryFee).toFixed(2));
-      dailySpend.set(dayKey, Number((spentToday + costUsd).toFixed(2)));
       pos = { side: dec, entry: entryPx, ct, tp: tpEff, sl: slEff, entryFee, beArmed: false, trailArmed: false };
       blockTrades++;
       tradesCount++;

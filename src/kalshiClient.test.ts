@@ -72,6 +72,23 @@ describe("Kalshi V2 pure order helpers", () => {
     assert.equal(legacy.book_side, "bid");
     assert.equal(legacy.price_cents, 71);
     assert.equal(legacy.remaining_count, 5);
+
+    // V2 Event Book TP sell on NO position (side="bid", price="0.3500" => SELL NO @ 65¢)
+    const v2NoTp = parseRestingOrder(
+      {
+        order_id: "ord-tp-no-1",
+        ticker: "KXBTC15M-26NOV-T90000",
+        side: "bid",
+        price: "0.3500",
+        remaining_count_fp: "4.00",
+        status: "resting",
+      },
+      { noPositionTpOrderIds: new Set(["ord-tp-no-1"]) }
+    );
+    assert.equal(v2NoTp.side, "no");
+    assert.equal(v2NoTp.action, "sell");
+    assert.equal(v2NoTp.book_side, "bid");
+    assert.equal(v2NoTp.price_cents, 65);
   });
 
   it("extracts fills and converts NO average_fill_price from YES-book space", () => {

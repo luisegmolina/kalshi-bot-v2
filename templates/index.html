@@ -284,7 +284,10 @@
           </div>
           <div class="hidden md:block text-right border-l border-white/[0.08] pl-3.5">
             <div class="text-[10px] font-mono uppercase tracking-wider text-slate-500">Latencia API</div>
-            <div id="hdrLatency" class="font-mono text-xs font-semibold text-emerald-400 tabular-nums">-- ms</div>
+            <div class="flex items-center justify-end gap-1.5">
+              <span id="hdrWsBadge" class="px-1.5 py-0.5 rounded font-mono text-[9px] font-bold border bg-white/[0.04] border-white/10 text-slate-400" title="Stream WebSocket Kalshi V2 (orderbook_delta + fill)">HTTP</span>
+              <span id="hdrLatency" class="font-mono text-xs font-semibold text-emerald-400 tabular-nums">-- ms</span>
+            </div>
           </div>
         </div>
       </header>
@@ -661,6 +664,22 @@
                 </button>
               </div>
             </div>
+
+            <!-- Simultaneous Multi-Market 4x Scanner Strip (BTC + ETH + SOL + XRP) -->
+            <div id="multiScanStrip" class="rounded-lg bg-[#090E1A] border border-sky-500/25 p-3 space-y-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-2 text-xs">
+                  <span class="font-mono text-[10px] uppercase tracking-wider text-sky-400 font-bold">Escáner Multi-Mercado Simultáneo 4x</span>
+                  <span class="text-[11px] text-slate-400">Evalúa BTC · ETH · SOL · XRP en paralelo y opera el mayor +EV neto</span>
+                </div>
+                <button type="button" id="btnCmdMultiToggle" onclick="toggleMultiSeriesScan()" class="px-3 py-1 rounded-md border text-xs font-semibold transition-colors cursor-pointer {% if cfg.multi_series_scan %}bg-sky-500/20 border-sky-400/50 text-sky-200{% else %}bg-white/[0.04] hover:bg-white/[0.09] border-white/15 text-slate-300{% endif %}">
+                  {% if cfg.multi_series_scan %}Multi-4x: ON (Máx {{ cfg.max_total_open_positions or 2 }}){% else %}Multi-4x: OFF{% endif %}
+                </button>
+              </div>
+              <div id="multiScanCards" class="grid grid-cols-2 lg:grid-cols-4 gap-2 text-[11px] font-mono">
+                <div class="col-span-full text-slate-500 text-[11px] font-sans py-1">Activa <strong class="text-sky-300">Multi-4x: ON</strong> con el bot en marcha para comparar oportunidades simultáneas en BTC, ETH, SOL y XRP.</div>
+              </div>
+            </div>
           </div>
 
           <!-- Row 2: AI + 5 Quant Models (6) & Positions + Resting Orders with Inline Amend/Cancel (6) -->
@@ -729,6 +748,7 @@
                     <p class="text-[11px] text-slate-400">Edita el Take Profit Maker in-place (1 RTT) o cierra al instante</p>
                   </div>
                   <div class="flex items-center gap-2">
+                    <button type="button" id="btnCloseAllPos" onclick="closeAllPositions(this)" class="{% if open_positions | length == 0 %}hidden {% endif %}px-2 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 font-mono text-[10px] font-semibold text-rose-300 cursor-pointer" title="Cerrar todas las posiciones abiertas ahora">Cerrar Todas</button>
                     <button type="button" id="btnFastSyncPos" onclick="pollCopilot(true)" class="px-2 py-0.5 rounded bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 font-mono text-[10px] font-semibold text-sky-300 cursor-pointer" title="Sincronizar posiciones de Kalshi ahora">Sync</button>
                     <span id="openPosCountBadge" class="font-mono text-xs text-slate-400 tabular-nums">{{ open_positions | length }}</span>
                   </div>
@@ -989,6 +1009,26 @@
             </div>
           </div>
 
+          <!-- Empirical Probability Calibration (5 Quant Models Brier Score & Reliability Buckets) -->
+          <div class="panel p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
+              <div>
+                <h3 class="text-sm font-bold text-white">Calibración Empírica de los 5 Modelos (Brier Score &amp; Precisión)</h3>
+                <p class="text-[11px] text-slate-400">Compara qué modelo cuantitativo predice con menor error cuadrático (Brier más bajo = mejor calibrado) sobre operaciones liquidadas.</p>
+              </div>
+              <span id="calibBestBadge" class="px-2.5 py-1 rounded-md bg-sky-500/15 border border-sky-500/30 font-mono text-[11px] text-sky-300 font-semibold">Recopilando muestras...</span>
+            </div>
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div id="calibrationModelsBox" class="lg:col-span-7 space-y-1.5 text-xs font-mono">
+                <div class="text-slate-500 py-4 text-center font-sans">Las nuevas operaciones guardan las probabilidades de los 5 modelos para medir su precisión real al liquidar.</div>
+              </div>
+              <div id="calibrationBucketsBox" class="lg:col-span-5 space-y-1.5 text-xs font-mono bg-[#090D16] rounded-lg border border-white/[0.06] p-3">
+                <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-1">Curva de Fiabilidad P(YES) Predicha vs Real</div>
+                <div class="text-slate-500 py-3 text-center font-sans">Sin muestras cerradas con telemetría probabilística todavía.</div>
+              </div>
+            </div>
+          </div>
+
           <!-- Trades Table + Live Logs -->
           <div class="grid grid-cols-1 xl:grid-cols-12 gap-5">
             <div class="xl:col-span-7 panel p-4 space-y-3">
@@ -1109,6 +1149,10 @@
                   <label class="block text-xs text-slate-300 mb-1">Clave Privada PEM (dejar vacío para mantener la guardada)</label>
                   <textarea name="private_key_pem" id="cfg_private_key_pem" rows="3" placeholder="{% if cfg.private_key_pem %}Clave privada cifrada ya configurada — pega una nueva solo si deseas reemplazarla{% else %}-----BEGIN RSA PRIVATE KEY----- ...{% endif %}" class="field font-mono text-[11px]"></textarea>
                 </div>
+                <div id="cfgTotpLiveWrap" class="md:col-span-3 {% if not totp_enabled %}hidden{% endif %}">
+                  <label class="block text-xs text-amber-300 mb-1">Código 2FA Authenticator (6 dígitos — requerido solo al cambiar de DEMO a LIVE)</label>
+                  <input type="text" name="totp_code_live" id="cfg_totp_code_live" inputmode="numeric" maxlength="6" pattern="[0-9]*" placeholder="000000" class="field font-mono tracking-widest max-w-xs" autocomplete="one-time-code" />
+                </div>
               </div>
             </div>
 
@@ -1186,7 +1230,7 @@
                   <input type="number" name="reentry_cooldown_sec" id="cfg_reentry_cooldown_sec" min="0" max="900" value="{{ cfg.reentry_cooldown_sec }}" class="field font-mono tabular-nums" />
                 </div>
 
-                <div class="sm:col-span-2 lg:col-span-4 pt-1">
+                <div class="sm:col-span-2 lg:col-span-2 pt-1">
                   <label class="flex items-center gap-1.5 text-xs text-slate-300 mb-1">
                     <span>Auto-Selector de Perfil según el Mercado</span>
                     <button type="button" class="help-btn" onclick="openHelp('auto_profile')">?</button>
@@ -1195,6 +1239,19 @@
                     <option value="0" {% if not cfg.auto_select_profile %}selected{% endif %}>Manual — Mantener el perfil elegido</option>
                     <option value="1" {% if cfg.auto_select_profile %}selected{% endif %}>Automático — Cambiar al mejor perfil según el régimen del mercado (entre operaciones)</option>
                   </select>
+                </div>
+
+                <div class="pt-1">
+                  <label class="block text-xs text-slate-300 mb-1">Escaneo Multi-Mercado 4x</label>
+                  <select name="multi_series_scan" id="cfg_multi_series_scan" class="field">
+                    <option value="0" {% if not cfg.multi_series_scan %}selected{% endif %}>Solo serie activa ({{ cfg.series_ticker }})</option>
+                    <option value="1" {% if cfg.multi_series_scan %}selected{% endif %}>Simultáneo 4x (BTC + ETH + SOL + XRP)</option>
+                  </select>
+                </div>
+
+                <div class="pt-1">
+                  <label class="block text-xs text-slate-300 mb-1">Máx Posiciones Simultáneas (1–4)</label>
+                  <input type="number" name="max_total_open_positions" id="cfg_max_total_open_positions" min="1" max="4" value="{{ cfg.max_total_open_positions or 2 }}" class="field font-mono tabular-nums" />
                 </div>
               </div>
             </div>
@@ -1289,6 +1346,13 @@
                     <input type="number" name="trade_end_hour" id="cfg_trade_end_hour" min="0" max="23" value="{{ cfg.trade_end_hour }}" class="field font-mono tabular-nums px-2" />
                   </div>
                 </div>
+                <div class="col-span-2 sm:col-span-3 lg:col-span-6 pt-1">
+                  <label class="block text-[11px] text-slate-400 mb-1">Modo Continuo 24/7 y Arranque Automático por Horario</label>
+                  <select name="auto_schedule_start" id="cfg_auto_schedule_start" class="field">
+                    <option value="1" {% if cfg.auto_schedule_start != 0 %}selected{% endif %}>Automático (Recomendado) — Arrancar y reanudar solo al cumplirse el horario (no se cierra salvo que pulses Detener)</option>
+                    <option value="0" {% if cfg.auto_schedule_start == 0 %}selected{% endif %}>Solo Reanudar si ya estaba Iniciado — No arrancar desde estado nunca iniciado</option>
+                  </select>
+                </div>
               </div>
 
               <!-- Hidden legacy fields kept valid -->
@@ -1332,7 +1396,54 @@
               <div id="alertTestResult" class="hidden rounded-lg px-3.5 py-2.5 text-xs font-mono"></div>
             </div>
 
-            <!-- Section 5: Save as Named Custom Profile + Save Config -->
+            <!-- Section 5: 2FA Account & LIVE Trading Security (TOTP) -->
+            <div class="panel p-5 space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3">
+                <div>
+                  <h2 class="text-sm font-bold text-white">5. Seguridad 2FA (Google Authenticator / Authy / iOS Passwords)</h2>
+                  <p class="text-[11px] text-slate-400">Protege el inicio de sesión y el cambio a modo LIVE (dinero real) con un código TOTP temporal de 6 dígitos.</p>
+                </div>
+                <span id="sec2faStatusBadge" class="px-2.5 py-1 rounded-md font-mono text-[11px] font-bold border {% if totp_enabled %}bg-emerald-500/15 border-emerald-500/40 text-emerald-300{% else %}bg-white/[0.04] border-white/15 text-slate-400{% endif %}">
+                  {% if totp_enabled %}2FA ACTIVO ✓{% else %}2FA INACTIVO{% endif %}
+                </span>
+              </div>
+
+              <div id="sec2faSetupControls" class="{% if totp_enabled %}hidden{% endif %} space-y-3">
+                <button type="button" id="btn2faSetup" onclick="setup2faNow()" class="px-3.5 py-2 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-200 text-xs font-semibold cursor-pointer">
+                  Generar Clave 2FA
+                </button>
+                <div id="sec2faPendingBox" class="hidden rounded-lg bg-[#090D16] border border-sky-500/30 p-3.5 space-y-3">
+                  <div class="text-xs text-slate-300 leading-relaxed">
+                    1. Abre <strong class="text-white">Google Authenticator</strong>, <strong class="text-white">Authy</strong> o <strong class="text-white">Contraseñas de iOS</strong> y agrega esta clave secreta Base32 (o pulsa el enlace directo en tu móvil):
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <code id="sec2faSecretTxt" class="px-3 py-1.5 rounded bg-black/50 border border-white/10 font-mono text-xs text-emerald-300 select-all tracking-wider">--</code>
+                    <a id="sec2faOtpLink" href="#" class="px-2.5 py-1.5 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-200 text-[11px] font-semibold">Abrir en App 2FA</a>
+                  </div>
+                  <div class="flex flex-wrap items-end gap-2.5">
+                    <div>
+                      <label class="block text-[11px] text-slate-400 mb-1">2. Código de 6 dígitos generado por tu app</label>
+                      <input type="text" id="sec2faVerifyCode" inputmode="numeric" maxlength="6" placeholder="123456" class="field font-mono tracking-widest w-36" autocomplete="one-time-code" />
+                    </div>
+                    <button type="button" onclick="enable2faNow()" class="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs cursor-pointer">
+                      Verificar y Activar 2FA
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div id="sec2faDisableControls" class="{% if not totp_enabled %}hidden{% endif %} flex flex-wrap items-end gap-2.5">
+                <div>
+                  <label class="block text-[11px] text-slate-400 mb-1">Código 2FA actual o contraseña de cuenta</label>
+                  <input type="password" id="sec2faDisableInput" placeholder="Código 6 dígitos o clave" class="field font-mono w-56" autocomplete="off" />
+                </div>
+                <button type="button" onclick="disable2faNow()" class="px-3.5 py-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-xs font-semibold cursor-pointer">
+                  Desactivar 2FA
+                </button>
+              </div>
+            </div>
+
+            <!-- Section 6: Save as Named Custom Profile + Save Config -->
             <div class="panel p-5 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
               <div class="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -1385,6 +1496,10 @@
       strategyMode: "{{ cfg.strategy_mode }}",
       probModel: "{{ cfg.prob_model }}",
       autoSelectProfile: Number("{{ cfg.auto_select_profile or 0 }}") === 1,
+      multiSeriesScan: Number("{{ cfg.multi_series_scan or 0 }}") === 1,
+      maxTotalOpenPositions: Number("{{ cfg.max_total_open_positions or 2 }}"),
+      totpEnabled: "{{ '1' if totp_enabled else '0' }}" === "1",
+      wsConnected: false,
       lastAutoDecision: null,
       orderAction: "buy",
       orderInFlight: false,
@@ -1595,7 +1710,7 @@
       const orig = btn.textContent;
       btn.textContent = tr("Confirmar Kill Switch", "Confirm Kill Switch");
       btn.className = "w-full py-1.5 rounded-md bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold transition-colors cursor-pointer";
-      showToast(tr("Pulsa de nuevo en los próximos 5s para ejecutar Kill Switch (cancelar órdenes + cerrar posiciones).", "Click again within 5s to execute Kill Switch (cancel orders + close positions)."), "warn");
+      showToast(tr("Pulsa de nuevo en los próximos 5s para ejecutar Kill Switch (detener bot + cancelar órdenes pendientes; las posiciones abiertas se mantienen).", "Click again within 5s to execute Kill Switch (stop bot + cancel resting orders; open positions remain until closed)."), "warn");
       setTimeout(() => {
         btn.dataset.armed = "0";
         btn.textContent = orig;
@@ -1954,7 +2069,12 @@
       "Mercado 15m": "15m Market",
       "Control Bot": "Bot Control",
       "ACTIVO": "RUNNING",
+      "EN ESPERA ⏰": "STANDBY ⏰",
       "DETENIDO": "STOPPED",
+      "Cerrar Todas": "Close All",
+      "Modo Continuo 24/7 y Arranque Automático por Horario": "24/7 Continuous Mode & Schedule Auto-Start",
+      "Automático (Recomendado) — Arrancar y reanudar solo al cumplirse el horario (no se cierra salvo que pulses Detener)": "Automatic (Recommended) — Auto-start and resume on schedule (never closes unless you click Stop)",
+      "Solo Reanudar si ya estaba Iniciado — No arrancar desde estado nunca iniciado": "Resume Only When Started — Do not auto-start before manual Start",
       "Iniciar Bot Automático": "Start Auto Bot",
       "Detener Bot": "Stop Bot",
       "Solo Cerrar": "Close Only",
@@ -2184,6 +2304,20 @@
       "Mejor Perfil Detectado:": "Best Profile Detected:",
       "Aplicar Ahora": "Apply Now",
       "Auto-Selector de Perfil según el Mercado": "Market-Adaptive Auto-Profile Selector",
+      "Escáner Multi-Mercado Simultáneo 4x": "Simultaneous 4x Multi-Market Scanner",
+      "Evalúa BTC · ETH · SOL · XRP en paralelo y opera el mayor +EV neto": "Evaluates BTC · ETH · SOL · XRP in parallel and trades the highest net +EV",
+      "Escaneo Multi-Mercado 4x": "4x Multi-Market Scan",
+      "Máx Posiciones Simultáneas (1–4)": "Max Simultaneous Positions (1–4)",
+      "Calibración Empírica de los 5 Modelos (Brier Score & Precisión)": "5-Model Empirical Calibration (Brier Score & Accuracy)",
+      "Compara qué modelo cuantitativo predice con menor error cuadrático (Brier más bajo = mejor calibrado) sobre operaciones liquidadas.": "Compares which quantitative model predicts with the lowest squared error (lower Brier = better calibrated) across settled trades.",
+      "Curva de Fiabilidad P(YES) Predicha vs Real": "Predicted vs Actual P(YES) Reliability Curve",
+      "5. Seguridad 2FA (Google Authenticator / Authy / iOS Passwords)": "5. 2FA Security (Google Authenticator / Authy / iOS Passwords)",
+      "Protege el inicio de sesión y el cambio a modo LIVE (dinero real) con un código TOTP temporal de 6 dígitos.": "Protects sign-in and switching to LIVE (real money) mode with a 6-digit TOTP code.",
+      "Generar Clave 2FA": "Generate 2FA Key",
+      "Abrir en App 2FA": "Open in 2FA App",
+      "Verificar y Activar 2FA": "Verify & Enable 2FA",
+      "Desactivar 2FA": "Disable 2FA",
+      "Código 2FA Authenticator (6 dígitos — requerido solo al cambiar de DEMO a LIVE)": "2FA Authenticator Code (6 digits — required only when switching DEMO to LIVE)",
     };
 
     const PLACEHOLDER_ES_TO_EN = {
@@ -2271,6 +2405,41 @@
 
     // ================= MOBILE / BROWSER PUSH NOTIFICATIONS =================
 
+    function urlBase64ToUint8Array(base64String) {
+      const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+      const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+      const rawData = window.atob(base64);
+      const outputArray = new Uint8Array(rawData.length);
+      for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
+      return outputArray;
+    }
+
+    async function syncServerWebPushSubscription() {
+      try {
+        if (!STATE.swRegistration || !STATE.swRegistration.pushManager) return false;
+        const kr = await fetch("/api/push/vapid-key");
+        const kj = await kr.json();
+        if (!kj?.public_key) return false;
+        let sub = await STATE.swRegistration.pushManager.getSubscription();
+        if (!sub) {
+          sub = await STATE.swRegistration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(kj.public_key),
+          });
+        }
+        const sj = sub.toJSON();
+        if (sj?.endpoint && sj?.keys?.p256dh && sj?.keys?.auth) {
+          await fetch("/api/push/subscribe", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ endpoint: sj.endpoint, keys: sj.keys }),
+          });
+          return true;
+        }
+      } catch {}
+      return false;
+    }
+
     async function initBrowserAlerts() {
       if ("serviceWorker" in navigator) {
         try {
@@ -2279,6 +2448,7 @@
       }
       if ("Notification" in window && Notification.permission === "granted" && localStorage.getItem("kalshi_browser_alerts") !== "0") {
         STATE.browserAlertsEnabled = true;
+        syncServerWebPushSubscription();
       }
       updateAlertButtonsUi();
     }
@@ -2325,16 +2495,33 @@
       if (Notification.permission === "granted" && STATE.browserAlertsEnabled) {
         STATE.browserAlertsEnabled = false;
         localStorage.setItem("kalshi_browser_alerts", "0");
+        try {
+          const existingSub = await STATE.swRegistration?.pushManager?.getSubscription();
+          if (existingSub) {
+            await fetch("/api/push/unsubscribe", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ endpoint: existingSub.endpoint }),
+            });
+            await existingSub.unsubscribe();
+          }
+        } catch {}
         updateAlertButtonsUi();
-        showToast(tr("Alertas locales del navegador pausadas (ntfy.sh sigue activo si está configurado).", "Browser alerts paused (ntfy.sh remains active if configured)."), "info");
+        showToast(tr("Alertas Push del dispositivo pausadas (ntfy.sh sigue activo si está configurado).", "Device Web Push alerts paused (ntfy.sh remains active if configured)."), "info");
         return;
       }
       const perm = await Notification.requestPermission();
       if (perm === "granted") {
         STATE.browserAlertsEnabled = true;
         localStorage.setItem("kalshi_browser_alerts", "1");
+        const pushRegistered = await syncServerWebPushSubscription();
         updateAlertButtonsUi();
-        showToast(tr("Alertas al celular/dispositivo activadas. Te avisaremos en cada compra y venta.", "Device alerts enabled! You'll be notified on every buy and sell."), "ok");
+        showToast(
+          pushRegistered
+            ? tr("Web Push VAPID activado: recibirás alertas incluso con la web cerrada.", "VAPID Web Push enabled: you will receive alerts even when the browser is closed.")
+            : tr("Alertas al celular/dispositivo activadas. Te avisaremos en cada compra y venta.", "Device alerts enabled! You'll be notified on every buy and sell."),
+          "ok"
+        );
         sendLocalOsNotification(
           tr("Kalshi Quant Pro — Alertas Activas", "Kalshi Quant Pro — Alerts Active"),
           tr("Recibirás avisos inmediatos en cada compra, venta, TP y SL.", "You will receive instant alerts on every buy, sell, TP, and SL.")
@@ -2473,6 +2660,18 @@
       });
     }
 
+    function updateSeriesButtonsUi(series) {
+      document.querySelectorAll(".series-btn").forEach((b) => {
+        const on = b.dataset.series === series;
+        b.classList.remove("bg-sky-500/15", "text-sky-300", "border-sky-500/35", "bg-white/[0.03]", "text-slate-400", "border-white/[0.07]", "hover:text-white");
+        if (on) {
+          b.classList.add("bg-sky-500/15", "text-sky-300", "border-sky-500/35");
+        } else {
+          b.classList.add("bg-white/[0.03]", "text-slate-400", "border-white/[0.07]", "hover:text-white");
+        }
+      });
+    }
+
     async function switchSeries(series) {
       try {
         const r = await fetch("/api/series/switch", {
@@ -2483,11 +2682,7 @@
         const j = await r.json();
         if (!j.ok) return showToast(j.error || tr("Error cambiando serie", "Error switching series"), "err");
         STATE.series = series;
-        document.querySelectorAll(".series-btn").forEach((b) => {
-          const on = b.dataset.series === series;
-          b.className = "series-btn py-1.5 rounded-md font-mono text-xs font-semibold border transition-colors cursor-pointer " +
-            (on ? "bg-sky-500/15 text-sky-300 border-sky-500/35" : "bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-white");
-        });
+        updateSeriesButtonsUi(series);
         const cfgSel = document.getElementById("cfg_series_ticker");
         if (cfgSel) cfgSel.value = series;
         const btSel = document.getElementById("btSeries");
@@ -2651,6 +2846,54 @@
         }
       } catch {
         showToast(tr("Error de red cerrando posición", "Network error closing position"), "err");
+      }
+    }
+
+    async function closeAllPositions(btn) {
+      if (btn && btn.dataset.armed !== "1") {
+        btn.dataset.armed = "1";
+        btn.textContent = tr("¿Cerrar Todas?", "Close All?");
+        btn.className = "px-2 py-0.5 rounded bg-rose-600 text-white font-mono text-[10px] font-bold cursor-pointer";
+        showToast(tr("Pulsa '¿Cerrar Todas?' de nuevo en 4s para liquidar todas las posiciones abiertas al mejor Bid.", "Click 'Close All?' again within 4s to liquidate all open positions at best Bid."), "warn");
+        setTimeout(() => {
+          if (btn && btn.dataset.armed === "1") {
+            btn.dataset.armed = "0";
+            btn.textContent = tr("Cerrar Todas", "Close All");
+            btn.className = "px-2 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 font-mono text-[10px] font-semibold text-rose-300 cursor-pointer";
+          }
+        }, 4500);
+        return;
+      }
+      if (btn) {
+        btn.dataset.armed = "0";
+        btn.disabled = true;
+        btn.textContent = tr("Cerrando...", "Closing...");
+      }
+      try {
+        const r = await fetch("/api/positions/close-all", { method: "POST" });
+        const j = await r.json();
+        if (j.closed > 0 || j.ok) {
+          const pnl = Number(j.total_pnl_usd || 0);
+          showToast(
+            tr(
+              `Cerradas ${j.closed} posiciones · PnL neto ${pnl >= 0 ? "+" : ""}$${pnl.toFixed(2)}`,
+              `Closed ${j.closed} positions · Net PnL ${pnl >= 0 ? "+" : ""}$${pnl.toFixed(2)}`
+            ),
+            j.failed > 0 ? "warn" : "ok"
+          );
+          pollCopilot(true);
+          pollLive();
+        } else {
+          showToast((j.errors && j.errors[0]) || j.error || tr("No se pudieron cerrar las posiciones", "Could not close positions"), "err");
+        }
+      } catch {
+        showToast(tr("Error de red cerrando posiciones", "Network error closing positions"), "err");
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = tr("Cerrar Todas", "Close All");
+          btn.className = "px-2 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 font-mono text-[10px] font-semibold text-rose-300 cursor-pointer";
+        }
       }
     }
 
@@ -3312,7 +3555,8 @@
         "contracts_per_trade", "use_kelly", "kelly_fraction", "min_atr_pct", "max_atr_pct",
         "max_trades_per_market", "reentry_cooldown_sec", "maker_entry", "maker_timeout_sec",
         "poll_interval_sec", "max_daily_spend_usd", "max_daily_loss_usd", "max_daily_profit_usd",
-        "ai_min_confidence", "trade_start_hour", "trade_end_hour", "auto_select_profile",
+        "ai_min_confidence", "trade_start_hour", "trade_end_hour", "auto_schedule_start", "auto_select_profile",
+        "multi_series_scan", "max_total_open_positions",
       ];
       for (const f of fields) {
         const el = document.getElementById("cfg_" + f);
@@ -3351,7 +3595,188 @@
         max_atr_pct: numVal("cfg_max_atr_pct"),
         trade_start_hour: numVal("cfg_trade_start_hour"),
         trade_end_hour: numVal("cfg_trade_end_hour"),
+        auto_schedule_start: numVal("cfg_auto_schedule_start"),
+        multi_series_scan: numVal("cfg_multi_series_scan"),
+        max_total_open_positions: numVal("cfg_max_total_open_positions"),
       };
+    }
+
+    // ================= MULTI-MARKET 4X SCANNER, WS BADGE & 2FA TOTP =================
+
+    function updateWsBadgeUi(wsConnected) {
+      STATE.wsConnected = Boolean(wsConnected);
+      const badge = document.getElementById("hdrWsBadge");
+      if (!badge) return;
+      if (STATE.wsConnected) {
+        badge.textContent = "WS LIVE";
+        badge.className = "px-1.5 py-0.5 rounded font-mono text-[9px] font-bold border bg-emerald-500/20 border-emerald-400/45 text-emerald-300";
+      } else {
+        badge.textContent = "HTTP";
+        badge.className = "px-1.5 py-0.5 rounded font-mono text-[9px] font-bold border bg-white/[0.04] border-white/10 text-slate-400";
+      }
+    }
+
+    function updateMultiSeriesUi() {
+      const btn = document.getElementById("btnCmdMultiToggle");
+      if (btn) {
+        const maxP = STATE.maxTotalOpenPositions || 2;
+        btn.textContent = STATE.multiSeriesScan
+          ? `Multi-4x: ON (${tr("Máx", "Max")} ${maxP})`
+          : "Multi-4x: OFF";
+        btn.className = "px-3 py-1 rounded-md border text-xs font-semibold transition-colors cursor-pointer " +
+          (STATE.multiSeriesScan
+            ? "bg-sky-500/20 border-sky-400/50 text-sky-200"
+            : "bg-white/[0.04] hover:bg-white/[0.09] border-white/15 text-slate-300");
+      }
+      const sel = document.getElementById("cfg_multi_series_scan");
+      if (sel) sel.value = STATE.multiSeriesScan ? "1" : "0";
+    }
+
+    async function toggleMultiSeriesScan() {
+      try {
+        const r = await fetch("/api/bot/multi-series", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: !STATE.multiSeriesScan }),
+        });
+        const j = await r.json();
+        if (!j.ok) {
+          showToast(j.error || tr("No se pudo cambiar Escaneo Multi-4x.", "Could not toggle Multi-4x scan."), "err");
+          return;
+        }
+        STATE.multiSeriesScan = Number(j.multi_series_scan || 0) === 1;
+        STATE.maxTotalOpenPositions = Number(j.max_total_open_positions || 2);
+        updateMultiSeriesUi();
+        showToast(
+          STATE.multiSeriesScan
+            ? tr(`Escaneo Simultáneo 4x ACTIVADO (BTC · ETH · SOL · XRP · máx ${STATE.maxTotalOpenPositions} posiciones).`, `Simultaneous 4x Scanner ENABLED (BTC · ETH · SOL · XRP · max ${STATE.maxTotalOpenPositions} positions).`)
+            : tr("Escaneo Multi-4x DESACTIVADO (modo serie única).", "Multi-4x Scanner DISABLED (single-series mode)."),
+          STATE.multiSeriesScan ? "ok" : "info"
+        );
+        pollLive();
+      } catch {
+        showToast(tr("Error de red cambiando Multi-4x.", "Network error toggling Multi-4x."), "err");
+      }
+    }
+
+    function renderMultiScan(rows) {
+      const box = document.getElementById("multiScanCards");
+      if (!box) return;
+      if (!STATE.multiSeriesScan) {
+        box.innerHTML = `<div class="col-span-full text-slate-500 text-[11px] font-sans py-1">${esc(tr("Activa Multi-4x: ON para escanear BTC, ETH, SOL y XRP simultáneamente en cada ciclo.", "Enable Multi-4x: ON to scan BTC, ETH, SOL, and XRP simultaneously on every tick."))}</div>`;
+        return;
+      }
+      if (!Array.isArray(rows) || !rows.length) {
+        box.innerHTML = `<div class="col-span-full text-sky-300/80 text-[11px] font-sans py-1">${esc(tr("Escáner Multi-4x listo — esperando el próximo ciclo activo del bot...", "Multi-4x scanner armed — awaiting next active bot tick..."))}</div>`;
+        return;
+      }
+      box.innerHTML = rows.map((item) => {
+        const dec = String(item.decision || "wait").toUpperCase();
+        const edge = Number(item.best_edge_cents || 0);
+        const asset = String(item.series || "").replace("KX", "").replace("15M", "");
+        const decCls = dec === "YES" ? "text-emerald-400" : dec === "NO" ? "text-rose-400" : "text-slate-400";
+        const cardBorder = item.has_open_position
+          ? "border-emerald-500/40 bg-emerald-500/[0.06]"
+          : (dec === "YES" || dec === "NO")
+          ? "border-sky-500/40 bg-sky-500/[0.06]"
+          : "border-white/[0.07] bg-[#0B1220]";
+        return `<div class="rounded-md border ${cardBorder} px-2.5 py-2 flex flex-col justify-between gap-1">
+          <div class="flex items-center justify-between gap-1">
+            <span class="font-bold text-white">${esc(asset)}</span>
+            <span class="font-bold ${decCls}">${dec === "WAIT" ? esc(tr("ESPERA", "WAIT")) : esc(dec)}</span>
+          </div>
+          <div class="flex items-center justify-between text-[10px] text-slate-400 tabular-nums">
+            <span>Edge ${edge >= 0 ? "+" : ""}${edge.toFixed(1)}¢</span>
+            <span>Spr ${item.spread_cents != null ? item.spread_cents + "¢" : "--"}</span>
+          </div>
+          <div class="text-[9px] text-slate-500 truncate">${item.has_open_position ? "● " + esc(tr("Posición abierta", "Open position")) : esc(item.ticker || "--")}</div>
+        </div>`;
+      }).join("");
+    }
+
+    function update2faUi(enabled) {
+      STATE.totpEnabled = Boolean(enabled);
+      const badge = document.getElementById("sec2faStatusBadge");
+      if (badge) {
+        badge.textContent = STATE.totpEnabled ? tr("2FA ACTIVO ✓", "2FA ACTIVE ✓") : tr("2FA INACTIVO", "2FA OFF");
+        badge.className = "px-2.5 py-1 rounded-md font-mono text-[11px] font-bold border " +
+          (STATE.totpEnabled
+            ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+            : "bg-white/[0.04] border-white/15 text-slate-400");
+      }
+      document.getElementById("sec2faSetupControls")?.classList.toggle("hidden", STATE.totpEnabled);
+      document.getElementById("sec2faDisableControls")?.classList.toggle("hidden", !STATE.totpEnabled);
+      document.getElementById("cfgTotpLiveWrap")?.classList.toggle("hidden", !STATE.totpEnabled);
+    }
+
+    async function setup2faNow() {
+      try {
+        const r = await fetch("/api/security/2fa/setup", { method: "POST" });
+        const j = await r.json();
+        if (!j.ok) {
+          showToast(j.error || tr("Error generando clave 2FA.", "Error generating 2FA secret."), "err");
+          return;
+        }
+        document.getElementById("sec2faSecretTxt").textContent = j.secret;
+        const link = document.getElementById("sec2faOtpLink");
+        if (link) link.href = j.otpauth_uri;
+        document.getElementById("sec2faPendingBox")?.classList.remove("hidden");
+        showToast(tr("Clave 2FA generada. Agrégala en tu app Authenticator e ingresa el código de 6 dígitos.", "2FA key generated. Add it to your Authenticator app and enter the 6-digit code."), "info");
+      } catch {
+        showToast(tr("Error de red configurando 2FA.", "Network error setting up 2FA."), "err");
+      }
+    }
+
+    async function enable2faNow() {
+      const code = String(document.getElementById("sec2faVerifyCode")?.value || "").trim();
+      if (!/^\d{6}$/.test(code)) {
+        showToast(tr("Ingresa el código numérico de 6 dígitos de tu app Authenticator.", "Enter the 6-digit numeric code from your Authenticator app."), "warn");
+        return;
+      }
+      try {
+        const r = await fetch("/api/security/2fa/enable", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code }),
+        });
+        const j = await r.json();
+        if (!j.ok) {
+          showToast(j.error || tr("Código 2FA inválido.", "Invalid 2FA code."), "err");
+          return;
+        }
+        document.getElementById("sec2faPendingBox")?.classList.add("hidden");
+        document.getElementById("sec2faVerifyCode").value = "";
+        update2faUi(true);
+        showToast(tr("Seguridad 2FA activada correctamente en tu cuenta.", "2FA security enabled on your account."), "ok");
+      } catch {
+        showToast(tr("Error de red activando 2FA.", "Network error enabling 2FA."), "err");
+      }
+    }
+
+    async function disable2faNow() {
+      const raw = String(document.getElementById("sec2faDisableInput")?.value || "").trim();
+      if (!raw) {
+        showToast(tr("Ingresa tu código 2FA actual o tu contraseña para desactivar 2FA.", "Enter your current 2FA code or password to disable 2FA."), "warn");
+        return;
+      }
+      const payload = /^\d{6}$/.test(raw) ? { code: raw } : { password: raw };
+      try {
+        const r = await fetch("/api/security/2fa/disable", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const j = await r.json();
+        if (!j.ok) {
+          showToast(j.error || tr("No se pudo desactivar 2FA.", "Could not disable 2FA."), "err");
+          return;
+        }
+        document.getElementById("sec2faDisableInput").value = "";
+        update2faUi(false);
+        showToast(tr("2FA desactivado.", "2FA disabled."), "info");
+      } catch {
+        showToast(tr("Error de red desactivando 2FA.", "Network error disabling 2FA."), "err");
+      }
     }
 
     function loadPresetToForm(presetKey) {
@@ -3459,7 +3884,12 @@
         if (!j.ok) return showToast(j.error || tr("Error aplicando perfil personalizado", "Error applying custom profile"), "err");
         STATE.strategyMode = j.config.strategy_mode;
         STATE.probModel = j.config.prob_model;
-        if (j.config.series_ticker) STATE.series = j.config.series_ticker;
+        if (j.config.series_ticker) {
+          const prevSeries = STATE.series;
+          STATE.series = j.config.series_ticker;
+          updateSeriesButtonsUi(STATE.series);
+          if (prevSeries !== STATE.series) loadChart(STATE.chartLimit);
+        }
         syncFormFromConfig(j.config);
         highlightActivePresetCard();
         document.getElementById("hdrActiveStrat").textContent = `${j.config.strategy_mode} · ${j.config.prob_model}`;
@@ -3776,6 +4206,19 @@
 
     // ================= ANALYTICS, TRADES HISTORY & LOG FILTERS =================
 
+    function fmtLocalTs(isoStr, includeDate = false) {
+      if (!isoStr) return "";
+      const ms = Date.parse(isoStr);
+      if (!Number.isFinite(ms)) {
+        return includeDate ? String(isoStr).replace("T", " ").slice(5, 19) : String(isoStr).slice(11, 19);
+      }
+      const d = new Date(ms);
+      const pad = (n) => String(n).padStart(2, "0");
+      const timePart = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+      if (!includeDate) return timePart;
+      return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${timePart}`;
+    }
+
     function renderTradesTable(trades, mode) {
       const titleEl = document.getElementById("tradesHistoryTitle");
       if (titleEl && mode) {
@@ -3788,7 +4231,7 @@
         return;
       }
       tbody.innerHTML = trades.map((t) => {
-        const ts = String(t.created_at || "").replace("T", " ").slice(5, 19);
+        const ts = fmtLocalTs(t.created_at, true);
         const sideLower = String(t.side || "").toLowerCase();
         const sideCls = sideLower.includes("yes") ? "text-emerald-400" : "text-rose-400";
         const pnl = Number(t.pnl_usd || 0);
@@ -3856,8 +4299,56 @@
 
         renderEquityD3(a.pnl_30d || []);
         renderStrategyBreakdown(a.by_strategy || []);
+        renderEmpiricalCalibration(a.calibration || null);
         if (Array.isArray(a.trades)) renderTradesTable(a.trades, a.mode || STATE.mode);
       } catch {}
+    }
+
+    function renderEmpiricalCalibration(cal) {
+      const modelsBox = document.getElementById("calibrationModelsBox");
+      const bucketsBox = document.getElementById("calibrationBucketsBox");
+      const badge = document.getElementById("calibBestBadge");
+      if (!modelsBox || !bucketsBox) return;
+
+      const n = Number(cal?.total_samples || 0);
+      if (!cal || n === 0) {
+        if (badge) badge.textContent = tr("0 muestras calibradas", "0 calibrated samples");
+        modelsBox.innerHTML = `<div class="text-slate-500 py-4 text-center font-sans">${esc(tr("Las nuevas operaciones guardan las probabilidades de los 5 modelos para medir su precisión real al liquidar.", "New trades record all 5 model probabilities to measure real-world Brier calibration upon settlement."))}</div>`;
+        bucketsBox.innerHTML = `<div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-1">${esc(tr("Curva de Fiabilidad P(YES) Predicha vs Real", "Predicted vs Actual P(YES) Reliability Curve"))}</div>
+          <div class="text-slate-500 py-3 text-center font-sans">${esc(tr("Sin muestras cerradas con telemetría probabilística todavía.", "No settled samples with probability telemetry yet."))}</div>`;
+        return;
+      }
+
+      if (badge) {
+        badge.textContent = cal.best_label
+          ? `${tr("Mejor Modelo:", "Best Model:")} ${cal.best_label} (${n} ${tr("muestras", "samples")})`
+          : `${n} ${tr("muestras calibradas", "calibrated samples")}`;
+      }
+
+      modelsBox.innerHTML = (cal.models || []).map((m) => {
+        const isBest = cal.best_model && m.model === cal.best_model;
+        const brierTxt = m.brier_score != null ? Number(m.brier_score).toFixed(4) : "--";
+        const accTxt = m.accuracy_pct != null ? `${Number(m.accuracy_pct).toFixed(1)}%` : "--";
+        return `<div class="flex items-center justify-between px-2.5 py-1.5 rounded border ${isBest ? "bg-emerald-500/10 border-emerald-500/35" : "bg-[#090D16] border-white/[0.06]"}">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="text-slate-200 font-semibold truncate">${esc(m.label)}</span>
+            ${isBest ? `<span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-bold">TOP</span>` : ""}
+          </div>
+          <div class="flex items-center gap-3 tabular-nums shrink-0 text-[11px]">
+            <span class="text-slate-400">Brier <strong class="${isBest ? "text-emerald-300" : "text-sky-300"}">${brierTxt}</strong></span>
+            <span class="text-slate-400">${esc(tr("Acierto", "Acc"))} <strong class="text-white">${accTxt}</strong></span>
+            <span class="text-slate-500">(${m.samples})</span>
+          </div>
+        </div>`;
+      }).join("");
+
+      bucketsBox.innerHTML = `<div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-1.5">${esc(tr("Curva de Fiabilidad P(YES) Predicha vs Real", "Predicted vs Actual P(YES) Reliability Curve"))}</div>` +
+        (cal.buckets || []).map((b) => {
+          return `<div class="flex items-center justify-between py-1 border-b border-white/[0.05] text-[11px] tabular-nums">
+            <span class="text-slate-400">${esc(b.bucket)} <span class="text-slate-600">(n=${b.count})</span></span>
+            <span>${b.count > 0 ? `${esc(tr("Pred", "Pred"))} <strong class="text-sky-300">${Number(b.avg_pred_pct).toFixed(0)}%</strong> → ${esc(tr("Real", "Actual"))} <strong class="text-emerald-300">${Number(b.actual_win_pct).toFixed(0)}%</strong>` : `<span class="text-slate-600">--</span>`}</span>
+          </div>`;
+        }).join("");
     }
 
     function renderEquityD3(points) {
@@ -3993,7 +4484,7 @@
       box.innerHTML = filtered.map((lg) => {
         const lv = String(lg.level || "INFO").toUpperCase();
         const cls = lv === "ERROR" ? "text-rose-400" : lv === "WARN" ? "text-amber-400" : lv === "TRADE" ? "text-emerald-400" : "text-sky-400";
-        const ts = String(lg.created_at || "").slice(11, 19);
+        const ts = fmtLocalTs(lg.created_at, false);
         return `<div class="leading-relaxed border-b border-white/[0.04] pb-1"><span class="text-slate-500">${esc(ts)}</span> <span class="font-bold ${cls}">[${esc(lv)}]</span> <span class="text-slate-300">${esc(lg.message)}</span></div>`;
       }).join("");
     }
@@ -4056,6 +4547,8 @@
       const box = document.getElementById("openPositionsList");
       document.getElementById("openPosCountBadge").textContent = String(positions.length);
       document.getElementById("navPosCount").textContent = String(positions.length);
+      const closeAllBtn = document.getElementById("btnCloseAllPos");
+      if (closeAllBtn) closeAllBtn.classList.toggle("hidden", positions.length === 0);
 
       const quoteSrc = (md && md.ticker) ? md : (STATE.copilot?.ticker ? STATE.copilot : md);
 
@@ -4229,6 +4722,14 @@
           STATE.autoSelectProfile = Number(j.auto_select_profile || 0) === 1;
           updateAutoProfileButtonsUi();
         }
+        if (j.ws_connected !== undefined) updateWsBadgeUi(j.ws_connected);
+        if (j.multi_series_scan !== undefined) {
+          STATE.multiSeriesScan = Number(j.multi_series_scan || 0) === 1;
+          STATE.maxTotalOpenPositions = Number(j.max_total_open_positions || 2);
+          updateMultiSeriesUi();
+        }
+        renderMultiScan(j.multi_scan || []);
+        if (j.totp_enabled !== undefined) update2faUi(j.totp_enabled);
         if (j.auto_profile_decision) {
           renderAutoProfileSummary(j.auto_profile_decision, false);
         }
@@ -4238,8 +4739,13 @@
         document.getElementById("mobStartBotForm")?.classList.toggle("hidden", Boolean(j.running));
         document.getElementById("mobStopBotForm")?.classList.toggle("hidden", !Boolean(j.running));
         const stTxt = document.getElementById("sidebarStateText");
-        stTxt.textContent = j.running ? tr("ACTIVO", "RUNNING") : tr("DETENIDO", "STOPPED");
-        stTxt.className = "text-[10px] font-mono font-semibold " + (j.running ? "text-emerald-400" : "text-slate-400");
+        if (j.running && j.pause_reason) {
+          stTxt.textContent = tr("EN ESPERA ⏰", "STANDBY ⏰");
+          stTxt.className = "text-[10px] font-mono font-semibold text-amber-300";
+        } else {
+          stTxt.textContent = j.running ? tr("ACTIVO", "RUNNING") : tr("DETENIDO", "STOPPED");
+          stTxt.className = "text-[10px] font-mono font-semibold " + (j.running ? "text-emerald-400" : "text-slate-400");
+        }
 
         if (j.balance != null) document.getElementById("hdrBalance").textContent = "$" + Number(j.balance).toFixed(2);
         const maxDailyCapHdr = j.cfg_limits?.max_daily_spend_usd != null

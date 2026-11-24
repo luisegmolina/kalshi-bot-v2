@@ -647,6 +647,13 @@ export async function analyzeMarket(params: {
 
       if (!candSide || candAsk === null) {
         reason = `IA + Quant esperando +EV (YES ${edgeYes >= 0 ? "+" : ""}${edgeYes.toFixed(1)}¢ / NO ${edgeNo >= 0 ? "+" : ""}${edgeNo.toFixed(1)}¢ · Macro ${ctx60m.label}).`;
+      } else if (!(process.env.GEMINI_API_KEY || "").trim()) {
+        // Graceful fallback when GEMINI_API_KEY is not configured: execute verified Stage-1 +EV quant setup directly
+        decision = candSide;
+        chosenProb = candSide === "yes" ? fairProbYes : 1 - fairProbYes;
+        chosenAsk = candAsk;
+        confluenceScore = Math.min(6, Math.max(liveConfluence, candScore));
+        reason = `QUANT +EV CONFIRMADO (${candSource} · +EV +${candEdge.toFixed(1)}¢ · sin GEMINI_API_KEY) -> ${candSide.toUpperCase()}`;
       } else {
         // Stage 2: Real-time Gemini AI tactical confirmation & veto filter
         try {

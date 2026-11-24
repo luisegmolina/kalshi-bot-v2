@@ -10,6 +10,30 @@ export interface DailyPnlPoint {
   losses: number;
 }
 
+export interface ModelCalibrationRow {
+  model: string;
+  label: string;
+  samples: number;
+  brier_score: number | null;
+  accuracy_pct: number | null;
+  avg_confidence_pct: number | null;
+}
+
+export interface CalibrationBucketRow {
+  bucket: string;
+  count: number;
+  avg_pred_pct: number;
+  actual_win_pct: number;
+}
+
+export interface EmpiricalCalibrationSummary {
+  total_samples: number;
+  best_model: string | null;
+  best_label: string | null;
+  models: ModelCalibrationRow[];
+  buckets: CalibrationBucketRow[];
+}
+
 export interface AnalyticsSummary {
   closed_trades: number;
   wins: number;
@@ -23,6 +47,7 @@ export interface AnalyticsSummary {
   pnl_30d: DailyPnlPoint[];
   by_strategy: Array<{ name: string; trades: number; wins: number; pnl: number }>;
   by_hour: Array<{ hour: string; trades: number; wins: number; pnl: number }>;
+  calibration: EmpiricalCalibrationSummary;
 }
 
 export function getAnalyticsLocalDateInfo(date = new Date()): { dayKey: string; hour: number; tzName: string } {
@@ -80,6 +105,154 @@ function classifyStrategyLabel(reasonTxt: string): string {
   if (txt.includes("TENDENCIA")) return "Auto Tendencia";
   if (txt.includes("SOBREVENTA") || txt.includes("SOBRECOMPRA")) return "Auto Reversión";
   return "Otro";
+}
+
+function inferActualYesOutcome(closedRowsForTicker: TradeRecord[]): 0 | 1 | null {
+  // Prefer authoritative Kalshi settlement row if present
+  for (let i = closedRowsForTicker.length - 1; i >= 0; i--) {
+    const r = closedRowsForTicker[i];
+    const s = String(r.side || "").toUpperCase();
+    const isNo = s.startsWith("NO");
+    if (s.includes("(SETTLE WIN)")) return isNo ? 0 : 1;
+    if (s.includes("(SETTLE LOSS)")) return isNo ? 1 : 0;
+  }
+  // Otherwise infer from decisive market exit price (>=68c or <=32c)
+  for (let i = closedRowsForTicker.length - 1; i >= 0; i--) {
+    const r = closedRowsForTicker[i];
+    const px = Number(r.price_cents || 0);
+    const s = String(r.side || "").toUpperCase();
+    const isNo = s.startsWith("NO");
+    if (px >= 68) return isNo ? 0 : 1;
+    if (px >= 1 && px <= 32) return isNo ? 1 : 0;
+  }
+  return null;
+}
+
+const CALIB_MODEL_DEFS: ReadonlyArray<{ key: string; label: string }> = [
+  { key: "ensemble", label: "Ensemble (Consenso)" },
+  { key: "student_t_jumps", label: "Student-t Saltos" },
+  { key: "parkinson_drift", label: "Parkinson + Drift" },
+  { key: "mean_reversion_ou", label: "Ornstein-Uhlenbeck" },
+  { key: "gbm_classic", label: "GBM Black-Scholes" },
+];
+
+export function computeEmpiricalCalibration(
+  entryRows: TradeRecord[],
+  closedRows: TradeRecord[]
+): EmpiricalCalibrationSummary {
+  const closedByTicker = new Map<string, TradeRecord[]>();
+  for (const cr of closedRows) {
+    const arr = closedByTicker.get(cr.ticker) || [];
+    arr.push(cr);
+    closedByTicker.set(cr.ticker, arr);
+  }
+
+  const stats: Record<string, { n: number; brierSum: number; correct: number; confSum: number }> = {};
+  for (const m of CALIB_MODEL_DEFS) {
+    stats[m.key] = { n: 0, brierSum: 0, correct: 0, confSum: 0 };
+  }
+
+  const bucketDefs = [
+    { label: "0–35%", lo: 0, hi: 0.35, n: 0, predSum: 0, yesSum: 0 },
+    { label: "35–50%", lo: 0.35, hi: 0.5, n: 0, predSum: 0, yesSum: 0 },
+    { label: "50–65%", lo: 0.5, hi: 0.65, n: 0, predSum: 0, yesSum: 0 },
+    { label: "65–100%", lo: 0.65, hi: 1.01, n: 0, predSum: 0, yesSum: 0 },
+  ];
+
+  let totalSamples = 0;
+  const seenEntryTickers = new Set<string>();
+
+  for (const er of entryRows) {
+    if (!er.model_probs && er.predicted_prob_yes === undefined) continue;
+    const dedupKey = `${er.ticker}::${er.id}`;
+    if (seenEntryTickers.has(dedupKey)) continue;
+    const closedList = closedByTicker.get(er.ticker);
+    if (!closedList || !closedList.length) continue;
+    const outcomeYes = inferActualYesOutcome(closedList);
+    if (outcomeYes === null) continue;
+
+    seenEntryTickers.add(dedupKey);
+    totalSamples++;
+
+    const primaryP =
+      er.predicted_prob_yes !== undefined
+        ? Number(er.predicted_prob_yes)
+        : er.model_probs?.ensemble !== undefined
+          ? Number(er.model_probs.ensemble)
+          : null;
+
+    if (primaryP !== null && Number.isFinite(primaryP)) {
+      const clamped = Math.max(0.01, Math.min(0.99, primaryP));
+      for (const b of bucketDefs) {
+        if (clamped >= b.lo && clamped < b.hi) {
+          b.n++;
+          b.predSum += clamped;
+          b.yesSum += outcomeYes;
+          break;
+        }
+      }
+    }
+
+    for (const m of CALIB_MODEL_DEFS) {
+      let pVal: number | null = null;
+      if (er.model_probs && Number.isFinite(Number(er.model_probs[m.key]))) {
+        pVal = Number(er.model_probs[m.key]);
+      } else if (m.key === "ensemble" && primaryP !== null && Number.isFinite(primaryP)) {
+        pVal = primaryP;
+      }
+      if (pVal === null) continue;
+      const p = Math.max(0.01, Math.min(0.99, pVal));
+      const st = stats[m.key];
+      st.n++;
+      st.brierSum += (p - outcomeYes) * (p - outcomeYes);
+      const predDir = p >= 0.5 ? 1 : 0;
+      if (predDir === outcomeYes) st.correct++;
+      st.confSum += Math.max(p, 1 - p) * 100;
+    }
+  }
+
+  const modelRows: ModelCalibrationRow[] = CALIB_MODEL_DEFS.map((m) => {
+    const st = stats[m.key];
+    if (st.n === 0) {
+      return {
+        model: m.key,
+        label: m.label,
+        samples: 0,
+        brier_score: null,
+        accuracy_pct: null,
+        avg_confidence_pct: null,
+      };
+    }
+    return {
+      model: m.key,
+      label: m.label,
+      samples: st.n,
+      brier_score: Number((st.brierSum / st.n).toFixed(4)),
+      accuracy_pct: Number(((st.correct / st.n) * 100).toFixed(1)),
+      avg_confidence_pct: Number((st.confSum / st.n).toFixed(1)),
+    };
+  });
+
+  const sortedModels = [...modelRows].sort((a, b) => {
+    if (a.brier_score === null && b.brier_score === null) return 0;
+    if (a.brier_score === null) return 1;
+    if (b.brier_score === null) return -1;
+    return a.brier_score - b.brier_score || (b.accuracy_pct || 0) - (a.accuracy_pct || 0);
+  });
+  const best = sortedModels.find((r) => r.brier_score !== null && r.samples > 0) || null;
+
+  return {
+    total_samples: totalSamples,
+    best_model: best ? best.model : null,
+    best_label: best ? best.label : null,
+    models: sortedModels,
+    buckets: bucketDefs.map((b) => ({
+      bucket: b.label,
+      count: b.n,
+      avg_pred_pct: b.n > 0 ? Number(((b.predSum / b.n) * 100).toFixed(1)) : 0,
+      actual_win_pct: b.n > 0 ? Number(((b.yesSum / b.n) * 100).toFixed(1)) : 0,
+    })),
+  };
 }
 
 function shiftDayKey(dayKey: string, deltaDays: number): string {
@@ -211,6 +384,8 @@ export function buildAnalyticsSummary(
         ? Number(grossWin.toFixed(2))
         : 0;
 
+  const calibration = computeEmpiricalCalibration(entryRows, rows);
+
   return {
     closed_trades: rows.length,
     wins,
@@ -224,5 +399,6 @@ export function buildAnalyticsSummary(
     pnl_30d: pnl30d,
     by_strategy: Object.values(byStrat).sort((a, b) => b.pnl - a.pnl),
     by_hour: Object.values(byHour).sort((a, b) => a.hour.localeCompare(b.hour)),
+    calibration,
   };
 }
