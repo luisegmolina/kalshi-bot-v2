@@ -155,3 +155,24 @@ test("detectActivePresetKey accurately identifies active profiles", () => {
   assert.equal(detectActivePresetKey({ strategy_mode: "pro_context", prob_model: "student_t_jumps", maker_entry: 0, kelly_fraction: 0.18, max_spread_cents: 4 }), "conservador");
   assert.equal(detectActivePresetKey({ strategy_mode: "chop_reversion", prob_model: "student_t_jumps" }), "caza_latigazos");
 });
+
+test("interprets unsigned positive macro_60m_score with BAJISTA label as bearish (-100%)", () => {
+  const res = selectBestProfileForMarket({
+    regime: "RANGO LATERAL",
+    macro_60m_score: 100,
+    macro_60m_label: "BAJISTA",
+    atr_pct: 0.105,
+    spread_cents: 0,
+    rsi: 46.3,
+    bb_pos: 37,
+    vol_ratio: 0.8,
+    minutes_left: 6.5,
+    yes_ask: 52,
+    no_ask: 48,
+    ai_available: true,
+    balance_usd: 150,
+  });
+  assert.equal(res.metrics.macro_60m_score, -100);
+  assert.equal(res.market_condition_es, "Rango con Sesgo Bajista 60m");
+  assert.equal(res.market_condition_en, "Range with 60m Bearish Bias");
+});

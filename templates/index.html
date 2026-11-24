@@ -2181,7 +2181,7 @@
       updateAutoProfileButtonsUi();
       if (STATE.lastAutoDecision) renderAutoProfileSummary(STATE.lastAutoDecision, false);
       renderCustomPresets();
-      if (STATE.live?.analysis) renderBotEngineVisual(STATE.live.analysis, STATE.live.cfg_limits, STATE.live.running);
+      if (STATE.live?.analysis) renderBotEngineVisual(STATE.live.analysis, STATE.live.cfg_limits, STATE.live.running, STATE.live.market_data);
       if (Array.isArray(STATE.live?.trades)) renderTradesTable(STATE.live.trades, STATE.live.mode || STATE.mode);
     }
 
@@ -2702,7 +2702,40 @@
       if (subEl) subEl.textContent = subText;
     }
 
-    function renderBotEngineVisual(an, cfgLimits, running) {
+    function resolveLiveMinutesLeft(an, marketData) {
+      const closeCand = an?.close_time || marketData?.close_time || STATE.copilot?.close_time || null;
+      if (closeCand) {
+        const ms = Date.parse(closeCand) - Date.now();
+        if (Number.isFinite(ms) && ms > 0) return ms / 60000;
+      }
+      if (an && an.minutes_left != null && Number.isFinite(Number(an.minutes_left)) && Number(an.minutes_left) > 0) {
+        return Number(an.minutes_left);
+      }
+      if (marketData && marketData.minutes_left != null && Number.isFinite(Number(marketData.minutes_left)) && Number(marketData.minutes_left) > 0) {
+        return Number(marketData.minutes_left);
+      }
+      const now = new Date();
+      const remSec = 900 - ((now.getMinutes() % 15) * 60 + now.getSeconds());
+      return Math.max(0, remSec / 60);
+    }
+
+    function updateGateWindowLive(an, lim, marketData) {
+      const activeLim = lim || STATE.lastGateWindowLimits;
+      if (!activeLim) return;
+      const minLeft = resolveLiveMinutesLeft(an || STATE.live?.analysis, marketData || STATE.live?.market_data);
+      const minBound = Number(activeLim.min_minutes_left ?? 2);
+      const maxBound = Number(activeLim.max_minutes_left ?? 12.5);
+      const winOk = minLeft >= minBound && minLeft <= maxBound;
+      const valText = minLeft < 1 ? `${Math.max(0, Math.round(minLeft * 60))}s` : `${minLeft.toFixed(1)}m`;
+      setGateVisual(
+        "gateWindow",
+        winOk ? "pass" : "wait",
+        valText,
+        `${minBound}–${maxBound}m`
+      );
+    }
+
+    function renderBotEngineVisual(an, cfgLimits, running, marketData) {
       if (!an) return;
       const lim = cfgLimits || {
         min_edge_cents: Number(document.getElementById("cfg_min_edge_cents")?.value || 8),
@@ -2715,6 +2748,7 @@
         max_price_cents: Number(document.getElementById("cfg_max_price_cents")?.value || 78),
         contracts_per_trade: Number(document.getElementById("cfg_contracts_per_trade")?.value || 1),
       };
+      STATE.lastGateWindowLimits = lim;
 
       const dot = document.getElementById("engPulseDot");
       const modeTag = document.getElementById("engModeTag");
@@ -2771,15 +2805,8 @@
           : tr(`Mejor lado ${bestSide} (${bestEdge >= 0 ? "+" : ""}${bestEdge.toFixed(1)}¢) · requiere ≥ +${lim.min_edge_cents}¢`, `Best side ${bestSide} (${bestEdge >= 0 ? "+" : ""}${bestEdge.toFixed(1)}¢) · needs ≥ +${lim.min_edge_cents}¢`);
       }
 
-      // Gate 1: Window
-      const minLeft = Number(an.minutes_left ?? 0);
-      const winOk = minLeft >= lim.min_minutes_left && minLeft <= lim.max_minutes_left;
-      setGateVisual(
-        "gateWindow",
-        winOk ? "pass" : "wait",
-        `${minLeft.toFixed(1)}m`,
-        `${lim.min_minutes_left}–${lim.max_minutes_left}m`
-      );
+      // Gate 1: Window (real-time countdown synced with active Kalshi round)
+      updateGateWindowLive(an, lim, marketData);
 
       // Gate 2: Spread
       const rawSpr = an.spread_cents ?? an.spread;
@@ -4103,7 +4130,7 @@
           document.getElementById("radarConfluence").textContent = `${an.confluence_score ?? "--"}/6`;
           document.getElementById("radarReason").textContent = an.reason || "";
           if (an.ai_prediction) renderAiPrediction(an.ai_prediction);
-          renderBotEngineVisual(an, j.cfg_limits, Boolean(j.running));
+          renderBotEngineVisual(an, j.cfg_limits, Boolean(j.running), j.market_data || {});
         }
 
         renderOpenPositions(j.open_positions || [], j.market_data || {});
@@ -4143,8 +4170,9 @@
     function updateCountdown() {
       const el = document.getElementById("hdrCountdown");
       let remSec = null;
-      if (STATE.copilot?.close_time) {
-        const ms = Date.parse(STATE.copilot.close_time) - Date.now();
+      const closeCand = STATE.live?.analysis?.close_time || STATE.live?.market_data?.close_time || STATE.copilot?.close_time || null;
+      if (closeCand) {
+        const ms = Date.parse(closeCand) - Date.now();
         if (Number.isFinite(ms) && ms > 0) remSec = Math.floor(ms / 1000);
       }
       if (remSec === null) {
@@ -4155,6 +4183,9 @@
       const s = remSec % 60;
       el.textContent = `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
       el.className = "font-mono text-xs sm:text-sm font-bold tabular-nums " + (remSec <= 90 ? "text-amber-400" : "text-sky-400");
+      if (STATE.lastGateWindowLimits) {
+        updateGateWindowLive(STATE.live?.analysis, STATE.lastGateWindowLimits, STATE.live?.market_data);
+      }
     }
 
     // ================= BOOTSTRAP =================

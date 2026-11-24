@@ -853,9 +853,18 @@ export class TradingBot {
     if (noBid !== null && yesAsk === null) yesAsk = 100 - noBid;
     if (yesBid !== null && noAsk === null) noAsk = 100 - yesBid;
 
+    const closeIso = new Date(closeMs).toISOString();
     const spreadTxt = yesAsk !== null && yesBid !== null ? ` | Spread: ${Math.max(0, yesAsk - yesBid)}¢` : "";
     this.lastMarketInfo = `${ticker} | Falta: ${minutesLeft.toFixed(1)}m | YES Ask: ${yesAsk}¢ (Bid ${yesBid}¢) | NO Ask: ${noAsk}¢ (Bid ${noBid}¢)${spreadTxt}`;
-    this.lastMarketData = { ticker, minutes_left: Number(minutesLeft.toFixed(2)), yes_ask: yesAsk, no_ask: noAsk, yes_bid: yesBid, no_bid: noBid };
+    this.lastMarketData = {
+      ticker,
+      close_time: closeIso,
+      minutes_left: Number(minutesLeft.toFixed(2)),
+      yes_ask: yesAsk,
+      no_ask: noAsk,
+      yes_bid: yesBid,
+      no_bid: noBid,
+    };
 
     await Promise.all([
       this.syncExternalPositions(client, cfg, ticker),
@@ -882,7 +891,16 @@ export class TradingBot {
       remaining_daily_usd: remainingDaily,
       open_position: this.openPositions[ticker] || null,
     });
-    this.lastAnalysis = analysis;
+    const liveMinutesLeftAfterAnalysis = Number(Math.max(0, (closeMs - Date.now()) / 60_000).toFixed(2));
+    this.lastAnalysis = {
+      ...analysis,
+      minutes_left: liveMinutesLeftAfterAnalysis,
+      close_time: closeIso,
+      yes_ask: yesAsk,
+      no_ask: noAsk,
+      yes_bid: yesBid,
+      no_bid: noBid,
+    };
 
     // Evaluate optimal strategy profile for the current real-time market regime
     const spreadCents =

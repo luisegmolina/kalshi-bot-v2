@@ -1168,20 +1168,57 @@ app.post("/api/bot/auto-profile", async (req, res) => {
 const PREVIEW_ANALYSIS_CACHE = new Map<string, { ts: number; data: any }>();
 
 async function getLiveAnalysisSnapshot(uid: number, cfg: BotConfig, b: ReturnType<typeof botManager.getBot>) {
-  if (b.running && b.lastAnalysis) return b.lastAnalysis;
+  const now = Date.now();
+  if (b.running && b.lastAnalysis) {
+    const closeMsCandidate =
+      b.activeMarketCache?.closeMs && b.activeMarketCache.closeMs > now
+        ? b.activeMarketCache.closeMs
+        : Date.parse(String(b.lastAnalysis.close_time || b.lastMarketData?.close_time || ""));
+    let liveMinutesLeft = Number(b.lastAnalysis.minutes_left ?? b.lastMarketData?.minutes_left ?? 0);
+    let liveCloseTime: string | null = b.lastAnalysis.close_time || b.lastMarketData?.close_time || null;
+    if (Number.isFinite(closeMsCandidate) && closeMsCandidate > now) {
+      liveMinutesLeft = Number(((closeMsCandidate - now) / 60_000).toFixed(2));
+      liveCloseTime = new Date(closeMsCandidate).toISOString();
+    }
+    return {
+      ...b.lastAnalysis,
+      minutes_left: liveMinutesLeft,
+      close_time: liveCloseTime,
+      yes_ask: b.lastAnalysis.yes_ask ?? b.lastMarketData?.yes_ask ?? null,
+      no_ask: b.lastAnalysis.no_ask ?? b.lastMarketData?.no_ask ?? null,
+      yes_bid: b.lastAnalysis.yes_bid ?? b.lastMarketData?.yes_bid ?? null,
+      no_bid: b.lastAnalysis.no_bid ?? b.lastMarketData?.no_bid ?? null,
+    };
+  }
   const series = (cfg.series_ticker || "KXBTC15M").trim().toUpperCase();
   const cacheKey = `${uid}::${series}::${cfg.strategy_mode}::${cfg.prob_model}::${cfg.min_edge_cents}`;
-  const now = Date.now();
   const cached = PREVIEW_ANALYSIS_CACHE.get(cacheKey);
-  if (cached && now - cached.ts < 6000) return cached.data;
+  if (cached && now - cached.ts < 6000) {
+    const cachedCloseMs = Date.parse(String(cached.data?.close_time || ""));
+    if (Number.isFinite(cachedCloseMs) && cachedCloseMs > now) {
+      return { ...cached.data, minutes_left: Number(((cachedCloseMs - now) / 60_000).toFixed(2)) };
+    }
+    return cached.data;
+  }
 
   try {
     const cop = COPILOT_CACHE.get(uid)?.data;
     const snap = cop && cop.series === series ? cop : await fetchPublicKalshiSnapshot(series);
-    let minutesLeft = 7.5;
+    let minutesLeft = 0;
+    let closeIso: string | null = null;
     if (snap?.close_time) {
-      const remMs = Date.parse(snap.close_time) - now;
-      if (Number.isFinite(remMs) && remMs > 0) minutesLeft = Number((remMs / 60_000).toFixed(2));
+      const closeMs = Date.parse(snap.close_time);
+      const remMs = closeMs - now;
+      if (Number.isFinite(remMs) && remMs > 0) {
+        minutesLeft = Number((remMs / 60_000).toFixed(2));
+        closeIso = new Date(closeMs).toISOString();
+      }
+    }
+    if (!closeIso) {
+      const dNow = new Date(now);
+      const remSec = 900 - ((dNow.getMinutes() % 15) * 60 + dNow.getSeconds());
+      minutesLeft = Number((remSec / 60).toFixed(2));
+      closeIso = new Date(now + remSec * 1000).toISOString();
     }
     const previewCfg: BotConfig = {
       ...cfg,
@@ -1206,6 +1243,7 @@ async function getLiveAnalysisSnapshot(uid: number, cfg: BotConfig, b: ReturnTyp
     const out = {
       ...analysis,
       minutes_left: minutesLeft,
+      close_time: closeIso,
       yes_ask: snap?.yes_ask ?? null,
       no_ask: snap?.no_ask ?? null,
       yes_bid: snap?.yes_bid ?? null,
@@ -1231,6 +1269,16 @@ app.get("/api/live", async (req, res) => {
       : liveAnalysis
       ? buildAutoProfileDecisionFromAnalysis(liveAnalysis, b.lastBalance)
       : null;
+  const stratCur = cfg.strategy_mode || "pro_context";
+  let effMinLeft = Number(cfg.min_minutes_left ?? 2);
+  let effMaxLeft = Number(cfg.max_minutes_left ?? 12.5);
+  if (stratCur === "smart_15m_automaton") {
+    effMinLeft = Math.min(effMinLeft, 1.0);
+    effMaxLeft = Math.max(effMaxLeft, 14.5);
+  } else if (stratCur === "endgame_safe") {
+    effMinLeft = Math.max(0.3, Number(cfg.min_minutes_left ?? 0.45));
+    effMaxLeft = Math.min(2.5, Math.max(0.95, Number(cfg.max_minutes_left ?? 1.5)));
+  }
   res.json({
     running: b.running,
     balance: b.lastBalance,
@@ -1266,13 +1314,14 @@ app.get("/api/live", async (req, res) => {
     cfg_limits: {
       min_edge_cents: Number(cfg.min_edge_cents ?? 6),
       max_spread_cents: Number(cfg.max_spread_cents ?? 5),
-      min_minutes_left: Number(cfg.min_minutes_left ?? 2),
-      max_minutes_left: Number(cfg.max_minutes_left ?? 12.5),
+      min_minutes_left: effMinLeft,
+      max_minutes_left: effMaxLeft,
       min_atr_pct: Number(cfg.min_atr_pct ?? 0.04),
       max_atr_pct: Number(cfg.max_atr_pct ?? 0.38),
       min_price_cents: Number(cfg.min_price_cents ?? 22),
       max_price_cents: Number(cfg.max_price_cents ?? 78),
       max_daily_spend_usd: Number(cfg.max_daily_spend_usd ?? 100),
+      contracts_per_trade: Number(cfg.contracts_per_trade ?? 1),
     },
   });
 });

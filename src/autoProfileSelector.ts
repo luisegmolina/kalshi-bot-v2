@@ -151,11 +151,22 @@ export function selectBestProfileForMarket(snapshot: AutoProfileMarketSnapshot):
   const isRange = regimeRaw.includes("RANGO") || regimeRaw.includes("CHOP") || regimeRaw.includes("LATERAL");
   const rawMacro = num(snapshot.macro_60m_score, 0);
   // marketAnalyzer emits macro_60m_score in [-100, +100]; also support legacy [-3, +3] callers cleanly
-  const macroScore = Math.round(
+  const macroLabel = String(snapshot.macro_60m_label || "").trim().toUpperCase();
+  const normalizedMacroMag = Math.round(
     Math.abs(rawMacro) > 0 && Math.abs(rawMacro) <= 3
-      ? clamp((rawMacro / 3) * 100, -100, 100)
-      : clamp(rawMacro, -100, 100)
+      ? clamp((Math.abs(rawMacro) / 3) * 100, 0, 100)
+      : clamp(Math.abs(rawMacro), 0, 100)
   );
+  let macroScore: number;
+  if (macroLabel.includes("BAJ") || macroLabel.includes("BEAR")) {
+    macroScore = -normalizedMacroMag;
+  } else if (macroLabel.includes("ALC") || macroLabel.includes("BULL")) {
+    macroScore = normalizedMacroMag;
+  } else if (macroLabel.includes("INDEC") || macroLabel.includes("NEUT")) {
+    macroScore = 0;
+  } else {
+    macroScore = rawMacro < 0 ? -normalizedMacroMag : normalizedMacroMag;
+  }
   const absMacro = Math.abs(macroScore);
   const strongMacro = absMacro >= 60;
   const modMacro = absMacro >= 30;
