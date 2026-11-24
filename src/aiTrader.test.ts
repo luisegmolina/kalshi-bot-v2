@@ -1,9 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { ThinkingLevel } from "@google/genai";
 import {
+  AI_FALLBACK_MODEL_NAME,
+  AI_MODEL_NAME,
   buildMarketPrompt,
+  buildRetryPlan,
+  classifyGeminiHttpStatus,
   clearAiCache,
   formatGeminiErrorMessage,
+  generateStructuredJsonWithRetry,
+  getThinkingLevelForModel,
+  isModelInCooldown,
+  resetAiModelHealth,
   runGeminiMarketPrediction,
   validateAiDecision,
   type AiMarketContext,
@@ -98,6 +107,7 @@ test("validateAiDecision clamps extreme AI output and blocks trade when target m
 
 test("runGeminiMarketPrediction fails explicitly when GEMINI_API_KEY is missing", async () => {
   clearAiCache();
+  resetAiModelHealth();
   const prev = process.env.GEMINI_API_KEY;
   delete process.env.GEMINI_API_KEY;
   try {
@@ -107,14 +117,79 @@ test("runGeminiMarketPrediction fails explicitly when GEMINI_API_KEY is missing"
   }
 });
 
-test("formatGeminiErrorMessage formats 503 high-demand spikes and generic JSON error payloads cleanly", () => {
+test("formatGeminiErrorMessage and classifyGeminiHttpStatus handle 503, 429, 400, and timeout cleanly", () => {
   const highDemand = new Error(
     '{"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}'
   );
   assert.ok(formatGeminiErrorMessage(highDemand).includes("alta demanda temporal (503)"));
+  assert.equal(classifyGeminiHttpStatus(highDemand), 503);
+
+  const quota = new Error('{"error":{"code":429,"message":"Quota exceeded","status":"RESOURCE_EXHAUSTED"}}');
+  assert.equal(classifyGeminiHttpStatus(quota), 429);
 
   const invalidArg = new Error(
     '{"error":{"code":400,"message":"Invalid schema argument.","status":"INVALID_ARGUMENT"}}'
   );
   assert.equal(formatGeminiErrorMessage(invalidArg), "Gemini (400 INVALID_ARGUMENT): Invalid schema argument.");
+  assert.equal(classifyGeminiHttpStatus(new Error("GEMINI_API_KEY no está configurada")), 400);
+});
+
+test("generateStructuredJsonWithRetry fails over immediately on 503 and puts overloaded primary on cooldown", async () => {
+  resetAiModelHealth();
+  const calls: Array<{ model: string; thinkingLevel: unknown }> = [];
+  const delays: number[] = [];
+  let now = 1_000_000;
+
+  const res = await generateStructuredJsonWithRetry(null, "test prompt", {}, {
+    now: () => now,
+    sleep: async (ms) => {
+      delays.push(ms);
+    },
+    invoker: async ({ model, config }) => {
+      calls.push({ model, thinkingLevel: config.thinkingConfig?.thinkingLevel });
+      if (model === AI_MODEL_NAME) {
+        throw new Error('{"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}');
+      }
+      return { text: '{"decision":"wait"}' };
+    },
+  });
+
+  // Attempt 1 hit primary (LOW), immediately failed over with 0ms delay to flash-lite (MINIMAL)
+  assert.equal(res.modelUsed, AI_FALLBACK_MODEL_NAME);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].model, AI_MODEL_NAME);
+  assert.equal(calls[0].thinkingLevel, ThinkingLevel.LOW);
+  assert.equal(calls[1].model, AI_FALLBACK_MODEL_NAME);
+  assert.equal(calls[1].thinkingLevel, ThinkingLevel.MINIMAL);
+  assert.deepEqual(delays, []);
+  assert.equal(isModelInCooldown(AI_MODEL_NAME, now), true);
+
+  // Subsequent call within cooldown routes straight to flash-lite first!
+  const nextPlan = buildRetryPlan(now + 10_000);
+  assert.equal(nextPlan[0].model, AI_FALLBACK_MODEL_NAME);
+  assert.equal(getThinkingLevelForModel(AI_FALLBACK_MODEL_NAME), ThinkingLevel.MINIMAL);
+
+  // After cooldown expires (>90s), primary is tried first again
+  const recoveredPlan = buildRetryPlan(now + 95_000);
+  assert.equal(recoveredPlan[0].model, AI_MODEL_NAME);
+  resetAiModelHealth();
+});
+
+test("generateStructuredJsonWithRetry skips repeated calls to a 429 rate-limited model", async () => {
+  resetAiModelHealth();
+  const attempted: string[] = [];
+  await assert.rejects(
+    () =>
+      generateStructuredJsonWithRetry(null, "test", {}, {
+        sleep: async () => {},
+        invoker: async ({ model }) => {
+          attempted.push(model);
+          throw new Error('{"error":{"code":429,"message":"Quota exceeded","status":"RESOURCE_EXHAUSTED"}}');
+        },
+      }),
+    /cuota temporal/i
+  );
+  // Must try primary once and fallback once (2 calls total, never 5+!)
+  assert.deepEqual(attempted, [AI_MODEL_NAME, AI_FALLBACK_MODEL_NAME]);
+  resetAiModelHealth();
 });

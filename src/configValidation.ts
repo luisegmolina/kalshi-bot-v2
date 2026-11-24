@@ -1,0 +1,187 @@
+import type { BotConfig } from "./database.js";
+import { VALID_PROB_MODELS } from "./probModels.js";
+
+export const VALID_SERIES_TICKERS = new Set<string>([
+  "KXBTC15M",
+  "KXETH15M",
+  "KXSOL15M",
+  "KXXRP15M",
+]);
+
+export const VALID_STRATEGY_MODES = new Set<string>([
+  "ai_quant_hybrid",
+  "pro_context",
+  "pro_quant",
+  "round_winner",
+  "smart_15m_automaton",
+  "endgame_safe",
+  "chop_reversion",
+  "copilot_manual",
+  "ai_gemini",
+  "auto_hybrid",
+  "auto_trend",
+  "auto_reversion",
+  "manual",
+]);
+
+export interface ConfigValidationInput {
+  series_ticker: string;
+  strategy_mode: string;
+  min_price_cents: number;
+  max_price_cents: number;
+  min_minutes_left: number;
+  max_minutes_left: number;
+  contracts_per_trade: number;
+  poll_interval_sec: number;
+  max_daily_spend_usd: number;
+  max_trades_per_market: number;
+  kelly_fraction: number;
+  rsi_oversold: number;
+  rsi_overbought: number;
+  trade_start_hour: number;
+  trade_end_hour: number;
+  tp_cents: number;
+  sl_cents: number;
+  min_edge_cents: number;
+  max_spread_cents: number;
+  min_atr_pct: number;
+  max_atr_pct: number;
+  maker_timeout_sec: number;
+  reentry_cooldown_sec: number;
+  max_daily_loss_usd: number;
+  max_daily_profit_usd: number;
+  ai_min_confidence: number;
+}
+
+/**
+ * Validates core bot trading parameters before saving to disk.
+ * Returns null if valid, or a user-facing Spanish error string if invalid.
+ */
+export function validateBotConfigInput(v: ConfigValidationInput): string | null {
+  const seriesUpper = String(v.series_ticker || "").trim().toUpperCase();
+  if (!VALID_SERIES_TICKERS.has(seriesUpper)) {
+    return "Serie 15m inválida (solo KXBTC15M, KXETH15M, KXSOL15M o KXXRP15M).";
+  }
+  if (!VALID_STRATEGY_MODES.has(v.strategy_mode)) {
+    return "Estrategia inválida.";
+  }
+  if (!(1 <= v.min_price_cents && v.min_price_cents < v.max_price_cents && v.max_price_cents <= 99)) {
+    return "Rango de precios inválido (requiere 1 <= mín < máx <= 99).";
+  }
+  if (!(0.0 <= v.min_minutes_left && v.min_minutes_left < v.max_minutes_left && v.max_minutes_left <= 15.0)) {
+    return "Ventana de minutos inválida (requiere 0 <= mín < máx <= 15).";
+  }
+  if (!(1 <= v.contracts_per_trade && v.contracts_per_trade <= 100)) {
+    return "Contratos base fuera de rango (1 a 100).";
+  }
+  if (!Number.isFinite(v.poll_interval_sec) || v.poll_interval_sec < 1 || v.poll_interval_sec > 300) {
+    return "Intervalo de escaneo inválido (1 a 300s).";
+  }
+  if (!Number.isFinite(v.max_daily_spend_usd) || v.max_daily_spend_usd < 0 || !(1 <= v.max_trades_per_market && v.max_trades_per_market <= 10)) {
+    return "Límite diario o máximo de trades por mercado inválido.";
+  }
+  if (!(0.05 <= v.kelly_fraction && v.kelly_fraction <= 0.5) || !(v.rsi_oversold < v.rsi_overbought)) {
+    return "Fracción Kelly (0.05–0.50) o umbrales RSI inválidos.";
+  }
+  if (!(0 <= v.trade_start_hour && v.trade_start_hour <= 23 && 0 <= v.trade_end_hour && v.trade_end_hour <= 23)) {
+    return "Horario local inválido (0 a 23).";
+  }
+  if (!(0 <= v.tp_cents && v.tp_cents <= 90 && 0 <= v.sl_cents && v.sl_cents <= 90)) {
+    return "TP/SL fuera de rango (0 a 90¢).";
+  }
+  if (!(1 <= v.min_edge_cents && v.min_edge_cents <= 40 && 1 <= v.max_spread_cents && v.max_spread_cents <= 30)) {
+    return "Edge mínimo (1–40¢) o Spread máximo (1–30¢) inválido.";
+  }
+  if (!(0.005 <= v.min_atr_pct && v.min_atr_pct <= 2.0) || !(0.0 <= v.max_atr_pct && v.max_atr_pct <= 5.0)) {
+    return "Rango de ATR inválido.";
+  }
+  if (v.max_atr_pct > 0 && v.min_atr_pct > v.max_atr_pct) {
+    return "ATR mínimo no puede ser mayor que ATR máximo.";
+  }
+  if (!(4 <= v.maker_timeout_sec && v.maker_timeout_sec <= 30 && 0 <= v.reentry_cooldown_sec && v.reentry_cooldown_sec <= 900)) {
+    return "Timeout Maker (4–30s) o Cooldown (0–900s) inválido.";
+  }
+  if (!Number.isFinite(v.max_daily_loss_usd) || v.max_daily_loss_usd < 0 || !Number.isFinite(v.max_daily_profit_usd) || v.max_daily_profit_usd < 0) {
+    return "Límites diarios de ganancia/pérdida inválidos.";
+  }
+  if (!Number.isFinite(v.ai_min_confidence) || v.ai_min_confidence < 40 || v.ai_min_confidence > 95) {
+    return "Confianza mínima IA fuera de rango (40 a 95%).";
+  }
+  return null;
+}
+
+function clamp(n: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, n));
+}
+
+/**
+ * Merges and sanitizes raw custom-preset parameters on top of currentCfg so applying
+ * a saved custom preset can never inject invalid or out-of-range values into BotConfig.
+ */
+export function sanitizeCustomPresetSettings(
+  currentCfg: BotConfig,
+  rawSettings: Record<string, any>
+): Partial<BotConfig> {
+  const merged: Partial<BotConfig> = { ...currentCfg };
+  const num = (k: keyof BotConfig, fallback: number): number => {
+    const v = rawSettings[k];
+    if (v === undefined || v === null || v === "") return fallback;
+    const parsed = Number(v);
+    return Number.isFinite(parsed) ? parsed : fallback;
+  };
+
+  const rsiOs = clamp(num("rsi_oversold", currentCfg.rsi_oversold), 5, 49);
+  const rsiOb = clamp(num("rsi_overbought", currentCfg.rsi_overbought), Math.max(51, rsiOs + 2), 95);
+  const minPx = Math.trunc(clamp(num("min_price_cents", currentCfg.min_price_cents), 1, 98));
+  const maxPx = Math.trunc(clamp(num("max_price_cents", currentCfg.max_price_cents), minPx + 1, 99));
+  const minMin = clamp(num("min_minutes_left", currentCfg.min_minutes_left), 0, 14.5);
+  const maxMin = clamp(num("max_minutes_left", currentCfg.max_minutes_left), Math.min(15, minMin + 0.5), 15);
+  const minAtr = clamp(num("min_atr_pct", currentCfg.min_atr_pct), 0.005, 2.0);
+  const rawMaxAtr = clamp(num("max_atr_pct", currentCfg.max_atr_pct), 0, 5.0);
+  const maxAtr = rawMaxAtr > 0 && rawMaxAtr < minAtr ? minAtr : rawMaxAtr;
+
+  merged.rsi_oversold = rsiOs;
+  merged.rsi_overbought = rsiOb;
+  merged.min_price_cents = minPx;
+  merged.max_price_cents = maxPx;
+  merged.min_minutes_left = minMin;
+  merged.max_minutes_left = maxMin;
+  merged.contracts_per_trade = Math.trunc(clamp(num("contracts_per_trade", currentCfg.contracts_per_trade), 1, 100));
+  merged.max_daily_spend_usd = Math.max(0, num("max_daily_spend_usd", currentCfg.max_daily_spend_usd));
+  merged.max_trades_per_market = Math.trunc(clamp(num("max_trades_per_market", currentCfg.max_trades_per_market), 1, 10));
+  merged.poll_interval_sec = Math.trunc(clamp(num("poll_interval_sec", currentCfg.poll_interval_sec), 1, 300));
+  merged.tp_cents = Math.trunc(clamp(num("tp_cents", currentCfg.tp_cents), 0, 90));
+  merged.sl_cents = Math.trunc(clamp(num("sl_cents", currentCfg.sl_cents), 0, 90));
+  merged.min_edge_cents = clamp(num("min_edge_cents", currentCfg.min_edge_cents), 1, 40);
+  merged.max_spread_cents = Math.trunc(clamp(num("max_spread_cents", currentCfg.max_spread_cents), 1, 30));
+  merged.use_kelly = num("use_kelly", currentCfg.use_kelly) ? 1 : 0;
+  merged.kelly_fraction = clamp(num("kelly_fraction", currentCfg.kelly_fraction), 0.05, 0.5);
+  merged.min_atr_pct = minAtr;
+  merged.max_atr_pct = maxAtr;
+  merged.max_daily_loss_usd = Math.max(0, num("max_daily_loss_usd", currentCfg.max_daily_loss_usd));
+  merged.max_daily_profit_usd = Math.max(0, num("max_daily_profit_usd", currentCfg.max_daily_profit_usd));
+  merged.reentry_cooldown_sec = Math.trunc(clamp(num("reentry_cooldown_sec", currentCfg.reentry_cooldown_sec), 0, 900));
+  merged.maker_entry = num("maker_entry", currentCfg.maker_entry) ? 1 : 0;
+  merged.maker_timeout_sec = Math.trunc(clamp(num("maker_timeout_sec", currentCfg.maker_timeout_sec), 4, 30));
+  merged.trade_start_hour = Math.trunc(clamp(num("trade_start_hour", currentCfg.trade_start_hour), 0, 23));
+  merged.trade_end_hour = Math.trunc(clamp(num("trade_end_hour", currentCfg.trade_end_hour), 0, 23));
+  merged.ai_min_confidence = Math.trunc(clamp(num("ai_min_confidence", currentCfg.ai_min_confidence), 40, 95));
+
+  if (rawSettings.series_ticker) {
+    const s = String(rawSettings.series_ticker).trim().toUpperCase();
+    if (VALID_SERIES_TICKERS.has(s)) merged.series_ticker = s;
+  }
+  if (rawSettings.strategy_mode) {
+    const st = String(rawSettings.strategy_mode).trim();
+    if (VALID_STRATEGY_MODES.has(st)) merged.strategy_mode = st;
+  }
+  const pmCandidate = String(rawSettings.prob_model || "");
+  if (pmCandidate && VALID_PROB_MODELS.has(pmCandidate as any)) {
+    merged.prob_model = pmCandidate;
+  }
+  if (rawSettings.side === "yes" || rawSettings.side === "no") {
+    merged.side = rawSettings.side;
+  }
+
+  return merged;
+}

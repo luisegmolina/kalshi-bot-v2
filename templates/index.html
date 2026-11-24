@@ -276,7 +276,7 @@
               {% if balance != none %}${{ "%.2f" | format(balance) }}{% else %}--{% endif %}
             </div>
           </div>
-          <div class="hidden sm:block text-right border-l border-white/[0.08] pl-3.5">
+          <div class="hidden sm:block text-right border-l border-white/[0.08] pl-3.5" title="Solo cuenta pérdidas netas realizadas hoy (no el capital invertido)">
             <div class="text-[10px] font-mono uppercase tracking-wider text-slate-500">Gasto Hoy</div>
             <div id="hdrDailySpend" class="font-mono text-sm font-semibold text-slate-300 tabular-nums">
               ${{ "%.2f" | format(today_spend) }} <span class="text-slate-500 text-xs">/ ${{ "%.0f" | format(cfg.max_daily_spend_usd) }}</span>
@@ -414,18 +414,18 @@
 
               <!-- Live Market Prices (YES / NO) -->
               <div class="grid grid-cols-2 gap-2.5 text-center">
-                <div class="rounded-lg bg-[#090D16] border border-white/[0.07] py-2.5 px-3">
+                <div class="rounded-lg bg-[#090D16] border border-white/[0.07] py-2.5 px-2.5">
                   <div class="text-[10px] font-mono uppercase tracking-wider text-emerald-400">YES (Sube)</div>
-                  <div class="mt-1 flex items-baseline justify-center gap-2 font-mono tabular-nums">
-                    <span class="text-[11px] text-slate-400">Bid <strong id="qYesBid" class="text-slate-200">--</strong>¢</span>
-                    <span class="text-base font-bold text-emerald-400">Ask <span id="qYesAsk">--</span>¢</span>
+                  <div class="mt-1 flex items-baseline justify-center gap-1.5 font-mono tabular-nums whitespace-nowrap">
+                    <span class="text-[11px] text-slate-400 whitespace-nowrap">Bid <strong id="qYesBid" class="text-slate-200">--</strong>¢</span>
+                    <span class="text-sm sm:text-base font-bold text-emerald-400 whitespace-nowrap">Ask <span id="qYesAsk">--</span>¢</span>
                   </div>
                 </div>
-                <div class="rounded-lg bg-[#090D16] border border-white/[0.07] py-2.5 px-3">
+                <div class="rounded-lg bg-[#090D16] border border-white/[0.07] py-2.5 px-2.5">
                   <div class="text-[10px] font-mono uppercase tracking-wider text-rose-400">NO (Baja)</div>
-                  <div class="mt-1 flex items-baseline justify-center gap-2 font-mono tabular-nums">
-                    <span class="text-[11px] text-slate-400">Bid <strong id="qNoBid" class="text-slate-200">--</strong>¢</span>
-                    <span class="text-base font-bold text-rose-400">Ask <span id="qNoAsk">--</span>¢</span>
+                  <div class="mt-1 flex items-baseline justify-center gap-1.5 font-mono tabular-nums whitespace-nowrap">
+                    <span class="text-[11px] text-slate-400 whitespace-nowrap">Bid <strong id="qNoBid" class="text-slate-200">--</strong>¢</span>
+                    <span class="text-sm sm:text-base font-bold text-rose-400 whitespace-nowrap">Ask <span id="qNoAsk">--</span>¢</span>
                   </div>
                 </div>
               </div>
@@ -1262,7 +1262,7 @@
                   <input type="number" name="max_trades_per_market" id="cfg_max_trades_per_market" min="1" max="10" value="{{ cfg.max_trades_per_market }}" class="field font-mono tabular-nums" />
                 </div>
 
-                <div>
+                <div title="Tope de pérdida neta diaria realizada (no cuenta capital invertido)">
                   <label class="block text-[11px] text-slate-400 mb-1">Gasto Diario Máx ($)</label>
                   <input type="number" step="1" name="max_daily_spend_usd" id="cfg_max_daily_spend_usd" min="0" value="{{ cfg.max_daily_spend_usd }}" class="field font-mono tabular-nums" />
                 </div>
@@ -1439,8 +1439,14 @@
         } catch {}
       }
       const lower = s.toLowerCase();
-      if (lower.includes("503") || lower.includes("high demand") || lower.includes("unavailable")) {
+      if (lower.includes("429") || lower.includes("resource_exhausted") || lower.includes("cuota")) {
+        return tr("Límite de cuota temporal alcanzado en Gemini (429). Espera unos segundos o revisa tu plan de API.", "Temporary Gemini quota limit reached (429). Wait a few seconds or check your API plan.");
+      }
+      if (lower.includes("503") || lower.includes("high demand") || lower.includes("unavailable") || lower.includes("overloaded")) {
         return tr("El servicio IA está saturado temporalmente (503). Reintenta en unos segundos.", "AI service is temporarily busy (503). Please retry in a few seconds.");
+      }
+      if (lower.includes("timeout") || lower.includes("timed out")) {
+        return tr("Gemini tardó demasiado en responder (timeout temporal). Reintenta en unos segundos.", "Gemini timed out temporarily. Please retry in a few seconds.");
       }
       if (lower.includes("insufficient_balance") || lower.includes("insufficient funds")) {
         return tr("Saldo insuficiente en tu cuenta Kalshi para ejecutar esta orden.", "Insufficient balance in your Kalshi account for this order.");
@@ -1959,8 +1965,10 @@
       "Alertas": "Alerts",
       "Alertas ON": "Alerts ON",
       "Saldo Kalshi": "Kalshi Balance",
-      "Gasto Hoy": "Spent Today",
+      "Gasto Hoy": "Loss Today",
       "Latencia API": "API Latency",
+      "YES (Sube)": "YES (Up)",
+      "NO (Baja)": "NO (Down)",
       "Mando": "Command",
       "Estrategias": "Strategies",
       "Analítica": "Analytics",
@@ -1973,13 +1981,28 @@
       "Edge Cuantitativo": "Quant Edge",
       "Régimen / Macro 60m": "Regime / 60m Macro",
       "Confluencia": "Confluence",
+      "Ejecución Rápida Kalshi": "Kalshi Quick Execution",
       "Ejecución Directa Kalshi V2": "Direct Kalshi V2 Execution",
+      "Ruta directa V2 · 1-RTT Limit / 2-RTT IOC": "Direct V2 Route · 1-RTT Limit / 2-RTT IOC",
+      "Listo": "Ready",
+      "Operación": "Trading",
+      "Mercado 15 Min": "15m Market",
+      "Bot Autónomo": "Autonomous Bot",
+      "Mercado 15m en Tiempo Real": "Real-Time 15m Market",
+      "Strike Kalshi": "Kalshi Strike",
+      "Inicia el bot o consulta el Cerebro IA Gemini para evaluar la ronda activa de 15 minutos.": "Start the bot or query the Gemini AI Brain to evaluate the active 15-minute round.",
       "Comprar": "Buy",
       "Vender": "Sell",
       "Tipo de Orden": "Order Type",
       "IOC (Inmediata)": "IOC (Immediate)",
+      "Limit Maker (Libro)": "Limit Maker (Book)",
       "Limit Maker (Post-Only)": "Limit Maker (Post-Only)",
+      "Limit Maker (1.75% fee)": "Limit Maker (1.75% fee)",
       "Precio ¢": "Price ¢",
+      "Precio Límite (¢)": "Limit Price (¢)",
+      "Precio:": "Price:",
+      "Cant:": "Qty:",
+      "Cant": "Qty",
       "Contratos": "Contracts",
       "Auto-TP (+¢)": "Auto-TP (+¢)",
       "Comprar YES": "Buy YES",
@@ -1992,6 +2015,8 @@
       "ESCANEO EN VIVO": "LIVE SCAN",
       "BOT ACTIVO": "BOT ACTIVE",
       "EVALUANDO...": "EVALUATING...",
+      "Fair Modelo YES:": "Model Fair YES:",
+      "Mercado Ask YES:": "Market Ask YES:",
       "Probabilidad Justa Modelo": "Model Fair Probability",
       "Precio Ask Kalshi": "Kalshi Ask Price",
       "Calculando ventaja neta tras fees...": "Computing net edge after fees...",
@@ -2007,16 +2032,23 @@
       "Media": "Mid",
       "Banda Sup 100%": "Upper Band 100%",
       "Volumen Relativo": "Relative Volume",
+      "Analizando mercado...": "Analyzing market...",
+      "Evalúa régimen, ATR, spread, tendencia 60m y fase de ronda para elegir el mejor perfil.": "Evaluates regime, ATR, spread, 60m trend, and round phase to pick the best profile.",
       "Cerebro IA Gemini & Consenso 5 Modelos": "Gemini AI Brain & 5-Model Consensus",
+      "Modelo probabilístico activo:": "Active probability model:",
       "Analizar IA": "Analyze AI",
       "Ejecutar IA": "Execute AI",
       "SIN ANÁLISIS": "NO ANALYSIS",
+      "Pulsa": "Click",
+      "para que Gemini evalúe el consenso de los 5 modelos cuantitativos, microestructura y momentum de la ronda de 15m.": "for Gemini to evaluate the 5-model consensus, microstructure, and 15m round momentum.",
       "Comparativa 5 Modelos P(YES) vs Mercado": "5-Model P(YES) vs Market Comparison",
       "Actualizar": "Refresh",
       "Posiciones Abiertas": "Open Positions",
       "Edita el Take Profit Maker in-place (1 RTT) o cierra al instante": "Edit Take Profit Maker in-place (1 RTT) or close immediately",
       "Sin posiciones abiertas en este momento.": "No open positions right now.",
       "Órdenes en Libro (Resting)": "Resting Orders",
+      "Actualiza precio/cantidad vía": "Update price/qty via",
+      "o cancela con ruteo de shard": "or cancel with shard routing",
       "Cancelar Todas": "Cancel All",
       "Sin órdenes resting pendientes en Kalshi.": "No pending resting orders on Kalshi.",
       "Optimizador Automático Gemini": "Gemini Auto Optimizer",
@@ -2031,12 +2063,21 @@
       "+ Guardar Actual": "+ Save Current",
       "Activar Ahora": "Activate Now",
       "Editar": "Edit",
+      "Ideal:": "Best for:",
+      "Edge / Spr": "Edge / Spr",
       "Modelo": "Model",
       "Rango ¢": "Range ¢",
       "Ventana": "Window",
       "Entrada": "Entry",
       "Backtest Empírico Real (Velas 1m en Vivo)": "Real Empirical Backtest (Live 1m Candles)",
       "Simula los 9 perfiles con fees exactos de Kalshi (Taker 7% / Maker 1.75%), spread realista y protección BE/Trail.": "Simulates all 9 profiles with exact Kalshi fees (7% Taker / 1.75% Maker), realistic spreads, and BE/Trail protection.",
+      "12 horas": "12 hours",
+      "24 horas": "24 hours",
+      "48 horas": "48 hours",
+      "1 contrato": "1 contract",
+      "2 contratos": "2 contracts",
+      "5 contratos": "5 contracts",
+      "Pulsa \"Correr Backtest\" para evaluar todos los perfiles sobre datos reales recientes.": "Click \"Run Backtest\" to evaluate all profiles on recent live data.",
       "Correr Backtest": "Run Backtest",
       "Perfil": "Profile",
       "PnL Neto": "Net PnL",
@@ -2044,6 +2085,10 @@
       "Sin resultados de backtest todavía.": "No backtest results yet.",
       "PnL Neto Realizado": "Realized Net PnL",
       "Racha Máx. Pérdidas": "Max Loss Streak",
+      "0 operaciones cerradas": "0 closed trades",
+      "Expectativa $0.00/trade": "Expectancy $0.00/trade",
+      "0 pérdidas seg.": "0 consecutive losses",
+      "Hoy: $0.00": "Today: $0.00",
       "Curva de Equity Realizada (30 días)": "Realized Equity Curve (30 Days)",
       "Refrescar": "Refresh",
       "Rendimiento por Tipo de Salida": "Performance by Exit Type",
@@ -2063,17 +2108,35 @@
       "Tus claves privadas se cifran en el servidor y nunca se exponen al navegador.": "Your private keys are encrypted on the server and never exposed to the browser.",
       "Probar Conexión": "Test Connection",
       "Entorno Kalshi": "Kalshi Environment",
+      "DEMO (Práctica / Paper)": "DEMO (Practice / Paper)",
+      "LIVE (Dinero Real)": "LIVE (Real Money)",
+      "LIVE (Dinero Real — Bloqueado en servidor)": "LIVE (Real Money — Server locked)",
       "Clave Privada PEM (dejar vacío para mantener la guardada)": "Private PEM Key (leave empty to keep existing)",
       "2. Motor Autónomo, Estrategia e Inteligencia Artificial": "2. Autonomous Engine, Strategy & AI",
       "Configura el cerebro principal del bot de 15 minutos y la velocidad de escaneo.": "Configure the core 15-minute bot engine and scan speed.",
       "Serie 15m": "15m Series",
       "Motor de Estrategia": "Strategy Engine",
+      "IA + Quant Híbrido (Recomendado)": "AI + Quant Hybrid (Recommended)",
+      "Ganar Ronda (Macro 60m + EV)": "Round Winner (60m Macro + EV)",
+      "Pro Contexto (+EV Cuantitativo)": "Pro Context (+EV Quantitative)",
+      "Autómata 15m (3 Fases)": "15m Automaton (3 Phases)",
+      "IA Gemini Directo": "Direct Gemini AI",
+      "Caza-Latigazos (Reversión)": "Spike Hunter (Mean Reversion)",
+      "Endgame Seguro (Cierre 15m)": "Safe Endgame (15m Close)",
+      "Solo Copiloto Manual": "Manual Copilot Only",
       "Modelo de Probabilidad": "Probability Model",
+      "ensemble (Consenso 5 Modelos)": "ensemble (5-Model Consensus)",
+      "student_t_jumps (Colas Pesadas)": "student_t_jumps (Fat Tails)",
+      "parkinson_drift (Vol. Rango)": "parkinson_drift (Range Vol.)",
+      "mean_reversion_ou (Ornstein-Uhlenbeck)": "mean_reversion_ou (Ornstein-Uhlenbeck)",
+      "gbm_classic (Black-Scholes)": "gbm_classic (Black-Scholes)",
       "Confianza Mínima IA (%)": "Min AI Confidence (%)",
       "Escaneo Rápido (seg, mín 1)": "Fast Scan (sec, min 1)",
       "Modo de Entrada": "Entry Mode",
       "Timeout Maker (seg)": "Maker Timeout (sec)",
       "Cooldown Re-entrada (seg)": "Re-entry Cooldown (sec)",
+      "Manual — Mantener el perfil elegido": "Manual — Keep selected profile",
+      "Automático — Cambiar al mejor perfil según el mercado": "Automatic — Switch to best profile for market",
       "3. Filtros +EV, Take Profit / Stop Loss y Gestión de Capital": "3. +EV Filters, Take Profit / Stop Loss & Risk Management",
       "Edge Mínimo (¢)": "Min Edge (¢)",
       "Spread Máx (¢)": "Max Spread (¢)",
@@ -2085,9 +2148,11 @@
       "Stop Loss (-¢, 0=Off)": "Stop Loss (-¢, 0=Off)",
       "Contratos Base": "Base Contracts",
       "Sizing Kelly": "Kelly Sizing",
+      "Activo (Dinámico)": "Active (Dynamic)",
+      "Fijo (Base)": "Fixed (Base)",
       "Fracción Kelly": "Kelly Fraction",
       "Máx Trades / Ronda": "Max Trades / Round",
-      "Gasto Diario Máx ($)": "Max Daily Spend ($)",
+      "Gasto Diario Máx ($)": "Max Daily Loss Cap ($)",
       "Pérdida Diaria Máx ($)": "Max Daily Loss ($)",
       "Meta Ganancia Día ($)": "Daily Profit Target ($)",
       "ATR Mín (%)": "Min ATR (%)",
@@ -2097,6 +2162,8 @@
       "Recibe alertas instantáneas en tu teléfono cada vez que el bot o tú compren, vendan o liquiden una operación.": "Receive instant alerts on your phone whenever the bot or you buy, sell, or settle a trade.",
       "Activar Alertas en este Dispositivo": "Enable Alerts on this Device",
       "Canal ntfy.sh (alertas push incluso con la web cerrada)": "ntfy.sh Topic (push alerts even when web is closed)",
+      "Instala la app gratis": "Install the free app",
+      "en iOS/Android y suscríbete al mismo canal.": "on iOS/Android and subscribe to the same topic.",
       "Enviar Alerta de Prueba": "Send Test Alert",
       "Guardar esta configuración con un nombre": "Save this configuration under a name",
       "Descripción opcional": "Optional description",
@@ -2164,6 +2231,14 @@
             n.nodeValue = lead + mapped + trail;
           } else if (trimmed.startsWith("Historial de Operaciones (")) {
             n.nodeValue = orig.replace("Historial de Operaciones", "Trade History");
+          } else if (trimmed.startsWith("Confianza ")) {
+            n.nodeValue = orig.replace("Confianza ", "Confidence ");
+          } else if (trimmed.startsWith("Distancia al Strike:")) {
+            n.nodeValue = orig.replace("Distancia al Strike:", "Distance to Strike:");
+          } else if (trimmed.startsWith("Hoy:")) {
+            n.nodeValue = orig.replace("Hoy:", "Today:");
+          } else if (trimmed.endsWith("d plan")) {
+            n.nodeValue = orig.replace("d plan", "d left");
           } else if (trimmed.startsWith("TODOS")) {
             n.nodeValue = orig.replace("TODOS", "ALL");
           }
@@ -2931,14 +3006,16 @@
           body: JSON.stringify({ force }),
         });
         const j = await r.json();
-        if (!j.ok) {
-          const clean = sanitizeErrorText(j.error || tr("Error consultando IA Gemini", "Gemini AI query failed"));
+        if (j?.context?.prob_models) {
+          renderProbModelsD3(j.context.prob_models, j.context.yes_ask);
+        }
+        if (!j || !j.ok) {
+          const clean = sanitizeErrorText(j?.error || tr("Error consultando IA Gemini", "Gemini AI query failed"));
           showToast(clean, "err");
           document.getElementById("aiReasoningTxt").textContent = clean;
           return;
         }
         renderAiPrediction(j.prediction);
-        if (j.context?.prob_models) renderProbModelsD3(j.context.prob_models, j.context.yes_ask);
       } catch {
         showToast(tr("Error de conexión con Gemini", "Connection error with Gemini"), "err");
       } finally {
@@ -4294,13 +4371,14 @@
         }
       });
 
-      // Adaptive sub-second fast polling loop (750ms visible, 3000ms hidden) for manual Kalshi positions & live PnL
+      // Adaptive sub-second fast polling loop (500ms with open positions, 750ms idle, 3000ms hidden)
       async function fastCopilotLoop() {
         await pollCopilot(false);
-        const delayMs = document.hidden ? 3000 : 750;
+        const hasOpenPos = Array.isArray(STATE.copilot?.open_positions) && STATE.copilot.open_positions.length > 0;
+        const delayMs = document.hidden ? 3000 : (hasOpenPos ? 500 : 750);
         setTimeout(fastCopilotLoop, delayMs);
       }
-      setTimeout(fastCopilotLoop, 750);
+      setTimeout(fastCopilotLoop, 500);
 
       setInterval(updateCountdown, 1000);
       setInterval(() => { if (!document.hidden) pollLive(); }, 2200);

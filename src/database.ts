@@ -197,6 +197,28 @@ function getPersistFilePath(): string | null {
   return path.join(baseDir, "kalshi-state.json");
 }
 
+let persistInFlight = false;
+let persistPending = false;
+
+function buildDbSnapshotJson(): string {
+  return JSON.stringify({
+    version: 1,
+    nextUserId,
+    nextTradeId,
+    nextLogId,
+    nextAuditId,
+    nextCustomPresetId,
+    users: Array.from(usersMap.values()),
+    configs: Array.from(configsMap.values()),
+    trades: tradesList.slice(-2500),
+    positions: Array.from(positionsMap.entries()),
+    logs: logsList.slice(-800),
+    pushSubs: Array.from(pushSubsMap.values()),
+    auditLogs: auditLogsList.slice(-2000),
+    customPresets: customPresetsList.slice(-500),
+  });
+}
+
 export function flushDbToDisk(): void {
   if (persistTimer) {
     clearTimeout(persistTimer);
@@ -207,40 +229,55 @@ export function flushDbToDisk(): void {
   try {
     const dir = path.dirname(filePath);
     fs.mkdirSync(dir, { recursive: true });
-    const snapshot = {
-      version: 1,
-      nextUserId,
-      nextTradeId,
-      nextLogId,
-      nextAuditId,
-      nextCustomPresetId,
-      users: Array.from(usersMap.values()),
-      configs: Array.from(configsMap.values()),
-      trades: tradesList.slice(-2500),
-      positions: Array.from(positionsMap.entries()),
-      logs: logsList.slice(-800),
-      pushSubs: Array.from(pushSubsMap.values()),
-      auditLogs: auditLogsList.slice(-2000),
-      customPresets: customPresetsList.slice(-500),
-    };
     const tmpPath = `${filePath}.${process.pid}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(snapshot), { mode: 0o600 });
+    fs.writeFileSync(tmpPath, buildDbSnapshotJson(), { mode: 0o600 });
     fs.renameSync(tmpPath, filePath);
   } catch (err) {
     console.warn("[DB Persist Warning]", err instanceof Error ? err.message : String(err));
   }
 }
 
+async function flushDbToDiskAsync(): Promise<void> {
+  const filePath = getPersistFilePath();
+  if (!filePath) return;
+  if (persistInFlight) {
+    persistPending = true;
+    return;
+  }
+  persistInFlight = true;
+  try {
+    do {
+      persistPending = false;
+      const dir = path.dirname(filePath);
+      await fs.promises.mkdir(dir, { recursive: true });
+      const tmpPath = `${filePath}.${process.pid}.async.tmp`;
+      await fs.promises.writeFile(tmpPath, buildDbSnapshotJson(), { mode: 0o600 });
+      await fs.promises.rename(tmpPath, filePath);
+    } while (persistPending);
+  } catch (err) {
+    console.warn("[DB Async Persist Warning]", err instanceof Error ? err.message : String(err));
+  } finally {
+    persistInFlight = false;
+  }
+}
+
 function schedulePersist(immediate = false): void {
   if (isTestRuntime()) return;
   if (immediate) {
-    flushDbToDisk();
+    if (persistTimer) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+    }
+    // Non-blocking atomic persist so hot order execution never stalls the Node event loop
+    queueMicrotask(() => {
+      flushDbToDiskAsync().catch(() => {});
+    });
     return;
   }
   if (persistTimer) return;
   persistTimer = setTimeout(() => {
     persistTimer = null;
-    flushDbToDisk();
+    flushDbToDiskAsync().catch(() => {});
   }, 250);
   if (typeof persistTimer.unref === "function") {
     persistTimer.unref();
@@ -1063,27 +1100,13 @@ export function hasMatchingPrimaryTradeNearby(params: {
   return false;
 }
 
+/**
+ * Daily spend ("GASTO HOY") tracks ONLY net realized losses today — never gross invested turnover.
+ * If today's realized PnL is >= $0.00 (winning or breakeven), today's spend is $0.00.
+ */
 export function getTodaySpend(mode: string, userId = 1): number {
-  const uid = Number(userId);
-  const modeLower = mode.toLowerCase();
-  const { dayKey } = getLocalDateInfo();
-  const seenOrderKeys = new Set<string>();
-  let sum = 0;
-  for (const t of tradesList) {
-    if (t.user_id !== uid || t.mode.toLowerCase() !== modeLower || !isSameLocalDay(t.created_at, dayKey)) continue;
-    if (isClosedSide(t.side)) continue;
-    if (String(t.status || "").toLowerCase() === "canceled") continue;
-    if (Number(t.contracts || 0) <= 0 || Number(t.cost_usd || 0) <= 0) continue;
-    const oid = String(t.order_id || "").trim().toLowerCase();
-    const cid = String(t.client_order_id || "").trim().toLowerCase();
-    const dedupKey = oid ? `oid:${oid}` : cid ? `cid:${cid}` : "";
-    if (dedupKey) {
-      if (seenOrderKeys.has(dedupKey)) continue;
-      seenOrderKeys.add(dedupKey);
-    }
-    sum += Number(t.cost_usd || 0);
-  }
-  return Number(sum.toFixed(2));
+  const realizedPnl = getTodayRealizedPnl(mode, userId);
+  return realizedPnl < 0 ? Number(Math.abs(realizedPnl).toFixed(2)) : 0.0;
 }
 
 export function getMarketTradeCount(mode: string, ticker: string, userId = 1): number {
@@ -1231,6 +1254,7 @@ export function getTodayRealizedPnl(mode: string, userId = 1): number {
   const uid = Number(userId);
   const modeLower = mode.toLowerCase();
   const { dayKey } = getLocalDateInfo();
+  const seenCloseKeys = new Set<string>();
   let sum = 0;
   for (const r of tradesList) {
     if (
@@ -1239,6 +1263,13 @@ export function getTodayRealizedPnl(mode: string, userId = 1): number {
       isSameLocalDay(r.created_at, dayKey) &&
       isClosedSide(r.side)
     ) {
+      const oid = String(r.order_id || "").trim().toLowerCase();
+      const cid = String(r.client_order_id || "").trim().toLowerCase();
+      const dedupKey = oid ? `oid:${oid}` : cid ? `cid:${cid}` : "";
+      if (dedupKey) {
+        if (seenCloseKeys.has(dedupKey)) continue;
+        seenCloseKeys.add(dedupKey);
+      }
       sum += extractPnlUsd(r);
     }
   }

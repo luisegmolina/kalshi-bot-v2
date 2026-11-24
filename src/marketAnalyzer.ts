@@ -26,11 +26,11 @@ export function assetFromSeries(seriesTicker: string): [string, string, string, 
   return ["BTC", "BTCUSDT", "BTC-USD", "XBTUSD"];
 }
 
-async function fetchJsonWithTimeout(url: string, timeoutMs = 3500): Promise<any | null> {
+async function fetchJsonWithTimeout(url: string, timeoutMs = 2400): Promise<any | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const r = await fetch(url, { signal: controller.signal });
+    const r = await fetch(url, { signal: controller.signal, keepalive: true });
     if (!r.ok) return null;
     return await r.json();
   } catch {
@@ -41,13 +41,13 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 3500): Promise<any 
 }
 
 async function fetchCoinbaseSpot(asset: string): Promise<number | null> {
-  const data = await fetchJsonWithTimeout(`https://api.coinbase.com/v2/prices/${asset}-USD/spot`);
+  const data = await fetchJsonWithTimeout(`https://api.coinbase.com/v2/prices/${asset}-USD/spot`, 1200);
   const val = Number(data?.data?.amount);
   return Number.isFinite(val) && val > 0 ? val : null;
 }
 
 async function fetchKrakenSpot(krakenPair: string): Promise<number | null> {
-  const data = await fetchJsonWithTimeout(`https://api.kraken.com/0/public/Ticker?pair=${encodeURIComponent(krakenPair)}`);
+  const data = await fetchJsonWithTimeout(`https://api.kraken.com/0/public/Ticker?pair=${encodeURIComponent(krakenPair)}`, 1200);
   const res = data?.result;
   if (res && typeof res === "object") {
     const first = Object.values(res)[0] as any;
@@ -58,13 +58,13 @@ async function fetchKrakenSpot(krakenPair: string): Promise<number | null> {
 }
 
 async function fetchBitstampSpot(asset: string): Promise<number | null> {
-  const data = await fetchJsonWithTimeout(`https://www.bitstamp.net/api/v2/ticker/${asset.toLowerCase()}usd/`);
+  const data = await fetchJsonWithTimeout(`https://www.bitstamp.net/api/v2/ticker/${asset.toLowerCase()}usd/`, 1200);
   const val = Number(data?.last);
   return Number.isFinite(val) && val > 0 ? val : null;
 }
 
 async function fetchGeminiSpot(asset: string): Promise<number | null> {
-  const data = await fetchJsonWithTimeout(`https://api.gemini.com/v1/pubticker/${asset.toLowerCase()}usd`);
+  const data = await fetchJsonWithTimeout(`https://api.gemini.com/v1/pubticker/${asset.toLowerCase()}usd`, 1200);
   const val = Number(data?.last);
   return Number.isFinite(val) && val > 0 ? val : null;
 }
@@ -81,29 +81,43 @@ interface CacheEntry<T> {
   data: T;
 }
 const SPOT_CACHE = new Map<string, CacheEntry<[number | null, number]>>();
+const SPOT_INFLIGHT = new Map<string, Promise<[number | null, number]>>();
 const CANDLE_CACHE = new Map<string, CacheEntry<[string, Candle[]]>>();
+const CANDLE_INFLIGHT = new Map<string, Promise<[string, Candle[]]>>();
 
 export async function fetchCompositeUsdSpot(asset: string, krakenPair: string): Promise<[number | null, number]> {
   const key = `${asset}::${krakenPair}`.toUpperCase();
   const now = Date.now();
   const cached = SPOT_CACHE.get(key);
-  if (cached && now - cached.ts < 3000) {
+  if (cached && now - cached.ts < 2500) {
     return cached.data;
   }
-  const results = await Promise.all([
-    fetchCoinbaseSpot(asset),
-    fetchKrakenSpot(krakenPair),
-    fetchBitstampSpot(asset),
-    fetchGeminiSpot(asset),
-  ]);
-  const valid = results.filter((p): p is number => typeof p === "number" && p > 0);
-  if (!valid.length) {
-    if (cached && now - cached.ts < 45_000) return cached.data;
-    return [null, 0];
-  }
-  const res: [number | null, number] = [median(valid), valid.length];
-  SPOT_CACHE.set(key, { ts: now, data: res });
-  return res;
+  const existing = SPOT_INFLIGHT.get(key);
+  if (existing) return existing;
+
+  const job = (async (): Promise<[number | null, number]> => {
+    try {
+      const results = await Promise.all([
+        fetchCoinbaseSpot(asset),
+        fetchKrakenSpot(krakenPair),
+        fetchBitstampSpot(asset),
+        fetchGeminiSpot(asset),
+      ]);
+      const valid = results.filter((p): p is number => typeof p === "number" && p > 0);
+      if (!valid.length) {
+        if (cached && Date.now() - cached.ts < 45_000) return cached.data;
+        return [null, 0];
+      }
+      const res: [number | null, number] = [median(valid), valid.length];
+      SPOT_CACHE.set(key, { ts: Date.now(), data: res });
+      return res;
+    } finally {
+      SPOT_INFLIGHT.delete(key);
+    }
+  })();
+
+  SPOT_INFLIGHT.set(key, job);
+  return job;
 }
 
 export async function fetchCandles1m(seriesTicker: string, limit = 45): Promise<[string, Candle[]]> {
@@ -112,48 +126,64 @@ export async function fetchCandles1m(seriesTicker: string, limit = 45): Promise<
   const cacheKey = `${asset}::${safeLimit}`;
   const now = Date.now();
   const cached = CANDLE_CACHE.get(cacheKey);
-  if (cached && now - cached.ts < 8000) {
+  if (cached && now - cached.ts < 6000) {
     return [cached.data[0], cached.data[1].map((c) => ({ ...c }))];
   }
-
-  const cbRaw = await fetchJsonWithTimeout(
-    `https://api.exchange.coinbase.com/products/${coinbasePair}/candles?granularity=60`
-  );
-  if (Array.isArray(cbRaw) && cbRaw.length >= 20) {
-    const sorted = cbRaw.slice(0, safeLimit).sort((a: any, b: any) => Number(a[0]) - Number(b[0]));
-    const candles: Candle[] = sorted.map((c: any) => ({
-      ts: Number(c[0]),
-      low: Number(c[1]),
-      high: Number(c[2]),
-      open: Number(c[3]),
-      close: Number(c[4]),
-      volume: Number(c[5]),
-    }));
-    CANDLE_CACHE.set(cacheKey, { ts: now, data: [asset, candles] });
-    return [asset, candles.map((c) => ({ ...c }))];
+  const existing = CANDLE_INFLIGHT.get(cacheKey);
+  if (existing) {
+    const [a, list] = await existing;
+    return [a, list.map((c) => ({ ...c }))];
   }
 
-  for (const url of BINANCE_ENDPOINTS) {
-    const bRaw = await fetchJsonWithTimeout(`${url}?symbol=${binanceSym}&interval=1m&limit=${safeLimit}`);
-    if (Array.isArray(bRaw) && bRaw.length >= 20) {
-      const candles: Candle[] = bRaw.map((c: any) => ({
-        ts: Math.trunc(Number(c[0]) / 1000),
-        open: Number(c[1]),
-        high: Number(c[2]),
-        low: Number(c[3]),
-        close: Number(c[4]),
-        volume: Number(c[5]),
-      }));
-      CANDLE_CACHE.set(cacheKey, { ts: now, data: [asset, candles] });
-      return [asset, candles.map((c) => ({ ...c }))];
+  const job = (async (): Promise<[string, Candle[]]> => {
+    try {
+      const cbRaw = await fetchJsonWithTimeout(
+        `https://api.exchange.coinbase.com/products/${coinbasePair}/candles?granularity=60`,
+        2200
+      );
+      if (Array.isArray(cbRaw) && cbRaw.length >= 20) {
+        const sorted = cbRaw.slice(0, safeLimit).sort((a: any, b: any) => Number(a[0]) - Number(b[0]));
+        const candles: Candle[] = sorted.map((c: any) => ({
+          ts: Number(c[0]),
+          low: Number(c[1]),
+          high: Number(c[2]),
+          open: Number(c[3]),
+          close: Number(c[4]),
+          volume: Number(c[5]),
+        }));
+        CANDLE_CACHE.set(cacheKey, { ts: Date.now(), data: [asset, candles] });
+        return [asset, candles];
+      }
+
+      for (const url of BINANCE_ENDPOINTS) {
+        const bRaw = await fetchJsonWithTimeout(`${url}?symbol=${binanceSym}&interval=1m&limit=${safeLimit}`, 2200);
+        if (Array.isArray(bRaw) && bRaw.length >= 20) {
+          const candles: Candle[] = bRaw.map((c: any) => ({
+            ts: Math.trunc(Number(c[0]) / 1000),
+            open: Number(c[1]),
+            high: Number(c[2]),
+            low: Number(c[3]),
+            close: Number(c[4]),
+            volume: Number(c[5]),
+          }));
+          CANDLE_CACHE.set(cacheKey, { ts: Date.now(), data: [asset, candles] });
+          return [asset, candles];
+        }
+      }
+
+      if (cached && Date.now() - cached.ts < 60_000) {
+        return cached.data;
+      }
+
+      throw new Error(`No se pudieron obtener velas 1m para ${asset} desde Coinbase/Binance.`);
+    } finally {
+      CANDLE_INFLIGHT.delete(cacheKey);
     }
-  }
+  })();
 
-  if (cached && now - cached.ts < 60_000) {
-    return [cached.data[0], cached.data[1].map((c) => ({ ...c }))];
-  }
-
-  throw new Error(`No se pudieron obtener velas 1m para ${asset} desde Coinbase/Binance.`);
+  CANDLE_INFLIGHT.set(cacheKey, job);
+  const [a, list] = await job;
+  return [a, list.map((c) => ({ ...c }))];
 }
 
 export function emaSeries(values: number[], period: number): number[] {

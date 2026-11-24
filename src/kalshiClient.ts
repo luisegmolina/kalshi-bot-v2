@@ -268,6 +268,8 @@ export class KalshiClient {
   privateKey: crypto.KeyObject | null = null;
   keyType: "rsa" | "ed25519" | null = null;
   lastLatencyMs = 0;
+  private orderbookCache = new Map<string, { ts: number; raw: any; summary: ReturnType<typeof KalshiClient.parseOrderbookSummary> }>();
+  private warmedUp = false;
 
   constructor(apiKeyId: string, privateKeyPem: string, mode = "demo") {
     this.apiKeyId = (apiKeyId || "").trim();
@@ -322,6 +324,23 @@ export class KalshiClient {
     // Persistent HTTP/1.1+2 connection pool is managed natively by Node/undici fetch.
   }
 
+  /**
+   * Pre-warms TCP + TLS keep-alive connection to Kalshi before the first trade hits the wire.
+   */
+  warmup(): void {
+    if (this.warmedUp || !this.apiKeyId || !this.privateKey) return;
+    this.warmedUp = true;
+    this.request("GET", "/trade-api/v2/exchange/status", undefined, { timeoutMs: 2500, maxRetries: 0 }).catch(() => {});
+  }
+
+  getCachedOrderbookSummary(ticker: string, maxAgeMs = 250) {
+    const entry = this.orderbookCache.get(ticker);
+    if (entry && Date.now() - entry.ts <= maxAgeMs) {
+      return entry.summary;
+    }
+    return null;
+  }
+
   static parseOrderbookSummary(rawOb: any, topN = 3) {
     const obData = rawOb?.orderbook || rawOb?.orderbook_fp || rawOb || {};
     const rawYes = obData.yes || obData.yes_dollars || [];
@@ -367,9 +386,10 @@ export class KalshiClient {
   async request(method: string, path: string, jsonBody?: any, opts: { timeoutMs?: number; maxRetries?: number } = {}): Promise<any> {
     const url = `${this.baseUrl}${path}`;
     const isOrderWrite = (method === "POST" || method === "DELETE") && path.includes("/orders");
-    const timeoutMs = opts.timeoutMs ?? (isOrderWrite ? 4500 : 8000);
-    const maxAttempts = opts.maxRetries !== undefined ? opts.maxRetries + 1 : 4;
-    const retryDelaysMs = [200, 500, 1000];
+    const isHotRead = method === "GET" && (path.includes("/orderbook") || path.includes("/positions") || path.includes("/orders"));
+    const timeoutMs = opts.timeoutMs ?? (isOrderWrite ? 3200 : isHotRead ? 2500 : 5000);
+    const maxAttempts = opts.maxRetries !== undefined ? opts.maxRetries + 1 : isOrderWrite ? 3 : 3;
+    const retryDelaysMs = [120, 300, 700];
 
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const headers = this.signHeaders(method, path);
@@ -383,7 +403,15 @@ export class KalshiClient {
           headers,
           body: jsonBody !== undefined ? JSON.stringify(jsonBody) : undefined,
           signal: controller.signal,
+          keepalive: true,
         });
+      } catch (netErr: any) {
+        clearTimeout(timer);
+        if (method === "GET" && attempt < maxAttempts - 1) {
+          await new Promise((r) => setTimeout(r, 80));
+          continue;
+        }
+        throw netErr;
       } finally {
         clearTimeout(timer);
       }
@@ -395,9 +423,9 @@ export class KalshiClient {
           throw new Error(`Kalshi HTTP 429: ${txt}`);
         }
         const retryAfter = resp.headers.get("Retry-After");
-        let waitMs = retryDelaysMs[Math.min(attempt, retryDelaysMs.length - 1)] + Math.floor(Math.random() * 80);
+        let waitMs = retryDelaysMs[Math.min(attempt, retryDelaysMs.length - 1)] + Math.floor(Math.random() * 50);
         if (retryAfter && Number.isFinite(Number(retryAfter))) {
-          waitMs = Math.min(Number(retryAfter) * 1000, 5000);
+          waitMs = Math.min(Number(retryAfter) * 1000, 3000);
         }
         await new Promise((r) => setTimeout(r, waitMs));
         continue;
@@ -419,7 +447,7 @@ export class KalshiClient {
     const qs = new URLSearchParams({
       series_ticker: seriesTicker,
       status: "open",
-      limit: "50",
+      limit: "15",
     }).toString();
     const data = await this.request("GET", `/trade-api/v2/markets?${qs}`);
     return data?.markets || [];
@@ -430,10 +458,19 @@ export class KalshiClient {
     return data?.market || data;
   }
 
-  async getOrderbook(ticker: string, depth = 5): Promise<any> {
+  async getOrderbook(ticker: string, depth = 3): Promise<any> {
     try {
-      const data = await this.request("GET", `/trade-api/v2/markets/${encodeURIComponent(ticker)}/orderbook?depth=${depth}`);
-      return data?.orderbook || data;
+      const data = await this.request("GET", `/trade-api/v2/markets/${encodeURIComponent(ticker)}/orderbook?depth=${depth}`, undefined, {
+        timeoutMs: 2200,
+        maxRetries: 1,
+      });
+      const raw = data?.orderbook || data;
+      this.orderbookCache.set(ticker, {
+        ts: Date.now(),
+        raw,
+        summary: KalshiClient.parseOrderbookSummary(raw, 3),
+      });
+      return raw;
     } catch {
       return {};
     }

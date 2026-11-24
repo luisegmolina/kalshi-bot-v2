@@ -360,12 +360,12 @@ test("deduplicateTradeRecords eliminates multi-leg synced Kalshi duplicates and 
   assert.equal(ethSynced.cost_usd, 2.5);
 });
 
-test("getTodaySpend never double-counts order_id or closing trades and self-heals via deduplicateTrades", () => {
+test("getTodaySpend counts ONLY net realized losses today (never gross invested capital) and deduplicates closing rows", () => {
   const testUid = 987657;
   clearTrades(testUid, "live");
   const nowIso = new Date().toISOString();
 
-  // Bot records buy with order_id
+  // Bot records buy with order_id ($3.00 invested)
   recordTrade({
     mode: "live",
     ticker: "KXBTC15M-SPEND",
@@ -382,6 +382,8 @@ test("getTodaySpend never double-counts order_id or closing trades and self-heal
   });
   // Verify order_id lookup blocks re-sync
   assert.equal(hasTradeRefRecorded("live", "kalshi-oid-1", testUid), true);
+  // Open invested buy with $0 realized loss => Gasto Hoy MUST be $0.00
+  assert.equal(getTodaySpend("live", testUid), 0);
 
   // Even if a duplicate synced fill slipped in without order_id, deduplicateTrades cleans it
   recordTrade({
@@ -397,7 +399,7 @@ test("getTodaySpend never double-counts order_id or closing trades and self-heal
     silent: true,
     user_id: testUid,
   });
-  // Closing manual sell with PnL must not add to spend, and must count in realized PnL & ticker closed PnL
+  // Profitable closing sell (+$0.45): realized PnL is positive, so Gasto Hoy remains $0.00
   recordTrade({
     mode: "live",
     ticker: "KXBTC15M-SPEND",
@@ -416,9 +418,45 @@ test("getTodaySpend never double-counts order_id or closing trades and self-heal
 
   const removed = deduplicateTrades(testUid, "live");
   assert.equal(removed, 1);
-  assert.equal(getTodaySpend("live", testUid), 3.0);
+  assert.equal(getTodaySpend("live", testUid), 0);
   assert.equal(getTodayRealizedPnl("live", testUid), 0.45);
   assert.equal(getTickerClosedPnl("live", "KXBTC15M-SPEND", testUid), 0.45);
+
+  // Add a losing closed trade (-$1.25): net realized PnL = +0.45 - 1.25 = -0.80 => Gasto Hoy = $0.80
+  recordTrade({
+    mode: "live",
+    ticker: "KXBTC15M-LOSS1",
+    side: "no (SL)",
+    contracts: 5,
+    price_cents: 35,
+    cost_usd: 0,
+    pnl_usd: -1.25,
+    client_order_id: "cli-sl-1",
+    order_id: "kalshi-oid-sl-1",
+    reason: "STOP LOSS",
+    created_at: nowIso,
+    silent: true,
+    user_id: testUid,
+  });
+  // Duplicate closing row with same order_id must NOT double-count the loss
+  recordTrade({
+    mode: "live",
+    ticker: "KXBTC15M-LOSS1",
+    side: "no (SL)",
+    contracts: 5,
+    price_cents: 35,
+    cost_usd: 0,
+    pnl_usd: -1.25,
+    client_order_id: "cli-sl-1-dup",
+    order_id: "kalshi-oid-sl-1",
+    reason: "STOP LOSS DUP",
+    created_at: nowIso,
+    silent: true,
+    user_id: testUid,
+  });
+
+  assert.equal(getTodayRealizedPnl("live", testUid), -0.8);
+  assert.equal(getTodaySpend("live", testUid), 0.8);
   clearTrades(testUid, "live");
 });
 

@@ -56,7 +56,7 @@ import {
   type AutoProfileSelectionResult,
 } from "./src/autoProfileSelector.js";
 import { VALID_PROB_MODELS, computeAllProbModels, type ProbModelKey } from "./src/probModels.js";
-import { formatGeminiErrorMessage, runGeminiMarketPrediction, runGeminiStrategyAdvisor, type AiMarketContext } from "./src/aiTrader.js";
+import { classifyGeminiHttpStatus, formatGeminiErrorMessage, runGeminiMarketPrediction, runGeminiStrategyAdvisor, type AiMarketContext } from "./src/aiTrader.js";
 import {
   analyzeMarket,
   assetFromSeries,
@@ -75,6 +75,8 @@ import {
   vwapSeries,
 } from "./src/marketAnalyzer.js";
 import { extractTargetPrice, marketYesIsAbove } from "./src/botEngine.js";
+import { sanitizeCustomPresetSettings, validateBotConfigInput } from "./src/configValidation.js";
+import { evaluateFreshEntryPrice } from "./src/executionOptimizer.js";
 
 function getAppVersion(): string {
   try {
@@ -238,6 +240,7 @@ env.addFilter("format", (fmt: string, val: any) => {
   const num = Number(val ?? 0);
   if (!Number.isFinite(num)) return String(val ?? "");
   if (fmt === "%.2f") return num.toFixed(2);
+  if (fmt === "%+.2f") return (num >= 0 ? "+" : "") + num.toFixed(2);
   if (fmt === "%.0f") return num.toFixed(0);
   if (fmt === "%.1f") return num.toFixed(1);
   if (fmt === "%+.1f") return (num >= 0 ? "+" : "") + num.toFixed(1);
@@ -349,6 +352,7 @@ function requireAdmin(req: Request): User {
 }
 
 const LOGIN_FAILS = new Map<string, number[]>();
+const REGISTER_ATTEMPTS = new Map<string, number[]>();
 const COPILOT_CACHE = new Map<number, { ts: number; data: any }>();
 const PAST_CACHE = new Map<string, { ts: number; data: string[] }>();
 
@@ -362,19 +366,24 @@ const AUTH_I18N_SCRIPT = `<script>
     "Credenciales incorrectas.":"Invalid credentials.",
     "Cuenta suspendida. Contacta al administrador.":"Account suspended. Contact administrator.",
     "Demasiados intentos fallidos. Espera 15 minutos.":"Too many failed attempts. Wait 15 minutes.",
+    "Demasiados registros desde esta red. Espera 15 minutos.":"Too many signups from this network. Wait 15 minutes.",
     "Ese correo ya está registrado o la contraseña es muy corta.":"Email already registered or password too short.",
+    "Ver":"Show","Ocultar":"Hide",
     "⚠️ USE BAJO SU PROPIO RIESGO:":"⚠️ USE AT YOUR OWN RISK:",
     "No nos hacemos responsables por el uso de esta web, fallos técnicos ni pérdidas financieras derivadas de su operación.":"We are not responsible for the use of this site, technical failures, or financial losses from trading."
   };
   const origT=new WeakMap(), origP=new WeakMap();
   let lang="es";try{const v=(localStorage.getItem("kalshi_lang")||"").toLowerCase();if(v==="en"||v==="es")lang=v;else{const m=document.cookie.match(/(?:^|;\\s*)kalshi_lang=(en|es)\\b/i);if(m)lang=m[1].toLowerCase();}}catch(_){}
   function apply(){
+    document.documentElement.lang=lang;
     const btn=document.getElementById("authLangBtn");
     if(btn) btn.textContent=lang==="en"?"🌐 ES":"🌐 EN";
+    const pwBtn=document.getElementById("togglePwBtn"), pwInp=document.getElementById("authPasswordInput");
+    if(pwBtn&&pwInp){const shown=pwInp.type==="text";pwBtn.textContent=shown?(lang==="en"?"Hide":"Ocultar"):(lang==="en"?"Show":"Ver");}
     const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
     let n;
     while((n=w.nextNode())){
-      if(n.parentElement && (n.parentElement.tagName==="SCRIPT"||n.parentElement.id==="authLangBtn")) continue;
+      if(n.parentElement && (n.parentElement.tagName==="SCRIPT"||n.parentElement.id==="authLangBtn"||n.parentElement.id==="togglePwBtn")) continue;
       const t=(n.nodeValue||"").trim();
       if(!t) continue;
       if(!origT.has(n)) origT.set(n,n.nodeValue);
@@ -489,7 +498,7 @@ function authPage(title: string, action: string, btnText: string, altLink: strin
       <input type="text" name="email" required autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username" inputmode="email" placeholder="Correo o usuario" class="w-full bg-[#060911] border border-white/10 rounded-lg px-3.5 py-2.5 text-base text-white outline-none focus:border-emerald-500 transition-colors" />
       <div class="relative">
         <input id="authPasswordInput" type="password" name="password" required autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="${action === "/register" ? "new-password" : "current-password"}" ${action === "/register" ? 'minlength="8" placeholder="Contraseña (mín. 8 caracteres)"' : 'placeholder="Contraseña"'} class="w-full bg-[#060911] border border-white/10 rounded-lg pl-3.5 pr-16 py-2.5 text-base text-white outline-none focus:border-emerald-500 transition-colors" />
-        <button type="button" id="togglePwBtn" onclick="(function(){var i=document.getElementById('authPasswordInput'),b=document.getElementById('togglePwBtn');if(!i||!b)return;var show=i.type==='password';i.type=show?'text':'password';b.textContent=show?'Ocultar':'Ver';})()" class="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 rounded text-[11px] font-medium text-slate-400 hover:text-white cursor-pointer">Ver</button>
+        <button type="button" id="togglePwBtn" onclick="(function(){var i=document.getElementById('authPasswordInput'),b=document.getElementById('togglePwBtn');if(!i||!b)return;var show=i.type==='password';i.type=show?'text':'password';var en=document.documentElement.lang==='en';b.textContent=show?(en?'Hide':'Ocultar'):(en?'Show':'Ver');})()" class="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 rounded text-[11px] font-medium text-slate-400 hover:text-white cursor-pointer">Ver</button>
       </div>
     </div>
     <button type="submit" class="w-full bg-emerald-500 hover:bg-emerald-400 text-[#04100b] font-semibold text-sm py-3 rounded-lg transition-colors cursor-pointer">${escHtml(btnText)}</button>
@@ -554,13 +563,29 @@ app.get("/register", (_req, res) => {
 app.post("/register", (req, res) => {
   const email = String(req.body?.email || "");
   const password = String(req.body?.password || "");
+  const ip = clientIp(req) || "unknown";
+  const nowT = Date.now() / 1000;
+  if (REGISTER_ATTEMPTS.size > 500) {
+    for (const [k, tsArr] of REGISTER_ATTEMPTS.entries()) {
+      if (!tsArr.some((ts) => nowT - ts < 900)) REGISTER_ATTEMPTS.delete(k);
+    }
+  }
+  const recentRegs = (REGISTER_ATTEMPTS.get(ip) || []).filter((ts) => nowT - ts < 900);
+  if (recentRegs.length >= 12) {
+    recordAudit(null, email, "REGISTER_BLOCKED", "", "Rate limit excedido", ip);
+    res.status(429).send(authPage("Crear Cuenta", "/register", "Registrarme", "/login", "¿Ya tienes cuenta? Inicia sesión", "Demasiados registros desde esta red. Espera 15 minutos."));
+    return;
+  }
+  recentRegs.push(nowT);
+  REGISTER_ATTEMPTS.set(ip, recentRegs);
+
   const plan = FREE_TRIAL_DAYS > 0 ? "trial" : "pending";
   const user = createUser(email, password, "user", plan, FREE_TRIAL_DAYS);
   if (!user) {
     res.status(400).send(authPage("Crear Cuenta", "/register", "Registrarme", "/login", "¿Ya tienes cuenta? Inicia sesión", "Ese correo ya está registrado o la contraseña es muy corta."));
     return;
   }
-  recordAudit(user.id, user.email, "REGISTER", "", `Plan inicial: ${plan}`, clientIp(req));
+  recordAudit(user.id, user.email, "REGISTER", "", `Plan inicial: ${plan}`, ip);
   setSessionCookie(req, res, user.id);
   res.redirect(303, "/");
 });
@@ -963,28 +988,7 @@ app.post("/api/custom-presets", (req, res) => {
       : req.body?.params && typeof req.body.params === "object"
       ? req.body.params
       : currentCfg;
-  const merged: Partial<BotConfig> = { ...currentCfg };
-  const numKeys: Array<keyof BotConfig> = [
-    "rsi_overbought", "rsi_oversold", "min_price_cents", "max_price_cents", "min_minutes_left",
-    "max_minutes_left", "contracts_per_trade", "max_daily_spend_usd", "max_trades_per_market",
-    "poll_interval_sec", "tp_cents", "sl_cents", "min_edge_cents", "max_spread_cents",
-    "use_kelly", "kelly_fraction", "min_atr_pct", "max_atr_pct", "max_daily_loss_usd",
-    "max_daily_profit_usd", "reentry_cooldown_sec", "maker_entry", "maker_timeout_sec",
-    "trade_start_hour", "trade_end_hour", "ai_min_confidence",
-  ];
-  for (const k of numKeys) {
-    if (rawSettings[k] !== undefined && rawSettings[k] !== "") {
-      const n = Number(rawSettings[k]);
-      if (Number.isFinite(n)) (merged as any)[k] = n;
-    }
-  }
-  if (rawSettings.series_ticker) merged.series_ticker = String(rawSettings.series_ticker).trim().toUpperCase();
-  if (rawSettings.strategy_mode) merged.strategy_mode = String(rawSettings.strategy_mode).trim();
-  const pmCandidate = String(rawSettings.prob_model || "");
-  if (pmCandidate && VALID_PROB_MODELS.has(pmCandidate as any)) {
-    merged.prob_model = pmCandidate;
-  }
-  if (rawSettings.side === "yes" || rawSettings.side === "no") merged.side = rawSettings.side;
+  const merged = sanitizeCustomPresetSettings(currentCfg, rawSettings);
 
   const saved = saveCustomPreset(user.id, name, description, merged);
   logEvent("INFO", `Configuración personalizada guardada: "${saved.name}" (${saved.settings.strategy_mode || currentCfg.strategy_mode} · ${saved.settings.prob_model || currentCfg.prob_model}).`, user.id);
@@ -1399,63 +1403,40 @@ app.post("/config", (req, res) => {
 
   if (mode !== "demo" && mode !== "live") throw new HttpError(422, "Modo inválido.");
   if (side !== "yes" && side !== "no") throw new HttpError(422, "Lado fijo inválido (usa yes o no).");
-  const validStrats = new Set([
-    "ai_quant_hybrid",
-    "pro_context",
-    "round_winner",
-    "smart_15m_automaton",
-    "endgame_safe",
-    "chop_reversion",
-    "copilot_manual",
-    "ai_gemini",
-    "auto_hybrid",
-    "auto_trend",
-    "auto_reversion",
-    "manual",
-  ]);
-  if (!validStrats.has(strategy_mode)) throw new HttpError(422, "Estrategia inválida.");
-  if (!(1 <= min_price_cents && min_price_cents < max_price_cents && max_price_cents <= 99)) {
-    throw new HttpError(422, "Rango de precios inválido (requiere 1 <= mín < máx <= 99).");
-  }
-  if (!(0.0 <= min_minutes_left && min_minutes_left < max_minutes_left && max_minutes_left <= 15.0)) {
-    throw new HttpError(422, "Ventana de minutos inválida (requiere 0 <= mín < máx <= 15).");
-  }
-  if (!(1 <= contracts_per_trade && contracts_per_trade <= 100)) {
-    throw new HttpError(422, "Contratos base fuera de rango (1 a 100).");
-  }
-  if (!Number.isFinite(poll_interval_sec) || poll_interval_sec < 1 || poll_interval_sec > 300) {
-    throw new HttpError(422, "Intervalo de escaneo inválido (1 a 300s).");
-  }
-  if (!Number.isFinite(max_daily_spend_usd) || max_daily_spend_usd < 0 || !(1 <= max_trades_per_market && max_trades_per_market <= 10)) {
-    throw new HttpError(422, "Límite diario o máximo de trades por mercado inválido.");
-  }
-  if (!(0.05 <= kelly_fraction && kelly_fraction <= 0.5) || !(rsi_oversold < rsi_overbought)) {
-    throw new HttpError(422, "Fracción Kelly (0.05–0.50) o umbrales RSI inválidos.");
-  }
-  if (!(0 <= trade_start_hour && trade_start_hour <= 23 && 0 <= trade_end_hour && trade_end_hour <= 23)) {
-    throw new HttpError(422, "Horario local inválido (0 a 23).");
-  }
-  if (!(0 <= tp_cents && tp_cents <= 90 && 0 <= sl_cents && sl_cents <= 90)) {
-    throw new HttpError(422, "TP/SL fuera de rango (0 a 90¢).");
-  }
-  if (!(1 <= min_edge_cents && min_edge_cents <= 40 && 1 <= max_spread_cents && max_spread_cents <= 30)) {
-    throw new HttpError(422, "Edge mínimo (1–40¢) o Spread máximo (1–30¢) inválido.");
-  }
-  if (!(0.005 <= min_atr_pct && min_atr_pct <= 2.0) || !(0.0 <= max_atr_pct && max_atr_pct <= 5.0)) {
-    throw new HttpError(422, "Rango de ATR inválido.");
-  }
-  if (!(4 <= maker_timeout_sec && maker_timeout_sec <= 30 && 0 <= reentry_cooldown_sec && reentry_cooldown_sec <= 900)) {
-    throw new HttpError(422, "Timeout Maker (4–30s) o Cooldown (0–900s) inválido.");
-  }
-  if (!Number.isFinite(max_daily_loss_usd) || max_daily_loss_usd < 0 || !Number.isFinite(max_daily_profit_usd) || max_daily_profit_usd < 0) {
-    throw new HttpError(422, "Límites diarios de ganancia/pérdida inválidos.");
-  }
-  if (!Number.isFinite(ai_min_confidence) || ai_min_confidence < 40 || ai_min_confidence > 95) {
-    throw new HttpError(422, "Confianza mínima IA fuera de rango (40 a 95%).");
+  const seriesUpper = series_ticker.toUpperCase().trim();
+  const configValidationErr = validateBotConfigInput({
+    series_ticker: seriesUpper,
+    strategy_mode,
+    min_price_cents,
+    max_price_cents,
+    min_minutes_left,
+    max_minutes_left,
+    contracts_per_trade,
+    poll_interval_sec,
+    max_daily_spend_usd,
+    max_trades_per_market,
+    kelly_fraction,
+    rsi_oversold,
+    rsi_overbought,
+    trade_start_hour,
+    trade_end_hour,
+    tp_cents,
+    sl_cents,
+    min_edge_cents,
+    max_spread_cents,
+    min_atr_pct,
+    max_atr_pct,
+    maker_timeout_sec,
+    reentry_cooldown_sec,
+    max_daily_loss_usd,
+    max_daily_profit_usd,
+    ai_min_confidence,
+  });
+  if (configValidationErr) {
+    throw new HttpError(422, configValidationErr);
   }
 
   const current = getConfig(user.id);
-  const seriesUpper = series_ticker.toUpperCase().trim();
   const rawNtfy = String(b.ntfy_topic ?? current.ntfy_topic ?? "").trim();
   const cleanNtfy = rawNtfy === "" ? "" : /^[a-zA-Z0-9_-]{3,64}$/.test(rawNtfy) ? rawNtfy : current.ntfy_topic || "";
   saveConfig(
@@ -1625,8 +1606,13 @@ app.post("/api/manual/buy", async (req, res) => {
     res.status(402).json({ ok: false, error: "Suscripción vencida. Renueva tu plan para operar." });
     return;
   }
-  if (!hasApiKeys(getConfig(user.id))) {
+  const cfgBuy = getConfig(user.id);
+  if (!hasApiKeys(cfgBuy)) {
     res.status(400).json({ ok: false, error: "Primero configura tu API Key ID y Clave Privada PEM en ⚙️ Ajustes." });
+    return;
+  }
+  if (cfgBuy.mode === "live" && process.env.ALLOW_LIVE_TRADING !== "1") {
+    res.status(403).json({ ok: false, error: "Modo LIVE bloqueado por ALLOW_LIVE_TRADING." });
     return;
   }
   const result = await botManager.getBot(user.id).manualBuy(req.body?.side, req.body?.contracts);
@@ -2029,7 +2015,16 @@ app.get("/api/copilot/state", async (req, res) => {
     if (needFastPosSync) botInst.lastFastPosSync = now;
     if (needBalanceSync) botInst.lastIdleSync = now;
 
-    const [mktRes, restingRes, pastRes, balRes, posRes] = await Promise.allSettled([
+    // If activeMarketCache already has the live 15m ticker, fetch orderbook IN PARALLEL -> 1 single RTT total!
+    const warmTicker =
+      !forceFresh &&
+      botInst.activeMarketCache &&
+      botInst.activeMarketCache.series === sUp &&
+      botInst.activeMarketCache.closeMs > Date.now() + 10_000
+        ? String(botInst.activeMarketCache.market?.ticker || "")
+        : "";
+
+    const [mktRes, restingRes, pastRes, balRes, posRes, prefetchedObRes] = await Promise.allSettled([
       botInst.getActiveMarketFast(client, series, forceFresh),
       client.getRestingOrders(undefined, 30),
       needPast
@@ -2040,6 +2035,7 @@ app.get("/api/copilot/state", async (req, res) => {
         : Promise.resolve(null),
       needBalanceSync ? client.getBalance() : Promise.resolve(null),
       needFastPosSync ? client.getOpenPositions("") : Promise.resolve(null),
+      warmTicker ? client.getOrderbook(warmTicker, 3) : Promise.resolve(null),
     ]);
 
     if (needBalanceSync) {
@@ -2065,7 +2061,10 @@ app.get("/api/copilot/state", async (req, res) => {
     let noAsk: number | null = null;
 
     if (ticker) {
-      const rawOb = await client.getOrderbook(ticker, 5);
+      const rawOb =
+        warmTicker && warmTicker === ticker && prefetchedObRes.status === "fulfilled" && prefetchedObRes.value
+          ? prefetchedObRes.value
+          : await client.getOrderbook(ticker, 3);
       const obS = KalshiClient.parseOrderbookSummary(rawOb, 3);
       yesLevels = obS.yes_levels;
       noLevels = obS.no_levels;
@@ -2245,14 +2244,26 @@ app.post("/api/manual/order", async (req, res) => {
       if (action === "buy") {
         bal = await botInst.getBalanceFast(client, false);
       }
+    } else if (hasExplicitPrice && orderType === "ioc") {
+      // 1-RTT Fast Path for IOC when user specified an explicit price cap
+      price = Math.trunc(Number(limitCentsRaw));
+      if (action === "buy") {
+        bal = await botInst.getBalanceFast(client, false);
+      }
     } else {
-      // 2-RTT Fast Path: parallel orderbook + warm balance check
-      const [rawOb, balFetched] = await Promise.all([
-        client.getOrderbook(ticker, 5),
-        action === "buy" ? botInst.getBalanceFast(client, false) : Promise.resolve(null),
-      ]);
-      bal = balFetched;
-      const obS = KalshiClient.parseOrderbookSummary(rawOb, 3);
+      // Reuse <=250ms fresh orderbook micro-cache for 1-RTT IOC execution, else fetch depth=3 in parallel with warm balance
+      const cachedObS = client.getCachedOrderbookSummary(ticker, 250);
+      let obS = cachedObS;
+      if (obS) {
+        bal = action === "buy" ? await botInst.getBalanceFast(client, false) : null;
+      } else {
+        const [rawOb, balFetched] = await Promise.all([
+          client.getOrderbook(ticker, 3),
+          action === "buy" ? botInst.getBalanceFast(client, false) : Promise.resolve(null),
+        ]);
+        bal = balFetched;
+        obS = KalshiClient.parseOrderbookSummary(rawOb, 3);
+      }
       const rawMd = botInst.lastMarketData || {};
       const botMd = rawMd.ticker === ticker ? rawMd : {};
       const bestYesBid = obS.yes_bid ?? botMd.yes_bid ?? (mkt ? centsFromMarket(mkt, "yes_bid", "yes_bid_dollars") : null);
@@ -2267,20 +2278,14 @@ app.post("/api/manual/order", async (req, res) => {
           price = askPx !== null ? Math.max(1, Math.trunc(askPx) - 1) : baseBid !== null ? Math.min(99, Math.trunc(baseBid) + 2) : null;
         }
       } else if (action === "buy") {
-        if (hasExplicitPrice) {
-          price = Math.trunc(Number(limitCentsRaw));
-        } else if (side === "yes") {
+        if (side === "yes") {
           price = bestNoBid !== null ? 100 - Math.trunc(bestNoBid) : (botMd.yes_ask ?? (mkt ? centsFromMarket(mkt, "yes_ask", "yes_ask_dollars") : null));
         } else {
           price = bestYesBid !== null ? 100 - Math.trunc(bestYesBid) : (botMd.no_ask ?? (mkt ? centsFromMarket(mkt, "no_ask", "no_ask_dollars") : null));
         }
       } else {
-        // IOC Sell: hit the best bid of our side
-        if (hasExplicitPrice) {
-          price = Math.trunc(Number(limitCentsRaw));
-        } else {
-          price = side === "yes" ? bestYesBid : bestNoBid;
-        }
+        // IOC Sell: hit the exact live best bid of our side (0¢ giveaway)
+        price = side === "yes" ? bestYesBid : bestNoBid;
       }
     }
 
@@ -2296,11 +2301,11 @@ app.post("/api/manual/order", async (req, res) => {
         return;
       }
       const maxDailyCapManual = Number(cfg.max_daily_spend_usd || 0);
-      const todaySp = getTodaySpend(cfg.mode, user.id);
-      if (maxDailyCapManual > 0 && todaySp + estCost > maxDailyCapManual) {
+      const todayLoss = getTodaySpend(cfg.mode, user.id);
+      if (maxDailyCapManual > 0 && todayLoss >= maxDailyCapManual) {
         res.status(400).json({
           ok: false,
-          error: `Orden bloqueada por límite diario ($${todaySp.toFixed(2)} + $${estCost.toFixed(2)} > $${maxDailyCapManual.toFixed(2)}).`,
+          error: `Orden bloqueada por límite de pérdida diaria ($${todayLoss.toFixed(2)} / $${maxDailyCapManual.toFixed(2)}).`,
         });
         return;
       }
@@ -2925,12 +2930,14 @@ app.post("/api/ai/predict", async (req, res) => {
       context: serializeAiContext(ctx),
     });
   } catch (e: any) {
-    res.status(503).json({
+    const status = classifyGeminiHttpStatus(e);
+    res.status(status).json({
       ok: false,
+      retryable: status === 503 || status === 429 || status === 502,
       model: "gemini-4-hydrogen",
       market_source: builtSource,
       context: builtCtx ? serializeAiContext(builtCtx) : null,
-      error: e?.message || String(e),
+      error: formatGeminiErrorMessage(e),
     });
   }
 });
@@ -2958,8 +2965,10 @@ app.post("/api/ai/optimize-profile", async (req, res) => {
       context: serializeAiContext(ctx),
     });
   } catch (e: any) {
-    res.status(503).json({
+    const status = classifyGeminiHttpStatus(e);
+    res.status(status).json({
       ok: false,
+      retryable: status === 503 || status === 429 || status === 502,
       model: "gemini-4-hydrogen",
       error: formatGeminiErrorMessage(e),
     });
@@ -3054,24 +3063,54 @@ app.post("/api/ai/trade", async (req, res) => {
       return;
     }
 
-    const bal = await client.getBalance();
-    const maxDailyCapAi = Number(cfg.max_daily_spend_usd || 0);
-    const todaySp = getTodaySpend(cfg.mode, user.id);
-    const remainingDaily = maxDailyCapAi > 0 ? Math.max(0, maxDailyCapAi - todaySp) : 1_000_000;
-    const chosenProb = side === "yes" ? prediction.fair_prob_yes : 1 - prediction.fair_prob_yes;
-    const baseCt = Math.max(1, Math.trunc(Number(cfg.contracts_per_trade ?? 1)));
-    const kellyCt = Number(cfg.use_kelly ?? 1)
-      ? computeKellyContracts(chosenProb, askPx, bal || 0, Number(cfg.kelly_fraction ?? 0.25), baseCt, maxDailyCapAi > 0 ? maxDailyCapAi : 1000, remainingDaily)
-      : baseCt;
-    const qty = Math.max(1, Math.min(100, Math.round(kellyCt * prediction.suggested_contracts_mult)));
-    const estCost = ((qty * askPx) / 100) + (qty * kalshiTakerFeeCents(askPx)) / 100;
-
-    if (maxDailyCapAi > 0 && todaySp + estCost > maxDailyCapAi) {
+    // Refresh live orderbook in parallel with balance right after Gemini returns so we never buy stale/expensive
+    const [freshObAi, bal] = await Promise.all([
+      client.getOrderbook(ctx.ticker, 3),
+      botInst.getBalanceFast(client, false),
+    ]);
+    const freshObAiS = KalshiClient.parseOrderbookSummary(freshObAi, 3);
+    const liveAskAi = side === "yes" ? freshObAiS.yes_ask : freshObAiS.no_ask;
+    const liveBidAi = side === "yes" ? freshObAiS.yes_bid : freshObAiS.no_bid;
+    const fairSideAiCents = (side === "yes" ? prediction.fair_prob_yes : 1 - prediction.fair_prob_yes) * 100;
+    const aiGuard = evaluateFreshEntryPrice({
+      plannedAsk: askPx,
+      liveAsk: liveAskAi ?? askPx,
+      liveBid: liveBidAi,
+      minPriceCents: Number(cfg.min_price_cents),
+      maxPriceCents: Number(cfg.max_price_cents),
+      maxSpreadCents: Math.trunc(Number(cfg.max_spread_cents ?? 6)),
+      fairSideCents: fairSideAiCents,
+      minEdgeCents: Number(cfg.min_edge_cents ?? 5),
+      maxDriftCents: 1,
+    });
+    if (!aiGuard.allowed) {
       res.json({
         ok: false,
         executed: false,
         prediction,
-        error: `Límite de gasto diario alcanzado ($${todaySp.toFixed(2)} / $${maxDailyCapAi.toFixed(2)}).`,
+        error: aiGuard.reason || "Precio se movió durante el análisis IA.",
+      });
+      return;
+    }
+    const execAskAi = aiGuard.execAsk;
+
+    const maxDailyCapAi = Number(cfg.max_daily_spend_usd || 0);
+    const todayLossAi = getTodaySpend(cfg.mode, user.id);
+    const remainingDaily = maxDailyCapAi > 0 ? Math.max(0, maxDailyCapAi - todayLossAi) : 1_000_000;
+    const chosenProb = side === "yes" ? prediction.fair_prob_yes : 1 - prediction.fair_prob_yes;
+    const baseCt = Math.max(1, Math.trunc(Number(cfg.contracts_per_trade ?? 1)));
+    const kellyCt = Number(cfg.use_kelly ?? 1)
+      ? computeKellyContracts(chosenProb, execAskAi, bal || 0, Number(cfg.kelly_fraction ?? 0.25), baseCt, maxDailyCapAi > 0 ? maxDailyCapAi : 1000, remainingDaily)
+      : baseCt;
+    const qty = Math.max(1, Math.min(100, Math.round(kellyCt * prediction.suggested_contracts_mult)));
+    const estCost = ((qty * execAskAi) / 100) + (qty * kalshiTakerFeeCents(execAskAi)) / 100;
+
+    if (maxDailyCapAi > 0 && todayLossAi >= maxDailyCapAi) {
+      res.json({
+        ok: false,
+        executed: false,
+        prediction,
+        error: `Límite de pérdida diaria alcanzado ($${todayLossAi.toFixed(2)} / $${maxDailyCapAi.toFixed(2)}).`,
       });
       return;
     }
@@ -3080,7 +3119,7 @@ app.post("/api/ai/trade", async (req, res) => {
         ok: false,
         executed: false,
         prediction,
-        error: `Saldo insuficiente ($${bal.toFixed(2)}) para ${qty}x @ ${askPx}¢.`,
+        error: `Saldo insuficiente ($${bal.toFixed(2)}) para ${qty}x @ ${execAskAi}¢.`,
       });
       return;
     }
@@ -3091,7 +3130,7 @@ app.post("/api/ai/trade", async (req, res) => {
       side,
       action: "buy",
       count: qty,
-      priceCents: askPx,
+      priceCents: execAskAi,
       orderType: "ioc",
     });
     const filled = orderRes.filled;
@@ -3172,9 +3211,11 @@ app.post("/api/ai/trade", async (req, res) => {
       prediction,
     });
   } catch (e: any) {
-    res.status(503).json({
+    const status = classifyGeminiHttpStatus(e);
+    res.status(status).json({
       ok: false,
       executed: false,
+      retryable: status === 503 || status === 429 || status === 502,
       model: "gemini-4-hydrogen",
       error: formatKalshiErrorMessage(formatGeminiErrorMessage(e)),
     });
