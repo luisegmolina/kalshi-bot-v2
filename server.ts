@@ -44,7 +44,7 @@ import { KalshiClient } from "./src/kalshiClient.js";
 import { runPresetsBacktest } from "./src/backtester.js";
 import { PRESETS_CFG, PRESET_KEYS } from "./src/presets.js";
 import { VALID_PROB_MODELS, computeAllProbModels, type ProbModelKey } from "./src/probModels.js";
-import { runGeminiMarketPrediction, runGeminiStrategyAdvisor, type AiMarketContext } from "./src/aiTrader.js";
+import { formatGeminiErrorMessage, runGeminiMarketPrediction, runGeminiStrategyAdvisor, type AiMarketContext } from "./src/aiTrader.js";
 import {
   assetFromSeries,
   atrPctCalc,
@@ -151,6 +151,17 @@ app.get("/healthz", (_req, res) => {
     active_bots: botManager.runningIds().size,
     ts: new Date().toISOString(),
   });
+});
+
+app.get("/styles.css", (_req, res) => {
+  const cssPath = path.join(process.cwd(), "public", "styles.css");
+  if (!fs.existsSync(cssPath)) {
+    res.status(404).type("text/css").send("/* styles.css not built yet */");
+    return;
+  }
+  res.setHeader("Content-Type", "text/css; charset=utf-8");
+  res.setHeader("Cache-Control", "public, max-age=3600");
+  res.sendFile(cssPath);
 });
 
 app.get("/vendor/d3.min.js", (_req, res) => {
@@ -413,8 +424,7 @@ function authPage(title: string, action: string, btnText: string, altLink: strin
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-<script src="https://cdn.tailwindcss.com"></script>
-<script>tailwind.config={theme:{extend:{fontFamily:{sans:['"Plus Jakarta Sans"','system-ui','sans-serif'],mono:['"JetBrains Mono"','monospace']}}}}</script></head>
+<link rel="stylesheet" href="/styles.css" /></head>
 <body class="min-h-screen bg-[#060911] text-slate-100 flex items-center justify-center p-4 font-sans antialiased">
   <form method="post" action="${action}" class="w-full max-w-sm rounded-xl border border-white/10 bg-[#0b111e] p-6 space-y-5">
     <div class="flex items-center justify-between">
@@ -605,8 +615,7 @@ app.get("/admin", (req, res) => {
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-<script src="https://cdn.tailwindcss.com"></script>
-<script>tailwind.config={theme:{extend:{fontFamily:{sans:['"Plus Jakarta Sans"','system-ui','sans-serif'],mono:['"JetBrains Mono"','monospace']}}}}</script></head>
+<link rel="stylesheet" href="/styles.css" /></head>
 <body class="min-h-screen bg-[#060911] text-slate-100 p-4 sm:p-8 font-sans antialiased">
   <div class="max-w-6xl mx-auto space-y-5">
     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
@@ -2490,7 +2499,7 @@ app.post("/api/ai/optimize-profile", async (req, res) => {
     res.status(503).json({
       ok: false,
       model: "gemini-4-hydrogen",
-      error: e?.message || String(e),
+      error: formatGeminiErrorMessage(e),
     });
   }
 });

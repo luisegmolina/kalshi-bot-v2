@@ -107,10 +107,14 @@ test("runGeminiMarketPrediction fails explicitly when GEMINI_API_KEY is missing"
   }
 });
 
-test("formatGeminiErrorMessage extracts readable text from JSON error payloads", () => {
-  const raw = new Error(
+test("formatGeminiErrorMessage formats 503 high-demand spikes and generic JSON error payloads cleanly", () => {
+  const highDemand = new Error(
     '{"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}'
   );
-  const formatted = formatGeminiErrorMessage(raw);
-  assert.equal(formatted, "Gemini (503 UNAVAILABLE): This model is currently experiencing high demand.");
+  assert.ok(formatGeminiErrorMessage(highDemand).includes("alta demanda temporal (503)"));
+
+  const invalidArg = new Error(
+    '{"error":{"code":400,"message":"Invalid schema argument.","status":"INVALID_ARGUMENT"}}'
+  );
+  assert.equal(formatGeminiErrorMessage(invalidArg), "Gemini (400 INVALID_ARGUMENT): Invalid schema argument.");
 });

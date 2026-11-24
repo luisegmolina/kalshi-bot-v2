@@ -1,0 +1,8 @@
+@import "tailwindcss";
+@source "../templates/**/*.html";
+@source "../server.ts";
+
+@theme {
+  --font-sans: "Manrope", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}

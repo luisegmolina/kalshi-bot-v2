@@ -3,6 +3,7 @@ import type { ProbModelResult } from "./probModels.js";
 import { PRESETS_CFG } from "./presets.js";
 
 export const AI_MODEL_NAME = "gemini-4-hydrogen";
+export const AI_FALLBACK_MODEL_NAME = "gemini-3.1-flash-lite";
 
 export interface AiMarketContext {
   ticker: string;
@@ -78,6 +79,7 @@ export interface AiStrategyRecommendation {
 }
 
 const aiCache = new Map<string, { ts: number; prediction: AiPrediction }>();
+const advisorCache = new Map<string, { ts: number; recommendation: AiStrategyRecommendation }>();
 
 function getGeminiClient(): GoogleGenAI {
   const apiKey = (process.env.GEMINI_API_KEY || "").trim();
@@ -229,12 +231,23 @@ export function formatGeminiErrorMessage(err: unknown): string {
       const status = inner?.status ? String(inner.status) : "";
       const msg = inner?.message ? String(inner.message) : "";
       if (msg) {
+        const low = `${code} ${status} ${msg}`.toLowerCase();
+        if (low.includes("503") || low.includes("unavailable") || low.includes("high demand") || low.includes("overloaded")) {
+          return "Gemini está con alta demanda temporal (503). Reintenta en unos segundos.";
+        }
+        if (low.includes("429") || low.includes("resource_exhausted")) {
+          return "Límite de cuota temporal alcanzado en Gemini (429). Espera unos segundos o revisa tu plan de API.";
+        }
         const tag = [code, status].filter(Boolean).join(" ");
         return tag ? `Gemini (${tag}): ${msg}` : `Gemini: ${msg}`;
       }
     } catch {
       // fallback to raw message below
     }
+  }
+  const lowRaw = trimmed.toLowerCase();
+  if (lowRaw.includes("503") && (lowRaw.includes("high demand") || lowRaw.includes("unavailable") || lowRaw.includes("overloaded"))) {
+    return "Gemini está con alta demanda temporal (503). Reintenta en unos segundos.";
   }
   return trimmed;
 }
@@ -244,11 +257,64 @@ function isTransientGeminiError(err: unknown): boolean {
   return (
     msg.includes("503") ||
     msg.includes("429") ||
+    msg.includes("500") ||
     msg.includes("unavailable") ||
     msg.includes("resource_exhausted") ||
     msg.includes("high demand") ||
-    msg.includes("overloaded")
+    msg.includes("overloaded") ||
+    msg.includes("internal") ||
+    msg.includes("timed out") ||
+    msg.includes("fetch failed")
   );
+}
+
+async function generateStructuredJsonWithRetry(
+  ai: GoogleGenAI,
+  prompt: string,
+  responseSchema: Record<string, any>
+): Promise<{ text: string; modelUsed: string }> {
+  const plan: Array<{ model: string; delayBeforeMs: number }> = [
+    { model: AI_MODEL_NAME, delayBeforeMs: 0 },
+    { model: AI_MODEL_NAME, delayBeforeMs: 700 },
+    { model: AI_FALLBACK_MODEL_NAME, delayBeforeMs: 250 },
+    { model: AI_FALLBACK_MODEL_NAME, delayBeforeMs: 800 },
+  ];
+
+  let lastErr: unknown = null;
+  for (let i = 0; i < plan.length; i++) {
+    const step = plan[i];
+    if (step.delayBeforeMs > 0) {
+      await new Promise((r) => setTimeout(r, step.delayBeforeMs));
+    }
+    try {
+      const response = await ai.models.generateContent({
+        model: step.model,
+        contents: prompt,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: "application/json",
+          responseSchema,
+        },
+      });
+      const text = (response?.text || "").trim();
+      if (!text) {
+        throw new Error("El modelo Gemini devolvió una respuesta vacía.");
+      }
+      return { text, modelUsed: step.model };
+    } catch (err) {
+      lastErr = err;
+      const transient = isTransientGeminiError(err);
+      const isModelNotFound = (err instanceof Error ? err.message : String(err || "")).toLowerCase().includes("not_found");
+      if (!transient && !isModelNotFound) {
+        throw new Error(formatGeminiErrorMessage(err));
+      }
+      // If primary model is missing or overloaded, skip extra primary retries and jump straight to fallback on 404
+      if (isModelNotFound && step.model === AI_MODEL_NAME && i === 0) {
+        i = 1;
+      }
+    }
+  }
+  throw new Error(formatGeminiErrorMessage(lastErr));
 }
 
 export async function runGeminiMarketPrediction(
@@ -269,77 +335,45 @@ export async function runGeminiMarketPrediction(
   const prompt = buildMarketPrompt(ctx);
   const t0 = Date.now();
 
-  let response: any;
-  let lastErr: unknown;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      response = await ai.models.generateContent({
-        model: AI_MODEL_NAME,
-        contents: prompt,
-        config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              decision: {
-                type: Type.STRING,
-                description: "Trading decision: yes, no, or wait",
-              },
-              confidence: {
-                type: Type.NUMBER,
-                description: "Confidence score from 0 to 100",
-              },
-              fair_prob_yes: {
-                type: Type.NUMBER,
-                description: "Estimated probability between 0.01 and 0.99 that YES settles winning",
-              },
-              suggested_contracts_mult: {
-                type: Type.NUMBER,
-                description: "Position sizing multiplier between 0.5 and 1.5",
-              },
-              recommended_tp_cents: {
-                type: Type.NUMBER,
-                description: "Recommended Maker take-profit in cents (0 for settlement hold, or 10-25)",
-              },
-              recommended_sl_cents: {
-                type: Type.NUMBER,
-                description: "Recommended stop-loss in cents (0 for settlement hold, or 14-24)",
-              },
-              risk_flags: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description: "1 to 3 concise tactical risk tags in Spanish",
-              },
-              reasoning: {
-                type: Type.STRING,
-                description: "Short tactical explanation in Spanish under 220 chars",
-              },
-            },
-            required: ["decision", "confidence", "fair_prob_yes", "suggested_contracts_mult", "reasoning"],
-          },
-        },
-      });
-      lastErr = null;
-      break;
-    } catch (err) {
-      lastErr = err;
-      if (attempt === 0 && isTransientGeminiError(err)) {
-        await new Promise((r) => setTimeout(r, 600));
-        continue;
-      }
-      throw new Error(formatGeminiErrorMessage(err));
-    }
-  }
-
-  if (lastErr) {
-    throw new Error(formatGeminiErrorMessage(lastErr));
-  }
-
-  const rawText = (response?.text || "").trim();
-  if (!rawText) {
-    throw new Error("El modelo Gemini devolvió una respuesta vacía.");
-  }
+  const { text: rawText, modelUsed } = await generateStructuredJsonWithRetry(ai, prompt, {
+    type: Type.OBJECT,
+    properties: {
+      decision: {
+        type: Type.STRING,
+        description: "Trading decision: yes, no, or wait",
+      },
+      confidence: {
+        type: Type.NUMBER,
+        description: "Confidence score from 0 to 100",
+      },
+      fair_prob_yes: {
+        type: Type.NUMBER,
+        description: "Estimated probability between 0.01 and 0.99 that YES settles winning",
+      },
+      suggested_contracts_mult: {
+        type: Type.NUMBER,
+        description: "Position sizing multiplier between 0.5 and 1.5",
+      },
+      recommended_tp_cents: {
+        type: Type.NUMBER,
+        description: "Recommended Maker take-profit in cents (0 for settlement hold, or 10-25)",
+      },
+      recommended_sl_cents: {
+        type: Type.NUMBER,
+        description: "Recommended stop-loss in cents (0 for settlement hold, or 14-24)",
+      },
+      risk_flags: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+        description: "1 to 3 concise tactical risk tags in Spanish",
+      },
+      reasoning: {
+        type: Type.STRING,
+        description: "Short tactical explanation in Spanish under 220 chars",
+      },
+    },
+    required: ["decision", "confidence", "fair_prob_yes", "suggested_contracts_mult", "reasoning"],
+  });
 
   let parsed: any;
   try {
@@ -351,7 +385,7 @@ export async function runGeminiMarketPrediction(
   const validated = validateAiDecision(parsed, ctx);
   const result: AiPrediction = {
     ok: true,
-    model: AI_MODEL_NAME,
+    model: modelUsed,
     ...validated,
     latency_ms: Date.now() - t0,
     generated_at: new Date().toISOString(),
@@ -385,6 +419,12 @@ export async function runGeminiStrategyAdvisor(params: {
     max_drawdown: number;
   }>;
 }): Promise<AiStrategyRecommendation> {
+  const advKey = `${params.series_ticker}::${params.regime}::${params.spread_cents}::${params.backtest_rows?.length ?? 0}`;
+  const cachedAdv = advisorCache.get(advKey);
+  if (cachedAdv && Date.now() - cachedAdv.ts < 20_000) {
+    return cachedAdv.recommendation;
+  }
+
   const ai = getGeminiClient();
   const availableKeys = Object.keys(PRESETS_CFG);
   const presetCatalog = availableKeys
@@ -414,38 +454,34 @@ export async function runGeminiStrategyAdvisor(params: {
     .filter(Boolean)
     .join("\n");
 
-  const response = await ai.models.generateContent({
-    model: AI_MODEL_NAME,
-    contents: prompt,
-    config: {
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          recommended_preset: { type: Type.STRING, description: "One exact preset key from the catalog" },
-          confidence: { type: Type.NUMBER, description: "Confidence 50-95" },
-          market_regime_note: { type: Type.STRING, description: "Short regime summary under 80 chars" },
-          reasoning: { type: Type.STRING, description: "Concise rationale in Spanish under 240 chars" },
-          suggested_min_edge_cents: { type: Type.NUMBER },
-          suggested_tp_cents: { type: Type.NUMBER },
-          suggested_sl_cents: { type: Type.NUMBER },
-          suggested_maker_entry: { type: Type.NUMBER },
-        },
-        required: ["recommended_preset", "confidence", "market_regime_note", "reasoning"],
-      },
+  const { text: rawText, modelUsed } = await generateStructuredJsonWithRetry(ai, prompt, {
+    type: Type.OBJECT,
+    properties: {
+      recommended_preset: { type: Type.STRING, description: "One exact preset key from the catalog" },
+      confidence: { type: Type.NUMBER, description: "Confidence 50-95" },
+      market_regime_note: { type: Type.STRING, description: "Short regime summary under 80 chars" },
+      reasoning: { type: Type.STRING, description: "Concise rationale in Spanish under 240 chars" },
+      suggested_min_edge_cents: { type: Type.NUMBER },
+      suggested_tp_cents: { type: Type.NUMBER },
+      suggested_sl_cents: { type: Type.NUMBER },
+      suggested_maker_entry: { type: Type.NUMBER },
     },
+    required: ["recommended_preset", "confidence", "market_regime_note", "reasoning"],
   });
 
-  const rawText = (response?.text || "").trim();
-  const parsed = JSON.parse(rawText || "{}");
+  let parsed: any;
+  try {
+    parsed = JSON.parse(rawText || "{}");
+  } catch {
+    throw new Error("Gemini devolvió un formato JSON inválido en el asesor de estrategia.");
+  }
   const rawKey = String(parsed.recommended_preset || "ai_hibrido").trim();
   const chosenKey = PRESETS_CFG[rawKey] ? rawKey : "ai_hibrido";
   const presetObj = PRESETS_CFG[chosenKey];
 
-  return {
+  const recommendation: AiStrategyRecommendation = {
     ok: true,
-    model: AI_MODEL_NAME,
+    model: modelUsed,
     recommended_preset: chosenKey,
     preset_label: presetObj.label,
     confidence: Math.max(50, Math.min(95, Math.round(Number(parsed.confidence || 72)))),
@@ -465,4 +501,11 @@ export async function runGeminiStrategyAdvisor(params: {
     },
     generated_at: new Date().toISOString(),
   };
+
+  advisorCache.set(advKey, { ts: Date.now(), recommendation });
+  if (advisorCache.size > 30) {
+    const oldest = advisorCache.keys().next().value;
+    if (oldest) advisorCache.delete(oldest);
+  }
+  return recommendation;
 }
