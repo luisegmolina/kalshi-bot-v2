@@ -111,6 +111,7 @@ export interface OpenPosition {
   side: "yes" | "no";
   entry_cents: number;
   contracts: number;
+  opened_at_ms?: number;
   tp_order_id?: string;
   tp_price?: number;
   tp_cents?: number;
@@ -118,6 +119,9 @@ export interface OpenPosition {
   trail_armed?: boolean;
   be_armed?: boolean;
   external?: boolean;
+  _tp_recorded_fills?: number;
+  _sl_confirm_ticks?: number;
+  _sl_first_seen_ms?: number;
   _sl_retries?: number;
   _last_exit_warn_ts?: number;
 }

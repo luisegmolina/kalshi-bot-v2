@@ -6,6 +6,7 @@ import {
   evaluateFreshEntryPrice,
 } from "./executionOptimizer.js";
 import { MARKET_SPECIALIZED_PROFILES, resolveMarketSpecializedConfig } from "./presets.js";
+import { shouldHoldStopLossForWickConfirmation } from "./botEngine.js";
 import { validateBotConfigInput } from "./configValidation.js";
 import { DEFAULT_CONFIG, getSeriesTodayTradeCount, recordTrade, resetInMemoryDbForTest } from "./database.js";
 
@@ -321,5 +322,55 @@ test("All 10 MARKET_SPECIALIZED_PROFILES satisfy validation and getSeriesTodayTr
   } finally {
     resetInMemoryDbForTest();
   }
+});
+
+test("shouldHoldStopLossForWickConfirmation blocks 1-tick wide-spread bid vacuums and executes confirmed SLs", () => {
+  const t0 = 1_000_000;
+  // 1) 2.9s after entry with 24c spread (Bid 28c / Ask 52c phantom hole) -> HOLD on first tick!
+  const tick1 = shouldHoldStopLossForWickConfirmation({
+    pos: { opened_at_ms: t0 - 2_900 },
+    spreadCents: 24,
+    minutesLeft: 8.3,
+    nowMs: t0,
+  });
+  assert.equal(tick1.hold, true);
+  assert.equal(tick1.nextConfirmTicks, 1);
+
+  // 2) Persistent real crash 2.0s later -> RELEASE and execute SL!
+  const tick2 = shouldHoldStopLossForWickConfirmation({
+    pos: {
+      opened_at_ms: t0 - 2_900,
+      _sl_confirm_ticks: tick1.nextConfirmTicks,
+      _sl_first_seen_ms: tick1.nextFirstSeenMs,
+    },
+    spreadCents: 20,
+    minutesLeft: 8.2,
+    nowMs: t0 + 2_000,
+  });
+  assert.equal(tick2.hold, false);
+
+  // 3) Mature position (>4s) on tight liquid spread (<=3c) -> execute SL immediately with 0 delay!
+  const tightMature = shouldHoldStopLossForWickConfirmation({
+    pos: { opened_at_ms: t0 - 30_000 },
+    spreadCents: 3,
+    minutesLeft: 6.0,
+    nowMs: t0,
+  });
+  assert.equal(tightMature.hold, false);
+});
+
+test("resolveMarketSpecializedConfig enforces RTH schedule and tight spread caps across secondary Multi-15m series", () => {
+  const baseCfg = { user_id: 1, ...DEFAULT_CONFIG, trade_start_hour: 0, trade_end_hour: 23, max_spread_cents: 6 };
+  for (const s of ["KXSILVER15M", "KXCOPPER15M", "KXNATGAS15M", "KX10YRRATE15M"]) {
+    const r = resolveMarketSpecializedConfig(baseCfg, s);
+    assert.equal(r.trade_start_hour, 8);
+    assert.equal(r.trade_end_hour, 16);
+    assert.ok(r.max_spread_cents <= 4);
+    assert.ok(r.min_edge_cents >= 8);
+  }
+  const fx = resolveMarketSpecializedConfig(baseCfg, "KXGBPUSD15M");
+  assert.equal(fx.trade_start_hour, 7);
+  assert.equal(fx.trade_end_hour, 16);
+  assert.ok(fx.max_spread_cents <= 4);
 });
 

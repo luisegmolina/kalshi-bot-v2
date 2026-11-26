@@ -159,6 +159,34 @@ export function parseFillPriceCents(avgRaw: any, side: string, fallback: number)
 export const SERIES_SL_PAUSE_THRESHOLD = 2;
 export const SERIES_SL_PAUSE_SEC = 15 * 60; // 15 minutes (1 full 15m round)
 
+/**
+ * Evaluates whether a Stop-Loss trigger should wait for a second consecutive confirmation tick
+ * to avoid dumping healthy positions into momentary 1-tick orderbook bid vacuums (e.g., spread >= 12c
+ * or within the first 4 seconds after entry while >1.5m remain in the round).
+ */
+export function shouldHoldStopLossForWickConfirmation(params: {
+  pos: Pick<OpenPosition, "opened_at_ms" | "_sl_confirm_ticks" | "_sl_first_seen_ms">;
+  spreadCents: number | null;
+  minutesLeft: number;
+  nowMs?: number;
+}): { hold: boolean; nextConfirmTicks: number; nextFirstSeenMs: number } {
+  const nowMs = params.nowMs ?? Date.now();
+  const spread = params.spreadCents !== null && Number.isFinite(params.spreadCents) ? Math.max(0, params.spreadCents) : 0;
+  const ageMs = params.pos.opened_at_ms ? Math.max(0, nowMs - params.pos.opened_at_ms) : 60_000;
+  const needsTwoTickConfirm = params.minutesLeft > 1.5 && (spread >= 12 || ageMs < 4_000);
+  if (!needsTwoTickConfirm) {
+    return { hold: false, nextConfirmTicks: 0, nextFirstSeenMs: 0 };
+  }
+  const prevTicks = Math.max(0, Math.trunc(params.pos._sl_confirm_ticks || 0));
+  const firstSeen = params.pos._sl_first_seen_ms && params.pos._sl_first_seen_ms > 0 ? params.pos._sl_first_seen_ms : nowMs;
+  const nextTicks = prevTicks + 1;
+  const elapsedMs = Math.max(0, nowMs - firstSeen);
+  if (nextTicks >= 2 && elapsedMs >= 1_800) {
+    return { hold: false, nextConfirmTicks: nextTicks, nextFirstSeenMs: firstSeen };
+  }
+  return { hold: true, nextConfirmTicks: nextTicks, nextFirstSeenMs: firstSeen };
+}
+
 export interface KnownTpOrderRecord {
   order_id: string;
   ticker: string;
@@ -293,6 +321,7 @@ export class TradingBot {
   openPositions: Record<string, OpenPosition> = {};
   private settledOrClosedTickers = new Map<string, number>();
   private recentlyExitedTickers = new Map<string, number>();
+  private recentlyOpenedTickers = new Map<string, number>();
   private pendingBotOrderTickers = new Map<string, number>();
   private knownTpOrders = new Map<string, KnownTpOrderRecord>();
   private marketFetchInFlight = new Map<string, Promise<any | null>>();
@@ -455,12 +484,19 @@ export class TradingBot {
   markTickerRecentlyExited(ticker: string): void {
     if (ticker) {
       this.recentlyExitedTickers.set(ticker, Date.now());
+      this.recentlyOpenedTickers.delete(ticker);
     }
   }
 
   clearTickerRecentlyExited(ticker: string): void {
     if (ticker) {
       this.recentlyExitedTickers.delete(ticker);
+    }
+  }
+
+  markTickerRecentlyOpened(ticker: string): void {
+    if (ticker) {
+      this.recentlyOpenedTickers.set(ticker, Date.now());
     }
   }
 
@@ -1258,6 +1294,11 @@ export class TradingBot {
         const tpResult = await this.tryReconcileFilledTpOrder(client, cfg, removedTk, oldP, oldP.tp_order_id);
         reconciledTp = Boolean(tpResult);
       }
+      // Guard against stale getOpenPositions("") responses initiated milliseconds BEFORE the bot opened removedTk
+      const openedAt = this.recentlyOpenedTickers.get(removedTk);
+      if (!reconciledTp && openedAt && Date.now() - openedAt < 12_000) {
+        continue;
+      }
       if (!reconciledTp && this.openPositions[removedTk]) {
         delete this.openPositions[removedTk];
         deletePosition(cfg.mode, removedTk, this.userId);
@@ -1271,6 +1312,8 @@ export class TradingBot {
       if (this.isTickerOrderInFlight(ep.ticker, checkNow) || this.openPositions[ep.ticker]) continue;
       const exitedAt = this.recentlyExitedTickers.get(ep.ticker);
       if (exitedAt && checkNow - exitedAt < 20_000) continue;
+      const openedByBotAt = this.recentlyOpenedTickers.get(ep.ticker);
+      if (openedByBotAt && checkNow - openedByBotAt < 12_000) continue;
       this.openPositions[ep.ticker] = {
         side: ep.side,
         entry_cents: ep.entry_cents,
@@ -1649,6 +1692,11 @@ export class TradingBot {
     if (this.recentlyExitedTickers.size > 40) {
       for (const [tk, tsMs] of this.recentlyExitedTickers.entries()) {
         if (nowMs - tsMs > 60_000) this.recentlyExitedTickers.delete(tk);
+      }
+    }
+    if (this.recentlyOpenedTickers.size > 40) {
+      for (const [tk, tsMs] of this.recentlyOpenedTickers.entries()) {
+        if (nowMs - tsMs > 60_000) this.recentlyOpenedTickers.delete(tk);
       }
     }
     const quoteKeys = Object.keys(this.quotesByTicker);
@@ -2107,22 +2155,25 @@ export class TradingBot {
         targetPrice && spotPx > 0 && atrPctVal > 0
           ? Math.abs(((spotPx - targetPrice) / targetPrice) * 100) / atrPctVal
           : null;
-      const autoDecision = selectBestProfileForMarket({
-        regime: primaryAnalysis?.regime,
-        macro_60m_score: primaryAnalysis?.macro_60m_score,
-        macro_60m_label: primaryAnalysis?.macro_60m_label,
-        atr_pct: primaryAnalysis?.atr_pct,
-        spread_cents: spreadCents,
-        rsi: primaryAnalysis?.rsi,
-        bb_pos: primaryAnalysis?.bb_pos,
-        vol_ratio: primaryAnalysis?.vol_ratio,
-        minutes_left: minutesLeft,
-        yes_ask: yesAsk,
-        no_ask: noAsk,
-        dist_atr_ratio: distAtrRatio,
-        ai_available: Boolean((process.env.GEMINI_API_KEY || "").trim()),
-        balance_usd: balance,
-      });
+      const autoDecision = selectBestProfileForMarket(
+        {
+          regime: primaryAnalysis?.regime,
+          macro_60m_score: primaryAnalysis?.macro_60m_score,
+          macro_60m_label: primaryAnalysis?.macro_60m_label,
+          atr_pct: primaryAnalysis?.atr_pct,
+          spread_cents: spreadCents,
+          rsi: primaryAnalysis?.rsi,
+          bb_pos: primaryAnalysis?.bb_pos,
+          vol_ratio: primaryAnalysis?.vol_ratio,
+          minutes_left: minutesLeft,
+          yes_ask: yesAsk,
+          no_ask: noAsk,
+          dist_atr_ratio: distAtrRatio,
+          ai_available: Boolean((process.env.GEMINI_API_KEY || "").trim()),
+          balance_usd: balance,
+        },
+        { excludeDiscarded: true }
+      );
       this.lastAutoProfileDecision = autoDecision;
 
       if (
@@ -2273,6 +2324,18 @@ export class TradingBot {
 
     if (primaryIsOpen && primaryAnalysis) {
       if (!multiScanEnabled || enabledSeriesList.includes(primarySeries)) {
+        const primarySpecCfg = multiScanEnabled ? resolveMarketSpecializedConfig(cfg, primarySeries) : null;
+        if (primarySpecCfg) {
+          const primarySeriesInSchedule = isWithinTradingSchedule(
+            curHour,
+            Math.max(0, Math.min(23, Math.trunc(Number(primarySpecCfg.trade_start_hour ?? 0)))),
+            Math.max(0, Math.min(23, Math.trunc(Number(primarySpecCfg.trade_end_hour ?? 23))))
+          );
+          if (!primarySeriesInSchedule && (primaryAnalysis.decision === "yes" || primaryAnalysis.decision === "no")) {
+            primaryAnalysis.decision = "wait";
+            primaryAnalysis.reason = `Fuera de horario óptimo de ${primarySeries} (${primarySpecCfg.trade_start_hour}:00–${primarySpecCfg.trade_end_hour}:59).`;
+          }
+        }
         scanSummary.push(buildScanItem(primarySeries, ticker, minutesLeft, yesAsk, noAsk, curSpreadCents, primaryAnalysis, "open"));
         const primaryEdge =
           primaryAnalysis.decision === "yes"
@@ -2290,6 +2353,7 @@ export class TradingBot {
           obSummary: latestObSummary,
           analysis: primaryAnalysis,
           edgeScore: primaryEdge + Number(primaryAnalysis.confluence_score ?? 0) * 0.4,
+          marketCfg: primarySpecCfg || undefined,
         });
       }
     } else if (!multiScanEnabled || enabledSeriesList.includes(primarySeries)) {
@@ -2900,7 +2964,13 @@ export class TradingBot {
         model_probs: modelProbs,
       });
       this.clearTickerRecentlyExited(execTicker);
-      this.openPositions[execTicker] = { side: decision, entry_cents: avgPriceCents, contracts: filled };
+      this.markTickerRecentlyOpened(execTicker);
+      this.openPositions[execTicker] = {
+        side: decision,
+        entry_cents: avgPriceCents,
+        contracts: filled,
+        opened_at_ms: Date.now(),
+      };
       savePosition(cfg.mode, execTicker, decision, avgPriceCents, filled, { user_id: this.userId });
 
       const isAutomaton = cfg.strategy_mode === "smart_15m_automaton";
@@ -2995,21 +3065,32 @@ export class TradingBot {
             : await client.getOrder(tpOid, ticker);
         const rawF = ordData.fill_count_fp ?? ordData.fill_count ?? ordData.filled_count ?? 0;
         const filledM = Math.trunc(Number(rawF || 0));
+        const rawRem = ordData.remaining_count_fp ?? ordData.remaining_count;
+        const remM = rawRem !== undefined && rawRem !== null ? Math.max(0, Math.trunc(Number(rawRem))) : null;
         const statusM = String(ordData.status || "").toLowerCase();
-        if (filledM > 0 && (filledM >= contracts || statusM === "executed" || statusM === "canceled")) {
+        const prevRecorded = Math.max(0, Math.trunc(pos._tp_recorded_fills || 0));
+        const newFilled = Math.max(0, filledM - prevRecorded);
+        const tpOrderDone =
+          statusM === "executed" ||
+          statusM === "canceled" ||
+          (filledM > 0 && statusM !== "resting" && (remM === 0 || (remM === null && filledM >= contracts)));
+        if (newFilled > 0 && tpOrderDone) {
           const tpFallback = Math.trunc(pos.tp_price || entry + tp);
           const tpExec = parseFillPriceCents(ordData.average_fill_price, side, tpFallback);
           const diffM = tpExec - entry;
-          const { feesUsd: feesM, netUsd: pnlM } = calcNetClosePnlUsd(entry, tpExec, filledM, true, false);
-          const payoutM = Number(((tpExec * filledM) / 100).toFixed(2));
-          if (filledM >= contracts) {
+          const { feesUsd: feesM, netUsd: pnlM } = calcNetClosePnlUsd(entry, tpExec, newFilled, true, false);
+          const payoutM = Number(((tpExec * newFilled) / 100).toFixed(2));
+          pos._tp_recorded_fills = filledM;
+          const fullyExited = statusM !== "canceled" && (remM === 0 || (remM === null && filledM >= contracts));
+          if (fullyExited) {
             this.markTickerRecentlyExited(ticker);
             delete this.openPositions[ticker];
             deletePosition(cfg.mode, ticker, this.userId);
           } else {
-            pos.contracts = contracts - filledM;
+            const nextContracts = remM !== null && remM > 0 ? Math.min(contracts, remM) : Math.max(1, contracts - newFilled);
+            pos.contracts = nextContracts;
             delete pos.tp_order_id;
-            savePosition(cfg.mode, ticker, side, entry, contracts - filledM, {
+            savePosition(cfg.mode, ticker, side, entry, nextContracts, {
               user_id: this.userId,
               trail_armed: Boolean(pos.trail_armed),
               be_armed: Boolean(pos.be_armed),
@@ -3020,7 +3101,7 @@ export class TradingBot {
             mode: cfg.mode,
             ticker,
             side: `${side} (TP)`,
-            contracts: filledM,
+            contracts: newFilled,
             price_cents: tpExec,
             cost_usd: 0.0,
             client_order_id: tpOid,
@@ -3031,7 +3112,7 @@ export class TradingBot {
           });
           this.lastCloseTs[ticker] = Date.now() / 1000;
           this.recordSeriesOutcome(ticker, "WIN_OR_PROTECTED");
-          logEvent("TRADE", `TAKE PROFIT MAKER ${diffM >= 0 ? "+" : ""}${diffM}¢ en ${ticker} (${filledM}x ${side.toUpperCase()} vendido @ ${tpExec}¢ | PnL neto ${pnlM >= 0 ? "+" : ""}${pnlM.toFixed(2)} USD)`, this.userId);
+          logEvent("TRADE", `TAKE PROFIT MAKER ${diffM >= 0 ? "+" : ""}${diffM}¢ en ${ticker} (${newFilled}x ${side.toUpperCase()} vendido @ ${tpExec}¢ | PnL neto ${pnlM >= 0 ? "+" : ""}${pnlM.toFixed(2)} USD)`, this.userId);
           return;
         } else if (statusM === "canceled" && filledM === 0) {
           delete pos.tp_order_id;
@@ -3111,7 +3192,41 @@ export class TradingBot {
     else if (beHit) trigger = "BE";
     else if (sl > 0 && diff <= -sl) trigger = "SL";
 
-    if (!trigger || ((trigger === "SL" || trigger === "BE") && currentBid <= 2)) return;
+    if (!trigger || ((trigger === "SL" || trigger === "BE") && currentBid <= 2)) {
+      if (trigger !== "SL") {
+        delete pos._sl_confirm_ticks;
+        delete pos._sl_first_seen_ms;
+      }
+      return;
+    }
+
+    if (trigger === "SL") {
+      const qSnap = this.quotesByTicker[ticker];
+      const sideAsk = side === "yes" ? (qSnap?.yes_ask ?? null) : (qSnap?.no_ask ?? null);
+      const effSpread =
+        sideAsk !== null
+          ? Math.max(0, sideAsk - currentBid)
+          : opts.spreadCents != null
+          ? Math.max(0, Number(opts.spreadCents))
+          : null;
+      const mLeftCur =
+        ticker === this.lastMarketData?.ticker && this.lastMarketData?.minutes_left != null
+          ? Number(this.lastMarketData.minutes_left)
+          : 5.0;
+      const wickGuard = shouldHoldStopLossForWickConfirmation({
+        pos,
+        spreadCents: effSpread,
+        minutesLeft: mLeftCur,
+      });
+      pos._sl_confirm_ticks = wickGuard.nextConfirmTicks;
+      pos._sl_first_seen_ms = wickGuard.nextFirstSeenMs;
+      if (wickGuard.hold) {
+        return;
+      }
+    } else {
+      delete pos._sl_confirm_ticks;
+      delete pos._sl_first_seen_ms;
+    }
 
     const slRetries = Math.trunc(pos._sl_retries || 0);
     const slipSchedule = buildExitSlippageSchedule(trigger, opts.spreadCents);

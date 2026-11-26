@@ -1912,7 +1912,41 @@
       editingOrderId: null,
       pollLiveBusy: false,
       pollCopilotBusy: false,
+      netFailStreak: 0,
+      netOffline: typeof navigator !== "undefined" && navigator.onLine === false,
+      nextNetRetryAt: 0,
     };
+
+    function canRunBackgroundNetPoll(force = false) {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        STATE.netOffline = true;
+        const latEl = document.getElementById("hdrLatency");
+        if (latEl) latEl.textContent = tr("Sin red...", "Offline...");
+        return false;
+      }
+      if (!force && STATE.netFailStreak > 0 && Date.now() < STATE.nextNetRetryAt) {
+        return false;
+      }
+      return true;
+    }
+
+    function markNetPollSuccess() {
+      if (STATE.netFailStreak > 0 || STATE.netOffline) {
+        STATE.netFailStreak = 0;
+        STATE.netOffline = false;
+        STATE.nextNetRetryAt = 0;
+      }
+    }
+
+    function markNetPollFailure() {
+      STATE.netFailStreak = Math.min(8, (STATE.netFailStreak || 0) + 1);
+      const backoffMs = Math.min(15000, 1500 * Math.pow(2, Math.min(STATE.netFailStreak - 1, 3)));
+      STATE.nextNetRetryAt = Date.now() + backoffMs;
+      const latEl = document.getElementById("hdrLatency");
+      if (latEl && STATE.netFailStreak >= 2) {
+        latEl.textContent = tr("Reconectando...", "Reconnecting...");
+      }
+    }
 
     let tvChart = null;
     let candleSeries = null;
@@ -2055,6 +2089,8 @@
     function _flushClientTelemetry() {
       _teleFlushTimer = null;
       if (!_teleQueue.length) return;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      if (STATE.netFailStreak >= 2 && Date.now() < STATE.nextNetRetryAt) return;
       const batch = _teleQueue.splice(0, 15);
       fetch("/api/telemetry/client", {
         method: "POST",
@@ -6376,11 +6412,13 @@
 
     async function pollCopilot(force = false) {
       if (STATE.pollCopilotBusy && !force) return;
+      if (!canRunBackgroundNetPoll(force)) return;
       STATE.pollCopilotBusy = true;
       try {
         const url = force ? "/api/copilot/state?force=1" : "/api/copilot/state";
         const r = await fetch(url, { cache: "no-store" });
         const j = await r.json();
+        markNetPollSuccess();
         if (!j.ok) return;
         STATE.copilot = j;
 
@@ -6426,17 +6464,21 @@
           renderRestingOrders(j.orders || []);
         }
         updateManualOrderPreview();
-      } catch {} finally {
+      } catch {
+        markNetPollFailure();
+      } finally {
         STATE.pollCopilotBusy = false;
       }
     }
 
     async function pollLive() {
       if (STATE.pollLiveBusy) return;
+      if (!canRunBackgroundNetPoll(false)) return;
       STATE.pollLiveBusy = true;
       try {
         const r = await fetch("/api/live");
         const j = await r.json();
+        markNetPollSuccess();
         STATE.live = j;
         if (j.mode) STATE.mode = j.mode;
         if (j.credentials || j.has_api_keys !== undefined) {
@@ -6543,7 +6585,9 @@
           renderFilteredLogs();
         }
         updateAlertButtonsUi();
-      } catch {} finally {
+      } catch {
+        markNetPollFailure();
+      } finally {
         STATE.pollLiveBusy = false;
       }
     }
@@ -6607,27 +6651,45 @@
       updateCountdown();
       highlightActivePresetCard();
 
-      // Instant zero-cache position sync the millisecond the user returns from Kalshi tab/app
-      window.addEventListener("focus", () => { pollCopilot(true); });
+      // Instant zero-cache position sync the millisecond the user returns from Kalshi tab/app or regains Wi-Fi/DNS
+      window.addEventListener("focus", () => { if (canRunBackgroundNetPoll(false)) pollCopilot(true); });
+      window.addEventListener("online", () => {
+        STATE.netFailStreak = 0;
+        STATE.netOffline = false;
+        STATE.nextNetRetryAt = 0;
+        pollCopilot(true);
+        pollLive();
+        if (STATE.view === "command") loadChart(STATE.chartLimit);
+      });
+      window.addEventListener("offline", () => {
+        STATE.netOffline = true;
+        const latEl = document.getElementById("hdrLatency");
+        if (latEl) latEl.textContent = tr("Sin red...", "Offline...");
+      });
       document.addEventListener("visibilitychange", () => {
-        if (!document.hidden) {
+        if (!document.hidden && canRunBackgroundNetPoll(false)) {
           pollCopilot(true);
           pollLive();
         }
       });
 
-      // Adaptive sub-second fast polling loop (500ms with open positions, 750ms idle, 3000ms hidden)
+      // Adaptive sub-second fast polling loop (500ms with open positions, 750ms idle, 3000ms hidden, exponential backoff on DNS/offline)
       async function fastCopilotLoop() {
         await pollCopilot(false);
         const hasOpenPos = Array.isArray(STATE.copilot?.open_positions) && STATE.copilot.open_positions.length > 0;
-        const delayMs = document.hidden ? 3000 : (hasOpenPos ? 500 : 750);
+        let delayMs = document.hidden ? 3000 : (hasOpenPos ? 500 : 750);
+        if (STATE.netOffline || (typeof navigator !== "undefined" && navigator.onLine === false)) {
+          delayMs = 5000;
+        } else if (STATE.netFailStreak > 0) {
+          delayMs = Math.max(delayMs, Math.min(12000, 1500 * Math.pow(2, Math.min(STATE.netFailStreak - 1, 3))));
+        }
         setTimeout(fastCopilotLoop, delayMs);
       }
       setTimeout(fastCopilotLoop, 500);
 
       setInterval(updateCountdown, 1000);
-      setInterval(() => { if (!document.hidden) pollLive(); }, 2200);
-      setInterval(() => { if (!document.hidden && STATE.view === "command") loadChart(STATE.chartLimit); }, 15000);
+      setInterval(() => { if (!document.hidden && canRunBackgroundNetPoll(false)) pollLive(); }, 2200);
+      setInterval(() => { if (!document.hidden && STATE.view === "command" && canRunBackgroundNetPoll(false)) loadChart(STATE.chartLimit); }, 15000);
     })();
   </script>
 </body>

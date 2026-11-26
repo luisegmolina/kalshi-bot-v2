@@ -2580,22 +2580,25 @@ function buildAutoProfileDecisionFromAnalysis(
       ? Math.abs(((spotPx - targetPx) / targetPx) * 100) / atrPct
       : null;
 
-  return selectBestProfileForMarket({
-    regime: analysis?.regime,
-    macro_60m_score: analysis?.macro_60m_score,
-    macro_60m_label: analysis?.macro_60m_label,
-    atr_pct: analysis?.atr_pct,
-    spread_cents: spreadCents,
-    rsi: analysis?.rsi,
-    bb_pos: analysis?.bb_pos,
-    vol_ratio: analysis?.vol_ratio,
-    minutes_left: analysis?.minutes_left,
-    yes_ask: yesAsk,
-    no_ask: noAsk,
-    dist_atr_ratio: distAtrRatio,
-    ai_available: Boolean((process.env.GEMINI_API_KEY || "").trim()),
-    balance_usd: balanceUsd,
-  });
+  return selectBestProfileForMarket(
+    {
+      regime: analysis?.regime,
+      macro_60m_score: analysis?.macro_60m_score,
+      macro_60m_label: analysis?.macro_60m_label,
+      atr_pct: analysis?.atr_pct,
+      spread_cents: spreadCents,
+      rsi: analysis?.rsi,
+      bb_pos: analysis?.bb_pos,
+      vol_ratio: analysis?.vol_ratio,
+      minutes_left: analysis?.minutes_left,
+      yes_ask: yesAsk,
+      no_ask: noAsk,
+      dist_atr_ratio: distAtrRatio,
+      ai_available: Boolean((process.env.GEMINI_API_KEY || "").trim()),
+      balance_usd: balanceUsd,
+    },
+    { excludeDiscarded: true }
+  );
 }
 
 app.post("/api/presets/auto-select", async (req, res) => {

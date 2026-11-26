@@ -176,3 +176,41 @@ test("interprets unsigned positive macro_60m_score with BAJISTA label as bearish
   assert.equal(res.market_condition_es, "Rango con Sesgo Bajista 60m");
   assert.equal(res.market_condition_en, "Range with 60m Bearish Bias");
 });
+
+test("excludeDiscarded prevents Auto-Profile from selecting maker or caza_latigazos", () => {
+  const wideSpreadSnap = {
+    regime: "NEUTRAL",
+    macro_60m_score: 10,
+    atr_pct: 0.14,
+    spread_cents: 6,
+    rsi: 50,
+    bb_pos: 50,
+    vol_ratio: 1.0,
+    minutes_left: 9.0,
+    ai_available: true,
+    balance_usd: 5000,
+  };
+  const resWide = selectBestProfileForMarket(wideSpreadSnap, { excludeDiscarded: true });
+  assert.notEqual(resWide.recommended_key, "maker");
+  assert.notEqual(resWide.recommended_key, "caza_latigazos");
+  assert.equal(
+    resWide.top_candidates.some((c) => c.key === "maker" || c.key === "caza_latigazos"),
+    false
+  );
+
+  const chopExtremeSnap = {
+    regime: "RANGO LATERAL",
+    macro_60m_score: 0,
+    atr_pct: 0.22,
+    spread_cents: 2,
+    rsi: 22,
+    bb_pos: 5,
+    vol_ratio: 1.5,
+    minutes_left: 8.0,
+    ai_available: true,
+    balance_usd: 250,
+  };
+  const resChop = selectBestProfileForMarket(chopExtremeSnap, { excludeDiscarded: true });
+  assert.notEqual(resChop.recommended_key, "caza_latigazos");
+  assert.notEqual(resChop.recommended_key, "maker");
+});

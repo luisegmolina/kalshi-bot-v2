@@ -158,7 +158,10 @@ function num(v: unknown, fallback: number): number {
  * Pure deterministic market-regime scoring engine that selects the optimal calibrated
  * strategy profile from PRESETS_CFG based on real-time market microstructure & volatility.
  */
-export function selectBestProfileForMarket(snapshot: AutoProfileMarketSnapshot): AutoProfileSelectionResult {
+export function selectBestProfileForMarket(
+  snapshot: AutoProfileMarketSnapshot,
+  opts: { excludeDiscarded?: boolean } = {}
+): AutoProfileSelectionResult {
   const regimeRaw = String(snapshot.regime || "NEUTRAL").trim().toUpperCase();
   const isTrend = regimeRaw.includes("TENDENCIA") || regimeRaw.includes("TREND");
   const isRange = regimeRaw.includes("RANGO") || regimeRaw.includes("CHOP") || regimeRaw.includes("LATERAL");
@@ -419,8 +422,9 @@ export function selectBestProfileForMarket(snapshot: AutoProfileMarketSnapshot):
     scores.ai_hibrido.score -= 28;
   }
 
-  // Rank candidates
-  const ranked: ProfileScoreItem[] = Object.entries(scores)
+  // Rank candidates (optionally excluding empirically negative-EV / discarded presets in live Auto-Profile mode)
+  const rankedAll: ProfileScoreItem[] = Object.entries(scores)
+    .filter(([key]) => !opts.excludeDiscarded || PRESETS_CFG[key]?.recommendation_status !== "discarded")
     .map(([key, info]) => {
       const def: PresetDefinition | undefined = PRESETS_CFG[key];
       return {
@@ -433,6 +437,16 @@ export function selectBestProfileForMarket(snapshot: AutoProfileMarketSnapshot):
       };
     })
     .sort((a, b) => b.score - a.score);
+  const ranked = rankedAll.length > 0 ? rankedAll : [
+    {
+      key: "equilibrado",
+      label: PRESETS_CFG.equilibrado.label,
+      badge: PRESETS_CFG.equilibrado.badge,
+      score: 60,
+      fit_es: scores.equilibrado.fit_es,
+      fit_en: scores.equilibrado.fit_en,
+    },
+  ];
 
   const best = ranked[0];
   const second = ranked[1];

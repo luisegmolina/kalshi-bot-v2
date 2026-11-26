@@ -1508,14 +1508,15 @@ export async function analyzeMarket(params: {
       }
     }
 
-    // 3. Phantom Basis / Longshot Mirage Guard: reject unrealistic model-vs-book gaps (>26c non-crypto, >34c crypto) on cheap asks (<40c)
+    // 3. Phantom Basis / Mirage Guard: reject unrealistic model-vs-book gaps (>20c non-crypto futures/FX basis, >32c crypto) across tradeable asks
     if ((decision === "yes" || decision === "no") && chosenAsk !== null) {
       const selEdgeCheck = decision === "yes" ? edgeYes : edgeNo;
       const selSpreadCheck = decision === "yes" ? spreadYes : spreadNo;
-      const maxBelievableEdge = seriesInfo.category === "crypto" ? 34 : 25;
-      if (selEdgeCheck > maxBelievableEdge && chosenAsk < 42 && selSpreadCheck <= 6) {
+      const maxBelievableEdge = seriesInfo.category === "crypto" ? 32 : 20;
+      const maxMirageAsk = seriesInfo.category === "crypto" ? 55 : 78;
+      if (selEdgeCheck > maxBelievableEdge && chosenAsk <= maxMirageAsk && selSpreadCheck <= 8) {
         decision = "wait";
-        reason = `Filtro anti-espejismo (+${selEdgeCheck.toFixed(1)}¢ vs Ask ${chosenAsk}¢): posible desfase spot/strike frente al libro real de Kalshi.`;
+        reason = `Filtro anti-espejismo (+${selEdgeCheck.toFixed(1)}¢ vs Ask ${chosenAsk}¢): posible desfase spot/futuros frente al libro real de Kalshi.`;
       }
     }
   }

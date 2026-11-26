@@ -306,5 +306,31 @@ describe("KalshiClient ultra-fast V2 endpoints", () => {
     const e429 = formatKalshiErrorMessage("Kalshi HTTP 429: too many requests");
     assert.ok(e429.toLowerCase().includes("peticiones") || e429.includes("429"));
   });
+
+  it("retries GET /orderbook transparently on transient CloudFront HTTP 503 errors", async () => {
+    let attempts = 0;
+    globalThis.fetch = (async () => {
+      attempts++;
+      if (attempts === 1) {
+        return new Response("<html>503 Service Temporarily Unavailable</html>", { status: 503 });
+      }
+      return new Response(
+        JSON.stringify({
+          orderbook: {
+            yes: [[54, 12]],
+            no: [[44, 15]],
+          },
+        }),
+        { status: 200 }
+      );
+    }) as any;
+
+    const client = new KalshiClient("test-key", privateKey, "demo");
+    const ob = await client.getLiveOrderbookSummaryFast("KXCOPPER15M-TEST", 3);
+    assert.equal(attempts, 2);
+    assert.equal(ob.summary.yes_bid, 54);
+    assert.equal(ob.summary.no_bid, 44);
+    assert.equal(ob.summary.yes_ask, 56);
+  });
 });
 

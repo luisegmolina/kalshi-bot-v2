@@ -553,8 +553,20 @@ export class KalshiClient {
     if (cached) {
       return { summary: cached, source: "cache" };
     }
-    const raw = await this.getOrderbook(ticker, depth);
-    return { summary: KalshiClient.parseOrderbookSummary(raw, 3), source: "http" };
+    try {
+      const raw = await this.getOrderbook(ticker, depth);
+      return { summary: KalshiClient.parseOrderbookSummary(raw, 3), source: "http" };
+    } catch (err: any) {
+      const msg = String(err?.message || "");
+      // Graceful fallback to recent cached orderbook (<=15s) during transient CloudFront 502/503/504 blips
+      if (/HTTP 50[0234]/.test(msg)) {
+        const fallbackCached = this.getCachedOrderbookSummary(ticker, 15_000);
+        if (fallbackCached) {
+          return { summary: fallbackCached, source: "cache" };
+        }
+      }
+      throw err;
+    }
   }
 
   /**
@@ -716,6 +728,12 @@ export class KalshiClient {
         continue;
       }
       if (resp.status >= 400) {
+        // Retry idempotent GET requests on transient CloudFront / gateway 502, 503, 504 errors before surfacing an error
+        if (method === "GET" && (resp.status === 502 || resp.status === 503 || resp.status === 504) && attempt < maxAttempts - 1) {
+          const gwWaitMs = 120 * (attempt + 1) + Math.floor(Math.random() * 80);
+          await new Promise((r) => setTimeout(r, gwWaitMs));
+          continue;
+        }
         const cleanWire = sanitizeKalshiWireText(txt, resp.status);
         if (!(opts.quiet404 && resp.status === 404) && kalshiTelemetryHook) {
           try {
@@ -964,7 +982,7 @@ export class KalshiClient {
     try {
       const data = await this.request("GET", `/trade-api/v2/markets/${encodeURIComponent(ticker)}/orderbook?depth=${depth}`, undefined, {
         timeoutMs: 2200,
-        maxRetries: 0,
+        maxRetries: 1,
       });
       this.orderbookErrorCooldownUntil.delete(ticker);
       // Keep full envelope if orderbook_fp is present so V2 yes_dollars/no_dollars are never dropped

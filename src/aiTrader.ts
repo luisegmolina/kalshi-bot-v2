@@ -496,16 +496,16 @@ export function buildRetryPlan(nowMs = Date.now()): RetryStep[] {
   const primaryHot = !isModelInCooldown(primary, nowMs);
   if (primaryHot) {
     return [
-      { model: primary, delayBeforeMs: 0, timeoutMs: 6_000 },
-      { model: fallback, delayBeforeMs: 0, timeoutMs: 6_500 },
-      { model: fallback, delayBeforeMs: 1_000, timeoutMs: 6_500 },
+      { model: primary, delayBeforeMs: 0, timeoutMs: 2_800 },
+      { model: fallback, delayBeforeMs: 0, timeoutMs: 4_200 },
+      { model: fallback, delayBeforeMs: 600, timeoutMs: 4_500 },
     ];
   }
   // Primary recently returned 503/429/timeout: start immediately on healthy fallback, probe primary at end
   return [
-    { model: fallback, delayBeforeMs: 0, timeoutMs: 6_500 },
-    { model: fallback, delayBeforeMs: 1_000, timeoutMs: 6_500 },
-    { model: primary, delayBeforeMs: 1_000, timeoutMs: 6_000 },
+    { model: fallback, delayBeforeMs: 0, timeoutMs: 4_200 },
+    { model: fallback, delayBeforeMs: 600, timeoutMs: 4_500 },
+    { model: primary, delayBeforeMs: 800, timeoutMs: 2_800 },
   ];
 }
 

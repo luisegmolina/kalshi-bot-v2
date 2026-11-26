@@ -1,4 +1,5 @@
 import type { BotConfig } from "./database.js";
+import { getKalshi15mSeriesInfo } from "./kalshiSeries.js";
 import type { ProbModelKey } from "./probModels.js";
 
 export interface PresetDefinition extends Partial<BotConfig> {
@@ -890,34 +891,70 @@ export const MARKET_SPECIALIZED_PROFILES: Record<string, MarketSpecializedProfil
 /**
  * Returns a market-specialized BotConfig overlay for Multi-Market simultaneous scanning
  * while preserving the user's capital sizing, API credentials, mode, and AI veto preference.
+ * Covers all 10 explicitly backtested markets PLUS category-calibrated session/spread/edge
+ * guardrails for all remaining 20 series in the 30-market 15m catalog.
  */
 export function resolveMarketSpecializedConfig(baseCfg: BotConfig, seriesTicker: string): BotConfig {
   const sUp = String(seriesTicker || "").trim().toUpperCase();
-  const spec = MARKET_SPECIALIZED_PROFILES[sUp];
-  if (!spec) return baseCfg;
-
   const keepAiWrapper = baseCfg.strategy_mode === "ai_quant_hybrid" || baseCfg.strategy_mode === "ai_gemini";
+  const spec = MARKET_SPECIALIZED_PROFILES[sUp];
+  if (spec) {
+    return {
+      ...baseCfg,
+      series_ticker: sUp,
+      strategy_mode: keepAiWrapper ? baseCfg.strategy_mode : spec.strategy_mode,
+      prob_model: spec.prob_model,
+      min_edge_cents: Math.max(Number(baseCfg.min_edge_cents || 6) - 1, spec.min_edge_cents),
+      max_spread_cents: Math.min(Number(baseCfg.max_spread_cents || 6), spec.max_spread_cents),
+      min_price_cents: spec.min_price_cents,
+      max_price_cents: spec.max_price_cents,
+      min_minutes_left: spec.min_minutes_left,
+      max_minutes_left: spec.max_minutes_left,
+      tp_cents: spec.tp_cents,
+      sl_cents: spec.sl_cents,
+      min_atr_pct: spec.min_atr_pct,
+      max_atr_pct: spec.max_atr_pct,
+      max_trades_per_market: Math.min(Math.max(1, Number(baseCfg.max_trades_per_market || 3)), spec.max_trades_per_market),
+      max_daily_trades_per_series: spec.max_daily_trades_per_series,
+      dynamic_trades_by_volatility: baseCfg.dynamic_trades_by_volatility ?? 1,
+      reentry_cooldown_sec: spec.reentry_cooldown_sec,
+      trade_start_hour: spec.trade_start_hour,
+      trade_end_hour: spec.trade_end_hour,
+    };
+  }
+
+  // Category-calibrated protection for secondary 15m series (Silver, Copper, NatGas, Brent, DJIA, JPY, GBP, CAD, 10Y, Altcoins)
+  const sInfo = getKalshi15mSeriesInfo(sUp);
+  if (!sInfo || !sUp) return baseCfg;
+
+  const isRthMacro = sInfo.category === "commodities" || sInfo.category === "indices" || sInfo.category === "rates";
+  const isForex = sInfo.category === "forex";
+  const catStartHour = isRthMacro ? 8 : isForex ? 7 : Number(baseCfg.trade_start_hour ?? 0);
+  const catEndHour = isRthMacro || isForex ? 16 : Number(baseCfg.trade_end_hour ?? 23);
+  const catMinEdge = sInfo.category === "indices" ? 7 : 8;
+  const catMaxSpread = 4;
+  const catMaxRoundTrades = Math.min(Math.max(1, Number(baseCfg.max_trades_per_market || 2)), 2);
+  const catMaxDailyTrades = sInfo.category === "commodities" ? 10 : 12;
+
   return {
     ...baseCfg,
     series_ticker: sUp,
-    strategy_mode: keepAiWrapper ? baseCfg.strategy_mode : spec.strategy_mode,
-    prob_model: spec.prob_model,
-    min_edge_cents: Math.max(Number(baseCfg.min_edge_cents || 6) - 1, spec.min_edge_cents),
-    max_spread_cents: Math.min(Number(baseCfg.max_spread_cents || 6), spec.max_spread_cents),
-    min_price_cents: spec.min_price_cents,
-    max_price_cents: spec.max_price_cents,
-    min_minutes_left: spec.min_minutes_left,
-    max_minutes_left: spec.max_minutes_left,
-    tp_cents: spec.tp_cents,
-    sl_cents: spec.sl_cents,
-    min_atr_pct: spec.min_atr_pct,
-    max_atr_pct: spec.max_atr_pct,
-    max_trades_per_market: Math.min(Math.max(1, Number(baseCfg.max_trades_per_market || 3)), spec.max_trades_per_market),
-    max_daily_trades_per_series: spec.max_daily_trades_per_series,
+    strategy_mode: keepAiWrapper ? baseCfg.strategy_mode : "pro_context",
+    prob_model: sInfo.category === "crypto" ? "student_t_jumps" : "ensemble",
+    min_edge_cents: Math.max(Number(baseCfg.min_edge_cents || 7), catMinEdge),
+    max_spread_cents: Math.min(Number(baseCfg.max_spread_cents || 5), catMaxSpread),
+    min_price_cents: Math.max(36, Number(baseCfg.min_price_cents || 36)),
+    max_price_cents: Math.min(84, Number(baseCfg.max_price_cents || 84)),
+    min_minutes_left: Math.max(2.0, Number(baseCfg.min_minutes_left || 2.0)),
+    max_minutes_left: Math.min(12.5, Number(baseCfg.max_minutes_left || 12.5)),
+    tp_cents: Number(baseCfg.tp_cents || 0) > 0 ? Math.max(14, Number(baseCfg.tp_cents)) : 16,
+    sl_cents: Number(baseCfg.sl_cents || 0) > 0 ? Math.max(18, Number(baseCfg.sl_cents)) : 20,
+    max_trades_per_market: catMaxRoundTrades,
+    max_daily_trades_per_series: catMaxDailyTrades,
     dynamic_trades_by_volatility: baseCfg.dynamic_trades_by_volatility ?? 1,
-    reentry_cooldown_sec: spec.reentry_cooldown_sec,
-    trade_start_hour: spec.trade_start_hour,
-    trade_end_hour: spec.trade_end_hour,
+    reentry_cooldown_sec: Math.max(40, Number(baseCfg.reentry_cooldown_sec || 40)),
+    trade_start_hour: catStartHour,
+    trade_end_hour: catEndHour,
   };
 }
 
