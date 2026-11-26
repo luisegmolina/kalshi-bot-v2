@@ -1515,6 +1515,8 @@ export class TradingBot {
       const cur = this.openPositions[ep.ticker];
       if (!cur) continue;
       const sameSide = cur.side === ep.side;
+      const prevContracts = cur.contracts;
+      const prevEntry = cur.entry_cents;
       cur.side = ep.side;
       cur.contracts = ep.contracts;
       if (!sameSide) {
@@ -1525,6 +1527,11 @@ export class TradingBot {
         delete cur.tp_price;
       } else if (ep.entry_cents > 0 && cur.external) {
         cur.entry_cents = ep.entry_cents;
+        // If manual scale-in shifted average entry by >=3¢, reset BE/TRAIL flags for the new cost basis
+        if (ep.contracts > prevContracts && Math.abs(ep.entry_cents - prevEntry) >= 3) {
+          cur.trail_armed = false;
+          cur.be_armed = false;
+        }
       }
       savePosition(cfg.mode, ep.ticker, cur.side, cur.entry_cents || ep.entry_cents, cur.contracts, {
         user_id: this.userId,
@@ -1645,7 +1652,17 @@ export class TradingBot {
       }
     }
 
-    for (const grp of fillGroups.values()) {
+    // Sort aggregated fill groups oldest-first (Kalshi /portfolio/fills returns newest-first!) so BUY entries
+    // are always recorded into tradesList BEFORE closing SELL fills, ensuring exact realized PnL calculation!
+    const orderedFillGroups = Array.from(fillGroups.values()).sort((a, b) => {
+      const ma = a.createdMs ?? 0;
+      const mb = b.createdMs ?? 0;
+      if (ma !== mb) return ma - mb;
+      if (a.isSell !== b.isSell) return a.isSell ? 1 : -1;
+      return 0;
+    });
+
+    for (const grp of orderedFillGroups) {
       const avgPxCents = Math.max(1, Math.min(99, Math.round(grp.weightedCentsSum / Math.max(1, grp.totalContracts))));
       const avgYesCents = Math.max(1, Math.min(99, Math.round(grp.weightedYesCentsSum / Math.max(1, grp.totalContracts))));
       const avgNoCents = Math.max(1, Math.min(99, Math.round(grp.weightedNoCentsSum / Math.max(1, grp.totalContracts))));
@@ -3540,6 +3557,33 @@ export class TradingBot {
         ? Number(this.lastMarketData.minutes_left)
         : 5.0;
 
+    // If trigger === "TP" and a resting TP Maker order is already active at <= currentBid + 1¢,
+    // NEVER cancel the 1.75%-fee Maker order to fire a 7.0%-fee Taker IOC (fixes #1916 race condition)!
+    if (trigger === "TP" && pos.tp_order_id && pos.tp_price && pos.tp_price <= currentBid + 1) {
+      await this.tryReconcileFilledTpOrder(client, cfg, ticker, pos, pos.tp_order_id).catch(() => {});
+      return;
+    }
+
+    // Hard Break-Even Profit Floor: NEVER allow a Break-Even ("BE") exit to sell below entry + 2¢
+    // (fixes #831-#833 where thin-book BE sweeps sold at -4¢, -7¢, -8¢ below entry!).
+    if (trigger === "BE" && currentBid < entry + 2) {
+      pos.be_armed = false;
+      savePosition(cfg.mode, ticker, side, entry, contracts, {
+        user_id: this.userId,
+        tp_order_id: pos.tp_order_id || "",
+        tp_price: pos.tp_price || 0,
+        trail_armed: Boolean(pos.trail_armed),
+        be_armed: false,
+        is_external: Boolean(pos.external),
+      });
+      logEvent(
+        "INFO",
+        `Break-Even desarmado en ${ticker} (Bid ${currentBid}¢ cayó bajo piso rentable ${entry + 2}¢); manteniendo protección TP/SL sin malvender en pérdida.`,
+        this.userId
+      );
+      return;
+    }
+
     if (trigger === "SL") {
       const qSnap = this.quotesByTicker[ticker];
       const sideAsk = side === "yes" ? (qSnap?.yes_ask ?? null) : (qSnap?.no_ask ?? null);
@@ -3569,24 +3613,28 @@ export class TradingBot {
     let effSlip = slipSchedule[Math.min(slRetries, slipSchedule.length - 1)];
     let orderContracts = contracts;
 
-    if (trigger === "SL") {
-      const slSlice = planSafeStopLossSlice({
+    if (trigger === "SL" || trigger === "BE" || trigger === "TRAIL") {
+      const exitSlice = planSafeStopLossSlice({
         contracts,
         entryCents: entry,
-        slCents: sl,
+        slCents: trigger === "SL" ? sl : 0,
         currentBid,
         effSlip,
         minutesLeft: mLeftCur,
         pos,
       });
-      if (slSlice.markVacuumHoldDone) {
+      if (trigger === "SL" && exitSlice.markVacuumHoldDone) {
         pos._sl_vacuum_hold_done = true;
       }
-      if (slSlice.hold) {
+      if (exitSlice.hold) {
         return;
       }
-      orderContracts = slSlice.sliceContracts;
-      effSlip = slSlice.cappedSlip;
+      orderContracts = exitSlice.sliceContracts;
+      effSlip = exitSlice.cappedSlip;
+    }
+    if (trigger === "BE") {
+      // Strictly clamp BE IOC limit price to >= entry + 2¢ so Kalshi's matching engine can NEVER fill BE in a loss!
+      effSlip = Math.min(effSlip, Math.max(0, currentBid - (entry + 2)));
     }
 
     this.markTickerOrderInFlight(ticker);
@@ -3673,9 +3721,9 @@ export class TradingBot {
         deletePosition(cfg.mode, ticker, this.userId);
       } else {
         pos.contracts = contracts - filled;
-        if (trigger === "SL") {
+        if (trigger === "SL" || (contracts > 55 && (trigger === "BE" || trigger === "TRAIL"))) {
           const fillNowMs = Date.now();
-          pos._last_sl_fill_ms = fillNowMs;
+          if (trigger === "SL") pos._last_sl_fill_ms = fillNowMs;
           pos._next_sl_slice_ms = fillNowMs + 1_200;
         }
         savePosition(cfg.mode, ticker, side, entry, contracts - filled, {

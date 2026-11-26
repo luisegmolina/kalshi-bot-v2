@@ -1633,7 +1633,18 @@ export async function analyzeMarket(params: {
       }
     }
 
-    // 2. Late-Round (<6.0m) Strike Consolidation Guard: never buy the losing side of the strike in the final 6 minutes
+    // 2. Late-Round Strike Consolidation & Terminal Gamma Whip-Saw Guard:
+    //    a) Never buy the losing side of the strike in the final 6 minutes.
+    //    b) On TP/SL strategies (sl_cents > 0), block fresh 36c-72c entries inside the final 3.3m-3.8m gamma zone
+    //       (fixes #841/#842 KXDOGE15M @ 3.04m where 20s spot noise swings binary delta +-22c into instant SL!).
+    const sUpGamma = String(series_ticker || "").trim().toUpperCase();
+    const isMajorBenchmark =
+      sUpGamma === "KXBTC15M" || sUpGamma === "KXETH15M" || sUpGamma === "KXNDQ15M" || sUpGamma === "KXINX15M";
+    const minGammaSafeMinutes = isMajorBenchmark ? 3.3 : 3.8;
+    if ((decision === "yes" || decision === "no") && Number(cfg.sl_cents ?? 0) > 0 && minutes_left < minGammaSafeMinutes) {
+      decision = "wait";
+      reason = `Protección anti-gamma final (quedan ${minutes_left.toFixed(1)}m < ${minGammaSafeMinutes.toFixed(1)}m): bloqueada entrada TP/SL tardía para evitar barridos bruscos pre-liquidación.`;
+    }
     if ((decision === "yes" || decision === "no") && minutes_left < 6.0 && target_price && yes_is_above !== null) {
       const onWinNow = decision === "yes" ? yesWinningStrike : !yesWinningStrike;
       if (!onWinNow) {
@@ -1642,15 +1653,22 @@ export async function analyzeMarket(params: {
       }
     }
 
-    // 3. Phantom Basis / Mirage Guard: reject unrealistic model-vs-book gaps (>20c non-crypto futures/FX basis, >32c crypto) across tradeable asks
+    // 3. Phantom Basis / Adverse-Selection Mirage Guard:
+    //    Reject unrealistic model-vs-book divergences (>18.5c late-round or >19c non-crypto / >24c crypto against tight Kalshi books),
+    //    preventing adverse-selection traps where Kalshi's live orderflow/BRTI TWAP already priced in a move (#841 +20.2c @ 52c).
     if ((decision === "yes" || decision === "no") && chosenAsk !== null) {
       const selEdgeCheck = decision === "yes" ? edgeYes : edgeNo;
       const selSpreadCheck = decision === "yes" ? spreadYes : spreadNo;
-      const maxBelievableEdge = seriesInfo.category === "crypto" ? 32 : 20;
-      const maxMirageAsk = seriesInfo.category === "crypto" ? 55 : 78;
+      const maxBelievableEdge =
+        minutes_left < 6.5 && selSpreadCheck <= 4
+          ? 18.5
+          : seriesInfo.category === "crypto"
+          ? 24
+          : 19;
+      const maxMirageAsk = seriesInfo.category === "crypto" ? 58 : 78;
       if (selEdgeCheck > maxBelievableEdge && chosenAsk <= maxMirageAsk && selSpreadCheck <= 8) {
         decision = "wait";
-        reason = `Filtro anti-espejismo (+${selEdgeCheck.toFixed(1)}¢ vs Ask ${chosenAsk}¢): posible desfase spot/futuros frente al libro real de Kalshi.`;
+        reason = `Filtro anti-selección adversa (+${selEdgeCheck.toFixed(1)}¢ vs Ask ${chosenAsk}¢): divergencia excesiva frente al libro en vivo de Kalshi.`;
       }
     }
   }

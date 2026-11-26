@@ -700,5 +700,132 @@ test("v2.144: stopDuplicateKeyBots prevents two users from running simultaneous 
   }
 });
 
+test("v2.145: Break-Even never sells in a loss (< entry + 2c), TP Maker holds against Taker IOC race, and syncKalshiHistory sorts newest-first fills chronologically", async () => {
+  resetInMemoryDbForTest();
+  botManager.resetForTest();
+  try {
+    const bot = new TradingBot(91);
+    const cfg = {
+      user_id: 91,
+      ...DEFAULT_CONFIG,
+      mode: "live" as const,
+      tp_cents: 18,
+      sl_cents: 20,
+      settlements_since_ts: new Date(Date.now() - 3600_000).toISOString(),
+    };
+
+    let sellCalls = 0;
+    let lastSlipSent = -1;
+    let cancelTpCalled = false;
+
+    const mockClient: any = {
+      // Simulate Kalshi /portfolio/fills returning NEWEST-FIRST (SELL at t+30s BEFORE BUY at t+0s, as in #769/#770!)
+      getFills: async () => [
+        {
+          trade_id: "fill-sell-311",
+          order_id: "ord-sell-311",
+          client_order_id: "cid-sell-311",
+          ticker: "KXNATGAS15M-26NOV261545-45",
+          side: "no",
+          action: "sell",
+          count: 311,
+          no_price: 28,
+          yes_price: 72,
+          is_taker: false,
+          created_time: new Date(Date.now() - 10_000).toISOString(),
+        },
+        {
+          trade_id: "fill-buy-311",
+          order_id: "ord-buy-311",
+          client_order_id: "cid-buy-311",
+          ticker: "KXNATGAS15M-26NOV261545-45",
+          side: "yes",
+          action: "buy",
+          count: 311,
+          yes_price: 64,
+          no_price: 36,
+          is_taker: true,
+          created_time: new Date(Date.now() - 40_000).toISOString(),
+        },
+      ],
+      getSettlements: async () => [],
+      getOrder: async () => ({ status: "resting", fill_count: 0, remaining_count: 25 }),
+      cancelOrderFast: async () => {
+        cancelTpCalled = true;
+        return { ok: true, notFound: false, latency_ms: 1 };
+      },
+      sellPosition: async (_tk: string, _side: string, qty: number, bid: number, slip: number) => {
+        sellCalls++;
+        lastSlipSent = slip;
+        return {
+          order_id: `ord-be-${sellCalls}`,
+          client_order_id: `cid-be-${sellCalls}`,
+          response: { order: { fill_count: qty, average_fill_price: (100 - bid) / 100 } },
+        };
+      },
+    };
+
+    // 1) Chronological sort: SELL received before BUY in getFills still computes true +$18+ Maker PnL!
+    await bot.syncKalshiHistory(mockClient, cfg, true);
+    const syncedRows = getRecentTrades(10, 91, "live");
+    const natGasSell = syncedRows.find((r) => r.order_id === "ord-sell-311");
+    assert.ok(natGasSell);
+    assert.equal(natGasSell.side, "yes (SELL)");
+    assert.equal(natGasSell.price_cents, 72);
+    assert.ok(natGasSell.pnl_usd > 17, `Expected ~+$18.77 PnL, got ${natGasSell.pnl_usd}`);
+
+    // 2) Break-Even floor: when bid gaps to 64c below entry 68c (#831-#833), BE disarms instead of selling at a -4c loss!
+    bot.openPositions["KXNATGAS15M-26NOV261600-00"] = {
+      side: "no",
+      entry_cents: 68,
+      contracts: 72,
+      be_armed: true,
+      external: true,
+    };
+    await (bot as any).checkTpSl(mockClient, cfg, "KXNATGAS15M-26NOV261600-00", 36, 64, {
+      positionsJustSynced: true,
+      spreadCents: 4,
+    });
+    assert.equal(sellCalls, 0);
+    assert.equal(bot.openPositions["KXNATGAS15M-26NOV261600-00"].be_armed, false);
+
+    // 3) Break-Even slip clamp: when bid is 70c (entry 68c -> floor 70c) even with _sl_retries=2 (schedule slip 3c), slip is clamped to 0c!
+    bot.openPositions["KXNATGAS15M-26NOV261600-00"] = {
+      side: "no",
+      entry_cents: 68,
+      contracts: 20,
+      be_armed: true,
+      _sl_retries: 2,
+      external: true,
+    };
+    await (bot as any).checkTpSl(mockClient, cfg, "KXNATGAS15M-26NOV261600-00", 30, 70, {
+      positionsJustSynced: true,
+      spreadCents: 3,
+    });
+    assert.equal(sellCalls, 1);
+    assert.equal(lastSlipSent, 0);
+
+    // 4) TP Maker hold: when Bid hits 67c on a 48c entry with active TP Maker @ 66c (#1916), never cancel Maker TP to fire Taker IOC!
+    bot.openPositions["KXNEAR15M-26NOV261600-00"] = {
+      side: "yes",
+      entry_cents: 48,
+      contracts: 25,
+      tp_order_id: "oid-tp-maker-66",
+      tp_price: 66,
+    };
+    await (bot as any).checkTpSl(mockClient, cfg, "KXNEAR15M-26NOV261600-00", 67, 33, {
+      prefetchedTpOrder: { status: "resting", fill_count: 0, remaining_count: 25 },
+      positionsJustSynced: true,
+      spreadCents: 1,
+    });
+    assert.equal(cancelTpCalled, false);
+    assert.equal(sellCalls, 1); // no new Taker sell fired!
+  } finally {
+    botManager.resetForTest();
+    resetInMemoryDbForTest();
+  }
+});
+
+
 
 

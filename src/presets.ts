@@ -593,10 +593,10 @@ export const MARKET_SPECIALIZED_PROFILES: Record<string, MarketSpecializedProfil
     max_spread_cents: 5,
     min_price_cents: 36,
     max_price_cents: 85,
-    min_minutes_left: 2.0,
+    min_minutes_left: 4.0,
     max_minutes_left: 12.5,
     tp_cents: 20,
-    sl_cents: 16,
+    sl_cents: 20,
     min_atr_pct: 0.04,
     max_atr_pct: 0.45,
     max_trades_per_market: 3,
@@ -813,10 +813,10 @@ export const MARKET_SPECIALIZED_PROFILES: Record<string, MarketSpecializedProfil
     max_spread_cents: 4,
     min_price_cents: 38,
     max_price_cents: 86,
-    min_minutes_left: 2.0,
+    min_minutes_left: 4.0,
     max_minutes_left: 12.5,
     tp_cents: 20,
-    sl_cents: 16,
+    sl_cents: 20,
     min_atr_pct: 0.05,
     max_atr_pct: 0.36,
     max_trades_per_market: 2,
@@ -897,6 +897,9 @@ export const MARKET_SPECIALIZED_PROFILES: Record<string, MarketSpecializedProfil
 export function resolveMarketSpecializedConfig(baseCfg: BotConfig, seriesTicker: string): BotConfig {
   const sUp = String(seriesTicker || "").trim().toUpperCase();
   const keepAiWrapper = baseCfg.strategy_mode === "ai_quant_hybrid" || baseCfg.strategy_mode === "ai_gemini";
+  const isEndgame = baseCfg.strategy_mode === "endgame_safe";
+  const isMajorBenchmark = sUp === "KXBTC15M" || sUp === "KXETH15M" || sUp === "KXNDQ15M" || sUp === "KXINX15M";
+  const minSafeMinutes = isEndgame ? 0.45 : isMajorBenchmark ? 3.5 : 4.0;
   const spec = MARKET_SPECIALIZED_PROFILES[sUp];
   if (spec) {
     return {
@@ -907,8 +910,8 @@ export function resolveMarketSpecializedConfig(baseCfg: BotConfig, seriesTicker:
       min_edge_cents: Math.max(Number(baseCfg.min_edge_cents || 6) - 1, spec.min_edge_cents),
       max_spread_cents: Math.min(Number(baseCfg.max_spread_cents || 6), spec.max_spread_cents),
       min_price_cents: spec.min_price_cents,
-      max_price_cents: Math.min(72, spec.max_price_cents),
-      min_minutes_left: Math.max(2.5, spec.min_minutes_left),
+      max_price_cents: isEndgame ? spec.max_price_cents : Math.min(72, spec.max_price_cents),
+      min_minutes_left: isEndgame ? Math.max(0.45, Number(baseCfg.min_minutes_left ?? 0.45)) : Math.max(minSafeMinutes, spec.min_minutes_left),
       max_minutes_left: spec.max_minutes_left,
       tp_cents: spec.tp_cents,
       sl_cents: spec.sl_cents,
@@ -944,8 +947,8 @@ export function resolveMarketSpecializedConfig(baseCfg: BotConfig, seriesTicker:
     min_edge_cents: Math.max(Number(baseCfg.min_edge_cents || 7), catMinEdge),
     max_spread_cents: Math.min(Number(baseCfg.max_spread_cents || 5), catMaxSpread),
     min_price_cents: Math.max(36, Number(baseCfg.min_price_cents || 36)),
-    max_price_cents: Math.min(72, Number(baseCfg.max_price_cents || 72)),
-    min_minutes_left: Math.max(2.5, Number(baseCfg.min_minutes_left || 2.5)),
+    max_price_cents: isEndgame ? Math.max(85, Number(baseCfg.max_price_cents || 93)) : Math.min(72, Number(baseCfg.max_price_cents || 72)),
+    min_minutes_left: isEndgame ? Math.max(0.45, Number(baseCfg.min_minutes_left || 0.45)) : Math.max(minSafeMinutes, Number(baseCfg.min_minutes_left || 4.0)),
     max_minutes_left: Math.min(12.5, Number(baseCfg.max_minutes_left || 12.5)),
     tp_cents: Number(baseCfg.tp_cents || 0) > 0 ? Math.max(14, Number(baseCfg.tp_cents)) : 16,
     sl_cents: Number(baseCfg.sl_cents || 0) > 0 ? Math.max(18, Number(baseCfg.sl_cents)) : 20,
