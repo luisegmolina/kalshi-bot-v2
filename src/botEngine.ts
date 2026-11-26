@@ -33,6 +33,7 @@ import {
   isSupported15mMarketTicker,
   mapWithConcurrency,
   normalizeEnabledSeries,
+  seriesFromMarketTicker,
 } from "./kalshiSeries.js";
 import { analyzeMarket, kalshiTakerFeeCents } from "./marketAnalyzer.js";
 import { calcExitProtectionLevels } from "./presets.js";
@@ -146,6 +147,18 @@ export function parseFillPriceCents(avgRaw: any, side: string, fallback: number)
   }
 }
 
+export const SERIES_SL_PAUSE_THRESHOLD = 2;
+export const SERIES_SL_PAUSE_SEC = 15 * 60; // 15 minutes (1 full 15m round)
+
+export interface PausedSeriesInfo {
+  series: string;
+  asset: string;
+  label: string;
+  remaining_s: number;
+  until_ts: number;
+  sl_streak: number;
+}
+
 export interface MultiScanItem {
   series: string;
   asset: string;
@@ -164,6 +177,9 @@ export interface MultiScanItem {
   regime: string;
   target_usd?: number;
   has_open_position?: boolean;
+  sl_paused?: boolean;
+  sl_pause_remaining_s?: number;
+  sl_streak?: number;
 }
 
 export interface TickerQuoteSnapshot {
@@ -203,8 +219,8 @@ export class TradingBot {
   private client: KalshiClient | null = null;
   private clientSig = "";
   closeOnly = false;
-  private consecutiveSl = 0;
-  private lossStreakPauseUntil = 0;
+  private seriesSlStreak = new Map<string, number>();
+  private seriesSlPauseUntil = new Map<string, number>();
   lastKalshiImportSync = 0;
   lastFastPosSync = 0;
   lastIdleSync = 0;
@@ -214,7 +230,6 @@ export class TradingBot {
   autoCloseOnlyDay = "";
   pauseReason = "";
   schedulePaused = false;
-  private streakPaused = false;
 
   constructor(userId = 1) {
     this.userId = Math.trunc(userId);
@@ -404,7 +419,6 @@ export class TradingBot {
     this.running = true;
     this.pauseReason = "";
     this.schedulePaused = false;
-    this.streakPaused = false;
     if (persist) {
       saveConfig({ auto_running: 1, stopped_by_user: 0 }, this.userId);
     }
@@ -435,9 +449,169 @@ export class TradingBot {
     this.wsConnected = false;
     this.pauseReason = "";
     this.schedulePaused = false;
-    this.streakPaused = false;
     this.lastAnalysis = null;
     logEvent("WARN", reason, this.userId);
+  }
+
+  pruneExpiredSeriesSlPauses(nowTs = Date.now() / 1000, logResumes = true): string[] {
+    const resumed: string[] = [];
+    for (const [series, untilTs] of this.seriesSlPauseUntil.entries()) {
+      if (nowTs >= untilTs) {
+        this.seriesSlPauseUntil.delete(series);
+        resumed.push(series);
+        if (logResumes) {
+          const sInfo = getKalshi15mSeriesInfo(series);
+          logEvent(
+            "INFO",
+            `▶️ Pausa SL (15m) finalizada en ${series} (${sInfo.shortLabel}): reanudando entradas automáticamente.`,
+            this.userId
+          );
+        }
+      }
+    }
+    return resumed;
+  }
+
+  getSeriesSlPauseRemainingSec(tickerOrSeries: string, nowTs = Date.now() / 1000): number {
+    const series = seriesFromMarketTicker(tickerOrSeries);
+    if (!series) return 0;
+    const untilTs = this.seriesSlPauseUntil.get(series) || 0;
+    if (untilTs <= nowTs) return 0;
+    return Math.max(1, Math.ceil(untilTs - nowTs));
+  }
+
+  isSeriesSlPaused(tickerOrSeries: string, nowTs = Date.now() / 1000): boolean {
+    return this.getSeriesSlPauseRemainingSec(tickerOrSeries, nowTs) > 0;
+  }
+
+  getSeriesSlStreak(tickerOrSeries: string): number {
+    const series = seriesFromMarketTicker(tickerOrSeries);
+    if (!series) return 0;
+    return this.seriesSlStreak.get(series) || 0;
+  }
+
+  getPausedSeriesList(nowTs = Date.now() / 1000): PausedSeriesInfo[] {
+    const out: PausedSeriesInfo[] = [];
+    for (const [series, untilTs] of this.seriesSlPauseUntil.entries()) {
+      if (untilTs <= nowTs) continue;
+      const sInfo = getKalshi15mSeriesInfo(series);
+      out.push({
+        series,
+        asset: sInfo.shortLabel,
+        label: sInfo.label,
+        remaining_s: Math.max(1, Math.ceil(untilTs - nowTs)),
+        until_ts: Math.round(untilTs),
+        sl_streak: this.seriesSlStreak.get(series) || 0,
+      });
+    }
+    out.sort((a, b) => a.remaining_s - b.remaining_s || a.series.localeCompare(b.series));
+    return out;
+  }
+
+  getLiveMultiScan(nowTs = Date.now() / 1000): MultiScanItem[] {
+    return (this.lastMultiScan || []).map((item) => {
+      const remS = this.getSeriesSlPauseRemainingSec(item.series, nowTs);
+      const paused = remS > 0;
+      return {
+        ...item,
+        decision: paused ? "wait" : item.decision,
+        sl_paused: paused,
+        sl_pause_remaining_s: remS,
+        sl_streak: this.getSeriesSlStreak(item.series),
+      };
+    });
+  }
+
+  recordSeriesOutcome(
+    tickerOrSeries: string,
+    outcome: "WIN_OR_PROTECTED" | "SL",
+    nowTs = Date.now() / 1000
+  ): { series: string; paused: boolean; streak: number; pauseUntil: number } {
+    const series = seriesFromMarketTicker(tickerOrSeries);
+    if (!series) return { series: "", paused: false, streak: 0, pauseUntil: 0 };
+
+    if (outcome === "WIN_OR_PROTECTED") {
+      this.seriesSlStreak.delete(series);
+      const existingUntil = this.seriesSlPauseUntil.get(series) || 0;
+      return {
+        series,
+        paused: existingUntil > nowTs,
+        streak: 0,
+        pauseUntil: existingUntil > nowTs ? existingUntil : 0,
+      };
+    }
+
+    const nextStreak = (this.seriesSlStreak.get(series) || 0) + 1;
+    if (nextStreak >= SERIES_SL_PAUSE_THRESHOLD) {
+      const pauseUntil = nowTs + SERIES_SL_PAUSE_SEC;
+      this.seriesSlPauseUntil.set(series, pauseUntil);
+      this.seriesSlStreak.delete(series);
+      const sInfo = getKalshi15mSeriesInfo(series);
+      logEvent(
+        "WARN",
+        `⏸️ Pausa individual de 15 min activada en ${series} (${sInfo.shortLabel}) tras ${SERIES_SL_PAUSE_THRESHOLD} Stop Loss seguidos. Los demás mercados siguen operando.`,
+        this.userId
+      );
+      return { series, paused: true, streak: 0, pauseUntil };
+    }
+
+    this.seriesSlStreak.set(series, nextStreak);
+    return {
+      series,
+      paused: false,
+      streak: nextStreak,
+      pauseUntil: this.seriesSlPauseUntil.get(series) || 0,
+    };
+  }
+
+  unpauseSeries(
+    seriesOrAll: string,
+    nowTs = Date.now() / 1000
+  ): { unpaused: string[]; remaining: PausedSeriesInfo[] } {
+    const raw = String(seriesOrAll || "").trim().toUpperCase();
+    const unpaused: string[] = [];
+
+    if (raw === "ALL" || raw === "*") {
+      for (const [series, untilTs] of this.seriesSlPauseUntil.entries()) {
+        if (untilTs > nowTs) unpaused.push(series);
+      }
+      this.seriesSlPauseUntil.clear();
+      this.seriesSlStreak.clear();
+      if (unpaused.length > 0) {
+        logEvent(
+          "INFO",
+          `▶️ Reactivación manual: pausa SL eliminada en ${unpaused.length} mercado(s) (${unpaused.join(", ")}).`,
+          this.userId
+        );
+      }
+    } else {
+      const series = seriesFromMarketTicker(raw);
+      if (series) {
+        const wasPaused = (this.seriesSlPauseUntil.get(series) || 0) > nowTs;
+        this.seriesSlPauseUntil.delete(series);
+        this.seriesSlStreak.delete(series);
+        if (wasPaused) {
+          unpaused.push(series);
+          const sInfo = getKalshi15mSeriesInfo(series);
+          logEvent(
+            "INFO",
+            `▶️ Reactivación manual: pausa SL eliminada en ${series} (${sInfo.shortLabel}). Listo para operar nuevamente.`,
+            this.userId
+          );
+        }
+      }
+    }
+
+    if (unpaused.length > 0 && this.lastMultiScan.length > 0) {
+      const unpausedSet = new Set(unpaused);
+      this.lastMultiScan = this.lastMultiScan.map((item) =>
+        unpausedSet.has(item.series)
+          ? { ...item, sl_paused: false, sl_pause_remaining_s: 0, sl_streak: 0 }
+          : item
+      );
+    }
+
+    return { unpaused, remaining: this.getPausedSeriesList(nowTs) };
   }
 
   async flattenAllPositions(): Promise<{
@@ -1091,6 +1265,9 @@ export class TradingBot {
         delete this.openPositions[tk];
         deletePosition(cfg.mode, tk, this.userId);
       }
+      if (!isHistorical && (won || pnlUsd >= 0)) {
+        this.recordSeriesOutcome(tk, "WIN_OR_PROTECTED");
+      }
       logEvent("TRADE", `${tag} en ${tk}: ${cnt}x ${side.toUpperCase()} | PnL neto ${pnlUsd >= 0 ? "+" : ""}${pnlUsd.toFixed(2)} USD`, this.userId);
     }
 
@@ -1401,7 +1578,7 @@ export class TradingBot {
     // If single-market mode and primary market is closed, still protect any open positions and return
     if (!primaryIsOpen && !multiScanEnabled) {
       this.lastMarketInfo = `Sin mercados abiertos para ${primarySeries} (esperando siguiente ronda).`;
-      if (!this.closeOnly && nowSec >= this.lossStreakPauseUntil && !this.dailyLossHitDay && !this.dailySpendHitDay) {
+      if (!this.closeOnly && !this.dailyLossHitDay && !this.dailySpendHitDay) {
         this.pauseReason = "";
       }
       const extPosIdle = await client.getOpenPositions("").catch(() => undefined);
@@ -1590,15 +1767,8 @@ export class TradingBot {
     }
 
     const nowTs = Date.now() / 1000;
-    if (nowTs < this.lossStreakPauseUntil) {
-      const remS = Math.max(1, Math.trunc(this.lossStreakPauseUntil - nowTs));
-      this.pauseReason = `Pausa ${Math.floor(remS / 60)}m ${String(remS % 60).padStart(2, "0")}s tras 2 SL seguidos. Reanuda solo.`;
-      this.streakPaused = true;
-      return;
-    } else if (this.streakPaused) {
-      this.streakPaused = false;
-      logEvent("INFO", "▶️ Pausa temporal tras 2 SL finalizada: reanudando entradas automáticamente.", this.userId);
-    }
+    // Per-series 15-minute SL pauses never block the whole system; just prune expired ones here.
+    this.pruneExpiredSeriesSlPauses(nowTs, true);
 
     const maxLoss = Number(cfg.max_daily_loss_usd ?? 20);
     const maxProfit = Number(cfg.max_daily_profit_usd ?? 0);
@@ -1680,6 +1850,9 @@ export class TradingBot {
       const eY = Number(an?.edge_yes_cents ?? 0);
       const eN = Number(an?.edge_no_cents ?? 0);
       const bestSide: "yes" | "no" = eY >= eN ? "yes" : "no";
+      const slPauseRemS = this.getSeriesSlPauseRemainingSec(sCode, nowTs);
+      const slPaused = slPauseRemS > 0;
+      const slStreak = this.getSeriesSlStreak(sCode);
       return {
         series: sCode,
         asset: sInfo.shortLabel || String(an?.asset || sCode.replace(/^KX|15M$/g, "")),
@@ -1691,13 +1864,16 @@ export class TradingBot {
         yes_ask: yA,
         no_ask: nA,
         spread_cents: spC,
-        decision: status === "open" && (an?.decision === "yes" || an?.decision === "no") ? an.decision : "wait",
+        decision: !slPaused && status === "open" && (an?.decision === "yes" || an?.decision === "no") ? an.decision : "wait",
         best_side: bestSide,
         best_edge_cents: status === "open" ? Number(Math.max(eY, eN).toFixed(1)) : 0,
         confluence_score: Number(an?.confluence_score ?? 0),
         regime: status === "open" ? String(an?.regime || "--") : "CERRADO",
         target_usd: Number(an?.sizing_target_usd ?? 0),
         has_open_position: Boolean(tkCode && this.openPositions[tkCode]),
+        sl_paused: slPaused,
+        sl_pause_remaining_s: slPauseRemS,
+        sl_streak: slStreak,
       };
     };
 
@@ -1835,6 +2011,7 @@ export class TradingBot {
       .filter((c) => {
         const dec = c.analysis?.decision;
         if (dec !== "yes" && dec !== "no") return false;
+        if (this.isSeriesSlPaused(c.series, nowTs)) return false;
         if (c.minutesLeft < effMinLeft || c.minutesLeft > effMaxLeft) return false;
         if (this.openPositions[c.ticker]) return false;
         // Also avoid opening multiple simultaneous contracts on the exact same underlying series
@@ -2382,7 +2559,7 @@ export class TradingBot {
             user_id: this.userId,
           });
           this.lastCloseTs[ticker] = Date.now() / 1000;
-          this.consecutiveSl = 0;
+          this.recordSeriesOutcome(ticker, "WIN_OR_PROTECTED");
           logEvent("TRADE", `TAKE PROFIT MAKER ${diffM >= 0 ? "+" : ""}${diffM}¢ en ${ticker} (${filledM}x ${side.toUpperCase()} vendido @ ${tpExec}¢ | PnL neto ${pnlM >= 0 ? "+" : ""}${pnlM.toFixed(2)} USD)`, this.userId);
           return;
         } else if (statusM === "canceled" && filledM === 0) {
@@ -2545,14 +2722,9 @@ export class TradingBot {
     });
     this.lastCloseTs[ticker] = Date.now() / 1000;
     if (trigger === "TP" || trigger === "TRAIL" || trigger === "BE" || pnlUsd >= 0) {
-      this.consecutiveSl = 0;
+      this.recordSeriesOutcome(ticker, "WIN_OR_PROTECTED");
     } else {
-      this.consecutiveSl++;
-      if (this.consecutiveSl >= 2) {
-        this.lossStreakPauseUntil = Date.now() / 1000 + 600;
-        this.consecutiveSl = 0;
-        logEvent("WARN", "Pausa automática de 10 min activada tras 2 Stop Loss seguidos.", this.userId);
-      }
+      this.recordSeriesOutcome(ticker, "SL");
     }
     logEvent(
       trigger === "SL" ? "WARN" : "TRADE",

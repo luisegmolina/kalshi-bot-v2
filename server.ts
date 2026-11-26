@@ -2244,6 +2244,7 @@ app.get("/api/live", async (req, res) => {
     has_api_keys: hasApiKeys(cfg),
     close_only: Boolean(b.closeOnly),
     pause_reason: b.pauseReason || "",
+    paused_series: b.getPausedSeriesList(),
     schedule_paused: Boolean(b.schedulePaused),
     stopped_by_user: Number(cfg.stopped_by_user || 0),
     auto_schedule_start: Number(cfg.auto_schedule_start ?? 1),
@@ -2254,7 +2255,7 @@ app.get("/api/live", async (req, res) => {
     multi_series_scan: Number(cfg.multi_series_scan || 0),
     enabled_series: normalizeEnabledSeries(cfg.enabled_series, cfg.series_ticker),
     max_total_open_positions: Math.trunc(Number(cfg.max_total_open_positions ?? 6)),
-    multi_scan: b.lastMultiScan || [],
+    multi_scan: b.getLiveMultiScan(),
     totp_enabled: getUserTotpState(uid).enabled,
     series_ticker: cfg.series_ticker,
     mode: cfg.mode,
@@ -2512,6 +2513,30 @@ app.post("/api/bot/close-only", (req, res) => {
   b.pauseReason = b.closeOnly ? "Modo Solo Cerrar activo (manual)." : "";
   recordAudit(user.id, user.email, "CLOSE_ONLY_TOGGLE", "", b.closeOnly ? "Solo Cerrar: ON" : "Solo Cerrar: OFF", clientIp(req));
   res.json({ ok: true, close_only: b.closeOnly });
+});
+
+app.post("/api/bot/unpause-series", (req, res) => {
+  const user = getCurrentUser(req);
+  const b = botManager.getBot(user.id);
+  const rawSeries = String(req.body?.series || "").trim();
+  if (!rawSeries) {
+    res.status(400).json({ ok: false, error: "Debes indicar la serie a reactivar o 'ALL'." });
+    return;
+  }
+  const result = b.unpauseSeries(rawSeries);
+  recordAudit(
+    user.id,
+    user.email,
+    "UNPAUSE_SERIES",
+    rawSeries.toUpperCase(),
+    result.unpaused.length ? `Reactivadas: ${result.unpaused.join(", ")}` : "Sin pausa SL activa",
+    clientIp(req)
+  );
+  res.json({
+    ok: true,
+    unpaused: result.unpaused,
+    paused_series: result.remaining,
+  });
 });
 
 app.post("/api/bot/multi-series", (req, res) => {

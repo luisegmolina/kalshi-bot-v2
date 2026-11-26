@@ -337,6 +337,7 @@
       <!-- Flash / Alert Banners (auto-dismissing & 100% solid opaque) -->
       <div id="flashContainer" class="px-4 lg:px-6 pt-3 empty:hidden"></div>
       <div id="pauseBanner" class="hidden mx-4 lg:mx-6 mt-3 msg-banner msg-tone-warn text-xs font-medium"></div>
+      <div id="slPausedSeriesBar" class="hidden mx-4 lg:mx-6 mt-3 rounded-lg bg-[#161006] border border-amber-500/35 px-3 py-2 text-xs"></div>
       {% if not cfg.api_key_id or not cfg.private_key_pem %}
       <div id="apiBanner" class="mx-4 lg:mx-6 mt-3 msg-banner msg-tone-info flex flex-wrap items-center justify-between gap-3 text-xs">
         <div class="flex items-center gap-2.5 min-w-0">
@@ -4418,6 +4419,68 @@
       await saveMultiSeriesSelection({ enabled: !STATE.multiSeriesScan });
     }
 
+    function formatSlMmSs(sec) {
+      const s = Math.max(0, Math.trunc(Number(sec || 0)));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${m}:${String(r).padStart(2, "0")}`;
+    }
+
+    function renderSlPausedBar(pausedList) {
+      const bar = document.getElementById("slPausedSeriesBar");
+      if (!bar) return;
+      const list = Array.isArray(pausedList) ? pausedList : [];
+      if (!list.length) {
+        bar.classList.add("hidden");
+        bar.innerHTML = "";
+        return;
+      }
+      const chips = list.map((p) => {
+        const asset = p.asset || String(p.series || "").replace(/^KX|15M$/g, "");
+        const remTxt = formatSlMmSs(p.remaining_s);
+        return `<div class="inline-flex items-center gap-2 rounded-md bg-amber-500/15 border border-amber-500/35 px-2.5 py-1 font-mono text-[11px]">
+          <span class="font-bold text-amber-200">${esc(asset)}</span>
+          <span class="text-amber-300/90 tabular-nums">${esc(tr("2 SL · ", "2 SL · "))}${remTxt}</span>
+          <button type="button" onclick="unpauseSlSeries('${esc(p.series)}', event)" class="px-2 py-0.5 rounded bg-amber-400 hover:bg-amber-300 text-[#0b0f19] font-bold text-[10px] cursor-pointer transition-colors">${esc(tr("Reactivar", "Resume"))}</button>
+        </div>`;
+      }).join("");
+      const allBtn = list.length > 1
+        ? `<button type="button" onclick="unpauseSlSeries('ALL', event)" class="px-2.5 py-1 rounded-md bg-white/[0.08] hover:bg-white/[0.14] border border-amber-400/35 text-amber-100 font-semibold text-[11px] cursor-pointer shrink-0">${esc(tr("Reactivar todos", "Resume all"))}</button>`
+        : "";
+      bar.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="font-semibold text-amber-300">${esc(tr("Pausa individual por 2 Stop Loss (los demás mercados siguen operando):", "Individual 2-Stop-Loss pause (other markets keep trading):"))}</span>
+          ${chips}
+        </div>
+        ${allBtn}
+      </div>`;
+      bar.classList.remove("hidden");
+    }
+
+    async function unpauseSlSeries(series, ev) {
+      if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
+      try {
+        const r = await fetch("/api/bot/unpause-series", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ series }),
+        });
+        const j = await r.json();
+        if (!r.ok || !j.ok) {
+          showToast(j.error || tr("No se pudo reactivar el mercado.", "Could not resume market."), "err");
+          return;
+        }
+        renderSlPausedBar(j.paused_series || []);
+        const label = String(series).toUpperCase() === "ALL"
+          ? tr("Todos los mercados pausados fueron reactivados.", "All paused markets have been resumed.")
+          : tr(`Mercado ${series} reactivado inmediatamente.`, `Market ${series} resumed immediately.`);
+        showToast(label, "ok");
+        pollLive();
+      } catch {
+        showToast(tr("Error de red reactivando mercado.", "Network error resuming market."), "err");
+      }
+    }
+
     function renderMultiScan(rows) {
       const box = document.getElementById("multiScanCards");
       if (!box) return;
@@ -4431,20 +4494,34 @@
       }
       box.innerHTML = rows.map((item) => {
         const isClosed = item.status === "closed";
+        const isSlPaused = Boolean(item.sl_paused && Number(item.sl_pause_remaining_s || 0) > 0);
+        const slStreak = Number(item.sl_streak || 0);
         const dec = String(item.decision || "wait").toUpperCase();
         const edge = Number(item.best_edge_cents || 0);
         const tUsd = Number(item.target_usd || 0);
         const usdTxt = tUsd > 0 ? (tUsd >= 100 ? `~$${Math.round(tUsd).toLocaleString("en-US")}` : `~$${tUsd.toFixed(0)}`) : "";
         const asset = item.asset || String(item.series || "").replace("KX", "").replace("15M", "");
-        const decCls = isClosed ? "text-slate-500" : dec === "YES" ? "text-emerald-400" : dec === "NO" ? "text-rose-400" : "text-slate-400";
+        const decCls = isSlPaused
+          ? "text-amber-300"
+          : isClosed
+          ? "text-slate-500"
+          : dec === "YES"
+          ? "text-emerald-400"
+          : dec === "NO"
+          ? "text-rose-400"
+          : "text-slate-400";
         const cardBorder = item.has_open_position
           ? "border-emerald-500/45 bg-emerald-500/[0.08]"
+          : isSlPaused
+          ? "border-amber-500/50 bg-amber-500/[0.08]"
           : isClosed
           ? "border-white/[0.04] bg-[#070B14] opacity-65"
           : (dec === "YES" || dec === "NO")
           ? "border-sky-500/45 bg-sky-500/[0.08]"
           : "border-white/[0.07] bg-[#0B1220]";
-        const statusTxt = isClosed
+        const statusTxt = isSlPaused
+          ? `${esc(tr("PAUSA SL", "SL PAUSE"))} ${formatSlMmSs(item.sl_pause_remaining_s)}`
+          : isClosed
           ? esc(tr("CERRADO", "CLOSED"))
           : dec === "WAIT"
           ? esc(tr("ESPERA", "WAIT"))
@@ -4452,7 +4529,7 @@
         return `<div onclick="switchSeries('${esc(item.series)}')" class="rounded-md border ${cardBorder} hover:border-sky-400/50 px-2.5 py-2 flex flex-col justify-between gap-1 cursor-pointer transition-colors" title="${esc(item.label || item.series)} — clic para abrir gráfica">
           <div class="flex items-center justify-between gap-1">
             <span class="font-bold text-white truncate">${esc(asset)}</span>
-            <span class="font-bold text-[10px] ${decCls}">${statusTxt}</span>
+            <span class="font-bold text-[10px] tabular-nums ${decCls}">${statusTxt}</span>
           </div>
           ${isClosed
             ? `<div class="text-[10px] text-slate-500">${esc(tr("Fuera de horario bolsa", "Market closed"))}</div>`
@@ -4461,7 +4538,10 @@
                 <span>${usdTxt ? `<strong class="text-emerald-300">${usdTxt}</strong> · ` : ""}Spr ${item.spread_cents != null ? item.spread_cents + "¢" : "--"}</span>
               </div>`
           }
-          <div class="text-[9px] text-slate-500 truncate">${item.has_open_position ? "● " + esc(tr("Posición abierta", "Open position")) : esc(item.ticker || item.series)}</div>
+          <div class="flex items-center justify-between gap-1 text-[9px] text-slate-500">
+            <span class="truncate">${item.has_open_position ? "● " + esc(tr("Posición abierta", "Open position")) : slStreak === 1 && !isSlPaused ? `<span class="text-amber-300/80">1/2 SL</span> · ${esc(item.ticker || item.series)}` : esc(item.ticker || item.series)}</span>
+            ${isSlPaused ? `<button type="button" onclick="unpauseSlSeries('${esc(item.series)}', event)" class="shrink-0 px-1.5 py-0.5 rounded bg-amber-400 hover:bg-amber-300 text-[#0b0f19] font-bold text-[9px] cursor-pointer">${esc(tr("Reactivar", "Resume"))}</button>` : ""}
+          </div>
         </div>`;
       }).join("");
     }
@@ -5678,6 +5758,7 @@
           updateMultiSeriesUi();
         }
         renderMultiScan(j.multi_scan || []);
+        renderSlPausedBar(j.paused_series || []);
         if (j.totp_enabled !== undefined) update2faUi(j.totp_enabled);
         if (j.auto_profile_decision) {
           renderAutoProfileSummary(j.auto_profile_decision, false);

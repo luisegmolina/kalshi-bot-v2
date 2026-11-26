@@ -1,0 +1,2625 @@
+# REPORTE FORENSE DE TELEMETRÍA WEB & API — KALSHI QUANT PRO (2.134)
+Generado: 2026-11-26T04:42:53.921Z | Modo reporte: full_panorama | Eventos analizados: 90 (de 581 en memoria)
+
+## 1. ESTADO ACTUAL DEL SISTEMA, SALDO KALSHI Y SALUD DE APIS
+```json
+{
+  "app_version": "2.134",
+  "uptime_sec": 4603,
+  "bot_timezone": "America/Chicago",
+  "allow_live_trading": true,
+  "users_total": 4,
+  "running_bots": [
+    1
+  ],
+  "gemini_health": {
+    "api_key_configured": true,
+    "primary_model": "gemini-4-hydrogen",
+    "fallback_model": "gemini-3.1-flash-lite",
+    "cooldowns_remaining_sec": {},
+    "cache_entries": 50,
+    "advisor_cache_entries": 0
+  },
+  "storage": {
+    "writable": true,
+    "persistent_disk_mounted": true,
+    "users_count": 4,
+    "warning": null
+  },
+  "admin_account_state": {
+    "mode": "live",
+    "running": true,
+    "close_only": false,
+    "schedule_paused": false,
+    "pause_reason": "Pausa 7m 25s tras 2 SL seguidos. Reanuda solo.",
+    "ws_connected": true,
+    "series_ticker": "KXNATGAS15M",
+    "multi_series_scan": 1,
+    "enabled_series_count": 30,
+    "max_total_open_positions": 4,
+    "strategy_mode": "ai_quant_hybrid",
+    "prob_model": "ensemble",
+    "sizing": {
+      "sizing_mode": "pct_balance",
+      "order_size_pct": 2,
+      "order_size_usd": 15,
+      "max_order_usd": 25,
+      "contracts_per_trade": 10,
+      "max_daily_spend_usd": 200,
+      "liquidity_guard_mode": "maker_overflow"
+    },
+    "balance_cached_usd": 443.01,
+    "kalshi_balance_details": {
+      "balance_usd": 443.01,
+      "balance_cents": 44301,
+      "portfolio_value_usd": 0,
+      "balance_breakdown": [
+        {
+          "balance": "230.4702",
+          "exchange_index": 0
+        },
+        {
+          "balance": "0.0000",
+          "exchange_index": 1
+        },
+        {
+          "balance": "212.5402",
+          "exchange_index": 2
+        },
+        {
+          "balance": "0.0000",
+          "exchange_index": 3
+        }
+      ],
+      "shards": [
+        {
+          "exchange_index": 0,
+          "balance_usd": 230.4702
+        },
+        {
+          "exchange_index": 1,
+          "balance_usd": 0
+        },
+        {
+          "exchange_index": 2,
+          "balance_usd": 212.5402
+        },
+        {
+          "exchange_index": 3,
+          "balance_usd": 0
+        }
+      ],
+      "updated_ts": 1795668165,
+      "fetched_at": "2026-11-26T04:42:45.477Z"
+    },
+    "today_spend_usd": 60.75,
+    "open_positions": [],
+    "last_market_data": {
+      "ticker": "KXNATGAS15M-26NOV252345-45",
+      "yes_bid": 98,
+      "yes_ask": 99,
+      "no_bid": 1,
+      "no_ask": 2,
+      "minutes_left": 2.12
+    }
+  }
+}
+```
+
+## 3. ÚLTIMOS ERRORES REGISTRADOS (10)
+- **[#129 2026-11-26T03:10:06.503Z] [kalshi_api] `KALSHI GET /trade-api/v2/portfolio/orders/01a215d4-eeb0-7a34-a405-e895f4e250fa` (/trade-api/v2/portfolio/orders/01a215d4-eeb0-7a34-a405-e895f4e250fa)** → HTTP 404: Kalshi (404): not found | Raw: `Kalshi HTTP 404: {"error":{"code":"not_found","message":"not found"}}`
+- **[#130 2026-11-26T03:10:06.509Z] [kalshi_api] `KALSHI GET /trade-api/v2/portfolio/orders/01a215d4-eeb0-7a34-a405-e895f4e250fa` (/trade-api/v2/portfolio/orders/01a215d4-eeb0-7a34-a405-e895f4e250fa)** → HTTP 404: Kalshi (404): not found | Raw: `Kalshi HTTP 404: {"error":{"code":"not_found","message":"not found"}}`
+- **[#462 2026-11-26T03:59:51.081Z] [kalshi_api] `KALSHI GET /trade-api/v2/markets` (/trade-api/v2/markets?series_ticker=KXZEC15M&status=open&limit=15)** → HTTP 429: Límite temporal de peticiones en Kalshi (429). Reintenta en 2 segundos. | Raw: `Kalshi HTTP 429: {"error":{"code":"too_many_requests","message":"too many requests"}}`
+- **[#463 2026-11-26T03:59:51.106Z] [kalshi_api] `KALSHI GET /trade-api/v2/markets` (/trade-api/v2/markets?series_ticker=KXGOLD15M&status=open&limit=15)** → HTTP 429: Límite temporal de peticiones en Kalshi (429). Reintenta en 2 segundos. | Raw: `Kalshi HTTP 429: {"error":{"code":"too_many_requests","message":"too many requests"}}`
+- **[#464 2026-11-26T03:59:51.411Z] [kalshi_api] `KALSHI GET /trade-api/v2/markets` (/trade-api/v2/markets?series_ticker=KXUSDCAD15M&status=open&limit=15)** → HTTP 429: Límite temporal de peticiones en Kalshi (429). Reintenta en 2 segundos. | Raw: `Kalshi HTTP 429: {"error":{"code":"too_many_requests","message":"too many requests"}}`
+- **[#465 2026-11-26T03:59:53.430Z] [kalshi_api] `KALSHI GET /trade-api/v2/markets` (/trade-api/v2/markets?series_ticker=KXCOPPER15M&status=open&limit=15)** → HTTP 429: Límite temporal de peticiones en Kalshi (429). Reintenta en 2 segundos. | Raw: `Kalshi HTTP 429: {"error":{"code":"too_many_requests","message":"too many requests"}}`
+- **[#466 2026-11-26T03:59:53.448Z] [kalshi_api] `KALSHI GET /trade-api/v2/markets` (/trade-api/v2/markets?series_ticker=KXEURUSD15M&status=open&limit=15)** → HTTP 429: Límite temporal de peticiones en Kalshi (429). Reintenta en 2 segundos. | Raw: `Kalshi HTTP 429: {"error":{"code":"too_many_requests","message":"too many requests"}}`
+- **[#467 2026-11-26T03:59:54.571Z] [kalshi_api] `KALSHI GET /trade-api/v2/markets` (/trade-api/v2/markets?series_ticker=KXEURUSD15M&status=open&limit=15)** → HTTP 429: Límite temporal de peticiones en Kalshi (429). Reintenta en 2 segundos. | Raw: `Kalshi HTTP 429: {"error":{"code":"too_many_requests","message":"too many requests"}}`
+- **[#468 2026-11-26T03:59:54.611Z] [kalshi_api] `KALSHI GET /trade-api/v2/markets` (/trade-api/v2/markets?series_ticker=KXNATGAS15M&status=open&limit=15)** → HTTP 429: Límite temporal de peticiones en Kalshi (429). Reintenta en 2 segundos. | Raw: `Kalshi HTTP 429: {"error":{"code":"too_many_requests","message":"too many requests"}}`
+- **[#503 2026-11-26T04:20:10.584Z] [kalshi_api] `KALSHI DELETE /trade-api/v2/portfolio/events/orders/01a21614-a730-7c77-8aae-c3fb9d383cac` (/trade-api/v2/portfolio/events/orders/01a21614-a730-7c77-8aae-c3fb9d383cac?market_ticker=KXSILVER15M-26NOV252330-30&exchange_index=-1)** → HTTP 404: Kalshi (404): not found | Raw: `Kalshi HTTP 404: {"error":{"code":"not_found","message":"not found"}}`
+
+## 4. SECUENCIA CRONOLÓGICA COMPLETA (ACCIÓN -> INPUT -> RESULTADO)
+```json
+[
+  {
+    "id": 492,
+    "ts": "2026-11-26T04:19:37.283Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 4,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXCOPPER15M-26NOV252330-30",
+    "summary": "Kalshi POST OK (201 · 4ms)",
+    "input": {
+      "ticker": "KXCOPPER15M-26NOV252330-30",
+      "side": "ask",
+      "count": "11.00",
+      "price": "0.4900",
+      "time_in_force": "immediate_or_cancel",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "b947e9e4-bd75-4570-8511-43b5f96578de",
+      "reduce_only": true
+    },
+    "result": "{\"average_fee_paid\":\"0.0175\",\"average_fill_price\":\"0.5000\",\"client_order_id\":\"b947e9e4-bd75-4570-8511-43b5f96578de\",\"fill_count\":\"11.00\",\"order_id\":\"01a21614-93a8-7a52-b1a0-6437f314b55d\",\"remaining_count\":\"0.00\",\"ts_ms\":1795666777281}"
+  },
+  {
+    "id": 493,
+    "ts": "2026-11-26T04:19:37.286Z",
+    "src": "bot_engine",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_TRADE",
+    "target": "KXNATGAS15M",
+    "summary": "TRAIL +9¢ en KXCOPPER15M-26NOV252330-30 (11x YES vendido @ 50¢ | PnL neto +0.61 USD)"
+  },
+  {
+    "id": 494,
+    "ts": "2026-11-26T04:19:42.595Z",
+    "src": "gemini_ai",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 5277,
+    "action": "GEMINI generateContent",
+    "target": "gemini-4-hydrogen",
+    "summary": "Gemini OK (gemini-4-hydrogen · 5277ms)",
+    "input": {
+      "attempted_models": [
+        "gemini-4-hydrogen"
+      ]
+    },
+    "result": {
+      "model_used": "gemini-4-hydrogen",
+      "latency_ms": 5277
+    }
+  },
+  {
+    "id": 495,
+    "ts": "2026-11-26T04:19:42.600Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 4,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXSILVER15M-26NOV252330-30",
+    "summary": "Kalshi POST OK (201 · 4ms)",
+    "input": {
+      "ticker": "KXSILVER15M-26NOV252330-30",
+      "side": "bid",
+      "count": "22.00",
+      "price": "0.4800",
+      "time_in_force": "immediate_or_cancel",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "ac3d813a-bfd4-448d-b5c6-d231d15d0ac9"
+    },
+    "result": "{\"average_fee_paid\":\"0.0174\",\"average_fill_price\":\"0.4800\",\"client_order_id\":\"ac3d813a-bfd4-448d-b5c6-d231d15d0ac9\",\"fill_count\":\"22.00\",\"order_id\":\"01a21614-a730-71f9-b500-1b2564aa9f9b\",\"remaining_count\":\"0.00\",\"ts_ms\":1795666782598}"
+  },
+  {
+    "id": 496,
+    "ts": "2026-11-26T04:19:42.615Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 13,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXSILVER15M-26NOV252330-30",
+    "summary": "Kalshi POST OK (201 · 13ms)",
+    "input": {
+      "ticker": "KXSILVER15M-26NOV252330-30",
+      "side": "ask",
+      "count": "22.00",
+      "price": "0.6400",
+      "time_in_force": "good_till_canceled",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "c782ab6c-4d0b-48d7-9b50-94515f37645d"
+    },
+    "result": "{\"client_order_id\":\"c782ab6c-4d0b-48d7-9b50-94515f37645d\",\"fill_count\":\"0.00\",\"order_id\":\"01a21614-a730-7c77-8aae-c3fb9d383cac\",\"remaining_count\":\"22.00\",\"ts_ms\":1795666782605}"
+  },
+  {
+    "id": 497,
+    "ts": "2026-11-26T04:19:42.616Z",
+    "src": "bot_engine",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_TRADE",
+    "target": "KXNATGAS15M",
+    "summary": "[LIVE] COMPRA REAL 22x YES en KXSILVER15M-26NOV252330-30 @ 48¢ ($10.56) · 4ms | [MULTI KXSILVER15M] IA + QUANT CONFIRMADO (89% · Macro60m ALCISTA · +EV +40.1¢) -> YES | Spot +0.42% sobre strike con 10m restantes y tendencia alcista sólida. Modelos dan ~90% vs Ask 48c (+EV masivo). Mantener a vencimiento. [Ref Live]"
+  },
+  {
+    "id": 498,
+    "ts": "2026-11-26T04:19:53.927Z",
+    "src": "gemini_ai",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 3260,
+    "action": "GEMINI generateContent",
+    "target": "gemini-4-hydrogen",
+    "summary": "Gemini OK (gemini-4-hydrogen · 3260ms)",
+    "input": {
+      "attempted_models": [
+        "gemini-4-hydrogen"
+      ]
+    },
+    "result": {
+      "model_used": "gemini-4-hydrogen",
+      "latency_ms": 3260
+    }
+  },
+  {
+    "id": 499,
+    "ts": "2026-11-26T04:19:59.288Z",
+    "src": "gemini_ai",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 4359,
+    "action": "GEMINI generateContent",
+    "target": "gemini-4-hydrogen",
+    "summary": "Gemini OK (gemini-4-hydrogen · 4359ms)",
+    "input": {
+      "attempted_models": [
+        "gemini-4-hydrogen"
+      ]
+    },
+    "result": {
+      "model_used": "gemini-4-hydrogen",
+      "latency_ms": 4359
+    }
+  },
+  {
+    "id": 500,
+    "ts": "2026-11-26T04:19:59.292Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 4,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXEURUSD15M-26NOV252330-30",
+    "summary": "Kalshi POST OK (201 · 4ms)",
+    "input": {
+      "ticker": "KXEURUSD15M-26NOV252330-30",
+      "side": "bid",
+      "count": "21.00",
+      "price": "0.4200",
+      "time_in_force": "immediate_or_cancel",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "fb4590f0-c261-46d0-934b-c5cbb37e5d19"
+    },
+    "result": "{\"average_fee_paid\":\"0.0170\",\"average_fill_price\":\"0.4200\",\"client_order_id\":\"fb4590f0-c261-46d0-934b-c5cbb37e5d19\",\"fill_count\":\"21.00\",\"order_id\":\"01a21614-e998-7eff-a3f2-0f88ac1c635a\",\"remaining_count\":\"0.00\",\"ts_ms\":1795666799290}"
+  },
+  {
+    "id": 501,
+    "ts": "2026-11-26T04:19:59.306Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 12,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXEURUSD15M-26NOV252330-30",
+    "summary": "Kalshi POST OK (201 · 12ms)",
+    "input": {
+      "ticker": "KXEURUSD15M-26NOV252330-30",
+      "side": "ask",
+      "count": "21.00",
+      "price": "0.5900",
+      "time_in_force": "good_till_canceled",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "9884a628-7481-48eb-a27d-e1d1a3b98bd7"
+    },
+    "result": "{\"client_order_id\":\"9884a628-7481-48eb-a27d-e1d1a3b98bd7\",\"fill_count\":\"0.00\",\"order_id\":\"01a21614-e998-7cc1-9839-06fb35f1ca2b\",\"remaining_count\":\"21.00\",\"ts_ms\":1795666799296}"
+  },
+  {
+    "id": 502,
+    "ts": "2026-11-26T04:19:59.306Z",
+    "src": "bot_engine",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_TRADE",
+    "target": "KXNATGAS15M",
+    "summary": "[LIVE] COMPRA REAL 21x YES en KXEURUSD15M-26NOV252330-30 @ 42¢ ($8.82) · 4ms | [MULTI KXEURUSD15M] IA + QUANT CONFIRMADO (74% · Macro60m ALCISTA · +EV +13.6¢) -> YES | Spot sobre strike con macro alcista (70%) y EMA5>EMA15. Fair prob ~60% supera ampliamente el Ask de 44c + comisión, ofreciendo +EV sólido y RSI neutral (52.9). [Ref Live]"
+  },
+  {
+    "id": 503,
+    "ts": "2026-11-26T04:20:10.584Z",
+    "src": "kalshi_api",
+    "lvl": "ERROR",
+    "ok": false,
+    "http": 404,
+    "ms": 10,
+    "action": "KALSHI DELETE /trade-api/v2/portfolio/events/orders/01a21614-a730-7c77-8aae-c3fb9d383cac",
+    "target": "/trade-api/v2/portfolio/events/orders/01a21614-a730-7c77-8aae-c3fb9d383cac?market_ticker=KXSILVER15M-26NOV252330-30&exchange_index=-1",
+    "summary": "Kalshi (404): not found",
+    "error_raw": "Kalshi HTTP 404: {\"error\":{\"code\":\"not_found\",\"message\":\"not found\"}}",
+    "input": {
+      "query": "market_ticker=KXSILVER15M-26NOV252330-30&exchange_index=-1"
+    },
+    "result": "{\"error\":{\"code\":\"not_found\",\"message\":\"not found\"}}",
+    "context": {
+      "mode": "live",
+      "kalshi_balance_details": {
+        "balance_usd": 414.51,
+        "balance_cents": 41451,
+        "portfolio_value_usd": 27.67,
+        "balance_breakdown": [
+          {
+            "balance": "226.9374",
+            "exchange_index": 0
+          },
+          {
+            "balance": "0.0000",
+            "exchange_index": 1
+          },
+          {
+            "balance": "187.5789",
+            "exchange_index": 2
+          },
+          {
+            "balance": "0.0000",
+            "exchange_index": 3
+          }
+        ],
+        "shards": [
+          {
+            "exchange_index": 0,
+            "balance_usd": 226.9374
+          },
+          {
+            "exchange_index": 1,
+            "balance_usd": 0
+          },
+          {
+            "exchange_index": 2,
+            "balance_usd": 187.5789
+          },
+          {
+            "exchange_index": 3,
+            "balance_usd": 0
+          }
+        ],
+        "updated_ts": 1795666810,
+        "fetched_at": "2026-11-26T04:20:10.567Z"
+      }
+    }
+  },
+  {
+    "id": 504,
+    "ts": "2026-11-26T04:20:10.588Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 4,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXSILVER15M-26NOV252330-30",
+    "summary": "Kalshi POST OK (201 · 4ms)",
+    "input": {
+      "ticker": "KXSILVER15M-26NOV252330-30",
+      "side": "ask",
+      "count": "22.00",
+      "price": "0.6500",
+      "time_in_force": "immediate_or_cancel",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "ea30e502-b400-4e13-8cef-c793ba5ae128",
+      "reduce_only": true
+    },
+    "result": "{\"client_order_id\":\"ea30e502-b400-4e13-8cef-c793ba5ae128\",\"fill_count\":\"0.00\",\"order_id\":\"01a21615-1490-790d-bf88-db8b55cd8c7b\",\"remaining_count\":\"0.00\",\"ts_ms\":1795666810586}"
+  },
+  {
+    "id": 505,
+    "ts": "2026-11-26T04:20:10.588Z",
+    "src": "bot_engine",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_WARN",
+    "target": "KXNATGAS15M",
+    "summary": "TP no llenado (0/22) en KXSILVER15M-26NOV252330-30 @ 65¢ (slip 0¢), reintentando."
+  },
+  {
+    "id": 506,
+    "ts": "2026-11-26T04:20:30.616Z",
+    "src": "gemini_ai",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 4675,
+    "action": "GEMINI generateContent",
+    "target": "gemini-4-hydrogen",
+    "summary": "Gemini OK (gemini-4-hydrogen · 4675ms)",
+    "input": {
+      "attempted_models": [
+        "gemini-4-hydrogen"
+      ]
+    },
+    "result": {
+      "model_used": "gemini-4-hydrogen",
+      "latency_ms": 4675
+    }
+  },
+  {
+    "id": 507,
+    "ts": "2026-11-26T04:20:30.622Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 5,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXGOLD15M-26NOV252330-30",
+    "summary": "Kalshi POST OK (201 · 5ms)",
+    "input": {
+      "ticker": "KXGOLD15M-26NOV252330-30",
+      "side": "bid",
+      "count": "23.00",
+      "price": "0.5300",
+      "time_in_force": "immediate_or_cancel",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "4c1516ad-c991-4ce3-b68a-3ae02fbe6f11"
+    },
+    "result": "{\"average_fee_paid\":\"0.0174\",\"average_fill_price\":\"0.5300\",\"client_order_id\":\"4c1516ad-c991-4ce3-b68a-3ae02fbe6f11\",\"fill_count\":\"23.00\",\"order_id\":\"01a21615-62b0-76ac-9311-ea8569eeb588\",\"remaining_count\":\"0.00\",\"ts_ms\":1795666830620}"
+  },
+  {
+    "id": 508,
+    "ts": "2026-11-26T04:20:30.636Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 12,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXGOLD15M-26NOV252330-30",
+    "summary": "Kalshi POST OK (201 · 12ms)",
+    "input": {
+      "ticker": "KXGOLD15M-26NOV252330-30",
+      "side": "ask",
+      "count": "23.00",
+      "price": "0.6900",
+      "time_in_force": "good_till_canceled",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "2dfe38c1-529c-416a-9f03-d15a5501dabe"
+    },
+    "result": "{\"client_order_id\":\"2dfe38c1-529c-416a-9f03-d15a5501dabe\",\"fill_count\":\"0.00\",\"order_id\":\"01a21615-62b0-7fb4-8f31-985f854a48db\",\"remaining_count\":\"23.00\",\"ts_ms\":1795666830627}"
+  },
+  {
+    "id": 509,
+    "ts": "2026-11-26T04:20:30.636Z",
+    "src": "bot_engine",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_TRADE",
+    "target": "KXNATGAS15M",
+    "summary": "[LIVE] COMPRA REAL 23x YES en KXGOLD15M-26NOV252330-30 @ 53¢ ($12.19) · 5ms | [MULTI KXGOLD15M] IA + QUANT CONFIRMADO (92% · Confluencia 3/5 · +EV +39.3¢) -> YES | Distancia +0.57% sobre strike con baja volatilidad (ATR 0.045%) y 9.57m restantes. Modelos dan 93% vs 52c Ask (+EV masivo). Conviene mantener al vencimiento. [Ref Live]"
+  },
+  {
+    "id": 510,
+    "ts": "2026-11-26T04:20:47.083Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 4,
+    "action": "KALSHI DELETE /trade-api/v2/portfolio/events/orders/01a21613-3030-7db9-bd63-57e74115ecec",
+    "target": "/trade-api/v2/portfolio/events/orders/01a21613-3030-7db9-bd63-57e74115ecec?market_ticker=KXWTI15M-26NOV252330-30&exchange_index=-1",
+    "summary": "Kalshi DELETE OK (200 · 4ms)",
+    "input": {
+      "query": "market_ticker=KXWTI15M-26NOV252330-30&exchange_index=-1"
+    },
+    "result": "{\"order_id\":\"01a21613-3030-7db9-bd63-57e74115ecec\",\"reduced_by\":\"21.00\",\"ts_ms\":1795666847080}"
+  },
+  {
+    "id": 511,
+    "ts": "2026-11-26T04:20:47.089Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 5,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXWTI15M-26NOV252330-30",
+    "summary": "Kalshi POST OK (201 · 5ms)",
+    "input": {
+      "ticker": "KXWTI15M-26NOV252330-30",
+      "side": "ask",
+      "count": "21.00",
+      "price": "0.1800",
+      "time_in_force": "immediate_or_cancel",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "be19d499-c07f-4f45-9b28-3da54744abff",
+      "reduce_only": true
+    },
+    "result": "{\"average_fee_paid\":\"0.0103\",\"average_fill_price\":\"0.1800\",\"client_order_id\":\"be19d499-c07f-4f45-9b28-3da54744abff\",\"fill_count\":\"21.00\",\"order_id\":\"01a21615-a518-704f-8a9a-afd17a9a947d\",\"remaining_count\":\"0.00\",\"ts_ms\":1795666847087}"
+  },
+  {
+    "id": 512,
+    "ts": "2026-11-26T04:20:47.097Z",
+    "src": "bot_engine",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_WARN",
+    "target": "KXNATGAS15M",
+    "summary": "SL -20¢ en KXWTI15M-26NOV252330-30 (21x YES vendido @ 18¢ | PnL neto -4.76 USD)"
+  },
+  {
+    "id": 513,
+    "ts": "2026-11-26T04:20:48.915Z",
+    "src": "web_ui",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_TOAST_WARN",
+    "target": "KXNATGAS15M-26NOV252330-30",
+    "summary": "Venta/Cierre YES (SL) · KXWTI15M-26NOV252330-30 — 21× @ 18¢ · PnL $-4.76 · STOP LOSS -20¢ | Entrada 38¢ -> Salida 18¢ | Cobro $3.78 | Fees ~$0.56 | PnL neto -4.76 USD",
+    "error_raw": "Venta/Cierre YES (SL) · KXWTI15M-26NOV252330-30 — 21× @ 18¢ · PnL $-4.76 · STOP LOSS -20¢ | Entrada 38¢ -> Salida 18¢ | Cobro $3.78 | Fees ~$0.56 | PnL neto -4.76 USD",
+    "input": {
+      "view": "command",
+      "mode": "live",
+      "series": "KXNATGAS15M",
+      "ticker": "KXNATGAS15M-26NOV252330-30",
+      "displayed_balance": "$419.56",
+      "displayed_today_spend": "",
+      "yes_bid": 50,
+      "yes_ask": 55,
+      "no_bid": 45,
+      "no_ask": 50,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "15",
+      "order_price_input": "",
+      "strategy_mode": "ai_quant_hybrid",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 30
+    }
+  },
+  {
+    "id": 514,
+    "ts": "2026-11-26T04:20:50.341Z",
+    "src": "web_ui",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_TOAST_WARN",
+    "target": "KXNATGAS15M-26NOV252330-30",
+    "summary": "Venta/Cierre YES (SL) · KXWTI15M-26NOV252330-30 — 21× @ 18¢ · PnL $-4.76 · STOP LOSS -20¢ | Entrada 38¢ -> Salida 18¢ | Cobro $3.78 | Fees ~$0.56 | PnL neto -4.76 USD",
+    "error_raw": "Venta/Cierre YES (SL) · KXWTI15M-26NOV252330-30 — 21× @ 18¢ · PnL $-4.76 · STOP LOSS -20¢ | Entrada 38¢ -> Salida 18¢ | Cobro $3.78 | Fees ~$0.56 | PnL neto -4.76 USD",
+    "input": {
+      "view": "command",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXNATGAS15M-26NOV252330-30",
+      "displayed_balance": "$419.56",
+      "displayed_today_spend": "",
+      "yes_bid": 51,
+      "yes_ask": 56,
+      "no_bid": 44,
+      "no_ask": 49,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "15",
+      "order_price_input": "",
+      "strategy_mode": "ai_quant_hybrid",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 30
+    }
+  },
+  {
+    "id": 515,
+    "ts": "2026-11-26T04:21:36.673Z",
+    "src": "gemini_ai",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 1869,
+    "action": "GEMINI generateContent",
+    "target": "gemini-4-hydrogen",
+    "summary": "Gemini OK (gemini-4-hydrogen · 1869ms)",
+    "input": {
+      "attempted_models": [
+        "gemini-4-hydrogen"
+      ]
+    },
+    "result": {
+      "model_used": "gemini-4-hydrogen",
+      "latency_ms": 1869
+    }
+  },
+  {
+    "id": 516,
+    "ts": "2026-11-26T04:21:36.680Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 5,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXDOGE15M-26NOV252330-30",
+    "summary": "Kalshi POST OK (201 · 5ms)",
+    "input": {
+      "ticker": "KXDOGE15M-26NOV252330-30",
+      "side": "bid",
+      "count": "17.00",
+      "price": "0.5200",
+      "time_in_force": "immediate_or_cancel",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "e00eea31-00c8-4d30-97cc-78431fe0a229"
+    },
+    "result": "{\"average_fee_paid\":\"0.0174\",\"average_fill_price\":\"0.5200\",\"client_order_id\":\"e00eea31-00c8-4d30-97cc-78431fe0a229\",\"fill_count\":\"17.00\",\"order_id\":\"01a21616-6480-726c-848c-2f83abd10ece\",\"remaining_count\":\"0.00\",\"ts_ms\":1795666896678}"
+  },
+  {
+    "id": 517,
+    "ts": "2026-11-26T04:21:36.695Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 12,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXDOGE15M-26NOV252330-30",
+    "summary": "Kalshi POST OK (201 · 12ms)",
+    "input": {
+      "ticker": "KXDOGE15M-26NOV252330-30",
+      "side": "ask",
+      "count": "17.00",
+      "price": "0.6800",
+      "time_in_force": "good_till_canceled",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "cf3d3d31-e72f-4a12-a6c1-8ad3d4a5f977"
+    },
+    "result": "{\"client_order_id\":\"cf3d3d31-e72f-4a12-a6c1-8ad3d4a5f977\",\"fill_count\":\"0.00\",\"order_id\":\"01a21616-6480-7847-97cf-79c8d432a21f\",\"remaining_count\":\"17.00\",\"ts_ms\":1795666896686}"
+  },
+  {
+    "id": 518,
+    "ts": "2026-11-26T04:21:36.695Z",
+    "src": "bot_engine",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_TRADE",
+    "target": "KXNATGAS15M",
+    "summary": "[LIVE] COMPRA REAL 17x YES en KXDOGE15M-26NOV252330-30 @ 52¢ ($8.84) · 5ms | [MULTI KXDOGE15M] IA + QUANT CONFIRMADO (72% · Macro60m ALCISTA · +EV +18.0¢) -> YES | Spot sobre el strike (+0.092%), macro 60m alcista y consenso cuantitativo (~72%) frente a un Ask YES de 52c (spread 1c). Clara ventaja +EV tras comisiones. [Ref 3 fuentes]"
+  },
+  {
+    "id": 519,
+    "ts": "2026-11-26T04:22:09.581Z",
+    "src": "gemini_ai",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 4194,
+    "action": "GEMINI generateContent",
+    "target": "gemini-4-hydrogen",
+    "summary": "Gemini OK (gemini-4-hydrogen · 4194ms)",
+    "input": {
+      "attempted_models": [
+        "gemini-4-hydrogen"
+      ]
+    },
+    "result": {
+      "model_used": "gemini-4-hydrogen",
+      "latency_ms": 4194
+    }
+  },
+  {
+    "id": 520,
+    "ts": "2026-11-26T04:22:09.589Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 7,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXUSDMXN15M-26NOV252330-30",
+    "summary": "Kalshi POST OK (201 · 7ms)",
+    "input": {
+      "ticker": "KXUSDMXN15M-26NOV252330-30",
+      "side": "ask",
+      "count": "15.00",
+      "price": "0.3700",
+      "time_in_force": "immediate_or_cancel",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "7f927486-c793-48fe-93c2-94ff64b2cdbf"
+    },
+    "result": "{\"average_fee_paid\":\"0.0163\",\"average_fill_price\":\"0.3700\",\"client_order_id\":\"7f927486-c793-48fe-93c2-94ff64b2cdbf\",\"fill_count\":\"15.00\",\"order_id\":\"01a21616-e568-7037-af47-f19e68dca93b\",\"remaining_count\":\"0.00\",\"ts_ms\":1795666929587}"
+  },
+  {
+    "id": 521,
+    "ts": "2026-11-26T04:22:09.606Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 13,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXUSDMXN15M-26NOV252330-30",
+    "summary": "Kalshi POST OK (201 · 13ms)",
+    "input": {
+      "ticker": "KXUSDMXN15M-26NOV252330-30",
+      "side": "bid",
+      "count": "15.00",
+      "price": "0.2100",
+      "time_in_force": "good_till_canceled",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "b2859cc1-8003-4903-bd5c-7c214f7d9e82"
+    },
+    "result": "{\"client_order_id\":\"b2859cc1-8003-4903-bd5c-7c214f7d9e82\",\"fill_count\":\"0.00\",\"order_id\":\"01a21616-e568-7747-a7c4-c4bc496ae973\",\"remaining_count\":\"15.00\",\"ts_ms\":1795666929596}"
+  },
+  {
+    "id": 522,
+    "ts": "2026-11-26T04:22:09.606Z",
+    "src": "bot_engine",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_TRADE",
+    "target": "KXNATGAS15M",
+    "summary": "[LIVE] COMPRA REAL 15x NO en KXUSDMXN15M-26NOV252330-30 @ 63¢ ($9.45) · 7ms | [MULTI KXUSDMXN15M] IA + QUANT CONFIRMADO (78% · Macro60m BAJISTA · +EV +10.5¢) -> NO | Probabilidad justa NO (~75%) supera ampliamente Ask 63c + comisión. Spot bajo VWAP y EMA5<EMA15 con macro bajista respaldan el edge de +10.4c. [Ref Live]"
+  },
+  {
+    "id": 523,
+    "ts": "2026-11-26T04:22:24.694Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 5,
+    "action": "KALSHI DELETE /trade-api/v2/portfolio/events/orders/01a21616-e568-7747-a7c4-c4bc496ae973",
+    "target": "/trade-api/v2/portfolio/events/orders/01a21616-e568-7747-a7c4-c4bc496ae973?market_ticker=KXUSDMXN15M-26NOV252330-30&exchange_index=-1",
+    "summary": "Kalshi DELETE OK (200 · 5ms)",
+    "input": {
+      "query": "market_ticker=KXUSDMXN15M-26NOV252330-30&exchange_index=-1"
+    },
+    "result": "{\"order_id\":\"01a21616-e568-7747-a7c4-c4bc496ae973\",\"reduced_by\":\"15.00\",\"ts_ms\":1795666944691}"
+  },
+  {
+    "id": 524,
+    "ts": "2026-11-26T04:22:24.698Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 4,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXUSDMXN15M-26NOV252330-30",
+    "summary": "Kalshi POST OK (201 · 4ms)",
+    "input": {
+      "ticker": "KXUSDMXN15M-26NOV252330-30",
+      "side": "bid",
+      "count": "15.00",
+      "price": "0.6700",
+      "time_in_force": "immediate_or_cancel",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "45f310c1-49e2-405b-a57b-c42d95a4df25",
+      "reduce_only": true
+    },
+    "result": "{\"average_fee_paid\":\"0.0157\",\"average_fill_price\":\"0.6600\",\"client_order_id\":\"45f310c1-49e2-405b-a57b-c42d95a4df25\",\"fill_count\":\"15.00\",\"order_id\":\"01a21617-2000-79e7-bc91-51554e1323e5\",\"remaining_count\":\"0.00\",\"ts_ms\":1795666944696}"
+  },
+  {
+    "id": 525,
+    "ts": "2026-11-26T04:22:24.701Z",
+    "src": "bot_engine",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_WARN",
+    "target": "KXNATGAS15M",
+    "summary": "Pausa automática de 10 min activada tras 2 Stop Loss seguidos."
+  },
+  {
+    "id": 526,
+    "ts": "2026-11-26T04:22:24.701Z",
+    "src": "bot_engine",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_WARN",
+    "target": "KXNATGAS15M",
+    "summary": "SL -29¢ en KXUSDMXN15M-26NOV252330-30 (15x NO vendido @ 34¢ | PnL neto -4.83 USD)"
+  },
+  {
+    "id": 527,
+    "ts": "2026-11-26T04:22:27.161Z",
+    "src": "web_ui",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_TOAST_WARN",
+    "target": "KXNATGAS15M-26NOV252330-30",
+    "summary": "Venta/Cierre NO (SL) · KXUSDMXN15M-26NOV252330-30 — 15× @ 34¢ · PnL $-4.83 · STOP LOSS -29¢ | Entrada 63¢ -> Salida 34¢ | Cobro $5.10 | Fees ~$0.48 | PnL neto -4.83 USD",
+    "error_raw": "Venta/Cierre NO (SL) · KXUSDMXN15M-26NOV252330-30 — 15× @ 34¢ · PnL $-4.83 · STOP LOSS -29¢ | Entrada 63¢ -> Salida 34¢ | Cobro $5.10 | Fees ~$0.48 | PnL neto -4.83 USD",
+    "input": {
+      "view": "command",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXNATGAS15M-26NOV252330-30",
+      "displayed_balance": "$400.73",
+      "displayed_today_spend": "",
+      "yes_bid": 59,
+      "yes_ask": 64,
+      "no_bid": 36,
+      "no_ask": 41,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "15",
+      "order_price_input": "",
+      "strategy_mode": "ai_quant_hybrid",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 30
+    }
+  },
+  {
+    "id": 528,
+    "ts": "2026-11-26T04:22:27.828Z",
+    "src": "web_ui",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_TOAST_WARN",
+    "target": "KXNATGAS15M-26NOV252330-30",
+    "summary": "Venta/Cierre NO (SL) · KXUSDMXN15M-26NOV252330-30 — 15× @ 34¢ · PnL $-4.83 · STOP LOSS -29¢ | Entrada 63¢ -> Salida 34¢ | Cobro $5.10 | Fees ~$0.48 | PnL neto -4.83 USD",
+    "error_raw": "Venta/Cierre NO (SL) · KXUSDMXN15M-26NOV252330-30 — 15× @ 34¢ · PnL $-4.83 · STOP LOSS -29¢ | Entrada 63¢ -> Salida 34¢ | Cobro $5.10 | Fees ~$0.48 | PnL neto -4.83 USD",
+    "input": {
+      "view": "command",
+      "mode": "live",
+      "series": "KXNATGAS15M",
+      "ticker": "KXNATGAS15M-26NOV252330-30",
+      "displayed_balance": "$400.73",
+      "displayed_today_spend": "",
+      "yes_bid": 59,
+      "yes_ask": 64,
+      "no_bid": 36,
+      "no_ask": 41,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "15",
+      "order_price_input": "",
+      "strategy_mode": "ai_quant_hybrid",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 30
+    }
+  },
+  {
+    "id": 529,
+    "ts": "2026-11-26T04:23:28.004Z",
+    "src": "bot_engine",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_TRADE",
+    "target": "KXNATGAS15M",
+    "summary": "TAKE PROFIT MAKER +17¢ en KXEURUSD15M-26NOV252330-30 (16x YES vendido @ 59¢ | PnL neto +2.38 USD)"
+  },
+  {
+    "id": 530,
+    "ts": "2026-11-26T04:23:44.508Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 11,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXEURUSD15M-26NOV252330-30",
+    "summary": "Kalshi POST OK (201 · 11ms)",
+    "input": {
+      "ticker": "KXEURUSD15M-26NOV252330-30",
+      "side": "ask",
+      "count": "4.00",
+      "price": "0.5800",
+      "time_in_force": "immediate_or_cancel",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "c205ab0f-6145-4faf-aeee-a3659a3307dc",
+      "reduce_only": true
+    },
+    "result": "{\"average_fee_paid\":\"0.0170\",\"average_fill_price\":\"0.5800\",\"client_order_id\":\"c205ab0f-6145-4faf-aeee-a3659a3307dc\",\"fill_count\":\"4.00\",\"order_id\":\"01a21618-5880-7cf6-b419-cad08a320188\",\"remaining_count\":\"0.00\",\"ts_ms\":1795667024499}"
+  },
+  {
+    "id": 531,
+    "ts": "2026-11-26T04:23:44.510Z",
+    "src": "bot_engine",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_TRADE",
+    "target": "KXNATGAS15M",
+    "summary": "TP +16¢ en KXEURUSD15M-26NOV252330-30 (4x YES vendido @ 58¢ | PnL neto +0.50 USD)"
+  },
+  {
+    "id": 532,
+    "ts": "2026-11-26T04:25:49.976Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 3,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXCOPPER15M-26NOV252330-30",
+    "summary": "Kalshi POST OK (201 · 3ms)",
+    "input": {
+      "ticker": "KXCOPPER15M-26NOV252330-30",
+      "side": "ask",
+      "count": "2.00",
+      "price": "0.7500",
+      "time_in_force": "immediate_or_cancel",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "f3452e63-9505-4ee2-a0e3-040fe252c202",
+      "reduce_only": true
+    },
+    "result": "{\"average_fee_paid\":\"0.0131\",\"average_fill_price\":\"0.7500\",\"client_order_id\":\"f3452e63-9505-4ee2-a0e3-040fe252c202\",\"fill_count\":\"2.00\",\"order_id\":\"01a2161a-40c8-774b-aff9-f4b89b6056a3\",\"remaining_count\":\"0.00\",\"ts_ms\":1795667149973}"
+  },
+  {
+    "id": 533,
+    "ts": "2026-11-26T04:25:49.978Z",
+    "src": "bot_engine",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_TRADE",
+    "target": "KXNATGAS15M",
+    "summary": "TP +16¢ en KXCOPPER15M-26NOV252330-30 (2x YES vendido @ 75¢ | PnL neto +0.26 USD)"
+  },
+  {
+    "id": 534,
+    "ts": "2026-11-26T04:29:46.962Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK switchView",
+    "target": "KXNATGAS15M-26NOV252330-30",
+    "summary": "Clic en \"Configuración & API\"",
+    "input": {
+      "view": "command",
+      "mode": "live",
+      "series": "KXNATGAS15M",
+      "ticker": "KXNATGAS15M-26NOV252330-30",
+      "displayed_balance": "$446.23",
+      "displayed_today_spend": "",
+      "yes_bid": 89,
+      "yes_ask": 93,
+      "no_bid": 7,
+      "no_ask": 11,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "15",
+      "order_price_input": "",
+      "strategy_mode": "pro_context",
+      "prob_model": "student_t_jumps",
+      "multi_15m": true,
+      "enabled_series_count": 30
+    }
+  },
+  {
+    "id": 535,
+    "ts": "2026-11-26T04:30:33.463Z",
+    "src": "bot_engine",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_TRADE",
+    "target": "KXNATGAS15M",
+    "summary": "SETTLE WIN en KXCOPPER15M-26NOV252330-30: 1x YES | PnL neto +1.68 USD"
+  },
+  {
+    "id": 536,
+    "ts": "2026-11-26T04:32:26.237Z",
+    "src": "api_http",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 303,
+    "ms": 19,
+    "action": "POST /config",
+    "target": "KXBTC15M",
+    "summary": "POST /config → OK (303 · 19ms)",
+    "input": {
+      "body": {
+        "mode": "live",
+        "api_key_id": "[REDACTED]",
+        "private_key_pem": "",
+        "totp_code_live": "",
+        "series_ticker": "KXBTC15M",
+        "strategy_mode": "ai_quant_hybrid",
+        "prob_model": "ensemble",
+        "ai_min_confidence": "68",
+        "poll_interval_sec": "2",
+        "maker_entry": "0",
+        "maker_timeout_sec": "10",
+        "reentry_cooldown_sec": "60",
+        "auto_select_profile": "1",
+        "multi_series_scan": "1",
+        "max_total_open_positions": "4",
+        "enabled_series": "KXBTC15M,KXETH15M,KXSOL15M,KXXRP15M,KXDOGE15M,KXBNB15M,KXHYPE15M,KXNEAR15M,KXZEC15M,KXADA15M,KXBCH15M,KXTON15M,KXGOLD15M,KXSILVER15M,KXWTI15M,KXBRENT15M,KXNATGAS15M,KXCOPPER15M,KXINX15M,KXNDQ15M,KXDJIA15M,KXEURUSD15M,KXUSDJPY15M,KXGBPUSD15M,KXUSDCAD15M,KXAUDUSD15M,KXUSDMXN15M,KX10YRRATE15M,KX30YRRATE15M,KX5YRRATE15M",
+        "min_edge_cents": "7",
+        "max_spread_cents": "5",
+        "min_price_cents": "36",
+        "max_price_cents": "84",
+        "min_minutes_left": "1",
+        "max_minutes_left": "13",
+        "tp_cents": "16",
+        "sl_cents": "20",
+        "sizing_mode": "pct_balance",
+        "order_size_pct": "2",
+        "order_size_usd": "15",
+        "max_order_usd": "25",
+        "contracts_per_trade": "10",
+        "use_kelly": "1",
+        "kelly_fraction": "0.4",
+        "liquidity_guard_mode": "maker_overflow",
+        "max_book_impact_cents": "1",
+        "max_trades_per_market": "10",
+        "max_daily_spend_usd": "200",
+        "max_daily_loss_usd": "100",
+        "max_daily_profit_usd": "0",
+        "min_atr_pct": "0.04",
+        "max_atr_pct": "0.38",
+        "trade_start_hour": "0",
+        "trade_end_hour": "23",
+        "auto_schedule_start": "1",
+        "side": "no",
+        "rsi_overbought": "74",
+        "rsi_oversold": "26",
+        "__truncated_keys": 1
+      }
+    }
+  },
+  {
+    "id": 537,
+    "ts": "2026-11-26T04:32:32.882Z",
+    "src": "gemini_ai",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 3922,
+    "action": "GEMINI generateContent",
+    "target": "gemini-4-hydrogen",
+    "summary": "Gemini OK (gemini-4-hydrogen · 3922ms)",
+    "input": {
+      "attempted_models": [
+        "gemini-4-hydrogen"
+      ]
+    },
+    "result": {
+      "model_used": "gemini-4-hydrogen",
+      "latency_ms": 3922
+    }
+  },
+  {
+    "id": 538,
+    "ts": "2026-11-26T04:32:40.490Z",
+    "src": "gemini_ai",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 4853,
+    "action": "GEMINI generateContent",
+    "target": "gemini-4-hydrogen",
+    "summary": "Gemini OK (gemini-4-hydrogen · 4853ms)",
+    "input": {
+      "attempted_models": [
+        "gemini-4-hydrogen"
+      ]
+    },
+    "result": {
+      "model_used": "gemini-4-hydrogen",
+      "latency_ms": 4853
+    }
+  },
+  {
+    "id": 539,
+    "ts": "2026-11-26T04:32:40.495Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 4,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXGOLD15M-26NOV252345-45",
+    "summary": "Kalshi POST OK (201 · 4ms)",
+    "input": {
+      "ticker": "KXGOLD15M-26NOV252345-45",
+      "side": "bid",
+      "count": "19.00",
+      "price": "0.6900",
+      "time_in_force": "immediate_or_cancel",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "20dc492d-4dc0-45d0-9ead-f6006a60afe6"
+    },
+    "result": "{\"average_fee_paid\":\"0.0149\",\"average_fill_price\":\"0.6900\",\"client_order_id\":\"20dc492d-4dc0-45d0-9ead-f6006a60afe6\",\"fill_count\":\"19.00\",\"order_id\":\"01a21620-8640-70be-bb35-99adbcc012b7\",\"remaining_count\":\"0.00\",\"ts_ms\":1795667560493}"
+  },
+  {
+    "id": 540,
+    "ts": "2026-11-26T04:32:40.511Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 12,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXGOLD15M-26NOV252345-45",
+    "summary": "Kalshi POST OK (201 · 12ms)",
+    "input": {
+      "ticker": "KXGOLD15M-26NOV252345-45",
+      "side": "ask",
+      "count": "19.00",
+      "price": "0.8500",
+      "time_in_force": "good_till_canceled",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "2001bee7-b562-47fb-916a-380655373ded"
+    },
+    "result": "{\"client_order_id\":\"2001bee7-b562-47fb-916a-380655373ded\",\"fill_count\":\"0.00\",\"order_id\":\"01a21620-8640-7623-bbcd-a2e6e27d5c46\",\"remaining_count\":\"19.00\",\"ts_ms\":1795667560502}"
+  },
+  {
+    "id": 541,
+    "ts": "2026-11-26T04:32:40.511Z",
+    "src": "bot_engine",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_TRADE",
+    "target": "KXBTC15M",
+    "summary": "[LIVE] COMPRA REAL 19x YES en KXGOLD15M-26NOV252345-45 @ 69¢ ($13.11) · 4ms | [MULTI KXGOLD15M] IA + QUANT CONFIRMADO (95% · Macro60m ALCISTA · +EV +25.6¢) -> YES | Spot +0.64% sobre strike con baja volatilidad (ATR 0.05%) y tendencia alcista 1m/60m. Modelos dan 97% vs 70c Ask; claro +EV manteniendo a vencimiento. [Ref Live]"
+  },
+  {
+    "id": 542,
+    "ts": "2026-11-26T04:32:43.511Z",
+    "src": "gemini_ai",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 1694,
+    "action": "GEMINI generateContent",
+    "target": "gemini-4-hydrogen",
+    "summary": "Gemini OK (gemini-4-hydrogen · 1694ms)",
+    "input": {
+      "attempted_models": [
+        "gemini-4-hydrogen"
+      ]
+    },
+    "result": {
+      "model_used": "gemini-4-hydrogen",
+      "latency_ms": 1694
+    }
+  },
+  {
+    "id": 543,
+    "ts": "2026-11-26T04:32:43.517Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 5,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXSILVER15M-26NOV252345-45",
+    "summary": "Kalshi POST OK (201 · 5ms)",
+    "input": {
+      "ticker": "KXSILVER15M-26NOV252345-45",
+      "side": "bid",
+      "count": "16.00",
+      "price": "0.6600",
+      "time_in_force": "immediate_or_cancel",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "5f4b728b-3793-468c-accc-617a9fde47c5"
+    },
+    "result": "{\"average_fee_paid\":\"0.0157\",\"average_fill_price\":\"0.6600\",\"client_order_id\":\"5f4b728b-3793-468c-accc-617a9fde47c5\",\"fill_count\":\"16.00\",\"order_id\":\"01a21620-91f8-766c-bfd2-f73ff29d455a\",\"remaining_count\":\"0.00\",\"ts_ms\":1795667563514}"
+  },
+  {
+    "id": 544,
+    "ts": "2026-11-26T04:32:43.528Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 5,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXSILVER15M-26NOV252345-45",
+    "summary": "Kalshi POST OK (201 · 5ms)",
+    "input": {
+      "ticker": "KXSILVER15M-26NOV252345-45",
+      "side": "ask",
+      "count": "16.00",
+      "price": "0.8400",
+      "time_in_force": "good_till_canceled",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "699f11fa-0b37-480d-b0d3-855d6a83b6f0"
+    },
+    "result": "{\"client_order_id\":\"699f11fa-0b37-480d-b0d3-855d6a83b6f0\",\"fill_count\":\"0.00\",\"order_id\":\"01a21620-91f8-7282-9c33-4353361f455d\",\"remaining_count\":\"16.00\",\"ts_ms\":1795667563526}"
+  },
+  {
+    "id": 545,
+    "ts": "2026-11-26T04:32:43.528Z",
+    "src": "bot_engine",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_TRADE",
+    "target": "KXBTC15M",
+    "summary": "[LIVE] COMPRA REAL 16x YES en KXSILVER15M-26NOV252345-45 @ 66¢ ($10.56) · 6ms | [MULTI KXSILVER15M] IA + QUANT CONFIRMADO (92% · Macro60m ALCISTA · +EV +28.0¢) -> YES | Spot +0.42% sobre strike con 12.3m restantes. Tendencia alcista y Macro 60m alineadas. Edge +28c sobre Ask 67c, modelos coinciden >96%. [Ref Live]"
+  },
+  {
+    "id": 546,
+    "ts": "2026-11-26T04:32:45.151Z",
+    "src": "api_http",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 16,
+    "action": "POST /api/series/switch",
+    "target": "KXNATGAS15M",
+    "summary": "POST /api/series/switch → OK (200 · 16ms)",
+    "input": {
+      "body": {
+        "series_ticker": "KXNATGAS15M"
+      }
+    },
+    "result": {
+      "ok": true,
+      "series_ticker": "KXNATGAS15M"
+    }
+  },
+  {
+    "id": 547,
+    "ts": "2026-11-26T04:33:22.568Z",
+    "src": "bot_engine",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_TRADE",
+    "target": "KXNATGAS15M",
+    "summary": "TAKE PROFIT MAKER +18¢ en KXSILVER15M-26NOV252345-45 (11x YES vendido @ 84¢ | PnL neto +1.78 USD)"
+  },
+  {
+    "id": 548,
+    "ts": "2026-11-26T04:34:08.233Z",
+    "src": "gemini_ai",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 6722,
+    "action": "GEMINI generateContent",
+    "target": "gemini-4-hydrogen",
+    "summary": "Gemini OK (gemini-4-hydrogen · 6722ms)",
+    "input": {
+      "attempted_models": [
+        "gemini-4-hydrogen"
+      ]
+    },
+    "result": {
+      "model_used": "gemini-4-hydrogen",
+      "latency_ms": 6722
+    }
+  },
+  {
+    "id": 549,
+    "ts": "2026-11-26T04:34:08.240Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 6,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXUSDMXN15M-26NOV252345-30",
+    "summary": "Kalshi POST OK (201 · 6ms)",
+    "input": {
+      "ticker": "KXUSDMXN15M-26NOV252345-30",
+      "side": "ask",
+      "count": "17.00",
+      "price": "0.4400",
+      "time_in_force": "immediate_or_cancel",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "9cf11c71-afbc-4125-91f8-1217219427cd"
+    },
+    "result": "{\"average_fee_paid\":\"0.0172\",\"average_fill_price\":\"0.4400\",\"client_order_id\":\"9cf11c71-afbc-4125-91f8-1217219427cd\",\"fill_count\":\"17.00\",\"order_id\":\"01a21621-de00-729f-8862-e52df1399959\",\"remaining_count\":\"0.00\",\"ts_ms\":1795667648238}"
+  },
+  {
+    "id": 550,
+    "ts": "2026-11-26T04:34:08.255Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 12,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXUSDMXN15M-26NOV252345-30",
+    "summary": "Kalshi POST OK (201 · 12ms)",
+    "input": {
+      "ticker": "KXUSDMXN15M-26NOV252345-30",
+      "side": "bid",
+      "count": "17.00",
+      "price": "0.2700",
+      "time_in_force": "good_till_canceled",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "0596abf9-48a6-4125-9e2c-82f45f394b35"
+    },
+    "result": "{\"client_order_id\":\"0596abf9-48a6-4125-9e2c-82f45f394b35\",\"fill_count\":\"0.00\",\"order_id\":\"01a21621-de00-76e9-9139-1a9eb538a11f\",\"remaining_count\":\"17.00\",\"ts_ms\":1795667648246}"
+  },
+  {
+    "id": 551,
+    "ts": "2026-11-26T04:34:08.255Z",
+    "src": "bot_engine",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_TRADE",
+    "target": "KXNATGAS15M",
+    "summary": "[LIVE] COMPRA REAL 17x NO en KXUSDMXN15M-26NOV252345-30 @ 56¢ ($9.52) · 6ms | [MULTI KXUSDMXN15M] IA + QUANT CONFIRMADO (72% · Macro60m BAJISTA · +EV +8.9¢) -> NO | Spot bajo strike y VWAP con macro 60m bajista (70%). Modelos dan 66.6% a NO frente a Ask 56c (+8.9c edge). Spread 1c óptimo. [Ref Live]"
+  },
+  {
+    "id": 552,
+    "ts": "2026-11-26T04:34:15.231Z",
+    "src": "gemini_ai",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 4139,
+    "action": "GEMINI generateContent",
+    "target": "gemini-4-hydrogen",
+    "summary": "Gemini OK (gemini-4-hydrogen · 4139ms)",
+    "input": {
+      "attempted_models": [
+        "gemini-4-hydrogen"
+      ]
+    },
+    "result": {
+      "model_used": "gemini-4-hydrogen",
+      "latency_ms": 4139
+    }
+  },
+  {
+    "id": 553,
+    "ts": "2026-11-26T04:34:15.236Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 4,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXGOLD15M-26NOV252345-45",
+    "summary": "Kalshi POST OK (201 · 4ms)",
+    "input": {
+      "ticker": "KXGOLD15M-26NOV252345-45",
+      "side": "bid",
+      "count": "14.00",
+      "price": "0.8400",
+      "time_in_force": "immediate_or_cancel",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "b31deb28-33e3-411b-90da-8b261bbb63d5"
+    },
+    "result": "{\"average_fee_paid\":\"0.0094\",\"average_fill_price\":\"0.8400\",\"client_order_id\":\"b31deb28-33e3-411b-90da-8b261bbb63d5\",\"fill_count\":\"14.00\",\"order_id\":\"01a21621-f958-7630-acac-611356c9e98b\",\"remaining_count\":\"0.00\",\"ts_ms\":1795667655234}"
+  },
+  {
+    "id": 554,
+    "ts": "2026-11-26T04:34:15.250Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 12,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXGOLD15M-26NOV252345-45",
+    "summary": "Kalshi POST OK (201 · 12ms)",
+    "input": {
+      "ticker": "KXGOLD15M-26NOV252345-45",
+      "side": "ask",
+      "count": "14.00",
+      "price": "0.9900",
+      "time_in_force": "good_till_canceled",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "fd91e06e-c568-4224-bb0b-70c86b6969c1"
+    },
+    "result": "{\"client_order_id\":\"fd91e06e-c568-4224-bb0b-70c86b6969c1\",\"fill_count\":\"0.00\",\"order_id\":\"01a21621-f958-7dd6-95bc-e26c0babab7c\",\"remaining_count\":\"14.00\",\"ts_ms\":1795667655241}"
+  },
+  {
+    "id": 555,
+    "ts": "2026-11-26T04:34:15.250Z",
+    "src": "bot_engine",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_TRADE",
+    "target": "KXNATGAS15M",
+    "summary": "[LIVE] COMPRA REAL 14x YES en KXGOLD15M-26NOV252345-45 @ 84¢ ($11.76) · 4ms | [MULTI KXGOLD15M] IA + QUANT CONFIRMADO (92% · Macro60m ALCISTA · +EV +14.1¢) -> YES | Spot +0.678% sobre strike con tendencia alcista 1m/60m y baja volatilidad (ATR 0.056%). Probabilidad justa ~98% supera ampliamente el Ask de 83c más comisiones. [Ref Live]"
+  },
+  {
+    "id": 556,
+    "ts": "2026-11-26T04:36:11.375Z",
+    "src": "gemini_ai",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 4789,
+    "action": "GEMINI generateContent",
+    "target": "gemini-4-hydrogen",
+    "summary": "Gemini OK (gemini-4-hydrogen · 4789ms)",
+    "input": {
+      "attempted_models": [
+        "gemini-4-hydrogen"
+      ]
+    },
+    "result": {
+      "model_used": "gemini-4-hydrogen",
+      "latency_ms": 4789
+    }
+  },
+  {
+    "id": 557,
+    "ts": "2026-11-26T04:36:11.380Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 4,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXHYPE15M-26NOV252345-45",
+    "summary": "Kalshi POST OK (201 · 4ms)",
+    "input": {
+      "ticker": "KXHYPE15M-26NOV252345-45",
+      "side": "bid",
+      "count": "18.00",
+      "price": "0.4500",
+      "time_in_force": "immediate_or_cancel",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "077393cb-ac31-49b7-adb5-ffd966d6fa84"
+    },
+    "result": "{\"average_fee_paid\":\"0.0173\",\"average_fill_price\":\"0.4500\",\"client_order_id\":\"077393cb-ac31-49b7-adb5-ffd966d6fa84\",\"fill_count\":\"18.00\",\"order_id\":\"01a21623-be78-7e6d-9a03-ebd0497d155c\",\"remaining_count\":\"0.00\",\"ts_ms\":1795667771378}"
+  },
+  {
+    "id": 558,
+    "ts": "2026-11-26T04:36:11.395Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 12,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXHYPE15M-26NOV252345-45",
+    "summary": "Kalshi POST OK (201 · 12ms)",
+    "input": {
+      "ticker": "KXHYPE15M-26NOV252345-45",
+      "side": "ask",
+      "count": "18.00",
+      "price": "0.6300",
+      "time_in_force": "good_till_canceled",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "1922b047-953f-483d-be94-24621fb0d93e"
+    },
+    "result": "{\"client_order_id\":\"1922b047-953f-483d-be94-24621fb0d93e\",\"fill_count\":\"0.00\",\"order_id\":\"01a21623-be78-7f7d-8e22-ee05d6890b11\",\"remaining_count\":\"18.00\",\"ts_ms\":1795667771386}"
+  },
+  {
+    "id": 559,
+    "ts": "2026-11-26T04:36:11.395Z",
+    "src": "bot_engine",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_TRADE",
+    "target": "KXNATGAS15M",
+    "summary": "[LIVE] COMPRA REAL 18x YES en KXHYPE15M-26NOV252345-45 @ 45¢ ($8.10) · 4ms | [MULTI KXHYPE15M] IA + QUANT CONFIRMADO (72% · Macro60m ALCISTA · +EV +10.3¢) -> YES | Spot sobre Strike (+0.112%), EMA5 y VWAP con macro alcista (70%). Ensemble 72% supera Ask 60c + comisiones (+10.3c EV). RSI 60.5 sano sin agotamiento. [Ref Spot]"
+  },
+  {
+    "id": 560,
+    "ts": "2026-11-26T04:37:02.675Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 3,
+    "action": "KALSHI DELETE /trade-api/v2/portfolio/events/orders/01a21621-de00-76e9-9139-1a9eb538a11f",
+    "target": "/trade-api/v2/portfolio/events/orders/01a21621-de00-76e9-9139-1a9eb538a11f?market_ticker=KXUSDMXN15M-26NOV252345-30&exchange_index=-1",
+    "summary": "Kalshi DELETE OK (200 · 3ms)",
+    "input": {
+      "query": "market_ticker=KXUSDMXN15M-26NOV252345-30&exchange_index=-1"
+    },
+    "result": "{\"order_id\":\"01a21621-de00-76e9-9139-1a9eb538a11f\",\"reduced_by\":\"17.00\",\"ts_ms\":1795667822673}"
+  },
+  {
+    "id": 561,
+    "ts": "2026-11-26T04:37:02.679Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 3,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXUSDMXN15M-26NOV252345-30",
+    "summary": "Kalshi POST OK (201 · 3ms)",
+    "input": {
+      "ticker": "KXUSDMXN15M-26NOV252345-30",
+      "side": "bid",
+      "count": "17.00",
+      "price": "0.6700",
+      "time_in_force": "immediate_or_cancel",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "9db54fbe-f594-4c49-90ed-40d77c9c49a0",
+      "reduce_only": true
+    },
+    "result": "{\"average_fee_paid\":\"0.0156\",\"average_fill_price\":\"0.6641\",\"client_order_id\":\"9db54fbe-f594-4c49-90ed-40d77c9c49a0\",\"fill_count\":\"17.00\",\"order_id\":\"01a21624-85b0-77e6-ab83-83ec56c724c2\",\"remaining_count\":\"0.00\",\"ts_ms\":1795667822677}"
+  },
+  {
+    "id": 562,
+    "ts": "2026-11-26T04:37:02.683Z",
+    "src": "bot_engine",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_WARN",
+    "target": "KXNATGAS15M",
+    "summary": "SL -22¢ en KXUSDMXN15M-26NOV252345-30 (17x NO vendido @ 34¢ | PnL neto -4.30 USD)"
+  },
+  {
+    "id": 563,
+    "ts": "2026-11-26T04:37:04.978Z",
+    "src": "web_ui",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_TOAST_WARN",
+    "target": "KXNATGAS15M-26NOV252345-45",
+    "summary": "Venta/Cierre NO (SL) · KXUSDMXN15M-26NOV252345-30 — 17× @ 34¢ · PnL $-4.30 · STOP LOSS -22¢ | Entrada 56¢ -> Salida 34¢ | Cobro $5.78 | Fees ~$0.56 | PnL neto -4.30 USD",
+    "error_raw": "Venta/Cierre NO (SL) · KXUSDMXN15M-26NOV252345-30 — 17× @ 34¢ · PnL $-4.30 · STOP LOSS -22¢ | Entrada 56¢ -> Salida 34¢ | Cobro $5.78 | Fees ~$0.56 | PnL neto -4.30 USD",
+    "input": {
+      "view": "command",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXNATGAS15M-26NOV252345-45",
+      "displayed_balance": "$427.28",
+      "displayed_today_spend": "",
+      "yes_bid": 79,
+      "yes_ask": 81,
+      "no_bid": 19,
+      "no_ask": 21,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "15",
+      "order_price_input": "",
+      "strategy_mode": "ai_quant_hybrid",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 30
+    }
+  },
+  {
+    "id": 564,
+    "ts": "2026-11-26T04:39:00.260Z",
+    "src": "gemini_ai",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 4235,
+    "action": "GEMINI generateContent",
+    "target": "gemini-4-hydrogen",
+    "summary": "Gemini OK (gemini-4-hydrogen · 4235ms)",
+    "input": {
+      "attempted_models": [
+        "gemini-4-hydrogen"
+      ]
+    },
+    "result": {
+      "model_used": "gemini-4-hydrogen",
+      "latency_ms": 4235
+    }
+  },
+  {
+    "id": 565,
+    "ts": "2026-11-26T04:39:00.267Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 5,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXWTI15M-26NOV252345-45",
+    "summary": "Kalshi POST OK (201 · 5ms)",
+    "input": {
+      "ticker": "KXWTI15M-26NOV252345-45",
+      "side": "ask",
+      "count": "18.00",
+      "price": "0.5500",
+      "time_in_force": "immediate_or_cancel",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "bef7b9ec-ef7b-44a3-b161-f549dc4c11d8"
+    },
+    "result": "{\"average_fee_paid\":\"0.0173\",\"average_fill_price\":\"0.5500\",\"client_order_id\":\"bef7b9ec-ef7b-44a3-b161-f549dc4c11d8\",\"fill_count\":\"18.00\",\"order_id\":\"01a21626-52a0-7826-aa43-a5c5b2c3b0f8\",\"remaining_count\":\"0.00\",\"ts_ms\":1795667940265}"
+  },
+  {
+    "id": 566,
+    "ts": "2026-11-26T04:39:00.283Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 13,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXWTI15M-26NOV252345-45",
+    "summary": "Kalshi POST OK (201 · 13ms)",
+    "input": {
+      "ticker": "KXWTI15M-26NOV252345-45",
+      "side": "bid",
+      "count": "18.00",
+      "price": "0.4000",
+      "time_in_force": "good_till_canceled",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "a7707bde-2781-46d8-9b1c-b03a33491caf"
+    },
+    "result": "{\"client_order_id\":\"a7707bde-2781-46d8-9b1c-b03a33491caf\",\"fill_count\":\"0.00\",\"order_id\":\"01a21626-52a0-7ad7-bf2f-b0f10328d013\",\"remaining_count\":\"18.00\",\"ts_ms\":1795667940274}"
+  },
+  {
+    "id": 567,
+    "ts": "2026-11-26T04:39:00.284Z",
+    "src": "bot_engine",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_TRADE",
+    "target": "KXNATGAS15M",
+    "summary": "[LIVE] COMPRA REAL 18x NO en KXWTI15M-26NOV252345-45 @ 45¢ ($8.10) · 5ms | [MULTI KXWTI15M] IA + QUANT CONFIRMADO (72% · Macro60m BAJISTA · +EV +8.6¢) -> NO | NO ofrece +8.6c de edge (fair ~55% vs Ask 44c). Macro 60m bajista, precio bajo VWAP y EMA5<EMA15 favorecen cierre bajo $84.34. [Ref Live]"
+  },
+  {
+    "id": 568,
+    "ts": "2026-11-26T04:40:17.831Z",
+    "src": "gemini_ai",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 4248,
+    "action": "GEMINI generateContent",
+    "target": "gemini-4-hydrogen",
+    "summary": "Gemini OK (gemini-4-hydrogen · 4248ms)",
+    "input": {
+      "attempted_models": [
+        "gemini-4-hydrogen"
+      ]
+    },
+    "result": {
+      "model_used": "gemini-4-hydrogen",
+      "latency_ms": 4248
+    }
+  },
+  {
+    "id": 569,
+    "ts": "2026-11-26T04:40:17.836Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 4,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXXRP15M-26NOV252345-45",
+    "summary": "Kalshi POST OK (201 · 4ms)",
+    "input": {
+      "ticker": "KXXRP15M-26NOV252345-45",
+      "side": "ask",
+      "count": "26.00",
+      "price": "0.6300",
+      "time_in_force": "immediate_or_cancel",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "7f920d5b-4ebc-40b9-9706-e102b1afd24b"
+    },
+    "result": "{\"average_fee_paid\":\"0.0163\",\"average_fill_price\":\"0.6300\",\"client_order_id\":\"7f920d5b-4ebc-40b9-9706-e102b1afd24b\",\"fill_count\":\"26.00\",\"order_id\":\"01a21627-7f68-7162-a6c8-8807dbe41e6b\",\"remaining_count\":\"0.00\",\"ts_ms\":1795668017834}"
+  },
+  {
+    "id": 570,
+    "ts": "2026-11-26T04:40:17.852Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 13,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXXRP15M-26NOV252345-45",
+    "summary": "Kalshi POST OK (201 · 13ms)",
+    "input": {
+      "ticker": "KXXRP15M-26NOV252345-45",
+      "side": "bid",
+      "count": "26.00",
+      "price": "0.4700",
+      "time_in_force": "good_till_canceled",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "664d540c-6c5e-4e79-9e2a-60df0839887f"
+    },
+    "result": "{\"client_order_id\":\"664d540c-6c5e-4e79-9e2a-60df0839887f\",\"fill_count\":\"0.00\",\"order_id\":\"01a21627-7f68-78aa-9ea8-9eabc3f4da6c\",\"remaining_count\":\"26.00\",\"ts_ms\":1795668017841}"
+  },
+  {
+    "id": 571,
+    "ts": "2026-11-26T04:40:17.852Z",
+    "src": "bot_engine",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_TRADE",
+    "target": "KXNATGAS15M",
+    "summary": "[LIVE] COMPRA REAL 26x NO en KXXRP15M-26NOV252345-45 @ 37¢ ($9.62) · 4ms | [MULTI KXXRP15M] IA + QUANT CONFIRMADO (78% · Macro60m BAJISTA · +EV +11.5¢) -> NO | Spot 0.14% bajo strike con macro bajista y EMA5<EMA15. Probabilidad justa NO (~82%) supera ampliamente Ask 69c + comisión; fuerte +EV. [Ref 5 fuentes]"
+  },
+  {
+    "id": 572,
+    "ts": "2026-11-26T04:40:18.322Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 3,
+    "action": "KALSHI DELETE /trade-api/v2/portfolio/events/orders/01a21626-52a0-7ad7-bf2f-b0f10328d013",
+    "target": "/trade-api/v2/portfolio/events/orders/01a21626-52a0-7ad7-bf2f-b0f10328d013?market_ticker=KXWTI15M-26NOV252345-45&exchange_index=-1",
+    "summary": "Kalshi DELETE OK (200 · 3ms)",
+    "input": {
+      "query": "market_ticker=KXWTI15M-26NOV252345-45&exchange_index=-1"
+    },
+    "result": "{\"order_id\":\"01a21626-52a0-7ad7-bf2f-b0f10328d013\",\"reduced_by\":\"18.00\",\"ts_ms\":1795668018320}"
+  },
+  {
+    "id": 573,
+    "ts": "2026-11-26T04:40:18.335Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 12,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXWTI15M-26NOV252345-45",
+    "summary": "Kalshi POST OK (201 · 12ms)",
+    "input": {
+      "ticker": "KXWTI15M-26NOV252345-45",
+      "side": "bid",
+      "count": "18.00",
+      "price": "0.7400",
+      "time_in_force": "immediate_or_cancel",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "51ef3610-5345-43f6-b0ab-79f60239cc63",
+      "reduce_only": true
+    },
+    "result": "{\"average_fee_paid\":\"0.0149\",\"average_fill_price\":\"0.6900\",\"client_order_id\":\"51ef3610-5345-43f6-b0ab-79f60239cc63\",\"fill_count\":\"18.00\",\"order_id\":\"01a21627-8350-738e-bff2-67cddcbfc862\",\"remaining_count\":\"0.00\",\"ts_ms\":1795668018324}"
+  },
+  {
+    "id": 574,
+    "ts": "2026-11-26T04:40:18.336Z",
+    "src": "bot_engine",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_WARN",
+    "target": "KXNATGAS15M",
+    "summary": "Pausa automática de 10 min activada tras 2 Stop Loss seguidos."
+  },
+  {
+    "id": 575,
+    "ts": "2026-11-26T04:40:18.336Z",
+    "src": "bot_engine",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_WARN",
+    "target": "KXNATGAS15M",
+    "summary": "SL -14¢ en KXWTI15M-26NOV252345-45 (18x NO vendido @ 31¢ | PnL neto -3.10 USD)"
+  },
+  {
+    "id": 576,
+    "ts": "2026-11-26T04:40:20.795Z",
+    "src": "web_ui",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_TOAST_WARN",
+    "target": "KXNATGAS15M-26NOV252345-45",
+    "summary": "Venta/Cierre NO (SL) · KXWTI15M-26NOV252345-45 — 18× @ 31¢ · PnL $-3.10 · STOP LOSS -14¢ | Entrada 45¢ -> Salida 31¢ | Cobro $5.58 | Fees ~$0.58 | PnL neto -3.10 USD",
+    "error_raw": "Venta/Cierre NO (SL) · KXWTI15M-26NOV252345-45 — 18× @ 31¢ · PnL $-3.10 · STOP LOSS -14¢ | Entrada 45¢ -> Salida 31¢ | Cobro $5.58 | Fees ~$0.58 | PnL neto -3.10 USD",
+    "input": {
+      "view": "command",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXNATGAS15M-26NOV252345-45",
+      "displayed_balance": "$420.17",
+      "displayed_today_spend": "",
+      "yes_bid": 92,
+      "yes_ask": 93,
+      "no_bid": 7,
+      "no_ask": 8,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "15",
+      "order_price_input": "",
+      "strategy_mode": "ai_quant_hybrid",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 30
+    }
+  },
+  {
+    "id": 577,
+    "ts": "2026-11-26T04:41:29.683Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK switchView",
+    "target": "KXNATGAS15M-26NOV252345-45",
+    "summary": "Clic en \"Configuración & API\"",
+    "input": {
+      "view": "command",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXNATGAS15M-26NOV252345-45",
+      "displayed_balance": "$439.34",
+      "displayed_today_spend": "",
+      "yes_bid": 98,
+      "yes_ask": 99,
+      "no_bid": 1,
+      "no_ask": 2,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "15",
+      "order_price_input": "",
+      "strategy_mode": "ai_quant_hybrid",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 30
+    }
+  },
+  {
+    "id": 578,
+    "ts": "2026-11-26T04:42:13.364Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 5,
+    "action": "KALSHI DELETE /trade-api/v2/portfolio/events/orders/01a21627-7f68-78aa-9ea8-9eabc3f4da6c",
+    "target": "/trade-api/v2/portfolio/events/orders/01a21627-7f68-78aa-9ea8-9eabc3f4da6c?market_ticker=KXXRP15M-26NOV252345-45&exchange_index=-1",
+    "summary": "Kalshi DELETE OK (200 · 5ms)",
+    "input": {
+      "query": "market_ticker=KXXRP15M-26NOV252345-45&exchange_index=-1"
+    },
+    "result": "{\"order_id\":\"01a21627-7f68-78aa-9ea8-9eabc3f4da6c\",\"reduced_by\":\"26.00\",\"ts_ms\":1795668133362}"
+  },
+  {
+    "id": 579,
+    "ts": "2026-11-26T04:42:13.369Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 5,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXXRP15M-26NOV252345-45",
+    "summary": "Kalshi POST OK (201 · 5ms)",
+    "input": {
+      "ticker": "KXXRP15M-26NOV252345-45",
+      "side": "bid",
+      "count": "26.00",
+      "price": "0.8500",
+      "time_in_force": "immediate_or_cancel",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "242a7c23-16a2-44d1-9210-f7581a463da8",
+      "reduce_only": true
+    },
+    "result": "{\"average_fee_paid\":\"0.0089\",\"average_fill_price\":\"0.8500\",\"client_order_id\":\"242a7c23-16a2-44d1-9210-f7581a463da8\",\"fill_count\":\"26.00\",\"order_id\":\"01a21629-4488-7810-a97f-77d173492cf9\",\"remaining_count\":\"0.00\",\"ts_ms\":1795668133366}"
+  },
+  {
+    "id": 580,
+    "ts": "2026-11-26T04:42:13.372Z",
+    "src": "bot_engine",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_WARN",
+    "target": "KXNATGAS15M",
+    "summary": "SL -22¢ en KXXRP15M-26NOV252345-45 (26x NO vendido @ 15¢ | PnL neto -6.38 USD)"
+  },
+  {
+    "id": 581,
+    "ts": "2026-11-26T04:42:15.112Z",
+    "src": "web_ui",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_TOAST_WARN",
+    "target": "KXNATGAS15M-26NOV252345-45",
+    "summary": "Venta/Cierre NO (SL) · KXXRP15M-26NOV252345-45 — 26× @ 15¢ · PnL $-6.38 · STOP LOSS -22¢ | Entrada 37¢ -> Salida 15¢ | Cobro $3.90 | Fees ~$0.66 | PnL neto -6.38 USD",
+    "error_raw": "Venta/Cierre NO (SL) · KXXRP15M-26NOV252345-45 — 26× @ 15¢ · PnL $-6.38 · STOP LOSS -22¢ | Entrada 37¢ -> Salida 15¢ | Cobro $3.90 | Fees ~$0.66 | PnL neto -6.38 USD",
+    "input": {
+      "view": "command",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXNATGAS15M-26NOV252345-45",
+      "displayed_balance": "$439.34",
+      "displayed_today_spend": "",
+      "yes_bid": 98,
+      "yes_ask": 99,
+      "no_bid": 1,
+      "no_ask": 2,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "15",
+      "order_price_input": "",
+      "strategy_mode": "ai_quant_hybrid",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 30
+    }
+  }
+]
+```. El stoploss esta afectando a tadas las operaciones es decir se pausan todo el sistema cuando solo deberia de pausas el mercado que ocasiono el SL... id,created_at,mode,ticker,side,contracts,price_cents,cost_usd,pnl_usd,status,reason,client_order_id
+229,2026-11-26T04:42:13.369Z,live,KXXRP15M-26NOV252345-45,no (SL),26,15,0,-6.38,placed,STOP LOSS -22¢ | Entrada 37¢ -> Salida 15¢ | Cobro $3.90 | Fees ~$0.66 | PnL neto -6.38 USD,242a7c23-16a2-44d1-9210-f7581a463da8
+228,2026-11-26T04:40:40.465Z,live,KXGOLD15M-26NOV252345-45,no (SELL),14,1,0,0,filled,Sincronizado Kalshi LIVE (Venta · Maker),01a21621-f958-7dd6-95bc-e26c0babab7c
+227,2026-11-26T04:40:18.335Z,live,KXWTI15M-26NOV252345-45,no (SL),18,31,0,-3.1,placed,STOP LOSS -14¢ | Entrada 45¢ -> Salida 31¢ | Cobro $5.58 | Fees ~$0.58 | PnL neto -3.10 USD,51ef3610-5345-43f6-b0ab-79f60239cc63
+225,2026-11-26T04:40:17.836Z,live,KXXRP15M-26NOV252345-45,no,26,37,9.62,0,placed,[MULTI KXXRP15M] IA + QUANT CONFIRMADO (78% · Macro60m BAJISTA · +EV +11.5¢) -> NO | Spot 0.14% bajo strike con macro bajista y EMA5<EMA15. Probabilidad justa NO (~82%) supera ampliamente Ask 69c + comisión; fuerte +EV. [Ref 5 fuentes],7f920d5b-4ebc-40b9-9706-e102b1afd24b
+226,2026-11-26T04:40:12.361Z,live,KXHYPE15M-26NOV252345-45,no (SELL),18,37,0,0,filled,Sincronizado Kalshi LIVE (Venta · Maker),01a21623-be78-7f7d-8e22-ee05d6890b11
+224,2026-11-26T04:39:00.267Z,live,KXWTI15M-26NOV252345-45,no,18,45,8.1,0,placed,"[MULTI KXWTI15M] IA + QUANT CONFIRMADO (72% · Macro60m BAJISTA · +EV +8.6¢) -> NO | NO ofrece +8.6c de edge (fair ~55% vs Ask 44c). Macro 60m bajista, precio bajo VWAP y EMA5<EMA15 favorecen cierre bajo $84.34. [Ref Live]",bef7b9ec-ef7b-44a3-b161-f549dc4c11d8
+223,2026-11-26T04:37:02.680Z,live,KXUSDMXN15M-26NOV252345-30,no (SL),17,34,0,-4.3,placed,STOP LOSS -22¢ | Entrada 56¢ -> Salida 34¢ | Cobro $5.78 | Fees ~$0.56 | PnL neto -4.30 USD,9db54fbe-f594-4c49-90ed-40d77c9c49a0
+222,2026-11-26T04:36:11.380Z,live,KXHYPE15M-26NOV252345-45,yes,18,45,8.1,0,placed,"[MULTI KXHYPE15M] IA + QUANT CONFIRMADO (72% · Macro60m ALCISTA · +EV +10.3¢) -> YES | Spot sobre Strike (+0.112%), EMA5 y VWAP con macro alcista (70%). Ensemble 72% supera Ask 60c + comisiones (+10.3c EV). RSI 60.5 sano sin agotamiento. [Ref Spot]",077393cb-ac31-49b7-adb5-ffd966d6fa84
+221,2026-11-26T04:34:15.236Z,live,KXGOLD15M-26NOV252345-45,yes,14,84,11.76,0,placed,[MULTI KXGOLD15M] IA + QUANT CONFIRMADO (92% · Macro60m ALCISTA · +EV +14.1¢) -> YES | Spot +0.678% sobre strike con tendencia alcista 1m/60m y baja volatilidad (ATR 0.056%). Probabilidad justa ~98% supera ampliamente el Ask de 83c más comisiones. [Ref Live],b31deb28-33e3-411b-90da-8b261bbb63d5
+220,2026-11-26T04:34:08.241Z,live,KXUSDMXN15M-26NOV252345-30,no,17,56,9.52,0,placed,[MULTI KXUSDMXN15M] IA + QUANT CONFIRMADO (72% · Macro60m BAJISTA · +EV +8.9¢) -> NO | Spot bajo strike y VWAP con macro 60m bajista (70%). Modelos dan 66.6% a NO frente a Ask 56c (+8.9c edge). Spread 1c óptimo. [Ref Live],9cf11c71-afbc-4125-91f8-1217219427cd
+218,2026-11-26T04:33:22.565Z,live,KXSILVER15M-26NOV252345-45,yes (TP),11,84,0,1.78,placed,TAKE PROFIT MAKER +18¢ | Entrada 66¢ -> Salida 84¢ | Cobro $9.24 | Fees ~$0.20 | PnL neto +1.78 USD,01a21620-91f8-7282-9c33-4353361f455d
+219,2026-11-26T04:33:21.565Z,live,KXGOLD15M-26NOV252345-45,no (SELL),19,15,0,0,filled,Sincronizado Kalshi LIVE (Venta · Maker),01a21620-8640-7623-bbcd-a2e6e27d5c46
+217,2026-11-26T04:32:43.517Z,live,KXSILVER15M-26NOV252345-45,yes,16,66,10.56,0,placed,"[MULTI KXSILVER15M] IA + QUANT CONFIRMADO (92% · Macro60m ALCISTA · +EV +28.0¢) -> YES | Spot +0.42% sobre strike con 12.3m restantes. Tendencia alcista y Macro 60m alineadas. Edge +28c sobre Ask 67c, modelos coinciden >96%. [Ref Live]",5f4b728b-3793-468c-accc-617a9fde47c5
+216,2026-11-26T04:32:40.496Z,live,KXGOLD15M-26NOV252345-45,yes,19,69,13.11,0,placed,[MULTI KXGOLD15M] IA + QUANT CONFIRMADO (95% · Macro60m ALCISTA · +EV +25.6¢) -> YES | Spot +0.64% sobre strike con baja volatilidad (ATR 0.05%) y tendencia alcista 1m/60m. Modelos dan 97% vs 70c Ask; claro +EV manteniendo a vencimiento. [Ref Live],20dc492d-4dc0-45d0-9ead-f6006a60afe6
+215,2026-11-26T04:30:24.137Z,live,KXCOPPER15M-26NOV252330-30,yes (SETTLE WIN),1,100,0,1.68,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $0.34 | Costo $0.00 | PnL neto +1.68 USD,
+214,2026-11-26T04:27:17.984Z,live,KXEURUSD15M-26NOV252330-30,yes (SELL),4,46,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a2161b-9888-713b-9d8e-c530db6e3c27
+213,2026-11-26T04:25:49.976Z,live,KXCOPPER15M-26NOV252330-30,yes (TP),2,75,0,0.26,placed,TAKE PROFIT +16¢ | Entrada 59¢ -> Salida 75¢ | Cobro $1.50 | Fees ~$0.06 | PnL neto +0.26 USD,f3452e63-9505-4ee2-a0e3-040fe252c202
+212,2026-11-26T04:25:27.772Z,live,KXCOPPER15M-26NOV252330-30,yes,1,71,0.71,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a21619-ead8-7495-b107-66b6ad351845
+211,2026-11-26T04:23:44.509Z,live,KXEURUSD15M-26NOV252330-30,yes (TP),4,58,0,0.5,placed,TAKE PROFIT +16¢ | Entrada 42¢ -> Salida 58¢ | Cobro $2.32 | Fees ~$0.14 | PnL neto +0.50 USD,c205ab0f-6145-4faf-aeee-a3659a3307dc
+209,2026-11-26T04:23:33.563Z,live,KXGOLD15M-26NOV252330-30,no (SELL),24,31,0,0,filled,Sincronizado Kalshi LIVE (Venta · Maker),01a21615-62b0-7fb4-8f31-985f854a48db
+210,2026-11-26T04:23:30.416Z,live,KXDOGE15M-26NOV252330-30,no (SELL),17,32,0,0,filled,Sincronizado Kalshi LIVE (Venta · Maker),01a21616-6480-7847-97cf-79c8d432a21f
+208,2026-11-26T04:23:28.001Z,live,KXEURUSD15M-26NOV252330-30,yes (TP),16,59,0,2.38,placed,TAKE PROFIT MAKER +17¢ | Entrada 42¢ -> Salida 59¢ | Cobro $9.44 | Fees ~$0.34 | PnL neto +2.38 USD,01a21614-e998-7cc1-9839-06fb35f1ca2b
+207,2026-11-26T04:22:24.699Z,live,KXUSDMXN15M-26NOV252330-30,no (SL),15,34,0,-4.83,placed,STOP LOSS -29¢ | Entrada 63¢ -> Salida 34¢ | Cobro $5.10 | Fees ~$0.48 | PnL neto -4.83 USD,45f310c1-49e2-405b-a57b-c42d95a4df25
+206,2026-11-26T04:22:09.589Z,live,KXUSDMXN15M-26NOV252330-30,no,15,63,9.45,0,placed,[MULTI KXUSDMXN15M] IA + QUANT CONFIRMADO (78% · Macro60m BAJISTA · +EV +10.5¢) -> NO | Probabilidad justa NO (~75%) supera ampliamente Ask 63c + comisión. Spot bajo VWAP y EMA5<EMA15 con macro bajista respaldan el edge de +10.4c. [Ref Live],7f927486-c793-48fe-93c2-94ff64b2cdbf
+205,2026-11-26T04:21:36.680Z,live,KXDOGE15M-26NOV252330-30,yes,17,52,8.84,0,placed,"[MULTI KXDOGE15M] IA + QUANT CONFIRMADO (72% · Macro60m ALCISTA · +EV +18.0¢) -> YES | Spot sobre el strike (+0.092%), macro 60m alcista y consenso cuantitativo (~72%) frente a un Ask YES de 52c (spread 1c). Clara ventaja +EV tras comisiones. [Ref 3 fuentes]",e00eea31-00c8-4d30-97cc-78431fe0a229
+204,2026-11-26T04:20:47.090Z,live,KXWTI15M-26NOV252330-30,yes (SL),21,18,0,-4.76,placed,STOP LOSS -20¢ | Entrada 38¢ -> Salida 18¢ | Cobro $3.78 | Fees ~$0.56 | PnL neto -4.76 USD,be19d499-c07f-4f45-9b28-3da54744abff
+203,2026-11-26T04:20:30.622Z,live,KXGOLD15M-26NOV252330-30,yes,23,53,12.19,0,placed,[MULTI KXGOLD15M] IA + QUANT CONFIRMADO (92% · Confluencia 3/5 · +EV +39.3¢) -> YES | Distancia +0.57% sobre strike con baja volatilidad (ATR 0.045%) y 9.57m restantes. Modelos dan 93% vs 52c Ask (+EV masivo). Conviene mantener al vencimiento. [Ref Live],4c1516ad-c991-4ce3-b68a-3ae02fbe6f11
+202,2026-11-26T04:20:10.550Z,live,KXSILVER15M-26NOV252330-30,no (SELL),22,36,0,0,filled,Sincronizado Kalshi LIVE (Venta · Maker),01a21614-a730-7c77-8aae-c3fb9d383cac
+201,2026-11-26T04:19:59.292Z,live,KXEURUSD15M-26NOV252330-30,yes,21,42,8.82,0,placed,"[MULTI KXEURUSD15M] IA + QUANT CONFIRMADO (74% · Macro60m ALCISTA · +EV +13.6¢) -> YES | Spot sobre strike con macro alcista (70%) y EMA5>EMA15. Fair prob ~60% supera ampliamente el Ask de 44c + comisión, ofreciendo +EV sólido y RSI neutral (52.9). [Ref Live]",fb4590f0-c261-46d0-934b-c5cbb37e5d19
+200,2026-11-26T04:19:42.600Z,live,KXSILVER15M-26NOV252330-30,yes,22,48,10.56,0,placed,[MULTI KXSILVER15M] IA + QUANT CONFIRMADO (89% · Macro60m ALCISTA · +EV +40.1¢) -> YES | Spot +0.42% sobre strike con 10m restantes y tendencia alcista sólida. Modelos dan ~90% vs Ask 48c (+EV masivo). Mantener a vencimiento. [Ref Live],ac3d813a-bfd4-448d-b5c6-d231d15d0ac9
+199,2026-11-26T04:19:37.283Z,live,KXCOPPER15M-26NOV252330-30,yes (TRAIL),11,50,0,0.61,placed,TRAILING STOP +9¢ | Entrada 41¢ -> Salida 50¢ | Cobro $5.50 | Fees ~$0.38 | PnL neto +0.61 USD,b947e9e4-bd75-4570-8511-43b5f96578de
+197,2026-11-26T04:19:16.617Z,live,KXBTC15M-26NOV252330-30,no (SELL),13,58,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a21614-41a0-7ef5-b029-31cd00b4634b
+198,2026-11-26T04:19:09.628Z,live,KXCOPPER15M-26NOV252330-30,no (SELL),10,42,0,0,filled,Sincronizado Kalshi LIVE (Venta · Maker),01a21613-18c0-7ce5-a9a9-d73b46902886
+196,2026-11-26T04:18:06.332Z,live,KXWTI15M-26NOV252330-30,yes,21,38,7.98,0,placed,"[MULTI KXWTI15M] IA + QUANT CONFIRMADO (68% · Macro60m ALCISTA · +EV +10.4¢) -> YES | Spot sobre strike ($84.36 vs $84.35) con Macro 60m alcista y EMAs favorables. Ensemble (49%) supera ampliamente el Ask+comisión (38.7c), ofreciendo claro +EV en YES. [Ref Live]",b2c2d400-e8ce-4cc7-b785-71926f8a7324
+195,2026-11-26T04:18:00.697Z,live,KXCOPPER15M-26NOV252330-30,yes,22,41,9.02,0,placed,"[MULTI KXCOPPER15M] IA + QUANT CONFIRMADO (72% · Confluencia 4/5 · +EV +19.0¢) -> YES | Spot sobre strike, EMA5 y VWAP con tendencia alcista y RSI sano (57.2). Edge cuantitativo alto (+19c) frente al Ask de 42c. [Ref Live]",e4f34f40-4cff-4af7-8add-462a7cc1d494
+194,2026-11-26T04:17:39.599Z,live,KXBTC15M-26NOV252330-30,yes,13,38,4.94,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a21612-c6b8-7c76-8be7-3a5e893bb29c
+193,2026-11-26T04:07:49.695Z,live,KXNATGAS15M-26NOV252315-15,no (SELL),2,17,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a21609-c608-7024-aec1-bf3bc273d607
+192,2026-11-26T04:07:10.983Z,live,KXNATGAS15M-26NOV252315-15,yes,2,57,1.14,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a21609-2db0-7fae-bec5-fc97d13ceeee
+191,2026-11-26T04:00:24.132Z,live,KXBRENT15M-26NOV252300-00,yes (SETTLE WIN),9,100,0,1.2,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $9.00 | Costo $7.75 | PnL neto +1.20 USD,
+190,2026-11-26T03:59:13.704Z,live,KXBRENT15M-26NOV252300-00,yes,7,86,6.02,0,placed,[MULTI KXBRENT15M] ENDGAME SEGURO [46s] -> YES @ 86¢ | Margen $0.13 (>= $0.11) | +EV +11.6¢ [Ref Live],db928066-a740-43ea-8a83-da3a9e44aecd
+189,2026-11-26T03:58:27.669Z,live,KXWTI15M-26NOV252300-00,yes (SL),16,40,0,-4.21,placed,STOP LOSS -23¢ | Entrada 63¢ -> Salida 40¢ | Cobro $6.40 | Fees ~$0.53 | PnL neto -4.21 USD,d7f4d227-8e27-4938-8284-efdd0f4b29dc
+188,2026-11-26T03:57:40.725Z,live,KXNEAR15M-26NOV252300-00,yes,20,38,7.6,0,filled,Sincronizado Kalshi LIVE (Compra · Maker),01a21600-05f0-738b-94c0-71a08bc35fc2
+187,2026-11-26T03:57:25.530Z,live,KXWTI15M-26NOV252300-00,yes,16,63,10.08,0,placed,"[MULTI KXWTI15M] IA + QUANT CONFIRMADO (82% · Macro60m ALCISTA · +EV +19.1¢) -> YES | Spot +0.06 sobre strike con 2.69m restantes. Tendencia alcista 1m/60m, modelos >80% (Ensemble 83.6%) vs Ask 64c. Fuerte +EV neto. [Ref Live]",b1a42772-3686-4431-a438-4b539b737676
+186,2026-11-26T03:57:10.447Z,live,KXNEAR15M-26NOV252300-00,no,20,46,9.2,0,placed,[MULTI KXNEAR15M] IA + QUANT CONFIRMADO (72% · Macro60m BAJISTA · +EV +10.4¢) -> NO | Spot bajo strike (-0.066%) con macro bajista y momentum negativo. NO a 46c ofrece +10.4c de edge neto frente a prob justa ~58%. [Ref 3 fuentes],d224a636-f6ae-4503-830c-605a4e84c4eb
+185,2026-11-26T03:56:59.373Z,live,KXWTI15M-26NOV252300-00,no (SELL),21,35,0,0,filled,Sincronizado Kalshi LIVE (Venta · Maker),01a215ff-8508-7280-9287-a52a6db9f2c4
+184,2026-11-26T03:56:37.872Z,live,KXWTI15M-26NOV252300-00,yes,21,47,9.87,0,placed,"[MULTI KXWTI15M] IA + QUANT CONFIRMADO (78% · Macro60m ALCISTA · +EV +23.5¢) -> YES | Spot sobre strike (+0.05) y VWAP, con macro alcista y modelos en 72-87% frente a Ask 47c. Edge sólido (+23.5c) y spread mínimo (1c). [Ref Live]",1d281318-db27-47f3-9afa-0ae9c4eca10d
+183,2026-11-26T03:43:26.448Z,live,KXCOPPER15M-26NOV252245-45,no (SL),28,13,0,-7.11,placed,STOP LOSS -23¢ | Entrada 36¢ -> Salida 13¢ | Cobro $3.64 | Fees ~$0.67 | PnL neto -7.11 USD,857c7263-751b-4938-8946-38be1c1cb4ae
+182,2026-11-26T03:41:33.769Z,live,KXCOPPER15M-26NOV252245-45,no,28,36,10.08,0,placed,IA + QUANT CONFIRMADO (78% · Macro60m BAJISTA · +EV +11.8¢) -> NO | El activo cotiza bajo el strike y las EMAs. La probabilidad implícita (65%) está inflada frente a la justa (44%). El setup bajista macro con RSI en zona neutral baja favorece posiciones cortas ante la resistencia inmediata. [Ref Live],7e475bd9-f628-46cd-bcc7-bd5f871e2a91
+181,2026-11-26T03:39:33.201Z,live,KXXRP15M-26NOV252245-45,yes (SL),21,22,0,-4.6,placed,STOP LOSS -19¢ | Entrada 41¢ -> Salida 22¢ | Cobro $4.62 | Fees ~$0.61 | PnL neto -4.60 USD,9fe3b1a6-1406-485a-8a7c-9e02567fc206
+179,2026-11-26T03:39:27.498Z,live,KXXRP15M-26NOV252245-45,yes,21,41,8.61,0,placed,[MULTI KXXRP15M] IA + QUANT CONFIRMADO (68% · Confluencia 4/5 · +EV +9.8¢) -> YES | Spot sobre strike (+0.023%) con modelos en ~54% vs Ask 42c (+EV tras comisiones). BB% bajo (9%) evita techo agotado y spread 1c es óptimo. [Ref 5 fuentes],a310103b-7c66-4100-9a00-8d8b8de37c2c
+180,2026-11-26T03:39:18.038Z,live,KXCOPPER15M-26NOV252245-45,yes,18,47,8.46,0,filled,Sincronizado Kalshi LIVE (Compra · Maker),01a215ed-b288-7cba-b66a-f7591c0d094f
+178,2026-11-26T03:38:18.874Z,live,KXETH15M-26NOV252245-45,yes,15,16,2.4,0,filled,Sincronizado Kalshi LIVE (Compra · Maker),01a215ec-81d8-7098-a430-fd190947078b
+177,2026-11-26T03:37:09.943Z,live,KXCOPPER15M-26NOV252245-45,no,18,36,6.48,0,placed,[MULTI KXCOPPER15M] IA + QUANT CONFIRMADO (68% · Macro60m BAJISTA · +EV +9.0¢) -> NO | Tendencia bajista 1m/60m con spot bajo strike y EMA5<EMA15. NO Ask 37c ofrece buen +EV frente a ~51% fair prob. Tamaño moderado por bajo volumen y divergencia OU. [Ref Live],f2e4ba76-a687-4d9a-9a67-614c45658ff8
+176,2026-11-26T03:35:51.091Z,live,KXETH15M-26NOV252245-45,no,15,67,10.05,0,placed,[MULTI KXETH15M] IA + QUANT CONFIRMADO (78% · Macro60m BAJISTA · +EV +20.0¢) -> NO | Spot $4.45 bajo strike con macro bajista 60m y modelos dando ~11% a YES. Edge claro de +20c comprando NO a 67c con spread de 1c. [Ref 5 fuentes],8202d6a2-7d6e-4fe4-9e34-b7a9af01900a
+175,2026-11-26T03:35:03.071Z,live,KXZEC15M-26NOV252245-45,yes,13,21,2.73,0,filled,Sincronizado Kalshi LIVE (Compra · Maker),01a215e9-b318-7fc7-9785-45e3bb48b6d1
+174,2026-11-26T03:32:47.146Z,live,KXZEC15M-26NOV252245-45,no,13,63,8.19,0,placed,"[MULTI KXZEC15M] IA + QUANT CONFIRMADO (72% · Macro60m BAJISTA · +EV +7.5¢) -> NO | Tendencia bajista 1m/60m con spot bajo EMAs y VWAP. Fair prob NO ~72% supera el Ask de 63c + comisión, ofreciendo claro +EV. [Ref 3 fuentes]",3426d691-bc0a-4849-9e10-593680167b00
+173,2026-11-26T03:27:23.842Z,live,KXETH15M-26NOV252230-30,no (BE),13,82,0,0.1,placed,BREAK-EVEN +3¢ | Entrada 79¢ -> Salida 82¢ | Cobro $10.66 | Fees ~$0.29 | PnL neto +0.10 USD,3eda3eeb-a148-42e2-b918-37d2cfd4f01e
+172,2026-11-26T03:26:57.157Z,live,KXETH15M-26NOV252230-30,no,13,79,10.27,0,placed,[MULTI KXETH15M] IA + QUANT CONFIRMADO (82% · Macro60m BAJISTA · +EV +8.7¢) -> NO | Spot -0.09% bajo strike con 3.12m restantes. Ensemble da 89.8% prob NO vs 80c Ask (+8c EV neto). Macro 60m bajista y precio bajo VWAP. [Ref 5 fuentes],ce6ded06-956d-4b39-aabd-028acc6264a9
+171,2026-11-26T03:11:37.140Z,live,KXSOL15M-26NOV252215-15,no (SL),48,14,0,-11.74,placed,STOP LOSS -22¢ | Entrada 36¢ -> Salida 14¢ | Cobro $6.72 | Fees ~$1.18 | PnL neto -11.74 USD,751c8999-b618-4198-83f7-33d690b3dcb7
+170,2026-11-26T03:11:08.183Z,live,KXXRP15M-26NOV252215-15,no (SL),38,20,0,-9.82,placed,STOP LOSS -23¢ | Entrada 43¢ -> Salida 20¢ | Cobro $7.60 | Fees ~$1.08 | PnL neto -9.82 USD,35bc1d90-022d-4d6e-b25a-d44de9230d7a
+169,2026-11-26T03:10:57.285Z,live,KXDOGE15M-26NOV252215-15,no (SL),32,34,0,-8.41,placed,STOP LOSS -23¢ | Entrada 57¢ -> Salida 34¢ | Cobro $10.88 | Fees ~$1.05 | PnL neto -8.41 USD,12d138fa-b0c9-4505-8b6c-b00e3a9daedd
+168,2026-11-26T03:10:06.490Z,live,KXXRP15M-26NOV252215-15,no,38,43,16.34,0,placed,"[MULTI KXXRP15M] CONFLUENCIA 4/5 (TENDENCIA BAJISTA) -> NO | +EV +9.0¢, Bajo VWAP/EMA, Macro60m BAJISTA | Fair 54¢ vs Ask 43¢ [Ref 5 fuentes]",663b871e-84c6-4c70-9053-71f6422da53e
+167,2026-11-26T03:10:01.872Z,live,KXSOL15M-26NOV252215-15,no,48,36,17.28,0,placed,"[MULTI KXSOL15M] CONFLUENCIA 4/5 (RANGO LATERAL) -> NO | +EV +10.5¢, Bajo VWAP/EMA, Macro60m BAJISTA | Fair 48¢ vs Ask 36¢ [Ref 5 fuentes]",4c0a73d0-a12a-4af3-b7fe-4123cb842862
+166,2026-11-26T03:09:56.858Z,live,KXDOGE15M-26NOV252215-15,no,32,57,18.24,0,placed,"[MULTI KXDOGE15M] CONFLUENCIA 4/5 (TENDENCIA BAJISTA) -> NO | +EV +7.3¢, Bajo VWAP/EMA, Macro60m BAJISTA | Fair 66¢ vs Ask 57¢ [Ref 3 fuentes]",8fb1904a-2b6e-47de-ae11-1840c4c5aca1
+154,2026-11-24T21:00:04.168Z,live,KXSOL15M-26NOV241600-00,no (SETTLE LOSS),1,0,0,-0.37,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $0.35 | PnL neto -0.37 USD,
+153,2026-11-24T20:47:33.900Z,live,KXSOL15M-26NOV241600-00,no,1,35,0.35,0,placed,"[MULTI KXSOL15M] CONFLUENCIA 3/5 (RANGO LATERAL) -> NO | +EV +9.1¢, RSI 58.2/BB 90% | Fair 45¢ vs Ask 34¢ [BRTI 4/4 USD]",8c3dc487-3940-4bb7-8397-93b03c5d6652
+152,2026-11-24T19:45:29.100Z,live,KXCOPPER15M-26NOV241445-45,yes (SETTLE LOSS),19,0,0,-5.06,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $4.81 | PnL neto -5.06 USD,
+151,2026-11-24T19:42:30.039Z,live,KXCOPPER15M-26NOV241445-45,yes,19,25,4.75,0,placed,"[MULTI KXCOPPER15M] CONFLUENCIA 4/5 (RANGO LATERAL) -> YES | +EV +27.7¢, Sobre VWAP/EMA, Macro60m ALCISTA | Fair 54¢ vs Ask 25¢ [BRTI 1/4 USD]",5b06479b-eb65-4ce7-9310-97ac0e835b79
+150,2026-11-24T19:00:29.099Z,live,KXNATGAS15M-26NOV241400-00,yes (SETTLE LOSS),1,0,0,-0.57,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $0.55 | PnL neto -0.57 USD,
+149,2026-11-24T18:48:29.441Z,live,KXNATGAS15M-26NOV241400-00,yes,1,55,0.55,0,placed,"[MULTI KXNATGAS15M] CONFLUENCIA 5/5 (TENDENCIA ALCISTA) -> YES | +EV +7.0¢, Sobre VWAP/EMA, RSI 63.8/BB 102%, Macro60m ALCISTA | Fair 63¢ vs Ask 54¢ [BRTI 1/4 USD]",1cd5e6ec-4143-4ff8-b58a-750923b3fb34
+148,2026-11-24T18:37:56.046Z,live,KXBRENT15M-26NOV241345-45,no (TRAIL),2,34,0,0.1,placed,TRAILING STOP +8¢ | Entrada 26¢ -> Salida 34¢ | Cobro $0.68 | Fees ~$0.06 | PnL neto +0.10 USD,fbd9ce20-7bb4-46da-b277-df4e935b5b4a
+147,2026-11-24T18:37:10.616Z,live,KXBRENT15M-26NOV241345-45,no,2,26,0.52,0,placed,"[MULTI KXBRENT15M] AUTÓMATA 15M [FASE 2 · REVERSIÓN DOWN 7.8m] -> NO | +EV +63.6¢, RSI 67.2, BB 100% [BRTI 1/4 USD]",98e63ef3-72ec-43ce-a224-9c1784944322
+146,2026-11-24T18:35:47.437Z,live,KXBRENT15M-26NOV241345-45,no (BE),2,26,0,-0.03,placed,BREAK-EVEN +1¢ | Entrada 25¢ -> Salida 26¢ | Cobro $0.52 | Fees ~$0.05 | PnL neto -0.03 USD,387287a0-c354-44f5-8708-cc9858b7298c
+145,2026-11-24T18:35:04.553Z,live,KXPLATINUM15M-26NOV241345-45,no (SL),1,7,0,-0.19,placed,STOP LOSS -17¢ | Entrada 24¢ -> Salida 7¢ | Cobro $0.07 | Fees ~$0.02 | PnL neto -0.19 USD,f3de4283-d937-4168-a394-7ea568fd0187
+144,2026-11-24T18:32:42.026Z,live,KXBRENT15M-26NOV241345-45,no,2,25,0.5,0,placed,"[MULTI KXBRENT15M] CONFLUENCIA 3/5 (RANGO LATERAL) -> NO | +EV +71.5¢, Bajo VWAP/EMA | Fair 98¢ vs Ask 25¢ [BRTI 1/4 USD]",a96df36f-979b-461e-a4a4-56c97750f746
+143,2026-11-24T18:32:30.781Z,live,KXPLATINUM15M-26NOV241345-45,no,1,24,0.24,0,placed,"[MULTI KXPLATINUM15M] CONFLUENCIA 3/5 (RANGO LATERAL) -> NO | +EV +72.5¢, Bajo VWAP/EMA | Fair 98¢ vs Ask 24¢ [BRTI 1/4 USD]",57ba47e7-4cc9-44a6-b882-baa256f3da20
+99,2026-11-24T18:15:04.160Z,live,KXBTC15M-26NOV241315-15,no (SETTLE LOSS),13,0,0,-7.35,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $7.35 | PnL neto -7.35 USD,
+98,2026-11-24T18:14:52.987Z,live,KXBTC15M-26NOV241315-15,no,13,69,8.97,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20ec4-8d60-7a75-a488-9b49bff930c1
+97,2026-11-24T18:14:01.085Z,live,KXBTC15M-26NOV241315-15,no (SELL),16,22,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20ec3-c628-707b-be62-c6ac6b1fbff8
+96,2026-11-24T18:13:55.290Z,live,KXBTC15M-26NOV241315-15,yes,15,63,9.45,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20ec3-aeb8-76b5-8b87-031f1e9197ca
+124,2026-11-24T18:00:14.095Z,live,KXINX15M-26NOV241300-00,no (SETTLE WIN),484,100,0,9.37,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $483.80 | Costo $474.43 | PnL neto +9.37 USD,
+100,2026-11-24T17:59:14.241Z,live,KXINX15M-26NOV241300-00,no,77,99,76.23,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20eb6-3d50-72e1-a4f0-c50e497063ed
+101,2026-11-24T17:58:49.318Z,live,KXINX15M-26NOV241300-00,no,407,97,394.79,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20eb5-dba8-73e6-8610-c9dc7148b69a
+102,2026-11-24T17:58:35.569Z,live,KXINX15M-26NOV241300-00,no (SELL),16,94,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20eb5-a4f8-7122-954d-2eed2ad5386a
+95,2026-11-24T17:56:16.590Z,live,KXSOL15M-26NOV241300-00,yes (SELL),1,60,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20eb3-8600-7d9a-ac0a-ca95983e684c
+94,2026-11-24T17:50:53.846Z,live,KXSOL15M-26NOV241300-00,no (BE),3,60,0,0.02,placed,BREAK-EVEN +4¢ | Entrada 56¢ -> Salida 60¢ | Cobro $1.80 | Fees ~$0.10 | PnL neto +0.02 USD,e723ec33-3c47-412e-9522-19cb3f39624f
+93,2026-11-24T17:46:42.294Z,live,KXSOL15M-26NOV241300-00,no,3,56,1.68,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20eaa-c3d0-78ae-bbc2-e5a8526b2781
+103,2026-11-24T17:46:21.630Z,live,KXINX15M-26NOV241300-00,yes,16,30,4.8,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20eaa-71c8-78b5-ba9b-454410c40aa2
+125,2026-11-24T17:45:24.100Z,live,KXWTI15M-26NOV241245-45,no (SETTLE WIN),1,100,0,0.38,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $1.38 | Costo $0.98 | PnL neto +0.38 USD,
+126,2026-11-24T17:45:19.102Z,live,KXEURUSD15M-26NOV241245-30,yes (SETTLE WIN),114,100,0,13.91,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $113.90 | Costo $99.09 | PnL neto +13.91 USD,
+127,2026-11-24T17:45:14.094Z,live,KXINX15M-26NOV241245-45,yes (SETTLE WIN),8,100,0,2.81,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $7.73 | Costo $4.79 | PnL neto +2.81 USD,
+91,2026-11-24T17:45:04.155Z,live,KXSOL15M-26NOV241245-45,yes (SETTLE WIN),6,100,0,0.57,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $5.51 | Costo $4.90 | PnL neto +0.57 USD,
+128,2026-11-24T17:45:04.153Z,live,KXZEC15M-26NOV241245-45,yes (SETTLE WIN),315,100,0,45.24,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $314.79 | Costo $266.84 | PnL neto +45.24 USD,
+129,2026-11-24T17:45:04.152Z,live,KXHYPE15M-26NOV241245-45,yes (SETTLE LOSS),8,0,0,-4.92,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $4.79 | PnL neto -4.92 USD,
+130,2026-11-24T17:45:04.151Z,live,KXDOGE15M-26NOV241245-45,yes (SETTLE WIN),6,100,0,1.16,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $6.16 | Costo $4.93 | PnL neto +1.16 USD,
+92,2026-11-24T17:45:04.145Z,live,KXBTC15M-26NOV241245-45,yes (SETTLE WIN),1,100,0,0.08,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $1.06 | Costo $0.97 | PnL neto +0.08 USD,
+131,2026-11-24T17:45:04.099Z,live,KXBNB15M-26NOV241245-45,yes (SETTLE WIN),2,100,0,0.28,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $2.27 | Costo $1.97 | PnL neto +0.28 USD,
+132,2026-11-24T17:45:04.098Z,live,KXNEAR15M-26NOV241245-45,yes (SETTLE WIN),7,100,0,2.09,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $7.09 | Costo $4.89 | PnL neto +2.09 USD,
+104,2026-11-24T17:44:07.291Z,live,KXZEC15M-26NOV241245-45,yes,297,87,258.39,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20ea8-6658-714b-9d22-1a7c7884baa2
+105,2026-11-24T17:39:43.817Z,live,KXEURUSD15M-26NOV241245-30,yes,114,87,99.18,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20ea4-5f18-765d-b501-c2f5cf618a58
+106,2026-11-24T17:39:01.514Z,live,KXWTI15M-26NOV241245-45,no,1,71,0.71,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20ea3-bb08-7c96-aa89-3c00475d5e4f
+107,2026-11-24T17:38:33.822Z,live,KXHYPE15M-26NOV241245-45,yes,9,61,5.49,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20ea3-4da8-7e89-9ea6-73b5dfe28c7c
+108,2026-11-24T17:38:27.139Z,live,KXZEC15M-26NOV241245-45,yes,9,57,5.13,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20ea3-3638-73d2-8dc5-7f72bc75f2aa
+109,2026-11-24T17:38:09.535Z,live,KXBNB15M-26NOV241245-45,yes,5,86,4.3,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20ea2-efe8-7d7e-8702-6b072b78b718
+90,2026-11-24T17:38:01.487Z,live,KXSOL15M-26NOV241245-45,yes,6,89,5.34,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20ea2-d0a8-7f8f-aeb7-b58b95644e48
+110,2026-11-24T17:37:55.303Z,live,KXNEAR15M-26NOV241245-45,yes,7,69,4.83,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20ea2-b938-771b-b9af-8045c59ea323
+111,2026-11-24T17:37:48.457Z,live,KXDOGE15M-26NOV241245-45,yes,6,80,4.8,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20ea2-9de0-766a-ba2f-d60ed63c0617
+89,2026-11-24T17:37:38.965Z,live,KXBTC15M-26NOV241245-45,yes,1,92,0.92,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20ea2-76d0-7a06-923b-307dffb7fb42
+112,2026-11-24T17:32:27.865Z,live,KXINX15M-26NOV241245-45,yes,8,62,4.96,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20e9d-b7f8-7612-820a-28ebd2586199
+113,2026-11-24T17:32:11.025Z,live,KXZEC15M-26NOV241245-45,yes,10,49,4.9,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20e9d-7978-7be9-93ab-740d0210811e
+133,2026-11-24T17:30:24.212Z,live,KXNATGAS15M-26NOV241230-30,yes (SETTLE LOSS),9,0,0,-4.98,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $4.82 | PnL neto -4.98 USD,
+134,2026-11-24T17:30:24.210Z,live,KXGOLD15M-26NOV241230-30,yes (SETTLE LOSS),25,0,0,-10,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $9.58 | PnL neto -10.00 USD,
+135,2026-11-24T17:30:24.202Z,live,KXSILVER15M-26NOV241230-30,yes (SETTLE LOSS),17,0,0,-4.65,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $4.42 | PnL neto -4.65 USD,
+136,2026-11-24T17:30:24.198Z,live,KXWTI15M-26NOV241230-30,yes (SETTLE WIN),6,100,0,1.31,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $6.31 | Costo $4.92 | PnL neto +1.31 USD,
+137,2026-11-24T17:30:19.100Z,live,KXUSDJPY15M-26NOV241230-30,yes (SETTLE WIN),8,100,0,3.5,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $8.48 | Costo $4.83 | PnL neto +3.50 USD,
+138,2026-11-24T17:30:19.098Z,live,KXUSDCAD15M-26NOV241230-30,yes (SETTLE LOSS),13,0,0,-4.86,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $4.65 | PnL neto -4.86 USD,
+159,2026-11-24T17:30:19.097Z,live,KX30YRRATE15M-26NOV241230-30,yes (SETTLE WIN),8,100,0,2.69,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $7.62 | Costo $4.80 | PnL neto +2.69 USD,
+139,2026-11-24T17:30:19.096Z,live,KXEURUSD15M-26NOV241230-30,yes (SETTLE WIN),10,100,0,4.66,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $9.66 | Costo $4.83 | PnL neto +4.66 USD,
+140,2026-11-24T17:30:19.094Z,live,KXGBPUSD15M-26NOV241230-30,yes (SETTLE WIN),9,100,0,4.12,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $9.11 | Costo $4.83 | PnL neto +4.12 USD,
+141,2026-11-24T17:30:14.096Z,live,KXINX15M-26NOV241230-30,yes (SETTLE WIN),18,100,0,12.61,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $17.61 | Costo $4.75 | PnL neto +12.61 USD,
+142,2026-11-24T17:30:04.167Z,live,KXDOGE15M-26NOV241230-30,yes (SETTLE WIN),12,100,0,6.99,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $11.99 | Costo $4.80 | PnL neto +6.99 USD,
+87,2026-11-24T17:30:04.166Z,live,KXXRP15M-26NOV241230-30,yes (SETTLE WIN),1,100,0,0.37,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $0.61 | Costo $0.24 | PnL neto +0.37 USD,
+88,2026-11-24T17:30:04.100Z,live,KXSOL15M-26NOV241230-30,yes (SETTLE LOSS),1,0,0,-0.25,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $0.25 | PnL neto -0.25 USD,
+114,2026-11-24T17:29:47.587Z,live,KXZEC15M-26NOV241230-30,no (SELL),10,65,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20e9b-46f8-7b18-9c4a-7e04ddbdb8fe
+115,2026-11-24T17:29:32.853Z,live,KXHYPE15M-26NOV241230-30,no (SELL),10,99,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20e9b-0c60-7242-b500-3898ffe466d0
+116,2026-11-24T17:29:19.487Z,live,KXNEAR15M-26NOV241230-30,no (SELL),14,86,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20e9a-d998-7d22-ab43-b426636a8985
+117,2026-11-24T17:28:59.305Z,live,KXBNB15M-26NOV241230-30,no (SELL),14,99,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20e9a-8b78-79cf-970f-80ab33a3d36a
+86,2026-11-24T17:28:46.345Z,live,KXBTC15M-26NOV241230-30,no (SELL),11,68,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20e9a-58b0-7593-abf5-cd4edd8e2f1d
+85,2026-11-24T17:28:03.054Z,live,KXETH15M-26NOV241230-30,no (SELL),10,58,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20e99-b0b8-754f-bcc6-29575b185784
+84,2026-11-24T17:17:33.437Z,live,KXSOL15M-26NOV241230-30,yes (SL),13,17,0,-2.54,placed,STOP LOSS -17¢ | Entrada 34¢ -> Salida 17¢ | Cobro $2.21 | Fees ~$0.33 | PnL neto -2.54 USD,f45febae-5d8b-46aa-aa4c-ffde0cb268f4
+118,2026-11-24T17:17:33.413Z,live,KXINX15M-26NOV241230-30,yes,18,27,4.86,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20e90-13c8-7a7e-ba12-78e674cfe523
+119,2026-11-24T17:17:24.947Z,live,KXGBPUSD15M-26NOV241230-30,yes,9,53,4.77,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20e8f-f0a0-712e-8cd0-adc53930c39d
+155,2026-11-24T17:17:14.427Z,live,KX30YRRATE15M-26NOV241230-30,yes,8,63,5.04,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20e8f-c990-7e6e-b3cd-c6634fec22cf
+120,2026-11-24T17:17:07.771Z,live,KXUSDJPY15M-26NOV241230-30,yes,8,57,4.56,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20e8f-ae38-7dbb-a5c2-c8448c0c23e8
+121,2026-11-24T17:17:03.286Z,live,KXUSDCAD15M-26NOV241230-30,yes,13,35,4.55,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20e8f-9e98-7a05-a97e-6ca8f902d849
+122,2026-11-24T17:16:55.816Z,live,KXSILVER15M-26NOV241230-30,yes,17,26,4.42,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20e8f-7f58-7dc9-a7c7-2545a4f8f3bb
+123,2026-11-24T17:16:50.831Z,live,KXNATGAS15M-26NOV241230-30,yes,9,55,4.95,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20e8f-6bd0-7c7f-8b6e-ed8960ccd222
+156,2026-11-24T17:16:45.504Z,live,KXEURUSD15M-26NOV241230-30,yes,10,50,5,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20e8f-5848-7e63-824a-57f2c3a1b885
+157,2026-11-24T17:16:33.499Z,live,KXNEAR15M-26NOV241230-30,yes,14,33,4.62,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20e8f-2968-74b4-8424-2572932c748c
+158,2026-11-24T17:16:27.412Z,live,KXBNB15M-26NOV241230-30,yes,2,40,0.8,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20e8f-11f8-7cd1-8fd6-5f5e226e46dc
+83,2026-11-24T17:16:18.188Z,live,KXXRP15M-26NOV241230-30,yes (TRAIL),12,45,0,0.43,placed,TRAILING STOP +7¢ | Entrada 38¢ -> Salida 45¢ | Cobro $5.40 | Fees ~$0.41 | PnL neto +0.43 USD,f68e7740-e1d0-4163-97ec-6f8ece68e63d
+82,2026-11-24T17:15:50.364Z,live,KXXRP15M-26NOV241230-30,yes,13,38,4.94,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20e8e-8170-7022-88b9-762743bdece7
+81,2026-11-24T17:15:43.138Z,live,KXSOL15M-26NOV241230-30,yes,14,34,4.76,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20e8e-6618-711a-8735-1326b2319deb
+77,2026-11-24T17:15:24.622Z,live,KXETH15M-26NOV241230-30,yes,10,45,4.5,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20e8e-1be0-78c7-b147-e22c0e096e32
+160,2026-11-24T17:15:24.209Z,live,KXSILVER15M-26NOV241215-15,no (SETTLE LOSS),10,0,0,-5,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $4.83 | PnL neto -5.00 USD,
+161,2026-11-24T17:15:24.206Z,live,KXGOLD15M-26NOV241215-15,no (SETTLE LOSS),9,0,0,-5,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $4.84 | PnL neto -5.00 USD,
+162,2026-11-24T17:15:24.197Z,live,KXWTI15M-26NOV241215-15,no (SETTLE LOSS),11,0,0,-4.88,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $4.69 | PnL neto -4.88 USD,
+163,2026-11-24T17:15:24.192Z,live,KXBRENT15M-26NOV241215-15,no (SETTLE LOSS),14,0,0,-5,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $4.78 | PnL neto -5.00 USD,
+78,2026-11-24T17:15:19.649Z,live,KXBTC15M-26NOV241230-30,yes,11,43,4.73,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20e8e-0858-7cd5-bd8f-c1eae2646204
+164,2026-11-24T17:15:19.151Z,live,KXEURUSD15M-26NOV241215-30,yes (SETTLE LOSS),7,0,0,-4.99,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $4.89 | PnL neto -4.99 USD,
+165,2026-11-24T17:15:19.149Z,live,KXUSDJPY15M-26NOV241215-30,no (SETTLE LOSS),15,0,0,-5,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $4.77 | PnL neto -5.00 USD,
+79,2026-11-24T17:15:04.108Z,live,KXSOL15M-26NOV241215-15,no (SETTLE LOSS),7,0,0,-4.98,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $4.88 | PnL neto -4.98 USD,
+80,2026-11-24T17:15:04.104Z,live,KXETH15M-26NOV241215-15,no (SETTLE LOSS),7,0,0,-4.93,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $4.82 | PnL neto -4.93 USD,
+76,2026-11-24T17:09:51.635Z,live,KXBTC15M-26NOV241215-15,yes (SELL),1,99,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20e89-0718-7ba2-b54e-b55fc79d76ba
+74,2026-11-24T17:03:26.601Z,live,KXSOL15M-26NOV241215-15,no,7,72,5.04,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20e83-2730-7f1c-8439-c707cf761bdd
+75,2026-11-24T17:03:15.736Z,live,KXETH15M-26NOV241215-15,no,7,68,4.76,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20e82-fc38-7447-9fec-cbf5201471ca
+73,2026-11-24T17:02:48.000Z,live,KXBTC15M-26NOV241215-15,no (TP),20,66,0,2.94,placed,TAKE PROFIT +18¢ | Entrada 48¢ -> Salida 66¢ | Cobro $13.20 | Fees ~$0.66 | PnL neto +2.94 USD,759fcaa3-ec41-449b-9542-db07726b5268
+72,2026-11-24T17:01:01.791Z,live,KXBTC15M-26NOV241215-15,no,20,48,9.6,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20e80-f0c8-7792-a77f-5751e058f0fd
+71,2026-11-24T16:58:49.155Z,live,KXBTC15M-26NOV241200-00,no (SELL),10,95,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20e7e-ed28-77b4-8123-7ee7c2c90007
+70,2026-11-24T16:55:26.519Z,live,KXBTC15M-26NOV241200-00,yes,10,78,7.8,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20e7b-d430-7902-afd5-9fd26a0ab6c4
+69,2026-11-24T16:00:04.113Z,live,KXXRP15M-26NOV241100-00,no (SETTLE LOSS),29,0,0,-14.72,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $14.21 | PnL neto -14.72 USD,
+68,2026-11-24T15:48:46.298Z,live,KXXRP15M-26NOV241100-00,no,29,49,14.21,0,placed,"[MULTI-4X KXXRP15M] CONFLUENCIA 5/5 (TENDENCIA BAJISTA) -> NO | +EV +6.0¢, Bajo VWAP/EMA, RSI 38.9/BB 12%, Macro60m BAJISTA | Fair 57¢ vs Ask 49¢ [BRTI 4/4 USD]",8d628108-1053-4fd5-a567-939749bc5f37
+67,2026-11-24T15:43:00.664Z,live,KXBTC15M-26NOV241045-45,yes,47,53,24.91,0,filled,Sincronizado Kalshi LIVE (Compra · Maker),01a20e39-3968-7e55-9d12-a9f3a0c89b18
+66,2026-11-24T15:42:41.788Z,live,KXBTC15M-26NOV241045-45,no,47,38,17.86,0,placed,"AUTÓMATA 15M [FASE 3 · CIERRE 2.3m -> GANAR RONDA BAJISTA] -> NO | +EV +10.3¢, 30m -0.17%, VWAP60 $59979 | Fair 51¢ vs Ask 39¢ [BRTI 4/4 USD]",440d21f4-0173-42f1-a0be-3882cd5c48d7
+65,2026-11-24T15:21:11.901Z,live,KXBTC15M-26NOV241030-30,no (SL),26,55,0,-5.49,placed,STOP LOSS -18¢ | Entrada 73¢ -> Salida 55¢ | Cobro $14.30 | Fees ~$0.81 | PnL neto -5.49 USD,89c770f2-10c5-4486-9b71-f220a165c65f
+64,2026-11-24T15:20:46.634Z,live,KXBTC15M-26NOV241030-30,no,26,73,18.98,0,placed,IA + QUANT CONFIRMADO (72% · Macro60m BAJISTA · +EV +8.1¢) -> NO | Tendencia bajista 1m/60m con spot -0.39% bajo strike. Probabilidad justa NO (~81%) supera claramente el Ask 72c + comision. [BRTI 4/4 USD],a3cf6cfe-94b4-4d62-b434-89fd49062e9e
+63,2026-11-24T14:49:23.214Z,live,KXBTC15M-26NOV241000-00,yes (SL),31,30,0,-6.89,placed,STOP LOSS -19¢ | Entrada 49¢ -> Salida 30¢ | Cobro $9.30 | Fees ~$1.00 | PnL neto -6.89 USD,6e7f7f81-6395-4990-bf67-ef88e326e61e
+62,2026-11-24T14:47:55.364Z,live,KXBTC15M-26NOV241000-00,yes,31,49,15.19,0,placed,"IA + QUANT CONFIRMADO (72% · Macro60m ALCISTA · +EV +6.4¢) -> YES | Spot +$75 sobre strike con tendencia alcista 1m/60m. Edge +6.4c frente al Ask (49c) tras comisiones, con spread mínimo de 1c y RSI saludable. [BRTI 4/4 USD]",3bc9a4ae-4e77-4445-9505-50a960a60ffb
+61,2026-11-24T14:45:04.147Z,live,KXBTC15M-26NOV240945-45,yes (SETTLE LOSS),1,0,0,-0.16,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $0.16 | PnL neto -0.16 USD,
+59,2026-11-24T14:44:03.428Z,live,KXBTC15M-26NOV240945-45,yes (SL),2,72,0,-0.4,placed,STOP LOSS -18¢ | Entrada 90¢ -> Salida 72¢ | Cobro $1.44 | Fees ~$0.04 | PnL neto -0.40 USD,6644dc23-65d0-412e-9254-0da01a010608
+60,2026-11-24T14:43:57.384Z,live,KXBTC15M-26NOV240945-45,yes,2,90,1.8,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20e03-73c8-7908-985e-0a1fac7c95d3
+58,2026-11-24T14:36:53.277Z,live,KXBTC15M-26NOV240945-45,no (BE),3,80,0,0.02,placed,BREAK-EVEN +3¢ | Entrada 77¢ -> Salida 80¢ | Cobro $2.40 | Fees ~$0.07 | PnL neto +0.02 USD,dc67e152-edd9-433c-b884-3d66e33e8542
+57,2026-11-24T14:32:32.073Z,live,KXBTC15M-26NOV240945-45,no,3,77,2.31,0,placed,IA + QUANT CONFIRMADO (76% · Confluencia 4/5 · +EV +9.6¢) -> NO | Spot 0.40% bajo strike tras caída fuerte; modelos dan ~13% a YES (87% NO) vs Ask NO 77c (+EV claro tras comisiones). Riesgo de rebote por macro alcista. [BRTI 4/4 USD],8605a0ec-90f5-4900-94b9-02dda9a56d21
+56,2026-11-24T14:25:52.036Z,live,KXBTC15M-26NOV240930-30,yes (BE),3,72,0,0.06,placed,BREAK-EVEN +5¢ | Entrada 67¢ -> Salida 72¢ | Cobro $2.16 | Fees ~$0.09 | PnL neto +0.06 USD,ce18d8c6-39ef-4c46-aab6-e7b95dad1eaa
+55,2026-11-24T14:25:11.090Z,live,KXBTC15M-26NOV240930-30,yes,3,67,2.01,0,placed,IA + QUANT CONFIRMADO (82% · Macro60m ALCISTA · +EV +13.9¢) -> YES | Tendencia alcista sólida y macro 100% alineada. Spot +$111 sobre strike con 4.9m restantes; modelos promedian ~86% frente a Ask 71c (+EV claro). [BRTI 4/4 USD],2ab1ef6f-c166-4600-8891-fdee7b4cb3af
+1,2026-11-24T11:38:10.808Z,live,KXBTC15M-26NOV240645-45,no (SELL),5,41,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20d59-5cd0-7949-a918-d9f5a393421f
+2,2026-11-24T11:36:42.656Z,live,KXBTC15M-26NOV240645-45,yes,5,57,2.85,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20d58-0510-72ff-ad65-752e9f6dec7e
+3,2026-11-24T11:19:43.487Z,live,KXBTC15M-26NOV240630-30,yes,5,57,2.85,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20d48-7898-76b0-a7b4-89db120bd1ab
+4,2026-11-24T11:17:39.570Z,live,KXBTC15M-26NOV240630-30,no (SELL),5,63,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20d46-9438-7e6d-95aa-3ad72a6972b5
+5,2026-11-24T11:11:16.802Z,live,KXBTC15M-26NOV240615-15,no (SELL),5,51,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20d40-bc20-7de0-9a05-5056ad315463
+6,2026-11-24T11:10:26.939Z,live,KXBTC15M-26NOV240615-15,yes,5,49,2.45,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20d3f-f8d0-7cd9-a3e8-9f9d97d27e80
+7,2026-11-24T11:07:51.617Z,live,KXBTC15M-26NOV240615-15,no (SELL),5,46,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20d3d-9b58-7223-879f-e5e4ac8301df
+8,2026-11-24T11:07:37.649Z,live,KXBTC15M-26NOV240615-15,yes,5,54,2.7,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20d3d-64a8-71d5-92a4-ad53920b6198
+9,2026-11-24T10:54:34.962Z,live,KXBTC15M-26NOV240600-00,yes,5,14,0.7,0,filled,Sincronizado Kalshi LIVE (Compra · Maker),01a20d31-4330-7fc5-b961-0966de3eb095
+10,2026-11-24T10:54:22.864Z,live,KXBTC15M-26NOV240600-00,no (SELL),5,70,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20d31-4330-7fcf-9033-15ca7f4249d3
+11,2026-11-24T10:33:49.924Z,live,KXBTC15M-26NOV240545-45,yes,5,32,1.6,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20d1e-72c8-77b2-aff1-e626e793ddca
+12,2026-11-24T10:33:41.045Z,live,KXBTC15M-26NOV240545-45,no (SELL),5,68,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20d1e-5388-7e7a-8635-f60156a9b9a3
+13,2026-11-24T10:22:49.685Z,live,KXBTC15M-26NOV240530-30,yes,5,14,0.7,0,filled,Sincronizado Kalshi LIVE (Compra · Maker),01a20d13-0cd0-7393-962a-cf982ef9bd4a
+14,2026-11-24T10:21:22.732Z,live,KXBTC15M-26NOV240530-30,no (SELL),5,68,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20d13-0cd0-7249-b117-0ef8b5217f0f
+15,2026-11-24T10:20:57.034Z,live,KXBTC15M-26NOV240530-30,yes,5,22,1.1,0,filled,Sincronizado Kalshi LIVE (Compra · Maker),01a20d11-2488-748d-8254-f67d29d4e693
+16,2026-11-24T10:19:17.103Z,live,KXBTC15M-26NOV240530-30,no (SELL),5,60,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20d11-2488-771b-bdd3-07fc9cf36397
+17,2026-11-24T09:36:13.330Z,live,KXBTC15M-26NOV240445-45,yes,4,81,3.24,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20ce9-b6c8-79ab-a851-31dbaebeaac9
+18,2026-11-24T09:36:02.977Z,live,KXBTC15M-26NOV240445-45,no (SELL),4,19,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20ce9-8bd0-7ca6-8609-9eb795647d1e
+19,2026-11-24T09:17:44.970Z,live,KXBTC15M-26NOV240430-30,yes,6,68,4.08,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20cd8-cac0-7795-90d3-bd524a2fafc8
+20,2026-11-24T09:17:44.125Z,live,KXBTC15M-26NOV240430-30,no (SELL),5,32,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20cd8-cac0-79f9-ac1d-8be49d50b89e
+21,2026-11-24T08:50:08.445Z,live,KXBTC15M-26NOV240400-00,no (SELL),5,62,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20cbf-8600-75bf-ab87-92c6cd014175
+22,2026-11-24T08:49:33.586Z,live,KXBTC15M-26NOV240400-00,yes,5,59,2.95,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20cbe-fd48-7e20-869c-59877727e0ac
+23,2026-11-24T08:37:49.314Z,live,KXBTC15M-26NOV240345-45,yes,5,78,3.9,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20cb4-3f48-7d02-9971-c11ea9649d93
+24,2026-11-24T08:35:32.994Z,live,KXBTC15M-26NOV240345-45,no (SELL),5,47,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20cb2-2820-7f99-9fcf-1e92d19b27a0
+25,2026-11-24T08:25:17.901Z,live,KXBTC15M-26NOV240330-30,no (SELL),5,14,0,0,filled,Sincronizado Kalshi LIVE (Venta · Maker),01a20ca7-6250-7a4e-9dba-c08f380e94a0
+26,2026-11-24T08:23:46.194Z,live,KXBTC15M-26NOV240330-30,yes,5,70,3.5,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20ca7-6250-70cd-8e33-0ce7cf8ad03c
+27,2026-11-24T07:51:42.064Z,live,KXBTC15M-26NOV240300-00,no (SELL),5,35,0,0,filled,Sincronizado Kalshi LIVE (Venta · Maker),01a20c87-7e40-77e0-8bfc-44a4678246f4
+28,2026-11-24T07:48:56.353Z,live,KXBTC15M-26NOV240300-00,yes,5,47,2.35,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20c87-7e40-7bb2-afb8-c61c6469b143
+29,2026-11-24T07:42:11.459Z,live,KXBTC15M-26NOV240245-45,no (SELL),5,41,0,0,filled,Sincronizado Kalshi LIVE (Venta · Maker),01a20c81-3cb0-7625-b0dc-9ecd3cd756b1
+30,2026-11-24T07:42:06.114Z,live,KXBTC15M-26NOV240245-45,yes,5,43,2.15,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20c81-3cb0-7b6b-bfb4-5cf7ae142919
+31,2026-11-24T07:37:24.105Z,live,KXBTC15M-26NOV240245-45,yes (SELL),49,74,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20c7c-ef20-72df-8cf0-9d2bab7ece85
+32,2026-11-24T07:31:17.019Z,live,KXBTC15M-26NOV240245-45,no,49,37,18.13,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20c77-5588-726a-99d7-95a45774a16e
+51,2026-11-24T07:30:04.141Z,live,KXBTC15M-26NOV240230-30,yes (SETTLE LOSS),7,0,0,-5.31,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $5.31 | PnL neto -5.31 USD,
+33,2026-11-24T07:29:30.639Z,live,KXBTC15M-26NOV240230-30,yes,7,69,4.83,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20c75-b390-72ea-bc24-dc713c16e12f
+34,2026-11-24T07:28:39.222Z,live,KXBTC15M-26NOV240230-30,yes (SELL),3,76,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20c74-ec58-7ca8-97cc-b016988bdb66
+35,2026-11-24T07:25:36.391Z,live,KXBTC15M-26NOV240230-30,no,3,35,1.05,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20c72-2180-7f86-8cca-ff9876fe325b
+36,2026-11-24T07:11:22.706Z,live,KXBTC15M-26NOV240215-15,no (SELL),5,63,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20c65-1990-7631-8761-955f9f68fd56
+37,2026-11-24T07:11:01.341Z,live,KXBTC15M-26NOV240215-15,yes,5,34,1.7,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20c64-c788-7ef1-b0c9-47bc8a2c1706
+38,2026-11-24T06:55:00.262Z,live,KXBTC15M-26NOV240200-00,no (SELL),5,36,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20c56-1da0-7ce9-afa1-202411991aac
+39,2026-11-24T06:54:51.169Z,live,KXBTC15M-26NOV240200-00,yes,5,58,2.9,0,filled,Sincronizado Kalshi LIVE (Compra · Maker),01a20c55-69f0-7a90-8a16-2d768656c683
+40,2026-11-24T06:54:20.872Z,live,KXBTC15M-26NOV240200-00,yes,5,68,3.4,0,filled,Sincronizado Kalshi LIVE (Compra · Maker),01a20c53-bc40-7ff9-bfba-2faec15dd9cf
+41,2026-11-24T06:54:14.617Z,live,KXBTC15M-26NOV240200-00,no (SELL),5,26,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20c55-69f0-7744-9dfa-d18d197a292d
+42,2026-11-24T06:53:48.162Z,live,KXBTC15M-26NOV240200-00,yes (SELL),5,76,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20c55-0460-76f1-a4f7-70aee3947f1e
+43,2026-11-24T06:52:24.079Z,live,KXBTC15M-26NOV240200-00,no (SELL),5,16,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20c53-bc40-7c18-b009-4b973bcc24da
+52,2026-11-24T06:45:04.148Z,live,KXBTC15M-26NOV240145-45,yes (SETTLE WIN),501,100,0,1.1,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $500.72 | Costo $499.62 | PnL neto +1.10 USD,
+44,2026-11-24T06:44:23.419Z,live,KXBTC15M-26NOV240145-45,yes,503,98,492.94,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20c4c-6558-79cc-b4a4-f690b1d6dbff
+45,2026-11-24T06:35:19.229Z,live,KXBTC15M-26NOV240145-45,yes (SELL),1,60,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20c44-1858-7d58-b1c9-f7116b4c4ce1
+46,2026-11-24T06:33:27.948Z,live,KXBTC15M-26NOV240145-45,yes,36,65,23.4,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20c42-62d8-7626-b5f9-1fe3418be2e5
+47,2026-11-24T06:33:04.380Z,live,KXBTC15M-26NOV240145-45,no,36,53,19.08,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20c42-0900-73a0-8ab0-2bdba6b5cc4c
+48,2026-11-24T06:18:47.336Z,live,KXBTC15M-26NOV240130-30,no (SELL),10,43,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20c34-f558-77dc-8bb8-f0ebe8d1bbfa
+49,2026-11-24T06:18:35.396Z,live,KXBTC15M-26NOV240130-30,yes,10,46,4.6,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a20c34-c678-7de5-aa35-a238eba19700
+50,2026-11-24T06:12:41.622Z,live,KXBTC15M-26NOV240115-15,yes (SELL),425,3,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a20c2f-5fa8-7078-ab1f-f322e254a7ff
+53,2026-11-24T03:30:04.307Z,live,KXBTC15M-26NOV232230-30,no (SETTLE LOSS),255,0,0,-172.52,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $168.51 | PnL neto -172.52 USD,
+54,2026-11-24T02:45:04.270Z,live,KXBTC15M-26NOV232145-45,no (SETTLE WIN),79,100,0,9.37,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $78.88 | Costo $69.51 | PnL neto +9.37 USD,. id,created_at,level,message
+735,2026-11-26T04:42:13.372Z,WARN,SL -22¢ en KXXRP15M-26NOV252345-45 (26x NO vendido @ 15¢ | PnL neto -6.38 USD)
+734,2026-11-26T04:40:30.131Z,INFO,Trailing Stop activado en KXGOLD15M-26NOV252345-45 (+14¢): asegurando piso en +9¢ (93¢).
+733,2026-11-26T04:40:18.336Z,WARN,SL -14¢ en KXWTI15M-26NOV252345-45 (18x NO vendido @ 31¢ | PnL neto -3.10 USD)
+732,2026-11-26T04:40:18.336Z,WARN,Pausa automática de 10 min activada tras 2 Stop Loss seguidos.
+731,2026-11-26T04:40:17.852Z,TRADE,[LIVE] COMPRA REAL 26x NO en KXXRP15M-26NOV252345-45 @ 37¢ ($9.62) · 4ms | [MULTI KXXRP15M] IA + QUANT CONFIRMADO (78% · Macro60m BAJISTA · +EV +11.5¢) -> NO | Spot 0.14% bajo strike con macro bajista y EMA5<EMA15. Probabilidad justa NO (~82%) supera ampliamente Ask 69c + comisión; fuerte +EV. [Ref 5 fuentes]
+730,2026-11-26T04:40:17.852Z,INFO,TP Maker colocado en libro: 26x NO en KXXRP15M-26NOV252345-45 @ 53¢ (13ms)
+729,2026-11-26T04:40:12.219Z,INFO,Break-Even activado en KXHYPE15M-26NOV252345-45 (+12¢): protegiendo piso neto en +6¢ (51¢).
+728,2026-11-26T04:39:42.255Z,INFO,Break-Even activado en KXGOLD15M-26NOV252345-45 (+11¢): protegiendo piso neto en +5¢ (89¢).
+727,2026-11-26T04:39:00.284Z,TRADE,"[LIVE] COMPRA REAL 18x NO en KXWTI15M-26NOV252345-45 @ 45¢ ($8.10) · 5ms | [MULTI KXWTI15M] IA + QUANT CONFIRMADO (72% · Macro60m BAJISTA · +EV +8.6¢) -> NO | NO ofrece +8.6c de edge (fair ~55% vs Ask 44c). Macro 60m bajista, precio bajo VWAP y EMA5<EMA15 favorecen cierre bajo $84.34. [Ref Live]"
+726,2026-11-26T04:39:00.284Z,INFO,TP Maker colocado en libro: 18x NO en KXWTI15M-26NOV252345-45 @ 60¢ (14ms)
+725,2026-11-26T04:37:02.683Z,WARN,SL -22¢ en KXUSDMXN15M-26NOV252345-30 (17x NO vendido @ 34¢ | PnL neto -4.30 USD)
+724,2026-11-26T04:36:11.395Z,TRADE,"[LIVE] COMPRA REAL 18x YES en KXHYPE15M-26NOV252345-45 @ 45¢ ($8.10) · 4ms | [MULTI KXHYPE15M] IA + QUANT CONFIRMADO (72% · Macro60m ALCISTA · +EV +10.3¢) -> YES | Spot sobre Strike (+0.112%), EMA5 y VWAP con macro alcista (70%). Ensemble 72% supera Ask 60c + comisiones (+10.3c EV). RSI 60.5 sano sin agotamiento. [Ref Spot]"
+723,2026-11-26T04:36:11.395Z,INFO,TP Maker colocado en libro: 18x YES en KXHYPE15M-26NOV252345-45 @ 63¢ (12ms)
+722,2026-11-26T04:34:15.250Z,TRADE,[LIVE] COMPRA REAL 14x YES en KXGOLD15M-26NOV252345-45 @ 84¢ ($11.76) · 4ms | [MULTI KXGOLD15M] IA + QUANT CONFIRMADO (92% · Macro60m ALCISTA · +EV +14.1¢) -> YES | Spot +0.678% sobre strike con tendencia alcista 1m/60m y baja volatilidad (ATR 0.056%). Probabilidad justa ~98% supera ampliamente el Ask de 83c más comisiones. [Ref Live]
+721,2026-11-26T04:34:15.250Z,INFO,TP Maker colocado en libro: 14x YES en KXGOLD15M-26NOV252345-45 @ 99¢ (12ms)
+720,2026-11-26T04:34:08.255Z,TRADE,[LIVE] COMPRA REAL 17x NO en KXUSDMXN15M-26NOV252345-30 @ 56¢ ($9.52) · 6ms | [MULTI KXUSDMXN15M] IA + QUANT CONFIRMADO (72% · Macro60m BAJISTA · +EV +8.9¢) -> NO | Spot bajo strike y VWAP con macro 60m bajista (70%). Modelos dan 66.6% a NO frente a Ask 56c (+8.9c edge). Spread 1c óptimo. [Ref Live]
+719,2026-11-26T04:34:08.255Z,INFO,TP Maker colocado en libro: 17x NO en KXUSDMXN15M-26NOV252345-30 @ 73¢ (12ms)
+718,2026-11-26T04:33:22.568Z,TRADE,TAKE PROFIT MAKER +18¢ en KXSILVER15M-26NOV252345-45 (11x YES vendido @ 84¢ | PnL neto +1.78 USD)
+717,2026-11-26T04:33:21.580Z,INFO,Posición actualizada desde Kalshi: 4x YES en KXSILVER15M-26NOV252345-45 @ ~66¢.
+716,2026-11-26T04:33:21.466Z,INFO,Posición actualizada desde Kalshi: 1x YES en KXGOLD15M-26NOV252345-45 @ ~69¢.
+715,2026-11-26T04:33:21.128Z,INFO,Trailing Stop activado en KXGOLD15M-26NOV252345-45 (+15¢): asegurando piso en +9¢ (78¢).
+714,2026-11-26T04:33:02.493Z,INFO,Trailing Stop activado en KXSILVER15M-26NOV252345-45 (+16¢): asegurando piso en +10¢ (76¢).
+713,2026-11-26T04:33:00.284Z,INFO,Break-Even activado en KXSILVER15M-26NOV252345-45 (+12¢): protegiendo piso neto en +6¢ (72¢).
+712,2026-11-26T04:33:00.284Z,INFO,Break-Even activado en KXGOLD15M-26NOV252345-45 (+11¢): protegiendo piso neto en +5¢ (74¢).
+711,2026-11-26T04:32:43.528Z,TRADE,"[LIVE] COMPRA REAL 16x YES en KXSILVER15M-26NOV252345-45 @ 66¢ ($10.56) · 6ms | [MULTI KXSILVER15M] IA + QUANT CONFIRMADO (92% · Macro60m ALCISTA · +EV +28.0¢) -> YES | Spot +0.42% sobre strike con 12.3m restantes. Tendencia alcista y Macro 60m alineadas. Edge +28c sobre Ask 67c, modelos coinciden >96%. [Ref Live]"
+710,2026-11-26T04:32:43.528Z,INFO,TP Maker colocado en libro: 16x YES en KXSILVER15M-26NOV252345-45 @ 84¢ (5ms)
+709,2026-11-26T04:32:40.976Z,INFO,Posición manual detectada en Kalshi: 19x YES en KXGOLD15M-26NOV252345-45 @ ~69¢ (monitoreo ultra-rápido activo).
+708,2026-11-26T04:32:40.511Z,TRADE,[LIVE] COMPRA REAL 19x YES en KXGOLD15M-26NOV252345-45 @ 69¢ ($13.11) · 4ms | [MULTI KXGOLD15M] IA + QUANT CONFIRMADO (95% · Macro60m ALCISTA · +EV +25.6¢) -> YES | Spot +0.64% sobre strike con baja volatilidad (ATR 0.05%) y tendencia alcista 1m/60m. Modelos dan 97% vs 70c Ask; claro +EV manteniendo a vencimiento. [Ref Live]
+707,2026-11-26T04:32:40.511Z,INFO,TP Maker colocado en libro: 19x YES en KXGOLD15M-26NOV252345-45 @ 85¢ (13ms)
+706,2026-11-26T04:32:32.882Z,INFO,Protección anti-slippage en KXGOLD15M-26NOV252345-45 (YES): Precio se encareció +5¢ (57¢ → 62¢) durante análisis; entrada cancelada para no pagar de más.
+705,2026-11-26T04:32:25.867Z,INFO,▶️ Pausa temporal tras 2 SL finalizada: reanudando entradas automáticamente.
+704,2026-11-26T04:30:33.463Z,TRADE,SETTLE WIN en KXCOPPER15M-26NOV252330-30: 1x YES | PnL neto +1.68 USD
+703,2026-11-26T04:28:43.936Z,INFO,"Auto-Perfil adaptó estrategia a ""Maker Pro 1.75%"" (Spread Amplio (5¢) · 95%): Spread amplio (5¢): entrar con Limit Maker ahorra 75% en comisiones y evita cruzar el libro."
+702,2026-11-26T04:27:16.890Z,INFO,Break-Even activado en KXEURUSD15M-26NOV252330-30 (+12¢): protegiendo piso neto en +5¢ (46¢).
+701,2026-11-26T04:25:49.978Z,TRADE,TP +16¢ en KXCOPPER15M-26NOV252330-30 (2x YES vendido @ 75¢ | PnL neto +0.26 USD)
+700,2026-11-26T04:25:36.521Z,INFO,Trailing Stop activado en KXCOPPER15M-26NOV252330-30 (+14¢): asegurando piso en +9¢ (68¢).
+699,2026-11-26T04:25:29.324Z,INFO,Break-Even activado en KXCOPPER15M-26NOV252330-30 (+12¢): protegiendo piso neto en +5¢ (64¢).
+698,2026-11-26T04:25:28.261Z,INFO,Posición manual detectada en Kalshi: 2x YES en KXCOPPER15M-26NOV252330-30 @ ~59¢ (monitoreo ultra-rápido activo).
+697,2026-11-26T04:23:59.628Z,INFO,Posición manual detectada en Kalshi: 4x NO en KXEURUSD15M-26NOV252330-30 @ ~41¢ (monitoreo ultra-rápido activo).
+696,2026-11-26T04:23:44.510Z,TRADE,TP +16¢ en KXEURUSD15M-26NOV252330-30 (4x YES vendido @ 58¢ | PnL neto +0.50 USD)
+695,2026-11-26T04:23:44.496Z,INFO,Trailing Stop activado en KXEURUSD15M-26NOV252330-30 (+16¢): asegurando piso en +9¢ (51¢).
+694,2026-11-26T04:23:43.700Z,INFO,Posición manual detectada en Kalshi: 4x YES en KXEURUSD15M-26NOV252330-30 @ ~42¢ (monitoreo ultra-rápido activo).
+693,2026-11-26T04:23:30.001Z,INFO,Trailing Stop activado en KXDOGE15M-26NOV252330-30 (+15¢): asegurando piso en +9¢ (61¢).
+692,2026-11-26T04:23:29.059Z,INFO,Trailing Stop activado en KXGOLD15M-26NOV252330-30 (+14¢): asegurando piso en +9¢ (62¢).
+691,2026-11-26T04:23:28.004Z,TRADE,TAKE PROFIT MAKER +17¢ en KXEURUSD15M-26NOV252330-30 (16x YES vendido @ 59¢ | PnL neto +2.38 USD)
+690,2026-11-26T04:23:27.056Z,INFO,Posición actualizada desde Kalshi: 4x YES en KXEURUSD15M-26NOV252330-30 @ ~42¢.
+689,2026-11-26T04:23:18.129Z,INFO,Trailing Stop activado en KXEURUSD15M-26NOV252330-30 (+16¢): asegurando piso en +9¢ (51¢).
+688,2026-11-26T04:23:00.357Z,INFO,Break-Even activado en KXDOGE15M-26NOV252330-30 (+11¢): protegiendo piso neto en +5¢ (57¢).
+687,2026-11-26T04:23:00.356Z,INFO,Break-Even activado en KXEURUSD15M-26NOV252330-30 (+13¢): protegiendo piso neto en +5¢ (47¢).
+686,2026-11-26T04:22:24.701Z,WARN,SL -29¢ en KXUSDMXN15M-26NOV252330-30 (15x NO vendido @ 34¢ | PnL neto -4.83 USD)
+685,2026-11-26T04:22:24.701Z,WARN,Pausa automática de 10 min activada tras 2 Stop Loss seguidos.
+684,2026-11-26T04:22:09.606Z,TRADE,[LIVE] COMPRA REAL 15x NO en KXUSDMXN15M-26NOV252330-30 @ 63¢ ($9.45) · 7ms | [MULTI KXUSDMXN15M] IA + QUANT CONFIRMADO (78% · Macro60m BAJISTA · +EV +10.5¢) -> NO | Probabilidad justa NO (~75%) supera ampliamente Ask 63c + comisión. Spot bajo VWAP y EMA5<EMA15 con macro bajista respaldan el edge de +10.4c. [Ref Live]
+683,2026-11-26T04:22:09.606Z,INFO,TP Maker colocado en libro: 15x NO en KXUSDMXN15M-26NOV252330-30 @ 79¢ (14ms)
+682,2026-11-26T04:21:36.695Z,TRADE,"[LIVE] COMPRA REAL 17x YES en KXDOGE15M-26NOV252330-30 @ 52¢ ($8.84) · 5ms | [MULTI KXDOGE15M] IA + QUANT CONFIRMADO (72% · Macro60m ALCISTA · +EV +18.0¢) -> YES | Spot sobre el strike (+0.092%), macro 60m alcista y consenso cuantitativo (~72%) frente a un Ask YES de 52c (spread 1c). Clara ventaja +EV tras comisiones. [Ref 3 fuentes]"
+681,2026-11-26T04:21:36.695Z,INFO,TP Maker colocado en libro: 17x YES en KXDOGE15M-26NOV252330-30 @ 68¢ (12ms)
+680,2026-11-26T04:20:47.097Z,WARN,SL -20¢ en KXWTI15M-26NOV252330-30 (21x YES vendido @ 18¢ | PnL neto -4.76 USD)
+679,2026-11-26T04:20:30.636Z,TRADE,[LIVE] COMPRA REAL 23x YES en KXGOLD15M-26NOV252330-30 @ 53¢ ($12.19) · 5ms | [MULTI KXGOLD15M] IA + QUANT CONFIRMADO (92% · Confluencia 3/5 · +EV +39.3¢) -> YES | Distancia +0.57% sobre strike con baja volatilidad (ATR 0.045%) y 9.57m restantes. Modelos dan 93% vs 52c Ask (+EV masivo). Conviene mantener al vencimiento. [Ref Live]
+678,2026-11-26T04:20:30.636Z,INFO,TP Maker colocado en libro: 23x YES en KXGOLD15M-26NOV252330-30 @ 69¢ (12ms)
+677,2026-11-26T04:20:10.588Z,WARN,"TP no llenado (0/22) en KXSILVER15M-26NOV252330-30 @ 65¢ (slip 0¢), reintentando."
+676,2026-11-26T04:20:10.573Z,INFO,Trailing Stop activado en KXSILVER15M-26NOV252330-30 (+17¢): asegurando piso en +9¢ (57¢).
+675,2026-11-26T04:19:59.306Z,TRADE,"[LIVE] COMPRA REAL 21x YES en KXEURUSD15M-26NOV252330-30 @ 42¢ ($8.82) · 4ms | [MULTI KXEURUSD15M] IA + QUANT CONFIRMADO (74% · Macro60m ALCISTA · +EV +13.6¢) -> YES | Spot sobre strike con macro alcista (70%) y EMA5>EMA15. Fair prob ~60% supera ampliamente el Ask de 44c + comisión, ofreciendo +EV sólido y RSI neutral (52.9). [Ref Live]"
+674,2026-11-26T04:19:59.306Z,INFO,TP Maker colocado en libro: 21x YES en KXEURUSD15M-26NOV252330-30 @ 59¢ (12ms)
+673,2026-11-26T04:19:53.927Z,INFO,Protección anti-slippage en KXEURUSD15M-26NOV252330-30 (YES): Precio se encareció +5¢ (42¢ → 47¢) durante análisis; entrada cancelada para no pagar de más.
+672,2026-11-26T04:19:42.616Z,TRADE,[LIVE] COMPRA REAL 22x YES en KXSILVER15M-26NOV252330-30 @ 48¢ ($10.56) · 4ms | [MULTI KXSILVER15M] IA + QUANT CONFIRMADO (89% · Macro60m ALCISTA · +EV +40.1¢) -> YES | Spot +0.42% sobre strike con 10m restantes y tendencia alcista sólida. Modelos dan ~90% vs Ask 48c (+EV masivo). Mantener a vencimiento. [Ref Live]
+671,2026-11-26T04:19:42.616Z,INFO,TP Maker colocado en libro: 22x YES en KXSILVER15M-26NOV252330-30 @ 64¢ (14ms)
+670,2026-11-26T04:19:37.286Z,TRADE,TRAIL +9¢ en KXCOPPER15M-26NOV252330-30 (11x YES vendido @ 50¢ | PnL neto +0.61 USD)
+669,2026-11-26T04:19:10.287Z,INFO,Posición actualizada desde Kalshi: 11x YES en KXCOPPER15M-26NOV252330-30 @ ~41¢.
+668,2026-11-26T04:19:07.648Z,INFO,Trailing Stop activado en KXCOPPER15M-26NOV252330-30 (+15¢): asegurando piso en +9¢ (50¢).
+667,2026-11-26T04:18:40.727Z,INFO,TP Maker colocado en KXBTC15M-26NOV252330-30: 12x YES @ 53¢ (5ms)
+666,2026-11-26T04:18:06.348Z,TRADE,"[LIVE] COMPRA REAL 21x YES en KXWTI15M-26NOV252330-30 @ 38¢ ($7.98) · 4ms | [MULTI KXWTI15M] IA + QUANT CONFIRMADO (68% · Macro60m ALCISTA · +EV +10.4¢) -> YES | Spot sobre strike ($84.36 vs $84.35) con Macro 60m alcista y EMAs favorables. Ensemble (49%) supera ampliamente el Ask+comisión (38.7c), ofreciendo claro +EV en YES. [Ref Live]"
+665,2026-11-26T04:18:06.348Z,INFO,TP Maker colocado en libro: 21x YES en KXWTI15M-26NOV252330-30 @ 55¢ (14ms)
+664,2026-11-26T04:18:00.710Z,TRADE,"[LIVE] COMPRA REAL 22x YES en KXCOPPER15M-26NOV252330-30 @ 41¢ ($9.02) · 5ms | [MULTI KXCOPPER15M] IA + QUANT CONFIRMADO (72% · Confluencia 4/5 · +EV +19.0¢) -> YES | Spot sobre strike, EMA5 y VWAP con tendencia alcista y RSI sano (57.2). Edge cuantitativo alto (+19c) frente al Ask de 42c. [Ref Live]"
+663,2026-11-26T04:18:00.710Z,INFO,TP Maker colocado en libro: 22x YES en KXCOPPER15M-26NOV252330-30 @ 58¢ (12ms)
+662,2026-11-26T04:17:40.295Z,INFO,Posición manual detectada en Kalshi: 12x YES en KXBTC15M-26NOV252330-30 @ ~38¢ (monitoreo ultra-rápido activo).
+661,2026-11-26T04:13:43.585Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Volatilidad Muy Baja (Calma) · 82%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+660,2026-11-26T04:07:11.805Z,INFO,Posición manual detectada en Kalshi: 1x YES en KXNATGAS15M-26NOV252315-15 @ ~56¢ (monitoreo ultra-rápido activo).
+659,2026-11-26T04:00:31.298Z,TRADE,SETTLE WIN en KXBRENT15M-26NOV252300-00: 9x YES | PnL neto +1.20 USD
+658,2026-11-26T04:00:04.302Z,INFO,Posición expirada/cerrada limpiada: KXBRENT15M-26NOV252300-00
+657,2026-11-26T03:59:16.821Z,INFO,Posición actualizada desde Kalshi: 9x YES en KXBRENT15M-26NOV252300-00 @ ~86¢.
+656,2026-11-26T03:59:13.707Z,TRADE,[LIVE] COMPRA REAL 7x YES en KXBRENT15M-26NOV252300-00 @ 86¢ ($6.02) · 5ms | [MULTI KXBRENT15M] ENDGAME SEGURO [46s] -> YES @ 86¢ | Margen $0.13 (>= $0.11) | +EV +11.6¢ [Ref Live]
+655,2026-11-26T03:59:13.704Z,INFO,Protección anti-barrido en KXBRENT15M-26NOV252300-00: 7x llenados IOC + 2x Limit Maker @ 86¢ (profundidad Ask=6 ct).
+654,2026-11-26T03:58:42.531Z,INFO,"Auto-Perfil adaptó estrategia a ""Endgame Seguro"" (Cierre Endgame (≤2m) · 81%): Quedan 1.3m con colchón sólido al strike: ventana ideal para liquidación segura."
+653,2026-11-26T03:58:27.672Z,WARN,SL -23¢ en KXWTI15M-26NOV252300-00 (16x YES vendido @ 40¢ | PnL neto -4.21 USD)
+652,2026-11-26T03:57:39.247Z,INFO,Break-Even activado en KXNEAR15M-26NOV252300-00 (+11¢): protegiendo piso neto en +5¢ (51¢).
+651,2026-11-26T03:57:25.543Z,TRADE,"[LIVE] COMPRA REAL 16x YES en KXWTI15M-26NOV252300-00 @ 63¢ ($10.08) · 4ms | [MULTI KXWTI15M] IA + QUANT CONFIRMADO (82% · Macro60m ALCISTA · +EV +19.1¢) -> YES | Spot +0.06 sobre strike con 2.69m restantes. Tendencia alcista 1m/60m, modelos >80% (Ensemble 83.6%) vs Ask 64c. Fuerte +EV neto. [Ref Live]"
+650,2026-11-26T03:57:25.543Z,INFO,TP Maker colocado en libro: 16x YES en KXWTI15M-26NOV252300-00 @ 79¢ (11ms)
+649,2026-11-26T03:57:24.149Z,WARN,Orden IOC no llenada (0/16) en KXWTI15M-26NOV252300-00 @ 63¢ (5ms)
+648,2026-11-26T03:57:17.823Z,INFO,Protección anti-slippage en KXWTI15M-26NOV252300-00 (YES): Precio se encareció +4¢ (62¢ → 66¢) durante análisis; entrada cancelada para no pagar de más.
+647,2026-11-26T03:57:11.188Z,INFO,Posición manual detectada en Kalshi: 20x NO en KXNEAR15M-26NOV252300-00 @ ~46¢ (monitoreo ultra-rápido activo).
+646,2026-11-26T03:57:10.461Z,TRADE,[LIVE] COMPRA REAL 20x NO en KXNEAR15M-26NOV252300-00 @ 46¢ ($9.20) · 5ms | [MULTI KXNEAR15M] IA + QUANT CONFIRMADO (72% · Macro60m BAJISTA · +EV +10.4¢) -> NO | Spot bajo strike (-0.066%) con macro bajista y momentum negativo. NO a 46c ofrece +10.4c de edge neto frente a prob justa ~58%. [Ref 3 fuentes]
+645,2026-11-26T03:57:10.461Z,INFO,TP Maker colocado en libro: 20x NO en KXNEAR15M-26NOV252300-00 @ 62¢ (12ms)
+644,2026-11-26T03:56:57.624Z,INFO,Trailing Stop activado en KXWTI15M-26NOV252300-00 (+15¢): asegurando piso en +10¢ (57¢).
+643,2026-11-26T03:56:37.887Z,TRADE,"[LIVE] COMPRA REAL 21x YES en KXWTI15M-26NOV252300-00 @ 47¢ ($9.87) · 4ms | [MULTI KXWTI15M] IA + QUANT CONFIRMADO (78% · Macro60m ALCISTA · +EV +23.5¢) -> YES | Spot sobre strike (+0.05) y VWAP, con macro alcista y modelos en 72-87% frente a Ask 47c. Edge sólido (+23.5c) y spread mínimo (1c). [Ref Live]"
+642,2026-11-26T03:56:37.887Z,INFO,TP Maker colocado en libro: 21x YES en KXWTI15M-26NOV252300-00 @ 65¢ (11ms)
+641,2026-11-26T03:56:29.975Z,INFO,Protección anti-slippage en KXWTI15M-26NOV252300-00 (YES): Precio se encareció +3¢ (44¢ → 47¢) durante análisis; entrada cancelada para no pagar de más.
+640,2026-11-26T03:56:14.257Z,INFO,Protección anti-slippage en KXSOL15M-26NOV252300-00 (YES): Precio se encareció +2¢ (59¢ → 61¢) durante análisis; entrada cancelada para no pagar de más.
+639,2026-11-26T03:56:06.430Z,INFO,Protección anti-slippage en KXSOL15M-26NOV252300-00 (YES): Precio se encareció +6¢ (56¢ → 62¢) durante análisis; entrada cancelada para no pagar de más.
+638,2026-11-26T03:53:30.611Z,INFO,▶️ Pausa temporal tras 2 SL finalizada: reanudando entradas automáticamente.
+637,2026-11-26T03:43:26.458Z,WARN,SL -23¢ en KXCOPPER15M-26NOV252245-45 (28x NO vendido @ 13¢ | PnL neto -7.11 USD)
+636,2026-11-26T03:43:26.458Z,WARN,Pausa automática de 10 min activada tras 2 Stop Loss seguidos.
+635,2026-11-26T03:41:34.254Z,INFO,Posición manual detectada en Kalshi: 28x NO en KXCOPPER15M-26NOV252245-45 @ ~36¢ (monitoreo ultra-rápido activo).
+634,2026-11-26T03:41:33.784Z,TRADE,[LIVE] COMPRA REAL 28x NO en KXCOPPER15M-26NOV252245-45 @ 36¢ ($10.08) · 4ms | IA + QUANT CONFIRMADO (78% · Macro60m BAJISTA · +EV +11.8¢) -> NO | El activo cotiza bajo el strike y las EMAs. La probabilidad implícita (65%) está inflada frente a la justa (44%). El setup bajista macro con RSI en zona neutral baja favorece posiciones cortas ante la resistencia inmediata. [Ref Live]
+633,2026-11-26T03:41:33.784Z,INFO,TP Maker colocado en libro: 28x NO en KXCOPPER15M-26NOV252245-45 @ 52¢ (12ms)
+632,2026-11-26T03:41:16.482Z,INFO,Protección anti-slippage en KXHYPE15M-26NOV252245-45 (NO): Precio se encareció +10¢ (72¢ → 82¢) durante análisis; entrada cancelada para no pagar de más.
+631,2026-11-26T03:39:33.202Z,WARN,SL -19¢ en KXXRP15M-26NOV252245-45 (21x YES vendido @ 22¢ | PnL neto -4.60 USD)
+630,2026-11-26T03:39:27.512Z,TRADE,[LIVE] COMPRA REAL 21x YES en KXXRP15M-26NOV252245-45 @ 41¢ ($8.61) · 5ms | [MULTI KXXRP15M] IA + QUANT CONFIRMADO (68% · Confluencia 4/5 · +EV +9.8¢) -> YES | Spot sobre strike (+0.023%) con modelos en ~54% vs Ask 42c (+EV tras comisiones). BB% bajo (9%) evita techo agotado y spread 1c es óptimo. [Ref 5 fuentes]
+629,2026-11-26T03:39:27.512Z,INFO,TP Maker colocado en libro: 21x YES en KXXRP15M-26NOV252245-45 @ 58¢ (11ms)
+628,2026-11-26T03:39:02.831Z,INFO,Break-Even activado en KXCOPPER15M-26NOV252245-45 (+12¢): protegiendo piso neto en +5¢ (41¢).
+627,2026-11-26T03:38:17.714Z,INFO,Trailing Stop activado en KXETH15M-26NOV252245-45 (+14¢): asegurando piso en +9¢ (76¢).
+626,2026-11-26T03:38:17.229Z,INFO,Break-Even activado en KXETH15M-26NOV252245-45 (+11¢): protegiendo piso neto en +5¢ (72¢).
+625,2026-11-26T03:37:09.957Z,TRADE,[LIVE] COMPRA REAL 18x NO en KXCOPPER15M-26NOV252245-45 @ 36¢ ($6.48) · 4ms | [MULTI KXCOPPER15M] IA + QUANT CONFIRMADO (68% · Macro60m BAJISTA · +EV +9.0¢) -> NO | Tendencia bajista 1m/60m con spot bajo strike y EMA5<EMA15. NO Ask 37c ofrece buen +EV frente a ~51% fair prob. Tamaño moderado por bajo volumen y divergencia OU. [Ref Live]
+624,2026-11-26T03:37:09.957Z,INFO,TP Maker colocado en libro: 18x NO en KXCOPPER15M-26NOV252245-45 @ 53¢ (11ms)
+623,2026-11-26T03:35:51.570Z,INFO,Posición manual detectada en Kalshi: 15x NO en KXETH15M-26NOV252245-45 @ ~67¢ (monitoreo ultra-rápido activo).
+622,2026-11-26T03:35:51.099Z,TRADE,[LIVE] COMPRA REAL 15x NO en KXETH15M-26NOV252245-45 @ 67¢ ($10.05) · 5ms | [MULTI KXETH15M] IA + QUANT CONFIRMADO (78% · Macro60m BAJISTA · +EV +20.0¢) -> NO | Spot $4.45 bajo strike con macro bajista 60m y modelos dando ~11% a YES. Edge claro de +20c comprando NO a 67c con spread de 1c. [Ref 5 fuentes]
+621,2026-11-26T03:35:51.099Z,INFO,TP Maker colocado en libro: 15x NO en KXETH15M-26NOV252245-45 @ 84¢ (5ms)
+620,2026-11-26T03:34:56.552Z,INFO,Trailing Stop activado en KXZEC15M-26NOV252245-45 (+14¢): asegurando piso en +9¢ (72¢).
+619,2026-11-26T03:34:44.267Z,INFO,Break-Even activado en KXZEC15M-26NOV252245-45 (+12¢): protegiendo piso neto en +5¢ (68¢).
+618,2026-11-26T03:32:47.159Z,TRADE,"[LIVE] COMPRA REAL 13x NO en KXZEC15M-26NOV252245-45 @ 63¢ ($8.19) · 4ms | [MULTI KXZEC15M] IA + QUANT CONFIRMADO (72% · Macro60m BAJISTA · +EV +7.5¢) -> NO | Tendencia bajista 1m/60m con spot bajo EMAs y VWAP. Fair prob NO ~72% supera el Ask de 63c + comisión, ofreciendo claro +EV. [Ref 3 fuentes]"
+617,2026-11-26T03:32:47.159Z,INFO,TP Maker colocado en libro: 13x NO en KXZEC15M-26NOV252245-45 @ 79¢ (10ms)
+616,2026-11-26T03:32:35.485Z,INFO,Protección anti-slippage en KXZEC15M-26NOV252245-45 (NO): Precio se encareció +2¢ (62¢ → 64¢) durante análisis; entrada cancelada para no pagar de más.
+615,2026-11-26T03:30:41.335Z,INFO,"Operación Multi-Mercado 15m ACTIVA: 30 mercados (BTC, ETH, SOL, XRP, DOGE, BNB +24) · máx 4 posiciones simultáneas."
+614,2026-11-26T03:30:25.941Z,INFO,"Operación Multi-Mercado 15m ACTIVA: 8 mercados (BTC, ETH, SOL, XRP, DOGE, BNB +2) · máx 4 posiciones simultáneas."
+613,2026-11-26T03:30:23.397Z,INFO,Operación Multi-Mercado 15m ACTIVA: 1 mercados (BTC) · máx 4 posiciones simultáneas.
+612,2026-11-26T03:29:50.420Z,INFO,"Auto-Perfil seleccionó ""IA + Quant Autónomo"" (Rango con Sesgo Bajista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+611,2026-11-26T03:27:23.844Z,TRADE,BE +3¢ en KXETH15M-26NOV252230-30 (13x NO vendido @ 82¢ | PnL neto +0.10 USD)
+610,2026-11-26T03:27:22.646Z,INFO,Break-Even activado en KXETH15M-26NOV252230-30 (+11¢): protegiendo piso neto en +5¢ (84¢).
+609,2026-11-26T03:26:57.171Z,TRADE,[LIVE] COMPRA REAL 13x NO en KXETH15M-26NOV252230-30 @ 79¢ ($10.27) · 6ms | [MULTI KXETH15M] IA + QUANT CONFIRMADO (82% · Macro60m BAJISTA · +EV +8.7¢) -> NO | Spot -0.09% bajo strike con 3.12m restantes. Ensemble da 89.8% prob NO vs 80c Ask (+8c EV neto). Macro 60m bajista y precio bajo VWAP. [Ref 5 fuentes]
+608,2026-11-26T03:26:57.171Z,INFO,TP Maker colocado en libro: 13x NO en KXETH15M-26NOV252230-30 @ 95¢ (10ms)
+607,2026-11-26T03:26:55.197Z,INFO,"Auto-Perfil seleccionó ""IA + Quant Autónomo"" (Rango con Sesgo Bajista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+606,2026-11-26T03:26:50.400Z,INFO,Bot INICIADO. Posiciones recuperadas: 0.
+605,2026-11-26T03:26:49.041Z,WARN,Bot DETENIDO manualmente.
+604,2026-11-26T03:26:11.603Z,WARN,🛑 Límite de pérdida diaria alcanzado ($-29.97 <= -$15.00): pausa temporal hasta mañana.
+603,2026-11-26T03:26:11.564Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Rango con Sesgo Bajista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+602,2026-11-26T03:26:11.077Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+601,2026-11-26T03:21:08.425Z,WARN,🛑 Límite de pérdida diaria alcanzado ($-29.97 <= -$15.00): pausa temporal hasta mañana.
+600,2026-11-26T03:21:08.414Z,INFO,▶️ Pausa temporal tras 2 SL finalizada: reanudando entradas automáticamente.
+599,2026-11-26T03:14:01.976Z,INFO,"Auto-Perfil adaptó estrategia a ""Endgame Seguro"" (Cierre Endgame (≤2m) · 81%): Quedan 1.0m con colchón sólido al strike: ventana ideal para liquidación segura."
+598,2026-11-26T03:12:00.604Z,INFO,Escala de capital aplicada: Micro (2% saldo con Kelly · Tope $25/orden · Pérdida máx. $15/día). Estrategia intacta.
+597,2026-11-26T03:11:37.186Z,WARN,"SL no llenado (0/48) en KXSOL15M-26NOV252215-15 @ 14¢ (slip 0¢), reintentando."
+596,2026-11-26T03:11:37.180Z,INFO,Posición manual detectada en Kalshi: 48x NO en KXSOL15M-26NOV252215-15 @ ~36¢ (monitoreo ultra-rápido activo).
+595,2026-11-26T03:11:37.142Z,WARN,SL -22¢ en KXSOL15M-26NOV252215-15 (48x NO vendido @ 14¢ | PnL neto -11.74 USD)
+594,2026-11-26T03:11:08.218Z,WARN,"SL no llenado (0/38) en KXXRP15M-26NOV252215-15 @ 17¢ (slip 1¢), reintentando."
+593,2026-11-26T03:11:08.213Z,INFO,Posición manual detectada en Kalshi: 38x NO en KXXRP15M-26NOV252215-15 @ ~43¢ (monitoreo ultra-rápido activo).
+592,2026-11-26T03:11:08.185Z,WARN,SL -23¢ en KXXRP15M-26NOV252215-15 (38x NO vendido @ 20¢ | PnL neto -9.82 USD)
+591,2026-11-26T03:11:08.185Z,WARN,Pausa automática de 10 min activada tras 2 Stop Loss seguidos.
+590,2026-11-26T03:10:57.287Z,WARN,SL -23¢ en KXDOGE15M-26NOV252215-15 (32x NO vendido @ 34¢ | PnL neto -8.41 USD)
+589,2026-11-26T03:10:07.038Z,INFO,Posición manual detectada en Kalshi: 38x NO en KXXRP15M-26NOV252215-15 @ ~43¢ (monitoreo ultra-rápido activo).
+588,2026-11-26T03:10:06.498Z,TRADE,"[LIVE] COMPRA REAL 38x NO en KXXRP15M-26NOV252215-15 @ 43¢ ($16.34) · 4ms | [MULTI KXXRP15M] CONFLUENCIA 4/5 (TENDENCIA BAJISTA) -> NO | +EV +9.0¢, Bajo VWAP/EMA, Macro60m BAJISTA | Fair 54¢ vs Ask 43¢ [Ref 5 fuentes]"
+587,2026-11-26T03:10:06.498Z,INFO,TP Maker colocado en libro: 38x NO en KXXRP15M-26NOV252215-15 @ 59¢ (6ms)
+586,2026-11-26T03:10:05.065Z,WARN,Orden IOC no llenada (0/37) en KXXRP15M-26NOV252215-15 @ 44¢ (4ms)
+585,2026-11-26T03:10:01.881Z,TRADE,"[LIVE] COMPRA REAL 48x NO en KXSOL15M-26NOV252215-15 @ 36¢ ($17.28) · 4ms | [MULTI KXSOL15M] CONFLUENCIA 4/5 (RANGO LATERAL) -> NO | +EV +10.5¢, Bajo VWAP/EMA, Macro60m BAJISTA | Fair 48¢ vs Ask 36¢ [Ref 5 fuentes]"
+584,2026-11-26T03:10:01.881Z,INFO,TP Maker colocado en libro: 48x NO en KXSOL15M-26NOV252215-15 @ 52¢ (7ms)
+583,2026-11-26T03:09:56.870Z,TRADE,"[LIVE] COMPRA REAL 32x NO en KXDOGE15M-26NOV252215-15 @ 57¢ ($18.24) · 6ms | [MULTI KXDOGE15M] CONFLUENCIA 4/5 (TENDENCIA BAJISTA) -> NO | +EV +7.3¢, Bajo VWAP/EMA, Macro60m BAJISTA | Fair 66¢ vs Ask 57¢ [Ref 3 fuentes]"
+582,2026-11-26T03:09:56.870Z,INFO,TP Maker colocado en libro: 32x NO en KXDOGE15M-26NOV252215-15 @ 73¢ (7ms)
+581,2026-11-26T03:07:34.598Z,INFO,Capital disponible en Kalshi ($472.21) comprometido en posiciones/órdenes activas; esperando liquidez libre.
+580,2026-11-26T03:06:31.370Z,INFO,Capital disponible en Kalshi ($472.21) comprometido en posiciones/órdenes activas; esperando liquidez libre.
+579,2026-11-26T03:06:29.112Z,INFO,Protección anti-slippage en KXETH15M-26NOV252215-15 (NO): Precio se encareció +2¢ (54¢ → 56¢) durante análisis; entrada cancelada para no pagar de más.
+578,2026-11-26T03:06:27.901Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+577,2026-11-26T03:03:09.615Z,INFO,"Auto-Perfil seleccionó ""IA + Quant Autónomo"" (Tendencia Bajista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.10%): validación híbrida filtra trampas en tiempo real."
+576,2026-11-26T03:03:08.597Z,INFO,"Auto-Perfil continuo ACTIVADO. Perfil activo: ""IA + Quant Autónomo"" (Tendencia Bajista Fuerte 60m)."
+575,2026-11-26T03:03:07.477Z,INFO,"Auto-Perfil seleccionó ""IA + Quant Autónomo"" (Tendencia Bajista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.10%): validación híbrida filtra trampas en tiempo real."
+574,2026-11-26T03:00:12.207Z,INFO,Escala de capital aplicada: Estándar (4% saldo con Kelly · Tope $250/orden · Pérdida máx. $150/día). Estrategia intacta.
+573,2026-11-26T03:00:11.210Z,INFO,Escala de capital aplicada: Whale / Desk (6% saldo con Kelly · Tope $25000/orden · Pérdida máx. $10000/día). Estrategia intacta.
+572,2026-11-26T03:00:09.677Z,INFO,Escala de capital aplicada: Institucional (6% saldo con Kelly · Tope $5000/orden · Pérdida máx. $2500/día). Estrategia intacta.
+571,2026-11-26T03:00:07.762Z,INFO,Escala de capital aplicada: Pro (5% saldo con Kelly · Tope $1500/orden · Pérdida máx. $750/día). Estrategia intacta.
+570,2026-11-26T03:00:05.883Z,INFO,Escala de capital aplicada: Estándar (4% saldo con Kelly · Tope $250/orden · Pérdida máx. $150/día). Estrategia intacta.
+569,2026-11-26T03:00:05.354Z,INFO,Escala de capital aplicada: Micro (2% saldo con Kelly · Tope $25/orden · Pérdida máx. $15/día). Estrategia intacta.
+568,2026-11-26T03:00:02.896Z,INFO,Escala de capital aplicada: Estándar (4% saldo con Kelly · Tope $250/orden · Pérdida máx. $150/día). Estrategia intacta.
+567,2026-11-26T02:59:38.824Z,INFO,Estrategia aplicada: Equilibrado Pro (pro_context · student_t_jumps · Edge 8¢ · TP 15¢ / SL 22¢) — Capital y límites conservados.
+566,2026-11-26T02:53:13.797Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+565,2026-11-26T02:52:05.939Z,WARN,Remanente Limit Maker manual falló: Saldo insuficiente en tu cuenta Kalshi para ejecutar esta orden.
+564,2026-11-26T02:47:16.790Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+563,2026-11-26T02:36:10.201Z,INFO,"Operación Multi-Mercado 15m ACTIVA: 8 mercados (BTC, ETH, SOL, XRP, DOGE, BNB +2) · máx 4 posiciones simultáneas."
+562,2026-11-26T02:36:03.346Z,INFO,Operación Multi-Mercado DESACTIVADA (operando solo KXBTC15M · 8 mercados guardados en lista).
+561,2026-11-26T02:35:30.278Z,INFO,Capital disponible en Kalshi ($0.00) comprometido en posiciones/órdenes activas; esperando liquidez libre.
+560,2026-11-26T02:35:23.959Z,INFO,"Operación Multi-Mercado 15m ACTIVA: 8 mercados (BTC, ETH, SOL, XRP, DOGE, BNB +2) · máx 4 posiciones simultáneas."
+559,2026-11-26T02:33:30.808Z,INFO,"Perfil personalizado activado: ""Luis"" (pro_context · ensemble)."
+558,2026-11-26T02:33:22.667Z,INFO,"Configuración personalizada guardada: ""Luis"" (pro_context · ensemble)."
+557,2026-11-26T02:31:47.532Z,INFO,Estrategia aplicada: Ganar Ronda 60m (round_winner · ensemble · Edge 7¢ · TP 16¢ / SL 22¢) — Capital y límites conservados.
+556,2026-11-26T02:30:39.249Z,INFO,Auto-Perfil continuo DESACTIVADO (modo manual).
+555,2026-11-26T02:25:42.547Z,INFO,Estrategia aplicada: Ganar Ronda 60m (round_winner · ensemble · Edge 7¢ · TP 16¢ / SL 22¢) — Capital y límites conservados.
+554,2026-11-26T02:22:41.304Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Alcista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.10%): validación híbrida filtra trampas en tiempo real."
+553,2026-11-26T02:22:41.281Z,INFO,Bot INICIADO. Posiciones recuperadas: 0.
+552,2026-11-26T02:22:16.817Z,INFO,Escala de capital aplicada: Micro (2% saldo con Kelly · Tope $25/orden · Pérdida máx. $15/día). Estrategia intacta.
+551,2026-11-26T02:21:39.537Z,INFO,Estrategia aplicada: Autómata 15m (smart_15m_automaton · ensemble · Edge 7¢ · TP 18¢ / SL 22¢) — Capital y límites conservados.
+550,2026-11-26T02:21:26.901Z,INFO,Estrategia aplicada: Defensivo / Selectivo (pro_context · student_t_jumps · Edge 8¢ · TP 15¢ / SL 18¢) — Capital y límites conservados.
+549,2026-11-26T02:20:19.232Z,WARN,Bot DETENIDO manualmente.
+548,2026-11-26T02:18:42.191Z,TRADE,SETTLE LOSS en KXUSDJPY15M-26NOV241215-30: 15x NO | PnL neto -5.00 USD
+547,2026-11-26T02:18:42.191Z,TRADE,SETTLE LOSS en KXEURUSD15M-26NOV241215-30: 7x YES | PnL neto -4.99 USD
+546,2026-11-26T02:18:42.191Z,TRADE,SETTLE LOSS en KXBRENT15M-26NOV241215-15: 14x NO | PnL neto -5.00 USD
+545,2026-11-26T02:18:42.191Z,TRADE,SETTLE LOSS en KXWTI15M-26NOV241215-15: 11x NO | PnL neto -4.88 USD
+544,2026-11-26T02:18:42.191Z,TRADE,SETTLE LOSS en KXGOLD15M-26NOV241215-15: 9x NO | PnL neto -5.00 USD
+543,2026-11-26T02:18:42.191Z,TRADE,SETTLE LOSS en KXSILVER15M-26NOV241215-15: 10x NO | PnL neto -5.00 USD
+542,2026-11-26T02:18:42.191Z,TRADE,SETTLE WIN en KX30YRRATE15M-26NOV241230-30: 8x YES | PnL neto +2.69 USD
+541,2026-11-26T02:18:41.894Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+540,2026-11-26T02:03:48.888Z,INFO,"Operación Multi-Mercado 15m ACTIVA: 4 mercados (BTC, ETH, SOL, XRP) · máx 4 posiciones simultáneas."
+539,2026-11-26T02:02:55.517Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Rango con Sesgo Alcista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+538,2026-11-26T02:02:54.309Z,INFO,Estrategia aplicada: Ganar Ronda 60m (round_winner · ensemble · Edge 6¢ · TP 16¢ / SL 18¢) — Capital y límites conservados.
+537,2026-11-26T02:02:07.591Z,INFO,"Auto-Perfil continuo ACTIVADO. Perfil activo: ""IA + Quant Autónomo"" (Rango con Sesgo Alcista 60m)."
+536,2026-11-26T02:02:06.792Z,INFO,"Auto-Perfil seleccionó ""IA + Quant Autónomo"" (Rango con Sesgo Alcista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+535,2026-11-26T01:56:39.611Z,INFO,"Operación Multi-Mercado 15m ACTIVA: 4 mercados (BTC, ETH, SOL, XRP) · máx 2 posiciones simultáneas."
+534,2026-11-26T01:56:16.488Z,INFO,Auto-Perfil continuo DESACTIVADO (modo manual).
+533,2026-11-26T01:55:57.042Z,INFO,"Operación Multi-Mercado 15m ACTIVA: 4 mercados (BTC, ETH, SOL, XRP) · máx 1 posiciones simultáneas."
+532,2026-11-26T01:55:52.279Z,INFO,"Auto-Perfil seleccionó ""IA + Quant Autónomo"" (Tendencia Alcista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.09%): validación híbrida filtra trampas en tiempo real."
+531,2026-11-26T01:54:13.804Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Alcista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.08%): validación híbrida filtra trampas en tiempo real."
+530,2026-11-26T01:51:13.472Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 84%): Mercado lateral con extremos (RSI 59, BB 88%): ideal para capturar rebotes asimétricos."
+529,2026-11-26T01:41:12.018Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Rango con Sesgo Alcista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+528,2026-11-26T01:36:18.183Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 84%): Mercado lateral con extremos (RSI 44, BB 10%): ideal para capturar rebotes asimétricos."
+527,2026-11-26T00:53:06.011Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Bajista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.08%): validación híbrida filtra trampas en tiempo real."
+526,2026-11-26T00:50:05.707Z,INFO,"Auto-Perfil adaptó estrategia a ""Equilibrado Pro"" (Tendencia Moderada · 79%): Balance óptimo de frecuencia y colas pesadas Student-t."
+525,2026-11-26T00:47:03.805Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Tendencia Moderada · 89%): Fase de transición (12.9m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+524,2026-11-26T00:44:03.411Z,INFO,"Auto-Perfil adaptó estrategia a ""Equilibrado Pro"" (Tendencia Moderada · 79%): Balance óptimo de frecuencia y colas pesadas Student-t."
+523,2026-11-26T00:41:01.395Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Tendencia Moderada · 89%): Fase de transición (4.0m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+522,2026-11-26T00:35:19.914Z,INFO,"Auto-Perfil adaptó estrategia a ""Equilibrado Pro"" (Tendencia Moderada · 79%): Balance óptimo de frecuencia y colas pesadas Student-t."
+521,2026-11-26T00:32:18.887Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Tendencia Moderada · 89%): Fase de transición (12.7m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+520,2026-11-26T00:29:17.518Z,INFO,"Auto-Perfil adaptó estrategia a ""Equilibrado Pro"" (Tendencia Moderada · 82%): Balance óptimo de frecuencia y colas pesadas Student-t."
+519,2026-11-26T00:26:16.964Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Tendencia Moderada · 79%): Fase de transición (3.7m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+518,2026-11-25T23:55:09.496Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Alcista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.06%): validación híbrida filtra trampas en tiempo real."
+517,2026-11-25T23:51:17.237Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 96%): Mercado lateral con extremos (RSI 72, BB 100%): ideal para capturar rebotes asimétricos."
+516,2026-11-25T23:46:32.107Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Rango con Sesgo Alcista 60m · 84%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+515,2026-11-25T23:41:15.159Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 96%): Mercado lateral con extremos (RSI 68, BB 93%): ideal para capturar rebotes asimétricos."
+514,2026-11-25T23:32:31.160Z,ERROR,"Error temporal en ciclo (1): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+513,2026-11-25T23:16:32.373Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Alcista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.10%): validación híbrida filtra trampas en tiempo real."
+512,2026-11-25T23:11:11.835Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Mercado Lateral / Rango · 96%): Fase de transición (3.8m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+511,2026-11-25T23:02:42.347Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Bajista Fuerte 60m · 82%): Gemini IA activa + tendencia limpia (ATR 0.05%): validación híbrida filtra trampas en tiempo real."
+510,2026-11-25T22:59:41.902Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 96%): Mercado lateral con extremos (RSI 42, BB 5%): ideal para capturar rebotes asimétricos."
+509,2026-11-25T22:56:11.491Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Lateral / Latigazos Extremos · 73%): Adapta TP/SL automáticamente en las 3 fases de la ronda de 15m."
+508,2026-11-25T22:51:15.348Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Volatilidad Muy Baja (Calma) · 82%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+507,2026-11-25T22:41:15.439Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Mercado Equilibrado · 87%): Fase de transición (3.7m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+506,2026-11-25T22:26:12.980Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 84%): Mercado lateral con extremos (RSI 34, BB 12%): ideal para capturar rebotes asimétricos."
+505,2026-11-25T21:51:13.456Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Rango con Sesgo Alcista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+504,2026-11-25T21:46:32.106Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 84%): Mercado lateral con extremos (RSI 46, BB 13%): ideal para capturar rebotes asimétricos."
+503,2026-11-25T20:53:37.904Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Alcista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.14%): validación híbrida filtra trampas en tiempo real."
+502,2026-11-25T20:50:35.735Z,INFO,"Auto-Perfil adaptó estrategia a ""Equilibrado Pro"" (Tendencia Moderada · 79%): Balance óptimo de frecuencia y colas pesadas Student-t."
+501,2026-11-25T20:47:33.971Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Tendencia Moderada · 89%): Fase de transición (12.4m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+500,2026-11-25T20:43:48.402Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 84%): Mercado lateral con extremos (RSI 39, BB 15%): ideal para capturar rebotes asimétricos."
+499,2026-11-25T20:40:47.679Z,INFO,"Auto-Perfil adaptó estrategia a ""Equilibrado Pro"" (Tendencia Moderada · 79%): Balance óptimo de frecuencia y colas pesadas Student-t."
+498,2026-11-25T20:36:12.205Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Mercado Lateral / Rango · 72%): Adapta TP/SL automáticamente en las 3 fases de la ronda de 15m."
+497,2026-11-25T20:26:12.609Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Rango con Sesgo Bajista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+496,2026-11-25T20:21:09.901Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Mercado Lateral / Rango · 72%): Adapta TP/SL automáticamente en las 3 fases de la ronda de 15m."
+495,2026-11-25T20:16:32.109Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 84%): Mercado lateral con extremos (RSI 57, BB 98%): ideal para capturar rebotes asimétricos."
+494,2026-11-25T20:02:41.169Z,WARN,Orden IOC no llenada (0/26) en KXETH15M-26NOV251515-15 @ 34¢ (5ms)
+493,2026-11-25T20:02:39.017Z,ERROR,"Error temporal en ciclo (2): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+492,2026-11-25T20:02:36.694Z,ERROR,"Error temporal en ciclo (1): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+491,2026-11-25T20:02:18.995Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Rango con Sesgo Bajista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+490,2026-11-25T19:59:18.710Z,INFO,"Auto-Perfil adaptó estrategia a ""Equilibrado Pro"" (Tendencia Moderada · 79%): Balance óptimo de frecuencia y colas pesadas Student-t."
+489,2026-11-25T19:56:00.443Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Tendencia Moderada · 89%): Fase de transición (4.0m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+488,2026-11-25T19:49:33.900Z,INFO,"Auto-Perfil adaptó estrategia a ""Equilibrado Pro"" (Tendencia Moderada · 79%): Balance óptimo de frecuencia y colas pesadas Student-t."
+487,2026-11-25T19:46:32.542Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Tendencia Moderada · 89%): Fase de transición (13.5m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+486,2026-11-25T19:08:44.560Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Alcista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.15%): validación híbrida filtra trampas en tiempo real."
+485,2026-11-25T19:05:43.278Z,INFO,"Auto-Perfil adaptó estrategia a ""Equilibrado Pro"" (Tendencia Moderada · 79%): Balance óptimo de frecuencia y colas pesadas Student-t."
+484,2026-11-25T19:01:32.897Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Mercado Lateral / Rango · 96%): Fase de transición (13.5m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+483,2026-11-25T18:53:05.346Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Alcista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.13%): validación híbrida filtra trampas en tiempo real."
+482,2026-11-25T18:50:04.295Z,INFO,"Auto-Perfil adaptó estrategia a ""Equilibrado Pro"" (Tendencia Moderada · 79%): Balance óptimo de frecuencia y colas pesadas Student-t."
+481,2026-11-25T18:46:32.656Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 88%): Mercado lateral con extremos (RSI 56, BB 91%): ideal para capturar rebotes asimétricos."
+480,2026-11-25T18:37:31.228Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Bajista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.18%): validación híbrida filtra trampas en tiempo real."
+479,2026-11-25T18:34:30.775Z,INFO,"Auto-Perfil adaptó estrategia a ""Equilibrado Pro"" (Tendencia Moderada · 79%): Balance óptimo de frecuencia y colas pesadas Student-t."
+478,2026-11-25T18:31:30.548Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Tendencia Moderada · 89%): Fase de transición (13.5m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+477,2026-11-25T17:48:04.775Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Alcista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.20%): validación híbrida filtra trampas en tiempo real."
+476,2026-11-25T17:45:02.801Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Tendencia Moderada · 89%): Fase de transición (15.0m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+475,2026-11-25T17:07:32.708Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Alcista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.21%): validación híbrida filtra trampas en tiempo real."
+474,2026-11-25T17:04:32.228Z,INFO,"Auto-Perfil adaptó estrategia a ""Equilibrado Pro"" (Tendencia Moderada · 79%): Balance óptimo de frecuencia y colas pesadas Student-t."
+473,2026-11-25T17:01:31.512Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Tendencia Moderada · 89%): Fase de transición (13.5m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+472,2026-11-25T16:49:40.974Z,ERROR,"Error temporal en ciclo (1): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+471,2026-11-25T16:49:37.337Z,WARN,Orden IOC no llenada (0/3) en KXSOL15M-26NOV251200-00 @ 24¢ (3ms)
+470,2026-11-25T16:49:37.336Z,WARN,Remanente Limit Maker no colocado (38x @ 23¢): Saldo insuficiente en tu cuenta Kalshi para ejecutar esta orden.
+469,2026-11-25T16:47:13.496Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Bajista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.21%): validación híbrida filtra trampas en tiempo real."
+468,2026-11-25T16:44:13.420Z,INFO,"Auto-Perfil adaptó estrategia a ""Equilibrado Pro"" (Tendencia Moderada · 79%): Balance óptimo de frecuencia y colas pesadas Student-t."
+467,2026-11-25T16:41:12.815Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Tendencia Moderada · 89%): Fase de transición (3.8m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+466,2026-11-25T16:32:37.177Z,WARN,Orden IOC no llenada (0/2) en KXXRP15M-26NOV251145-45 @ 26¢ (7ms)
+465,2026-11-25T16:32:37.177Z,WARN,Remanente Limit Maker no colocado (34x @ 26¢): Saldo insuficiente en tu cuenta Kalshi para ejecutar esta orden.
+464,2026-11-25T16:17:31.789Z,ERROR,"Error temporal en ciclo (1): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+463,2026-11-25T16:07:36.288Z,ERROR,"Error temporal en ciclo (1): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+462,2026-11-25T15:51:39.547Z,WARN,Orden IOC no llenada (0/40) en KXSOL15M-26NOV251100-00 @ 22¢ (3ms)
+461,2026-11-25T15:51:36.000Z,ERROR,"Error temporal en ciclo (1): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+460,2026-11-25T15:50:30.711Z,ERROR,"Error temporal en ciclo (1): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+459,2026-11-25T15:50:23.566Z,ERROR,"Error temporal en ciclo (1): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+458,2026-11-25T15:49:40.425Z,ERROR,"Error temporal en ciclo (2): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+457,2026-11-25T15:49:36.885Z,ERROR,"Error temporal en ciclo (1): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+456,2026-11-25T15:49:29.700Z,WARN,Orden IOC no llenada (0/24) en KXSOL15M-26NOV251100-00 @ 37¢ (12ms)
+455,2026-11-25T15:49:22.485Z,ERROR,"Error temporal en ciclo (1): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+454,2026-11-25T15:49:11.655Z,ERROR,"Error temporal en ciclo (1): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+453,2026-11-25T15:48:43.016Z,ERROR,"Error temporal en ciclo (2): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+452,2026-11-25T15:48:39.481Z,ERROR,"Error temporal en ciclo (1): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+451,2026-11-25T15:48:32.319Z,ERROR,"Error temporal en ciclo (1): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+450,2026-11-25T15:48:26.550Z,ERROR,"Error temporal en ciclo (1): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+449,2026-11-25T15:48:20.679Z,ERROR,"Error temporal en ciclo (3): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+448,2026-11-25T15:48:18.504Z,ERROR,"Error temporal en ciclo (2): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+447,2026-11-25T15:48:14.938Z,ERROR,"Error temporal en ciclo (1): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+446,2026-11-25T15:48:04.053Z,ERROR,"Error temporal en ciclo (1): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+445,2026-11-25T15:31:31.952Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Alcista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.25%): validación híbrida filtra trampas en tiempo real."
+444,2026-11-25T15:26:05.573Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Tendencia Moderada · 89%): Fase de transición (3.9m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+443,2026-11-25T15:07:49.464Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Alcista Fuerte 60m · 82%): Gemini IA activa + tendencia limpia (ATR 0.41%): validación híbrida filtra trampas en tiempo real."
+442,2026-11-25T15:04:49.316Z,INFO,"Auto-Perfil adaptó estrategia a ""Equilibrado Pro"" (Lateral / Latigazos Extremos · 78%): Balance óptimo de frecuencia y colas pesadas Student-t."
+441,2026-11-25T15:01:47.703Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Lateral / Latigazos Extremos · 79%): Fase de transición (13.2m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+440,2026-11-25T14:31:46.223Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Bajista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.16%): validación híbrida filtra trampas en tiempo real."
+439,2026-11-25T14:26:01.098Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Tendencia Moderada · 89%): Fase de transición (4.0m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+438,2026-11-25T14:21:45.722Z,INFO,"Auto-Perfil adaptó estrategia a ""Equilibrado Pro"" (Tendencia Moderada · 79%): Balance óptimo de frecuencia y colas pesadas Student-t."
+437,2026-11-25T14:17:46.564Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Rango con Sesgo Bajista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+436,2026-11-25T14:14:44.473Z,INFO,"Auto-Perfil adaptó estrategia a ""Equilibrado Pro"" (Tendencia Moderada · 79%): Balance óptimo de frecuencia y colas pesadas Student-t."
+435,2026-11-25T14:11:42.323Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Tendencia Moderada · 89%): Fase de transición (3.3m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+434,2026-11-25T13:37:48.277Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Bajista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.23%): validación híbrida filtra trampas en tiempo real."
+433,2026-11-25T13:34:47.250Z,INFO,"Auto-Perfil adaptó estrategia a ""Equilibrado Pro"" (Tendencia Moderada · 79%): Balance óptimo de frecuencia y colas pesadas Student-t."
+432,2026-11-25T13:31:47.134Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Tendencia Moderada · 89%): Fase de transición (13.2m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+431,2026-11-25T13:06:42.526Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Rango con Sesgo Alcista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+430,2026-11-25T13:01:45.803Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 88%): Mercado lateral con extremos (RSI 40, BB 0%): ideal para capturar rebotes asimétricos."
+429,2026-11-25T12:31:45.731Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Alcista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.11%): validación híbrida filtra trampas en tiempo real."
+428,2026-11-25T12:26:43.537Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 88%): Mercado lateral con extremos (RSI 58, BB 92%): ideal para capturar rebotes asimétricos."
+427,2026-11-25T11:59:03.422Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Alcista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.09%): validación híbrida filtra trampas en tiempo real."
+426,2026-11-25T11:56:01.503Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Tendencia Moderada · 89%): Fase de transición (4.0m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+425,2026-11-25T11:51:42.120Z,INFO,"Auto-Perfil adaptó estrategia a ""Equilibrado Pro"" (Tendencia Moderada · 79%): Balance óptimo de frecuencia y colas pesadas Student-t."
+424,2026-11-25T11:21:41.284Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Rango con Sesgo Bajista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+423,2026-11-25T11:11:41.208Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 84%): Mercado lateral con extremos (RSI 37, BB 13%): ideal para capturar rebotes asimétricos."
+422,2026-11-25T10:54:49.030Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Bajista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.08%): validación híbrida filtra trampas en tiempo real."
+421,2026-11-25T10:51:42.134Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 84%): Mercado lateral con extremos (RSI 41, BB 13%): ideal para capturar rebotes asimétricos."
+420,2026-11-25T10:31:38.388Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Rango con Sesgo Alcista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+419,2026-11-25T10:26:42.738Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Mercado Lateral / Rango · 96%): Fase de transición (3.3m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+418,2026-11-25T10:07:43.430Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Alcista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.10%): validación híbrida filtra trampas en tiempo real."
+417,2026-11-25T10:04:41.957Z,INFO,"Auto-Perfil adaptó estrategia a ""Equilibrado Pro"" (Tendencia Moderada · 79%): Balance óptimo de frecuencia y colas pesadas Student-t."
+416,2026-11-25T10:01:39.836Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Tendencia Moderada · 89%): Fase de transición (13.3m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+415,2026-11-25T10:01:33.410Z,ERROR,"Error temporal en ciclo (1): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+414,2026-11-25T09:56:43.574Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 84%): Mercado lateral con extremos (RSI 57, BB 100%): ideal para capturar rebotes asimétricos."
+413,2026-11-25T09:23:48.189Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Bajista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.11%): validación híbrida filtra trampas en tiempo real."
+412,2026-11-25T09:20:47.058Z,INFO,"Auto-Perfil adaptó estrategia a ""Equilibrado Pro"" (Tendencia Moderada · 79%): Balance óptimo de frecuencia y colas pesadas Student-t."
+411,2026-11-25T09:17:46.989Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Tendencia Moderada · 89%): Fase de transición (12.2m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+410,2026-11-25T09:14:45.493Z,INFO,"Auto-Perfil adaptó estrategia a ""Equilibrado Pro"" (Tendencia Moderada · 79%): Balance óptimo de frecuencia y colas pesadas Student-t."
+409,2026-11-25T09:11:44.081Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Mercado Lateral / Rango · 96%): Fase de transición (3.3m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+408,2026-11-25T09:06:41.434Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Rango con Sesgo Alcista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+407,2026-11-25T09:01:37.422Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 84%): Mercado lateral con extremos (RSI 43, BB 0%): ideal para capturar rebotes asimétricos."
+406,2026-11-25T08:26:42.918Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Rango con Sesgo Alcista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+405,2026-11-25T08:21:40.514Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 84%): Mercado lateral con extremos (RSI 59, BB 85%): ideal para capturar rebotes asimétricos."
+404,2026-11-25T08:17:44.208Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Mercado Lateral / Rango · 96%): Fase de transición (12.3m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+403,2026-11-25T08:14:43.222Z,INFO,"Auto-Perfil adaptó estrategia a ""Equilibrado Pro"" (Tendencia Moderada · 79%): Balance óptimo de frecuencia y colas pesadas Student-t."
+402,2026-11-25T08:11:41.740Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Mercado Lateral / Rango · 96%): Fase de transición (3.3m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+401,2026-11-25T07:54:02.781Z,INFO,Estrategia aplicada: IA + Quant Autónomo (ai_quant_hybrid · ensemble · Edge 6¢ · TP 16¢ / SL 18¢) — Capital y límites conservados.
+400,2026-11-25T07:54:00.619Z,INFO,"Auto-Perfil seleccionó ""IA + Quant Autónomo"" (Rango con Sesgo Bajista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+399,2026-11-25T07:53:51.410Z,INFO,Estrategia aplicada: IA + Quant Autónomo (ai_quant_hybrid · ensemble · Edge 6¢ · TP 16¢ / SL 18¢) — Capital y límites conservados.
+398,2026-11-25T07:53:46.598Z,INFO,Escala de capital aplicada: Micro (2% saldo con Kelly · Tope $25/orden · Pérdida máx. $15/día). Estrategia intacta.
+397,2026-11-25T07:53:37.095Z,INFO,Estrategia aplicada: IA + Quant Autónomo (ai_quant_hybrid · ensemble · Edge 6¢ · TP 16¢ / SL 18¢) — Capital y límites conservados.
+396,2026-11-25T07:53:33.017Z,INFO,"Auto-Perfil seleccionó ""IA + Quant Autónomo"" (Rango con Sesgo Bajista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+395,2026-11-25T07:39:52.822Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Bajista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.10%): validación híbrida filtra trampas en tiempo real."
+394,2026-11-25T07:36:44.649Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 84%): Mercado lateral con extremos (RSI 35, BB 9%): ideal para capturar rebotes asimétricos."
+393,2026-11-25T07:21:37.243Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Bajista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.08%): validación híbrida filtra trampas en tiempo real."
+392,2026-11-25T07:17:09.144Z,INFO,"Auto-Perfil seleccionó ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 88%): Mercado lateral con extremos (RSI 41, BB 15%): ideal para capturar rebotes asimétricos."
+391,2026-11-25T07:16:08.361Z,INFO,Bot INICIADO. Posiciones recuperadas: 0.
+390,2026-11-25T07:16:04.798Z,WARN,Bot DETENIDO manualmente.
+389,2026-11-25T07:15:59.039Z,INFO,"Auto-Perfil adaptó estrategia a ""Maker Pro 1.75%"" (Spread Amplio (5¢) · 77%): Spread amplio (5¢): entrar con Limit Maker ahorra 75% en comisiones y evita cruzar el libro."
+388,2026-11-25T07:01:38.500Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Rango con Sesgo Alcista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+387,2026-11-25T06:56:38.082Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 88%): Mercado lateral con extremos (RSI 45, BB 9%): ideal para capturar rebotes asimétricos."
+386,2026-11-25T06:32:41.404Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Bajista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.07%): validación híbrida filtra trampas en tiempo real."
+385,2026-11-25T06:29:41.094Z,INFO,"Auto-Perfil adaptó estrategia a ""Equilibrado Pro"" (Tendencia Moderada · 79%): Balance óptimo de frecuencia y colas pesadas Student-t."
+384,2026-11-25T06:26:39.327Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Tendencia Moderada · 89%): Fase de transición (3.4m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+383,2026-11-25T06:01:38.199Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Rango con Sesgo Bajista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+382,2026-11-25T05:56:41.094Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 88%): Mercado lateral con extremos (RSI 68, BB 97%): ideal para capturar rebotes asimétricos."
+381,2026-11-25T05:47:33.344Z,ERROR,"Error temporal en ciclo (1): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+380,2026-11-25T05:41:40.359Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Rango con Sesgo Bajista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+379,2026-11-25T05:31:38.992Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 84%): Mercado lateral con extremos (RSI 40, BB 13%): ideal para capturar rebotes asimétricos."
+378,2026-11-25T05:26:37.666Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Mercado Lateral / Rango · 96%): Fase de transición (3.4m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+377,2026-11-25T05:21:34.407Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Rango con Sesgo Alcista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+376,2026-11-25T05:16:38.229Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 84%): Mercado lateral con extremos (RSI 44, BB 14%): ideal para capturar rebotes asimétricos."
+375,2026-11-25T05:07:38.609Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Alcista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.09%): validación híbrida filtra trampas en tiempo real."
+374,2026-11-25T05:04:38.524Z,INFO,"Auto-Perfil adaptó estrategia a ""Equilibrado Pro"" (Tendencia Moderada · 79%): Balance óptimo de frecuencia y colas pesadas Student-t."
+373,2026-11-25T05:01:38.455Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Tendencia Moderada · 89%): Fase de transición (13.4m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+372,2026-11-25T04:56:37.761Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 88%): Mercado lateral con extremos (RSI 62, BB 100%): ideal para capturar rebotes asimétricos."
+371,2026-11-25T04:40:07.428Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Bajista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.08%): validación híbrida filtra trampas en tiempo real."
+370,2026-11-25T04:31:38.459Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 84%): Mercado lateral con extremos (RSI 38, BB 0%): ideal para capturar rebotes asimétricos."
+369,2026-11-25T04:26:35.759Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Mercado Lateral / Rango · 96%): Fase de transición (3.4m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+368,2026-11-25T03:56:39.257Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Rango con Sesgo Bajista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+367,2026-11-25T03:51:35.942Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 96%): Mercado lateral con extremos (RSI 41, BB 12%): ideal para capturar rebotes asimétricos."
+366,2026-11-25T03:06:34.425Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Rango con Sesgo Alcista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+365,2026-11-25T03:01:37.694Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 88%): Mercado lateral con extremos (RSI 39, BB 0%): ideal para capturar rebotes asimétricos."
+364,2026-11-25T02:44:01.616Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Rango con Sesgo Alcista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+363,2026-11-25T02:41:00.724Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Tendencia Moderada · 89%): Fase de transición (4.0m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+362,2026-11-25T02:34:38.524Z,INFO,"Auto-Perfil adaptó estrategia a ""Equilibrado Pro"" (Tendencia Moderada · 79%): Balance óptimo de frecuencia y colas pesadas Student-t."
+361,2026-11-25T02:31:36.753Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Tendencia Moderada · 89%): Fase de transición (13.4m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+360,2026-11-25T01:49:42.600Z,ERROR,"Error temporal en ciclo (1): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+359,2026-11-25T01:49:35.352Z,ERROR,"Error temporal en ciclo (3): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+358,2026-11-25T01:49:31.768Z,ERROR,"Error temporal en ciclo (2): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+357,2026-11-25T01:49:28.159Z,ERROR,"Error temporal en ciclo (1): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+356,2026-11-25T01:49:21.058Z,ERROR,"Error temporal en ciclo (1): Kalshi HTTP 400: {""error"":{""code"":""insufficient_balance"",""message"":""insufficient balance""}}"
+355,2026-11-25T01:16:35.606Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Rango con Sesgo Alcista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+354,2026-11-25T01:11:33.446Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Mercado Lateral / Rango · 96%): Fase de transición (3.5m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+353,2026-11-25T01:06:34.232Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Rango con Sesgo Bajista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+352,2026-11-25T01:01:35.236Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Mercado Lateral / Rango · 96%): Fase de transición (13.4m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+351,2026-11-25T00:56:31.620Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Rango con Sesgo Bajista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+350,2026-11-25T00:51:33.178Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 96%): Mercado lateral con extremos (RSI 60, BB 100%): ideal para capturar rebotes asimétricos."
+349,2026-11-25T00:36:31.322Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Rango con Sesgo Bajista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+348,2026-11-25T00:31:33.519Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 84%): Mercado lateral con extremos (RSI 51, BB 85%): ideal para capturar rebotes asimétricos."
+347,2026-11-25T00:06:33.485Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Rango con Sesgo Bajista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+346,2026-11-25T00:01:35.192Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 84%): Mercado lateral con extremos (RSI 39, BB 11%): ideal para capturar rebotes asimétricos."
+345,2026-11-24T23:56:30.501Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Rango con Sesgo Bajista 60m · 88%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+344,2026-11-24T23:46:32.827Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 96%): Mercado lateral con extremos (RSI 28, BB 18%): ideal para capturar rebotes asimétricos."
+343,2026-11-24T23:36:31.842Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Tendencia Bajista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.06%): validación híbrida filtra trampas en tiempo real."
+342,2026-11-24T23:31:33.720Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Mercado Lateral / Rango · 93%): Fase de transición (13.4m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+341,2026-11-24T23:16:33.879Z,INFO,"Auto-Perfil adaptó estrategia a ""IA + Quant Autónomo"" (Rango con Sesgo Alcista 60m · 84%): Combina consenso cuantitativo +EV con filtro contextual Gemini IA."
+340,2026-11-24T23:11:01.189Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Mercado Lateral / Rango · 93%): Fase de transición (4.0m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente."
+339,2026-11-24T23:05:38.957Z,INFO,"Auto-Perfil adaptó estrategia a ""Equilibrado Pro"" (Mercado Equilibrado · 71%): Balance óptimo de frecuencia y colas pesadas Student-t."
+338,2026-11-24T23:02:38.145Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 96%): Mercado lateral con extremos (RSI 32, BB 4%): ideal para capturar rebotes asimétricos."
+337,2026-11-24T22:57:36.776Z,INFO,"Auto-Perfil adaptó estrategia a ""Autómata 15m"" (Volatilidad Muy Baja (Calma) · 80%): Adapta TP/SL automáticamente en las 3 fases de la ronda de 15m."
+336,2026-11-24T22:54:35.848Z,INFO,"Auto-Perfil adaptó estrategia a ""Caza-Latigazos"" (Lateral / Latigazos Extremos · 96%): Mercado lateral con extremos (RSI 44, BB 0%): ideal para capturar rebotes asimétricos."
