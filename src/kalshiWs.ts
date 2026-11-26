@@ -21,16 +21,32 @@ interface TickerOrderbookState {
   updatedAtMs: number;
 }
 
-function normalizeCents(rawPx: any): number | null {
+function normalizeDollarCents(rawPx: any): number | null {
   if (rawPx === undefined || rawPx === null) return null;
-  const n = Number(rawPx);
+  const s = String(rawPx).trim();
+  const n = Number(s);
   if (!Number.isFinite(n) || n <= 0) return null;
-  const c = n <= 1.0 ? Math.round(n * 100) : Math.round(n);
+  // If string explicitly contains decimal (e.g. "0.7600" or "0.0100") or n < 1, treat as dollars
+  if (s.includes(".") || n < 1.0) {
+    const c = Math.round(n * 100);
+    return c >= 1 && c <= 99 ? c : null;
+  }
+  const c = Math.round(n);
   return c >= 1 && c <= 99 ? c : null;
+}
+
+function normalizeIntCents(rawPx: any): number | null {
+  if (rawPx === undefined || rawPx === null) return null;
+  const s = String(rawPx).trim();
+  if (s.includes(".")) return normalizeDollarCents(rawPx);
+  const n = Math.round(Number(s));
+  return Number.isFinite(n) && n >= 1 && n <= 99 ? n : null;
 }
 
 /**
  * Pure L2 orderbook delta state reducer for Kalshi V2 WebSocket `orderbook_snapshot` & `orderbook_delta` messages.
+ * Tracks exact fixed-point contract quantities and prunes any crossed opposite-side levels so
+ * `yes_bid + no_bid <= 99` (`yes_bid < yes_ask`) holds strictly at all times.
  */
 export function applyOrderbookWsEvent(
   state: TickerOrderbookState | undefined,
@@ -44,20 +60,22 @@ export function applyOrderbookWsEvent(
       : { yes: new Map(state.yes), no: new Map(state.no), updatedAtMs: nowMs };
 
   if (eventType === "orderbook_snapshot") {
-    const yesArr = Array.isArray(msg?.yes) ? msg.yes : Array.isArray(msg?.yes_dollars) ? msg.yes_dollars : [];
-    const noArr = Array.isArray(msg?.no) ? msg.no : Array.isArray(msg?.no_dollars) ? msg.no_dollars : [];
+    const hasYesDollars = Array.isArray(msg?.yes_dollars);
+    const hasNoDollars = Array.isArray(msg?.no_dollars);
+    const yesArr = hasYesDollars ? msg.yes_dollars : Array.isArray(msg?.yes) ? msg.yes : [];
+    const noArr = hasNoDollars ? msg.no_dollars : Array.isArray(msg?.no) ? msg.no : [];
     for (const row of yesArr) {
       if (Array.isArray(row) && row.length >= 2) {
-        const px = normalizeCents(row[0]);
-        const qty = Math.trunc(Number(row[1] || 0));
-        if (px !== null && qty > 0) next.yes.set(px, qty);
+        const px = hasYesDollars ? normalizeDollarCents(row[0]) : normalizeIntCents(row[0]);
+        const qty = Number(row[1] || 0);
+        if (px !== null && Number.isFinite(qty) && qty > 0.0001) next.yes.set(px, qty);
       }
     }
     for (const row of noArr) {
       if (Array.isArray(row) && row.length >= 2) {
-        const px = normalizeCents(row[0]);
-        const qty = Math.trunc(Number(row[1] || 0));
-        if (px !== null && qty > 0) next.no.set(px, qty);
+        const px = hasNoDollars ? normalizeDollarCents(row[0]) : normalizeIntCents(row[0]);
+        const qty = Number(row[1] || 0);
+        if (px !== null && Number.isFinite(qty) && qty > 0.0001) next.no.set(px, qty);
       }
     }
     return next;
@@ -65,24 +83,42 @@ export function applyOrderbookWsEvent(
 
   // Incremental delta update
   const sideRaw = String(msg?.side || "yes").toLowerCase();
-  const targetMap = sideRaw === "no" ? next.no : next.yes;
-  const px = normalizeCents(msg?.price ?? msg?.price_dollars);
-  const delta = Math.round(Number(msg?.delta_fp ?? msg?.delta ?? 0));
+  const isNo = sideRaw === "no";
+  const targetMap = isNo ? next.no : next.yes;
+  const oppMap = isNo ? next.yes : next.no;
+  const px =
+    msg?.price_dollars !== undefined && msg?.price_dollars !== null
+      ? normalizeDollarCents(msg.price_dollars)
+      : normalizeIntCents(msg?.price);
+  const delta = Number(msg?.delta_fp ?? msg?.delta ?? 0);
   if (px !== null && Number.isFinite(delta) && delta !== 0) {
-    const updatedQty = (targetMap.get(px) || 0) + delta;
-    if (updatedQty <= 0) targetMap.delete(px);
-    else targetMap.set(px, updatedQty);
+    const updatedQty = Number(((targetMap.get(px) || 0) + delta).toFixed(4));
+    if (updatedQty <= 0.0001) {
+      targetMap.delete(px);
+    } else {
+      targetMap.set(px, updatedQty);
+      // Single-book matching invariant: a live bid at `px` on one side means any resting bid > (100 - px)
+      // on the opposite side is strictly crossed (`yes_bid + no_bid > 100` / `yes_bid > yes_ask`) and cannot rest on the book
+      const crossThreshold = 100 - px;
+      for (const oppPx of Array.from(oppMap.keys())) {
+        if (oppPx > crossThreshold) {
+          oppMap.delete(oppPx);
+        }
+      }
+    }
   }
   return next;
 }
 
 export function summarizeBookState(state: TickerOrderbookState, topN = 3): LiveBookSummary {
-  const yesLv = Array.from(state.yes.entries())
-    .filter(([, q]) => q > 0)
+  const yesLv: Array<[number, number]> = Array.from(state.yes.entries())
+    .map(([p, q]): [number, number] => [p, Math.floor(q + 1e-6)])
+    .filter(([, q]) => q >= 1)
     .sort((a, b) => b[0] - a[0])
     .slice(0, topN);
-  const noLv = Array.from(state.no.entries())
-    .filter(([, q]) => q > 0)
+  const noLv: Array<[number, number]> = Array.from(state.no.entries())
+    .map(([p, q]): [number, number] => [p, Math.floor(q + 1e-6)])
+    .filter(([, q]) => q >= 1)
     .sort((a, b) => b[0] - a[0])
     .slice(0, topN);
   const yesBid = yesLv.length ? yesLv[0][0] : null;
@@ -203,7 +239,18 @@ export class KalshiWsStream {
     if (!st) return null;
     if (Date.now() - st.updatedAtMs > maxAgeMs) return null;
     if (st.yes.size === 0 && st.no.size === 0) return null;
-    return summarizeBookState(st, 3);
+    const summary = summarizeBookState(st, 3);
+    if (summary.yes_bid !== null && summary.no_bid !== null && summary.yes_bid + summary.no_bid > 100) {
+      // Defensive guard: discard crossed book state and re-request fresh snapshot
+      this.books.delete(ticker);
+      this.sendJson({
+        id: this.cmdId++,
+        cmd: "subscribe",
+        params: { channels: ["orderbook_delta"], market_tickers: [ticker] },
+      });
+      return null;
+    }
+    return summary;
   }
 
   connect(): void {

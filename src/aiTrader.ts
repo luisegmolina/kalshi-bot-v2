@@ -356,6 +356,9 @@ export function formatGeminiErrorMessage(err: unknown): string {
         if (low.includes("503") || low.includes("unavailable") || low.includes("high demand") || low.includes("overloaded")) {
           return "Gemini está con alta demanda temporal (503). Reintenta en unos segundos.";
         }
+        if (low.includes("monthly spending cap") || low.includes("ai.studio/spend")) {
+          return "Tu proyecto en Google AI Studio alcanzó su límite de gasto mensual (429). Súbelo en https://ai.studio/spend o usa 'Auto-Seleccionar Mejor Perfil' (0 cuota).";
+        }
         if (low.includes("429") || low.includes("resource_exhausted")) {
           return "Límite de cuota temporal alcanzado en Gemini (429). Espera unos segundos o revisa tu plan de API.";
         }

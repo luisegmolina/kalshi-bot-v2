@@ -1777,8 +1777,17 @@
         } catch {}
       }
       const lower = s.toLowerCase();
+      if (lower.includes("kalshi shard #")) {
+        return s;
+      }
       if (lower.includes("kalshi") && lower.includes("429")) {
         return tr("Límite temporal de peticiones en Kalshi (429). Reintenta en 2 segundos.", "Temporary Kalshi API rate limit (429). Retry in 2 seconds.");
+      }
+      if (lower.includes("gasto mensual") || lower.includes("monthly spending cap") || lower.includes("ai.studio/spend")) {
+        return tr(
+          "Tu proyecto de Google AI Studio alcanzó su tope de gasto mensual (429). Súbelo en ai.studio/spend o usa 'Auto-Seleccionar Mejor Perfil' (0 cuota).",
+          "Your Google AI Studio project reached its monthly spend cap (429). Raise it at ai.studio/spend or use 'Auto-Select Best Profile' (0 quota)."
+        );
       }
       if (lower.includes("429") || lower.includes("resource_exhausted") || lower.includes("cuota")) {
         return tr("Límite de cuota temporal alcanzado en Gemini (429). Usa 'Auto-Seleccionar Mejor Perfil' (0 cuota) o vincula Tier 1 en Google AI Studio.", "Temporary Gemini quota limit reached (429). Use 'Auto-Select Best Profile' (0 quota) or enable Tier 1 in Google AI Studio.");
@@ -2813,11 +2822,14 @@
         }
         const sj = sub.toJSON();
         if (sj?.endpoint && sj?.keys?.p256dh && sj?.keys?.auth) {
+          const cachedEp = sessionStorage.getItem("kalshi_push_ep");
+          if (cachedEp === sj.endpoint) return true;
           await fetch("/api/push/subscribe", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ endpoint: sj.endpoint, keys: sj.keys }),
           });
+          try { sessionStorage.setItem("kalshi_push_ep", sj.endpoint); } catch {}
           return true;
         }
       } catch {}

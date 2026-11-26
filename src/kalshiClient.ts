@@ -43,13 +43,84 @@ export interface AmendOrderParams {
   fallbackCancelReplace?: boolean;
 }
 
+export interface KalshiShardBalance {
+  exchange_index: number;
+  balance_usd: number;
+}
+
 export interface KalshiBalanceDetails {
   balance_usd: number;
   balance_cents: number;
   portfolio_value_usd: number | null;
   balance_breakdown: any[] | null;
+  shards?: KalshiShardBalance[];
   updated_ts: number | null;
   fetched_at: string;
+}
+
+const CRYPTO_SHARD_2_PREFIXES = new Set([
+  "KXBTC15M",
+  "KXETH15M",
+  "KXSOL15M",
+  "KXXRP15M",
+  "KXDOGE15M",
+  "KXBNB15M",
+  "KXHYPE15M",
+  "KXADA15M",
+  "KXAVAX15M",
+  "KXLINK15M",
+  "KXLTC15M",
+  "KXZEC15M",
+  "KXDOT15M",
+  "KXNEAR15M",
+  "KXSUI15M",
+  "KXUNI15M",
+  "KXXLM15M",
+  "KXBCH15M",
+  "KXAPT15M",
+  "KXSHIBA15M",
+  "KXPEPE15M",
+  "KXBONK15M",
+  "KXTRUMP15M",
+]);
+
+export function parseKalshiShardBreakdown(rawBreakdown: any[] | null | undefined, totalBalanceUsd?: number): KalshiShardBalance[] {
+  if (!Array.isArray(rawBreakdown) || rawBreakdown.length === 0) return [];
+  const rawNums = rawBreakdown.map((item) => ({
+    idx: Math.trunc(Number(item?.exchange_index ?? 0)),
+    raw: item?.balance ?? item?.balance_dollars ?? 0,
+  }));
+  const anyDecimalString = rawNums.some((x) => typeof x.raw === "string" && x.raw.includes("."));
+  const rawSum = rawNums.reduce((acc, x) => acc + (Number(x.raw) || 0), 0);
+  // Kalshi returns fixed-point dollar strings like "470.2355" in V2 balance_breakdown; handle integer cents too if encountered
+  const treatAsCents =
+    !anyDecimalString &&
+    totalBalanceUsd !== undefined &&
+    totalBalanceUsd > 0 &&
+    Math.abs(rawSum - totalBalanceUsd * 100) < Math.abs(rawSum - totalBalanceUsd);
+
+  return rawNums
+    .filter((x) => Number.isFinite(x.idx) && x.idx >= 0)
+    .map((x) => {
+      const val = Number(x.raw) || 0;
+      const usd = treatAsCents ? val / 100 : val;
+      return {
+        exchange_index: x.idx,
+        balance_usd: Number(Math.max(0, usd).toFixed(4)),
+      };
+    });
+}
+
+export function inferTargetShardForTicker(ticker: string, knownSeriesShards?: ReadonlyMap<string, number>): number {
+  const up = String(ticker || "").trim().toUpperCase();
+  const seriesPrefix = up.split("-")[0];
+  if (knownSeriesShards && knownSeriesShards.has(seriesPrefix)) {
+    return knownSeriesShards.get(seriesPrefix)!;
+  }
+  if (CRYPTO_SHARD_2_PREFIXES.has(seriesPrefix)) {
+    return 2;
+  }
+  return 0;
 }
 
 export interface KalshiWireTelemetryEvent {
@@ -142,6 +213,10 @@ export function formatKalshiErrorMessage(err: unknown): string {
   const hay = `${code} ${message} ${trimmed}`.toLowerCase();
   if (statusCode === 401 || statusCode === 403 || hay.includes("unauthorized") || hay.includes("invalid_signature") || hay.includes("authentication")) {
     return "Kalshi rechazó las credenciales API. Verifica tu API Key ID, Clave Privada PEM y que el modo (DEMO/LIVE) coincida.";
+  }
+  if (hay.includes("kalshi shard #")) {
+    const cleanIdx = trimmed.indexOf(" (Raw:");
+    return cleanIdx > 0 ? trimmed.slice(0, cleanIdx) : trimmed;
   }
   if (hay.includes("insufficient_balance") || hay.includes("insufficient funds") || hay.includes("not enough balance")) {
     return "Saldo insuficiente en tu cuenta Kalshi para ejecutar esta orden.";
@@ -318,6 +393,9 @@ export class KalshiClient {
   keyType: "rsa" | "ed25519" | null = null;
   lastLatencyMs = 0;
   lastBalanceDetails: KalshiBalanceDetails | null = null;
+  private balanceInFlight: Promise<number> | null = null;
+  private lastBalanceFetchMs = 0;
+  private seriesShardMap = new Map<string, number>();
   private orderbookCache = new Map<string, { ts: number; raw: any; summary: ReturnType<typeof KalshiClient.parseOrderbookSummary> }>();
   private warmedUp = false;
   private wsStream: KalshiWsStream | null = null;
@@ -611,20 +689,150 @@ export class KalshiClient {
     throw new Error("Kalshi HTTP 429: too many requests");
   }
 
-  async getBalance(): Promise<number> {
-    const data = await this.request("GET", "/trade-api/v2/portfolio/balance");
-    const balCents = Number(data?.balance ?? 0);
-    const balUsd = Number((balCents / 100.0).toFixed(2));
-    const portValCents = data?.portfolio_value !== undefined && data?.portfolio_value !== null ? Number(data.portfolio_value) : null;
-    this.lastBalanceDetails = {
-      balance_usd: balUsd,
-      balance_cents: balCents,
-      portfolio_value_usd: portValCents !== null && Number.isFinite(portValCents) ? Number((portValCents / 100.0).toFixed(2)) : null,
-      balance_breakdown: Array.isArray(data?.balance_breakdown) ? data.balance_breakdown : null,
-      updated_ts: data?.updated_ts !== undefined ? Number(data.updated_ts) : null,
-      fetched_at: new Date().toISOString(),
+  async getBalance(force = false): Promise<number> {
+    const nowMs = Date.now();
+    if (!force && this.lastBalanceDetails && nowMs - this.lastBalanceFetchMs < 1500) {
+      return this.lastBalanceDetails.balance_usd;
+    }
+    if (!force && this.balanceInFlight) {
+      return this.balanceInFlight;
+    }
+    const job = (async (): Promise<number> => {
+      const data = await this.request("GET", "/trade-api/v2/portfolio/balance");
+      const balCents = Number(data?.balance ?? 0);
+      const balUsd = Number((balCents / 100.0).toFixed(2));
+      const portValCents = data?.portfolio_value !== undefined && data?.portfolio_value !== null ? Number(data.portfolio_value) : null;
+      const breakdown = Array.isArray(data?.balance_breakdown) ? data.balance_breakdown : null;
+      const shards = parseKalshiShardBreakdown(breakdown, balUsd);
+      this.lastBalanceDetails = {
+        balance_usd: balUsd,
+        balance_cents: balCents,
+        portfolio_value_usd: portValCents !== null && Number.isFinite(portValCents) ? Number((portValCents / 100.0).toFixed(2)) : null,
+        balance_breakdown: breakdown,
+        shards,
+        updated_ts: data?.updated_ts !== undefined ? Number(data.updated_ts) : null,
+        fetched_at: new Date().toISOString(),
+      };
+      this.lastBalanceFetchMs = Date.now();
+      return balUsd;
+    })();
+    this.balanceInFlight = job;
+    try {
+      return await job;
+    } finally {
+      if (this.balanceInFlight === job) {
+        this.balanceInFlight = null;
+      }
+    }
+  }
+
+  /**
+   * Transfers free cash between Kalshi V2 exchange shards (`source_exchange_shard` -> `destination_exchange_shard`)
+   * within primary subaccount 0. Amount in Kalshi's endpoint is denominated in centicents ($1.00 = 10,000 centicents).
+   */
+  async transferBetweenShards(
+    sourceShard: number,
+    destShard: number,
+    amountUsd: number
+  ): Promise<{ ok: boolean; transferred_usd: number; error?: string }> {
+    const cleanUsd = Number(amountUsd.toFixed(2));
+    const centicents = Math.floor(cleanUsd * 10_000);
+    if (sourceShard === destShard || centicents < 100) {
+      return { ok: false, transferred_usd: 0, error: "Monto o shards inválidos para transferencia." };
+    }
+    try {
+      await this.request("POST", "/trade-api/v2/portfolio/intra_exchange_instance_transfer", {
+        amount: centicents,
+        client_transfer_id: crypto.randomUUID(),
+        source_exchange_shard: Math.trunc(sourceShard),
+        destination_exchange_shard: Math.trunc(destShard),
+        source_subaccount: 0,
+        destination_subaccount: 0,
+      });
+      await this.getBalance(true).catch(() => {});
+      return { ok: true, transferred_usd: cleanUsd };
+    } catch (err: any) {
+      return {
+        ok: false,
+        transferred_usd: 0,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  /**
+   * Configures Kalshi's native 10-second automatic cross-shard balance allocation (`POST /portfolio/target_balance_allocation`).
+   */
+  async setTargetShardAllocation(
+    allocations: Array<{ exchange_index: number; percent: number }>
+  ): Promise<{ ok: boolean; error?: string }> {
+    try {
+      await this.request("POST", "/trade-api/v2/portfolio/target_balance_allocation", {
+        allocations: allocations.map((a) => ({
+          exchange_index: Math.trunc(a.exchange_index),
+          percent: Math.round(a.percent),
+        })),
+      });
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /**
+   * Ensures `destShard` has at least `neededUsd` by pulling surplus funds from the richest shard in `balance_breakdown`.
+   */
+  async ensureShardFundedForTicker(
+    ticker: string,
+    neededUsd: number,
+    explicitShard?: number | null
+  ): Promise<{ transferred: boolean; destShard: number; destBalanceUsd: number; richestShard: KalshiShardBalance | null; transferError?: string }> {
+    if (!this.lastBalanceDetails || Date.now() - this.lastBalanceFetchMs > 3000) {
+      await this.getBalance(true).catch(() => {});
+    }
+    const shards = this.lastBalanceDetails?.shards || [];
+    const destShard =
+      explicitShard !== undefined && explicitShard !== null && explicitShard >= 0
+        ? Math.trunc(explicitShard)
+        : inferTargetShardForTicker(ticker, this.seriesShardMap);
+    if (!shards.length) {
+      return { transferred: false, destShard, destBalanceUsd: this.lastBalanceDetails?.balance_usd ?? 0, richestShard: null };
+    }
+    const destObj = shards.find((s) => s.exchange_index === destShard);
+    const destBal = destObj?.balance_usd ?? 0;
+    if (destBal >= neededUsd) {
+      return { transferred: false, destShard, destBalanceUsd: destBal, richestShard: null };
+    }
+    const shortfall = neededUsd - destBal;
+    const candidates = shards
+      .filter((s) => s.exchange_index !== destShard && s.balance_usd > shortfall + 0.25)
+      .sort((a, b) => b.balance_usd - a.balance_usd);
+    const richest = candidates[0] || shards.filter((s) => s.exchange_index !== destShard).sort((a, b) => b.balance_usd - a.balance_usd)[0] || null;
+    if (!richest || richest.balance_usd < shortfall) {
+      return { transferred: false, destShard, destBalanceUsd: destBal, richestShard: richest };
+    }
+    // Transfer enough buffer (at least 3x the order or $50, up to 55% of richest shard) so subsequent orders don't need extra RTTs
+    const desiredTransfer = Math.min(
+      Math.max(shortfall + 0.5, Number((richest.balance_usd - 0.5).toFixed(2))),
+      Math.max(shortfall + 2, Math.min(Number((richest.balance_usd * 0.55).toFixed(2)), Math.max(neededUsd * 4, 60)))
+    );
+    const txRes = await this.transferBetweenShards(richest.exchange_index, destShard, desiredTransfer);
+    if (txRes.ok) {
+      const updatedDest = this.lastBalanceDetails?.shards?.find((s) => s.exchange_index === destShard)?.balance_usd ?? destBal + txRes.transferred_usd;
+      return { transferred: true, destShard, destBalanceUsd: updatedDest, richestShard: richest };
+    }
+    // Best-effort fallback: request Kalshi's native 50/50 auto-rebalance between richest shard and destShard
+    await this.setTargetShardAllocation([
+      { exchange_index: richest.exchange_index, percent: 50 },
+      { exchange_index: destShard, percent: 50 },
+    ]).catch(() => {});
+    return {
+      transferred: false,
+      destShard,
+      destBalanceUsd: destBal,
+      richestShard: richest,
+      transferError: txRes.error,
     };
-    return balUsd;
   }
 
   async getOpenMarkets(seriesTicker: string): Promise<any[]> {
@@ -714,9 +922,33 @@ export class KalshiClient {
     if (postOnly && orderType === "limit") payload.post_only = true;
 
     const t0 = Date.now();
-    const res = await this.request("POST", "/trade-api/v2/portfolio/events/orders", payload);
+    let res: any;
+    try {
+      res = await this.request("POST", "/trade-api/v2/portfolio/events/orders", payload);
+    } catch (orderErr: any) {
+      const errMsgLow = String(orderErr?.message || orderErr || "").toLowerCase();
+      if (action === "buy" && (errMsgLow.includes("insufficient_balance") || errMsgLow.includes("insufficient funds"))) {
+        const neededUsd = Number((((qty * execCents) / 100) * 1.08).toFixed(2));
+        const shardFund = await this.ensureShardFundedForTicker(ticker, neededUsd);
+        if (shardFund.transferred) {
+          payload.client_order_id = crypto.randomUUID();
+          res = await this.request("POST", "/trade-api/v2/portfolio/events/orders", payload);
+        } else if (shardFund.richestShard && shardFund.richestShard.balance_usd > neededUsd) {
+          throw new Error(
+            `Kalshi Shard #${shardFund.destShard} (${ticker.split("-")[0]}) solo tiene $${shardFund.destBalanceUsd.toFixed(2)} disponibles mientras el Shard #${shardFund.richestShard.exchange_index} guarda $${shardFund.richestShard.balance_usd.toFixed(2)} (Total $${(this.lastBalanceDetails?.balance_usd ?? 0).toFixed(2)}). Activa el permiso 'Transfers' en tu API Key de Kalshi o ejecuta 1 compra mínima desde la web/app oficial de Kalshi en Cripto para que Kalshi mueva saldo al Shard #${shardFund.destShard}. (Raw: ${orderErr?.message || orderErr})`
+          );
+        } else {
+          throw orderErr;
+        }
+      } else {
+        throw orderErr;
+      }
+    }
     const latencyMs = Date.now() - t0;
     const fill = extractOrderFill(res, side, execCents);
+    if (fill.exchange_index !== null && fill.exchange_index >= 0) {
+      this.seriesShardMap.set(ticker.split("-")[0].toUpperCase(), fill.exchange_index);
+    }
 
     return {
       client_order_id: fill.client_order_id || clientOrderId,

@@ -14,7 +14,10 @@ import {
   recordTelemetryEvent,
   resetInMemoryDbForTest,
 } from "./database.js";
-import { KalshiClient } from "./kalshiClient.js";
+import { KalshiClient, parseKalshiShardBreakdown } from "./kalshiClient.js";
+import { applyOrderbookWsEvent, summarizeBookState } from "./kalshiWs.js";
+import { formatGeminiErrorMessage } from "./aiTrader.js";
+import crypto from "crypto";
 
 test("sanitizeTelemetryPayload redacts sensitive credentials, cookies, totp, and PEM private keys", () => {
   const dirty = {
@@ -135,4 +138,123 @@ test("KalshiClient.parseOrderbookSummary preserves orderbook_fp yes_dollars when
   assert.equal(summary.no_ask, 24);
   assert.equal(summary.yes_levels[0][1], 6180);
   assert.equal(summary.no_levels[0][1], 749);
+});
+
+test("applyOrderbookWsEvent eliminates crossed opposite-side zombie levels and tracks fractional delta_fp accurately", () => {
+  // Initial snapshot: YES bid 48c, NO bid 51c (YES ask 49c)
+  let st = applyOrderbookWsEvent(undefined, "orderbook_snapshot", {
+    yes_dollars: [["0.4800", "100.00"]],
+    no_dollars: [["0.5100", "80.00"], ["0.3800", "250.00"]],
+  });
+  // Market rallies: YES bid jumps to 61c -> must automatically wipe out stale NO bid at 51c (since 51 >= 100 - 61 = 39)
+  st = applyOrderbookWsEvent(st, "orderbook_delta", {
+    side: "yes",
+    price_dollars: "0.6100",
+    delta_fp: "45.50",
+  });
+  const sum = summarizeBookState(st);
+  assert.equal(sum.yes_bid, 61);
+  assert.equal(sum.no_bid, 38);
+  assert.equal(sum.yes_ask, 62);
+  assert.equal(sum.no_ask, 39);
+  assert.ok(sum.yes_bid! + sum.no_bid! <= 100);
+});
+
+test("KalshiClient auto-transfers funds from Shard #0 to Crypto Shard #2 and retries order on insufficient_balance", async () => {
+  const { privateKey } = crypto.generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  const origFetch = globalThis.fetch;
+  const calls: Array<{ method: string; url: string; body: any }> = [];
+  let orderAttempts = 0;
+
+  globalThis.fetch = (async (url: any, init: any) => {
+    const u = String(url);
+    const body = init?.body ? JSON.parse(init.body) : null;
+    calls.push({ method: init?.method || "GET", url: u, body });
+
+    if (u.includes("/portfolio/events/orders") && init?.method === "POST") {
+      orderAttempts++;
+      if (orderAttempts === 1) {
+        return new Response('{"error":{"code":"insufficient_balance","message":"insufficient balance"}}', { status: 400 });
+      }
+      return new Response(
+        JSON.stringify({
+          order: {
+            order_id: "ord-after-transfer",
+            client_order_id: body.client_order_id,
+            fill_count_fp: "19.00",
+            remaining_count_fp: "0.00",
+            average_fill_price: "0.6200",
+            status: "executed",
+            exchange_index: 2,
+          },
+        }),
+        { status: 201 }
+      );
+    }
+    if (u.includes("/portfolio/balance")) {
+      return new Response(
+        JSON.stringify({
+          balance: 47221,
+          portfolio_value: 0,
+          balance_breakdown: [
+            { balance: "470.2355", exchange_index: 0 },
+            { balance: "0.0000", exchange_index: 1 },
+            { balance: "1.9788", exchange_index: 2 },
+            { balance: "0.0000", exchange_index: 3 },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.includes("/portfolio/intra_exchange_instance_transfer")) {
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+    return new Response("{}", { status: 200 });
+  }) as any;
+
+  try {
+    const shards = parseKalshiShardBreakdown(
+      [
+        { balance: "470.2355", exchange_index: 0 },
+        { balance: "1.9788", exchange_index: 2 },
+      ],
+      472.21
+    );
+    assert.equal(shards[0].balance_usd, 470.2355);
+    assert.equal(shards[1].balance_usd, 1.9788);
+
+    const client = new KalshiClient("k-test", privateKey, "live");
+    const res = await client.placeOrderFast({
+      ticker: "KXDOGE15M-26NOV252200-00",
+      side: "yes",
+      action: "buy",
+      count: 19,
+      priceCents: 62,
+      orderType: "ioc",
+    });
+
+    assert.equal(res.filled, 19);
+    assert.equal(orderAttempts, 2);
+    const txCall = calls.find((c) => c.url.includes("/portfolio/intra_exchange_instance_transfer"));
+    assert.ok(txCall, "Expected automatic cross-shard transfer call");
+    assert.equal(txCall!.body.source_exchange_shard, 0);
+    assert.equal(txCall!.body.destination_exchange_shard, 2);
+    assert.ok(txCall!.body.amount >= 500_000); // >= $50 in centicents
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("formatGeminiErrorMessage surfaces Google AI Studio monthly spending cap clearly", () => {
+  const msg = formatGeminiErrorMessage(
+    new Error(
+      '{"error":{"code":429,"message":"Your project has exceeded its monthly spending cap. Please go to AI Studio at https://ai.studio/spend to manage your project spend cap.","status":"RESOURCE_EXHAUSTED"}}'
+    )
+  );
+  assert.ok(msg.includes("https://ai.studio/spend"));
+  assert.ok(msg.includes("gasto mensual"));
 });

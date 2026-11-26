@@ -79,7 +79,7 @@ export function sanitizeTelemetryPayload(value: any, depth = 0): any {
     const maxKeys = 45;
     for (let i = 0; i < Math.min(keys.length, maxKeys); i++) {
       const k = keys[i];
-      if (SENSITIVE_KEY_RE.test(k)) {
+      if (SENSITIVE_KEY_RE.test(k) && typeof value[k] !== "boolean") {
         const raw = value[k];
         out[k] = raw ? "[REDACTED]" : "";
       } else {

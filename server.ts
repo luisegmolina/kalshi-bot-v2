@@ -504,7 +504,10 @@ async function respondManualKalshiError(res: Response, e: any, userId: number, c
   const rawErrStr = e instanceof Error ? e.message : String(e || "");
   let friendlyErr = formatKalshiErrorMessage(e);
   let balanceDiag: any = null;
-  if (rawErrStr.toLowerCase().includes("insufficient_balance") || rawErrStr.toLowerCase().includes("insufficient funds")) {
+  if (
+    !rawErrStr.toLowerCase().includes("kalshi shard #") &&
+    (rawErrStr.toLowerCase().includes("insufficient_balance") || rawErrStr.toLowerCase().includes("insufficient funds"))
+  ) {
     try {
       const botInst = botManager.getBot(userId);
       const client = botInst.getClient(cfg);
@@ -606,6 +609,7 @@ app.use((req, res, next) => {
     p.endsWith(".svg") ||
     p.endsWith(".ico") ||
     p === "/manifest.json" ||
+    p === "/api/push/subscribe" ||
     p === "/api/telemetry/client" ||
     p.startsWith("/api/admin/telemetry") ||
     p.startsWith("/admin/telemetry/")
@@ -1090,6 +1094,7 @@ app.get("/admin", (req, res) => {
         <div class="flex flex-wrap items-center gap-2">
           <button type="button" onclick="copyAiFeedbackReport('latest_error')" class="px-3 py-2 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 text-xs font-bold cursor-pointer">📋 Copiar Último Error + Contexto IA</button>
           <button type="button" onclick="copyAiFeedbackReport('full_panorama')" class="px-3 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 text-xs font-bold cursor-pointer">📋 Copiar Panorama Completo IA</button>
+          <button type="button" onclick="rebalanceKalshiShardsAdmin()" class="px-3 py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-xs font-bold cursor-pointer" title="Mueve saldo entre Shard #0 (Macro/Índices) y Shard #2 (Cripto 15m)">⚖️ Equilibrar Shards Kalshi</button>
           <a href="/admin/telemetry/export.json" class="px-3 py-2 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 text-xs font-semibold">JSON</a>
           <button type="button" id="btnTeleAutoRefresh" onclick="toggleTeleAutoRefresh()" class="px-2.5 py-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/15 text-slate-200 text-xs font-mono cursor-pointer">En Vivo: ON</button>
           <button type="button" onclick="clearTelemetryNow()" class="px-2.5 py-2 rounded-lg bg-white/[0.04] hover:bg-rose-500/20 border border-white/10 text-slate-400 hover:text-rose-200 text-xs cursor-pointer">Limpiar</button>
@@ -1414,10 +1419,13 @@ app.get("/admin", (req, res) => {
           : "Sin errores registrados";
 
         const freeUsd = balDet?.balance_usd != null ? "$" + Number(balDet.balance_usd).toFixed(2) : (acct.balance_cached_usd != null ? "$" + Number(acct.balance_cached_usd).toFixed(2) : "--");
-        const portUsd = balDet?.portfolio_value_usd != null ? "Portafolio $" + Number(balDet.portfolio_value_usd).toFixed(2) : "Modo " + String(acct.mode || "--").toUpperCase();
+        const shardsArr = Array.isArray(balDet?.shards) ? balDet.shards.filter((s) => Number(s.balance_usd || 0) > 0.005) : [];
+        const shardsTxt = shardsArr.length
+          ? shardsArr.map((s) => "S#" + s.exchange_index + ":$" + Number(s.balance_usd).toFixed(2)).join(" · ")
+          : (balDet?.portfolio_value_usd != null ? "Portafolio $" + Number(balDet.portfolio_value_usd).toFixed(2) : "Modo " + String(acct.mode || "--").toUpperCase());
         const openCnt = Array.isArray(acct.open_positions) ? acct.open_positions.length : 0;
-        document.getElementById("teleStatBalance").textContent = "Libre: " + freeUsd;
-        document.getElementById("teleStatPortfolio").textContent = portUsd + " · Pos: " + openCnt;
+        document.getElementById("teleStatBalance").textContent = "Total: " + freeUsd;
+        document.getElementById("teleStatPortfolio").textContent = shardsTxt + " · Pos:" + openCnt;
 
         document.getElementById("teleStatGemini").textContent = gem.api_key_configured ? (gem.primary_model || "Activo") : "Sin API Key";
         const cdKeys = Object.entries(gem.cooldowns_remaining_sec || {});
@@ -1461,6 +1469,23 @@ app.get("/admin", (req, res) => {
         }
       } catch {
         showTeleBanner("Error de red generando reporte para IA.", true);
+      }
+    }
+
+    async function rebalanceKalshiShardsAdmin() {
+      try {
+        showTeleBanner("Equilibrando saldo entre Shards #0 (Macro) y #2 (Cripto) en Kalshi V2...");
+        const r = await fetch("/api/admin/kalshi/rebalance-shards", { method: "POST" });
+        const j = await r.json();
+        if (j.ok) {
+          showTeleBanner("✓ " + j.message);
+          loadTelemetryEvents();
+        } else {
+          showTeleBanner(j.error || "No se pudo transferir entre shards.", true);
+          loadTelemetryEvents();
+        }
+      } catch {
+        showTeleBanner("Error de red equilibrando shards.", true);
       }
     }
 
@@ -1708,6 +1733,78 @@ app.post("/api/admin/telemetry/clear", (req, res) => {
   const removed = clearTelemetryEvents();
   recordAudit(admin.id, admin.email, "ADMIN_CLEAR_TELEMETRY", "telemetry", `${removed} eventos limpiados`, clientIp(req));
   res.json({ ok: true, removed });
+});
+
+app.post("/api/admin/kalshi/rebalance-shards", async (req, res) => {
+  const admin = requireAdmin(req);
+  const cfg = getConfig(admin.id);
+  if (!hasApiKeys(cfg)) {
+    res.status(400).json({ ok: false, error: "Configura primero tus claves API de Kalshi en Ajustes." });
+    return;
+  }
+  try {
+    const b = botManager.getBot(admin.id);
+    const client = b.getClient(cfg);
+    await client.getBalance(true);
+    const shards = client.lastBalanceDetails?.shards || [];
+    const s0 = shards.find((s) => s.exchange_index === 0)?.balance_usd ?? 0;
+    const s2 = shards.find((s) => s.exchange_index === 2)?.balance_usd ?? 0;
+    const total = s0 + s2;
+    if (total < 4) {
+      res.status(400).json({ ok: false, error: `Saldo combinado en Shards #0 y #2 insuficiente ($${total.toFixed(2)}).` });
+      return;
+    }
+    const targetEach = total / 2;
+    const sourceIdx = s0 >= s2 ? 0 : 2;
+    const destIdx = sourceIdx === 0 ? 2 : 0;
+    const diffUsd = Number((Math.abs(s0 - targetEach)).toFixed(2));
+    if (diffUsd < 2) {
+      await client.setTargetShardAllocation([
+        { exchange_index: 0, percent: 50 },
+        { exchange_index: 2, percent: 50 },
+      ]);
+      res.json({
+        ok: true,
+        message: `Shards ya equilibrados (Shard #0: $${s0.toFixed(2)} · Shard #2 Cripto: $${s2.toFixed(2)}). Auto-rebalanceo 50/50 activado.`,
+        shards: client.lastBalanceDetails?.shards,
+      });
+      return;
+    }
+    const tx = await client.transferBetweenShards(sourceIdx, destIdx, diffUsd);
+    const alloc = await client.setTargetShardAllocation([
+      { exchange_index: 0, percent: 50 },
+      { exchange_index: 2, percent: 50 },
+    ]);
+    if (tx.ok) {
+      b.lastBalance = client.lastBalanceDetails?.balance_usd ?? b.lastBalance;
+      recordAudit(admin.id, admin.email, "KALSHI_SHARD_REBALANCE", `S#${sourceIdx}->S#${destIdx}`, `$${tx.transferred_usd.toFixed(2)} transferidos`, clientIp(req));
+      const newS0 = client.lastBalanceDetails?.shards?.find((s) => s.exchange_index === 0)?.balance_usd ?? 0;
+      const newS2 = client.lastBalanceDetails?.shards?.find((s) => s.exchange_index === 2)?.balance_usd ?? 0;
+      res.json({
+        ok: true,
+        transferred_usd: tx.transferred_usd,
+        auto_allocation_enabled: alloc.ok,
+        shards: client.lastBalanceDetails?.shards,
+        message: `Transferidos $${tx.transferred_usd.toFixed(2)} de Shard #${sourceIdx} a Shard #${destIdx}. Nuevo reparto: Shard #0 $${newS0.toFixed(2)} · Shard #2 (Cripto) $${newS2.toFixed(2)}.`,
+      });
+      return;
+    }
+    if (alloc.ok) {
+      res.json({
+        ok: true,
+        auto_allocation_enabled: true,
+        message: `Auto-rebalanceo 50/50 activado en Kalshi (Shard #0 y Shard #2 Cripto se igualarán en ~10 segundos).`,
+      });
+      return;
+    }
+    res.status(400).json({
+      ok: false,
+      error: `Tu API Key de Kalshi rechazó la transferencia interna (Shard #0 tiene $${s0.toFixed(2)} y Shard #2 Cripto tiene $${s2.toFixed(2)}). Activa permisos de Transferencia en tu API Key de Kalshi o ejecuta 1 compra mínima de Cripto desde la web/app oficial de Kalshi para mover saldo al Shard #2.`,
+      raw_error: tx.error || alloc.error,
+    });
+  } catch (e: any) {
+    res.status(400).json({ ok: false, error: formatKalshiErrorMessage(e), raw_error: e?.message || String(e) });
+  }
 });
 
 // ================= DASHBOARD & APIs =================
