@@ -1,4 +1,5 @@
 import type { BotConfig } from "./database.js";
+import { getKalshi15mSeriesInfo } from "./kalshiSeries.js";
 import { computeDynamicPositionSize, HARD_MAX_ORDER_USD, type SizingMode } from "./positionSizing.js";
 import { getActiveProfileRiskMult } from "./autoProfileSelector.js";
 import { calcProbGbmClassic, computeAllProbModels, normalCdf } from "./probModels.js";
@@ -21,18 +22,24 @@ export interface Candle {
 }
 
 export function assetFromSeries(seriesTicker: string): [string, string, string, string] {
-  const s = (seriesTicker || "KXBTC15M").toUpperCase();
-  if (s.includes("ETH")) return ["ETH", "ETHUSDT", "ETH-USD", "ETHUSD"];
-  if (s.includes("SOL")) return ["SOL", "SOLUSDT", "SOL-USD", "SOLUSD"];
-  if (s.includes("XRP")) return ["XRP", "XRPUSDT", "XRP-USD", "XRPUSD"];
-  return ["BTC", "BTCUSDT", "BTC-USD", "XBTUSD"];
+  const info = getKalshi15mSeriesInfo(seriesTicker);
+  return [info.asset, info.binanceSym || "", info.coinbasePair || "", info.krakenPair || ""];
 }
 
-async function fetchJsonWithTimeout(url: string, timeoutMs = 2400): Promise<any | null> {
+async function fetchJsonWithTimeout(url: string, timeoutMs = 2400, init?: RequestInit): Promise<any | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const r = await fetch(url, { signal: controller.signal, keepalive: true });
+    const r = await fetch(url, {
+      ...init,
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "Mozilla/5.0 (compatible; KalshiQuantPro/3.0)",
+        ...(init?.headers || {}),
+      },
+      signal: controller.signal,
+      keepalive: true,
+    });
     if (!r.ok) return null;
     return await r.json();
   } catch {
@@ -42,14 +49,16 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 2400): Promise<any 
   }
 }
 
-async function fetchCoinbaseSpot(asset: string): Promise<number | null> {
-  const data = await fetchJsonWithTimeout(`https://api.coinbase.com/v2/prices/${asset}-USD/spot`, 1200);
+async function fetchCoinbaseSpot(coinbasePair: string): Promise<number | null> {
+  if (!coinbasePair) return null;
+  const data = await fetchJsonWithTimeout(`https://api.coinbase.com/v2/prices/${encodeURIComponent(coinbasePair)}/spot`, 1400);
   const val = Number(data?.data?.amount);
   return Number.isFinite(val) && val > 0 ? val : null;
 }
 
 async function fetchKrakenSpot(krakenPair: string): Promise<number | null> {
-  const data = await fetchJsonWithTimeout(`https://api.kraken.com/0/public/Ticker?pair=${encodeURIComponent(krakenPair)}`, 1200);
+  if (!krakenPair) return null;
+  const data = await fetchJsonWithTimeout(`https://api.kraken.com/0/public/Ticker?pair=${encodeURIComponent(krakenPair)}`, 1400);
   const res = data?.result;
   if (res && typeof res === "object") {
     const first = Object.values(res)[0] as any;
@@ -71,6 +80,155 @@ async function fetchGeminiSpot(asset: string): Promise<number | null> {
   return Number.isFinite(val) && val > 0 ? val : null;
 }
 
+let HYPERLIQUID_MIDS_CACHE: { ts: number; data: Record<string, string> } | null = null;
+let HYPERLIQUID_MIDS_INFLIGHT: Promise<Record<string, string> | null> | null = null;
+
+async function fetchHyperliquidSpot(coin?: string): Promise<number | null> {
+  if (!coin) return null;
+  const now = Date.now();
+  let mids: Record<string, string> | null = null;
+  if (HYPERLIQUID_MIDS_CACHE && now - HYPERLIQUID_MIDS_CACHE.ts < 2000) {
+    mids = HYPERLIQUID_MIDS_CACHE.data;
+  } else {
+    if (!HYPERLIQUID_MIDS_INFLIGHT) {
+      HYPERLIQUID_MIDS_INFLIGHT = (async () => {
+        try {
+          const raw = await fetchJsonWithTimeout("https://api.hyperliquid.xyz/info", 1600, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ type: "allMids" }),
+          });
+          if (raw && typeof raw === "object") {
+            HYPERLIQUID_MIDS_CACHE = { ts: Date.now(), data: raw as Record<string, string> };
+            return raw as Record<string, string>;
+          }
+          return null;
+        } finally {
+          HYPERLIQUID_MIDS_INFLIGHT = null;
+        }
+      })();
+    }
+    mids = await HYPERLIQUID_MIDS_INFLIGHT;
+  }
+  const val = Number(mids?.[coin]);
+  return Number.isFinite(val) && val > 0 ? val : null;
+}
+
+async function fetchHyperliquidCandles1m(coin: string, limit: number): Promise<Candle[] | null> {
+  const nowMs = Date.now();
+  const startMs = nowMs - (limit + 8) * 60_000;
+  const raw = await fetchJsonWithTimeout("https://api.hyperliquid.xyz/info", 2400, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      type: "candleSnapshot",
+      req: { coin, interval: "1m", startTime: startMs, endTime: nowMs },
+    }),
+  });
+  if (!Array.isArray(raw) || raw.length < 15) return null;
+  return raw
+    .map((c: any) => ({
+      ts: Math.trunc(Number(c.t) / 1000),
+      open: Number(c.o),
+      high: Number(c.h),
+      low: Number(c.l),
+      close: Number(c.c),
+      volume: Math.max(Number(c.v || 0), 1e-6),
+    }))
+    .filter((c) => Number.isFinite(c.close) && c.close > 0)
+    .sort((a, b) => Number(a.ts || 0) - Number(b.ts || 0))
+    .slice(-limit);
+}
+
+async function fetchKrakenCandles1m(krakenPair: string, limit: number): Promise<Candle[] | null> {
+  const raw = await fetchJsonWithTimeout(
+    `https://api.kraken.com/0/public/OHLC?pair=${encodeURIComponent(krakenPair)}&interval=1`,
+    2400
+  );
+  const res = raw?.result;
+  if (!res || typeof res !== "object") return null;
+  const key = Object.keys(res).find((k) => k !== "last" && Array.isArray(res[k]));
+  if (!key || res[key].length < 15) return null;
+  return (res[key] as any[])
+    .slice(-limit)
+    .map((c: any) => ({
+      ts: Math.trunc(Number(c[0])),
+      open: Number(c[1]),
+      high: Number(c[2]),
+      low: Number(c[3]),
+      close: Number(c[4]),
+      volume: Math.max(Number(c[6] ?? c[5] ?? 0), 1e-6),
+    }))
+    .filter((c) => Number.isFinite(c.close) && c.close > 0);
+}
+
+interface YahooChartSnapshot {
+  spot: number | null;
+  candles: Candle[];
+}
+const YAHOO_CACHE = new Map<string, { ts: number; data: YahooChartSnapshot }>();
+const YAHOO_INFLIGHT = new Map<string, Promise<YahooChartSnapshot | null>>();
+
+async function fetchYahooChart1m(yahooSym: string, range = "2d"): Promise<YahooChartSnapshot | null> {
+  if (!yahooSym) return null;
+  const cacheKey = `${yahooSym}::${range}`;
+  const now = Date.now();
+  const cached = YAHOO_CACHE.get(cacheKey);
+  if (cached && now - cached.ts < 4000) {
+    return {
+      spot: cached.data.spot,
+      candles: cached.data.candles.map((c) => ({ ...c })),
+    };
+  }
+  const inflight = YAHOO_INFLIGHT.get(cacheKey);
+  if (inflight) return inflight;
+
+  const job = (async (): Promise<YahooChartSnapshot | null> => {
+    try {
+      const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSym)}?interval=1m&range=${range}`;
+      const raw = await fetchJsonWithTimeout(url, 3200);
+      const result = raw?.chart?.result?.[0];
+      if (!result) {
+        return cached && Date.now() - cached.ts < 60_000 ? cached.data : null;
+      }
+      const metaPrice = Number(result?.meta?.regularMarketPrice);
+      const spot = Number.isFinite(metaPrice) && metaPrice > 0 ? metaPrice : null;
+      const tsArr: any[] = result?.timestamp || [];
+      const q = result?.indicators?.quote?.[0] || {};
+      const opens: any[] = q.open || [];
+      const highs: any[] = q.high || [];
+      const lows: any[] = q.low || [];
+      const closes: any[] = q.close || [];
+      const vols: any[] = q.volume || [];
+      const candles: Candle[] = [];
+      for (let i = 0; i < tsArr.length; i++) {
+        const t = Math.trunc(Number(tsArr[i]));
+        const o = Number(opens[i]);
+        const h = Number(highs[i]);
+        const l = Number(lows[i]);
+        const c = Number(closes[i]);
+        if (!Number.isFinite(t) || !Number.isFinite(o) || !Number.isFinite(h) || !Number.isFinite(l) || !Number.isFinite(c) || c <= 0) {
+          continue;
+        }
+        const rawV = Number(vols[i]);
+        // Use range proxy volume when feed reports 0 volume (Forex / Treasury Yields / Cash Indices)
+        const v = Number.isFinite(rawV) && rawV > 0 ? rawV : Math.max(Math.abs(h - l), c * 0.0001, 1e-6);
+        candles.push({ ts: t, open: o, high: h, low: l, close: c, volume: v });
+      }
+      const snap: YahooChartSnapshot = { spot, candles };
+      if (candles.length > 0 || spot !== null) {
+        YAHOO_CACHE.set(cacheKey, { ts: Date.now(), data: snap });
+      }
+      return snap;
+    } finally {
+      YAHOO_INFLIGHT.delete(cacheKey);
+    }
+  })();
+
+  YAHOO_INFLIGHT.set(cacheKey, job);
+  return job;
+}
+
 function median(nums: number[]): number {
   const sorted = [...nums].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
@@ -87,8 +245,70 @@ const SPOT_INFLIGHT = new Map<string, Promise<[number | null, number]>>();
 const CANDLE_CACHE = new Map<string, CacheEntry<[string, Candle[]]>>();
 const CANDLE_INFLIGHT = new Map<string, Promise<[string, Candle[]]>>();
 
+export async function fetchCompositeSpotForSeries(seriesTicker: string): Promise<[number | null, number]> {
+  const info = getKalshi15mSeriesInfo(seriesTicker);
+  const key = `SERIES::${info.ticker}`;
+  const now = Date.now();
+  const cached = SPOT_CACHE.get(key);
+  if (cached && now - cached.ts < 2500) {
+    return cached.data;
+  }
+  const existing = SPOT_INFLIGHT.get(key);
+  if (existing) return existing;
+
+  const job = (async (): Promise<[number | null, number]> => {
+    try {
+      if (info.category === "crypto") {
+        const majorBitstamp = ["BTC", "ETH", "SOL", "XRP"].includes(info.asset);
+        const results = await Promise.all([
+          info.coinbasePair ? fetchCoinbaseSpot(info.coinbasePair) : Promise.resolve(null),
+          info.krakenPair ? fetchKrakenSpot(info.krakenPair) : Promise.resolve(null),
+          majorBitstamp ? fetchBitstampSpot(info.asset) : Promise.resolve(null),
+          majorBitstamp ? fetchGeminiSpot(info.asset) : Promise.resolve(null),
+          info.hyperliquidCoin ? fetchHyperliquidSpot(info.hyperliquidCoin) : Promise.resolve(null),
+        ]);
+        const valid = results.filter((p): p is number => typeof p === "number" && p > 0);
+        if (valid.length > 0) {
+          const res: [number | null, number] = [median(valid), valid.length];
+          SPOT_CACHE.set(key, { ts: Date.now(), data: res });
+          return res;
+        }
+      }
+
+      if (info.yahooSym) {
+        const ySnap = await fetchYahooChart1m(info.yahooSym, "2d");
+        const yPx =
+          ySnap?.spot && ySnap.spot > 0
+            ? ySnap.spot
+            : ySnap?.candles?.length
+            ? ySnap.candles[ySnap.candles.length - 1].close
+            : null;
+        if (yPx && yPx > 0) {
+          const res: [number | null, number] = [yPx, 1];
+          SPOT_CACHE.set(key, { ts: Date.now(), data: res });
+          return res;
+        }
+      }
+
+      if (cached && Date.now() - cached.ts < 45_000) return cached.data;
+      return [null, 0];
+    } finally {
+      SPOT_INFLIGHT.delete(key);
+    }
+  })();
+
+  SPOT_INFLIGHT.set(key, job);
+  return job;
+}
+
 export async function fetchCompositeUsdSpot(asset: string, krakenPair: string): Promise<[number | null, number]> {
-  const key = `${asset}::${krakenPair}`.toUpperCase();
+  const cleanAsset = String(asset || "BTC").trim().toUpperCase();
+  const matchedSeries = `KX${cleanAsset === "SPX" ? "INX" : cleanAsset === "NDX" ? "NDQ" : cleanAsset === "US10Y" ? "10YRRATE" : cleanAsset === "US30Y" ? "30YRRATE" : cleanAsset === "US5Y" ? "5YRRATE" : cleanAsset}15M`;
+  const info = getKalshi15mSeriesInfo(matchedSeries);
+  if (info.asset === cleanAsset) {
+    return fetchCompositeSpotForSeries(info.ticker);
+  }
+  const key = `${cleanAsset}::${krakenPair}`.toUpperCase();
   const now = Date.now();
   const cached = SPOT_CACHE.get(key);
   if (cached && now - cached.ts < 2500) {
@@ -100,10 +320,10 @@ export async function fetchCompositeUsdSpot(asset: string, krakenPair: string): 
   const job = (async (): Promise<[number | null, number]> => {
     try {
       const results = await Promise.all([
-        fetchCoinbaseSpot(asset),
+        fetchCoinbaseSpot(`${cleanAsset}-USD`),
         fetchKrakenSpot(krakenPair),
-        fetchBitstampSpot(asset),
-        fetchGeminiSpot(asset),
+        fetchBitstampSpot(cleanAsset),
+        fetchGeminiSpot(cleanAsset),
       ]);
       const valid = results.filter((p): p is number => typeof p === "number" && p > 0);
       if (!valid.length) {
@@ -123,9 +343,10 @@ export async function fetchCompositeUsdSpot(asset: string, krakenPair: string): 
 }
 
 export async function fetchCandles1m(seriesTicker: string, limit = 45): Promise<[string, Candle[]]> {
-  const [asset, binanceSym, coinbasePair] = assetFromSeries(seriesTicker);
+  const info = getKalshi15mSeriesInfo(seriesTicker);
+  const { asset, binanceSym, coinbasePair, krakenPair, hyperliquidCoin, yahooSym } = info;
   const safeLimit = Math.max(20, Math.min(300, Math.trunc(limit)));
-  const cacheKey = `${asset}::${safeLimit}`;
+  const cacheKey = `${info.ticker}::${safeLimit}`;
   const now = Date.now();
   const cached = CANDLE_CACHE.get(cacheKey);
   if (cached && now - cached.ts < 6000) {
@@ -139,35 +360,65 @@ export async function fetchCandles1m(seriesTicker: string, limit = 45): Promise<
 
   const job = (async (): Promise<[string, Candle[]]> => {
     try {
-      const cbRaw = await fetchJsonWithTimeout(
-        `https://api.exchange.coinbase.com/products/${coinbasePair}/candles?granularity=60`,
-        2200
-      );
-      if (Array.isArray(cbRaw) && cbRaw.length >= 20) {
-        const sorted = cbRaw.slice(0, safeLimit).sort((a: any, b: any) => Number(a[0]) - Number(b[0]));
-        const candles: Candle[] = sorted.map((c: any) => ({
-          ts: Number(c[0]),
-          low: Number(c[1]),
-          high: Number(c[2]),
-          open: Number(c[3]),
-          close: Number(c[4]),
-          volume: Number(c[5]),
-        }));
-        CANDLE_CACHE.set(cacheKey, { ts: Date.now(), data: [asset, candles] });
-        return [asset, candles];
+      if (coinbasePair) {
+        const cbRaw = await fetchJsonWithTimeout(
+          `https://api.exchange.coinbase.com/products/${encodeURIComponent(coinbasePair)}/candles?granularity=60`,
+          2200
+        );
+        if (Array.isArray(cbRaw) && cbRaw.length >= 20) {
+          const sorted = cbRaw.slice(0, safeLimit).sort((a: any, b: any) => Number(a[0]) - Number(b[0]));
+          const candles: Candle[] = sorted.map((c: any) => ({
+            ts: Number(c[0]),
+            low: Number(c[1]),
+            high: Number(c[2]),
+            open: Number(c[3]),
+            close: Number(c[4]),
+            volume: Math.max(Number(c[5] || 0), 1e-6),
+          }));
+          CANDLE_CACHE.set(cacheKey, { ts: Date.now(), data: [asset, candles] });
+          return [asset, candles];
+        }
       }
 
-      for (const url of BINANCE_ENDPOINTS) {
-        const bRaw = await fetchJsonWithTimeout(`${url}?symbol=${binanceSym}&interval=1m&limit=${safeLimit}`, 2200);
-        if (Array.isArray(bRaw) && bRaw.length >= 20) {
-          const candles: Candle[] = bRaw.map((c: any) => ({
-            ts: Math.trunc(Number(c[0]) / 1000),
-            open: Number(c[1]),
-            high: Number(c[2]),
-            low: Number(c[3]),
-            close: Number(c[4]),
-            volume: Number(c[5]),
-          }));
+      if (binanceSym) {
+        for (const url of BINANCE_ENDPOINTS) {
+          const bRaw = await fetchJsonWithTimeout(`${url}?symbol=${encodeURIComponent(binanceSym)}&interval=1m&limit=${safeLimit}`, 2200);
+          if (Array.isArray(bRaw) && bRaw.length >= 20) {
+            const candles: Candle[] = bRaw.map((c: any) => ({
+              ts: Math.trunc(Number(c[0]) / 1000),
+              open: Number(c[1]),
+              high: Number(c[2]),
+              low: Number(c[3]),
+              close: Number(c[4]),
+              volume: Math.max(Number(c[5] || 0), 1e-6),
+            }));
+            CANDLE_CACHE.set(cacheKey, { ts: Date.now(), data: [asset, candles] });
+            return [asset, candles];
+          }
+        }
+      }
+
+      if (hyperliquidCoin) {
+        const hlCandles = await fetchHyperliquidCandles1m(hyperliquidCoin, safeLimit);
+        if (hlCandles && hlCandles.length >= 20) {
+          CANDLE_CACHE.set(cacheKey, { ts: Date.now(), data: [asset, hlCandles] });
+          return [asset, hlCandles];
+        }
+      }
+
+      if (krakenPair) {
+        const krCandles = await fetchKrakenCandles1m(krakenPair, safeLimit);
+        if (krCandles && krCandles.length >= 20) {
+          CANDLE_CACHE.set(cacheKey, { ts: Date.now(), data: [asset, krCandles] });
+          return [asset, krCandles];
+        }
+      }
+
+      if (yahooSym) {
+        const yRange = safeLimit > 180 ? "5d" : "2d";
+        const ySnap = await fetchYahooChart1m(yahooSym, yRange);
+        if (ySnap && ySnap.candles.length >= 15) {
+          const candles = ySnap.candles.slice(-safeLimit);
           CANDLE_CACHE.set(cacheKey, { ts: Date.now(), data: [asset, candles] });
           return [asset, candles];
         }
@@ -177,7 +428,7 @@ export async function fetchCandles1m(seriesTicker: string, limit = 45): Promise<
         return cached.data;
       }
 
-      throw new Error(`No se pudieron obtener velas 1m para ${asset} desde Coinbase/Binance.`);
+      throw new Error(`No se pudieron obtener velas 1m para ${asset} (${info.ticker}).`);
     } finally {
       CANDLE_INFLIGHT.delete(cacheKey);
     }
@@ -433,10 +684,11 @@ export async function analyzeMarket(params: {
     open_position = null,
   } = params;
 
-  const [asset, , , krakenPair] = assetFromSeries(series_ticker);
+  const seriesInfo = getKalshi15mSeriesInfo(series_ticker);
+  const asset = seriesInfo.asset;
   const [[, candles], [compositePrice, sourcesCount]] = await Promise.all([
-    fetchCandles1m(series_ticker, 60),
-    fetchCompositeUsdSpot(asset, krakenPair),
+    fetchCandles1m(seriesInfo.ticker, 60),
+    fetchCompositeSpotForSeries(seriesInfo.ticker),
   ]);
 
   if (compositePrice && compositePrice > 0) {
@@ -498,22 +750,27 @@ export async function analyzeMarket(params: {
   const edgeNo = effNoPx ? roundTo(fairNoCents - effNoPx - feeNo, 1) : 0;
 
   const emaGapPct = ema15 ? ((ema5 - ema15) / ema15) * 100 : 0;
+  const atrScale = seriesInfo.atrScale || 1.0;
+  const effMinAtr = Number(cfg.min_atr_pct ?? 0.04) * atrScale;
+  const rawMaxAtr = Number(cfg.max_atr_pct ?? 0.35);
+  const effMaxAtr = rawMaxAtr > 0 ? rawMaxAtr * Math.max(atrScale, 0.5) : 0;
+
   let regime = "RANGO LATERAL";
-  if (Math.abs(emaGapPct) >= 0.08 || Math.abs(chg15m) >= 0.35) {
+  if (Math.abs(emaGapPct) >= 0.08 * atrScale || Math.abs(chg15m) >= 0.35 * atrScale) {
     regime = emaGapPct > 0 ? "TENDENCIA ALCISTA" : "TENDENCIA BAJISTA";
-  } else if (atrPct < Number(cfg.min_atr_pct ?? 0.04)) {
+  } else if (atrPct < effMinAtr) {
     regime = "MERCADO MUERTO";
   }
 
   const [phTp, phSl, phLbl] = phaseTpSl(cfg, minutes_left);
+  const pDecSeries = seriesInfo.priceDecimals ?? (price < 10 ? 4 : 2);
 
   if (!target_price) {
-    const pDec0 = price < 10 ? 4 : 2;
     return {
       asset,
-      price: roundTo(price, pDec0),
-      ema5: roundTo(ema5, pDec0),
-      ema15: roundTo(ema15, pDec0),
+      price: roundTo(price, pDecSeries),
+      ema5: roundTo(ema5, pDecSeries),
+      ema15: roundTo(ema15, pDecSeries),
       rsi: roundTo(rsi, 1),
       chg_3m_pct: roundTo(chg3m, 2),
       chg_15m_pct: roundTo(chg15m, 2),
@@ -531,7 +788,7 @@ export async function analyzeMarket(params: {
       edge_no_cents: 0.0,
       atr_pct: roundTo(atrPct, 3),
       bb_pos: roundTo(bbPos, 1),
-      vwap: roundTo(vwap, pDec0),
+      vwap: roundTo(vwap, pDecSeries),
       vol_ratio: roundTo(volRatio, 2),
       regime,
       confluence_score: 0,
@@ -554,8 +811,8 @@ export async function analyzeMarket(params: {
   const rsiOs = Number(cfg.rsi_oversold ?? 28);
   const minEdge = Number(cfg.min_edge_cents ?? 5);
   const maxSpread = Math.trunc(Number(cfg.max_spread_cents ?? 6));
-  const minAtr = Number(cfg.min_atr_pct ?? 0.04);
-  const maxAtr = Number(cfg.max_atr_pct ?? 0.35);
+  const minAtr = effMinAtr;
+  const maxAtr = effMaxAtr;
 
   const aboveStrike = price >= target_price;
   const yesWinningStrike = yes_is_above === false ? !aboveStrike : aboveStrike;
@@ -828,10 +1085,10 @@ export async function analyzeMarket(params: {
         proScore += 1;
         reasonsHit.push("Bajo VWAP/EMA");
       }
-      if (bestSide === "yes" && (rsi <= rsiOs || bbPos <= 18 || (regime === "TENDENCIA ALCISTA" && chg3m > 0.05))) {
+      if (bestSide === "yes" && (rsi <= rsiOs || bbPos <= 18 || (regime === "TENDENCIA ALCISTA" && chg3m > 0.05 && bbPos < 88 && rsi < 68))) {
         proScore += 1;
         reasonsHit.push(`RSI ${rsi.toFixed(1)}/BB ${bbPos.toFixed(0)}%`);
-      } else if (bestSide === "no" && (rsi >= rsiOb || bbPos >= 82 || (regime === "TENDENCIA BAJISTA" && chg3m < -0.05))) {
+      } else if (bestSide === "no" && (rsi >= rsiOb || bbPos >= 82 || (regime === "TENDENCIA BAJISTA" && chg3m < -0.05 && bbPos > 12 && rsi > 32))) {
         proScore += 1;
         reasonsHit.push(`RSI ${rsi.toFixed(1)}/BB ${bbPos.toFixed(0)}%`);
       }
@@ -840,13 +1097,14 @@ export async function analyzeMarket(params: {
         reasonsHit.push(`Vol ${volRatio.toFixed(1)}x`);
       }
 
-      let effectiveMinEdge = minEdge;
+      let effectiveMinEdge = regime === "RANGO LATERAL" ? minEdge + 1.5 : minEdge;
+      const minRequiredScore = regime === "RANGO LATERAL" ? 4 : 3;
       if (ctx60m.bias === bestSide) {
         proScore = Math.min(5, proScore + 1);
         reasonsHit.push(`Macro60m ${ctx60m.label}`);
       } else if ((ctx60m.bias === "yes" || ctx60m.bias === "no") && ctx60m.bias !== bestSide) {
         proScore = Math.max(0, proScore - 1);
-        effectiveMinEdge = minEdge + 2.0;
+        effectiveMinEdge = minEdge + 2.5;
         reasonsHit.push("Contra-Macro60m (-1)");
       }
       confluenceScore = Math.min(6, Math.max(liveConfluence, proScore));
@@ -854,9 +1112,9 @@ export async function analyzeMarket(params: {
       if (bestSpread > maxSpread && bestSpread > 0) {
         reason = `Spread demasiado alto (${bestSpread}¢ > ${maxSpread}¢). Evitando sobreprecio.`;
       } else if (bestEdge < effectiveMinEdge) {
-        reason = `Sin ventaja +EV suficiente (YES ${edgeYes >= 0 ? "+" : ""}${edgeYes.toFixed(1)}¢ / NO ${edgeNo >= 0 ? "+" : ""}${edgeNo.toFixed(1)}¢ < +${effectiveMinEdge.toFixed(0)}¢). Régimen: ${regime}.`;
-      } else if (proScore < 3) {
-        reason = `Confluencia insuficiente (${proScore}/5) para ${bestSide.toUpperCase()} (+EV ${bestEdge >= 0 ? "+" : ""}${bestEdge.toFixed(1)}¢, Régimen: ${regime}).`;
+        reason = `Sin ventaja +EV suficiente (YES ${edgeYes >= 0 ? "+" : ""}${edgeYes.toFixed(1)}¢ / NO ${edgeNo >= 0 ? "+" : ""}${edgeNo.toFixed(1)}¢ < +${effectiveMinEdge.toFixed(1)}¢). Régimen: ${regime}.`;
+      } else if (proScore < minRequiredScore) {
+        reason = `Confluencia insuficiente (${proScore}/${minRequiredScore} req) para ${bestSide.toUpperCase()} (+EV ${bestEdge >= 0 ? "+" : ""}${bestEdge.toFixed(1)}¢, Régimen: ${regime}).`;
       } else {
         decision = bestSide;
         chosenProb = bestProb;
@@ -1076,6 +1334,45 @@ export async function analyzeMarket(params: {
     reason = `Volatilidad extrema (ATR=${atrPct.toFixed(3)}% > ${maxAtr.toFixed(3)}%). Pausando entrada en vela brusca.`;
   }
 
+  // Universal Winning Discipline Guards (calibrated on real LIVE Kalshi 15m trade telemetry):
+  if (
+    (decision === "yes" || decision === "no") &&
+    strategy !== "manual" &&
+    strategy !== "copilot_manual" &&
+    strategy !== "endgame_safe"
+  ) {
+    // 1. Anti-Exhaustion Guard: never chase YES into top Bollinger exhaustion or NO into bottom Bollinger exhaustion
+    if (strategy !== "chop_reversion" && strategy !== "auto_reversion") {
+      if (decision === "yes" && ((bbPos >= 93 && rsi >= 64) || rsi >= 76)) {
+        decision = "wait";
+        reason = `Filtro anti-agotamiento: evitando comprar YES en techo de banda (BB=${bbPos.toFixed(0)}%, RSI=${rsi.toFixed(1)}).`;
+      } else if (decision === "no" && ((bbPos <= 7 && rsi <= 36) || rsi <= 24)) {
+        decision = "wait";
+        reason = `Filtro anti-agotamiento: evitando comprar NO en piso de banda (BB=${bbPos.toFixed(0)}%, RSI=${rsi.toFixed(1)}).`;
+      }
+    }
+
+    // 2. Late-Round (<6.0m) Strike Consolidation Guard: never buy the losing side of the strike in the final 6 minutes
+    if ((decision === "yes" || decision === "no") && minutes_left < 6.0 && target_price && yes_is_above !== null) {
+      const onWinNow = decision === "yes" ? yesWinningStrike : !yesWinningStrike;
+      if (!onWinNow) {
+        decision = "wait";
+        reason = `Protección cierre (<6m, quedan ${minutes_left.toFixed(1)}m): bloqueada compra en lado perdedor del strike (${decision.toUpperCase()}).`;
+      }
+    }
+
+    // 3. Phantom Basis / Longshot Mirage Guard: reject unrealistic model-vs-book gaps (>26c non-crypto, >34c crypto) on cheap asks (<40c)
+    if ((decision === "yes" || decision === "no") && chosenAsk !== null) {
+      const selEdgeCheck = decision === "yes" ? edgeYes : edgeNo;
+      const selSpreadCheck = decision === "yes" ? spreadYes : spreadNo;
+      const maxBelievableEdge = seriesInfo.category === "crypto" ? 34 : 25;
+      if (selEdgeCheck > maxBelievableEdge && chosenAsk < 42 && selSpreadCheck <= 6) {
+        decision = "wait";
+        reason = `Filtro anti-espejismo (+${selEdgeCheck.toFixed(1)}¢ vs Ask ${chosenAsk}¢): posible desfase spot/strike frente al libro real de Kalshi.`;
+      }
+    }
+  }
+
   if ((decision === "yes" || decision === "no") && chosenAsk !== null) {
     const selectedEdge = decision === "yes" ? edgeYes : edgeNo;
     if (strategy !== "manual" && selectedEdge < minEdge) {
@@ -1100,6 +1397,18 @@ export async function analyzeMarket(params: {
   if (!target_price || target_price <= 0 || yes_is_above === null) {
     decision = "wait";
     reason = "Strike o dirección YES (above/below) no verificable; se bloquea la entrada por seguridad.";
+  } else if (price > 0) {
+    // Basis Sanity Guard: protects non-crypto / spot-vs-strike references if feed ever diverges abnormally from Kalshi's book
+    const basisDiffPct = Math.abs(price - target_price) / target_price;
+    const mktMidYes =
+      yes_ask !== null && yes_bid !== null ? (yes_ask + yes_bid) / 2 : yes_ask ?? yes_bid ?? null;
+    const spotSaysYes = yes_is_above === false ? price < target_price : price > target_price;
+    const bookStronglyDisagrees =
+      mktMidYes !== null && ((spotSaysYes && mktMidYes <= 26) || (!spotSaysYes && mktMidYes >= 74));
+    if (basisDiffPct > seriesInfo.maxBasisPct && (bookStronglyDisagrees || basisDiffPct > seriesInfo.maxBasisPct * 2.5)) {
+      decision = "wait";
+      reason = `Protección anti-desfase de referencia (${seriesInfo.shortLabel} spot vs strike difiere ${(basisDiffPct * 100).toFixed(2)}%): entrada pausada por seguridad.`;
+    }
   }
   if (decision === "yes" && (yes_ask === null || yes_ask < 1 || yes_ask > 99)) {
     decision = "wait";
@@ -1162,8 +1471,13 @@ export async function analyzeMarket(params: {
     reason = `Kelly fraccional sugiere 0 contratos para este margen (${reason})`;
   }
 
-  const srcTag = sourcesCount > 0 ? ` [BRTI ${sourcesCount}/4 USD]` : "";
-  const pDec = price < 10 ? 4 : 2;
+  const srcTag =
+    sourcesCount > 1
+      ? ` [Ref ${sourcesCount} fuentes]`
+      : sourcesCount === 1
+      ? ` [Ref ${seriesInfo.category === "crypto" ? "Spot" : "Live"}]`
+      : "";
+  const pDec = pDecSeries;
 
   return {
     asset,

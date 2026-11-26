@@ -45,8 +45,10 @@ test("validateBotConfigInput accepts valid configuration", () => {
 });
 
 test("validateBotConfigInput rejects invalid series_ticker", () => {
-  const err = validateBotConfigInput(validInput({ series_ticker: "KXDOGE15M" }));
-  assert.ok(err && err.includes("Serie 15m inválida"));
+  const errRace = validateBotConfigInput(validInput({ series_ticker: "KXCRYPTOLEAD15M" }));
+  assert.ok(errRace && errRace.includes("Serie 15m inválida"));
+  const errBad = validateBotConfigInput(validInput({ series_ticker: "KXFAKE99M" }));
+  assert.ok(errBad && errBad.includes("Serie 15m inválida"));
 });
 
 test("validateBotConfigInput rejects inverted ATR bounds when max_atr_pct > 0", () => {

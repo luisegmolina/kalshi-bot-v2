@@ -1,6 +1,6 @@
 import { getLocalDateInfo, type BotConfig } from "./database.js";
+import { getKalshi15mSeriesInfo } from "./kalshiSeries.js";
 import {
-  assetFromSeries,
   atrPctCalc,
   bollingerCalc,
   computeKellyContracts,
@@ -41,11 +41,19 @@ function takerFeeUsd(priceCents: number, contracts: number): number {
   return Number((0.07 * p * (1 - p) * contracts).toFixed(4));
 }
 
-async function fetchJson(url: string, timeoutMs = 8000): Promise<any | null> {
+async function fetchJson(url: string, timeoutMs = 8000, init?: RequestInit): Promise<any | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const r = await fetch(url, { signal: controller.signal });
+    const r = await fetch(url, {
+      ...init,
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "Mozilla/5.0 (compatible; KalshiQuantPro/3.0)",
+        ...(init?.headers || {}),
+      },
+      signal: controller.signal,
+    });
     if (!r.ok) return null;
     return await r.json();
   } catch {
@@ -57,39 +65,44 @@ async function fetchJson(url: string, timeoutMs = 8000): Promise<any | null> {
 
 export async function fetchHistory1m(seriesTicker: string, hours = 24): Promise<[string, HistCandle[]]> {
   const hrs = Math.max(4, Math.min(48, Math.trunc(hours || 24)));
-  const [asset, binanceSym, coinbasePair, krakenPair] = assetFromSeries(seriesTicker);
+  const info = getKalshi15mSeriesInfo(seriesTicker);
+  const { asset, binanceSym, coinbasePair, krakenPair, hyperliquidCoin, yahooSym } = info;
   const totalMins = (hrs + 2) * 60;
   const endMs = Math.floor(Date.now() / 60_000) * 60_000;
   const startLimitMs = endMs - totalMins * 60_000;
   const byTs = new Map<number, HistCandle>();
 
-  let curEndMs = endMs;
-  while (curEndMs > startLimitMs) {
-    const curStartMs = Math.max(startLimitMs, curEndMs - 295 * 60_000);
-    const qs = new URLSearchParams({
-      granularity: "60",
-      start: new Date(curStartMs).toISOString(),
-      end: new Date(curEndMs).toISOString(),
-    }).toString();
-    const rows = await fetchJson(`${COINBASE_CANDLES_URL.replace("{pair}", coinbasePair)}?${qs}`);
-    if (Array.isArray(rows)) {
-      for (const c of rows) {
-        const ts = Math.trunc(Number(c[0]));
-        byTs.set(ts, {
-          ts,
-          low: Number(c[1]),
-          high: Number(c[2]),
-          open: Number(c[3]),
-          close: Number(c[4]),
-          volume: Number(c[5]),
-        });
+  if (coinbasePair) {
+    let curEndMs = endMs;
+    while (curEndMs > startLimitMs) {
+      const curStartMs = Math.max(startLimitMs, curEndMs - 295 * 60_000);
+      const qs = new URLSearchParams({
+        granularity: "60",
+        start: new Date(curStartMs).toISOString(),
+        end: new Date(curEndMs).toISOString(),
+      }).toString();
+      const rows = await fetchJson(`${COINBASE_CANDLES_URL.replace("{pair}", encodeURIComponent(coinbasePair))}?${qs}`);
+      if (Array.isArray(rows)) {
+        for (const c of rows) {
+          const ts = Math.trunc(Number(c[0]));
+          byTs.set(ts, {
+            ts,
+            low: Number(c[1]),
+            high: Number(c[2]),
+            open: Number(c[3]),
+            close: Number(c[4]),
+            volume: Math.max(Number(c[5] || 0), 1e-6),
+          });
+        }
+      } else {
+        break;
       }
+      curEndMs = curStartMs;
+      await new Promise((r) => setTimeout(r, 80));
     }
-    curEndMs = curStartMs;
-    await new Promise((r) => setTimeout(r, 100));
   }
 
-  if (byTs.size < hrs * 50) {
+  if (byTs.size < hrs * 50 && binanceSym) {
     for (const url of BINANCE_ENDPOINTS) {
       byTs.clear();
       let curMs = startLimitMs;
@@ -111,13 +124,39 @@ export async function fetchHistory1m(seriesTicker: string, hours = 24): Promise<
             high: Number(c[2]),
             low: Number(c[3]),
             close: Number(c[4]),
-            volume: Number(c[5]),
+            volume: Math.max(Number(c[5] || 0), 1e-6),
           });
         }
         curMs = Number(rows[rows.length - 1][0]) + 60_000;
         if (rows.length < 1000) break;
       }
       if (byTs.size >= hrs * 50) break;
+    }
+  }
+
+  if (byTs.size < 240 && hyperliquidCoin) {
+    const hlRows = await fetchJson("https://api.hyperliquid.xyz/info", 6000, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "candleSnapshot",
+        req: { coin: hyperliquidCoin, interval: "1m", startTime: startLimitMs, endTime: endMs },
+      }),
+    });
+    if (Array.isArray(hlRows)) {
+      for (const c of hlRows) {
+        const ts = Math.trunc(Number(c.t) / 1000);
+        if (ts > 0 && Number(c.c) > 0) {
+          byTs.set(ts, {
+            ts,
+            open: Number(c.o),
+            high: Number(c.h),
+            low: Number(c.l),
+            close: Number(c.c),
+            volume: Math.max(Number(c.v || 0), 1e-6),
+          });
+        }
+      }
     }
   }
 
@@ -137,11 +176,39 @@ export async function fetchHistory1m(seriesTicker: string, hours = 24): Promise<
               high: Number(c[2]),
               low: Number(c[3]),
               close: Number(c[4]),
-              volume: Number(c[6] ?? c[5] ?? 0),
+              volume: Math.max(Number(c[6] ?? c[5] ?? 0), 1e-6),
             });
           }
         }
       }
+    }
+  }
+
+  if (byTs.size < 180 && yahooSym) {
+    const yRaw = await fetchJson(
+      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSym)}?interval=1m&range=5d`,
+      7000
+    );
+    const yRes = yRaw?.chart?.result?.[0];
+    const tsArr: any[] = yRes?.timestamp || [];
+    const q = yRes?.indicators?.quote?.[0] || {};
+    const yCandles: HistCandle[] = [];
+    for (let i = 0; i < tsArr.length; i++) {
+      const ts = Math.trunc(Number(tsArr[i]));
+      const o = Number(q.open?.[i]);
+      const h = Number(q.high?.[i]);
+      const l = Number(q.low?.[i]);
+      const c = Number(q.close?.[i]);
+      if (!Number.isFinite(ts) || !Number.isFinite(o) || !Number.isFinite(h) || !Number.isFinite(l) || !Number.isFinite(c) || c <= 0) {
+        continue;
+      }
+      const rawV = Number(q.volume?.[i]);
+      const v = Number.isFinite(rawV) && rawV > 0 ? rawV : Math.max(Math.abs(h - l), c * 0.0001, 1e-6);
+      yCandles.push({ ts, open: o, high: h, low: l, close: c, volume: v });
+    }
+    // Keep the most recent `totalMins` active trading minutes so non-24/7 markets (Indices/Commodities/Forex) work even on weekends
+    for (const yc of yCandles.slice(-totalMins)) {
+      byTs.set(yc.ts, yc);
     }
   }
 
@@ -237,11 +304,17 @@ function evaluateSignalSync(
     (fairNoC - effNoPx - (useMakerEdge && spreadNo >= 2 ? kalshiMakerFeeCents(effNoPx) : kalshiTakerFeeCents(effNoPx))).toFixed(1)
   );
 
+  const seriesInfo = getKalshi15mSeriesInfo(cfg.series_ticker || "KXBTC15M");
+  const atrScale = seriesInfo.atrScale || 1.0;
+  const effMinAtr = Number(cfg.min_atr_pct ?? 0.04) * atrScale;
+  const rawMaxAtr = Number(cfg.max_atr_pct ?? 0.35);
+  const effMaxAtr = rawMaxAtr > 0 ? rawMaxAtr * Math.max(atrScale, 0.5) : 0;
+
   const emaGapPct = ema15 ? ((ema5 - ema15) / ema15) * 100 : 0;
   let regime = "RANGO LATERAL";
-  if (Math.abs(emaGapPct) >= 0.08 || Math.abs(chg15m) >= 0.35) {
+  if (Math.abs(emaGapPct) >= 0.08 * atrScale || Math.abs(chg15m) >= 0.35 * atrScale) {
     regime = emaGapPct > 0 ? "TENDENCIA ALCISTA" : "TENDENCIA BAJISTA";
-  } else if (atrPct < Number(cfg.min_atr_pct ?? 0.04)) {
+  } else if (atrPct < effMinAtr) {
     regime = "MERCADO MUERTO";
   }
 
@@ -251,8 +324,8 @@ function evaluateSignalSync(
   const rsiOs = Number(cfg.rsi_oversold ?? 28);
   const minEdge = Number(cfg.min_edge_cents ?? 5);
   const maxSpread = Math.trunc(Number(cfg.max_spread_cents ?? 6));
-  const minAtr = Number(cfg.min_atr_pct ?? 0.04);
-  const maxAtr = Number(cfg.max_atr_pct ?? 0.35);
+  const minAtr = effMinAtr;
+  const maxAtr = effMaxAtr;
 
   let decision: "yes" | "no" | "wait" = "wait";
   let chosenProb = 0.5;
@@ -393,6 +466,21 @@ function evaluateSignalSync(
     }
   }
 
+  if ((decision === "yes" || decision === "no") && strategy !== "endgame_safe") {
+    if (strategy !== "chop_reversion" && strategy !== "auto_reversion") {
+      if (decision === "yes" && ((bbPos >= 93 && rsi >= 64) || rsi >= 76)) {
+        decision = "wait";
+      } else if (decision === "no" && ((bbPos <= 7 && rsi <= 36) || rsi <= 24)) {
+        decision = "wait";
+      }
+    }
+    if ((decision === "yes" || decision === "no") && minutesLeft < 6.0) {
+      const onWinNow = decision === "yes" ? price >= targetPrice : price < targetPrice;
+      if (!onWinNow) {
+        decision = "wait";
+      }
+    }
+  }
   if ((decision === "yes" || decision === "no") && maxAtr > 0 && atrPct > maxAtr) {
     decision = "wait";
   }
@@ -743,7 +831,7 @@ export async function runPresetsBacktest(
   // - usdPerTrade === -1 => use user's real active Capital Scale & balance
   // - usdPerTrade > 0    => simulate explicit USD ticket per trade ($25 .. $25,000) with matching bankroll & daily caps
   // - else               => fixed contracts mode
-  let baseSimCfg: Partial<BotConfig> = { ...userCfg };
+  let baseSimCfg: Partial<BotConfig> = { ...userCfg, series_ticker: seriesTicker.toUpperCase() };
   let simFixedContracts = fixedContracts;
   let simStartBalance = Math.max(100, Number(liveBalanceUsd || 0));
 

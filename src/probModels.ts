@@ -394,7 +394,8 @@ export function computeAllProbModels(inputs: ProbModelInputs): ProbModelResult {
 
   let ensembleRaw = wGbm * gbm + wPark * parkDrift + wStu * stuT + wOu * ouRev;
 
-  // Light Bayesian log-odds shrinkage toward Kalshi liquid orderbook mid (strictly two-sided non-extreme quotes)
+  // Bayesian log-odds shrinkage toward Kalshi liquid orderbook mid:
+  // When Kalshi has a tight two-sided book and raw model diverges >22c, anchor more strongly to prevent futures/spot basis mirages
   if (
     impliedMidYes !== null &&
     inputs.yesAsk != null &&
@@ -403,8 +404,12 @@ export function computeAllProbModels(inputs: ProbModelInputs): ProbModelResult {
     inputs.yesAsk <= 98
   ) {
     const spread = Math.max(0, inputs.yesAsk - inputs.yesBid);
-    if (spread <= 6) {
-      const bookWeight = spread <= 2 ? 0.14 : spread <= 4 ? 0.10 : 0.06;
+    if (spread <= 8) {
+      const rawGap = Math.abs(ensembleRaw - impliedMidYes);
+      let bookWeight = spread <= 2 ? 0.22 : spread <= 4 ? 0.16 : 0.10;
+      if (rawGap > 0.22 && spread <= 5) {
+        bookWeight = Math.min(0.55, bookWeight + (rawGap - 0.22) * 0.85);
+      }
       const logitModel = Math.log(clampProb(ensembleRaw) / (1 - clampProb(ensembleRaw)));
       const logitBook = Math.log(impliedMidYes / (1 - impliedMidYes));
       const postLogit = (1 - bookWeight) * logitModel + bookWeight * logitBook;

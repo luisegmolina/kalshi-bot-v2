@@ -26,7 +26,15 @@ import {
   type OpenPosition,
 } from "./database.js";
 import { KalshiClient, formatKalshiErrorMessage } from "./kalshiClient.js";
-import { analyzeMarket } from "./marketAnalyzer.js";
+import {
+  ALL_KALSHI_15M_TICKERS,
+  getKalshi15mSeriesInfo,
+  HARD_MAX_SIMULTANEOUS_POSITIONS,
+  isSupported15mMarketTicker,
+  mapWithConcurrency,
+  normalizeEnabledSeries,
+} from "./kalshiSeries.js";
+import { analyzeMarket, kalshiTakerFeeCents } from "./marketAnalyzer.js";
 import { calcExitProtectionLevels } from "./presets.js";
 import {
   detectActivePresetKey,
@@ -75,12 +83,17 @@ function parseIsoMs(ts?: string | null): number | null {
 export function extractTargetPrice(market: any): number | null {
   for (const key of ["floor_strike", "cap_strike", "strike_price"]) {
     const val = market?.[key];
-    if (val !== undefined && val !== null) {
+    if (val !== undefined && val !== null && String(val).trim() !== "") {
       const n = Number(val);
       if (Number.isFinite(n)) return n;
     }
   }
   const text = `${market?.title || ""} ${market?.subtitle || ""} ${market?.yes_sub_title || ""}`;
+  const mTarget = text.match(/Target\s+(?:price|yield|level|rate)\s*:\s*\$?([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?)/i);
+  if (mTarget) {
+    const n = Number(mTarget[1].replace(/,/g, ""));
+    if (Number.isFinite(n)) return n;
+  }
   const m = text.match(/\$([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]+)?)/);
   if (m) {
     const n = Number(m[1].replace(/,/g, ""));
@@ -136,6 +149,9 @@ export function parseFillPriceCents(avgRaw: any, side: string, fallback: number)
 export interface MultiScanItem {
   series: string;
   asset: string;
+  label?: string;
+  category?: string;
+  status?: "open" | "closed";
   ticker: string;
   minutes_left: number;
   yes_ask: number | null;
@@ -150,7 +166,13 @@ export interface MultiScanItem {
   has_open_position?: boolean;
 }
 
-const ALL_CRYPTO_15M_SERIES = ["KXBTC15M", "KXETH15M", "KXSOL15M", "KXXRP15M"] as const;
+export interface TickerQuoteSnapshot {
+  yes_bid: number | null;
+  no_bid: number | null;
+  yes_ask: number | null;
+  no_ask: number | null;
+  updated_ms: number;
+}
 
 export class TradingBot {
   userId: number;
@@ -169,7 +191,11 @@ export class TradingBot {
   lastAutoProfileDecision: AutoProfileSelectionResult | null = null;
   private lastAutoProfileSwitchTs = 0;
   lastMarketData: any = {};
+  quotesByTicker: Record<string, TickerQuoteSnapshot> = {};
   openPositions: Record<string, OpenPosition> = {};
+  private settledOrClosedTickers = new Map<string, number>();
+  private lowBalanceCooldownUntil = 0;
+  private lastLowBalanceLogMs = 0;
   private lastCloseTs: Record<string, number> = {};
   lastSettlementSync = 0;
   private lastPosSync: Record<string, number> = {};
@@ -228,13 +254,37 @@ export class TradingBot {
     }
   }
 
+  recordTickerQuote(
+    ticker: string,
+    yesBid: number | null,
+    noBid: number | null,
+    yesAsk: number | null = null,
+    noAsk: number | null = null
+  ): void {
+    if (!ticker) return;
+    const prev = this.quotesByTicker[ticker];
+    this.quotesByTicker[ticker] = {
+      yes_bid: yesBid ?? prev?.yes_bid ?? null,
+      no_bid: noBid ?? prev?.no_bid ?? null,
+      yes_ask: yesAsk ?? (noBid !== null ? 100 - noBid : prev?.yes_ask ?? null),
+      no_ask: noAsk ?? (yesBid !== null ? 100 - yesBid : prev?.no_ask ?? null),
+      updated_ms: Date.now(),
+    };
+  }
+
   async getActiveMarketFast(client: KalshiClient, series: string, force = false): Promise<any | null> {
     const sUp = String(series || "KXBTC15M").trim().toUpperCase();
     const nowMs = Date.now();
-    // 15m round market ticker stays constant until close; cache up to 30s per series when >15s remain
     const cachedEntry = this.activeMarketsBySeries.get(sUp);
-    if (!force && cachedEntry && nowMs - cachedEntry.ts < 30_000 && cachedEntry.closeMs > nowMs + 15_000) {
-      return cachedEntry.market;
+    if (!force && cachedEntry) {
+      // Negative cache for closed/out-of-hours markets (45s TTL) so closed markets cost ~0 Kalshi HTTP calls
+      if (cachedEntry.market === null && nowMs - cachedEntry.ts < 45_000) {
+        return null;
+      }
+      // Active 15m round market ticker stays constant until close; cache up to 30s per series when >15s remain
+      if (cachedEntry.market !== null && nowMs - cachedEntry.ts < 30_000 && cachedEntry.closeMs > nowMs + 15_000) {
+        return cachedEntry.market;
+      }
     }
     const markets = await client.getOpenMarkets(sUp);
     const cands: Array<[number, any]> = [];
@@ -243,14 +293,16 @@ export class TradingBot {
       if (cMs && cMs > nowMs) cands.push([cMs, m]);
     }
     if (!cands.length) {
-      this.activeMarketsBySeries.delete(sUp);
+      this.activeMarketsBySeries.set(sUp, { ts: nowMs, market: null, closeMs: 0 });
       if (this.activeMarketCache?.series === sUp) this.activeMarketCache = null;
       return null;
     }
     cands.sort((a, b) => a[0] - b[0]);
     const [closeMs, market] = cands[0];
     this.activeMarketsBySeries.set(sUp, { ts: nowMs, market, closeMs });
-    this.activeMarketCache = { series: sUp, ts: nowMs, market, closeMs };
+    if (!this.activeMarketCache || this.activeMarketCache.series === sUp) {
+      this.activeMarketCache = { series: sUp, ts: nowMs, market, closeMs };
+    }
     return market;
   }
 
@@ -556,6 +608,7 @@ export class TradingBot {
       const st = String(mobj.status || "").toLowerCase();
       const realCnt = realCntRes.status === "fulfilled" ? realCntRes.value : null;
       if (["closed", "settled", "finalized", "determined"].includes(st) || realCnt === 0) {
+        this.settledOrClosedTickers.set(ticker, Date.now());
         delete this.openPositions[ticker];
         deletePosition(cfg.mode, ticker, this.userId);
         this.lastCloseTs[ticker] = Date.now() / 1000;
@@ -670,8 +723,14 @@ export class TradingBot {
     if (!extList) return false;
 
     const seriesUp = (cfg.series_ticker || "KXBTC15M").trim().toUpperCase();
-    const allowedPrefixes = ["KXBTC15M", "KXETH15M", "KXSOL15M", "KXXRP15M", seriesUp];
-    const diff = reconcileKalshiPositions(this.openPositions, extList, allowedPrefixes);
+    const allowedPrefixes = Array.from(new Set([...ALL_KALSHI_15M_TICKERS, seriesUp]));
+    const nowMsSync = Date.now();
+    // Filter out already-closed/settling tickers so Kalshi's 30s post-expiry settlement window never ping-pongs
+    const activeExtList = extList.filter((rp) => {
+      const closedAt = this.settledOrClosedTickers.get(String(rp.ticker || "").trim());
+      return !(closedAt && nowMsSync - closedAt < 30 * 60_000);
+    });
+    const diff = reconcileKalshiPositions(this.openPositions, activeExtList, allowedPrefixes);
     let changed = false;
 
     // 1. Immediately clear positions closed manually on Kalshi (or filled via TP Maker)
@@ -784,10 +843,9 @@ export class TradingBot {
     }
 
     const series = (cfg.series_ticker || "KXBTC15M").toUpperCase();
-    const allowedPrefixes = ["KXBTC15M", "KXETH15M", "KXSOL15M", "KXXRP15M", series];
     const [fillsRes, settlesRes] = await Promise.allSettled([
-      client.getFills(60),
-      client.getSettlements(30),
+      client.getFills(80),
+      client.getSettlements(50),
     ]);
     const fills = fillsRes.status === "fulfilled" ? fillsRes.value : [];
     const settlements = settlesRes.status === "fulfilled" ? settlesRes.value : [];
@@ -812,7 +870,7 @@ export class TradingBot {
     const fillGroups = new Map<string, AggFillGroup>();
     for (const fl of fills) {
       const tk = String(fl.ticker || fl.market_ticker || "").trim();
-      if (!tk || !allowedPrefixes.some((p) => tk.toUpperCase().startsWith(p))) continue;
+      if (!tk || !isSupported15mMarketTicker(tk, [series])) continue;
 
       const fillIso = String(fl.created_time || fl.ts || "").trim();
       const fillMs = parseIsoMs(fillIso);
@@ -939,7 +997,7 @@ export class TradingBot {
     // 2. Sync market settlements (win/loss expiration payouts)
     for (const st of settlements) {
       const tk = String(st.ticker || "");
-      if (!allowedPrefixes.some((p) => tk.toUpperCase().startsWith(p)) || hasSettlementRecorded(cfg.mode, tk, this.userId)) {
+      if (!isSupported15mMarketTicker(tk, [series]) || hasSettlementRecorded(cfg.mode, tk, this.userId)) {
         continue;
       }
       const stIso = String(st.settled_time || st.created_time || "").trim();
@@ -1009,6 +1067,7 @@ export class TradingBot {
         silent: isHistorical,
       });
       syncedCount++;
+      this.settledOrClosedTickers.set(tk, Date.now());
       if (this.openPositions[tk]) {
         delete this.openPositions[tk];
         deletePosition(cfg.mode, tk, this.userId);
@@ -1035,6 +1094,20 @@ export class TradingBot {
     if (syncKeys.length > 60) {
       for (const k of syncKeys) {
         if (nowSec - (this.lastPosSync[k] || 0) > 3600) delete this.lastPosSync[k];
+      }
+    }
+    const nowMs = nowSec * 1000;
+    if (this.settledOrClosedTickers.size > 80) {
+      for (const [tk, tsMs] of this.settledOrClosedTickers.entries()) {
+        if (nowMs - tsMs > 30 * 60_000) this.settledOrClosedTickers.delete(tk);
+      }
+    }
+    const quoteKeys = Object.keys(this.quotesByTicker);
+    if (quoteKeys.length > 80) {
+      for (const k of quoteKeys) {
+        if (!this.openPositions[k] && nowMs - (this.quotesByTicker[k]?.updated_ms || 0) > 20 * 60_000) {
+          delete this.quotesByTicker[k];
+        }
       }
     }
   }
@@ -1137,40 +1210,46 @@ export class TradingBot {
     const posTickers = Object.keys(this.openPositions);
     if (!posTickers.length) return;
 
-    // Fetch quotes for any non-active-ticker open positions in parallel instead of sequentially
+    if (currentTicker && (currentYesBid != null || currentNoBid != null)) {
+      this.recordTickerQuote(currentTicker, currentYesBid ?? null, currentNoBid ?? null);
+    }
+
+    // Fetch quotes for any non-active-ticker open positions with capped concurrency (<=4) to respect Kalshi 20 req/s
     const extraQuotes = new Map<string, { yesBid: number | null; noBid: number | null; spreadCents: number | null }>();
     const needFetchTickers = posTickers.filter(
       (tk) => tk !== currentTicker || (currentYesBid == null && currentNoBid == null)
     );
     if (needFetchTickers.length > 0) {
-      await Promise.allSettled(
-        needFetchTickers.map(async (tk) => {
-          const { summary: obS } = await client.getLiveOrderbookSummaryFast(tk, 3);
-          if (obS.yes_bid !== null || obS.no_bid !== null) {
-            const sp =
-              obS.yes_ask !== null && obS.yes_bid !== null ? Math.max(0, obS.yes_ask - obS.yes_bid) : null;
-            extraQuotes.set(tk, { yesBid: obS.yes_bid, noBid: obS.no_bid, spreadCents: sp });
-            return;
-          }
-          const pm = await client.getMarket(tk);
-          const mobj = pm?.market || pm || {};
-          const st = String(mobj.status || "").toLowerCase();
-          if (["closed", "settled", "finalized", "determined"].includes(st)) {
-            delete this.openPositions[tk];
-            deletePosition(cfg.mode, tk, this.userId);
-            logEvent("INFO", `Posición expirada/cerrada limpiada: ${tk}`, this.userId);
-            return;
-          }
-          const yb = centsFromMarket(mobj, "yes_bid", "yes_bid_dollars");
-          const nb = centsFromMarket(mobj, "no_bid", "no_bid_dollars");
-          const ya = centsFromMarket(mobj, "yes_ask", "yes_ask_dollars");
-          extraQuotes.set(tk, {
-            yesBid: yb,
-            noBid: nb,
-            spreadCents: ya !== null && yb !== null ? Math.max(0, ya - yb) : null,
-          });
-        })
-      );
+      await mapWithConcurrency(needFetchTickers, 4, async (tk) => {
+        const { summary: obS } = await client.getLiveOrderbookSummaryFast(tk, 3);
+        if (obS.yes_bid !== null || obS.no_bid !== null) {
+          const sp =
+            obS.yes_ask !== null && obS.yes_bid !== null ? Math.max(0, obS.yes_ask - obS.yes_bid) : null;
+          this.recordTickerQuote(tk, obS.yes_bid, obS.no_bid, obS.yes_ask, obS.no_ask);
+          extraQuotes.set(tk, { yesBid: obS.yes_bid, noBid: obS.no_bid, spreadCents: sp });
+          return;
+        }
+        const pm = await client.getMarket(tk);
+        const mobj = pm?.market || pm || {};
+        const st = String(mobj.status || "").toLowerCase();
+        if (["closed", "settled", "finalized", "determined"].includes(st)) {
+          this.settledOrClosedTickers.set(tk, Date.now());
+          delete this.openPositions[tk];
+          deletePosition(cfg.mode, tk, this.userId);
+          logEvent("INFO", `Posición expirada/cerrada limpiada: ${tk}`, this.userId);
+          return;
+        }
+        const yb = centsFromMarket(mobj, "yes_bid", "yes_bid_dollars");
+        const nb = centsFromMarket(mobj, "no_bid", "no_bid_dollars");
+        const ya = centsFromMarket(mobj, "yes_ask", "yes_ask_dollars");
+        const na = centsFromMarket(mobj, "no_ask", "no_ask_dollars");
+        this.recordTickerQuote(tk, yb, nb, ya, na);
+        extraQuotes.set(tk, {
+          yesBid: yb,
+          noBid: nb,
+          spreadCents: ya !== null && yb !== null ? Math.max(0, ya - yb) : null,
+        });
+      });
     }
 
     for (const positionTicker of Object.keys(this.openPositions)) {
@@ -1266,50 +1345,67 @@ export class TradingBot {
       );
     }
 
-    // Reuse warm cached balance (8s TTL) and active 15m market (30s TTL) -> 0 RTT on normal ticks!
-    const [balance, market] = await Promise.all([
-      this.getBalanceFast(client, false),
-      this.getActiveMarketFast(client, series, false),
-    ]);
+    // Reuse warm cached balance (8s TTL) and primary 15m market (30s TTL) -> 0 RTT on normal ticks!
+    const primarySeries = (series || "KXBTC15M").trim().toUpperCase();
+    const multiScanEnabled = Number(cfg.multi_series_scan || 0) === 1;
+    const enabledSeriesList = multiScanEnabled
+      ? normalizeEnabledSeries(cfg.enabled_series, primarySeries)
+      : [primarySeries];
+    const maxTotalPos = Math.max(
+      1,
+      Math.min(HARD_MAX_SIMULTANEOUS_POSITIONS, Math.trunc(Number(cfg.max_total_open_positions ?? 6)))
+    );
 
-    if (!market?.ticker) {
-      this.activeMarketCache = null;
-      this.lastMarketInfo = `Sin mercados abiertos para ${series} (esperando siguiente ronda).`;
-      if (!this.closeOnly && nowSec >= this.lossStreakPauseUntil && !this.dailyLossHitDay && !this.dailySpendHitDay) {
-        this.pauseReason = "";
-      }
-      await this.manageSavedPositions(client, cfg);
-      return;
-    }
+    const [initialBalance, market] = await Promise.all([
+      this.getBalanceFast(client, false),
+      this.getActiveMarketFast(client, primarySeries, false),
+    ]);
+    let balance = initialBalance;
 
     const nowMs = Date.now();
-    const closeMs = parseIsoMs(market.close_time || market.expiration_time) || (this.activeMarketCache?.closeMs ?? 0);
-    if (!closeMs || closeMs <= nowMs) {
+    const closeMs = market?.ticker
+      ? parseIsoMs(market.close_time || market.expiration_time) || (this.activeMarketCache?.closeMs ?? 0)
+      : 0;
+    const primaryIsOpen = Boolean(market?.ticker && closeMs > nowMs);
+
+    if (primaryIsOpen) {
+      this.activeMarketCache = { series: primarySeries, ts: nowMs, market, closeMs };
+    } else if (this.activeMarketCache?.series === primarySeries) {
       this.activeMarketCache = null;
-      this.lastMarketInfo = `Cambiando a la siguiente ronda 15m en ${series}...`;
+    }
+
+    // If single-market mode and primary market is closed, still protect any open positions and return
+    if (!primaryIsOpen && !multiScanEnabled) {
+      this.lastMarketInfo = `Sin mercados abiertos para ${primarySeries} (esperando siguiente ronda).`;
       if (!this.closeOnly && nowSec >= this.lossStreakPauseUntil && !this.dailyLossHitDay && !this.dailySpendHitDay) {
         this.pauseReason = "";
       }
+      const extPosIdle = await client.getOpenPositions("").catch(() => undefined);
+      await this.syncExternalPositions(client, cfg, extPosIdle, false);
+      this.syncSettlements(client, cfg).catch(() => {});
       await this.manageSavedPositions(client, cfg);
       return;
     }
 
-    const minutesLeft = (closeMs - nowMs) / 60_000;
-    const ticker = String(market.ticker || "");
+    const minutesLeft = primaryIsOpen ? (closeMs - nowMs) / 60_000 : 0;
+    const ticker = primaryIsOpen ? String(market.ticker || "") : "";
 
-    let yesAsk = centsFromMarket(market, "yes_ask", "yes_ask_dollars");
-    let noAsk = centsFromMarket(market, "no_ask", "no_ask_dollars");
-    let yesBid = centsFromMarket(market, "yes_bid", "yes_bid_dollars");
-    let noBid = centsFromMarket(market, "no_bid", "no_bid_dollars");
+    let yesAsk = primaryIsOpen ? centsFromMarket(market, "yes_ask", "yes_ask_dollars") : null;
+    let noAsk = primaryIsOpen ? centsFromMarket(market, "no_ask", "no_ask_dollars") : null;
+    let yesBid = primaryIsOpen ? centsFromMarket(market, "yes_bid", "yes_bid_dollars") : null;
+    let noBid = primaryIsOpen ? centsFromMarket(market, "no_bid", "no_bid_dollars") : null;
 
-    // Subscribe Kalshi V2 WebSocket L2 + Fill stream for active ticker & open positions (<30ms updates, automatic HTTP fallback)
-    client.ensureWsStream([ticker, ...Object.keys(this.openPositions)], () => this.triggerWsFillSync());
+    if (primaryIsOpen) {
+      client.ensureWsStream([ticker, ...Object.keys(this.openPositions)], () => this.triggerWsFillSync());
+    } else if (Object.keys(this.openPositions).length > 0) {
+      client.ensureWsStream(Object.keys(this.openPositions), () => this.triggerWsFillSync());
+    }
     this.wsConnected = client.isWsConnected();
 
-    // 1-RTT Parallel Hot Batch: WS/HTTP orderbook + live open positions + any resting TP order checks ALL AT ONCE
+    // 1-RTT Parallel Hot Batch: WS/HTTP orderbook + live open positions + resting TP order checks ALL AT ONCE
     const tpCheckEntries = Object.entries(this.openPositions).filter(([, p]) => Boolean(p?.tp_order_id));
     const [obFastRes, extPosRes, ...tpResList] = await Promise.allSettled([
-      client.getLiveOrderbookSummaryFast(ticker, 3),
+      primaryIsOpen ? client.getLiveOrderbookSummaryFast(ticker, 3) : Promise.resolve(null),
       client.getOpenPositions(""),
       ...tpCheckEntries.map(([, p]) => client.getOrder(p.tp_order_id!)),
     ]);
@@ -1325,7 +1421,7 @@ export class TradingBot {
     });
 
     let latestObSummary: OrderbookLevelsLike | null = null;
-    if (obFastRes.status === "fulfilled" && obFastRes.value?.summary) {
+    if (primaryIsOpen && obFastRes.status === "fulfilled" && obFastRes.value?.summary) {
       const obS = obFastRes.value.summary;
       latestObSummary = obS;
       if (obS.yes_bid !== null) {
@@ -1341,107 +1437,123 @@ export class TradingBot {
     if (noBid !== null && yesAsk === null) yesAsk = 100 - noBid;
     if (yesBid !== null && noAsk === null) noAsk = 100 - yesBid;
 
-    const closeIso = new Date(closeMs).toISOString();
-    const curSpreadCents = yesAsk !== null && yesBid !== null ? Math.max(0, yesAsk - yesBid) : null;
-    const spreadTxt = curSpreadCents !== null ? ` | Spread: ${curSpreadCents}¢` : "";
-    this.lastMarketInfo = `${ticker} | Falta: ${minutesLeft.toFixed(1)}m | YES Ask: ${yesAsk}¢ (Bid ${yesBid}¢) | NO Ask: ${noAsk}¢ (Bid ${noBid}¢)${spreadTxt}`;
-    this.lastMarketData = {
-      ticker,
-      close_time: closeIso,
-      minutes_left: Number(minutesLeft.toFixed(2)),
-      yes_ask: yesAsk,
-      no_ask: noAsk,
-      yes_bid: yesBid,
-      no_bid: noBid,
-    };
+    let curSpreadCents: number | null = null;
+    if (primaryIsOpen) {
+      const closeIso = new Date(closeMs).toISOString();
+      curSpreadCents = yesAsk !== null && yesBid !== null ? Math.max(0, yesAsk - yesBid) : null;
+      const spreadTxt = curSpreadCents !== null ? ` | Spread: ${curSpreadCents}¢` : "";
+      this.lastMarketInfo = `${ticker} | Falta: ${minutesLeft.toFixed(1)}m | YES Ask: ${yesAsk}¢ (Bid ${yesBid}¢) | NO Ask: ${noAsk}¢ (Bid ${noBid}¢)${spreadTxt}`;
+      this.lastMarketData = {
+        ticker,
+        close_time: closeIso,
+        minutes_left: Number(minutesLeft.toFixed(2)),
+        yes_ask: yesAsk,
+        no_ask: noAsk,
+        yes_bid: yesBid,
+        no_bid: noBid,
+      };
+      this.recordTickerQuote(ticker, yesBid, noBid, yesAsk, noAsk);
+    } else {
+      this.lastMarketInfo = `${primarySeries} cerrado temporalmente · Escaneando ${enabledSeriesList.length} mercados 15m seleccionados.`;
+    }
 
     const prefetchedPos = extPosRes.status === "fulfilled" ? extPosRes.value : undefined;
     const positionsJustSynced = Array.isArray(prefetchedPos);
     await this.syncExternalPositions(client, cfg, prefetchedPos, true);
-    // Run settlements/fills history sync strictly in the background so it NEVER delays TP/SL or entry execution!
     this.syncSettlements(client, cfg).catch(() => {});
 
-    await this.manageSavedPositions(client, cfg, ticker, yesBid, noBid, {
-      prefetchedTpOrders,
-      positionsJustSynced,
-      currentSpreadCents: curSpreadCents,
-    });
+    await this.manageSavedPositions(
+      client,
+      cfg,
+      primaryIsOpen ? ticker : undefined,
+      primaryIsOpen ? yesBid : undefined,
+      primaryIsOpen ? noBid : undefined,
+      {
+        prefetchedTpOrders,
+        positionsJustSynced,
+        currentSpreadCents: curSpreadCents,
+      }
+    );
 
-    const targetPrice = extractTargetPrice(market);
     const todaySpend = getTodaySpend(cfg.mode, this.userId);
     const maxDailyCapTick = Number(cfg.max_daily_spend_usd || 0);
     const remainingDaily = maxDailyCapTick > 0 ? Math.max(0, maxDailyCapTick - todaySpend) : 1_000_000;
 
-    const analysis = await analyzeMarket({
-      series_ticker: series,
-      ticker,
-      cfg,
-      target_price: targetPrice,
-      yes_is_above: marketYesIsAbove(market),
-      minutes_left: minutesLeft,
-      yes_ask: yesAsk,
-      no_ask: noAsk,
-      yes_bid: yesBid,
-      no_bid: noBid,
-      balance_usd: balance,
-      remaining_daily_usd: remainingDaily,
-      open_position: this.openPositions[ticker] || null,
-    });
-    const liveMinutesLeftAfterAnalysis = Number(Math.max(0, (closeMs - Date.now()) / 60_000).toFixed(2));
-    this.lastAnalysis = {
-      ...analysis,
-      minutes_left: liveMinutesLeftAfterAnalysis,
-      close_time: closeIso,
-      yes_ask: yesAsk,
-      no_ask: noAsk,
-      yes_bid: yesBid,
-      no_bid: noBid,
-    };
+    let primaryAnalysis: any = null;
+    if (primaryIsOpen) {
+      const targetPrice = extractTargetPrice(market);
+      const closeIso = new Date(closeMs).toISOString();
+      primaryAnalysis = await analyzeMarket({
+        series_ticker: primarySeries,
+        ticker,
+        cfg,
+        target_price: targetPrice,
+        yes_is_above: marketYesIsAbove(market),
+        minutes_left: minutesLeft,
+        yes_ask: yesAsk,
+        no_ask: noAsk,
+        yes_bid: yesBid,
+        no_bid: noBid,
+        balance_usd: balance,
+        remaining_daily_usd: remainingDaily,
+        open_position: this.openPositions[ticker] || null,
+      });
+      const liveMinutesLeftAfterAnalysis = Number(Math.max(0, (closeMs - Date.now()) / 60_000).toFixed(2));
+      this.lastAnalysis = {
+        ...primaryAnalysis,
+        minutes_left: liveMinutesLeftAfterAnalysis,
+        close_time: closeIso,
+        yes_ask: yesAsk,
+        no_ask: noAsk,
+        yes_bid: yesBid,
+        no_bid: noBid,
+      };
 
-    // Evaluate optimal strategy profile for the current real-time market regime
-    const spreadCents =
-      yesAsk !== null && yesBid !== null ? Math.max(0, yesAsk - yesBid) : (analysis?.spread_cents ?? null);
-    const spotPx = Number(analysis?.price ?? 0);
-    const atrPctVal = Number(analysis?.atr_pct ?? 0);
-    const distAtrRatio =
-      targetPrice && spotPx > 0 && atrPctVal > 0
-        ? Math.abs(((spotPx - targetPrice) / targetPrice) * 100) / atrPctVal
-        : null;
-    const autoDecision = selectBestProfileForMarket({
-      regime: analysis?.regime,
-      macro_60m_score: analysis?.macro_60m_score,
-      macro_60m_label: analysis?.macro_60m_label,
-      atr_pct: analysis?.atr_pct,
-      spread_cents: spreadCents,
-      rsi: analysis?.rsi,
-      bb_pos: analysis?.bb_pos,
-      vol_ratio: analysis?.vol_ratio,
-      minutes_left: minutesLeft,
-      yes_ask: yesAsk,
-      no_ask: noAsk,
-      dist_atr_ratio: distAtrRatio,
-      ai_available: Boolean((process.env.GEMINI_API_KEY || "").trim()),
-      balance_usd: balance,
-    });
-    this.lastAutoProfileDecision = autoDecision;
+      // Evaluate optimal strategy profile with 15m hysteresis so Auto-Perfil never thrashes every 3 minutes
+      const spreadCents =
+        yesAsk !== null && yesBid !== null ? Math.max(0, yesAsk - yesBid) : (primaryAnalysis?.spread_cents ?? null);
+      const spotPx = Number(primaryAnalysis?.price ?? 0);
+      const atrPctVal = Number(primaryAnalysis?.atr_pct ?? 0);
+      const distAtrRatio =
+        targetPrice && spotPx > 0 && atrPctVal > 0
+          ? Math.abs(((spotPx - targetPrice) / targetPrice) * 100) / atrPctVal
+          : null;
+      const autoDecision = selectBestProfileForMarket({
+        regime: primaryAnalysis?.regime,
+        macro_60m_score: primaryAnalysis?.macro_60m_score,
+        macro_60m_label: primaryAnalysis?.macro_60m_label,
+        atr_pct: primaryAnalysis?.atr_pct,
+        spread_cents: spreadCents,
+        rsi: primaryAnalysis?.rsi,
+        bb_pos: primaryAnalysis?.bb_pos,
+        vol_ratio: primaryAnalysis?.vol_ratio,
+        minutes_left: minutesLeft,
+        yes_ask: yesAsk,
+        no_ask: noAsk,
+        dist_atr_ratio: distAtrRatio,
+        ai_available: Boolean((process.env.GEMINI_API_KEY || "").trim()),
+        balance_usd: balance,
+      });
+      this.lastAutoProfileDecision = autoDecision;
 
-    if (
-      Number(cfg.auto_select_profile || 0) === 1 &&
-      Object.keys(this.openPositions).length === 0 &&
-      Date.now() - this.lastAutoProfileSwitchTs >= 180_000
-    ) {
-      const currentKey = detectActivePresetKey(cfg);
-      if (autoDecision.recommended_key !== currentKey && autoDecision.confidence >= 68) {
-        const patch = extractAdaptivePresetPatch(autoDecision.recommended_key);
-        if (Object.keys(patch).length > 0) {
-          saveConfig(patch, this.userId);
-          Object.assign(cfg, patch);
-          this.lastAutoProfileSwitchTs = Date.now();
-          logEvent(
-            "INFO",
-            `Auto-Perfil adaptó estrategia a "${autoDecision.label}" (${autoDecision.market_condition_es} · ${autoDecision.confidence}%): ${autoDecision.reason_es}`,
-            this.userId
-          );
+      if (
+        Number(cfg.auto_select_profile || 0) === 1 &&
+        Object.keys(this.openPositions).length === 0 &&
+        Date.now() - this.lastAutoProfileSwitchTs >= 900_000
+      ) {
+        const currentKey = detectActivePresetKey(cfg);
+        if (autoDecision.recommended_key !== currentKey && autoDecision.confidence >= 78) {
+          const patch = extractAdaptivePresetPatch(autoDecision.recommended_key);
+          if (Object.keys(patch).length > 0) {
+            saveConfig(patch, this.userId);
+            Object.assign(cfg, patch);
+            this.lastAutoProfileSwitchTs = Date.now();
+            logEvent(
+              "INFO",
+              `Auto-Perfil adaptó estrategia a "${autoDecision.label}" (${autoDecision.market_condition_es} · ${autoDecision.confidence}%): ${autoDecision.reason_es}`,
+              this.userId
+            );
+          }
         }
       }
     }
@@ -1502,15 +1614,13 @@ export class TradingBot {
 
     this.pauseReason = "";
 
-    const multiScanEnabled = Number(cfg.multi_series_scan || 0) === 1;
-    const maxTotalPos = Math.max(1, Math.min(4, Math.trunc(Number(cfg.max_total_open_positions ?? 2))));
     const stratCur = cfg.strategy_mode || "ai_quant_hybrid";
     const computeWindowBounds = () => {
       let minL = Number(cfg.min_minutes_left);
       let maxL = Number(cfg.max_minutes_left);
       if (stratCur === "smart_15m_automaton") {
-        minL = Math.min(minL, 1.0);
-        maxL = Math.max(maxL, 14.5);
+        minL = Math.min(minL, 1.2);
+        maxL = Math.max(maxL, 13.5);
       } else if (stratCur === "endgame_safe") {
         minL = Math.max(0.3, Number(cfg.min_minutes_left ?? 0.45));
         maxL = Math.min(2.5, Math.max(0.95, Number(cfg.max_minutes_left ?? 1.5)));
@@ -1534,51 +1644,72 @@ export class TradingBot {
       edgeScore: number;
     }
 
-    const buildScanItem = (sCode: string, tkCode: string, mLeft: number, yA: number | null, nA: number | null, spC: number | null, an: any): MultiScanItem => {
+    const buildScanItem = (
+      sCode: string,
+      tkCode: string,
+      mLeft: number,
+      yA: number | null,
+      nA: number | null,
+      spC: number | null,
+      an: any,
+      status: "open" | "closed" = "open"
+    ): MultiScanItem => {
+      const sInfo = getKalshi15mSeriesInfo(sCode);
       const eY = Number(an?.edge_yes_cents ?? 0);
       const eN = Number(an?.edge_no_cents ?? 0);
       const bestSide: "yes" | "no" = eY >= eN ? "yes" : "no";
       return {
         series: sCode,
-        asset: String(an?.asset || sCode.replace(/^KX|15M$/g, "")),
+        asset: sInfo.shortLabel || String(an?.asset || sCode.replace(/^KX|15M$/g, "")),
+        label: sInfo.label,
+        category: sInfo.category,
+        status,
         ticker: tkCode,
-        minutes_left: Number(mLeft.toFixed(2)),
+        minutes_left: Number(Math.max(0, mLeft).toFixed(2)),
         yes_ask: yA,
         no_ask: nA,
         spread_cents: spC,
-        decision: (an?.decision === "yes" || an?.decision === "no") ? an.decision : "wait",
+        decision: status === "open" && (an?.decision === "yes" || an?.decision === "no") ? an.decision : "wait",
         best_side: bestSide,
-        best_edge_cents: Number(Math.max(eY, eN).toFixed(1)),
+        best_edge_cents: status === "open" ? Number(Math.max(eY, eN).toFixed(1)) : 0,
         confluence_score: Number(an?.confluence_score ?? 0),
-        regime: String(an?.regime || "--"),
+        regime: status === "open" ? String(an?.regime || "--") : "CERRADO",
         target_usd: Number(an?.sizing_target_usd ?? 0),
-        has_open_position: Boolean(this.openPositions[tkCode]),
+        has_open_position: Boolean(tkCode && this.openPositions[tkCode]),
       };
     };
 
     const candidates: EntryCandidate[] = [];
-    const scanSummary: MultiScanItem[] = [
-      buildScanItem(series.toUpperCase(), ticker, minutesLeft, yesAsk, noAsk, curSpreadCents, analysis),
-    ];
+    const scanSummary: MultiScanItem[] = [];
 
-    const primaryEdge = analysis.decision === "yes" ? Number(analysis.edge_yes_cents ?? 0) : Number(analysis.edge_no_cents ?? 0);
-    candidates.push({
-      series: series.toUpperCase(),
-      ticker,
-      minutesLeft,
-      yesAsk,
-      noAsk,
-      yesBid,
-      noBid,
-      obFetchedAtMs,
-      obSummary: latestObSummary,
-      analysis,
-      edgeScore: primaryEdge + Number(analysis.confluence_score ?? 0) * 0.35,
-    });
+    if (primaryIsOpen && primaryAnalysis) {
+      if (!multiScanEnabled || enabledSeriesList.includes(primarySeries)) {
+        scanSummary.push(buildScanItem(primarySeries, ticker, minutesLeft, yesAsk, noAsk, curSpreadCents, primaryAnalysis, "open"));
+        const primaryEdge =
+          primaryAnalysis.decision === "yes"
+            ? Number(primaryAnalysis.edge_yes_cents ?? 0)
+            : Number(primaryAnalysis.edge_no_cents ?? 0);
+        candidates.push({
+          series: primarySeries,
+          ticker,
+          minutesLeft,
+          yesAsk,
+          noAsk,
+          yesBid,
+          noBid,
+          obFetchedAtMs,
+          obSummary: latestObSummary,
+          analysis: primaryAnalysis,
+          edgeScore: primaryEdge + Number(primaryAnalysis.confluence_score ?? 0) * 0.4,
+        });
+      }
+    } else if (!multiScanEnabled || enabledSeriesList.includes(primarySeries)) {
+      scanSummary.push(buildScanItem(primarySeries, "", 0, null, null, null, null, "closed"));
+    }
 
-    // Multi-Market 4x Simultaneous Scanner: evaluate the remaining 15m crypto series in parallel and pick highest +EV
+    // Multi-Market Simultaneous Scanner across all user-selected 15m series (concurrency <= 4 + WebSocket L2)
     if (multiScanEnabled) {
-      const otherSeries = ALL_CRYPTO_15M_SERIES.filter((s) => s !== series.toUpperCase());
+      const otherSeries = enabledSeriesList.filter((s) => s !== primarySeries);
       const fastScanCfg: BotConfig = {
         ...cfg,
         strategy_mode:
@@ -1586,79 +1717,109 @@ export class TradingBot {
             ? "pro_context"
             : cfg.strategy_mode,
       };
-      const otherResults = await Promise.allSettled(
-        otherSeries.map(async (sCode) => {
-          const mkt = await this.getActiveMarketFast(client, sCode, false);
-          if (!mkt?.ticker) return null;
-          const cMs = parseIsoMs(mkt.close_time || mkt.expiration_time);
-          if (!cMs || cMs <= Date.now()) return null;
-          const tk = String(mkt.ticker);
-          const mLeft = (cMs - Date.now()) / 60_000;
-          client.ensureWsStream([tk], () => this.triggerWsFillSync());
-          const { summary: obS } = await client.getLiveOrderbookSummaryFast(tk, 3);
-          const fetchedMs = Date.now();
-          let yBid = obS.yes_bid ?? centsFromMarket(mkt, "yes_bid", "yes_bid_dollars");
-          let nBid = obS.no_bid ?? centsFromMarket(mkt, "no_bid", "no_bid_dollars");
-          let yAsk = obS.yes_ask ?? centsFromMarket(mkt, "yes_ask", "yes_ask_dollars");
-          let nAsk = obS.no_ask ?? centsFromMarket(mkt, "no_ask", "no_ask_dollars");
-          if (nBid !== null && yAsk === null) yAsk = 100 - nBid;
-          if (yBid !== null && nAsk === null) nAsk = 100 - yBid;
-          const sp = yAsk !== null && yBid !== null ? Math.max(0, yAsk - yBid) : null;
+      const wsSubscribeBatch = new Set<string>(Object.keys(this.openPositions));
+      if (primaryIsOpen && ticker) wsSubscribeBatch.add(ticker);
 
-          const an = await analyzeMarket({
-            series_ticker: sCode,
-            ticker: tk,
-            cfg: fastScanCfg,
-            target_price: extractTargetPrice(mkt),
-            yes_is_above: marketYesIsAbove(mkt),
-            minutes_left: mLeft,
-            yes_ask: yAsk,
-            no_ask: nAsk,
-            yes_bid: yBid,
-            no_bid: nBid,
-            balance_usd: balance,
-            remaining_daily_usd: remainingDaily,
-            open_position: this.openPositions[tk] || null,
-          });
-          return { sCode, mkt, tk, mLeft, yAsk, nAsk, yBid, nBid, sp, fetchedMs, obS, an };
-        })
-      );
+      const otherResults = await mapWithConcurrency(otherSeries, 4, async (sCode) => {
+        const mkt = await this.getActiveMarketFast(client, sCode, false);
+        if (!mkt?.ticker) {
+          return { sCode, closed: true as const };
+        }
+        const cMs = parseIsoMs(mkt.close_time || mkt.expiration_time);
+        if (!cMs || cMs <= Date.now()) {
+          return { sCode, closed: true as const };
+        }
+        const tk = String(mkt.ticker);
+        const mLeft = (cMs - Date.now()) / 60_000;
+        wsSubscribeBatch.add(tk);
+        const { summary: obS } = await client.getLiveOrderbookSummaryFast(tk, 3);
+        const fetchedMs = Date.now();
+        let yBid = obS.yes_bid ?? centsFromMarket(mkt, "yes_bid", "yes_bid_dollars");
+        let nBid = obS.no_bid ?? centsFromMarket(mkt, "no_bid", "no_bid_dollars");
+        let yAsk = obS.yes_ask ?? centsFromMarket(mkt, "yes_ask", "yes_ask_dollars");
+        let nAsk = obS.no_ask ?? centsFromMarket(mkt, "no_ask", "no_ask_dollars");
+        if (nBid !== null && yAsk === null) yAsk = 100 - nBid;
+        if (yBid !== null && nAsk === null) nAsk = 100 - yBid;
+        const sp = yAsk !== null && yBid !== null ? Math.max(0, yAsk - yBid) : null;
+        this.recordTickerQuote(tk, yBid, nBid, yAsk, nAsk);
+
+        const an = await analyzeMarket({
+          series_ticker: sCode,
+          ticker: tk,
+          cfg: fastScanCfg,
+          target_price: extractTargetPrice(mkt),
+          yes_is_above: marketYesIsAbove(mkt),
+          minutes_left: mLeft,
+          yes_ask: yAsk,
+          no_ask: nAsk,
+          yes_bid: yBid,
+          no_bid: nBid,
+          balance_usd: balance,
+          remaining_daily_usd: remainingDaily,
+          open_position: this.openPositions[tk] || null,
+        });
+        return { closed: false as const, sCode, mkt, tk, mLeft, yAsk, nAsk, yBid, nBid, sp, fetchedMs, obS, an };
+      });
+
+      if (wsSubscribeBatch.size > 0) {
+        client.ensureWsStream(Array.from(wsSubscribeBatch), () => this.triggerWsFillSync());
+        this.wsConnected = client.isWsConnected();
+      }
 
       for (const r of otherResults) {
         if (r.status === "fulfilled" && r.value) {
-          const v = r.value;
-          scanSummary.push(buildScanItem(v.sCode, v.tk, v.mLeft, v.yAsk, v.nAsk, v.sp, v.an));
-          const decEdge = v.an.decision === "yes" ? Number(v.an.edge_yes_cents ?? 0) : Number(v.an.edge_no_cents ?? 0);
-          candidates.push({
-            series: v.sCode,
-            ticker: v.tk,
-            minutesLeft: v.mLeft,
-            yesAsk: v.yAsk,
-            noAsk: v.nAsk,
-            yesBid: v.yBid,
-            noBid: v.nBid,
-            obFetchedAtMs: v.fetchedMs,
-            obSummary: v.obS,
-            analysis: v.an,
-            edgeScore: decEdge + Number(v.an.confluence_score ?? 0) * 0.35,
-          });
+          if (r.value.closed) {
+            scanSummary.push(buildScanItem(r.value.sCode, "", 0, null, null, null, null, "closed"));
+          } else {
+            const v = r.value;
+            scanSummary.push(buildScanItem(v.sCode, v.tk, v.mLeft, v.yAsk, v.nAsk, v.sp, v.an, "open"));
+            const decEdge = v.an.decision === "yes" ? Number(v.an.edge_yes_cents ?? 0) : Number(v.an.edge_no_cents ?? 0);
+            candidates.push({
+              series: v.sCode,
+              ticker: v.tk,
+              minutesLeft: v.mLeft,
+              yesAsk: v.yAsk,
+              noAsk: v.nAsk,
+              yesBid: v.yBid,
+              noBid: v.nBid,
+              obFetchedAtMs: v.fetchedMs,
+              obSummary: v.obS,
+              analysis: v.an,
+              edgeScore: decEdge + Number(v.an.confluence_score ?? 0) * 0.4,
+            });
+          }
         }
       }
-      scanSummary.sort((a, b) => b.best_edge_cents - a.best_edge_cents);
+      scanSummary.sort((a, b) => {
+        if (a.status !== b.status) return a.status === "open" ? -1 : 1;
+        return b.best_edge_cents - a.best_edge_cents;
+      });
     }
     this.lastMultiScan = scanSummary;
 
-    if (multiScanEnabled && Object.keys(this.openPositions).length >= maxTotalPos) {
+    const maxAllowedPositions = multiScanEnabled ? maxTotalPos : 1;
+    const currentOpenCount = Object.keys(this.openPositions).length;
+    if (currentOpenCount >= maxAllowedPositions) {
       return;
     }
 
-    // Filter actionable candidates passing all execution & risk gates, then pick highest net +EV score
+    // Respect low-balance cooldown so we never hammer Kalshi with insufficient_balance when cash is deployed
+    if (Date.now() < this.lowBalanceCooldownUntil) {
+      return;
+    }
+
+    // Filter actionable candidates passing all execution & risk gates, sorted by highest net +EV score
     const eligible = candidates
       .filter((c) => {
         const dec = c.analysis?.decision;
         if (dec !== "yes" && dec !== "no") return false;
         if (c.minutesLeft < effMinLeft || c.minutesLeft > effMaxLeft) return false;
         if (this.openPositions[c.ticker]) return false;
+        // Also avoid opening multiple simultaneous contracts on the exact same underlying series
+        const alreadyHasSeriesOpen = Object.keys(this.openPositions).some((tkOpen) =>
+          tkOpen.toUpperCase().startsWith(`${c.series}-`)
+        );
+        if (alreadyHasSeriesOpen) return false;
         if (cooldownS > 0 && nowTs - (this.lastCloseTs[c.ticker] || 0) < cooldownS) return false;
         if (getMarketTradeCount(cfg.mode, c.ticker, this.userId) >= Math.trunc(Number(cfg.max_trades_per_market))) return false;
         const aPx = dec === "yes" ? c.yesAsk : c.noAsk;
@@ -1670,7 +1831,80 @@ export class TradingBot {
       .sort((a, b) => b.edgeScore - a.edgeScore);
 
     if (!eligible.length) return;
-    const chosen = eligible[0];
+
+    // Refresh real cash balance if cached >3s so simultaneous multi-market entries use exact available USD
+    if (balance === null || Date.now() - this.lastBalanceTs > 3000) {
+      const freshBal = await this.getBalanceFast(client, true);
+      if (freshBal !== null) balance = freshBal;
+    }
+
+    const slotsAvailable = Math.max(0, maxAllowedPositions - Object.keys(this.openPositions).length);
+    const maxEntriesThisTick = multiScanEnabled ? Math.min(slotsAvailable, 3) : 1;
+    let runningCashBalance = balance;
+
+    for (const chosen of eligible.slice(0, maxEntriesThisTick)) {
+      if (Object.keys(this.openPositions).length >= maxAllowedPositions) break;
+      if (runningCashBalance !== null && runningCashBalance < 0.6) break;
+
+      const spentUsd = await this.executeCandidateEntry({
+        client,
+        cfg,
+        chosen,
+        primarySeries,
+        multiScanEnabled,
+        stratCur,
+        availableBalanceUsd: runningCashBalance,
+        remainingDailyUsd: remainingDaily,
+        maxSpendCfg,
+        todaySpend,
+      });
+
+      if (spentUsd === -1) {
+        // Low balance intercepted cleanly; stop opening further entries this tick
+        break;
+      }
+      if (spentUsd > 0 && runningCashBalance !== null) {
+        runningCashBalance = Math.max(0, runningCashBalance - spentUsd * 1.03);
+      }
+    }
+  }
+
+  private async executeCandidateEntry(params: {
+    client: KalshiClient;
+    cfg: BotConfig;
+    chosen: {
+      series: string;
+      ticker: string;
+      minutesLeft: number;
+      yesAsk: number | null;
+      noAsk: number | null;
+      yesBid: number | null;
+      noBid: number | null;
+      obFetchedAtMs: number;
+      obSummary: OrderbookLevelsLike | null;
+      analysis: any;
+    };
+    primarySeries: string;
+    multiScanEnabled: boolean;
+    stratCur: string;
+    availableBalanceUsd: number | null;
+    remainingDailyUsd: number;
+    maxSpendCfg: number;
+    todaySpend: number;
+  }): Promise<number> {
+    const {
+      client,
+      cfg,
+      chosen,
+      primarySeries,
+      multiScanEnabled,
+      stratCur,
+      availableBalanceUsd,
+      remainingDailyUsd,
+      maxSpendCfg,
+      todaySpend,
+    } = params;
+
     const execTicker = chosen.ticker;
     const execAnalysis = chosen.analysis;
     const decision: "yes" | "no" = execAnalysis.decision;
@@ -1693,8 +1927,6 @@ export class TradingBot {
     let orderObj: any = {};
     let filled = 0;
 
-    // Pre-Entry Anti-Slippage Guard: if analyzeMarket/AI took >180ms, re-check live top-3 orderbook (WS or HTTP)
-    // right before sending BUY so we NEVER overpay if price jumped, and capture cheaper fills if it dipped.
     let freshBid = bidPrice;
     if (Date.now() - chosen.obFetchedAtMs > 180) {
       const { summary: freshS } = await client.getLiveOrderbookSummaryFast(execTicker, 3);
@@ -1715,7 +1947,7 @@ export class TradingBot {
       });
       if (!guard.allowed) {
         logEvent("INFO", `Protección anti-slippage en ${execTicker} (${decision.toUpperCase()}): ${guard.reason}`, this.userId);
-        return;
+        return 0;
       }
       askPrice = guard.execAsk;
       if (liveBid !== null) freshBid = liveBid;
@@ -1731,120 +1963,170 @@ export class TradingBot {
       kellyFraction: Number(cfg.kelly_fraction ?? 0.25),
       fairProb: fairSideProb,
       priceCents: askPrice,
-      balanceUsd: balance,
-      remainingDailyUsd: remainingDaily,
+      balanceUsd: availableBalanceUsd,
+      remainingDailyUsd,
       aiContractsMult: aiMult,
       profileRiskMult: getActiveProfileRiskMult(cfg),
     });
-    let contracts = sizing.contracts;
-    if (contracts < 1 || (maxSpendCfg > 0 && todaySpend >= maxSpendCfg)) return;
 
-    const useMaker = Boolean(Number(cfg.maker_entry || 0)) && askPrice - freshBid >= 2;
-    if (useMaker) {
-      const makerPx = Math.min(askPrice - 1, freshBid + 1);
-      const makerTimeout = Math.max(4, Math.min(30, Math.trunc(Number(cfg.maker_timeout_sec || 10))));
-      res = await client.placeRestingBuyOrder(execTicker, decision, contracts, makerPx);
-      const mOid = res.order_id;
-      filled = res.filled || 0;
-      const deadline = Date.now() + makerTimeout * 1000;
-      while (mOid && filled < contracts && Date.now() < deadline && this.running) {
-        await new Promise((r) => setTimeout(r, 250));
-        orderObj = await client.getOrder(mOid);
-        const rawF = orderObj.fill_count_fp ?? orderObj.fill_count ?? orderObj.filled_count ?? 0;
-        filled = Math.trunc(Number(rawF || 0));
-        const stM = String(orderObj.status || "").toLowerCase();
-        if (filled >= contracts || stM === "executed" || stM === "canceled") break;
+    // Strict fee-inclusive cash ceiling so Kalshi HTTP 400 insufficient_balance NEVER fires
+    const unitWithFeeUsd = (askPrice + kalshiTakerFeeCents(askPrice) + 0.5) / 100;
+    const maxAffordableByCash =
+      availableBalanceUsd !== null
+        ? Math.max(0, Math.floor((availableBalanceUsd * 0.92) / Math.max(0.02, unitWithFeeUsd)))
+        : sizing.contracts;
+    const contracts = Math.min(sizing.contracts, maxAffordableByCash);
+    if (contracts < 1 || (maxSpendCfg > 0 && todaySpend >= maxSpendCfg)) {
+      if (availableBalanceUsd !== null && availableBalanceUsd < unitWithFeeUsd) {
+        this.lowBalanceCooldownUntil = Date.now() + 20_000;
       }
-      if (mOid && filled < contracts) {
-        await client.cancelOrder(mOid, { marketTicker: execTicker, exchangeIndex: res.exchange_index ?? -1 });
-      }
-      if (filled <= 0) {
-        logEvent("INFO", `Entrada Maker expirada (0/${contracts}) en ${execTicker} @ ${makerPx}¢ tras ${makerTimeout}s.`, this.userId);
-        return;
-      }
-      askPrice = makerPx;
-    } else {
-      const liqPlan = planLiquidityProtectedOrder({
-        desiredContracts: contracts,
-        side: decision,
-        targetAskCents: askPrice,
-        orderbook: execObSummary,
-        guardMode: (cfg.liquidity_guard_mode || "maker_overflow") as LiquidityGuardMode,
-        maxBookImpactCents: Math.trunc(Number(cfg.max_book_impact_cents ?? 1)),
-      });
+      return 0;
+    }
 
-      if (liqPlan.iocContracts <= 0 && liqPlan.makerContracts <= 0) {
+    const handleInsufficientBalance = async (err: any): Promise<boolean> => {
+      const msg = String(err?.message || err || "").toLowerCase();
+      if (!msg.includes("insufficient_balance") && !msg.includes("insufficient balance") && !msg.includes("insufficient funds")) {
+        return false;
+      }
+      const realBal = await client.getBalance().catch(() => 0);
+      this.lastBalance = realBal ?? 0;
+      this.lastBalanceTs = Date.now();
+      this.lowBalanceCooldownUntil = Date.now() + 25_000;
+      if (Date.now() - this.lastLowBalanceLogMs >= 60_000) {
+        this.lastLowBalanceLogMs = Date.now();
         logEvent(
           "INFO",
-          `Protección anti-barrido pausó entrada en ${execTicker}: liquidez insuficiente en Ask ${askPrice}¢ (libro=${liqPlan.availableAtAsk} ct).`,
+          `Capital disponible en Kalshi ($${Number(this.lastBalance || 0).toFixed(2)}) comprometido en posiciones/órdenes activas; esperando liquidez libre.`,
           this.userId
         );
-        return;
       }
+      return true;
+    };
 
-      if (liqPlan.iocContracts > 0) {
-        res = await client.placeLimitOrder(execTicker, decision, liqPlan.iocContracts, liqPlan.iocPriceCents, 0);
-        const rawResp = res.response || {};
-        orderObj = rawResp.order || rawResp;
-        filled = res.filled;
-        askPrice = liqPlan.iocPriceCents;
-      }
+    try {
+      const useMaker = Boolean(Number(cfg.maker_entry || 0)) && askPrice - freshBid >= 2;
+      if (useMaker) {
+        const makerPx = Math.min(askPrice - 1, freshBid + 1);
+        const makerTimeout = Math.max(4, Math.min(30, Math.trunc(Number(cfg.maker_timeout_sec || 10))));
+        res = await client.placeRestingBuyOrder(execTicker, decision, contracts, makerPx);
+        const mOid = res.order_id;
+        filled = res.filled || 0;
+        const deadline = Date.now() + makerTimeout * 1000;
+        while (mOid && filled < contracts && Date.now() < deadline && this.running) {
+          await new Promise((r) => setTimeout(r, 250));
+          orderObj = await client.getOrder(mOid);
+          const rawF = orderObj.fill_count_fp ?? orderObj.fill_count ?? orderObj.filled_count ?? 0;
+          filled = Math.trunc(Number(rawF || 0));
+          const stM = String(orderObj.status || "").toLowerCase();
+          if (filled >= contracts || stM === "executed" || stM === "canceled") break;
+        }
+        if (mOid && filled < contracts) {
+          await client.cancelOrder(mOid, { marketTicker: execTicker, exchangeIndex: res.exchange_index ?? -1 });
+        }
+        if (filled <= 0) {
+          logEvent("INFO", `Entrada Maker expirada (0/${contracts}) en ${execTicker} @ ${makerPx}¢ tras ${makerTimeout}s.`, this.userId);
+          return 0;
+        }
+        askPrice = makerPx;
+      } else {
+        const liqPlan = planLiquidityProtectedOrder({
+          desiredContracts: contracts,
+          side: decision,
+          targetAskCents: askPrice,
+          orderbook: execObSummary,
+          guardMode: (cfg.liquidity_guard_mode || "maker_overflow") as LiquidityGuardMode,
+          maxBookImpactCents: Math.trunc(Number(cfg.max_book_impact_cents ?? 1)),
+        });
 
-      // Overflow excess contracts into a resting Limit Maker order (no book sweeping, 1.75% maker fee)
-      const overflowContracts =
-        liqPlan.guardMode === "maker_overflow" && liqPlan.wasProtected
-          ? Math.max(0, contracts - filled)
-          : liqPlan.makerContracts;
-      if (overflowContracts > 0 && liqPlan.guardMode === "maker_overflow") {
-        try {
-          const makerRes = await client
-            .placeOrderFast({
-              ticker: execTicker,
-              side: decision,
-              action: "buy",
-              count: overflowContracts,
-              priceCents: liqPlan.makerPriceCents,
-              orderType: "limit",
-              postOnly: true,
-            })
-            .catch(async () =>
-              client.placeOrderFast({
+        if (liqPlan.iocContracts <= 0 && liqPlan.makerContracts <= 0) {
+          logEvent(
+            "INFO",
+            `Protección anti-barrido pausó entrada en ${execTicker}: liquidez insuficiente en Ask ${askPrice}¢ (libro=${liqPlan.availableAtAsk} ct).`,
+            this.userId
+          );
+          return 0;
+        }
+
+        if (liqPlan.iocContracts > 0) {
+          res = await client.placeLimitOrder(execTicker, decision, liqPlan.iocContracts, liqPlan.iocPriceCents, 0);
+          const rawResp = res.response || {};
+          orderObj = rawResp.order || rawResp;
+          filled = res.filled;
+          askPrice = liqPlan.iocPriceCents;
+        }
+
+        // Calculate remaining cash AFTER IOC leg before placing any Maker overflow order!
+        const iocSpentUsd = filled > 0 ? ((askPrice + kalshiTakerFeeCents(askPrice)) / 100) * filled : 0;
+        const cashLeftForMaker =
+          availableBalanceUsd !== null ? Math.max(0, availableBalanceUsd * 0.92 - iocSpentUsd) : HARD_MAX_ORDER_USD;
+        const maxMakerAffordable = Math.max(
+          0,
+          Math.floor(cashLeftForMaker / Math.max(0.02, (liqPlan.makerPriceCents + 1) / 100))
+        );
+        const rawOverflow =
+          liqPlan.guardMode === "maker_overflow" && liqPlan.wasProtected
+            ? Math.max(0, contracts - filled)
+            : liqPlan.makerContracts;
+        const overflowContracts = Math.min(rawOverflow, maxMakerAffordable);
+
+        if (overflowContracts > 0 && liqPlan.guardMode === "maker_overflow") {
+          try {
+            const makerRes = await client
+              .placeOrderFast({
                 ticker: execTicker,
                 side: decision,
                 action: "buy",
                 count: overflowContracts,
                 priceCents: liqPlan.makerPriceCents,
                 orderType: "limit",
-                postOnly: false,
+                postOnly: true,
               })
+              .catch(async () =>
+                client.placeOrderFast({
+                  ticker: execTicker,
+                  side: decision,
+                  action: "buy",
+                  count: overflowContracts,
+                  priceCents: liqPlan.makerPriceCents,
+                  orderType: "limit",
+                  postOnly: false,
+                })
+              );
+            const makerImmediateFill = makerRes.filled || 0;
+            if (makerImmediateFill > 0) {
+              filled += makerImmediateFill;
+            }
+            logEvent(
+              "INFO",
+              `Protección anti-barrido en ${execTicker}: ${filled}x llenados IOC + ${Math.max(0, overflowContracts - makerImmediateFill)}x Limit Maker @ ${liqPlan.makerPriceCents}¢ (profundidad Ask=${liqPlan.availableAtAsk} ct).`,
+              this.userId
             );
-          const makerImmediateFill = makerRes.filled || 0;
-          if (makerImmediateFill > 0) {
-            filled += makerImmediateFill;
+            if (filled <= 0 && makerRes.order_id) {
+              return (overflowContracts * liqPlan.makerPriceCents) / 100;
+            }
+          } catch (mErr: any) {
+            if (!(await handleInsufficientBalance(mErr))) {
+              logEvent("WARN", `Remanente Limit Maker no colocado (${overflowContracts}x @ ${liqPlan.makerPriceCents}¢): ${formatKalshiErrorMessage(mErr)}`, this.userId);
+            }
           }
+        } else if (liqPlan.wasProtected && liqPlan.guardMode === "cap_to_book") {
           logEvent(
             "INFO",
-            `Protección anti-barrido en ${execTicker}: ${filled}x llenados IOC + ${Math.max(0, overflowContracts - makerImmediateFill)}x Limit Maker @ ${liqPlan.makerPriceCents}¢ (profundidad Ask=${liqPlan.availableAtAsk} ct).`,
+            `Protección anti-barrido recortó orden en ${execTicker} de ${contracts}x a ${liqPlan.iocContracts}x según liquidez del libro (${liqPlan.availableWithinImpact} ct).`,
             this.userId
           );
-          if (filled <= 0 && makerRes.order_id) {
-            return;
-          }
-        } catch (mErr: any) {
-          logEvent("WARN", `Remanente Limit Maker no colocado (${overflowContracts}x @ ${liqPlan.makerPriceCents}¢): ${formatKalshiErrorMessage(mErr)}`, this.userId);
         }
-      } else if (liqPlan.wasProtected && liqPlan.guardMode === "cap_to_book") {
-        logEvent(
-          "INFO",
-          `Protección anti-barrido recortó orden en ${execTicker} de ${contracts}x a ${liqPlan.iocContracts}x según liquidez del libro (${liqPlan.availableWithinImpact} ct).`,
-          this.userId
-        );
-      }
 
-      if (filled <= 0) {
-        logEvent("WARN", `Orden IOC no llenada (0/${liqPlan.iocContracts || contracts}) en ${execTicker} @ ${askPrice}¢ (${res.latency_ms || 0}ms)`, this.userId);
-        return;
+        if (filled <= 0) {
+          logEvent("WARN", `Orden IOC no llenada (0/${liqPlan.iocContracts || contracts}) en ${execTicker} @ ${askPrice}¢ (${res.latency_ms || 0}ms)`, this.userId);
+          return 0;
+        }
       }
+    } catch (entryErr: any) {
+      if (await handleInsufficientBalance(entryErr)) {
+        return -1;
+      }
+      throw entryErr;
     }
 
     const avgPriceCents = parseFillPriceCents(orderObj.average_fill_price, decision, res.avg_price_cents || askPrice);
@@ -1866,7 +2148,7 @@ export class TradingBot {
       aiPred?.fair_prob_yes ?? pm?.fair_prob_yes ?? (Number(execAnalysis?.fair_yes_cents ?? 50) / 100)
     );
 
-    const multiTag = multiScanEnabled && chosen.series !== series.toUpperCase() ? `[MULTI-4X ${chosen.series}] ` : "";
+    const multiTag = multiScanEnabled && chosen.series !== primarySeries ? `[MULTI ${chosen.series}] ` : "";
     recordTrade({
       mode: cfg.mode,
       ticker: execTicker,
@@ -1919,6 +2201,7 @@ export class TradingBot {
       }
     }
     logEvent("TRADE", `[${cfg.mode.toUpperCase()}] COMPRA REAL ${filled}x ${decision.toUpperCase()} en ${execTicker} @ ${avgPriceCents}¢ ($${realCost.toFixed(2)}) · ${res.latency_ms}ms | ${multiTag}${execAnalysis.reason || ""}`, this.userId);
+    return realCost;
   }
 
   private async checkTpSl(

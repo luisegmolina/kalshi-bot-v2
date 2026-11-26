@@ -1,4 +1,9 @@
 import type { BotConfig } from "./database.js";
+import {
+  HARD_MAX_SIMULTANEOUS_POSITIONS,
+  normalizeEnabledSeries,
+  VALID_15M_SERIES_SET,
+} from "./kalshiSeries.js";
 import { VALID_PROB_MODELS } from "./probModels.js";
 import {
   HARD_MAX_CONTRACTS_PER_ORDER,
@@ -9,12 +14,7 @@ import {
   type SizingMode,
 } from "./positionSizing.js";
 
-export const VALID_SERIES_TICKERS = new Set<string>([
-  "KXBTC15M",
-  "KXETH15M",
-  "KXSOL15M",
-  "KXXRP15M",
-]);
+export const VALID_SERIES_TICKERS = VALID_15M_SERIES_SET;
 
 export const VALID_STRATEGY_MODES = new Set<string>([
   "ai_quant_hybrid",
@@ -60,6 +60,7 @@ export interface ConfigValidationInput {
   max_daily_profit_usd: number;
   ai_min_confidence: number;
   multi_series_scan?: number;
+  enabled_series?: string[];
   max_total_open_positions?: number;
   sizing_mode?: string;
   order_size_pct?: number;
@@ -76,7 +77,7 @@ export interface ConfigValidationInput {
 export function validateBotConfigInput(v: ConfigValidationInput): string | null {
   const seriesUpper = String(v.series_ticker || "").trim().toUpperCase();
   if (!VALID_SERIES_TICKERS.has(seriesUpper)) {
-    return "Serie 15m inválida (solo KXBTC15M, KXETH15M, KXSOL15M o KXXRP15M).";
+    return "Serie 15m inválida (elige un mercado de 15 minutos soportado en Kalshi).";
   }
   if (!VALID_STRATEGY_MODES.has(v.strategy_mode)) {
     return "Estrategia inválida.";
@@ -125,9 +126,21 @@ export function validateBotConfigInput(v: ConfigValidationInput): string | null 
   }
   if (
     v.max_total_open_positions !== undefined &&
-    (!Number.isFinite(v.max_total_open_positions) || v.max_total_open_positions < 1 || v.max_total_open_positions > 4)
+    (!Number.isFinite(v.max_total_open_positions) ||
+      v.max_total_open_positions < 1 ||
+      v.max_total_open_positions > HARD_MAX_SIMULTANEOUS_POSITIONS)
   ) {
-    return "Máximo de posiciones simultáneas fuera de rango (1 a 4).";
+    return `Máximo de posiciones simultáneas fuera de rango (1 a ${HARD_MAX_SIMULTANEOUS_POSITIONS}).`;
+  }
+  if (v.enabled_series !== undefined) {
+    if (!Array.isArray(v.enabled_series) || v.enabled_series.length < 1) {
+      return "Selecciona al menos 1 mercado de 15 minutos para operar.";
+    }
+    for (const item of v.enabled_series) {
+      if (!VALID_SERIES_TICKERS.has(String(item || "").trim().toUpperCase())) {
+        return `Mercado 15m no soportado en la selección: ${item}`;
+      }
+    }
   }
   if (v.sizing_mode !== undefined && !VALID_SIZING_MODES.has(v.sizing_mode as SizingMode)) {
     return "Modo de tamaño inválido (usa pct_balance, usd o contracts).";
@@ -209,8 +222,13 @@ export function sanitizeCustomPresetSettings(
   merged.trade_end_hour = Math.trunc(clamp(num("trade_end_hour", currentCfg.trade_end_hour), 0, 23));
   merged.auto_schedule_start = num("auto_schedule_start", currentCfg.auto_schedule_start ?? 1) ? 1 : 0;
   merged.multi_series_scan = num("multi_series_scan", currentCfg.multi_series_scan ?? 0) ? 1 : 0;
+  if (rawSettings.enabled_series !== undefined) {
+    merged.enabled_series = normalizeEnabledSeries(rawSettings.enabled_series, currentCfg.series_ticker);
+  } else if (Array.isArray(currentCfg.enabled_series)) {
+    merged.enabled_series = normalizeEnabledSeries(currentCfg.enabled_series, currentCfg.series_ticker);
+  }
   merged.max_total_open_positions = Math.trunc(
-    clamp(num("max_total_open_positions", currentCfg.max_total_open_positions ?? 2), 1, 4)
+    clamp(num("max_total_open_positions", currentCfg.max_total_open_positions ?? 6), 1, HARD_MAX_SIMULTANEOUS_POSITIONS)
   );
   merged.ai_min_confidence = Math.trunc(clamp(num("ai_min_confidence", currentCfg.ai_min_confidence), 40, 95));
   merged.order_size_pct = Number(clamp(num("order_size_pct", currentCfg.order_size_pct ?? 4), 0.25, 50).toFixed(2));

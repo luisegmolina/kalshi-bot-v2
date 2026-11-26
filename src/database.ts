@@ -2,6 +2,7 @@ import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import { buildAnalyticsSummary } from "./analytics.js";
+import { DEFAULT_ENABLED_15M_SERIES, normalizeEnabledSeries } from "./kalshiSeries.js";
 import { getOrCreateVapidKeys, sendWebPushMessage } from "./webPush.js";
 
 export interface User {
@@ -60,6 +61,7 @@ export interface BotConfig {
   ntfy_topic: string;
   auto_select_profile: number;
   multi_series_scan: number;
+  enabled_series: string[];
   max_total_open_positions: number;
   sizing_mode: "pct_balance" | "usd" | "contracts";
   order_size_pct: number;
@@ -182,7 +184,8 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   ntfy_topic: "",
   auto_select_profile: 0,
   multi_series_scan: 0,
-  max_total_open_positions: 2,
+  enabled_series: [...DEFAULT_ENABLED_15M_SERIES],
+  max_total_open_positions: 6,
   sizing_mode: "pct_balance",
   order_size_pct: 4.0,
   order_size_usd: 100.0,
@@ -949,10 +952,12 @@ export function getConfig(userId = 1): BotConfig {
     cfg = { user_id: uid, ...DEFAULT_CONFIG };
     configsMap.set(uid, cfg);
   }
+  const primarySeries = String(cfg.series_ticker || DEFAULT_CONFIG.series_ticker || "KXBTC15M").toUpperCase();
   return {
     ...DEFAULT_CONFIG,
     ...cfg,
     user_id: uid,
+    enabled_series: normalizeEnabledSeries(cfg.enabled_series ?? DEFAULT_ENABLED_15M_SERIES, primarySeries),
     private_key_pem: decryptSecret(String(cfg.private_key_pem || "")),
   };
 }
@@ -966,6 +971,9 @@ export function saveConfig(updates: Partial<BotConfig>, userId = 1): void {
     if (!allowed.has(k) || v === undefined) continue;
     if (k === "private_key_pem" && v) {
       (next as any)[k] = encryptSecret(String(v));
+    } else if (k === "enabled_series") {
+      const fb = String(updates.series_ticker || next.series_ticker || "KXBTC15M").toUpperCase();
+      next.enabled_series = normalizeEnabledSeries(v, fb);
     } else {
       (next as any)[k] = v;
     }
@@ -1890,6 +1898,7 @@ const PRESET_SAFE_KEYS: ReadonlyArray<keyof BotConfig> = [
   "trade_end_hour",
   "auto_schedule_start",
   "multi_series_scan",
+  "enabled_series",
   "max_total_open_positions",
   "ai_min_confidence",
   "sizing_mode",

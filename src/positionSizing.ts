@@ -222,7 +222,19 @@ export function computeDynamicPositionSize(input: DynamicPositionSizeInput): Dyn
   const unitCostUsd = Math.min(0.995, (priceCents + feeCents) / 100);
   const rawPriceUsd = priceCents / 100;
   const maxOrderUsd = clamp(Number(input.maxOrderUsd || HARD_MAX_ORDER_USD), 1, HARD_MAX_ORDER_USD);
-  const bal = input.balanceUsd !== null && Number.isFinite(input.balanceUsd) && input.balanceUsd > 0 ? input.balanceUsd : null;
+  const hasKnownBalance =
+    input.balanceUsd !== null && input.balanceUsd !== undefined && Number.isFinite(input.balanceUsd) && input.balanceUsd >= 0;
+  const bal = hasKnownBalance ? Number(input.balanceUsd) : null;
+  if (bal !== null && bal * 0.95 < unitCostUsd) {
+    return {
+      contracts: 0,
+      targetUsd: 0,
+      effectiveCapUsd: Number((bal * 0.95).toFixed(2)),
+      kellyBetFraction: 0,
+      sizingMode: mode,
+      cappedBy: "balance",
+    };
+  }
   const balanceCapUsd = bal !== null ? bal * 0.95 : maxOrderUsd;
   const effectiveCapUsd = Math.min(maxOrderUsd, balanceCapUsd);
 

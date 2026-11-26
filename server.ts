@@ -91,6 +91,7 @@ import {
   ema,
   emaSeries,
   fetchCandles1m,
+  fetchCompositeSpotForSeries,
   fetchCompositeUsdSpot,
   kalshiTakerFeeCents,
   preRoundContext,
@@ -99,6 +100,13 @@ import {
   vwapAndVolume,
   vwapSeries,
 } from "./src/marketAnalyzer.js";
+import {
+  getKalshi15mSeriesInfo,
+  HARD_MAX_SIMULTANEOUS_POSITIONS,
+  KALSHI_15M_CATALOG,
+  normalizeEnabledSeries,
+  VALID_15M_SERIES_SET,
+} from "./src/kalshiSeries.js";
 import { extractTargetPrice, marketYesIsAbove } from "./src/botEngine.js";
 import { sanitizeCustomPresetSettings, validateBotConfigInput } from "./src/configValidation.js";
 import { evaluateFreshEntryPrice } from "./src/executionOptimizer.js";
@@ -763,44 +771,45 @@ app.get("/admin", (req, res) => {
   });
 
   const html = `<!DOCTYPE html>
-<html lang="es"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<html lang="es"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <title>Super Admin & Auditoría · Kalshi Quant Pro</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 <link rel="apple-touch-icon" href="/favicon.svg" />
 <link rel="manifest" href="/manifest.json" />
+<meta name="theme-color" content="#060911" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
 <link rel="stylesheet" href="/styles.css" /></head>
-<body class="min-h-screen bg-[#060911] text-slate-100 p-4 sm:p-8 font-sans antialiased">
+<body class="min-h-screen bg-[#060911] text-slate-100 p-3 sm:p-8 font-sans antialiased">
   <div class="max-w-6xl mx-auto space-y-5">
-    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-4">
       <div>
-        <h1 class="text-xl font-bold tracking-tight text-white">Panel Super Admin & Auditoría</h1>
+        <h1 class="text-lg sm:text-xl font-bold tracking-tight text-white">Panel Super Admin & Auditoría</h1>
         <p class="text-xs text-slate-400 font-mono tabular-nums mt-0.5">Usuarios registrados: ${users.length} · Bots activos ahora: ${running.size}</p>
       </div>
-      <div class="flex gap-2">
-        <button type="button" id="adminLangBtn" onclick="_toggleAdminLang()" class="px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-xs font-medium text-slate-200 border border-white/10 cursor-pointer">EN</button>
-        <a href="/" class="px-3.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-xs font-medium text-slate-200">← Volver a mi Bot</a>
-        <a href="/logout" class="px-3.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/25 text-rose-300 text-xs font-medium">Salir</a>
+      <div class="flex flex-wrap items-center gap-2">
+        <a href="/" class="flex-1 sm:flex-none text-center px-3.5 py-2 sm:py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-xs font-bold text-emerald-300">← Volver a mi Bot</a>
+        <button type="button" id="adminLangBtn" onclick="_toggleAdminLang()" class="px-3 py-2 sm:py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-xs font-medium text-slate-200 border border-white/10 cursor-pointer">EN</button>
+        <a href="/logout" class="px-3.5 py-2 sm:py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/25 text-rose-300 text-xs font-medium">Salir</a>
       </div>
     </div>
     ${banner}
     <form method="post" action="/admin/users/create" class="rounded-[10px] border border-white/[0.08] bg-[#0b111e] p-4 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
-      <div><label class="block text-[11px] text-slate-400 mb-1">Email del cliente</label><input name="email" required class="w-full bg-[#060911] border border-white/10 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-sky-400" placeholder="cliente@correo.com"/></div>
-      <div><label class="block text-[11px] text-slate-400 mb-1">Contraseña inicial</label><input name="password" required minlength="8" class="w-full bg-[#060911] border border-white/10 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-sky-400" placeholder="Mínimo 8 caracteres"/></div>
+      <div><label class="block text-[11px] text-slate-400 mb-1">Email del cliente</label><input name="email" required inputmode="email" autocapitalize="none" class="w-full bg-[#060911] border border-white/10 rounded-lg px-3 py-2.5 sm:py-2 text-sm sm:text-xs text-white outline-none focus:border-sky-400" placeholder="cliente@correo.com"/></div>
+      <div><label class="block text-[11px] text-slate-400 mb-1">Contraseña inicial</label><input name="password" required minlength="8" autocapitalize="none" class="w-full bg-[#060911] border border-white/10 rounded-lg px-3 py-2.5 sm:py-2 text-sm sm:text-xs text-white outline-none focus:border-sky-400" placeholder="Mínimo 8 caracteres"/></div>
       <div><label class="block text-[11px] text-slate-400 mb-1">Plan inicial</label>
-        <select name="plan" class="w-full bg-[#060911] border border-white/10 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-sky-400">
+        <select name="plan" class="w-full bg-[#060911] border border-white/10 rounded-lg px-3 py-2.5 sm:py-2 text-sm sm:text-xs text-white outline-none focus:border-sky-400">
           <option value="monthly">Mensual (30 días)</option>
           <option value="annual">Anual (365 días)</option>
           <option value="trial">Prueba (7 días)</option>
         </select>
       </div>
-      <button type="submit" class="bg-emerald-500 hover:bg-emerald-400 text-[#04100b] font-bold text-xs py-2 rounded-lg cursor-pointer">+ Crear Cliente</button>
+      <button type="submit" class="bg-emerald-500 hover:bg-emerald-400 text-[#04100b] font-bold text-xs py-2.5 sm:py-2 rounded-lg cursor-pointer">+ Crear Cliente</button>
     </form>
-    <div class="rounded-[10px] border border-white/[0.08] bg-[#0b111e] p-4 overflow-x-auto">
+    <div class="rounded-[10px] border border-white/[0.08] bg-[#0b111e] p-3 sm:p-4 overflow-x-auto">
       <h2 class="text-sm font-bold text-white mb-3">Gestión de Usuarios</h2>
-      <table class="w-full text-left text-xs">
+      <table class="w-full min-w-[600px] text-left text-xs">
         <thead class="text-slate-400 border-b border-white/[0.08]"><tr><th class="py-2 pr-3">ID</th><th class="py-2 pr-3">Usuario</th><th class="py-2 pr-3">Suscripción</th><th class="py-2 pr-3">Bot</th><th class="py-2">Acciones</th></tr></thead>
         <tbody>${rowsHtml.join("")}</tbody>
       </table>
@@ -1048,6 +1057,9 @@ app.get("/", (req, res) => {
     active_capital_tier: detectActiveCapitalTier(cfg),
     hard_max_order_usd: HARD_MAX_ORDER_USD,
     hard_max_contracts: HARD_MAX_CONTRACTS_PER_ORDER,
+    kalshi_15m_catalog: KALSHI_15M_CATALOG,
+    kalshi_15m_catalog_json: JSON.stringify(KALSHI_15M_CATALOG),
+    enabled_series_json: JSON.stringify(normalizeEnabledSeries(cfg.enabled_series, cfg.series_ticker)),
     custom_presets: listCustomPresets(user.id),
     custom_presets_json: JSON.stringify(listCustomPresets(user.id)),
     totp_enabled: getUserTotpState(user.id).enabled,
@@ -1436,6 +1448,7 @@ app.get("/api/live", async (req, res) => {
     trades: getRecentTrades(60, uid, cfg.mode),
     logs: getRecentLogs(150, uid),
     open_positions: Object.entries(b.openPositions).map(([ticker, v]) => ({ ticker, ...v })),
+    quotes_by_ticker: b.quotesByTicker || {},
     market_data: b.lastMarketData,
     allow_live: process.env.ALLOW_LIVE_TRADING === "1",
     sub_active: isSubscriptionActive(user),
@@ -1450,7 +1463,8 @@ app.get("/api/live", async (req, res) => {
     bot_timezone: getLocalDateInfo().tzName,
     ws_connected: Boolean(b.wsConnected),
     multi_series_scan: Number(cfg.multi_series_scan || 0),
-    max_total_open_positions: Math.trunc(Number(cfg.max_total_open_positions ?? 2)),
+    enabled_series: normalizeEnabledSeries(cfg.enabled_series, cfg.series_ticker),
+    max_total_open_positions: Math.trunc(Number(cfg.max_total_open_positions ?? 6)),
     multi_scan: b.lastMultiScan || [],
     totp_enabled: getUserTotpState(uid).enabled,
     series_ticker: cfg.series_ticker,
@@ -1540,13 +1554,15 @@ app.post("/config", (req, res) => {
   const max_book_impact_cents = Number(b.max_book_impact_cents ?? current.max_book_impact_cents ?? 1);
 
   const multi_series_scan = Number(b.multi_series_scan ?? current.multi_series_scan ?? 0) ? 1 : 0;
-  const max_total_open_positions = Math.trunc(Number(b.max_total_open_positions ?? current.max_total_open_positions ?? 2));
+  const max_total_open_positions = Math.trunc(Number(b.max_total_open_positions ?? current.max_total_open_positions ?? 6));
 
   if (mode !== "demo" && mode !== "live") throw new HttpError(422, "Modo inválido.");
   if (side !== "yes" && side !== "no") throw new HttpError(422, "Lado fijo inválido (usa yes o no).");
   const seriesUpper = series_ticker.toUpperCase().trim();
+  const enabled_series = normalizeEnabledSeries(b.enabled_series ?? current.enabled_series, seriesUpper);
   const configValidationErr = validateBotConfigInput({
     series_ticker: seriesUpper,
+    enabled_series,
     strategy_mode,
     min_price_cents,
     max_price_cents,
@@ -1636,6 +1652,7 @@ app.post("/config", (req, res) => {
       ntfy_topic: cleanNtfy,
       auto_select_profile: Number(b.auto_select_profile ?? current.auto_select_profile ?? 0) ? 1 : 0,
       multi_series_scan,
+      enabled_series,
       max_total_open_positions,
       sizing_mode,
       order_size_pct,
@@ -1721,27 +1738,49 @@ app.post("/api/bot/multi-series", (req, res) => {
         : 1;
   const maxPos =
     req.body?.max_total_open_positions !== undefined
-      ? Math.max(1, Math.min(4, Math.trunc(Number(req.body.max_total_open_positions || 2))))
-      : Math.max(1, Math.min(4, Math.trunc(Number(cfg.max_total_open_positions || 2))));
-  saveConfig({ multi_series_scan: nextVal, max_total_open_positions: maxPos }, user.id);
-  logEvent(
-    "INFO",
-    nextVal === 1
-      ? `Escaneo Multi-Mercado Simultáneo 4x ACTIVADO (BTC + ETH + SOL + XRP · máx ${maxPos} posiciones simultáneas).`
-      : `Escaneo Multi-Mercado DESACTIVADO (operando solo ${cfg.series_ticker}).`,
+      ? Math.max(1, Math.min(HARD_MAX_SIMULTANEOUS_POSITIONS, Math.trunc(Number(req.body.max_total_open_positions || 6))))
+      : Math.max(1, Math.min(HARD_MAX_SIMULTANEOUS_POSITIONS, Math.trunc(Number(cfg.max_total_open_positions || 6))));
+  const nextEnabledSeries =
+    req.body?.enabled_series !== undefined
+      ? normalizeEnabledSeries(req.body.enabled_series, cfg.series_ticker)
+      : normalizeEnabledSeries(cfg.enabled_series, cfg.series_ticker);
+
+  saveConfig(
+    {
+      multi_series_scan: nextVal,
+      max_total_open_positions: maxPos,
+      enabled_series: nextEnabledSeries,
+    },
     user.id
   );
+  const previewNames = nextEnabledSeries
+    .slice(0, 6)
+    .map((s) => getKalshi15mSeriesInfo(s).shortLabel)
+    .join(", ");
+  const extraCnt = Math.max(0, nextEnabledSeries.length - 6);
+  const listTxt = extraCnt > 0 ? `${previewNames} +${extraCnt}` : previewNames;
+  // Only log to execution feed when on/off toggles or user isn't rapidly clicking individual pills
+  if (req.body?.silent_log !== true) {
+    logEvent(
+      "INFO",
+      nextVal === 1
+        ? `Operación Multi-Mercado 15m ACTIVA: ${nextEnabledSeries.length} mercados (${listTxt}) · máx ${maxPos} posiciones simultáneas.`
+        : `Operación Multi-Mercado DESACTIVADA (operando solo ${cfg.series_ticker} · ${nextEnabledSeries.length} mercados guardados en lista).`,
+      user.id
+    );
+  }
   recordAudit(
     user.id,
     user.email,
     "MULTI_SERIES_TOGGLE",
     nextVal === 1 ? "ON" : "OFF",
-    `Max posiciones=${maxPos}`,
+    `Series=${nextEnabledSeries.length}, MaxPos=${maxPos}`,
     clientIp(req)
   );
   res.json({
     ok: true,
     multi_series_scan: nextVal,
+    enabled_series: nextEnabledSeries,
     max_total_open_positions: maxPos,
     config: getConfig(user.id),
   });
@@ -1798,8 +1837,8 @@ app.post("/api/security/2fa/disable", (req, res) => {
 app.post("/api/series/switch", (req, res) => {
   const user = getCurrentUser(req);
   const series = String(req.body?.series_ticker || "").trim().toUpperCase();
-  if (!["KXBTC15M", "KXETH15M", "KXSOL15M", "KXXRP15M"].includes(series)) {
-    res.status(400).json({ ok: false, error: "Serie inválida." });
+  if (!VALID_15M_SERIES_SET.has(series)) {
+    res.status(400).json({ ok: false, error: "Serie 15m inválida." });
     return;
   }
   const uid = user.id;
@@ -2001,14 +2040,16 @@ app.post("/api/trades/sync", async (req, res) => {
 app.get("/api/export/trades.csv", (req, res) => {
   const user = getCurrentUser(req);
   const cfg = getConfig(user.id);
-  const rows = getAllTradesForCsv(cfg.mode, 2000, user.id);
+  const reqMode = String(req.query.mode || cfg.mode || "demo").trim().toLowerCase();
+  const exportMode = reqMode === "live" || reqMode === "demo" ? reqMode : cfg.mode;
+  const rows = getAllTradesForCsv(exportMode, 2000, user.id);
   const cols = ["id", "created_at", "mode", "ticker", "side", "contracts", "price_cents", "cost_usd", "pnl_usd", "status", "reason", "client_order_id"];
   const lines = [cols.join(",")];
   for (const r of rows) {
     lines.push(cols.map((c) => toCsvCell((r as any)[c])).join(","));
   }
   res.setHeader("Content-Type", "text/csv; charset=utf-8");
-  res.setHeader("Content-Disposition", `attachment; filename="kalshi_trades_${cfg.mode}.csv"`);
+  res.setHeader("Content-Disposition", `attachment; filename="kalshi_trades_${exportMode}.csv"`);
   res.status(200).send(lines.join("\n"));
 });
 
@@ -2268,7 +2309,7 @@ app.get("/api/copilot/state", async (req, res) => {
     try {
       const series = (cfg.series_ticker || "KXBTC15M").trim().toUpperCase();
       const pub = await fetchPublicKalshiSnapshot(series);
-      const assetLbl = series.includes("ETH") ? "ETH" : series.includes("SOL") ? "SOL" : series.includes("XRP") ? "XRP" : "BTC";
+      const assetLbl = getKalshi15mSeriesInfo(series).shortLabel;
       const payload = {
         ok: true,
         has_keys: false,
@@ -2286,6 +2327,7 @@ app.get("/api/copilot/state", async (req, res) => {
         book: { yes: pub.yes_levels, no: pub.no_levels },
         orders: [],
         open_positions: Object.entries(botInstPreview.openPositions).map(([t, v]) => ({ ticker: t, ...v })),
+        quotes_by_ticker: botInstPreview.quotesByTicker || {},
         past_results: pub.past_results,
         balance: null,
         kalshi_latency_ms: pub.latency_ms,
@@ -2400,6 +2442,7 @@ app.get("/api/copilot/state", async (req, res) => {
       if (noAsk === null) noAsk = validC(botMd.no_ask) ?? validC(centsFromMarket(mkt, "no_ask", "no_ask_dollars"));
 
       // Keep bot's latest market quotes warm for instant unrealized PnL rendering
+      botInst.recordTickerQuote(ticker, yesBid, noBid, yesAsk, noAsk);
       botInst.lastMarketData = {
         ...botInst.lastMarketData,
         ticker,
@@ -2435,7 +2478,7 @@ app.get("/api/copilot/state", async (req, res) => {
       yesIsAbove = marketYesIsAbove(mkt);
     }
 
-    const assetLbl = sUp.includes("ETH") ? "ETH" : sUp.includes("SOL") ? "SOL" : sUp.includes("XRP") ? "XRP" : "BTC";
+    const assetLbl = getKalshi15mSeriesInfo(sUp).shortLabel;
 
     let pastResults: string[] = pastCached ? pastCached.data : [];
     if (needPast && pastRes.status === "fulfilled" && pastRes.value) {
@@ -2472,6 +2515,7 @@ app.get("/api/copilot/state", async (req, res) => {
       book: { yes: yesLevels, no: noLevels },
       orders: restingOrders,
       open_positions: Object.entries(botInst.openPositions).map(([t, v]) => ({ ticker: t, ...v })),
+      quotes_by_ticker: botInst.quotesByTicker || {},
       kalshi_latency_ms: client.lastLatencyMs,
       ws_connected: client.isWsConnected(),
       pos_sync_ms: Date.now() - tPos0,
@@ -3027,10 +3071,11 @@ async function buildLiveAiContext(userId: number) {
   const cfg = getConfig(userId);
   const botInst = botManager.getBot(userId);
   const series = (cfg.series_ticker || "KXBTC15M").trim().toUpperCase();
-  const [asset, , , krakenPair] = assetFromSeries(series);
+  const sInfo = getKalshi15mSeriesInfo(series);
+  const asset = sInfo.asset;
   const [[, candles], [compositePrice]] = await Promise.all([
     fetchCandles1m(series, 60),
-    fetchCompositeUsdSpot(asset, krakenPair),
+    fetchCompositeSpotForSeries(series),
   ]);
 
   if (compositePrice && compositePrice > 0 && candles.length > 0) {
@@ -3218,16 +3263,16 @@ app.get("/api/candles", async (req, res) => {
   const cfg = getConfig(user.id);
   const botInst = botManager.getBot(user.id);
   const rawSeries = String(req.query.series || cfg.series_ticker || "KXBTC15M").trim().toUpperCase();
-  const series = ["KXBTC15M", "KXETH15M", "KXSOL15M", "KXXRP15M"].includes(rawSeries)
-    ? rawSeries
-    : cfg.series_ticker || "KXBTC15M";
+  const series = VALID_15M_SERIES_SET.has(rawSeries) ? rawSeries : cfg.series_ticker || "KXBTC15M";
   const limit = Math.max(30, Math.min(240, Math.trunc(Number(req.query.limit || 120))));
 
   try {
-    const [asset, , , krakenPair] = assetFromSeries(series);
+    const sInfo = getKalshi15mSeriesInfo(series);
+    const asset = sInfo.asset;
+    const priceDecimals = sInfo.priceDecimals;
     const [[, candles], [compositeSpot, sourcesCount]] = await Promise.all([
       fetchCandles1m(series, limit),
-      fetchCompositeUsdSpot(asset, krakenPair),
+      fetchCompositeSpotForSeries(series),
     ]);
     if (compositeSpot && compositeSpot > 0 && candles.length > 0) {
       const last = candles[candles.length - 1];
@@ -3286,6 +3331,9 @@ app.get("/api/candles", async (req, res) => {
       ok: true,
       series,
       asset,
+      label: sInfo.label,
+      category: sInfo.category,
+      price_decimals: priceDecimals,
       spot,
       sources_count: sourcesCount,
       ticker,
@@ -3298,9 +3346,9 @@ app.get("/api/candles", async (req, res) => {
         low: c.low,
         close: c.close,
         volume: c.volume,
-        ema5: Number((ema5Arr[idx] ?? c.close).toFixed(spot < 10 ? 4 : 2)),
-        ema15: Number((ema15Arr[idx] ?? c.close).toFixed(spot < 10 ? 4 : 2)),
-        vwap: Number((vwapArr[idx] ?? c.close).toFixed(spot < 10 ? 4 : 2)),
+        ema5: Number((ema5Arr[idx] ?? c.close).toFixed(priceDecimals)),
+        ema15: Number((ema15Arr[idx] ?? c.close).toFixed(priceDecimals)),
+        vwap: Number((vwapArr[idx] ?? c.close).toFixed(priceDecimals)),
         rsi: Number((rsiArr[idx] ?? 50).toFixed(1)),
       })),
       markers: recentTrades,
@@ -3709,8 +3757,8 @@ app.post("/api/backtest", async (req, res) => {
   const user = getCurrentUser(req);
   const cfg = getConfig(user.id);
   const series = String(req.body?.series_ticker || cfg.series_ticker || "KXBTC15M").trim().toUpperCase();
-  if (!["KXBTC15M", "KXETH15M", "KXSOL15M", "KXXRP15M"].includes(series)) {
-    res.status(400).json({ ok: false, error: "Serie inválida." });
+  if (!VALID_15M_SERIES_SET.has(series)) {
+    res.status(400).json({ ok: false, error: "Serie 15m inválida." });
     return;
   }
   const hours = Math.max(4, Math.min(48, Math.trunc(Number(req.body?.hours || 24))));

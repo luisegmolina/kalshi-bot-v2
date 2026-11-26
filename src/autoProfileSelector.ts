@@ -197,8 +197,9 @@ export function selectBestProfileForMarket(snapshot: AutoProfileMarketSnapshot):
   const aiAvailable = Boolean(snapshot.ai_available);
   const balanceUsd = snapshot.balance_usd != null && Number.isFinite(Number(snapshot.balance_usd)) ? Number(snapshot.balance_usd) : null;
 
-  const rsiExtreme = rsi <= 30 || rsi >= 70;
-  const bbExtreme = bbPos <= 16 || bbPos >= 84;
+  const rsiExtreme = rsi <= 29 || rsi >= 71;
+  // Require genuine RSI confirmation alongside Bollinger touch so mild trends (RSI ~57, BB ~90%) never flip into chop_reversion
+  const bbExtreme = (bbPos <= 12 && rsi <= 36) || (bbPos >= 88 && rsi >= 64);
   const isEndgameWindow = minutesLeft >= 0.35 && minutesLeft <= 2.1;
   const hasEndgameSetup = isEndgameWindow && (favAsk === null || (favAsk >= 80 && favAsk <= 97)) && (distAtr === null || distAtr >= 1.6);
   const isExtremeVol = atrPct >= 0.42;
@@ -400,11 +401,9 @@ export function selectBestProfileForMarket(snapshot: AutoProfileMarketSnapshot):
     if (volRatio >= 1.4) scores.caza_latigazos.score += 6;
   }
 
-  // 7. Round phase bonus for 3-phase automaton (early opening or late transition)
-  if ((minutesLeft >= 11.5 || (minutesLeft >= 2.2 && minutesLeft <= 4.0)) && !isWideSpread && !isExtremeVol && !strongMacro) {
-    scores.automata_15m.score += 14;
-    scores.automata_15m.fit_es = `Fase de transición (${minutesLeft.toFixed(1)}m restantes): Autómata 15m ajusta reglas y TP/SL dinámicamente.`;
-    scores.automata_15m.fit_en = `Transitional round phase (${minutesLeft.toFixed(1)}m left): 15m Automaton dynamically adapts rules and TP/SL.`;
+  // 7. Round phase bonus for 3-phase automaton (steady bonus without artificial 3-minute oscillation)
+  if (!isWideSpread && !isExtremeVol && !strongMacro && !rsiExtreme && !bbExtreme) {
+    scores.automata_15m.score += 6;
   }
 
   // 8. AI availability adjustment (never force AI profile if Gemini API key is missing)

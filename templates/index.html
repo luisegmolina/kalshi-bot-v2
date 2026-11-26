@@ -181,15 +181,25 @@
           </span>
         </button>
 
-        <!-- Mercado 15m Quick Switcher -->
+        <!-- Mercado 15m Quick Switcher (30 Series Kalshi) -->
         <div class="pt-4 mt-4 border-t border-white/[0.08] px-1 space-y-2">
-          <div class="px-1 text-[10px] font-mono uppercase tracking-wider text-slate-500">Mercado 15 Min</div>
-          <div class="grid grid-cols-2 gap-1.5" id="seriesSwitcher">
-            <button type="button" data-series="KXBTC15M" onclick="switchSeries('KXBTC15M')" class="series-btn py-1.5 rounded-md font-mono text-xs font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXBTC15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-white{% endif %}">BTC 15m</button>
-            <button type="button" data-series="KXETH15M" onclick="switchSeries('KXETH15M')" class="series-btn py-1.5 rounded-md font-mono text-xs font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXETH15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-white{% endif %}">ETH 15m</button>
-            <button type="button" data-series="KXSOL15M" onclick="switchSeries('KXSOL15M')" class="series-btn py-1.5 rounded-md font-mono text-xs font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXSOL15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-white{% endif %}">SOL 15m</button>
-            <button type="button" data-series="KXXRP15M" onclick="switchSeries('KXXRP15M')" class="series-btn py-1.5 rounded-md font-mono text-xs font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXXRP15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-white{% endif %}">XRP 15m</button>
+          <div class="px-1 flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-500">
+            <span>Mercado 15 Min</span>
+            <span class="text-sky-400">{{ kalshi_15m_catalog | length }} series</span>
           </div>
+          <div class="grid grid-cols-3 gap-1.5" id="seriesSwitcher">
+            <button type="button" data-series="KXBTC15M" onclick="switchSeries('KXBTC15M')" class="series-btn py-1.5 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXBTC15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-white{% endif %}">BTC</button>
+            <button type="button" data-series="KXETH15M" onclick="switchSeries('KXETH15M')" class="series-btn py-1.5 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXETH15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-white{% endif %}">ETH</button>
+            <button type="button" data-series="KXSOL15M" onclick="switchSeries('KXSOL15M')" class="series-btn py-1.5 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXSOL15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-white{% endif %}">SOL</button>
+            <button type="button" data-series="KXXRP15M" onclick="switchSeries('KXXRP15M')" class="series-btn py-1.5 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXXRP15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-white{% endif %}">XRP</button>
+            <button type="button" data-series="KXGOLD15M" onclick="switchSeries('KXGOLD15M')" class="series-btn py-1.5 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXGOLD15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-white{% endif %}">GOLD</button>
+            <button type="button" data-series="KXINX15M" onclick="switchSeries('KXINX15M')" class="series-btn py-1.5 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXINX15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-white{% endif %}">S&amp;P</button>
+          </div>
+          <select id="sidebarSeriesSelect" onchange="switchSeries(this.value)" class="field font-mono text-[11px] py-1.5" aria-label="Todos los mercados de 15 minutos">
+            {% for item in kalshi_15m_catalog %}
+            <option value="{{ item.ticker }}" {% if cfg.series_ticker == item.ticker %}selected{% endif %}>{{ item.shortLabel }} · {{ item.categoryLabelEs }}</option>
+            {% endfor %}
+          </select>
         </div>
 
         <!-- Master Bot Controls -->
@@ -302,18 +312,20 @@
           <button type="button" onclick="switchView('strategies')" class="mob-nav-btn shrink-0 px-2.5 py-1.5 rounded-md text-xs font-semibold text-slate-400" data-view="strategies">Estrategias</button>
           <button type="button" onclick="switchView('analytics')" class="mob-nav-btn shrink-0 px-2.5 py-1.5 rounded-md text-xs font-semibold text-slate-400" data-view="analytics">Analítica</button>
           <button type="button" onclick="switchView('config')" class="mob-nav-btn shrink-0 px-2.5 py-1.5 rounded-md text-xs font-semibold text-slate-400" data-view="config">Ajustes</button>
+          {% if user.role == 'admin' %}
+          <a href="/admin" class="shrink-0 px-2.5 py-1.5 rounded-md text-xs font-bold bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/35">Admin</a>
+          {% endif %}
         </div>
         <a href="/logout" class="shrink-0 px-2 py-1.5 text-[11px] font-medium text-slate-400 hover:text-rose-300">Salir</a>
       </div>
 
       <!-- Mobile Asset & Bot Control Strip -->
       <div class="flex lg:hidden items-center justify-between gap-2 border-b border-white/[0.08] bg-[#090D16] px-3 py-2">
-        <div class="grid grid-cols-4 gap-1 flex-1">
-          <button type="button" onclick="switchSeries('KXBTC15M')" data-series="KXBTC15M" class="series-btn py-1.5 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXBTC15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07]{% endif %}">BTC</button>
-          <button type="button" onclick="switchSeries('KXETH15M')" data-series="KXETH15M" class="series-btn py-1.5 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXETH15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07]{% endif %}">ETH</button>
-          <button type="button" onclick="switchSeries('KXSOL15M')" data-series="KXSOL15M" class="series-btn py-1.5 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXSOL15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07]{% endif %}">SOL</button>
-          <button type="button" onclick="switchSeries('KXXRP15M')" data-series="KXXRP15M" class="series-btn py-1.5 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXXRP15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07]{% endif %}">XRP</button>
-        </div>
+        <select id="mobSeriesSelect" onchange="switchSeries(this.value)" class="flex-1 min-w-0 bg-[#101725] border border-white/15 rounded-md px-2.5 py-1.5 font-mono text-xs text-white outline-none focus:border-sky-400" aria-label="Mercado 15m">
+          {% for item in kalshi_15m_catalog %}
+          <option value="{{ item.ticker }}" {% if cfg.series_ticker == item.ticker %}selected{% endif %}>{{ item.shortLabel }} 15m · {{ item.categoryLabelEs }}</option>
+          {% endfor %}
+        </select>
         <form id="mobStartBotForm" method="post" action="/start" class="shrink-0 {% if running %}hidden{% endif %}">
           <button type="submit" class="px-3 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs cursor-pointer">Iniciar Bot</button>
         </form>
@@ -681,19 +693,45 @@
               </div>
             </div>
 
-            <!-- Simultaneous Multi-Market 4x Scanner Strip (BTC + ETH + SOL + XRP) -->
-            <div id="multiScanStrip" class="rounded-lg bg-[#090E1A] border border-sky-500/25 p-3 space-y-2.5">
+            <!-- Simultaneous Multi-Market 15m Scanner & Market Selector Strip (Up to 30 Kalshi Markets) -->
+            <div id="multiScanStrip" class="rounded-lg bg-[#090E1A] border border-sky-500/25 p-3 space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex flex-wrap items-center gap-2 text-xs">
-                  <span class="font-mono text-[10px] uppercase tracking-wider text-sky-400 font-bold">Escáner Multi-Mercado Simultáneo 4x</span>
-                  <span class="text-[11px] text-slate-400">Evalúa BTC · ETH · SOL · XRP en paralelo y opera el mayor +EV neto</span>
+                  <span class="font-mono text-[10px] uppercase tracking-wider text-sky-400 font-bold">Motor Multi-Mercado Simultáneo 15m</span>
+                  <span id="multiSeriesSummaryTxt" class="text-[11px] text-slate-400">Opera simultáneamente los mercados 15m de Kalshi que elijas (WebSocket + límite seguro API)</span>
                 </div>
-                <button type="button" id="btnCmdMultiToggle" onclick="toggleMultiSeriesScan()" class="px-3 py-1 rounded-md border text-xs font-semibold transition-colors cursor-pointer {% if cfg.multi_series_scan %}bg-sky-500/20 border-sky-400/50 text-sky-200{% else %}bg-white/[0.04] hover:bg-white/[0.09] border-white/15 text-slate-300{% endif %}">
-                  {% if cfg.multi_series_scan %}Multi-4x: ON (Máx {{ cfg.max_total_open_positions or 2 }}){% else %}Multi-4x: OFF{% endif %}
-                </button>
+                <div class="flex flex-wrap items-center gap-2">
+                  <button type="button" id="btnToggleSeriesDrawer" onclick="toggleMultiSeriesDrawer()" class="px-2.5 py-1 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/15 text-[11px] font-mono font-semibold text-slate-200 cursor-pointer">
+                    Elegir Mercados (<span id="cmdSelectedSeriesCount">{{ cfg.enabled_series | length if cfg.enabled_series else 8 }}</span>/{{ kalshi_15m_catalog | length }})
+                  </button>
+                  <div class="inline-flex items-center gap-1 bg-[#0D1424] border border-white/10 rounded-md px-2 py-0.5 text-[11px] font-mono">
+                    <span class="text-slate-400">Máx Pos:</span>
+                    <input id="cmdMaxSimultaneousInput" type="number" min="1" max="30" value="{{ cfg.max_total_open_positions or 6 }}" onchange="saveMultiSeriesSelection({ maxPos: this.value })" class="w-10 bg-transparent text-white font-bold text-center outline-none tabular-nums" />
+                  </div>
+                  <button type="button" id="btnCmdMultiToggle" onclick="toggleMultiSeriesScan()" class="px-3 py-1 rounded-md border text-xs font-semibold transition-colors cursor-pointer {% if cfg.multi_series_scan %}bg-sky-500/20 border-sky-400/50 text-sky-200{% else %}bg-white/[0.04] hover:bg-white/[0.09] border-white/15 text-slate-300{% endif %}">
+                    {% if cfg.multi_series_scan %}Multi-15m: ON{% else %}Multi-15m: OFF{% endif %}
+                  </button>
+                </div>
               </div>
-              <div id="multiScanCards" class="grid grid-cols-2 lg:grid-cols-4 gap-2 text-[11px] font-mono">
-                <div class="col-span-full text-slate-500 text-[11px] font-sans py-1">Activa <strong class="text-sky-300">Multi-4x: ON</strong> con el bot en marcha para comparar oportunidades simultáneas en BTC, ETH, SOL y XRP.</div>
+
+              <!-- Collapsible 30-Market Selector Drawer -->
+              <div id="cmdMultiSeriesDrawer" class="hidden rounded-lg bg-[#060A13] border border-white/10 p-3 space-y-2.5">
+                <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/[0.07]">
+                  <span class="text-[11px] text-slate-300 font-semibold">Selecciona con qué mercados de 15 minutos deseas operar al mismo tiempo:</span>
+                  <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+                    <button type="button" onclick="applyMultiSeriesPreset('top8')" class="px-2 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 font-semibold cursor-pointer">Liquidez Top (8)</button>
+                    <button type="button" onclick="applyMultiSeriesPreset('crypto')" class="px-2 py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-300 font-semibold cursor-pointer">Cripto 24/7 (12)</button>
+                    <button type="button" onclick="applyMultiSeriesPreset('macro')" class="px-2 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 font-semibold cursor-pointer">Oro/Petróleo/Índices (9)</button>
+                    <button type="button" onclick="applyMultiSeriesPreset('fx_rates')" class="px-2 py-1 rounded bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/35 text-violet-300 font-semibold cursor-pointer">Forex &amp; Tasas (9)</button>
+                    <button type="button" onclick="applyMultiSeriesPreset('all')" class="px-2 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-white font-semibold cursor-pointer">Todos ({{ kalshi_15m_catalog | length }})</button>
+                    <button type="button" onclick="applyMultiSeriesPreset('primary')" class="px-2 py-1 rounded bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-slate-400 cursor-pointer">Solo Activo (1)</button>
+                  </div>
+                </div>
+                <div id="cmdMultiSeriesPills" class="space-y-2"></div>
+              </div>
+
+              <div id="multiScanCards" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-2 text-[11px] font-mono">
+                <div class="col-span-full text-slate-500 text-[11px] font-sans py-1">Activa <strong class="text-sky-300">Multi-15m: ON</strong> y elige tus mercados favoritos (Cripto, Oro, Petróleo, S&amp;P 500, Forex o Bonos) para operar todos simultáneamente.</div>
               </div>
             </div>
           </div>
@@ -997,10 +1035,9 @@
               </div>
               <div class="flex flex-wrap items-center gap-2">
                 <select id="btSeries" class="field w-auto font-mono text-xs">
-                  <option value="KXBTC15M" {% if cfg.series_ticker == 'KXBTC15M' %}selected{% endif %}>BTC 15m</option>
-                  <option value="KXETH15M" {% if cfg.series_ticker == 'KXETH15M' %}selected{% endif %}>ETH 15m</option>
-                  <option value="KXSOL15M" {% if cfg.series_ticker == 'KXSOL15M' %}selected{% endif %}>SOL 15m</option>
-                  <option value="KXXRP15M" {% if cfg.series_ticker == 'KXXRP15M' %}selected{% endif %}>XRP 15m</option>
+                  {% for item in kalshi_15m_catalog %}
+                  <option value="{{ item.ticker }}" {% if cfg.series_ticker == item.ticker %}selected{% endif %}>{{ item.shortLabel }} 15m ({{ item.categoryLabelEs }})</option>
+                  {% endfor %}
                 </select>
                 <select id="btHours" class="field w-auto font-mono text-xs">
                   <option value="12">12 horas</option>
@@ -1049,6 +1086,25 @@
         <!-- VIEW 3: ANALÍTICA & HISTORIAL                              -->
         <!-- ========================================================== -->
         <section id="view-analytics" class="view-section hidden space-y-5">
+          <!-- 1-Click Full LIVE History + Execution Logs Copy Toolbar -->
+          <div class="panel p-3.5 flex flex-wrap items-center justify-between gap-3 border-emerald-500/25">
+            <div class="min-w-0">
+              <div class="text-xs font-bold text-white">Diagnóstico y Copia Rápida en 1 Clic</div>
+              <p class="text-[11px] text-slate-400">Copia al portapapeles todo tu Historial de Operaciones LIVE y la Bitácora de Ejecución completa sin descargar archivos.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <button type="button" onclick="copyFullDiagnosticBundle(this)" class="px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs cursor-pointer">
+                Copiar Todo (LIVE + Bitácora)
+              </button>
+              <button type="button" onclick="copyAllTradesClipboard('live', this)" class="px-3 py-2 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-200 font-semibold text-xs cursor-pointer">
+                Copiar Historial LIVE
+              </button>
+              <button type="button" onclick="copyAllLogsClipboard(this)" class="px-3 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-slate-200 font-semibold text-xs cursor-pointer">
+                Copiar Bitácora
+              </button>
+            </div>
+          </div>
+
           <!-- KPI Row -->
           <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <div class="panel p-4">
@@ -1123,6 +1179,7 @@
                 </div>
                 <div class="flex flex-wrap items-center gap-1.5">
                   <button type="button" id="btnSyncTrades" onclick="syncKalshiTrades()" class="px-2.5 py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-[11px] font-semibold text-sky-200 cursor-pointer">Sincronizar Kalshi</button>
+                  <button type="button" onclick="copyAllTradesClipboard('live', this)" class="px-2.5 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-[11px] font-semibold text-emerald-300 cursor-pointer">Copiar LIVE</button>
                   <a href="/api/export/trades.csv" class="px-2.5 py-1 rounded bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] text-[11px] font-semibold text-slate-300">Exportar CSV</a>
                   <button type="button" id="btnClearTrades" onclick="clearTradesHistory(this)" class="px-2.5 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-[11px] font-semibold text-rose-300 cursor-pointer">Limpiar</button>
                 </div>
@@ -1163,7 +1220,8 @@
                   <h3 class="text-sm font-bold text-white">Bitácora de Ejecución</h3>
                   <button type="button" class="help-btn" onclick="openHelp('logs')">?</button>
                 </div>
-                <div class="flex items-center gap-1.5">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <button type="button" onclick="copyAllLogsClipboard(this)" class="px-2.5 py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-[11px] font-semibold text-sky-200 cursor-pointer">Copiar Bitácora</button>
                   <button type="button" id="btnExportLogs" onclick="exportFilteredLogs()" class="px-2.5 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[11px] font-semibold text-emerald-300 cursor-pointer">Exportar CSV</button>
                   <button type="button" onclick="clearEventLogs()" class="px-2.5 py-1 rounded bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.09] text-[11px] font-semibold text-slate-300 cursor-pointer">Limpiar Logs</button>
                 </div>
@@ -1252,12 +1310,11 @@
 
               <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div>
-                  <label class="block text-xs text-slate-300 mb-1">Serie 15m</label>
+                  <label class="block text-xs text-slate-300 mb-1">Serie Principal 15m (Gráfica)</label>
                   <select name="series_ticker" id="cfg_series_ticker" class="field font-mono">
-                    <option value="KXBTC15M" {% if cfg.series_ticker == 'KXBTC15M' %}selected{% endif %}>KXBTC15M (Bitcoin)</option>
-                    <option value="KXETH15M" {% if cfg.series_ticker == 'KXETH15M' %}selected{% endif %}>KXETH15M (Ethereum)</option>
-                    <option value="KXSOL15M" {% if cfg.series_ticker == 'KXSOL15M' %}selected{% endif %}>KXSOL15M (Solana)</option>
-                    <option value="KXXRP15M" {% if cfg.series_ticker == 'KXXRP15M' %}selected{% endif %}>KXXRP15M (XRP)</option>
+                    {% for item in kalshi_15m_catalog %}
+                    <option value="{{ item.ticker }}" {% if cfg.series_ticker == item.ticker %}selected{% endif %}>{{ item.ticker }} ({{ item.label }})</option>
+                    {% endfor %}
                   </select>
                 </div>
 
@@ -1326,16 +1383,34 @@
                 </div>
 
                 <div class="pt-1">
-                  <label class="block text-xs text-slate-300 mb-1">Escaneo Multi-Mercado 4x</label>
+                  <label class="block text-xs text-slate-300 mb-1">Operación Multi-Mercado Simultánea</label>
                   <select name="multi_series_scan" id="cfg_multi_series_scan" class="field">
-                    <option value="0" {% if not cfg.multi_series_scan %}selected{% endif %}>Solo serie activa ({{ cfg.series_ticker }})</option>
-                    <option value="1" {% if cfg.multi_series_scan %}selected{% endif %}>Simultáneo 4x (BTC + ETH + SOL + XRP)</option>
+                    <option value="0" {% if not cfg.multi_series_scan %}selected{% endif %}>Solo serie principal ({{ cfg.series_ticker }})</option>
+                    <option value="1" {% if cfg.multi_series_scan %}selected{% endif %}>Simultáneo (Mercados 15m elegidos abajo)</option>
                   </select>
                 </div>
 
                 <div class="pt-1">
-                  <label class="block text-xs text-slate-300 mb-1">Máx Posiciones Simultáneas (1–4)</label>
-                  <input type="number" name="max_total_open_positions" id="cfg_max_total_open_positions" min="1" max="4" value="{{ cfg.max_total_open_positions or 2 }}" class="field font-mono tabular-nums" />
+                  <label class="block text-xs text-slate-300 mb-1">Máx Posiciones Simultáneas (1–30)</label>
+                  <input type="number" name="max_total_open_positions" id="cfg_max_total_open_positions" min="1" max="30" value="{{ cfg.max_total_open_positions or 6 }}" class="field font-mono tabular-nums" />
+                </div>
+
+                <div class="sm:col-span-2 lg:col-span-4 pt-2 border-t border-white/[0.07] space-y-2.5">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <label class="block text-xs font-bold text-white">Mercados 15m Habilitados para Operación Simultánea (<span id="cfgSelectedSeriesCount">{{ cfg.enabled_series | length if cfg.enabled_series else 8 }}</span>/{{ kalshi_15m_catalog | length }})</label>
+                      <p class="text-[11px] text-slate-400">Marca exactamente cuáles series de 15m de Kalshi puede escanear y operar el bot al mismo tiempo (los mercados fuera de horario bursátil entran en espera automática sin consumir cuota API).</p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+                      <button type="button" onclick="applyMultiSeriesPreset('top8', false)" class="px-2 py-1 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-semibold cursor-pointer">Liquidez Top (8)</button>
+                      <button type="button" onclick="applyMultiSeriesPreset('crypto', false)" class="px-2 py-1 rounded bg-sky-500/15 border border-sky-500/35 text-sky-300 font-semibold cursor-pointer">Cripto (12)</button>
+                      <button type="button" onclick="applyMultiSeriesPreset('macro', false)" class="px-2 py-1 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300 font-semibold cursor-pointer">Materias/Índices (9)</button>
+                      <button type="button" onclick="applyMultiSeriesPreset('fx_rates', false)" class="px-2 py-1 rounded bg-violet-500/15 border border-violet-500/35 text-violet-300 font-semibold cursor-pointer">Forex/Tasas (9)</button>
+                      <button type="button" onclick="applyMultiSeriesPreset('all', false)" class="px-2 py-1 rounded bg-white/[0.06] border border-white/15 text-white font-semibold cursor-pointer">Todos ({{ kalshi_15m_catalog | length }})</button>
+                    </div>
+                  </div>
+                  <input type="hidden" name="enabled_series" id="cfg_enabled_series_csv" value="{{ (cfg.enabled_series or []) | join(',') }}" />
+                  <div id="cfgMultiSeriesPills" class="space-y-2"></div>
                 </div>
               </div>
             </div>
@@ -1600,9 +1675,11 @@
     </div>
   </div>
 
-  <!-- Server-injected presets catalog (single source of truth) -->
+  <!-- Server-injected presets & 15m catalog (single source of truth) -->
   <script id="presetsDataJson" type="application/json">{{ presets_json | safe }}</script>
   <script id="capitalTiersDataJson" type="application/json">{{ capital_tiers_json | safe }}</script>
+  <script id="kalshi15mCatalogJson" type="application/json">{{ kalshi_15m_catalog_json | safe }}</script>
+  <script id="enabledSeriesDataJson" type="application/json">{{ enabled_series_json | safe }}</script>
   <script id="customPresetsDataJson" type="application/json">{{ custom_presets_json | safe }}</script>
 
   <script>
@@ -1614,6 +1691,16 @@
     const CAPITAL_TIERS = (() => {
       try { return JSON.parse(document.getElementById("capitalTiersDataJson").textContent || "{}"); }
       catch { return {}; }
+    })();
+
+    const KALSHI_15M_CATALOG = (() => {
+      try { return JSON.parse(document.getElementById("kalshi15mCatalogJson").textContent || "[]"); }
+      catch { return []; }
+    })();
+
+    const INITIAL_ENABLED_SERIES = (() => {
+      try { return JSON.parse(document.getElementById("enabledSeriesDataJson").textContent || "[]"); }
+      catch { return ["KXBTC15M", "KXETH15M", "KXSOL15M", "KXXRP15M"]; }
     })();
 
     const INITIAL_CUSTOM_PRESETS = (() => {
@@ -1632,7 +1719,8 @@
       manualOrderUnit: "usd",
       autoSelectProfile: Number("{{ cfg.auto_select_profile or 0 }}") === 1,
       multiSeriesScan: Number("{{ cfg.multi_series_scan or 0 }}") === 1,
-      maxTotalOpenPositions: Number("{{ cfg.max_total_open_positions or 2 }}"),
+      enabledSeries: Array.isArray(INITIAL_ENABLED_SERIES) && INITIAL_ENABLED_SERIES.length ? INITIAL_ENABLED_SERIES : ["KXBTC15M"],
+      maxTotalOpenPositions: Number("{{ cfg.max_total_open_positions or 6 }}"),
       totpEnabled: "{{ '1' if totp_enabled else '0' }}" === "1",
       wsConnected: false,
       lastAutoDecision: null,
@@ -2837,6 +2925,10 @@
           b.classList.add("bg-white/[0.03]", "text-slate-400", "border-white/[0.07]", "hover:text-white");
         }
       });
+      const sbSel = document.getElementById("sidebarSeriesSelect");
+      if (sbSel) sbSel.value = series;
+      const mobSel = document.getElementById("mobSeriesSelect");
+      if (mobSel) mobSel.value = series;
     }
 
     async function switchSeries(series) {
@@ -3956,6 +4048,10 @@
         const el = document.getElementById("cfg_" + f);
         if (el && c[f] !== undefined && c[f] !== null) el.value = String(c[f]);
       }
+      if (Array.isArray(c.enabled_series) && c.enabled_series.length) {
+        STATE.enabledSeries = c.enabled_series.slice();
+        renderMultiSeriesPickers();
+      }
       onSizingModeChange();
     }
 
@@ -3964,6 +4060,7 @@
       const strVal = (id) => String(document.getElementById(id)?.value || "");
       return {
         series_ticker: strVal("cfg_series_ticker"),
+        enabled_series: STATE.enabledSeries.slice(),
         strategy_mode: strVal("cfg_strategy_mode"),
         prob_model: strVal("cfg_prob_model"),
         ai_min_confidence: numVal("cfg_ai_min_confidence"),
@@ -4002,7 +4099,7 @@
       };
     }
 
-    // ================= MULTI-MARKET 4X SCANNER, WS BADGE & 2FA TOTP =================
+    // ================= MULTI-MARKET 30-SERIES ENGINE, WS BADGE & 2FA TOTP =================
 
     function updateWsBadgeUi(wsConnected) {
       STATE.wsConnected = Boolean(wsConnected);
@@ -4017,82 +4114,207 @@
       }
     }
 
+    function toggleMultiSeriesDrawer() {
+      const dr = document.getElementById("cmdMultiSeriesDrawer");
+      if (!dr) return;
+      dr.classList.toggle("hidden");
+      renderMultiSeriesPickers();
+    }
+
+    function renderMultiSeriesPickers() {
+      const selectedSet = new Set(Array.isArray(STATE.enabledSeries) ? STATE.enabledSeries : []);
+      const csvInput = document.getElementById("cfg_enabled_series_csv");
+      if (csvInput) csvInput.value = Array.from(selectedSet).join(",");
+      const cnt1 = document.getElementById("cmdSelectedSeriesCount");
+      if (cnt1) cnt1.textContent = String(selectedSet.size);
+      const cnt2 = document.getElementById("cfgSelectedSeriesCount");
+      if (cnt2) cnt2.textContent = String(selectedSet.size);
+
+      const groups = [
+        { key: "crypto", es: "Cripto 24/7", en: "Crypto 24/7" },
+        { key: "commodities", es: "Materias Primas", en: "Commodities" },
+        { key: "indices", es: "Índices EE. UU.", en: "US Indices" },
+        { key: "forex", es: "Forex / Divisas", en: "Forex" },
+        { key: "rates", es: "Tasas EE. UU.", en: "US Yields" },
+      ];
+
+      const buildPillsHtml = (saveImmediately) => {
+        return groups.map((g) => {
+          const items = KALSHI_15M_CATALOG.filter((s) => s.category === g.key);
+          if (!items.length) return "";
+          const activeInCat = items.filter((s) => selectedSet.has(s.ticker)).length;
+          const pills = items.map((s) => {
+            const isOn = selectedSet.has(s.ticker);
+            const cls = isOn
+              ? "bg-sky-500/20 border-sky-400/60 text-sky-100 font-bold"
+              : "bg-white/[0.03] hover:bg-white/[0.08] border-white/10 text-slate-400";
+            return `<button type="button" onclick="toggleSingleEnabledSeries('${esc(s.ticker)}', ${saveImmediately})" class="px-2 py-1 rounded border font-mono text-[10px] transition-colors cursor-pointer ${cls}" title="${esc(s.label)} (${esc(s.ticker)})">
+              ${isOn ? "✓ " : ""}${esc(s.shortLabel)}
+            </button>`;
+          }).join("");
+          return `<div class="flex flex-wrap items-center gap-1.5">
+            <span class="w-28 shrink-0 text-[10px] font-mono uppercase tracking-wider text-slate-400">${esc(tr(g.es, g.en))} <span class="text-sky-400">(${activeInCat}/${items.length})</span></span>
+            <div class="flex flex-wrap items-center gap-1 flex-1">${pills}</div>
+          </div>`;
+        }).join("");
+      };
+
+      const cmdBox = document.getElementById("cmdMultiSeriesPills");
+      if (cmdBox) cmdBox.innerHTML = buildPillsHtml(true);
+      const cfgBox = document.getElementById("cfgMultiSeriesPills");
+      if (cfgBox) cfgBox.innerHTML = buildPillsHtml(false);
+    }
+
+    async function toggleSingleEnabledSeries(seriesTicker, saveImmediately = true) {
+      const set = new Set(Array.isArray(STATE.enabledSeries) ? STATE.enabledSeries : []);
+      if (set.has(seriesTicker)) {
+        if (set.size <= 1) {
+          showToast(tr("Debes mantener al menos 1 mercado seleccionado.", "Keep at least 1 market selected."), "warn");
+          return;
+        }
+        set.delete(seriesTicker);
+      } else {
+        set.add(seriesTicker);
+      }
+      STATE.enabledSeries = KALSHI_15M_CATALOG.map((s) => s.ticker).filter((tk) => set.has(tk));
+      renderMultiSeriesPickers();
+      updateMultiSeriesUi();
+      if (saveImmediately) {
+        await saveMultiSeriesSelection({ enabledSeries: STATE.enabledSeries, silentLog: true });
+      }
+    }
+
+    async function applyMultiSeriesPreset(presetName, saveImmediately = true) {
+      let next = [];
+      if (presetName === "top8") {
+        next = KALSHI_15M_CATALOG.filter((s) => s.defaultEnabled).map((s) => s.ticker);
+      } else if (presetName === "crypto") {
+        next = KALSHI_15M_CATALOG.filter((s) => s.category === "crypto").map((s) => s.ticker);
+      } else if (presetName === "macro") {
+        next = KALSHI_15M_CATALOG.filter((s) => s.category === "commodities" || s.category === "indices").map((s) => s.ticker);
+      } else if (presetName === "fx_rates") {
+        next = KALSHI_15M_CATALOG.filter((s) => s.category === "forex" || s.category === "rates").map((s) => s.ticker);
+      } else if (presetName === "all") {
+        next = KALSHI_15M_CATALOG.map((s) => s.ticker);
+      } else {
+        next = [STATE.series || "KXBTC15M"];
+      }
+      STATE.enabledSeries = next.length ? next : ["KXBTC15M"];
+      renderMultiSeriesPickers();
+      updateMultiSeriesUi();
+      if (saveImmediately) {
+        await saveMultiSeriesSelection({ enabled: presetName !== "primary" ? true : STATE.multiSeriesScan, enabledSeries: STATE.enabledSeries });
+      } else {
+        showToast(tr(`Seleccionados ${STATE.enabledSeries.length} mercados 15m (pulsa Guardar Configuración).`, `Selected ${STATE.enabledSeries.length} 15m markets (click Save Configuration).`), "info");
+      }
+    }
+
     function updateMultiSeriesUi() {
       const btn = document.getElementById("btnCmdMultiToggle");
+      const maxP = STATE.maxTotalOpenPositions || 6;
+      const selCount = Array.isArray(STATE.enabledSeries) ? STATE.enabledSeries.length : 1;
       if (btn) {
-        const maxP = STATE.maxTotalOpenPositions || 2;
         btn.textContent = STATE.multiSeriesScan
-          ? `Multi-4x: ON (${tr("Máx", "Max")} ${maxP})`
-          : "Multi-4x: OFF";
+          ? `Multi-15m: ON (${selCount})`
+          : "Multi-15m: OFF";
         btn.className = "px-3 py-1 rounded-md border text-xs font-semibold transition-colors cursor-pointer " +
           (STATE.multiSeriesScan
             ? "bg-sky-500/20 border-sky-400/50 text-sky-200"
             : "bg-white/[0.04] hover:bg-white/[0.09] border-white/15 text-slate-300");
       }
+      const maxInp = document.getElementById("cmdMaxSimultaneousInput");
+      if (maxInp && document.activeElement !== maxInp) maxInp.value = String(maxP);
       const sel = document.getElementById("cfg_multi_series_scan");
       if (sel) sel.value = STATE.multiSeriesScan ? "1" : "0";
+      const cfgMax = document.getElementById("cfg_max_total_open_positions");
+      if (cfgMax && document.activeElement !== cfgMax) cfgMax.value = String(maxP);
+      renderMultiSeriesPickers();
     }
 
-    async function toggleMultiSeriesScan() {
+    async function saveMultiSeriesSelection(opts = {}) {
+      const payload = {
+        enabled: opts.enabled !== undefined ? Boolean(opts.enabled) : STATE.multiSeriesScan,
+        enabled_series: opts.enabledSeries || STATE.enabledSeries,
+        max_total_open_positions: opts.maxPos !== undefined ? Number(opts.maxPos) : STATE.maxTotalOpenPositions,
+        silent_log: Boolean(opts.silentLog),
+      };
       try {
         const r = await fetch("/api/bot/multi-series", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ enabled: !STATE.multiSeriesScan }),
+          body: JSON.stringify(payload),
         });
         const j = await r.json();
         if (!j.ok) {
-          showToast(j.error || tr("No se pudo cambiar Escaneo Multi-4x.", "Could not toggle Multi-4x scan."), "err");
+          showToast(j.error || tr("No se pudo actualizar Multi-Mercado 15m.", "Could not update 15m Multi-Market."), "err");
           return;
         }
         STATE.multiSeriesScan = Number(j.multi_series_scan || 0) === 1;
-        STATE.maxTotalOpenPositions = Number(j.max_total_open_positions || 2);
+        if (Array.isArray(j.enabled_series)) STATE.enabledSeries = j.enabled_series;
+        STATE.maxTotalOpenPositions = Number(j.max_total_open_positions || 6);
         updateMultiSeriesUi();
-        showToast(
-          STATE.multiSeriesScan
-            ? tr(`Escaneo Simultáneo 4x ACTIVADO (BTC · ETH · SOL · XRP · máx ${STATE.maxTotalOpenPositions} posiciones).`, `Simultaneous 4x Scanner ENABLED (BTC · ETH · SOL · XRP · max ${STATE.maxTotalOpenPositions} positions).`)
-            : tr("Escaneo Multi-4x DESACTIVADO (modo serie única).", "Multi-4x Scanner DISABLED (single-series mode)."),
-          STATE.multiSeriesScan ? "ok" : "info"
-        );
+        if (!opts.silentLog) {
+          showToast(
+            STATE.multiSeriesScan
+              ? tr(`Multi-Mercado 15m ACTIVO: ${STATE.enabledSeries.length} mercados seleccionados · máx ${STATE.maxTotalOpenPositions} posiciones simultáneas.`, `15m Multi-Market ENABLED: ${STATE.enabledSeries.length} markets selected · max ${STATE.maxTotalOpenPositions} simultaneous positions.`)
+              : tr("Multi-Mercado 15m DESACTIVADO (operando solo serie principal).", "15m Multi-Market DISABLED (single primary market)."),
+            STATE.multiSeriesScan ? "ok" : "info"
+          );
+        }
         pollLive();
       } catch {
-        showToast(tr("Error de red cambiando Multi-4x.", "Network error toggling Multi-4x."), "err");
+        showToast(tr("Error de red actualizando Multi-Mercado.", "Network error updating Multi-Market."), "err");
       }
+    }
+
+    async function toggleMultiSeriesScan() {
+      await saveMultiSeriesSelection({ enabled: !STATE.multiSeriesScan });
     }
 
     function renderMultiScan(rows) {
       const box = document.getElementById("multiScanCards");
       if (!box) return;
       if (!STATE.multiSeriesScan) {
-        box.innerHTML = `<div class="col-span-full text-slate-500 text-[11px] font-sans py-1">${esc(tr("Activa Multi-4x: ON para escanear BTC, ETH, SOL y XRP simultáneamente en cada ciclo.", "Enable Multi-4x: ON to scan BTC, ETH, SOL, and XRP simultaneously on every tick."))}</div>`;
+        box.innerHTML = `<div class="col-span-full text-slate-500 text-[11px] font-sans py-1">${esc(tr("Activa Multi-15m: ON o pulsa 'Elegir Mercados' para operar simultáneamente cualquiera de los 30 mercados de 15m de Kalshi.", "Enable Multi-15m: ON or click 'Choose Markets' to trade any of Kalshi's 30 15m markets simultaneously."))}</div>`;
         return;
       }
       if (!Array.isArray(rows) || !rows.length) {
-        box.innerHTML = `<div class="col-span-full text-sky-300/80 text-[11px] font-sans py-1">${esc(tr("Escáner Multi-4x listo — esperando el próximo ciclo activo del bot...", "Multi-4x scanner armed — awaiting next active bot tick..."))}</div>`;
+        box.innerHTML = `<div class="col-span-full text-sky-300/80 text-[11px] font-sans py-1">${esc(tr(`Escáner Multi-15m armado (${STATE.enabledSeries.length} mercados) — inicia el bot para ver telemetría simultánea en vivo...`, `Multi-15m scanner armed (${STATE.enabledSeries.length} markets) — start the bot for live simultaneous telemetry...`))}</div>`;
         return;
       }
       box.innerHTML = rows.map((item) => {
+        const isClosed = item.status === "closed";
         const dec = String(item.decision || "wait").toUpperCase();
         const edge = Number(item.best_edge_cents || 0);
         const tUsd = Number(item.target_usd || 0);
         const usdTxt = tUsd > 0 ? (tUsd >= 100 ? `~$${Math.round(tUsd).toLocaleString("en-US")}` : `~$${tUsd.toFixed(0)}`) : "";
-        const asset = String(item.series || "").replace("KX", "").replace("15M", "");
-        const decCls = dec === "YES" ? "text-emerald-400" : dec === "NO" ? "text-rose-400" : "text-slate-400";
+        const asset = item.asset || String(item.series || "").replace("KX", "").replace("15M", "");
+        const decCls = isClosed ? "text-slate-500" : dec === "YES" ? "text-emerald-400" : dec === "NO" ? "text-rose-400" : "text-slate-400";
         const cardBorder = item.has_open_position
-          ? "border-emerald-500/40 bg-emerald-500/[0.06]"
+          ? "border-emerald-500/45 bg-emerald-500/[0.08]"
+          : isClosed
+          ? "border-white/[0.04] bg-[#070B14] opacity-65"
           : (dec === "YES" || dec === "NO")
-          ? "border-sky-500/40 bg-sky-500/[0.06]"
+          ? "border-sky-500/45 bg-sky-500/[0.08]"
           : "border-white/[0.07] bg-[#0B1220]";
-        return `<div class="rounded-md border ${cardBorder} px-2.5 py-2 flex flex-col justify-between gap-1">
+        const statusTxt = isClosed
+          ? esc(tr("CERRADO", "CLOSED"))
+          : dec === "WAIT"
+          ? esc(tr("ESPERA", "WAIT"))
+          : esc(dec);
+        return `<div onclick="switchSeries('${esc(item.series)}')" class="rounded-md border ${cardBorder} hover:border-sky-400/50 px-2.5 py-2 flex flex-col justify-between gap-1 cursor-pointer transition-colors" title="${esc(item.label || item.series)} — clic para abrir gráfica">
           <div class="flex items-center justify-between gap-1">
-            <span class="font-bold text-white">${esc(asset)}</span>
-            <span class="font-bold ${decCls}">${dec === "WAIT" ? esc(tr("ESPERA", "WAIT")) : esc(dec)}</span>
+            <span class="font-bold text-white truncate">${esc(asset)}</span>
+            <span class="font-bold text-[10px] ${decCls}">${statusTxt}</span>
           </div>
-          <div class="flex items-center justify-between text-[10px] text-slate-400 tabular-nums">
-            <span>Edge ${edge >= 0 ? "+" : ""}${edge.toFixed(1)}¢</span>
-            <span>${usdTxt ? `<strong class="text-emerald-300">${usdTxt}</strong> · ` : ""}Spr ${item.spread_cents != null ? item.spread_cents + "¢" : "--"}</span>
-          </div>
-          <div class="text-[9px] text-slate-500 truncate">${item.has_open_position ? "● " + esc(tr("Posición abierta", "Open position")) : esc(item.ticker || "--")}</div>
+          ${isClosed
+            ? `<div class="text-[10px] text-slate-500">${esc(tr("Fuera de horario bolsa", "Market closed"))}</div>`
+            : `<div class="flex items-center justify-between text-[10px] text-slate-400 tabular-nums">
+                <span>${edge >= 0 ? "+" : ""}${edge.toFixed(1)}¢</span>
+                <span>${usdTxt ? `<strong class="text-emerald-300">${usdTxt}</strong> · ` : ""}Spr ${item.spread_cents != null ? item.spread_cents + "¢" : "--"}</span>
+              </div>`
+          }
+          <div class="text-[9px] text-slate-500 truncate">${item.has_open_position ? "● " + esc(tr("Posición abierta", "Open position")) : esc(item.ticker || item.series)}</div>
         </div>`;
       }).join("");
     }
@@ -4476,17 +4698,29 @@
         const r = await fetch(`/api/candles?series=${encodeURIComponent(STATE.series)}&limit=${limit}`);
         const j = await r.json();
         if (!j.ok || !Array.isArray(j.candles) || !j.candles.length) return;
-        const decimals = j.spot < 10 ? 4 : 2;
-        document.getElementById("chartAssetLabel").textContent = `${j.asset}/USD · ${j.series} · 1m`;
-        document.getElementById("hdrSpot").textContent = "$" + Number(j.spot).toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+        const decimals = j.price_decimals != null ? Number(j.price_decimals) : (j.spot < 10 ? 4 : 2);
+        const cat = String(j.category || "crypto");
+        const fmtAssetPx = (val) => {
+          const formatted = Number(val).toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+          if (cat === "rates") return formatted + "%";
+          if (cat === "forex" || cat === "indices") return formatted;
+          return "$" + formatted;
+        };
+        document.getElementById("chartAssetLabel").textContent = `${j.label || j.asset} · ${j.series} · 1m`;
+        document.getElementById("hdrSpot").textContent = fmtAssetPx(j.spot);
         if (j.target_price) {
-          document.getElementById("hdrStrike").textContent = "$" + Number(j.target_price).toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+          document.getElementById("hdrStrike").textContent = fmtAssetPx(j.target_price);
         }
         const lastC = j.candles[j.candles.length - 1];
-        document.getElementById("chartRsiReadout").textContent = `RSI(14): ${lastC.rsi} · Spot $${Number(j.spot).toFixed(decimals)}`;
+        document.getElementById("chartRsiReadout").textContent = `RSI(14): ${lastC.rsi} · Spot ${fmtAssetPx(j.spot)}`;
 
         if (!tvChart) initTvChart();
         if (!candleSeries) return;
+        const minMove = Number(Math.pow(10, -decimals).toFixed(decimals));
+        candleSeries.applyOptions({ priceFormat: { type: "price", precision: decimals, minMove } });
+        ema5Series.applyOptions({ priceFormat: { type: "price", precision: decimals, minMove } });
+        ema15Series.applyOptions({ priceFormat: { type: "price", precision: decimals, minMove } });
+        vwapSeries.applyOptions({ priceFormat: { type: "price", precision: decimals, minMove } });
 
         candleSeries.setData(j.candles.map((c) => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close })));
         ema5Series.setData(j.candles.map((c) => ({ time: c.time, value: c.ema5 })));
@@ -4918,6 +5152,120 @@
       }).join("");
     }
 
+    async function writeTextToClipboard(text) {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        try {
+          await navigator.clipboard.writeText(text);
+          return true;
+        } catch {}
+      }
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.top = "-9999px";
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      let ok = false;
+      try { ok = document.execCommand("copy"); } catch {}
+      ta.remove();
+      return ok;
+    }
+
+    function flashCopyBtnFeedback(btn, label) {
+      if (!btn) return;
+      const orig = btn.dataset.origLabel || btn.textContent;
+      btn.dataset.origLabel = orig;
+      btn.textContent = label;
+      clearTimeout(btn._copyTimer);
+      btn._copyTimer = setTimeout(() => { btn.textContent = orig; }, 2200);
+    }
+
+    async function copyAllTradesClipboard(modeOverride, btn) {
+      const targetMode = modeOverride || STATE.mode || "live";
+      if (btn) btn.disabled = true;
+      try {
+        // Sync latest Kalshi fills/settlements if LIVE before copying
+        if (targetMode === "live") {
+          await fetch("/api/trades/sync", { method: "POST" }).catch(() => {});
+        }
+        const r = await fetch(`/api/export/trades.csv?mode=${encodeURIComponent(targetMode)}`, { cache: "no-store" });
+        const csvText = await r.text();
+        const lineCount = Math.max(0, csvText.trim().split("\n").length - 1);
+        const ok = await writeTextToClipboard(csvText);
+        if (ok) {
+          flashCopyBtnFeedback(btn, tr(`¡Copiado! (${lineCount})`, `Copied! (${lineCount})`));
+          showToast(tr(`Historial ${targetMode.toUpperCase()} copiado al portapapeles (${lineCount} operaciones).`, `${targetMode.toUpperCase()} trade history copied to clipboard (${lineCount} rows).`), "ok");
+        } else {
+          showToast(tr("No se pudo acceder al portapapeles en este navegador.", "Could not access clipboard in this browser."), "err");
+        }
+      } catch {
+        showToast(tr("Error de red copiando el historial.", "Network error copying trade history."), "err");
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function copyAllLogsClipboard(btn) {
+      if (btn) btn.disabled = true;
+      try {
+        const qs = new URLSearchParams();
+        if (STATE.logLevel && STATE.logLevel !== "ALL") qs.set("level", STATE.logLevel);
+        if (STATE.logQuery) qs.set("q", STATE.logQuery);
+        const url = "/api/export/logs.csv" + (qs.toString() ? "?" + qs.toString() : "");
+        const r = await fetch(url, { cache: "no-store" });
+        const csvText = await r.text();
+        const lineCount = Math.max(0, csvText.trim().split("\n").length - 1);
+        const ok = await writeTextToClipboard(csvText);
+        if (ok) {
+          flashCopyBtnFeedback(btn, tr(`¡Copiado! (${lineCount})`, `Copied! (${lineCount})`));
+          showToast(tr(`Bitácora de ejecución copiada al portapapeles (${lineCount} eventos).`, `Execution log copied to clipboard (${lineCount} entries).`), "ok");
+        } else {
+          showToast(tr("No se pudo acceder al portapapeles en este navegador.", "Could not access clipboard in this browser."), "err");
+        }
+      } catch {
+        showToast(tr("Error de red copiando la bitácora.", "Network error copying logs."), "err");
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function copyFullDiagnosticBundle(btn) {
+      if (btn) btn.disabled = true;
+      try {
+        await fetch("/api/trades/sync", { method: "POST" }).catch(() => {});
+        const [trRes, lgRes] = await Promise.all([
+          fetch("/api/export/trades.csv?mode=live", { cache: "no-store" }),
+          fetch("/api/export/logs.csv", { cache: "no-store" }),
+        ]);
+        const [tradesCsv, logsCsv] = await Promise.all([trRes.text(), lgRes.text()]);
+        const trCount = Math.max(0, tradesCsv.trim().split("\n").length - 1);
+        const lgCount = Math.max(0, logsCsv.trim().split("\n").length - 1);
+        const bundle = [
+          `=== KALSHI QUANT PRO · REPORTE LIVE + BITÁCORA (${new Date().toISOString()}) ===`,
+          `Modo activo: ${STATE.mode.toUpperCase()} | Estrategia: ${STATE.strategyMode} | Modelo: ${STATE.probModel} | Multi-15m: ${STATE.multiSeriesScan ? "ON (" + STATE.enabledSeries.length + " series)" : "OFF"}`,
+          "",
+          `--- HISTORIAL DE OPERACIONES LIVE (${trCount} filas) ---`,
+          tradesCsv.trim(),
+          "",
+          `--- BITÁCORA DE EJECUCIÓN (${lgCount} filas) ---`,
+          logsCsv.trim(),
+        ].join("\n");
+        const ok = await writeTextToClipboard(bundle);
+        if (ok) {
+          flashCopyBtnFeedback(btn, tr(`¡Todo Copiado! (${trCount}+${lgCount})`, `All Copied! (${trCount}+${lgCount})`));
+          showToast(tr(`Copiado completo: ${trCount} operaciones LIVE + ${lgCount} eventos de bitácora listos para pegar.`, `Copied all: ${trCount} LIVE trades + ${lgCount} log events ready to paste.`), "ok");
+        } else {
+          showToast(tr("No se pudo acceder al portapapeles.", "Clipboard access denied."), "err");
+        }
+      } catch {
+        showToast(tr("Error copiando paquete completo LIVE + Bitácora.", "Error copying full LIVE + Logs bundle."), "err");
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
     function exportFilteredLogs() {
       const qs = new URLSearchParams();
       if (STATE.logLevel && STATE.logLevel !== "ALL") qs.set("level", STATE.logLevel);
@@ -4988,7 +5336,11 @@
       }
 
       const formatUpnl = (p) => {
-        const curBid = quoteSrc?.ticker === p.ticker ? (p.side === "yes" ? quoteSrc.yes_bid : quoteSrc.no_bid) : null;
+        const qMap = STATE.copilot?.quotes_by_ticker || STATE.live?.quotes_by_ticker || {};
+        const perTk = qMap[p.ticker];
+        const curBid = perTk
+          ? (p.side === "yes" ? perTk.yes_bid : perTk.no_bid)
+          : (quoteSrc?.ticker === p.ticker ? (p.side === "yes" ? quoteSrc.yes_bid : quoteSrc.no_bid) : null);
         if (curBid == null) return '<span class="text-slate-500">--</span>';
         const diff = curBid - p.entry_cents;
         const usd = (diff * p.contracts) / 100;
@@ -5172,7 +5524,10 @@
         if (j.ws_connected !== undefined) updateWsBadgeUi(j.ws_connected);
         if (j.multi_series_scan !== undefined) {
           STATE.multiSeriesScan = Number(j.multi_series_scan || 0) === 1;
-          STATE.maxTotalOpenPositions = Number(j.max_total_open_positions || 2);
+          if (Array.isArray(j.enabled_series) && j.enabled_series.length) {
+            STATE.enabledSeries = j.enabled_series;
+          }
+          STATE.maxTotalOpenPositions = Number(j.max_total_open_positions || 6);
           updateMultiSeriesUi();
         }
         renderMultiScan(j.multi_scan || []);
@@ -5306,6 +5661,8 @@
 
       initBrowserAlerts();
       renderCustomPresets();
+      renderMultiSeriesPickers();
+      updateMultiSeriesUi();
       applyAppLang(STATE.lang);
       setManualOrderUnit("usd");
       onSizingModeChange();
