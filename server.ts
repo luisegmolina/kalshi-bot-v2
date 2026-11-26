@@ -1314,6 +1314,10 @@ app.get("/admin", (req, res) => {
       return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
     }
 
+    function copySingleEventAi(eventId) {
+      return copyAiFeedbackReport("single_event", eventId);
+    }
+
     function toggleTeleDetail(id) {
       if (_teleExpandedIds.has(id)) _teleExpandedIds.delete(id);
       else _teleExpandedIds.add(id);
@@ -1353,7 +1357,7 @@ app.get("/admin", (req, res) => {
           '<td class="py-2 pr-2 text-[11px] ' + (isErr ? "text-rose-200 font-medium" : "text-slate-300") + ' max-w-[280px] truncate" title="' + escTele(r.summary) + '">' + escTele(r.summary) + "</td>" +
           '<td class="py-2 pr-2.5 text-right whitespace-nowrap" onclick="event.stopPropagation()">' +
             '<button type="button" onclick="toggleTeleDetail(' + r.id + ')" class="px-2 py-1 rounded bg-white/[0.05] hover:bg-white/[0.12] border border-white/10 text-[10px] font-mono text-slate-200 cursor-pointer mr-1">' + (expanded ? "Ocultar" : "Ver JSON") + "</button>" +
-            '<button type="button" onclick="copyAiFeedbackReport(\'single_event\', ' + r.id + ')" class="px-2 py-1 rounded bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/35 text-[10px] font-bold text-sky-200 cursor-pointer">Copiar IA</button>' +
+            '<button type="button" onclick="copySingleEventAi(' + r.id + ')" class="px-2 py-1 rounded bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/35 text-[10px] font-bold text-sky-200 cursor-pointer">Copiar IA</button>' +
           "</td></tr>";
 
         if (!expanded) return mainRow;
@@ -1376,7 +1380,7 @@ app.get("/admin", (req, res) => {
         }, null, 2);
         return mainRow + '<tr class="border-b border-sky-500/30 bg-[#04070e]"><td colspan="6" class="p-3">' +
           '<div class="flex items-center justify-between mb-1.5"><span class="font-mono text-[10px] uppercase text-sky-300 font-bold">Panorama Completo del Evento #' + r.id + ' (Entrada · Respuesta · Error Crudo · Contexto Saldo/Bot)</span>' +
-          '<button type="button" onclick="copyAiFeedbackReport(\'single_event\', ' + r.id + ')" class="px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-[11px] font-bold text-emerald-200 cursor-pointer">📋 Copiar Evento + Contexto alrededor para IA</button></div>' +
+          '<button type="button" onclick="copySingleEventAi(' + r.id + ')" class="px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-[11px] font-bold text-emerald-200 cursor-pointer">📋 Copiar Evento + Contexto alrededor para IA</button></div>' +
           '<pre class="text-[11px] font-mono text-slate-200 overflow-x-auto max-h-72 p-2.5 rounded bg-[#080d19] border border-white/10 whitespace-pre-wrap break-words">' + escTele(fullJson) + "</pre>" +
           "</td></tr>";
       }).join("");
