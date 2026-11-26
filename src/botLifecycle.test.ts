@@ -418,3 +418,60 @@ test("getActiveMarketFast retains cache until 2s before close, deduplicates conc
   }
 });
 
+test("recordSeriesOutcome deduplicates partial IOC SL exits on same ticker and syncKalshiHistory labels profitable paired settlements as SETTLE WIN", async () => {
+  try {
+    resetInMemoryDbForTest();
+    botManager.resetForTest();
+    initDb();
+
+    const user = createUser("nearcheck@example.com", "StrongPass123!", "user", "monthly", 30);
+    assert.ok(user);
+    saveConfig({ mode: "live", series_ticker: "KXNEAR15M" }, user.id);
+    const cfg = getConfig(user.id);
+    const bot = botManager.getBot(user.id);
+
+    // 1. Two partial IOC Stop-Loss fills (12x + 6x, 45ms apart) on the exact same 15m round ticker must count as 1 SL, NOT 2!
+    const t0 = 10_000;
+    const leg1 = bot.recordSeriesOutcome("KXNEAR15M-26NOV261200-00", "SL", t0);
+    assert.equal(leg1.paused, false);
+    assert.equal(leg1.streak, 1);
+
+    const leg2 = bot.recordSeriesOutcome("KXNEAR15M-26NOV261200-00", "SL", t0 + 0.045);
+    assert.equal(leg2.paused, false);
+    assert.equal(leg2.streak, 1);
+    assert.equal(bot.isSeriesSlPaused("KXNEAR15M", t0 + 1), false);
+
+    // A genuine second SL on the NEXT 15m round ticker DOES trigger the 15m series pause
+    const nextRound = bot.recordSeriesOutcome("KXNEAR15M-26NOV261215-15", "SL", t0 + 900);
+    assert.equal(nextRound.paused, true);
+
+    // 2. Paired settlement where 42 contracts closed in profit (+$24.93) and 1 residual expired at $0 must record as SETTLE WIN (GANADA) with real Cobro/Costo
+    const fakeClient: any = {
+      getFills: async () => [],
+      getSettlements: async () => [
+        {
+          ticker: "KXXRP15M-26NOV260100-00",
+          settled_time: new Date().toISOString(),
+          yes_count_fp: "43.00",
+          no_count_fp: "42.00",
+          revenue: 0,
+          yes_total_cost: 1650,
+          no_total_cost: 57,
+          fee_cost: 0,
+        },
+      ],
+    };
+    const synced = await bot.syncKalshiHistory(fakeClient, cfg, true);
+    assert.equal(synced, 1);
+    const trades = getRecentTrades(10, user.id, "live");
+    assert.equal(trades.length, 1);
+    assert.equal(trades[0].side, "yes (SETTLE WIN)");
+    assert.equal(trades[0].pnl_usd, 24.93);
+    assert.ok(trades[0].reason.includes("GANADA"));
+    assert.ok(trades[0].reason.includes("Cobro $42.00"));
+  } finally {
+    botManager.resetForTest();
+    resetInMemoryDbForTest();
+  }
+});
+

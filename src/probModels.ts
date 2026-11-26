@@ -40,6 +40,8 @@ export interface ProbModelInputs {
   noAsk?: number | null;
   noBid?: number | null;
   activeModel?: string;
+  /** True when spot comes from front-month futures / proxy feed (e.g. Yahoo GC=F, NG=F, SI=F, NQ=F) that carries contango/backwardation basis vs Kalshi spot strike */
+  basisProneFeed?: boolean;
 }
 
 export interface ProbModelResult {
@@ -394,8 +396,27 @@ export function computeAllProbModels(inputs: ProbModelInputs): ProbModelResult {
 
   let ensembleRaw = wGbm * gbm + wPark * parkDrift + wStu * stuT + wOu * ouRev;
 
-  // Bayesian log-odds shrinkage toward Kalshi liquid orderbook mid:
-  // When Kalshi has a tight two-sided book and raw model diverges >22c, anchor more strongly to prevent futures/spot basis mirages
+  const shrinkTowardBook = (rawProb: number, baseWeight: number, linearSpace = false): number => {
+    const pClamped = clampProb(rawProb);
+    if (linearSpace) {
+      return clampProb((1 - baseWeight) * pClamped + baseWeight * impliedMidYes!);
+    }
+    const logitModel = Math.log(pClamped / (1 - pClamped));
+    const logitBook = Math.log(impliedMidYes! / (1 - impliedMidYes!));
+    const postLogit = (1 - baseWeight) * logitModel + baseWeight * logitBook;
+    return clampProb(1 / (1 + Math.exp(-postLogit)));
+  };
+
+  let gbmAdj = gbm;
+  let parkAdj = parkDrift;
+  let stuAdj = stuT;
+  let ouAdj = ouRev;
+
+  // Bayesian / linear shrinkage toward Kalshi liquid orderbook mid:
+  // 1) Standard crypto feeds: anchor lightly in log-odds when tight book disagrees >22c.
+  // 2) Basis-prone feeds (Commodities GC=F/NG=F/SI=F/HG=F/CL=F, Indices, Rates): front-month futures carry a persistent
+  //    contango/backwardation gap vs Kalshi's spot settlement index (+0.3%..+1.5%) that saturates raw CDFs at 0.99 (logit +4.6).
+  //    Anchor ALL 5 models in linear probability space to Kalshi's live book mid so static contango never fabricates +15c edge.
   if (
     impliedMidYes !== null &&
     inputs.yesAsk != null &&
@@ -404,25 +425,37 @@ export function computeAllProbModels(inputs: ProbModelInputs): ProbModelResult {
     inputs.yesAsk <= 98
   ) {
     const spread = Math.max(0, inputs.yesAsk - inputs.yesBid);
-    if (spread <= 8) {
+    if (inputs.basisProneFeed && spread <= 10) {
+      const rawGap = Math.abs(ensembleRaw - impliedMidYes);
+      let basisBookWeight = spread <= 3 ? 0.68 : spread <= 6 ? 0.60 : 0.50;
+      if (rawGap > 0.14) {
+        basisBookWeight = Math.min(0.84, basisBookWeight + (rawGap - 0.14) * 0.9);
+      }
+      ensembleRaw = shrinkTowardBook(ensembleRaw, basisBookWeight, true);
+      gbmAdj = shrinkTowardBook(gbm, basisBookWeight, true);
+      parkAdj = shrinkTowardBook(parkDrift, Math.max(0.52, basisBookWeight - 0.06), true);
+      stuAdj = shrinkTowardBook(stuT, basisBookWeight, true);
+      ouAdj = shrinkTowardBook(ouRev, basisBookWeight, true);
+    } else if (spread <= 8) {
       const rawGap = Math.abs(ensembleRaw - impliedMidYes);
       let bookWeight = spread <= 2 ? 0.22 : spread <= 4 ? 0.16 : 0.10;
       if (rawGap > 0.22 && spread <= 5) {
         bookWeight = Math.min(0.55, bookWeight + (rawGap - 0.22) * 0.85);
       }
-      const logitModel = Math.log(clampProb(ensembleRaw) / (1 - clampProb(ensembleRaw)));
-      const logitBook = Math.log(impliedMidYes / (1 - impliedMidYes));
-      const postLogit = (1 - bookWeight) * logitModel + bookWeight * logitBook;
-      ensembleRaw = 1 / (1 + Math.exp(-postLogit));
+      ensembleRaw = shrinkTowardBook(ensembleRaw, bookWeight);
+      if (rawGap > 0.24 && spread <= 5) {
+        stuAdj = shrinkTowardBook(stuT, bookWeight * 0.75);
+        parkAdj = shrinkTowardBook(parkDrift, bookWeight * 0.75);
+      }
     }
   }
   const ensemble = clampProb(ensembleRaw);
 
   const modelsMap: Record<ProbModelKey, number> = {
-    gbm_classic: gbm,
-    parkinson_drift: parkDrift,
-    student_t_jumps: stuT,
-    mean_reversion_ou: ouRev,
+    gbm_classic: gbmAdj,
+    parkinson_drift: parkAdj,
+    student_t_jumps: stuAdj,
+    mean_reversion_ou: ouAdj,
     ensemble,
   };
 

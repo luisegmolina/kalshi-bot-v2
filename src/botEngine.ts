@@ -338,6 +338,8 @@ export class TradingBot {
   closeOnly = false;
   private seriesSlStreak = new Map<string, number>();
   private seriesSlPauseUntil = new Map<string, number>();
+  private slCountedTickers = new Set<string>();
+  private categorySlCooldownUntil = new Map<string, number>();
   lastKalshiImportSync = 0;
   lastFastPosSync = 0;
   lastIdleSync = 0;
@@ -867,7 +869,8 @@ export class TradingBot {
     nowTs = Date.now() / 1000
   ): { series: string; paused: boolean; streak: number; pauseUntil: number } {
     const cleanRaw = String(tickerOrSeries || "").trim().toUpperCase();
-    if (cleanRaw.includes("-")) {
+    const isFullRoundTicker = cleanRaw.includes("-");
+    if (isFullRoundTicker) {
       this.lastRoundOutcomeByTicker[cleanRaw] = outcome === "SL" ? "SL" : "WIN";
       const keys = Object.keys(this.lastRoundOutcomeByTicker);
       if (keys.length > 240) {
@@ -890,12 +893,35 @@ export class TradingBot {
       };
     }
 
+    // Activate 75s cross-crypto shock cooldown on any crypto SL so correlated altcoins wait out the 1m whipsaw
+    const sInfo = getKalshi15mSeriesInfo(series);
+    if (sInfo.category === "crypto") {
+      this.categorySlCooldownUntil.set("crypto", Math.max(this.categorySlCooldownUntil.get("crypto") || 0, nowTs + 75));
+    }
+
+    // Deduplicate partial IOC Stop-Loss exits on the exact same 15m contract ticker (e.g. 12x + 6x 45ms apart)
+    if (isFullRoundTicker) {
+      if (this.slCountedTickers.has(cleanRaw)) {
+        const existingUntil = this.seriesSlPauseUntil.get(series) || 0;
+        return {
+          series,
+          paused: existingUntil > nowTs,
+          streak: this.seriesSlStreak.get(series) || 0,
+          pauseUntil: existingUntil > nowTs ? existingUntil : 0,
+        };
+      }
+      this.slCountedTickers.add(cleanRaw);
+      if (this.slCountedTickers.size > 240) {
+        const firstKey = this.slCountedTickers.values().next().value;
+        if (firstKey) this.slCountedTickers.delete(firstKey);
+      }
+    }
+
     const nextStreak = (this.seriesSlStreak.get(series) || 0) + 1;
     if (nextStreak >= SERIES_SL_PAUSE_THRESHOLD) {
       const pauseUntil = nowTs + SERIES_SL_PAUSE_SEC;
       this.seriesSlPauseUntil.set(series, pauseUntil);
       this.seriesSlStreak.delete(series);
-      const sInfo = getKalshi15mSeriesInfo(series);
       logEvent(
         "WARN",
         `⏸️ Pausa individual de 15 min activada en ${series} (${sInfo.shortLabel}) tras ${SERIES_SL_PAUSE_THRESHOLD} Stop Loss seguidos. Los demás mercados siguen operando.`,
@@ -1632,8 +1658,17 @@ export class TradingBot {
       const marketPnlUsd = Number((((totalPayoutCents - costCents) / 100) - feeUsd).toFixed(2));
       const prevClosedPnl = getTickerClosedPnl(cfg.mode, tk, this.userId);
       const pnlUsd = Number((marketPnlUsd - prevClosedPnl).toFixed(2));
-      const effCostUsd = pairedF < 0.01 ? Number((costCents / 100).toFixed(2)) : Math.max(0, Number(((revenueCents / 100) - pnlUsd).toFixed(2)));
-      const won = revenueCents > 0;
+      const useTotalRoundAccounting = pairedF >= 0.5 && Math.abs(prevClosedPnl) < 0.01;
+      const displayPayoutUsd = useTotalRoundAccounting
+        ? Number((totalPayoutCents / 100).toFixed(2))
+        : Number((revenueCents / 100).toFixed(2));
+      const effCostUsd =
+        pairedF < 0.01
+          ? Number((costCents / 100).toFixed(2))
+          : useTotalRoundAccounting
+          ? Number(((costCents / 100) + feeUsd).toFixed(2))
+          : Math.max(0, Number(((revenueCents / 100) - pnlUsd).toFixed(2)));
+      const won = pairedF >= 0.5 && Math.abs(pnlUsd) >= 0.01 ? pnlUsd > 0 : revenueCents > 0;
       const tag = won ? "SETTLE WIN" : "SETTLE LOSS";
       const isHistorical = Date.now() - stMs > 120_000;
 
@@ -1644,7 +1679,7 @@ export class TradingBot {
         contracts: cnt,
         price_cents: won ? 100 : 0,
         cost_usd: 0.0,
-        reason: `LIQUIDACIÓN KALSHI (${won ? "GANADA" : "PERDIDA"}) | Cobro $${(revenueCents / 100).toFixed(2)} | Costo $${effCostUsd.toFixed(2)} | PnL neto ${pnlUsd >= 0 ? "+" : ""}${pnlUsd.toFixed(2)} USD`,
+        reason: `LIQUIDACIÓN KALSHI (${won ? "GANADA" : "PERDIDA"}) | Cobro $${displayPayoutUsd.toFixed(2)} | Costo $${effCostUsd.toFixed(2)} | PnL neto ${pnlUsd >= 0 ? "+" : ""}${pnlUsd.toFixed(2)} USD`,
         pnl_usd: pnlUsd,
         user_id: this.userId,
         created_at: stIso || undefined,
@@ -2480,6 +2515,8 @@ export class TradingBot {
         const dec = c.analysis?.decision;
         if (dec !== "yes" && dec !== "no") return false;
         if (this.isSeriesSlPaused(c.series, nowTs)) return false;
+        const sInfoCand = getKalshi15mSeriesInfo(c.series);
+        if ((this.categorySlCooldownUntil.get(sInfoCand.category) || 0) > nowTs) return false;
         const cMinL = c.marketCfg ? Number(c.marketCfg.min_minutes_left ?? effMinLeft) : effMinLeft;
         const cMaxL = c.marketCfg ? Number(c.marketCfg.max_minutes_left ?? effMaxLeft) : effMaxLeft;
         if (c.minutesLeft < cMinL || c.minutesLeft > cMaxL) return false;
@@ -2490,7 +2527,6 @@ export class TradingBot {
         );
         if (alreadyHasSeriesOpen) return false;
         // Per-market independent 15m round trade budget scaled dynamically by live market volatility + daily cap + post-SL round lock
-        const sInfoCand = getKalshi15mSeriesInfo(c.series);
         const curTradesInRound = getMarketTradeCount(cfg.mode, c.ticker, this.userId);
         const todayTradesInSeries = getSeriesTodayTradeCount(cfg.mode, c.series, this.userId);
         const adaptiveCap = computeAdaptiveRoundTradeCap({
@@ -2542,6 +2578,7 @@ export class TradingBot {
     // 1) Track open exposure by (assetCategory, side) so correlated crypto altcoins never stack 3-4 identical directional bets at once.
     // 2) Deduct worst-case SL risk of open positions from remaining daily loss budget so correlated stops cannot exceed daily loss cap.
     const openByCatSide = new Map<string, number>();
+    const openByCatTotal = new Map<string, number>();
     const categoriesEnteredThisTick = new Set<string>();
     const cfgSlCents = Math.max(8, Math.trunc(Number(cfg.sl_cents || 20)));
     let openWorstCaseSlUsd = 0;
@@ -2550,6 +2587,7 @@ export class TradingBot {
       const cat = getKalshi15mSeriesInfo(sPrefix).category;
       const csKey = `${cat}::${openPos.side}`;
       openByCatSide.set(csKey, (openByCatSide.get(csKey) || 0) + 1);
+      openByCatTotal.set(cat, (openByCatTotal.get(cat) || 0) + 1);
       const slRiskPerCt = Math.min(openPos.entry_cents, cfgSlCents + 3) / 100;
       openWorstCaseSlUsd += openPos.contracts * slRiskPerCt;
     }
@@ -2575,9 +2613,13 @@ export class TradingBot {
       const candSide: "yes" | "no" = chosen.analysis.decision;
       const csKey = `${candCat}::${candSide}`;
       const existingSameDirInCat = openByCatSide.get(csKey) || 0;
-      // Crypto 15m assets move with >0.88 correlation on 1m spikes: cap same-direction crypto positions to 1 (or 2 when >=6 total slots)
-      const maxSameDirForCat = candCat === "crypto" ? (maxAllowedPositions >= 6 ? 2 : 1) : 2;
+      const existingTotalInCat = openByCatTotal.get(candCat) || 0;
+      // Crypto 15m assets move with >0.88 correlation on 1m spikes: never stack >1 same-direction crypto trade or >2 total crypto trades at once!
+      const maxSameDirForCat = candCat === "crypto" ? 1 : 2;
       if (existingSameDirInCat >= maxSameDirForCat) {
+        continue;
+      }
+      if (candCat === "crypto" && existingTotalInCat >= 2) {
         continue;
       }
       // At most 1 new entry per asset class per tick so we pick the single strongest setup instead of firing 3 altcoins simultaneously
@@ -2586,7 +2628,7 @@ export class TradingBot {
       }
 
       // If user runs AI-Hybrid or AI-Gemini and this is a secondary multi-market candidate (which used fast pro_context during scan),
-      // run real-time Gemini AI validation on at most 1 top candidate per tick to protect Gemini quota!
+      // run real-time Gemini AI validation on at most 1 top candidate per tick while preserving chosen.marketCfg guardrails!
       if (
         multiScanEnabled &&
         chosen.series !== primarySeries &&
@@ -2609,10 +2651,13 @@ export class TradingBot {
           } catch {}
         }
         const mktCached = this.activeMarketsBySeries.get(chosen.series)?.market || null;
+        const aiVerifyCfg: BotConfig = chosen.marketCfg
+          ? { ...chosen.marketCfg, strategy_mode: stratCur }
+          : cfg;
         const aiVerified = await analyzeMarket({
           series_ticker: chosen.series,
           ticker: chosen.ticker,
-          cfg,
+          cfg: aiVerifyCfg,
           target_price: mktCached ? extractTargetPrice(mktCached) : chosen.analysis?.target_price ?? null,
           yes_is_above: mktCached ? marketYesIsAbove(mktCached) : true,
           minutes_left: chosen.minutesLeft,
@@ -2651,6 +2696,7 @@ export class TradingBot {
         enteredCount++;
         categoriesEnteredThisTick.add(candCat);
         openByCatSide.set(csKey, existingSameDirInCat + 1);
+        openByCatTotal.set(candCat, existingTotalInCat + 1);
         if (runningCashBalance !== null) {
           runningCashBalance = Math.max(0, runningCashBalance - spentUsd * 1.03);
         }
@@ -2991,7 +3037,9 @@ export class TradingBot {
         this.openPositions[execTicker].sl_cents = slCfg;
       }
       if (tpCfg > 0) {
-        const tpTarget = Math.min(99, avgPriceCents + tpCfg);
+        // Cap resting TP Maker target at 95c (instead of 99c dead liquidity) when entry < 92c so Maker exits fill cleanly
+        const tpCap = avgPriceCents <= 88 ? 95 : 99;
+        const tpTarget = Math.min(tpCap, Math.max(avgPriceCents + 2, avgPriceCents + tpCfg));
         try {
           const tpRes = await client.placeRestingSellOrder(execTicker, decision, filled, tpTarget);
           if (tpRes.order_id) {

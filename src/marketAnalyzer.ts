@@ -801,6 +801,11 @@ export async function analyzeMarket(params: {
   const chg3m = c3 ? ((price - c3) / c3) * 100 : 0;
   const chg15m = c15 ? ((price - c15) / c15) * 100 : 0;
 
+  const isBasisProneFeed =
+    seriesInfo.category === "commodities" ||
+    seriesInfo.category === "indices" ||
+    seriesInfo.category === "rates";
+
   const probModels = computeAllProbModels({
     price,
     targetPrice: target_price,
@@ -820,6 +825,7 @@ export async function analyzeMarket(params: {
     noAsk: no_ask,
     noBid: no_bid,
     activeModel: cfg.prob_model || "ensemble",
+    basisProneFeed: isBasisProneFeed,
   });
 
   const fairProbYes = yes_is_above !== null ? probModels.fair_prob_yes : 0.5;
@@ -965,9 +971,11 @@ export async function analyzeMarket(params: {
         const aboveTgt = price >= target_price;
         const yesWinning = yes_is_above ? aboveTgt : !aboveTgt;
         const onWin = preBias === "yes" ? yesWinning : !yesWinning;
-        const momOk = preBias === "yes" ? chg3m >= -0.02 : chg3m <= 0.02;
-        const exhausted = (preBias === "yes" && rsi >= 78) || (preBias === "no" && rsi <= 22);
-        if (!exhausted && (sSp <= maxSpread || sSp === 0) && sEdge >= minEdge && (minutes_left >= 7.0 || (onWin && momOk))) {
+        const momOk = preBias === "yes" ? chg3m >= 0.01 * atrScale && ema5 >= ema15 * 0.9998 : chg3m <= -0.01 * atrScale && ema5 <= ema15 * 1.0002;
+        const exhausted =
+          (preBias === "yes" && (rsi >= 66 || bbPos >= 84)) ||
+          (preBias === "no" && (rsi <= 34 || bbPos <= 16));
+        if (!exhausted && momOk && (sSp <= maxSpread || sSp === 0) && sEdge >= minEdge && (minutes_left >= 7.0 || onWin)) {
           candSide = preBias;
           candEdge = sEdge;
           candAsk = sAsk;
@@ -1172,8 +1180,10 @@ export async function analyzeMarket(params: {
       const aboveTgt = price >= target_price;
       const yesWinning = yes_is_above ? aboveTgt : !aboveTgt;
       const onWinningSide = preBias === "yes" ? yesWinning : !yesWinning;
-      const exhausted = (preBias === "yes" && rsi >= 78) || (preBias === "no" && rsi <= 22);
-      const momOk = preBias === "yes" ? chg3m >= -0.02 : chg3m <= 0.02;
+      const exhausted =
+        (preBias === "yes" && (rsi >= 67 || bbPos >= 85)) ||
+        (preBias === "no" && (rsi <= 33 || bbPos <= 15));
+      const momOk = preBias === "yes" ? chg3m >= 0.0 && ema5 >= ema15 * 0.9997 : chg3m <= 0.0 && ema5 <= ema15 * 1.0003;
 
       if (exhausted) {
         reason = `Pre-Sesgo ${ctx60m.label} pero agotado (RSI=${rsi.toFixed(1)}). Evitando entrar en pico extremo.`;
@@ -1488,14 +1498,48 @@ export async function analyzeMarket(params: {
     strategy !== "copilot_manual" &&
     strategy !== "endgame_safe"
   ) {
-    // 1. Anti-Exhaustion Guard: never chase YES into top Bollinger exhaustion or NO into bottom Bollinger exhaustion
+    // 1. Anti-Exhaustion & Anti-Counter-Momentum Guard:
+    //    a) Never chase YES into top Bollinger/RSI exhaustion or NO into bottom exhaustion.
+    //    b) Never buy YES while short-term 3m momentum + EMA5/15 are actively falling (e.g. Gold/NatGas contango traps),
+    //       nor buy NO while 3m momentum + EMA5/15 are actively rising, unless explicitly trading oversold/overbought reversion.
     if (strategy !== "chop_reversion" && strategy !== "auto_reversion") {
-      if (decision === "yes" && ((bbPos >= 93 && rsi >= 64) || rsi >= 76)) {
+      const isOversoldBounceYes = decision === "yes" && (rsi <= rsiOs || bbPos <= 15);
+      const isOverboughtDropNo = decision === "no" && (rsi >= rsiOb || bbPos >= 85);
+      if (decision === "yes" && ((bbPos >= 86 && rsi >= 64) || rsi >= 68)) {
         decision = "wait";
-        reason = `Filtro anti-agotamiento: evitando comprar YES en techo de banda (BB=${bbPos.toFixed(0)}%, RSI=${rsi.toFixed(1)}).`;
-      } else if (decision === "no" && ((bbPos <= 7 && rsi <= 36) || rsi <= 24)) {
+        reason = `Filtro anti-agotamiento: evitando comprar YES en pico local (BB=${bbPos.toFixed(0)}%, RSI=${rsi.toFixed(1)}).`;
+      } else if (decision === "no" && ((bbPos <= 14 && rsi <= 36) || rsi <= 32)) {
         decision = "wait";
-        reason = `Filtro anti-agotamiento: evitando comprar NO en piso de banda (BB=${bbPos.toFixed(0)}%, RSI=${rsi.toFixed(1)}).`;
+        reason = `Filtro anti-agotamiento: evitando comprar NO en piso local (BB=${bbPos.toFixed(0)}%, RSI=${rsi.toFixed(1)}).`;
+      } else if (
+        decision === "yes" &&
+        !isOversoldBounceYes &&
+        (chg3m < -0.03 * atrScale || (ema5 < ema15 && chg3m <= 0.005 * atrScale))
+      ) {
+        decision = "wait";
+        reason = `Filtro de impulso corto: bloqueada compra YES contra caída local (3m=${chg3m.toFixed(2)}%, EMA5<EMA15).`;
+      } else if (
+        decision === "no" &&
+        !isOverboughtDropNo &&
+        (chg3m > 0.03 * atrScale || (ema5 > ema15 && chg3m >= -0.005 * atrScale))
+      ) {
+        decision = "wait";
+        reason = `Filtro de impulso corto: bloqueada compra NO contra subida local (3m=${chg3m.toFixed(2)}%, EMA5>EMA15).`;
+      }
+    }
+
+    // 1b. Asymmetric Risk/Reward Ceiling Guard:
+    //     Never pay >72c (e.g. 80c-84c -> TP 99c) on TP/SL strategies where SL (-20c + fees) exceeds realistic upside to 95c!
+    if ((decision === "yes" || decision === "no") && chosenAsk !== null) {
+      const cfgTp = Math.trunc(Number(cfg.tp_cents ?? 0));
+      const cfgSl = Math.trunc(Number(cfg.sl_cents ?? 0));
+      if ((cfgTp > 0 || cfgSl > 0) && chosenAsk > 74) {
+        decision = "wait";
+        reason = `Protección R:R asimétrico: bloqueada compra cara @ ${chosenAsk}¢ (techo 74¢ fuera de Endgame para evitar arriesgar -${cfgSl || 20}¢ por poco margen).`;
+      } else if (cfgSl >= 14 && chosenAsk > 95 - Math.round(cfgSl * 0.9)) {
+        const rrCap = 95 - Math.round(cfgSl * 0.9);
+        decision = "wait";
+        reason = `Protección R:R: Ask ${chosenAsk}¢ supera tope rentable ${rrCap}¢ frente a SL -${cfgSl}¢.`;
       }
     }
 

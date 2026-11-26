@@ -153,3 +153,54 @@ test("Dead 1c/99c Kalshi orderbook quotes do not pull fair probability toward 50
   assert.ok(Math.abs(noBook.fair_prob_yes - deadBook.fair_prob_yes) < 1e-6);
 });
 
+test("basisProneFeed anchors futures contango mirages (Gold GC=F / NatGas NG=F) toward Kalshi book across all models", () => {
+  const goldCandles = makeCandles(2670, -0.4, 1.8, 28);
+  const rawUnanchored = computeAllProbModels({
+    price: 2670, // +0.72% COMEX GC=F contango over Kalshi spot Gold strike 2651
+    targetPrice: 2651,
+    candles: goldCandles,
+    minutesLeft: 3.0,
+    yesIsAbove: true,
+    ema5: 2669.5,
+    ema15: 2671.0,
+    vwap: 2671.2,
+    rsi: 44,
+    atrPct: 0.06,
+    bbPos: 35,
+    chg3mPct: -0.05,
+    chg15mPct: -0.12,
+    yesBid: 57,
+    yesAsk: 60,
+    noBid: 40,
+    noAsk: 43,
+    activeModel: "student_t_jumps",
+    basisProneFeed: false,
+  });
+  const anchoredFutures = computeAllProbModels({
+    price: 2670,
+    targetPrice: 2651,
+    candles: goldCandles,
+    minutesLeft: 3.0,
+    yesIsAbove: true,
+    ema5: 2669.5,
+    ema15: 2671.0,
+    vwap: 2671.2,
+    rsi: 44,
+    atrPct: 0.06,
+    bbPos: 35,
+    chg3mPct: -0.05,
+    chg15mPct: -0.12,
+    yesBid: 57,
+    yesAsk: 60,
+    noBid: 40,
+    noAsk: 43,
+    activeModel: "student_t_jumps",
+    basisProneFeed: true,
+  });
+  assert.ok(rawUnanchored.fair_prob_yes > 0.9, `Expected unanchored futures >90%, got ${rawUnanchored.fair_prob_yes}`);
+  assert.ok(
+    anchoredFutures.fair_prob_yes < 0.72 && anchoredFutures.ensemble < 0.72,
+    `Expected basis-anchored prob <72c near 58.5c book mid, got stuT=${anchoredFutures.fair_prob_yes}, ens=${anchoredFutures.ensemble}`
+  );
+});
+
