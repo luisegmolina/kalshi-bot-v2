@@ -10,11 +10,12 @@ import {
   TradingBot,
   botManager,
   evaluateExitProtectionState,
+  evaluateStrikeShieldDecision,
   planSafeStopLossSlice,
   shouldHoldStopLossForWickConfirmation,
 } from "./botEngine.js";
 import { KalshiClient } from "./kalshiClient.js";
-import { preRoundContext } from "./marketAnalyzer.js";
+import { evaluateEndgameBlockHarvest, preRoundContext } from "./marketAnalyzer.js";
 import { validateBotConfigInput } from "./configValidation.js";
 import {
   DEFAULT_CONFIG,
@@ -824,6 +825,109 @@ test("v2.145: Break-Even never sells in a loss (< entry + 2c), TP Maker holds ag
     botManager.resetForTest();
     resetInMemoryDbForTest();
   }
+});
+
+test("v2.147: Strike Cushion Shield & Manual Position Protection block false orderbook SLs while winning Target, and Endgame Block Harvest captures 80-94c -> 100c", () => {
+  const nowMs = Date.now();
+  // 1) Manual UP (YES) position with Spot ($65,400) well above Target ($65,100): orderbook SL trigger is BLOCKED!
+  const manualWinning = evaluateStrikeShieldDecision({
+    pos: { side: "yes", external: true },
+    trigger: "SL",
+    cfg: { manual_pos_sl_mode: "target_break", strike_shield_enabled: 1 },
+    spotCtx: {
+      spotPrice: 65400,
+      targetPrice: 65100,
+      yesIsAbove: true,
+      atrPct: 0.1,
+      atrScale: 1.0,
+      updatedMs: nowMs,
+    },
+    minutesLeft: 6.5,
+    currentBid: 48,
+    nowMs,
+  });
+  assert.equal(manualWinning.overrideTrigger, null);
+  assert.equal(manualWinning.shielded, true);
+
+  // 2) Manual UP (YES) position when Spot genuinely breaks BELOW Target ($64,980 < $65,100): SL is ALLOWED to protect capital!
+  const manualBroken = evaluateStrikeShieldDecision({
+    pos: { side: "yes", external: true },
+    trigger: "SL",
+    cfg: { manual_pos_sl_mode: "target_break", strike_shield_enabled: 1 },
+    spotCtx: {
+      spotPrice: 64980,
+      targetPrice: 65100,
+      yesIsAbove: true,
+      atrPct: 0.1,
+      atrScale: 1.0,
+      updatedMs: nowMs,
+    },
+    minutesLeft: 6.5,
+    currentBid: 48,
+    nowMs,
+  });
+  assert.equal(manualBroken.overrideTrigger, "SL");
+  assert.equal(manualBroken.shielded, false);
+
+  // 3) Bot position with >= 1.35x ATR cushion over Target blocks thin-book SL wicks
+  const botShielded = evaluateStrikeShieldDecision({
+    pos: { side: "yes", external: false },
+    trigger: "SL",
+    cfg: { manual_pos_sl_mode: "target_break", strike_shield_enabled: 1 },
+    spotCtx: {
+      spotPrice: 65250,
+      targetPrice: 65100,
+      yesIsAbove: true,
+      atrPct: 0.08,
+      atrScale: 1.0,
+      updatedMs: nowMs,
+    },
+    minutesLeft: 4.5,
+    currentBid: 40,
+    nowMs,
+  });
+  assert.equal(botShielded.overrideTrigger, null);
+  assert.equal(botShielded.shielded, true);
+
+  // 4) Endgame Block Harvest enters 88c -> 100c in final 2.1m when Spot commands >= 2.4x ATR cushion over Target
+  const harvestOk = evaluateEndgameBlockHarvest({
+    price: 65350,
+    targetPrice: 65100,
+    yesIsAbove: true,
+    minutesLeft: 2.1,
+    atrPct: 0.08,
+    atrScale: 1.0,
+    chg3mPct: 0.12,
+    yesAsk: 88,
+    noAsk: 14,
+    spreadYes: 2,
+    spreadNo: 2,
+    maxSpread: 5,
+    fairProbYes: 0.94,
+    prevCandleClose: 65310,
+  });
+  assert.equal(harvestOk.side, "yes");
+  assert.equal(harvestOk.ask, 88);
+  assert.ok(harvestOk.netYieldCents > 10, `Expected >10c net yield after low 88c fee, got ${harvestOk.netYieldCents}`);
+
+  // 5) Endgame emergency Target-Breach Stop fires if black-swan candle crosses Target against an is_endgame position
+  const endgameBreach = evaluateStrikeShieldDecision({
+    pos: { side: "yes", is_endgame: true },
+    trigger: null,
+    cfg: { manual_pos_sl_mode: "target_break", strike_shield_enabled: 1 },
+    spotCtx: {
+      spotPrice: 65020,
+      targetPrice: 65100,
+      yesIsAbove: true,
+      atrPct: 0.08,
+      atrScale: 1.0,
+      updatedMs: nowMs,
+    },
+    minutesLeft: 0.9,
+    currentBid: 38,
+    nowMs,
+  });
+  assert.equal(endgameBreach.overrideTrigger, "SL");
 });
 
 

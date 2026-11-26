@@ -85,6 +85,10 @@ export interface BotConfig {
   max_order_usd: number;
   liquidity_guard_mode: "maker_overflow" | "cap_to_book" | "off";
   max_book_impact_cents: number;
+  manual_pos_sl_mode?: "target_break" | "hold_settlement" | "normal_sl";
+  strike_shield_enabled?: number;
+  auto_endgame_harvest?: number;
+  endgame_size_mult?: number;
 }
 
 export interface TradeRecord {
@@ -119,6 +123,8 @@ export interface OpenPosition {
   trail_armed?: boolean;
   be_armed?: boolean;
   external?: boolean;
+  is_endgame?: boolean;
+  _last_shield_log_ts?: number;
   _tp_recorded_fills?: number;
   _tp_order_contracts?: number;
   _sl_confirm_ticks?: number;
@@ -264,6 +270,10 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   max_order_usd: 5000.0,
   liquidity_guard_mode: "maker_overflow",
   max_book_impact_cents: 1,
+  manual_pos_sl_mode: "target_break",
+  strike_shield_enabled: 1,
+  auto_endgame_harvest: 1,
+  endgame_size_mult: 1.5,
 };
 
 // In-memory store (migrated from SQLite for AI Studio ephemeral container)
@@ -2047,9 +2057,12 @@ export function getOpenPositions(mode: string, userId = 1): Record<string, OpenP
         trail_armed: Boolean(p.trail_armed),
         be_armed: Boolean(p.be_armed),
         external: Boolean(p.external),
+        is_endgame: Boolean(p.is_endgame),
       };
       if (p.tp_order_id) item.tp_order_id = p.tp_order_id;
       if (p.tp_price && p.tp_price > 0) item.tp_price = p.tp_price;
+      if (p.tp_cents !== undefined) item.tp_cents = p.tp_cents;
+      if (p.sl_cents !== undefined) item.sl_cents = p.sl_cents;
       out[p.ticker] = item;
     }
   }
@@ -2066,12 +2079,16 @@ export function savePosition(
     user_id?: number;
     tp_order_id?: string;
     tp_price?: number;
+    tp_cents?: number;
+    sl_cents?: number;
     trail_armed?: boolean;
     be_armed?: boolean;
     is_external?: boolean;
+    is_endgame?: boolean;
   } = {}
 ): void {
   const uid = Number(opts.user_id ?? 1);
+  const prev = positionsMap.get(posKey(uid, mode, ticker));
   positionsMap.set(posKey(uid, mode, ticker), {
     user_id: uid,
     mode,
@@ -2082,9 +2099,12 @@ export function savePosition(
     updated_at: new Date().toISOString(),
     tp_order_id: opts.tp_order_id || "",
     tp_price: opts.tp_price || 0,
+    tp_cents: opts.tp_cents !== undefined ? Math.trunc(opts.tp_cents) : prev?.tp_cents,
+    sl_cents: opts.sl_cents !== undefined ? Math.trunc(opts.sl_cents) : prev?.sl_cents,
     trail_armed: Boolean(opts.trail_armed),
     be_armed: Boolean(opts.be_armed),
     external: Boolean(opts.is_external),
+    is_endgame: opts.is_endgame !== undefined ? Boolean(opts.is_endgame) : Boolean(prev?.is_endgame),
   });
   schedulePersist(true);
 }

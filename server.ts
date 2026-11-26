@@ -136,7 +136,11 @@ import {
   VALID_15M_SERIES_SET,
 } from "./src/kalshiSeries.js";
 import { extractTargetPrice, marketYesIsAbove } from "./src/botEngine.js";
-import { sanitizeCustomPresetSettings, validateBotConfigInput } from "./src/configValidation.js";
+import {
+  sanitizeCustomPresetSettings,
+  VALID_MANUAL_POS_SL_MODES,
+  validateBotConfigInput,
+} from "./src/configValidation.js";
 import { evaluateFreshEntryPrice } from "./src/executionOptimizer.js";
 
 function getAppVersion(): string {
@@ -2906,6 +2910,10 @@ app.get("/api/live", async (req, res) => {
       max_order_usd: Number(cfg.max_order_usd ?? HARD_MAX_ORDER_USD),
       liquidity_guard_mode: cfg.liquidity_guard_mode || "maker_overflow",
       max_book_impact_cents: Number(cfg.max_book_impact_cents ?? 1),
+      manual_pos_sl_mode: cfg.manual_pos_sl_mode || "target_break",
+      strike_shield_enabled: Number(cfg.strike_shield_enabled ?? 1) ? 1 : 0,
+      auto_endgame_harvest: Number(cfg.auto_endgame_harvest ?? 1) ? 1 : 0,
+      endgame_size_mult: Number(cfg.endgame_size_mult ?? 1.5),
       hard_max_order_usd: HARD_MAX_ORDER_USD,
       hard_max_contracts: HARD_MAX_CONTRACTS_PER_ORDER,
     },
@@ -2960,6 +2968,13 @@ app.post("/config", (req, res) => {
     ? (rawLiqGuard as LiquidityGuardMode)
     : "maker_overflow";
   const max_book_impact_cents = Number(b.max_book_impact_cents ?? current.max_book_impact_cents ?? 1);
+  const rawManualSlMode = String(b.manual_pos_sl_mode ?? current.manual_pos_sl_mode ?? "target_break").trim();
+  const manual_pos_sl_mode: "target_break" | "hold_settlement" | "normal_sl" = VALID_MANUAL_POS_SL_MODES.has(rawManualSlMode)
+    ? (rawManualSlMode as "target_break" | "hold_settlement" | "normal_sl")
+    : "target_break";
+  const strike_shield_enabled = Number(b.strike_shield_enabled ?? current.strike_shield_enabled ?? 1) ? 1 : 0;
+  const auto_endgame_harvest = Number(b.auto_endgame_harvest ?? current.auto_endgame_harvest ?? 1) ? 1 : 0;
+  const endgame_size_mult = Number(b.endgame_size_mult ?? current.endgame_size_mult ?? 1.5);
 
   const multi_series_scan = Number(b.multi_series_scan ?? current.multi_series_scan ?? 0) ? 1 : 0;
   const max_total_open_positions = Math.trunc(Number(b.max_total_open_positions ?? current.max_total_open_positions ?? 6));
@@ -3004,6 +3019,8 @@ app.post("/config", (req, res) => {
     max_order_usd,
     liquidity_guard_mode,
     max_book_impact_cents,
+    manual_pos_sl_mode,
+    endgame_size_mult,
   });
   if (configValidationErr) {
     throw new HttpError(422, configValidationErr);
@@ -3094,6 +3111,10 @@ app.post("/config", (req, res) => {
       max_order_usd,
       liquidity_guard_mode,
       max_book_impact_cents: Math.trunc(max_book_impact_cents),
+      manual_pos_sl_mode,
+      strike_shield_enabled,
+      auto_endgame_harvest,
+      endgame_size_mult,
     },
     user.id
   );

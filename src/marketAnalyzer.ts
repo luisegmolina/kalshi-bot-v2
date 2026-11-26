@@ -1018,6 +1018,31 @@ export async function analyzeMarket(params: {
   let chosenProb = 0.5;
   let chosenAsk: number | null = null;
   let aiPrediction: AiPrediction | null = null;
+  let isEndgameHarvest = false;
+
+  // Pre-compute Endgame Block Harvest opportunity (24s..180s left, large winning cushion over Target, 80c..94c -> 100c settlement)
+  const endgameEval = evaluateEndgameBlockHarvest({
+    price,
+    targetPrice: target_price,
+    yesIsAbove: yes_is_above,
+    minutesLeft: minutes_left,
+    atrPct,
+    atrScale,
+    chg3mPct: chg3m,
+    yesAsk: yes_ask,
+    noAsk: no_ask,
+    spreadYes,
+    spreadNo,
+    maxSpread,
+    fairProbYes,
+    isBasisProneFeed,
+    prevCandleClose: candles.length >= 2 ? candles[candles.length - 2]?.close ?? null : null,
+    minMinutesLeft: strategy === "endgame_safe" ? Math.max(0.3, Number(cfg.min_minutes_left ?? 0.4)) : 0.4,
+    maxMinutesLeft: strategy === "endgame_safe" ? Math.min(3.0, Math.max(0.95, Number(cfg.max_minutes_left ?? 2.8))) : 3.0,
+    minPriceCents: strategy === "endgame_safe" ? Math.trunc(Number(cfg.min_price_cents ?? 80)) : 80,
+    maxPriceCents: strategy === "endgame_safe" ? Math.trunc(Number(cfg.max_price_cents ?? 94)) : 94,
+    priceDecimals: pDecSeries,
+  });
 
   if (strategy === "ai_quant_hybrid") {
     const minAiConf = Math.max(40, Math.min(95, Math.trunc(Number(cfg.ai_min_confidence ?? 65))));
@@ -1433,42 +1458,13 @@ export async function analyzeMarket(params: {
       }
     }
   } else if (strategy === "endgame_safe") {
-    const mLeft = Number(minutes_left || 0);
-    const secsLeft = Math.round(mLeft * 60);
-    const winMax = Math.min(2.5, Math.max(0.95, Number(cfg.max_minutes_left ?? 1.5)));
-    const winMin = Math.max(0.3, Math.min(winMax - 0.1, Number(cfg.min_minutes_left ?? 0.45)));
-    if (mLeft > winMax) {
-      reason = `Endgame Seguro: esperando ventana final (${Math.round(winMax * 60)}s–${Math.round(winMin * 60)}s). Faltan ${secsLeft}s.`;
-    } else if (mLeft < winMin) {
-      reason = `Endgame Seguro: últimos ${secsLeft}s (<${Math.round(winMin * 60)}s), bloqueado antes del cierre.`;
-    } else if (target_price && yes_is_above !== null) {
-      const distUsd = Math.abs(price - target_price);
-      const atrUsd = (Math.max(atrPct, 0.02) / 100) * price;
-      const minSafeDist = Math.max(2.0 * atrUsd, price * 0.0009);
-      const aboveTarget = price > target_price;
-      const winSide: "yes" | "no" = yes_is_above ? (aboveTarget ? "yes" : "no") : aboveTarget ? "no" : "yes";
-      const winAsk = winSide === "yes" ? yes_ask : no_ask;
-      const winEdge = winSide === "yes" ? edgeYes : edgeNo;
-      const winSpread = winSide === "yes" ? spreadYes : spreadNo;
-      const winProb = winSide === "yes" ? fairProbYes : 1 - fairProbYes;
-      const cMin = Math.trunc(Number(cfg.min_price_cents ?? 84));
-      const cMax = Math.trunc(Number(cfg.max_price_cents ?? 96));
-
-      if (distUsd < minSafeDist) {
-        reason = `Endgame Seguro (${secsLeft}s): colchón insuficiente ($${distUsd.toFixed(2)} < $${minSafeDist.toFixed(2)} por 2x ATR).`;
-      } else if (winSpread > maxSpread && winSpread > 0) {
-        reason = `Endgame Seguro (${secsLeft}s): spread alto (${winSpread}¢ > ${maxSpread}¢).`;
-      } else if (winAsk === null || winAsk < cMin || winAsk > cMax) {
-        reason = `Endgame Seguro (${secsLeft}s): ${winSide.toUpperCase()} @ ${winAsk}¢ fuera de rango (${cMin}¢–${cMax}¢).`;
-      } else if (winEdge < minEdge) {
-        reason = `Endgame Seguro (${secsLeft}s): sin +EV neto (${winEdge >= 0 ? "+" : ""}${winEdge.toFixed(1)}¢ < +${minEdge.toFixed(0)}¢).`;
-      } else {
-        decision = winSide;
-        chosenProb = winProb;
-        chosenAsk = winAsk;
-        confluenceScore = 5;
-        reason = `ENDGAME SEGURO [${secsLeft}s] -> ${winSide.toUpperCase()} @ ${winAsk}¢ | Margen $${distUsd.toFixed(2)} (>= $${minSafeDist.toFixed(2)}) | +EV +${winEdge.toFixed(1)}¢`;
-      }
+    reason = endgameEval.reason;
+    if (endgameEval.side && endgameEval.ask !== null) {
+      decision = endgameEval.side;
+      chosenProb = endgameEval.prob;
+      chosenAsk = endgameEval.ask;
+      confluenceScore = 5;
+      isEndgameHarvest = true;
     }
   } else if (strategy === "chop_reversion") {
     if (atrPct < minAtr) {
@@ -1573,7 +1569,8 @@ export async function analyzeMarket(params: {
     (decision === "yes" || decision === "no") &&
     strategy !== "manual" &&
     strategy !== "copilot_manual" &&
-    strategy !== "endgame_safe"
+    strategy !== "endgame_safe" &&
+    !isEndgameHarvest
   ) {
     // 1. Anti-Exhaustion, Anti-Band-Walk & Anti-Counter-Momentum Guard:
     //    a) Never chase YES into top Bollinger/RSI exhaustion or NO into bottom exhaustion.
@@ -1673,7 +1670,27 @@ export async function analyzeMarket(params: {
     }
   }
 
-  if ((decision === "yes" || decision === "no") && chosenAsk !== null) {
+  // Dual-Mode Autonomous Endgame Block Harvester:
+  // When auto_endgame_harvest is enabled (default ON), if mid-round TP/SL strategies are waiting or blocked inside the
+  // final 3.0m..0.4m window, automatically capture high-cushion winning blocks (80c..94c -> 100c, 0c settlement fee, 0ms AI delay)!
+  if (
+    decision === "wait" &&
+    Number(cfg.auto_endgame_harvest ?? 1) === 1 &&
+    strategy !== "manual" &&
+    strategy !== "copilot_manual" &&
+    strategy !== "endgame_safe" &&
+    endgameEval.side &&
+    endgameEval.ask !== null
+  ) {
+    decision = endgameEval.side;
+    chosenProb = endgameEval.prob;
+    chosenAsk = endgameEval.ask;
+    confluenceScore = 6;
+    isEndgameHarvest = true;
+    reason = endgameEval.reason;
+  }
+
+  if ((decision === "yes" || decision === "no") && chosenAsk !== null && !isEndgameHarvest) {
     const selectedEdge = decision === "yes" ? edgeYes : edgeNo;
     if (strategy !== "manual" && selectedEdge < minEdge) {
       decision = "wait";
@@ -1747,6 +1764,8 @@ export async function analyzeMarket(params: {
     profileRiskMult,
   });
 
+  const endgameMult = Math.max(0.5, Math.min(4.0, Number(cfg.endgame_size_mult ?? 1.5)));
+  const effUseKellyForSignal = isEndgameHarvest ? false : useKelly;
   const dynamicSizing =
     (decision === "yes" || decision === "no") && chosenAsk
       ? computeDynamicPositionSize({
@@ -1755,18 +1774,19 @@ export async function analyzeMarket(params: {
           orderSizeUsd: Number(cfg.order_size_usd ?? 100),
           contractsPerTrade: baseContracts,
           maxOrderUsd: Number(cfg.max_order_usd ?? HARD_MAX_ORDER_USD),
-          useKelly,
+          useKelly: effUseKellyForSignal,
           kellyFraction: Number(cfg.kelly_fraction ?? 0.25),
           fairProb: chosenProb,
           priceCents: chosenAsk,
           balanceUsd: balance_usd,
           remainingDailyUsd: remaining_daily_usd,
-          profileRiskMult,
+          aiContractsMult: isEndgameHarvest ? endgameMult : 1.0,
+          profileRiskMult: isEndgameHarvest ? 1.0 : profileRiskMult,
         })
       : previewSizing;
   const kellyContracts = dynamicSizing.contracts;
 
-  if (useKelly && strategy !== "manual" && (decision === "yes" || decision === "no") && chosenAsk && kellyContracts < 1) {
+  if (effUseKellyForSignal && strategy !== "manual" && (decision === "yes" || decision === "no") && chosenAsk && kellyContracts < 1) {
     decision = "wait";
     reason = `Kelly fraccional sugiere 0 contratos para este margen (${reason})`;
   }
@@ -1812,9 +1832,11 @@ export async function analyzeMarket(params: {
     sizing_capped_by: dynamicSizing.cappedBy,
     macro_60m_label: ctx60m.label,
     macro_60m_score: ctx60m.score,
-    phase_tp_cents: phTp,
-    phase_sl_cents: phSl,
-    phase_label: phLbl,
+    phase_tp_cents: isEndgameHarvest ? 0 : phTp,
+    phase_sl_cents: isEndgameHarvest ? 0 : phSl,
+    phase_label: isEndgameHarvest ? "ENDGAME BLOQUE 15M" : phLbl,
+    is_endgame_harvest: isEndgameHarvest,
+    yes_is_above,
     prob_models: probModels,
     ai_prediction: aiPrediction,
     candles_tail: candles.slice(-12),
@@ -1886,4 +1908,183 @@ export function computeConfluenceScore(p: ConfluenceScoreParams): number {
   if (onWinningSide || p.volRatio >= 1.15) score += 1;
 
   return Math.max(0, Math.min(6, score));
+}
+
+export interface EndgameHarvestParams {
+  price: number;
+  targetPrice: number | null;
+  yesIsAbove: boolean | null;
+  minutesLeft: number;
+  atrPct: number;
+  atrScale?: number;
+  chg3mPct: number;
+  yesAsk: number | null;
+  noAsk: number | null;
+  spreadYes: number;
+  spreadNo: number;
+  maxSpread: number;
+  fairProbYes: number;
+  isBasisProneFeed?: boolean;
+  prevCandleClose?: number | null;
+  minMinutesLeft?: number;
+  maxMinutesLeft?: number;
+  minPriceCents?: number;
+  maxPriceCents?: number;
+  priceDecimals?: number;
+}
+
+export interface EndgameHarvestResult {
+  side: "yes" | "no" | null;
+  ask: number | null;
+  prob: number;
+  netYieldCents: number;
+  cushionAtr: number;
+  reason: string;
+}
+
+/**
+ * Evaluates late-round 15-minute settlement harvesting ("Bloque Casi Ganado" / Endgame):
+ * Enters in the final 0.40m..3.00m (24s..180s) ONLY when Spot already commands a massive ATR cushion
+ * on the winning side of the Strike, buying 80c..94c contracts to collect 100c at expiration ($0 settlement fee,
+ * TP=0 / SL=0 so thin-book bid dips never shake out a winning block).
+ */
+export function evaluateEndgameBlockHarvest(p: EndgameHarvestParams): EndgameHarvestResult {
+  const mLeft = Number(p.minutesLeft || 0);
+  const secsLeft = Math.round(mLeft * 60);
+  const winMin = Math.max(0.3, Number(p.minMinutesLeft ?? 0.4));
+  const winMax = Math.min(3.2, Math.max(winMin + 0.2, Number(p.maxMinutesLeft ?? 3.0)));
+  if (mLeft > winMax) {
+    return {
+      side: null,
+      ask: null,
+      prob: 0.5,
+      netYieldCents: 0,
+      cushionAtr: 0,
+      reason: `Endgame Seguro: esperando ventana final (${Math.round(winMax * 60)}s–${Math.round(winMin * 60)}s). Faltan ${secsLeft}s.`,
+    };
+  }
+  if (mLeft < winMin) {
+    return {
+      side: null,
+      ask: null,
+      prob: 0.5,
+      netYieldCents: 0,
+      cushionAtr: 0,
+      reason: `Endgame Seguro: últimos ${secsLeft}s (<${Math.round(winMin * 60)}s), bloqueado antes del cierre.`,
+    };
+  }
+  if (!p.targetPrice || p.targetPrice <= 0 || p.price <= 0 || p.yesIsAbove === null) {
+    return {
+      side: null,
+      ask: null,
+      prob: 0.5,
+      netYieldCents: 0,
+      cushionAtr: 0,
+      reason: "Endgame Seguro: strike o dirección no verificable.",
+    };
+  }
+
+  const atrScale = Math.max(0.2, Number(p.atrScale ?? 1.0));
+  const distUsd = Math.abs(p.price - p.targetPrice);
+  const effAtrPct = Math.max(p.atrPct, 0.025 * atrScale);
+  const atrUsd = (effAtrPct / 100) * p.price;
+  const cushionAtr = atrUsd > 0 ? distUsd / atrUsd : 0;
+
+  // Require wider ATR cushion earlier in the endgame (1.8m..3.0m -> >=2.4x ATR) and >=1.9x ATR inside 1.8m
+  const reqAtrMult = mLeft > 1.8 ? 2.4 : 1.9;
+  const minPctFloor = (mLeft > 1.8 ? 0.0012 : 0.0009) * Math.max(0.45, atrScale);
+  const minSafeDist = Math.max(reqAtrMult * atrUsd, p.price * minPctFloor);
+
+  const aboveTarget = p.price > p.targetPrice;
+  const winSide: "yes" | "no" = p.yesIsAbove ? (aboveTarget ? "yes" : "no") : aboveTarget ? "no" : "yes";
+  const winAsk = winSide === "yes" ? p.yesAsk : p.noAsk;
+  const winSpread = winSide === "yes" ? p.spreadYes : p.spreadNo;
+  const cMin = Math.max(75, Math.trunc(Number(p.minPriceCents ?? 80)));
+  const cMax = Math.min(96, Math.trunc(Number(p.maxPriceCents ?? 94)));
+  const pDec = p.priceDecimals ?? (p.price < 10 ? 4 : 2);
+
+  if (distUsd < minSafeDist) {
+    return {
+      side: null,
+      ask: winAsk,
+      prob: 0.5,
+      netYieldCents: 0,
+      cushionAtr,
+      reason: `Endgame Seguro (${secsLeft}s): colchón insuficiente (${distUsd.toFixed(pDec)} < ${minSafeDist.toFixed(pDec)} · ${cushionAtr.toFixed(1)}x/${reqAtrMult.toFixed(1)}x ATR).`,
+    };
+  }
+
+  // Confirm prior 1m bar was ALSO on the winning side (blocks single-tick spike mirages) and 3m momentum isn't crashing toward strike
+  if (p.prevCandleClose != null && p.prevCandleClose > 0) {
+    const prevAbove = p.prevCandleClose > p.targetPrice;
+    if (prevAbove !== aboveTarget) {
+      return {
+        side: null,
+        ask: winAsk,
+        prob: 0.5,
+        netYieldCents: 0,
+        cushionAtr,
+        reason: `Endgame Seguro (${secsLeft}s): esperando consolidación (vela previa aún cruzaba el Strike).`,
+      };
+    }
+  }
+  const adverse3mPct = aboveTarget ? Math.max(0, -p.chg3mPct) : Math.max(0, p.chg3mPct);
+  if (adverse3mPct > Math.max(0.75 * effAtrPct, 0.06 * atrScale)) {
+    return {
+      side: null,
+      ask: winAsk,
+      prob: 0.5,
+      netYieldCents: 0,
+      cushionAtr,
+      reason: `Endgame Seguro (${secsLeft}s): retroceso rápido hacia el Strike (${p.chg3mPct.toFixed(2)}% en 3m); pausado por seguridad.`,
+    };
+  }
+
+  const effMaxSpread = Math.min(Math.max(2, p.maxSpread), 5);
+  if (winSpread > effMaxSpread && winSpread > 0) {
+    return {
+      side: null,
+      ask: winAsk,
+      prob: 0.5,
+      netYieldCents: 0,
+      cushionAtr,
+      reason: `Endgame Seguro (${secsLeft}s): spread alto (${winSpread}¢ > ${effMaxSpread}¢).`,
+    };
+  }
+  const minBasisSafeAsk = p.isBasisProneFeed ? Math.max(cMin, 84) : cMin;
+  if (winAsk === null || winAsk < minBasisSafeAsk || winAsk > cMax) {
+    return {
+      side: null,
+      ask: winAsk,
+      prob: 0.5,
+      netYieldCents: 0,
+      cushionAtr,
+      reason: `Endgame Seguro (${secsLeft}s): ${winSide.toUpperCase()} @ ${winAsk ?? "--"}¢ fuera de rango rentable (${minBasisSafeAsk}¢–${cMax}¢).`,
+    };
+  }
+
+  const entryFeeCents = kalshiTakerFeeCents(winAsk);
+  const netYieldCents = Number((100 - winAsk - entryFeeCents).toFixed(2));
+  if (netYieldCents < 4.5) {
+    return {
+      side: null,
+      ask: winAsk,
+      prob: 0.5,
+      netYieldCents,
+      cushionAtr,
+      reason: `Endgame Seguro (${secsLeft}s): margen neto a liquidación bajo (+${netYieldCents.toFixed(1)}¢ < +4.5¢).`,
+    };
+  }
+
+  const rawSideProb = winSide === "yes" ? p.fairProbYes : 1 - p.fairProbYes;
+  const calibratedEndgameProb = Math.min(0.985, Math.max(rawSideProb, Math.min(0.97, (winAsk + 4) / 100)));
+
+  return {
+    side: winSide,
+    ask: winAsk,
+    prob: Number(calibratedEndgameProb.toFixed(4)),
+    netYieldCents,
+    cushionAtr,
+    reason: `CIERRE SEGURO BLOQUE 15M [${secsLeft}s] -> ${winSide.toUpperCase()} @ ${winAsk}¢ -> Cobro 100¢ (+${netYieldCents.toFixed(1)}¢ netos · $0 fee salida) | Ventaja +${cushionAtr.toFixed(1)}x ATR sobre Target`,
+  };
 }

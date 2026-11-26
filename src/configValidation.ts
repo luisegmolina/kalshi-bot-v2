@@ -32,6 +32,12 @@ export const VALID_STRATEGY_MODES = new Set<string>([
   "manual",
 ]);
 
+export const VALID_MANUAL_POS_SL_MODES = new Set<string>([
+  "target_break",
+  "hold_settlement",
+  "normal_sl",
+]);
+
 export interface ConfigValidationInput {
   series_ticker: string;
   strategy_mode: string;
@@ -68,6 +74,8 @@ export interface ConfigValidationInput {
   max_order_usd?: number;
   liquidity_guard_mode?: string;
   max_book_impact_cents?: number;
+  manual_pos_sl_mode?: string;
+  endgame_size_mult?: number;
 }
 
 /**
@@ -159,6 +167,12 @@ export function validateBotConfigInput(v: ConfigValidationInput): string | null 
   }
   if (v.max_book_impact_cents !== undefined && (!Number.isFinite(v.max_book_impact_cents) || v.max_book_impact_cents < 0 || v.max_book_impact_cents > 5)) {
     return "Impacto máximo en libro fuera de rango (0 a 5¢).";
+  }
+  if (v.manual_pos_sl_mode !== undefined && !VALID_MANUAL_POS_SL_MODES.has(v.manual_pos_sl_mode)) {
+    return "Modo de protección para órdenes manuales inválido.";
+  }
+  if (v.endgame_size_mult !== undefined && (!Number.isFinite(v.endgame_size_mult) || v.endgame_size_mult < 0.5 || v.endgame_size_mult > 4.0)) {
+    return "Multiplicador de capital Endgame fuera de rango (0.5x a 4.0x).";
   }
   return null;
 }

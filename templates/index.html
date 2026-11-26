@@ -1620,6 +1620,32 @@
                   <label class="block text-[11px] text-slate-400 mb-1">Stop Loss (-¢, 0=Off)</label>
                   <input type="number" name="sl_cents" id="cfg_sl_cents" min="0" max="90" value="{{ cfg.sl_cents }}" class="field font-mono tabular-nums" />
                 </div>
+                <div title="Evita que un bajón falso del libro de Kalshi venda tus órdenes manuales mientras el precio Spot siga ganando el Target">
+                  <label class="block text-[11px] text-emerald-300 font-semibold mb-1">SL en Órdenes Manuales</label>
+                  <select name="manual_pos_sl_mode" id="cfg_manual_pos_sl_mode" class="field">
+                    <option value="target_break" {% if (cfg.manual_pos_sl_mode or 'target_break') == 'target_break' %}selected{% endif %}>Solo si pierde el Target (Recomendado)</option>
+                    <option value="hold_settlement" {% if cfg.manual_pos_sl_mode == 'hold_settlement' %}selected{% endif %}>Sin SL (Aguantar a Liquidación / TP)</option>
+                    <option value="normal_sl" {% if cfg.manual_pos_sl_mode == 'normal_sl' %}selected{% endif %}>Usar SL en centavos normal</option>
+                  </select>
+                </div>
+                <div title="Bloquea falsos SL por mechas del libro en posiciones del bot cuando el activo lleva >=1.35x ATR de ventaja sobre el Target">
+                  <label class="block text-[11px] text-emerald-300 font-semibold mb-1">Escudo de Target (Bot)</label>
+                  <select name="strike_shield_enabled" id="cfg_strike_shield_enabled" class="field">
+                    <option value="1" {% if cfg.strike_shield_enabled != 0 %}selected{% endif %}>Activo (No vender si gana Target)</option>
+                    <option value="0" {% if cfg.strike_shield_enabled == 0 %}selected{% endif %}>Desactivado</option>
+                  </select>
+                </div>
+                <div title="En los últimos 3.0m–0.4m compra bloques ya decididos (>=1.9x–2.4x ATR sobre Target, 80–94¢ -> 100¢ y $0 fee salida)">
+                  <label class="block text-[11px] text-amber-300 font-semibold mb-1">Cierre Bloque Ganado 15m</label>
+                  <select name="auto_endgame_harvest" id="cfg_auto_endgame_harvest" class="field">
+                    <option value="1" {% if cfg.auto_endgame_harvest != 0 %}selected{% endif %}>Activo Automático (80–94¢ → 100¢)</option>
+                    <option value="0" {% if cfg.auto_endgame_harvest == 0 %}selected{% endif %}>Desactivado</option>
+                  </select>
+                </div>
+                <div title="Multiplicador de tamaño directo (sin recorte Kelly) para entradas de Bloque Casi Ganado (80–94¢)">
+                  <label class="block text-[11px] text-amber-300 font-semibold mb-1">Escala Capital Bloque Ganado (x)</label>
+                  <input type="number" step="0.1" name="endgame_size_mult" id="cfg_endgame_size_mult" min="0.5" max="4" value="{{ cfg.endgame_size_mult or 1.5 }}" class="field font-mono tabular-nums" />
+                </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Modo de Tamaño</label>
                   <select name="sizing_mode" id="cfg_sizing_mode" onchange="onSizingModeChange()" class="field">
@@ -4647,6 +4673,10 @@
         max_minutes_left: numVal("cfg_max_minutes_left"),
         tp_cents: numVal("cfg_tp_cents"),
         sl_cents: numVal("cfg_sl_cents"),
+        manual_pos_sl_mode: strVal("cfg_manual_pos_sl_mode") || "target_break",
+        strike_shield_enabled: numVal("cfg_strike_shield_enabled"),
+        auto_endgame_harvest: numVal("cfg_auto_endgame_harvest"),
+        endgame_size_mult: numVal("cfg_endgame_size_mult"),
         contracts_per_trade: numVal("cfg_contracts_per_trade"),
         sizing_mode: strVal("cfg_sizing_mode"),
         order_size_pct: numVal("cfg_order_size_pct"),
