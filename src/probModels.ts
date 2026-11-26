@@ -437,16 +437,29 @@ export function computeAllProbModels(inputs: ProbModelInputs): ProbModelResult {
       stuAdj = shrinkTowardBook(stuT, basisBookWeight, true);
       ouAdj = shrinkTowardBook(ouRev, basisBookWeight, true);
     } else if (spread <= 8) {
+      // Empirical Brier calibration fix: blend Ensemble in linear probability space (1c = 0.01 payout)
+      // instead of log-odds so saturated raw CDFs (0.96, logit +3.18) never overpower a tight 58c-62c Kalshi book
+      // into overconfident ~88% predictions.
       const rawGap = Math.abs(ensembleRaw - impliedMidYes);
-      let bookWeight = spread <= 2 ? 0.22 : spread <= 4 ? 0.16 : 0.10;
-      if (rawGap > 0.22 && spread <= 5) {
-        bookWeight = Math.min(0.55, bookWeight + (rawGap - 0.22) * 0.85);
+      let bookWeight = spread <= 2 ? 0.38 : spread <= 4 ? 0.30 : 0.20;
+      if (rawGap > 0.16 && spread <= 5) {
+        bookWeight = Math.min(0.64, bookWeight + (rawGap - 0.16) * 0.85);
       }
-      ensembleRaw = shrinkTowardBook(ensembleRaw, bookWeight);
+      ensembleRaw = shrinkTowardBook(ensembleRaw, bookWeight, true);
       if (rawGap > 0.24 && spread <= 5) {
-        stuAdj = shrinkTowardBook(stuT, bookWeight * 0.75);
-        parkAdj = shrinkTowardBook(parkDrift, bookWeight * 0.75);
+        stuAdj = shrinkTowardBook(stuT, bookWeight * 0.6);
+        parkAdj = shrinkTowardBook(parkDrift, bookWeight * 0.6);
       }
+    }
+  }
+
+  // Outside the final 2.0 minutes, compress extreme unconfirmed Ensemble tail saturation (>82% / <18%)
+  // to account for 15m crypto/macro volatility-of-volatility bursts and prevent Kelly oversizing.
+  if (inputs.minutesLeft > 2.0) {
+    if (ensembleRaw > 0.82 && (impliedMidYes === null || impliedMidYes < 0.78)) {
+      ensembleRaw = 0.82 + (ensembleRaw - 0.82) * 0.55;
+    } else if (ensembleRaw < 0.18 && (impliedMidYes === null || impliedMidYes > 0.22)) {
+      ensembleRaw = 0.18 - (0.18 - ensembleRaw) * 0.55;
     }
   }
   const ensemble = clampProb(ensembleRaw);
@@ -460,7 +473,7 @@ export function computeAllProbModels(inputs: ProbModelInputs): ProbModelResult {
   };
 
   // Agreement / separation confidence score (0 - 100)
-  const vals = [gbm, parkDrift, stuT, ouRev];
+  const vals = [gbmAdj, parkAdj, stuAdj, ouAdj];
   const meanP = vals.reduce((a, b) => a + b, 0) / vals.length;
   const stdP = Math.sqrt(vals.reduce((a, v) => a + (v - meanP) ** 2, 0) / vals.length);
   const edgeConviction = Math.abs(ensemble - 0.5) * 2; // 0..1
@@ -470,10 +483,10 @@ export function computeAllProbModels(inputs: ProbModelInputs): ProbModelResult {
   return {
     active_model: activeModel,
     fair_prob_yes: round4(modelsMap[activeModel]),
-    gbm_classic: round4(gbm),
-    parkinson_drift: round4(parkDrift),
-    student_t_jumps: round4(stuT),
-    mean_reversion_ou: round4(ouRev),
+    gbm_classic: round4(gbmAdj),
+    parkinson_drift: round4(parkAdj),
+    student_t_jumps: round4(stuAdj),
+    mean_reversion_ou: round4(ouAdj),
     ensemble: round4(ensemble),
     sigma_1m_close: Number(sigClose.toFixed(6)),
     sigma_1m_parkinson: Number(sigPark.toFixed(6)),

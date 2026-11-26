@@ -8,6 +8,7 @@ import {
   getLocalDateInfo,
   getMarketTradeCount,
   getOpenPositions,
+  getRecentTrades,
   getSeriesTodayTradeCount,
   getTickerClosedPnl,
   getTodayRealizedPnl,
@@ -1552,13 +1553,27 @@ export class TradingBot {
     return changed;
   }
 
-  async syncKalshiHistory(client: KalshiClient, cfg: BotConfig, force = false): Promise<number> {
+  async syncKalshiHistory(
+    client: KalshiClient,
+    cfg: BotConfig,
+    force = false,
+    opts: { manualResyncIfEmpty?: boolean } = {}
+  ): Promise<number> {
     const nowTs = Date.now() / 1000;
     if (!force && nowTs - this.lastSettlementSync < 15) return 0;
     this.lastSettlementSync = nowTs;
 
     let sinceMs = parseIsoMs(cfg.settlements_since_ts);
-    if (sinceMs === null) {
+    if (opts.manualResyncIfEmpty && getRecentTrades(1, this.userId, cfg.mode).length === 0) {
+      // Explicit user click on "Sincronizar Kalshi" while local table is empty (e.g. right after "Limpiar"):
+      // re-import clean last-24h Kalshi fills & settlements on demand without disturbing background sync behavior.
+      const oneDayAgoIso = new Date(Date.now() - 24 * 3600_000).toISOString();
+      const oneDayAgoMs = Date.parse(oneDayAgoIso);
+      if (sinceMs === null || sinceMs > oneDayAgoMs) {
+        sinceMs = oneDayAgoMs;
+        saveConfig({ settlements_since_ts: oneDayAgoIso }, this.userId);
+      }
+    } else if (sinceMs === null) {
       // Default to 7-day lookback instead of discarding prior LIVE trades on first sync / restart
       const sevenDaysAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
       sinceMs = Date.parse(sevenDaysAgo);

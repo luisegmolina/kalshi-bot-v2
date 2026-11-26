@@ -85,9 +85,12 @@ const advisorCache = new Map<string, { ts: number; recommendation: AiStrategyRec
 const advisorInFlight = new Map<string, Promise<AiStrategyRecommendation>>();
 
 const MODEL_OVERLOAD_COOLDOWN_MS = 90_000;
+const MODEL_OVERLOAD_COOLDOWN_STEP2_MS = 300_000;
+const MODEL_OVERLOAD_COOLDOWN_MAX_MS = 900_000;
 const MODEL_RATE_LIMIT_COOLDOWN_MS = 60_000;
 const MODEL_NOT_FOUND_COOLDOWN_MS = 600_000;
 const modelCooldownUntil = new Map<string, number>();
+const modelFailureStreak = new Map<string, number>();
 
 export interface GeminiWireTelemetryEvent {
   ok: boolean;
@@ -477,12 +480,25 @@ export interface RetryStep {
 
 export function resetAiModelHealth(): void {
   modelCooldownUntil.clear();
+  modelFailureStreak.clear();
   aiInFlight.clear();
   advisorInFlight.clear();
 }
 
 export function markModelOverloaded(model: string, nowMs = Date.now(), cooldownMs = MODEL_OVERLOAD_COOLDOWN_MS): void {
   modelCooldownUntil.set(model, nowMs + cooldownMs);
+}
+
+function recordModelTransientFailure(model: string, nowMs = Date.now(), minCooldownMs = MODEL_OVERLOAD_COOLDOWN_MS): void {
+  const streak = (modelFailureStreak.get(model) ?? 0) + 1;
+  modelFailureStreak.set(model, streak);
+  const progressiveMs =
+    streak <= 1
+      ? MODEL_OVERLOAD_COOLDOWN_MS
+      : streak === 2
+        ? MODEL_OVERLOAD_COOLDOWN_STEP2_MS
+        : MODEL_OVERLOAD_COOLDOWN_MAX_MS;
+  markModelOverloaded(model, nowMs, Math.max(minCooldownMs, progressiveMs));
 }
 
 export function isModelInCooldown(model: string, nowMs = Date.now()): boolean {
@@ -496,16 +512,16 @@ export function buildRetryPlan(nowMs = Date.now()): RetryStep[] {
   const primaryHot = !isModelInCooldown(primary, nowMs);
   if (primaryHot) {
     return [
-      { model: primary, delayBeforeMs: 0, timeoutMs: 2_800 },
+      { model: primary, delayBeforeMs: 0, timeoutMs: 2_100 },
       { model: fallback, delayBeforeMs: 0, timeoutMs: 4_200 },
       { model: fallback, delayBeforeMs: 600, timeoutMs: 4_500 },
     ];
   }
-  // Primary recently returned 503/429/timeout: start immediately on healthy fallback, probe primary at end
+  // Primary recently failed/timed out: route straight to healthy low-latency fallback (~1s), probe primary only if fallback fails
   return [
     { model: fallback, delayBeforeMs: 0, timeoutMs: 4_200 },
     { model: fallback, delayBeforeMs: 600, timeoutMs: 4_500 },
-    { model: primary, delayBeforeMs: 800, timeoutMs: 2_800 },
+    { model: primary, delayBeforeMs: 800, timeoutMs: 2_100 },
   ];
 }
 
@@ -732,11 +748,20 @@ function isOverloadError(err: unknown): boolean {
   const msg = (err instanceof Error ? err.message : String(err || "")).toLowerCase();
   return (
     msg.includes("503") ||
+    msg.includes("500") ||
+    msg.includes("502") ||
+    msg.includes("504") ||
     msg.includes("unavailable") ||
     msg.includes("high demand") ||
     msg.includes("overloaded") ||
+    msg.includes("internal") ||
     msg.includes("timeout") ||
-    msg.includes("timed out")
+    msg.includes("timed out") ||
+    msg.includes("aborted") ||
+    msg.includes("fetch failed") ||
+    msg.includes("econnreset") ||
+    msg.includes("etimedout") ||
+    msg.includes("respuesta vacía")
   );
 }
 
@@ -825,8 +850,9 @@ export async function generateStructuredJsonWithRetry(
         if (!text) {
           throw new Error("El modelo Gemini devolvió una respuesta vacía.");
         }
-        // Clear any prior overload cooldown on success
+        // Clear any prior overload cooldown and failure streak on success
         modelCooldownUntil.delete(step.model);
+        modelFailureStreak.delete(step.model);
         const tokensUsed = !opts.invoker
           ? recordGeminiUsageSuccess(step.model, response?.usageMetadata, prompt.length, text.length, nowFn())
           : 0;
@@ -855,21 +881,36 @@ export async function generateStructuredJsonWithRetry(
           retriedWithoutThinking = true;
           continue;
         }
-        const isModelNotFound = errMsg.includes("not_found") || errMsg.includes("404");
+        const fallbackModel = getFallbackAiModelName();
+        const isAuthOrKeyError =
+          errMsg.includes("gemini_api_key") ||
+          errMsg.includes("api_key_invalid") ||
+          errMsg.includes("api key not valid") ||
+          errMsg.includes("permission_denied") ||
+          errMsg.includes("403");
+        const isModelNotFound =
+          errMsg.includes("not_found") ||
+          errMsg.includes("404") ||
+          (!isAuthOrKeyError &&
+            step.model !== fallbackModel &&
+            (errMsg.includes("invalid_argument") || errMsg.includes("not supported") || errMsg.includes("400")));
         if (isModelNotFound) {
           skippedModels.add(step.model);
-          markModelOverloaded(step.model, nowFn(), MODEL_NOT_FOUND_COOLDOWN_MS);
+          recordModelTransientFailure(step.model, nowFn(), MODEL_NOT_FOUND_COOLDOWN_MS);
           break;
         }
         const isRateLimit = errMsg.includes("429") || errMsg.includes("resource_exhausted");
         if (isRateLimit) {
           // Do not hammer a rate-limited model again in this request; fail over cleanly to the other model
           skippedModels.add(step.model);
-          markModelOverloaded(step.model, nowFn(), MODEL_RATE_LIMIT_COOLDOWN_MS);
+          recordModelTransientFailure(step.model, nowFn(), MODEL_RATE_LIMIT_COOLDOWN_MS);
           break;
         }
         if (isOverloadError(err)) {
-          markModelOverloaded(step.model, nowFn(), MODEL_OVERLOAD_COOLDOWN_MS);
+          if (step.model !== fallbackModel) {
+            skippedModels.add(step.model);
+          }
+          recordModelTransientFailure(step.model, nowFn(), MODEL_OVERLOAD_COOLDOWN_MS);
         }
         if (!isTransientGeminiError(err)) {
           const formattedNonTransient = formatGeminiErrorMessage(err);
@@ -1053,20 +1094,27 @@ export async function runGeminiStrategyAdvisor(params: {
     net_pnl: number;
     max_drawdown: number;
   }>;
+  invoker?: GeminiModelInvoker;
 }): Promise<AiStrategyRecommendation> {
   const advKey = `${params.series_ticker}::${params.regime}::${params.spread_cents}::${params.backtest_rows?.length ?? 0}`;
-  const cachedAdv = advisorCache.get(advKey);
-  if (cachedAdv && Date.now() - cachedAdv.ts < 90_000) {
-    return cachedAdv.recommendation;
+  if (!params.invoker) {
+    const cachedAdv = advisorCache.get(advKey);
+    if (cachedAdv && Date.now() - cachedAdv.ts < 90_000) {
+      return cachedAdv.recommendation;
+    }
+
+    const pendingAdv = advisorInFlight.get(advKey);
+    if (pendingAdv) {
+      return pendingAdv;
+    }
   }
 
-  const pendingAdv = advisorInFlight.get(advKey);
-  if (pendingAdv) {
-    return pendingAdv;
-  }
-
-  const ai = getGeminiClient();
-  const availableKeys = Object.keys(PRESETS_CFG);
+  const ai = params.invoker ? null : getGeminiClient();
+  // Never recommend presets marked "discarded" (e.g., passive maker or chop_reversion / caza_latigazos) in LIVE 15m trading
+  const availableKeys = Object.keys(PRESETS_CFG).filter(
+    (k) => PRESETS_CFG[k]?.recommendation_status !== "discarded"
+  );
+  const allowedKeySet = new Set(availableKeys);
   const presetCatalog = availableKeys
     .map((k) => {
       const p = PRESETS_CFG[k];
@@ -1075,6 +1123,7 @@ export async function runGeminiStrategyAdvisor(params: {
     .join("\n");
 
   const btSummary = (params.backtest_rows || [])
+    .filter((r) => allowedKeySet.has(r.key))
     .slice(0, 10)
     .map(
       (r) =>
@@ -1088,27 +1137,36 @@ export async function runGeminiStrategyAdvisor(params: {
     `- Régimen: ${params.regime} | Macro 60m: ${params.macro_60m_label} (${params.macro_60m_score}%)`,
     `- ATR 1m: ${params.atr_pct.toFixed(3)}% | RSI(14): ${params.rsi.toFixed(1)} | Spread actual: ${params.spread_cents}c`,
     btSummary ? `\nRESULTADOS BACKTEST 24H RECIENTE:\n${btSummary}` : "",
-    `\nPERFILES DISPONIBLES (elige EXACTAMENTE una clave de esta lista):\n${presetCatalog}`,
-    `\nDevuelve el mejor perfil para maximizar expectativa neta con drawdown controlado y explica brevemente en español.`,
+    `\nPERFILES APROBADOS DISPONIBLES (elige EXACTAMENTE una clave de esta lista; NUNCA recomiendes caza_latigazos ni maker):\n${presetCatalog}`,
+    `\nDevuelve el mejor perfil aprobado para maximizar expectativa neta con drawdown controlado y explica brevemente en español.`,
   ]
     .filter(Boolean)
     .join("\n");
 
   const job = (async (): Promise<AiStrategyRecommendation> => {
-    const { text: rawText, modelUsed } = await generateStructuredJsonWithRetry(ai, prompt, {
-      type: Type.OBJECT,
-      properties: {
-        recommended_preset: { type: Type.STRING, description: "One exact preset key from the catalog" },
-        confidence: { type: Type.NUMBER, description: "Confidence 50-95" },
-        market_regime_note: { type: Type.STRING, description: "Short regime summary under 80 chars" },
-        reasoning: { type: Type.STRING, description: "Concise rationale in Spanish under 240 chars" },
-        suggested_min_edge_cents: { type: Type.NUMBER },
-        suggested_tp_cents: { type: Type.NUMBER },
-        suggested_sl_cents: { type: Type.NUMBER },
-        suggested_maker_entry: { type: Type.NUMBER },
+    const { text: rawText, modelUsed } = await generateStructuredJsonWithRetry(
+      ai,
+      prompt,
+      {
+        type: Type.OBJECT,
+        properties: {
+          recommended_preset: {
+            type: Type.STRING,
+            enum: availableKeys,
+            description: "One exact approved preset key from the catalog",
+          },
+          confidence: { type: Type.NUMBER, description: "Confidence 50-95" },
+          market_regime_note: { type: Type.STRING, description: "Short regime summary under 80 chars" },
+          reasoning: { type: Type.STRING, description: "Concise rationale in Spanish under 240 chars" },
+          suggested_min_edge_cents: { type: Type.NUMBER },
+          suggested_tp_cents: { type: Type.NUMBER },
+          suggested_sl_cents: { type: Type.NUMBER },
+          suggested_maker_entry: { type: Type.NUMBER },
+        },
+        required: ["recommended_preset", "confidence", "market_regime_note", "reasoning"],
       },
-      required: ["recommended_preset", "confidence", "market_regime_note", "reasoning"],
-    });
+      params.invoker ? { invoker: params.invoker } : {}
+    );
 
     let parsed: any;
     try {
@@ -1117,7 +1175,7 @@ export async function runGeminiStrategyAdvisor(params: {
       throw new Error("Gemini devolvió un formato JSON inválido en el asesor de estrategia.");
     }
     const rawKey = String(parsed.recommended_preset || "ai_hibrido").trim();
-    const chosenKey = PRESETS_CFG[rawKey] ? rawKey : "ai_hibrido";
+    const chosenKey = allowedKeySet.has(rawKey) ? rawKey : "ai_hibrido";
     const presetObj = PRESETS_CFG[chosenKey];
 
     const recommendation: AiStrategyRecommendation = {
@@ -1130,7 +1188,7 @@ export async function runGeminiStrategyAdvisor(params: {
       reasoning: String(parsed.reasoning || presetObj.summary).slice(0, 260),
       suggested_tweaks: {
         min_edge_cents: Number.isFinite(Number(parsed.suggested_min_edge_cents))
-          ? Math.max(1, Math.min(20, Math.round(Number(parsed.suggested_min_edge_cents))))
+          ? Math.max(5, Math.min(20, Math.round(Number(parsed.suggested_min_edge_cents))))
           : presetObj.min_edge_cents,
         tp_cents: Number.isFinite(Number(parsed.suggested_tp_cents))
           ? Math.max(0, Math.min(40, Math.round(Number(parsed.suggested_tp_cents))))
@@ -1143,14 +1201,19 @@ export async function runGeminiStrategyAdvisor(params: {
       generated_at: new Date().toISOString(),
     };
 
-    advisorCache.set(advKey, { ts: Date.now(), recommendation });
-    if (advisorCache.size > 30) {
-      const oldest = advisorCache.keys().next().value;
-      if (oldest) advisorCache.delete(oldest);
+    if (!params.invoker) {
+      advisorCache.set(advKey, { ts: Date.now(), recommendation });
+      if (advisorCache.size > 30) {
+        const oldest = advisorCache.keys().next().value;
+        if (oldest) advisorCache.delete(oldest);
+      }
     }
     return recommendation;
   })();
 
+  if (params.invoker) {
+    return job;
+  }
   advisorInFlight.set(advKey, job);
   try {
     return await job;

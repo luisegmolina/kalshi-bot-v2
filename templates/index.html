@@ -5581,7 +5581,11 @@
         btn.textContent = tr("Sincronizando...", "Syncing...");
       }
       try {
-        const r = await fetch("/api/trades/sync", { method: "POST" });
+        const r = await fetch("/api/trades/sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ manual_resync: true }),
+        });
         const j = await r.json();
         if (!j.ok) {
           showToast(j.error || tr("No se pudo sincronizar con Kalshi.", "Could not sync with Kalshi."), "err");
@@ -6424,6 +6428,7 @@
       try {
         const url = force ? "/api/copilot/state?force=1" : "/api/copilot/state";
         const r = await fetch(url, { cache: "no-store" });
+        if (r.status === 401) { window.location.href = "/login"; return; }
         const j = await r.json();
         markNetPollSuccess();
         if (!j.ok) return;
@@ -6484,6 +6489,7 @@
       STATE.pollLiveBusy = true;
       try {
         const r = await fetch("/api/live");
+        if (r.status === 401) { window.location.href = "/login"; return; }
         const j = await r.json();
         markNetPollSuccess();
         STATE.live = j;

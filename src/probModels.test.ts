@@ -202,5 +202,35 @@ test("basisProneFeed anchors futures contango mirages (Gold GC=F / NatGas NG=F) 
     anchoredFutures.fair_prob_yes < 0.72 && anchoredFutures.ensemble < 0.72,
     `Expected basis-anchored prob <72c near 58.5c book mid, got stuT=${anchoredFutures.fair_prob_yes}, ens=${anchoredFutures.ensemble}`
   );
+  // All exported diagnostic model fields must also reflect basis shrinkage so AI prompts never see raw 99% mirages
+  assert.ok(anchoredFutures.parkinson_drift < 0.76 && anchoredFutures.student_t_jumps < 0.72);
+});
+
+test("Ensemble linear orderbook calibration prevents ~88% overconfidence against tight ~60c Kalshi book", () => {
+  const quietBullCandles = makeCandles(65000, 4, 14, 28);
+  const res = computeAllProbModels({
+    price: 65240,
+    targetPrice: 65080,
+    candles: quietBullCandles,
+    minutesLeft: 6.0,
+    yesIsAbove: true,
+    ema5: 65220,
+    ema15: 65160,
+    vwap: 65150,
+    rsi: 63,
+    atrPct: 0.06,
+    bbPos: 72,
+    chg3mPct: 0.14,
+    chg15mPct: 0.28,
+    yesBid: 59,
+    yesAsk: 61,
+    noBid: 39,
+    noAsk: 41,
+    activeModel: "ensemble",
+  });
+  assert.ok(
+    res.ensemble > 0.62 && res.ensemble < 0.80,
+    `Expected calibrated ensemble in (0.62, 0.80) against 60c tight book, got ${res.ensemble}`
+  );
 });
 

@@ -15,6 +15,7 @@ import {
   isModelInCooldown,
   resetAiModelHealth,
   runGeminiMarketPrediction,
+  runGeminiStrategyAdvisor,
   setGeminiQuotaExhaustedHook,
   updateGeminiQuotaLimits,
   validateAiDecision,
@@ -259,4 +260,76 @@ test("isInsufficientBalanceOrShardError detects Kalshi HTTP 404 insufficient_sha
     true
   );
   assert.equal(isInsufficientBalanceOrShardError("Kalshi HTTP 404: not_found"), false);
+});
+
+test("generateStructuredJsonWithRetry puts primary into progressive cooldown on 500/aborted/empty errors", async () => {
+  resetAiModelHealth();
+  let now = 2_000_000;
+
+  // 1st failure with HTTP 500 INTERNAL on primary -> 90s cooldown
+  const r1 = await generateStructuredJsonWithRetry(null, "p1", {}, {
+    now: () => now,
+    sleep: async () => {},
+    invoker: async ({ model }) => {
+      if (model === AI_MODEL_NAME) {
+        throw new Error('{"error":{"code":500,"message":"Internal error encountered.","status":"INTERNAL"}}');
+      }
+      return { text: '{"decision":"wait"}' };
+    },
+  });
+  assert.equal(r1.modelUsed, AI_FALLBACK_MODEL_NAME);
+  assert.equal(isModelInCooldown(AI_MODEL_NAME, now + 30_000), true);
+  assert.equal(buildRetryPlan(now + 4_000)[0].model, AI_FALLBACK_MODEL_NAME);
+
+  // After 95s, probe primary again; 2nd consecutive failure escalates cooldown to 300s (5m)
+  now += 95_000;
+  await generateStructuredJsonWithRetry(null, "p2", {}, {
+    now: () => now,
+    sleep: async () => {},
+    invoker: async ({ model }) => {
+      if (model === AI_MODEL_NAME) {
+        throw new Error("This operation was aborted");
+      }
+      return { text: '{"decision":"wait"}' };
+    },
+  });
+  assert.equal(isModelInCooldown(AI_MODEL_NAME, now + 240_000), true);
+  assert.equal(isModelInCooldown(AI_MODEL_NAME, now + 305_000), false);
+  resetAiModelHealth();
+});
+
+test("runGeminiStrategyAdvisor blocks discarded presets (caza_latigazos / maker) from prompt and output", async () => {
+  resetAiModelHealth();
+  let capturedPrompt = "";
+  const rec = await runGeminiStrategyAdvisor({
+    series_ticker: "KXBTC15M",
+    asset: "BTC",
+    regime: "RANGO LATERAL",
+    atr_pct: 0.08,
+    rsi: 51,
+    spread_cents: 2,
+    macro_60m_label: "NEUTRAL",
+    macro_60m_score: 50,
+    backtest_rows: [
+      { key: "caza_latigazos", label: "Caza-Latigazos", trades: 8, win_rate: 75, profit_factor: 2.1, net_pnl: 12, max_drawdown: 4 },
+      { key: "ai_hibrido", label: "IA + Quant", trades: 10, win_rate: 70, profit_factor: 1.9, net_pnl: 9, max_drawdown: 3 },
+    ],
+    invoker: async ({ contents }) => {
+      capturedPrompt = contents;
+      return {
+        text: JSON.stringify({
+          recommended_preset: "caza_latigazos",
+          confidence: 80,
+          market_regime_note: "Lateral",
+          reasoning: "Intento de usar perfil descartado",
+          suggested_min_edge_cents: 2,
+        }),
+      };
+    },
+  });
+  assert.equal(capturedPrompt.includes("- caza_latigazos:"), false);
+  assert.equal(capturedPrompt.includes("- maker:"), false);
+  assert.equal(rec.recommended_preset, "ai_hibrido");
+  assert.ok((rec.suggested_tweaks.min_edge_cents ?? 0) >= 5);
+  resetAiModelHealth();
 });

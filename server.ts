@@ -713,8 +713,8 @@ app.use((req, res, next) => {
     const jsonFailed = capturedJson && typeof capturedJson === "object" && capturedJson.ok === false && !isBenignAiSkip;
     const isError = status >= 400 || Boolean(jsonFailed);
 
-    // Skip high-frequency successful polling GETs (/api/live, /api/manual/copilot, /api/candles) unless they error!
-    if (!isMutating && !isError) return;
+    // Skip high-frequency successful polling GETs (/api/live, /api/copilot/state, /api/candles) and logged-out 401 background tab polls
+    if (!isMutating && (!isError || status === 401)) return;
 
     const uid = verifySession(req.cookies?.kalshi_session);
     const u = uid ? getUserById(uid) : null;
@@ -3495,7 +3495,8 @@ app.post("/api/trades/sync", async (req, res) => {
   try {
     const b = botManager.getBot(user.id);
     const client = b.getClient(cfg);
-    const synced = await b.syncKalshiHistory(client, cfg, true);
+    const manualResync = Boolean(req.body && req.body.manual_resync);
+    const synced = await b.syncKalshiHistory(client, cfg, true, { manualResyncIfEmpty: manualResync });
     const trades = getRecentTrades(60, user.id, cfg.mode);
     const analytics = getAnalyticsSummary(cfg.mode, user.id);
     res.json({ ok: true, synced, imported: synced, total_trades: trades.length, mode: cfg.mode, trades, analytics });
