@@ -13,7 +13,7 @@ import {
 import { sanitizeCustomPresetSettings } from "./configValidation.js";
 import { KALSHI_15M_CATALOG } from "./kalshiSeries.js";
 import { CAPITAL_TIERS } from "./positionSizing.js";
-import { PRESETS_CFG } from "./presets.js";
+import { MARKET_SPECIALIZED_PROFILES, PRESETS_CFG } from "./presets.js";
 
 test("Dual DEMO & LIVE API credentials persist independently and project onto active mode", () => {
   const uid = 9901;
@@ -213,6 +213,8 @@ test("All inline <script> blocks in index.html and server.ts (Auth + Admin i18n)
     pay_whatsapp_url: "",
     presets_cfg: PRESETS_CFG,
     presets_json: JSON.stringify(PRESETS_CFG),
+    market_profiles_cfg: MARKET_SPECIALIZED_PROFILES,
+    market_profiles_json: JSON.stringify(MARKET_SPECIALIZED_PROFILES),
     capital_tiers: CAPITAL_TIERS,
     capital_tiers_json: JSON.stringify(CAPITAL_TIERS),
     active_capital_tier: "standard",
@@ -230,6 +232,9 @@ test("All inline <script> blocks in index.html and server.ts (Auth + Admin i18n)
   assert.match(renderedIndex, /id="cfg_demo_api_key_id"/);
   assert.match(renderedIndex, /id="cfg_live_api_key_id"/);
   assert.match(renderedIndex, /id="hdrModeSwitchBtn"/);
+  assert.match(renderedIndex, /id="marketSpecializedSection"/);
+  assert.match(renderedIndex, /id="cfg_dynamic_trades_by_volatility"/);
+  assert.match(renderedIndex, /id="cfg_max_daily_trades_per_series"/);
   assert.doesNotMatch(renderedIndex, /Contratos Base \(1–50,000\)/);
   assert.doesNotMatch(renderedIndex, /hdrTodaySpend/);
 

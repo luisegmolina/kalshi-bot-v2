@@ -513,63 +513,47 @@ export function getThinkingLevelForModel(model: string): ThinkingLevel {
   return model === getFallbackAiModelName() || model.includes("lite") ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW;
 }
 
+let cachedGeminiClient: GoogleGenAI | null = null;
+let cachedGeminiApiKey = "";
+
 function getGeminiClient(): GoogleGenAI {
   const apiKey = (process.env.GEMINI_API_KEY || "").trim();
   if (!apiKey) {
     throw new Error("GEMINI_API_KEY no está configurada en el entorno del servidor.");
   }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: { headers: { "User-Agent": "aistudio-build" } },
-  });
+  if (!cachedGeminiClient || cachedGeminiApiKey !== apiKey) {
+    cachedGeminiClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+    });
+    cachedGeminiApiKey = apiKey;
+  }
+  return cachedGeminiClient;
 }
 
 export function buildMarketPrompt(ctx: AiMarketContext): string {
   const distUsd = ctx.target_price ? ctx.spot_price - ctx.target_price : 0;
   const distPct = ctx.target_price && ctx.target_price > 0 ? (distUsd / ctx.target_price) * 100 : 0;
-  const candleTape = (ctx.recent_candles || [])
-    .slice(-10)
-    .map((c, idx) => `t-${10 - idx}:C=${c.close.toFixed(2)},H=${c.high.toFixed(2)},L=${c.low.toFixed(2)},V=${c.volume.toFixed(2)}`)
-    .join(" | ");
+  const tailCandles = (ctx.recent_candles || []).slice(-6);
+  const candleTape = tailCandles
+    .map((c, idx) => `t-${tailCandles.length - idx}:${c.close.toFixed(2)}(${c.low.toFixed(2)}-${c.high.toFixed(2)})`)
+    .join(" ");
 
   const quantLine = ctx.quant_candidate
-    ? `- Señal candidata Quant (${ctx.quant_candidate.source}): ${ctx.quant_candidate.side.toUpperCase()} | Edge +${ctx.quant_candidate.edge_cents.toFixed(1)}c | Confluencia ${ctx.quant_candidate.confluence_score}/5`
+    ? `Quant(${ctx.quant_candidate.source}): ${ctx.quant_candidate.side.toUpperCase()} +${ctx.quant_candidate.edge_cents.toFixed(1)}c Conf=${ctx.quant_candidate.confluence_score}/5`
     : "";
 
   return [
-    `Eres un trader cuantitativo experto en contratos binarios de 15 minutos en Kalshi (${ctx.series_ticker} · ${ctx.asset}).`,
-    `Regla del contrato: YES paga $1.00 si al vencer en ${ctx.minutes_left.toFixed(2)} min el índice cierra ${
-      ctx.yes_is_above === false ? "POR DEBAJO" : "POR ENCIMA"
-    } del Strike $${ctx.target_price ?? "N/A"}.`,
-    ``,
-    `DATOS EN VIVO:`,
-    `- Ticker: ${ctx.ticker || ctx.series_ticker}`,
-    `- Spot actual: $${ctx.spot_price} | Strike Target: $${ctx.target_price ?? "N/A"} | Distancia: ${distUsd >= 0 ? "+" : ""}${distUsd.toFixed(2)} (${distPct >= 0 ? "+" : ""}${distPct.toFixed(3)}%)`,
-    `- Tiempo restante: ${ctx.minutes_left.toFixed(2)} min`,
-    `- Libro Kalshi: YES Bid ${ctx.yes_bid ?? "--"}c / Ask ${ctx.yes_ask ?? "--"}c | NO Bid ${ctx.no_bid ?? "--"}c / Ask ${ctx.no_ask ?? "--"}c | Spread ${ctx.spread_cents}c`,
-    `- Posición abierta: ${ctx.open_position ? `${ctx.open_position.side.toUpperCase()} x${ctx.open_position.contracts} @ ${ctx.open_position.entry_cents}c` : "Ninguna"}`,
+    `Trader Quant 15m Kalshi (${ctx.series_ticker} ${ctx.asset}). YES=$1 si en ${ctx.minutes_left.toFixed(2)}m cierra ${
+      ctx.yes_is_above === false ? "<" : ">"
+    } Strike $${ctx.target_price ?? "N/A"}.`,
+    `Ticker:${ctx.ticker || ctx.series_ticker} | Spot:$${ctx.spot_price} | Dist:${distUsd >= 0 ? "+" : ""}${distUsd.toFixed(2)}(${distPct >= 0 ? "+" : ""}${distPct.toFixed(3)}%)`,
+    `Libro: YES ${ctx.yes_bid ?? "--"}/${ctx.yes_ask ?? "--"}c | NO ${ctx.no_bid ?? "--"}/${ctx.no_ask ?? "--"}c | Spr:${ctx.spread_cents}c | Pos:${ctx.open_position ? `${ctx.open_position.side.toUpperCase()}x${ctx.open_position.contracts}@${ctx.open_position.entry_cents}c` : "0"}`,
     quantLine,
-    ``,
-    `MODELOS CUANTITATIVOS DE PROBABILIDAD YES (fair_prob_yes):`,
-    `- Ensemble Adaptativo: ${(ctx.prob_models.ensemble * 100).toFixed(1)}% (confianza modelos: ${ctx.prob_models.model_confidence}%)`,
-    `- Parkinson + Drift: ${(ctx.prob_models.parkinson_drift * 100).toFixed(1)}%`,
-    `- Student-t Colas Pesadas: ${(ctx.prob_models.student_t_jumps * 100).toFixed(1)}%`,
-    `- Ornstein-Uhlenbeck Reversión: ${(ctx.prob_models.mean_reversion_ou * 100).toFixed(1)}%`,
-    `- GBM Clásico: ${(ctx.prob_models.gbm_classic * 100).toFixed(1)}%`,
-    `- Probabilidad implícita Kalshi Mid: ${ctx.prob_models.implied_mid_yes != null ? (ctx.prob_models.implied_mid_yes * 100).toFixed(1) + "%" : "N/A"}`,
-    ``,
-    `INDICADORES TÉCNICOS 1m / 60m:`,
-    `- Régimen: ${ctx.regime} | Macro 60m: ${ctx.macro_60m_label} (${ctx.macro_60m_score}%)`,
-    `- EMA5=${ctx.ema5} vs EMA15=${ctx.ema15} | VWAP=${ctx.vwap}`,
-    `- RSI(14)=${ctx.rsi.toFixed(1)} | BB%=${ctx.bb_pos.toFixed(1)}% | ATR%=${ctx.atr_pct.toFixed(3)}% | Vol=${ctx.vol_ratio.toFixed(2)}x`,
-    `- Cambio 3m=${ctx.chg_3m_pct >= 0 ? "+" : ""}${ctx.chg_3m_pct.toFixed(2)}% | Cambio 15m=${ctx.chg_15m_pct >= 0 ? "+" : ""}${ctx.chg_15m_pct.toFixed(2)}%`,
-    candleTape ? `- Últimas velas 1m: ${candleTape}` : "",
-    ``,
-    `CRITERIOS DE DECISIÓN:`,
-    `1) Si no hay Target claro, liquidez nula, spread > 7c o la ventaja esperada (+EV tras comisiones) es débil, responde decision="wait".`,
-    `2) Elige "yes" o "no" SOLO si tu probabilidad justa estimada supera claramente el Ask de mercado + comisión taker (~1.7c) y no estás comprando un pico agotado.`,
-    `3) Recomienda TP Maker óptimo (10–25c, o 0 si conviene liquidar al vencimiento) y SL óptimo (14–24c para evitar whipsaw, o 0 en cierre).`,
-    `4) Incluye 1–3 etiquetas cortas en risk_flags (máx 4 palabras cada una) y un razonamiento conciso en español (máx. 220 caracteres).`,
+    `Modelos P(YES): Ensemble ${(ctx.prob_models.ensemble * 100).toFixed(1)}%(conf ${ctx.prob_models.model_confidence}%) | Parkinson + Drift ${(ctx.prob_models.parkinson_drift * 100).toFixed(1)}% | Student-t ${(ctx.prob_models.student_t_jumps * 100).toFixed(1)}% | Ornstein-Uhlenbeck ${(ctx.prob_models.mean_reversion_ou * 100).toFixed(1)}% | GBM Clásico ${(ctx.prob_models.gbm_classic * 100).toFixed(1)}% | Mid:${ctx.prob_models.implied_mid_yes != null ? (ctx.prob_models.implied_mid_yes * 100).toFixed(1) + "%" : "N/A"}`,
+    `Técnicos: ${ctx.regime} | Macro60m:${ctx.macro_60m_label}(${ctx.macro_60m_score}%) | EMA5=${ctx.ema5}/EMA15=${ctx.ema15}/VWAP=${ctx.vwap} | RSI=${ctx.rsi.toFixed(1)} BB=${ctx.bb_pos.toFixed(0)}% ATR=${ctx.atr_pct.toFixed(3)}% Vol=${ctx.vol_ratio.toFixed(2)}x | 3m=${ctx.chg_3m_pct >= 0 ? "+" : ""}${ctx.chg_3m_pct.toFixed(2)}% 15m=${ctx.chg_15m_pct >= 0 ? "+" : ""}${ctx.chg_15m_pct.toFixed(2)}%`,
+    candleTape ? `Velas1m: ${candleTape}` : "",
+    `Reglas: 1) Sin Target, spread>7c o bajo +EV neto tras fee(~1.7c) => decision="wait". 2) Opera "yes"/"no" solo con ventaja clara y sin comprar agotamiento extremo. 3) Sugiere TP(10-24c o 0) y SL(14-24c o 0), 1-2 risk_flags y reasoning conciso en español (<180 chars).`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -822,6 +806,8 @@ export async function generateStructuredJsonWithRetry(
         const cfg: Record<string, any> = {
           responseMimeType: "application/json",
           responseSchema,
+          temperature: 0.1,
+          maxOutputTokens: 320,
         };
         if (!disabledThinkingModels.has(step.model)) {
           cfg.thinkingConfig = { thinkingLevel: getThinkingLevelForModel(step.model) };
@@ -931,18 +917,29 @@ export async function runGeminiMarketPrediction(
   ctx: AiMarketContext,
   opts: { cacheTtlMs?: number; forceRefresh?: boolean } = {}
 ): Promise<AiPrediction> {
-  const ttlMs = opts.cacheTtlMs ?? 75_000;
-  // Bucket prices into 5c bands for background caching so minor orderbook ticks reuse Gemini decisions in 0ms without burning quota
-  const askBucket = ctx.yes_ask != null ? Math.round(ctx.yes_ask / 5) * 5 : "-";
-  const noBucket = ctx.no_ask != null ? Math.round(ctx.no_ask / 5) * 5 : "-";
-  const cacheKey = `${ctx.series_ticker}::${ctx.ticker}::${askBucket}::${noBucket}::${ctx.quant_candidate?.side ?? "-"}`;
-  const flightKey = `${ctx.series_ticker}::${ctx.ticker}::${ctx.quant_candidate?.side ?? "-"}`;
+  const baseTtlMs = opts.cacheTtlMs ?? 95_000;
+  // Single-anchor 5c bucketing on the evaluated side eliminates redundant yes+no spread misses,
+  // while extended 120s veto caching avoids re-paying Gemini when it already vetoed ("wait") this 15m round!
+  const candSide = ctx.quant_candidate?.side;
+  const refAsk = candSide === "no" ? ctx.no_ask : ctx.yes_ask;
+  const askBucket = refAsk != null ? Math.round(refAsk / 5) * 5 : "-";
+  const cacheKey = `${ctx.series_ticker}::${ctx.ticker}::${askBucket}::${candSide ?? "-"}`;
+  const roundVetoKey = `VETO::${ctx.series_ticker}::${ctx.ticker}::${candSide ?? "-"}`;
+  const flightKey = `${ctx.series_ticker}::${ctx.ticker}::${candSide ?? "-"}`;
 
   if (!opts.forceRefresh) {
     const cached = aiCache.get(cacheKey);
-    if (cached && Date.now() - cached.ts < ttlMs) {
+    if (cached) {
+      const effectiveTtl = cached.prediction.decision === "wait" ? Math.max(baseTtlMs, 120_000) : baseTtlMs;
+      if (Date.now() - cached.ts < effectiveTtl) {
+        recordGeminiCacheHit();
+        return { ...cached.prediction, cached: true };
+      }
+    }
+    const vetoCached = aiCache.get(roundVetoKey);
+    if (vetoCached && Date.now() - vetoCached.ts < 120_000) {
       recordGeminiCacheHit();
-      return { ...cached.prediction, cached: true };
+      return { ...vetoCached.prediction, cached: true };
     }
   }
 
@@ -1015,9 +1012,15 @@ export async function runGeminiMarketPrediction(
     };
 
     aiCache.set(cacheKey, { ts: Date.now(), prediction: result });
-    if (aiCache.size > 50) {
+    if (result.decision === "wait") {
+      aiCache.set(roundVetoKey, { ts: Date.now(), prediction: result });
+    } else {
+      aiCache.delete(roundVetoKey);
+    }
+    while (aiCache.size > 80) {
       const oldestKey = aiCache.keys().next().value;
-      if (oldestKey) aiCache.delete(oldestKey);
+      if (!oldestKey) break;
+      aiCache.delete(oldestKey);
     }
     return result;
   })();

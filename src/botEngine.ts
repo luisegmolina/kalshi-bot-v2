@@ -7,6 +7,7 @@ import {
   getLocalDateInfo,
   getMarketTradeCount,
   getOpenPositions,
+  getSeriesTodayTradeCount,
   getTickerClosedPnl,
   getTodayRealizedPnl,
   getTodaySpend,
@@ -40,7 +41,7 @@ import {
   seriesFromMarketTicker,
 } from "./kalshiSeries.js";
 import { analyzeMarket, kalshiTakerFeeCents } from "./marketAnalyzer.js";
-import { calcExitProtectionLevels } from "./presets.js";
+import { calcExitProtectionLevels, resolveMarketSpecializedConfig } from "./presets.js";
 import {
   detectActivePresetKey,
   extractAdaptivePresetPatch,
@@ -48,7 +49,11 @@ import {
   selectBestProfileForMarket,
   type AutoProfileSelectionResult,
 } from "./autoProfileSelector.js";
-import { buildExitSlippageSchedule, evaluateFreshEntryPrice } from "./executionOptimizer.js";
+import {
+  buildExitSlippageSchedule,
+  computeAdaptiveRoundTradeCap,
+  evaluateFreshEntryPrice,
+} from "./executionOptimizer.js";
 import {
   computeDynamicPositionSize,
   HARD_MAX_CONTRACTS_PER_ORDER,
@@ -295,6 +300,8 @@ export class TradingBot {
   private lowBalanceCooldownUntil = 0;
   private lastLowBalanceLogMs = 0;
   private lastCloseTs: Record<string, number> = {};
+  private lastRoundOutcomeByTicker: Record<string, "WIN" | "SL"> = {};
+  private lastBotPosPollMs = 0;
   lastSettlementSync = 0;
   private lastPosSync: Record<string, number> = {};
   private client: KalshiClient | null = null;
@@ -401,6 +408,7 @@ export class TradingBot {
   private wakeLoopNow(): void {
     this.lastKalshiImportSync = 0;
     this.lastFastPosSync = 0;
+    this.lastBotPosPollMs = 0;
     this.lastBalanceTs = 0;
     if (this.loopTimer && this.loopWakeResolver) {
       clearTimeout(this.loopTimer);
@@ -822,6 +830,16 @@ export class TradingBot {
     outcome: "WIN_OR_PROTECTED" | "SL",
     nowTs = Date.now() / 1000
   ): { series: string; paused: boolean; streak: number; pauseUntil: number } {
+    const cleanRaw = String(tickerOrSeries || "").trim().toUpperCase();
+    if (cleanRaw.includes("-")) {
+      this.lastRoundOutcomeByTicker[cleanRaw] = outcome === "SL" ? "SL" : "WIN";
+      const keys = Object.keys(this.lastRoundOutcomeByTicker);
+      if (keys.length > 240) {
+        for (let i = 0; i < 60; i++) {
+          delete this.lastRoundOutcomeByTicker[keys[i]];
+        }
+      }
+    }
     const series = seriesFromMarketTicker(tickerOrSeries);
     if (!series) return { series: "", paused: false, streak: 0, pauseUntil: 0 };
 
@@ -1934,10 +1952,17 @@ export class TradingBot {
     this.wsConnected = client.isWsConnected();
 
     // 1-RTT Parallel Hot Batch: WS/HTTP orderbook + live open positions + resting TP order checks ALL AT ONCE
+    // When WS fill stream is live and no positions are open, throttle idle /portfolio/positions polling to 4s (0ms wake on any WS fill!)
     const tpCheckEntries = Object.entries(this.openPositions).filter(([, p]) => Boolean(p?.tp_order_id));
+    const hasLocalOpenPos = Object.keys(this.openPositions).length > 0;
+    const needOpenPosHttp =
+      hasLocalOpenPos || !this.wsConnected || Date.now() - this.lastBotPosPollMs >= 4_000;
+    if (needOpenPosHttp) {
+      this.lastBotPosPollMs = Date.now();
+    }
     const [obFastRes, extPosRes, ...tpResList] = await Promise.allSettled([
       primaryIsOpen ? client.getLiveOrderbookSummaryFast(ticker, 3) : Promise.resolve(null),
-      client.getOpenPositions(""),
+      needOpenPosHttp ? client.getOpenPositions("") : Promise.resolve(null),
       ...tpCheckEntries.map(([tk, p]) => client.getOrder(p.tp_order_id!, tk)),
     ]);
     const obFetchedAtMs = Date.now();
@@ -2012,6 +2037,40 @@ export class TradingBot {
     if (primaryIsOpen) {
       const targetPrice = extractTargetPrice(market);
       const closeIso = new Date(closeMs).toISOString();
+      const stratPre = cfg.strategy_mode || "ai_quant_hybrid";
+      let preMinL = Number(cfg.min_minutes_left);
+      let preMaxL = Number(cfg.max_minutes_left);
+      if (stratPre === "smart_15m_automaton") {
+        preMinL = Math.min(preMinL, 1.2);
+        preMaxL = Math.max(preMaxL, 13.5);
+      } else if (stratPre === "endgame_safe") {
+        preMinL = Math.max(0.3, Number(cfg.min_minutes_left ?? 0.45));
+        preMaxL = Math.min(2.5, Math.max(0.95, Number(cfg.max_minutes_left ?? 1.5)));
+      }
+      const nowSecPre = Date.now() / 1000;
+      const openKeysPre = Object.keys(this.openPositions);
+      const maxPosPre = multiScanEnabled ? maxTotalPos : 1;
+      const primarySeriesAlreadyOpen =
+        Boolean(this.openPositions[ticker]) ||
+        openKeysPre.some((tkOpen) => tkOpen.toUpperCase().startsWith(`${primarySeries}-`));
+      const primaryTradesCountPre = getMarketTradeCount(cfg.mode, ticker, this.userId);
+      const primaryTodayTradesPre = getSeriesTodayTradeCount(cfg.mode, primarySeries, this.userId);
+      const maxDailySeriesPre = Math.max(1, Math.trunc(Number(cfg.max_daily_trades_per_series ?? 18)));
+      const primaryCanEnterPre =
+        stratPre !== "copilot_manual" &&
+        !this.closeOnly &&
+        openKeysPre.length < maxPosPre &&
+        !primarySeriesAlreadyOpen &&
+        !this.isSeriesSlPaused(primarySeries, nowSecPre) &&
+        Date.now() >= this.lowBalanceCooldownUntil &&
+        (balance === null || balance >= 0.6) &&
+        minutesLeft >= preMinL &&
+        minutesLeft <= preMaxL &&
+        this.lastRoundOutcomeByTicker[ticker.toUpperCase()] !== "SL" &&
+        primaryTodayTradesPre < maxDailySeriesPre &&
+        primaryTradesCountPre < Math.max(1, Math.trunc(Number(cfg.max_trades_per_market || 1))) &&
+        nowSecPre - (this.lastCloseTs[ticker] || 0) >= Math.min(Math.max(0, Math.trunc(Number(cfg.reentry_cooldown_sec ?? 45))), 24);
+
       primaryAnalysis = await analyzeMarket({
         series_ticker: primarySeries,
         ticker,
@@ -2026,6 +2085,7 @@ export class TradingBot {
         balance_usd: balance,
         remaining_daily_usd: remainingDaily,
         open_position: this.openPositions[ticker] || null,
+        skip_ai: !primaryCanEnterPre,
       });
       const liveMinutesLeftAfterAnalysis = Number(Math.max(0, (closeMs - Date.now()) / 60_000).toFixed(2));
       this.lastAnalysis = {
@@ -2164,6 +2224,7 @@ export class TradingBot {
       obSummary: OrderbookLevelsLike | null;
       analysis: any;
       edgeScore: number;
+      marketCfg?: BotConfig;
     }
 
     const buildScanItem = (
@@ -2271,10 +2332,16 @@ export class TradingBot {
         const sp = yAsk !== null && yBid !== null ? Math.max(0, yAsk - yBid) : null;
         this.recordTickerQuote(tk, yBid, nBid, yAsk, nAsk);
 
+        const seriesSpecCfg = resolveMarketSpecializedConfig(fastScanCfg, sCode);
+        const seriesInSchedule = isWithinTradingSchedule(
+          curHour,
+          Math.max(0, Math.min(23, Math.trunc(Number(seriesSpecCfg.trade_start_hour ?? 0)))),
+          Math.max(0, Math.min(23, Math.trunc(Number(seriesSpecCfg.trade_end_hour ?? 23))))
+        );
         const an = await analyzeMarket({
           series_ticker: sCode,
           ticker: tk,
-          cfg: fastScanCfg,
+          cfg: seriesSpecCfg,
           target_price: extractTargetPrice(mkt),
           yes_is_above: marketYesIsAbove(mkt),
           minutes_left: mLeft,
@@ -2285,8 +2352,13 @@ export class TradingBot {
           balance_usd: balance,
           remaining_daily_usd: remainingDaily,
           open_position: this.openPositions[tk] || null,
+          skip_ai: true,
         });
-        return { closed: false as const, sCode, mkt, tk, mLeft, yAsk, nAsk, yBid, nBid, sp, fetchedMs, obS, an };
+        if (!seriesInSchedule && (an.decision === "yes" || an.decision === "no")) {
+          an.decision = "wait";
+          an.reason = `Fuera de horario óptimo de ${sCode} (${seriesSpecCfg.trade_start_hour}:00–${seriesSpecCfg.trade_end_hour}:59).`;
+        }
+        return { closed: false as const, sCode, mkt, tk, mLeft, yAsk, nAsk, yBid, nBid, sp, fetchedMs, obS, an, seriesSpecCfg };
       });
 
       if (wsSubscribeBatch.size > 0) {
@@ -2314,6 +2386,7 @@ export class TradingBot {
               obSummary: v.obS,
               analysis: v.an,
               edgeScore: decEdge + Number(v.an.confluence_score ?? 0) * 0.4,
+              marketCfg: v.seriesSpecCfg,
             });
           }
         }
@@ -2339,34 +2412,62 @@ export class TradingBot {
     // Filter actionable candidates passing all execution & risk gates, sorted by highest net +EV score
     const eligible = candidates
       .filter((c) => {
+        const effC = c.marketCfg || cfg;
         const dec = c.analysis?.decision;
         if (dec !== "yes" && dec !== "no") return false;
         if (this.isSeriesSlPaused(c.series, nowTs)) return false;
-        if (c.minutesLeft < effMinLeft || c.minutesLeft > effMaxLeft) return false;
+        const cMinL = c.marketCfg ? Number(c.marketCfg.min_minutes_left ?? effMinLeft) : effMinLeft;
+        const cMaxL = c.marketCfg ? Number(c.marketCfg.max_minutes_left ?? effMaxLeft) : effMaxLeft;
+        if (c.minutesLeft < cMinL || c.minutesLeft > cMaxL) return false;
         if (this.openPositions[c.ticker]) return false;
         // Also avoid opening multiple simultaneous contracts on the exact same underlying series
         const alreadyHasSeriesOpen = Object.keys(this.openPositions).some((tkOpen) =>
           tkOpen.toUpperCase().startsWith(`${c.series}-`)
         );
         if (alreadyHasSeriesOpen) return false;
-        // Never re-enter the exact same 15m round ticker after closing a position on it (prevents late-round whip-saw re-entries)
-        if (stratCur !== "endgame_safe" && (this.lastCloseTs[c.ticker] || 0) > 0) return false;
-        if (cooldownS > 0 && nowTs - (this.lastCloseTs[c.ticker] || 0) < cooldownS) return false;
-        if (getMarketTradeCount(cfg.mode, c.ticker, this.userId) >= Math.trunc(Number(cfg.max_trades_per_market))) return false;
+        // Per-market independent 15m round trade budget scaled dynamically by live market volatility + daily cap + post-SL round lock
+        const sInfoCand = getKalshi15mSeriesInfo(c.series);
+        const curTradesInRound = getMarketTradeCount(cfg.mode, c.ticker, this.userId);
+        const todayTradesInSeries = getSeriesTodayTradeCount(cfg.mode, c.series, this.userId);
+        const adaptiveCap = computeAdaptiveRoundTradeCap({
+          configuredMaxTrades: Number(effC.max_trades_per_market ?? 3),
+          atrPct: Number(c.analysis?.atr_pct ?? 0),
+          atrScale: sInfoCand.atrScale,
+          minutesLeft: c.minutesLeft,
+          lastRoundOutcome: this.lastRoundOutcomeByTicker[c.ticker.toUpperCase()] || null,
+          currentTradesInRound: curTradesInRound,
+          todaySeriesTrades: todayTradesInSeries,
+          maxDailyTradesPerSeries: Number(effC.max_daily_trades_per_series ?? cfg.max_daily_trades_per_series ?? 18),
+          strategyMode: effC.strategy_mode || stratCur,
+          configuredCooldownSec: Math.max(0, Math.trunc(Number(effC.reentry_cooldown_sec ?? cooldownS))),
+          dynamicByVolatility: (effC.dynamic_trades_by_volatility ?? cfg.dynamic_trades_by_volatility ?? 1) !== 0,
+        });
+        if (adaptiveCap.blockedByDailyCap || adaptiveCap.blockedByRoundSl) return false;
+        if (curTradesInRound >= adaptiveCap.effectiveMaxTrades) return false;
+        if (adaptiveCap.effectiveCooldownSec > 0 && nowTs - (this.lastCloseTs[c.ticker] || 0) < adaptiveCap.effectiveCooldownSec) {
+          return false;
+        }
+        const candEdge =
+          dec === "yes" ? Number(c.analysis?.edge_yes_cents ?? 0) : Number(c.analysis?.edge_no_cents ?? 0);
+        if (adaptiveCap.extraMinEdgeCents > 0 && candEdge < Number(effC.min_edge_cents ?? 6) + adaptiveCap.extraMinEdgeCents) {
+          return false;
+        }
         const aPx = dec === "yes" ? c.yesAsk : c.noAsk;
         const bPx = dec === "yes" ? c.yesBid : c.noBid;
-        if (aPx === null || bPx === null || aPx < cfg.min_price_cents || aPx > cfg.max_price_cents) return false;
-        if (aPx < bPx || aPx - bPx > Math.trunc(Number(cfg.max_spread_cents ?? 6))) return false;
+        if (aPx === null || bPx === null || aPx < effC.min_price_cents || aPx > effC.max_price_cents) return false;
+        if (aPx < bPx || aPx - bPx > Math.trunc(Number(effC.max_spread_cents ?? 6))) return false;
         return true;
       })
       .sort((a, b) => b.edgeScore - a.edgeScore);
 
     if (!eligible.length) return;
 
-    // Refresh real cash balance if cached >3s so simultaneous multi-market entries use exact available USD
-    if (balance === null || Date.now() - this.lastBalanceTs > 3000) {
+    // Zero-blocking pre-entry balance path: only block if balance was never loaded; otherwise refresh asynchronously in background
+    if (balance === null) {
       const freshBal = await this.getBalanceFast(client, true);
       if (freshBal !== null) balance = freshBal;
+    } else if (Date.now() - this.lastBalanceTs > 12_000) {
+      this.getBalanceFast(client, true).catch(() => {});
     }
 
     const slotsAvailable = Math.max(0, maxAllowedPositions - Object.keys(this.openPositions).length);
@@ -2467,11 +2568,11 @@ export class TradingBot {
 
       const spentUsd = await this.executeCandidateEntry({
         client,
-        cfg,
+        cfg: chosen.marketCfg || cfg,
         chosen,
         primarySeries,
         multiScanEnabled,
-        stratCur,
+        stratCur: chosen.marketCfg?.strategy_mode || stratCur,
         availableBalanceUsd: runningCashBalance,
         remainingDailyUsd: runningRemainingDaily,
         maxSpendCfg,
@@ -2555,7 +2656,11 @@ export class TradingBot {
     let filled = 0;
 
     let freshBid = bidPrice;
-    if (Date.now() - chosen.obFetchedAtMs > 180) {
+    const obAgeMs = Date.now() - chosen.obFetchedAtMs;
+    const wsLiveForEntry = client.isWsConnected();
+    // When WebSocket L2 is connected, getLiveOrderbookSummaryFast reads memory in ~0.01ms (0 network RTT!);
+    // when on HTTP fallback, avoid a duplicate pre-order HTTP RTT unless quote is >550ms old.
+    if (wsLiveForEntry || obAgeMs > 550) {
       const { summary: freshS } = await client.getLiveOrderbookSummaryFast(execTicker, 3);
       execObSummary = freshS;
       const liveAsk = decision === "yes" ? freshS.yes_ask : freshS.no_ask;

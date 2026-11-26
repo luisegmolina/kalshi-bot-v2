@@ -1,8 +1,27 @@
 import crypto from "crypto";
+import { createRequire } from "module";
 import { KalshiWsStream } from "./kalshiWs.js";
 
 export const DEMO_BASE_URL = "https://demo-api.kalshi.co";
 export const LIVE_BASE_URL = "https://external-api.kalshi.com";
+
+const NATIVE_FETCH = globalThis.fetch;
+const KALSHI_KEEPALIVE_DISPATCHER: unknown = (() => {
+  try {
+    const req = createRequire(import.meta.url);
+    const undiciMod = req("undici");
+    if (undiciMod && typeof undiciMod.Agent === "function") {
+      return new undiciMod.Agent({
+        keepAliveTimeout: 60_000,
+        keepAliveMaxTimeout: 300_000,
+        connections: 24,
+        pipelining: 1,
+        connect: { timeout: 3_000 },
+      });
+    }
+  } catch {}
+  return undefined;
+})();
 
 export interface ParsedRestingOrder {
   order_id: string;
@@ -457,8 +476,10 @@ export class KalshiClient {
       throw new Error("Faltan API Key ID o Private Key PEM en la configuración.");
     }
     const timestampMs = String(Date.now());
-    const pathNoQuery = path.split("?")[0];
-    const message = Buffer.from(`${timestampMs}${method.toUpperCase()}${pathNoQuery}`, "utf8");
+    const qIdx = path.indexOf("?");
+    const pathNoQuery = qIdx === -1 ? path : path.slice(0, qIdx);
+    const upperMethod = method === "GET" || method === "POST" || method === "DELETE" ? method : method.toUpperCase();
+    const message = Buffer.from(`${timestampMs}${upperMethod}${pathNoQuery}`, "utf8");
 
     let signature: Buffer;
     if (this.keyType === "rsa") {
@@ -537,12 +558,12 @@ export class KalshiClient {
   }
 
   /**
-   * Pre-warms TCP + TLS keep-alive connection to Kalshi before the first trade hits the wire.
+   * Pre-warms TCP + TLS keep-alive pool and shard balance cache before the first trade hits the wire.
    */
   warmup(): void {
-    if (this.warmedUp || !this.apiKeyId || !this.privateKey) return;
+    if (this.warmedUp || !this.apiKeyId || !this.privateKey || process.env.NODE_ENV === "test") return;
     this.warmedUp = true;
-    this.request("GET", "/trade-api/v2/exchange/status", undefined, { timeoutMs: 2500, maxRetries: 0 }).catch(() => {});
+    this.getBalance(false).catch(() => {});
   }
 
   getCachedOrderbookSummary(ticker: string, maxAgeMs = 250) {
@@ -624,13 +645,17 @@ export class KalshiClient {
       const t0 = Date.now();
       let resp: Response;
       try {
-        resp = await fetch(url, {
+        const fetchInit: Record<string, any> = {
           method,
           headers,
           body: jsonBody !== undefined ? JSON.stringify(jsonBody) : undefined,
           signal: controller.signal,
           keepalive: true,
-        });
+        };
+        if (KALSHI_KEEPALIVE_DISPATCHER && globalThis.fetch === NATIVE_FETCH) {
+          fetchInit.dispatcher = KALSHI_KEEPALIVE_DISPATCHER;
+        }
+        resp = await fetch(url, fetchInit as RequestInit);
       } catch (netErr: any) {
         clearTimeout(timer);
         if (method === "GET" && attempt < maxAttempts - 1) {

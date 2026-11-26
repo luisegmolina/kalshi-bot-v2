@@ -1,4 +1,5 @@
 import { getLocalDateInfo, type BotConfig } from "./database.js";
+import { computeAdaptiveRoundTradeCap } from "./executionOptimizer.js";
 import { getKalshi15mSeriesInfo } from "./kalshiSeries.js";
 import {
   atrPctCalc,
@@ -606,8 +607,14 @@ export function simulatePreset(candles: HistCandle[], cfg: Partial<BotConfig>, f
   const maxProfit = Number(simCfg.max_daily_profit_usd ?? 0);
   const maxSpend = Number(simCfg.max_daily_spend_usd ?? 50);
   const maxTpm = Math.trunc(Number(simCfg.max_trades_per_market ?? 1));
+  const maxDailySeriesBt = Math.trunc(Number((simCfg as any).max_daily_trades_per_series ?? 0));
   const cooldownS = Math.trunc(Number(simCfg.reentry_cooldown_sec ?? 60));
   const useMaker = Boolean(Number(simCfg.maker_entry ?? 0));
+  const dynVolTrades = (simCfg as any).dynamic_trades_by_volatility !== undefined
+    ? Boolean(Number((simCfg as any).dynamic_trades_by_volatility))
+    : true;
+  const seriesInfoBt = getKalshi15mSeriesInfo(String(simCfg.series_ticker || "KXBTC15M"));
+  const dailyTradesByDay = new Map<string, number>();
 
   let blocksTested = 0;
   for (const bTs of Array.from(blocks.keys()).sort((a, b) => a - b)) {
@@ -618,6 +625,7 @@ export function simulatePreset(candles: HistCandle[], cfg: Partial<BotConfig>, f
     const blockEndTs = bTs + 900;
     let blockTrades = 0;
     let lastCloseTs = 0;
+    let lastRoundOutcome: "WIN" | "SL" | null = null;
     let pos: {
       side: "yes" | "no";
       entry: number;
@@ -695,9 +703,11 @@ export function simulatePreset(candles: HistCandle[], cfg: Partial<BotConfig>, f
             wins++;
             grossWin += netPnl;
             consecutiveSl = 0;
+            lastRoundOutcome = "WIN";
           } else {
             losses++;
             grossLoss += Math.abs(netPnl);
+            lastRoundOutcome = exitTag === "SL" ? "SL" : "WIN";
             if (exitTag === "SL") {
               consecutiveSl++;
               if (consecutiveSl >= 2) {
@@ -723,10 +733,31 @@ export function simulatePreset(candles: HistCandle[], cfg: Partial<BotConfig>, f
       }
 
       if (pos !== null || mLeft < effMinM || mLeft > effMaxM) continue;
-      if (blockTrades >= maxTpm || (cooldownS > 0 && c.ts - lastCloseTs < cooldownS)) continue;
+      const { dayKey, hour: curH } = getLocalDateInfo(new Date(c.ts * 1000));
+      const todaySeriesCnt = dailyTradesByDay.get(dayKey) || 0;
+      const adaptiveCap = computeAdaptiveRoundTradeCap({
+        configuredMaxTrades: maxTpm,
+        atrPct: atrNow,
+        atrScale: seriesInfoBt.atrScale,
+        minutesLeft: mLeft,
+        lastRoundOutcome,
+        currentTradesInRound: blockTrades,
+        todaySeriesTrades: todaySeriesCnt,
+        maxDailyTradesPerSeries: maxDailySeriesBt,
+        strategyMode: strat,
+        configuredCooldownSec: cooldownS,
+        dynamicByVolatility: dynVolTrades,
+      });
+      if (
+        adaptiveCap.blockedByDailyCap ||
+        adaptiveCap.blockedByRoundSl ||
+        blockTrades >= adaptiveCap.effectiveMaxTrades ||
+        (adaptiveCap.effectiveCooldownSec > 0 && c.ts - lastCloseTs < adaptiveCap.effectiveCooldownSec)
+      ) {
+        continue;
+      }
       if (c.ts < pauseUntilTs) continue;
 
-      const { dayKey, hour: curH } = getLocalDateInfo(new Date(c.ts * 1000));
       const inSched = hStart <= hEnd ? curH >= hStart && curH <= hEnd : curH >= hStart || curH <= hEnd;
       if (!inSched) continue;
       if (maxLoss > 0 && (dailyPnl.get(dayKey) || 0) <= -Math.abs(maxLoss)) continue;
@@ -740,7 +771,11 @@ export function simulatePreset(candles: HistCandle[], cfg: Partial<BotConfig>, f
       const wEval = isEndgameProbe
         ? [...window60.slice(0, -1), { ...c, close: c.open, high: c.open, low: c.open }]
         : window60;
-      const [dec, ct, tpEff, slEff] = evaluateSignalSync(wEval, simCfg, targetPrice, mLeft, ya, na, yb, nb, balance, remDaily);
+      const evalCfg =
+        adaptiveCap.extraMinEdgeCents > 0
+          ? { ...simCfg, min_edge_cents: Number(simCfg.min_edge_cents ?? 6) + adaptiveCap.extraMinEdgeCents }
+          : simCfg;
+      const [dec, ct, tpEff, slEff] = evaluateSignalSync(wEval, evalCfg, targetPrice, mLeft, ya, na, yb, nb, balance, remDaily);
       if ((dec !== "yes" && dec !== "no") || ct < 1) continue;
 
       const askPx = dec === "yes" ? ya : na;
@@ -769,6 +804,7 @@ export function simulatePreset(candles: HistCandle[], cfg: Partial<BotConfig>, f
       balance = Number((balance - costUsd - entryFee).toFixed(2));
       pos = { side: dec, entry: entryPx, ct, tp: tpEff, sl: slEff, entryFee, beArmed: false, trailArmed: false };
       blockTrades++;
+      dailyTradesByDay.set(dayKey, todaySeriesCnt + 1);
       tradesCount++;
       entrySum += entryPx;
     }

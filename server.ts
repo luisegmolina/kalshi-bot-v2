@@ -70,7 +70,7 @@ import {
   setKalshiTelemetryHook,
 } from "./src/kalshiClient.js";
 import { runPresetsBacktest } from "./src/backtester.js";
-import { PRESETS_CFG, PRESET_KEYS } from "./src/presets.js";
+import { MARKET_SPECIALIZED_PROFILES, PRESETS_CFG, PRESET_KEYS } from "./src/presets.js";
 import {
   detectActivePresetKey,
   extractAdaptivePresetPatch,
@@ -2363,6 +2363,8 @@ app.get("/", (req, res) => {
     pay_whatsapp_url: (process.env.WHATSAPP_PAY_URL || "").trim(),
     presets_cfg: PRESETS_CFG,
     presets_json: JSON.stringify(PRESETS_CFG),
+    market_profiles_cfg: MARKET_SPECIALIZED_PROFILES,
+    market_profiles_json: JSON.stringify(MARKET_SPECIALIZED_PROFILES),
     capital_tiers: CAPITAL_TIERS,
     capital_tiers_json: JSON.stringify(CAPITAL_TIERS),
     active_capital_tier: detectActiveCapitalTier(cfg),
@@ -2379,7 +2381,74 @@ app.get("/", (req, res) => {
 
 app.get("/api/presets", (req, res) => {
   getCurrentUser(req);
-  res.json({ ok: true, keys: PRESET_KEYS, presets: PRESETS_CFG, capital_tiers: CAPITAL_TIERS, capital_tier_keys: CAPITAL_TIER_KEYS });
+  res.json({
+    ok: true,
+    keys: PRESET_KEYS,
+    presets: PRESETS_CFG,
+    market_profiles: MARKET_SPECIALIZED_PROFILES,
+    capital_tiers: CAPITAL_TIERS,
+    capital_tier_keys: CAPITAL_TIER_KEYS,
+  });
+});
+
+app.post("/api/presets/apply-market", (req, res) => {
+  const user = getCurrentUser(req);
+  const seriesKey = String(req.body?.series_ticker || "").trim().toUpperCase();
+  const spec = MARKET_SPECIALIZED_PROFILES[seriesKey];
+  if (!spec) {
+    res.status(400).json({ ok: false, error: `Perfil por mercado no encontrado: ${seriesKey}` });
+    return;
+  }
+  const patch: Partial<BotConfig> = {
+    series_ticker: spec.series_ticker,
+    strategy_mode: spec.strategy_mode,
+    prob_model: spec.prob_model,
+    min_edge_cents: spec.min_edge_cents,
+    max_spread_cents: spec.max_spread_cents,
+    min_price_cents: spec.min_price_cents,
+    max_price_cents: spec.max_price_cents,
+    min_minutes_left: spec.min_minutes_left,
+    max_minutes_left: spec.max_minutes_left,
+    tp_cents: spec.tp_cents,
+    sl_cents: spec.sl_cents,
+    min_atr_pct: spec.min_atr_pct,
+    max_atr_pct: spec.max_atr_pct,
+    max_trades_per_market: spec.max_trades_per_market,
+    max_daily_trades_per_series: spec.max_daily_trades_per_series,
+    dynamic_trades_by_volatility: 1,
+    reentry_cooldown_sec: spec.reentry_cooldown_sec,
+    maker_entry: spec.maker_entry,
+    kelly_fraction: spec.kelly_fraction,
+    trade_start_hour: spec.trade_start_hour,
+    trade_end_hour: spec.trade_end_hour,
+  };
+  saveConfig(patch, user.id);
+  COPILOT_CACHE.delete(user.id);
+  const b = botManager.getBot(user.id);
+  b.lastAnalysis = null;
+  b.lastMarketData = {};
+  b.activeMarketCache = null;
+  logEvent(
+    "INFO",
+    `Perfil específico por mercado activado: ${spec.label_es} (${spec.series_ticker} · ${spec.prob_model} · Edge +${spec.min_edge_cents}¢ · TP +${spec.tp_cents}¢/SL -${spec.sl_cents}¢ · 1–${spec.max_trades_per_market} tratos/ventana · Tope ${spec.max_daily_trades_per_series}/día).`,
+    user.id
+  );
+  recordAudit(
+    user.id,
+    user.email,
+    "MARKET_PRESET_APPLY",
+    spec.series_ticker,
+    `${spec.label_es} (WR ${spec.backtest_48h.win_rate_pct}% · EV +$${spec.backtest_48h.ev_per_trade_usd}/trade)`,
+    clientIp(req)
+  );
+  res.json({
+    ok: true,
+    series_ticker: spec.series_ticker,
+    label_es: spec.label_es,
+    label_en: spec.label_en,
+    status: spec.status,
+    config: sanitizeConfigForClient(getConfig(user.id)),
+  });
 });
 
 app.post("/api/capital-tiers/apply", (req, res) => {
@@ -2803,6 +2872,9 @@ app.get("/api/live", async (req, res) => {
       max_atr_pct: Number(cfg.max_atr_pct ?? 0.38),
       min_price_cents: Number(cfg.min_price_cents ?? 22),
       max_price_cents: Number(cfg.max_price_cents ?? 78),
+      max_trades_per_market: Math.max(1, Math.trunc(Number(cfg.max_trades_per_market ?? 3))),
+      max_daily_trades_per_series: Math.max(1, Math.trunc(Number(cfg.max_daily_trades_per_series ?? 18))),
+      dynamic_trades_by_volatility: Number(cfg.dynamic_trades_by_volatility ?? 1) ? 1 : 0,
       max_daily_spend_usd: Number(cfg.max_daily_spend_usd ?? 100),
       contracts_per_trade: Number(cfg.contracts_per_trade ?? 3),
       sizing_mode: cfg.sizing_mode || "pct_balance",
@@ -2966,6 +3038,11 @@ app.post("/config", (req, res) => {
       contracts_per_trade,
       max_daily_spend_usd,
       max_trades_per_market,
+      max_daily_trades_per_series: Math.max(
+        1,
+        Math.min(200, Math.trunc(Number(b.max_daily_trades_per_series ?? current.max_daily_trades_per_series ?? 18)))
+      ),
+      dynamic_trades_by_volatility: Number(b.dynamic_trades_by_volatility ?? current.dynamic_trades_by_volatility ?? 1) ? 1 : 0,
       poll_interval_sec: Math.max(1, Math.trunc(poll_interval_sec)),
       min_edge_cents,
       max_spread_cents,
@@ -3910,14 +3987,15 @@ app.get("/api/copilot/state", async (req, res) => {
     const pastCached = PAST_CACHE.get(pastKey);
     const needPast = !(pastCached && now - pastCached.ts < 30.0);
 
-    // Ultra-fast Kalshi manual position sync: runs in parallel EVERY ~0.5s (both idle AND running) or immediately on ?force=1
-    const needFastPosSync = forceFresh || now - (botInst.lastFastPosSync || 0) >= 0.5;
+    // Ultra-fast Kalshi manual position sync: when bot is actively running with live WS fill stream, throttle duplicate UI position HTTP calls to 2.5s (instant on ?force=1)
+    const posSyncIntervalS = botInst.running && client.isWsConnected() ? 2.5 : 0.5;
+    const needFastPosSync = forceFresh || now - (botInst.lastFastPosSync || 0) >= posSyncIntervalS;
     const needBalanceSync = forceFresh || (!botInst.running && (now - (botInst.lastIdleSync || 0) >= 2.0 || botInst.lastBalance === null));
 
     if (needFastPosSync) botInst.lastFastPosSync = now;
     if (needBalanceSync) botInst.lastIdleSync = now;
 
-    // If activeMarketCache already has the live 15m ticker, fetch orderbook IN PARALLEL -> 1 single RTT total!
+    // If activeMarketCache already has the live 15m ticker, fetch orderbook via WS-first fast summary (0ms when WS live, 1-RTT HTTP fallback!)
     const warmTicker =
       !forceFresh &&
       botInst.activeMarketCache &&
@@ -3946,7 +4024,7 @@ app.get("/api/copilot/state", async (req, res) => {
         : Promise.resolve(null),
       needBalanceSync ? client.getBalance() : Promise.resolve(null),
       needFastPosSync ? client.getOpenPositions("") : Promise.resolve(null),
-      warmTicker ? client.getOrderbook(warmTicker, 3) : Promise.resolve(null),
+      warmTicker ? client.getLiveOrderbookSummaryFast(warmTicker, 3) : Promise.resolve(null),
     ]);
 
     if (needBalanceSync) {
@@ -3975,8 +4053,8 @@ app.get("/api/copilot/state", async (req, res) => {
       client.ensureWsStream([ticker]);
       botInst.wsConnected = client.isWsConnected();
       let obS: ReturnType<typeof KalshiClient.parseOrderbookSummary>;
-      if (warmTicker && warmTicker === ticker && prefetchedObRes.status === "fulfilled" && prefetchedObRes.value) {
-        obS = KalshiClient.parseOrderbookSummary(prefetchedObRes.value, 3);
+      if (warmTicker && warmTicker === ticker && prefetchedObRes.status === "fulfilled" && prefetchedObRes.value?.summary) {
+        obS = prefetchedObRes.value.summary;
       } else {
         const fastOb = await client.getLiveOrderbookSummaryFast(ticker, 3);
         obS = fastOb.summary;

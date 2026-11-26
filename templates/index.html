@@ -970,6 +970,55 @@
             </div>
           </div>
 
+          {% if market_profiles_cfg %}
+          <!-- Per-Market Empirically Calibrated 15m Profiles (Independent per Asset) -->
+          <div id="marketSpecializedSection" class="panel p-4 sm:p-5 space-y-3.5 border-sky-500/30">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3">
+              <div>
+                <h3 class="text-sm font-bold text-white tracking-tight">2. Perfiles Optimizados por Mercado 15m (Calibrados con Datos Reales 48h)</h3>
+                <p class="text-[11px] text-slate-400">
+                  Cada mercado 15m tiene volatilidad, velocidad y horarios distintos: activa el perfil exacto para tu serie principal o deja que <strong class="text-sky-300">Multi-15m: ON</strong> aplique automáticamente los parámetros óptimos de cada mercado en paralelo.
+                </p>
+              </div>
+              <span class="px-2.5 py-1 rounded-md bg-sky-500/15 border border-sky-500/35 font-mono text-[10px] text-sky-200 font-bold">
+                Tratos Dinámicos por Volatilidad + Tope Diario
+              </span>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3" id="marketProfilesGrid">
+              {% for mkey, mp in market_profiles_cfg %}
+              <div class="rounded-lg bg-[#090D16] border {% if mp.status == 'live' %}border-emerald-500/30 hover:border-emerald-400/60{% else %}border-amber-500/25 hover:border-amber-400/50{% endif %} p-3 flex flex-col justify-between gap-2.5 transition-colors">
+                <div class="space-y-1.5">
+                  <div class="flex items-center justify-between gap-1.5">
+                    <span class="font-mono text-xs font-extrabold text-white">{{ mp.asset }} <span class="text-[10px] text-slate-400 font-normal">{{ mp.series_ticker }}</span></span>
+                    <span class="px-1.5 py-0.5 rounded font-mono text-[9px] font-bold {% if mp.status == 'live' %}bg-emerald-500/20 text-emerald-300 border border-emerald-500/40{% else %}bg-amber-500/15 text-amber-300 border border-amber-500/35{% endif %}">
+                      {% if mp.status == 'live' %}ACTIVAR LIVE{% else %}SOLO PAPEL{% endif %}
+                    </span>
+                  </div>
+                  <div class="text-[11px] font-semibold text-sky-300 truncate">{{ mp.label_es }}</div>
+                  <p class="text-[10px] text-slate-400 leading-snug line-clamp-2" title="{{ mp.rationale_es }}">{{ mp.rationale_es }}</p>
+
+                  <div class="grid grid-cols-2 gap-x-2 gap-y-1 pt-1.5 border-t border-white/[0.06] font-mono text-[10px] tabular-nums">
+                    <div><span class="text-slate-500">WR / PF:</span> <strong class="text-emerald-300">{{ mp.backtest_48h.win_rate_pct }}%</strong> · {{ mp.backtest_48h.profit_factor }}</div>
+                    <div><span class="text-slate-500">EV/tr:</span> <strong class="text-white">+${{ "%.2f" | format(mp.backtest_48h.ev_per_trade_usd) }}</strong></div>
+                    <div><span class="text-slate-500">Edge/TP/SL:</span> <span class="text-slate-200">+{{ mp.min_edge_cents }}¢ · +{{ mp.tp_cents }}/-{{ mp.sl_cents }}¢</span></div>
+                    <div><span class="text-slate-500">15m / Día:</span> <span class="text-sky-300">1–{{ mp.max_trades_per_market }} · ≤{{ mp.max_daily_trades_per_series }}/d</span></div>
+                    <div class="col-span-2"><span class="text-slate-500">Horario:</span> <span class="text-slate-300">{{ "%02d" | format(mp.trade_start_hour) }}:00–{{ "%02d" | format(mp.trade_end_hour) }}:59 · ATR {{ mp.min_atr_pct }}–{{ mp.max_atr_pct }}%</span></div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onclick="applyMarketProfileNow('{{ mp.series_ticker }}')"
+                  class="w-full py-1.5 rounded-md {% if mp.status == 'live' %}bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300{% else %}bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-200{% endif %} font-bold text-[11px] transition-colors cursor-pointer"
+                >
+                  Cargar Perfil {{ mp.asset }}
+                </button>
+              </div>
+              {% endfor %}
+            </div>
+          </div>
+          {% endif %}
+
           <!-- User's Saved Custom Configurations -->
           <div id="customPresetsSection" class="panel p-4 space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-3">
@@ -1036,7 +1085,7 @@
                   <div><span class="text-[10px] text-slate-500 block">TP / SL</span><span class="text-slate-200">{% if p.tp_cents > 0 %}+{{ p.tp_cents }}¢{% else %}Hold $1{% endif %} / {% if p.sl_cents > 0 %}-{{ p.sl_cents }}¢{% else %}Off{% endif %}</span></div>
                   <div><span class="text-[10px] text-slate-500 block">Precio $</span><span class="text-slate-300">${{ "%.2f" | format(p.min_price_cents / 100) }}–${{ "%.2f" | format(p.max_price_cents / 100) }}</span></div>
                   <div><span class="text-[10px] text-slate-500 block">Ventana</span><span class="text-slate-300">{{ p.min_minutes_left }}–{{ p.max_minutes_left }}m</span></div>
-                  <div><span class="text-[10px] text-slate-500 block">Entrada</span><span class="text-slate-300">{% if p.maker_entry == 1 %}Maker 1.75%{% else %}IOC+Maker{% endif %}</span></div>
+                  <div><span class="text-[10px] text-slate-500 block">Tratos 15m</span><span class="text-sky-300">{% if p.max_trades_per_market > 1 %}1–{{ p.max_trades_per_market }} (Vol){% else %}1 fijo{% endif %}</span></div>
                 </div>
               </div>
 
@@ -1619,8 +1668,19 @@
                   <input type="number" name="max_book_impact_cents" id="cfg_max_book_impact_cents" min="0" max="5" value="{{ cfg.max_book_impact_cents if cfg.max_book_impact_cents is not none else 1 }}" class="field font-mono tabular-nums" />
                 </div>
                 <div>
-                  <label class="block text-[11px] text-slate-400 mb-1">Máx Trades / Ronda</label>
+                  <label class="block text-[11px] text-slate-400 mb-1">Tope Tratos / 15m</label>
                   <input type="number" name="max_trades_per_market" id="cfg_max_trades_per_market" min="1" max="10" value="{{ cfg.max_trades_per_market }}" class="field font-mono tabular-nums" />
+                </div>
+                <div>
+                  <label class="block text-[11px] text-slate-400 mb-1">Escala Volatilidad 15m</label>
+                  <select name="dynamic_trades_by_volatility" id="cfg_dynamic_trades_by_volatility" class="field">
+                    <option value="1" {% if cfg.dynamic_trades_by_volatility != 0 %}selected{% endif %}>Dinámica ATR (1 a Tope)</option>
+                    <option value="0" {% if cfg.dynamic_trades_by_volatility == 0 %}selected{% endif %}>Fija (Manual)</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[11px] text-slate-400 mb-1">Máx Tratos / Serie Día</label>
+                  <input type="number" name="max_daily_trades_per_series" id="cfg_max_daily_trades_per_series" min="1" max="200" value="{{ cfg.max_daily_trades_per_series or 18 }}" class="field font-mono tabular-nums" />
                 </div>
 
                 <div title="Tope de pérdida neta diaria realizada (no cuenta capital invertido)">
@@ -2901,38 +2961,47 @@
       "1. Abre": "1. Open",
       "Contraseñas de iOS": "iOS Passwords",
       "y agrega esta clave secreta Base32 (o pulsa el enlace directo en tu móvil):": "and add this Base32 secret key (or tap the direct link on mobile):",
-      // 9 Calibrated Strategy Presets (Cards)
+      // 9 Calibrated Strategy Presets (Cards) & Per-Market Specialized Profiles
+      "2. Perfiles Optimizados por Mercado 15m (Calibrados con Datos Reales 48h)": "2. Per-Market Optimized 15m Profiles (48h Live-Data Calibrated)",
+      "Cada mercado 15m tiene volatilidad, velocidad y horarios distintos: activa el perfil exacto para tu serie principal o deja que": "Each 15m market has distinct volatility, velocity, and session hours: load the exact profile for your primary series or let",
+      "aplique automáticamente los parámetros óptimos de cada mercado en paralelo.": "automatically apply each market's optimal parameters in parallel.",
+      "Tratos Dinámicos por Volatilidad + Tope Diario": "Volatility-Adaptive Trades + Daily Cap",
+      "ACTIVAR LIVE": "ACTIVATE LIVE",
+      "SOLO PAPEL": "PAPER ONLY",
+      "Tratos 15m": "15m Trades",
+      "1 fijo": "1 fixed",
+      "Tope Tratos / 15m": "Max Trades / 15m",
+      "Escala Volatilidad 15m": "15m Volatility Scaling",
+      "Dinámica ATR (1 a Tope)": "ATR Dynamic (1 to Cap)",
+      "Fija (Manual)": "Fixed (Manual)",
+      "Máx Tratos / Serie Día": "Max Trades / Series Day",
+      "Horario:": "Hours:",
       "IA + Quant Autónomo": "AI + Quant Autonomous",
-      "Filtro cuantitativo +EV (Ensemble + Macro 60m) validado en tiempo real por Gemini AI para vetar trampas y ajustar tamaño.": "Quantitative +EV filter (Ensemble + 60m Macro) validated in real time by Gemini AI to veto traps and scale size.",
-      "Operativa autónoma principal asistida por IA": "Primary AI-assisted autonomous trading",
+      "Filtro cuantitativo +EV (Ensemble + Macro 60m) validado solo cuando todas las compuertas pasan, con 1–3 tratos adaptativos por volatilidad.": "Quantitative +EV filter (Ensemble + 60m Macro) validated only when all gates pass, with 1–3 volatility-adaptive trades.",
+      "Operativa autónoma principal asistida por IA con ahorro de cuota": "Primary AI-assisted autonomous trading with quota optimization",
       "Ganar Ronda 60m": "60m Round Winner",
-      "Opera únicamente a favor del sesgo horario (EMA20/50 + VWAP60 + 30m) con Ensemble. Positivo en los 4 activos en pruebas 48h.": "Trades strictly with the hourly bias (EMA20/50 + VWAP60 + 30m) via Ensemble. Positive across core assets in 48h backtests.",
-      "Máxima consistencia direccional sin dependencia de IA": "Maximum directional consistency with zero AI dependency",
+      "Opera únicamente a favor del sesgo horario (EMA20/50 + VWAP60 + 30m) con escala dinámica 1–3 tratos/ronda y bloqueo post-SL.": "Trades strictly with the hourly bias (EMA20/50 + VWAP60 + 30m) with dynamic 1–3 trades/round scaling and post-SL lock.",
+      "ETH, Oro y tendencias limpias sin consumo de API IA": "ETH, Gold, and clean trends with zero AI API cost",
       "Equilibrado Pro": "Balanced Pro",
-      "Confluencia técnica +EV con colas pesadas Student-t. Validado positivo en BTC, ETH, SOL y XRP (WR >71%, DD contenido).": "Technical +EV confluence with Student-t fat tails. Validated positive across BTC, ETH, SOL, and XRP (>71% WR, low DD).",
-      "Mayor frecuencia de señales de alta calidad": "Higher frequency of high-quality setups",
+      "Confluencia técnica +EV con colas pesadas Student-t y 1–3 tratos por ventana según ATR. Óptimo empírico en BTC, EUR/USD y WTI.": "Technical +EV confluence with Student-t fat tails and 1–3 ATR-scaled trades per window. Empirically optimal on BTC, EUR/USD, and WTI.",
+      "BTC, Forex y alta consistencia multi-activo (WR >74%)": "BTC, Forex, and high multi-asset consistency (WR >74%)",
       "Autómata 15m": "15m Automaton",
-      "3 Fases · Ensemble · TP 18 / SL 20": "3 Phases · Ensemble · TP 18 / SL 20",
-      "Adapta estrategia y TP/SL en 3 fases del bloque (Apertura, Media y Cierre Macro). Positivo en los 4 activos con mínimo drawdown.": "Adapts strategy and TP/SL across all 3 round phases (Open, Mid, and Macro Close) with minimal drawdown.",
-      "Cobertura adaptativa durante todo el bloque de 15m": "Adaptive coverage across the entire 15m round",
+      "Adapta estrategia y TP/SL en 3 fases (Apertura, Media y Cierre Macro) con 1–3 entradas dinámicas en ondas activas.": "Adapts strategy and TP/SL across 3 phases (Open, Mid, Macro Close) with 1–3 dynamic entries on active waves.",
+      "XRP y cobertura integral del bloque de 15m (WR ~76%)": "XRP and full 15m round phase coverage (WR ~76%)",
       "Maker Pro 1.75%": "Maker Pro 1.75%",
-      "Coloca órdenes Limit Maker (comisión 1.75% vs 7% taker) filtradas por +8¢ EV con Student-t para eliminar selección adversa.": "Posts Limit Maker orders (1.75% fee vs 7% taker) filtered by +8¢ Student-t EV to avoid adverse selection.",
-      "Reducir comisiones 75% en libros con spread 2–7¢": "Cut fees by 75% on orderbooks with 2–7¢ spread",
+      "Recalibrado a 44–82¢ (+9¢ EV) para reducir selección adversa. En 15m puro se recomienda usar IOC+Maker overflow en vez de Maker pasivo.": "Recalibrated to 44–82¢ (+9¢ EV) to mitigate adverse selection. In pure 15m markets, IOC+Maker overflow is recommended over passive Maker.",
+      "Solo pruebas en DEMO cuando el spread sea 4–6¢ en calma": "DEMO testing only when spread is 4–6¢ in calm tape",
       "Conservador +EV": "Conservative +EV",
-      "Edge 8¢ · Kelly 0.18 · Escala 0.7x": "Edge 8¢ · Kelly 0.18 · Scale 0.7x",
-      "Alta selectividad (+8¢ neto), spread ≤4¢ y Kelly prudente (0.18). Conserva intacta tu escala de capital y límites diarios.": "High selectivity (+8¢ net), spread ≤4¢, and prudent Kelly (0.18). Preserves your capital scale and daily limits.",
-      "Preservación de capital y curva suave a cualquier escala": "Capital preservation and smooth equity curve at any scale",
+      "Alta selectividad (+8¢ neto), spread ≤4¢, Kelly prudente (0.18) y hasta 2 tratos solo si el primero cerró en ganancia.": "High selectivity (+8¢ net), spread ≤4¢, prudent Kelly (0.18), and up to 2 trades only after a winning first trade.",
+      "Preservación de capital y mínimo drawdown ($39–$54 en 48h)": "Capital preservation and minimal drawdown ($39–$54 in 48h)",
       "Caza-Latigazos": "Spike Hunter",
-      "Reversión · 16–46¢ · Escala 0.8x": "Reversion · 16–46¢ · Scale 0.8x",
-      "Compra contratos descontados (16–46¢) tras picos extremos de RSI/Bollinger/VWAP capturando rebotes asimétricos.": "Buys discounted contracts (16–46¢) after extreme RSI/Bollinger/VWAP spikes to capture asymmetric rebounds.",
-      "Mercados volátiles o laterales con latigazos": "Volatile or choppy markets with sharp whipsaws",
+      "Desaconsejado en LIVE: en ventanas de 15m la continuación 5m→15m supera el 65%, haciendo que comprar contra-tendencia pierda EV neto.": "Not recommended for LIVE: 5m→15m continuation exceeds 65%, causing counter-trend underdog buys to lose net EV.",
+      "Descartado para LIVE (mantener únicamente en observación DEMO)": "Discarded for LIVE (keep in DEMO observation only)",
       "Endgame Seguro": "Safe Endgame",
-      "27–90s · 2x ATR · Escala 0.9x": "27–90s · 2x ATR · Scale 0.9x",
-      "Captura liquidaciones de alta probabilidad en los últimos 27–90s con >2x ATR de colchón frente al strike (escaneo 1s).": "Captures high-probability settlements in the final 27–90s with >2x ATR strike cushion (1s fast scan).",
-      "Cierre de bloques casi decididos": "Late-stage settlement on near-decided rounds",
+      "Captura liquidaciones en los últimos 27–90s con >2x ATR de colchón sobre el strike (WR 97.1% y +$1.15/trade en backtest 48h).": "Captures high-probability settlements in the final 27–90s with >2x ATR strike cushion (97.1% WR and +$1.15/trade in 48h backtest).",
+      "Cierre de bloques decididos con comisiones mínimas": "Late-stage settlement on decided rounds with minimal fees",
       "Defensivo / Selectivo": "Defensive / Selective",
-      "Sin Kelly · Edge 8¢ · Escala 0.5x": "No Kelly · Edge 8¢ · Scale 0.5x",
-      "Filtro estricto +8¢ EV con spread ≤4¢ y mitad de exposición (0.5x de tu Escala de Capital USD, sin Kelly).": "Strict +8¢ EV filter with ≤4¢ spread and half exposure (0.5x of your USD Capital Scale, no Kelly).",
+      "Filtro estricto +8¢ EV con spread ≤4¢ y mitad de exposición (0.5x de tu Escala de Capital USD, hasta 2 tratos en alta volatilidad).": "Strict +8¢ EV filter with ≤4¢ spread and half exposure (0.5x of your USD Capital Scale, up to 2 trades in high volatility).",
       "Protección máxima a cualquier nivel de capital ($15 a $100k+)": "Maximum protection at any bankroll size ($15 to $100k+)",
     };
 
@@ -3029,6 +3098,10 @@
               .replace(/medio/i, "MEDIUM")
               .replace(/alto/i, "HIGH")
               .replace(/especial/i, "SPECIAL");
+          } else if (trimmed.startsWith("Cargar Perfil ")) {
+            n.nodeValue = orig.replace("Cargar Perfil ", "Load Profile ");
+          } else if (trimmed.endsWith("(Vol)") && trimmed.startsWith("1–")) {
+            n.nodeValue = orig;
           } else if (trimmed.startsWith("LIVE (Dinero Real")) {
             n.nodeValue = orig
               .replace("LIVE (Dinero Real — Bloqueado en servidor)", "LIVE (Real Money — Server locked)")
@@ -4263,6 +4336,38 @@
       renderPresetsUsdSimulations();
     }
 
+    async function applyMarketProfileNow(seriesTicker) {
+      try {
+        const r = await fetch("/api/presets/apply-market", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ series_ticker: seriesTicker }),
+        });
+        const j = await r.json();
+        if (!j.ok) return showToast(j.error || tr("Error aplicando perfil de mercado", "Error applying market profile"), "err");
+        STATE.series = j.series_ticker || seriesTicker;
+        STATE.strategyMode = j.config.strategy_mode;
+        STATE.probModel = j.config.prob_model;
+        syncFormFromConfig(j.config);
+        updateSeriesButtonsUi(STATE.series);
+        highlightActivePresetCard();
+        const btSel = document.getElementById("btSeries");
+        if (btSel) btSel.value = STATE.series;
+        document.getElementById("hdrActiveStrat").textContent = `${j.config.strategy_mode} · ${j.config.prob_model}`;
+        document.getElementById("activeModelLabel").textContent = j.config.prob_model;
+        const lbl = STATE.lang === "en" ? (j.label_en || j.label_es) : j.label_es;
+        showToast(
+          tr(`Perfil calibrado "${lbl}" activado en ${STATE.series} (tu escala USD se conserva).`, `Calibrated profile "${lbl}" activated on ${STATE.series} (your USD scale is preserved).`),
+          j.status === "live" ? "ok" : "warn"
+        );
+        loadChart(STATE.chartLimit);
+        pollCopilot(true);
+        pollLive();
+      } catch {
+        showToast(tr("Error de red aplicando perfil por mercado", "Network error applying market profile"), "err");
+      }
+    }
+
     async function applyPresetNow(presetKey) {
       try {
         const r = await fetch("/api/presets/apply", {
@@ -4466,7 +4571,8 @@
         "series_ticker", "strategy_mode", "prob_model", "min_edge_cents", "max_spread_cents", "min_price_cents",
         "max_price_cents", "min_minutes_left", "max_minutes_left", "tp_cents", "sl_cents",
         "contracts_per_trade", "use_kelly", "kelly_fraction", "min_atr_pct", "max_atr_pct",
-        "max_trades_per_market", "reentry_cooldown_sec", "maker_entry", "maker_timeout_sec",
+        "max_trades_per_market", "max_daily_trades_per_series", "dynamic_trades_by_volatility",
+        "reentry_cooldown_sec", "maker_entry", "maker_timeout_sec",
         "poll_interval_sec", "max_daily_spend_usd", "max_daily_loss_usd", "max_daily_profit_usd",
         "ai_min_confidence", "trade_start_hour", "trade_end_hour", "auto_schedule_start", "auto_select_profile",
         "multi_series_scan", "max_total_open_positions",
@@ -4515,6 +4621,8 @@
         use_kelly: numVal("cfg_use_kelly"),
         kelly_fraction: numVal("cfg_kelly_fraction"),
         max_trades_per_market: numVal("cfg_max_trades_per_market"),
+        max_daily_trades_per_series: numVal("cfg_max_daily_trades_per_series"),
+        dynamic_trades_by_volatility: numVal("cfg_dynamic_trades_by_volatility"),
         max_daily_spend_usd: numVal("cfg_max_daily_spend_usd"),
         max_daily_loss_usd: numVal("cfg_max_daily_loss_usd"),
         max_daily_profit_usd: numVal("cfg_max_daily_profit_usd"),

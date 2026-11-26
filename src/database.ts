@@ -50,6 +50,8 @@ export interface BotConfig {
   contracts_per_trade: number;
   max_daily_spend_usd: number;
   max_trades_per_market: number;
+  max_daily_trades_per_series?: number;
+  dynamic_trades_by_volatility?: number;
   poll_interval_sec: number;
   tp_cents: number;
   sl_cents: number;
@@ -218,7 +220,9 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   max_minutes_left: 12.5,
   contracts_per_trade: 3,
   max_daily_spend_usd: 100.0,
-  max_trades_per_market: 1,
+  max_trades_per_market: 3,
+  max_daily_trades_per_series: 18,
+  dynamic_trades_by_volatility: 1,
   poll_interval_sec: 2,
   tp_cents: 16,
   sl_cents: 18,
@@ -1859,6 +1863,31 @@ export function getMarketTradeCount(mode: string, ticker: string, userId = 1): n
     if (isClosedSide(t.side)) continue;
     if (String(t.status || "").toLowerCase() === "canceled") continue;
     cnt++;
+  }
+  return cnt;
+}
+
+/**
+ * Counts today's executed opening entries for a specific 15m market series (e.g. "KXBTC15M")
+ * in the bot's local timezone so no individual market can overtrade across the day.
+ */
+export function getSeriesTodayTradeCount(mode: string, seriesTicker: string, userId = 1, nowDate = new Date()): number {
+  const uid = Number(userId);
+  const modeLower = mode.toLowerCase();
+  const sPrefix = `${String(seriesTicker || "").trim().toUpperCase()}-`;
+  if (sPrefix === "-") return 0;
+  const { dayKey: todayKey } = getLocalDateInfo(nowDate);
+  let cnt = 0;
+  for (const t of tradesList) {
+    if (t.user_id !== uid || t.mode.toLowerCase() !== modeLower) continue;
+    if (!String(t.ticker || "").toUpperCase().startsWith(sPrefix)) continue;
+    if (isClosedSide(t.side) || isSettlementSide(t.side)) continue;
+    if (String(t.status || "").toLowerCase() === "canceled") continue;
+    const ms = Date.parse(t.created_at);
+    if (!Number.isFinite(ms)) continue;
+    if (getLocalDateInfo(new Date(ms)).dayKey === todayKey) {
+      cnt++;
+    }
   }
   return cnt;
 }

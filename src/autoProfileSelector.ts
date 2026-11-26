@@ -71,6 +71,8 @@ const ADAPTIVE_STRATEGY_KEYS: Array<keyof BotConfig> = [
   "rsi_overbought",
   "rsi_oversold",
   "max_trades_per_market",
+  "max_daily_trades_per_series",
+  "dynamic_trades_by_volatility",
   "reentry_cooldown_sec",
   "maker_entry",
   "maker_timeout_sec",

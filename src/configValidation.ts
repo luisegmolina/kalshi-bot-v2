@@ -204,6 +204,10 @@ export function sanitizeCustomPresetSettings(
   );
   merged.max_daily_spend_usd = Math.max(0, num("max_daily_spend_usd", currentCfg.max_daily_spend_usd));
   merged.max_trades_per_market = Math.trunc(clamp(num("max_trades_per_market", currentCfg.max_trades_per_market), 1, 10));
+  merged.max_daily_trades_per_series = Math.trunc(
+    clamp(num("max_daily_trades_per_series", currentCfg.max_daily_trades_per_series ?? 18), 1, 200)
+  );
+  merged.dynamic_trades_by_volatility = num("dynamic_trades_by_volatility", currentCfg.dynamic_trades_by_volatility ?? 1) ? 1 : 0;
   merged.poll_interval_sec = Math.trunc(clamp(num("poll_interval_sec", currentCfg.poll_interval_sec), 1, 300));
   merged.tp_cents = Math.trunc(clamp(num("tp_cents", currentCfg.tp_cents), 0, 90));
   merged.sl_cents = Math.trunc(clamp(num("sl_cents", currentCfg.sl_cents), 0, 90));

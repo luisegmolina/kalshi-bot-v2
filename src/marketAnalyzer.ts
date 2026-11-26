@@ -245,6 +245,71 @@ const SPOT_INFLIGHT = new Map<string, Promise<[number | null, number]>>();
 const CANDLE_CACHE = new Map<string, CacheEntry<[string, Candle[]]>>();
 const CANDLE_INFLIGHT = new Map<string, Promise<[string, Candle[]]>>();
 
+/**
+ * Resolves as soon as `quorum` valid (>0) numbers arrive, or `graceMsAfterFirst` ms after
+ * the 1st valid source responds — eliminating tail-latency stalls (300–1400ms) when any
+ * single exchange feed lags, while `onAllSettled` updates the cache once all sources finish.
+ */
+function raceSpotQuorum(
+  promises: Array<Promise<number | null>>,
+  quorum = 2,
+  graceMsAfterFirst = 160,
+  onAllSettled?: (allValid: number[]) => void
+): Promise<number[]> {
+  return new Promise((resolve) => {
+    const valid: number[] = [];
+    let pending = promises.length;
+    let settled = false;
+    let graceTimer: NodeJS.Timeout | null = null;
+
+    const finish = (vals: number[]) => {
+      if (settled) return;
+      settled = true;
+      if (graceTimer) {
+        clearTimeout(graceTimer);
+        graceTimer = null;
+      }
+      resolve(vals.slice());
+    };
+
+    if (pending === 0) {
+      finish([]);
+      return;
+    }
+
+    for (const p of promises) {
+      p.then(
+        (v) => {
+          if (typeof v === "number" && Number.isFinite(v) && v > 0) {
+            valid.push(v);
+            if (!settled && valid.length >= quorum) {
+              finish(valid);
+            } else if (!settled && valid.length === 1 && !graceTimer) {
+              graceTimer = setTimeout(() => finish(valid), graceMsAfterFirst);
+            }
+          }
+        },
+        () => {}
+      ).finally(() => {
+        pending--;
+        if (pending === 0) {
+          if (!settled) finish(valid);
+          if (onAllSettled && valid.length > 0) {
+            onAllSettled(valid.slice());
+          }
+        }
+      });
+    }
+  });
+}
+
+function cloneCandlesLight(src: Candle[]): Candle[] {
+  if (!src.length) return [];
+  const copy = src.slice();
+  copy[copy.length - 1] = { ...copy[copy.length - 1] };
+  return copy;
+}
+
 export async function fetchCompositeSpotForSeries(seriesTicker: string): Promise<[number | null, number]> {
   const info = getKalshi15mSeriesInfo(seriesTicker);
   const key = `SERIES::${info.ticker}`;
@@ -253,52 +318,66 @@ export async function fetchCompositeSpotForSeries(seriesTicker: string): Promise
   if (cached && now - cached.ts < 2500) {
     return cached.data;
   }
-  const existing = SPOT_INFLIGHT.get(key);
-  if (existing) return existing;
 
-  const job = (async (): Promise<[number | null, number]> => {
-    try {
-      if (info.category === "crypto") {
-        const majorBitstamp = ["BTC", "ETH", "SOL", "XRP"].includes(info.asset);
-        const results = await Promise.all([
-          info.coinbasePair ? fetchCoinbaseSpot(info.coinbasePair) : Promise.resolve(null),
-          info.krakenPair ? fetchKrakenSpot(info.krakenPair) : Promise.resolve(null),
-          majorBitstamp ? fetchBitstampSpot(info.asset) : Promise.resolve(null),
-          majorBitstamp ? fetchGeminiSpot(info.asset) : Promise.resolve(null),
-          info.hyperliquidCoin ? fetchHyperliquidSpot(info.hyperliquidCoin) : Promise.resolve(null),
-        ]);
-        const valid = results.filter((p): p is number => typeof p === "number" && p > 0);
-        if (valid.length > 0) {
-          const res: [number | null, number] = [median(valid), valid.length];
-          SPOT_CACHE.set(key, { ts: Date.now(), data: res });
-          return res;
+  const startRefresh = (): Promise<[number | null, number]> => {
+    const existing = SPOT_INFLIGHT.get(key);
+    if (existing) return existing;
+
+    const job = (async (): Promise<[number | null, number]> => {
+      try {
+        if (info.category === "crypto") {
+          const majorBitstamp = ["BTC", "ETH", "SOL", "XRP"].includes(info.asset);
+          const tasks: Array<Promise<number | null>> = [];
+          if (info.coinbasePair) tasks.push(fetchCoinbaseSpot(info.coinbasePair));
+          if (info.hyperliquidCoin) tasks.push(fetchHyperliquidSpot(info.hyperliquidCoin));
+          if (info.krakenPair) tasks.push(fetchKrakenSpot(info.krakenPair));
+          if (majorBitstamp) {
+            tasks.push(fetchBitstampSpot(info.asset));
+            tasks.push(fetchGeminiSpot(info.asset));
+          }
+          const fastValid = await raceSpotQuorum(tasks, 2, 160, (allValid) => {
+            SPOT_CACHE.set(key, { ts: Date.now(), data: [median(allValid), allValid.length] });
+          });
+          if (fastValid.length > 0) {
+            const res: [number | null, number] = [median(fastValid), fastValid.length];
+            SPOT_CACHE.set(key, { ts: Date.now(), data: res });
+            return res;
+          }
         }
-      }
 
-      if (info.yahooSym) {
-        const ySnap = await fetchYahooChart1m(info.yahooSym, "2d");
-        const yPx =
-          ySnap?.spot && ySnap.spot > 0
-            ? ySnap.spot
-            : ySnap?.candles?.length
-            ? ySnap.candles[ySnap.candles.length - 1].close
-            : null;
-        if (yPx && yPx > 0) {
-          const res: [number | null, number] = [yPx, 1];
-          SPOT_CACHE.set(key, { ts: Date.now(), data: res });
-          return res;
+        if (info.yahooSym) {
+          const ySnap = await fetchYahooChart1m(info.yahooSym, "2d");
+          const yPx =
+            ySnap?.spot && ySnap.spot > 0
+              ? ySnap.spot
+              : ySnap?.candles?.length
+              ? ySnap.candles[ySnap.candles.length - 1].close
+              : null;
+          if (yPx && yPx > 0) {
+            const res: [number | null, number] = [yPx, 1];
+            SPOT_CACHE.set(key, { ts: Date.now(), data: res });
+            return res;
+          }
         }
+
+        if (cached && Date.now() - cached.ts < 45_000) return cached.data;
+        return [null, 0];
+      } finally {
+        SPOT_INFLIGHT.delete(key);
       }
+    })();
 
-      if (cached && Date.now() - cached.ts < 45_000) return cached.data;
-      return [null, 0];
-    } finally {
-      SPOT_INFLIGHT.delete(key);
-    }
-  })();
+    SPOT_INFLIGHT.set(key, job);
+    return job;
+  };
 
-  SPOT_INFLIGHT.set(key, job);
-  return job;
+  // Stale-while-revalidate (2.5s..9s): return warm spot in 0ms while refreshing asynchronously
+  if (cached && now - cached.ts < 9_000) {
+    startRefresh().catch(() => {});
+    return cached.data;
+  }
+
+  return startRefresh();
 }
 
 export async function fetchCompositeUsdSpot(asset: string, krakenPair: string): Promise<[number | null, number]> {
@@ -349,46 +428,28 @@ export async function fetchCandles1m(seriesTicker: string, limit = 45): Promise<
   const cacheKey = `${info.ticker}::${safeLimit}`;
   const now = Date.now();
   const cached = CANDLE_CACHE.get(cacheKey);
-  if (cached && now - cached.ts < 6000) {
-    return [cached.data[0], cached.data[1].map((c) => ({ ...c }))];
-  }
-  const existing = CANDLE_INFLIGHT.get(cacheKey);
-  if (existing) {
-    const [a, list] = await existing;
-    return [a, list.map((c) => ({ ...c }))];
+  if (cached && now - cached.ts < 8_000) {
+    return [cached.data[0], cloneCandlesLight(cached.data[1])];
   }
 
-  const job = (async (): Promise<[string, Candle[]]> => {
-    try {
-      if (coinbasePair) {
-        const cbRaw = await fetchJsonWithTimeout(
-          `https://api.exchange.coinbase.com/products/${encodeURIComponent(coinbasePair)}/candles?granularity=60`,
-          2200
-        );
-        if (Array.isArray(cbRaw) && cbRaw.length >= 20) {
-          const sorted = cbRaw.slice(0, safeLimit).sort((a: any, b: any) => Number(a[0]) - Number(b[0]));
-          const candles: Candle[] = sorted.map((c: any) => ({
-            ts: Number(c[0]),
-            low: Number(c[1]),
-            high: Number(c[2]),
-            open: Number(c[3]),
-            close: Number(c[4]),
-            volume: Math.max(Number(c[5] || 0), 1e-6),
-          }));
-          CANDLE_CACHE.set(cacheKey, { ts: Date.now(), data: [asset, candles] });
-          return [asset, candles];
-        }
-      }
+  const startCandleRefresh = (): Promise<[string, Candle[]]> => {
+    const existing = CANDLE_INFLIGHT.get(cacheKey);
+    if (existing) return existing;
 
-      if (binanceSym) {
-        for (const url of BINANCE_ENDPOINTS) {
-          const bRaw = await fetchJsonWithTimeout(`${url}?symbol=${encodeURIComponent(binanceSym)}&interval=1m&limit=${safeLimit}`, 2200);
-          if (Array.isArray(bRaw) && bRaw.length >= 20) {
-            const candles: Candle[] = bRaw.map((c: any) => ({
-              ts: Math.trunc(Number(c[0]) / 1000),
-              open: Number(c[1]),
+    const job = (async (): Promise<[string, Candle[]]> => {
+      try {
+        if (coinbasePair) {
+          const cbRaw = await fetchJsonWithTimeout(
+            `https://api.exchange.coinbase.com/products/${encodeURIComponent(coinbasePair)}/candles?granularity=60`,
+            2200
+          );
+          if (Array.isArray(cbRaw) && cbRaw.length >= 20) {
+            const sorted = cbRaw.slice(0, safeLimit).sort((a: any, b: any) => Number(a[0]) - Number(b[0]));
+            const candles: Candle[] = sorted.map((c: any) => ({
+              ts: Number(c[0]),
+              low: Number(c[1]),
               high: Number(c[2]),
-              low: Number(c[3]),
+              open: Number(c[3]),
               close: Number(c[4]),
               volume: Math.max(Number(c[5] || 0), 1e-6),
             }));
@@ -396,47 +457,73 @@ export async function fetchCandles1m(seriesTicker: string, limit = 45): Promise<
             return [asset, candles];
           }
         }
-      }
 
-      if (hyperliquidCoin) {
-        const hlCandles = await fetchHyperliquidCandles1m(hyperliquidCoin, safeLimit);
-        if (hlCandles && hlCandles.length >= 20) {
-          CANDLE_CACHE.set(cacheKey, { ts: Date.now(), data: [asset, hlCandles] });
-          return [asset, hlCandles];
+        if (binanceSym) {
+          for (const url of BINANCE_ENDPOINTS) {
+            const bRaw = await fetchJsonWithTimeout(`${url}?symbol=${encodeURIComponent(binanceSym)}&interval=1m&limit=${safeLimit}`, 2200);
+            if (Array.isArray(bRaw) && bRaw.length >= 20) {
+              const candles: Candle[] = bRaw.map((c: any) => ({
+                ts: Math.trunc(Number(c[0]) / 1000),
+                open: Number(c[1]),
+                high: Number(c[2]),
+                low: Number(c[3]),
+                close: Number(c[4]),
+                volume: Math.max(Number(c[5] || 0), 1e-6),
+              }));
+              CANDLE_CACHE.set(cacheKey, { ts: Date.now(), data: [asset, candles] });
+              return [asset, candles];
+            }
+          }
         }
-      }
 
-      if (krakenPair) {
-        const krCandles = await fetchKrakenCandles1m(krakenPair, safeLimit);
-        if (krCandles && krCandles.length >= 20) {
-          CANDLE_CACHE.set(cacheKey, { ts: Date.now(), data: [asset, krCandles] });
-          return [asset, krCandles];
+        if (hyperliquidCoin) {
+          const hlCandles = await fetchHyperliquidCandles1m(hyperliquidCoin, safeLimit);
+          if (hlCandles && hlCandles.length >= 20) {
+            CANDLE_CACHE.set(cacheKey, { ts: Date.now(), data: [asset, hlCandles] });
+            return [asset, hlCandles];
+          }
         }
-      }
 
-      if (yahooSym) {
-        const yRange = safeLimit > 180 ? "5d" : "2d";
-        const ySnap = await fetchYahooChart1m(yahooSym, yRange);
-        if (ySnap && ySnap.candles.length >= 15) {
-          const candles = ySnap.candles.slice(-safeLimit);
-          CANDLE_CACHE.set(cacheKey, { ts: Date.now(), data: [asset, candles] });
-          return [asset, candles];
+        if (krakenPair) {
+          const krCandles = await fetchKrakenCandles1m(krakenPair, safeLimit);
+          if (krCandles && krCandles.length >= 20) {
+            CANDLE_CACHE.set(cacheKey, { ts: Date.now(), data: [asset, krCandles] });
+            return [asset, krCandles];
+          }
         }
+
+        if (yahooSym) {
+          const yRange = safeLimit > 180 ? "5d" : "2d";
+          const ySnap = await fetchYahooChart1m(yahooSym, yRange);
+          if (ySnap && ySnap.candles.length >= 15) {
+            const candles = ySnap.candles.slice(-safeLimit);
+            CANDLE_CACHE.set(cacheKey, { ts: Date.now(), data: [asset, candles] });
+            return [asset, candles];
+          }
+        }
+
+        if (cached && Date.now() - cached.ts < 60_000) {
+          return cached.data;
+        }
+
+        throw new Error(`No se pudieron obtener velas 1m para ${asset} (${info.ticker}).`);
+      } finally {
+        CANDLE_INFLIGHT.delete(cacheKey);
       }
+    })();
 
-      if (cached && Date.now() - cached.ts < 60_000) {
-        return cached.data;
-      }
+    CANDLE_INFLIGHT.set(cacheKey, job);
+    return job;
+  };
 
-      throw new Error(`No se pudieron obtener velas 1m para ${asset} (${info.ticker}).`);
-    } finally {
-      CANDLE_INFLIGHT.delete(cacheKey);
-    }
-  })();
+  // Stale-while-revalidate (8s..28s): return 1m history in 0ms (live spot splices current bar!) while refreshing in background
+  if (cached && now - cached.ts < 28_000) {
+    startCandleRefresh().catch(() => {});
+    return [cached.data[0], cloneCandlesLight(cached.data[1])];
+  }
 
-  CANDLE_INFLIGHT.set(cacheKey, job);
-  const [a, list] = await job;
-  return [a, list.map((c) => ({ ...c }))];
+  const [a, list] = await startCandleRefresh();
+  return [a, cloneCandlesLight(list)];
 }
 
 export function emaSeries(values: number[], period: number): number[] {
@@ -667,6 +754,7 @@ export async function analyzeMarket(params: {
   balance_usd: number | null;
   remaining_daily_usd: number;
   open_position?: { side: string; entry_cents: number; contracts: number } | null;
+  skip_ai?: boolean;
 }) {
   const {
     series_ticker,
@@ -682,6 +770,7 @@ export async function analyzeMarket(params: {
     balance_usd,
     remaining_daily_usd,
     open_position = null,
+    skip_ai = false,
   } = params;
 
   const seriesInfo = getKalshi15mSeriesInfo(series_ticker);
@@ -928,6 +1017,10 @@ export async function analyzeMarket(params: {
 
       if (!candSide || candAsk === null) {
         reason = `IA + Quant esperando +EV (YES ${edgeYes >= 0 ? "+" : ""}${edgeYes.toFixed(1)}¢ / NO ${edgeNo >= 0 ? "+" : ""}${edgeNo.toFixed(1)}¢ · Macro ${ctx60m.label}).`;
+      } else if (skip_ai) {
+        // Entry gate currently closed (open position, cooldown, round trade cap, or out of window): zero paid AI calls!
+        confluenceScore = Math.min(6, Math.max(liveConfluence, candScore));
+        reason = `IA + Quant [Ahorro IA activo]: señal Quant ${candSide.toUpperCase()} (+EV +${candEdge.toFixed(1)}¢ · ${candSource}) detectada; IA en espera de compuerta libre.`;
       } else if (!(process.env.GEMINI_API_KEY || "").trim()) {
         // Graceful fallback when GEMINI_API_KEY is not configured: execute verified Stage-1 +EV quant setup directly
         decision = candSide;
@@ -970,7 +1063,7 @@ export async function analyzeMarket(params: {
               confluence_score: candScore,
               source: candSource,
             },
-            recent_candles: candles.slice(-10),
+            recent_candles: candles.slice(-6),
             open_position,
           });
 
@@ -1002,8 +1095,14 @@ export async function analyzeMarket(params: {
     }
   } else if (strategy === "ai_gemini") {
     const minAiConf = Math.max(40, Math.min(95, Math.trunc(Number(cfg.ai_min_confidence ?? 65))));
+    const bestPreEdge = Math.max(edgeYes, edgeNo);
+    const minPreAiEdge = Math.max(1, minEdge - 3);
     if (atrPct < minAtr) {
       reason = `Gemini AI: mercado muerto (ATR=${atrPct.toFixed(3)}% < ${minAtr.toFixed(3)}%). Esperando actividad.`;
+    } else if (skip_ai) {
+      reason = `Gemini AI [Ahorro IA activo]: monitoreando libro sin consumir cuota mientras la compuerta de entrada está cerrada.`;
+    } else if (bestPreEdge < minPreAiEdge) {
+      reason = `Gemini AI [Pre-filtro +EV]: ventaja matemática insuficiente (${bestPreEdge >= 0 ? "+" : ""}${bestPreEdge.toFixed(1)}¢ < +${minPreAiEdge.toFixed(1)}¢), ahorrando llamada IA.`;
     } else {
       try {
         aiPrediction = await runGeminiMarketPrediction({
@@ -1032,7 +1131,7 @@ export async function analyzeMarket(params: {
           macro_60m_label: ctx60m.label,
           macro_60m_score: ctx60m.score,
           prob_models: probModels,
-          recent_candles: candles.slice(-10),
+          recent_candles: candles.slice(-6),
           open_position,
         });
 
