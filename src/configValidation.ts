@@ -258,5 +258,16 @@ export function sanitizeCustomPresetSettings(
     merged.side = rawSettings.side;
   }
 
+  // Never allow named strategy presets to capture or overwrite API keys, environment mode, or user identity
+  delete merged.user_id;
+  delete merged.mode;
+  delete merged.api_key_id;
+  delete merged.private_key_pem;
+  delete merged.demo_api_key_id;
+  delete merged.demo_private_key_pem;
+  delete merged.live_api_key_id;
+  delete merged.live_private_key_pem;
+  delete merged.ntfy_topic;
+
   return merged;
 }

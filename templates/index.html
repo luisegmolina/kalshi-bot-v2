@@ -131,6 +131,24 @@
     </div>
   </div>
 
+  <!-- 2FA Confirmation Modal for 1-Click Switch to LIVE (Real Money) -->
+  <div id="modeSwitch2faModal" class="hidden fixed inset-0 z-50 items-center justify-center msg-modal-backdrop p-4" onclick="if(event.target===this) closeMode2faModal()">
+    <div class="w-full max-w-sm rounded-xl msg-modal-card overflow-hidden">
+      <div class="px-4 py-3 msg-modal-header flex items-center justify-between gap-3">
+        <h3 class="text-sm font-bold text-amber-200">Confirmar Cambio a LIVE (2FA)</h3>
+        <button type="button" onclick="closeMode2faModal()" class="h-7 w-7 rounded-md msg-close-btn text-xs font-bold cursor-pointer">✕</button>
+      </div>
+      <div class="p-4 space-y-3">
+        <p class="text-xs msg-body-text leading-relaxed">Ingresa el código de 6 dígitos de tu app Authenticator para activar el entorno LIVE (Dinero Real).</p>
+        <input type="text" id="modalLiveTotpInput" inputmode="numeric" maxlength="6" placeholder="000000" class="field font-mono text-center text-lg tracking-[0.3em]" autocomplete="one-time-code" onkeydown="if(event.key==='Enter'){event.preventDefault();submitMode2faModal();}" />
+      </div>
+      <div class="px-4 py-2.5 border-t border-white/[0.1] bg-[#0A111F] flex justify-end gap-2">
+        <button type="button" onclick="closeMode2faModal()" class="px-3 py-1.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-slate-300 text-xs font-semibold cursor-pointer">Cancelar</button>
+        <button type="button" onclick="submitMode2faModal()" class="px-3.5 py-1.5 rounded-md bg-amber-500 hover:bg-amber-400 text-[#04101d] text-xs font-bold cursor-pointer">Activar LIVE</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast feedback card (100% solid opaque high-contrast) -->
   <div id="toastBar" class="hidden msg-toast msg-tone-info"></div>
 
@@ -142,7 +160,7 @@
           <img src="/favicon.svg" alt="Kalshi Quant Pro" class="h-7 w-7 shrink-0 rounded-md" />
           <div class="min-w-0">
             <div class="text-sm font-bold tracking-tight text-white truncate">Kalshi Quant Pro</div>
-            <div class="text-[10px] font-mono text-slate-400 uppercase tracking-wider">v{{ app_version }} · {{ cfg.mode | upper }}</div>
+            <div id="sidebarVersionMode" class="text-[10px] font-mono text-slate-400 uppercase tracking-wider">v{{ app_version }} · {{ cfg.mode | upper }}</div>
           </div>
         </div>
       </div>
@@ -273,7 +291,19 @@
           </div>
         </div>
 
-        <div class="flex items-center gap-2 sm:gap-3.5 shrink-0">
+        <div class="flex items-center gap-2 sm:gap-3 shrink-0">
+          <!-- 1-Click DEMO / LIVE Environment Pill -->
+          <button
+            type="button"
+            id="hdrModeSwitchBtn"
+            onclick="onHeaderModePillClick()"
+            class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border font-mono text-[11px] font-bold transition-colors cursor-pointer {% if cfg.mode == 'live' %}bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/50 text-amber-200{% else %}bg-sky-500/15 hover:bg-sky-500/25 border-sky-400/40 text-sky-200{% endif %}"
+            title="Entorno activo (clic para alternar entre DEMO y LIVE)"
+          >
+            <span id="hdrModeDot" class="h-2 w-2 rounded-full {% if cfg.mode == 'live' %}bg-amber-400 animate-pulse{% else %}bg-sky-400{% endif %}"></span>
+            <span id="hdrModeText">{{ cfg.mode | upper }}</span>
+          </button>
+
           <!-- Phone Push Alerts Toggle -->
           <button type="button" id="btnPhoneAlerts" onclick="toggleBrowserAlerts()" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.1] text-[11px] font-semibold text-slate-300 transition-colors cursor-pointer" title="Notificaciones al celular en compras y ventas">
             <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M14.857 17.082a23.848 23.848 0 005.454-1.31A8.967 8.967 0 0118 9.75v-.7V9A6 6 0 006 9v.75a8.967 8.967 0 01-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 01-5.714 0m5.714 0a3 3 0 11-5.714 0"/></svg>
@@ -338,17 +368,15 @@
       <div id="flashContainer" class="px-4 lg:px-6 pt-3 empty:hidden"></div>
       <div id="pauseBanner" class="hidden mx-4 lg:mx-6 mt-3 msg-banner msg-tone-warn text-xs font-medium"></div>
       <div id="slPausedSeriesBar" class="hidden mx-4 lg:mx-6 mt-3 rounded-lg bg-[#161006] border border-amber-500/35 px-3 py-2 text-xs"></div>
-      {% if not cfg.api_key_id or not cfg.private_key_pem %}
-      <div id="apiBanner" class="mx-4 lg:mx-6 mt-3 msg-banner msg-tone-info flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div id="apiBanner" class="{% if creds_summary.active_configured %}hidden {% endif %}mx-4 lg:mx-6 mt-3 msg-banner msg-tone-info flex flex-wrap items-center justify-between gap-3 text-xs">
         <div class="flex items-center gap-2.5 min-w-0">
           <span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border msg-icon-info">
             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1121.75 8.25z"/></svg>
           </span>
-          <span class="msg-body-text font-medium">Conecta tu API Key ID y Clave Privada PEM de Kalshi (Demo o Live) para habilitar ejecución automática y órdenes en vivo.</span>
+          <span id="apiBannerMsg" class="msg-body-text font-medium">Conecta tu API Key ID y Clave Privada PEM de Kalshi (Demo o Live) para habilitar ejecución automática y órdenes en vivo.</span>
         </div>
         <button type="button" onclick="switchView('config')" class="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-[#04101d] font-bold cursor-pointer shrink-0">Configurar API</button>
       </div>
-      {% endif %}
 
       <!-- MAIN CONTENT AREA -->
       <main class="flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto">
@@ -861,7 +889,7 @@
               <button type="button" id="btnAdvisorRun" onclick="runStrategyAdvisor()" class="px-3.5 py-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-[#05101c] font-bold text-xs transition-colors cursor-pointer">
                 Recomendar Estrategia IA
               </button>
-              <button type="button" onclick="runBacktestNow()" class="px-3.5 py-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] border border-white/10 text-white font-semibold text-xs transition-colors cursor-pointer">
+              <button type="button" id="btnTopRunBt" onclick="runBacktestNow(true)" class="px-3.5 py-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] border border-white/10 text-white font-semibold text-xs transition-colors cursor-pointer">
                 Ejecutar Backtest 24h
               </button>
             </div>
@@ -1180,7 +1208,7 @@
                 </div>
                 <div class="flex flex-wrap items-center gap-1.5">
                   <button type="button" id="btnSyncTrades" onclick="syncKalshiTrades()" class="px-2.5 py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-[11px] font-semibold text-sky-200 cursor-pointer">Sincronizar Kalshi</button>
-                  <button type="button" onclick="copyAllTradesClipboard('live', this)" class="px-2.5 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-[11px] font-semibold text-emerald-300 cursor-pointer">Copiar LIVE</button>
+                  <button type="button" id="btnCopyModeTrades" onclick="copyAllTradesClipboard(STATE.mode, this)" class="px-2.5 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-[11px] font-semibold text-emerald-300 cursor-pointer">Copiar {{ cfg.mode | upper }}</button>
                   <a href="/api/export/trades.csv" class="px-2.5 py-1 rounded bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] text-[11px] font-semibold text-slate-300">Exportar CSV</a>
                   <button type="button" id="btnClearTrades" onclick="clearTradesHistory(this)" class="px-2.5 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-[11px] font-semibold text-rose-300 cursor-pointer">Limpiar</button>
                 </div>
@@ -1260,41 +1288,114 @@
         <!-- ========================================================== -->
         <section id="view-config" class="view-section hidden">
           <form id="configForm" method="post" action="/config" class="space-y-5">
-            <!-- Section 1: Kalshi API Credentials -->
+            <!-- Section 1: Dual Kalshi API Credentials (DEMO + LIVE Persisted Independently) -->
             <div class="panel p-5 space-y-4">
-              <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3">
+              <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-3">
                 <div>
                   <div class="flex items-center gap-2">
-                    <h2 class="text-sm font-bold text-white">1. Conexión API Kalshi (V2 Cifrado AES-256)</h2>
+                    <h2 class="text-sm font-bold text-white">1. Conexiones API Kalshi Duales: DEMO &amp; LIVE (V2 Cifrado AES-256)</h2>
                     <button type="button" class="help-btn" onclick="openHelp('api_keys')">?</button>
                   </div>
-                  <p class="text-[11px] text-slate-400">Tus claves privadas se cifran en el servidor y nunca se exponen al navegador.</p>
+                  <p class="text-[11px] text-slate-400">
+                    Ambas APIs (DEMO y Dinero Real LIVE) quedan guardadas y cifradas por separado: configúralas una sola vez y alterna entre entornos en 1 clic sin volver a pegarlas.
+                  </p>
                 </div>
-                <button type="button" id="btnTestConn" onclick="testKalshiConnection()" class="px-3.5 py-1.5 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-200 text-xs font-semibold cursor-pointer">
-                  Probar Conexión
-                </button>
-              </div>
-              <div id="connTestResult" class="hidden rounded-lg px-3.5 py-2.5 text-xs font-mono"></div>
-
-              <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div>
-                  <label class="block text-xs text-slate-300 mb-1">Entorno Kalshi</label>
-                  <select name="mode" id="cfg_mode" class="field font-mono">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="text-[11px] font-mono text-slate-400">Entorno Activo:</span>
+                  <select name="mode" id="cfg_mode" onchange="onCfgModeSelectChange()" class="field w-auto font-mono text-xs py-1.5">
                     <option value="demo" {% if cfg.mode == 'demo' %}selected{% endif %}>DEMO (Práctica / Paper)</option>
                     <option value="live" {% if cfg.mode == 'live' %}selected{% endif %}>LIVE (Dinero Real{% if not allow_live %} — Bloqueado en servidor{% endif %})</option>
                   </select>
                 </div>
-                <div class="md:col-span-2">
-                  <label class="block text-xs text-slate-300 mb-1">API Key ID</label>
-                  <input type="text" name="api_key_id" id="cfg_api_key_id" value="{{ cfg.api_key_id }}" placeholder="ej. 9a1b2c3d-...." class="field font-mono" autocomplete="off" />
+              </div>
+
+              <div id="cfgTotpLiveWrap" class="{% if not totp_enabled or cfg.mode == 'live' %}hidden {% endif %}rounded-lg bg-amber-500/10 border border-amber-500/35 p-3">
+                <label class="block text-xs text-amber-300 mb-1 font-semibold">Código 2FA Authenticator (6 dígitos — requerido solo al cambiar de DEMO a LIVE)</label>
+                <input type="text" name="totp_code_live" id="cfg_totp_code_live" inputmode="numeric" maxlength="6" pattern="[0-9]*" placeholder="000000" class="field font-mono tracking-widest max-w-xs" autocomplete="one-time-code" />
+              </div>
+
+              <!-- Side-by-side Independent Credential Vaults: DEMO vs LIVE -->
+              <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <!-- Card 1A: DEMO API Vault -->
+                <div id="cardApiDemo" class="rounded-xl bg-[#090E1A] border {% if cfg.mode == 'demo' %}border-sky-400/55{% else %}border-white/10{% endif %} p-4 space-y-3">
+                  <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
+                    <div>
+                      <div class="flex items-center gap-2">
+                        <span class="px-2 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 font-mono text-[10px] font-bold text-sky-300">DEMO</span>
+                        <h3 class="text-xs font-bold text-white">API Kalshi DEMO (Práctica)</h3>
+                      </div>
+                      <p class="text-[10px] text-slate-400 mt-0.5">demo-api.kalshi.co · Dinero virtual de prueba</p>
+                    </div>
+                    <span id="demoKeyStatusBadge" class="px-2 py-0.5 rounded-md font-mono text-[10px] font-bold border {% if creds_summary.demo_configured %}bg-emerald-500/15 border-emerald-500/40 text-emerald-300{% else %}bg-white/[0.04] border-white/15 text-slate-400{% endif %}">
+                      {% if creds_summary.demo_configured %}✓ Guardada · {{ creds_summary.demo_key_masked }}{% else %}Sin configurar{% endif %}
+                    </span>
+                  </div>
+
+                  <div>
+                    <label class="block text-[11px] text-slate-300 mb-1">API Key ID (DEMO)</label>
+                    <input type="text" name="demo_api_key_id" id="cfg_demo_api_key_id" value="{{ cfg.demo_api_key_id }}" placeholder="ej. 9a1b2c3d-demo-...." class="field font-mono text-xs" autocomplete="off" />
+                  </div>
+
+                  <div>
+                    <label class="block text-[11px] text-slate-300 mb-1">Clave Privada PEM DEMO (vacío = conservar guardada)</label>
+                    <textarea name="demo_private_key_pem" id="cfg_demo_private_key_pem" rows="3" placeholder="{% if creds_summary.demo_configured %}Clave DEMO cifrada ya guardada — pega otra solo si deseas reemplazarla{% else %}-----BEGIN RSA PRIVATE KEY----- ...{% endif %}" class="field font-mono text-[11px]"></textarea>
+                  </div>
+
+                  <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <button type="button" id="btnTestConnDemo" onclick="testKalshiConnection('demo')" class="px-3 py-1.5 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-200 text-xs font-semibold cursor-pointer">
+                        Probar y Guardar DEMO
+                      </button>
+                      <button type="button" id="btnActivateDemoNow" onclick="quickSwitchEnvironment('demo')" class="{% if cfg.mode == 'demo' %}hidden {% endif %}px-3 py-1.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-bold cursor-pointer">
+                        Usar DEMO Ahora
+                      </button>
+                    </div>
+                    <button type="button" id="btnClearDemoKeys" onclick="clearSavedApiKeys('demo', this)" class="{% if not creds_summary.demo_configured %}hidden {% endif %}px-2.5 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-[11px] font-semibold cursor-pointer">
+                      Borrar DEMO
+                    </button>
+                  </div>
+                  <div id="connTestResultDemo" class="hidden rounded-lg px-3 py-2 text-xs font-mono"></div>
                 </div>
-                <div class="md:col-span-3">
-                  <label class="block text-xs text-slate-300 mb-1">Clave Privada PEM (dejar vacío para mantener la guardada)</label>
-                  <textarea name="private_key_pem" id="cfg_private_key_pem" rows="3" placeholder="{% if cfg.private_key_pem %}Clave privada cifrada ya configurada — pega una nueva solo si deseas reemplazarla{% else %}-----BEGIN RSA PRIVATE KEY----- ...{% endif %}" class="field font-mono text-[11px]"></textarea>
-                </div>
-                <div id="cfgTotpLiveWrap" class="md:col-span-3 {% if not totp_enabled %}hidden{% endif %}">
-                  <label class="block text-xs text-amber-300 mb-1">Código 2FA Authenticator (6 dígitos — requerido solo al cambiar de DEMO a LIVE)</label>
-                  <input type="text" name="totp_code_live" id="cfg_totp_code_live" inputmode="numeric" maxlength="6" pattern="[0-9]*" placeholder="000000" class="field font-mono tracking-widest max-w-xs" autocomplete="one-time-code" />
+
+                <!-- Card 1B: LIVE (Real Money) API Vault -->
+                <div id="cardApiLive" class="rounded-xl bg-[#090E1A] border {% if cfg.mode == 'live' %}border-amber-400/60{% else %}border-white/10{% endif %} p-4 space-y-3">
+                  <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
+                    <div>
+                      <div class="flex items-center gap-2">
+                        <span class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/45 font-mono text-[10px] font-bold text-amber-200">LIVE</span>
+                        <h3 class="text-xs font-bold text-white">API Kalshi LIVE (Dinero Real)</h3>
+                      </div>
+                      <p class="text-[10px] text-slate-400 mt-0.5">api.elections.kalshi.com · Cuenta real de producción</p>
+                    </div>
+                    <span id="liveKeyStatusBadge" class="px-2 py-0.5 rounded-md font-mono text-[10px] font-bold border {% if creds_summary.live_configured %}bg-emerald-500/15 border-emerald-500/40 text-emerald-300{% else %}bg-white/[0.04] border-white/15 text-slate-400{% endif %}">
+                      {% if creds_summary.live_configured %}✓ Guardada · {{ creds_summary.live_key_masked }}{% else %}Sin configurar{% endif %}
+                    </span>
+                  </div>
+
+                  <div>
+                    <label class="block text-[11px] text-slate-300 mb-1">API Key ID (LIVE Dinero Real)</label>
+                    <input type="text" name="live_api_key_id" id="cfg_live_api_key_id" value="{{ cfg.live_api_key_id }}" placeholder="ej. 7f8e9d0c-live-...." class="field font-mono text-xs" autocomplete="off" />
+                  </div>
+
+                  <div>
+                    <label class="block text-[11px] text-slate-300 mb-1">Clave Privada PEM LIVE (vacío = conservar guardada)</label>
+                    <textarea name="live_private_key_pem" id="cfg_live_private_key_pem" rows="3" placeholder="{% if creds_summary.live_configured %}Clave LIVE cifrada ya guardada — pega otra solo si deseas reemplazarla{% else %}-----BEGIN RSA PRIVATE KEY----- ...{% endif %}" class="field font-mono text-[11px]"></textarea>
+                  </div>
+
+                  <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <button type="button" id="btnTestConnLive" onclick="testKalshiConnection('live')" class="px-3 py-1.5 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-200 text-xs font-semibold cursor-pointer">
+                        Probar y Guardar LIVE
+                      </button>
+                      <button type="button" id="btnActivateLiveNow" onclick="quickSwitchEnvironment('live')" class="{% if cfg.mode == 'live' %}hidden {% endif %}px-3 py-1.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-bold cursor-pointer">
+                        Usar LIVE Ahora
+                      </button>
+                    </div>
+                    <button type="button" id="btnClearLiveKeys" onclick="clearSavedApiKeys('live', this)" class="{% if not creds_summary.live_configured %}hidden {% endif %}px-2.5 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-[11px] font-semibold cursor-pointer">
+                      Borrar LIVE
+                    </button>
+                  </div>
+                  <div id="connTestResultLive" class="hidden rounded-lg px-3 py-2 text-xs font-mono"></div>
                 </div>
               </div>
             </div>
@@ -1475,7 +1576,7 @@
                   <select name="sizing_mode" id="cfg_sizing_mode" onchange="onSizingModeChange()" class="field">
                     <option value="pct_balance" {% if (cfg.sizing_mode or 'pct_balance') == 'pct_balance' %}selected{% endif %}>% del Saldo + Kelly</option>
                     <option value="usd" {% if cfg.sizing_mode == 'usd' %}selected{% endif %}>Monto Fijo USD ($)</option>
-                    <option value="contracts" {% if cfg.sizing_mode == 'contracts' %}selected{% endif %}>Contratos Fijos (1–50,000)</option>
+                    <option value="contracts" {% if cfg.sizing_mode == 'contracts' %}selected{% endif %}>Contratos Fijos (1–25,000)</option>
                   </select>
                 </div>
                 <div>
@@ -1491,8 +1592,8 @@
                   <input type="number" step="1" name="max_order_usd" id="cfg_max_order_usd" min="1" max="25000" value="{{ cfg.max_order_usd or 5000 }}" oninput="renderPresetsUsdSimulations()" class="field font-mono tabular-nums" />
                 </div>
                 <div>
-                  <label class="block text-[11px] text-slate-400 mb-1">Contratos Base (1–50,000)</label>
-                  <input type="number" name="contracts_per_trade" id="cfg_contracts_per_trade" min="1" max="50000" value="{{ cfg.contracts_per_trade }}" oninput="renderPresetsUsdSimulations()" class="field font-mono tabular-nums" />
+                  <label class="block text-[11px] text-slate-400 mb-1">Contratos Base (1–25,000)</label>
+                  <input type="number" name="contracts_per_trade" id="cfg_contracts_per_trade" min="1" max="25000" value="{{ cfg.contracts_per_trade }}" oninput="renderPresetsUsdSimulations()" class="field font-mono tabular-nums" />
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Sizing Kelly</label>
@@ -1682,6 +1783,7 @@
   <script id="kalshi15mCatalogJson" type="application/json">{{ kalshi_15m_catalog_json | safe }}</script>
   <script id="enabledSeriesDataJson" type="application/json">{{ enabled_series_json | safe }}</script>
   <script id="customPresetsDataJson" type="application/json">{{ custom_presets_json | safe }}</script>
+  <script id="credsSummaryDataJson" type="application/json">{{ creds_summary_json | safe }}</script>
 
   <script>
     const PRESETS = (() => {
@@ -1709,10 +1811,18 @@
       catch { return []; }
     })();
 
+    const INITIAL_CREDS_SUMMARY = (() => {
+      try { return JSON.parse(document.getElementById("credsSummaryDataJson").textContent || "{}"); }
+      catch { return { active_mode: "demo", active_configured: false, demo_configured: false, live_configured: false }; }
+    })();
+
     const STATE = {
+      appVersion: "{{ app_version }}",
       view: "command",
       lang: (localStorage.getItem("kalshi_lang") || (document.cookie.match(/kalshi_lang=(en|es)/)?.[1]) || "es") === "en" ? "en" : "es",
       mode: "{{ cfg.mode or 'demo' }}",
+      hasApiKeys: Boolean(INITIAL_CREDS_SUMMARY?.active_configured),
+      credentials: INITIAL_CREDS_SUMMARY || {},
       series: "{{ cfg.series_ticker }}",
       strategyMode: "{{ cfg.strategy_mode }}",
       probModel: "{{ cfg.prob_model }}",
@@ -1857,12 +1967,12 @@
     function _getUiSnapshotForTelemetry() {
       try {
         return {
-          view: STATE.activeView || "command",
+          view: STATE.view || "command",
           mode: STATE.mode,
           series: STATE.series,
           ticker: STATE.copilot?.ticker || STATE.live?.market_data?.ticker || "",
           displayed_balance: document.getElementById("hdrBalance")?.textContent?.trim() || "",
-          displayed_today_spend: document.getElementById("hdrTodaySpend")?.textContent?.trim() || "",
+          displayed_today_spend: document.getElementById("hdrDailySpend")?.textContent?.trim() || "",
           yes_bid: STATE.copilot?.yes_bid ?? null,
           yes_ask: STATE.copilot?.yes_ask ?? null,
           no_bid: STATE.copilot?.no_bid ?? null,
@@ -2092,12 +2202,12 @@
       chart: {
         es: {
           title: "Gráfica en Vivo 1m + Strike de la Ronda",
-          body: "Muestra el precio real en tiempo real del activo subyacente (BTC, ETH, SOL o XRP) en velas de 1 minuto junto a EMA5 (celeste), EMA15 (ámbar) y VWAP (violeta). La línea punteada verde marca el Strike (precio objetivo) que decide si la ronda de 15m cierra en YES o NO.",
-          tip: "Consejo: Si el precio está muy cerca del Strike con menos de 3 minutos restantes, la volatilidad en Kalshi aumenta drásticamente.",
+          body: "Muestra el precio real en tiempo real de cualquiera de los 30 mercados de 15m (Cripto 24/7, Oro, Petróleo, Índices EE. UU., Forex y Tasas del Tesoro) en velas de 1 minuto junto a EMA5 (celeste), EMA15 (ámbar) y VWAP (violeta). La línea punteada verde marca el Strike (precio objetivo) que decide si la ronda cierra en YES o NO.",
+          tip: "Consejo: Si el precio está muy cerca del Strike con menos de 3 minutos restantes, la volatilidad binaria en Kalshi aumenta drásticamente.",
         },
         en: {
           title: "Live 1m Chart + Round Strike",
-          body: "Displays real-time 1-minute candlesticks for the underlying asset (BTC, ETH, SOL, or XRP) with EMA5 (sky), EMA15 (amber), and VWAP (violet). The dashed green line is the Strike price determining whether the 15m contract settles YES or NO.",
+          body: "Displays real-time 1-minute candlesticks across all 30 15m markets (24/7 Crypto, Gold, Oil, US Indices, Forex, and Treasury Yields) with EMA5 (sky), EMA15 (amber), and VWAP (violet). The dashed green line is the Strike price determining whether the 15m contract settles YES or NO.",
           tip: "Tip: When spot is close to the Strike with under 3 minutes left, binary contract swings intensify rapidly.",
         },
       },
@@ -2152,13 +2262,13 @@
       execution: {
         es: {
           title: "Ejecución Directa Kalshi V2 (Baja Latencia)",
-          body: "Envía órdenes firmadas directamente a la API V2 de Kalshi con conexiones persistentes HTTP/2. Puedes alternar entre Comprar o Vender contratos YES y NO al instante.",
-          tip: "Usa los botones rápidos de cantidad (1, 2, 5, 10) y haz clic en el libro para fijar precios sin teclear.",
+          body: "Envía órdenes firmadas directamente a la API V2 de Kalshi con pre-fondeo automático entre shards y protección anti-barrido. Puedes operar en dólares ($25 a $10K+) o contratos y alternar entre Comprar o Vender YES/NO al instante.",
+          tip: "Usa los botones rápidos ($25, $100, $500, $1.5K, $5K, $10K) y haz clic en el libro Top 3 para fijar precios sin teclear.",
         },
         en: {
           title: "Direct Kalshi V2 Execution (Low Latency)",
-          body: "Routes cryptographically signed orders straight to Kalshi V2 over persistent connections. Switch between Buying or Selling YES/NO contracts in one click.",
-          tip: "Use quick quantity buttons (1, 2, 5, 10) and click orderbook prices to prefill instantly.",
+          body: "Routes cryptographically signed orders straight to Kalshi V2 with automatic cross-shard pre-funding and anti-sweep protection. Size in USD ($25 to $10K+) or contracts and switch between Buying or Selling YES/NO in one click.",
+          tip: "Use quick USD buttons ($25, $100, $500, $1.5K, $5K, $10K) and click Top-3 orderbook prices to prefill instantly.",
         },
       },
       order_type: {
@@ -2331,14 +2441,14 @@
       },
       api_keys: {
         es: {
-          title: "Conexión API Kalshi V2 (Cifrado AES-256)",
-          body: "Obtén tu API Key ID y archivo de clave privada RSA (.pem) desde el panel de Kalshi (Account → API Keys). Al guardar, tu clave privada se cifra con AES-256-GCM en el servidor.",
-          tip: "Usa 'Probar Conexión' antes de guardar para validar saldo y latencia sin riesgo.",
+          title: "Bóveda Dual API Kalshi V2: DEMO & LIVE (AES-256)",
+          body: "Guarda de forma independiente tanto tu API de práctica (DEMO) como tu API de dinero real (LIVE) cifradas con AES-256-GCM en el servidor. Una vez configuradas ambas tarjetas, nunca tendrás que volver a pegar tus claves: puedes cambiar entre DEMO y LIVE en 1 clic desde la barra superior o Ajustes.",
+          tip: "Pulsa 'Probar y Guardar DEMO' o 'Probar y Guardar LIVE' para verificar saldo, latencia y dejar esa clave guardada de inmediato.",
         },
         en: {
-          title: "Kalshi V2 API Connection (AES-256 Encrypted)",
-          body: "Generate your API Key ID and RSA private key (.pem) in Kalshi (Account → API Keys). On save, your private key is encrypted with AES-256-GCM on the server.",
-          tip: "Use 'Test Connection' before saving to verify credentials, balance, and latency.",
+          title: "Dual Kalshi V2 API Vault: DEMO & LIVE (AES-256)",
+          body: "Independently stores both your practice (DEMO) and real-money (LIVE) API credentials encrypted with AES-256-GCM on disk. Once both cards are configured, you never need to re-enter them — switch between DEMO and LIVE in 1 click from the top bar or Settings.",
+          tip: "Click 'Test & Save DEMO' or 'Test & Save LIVE' to verify balance, latency, and persist that environment key right away.",
         },
       },
       motor_config: {
@@ -2421,13 +2531,17 @@
     }
 
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") closeHelp();
+      if (e.key === "Escape") {
+        closeHelp();
+        closeMode2faModal();
+      }
     });
 
     // ================= BILINGUAL ES / EN ENGINE =================
 
     const ORIG_TEXT_NODE_MAP = new WeakMap();
     const ORIG_PLACEHOLDER_MAP = new WeakMap();
+    const ORIG_TITLE_MAP = new WeakMap();
 
     const I18N_ES_TO_EN = {
       "Centro de Mando": "Command Center",
@@ -2717,17 +2831,136 @@
       "Estándar": "Standard",
       "Institucional": "Institutional",
       "Whale / Desk": "Whale / Desk",
+      // Dual DEMO + LIVE API Vault & Mode Switcher
+      "1. Conexiones API Kalshi Duales: DEMO & LIVE (V2 Cifrado AES-256)": "1. Dual Kalshi API Connections: DEMO & LIVE (V2 AES-256 Encrypted)",
+      "Ambas APIs (DEMO y Dinero Real LIVE) quedan guardadas y cifradas por separado: configúralas una sola vez y alterna entre entornos en 1 clic sin volver a pegarlas.": "Both APIs (DEMO and Real-Money LIVE) are stored and encrypted separately: configure each once and switch environments in 1 click without re-entering keys.",
+      "Entorno Activo:": "Active Environment:",
+      "API Kalshi DEMO (Práctica)": "Kalshi DEMO API (Practice)",
+      "demo-api.kalshi.co · Dinero virtual de prueba": "demo-api.kalshi.co · Virtual paper funds",
+      "API Key ID (DEMO)": "API Key ID (DEMO)",
+      "Clave Privada PEM DEMO (vacío = conservar guardada)": "DEMO Private PEM Key (blank = keep saved)",
+      "Probar y Guardar DEMO": "Test & Save DEMO",
+      "Usar DEMO Ahora": "Use DEMO Now",
+      "Borrar DEMO": "Clear DEMO",
+      "API Kalshi LIVE (Dinero Real)": "Kalshi LIVE API (Real Money)",
+      "api.elections.kalshi.com · Cuenta real de producción": "api.elections.kalshi.com · Real production account",
+      "API Key ID (LIVE Dinero Real)": "API Key ID (LIVE Real Money)",
+      "Clave Privada PEM LIVE (vacío = conservar guardada)": "LIVE Private PEM Key (blank = keep saved)",
+      "Probar y Guardar LIVE": "Test & Save LIVE",
+      "Usar LIVE Ahora": "Use LIVE Now",
+      "Borrar LIVE": "Clear LIVE",
+      "Sin configurar": "Not configured",
+      "Confirmar Cambio a LIVE (2FA)": "Confirm Switch to LIVE (2FA)",
+      "Ingresa el código de 6 dígitos de tu app Authenticator para activar el entorno LIVE (Dinero Real).": "Enter the 6-digit code from your Authenticator app to activate LIVE (Real Money) mode.",
+      "Cancelar": "Cancel",
+      "Activar LIVE": "Activate LIVE",
+      // 30-Series Multi-Market & Controls
+      "30 series": "30 series",
+      "Motor Multi-Mercado Simultáneo 15m": "Simultaneous 15m Multi-Market Engine",
+      "Opera simultáneamente los mercados 15m de Kalshi que elijas (WebSocket + límite seguro API)": "Trade your selected Kalshi 15m markets simultaneously (WebSocket + safe API pacing)",
+      "Elegir Mercados (": "Choose Markets (",
+      "Máx Pos:": "Max Pos:",
+      "Multi-15m: ON": "Multi-15m: ON",
+      "Multi-15m: OFF": "Multi-15m: OFF",
+      "Selecciona con qué mercados de 15 minutos deseas operar al mismo tiempo:": "Select which 15-minute markets you want to trade simultaneously:",
+      "Liquidez Top (8)": "Top Liquidity (8)",
+      "Cripto 24/7 (12)": "Crypto 24/7 (12)",
+      "Oro/Petróleo/Índices (9)": "Commodities/Indices (9)",
+      "Forex & Tasas (9)": "Forex & Rates (9)",
+      "Solo Activo (1)": "Active Only (1)",
+      "Cripto (12)": "Crypto (12)",
+      "Materias/Índices (9)": "Commodities/Indices (9)",
+      "Forex/Tasas (9)": "Forex/Rates (9)",
+      "Todos (30)": "All (30)",
+      "Serie Principal 15m (Gráfica)": "Primary 15m Series (Chart)",
+      "IOC Inmediata (Alta velocidad)": "IOC Immediate (Low latency)",
+      "Automático — Cambiar al mejor perfil según el régimen del mercado (entre operaciones)": "Automatic — Switch to best profile for market regime (between trades)",
+      "Operación Multi-Mercado Simultánea": "Simultaneous Multi-Market Trading",
+      "Simultáneo (Mercados 15m elegidos abajo)": "Simultaneous (Selected 15m markets below)",
+      "Máx Posiciones Simultáneas (1–30)": "Max Simultaneous Positions (1–30)",
+      "Mercados 15m Habilitados para Operación Simultánea (": "Enabled 15m Markets for Simultaneous Trading (",
+      "Marca exactamente cuáles series de 15m de Kalshi puede escanear y operar el bot al mismo tiempo (los mercados fuera de horario bursátil entran en espera automática sin consumir cuota API).": "Select which Kalshi 15m series the bot can scan and trade simultaneously (off-hours markets automatically stand by with zero API overhead).",
+      "Configura tu tamaño por operación en dólares o % del saldo (hasta $25,000 / 25,000 contratos) con protección automática contra barrido del libro.": "Configure your order size in USD or % of balance (up to $25,000 / 25,000 contracts) with automatic anti-sweep book protection.",
+      // Capital Scale & Custom Presets & Copy Toolbar
+      "Opera desde $15 hasta $25,000 por orden. Los perfiles de abajo ya NO fuerzan centavos ni 1–3 contratos: escalan automáticamente en dólares según tu saldo y protegen órdenes grandes con": "Trade from $15 up to $25,000 per order. The profiles below NO LONGER force cents or 1–3 contracts: they scale automatically in USD with your balance and protect large orders via",
+      "para no barrer el libro.": "to avoid sweeping the orderbook.",
+      "Guarda combinaciones completas de estrategia + escala USD con el nombre que prefieras.": "Save complete strategy + USD scale combinations under any name you like.",
+      "Precio $": "Price $",
+      "Diagnóstico y Copia Rápida en 1 Clic": "1-Click Diagnostics & Quick Copy",
+      "Copia al portapapeles todo tu Historial de Operaciones LIVE y la Bitácora de Ejecución completa sin descargar archivos.": "Copy your full LIVE Trade History and complete Execution Logs to clipboard in 1 click without downloading files.",
+      "Copiar Todo (LIVE + Bitácora)": "Copy All (LIVE + Logs)",
+      "Copiar Historial LIVE": "Copy LIVE History",
+      "Copiar Bitácora": "Copy Logs",
+      "Copiar LIVE": "Copy LIVE",
+      "Copiar DEMO": "Copy DEMO",
+      "Recopilando muestras...": "Collecting samples...",
+      "Las nuevas operaciones guardan las probabilidades de los 5 modelos para medir su precisión real al liquidar.": "New trades record all 5 model probabilities to measure real-world Brier calibration upon settlement.",
+      "Sin muestras cerradas con telemetría probabilística todavía.": "No settled samples with probability telemetry yet.",
+      "2. Código de 6 dígitos generado por tu app": "2. 6-digit code from your Authenticator app",
+      "Código 2FA actual o contraseña de cuenta": "Current 2FA code or account password",
+      "1. Abre": "1. Open",
+      "Contraseñas de iOS": "iOS Passwords",
+      "y agrega esta clave secreta Base32 (o pulsa el enlace directo en tu móvil):": "and add this Base32 secret key (or tap the direct link on mobile):",
+      // 9 Calibrated Strategy Presets (Cards)
+      "IA + Quant Autónomo": "AI + Quant Autonomous",
+      "Filtro cuantitativo +EV (Ensemble + Macro 60m) validado en tiempo real por Gemini AI para vetar trampas y ajustar tamaño.": "Quantitative +EV filter (Ensemble + 60m Macro) validated in real time by Gemini AI to veto traps and scale size.",
+      "Operativa autónoma principal asistida por IA": "Primary AI-assisted autonomous trading",
+      "Ganar Ronda 60m": "60m Round Winner",
+      "Opera únicamente a favor del sesgo horario (EMA20/50 + VWAP60 + 30m) con Ensemble. Positivo en los 4 activos en pruebas 48h.": "Trades strictly with the hourly bias (EMA20/50 + VWAP60 + 30m) via Ensemble. Positive across core assets in 48h backtests.",
+      "Máxima consistencia direccional sin dependencia de IA": "Maximum directional consistency with zero AI dependency",
+      "Equilibrado Pro": "Balanced Pro",
+      "Confluencia técnica +EV con colas pesadas Student-t. Validado positivo en BTC, ETH, SOL y XRP (WR >71%, DD contenido).": "Technical +EV confluence with Student-t fat tails. Validated positive across BTC, ETH, SOL, and XRP (>71% WR, low DD).",
+      "Mayor frecuencia de señales de alta calidad": "Higher frequency of high-quality setups",
+      "Autómata 15m": "15m Automaton",
+      "3 Fases · Ensemble · TP 18 / SL 20": "3 Phases · Ensemble · TP 18 / SL 20",
+      "Adapta estrategia y TP/SL en 3 fases del bloque (Apertura, Media y Cierre Macro). Positivo en los 4 activos con mínimo drawdown.": "Adapts strategy and TP/SL across all 3 round phases (Open, Mid, and Macro Close) with minimal drawdown.",
+      "Cobertura adaptativa durante todo el bloque de 15m": "Adaptive coverage across the entire 15m round",
+      "Maker Pro 1.75%": "Maker Pro 1.75%",
+      "Coloca órdenes Limit Maker (comisión 1.75% vs 7% taker) filtradas por +8¢ EV con Student-t para eliminar selección adversa.": "Posts Limit Maker orders (1.75% fee vs 7% taker) filtered by +8¢ Student-t EV to avoid adverse selection.",
+      "Reducir comisiones 75% en libros con spread 2–7¢": "Cut fees by 75% on orderbooks with 2–7¢ spread",
+      "Conservador +EV": "Conservative +EV",
+      "Edge 8¢ · Kelly 0.18 · Escala 0.7x": "Edge 8¢ · Kelly 0.18 · Scale 0.7x",
+      "Alta selectividad (+8¢ neto), spread ≤4¢ y Kelly prudente (0.18). Conserva intacta tu escala de capital y límites diarios.": "High selectivity (+8¢ net), spread ≤4¢, and prudent Kelly (0.18). Preserves your capital scale and daily limits.",
+      "Preservación de capital y curva suave a cualquier escala": "Capital preservation and smooth equity curve at any scale",
+      "Caza-Latigazos": "Spike Hunter",
+      "Reversión · 16–46¢ · Escala 0.8x": "Reversion · 16–46¢ · Scale 0.8x",
+      "Compra contratos descontados (16–46¢) tras picos extremos de RSI/Bollinger/VWAP capturando rebotes asimétricos.": "Buys discounted contracts (16–46¢) after extreme RSI/Bollinger/VWAP spikes to capture asymmetric rebounds.",
+      "Mercados volátiles o laterales con latigazos": "Volatile or choppy markets with sharp whipsaws",
+      "Endgame Seguro": "Safe Endgame",
+      "27–90s · 2x ATR · Escala 0.9x": "27–90s · 2x ATR · Scale 0.9x",
+      "Captura liquidaciones de alta probabilidad en los últimos 27–90s con >2x ATR de colchón frente al strike (escaneo 1s).": "Captures high-probability settlements in the final 27–90s with >2x ATR strike cushion (1s fast scan).",
+      "Cierre de bloques casi decididos": "Late-stage settlement on near-decided rounds",
+      "Defensivo / Selectivo": "Defensive / Selective",
+      "Sin Kelly · Edge 8¢ · Escala 0.5x": "No Kelly · Edge 8¢ · Scale 0.5x",
+      "Filtro estricto +8¢ EV con spread ≤4¢ y mitad de exposición (0.5x de tu Escala de Capital USD, sin Kelly).": "Strict +8¢ EV filter with ≤4¢ spread and half exposure (0.5x of your USD Capital Scale, no Kelly).",
+      "Protección máxima a cualquier nivel de capital ($15 a $100k+)": "Maximum protection at any bankroll size ($15 to $100k+)",
     };
 
     const PLACEHOLDER_ES_TO_EN = {
       "Buscar en logs por ticker, motivo o error...": "Search logs by ticker, reason or error...",
       "Ej. BTC Scalping Noche": "e.g. BTC Night Scalping",
+      "Ej. BTC $1,500 Institucional": "e.g. BTC $1,500 Institutional",
       "Nota opcional...": "Optional note...",
       "Ej. Mi Estrategia BTC LIVE": "e.g. My BTC LIVE Strategy",
       "Ej. Edge 8c, TP 15c, horario NY": "e.g. Edge 8c, TP 15c, NY session",
       "ej. mi-kalshi-alertas-2026": "e.g. my-kalshi-alerts-2026",
+      "ej. 9a1b2c3d-demo-....": "e.g. 9a1b2c3d-demo-....",
+      "ej. 7f8e9d0c-live-....": "e.g. 7f8e9d0c-live-....",
+      "Clave DEMO cifrada ya guardada — pega otra solo si deseas reemplazarla": "Encrypted DEMO key already saved — paste a new one only to replace it",
+      "Clave LIVE cifrada ya guardada — pega otra solo si deseas reemplazarla": "Encrypted LIVE key already saved — paste a new one only to replace it",
+      "Código 6 dígitos o clave": "6-digit code or password",
       "Auto (Ask/Bid)": "Auto (Ask/Bid)",
       "Precio Maker ¢": "Maker Price ¢",
+    };
+
+    const TITLE_ES_TO_EN = {
+      "Entorno activo (clic para alternar entre DEMO y LIVE)": "Active environment (click to switch between DEMO and LIVE)",
+      "Escala de Capital USD activa (clic para ajustar)": "Active USD Capital Scale (click to adjust)",
+      "Notificaciones al celular en compras y ventas": "Mobile alerts on buys and sells",
+      "Solo cuenta pérdidas netas realizadas hoy (no el capital invertido)": "Counts realized net losses today only (not invested principal)",
+      "Cerrar todas las posiciones abiertas ahora": "Close all open positions right now",
+      "Sincronizar posiciones de Kalshi ahora": "Sync Kalshi positions right now",
+      "Tope de pérdida neta diaria realizada (no cuenta capital invertido)": "Daily realized net loss cap (does not count invested principal)",
     };
 
     function applyAppLang(lang) {
@@ -2774,6 +3007,32 @@
             n.nodeValue = orig.replace("d plan", "d left");
           } else if (trimmed.startsWith("TODOS")) {
             n.nodeValue = orig.replace("TODOS", "ALL");
+          } else if (trimmed.includes("% saldo · Máx $")) {
+            n.nodeValue = orig.replace("% saldo · Máx $", "% bal · Max $").replace("/orden", "/order");
+          } else if (trimmed.startsWith("Tope pérdida $")) {
+            n.nodeValue = orig.replace("Tope pérdida $", "Max loss $").replace("/día", "/day");
+          } else if (trimmed.includes("· Cripto 24/7") || trimmed.includes("(Cripto 24/7)")) {
+            n.nodeValue = orig.replace("Cripto 24/7", "Crypto 24/7");
+          } else if (trimmed.includes("Materias Primas")) {
+            n.nodeValue = orig.replace("Materias Primas", "Commodities");
+          } else if (trimmed.includes("Índices EE. UU.")) {
+            n.nodeValue = orig.replace("Índices EE. UU.", "US Indices");
+          } else if (trimmed.includes("Forex / Divisas")) {
+            n.nodeValue = orig.replace("Forex / Divisas", "Forex");
+          } else if (trimmed.includes("Tasas EE. UU.")) {
+            n.nodeValue = orig.replace("Tasas EE. UU.", "US Yields");
+          } else if (trimmed.startsWith("Solo serie principal (")) {
+            n.nodeValue = orig.replace("Solo serie principal (", "Primary series only (");
+          } else if (/^(bajo|medio|alto|especial)\s*·\s*\d+%$/i.test(trimmed)) {
+            n.nodeValue = orig
+              .replace(/bajo/i, "LOW")
+              .replace(/medio/i, "MEDIUM")
+              .replace(/alto/i, "HIGH")
+              .replace(/especial/i, "SPECIAL");
+          } else if (trimmed.startsWith("LIVE (Dinero Real")) {
+            n.nodeValue = orig
+              .replace("LIVE (Dinero Real — Bloqueado en servidor)", "LIVE (Real Money — Server locked)")
+              .replace("LIVE (Dinero Real)", "LIVE (Real Money)");
           }
         }
       }
@@ -2788,13 +3047,35 @@
         }
       });
 
+      document.querySelectorAll("[title]").forEach((el) => {
+        if (!ORIG_TITLE_MAP.has(el)) ORIG_TITLE_MAP.set(el, el.getAttribute("title") || "");
+        const orig = ORIG_TITLE_MAP.get(el);
+        if (STATE.lang === "es") {
+          el.setAttribute("title", orig);
+        } else if (TITLE_ES_TO_EN[orig]) {
+          el.setAttribute("title", TITLE_ES_TO_EN[orig]);
+        }
+      });
+
+      updateCredentialsUi(STATE.credentials, STATE.hasApiKeys);
       updateAlertButtonsUi();
       updateAutoProfileButtonsUi();
+      update2faUi(STATE.totpEnabled);
+      setOrderAction(STATE.orderAction);
+      setManualOrderUnit(STATE.manualOrderUnit);
+      renderMultiSeriesPickers();
+      updateMultiSeriesUi();
+      renderMultiScan(STATE.live?.multi_scan || []);
+      renderSlPausedBar(STATE.live?.paused_series || []);
       if (STATE.lastAutoDecision) renderAutoProfileSummary(STATE.lastAutoDecision, false);
       renderCustomPresets();
       highlightActiveCapitalTier();
+      renderFilteredLogs();
       if (STATE.live?.analysis) renderBotEngineVisual(STATE.live.analysis, STATE.live.cfg_limits, STATE.live.running, STATE.live.market_data);
+      if (Array.isArray(STATE.live?.open_positions)) renderOpenPositions(STATE.live.open_positions, STATE.live.market_data || {});
+      if (!STATE.editingOrderId && Array.isArray(STATE.copilot?.orders)) renderRestingOrders(STATE.copilot.orders);
       if (Array.isArray(STATE.live?.trades)) renderTradesTable(STATE.live.trades, STATE.live.mode || STATE.mode);
+      if (STATE.view === "analytics") loadAnalytics();
     }
 
     function toggleAppLang() {
@@ -3037,7 +3318,7 @@
       });
 
       const apiBanner = document.getElementById("apiBanner");
-      if (apiBanner) apiBanner.classList.toggle("hidden", name === "config");
+      if (apiBanner) apiBanner.classList.toggle("hidden", name === "config" || Boolean(STATE.hasApiKeys));
 
       if (name === "command") {
         setTimeout(() => {
@@ -4558,7 +4839,7 @@
       }
       document.getElementById("sec2faSetupControls")?.classList.toggle("hidden", STATE.totpEnabled);
       document.getElementById("sec2faDisableControls")?.classList.toggle("hidden", !STATE.totpEnabled);
-      document.getElementById("cfgTotpLiveWrap")?.classList.toggle("hidden", !STATE.totpEnabled);
+      if (typeof onCfgModeSelectChange === "function") onCfgModeSelectChange();
     }
 
     async function setup2faNow() {
@@ -4806,10 +5087,14 @@
 
     // ================= BACKTEST =================
 
-    async function runBacktestNow() {
+    async function runBacktestNow(scrollFromTop = false) {
       const btn = document.getElementById("btnRunBt");
-      btn.disabled = true;
-      btn.textContent = tr("Simulando...", "Simulating...");
+      const topBtn = document.getElementById("btnTopRunBt");
+      if (btn) { btn.disabled = true; btn.textContent = tr("Simulando...", "Simulating..."); }
+      if (topBtn) { topBtn.disabled = true; topBtn.textContent = tr("Simulando...", "Simulating..."); }
+      if (scrollFromTop) {
+        document.getElementById("btMeta")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
       const series = document.getElementById("btSeries").value;
       const hours = Number(document.getElementById("btHours").value || 24);
       const rawStake = String(document.getElementById("btContracts").value || "usd:-1");
@@ -4868,8 +5153,8 @@
       } catch {
         showToast(tr("Error ejecutando backtest", "Error running backtest"), "err");
       } finally {
-        btn.disabled = false;
-        btn.textContent = tr("Correr Backtest", "Run Backtest");
+        if (btn) { btn.disabled = false; btn.textContent = tr("Correr Backtest", "Run Backtest"); }
+        if (topBtn) { topBtn.disabled = false; topBtn.textContent = tr("Ejecutar Backtest 24h", "Run 24h Backtest"); }
       }
     }
 
@@ -5514,34 +5799,342 @@
       showToast(tr("Bitácora de logs limpiada.", "Execution logs cleared."), "ok");
     }
 
-    async function testKalshiConnection() {
-      const btn = document.getElementById("btnTestConn");
-      const box = document.getElementById("connTestResult");
-      btn.disabled = true;
-      btn.textContent = tr("Probando...", "Testing...");
+    function updateCredentialsUi(creds, hasActiveKeysOverride) {
+      if (creds && typeof creds === "object") {
+        STATE.credentials = { ...STATE.credentials, ...creds };
+      }
+      const c = STATE.credentials || {};
+      const activeMode = String(c.active_mode || STATE.mode || "demo").toLowerCase() === "live" ? "live" : "demo";
+      STATE.mode = activeMode;
+      STATE.hasApiKeys =
+        hasActiveKeysOverride !== undefined
+          ? Boolean(hasActiveKeysOverride)
+          : Boolean(activeMode === "live" ? c.live_configured : c.demo_configured);
+
+      const sbVer = document.getElementById("sidebarVersionMode");
+      if (sbVer) sbVer.textContent = `v${STATE.appVersion} · ${activeMode.toUpperCase()}`;
+
+      const hdrBtn = document.getElementById("hdrModeSwitchBtn");
+      const hdrDot = document.getElementById("hdrModeDot");
+      const hdrTxt = document.getElementById("hdrModeText");
+      if (hdrTxt) hdrTxt.textContent = activeMode.toUpperCase();
+      if (hdrBtn) {
+        hdrBtn.className =
+          "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border font-mono text-[11px] font-bold transition-colors cursor-pointer " +
+          (activeMode === "live"
+            ? "bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/50 text-amber-200"
+            : "bg-sky-500/15 hover:bg-sky-500/25 border-sky-400/40 text-sky-200");
+      }
+      if (hdrDot) {
+        hdrDot.className = "h-2 w-2 rounded-full " + (activeMode === "live" ? "bg-amber-400 animate-pulse" : "bg-sky-400");
+      }
+
+      const modeSel = document.getElementById("cfg_mode");
+      if (modeSel && document.activeElement !== modeSel) modeSel.value = activeMode;
+
+      const copyModeBtn = document.getElementById("btnCopyModeTrades");
+      if (copyModeBtn && !copyModeBtn.disabled) {
+        copyModeBtn.textContent = `${tr("Copiar", "Copy")} ${activeMode.toUpperCase()}`;
+      }
+
+      // Update DEMO card badge & controls
+      const demoOk = Boolean(c.demo_configured);
+      const demoBadge = document.getElementById("demoKeyStatusBadge");
+      if (demoBadge) {
+        demoBadge.textContent = demoOk
+          ? `${tr("✓ Guardada", "✓ Saved")}${c.demo_key_masked ? " · " + c.demo_key_masked : ""}`
+          : tr("Sin configurar", "Not configured");
+        demoBadge.className =
+          "px-2 py-0.5 rounded-md font-mono text-[10px] font-bold border " +
+          (demoOk
+            ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+            : "bg-white/[0.04] border-white/15 text-slate-400");
+      }
+      const demoIdInp = document.getElementById("cfg_demo_api_key_id");
+      if (demoIdInp && document.activeElement !== demoIdInp && c.demo_api_key_id !== undefined && !demoIdInp.value) {
+        demoIdInp.value = c.demo_api_key_id || "";
+      }
+      const demoPemTa = document.getElementById("cfg_demo_private_key_pem");
+      if (demoPemTa) {
+        demoPemTa.placeholder = demoOk
+          ? tr("Clave DEMO cifrada ya guardada — pega otra solo si deseas reemplazarla", "Encrypted DEMO key already saved — paste a new one only to replace it")
+          : "-----BEGIN RSA PRIVATE KEY----- ...";
+      }
+      document.getElementById("btnClearDemoKeys")?.classList.toggle("hidden", !demoOk);
+      document.getElementById("btnActivateDemoNow")?.classList.toggle("hidden", activeMode === "demo");
+      const cardDemo = document.getElementById("cardApiDemo");
+      if (cardDemo) {
+        cardDemo.className = "rounded-xl bg-[#090E1A] border p-4 space-y-3 " + (activeMode === "demo" ? "border-sky-400/55" : "border-white/10");
+      }
+
+      // Update LIVE card badge & controls
+      const liveOk = Boolean(c.live_configured);
+      const liveBadge = document.getElementById("liveKeyStatusBadge");
+      if (liveBadge) {
+        liveBadge.textContent = liveOk
+          ? `${tr("✓ Guardada", "✓ Saved")}${c.live_key_masked ? " · " + c.live_key_masked : ""}`
+          : tr("Sin configurar", "Not configured");
+        liveBadge.className =
+          "px-2 py-0.5 rounded-md font-mono text-[10px] font-bold border " +
+          (liveOk
+            ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+            : "bg-white/[0.04] border-white/15 text-slate-400");
+      }
+      const liveIdInp = document.getElementById("cfg_live_api_key_id");
+      if (liveIdInp && document.activeElement !== liveIdInp && c.live_api_key_id !== undefined && !liveIdInp.value) {
+        liveIdInp.value = c.live_api_key_id || "";
+      }
+      const livePemTa = document.getElementById("cfg_live_private_key_pem");
+      if (livePemTa) {
+        livePemTa.placeholder = liveOk
+          ? tr("Clave LIVE cifrada ya guardada — pega otra solo si deseas reemplazarla", "Encrypted LIVE key already saved — paste a new one only to replace it")
+          : "-----BEGIN RSA PRIVATE KEY----- ...";
+      }
+      document.getElementById("btnClearLiveKeys")?.classList.toggle("hidden", !liveOk);
+      document.getElementById("btnActivateLiveNow")?.classList.toggle("hidden", activeMode === "live");
+      const cardLive = document.getElementById("cardApiLive");
+      if (cardLive) {
+        cardLive.className = "rounded-xl bg-[#090E1A] border p-4 space-y-3 " + (activeMode === "live" ? "border-amber-400/60" : "border-white/10");
+      }
+
+      // Sync API Banner visibility and tailored message
+      const apiBanner = document.getElementById("apiBanner");
+      const apiBannerMsg = document.getElementById("apiBannerMsg");
+      if (apiBannerMsg) {
+        apiBannerMsg.textContent =
+          activeMode === "live"
+            ? tr(
+                "Conecta tu API Key ID y Clave Privada PEM de LIVE (Dinero Real) en Configuración & API para operar en vivo.",
+                "Connect your LIVE (Real Money) Kalshi API Key ID and Private PEM Key in Settings & API to trade live."
+              )
+            : tr(
+                "Conecta tu API Key ID y Clave Privada PEM de Kalshi (Demo o Live) para habilitar ejecución automática y órdenes en vivo.",
+                "Connect your Kalshi API Key ID and Private PEM Key (Demo or Live) to enable auto-trading and live orders."
+              );
+      }
+      if (apiBanner) {
+        apiBanner.classList.toggle("hidden", STATE.view === "config" || Boolean(STATE.hasApiKeys));
+      }
+    }
+
+    function onCfgModeSelectChange() {
+      const sel = document.getElementById("cfg_mode")?.value || "demo";
+      const totpWrap = document.getElementById("cfgTotpLiveWrap");
+      if (totpWrap) {
+        totpWrap.classList.toggle("hidden", !(STATE.totpEnabled && STATE.mode !== "live" && sel === "live"));
+      }
+    }
+
+    function openMode2faModal() {
+      const m = document.getElementById("modeSwitch2faModal");
+      const inp = document.getElementById("modalLiveTotpInput");
+      if (!m) return;
+      if (inp) inp.value = "";
+      m.classList.remove("hidden");
+      m.classList.add("flex");
+      setTimeout(() => inp?.focus(), 40);
+    }
+
+    function closeMode2faModal() {
+      const m = document.getElementById("modeSwitch2faModal");
+      if (!m) return;
+      m.classList.add("hidden");
+      m.classList.remove("flex");
+    }
+
+    async function submitMode2faModal() {
+      const code = String(document.getElementById("modalLiveTotpInput")?.value || "").trim();
+      if (!/^\d{6}$/.test(code)) {
+        showToast(tr("Ingresa los 6 dígitos de tu app Authenticator.", "Enter the 6-digit code from your Authenticator app."), "warn");
+        return;
+      }
+      await quickSwitchEnvironment("live", code);
+    }
+
+    function onHeaderModePillClick() {
+      const nextMode = STATE.mode === "live" ? "demo" : "live";
+      quickSwitchEnvironment(nextMode);
+    }
+
+    async function quickSwitchEnvironment(targetMode, totpCode = "") {
+      const next = String(targetMode || "").toLowerCase() === "live" ? "live" : "demo";
+      const creds = STATE.credentials || {};
+      const isConfigured = next === "live" ? Boolean(creds.live_configured) : Boolean(creds.demo_configured);
+
+      if (!isConfigured) {
+        switchView("config");
+        const focusEl = document.getElementById(next === "live" ? "cfg_live_api_key_id" : "cfg_demo_api_key_id");
+        setTimeout(() => focusEl?.focus(), 60);
+        showToast(
+          next === "live"
+            ? tr("Configura primero tu API de LIVE (Dinero Real) aquí; quedará guardada junto a tu API DEMO.", "Configure your LIVE (Real Money) API here first; it will stay saved alongside your DEMO API.")
+            : tr("Configura primero tu API de DEMO aquí; quedará guardada junto a tu API LIVE.", "Configure your DEMO API here first; it will stay saved alongside your LIVE API."),
+          "info"
+        );
+        return;
+      }
+
+      if (next === "live" && STATE.mode !== "live" && STATE.totpEnabled && !totpCode) {
+        const inlineCode = String(document.getElementById("cfg_totp_code_live")?.value || "").trim();
+        if (/^\d{6}$/.test(inlineCode)) {
+          totpCode = inlineCode;
+        } else {
+          openMode2faModal();
+          return;
+        }
+      }
+
+      try {
+        const r = await fetch("/api/mode/switch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: next, totp_code: totpCode || undefined }),
+        });
+        const j = await r.json();
+        if (!j.ok) {
+          if (j.needs_keys) {
+            switchView("config");
+            showToast(j.error || tr("Configura las claves de este entorno primero.", "Configure keys for this environment first."), "warn");
+            return;
+          }
+          if (j.needs_totp && !totpCode) {
+            openMode2faModal();
+            return;
+          }
+          showToast(j.error || tr("No se pudo cambiar el entorno.", "Could not switch environment."), "err");
+          return;
+        }
+        closeMode2faModal();
+        updateCredentialsUi(j.credentials, j.has_api_keys);
+        if (j.balance != null) {
+          document.getElementById("hdrBalance").textContent = "$" + Number(j.balance).toFixed(2);
+        } else {
+          document.getElementById("hdrBalance").textContent = "--";
+        }
+        showToast(
+          next === "live"
+            ? tr("Entorno cambiado a LIVE (Dinero Real). Tu API DEMO sigue guardada.", "Switched to LIVE (Real Money). Your DEMO API remains saved.")
+            : tr("Entorno cambiado a DEMO (Práctica). Tu API LIVE sigue guardada.", "Switched to DEMO (Practice). Your LIVE API remains saved."),
+          "ok"
+        );
+        pollCopilot(true);
+        pollLive();
+        if (STATE.view === "analytics") loadAnalytics();
+      } catch {
+        showToast(tr("Error de red cambiando de entorno.", "Network error switching environment."), "err");
+      }
+    }
+
+    async function clearSavedApiKeys(targetMode, btn) {
+      const m = targetMode === "live" ? "live" : "demo";
+      if (btn && btn.dataset.armed !== "1") {
+        btn.dataset.armed = "1";
+        const orig = btn.textContent;
+        btn.dataset.origLabel = orig;
+        btn.textContent = tr("¿Confirmar?", "Confirm?");
+        btn.className = "px-2.5 py-1 rounded bg-rose-600 text-white text-[11px] font-bold cursor-pointer";
+        setTimeout(() => {
+          if (btn && btn.dataset.armed === "1") {
+            btn.dataset.armed = "0";
+            btn.textContent = btn.dataset.origLabel || orig;
+            btn.className = "px-2.5 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-[11px] font-semibold cursor-pointer";
+          }
+        }, 4000);
+        return;
+      }
+      if (btn) btn.dataset.armed = "0";
+      const totpCode = m === "live" && STATE.totpEnabled
+        ? String(document.getElementById("cfg_totp_code_live")?.value || "").trim()
+        : "";
+      try {
+        const r = await fetch("/api/api-keys/clear", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ target_mode: m, totp_code: totpCode || undefined }),
+        });
+        const j = await r.json();
+        if (!j.ok) {
+          if (j.needs_totp) {
+            document.getElementById("cfgTotpLiveWrap")?.classList.remove("hidden");
+            document.getElementById("cfg_totp_code_live")?.focus();
+          }
+          showToast(j.error || tr("No se pudieron borrar las claves.", "Could not clear keys."), "err");
+          return;
+        }
+        if (m === "live") {
+          const i = document.getElementById("cfg_live_api_key_id");
+          const p = document.getElementById("cfg_live_private_key_pem");
+          if (i) i.value = "";
+          if (p) p.value = "";
+        } else {
+          const i = document.getElementById("cfg_demo_api_key_id");
+          const p = document.getElementById("cfg_demo_private_key_pem");
+          if (i) i.value = "";
+          if (p) p.value = "";
+        }
+        updateCredentialsUi(j.credentials, j.has_api_keys);
+        showToast(
+          tr(`Credenciales ${m.toUpperCase()} eliminadas (el otro entorno sigue intacto).`, `${m.toUpperCase()} credentials cleared (the other environment remains intact).`),
+          "info"
+        );
+        pollLive();
+      } catch {
+        showToast(tr("Error de red eliminando credenciales.", "Network error clearing credentials."), "err");
+      }
+    }
+
+    async function testKalshiConnection(targetMode) {
+      const m = String(targetMode || document.getElementById("cfg_mode")?.value || STATE.mode || "demo").toLowerCase() === "live" ? "live" : "demo";
+      const isLive = m === "live";
+      const btn = document.getElementById(isLive ? "btnTestConnLive" : "btnTestConnDemo");
+      const box = document.getElementById(isLive ? "connTestResultLive" : "connTestResultDemo");
+      const keyInput = document.getElementById(isLive ? "cfg_live_api_key_id" : "cfg_demo_api_key_id");
+      const pemInput = document.getElementById(isLive ? "cfg_live_private_key_pem" : "cfg_demo_private_key_pem");
+
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = tr("Probando...", "Testing...");
+      }
       const t0 = performance.now();
       try {
         const r = await fetch("/api/test-connection", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            mode: document.getElementById("cfg_mode").value,
-            api_key_id: document.getElementById("cfg_api_key_id").value,
-            private_key_pem: document.getElementById("cfg_private_key_pem").value,
+            mode: m,
+            api_key_id: keyInput?.value || "",
+            private_key_pem: pemInput?.value || "",
+            save_if_valid: true,
           }),
         });
         const j = await r.json();
         const ms = Math.round(performance.now() - t0);
         if (j.ok) {
-          setInlineNotice(box, "ok", tr(`Conexión ${j.mode.toUpperCase()} exitosa · Saldo: $${Number(j.balance || 0).toFixed(2)} · Latencia: ${ms}ms`, `${j.mode.toUpperCase()} connection succeeded · Balance: $${Number(j.balance || 0).toFixed(2)} · Latency: ${ms}ms`));
+          if (pemInput) pemInput.value = "";
+          if (j.credentials) updateCredentialsUi(j.credentials, j.has_api_keys);
+          const savedTag = j.saved ? tr(" · Guardada permanentemente ✓", " · Saved permanently ✓") : tr(" · Guardada ✓", " · Saved ✓");
+          setInlineNotice(
+            box,
+            "ok",
+            tr(
+              `Conexión ${m.toUpperCase()} exitosa · Saldo: $${Number(j.balance || 0).toFixed(2)} · ${ms}ms${savedTag}`,
+              `${m.toUpperCase()} connection succeeded · Balance: $${Number(j.balance || 0).toFixed(2)} · ${ms}ms${savedTag}`
+            )
+          );
+          showToast(
+            tr(`API ${m.toUpperCase()} verificada y guardada ($${Number(j.balance || 0).toFixed(2)}).`, `${m.toUpperCase()} API verified and saved ($${Number(j.balance || 0).toFixed(2)}).`),
+            "ok"
+          );
         } else {
           setInlineNotice(box, "err", j.error || tr("Conexión rechazada", "Connection rejected"));
         }
       } catch {
         setInlineNotice(box, "err", tr("Error de red probando conexión.", "Network error testing connection."));
       } finally {
-        btn.disabled = false;
-        btn.textContent = tr("Probar Conexión", "Test Connection");
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = isLive ? tr("Probar y Guardar LIVE", "Test & Save LIVE") : tr("Probar y Guardar DEMO", "Test & Save DEMO");
+        }
       }
     }
 
@@ -5738,6 +6331,9 @@
         const j = await r.json();
         STATE.live = j;
         if (j.mode) STATE.mode = j.mode;
+        if (j.credentials || j.has_api_keys !== undefined) {
+          updateCredentialsUi(j.credentials || STATE.credentials, j.has_api_keys);
+        }
         STATE.strategyMode = j.strategy_mode || STATE.strategyMode;
         STATE.probModel = j.prob_model || STATE.probModel;
         if (j.active_capital_tier) {

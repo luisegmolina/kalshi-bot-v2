@@ -34,6 +34,10 @@ export interface BotConfig {
   mode: "demo" | "live";
   api_key_id: string;
   private_key_pem: string;
+  demo_api_key_id: string;
+  demo_private_key_pem: string;
+  live_api_key_id: string;
+  live_private_key_pem: string;
   series_ticker: string;
   strategy_mode: string;
   side: "yes" | "no";
@@ -199,6 +203,10 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   mode: "demo",
   api_key_id: "",
   private_key_pem: "",
+  demo_api_key_id: "",
+  demo_private_key_pem: "",
+  live_api_key_id: "",
+  live_private_key_pem: "",
   series_ticker: "KXBTC15M",
   strategy_mode: "ai_quant_hybrid",
   side: "no",
@@ -717,7 +725,10 @@ export function getPersistenceDiagnostics(): PersistenceDiagnostics {
   );
   let configuredKeysCount = 0;
   for (const c of configsMap.values()) {
-    if ((c.api_key_id || "").trim() && decryptSecret(String(c.private_key_pem || "")).trim()) {
+    const hasActive = Boolean((c.api_key_id || "").trim() && decryptSecret(String(c.private_key_pem || "")).trim());
+    const hasDemo = Boolean((c.demo_api_key_id || "").trim() && decryptSecret(String(c.demo_private_key_pem || "")).trim());
+    const hasLive = Boolean((c.live_api_key_id || "").trim() && decryptSecret(String(c.live_private_key_pem || "")).trim());
+    if (hasActive || hasDemo || hasLive) {
       configuredKeysCount++;
     }
   }
@@ -1016,34 +1027,170 @@ export function disableUserTotp(userId: number): boolean {
   return true;
 }
 
-// ================= CONFIG PER USER =================
+// ================= CONFIG PER USER (DUAL DEMO + LIVE CREDENTIALS) =================
 
-export function getConfig(userId = 1): BotConfig {
-  const uid = Number(userId);
-  let cfg = configsMap.get(uid);
-  if (!cfg) {
-    cfg = { user_id: uid, ...DEFAULT_CONFIG };
-    configsMap.set(uid, cfg);
+export interface DualCredentialsSummary {
+  active_mode: "demo" | "live";
+  active_configured: boolean;
+  demo_configured: boolean;
+  live_configured: boolean;
+  demo_api_key_id: string;
+  live_api_key_id: string;
+  demo_key_masked: string;
+  live_key_masked: string;
+}
+
+function maskKeyId(rawKey: string): string {
+  const k = String(rawKey || "").trim();
+  if (!k) return "";
+  if (k.length <= 10) return `${k.slice(0, 3)}•••${k.slice(-2)}`;
+  return `${k.slice(0, 6)}••••${k.slice(-4)}`;
+}
+
+/**
+ * Ensures legacy single-slot (`api_key_id` / `private_key_pem`) configs auto-populate
+ * their corresponding `demo_*` or `live_*` slot without losing either environment's credentials,
+ * and projects the active `mode` credentials onto `api_key_id` / `private_key_pem` (encrypted at rest).
+ */
+function hydrateStoredDualCredentialSlots(cfg: BotConfig): BotConfig {
+  const mode: "demo" | "live" = cfg.mode === "live" ? "live" : "demo";
+  let demoId = String(cfg.demo_api_key_id || "").trim();
+  let demoPemEnc = String(cfg.demo_private_key_pem || "").trim();
+  let liveId = String(cfg.live_api_key_id || "").trim();
+  let livePemEnc = String(cfg.live_private_key_pem || "").trim();
+
+  const legacyId = String(cfg.api_key_id || "").trim();
+  const legacyPemEnc = String(cfg.private_key_pem || "").trim();
+
+  if (legacyId && legacyPemEnc) {
+    if (mode === "demo" && (!demoId || !demoPemEnc)) {
+      demoId = demoId || legacyId;
+      demoPemEnc = demoPemEnc || legacyPemEnc;
+    } else if (mode === "live" && (!liveId || !livePemEnc)) {
+      liveId = liveId || legacyId;
+      livePemEnc = livePemEnc || legacyPemEnc;
+    }
   }
-  const primarySeries = String(cfg.series_ticker || DEFAULT_CONFIG.series_ticker || "KXBTC15M").toUpperCase();
+
+  if (demoPemEnc && !demoPemEnc.startsWith("enc::")) demoPemEnc = encryptSecret(demoPemEnc);
+  if (livePemEnc && !livePemEnc.startsWith("enc::")) livePemEnc = encryptSecret(livePemEnc);
+
+  const activeId = mode === "live" ? liveId : demoId;
+  const activePemEnc = mode === "live" ? livePemEnc : demoPemEnc;
+
   return {
     ...DEFAULT_CONFIG,
     ...cfg,
-    user_id: uid,
-    enabled_series: normalizeEnabledSeries(cfg.enabled_series ?? DEFAULT_ENABLED_15M_SERIES, primarySeries),
-    private_key_pem: decryptSecret(String(cfg.private_key_pem || "")),
+    mode,
+    demo_api_key_id: demoId,
+    demo_private_key_pem: demoPemEnc,
+    live_api_key_id: liveId,
+    live_private_key_pem: livePemEnc,
+    api_key_id: activeId,
+    private_key_pem: activePemEnc,
   };
 }
 
-export function saveConfig(updates: Partial<BotConfig>, userId = 1): void {
+export function getConfig(userId = 1): BotConfig {
   const uid = Number(userId);
-  const existing = configsMap.get(uid) || { user_id: uid, ...DEFAULT_CONFIG };
+  let stored = configsMap.get(uid);
+  if (!stored) {
+    stored = { user_id: uid, ...DEFAULT_CONFIG };
+    configsMap.set(uid, stored);
+  }
+  const normalized = hydrateStoredDualCredentialSlots(stored);
+  // Keep migrated dual slots cached in memory so subsequent mode switches never lose legacy keys
+  if (
+    stored.demo_api_key_id !== normalized.demo_api_key_id ||
+    stored.demo_private_key_pem !== normalized.demo_private_key_pem ||
+    stored.live_api_key_id !== normalized.live_api_key_id ||
+    stored.live_private_key_pem !== normalized.live_private_key_pem ||
+    stored.api_key_id !== normalized.api_key_id ||
+    stored.private_key_pem !== normalized.private_key_pem
+  ) {
+    configsMap.set(uid, normalized);
+  }
+  const demoPem = decryptSecret(String(normalized.demo_private_key_pem || ""));
+  const livePem = decryptSecret(String(normalized.live_private_key_pem || ""));
+  const activeMode: "demo" | "live" = normalized.mode === "live" ? "live" : "demo";
+  const activeKeyId = activeMode === "live" ? normalized.live_api_key_id : normalized.demo_api_key_id;
+  const activePem = activeMode === "live" ? livePem : demoPem;
+  const primarySeries = String(normalized.series_ticker || DEFAULT_CONFIG.series_ticker || "KXBTC15M").toUpperCase();
+
+  return {
+    ...DEFAULT_CONFIG,
+    ...normalized,
+    user_id: uid,
+    mode: activeMode,
+    enabled_series: normalizeEnabledSeries(normalized.enabled_series ?? DEFAULT_ENABLED_15M_SERIES, primarySeries),
+    demo_api_key_id: normalized.demo_api_key_id,
+    demo_private_key_pem: demoPem,
+    live_api_key_id: normalized.live_api_key_id,
+    live_private_key_pem: livePem,
+    api_key_id: activeKeyId,
+    private_key_pem: activePem,
+  };
+}
+
+export function getCredentialsSummary(userOrCfg: number | BotConfig = 1): DualCredentialsSummary {
+  const cfg = typeof userOrCfg === "number" ? getConfig(userOrCfg) : userOrCfg;
+  const activeMode: "demo" | "live" = cfg.mode === "live" ? "live" : "demo";
+  const demoId = String(cfg.demo_api_key_id || "").trim();
+  const demoPem = String(cfg.demo_private_key_pem || "").trim();
+  const liveId = String(cfg.live_api_key_id || "").trim();
+  const livePem = String(cfg.live_private_key_pem || "").trim();
+  const demoConfigured = Boolean(demoId && demoPem);
+  const liveConfigured = Boolean(liveId && livePem);
+  const activeConfigured = activeMode === "live" ? liveConfigured : demoConfigured;
+
+  return {
+    active_mode: activeMode,
+    active_configured: activeConfigured,
+    demo_configured: demoConfigured,
+    live_configured: liveConfigured,
+    demo_api_key_id: demoId,
+    live_api_key_id: liveId,
+    demo_key_masked: maskKeyId(demoId),
+    live_key_masked: maskKeyId(liveId),
+  };
+}
+
+export interface SaveConfigOptions {
+  clearDemoKeys?: boolean;
+  clearLiveKeys?: boolean;
+}
+
+export function saveConfig(
+  updates: Partial<BotConfig>,
+  userId = 1,
+  options?: SaveConfigOptions
+): void {
+  const uid = Number(userId);
+  const rawExisting = configsMap.get(uid) || { user_id: uid, ...DEFAULT_CONFIG };
+  const existing = hydrateStoredDualCredentialSlots(rawExisting);
   const allowed = new Set(Object.keys(DEFAULT_CONFIG));
-  const next: BotConfig = { ...existing };
+  const next: BotConfig = { ...existing, user_id: uid };
+
+  const hasExplicitDualFields =
+    updates.demo_api_key_id !== undefined ||
+    updates.demo_private_key_pem !== undefined ||
+    updates.live_api_key_id !== undefined ||
+    updates.live_private_key_pem !== undefined;
+
   for (const [k, v] of Object.entries(updates)) {
     if (!allowed.has(k) || v === undefined) continue;
-    if (k === "private_key_pem" && v) {
-      (next as any)[k] = encryptSecret(String(v));
+    if (
+      k === "api_key_id" ||
+      k === "private_key_pem" ||
+      k === "demo_api_key_id" ||
+      k === "demo_private_key_pem" ||
+      k === "live_api_key_id" ||
+      k === "live_private_key_pem"
+    ) {
+      continue;
+    }
+    if (k === "mode") {
+      next.mode = v === "live" ? "live" : "demo";
     } else if (k === "enabled_series") {
       const fb = String(updates.series_ticker || next.series_ticker || "KXBTC15M").toUpperCase();
       next.enabled_series = normalizeEnabledSeries(v, fb);
@@ -1051,6 +1198,74 @@ export function saveConfig(updates: Partial<BotConfig>, userId = 1): void {
       (next as any)[k] = v;
     }
   }
+
+  // 1. Apply explicit DEMO slot updates (preserving stored credentials when inputs are blank unless clearDemoKeys is true)
+  if (options?.clearDemoKeys) {
+    next.demo_api_key_id = "";
+    next.demo_private_key_pem = "";
+  } else {
+    if (updates.demo_api_key_id !== undefined) {
+      const trimmedDemoId = String(updates.demo_api_key_id).trim();
+      if (trimmedDemoId) next.demo_api_key_id = trimmedDemoId;
+    }
+    if (updates.demo_private_key_pem !== undefined) {
+      const trimmedDemoPem = String(updates.demo_private_key_pem).trim();
+      if (trimmedDemoPem) next.demo_private_key_pem = encryptSecret(trimmedDemoPem);
+    }
+  }
+
+  // 2. Apply explicit LIVE slot updates (preserving stored credentials when inputs are blank unless clearLiveKeys is true)
+  if (options?.clearLiveKeys) {
+    next.live_api_key_id = "";
+    next.live_private_key_pem = "";
+  } else {
+    if (updates.live_api_key_id !== undefined) {
+      const trimmedLiveId = String(updates.live_api_key_id).trim();
+      if (trimmedLiveId) next.live_api_key_id = trimmedLiveId;
+    }
+    if (updates.live_private_key_pem !== undefined) {
+      const trimmedLivePem = String(updates.live_private_key_pem).trim();
+      if (trimmedLivePem) next.live_private_key_pem = encryptSecret(trimmedLivePem);
+    }
+  }
+
+  // 3. Backward-compatible single-slot updates (`api_key_id` / `private_key_pem`) route into `next.mode`'s slot
+  //    ONLY when explicit dual fields were not supplied, so switching mode never overwrites the other environment!
+  if (!hasExplicitDualFields && (updates.api_key_id !== undefined || updates.private_key_pem !== undefined)) {
+    const legacyId = updates.api_key_id !== undefined ? String(updates.api_key_id).trim() : "";
+    const legacyPem = updates.private_key_pem !== undefined ? String(updates.private_key_pem).trim() : "";
+    // Guard: if `mode` also changed in this same call and caller merely echoed old `current.api_key_id` / `current.private_key_pem`,
+    // do NOT copy the previous mode's credentials into the new mode's slot!
+    const prevActiveId = existing.mode === "live" ? existing.live_api_key_id : existing.demo_api_key_id;
+    const prevActivePemPlain = decryptSecret(
+      existing.mode === "live" ? existing.live_private_key_pem : existing.demo_private_key_pem
+    );
+    const echoedFromPreviousMode =
+      existing.mode !== next.mode &&
+      Boolean(prevActiveId) &&
+      legacyId === prevActiveId &&
+      (!legacyPem || legacyPem === prevActivePemPlain);
+
+    if (!echoedFromPreviousMode) {
+      if (next.mode === "live") {
+        if (legacyId) next.live_api_key_id = legacyId;
+        if (legacyPem) next.live_private_key_pem = encryptSecret(legacyPem);
+      } else {
+        if (legacyId) next.demo_api_key_id = legacyId;
+        if (legacyPem) next.demo_private_key_pem = encryptSecret(legacyPem);
+      }
+    }
+  }
+
+  // 4. Always project active mode's credentials onto `api_key_id` & `private_key_pem`
+  if (next.mode === "live") {
+    next.api_key_id = next.live_api_key_id;
+    next.private_key_pem = next.live_private_key_pem;
+  } else {
+    next.api_key_id = next.demo_api_key_id;
+    next.private_key_pem = next.demo_private_key_pem;
+  }
+
   configsMap.set(uid, next);
   schedulePersist(true, true);
 }

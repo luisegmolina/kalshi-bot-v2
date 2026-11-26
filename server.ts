@@ -25,6 +25,7 @@ import {
   getAnalyticsSummary,
   getAuditLogs,
   getConfig,
+  getCredentialsSummary,
   getCustomPresetById,
   getFilteredLogs,
   getLocalDateInfo,
@@ -374,6 +375,15 @@ function hasApiKeys(cfg: BotConfig): boolean {
   return Boolean((cfg.api_key_id || "").trim() && (cfg.private_key_pem || "").trim());
 }
 
+function sanitizeConfigForClient(cfg: BotConfig): BotConfig {
+  return {
+    ...cfg,
+    private_key_pem: (cfg.private_key_pem || "").trim() ? "[ENCRYPTED]" : "",
+    demo_private_key_pem: (cfg.demo_private_key_pem || "").trim() ? "[ENCRYPTED]" : "",
+    live_private_key_pem: (cfg.live_private_key_pem || "").trim() ? "[ENCRYPTED]" : "",
+  };
+}
+
 function signSession(userId: number): string {
   const uidStr = String(Math.trunc(userId));
   const exp = String(Math.trunc(Date.now() / 1000) + 60 * 60 * 24 * 14);
@@ -441,6 +451,7 @@ function buildUserTelemetryContextSnapshot(userId: number | null): Record<string
     const rawClient = (b as any).client as KalshiClient | null | undefined;
     return {
       mode: cfg.mode,
+      credentials: getCredentialsSummary(cfg),
       running: b.running,
       close_only: Boolean(b.closeOnly),
       schedule_paused: Boolean(b.schedulePaused),
@@ -745,22 +756,32 @@ const AUTH_I18N_SCRIPT = `<script>
 (function(){
   const D={
     "Iniciar Sesión":"Sign In","Crear Cuenta":"Create Account","Entrar al Panel":"Enter Dashboard","Registrarme":"Sign Up",
+    "Verificación 2FA":"2FA Verification","Verificar Código":"Verify Code","← Cambiar cuenta":"← Switch account",
     "¿No tienes cuenta? Regístrate":"Don't have an account? Sign up","¿Ya tienes cuenta? Inicia sesión":"Already have an account? Sign in",
     "Kalshi Quant Pro · Plataforma de Trading":"Kalshi Quant Pro · Trading Platform",
     "Correo o usuario":"Email or username","Contraseña":"Password","Contraseña (mín. 8 caracteres)":"Password (min. 8 chars)",
     "Credenciales incorrectas.":"Invalid credentials.",
+    "Código 2FA inválido o expirado.":"Invalid or expired 2FA code.",
     "Cuenta suspendida. Contacta al administrador.":"Account suspended. Contact administrator.",
     "Demasiados intentos fallidos. Espera 15 minutos.":"Too many failed attempts. Wait 15 minutes.",
     "Demasiados registros desde esta red. Espera 15 minutos.":"Too many signups from this network. Wait 15 minutes.",
     "Ese correo ya está registrado o la contraseña es muy corta.":"Email already registered or password too short.",
+    "Las cookies parecen bloqueadas en este navegador. Abre el enlace directamente en Chrome o Safari para iniciar sesión.":"Cookies appear blocked in this browser. Open this link directly in Chrome or Safari to sign in.",
+    "Ingresa el código de 6 dígitos de tu app Authenticator para":"Enter the 6-digit code from your Authenticator app for",
     "Ver":"Show","Ocultar":"Hide",
     "⚠️ USE BAJO SU PROPIO RIESGO:":"⚠️ USE AT YOUR OWN RISK:",
     "No nos hacemos responsables por el uso de esta web, fallos técnicos ni pérdidas financieras derivadas de su operación.":"We are not responsible for the use of this site, technical failures, or financial losses from trading."
   };
   const origT=new WeakMap(), origP=new WeakMap();
+  const origTitle=document.title;
   let lang="es";try{const v=(localStorage.getItem("kalshi_lang")||"").toLowerCase();if(v==="en"||v==="es")lang=v;else{const m=document.cookie.match(/(?:^|;\\s*)kalshi_lang=(en|es)\\b/i);if(m)lang=m[1].toLowerCase();}}catch(_){}
   function apply(){
     document.documentElement.lang=lang;
+    if(lang==="en"){
+      document.title=origTitle.replace("Iniciar Sesión","Sign In").replace("Crear Cuenta","Create Account").replace("Verificación 2FA","2FA Verification");
+    }else{
+      document.title=origTitle;
+    }
     const btn=document.getElementById("authLangBtn");
     if(btn) btn.textContent=lang==="en"?"🌐 ES":"🌐 EN";
     const pwBtn=document.getElementById("togglePwBtn"), pwInp=document.getElementById("authPasswordInput");
@@ -773,7 +794,12 @@ const AUTH_I18N_SCRIPT = `<script>
       if(!t) continue;
       if(!origT.has(n)) origT.set(n,n.nodeValue);
       const es=origT.get(n);
-      n.nodeValue=(lang==="en"&&D[es.trim()])?es.replace(es.trim(),D[es.trim()]):es;
+      let out=es;
+      if(lang==="en"){
+        if(D[es.trim()]) out=es.replace(es.trim(),D[es.trim()]);
+        else if(es.includes("Ingresa el código de 6 dígitos de tu app Authenticator para")) out=es.replace("Ingresa el código de 6 dígitos de tu app Authenticator para","Enter the 6-digit code from your Authenticator app for");
+      }
+      n.nodeValue=out;
     }
     document.querySelectorAll("input[placeholder]").forEach(el=>{
       if(!origP.has(el)) origP.set(el,el.placeholder);
@@ -809,17 +835,88 @@ const ADMIN_I18N_SCRIPT = `<script>
     "Confirmar Eliminación":"Confirm Deletion","Cancelar":"Cancel","Eliminar definitivamente":"Delete permanently",
     "¿Eliminar definitivamente a este usuario y todos sus datos?":"Permanently delete this user and all their data?",
     "cliente@correo.com":"client@email.com","Mínimo 8 caracteres":"Min. 8 characters","Buscar email, acción o IP...":"Search email, action or IP...",
-    "Nueva contraseña (mín. 8)":"New password (min. 8)","Usuario creado correctamente":"User created successfully","Suscripción actualizada":"Subscription updated","Estado de cuenta actualizado":"Account status updated","Bot detenido":"Bot stopped","Contraseña actualizada correctamente":"Password updated successfully","Usuario eliminado definitivamente":"User permanently deleted"
+    "Nueva contraseña (mín. 8)":"New password (min. 8)",
+    "Usuario creado correctamente":"User created successfully",
+    "No se pudo crear (email duplicado o clave corta)":"Could not create user (duplicate email or short password)",
+    "Suscripción actualizada":"Subscription updated",
+    "Estado de cuenta actualizado":"Account status updated",
+    "Bot detenido":"Bot stopped",
+    "Usuario no encontrado":"User not found",
+    "Contraseña actualizada correctamente":"Password updated successfully",
+    "La contraseña debe tener mínimo 8 caracteres":"Password must be at least 8 characters",
+    "No se puede eliminar esta cuenta":"Cannot delete this account",
+    "Usuario eliminado definitivamente":"User permanently deleted",
+    "No se pudo eliminar el usuario":"Could not delete user",
+    "Monitor de Cuota Gemini IA & Alerta Automática al Admin":"Gemini AI Quota Monitor & Auto Admin Alert",
+    "CARGANDO...":"LOADING...",
+    "Monitorea en vivo RPM, peticiones diarias (RPD), tokens, gasto estimado USD y dispara alerta inmediata (ntfy + Web Push PWA) al Admin en cuanto la cuota de Gemini se agote (429 / tope mensual).":"Monitors live RPM, daily requests (RPD), tokens, estimated USD spend, and triggers an instant alert (ntfy + PWA Web Push) to Admin if Gemini quota is exhausted (429 / monthly cap).",
+    "🔍 Verificar Cuota en Vivo":"🔍 Verify Live Quota",
+    "🔔 Probar Alerta al Admin":"🔔 Test Admin Alert",
+    "Velocidad Actual (RPM)":"Current Rate (RPM)",
+    "Cuota Diaria Restante":"Remaining Daily Quota",
+    "Presupuesto & Tokens Mes":"Monthly Budget & Tokens",
+    "Modelos & Alertas 429":"Models & 429 Alerts",
+    "Tope RPM (req/min)":"RPM Cap (req/min)",
+    "Cuota Diaria (req/día)":"Daily Quota (req/day)",
+    "Presupuesto Mes (USD)":"Monthly Budget (USD)",
+    "💾 Guardar Topes de Cuota":"💾 Save Quota Caps",
+    "Caja Negra Forense & Retroalimentación IA (Exclusivo Admin)":"Forensic Blackbox & AI Feedback (Admin Only)",
+    "Captura cada clic web, llamada HTTP, orden/error crudo de Kalshi V2, cuota de Gemini y snapshot financiero exacto para diagnóstico instantáneo con IA.":"Captures every web click, HTTP call, raw Kalshi V2 order/error, Gemini quota, and exact financial snapshot for instant AI diagnostics.",
+    "📋 Copiar Último Error + Contexto IA":"📋 Copy Latest Error + AI Context",
+    "📋 Copiar Panorama Completo IA":"📋 Copy Full AI Panorama",
+    "⚖️ Equilibrar Shards Kalshi":"⚖️ Rebalance Kalshi Shards",
+    "Mueve saldo entre Shard #0 (Macro/Índices) y Shard #2 (Cripto 15m)":"Rebalance funds between Shard #0 (Macro/Indices) and Shard #2 (15m Crypto)",
+    "Limpiar":"Clear",
+    "Actualizar":"Refresh",
+    "Eventos Grabados":"Recorded Events",
+    "Errores / Avisos":"Errors / Warnings",
+    "Sin errores recientes":"No recent errors",
+    "Diagnóstico Saldo Kalshi":"Kalshi Balance Diagnostics",
+    "Portafolio / Posiciones":"Portfolio / Positions",
+    "Salud Gemini IA":"Gemini AI Health",
+    "Sin bloqueos 429":"No 429 cooldowns",
+    "Nivel: Todo el Panorama":"Level: Full Panorama",
+    "Solo Errores + Avisos":"Errors + Warnings Only",
+    "Solo Errores Críticos":"Critical Errors Only",
+    "Solo Acciones Ejecutadas":"Executed Actions Only",
+    "Fuente: Todas las Capas":"Source: All Layers",
+    "Clics & Errores Web UI":"Web UI Clicks & Errors",
+    "Rutas Backend HTTP":"Backend HTTP Routes",
+    "Kalshi API V2 (Wire)":"Kalshi API V2 (Wire)",
+    "Gemini IA (Modelos/429)":"Gemini AI (Models/429)",
+    "Motor Bot Autónomo":"Autonomous Bot Engine",
+    "Filtrar por ticker, 429, insufficient_balance, orden...":"Filter by ticker, 429, insufficient_balance, order...",
+    "Hora":"Time","Capa":"Layer","Estado":"Status","Acción / Ruta":"Action / Route","Resultado / Resumen":"Result / Summary","Inspección IA":"AI Inspect",
+    "Cargando telemetría forense en vivo...":"Loading live forensic telemetry..."
   };
-  const origT=new WeakMap(), origP=new WeakMap();
-  let lang="es";try{const v=(localStorage.getItem("kalshi_lang")||"").toLowerCase();if(v==="en"||v==="es")lang=v;else{const m=document.cookie.match(/(?:^|;\\s*)kalshi_lang=(en|es)\\b/i);if(m)lang=m[1].toLowerCase();}}catch(_){}
+  const DYNAMIC_IDS=new Set([
+    "gemQuotaBadge","gemQuotaAlertBanner","gemRpmPct","gemRpmVal","gemCacheStat","gemDailyRemPct","gemDailyVal","gemDailySub",
+    "gemBudgetRemPct","gemBudgetVal","gemTokensSub","gemModelPair","gemLast429","gemLastAlert","btnTeleAutoRefresh",
+    "teleCopyBanner","teleStatTotal","teleStatSources","teleStatErrors","teleStatLastErr","teleStatBalance","teleStatPortfolio",
+    "teleStatGemini","teleStatCooldowns"
+  ]);
+  const origT=new WeakMap(), origP=new WeakMap(), origTitleAttr=new WeakMap();
+  const origDocTitle=document.title;
+  let lang=window._adminLang||"es";
+  function isInsideDynamic(el){
+    let cur=el;
+    while(cur && cur!==document.body){
+      if(cur.id && (DYNAMIC_IDS.has(cur.id) || cur.id==="teleEventsTbody")) return true;
+      cur=cur.parentElement;
+    }
+    return false;
+  }
   function apply(){
+    window._adminLang=lang;
+    document.documentElement.lang=lang;
+    document.title=lang==="en"?origDocTitle.replace("Super Admin & Auditoría","Super Admin & Audit"):origDocTitle;
     const btn=document.getElementById("adminLangBtn");
     if(btn) btn.textContent=lang==="en"?"ES":"EN";
     const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
     let n;
     while((n=w.nextNode())){
-      if(n.parentElement && (n.parentElement.tagName==="SCRIPT"||n.parentElement.id==="adminLangBtn")) continue;
+      const p=n.parentElement;
+      if(!p || p.tagName==="SCRIPT" || p.tagName==="STYLE" || p.id==="adminLangBtn" || isInsideDynamic(p)) continue;
       const t=(n.nodeValue||"").trim();
       if(!t) continue;
       if(!origT.has(n)) origT.set(n,n.nodeValue);
@@ -836,9 +933,18 @@ const ADMIN_I18N_SCRIPT = `<script>
       const es=origP.get(el);
       el.placeholder=(lang==="en"&&D[es])?D[es]:es;
     });
+    document.querySelectorAll("[title]").forEach(el=>{
+      if(isInsideDynamic(el)) return;
+      if(!origTitleAttr.has(el)) origTitleAttr.set(el,el.getAttribute("title")||"");
+      const es=origTitleAttr.get(el);
+      el.setAttribute("title",(lang==="en"&&D[es])?D[es]:es);
+    });
+    if(typeof window._refreshAdminDynamicLang==="function") window._refreshAdminDynamicLang();
   }
+  window._applyAdminI18n=apply;
   window._toggleAdminLang=function(){
     lang=lang==="en"?"es":"en";
+    window._adminLang=lang;
     try{localStorage.setItem("kalshi_lang",lang);}catch(_){}
     document.cookie="kalshi_lang="+lang+"; path=/; max-age=31536000; samesite=lax";
     apply();
@@ -1407,11 +1513,25 @@ app.get("/admin", (req, res) => {
     })();
 
     // ================= ADMIN FORENSIC TELEMETRY & AI EXPORT =================
+    window._adminLang = "es";
+    try {
+      const savedL = (localStorage.getItem("kalshi_lang") || "").toLowerCase();
+      if (savedL === "en" || savedL === "es") window._adminLang = savedL;
+      else {
+        const cm = document.cookie.match(/(?:^|;\s*)kalshi_lang=(en|es)\b/i);
+        if (cm) window._adminLang = cm[1].toLowerCase();
+      }
+    } catch {}
+    function _adminTr(es, en) {
+      return window._adminLang === "en" ? en : es;
+    }
+
     let _teleTimer = null;
     let _teleAutoOn = true;
     let _teleDebounce = null;
     let _teleExpandedIds = new Set();
     let _teleLastRows = [];
+    let _teleLastPayload = null;
 
     function escTele(s) {
       return String(s ?? "")
@@ -1475,7 +1595,7 @@ app.get("/admin", (req, res) => {
       const tbody = document.getElementById("teleEventsTbody");
       if (!tbody) return;
       if (!Array.isArray(rows) || !rows.length) {
-        tbody.innerHTML = '<tr><td colspan="6" class="py-8 text-center text-slate-500">Sin eventos que coincidan con este filtro. Ejecuta cualquier acción en la web y aparecerá aquí al instante.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6" class="py-8 text-center text-slate-500">' + escTele(_adminTr("Sin eventos que coincidan con este filtro. Ejecuta cualquier acción en la web y aparecerá aquí al instante.", "No events match this filter. Perform any action on the web app and it will appear here instantly.")) + "</td></tr>";
         return;
       }
       const srcBadgeMap = {
@@ -1503,8 +1623,8 @@ app.get("/admin", (req, res) => {
           '<td class="py-2 pr-2 font-mono text-[11px] text-white max-w-[200px] truncate" title="' + escTele(r.action + (r.target ? " · " + r.target : "")) + '">' + escTele(r.action) + (r.target ? ' <span class="text-sky-300">(' + escTele(r.target) + ")</span>" : "") + "</td>" +
           '<td class="py-2 pr-2 text-[11px] ' + (isErr ? "text-rose-200 font-medium" : "text-slate-300") + ' max-w-[280px] truncate" title="' + escTele(r.summary) + '">' + escTele(r.summary) + "</td>" +
           '<td class="py-2 pr-2.5 text-right whitespace-nowrap" onclick="event.stopPropagation()">' +
-            '<button type="button" onclick="toggleTeleDetail(' + r.id + ')" class="px-2 py-1 rounded bg-white/[0.05] hover:bg-white/[0.12] border border-white/10 text-[10px] font-mono text-slate-200 cursor-pointer mr-1">' + (expanded ? "Ocultar" : "Ver JSON") + "</button>" +
-            '<button type="button" onclick="copySingleEventAi(' + r.id + ')" class="px-2 py-1 rounded bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/35 text-[10px] font-bold text-sky-200 cursor-pointer">Copiar IA</button>' +
+            '<button type="button" onclick="toggleTeleDetail(' + r.id + ')" class="px-2 py-1 rounded bg-white/[0.05] hover:bg-white/[0.12] border border-white/10 text-[10px] font-mono text-slate-200 cursor-pointer mr-1">' + (expanded ? _adminTr("Ocultar", "Hide") : _adminTr("Ver JSON", "View JSON")) + "</button>" +
+            '<button type="button" onclick="copySingleEventAi(' + r.id + ')" class="px-2 py-1 rounded bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/35 text-[10px] font-bold text-sky-200 cursor-pointer">' + _adminTr("Copiar IA", "Copy AI") + "</button>" +
           "</td></tr>";
 
         if (!expanded) return mainRow;
@@ -1526,11 +1646,46 @@ app.get("/admin", (req, res) => {
           context: r.context ?? null,
         }, null, 2);
         return mainRow + '<tr class="border-b border-sky-500/30 bg-[#04070e]"><td colspan="6" class="p-3">' +
-          '<div class="flex items-center justify-between mb-1.5"><span class="font-mono text-[10px] uppercase text-sky-300 font-bold">Panorama Completo del Evento #' + r.id + ' (Entrada · Respuesta · Error Crudo · Contexto Saldo/Bot)</span>' +
-          '<button type="button" onclick="copySingleEventAi(' + r.id + ')" class="px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-[11px] font-bold text-emerald-200 cursor-pointer">📋 Copiar Evento + Contexto alrededor para IA</button></div>' +
+          '<div class="flex items-center justify-between mb-1.5"><span class="font-mono text-[10px] uppercase text-sky-300 font-bold">' + _adminTr("Panorama Completo del Evento #", "Full Event Panorama #") + r.id + " " + _adminTr("(Entrada · Respuesta · Error Crudo · Contexto Saldo/Bot)", "(Input · Response · Raw Error · Bot/Balance Context)") + "</span>" +
+          '<button type="button" onclick="copySingleEventAi(' + r.id + ')" class="px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-[11px] font-bold text-emerald-200 cursor-pointer">' + _adminTr("📋 Copiar Evento + Contexto alrededor para IA", "📋 Copy Event + Surrounding Context for AI") + "</button></div>" +
           '<pre class="text-[11px] font-mono text-slate-200 overflow-x-auto max-h-72 p-2.5 rounded bg-[#080d19] border border-white/10 whitespace-pre-wrap break-words">' + escTele(fullJson) + "</pre>" +
           "</td></tr>";
       }).join("");
+    }
+
+    function renderTelemetrySummaryCards(j) {
+      if (!j) return;
+      const st = j.stats || {};
+      const sys = j.system || {};
+      const acct = sys.admin_account_state || {};
+      const balDet = acct.kalshi_balance_details || null;
+      const gem = sys.gemini_health || {};
+
+      document.getElementById("teleStatTotal").textContent = String(st.total ?? 0);
+      const bs = st.by_source || {};
+      document.getElementById("teleStatSources").textContent =
+        "UI:" + (bs.web_ui?.total || 0) + " · API:" + (bs.api_http?.total || 0) + " · Kalshi:" + (bs.kalshi_api?.total || 0) + " · " + _adminTr("IA:", "AI:") + (bs.gemini_ai?.total || 0);
+      document.getElementById("teleStatErrors").textContent = (st.errors ?? 0) + " err / " + (st.warnings ?? 0) + " warn";
+      document.getElementById("teleStatLastErr").textContent = st.last_error
+        ? "#" + st.last_error.id + " " + st.last_error.action + ": " + st.last_error.summary
+        : _adminTr("Sin errores registrados", "No errors recorded");
+
+      const freeUsd = balDet?.balance_usd != null ? "$" + Number(balDet.balance_usd).toFixed(2) : (acct.balance_cached_usd != null ? "$" + Number(acct.balance_cached_usd).toFixed(2) : "--");
+      const shardsArr = Array.isArray(balDet?.shards) ? balDet.shards.filter((s) => Number(s.balance_usd || 0) > 0.005) : [];
+      const shardsTxt = shardsArr.length
+        ? shardsArr.map((s) => "S#" + s.exchange_index + ":$" + Number(s.balance_usd).toFixed(2)).join(" · ")
+        : (balDet?.portfolio_value_usd != null ? _adminTr("Portafolio $", "Portfolio $") + Number(balDet.portfolio_value_usd).toFixed(2) : _adminTr("Modo ", "Mode ") + String(acct.mode || "--").toUpperCase());
+      const openCnt = Array.isArray(acct.open_positions) ? acct.open_positions.length : 0;
+      document.getElementById("teleStatBalance").textContent = "Total: " + freeUsd;
+      document.getElementById("teleStatPortfolio").textContent = shardsTxt + " · Pos:" + openCnt;
+
+      document.getElementById("teleStatGemini").textContent = gem.api_key_configured ? (gem.primary_model || _adminTr("Activo", "Active")) : _adminTr("Sin API Key", "No API Key");
+      const cdKeys = Object.entries(gem.cooldowns_remaining_sec || {});
+      document.getElementById("teleStatCooldowns").textContent = cdKeys.length
+        ? "Cooldown: " + cdKeys.map(([m, s]) => m + " (" + s + "s)").join(", ")
+        : _adminTr("Modelos listos (0 bloqueos)", "Models ready (0 cooldowns)");
+
+      renderGeminiQuotaAdmin(gem);
     }
 
     async function loadTelemetryEvents() {
@@ -1542,40 +1697,10 @@ app.get("/admin", (req, res) => {
         const r = await fetch("/api/admin/telemetry?" + qs);
         const j = await r.json();
         if (!j.ok) return;
+        _teleLastPayload = j;
         _teleLastRows = j.events || [];
         renderTeleTable(_teleLastRows);
-
-        const st = j.stats || {};
-        const sys = j.system || {};
-        const acct = sys.admin_account_state || {};
-        const balDet = acct.kalshi_balance_details || null;
-        const gem = sys.gemini_health || {};
-
-        document.getElementById("teleStatTotal").textContent = String(st.total ?? 0);
-        const bs = st.by_source || {};
-        document.getElementById("teleStatSources").textContent =
-          "UI:" + (bs.web_ui?.total || 0) + " · API:" + (bs.api_http?.total || 0) + " · Kalshi:" + (bs.kalshi_api?.total || 0) + " · IA:" + (bs.gemini_ai?.total || 0);
-        document.getElementById("teleStatErrors").textContent = (st.errors ?? 0) + " err / " + (st.warnings ?? 0) + " warn";
-        document.getElementById("teleStatLastErr").textContent = st.last_error
-          ? "#" + st.last_error.id + " " + st.last_error.action + ": " + st.last_error.summary
-          : "Sin errores registrados";
-
-        const freeUsd = balDet?.balance_usd != null ? "$" + Number(balDet.balance_usd).toFixed(2) : (acct.balance_cached_usd != null ? "$" + Number(acct.balance_cached_usd).toFixed(2) : "--");
-        const shardsArr = Array.isArray(balDet?.shards) ? balDet.shards.filter((s) => Number(s.balance_usd || 0) > 0.005) : [];
-        const shardsTxt = shardsArr.length
-          ? shardsArr.map((s) => "S#" + s.exchange_index + ":$" + Number(s.balance_usd).toFixed(2)).join(" · ")
-          : (balDet?.portfolio_value_usd != null ? "Portafolio $" + Number(balDet.portfolio_value_usd).toFixed(2) : "Modo " + String(acct.mode || "--").toUpperCase());
-        const openCnt = Array.isArray(acct.open_positions) ? acct.open_positions.length : 0;
-        document.getElementById("teleStatBalance").textContent = "Total: " + freeUsd;
-        document.getElementById("teleStatPortfolio").textContent = shardsTxt + " · Pos:" + openCnt;
-
-        document.getElementById("teleStatGemini").textContent = gem.api_key_configured ? (gem.primary_model || "Activo") : "Sin API Key";
-        const cdKeys = Object.entries(gem.cooldowns_remaining_sec || {});
-        document.getElementById("teleStatCooldowns").textContent = cdKeys.length
-          ? "Cooldown: " + cdKeys.map(([m, s]) => m + " (" + s + "s)").join(", ")
-          : "Modelos listos (0 bloqueos)";
-
-        renderGeminiQuotaAdmin(gem);
+        renderTelemetrySummaryCards(j);
       } catch {}
     }
 
@@ -1586,6 +1711,16 @@ app.get("/admin", (req, res) => {
       const dot = document.getElementById("gemQuotaDot");
       const badge = document.getElementById("gemQuotaBadge");
       const alertBar = document.getElementById("gemQuotaAlertBanner");
+
+      const statusTextEnMap = {
+        exhausted: "QUOTA EXHAUSTED (429)",
+        rpm_cooldown: "RPM COOLDOWN",
+        no_key: "NO API KEY",
+        ok: "ACTIVE",
+      };
+      const statusLabel = window._adminLang === "en"
+        ? (statusTextEnMap[st] || q.status_label_es || "ACTIVE")
+        : (q.status_label_es || "ACTIVA");
 
       if (dot && badge) {
         if (st === "exhausted") {
@@ -1601,17 +1736,15 @@ app.get("/admin", (req, res) => {
           dot.className = "h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse";
           badge.className = "px-2.5 py-0.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 text-[10px] font-mono font-bold text-emerald-300";
         }
-        badge.textContent = q.status_label_es || "ACTIVA";
+        badge.textContent = statusLabel;
       }
 
       if (alertBar) {
         if (q.exhausted) {
-          alertBar.textContent =
-            "🚨 ATENCIÓN ADMIN: La cuota de Gemini IA está agotada (" +
-            (q.status_label_es || "429") +
-            "). " +
-            (q.last_429_message || "Revisa tu límite en https://ai.studio/spend.") +
-            " El bot continúa protegiendo y operando con su motor cuantitativo +EV.";
+          alertBar.textContent = _adminTr(
+            "🚨 ATENCIÓN ADMIN: La cuota de Gemini IA está agotada (" + statusLabel + "). " + (q.last_429_message || "Revisa tu límite en https://ai.studio/spend.") + " El bot continúa protegiendo y operando con su motor cuantitativo +EV.",
+            "🚨 ADMIN ALERT: Gemini AI quota is exhausted (" + statusLabel + "). " + (q.last_429_message || "Check your cap at https://ai.studio/spend.") + " The bot continues protecting and trading safely with its +EV quantitative engine."
+          );
           alertBar.classList.remove("hidden");
         } else {
           alertBar.classList.add("hidden");
@@ -1621,7 +1754,7 @@ app.get("/admin", (req, res) => {
       const rpmNow = Number(q.requests_last_minute || 0);
       const rpmLim = Number(q.rpm_limit || 15);
       const rpmPct = Math.min(100, Number(q.rpm_used_pct || 0));
-      document.getElementById("gemRpmPct").textContent = rpmPct + "% usado";
+      document.getElementById("gemRpmPct").textContent = rpmPct + _adminTr("% usado", "% used");
       document.getElementById("gemRpmVal").textContent = rpmNow + " / " + rpmLim + " req/min";
       const rpmBar = document.getElementById("gemRpmBar");
       if (rpmBar) {
@@ -1629,25 +1762,25 @@ app.get("/admin", (req, res) => {
         rpmBar.className = "h-full transition-all duration-300 " + (rpmPct >= 90 ? "bg-rose-400" : rpmPct >= 65 ? "bg-amber-400" : "bg-sky-400");
       }
       document.getElementById("gemCacheStat").textContent =
-        "Ahorro caché hoy: " + Number(q.cache_hits_today || 0) + " llamadas ahorradas";
+        _adminTr("Ahorro caché hoy: ", "Cache savings today: ") + Number(q.cache_hits_today || 0) + _adminTr(" llamadas ahorradas", " calls saved");
 
       const remDaily = Number(q.remaining_daily_requests ?? 1500);
       const remDailyPct = Number(q.remaining_daily_pct ?? 100);
-      document.getElementById("gemDailyRemPct").textContent = remDailyPct + "% libre";
-      document.getElementById("gemDailyVal").textContent = remDaily.toLocaleString() + " req libres";
+      document.getElementById("gemDailyRemPct").textContent = remDailyPct + _adminTr("% libre", "% free");
+      document.getElementById("gemDailyVal").textContent = remDaily.toLocaleString() + _adminTr(" req libres", " req free");
       const dBar = document.getElementById("gemDailyBar");
       if (dBar) {
         dBar.style.width = remDailyPct + "%";
         dBar.className = "h-full transition-all duration-300 " + (remDailyPct <= 10 ? "bg-rose-400" : remDailyPct <= 30 ? "bg-amber-400" : "bg-emerald-400");
       }
       document.getElementById("gemDailySub").textContent =
-        "Usadas hoy: " + Number(q.requests_today || 0) + " / " + Number(q.daily_req_limit || 1500) + " · Mes: " + Number(q.requests_month || 0);
+        _adminTr("Usadas hoy: ", "Used today: ") + Number(q.requests_today || 0) + " / " + Number(q.daily_req_limit || 1500) + _adminTr(" · Mes: ", " · Month: ") + Number(q.requests_month || 0);
 
       const remBud = Number(q.remaining_budget_usd ?? 20);
       const remBudPct = Number(q.remaining_budget_pct ?? 100);
       const usedBud = Number(q.estimated_cost_month_usd || 0);
       const totBud = Number(q.monthly_budget_usd || 20);
-      document.getElementById("gemBudgetRemPct").textContent = remBudPct + "% libre";
+      document.getElementById("gemBudgetRemPct").textContent = remBudPct + _adminTr("% libre", "% free");
       document.getElementById("gemBudgetVal").textContent = "$" + remBud.toFixed(2) + " / $" + totBud.toFixed(2);
       const bBar = document.getElementById("gemBudgetBar");
       if (bBar) {
@@ -1657,16 +1790,16 @@ app.get("/admin", (req, res) => {
       const tokTodayK = (Number(q.tokens_today || 0) / 1000).toFixed(1);
       const tokMonthK = (Number(q.tokens_month || 0) / 1000).toFixed(1);
       document.getElementById("gemTokensSub").textContent =
-        "Gasto mes: ~$" + usedBud.toFixed(3) + " · Tok: " + tokTodayK + "k hoy / " + tokMonthK + "k mes";
+        _adminTr("Gasto mes: ~$","Month spend: ~$") + usedBud.toFixed(3) + " · Tok: " + tokTodayK + _adminTr("k hoy / ", "k today / ") + tokMonthK + _adminTr("k mes", "k mo");
 
       document.getElementById("gemModelPair").textContent =
         (gem.primary_model || "--") + " → " + (gem.fallback_model || "--");
       document.getElementById("gemLast429").textContent = q.last_429_at
-        ? "Último 429: " + fmtTeleLocalTime(q.last_429_at) + " · " + (q.last_429_message || "")
-        : "Último 429: Ninguno registrado";
+        ? _adminTr("Último 429: ", "Last 429: ") + fmtTeleLocalTime(q.last_429_at) + " · " + (q.last_429_message || "")
+        : _adminTr("Último 429: Ninguno registrado", "Last 429: None recorded");
       document.getElementById("gemLastAlert").textContent = q.last_admin_alert_at
-        ? "Última alerta enviada: " + fmtTeleLocalTime(q.last_admin_alert_at)
-        : "Auto-alerta Admin: Lista (ntfy + Web Push)";
+        ? _adminTr("Última alerta enviada: ", "Last alert sent: ") + fmtTeleLocalTime(q.last_admin_alert_at)
+        : _adminTr("Auto-alerta Admin: Lista (ntfy + Web Push)", "Auto Admin Alert: Ready (ntfy + Web Push)");
 
       if (!_gemInputsHydrated && q.rpm_limit) {
         _gemInputsHydrated = true;
@@ -1681,13 +1814,13 @@ app.get("/admin", (req, res) => {
 
     async function probeGeminiQuotaAdmin() {
       try {
-        showTeleBanner("Verificando cuota de Gemini IA en tiempo real...");
+        showTeleBanner(_adminTr("Verificando cuota de Gemini IA en tiempo real...", "Probing live Gemini AI quota..."));
         const r = await fetch("/api/admin/gemini/probe", { method: "POST" });
         const j = await r.json();
-        showTeleBanner((j.ok ? "✓ " : "⚠️ ") + (j.message_es || j.error || "Resultado recibido"), !j.ok);
+        showTeleBanner((j.ok ? "✓ " : "⚠️ ") + (j.message_es || j.error || _adminTr("Resultado recibido", "Result received")), !j.ok);
         loadTelemetryEvents();
       } catch {
-        showTeleBanner("Error de red verificando cuota Gemini.", true);
+        showTeleBanner(_adminTr("Error de red verificando cuota Gemini.", "Network error probing Gemini quota."), true);
       }
     }
 
@@ -1703,29 +1836,29 @@ app.get("/admin", (req, res) => {
         });
         const j = await r.json();
         if (j.ok) {
-          showTeleBanner("✓ Topes de cuota Gemini actualizados (alerta automática activa al agotarse).");
+          showTeleBanner(_adminTr("✓ Topes de cuota Gemini actualizados (alerta automática activa al agotarse).", "✓ Gemini quota caps updated (auto-alert active on exhaustion)."));
           loadTelemetryEvents();
         } else {
-          showTeleBanner(j.error || "No se pudieron guardar los topes.", true);
+          showTeleBanner(j.error || _adminTr("No se pudieron guardar los topes.", "Could not save quota caps."), true);
         }
       } catch {
-        showTeleBanner("Error de red guardando topes de cuota.", true);
+        showTeleBanner(_adminTr("Error de red guardando topes de cuota.", "Network error saving quota caps."), true);
       }
     }
 
     async function testGeminiQuotaAlertAdmin() {
       try {
-        showTeleBanner("Enviando notificación de prueba de cuota agotada al Admin (ntfy + Web Push)...");
+        showTeleBanner(_adminTr("Enviando notificación de prueba de cuota agotada al Admin (ntfy + Web Push)...", "Sending test quota-exhausted push alert to Admin (ntfy + Web Push)..."));
         const r = await fetch("/api/admin/gemini/test-alert", { method: "POST" });
         const j = await r.json();
         if (j.ok) {
           showTeleBanner("✓ " + j.message);
           loadTelemetryEvents();
         } else {
-          showTeleBanner(j.error || "No se pudo disparar la alerta.", true);
+          showTeleBanner(j.error || _adminTr("No se pudo disparar la alerta.", "Could not dispatch test alert."), true);
         }
       } catch {
-        showTeleBanner("Error de red disparando alerta de prueba.", true);
+        showTeleBanner(_adminTr("Error de red disparando alerta de prueba.", "Network error sending test alert."), true);
       }
     }
 
@@ -1734,16 +1867,28 @@ app.get("/admin", (req, res) => {
       _teleDebounce = setTimeout(loadTelemetryEvents, 220);
     }
 
-    function toggleTeleAutoRefresh() {
-      _teleAutoOn = !_teleAutoOn;
+    function updateTeleAutoRefreshBtnText() {
       const btn = document.getElementById("btnTeleAutoRefresh");
       if (btn) {
-        btn.textContent = _teleAutoOn ? "En Vivo: ON" : "En Vivo: PAUSA";
+        btn.textContent = _teleAutoOn ? _adminTr("En Vivo: ON", "Live: ON") : _adminTr("En Vivo: PAUSA", "Live: PAUSED");
         btn.className = _teleAutoOn
           ? "px-2.5 py-2 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-xs font-mono cursor-pointer"
           : "px-2.5 py-2 rounded-lg bg-white/[0.05] border border-white/15 text-slate-400 text-xs font-mono cursor-pointer";
       }
     }
+
+    function toggleTeleAutoRefresh() {
+      _teleAutoOn = !_teleAutoOn;
+      updateTeleAutoRefreshBtnText();
+    }
+
+    window._refreshAdminDynamicLang = function() {
+      updateTeleAutoRefreshBtnText();
+      if (_teleLastRows.length || _teleLastPayload) {
+        renderTeleTable(_teleLastRows);
+        renderTelemetrySummaryCards(_teleLastPayload);
+      }
+    };
 
     async function copyAiFeedbackReport(mode = "latest_error", eventId = null) {
       try {
@@ -1752,34 +1897,34 @@ app.get("/admin", (req, res) => {
         const r = await fetch("/api/admin/telemetry/ai-bundle?" + params.toString());
         const j = await r.json();
         if (!j.ok || !j.markdown) {
-          showTeleBanner(j.error || "No se pudo generar el reporte para IA.", true);
+          showTeleBanner(j.error || _adminTr("No se pudo generar el reporte para IA.", "Could not generate AI feedback report."), true);
           return;
         }
         const ok = await copyTextReliableAdmin(j.markdown);
         if (ok) {
-          showTeleBanner("✓ Reporte Forense IA copiado al portapapeles (" + j.included_count + " eventos + snapshot de saldo/APIs). Pégalo directo en el chat con la IA.");
+          showTeleBanner(_adminTr("✓ Reporte Forense IA copiado al portapapeles (" + j.included_count + " eventos + snapshot de saldo/APIs). Pégalo directo en el chat con la IA.", "✓ Forensic AI Report copied to clipboard (" + j.included_count + " events + balance/API snapshot). Paste it directly into the AI chat."));
         } else {
-          showTeleBanner("No se pudo acceder al portapapeles del navegador; usa el botón JSON.", true);
+          showTeleBanner(_adminTr("No se pudo acceder al portapapeles del navegador; usa el botón JSON.", "Could not access browser clipboard; use the JSON button."), true);
         }
       } catch {
-        showTeleBanner("Error de red generando reporte para IA.", true);
+        showTeleBanner(_adminTr("Error de red generando reporte para IA.", "Network error generating AI report."), true);
       }
     }
 
     async function rebalanceKalshiShardsAdmin() {
       try {
-        showTeleBanner("Equilibrando saldo entre Shards #0 (Macro) y #2 (Cripto) en Kalshi V2...");
+        showTeleBanner(_adminTr("Equilibrando saldo entre Shards #0 (Macro) y #2 (Cripto) en Kalshi V2...", "Rebalancing funds between Shard #0 (Macro) and Shard #2 (Crypto) on Kalshi V2..."));
         const r = await fetch("/api/admin/kalshi/rebalance-shards", { method: "POST" });
         const j = await r.json();
         if (j.ok) {
           showTeleBanner("✓ " + j.message);
           loadTelemetryEvents();
         } else {
-          showTeleBanner(j.error || "No se pudo transferir entre shards.", true);
+          showTeleBanner(j.error || _adminTr("No se pudo transferir entre shards.", "Could not transfer between shards."), true);
           loadTelemetryEvents();
         }
       } catch {
-        showTeleBanner("Error de red equilibrando shards.", true);
+        showTeleBanner(_adminTr("Error de red equilibrando shards.", "Network error rebalancing shards."), true);
       }
     }
 
@@ -1789,12 +1934,13 @@ app.get("/admin", (req, res) => {
         const j = await r.json();
         if (j.ok) {
           _teleExpandedIds.clear();
-          showTeleBanner("Bitácora forense limpiada (" + (j.removed || 0) + " eventos eliminados).");
+          showTeleBanner(_adminTr("Bitácora forense limpiada (" + (j.removed || 0) + " eventos eliminados).", "Forensic log cleared (" + (j.removed || 0) + " events removed)."));
           loadTelemetryEvents();
         }
       } catch {}
     }
 
+    updateTeleAutoRefreshBtnText();
     loadTelemetryEvents();
     _teleTimer = setInterval(() => {
       if (_teleAutoOn && !document.hidden && _teleExpandedIds.size === 0) {
@@ -2191,12 +2337,15 @@ app.get("/", (req, res) => {
   }
   const b = botManager.getBot(user.id);
   const cfg = getConfig(user.id);
+  const credsSummary = getCredentialsSummary(cfg);
   res.render("index.html", {
     app_version: getAppVersion(),
     user,
     sub_active: isSubscriptionActive(user),
     sub_days_left: subscriptionDaysLeft(user),
-    cfg,
+    cfg: sanitizeConfigForClient(cfg),
+    creds_summary: credsSummary,
+    creds_summary_json: JSON.stringify(credsSummary),
     running: b.running,
     balance: b.lastBalance,
     market_info: b.lastMarketInfo,
@@ -2258,7 +2407,7 @@ app.post("/api/capital-tiers/apply", (req, res) => {
     tier_key: tierKey,
     label: tier.label_es,
     active_capital_tier: detectActiveCapitalTier(updated),
-    config: updated,
+    config: sanitizeConfigForClient(updated),
   });
 });
 
@@ -2303,7 +2452,7 @@ app.post("/api/custom-presets/:id/apply", (req, res) => {
   b.lastAnalysis = null;
   logEvent("INFO", `Perfil personalizado activado: "${preset.name}" (${preset.settings.strategy_mode || ""} · ${preset.settings.prob_model || ""}).`, user.id);
   recordAudit(user.id, user.email, "CUSTOM_PRESET_APPLY", preset.name, `ID #${preset.id}`, clientIp(req));
-  res.json({ ok: true, preset, config: getConfig(user.id) });
+  res.json({ ok: true, preset, config: sanitizeConfigForClient(getConfig(user.id)) });
 });
 
 app.delete("/api/custom-presets/:id", (req, res) => {
@@ -2338,7 +2487,7 @@ app.post("/api/presets/apply", (req, res) => {
     user.id
   );
   recordAudit(user.id, user.email, "PRESET_APPLY", key, `${preset.label} (${preset.strategy_mode} · ${preset.prob_model}, capital intacto)`, clientIp(req));
-  res.json({ ok: true, preset_key: key, label: preset.label, config: getConfig(user.id) });
+  res.json({ ok: true, preset_key: key, label: preset.label, config: sanitizeConfigForClient(getConfig(user.id)) });
 });
 
 function buildAutoProfileDecisionFromAnalysis(
@@ -2424,7 +2573,7 @@ app.post("/api/presets/auto-select", async (req, res) => {
     changed,
     active_preset_key: detectActivePresetKey(updatedCfg),
     recommendation,
-    config: updatedCfg,
+    config: sanitizeConfigForClient(updatedCfg),
   });
 });
 
@@ -2473,7 +2622,7 @@ app.post("/api/bot/auto-profile", async (req, res) => {
     auto_select_profile: nextVal,
     active_preset_key: detectActivePresetKey(updatedCfg),
     recommendation,
-    config: updatedCfg,
+    config: sanitizeConfigForClient(updatedCfg),
   });
 });
 
@@ -2615,6 +2764,7 @@ app.get("/api/live", async (req, res) => {
     allow_live: process.env.ALLOW_LIVE_TRADING === "1",
     sub_active: isSubscriptionActive(user),
     has_api_keys: hasApiKeys(cfg),
+    credentials: getCredentialsSummary(cfg),
     close_only: Boolean(b.closeOnly),
     pause_reason: b.pauseReason || "",
     paused_series: b.getPausedSeriesList(),
@@ -2776,13 +2926,34 @@ app.post("/config", (req, res) => {
   }
   const rawNtfy = String(b.ntfy_topic ?? current.ntfy_topic ?? "").trim();
   const cleanNtfy = rawNtfy === "" ? "" : /^[a-zA-Z0-9_-]{3,64}$/.test(rawNtfy) ? rawNtfy : current.ntfy_topic || "";
+
+  const hasDualBody =
+    b.demo_api_key_id !== undefined ||
+    b.demo_private_key_pem !== undefined ||
+    b.live_api_key_id !== undefined ||
+    b.live_private_key_pem !== undefined;
+
+  const demo_api_key_id = b.demo_api_key_id !== undefined ? String(b.demo_api_key_id).trim() : undefined;
+  const demo_private_key_pem = b.demo_private_key_pem !== undefined ? String(b.demo_private_key_pem).trim() : undefined;
+  const live_api_key_id = b.live_api_key_id !== undefined ? String(b.live_api_key_id).trim() : undefined;
+  const live_private_key_pem = b.live_private_key_pem !== undefined ? String(b.live_private_key_pem).trim() : undefined;
+
   saveConfig(
     {
       tp_cents,
       sl_cents,
       mode,
-      api_key_id: api_key_id.trim() || current.api_key_id || "",
-      private_key_pem: private_key_pem.trim() ? private_key_pem.trim() : current.private_key_pem,
+      ...(hasDualBody
+        ? {
+            demo_api_key_id,
+            demo_private_key_pem,
+            live_api_key_id,
+            live_private_key_pem,
+          }
+        : {
+            api_key_id: api_key_id.trim(),
+            private_key_pem: private_key_pem.trim(),
+          }),
       series_ticker: seriesUpper,
       strategy_mode,
       side,
@@ -2833,6 +3004,9 @@ app.post("/config", (req, res) => {
     // Use 7-day lookback when switching mode so recent LIVE fills/settlements are imported instead of discarded
     saveConfig({ settlements_since_ts: new Date(Date.now() - 7 * 86400_000).toISOString() }, user.id);
     bCfg.lastSettlementSync = 0;
+    bCfg.lastBalance = null;
+    bCfg.lastBalanceTs = 0;
+    bCfg.lastIdleSync = 0;
     // Never stop the bot on config/mode save — seamlessly switch mode context and keep running unless user stops it
     if (bCfg.running) {
       logEvent("INFO", `Entorno actualizado en caliente (${current.mode.toUpperCase()} -> ${mode.toUpperCase()}) sin cerrar el bot.`, user.id);
@@ -2969,7 +3143,7 @@ app.post("/api/bot/multi-series", (req, res) => {
     multi_series_scan: nextVal,
     enabled_series: nextEnabledSeries,
     max_total_open_positions: maxPos,
-    config: getConfig(user.id),
+    config: sanitizeConfigForClient(getConfig(user.id)),
   });
 });
 
@@ -3330,6 +3504,162 @@ app.get("/sw.js", (_req, res) => {
   res.status(200).send(SW_JS);
 });
 
+app.post("/api/mode/switch", async (req, res) => {
+  const user = getCurrentUser(req);
+  const targetMode = String(req.body?.mode || "").trim().toLowerCase();
+  if (targetMode !== "demo" && targetMode !== "live") {
+    res.status(400).json({ ok: false, error: "Entorno inválido (usa demo o live)." });
+    return;
+  }
+  if (targetMode === "live" && process.env.ALLOW_LIVE_TRADING !== "1") {
+    res.status(403).json({ ok: false, error: "El entorno LIVE (Dinero Real) está bloqueado en el servidor." });
+    return;
+  }
+  const current = getConfig(user.id);
+  const credsBefore = getCredentialsSummary(current);
+  const targetConfigured = targetMode === "live" ? credsBefore.live_configured : credsBefore.demo_configured;
+
+  if (!targetConfigured && req.body?.allow_unconfigured !== true) {
+    res.status(400).json({
+      ok: false,
+      needs_keys: true,
+      target_mode: targetMode,
+      credentials: credsBefore,
+      error:
+        targetMode === "live"
+          ? "Configura y guarda primero tu API Key ID y Clave PEM de LIVE (Dinero Real) en Configuración & API."
+          : "Configura y guarda primero tu API Key ID y Clave PEM de DEMO en Configuración & API.",
+    });
+    return;
+  }
+
+  const totpState = getUserTotpState(user.id);
+  if (current.mode !== "live" && targetMode === "live" && totpState.enabled) {
+    const code = String(req.body?.totp_code || "").trim();
+    if (!code) {
+      res.status(401).json({
+        ok: false,
+        needs_totp: true,
+        target_mode: "live",
+        error: "Ingresa tu código Authenticator 2FA de 6 dígitos para cambiar a modo LIVE.",
+      });
+      return;
+    }
+    if (!verifyTotpCode(totpState.secret, code)) {
+      res.status(401).json({
+        ok: false,
+        needs_totp: true,
+        target_mode: "live",
+        error: "Código 2FA inválido o expirado.",
+      });
+      return;
+    }
+  }
+
+  saveConfig(
+    {
+      mode: targetMode,
+      settlements_since_ts: new Date(Date.now() - 7 * 86400_000).toISOString(),
+    },
+    user.id
+  );
+  COPILOT_CACHE.delete(user.id);
+  const b = botManager.getBot(user.id);
+  b.lastBalance = null;
+  b.lastBalanceTs = 0;
+  b.lastIdleSync = 0;
+  b.lastSettlementSync = 0;
+  b.lastKalshiImportSync = 0;
+  b.lastAnalysis = null;
+  b.openPositions = getOpenPositions(targetMode, user.id);
+
+  const updatedCfg = getConfig(user.id);
+  let freshBalance: number | null = null;
+  if (hasApiKeys(updatedCfg)) {
+    try {
+      const client = b.getClient(updatedCfg);
+      freshBalance = await client.getBalance(true);
+      if (freshBalance !== null && freshBalance !== undefined) {
+        b.lastBalance = freshBalance;
+        b.lastBalanceTs = Date.now();
+      }
+    } catch {}
+  }
+
+  logEvent(
+    "INFO",
+    `Entorno cambiado a ${targetMode.toUpperCase()} (tus credenciales DEMO y LIVE permanecen guardadas de forma independiente).`,
+    user.id
+  );
+  recordAudit(
+    user.id,
+    user.email,
+    "MODE_SWITCH",
+    targetMode.toUpperCase(),
+    `${current.mode.toUpperCase()} -> ${targetMode.toUpperCase()}`,
+    clientIp(req)
+  );
+  res.json({
+    ok: true,
+    mode: targetMode,
+    balance: freshBalance,
+    has_api_keys: hasApiKeys(updatedCfg),
+    credentials: getCredentialsSummary(updatedCfg),
+  });
+});
+
+app.post("/api/api-keys/clear", (req, res) => {
+  const user = getCurrentUser(req);
+  const targetMode = String(req.body?.target_mode || "").trim().toLowerCase();
+  if (targetMode !== "demo" && targetMode !== "live") {
+    res.status(400).json({ ok: false, error: "Indica el entorno a borrar ('demo' o 'live')." });
+    return;
+  }
+  const totpState = getUserTotpState(user.id);
+  if (targetMode === "live" && totpState.enabled) {
+    const code = String(req.body?.totp_code || "").trim();
+    if (!verifyTotpCode(totpState.secret, code)) {
+      res.status(401).json({
+        ok: false,
+        needs_totp: true,
+        error: "Ingresa tu código 2FA de 6 dígitos para borrar las credenciales LIVE.",
+      });
+      return;
+    }
+  }
+
+  const current = getConfig(user.id);
+  saveConfig(
+    {},
+    user.id,
+    targetMode === "live" ? { clearLiveKeys: true } : { clearDemoKeys: true }
+  );
+  COPILOT_CACHE.delete(user.id);
+  const b = botManager.getBot(user.id);
+  if (current.mode === targetMode) {
+    if (b.running) {
+      b.stop(`Credenciales ${targetMode.toUpperCase()} eliminadas por el usuario.`);
+    }
+    b.lastBalance = null;
+    b.lastBalanceTs = 0;
+  }
+  const updated = getConfig(user.id);
+  recordAudit(
+    user.id,
+    user.email,
+    "API_KEYS_CLEAR",
+    targetMode.toUpperCase(),
+    `Claves ${targetMode.toUpperCase()} borradas`,
+    clientIp(req)
+  );
+  res.json({
+    ok: true,
+    cleared_mode: targetMode,
+    has_api_keys: hasApiKeys(updated),
+    credentials: getCredentialsSummary(updated),
+  });
+});
+
 app.post("/api/test-connection", async (req, res) => {
   const user = getCurrentUser(req);
   const cfg = getConfig(user.id);
@@ -3338,17 +3668,59 @@ app.post("/api/test-connection", async (req, res) => {
     res.status(400).json({ ok: false, error: "Modo inválido (usa demo o live)." });
     return;
   }
-  const apiKeyId = String(req.body?.api_key_id || cfg.api_key_id || "").trim();
-  const privateKeyPem = String(req.body?.private_key_pem || "").trim() || (cfg.private_key_pem || "").trim();
+  const storedKeyForMode = mode === "live" ? cfg.live_api_key_id : cfg.demo_api_key_id;
+  const storedPemForMode = mode === "live" ? cfg.live_private_key_pem : cfg.demo_private_key_pem;
+  const typedKeyId = String(req.body?.api_key_id || "").trim();
+  const typedPem = String(req.body?.private_key_pem || "").trim();
+
+  const apiKeyId = typedKeyId || String(storedKeyForMode || "").trim();
+  const privateKeyPem = typedPem || String(storedPemForMode || "").trim();
   if (!apiKeyId || !privateKeyPem) {
-    res.status(400).json({ ok: false, error: "Ingresa tu API Key ID y Clave Privada PEM primero." });
+    res.status(400).json({
+      ok: false,
+      error: `Ingresa tu API Key ID y Clave Privada PEM de ${mode.toUpperCase()} primero.`,
+    });
     return;
   }
 
   try {
     const client = new KalshiClient(apiKeyId, privateKeyPem, mode);
     const balance = await client.getBalance();
-    res.json({ ok: true, mode, balance });
+
+    // Auto-persist validated credentials into their dedicated DEMO or LIVE slot so user never loses them!
+    let saved = false;
+    if (req.body?.save_if_valid !== false && (typedKeyId || typedPem || !storedKeyForMode || !storedPemForMode)) {
+      if (mode === "live") {
+        saveConfig({ live_api_key_id: apiKeyId, live_private_key_pem: privateKeyPem }, user.id);
+      } else {
+        saveConfig({ demo_api_key_id: apiKeyId, demo_private_key_pem: privateKeyPem }, user.id);
+      }
+      COPILOT_CACHE.delete(user.id);
+      if (cfg.mode === mode && balance !== null && balance !== undefined) {
+        const b = botManager.getBot(user.id);
+        b.lastBalance = balance;
+        b.lastBalanceTs = Date.now();
+      }
+      recordAudit(
+        user.id,
+        user.email,
+        "API_KEYS_VERIFIED_SAVED",
+        mode.toUpperCase(),
+        `API ${mode.toUpperCase()} verificada y guardada`,
+        clientIp(req)
+      );
+      saved = true;
+    }
+
+    const updatedCfg = getConfig(user.id);
+    res.json({
+      ok: true,
+      mode,
+      balance,
+      saved,
+      has_api_keys: hasApiKeys(updatedCfg),
+      credentials: getCredentialsSummary(updatedCfg),
+    });
   } catch (e: any) {
     res.status(400).json({ ok: false, error: formatKalshiErrorMessage(e) });
   }
