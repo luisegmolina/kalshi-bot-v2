@@ -255,10 +255,18 @@ export function buildTelemetryAiFeedbackMarkdown(params: {
   }
 
   if (recentErrors.length > 0) {
-    lines.push(`## 3. ÚLTIMOS ERRORES REGISTRADOS (${recentErrors.length})`);
+    const upSec = Number(params.liveSystemSnapshot?.uptime_sec ?? 0);
+    const genMs = Date.parse(genIso) || Date.now();
+    const bootMs = upSec > 0 ? genMs - upSec * 1000 : 0;
+    const currentBootErrs = bootMs > 0 ? recentErrors.filter((e) => (Date.parse(e.created_at) || 0) >= bootMs) : recentErrors;
+    lines.push(
+      `## 3. ÚLTIMOS ERRORES REGISTRADOS (${recentErrors.length} total · ${currentBootErrs.length} en sesión actual tras último reinicio)`
+    );
     for (const errEv of recentErrors) {
+      const evMs = Date.parse(errEv.created_at) || 0;
+      const bootTag = bootMs > 0 ? (evMs >= bootMs ? "[SESIÓN ACTUAL]" : "[HISTÓRICO PRE-REINICIO]") : "";
       lines.push(
-        `- **[#${errEv.id} ${errEv.created_at}] [${errEv.source}] \`${errEv.action}\` (${errEv.target || "-"})** → HTTP ${errEv.status_code ?? "-"}: ${errEv.summary}${
+        `- **${bootTag ? `${bootTag} ` : ""}[#${errEv.id} ${errEv.created_at}] [${errEv.source}] \`${errEv.action}\` (${errEv.target || "-"})** → HTTP ${errEv.status_code ?? "-"}: ${errEv.summary}${
           errEv.error_raw && errEv.error_raw !== errEv.summary ? ` | Raw: \`${errEv.error_raw}\`` : ""
         }`
       );

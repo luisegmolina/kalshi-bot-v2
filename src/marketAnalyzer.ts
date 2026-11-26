@@ -816,6 +816,12 @@ export async function analyzeMarket(params: {
 
   const aboveStrike = price >= target_price;
   const yesWinningStrike = yes_is_above === false ? !aboveStrike : aboveStrike;
+  const strikeDistPct = target_price > 0 ? Math.abs(((price - target_price) / target_price) * 100) : 0;
+  const strikeDistAtr = atrPct > 0 ? strikeDistPct / atrPct : 99;
+  const isKnifeEdgeMidLate =
+    minutes_left < 8.0 &&
+    strikeDistAtr < 0.28 &&
+    !(rsi <= rsiOs || rsi >= rsiOb || bbPos <= 12 || bbPos >= 88);
   const liveConfluence = computeConfluenceScore({
     edgeYes,
     edgeNo,
@@ -851,6 +857,8 @@ export async function analyzeMarket(params: {
     const minAiConf = Math.max(40, Math.min(95, Math.trunc(Number(cfg.ai_min_confidence ?? 65))));
     if (atrPct < minAtr) {
       reason = `IA + Quant: volatilidad baja (ATR=${atrPct.toFixed(3)}% < ${minAtr.toFixed(3)}%). Esperando actividad.`;
+    } else if (isKnifeEdgeMidLate) {
+      reason = `IA + Quant: spot pegado al Strike (${strikeDistPct.toFixed(3)}% = ${strikeDistAtr.toFixed(2)}x ATR con ${minutes_left.toFixed(1)}m). Evitando latigazo gamma.`;
     } else {
       // Stage 1: Fast deterministic quant pre-screen (Macro 60m +EV OR strong Pro Context confluence)
       let candSide: "yes" | "no" | null = null;
@@ -1070,6 +1078,8 @@ export async function analyzeMarket(params: {
 
       if (exhausted) {
         reason = `Pre-Sesgo ${ctx60m.label} pero agotado (RSI=${rsi.toFixed(1)}). Evitando entrar en pico extremo.`;
+      } else if (isKnifeEdgeMidLate) {
+        reason = `Ronda 15m: spot pegado al Strike (${strikeDistPct.toFixed(3)}% con ${minutes_left.toFixed(1)}m). Esperando ruptura limpia.`;
       } else if (sideSpread > maxSpread && sideSpread > 0) {
         reason = `Ronda 15m: spread alto (${sideSpread}¢ > ${maxSpread}¢).`;
       } else if (sideEdge < minEdge) {
@@ -1143,6 +1153,8 @@ export async function analyzeMarket(params: {
 
       if (bestSpread > maxSpread && bestSpread > 0) {
         reason = `Spread demasiado alto (${bestSpread}¢ > ${maxSpread}¢). Evitando sobreprecio.`;
+      } else if (isKnifeEdgeMidLate) {
+        reason = `Filtro anti-whipsaw: spot pegado al Strike (${strikeDistPct.toFixed(3)}% = ${strikeDistAtr.toFixed(2)}x ATR con ${minutes_left.toFixed(1)}m).`;
       } else if (lateUnderdogBlocked) {
         reason = `Filtro cierre (<6.5m, faltan ${minutes_left.toFixed(1)}m): evitando comprar lado perdedor ${bestSide.toUpperCase()} @ ${bestAsk}¢ contra el Strike.`;
       } else if (exhaustedTrendChase) {

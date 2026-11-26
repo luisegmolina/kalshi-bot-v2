@@ -10,13 +10,19 @@ import {
   clearAiCache,
   formatGeminiErrorMessage,
   generateStructuredJsonWithRetry,
+  getGeminiQuotaSnapshot,
   getThinkingLevelForModel,
   isModelInCooldown,
   resetAiModelHealth,
   runGeminiMarketPrediction,
+  setGeminiQuotaExhaustedHook,
+  updateGeminiQuotaLimits,
   validateAiDecision,
   type AiMarketContext,
+  type GeminiQuotaExhaustedAlertPayload,
 } from "./aiTrader.js";
+import { resetInMemoryDbForTest, savePersistedGeminiQuotaState } from "./database.js";
+import { isInsufficientBalanceOrShardError } from "./kalshiClient.js";
 import { computeAllProbModels } from "./probModels.js";
 
 function makeSampleCtx(overrides: Partial<AiMarketContext> = {}): AiMarketContext {
@@ -192,4 +198,65 @@ test("generateStructuredJsonWithRetry skips repeated calls to a 429 rate-limited
   // Must try primary once and fallback once (2 calls total, never 5+!)
   assert.deepEqual(attempted, [AI_MODEL_NAME, AI_FALLBACK_MODEL_NAME]);
   resetAiModelHealth();
+});
+
+test("Gemini quota snapshot tracks limits and dispatches Admin alert when quota runs out", () => {
+  resetInMemoryDbForTest();
+  resetAiModelHealth();
+
+  const alerts: GeminiQuotaExhaustedAlertPayload[] = [];
+  setGeminiQuotaExhaustedHook((p) => alerts.push(p));
+
+  try {
+    const initial = updateGeminiQuotaLimits({
+      rpm_limit: 20,
+      daily_req_limit: 500,
+      monthly_budget_usd: 15,
+    });
+    assert.equal(initial.rpm_limit, 20);
+    assert.equal(initial.daily_req_limit, 500);
+    assert.equal(initial.monthly_budget_usd, 15);
+    assert.equal(initial.remaining_daily_requests, 500);
+
+    // Simulate Google AI Studio monthly spend cap exhaustion persisted on 429
+    savePersistedGeminiQuotaState({
+      requests_today: 120,
+      estimated_cost_month_usd: 15,
+      exhausted: true,
+      exhaustion_kind: "monthly_spend_cap",
+      last_429_at: new Date().toISOString(),
+      last_429_message: "Tu proyecto en Google AI Studio alcanzó su límite de gasto mensual (429).",
+    });
+
+    const prevKey = process.env.GEMINI_API_KEY;
+    process.env.GEMINI_API_KEY = "test-key";
+    try {
+      const snap = getGeminiQuotaSnapshot();
+      assert.equal(snap.status, "exhausted");
+      assert.equal(snap.exhausted, true);
+      assert.equal(snap.exhaustion_kind, "monthly_spend_cap");
+      assert.equal(snap.remaining_daily_requests, 380);
+      assert.equal(snap.remaining_budget_usd, 0);
+    } finally {
+      if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = prevKey;
+    }
+  } finally {
+    setGeminiQuotaExhaustedHook(null);
+    resetInMemoryDbForTest();
+  }
+});
+
+test("isInsufficientBalanceOrShardError detects Kalshi HTTP 404 insufficient_shard_balance", () => {
+  assert.equal(
+    isInsufficientBalanceOrShardError(
+      'Kalshi HTTP 404: {"error":{"code":"insufficient_shard_balance","message":"insufficient shard balance"}}'
+    ),
+    true
+  );
+  assert.equal(
+    isInsufficientBalanceOrShardError('Kalshi HTTP 400: {"error":{"code":"insufficient_balance"}}'),
+    true
+  );
+  assert.equal(isInsufficientBalanceOrShardError("Kalshi HTTP 404: not_found"), false);
 });

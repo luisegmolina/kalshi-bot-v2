@@ -1,6 +1,7 @@
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 import type { ProbModelResult } from "./probModels.js";
 import { PRESETS_CFG } from "./presets.js";
+import { getPersistedGeminiQuotaState, savePersistedGeminiQuotaState } from "./database.js";
 
 export const AI_MODEL_NAME = "gemini-4-hydrogen";
 export const AI_FALLBACK_MODEL_NAME = "gemini-3.1-flash-lite";
@@ -94,14 +95,348 @@ export interface GeminiWireTelemetryEvent {
   attempted_models: string[];
   status_code: number | null;
   latency_ms: number;
+  tokens_used?: number;
   error_raw?: string;
   error_formatted?: string;
 }
 
+export interface GeminiQuotaExhaustedAlertPayload {
+  kind: "monthly_spend_cap" | "daily_quota" | "rate_limit_429" | "budget_cap";
+  message_es: string;
+  raw_error: string;
+  requests_today: number;
+  daily_req_limit: number;
+  estimated_cost_month_usd: number;
+  monthly_budget_usd: number;
+  occurred_at: string;
+}
+
+export interface GeminiQuotaSnapshot {
+  status: "ok" | "rpm_cooldown" | "exhausted" | "no_key";
+  status_label_es: string;
+  exhausted: boolean;
+  exhaustion_kind: "monthly_spend_cap" | "daily_quota" | "rate_limit_429" | "budget_cap" | null;
+  requests_last_minute: number;
+  rpm_limit: number;
+  rpm_used_pct: number;
+  requests_today: number;
+  daily_req_limit: number;
+  remaining_daily_requests: number;
+  remaining_daily_pct: number;
+  requests_month: number;
+  cache_hits_today: number;
+  tokens_today: number;
+  tokens_month: number;
+  estimated_cost_today_usd: number;
+  estimated_cost_month_usd: number;
+  monthly_budget_usd: number;
+  remaining_budget_usd: number;
+  remaining_budget_pct: number;
+  last_ok_at: string | null;
+  last_429_at: string | null;
+  last_429_message: string | null;
+  last_admin_alert_at: string | null;
+}
+
+const recentCallTimestampsMs: number[] = [];
+const QUOTA_ALERT_COOLDOWN_MS = 30 * 60_000;
+
 let geminiTelemetryHook: ((ev: GeminiWireTelemetryEvent) => void) | null = null;
+let geminiQuotaExhaustedHook: ((payload: GeminiQuotaExhaustedAlertPayload) => void) | null = null;
 
 export function setGeminiTelemetryHook(fn: ((ev: GeminiWireTelemetryEvent) => void) | null): void {
   geminiTelemetryHook = fn;
+}
+
+export function setGeminiQuotaExhaustedHook(fn: ((payload: GeminiQuotaExhaustedAlertPayload) => void) | null): void {
+  geminiQuotaExhaustedHook = fn;
+}
+
+function pruneRecentMinuteCalls(nowMs = Date.now()): number {
+  while (recentCallTimestampsMs.length > 0 && nowMs - recentCallTimestampsMs[0] > 60_000) {
+    recentCallTimestampsMs.shift();
+  }
+  return recentCallTimestampsMs.length;
+}
+
+function classifyExhaustionKind(rawErrStr: string): "monthly_spend_cap" | "daily_quota" | "rate_limit_429" {
+  const low = String(rawErrStr || "").toLowerCase();
+  if (low.includes("monthly spending cap") || low.includes("ai.studio/spend") || low.includes("billing")) {
+    return "monthly_spend_cap";
+  }
+  if (low.includes("per day") || low.includes("per_day") || low.includes("daily") || low.includes("rpd")) {
+    return "daily_quota";
+  }
+  return "rate_limit_429";
+}
+
+function maybeDispatchQuotaExhaustedAlert(
+  kind: "monthly_spend_cap" | "daily_quota" | "rate_limit_429" | "budget_cap",
+  messageEs: string,
+  rawError: string,
+  nowMs = Date.now()
+): void {
+  const cur = getPersistedGeminiQuotaState();
+  const lastAlertMs = cur.last_admin_alert_at ? Date.parse(cur.last_admin_alert_at) || 0 : 0;
+  // Deduplicate repeated 429s within 30 minutes unless kind escalated to hard monthly/daily cap
+  const isEscalation =
+    (kind === "monthly_spend_cap" || kind === "daily_quota") && cur.exhaustion_kind === "rate_limit_429";
+  if (!isEscalation && lastAlertMs > 0 && nowMs - lastAlertMs < QUOTA_ALERT_COOLDOWN_MS) {
+    return;
+  }
+  const isoNow = new Date(nowMs).toISOString();
+  const updated = savePersistedGeminiQuotaState({
+    exhausted: true,
+    exhaustion_kind: kind,
+    last_admin_alert_at: isoNow,
+  });
+  if (geminiQuotaExhaustedHook) {
+    try {
+      geminiQuotaExhaustedHook({
+        kind,
+        message_es: messageEs,
+        raw_error: rawError,
+        requests_today: updated.requests_today,
+        daily_req_limit: updated.daily_req_limit,
+        estimated_cost_month_usd: Number(updated.estimated_cost_month_usd.toFixed(4)),
+        monthly_budget_usd: updated.monthly_budget_usd,
+        occurred_at: isoNow,
+      });
+    } catch {}
+  }
+}
+
+function recordGeminiUsageSuccess(modelUsed: string, usageMeta: any, promptLen: number, outputLen: number, nowMs = Date.now()): number {
+  pruneRecentMinuteCalls(nowMs);
+  recentCallTimestampsMs.push(nowMs);
+  const promptTok = Number(usageMeta?.promptTokenCount) > 0 ? Number(usageMeta.promptTokenCount) : Math.ceil(promptLen / 4);
+  const outTok =
+    Number(usageMeta?.candidatesTokenCount) > 0
+      ? Number(usageMeta.candidatesTokenCount) + Number(usageMeta?.thoughtsTokenCount || 0)
+      : Math.ceil(outputLen / 4);
+  const totalTok = Number(usageMeta?.totalTokenCount) > 0 ? Number(usageMeta.totalTokenCount) : promptTok + outTok;
+  // Approximate blended token cost USD ($0.15/1M in, $0.60/1M out on flash-lite; $0.50/1M in, $2.00/1M out on primary)
+  const isLite = modelUsed.includes("lite") || modelUsed === getFallbackAiModelName();
+  const callCostUsd = isLite
+    ? (promptTok * 0.15 + outTok * 0.6) / 1_000_000
+    : (promptTok * 0.5 + outTok * 2.0) / 1_000_000;
+
+  const cur = getPersistedGeminiQuotaState();
+  const nextReqToday = cur.requests_today + 1;
+  const nextCostMonth = Number((cur.estimated_cost_month_usd + callCostUsd).toFixed(6));
+  const hitSoftBudget = cur.monthly_budget_usd > 0 && nextCostMonth >= cur.monthly_budget_usd;
+  const hitSoftDaily = cur.daily_req_limit > 0 && nextReqToday >= cur.daily_req_limit;
+
+  savePersistedGeminiQuotaState({
+    requests_today: nextReqToday,
+    requests_month: cur.requests_month + 1,
+    tokens_today: cur.tokens_today + totalTok,
+    tokens_month: cur.tokens_month + totalTok,
+    estimated_cost_today_usd: Number((cur.estimated_cost_today_usd + callCostUsd).toFixed(6)),
+    estimated_cost_month_usd: nextCostMonth,
+    exhausted: hitSoftBudget || hitSoftDaily ? true : false,
+    exhaustion_kind: hitSoftBudget ? "budget_cap" : hitSoftDaily ? "daily_quota" : null,
+    last_ok_at: new Date(nowMs).toISOString(),
+  });
+
+  if (hitSoftBudget) {
+    maybeDispatchQuotaExhaustedAlert(
+      "budget_cap",
+      `El consumo estimado mensual de Gemini ($${nextCostMonth.toFixed(2)} USD) alcanzó el tope configurado ($${cur.monthly_budget_usd.toFixed(2)} USD).`,
+      "soft_monthly_budget_reached",
+      nowMs
+    );
+  } else if (hitSoftDaily) {
+    maybeDispatchQuotaExhaustedAlert(
+      "daily_quota",
+      `Se alcanzó el límite diario configurado de peticiones Gemini (${nextReqToday}/${cur.daily_req_limit} hoy).`,
+      "soft_daily_quota_reached",
+      nowMs
+    );
+  }
+  return totalTok;
+}
+
+function recordGeminiCacheHit(): void {
+  const cur = getPersistedGeminiQuotaState();
+  savePersistedGeminiQuotaState({
+    cache_hits_today: cur.cache_hits_today + 1,
+  });
+}
+
+function recordGeminiQuota429(err: unknown, formattedMsg: string, nowMs = Date.now()): void {
+  const rawStr = err instanceof Error ? err.message : String(err || "");
+  const kind = classifyExhaustionKind(rawStr);
+  const isoNow = new Date(nowMs).toISOString();
+  savePersistedGeminiQuotaState({
+    exhausted: true,
+    exhaustion_kind: kind,
+    last_429_at: isoNow,
+    last_429_message: formattedMsg.slice(0, 280),
+  });
+  maybeDispatchQuotaExhaustedAlert(kind, formattedMsg, rawStr, nowMs);
+}
+
+export function updateGeminiQuotaLimits(patch: {
+  rpm_limit?: number;
+  daily_req_limit?: number;
+  monthly_budget_usd?: number;
+}): GeminiQuotaSnapshot {
+  const cur = getPersistedGeminiQuotaState();
+  const nextRpm =
+    patch.rpm_limit !== undefined && Number.isFinite(Number(patch.rpm_limit))
+      ? Math.max(1, Math.min(2000, Math.trunc(Number(patch.rpm_limit))))
+      : cur.rpm_limit;
+  const nextDaily =
+    patch.daily_req_limit !== undefined && Number.isFinite(Number(patch.daily_req_limit))
+      ? Math.max(10, Math.min(1_000_000, Math.trunc(Number(patch.daily_req_limit))))
+      : cur.daily_req_limit;
+  const nextBudget =
+    patch.monthly_budget_usd !== undefined && Number.isFinite(Number(patch.monthly_budget_usd))
+      ? Math.max(0.5, Math.min(100_000, Number(Number(patch.monthly_budget_usd).toFixed(2))))
+      : cur.monthly_budget_usd;
+
+  // Re-evaluate soft exhaustion if admin raised limits
+  let stillExhausted = cur.exhausted;
+  let nextKind = cur.exhaustion_kind;
+  if (cur.exhaustion_kind === "budget_cap" && cur.estimated_cost_month_usd < nextBudget) {
+    stillExhausted = false;
+    nextKind = null;
+  }
+  if (cur.exhaustion_kind === "daily_quota" && cur.requests_today < nextDaily) {
+    stillExhausted = false;
+    nextKind = null;
+  }
+
+  savePersistedGeminiQuotaState({
+    rpm_limit: nextRpm,
+    daily_req_limit: nextDaily,
+    monthly_budget_usd: nextBudget,
+    exhausted: stillExhausted,
+    exhaustion_kind: nextKind,
+  });
+  return getGeminiQuotaSnapshot();
+}
+
+export function getGeminiQuotaSnapshot(nowMs = Date.now()): GeminiQuotaSnapshot {
+  const apiKeyConfigured = Boolean((process.env.GEMINI_API_KEY || "").trim());
+  const cur = getPersistedGeminiQuotaState();
+  const rpmNow = pruneRecentMinuteCalls(nowMs);
+
+  // Auto-expire transient 60s rate_limit_429 exhaustion once model cooldown clears
+  let exhausted = cur.exhausted;
+  let exhaustionKind = cur.exhaustion_kind;
+  if (exhausted && exhaustionKind === "rate_limit_429" && cur.last_429_at) {
+    const elapsed429 = nowMs - (Date.parse(cur.last_429_at) || 0);
+    const primaryInCd = isModelInCooldown(getPrimaryAiModelName(), nowMs);
+    const fallbackInCd = isModelInCooldown(getFallbackAiModelName(), nowMs);
+    if (elapsed429 > 90_000 && !primaryInCd && !fallbackInCd) {
+      exhausted = false;
+      exhaustionKind = null;
+      savePersistedGeminiQuotaState({ exhausted: false, exhaustion_kind: null });
+    }
+  }
+
+  const rpmLimit = Math.max(1, cur.rpm_limit || 15);
+  const dailyLimit = Math.max(1, cur.daily_req_limit || 1500);
+  const monthlyBudget = Math.max(0.5, cur.monthly_budget_usd || 20);
+
+  const remDaily = Math.max(0, dailyLimit - cur.requests_today);
+  const remDailyPct = Math.max(0, Math.min(100, Math.round((remDaily / dailyLimit) * 100)));
+  const remBudget = Math.max(0, Number((monthlyBudget - cur.estimated_cost_month_usd).toFixed(2)));
+  const remBudgetPct = Math.max(0, Math.min(100, Math.round((remBudget / monthlyBudget) * 100)));
+  const rpmUsedPct = Math.max(0, Math.min(100, Math.round((rpmNow / rpmLimit) * 100)));
+
+  let status: GeminiQuotaSnapshot["status"] = "ok";
+  let statusLabel = "CUOTA ACTIVA · DISPONIBLE";
+  if (!apiKeyConfigured) {
+    status = "no_key";
+    statusLabel = "SIN GEMINI_API_KEY CONFIGURADA";
+  } else if (exhausted) {
+    if (exhaustionKind === "monthly_spend_cap") {
+      status = "exhausted";
+      statusLabel = "AGOTADA · TOPE MENSUAL AI STUDIO (429)";
+    } else if (exhaustionKind === "daily_quota") {
+      status = "exhausted";
+      statusLabel = "AGOTADA · CUOTA DIARIA RPD (429)";
+    } else if (exhaustionKind === "budget_cap") {
+      status = "exhausted";
+      statusLabel = "TOPE PRESUPUESTO INTERNO ALCANZADO";
+    } else {
+      status = "rpm_cooldown";
+      statusLabel = "LÍMITE RPM TEMPORAL (429 ENFRIAMIENTO)";
+    }
+  } else if (rpmNow >= rpmLimit) {
+    status = "rpm_cooldown";
+    statusLabel = "ALTA DEMANDA · CERCA DE LÍMITE RPM";
+  }
+
+  return {
+    status,
+    status_label_es: statusLabel,
+    exhausted,
+    exhaustion_kind: exhaustionKind,
+    requests_last_minute: rpmNow,
+    rpm_limit: rpmLimit,
+    rpm_used_pct: rpmUsedPct,
+    requests_today: cur.requests_today,
+    daily_req_limit: dailyLimit,
+    remaining_daily_requests: remDaily,
+    remaining_daily_pct: remDailyPct,
+    requests_month: cur.requests_month,
+    cache_hits_today: cur.cache_hits_today,
+    tokens_today: cur.tokens_today,
+    tokens_month: cur.tokens_month,
+    estimated_cost_today_usd: Number(cur.estimated_cost_today_usd.toFixed(4)),
+    estimated_cost_month_usd: Number(cur.estimated_cost_month_usd.toFixed(4)),
+    monthly_budget_usd: monthlyBudget,
+    remaining_budget_usd: remBudget,
+    remaining_budget_pct: remBudgetPct,
+    last_ok_at: cur.last_ok_at,
+    last_429_at: cur.last_429_at,
+    last_429_message: cur.last_429_message,
+    last_admin_alert_at: cur.last_admin_alert_at,
+  };
+}
+
+export async function probeGeminiQuotaLive(): Promise<{
+  ok: boolean;
+  model_used: string | null;
+  latency_ms: number;
+  message_es: string;
+  quota: GeminiQuotaSnapshot;
+}> {
+  const t0 = Date.now();
+  try {
+    const ai = getGeminiClient();
+    const { modelUsed } = await generateStructuredJsonWithRetry(
+      ai,
+      'Responde únicamente {"ok":true} para verificar cuota activa.',
+      {
+        type: Type.OBJECT,
+        properties: { ok: { type: Type.BOOLEAN } },
+        required: ["ok"],
+      }
+    );
+    const ms = Date.now() - t0;
+    return {
+      ok: true,
+      model_used: modelUsed,
+      latency_ms: ms,
+      message_es: `Cuota Gemini ACTIVA y verificada en vivo (${modelUsed} respondió en ${ms}ms).`,
+      quota: getGeminiQuotaSnapshot(),
+    };
+  } catch (err: any) {
+    const ms = Date.now() - t0;
+    const msg = formatGeminiErrorMessage(err);
+    return {
+      ok: false,
+      model_used: null,
+      latency_ms: ms,
+      message_es: msg,
+      quota: getGeminiQuotaSnapshot(),
+    };
+  }
 }
 
 export function getPrimaryAiModelName(): string {
@@ -130,6 +465,7 @@ export function getAiModelHealthSnapshot(nowMs = Date.now()) {
     cooldowns_remaining_sec: cooldowns,
     cache_entries: aiCache.size,
     advisor_cache_entries: advisorCache.size,
+    quota: getGeminiQuotaSnapshot(nowMs),
   };
 }
 
@@ -160,16 +496,16 @@ export function buildRetryPlan(nowMs = Date.now()): RetryStep[] {
   const primaryHot = !isModelInCooldown(primary, nowMs);
   if (primaryHot) {
     return [
-      { model: primary, delayBeforeMs: 0, timeoutMs: 9_000 },
-      { model: fallback, delayBeforeMs: 0, timeoutMs: 8_000 },
-      { model: fallback, delayBeforeMs: 1_200, timeoutMs: 8_000 },
+      { model: primary, delayBeforeMs: 0, timeoutMs: 6_000 },
+      { model: fallback, delayBeforeMs: 0, timeoutMs: 6_500 },
+      { model: fallback, delayBeforeMs: 1_000, timeoutMs: 6_500 },
     ];
   }
   // Primary recently returned 503/429/timeout: start immediately on healthy fallback, probe primary at end
   return [
-    { model: fallback, delayBeforeMs: 0, timeoutMs: 8_000 },
-    { model: fallback, delayBeforeMs: 1_200, timeoutMs: 8_000 },
-    { model: primary, delayBeforeMs: 1_200, timeoutMs: 8_000 },
+    { model: fallback, delayBeforeMs: 0, timeoutMs: 6_500 },
+    { model: fallback, delayBeforeMs: 1_000, timeoutMs: 6_500 },
+    { model: primary, delayBeforeMs: 1_000, timeoutMs: 6_000 },
   ];
 }
 
@@ -443,7 +779,7 @@ export type GeminiModelInvoker = (args: {
   model: string;
   contents: string;
   config: Record<string, any>;
-}) => Promise<{ text?: string }>;
+}) => Promise<{ text?: string; usageMetadata?: any }>;
 
 export async function generateStructuredJsonWithRetry(
   ai: GoogleGenAI | null,
@@ -505,6 +841,9 @@ export async function generateStructuredJsonWithRetry(
         }
         // Clear any prior overload cooldown on success
         modelCooldownUntil.delete(step.model);
+        const tokensUsed = !opts.invoker
+          ? recordGeminiUsageSuccess(step.model, response?.usageMetadata, prompt.length, text.length, nowFn())
+          : 0;
         if (geminiTelemetryHook && !opts.invoker) {
           try {
             geminiTelemetryHook({
@@ -513,6 +852,7 @@ export async function generateStructuredJsonWithRetry(
               attempted_models: attemptedModels,
               status_code: 200,
               latency_ms: Math.max(0, nowFn() - tStart),
+              tokens_used: tokensUsed,
             });
           } catch {}
         }
@@ -567,13 +907,17 @@ export async function generateStructuredJsonWithRetry(
     }
   }
   const formattedFinal = formatGeminiErrorMessage(lastErr);
+  const finalStatus = classifyGeminiHttpStatus(lastErr);
+  if (finalStatus === 429 && !opts.invoker) {
+    recordGeminiQuota429(lastErr, formattedFinal, nowFn());
+  }
   if (geminiTelemetryHook && !opts.invoker) {
     try {
       geminiTelemetryHook({
         ok: false,
         model_used: null,
         attempted_models: attemptedModels,
-        status_code: classifyGeminiHttpStatus(lastErr),
+        status_code: finalStatus,
         latency_ms: Math.max(0, nowFn() - tStart),
         error_raw: lastErr instanceof Error ? lastErr.message : String(lastErr),
         error_formatted: formattedFinal,
@@ -587,16 +931,17 @@ export async function runGeminiMarketPrediction(
   ctx: AiMarketContext,
   opts: { cacheTtlMs?: number; forceRefresh?: boolean } = {}
 ): Promise<AiPrediction> {
-  const ttlMs = opts.cacheTtlMs ?? 45_000;
-  // Bucket prices into 2c bands for background caching so 1c orderbook ticks don't spam Gemini every second
-  const askBucket = ctx.yes_ask != null ? Math.round(ctx.yes_ask / 2) * 2 : "-";
-  const noBucket = ctx.no_ask != null ? Math.round(ctx.no_ask / 2) * 2 : "-";
+  const ttlMs = opts.cacheTtlMs ?? 75_000;
+  // Bucket prices into 5c bands for background caching so minor orderbook ticks reuse Gemini decisions in 0ms without burning quota
+  const askBucket = ctx.yes_ask != null ? Math.round(ctx.yes_ask / 5) * 5 : "-";
+  const noBucket = ctx.no_ask != null ? Math.round(ctx.no_ask / 5) * 5 : "-";
   const cacheKey = `${ctx.series_ticker}::${ctx.ticker}::${askBucket}::${noBucket}::${ctx.quant_candidate?.side ?? "-"}`;
   const flightKey = `${ctx.series_ticker}::${ctx.ticker}::${ctx.quant_candidate?.side ?? "-"}`;
 
   if (!opts.forceRefresh) {
     const cached = aiCache.get(cacheKey);
     if (cached && Date.now() - cached.ts < ttlMs) {
+      recordGeminiCacheHit();
       return { ...cached.prediction, cached: true };
     }
   }

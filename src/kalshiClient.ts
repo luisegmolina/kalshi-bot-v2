@@ -183,6 +183,26 @@ export function toEventBookOrder(
   return { bookSide, priceDollars, execCents };
 }
 
+export function isInsufficientBalanceOrShardError(raw: unknown): boolean {
+  const hay = (raw instanceof Error ? raw.message : String(raw || "")).toLowerCase();
+  return (
+    hay.includes("insufficient_shard_balance") ||
+    hay.includes("insufficient shard balance") ||
+    hay.includes("insufficient_balance") ||
+    hay.includes("insufficient balance") ||
+    hay.includes("insufficient funds") ||
+    hay.includes("not enough balance")
+  );
+}
+
+function sanitizeKalshiWireText(txt: string, status: number): string {
+  const trimmed = String(txt || "").trim();
+  if (/^<!doctype html|^<html/i.test(trimmed)) {
+    return `CloudFront/Gateway HTTP ${status} Service Unavailable (HTML omitido)`;
+  }
+  return trimmed.length > 600 ? `${trimmed.slice(0, 597)}...` : trimmed;
+}
+
 /**
  * Formats raw Kalshi HTTP / JSON error messages into clean, human-readable Spanish strings.
  */
@@ -214,14 +234,17 @@ export function formatKalshiErrorMessage(err: unknown): string {
   if (hay.includes("insufficient_scope") || hay.includes("write::transfer")) {
     return "Tu API Key de Kalshi requiere habilitar el permiso de transferencias internas (write::transfer).";
   }
-  if (statusCode === 401 || statusCode === 403 || hay.includes("unauthorized") || hay.includes("invalid_signature") || hay.includes("authentication")) {
-    return "Kalshi rechazó las credenciales API. Verifica tu API Key ID, Clave Privada PEM y que el modo (DEMO/LIVE) coincida.";
-  }
   if (hay.includes("kalshi shard #")) {
     const cleanIdx = trimmed.indexOf(" (Raw:");
     return cleanIdx > 0 ? trimmed.slice(0, cleanIdx) : trimmed;
   }
-  if (hay.includes("insufficient_balance") || hay.includes("insufficient funds") || hay.includes("not enough balance")) {
+  if (hay.includes("insufficient_shard_balance") || hay.includes("insufficient shard balance")) {
+    return "El Shard de Kalshi de este mercado no tenía saldo asignado; usa 'Equilibrar Shards Kalshi' o activa permisos de transferencia.";
+  }
+  if (statusCode === 401 || statusCode === 403 || hay.includes("unauthorized") || hay.includes("invalid_signature") || hay.includes("authentication")) {
+    return "Kalshi rechazó las credenciales API. Verifica tu API Key ID, Clave Privada PEM y que el modo (DEMO/LIVE) coincida.";
+  }
+  if (hay.includes("insufficient_balance") || hay.includes("insufficient balance") || hay.includes("insufficient funds") || hay.includes("not enough balance")) {
     return "Saldo insuficiente en tu cuenta Kalshi para ejecutar esta orden.";
   }
   if (hay.includes("insufficient_position") || hay.includes("not enough contracts") || hay.includes("insufficient contracts")) {
@@ -400,6 +423,7 @@ export class KalshiClient {
   private lastBalanceFetchMs = 0;
   private seriesShardMap = new Map<string, number>();
   private orderbookCache = new Map<string, { ts: number; raw: any; summary: ReturnType<typeof KalshiClient.parseOrderbookSummary> }>();
+  private orderbookErrorCooldownUntil = new Map<string, number>();
   private openMarketsInFlight = new Map<string, Promise<any[]>>();
   private marketsQueueTail: Promise<void> = Promise.resolve();
   private lastMarketsReqMs = 0;
@@ -667,6 +691,7 @@ export class KalshiClient {
         continue;
       }
       if (resp.status >= 400) {
+        const cleanWire = sanitizeKalshiWireText(txt, resp.status);
         if (!(opts.quiet404 && resp.status === 404) && kalshiTelemetryHook) {
           try {
             kalshiTelemetryHook({
@@ -677,13 +702,13 @@ export class KalshiClient {
               ok: false,
               latency_ms: this.lastLatencyMs,
               request_body: jsonBody,
-              response_raw: txt,
-              error_message: `Kalshi HTTP ${resp.status}: ${txt}`,
+              response_raw: cleanWire,
+              error_message: `Kalshi HTTP ${resp.status}: ${cleanWire}`,
               balance_details: this.lastBalanceDetails,
             });
           } catch {}
         }
-        throw new Error(`Kalshi HTTP ${resp.status}: ${txt}`);
+        throw new Error(`Kalshi HTTP ${resp.status}: ${cleanWire}`);
       }
       if (isOrderWrite && kalshiTelemetryHook) {
         try {
@@ -906,11 +931,17 @@ export class KalshiClient {
   }
 
   async getOrderbook(ticker: string, depth = 3): Promise<any> {
+    const nowPre = Date.now();
+    const cooldownUntil = this.orderbookErrorCooldownUntil.get(ticker) || 0;
+    if (cooldownUntil > nowPre) {
+      return this.orderbookCache.get(ticker)?.raw || {};
+    }
     try {
       const data = await this.request("GET", `/trade-api/v2/markets/${encodeURIComponent(ticker)}/orderbook?depth=${depth}`, undefined, {
         timeoutMs: 2200,
-        maxRetries: 1,
+        maxRetries: 0,
       });
+      this.orderbookErrorCooldownUntil.delete(ticker);
       // Keep full envelope if orderbook_fp is present so V2 yes_dollars/no_dollars are never dropped
       const raw = data?.orderbook_fp ? data : data?.orderbook || data;
       const nowMs = Date.now();
@@ -930,7 +961,9 @@ export class KalshiClient {
       });
       return raw;
     } catch {
-      return {};
+      // Back off HTTP /orderbook on this ticker for 12s if CloudFront returns 503 so WS/market quotes take over without spam
+      this.orderbookErrorCooldownUntil.set(ticker, Date.now() + 12_000);
+      return this.orderbookCache.get(ticker)?.raw || {};
     }
   }
 
@@ -976,21 +1009,32 @@ export class KalshiClient {
     if (reduceOnly) payload.reduce_only = true;
     if (postOnly && orderType === "limit") payload.post_only = true;
 
+    const neededUsd = Number((((qty * execCents) / 100) * 1.08).toFixed(2));
+    // Proactive shard pre-funding: if cached balance_breakdown already shows destination shard < neededUsd while another shard has funds, transfer BEFORE hitting 404!
+    if (action === "buy" && this.lastBalanceDetails?.shards && this.lastBalanceDetails.shards.length > 1) {
+      const targetShard = inferTargetShardForTicker(ticker, this.seriesShardMap);
+      const destBal = this.lastBalanceDetails.shards.find((s) => s.exchange_index === targetShard)?.balance_usd ?? 0;
+      const otherMax = this.lastBalanceDetails.shards
+        .filter((s) => s.exchange_index !== targetShard)
+        .reduce((mx, s) => Math.max(mx, s.balance_usd), 0);
+      if (destBal < neededUsd && otherMax > neededUsd - destBal + 0.25) {
+        await this.ensureShardFundedForTicker(ticker, neededUsd, targetShard).catch(() => {});
+      }
+    }
+
     const t0 = Date.now();
     let res: any;
     try {
       res = await this.request("POST", "/trade-api/v2/portfolio/events/orders", payload);
     } catch (orderErr: any) {
-      const errMsgLow = String(orderErr?.message || orderErr || "").toLowerCase();
-      if (action === "buy" && (errMsgLow.includes("insufficient_balance") || errMsgLow.includes("insufficient funds"))) {
-        const neededUsd = Number((((qty * execCents) / 100) * 1.08).toFixed(2));
+      if (action === "buy" && isInsufficientBalanceOrShardError(orderErr)) {
         const shardFund = await this.ensureShardFundedForTicker(ticker, neededUsd);
         if (shardFund.transferred) {
           payload.client_order_id = crypto.randomUUID();
           res = await this.request("POST", "/trade-api/v2/portfolio/events/orders", payload);
         } else if (shardFund.richestShard && shardFund.richestShard.balance_usd > neededUsd) {
           throw new Error(
-            `Kalshi Shard #${shardFund.destShard} (${ticker.split("-")[0]}) solo tiene $${shardFund.destBalanceUsd.toFixed(2)} disponibles mientras el Shard #${shardFund.richestShard.exchange_index} guarda $${shardFund.richestShard.balance_usd.toFixed(2)} (Total $${(this.lastBalanceDetails?.balance_usd ?? 0).toFixed(2)}). Activa el permiso 'Transfers' en tu API Key de Kalshi o ejecuta 1 compra mínima desde la web/app oficial de Kalshi en Cripto para que Kalshi mueva saldo al Shard #${shardFund.destShard}. (Raw: ${orderErr?.message || orderErr})`
+            `Kalshi Shard #${shardFund.destShard} (${ticker.split("-")[0]}) solo tiene $${shardFund.destBalanceUsd.toFixed(2)} disponibles mientras el Shard #${shardFund.richestShard.exchange_index} guarda $${shardFund.richestShard.balance_usd.toFixed(2)} (Total $${(this.lastBalanceDetails?.balance_usd ?? 0).toFixed(2)}). Pulsa 'Equilibrar Shards Kalshi' en Admin o activa el permiso 'Transfers' en tu API Key de Kalshi. (Raw: ${orderErr?.message || orderErr})`
           );
         } else {
           throw orderErr;
@@ -1334,9 +1378,12 @@ export class KalshiClient {
     }
   }
 
-  async getFills(limit = 60): Promise<any[]> {
+  async getFills(limit = 60, ticker?: string): Promise<any[]> {
     try {
-      const data = await this.request("GET", `/trade-api/v2/portfolio/fills?limit=${Math.trunc(limit)}`);
+      const params: Record<string, string> = { limit: String(Math.trunc(limit)) };
+      if (ticker) params.ticker = ticker;
+      const qs = new URLSearchParams(params).toString();
+      const data = await this.request("GET", `/trade-api/v2/portfolio/fills?${qs}`);
       return data?.fills || [];
     } catch {
       return [];

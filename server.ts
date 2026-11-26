@@ -42,6 +42,7 @@ import {
   listCustomPresets,
   listUsers,
   logEvent,
+  notifyAdminsCriticalAlert,
   queryTelemetryEvents,
   recordAudit,
   recordTelemetryEvent,
@@ -61,7 +62,12 @@ import {
 } from "./src/database.js";
 import { buildOtpAuthUri, generateTotpSecret, verifyTotpCode } from "./src/totp.js";
 import { botManager, calcNetClosePnlUsd, centsFromMarket, parseFillPriceCents } from "./src/botEngine.js";
-import { KalshiClient, formatKalshiErrorMessage, setKalshiTelemetryHook } from "./src/kalshiClient.js";
+import {
+  KalshiClient,
+  formatKalshiErrorMessage,
+  isInsufficientBalanceOrShardError,
+  setKalshiTelemetryHook,
+} from "./src/kalshiClient.js";
 import { runPresetsBacktest } from "./src/backtester.js";
 import { PRESETS_CFG, PRESET_KEYS } from "./src/presets.js";
 import {
@@ -75,10 +81,14 @@ import {
   classifyGeminiHttpStatus,
   formatGeminiErrorMessage,
   getAiModelHealthSnapshot,
+  getGeminiQuotaSnapshot,
   getPrimaryAiModelName,
+  probeGeminiQuotaLive,
   runGeminiMarketPrediction,
   runGeminiStrategyAdvisor,
+  setGeminiQuotaExhaustedHook,
   setGeminiTelemetryHook,
+  updateGeminiQuotaLimits,
   type AiMarketContext,
 } from "./src/aiTrader.js";
 import { buildTelemetryAiFeedbackMarkdown } from "./src/telemetryRecorder.js";
@@ -454,6 +464,7 @@ function buildUserTelemetryContextSnapshot(userId: number | null): Record<string
       balance_cached_usd: b.lastBalance,
       kalshi_balance_details: rawClient?.lastBalanceDetails || null,
       today_spend_usd: getTodaySpend(cfg.mode, userId),
+      sl_paused_series: b.getPausedSeriesList(),
       open_positions: Object.entries(b.openPositions).map(([tk, p]) => ({
         ticker: tk,
         side: p.side,
@@ -504,10 +515,7 @@ async function respondManualKalshiError(res: Response, e: any, userId: number, c
   const rawErrStr = e instanceof Error ? e.message : String(e || "");
   let friendlyErr = formatKalshiErrorMessage(e);
   let balanceDiag: any = null;
-  if (
-    !rawErrStr.toLowerCase().includes("kalshi shard #") &&
-    (rawErrStr.toLowerCase().includes("insufficient_balance") || rawErrStr.toLowerCase().includes("insufficient funds"))
-  ) {
+  if (!rawErrStr.toLowerCase().includes("kalshi shard #") && isInsufficientBalanceOrShardError(rawErrStr)) {
     try {
       const botInst = botManager.getBot(userId);
       const client = botInst.getClient(cfg);
@@ -590,13 +598,55 @@ setGeminiTelemetryHook((ev) => {
     status_code: ev.status_code,
     latency_ms: ev.latency_ms,
     summary: ev.ok
-      ? `Gemini OK (${ev.model_used} · ${ev.latency_ms}ms)`
+      ? `Gemini OK (${ev.model_used} · ${ev.latency_ms}ms${ev.tokens_used ? ` · ${ev.tokens_used} tok` : ""})`
       : ev.error_formatted || `Error Gemini (${ev.status_code ?? "ERR"})`,
     input: { attempted_models: ev.attempted_models },
-    result: ev.ok ? { model_used: ev.model_used, latency_ms: ev.latency_ms } : undefined,
+    result: ev.ok ? { model_used: ev.model_used, latency_ms: ev.latency_ms, tokens_used: ev.tokens_used } : undefined,
     error_raw: !ev.ok ? ev.error_raw || ev.error_formatted || null : null,
     context: { gemini_health: getAiModelHealthSnapshot() },
   });
+});
+
+setGeminiQuotaExhaustedHook((payload) => {
+  const kindLabel =
+    payload.kind === "monthly_spend_cap"
+      ? "TOPE DE GASTO MENSUAL EN GOOGLE AI STUDIO (429)"
+      : payload.kind === "daily_quota"
+        ? "CUOTA DIARIA DE PETICIONES AGOTADA (429)"
+        : payload.kind === "budget_cap"
+          ? "TOPE DE PRESUPUESTO MENSUAL INTERNO ALCANZADO"
+          : "LÍMITE DE CUOTA GEMINI IA ALCANZADO (429)";
+  const title = "🚨 CUOTA GEMINI IA AGOTADA — Kalshi Quant Pro";
+  const body = [
+    `Estado: ${kindLabel}`,
+    `Detalle: ${payload.message_es}`,
+    `Peticiones hoy: ${payload.requests_today} / ${payload.daily_req_limit}`,
+    `Gasto est. mes: $${payload.estimated_cost_month_usd.toFixed(2)} / $${payload.monthly_budget_usd.toFixed(2)} USD`,
+    `El bot sigue operando de forma segura con su motor cuantitativo +EV sin interrumpir tus posiciones.`,
+  ].join("\n");
+
+  recordAudit(1, "system@kalshi-quant-pro", "GEMINI_QUOTA_EXHAUSTED", payload.kind, payload.message_es, "internal");
+  recordTelemetryEvent({
+    source: "gemini_ai",
+    level: "ERROR",
+    user_id: 1,
+    action: "GEMINI_QUOTA_ALERT_DISPATCHED",
+    target: payload.kind,
+    ok: false,
+    status_code: 429,
+    summary: `${title}: ${payload.message_es}`,
+    error_raw: payload.raw_error,
+    context: { gemini_quota: getGeminiQuotaSnapshot() },
+  });
+
+  notifyAdminsCriticalAlert({
+    title,
+    body,
+    shortBody: `${kindLabel} · ${payload.message_es}`,
+    tags: "rotating_light,warning",
+    priority: "5",
+    url: "/admin",
+  }).catch(() => {});
 });
 
 // Express HTTP Telemetry Recorder Middleware (captures every mutating action + every HTTP/API error with full context)
@@ -629,7 +679,14 @@ app.use((req, res, next) => {
   res.on("finish", () => {
     const isMutating = req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS";
     const status = res.statusCode || 200;
-    const jsonFailed = capturedJson && typeof capturedJson === "object" && capturedJson.ok === false;
+    const isBenignAiSkip =
+      status < 400 &&
+      p === "/api/ai/trade" &&
+      capturedJson &&
+      typeof capturedJson === "object" &&
+      capturedJson.executed === false &&
+      capturedJson.prediction?.ok === true;
+    const jsonFailed = capturedJson && typeof capturedJson === "object" && capturedJson.ok === false && !isBenignAiSkip;
     const isError = status >= 400 || Boolean(jsonFailed);
 
     // Skip high-frequency successful polling GETs (/api/live, /api/manual/copilot, /api/candles) unless they error!
@@ -652,15 +709,17 @@ app.use((req, res, next) => {
       req.query?.series ||
       "";
     const ok = !isError;
-    const summary = ok
-      ? `${req.method} ${p} → OK (${status} · ${durMs}ms)${
-          capturedJson?.filled !== undefined ? ` · filled=${capturedJson.filled}` : ""
-        }`
-      : `${req.method} ${p} → FALLÓ (${status} · ${durMs}ms): ${errText}`;
+    const summary = isBenignAiSkip
+      ? `${req.method} ${p} → FILTRO IA PREVENTIVO (${status} · ${durMs}ms): ${errText}`
+      : ok
+        ? `${req.method} ${p} → OK (${status} · ${durMs}ms)${
+            capturedJson?.filled !== undefined ? ` · filled=${capturedJson.filled}` : ""
+          }`
+        : `${req.method} ${p} → FALLÓ (${status} · ${durMs}ms): ${errText}`;
 
     recordTelemetryEvent({
       source: "api_http",
-      level: ok ? "ACTION" : "ERROR",
+      level: isBenignAiSkip ? "INFO" : ok ? "ACTION" : "ERROR",
       user_id: u?.id ?? uid ?? null,
       user_email: u?.email || (req.body?.email ? String(req.body.email) : "anonymous"),
       action: `${req.method} ${p}`,
@@ -1082,6 +1141,89 @@ app.get("/admin", (req, res) => {
       </div>
       <button type="submit" class="bg-emerald-500 hover:bg-emerald-400 text-[#04100b] font-bold text-xs py-2.5 sm:py-2 rounded-lg cursor-pointer">+ Crear Cliente</button>
     </form>
+
+    <div class="rounded-[10px] border border-amber-500/35 bg-[#0b111e] p-3 sm:p-5 space-y-4">
+      <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+        <div>
+          <div class="flex flex-wrap items-center gap-2">
+            <span id="gemQuotaDot" class="h-2.5 w-2.5 rounded-full bg-emerald-400"></span>
+            <h2 class="text-sm sm:text-base font-bold text-white">Monitor de Cuota Gemini IA &amp; Alerta Automática al Admin</h2>
+            <span id="gemQuotaBadge" class="px-2 py-0.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 text-[10px] font-mono font-bold text-emerald-300">CARGANDO...</span>
+          </div>
+          <p class="text-[11px] text-slate-400 mt-0.5">Monitorea en vivo RPM, peticiones diarias (RPD), tokens, gasto estimado USD y dispara alerta inmediata (ntfy + Web Push PWA) al Admin en cuanto la cuota de Gemini se agote (429 / tope mensual).</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" onclick="probeGeminiQuotaAdmin()" class="px-3 py-2 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 text-xs font-bold cursor-pointer">🔍 Verificar Cuota en Vivo</button>
+          <button type="button" onclick="testGeminiQuotaAlertAdmin()" class="px-3 py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-xs font-bold cursor-pointer">🔔 Probar Alerta al Admin</button>
+        </div>
+      </div>
+
+      <div id="gemQuotaAlertBanner" class="hidden rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-2.5 text-xs text-rose-200 font-medium"></div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+        <div class="rounded-lg bg-[#060911] border border-white/[0.08] p-3 space-y-1.5">
+          <div class="flex items-center justify-between text-[10px] font-mono uppercase text-slate-400">
+            <span>Velocidad Actual (RPM)</span>
+            <span id="gemRpmPct" class="text-sky-300">0%</span>
+          </div>
+          <div id="gemRpmVal" class="text-base font-mono font-bold text-white">-- / -- req/min</div>
+          <div class="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+            <div id="gemRpmBar" class="h-full bg-sky-400 transition-all duration-300" style="width:0%"></div>
+          </div>
+          <div id="gemCacheStat" class="text-[10px] font-mono text-emerald-300 truncate">Ahorro caché hoy: 0 hits</div>
+        </div>
+
+        <div class="rounded-lg bg-[#060911] border border-white/[0.08] p-3 space-y-1.5">
+          <div class="flex items-center justify-between text-[10px] font-mono uppercase text-slate-400">
+            <span>Cuota Diaria Restante</span>
+            <span id="gemDailyRemPct" class="text-emerald-300">100% libre</span>
+          </div>
+          <div id="gemDailyVal" class="text-base font-mono font-bold text-white">-- restantes</div>
+          <div class="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+            <div id="gemDailyBar" class="h-full bg-emerald-400 transition-all duration-300" style="width:100%"></div>
+          </div>
+          <div id="gemDailySub" class="text-[10px] font-mono text-slate-400 truncate">Usadas hoy: 0 · Mes: 0</div>
+        </div>
+
+        <div class="rounded-lg bg-[#060911] border border-white/[0.08] p-3 space-y-1.5">
+          <div class="flex items-center justify-between text-[10px] font-mono uppercase text-slate-400">
+            <span>Presupuesto &amp; Tokens Mes</span>
+            <span id="gemBudgetRemPct" class="text-emerald-300">100% libre</span>
+          </div>
+          <div id="gemBudgetVal" class="text-base font-mono font-bold text-emerald-300">$-- disponibles</div>
+          <div class="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+            <div id="gemBudgetBar" class="h-full bg-emerald-400 transition-all duration-300" style="width:100%"></div>
+          </div>
+          <div id="gemTokensSub" class="text-[10px] font-mono text-slate-400 truncate">Tokens hoy: 0 · Mes: 0</div>
+        </div>
+
+        <div class="rounded-lg bg-[#060911] border border-white/[0.08] p-3 space-y-1">
+          <div class="text-[10px] font-mono uppercase text-amber-300">Modelos &amp; Alertas 429</div>
+          <div id="gemModelPair" class="text-xs font-mono font-bold text-white truncate">--</div>
+          <div id="gemLast429" class="text-[10px] font-mono text-slate-400 truncate">Último 429: Ninguno</div>
+          <div id="gemLastAlert" class="text-[10px] font-mono text-slate-400 truncate">Alerta Admin: Activa (ntfy + Push)</div>
+        </div>
+      </div>
+
+      <div class="rounded-lg bg-[#060911] border border-white/[0.07] p-3 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div class="grid grid-cols-3 gap-2.5 flex-1">
+          <div>
+            <label class="block text-[10px] font-mono text-slate-400 mb-1">Tope RPM (req/min)</label>
+            <input id="inpGemRpmLimit" type="number" min="1" max="2000" class="w-full bg-[#0b111e] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white outline-none focus:border-amber-400" placeholder="15" />
+          </div>
+          <div>
+            <label class="block text-[10px] font-mono text-slate-400 mb-1">Cuota Diaria (req/día)</label>
+            <input id="inpGemDailyLimit" type="number" min="10" max="1000000" class="w-full bg-[#0b111e] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white outline-none focus:border-amber-400" placeholder="1500" />
+          </div>
+          <div>
+            <label class="block text-[10px] font-mono text-slate-400 mb-1">Presupuesto Mes (USD)</label>
+            <input id="inpGemBudgetUsd" type="number" min="0.5" step="0.5" class="w-full bg-[#0b111e] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white outline-none focus:border-amber-400" placeholder="20" />
+          </div>
+        </div>
+        <button type="button" onclick="saveGeminiQuotaLimitsAdmin()" class="px-3.5 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 text-xs font-bold cursor-pointer whitespace-nowrap">💾 Guardar Topes de Cuota</button>
+      </div>
+    </div>
+
     <div class="rounded-[10px] border border-sky-500/30 bg-[#0b111e] p-3 sm:p-5 space-y-4">
       <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
         <div>
@@ -1432,7 +1574,159 @@ app.get("/admin", (req, res) => {
         document.getElementById("teleStatCooldowns").textContent = cdKeys.length
           ? "Cooldown: " + cdKeys.map(([m, s]) => m + " (" + s + "s)").join(", ")
           : "Modelos listos (0 bloqueos)";
+
+        renderGeminiQuotaAdmin(gem);
       } catch {}
+    }
+
+    let _gemInputsHydrated = false;
+    function renderGeminiQuotaAdmin(gem) {
+      const q = (gem && gem.quota) || {};
+      const st = q.status || (gem && gem.api_key_configured ? "ok" : "no_key");
+      const dot = document.getElementById("gemQuotaDot");
+      const badge = document.getElementById("gemQuotaBadge");
+      const alertBar = document.getElementById("gemQuotaAlertBanner");
+
+      if (dot && badge) {
+        if (st === "exhausted") {
+          dot.className = "h-2.5 w-2.5 rounded-full bg-rose-400 animate-ping";
+          badge.className = "px-2.5 py-0.5 rounded-full border border-rose-500/50 bg-rose-500/20 text-[10px] font-mono font-bold text-rose-200";
+        } else if (st === "rpm_cooldown") {
+          dot.className = "h-2.5 w-2.5 rounded-full bg-amber-400 animate-pulse";
+          badge.className = "px-2.5 py-0.5 rounded-full border border-amber-500/50 bg-amber-500/20 text-[10px] font-mono font-bold text-amber-200";
+        } else if (st === "no_key") {
+          dot.className = "h-2.5 w-2.5 rounded-full bg-slate-500";
+          badge.className = "px-2.5 py-0.5 rounded-full border border-white/20 bg-white/10 text-[10px] font-mono font-bold text-slate-300";
+        } else {
+          dot.className = "h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse";
+          badge.className = "px-2.5 py-0.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 text-[10px] font-mono font-bold text-emerald-300";
+        }
+        badge.textContent = q.status_label_es || "ACTIVA";
+      }
+
+      if (alertBar) {
+        if (q.exhausted) {
+          alertBar.textContent =
+            "🚨 ATENCIÓN ADMIN: La cuota de Gemini IA está agotada (" +
+            (q.status_label_es || "429") +
+            "). " +
+            (q.last_429_message || "Revisa tu límite en https://ai.studio/spend.") +
+            " El bot continúa protegiendo y operando con su motor cuantitativo +EV.";
+          alertBar.classList.remove("hidden");
+        } else {
+          alertBar.classList.add("hidden");
+        }
+      }
+
+      const rpmNow = Number(q.requests_last_minute || 0);
+      const rpmLim = Number(q.rpm_limit || 15);
+      const rpmPct = Math.min(100, Number(q.rpm_used_pct || 0));
+      document.getElementById("gemRpmPct").textContent = rpmPct + "% usado";
+      document.getElementById("gemRpmVal").textContent = rpmNow + " / " + rpmLim + " req/min";
+      const rpmBar = document.getElementById("gemRpmBar");
+      if (rpmBar) {
+        rpmBar.style.width = rpmPct + "%";
+        rpmBar.className = "h-full transition-all duration-300 " + (rpmPct >= 90 ? "bg-rose-400" : rpmPct >= 65 ? "bg-amber-400" : "bg-sky-400");
+      }
+      document.getElementById("gemCacheStat").textContent =
+        "Ahorro caché hoy: " + Number(q.cache_hits_today || 0) + " llamadas ahorradas";
+
+      const remDaily = Number(q.remaining_daily_requests ?? 1500);
+      const remDailyPct = Number(q.remaining_daily_pct ?? 100);
+      document.getElementById("gemDailyRemPct").textContent = remDailyPct + "% libre";
+      document.getElementById("gemDailyVal").textContent = remDaily.toLocaleString() + " req libres";
+      const dBar = document.getElementById("gemDailyBar");
+      if (dBar) {
+        dBar.style.width = remDailyPct + "%";
+        dBar.className = "h-full transition-all duration-300 " + (remDailyPct <= 10 ? "bg-rose-400" : remDailyPct <= 30 ? "bg-amber-400" : "bg-emerald-400");
+      }
+      document.getElementById("gemDailySub").textContent =
+        "Usadas hoy: " + Number(q.requests_today || 0) + " / " + Number(q.daily_req_limit || 1500) + " · Mes: " + Number(q.requests_month || 0);
+
+      const remBud = Number(q.remaining_budget_usd ?? 20);
+      const remBudPct = Number(q.remaining_budget_pct ?? 100);
+      const usedBud = Number(q.estimated_cost_month_usd || 0);
+      const totBud = Number(q.monthly_budget_usd || 20);
+      document.getElementById("gemBudgetRemPct").textContent = remBudPct + "% libre";
+      document.getElementById("gemBudgetVal").textContent = "$" + remBud.toFixed(2) + " / $" + totBud.toFixed(2);
+      const bBar = document.getElementById("gemBudgetBar");
+      if (bBar) {
+        bBar.style.width = remBudPct + "%";
+        bBar.className = "h-full transition-all duration-300 " + (remBudPct <= 10 ? "bg-rose-400" : remBudPct <= 25 ? "bg-amber-400" : "bg-emerald-400");
+      }
+      const tokTodayK = (Number(q.tokens_today || 0) / 1000).toFixed(1);
+      const tokMonthK = (Number(q.tokens_month || 0) / 1000).toFixed(1);
+      document.getElementById("gemTokensSub").textContent =
+        "Gasto mes: ~$" + usedBud.toFixed(3) + " · Tok: " + tokTodayK + "k hoy / " + tokMonthK + "k mes";
+
+      document.getElementById("gemModelPair").textContent =
+        (gem.primary_model || "--") + " → " + (gem.fallback_model || "--");
+      document.getElementById("gemLast429").textContent = q.last_429_at
+        ? "Último 429: " + fmtTeleLocalTime(q.last_429_at) + " · " + (q.last_429_message || "")
+        : "Último 429: Ninguno registrado";
+      document.getElementById("gemLastAlert").textContent = q.last_admin_alert_at
+        ? "Última alerta enviada: " + fmtTeleLocalTime(q.last_admin_alert_at)
+        : "Auto-alerta Admin: Lista (ntfy + Web Push)";
+
+      if (!_gemInputsHydrated && q.rpm_limit) {
+        _gemInputsHydrated = true;
+        const iRpm = document.getElementById("inpGemRpmLimit");
+        const iDay = document.getElementById("inpGemDailyLimit");
+        const iBud = document.getElementById("inpGemBudgetUsd");
+        if (iRpm) iRpm.value = String(q.rpm_limit);
+        if (iDay) iDay.value = String(q.daily_req_limit);
+        if (iBud) iBud.value = String(q.monthly_budget_usd);
+      }
+    }
+
+    async function probeGeminiQuotaAdmin() {
+      try {
+        showTeleBanner("Verificando cuota de Gemini IA en tiempo real...");
+        const r = await fetch("/api/admin/gemini/probe", { method: "POST" });
+        const j = await r.json();
+        showTeleBanner((j.ok ? "✓ " : "⚠️ ") + (j.message_es || j.error || "Resultado recibido"), !j.ok);
+        loadTelemetryEvents();
+      } catch {
+        showTeleBanner("Error de red verificando cuota Gemini.", true);
+      }
+    }
+
+    async function saveGeminiQuotaLimitsAdmin() {
+      try {
+        const rpm_limit = Number(document.getElementById("inpGemRpmLimit")?.value || 15);
+        const daily_req_limit = Number(document.getElementById("inpGemDailyLimit")?.value || 1500);
+        const monthly_budget_usd = Number(document.getElementById("inpGemBudgetUsd")?.value || 20);
+        const r = await fetch("/api/admin/gemini/limits", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ rpm_limit, daily_req_limit, monthly_budget_usd }),
+        });
+        const j = await r.json();
+        if (j.ok) {
+          showTeleBanner("✓ Topes de cuota Gemini actualizados (alerta automática activa al agotarse).");
+          loadTelemetryEvents();
+        } else {
+          showTeleBanner(j.error || "No se pudieron guardar los topes.", true);
+        }
+      } catch {
+        showTeleBanner("Error de red guardando topes de cuota.", true);
+      }
+    }
+
+    async function testGeminiQuotaAlertAdmin() {
+      try {
+        showTeleBanner("Enviando notificación de prueba de cuota agotada al Admin (ntfy + Web Push)...");
+        const r = await fetch("/api/admin/gemini/test-alert", { method: "POST" });
+        const j = await r.json();
+        if (j.ok) {
+          showTeleBanner("✓ " + j.message);
+          loadTelemetryEvents();
+        } else {
+          showTeleBanner(j.error || "No se pudo disparar la alerta.", true);
+        }
+      } catch {
+        showTeleBanner("Error de red disparando alerta de prueba.", true);
+      }
     }
 
     function debouncedLoadTelemetry() {
@@ -1805,6 +2099,85 @@ app.post("/api/admin/kalshi/rebalance-shards", async (req, res) => {
   } catch (e: any) {
     res.status(400).json({ ok: false, error: formatKalshiErrorMessage(e), raw_error: e?.message || String(e) });
   }
+});
+
+app.get("/api/admin/gemini/quota", (req, res) => {
+  requireAdmin(req);
+  res.json({
+    ok: true,
+    health: getAiModelHealthSnapshot(),
+    quota: getGeminiQuotaSnapshot(),
+  });
+});
+
+app.post("/api/admin/gemini/probe", async (req, res) => {
+  const admin = requireAdmin(req);
+  const probe = await probeGeminiQuotaLive();
+  recordAudit(
+    admin.id,
+    admin.email,
+    "ADMIN_GEMINI_PROBE",
+    probe.model_used || "gemini",
+    probe.message_es,
+    clientIp(req)
+  );
+  res.status(probe.ok ? 200 : 429).json(probe);
+});
+
+app.post("/api/admin/gemini/limits", (req, res) => {
+  const admin = requireAdmin(req);
+  const quota = updateGeminiQuotaLimits({
+    rpm_limit: req.body?.rpm_limit !== undefined ? Number(req.body.rpm_limit) : undefined,
+    daily_req_limit: req.body?.daily_req_limit !== undefined ? Number(req.body.daily_req_limit) : undefined,
+    monthly_budget_usd: req.body?.monthly_budget_usd !== undefined ? Number(req.body.monthly_budget_usd) : undefined,
+  });
+  recordAudit(
+    admin.id,
+    admin.email,
+    "ADMIN_GEMINI_LIMITS",
+    "quota",
+    `RPM=${quota.rpm_limit}, RPD=${quota.daily_req_limit}, Mes=$${quota.monthly_budget_usd}`,
+    clientIp(req)
+  );
+  res.json({ ok: true, quota });
+});
+
+app.post("/api/admin/gemini/test-alert", async (req, res) => {
+  const admin = requireAdmin(req);
+  const q = getGeminiQuotaSnapshot();
+  const dispatched = await notifyAdminsCriticalAlert({
+    title: "🔔 PRUEBA: Alerta Cuota Gemini IA — Kalshi Quant Pro",
+    body: [
+      `Esta es una prueba manual desde el Panel Super Admin.`,
+      `Estado actual Gemini: ${q.status_label_es}`,
+      `Peticiones hoy: ${q.requests_today} / ${q.daily_req_limit} (${q.remaining_daily_pct}% libre)`,
+      `Presupuesto mes: $${q.remaining_budget_usd.toFixed(2)} disponibles de $${q.monthly_budget_usd.toFixed(2)} USD`,
+      `Cuando la cuota real se agote (HTTP 429 / tope mensual), recibirás esta alerta automáticamente.`,
+    ].join("\n"),
+    shortBody: `Prueba OK · Cuota hoy ${q.remaining_daily_pct}% libre · Recibirás alerta automática al agotarse.`,
+    tags: "bell,white_check_mark",
+    priority: "4",
+    url: "/admin",
+  });
+  recordAudit(
+    admin.id,
+    admin.email,
+    "ADMIN_GEMINI_TEST_ALERT",
+    "ntfy+webpush",
+    `ntfy=${dispatched.ntfy_sent}, webpush=${dispatched.web_push_sent}`,
+    clientIp(req)
+  );
+  const channels: string[] = [];
+  if (dispatched.ntfy_sent > 0) channels.push(`ntfy (${dispatched.topics.join(", ")})`);
+  if (dispatched.web_push_sent > 0) channels.push(`Web Push (${dispatched.web_push_sent} disp.)`);
+  res.json({
+    ok: true,
+    dispatched,
+    message:
+      channels.length > 0
+        ? `Alerta enviada al Admin vía ${channels.join(" + ")}.`
+        : `Alerta registrada en bitácora Admin (configura tu canal ntfy en Ajustes o activa Alertas ON en el navegador para recibirla en tu celular).`,
+  });
 });
 
 // ================= DASHBOARD & APIs =================

@@ -132,6 +132,48 @@ export interface PushSubscriptionRecord {
   created_at: string;
 }
 
+export interface GeminiQuotaPersistentState {
+  day_key: string;
+  month_key: string;
+  requests_today: number;
+  requests_month: number;
+  cache_hits_today: number;
+  tokens_today: number;
+  tokens_month: number;
+  estimated_cost_today_usd: number;
+  estimated_cost_month_usd: number;
+  rpm_limit: number;
+  daily_req_limit: number;
+  monthly_budget_usd: number;
+  exhausted: boolean;
+  exhaustion_kind: "monthly_spend_cap" | "daily_quota" | "rate_limit_429" | "budget_cap" | null;
+  last_ok_at: string | null;
+  last_429_at: string | null;
+  last_429_message: string | null;
+  last_admin_alert_at: string | null;
+}
+
+const DEFAULT_GEMINI_QUOTA_STATE: GeminiQuotaPersistentState = {
+  day_key: "",
+  month_key: "",
+  requests_today: 0,
+  requests_month: 0,
+  cache_hits_today: 0,
+  tokens_today: 0,
+  tokens_month: 0,
+  estimated_cost_today_usd: 0,
+  estimated_cost_month_usd: 0,
+  rpm_limit: 15,
+  daily_req_limit: 1500,
+  monthly_budget_usd: 20,
+  exhausted: false,
+  exhaustion_kind: null,
+  last_ok_at: null,
+  last_429_at: null,
+  last_429_message: null,
+  last_admin_alert_at: null,
+};
+
 export interface AuditLogRecord {
   id: number;
   created_at: string;
@@ -215,6 +257,7 @@ const auditLogsList: AuditLogRecord[] = [];
 const customPresetsList: CustomPresetRecord[] = [];
 const telemetryList: TelemetryEventRecord[] = [];
 const MAX_TELEMETRY_EVENTS = 1200;
+let geminiQuotaState: GeminiQuotaPersistentState = { ...DEFAULT_GEMINI_QUOTA_STATE };
 
 // Atomic file-backed persistence (skipped automatically during unit tests)
 let nextUserId = 1;
@@ -258,6 +301,7 @@ export function resetInMemoryDbForTest(): void {
   auditLogsList.length = 0;
   customPresetsList.length = 0;
   telemetryList.length = 0;
+  geminiQuotaState = { ...DEFAULT_GEMINI_QUOTA_STATE };
   nextUserId = 1;
   nextTradeId = 1;
   nextLogId = 1;
@@ -308,6 +352,7 @@ function buildDbSnapshotJson(): string {
     auditLogs: auditLogsList.slice(-2000),
     customPresets: customPresetsList.slice(-500),
     telemetryEvents: telemetryList.slice(-MAX_TELEMETRY_EVENTS),
+    geminiQuotaState,
   });
 }
 
@@ -474,6 +519,12 @@ function applyParsedSnapshot(snap: any): void {
   if (Array.isArray(snap.telemetryEvents)) {
     telemetryList.length = 0;
     telemetryList.push(...snap.telemetryEvents.slice(-MAX_TELEMETRY_EVENTS));
+  }
+  if (snap.geminiQuotaState && typeof snap.geminiQuotaState === "object") {
+    geminiQuotaState = {
+      ...DEFAULT_GEMINI_QUOTA_STATE,
+      ...snap.geminiQuotaState,
+    };
   }
   nextUserId = Math.max(1, Number(snap.nextUserId || 1));
   nextTradeId = Math.max(1, Number(snap.nextTradeId || 1));
@@ -1738,6 +1789,105 @@ export async function dispatchUserWebPush(
 
 export function sendSystemPushAlert(title: string, body: string, userId = 1): void {
   dispatchUserWebPush(userId, title, body, "/").catch(() => {});
+}
+
+export function getPersistedGeminiQuotaState(): GeminiQuotaPersistentState {
+  loadDbFromDisk();
+  const { dayKey } = getLocalDateInfo();
+  const monthKey = dayKey.slice(0, 7);
+  let mutated = false;
+  if (geminiQuotaState.day_key !== dayKey) {
+    geminiQuotaState.day_key = dayKey;
+    geminiQuotaState.requests_today = 0;
+    geminiQuotaState.cache_hits_today = 0;
+    geminiQuotaState.tokens_today = 0;
+    geminiQuotaState.estimated_cost_today_usd = 0;
+    if (geminiQuotaState.exhaustion_kind === "daily_quota") {
+      geminiQuotaState.exhausted = false;
+      geminiQuotaState.exhaustion_kind = null;
+    }
+    mutated = true;
+  }
+  if (geminiQuotaState.month_key !== monthKey) {
+    geminiQuotaState.month_key = monthKey;
+    geminiQuotaState.requests_month = 0;
+    geminiQuotaState.tokens_month = 0;
+    geminiQuotaState.estimated_cost_month_usd = 0;
+    if (geminiQuotaState.exhaustion_kind === "monthly_spend_cap" || geminiQuotaState.exhaustion_kind === "budget_cap") {
+      geminiQuotaState.exhausted = false;
+      geminiQuotaState.exhaustion_kind = null;
+    }
+    mutated = true;
+  }
+  if (mutated) schedulePersist(false);
+  return { ...geminiQuotaState };
+}
+
+export function savePersistedGeminiQuotaState(patch: Partial<GeminiQuotaPersistentState>): GeminiQuotaPersistentState {
+  const cur = getPersistedGeminiQuotaState();
+  geminiQuotaState = {
+    ...cur,
+    ...patch,
+  };
+  schedulePersist(false);
+  return { ...geminiQuotaState };
+}
+
+export async function notifyAdminsCriticalAlert(params: {
+  title: string;
+  body: string;
+  shortBody?: string;
+  tags?: string;
+  priority?: "3" | "4" | "5";
+  url?: string;
+}): Promise<{ admins_notified: number; ntfy_sent: number; web_push_sent: number; topics: string[] }> {
+  const admins = Array.from(usersMap.values()).filter((u) => u.role === "admin" && Number(u.is_active || 0) === 1);
+  const targets = admins.length > 0 ? admins : [{ id: 1, email: "admin" } as any];
+  let ntfySent = 0;
+  let webPushSent = 0;
+  const topicsUsed: string[] = [];
+
+  await Promise.allSettled(
+    targets.map(async (adm) => {
+      logEvent("WARN", `${params.title}: ${params.shortBody || params.body.replace(/\n+/g, " · ")}`, adm.id);
+      if (!isTestRuntime()) {
+        try {
+          const wp = await dispatchUserWebPush(
+            adm.id,
+            params.title,
+            params.shortBody || params.body,
+            params.url || "/admin"
+          );
+          webPushSent += wp.sent;
+        } catch {}
+      }
+      const topic = resolveNtfyTopic(adm.id);
+      if (topic && !topicsUsed.includes(topic)) {
+        topicsUsed.push(topic);
+        if (!isTestRuntime()) {
+          try {
+            const r = await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
+              method: "POST",
+              headers: {
+                Title: params.title,
+                Tags: params.tags || "rotating_light,warning",
+                Priority: params.priority || "5",
+              },
+              body: params.body,
+            });
+            if (r.ok) ntfySent++;
+          } catch {}
+        }
+      }
+    })
+  );
+
+  return {
+    admins_notified: targets.length,
+    ntfy_sent: ntfySent,
+    web_push_sent: webPushSent,
+    topics: topicsUsed,
+  };
 }
 
 function extractPnlUsd(row: TradeRecord): number {

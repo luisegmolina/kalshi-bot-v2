@@ -25,7 +25,11 @@ import {
   type BotConfig,
   type OpenPosition,
 } from "./database.js";
-import { KalshiClient, formatKalshiErrorMessage } from "./kalshiClient.js";
+import {
+  KalshiClient,
+  formatKalshiErrorMessage,
+  isInsufficientBalanceOrShardError,
+} from "./kalshiClient.js";
 import {
   ALL_KALSHI_15M_TICKERS,
   getKalshi15mSeriesInfo,
@@ -1317,6 +1321,7 @@ export class TradingBot {
     }
 
     const series = (cfg.series_ticker || "KXBTC15M").toUpperCase();
+    const allowedHistorySeries = Array.from(new Set([...ALL_KALSHI_15M_TICKERS, series]));
     const [fillsRes, settlesRes] = await Promise.allSettled([
       client.getFills(80),
       client.getSettlements(50),
@@ -1346,7 +1351,7 @@ export class TradingBot {
     const fillGroups = new Map<string, AggFillGroup>();
     for (const fl of fills) {
       const tk = String(fl.ticker || fl.market_ticker || "").trim();
-      if (!tk || !isSupported15mMarketTicker(tk, [series])) continue;
+      if (!tk || !isSupported15mMarketTicker(tk, allowedHistorySeries)) continue;
 
       const fillIso = String(fl.created_time || fl.ts || "").trim();
       const fillMs = parseIsoMs(fillIso);
@@ -1515,7 +1520,7 @@ export class TradingBot {
     // 2. Sync market settlements (win/loss expiration payouts)
     for (const st of settlements) {
       const tk = String(st.ticker || "");
-      if (!isSupported15mMarketTicker(tk, [series]) || hasSettlementRecorded(cfg.mode, tk, this.userId)) {
+      if (!isSupported15mMarketTicker(tk, allowedHistorySeries) || hasSettlementRecorded(cfg.mode, tk, this.userId)) {
         continue;
       }
       const stIso = String(st.settled_time || st.created_time || "").trim();
@@ -2344,6 +2349,8 @@ export class TradingBot {
           tkOpen.toUpperCase().startsWith(`${c.series}-`)
         );
         if (alreadyHasSeriesOpen) return false;
+        // Never re-enter the exact same 15m round ticker after closing a position on it (prevents late-round whip-saw re-entries)
+        if (stratCur !== "endgame_safe" && (this.lastCloseTs[c.ticker] || 0) > 0) return false;
         if (cooldownS > 0 && nowTs - (this.lastCloseTs[c.ticker] || 0) < cooldownS) return false;
         if (getMarketTradeCount(cfg.mode, c.ticker, this.userId) >= Math.trunc(Number(cfg.max_trades_per_market))) return false;
         const aPx = dec === "yes" ? c.yesAsk : c.noAsk;
@@ -2392,6 +2399,7 @@ export class TradingBot {
         : remainingDaily;
 
     let enteredCount = 0;
+    let aiValidationsThisTick = 0;
     for (const chosen of eligible) {
       if (enteredCount >= maxEntriesThisTick) break;
       if (Object.keys(this.openPositions).length >= maxAllowedPositions) break;
@@ -2413,12 +2421,16 @@ export class TradingBot {
       }
 
       // If user runs AI-Hybrid or AI-Gemini and this is a secondary multi-market candidate (which used fast pro_context during scan),
-      // run real-time Gemini AI validation on this top candidate before placing real money!
+      // run real-time Gemini AI validation on at most 1 top candidate per tick to protect Gemini quota!
       if (
         multiScanEnabled &&
         chosen.series !== primarySeries &&
         (stratCur === "ai_quant_hybrid" || stratCur === "ai_gemini")
       ) {
+        if (aiValidationsThisTick >= 1) {
+          continue;
+        }
+        aiValidationsThisTick++;
         // Refresh quote right before Gemini analysis if stale (>300ms) so AI evaluates live Ask
         if (Date.now() - chosen.obFetchedAtMs > 300) {
           try {
@@ -2600,11 +2612,10 @@ export class TradingBot {
     }
 
     const handleInsufficientBalance = async (err: any): Promise<boolean> => {
-      const msg = String(err?.message || err || "").toLowerCase();
-      if (!msg.includes("insufficient_balance") && !msg.includes("insufficient balance") && !msg.includes("insufficient funds")) {
+      if (!isInsufficientBalanceOrShardError(err)) {
         return false;
       }
-      const realBal = await client.getBalance().catch(() => 0);
+      const realBal = await client.getBalance(true).catch(() => 0);
       this.lastBalance = realBal ?? 0;
       this.lastBalanceTs = Date.now();
       this.lowBalanceCooldownUntil = Date.now() + 25_000;
@@ -2612,7 +2623,7 @@ export class TradingBot {
         this.lastLowBalanceLogMs = Date.now();
         logEvent(
           "INFO",
-          `Capital disponible en Kalshi ($${Number(this.lastBalance || 0).toFixed(2)}) comprometido en posiciones/órdenes activas; esperando liquidez libre.`,
+          `Capital disponible en Kalshi ($${Number(this.lastBalance || 0).toFixed(2)}) comprometido o pendiente de reparto entre Shards; esperando liquidez libre.`,
           this.userId
         );
       }
@@ -2796,7 +2807,8 @@ export class TradingBot {
           tpCfg = Math.round((tpCfg + aiPred.recommended_tp_cents) / 2);
         }
         if (slCfg > 0 && aiPred.recommended_sl_cents >= 8 && aiPred.recommended_sl_cents <= 30) {
-          slCfg = Math.round((slCfg + aiPred.recommended_sl_cents) / 2);
+          // Never allow AI to tighten SL below the user/profile floor (prevents premature gamma whip-saws)
+          slCfg = Math.min(26, Math.max(slCfg, Math.round((slCfg + aiPred.recommended_sl_cents) / 2)));
         }
       }
       if (isAutomaton || isAiStrat) {
