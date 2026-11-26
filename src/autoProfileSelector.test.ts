@@ -213,4 +213,22 @@ test("excludeDiscarded prevents Auto-Profile from selecting maker or caza_latiga
   const resChop = selectBestProfileForMarket(chopExtremeSnap, { excludeDiscarded: true });
   assert.notEqual(resChop.recommended_key, "caza_latigazos");
   assert.notEqual(resChop.recommended_key, "maker");
+
+  // When Gemini AI is available in ranging market without RSI/BB extremes, keep ai_hibrido active instead of dropping AI veto
+  const rangeWithAi = selectBestProfileForMarket(
+    {
+      regime: "RANGO LATERAL",
+      macro_60m_score: 0,
+      atr_pct: 0.09,
+      spread_cents: 2,
+      rsi: 49,
+      bb_pos: 48,
+      vol_ratio: 1.0,
+      minutes_left: 10.0,
+      ai_available: true,
+      balance_usd: 400,
+    },
+    { excludeDiscarded: true }
+  );
+  assert.equal(rangeWithAi.recommended_key, "ai_hibrido");
 });

@@ -2544,7 +2544,13 @@ export class TradingBot {
         });
         if (adaptiveCap.blockedByDailyCap || adaptiveCap.blockedByRoundSl) return false;
         if (curTradesInRound >= adaptiveCap.effectiveMaxTrades) return false;
-        if (adaptiveCap.effectiveCooldownSec > 0 && nowTs - (this.lastCloseTs[c.ticker] || 0) < adaptiveCap.effectiveCooldownSec) {
+        // Strict intra-round re-entry discipline (prevents giving back Trade #1 profits in late-round gamma or extended >58c tails):
+        if (curTradesInRound >= 1) {
+          if (multiScanEnabled && curTradesInRound >= 2) return false;
+          if (c.minutesLeft < 6.5) return false;
+          const minReentryWaitSec = Math.max(65, adaptiveCap.effectiveCooldownSec);
+          if (nowTs - (this.lastCloseTs[c.ticker] || 0) < minReentryWaitSec) return false;
+        } else if (adaptiveCap.effectiveCooldownSec > 0 && nowTs - (this.lastCloseTs[c.ticker] || 0) < adaptiveCap.effectiveCooldownSec) {
           return false;
         }
         const candEdge =
@@ -2555,6 +2561,7 @@ export class TradingBot {
         const aPx = dec === "yes" ? c.yesAsk : c.noAsk;
         const bPx = dec === "yes" ? c.yesBid : c.noBid;
         if (aPx === null || bPx === null || aPx < effC.min_price_cents || aPx > effC.max_price_cents) return false;
+        if (curTradesInRound >= 1 && aPx > 58) return false;
         if (aPx < bPx || aPx - bPx > Math.trunc(Number(effC.max_spread_cents ?? 6))) return false;
         return true;
       })
@@ -2938,18 +2945,32 @@ export class TradingBot {
                     postOnly: false,
                   })
                 );
-              const makerImmediateFill = makerRes.filled || 0;
-              if (makerImmediateFill > 0) {
-                filled += makerImmediateFill;
+              let makerFilledTotal = makerRes.filled || 0;
+              const remMaker = Math.max(0, overflowContracts - makerFilledTotal);
+              if (remMaker > 0 && makerRes.order_id) {
+                // Settle Maker overflow within 900ms and cancel any unfilled remainder so NO orphan resting BUY order
+                // remains on the book to get adversely filled if the market reverses toward SL!
+                await new Promise((r) => setTimeout(r, 900));
+                try {
+                  const mOrd = await client.getOrder(makerRes.order_id, execTicker);
+                  const rawMF = mOrd?.fill_count_fp ?? mOrd?.fill_count ?? mOrd?.filled_count ?? makerFilledTotal;
+                  makerFilledTotal = Math.max(makerFilledTotal, Math.trunc(Number(rawMF || 0)));
+                  const stMaker = String(mOrd?.status || "").toLowerCase();
+                  if (stMaker === "resting" || makerFilledTotal < overflowContracts) {
+                    await client.cancelOrderFast(makerRes.order_id, { marketTicker: execTicker }).catch(() => {});
+                  }
+                } catch {
+                  await client.cancelOrderFast(makerRes.order_id, { marketTicker: execTicker }).catch(() => {});
+                }
+              }
+              if (makerFilledTotal > 0) {
+                filled += makerFilledTotal;
               }
               logEvent(
                 "INFO",
-                `Protección anti-barrido en ${execTicker}: ${filled}x llenados IOC + ${Math.max(0, overflowContracts - makerImmediateFill)}x Limit Maker @ ${liqPlan.makerPriceCents}¢ (profundidad Ask=${liqPlan.availableAtAsk} ct).`,
+                `Protección anti-barrido en ${execTicker}: ${filled}x llenados (${makerFilledTotal}x vía Limit Maker @ ${liqPlan.makerPriceCents}¢ · profundidad Ask=${liqPlan.availableAtAsk} ct).`,
                 this.userId
               );
-              if (filled <= 0 && makerRes.order_id) {
-                return (overflowContracts * liqPlan.makerPriceCents) / 100;
-              }
             } catch (mErr: any) {
               if (!(await handleInsufficientBalance(mErr))) {
                 logEvent("WARN", `Remanente Limit Maker no colocado (${overflowContracts}x @ ${liqPlan.makerPriceCents}¢): ${formatKalshiErrorMessage(mErr)}`, this.userId);
@@ -3378,10 +3399,14 @@ export class TradingBot {
         user_id: this.userId,
       });
       this.lastCloseTs[ticker] = Date.now() / 1000;
-      if (trigger === "TP" || trigger === "TRAIL" || trigger === "BE" || pnlUsd >= 0) {
-        this.recordSeriesOutcome(ticker, "WIN_OR_PROTECTED");
-      } else {
+      if (trigger === "SL") {
         this.recordSeriesOutcome(ticker, "SL");
+      } else if (pnlUsd < 0) {
+        // If a BE/TRAIL exit slipped into a net loss (e.g. BE -1c gap), lock re-entry on THIS 15m round ticker
+        // without falsely incrementing the 2-SL series pause streak!
+        this.lastRoundOutcomeByTicker[ticker.toUpperCase()] = "SL";
+      } else {
+        this.recordSeriesOutcome(ticker, "WIN_OR_PROTECTED");
       }
       logEvent(
         trigger === "SL" ? "WARN" : "TRADE",

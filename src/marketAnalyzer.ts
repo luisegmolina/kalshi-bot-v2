@@ -722,11 +722,12 @@ export function preRoundContext(candles: Candle[], closes: number[]) {
   let bias: "yes" | "no" | "wait" = "wait";
   let label = "INDECISO";
   let score = Math.max(bullPts, bearPts);
-  if (bullPts >= 70) {
+  // Require 30m return to not contradict the 60m bias (prevents calling ALCISTA when 30m is -0.01% flat/rolling over)
+  if (bullPts >= 70 && chg30m >= 0.03) {
     bias = "yes";
     label = "ALCISTA";
     score = bullPts;
-  } else if (bearPts >= 70) {
+  } else if (bearPts >= 70 && chg30m <= -0.03) {
     bias = "no";
     label = "BAJISTA";
     score = bearPts;
@@ -780,11 +781,16 @@ export async function analyzeMarket(params: {
     fetchCompositeSpotForSeries(seriesInfo.ticker),
   ]);
 
-  if (compositePrice && compositePrice > 0) {
+  if (compositePrice && compositePrice > 0 && candles.length > 0) {
     const last = candles[candles.length - 1];
+    last.close = compositePrice;
     last.high = Math.max(last.high, compositePrice);
     last.low = Math.min(last.low, compositePrice);
   }
+
+  const lastBarTs = candles.length > 0 ? Number(candles[candles.length - 1]?.ts || 0) : 0;
+  const candleLagSec = lastBarTs > 1_000_000_000 ? Math.max(0, Math.floor(Date.now() / 1000) - lastBarTs) : 0;
+  const hasDelayedExchangeBars = candleLagSec > 240;
 
   const closes = candles.map((c) => c.close);
   const price = compositePrice && compositePrice > 0 ? compositePrice : closes[closes.length - 1];
@@ -804,7 +810,8 @@ export async function analyzeMarket(params: {
   const isBasisProneFeed =
     seriesInfo.category === "commodities" ||
     seriesInfo.category === "indices" ||
-    seriesInfo.category === "rates";
+    seriesInfo.category === "rates" ||
+    seriesInfo.category === "forex";
 
   const probModels = computeAllProbModels({
     price,
@@ -1227,10 +1234,16 @@ export async function analyzeMarket(params: {
         proScore += 1;
         reasonsHit.push("Bajo VWAP/EMA");
       }
-      if (bestSide === "yes" && (rsi <= rsiOs || bbPos <= 18 || (regime === "TENDENCIA ALCISTA" && chg3m > 0.05 && bbPos < 88 && rsi < 68))) {
+      if (
+        bestSide === "yes" &&
+        (rsi <= rsiOs || (bbPos <= 18 && regime !== "TENDENCIA BAJISTA") || (regime === "TENDENCIA ALCISTA" && chg3m > 0.05 && bbPos < 88 && rsi < 68))
+      ) {
         proScore += 1;
         reasonsHit.push(`RSI ${rsi.toFixed(1)}/BB ${bbPos.toFixed(0)}%`);
-      } else if (bestSide === "no" && (rsi >= rsiOb || bbPos >= 82 || (regime === "TENDENCIA BAJISTA" && chg3m < -0.05 && bbPos > 12 && rsi > 32))) {
+      } else if (
+        bestSide === "no" &&
+        (rsi >= rsiOb || (bbPos >= 82 && regime !== "TENDENCIA ALCISTA") || (regime === "TENDENCIA BAJISTA" && chg3m < -0.05 && bbPos > 12 && rsi > 32))
+      ) {
         proScore += 1;
         reasonsHit.push(`RSI ${rsi.toFixed(1)}/BB ${bbPos.toFixed(0)}%`);
       }
@@ -1498,33 +1511,46 @@ export async function analyzeMarket(params: {
     strategy !== "copilot_manual" &&
     strategy !== "endgame_safe"
   ) {
-    // 1. Anti-Exhaustion & Anti-Counter-Momentum Guard:
+    // 1. Anti-Exhaustion, Anti-Band-Walk & Anti-Counter-Momentum Guard:
     //    a) Never chase YES into top Bollinger/RSI exhaustion or NO into bottom exhaustion.
-    //    b) Never buy YES while short-term 3m momentum + EMA5/15 are actively falling (e.g. Gold/NatGas contango traps),
-    //       nor buy NO while 3m momentum + EMA5/15 are actively rising, unless explicitly trading oversold/overbought reversion.
+    //    b) Never catch a falling knife (buying YES in TENDENCIA BAJISTA on BB<=15% band-walk when RSI > rsiOs),
+    //       nor short a breakout (buying NO in TENDENCIA ALCISTA on BB>=85% band-walk when RSI < rsiOb).
+    //    c) Block delayed CME 10m-lagged Yahoo bars unless backed by extra +2.5c edge and aligned with Kalshi's book (>=48c).
     if (strategy !== "chop_reversion" && strategy !== "auto_reversion") {
-      const isOversoldBounceYes = decision === "yes" && (rsi <= rsiOs || bbPos <= 15);
-      const isOverboughtDropNo = decision === "no" && (rsi >= rsiOb || bbPos >= 85);
+      const isTrueRsiOversoldYes = decision === "yes" && rsi <= rsiOs;
+      const isTrueRsiOverboughtNo = decision === "no" && rsi >= rsiOb;
       if (decision === "yes" && ((bbPos >= 86 && rsi >= 64) || rsi >= 68)) {
         decision = "wait";
         reason = `Filtro anti-agotamiento: evitando comprar YES en pico local (BB=${bbPos.toFixed(0)}%, RSI=${rsi.toFixed(1)}).`;
       } else if (decision === "no" && ((bbPos <= 14 && rsi <= 36) || rsi <= 32)) {
         decision = "wait";
         reason = `Filtro anti-agotamiento: evitando comprar NO en piso local (BB=${bbPos.toFixed(0)}%, RSI=${rsi.toFixed(1)}).`;
+      } else if (decision === "yes" && regime === "TENDENCIA BAJISTA" && !isTrueRsiOversoldYes) {
+        decision = "wait";
+        reason = `Filtro anti-cuchillo: bloqueada compra YES contra TENDENCIA BAJISTA activa (RSI=${rsi.toFixed(1)}, BB=${bbPos.toFixed(0)}%).`;
+      } else if (decision === "no" && regime === "TENDENCIA ALCISTA" && !isTrueRsiOverboughtNo) {
+        decision = "wait";
+        reason = `Filtro anti-ruptura: bloqueada compra NO contra TENDENCIA ALCISTA activa (RSI=${rsi.toFixed(1)}, BB=${bbPos.toFixed(0)}%).`;
       } else if (
         decision === "yes" &&
-        !isOversoldBounceYes &&
+        !isTrueRsiOversoldYes &&
         (chg3m < -0.03 * atrScale || (ema5 < ema15 && chg3m <= 0.005 * atrScale))
       ) {
         decision = "wait";
         reason = `Filtro de impulso corto: bloqueada compra YES contra caída local (3m=${chg3m.toFixed(2)}%, EMA5<EMA15).`;
       } else if (
         decision === "no" &&
-        !isOverboughtDropNo &&
+        !isTrueRsiOverboughtNo &&
         (chg3m > 0.03 * atrScale || (ema5 > ema15 && chg3m >= -0.005 * atrScale))
       ) {
         decision = "wait";
         reason = `Filtro de impulso corto: bloqueada compra NO contra subida local (3m=${chg3m.toFixed(2)}%, EMA5>EMA15).`;
+      } else if (hasDelayedExchangeBars && chosenAsk !== null) {
+        const selEdgeLag = decision === "yes" ? edgeYes : edgeNo;
+        if (selEdgeLag < minEdge + 2.5 || chosenAsk < 48) {
+          decision = "wait";
+          reason = `Protección feed diferido (${Math.round(candleLagSec / 60)}m lag en ${asset}): se exige libro a favor (≥48¢) y +EV ≥ +${(minEdge + 2.5).toFixed(1)}¢.`;
+        }
       }
     }
 

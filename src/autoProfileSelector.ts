@@ -411,12 +411,16 @@ export function selectBestProfileForMarket(
     scores.automata_15m.score += 6;
   }
 
-  // 8. AI availability adjustment (never force AI profile if Gemini API key is missing)
+  // 8. AI availability adjustment (keep Gemini AI trap-veto active across trend AND range regimes when API key is configured)
   if (aiAvailable) {
-    scores.ai_hibrido.score += 12;
-    if (isTrend && !isExtremeVol && !isWideSpread && !hasEndgameSetup) {
-      scores.ai_hibrido.fit_es = `Gemini IA activa + tendencia limpia (ATR ${atrPct.toFixed(2)}%): validación híbrida filtra trampas en tiempo real.`;
-      scores.ai_hibrido.fit_en = `Gemini AI active + clean trend (ATR ${atrPct.toFixed(2)}%): hybrid validation filters traps in real time.`;
+    scores.ai_hibrido.score += isRange ? 24 : 14;
+    if (!isExtremeVol && !isIlliquidSpread && !hasEndgameSetup) {
+      scores.ai_hibrido.fit_es = isRange
+        ? `Gemini IA activa en rango/lateral (ATR ${atrPct.toFixed(2)}%): el veto IA bloquea falsos rompimientos y trampas.`
+        : `Gemini IA activa + tendencia limpia (ATR ${atrPct.toFixed(2)}%): validación híbrida filtra trampas en tiempo real.`;
+      scores.ai_hibrido.fit_en = isRange
+        ? `Gemini AI active in range/chop (ATR ${atrPct.toFixed(2)}%): AI veto blocks fakeouts and traps.`
+        : `Gemini AI active + clean trend (ATR ${atrPct.toFixed(2)}%): hybrid validation filters traps in real time.`;
     }
   } else {
     scores.ai_hibrido.score -= 28;

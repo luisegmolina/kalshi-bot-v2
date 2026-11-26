@@ -7,6 +7,7 @@ import {
 } from "./executionOptimizer.js";
 import { MARKET_SPECIALIZED_PROFILES, resolveMarketSpecializedConfig } from "./presets.js";
 import { shouldHoldStopLossForWickConfirmation } from "./botEngine.js";
+import { preRoundContext } from "./marketAnalyzer.js";
 import { validateBotConfigInput } from "./configValidation.js";
 import { DEFAULT_CONFIG, getSeriesTodayTradeCount, recordTrade, resetInMemoryDbForTest } from "./database.js";
 
@@ -372,5 +373,19 @@ test("resolveMarketSpecializedConfig enforces RTH schedule and tight spread caps
   assert.equal(fx.trade_start_hour, 7);
   assert.equal(fx.trade_end_hour, 16);
   assert.ok(fx.max_spread_cents <= 4);
+});
+
+test("preRoundContext refuses to declare ALCISTA when 30m return is flat/negative (-0.01%)", () => {
+  // Build 60 candles where EMA20 > EMA50 and price > VWAP60 slightly, but 30m return is -0.01% (rolling over)
+  const candles = Array.from({ length: 60 }, (_, i) => {
+    let close = 1680;
+    if (i >= 20 && i < 55) close = 1690;
+    else if (i >= 55) close = 1689.8; // -0.01% vs i=29 (1690)
+    return { ts: 1700000000 + i * 60, open: close, high: close + 0.5, low: close - 0.5, close, volume: 100 };
+  });
+  const closes = candles.map((c) => c.close);
+  const ctx = preRoundContext(candles, closes);
+  assert.equal(ctx.bias, "wait");
+  assert.equal(ctx.label, "INDECISO");
 });
 
