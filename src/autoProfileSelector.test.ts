@@ -231,4 +231,23 @@ test("excludeDiscarded prevents Auto-Profile from selecting maker or caza_latiga
     { excludeDiscarded: true }
   );
   assert.equal(rangeWithAi.recommended_key, "ai_hibrido");
+
+  // In ultra-low volatility ("Volatilidad Muy Baja (Calma)"), keep ai_hibrido active instead of switching to automata_15m (#1808)
+  const calmWithAi = selectBestProfileForMarket(
+    {
+      regime: "NEUTRAL",
+      macro_60m_score: 5,
+      atr_pct: 0.032,
+      spread_cents: 2,
+      rsi: 50,
+      bb_pos: 50,
+      vol_ratio: 0.8,
+      minutes_left: 13.5,
+      ai_available: true,
+      balance_usd: 400,
+    },
+    { excludeDiscarded: true }
+  );
+  assert.equal(calmWithAi.recommended_key, "ai_hibrido");
+  assert.notEqual(calmWithAi.recommended_key, "automata_15m");
 });

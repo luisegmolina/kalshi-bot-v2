@@ -348,8 +348,8 @@ export function selectBestProfileForMarket(
     scores.conservador.fit_es = `Volatilidad extrema (ATR ${atrPct.toFixed(2)}%): reduce Kelly y exige mayor filtro para evitar barridas.`;
     scores.conservador.fit_en = `Extreme volatility (ATR ${atrPct.toFixed(2)}%): cuts Kelly exposure and enforces strict filtering.`;
   } else if (isDeadVol) {
-    scores.conservador.score += 22;
-    scores.automata_15m.score += 10;
+    scores.conservador.score += 24;
+    scores.automata_15m.score -= 6;
     scores.caza_latigazos.score -= 14;
     scores.conservador.fit_es = `Volatilidad muy baja (ATR ${atrPct.toFixed(3)}%): preserva capital evitando falsos rompimientos.`;
     scores.conservador.fit_en = `Ultra-low volatility (ATR ${atrPct.toFixed(3)}%): preserves capital by filtering noise.`;
@@ -411,15 +411,15 @@ export function selectBestProfileForMarket(
     scores.automata_15m.score += 6;
   }
 
-  // 8. AI availability adjustment (keep Gemini AI trap-veto active across trend AND range regimes when API key is configured)
+  // 8. AI availability adjustment (keep Gemini AI trap-veto active across trend, range, AND calm/low-vol regimes when API key is configured)
   if (aiAvailable) {
-    scores.ai_hibrido.score += isRange ? 24 : 14;
+    scores.ai_hibrido.score += isRange || isDeadVol ? 26 : 14;
     if (!isExtremeVol && !isIlliquidSpread && !hasEndgameSetup) {
-      scores.ai_hibrido.fit_es = isRange
-        ? `Gemini IA activa en rango/lateral (ATR ${atrPct.toFixed(2)}%): el veto IA bloquea falsos rompimientos y trampas.`
+      scores.ai_hibrido.fit_es = isRange || isDeadVol
+        ? `Gemini IA activa en rango/calma (ATR ${atrPct.toFixed(2)}%): el veto IA bloquea falsos rompimientos y trampas.`
         : `Gemini IA activa + tendencia limpia (ATR ${atrPct.toFixed(2)}%): validación híbrida filtra trampas en tiempo real.`;
-      scores.ai_hibrido.fit_en = isRange
-        ? `Gemini AI active in range/chop (ATR ${atrPct.toFixed(2)}%): AI veto blocks fakeouts and traps.`
+      scores.ai_hibrido.fit_en = isRange || isDeadVol
+        ? `Gemini AI active in range/calm (ATR ${atrPct.toFixed(2)}%): AI veto blocks fakeouts and traps.`
         : `Gemini AI active + clean trend (ATR ${atrPct.toFixed(2)}%): hybrid validation filters traps in real time.`;
     }
   } else {

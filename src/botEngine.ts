@@ -2,6 +2,7 @@ import {
   appendSyncedOrderFill,
   deduplicateTrades,
   deletePosition,
+  findOpenEntryBasisForTicker,
   findSyncedTradeByOrderId,
   getConfig,
   getLocalDateInfo,
@@ -185,6 +186,142 @@ export function shouldHoldStopLossForWickConfirmation(params: {
     return { hold: false, nextConfirmTicks: nextTicks, nextFirstSeenMs: firstSeen };
   }
   return { hold: true, nextConfirmTicks: nextTicks, nextFirstSeenMs: firstSeen };
+}
+
+/**
+ * Pure evaluator for Break-Even and Trailing-Stop arming/triggering.
+ * Strictly requires `prot.trailEnabled && prot.trailArm > 0` before arming or firing `TRAIL`,
+ * preventing the `10 <= tp < 15` (`trailArm = 0`, `trailFloor = 0`) zero-threshold liquidation bug.
+ */
+export function evaluateExitProtectionState(params: {
+  tpCents: number;
+  slCents: number;
+  diffCents: number;
+  wasTrailArmed: boolean;
+  wasBeArmed: boolean;
+}): {
+  trailArmed: boolean;
+  beArmed: boolean;
+  newlyArmedTrail: boolean;
+  newlyArmedBe: boolean;
+  prot: ReturnType<typeof calcExitProtectionLevels>;
+  trigger: "TP" | "TRAIL" | "BE" | "SL" | null;
+} {
+  const tp = Math.max(0, Math.trunc(params.tpCents || 0));
+  const sl = Math.max(0, Math.trunc(params.slCents || 0));
+  const diff = Math.trunc(params.diffCents);
+  const prot = calcExitProtectionLevels(tp);
+
+  const canUseTrail = prot.enabled && prot.trailEnabled && prot.trailArm > 0;
+  const canUseBe = prot.enabled && prot.beArm > 0;
+
+  let trailArmed = canUseTrail && Boolean(params.wasTrailArmed);
+  let beArmed = canUseBe && Boolean(params.wasBeArmed);
+  let newlyArmedTrail = false;
+  let newlyArmedBe = false;
+
+  if (canUseTrail && diff >= prot.trailArm && !trailArmed) {
+    trailArmed = true;
+    beArmed = true;
+    newlyArmedTrail = true;
+  } else if (canUseBe && diff >= prot.beArm && !beArmed) {
+    beArmed = true;
+    newlyArmedBe = true;
+  }
+
+  const trailHit = canUseTrail && trailArmed && diff <= prot.trailFloor;
+  const beHit = canUseBe && beArmed && !trailArmed && diff <= prot.beFloor;
+
+  let trigger: "TP" | "TRAIL" | "BE" | "SL" | null = null;
+  if (tp > 0 && diff >= tp) trigger = "TP";
+  else if (trailHit) trigger = "TRAIL";
+  else if (beHit) trigger = "BE";
+  else if (sl > 0 && diff <= -sl) trigger = "SL";
+
+  return {
+    trailArmed,
+    beArmed,
+    newlyArmedTrail,
+    newlyArmedBe,
+    prot,
+    trigger,
+  };
+}
+
+/**
+ * Protects large positions (`contracts > 55`, such as manual 100x–500x positions) from self-inflicted
+ * orderbook vacuum crashes during IOC Stop-Loss exits on thin 15m books (e.g. KXNATGAS15M dropping 63¢ -> 13¢):
+ * 1. Splits exits > 55 contracts into controlled liquidity waves (35% per wave, 45..90 contracts) when > 1.2m remain,
+ *    spacing consecutive partial SL fills by 1,200ms so market makers replenish quotes.
+ * 2. Caps IOC slippage on large slices to <= 3¢ (instead of 6¢).
+ * 3. Holds once for up to 3.5s if an immediately preceding partial SL wave just vacuumed the book > 16¢ below
+ *    the SL target while > 2.0m remain in the round.
+ */
+export function planSafeStopLossSlice(params: {
+  contracts: number;
+  entryCents: number;
+  slCents: number;
+  currentBid: number;
+  effSlip: number;
+  minutesLeft: number;
+  pos: Pick<OpenPosition, "_next_sl_slice_ms" | "_last_sl_fill_ms" | "_sl_vacuum_hold_done">;
+  nowMs?: number;
+}): {
+  hold: boolean;
+  sliceContracts: number;
+  cappedSlip: number;
+  markVacuumHoldDone?: boolean;
+} {
+  const nowMs = params.nowMs ?? Date.now();
+  const total = Math.max(1, Math.trunc(params.contracts));
+  const mLeft = Number.isFinite(params.minutesLeft) ? params.minutesLeft : 5.0;
+
+  // Inside the final 1.2m before settlement, exit full size immediately
+  if (mLeft <= 1.2 || total <= 55) {
+    return {
+      hold: false,
+      sliceContracts: total,
+      cappedSlip: total > 40 ? Math.min(params.effSlip, 3) : params.effSlip,
+    };
+  }
+
+  // Respect brief 1.2s replenishment pause between consecutive partial SL waves
+  if (params.pos._next_sl_slice_ms && nowMs < params.pos._next_sl_slice_ms) {
+    return {
+      hold: true,
+      sliceContracts: 0,
+      cappedSlip: Math.min(params.effSlip, 3),
+    };
+  }
+
+  // One-time book-vacuum recovery guard: if our own partial SL fill < 6s ago just emptied a thin book
+  // (> 16¢ below the intended SL trigger price) while > 2m remain, wait up to 3.5s for MM quotes to return
+  const slTriggerPrice = Math.max(2, params.entryCents - Math.max(1, params.slCents));
+  const recentlySweptOwnBook =
+    Boolean(params.pos._last_sl_fill_ms) && nowMs - Number(params.pos._last_sl_fill_ms) < 6_000;
+  if (
+    recentlySweptOwnBook &&
+    !params.pos._sl_vacuum_hold_done &&
+    mLeft > 2.0 &&
+    params.currentBid <= slTriggerPrice - 16 &&
+    nowMs - Number(params.pos._last_sl_fill_ms) < 3_500
+  ) {
+    return {
+      hold: true,
+      sliceContracts: 0,
+      cappedSlip: Math.min(params.effSlip, 2),
+      markVacuumHoldDone: nowMs - Number(params.pos._last_sl_fill_ms) >= 2_800,
+    };
+  }
+
+  const sliceContracts = Math.min(total, Math.min(90, Math.max(45, Math.ceil(total * 0.35))));
+  const cappedSlip = Math.min(params.effSlip, 3);
+  return {
+    hold: false,
+    sliceContracts,
+    cappedSlip,
+    markVacuumHoldDone: recentlySweptOwnBook && params.currentBid <= slTriggerPrice - 16 ? true : undefined,
+  };
 }
 
 export interface KnownTpOrderRecord {
@@ -1584,19 +1721,42 @@ export class TradingBot {
       const isHistorical = grp.createdMs !== null && Date.now() - grp.createdMs > 90_000;
       const primaryRef = grp.clientOrderId || grp.orderId || grp.fillIds[0];
 
+      let recordSide = grp.isSell ? `${grp.side} (SELL)` : grp.side;
+      let recordPxCents = avgPxCents;
+      let recordPnlUsd = 0.0;
+      let recordReason = `Sincronizado Kalshi ${cfg.mode.toUpperCase()} (${grp.isSell ? "Venta" : "Compra"} · ${grp.isMaker ? "Maker" : "Taker"})`;
+
+      if (grp.isSell) {
+        const basis = findOpenEntryBasisForTicker(cfg.mode, grp.ticker, this.userId);
+        const fallbackPos = !basis ? this.openPositions[grp.ticker] : undefined;
+        const origSide = basis?.side ?? fallbackPos?.side;
+        const origEntry = basis?.avgEntryCents ?? (fallbackPos ? Math.trunc(fallbackPos.entry_cents) : 0);
+        const entryIsMaker = basis?.entryIsMaker ?? false;
+        if (origSide && origEntry >= 1 && origEntry <= 99) {
+          const exitPx = origSide === "yes" ? avgYesCents : avgNoCents;
+          const closedQty = basis ? Math.min(grp.totalContracts, basis.remainingContracts) : grp.totalContracts;
+          const diffSell = exitPx - origEntry;
+          const { netUsd } = calcNetClosePnlUsd(origEntry, exitPx, closedQty, grp.isMaker, entryIsMaker);
+          recordSide = `${origSide} (SELL)`;
+          recordPxCents = exitPx;
+          recordPnlUsd = netUsd;
+          recordReason = `Sincronizado Kalshi ${cfg.mode.toUpperCase()} (Venta · ${grp.isMaker ? "Maker" : "Taker"} · ${diffSell >= 0 ? "+" : ""}${diffSell}¢: ${origEntry}¢ -> ${exitPx}¢ | PnL neto ${netUsd >= 0 ? "+" : ""}${netUsd.toFixed(2)} USD)`;
+        }
+      }
+
       recordTrade({
         mode: cfg.mode,
         ticker: grp.ticker,
-        side: grp.isSell ? `${grp.side} (SELL)` : grp.side,
+        side: recordSide,
         contracts: grp.totalContracts,
-        price_cents: avgPxCents,
+        price_cents: recordPxCents,
         cost_usd: costUsd,
         client_order_id: primaryRef,
         order_id: grp.orderId || undefined,
         fill_ids: grp.fillIds,
-        reason: `Sincronizado Kalshi ${cfg.mode.toUpperCase()} (${grp.isSell ? "Venta" : "Compra"} · ${grp.isMaker ? "Maker" : "Taker"})`,
+        reason: recordReason,
         status: "filled",
-        pnl_usd: 0.0,
+        pnl_usd: recordPnlUsd,
         user_id: this.userId,
         created_at: grp.createdIso || undefined,
         silent: isHistorical,
@@ -3103,9 +3263,12 @@ export class TradingBot {
   ): Promise<void> {
     const pos = this.openPositions[ticker];
     if (!pos) return;
-    const isAuto = cfg.strategy_mode === "smart_15m_automaton";
+    const isAuto = cfg.strategy_mode === "smart_15m_automaton" && !pos.external;
     let tp = Math.trunc(pos.tp_cents ?? cfg.tp_cents ?? 0);
     let sl = Math.trunc(pos.sl_cents ?? cfg.sl_cents ?? 0);
+    if (pos.tp_price && pos.tp_price > pos.entry_cents) {
+      tp = Math.max(tp, Math.trunc(pos.tp_price - pos.entry_cents));
+    }
     if (isAuto && ticker === this.lastMarketData?.ticker && this.lastMarketData?.minutes_left != null) {
       const mLeft = Number(this.lastMarketData.minutes_left);
       const baseTp = Math.trunc(cfg.tp_cents || 0);
@@ -3122,7 +3285,8 @@ export class TradingBot {
       }
     }
 
-    const { side, entry_cents: entry, contracts } = pos;
+    const { side, entry_cents: entry } = pos;
+    let contracts = Math.trunc(pos.contracts);
     const tpOid = pos.tp_order_id;
     let tpCheckFailed = false;
     if (tpOid) {
@@ -3225,41 +3389,44 @@ export class TradingBot {
     const currentBid = Math.trunc(rawBid);
     const diff = currentBid - entry;
 
-    const prot = calcExitProtectionLevels(tp);
-    if (prot.enabled) {
-      if (diff >= prot.trailArm && !pos.trail_armed) {
-        pos.trail_armed = true;
-        pos.be_armed = true;
-        savePosition(cfg.mode, ticker, side, entry, contracts, {
-          user_id: this.userId,
-          tp_order_id: pos.tp_order_id || "",
-          tp_price: pos.tp_price || 0,
-          trail_armed: true,
-          be_armed: true,
-          is_external: Boolean(pos.external),
-        });
-        logEvent("INFO", `Trailing Stop activado en ${ticker} (+${diff}¢): asegurando piso en +${prot.trailFloor}¢ (${entry + prot.trailFloor}¢).`, this.userId);
-      } else if (diff >= prot.beArm && !pos.be_armed) {
-        pos.be_armed = true;
-        savePosition(cfg.mode, ticker, side, entry, contracts, {
-          user_id: this.userId,
-          tp_order_id: pos.tp_order_id || "",
-          tp_price: pos.tp_price || 0,
-          trail_armed: Boolean(pos.trail_armed),
-          be_armed: true,
-          is_external: Boolean(pos.external),
-        });
-        logEvent("INFO", `Break-Even activado en ${ticker} (+${diff}¢): protegiendo piso neto en +${prot.beFloor}¢ (${entry + prot.beFloor}¢).`, this.userId);
-      }
+    const protEval = evaluateExitProtectionState({
+      tpCents: tp,
+      slCents: sl,
+      diffCents: diff,
+      wasTrailArmed: Boolean(pos.trail_armed),
+      wasBeArmed: Boolean(pos.be_armed),
+    });
+    const prot = protEval.prot;
+    // Clear stale/invalid trail_armed if TP < 15¢ disables trailing protection
+    if (!prot.trailEnabled && pos.trail_armed) {
+      pos.trail_armed = false;
+    }
+    if (protEval.newlyArmedTrail) {
+      pos.trail_armed = true;
+      pos.be_armed = true;
+      savePosition(cfg.mode, ticker, side, entry, contracts, {
+        user_id: this.userId,
+        tp_order_id: pos.tp_order_id || "",
+        tp_price: pos.tp_price || 0,
+        trail_armed: true,
+        be_armed: true,
+        is_external: Boolean(pos.external),
+      });
+      logEvent("INFO", `Trailing Stop activado en ${ticker} (+${diff}¢): asegurando piso en +${prot.trailFloor}¢ (${entry + prot.trailFloor}¢).`, this.userId);
+    } else if (protEval.newlyArmedBe) {
+      pos.be_armed = true;
+      savePosition(cfg.mode, ticker, side, entry, contracts, {
+        user_id: this.userId,
+        tp_order_id: pos.tp_order_id || "",
+        tp_price: pos.tp_price || 0,
+        trail_armed: Boolean(pos.trail_armed),
+        be_armed: true,
+        is_external: Boolean(pos.external),
+      });
+      logEvent("INFO", `Break-Even activado en ${ticker} (+${diff}¢): protegiendo piso neto en +${prot.beFloor}¢ (${entry + prot.beFloor}¢).`, this.userId);
     }
 
-    const trailHit = prot.enabled && Boolean(pos.trail_armed) && diff <= prot.trailFloor;
-    const beHit = prot.enabled && Boolean(pos.be_armed) && !pos.trail_armed && diff <= prot.beFloor;
-    let trigger: "TP" | "TRAIL" | "BE" | "SL" | null = null;
-    if (tp > 0 && diff >= tp) trigger = "TP";
-    else if (trailHit) trigger = "TRAIL";
-    else if (beHit) trigger = "BE";
-    else if (sl > 0 && diff <= -sl) trigger = "SL";
+    const trigger = protEval.trigger;
 
     if (!trigger || ((trigger === "SL" || trigger === "BE") && currentBid <= 2)) {
       if (trigger !== "SL") {
@@ -3268,6 +3435,11 @@ export class TradingBot {
       }
       return;
     }
+
+    const mLeftCur =
+      ticker === this.lastMarketData?.ticker && this.lastMarketData?.minutes_left != null
+        ? Number(this.lastMarketData.minutes_left)
+        : 5.0;
 
     if (trigger === "SL") {
       const qSnap = this.quotesByTicker[ticker];
@@ -3278,10 +3450,6 @@ export class TradingBot {
           : opts.spreadCents != null
           ? Math.max(0, Number(opts.spreadCents))
           : null;
-      const mLeftCur =
-        ticker === this.lastMarketData?.ticker && this.lastMarketData?.minutes_left != null
-          ? Number(this.lastMarketData.minutes_left)
-          : 5.0;
       const wickGuard = shouldHoldStopLossForWickConfirmation({
         pos,
         spreadCents: effSpread,
@@ -3299,7 +3467,28 @@ export class TradingBot {
 
     const slRetries = Math.trunc(pos._sl_retries || 0);
     const slipSchedule = buildExitSlippageSchedule(trigger, opts.spreadCents);
-    const effSlip = slipSchedule[Math.min(slRetries, slipSchedule.length - 1)];
+    let effSlip = slipSchedule[Math.min(slRetries, slipSchedule.length - 1)];
+    let orderContracts = contracts;
+
+    if (trigger === "SL") {
+      const slSlice = planSafeStopLossSlice({
+        contracts,
+        entryCents: entry,
+        slCents: sl,
+        currentBid,
+        effSlip,
+        minutesLeft: mLeftCur,
+        pos,
+      });
+      if (slSlice.markVacuumHoldDone) {
+        pos._sl_vacuum_hold_done = true;
+      }
+      if (slSlice.hold) {
+        return;
+      }
+      orderContracts = slSlice.sliceContracts;
+      effSlip = slSlice.cappedSlip;
+    }
 
     this.markTickerOrderInFlight(ticker);
     try {
@@ -3330,11 +3519,26 @@ export class TradingBot {
       let res: any = {};
       try {
         try {
-          res = await client.sellPosition(ticker, side, contracts, currentBid, effSlip);
+          res = await client.sellPosition(ticker, side, orderContracts, currentBid, effSlip);
         } catch (firstErr: any) {
-          if (/insufficient|lock|position/i.test(String(firstErr?.message || ""))) {
-            await new Promise((r) => setTimeout(r, 40));
-            res = await client.sellPosition(ticker, side, contracts, currentBid, effSlip);
+          if (/insufficient|saldo insuficiente|lock|position/i.test(String(firstErr?.message || ""))) {
+            // Unlock any manual resting sell orders on this ticker on Kalshi and sync true unlocked contract count
+            await client.cancelTickerOrders(ticker).catch(() => {});
+            const realCnt = await client.getPositionCount(ticker).catch(() => null);
+            if (realCnt === 0) {
+              this.markTickerRecentlyExited(ticker);
+              delete this.openPositions[ticker];
+              deletePosition(cfg.mode, ticker, this.userId);
+              this.lastCloseTs[ticker] = Date.now() / 1000;
+              logEvent("INFO", `Posición ${ticker} ya cerrada en Kalshi tras liberar órdenes resting.`, this.userId);
+              return;
+            }
+            if (realCnt !== null && realCnt > 0) {
+              contracts = Math.trunc(realCnt);
+              pos.contracts = contracts;
+              orderContracts = Math.min(orderContracts, contracts);
+            }
+            res = await client.sellPosition(ticker, side, orderContracts, currentBid, effSlip);
           } else {
             throw firstErr;
           }
@@ -3356,7 +3560,7 @@ export class TradingBot {
         if (trigger === "SL" || trigger === "TRAIL" || trigger === "BE") pos._sl_retries = slRetries + 1;
         if (nowTs - (pos._last_exit_warn_ts || 0) >= 10) {
           pos._last_exit_warn_ts = nowTs;
-          logEvent("WARN", `${trigger} no llenado (0/${contracts}) en ${ticker} @ ${currentBid}¢ (slip ${effSlip}¢), reintentando.`, this.userId);
+          logEvent("WARN", `${trigger} no llenado (0/${orderContracts}) en ${ticker} @ ${currentBid}¢ (slip ${effSlip}¢), reintentando.`, this.userId);
         }
         return;
       }
@@ -3370,6 +3574,11 @@ export class TradingBot {
         deletePosition(cfg.mode, ticker, this.userId);
       } else {
         pos.contracts = contracts - filled;
+        if (trigger === "SL") {
+          const fillNowMs = Date.now();
+          pos._last_sl_fill_ms = fillNowMs;
+          pos._next_sl_slice_ms = fillNowMs + 1_200;
+        }
         savePosition(cfg.mode, ticker, side, entry, contracts - filled, {
           user_id: this.userId,
           tp_order_id: pos.tp_order_id || "",

@@ -124,6 +124,9 @@ export interface OpenPosition {
   _sl_first_seen_ms?: number;
   _sl_retries?: number;
   _last_exit_warn_ts?: number;
+  _next_sl_slice_ms?: number;
+  _last_sl_fill_ms?: number;
+  _sl_vacuum_hold_done?: boolean;
 }
 
 export interface LogRecord {
@@ -1753,7 +1756,6 @@ export function deduplicateTradeRecords(trades: TradeRecord[]): { trades: TradeR
       const sameSideSameAction = pm.baseSide === sBase && pm.isClose === sIsClose && Math.abs(pm.priceCents - sPx) <= 4;
       const oppositeSideCloseMirror =
         pm.isClose &&
-        !sIsClose &&
         pm.baseSide !== sBase &&
         Math.abs(pm.priceCents + sPx - 100) <= 4;
 
@@ -1879,11 +1881,106 @@ export function hasMatchingPrimaryTradeNearby(params: {
     if (tBase === params.side && tIsClose === params.isSell && Math.abs(tPx - params.priceCents) <= 4) {
       return true;
     }
-    if (tIsClose && !params.isSell && tBase !== params.side && Math.abs(tPx + params.priceCents - 100) <= 4) {
+    if (tIsClose && tBase !== params.side && Math.abs(tPx + params.priceCents - 100) <= 4) {
       return true;
     }
   }
   return false;
+}
+
+export interface OpenEntryBasis {
+  side: "yes" | "no";
+  remainingContracts: number;
+  avgEntryCents: number;
+  entryIsMaker: boolean;
+}
+
+/**
+ * Computes the net unclosed entry basis for `ticker` from recorded trades so manual closes on Kalshi's UI
+ * (often reported in V2 `/portfolio/fills` as opposite-side `SELL` fills) record accurate realized PnL.
+ */
+export function findOpenEntryBasisForTicker(
+  mode: string,
+  ticker: string,
+  userId = 1
+): OpenEntryBasis | null {
+  const uid = Number(userId);
+  const modeLower = String(mode || "").toLowerCase();
+  let yesOpen = 0;
+  let yesWeightedSum = 0;
+  let yesMakerCnt = 0;
+  let noOpen = 0;
+  let noWeightedSum = 0;
+  let noMakerCnt = 0;
+
+  for (const t of tradesList) {
+    if (t.user_id !== uid || t.mode.toLowerCase() !== modeLower || t.ticker !== ticker) continue;
+    if (isSettlementSide(t.side)) continue;
+    if (String(t.status || "").toLowerCase() === "canceled") continue;
+    const cnt = Math.max(0, Math.trunc(Number(t.contracts || 0)));
+    if (cnt <= 0) continue;
+    const base = parseBaseSide(t.side);
+    const px = Math.max(1, Math.min(99, Math.trunc(Number(t.price_cents || 50))));
+    const isClose = isClosedSide(t.side);
+    const isMaker = /\bmaker\b/i.test(String(t.reason || ""));
+
+    if (!isClose) {
+      if (base === "yes") {
+        yesOpen += cnt;
+        yesWeightedSum += cnt * px;
+        if (isMaker) yesMakerCnt += cnt;
+      } else {
+        noOpen += cnt;
+        noWeightedSum += cnt * px;
+        if (isMaker) noMakerCnt += cnt;
+      }
+    } else {
+      if (base === "yes" && yesOpen > 0) {
+        const avgBefore = yesWeightedSum / yesOpen;
+        const reduced = Math.min(yesOpen, cnt);
+        yesOpen -= reduced;
+        yesWeightedSum = Math.max(0, yesOpen * avgBefore);
+        yesMakerCnt = Math.min(yesMakerCnt, yesOpen);
+      } else if (base === "no" && noOpen > 0) {
+        const avgBefore = noWeightedSum / noOpen;
+        const reduced = Math.min(noOpen, cnt);
+        noOpen -= reduced;
+        noWeightedSum = Math.max(0, noOpen * avgBefore);
+        noMakerCnt = Math.min(noMakerCnt, noOpen);
+      } else if (base === "no" && yesOpen > 0 && Number(t.pnl_usd || 0) === 0) {
+        // Prior unnormalized opposite-side manual close already reduced the YES position
+        const avgBefore = yesWeightedSum / yesOpen;
+        const reduced = Math.min(yesOpen, cnt);
+        yesOpen -= reduced;
+        yesWeightedSum = Math.max(0, yesOpen * avgBefore);
+        yesMakerCnt = Math.min(yesMakerCnt, yesOpen);
+      } else if (base === "yes" && noOpen > 0 && Number(t.pnl_usd || 0) === 0) {
+        const avgBefore = noWeightedSum / noOpen;
+        const reduced = Math.min(noOpen, cnt);
+        noOpen -= reduced;
+        noWeightedSum = Math.max(0, noOpen * avgBefore);
+        noMakerCnt = Math.min(noMakerCnt, noOpen);
+      }
+    }
+  }
+
+  if (yesOpen >= noOpen && yesOpen > 0) {
+    return {
+      side: "yes",
+      remainingContracts: yesOpen,
+      avgEntryCents: Math.max(1, Math.min(99, Math.round(yesWeightedSum / yesOpen))),
+      entryIsMaker: yesMakerCnt > yesOpen / 2,
+    };
+  }
+  if (noOpen > 0) {
+    return {
+      side: "no",
+      remainingContracts: noOpen,
+      avgEntryCents: Math.max(1, Math.min(99, Math.round(noWeightedSum / noOpen))),
+      entryIsMaker: noMakerCnt > noOpen / 2,
+    };
+  }
+  return null;
 }
 
 /**

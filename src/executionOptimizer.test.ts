@@ -6,10 +6,23 @@ import {
   evaluateFreshEntryPrice,
 } from "./executionOptimizer.js";
 import { MARKET_SPECIALIZED_PROFILES, resolveMarketSpecializedConfig } from "./presets.js";
-import { shouldHoldStopLossForWickConfirmation } from "./botEngine.js";
+import {
+  TradingBot,
+  evaluateExitProtectionState,
+  planSafeStopLossSlice,
+  shouldHoldStopLossForWickConfirmation,
+} from "./botEngine.js";
 import { preRoundContext } from "./marketAnalyzer.js";
 import { validateBotConfigInput } from "./configValidation.js";
-import { DEFAULT_CONFIG, getSeriesTodayTradeCount, recordTrade, resetInMemoryDbForTest } from "./database.js";
+import {
+  DEFAULT_CONFIG,
+  findOpenEntryBasisForTicker,
+  getRecentTrades,
+  getSeriesTodayTradeCount,
+  getTodayRealizedPnl,
+  recordTrade,
+  resetInMemoryDbForTest,
+} from "./database.js";
 
 test("evaluateFreshEntryPrice aborts when live Ask jumped more than maxDriftCents", () => {
   const res = evaluateFreshEntryPrice({
@@ -388,4 +401,207 @@ test("preRoundContext refuses to declare ALCISTA when 30m return is flat/negativ
   assert.equal(ctx.bias, "wait");
   assert.equal(ctx.label, "INDECISO");
 });
+
+test("evaluateExitProtectionState NEVER arms or triggers TRAIL +0c when 10 <= tp < 15 (fixes #740 -$18.65 fee burn)", () => {
+  for (const tp of [10, 11, 12, 13, 14]) {
+    // At entry price (diff === 0c) and small fluctuations (-2c..+8c), neither TRAIL nor BE may arm or fire
+    for (const diff of [-2, -1, 0, 1, 4, 8]) {
+      const st = evaluateExitProtectionState({
+        tpCents: tp,
+        slCents: 18,
+        diffCents: diff,
+        wasTrailArmed: false,
+        wasBeArmed: false,
+      });
+      assert.equal(st.trailArmed, false, `tp=${tp}, diff=${diff} must never arm trail`);
+      assert.equal(st.newlyArmedTrail, false);
+      assert.equal(st.trigger, null, `tp=${tp}, diff=${diff} must never trigger ${st.trigger}`);
+    }
+    // Even if a stale DB snapshot had wasTrailArmed=true while tp=12, trail must stay disabled!
+    const staleArmed = evaluateExitProtectionState({
+      tpCents: tp,
+      slCents: 18,
+      diffCents: 0,
+      wasTrailArmed: true,
+      wasBeArmed: false,
+    });
+    assert.equal(staleArmed.trailArmed, false);
+    assert.equal(staleArmed.trigger, null);
+  }
+
+  // When tp >= 15 (e.g. tp = 18), TRAIL arms only at >= +15c and fires on pullback <= +10c
+  const arm18 = evaluateExitProtectionState({
+    tpCents: 18,
+    slCents: 20,
+    diffCents: 15,
+    wasTrailArmed: false,
+    wasBeArmed: false,
+  });
+  assert.equal(arm18.trailArmed, true);
+  assert.equal(arm18.trigger, null);
+
+  const hit18 = evaluateExitProtectionState({
+    tpCents: 18,
+    slCents: 20,
+    diffCents: 10,
+    wasTrailArmed: true,
+    wasBeArmed: true,
+  });
+  assert.equal(hit18.trigger, "TRAIL");
+});
+
+test("planSafeStopLossSlice chunks large thin-book SLs and pauses on self-inflicted book vacuums (fixes #735 NatGas -50c sweep)", () => {
+  const t0 = 5_000_000;
+  // 1) Initial 310x NO @ 63c (sl=20c -> trigger 43c) at bid 42c with 4.5m left -> slices to 90x max with slip <= 3c
+  const wave1 = planSafeStopLossSlice({
+    contracts: 310,
+    entryCents: 63,
+    slCents: 20,
+    currentBid: 42,
+    effSlip: 6,
+    minutesLeft: 4.5,
+    pos: {},
+    nowMs: t0,
+  });
+  assert.equal(wave1.hold, false);
+  assert.equal(wave1.sliceContracts, 90);
+  assert.equal(wave1.cappedSlip, 3);
+
+  // 2) 400ms after partial fill -> holds during 1.2s quote-replenish window
+  const pauseTick = planSafeStopLossSlice({
+    contracts: 220,
+    entryCents: 63,
+    slCents: 20,
+    currentBid: 38,
+    effSlip: 6,
+    minutesLeft: 4.4,
+    pos: { _last_sl_fill_ms: t0, _next_sl_slice_ms: t0 + 1_200 },
+    nowMs: t0 + 400,
+  });
+  assert.equal(pauseTick.hold, true);
+
+  // 3) 1.5s after partial fill, book temporarily vacuumed to 13c (-30c below 43c SL target!) -> holds for MM recovery
+  const vacuumTick = planSafeStopLossSlice({
+    contracts: 175,
+    entryCents: 63,
+    slCents: 20,
+    currentBid: 13,
+    effSlip: 6,
+    minutesLeft: 4.3,
+    pos: { _last_sl_fill_ms: t0, _next_sl_slice_ms: t0 + 1_200 },
+    nowMs: t0 + 1_500,
+  });
+  assert.equal(vacuumTick.hold, true);
+
+  // 4) Inside final 1.0m before expiration -> never holds, exits remaining contracts immediately
+  const urgentFinal = planSafeStopLossSlice({
+    contracts: 175,
+    entryCents: 63,
+    slCents: 20,
+    currentBid: 25,
+    effSlip: 5,
+    minutesLeft: 1.0,
+    pos: { _last_sl_fill_ms: t0, _next_sl_slice_ms: t0 + 1_200 },
+    nowMs: t0 + 400,
+  });
+  assert.equal(urgentFinal.hold, false);
+  assert.equal(urgentFinal.sliceContracts, 175);
+});
+
+test("syncKalshiHistory reconciles opposite-side manual closes with true net PnL & checkTpSl unlocks resting orders", async () => {
+  resetInMemoryDbForTest();
+  try {
+    const bot = new TradingBot(88);
+    const nowIso = new Date().toISOString();
+    // Simulate #654 -> #660: Manual buy 186x YES @ 47c, followed by manual Kalshi UI sell reported as NO (SELL) @ 40c (YES @ 60c)
+    recordTrade({
+      user_id: 88,
+      mode: "live",
+      ticker: "KXBTC15M-26NOV261500-00",
+      side: "yes",
+      contracts: 186,
+      price_cents: 47,
+      cost_usd: 87.42,
+      order_id: "ord-open-186",
+      reason: "Sincronizado Kalshi LIVE (Compra · Taker)",
+      status: "filled",
+      created_at: nowIso,
+      silent: true,
+    });
+
+    const basis = findOpenEntryBasisForTicker("live", "KXBTC15M-26NOV261500-00", 88);
+    assert.ok(basis);
+    assert.equal(basis.side, "yes");
+    assert.equal(basis.remainingContracts, 186);
+    assert.equal(basis.avgEntryCents, 47);
+
+    const mockClient: any = {
+      getFills: async () => [
+        {
+          trade_id: "fill-close-186",
+          order_id: "ord-close-186",
+          client_order_id: "01a219-manual-ui",
+          ticker: "KXBTC15M-26NOV261500-00",
+          side: "no",
+          action: "sell",
+          count: 186,
+          no_price: 40,
+          yes_price: 60,
+          is_taker: true,
+          created_time: new Date(Date.now() + 5_000).toISOString(),
+        },
+      ],
+      getSettlements: async () => [],
+      cancelTickerOrders: async () => 1,
+      getPositionCount: async () => 45,
+      sellPosition: async (_tk: string, _side: string, qty: number, bid: number) => {
+        if (!mockClient._unlocked) {
+          mockClient._unlocked = true;
+          throw new Error("HTTP 400: Saldo insuficiente");
+        }
+        mockClient._soldQty = qty;
+        return {
+          order_id: "ord-sl-unlocked",
+          client_order_id: "cid-sl-unlocked",
+          response: { order: { fill_count: qty, average_fill_price: bid / 100 } },
+        };
+      },
+    };
+
+    const cfg = {
+      user_id: 88,
+      ...DEFAULT_CONFIG,
+      mode: "live" as const,
+      settlements_since_ts: new Date(Date.now() - 3600_000).toISOString(),
+    };
+
+    await bot.syncKalshiHistory(mockClient, cfg, true);
+    const rows = getRecentTrades(10, 88, "live");
+    const closeRow = rows.find((r) => r.order_id === "ord-close-186");
+    assert.ok(closeRow);
+    assert.equal(closeRow.side, "yes (SELL)");
+    assert.equal(closeRow.price_cents, 60);
+    assert.ok(closeRow.pnl_usd > 15, `Expected positive net PnL (~+$18), got ${closeRow.pnl_usd}`);
+    assert.equal(getTodayRealizedPnl("live", 88), Number(closeRow.pnl_usd.toFixed(2)));
+
+    // Verify checkTpSl recovers from locked resting orders ("Saldo insuficiente") by canceling ticker orders & syncing count
+    bot.openPositions["KXBTC15M-26NOV261515-15"] = {
+      side: "yes",
+      entry_cents: 55,
+      contracts: 60,
+      external: true,
+      opened_at_ms: Date.now() - 30_000,
+    };
+    await (bot as any).checkTpSl(mockClient, { ...cfg, tp_cents: 16, sl_cents: 20 }, "KXBTC15M-26NOV261515-15", 32, 68, {
+      positionsJustSynced: true,
+      spreadCents: 2,
+    });
+    assert.equal(mockClient._unlocked, true);
+    assert.equal(mockClient._soldQty, 45);
+    assert.equal(bot.openPositions["KXBTC15M-26NOV261515-15"], undefined);
+  } finally {
+    resetInMemoryDbForTest();
+  }
+});
+
 
