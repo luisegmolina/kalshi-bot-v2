@@ -50,10 +50,12 @@ export interface AnalyticsSummary {
   calibration: EmpiricalCalibrationSummary;
 }
 
-export function getAnalyticsLocalDateInfo(date = new Date()): { dayKey: string; hour: number; tzName: string } {
-  const tzName = (process.env.BOT_TIMEZONE || "America/Chicago").trim();
-  try {
-    const fmt = new Intl.DateTimeFormat("en-CA", {
+const analyticsTzFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function getCachedAnalyticsFormatter(tzName: string): Intl.DateTimeFormat {
+  let fmt = analyticsTzFormatters.get(tzName);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-CA", {
       timeZone: tzName,
       year: "numeric",
       month: "2-digit",
@@ -61,11 +63,29 @@ export function getAnalyticsLocalDateInfo(date = new Date()): { dayKey: string; 
       hour: "2-digit",
       hour12: false,
     });
+    if (analyticsTzFormatters.size > 16) analyticsTzFormatters.clear();
+    analyticsTzFormatters.set(tzName, fmt);
+  }
+  return fmt;
+}
+
+export function getAnalyticsLocalDateInfo(date = new Date()): { dayKey: string; hour: number; tzName: string } {
+  const tzName = (process.env.BOT_TIMEZONE || "America/Chicago").trim();
+  try {
+    const fmt = getCachedAnalyticsFormatter(tzName);
     const parts = fmt.formatToParts(date);
-    const map: Record<string, string> = {};
-    for (const p of parts) map[p.type] = p.value;
-    const h = Number(map.hour || 0) % 24;
-    return { dayKey: `${map.year}-${map.month}-${map.day}`, hour: h, tzName };
+    let yr = "";
+    let mo = "";
+    let dy = "";
+    let hr = "0";
+    for (const p of parts) {
+      if (p.type === "year") yr = p.value;
+      else if (p.type === "month") mo = p.value;
+      else if (p.type === "day") dy = p.value;
+      else if (p.type === "hour") hr = p.value;
+    }
+    const h = Number(hr || 0) % 24;
+    return { dayKey: `${yr}-${mo}-${dy}`, hour: h, tzName };
   } catch {
     const iso = date.toISOString();
     return { dayKey: iso.slice(0, 10), hour: date.getUTCHours(), tzName: "UTC" };

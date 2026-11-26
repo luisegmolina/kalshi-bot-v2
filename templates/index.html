@@ -5353,6 +5353,7 @@
       try {
         const r = await fetch(`/api/candles?series=${encodeURIComponent(STATE.series)}&limit=${limit}`);
         const j = await r.json();
+        markNetPollSuccess();
         if (!j.ok || !Array.isArray(j.candles) || !j.candles.length) return;
         const decimals = j.price_decimals != null ? Number(j.price_decimals) : (j.spot < 10 ? 4 : 2);
         const cat = String(j.category || "crypto");
@@ -5410,18 +5411,24 @@
               }))
           : [];
         candleSeries.setMarkers(markersList);
-      } catch {}
+      } catch {
+        markNetPollFailure();
+      }
     }
 
     async function refreshProbModels() {
+      if (!canRunBackgroundNetPoll(false)) return;
       try {
         const r = await fetch("/api/prob-models/live");
         const j = await r.json();
+        markNetPollSuccess();
         if (j.ok && j.context?.prob_models) {
           document.getElementById("activeModelLabel").textContent = j.prob_model || STATE.probModel;
           renderProbModelsD3(j.context.prob_models, j.context.yes_ask);
         }
-      } catch {}
+      } catch {
+        markNetPollFailure();
+      }
     }
 
     function renderProbModelsD3(pm, yesAskCents) {

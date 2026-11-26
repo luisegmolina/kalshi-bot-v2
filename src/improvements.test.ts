@@ -18,7 +18,9 @@ import {
   applyOrderbookWsEvent,
   summarizeBookState,
   encodeClientWsFrame,
+  KalshiWsStream,
 } from "./kalshiWs.js";
+import { classifyMarketRegime, isBasisProneCategory } from "./marketAnalyzer.js";
 import { computeEmpiricalCalibration } from "./analytics.js";
 import {
   createUser,
@@ -247,4 +249,63 @@ test("Analytics Empirical Calibration: Brier Score ranking & reliability buckets
   assert.equal(bLow?.actual_win_pct, 0);
   assert.equal(bHigh?.count, 1);
   assert.equal(bHigh?.actual_win_pct, 100);
+});
+
+test("KalshiWsStream reassembles fragmented RFC 6455 frames and enforces 2MB fragBytes safety cap", () => {
+  const ws = new KalshiWsStream("demo", () => ({}));
+  try {
+    (ws as any).connected = true;
+    const part1 = Buffer.from('{"type":"orderbook_snapshot","msg":{"market_ticker":"KXBTC15M-FRAG",', "utf8");
+    const part2 = Buffer.from('"yes":[[58,14]],"no":[[40,10]]}}', "utf8");
+
+    // Frame 1: opcode=0x01 (text), fin=0
+    const hdr1 = Buffer.from([0x01, part1.length]);
+    // Frame 2: opcode=0x00 (continuation), fin=1 (0x80)
+    const hdr2 = Buffer.from([0x80, part2.length]);
+    (ws as any).onData(Buffer.concat([hdr1, part1, hdr2, part2]));
+
+    const book = ws.getBookSummary("KXBTC15M-FRAG", 5000);
+    assert.ok(book);
+    assert.equal(book.yes_bid, 58);
+    assert.equal(book.no_bid, 40);
+    assert.equal(book.yes_ask, 60);
+
+    // Oversized multi-fragment stream (>2MB cumulative fragBytes) disconnects safely and resets buffers
+    const chunk1Mb = Buffer.alloc(1_100_000, 0x41);
+    const bigHdr = Buffer.alloc(10);
+    bigHdr[0] = 0x01; // fin=0, opcode=text
+    bigHdr[1] = 127;
+    bigHdr.writeUInt32BE(0, 2);
+    bigHdr.writeUInt32BE(chunk1Mb.length, 6);
+    const contHdr = Buffer.from(bigHdr);
+    contHdr[0] = 0x00; // fin=0, opcode=continuation
+
+    (ws as any).onData(Buffer.concat([bigHdr, chunk1Mb]));
+    assert.equal((ws as any).connected, true);
+    (ws as any).onData(Buffer.concat([contHdr, chunk1Mb]));
+    assert.equal((ws as any).connected, false);
+    assert.equal((ws as any).fragBytes, 0);
+    assert.equal((ws as any).fragBufs.length, 0);
+  } finally {
+    ws.close();
+  }
+});
+
+test("classifyMarketRegime and isBasisProneCategory scale cleanly across Crypto, Commodities, and Forex", () => {
+  assert.equal(isBasisProneCategory("crypto"), false);
+  assert.equal(isBasisProneCategory("commodities"), true);
+  assert.equal(isBasisProneCategory("forex"), true);
+  assert.equal(isBasisProneCategory("indices"), true);
+  assert.equal(isBasisProneCategory("rates"), true);
+
+  // Forex pair with atrScale=0.08 and 0.012% EMA gap (>= 0.08 * 0.08 = 0.0064%) is recognized as real uptrend, not dead market!
+  const fxRegime = classifyMarketRegime({
+    ema5: 1.08013,
+    ema15: 1.08,
+    chg15mPct: 0.04,
+    atrPct: 0.006,
+    minAtrPct: 0.04,
+    atrScale: 0.08,
+  });
+  assert.equal(fxRegime, "TENDENCIA ALCISTA");
 });

@@ -175,6 +175,7 @@ export class KalshiWsStream {
   private req: ReturnType<typeof https.request> | null = null;
   private rxBuf: Buffer = Buffer.alloc(0);
   private fragBufs: Buffer[] = [];
+  private fragBytes = 0;
   private connected = false;
   private closedByOwner = false;
   private reconnectTimer: NodeJS.Timeout | null = null;
@@ -202,14 +203,16 @@ export class KalshiWsStream {
     const clean = tickers.map((t) => String(t || "").trim()).filter(Boolean);
     let added = false;
     const newlyAdded: string[] = [];
+    const evicted: string[] = [];
     for (const tk of clean) {
       if (!this.subscribedTickers.has(tk)) {
         if (this.subscribedTickers.size >= 40) {
-          // Prune oldest subscribed ticker & book so 24/7 operation stays bounded
+          // Prune oldest subscribed ticker & book AND unsubscribe on wire so 24/7 operation stays bounded
           const oldest = this.subscribedTickers.values().next().value;
           if (oldest) {
             this.subscribedTickers.delete(oldest);
             this.books.delete(oldest);
+            evicted.push(oldest);
           }
         }
         this.subscribedTickers.add(tk);
@@ -220,6 +223,16 @@ export class KalshiWsStream {
     if (!this.closedByOwner && !this.connected && !this.req && !this.reconnectTimer) {
       this.connect();
       return;
+    }
+    if (this.connected && evicted.length > 0) {
+      this.sendJson({
+        id: this.cmdId++,
+        cmd: "unsubscribe",
+        params: {
+          channels: ["orderbook_delta"],
+          market_tickers: evicted,
+        },
+      });
     }
     if (added && this.connected && newlyAdded.length > 0) {
       this.sendJson({
@@ -292,8 +305,10 @@ export class KalshiWsStream {
         this.socket = socket;
         this.connected = true;
         this.reconnectAttempts = 0;
+        this.lastMessageAtMs = Date.now();
         this.rxBuf = head && head.length ? Buffer.from(head) : Buffer.alloc(0);
         this.fragBufs = [];
+        this.fragBytes = 0;
 
         socket.on("data", (chunk: Buffer) => this.onData(chunk));
         socket.on("error", () => this.handleDisconnect());
@@ -361,9 +376,16 @@ export class KalshiWsStream {
     this.stopPingLoop();
     this.pingTimer = setInterval(() => {
       if (!this.connected || !this.socket || this.socket.destroyed) return;
+      // Detect half-open / NAT-dropped zombie TCP sockets (>65s without Pong or message) and trigger clean reconnect
+      if (this.lastMessageAtMs > 0 && Date.now() - this.lastMessageAtMs > 65_000) {
+        this.handleDisconnect();
+        return;
+      }
       try {
         this.socket.write(encodeClientWsFrame(0x09, Buffer.from("ping")));
-      } catch {}
+      } catch {
+        this.handleDisconnect();
+      }
     }, 20_000);
     if (typeof this.pingTimer.unref === "function") this.pingTimer.unref();
   }
@@ -437,10 +459,18 @@ export class KalshiWsStream {
         // Pong
         this.lastMessageAtMs = Date.now();
       } else if (opcode === 0x01 || opcode === 0x00) {
+        if (this.fragBytes + payload.length > 2 * 1024 * 1024) {
+          this.fragBufs = [];
+          this.fragBytes = 0;
+          this.handleDisconnect();
+          return;
+        }
         this.fragBufs.push(Buffer.from(payload));
+        this.fragBytes += payload.length;
         if (fin) {
           const full = this.fragBufs.length === 1 ? this.fragBufs[0] : Buffer.concat(this.fragBufs);
           this.fragBufs = [];
+          this.fragBytes = 0;
           this.handleTextMessage(full.toString("utf8"));
         }
       }
@@ -470,6 +500,9 @@ export class KalshiWsStream {
   private handleDisconnect(): void {
     this.connected = false;
     this.stopPingLoop();
+    this.rxBuf = Buffer.alloc(0);
+    this.fragBufs = [];
+    this.fragBytes = 0;
     if (this.socket) {
       try {
         this.socket.destroy();

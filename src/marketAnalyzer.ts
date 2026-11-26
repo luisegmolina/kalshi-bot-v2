@@ -1,3 +1,4 @@
+import { createRequire } from "module";
 import type { BotConfig } from "./database.js";
 import { getKalshi15mSeriesInfo } from "./kalshiSeries.js";
 import { computeDynamicPositionSize, HARD_MAX_ORDER_USD, type SizingMode } from "./positionSizing.js";
@@ -6,6 +7,34 @@ import { calcProbGbmClassic, computeAllProbModels, normalCdf } from "./probModel
 import { classifyGeminiHttpStatus, runGeminiMarketPrediction, type AiPrediction } from "./aiTrader.js";
 
 export { normalCdf };
+
+const NATIVE_MARKET_FETCH = globalThis.fetch;
+const MARKET_FEED_DISPATCHER: any = (() => {
+  if (process.env.NODE_ENV === "test") return null;
+  try {
+    const req = createRequire(import.meta.url);
+    const undiciMod = req("undici");
+    if (undiciMod && typeof undiciMod.Agent === "function") {
+      return new undiciMod.Agent({
+        keepAliveTimeout: 25_000,
+        keepAliveMaxTimeout: 60_000,
+        connections: 24,
+        pipelining: 1,
+      });
+    }
+  } catch {}
+  return null;
+})();
+
+function setBoundedMap<K, V>(map: Map<K, V>, key: K, val: V, maxEntries: number): void {
+  if (map.has(key)) map.delete(key);
+  map.set(key, val);
+  while (map.size > maxEntries) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
 
 const BINANCE_ENDPOINTS = [
   "https://api.binance.us/api/v3/klines",
@@ -30,7 +59,7 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 2400, init?: Reques
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const r = await fetch(url, {
+    const fetchOpts: Record<string, any> = {
       ...init,
       headers: {
         Accept: "application/json",
@@ -39,8 +68,15 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 2400, init?: Reques
       },
       signal: controller.signal,
       keepalive: true,
-    });
-    if (!r.ok) return null;
+    };
+    if (MARKET_FEED_DISPATCHER && globalThis.fetch === NATIVE_MARKET_FETCH) {
+      fetchOpts.dispatcher = MARKET_FEED_DISPATCHER;
+    }
+    const r = await fetch(url, fetchOpts as RequestInit);
+    if (!r.ok) {
+      r.body?.cancel().catch(() => {});
+      return null;
+    }
     return await r.json();
   } catch {
     return null;
@@ -217,7 +253,7 @@ async function fetchYahooChart1m(yahooSym: string, range = "2d"): Promise<YahooC
       }
       const snap: YahooChartSnapshot = { spot, candles };
       if (candles.length > 0 || spot !== null) {
-        YAHOO_CACHE.set(cacheKey, { ts: Date.now(), data: snap });
+        setBoundedMap(YAHOO_CACHE, cacheKey, { ts: Date.now(), data: snap }, 64);
       }
       return snap;
     } finally {
@@ -336,11 +372,11 @@ export async function fetchCompositeSpotForSeries(seriesTicker: string): Promise
             tasks.push(fetchGeminiSpot(info.asset));
           }
           const fastValid = await raceSpotQuorum(tasks, 2, 160, (allValid) => {
-            SPOT_CACHE.set(key, { ts: Date.now(), data: [median(allValid), allValid.length] });
+            setBoundedMap(SPOT_CACHE, key, { ts: Date.now(), data: [median(allValid), allValid.length] }, 64);
           });
           if (fastValid.length > 0) {
             const res: [number | null, number] = [median(fastValid), fastValid.length];
-            SPOT_CACHE.set(key, { ts: Date.now(), data: res });
+            setBoundedMap(SPOT_CACHE, key, { ts: Date.now(), data: res }, 64);
             return res;
           }
         }
@@ -355,7 +391,7 @@ export async function fetchCompositeSpotForSeries(seriesTicker: string): Promise
               : null;
           if (yPx && yPx > 0) {
             const res: [number | null, number] = [yPx, 1];
-            SPOT_CACHE.set(key, { ts: Date.now(), data: res });
+            setBoundedMap(SPOT_CACHE, key, { ts: Date.now(), data: res }, 64);
             return res;
           }
         }
@@ -453,7 +489,7 @@ export async function fetchCandles1m(seriesTicker: string, limit = 45): Promise<
               close: Number(c[4]),
               volume: Math.max(Number(c[5] || 0), 1e-6),
             }));
-            CANDLE_CACHE.set(cacheKey, { ts: Date.now(), data: [asset, candles] });
+            setBoundedMap(CANDLE_CACHE, cacheKey, { ts: Date.now(), data: [asset, candles] }, 75);
             return [asset, candles];
           }
         }
@@ -470,7 +506,7 @@ export async function fetchCandles1m(seriesTicker: string, limit = 45): Promise<
                 close: Number(c[4]),
                 volume: Math.max(Number(c[5] || 0), 1e-6),
               }));
-              CANDLE_CACHE.set(cacheKey, { ts: Date.now(), data: [asset, candles] });
+              setBoundedMap(CANDLE_CACHE, cacheKey, { ts: Date.now(), data: [asset, candles] }, 75);
               return [asset, candles];
             }
           }
@@ -479,7 +515,7 @@ export async function fetchCandles1m(seriesTicker: string, limit = 45): Promise<
         if (hyperliquidCoin) {
           const hlCandles = await fetchHyperliquidCandles1m(hyperliquidCoin, safeLimit);
           if (hlCandles && hlCandles.length >= 20) {
-            CANDLE_CACHE.set(cacheKey, { ts: Date.now(), data: [asset, hlCandles] });
+            setBoundedMap(CANDLE_CACHE, cacheKey, { ts: Date.now(), data: [asset, hlCandles] }, 75);
             return [asset, hlCandles];
           }
         }
@@ -487,7 +523,7 @@ export async function fetchCandles1m(seriesTicker: string, limit = 45): Promise<
         if (krakenPair) {
           const krCandles = await fetchKrakenCandles1m(krakenPair, safeLimit);
           if (krCandles && krCandles.length >= 20) {
-            CANDLE_CACHE.set(cacheKey, { ts: Date.now(), data: [asset, krCandles] });
+            setBoundedMap(CANDLE_CACHE, cacheKey, { ts: Date.now(), data: [asset, krCandles] }, 75);
             return [asset, krCandles];
           }
         }
@@ -497,7 +533,7 @@ export async function fetchCandles1m(seriesTicker: string, limit = 45): Promise<
           const ySnap = await fetchYahooChart1m(yahooSym, yRange);
           if (ySnap && ySnap.candles.length >= 15) {
             const candles = ySnap.candles.slice(-safeLimit);
-            CANDLE_CACHE.set(cacheKey, { ts: Date.now(), data: [asset, candles] });
+            setBoundedMap(CANDLE_CACHE, cacheKey, { ts: Date.now(), data: [asset, candles] }, 75);
             return [asset, candles];
           }
         }
@@ -741,6 +777,36 @@ function roundTo(val: number, dec: number): number {
   return Math.round(val * f) / f;
 }
 
+/**
+ * Single source of truth identifying asset categories whose external 1m feeds
+ * carry front-month futures contango or interbank mid-quote basis vs Kalshi's settlement index.
+ */
+export function isBasisProneCategory(category: string): boolean {
+  return category === "commodities" || category === "indices" || category === "rates" || category === "forex";
+}
+
+/**
+ * Scale-aware market regime classifier shared across live bot analysis and AI/Copilot endpoints.
+ */
+export function classifyMarketRegime(params: {
+  ema5: number;
+  ema15: number;
+  chg15mPct: number;
+  atrPct: number;
+  minAtrPct: number;
+  atrScale?: number;
+}): string {
+  const scale = Math.max(0.05, Number(params.atrScale || 1.0));
+  const emaGapPct = params.ema15 > 0 ? ((params.ema5 - params.ema15) / params.ema15) * 100 : 0;
+  if (Math.abs(emaGapPct) >= 0.08 * scale || Math.abs(params.chg15mPct) >= 0.35 * scale) {
+    return emaGapPct > 0 ? "TENDENCIA ALCISTA" : "TENDENCIA BAJISTA";
+  }
+  if (params.atrPct < params.minAtrPct * scale) {
+    return "MERCADO MUERTO";
+  }
+  return "RANGO LATERAL";
+}
+
 export async function analyzeMarket(params: {
   series_ticker: string;
   ticker?: string;
@@ -807,11 +873,7 @@ export async function analyzeMarket(params: {
   const chg3m = c3 ? ((price - c3) / c3) * 100 : 0;
   const chg15m = c15 ? ((price - c15) / c15) * 100 : 0;
 
-  const isBasisProneFeed =
-    seriesInfo.category === "commodities" ||
-    seriesInfo.category === "indices" ||
-    seriesInfo.category === "rates" ||
-    seriesInfo.category === "forex";
+  const isBasisProneFeed = isBasisProneCategory(seriesInfo.category);
 
   const probModels = computeAllProbModels({
     price,
@@ -851,18 +913,20 @@ export async function analyzeMarket(params: {
   const edgeYes = effYesPx ? roundTo(fairYesCents - effYesPx - feeYes, 1) : 0;
   const edgeNo = effNoPx ? roundTo(fairNoCents - effNoPx - feeNo, 1) : 0;
 
-  const emaGapPct = ema15 ? ((ema5 - ema15) / ema15) * 100 : 0;
   const atrScale = seriesInfo.atrScale || 1.0;
-  const effMinAtr = Number(cfg.min_atr_pct ?? 0.04) * atrScale;
+  const baseMinAtr = Number(cfg.min_atr_pct ?? 0.04);
+  const effMinAtr = baseMinAtr * atrScale;
   const rawMaxAtr = Number(cfg.max_atr_pct ?? 0.35);
   const effMaxAtr = rawMaxAtr > 0 ? rawMaxAtr * Math.max(atrScale, 0.5) : 0;
 
-  let regime = "RANGO LATERAL";
-  if (Math.abs(emaGapPct) >= 0.08 * atrScale || Math.abs(chg15m) >= 0.35 * atrScale) {
-    regime = emaGapPct > 0 ? "TENDENCIA ALCISTA" : "TENDENCIA BAJISTA";
-  } else if (atrPct < effMinAtr) {
-    regime = "MERCADO MUERTO";
-  }
+  const regime = classifyMarketRegime({
+    ema5,
+    ema15,
+    chg15mPct: chg15m,
+    atrPct,
+    minAtrPct: baseMinAtr,
+    atrScale,
+  });
 
   const [phTp, phSl, phLbl] = phaseTpSl(cfg, minutes_left);
   const pDecSeries = seriesInfo.priceDecimals ?? (price < 10 ? 4 : 2);

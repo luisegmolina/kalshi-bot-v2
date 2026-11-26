@@ -1280,10 +1280,13 @@ export function saveConfig(
 
 // ================= TIMEZONE & LOCAL DAY HELPERS =================
 
-export function getLocalDateInfo(date = new Date()): { dayKey: string; hour: number; tzName: string } {
-  const tzName = (process.env.BOT_TIMEZONE || "America/Chicago").trim();
-  try {
-    const fmt = new Intl.DateTimeFormat("en-CA", {
+const localDateFormatters = new Map<string, Intl.DateTimeFormat>();
+const isoDayKeyCache = new Map<string, string>();
+
+function getCachedLocalDateFormatter(tzName: string): Intl.DateTimeFormat {
+  let fmt = localDateFormatters.get(tzName);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-CA", {
       timeZone: tzName,
       year: "numeric",
       month: "2-digit",
@@ -1291,11 +1294,29 @@ export function getLocalDateInfo(date = new Date()): { dayKey: string; hour: num
       hour: "2-digit",
       hour12: false,
     });
+    if (localDateFormatters.size > 16) localDateFormatters.clear();
+    localDateFormatters.set(tzName, fmt);
+  }
+  return fmt;
+}
+
+export function getLocalDateInfo(date = new Date()): { dayKey: string; hour: number; tzName: string } {
+  const tzName = (process.env.BOT_TIMEZONE || "America/Chicago").trim();
+  try {
+    const fmt = getCachedLocalDateFormatter(tzName);
     const parts = fmt.formatToParts(date);
-    const map: Record<string, string> = {};
-    for (const p of parts) map[p.type] = p.value;
-    const h = Number(map.hour || 0) % 24;
-    return { dayKey: `${map.year}-${map.month}-${map.day}`, hour: h, tzName };
+    let yr = "";
+    let mo = "";
+    let dy = "";
+    let hr = "0";
+    for (const p of parts) {
+      if (p.type === "year") yr = p.value;
+      else if (p.type === "month") mo = p.value;
+      else if (p.type === "day") dy = p.value;
+      else if (p.type === "hour") hr = p.value;
+    }
+    const h = Number(hr || 0) % 24;
+    return { dayKey: `${yr}-${mo}-${dy}`, hour: h, tzName };
   } catch {
     const iso = date.toISOString();
     return { dayKey: iso.slice(0, 10), hour: date.getUTCHours(), tzName: "UTC" };
@@ -1310,9 +1331,18 @@ export function isWithinTradingSchedule(curHour: number, startHour: number, endH
 }
 
 function isSameLocalDay(isoTs: string, targetDayKey: string): boolean {
-  const ms = Date.parse(isoTs);
-  if (!Number.isFinite(ms)) return false;
-  return getLocalDateInfo(new Date(ms)).dayKey === targetDayKey;
+  if (!isoTs) return false;
+  const tzName = (process.env.BOT_TIMEZONE || "America/Chicago").trim();
+  const cacheKey = `${tzName}::${isoTs}`;
+  let dayKey = isoDayKeyCache.get(cacheKey);
+  if (!dayKey) {
+    const ms = Date.parse(isoTs);
+    if (!Number.isFinite(ms)) return false;
+    dayKey = getLocalDateInfo(new Date(ms)).dayKey;
+    if (isoDayKeyCache.size > 2500) isoDayKeyCache.clear();
+    isoDayKeyCache.set(cacheKey, dayKey);
+  }
+  return dayKey === targetDayKey;
 }
 
 // ================= LOGS, TRADES & POSITIONS =================
@@ -1444,7 +1474,12 @@ function sendPhoneNotification(
       Priority: sideUp.includes("(SL)") ? "4" : "3",
     },
     body,
-  }).catch(() => {});
+    signal: AbortSignal.timeout(4500),
+  })
+    .then((r) => {
+      r.body?.cancel().catch(() => {});
+    })
+    .catch(() => {});
 }
 
 export async function sendTestPhoneNotification(
@@ -1467,7 +1502,9 @@ export async function sendTestPhoneNotification(
         Priority: "3",
       },
       body: "Las alertas al celular para compras y ventas en Kalshi Quant Pro están conectadas correctamente.",
+      signal: AbortSignal.timeout(5000),
     });
+    resp.body?.cancel().catch(() => {});
     if (!resp.ok) {
       return { ok: false, error: `ntfy.sh respondió HTTP ${resp.status}. Verifica tu canal.` };
     }
@@ -2122,7 +2159,9 @@ export async function notifyAdminsCriticalAlert(params: {
                 Priority: params.priority || "5",
               },
               body: params.body,
+              signal: AbortSignal.timeout(4500),
             });
+            r.body?.cancel().catch(() => {});
             if (r.ok) ntfySent++;
           } catch {}
         }

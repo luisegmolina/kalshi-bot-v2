@@ -7,6 +7,7 @@ export const LIVE_BASE_URL = "https://external-api.kalshi.com";
 
 const NATIVE_FETCH = globalThis.fetch;
 const KALSHI_KEEPALIVE_DISPATCHER: unknown = (() => {
+  if (process.env.NODE_ENV === "test") return undefined;
   try {
     const req = createRequire(import.meta.url);
     const undiciMod = req("undici");

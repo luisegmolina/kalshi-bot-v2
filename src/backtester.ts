@@ -55,7 +55,10 @@ async function fetchJson(url: string, timeoutMs = 8000, init?: RequestInit): Pro
       },
       signal: controller.signal,
     });
-    if (!r.ok) return null;
+    if (!r.ok) {
+      r.body?.cancel().catch(() => {});
+      return null;
+    }
     return await r.json();
   } catch {
     return null;

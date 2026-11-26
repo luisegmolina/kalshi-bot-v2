@@ -113,12 +113,14 @@ import {
   assetFromSeries,
   atrPctCalc,
   bollingerCalc,
+  classifyMarketRegime,
   computeKellyContracts,
   ema,
   emaSeries,
   fetchCandles1m,
   fetchCompositeSpotForSeries,
   fetchCompositeUsdSpot,
+  isBasisProneCategory,
   kalshiTakerFeeCents,
   preRoundContext,
   rsiCalc,
@@ -440,8 +442,19 @@ function requireAdmin(req: Request): User {
 const LOGIN_FAILS = new Map<string, number[]>();
 const REGISTER_ATTEMPTS = new Map<string, number[]>();
 const COPILOT_CACHE = new Map<number, { ts: number; data: any }>();
+const COPILOT_INFLIGHT = new Map<number, Promise<any>>();
 const PAST_CACHE = new Map<string, { ts: number; data: string[] }>();
 const CLIENT_TELEMETRY_RATE = new Map<number, { windowStart: number; count: number }>();
+
+function setBoundedServerMap<K, V>(map: Map<K, V>, key: K, val: V, maxEntries: number): void {
+  if (map.has(key)) map.delete(key);
+  map.set(key, val);
+  while (map.size > maxEntries) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
 
 function buildUserTelemetryContextSnapshot(userId: number | null): Record<string, any> | null {
   if (!userId || !Number.isFinite(userId)) return null;
@@ -1137,6 +1150,8 @@ app.get("/logout", (req, res) => {
 
 // ================= ADMIN PANEL =================
 
+const auditTsFormatters = new Map<string, Intl.DateTimeFormat>();
+
 function fmtAuditTs(rawTs: string): string {
   const s = String(rawTs || "").trim();
   if (!s) return "";
@@ -1144,17 +1159,22 @@ function fmtAuditTs(rawTs: string): string {
   if (!Number.isFinite(ms)) return s.slice(0, 19).replace("T", " ");
   const tzName = (process.env.BOT_TIMEZONE || "America/Chicago").trim();
   try {
-    const parts = new Intl.DateTimeFormat("sv-SE", {
-      timeZone: tzName,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hour12: false,
-    }).format(new Date(ms));
-    return parts;
+    let fmt = auditTsFormatters.get(tzName);
+    if (!fmt) {
+      fmt = new Intl.DateTimeFormat("sv-SE", {
+        timeZone: tzName,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false,
+      });
+      if (auditTsFormatters.size > 16) auditTsFormatters.clear();
+      auditTsFormatters.set(tzName, fmt);
+    }
+    return fmt.format(new Date(ms));
   } catch {
     return new Date(ms).toISOString().slice(0, 19).replace("T", " ");
   }
@@ -2071,7 +2091,7 @@ app.post("/api/telemetry/client", (req, res) => {
   const nowMs = Date.now();
   const bucket = CLIENT_TELEMETRY_RATE.get(user.id);
   if (!bucket || nowMs - bucket.windowStart > 10_000) {
-    CLIENT_TELEMETRY_RATE.set(user.id, { windowStart: nowMs, count: 1 });
+    setBoundedServerMap(CLIENT_TELEMETRY_RATE, user.id, { windowStart: nowMs, count: 1 }, 200);
   } else {
     bucket.count++;
     if (bucket.count > 45) {
@@ -3823,6 +3843,7 @@ function pickActiveMarket(mkts: any[]): any | null {
 
 const PUBLIC_KALSHI_BASE = "https://api.elections.kalshi.com";
 const PUBLIC_KALSHI_CACHE = new Map<string, { ts: number; data: any }>();
+const PUBLIC_KALSHI_INFLIGHT = new Map<string, Promise<any>>();
 
 async function fetchPublicKalshiJson(path: string, timeoutMs = 4000): Promise<any> {
   const res = await fetch(`${PUBLIC_KALSHI_BASE}${path}`, {
@@ -3830,7 +3851,10 @@ async function fetchPublicKalshiJson(path: string, timeoutMs = 4000): Promise<an
     headers: { Accept: "application/json", "User-Agent": "KalshiQuantPro/2.1" },
     signal: AbortSignal.timeout(timeoutMs),
   });
-  if (!res.ok) throw new Error(`Public Kalshi HTTP ${res.status}`);
+  if (!res.ok) {
+    res.body?.cancel().catch(() => {});
+    throw new Error(`Public Kalshi HTTP ${res.status}`);
+  }
   return await res.json();
 }
 
@@ -3853,82 +3877,93 @@ async function fetchPublicKalshiSnapshot(series: string): Promise<{
   const nowSec = Date.now() / 1000;
   const cached = PUBLIC_KALSHI_CACHE.get(sUp);
   if (cached && nowSec - cached.ts < 1.5) return cached.data;
+  const pendingPub = PUBLIC_KALSHI_INFLIGHT.get(sUp);
+  if (pendingPub) return pendingPub;
 
-  const t0 = Date.now();
-  const pastKey = `pub::${sUp}`;
-  const pastCached = PAST_CACHE.get(pastKey);
-  const needPast = !(pastCached && nowSec - pastCached.ts < 30.0);
+  const job = (async () => {
+    const t0 = Date.now();
+    const pastKey = `pub::${sUp}`;
+    const pastCached = PAST_CACHE.get(pastKey);
+    const needPast = !(pastCached && nowSec - pastCached.ts < 30.0);
 
-  const [openRes, pastRes] = await Promise.allSettled([
-    fetchPublicKalshiJson(`/trade-api/v2/markets?${new URLSearchParams({ series_ticker: sUp, status: "open", limit: "10" }).toString()}`),
-    needPast
-      ? fetchPublicKalshiJson(`/trade-api/v2/markets?${new URLSearchParams({ series_ticker: sUp, status: "settled", limit: "12" }).toString()}`)
-      : Promise.resolve(null),
-  ]);
+    const [openRes, pastRes] = await Promise.allSettled([
+      fetchPublicKalshiJson(`/trade-api/v2/markets?${new URLSearchParams({ series_ticker: sUp, status: "open", limit: "10" }).toString()}`),
+      needPast
+        ? fetchPublicKalshiJson(`/trade-api/v2/markets?${new URLSearchParams({ series_ticker: sUp, status: "settled", limit: "12" }).toString()}`)
+        : Promise.resolve(null),
+    ]);
 
-  const openMarkets = openRes.status === "fulfilled" && Array.isArray(openRes.value?.markets) ? openRes.value.markets : [];
-  const mkt = pickActiveMarket(openMarkets);
-  const ticker: string | null = mkt?.ticker || null;
-  const target_price = mkt ? extractTargetPrice(mkt) : null;
-  const yes_is_above = mkt ? marketYesIsAbove(mkt) : null;
-  const close_time = mkt ? (mkt.close_time || mkt.expiration_time || null) : null;
+    const openMarkets = openRes.status === "fulfilled" && Array.isArray(openRes.value?.markets) ? openRes.value.markets : [];
+    const mkt = pickActiveMarket(openMarkets);
+    const ticker: string | null = mkt?.ticker || null;
+    const target_price = mkt ? extractTargetPrice(mkt) : null;
+    const yes_is_above = mkt ? marketYesIsAbove(mkt) : null;
+    const close_time = mkt ? (mkt.close_time || mkt.expiration_time || null) : null;
 
-  let yes_levels: Array<[number, number]> = [];
-  let no_levels: Array<[number, number]> = [];
-  let yes_bid: number | null = mkt ? centsFromMarket(mkt, "yes_bid", "yes_bid_dollars") : null;
-  let no_bid: number | null = mkt ? centsFromMarket(mkt, "no_bid", "no_bid_dollars") : null;
-  let yes_ask: number | null = mkt ? centsFromMarket(mkt, "yes_ask", "yes_ask_dollars") : null;
-  let no_ask: number | null = mkt ? centsFromMarket(mkt, "no_ask", "no_ask_dollars") : null;
+    let yes_levels: Array<[number, number]> = [];
+    let no_levels: Array<[number, number]> = [];
+    let yes_bid: number | null = mkt ? centsFromMarket(mkt, "yes_bid", "yes_bid_dollars") : null;
+    let no_bid: number | null = mkt ? centsFromMarket(mkt, "no_bid", "no_bid_dollars") : null;
+    let yes_ask: number | null = mkt ? centsFromMarket(mkt, "yes_ask", "yes_ask_dollars") : null;
+    let no_ask: number | null = mkt ? centsFromMarket(mkt, "no_ask", "no_ask_dollars") : null;
 
-  if (ticker) {
-    try {
-      const rawOb = await fetchPublicKalshiJson(`/trade-api/v2/markets/${ticker}/orderbook?depth=5`, 3500);
-      const obS = KalshiClient.parseOrderbookSummary(rawOb, 3);
-      yes_levels = obS.yes_levels;
-      no_levels = obS.no_levels;
-      if (obS.yes_bid !== null) yes_bid = obS.yes_bid;
-      if (obS.no_bid !== null) no_bid = obS.no_bid;
-      if (obS.yes_ask !== null) yes_ask = obS.yes_ask;
-      if (obS.no_ask !== null) no_ask = obS.no_ask;
-    } catch {}
-  }
-
-  let past_results: string[] = pastCached ? pastCached.data : [];
-  if (needPast && pastRes.status === "fulfilled" && pastRes.value) {
-    const settledMkts = [...(pastRes.value?.markets || [])];
-    settledMkts.sort((a, b) =>
-      String(b.close_time || b.expiration_time || "").localeCompare(String(a.close_time || a.expiration_time || ""))
-    );
-    const nextPast: string[] = [];
-    for (const sm of settledMkts) {
-      const rVal = String(sm.result || "").toLowerCase();
-      if (rVal === "yes" || rVal === "no") nextPast.push(rVal);
-      if (nextPast.length >= 5) break;
+    if (ticker) {
+      try {
+        const rawOb = await fetchPublicKalshiJson(`/trade-api/v2/markets/${ticker}/orderbook?depth=5`, 3500);
+        const obS = KalshiClient.parseOrderbookSummary(rawOb, 3);
+        yes_levels = obS.yes_levels;
+        no_levels = obS.no_levels;
+        if (obS.yes_bid !== null) yes_bid = obS.yes_bid;
+        if (obS.no_bid !== null) no_bid = obS.no_bid;
+        if (obS.yes_ask !== null) yes_ask = obS.yes_ask;
+        if (obS.no_ask !== null) no_ask = obS.no_ask;
+      } catch {}
     }
-    nextPast.reverse();
-    past_results = nextPast;
-    PAST_CACHE.set(pastKey, { ts: nowSec, data: past_results });
-  }
 
-  const snap = {
-    mkt,
-    ticker,
-    target_price,
-    yes_is_above,
-    close_time,
-    yes_bid,
-    yes_ask,
-    no_bid,
-    no_ask,
-    yes_levels,
-    no_levels,
-    past_results,
-    latency_ms: Math.max(1, Date.now() - t0),
-  };
-  if (PUBLIC_KALSHI_CACHE.size > 50) PUBLIC_KALSHI_CACHE.clear();
-  if (PAST_CACHE.size > 80) PAST_CACHE.clear();
-  PUBLIC_KALSHI_CACHE.set(sUp, { ts: nowSec, data: snap });
-  return snap;
+    let past_results: string[] = pastCached ? pastCached.data : [];
+    if (needPast && pastRes.status === "fulfilled" && pastRes.value) {
+      const settledMkts = [...(pastRes.value?.markets || [])];
+      settledMkts.sort((a, b) =>
+        String(b.close_time || b.expiration_time || "").localeCompare(String(a.close_time || a.expiration_time || ""))
+      );
+      const nextPast: string[] = [];
+      for (const sm of settledMkts) {
+        const rVal = String(sm.result || "").toLowerCase();
+        if (rVal === "yes" || rVal === "no") nextPast.push(rVal);
+        if (nextPast.length >= 5) break;
+      }
+      nextPast.reverse();
+      past_results = nextPast;
+      setBoundedServerMap(PAST_CACHE, pastKey, { ts: nowSec, data: past_results }, 80);
+    }
+
+    const snap = {
+      mkt,
+      ticker,
+      target_price,
+      yes_is_above,
+      close_time,
+      yes_bid,
+      yes_ask,
+      no_bid,
+      no_ask,
+      yes_levels,
+      no_levels,
+      past_results,
+      latency_ms: Math.max(1, Date.now() - t0),
+    };
+    setBoundedServerMap(PUBLIC_KALSHI_CACHE, sUp, { ts: nowSec, data: snap }, 50);
+    return snap;
+  })();
+
+  PUBLIC_KALSHI_INFLIGHT.set(sUp, job);
+  try {
+    return await job;
+  } finally {
+    if (PUBLIC_KALSHI_INFLIGHT.get(sUp) === job) {
+      PUBLIC_KALSHI_INFLIGHT.delete(sUp);
+    }
+  }
 }
 
 app.get("/api/copilot/state", async (req, res) => {
@@ -3941,7 +3976,14 @@ app.get("/api/copilot/state", async (req, res) => {
     res.json(cached.data);
     return;
   }
+  const inflightCopilot = !forceFresh ? COPILOT_INFLIGHT.get(uid) : undefined;
+  if (inflightCopilot) {
+    const sharedPayload = await inflightCopilot;
+    res.json(sharedPayload);
+    return;
+  }
 
+  const copilotJob = (async () => {
   const cfg = getConfig(uid);
   const botInstPreview = botManager.getBot(uid);
   if (!hasApiKeys(cfg)) {
@@ -3971,12 +4013,10 @@ app.get("/api/copilot/state", async (req, res) => {
         balance: null,
         kalshi_latency_ms: pub.latency_ms,
       };
-      COPILOT_CACHE.set(uid, { ts: now, data: payload });
-      res.json(payload);
-      return;
+      setBoundedServerMap(COPILOT_CACHE, uid, { ts: now, data: payload }, 200);
+      return payload;
     } catch {
-      res.json({ ok: false, has_keys: false, orders: [], open_positions: [], book: { yes: [], no: [] } });
-      return;
+      return { ok: false, has_keys: false, orders: [], open_positions: [], book: { yes: [], no: [] } };
     }
   }
 
@@ -4161,12 +4201,24 @@ app.get("/api/copilot/state", async (req, res) => {
       pos_sync_ms: Date.now() - tPos0,
     };
     if (ticker) {
-      if (COPILOT_CACHE.size > 200) COPILOT_CACHE.clear();
-      COPILOT_CACHE.set(uid, { ts: now, data: payload });
+      setBoundedServerMap(COPILOT_CACHE, uid, { ts: now, data: payload }, 200);
     }
-    res.json(payload);
+    return payload;
   } catch (e: any) {
-    res.json({ ok: false, error: e?.message || String(e), orders: [], open_positions: [], book: { yes: [], no: [] } });
+    return { ok: false, error: e?.message || String(e), orders: [], open_positions: [], book: { yes: [], no: [] } };
+  }
+  })();
+
+  if (!forceFresh) {
+    COPILOT_INFLIGHT.set(uid, copilotJob);
+  }
+  try {
+    const finalPayload = await copilotJob;
+    res.json(finalPayload);
+  } finally {
+    if (COPILOT_INFLIGHT.get(uid) === copilotJob) {
+      COPILOT_INFLIGHT.delete(uid);
+    }
   }
 });
 
@@ -4472,7 +4524,8 @@ app.post("/api/manual/order", async (req, res) => {
       });
 
       if (autoTp > 0) {
-        const tpPrice = Math.min(99, pMem.entry_cents + autoTp);
+        const tpCap = pMem.entry_cents <= 88 ? 95 : 99;
+        const tpPrice = Math.min(tpCap, Math.max(pMem.entry_cents + 2, pMem.entry_cents + autoTp));
         const tpResult = await botInst.upsertPositionTp(ticker, tpPrice);
         if (tpResult.ok) {
           tpPlaced = tpResult.tp_price ?? tpPrice;
@@ -4717,6 +4770,7 @@ async function buildLiveAiContext(userId: number) {
 
   if (compositePrice && compositePrice > 0 && candles.length > 0) {
     const last = candles[candles.length - 1];
+    last.close = compositePrice;
     last.high = Math.max(last.high, compositePrice);
     last.low = Math.min(last.low, compositePrice);
   }
@@ -4735,13 +4789,15 @@ async function buildLiveAiContext(userId: number) {
   const chg15mPct = c15 ? ((spotPrice - c15) / c15) * 100 : 0;
   const ctx60m = preRoundContext(candles, closes);
 
-  const emaGapPct = ema15 ? ((ema5 - ema15) / ema15) * 100 : 0;
-  let regime = "RANGO LATERAL";
-  if (Math.abs(emaGapPct) >= 0.08 || Math.abs(chg15mPct) >= 0.35) {
-    regime = emaGapPct > 0 ? "TENDENCIA ALCISTA" : "TENDENCIA BAJISTA";
-  } else if (atrPct < Number(cfg.min_atr_pct ?? 0.04)) {
-    regime = "MERCADO MUERTO";
-  }
+  const atrScale = sInfo.atrScale || 1.0;
+  const regime = classifyMarketRegime({
+    ema5,
+    ema15,
+    chg15mPct,
+    atrPct,
+    minAtrPct: Number(cfg.min_atr_pct ?? 0.04),
+    atrScale,
+  });
 
   let ticker = "";
   let targetPrice: number | null = null;
@@ -4757,8 +4813,7 @@ async function buildLiveAiContext(userId: number) {
   if (hasApiKeys(cfg)) {
     try {
       client = botInst.getClient(cfg);
-      const mkts = (await client.getOpenMarkets(series)) || [];
-      const mkt = pickActiveMarket(mkts);
+      const mkt = await botInst.getActiveMarketFast(client, series, false);
       if (mkt?.ticker) {
         ticker = mkt.ticker;
         targetPrice = extractTargetPrice(mkt);
@@ -4767,8 +4822,7 @@ async function buildLiveAiContext(userId: number) {
         if (Number.isFinite(closeMs)) {
           minutesLeft = Math.max(0.1, (closeMs - Date.now()) / 60000);
         }
-        const rawOb = await client.request("GET", `/trade-api/v2/markets/${ticker}/orderbook?depth=5`);
-        const obS = KalshiClient.parseOrderbookSummary(rawOb, 3);
+        const { summary: obS } = await client.getLiveOrderbookSummaryFast(ticker, 3);
         yesBid = obS.yes_bid ?? centsFromMarket(mkt, "yes_bid", "yes_bid_dollars");
         noBid = obS.no_bid ?? centsFromMarket(mkt, "no_bid", "no_bid_dollars");
         yesAsk = obS.yes_ask ?? centsFromMarket(mkt, "yes_ask", "yes_ask_dollars");
@@ -4811,6 +4865,8 @@ async function buildLiveAiContext(userId: number) {
   const spreadNo = noAsk !== null && noBid !== null ? noAsk - noBid : 0;
   const spreadCents = yesBid !== null && noBid !== null ? Math.max(0, spreadYes, spreadNo) : 0;
 
+  const isBasisProne = isBasisProneCategory(sInfo.category);
+
   const probModels = computeAllProbModels({
     price: spotPrice,
     targetPrice,
@@ -4830,6 +4886,7 @@ async function buildLiveAiContext(userId: number) {
     noAsk,
     noBid,
     activeModel: cfg.prob_model || "ensemble",
+    basisProneFeed: isBasisProne,
   });
 
   const openPosRaw = ticker && botInst.openPositions[ticker] ? botInst.openPositions[ticker] : null;
@@ -5362,7 +5419,8 @@ app.post("/api/ai/trade", async (req, res) => {
     let tpPlaced: number | null = null;
     const tpCfg = Math.trunc(cfg.tp_cents || prediction.recommended_tp_cents || 0);
     if (tpCfg > 0) {
-      const tpPx = Math.min(99, pos.entry_cents + tpCfg);
+      const tpCap = pos.entry_cents <= 88 ? 95 : 99;
+      const tpPx = Math.min(tpCap, Math.max(pos.entry_cents + 2, pos.entry_cents + tpCfg));
       const tpRes = await botInst.upsertPositionTp(ctx.ticker, tpPx);
       if (tpRes.ok) tpPlaced = tpRes.tp_price ?? tpPx;
     }
