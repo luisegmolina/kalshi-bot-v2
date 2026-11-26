@@ -8,20 +8,24 @@ import {
 import { MARKET_SPECIALIZED_PROFILES, resolveMarketSpecializedConfig } from "./presets.js";
 import {
   TradingBot,
+  botManager,
   evaluateExitProtectionState,
   planSafeStopLossSlice,
   shouldHoldStopLossForWickConfirmation,
 } from "./botEngine.js";
+import { KalshiClient } from "./kalshiClient.js";
 import { preRoundContext } from "./marketAnalyzer.js";
 import { validateBotConfigInput } from "./configValidation.js";
 import {
   DEFAULT_CONFIG,
+  createUser,
   findOpenEntryBasisForTicker,
   getRecentTrades,
   getSeriesTodayTradeCount,
   getTodayRealizedPnl,
   recordTrade,
   resetInMemoryDbForTest,
+  saveConfig,
 } from "./database.js";
 
 test("evaluateFreshEntryPrice aborts when live Ask jumped more than maxDriftCents", () => {
@@ -603,5 +607,98 @@ test("syncKalshiHistory reconciles opposite-side manual closes with true net PnL
     resetInMemoryDbForTest();
   }
 });
+
+test("v2.144: stopDuplicateKeyBots prevents two users from running simultaneous LIVE bots on the same API key & reconcileDailyLimits clears pause in 0ms", async () => {
+  resetInMemoryDbForTest();
+  botManager.resetForTest();
+  try {
+    const uAdmin = createUser("admin_dup_test", "Password123!", "admin", "annual", 365);
+    const uLuis = createUser("luis_dup_test", "Password123!", "user", "annual", 365);
+    assert.ok(uAdmin && uLuis);
+
+    // Both accounts share the exact same Kalshi LIVE api_key_id ("shared-live-key-75fa")
+    saveConfig(
+      {
+        mode: "live",
+        live_api_key_id: "shared-live-key-75fa",
+        live_private_key_pem: "MOCK_PEM",
+        auto_running: 1,
+        stopped_by_user: 0,
+      },
+      uAdmin.id
+    );
+    saveConfig(
+      {
+        mode: "live",
+        live_api_key_id: "shared-live-key-75fa",
+        live_private_key_pem: "MOCK_PEM",
+        auto_running: 1,
+        stopped_by_user: 0,
+      },
+      uLuis.id
+    );
+
+    // 1) Supervisor only restores ONE bot (the dedicated higher-id user account) for the shared API key
+    const prevLive = process.env.ALLOW_LIVE_TRADING;
+    process.env.ALLOW_LIVE_TRADING = "1";
+    try {
+      const started = botManager.superviseOnce();
+      assert.equal(started, 1);
+      assert.equal(botManager.getBot(uLuis.id).running, true);
+      assert.equal(botManager.getBot(uAdmin.id).running, false);
+
+      // 2) If admin explicitly starts on the same LIVE key, luis's duplicate bot stops cleanly to avoid double trading & 429s
+      const stopped = botManager.stopDuplicateKeyBots(uAdmin.id, "live", "shared-live-key-75fa");
+      botManager.getBot(uAdmin.id).start(true);
+      assert.deepEqual(stopped, [uLuis.id]);
+      assert.equal(botManager.getBot(uLuis.id).running, false);
+      assert.equal(botManager.getBot(uAdmin.id).running, true);
+    } finally {
+      process.env.ALLOW_LIVE_TRADING = prevLive;
+    }
+
+    // 3) Raising max_daily_loss_usd in Settings (#2738: $150 -> $300 with -$262.71 loss) clears pauseReason immediately
+    recordTrade({
+      user_id: uLuis.id,
+      mode: "live",
+      ticker: "KXBTC15M-26NOV261500-00",
+      side: "yes (SL)",
+      contracts: 100,
+      price_cents: 25,
+      cost_usd: 0,
+      pnl_usd: -262.71,
+      reason: "Test SL",
+      silent: true,
+    });
+    const bLuis = botManager.getBot(uLuis.id);
+    bLuis.dailyLossHitDay = "2026-11-26";
+    bLuis.pauseReason = "Límite pérdida diaria ($-262.71). Reanuda mañana.";
+    saveConfig({ max_daily_loss_usd: 300, max_daily_spend_usd: 400 }, uLuis.id);
+    bLuis.reconcileDailyLimits();
+    assert.equal(bLuis.dailyLossHitDay, "");
+    assert.equal(bLuis.pauseReason, "");
+
+    // 4) KalshiClient.getBalance falls back to warm cached balance (<60s) on transient HTTP 429 (#2773/#2788)
+    const kc = new KalshiClient("", "", "live");
+    let calls = 0;
+    (kc as any).request = async () => {
+      calls++;
+      if (calls === 1) {
+        return { balance: 27343, balance_breakdown: [{ exchange_index: 0, balance: "136.53" }, { exchange_index: 2, balance: "136.90" }] };
+      }
+      throw new Error('Kalshi HTTP 429: {"error":{"code":"too_many_requests"}}');
+    };
+    const b1 = await kc.getBalance(true);
+    assert.equal(b1, 273.43);
+    kc.invalidateBalanceCache();
+    const b2 = await kc.getBalance(true);
+    assert.equal(b2, 273.43);
+    assert.equal(calls, 2);
+  } finally {
+    botManager.resetForTest();
+    resetInMemoryDbForTest();
+  }
+});
+
 
 

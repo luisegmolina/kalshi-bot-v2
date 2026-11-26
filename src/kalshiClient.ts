@@ -431,6 +431,9 @@ export function parseRestingOrder(o: any, hint?: ParseRestingOrderHint): ParsedR
   };
 }
 
+const SHARED_KALSHI_BALANCE_CACHE = new Map<string, { ts: number; details: KalshiBalanceDetails }>();
+const SHARED_KALSHI_BALANCE_INFLIGHT = new Map<string, Promise<number>>();
+
 export class KalshiClient {
   apiKeyId: string;
   mode: string;
@@ -776,38 +779,98 @@ export class KalshiClient {
 
   async getBalance(force = false): Promise<number> {
     const nowMs = Date.now();
-    if (!force && this.lastBalanceDetails && nowMs - this.lastBalanceFetchMs < 1500) {
+    const minIntervalMs = force ? 900 : 1500;
+    if (this.lastBalanceDetails && nowMs - this.lastBalanceFetchMs < minIntervalMs) {
       return this.lastBalanceDetails.balance_usd;
     }
-    if (!force && this.balanceInFlight) {
+    if (this.balanceInFlight) {
       return this.balanceInFlight;
     }
+    const sharedKey =
+      process.env.NODE_ENV !== "test" && this.apiKeyId
+        ? `${this.mode}::${this.apiKeyId}`
+        : "";
+    if (sharedKey) {
+      const sharedCached = SHARED_KALSHI_BALANCE_CACHE.get(sharedKey);
+      if (sharedCached && nowMs - sharedCached.ts < minIntervalMs) {
+        this.lastBalanceDetails = sharedCached.details;
+        this.lastBalanceFetchMs = sharedCached.ts;
+        return sharedCached.details.balance_usd;
+      }
+      const sharedPending = SHARED_KALSHI_BALANCE_INFLIGHT.get(sharedKey);
+      if (sharedPending) {
+        return sharedPending;
+      }
+    }
     const job = (async (): Promise<number> => {
-      const data = await this.request("GET", "/trade-api/v2/portfolio/balance");
-      const balCents = Number(data?.balance ?? 0);
-      const balUsd = Number((balCents / 100.0).toFixed(2));
-      const portValCents = data?.portfolio_value !== undefined && data?.portfolio_value !== null ? Number(data.portfolio_value) : null;
-      const breakdown = Array.isArray(data?.balance_breakdown) ? data.balance_breakdown : null;
-      const shards = parseKalshiShardBreakdown(breakdown, balUsd);
-      this.lastBalanceDetails = {
-        balance_usd: balUsd,
-        balance_cents: balCents,
-        portfolio_value_usd: portValCents !== null && Number.isFinite(portValCents) ? Number((portValCents / 100.0).toFixed(2)) : null,
-        balance_breakdown: breakdown,
-        shards,
-        updated_ts: data?.updated_ts !== undefined ? Number(data.updated_ts) : null,
-        fetched_at: new Date().toISOString(),
-      };
-      this.lastBalanceFetchMs = Date.now();
-      return balUsd;
+      try {
+        const data = await this.request("GET", "/trade-api/v2/portfolio/balance");
+        const balCents = Number(data?.balance ?? 0);
+        const balUsd = Number((balCents / 100.0).toFixed(2));
+        const portValCents = data?.portfolio_value !== undefined && data?.portfolio_value !== null ? Number(data.portfolio_value) : null;
+        const breakdown = Array.isArray(data?.balance_breakdown) ? data.balance_breakdown : null;
+        const shards = parseKalshiShardBreakdown(breakdown, balUsd);
+        const fetchedMs = Date.now();
+        this.lastBalanceDetails = {
+          balance_usd: balUsd,
+          balance_cents: balCents,
+          portfolio_value_usd: portValCents !== null && Number.isFinite(portValCents) ? Number((portValCents / 100.0).toFixed(2)) : null,
+          balance_breakdown: breakdown,
+          shards,
+          updated_ts: data?.updated_ts !== undefined ? Number(data.updated_ts) : null,
+          fetched_at: new Date(fetchedMs).toISOString(),
+        };
+        this.lastBalanceFetchMs = fetchedMs;
+        if (sharedKey) {
+          if (SHARED_KALSHI_BALANCE_CACHE.size > 100) SHARED_KALSHI_BALANCE_CACHE.clear();
+          SHARED_KALSHI_BALANCE_CACHE.set(sharedKey, { ts: fetchedMs, details: this.lastBalanceDetails });
+        }
+        return balUsd;
+      } catch (err: any) {
+        const msg = String(err?.message || "");
+        const prevFetchedMs = this.lastBalanceDetails?.fetched_at
+          ? Date.parse(this.lastBalanceDetails.fetched_at)
+          : this.lastBalanceFetchMs;
+        // Graceful fallback on transient HTTP 429 burst if a warm balance snapshot (<60s) exists
+        if (
+          (msg.includes("429") || /too_many_requests/i.test(msg)) &&
+          this.lastBalanceDetails &&
+          Number.isFinite(prevFetchedMs) &&
+          Date.now() - prevFetchedMs < 60_000
+        ) {
+          return this.lastBalanceDetails.balance_usd;
+        }
+        if ((msg.includes("429") || /too_many_requests/i.test(msg)) && sharedKey) {
+          const sharedFallback = SHARED_KALSHI_BALANCE_CACHE.get(sharedKey);
+          if (sharedFallback && Date.now() - sharedFallback.ts < 60_000) {
+            this.lastBalanceDetails = sharedFallback.details;
+            this.lastBalanceFetchMs = sharedFallback.ts;
+            return sharedFallback.details.balance_usd;
+          }
+        }
+        throw err;
+      }
     })();
     this.balanceInFlight = job;
+    if (sharedKey) {
+      SHARED_KALSHI_BALANCE_INFLIGHT.set(sharedKey, job);
+    }
     try {
       return await job;
     } finally {
       if (this.balanceInFlight === job) {
         this.balanceInFlight = null;
       }
+      if (sharedKey && SHARED_KALSHI_BALANCE_INFLIGHT.get(sharedKey) === job) {
+        SHARED_KALSHI_BALANCE_INFLIGHT.delete(sharedKey);
+      }
+    }
+  }
+
+  invalidateBalanceCache(): void {
+    this.lastBalanceFetchMs = 0;
+    if (process.env.NODE_ENV !== "test" && this.apiKeyId) {
+      SHARED_KALSHI_BALANCE_CACHE.delete(`${this.mode}::${this.apiKeyId}`);
     }
   }
 
@@ -836,6 +899,7 @@ export class KalshiClient {
         source_subaccount: 0,
         destination_subaccount: 0,
       });
+      this.invalidateBalanceCache();
       await this.getBalance(true).catch(() => {});
       return { ok: true, transferred_usd: cleanUsd };
     } catch (err: any) {

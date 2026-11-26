@@ -120,6 +120,7 @@ export interface OpenPosition {
   be_armed?: boolean;
   external?: boolean;
   _tp_recorded_fills?: number;
+  _tp_order_contracts?: number;
   _sl_confirm_ticks?: number;
   _sl_first_seen_ms?: number;
   _sl_retries?: number;

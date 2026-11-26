@@ -819,6 +819,19 @@ export class TradingBot {
     if (!Number.isFinite(tpPx) || tpPx < 2 || tpPx > 99) {
       return { ok: false, error: "Precio TP inválido (2 a 99¢)." };
     }
+    const desiredContracts = Math.max(1, Math.trunc(pos.contracts || 1));
+    if (pos.tp_order_id && pos.tp_price === tpPx && pos._tp_order_contracts === desiredContracts) {
+      return {
+        ok: true,
+        ticker,
+        tp_price: tpPx,
+        tp_order_id: pos.tp_order_id,
+        amended: false,
+        replaced: false,
+        noop: true,
+        latency_ms: 0,
+      };
+    }
     const client = this.getClient(cfg);
     const t0 = Date.now();
     try {
@@ -831,14 +844,14 @@ export class TradingBot {
           side: pos.side,
           action: "sell",
           priceCents: tpPx,
-          remainingCount: pos.contracts,
+          remainingCount: desiredContracts,
           fallbackCancelReplace: true,
         });
         newOrderId = res.order_id || pos.tp_order_id;
         amended = Boolean(res.amended);
         replaced = Boolean(res.replaced);
       } else {
-        const res = await client.placeRestingSellOrder(ticker, pos.side, pos.contracts, tpPx);
+        const res = await client.placeRestingSellOrder(ticker, pos.side, desiredContracts, tpPx);
         newOrderId = res.order_id;
       }
       if (!newOrderId) {
@@ -846,6 +859,7 @@ export class TradingBot {
       }
       pos.tp_order_id = newOrderId;
       pos.tp_price = tpPx;
+      pos._tp_order_contracts = desiredContracts;
       this.registerKnownTpOrder({
         order_id: newOrderId,
         ticker,
@@ -1765,6 +1779,7 @@ export class TradingBot {
     }
 
     // 2. Sync market settlements (win/loss expiration payouts)
+    let historicalSettleCount = 0;
     for (const st of settlements) {
       const tk = String(st.ticker || "");
       if (!isSupported15mMarketTicker(tk, allowedHistorySeries) || hasSettlementRecorded(cfg.mode, tk, this.userId)) {
@@ -1854,7 +1869,18 @@ export class TradingBot {
       if (!isHistorical && (won || pnlUsd >= 0)) {
         this.recordSeriesOutcome(tk, "WIN_OR_PROTECTED");
       }
-      logEvent("TRADE", `${tag} en ${tk}: ${cnt}x ${side.toUpperCase()} | PnL neto ${pnlUsd >= 0 ? "+" : ""}${pnlUsd.toFixed(2)} USD`, this.userId);
+      if (isHistorical) {
+        historicalSettleCount++;
+      } else {
+        logEvent("TRADE", `${tag} en ${tk}: ${cnt}x ${side.toUpperCase()} | PnL neto ${pnlUsd >= 0 ? "+" : ""}${pnlUsd.toFixed(2)} USD`, this.userId);
+      }
+    }
+    if (historicalSettleCount > 0) {
+      logEvent(
+        "INFO",
+        `Historial Kalshi sincronizado: ${historicalSettleCount} liquidación(es) previas importadas sin alertas repetidas.`,
+        this.userId
+      );
     }
 
     deduplicateTrades(this.userId, cfg.mode);
@@ -2057,6 +2083,67 @@ export class TradingBot {
     }
   }
 
+  /**
+   * Immediately re-evaluates daily loss, daily spend, and daily profit pause flags when the user updates
+   * limits in Settings (`POST /config`) or switches mode, clearing stale pause banners in 0ms without Stop+Start.
+   */
+  reconcileDailyLimits(cfgOverride?: BotConfig): void {
+    const cfg = cfgOverride || getConfig(this.userId);
+    const { dayKey: localDayKey } = getLocalDateInfo();
+    const todayPnl = getTodayRealizedPnl(cfg.mode, this.userId);
+    const todaySpend = getTodaySpend(cfg.mode, this.userId);
+
+    const maxProfit = Number(cfg.max_daily_profit_usd || 0);
+    if (this.closeOnly && this.autoCloseOnlyDay) {
+      if (this.autoCloseOnlyDay !== localDayKey || maxProfit <= 0 || todayPnl < Math.abs(maxProfit)) {
+        this.closeOnly = false;
+        this.autoCloseOnlyDay = "";
+        this.dailyProfitHitDay = "";
+        if ((this.pauseReason || "").includes("Meta diaria")) {
+          this.pauseReason = "";
+        }
+      }
+    }
+
+    const maxLoss = Number(cfg.max_daily_loss_usd ?? 0);
+    const lossStillBreached = maxLoss > 0 && todayPnl <= -Math.abs(maxLoss);
+    if (!lossStillBreached) {
+      if (this.dailyLossHitDay) this.dailyLossHitDay = "";
+      if ((this.pauseReason || "").includes("Límite pérdida diaria")) {
+        this.pauseReason = "";
+        logEvent(
+          "INFO",
+          `▶️ Límite de pérdida diaria actualizado ($${Math.abs(maxLoss).toFixed(0)} USD): pausa liberada automáticamente.`,
+          this.userId
+        );
+      }
+    }
+
+    const maxSpend = Number(cfg.max_daily_spend_usd || 0);
+    const spendStillBreached = maxSpend > 0 && todaySpend >= maxSpend;
+    if (!spendStillBreached) {
+      if (this.dailySpendHitDay) this.dailySpendHitDay = "";
+      if ((this.pauseReason || "").includes("Límite gasto diario")) {
+        this.pauseReason = "";
+        logEvent(
+          "INFO",
+          `▶️ Límite de gasto diario actualizado ($${maxSpend.toFixed(0)} USD): pausa liberada automáticamente.`,
+          this.userId
+        );
+      }
+    }
+
+    if (this.loopWakeResolver) {
+      const wake = this.loopWakeResolver;
+      if (this.loopTimer) {
+        clearTimeout(this.loopTimer);
+        this.loopTimer = null;
+      }
+      this.loopWakeResolver = null;
+      wake();
+    }
+  }
+
   private async tick(cfg: BotConfig): Promise<void> {
     const nowSec = Date.now() / 1000;
     this.pruneStaleTickerMaps(nowSec);
@@ -2073,7 +2160,7 @@ export class TradingBot {
 
     const { dayKey: localDayKey, hour: curHour } = getLocalDateInfo();
 
-    // 1. Evaluate daily limit rollovers immediately so a new local day always unlocks yesterday's caps
+    // 1. Evaluate daily limit rollovers AND live limit increases immediately
     if (this.closeOnly && this.autoCloseOnlyDay) {
       if (this.autoCloseOnlyDay !== localDayKey) {
         this.closeOnly = false;
@@ -2090,13 +2177,25 @@ export class TradingBot {
         }
       }
     }
-    if (this.dailyLossHitDay && this.dailyLossHitDay !== localDayKey) {
-      this.dailyLossHitDay = "";
-      logEvent("INFO", "🌅 Nuevo día local: límite de pérdida diaria reiniciado automáticamente.", this.userId);
+    if (this.dailyLossHitDay) {
+      const mlChk = Number(cfg.max_daily_loss_usd ?? 0);
+      if (this.dailyLossHitDay !== localDayKey) {
+        this.dailyLossHitDay = "";
+        logEvent("INFO", "🌅 Nuevo día local: límite de pérdida diaria reiniciado automáticamente.", this.userId);
+      } else if (mlChk <= 0 || getTodayRealizedPnl(cfg.mode, this.userId) > -Math.abs(mlChk)) {
+        this.dailyLossHitDay = "";
+        logEvent("INFO", "▶️ Límite de pérdida diaria ampliado: reanudando operación automáticamente.", this.userId);
+      }
     }
-    if (this.dailySpendHitDay && this.dailySpendHitDay !== localDayKey) {
-      this.dailySpendHitDay = "";
-      logEvent("INFO", "🌅 Nuevo día local: límite de gasto diario reiniciado automáticamente.", this.userId);
+    if (this.dailySpendHitDay) {
+      const msChk = Number(cfg.max_daily_spend_usd || 0);
+      if (this.dailySpendHitDay !== localDayKey) {
+        this.dailySpendHitDay = "";
+        logEvent("INFO", "🌅 Nuevo día local: límite de gasto diario reiniciado automáticamente.", this.userId);
+      } else if (msChk <= 0 || getTodaySpend(cfg.mode, this.userId) < msChk) {
+        this.dailySpendHitDay = "";
+        logEvent("INFO", "▶️ Límite de gasto diario ampliado: reanudando operación automáticamente.", this.userId);
+      }
     }
 
     // 2. Evaluate trading schedule BEFORE heavy analysis/AI calls so out-of-hours standby never burns AI quota
@@ -3651,6 +3750,37 @@ class BotManager {
   }
 
   /**
+   * Prevents two user accounts (e.g., `admin` #1 and `luis` #5) from simultaneously running two autonomous bots
+   * on the exact same `(mode, api_key_id)` Kalshi account, eliminating HTTP 429 bursts and double position risk.
+   */
+  stopDuplicateKeyBots(activeUserId: number, mode?: string, apiKeyId?: string): number[] {
+    const targetCfg = getConfig(activeUserId);
+    const targetMode = String(mode || targetCfg.mode || "").trim().toLowerCase();
+    const targetKey = String(apiKeyId ?? targetCfg.api_key_id ?? "").trim();
+    if (!targetKey || !targetMode) return [];
+
+    const activeUser = getUserById(activeUserId);
+    const activeLabel = activeUser?.email || `#${activeUserId}`;
+    const stoppedIds: number[] = [];
+
+    for (const [uid, b] of this.bots.entries()) {
+      if (uid === Math.trunc(activeUserId) || !b.running) continue;
+      const otherCfg = getConfig(uid);
+      if (
+        String(otherCfg.mode || "").trim().toLowerCase() === targetMode &&
+        String(otherCfg.api_key_id || "").trim() === targetKey
+      ) {
+        b.stop(
+          `Bot detenido automáticamente para evitar doble ejecución y errores 429: la misma API Key ${targetMode.toUpperCase()} pasó a estar activa en el usuario "${activeLabel}".`,
+          true
+        );
+        stoppedIds.push(uid);
+      }
+    }
+    return stoppedIds;
+  }
+
+  /**
    * Restores any bot that was active prior to a server restart (`auto_running === 1`)
    * AND automatically starts bots whose configured trading schedule (`trade_start_hour`..`trade_end_hour`)
    * is currently active, UNLESS the user explicitly stopped the bot (`stopped_by_user === 1`).
@@ -3659,18 +3789,39 @@ class BotManager {
     let started = 0;
     const users = listUsers();
     const { hour: curHour } = getLocalDateInfo(nowDate);
+    const activeKeySlots = new Set<string>();
+
+    // First record all currently running (mode, api_key_id) slots so supervisor never starts a duplicate bot on the same key
     for (const u of users) {
+      const bRun = this.bots.get(u.id);
+      if (bRun?.running) {
+        const cRun = getConfig(u.id);
+        const kRun = String(cRun.api_key_id || "").trim();
+        if (kRun) activeKeySlots.add(`${String(cRun.mode || "").toLowerCase()}::${kRun}`);
+      }
+    }
+
+    // Prioritize non-default / dedicated user accounts (higher user id first when restoring after restart) if both had auto_running=1 on the same key
+    const orderedUsers = [...users].sort((a, b) => b.id - a.id);
+
+    for (const u of orderedUsers) {
       if (!isSubscriptionActive(u)) continue;
       const cfg = getConfig(u.id);
       const b = this.getBot(u.id);
       if (b.running) continue;
       if (Number(cfg.stopped_by_user || 0) === 1) continue;
 
-      const hasKeys = Boolean((cfg.api_key_id || "").trim() && (cfg.private_key_pem || "").trim());
+      const cleanKey = String(cfg.api_key_id || "").trim();
+      const hasKeys = Boolean(cleanKey && (cfg.private_key_pem || "").trim());
+      const keySlot = cleanKey ? `${String(cfg.mode || "").toLowerCase()}::${cleanKey}` : "";
+      if (keySlot && activeKeySlots.has(keySlot)) {
+        continue;
+      }
       const modeAllowed = cfg.mode !== "live" || process.env.ALLOW_LIVE_TRADING === "1";
 
       // 1. Restore bots that were left running before process restart / deploy
       if (Number(cfg.auto_running || 0) === 1 && hasKeys) {
+        if (keySlot) activeKeySlots.add(keySlot);
         b.start(false, "♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).");
         started++;
         continue;
@@ -3688,6 +3839,7 @@ class BotManager {
         if (isWithinTradingSchedule(curHour, hStart, hEnd)) {
           const hs = String(hStart).padStart(2, "0");
           const he = String(hEnd).padStart(2, "0");
+          if (keySlot) activeKeySlots.add(keySlot);
           b.start(true, `⏰ Límites de horario cumplidos (${hs}:00–${he}:59): bot arrancado automáticamente.`);
           started++;
         }

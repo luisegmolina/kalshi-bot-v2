@@ -3118,6 +3118,11 @@ app.post("/config", (req, res) => {
     bCfg.activeMarketCache = null;
   }
   bCfg.openPositions = getOpenPositions(mode, user.id);
+  const updatedAfterSave = getConfig(user.id);
+  bCfg.reconcileDailyLimits(updatedAfterSave);
+  if (bCfg.running) {
+    botManager.stopDuplicateKeyBots(user.id, updatedAfterSave.mode, updatedAfterSave.api_key_id);
+  }
   // Trigger schedule supervisor immediately so if schedule limits & API keys are satisfied (and user didn't stop it), it auto-starts right away
   try {
     botManager.superviseOnce();
@@ -3147,6 +3152,7 @@ app.post("/start", (req, res) => {
   if (cfg.mode === "live" && process.env.ALLOW_LIVE_TRADING !== "1") {
     throw new HttpError(403, "Trading LIVE bloqueado en el servidor.");
   }
+  botManager.stopDuplicateKeyBots(user.id, cfg.mode, cfg.api_key_id);
   botManager.getBot(user.id).start();
   recordAudit(user.id, user.email, "BOT_START", "", `Modo: ${cfg.mode} | Estrategia: ${cfg.strategy_mode}`, clientIp(req));
   res.redirect(303, "/?flash_ok=Bot+iniciado+correctamente");
@@ -3674,11 +3680,15 @@ app.post("/api/mode/switch", async (req, res) => {
   b.openPositions = getOpenPositions(targetMode, user.id);
 
   const updatedCfg = getConfig(user.id);
+  b.reconcileDailyLimits(updatedCfg);
+  if (b.running) {
+    botManager.stopDuplicateKeyBots(user.id, updatedCfg.mode, updatedCfg.api_key_id);
+  }
   let freshBalance: number | null = null;
   if (hasApiKeys(updatedCfg)) {
     try {
       const client = b.getClient(updatedCfg);
-      freshBalance = await client.getBalance(true);
+      freshBalance = await client.getBalance(false);
       if (freshBalance !== null && freshBalance !== undefined) {
         b.lastBalance = freshBalance;
         b.lastBalanceTs = Date.now();
@@ -5164,7 +5174,51 @@ app.post("/api/ai/trade", async (req, res) => {
       return;
     }
 
-    const prediction = await runGeminiMarketPrediction(ctx, { forceRefresh: true });
+    // Pre-AI fast gate: never spend Gemini quota or 1.2s–3.6s latency when spread, daily limits, or BOTH side prices already block execution!
+    const prevPosPre = botInst.openPositions[ctx.ticker];
+    const minPxCfg = Number(cfg.min_price_cents ?? 22);
+    const maxPxCfg = Number(cfg.max_price_cents ?? 78);
+    const yesTradablePre =
+      (!prevPosPre || prevPosPre.side === "yes") &&
+      ctx.yes_ask !== null &&
+      ctx.yes_ask >= minPxCfg &&
+      ctx.yes_ask <= maxPxCfg;
+    const noTradablePre =
+      (!prevPosPre || prevPosPre.side === "no") &&
+      ctx.no_ask !== null &&
+      ctx.no_ask >= minPxCfg &&
+      ctx.no_ask <= maxPxCfg;
+    if (!yesTradablePre && !noTradablePre) {
+      res.json({
+        ok: false,
+        executed: false,
+        prediction: null,
+        error: `Precio fuera de tu rango (${minPxCfg}¢–${maxPxCfg}¢): YES Ask ${ctx.yes_ask ?? "--"}¢ · NO Ask ${ctx.no_ask ?? "--"}¢ (llamada IA omitida para ahorrar cuota y latencia).`,
+      });
+      return;
+    }
+    if (ctx.spread_cents > Number(cfg.max_spread_cents ?? 6)) {
+      res.json({
+        ok: false,
+        executed: false,
+        prediction: null,
+        error: `Spread actual (${ctx.spread_cents}¢) supera el máximo permitido (${cfg.max_spread_cents}¢) (llamada IA omitida).`,
+      });
+      return;
+    }
+    const maxDailyCapPre = Number(cfg.max_daily_spend_usd || 0);
+    const todayLossPre = getTodaySpend(cfg.mode, user.id);
+    if (maxDailyCapPre > 0 && todayLossPre >= maxDailyCapPre) {
+      res.json({
+        ok: false,
+        executed: false,
+        prediction: null,
+        error: `Límite de gasto/pérdida diaria alcanzado ($${todayLossPre.toFixed(2)} / $${maxDailyCapPre.toFixed(2)}).`,
+      });
+      return;
+    }
+
+    const prediction = await runGeminiMarketPrediction(ctx, { forceRefresh: Boolean(req.body?.force) });
     const minConf = Math.max(40, Math.min(95, Math.trunc(Number(cfg.ai_min_confidence ?? 65))));
 
     if (prediction.decision === "wait") {
