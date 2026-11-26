@@ -85,3 +85,69 @@ test("buildExitSlippageSchedule starts at 0c for TP/BE/MANUAL and tight-spread S
   assert.deepEqual(buildExitSlippageSchedule("TRAIL", 1), [0, 2, 5]);
   assert.deepEqual(buildExitSlippageSchedule("SL", 4), [1, 3, 6]);
 });
+
+test("evaluateFreshEntryPrice blocks falling-knife drops > maxDropCents during AI analysis latency", () => {
+  // Real log incident #1: KXXRP15M analyzed at 69c, crashed to 37c (-32c) 4s later
+  const xrpCrash = evaluateFreshEntryPrice({
+    plannedAsk: 69,
+    liveAsk: 37,
+    liveBid: 36,
+    minPriceCents: 20,
+    maxPriceCents: 85,
+    maxSpreadCents: 6,
+    fairSideCents: 75,
+    minEdgeCents: 5,
+    maxDriftCents: 1,
+    maxDropCents: 5,
+  });
+  assert.equal(xrpCrash.allowed, false);
+  assert.equal(xrpCrash.driftCents, -32);
+  assert.match(xrpCrash.reason, /desplomó|cuchillo/i);
+
+  // Real log incident #2: KXHYPE15M analyzed at 60c, dropped to 45c (-15c)
+  const hypeCrash = evaluateFreshEntryPrice({
+    plannedAsk: 60,
+    liveAsk: 45,
+    liveBid: 44,
+    minPriceCents: 20,
+    maxPriceCents: 85,
+    maxSpreadCents: 6,
+    fairSideCents: 68,
+    minEdgeCents: 5,
+    maxDriftCents: 1,
+    maxDropCents: 5,
+  });
+  assert.equal(hypeCrash.allowed, false);
+  assert.equal(hypeCrash.driftCents, -15);
+
+  // Boundary: -6c rejected, -5c and -4c allowed
+  const drop6 = evaluateFreshEntryPrice({
+    plannedAsk: 50,
+    liveAsk: 44,
+    liveBid: 43,
+    minPriceCents: 20,
+    maxPriceCents: 85,
+    maxSpreadCents: 6,
+    fairSideCents: 60,
+    minEdgeCents: 5,
+    maxDriftCents: 1,
+    maxDropCents: 5,
+  });
+  assert.equal(drop6.allowed, false);
+
+  const drop5 = evaluateFreshEntryPrice({
+    plannedAsk: 50,
+    liveAsk: 45,
+    liveBid: 44,
+    minPriceCents: 20,
+    maxPriceCents: 85,
+    maxSpreadCents: 6,
+    fairSideCents: 60,
+    minEdgeCents: 5,
+    maxDriftCents: 1,
+    maxDropCents: 5,
+  });
+  assert.equal(drop5.allowed, true);
+  assert.equal(drop5.execAsk, 45);
+});
+

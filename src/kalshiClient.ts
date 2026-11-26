@@ -400,6 +400,10 @@ export class KalshiClient {
   private lastBalanceFetchMs = 0;
   private seriesShardMap = new Map<string, number>();
   private orderbookCache = new Map<string, { ts: number; raw: any; summary: ReturnType<typeof KalshiClient.parseOrderbookSummary> }>();
+  private openMarketsInFlight = new Map<string, Promise<any[]>>();
+  private marketsQueueTail: Promise<void> = Promise.resolve();
+  private lastMarketsReqMs = 0;
+  private marketsRateCooldownUntilMs = 0;
   private warmedUp = false;
   private wsStream: KalshiWsStream | null = null;
 
@@ -575,13 +579,19 @@ export class KalshiClient {
   static parseRestingOrder = parseRestingOrder;
   static extractOrderFill = extractOrderFill;
 
-  async request(method: string, path: string, jsonBody?: any, opts: { timeoutMs?: number; maxRetries?: number } = {}): Promise<any> {
+  async request(
+    method: string,
+    path: string,
+    jsonBody?: any,
+    opts: { timeoutMs?: number; maxRetries?: number; quiet404?: boolean } = {}
+  ): Promise<any> {
     const url = `${this.baseUrl}${path}`;
     const isOrderWrite = (method === "POST" || method === "DELETE") && path.includes("/orders");
     const isHotRead = method === "GET" && (path.includes("/orderbook") || path.includes("/positions") || path.includes("/orders"));
+    const isMarketsDiscovery = method === "GET" && path.startsWith("/trade-api/v2/markets?");
     const timeoutMs = opts.timeoutMs ?? (isOrderWrite ? 3200 : isHotRead ? 2500 : 5000);
-    const maxAttempts = opts.maxRetries !== undefined ? opts.maxRetries + 1 : isOrderWrite ? 3 : 3;
-    const retryDelaysMs = [120, 300, 700];
+    const maxAttempts = opts.maxRetries !== undefined ? opts.maxRetries + 1 : isMarketsDiscovery ? 4 : 3;
+    const retryDelaysMs = isMarketsDiscovery ? [350, 850, 1750, 2800] : [150, 400, 900];
 
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const headers = this.signHeaders(method, path);
@@ -626,6 +636,9 @@ export class KalshiClient {
 
       const txt = await resp.text();
       if (resp.status === 429) {
+        if (isMarketsDiscovery) {
+          this.marketsRateCooldownUntilMs = Math.max(this.marketsRateCooldownUntilMs, Date.now() + 1800);
+        }
         if (attempt >= maxAttempts - 1) {
           if (kalshiTelemetryHook) {
             try {
@@ -646,15 +659,15 @@ export class KalshiClient {
           throw new Error(`Kalshi HTTP 429: ${txt}`);
         }
         const retryAfter = resp.headers.get("Retry-After");
-        let waitMs = retryDelaysMs[Math.min(attempt, retryDelaysMs.length - 1)] + Math.floor(Math.random() * 50);
+        let waitMs = retryDelaysMs[Math.min(attempt, retryDelaysMs.length - 1)] + Math.floor(Math.random() * 140);
         if (retryAfter && Number.isFinite(Number(retryAfter))) {
-          waitMs = Math.min(Number(retryAfter) * 1000, 3000);
+          waitMs = Math.min(Math.max(200, Number(retryAfter) * 1000), 3500);
         }
         await new Promise((r) => setTimeout(r, waitMs));
         continue;
       }
       if (resp.status >= 400) {
-        if (kalshiTelemetryHook) {
+        if (!(opts.quiet404 && resp.status === 404) && kalshiTelemetryHook) {
           try {
             kalshiTelemetryHook({
               mode: this.mode,
@@ -840,14 +853,51 @@ export class KalshiClient {
     };
   }
 
+  private async paceMarketsDiscoverySlot(): Promise<void> {
+    if (process.env.NODE_ENV === "test") return;
+    const minIntervalMs = 95;
+    const prev = this.marketsQueueTail;
+    let release!: () => void;
+    this.marketsQueueTail = new Promise<void>((r) => {
+      release = r;
+    });
+    await prev;
+    try {
+      const now = Date.now();
+      const targetMs = Math.max(this.lastMarketsReqMs + minIntervalMs, this.marketsRateCooldownUntilMs);
+      if (targetMs > now) {
+        await new Promise((r) => setTimeout(r, Math.min(2500, targetMs - now)));
+      }
+      this.lastMarketsReqMs = Date.now();
+    } finally {
+      release();
+    }
+  }
+
   async getOpenMarkets(seriesTicker: string): Promise<any[]> {
-    const qs = new URLSearchParams({
-      series_ticker: seriesTicker,
-      status: "open",
-      limit: "15",
-    }).toString();
-    const data = await this.request("GET", `/trade-api/v2/markets?${qs}`);
-    return data?.markets || [];
+    const cleanSeries = String(seriesTicker || "").trim().toUpperCase();
+    const existing = this.openMarketsInFlight.get(cleanSeries);
+    if (existing) return existing;
+
+    const job = (async (): Promise<any[]> => {
+      await this.paceMarketsDiscoverySlot();
+      const qs = new URLSearchParams({
+        series_ticker: cleanSeries,
+        status: "open",
+        limit: "15",
+      }).toString();
+      const data = await this.request("GET", `/trade-api/v2/markets?${qs}`);
+      return data?.markets || [];
+    })();
+
+    this.openMarketsInFlight.set(cleanSeries, job);
+    try {
+      return await job;
+    } finally {
+      if (this.openMarketsInFlight.get(cleanSeries) === job) {
+        this.openMarketsInFlight.delete(cleanSeries);
+      }
+    }
   }
 
   async getMarket(ticker: string): Promise<any> {
@@ -1176,7 +1226,7 @@ export class KalshiClient {
     if (ticker) {
       try {
         const qs = new URLSearchParams({ ticker, limit: "25" }).toString();
-        const data = await this.request("GET", `/trade-api/v2/portfolio/orders?${qs}`);
+        const data = await this.request("GET", `/trade-api/v2/portfolio/orders?${qs}`, undefined, { quiet404: true });
         const orders = Array.isArray(data?.orders) ? data.orders : [];
         const match = orders.find((o: any) => String(o?.order_id || "") === orderId);
         if (match) return match;
@@ -1186,7 +1236,9 @@ export class KalshiClient {
       }
     }
     try {
-      const data = await this.request("GET", `/trade-api/v2/portfolio/orders/${encodeURIComponent(orderId)}`);
+      const data = await this.request("GET", `/trade-api/v2/portfolio/orders/${encodeURIComponent(orderId)}`, undefined, {
+        quiet404: true,
+      });
       return data?.order || data || {};
     } catch {
       return {};
@@ -1196,11 +1248,12 @@ export class KalshiClient {
   /**
    * Shard-routed single order cancel. Always sends exchange_index (-1 for auto-route if unknown)
    * and market_ticker when available to prevent shard-miss 404s.
+   * Returns `notFound: true` cleanly when the order already filled or expired on Kalshi.
    */
   async cancelOrderFast(
     orderId: string,
     opts: { marketTicker?: string; exchangeIndex?: number | null } = {}
-  ): Promise<{ ok: boolean; latency_ms: number; error?: string }> {
+  ): Promise<{ ok: boolean; notFound?: boolean; latency_ms: number; error?: string }> {
     if (!orderId) return { ok: false, latency_ms: 0, error: "missing_order_id" };
     const qsParams = new URLSearchParams();
     if (opts.marketTicker) qsParams.set("market_ticker", opts.marketTicker);
@@ -1212,10 +1265,12 @@ export class KalshiClient {
     const path = `/trade-api/v2/portfolio/events/orders/${encodeURIComponent(orderId)}?${qsParams.toString()}`;
     const t0 = Date.now();
     try {
-      await this.request("DELETE", path);
-      return { ok: true, latency_ms: Date.now() - t0 };
+      await this.request("DELETE", path, undefined, { quiet404: true });
+      return { ok: true, notFound: false, latency_ms: Date.now() - t0 };
     } catch (e: any) {
-      return { ok: false, latency_ms: Date.now() - t0, error: e?.message || String(e) };
+      const msg = String(e?.message || e || "");
+      const is404 = msg.includes("HTTP 404") || /not_found|not found/i.test(msg);
+      return { ok: false, notFound: is404, latency_ms: Date.now() - t0, error: msg };
     }
   }
 

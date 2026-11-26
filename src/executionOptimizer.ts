@@ -10,6 +10,7 @@ export interface FreshEntryCheckInput {
   fairSideCents: number;
   minEdgeCents: number;
   maxDriftCents?: number;
+  maxDropCents?: number;
 }
 
 export interface FreshEntryCheckResult {
@@ -22,7 +23,8 @@ export interface FreshEntryCheckResult {
 
 /**
  * Re-validates the fresh live Kalshi orderbook right before sending a BUY IOC order.
- * Prevents overpaying when price moved up while indicators/AI ran, while capturing price improvements.
+ * Prevents overpaying when price moved up while indicators/AI ran, AND blocks falling-knife
+ * entries when price crashes sharply (> maxDropCents) during AI latency, invalidating the stale thesis.
  */
 export function evaluateFreshEntryPrice(input: FreshEntryCheckInput): FreshEntryCheckResult {
   const {
@@ -36,6 +38,7 @@ export function evaluateFreshEntryPrice(input: FreshEntryCheckInput): FreshEntry
     minEdgeCents,
   } = input;
   const maxDrift = Math.max(0, Math.trunc(input.maxDriftCents ?? 1));
+  const maxDrop = Math.max(0, Math.trunc(input.maxDropCents ?? 5));
 
   if (liveAsk === null || !Number.isFinite(liveAsk) || liveAsk < 1 || liveAsk > 99) {
     return {
@@ -55,6 +58,15 @@ export function evaluateFreshEntryPrice(input: FreshEntryCheckInput): FreshEntry
       freshEdgeCents: Number((fairSideCents - ask - kalshiTakerFeeCents(ask)).toFixed(1)),
       driftCents: drift,
       reason: `Precio se encareció +${drift}¢ (${plannedAsk}¢ → ${ask}¢) durante análisis; entrada cancelada para no pagar de más.`,
+    };
+  }
+  if (maxDrop > 0 && drift < -maxDrop) {
+    return {
+      allowed: false,
+      execAsk: ask,
+      freshEdgeCents: Number((fairSideCents - ask - kalshiTakerFeeCents(ask)).toFixed(1)),
+      driftCents: drift,
+      reason: `Precio se desplomó ${drift}¢ (${plannedAsk}¢ → ${ask}¢) durante análisis IA; entrada cancelada para evitar cuchillo cayendo (tesis invalidada).`,
     };
   }
   if (ask < minPriceCents || ask > maxPriceCents) {

@@ -4,12 +4,13 @@ import crypto from "crypto";
 import {
   createUser,
   getConfig,
+  getRecentTrades,
   initDb,
   isWithinTradingSchedule,
   resetInMemoryDbForTest,
   saveConfig,
 } from "./database.js";
-import { botManager, SERIES_SL_PAUSE_SEC } from "./botEngine.js";
+import { botManager, extractFillPricesCents, SERIES_SL_PAUSE_SEC } from "./botEngine.js";
 
 const { privateKey } = crypto.generateKeyPairSync("rsa", {
   modulusLength: 2048,
@@ -238,3 +239,182 @@ test("Per-series 2-SL pause isolates only the affected 15m series for 15 minutes
     resetInMemoryDbForTest();
   }
 });
+
+test("extractFillPricesCents and syncKalshiHistory reconcile Kalshi V2 unified-book TP Maker fills with real Maker PnL", async () => {
+  try {
+    resetInMemoryDbForTest();
+    botManager.resetForTest();
+    initDb();
+
+    // 1. Verify unified-book fill price extraction (resting YES sell @ 85c reported as NO sell @ 15c)
+    const p1 = extractFillPricesCents({ side: "no", no_price: 15 });
+    assert.equal(p1.reportedSide, "no");
+    assert.equal(p1.noPriceCents, 15);
+    assert.equal(p1.yesPriceCents, 85);
+
+    const p2 = extractFillPricesCents({ side: "no", no_price_dollars: "0.01" });
+    assert.equal(p2.noPriceCents, 1);
+    assert.equal(p2.yesPriceCents, 99);
+
+    // 2. Verify knownTpOrders reconciles as `yes (TP)` @ 85c with real positive Maker PnL and resets series SL streak
+    const user = createUser("tpmaker@example.com", "StrongPass123!", "user", "monthly", 30);
+    assert.ok(user);
+    saveConfig({ mode: "demo", series_ticker: "KXGOLD15M" }, user.id);
+    const cfg = getConfig(user.id);
+    const bot = botManager.getBot(user.id);
+
+    const ticker = "KXGOLD15M-26NOV251400-00";
+    const tpOrderId = "tp-maker-oid-gold-1";
+    bot.recordSeriesOutcome(ticker, "SL");
+    assert.equal(bot.getSeriesSlStreak("KXGOLD15M"), 1);
+
+    bot.registerKnownTpOrder({
+      order_id: tpOrderId,
+      ticker,
+      side: "yes",
+      entry_cents: 66,
+      tp_price: 85,
+      contracts: 19,
+      placed_at_ms: Date.now(),
+    });
+    bot.openPositions[ticker] = {
+      side: "yes",
+      entry_cents: 66,
+      contracts: 19,
+      tp_order_id: tpOrderId,
+      tp_price: 85,
+    };
+
+    const fakeClient: any = {
+      getFills: async () => [
+        {
+          trade_id: "fill-gold-tp-1",
+          order_id: tpOrderId,
+          ticker,
+          action: "sell",
+          side: "no",
+          no_price: 15,
+          count: 19,
+          is_taker: false,
+          created_time: new Date().toISOString(),
+        },
+      ],
+      getSettlements: async () => [],
+    };
+
+    const synced = await bot.syncKalshiHistory(fakeClient, cfg, true);
+    assert.equal(synced, 1);
+
+    const trades = getRecentTrades(10, user.id, "demo");
+    assert.equal(trades.length, 1);
+    assert.equal(trades[0].side, "yes (TP)");
+    assert.equal(trades[0].price_cents, 85);
+    assert.equal(trades[0].contracts, 19);
+    assert.ok(trades[0].pnl_usd > 3.0, `Expected real positive Maker PnL, got ${trades[0].pnl_usd}`);
+    assert.match(trades[0].reason, /TAKE PROFIT MAKER \+19¢/);
+    assert.equal(bot.openPositions[ticker], undefined);
+    assert.equal(bot.getSeriesSlStreak("KXGOLD15M"), 0);
+  } finally {
+    botManager.resetForTest();
+    resetInMemoryDbForTest();
+  }
+});
+
+test("syncExternalPositions ignores tickers in-flight or exited while getOpenPositions was in flight", async () => {
+  try {
+    resetInMemoryDbForTest();
+    botManager.resetForTest();
+    initDb();
+
+    const user = createUser("raceguard@example.com", "StrongPass123!", "user", "monthly", 30);
+    assert.ok(user);
+    saveConfig({ mode: "demo", series_ticker: "KXBTC15M" }, user.id);
+    const cfg = getConfig(user.id);
+    const bot = botManager.getBot(user.id);
+
+    const enteringTicker = "KXHYPE15M-26NOV251500-00";
+    const exitedTicker = "KXXRP15M-26NOV251500-00";
+    const genuineManualTicker = "KXETH15M-26NOV251500-00";
+
+    // Mark HYPE as in-flight entry (bot hasn't written openPositions yet)
+    bot.markTickerOrderInFlight(enteringTicker);
+
+    const fakeClient: any = {
+      getOpenPositions: async () => {
+        // Simulate XRP completing an SL exit WHILE getOpenPositions("") HTTP call was in flight
+        bot.markTickerRecentlyExited(exitedTicker);
+        return [
+          { ticker: enteringTicker, side: "yes", contracts: 18, entry_cents: 45 },
+          { ticker: exitedTicker, side: "no", contracts: 38, entry_cents: 50 },
+          { ticker: genuineManualTicker, side: "yes", contracts: 5, entry_cents: 52 },
+        ];
+      },
+    };
+
+    const changed = await bot.syncExternalPositions(fakeClient, cfg, undefined, true);
+    assert.equal(changed, true);
+
+    // Neither the in-flight entry nor the just-exited SL ticker may be imported as manual!
+    assert.equal(bot.openPositions[enteringTicker], undefined);
+    assert.equal(bot.openPositions[exitedTicker], undefined);
+    // Genuine manual position IS imported cleanly
+    assert.ok(bot.openPositions[genuineManualTicker]);
+    assert.equal(bot.openPositions[genuineManualTicker].external, true);
+    assert.equal(bot.openPositions[genuineManualTicker].contracts, 5);
+  } finally {
+    botManager.resetForTest();
+    resetInMemoryDbForTest();
+  }
+});
+
+test("getActiveMarketFast retains cache until 2s before close, deduplicates concurrent calls, and survives transient 429", async () => {
+  try {
+    resetInMemoryDbForTest();
+    botManager.resetForTest();
+    initDb();
+
+    const user = createUser("cache429@example.com", "StrongPass123!", "user", "monthly", 30);
+    assert.ok(user);
+    const bot = botManager.getBot(user.id);
+
+    let callCount = 0;
+    let shouldFail429 = false;
+    const closeIso = new Date(Date.now() + 8_000).toISOString(); // 8s left (previously caused cache miss at <15s!)
+    const fakeClient: any = {
+      getOpenMarkets: async (series: string) => {
+        callCount++;
+        await new Promise((r) => setTimeout(r, 15));
+        if (shouldFail429) {
+          throw new Error("Kalshi HTTP 429: too_many_requests");
+        }
+        return [{ ticker: `${series}-26NOV251600-00`, close_time: closeIso }];
+      },
+    };
+
+    // 1. Concurrent calls for the same series share a single in-flight request
+    const [m1, m2, m3] = await Promise.all([
+      bot.getActiveMarketFast(fakeClient, "KXSOL15M"),
+      bot.getActiveMarketFast(fakeClient, "KXSOL15M"),
+      bot.getActiveMarketFast(fakeClient, "KXSOL15M"),
+    ]);
+    assert.equal(callCount, 1);
+    assert.equal(m1?.ticker, "KXSOL15M-26NOV251600-00");
+    assert.equal(m2?.ticker, m1?.ticker);
+    assert.equal(m3?.ticker, m1?.ticker);
+
+    // 2. Subsequent call at 8s before close hits cache (0 extra HTTP calls; old code missed at <15s)
+    const m4 = await bot.getActiveMarketFast(fakeClient, "KXSOL15M");
+    assert.equal(callCount, 1);
+    assert.equal(m4?.ticker, "KXSOL15M-26NOV251600-00");
+
+    // 3. Forced refresh during a transient 429 gracefully falls back to still-open cached market
+    shouldFail429 = true;
+    const m5 = await bot.getActiveMarketFast(fakeClient, "KXSOL15M", true);
+    assert.equal(callCount, 2);
+    assert.equal(m5?.ticker, "KXSOL15M-26NOV251600-00");
+  } finally {
+    botManager.resetForTest();
+    resetInMemoryDbForTest();
+  }
+});
+
