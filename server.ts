@@ -7,6 +7,7 @@ import path from "path";
 import {
   authenticateUser,
   clearLogs,
+  clearTelemetryEvents,
   clearTrades,
   createUser,
   deleteCustomPreset,
@@ -19,6 +20,7 @@ import {
   extendUserSubscription,
   flushDbToDisk,
   getAdminCredentials,
+  getAllTelemetryEvents,
   getAllTradesForCsv,
   getAnalyticsSummary,
   getAuditLogs,
@@ -30,6 +32,7 @@ import {
   getPersistenceDiagnostics,
   getRecentLogs,
   getRecentTrades,
+  getTelemetryStats,
   getTodaySpend,
   getUserById,
   getUserTotpState,
@@ -39,7 +42,9 @@ import {
   listCustomPresets,
   listUsers,
   logEvent,
+  queryTelemetryEvents,
   recordAudit,
+  recordTelemetryEvent,
   recordTrade,
   resetUserPassword,
   saveConfig,
@@ -56,7 +61,7 @@ import {
 } from "./src/database.js";
 import { buildOtpAuthUri, generateTotpSecret, verifyTotpCode } from "./src/totp.js";
 import { botManager, calcNetClosePnlUsd, centsFromMarket, parseFillPriceCents } from "./src/botEngine.js";
-import { KalshiClient, formatKalshiErrorMessage } from "./src/kalshiClient.js";
+import { KalshiClient, formatKalshiErrorMessage, setKalshiTelemetryHook } from "./src/kalshiClient.js";
 import { runPresetsBacktest } from "./src/backtester.js";
 import { PRESETS_CFG, PRESET_KEYS } from "./src/presets.js";
 import {
@@ -66,7 +71,17 @@ import {
   type AutoProfileSelectionResult,
 } from "./src/autoProfileSelector.js";
 import { VALID_PROB_MODELS, computeAllProbModels, type ProbModelKey } from "./src/probModels.js";
-import { classifyGeminiHttpStatus, formatGeminiErrorMessage, runGeminiMarketPrediction, runGeminiStrategyAdvisor, type AiMarketContext } from "./src/aiTrader.js";
+import {
+  classifyGeminiHttpStatus,
+  formatGeminiErrorMessage,
+  getAiModelHealthSnapshot,
+  getPrimaryAiModelName,
+  runGeminiMarketPrediction,
+  runGeminiStrategyAdvisor,
+  setGeminiTelemetryHook,
+  type AiMarketContext,
+} from "./src/aiTrader.js";
+import { buildTelemetryAiFeedbackMarkdown } from "./src/telemetryRecorder.js";
 import {
   CAPITAL_TIERS,
   CAPITAL_TIER_KEYS,
@@ -406,6 +421,262 @@ const LOGIN_FAILS = new Map<string, number[]>();
 const REGISTER_ATTEMPTS = new Map<string, number[]>();
 const COPILOT_CACHE = new Map<number, { ts: number; data: any }>();
 const PAST_CACHE = new Map<string, { ts: number; data: string[] }>();
+const CLIENT_TELEMETRY_RATE = new Map<number, { windowStart: number; count: number }>();
+
+function buildUserTelemetryContextSnapshot(userId: number | null): Record<string, any> | null {
+  if (!userId || !Number.isFinite(userId)) return null;
+  try {
+    const cfg = getConfig(userId);
+    const b = botManager.getBot(userId);
+    const rawClient = (b as any).client as KalshiClient | null | undefined;
+    return {
+      mode: cfg.mode,
+      running: b.running,
+      close_only: Boolean(b.closeOnly),
+      schedule_paused: Boolean(b.schedulePaused),
+      pause_reason: b.pauseReason || "",
+      ws_connected: Boolean(b.wsConnected),
+      series_ticker: cfg.series_ticker,
+      multi_series_scan: cfg.multi_series_scan,
+      enabled_series_count: Array.isArray(cfg.enabled_series) ? cfg.enabled_series.length : 1,
+      max_total_open_positions: cfg.max_total_open_positions,
+      strategy_mode: cfg.strategy_mode,
+      prob_model: cfg.prob_model,
+      sizing: {
+        sizing_mode: cfg.sizing_mode,
+        order_size_pct: cfg.order_size_pct,
+        order_size_usd: cfg.order_size_usd,
+        max_order_usd: cfg.max_order_usd,
+        contracts_per_trade: cfg.contracts_per_trade,
+        max_daily_spend_usd: cfg.max_daily_spend_usd,
+        liquidity_guard_mode: cfg.liquidity_guard_mode,
+      },
+      balance_cached_usd: b.lastBalance,
+      kalshi_balance_details: rawClient?.lastBalanceDetails || null,
+      today_spend_usd: getTodaySpend(cfg.mode, userId),
+      open_positions: Object.entries(b.openPositions).map(([tk, p]) => ({
+        ticker: tk,
+        side: p.side,
+        contracts: p.contracts,
+        entry_cents: p.entry_cents,
+        tp_price: p.tp_price ?? null,
+        tp_order_id: p.tp_order_id ?? null,
+      })),
+      last_market_data: b.lastMarketData
+        ? {
+            ticker: b.lastMarketData.ticker,
+            yes_bid: b.lastMarketData.yes_bid,
+            yes_ask: b.lastMarketData.yes_ask,
+            no_bid: b.lastMarketData.no_bid,
+            no_ask: b.lastMarketData.no_ask,
+            minutes_left: b.lastMarketData.minutes_left,
+          }
+        : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function buildAdminLiveSystemSnapshot(focusUserId = 1): Record<string, any> {
+  const users = listUsers();
+  const runningSet = botManager.runningIds();
+  const persistDiag = getPersistenceDiagnostics();
+  return {
+    app_version: getAppVersion(),
+    uptime_sec: Math.round(process.uptime()),
+    bot_timezone: getLocalDateInfo().tzName,
+    allow_live_trading: process.env.ALLOW_LIVE_TRADING === "1",
+    users_total: users.length,
+    running_bots: Array.from(runningSet),
+    gemini_health: getAiModelHealthSnapshot(),
+    storage: {
+      writable: persistDiag.writable,
+      persistent_disk_mounted: persistDiag.is_separate_mount,
+      users_count: persistDiag.users_count,
+      warning: persistDiag.warning,
+    },
+    admin_account_state: buildUserTelemetryContextSnapshot(focusUserId),
+  };
+}
+
+async function respondManualKalshiError(res: Response, e: any, userId: number, cfg: BotConfig, t0: number): Promise<void> {
+  const rawErrStr = e instanceof Error ? e.message : String(e || "");
+  let friendlyErr = formatKalshiErrorMessage(e);
+  let balanceDiag: any = null;
+  if (rawErrStr.toLowerCase().includes("insufficient_balance") || rawErrStr.toLowerCase().includes("insufficient funds")) {
+    try {
+      const botInst = botManager.getBot(userId);
+      const client = botInst.getClient(cfg);
+      const [freshBal, restingList] = await Promise.all([
+        client.getBalance().catch(() => botInst.lastBalance),
+        client.getRestingOrders().catch(() => [] as Awaited<ReturnType<KalshiClient["getRestingOrders"]>>),
+      ]);
+      if (freshBal !== null && freshBal !== undefined) {
+        botInst.lastBalance = freshBal;
+        botInst.lastBalanceTs = Date.now();
+      }
+      const det = client.lastBalanceDetails;
+      const restingLockedUsd = restingList.reduce<number>((acc, o) => {
+        const px = o.price_cents ?? 50;
+        return acc + (o.remaining_count * px) / 100;
+      }, 0);
+      balanceDiag = {
+        free_cash_usd: freshBal,
+        portfolio_value_usd: det?.portfolio_value_usd ?? null,
+        balance_breakdown: det?.balance_breakdown ?? null,
+        resting_orders_count: restingList.length,
+        resting_orders_est_locked_usd: Number(restingLockedUsd.toFixed(2)),
+      };
+      const parts: string[] = [`Efectivo libre actual: $${Number(freshBal ?? 0).toFixed(2)}`];
+      if (det?.portfolio_value_usd != null) {
+        parts.push(`Portafolio total: $${det.portfolio_value_usd.toFixed(2)}`);
+      }
+      if (restingList.length > 0) {
+        parts.push(`Órdenes abiertas bloqueando colateral: ${restingList.length} (~$${restingLockedUsd.toFixed(2)})`);
+      }
+      if (Array.isArray(det?.balance_breakdown) && det!.balance_breakdown.length > 1) {
+        const nonZeroShards = det!.balance_breakdown.filter((s: any) => Number(s?.balance ?? 0) > 0);
+        parts.push(`Shards con saldo: ${nonZeroShards.length}/${det!.balance_breakdown.length}`);
+      }
+      friendlyErr = `Kalshi rechazó la orden por colateral disponible insuficiente (${parts.join(" · ")}).`;
+    } catch {}
+  }
+  res.status(400).json({
+    ok: false,
+    error: friendlyErr,
+    raw_error: rawErrStr,
+    balance_diagnostics: balanceDiag,
+    latency_ms: Date.now() - t0,
+  });
+}
+
+// Wire low-level Kalshi & Gemini hooks into the Admin Telemetry Blackbox
+setKalshiTelemetryHook((ev) => {
+  const tickerGuess =
+    ev.request_body?.ticker ||
+    (ev.path.includes("/markets/") ? ev.path.split("/markets/")[1]?.split("/")[0] || "" : "") ||
+    ev.path;
+  recordTelemetryEvent({
+    source: "kalshi_api",
+    level: ev.ok ? "ACTION" : "ERROR",
+    user_id: 1,
+    action: `KALSHI ${ev.method} ${ev.path.split("?")[0]}`,
+    target: String(tickerGuess || ev.mode),
+    ok: ev.ok,
+    status_code: ev.status_code,
+    latency_ms: ev.latency_ms,
+    summary: ev.ok
+      ? `Kalshi ${ev.method} OK (${ev.status_code ?? 200} · ${ev.latency_ms}ms)`
+      : formatKalshiErrorMessage(ev.error_message || ev.response_raw || "Error Kalshi"),
+    input: ev.request_body ?? { query: ev.path.split("?")[1] || "" },
+    result: ev.response_raw ? ev.response_raw : undefined,
+    error_raw: !ev.ok ? ev.error_message || ev.response_raw || null : null,
+    context: ev.balance_details ? { mode: ev.mode, kalshi_balance_details: ev.balance_details } : { mode: ev.mode },
+  });
+});
+
+setGeminiTelemetryHook((ev) => {
+  recordTelemetryEvent({
+    source: "gemini_ai",
+    level: ev.ok ? "ACTION" : ev.status_code === 429 ? "WARN" : "ERROR",
+    user_id: 1,
+    action: "GEMINI generateContent",
+    target: ev.model_used || ev.attempted_models.join(" -> ") || getPrimaryAiModelName(),
+    ok: ev.ok,
+    status_code: ev.status_code,
+    latency_ms: ev.latency_ms,
+    summary: ev.ok
+      ? `Gemini OK (${ev.model_used} · ${ev.latency_ms}ms)`
+      : ev.error_formatted || `Error Gemini (${ev.status_code ?? "ERR"})`,
+    input: { attempted_models: ev.attempted_models },
+    result: ev.ok ? { model_used: ev.model_used, latency_ms: ev.latency_ms } : undefined,
+    error_raw: !ev.ok ? ev.error_raw || ev.error_formatted || null : null,
+    context: { gemini_health: getAiModelHealthSnapshot() },
+  });
+});
+
+// Express HTTP Telemetry Recorder Middleware (captures every mutating action + every HTTP/API error with full context)
+app.use((req, res, next) => {
+  const p = req.path || "";
+  if (
+    p === "/healthz" ||
+    p === "/styles.css" ||
+    p.startsWith("/vendor/") ||
+    p.endsWith(".svg") ||
+    p.endsWith(".ico") ||
+    p === "/manifest.json" ||
+    p === "/api/telemetry/client" ||
+    p.startsWith("/api/admin/telemetry") ||
+    p.startsWith("/admin/telemetry/")
+  ) {
+    next();
+    return;
+  }
+
+  const tReq0 = Date.now();
+  let capturedJson: any = undefined;
+  const origJson = res.json.bind(res);
+  res.json = ((body: any) => {
+    capturedJson = body;
+    return origJson(body);
+  }) as any;
+
+  res.on("finish", () => {
+    const isMutating = req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS";
+    const status = res.statusCode || 200;
+    const jsonFailed = capturedJson && typeof capturedJson === "object" && capturedJson.ok === false;
+    const isError = status >= 400 || Boolean(jsonFailed);
+
+    // Skip high-frequency successful polling GETs (/api/live, /api/manual/copilot, /api/candles) unless they error!
+    if (!isMutating && !isError) return;
+
+    const uid = verifySession(req.cookies?.kalshi_session);
+    const u = uid ? getUserById(uid) : null;
+    const durMs = Date.now() - tReq0;
+    const errText =
+      (capturedJson && typeof capturedJson === "object" && (capturedJson.error || capturedJson.detail)) ||
+      (status >= 400 ? `HTTP ${status}` : "");
+    const rawErrText =
+      (capturedJson && typeof capturedJson === "object" && (capturedJson.raw_error || capturedJson.error || capturedJson.detail)) ||
+      null;
+    const targetGuess =
+      req.body?.ticker ||
+      req.body?.series_ticker ||
+      req.body?.preset_key ||
+      req.body?.tier_key ||
+      req.query?.series ||
+      "";
+    const ok = !isError;
+    const summary = ok
+      ? `${req.method} ${p} → OK (${status} · ${durMs}ms)${
+          capturedJson?.filled !== undefined ? ` · filled=${capturedJson.filled}` : ""
+        }`
+      : `${req.method} ${p} → FALLÓ (${status} · ${durMs}ms): ${errText}`;
+
+    recordTelemetryEvent({
+      source: "api_http",
+      level: ok ? "ACTION" : "ERROR",
+      user_id: u?.id ?? uid ?? null,
+      user_email: u?.email || (req.body?.email ? String(req.body.email) : "anonymous"),
+      action: `${req.method} ${p}`,
+      target: String(targetGuess || ""),
+      ok,
+      status_code: status,
+      latency_ms: durMs,
+      summary,
+      input: {
+        ...(req.query && Object.keys(req.query).length ? { query: req.query } : {}),
+        ...(req.body && Object.keys(req.body).length ? { body: req.body } : {}),
+      },
+      result: capturedJson,
+      error_raw: !ok && rawErrText ? String(rawErrText) : null,
+      context: buildUserTelemetryContextSnapshot(u?.id ?? uid ?? null),
+    });
+  });
+
+  next();
+});
 
 const AUTH_I18N_SCRIPT = `<script>
 (function(){
@@ -807,6 +1078,87 @@ app.get("/admin", (req, res) => {
       </div>
       <button type="submit" class="bg-emerald-500 hover:bg-emerald-400 text-[#04100b] font-bold text-xs py-2.5 sm:py-2 rounded-lg cursor-pointer">+ Crear Cliente</button>
     </form>
+    <div class="rounded-[10px] border border-sky-500/30 bg-[#0b111e] p-3 sm:p-5 space-y-4">
+      <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+            <h2 class="text-sm sm:text-base font-bold text-white">Caja Negra Forense &amp; Retroalimentación IA (Exclusivo Admin)</h2>
+          </div>
+          <p class="text-[11px] text-slate-400 mt-0.5">Captura cada clic web, llamada HTTP, orden/error crudo de Kalshi V2, cuota de Gemini y snapshot financiero exacto para diagnóstico instantáneo con IA.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" onclick="copyAiFeedbackReport('latest_error')" class="px-3 py-2 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 text-xs font-bold cursor-pointer">📋 Copiar Último Error + Contexto IA</button>
+          <button type="button" onclick="copyAiFeedbackReport('full_panorama')" class="px-3 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 text-xs font-bold cursor-pointer">📋 Copiar Panorama Completo IA</button>
+          <a href="/admin/telemetry/export.json" class="px-3 py-2 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 text-xs font-semibold">JSON</a>
+          <button type="button" id="btnTeleAutoRefresh" onclick="toggleTeleAutoRefresh()" class="px-2.5 py-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/15 text-slate-200 text-xs font-mono cursor-pointer">En Vivo: ON</button>
+          <button type="button" onclick="clearTelemetryNow()" class="px-2.5 py-2 rounded-lg bg-white/[0.04] hover:bg-rose-500/20 border border-white/10 text-slate-400 hover:text-rose-200 text-xs cursor-pointer">Limpiar</button>
+        </div>
+      </div>
+
+      <div id="teleCopyBanner" class="hidden rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-200"></div>
+
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+        <div class="rounded-lg bg-[#060911] border border-white/[0.07] p-2.5">
+          <div class="text-[10px] font-mono uppercase text-slate-400">Eventos Grabados</div>
+          <div id="teleStatTotal" class="text-base font-mono font-bold text-white mt-0.5">--</div>
+          <div id="teleStatSources" class="text-[10px] font-mono text-slate-500 truncate mt-0.5">UI · API · Kalshi · Gemini</div>
+        </div>
+        <div class="rounded-lg bg-[#060911] border border-rose-500/20 p-2.5">
+          <div class="text-[10px] font-mono uppercase text-rose-300">Errores / Avisos</div>
+          <div id="teleStatErrors" class="text-base font-mono font-bold text-rose-400 mt-0.5">--</div>
+          <div id="teleStatLastErr" class="text-[10px] text-slate-400 truncate mt-0.5">Sin errores recientes</div>
+        </div>
+        <div class="rounded-lg bg-[#060911] border border-emerald-500/20 p-2.5">
+          <div class="text-[10px] font-mono uppercase text-emerald-300">Diagnóstico Saldo Kalshi</div>
+          <div id="teleStatBalance" class="text-sm font-mono font-bold text-emerald-300 mt-0.5">--</div>
+          <div id="teleStatPortfolio" class="text-[10px] font-mono text-slate-400 truncate mt-0.5">Portafolio / Posiciones</div>
+        </div>
+        <div class="rounded-lg bg-[#060911] border border-sky-500/20 p-2.5">
+          <div class="text-[10px] font-mono uppercase text-sky-300">Salud Gemini IA</div>
+          <div id="teleStatGemini" class="text-sm font-mono font-bold text-sky-300 mt-0.5">--</div>
+          <div id="teleStatCooldowns" class="text-[10px] font-mono text-slate-400 truncate mt-0.5">Sin bloqueos 429</div>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <select id="teleFilterLevel" onchange="loadTelemetryEvents()" class="bg-[#060911] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:border-sky-400">
+          <option value="ALL">Nivel: Todo el Panorama</option>
+          <option value="WARN_ERROR">Solo Errores + Avisos</option>
+          <option value="ERROR">Solo Errores Críticos</option>
+          <option value="ACTION">Solo Acciones Ejecutadas</option>
+        </select>
+        <select id="teleFilterSource" onchange="loadTelemetryEvents()" class="bg-[#060911] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:border-sky-400">
+          <option value="all">Fuente: Todas las Capas</option>
+          <option value="web_ui">Clics &amp; Errores Web UI</option>
+          <option value="api_http">Rutas Backend HTTP</option>
+          <option value="kalshi_api">Kalshi API V2 (Wire)</option>
+          <option value="gemini_ai">Gemini IA (Modelos/429)</option>
+          <option value="bot_engine">Motor Bot Autónomo</option>
+        </select>
+        <input id="teleFilterSearch" type="text" oninput="debouncedLoadTelemetry()" placeholder="Filtrar por ticker, 429, insufficient_balance, orden..." class="flex-1 min-w-[180px] bg-[#060911] border border-white/10 rounded-lg px-3 py-1.5 text-xs text-white outline-none focus:border-sky-400" />
+        <button type="button" onclick="loadTelemetryEvents()" class="px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-semibold text-white cursor-pointer">Actualizar</button>
+      </div>
+
+      <div class="max-h-[460px] overflow-y-auto overflow-x-auto rounded-lg border border-white/[0.07] bg-[#060911]">
+        <table class="w-full min-w-[680px] text-left text-xs">
+          <thead class="sticky top-0 bg-[#090f1d] text-slate-400 border-b border-white/[0.08] z-10">
+            <tr>
+              <th class="py-2 px-2.5">Hora</th>
+              <th class="py-2 pr-2">Capa</th>
+              <th class="py-2 pr-2">Estado</th>
+              <th class="py-2 pr-2">Acción / Ruta</th>
+              <th class="py-2 pr-2">Resultado / Resumen</th>
+              <th class="py-2 pr-2.5 text-right">Inspección IA</th>
+            </tr>
+          </thead>
+          <tbody id="teleEventsTbody">
+            <tr><td colspan="6" class="py-8 text-center text-slate-500 font-mono">Cargando telemetría forense en vivo...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
     <div class="rounded-[10px] border border-white/[0.08] bg-[#0b111e] p-3 sm:p-4 overflow-x-auto">
       <h2 class="text-sm font-bold text-white mb-3">Gestión de Usuarios</h2>
       <table class="w-full min-w-[600px] text-left text-xs">
@@ -906,6 +1258,226 @@ app.get("/admin", (req, res) => {
         setTimeout(() => { fb.style.opacity = "0"; setTimeout(() => fb.remove(), 320); }, 5000);
       }
     })();
+
+    // ================= ADMIN FORENSIC TELEMETRY & AI EXPORT =================
+    let _teleTimer = null;
+    let _teleAutoOn = true;
+    let _teleDebounce = null;
+    let _teleExpandedIds = new Set();
+    let _teleLastRows = [];
+
+    function escTele(s) {
+      return String(s ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function showTeleBanner(msg, isErr = false) {
+      const b = document.getElementById("teleCopyBanner");
+      if (!b) return;
+      b.textContent = msg;
+      b.className = isErr
+        ? "rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-200"
+        : "rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-200";
+      b.classList.remove("hidden");
+      setTimeout(() => b.classList.add("hidden"), 5500);
+    }
+
+    async function copyTextReliableAdmin(txt) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        try {
+          await navigator.clipboard.writeText(txt);
+          return true;
+        } catch {}
+      }
+      const ta = document.createElement("textarea");
+      ta.value = txt;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand("copy"); } catch {}
+      document.body.removeChild(ta);
+      return ok;
+    }
+
+    function fmtTeleLocalTime(iso) {
+      const ms = Date.parse(iso || "");
+      if (!Number.isFinite(ms)) return String(iso || "").slice(11, 19);
+      const d = new Date(ms);
+      const p = (n) => String(n).padStart(2, "0");
+      return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+    }
+
+    function toggleTeleDetail(id) {
+      if (_teleExpandedIds.has(id)) _teleExpandedIds.delete(id);
+      else _teleExpandedIds.add(id);
+      renderTeleTable(_teleLastRows);
+    }
+
+    function renderTeleTable(rows) {
+      const tbody = document.getElementById("teleEventsTbody");
+      if (!tbody) return;
+      if (!Array.isArray(rows) || !rows.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="py-8 text-center text-slate-500">Sin eventos que coincidan con este filtro. Ejecuta cualquier acción en la web y aparecerá aquí al instante.</td></tr>';
+        return;
+      }
+      const srcBadgeMap = {
+        web_ui: "bg-purple-500/15 border-purple-500/35 text-purple-300",
+        api_http: "bg-sky-500/15 border-sky-500/35 text-sky-300",
+        kalshi_api: "bg-emerald-500/15 border-emerald-500/35 text-emerald-300",
+        gemini_ai: "bg-amber-500/15 border-amber-500/35 text-amber-300",
+        bot_engine: "bg-indigo-500/15 border-indigo-500/35 text-indigo-300",
+      };
+      tbody.innerHTML = rows.map((r) => {
+        const isErr = !r.ok || r.level === "ERROR";
+        const isWarn = r.level === "WARN";
+        const stBadge = isErr
+          ? '<span class="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 font-mono text-[10px] font-bold text-rose-300">ERR' + (r.status_code ? " " + r.status_code : "") + "</span>"
+          : isWarn
+          ? '<span class="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 font-mono text-[10px] font-bold text-amber-300">WARN' + (r.status_code ? " " + r.status_code : "") + "</span>"
+          : '<span class="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 font-mono text-[10px] font-bold text-emerald-300">OK' + (r.latency_ms != null ? " " + r.latency_ms + "ms" : "") + "</span>";
+        const srcCls = srcBadgeMap[r.source] || "bg-white/10 border-white/20 text-slate-300";
+        const expanded = _teleExpandedIds.has(r.id);
+        const rowBg = isErr ? "bg-rose-500/[0.05] hover:bg-rose-500/[0.09]" : "hover:bg-white/[0.03]";
+        const mainRow = '<tr class="border-b border-white/[0.05] cursor-pointer ' + rowBg + '" onclick="toggleTeleDetail(' + r.id + ')">' +
+          '<td class="py-2 px-2.5 font-mono text-[11px] text-slate-400 whitespace-nowrap tabular-nums">#' + r.id + " · " + escTele(fmtTeleLocalTime(r.created_at)) + "</td>" +
+          '<td class="py-2 pr-2 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded border font-mono text-[10px] font-semibold ' + srcCls + '">' + escTele(r.source) + "</span></td>" +
+          '<td class="py-2 pr-2 whitespace-nowrap">' + stBadge + "</td>" +
+          '<td class="py-2 pr-2 font-mono text-[11px] text-white max-w-[200px] truncate" title="' + escTele(r.action + (r.target ? " · " + r.target : "")) + '">' + escTele(r.action) + (r.target ? ' <span class="text-sky-300">(' + escTele(r.target) + ")</span>" : "") + "</td>" +
+          '<td class="py-2 pr-2 text-[11px] ' + (isErr ? "text-rose-200 font-medium" : "text-slate-300") + ' max-w-[280px] truncate" title="' + escTele(r.summary) + '">' + escTele(r.summary) + "</td>" +
+          '<td class="py-2 pr-2.5 text-right whitespace-nowrap" onclick="event.stopPropagation()">' +
+            '<button type="button" onclick="toggleTeleDetail(' + r.id + ')" class="px-2 py-1 rounded bg-white/[0.05] hover:bg-white/[0.12] border border-white/10 text-[10px] font-mono text-slate-200 cursor-pointer mr-1">' + (expanded ? "Ocultar" : "Ver JSON") + "</button>" +
+            '<button type="button" onclick="copyAiFeedbackReport(\'single_event\', ' + r.id + ')" class="px-2 py-1 rounded bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/35 text-[10px] font-bold text-sky-200 cursor-pointer">Copiar IA</button>' +
+          "</td></tr>";
+
+        if (!expanded) return mainRow;
+        const fullJson = JSON.stringify({
+          id: r.id,
+          created_at: r.created_at,
+          source: r.source,
+          level: r.level,
+          user: r.user_email,
+          action: r.action,
+          target: r.target,
+          ok: r.ok,
+          status_code: r.status_code,
+          latency_ms: r.latency_ms,
+          summary: r.summary,
+          error_raw: r.error_raw || null,
+          input: r.input ?? null,
+          result: r.result ?? null,
+          context: r.context ?? null,
+        }, null, 2);
+        return mainRow + '<tr class="border-b border-sky-500/30 bg-[#04070e]"><td colspan="6" class="p-3">' +
+          '<div class="flex items-center justify-between mb-1.5"><span class="font-mono text-[10px] uppercase text-sky-300 font-bold">Panorama Completo del Evento #' + r.id + ' (Entrada · Respuesta · Error Crudo · Contexto Saldo/Bot)</span>' +
+          '<button type="button" onclick="copyAiFeedbackReport(\'single_event\', ' + r.id + ')" class="px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-[11px] font-bold text-emerald-200 cursor-pointer">📋 Copiar Evento + Contexto alrededor para IA</button></div>' +
+          '<pre class="text-[11px] font-mono text-slate-200 overflow-x-auto max-h-72 p-2.5 rounded bg-[#080d19] border border-white/10 whitespace-pre-wrap break-words">' + escTele(fullJson) + "</pre>" +
+          "</td></tr>";
+      }).join("");
+    }
+
+    async function loadTelemetryEvents() {
+      try {
+        const lvl = document.getElementById("teleFilterLevel")?.value || "ALL";
+        const src = document.getElementById("teleFilterSource")?.value || "all";
+        const q = document.getElementById("teleFilterSearch")?.value || "";
+        const qs = new URLSearchParams({ level: lvl, source: src, q, limit: "150" }).toString();
+        const r = await fetch("/api/admin/telemetry?" + qs);
+        const j = await r.json();
+        if (!j.ok) return;
+        _teleLastRows = j.events || [];
+        renderTeleTable(_teleLastRows);
+
+        const st = j.stats || {};
+        const sys = j.system || {};
+        const acct = sys.admin_account_state || {};
+        const balDet = acct.kalshi_balance_details || null;
+        const gem = sys.gemini_health || {};
+
+        document.getElementById("teleStatTotal").textContent = String(st.total ?? 0);
+        const bs = st.by_source || {};
+        document.getElementById("teleStatSources").textContent =
+          "UI:" + (bs.web_ui?.total || 0) + " · API:" + (bs.api_http?.total || 0) + " · Kalshi:" + (bs.kalshi_api?.total || 0) + " · IA:" + (bs.gemini_ai?.total || 0);
+        document.getElementById("teleStatErrors").textContent = (st.errors ?? 0) + " err / " + (st.warnings ?? 0) + " warn";
+        document.getElementById("teleStatLastErr").textContent = st.last_error
+          ? "#" + st.last_error.id + " " + st.last_error.action + ": " + st.last_error.summary
+          : "Sin errores registrados";
+
+        const freeUsd = balDet?.balance_usd != null ? "$" + Number(balDet.balance_usd).toFixed(2) : (acct.balance_cached_usd != null ? "$" + Number(acct.balance_cached_usd).toFixed(2) : "--");
+        const portUsd = balDet?.portfolio_value_usd != null ? "Portafolio $" + Number(balDet.portfolio_value_usd).toFixed(2) : "Modo " + String(acct.mode || "--").toUpperCase();
+        const openCnt = Array.isArray(acct.open_positions) ? acct.open_positions.length : 0;
+        document.getElementById("teleStatBalance").textContent = "Libre: " + freeUsd;
+        document.getElementById("teleStatPortfolio").textContent = portUsd + " · Pos: " + openCnt;
+
+        document.getElementById("teleStatGemini").textContent = gem.api_key_configured ? (gem.primary_model || "Activo") : "Sin API Key";
+        const cdKeys = Object.entries(gem.cooldowns_remaining_sec || {});
+        document.getElementById("teleStatCooldowns").textContent = cdKeys.length
+          ? "Cooldown: " + cdKeys.map(([m, s]) => m + " (" + s + "s)").join(", ")
+          : "Modelos listos (0 bloqueos)";
+      } catch {}
+    }
+
+    function debouncedLoadTelemetry() {
+      if (_teleDebounce) clearTimeout(_teleDebounce);
+      _teleDebounce = setTimeout(loadTelemetryEvents, 220);
+    }
+
+    function toggleTeleAutoRefresh() {
+      _teleAutoOn = !_teleAutoOn;
+      const btn = document.getElementById("btnTeleAutoRefresh");
+      if (btn) {
+        btn.textContent = _teleAutoOn ? "En Vivo: ON" : "En Vivo: PAUSA";
+        btn.className = _teleAutoOn
+          ? "px-2.5 py-2 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-xs font-mono cursor-pointer"
+          : "px-2.5 py-2 rounded-lg bg-white/[0.05] border border-white/15 text-slate-400 text-xs font-mono cursor-pointer";
+      }
+    }
+
+    async function copyAiFeedbackReport(mode = "latest_error", eventId = null) {
+      try {
+        const params = new URLSearchParams({ mode });
+        if (eventId) params.set("event_id", String(eventId));
+        const r = await fetch("/api/admin/telemetry/ai-bundle?" + params.toString());
+        const j = await r.json();
+        if (!j.ok || !j.markdown) {
+          showTeleBanner(j.error || "No se pudo generar el reporte para IA.", true);
+          return;
+        }
+        const ok = await copyTextReliableAdmin(j.markdown);
+        if (ok) {
+          showTeleBanner("✓ Reporte Forense IA copiado al portapapeles (" + j.included_count + " eventos + snapshot de saldo/APIs). Pégalo directo en el chat con la IA.");
+        } else {
+          showTeleBanner("No se pudo acceder al portapapeles del navegador; usa el botón JSON.", true);
+        }
+      } catch {
+        showTeleBanner("Error de red generando reporte para IA.", true);
+      }
+    }
+
+    async function clearTelemetryNow() {
+      try {
+        const r = await fetch("/api/admin/telemetry/clear", { method: "POST" });
+        const j = await r.json();
+        if (j.ok) {
+          _teleExpandedIds.clear();
+          showTeleBanner("Bitácora forense limpiada (" + (j.removed || 0) + " eventos eliminados).");
+          loadTelemetryEvents();
+        }
+      } catch {}
+    }
+
+    loadTelemetryEvents();
+    _teleTimer = setInterval(() => {
+      if (_teleAutoOn && !document.hidden && _teleExpandedIds.size === 0) {
+        loadTelemetryEvents();
+      }
+    }, 4000);
   </script>
   ${ADMIN_I18N_SCRIPT}
 </body></html>`;
@@ -1016,6 +1588,122 @@ app.get("/admin/audit/export.csv", (req, res) => {
   res.setHeader("Content-Type", "text/csv; charset=utf-8");
   res.setHeader("Content-Disposition", 'attachment; filename="kalshi_audit_logs.csv"');
   res.status(200).send(lines.join("\n"));
+});
+
+// ================= ADMIN-ONLY TELEMETRY & AI FEEDBACK ENDPOINTS =================
+
+app.post("/api/telemetry/client", (req, res) => {
+  const uid = verifySession(req.cookies?.kalshi_session);
+  const user = uid ? getUserById(uid) : null;
+  if (!user || !Number(user.is_active || 0)) {
+    res.status(401).json({ ok: false });
+    return;
+  }
+  const nowMs = Date.now();
+  const bucket = CLIENT_TELEMETRY_RATE.get(user.id);
+  if (!bucket || nowMs - bucket.windowStart > 10_000) {
+    CLIENT_TELEMETRY_RATE.set(user.id, { windowStart: nowMs, count: 1 });
+  } else {
+    bucket.count++;
+    if (bucket.count > 45) {
+      res.json({ ok: true, throttled: true });
+      return;
+    }
+  }
+
+  const body = req.body || {};
+  const rawEvents = Array.isArray(body.events) ? body.events.slice(0, 15) : [body];
+  let recorded = 0;
+  const ctxSnap = buildUserTelemetryContextSnapshot(user.id);
+
+  for (const item of rawEvents) {
+    if (!item || typeof item !== "object") continue;
+    const lvlRaw = String(item.level || "ACTION").toUpperCase();
+    const level = lvlRaw === "ERROR" || lvlRaw === "WARN" || lvlRaw === "INFO" ? lvlRaw : "ACTION";
+    const ok = item.ok !== undefined ? Boolean(item.ok) : level !== "ERROR";
+    const action = String(item.action || "UI_EVENT").slice(0, 120);
+    const summary = String(item.summary || action).slice(0, 500);
+    recordTelemetryEvent({
+      source: "web_ui",
+      level: level as any,
+      user_id: user.id,
+      user_email: user.email,
+      action,
+      target: String(item.target || ""),
+      ok,
+      status_code: item.status_code !== undefined ? Number(item.status_code) : null,
+      latency_ms: item.latency_ms !== undefined ? Number(item.latency_ms) : null,
+      summary,
+      input: item.ui_state || item.input || undefined,
+      result: item.result || undefined,
+      error_raw: item.error_raw ? String(item.error_raw) : null,
+      context: ctxSnap,
+    });
+    recorded++;
+  }
+  res.json({ ok: true, recorded });
+});
+
+app.get("/api/admin/telemetry", (req, res) => {
+  const admin = requireAdmin(req);
+  const events = queryTelemetryEvents({
+    limit: Number(req.query.limit || 150),
+    level: String(req.query.level || "ALL"),
+    source: String(req.query.source || "all"),
+    user_id: req.query.user_id ? Number(req.query.user_id) : null,
+    q: String(req.query.q || ""),
+  });
+  res.json({
+    ok: true,
+    stats: getTelemetryStats(),
+    system: buildAdminLiveSystemSnapshot(admin.id),
+    events,
+  });
+});
+
+app.get("/api/admin/telemetry/ai-bundle", (req, res) => {
+  const admin = requireAdmin(req);
+  const rawMode = String(req.query.mode || "latest_error").toLowerCase();
+  const focusMode =
+    rawMode === "full_panorama" ? "full_panorama" : rawMode === "single_event" ? "single_event" : "latest_error";
+  const focalId = req.query.event_id ? Number(req.query.event_id) : null;
+  const report = buildTelemetryAiFeedbackMarkdown({
+    appVersion: getAppVersion(),
+    focusMode,
+    focalEventId: focalId,
+    allRecords: getAllTelemetryEvents(),
+    liveSystemSnapshot: buildAdminLiveSystemSnapshot(admin.id),
+    maxTimelineEvents: focusMode === "full_panorama" ? 90 : 45,
+  });
+  res.json({
+    ok: true,
+    focus_mode: focusMode,
+    focal_event_id: report.focalEvent?.id ?? null,
+    included_count: report.includedCount,
+    errors_count: report.errorsCount,
+    markdown: report.markdown,
+  });
+});
+
+app.get("/admin/telemetry/export.json", (req, res) => {
+  const admin = requireAdmin(req);
+  const payload = {
+    exported_at: new Date().toISOString(),
+    app_version: getAppVersion(),
+    system: buildAdminLiveSystemSnapshot(admin.id),
+    stats: getTelemetryStats(),
+    events: queryTelemetryEvents({ limit: 1200 }),
+  };
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("Content-Disposition", 'attachment; filename="kalshi_forensic_telemetry.json"');
+  res.status(200).send(JSON.stringify(payload, null, 2));
+});
+
+app.post("/api/admin/telemetry/clear", (req, res) => {
+  const admin = requireAdmin(req);
+  const removed = clearTelemetryEvents();
+  recordAudit(admin.id, admin.email, "ADMIN_CLEAR_TELEMETRY", "telemetry", `${removed} eventos limpiados`, clientIp(req));
+  res.json({ ok: true, removed });
 });
 
 // ================= DASHBOARD & APIs =================
@@ -2617,19 +3305,13 @@ app.post("/api/manual/order", async (req, res) => {
         bal = await botInst.getBalanceFast(client, false);
       }
     } else {
-      // Reuse <=250ms fresh orderbook micro-cache for 1-RTT IOC execution, else fetch depth=3 in parallel with warm balance
-      const cachedObS = client.getCachedOrderbookSummary(ticker, 250);
-      let obS = cachedObS;
-      if (obS) {
-        bal = action === "buy" ? await botInst.getBalanceFast(client, false) : null;
-      } else {
-        const [rawOb, balFetched] = await Promise.all([
-          client.getOrderbook(ticker, 3),
-          action === "buy" ? botInst.getBalanceFast(client, false) : Promise.resolve(null),
-        ]);
-        bal = balFetched;
-        obS = KalshiClient.parseOrderbookSummary(rawOb, 3);
-      }
+      // Reuse live WS L2 stream or <=250ms fresh orderbook micro-cache for 1-RTT IOC execution
+      const [fastBook, balFetched] = await Promise.all([
+        client.getLiveOrderbookSummaryFast(ticker, 3),
+        action === "buy" ? botInst.getBalanceFast(client, false) : Promise.resolve(null),
+      ]);
+      bal = balFetched;
+      const obS = fastBook.summary;
       latestObSummary = obS;
       const rawMd = botInst.lastMarketData || {};
       const botMd = rawMd.ticker === ticker ? rawMd : {};
@@ -2906,7 +3588,7 @@ app.post("/api/manual/order", async (req, res) => {
       kalshi_ms: orderRes.latency_ms,
     });
   } catch (e: any) {
-    res.status(400).json({ ok: false, error: formatKalshiErrorMessage(e), latency_ms: Date.now() - t0 });
+    await respondManualKalshiError(res, e, user.id, cfg, t0);
   }
 });
 
@@ -2984,7 +3666,7 @@ app.post("/api/manual/amend-order", async (req, res) => {
       kalshi_ms: result.latency_ms,
     });
   } catch (e: any) {
-    res.status(400).json({ ok: false, error: formatKalshiErrorMessage(e), latency_ms: Date.now() - t0 });
+    await respondManualKalshiError(res, e, user.id, cfg, t0);
   }
 });
 
@@ -3029,7 +3711,7 @@ app.post("/api/manual/cancel-order", async (req, res) => {
     logEvent("INFO", `Orden cancelada en Kalshi (${oid.slice(0, 10)}... · ${cancelRes.latency_ms}ms)`, user.id);
     res.json({ ok: true, latency_ms: totalMs, kalshi_ms: cancelRes.latency_ms });
   } catch (e: any) {
-    res.status(400).json({ ok: false, error: formatKalshiErrorMessage(e), latency_ms: Date.now() - t0 });
+    await respondManualKalshiError(res, e, user.id, cfg, t0);
   }
 });
 
@@ -3063,7 +3745,7 @@ app.post("/api/manual/cancel-all", async (req, res) => {
     logEvent("INFO", `Canceladas ${canceled} órdenes pendientes (${totalMs}ms)`, user.id);
     res.json({ ok: true, canceled, latency_ms: totalMs });
   } catch (e: any) {
-    res.status(400).json({ ok: false, error: formatKalshiErrorMessage(e), latency_ms: Date.now() - t0 });
+    await respondManualKalshiError(res, e, user.id, cfg, t0);
   }
 });
 
@@ -3427,10 +4109,21 @@ app.post("/api/ai/optimize-profile", async (req, res) => {
     });
   } catch (e: any) {
     const status = classifyGeminiHttpStatus(e);
+    let localFallback: AutoProfileSelectionResult | null = null;
+    try {
+      const b = botManager.getBot(user.id);
+      const cfg = getConfig(user.id);
+      const liveAnalysis = await getLiveAnalysisSnapshot(user.id, cfg, b);
+      if (liveAnalysis) {
+        localFallback = buildAutoProfileDecisionFromAnalysis(liveAnalysis, b.lastBalance);
+      }
+    } catch {}
     res.status(status).json({
       ok: false,
       retryable: status === 503 || status === 429 || status === 502,
-      model: "gemini-4-hydrogen",
+      model: getPrimaryAiModelName(),
+      local_fallback: localFallback,
+      raw_error: e instanceof Error ? e.message : String(e),
       error: formatGeminiErrorMessage(e),
     });
   }

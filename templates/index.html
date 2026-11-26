@@ -1777,14 +1777,20 @@
         } catch {}
       }
       const lower = s.toLowerCase();
+      if (lower.includes("kalshi") && lower.includes("429")) {
+        return tr("Límite temporal de peticiones en Kalshi (429). Reintenta en 2 segundos.", "Temporary Kalshi API rate limit (429). Retry in 2 seconds.");
+      }
       if (lower.includes("429") || lower.includes("resource_exhausted") || lower.includes("cuota")) {
-        return tr("Límite de cuota temporal alcanzado en Gemini (429). Espera unos segundos o revisa tu plan de API.", "Temporary Gemini quota limit reached (429). Wait a few seconds or check your API plan.");
+        return tr("Límite de cuota temporal alcanzado en Gemini (429). Usa 'Auto-Seleccionar Mejor Perfil' (0 cuota) o vincula Tier 1 en Google AI Studio.", "Temporary Gemini quota limit reached (429). Use 'Auto-Select Best Profile' (0 quota) or enable Tier 1 in Google AI Studio.");
       }
       if (lower.includes("503") || lower.includes("high demand") || lower.includes("unavailable") || lower.includes("overloaded")) {
         return tr("El servicio IA está saturado temporalmente (503). Reintenta en unos segundos.", "AI service is temporarily busy (503). Please retry in a few seconds.");
       }
       if (lower.includes("timeout") || lower.includes("timed out")) {
-        return tr("Gemini tardó demasiado en responder (timeout temporal). Reintenta en unos segundos.", "Gemini timed out temporarily. Please retry in a few seconds.");
+        return tr("Tiempo de espera agotado temporalmente. Reintenta en unos segundos.", "Request timed out temporarily. Please retry in a few seconds.");
+      }
+      if (lower.includes("colateral disponible insuficiente")) {
+        return s;
       }
       if (lower.includes("insufficient_balance") || lower.includes("insufficient funds")) {
         return tr("Saldo insuficiente en tu cuenta Kalshi para ejecutar esta orden.", "Insufficient balance in your Kalshi account for this order.");
@@ -1834,11 +1840,123 @@
       return configs[tone] || configs.info;
     }
 
+    // ================= SILENT FORENSIC WEB TELEMETRY COLLECTOR (ADMIN FEEDBACK) =================
+    const _teleQueue = [];
+    let _teleFlushTimer = null;
+
+    function _getUiSnapshotForTelemetry() {
+      try {
+        return {
+          view: STATE.activeView || "command",
+          mode: STATE.mode,
+          series: STATE.series,
+          ticker: STATE.copilot?.ticker || STATE.live?.market_data?.ticker || "",
+          displayed_balance: document.getElementById("hdrBalance")?.textContent?.trim() || "",
+          displayed_today_spend: document.getElementById("hdrTodaySpend")?.textContent?.trim() || "",
+          yes_bid: STATE.copilot?.yes_bid ?? null,
+          yes_ask: STATE.copilot?.yes_ask ?? null,
+          no_bid: STATE.copilot?.no_bid ?? null,
+          no_ask: STATE.copilot?.no_ask ?? null,
+          order_action: STATE.orderAction,
+          order_unit: STATE.manualOrderUnit,
+          order_type: document.getElementById("ordType")?.value || "",
+          order_size_input: document.getElementById("ordContracts")?.value || "",
+          order_price_input: document.getElementById("ordPrice")?.value || "",
+          strategy_mode: STATE.strategyMode,
+          prob_model: STATE.probModel,
+          multi_15m: STATE.multiSeriesScan,
+          enabled_series_count: Array.isArray(STATE.enabledSeries) ? STATE.enabledSeries.length : 1,
+        };
+      } catch {
+        return {};
+      }
+    }
+
+    function _flushClientTelemetry() {
+      _teleFlushTimer = null;
+      if (!_teleQueue.length) return;
+      const batch = _teleQueue.splice(0, 15);
+      fetch("/api/telemetry/client", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ events: batch }),
+        keepalive: true,
+      }).catch(() => {});
+    }
+
+    function recordClientTelemetry(action, summary, opts = {}) {
+      try {
+        _teleQueue.push({
+          action: String(action || "UI_EVENT").slice(0, 120),
+          target: String(opts.target || STATE.copilot?.ticker || STATE.series || "").slice(0, 100),
+          level: opts.level || "ACTION",
+          ok: opts.ok !== undefined ? Boolean(opts.ok) : opts.level !== "ERROR",
+          summary: String(summary || action).slice(0, 480),
+          error_raw: opts.error_raw ? String(opts.error_raw).slice(0, 1500) : undefined,
+          ui_state: _getUiSnapshotForTelemetry(),
+        });
+        if (_teleQueue.length >= 6 || opts.level === "ERROR") {
+          if (_teleFlushTimer) clearTimeout(_teleFlushTimer);
+          _flushClientTelemetry();
+        } else if (!_teleFlushTimer) {
+          _teleFlushTimer = setTimeout(_flushClientTelemetry, 900);
+        }
+      } catch {}
+    }
+
+    document.addEventListener("click", (ev) => {
+      try {
+        const btn = ev.target?.closest?.("button, a[href]");
+        if (!btn) return;
+        const label = (btn.innerText || btn.getAttribute("aria-label") || btn.id || "Botón").replace(/\s+/g, " ").trim().slice(0, 70);
+        const onclickAttr = (btn.getAttribute("onclick") || "").split("(")[0].trim();
+        if (!label && !onclickAttr) return;
+        recordClientTelemetry(
+          onclickAttr ? `UI_CLICK ${onclickAttr}` : "UI_CLICK",
+          `Clic en "${label || onclickAttr}"`,
+          { level: "ACTION", ok: true }
+        );
+      } catch {}
+    }, { capture: true, passive: true });
+
+    window.addEventListener("error", (ev) => {
+      recordClientTelemetry(
+        "JS_RUNTIME_ERROR",
+        ev?.message || "Error JS en navegador",
+        {
+          level: "ERROR",
+          ok: false,
+          target: ev?.filename ? `${ev.filename.split("/").pop()}:${ev.lineno || 0}` : "window",
+          error_raw: ev?.error?.stack || ev?.message || "window.onerror",
+        }
+      );
+    });
+
+    window.addEventListener("unhandledrejection", (ev) => {
+      const reason = ev?.reason?.message || String(ev?.reason || "Unhandled Promise Rejection");
+      recordClientTelemetry("JS_UNHANDLED_REJECTION", reason, {
+        level: "ERROR",
+        ok: false,
+        error_raw: ev?.reason?.stack || reason,
+      });
+    });
+
     function showToast(msg, tone = "info", customTitle = null) {
       const el = document.getElementById("toastBar");
       if (!el) return;
       const cfg = getToneConfig(tone);
       const clean = tone === "err" ? sanitizeErrorText(msg) : String(msg ?? "");
+      if (tone === "err" || tone === "warn") {
+        recordClientTelemetry(
+          tone === "err" ? "UI_TOAST_ERROR" : "UI_TOAST_WARN",
+          clean,
+          {
+            level: tone === "err" ? "ERROR" : "WARN",
+            ok: tone !== "err",
+            error_raw: String(msg ?? ""),
+          }
+        );
+      }
       const title = customTitle || cfg.title;
       const duration = tone === "err" || tone === "warn" ? 7000 : 4500;
       el.className = "msg-toast " + cfg.toneCls;
@@ -1863,6 +1981,17 @@
       if (!el) return;
       const cfg = getToneConfig(tone);
       const clean = tone === "err" ? sanitizeErrorText(msg) : String(msg ?? "");
+      if (tone === "err" || tone === "warn") {
+        recordClientTelemetry(
+          tone === "err" ? `UI_INLINE_ERROR (${el.id || "box"})` : `UI_INLINE_WARN (${el.id || "box"})`,
+          clean,
+          {
+            level: tone === "err" ? "ERROR" : "WARN",
+            ok: tone !== "err",
+            error_raw: String(msg ?? ""),
+          }
+        );
+      }
       el.className = "msg-inline flex items-start gap-2.5 text-xs leading-snug " + cfg.toneCls;
       el.innerHTML = `
         <span class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${cfg.iconCls} mt-0.5">

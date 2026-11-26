@@ -84,9 +84,54 @@ const advisorCache = new Map<string, { ts: number; recommendation: AiStrategyRec
 const advisorInFlight = new Map<string, Promise<AiStrategyRecommendation>>();
 
 const MODEL_OVERLOAD_COOLDOWN_MS = 90_000;
-const MODEL_RATE_LIMIT_COOLDOWN_MS = 30_000;
+const MODEL_RATE_LIMIT_COOLDOWN_MS = 60_000;
 const MODEL_NOT_FOUND_COOLDOWN_MS = 600_000;
 const modelCooldownUntil = new Map<string, number>();
+
+export interface GeminiWireTelemetryEvent {
+  ok: boolean;
+  model_used: string | null;
+  attempted_models: string[];
+  status_code: number | null;
+  latency_ms: number;
+  error_raw?: string;
+  error_formatted?: string;
+}
+
+let geminiTelemetryHook: ((ev: GeminiWireTelemetryEvent) => void) | null = null;
+
+export function setGeminiTelemetryHook(fn: ((ev: GeminiWireTelemetryEvent) => void) | null): void {
+  geminiTelemetryHook = fn;
+}
+
+export function getPrimaryAiModelName(): string {
+  const custom = (process.env.GEMINI_MODEL || "").trim();
+  return custom || AI_MODEL_NAME;
+}
+
+export function getFallbackAiModelName(): string {
+  const custom = (process.env.GEMINI_FALLBACK_MODEL || "").trim();
+  return custom || AI_FALLBACK_MODEL_NAME;
+}
+
+export function getAiModelHealthSnapshot(nowMs = Date.now()) {
+  const primary = getPrimaryAiModelName();
+  const fallback = getFallbackAiModelName();
+  const cooldowns: Record<string, number> = {};
+  for (const [m, until] of modelCooldownUntil.entries()) {
+    if (until > nowMs) {
+      cooldowns[m] = Math.round((until - nowMs) / 1000);
+    }
+  }
+  return {
+    api_key_configured: Boolean((process.env.GEMINI_API_KEY || "").trim()),
+    primary_model: primary,
+    fallback_model: fallback,
+    cooldowns_remaining_sec: cooldowns,
+    cache_entries: aiCache.size,
+    advisor_cache_entries: advisorCache.size,
+  };
+}
 
 export interface RetryStep {
   model: string;
@@ -110,24 +155,26 @@ export function isModelInCooldown(model: string, nowMs = Date.now()): boolean {
 }
 
 export function buildRetryPlan(nowMs = Date.now()): RetryStep[] {
-  const primaryHot = !isModelInCooldown(AI_MODEL_NAME, nowMs);
+  const primary = getPrimaryAiModelName();
+  const fallback = getFallbackAiModelName();
+  const primaryHot = !isModelInCooldown(primary, nowMs);
   if (primaryHot) {
     return [
-      { model: AI_MODEL_NAME, delayBeforeMs: 0, timeoutMs: 9_000 },
-      { model: AI_FALLBACK_MODEL_NAME, delayBeforeMs: 0, timeoutMs: 8_000 },
-      { model: AI_FALLBACK_MODEL_NAME, delayBeforeMs: 1_200, timeoutMs: 8_000 },
+      { model: primary, delayBeforeMs: 0, timeoutMs: 9_000 },
+      { model: fallback, delayBeforeMs: 0, timeoutMs: 8_000 },
+      { model: fallback, delayBeforeMs: 1_200, timeoutMs: 8_000 },
     ];
   }
   // Primary recently returned 503/429/timeout: start immediately on healthy fallback, probe primary at end
   return [
-    { model: AI_FALLBACK_MODEL_NAME, delayBeforeMs: 0, timeoutMs: 8_000 },
-    { model: AI_FALLBACK_MODEL_NAME, delayBeforeMs: 1_200, timeoutMs: 8_000 },
-    { model: AI_MODEL_NAME, delayBeforeMs: 1_200, timeoutMs: 8_000 },
+    { model: fallback, delayBeforeMs: 0, timeoutMs: 8_000 },
+    { model: fallback, delayBeforeMs: 1_200, timeoutMs: 8_000 },
+    { model: primary, delayBeforeMs: 1_200, timeoutMs: 8_000 },
   ];
 }
 
 export function getThinkingLevelForModel(model: string): ThinkingLevel {
-  return model === AI_FALLBACK_MODEL_NAME ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW;
+  return model === getFallbackAiModelName() || model.includes("lite") ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW;
 }
 
 function getGeminiClient(): GoogleGenAI {
@@ -417,6 +464,8 @@ export async function generateStructuredJsonWithRetry(
   const plan = buildRetryPlan(nowFn());
   const disabledThinkingModels = new Set<string>();
   const skippedModels = new Set<string>();
+  const attemptedModels: string[] = [];
+  const tStart = nowFn();
 
   let lastErr: unknown = null;
   for (let i = 0; i < plan.length; i++) {
@@ -430,6 +479,7 @@ export async function generateStructuredJsonWithRetry(
     let retriedWithoutThinking = false;
     while (true) {
       try {
+        attemptedModels.push(step.model);
         const cfg: Record<string, any> = {
           responseMimeType: "application/json",
           responseSchema,
@@ -452,6 +502,17 @@ export async function generateStructuredJsonWithRetry(
         }
         // Clear any prior overload cooldown on success
         modelCooldownUntil.delete(step.model);
+        if (geminiTelemetryHook && !opts.invoker) {
+          try {
+            geminiTelemetryHook({
+              ok: true,
+              model_used: step.model,
+              attempted_models: attemptedModels,
+              status_code: 200,
+              latency_ms: Math.max(0, nowFn() - tStart),
+            });
+          } catch {}
+        }
         return { text, modelUsed: step.model };
       } catch (err) {
         lastErr = err;
@@ -482,13 +543,41 @@ export async function generateStructuredJsonWithRetry(
           markModelOverloaded(step.model, nowFn(), MODEL_OVERLOAD_COOLDOWN_MS);
         }
         if (!isTransientGeminiError(err)) {
-          throw new Error(formatGeminiErrorMessage(err));
+          const formattedNonTransient = formatGeminiErrorMessage(err);
+          if (geminiTelemetryHook && !opts.invoker) {
+            try {
+              geminiTelemetryHook({
+                ok: false,
+                model_used: null,
+                attempted_models: attemptedModels,
+                status_code: classifyGeminiHttpStatus(err),
+                latency_ms: Math.max(0, nowFn() - tStart),
+                error_raw: err instanceof Error ? err.message : String(err),
+                error_formatted: formattedNonTransient,
+              });
+            } catch {}
+          }
+          throw new Error(formattedNonTransient);
         }
         break;
       }
     }
   }
-  throw new Error(formatGeminiErrorMessage(lastErr));
+  const formattedFinal = formatGeminiErrorMessage(lastErr);
+  if (geminiTelemetryHook && !opts.invoker) {
+    try {
+      geminiTelemetryHook({
+        ok: false,
+        model_used: null,
+        attempted_models: attemptedModels,
+        status_code: classifyGeminiHttpStatus(lastErr),
+        latency_ms: Math.max(0, nowFn() - tStart),
+        error_raw: lastErr instanceof Error ? lastErr.message : String(lastErr),
+        error_formatted: formattedFinal,
+      });
+    } catch {}
+  }
+  throw new Error(formattedFinal);
 }
 
 export async function runGeminiMarketPrediction(
@@ -616,7 +705,7 @@ export async function runGeminiStrategyAdvisor(params: {
 }): Promise<AiStrategyRecommendation> {
   const advKey = `${params.series_ticker}::${params.regime}::${params.spread_cents}::${params.backtest_rows?.length ?? 0}`;
   const cachedAdv = advisorCache.get(advKey);
-  if (cachedAdv && Date.now() - cachedAdv.ts < 20_000) {
+  if (cachedAdv && Date.now() - cachedAdv.ts < 90_000) {
     return cachedAdv.recommendation;
   }
 

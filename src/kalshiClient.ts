@@ -43,6 +43,34 @@ export interface AmendOrderParams {
   fallbackCancelReplace?: boolean;
 }
 
+export interface KalshiBalanceDetails {
+  balance_usd: number;
+  balance_cents: number;
+  portfolio_value_usd: number | null;
+  balance_breakdown: any[] | null;
+  updated_ts: number | null;
+  fetched_at: string;
+}
+
+export interface KalshiWireTelemetryEvent {
+  mode: string;
+  method: string;
+  path: string;
+  status_code: number | null;
+  ok: boolean;
+  latency_ms: number;
+  request_body?: any;
+  response_raw?: string;
+  error_message?: string;
+  balance_details?: KalshiBalanceDetails | null;
+}
+
+let kalshiTelemetryHook: ((ev: KalshiWireTelemetryEvent) => void) | null = null;
+
+export function setKalshiTelemetryHook(fn: ((ev: KalshiWireTelemetryEvent) => void) | null): void {
+  kalshiTelemetryHook = fn;
+}
+
 export interface AmendOrderResult {
   ok: boolean;
   order_id: string;
@@ -289,6 +317,7 @@ export class KalshiClient {
   privateKey: crypto.KeyObject | null = null;
   keyType: "rsa" | "ed25519" | null = null;
   lastLatencyMs = 0;
+  lastBalanceDetails: KalshiBalanceDetails | null = null;
   private orderbookCache = new Map<string, { ts: number; raw: any; summary: ReturnType<typeof KalshiClient.parseOrderbookSummary> }>();
   private warmedUp = false;
   private wsStream: KalshiWsStream | null = null;
@@ -416,9 +445,17 @@ export class KalshiClient {
   }
 
   static parseOrderbookSummary(rawOb: any, topN = 3) {
-    const obData = rawOb?.orderbook || rawOb?.orderbook_fp || rawOb || {};
-    const rawYes = obData.yes || obData.yes_dollars || [];
-    const rawNo = obData.no || obData.no_dollars || [];
+    const legacyBook = rawOb?.orderbook && typeof rawOb.orderbook === "object" ? rawOb.orderbook : null;
+    const fpBook = rawOb?.orderbook_fp && typeof rawOb.orderbook_fp === "object" ? rawOb.orderbook_fp : null;
+    const directBook = !legacyBook && !fpBook && rawOb && typeof rawOb === "object" ? rawOb : {};
+    const pickSideArray = (primaryA: any, primaryB: any, fallbackA: any, fallbackB: any): any[] => {
+      for (const cand of [primaryA, primaryB, fallbackA, fallbackB]) {
+        if (Array.isArray(cand) && cand.length > 0) return cand;
+      }
+      return [];
+    };
+    const rawYes = pickSideArray(fpBook?.yes_dollars, legacyBook?.yes, directBook.yes_dollars, directBook.yes);
+    const rawNo = pickSideArray(fpBook?.no_dollars, legacyBook?.no, directBook.no_dollars, directBook.no);
 
     const parseSide = (arr: any[]): Array<[number, number]> => {
       const out: Array<[number, number]> = [];
@@ -485,6 +522,21 @@ export class KalshiClient {
           await new Promise((r) => setTimeout(r, 80));
           continue;
         }
+        if (kalshiTelemetryHook) {
+          try {
+            kalshiTelemetryHook({
+              mode: this.mode,
+              method,
+              path,
+              status_code: null,
+              ok: false,
+              latency_ms: Date.now() - t0,
+              request_body: jsonBody,
+              error_message: netErr?.message || String(netErr),
+              balance_details: this.lastBalanceDetails,
+            });
+          } catch {}
+        }
         throw netErr;
       } finally {
         clearTimeout(timer);
@@ -494,6 +546,22 @@ export class KalshiClient {
       const txt = await resp.text();
       if (resp.status === 429) {
         if (attempt >= maxAttempts - 1) {
+          if (kalshiTelemetryHook) {
+            try {
+              kalshiTelemetryHook({
+                mode: this.mode,
+                method,
+                path,
+                status_code: 429,
+                ok: false,
+                latency_ms: this.lastLatencyMs,
+                request_body: jsonBody,
+                response_raw: txt,
+                error_message: `Kalshi HTTP 429: ${txt}`,
+                balance_details: this.lastBalanceDetails,
+              });
+            } catch {}
+          }
           throw new Error(`Kalshi HTTP 429: ${txt}`);
         }
         const retryAfter = resp.headers.get("Retry-After");
@@ -505,7 +573,38 @@ export class KalshiClient {
         continue;
       }
       if (resp.status >= 400) {
+        if (kalshiTelemetryHook) {
+          try {
+            kalshiTelemetryHook({
+              mode: this.mode,
+              method,
+              path,
+              status_code: resp.status,
+              ok: false,
+              latency_ms: this.lastLatencyMs,
+              request_body: jsonBody,
+              response_raw: txt,
+              error_message: `Kalshi HTTP ${resp.status}: ${txt}`,
+              balance_details: this.lastBalanceDetails,
+            });
+          } catch {}
+        }
         throw new Error(`Kalshi HTTP ${resp.status}: ${txt}`);
+      }
+      if (isOrderWrite && kalshiTelemetryHook) {
+        try {
+          kalshiTelemetryHook({
+            mode: this.mode,
+            method,
+            path,
+            status_code: resp.status,
+            ok: true,
+            latency_ms: this.lastLatencyMs,
+            request_body: jsonBody,
+            response_raw: txt,
+            balance_details: this.lastBalanceDetails,
+          });
+        } catch {}
       }
       return txt ? JSON.parse(txt) : {};
     }
@@ -514,7 +613,18 @@ export class KalshiClient {
 
   async getBalance(): Promise<number> {
     const data = await this.request("GET", "/trade-api/v2/portfolio/balance");
-    return Number(((data?.balance || 0) / 100.0).toFixed(2));
+    const balCents = Number(data?.balance ?? 0);
+    const balUsd = Number((balCents / 100.0).toFixed(2));
+    const portValCents = data?.portfolio_value !== undefined && data?.portfolio_value !== null ? Number(data.portfolio_value) : null;
+    this.lastBalanceDetails = {
+      balance_usd: balUsd,
+      balance_cents: balCents,
+      portfolio_value_usd: portValCents !== null && Number.isFinite(portValCents) ? Number((portValCents / 100.0).toFixed(2)) : null,
+      balance_breakdown: Array.isArray(data?.balance_breakdown) ? data.balance_breakdown : null,
+      updated_ts: data?.updated_ts !== undefined ? Number(data.updated_ts) : null,
+      fetched_at: new Date().toISOString(),
+    };
+    return balUsd;
   }
 
   async getOpenMarkets(seriesTicker: string): Promise<any[]> {
@@ -538,7 +648,8 @@ export class KalshiClient {
         timeoutMs: 2200,
         maxRetries: 1,
       });
-      const raw = data?.orderbook || data;
+      // Keep full envelope if orderbook_fp is present so V2 yes_dollars/no_dollars are never dropped
+      const raw = data?.orderbook_fp ? data : data?.orderbook || data;
       const nowMs = Date.now();
       if (this.orderbookCache.size > 60) {
         for (const [k, v] of this.orderbookCache.entries()) {

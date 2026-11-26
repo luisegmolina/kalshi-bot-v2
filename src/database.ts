@@ -4,6 +4,16 @@ import path from "path";
 import { buildAnalyticsSummary } from "./analytics.js";
 import { DEFAULT_ENABLED_15M_SERIES, normalizeEnabledSeries } from "./kalshiSeries.js";
 import { getOrCreateVapidKeys, sendWebPushMessage } from "./webPush.js";
+import {
+  computeTelemetryStats,
+  filterTelemetryRecords,
+  sanitizeTelemetryPayload,
+  sanitizeTelemetryString,
+  type TelemetryEventRecord,
+  type TelemetryLevel,
+  type TelemetryQueryFilter,
+  type TelemetrySource,
+} from "./telemetryRecorder.js";
 
 export interface User {
   id: number;
@@ -203,6 +213,8 @@ const logsList: LogRecord[] = [];
 const pushSubsMap = new Map<string, PushSubscriptionRecord>();
 const auditLogsList: AuditLogRecord[] = [];
 const customPresetsList: CustomPresetRecord[] = [];
+const telemetryList: TelemetryEventRecord[] = [];
+const MAX_TELEMETRY_EVENTS = 1200;
 
 // Atomic file-backed persistence (skipped automatically during unit tests)
 let nextUserId = 1;
@@ -210,6 +222,7 @@ let nextTradeId = 1;
 let nextLogId = 1;
 let nextAuditId = 1;
 let nextCustomPresetId = 1;
+let nextTelemetryId = 1;
 let persistTimer: NodeJS.Timeout | null = null;
 let persistenceLoaded = false;
 let persistBlockedByCorruption = false;
@@ -244,11 +257,13 @@ export function resetInMemoryDbForTest(): void {
   pushSubsMap.clear();
   auditLogsList.length = 0;
   customPresetsList.length = 0;
+  telemetryList.length = 0;
   nextUserId = 1;
   nextTradeId = 1;
   nextLogId = 1;
   nextAuditId = 1;
   nextCustomPresetId = 1;
+  nextTelemetryId = 1;
   persistenceLoaded = false;
   persistBlockedByCorruption = false;
   lastPersistError = null;
@@ -283,6 +298,7 @@ function buildDbSnapshotJson(): string {
     nextLogId,
     nextAuditId,
     nextCustomPresetId,
+    nextTelemetryId,
     users: Array.from(usersMap.values()),
     configs: Array.from(configsMap.values()),
     trades: tradesList.slice(-2500),
@@ -291,6 +307,7 @@ function buildDbSnapshotJson(): string {
     pushSubs: Array.from(pushSubsMap.values()),
     auditLogs: auditLogsList.slice(-2000),
     customPresets: customPresetsList.slice(-500),
+    telemetryEvents: telemetryList.slice(-MAX_TELEMETRY_EVENTS),
   });
 }
 
@@ -454,11 +471,16 @@ function applyParsedSnapshot(snap: any): void {
     customPresetsList.length = 0;
     customPresetsList.push(...snap.customPresets);
   }
+  if (Array.isArray(snap.telemetryEvents)) {
+    telemetryList.length = 0;
+    telemetryList.push(...snap.telemetryEvents.slice(-MAX_TELEMETRY_EVENTS));
+  }
   nextUserId = Math.max(1, Number(snap.nextUserId || 1));
   nextTradeId = Math.max(1, Number(snap.nextTradeId || 1));
   nextLogId = Math.max(1, Number(snap.nextLogId || 1));
   nextAuditId = Math.max(1, Number(snap.nextAuditId || 1));
   nextCustomPresetId = Math.max(1, Number(snap.nextCustomPresetId || 1));
+  nextTelemetryId = Math.max(1, Number(snap.nextTelemetryId || (telemetryList.length ? telemetryList[telemetryList.length - 1].id + 1 : 1)));
   // Self-heal any historical duplicate Kalshi fill sync rows on load
   const { trades: deduped, removed } = deduplicateTradeRecords(tradesList);
   if (removed > 0) {
@@ -1023,11 +1045,13 @@ function isSameLocalDay(isoTs: string, targetDayKey: string): boolean {
 
 export function logEvent(level: string, message: string, userId = 1): void {
   const uid = Number(userId);
+  const lvlUp = level.toUpperCase();
+  const createdAt = new Date().toISOString();
   logsList.push({
     id: nextLogId++,
     user_id: uid,
-    created_at: new Date().toISOString(),
-    level: level.toUpperCase(),
+    created_at: createdAt,
+    level: lvlUp,
     message,
   });
   // Cap at 400 logs per user
@@ -1039,6 +1063,35 @@ export function logEvent(level: string, message: string, userId = 1): void {
         logsList.splice(i, 1);
       }
     }
+  }
+  // Mirror bot trades, warnings, and errors into Admin Forensic Telemetry timeline
+  if (lvlUp === "ERROR" || lvlUp === "WARN" || lvlUp === "TRADE") {
+    const u = usersMap.get(uid);
+    const cfg = configsMap.get(uid);
+    const teleLevel: TelemetryLevel = lvlUp === "ERROR" ? "ERROR" : lvlUp === "WARN" ? "WARN" : "ACTION";
+    recordTelemetryEvent({
+      source: "bot_engine",
+      level: teleLevel,
+      user_id: uid,
+      user_email: u?.email || `user#${uid}`,
+      action: `BOT_${lvlUp}`,
+      target: cfg?.series_ticker || "",
+      ok: lvlUp !== "ERROR",
+      status_code: null,
+      latency_ms: null,
+      summary: message,
+      error_raw: lvlUp === "ERROR" ? message : null,
+      context: cfg
+        ? {
+            mode: cfg.mode,
+            strategy_mode: cfg.strategy_mode,
+            prob_model: cfg.prob_model,
+            multi_series_scan: cfg.multi_series_scan,
+            sizing_mode: cfg.sizing_mode,
+          }
+        : null,
+      created_at: createdAt,
+    });
   }
   schedulePersist(false);
 }
@@ -1980,4 +2033,85 @@ export function deleteCustomPreset(id: number, userId = 1): boolean {
   customPresetsList.splice(idx, 1);
   schedulePersist(true);
   return true;
+}
+
+// ================= ADMIN-ONLY WEB & API FORENSIC TELEMETRY =================
+
+export function recordTelemetryEvent(params: {
+  source: TelemetrySource;
+  level?: TelemetryLevel;
+  user_id?: number | null;
+  user_email?: string;
+  action: string;
+  target?: string;
+  ok?: boolean;
+  status_code?: number | null;
+  latency_ms?: number | null;
+  summary: string;
+  input?: any;
+  result?: any;
+  error_raw?: string | null;
+  context?: Record<string, any> | null;
+  created_at?: string;
+}): TelemetryEventRecord {
+  const okVal = params.ok !== undefined ? Boolean(params.ok) : true;
+  const lvl: TelemetryLevel = params.level || (okVal ? "ACTION" : "ERROR");
+  const uid =
+    params.user_id !== undefined && params.user_id !== null && Number.isFinite(Number(params.user_id))
+      ? Math.trunc(Number(params.user_id))
+      : null;
+  const email =
+    params.user_email ||
+    (uid !== null ? usersMap.get(uid)?.email || `user#${uid}` : "anonymous");
+
+  const entry: TelemetryEventRecord = {
+    id: nextTelemetryId++,
+    created_at: params.created_at || new Date().toISOString(),
+    source: params.source,
+    level: lvl,
+    user_id: uid,
+    user_email: String(email).slice(0, 120),
+    action: sanitizeTelemetryString(String(params.action || "UNKNOWN"), 140),
+    target: sanitizeTelemetryString(String(params.target || ""), 140),
+    ok: okVal,
+    status_code:
+      params.status_code !== undefined && params.status_code !== null && Number.isFinite(Number(params.status_code))
+        ? Math.trunc(Number(params.status_code))
+        : null,
+    latency_ms:
+      params.latency_ms !== undefined && params.latency_ms !== null && Number.isFinite(Number(params.latency_ms))
+        ? Math.max(0, Math.round(Number(params.latency_ms)))
+        : null,
+    summary: sanitizeTelemetryString(String(params.summary || ""), 600),
+    ...(params.input !== undefined ? { input: sanitizeTelemetryPayload(params.input) } : {}),
+    ...(params.result !== undefined ? { result: sanitizeTelemetryPayload(params.result) } : {}),
+    ...(params.error_raw ? { error_raw: sanitizeTelemetryString(String(params.error_raw), 2400) } : {}),
+    ...(params.context ? { context: sanitizeTelemetryPayload(params.context) } : {}),
+  };
+
+  telemetryList.push(entry);
+  if (telemetryList.length > MAX_TELEMETRY_EVENTS) {
+    telemetryList.splice(0, telemetryList.length - MAX_TELEMETRY_EVENTS);
+  }
+  schedulePersist(false);
+  return entry;
+}
+
+export function queryTelemetryEvents(filter: TelemetryQueryFilter = {}): TelemetryEventRecord[] {
+  return filterTelemetryRecords(telemetryList, filter);
+}
+
+export function getAllTelemetryEvents(): ReadonlyArray<TelemetryEventRecord> {
+  return telemetryList;
+}
+
+export function getTelemetryStats() {
+  return computeTelemetryStats(telemetryList);
+}
+
+export function clearTelemetryEvents(): number {
+  const removed = telemetryList.length;
+  telemetryList.length = 0;
+  schedulePersist(true);
+  return removed;
 }

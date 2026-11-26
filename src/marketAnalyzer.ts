@@ -3,7 +3,7 @@ import { getKalshi15mSeriesInfo } from "./kalshiSeries.js";
 import { computeDynamicPositionSize, HARD_MAX_ORDER_USD, type SizingMode } from "./positionSizing.js";
 import { getActiveProfileRiskMult } from "./autoProfileSelector.js";
 import { calcProbGbmClassic, computeAllProbModels, normalCdf } from "./probModels.js";
-import { runGeminiMarketPrediction, type AiPrediction } from "./aiTrader.js";
+import { classifyGeminiHttpStatus, runGeminiMarketPrediction, type AiPrediction } from "./aiTrader.js";
 
 export { normalCdf };
 
@@ -964,8 +964,17 @@ export async function analyzeMarket(params: {
             reason = `IA VETÓ señal ${candSide.toUpperCase()} (${aiPrediction.decision.toUpperCase()} ${aiPrediction.confidence}%): ${aiPrediction.reasoning}`;
           }
         } catch (aiErr: any) {
-          // Graceful fallback only if Gemini key missing/transient? Never fabricate AI: keep wait and report error clearly
-          reason = `IA + Quant en espera (Gemini no disponible para confirmar ${candSide.toUpperCase()}): ${aiErr?.message || aiErr}`;
+          const geminiStatus = classifyGeminiHttpStatus(aiErr);
+          if ((geminiStatus === 429 || geminiStatus === 503) && candScore >= 4) {
+            // Do not stall verified high-confluence Stage-1 Quant +EV signals when Gemini free-tier quota (429) or overload (503) triggers
+            decision = candSide;
+            chosenProb = candSide === "yes" ? fairProbYes : 1 - fairProbYes;
+            chosenAsk = candAsk;
+            confluenceScore = Math.min(6, Math.max(liveConfluence, candScore));
+            reason = `QUANT +EV CONFIRMADO (${candSource} · +EV +${candEdge.toFixed(1)}¢ · respaldo autónomo por Gemini ${geminiStatus}) -> ${candSide.toUpperCase()}`;
+          } else {
+            reason = `IA + Quant en espera (Gemini no disponible para confirmar ${candSide.toUpperCase()}): ${aiErr?.message || aiErr}`;
+          }
         }
       }
     }
