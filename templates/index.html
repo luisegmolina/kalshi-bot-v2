@@ -1991,15 +1991,21 @@
       const cfg = getToneConfig(tone);
       const clean = tone === "err" ? sanitizeErrorText(msg) : String(msg ?? "");
       if (tone === "err" || tone === "warn") {
-        recordClientTelemetry(
-          tone === "err" ? `UI_INLINE_ERROR (${el.id || "box"})` : `UI_INLINE_WARN (${el.id || "box"})`,
-          clean,
-          {
-            level: tone === "err" ? "ERROR" : "WARN",
-            ok: tone !== "err",
-            error_raw: String(msg ?? ""),
-          }
-        );
+        const normSig = `${tone}::${clean.replace(/\d+m\s*\d+s/g, "<timer>").replace(/\d+s/g, "<sec>")}`;
+        if (el._lastTeleSig !== normSig) {
+          el._lastTeleSig = normSig;
+          recordClientTelemetry(
+            tone === "err" ? `UI_INLINE_ERROR (${el.id || "box"})` : `UI_INLINE_WARN (${el.id || "box"})`,
+            clean,
+            {
+              level: tone === "err" ? "ERROR" : "WARN",
+              ok: tone !== "err",
+              error_raw: String(msg ?? ""),
+            }
+          );
+        }
+      } else {
+        el._lastTeleSig = "";
       }
       el.className = "msg-inline flex items-start gap-2.5 text-xs leading-snug " + cfg.toneCls;
       el.innerHTML = `

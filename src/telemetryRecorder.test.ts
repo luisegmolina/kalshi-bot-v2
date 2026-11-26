@@ -241,6 +241,8 @@ test("KalshiClient auto-transfers funds from Shard #0 to Crypto Shard #2 and ret
     assert.equal(orderAttempts, 2);
     const txCall = calls.find((c) => c.url.includes("/portfolio/intra_exchange_instance_transfer"));
     assert.ok(txCall, "Expected automatic cross-shard transfer call");
+    assert.equal(txCall!.body.source, "event_contract");
+    assert.equal(txCall!.body.destination, "event_contract");
     assert.equal(txCall!.body.source_exchange_shard, 0);
     assert.equal(txCall!.body.destination_exchange_shard, 2);
     assert.ok(txCall!.body.amount >= 500_000); // >= $50 in centicents

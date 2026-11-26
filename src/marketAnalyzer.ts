@@ -894,7 +894,21 @@ export async function analyzeMarket(params: {
         if (volRatio >= 1.15) qScore += 1;
         const effEdgeReq =
           (ctx60m.bias === "yes" || ctx60m.bias === "no") && ctx60m.bias !== bestSide ? minEdge + 3 : minEdge + 1;
-        if ((bestSpread <= maxSpread || bestSpread === 0) && bestEdge >= effEdgeReq && qScore >= 3) {
+        const aboveTgtQ = target_price ? price >= target_price : null;
+        const yesWinQ = yes_is_above !== null && aboveTgtQ !== null ? (yes_is_above ? aboveTgtQ : !aboveTgtQ) : null;
+        const onWinQ = yesWinQ !== null ? (bestSide === "yes" ? yesWinQ : !yesWinQ) : true;
+        const lateUnderdogBlockedQ =
+          minutes_left < 6.5 && !onWinQ && !(bestEdge >= effEdgeReq + 8 && Math.abs(chg3m) >= 0.14);
+        const exhaustedDipOrPeakQ =
+          (bestSide === "no" && (rsi <= 35 || bbPos <= 18) && rsi > rsiOs) ||
+          (bestSide === "yes" && (rsi >= 65 || bbPos >= 82) && rsi < rsiOb);
+        if (
+          !lateUnderdogBlockedQ &&
+          !exhaustedDipOrPeakQ &&
+          (bestSpread <= maxSpread || bestSpread === 0) &&
+          bestEdge >= effEdgeReq &&
+          qScore >= (regime === "RANGO LATERAL" ? 4 : 3)
+        ) {
           candSide = bestSide;
           candEdge = bestEdge;
           candAsk = bestAsk;
@@ -1118,8 +1132,21 @@ export async function analyzeMarket(params: {
       }
       confluenceScore = Math.min(6, Math.max(liveConfluence, proScore));
 
+      const aboveTgtPro = target_price ? price >= target_price : null;
+      const yesWinPro = yes_is_above !== null && aboveTgtPro !== null ? (yes_is_above ? aboveTgtPro : !aboveTgtPro) : null;
+      const onWinPro = yesWinPro !== null ? (bestSide === "yes" ? yesWinPro : !yesWinPro) : true;
+      const lateUnderdogBlocked =
+        minutes_left < 6.5 && !onWinPro && !(bestEdge >= effectiveMinEdge + 8 && Math.abs(chg3m) >= 0.14);
+      const exhaustedTrendChase =
+        (bestSide === "no" && (rsi <= 35 || bbPos <= 18) && !(rsi >= rsiOb || bbPos >= 82)) ||
+        (bestSide === "yes" && (rsi >= 65 || bbPos >= 82) && !(rsi <= rsiOs || bbPos <= 18));
+
       if (bestSpread > maxSpread && bestSpread > 0) {
         reason = `Spread demasiado alto (${bestSpread}¢ > ${maxSpread}¢). Evitando sobreprecio.`;
+      } else if (lateUnderdogBlocked) {
+        reason = `Filtro cierre (<6.5m, faltan ${minutes_left.toFixed(1)}m): evitando comprar lado perdedor ${bestSide.toUpperCase()} @ ${bestAsk}¢ contra el Strike.`;
+      } else if (exhaustedTrendChase) {
+        reason = `Filtro anti-agotamiento: evitando perseguir ${bestSide.toUpperCase()} en extremo local (RSI ${rsi.toFixed(1)}, BB ${bbPos.toFixed(0)}%).`;
       } else if (bestEdge < effectiveMinEdge) {
         reason = `Sin ventaja +EV suficiente (YES ${edgeYes >= 0 ? "+" : ""}${edgeYes.toFixed(1)}¢ / NO ${edgeNo >= 0 ? "+" : ""}${edgeNo.toFixed(1)}¢ < +${effectiveMinEdge.toFixed(1)}¢). Régimen: ${regime}.`;
       } else if (proScore < minRequiredScore) {

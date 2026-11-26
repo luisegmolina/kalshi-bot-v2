@@ -211,6 +211,9 @@ export function formatKalshiErrorMessage(err: unknown): string {
   }
 
   const hay = `${code} ${message} ${trimmed}`.toLowerCase();
+  if (hay.includes("insufficient_scope") || hay.includes("write::transfer")) {
+    return "Tu API Key de Kalshi requiere habilitar el permiso de transferencias internas (write::transfer).";
+  }
   if (statusCode === 401 || statusCode === 403 || hay.includes("unauthorized") || hay.includes("invalid_signature") || hay.includes("authentication")) {
     return "Kalshi rechazó las credenciales API. Verifica tu API Key ID, Clave Privada PEM y que el modo (DEMO/LIVE) coincida.";
   }
@@ -744,6 +747,8 @@ export class KalshiClient {
       await this.request("POST", "/trade-api/v2/portfolio/intra_exchange_instance_transfer", {
         amount: centicents,
         client_transfer_id: crypto.randomUUID(),
+        source: "event_contract",
+        destination: "event_contract",
         source_exchange_shard: Math.trunc(sourceShard),
         destination_exchange_shard: Math.trunc(destShard),
         source_subaccount: 0,
@@ -1165,10 +1170,27 @@ export class KalshiClient {
     }
   }
 
-  async getOrder(orderId: string): Promise<any> {
+  async getOrder(orderId: string, ticker?: string): Promise<any> {
     if (!orderId) return {};
-    const data = await this.request("GET", `/trade-api/v2/portfolio/orders/${encodeURIComponent(orderId)}`);
-    return data?.order || data || {};
+    // Querying ?ticker=... routes directly to the market's exchange shard on Kalshi V2 and avoids 404 shard-misses on Shard #2
+    if (ticker) {
+      try {
+        const qs = new URLSearchParams({ ticker, limit: "25" }).toString();
+        const data = await this.request("GET", `/trade-api/v2/portfolio/orders?${qs}`);
+        const orders = Array.isArray(data?.orders) ? data.orders : [];
+        const match = orders.find((o: any) => String(o?.order_id || "") === orderId);
+        if (match) return match;
+        return {};
+      } catch {
+        return {};
+      }
+    }
+    try {
+      const data = await this.request("GET", `/trade-api/v2/portfolio/orders/${encodeURIComponent(orderId)}`);
+      return data?.order || data || {};
+    } catch {
+      return {};
+    }
   }
 
   /**

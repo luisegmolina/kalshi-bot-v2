@@ -3599,6 +3599,7 @@ app.post("/api/manual/order", async (req, res) => {
         user_id: user.id,
       });
 
+      botInst.clearTickerRecentlyExited(ticker);
       const cur = botInst.openPositions[ticker];
       if (cur && cur.side === side) {
         const oldCt = cur.contracts;
@@ -3632,12 +3633,14 @@ app.post("/api/manual/order", async (req, res) => {
         savePosition(modeStr, ticker, pMem.side, pMem.entry_cents, pMem.contracts, { user_id: user.id });
       }
     } else if (filled > 0 && action === "sell") {
+      botInst.clearTickerRecentlyExited(ticker);
       const cur = botInst.openPositions[ticker];
       const entryCents = cur && cur.side === side ? cur.entry_cents : price;
       const { feesUsd, netUsd } = calcNetClosePnlUsd(entryCents, price, filled, orderType === "limit", false);
       pnlUsdOut = netUsd;
       if (cur && cur.side === side) {
         if (filled >= cur.contracts) {
+          botInst.markTickerRecentlyExited(ticker);
           delete botInst.openPositions[ticker];
           deletePosition(modeStr, ticker, user.id);
         } else {

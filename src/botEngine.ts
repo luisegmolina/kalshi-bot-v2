@@ -194,6 +194,7 @@ export class TradingBot {
   quotesByTicker: Record<string, TickerQuoteSnapshot> = {};
   openPositions: Record<string, OpenPosition> = {};
   private settledOrClosedTickers = new Map<string, number>();
+  private recentlyExitedTickers = new Map<string, number>();
   private lowBalanceCooldownUntil = 0;
   private lastLowBalanceLogMs = 0;
   private lastCloseTs: Record<string, number> = {};
@@ -270,6 +271,18 @@ export class TradingBot {
       no_ask: noAsk ?? (yesBid !== null ? 100 - yesBid : prev?.no_ask ?? null),
       updated_ms: Date.now(),
     };
+  }
+
+  markTickerRecentlyExited(ticker: string): void {
+    if (ticker) {
+      this.recentlyExitedTickers.set(ticker, Date.now());
+    }
+  }
+
+  clearTickerRecentlyExited(ticker: string): void {
+    if (ticker) {
+      this.recentlyExitedTickers.delete(ticker);
+    }
   }
 
   async getActiveMarketFast(client: KalshiClient, series: string, force = false): Promise<any | null> {
@@ -560,6 +573,7 @@ export class TradingBot {
       totalCt = prev.contracts + filled;
       avgCents = Math.round((prev.entry_cents * prev.contracts + avgCents * filled) / totalCt);
     }
+    this.clearTickerRecentlyExited(ticker);
     this.openPositions[ticker] = { side: side as "yes" | "no", entry_cents: avgCents, contracts: totalCt };
     savePosition(cfg.mode, ticker, side as "yes" | "no", avgCents, totalCt, { user_id: this.userId });
     logEvent("TRADE", `[${cfg.mode.toUpperCase()}] COMPRA MANUAL ${filled}x ${side.toUpperCase()} en ${ticker} @ ${avgCents}¢ ($${realCost.toFixed(2)}) · ${res.latency_ms}ms`, this.userId);
@@ -672,6 +686,7 @@ export class TradingBot {
     const payoutUsd = Number(((execCents * filled) / 100).toFixed(2));
     this.lastBalanceTs = 0;
     if (filled >= contracts) {
+      this.markTickerRecentlyExited(ticker);
       delete this.openPositions[ticker];
       deletePosition(cfg.mode, ticker, this.userId);
     } else {
@@ -725,10 +740,14 @@ export class TradingBot {
     const seriesUp = (cfg.series_ticker || "KXBTC15M").trim().toUpperCase();
     const allowedPrefixes = Array.from(new Set([...ALL_KALSHI_15M_TICKERS, seriesUp]));
     const nowMsSync = Date.now();
-    // Filter out already-closed/settling tickers so Kalshi's 30s post-expiry settlement window never ping-pongs
+    // Filter out already-closed/settling tickers AND positions exited within the last 15s so Kalshi replica lag never re-imports just-sold SL/TP positions
     const activeExtList = extList.filter((rp) => {
-      const closedAt = this.settledOrClosedTickers.get(String(rp.ticker || "").trim());
-      return !(closedAt && nowMsSync - closedAt < 30 * 60_000);
+      const tk = String(rp.ticker || "").trim();
+      const closedAt = this.settledOrClosedTickers.get(tk);
+      if (closedAt && nowMsSync - closedAt < 30 * 60_000) return false;
+      const exitedAt = this.recentlyExitedTickers.get(tk);
+      if (exitedAt && nowMsSync - exitedAt < 15_000) return false;
+      return true;
     });
     const diff = reconcileKalshiPositions(this.openPositions, activeExtList, allowedPrefixes);
     let changed = false;
@@ -738,7 +757,7 @@ export class TradingBot {
       const oldP = this.openPositions[removedTk];
       if (oldP?.tp_order_id) {
         try {
-          const odI = await client.getOrder(oldP.tp_order_id);
+          const odI = await client.getOrder(oldP.tp_order_id, removedTk);
           const rfI = odI.fill_count_fp ?? odI.fill_count ?? odI.filled_count ?? 0;
           const flI = Math.trunc(Number(rfI || 0));
           if (flI > 0) {
@@ -1102,6 +1121,11 @@ export class TradingBot {
         if (nowMs - tsMs > 30 * 60_000) this.settledOrClosedTickers.delete(tk);
       }
     }
+    if (this.recentlyExitedTickers.size > 40) {
+      for (const [tk, tsMs] of this.recentlyExitedTickers.entries()) {
+        if (nowMs - tsMs > 60_000) this.recentlyExitedTickers.delete(tk);
+      }
+    }
     const quoteKeys = Object.keys(this.quotesByTicker);
     if (quoteKeys.length > 80) {
       for (const k of quoteKeys) {
@@ -1407,7 +1431,7 @@ export class TradingBot {
     const [obFastRes, extPosRes, ...tpResList] = await Promise.allSettled([
       primaryIsOpen ? client.getLiveOrderbookSummaryFast(ticker, 3) : Promise.resolve(null),
       client.getOpenPositions(""),
-      ...tpCheckEntries.map(([, p]) => client.getOrder(p.tp_order_id!)),
+      ...tpCheckEntries.map(([tk, p]) => client.getOrder(p.tp_order_id!, tk)),
     ]);
     const obFetchedAtMs = Date.now();
     this.wsConnected = client.isWsConnected();
@@ -1415,9 +1439,7 @@ export class TradingBot {
     const prefetchedTpOrders: Record<string, any> = {};
     tpCheckEntries.forEach(([tk], idx) => {
       const r = tpResList[idx];
-      if (r && r.status === "fulfilled" && r.value) {
-        prefetchedTpOrders[tk] = r.value;
-      }
+      prefetchedTpOrders[tk] = r && r.status === "fulfilled" && r.value ? r.value : {};
     });
 
     let latestObSummary: OrderbookLevelsLike | null = null;
@@ -1839,12 +1861,83 @@ export class TradingBot {
     }
 
     const slotsAvailable = Math.max(0, maxAllowedPositions - Object.keys(this.openPositions).length);
-    const maxEntriesThisTick = multiScanEnabled ? Math.min(slotsAvailable, 3) : 1;
+    const maxEntriesThisTick = multiScanEnabled ? Math.min(slotsAvailable, 2) : 1;
     let runningCashBalance = balance;
 
-    for (const chosen of eligible.slice(0, maxEntriesThisTick)) {
+    // Correlation & Portfolio Risk Guard:
+    // 1) Track open exposure by (assetCategory, side) so correlated crypto altcoins never stack 3-4 identical directional bets at once.
+    // 2) Deduct worst-case SL risk of open positions from remaining daily loss budget so correlated stops cannot exceed daily loss cap.
+    const openByCatSide = new Map<string, number>();
+    const categoriesEnteredThisTick = new Set<string>();
+    const cfgSlCents = Math.max(8, Math.trunc(Number(cfg.sl_cents || 20)));
+    let openWorstCaseSlUsd = 0;
+    for (const [openTk, openPos] of Object.entries(this.openPositions)) {
+      const sPrefix = openTk.split("-")[0].toUpperCase();
+      const cat = getKalshi15mSeriesInfo(sPrefix).category;
+      const csKey = `${cat}::${openPos.side}`;
+      openByCatSide.set(csKey, (openByCatSide.get(csKey) || 0) + 1);
+      const slRiskPerCt = Math.min(openPos.entry_cents, cfgSlCents + 3) / 100;
+      openWorstCaseSlUsd += openPos.contracts * slRiskPerCt;
+    }
+
+    const effDailyLossCap = Math.max(
+      Number(cfg.max_daily_loss_usd || 0),
+      Number(cfg.max_daily_spend_usd || 0)
+    );
+    let runningRemainingDaily =
+      effDailyLossCap > 0
+        ? Math.max(0, effDailyLossCap - todaySpend - openWorstCaseSlUsd)
+        : remainingDaily;
+
+    let enteredCount = 0;
+    for (const chosen of eligible) {
+      if (enteredCount >= maxEntriesThisTick) break;
       if (Object.keys(this.openPositions).length >= maxAllowedPositions) break;
       if (runningCashBalance !== null && runningCashBalance < 0.6) break;
+      if (effDailyLossCap > 0 && runningRemainingDaily < 1.0) break;
+
+      const candCat = getKalshi15mSeriesInfo(chosen.series).category;
+      const candSide: "yes" | "no" = chosen.analysis.decision;
+      const csKey = `${candCat}::${candSide}`;
+      const existingSameDirInCat = openByCatSide.get(csKey) || 0;
+      // Crypto 15m assets move with >0.88 correlation on 1m spikes: cap same-direction crypto positions to 1 (or 2 when >=6 total slots)
+      const maxSameDirForCat = candCat === "crypto" ? (maxAllowedPositions >= 6 ? 2 : 1) : 2;
+      if (existingSameDirInCat >= maxSameDirForCat) {
+        continue;
+      }
+      // At most 1 new entry per asset class per tick so we pick the single strongest setup instead of firing 3 altcoins simultaneously
+      if (multiScanEnabled && categoriesEnteredThisTick.has(candCat)) {
+        continue;
+      }
+
+      // If user runs AI-Hybrid or AI-Gemini and this is a secondary multi-market candidate (which used fast pro_context during scan),
+      // run real-time Gemini AI validation on this top candidate before placing real money!
+      if (
+        multiScanEnabled &&
+        chosen.series !== primarySeries &&
+        (stratCur === "ai_quant_hybrid" || stratCur === "ai_gemini")
+      ) {
+        const mktCached = this.activeMarketsBySeries.get(chosen.series)?.market || null;
+        const aiVerified = await analyzeMarket({
+          series_ticker: chosen.series,
+          ticker: chosen.ticker,
+          cfg,
+          target_price: mktCached ? extractTargetPrice(mktCached) : chosen.analysis?.target_price ?? null,
+          yes_is_above: mktCached ? marketYesIsAbove(mktCached) : true,
+          minutes_left: chosen.minutesLeft,
+          yes_ask: chosen.yesAsk,
+          no_ask: chosen.noAsk,
+          yes_bid: chosen.yesBid,
+          no_bid: chosen.noBid,
+          balance_usd: runningCashBalance,
+          remaining_daily_usd: runningRemainingDaily,
+          open_position: null,
+        });
+        if (aiVerified.decision !== candSide) {
+          continue;
+        }
+        chosen.analysis = aiVerified;
+      }
 
       const spentUsd = await this.executeCandidateEntry({
         client,
@@ -1854,7 +1947,7 @@ export class TradingBot {
         multiScanEnabled,
         stratCur,
         availableBalanceUsd: runningCashBalance,
-        remainingDailyUsd: remainingDaily,
+        remainingDailyUsd: runningRemainingDaily,
         maxSpendCfg,
         todaySpend,
       });
@@ -1863,8 +1956,16 @@ export class TradingBot {
         // Low balance intercepted cleanly; stop opening further entries this tick
         break;
       }
-      if (spentUsd > 0 && runningCashBalance !== null) {
-        runningCashBalance = Math.max(0, runningCashBalance - spentUsd * 1.03);
+      if (spentUsd > 0) {
+        enteredCount++;
+        categoriesEnteredThisTick.add(candCat);
+        openByCatSide.set(csKey, existingSameDirInCat + 1);
+        if (runningCashBalance !== null) {
+          runningCashBalance = Math.max(0, runningCashBalance - spentUsd * 1.03);
+        }
+        if (effDailyLossCap > 0) {
+          runningRemainingDaily = Math.max(0, runningRemainingDaily - spentUsd * 0.45);
+        }
       }
     }
   }
@@ -2163,6 +2264,7 @@ export class TradingBot {
       predicted_prob_yes: predProbYes,
       model_probs: modelProbs,
     });
+    this.clearTickerRecentlyExited(execTicker);
     this.openPositions[execTicker] = { side: decision, entry_cents: avgPriceCents, contracts: filled };
     savePosition(cfg.mode, execTicker, decision, avgPriceCents, filled, { user_id: this.userId });
 
@@ -2239,7 +2341,10 @@ export class TradingBot {
     if (tpOid) {
       try {
         // Reuse parallel prefetched TP order (0 extra RTT!) when available
-        const ordData = opts.prefetchedTpOrder ?? (await client.getOrder(tpOid));
+        const ordData =
+          opts.prefetchedTpOrder !== undefined
+            ? opts.prefetchedTpOrder
+            : await client.getOrder(tpOid, ticker);
         const rawF = ordData.fill_count_fp ?? ordData.fill_count ?? ordData.filled_count ?? 0;
         const filledM = Math.trunc(Number(rawF || 0));
         const statusM = String(ordData.status || "").toLowerCase();
@@ -2250,6 +2355,7 @@ export class TradingBot {
           const { feesUsd: feesM, netUsd: pnlM } = calcNetClosePnlUsd(entry, tpExec, filledM, true, false);
           const payoutM = Number(((tpExec * filledM) / 100).toFixed(2));
           if (filledM >= contracts) {
+            this.markTickerRecentlyExited(ticker);
             delete this.openPositions[ticker];
             deletePosition(cfg.mode, ticker, this.userId);
           } else {
@@ -2404,6 +2510,7 @@ export class TradingBot {
     delete pos._last_exit_warn_ts;
 
     if (filled >= contracts) {
+      this.markTickerRecentlyExited(ticker);
       delete this.openPositions[ticker];
       deletePosition(cfg.mode, ticker, this.userId);
     } else {
