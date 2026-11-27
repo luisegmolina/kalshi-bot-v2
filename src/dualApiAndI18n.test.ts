@@ -235,6 +235,18 @@ test("All inline <script> blocks in index.html and server.ts (Auth + Admin i18n)
   assert.match(renderedIndex, /id="marketSpecializedSection"/);
   assert.match(renderedIndex, /id="cfg_dynamic_trades_by_volatility"/);
   assert.match(renderedIndex, /id="cfg_max_daily_trades_per_series"/);
+  // Verify v2.148 sticky telemetry HUD, 6-section PC/Mobile nav & complete ES/EN i18n coverage
+  assert.match(renderedIndex, /id="stickyTelemetryHud"/);
+  assert.match(renderedIndex, /id="hdrCountdown"/);
+  assert.match(renderedIndex, /id="hdrStickyUpnl"/);
+  assert.match(renderedIndex, /id="hdrBotStatusPill"/);
+  assert.match(renderedIndex, /id="hdrSignalBadge"/);
+  assert.match(renderedIndex, /id="mobileBottomNav"/);
+  assert.match(renderedIndex, /id="nav-markets"/);
+  assert.match(renderedIndex, /id="nav-logs"/);
+  assert.match(renderedIndex, /SL on Manual Orders/);
+  assert.match(renderedIndex, /15m Decided-Block Harvest/);
+  assert.match(renderedIndex, /DISCARDED LIVE/);
   assert.doesNotMatch(renderedIndex, /Contratos Base \(1–50,000\)/);
   assert.doesNotMatch(renderedIndex, /hdrTodaySpend/);
 

@@ -87,6 +87,7 @@ const advisorInFlight = new Map<string, Promise<AiStrategyRecommendation>>();
 const MODEL_OVERLOAD_COOLDOWN_MS = 90_000;
 const MODEL_OVERLOAD_COOLDOWN_STEP2_MS = 300_000;
 const MODEL_OVERLOAD_COOLDOWN_MAX_MS = 900_000;
+const MODEL_OVERLOAD_COOLDOWN_PERSISTENT_MS = 3_600_000;
 const MODEL_RATE_LIMIT_COOLDOWN_MS = 60_000;
 const MODEL_NOT_FOUND_COOLDOWN_MS = 600_000;
 const modelCooldownUntil = new Map<string, number>();
@@ -497,7 +498,9 @@ function recordModelTransientFailure(model: string, nowMs = Date.now(), minCoold
       ? MODEL_OVERLOAD_COOLDOWN_MS
       : streak === 2
         ? MODEL_OVERLOAD_COOLDOWN_STEP2_MS
-        : MODEL_OVERLOAD_COOLDOWN_MAX_MS;
+        : streak === 3
+          ? MODEL_OVERLOAD_COOLDOWN_MAX_MS
+          : MODEL_OVERLOAD_COOLDOWN_PERSISTENT_MS;
   markModelOverloaded(model, nowMs, Math.max(minCooldownMs, progressiveMs));
 }
 
@@ -510,9 +513,11 @@ export function buildRetryPlan(nowMs = Date.now()): RetryStep[] {
   const primary = getPrimaryAiModelName();
   const fallback = getFallbackAiModelName();
   const primaryHot = !isModelInCooldown(primary, nowMs);
+  const primaryStreak = modelFailureStreak.get(primary) ?? 0;
+  const primaryTimeoutMs = primaryStreak >= 1 ? 1_450 : 2_100;
   if (primaryHot) {
     return [
-      { model: primary, delayBeforeMs: 0, timeoutMs: 2_100 },
+      { model: primary, delayBeforeMs: 0, timeoutMs: primaryTimeoutMs },
       { model: fallback, delayBeforeMs: 0, timeoutMs: 4_200 },
       { model: fallback, delayBeforeMs: 600, timeoutMs: 4_500 },
     ];
@@ -521,7 +526,7 @@ export function buildRetryPlan(nowMs = Date.now()): RetryStep[] {
   return [
     { model: fallback, delayBeforeMs: 0, timeoutMs: 4_200 },
     { model: fallback, delayBeforeMs: 600, timeoutMs: 4_500 },
-    { model: primary, delayBeforeMs: 800, timeoutMs: 2_100 },
+    { model: primary, delayBeforeMs: 800, timeoutMs: primaryTimeoutMs },
   ];
 }
 
@@ -965,22 +970,49 @@ export async function runGeminiMarketPrediction(
   const refAsk = candSide === "no" ? ctx.no_ask : ctx.yes_ask;
   const askBucket = refAsk != null ? Math.round(refAsk / 5) * 5 : "-";
   const cacheKey = `${ctx.series_ticker}::${ctx.ticker}::${askBucket}::${candSide ?? "-"}`;
+  const latestTickerKey = `LATEST::${ctx.series_ticker}::${ctx.ticker}::${candSide ?? "-"}`;
   const roundVetoKey = `VETO::${ctx.series_ticker}::${ctx.ticker}::${candSide ?? "-"}`;
   const flightKey = `${ctx.series_ticker}::${ctx.ticker}::${candSide ?? "-"}`;
 
+  const reprojectCachedEdges = (pred: AiPrediction): AiPrediction => {
+    const fYes = pred.fair_prob_yes * 100;
+    const fNo = (1 - pred.fair_prob_yes) * 100;
+    const liveEdgeYes =
+      ctx.yes_ask != null ? Number((fYes - ctx.yes_ask - kalshiFeeCentsApprox(ctx.yes_ask)).toFixed(1)) : pred.edge_yes_cents;
+    const liveEdgeNo =
+      ctx.no_ask != null ? Number((fNo - ctx.no_ask - kalshiFeeCentsApprox(ctx.no_ask)).toFixed(1)) : pred.edge_no_cents;
+    return {
+      ...pred,
+      edge_yes_cents: liveEdgeYes,
+      edge_no_cents: liveEdgeNo,
+      cached: true,
+    };
+  };
+
   if (!opts.forceRefresh) {
-    const cached = aiCache.get(cacheKey);
-    if (cached) {
-      const effectiveTtl = cached.prediction.decision === "wait" ? Math.max(baseTtlMs, 120_000) : baseTtlMs;
-      if (Date.now() - cached.ts < effectiveTtl) {
+    const nowCacheMs = Date.now();
+    const bucketHit = aiCache.get(cacheKey);
+    const latestHit = aiCache.get(latestTickerKey);
+    // Prefer a newer recent (<45s) prediction on the same ticker if ask drifted slightly across a 5c bucket boundary
+    if (
+      latestHit &&
+      nowCacheMs - latestHit.ts < Math.min(baseTtlMs, 45_000) &&
+      (!bucketHit || latestHit.ts > bucketHit.ts)
+    ) {
+      recordGeminiCacheHit();
+      return reprojectCachedEdges(latestHit.prediction);
+    }
+    if (bucketHit) {
+      const effectiveTtl = bucketHit.prediction.decision === "wait" ? Math.max(baseTtlMs, 120_000) : baseTtlMs;
+      if (nowCacheMs - bucketHit.ts < effectiveTtl) {
         recordGeminiCacheHit();
-        return { ...cached.prediction, cached: true };
+        return reprojectCachedEdges(bucketHit.prediction);
       }
     }
     const vetoCached = aiCache.get(roundVetoKey);
-    if (vetoCached && Date.now() - vetoCached.ts < 120_000) {
+    if (vetoCached && nowCacheMs - vetoCached.ts < 120_000) {
       recordGeminiCacheHit();
-      return { ...vetoCached.prediction, cached: true };
+      return reprojectCachedEdges(vetoCached.prediction);
     }
   }
 
@@ -1052,9 +1084,11 @@ export async function runGeminiMarketPrediction(
       cached: false,
     };
 
-    aiCache.set(cacheKey, { ts: Date.now(), prediction: result });
+    const savedTs = Date.now();
+    aiCache.set(cacheKey, { ts: savedTs, prediction: result });
+    aiCache.set(latestTickerKey, { ts: savedTs, prediction: result });
     if (result.decision === "wait") {
-      aiCache.set(roundVetoKey, { ts: Date.now(), prediction: result });
+      aiCache.set(roundVetoKey, { ts: savedTs, prediction: result });
     } else {
       aiCache.delete(roundVetoKey);
     }

@@ -244,9 +244,9 @@ test("computeAdaptiveRoundTradeCap scales 1..4 by market volatility, blocks post
   assert.equal(dailyBlocked.effectiveMaxTrades, 0);
 });
 
-test("All 10 MARKET_SPECIALIZED_PROFILES satisfy validation and getSeriesTodayTradeCount isolates per market", () => {
+test("All 15 MARKET_SPECIALIZED_PROFILES satisfy validation and getSeriesTodayTradeCount isolates per market", () => {
   const keys = Object.keys(MARKET_SPECIALIZED_PROFILES);
-  assert.equal(keys.length, 10);
+  assert.equal(keys.length, 15);
 
   const baseCfg = {
     user_id: 1,

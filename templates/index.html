@@ -165,7 +165,7 @@
         </div>
       </div>
 
-      <!-- Workspace Navigation -->
+      <!-- Workspace Navigation (6 Organized Sections) -->
       <nav class="p-3 space-y-1 flex-1 overflow-y-auto" aria-label="Navegación principal">
         <div class="px-2.5 pt-1 pb-1.5 text-[10px] font-mono uppercase tracking-wider text-slate-500">Operación</div>
 
@@ -177,10 +177,18 @@
           <span id="navPosCount" class="font-mono text-[10px] text-slate-400 tabular-nums">{{ open_positions | length }}</span>
         </button>
 
+        <button type="button" id="nav-markets" onclick="switchView('markets')" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
+          <span class="flex items-center gap-2.5">
+            <svg class="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z"/></svg>
+            <span>Mercados 15m</span>
+          </span>
+          <span class="font-mono text-[10px] text-cyan-400">{{ kalshi_15m_catalog | length }}</span>
+        </button>
+
         <button type="button" id="nav-strategies" onclick="switchView('strategies')" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
           <span class="flex items-center gap-2.5">
             <svg class="w-4 h-4 text-sky-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M9.75 3.104v5.714a2.25 2.25 0 01-.659 1.591L5 14.5M9.75 3.104c-.251.023-.501.05-.75.082m.75-.082a24.301 24.301 0 014.5 0m0 0v5.714c0 .597.237 1.17.659 1.591L19.8 15.3M14.25 3.104c.251.023.501.05.75.082M19.8 15.3l-1.57.393A9.065 9.065 0 0112 15a9.065 9.065 0 00-6.23-.693L5 14.5m14.8.8l1.402 1.402c1.232 1.232.65 3.318-1.067 3.611A48.309 48.309 0 0112 21c-2.773 0-5.491-.235-8.135-.687-1.718-.293-2.3-2.379-1.067-3.61L5 14.5"/></svg>
-            <span>Estrategias & IA</span>
+            <span>Perfiles &amp; IA</span>
           </span>
           <span class="font-mono text-[10px] text-sky-400">9</span>
         </button>
@@ -188,14 +196,21 @@
         <button type="button" id="nav-analytics" onclick="switchView('analytics')" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
           <span class="flex items-center gap-2.5">
             <svg class="w-4 h-4 text-indigo-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M4 19h16M7 16V9m5 7V5m5 11v-4"/></svg>
-            <span>Analítica & Historial</span>
+            <span>Operaciones &amp; Historial</span>
+          </span>
+        </button>
+
+        <button type="button" id="nav-logs" onclick="switchView('logs')" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
+          <span class="flex items-center gap-2.5">
+            <svg class="w-4 h-4 text-violet-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M8.25 6.75h12M8.25 12h12m-12 5.25h12M3.75 6.75h.007v.008H3.75V6.75zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zM3.75 12h.007v.008H3.75V12zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm-.375 5.25h.007v.008H3.75v-.008zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z"/></svg>
+            <span>Bitácora / Logs</span>
           </span>
         </button>
 
         <button type="button" id="nav-config" onclick="switchView('config')" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
           <span class="flex items-center gap-2.5">
             <svg class="w-4 h-4 text-amber-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M10.343 3.94c.09-.542.56-.94 1.11-.94h1.093c.55 0 1.02.398 1.11.94l.149.894c.07.424.384.764.78.93.398.164.855.142 1.205-.108l.737-.527a1.125 1.125 0 011.45.12l.773.774c.39.389.44 1.002.12 1.45l-.527.737c-.25.35-.272.806-.107 1.204.165.397.505.71.93.78l.893.15c.543.09.94.56.94 1.109v1.094c0 .55-.397 1.02-.94 1.11l-.893.149c-.425.07-.765.383-.93.78-.165.398-.143.854.107 1.204l.527.738c.32.447.269 1.06-.12 1.45l-.774.773a1.125 1.125 0 01-1.449.12l-.738-.527c-.35-.25-.806-.272-1.203-.107-.397.165-.71.505-.781.929l-.149.894c-.09.542-.56.94-1.11.94h-1.094c-.55 0-1.019-.398-1.11-.94l-.148-.894c-.071-.424-.384-.764-.781-.93-.398-.164-.854-.142-1.204.108l-.738.527c-.447.32-1.06.269-1.45-.12l-.773-.774a1.125 1.125 0 01-.12-1.45l.527-.737c.25-.35.273-.806.108-1.204-.165-.397-.505-.71-.93-.78l-.894-.15c-.542-.09-.94-.56-.94-1.109v-1.094c0-.55.398-1.02.94-1.11l.894-.149c.424-.07.765-.383.93-.78.165-.398.143-.854-.107-1.204l-.527-.738a1.125 1.125 0 01.12-1.45l.773-.773a1.125 1.125 0 011.45-.12l.737.527c.35.25.807.272 1.204.107.397-.165.71-.505.78-.929l.15-.894z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-            <span>Configuración & API</span>
+            <span>Configuración &amp; API</span>
           </span>
         </button>
 
@@ -268,90 +283,108 @@
 
     <!-- Main Workspace Column -->
     <div class="flex-1 min-w-0 flex flex-col">
-      <!-- Top Operational Bar -->
-      <header class="sticky top-0 z-30 h-14 bg-[#090D16]/95 backdrop-blur border-b border-white/[0.08] px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-3">
-        <div class="flex items-center gap-3 min-w-0">
-          <div class="flex lg:hidden items-center gap-2 shrink-0">
-            <img src="/favicon.svg" alt="Kalshi Quant Pro" class="h-7 w-7 rounded-md" />
-          </div>
-          <div class="min-w-0">
-            <div class="flex items-center gap-2">
-              <span id="hdrTicker" class="font-mono text-xs sm:text-sm font-bold text-white truncate">{{ cfg.series_ticker }}</span>
-              <span class="text-slate-600">|</span>
-              <span id="hdrCountdown" class="font-mono text-xs sm:text-sm font-bold text-sky-400 tabular-nums">--:--</span>
+      <!-- Always-Visible Sticky Operational HUD (PC & Mobile: Countdown, Spot/Target, Open Pos uPnL, Balance, Bot State & Signal) -->
+      <header id="stickyTelemetryHud" class="sticky top-0 z-30 bg-[#080C15]/95 backdrop-blur-md border-b border-white/[0.09] shadow-lg shadow-black/30">
+        <!-- Tier 1: Large 15m Countdown, Active Ticker, Signal, Bot State, Mode, Language & Available Balance -->
+        <div class="min-h-[54px] px-2.5 sm:px-4 lg:px-6 py-1.5 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2 sm:gap-3 min-w-0">
+            <div class="flex lg:hidden items-center shrink-0">
+              <img src="/favicon.svg" alt="Kalshi Quant Pro" class="h-6 w-6 rounded-md" />
             </div>
-            <div class="hidden sm:flex items-center gap-3 text-[11px] text-slate-400 font-mono tabular-nums">
-              <span>Spot <strong id="hdrSpot" class="text-slate-200">--</strong></span>
-              <span>Strike <strong id="hdrStrike" class="text-slate-200">--</strong></span>
-              <span id="hdrActiveStrat" class="text-sky-300 truncate max-w-[200px]">{{ cfg.strategy_mode }}</span>
-              <button type="button" id="hdrCapitalPill" onclick="switchView('strategies')" class="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-[10px] font-bold cursor-pointer truncate max-w-[210px]" title="Escala de Capital USD activa (clic para ajustar)">
-                {{ cfg.order_size_pct or 4 }}% Saldo · Máx ${{ cfg.max_order_usd | round | int if cfg.max_order_usd else 5000 }}
-              </button>
+
+            <!-- Prominent Live 15m Countdown Pill -->
+            <div id="hdrCountdownBox" class="relative overflow-hidden rounded-lg bg-[#0D1526] border border-sky-500/35 px-2.5 py-1 flex items-center gap-1.5 shrink-0" title="Cuenta regresiva en vivo del bloque actual de 15 minutos">
+              <span class="text-[9px] font-mono uppercase tracking-wider text-slate-400 hidden sm:inline">15m</span>
+              <span id="hdrCountdown" class="font-mono text-sm sm:text-base font-extrabold text-sky-300 tabular-nums tracking-tight">--:--</span>
+              <div class="absolute bottom-0 left-0 right-0 h-[2px] bg-white/[0.06]">
+                <div id="hdrCountdownProgress" class="h-full bg-sky-400 transition-all duration-700" style="width: 100%"></div>
+              </div>
+            </div>
+
+            <div class="min-w-0 flex items-center gap-1.5 sm:gap-2">
+              <span id="hdrTicker" class="font-mono text-[11px] sm:text-xs font-bold text-white truncate max-w-[115px] sm:max-w-[190px]">{{ cfg.series_ticker }}</span>
+              <span id="hdrSignalBadge" onclick="switchView('command')" class="px-1.5 sm:px-2 py-0.5 rounded-md border font-mono text-[10px] font-bold bg-white/[0.05] border-white/10 text-slate-300 cursor-pointer shrink-0" title="Última señal generada por el motor">ESPERA</span>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <!-- Bot Running Status Pill (Always Visible) -->
+            <button
+              type="button"
+              id="hdrBotStatusPill"
+              onclick="switchView('command')"
+              class="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border font-mono text-[10px] sm:text-[11px] font-bold transition-colors cursor-pointer {% if running %}bg-emerald-500/15 border-emerald-400/45 text-emerald-300{% else %}bg-white/[0.04] border-white/15 text-slate-300{% endif %}"
+              title="Estado del bot autónomo"
+            >
+              <span id="hdrBotStatusDot" class="h-2 w-2 rounded-full {% if running %}bg-emerald-400 animate-pulse{% else %}bg-slate-500{% endif %}"></span>
+              <span id="hdrBotStatusText">{% if running %}ACTIVO{% else %}DETENIDO{% endif %}</span>
+            </button>
+
+            <!-- 1-Click DEMO / LIVE Environment Pill -->
+            <button
+              type="button"
+              id="hdrModeSwitchBtn"
+              onclick="onHeaderModePillClick()"
+              class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border font-mono text-[10px] sm:text-[11px] font-bold transition-colors cursor-pointer {% if cfg.mode == 'live' %}bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/50 text-amber-200{% else %}bg-sky-500/15 hover:bg-sky-500/25 border-sky-400/40 text-sky-200{% endif %}"
+              title="Entorno activo (clic para alternar entre DEMO y LIVE)"
+            >
+              <span id="hdrModeDot" class="h-1.5 w-1.5 rounded-full {% if cfg.mode == 'live' %}bg-amber-400 animate-pulse{% else %}bg-sky-400{% endif %}"></span>
+              <span id="hdrModeText">{{ cfg.mode | upper }}</span>
+            </button>
+
+            <!-- Phone Push Alerts Toggle -->
+            <button type="button" id="btnPhoneAlerts" onclick="toggleBrowserAlerts()" class="hidden sm:inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.1] text-[11px] font-semibold text-slate-300 transition-colors cursor-pointer" title="Notificaciones al celular en compras y ventas">
+              <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M14.857 17.082a23.848 23.848 0 005.454-1.31A8.967 8.967 0 0118 9.75v-.7V9A6 6 0 006 9v.75a8.967 8.967 0 01-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 01-5.714 0m5.714 0a3 3 0 11-5.714 0"/></svg>
+              <span id="btnPhoneAlertsText" class="hidden xl:inline">Alertas</span>
+            </button>
+
+            <!-- Language Switcher ES / EN -->
+            <button type="button" id="btnLangToggle" onclick="toggleAppLang()" class="px-2 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.12] font-mono text-[10px] sm:text-[11px] font-bold text-sky-300 transition-colors cursor-pointer" title="Cambiar idioma / Switch language">EN</button>
+
+            <!-- Available Balance (Always Visible on PC & Mobile) -->
+            <div class="text-right border-l border-white/[0.08] pl-2 sm:pl-3">
+              <div class="text-[9px] sm:text-[10px] font-mono uppercase tracking-wider text-slate-500 leading-none">Saldo</div>
+              <div id="hdrBalance" class="font-mono text-xs sm:text-sm font-extrabold text-white tabular-nums leading-tight mt-0.5">
+                {% if balance != none %}${{ "%.2f" | format(balance) }}{% else %}--{% endif %}
+              </div>
             </div>
           </div>
         </div>
 
-        <div class="flex items-center gap-2 sm:gap-3 shrink-0">
-          <!-- 1-Click DEMO / LIVE Environment Pill -->
-          <button
-            type="button"
-            id="hdrModeSwitchBtn"
-            onclick="onHeaderModePillClick()"
-            class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border font-mono text-[11px] font-bold transition-colors cursor-pointer {% if cfg.mode == 'live' %}bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/50 text-amber-200{% else %}bg-sky-500/15 hover:bg-sky-500/25 border-sky-400/40 text-sky-200{% endif %}"
-            title="Entorno activo (clic para alternar entre DEMO y LIVE)"
-          >
-            <span id="hdrModeDot" class="h-2 w-2 rounded-full {% if cfg.mode == 'live' %}bg-amber-400 animate-pulse{% else %}bg-sky-400{% endif %}"></span>
-            <span id="hdrModeText">{{ cfg.mode | upper }}</span>
-          </button>
-
-          <!-- Phone Push Alerts Toggle -->
-          <button type="button" id="btnPhoneAlerts" onclick="toggleBrowserAlerts()" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.1] text-[11px] font-semibold text-slate-300 transition-colors cursor-pointer" title="Notificaciones al celular en compras y ventas">
-            <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M14.857 17.082a23.848 23.848 0 005.454-1.31A8.967 8.967 0 0118 9.75v-.7V9A6 6 0 006 9v.75a8.967 8.967 0 01-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 01-5.714 0m5.714 0a3 3 0 11-5.714 0"/></svg>
-            <span id="btnPhoneAlertsText" class="hidden md:inline">Alertas</span>
-          </button>
-
-          <!-- Language Switcher ES / EN -->
-          <button type="button" id="btnLangToggle" onclick="toggleAppLang()" class="px-2.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.1] font-mono text-[11px] font-bold text-sky-300 transition-colors cursor-pointer" title="Cambiar idioma / Switch language">EN</button>
-
-          <div class="text-right border-l border-white/[0.08] pl-2.5 sm:pl-3.5">
-            <div class="text-[10px] font-mono uppercase tracking-wider text-slate-500">Saldo Kalshi</div>
-            <div id="hdrBalance" class="font-mono text-xs sm:text-sm font-bold text-white tabular-nums">
-              {% if balance != none %}${{ "%.2f" | format(balance) }}{% else %}--{% endif %}
-            </div>
+        <!-- Tier 2: Always-Visible Live Strip (Spot vs Target + Live Open Position & Real-Time uPnL + Strategy/Latency) -->
+        <div class="px-2.5 sm:px-4 lg:px-6 py-1 bg-[#050811]/95 border-t border-white/[0.06] flex items-center justify-between gap-3 overflow-x-auto text-[11px] font-mono tabular-nums">
+          <div class="flex items-center gap-2.5 sm:gap-4 shrink-0">
+            <span class="text-slate-400">Spot <strong id="hdrSpot" class="text-white">--</strong></span>
+            <span class="text-slate-400">Target <strong id="hdrStrike" class="text-emerald-300">--</strong></span>
+            <span id="hdrStrikeDelta" class="hidden text-[10px] font-bold px-1.5 py-0.5 rounded border"></span>
+            <button type="button" id="hdrOpenPosPill" onclick="jumpToOpenPositions()" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded border bg-white/[0.03] hover:bg-white/[0.07] border-white/[0.09] cursor-pointer transition-colors" title="Posiciones abiertas y PnL flotante en tiempo real">
+              <span class="text-slate-400">Pos:</span>
+              <strong id="hdrStickyPosCount" class="text-white">{{ open_positions | length }}</strong>
+              <span class="text-slate-600">·</span>
+              <strong id="hdrStickyUpnl" class="text-slate-400">$0.00</strong>
+            </button>
           </div>
-          <div class="hidden sm:block text-right border-l border-white/[0.08] pl-3.5" title="Solo cuenta pérdidas netas realizadas hoy (no el capital invertido)">
-            <div class="text-[10px] font-mono uppercase tracking-wider text-slate-500">Gasto Hoy</div>
-            <div id="hdrDailySpend" class="font-mono text-sm font-semibold text-slate-300 tabular-nums">
-              ${{ "%.2f" | format(today_spend) }} <span class="text-slate-500 text-xs">/ ${{ "%.0f" | format(cfg.max_daily_spend_usd) }}</span>
-            </div>
-          </div>
-          <div class="hidden md:block text-right border-l border-white/[0.08] pl-3.5">
-            <div class="text-[10px] font-mono uppercase tracking-wider text-slate-500">Latencia API</div>
-            <div class="flex items-center justify-end gap-1.5">
+
+          <div class="hidden md:flex items-center gap-3 shrink-0 text-slate-400">
+            <span id="hdrActiveStrat" class="text-sky-300 truncate max-w-[180px]">{{ cfg.strategy_mode }}</span>
+            <button type="button" id="hdrCapitalPill" onclick="switchView('strategies')" class="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-[10px] font-bold cursor-pointer truncate max-w-[200px]" title="Escala de Capital USD activa (clic para ajustar)">
+              {{ cfg.order_size_pct or 4 }}% Saldo · Máx ${{ cfg.max_order_usd | round | int if cfg.max_order_usd else 5000 }}
+            </button>
+            <span class="hidden lg:inline border-l border-white/[0.08] pl-3" title="Solo cuenta pérdidas netas realizadas hoy (no el capital invertido)">
+              <span class="text-slate-500">Gasto Hoy</span>
+              <strong id="hdrDailySpend" class="text-slate-200 ml-1">${{ "%.2f" | format(today_spend) }} <span class="text-slate-500 font-normal">/ ${{ "%.0f" | format(cfg.max_daily_spend_usd) }}</span></strong>
+            </span>
+            <span class="hidden xl:inline-flex items-center gap-1.5 border-l border-white/[0.08] pl-3">
               <span id="hdrWsBadge" class="px-1.5 py-0.5 rounded font-mono text-[9px] font-bold border bg-white/[0.04] border-white/10 text-slate-400" title="Stream WebSocket Kalshi V2 (orderbook_delta + fill)">HTTP</span>
-              <span id="hdrLatency" class="font-mono text-xs font-semibold text-emerald-400 tabular-nums">-- ms</span>
-            </div>
+              <span id="hdrLatency" class="text-emerald-400 font-semibold">-- ms</span>
+            </span>
           </div>
         </div>
       </header>
 
-      <!-- Mobile Tab Bar -->
-      <div class="flex lg:hidden items-center justify-between border-b border-white/[0.08] bg-[#0C1220] px-2 py-1.5 gap-1 overflow-x-auto">
-        <div class="flex items-center gap-1">
-          <button type="button" onclick="switchView('command')" class="mob-nav-btn shrink-0 px-2.5 py-1.5 rounded-md text-xs font-semibold bg-white/10 text-white" data-view="command">Mando</button>
-          <button type="button" onclick="switchView('strategies')" class="mob-nav-btn shrink-0 px-2.5 py-1.5 rounded-md text-xs font-semibold text-slate-400" data-view="strategies">Estrategias</button>
-          <button type="button" onclick="switchView('analytics')" class="mob-nav-btn shrink-0 px-2.5 py-1.5 rounded-md text-xs font-semibold text-slate-400" data-view="analytics">Analítica</button>
-          <button type="button" onclick="switchView('config')" class="mob-nav-btn shrink-0 px-2.5 py-1.5 rounded-md text-xs font-semibold text-slate-400" data-view="config">Ajustes</button>
-          {% if user.role == 'admin' %}
-          <a href="/admin" class="shrink-0 px-2.5 py-1.5 rounded-md text-xs font-bold bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/35">Admin</a>
-          {% endif %}
-        </div>
-        <a href="/logout" class="shrink-0 px-2 py-1.5 text-[11px] font-medium text-slate-400 hover:text-rose-300">Salir</a>
-      </div>
-
-      <!-- Mobile Asset & Bot Control Strip -->
-      <div class="flex lg:hidden items-center justify-between gap-2 border-b border-white/[0.08] bg-[#090D16] px-3 py-2">
-        <select id="mobSeriesSelect" onchange="switchSeries(this.value)" class="flex-1 min-w-0 bg-[#101725] border border-white/15 rounded-md px-2.5 py-1.5 font-mono text-xs text-white outline-none focus:border-sky-400" aria-label="Mercado 15m">
+      <!-- Mobile Quick Asset, Start/Stop & Account Bar -->
+      <div class="flex lg:hidden items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0B101D] px-2.5 py-1.5">
+        <select id="mobSeriesSelect" onchange="switchSeries(this.value)" class="flex-1 min-w-0 bg-[#101725] border border-white/15 rounded-md px-2 py-1.5 font-mono text-xs text-white outline-none focus:border-sky-400" aria-label="Mercado 15m">
           {% for item in kalshi_15m_catalog %}
           <option value="{{ item.ticker }}" {% if cfg.series_ticker == item.ticker %}selected{% endif %}>{{ item.shortLabel }} 15m · {{ item.categoryLabelEs }}</option>
           {% endfor %}
@@ -362,6 +395,10 @@
         <form id="mobStopBotForm" method="post" action="/stop" class="shrink-0 {% if not running %}hidden{% endif %}">
           <button type="submit" class="px-3 py-1.5 rounded-md bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 font-bold text-xs cursor-pointer">Detener</button>
         </form>
+        {% if user.role == 'admin' %}
+        <a href="/admin" class="shrink-0 px-2 py-1.5 rounded-md text-[11px] font-bold bg-sky-500/15 text-sky-300 border border-sky-500/35">Admin</a>
+        {% endif %}
+        <a href="/logout" class="shrink-0 px-1.5 py-1.5 text-[11px] font-medium text-slate-400 hover:text-rose-300">Salir</a>
       </div>
 
       <!-- Flash / Alert Banners (auto-dismissing & 100% solid opaque) -->
@@ -378,8 +415,8 @@
         <button type="button" onclick="switchView('config')" class="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-[#04101d] font-bold cursor-pointer shrink-0">Configurar API</button>
       </div>
 
-      <!-- MAIN CONTENT AREA -->
-      <main class="flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto">
+      <!-- MAIN CONTENT AREA (pb-24 on mobile leaves full room above thumb-friendly bottom nav) -->
+      <main class="flex-1 p-4 pb-24 lg:p-6 lg:pb-6 max-w-[1600px] w-full mx-auto">
 
         <!-- ========================================================== -->
         <!-- VIEW 1: CENTRO DE MANDO                                    -->
@@ -819,7 +856,7 @@
             </div>
 
             <!-- Right 6 Cols: Open Positions (Inline TP Amend/Close) + Resting Orders (Inline Amend/Cancel) -->
-            <div class="xl:col-span-6 panel p-4 space-y-5">
+            <div id="openPositionsPanel" class="xl:col-span-6 panel p-4 space-y-5">
               <!-- Open Positions -->
               <div class="space-y-2.5">
                 <div class="flex items-center justify-between border-b border-white/[0.07] pb-2.5">
@@ -987,29 +1024,29 @@
 
             <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3" id="marketProfilesGrid">
               {% for mkey, mp in market_profiles_cfg %}
-              <div class="rounded-lg bg-[#090D16] border {% if mp.status == 'live' %}border-emerald-500/30 hover:border-emerald-400/60{% else %}border-amber-500/25 hover:border-amber-400/50{% endif %} p-3 flex flex-col justify-between gap-2.5 transition-colors">
+              <div class="market-prof-card rounded-lg bg-[#090D16] border {% if mp.status == 'live' %}border-emerald-500/30 hover:border-emerald-400/60{% elif mp.status == 'discarded' %}border-rose-500/30 hover:border-rose-400/60{% else %}border-amber-500/25 hover:border-amber-400/50{% endif %} p-3 flex flex-col justify-between gap-2.5 transition-colors" data-series="{{ mp.series_ticker }}">
                 <div class="space-y-1.5">
                   <div class="flex items-center justify-between gap-1.5">
                     <span class="font-mono text-xs font-extrabold text-white">{{ mp.asset }} <span class="text-[10px] text-slate-400 font-normal">{{ mp.series_ticker }}</span></span>
-                    <span class="px-1.5 py-0.5 rounded font-mono text-[9px] font-bold {% if mp.status == 'live' %}bg-emerald-500/20 text-emerald-300 border border-emerald-500/40{% else %}bg-amber-500/15 text-amber-300 border border-amber-500/35{% endif %}">
-                      {% if mp.status == 'live' %}ACTIVAR LIVE{% else %}SOLO PAPEL{% endif %}
+                    <span class="px-1.5 py-0.5 rounded font-mono text-[9px] font-bold {% if mp.status == 'live' %}bg-emerald-500/20 text-emerald-300 border border-emerald-500/40{% elif mp.status == 'discarded' %}bg-rose-500/20 text-rose-300 border border-rose-500/40{% else %}bg-amber-500/15 text-amber-300 border border-amber-500/35{% endif %}">
+                      {% if mp.status == 'live' %}ACTIVAR LIVE{% elif mp.status == 'discarded' %}DESCARTADO LIVE{% else %}SOLO PAPEL{% endif %}
                     </span>
                   </div>
-                  <div class="text-[11px] font-semibold text-sky-300 truncate">{{ mp.label_es }}</div>
-                  <p class="text-[10px] text-slate-400 leading-snug line-clamp-2" title="{{ mp.rationale_es }}">{{ mp.rationale_es }}</p>
+                  <div class="mp-label text-[11px] font-semibold text-sky-300 truncate" data-es="{{ mp.label_es }}" data-en="{{ mp.label_en }}">{{ mp.label_es }}</div>
+                  <p class="mp-rationale text-[10px] text-slate-400 leading-snug line-clamp-2" data-es="{{ mp.rationale_es }}" data-en="{{ mp.rationale_en }}" title="{{ mp.rationale_es }}">{{ mp.rationale_es }}</p>
 
                   <div class="grid grid-cols-2 gap-x-2 gap-y-1 pt-1.5 border-t border-white/[0.06] font-mono text-[10px] tabular-nums">
-                    <div><span class="text-slate-500">WR / PF:</span> <strong class="text-emerald-300">{{ mp.backtest_48h.win_rate_pct }}%</strong> · {{ mp.backtest_48h.profit_factor }}</div>
-                    <div><span class="text-slate-500">EV/tr:</span> <strong class="text-white">+${{ "%.2f" | format(mp.backtest_48h.ev_per_trade_usd) }}</strong></div>
+                    <div><span class="text-slate-500">WR / PF:</span> <strong class="{% if mp.status == 'discarded' %}text-rose-300{% else %}text-emerald-300{% endif %}">{{ mp.backtest_48h.win_rate_pct }}%</strong> · {{ mp.backtest_48h.profit_factor }}</div>
+                    <div><span class="text-slate-500">EV/tr:</span> <strong class="{% if mp.backtest_48h.ev_per_trade_usd >= 0 %}text-white{% else %}text-rose-300{% endif %}">{% if mp.backtest_48h.ev_per_trade_usd >= 0 %}+${{ "%.2f" | format(mp.backtest_48h.ev_per_trade_usd) }}{% else %}-${{ "%.2f" | format(mp.backtest_48h.ev_per_trade_usd * -1) }}{% endif %}</strong></div>
                     <div><span class="text-slate-500">Edge/TP/SL:</span> <span class="text-slate-200">+{{ mp.min_edge_cents }}¢ · +{{ mp.tp_cents }}/-{{ mp.sl_cents }}¢</span></div>
-                    <div><span class="text-slate-500">15m / Día:</span> <span class="text-sky-300">1–{{ mp.max_trades_per_market }} · ≤{{ mp.max_daily_trades_per_series }}/d</span></div>
+                    <div><span class="text-slate-500">15m / Día:</span> <span class="text-sky-300">{% if mp.max_trades_per_market > 1 %}1–{{ mp.max_trades_per_market }}{% else %}1{% endif %} · ≤{{ mp.max_daily_trades_per_series }}/d</span></div>
                     <div class="col-span-2"><span class="text-slate-500">Horario:</span> <span class="text-slate-300">{{ "%02d" | format(mp.trade_start_hour) }}:00–{{ "%02d" | format(mp.trade_end_hour) }}:59 · ATR {{ mp.min_atr_pct }}–{{ mp.max_atr_pct }}%</span></div>
                   </div>
                 </div>
                 <button
                   type="button"
                   onclick="applyMarketProfileNow('{{ mp.series_ticker }}')"
-                  class="w-full py-1.5 rounded-md {% if mp.status == 'live' %}bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300{% else %}bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-200{% endif %} font-bold text-[11px] transition-colors cursor-pointer"
+                  class="w-full py-1.5 rounded-md {% if mp.status == 'live' %}bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300{% elif mp.status == 'discarded' %}bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300{% else %}bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-200{% endif %} font-bold text-[11px] transition-colors cursor-pointer"
                 >
                   Cargar Perfil {{ mp.asset }}
                 </button>
@@ -1249,7 +1286,7 @@
 
           <!-- Trades Table + Live Logs -->
           <div class="grid grid-cols-1 xl:grid-cols-12 gap-5">
-            <div class="xl:col-span-7 panel p-4 space-y-3">
+            <div id="tradesHistoryPanel" class="xl:col-span-7 panel p-4 space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex items-center gap-2">
                   <h3 id="tradesHistoryTitle" class="text-sm font-bold text-white">Historial de Operaciones ({{ cfg.mode | upper }})</h3>
@@ -1292,7 +1329,7 @@
               </div>
             </div>
 
-            <div class="xl:col-span-5 panel p-4 space-y-3">
+            <div id="logsExecutionPanel" class="xl:col-span-5 panel p-4 space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex items-center gap-2">
                   <h3 class="text-sm font-bold text-white">Bitácora de Ejecución</h3>
@@ -1860,6 +1897,39 @@
           </form>
         </section>
       </main>
+
+      <!-- Thumb-Friendly Responsive Mobile Bottom Navigation Bar (6 Organized Sections, Zero Overlap) -->
+      <style>
+        @media (max-width: 1023px) {
+          .msg-toast { bottom: 4.75rem !important; }
+        }
+      </style>
+      <nav id="mobileBottomNav" aria-label="Navegación móvil" class="fixed bottom-0 inset-x-0 z-40 lg:hidden bg-[#080C15]/98 backdrop-blur-md border-t border-white/[0.11] grid grid-cols-6 pb-[env(safe-area-inset-bottom)] shadow-2xl shadow-black">
+        <button type="button" onclick="switchView('command')" data-view="command" class="mob-nav-btn min-h-[56px] flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[10px] font-semibold text-white bg-white/[0.08] cursor-pointer transition-colors">
+          <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 17l6-6 4 4 8-8M14 7h7v7"/></svg>
+          <span class="truncate max-w-full">Mando</span>
+        </button>
+        <button type="button" onclick="switchView('markets')" data-view="markets" class="mob-nav-btn min-h-[56px] flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[10px] font-semibold text-slate-400 cursor-pointer transition-colors">
+          <svg class="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z"/></svg>
+          <span class="truncate max-w-full">Mercados</span>
+        </button>
+        <button type="button" onclick="switchView('strategies')" data-view="strategies" class="mob-nav-btn min-h-[56px] flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[10px] font-semibold text-slate-400 cursor-pointer transition-colors">
+          <svg class="w-4 h-4 text-sky-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9.75 3.104v5.714a2.25 2.25 0 01-.659 1.591L5 14.5M9.75 3.104a24.301 24.301 0 014.5 0m0 0v5.714c0 .597.237 1.17.659 1.591L19.8 15.3"/></svg>
+          <span class="truncate max-w-full">Perfiles</span>
+        </button>
+        <button type="button" onclick="switchView('analytics')" data-view="analytics" class="mob-nav-btn min-h-[56px] flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[10px] font-semibold text-slate-400 cursor-pointer transition-colors">
+          <svg class="w-4 h-4 text-indigo-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 19h16M7 16V9m5 7V5m5 11v-4"/></svg>
+          <span class="truncate max-w-full">Historial</span>
+        </button>
+        <button type="button" onclick="switchView('logs')" data-view="logs" class="mob-nav-btn min-h-[56px] flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[10px] font-semibold text-slate-400 cursor-pointer transition-colors">
+          <svg class="w-4 h-4 text-violet-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M8.25 6.75h12M8.25 12h12m-12 5.25h12M3.75 6.75h.008M3.75 12h.008m-.008 5.25h.008"/></svg>
+          <span class="truncate max-w-full">Logs</span>
+        </button>
+        <button type="button" onclick="switchView('config')" data-view="config" class="mob-nav-btn min-h-[56px] flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[10px] font-semibold text-slate-400 cursor-pointer transition-colors">
+          <svg class="w-4 h-4 text-amber-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10.5 6h9.75M10.5 6a1.5 1.5 0 11-3 0m3 0a1.5 1.5 0 10-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m-9.75 0h9.75"/></svg>
+          <span class="truncate max-w-full">Ajustes</span>
+        </button>
+      </nav>
     </div>
   </div>
 
@@ -3065,6 +3135,30 @@
       "Defensivo / Selectivo": "Defensive / Selective",
       "Filtro estricto +8¢ EV con spread ≤4¢ y mitad de exposición (0.5x de tu Escala de Capital USD, hasta 2 tratos en alta volatilidad).": "Strict +8¢ EV filter with ≤4¢ spread and half exposure (0.5x of your USD Capital Scale, up to 2 trades in high volatility).",
       "Protección máxima a cualquier nivel de capital ($15 a $100k+)": "Maximum protection at any bankroll size ($15 to $100k+)",
+      // Sticky HUD, 6-Section PC/Mobile Nav & v2.147/v2.148 Controls
+      "Mercados 15m": "15m Markets",
+      "Perfiles & IA": "Profiles & AI",
+      "Operaciones & Historial": "Trades & History",
+      "Bitácora / Logs": "Execution Logs",
+      "Mercados": "Markets",
+      "Perfiles": "Profiles",
+      "Historial": "History",
+      "Logs": "Logs",
+      "Saldo": "Balance",
+      "Pos:": "Pos:",
+      "ESPERA": "WAIT",
+      "DESCARTADO LIVE": "DISCARDED LIVE",
+      "SL en Órdenes Manuales": "SL on Manual Orders",
+      "Solo si pierde el Target (Recomendado)": "Only if Target is broken (Recommended)",
+      "Sin SL (Aguantar a Liquidación / TP)": "No SL (Hold to Settlement / TP)",
+      "Usar SL en centavos normal": "Use standard cent SL",
+      "Escudo de Target (Bot)": "Target Strike Shield (Bot)",
+      "Activo (No vender si gana Target)": "Active (Hold while beating Target)",
+      "Desactivado": "Disabled",
+      "Cierre Bloque Ganado 15m": "15m Decided-Block Harvest",
+      "Activo Automático (80–94¢ → 100¢)": "Auto-Active (80–94¢ → 100¢)",
+      "Escala Capital Bloque Ganado (x)": "Decided-Block Size Mult (x)",
+      "Captura liquidaciones en los últimos 24–168s con >=2x ATR de colchón sobre el strike (80–94¢ -> 100¢ y $0 fee de liquidación).": "Captures settlements in the final 24–168s with >=2x ATR strike cushion (80–94¢ -> 100¢ and $0 settlement fee).",
     };
 
     const PLACEHOLDER_ES_TO_EN = {
@@ -3092,6 +3186,14 @@
       "Cerrar todas las posiciones abiertas ahora": "Close all open positions right now",
       "Sincronizar posiciones de Kalshi ahora": "Sync Kalshi positions right now",
       "Tope de pérdida neta diaria realizada (no cuenta capital invertido)": "Daily realized net loss cap (does not count invested principal)",
+      "Cuenta regresiva en vivo del bloque actual de 15 minutos": "Live countdown for the active 15-minute block",
+      "Última señal generada por el motor": "Latest signal generated by the engine",
+      "Estado del bot autónomo": "Autonomous bot status",
+      "Posiciones abiertas y PnL flotante en tiempo real": "Open positions and real-time unrealized PnL",
+      "Evita que un bajón falso del libro de Kalshi venda tus órdenes manuales mientras el precio Spot siga ganando el Target": "Prevents fake orderbook dips on Kalshi from selling your manual orders while Spot is still beating the Target",
+      "Bloquea falsos SL por mechas del libro en posiciones del bot cuando el activo lleva >=1.35x ATR de ventaja sobre el Target": "Blocks false book-wick SLs on bot positions when Spot holds >=1.35x ATR cushion over Target",
+      "En los últimos 3.0m–0.4m compra bloques ya decididos (>=1.9x–2.4x ATR sobre Target, 80–94¢ -> 100¢ y $0 fee salida)": "Buys decided 15m blocks in the final 3.0m–0.4m (>=1.9x–2.4x ATR over Target, 80–94¢ -> 100¢ with $0 settlement fee)",
+      "Multiplicador de tamaño directo (sin recorte Kelly) para entradas de Bloque Casi Ganado (80–94¢)": "Direct size multiplier (no Kelly haircut) for Decided-Block Endgame entries (80–94¢)",
     };
 
     function applyAppLang(lang) {
@@ -3192,6 +3294,18 @@
         }
       });
 
+      document.querySelectorAll(".mp-label").forEach((el) => {
+        const txt = STATE.lang === "en" ? (el.getAttribute("data-en") || el.getAttribute("data-es")) : el.getAttribute("data-es");
+        if (txt) el.textContent = txt;
+      });
+      document.querySelectorAll(".mp-rationale").forEach((el) => {
+        const txt = STATE.lang === "en" ? (el.getAttribute("data-en") || el.getAttribute("data-es")) : el.getAttribute("data-es");
+        if (txt) {
+          el.textContent = txt;
+          el.setAttribute("title", txt);
+        }
+      });
+
       updateCredentialsUi(STATE.credentials, STATE.hasApiKeys);
       updateAlertButtonsUi();
       updateAutoProfileButtonsUi();
@@ -3206,11 +3320,12 @@
       renderCustomPresets();
       highlightActiveCapitalTier();
       renderFilteredLogs();
+      syncStickyBotAndSignalUi(STATE.live);
       if (STATE.live?.analysis) renderBotEngineVisual(STATE.live.analysis, STATE.live.cfg_limits, STATE.live.running, STATE.live.market_data);
       if (Array.isArray(STATE.live?.open_positions)) renderOpenPositions(STATE.live.open_positions, STATE.live.market_data || {});
       if (!STATE.editingOrderId && Array.isArray(STATE.copilot?.orders)) renderRestingOrders(STATE.copilot.orders);
       if (Array.isArray(STATE.live?.trades)) renderTradesTable(STATE.live.trades, STATE.live.mode || STATE.mode);
-      if (STATE.view === "analytics") loadAnalytics();
+      if (STATE.view === "analytics" || STATE.view === "logs") loadAnalytics();
     }
 
     function toggleAppLang() {
@@ -3429,17 +3544,81 @@
 
     // ================= NAVIGATION =================
 
+    function jumpToOpenPositions() {
+      switchView("command");
+      setTimeout(() => {
+        document.getElementById("openPositionsPanel")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 60);
+    }
+
+    function syncStickySpotStrikeDelta(spotVal, strikeVal, yesIsAbove) {
+      const deltaEl = document.getElementById("hdrStrikeDelta");
+      if (!deltaEl) return;
+      const sp = Number(spotVal || 0);
+      const st = Number(strikeVal || 0);
+      if (!(sp > 0 && st > 0)) {
+        deltaEl.classList.add("hidden");
+        return;
+      }
+      const rawPct = ((sp - st) / st) * 100;
+      const yesWinning = yesIsAbove === false ? sp < st : sp >= st;
+      deltaEl.textContent = `${rawPct >= 0 ? "▲ +" : "▼ "}${rawPct.toFixed(2)}%`;
+      deltaEl.className =
+        "text-[10px] font-bold px-1.5 py-0.5 rounded border " +
+        (yesWinning
+          ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+          : "bg-rose-500/15 border-rose-500/40 text-rose-300");
+    }
+
+    function syncStickyBotAndSignalUi(liveObj) {
+      const j = liveObj || STATE.live || {};
+      const pill = document.getElementById("hdrBotStatusPill");
+      const dot = document.getElementById("hdrBotStatusDot");
+      const txt = document.getElementById("hdrBotStatusText");
+      if (pill && dot && txt) {
+        if (j.running && j.pause_reason) {
+          txt.textContent = tr("EN ESPERA", "STANDBY");
+          pill.className = "inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border font-mono text-[10px] sm:text-[11px] font-bold transition-colors cursor-pointer bg-amber-500/15 border-amber-400/45 text-amber-200";
+          dot.className = "h-2 w-2 rounded-full bg-amber-400";
+        } else if (j.running) {
+          txt.textContent = tr("ACTIVO", "RUNNING");
+          pill.className = "inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border font-mono text-[10px] sm:text-[11px] font-bold transition-colors cursor-pointer bg-emerald-500/15 border-emerald-400/45 text-emerald-300";
+          dot.className = "h-2 w-2 rounded-full bg-emerald-400 animate-pulse";
+        } else {
+          txt.textContent = tr("DETENIDO", "STOPPED");
+          pill.className = "inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border font-mono text-[10px] sm:text-[11px] font-bold transition-colors cursor-pointer bg-white/[0.04] border-white/15 text-slate-300";
+          dot.className = "h-2 w-2 rounded-full bg-slate-500";
+        }
+      }
+
+      const sigEl = document.getElementById("hdrSignalBadge");
+      if (sigEl) {
+        const dec = String(j.analysis?.decision || "wait").toUpperCase();
+        if (dec === "YES") {
+          sigEl.textContent = "YES ▲";
+          sigEl.className = "px-1.5 sm:px-2 py-0.5 rounded-md border font-mono text-[10px] font-extrabold bg-emerald-500/20 border-emerald-400/50 text-emerald-200 cursor-pointer shrink-0";
+        } else if (dec === "NO") {
+          sigEl.textContent = "NO ▼";
+          sigEl.className = "px-1.5 sm:px-2 py-0.5 rounded-md border font-mono text-[10px] font-extrabold bg-rose-500/20 border-rose-400/50 text-rose-200 cursor-pointer shrink-0";
+        } else {
+          sigEl.textContent = tr("ESPERA", "WAIT");
+          sigEl.className = "px-1.5 sm:px-2 py-0.5 rounded-md border font-mono text-[10px] font-bold bg-white/[0.05] border-white/10 text-slate-300 cursor-pointer shrink-0";
+        }
+      }
+    }
+
     function switchView(name) {
       STATE.view = name;
+      const domSection = name === "markets" ? "command" : name === "logs" ? "analytics" : name;
       document.querySelectorAll(".view-section").forEach((s) => s.classList.add("hidden"));
-      const target = document.getElementById("view-" + name);
+      const target = document.getElementById("view-" + domSection);
       if (target) target.classList.remove("hidden");
 
       document.querySelectorAll(".nav-btn").forEach((b) => {
         b.classList.remove("bg-white/[0.08]", "text-white", "border-white/10");
         b.classList.add("text-slate-400", "border-transparent");
       });
-      const activeNav = document.getElementById("nav-" + name);
+      const activeNav = document.getElementById("nav-" + name) || document.getElementById("nav-" + domSection);
       if (activeNav) {
         activeNav.classList.add("bg-white/[0.08]", "text-white", "border-white/10");
         activeNav.classList.remove("text-slate-400", "border-transparent");
@@ -3447,27 +3626,47 @@
 
       document.querySelectorAll(".mob-nav-btn").forEach((b) => {
         const isAct = b.dataset.view === name;
-        b.classList.toggle("bg-white/10", isAct);
+        b.classList.toggle("bg-white/[0.08]", isAct);
         b.classList.toggle("text-white", isAct);
         b.classList.toggle("text-slate-400", !isAct);
       });
 
       const apiBanner = document.getElementById("apiBanner");
-      if (apiBanner) apiBanner.classList.toggle("hidden", name === "config" || Boolean(STATE.hasApiKeys));
+      if (apiBanner) apiBanner.classList.toggle("hidden", domSection === "config" || Boolean(STATE.hasApiKeys));
 
-      if (name === "command") {
+      if (domSection === "command") {
         setTimeout(() => {
           if (tvChart) {
             const c = document.getElementById("tvChartContainer");
             if (c && c.clientWidth > 0) tvChart.applyOptions({ width: c.clientWidth });
           }
           refreshProbModels();
+          if (name === "markets") {
+            const dr = document.getElementById("cmdMultiSeriesDrawer");
+            if (dr && !STATE.multiSeriesScan && dr.classList.contains("hidden")) {
+              dr.classList.remove("hidden");
+              renderMultiSeriesPickers();
+            }
+            document.getElementById("multiScanStrip")?.scrollIntoView({ behavior: "smooth", block: "start" });
+          } else {
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }
         }, 40);
-      } else if (name === "analytics") {
+      } else if (domSection === "analytics") {
         loadAnalytics();
-      } else if (name === "strategies") {
+        setTimeout(() => {
+          if (name === "logs") {
+            document.getElementById("logsExecutionPanel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+          } else {
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }
+        }, 50);
+      } else if (domSection === "strategies") {
         highlightActivePresetCard();
         renderCustomPresets();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      } else {
+        window.scrollTo({ top: 0, behavior: "smooth" });
       }
     }
 
@@ -5397,6 +5596,7 @@
         document.getElementById("hdrSpot").textContent = fmtAssetPx(j.spot);
         if (j.target_price) {
           document.getElementById("hdrStrike").textContent = fmtAssetPx(j.target_price);
+          syncStickySpotStrikeDelta(j.spot, j.target_price, STATE.copilot?.yes_is_above ?? true);
         }
         const lastC = j.candles[j.candles.length - 1];
         document.getElementById("chartRsiReadout").textContent = `RSI(14): ${lastC.rsi} · Spot ${fmtAssetPx(j.spot)}`;
@@ -6329,10 +6529,53 @@
       const box = document.getElementById("openPositionsList");
       document.getElementById("openPosCountBadge").textContent = String(positions.length);
       document.getElementById("navPosCount").textContent = String(positions.length);
+      const stickyCntEl = document.getElementById("hdrStickyPosCount");
+      const stickyUpnlEl = document.getElementById("hdrStickyUpnl");
+      const stickyPillEl = document.getElementById("hdrOpenPosPill");
+      if (stickyCntEl) stickyCntEl.textContent = String(positions.length);
       const closeAllBtn = document.getElementById("btnCloseAllPos");
       if (closeAllBtn) closeAllBtn.classList.toggle("hidden", positions.length === 0);
 
       const quoteSrc = (md && md.ticker) ? md : (STATE.copilot?.ticker ? STATE.copilot : md);
+
+      // Compute aggregate live unrealized PnL for the always-visible sticky bar
+      if (stickyUpnlEl) {
+        if (!positions.length) {
+          stickyUpnlEl.textContent = "$0.00";
+          stickyUpnlEl.className = "text-slate-400";
+          if (stickyPillEl) stickyPillEl.className = "inline-flex items-center gap-1.5 px-2 py-0.5 rounded border bg-white/[0.03] hover:bg-white/[0.07] border-white/[0.09] cursor-pointer transition-colors";
+        } else {
+          const qMapAll = STATE.copilot?.quotes_by_ticker || STATE.live?.quotes_by_ticker || {};
+          let sumUpnl = 0;
+          let anyQuoted = false;
+          for (const p of positions) {
+            const perTk = qMapAll[p.ticker];
+            const curB = perTk
+              ? (p.side === "yes" ? perTk.yes_bid : perTk.no_bid)
+              : (quoteSrc?.ticker === p.ticker ? (p.side === "yes" ? quoteSrc.yes_bid : quoteSrc.no_bid) : null);
+            if (curB != null) {
+              anyQuoted = true;
+              sumUpnl += ((curB - p.entry_cents) * p.contracts) / 100;
+            }
+          }
+          if (!anyQuoted) {
+            stickyUpnlEl.textContent = "--";
+            stickyUpnlEl.className = "text-slate-400";
+          } else {
+            stickyUpnlEl.textContent = `${sumUpnl >= 0 ? "+" : "-"}$${Math.abs(sumUpnl).toFixed(2)}`;
+            stickyUpnlEl.className = sumUpnl > 0.004 ? "text-emerald-400 font-bold" : sumUpnl < -0.004 ? "text-rose-400 font-bold" : "text-slate-300 font-bold";
+            if (stickyPillEl) {
+              stickyPillEl.className =
+                "inline-flex items-center gap-1.5 px-2 py-0.5 rounded border cursor-pointer transition-colors " +
+                (sumUpnl > 0.004
+                  ? "bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/35"
+                  : sumUpnl < -0.004
+                  ? "bg-rose-500/10 hover:bg-rose-500/20 border-rose-500/35"
+                  : "bg-sky-500/10 hover:bg-sky-500/20 border-sky-500/30");
+            }
+          }
+        }
+      }
 
       if (!positions.length) {
         STATE.lastOpenPosSig = "";
@@ -6583,7 +6826,21 @@
         }
 
         const an = j.analysis;
+        syncStickyBotAndSignalUi(j);
         if (an) {
+          if (an.price && an.target_price) {
+            const sInfoHdr = KALSHI_15M_CATALOG.find((x) => x.ticker === (j.series_ticker || STATE.series)) || {};
+            const decHdr = sInfoHdr.priceDecimals != null ? Number(sInfoHdr.priceDecimals) : (Number(an.price) < 10 ? 4 : 2);
+            const fmtHdrPx = (val) => {
+              const f = Number(val).toLocaleString("en-US", { minimumFractionDigits: decHdr, maximumFractionDigits: decHdr });
+              if (sInfoHdr.category === "rates") return f + "%";
+              if (sInfoHdr.category === "forex" || sInfoHdr.category === "indices") return f;
+              return "$" + f;
+            };
+            document.getElementById("hdrSpot").textContent = fmtHdrPx(an.price);
+            document.getElementById("hdrStrike").textContent = fmtHdrPx(an.target_price);
+            syncStickySpotStrikeDelta(an.price, an.target_price, STATE.copilot?.yes_is_above ?? true);
+          }
           const dec = String(an.decision || "wait").toUpperCase();
           const decEl = document.getElementById("radarDecision");
           decEl.textContent = dec === "WAIT" ? tr("ESPERANDO", "WAIT") : dec;
@@ -6650,7 +6907,19 @@
       const m = Math.floor(remSec / 60);
       const s = remSec % 60;
       el.textContent = `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-      el.className = "font-mono text-xs sm:text-sm font-bold tabular-nums " + (remSec <= 90 ? "text-amber-400" : "text-sky-400");
+      el.className = "font-mono text-sm sm:text-base font-extrabold tabular-nums tracking-tight " + (remSec <= 90 ? "text-amber-300 animate-pulse" : "text-sky-300");
+      const boxEl = document.getElementById("hdrCountdownBox");
+      if (boxEl) {
+        boxEl.className =
+          "relative overflow-hidden rounded-lg px-2.5 py-1 flex items-center gap-1.5 shrink-0 border " +
+          (remSec <= 90 ? "bg-amber-500/15 border-amber-400/50" : "bg-[#0D1526] border-sky-500/35");
+      }
+      const progEl = document.getElementById("hdrCountdownProgress");
+      if (progEl) {
+        const pctLeft = Math.max(0, Math.min(100, (remSec / 900) * 100));
+        progEl.style.width = pctLeft.toFixed(1) + "%";
+        progEl.className = "h-full transition-all duration-700 " + (remSec <= 90 ? "bg-amber-400" : "bg-sky-400");
+      }
       if (STATE.lastGateWindowLimits) {
         updateGateWindowLive(STATE.live?.analysis, STATE.lastGateWindowLimits, STATE.live?.market_data);
       }

@@ -596,9 +596,10 @@ setKalshiTelemetryHook((ev) => {
     ev.request_body?.ticker ||
     (ev.path.includes("/markets/") ? ev.path.split("/markets/")[1]?.split("/")[0] || "" : "") ||
     ev.path;
+  const isSoftFallback = !ev.ok && Boolean(ev.degraded_fallback);
   recordTelemetryEvent({
     source: "kalshi_api",
-    level: ev.ok ? "ACTION" : "ERROR",
+    level: ev.ok ? "ACTION" : isSoftFallback ? "WARN" : "ERROR",
     user_id: 1,
     action: `KALSHI ${ev.method} ${ev.path.split("?")[0]}`,
     target: String(tickerGuess || ev.mode),
@@ -606,12 +607,16 @@ setKalshiTelemetryHook((ev) => {
     status_code: ev.status_code,
     latency_ms: ev.latency_ms,
     summary: ev.ok
-      ? `Kalshi ${ev.method} OK (${ev.status_code ?? 200} · ${ev.latency_ms}ms)`
-      : formatKalshiErrorMessage(ev.error_message || ev.response_raw || "Error Kalshi"),
-    input: ev.request_body ?? { query: ev.path.split("?")[1] || "" },
+      ? `Kalshi ${ev.method} OK (${ev.status_code ?? 200} · ${ev.latency_ms}ms${ev.retry_count ? ` · retry=${ev.retry_count}` : ""})`
+      : isSoftFallback
+        ? `Pasarela Kalshi ${ev.status_code} transitoria tras ${ev.retry_count ?? 1} reintentos; respaldado por caché L2/WS (${ev.latency_ms}ms)`
+        : formatKalshiErrorMessage(ev.error_message || ev.response_raw || "Error Kalshi"),
+    input: ev.request_body ?? { query: ev.path.split("?")[1] || "", retry_count: ev.retry_count ?? 0 },
     result: ev.response_raw ? ev.response_raw : undefined,
     error_raw: !ev.ok ? ev.error_message || ev.response_raw || null : null,
-    context: ev.balance_details ? { mode: ev.mode, kalshi_balance_details: ev.balance_details } : { mode: ev.mode },
+    context: ev.balance_details
+      ? { mode: ev.mode, degraded_fallback: isSoftFallback, retry_count: ev.retry_count ?? 0, kalshi_balance_details: ev.balance_details }
+      : { mode: ev.mode, degraded_fallback: isSoftFallback, retry_count: ev.retry_count ?? 0 },
   });
 });
 
@@ -3632,6 +3637,12 @@ app.get("/sw.js", (_req, res) => {
   res.status(200).send(SW_JS);
 });
 
+app.get("/robots.txt", (_req, res) => {
+  res.setHeader("Content-Type", "text/plain; charset=utf-8");
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.status(200).send("User-agent: *\nDisallow: /api/\nDisallow: /admin\n");
+});
+
 app.post("/api/mode/switch", async (req, res) => {
   const user = getCurrentUser(req);
   const targetMode = String(req.body?.mode || "").trim().toLowerCase();
@@ -5121,7 +5132,7 @@ app.post("/api/ai/predict", async (req, res) => {
     res.status(status).json({
       ok: false,
       retryable: status === 503 || status === 429 || status === 502,
-      model: "gemini-4-hydrogen",
+      model: getPrimaryAiModelName(),
       market_source: builtSource,
       context: builtCtx ? serializeAiContext(builtCtx) : null,
       error: formatGeminiErrorMessage(e),
@@ -5240,7 +5251,31 @@ app.post("/api/ai/trade", async (req, res) => {
       return;
     }
 
-    const prediction = await runGeminiMarketPrediction(ctx, { forceRefresh: Boolean(req.body?.force) });
+    // If only ONE side is within the user's configured price bounds, hint quant_candidate so Gemini evaluates the executable side
+    const aiTradeCtx: AiMarketContext =
+      yesTradablePre && !noTradablePre && !ctx.quant_candidate
+        ? {
+            ...ctx,
+            quant_candidate: {
+              side: "yes",
+              edge_cents: Number(((ctx.prob_models.ensemble * 100) - (ctx.yes_ask ?? 50)).toFixed(1)),
+              confluence_score: 3,
+              source: `Rango permitido ${minPxCfg}-${maxPxCfg}c (solo YES elegible)`,
+            },
+          }
+        : !yesTradablePre && noTradablePre && !ctx.quant_candidate
+          ? {
+              ...ctx,
+              quant_candidate: {
+                side: "no",
+                edge_cents: Number((((1 - ctx.prob_models.ensemble) * 100) - (ctx.no_ask ?? 50)).toFixed(1)),
+                confluence_score: 3,
+                source: `Rango permitido ${minPxCfg}-${maxPxCfg}c (solo NO elegible)`,
+              },
+            }
+          : ctx;
+
+    const prediction = await runGeminiMarketPrediction(aiTradeCtx, { forceRefresh: Boolean(req.body?.force) });
     const minConf = Math.max(40, Math.min(95, Math.trunc(Number(cfg.ai_min_confidence ?? 65))));
 
     if (prediction.decision === "wait") {
@@ -5305,12 +5340,12 @@ app.post("/api/ai/trade", async (req, res) => {
       return;
     }
 
-    // Refresh live orderbook in parallel with balance right after Gemini returns so we never buy stale/expensive
-    const [freshObAi, bal] = await Promise.all([
-      client.getOrderbook(ctx.ticker, 3),
+    // Refresh live orderbook in parallel with balance right after Gemini returns (uses 0ms WS L2 stream when connected)
+    const [freshObFast, bal] = await Promise.all([
+      client.getLiveOrderbookSummaryFast(ctx.ticker, 3),
       botInst.getBalanceFast(client, false),
     ]);
-    const freshObAiS = KalshiClient.parseOrderbookSummary(freshObAi, 3);
+    const freshObAiS = freshObFast.summary;
     const liveAskAi = side === "yes" ? freshObAiS.yes_ask : freshObAiS.no_ask;
     const liveBidAi = side === "yes" ? freshObAiS.yes_bid : freshObAiS.no_bid;
     const fairSideAiCents = (side === "yes" ? prediction.fair_prob_yes : 1 - prediction.fair_prob_yes) * 100;

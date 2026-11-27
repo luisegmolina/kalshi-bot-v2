@@ -112,15 +112,15 @@ export function isClosedTradeSide(side: string): boolean {
   );
 }
 
-function classifyStrategyLabel(reasonTxt: string): string {
+export function classifyStrategyLabel(reasonTxt: string): string {
   const txt = String(reasonTxt || "").toUpperCase();
-  if (txt.includes("GEMINI") || txt.includes("IA ")) return "Gemini AI";
+  if (txt.includes("ENDGAME") || txt.includes("CIERRE SEGURO BLOQUE")) return "Endgame Seguro";
+  if (txt.includes("GEMINI") || txt.includes("IA ") || txt.includes("IA + QUANT")) return "Gemini AI";
   if (txt.includes("CAZA-LATIGAZOS")) return "Caza-Latigazos";
-  if (txt.includes("ENDGAME")) return "Endgame Seguro";
   if (txt.includes("AUTÓMATA 15M") || txt.includes("AUTOMATA 15M")) return "Autómata 15m";
   if (txt.includes("RONDA 15M")) return "Ganar Ronda";
   if (txt.includes("CONFLUENCIA")) return "Pro Contexto";
-  if (txt.includes("MANUAL") || txt.includes("COPILOTO")) return "Manual";
+  if (txt.includes("MANUAL") || txt.includes("COPILOTO") || txt.includes("SINCRONIZADO KALSHI")) return "Manual";
   if (txt.includes("HÍBRIDO") || txt.includes("HIBRIDO")) return "Auto Híbrido";
   if (txt.includes("TENDENCIA")) return "Auto Tendencia";
   if (txt.includes("SOBREVENTA") || txt.includes("SOBRECOMPRA")) return "Auto Reversión";

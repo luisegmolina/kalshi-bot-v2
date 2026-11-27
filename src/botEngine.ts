@@ -43,7 +43,7 @@ import {
   seriesFromMarketTicker,
 } from "./kalshiSeries.js";
 import { analyzeMarket, kalshiTakerFeeCents } from "./marketAnalyzer.js";
-import { calcExitProtectionLevels, resolveMarketSpecializedConfig } from "./presets.js";
+import { calcExitProtectionLevels, MARKET_SPECIALIZED_PROFILES, resolveMarketSpecializedConfig } from "./presets.js";
 import {
   detectActivePresetKey,
   extractAdaptivePresetPatch,
@@ -84,6 +84,54 @@ export function calcNetClosePnlUsd(
   const feesUsd = Number((entryFee + exitFee).toFixed(2));
   const netUsd = Number((grossUsd - feesUsd).toFixed(2));
   return { grossUsd, feesUsd, netUsd };
+}
+
+/**
+ * Evaluates whether Auto-Perfil (`auto_select_profile`) should switch runtime strategy between trades.
+ * - Avoids mutating persistent `cfg` into `endgame_safe` when `auto_endgame_harvest` already handles Endgame natively.
+ * - Immediately exits `endgame_safe` (0ms hysteresis) on round rollover (`minutesLeft > 3.2`) so a new 15m round is never blinded.
+ */
+export function evaluateAutoProfileRuntimeSwitch(params: {
+  autoSelectEnabled: boolean;
+  openPositionsCount: number;
+  currentStrategyMode: string;
+  currentPresetKey: string;
+  autoDecision: AutoProfileSelectionResult;
+  minutesLeft: number;
+  autoEndgameHarvestEnabled: boolean;
+  elapsedSinceLastSwitchMs: number;
+}): { shouldSwitch: boolean; targetPresetKey: string } {
+  if (!params.autoSelectEnabled || params.openPositionsCount > 0) {
+    return { shouldSwitch: false, targetPresetKey: params.currentPresetKey };
+  }
+  const isCurrentlyEndgame =
+    params.currentStrategyMode === "endgame_safe" || params.currentPresetKey === "endgame_safe";
+  const newRoundStartedAfterEndgame = isCurrentlyEndgame && params.minutesLeft > 3.2;
+
+  let candidateKey = params.autoDecision.recommended_key;
+  if (candidateKey === "endgame_safe" && params.autoEndgameHarvestEnabled) {
+    const nonEndgameTop = (params.autoDecision.top_candidates || []).find((c) => c.key !== "endgame_safe");
+    if (!isCurrentlyEndgame) {
+      return { shouldSwitch: false, targetPresetKey: params.currentPresetKey };
+    }
+    candidateKey = nonEndgameTop?.key || "ai_hibrido";
+  }
+
+  if (newRoundStartedAfterEndgame) {
+    const recoveryKey = candidateKey === "endgame_safe" ? "ai_hibrido" : candidateKey;
+    return {
+      shouldSwitch: recoveryKey !== params.currentPresetKey || isCurrentlyEndgame,
+      targetPresetKey: recoveryKey,
+    };
+  }
+
+  if (params.elapsedSinceLastSwitchMs < 900_000) {
+    return { shouldSwitch: false, targetPresetKey: params.currentPresetKey };
+  }
+  if (candidateKey !== params.currentPresetKey && params.autoDecision.confidence >= 78) {
+    return { shouldSwitch: true, targetPresetKey: candidateKey };
+  }
+  return { shouldSwitch: false, targetPresetKey: params.currentPresetKey };
 }
 
 function parseIsoMs(ts?: string | null): number | null {
@@ -2686,24 +2734,32 @@ export class TradingBot {
       );
       this.lastAutoProfileDecision = autoDecision;
 
-      if (
-        Number(cfg.auto_select_profile || 0) === 1 &&
-        Object.keys(this.openPositions).length === 0 &&
-        Date.now() - this.lastAutoProfileSwitchTs >= 900_000
-      ) {
-        const currentKey = detectActivePresetKey(cfg);
-        if (autoDecision.recommended_key !== currentKey && autoDecision.confidence >= 78) {
-          const patch = extractAdaptivePresetPatch(autoDecision.recommended_key);
-          if (Object.keys(patch).length > 0) {
-            saveConfig(patch, this.userId);
-            Object.assign(cfg, patch);
-            this.lastAutoProfileSwitchTs = Date.now();
-            logEvent(
-              "INFO",
-              `Auto-Perfil adaptó estrategia a "${autoDecision.label}" (${autoDecision.market_condition_es} · ${autoDecision.confidence}%): ${autoDecision.reason_es}`,
-              this.userId
-            );
-          }
+      const currentKey = detectActivePresetKey(cfg);
+      const switchEval = evaluateAutoProfileRuntimeSwitch({
+        autoSelectEnabled: Number(cfg.auto_select_profile || 0) === 1,
+        openPositionsCount: Object.keys(this.openPositions).length,
+        currentStrategyMode: cfg.strategy_mode || "ai_quant_hybrid",
+        currentPresetKey: currentKey,
+        autoDecision,
+        minutesLeft,
+        autoEndgameHarvestEnabled: Number(cfg.auto_endgame_harvest ?? 1) === 1,
+        elapsedSinceLastSwitchMs: Date.now() - this.lastAutoProfileSwitchTs,
+      });
+      if (switchEval.shouldSwitch) {
+        const patch = extractAdaptivePresetPatch(switchEval.targetPresetKey);
+        if (Object.keys(patch).length > 0) {
+          saveConfig(patch, this.userId);
+          Object.assign(cfg, patch);
+          this.lastAutoProfileSwitchTs = Date.now();
+          const switchedLabel =
+            switchEval.targetPresetKey === autoDecision.recommended_key
+              ? autoDecision.label
+              : switchEval.targetPresetKey;
+          logEvent(
+            "INFO",
+            `Auto-Perfil adaptó estrategia a "${switchedLabel}" (${autoDecision.market_condition_es} · ${autoDecision.confidence}%): ${autoDecision.reason_es}`,
+            this.userId
+          );
         }
       }
     }
@@ -3002,6 +3058,11 @@ export class TradingBot {
         const dec = c.analysis?.decision;
         const isEndgameCand = Boolean(c.analysis?.is_endgame_harvest);
         if (dec !== "yes" && dec !== "no") return false;
+        // Block secondary Multi-15m mid-round entries on empirically discarded negative-EV markets (e.g. KXZEC15M)
+        if (multiScanEnabled && c.series !== primarySeries && !isEndgameCand) {
+          const specStatus = MARKET_SPECIALIZED_PROFILES[c.series]?.status;
+          if (specStatus === "discarded") return false;
+        }
         if (this.isSeriesSlPaused(c.series, nowTs)) return false;
         const sInfoCand = getKalshi15mSeriesInfo(c.series);
         if ((this.categorySlCooldownUntil.get(sInfoCand.category) || 0) > nowTs) return false;
@@ -3025,7 +3086,7 @@ export class TradingBot {
           if (todayTradesInSeries >= maxDailyEndgame) return false;
           const aPxEnd = dec === "yes" ? c.yesAsk : c.noAsk;
           const bPxEnd = dec === "yes" ? c.yesBid : c.noBid;
-          if (aPxEnd === null || bPxEnd === null || aPxEnd < 80 || aPxEnd > 95) return false;
+          if (aPxEnd === null || bPxEnd === null || aPxEnd < 80 || aPxEnd > 94) return false;
           if (aPxEnd < bPxEnd || aPxEnd - bPxEnd > 5) return false;
           return true;
         }
@@ -3292,11 +3353,11 @@ export class TradingBot {
         liveAsk,
         liveBid,
         minPriceCents: isEndgameEntry ? 80 : Number(cfg.min_price_cents),
-        maxPriceCents: isEndgameEntry ? 95 : Number(cfg.max_price_cents),
+        maxPriceCents: isEndgameEntry ? 94 : Number(cfg.max_price_cents),
         maxSpreadCents: isEndgameEntry ? 5 : Math.trunc(Number(cfg.max_spread_cents ?? 6)),
         fairSideCents,
-        minEdgeCents: isEndgameEntry ? 4.5 : Number(cfg.min_edge_cents ?? 5),
-        maxDriftCents: isEndgameEntry ? 2 : 1,
+        minEdgeCents: isEndgameEntry ? 5.5 : Number(cfg.min_edge_cents ?? 5),
+        maxDriftCents: 1,
         maxDropCents: 5,
       });
       if (!guard.allowed) {
@@ -3320,7 +3381,14 @@ export class TradingBot {
       balanceUsd: availableBalanceUsd,
       remainingDailyUsd,
       aiContractsMult: aiMult,
-      profileRiskMult: isEndgameEntry ? 1.0 : getActiveProfileRiskMult(cfg),
+      profileRiskMult: isEndgameEntry
+        ? 1.0
+        : Number(
+            (
+              getActiveProfileRiskMult(cfg) *
+              Math.min(1.0, Number(MARKET_SPECIALIZED_PROFILES[chosen.series]?.risk_mult ?? 1.0))
+            ).toFixed(2)
+          ),
     });
 
     // Strict fee-inclusive cash ceiling so Kalshi HTTP 400 insufficient_balance NEVER fires

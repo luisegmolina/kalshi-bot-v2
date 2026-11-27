@@ -150,6 +150,8 @@ export interface KalshiWireTelemetryEvent {
   status_code: number | null;
   ok: boolean;
   latency_ms: number;
+  retry_count?: number;
+  degraded_fallback?: boolean;
   request_body?: any;
   response_raw?: string;
   error_message?: string;
@@ -446,6 +448,7 @@ export class KalshiClient {
   private lastBalanceFetchMs = 0;
   private seriesShardMap = new Map<string, number>();
   private orderbookCache = new Map<string, { ts: number; raw: any; summary: ReturnType<typeof KalshiClient.parseOrderbookSummary> }>();
+  private orderbookInFlight = new Map<string, Promise<any>>();
   private orderbookErrorCooldownUntil = new Map<string, number>();
   private openMarketsInFlight = new Map<string, Promise<any[]>>();
   private marketsQueueTail: Promise<void> = Promise.resolve();
@@ -644,7 +647,7 @@ export class KalshiClient {
     method: string,
     path: string,
     jsonBody?: any,
-    opts: { timeoutMs?: number; maxRetries?: number; quiet404?: boolean } = {}
+    opts: { timeoutMs?: number; maxRetries?: number; quiet404?: boolean; softGatewayFallback?: boolean } = {}
   ): Promise<any> {
     const url = `${this.baseUrl}${path}`;
     const isOrderWrite = (method === "POST" || method === "DELETE") && path.includes("/orders");
@@ -739,6 +742,7 @@ export class KalshiClient {
           continue;
         }
         const cleanWire = sanitizeKalshiWireText(txt, resp.status);
+        const isTransientGateway = resp.status === 502 || resp.status === 503 || resp.status === 504;
         if (!(opts.quiet404 && resp.status === 404) && kalshiTelemetryHook) {
           try {
             kalshiTelemetryHook({
@@ -748,6 +752,8 @@ export class KalshiClient {
               status_code: resp.status,
               ok: false,
               latency_ms: this.lastLatencyMs,
+              retry_count: attempt,
+              degraded_fallback: Boolean(opts.softGatewayFallback && isTransientGateway),
               request_body: jsonBody,
               response_raw: cleanWire,
               error_message: `Kalshi HTTP ${resp.status}: ${cleanWire}`,
@@ -757,7 +763,7 @@ export class KalshiClient {
         }
         throw new Error(`Kalshi HTTP ${resp.status}: ${cleanWire}`);
       }
-      if (isOrderWrite && kalshiTelemetryHook) {
+      if ((isOrderWrite || attempt > 0) && kalshiTelemetryHook) {
         try {
           kalshiTelemetryHook({
             mode: this.mode,
@@ -766,8 +772,9 @@ export class KalshiClient {
             status_code: resp.status,
             ok: true,
             latency_ms: this.lastLatencyMs,
+            retry_count: attempt,
             request_body: jsonBody,
-            response_raw: txt,
+            response_raw: isOrderWrite ? txt : undefined,
             balance_details: this.lastBalanceDetails,
           });
         } catch {}
@@ -1044,34 +1051,50 @@ export class KalshiClient {
     if (cooldownUntil > nowPre) {
       return this.orderbookCache.get(ticker)?.raw || {};
     }
-    try {
-      const data = await this.request("GET", `/trade-api/v2/markets/${encodeURIComponent(ticker)}/orderbook?depth=${depth}`, undefined, {
-        timeoutMs: 2200,
-        maxRetries: 1,
-      });
-      this.orderbookErrorCooldownUntil.delete(ticker);
-      // Keep full envelope if orderbook_fp is present so V2 yes_dollars/no_dollars are never dropped
-      const raw = data?.orderbook_fp ? data : data?.orderbook || data;
-      const nowMs = Date.now();
-      if (this.orderbookCache.size > 60) {
-        for (const [k, v] of this.orderbookCache.entries()) {
-          if (nowMs - v.ts > 60_000) this.orderbookCache.delete(k);
+    const flightKey = `${ticker}::${depth}`;
+    const existingFlight = this.orderbookInFlight.get(flightKey);
+    if (existingFlight) {
+      return existingFlight;
+    }
+    const job = (async (): Promise<any> => {
+      try {
+        const data = await this.request("GET", `/trade-api/v2/markets/${encodeURIComponent(ticker)}/orderbook?depth=${depth}`, undefined, {
+          timeoutMs: 2200,
+          maxRetries: 2,
+          softGatewayFallback: true,
+        });
+        this.orderbookErrorCooldownUntil.delete(ticker);
+        // Keep full envelope if orderbook_fp is present so V2 yes_dollars/no_dollars are never dropped
+        const raw = data?.orderbook_fp ? data : data?.orderbook || data;
+        const nowMs = Date.now();
+        if (this.orderbookCache.size > 60) {
+          for (const [k, v] of this.orderbookCache.entries()) {
+            if (nowMs - v.ts > 60_000) this.orderbookCache.delete(k);
+          }
+          if (this.orderbookCache.size > 80) {
+            const oldestKey = this.orderbookCache.keys().next().value;
+            if (oldestKey) this.orderbookCache.delete(oldestKey);
+          }
         }
-        if (this.orderbookCache.size > 80) {
-          const oldestKey = this.orderbookCache.keys().next().value;
-          if (oldestKey) this.orderbookCache.delete(oldestKey);
-        }
+        this.orderbookCache.set(ticker, {
+          ts: nowMs,
+          raw,
+          summary: KalshiClient.parseOrderbookSummary(raw, 3),
+        });
+        return raw;
+      } catch {
+        // Back off HTTP /orderbook on this ticker for 12s if CloudFront returns 503 so WS/market quotes take over without spam
+        this.orderbookErrorCooldownUntil.set(ticker, Date.now() + 12_000);
+        return this.orderbookCache.get(ticker)?.raw || {};
       }
-      this.orderbookCache.set(ticker, {
-        ts: nowMs,
-        raw,
-        summary: KalshiClient.parseOrderbookSummary(raw, 3),
-      });
-      return raw;
-    } catch {
-      // Back off HTTP /orderbook on this ticker for 12s if CloudFront returns 503 so WS/market quotes take over without spam
-      this.orderbookErrorCooldownUntil.set(ticker, Date.now() + 12_000);
-      return this.orderbookCache.get(ticker)?.raw || {};
+    })();
+    this.orderbookInFlight.set(flightKey, job);
+    try {
+      return await job;
+    } finally {
+      if (this.orderbookInFlight.get(flightKey) === job) {
+        this.orderbookInFlight.delete(flightKey);
+      }
     }
   }
 
