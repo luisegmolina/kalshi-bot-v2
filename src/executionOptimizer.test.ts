@@ -21,9 +21,11 @@ import {
   DEFAULT_CONFIG,
   createUser,
   findOpenEntryBasisForTicker,
+  getConfig,
   getRecentTrades,
   getSeriesTodayTradeCount,
   getTodayRealizedPnl,
+  initDb,
   recordTrade,
   resetInMemoryDbForTest,
   saveConfig,
@@ -929,6 +931,205 @@ test("v2.147: Strike Cushion Shield & Manual Position Protection block false ord
   });
   assert.equal(endgameBreach.overrideTrigger, "SL");
 });
+
+test("NEVER trigger Stop Loss when winning the Target (any margin, YES/NO, bot/manual) or winning the position (Bid >= entry)", async () => {
+  const nowMs = Date.now();
+
+  // 1) Bot YES winning Target by tiny margin (+$5 = ~0.09x ATR), even with strike_shield_enabled=0 and 0.15m left -> SL BLOCKED
+  const botYesTinyWin = evaluateStrikeShieldDecision({
+    pos: { side: "yes", external: false, entry_cents: 70 },
+    trigger: "SL",
+    cfg: { manual_pos_sl_mode: "normal_sl", strike_shield_enabled: 0 },
+    spotCtx: {
+      ticker: "KXBTC15M-26NOV271200-00",
+      spotPrice: 65105,
+      targetPrice: 65100,
+      yesIsAbove: true,
+      atrPct: 0.08,
+      atrScale: 1.0,
+      updatedMs: nowMs,
+    },
+    minutesLeft: 0.15,
+    currentBid: 48,
+    ticker: "KXBTC15M-26NOV271200-00",
+    nowMs,
+  });
+  assert.equal(botYesTinyWin.overrideTrigger, null);
+  assert.equal(botYesTinyWin.shielded, true);
+
+  // 2) Bot NO winning Target (Spot < Target when yesIsAbove=true) -> SL BLOCKED
+  const botNoWin = evaluateStrikeShieldDecision({
+    pos: { side: "no", external: false, entry_cents: 68 },
+    trigger: "SL",
+    cfg: { manual_pos_sl_mode: "normal_sl", strike_shield_enabled: 0 },
+    spotCtx: {
+      ticker: "KXBTC15M-26NOV271200-00",
+      spotPrice: 65095,
+      targetPrice: 65100,
+      yesIsAbove: true,
+      atrPct: 0.08,
+      atrScale: 1.0,
+      updatedMs: nowMs,
+    },
+    minutesLeft: 5.0,
+    currentBid: 45,
+    ticker: "KXBTC15M-26NOV271200-00",
+    nowMs,
+  });
+  assert.equal(botNoWin.overrideTrigger, null);
+  assert.equal(botNoWin.shielded, true);
+
+  // 3) Inverse market (yesIsAbove=false): NO wins when Spot > Target -> SL BLOCKED
+  const inverseNoWin = evaluateStrikeShieldDecision({
+    pos: { side: "no", external: true, entry_cents: 65 },
+    trigger: "SL",
+    cfg: { manual_pos_sl_mode: "normal_sl", strike_shield_enabled: 0 },
+    spotCtx: {
+      ticker: "KXBTC15M-26NOV271200-00",
+      spotPrice: 65102,
+      targetPrice: 65100,
+      yesIsAbove: false,
+      atrPct: 0.08,
+      atrScale: 1.0,
+      updatedMs: nowMs,
+    },
+    minutesLeft: 4.0,
+    currentBid: 42,
+    ticker: "KXBTC15M-26NOV271200-00",
+    nowMs,
+  });
+  assert.equal(inverseNoWin.overrideTrigger, null);
+  assert.equal(inverseNoWin.shielded, true);
+
+  // 4) Position winning in price (currentBid >= entry_cents) -> SL BLOCKED even without spotCtx or on endgame
+  const priceWinning = evaluateStrikeShieldDecision({
+    pos: { side: "yes", external: false, entry_cents: 50 },
+    trigger: "SL",
+    cfg: { manual_pos_sl_mode: "normal_sl", strike_shield_enabled: 0 },
+    spotCtx: null,
+    minutesLeft: 5.0,
+    currentBid: 52,
+    nowMs,
+  });
+  assert.equal(priceWinning.overrideTrigger, null);
+  assert.equal(priceWinning.shielded, true);
+
+  // 5) Bot YES genuinely LOSING Target (Spot < Target) AND down -20c -> SL ALLOWED
+  const botLosingTarget = evaluateStrikeShieldDecision({
+    pos: { side: "yes", external: false, entry_cents: 70 },
+    trigger: "SL",
+    cfg: { manual_pos_sl_mode: "target_break", strike_shield_enabled: 1 },
+    spotCtx: {
+      ticker: "KXBTC15M-26NOV271200-00",
+      spotPrice: 65050,
+      targetPrice: 65100,
+      yesIsAbove: true,
+      atrPct: 0.08,
+      atrScale: 1.0,
+      updatedMs: nowMs,
+    },
+    minutesLeft: 5.0,
+    currentBid: 48,
+    ticker: "KXBTC15M-26NOV271200-00",
+    nowMs,
+  });
+  assert.equal(botLosingTarget.overrideTrigger, "SL");
+  assert.equal(botLosingTarget.shielded, false);
+
+  // 6) Stale wrong-ticker spotCtx is ignored (never uses a different round's Target)
+  const wrongTickerCtx = evaluateStrikeShieldDecision({
+    pos: { side: "yes", external: false, entry_cents: 70 },
+    trigger: "SL",
+    cfg: { manual_pos_sl_mode: "target_break", strike_shield_enabled: 1 },
+    spotCtx: {
+      ticker: "KXBTC15M-26NOV271145-45",
+      spotPrice: 66000,
+      targetPrice: 65100,
+      yesIsAbove: true,
+      atrPct: 0.08,
+      atrScale: 1.0,
+      updatedMs: nowMs,
+    },
+    minutesLeft: 5.0,
+    currentBid: 48,
+    ticker: "KXBTC15M-26NOV271200-00",
+    nowMs,
+  });
+  assert.equal(wrongTickerCtx.overrideTrigger, "SL");
+  assert.equal(wrongTickerCtx.shielded, false);
+
+  // 7) End-to-end checkTpSl: winning Target blocks sellPosition; losing Target allows sellPosition
+  resetInMemoryDbForTest();
+  botManager.resetForTest();
+  initDb();
+  try {
+    const user = createUser("nowinsl@example.com", "StrongPass123!", "user", "monthly", 30);
+    assert.ok(user);
+    saveConfig({ mode: "demo", series_ticker: "KXBTC15M", tp_cents: 18, sl_cents: 15, strike_shield_enabled: 1 }, user.id);
+    const cfg = getConfig(user.id);
+    const bot = botManager.getBot(user.id);
+    const ticker = "KXBTC15M-26NOV271200-00";
+
+    bot.openPositions[ticker] = {
+      side: "yes",
+      entry_cents: 70,
+      contracts: 10,
+      opened_at_ms: Date.now() - 30_000,
+    };
+    bot.spotContextByTicker.set(ticker, {
+      ticker,
+      spotPrice: 65108, // winning target (+$8 above $65,100)
+      targetPrice: 65100,
+      yesIsAbove: true,
+      atrPct: 0.08,
+      atrScale: 1.0,
+      updatedMs: Date.now(),
+    });
+
+    let sellCalls = 0;
+    const fakeClient: any = {
+      sellPosition: async () => {
+        sellCalls++;
+        return {
+          order_id: "sl-test-1",
+          client_order_id: "c-sl-test-1",
+          response: { order: { fill_count: 10, average_fill_price: "0.50" } },
+        };
+      },
+      getPositionCount: async () => 10,
+      cancelOrderFast: async () => ({ ok: true, latency_ms: 5 }),
+    };
+
+    // Bid dropped -20c (50c vs 70c entry), normally SL (-15c), BUT Spot is winning Target -> MUST NOT SELL!
+    await (bot as any).checkTpSl(fakeClient, cfg, ticker, 50, 50, {
+      positionsJustSynced: true,
+      spreadCents: 2,
+    });
+    assert.equal(sellCalls, 0);
+    assert.ok(bot.openPositions[ticker], "Position must remain open while winning Target");
+
+    // Now Spot genuinely crosses BELOW Target ($65,040 < $65,100) while Bid is 50c -> SL MUST execute!
+    bot.spotContextByTicker.set(ticker, {
+      ticker,
+      spotPrice: 65040,
+      targetPrice: 65100,
+      yesIsAbove: true,
+      atrPct: 0.08,
+      atrScale: 1.0,
+      updatedMs: Date.now(),
+    });
+    await (bot as any).checkTpSl(fakeClient, cfg, ticker, 50, 50, {
+      positionsJustSynced: true,
+      spreadCents: 2,
+    });
+    assert.equal(sellCalls, 1);
+    assert.equal(bot.openPositions[ticker], undefined);
+  } finally {
+    botManager.resetForTest();
+    resetInMemoryDbForTest();
+  }
+});
+
 
 
 

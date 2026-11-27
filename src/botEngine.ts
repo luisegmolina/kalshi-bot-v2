@@ -210,6 +210,7 @@ export const SERIES_SL_PAUSE_THRESHOLD = 2;
 export const SERIES_SL_PAUSE_SEC = 15 * 60; // 15 minutes (1 full 15m round)
 
 export interface SpotStrikeContext {
+  ticker?: string;
   spotPrice: number;
   targetPrice: number | null;
   yesIsAbove: boolean | null;
@@ -219,24 +220,27 @@ export interface SpotStrikeContext {
 }
 
 /**
- * Evaluates the "Strike Cushion Shield" & Manual Position Protection rules:
- * 1) Manual orders (`pos.external === true`):
- *    - `hold_settlement`: NEVER trigger automatic SL, BE, or TRAIL (holds to 100c settlement or manual TP Maker).
- *    - `target_break` (default): NEVER trigger SL/BE/TRAIL on thin-book Kalshi dips while Spot remains on the winning
- *      side of the Target (or within 0.20x ATR noise); ONLY allow SL if Spot genuinely crosses against the Target!
- * 2) Endgame Harvester positions (`pos.is_endgame === true`, `tp=0 / sl=0`):
+ * Evaluates the "Never SL While Winning Target / Winning Position" & Manual/Endgame Protection rules:
+ * 0) UNIVERSAL HARD RULE (Bot, Manual, Endgame):
+ *    - NEVER trigger Stop Loss ("SL") when the position is winning in price (`currentBid >= entry_cents`).
+ *    - NEVER trigger Stop Loss ("SL") when live Spot is on the winning side of the contract's Target/Strike
+ *      (YES: `signedWinDistUsd >= 0`, NO: `signedWinDistUsd > 0`) — regardless of ATR cushion size, minutes left,
+ *      or manual/shield settings.
+ * 1) Endgame Harvester positions (`pos.is_endgame === true`, `tp=0 / sl=0`):
  *    - Holds through normal book noise to 100c settlement, EXCEPT triggers an Emergency Target-Breach Stop ("SL")
- *      if Spot actually reverses across the Target by >= 0.30x ATR while > 0.30m remain and Bid >= 15c.
- * 3) Bot mid-round orders (`strike_shield_enabled === 1`):
- *    - Blocks premature orderbook SL when Spot still leads the Target by a strong cushion (>= 1.35x ATR and >= 0.08%*atrScale).
+ *      if Spot actually reverses across the Target by >= 0.30x ATR while > 0.30m remain, Bid >= 15c, and position is not winning.
+ * 2) Manual orders (`pos.external === true`):
+ *    - `hold_settlement`: NEVER trigger automatic SL, BE, or TRAIL (holds to 100c settlement or manual TP Maker).
+ *    - `target_break` (default): ALSO holds through up to 0.20x ATR micro-noise around the Target.
  */
 export function evaluateStrikeShieldDecision(params: {
-  pos: Pick<OpenPosition, "side" | "external" | "is_endgame">;
+  pos: Pick<OpenPosition, "side" | "external" | "is_endgame"> & { entry_cents?: number };
   trigger: "TP" | "TRAIL" | "BE" | "SL" | null;
   cfg: Pick<BotConfig, "manual_pos_sl_mode" | "strike_shield_enabled">;
   spotCtx: SpotStrikeContext | null | undefined;
   minutesLeft: number;
   currentBid: number;
+  ticker?: string;
   nowMs?: number;
 }): {
   overrideTrigger: "TP" | "TRAIL" | "BE" | "SL" | null;
@@ -244,10 +248,12 @@ export function evaluateStrikeShieldDecision(params: {
   shieldReason?: string;
 } {
   const nowMs = params.nowMs ?? Date.now();
-  const { pos, cfg, spotCtx, minutesLeft, currentBid } = params;
+  const { pos, cfg, spotCtx, minutesLeft, currentBid, ticker } = params;
   const trigger = params.trigger;
+  const tickerMatches = !ticker || !spotCtx?.ticker || spotCtx.ticker === ticker;
   const hasFreshSpot =
     Boolean(spotCtx) &&
+    tickerMatches &&
     spotCtx!.spotPrice > 0 &&
     spotCtx!.targetPrice != null &&
     spotCtx!.targetPrice > 0 &&
@@ -256,7 +262,6 @@ export function evaluateStrikeShieldDecision(params: {
 
   let signedWinDistUsd: number | null = null;
   let cushionAtr = 0;
-  let distPct = 0;
   let atrScale = 1.0;
 
   if (hasFreshSpot && spotCtx) {
@@ -267,12 +272,36 @@ export function evaluateStrikeShieldDecision(params: {
     const effAtrPct = Math.max(spotCtx.atrPct || 0, 0.025 * atrScale);
     const atrUsd = (effAtrPct / 100) * spotCtx.spotPrice;
     cushionAtr = atrUsd > 0 ? signedWinDistUsd / atrUsd : 0;
-    distPct = ( signedWinDistUsd / spotCtx.targetPrice! ) * 100;
+  }
+
+  const isWinningTarget =
+    hasFreshSpot &&
+    signedWinDistUsd !== null &&
+    (pos.side === "yes" ? signedWinDistUsd >= 0 : signedWinDistUsd > 0);
+  const entryCents = Number(pos.entry_cents);
+  const isWinningPosition = Number.isFinite(entryCents) && entryCents > 0 && currentBid >= entryCents;
+
+  // 0. UNIVERSAL HARD RULES: NEVER activate Stop Loss if winning the position OR winning the Target!
+  if (trigger === "SL" && isWinningPosition) {
+    return {
+      overrideTrigger: null,
+      shielded: true,
+      shieldReason: `Posición en ganancia (Bid ${currentBid}¢ >= entrada ${Math.trunc(entryCents)}¢): Stop Loss bloqueado.`,
+    };
+  }
+  if (trigger === "SL" && isWinningTarget) {
+    return {
+      overrideTrigger: null,
+      shielded: true,
+      shieldReason: `Ganando el Target (Spot a favor +${Math.max(0, cushionAtr).toFixed(2)}x ATR sobre Strike): Stop Loss bloqueado.`,
+    };
   }
 
   // 1. Endgame Harvester positions (tp=0, sl=0): hold to 100c unless Spot truly breaches Target against us!
   if (pos.is_endgame) {
     if (
+      !isWinningTarget &&
+      !isWinningPosition &&
       hasFreshSpot &&
       cushionAtr <= -0.30 &&
       minutesLeft > 0.30 &&
@@ -303,28 +332,17 @@ export function evaluateStrikeShieldDecision(params: {
       }
       return { overrideTrigger: trigger, shielded: false };
     }
-      if (manualMode === "target_break" && trigger === "SL") {
-        // Hold manual position whenever live Spot confirms we are still on the winning side of Target (within 0.20x ATR noise)!
-        if (hasFreshSpot && cushionAtr >= -0.20) {
-          return {
-            overrideTrigger: null,
-            shielded: true,
-            shieldReason: `Orden manual protegida: Spot sigue a favor del Target (${cushionAtr >= 0 ? "+" : ""}${cushionAtr.toFixed(1)}x ATR); falso SL en libro ignorado.`,
-          };
-        }
+    if (manualMode === "target_break" && trigger === "SL") {
+      // Extra 0.20x ATR micro-noise buffer around Target for manual orders in target_break mode
+      if (hasFreshSpot && cushionAtr >= -0.20) {
+        return {
+          overrideTrigger: null,
+          shielded: true,
+          shieldReason: `Orden manual protegida: Spot sigue en zona del Target (${cushionAtr >= 0 ? "+" : ""}${cushionAtr.toFixed(2)}x ATR); falso SL en libro ignorado.`,
+        };
       }
-    return { overrideTrigger: trigger, shielded: false };
-  }
-
-  // 3. Autonomous Bot positions: Strike Cushion Shield against thin-book SL wicks while strongly winning Target
-  if (trigger === "SL" && Number(cfg.strike_shield_enabled ?? 1) === 1 && hasFreshSpot && minutesLeft > 0.35) {
-    if (cushionAtr >= 1.35 && distPct >= 0.08 * atrScale) {
-      return {
-        overrideTrigger: null,
-        shielded: true,
-        shieldReason: `Escudo de Target activo (+${cushionAtr.toFixed(1)}x ATR a favor sobre el Strike): SL por caída del libro bloqueado.`,
-      };
     }
+    return { overrideTrigger: trigger, shielded: false };
   }
 
   return { overrideTrigger: trigger, shielded: false };
@@ -626,6 +644,8 @@ export class TradingBot {
   lastMarketData: any = {};
   quotesByTicker: Record<string, TickerQuoteSnapshot> = {};
   spotContextBySeries = new Map<string, SpotStrikeContext>();
+  spotContextByTicker = new Map<string, SpotStrikeContext>();
+  private marketTargetByTicker = new Map<string, { targetPrice: number | null; yesIsAbove: boolean | null }>();
   openPositions: Record<string, OpenPosition> = {};
   private settledOrClosedTickers = new Map<string, number>();
   private recentlyExitedTickers = new Map<string, number>();
@@ -2275,49 +2295,17 @@ export class TradingBot {
       });
     }
 
-    // Ensure fresh Spot-vs-Target context is available for any open position (manual, Endgame, or Strike Shield)
+    // Ensure fresh Spot-vs-Target context is available for every open position (exact per-ticker Target!)
     const nowSpotCheck = Date.now();
     const staleSpotTickers = posTickers.filter((tk) => {
       const sKey = seriesFromMarketTicker(tk);
       if (!sKey) return false;
-      const ctx = this.spotContextBySeries.get(sKey);
-      return !ctx || nowSpotCheck - ctx.updatedMs > 12_000;
+      const ctx = this.spotContextByTicker.get(tk) || this.spotContextBySeries.get(sKey);
+      return !ctx || ctx.ticker !== tk || nowSpotCheck - ctx.updatedMs > 4_000;
     });
     if (staleSpotTickers.length > 0) {
       await mapWithConcurrency(staleSpotTickers, 2, async (tk) => {
-        try {
-          const sKey = seriesFromMarketTicker(tk);
-          if (!sKey) return;
-          const mktObj = (await this.getActiveMarketFast(client, sKey, false)) || (await client.getMarket(tk))?.market;
-          const tPrice = mktObj ? extractTargetPrice(mktObj) : null;
-          const yAbove = mktObj ? marketYesIsAbove(mktObj) : null;
-          if (!tPrice || yAbove === null) return;
-          const anLight = await analyzeMarket({
-            series_ticker: sKey,
-            ticker: tk,
-            cfg,
-            target_price: tPrice,
-            yes_is_above: yAbove,
-            minutes_left: 5,
-            yes_ask: null,
-            no_ask: null,
-            yes_bid: null,
-            no_bid: null,
-            balance_usd: this.lastBalance,
-            remaining_daily_usd: 1_000_000,
-            skip_ai: true,
-          });
-          if (Number(anLight?.price) > 0) {
-            this.spotContextBySeries.set(sKey, {
-              spotPrice: Number(anLight.price),
-              targetPrice: tPrice,
-              yesIsAbove: yAbove,
-              atrPct: Number(anLight.atr_pct ?? 0.08),
-              atrScale: getKalshi15mSeriesInfo(sKey).atrScale || 1.0,
-              updatedMs: Date.now(),
-            });
-          }
-        } catch {}
+        await this.refreshSpotContextForTicker(client, cfg, tk);
       });
     }
 
@@ -2684,7 +2672,8 @@ export class TradingBot {
         skip_ai: !primaryCanEnterPre,
       });
       if (primaryAnalysis && Number(primaryAnalysis.price) > 0) {
-        this.spotContextBySeries.set(primarySeries, {
+        this.setSpotContext(primarySeries, ticker, {
+          ticker,
           spotPrice: Number(primaryAnalysis.price),
           targetPrice,
           yesIsAbove: marketYesIsAbove(market),
@@ -2987,7 +2976,8 @@ export class TradingBot {
           skip_ai: true,
         });
         if (Number(an?.price) > 0) {
-          this.spotContextBySeries.set(sCode, {
+          this.setSpotContext(sCode, tk, {
+            ticker: tk,
             spotPrice: Number(an.price),
             targetPrice: tPriceCand,
             yesIsAbove: yAboveCand,
@@ -3676,6 +3666,86 @@ export class TradingBot {
     }
   }
 
+  private setSpotContext(seriesKey: string, ticker: string, ctx: SpotStrikeContext): void {
+    const entry: SpotStrikeContext = { ...ctx, ticker };
+    if (seriesKey) {
+      this.spotContextBySeries.set(seriesKey, entry);
+    }
+    if (ticker) {
+      this.spotContextByTicker.set(ticker, entry);
+      if (ctx.targetPrice != null && ctx.targetPrice > 0 && ctx.yesIsAbove !== null) {
+        this.marketTargetByTicker.set(ticker, { targetPrice: ctx.targetPrice, yesIsAbove: ctx.yesIsAbove });
+      }
+      if (this.spotContextByTicker.size > 200) {
+        const oldestKey = this.spotContextByTicker.keys().next().value;
+        if (oldestKey) this.spotContextByTicker.delete(oldestKey);
+      }
+      if (this.marketTargetByTicker.size > 200) {
+        const oldestKey = this.marketTargetByTicker.keys().next().value;
+        if (oldestKey) this.marketTargetByTicker.delete(oldestKey);
+      }
+    }
+  }
+
+  private async refreshSpotContextForTicker(
+    client: KalshiClient,
+    cfg: BotConfig,
+    tk: string
+  ): Promise<SpotStrikeContext | null> {
+    try {
+      const sKey = seriesFromMarketTicker(tk);
+      if (!sKey) return null;
+      let targetInfo = this.marketTargetByTicker.get(tk);
+      if (!targetInfo || !targetInfo.targetPrice || targetInfo.yesIsAbove === null) {
+        const cachedSeriesMkt = this.activeMarketsBySeries.get(sKey)?.market;
+        let mktObj = cachedSeriesMkt && cachedSeriesMkt.ticker === tk ? cachedSeriesMkt : null;
+        if (!mktObj && typeof (client as any).getMarket === "function") {
+          mktObj = (await client.getMarket(tk).catch(() => null))?.market || null;
+        }
+        if (!mktObj && typeof (client as any).getOpenMarkets === "function") {
+          const activeMkt = await this.getActiveMarketFast(client, sKey, false).catch(() => null);
+          if (activeMkt && activeMkt.ticker === tk) mktObj = activeMkt;
+        }
+        const tPrice = mktObj ? extractTargetPrice(mktObj) : null;
+        const yAbove = mktObj ? marketYesIsAbove(mktObj) : null;
+        if (tPrice && yAbove !== null) {
+          targetInfo = { targetPrice: tPrice, yesIsAbove: yAbove };
+          this.marketTargetByTicker.set(tk, targetInfo);
+        }
+      }
+      if (!targetInfo || !targetInfo.targetPrice || targetInfo.yesIsAbove === null) return null;
+      const anLight = await analyzeMarket({
+        series_ticker: sKey,
+        ticker: tk,
+        cfg,
+        target_price: targetInfo.targetPrice,
+        yes_is_above: targetInfo.yesIsAbove,
+        minutes_left: 5,
+        yes_ask: null,
+        no_ask: null,
+        yes_bid: null,
+        no_bid: null,
+        balance_usd: this.lastBalance,
+        remaining_daily_usd: 1_000_000,
+        skip_ai: true,
+      });
+      if (Number(anLight?.price) > 0) {
+        const ctx: SpotStrikeContext = {
+          ticker: tk,
+          spotPrice: Number(anLight.price),
+          targetPrice: targetInfo.targetPrice,
+          yesIsAbove: targetInfo.yesIsAbove,
+          atrPct: Number(anLight.atr_pct ?? 0.08),
+          atrScale: getKalshi15mSeriesInfo(sKey).atrScale || 1.0,
+          updatedMs: Date.now(),
+        };
+        this.setSpotContext(sKey, tk, ctx);
+        return ctx;
+      }
+    } catch {}
+    return null;
+  }
+
   private async checkTpSl(
     client: KalshiClient,
     cfg: BotConfig,
@@ -3862,13 +3932,30 @@ export class TradingBot {
     }
 
     const seriesKeyForShield = seriesFromMarketTicker(ticker);
+    let spotCtxForShield: SpotStrikeContext | null =
+      this.spotContextByTicker.get(ticker) ||
+      (seriesKeyForShield ? this.spotContextBySeries.get(seriesKeyForShield) || null : null);
+    // CRITICAL PRE-SL VERIFICATION: before any Stop Loss can ever fire, ensure we have a fresh
+    // Spot-vs-Target reading (< 3.5s old) for THIS exact contract ticker so we NEVER fire SL while winning Target!
+    if (
+      (protEval.trigger === "SL" || pos.is_endgame) &&
+      (!spotCtxForShield ||
+        (spotCtxForShield.ticker && spotCtxForShield.ticker !== ticker) ||
+        Date.now() - spotCtxForShield.updatedMs > 3_500)
+    ) {
+      const refreshedCtx = await this.refreshSpotContextForTicker(client, cfg, ticker);
+      if (refreshedCtx) {
+        spotCtxForShield = refreshedCtx;
+      }
+    }
     const shieldEval = evaluateStrikeShieldDecision({
       pos,
       trigger: protEval.trigger,
       cfg,
-      spotCtx: seriesKeyForShield ? this.spotContextBySeries.get(seriesKeyForShield) : null,
+      spotCtx: spotCtxForShield,
       minutesLeft: mLeftCur,
       currentBid,
+      ticker,
     });
     if (shieldEval.shielded && shieldEval.shieldReason && protEval.trigger === "SL") {
       if (nowTs - (pos._last_shield_log_ts || 0) >= 25) {
