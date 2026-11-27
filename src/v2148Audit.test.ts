@@ -2301,7 +2301,29 @@ test("v2.166 Web Suite: 3-Bucket Origin Attribution + $2,000 Scale Meter, 60s TW
     }),
     null
   );
+
+  // 3) Guardrail: Every inline <script> block in templates/index.html MUST parse with zero JavaScript SyntaxErrors!
+  const fsMod = await import("fs");
+  const vmMod = await import("vm");
+  const rawHtml = fsMod.readFileSync("templates/index.html", "utf8");
+  const scriptRegex = /<script(?![^>]*src=)[^>]*>([\s\S]*?)<\/script>/gi;
+  let match: RegExpExecArray | null;
+  let inlineCount = 0;
+  while ((match = scriptRegex.exec(rawHtml)) !== null) {
+    inlineCount++;
+    const sanitizedJs = match[1]
+      .replace(/\{%[\s\S]*?%\}/g, "")
+      .replace(/\{\{[\s\S]*?\}\}/g, "null");
+    assert.doesNotThrow(
+      () => new vmMod.Script(sanitizedJs, { filename: `templates/index.html#script-${inlineCount}` }),
+      `Inline <script> #${inlineCount} in templates/index.html must have zero JS SyntaxErrors`
+    );
+  }
+  assert.ok(inlineCount >= 1);
+  assert.ok(rawHtml.includes("function updateCredentialsUi("), "updateCredentialsUi must be intact");
+  assert.ok(rawHtml.includes("function renderOpenPositions("), "renderOpenPositions must be intact");
 });
+
 
 
 

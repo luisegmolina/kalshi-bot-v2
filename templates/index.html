@@ -8028,6 +8028,382 @@
       const demoPemTa = document.getElementById("cfg_demo_private_key_pem");
       if (demoPemTa) {
         demoPemTa.placeholder = demoOk
+          ? tr("Clave DEMO cifrada ya guardada — pega otra solo si deseas reemplazarla", "Encrypted DEMO key already saved — paste a new one only to replace it")
+          : "-----BEGIN RSA PRIVATE KEY----- ...";
+      }
+      document.getElementById("btnClearDemoKeys")?.classList.toggle("hidden", !demoOk);
+      document.getElementById("btnActivateDemoNow")?.classList.toggle("hidden", activeMode === "demo");
+      const cardDemo = document.getElementById("cardApiDemo");
+      if (cardDemo) {
+        cardDemo.className = "rounded-xl bg-[#090E1A] border p-4 space-y-3 " + (activeMode === "demo" ? "border-sky-400/55" : "border-white/10");
+      }
+
+      // Update LIVE card badge & controls
+      const liveOk = Boolean(c.live_configured);
+      const liveBadge = document.getElementById("liveKeyStatusBadge");
+      if (liveBadge) {
+        liveBadge.textContent = liveOk
+          ? `${tr("✓ Guardada", "✓ Saved")}${c.live_key_masked ? " · " + c.live_key_masked : ""}`
+          : tr("Sin configurar", "Not configured");
+        liveBadge.className =
+          "px-2 py-0.5 rounded-md font-mono text-[10px] font-bold border " +
+          (liveOk
+            ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+            : "bg-white/[0.04] border-white/15 text-slate-400");
+      }
+      const liveIdInp = document.getElementById("cfg_live_api_key_id");
+      if (liveIdInp && document.activeElement !== liveIdInp && c.live_api_key_id !== undefined && !liveIdInp.value) {
+        liveIdInp.value = c.live_api_key_id || "";
+      }
+      const livePemTa = document.getElementById("cfg_live_private_key_pem");
+      if (livePemTa) {
+        livePemTa.placeholder = liveOk
+          ? tr("Clave LIVE cifrada ya guardada — pega otra solo si deseas reemplazarla", "Encrypted LIVE key already saved — paste a new one only to replace it")
+          : "-----BEGIN RSA PRIVATE KEY----- ...";
+      }
+      document.getElementById("btnClearLiveKeys")?.classList.toggle("hidden", !liveOk);
+      document.getElementById("btnActivateLiveNow")?.classList.toggle("hidden", activeMode === "live");
+      const cardLive = document.getElementById("cardApiLive");
+      if (cardLive) {
+        cardLive.className = "rounded-xl bg-[#090E1A] border p-4 space-y-3 " + (activeMode === "live" ? "border-amber-400/60" : "border-white/10");
+      }
+
+      // Sync API Banner visibility and tailored message
+      const apiBanner = document.getElementById("apiBanner");
+      const apiBannerMsg = document.getElementById("apiBannerMsg");
+      if (apiBannerMsg) {
+        apiBannerMsg.textContent =
+          activeMode === "live"
+            ? tr(
+                "Conecta tu API Key ID y Clave Privada PEM de LIVE (Dinero Real) en Configuración & API para operar en vivo.",
+                "Connect your LIVE (Real Money) Kalshi API Key ID and Private PEM Key in Settings & API to trade live."
+              )
+            : tr(
+                "Conecta tu API Key ID y Clave Privada PEM de Kalshi (Demo o Live) para habilitar ejecución automática y órdenes en vivo.",
+                "Connect your Kalshi API Key ID and Private PEM Key (Demo or Live) to enable auto-trading and live orders."
+              );
+      }
+      if (apiBanner) {
+        apiBanner.classList.toggle("hidden", STATE.view === "config" || Boolean(STATE.hasApiKeys));
+      }
+    }
+
+    function onCfgModeSelectChange() {
+      const sel = document.getElementById("cfg_mode")?.value || "demo";
+      const totpWrap = document.getElementById("cfgTotpLiveWrap");
+      if (totpWrap) {
+        totpWrap.classList.toggle("hidden", !(STATE.totpEnabled && STATE.mode !== "live" && sel === "live"));
+      }
+    }
+
+    function openMode2faModal() {
+      const m = document.getElementById("modeSwitch2faModal");
+      const inp = document.getElementById("modalLiveTotpInput");
+      if (!m) return;
+      if (inp) inp.value = "";
+      m.classList.remove("hidden");
+      m.classList.add("flex");
+      setTimeout(() => inp?.focus(), 40);
+    }
+
+    function closeMode2faModal() {
+      const m = document.getElementById("modeSwitch2faModal");
+      if (!m) return;
+      m.classList.add("hidden");
+      m.classList.remove("flex");
+    }
+
+    async function submitMode2faModal() {
+      const code = String(document.getElementById("modalLiveTotpInput")?.value || "").trim();
+      if (!/^\d{6}$/.test(code)) {
+        showToast(tr("Ingresa los 6 dígitos de tu app Authenticator.", "Enter the 6-digit code from your Authenticator app."), "warn");
+        return;
+      }
+      await quickSwitchEnvironment("live", code);
+    }
+
+    function onHeaderModePillClick() {
+      const nextMode = STATE.mode === "live" ? "demo" : "live";
+      quickSwitchEnvironment(nextMode);
+    }
+
+    async function quickSwitchEnvironment(targetMode, totpCode = "") {
+      const next = String(targetMode || "").toLowerCase() === "live" ? "live" : "demo";
+      const creds = STATE.credentials || {};
+      const isConfigured = next === "live" ? Boolean(creds.live_configured) : Boolean(creds.demo_configured);
+
+      if (!isConfigured) {
+        switchView("config");
+        const focusEl = document.getElementById(next === "live" ? "cfg_live_api_key_id" : "cfg_demo_api_key_id");
+        setTimeout(() => focusEl?.focus(), 60);
+        showToast(
+          next === "live"
+            ? tr("Configura primero tu API de LIVE (Dinero Real) aquí; quedará guardada junto a tu API DEMO.", "Configure your LIVE (Real Money) API here first; it will stay saved alongside your DEMO API.")
+            : tr("Configura primero tu API de DEMO aquí; quedará guardada junto a tu API LIVE.", "Configure your DEMO API here first; it will stay saved alongside your LIVE API."),
+          "info"
+        );
+        return;
+      }
+
+      if (next === "live" && STATE.mode !== "live" && STATE.totpEnabled && !totpCode) {
+        const inlineCode = String(document.getElementById("cfg_totp_code_live")?.value || "").trim();
+        if (/^\d{6}$/.test(inlineCode)) {
+          totpCode = inlineCode;
+        } else {
+          openMode2faModal();
+          return;
+        }
+      }
+
+      try {
+        const r = await fetch("/api/mode/switch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: next, totp_code: totpCode || undefined }),
+        });
+        const j = await r.json();
+        if (!j.ok) {
+          if (j.needs_keys) {
+            switchView("config");
+            showToast(j.error || tr("Configura las claves de este entorno primero.", "Configure keys for this environment first."), "warn");
+            return;
+          }
+          if (j.needs_totp && !totpCode) {
+            openMode2faModal();
+            return;
+          }
+          showToast(j.error || tr("No se pudo cambiar el entorno.", "Could not switch environment."), "err");
+          return;
+        }
+        closeMode2faModal();
+        updateCredentialsUi(j.credentials, j.has_api_keys);
+        if (j.balance != null) {
+          document.getElementById("hdrBalance").textContent = "$" + Number(j.balance).toFixed(2);
+        } else {
+          document.getElementById("hdrBalance").textContent = "--";
+        }
+        showToast(
+          next === "live"
+            ? tr("Entorno cambiado a LIVE (Dinero Real). Tu API DEMO sigue guardada.", "Switched to LIVE (Real Money). Your DEMO API remains saved.")
+            : tr("Entorno cambiado a DEMO (Práctica). Tu API LIVE sigue guardada.", "Switched to DEMO (Practice). Your LIVE API remains saved."),
+          "ok"
+        );
+        pollCopilot(true);
+        pollLive();
+        if (STATE.view === "analytics") loadAnalytics();
+      } catch {
+        showToast(tr("Error de red cambiando de entorno.", "Network error switching environment."), "err");
+      }
+    }
+
+    async function clearSavedApiKeys(targetMode, btn) {
+      const m = targetMode === "live" ? "live" : "demo";
+      if (btn && btn.dataset.armed !== "1") {
+        btn.dataset.armed = "1";
+        const orig = btn.textContent;
+        btn.dataset.origLabel = orig;
+        btn.textContent = tr("¿Confirmar?", "Confirm?");
+        btn.className = "px-2.5 py-1 rounded bg-rose-600 text-white text-[11px] font-bold cursor-pointer";
+        setTimeout(() => {
+          if (btn && btn.dataset.armed === "1") {
+            btn.dataset.armed = "0";
+            btn.textContent = btn.dataset.origLabel || orig;
+            btn.className = "px-2.5 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-[11px] font-semibold cursor-pointer";
+          }
+        }, 4000);
+        return;
+      }
+      if (btn) btn.dataset.armed = "0";
+      const totpCode = m === "live" && STATE.totpEnabled
+        ? String(document.getElementById("cfg_totp_code_live")?.value || "").trim()
+        : "";
+      try {
+        const r = await fetch("/api/api-keys/clear", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ target_mode: m, totp_code: totpCode || undefined }),
+        });
+        const j = await r.json();
+        if (!j.ok) {
+          if (j.needs_totp) {
+            document.getElementById("cfgTotpLiveWrap")?.classList.remove("hidden");
+            document.getElementById("cfg_totp_code_live")?.focus();
+          }
+          showToast(j.error || tr("No se pudieron borrar las claves.", "Could not clear keys."), "err");
+          return;
+        }
+        if (m === "live") {
+          const i = document.getElementById("cfg_live_api_key_id");
+          const p = document.getElementById("cfg_live_private_key_pem");
+          if (i) i.value = "";
+          if (p) p.value = "";
+        } else {
+          const i = document.getElementById("cfg_demo_api_key_id");
+          const p = document.getElementById("cfg_demo_private_key_pem");
+          if (i) i.value = "";
+          if (p) p.value = "";
+        }
+        updateCredentialsUi(j.credentials, j.has_api_keys);
+        showToast(
+          tr(`Credenciales ${m.toUpperCase()} eliminadas (el otro entorno sigue intacto).`, `${m.toUpperCase()} credentials cleared (the other environment remains intact).`),
+          "info"
+        );
+        pollLive();
+      } catch {
+        showToast(tr("Error de red eliminando credenciales.", "Network error clearing credentials."), "err");
+      }
+    }
+
+    async function testKalshiConnection(targetMode) {
+      const m = String(targetMode || document.getElementById("cfg_mode")?.value || STATE.mode || "demo").toLowerCase() === "live" ? "live" : "demo";
+      const isLive = m === "live";
+      const btn = document.getElementById(isLive ? "btnTestConnLive" : "btnTestConnDemo");
+      const box = document.getElementById(isLive ? "connTestResultLive" : "connTestResultDemo");
+      const keyInput = document.getElementById(isLive ? "cfg_live_api_key_id" : "cfg_demo_api_key_id");
+      const pemInput = document.getElementById(isLive ? "cfg_live_private_key_pem" : "cfg_demo_private_key_pem");
+
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = tr("Probando...", "Testing...");
+      }
+      const t0 = performance.now();
+      try {
+        const r = await fetch("/api/test-connection", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            mode: m,
+            api_key_id: keyInput?.value || "",
+            private_key_pem: pemInput?.value || "",
+            save_if_valid: true,
+          }),
+        });
+        const j = await r.json();
+        const ms = Math.round(performance.now() - t0);
+        if (j.ok) {
+          if (pemInput) pemInput.value = "";
+          if (j.credentials) updateCredentialsUi(j.credentials, j.has_api_keys);
+          const savedTag = j.saved ? tr(" · Guardada permanentemente ✓", " · Saved permanently ✓") : tr(" · Guardada ✓", " · Saved ✓");
+          setInlineNotice(
+            box,
+            "ok",
+            tr(
+              `Conexión ${m.toUpperCase()} exitosa · Saldo: $${Number(j.balance || 0).toFixed(2)} · ${ms}ms${savedTag}`,
+              `${m.toUpperCase()} connection succeeded · Balance: $${Number(j.balance || 0).toFixed(2)} · ${ms}ms${savedTag}`
+            )
+          );
+          showToast(
+            tr(`API ${m.toUpperCase()} verificada y guardada ($${Number(j.balance || 0).toFixed(2)}).`, `${m.toUpperCase()} API verified and saved ($${Number(j.balance || 0).toFixed(2)}).`),
+            "ok"
+          );
+        } else {
+          setInlineNotice(box, "err", j.error || tr("Conexión rechazada", "Connection rejected"));
+        }
+      } catch {
+        setInlineNotice(box, "err", tr("Error de red probando conexión.", "Network error testing connection."));
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = isLive ? tr("Probar y Guardar LIVE", "Test & Save LIVE") : tr("Probar y Guardar DEMO", "Test & Save DEMO");
+        }
+      }
+    }
+
+    // ================= LIVE POLLING (DEDUPED) =================
+
+    function applyHudSpacerHeight(rawH) {
+      const sp = document.getElementById("stickyHudSpacer");
+      if (!sp) return;
+      const h = Math.max(76, Math.round(Number(rawH) || 86));
+      if (Math.abs(h - (STATE.lastHudHeight || 0)) < 1) return;
+      STATE.lastHudHeight = h;
+      sp.style.height = h + "px";
+      document.documentElement.style.setProperty("--hud-offset", (h + 14) + "px");
+    }
+
+    function syncFixedHudSpacer() {
+      if (STATE.hudSpacerRaf) return;
+      STATE.hudSpacerRaf = requestAnimationFrame(() => {
+        STATE.hudSpacerRaf = 0;
+        const hud = document.getElementById("stickyTelemetryHud");
+        if (!hud) return;
+        applyHudSpacerHeight(hud.offsetHeight || 86);
+      });
+    }
+
+    function onStickyPosChipClick(seriesTicker, ev) {
+      if (ev && ev.target && ev.target.closest("button[data-close-chip]")) return;
+      if (seriesTicker && seriesTicker !== STATE.series) {
+        switchSeries(seriesTicker);
+      }
+    }
+
+    function quickCloseStickyPosition(ticker, btn, ev) {
+      if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
+      if (btn && btn.dataset.armed !== "1") {
+        btn.dataset.armed = "1";
+        btn.textContent = tr("¿Cerrar?", "Close?");
+        btn.className = "ml-0.5 px-1.5 py-0.5 rounded bg-rose-600 text-white font-mono text-[9px] font-bold cursor-pointer shrink-0";
+        setTimeout(() => {
+          if (btn && btn.dataset.armed === "1") {
+            btn.dataset.armed = "0";
+            btn.textContent = "✕";
+            btn.className = "ml-0.5 px-1.5 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-rose-300 font-mono text-[9px] font-bold cursor-pointer shrink-0";
+          }
+        }, 3500);
+        return;
+      }
+      if (btn) {
+        btn.dataset.armed = "0";
+        btn.disabled = true;
+        btn.textContent = "...";
+      }
+      closePosition(ticker);
+    }
+
+    function renderOpenPositions(positions, md) {
+      const box = document.getElementById("openPositionsList");
+      const stickyStripEl = document.getElementById("stickyPositionsStrip");
+      const stickyCardsEl = document.getElementById("stickyPosCards");
+      document.getElementById("openPosCountBadge").textContent = String(positions.length);
+      document.getElementById("navPosCount").textContent = String(positions.length);
+      const stickyCntEl = document.getElementById("hdrStickyPosCount");
+      const stickyUpnlEl = document.getElementById("hdrStickyUpnl");
+      const stickyPillEl = document.getElementById("hdrOpenPosPill");
+      if (stickyCntEl) stickyCntEl.textContent = String(positions.length);
+      const closeAllBtn = document.getElementById("btnCloseAllPos");
+      if (closeAllBtn) closeAllBtn.classList.toggle("hidden", positions.length === 0);
+
+      const quoteSrc = (md && md.ticker) ? md : (STATE.copilot?.ticker ? STATE.copilot : md);
+      const resolveCurBid = (p) => {
+        const qMap = STATE.copilot?.quotes_by_ticker || STATE.live?.quotes_by_ticker || {};
+        const perTk = qMap[p.ticker];
+        return perTk
+          ? (p.side === "yes" ? perTk.yes_bid : perTk.no_bid)
+          : (quoteSrc?.ticker === p.ticker ? (p.side === "yes" ? quoteSrc.yes_bid : quoteSrc.no_bid) : null);
+      };
+
+      // Compute aggregate live unrealized PnL for the always-visible sticky bar
+      if (stickyUpnlEl) {
+        if (!positions.length) {
+          stickyUpnlEl.textContent = "$0.00";
+          stickyUpnlEl.className = "text-slate-400";
+          if (stickyPillEl) stickyPillEl.className = "inline-flex items-center gap-1.5 px-2 py-0.5 rounded border bg-white/[0.03] hover:bg-white/[0.07] border-white/[0.09] cursor-pointer transition-colors";
+        } else {
+          let sumUpnl = 0;
+          let anyQuoted = false;
+          for (const p of positions) {
+            const curB = resolveCurBid(p);
+            if (curB != null) {
+              anyQuoted = true;
+              sumUpnl += ((curB - p.entry_cents) * p.contracts) / 100;
+            }
+          }
+          if (!anyQuoted) {
+            stickyUpnlEl.textContent = "--";
+            stickyUpnlEl.className = "text-slate-400";
+          } else {
+            stickyUpnlEl.textContent = `${sumUpnl >= 0 ? "+" : "-"}$${Math.abs(sumUpnl).toFixed(2)}`;
             stickyUpnlEl.className = sumUpnl > 0.004 ? "text-emerald-400 font-bold" : sumUpnl < -0.004 ? "text-rose-400 font-bold" : "text-slate-300 font-bold";
             if (stickyPillEl) {
               stickyPillEl.className =
