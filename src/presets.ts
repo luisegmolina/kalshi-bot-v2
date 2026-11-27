@@ -1428,3 +1428,101 @@ export function calcExitProtectionLevels(tpCents: number): {
   const trailFloor = trailEnabled ? Math.max(beFloor + 4, Math.round(tp * 0.55)) : 0;
   return { enabled: true, beArm, beFloor, trailEnabled, trailArm, trailFloor };
 }
+
+/**
+ * Perfil Institucional Exclusivo Admin: "config personal" (~$5,500 Banca -> Meta ~$400 USD/día)
+ * - Activa únicamente la canasta institucional de 12 mercados Élite profundos (Shard #2 Cripto BTC/ETH + Shard #0 FX/Índices/Materias/Tasas)
+ *   desmarcando todas las altcoins pequeñas y mercados con contango/huecos (NEAR, DOGE, XRP, SOL, BNB, ADA, BCH, TON, ZEC, NATGAS).
+ * - Calibra escala 3.9% Kelly (0.25) con tope $240/orden, IOC + Resto Limit Maker (impacto máx 1¢),
+ *   TP +16¢ / SL -18¢ con 50% TP Maker + 50% Runner 100¢, Endgame 1:30 ON, los 5 Propulsores v2.162 ON
+ *   y los 3 Candados Diarios Obligatorios (-$250 Stop Día, Candado Dinámico +$220 al 70%, Meta +$480 Solo Cerrar).
+ */
+export const ADMIN_PERSONAL_ELITE_12_SERIES: ReadonlyArray<string> = [
+  // Cripto Profundo (Shard #2 — mantener ~45% del saldo aquí)
+  "KXBTC15M",
+  "KXETH15M",
+  // Forex Líquido (Shard #0 — mantener ~55% del saldo aquí junto con Índices/Materias/Tasas)
+  "KXAUDUSD15M",
+  "KXUSDCAD15M",
+  "KXEURUSD15M",
+  "KXGBPUSD15M",
+  // Índices EE. UU. 08:30–15:00 CT (Shard #0)
+  "KXNDQ15M",
+  "KXINX15M",
+  // Materias Primas y Bonos EE. UU. (Shard #0)
+  "KXSILVER15M",
+  "KXWTI15M",
+  "KXCOPPER15M",
+  "KX10YRRATE15M",
+];
+
+export const ADMIN_PERSONAL_CONFIG_PRESET: Partial<BotConfig> & {
+  key: "config_personal";
+  name: string;
+  target_bankroll_usd: number;
+  target_daily_usd: number;
+  shard_split_note_es: string;
+} = {
+  key: "config_personal",
+  name: "config personal",
+  target_bankroll_usd: 5500,
+  target_daily_usd: 400,
+  shard_split_note_es:
+    "Mantén tu saldo dividido 45% en Shard #2 (Cripto: BTC/ETH) y 55% en Shard #0 (Forex/Índices/Materias/Tasas) con el botón ⚖️ Equilibrar Shards Kalshi en /admin.",
+  series_ticker: "KXBTC15M",
+  strategy_mode: "ai_quant_hybrid",
+  prob_model: "ensemble",
+  ai_min_confidence: 68,
+  auto_select_profile: 0,
+  multi_series_scan: 1,
+  enabled_series: [...ADMIN_PERSONAL_ELITE_12_SERIES],
+  max_total_open_positions: 4,
+  min_minutes_left: 2.0,
+  max_minutes_left: 13.8,
+  min_edge_cents: 6,
+  max_spread_cents: 4,
+  min_price_cents: 36,
+  max_price_cents: 72,
+  tp_cents: 16,
+  sl_cents: 18,
+  scale_out_50_enabled: 1,
+  auto_endgame_harvest: 1,
+  endgame_size_mult: 1.2,
+  strike_shield_enabled: 1,
+  manual_pos_sl_mode: "target_break",
+  sizing_mode: "pct_balance",
+  order_size_pct: 3.9,
+  use_kelly: 1,
+  kelly_fraction: 0.25,
+  max_order_usd: 240,
+  order_size_usd: 200,
+  contracts_per_trade: 25,
+  liquidity_guard_mode: "maker_overflow",
+  max_book_impact_cents: 1,
+  maker_entry: 0,
+  maker_timeout_sec: 10,
+  reentry_cooldown_sec: 45,
+  poll_interval_sec: 2,
+  min_atr_pct: 0.04,
+  max_atr_pct: 0.38,
+  max_trades_per_market: 2,
+  max_daily_trades_per_series: 14,
+  dynamic_trades_by_volatility: 1,
+  trade_start_hour: 0,
+  trade_end_hour: 23,
+  auto_schedule_start: 1,
+  // 5 Propulsores v2.162 Todos Activos
+  smart_maker_first_enabled: 1,
+  btc_lead_lag_enabled: 1,
+  theta_cliff_stop_enabled: 1,
+  streak_accelerator_enabled: 1,
+  runner_smart_harvest_enabled: 1,
+  // 3 Candados Diarios Obligatorios + Escudo Macro
+  max_daily_loss_usd: 250,
+  max_daily_spend_usd: 250,
+  trailing_equity_lock_enabled: 1,
+  trailing_lock_activate_usd: 220,
+  trailing_lock_keep_pct: 70,
+  max_daily_profit_usd: 480,
+  macro_news_pause_enabled: 1,
+};

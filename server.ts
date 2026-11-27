@@ -72,7 +72,7 @@ import {
   setKalshiTelemetryHook,
 } from "./src/kalshiClient.js";
 import { runPresetsBacktest } from "./src/backtester.js";
-import { MARKET_SPECIALIZED_PROFILES, PRESETS_CFG, PRESET_KEYS } from "./src/presets.js";
+import { ADMIN_PERSONAL_CONFIG_PRESET, MARKET_SPECIALIZED_PROFILES, PRESETS_CFG, PRESET_KEYS } from "./src/presets.js";
 import {
   detectActivePresetKey,
   extractAdaptivePresetPatch,
@@ -2395,6 +2395,7 @@ app.get("/", (req, res) => {
     pay_whatsapp_url: (process.env.WHATSAPP_PAY_URL || "").trim(),
     presets_cfg: PRESETS_CFG,
     presets_json: JSON.stringify(PRESETS_CFG),
+    admin_personal_preset: user.role === "admin" ? ADMIN_PERSONAL_CONFIG_PRESET : null,
     market_profiles_cfg: MARKET_SPECIALIZED_PROFILES,
     market_profiles_json: JSON.stringify(MARKET_SPECIALIZED_PROFILES),
     capital_tiers: CAPITAL_TIERS,
@@ -2589,6 +2590,46 @@ app.post("/api/presets/apply", (req, res) => {
   );
   recordAudit(user.id, user.email, "PRESET_APPLY", key, `${preset.label} (${preset.strategy_mode} · ${preset.prob_model}, capital intacto)`, clientIp(req));
   res.json({ ok: true, preset_key: key, label: preset.label, config: sanitizeConfigForClient(getConfig(user.id)) });
+});
+
+app.post("/api/admin/apply-personal-config", (req, res) => {
+  const admin = requireAdmin(req);
+  const {
+    key: _k,
+    name,
+    target_bankroll_usd: _tb,
+    target_daily_usd: _td,
+    shard_split_note_es,
+    ...patch
+  } = ADMIN_PERSONAL_CONFIG_PRESET;
+  saveConfig(patch, admin.id);
+  COPILOT_CACHE.delete(admin.id);
+  const b = botManager.getBot(admin.id);
+  b.lastAnalysis = null;
+  b.activeMarketCache = null;
+  const updatedCfg = getConfig(admin.id);
+  b.reconcileDailyLimits(updatedCfg);
+  logEvent(
+    "INFO",
+    `👑 Perfil exclusivo Admin "${name}" activado: 12 mercados Élite (4 pos máx) · IA+Quant Ensemble (68%) · 3.9% Kelly ($240 máx) · TP +16¢/SL -18¢ (50%/50%) · 5 Propulsores ON · Candados -$250 / +$220 (70%) / Meta +$480.`,
+    admin.id
+  );
+  recordAudit(
+    admin.id,
+    admin.email,
+    "ADMIN_PERSONAL_CONFIG_APPLY",
+    name,
+    "12 mercados Élite · 3.9% Kelly ($240 máx) · Stop -$250 · Candado +$220 (70%) · Meta +$480",
+    clientIp(req)
+  );
+  res.json({
+    ok: true,
+    name,
+    shard_split_note_es,
+    trailing_lock: b.getTrailingLockSnapshot(updatedCfg),
+    streak_sizer: b.getStreakSizerSnapshot(updatedCfg, updatedCfg.series_ticker),
+    config: sanitizeConfigForClient(updatedCfg),
+  });
 });
 
 function buildAutoProfileDecisionFromAnalysis(

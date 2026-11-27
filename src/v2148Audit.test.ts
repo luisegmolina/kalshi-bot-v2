@@ -1796,5 +1796,123 @@ test("v2.162: All 5 Quant Profit Boosters & Loss Shields (Smart Maker 1.5s, BTC 
   void recordTrade;
 });
 
+test("v2.163: Admin-only 'config personal' preset enforces exact 12 Elite markets, $5.5k->$400/d parameters, and passes full validation", async () => {
+  const { ADMIN_PERSONAL_CONFIG_PRESET, ADMIN_PERSONAL_ELITE_12_SERIES } = await import("./presets.js");
+  const { validateBotConfigInput } = await import("./configValidation.js");
+  const fs = await import("fs");
+
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.name, "config personal");
+  assert.equal(ADMIN_PERSONAL_ELITE_12_SERIES.length, 12);
+  assert.deepEqual(ADMIN_PERSONAL_CONFIG_PRESET.enabled_series, [
+    "KXBTC15M",
+    "KXETH15M",
+    "KXAUDUSD15M",
+    "KXUSDCAD15M",
+    "KXEURUSD15M",
+    "KXGBPUSD15M",
+    "KXNDQ15M",
+    "KXINX15M",
+    "KXSILVER15M",
+    "KXWTI15M",
+    "KXCOPPER15M",
+    "KX10YRRATE15M",
+  ]);
+
+  // Verify zero thin altcoins / contango bleeders are included
+  for (const excluded of [
+    "KXNEAR15M",
+    "KXDOGE15M",
+    "KXXRP15M",
+    "KXSOL15M",
+    "KXBNB15M",
+    "KXADA15M",
+    "KXBCH15M",
+    "KXTON15M",
+    "KXZEC15M",
+    "KXNATGAS15M",
+  ]) {
+    assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.enabled_series!.includes(excluded), false, `${excluded} must be excluded`);
+  }
+
+  // Exact strategy, sizing, 5 boosters, and 3 daily locks
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.strategy_mode, "ai_quant_hybrid");
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.prob_model, "ensemble");
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.ai_min_confidence, 68);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.multi_series_scan, 1);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.max_total_open_positions, 4);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.min_minutes_left, 2.0);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.max_minutes_left, 13.8);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.min_edge_cents, 6);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.max_spread_cents, 4);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.tp_cents, 16);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.sl_cents, 18);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.scale_out_50_enabled, 1);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.auto_endgame_harvest, 1);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.sizing_mode, "pct_balance");
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.order_size_pct, 3.9);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.kelly_fraction, 0.25);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.max_order_usd, 240);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.liquidity_guard_mode, "maker_overflow");
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.max_book_impact_cents, 1);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.smart_maker_first_enabled, 1);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.btc_lead_lag_enabled, 1);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.theta_cliff_stop_enabled, 1);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.streak_accelerator_enabled, 1);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.runner_smart_harvest_enabled, 1);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.max_daily_loss_usd, 250);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.trailing_equity_lock_enabled, 1);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.trailing_lock_activate_usd, 220);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.trailing_lock_keep_pct, 70);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.max_daily_profit_usd, 480);
+
+  const p = ADMIN_PERSONAL_CONFIG_PRESET;
+  const valErr = validateBotConfigInput({
+    series_ticker: p.series_ticker!,
+    enabled_series: p.enabled_series,
+    strategy_mode: p.strategy_mode!,
+    min_price_cents: p.min_price_cents!,
+    max_price_cents: p.max_price_cents!,
+    min_minutes_left: p.min_minutes_left!,
+    max_minutes_left: p.max_minutes_left!,
+    contracts_per_trade: p.contracts_per_trade!,
+    poll_interval_sec: p.poll_interval_sec!,
+    max_daily_spend_usd: p.max_daily_spend_usd!,
+    max_trades_per_market: p.max_trades_per_market!,
+    kelly_fraction: p.kelly_fraction!,
+    rsi_oversold: 26,
+    rsi_overbought: 74,
+    trade_start_hour: p.trade_start_hour!,
+    trade_end_hour: p.trade_end_hour!,
+    tp_cents: p.tp_cents!,
+    sl_cents: p.sl_cents!,
+    min_edge_cents: p.min_edge_cents!,
+    max_spread_cents: p.max_spread_cents!,
+    min_atr_pct: p.min_atr_pct!,
+    max_atr_pct: p.max_atr_pct!,
+    maker_timeout_sec: p.maker_timeout_sec!,
+    reentry_cooldown_sec: p.reentry_cooldown_sec!,
+    max_daily_loss_usd: p.max_daily_loss_usd!,
+    max_daily_profit_usd: p.max_daily_profit_usd!,
+    ai_min_confidence: p.ai_min_confidence!,
+    multi_series_scan: p.multi_series_scan,
+    max_total_open_positions: p.max_total_open_positions,
+    sizing_mode: p.sizing_mode,
+    order_size_pct: p.order_size_pct,
+    order_size_usd: p.order_size_usd,
+    max_order_usd: p.max_order_usd,
+    liquidity_guard_mode: p.liquidity_guard_mode,
+    max_book_impact_cents: p.max_book_impact_cents,
+    manual_pos_sl_mode: p.manual_pos_sl_mode,
+    endgame_size_mult: p.endgame_size_mult,
+  });
+  assert.equal(valErr, null);
+
+  // Verify strict Admin-only gating in both template and server route
+  const htmlSrc = fs.readFileSync("templates/index.html", "utf8");
+  const serverSrc = fs.readFileSync("server.ts", "utf8");
+  assert.ok(htmlSrc.includes("{% if user.role == 'admin' %}\n          <!-- ADMIN-ONLY EXCLUSIVE PROFILE: \"config personal\""));
+  assert.ok(serverSrc.includes('app.post("/api/admin/apply-personal-config", (req, res) => {\n  const admin = requireAdmin(req);'));
+});
+
 
 

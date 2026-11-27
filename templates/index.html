@@ -1529,6 +1529,55 @@
         <!-- VIEW 4: CONFIGURACIÓN & API KALSHI                         -->
         <!-- ========================================================== -->
         <section id="view-config" class="view-section hidden space-y-5">
+          {% if user.role == 'admin' %}
+          <!-- ADMIN-ONLY EXCLUSIVE PROFILE: "config personal" (~$5,500 Bankroll -> ~$400/day Target) -->
+          <div id="adminPersonalConfigBanner" class="panel p-5 border-amber-400/45 bg-gradient-to-r from-[#141008] via-[#0E1322] to-[#091815] space-y-3.5">
+            <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+              <div class="space-y-1">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 font-mono text-[10px] font-extrabold uppercase tracking-wider text-amber-200">👑 Exclusivo Admin</span>
+                  <h2 class="text-sm sm:text-base font-extrabold text-white font-mono">config personal</h2>
+                  <span class="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 font-mono text-[10px] font-bold text-emerald-300">Banca ~$5,500 → Meta ~$400/día</span>
+                </div>
+                <p class="text-xs text-slate-300 leading-relaxed">
+                  Activa en 1 clic la canasta institucional de <strong class="text-emerald-300">12 mercados Élite</strong> (apaga todas las altcoins pequeñas y <code class="text-rose-300">NATGAS</code>), calibra <strong class="text-white">3.9% Kelly ($240 máx/orden)</strong>, <strong class="text-sky-300">5 Propulsores v2.162 ON</strong> y los <strong class="text-amber-200">3 Candados Diarios (-$250 / +$220 al 70% / Meta +$480)</strong> sin tocar tus llaves API.
+                </p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2 shrink-0">
+                <a href="/admin" class="px-3 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-xs font-semibold text-amber-200 transition-colors" title="Ir a /admin para usar ⚖️ Equilibrar Shards Kalshi (45% Cripto #2 / 55% Macro #0)">
+                  ⚖️ Shards 45% #2 / 55% #0
+                </a>
+                <button type="button" id="btnApplyAdminPersonalCfg" onclick="applyAdminPersonalConfigNow(this)" class="px-4 py-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#1a1102] font-extrabold text-xs transition-colors cursor-pointer">
+                  👑 Activar config personal
+                </button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2.5 text-[11px] font-mono">
+              <div class="rounded-lg bg-black/35 border border-white/[0.07] px-3 py-2 space-y-0.5">
+                <div class="text-[10px] uppercase text-emerald-300 font-bold">A. Canasta 12 Mercados Élite (4 Pos Máx)</div>
+                <div class="text-slate-200">BTC, ETH · AUD/USD, USD/CAD, EUR/USD, GBP/USD</div>
+                <div class="text-slate-400">NDQ 100, S&amp;P 500 · SILVER, WTI, COPPER, US 10Y</div>
+              </div>
+              <div class="rounded-lg bg-black/35 border border-white/[0.07] px-3 py-2 space-y-0.5">
+                <div class="text-[10px] uppercase text-sky-300 font-bold">B. Motor, Ventana y Salidas</div>
+                <div class="text-slate-200">IA + Quant Híbrido · ensemble · IA ≥ 68%</div>
+                <div class="text-slate-400">2.0–13.8m · Edge 6¢ · Spr ≤4¢ · TP +16¢/SL -18¢ (50%/50%)</div>
+              </div>
+              <div class="rounded-lg bg-black/35 border border-white/[0.07] px-3 py-2 space-y-0.5">
+                <div class="text-[10px] uppercase text-violet-300 font-bold">C. Escala USD &amp; 5 Propulsores</div>
+                <div class="text-slate-200">3.9% Saldo + Kelly (0.25) · Tope $240/orden</div>
+                <div class="text-slate-400">IOC+Maker (1¢) · Endgame ON · 5/5 Propulsores ON</div>
+              </div>
+              <div class="rounded-lg bg-black/35 border border-white/[0.07] px-3 py-2 space-y-0.5">
+                <div class="text-[10px] uppercase text-amber-300 font-bold">D. 3 Candados Diarios Sagrados</div>
+                <div class="text-slate-200">Stop Día: -$250 · Meta Día: +$480</div>
+                <div class="text-slate-400">Candado Dinámico: arma en +$220 y blinda 70%</div>
+              </div>
+            </div>
+          </div>
+          {% endif %}
+
           <form id="configForm" method="post" action="/config" class="space-y-5">
             <!-- Section 1: Dual Kalshi API Credentials (DEMO + LIVE Persisted Independently) -->
             <div class="panel p-5 space-y-4">
@@ -1746,6 +1795,9 @@
                       <p class="text-[11px] text-slate-400">Marca exactamente cuáles series de 15m de Kalshi puede escanear y operar el bot al mismo tiempo (los mercados fuera de horario bursátil entran en espera automática sin consumir cuota API).</p>
                     </div>
                     <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+                      {% if user.role == 'admin' %}
+                      <button type="button" onclick="applyAdminPersonalConfigNow(this)" class="px-2 py-1 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200 font-extrabold cursor-pointer" title="Exclusivo Admin: carga los 12 mercados Élite + parámetros completos de config personal">👑 config personal (12)</button>
+                      {% endif %}
                       <button type="button" onclick="applyMultiSeriesPreset('top8', false)" class="px-2 py-1 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-semibold cursor-pointer">Liquidez Top (8)</button>
                       <button type="button" onclick="applyMultiSeriesPreset('crypto', false)" class="px-2 py-1 rounded bg-sky-500/15 border border-sky-500/35 text-sky-300 font-semibold cursor-pointer">Cripto (12)</button>
                       <button type="button" onclick="applyMultiSeriesPreset('macro', false)" class="px-2 py-1 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300 font-semibold cursor-pointer">Materias/Índices (9)</button>
@@ -6116,6 +6168,7 @@
       const fields = [
         "series_ticker", "strategy_mode", "prob_model", "min_edge_cents", "max_spread_cents", "min_price_cents",
         "max_price_cents", "min_minutes_left", "max_minutes_left", "tp_cents", "sl_cents",
+        "manual_pos_sl_mode", "strike_shield_enabled", "auto_endgame_harvest", "endgame_size_mult",
         "contracts_per_trade", "use_kelly", "kelly_fraction", "min_atr_pct", "max_atr_pct",
         "max_trades_per_market", "max_daily_trades_per_series", "dynamic_trades_by_volatility",
         "reentry_cooldown_sec", "maker_entry", "maker_timeout_sec",
@@ -6124,16 +6177,85 @@
         "multi_series_scan", "max_total_open_positions",
         "sizing_mode", "order_size_pct", "order_size_usd", "max_order_usd",
         "liquidity_guard_mode", "max_book_impact_cents",
+        "smart_maker_first_enabled", "btc_lead_lag_enabled", "theta_cliff_stop_enabled",
+        "streak_accelerator_enabled", "runner_smart_harvest_enabled",
       ];
       for (const f of fields) {
         const el = document.getElementById("cfg_" + f);
         if (el && c[f] !== undefined && c[f] !== null) el.value = String(c[f]);
+      }
+      if (c.scale_out_50_enabled !== undefined) {
+        STATE.scaleOut50Enabled = Number(c.scale_out_50_enabled) !== 0;
+        syncScaleOut50ButtonUi();
+      }
+      if (c.trailing_lock_activate_usd !== undefined) {
+        const inAct = document.getElementById("inTrailActivateUsd");
+        if (inAct) inAct.value = String(Math.round(Number(c.trailing_lock_activate_usd)));
+      }
+      if (c.trailing_lock_keep_pct !== undefined) {
+        const inKeep = document.getElementById("inTrailKeepPct");
+        if (inKeep) inKeep.value = String(Math.round(Number(c.trailing_lock_keep_pct)));
       }
       if (Array.isArray(c.enabled_series) && c.enabled_series.length) {
         STATE.enabledSeries = c.enabled_series.slice();
         renderMultiSeriesPickers();
       }
       onSizingModeChange();
+    }
+
+    async function applyAdminPersonalConfigNow(btn) {
+      const origTxt = btn ? btn.textContent : "";
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = tr("Aplicando...", "Applying...");
+      }
+      try {
+        const r = await fetch("/api/admin/apply-personal-config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+        });
+        const j = await r.json();
+        if (!j.ok) {
+          showToast(j.error || tr("Solo el Admin puede activar config personal.", "Only Admin can activate config personal."), "err");
+          return;
+        }
+        if (j.config) {
+          STATE.series = j.config.series_ticker || "KXBTC15M";
+          STATE.strategyMode = j.config.strategy_mode;
+          STATE.probModel = j.config.prob_model;
+          STATE.autoSelectProfile = Number(j.config.auto_select_profile || 0) === 1;
+          syncFormFromConfig(j.config);
+          updateAutoProfileButtonsUi();
+          updateSeriesButtonsUi(STATE.series);
+          highlightActivePresetCard();
+          highlightActiveCapitalTier(j.config);
+          if (STATE.manualOrderUnit === "usd") {
+            setQty(25);
+          }
+          const hdrSt = document.getElementById("hdrActiveStrat");
+          if (hdrSt) hdrSt.textContent = `${j.config.strategy_mode} · ${j.config.prob_model}`;
+          const modLbl = document.getElementById("activeModelLabel");
+          if (modLbl) modLbl.textContent = j.config.prob_model;
+        }
+        if (j.trailing_lock) renderTrailingLockUi(j.trailing_lock);
+        if (j.streak_sizer) renderQuantBoostersUi(j.streak_sizer, STATE.live?.btc_lead, j.config);
+        showToast(
+          tr(
+            "👑 'config personal' activado: 12 mercados Élite (4 pos máx), 3.9% Kelly ($240 máx), 5 Propulsores ON y Candados (-$250 / +$220 70% / Meta +$480). Recuerda mantener Shards 45% #2 / 55% #0.",
+            "👑 'config personal' activated: 12 Elite markets, 3.9% Kelly ($240 cap), 5 Boosters ON & 3 Daily Locks."
+          ),
+          "ok"
+        );
+        pollLive();
+        pollCopilot(true);
+      } catch {
+        showToast(tr("Error de red activando config personal", "Network error activating config personal"), "err");
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = origTxt;
+        }
+      }
     }
 
     function collectConfigParamsFromForm() {
