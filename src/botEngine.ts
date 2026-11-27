@@ -47,7 +47,9 @@ import {
 import {
   analyzeMarket,
   atrPctCalc,
+  ENDGAME_ELITE_SERIES,
   ENDGAME_MIN_TOP3_BOOK_CONTRACTS,
+  evaluateEndgameBlockHarvest,
   fetchCandles1m,
   fetchCompositeSpotForSeries,
   isBasisProneCategory,
@@ -719,6 +721,27 @@ export interface TickerQuoteSnapshot {
   updated_ms: number;
 }
 
+export interface EndgameRadarItem {
+  series: string;
+  short_label: string;
+  ticker: string;
+  close_time: string;
+  seconds_left: number;
+  side: "yes" | "no";
+  ask_cents: number | null;
+  bid_cents: number | null;
+  spread_cents: number | null;
+  cushion_atr: number;
+  top3_depth: number;
+  net_yield_cents: number;
+  recommended_usd: number;
+  recommended_contracts: number;
+  expected_profit_usd: number;
+  status: "ready" | "warming";
+  has_open_position: boolean;
+  reason: string;
+}
+
 export class TradingBot {
   userId: number;
   running = false;
@@ -730,6 +753,9 @@ export class TradingBot {
   activeMarketCache: { series: string; ts: number; market: any; closeMs: number } | null = null;
   private activeMarketsBySeries = new Map<string, { ts: number; market: any; closeMs: number }>();
   lastMultiScan: MultiScanItem[] = [];
+  lastEndgameRadar: EndgameRadarItem[] = [];
+  private lastEndgameRadarSweepMs = 0;
+  private endgameRadarInFlight: Promise<EndgameRadarItem[]> | null = null;
   wsConnected = false;
   lastMarketInfo = "Esperando inicio del bot...";
   lastAnalysis: any = null;
@@ -1005,14 +1031,33 @@ export class TradingBot {
       deletePosition(cfg.mode, ticker, this.userId);
     } else {
       const rem = Math.max(1, Math.trunc(pos.contracts) - filledM);
+      const activateRunner = Boolean(pos.scale_out_50);
       pos.contracts = rem;
+      pos._last_bot_exit_ms = Date.now();
       delete pos.tp_order_id;
       delete pos.tp_price;
+      delete pos._tp_order_contracts;
+      pos._tp_recorded_fills = 0;
+      if (activateRunner) {
+        pos.runner_100c = true;
+        pos.scale_out_50 = false;
+        pos.be_armed = true;
+        pos.tp_cents = 0;
+        logEvent(
+          "TRADE",
+          `🏃 Toma Escalonada 50% completada en ${ticker}: ${rem}x ${side.toUpperCase()} pasan a RUNNER GRATIS -> 100¢ (Break-Even activo).`,
+          this.userId
+        );
+      }
       savePosition(cfg.mode, ticker, side, entry, rem, {
         user_id: this.userId,
+        tp_cents: pos.tp_cents,
+        sl_cents: pos.sl_cents,
         trail_armed: Boolean(pos.trail_armed),
         be_armed: Boolean(pos.be_armed),
         is_external: Boolean(pos.external),
+        runner_100c: Boolean(pos.runner_100c),
+        scale_out_50: Boolean(pos.scale_out_50),
       });
     }
     this.lastCloseTs[ticker] = Date.now() / 1000;
@@ -1799,6 +1844,524 @@ export class TradingBot {
     const latencyMs = Date.now() - t0;
     logEvent("TRADE", `CIERRE MANUAL en ${ticker}: ${filled}x ${side.toUpperCase()} @ ${execCents}¢ | PnL neto ${pnlUsd >= 0 ? "+" : ""}${pnlUsd.toFixed(2)} USD (${latencyMs}ms)`, this.userId);
     return { ok: true, filled, price_cents: execCents, pnl_usd: pnlUsd, latency_ms: latencyMs };
+  }
+
+  /**
+   * 1-Click Partial Scale-Out (`Cerrar 50%`):
+   * Sells `Math.floor(contracts * fraction)` immediately via IOC while turning the remaining half
+   * into a protected Break-Even Runner toward 100¢ settlement (`$0` exit fee).
+   */
+  async partialClosePosition(ticker: string, fraction = 0.5) {
+    const t0 = Date.now();
+    const cfg = getConfig(this.userId);
+    const client = this.getClient(cfg);
+    let pos = this.openPositions[ticker];
+    if (!pos) {
+      await this.syncExternalPositions(client, cfg, undefined, true).catch(() => {});
+      pos = this.openPositions[ticker];
+    }
+    if (!pos) {
+      return { ok: false, error: `No hay posición abierta en ${ticker}.`, latency_ms: Date.now() - t0 };
+    }
+    const totalContracts = Math.max(1, Math.trunc(pos.contracts));
+    if (totalContracts < 2) {
+      return this.flattenPosition(ticker);
+    }
+    const frac = Math.max(0.1, Math.min(0.9, Number(fraction || 0.5)));
+    const sliceContracts = Math.max(1, Math.min(totalContracts - 1, Math.floor(totalContracts * frac)));
+    const side = pos.side;
+    const entry = Math.trunc(pos.entry_cents);
+
+    // Cancel any resting TP order in parallel with reading live Top-5 book so contracts are unlocked in 1 RTT
+    const knownTpOid = pos.tp_order_id || "";
+    const [, obRes] = await Promise.allSettled([
+      knownTpOid ? client.cancelOrder(knownTpOid, { marketTicker: ticker }) : Promise.resolve(false),
+      client.getOrderbook(ticker, 5),
+    ]);
+    if (knownTpOid) {
+      delete pos.tp_order_id;
+      delete pos.tp_price;
+      delete pos._tp_order_contracts;
+      pos._tp_recorded_fills = 0;
+    }
+
+    const ob = obRes.status === "fulfilled" ? obRes.value : {};
+    const obS = KalshiClient.parseOrderbookSummary(ob, 5);
+    let rawBid = side === "yes" ? obS.yes_bid : obS.no_bid;
+    const rawAsk = side === "yes" ? obS.yes_ask : obS.no_ask;
+    if (rawBid === null && this.lastMarketData?.ticker === ticker) {
+      rawBid = side === "yes" ? this.lastMarketData.yes_bid : this.lastMarketData.no_bid;
+    }
+    if (rawBid === null || rawBid < 1) {
+      return { ok: false, error: `Sin compradores en el libro (Bid 0¢) para cerrar 50% en ${ticker}.`, latency_ms: Date.now() - t0 };
+    }
+
+    const bidCents = Math.max(1, Math.min(99, Math.trunc(rawBid)));
+    const spreadCents = rawAsk !== null ? Math.max(0, rawAsk - bidCents) : null;
+    const slipSchedule = buildExitSlippageSchedule("MANUAL", spreadCents);
+    let filled = 0;
+    let res: any = {};
+    let execCents = bidCents;
+    let unlockedAll = false;
+    let lastErr: string | null = null;
+
+    for (const slip of slipSchedule) {
+      try {
+        res = await client.sellPosition(ticker, side, sliceContracts, bidCents, slip);
+        filled = res.filled;
+        execCents = res.avg_price_cents || bidCents;
+        if (filled > 0) break;
+      } catch (e: any) {
+        const msg = e?.message || String(e);
+        if (!unlockedAll && /insufficient|lock|position/i.test(msg)) {
+          unlockedAll = true;
+          await client.cancelTickerOrders(ticker).catch(() => {});
+          continue;
+        }
+        lastErr = msg;
+        break;
+      }
+    }
+
+    if (filled <= 0) {
+      return {
+        ok: false,
+        error: lastErr ? formatKalshiErrorMessage(lastErr) : `Sin liquidez al bid ${bidCents}¢ para cerrar 50%.`,
+        latency_ms: Date.now() - t0,
+      };
+    }
+
+    const diff = execCents - entry;
+    const { feesUsd, netUsd: pnlUsd } = calcNetClosePnlUsd(entry, execCents, filled, false, false);
+    const payoutUsd = Number(((execCents * filled) / 100).toFixed(2));
+    this.lastBalanceTs = 0;
+
+    const remaining = Math.max(0, totalContracts - filled);
+    if (remaining <= 0) {
+      this.markTickerRecentlyExited(ticker);
+      delete this.openPositions[ticker];
+      deletePosition(cfg.mode, ticker, this.userId);
+    } else {
+      pos.contracts = remaining;
+      pos.runner_100c = true;
+      pos.scale_out_50 = false;
+      pos.be_armed = diff >= 2 ? true : Boolean(pos.be_armed);
+      pos.tp_cents = 0;
+      pos._last_bot_exit_ms = Date.now();
+      if (pos._exact_contracts !== undefined) {
+        pos._exact_contracts = Math.max(0.01, Number((pos._exact_contracts - filled).toFixed(2)));
+      }
+      savePosition(cfg.mode, ticker, side, entry, remaining, {
+        user_id: this.userId,
+        tp_cents: 0,
+        sl_cents: pos.sl_cents,
+        trail_armed: false,
+        be_armed: Boolean(pos.be_armed),
+        is_external: Boolean(pos.external),
+        is_endgame: Boolean(pos.is_endgame),
+        runner_100c: true,
+        scale_out_50: false,
+      });
+    }
+
+    recordTrade({
+      mode: cfg.mode,
+      ticker,
+      side: `${side} (CLOSE 50%)`,
+      contracts: filled,
+      price_cents: execCents,
+      cost_usd: 0,
+      client_order_id: res.client_order_id || "",
+      order_id: res.order_id || "",
+      reason: `CIERRE PARCIAL 50% ${diff >= 0 ? "+" : ""}${diff}¢ | Entrada ${entry}¢ -> Salida ${execCents}¢ | Cobro $${payoutUsd.toFixed(2)} | Fees ~$${feesUsd.toFixed(2)} | PnL neto ${pnlUsd >= 0 ? "+" : ""}${pnlUsd.toFixed(2)} USD | Restan ${remaining}x -> 100¢`,
+      pnl_usd: pnlUsd,
+      user_id: this.userId,
+    });
+    const latencyMs = Date.now() - t0;
+    logEvent(
+      "TRADE",
+      `CIERRE PARCIAL 50% en ${ticker}: vendido ${filled}x ${side.toUpperCase()} @ ${execCents}¢ (PnL ${pnlUsd >= 0 ? "+" : ""}${pnlUsd.toFixed(2)} USD) · Restan ${remaining}x RUNNER -> 100¢ (${latencyMs}ms)`,
+      this.userId
+    );
+    return {
+      ok: true,
+      ticker,
+      side,
+      filled,
+      remaining_contracts: remaining,
+      price_cents: execCents,
+      pnl_usd: pnlUsd,
+      latency_ms: latencyMs,
+    };
+  }
+
+  /**
+   * Evaluates all 9 Elite Zero-Contango Endgame Series (`ENDGAME_ELITE_SERIES`) for the Live 1:30 Radar.
+   * Returns opportunities in their final <= 2.75m (`165s`) window with >= 1.8x ATR cushion, sorted Ready-first.
+   */
+  async getEndgameRadarLive(cfgInput?: BotConfig): Promise<EndgameRadarItem[]> {
+    const nowMs = Date.now();
+    // Prune expired items in memory immediately
+    const freshMem = this.lastEndgameRadar
+      .map((item) => {
+        const cMs = Date.parse(item.close_time || "");
+        const remS = Number.isFinite(cMs) ? Math.max(0, Math.round((cMs - nowMs) / 1000)) : item.seconds_left;
+        return {
+          ...item,
+          seconds_left: remS,
+          has_open_position: Boolean(this.openPositions[item.ticker]),
+        };
+      })
+      .filter((item) => item.seconds_left >= 28 && item.seconds_left <= 175);
+    this.lastEndgameRadar = freshMem;
+
+    const cfg = cfgInput || getConfig(this.userId);
+    const hasKeys =
+      cfg.mode === "live"
+        ? Boolean((cfg.live_api_key_id || cfg.api_key_id) && (cfg.live_private_key_pem || cfg.private_key_pem))
+        : Boolean((cfg.demo_api_key_id || cfg.api_key_id) && (cfg.demo_private_key_pem || cfg.private_key_pem));
+    if (!hasKeys || process.env.NODE_ENV === "test") {
+      return this.lastEndgameRadar;
+    }
+
+    // Check if the current 15-minute wall-clock block is within its final ~3.1 minutes (or first 10s rollover)
+    const secInQuarter = Math.floor(nowMs / 1000) % 900;
+    const remQuarterSec = 900 - secInQuarter;
+    if (remQuarterSec > 190 && this.lastEndgameRadar.length === 0) {
+      return [];
+    }
+    if (nowMs - this.lastEndgameRadarSweepMs < 2_500) {
+      return this.lastEndgameRadar;
+    }
+    if (this.endgameRadarInFlight) {
+      return this.endgameRadarInFlight;
+    }
+
+    this.endgameRadarInFlight = (async () => {
+      try {
+        this.lastEndgameRadarSweepMs = Date.now();
+        const client = this.getClient(cfg);
+        const bal = this.lastBalance ?? (await this.getBalanceFast(client, false).catch(() => null));
+        const eliteList = Array.from(ENDGAME_ELITE_SERIES);
+        const results = await mapWithConcurrency(eliteList, 4, async (sCode) => {
+          const mkt = await this.getActiveMarketFast(client, sCode, false);
+          if (!mkt?.ticker) return null;
+          const cMs = parseIsoMs(mkt.close_time || mkt.expiration_time);
+          if (!cMs) return null;
+          const mLeft = (cMs - Date.now()) / 60_000;
+          if (mLeft < 0.45 || mLeft > 2.85) return null;
+
+          const tk = String(mkt.ticker);
+          const tPrice = extractTargetPrice(mkt);
+          const yAbove = marketYesIsAbove(mkt);
+          if (!tPrice || tPrice <= 0 || yAbove === null) return null;
+
+          const [{ summary: obS }, [, candles], [compSpot]] = await Promise.all([
+            client.getLiveOrderbookSummaryFast(tk, 5),
+            fetchCandles1m(sCode, 25),
+            fetchCompositeSpotForSeries(sCode),
+          ]);
+          const lastBar = candles.length > 0 ? candles[candles.length - 1] : null;
+          const prevBar = candles.length >= 2 ? candles[candles.length - 2] : null;
+          const spot = compSpot && compSpot > 0 ? compSpot : lastBar?.close || 0;
+          if (spot <= 0) return null;
+
+          const lastBarTs = Number(lastBar?.ts || 0);
+          const hasDelayedBars = lastBarTs > 1_000_000_000 && Math.floor(Date.now() / 1000) - lastBarTs > 240;
+          if (hasDelayedBars) return null;
+
+          const sInfo = getKalshi15mSeriesInfo(sCode);
+          const atrScale = sInfo.atrScale || 1.0;
+          const atrPct = candles.length >= 5 ? atrPctCalc(candles, 14) : 0.06 * atrScale;
+          const effAtrPct = Math.max(atrPct, 0.025 * atrScale);
+          const atrUsd = (effAtrPct / 100) * spot;
+          const distUsd = Math.abs(spot - tPrice);
+          const cushionAtr = atrUsd > 0 ? Number((distUsd / atrUsd).toFixed(2)) : 0;
+          if (cushionAtr < 1.8) return null;
+
+          const c3 = candles.length >= 4 ? candles[candles.length - 4].close : candles[0]?.close || spot;
+          const chg3m = c3 > 0 ? ((spot - c3) / c3) * 100 : 0;
+          const aboveTarget = spot > tPrice;
+          const winSide: "yes" | "no" = yAbove ? (aboveTarget ? "yes" : "no") : aboveTarget ? "no" : "yes";
+
+          let yBid = obS.yes_bid ?? centsFromMarket(mkt, "yes_bid", "yes_bid_dollars");
+          let nBid = obS.no_bid ?? centsFromMarket(mkt, "no_bid", "no_bid_dollars");
+          let yAsk = obS.yes_ask ?? centsFromMarket(mkt, "yes_ask", "yes_ask_dollars");
+          let nAsk = obS.no_ask ?? centsFromMarket(mkt, "no_ask", "no_ask_dollars");
+          if (nBid !== null && yAsk === null) yAsk = 100 - nBid;
+          if (yBid !== null && nAsk === null) nAsk = 100 - yBid;
+
+          const askPx = winSide === "yes" ? yAsk : nAsk;
+          const bidPx = winSide === "yes" ? yBid : nBid;
+          const spYes = yAsk !== null && yBid !== null ? Math.max(0, yAsk - yBid) : 0;
+          const spNo = nAsk !== null && nBid !== null ? Math.max(0, nAsk - nBid) : 0;
+          const spreadPx = askPx !== null && bidPx !== null ? Math.max(0, askPx - bidPx) : null;
+
+          const depthPlan =
+            askPx !== null
+              ? planLiquidityProtectedOrder({
+                  desiredContracts: 500,
+                  side: winSide,
+                  targetAskCents: askPx,
+                  orderbook: obS,
+                  guardMode: "cap_to_book",
+                  maxBookImpactCents: 0,
+                })
+              : null;
+          const top3Depth = depthPlan?.hasOrderbookData ? depthPlan.availableAtAsk : 0;
+
+          const endgameEval = evaluateEndgameBlockHarvest({
+            seriesTicker: sCode,
+            strictGoldenRules: true,
+            hasDelayedBars,
+            price: spot,
+            targetPrice: tPrice,
+            yesIsAbove: yAbove,
+            minutesLeft: mLeft,
+            atrPct,
+            atrScale,
+            chg3mPct: chg3m,
+            yesAsk: yAsk,
+            noAsk: nAsk,
+            spreadYes: spYes,
+            spreadNo: spNo,
+            maxSpread: 4,
+            fairProbYes: winSide === "yes" ? 0.95 : 0.05,
+            prevCandleClose: prevBar?.close ?? null,
+          });
+
+          const isReady = Boolean(endgameEval.side) && top3Depth >= ENDGAME_MIN_TOP3_BOOK_CONTRACTS;
+          const effAsk = askPx ?? 91;
+          const netYield = Number((100 - effAsk - kalshiTakerFeeCents(effAsk)).toFixed(2));
+          const effBal = bal !== null && bal > 0 ? bal : 300;
+          const recUsd = Number(Math.max(5, Math.min(HARD_MAX_ORDER_USD, effBal * 0.12)).toFixed(2));
+          const recCt = Math.max(1, Math.min(top3Depth > 0 ? top3Depth : 9999, Math.floor(recUsd / (effAsk / 100))));
+          const estProfit = Number(((recCt * Math.max(0, netYield)) / 100).toFixed(2));
+
+          let statusReason = endgameEval.reason;
+          if (endgameEval.side && top3Depth < ENDGAME_MIN_TOP3_BOOK_CONTRACTS) {
+            statusReason = `Profundidad Top 3 baja (${top3Depth}/${ENDGAME_MIN_TOP3_BOOK_CONTRACTS} ct @ ${effAsk}¢); esperando liquidez.`;
+          }
+
+          const item: EndgameRadarItem = {
+            series: sCode,
+            short_label: sInfo.shortLabel,
+            ticker: tk,
+            close_time: new Date(cMs).toISOString(),
+            seconds_left: Math.max(0, Math.round(mLeft * 60)),
+            side: winSide,
+            ask_cents: askPx,
+            bid_cents: bidPx,
+            spread_cents: spreadPx,
+            cushion_atr: cushionAtr,
+            top3_depth: top3Depth,
+            net_yield_cents: netYield,
+            recommended_usd: Number(((recCt * effAsk) / 100).toFixed(2)),
+            recommended_contracts: recCt,
+            expected_profit_usd: estProfit,
+            status: isReady ? "ready" : "warming",
+            has_open_position: Boolean(this.openPositions[tk]),
+            reason: statusReason,
+          };
+          return item;
+        });
+
+        const validItems: EndgameRadarItem[] = [];
+        for (const r of results) {
+          if (r.status === "fulfilled" && r.value) {
+            validItems.push(r.value);
+          }
+        }
+        validItems.sort((a, b) => {
+          if (a.status !== b.status) return a.status === "ready" ? -1 : 1;
+          if (a.has_open_position !== b.has_open_position) return a.has_open_position ? 1 : -1;
+          return b.cushion_atr - a.cushion_atr;
+        });
+        this.lastEndgameRadar = validItems;
+        return validItems;
+      } catch {
+        return this.lastEndgameRadar;
+      } finally {
+        this.endgameRadarInFlight = null;
+      }
+    })();
+
+    return this.endgameRadarInFlight;
+  }
+
+  /**
+   * 1-Click Endgame 1:30 Sniper (`POST /api/endgame/snipe`):
+   * Verifies all 4 Golden Rules live on the wire and executes a pure 0¢-sweep IOC sized at 12% (<= 15% cap) of balance.
+   */
+  async snipeEndgameOpportunity(tickerInput: string, customUsd?: number) {
+    const t0 = Date.now();
+    const cfg = getConfig(this.userId);
+    const cleanTicker = String(tickerInput || "").trim().toUpperCase();
+    const series = seriesFromMarketTicker(cleanTicker);
+    if (!cleanTicker || !series || !isEndgameEliteSeries(series)) {
+      return {
+        ok: false,
+        error: `Regla de Oro #1: ${series || cleanTicker} no pertenece a los 9 mercados profundos sin contango.`,
+        latency_ms: Date.now() - t0,
+      };
+    }
+    if (this.openPositions[cleanTicker]) {
+      return {
+        ok: false,
+        error: `Ya tienes una posición abierta en ${cleanTicker}.`,
+        latency_ms: Date.now() - t0,
+      };
+    }
+
+    const client = this.getClient(cfg);
+    const [mkt, { summary: obS }, bal, [, candles], [compSpot]] = await Promise.all([
+      client.getMarket(cleanTicker).catch(() => null),
+      client.getLiveOrderbookSummaryFast(cleanTicker, 5),
+      this.getBalanceFast(client, true).catch(() => this.lastBalance),
+      fetchCandles1m(series, 25),
+      fetchCompositeSpotForSeries(series, { forceFresh: true }),
+    ]);
+
+    const mktObj = mkt?.market || mkt;
+    const closeMs = mktObj ? parseIsoMs(mktObj.close_time || mktObj.expiration_time) : null;
+    const mLeft = closeMs ? (closeMs - Date.now()) / 60_000 : 0;
+    const tPrice = mktObj ? extractTargetPrice(mktObj) : null;
+    const yAbove = mktObj ? marketYesIsAbove(mktObj) : null;
+    const lastBar = candles.length > 0 ? candles[candles.length - 1] : null;
+    const prevBar = candles.length >= 2 ? candles[candles.length - 2] : null;
+    const spot = compSpot && compSpot > 0 ? compSpot : lastBar?.close || 0;
+    const lastBarTs = Number(lastBar?.ts || 0);
+    const hasDelayedBars = lastBarTs > 1_000_000_000 && Math.floor(Date.now() / 1000) - lastBarTs > 240;
+
+    const sInfo = getKalshi15mSeriesInfo(series);
+    const atrScale = sInfo.atrScale || 1.0;
+    const atrPct = candles.length >= 5 ? atrPctCalc(candles, 14) : 0.06 * atrScale;
+    const c3 = candles.length >= 4 ? candles[candles.length - 4].close : candles[0]?.close || spot;
+    const chg3m = c3 > 0 ? ((spot - c3) / c3) * 100 : 0;
+
+    const spYes = obS.yes_ask !== null && obS.yes_bid !== null ? Math.max(0, obS.yes_ask - obS.yes_bid) : 0;
+    const spNo = obS.no_ask !== null && obS.no_bid !== null ? Math.max(0, obS.no_ask - obS.no_bid) : 0;
+
+    const endgameEval = evaluateEndgameBlockHarvest({
+      seriesTicker: series,
+      strictGoldenRules: true,
+      hasDelayedBars,
+      price: spot,
+      targetPrice: tPrice,
+      yesIsAbove: yAbove,
+      minutesLeft: mLeft,
+      atrPct,
+      atrScale,
+      chg3mPct: chg3m,
+      yesAsk: obS.yes_ask,
+      noAsk: obS.no_ask,
+      spreadYes: spYes,
+      spreadNo: spNo,
+      maxSpread: 4,
+      fairProbYes: 0.5,
+      prevCandleClose: prevBar?.close ?? null,
+    });
+
+    if (!endgameEval.side || endgameEval.ask === null) {
+      return {
+        ok: false,
+        error: endgameEval.reason || "La oportunidad aún no cumple las 4 Reglas de Oro del cierre 1:30.",
+        latency_ms: Date.now() - t0,
+      };
+    }
+
+    const side = endgameEval.side;
+    const askPx = endgameEval.ask;
+    const maxPctUsd = bal !== null && bal > 0 ? Number((bal * 0.15).toFixed(2)) : HARD_MAX_ORDER_USD;
+    const default12PctUsd = bal !== null && bal > 0 ? Number((bal * 0.12).toFixed(2)) : 36;
+    const requestedUsd =
+      customUsd !== undefined && Number.isFinite(customUsd) && customUsd > 0 ? Number(customUsd) : default12PctUsd;
+    const cappedUsd = Math.max(1, Math.min(HARD_MAX_ORDER_USD, maxPctUsd, requestedUsd));
+    const unitWithFeeUsd = (askPx + kalshiTakerFeeCents(askPx) + 0.5) / 100;
+    const maxAffordable = bal !== null && bal > 0 ? Math.floor((bal * 0.92) / Math.max(0.02, unitWithFeeUsd)) : 9999;
+    const desiredCt = Math.max(1, Math.min(HARD_MAX_CONTRACTS_PER_ORDER, maxAffordable, Math.floor(cappedUsd / (askPx / 100))));
+
+    const liqPlan = planLiquidityProtectedOrder({
+      desiredContracts: desiredCt,
+      side,
+      targetAskCents: askPx,
+      orderbook: obS,
+      guardMode: "cap_to_book",
+      maxBookImpactCents: 0,
+    });
+
+    if (!liqPlan.hasOrderbookData || liqPlan.availableAtAsk < ENDGAME_MIN_TOP3_BOOK_CONTRACTS || liqPlan.iocContracts < 1) {
+      return {
+        ok: false,
+        error: `Regla de Oro #3: profundidad insuficiente en Libro Top 3 (${liqPlan.availableAtAsk}/${ENDGAME_MIN_TOP3_BOOK_CONTRACTS} ct @ ${askPx}¢).`,
+        latency_ms: Date.now() - t0,
+      };
+    }
+
+    this.markTickerOrderInFlight(cleanTicker);
+    try {
+      const res = await client.placeLimitOrder(cleanTicker, side, liqPlan.iocContracts, askPx, 0);
+      if (res.filled <= 0) {
+        return {
+          ok: false,
+          error: `Orden IOC 0¢-sweep no llenada en ${cleanTicker} @ ${askPx}¢.`,
+          latency_ms: Date.now() - t0,
+        };
+      }
+      const avgPx = res.avg_price_cents || askPx;
+      const realCost = Number(((avgPx * res.filled) / 100).toFixed(2));
+      const netYield = Number((100 - avgPx - kalshiTakerFeeCents(avgPx)).toFixed(2));
+      const estNetUsd = Number(((res.filled * netYield) / 100).toFixed(2));
+      this.lastBalanceTs = 0;
+      this.clearTickerRecentlyExited(cleanTicker);
+      this.openPositions[cleanTicker] = {
+        side,
+        entry_cents: avgPx,
+        contracts: res.filled,
+        opened_at_ms: Date.now(),
+        tp_cents: 0,
+        sl_cents: 0,
+        is_endgame: true,
+      };
+      savePosition(cfg.mode, cleanTicker, side, avgPx, res.filled, {
+        user_id: this.userId,
+        tp_cents: 0,
+        sl_cents: 0,
+        is_endgame: true,
+      });
+      recordTrade({
+        mode: cfg.mode,
+        ticker: cleanTicker,
+        side,
+        contracts: res.filled,
+        price_cents: avgPx,
+        cost_usd: realCost,
+        client_order_id: res.client_order_id || "",
+        order_id: res.order_id || "",
+        reason: `RADAR CIERRE SEGURO 1:30 [1-CLIC] -> ${side.toUpperCase()} @ ${avgPx}¢ -> Cobro 100¢ (+${netYield.toFixed(1)}¢ netos · $0 fee salida) | Ventaja +${endgameEval.cushionAtr.toFixed(1)}x ATR`,
+        user_id: this.userId,
+      });
+      const latencyMs = Date.now() - t0;
+      logEvent(
+        "TRADE",
+        `🎯 RADAR 1:30 EJECUTADO en ${cleanTicker}: ${res.filled}x ${side.toUpperCase()} @ ${avgPx}¢ ($${realCost.toFixed(2)} · Ganancia est. +$${estNetUsd.toFixed(2)} a 100¢ · ${latencyMs}ms)`,
+        this.userId
+      );
+      return {
+        ok: true,
+        ticker: cleanTicker,
+        side,
+        filled: res.filled,
+        price_cents: avgPx,
+        cost_usd: realCost,
+        expected_profit_usd: estNetUsd,
+        latency_ms: latencyMs,
+      };
+    } catch (e: any) {
+      return { ok: false, error: formatKalshiErrorMessage(e), latency_ms: Date.now() - t0 };
+    } finally {
+      this.clearTickerOrderInFlight(cleanTicker);
+    }
   }
 
   async syncExternalPositions(
@@ -2897,6 +3460,7 @@ export class TradingBot {
         balance_usd: balance,
         remaining_daily_usd: remainingDaily,
         open_position: this.openPositions[ticker] || null,
+        ob_summary: latestObSummary,
         skip_ai: !primaryCanEnterPre,
       });
       if (primaryAnalysis && Number(primaryAnalysis.price) > 0) {
@@ -3201,6 +3765,7 @@ export class TradingBot {
           balance_usd: balance,
           remaining_daily_usd: remainingDaily,
           open_position: this.openPositions[tk] || null,
+          ob_summary: obS,
           skip_ai: true,
         });
         if (Number(an?.price) > 0) {
@@ -3257,6 +3822,7 @@ export class TradingBot {
       });
     }
     this.lastMultiScan = scanSummary;
+    this.getEndgameRadarLive(cfg).catch(() => {});
 
     const maxAllowedPositions = multiScanEnabled ? maxTotalPos : 1;
     const currentOpenCount = Object.keys(this.openPositions).length;
@@ -3901,6 +4467,14 @@ export class TradingBot {
           slCfg = Math.min(26, Math.max(slCfg, Math.round((slCfg + aiPred.recommended_sl_cents) / 2)));
         }
       }
+      const useScaleOut50 =
+        !isEndgameEntry &&
+        tpCfg > 0 &&
+        Number(cfg.scale_out_50_enabled ?? 1) !== 0 &&
+        filled >= 2 &&
+        avgPriceCents <= 82;
+      const tpOrderQty = useScaleOut50 ? Math.max(1, Math.ceil(filled * 0.5)) : filled;
+
       this.openPositions[execTicker] = {
         side: decision,
         entry_cents: avgPriceCents,
@@ -3909,37 +4483,46 @@ export class TradingBot {
         tp_cents: tpCfg,
         sl_cents: slCfg,
         is_endgame: isEndgameEntry,
+        scale_out_50: useScaleOut50,
       };
       savePosition(cfg.mode, execTicker, decision, avgPriceCents, filled, {
         user_id: this.userId,
         tp_cents: tpCfg,
         sl_cents: slCfg,
         is_endgame: isEndgameEntry,
+        scale_out_50: useScaleOut50,
       });
       if (tpCfg > 0) {
         // Cap resting TP Maker target at 95c (instead of 99c dead liquidity) when entry < 92c so Maker exits fill cleanly
         const tpCap = avgPriceCents <= 88 ? 95 : 99;
         const tpTarget = Math.min(tpCap, Math.max(avgPriceCents + 2, avgPriceCents + tpCfg));
         try {
-          const tpRes = await client.placeRestingSellOrder(execTicker, decision, filled, tpTarget);
+          const tpRes = await client.placeRestingSellOrder(execTicker, decision, tpOrderQty, tpTarget);
           if (tpRes.order_id) {
             this.openPositions[execTicker].tp_order_id = tpRes.order_id;
             this.openPositions[execTicker].tp_price = tpTarget;
+            this.openPositions[execTicker]._tp_order_contracts = tpOrderQty;
             this.registerKnownTpOrder({
               order_id: tpRes.order_id,
               ticker: execTicker,
               side: decision,
               entry_cents: avgPriceCents,
               tp_price: tpTarget,
-              contracts: filled,
+              contracts: tpOrderQty,
               placed_at_ms: Date.now(),
             });
             savePosition(cfg.mode, execTicker, decision, avgPriceCents, filled, {
               user_id: this.userId,
               tp_order_id: tpRes.order_id,
               tp_price: tpTarget,
+              tp_cents: tpCfg,
+              sl_cents: slCfg,
+              is_endgame: isEndgameEntry,
+              scale_out_50: useScaleOut50,
+              tp_order_contracts: tpOrderQty,
             });
-            logEvent("INFO", `TP Maker colocado en libro: ${filled}x ${decision.toUpperCase()} en ${execTicker} @ ${tpTarget}¢ (${tpRes.latency_ms}ms)`, this.userId);
+            const scaleLabel = useScaleOut50 ? `TP1 Escalonado 50% (${tpOrderQty}/${filled}x)` : `TP Maker (${tpOrderQty}x)`;
+            logEvent("INFO", `${scaleLabel} colocado en libro: ${decision.toUpperCase()} en ${execTicker} @ ${tpTarget}¢ (${tpRes.latency_ms}ms)`, this.userId);
           }
         } catch (tpErr: any) {
           logEvent("WARN", `No se pudo colocar TP Maker en ${execTicker}: ${tpErr?.message || tpErr}`, this.userId);
@@ -4107,38 +4690,60 @@ export class TradingBot {
           const { feesUsd: feesM, netUsd: pnlM } = calcNetClosePnlUsd(entry, tpExec, newFilled, true, false);
           const payoutM = Number(((tpExec * newFilled) / 100).toFixed(2));
           pos._tp_recorded_fills = filledM;
-          const fullyExited = statusM !== "canceled" && (remM === 0 || (remM === null && filledM >= contracts));
+          const remainingPositionContracts = Math.max(0, contracts - filledM);
+          const fullyExited = statusM !== "canceled" && remainingPositionContracts <= 0;
+          const wasScaleOut50 = Boolean(pos.scale_out_50) && !fullyExited;
           if (fullyExited) {
             this.markTickerRecentlyExited(ticker);
             delete this.openPositions[ticker];
             deletePosition(cfg.mode, ticker, this.userId);
           } else {
-            const nextContracts = remM !== null && remM > 0 ? Math.min(contracts, remM) : Math.max(1, contracts - newFilled);
+            const nextContracts = remainingPositionContracts > 0 ? remainingPositionContracts : Math.max(1, contracts - newFilled);
             pos.contracts = nextContracts;
+            pos._last_bot_exit_ms = Date.now();
             delete pos.tp_order_id;
+            delete pos.tp_price;
+            delete pos._tp_order_contracts;
+            pos._tp_recorded_fills = 0;
+            if (wasScaleOut50) {
+              pos.runner_100c = true;
+              pos.scale_out_50 = false;
+              pos.be_armed = true;
+              pos.tp_cents = 0;
+            }
             savePosition(cfg.mode, ticker, side, entry, nextContracts, {
               user_id: this.userId,
+              tp_cents: pos.tp_cents,
+              sl_cents: pos.sl_cents,
               trail_armed: Boolean(pos.trail_armed),
               be_armed: Boolean(pos.be_armed),
               is_external: Boolean(pos.external),
+              runner_100c: Boolean(pos.runner_100c),
+              scale_out_50: Boolean(pos.scale_out_50),
             });
           }
+          const tpLabel = wasScaleOut50 ? "TAKE PROFIT 50% MAKER" : "TAKE PROFIT MAKER";
+          const runnerNote = wasScaleOut50 ? ` | Restan ${pos.contracts}x RUNNER -> 100¢ (BE Activo)` : "";
           recordTrade({
             mode: cfg.mode,
             ticker,
-            side: `${side} (TP)`,
+            side: wasScaleOut50 ? `${side} (TP 50%)` : `${side} (TP)`,
             contracts: newFilled,
             price_cents: tpExec,
             cost_usd: 0.0,
             client_order_id: tpOid,
             order_id: tpOid,
-            reason: `TAKE PROFIT MAKER ${diffM >= 0 ? "+" : ""}${diffM}¢ | Entrada ${entry}¢ -> Salida ${tpExec}¢ | Cobro $${payoutM.toFixed(2)} | Fees ~$${feesM.toFixed(2)} | PnL neto ${pnlM >= 0 ? "+" : ""}${pnlM.toFixed(2)} USD`,
+            reason: `${tpLabel} ${diffM >= 0 ? "+" : ""}${diffM}¢ | Entrada ${entry}¢ -> Salida ${tpExec}¢ | Cobro $${payoutM.toFixed(2)} | Fees ~$${feesM.toFixed(2)} | PnL neto ${pnlM >= 0 ? "+" : ""}${pnlM.toFixed(2)} USD${runnerNote}`,
             pnl_usd: pnlM,
             user_id: this.userId,
           });
           this.lastCloseTs[ticker] = Date.now() / 1000;
           this.recordSeriesOutcome(ticker, "WIN_OR_PROTECTED");
-          logEvent("TRADE", `TAKE PROFIT MAKER ${diffM >= 0 ? "+" : ""}${diffM}¢ en ${ticker} (${newFilled}x ${side.toUpperCase()} vendido @ ${tpExec}¢ | PnL neto ${pnlM >= 0 ? "+" : ""}${pnlM.toFixed(2)} USD)`, this.userId);
+          logEvent(
+            "TRADE",
+            `${tpLabel} ${diffM >= 0 ? "+" : ""}${diffM}¢ en ${ticker} (${newFilled}x ${side.toUpperCase()} vendido @ ${tpExec}¢ | PnL neto ${pnlM >= 0 ? "+" : ""}${pnlM.toFixed(2)} USD${runnerNote})`,
+            this.userId
+          );
           return;
         } else if (statusM === "canceled" && filledM === 0) {
           delete pos.tp_order_id;
@@ -4192,13 +4797,19 @@ export class TradingBot {
           })();
 
     const isProtectedManual = Boolean(pos.external) && (cfg.manual_pos_sl_mode || "target_break") === "hold_settlement";
+    const effTpForProt = pos.runner_100c ? 0 : tp;
     const protEval = evaluateExitProtectionState({
-      tpCents: tp,
+      tpCents: effTpForProt,
       slCents: sl,
       diffCents: diff,
-      wasTrailArmed: isProtectedManual || pos.is_endgame ? false : Boolean(pos.trail_armed),
+      wasTrailArmed: isProtectedManual || pos.is_endgame || pos.runner_100c ? false : Boolean(pos.trail_armed),
       wasBeArmed: isProtectedManual || pos.is_endgame ? false : Boolean(pos.be_armed),
     });
+    // Runner 100¢ mode: rides free to 100¢ settlement ($0 exit fee), but arms a +2¢..+3¢ Break-Even safety net
+    // if price pulls back near entry after TP1 50% already banked profit!
+    if (pos.runner_100c && pos.be_armed && !protEval.trigger && diff >= 2 && diff <= 3) {
+      protEval.trigger = "BE";
+    }
     const prot = protEval.prot;
     // Clear stale/invalid trail_armed if TP < 15¢ or protected manual/endgame mode disables trailing protection
     if ((!prot.trailEnabled || isProtectedManual || pos.is_endgame) && pos.trail_armed) {

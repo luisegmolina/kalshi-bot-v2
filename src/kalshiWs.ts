@@ -246,13 +246,13 @@ export class KalshiWsStream {
     }
   }
 
-  getBookSummary(ticker: string, maxAgeMs = 3500): LiveBookSummary | null {
+  getBookSummary(ticker: string, maxAgeMs = 3500, topN = 5): LiveBookSummary | null {
     if (!this.connected) return null;
     const st = this.books.get(ticker);
     if (!st) return null;
     if (Date.now() - st.updatedAtMs > maxAgeMs) return null;
     if (st.yes.size === 0 && st.no.size === 0) return null;
-    const summary = summarizeBookState(st, 3);
+    const summary = summarizeBookState(st, topN);
     if (summary.yes_bid !== null && summary.no_bid !== null && summary.yes_bid + summary.no_bid > 100) {
       // Defensive guard: discard crossed book state and re-request fresh snapshot
       this.books.delete(ticker);

@@ -2786,6 +2786,17 @@ async function getLiveAnalysisSnapshot(uid: number, cfg: BotConfig, b: ReturnTyp
       strategy_mode: cfg.strategy_mode === "ai_gemini" || cfg.strategy_mode === "ai_quant_hybrid" ? "pro_context" : cfg.strategy_mode,
     };
     const todaySpend = getTodaySpend(cfg.mode, uid);
+    const previewObSummary =
+      cop && cop.series === series && cop.book
+        ? {
+            yes_levels: Array.isArray(cop.book.yes) ? cop.book.yes.map((r: any) => [Number(r.price ?? r[0]), Number(r.count ?? r[1])] as [number, number]) : [],
+            no_levels: Array.isArray(cop.book.no) ? cop.book.no.map((r: any) => [Number(r.price ?? r[0]), Number(r.count ?? r[1])] as [number, number]) : [],
+            yes_bid: snap?.yes_bid ?? null,
+            no_bid: snap?.no_bid ?? null,
+          }
+        : snap?.ticker && hasApiKeys(cfg)
+        ? b.getClient(cfg).getCachedOrderbookSummary(snap.ticker, 15_000)
+        : null;
     const analysis = await analyzeMarket({
       series_ticker: series,
       ticker: snap?.ticker || `${series}-LIVE`,
@@ -2800,6 +2811,7 @@ async function getLiveAnalysisSnapshot(uid: number, cfg: BotConfig, b: ReturnTyp
       balance_usd: b.lastBalance ?? 100,
       remaining_daily_usd: Math.max(0, Number(cfg.max_daily_spend_usd || 100) - todaySpend),
       open_position: snap?.ticker ? b.openPositions[snap.ticker] || null : null,
+      ob_summary: previewObSummary,
     });
     const out = {
       ...analysis,
@@ -2846,11 +2858,14 @@ app.get("/api/live", async (req, res) => {
     effMinLeft = Math.max(0.3, Number(cfg.min_minutes_left ?? 0.45));
     effMaxLeft = Math.min(2.5, Math.max(0.95, Number(cfg.max_minutes_left ?? 1.5)));
   }
+  const endgameRadar = await b.getEndgameRadarLive(cfg);
   res.json({
     running: b.running,
     balance: b.lastBalance,
     market_info: b.lastMarketInfo,
     analysis: liveAnalysis,
+    endgame_radar: endgameRadar,
+    scale_out_50_enabled: Number(cfg.scale_out_50_enabled ?? 1) ? 1 : 0,
     auto_select_profile: Number(cfg.auto_select_profile || 0),
     active_preset_key: detectActivePresetKey(cfg),
     active_capital_tier: detectActiveCapitalTier(cfg),
@@ -2918,6 +2933,7 @@ app.get("/api/live", async (req, res) => {
       strike_shield_enabled: Number(cfg.strike_shield_enabled ?? 1) ? 1 : 0,
       auto_endgame_harvest: Number(cfg.auto_endgame_harvest ?? 1) ? 1 : 0,
       endgame_size_mult: Number(cfg.endgame_size_mult ?? 1.5),
+      scale_out_50_enabled: Number(cfg.scale_out_50_enabled ?? 1) ? 1 : 0,
       hard_max_order_usd: HARD_MAX_ORDER_USD,
       hard_max_contracts: HARD_MAX_CONTRACTS_PER_ORDER,
     },
@@ -3119,6 +3135,7 @@ app.post("/config", (req, res) => {
       strike_shield_enabled,
       auto_endgame_harvest,
       endgame_size_mult,
+      scale_out_50_enabled: Number(b.scale_out_50_enabled ?? current.scale_out_50_enabled ?? 1) ? 1 : 0,
     },
     user.id
   );
@@ -3486,6 +3503,76 @@ app.post("/api/position/update-tp", async (req, res) => {
       "POSITION_UPDATE_TP",
       ticker,
       `TP Maker -> ${result.tp_price}¢ (${result.amended ? "AMEND" : result.replaced ? "REPLACE" : "NEW"}, ${result.latency_ms}ms)`,
+      clientIp(req)
+    );
+  }
+  res.status(result.ok ? 200 : 400).json(result);
+});
+
+app.post("/api/position/close-partial", async (req, res) => {
+  const user = getCurrentUser(req);
+  if (!hasApiKeys(getConfig(user.id))) {
+    res.status(400).json({ ok: false, error: "Claves API no configuradas en Ajustes." });
+    return;
+  }
+  const ticker = String(req.body?.ticker || "").trim();
+  const fraction = Number(req.body?.fraction ?? 0.5);
+  if (!ticker) throw new HttpError(400, "Falta ticker");
+  const result = await botManager.getBot(user.id).partialClosePosition(ticker, fraction);
+  if (result.ok) {
+    COPILOT_CACHE.delete(user.id);
+    botManager.getBot(user.id).lastIdleSync = 0;
+    recordAudit(
+      user.id,
+      user.email,
+      "MANUAL_PARTIAL_CLOSE_POS",
+      ticker,
+      `Cerrado parcial ${result.filled}x @ ${result.price_cents}¢ | PnL ${Number(result.pnl_usd || 0) >= 0 ? "+" : ""}${Number(result.pnl_usd || 0).toFixed(2)} USD`,
+      clientIp(req)
+    );
+  }
+  res.status(result.ok ? 200 : 400).json(result);
+});
+
+app.post("/api/config/scale-out-toggle", (req, res) => {
+  const user = getCurrentUser(req);
+  const cur = getConfig(user.id);
+  const nextVal = req.body?.enabled !== undefined ? (Number(req.body.enabled) ? 1 : 0) : Number(cur.scale_out_50_enabled ?? 1) ? 0 : 1;
+  saveConfig({ scale_out_50_enabled: nextVal }, user.id);
+  logEvent(
+    "INFO",
+    `Toma Escalonada 50% TP Maker + 50% Runner 100¢: ${nextVal ? "ACTIVADA" : "DESACTIVADA"}.`,
+    user.id
+  );
+  res.json({ ok: true, scale_out_50_enabled: nextVal });
+});
+
+app.post("/api/endgame/snipe", async (req, res) => {
+  const user = getCurrentUser(req);
+  if (!isSubscriptionActive(user)) {
+    res.status(402).json({ ok: false, error: "Suscripción vencida. Renueva tu plan para operar." });
+    return;
+  }
+  const cfg = getConfig(user.id);
+  if (!hasApiKeys(cfg)) {
+    res.status(400).json({ ok: false, error: "Primero configura tus claves API en Ajustes." });
+    return;
+  }
+  if (cfg.mode === "live" && process.env.ALLOW_LIVE_TRADING !== "1") {
+    res.status(403).json({ ok: false, error: "Modo LIVE bloqueado por ALLOW_LIVE_TRADING." });
+    return;
+  }
+  const ticker = String(req.body?.ticker || "").trim();
+  const customUsd = req.body?.usd !== undefined && Number(req.body.usd) > 0 ? Number(req.body.usd) : undefined;
+  const result = await botManager.getBot(user.id).snipeEndgameOpportunity(ticker, customUsd);
+  if (result.ok) {
+    COPILOT_CACHE.delete(user.id);
+    recordAudit(
+      user.id,
+      user.email,
+      "ENDGAME_RADAR_SNIPE",
+      String(result.ticker || ticker),
+      `${result.filled}x ${String(result.side || "").toUpperCase()} @ ${result.price_cents}¢ ($${Number(result.cost_usd || 0).toFixed(2)})`,
       clientIp(req)
     );
   }

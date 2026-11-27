@@ -89,6 +89,7 @@ export interface BotConfig {
   strike_shield_enabled?: number;
   auto_endgame_harvest?: number;
   endgame_size_mult?: number;
+  scale_out_50_enabled?: number;
 }
 
 export interface TradeRecord {
@@ -124,6 +125,8 @@ export interface OpenPosition {
   be_armed?: boolean;
   external?: boolean;
   is_endgame?: boolean;
+  runner_100c?: boolean;
+  scale_out_50?: boolean;
   _last_shield_log_ts?: number;
   _tp_recorded_fills?: number;
   _tp_order_contracts?: number;
@@ -278,6 +281,7 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   strike_shield_enabled: 1,
   auto_endgame_harvest: 1,
   endgame_size_mult: 1.5,
+  scale_out_50_enabled: 1,
 };
 
 // In-memory store (migrated from SQLite for AI Studio ephemeral container)
@@ -2101,11 +2105,14 @@ export function getOpenPositions(mode: string, userId = 1): Record<string, OpenP
         be_armed: Boolean(p.be_armed),
         external: Boolean(p.external),
         is_endgame: Boolean(p.is_endgame),
+        runner_100c: Boolean(p.runner_100c),
+        scale_out_50: Boolean(p.scale_out_50),
       };
       if (p.tp_order_id) item.tp_order_id = p.tp_order_id;
       if (p.tp_price && p.tp_price > 0) item.tp_price = p.tp_price;
       if (p.tp_cents !== undefined) item.tp_cents = p.tp_cents;
       if (p.sl_cents !== undefined) item.sl_cents = p.sl_cents;
+      if (p._tp_order_contracts !== undefined) item._tp_order_contracts = p._tp_order_contracts;
       out[p.ticker] = item;
     }
   }
@@ -2128,6 +2135,9 @@ export function savePosition(
     be_armed?: boolean;
     is_external?: boolean;
     is_endgame?: boolean;
+    runner_100c?: boolean;
+    scale_out_50?: boolean;
+    tp_order_contracts?: number;
   } = {}
 ): void {
   const uid = Number(opts.user_id ?? 1);
@@ -2148,6 +2158,13 @@ export function savePosition(
     be_armed: Boolean(opts.be_armed),
     external: Boolean(opts.is_external),
     is_endgame: opts.is_endgame !== undefined ? Boolean(opts.is_endgame) : Boolean(prev?.is_endgame),
+    runner_100c: opts.runner_100c !== undefined ? Boolean(opts.runner_100c) : Boolean(prev?.runner_100c),
+    scale_out_50: opts.scale_out_50 !== undefined ? Boolean(opts.scale_out_50) : Boolean(prev?.scale_out_50),
+    ...(opts.tp_order_contracts !== undefined
+      ? { _tp_order_contracts: Math.trunc(opts.tp_order_contracts) }
+      : prev?._tp_order_contracts !== undefined && opts.tp_order_id
+      ? { _tp_order_contracts: prev._tp_order_contracts }
+      : {}),
   });
   schedulePersist(true);
 }

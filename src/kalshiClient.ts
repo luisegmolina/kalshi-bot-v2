@@ -554,9 +554,10 @@ export class KalshiClient {
    */
   async getLiveOrderbookSummaryFast(
     ticker: string,
-    depth = 3
+    depth = 5
   ): Promise<{ summary: ReturnType<typeof KalshiClient.parseOrderbookSummary>; source: "ws" | "cache" | "http" }> {
-    const wsBook = this.wsStream?.getBookSummary(ticker, 3500);
+    const effTopN = Math.max(3, Math.trunc(depth || 5));
+    const wsBook = this.wsStream?.getBookSummary(ticker, 3500, effTopN);
     if (wsBook) {
       const summary = {
         yes_levels: wsBook.yes_levels,
@@ -574,8 +575,8 @@ export class KalshiClient {
       return { summary: cached, source: "cache" };
     }
     try {
-      const raw = await this.getOrderbook(ticker, depth);
-      return { summary: KalshiClient.parseOrderbookSummary(raw, 3), source: "http" };
+      const raw = await this.getOrderbook(ticker, effTopN);
+      return { summary: KalshiClient.parseOrderbookSummary(raw, effTopN), source: "http" };
     } catch (err: any) {
       const msg = String(err?.message || "");
       // Graceful fallback to recent cached orderbook (<=15s) during transient CloudFront 502/503/504 blips

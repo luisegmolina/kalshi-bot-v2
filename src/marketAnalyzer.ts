@@ -1,7 +1,17 @@
 import { createRequire } from "module";
 import type { BotConfig } from "./database.js";
 import { getKalshi15mSeriesInfo } from "./kalshiSeries.js";
-import { computeDynamicPositionSize, HARD_MAX_ORDER_USD, type SizingMode } from "./positionSizing.js";
+import {
+  computeDynamicPositionSize,
+  HARD_MAX_ORDER_USD,
+  type OrderbookLevelsLike,
+  type SizingMode,
+} from "./positionSizing.js";
+import {
+  computeOrderbookImbalance,
+  evaluateOrderbookFlowGate,
+  type OrderbookFlowMetrics,
+} from "./orderbookFlow.js";
 import { getActiveProfileRiskMult } from "./autoProfileSelector.js";
 import { calcProbGbmClassic, computeAllProbModels, normalCdf } from "./probModels.js";
 import { classifyGeminiHttpStatus, runGeminiMarketPrediction, type AiPrediction } from "./aiTrader.js";
@@ -825,6 +835,7 @@ export async function analyzeMarket(params: {
   balance_usd: number | null;
   remaining_daily_usd: number;
   open_position?: { side: string; entry_cents: number; contracts: number } | null;
+  ob_summary?: OrderbookLevelsLike | null;
   skip_ai?: boolean;
 }) {
   const {
@@ -841,6 +852,7 @@ export async function analyzeMarket(params: {
     balance_usd,
     remaining_daily_usd,
     open_position = null,
+    ob_summary = null,
     skip_ai = false,
   } = params;
 
@@ -918,6 +930,13 @@ export async function analyzeMarket(params: {
   const edgeNo = effNoPx ? roundTo(fairNoCents - effNoPx - feeNo, 1) : 0;
 
   const atrScale = seriesInfo.atrScale || 1.0;
+  const orderbookFlow: OrderbookFlowMetrics = computeOrderbookImbalance({
+    ticker: ticker || seriesInfo.ticker,
+    yesLevels: ob_summary?.yes_levels ?? null,
+    noLevels: ob_summary?.no_levels ?? null,
+    yesBid: yes_bid,
+    noBid: no_bid,
+  });
   const baseMinAtr = Number(cfg.min_atr_pct ?? 0.04);
   const effMinAtr = baseMinAtr * atrScale;
   const rawMaxAtr = Number(cfg.max_atr_pct ?? 0.35);
@@ -1716,6 +1735,22 @@ export async function analyzeMarket(params: {
         reason = `Señal descartada: Ask ${chosenAsk}¢ fuera de rango (${cMinP}¢–${cMaxP}¢).`;
       }
     }
+    if ((decision === "yes" || decision === "no") && strategy !== "manual" && strategy !== "copilot_manual") {
+      const flowGate = evaluateOrderbookFlowGate({
+        side: decision,
+        askCents: chosenAsk,
+        edgeCents: selectedEdge,
+        minEdgeCents: minEdge,
+        flow: orderbookFlow,
+      });
+      if (flowGate.blocked && flowGate.blockReason) {
+        decision = "wait";
+        reason = flowGate.blockReason;
+      } else if (flowGate.confluenceBonus > 0) {
+        confluenceScore = Math.min(6, confluenceScore + flowGate.confluenceBonus);
+        reason = `${reason}${flowGate.reasonSuffix}`;
+      }
+    }
   }
 
   if (!target_price || target_price <= 0 || yes_is_above === null) {
@@ -1847,6 +1882,7 @@ export async function analyzeMarket(params: {
     phase_label: isEndgameHarvest ? "ENDGAME BLOQUE 15M" : phLbl,
     is_endgame_harvest: isEndgameHarvest,
     yes_is_above,
+    orderbook_flow: orderbookFlow,
     prob_models: probModels,
     ai_prediction: aiPrediction,
     candles_tail: candles.slice(-12),

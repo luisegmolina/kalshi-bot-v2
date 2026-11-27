@@ -31,6 +31,11 @@ import {
   evaluateEndgameBlockHarvest,
   isEndgameEliteSeries,
 } from "./marketAnalyzer.js";
+import {
+  computeOrderbookImbalance,
+  evaluateOrderbookFlowGate,
+  resetOrderbookFlowHistoryForTest,
+} from "./orderbookFlow.js";
 import { MARKET_SPECIALIZED_PROFILES, resolveMarketSpecializedConfig } from "./presets.js";
 import type { AutoProfileSelectionResult } from "./autoProfileSelector.js";
 import crypto from "node:crypto";
@@ -791,4 +796,296 @@ test("v2.154: placeRestingSellOrder NEVER combines reduce_only with good_till_ca
   });
   assert.equal(collapsedCommoditySl.overrideTrigger, "SL");
   assert.equal(collapsedCommoditySl.shielded, false);
+});
+
+test("v2.155 (#3): computeOrderbookImbalance and evaluateOrderbookFlowGate detect Institutional Walls, sweeps, and gate mid-round signals", () => {
+  resetOrderbookFlowHistoryForTest();
+
+  // 1) Heavy NO Institutional Wall (680 ct @ 48c vs 90 ct on YES)
+  const noWallFlow = computeOrderbookImbalance({
+    ticker: "KXBTC15M-FLOW",
+    yesLevels: [
+      [50, 50],
+      [49, 40],
+    ],
+    noLevels: [
+      [48, 680],
+      [47, 120],
+    ],
+    yesBid: 50,
+    noBid: 48,
+    nowMs: 1_000_000,
+  });
+  assert.equal(noWallFlow.has_depth, true);
+  assert.equal(noWallFlow.wall_side, "no");
+  assert.equal(noWallFlow.pressure_side, "no");
+  assert.equal(noWallFlow.strength, "strong");
+  assert.ok(noWallFlow.obi < -0.5);
+
+  // Buying YES directly into that 680-ct NO wall at 52c with normal +7c edge -> BLOCKED
+  const blockedYes = evaluateOrderbookFlowGate({
+    side: "yes",
+    askCents: 52,
+    edgeCents: 7.0,
+    minEdgeCents: 6.0,
+    flow: noWallFlow,
+  });
+  assert.equal(blockedYes.blocked, true);
+  assert.match(blockedYes.blockReason || "", /Presión Institucional L2/i);
+
+  // Buying NO aligned with that 680-ct NO wall -> ALLOWED + +1 Confluence bonus
+  const alignedNo = evaluateOrderbookFlowGate({
+    side: "no",
+    askCents: 50,
+    edgeCents: 7.0,
+    minEdgeCents: 6.0,
+    flow: noWallFlow,
+  });
+  assert.equal(alignedNo.blocked, false);
+  assert.equal(alignedNo.confluenceBonus, 1);
+
+  // 2) Rolling 1.5s aggressive sweep detection (balanced -> NO liquidity vacuumed while YES surges)
+  computeOrderbookImbalance({
+    ticker: "KXETH15M-SWEEP",
+    yesLevels: [[52, 160]],
+    noLevels: [[46, 160]],
+    nowMs: 2_000_000,
+  });
+  const sweptYes = computeOrderbookImbalance({
+    ticker: "KXETH15M-SWEEP",
+    yesLevels: [[54, 310]],
+    noLevels: [[44, 50]],
+    nowMs: 2_001_500,
+  });
+  assert.equal(sweptYes.sweep_side, "yes");
+  assert.equal(sweptYes.pressure_side, "yes");
+  resetOrderbookFlowHistoryForTest();
+});
+
+test("v2.155 (#2): Automated 50% TP Maker + 50% Runner 100c scale-out and manual partialClosePosition(0.5)", async () => {
+  resetInMemoryDbForTest();
+  botManager.resetForTest();
+  try {
+    const bot = new TradingBot(98);
+    const tk = "KXETH15M-26NOV271330-30";
+    const restingTpCalls: Array<{ count: number; priceCents: number }> = [];
+
+    const mockClient: any = {
+      isWsConnected: () => true,
+      getLiveOrderbookSummaryFast: async () => ({
+        summary: {
+          yes_bid: 49,
+          yes_ask: 50,
+          no_bid: 50,
+          no_ask: 51,
+          yes_levels: [[49, 200]],
+          no_levels: [[50, 200]],
+        },
+        source: "ws",
+      }),
+      placeLimitOrder: async (_t: string, _s: string, count: number, priceCents: number) => ({
+        client_order_id: "c-buy-8",
+        order_id: "o-buy-8",
+        filled: count,
+        remaining: 0,
+        avg_price_cents: priceCents,
+        status: "executed",
+        exchange_index: 2,
+        latency_ms: 14,
+        response: { order: { fill_count_fp: count.toFixed(2), average_fill_price: (priceCents / 100).toFixed(4) } },
+      }),
+      placeRestingSellOrder: async (_t: string, _s: string, count: number, priceCents: number) => {
+        restingTpCalls.push({ count, priceCents });
+        return {
+          client_order_id: "c-tp1-4",
+          order_id: "o-tp1-4",
+          filled: 0,
+          remaining: count,
+          avg_price_cents: priceCents,
+          status: "resting",
+          exchange_index: 2,
+          latency_ms: 12,
+        };
+      },
+      getBalance: async () => 200,
+    };
+
+    const cfg = {
+      user_id: 98,
+      ...DEFAULT_CONFIG,
+      mode: "live" as const,
+      sizing_mode: "contracts" as const,
+      contracts_per_trade: 8,
+      use_kelly: 0,
+      tp_cents: 16,
+      sl_cents: 18,
+      scale_out_50_enabled: 1,
+    };
+
+    // 1) Bot enters 8x YES @ 50c -> places TP1 Maker for ONLY 4x (50%) @ 66c!
+    await (bot as any).executeCandidateEntry({
+      client: mockClient,
+      cfg,
+      chosen: {
+        series: "KXETH15M",
+        ticker: tk,
+        minutesLeft: 9.0,
+        yesAsk: 50,
+        noAsk: 51,
+        yesBid: 49,
+        noBid: 50,
+        obFetchedAtMs: Date.now(),
+        obSummary: { yes_levels: [[49, 200]], no_levels: [[50, 200]], yes_bid: 49, no_bid: 50 },
+        analysis: {
+          decision: "yes",
+          is_endgame_harvest: false,
+          fair_yes_cents: 62,
+          fair_no_cents: 38,
+          edge_yes_cents: 10.2,
+          reason: "Test 50% scale-out",
+        },
+      },
+      primarySeries: "KXETH15M",
+      multiScanEnabled: false,
+      stratCur: "pro_context",
+      availableBalanceUsd: 200,
+      remainingDailyUsd: 200,
+      maxSpendCfg: 200,
+      todaySpend: 0,
+    });
+
+    assert.equal(restingTpCalls.length, 1);
+    assert.equal(restingTpCalls[0].count, 4, "TP1 Maker must sell 50% (4 of 8 contracts)");
+    assert.equal(restingTpCalls[0].priceCents, 66);
+    assert.equal(bot.openPositions[tk]?.contracts, 8);
+    assert.equal(bot.openPositions[tk]?.scale_out_50, true);
+
+    // 2) TP1 Maker (4x @ 66c) fills on Kalshi -> remaining 4x stays open as Runner Gratis -> 100c with BE armed!
+    await (bot as any).checkTpSl(mockClient, cfg, tk, 66, 34, {
+      prefetchedTpOrder: {
+        order_id: "o-tp1-4",
+        status: "executed",
+        fill_count_fp: "4.00",
+        remaining_count_fp: "0.00",
+        average_fill_price: "0.6600",
+      },
+      positionsJustSynced: true,
+      spreadCents: 2,
+    });
+
+    const runnerPos = bot.openPositions[tk];
+    assert.ok(runnerPos, "Remaining 50% Runner position must stay open toward 100c");
+    assert.equal(runnerPos!.contracts, 4);
+    assert.equal(runnerPos!.runner_100c, true);
+    assert.equal(runnerPos!.be_armed, true);
+    assert.equal(runnerPos!.tp_cents, 0);
+    assert.equal(runnerPos!.tp_order_id, undefined);
+
+    // 3) Manual 1-click partialClosePosition(0.5) on remaining 4x sells 2x and keeps 2x Runner
+    (bot as any).getClient = () => ({
+      cancelOrder: async () => true,
+      getOrderbook: async () => ({ orderbook_fp: { yes_dollars: [[0.74, 150]], no_dollars: [[0.24, 150]] } }),
+      sellPosition: async (_t: string, _s: string, count: number, bidCents: number) => ({
+        client_order_id: "c-half-2",
+        order_id: "o-half-2",
+        filled: count,
+        remaining: 0,
+        avg_price_cents: bidCents,
+        latency_ms: 11,
+      }),
+    });
+    const halfRes = await bot.partialClosePosition(tk, 0.5);
+    assert.equal(halfRes.ok, true);
+    assert.equal(halfRes.filled, 2);
+    assert.equal((halfRes as any).remaining_contracts, 2);
+    assert.equal(bot.openPositions[tk]?.contracts, 2);
+  } finally {
+    botManager.resetForTest();
+    resetInMemoryDbForTest();
+  }
+});
+
+test("v2.155 (#1): snipeEndgameOpportunity blocks Gold contango and executes 1-click 12% 0c-sweep IOC on Elite 1:30 benchmarks", async () => {
+  resetInMemoryDbForTest();
+  botManager.resetForTest();
+  try {
+    const bot = new TradingBot(99);
+    // 1) Rejects KXGOLD15M immediately per Golden Rule #1
+    const goldSnipe = await bot.snipeEndgameOpportunity("KXGOLD15M-26NOV271345-45");
+    assert.equal(goldSnipe.ok, false);
+    assert.match(goldSnipe.error || "", /Regla de Oro #1/i);
+
+    // 2) Rejects thin Top-3 book (<35 ct at Ask) on KXBTC15M per Golden Rule #3
+    const nowSec = Math.floor(Date.now() / 1000);
+    const closeIso85s = new Date(Date.now() + 85_000).toISOString();
+    const origFetch = globalThis.fetch;
+    try {
+      // Mock external BTC spot + 1m candles so fetchCandles1m & fetchCompositeSpotForSeries resolve cleanly in 0ms
+      const fakeCandles = Array.from({ length: 25 }, (_, i) => {
+        const ts = nowSec - (24 - i) * 60;
+        const px = 95_400;
+        return [ts, px - 20, px + 20, px - 10, px, 12];
+      });
+      globalThis.fetch = (async (url: any) => {
+        const u = String(url);
+        if (u.includes("coinbase.com") && u.includes("/candles")) {
+          return new Response(JSON.stringify(fakeCandles.slice().reverse()), { status: 200 });
+        }
+        if (u.includes("coinbase.com")) {
+          return new Response(JSON.stringify({ data: { amount: "95420.00" } }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ price: "95420.00" }), { status: 200 });
+      }) as typeof fetch;
+
+      let snipeOrders: Array<{ count: number; priceCents: number; slip: number }> = [];
+      (bot as any).getClient = () => ({
+        getMarket: async () => ({
+          market: {
+            ticker: "KXBTC15M-26NOV271345-45",
+            close_time: closeIso85s,
+            floor_strike: 95_000,
+            subtitle: "$95,000.00 or above",
+          },
+        }),
+        getLiveOrderbookSummaryFast: async () => ({
+          summary: {
+            yes_bid: 89,
+            yes_ask: 91,
+            no_bid: 9,
+            no_ask: 11,
+            yes_levels: [[89, 180]],
+            // NO Bid @ 9c => YES Ask @ 91c with 260 contracts resting
+            no_levels: [[9, 260]],
+          },
+          source: "ws",
+        }),
+        getBalance: async () => 320,
+        placeLimitOrder: async (_t: string, _s: string, count: number, priceCents: number, slip = 0) => {
+          snipeOrders.push({ count, priceCents, slip });
+          return {
+            client_order_id: "c-snipe-1",
+            order_id: "o-snipe-1",
+            filled: count,
+            remaining: 0,
+            avg_price_cents: priceCents,
+            latency_ms: 15,
+          };
+        },
+      });
+
+      const okSnipe = await bot.snipeEndgameOpportunity("KXBTC15M-26NOV271345-45");
+      assert.equal(okSnipe.ok, true);
+      assert.equal(snipeOrders.length, 1);
+      assert.equal(snipeOrders[0].priceCents, 91);
+      assert.equal(snipeOrders[0].slip, 0);
+      // 12% of $320 = $38.40 -> 42 contracts @ 91c ($38.22)
+      assert.ok(okSnipe.cost_usd! >= 32 && okSnipe.cost_usd! <= 48);
+      assert.equal(bot.openPositions["KXBTC15M-26NOV271345-45"]?.is_endgame, true);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  } finally {
+    botManager.resetForTest();
+    resetInMemoryDbForTest();
+  }
 });
