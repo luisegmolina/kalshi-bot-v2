@@ -78,6 +78,9 @@ import {
   type OrderbookLevelsLike,
   type SizingMode,
 } from "./positionSizing.js";
+import { computeTrailingEquityLockState, type TrailingEquityLockSnapshot } from "./riskLocks.js";
+import { evaluateMacroCalendar, isCategoryPausedByMacro, type MacroCalendarSnapshot } from "./macroCalendar.js";
+import { processTelegramUpdatesOnce } from "./telegramAlerts.js";
 
 export function calcNetClosePnlUsd(
   entryCents: number,
@@ -794,6 +797,9 @@ export class TradingBot {
   dailyProfitHitDay = "";
   dailyLossHitDay = "";
   dailySpendHitDay = "";
+  trailingLockHitDay = "";
+  peakTodayPnlByDay: { dayKey: string; peakUsd: number } = { dayKey: "", peakUsd: 0 };
+  private lastTelegramPollMs = 0;
   autoCloseOnlyDay = "";
   pauseReason = "";
   schedulePaused = false;
@@ -1993,6 +1999,229 @@ export class TradingBot {
       pnl_usd: pnlUsd,
       latency_ms: latencyMs,
     };
+  }
+
+  /**
+   * 1-Click Atomic Position Reversal (`⇄ Invertir`, Feature #4):
+   * Closes the current open side via IOC and immediately opens the same contract size on the opposite side.
+   */
+  async reversePosition(ticker: string) {
+    const t0 = Date.now();
+    const cfg = getConfig(this.userId);
+    const client = this.getClient(cfg);
+    let pos = this.openPositions[ticker];
+    if (!pos) {
+      await this.syncExternalPositions(client, cfg, undefined, true).catch(() => {});
+      pos = this.openPositions[ticker];
+    }
+    if (!pos) {
+      return { ok: false, error: `No hay posición abierta en ${ticker} para invertir.`, latency_ms: Date.now() - t0 };
+    }
+    const prevSide: "yes" | "no" = pos.side;
+    const oppSide: "yes" | "no" = prevSide === "yes" ? "no" : "yes";
+    const targetContracts = Math.max(1, Math.trunc(pos.contracts));
+
+    const closeRes = await this.flattenPosition(ticker);
+    if (!closeRes.ok) {
+      return {
+        ok: false,
+        error: `No se pudo cerrar la pata ${prevSide.toUpperCase()} antes de invertir: ${closeRes.error || "sin liquidez"}`,
+        latency_ms: Date.now() - t0,
+      };
+    }
+
+    const { summary: obS } = await client.getLiveOrderbookSummaryFast(ticker, 5);
+    const oppAsk = oppSide === "yes" ? obS.yes_ask : obS.no_ask;
+    if (oppAsk === null || oppAsk < 2 || oppAsk > 98) {
+      return {
+        ok: false,
+        error: `Cerrada ${prevSide.toUpperCase()} con éxito, pero no hay Ask válido para abrir ${oppSide.toUpperCase()} en ${ticker}.`,
+        closed_filled: closeRes.filled,
+        close_pnl_usd: closeRes.pnl_usd,
+        latency_ms: Date.now() - t0,
+      };
+    }
+
+    const bal = await this.getBalanceFast(client, true).catch(() => this.lastBalance);
+    const unitUsd = (oppAsk + kalshiTakerFeeCents(oppAsk) + 0.5) / 100;
+    const maxAff = bal !== null && bal > 0 ? Math.max(1, Math.floor((bal * 0.92) / Math.max(0.02, unitUsd))) : targetContracts;
+    const buyQty = Math.max(1, Math.min(HARD_MAX_CONTRACTS_PER_ORDER, targetContracts, maxAff));
+
+    this.markTickerOrderInFlight(ticker);
+    try {
+      const buyRes = await client.placeLimitOrder(ticker, oppSide, buyQty, oppAsk, 1);
+      if (buyRes.filled <= 0) {
+        return {
+          ok: false,
+          error: `Cerrada ${prevSide.toUpperCase()}, pero la orden inversa ${oppSide.toUpperCase()} @ ${oppAsk}¢ no se llenó.`,
+          closed_filled: closeRes.filled,
+          close_pnl_usd: closeRes.pnl_usd,
+          latency_ms: Date.now() - t0,
+        };
+      }
+      const execPx = buyRes.avg_price_cents || oppAsk;
+      const costUsd = Number(((execPx * buyRes.filled) / 100).toFixed(2));
+      const tpCfg = Math.max(0, Math.trunc(cfg.tp_cents || 0));
+      const slCfg = Math.max(0, Math.trunc(cfg.sl_cents || 0));
+      const useScale50 = tpCfg > 0 && Number(cfg.scale_out_50_enabled ?? 1) !== 0 && buyRes.filled >= 2 && execPx <= 82;
+
+      this.clearTickerRecentlyExited(ticker);
+      this.openPositions[ticker] = {
+        side: oppSide,
+        entry_cents: execPx,
+        contracts: buyRes.filled,
+        opened_at_ms: Date.now(),
+        tp_cents: tpCfg,
+        sl_cents: slCfg,
+        scale_out_50: useScale50,
+      };
+      savePosition(cfg.mode, ticker, oppSide, execPx, buyRes.filled, {
+        user_id: this.userId,
+        tp_cents: tpCfg,
+        sl_cents: slCfg,
+        scale_out_50: useScale50,
+      });
+
+      if (tpCfg > 0) {
+        const tpCap = execPx <= 88 ? 95 : 99;
+        const tpTarget = Math.min(tpCap, Math.max(execPx + 2, execPx + tpCfg));
+        const tpQty = useScale50 ? Math.max(1, Math.ceil(buyRes.filled * 0.5)) : buyRes.filled;
+        try {
+          const tpR = await client.placeRestingSellOrder(ticker, oppSide, tpQty, tpTarget);
+          if (tpR.order_id) {
+            this.openPositions[ticker].tp_order_id = tpR.order_id;
+            this.openPositions[ticker].tp_price = tpTarget;
+            this.openPositions[ticker]._tp_order_contracts = tpQty;
+            this.registerKnownTpOrder({
+              order_id: tpR.order_id,
+              ticker,
+              side: oppSide,
+              entry_cents: execPx,
+              tp_price: tpTarget,
+              contracts: tpQty,
+              placed_at_ms: Date.now(),
+            });
+            savePosition(cfg.mode, ticker, oppSide, execPx, buyRes.filled, {
+              user_id: this.userId,
+              tp_order_id: tpR.order_id,
+              tp_price: tpTarget,
+              tp_cents: tpCfg,
+              sl_cents: slCfg,
+              scale_out_50: useScale50,
+              tp_order_contracts: tpQty,
+            });
+          }
+        } catch {}
+      }
+
+      recordTrade({
+        mode: cfg.mode,
+        ticker,
+        side: oppSide,
+        contracts: buyRes.filled,
+        price_cents: execPx,
+        cost_usd: costUsd,
+        client_order_id: buyRes.client_order_id || "",
+        order_id: buyRes.order_id || "",
+        reason: `INVERSIÓN RÁPIDA ⇄ (${prevSide.toUpperCase()} -> ${oppSide.toUpperCase()} @ ${execPx}¢)`,
+        user_id: this.userId,
+      });
+      const latencyMs = Date.now() - t0;
+      logEvent(
+        "TRADE",
+        `⇄ POSICIÓN INVERTIDA en ${ticker}: cerrada ${prevSide.toUpperCase()} -> abierta ${buyRes.filled}x ${oppSide.toUpperCase()} @ ${execPx}¢ (${latencyMs}ms)`,
+        this.userId
+      );
+      return {
+        ok: true,
+        ticker,
+        closed_side: prevSide,
+        opened_side: oppSide,
+        closed_filled: closeRes.filled,
+        opened_filled: buyRes.filled,
+        open_price_cents: execPx,
+        close_pnl_usd: closeRes.pnl_usd,
+        latency_ms: latencyMs,
+      };
+    } catch (e: any) {
+      return { ok: false, error: formatKalshiErrorMessage(e), latency_ms: Date.now() - t0 };
+    } finally {
+      this.clearTickerOrderInFlight(ticker);
+    }
+  }
+
+  getTrailingLockSnapshot(cfgInput?: BotConfig): TrailingEquityLockSnapshot {
+    const cfg = cfgInput || getConfig(this.userId);
+    const { dayKey } = getLocalDateInfo();
+    if (this.peakTodayPnlByDay.dayKey !== dayKey) {
+      this.peakTodayPnlByDay = { dayKey, peakUsd: 0 };
+    }
+    const recent = getRecentTrades(250, this.userId, cfg.mode);
+    const todayPnl = getTodayRealizedPnl(cfg.mode, this.userId);
+    if (todayPnl > this.peakTodayPnlByDay.peakUsd) {
+      this.peakTodayPnlByDay.peakUsd = todayPnl;
+    }
+    const snap = computeTrailingEquityLockState({
+      enabled: Number(cfg.trailing_equity_lock_enabled ?? 1) !== 0,
+      activateAtUsd: Number(cfg.trailing_lock_activate_usd ?? 25),
+      keepPct: Number(cfg.trailing_lock_keep_pct ?? 65),
+      balanceUsd: this.lastBalance,
+      trades: recent,
+      storedPeakTodayUsd: this.peakTodayPnlByDay.peakUsd,
+      currentPnlOverrideUsd: todayPnl,
+    });
+    if (snap.peak_pnl_usd > this.peakTodayPnlByDay.peakUsd) {
+      this.peakTodayPnlByDay.peakUsd = snap.peak_pnl_usd;
+    }
+    return snap;
+  }
+
+  getMacroCalendarSnapshot(cfgInput?: BotConfig): MacroCalendarSnapshot {
+    const cfg = cfgInput || getConfig(this.userId);
+    return evaluateMacroCalendar(new Date(), Number(cfg.macro_news_pause_enabled ?? 1) !== 0);
+  }
+
+  pollTelegramCommandsIfDue(cfgInput?: BotConfig): void {
+    if (process.env.NODE_ENV === "test") return;
+    const now = Date.now();
+    if (now - this.lastTelegramPollMs < 4_500) return;
+    const cfg = cfgInput || getConfig(this.userId);
+    const token = String(cfg.telegram_bot_token || (this.userId === 1 ? process.env.TELEGRAM_BOT_TOKEN || "" : "")).trim();
+    const chatId = String(cfg.telegram_chat_id || (this.userId === 1 ? process.env.TELEGRAM_CHAT_ID || "" : "")).trim();
+    if (!token || !chatId) return;
+    this.lastTelegramPollMs = now;
+    processTelegramUpdatesOnce({
+      userId: this.userId,
+      botToken: token,
+      authorizedChatId: chatId,
+      getStatusSummaryHtml: () => {
+        const todayPnl = getTodayRealizedPnl(cfg.mode, this.userId);
+        const lockS = this.getTrailingLockSnapshot(cfg);
+        const openCnt = Object.keys(this.openPositions).length;
+        return (
+          `🤖 <b>Kalshi Quant Pro (${cfg.mode.toUpperCase()})</b>\n` +
+          `💰 Saldo: <b>$${Number(this.lastBalance ?? 0).toFixed(2)} USD</b>\n` +
+          `📈 PnL Hoy: <b>${todayPnl >= 0 ? "+" : ""}$${todayPnl.toFixed(2)} USD</b> (Pico +$${lockS.peak_pnl_usd.toFixed(2)})\n` +
+          `🛡️ Candado: <i>${lockS.label_es}</i>\n` +
+          `📊 Posiciones abiertas: <b>${openCnt}</b> · Estado: <b>${this.closeOnly ? "SOLO CERRAR" : this.running ? "ACTIVO" : "DETENIDO"}</b>`
+        );
+      },
+      setCloseOnly: (nextCloseOnly: boolean) => {
+        this.closeOnly = nextCloseOnly;
+        if (!nextCloseOnly) {
+          this.autoCloseOnlyDay = "";
+          this.pauseReason = "";
+        }
+        logEvent(
+          "INFO",
+          `Telegram comando remoto: modo ${nextCloseOnly ? "SOLO CERRAR activado" : "OPERACIÓN NORMAL reanudado"}.`,
+          this.userId
+        );
+        return nextCloseOnly
+          ? "⏸ <b>Modo SOLO CERRAR activado</b> desde Telegram. No se abrirán nuevas entradas; se siguen gestionando tus posiciones abiertas."
+          : "▶️ <b>Operación normal reanudada</b> desde Telegram.";
+      },
+    }).catch(() => {});
   }
 
   /**
@@ -3557,6 +3786,28 @@ export class TradingBot {
     const nowTs = Date.now() / 1000;
     // Per-series 15-minute SL pauses never block the whole system; just prune expired ones here.
     this.pruneExpiredSeriesSlPauses(nowTs, true);
+    this.pollTelegramCommandsIfDue(cfg);
+
+    // Feature #6: Dynamic Daily Trailing Equity Lock ("Candado de Ganancias Diarias")
+    const trailingSnap = this.getTrailingLockSnapshot(cfg);
+    if (trailingSnap.triggered) {
+      this.pauseReason = trailingSnap.label_es;
+      if (this.trailingLockHitDay !== localDayKey) {
+        this.trailingLockHitDay = localDayKey;
+        this.autoCloseOnlyDay = localDayKey;
+        this.closeOnly = true;
+        logEvent("TRADE", `${trailingSnap.label_es} -> pasando a modo Solo Cerrar por hoy.`, this.userId);
+        sendSystemPushAlert("🔒 Candado de Ganancia Diaria Activado", trailingSnap.label_es, this.userId);
+      }
+      return;
+    }
+
+    // Feature #7: Automated High-Impact US Macro News Calendar Pause (NFP / CPI / FOMC / Thursday 08:30 ET)
+    const macroSnap = this.getMacroCalendarSnapshot(cfg);
+    if (macroSnap.active_pause && macroSnap.active_pause.categories === "all") {
+      this.pauseReason = `📰 Escudo Noticias Macro (${macroSnap.active_pause.title_es}): reanuda en ${macroSnap.active_pause.resume_in_sec}s.`;
+      return;
+    }
 
     const maxLoss = Number(cfg.max_daily_loss_usd ?? 20);
     const maxProfit = Number(cfg.max_daily_profit_usd ?? 0);
@@ -3850,6 +4101,11 @@ export class TradingBot {
         if (this.isSeriesSlPaused(c.series, nowTs)) return false;
         const sInfoCand = getKalshi15mSeriesInfo(c.series);
         if ((this.categorySlCooldownUntil.get(sInfoCand.category) || 0) > nowTs) return false;
+        // Feature #7: Category-specific Macro News Shield (e.g. EIA Oil/NatGas @ 10:30 ET pauses ONLY commodities)
+        if (isCategoryPausedByMacro(sInfoCand.category, macroSnap).paused) return false;
+        // Feature #8: Per-Series 1-Click Blocked Hours from Profitability Heatmap
+        const blockedHoursForSeries = cfg.blocked_hours_by_series?.[c.series];
+        if (Array.isArray(blockedHoursForSeries) && blockedHoursForSeries.includes(curHour)) return false;
         const cMinL = isEndgameCand ? 0.65 : c.marketCfg ? Number(c.marketCfg.min_minutes_left ?? effMinLeft) : effMinLeft;
         const cMaxL = isEndgameCand ? 1.92 : c.marketCfg ? Number(c.marketCfg.max_minutes_left ?? effMaxLeft) : effMaxLeft;
         if (c.minutesLeft < cMinL || c.minutesLeft > cMaxL) return false;

@@ -35,6 +35,8 @@ import {
   getRecentTrades,
   getTelemetryStats,
   getTodaySpend,
+  getTradeByIdForUser,
+  getTradesByTickerForUser,
   getUserById,
   getUserTotpState,
   getVapidPublicKey,
@@ -142,6 +144,8 @@ import {
   validateBotConfigInput,
 } from "./src/configValidation.js";
 import { evaluateFreshEntryPrice } from "./src/executionOptimizer.js";
+import { sendTelegramMessage } from "./src/telegramAlerts.js";
+import { extractTradePnlUsd, isClosedTradeSide } from "./src/analytics.js";
 
 function getAppVersion(): string {
   try {
@@ -2859,12 +2863,22 @@ app.get("/api/live", async (req, res) => {
     effMaxLeft = Math.min(2.5, Math.max(0.95, Number(cfg.max_minutes_left ?? 1.5)));
   }
   const endgameRadar = await b.getEndgameRadarLive(cfg);
+  const trailingLock = b.getTrailingLockSnapshot(cfg);
+  const macroCalendar = b.getMacroCalendarSnapshot(cfg);
+  b.pollTelegramCommandsIfDue(cfg);
   res.json({
     running: b.running,
     balance: b.lastBalance,
     market_info: b.lastMarketInfo,
     analysis: liveAnalysis,
     endgame_radar: endgameRadar,
+    trailing_lock: trailingLock,
+    macro_calendar: macroCalendar,
+    blocked_hours_by_series: cfg.blocked_hours_by_series || {},
+    telegram_configured: Boolean(
+      (cfg.telegram_bot_token || (uid === 1 ? process.env.TELEGRAM_BOT_TOKEN : "")) &&
+        (cfg.telegram_chat_id || (uid === 1 ? process.env.TELEGRAM_CHAT_ID : ""))
+    ),
     scale_out_50_enabled: Number(cfg.scale_out_50_enabled ?? 1) ? 1 : 0,
     auto_select_profile: Number(cfg.auto_select_profile || 0),
     active_preset_key: detectActivePresetKey(cfg),
@@ -3136,6 +3150,14 @@ app.post("/config", (req, res) => {
       auto_endgame_harvest,
       endgame_size_mult,
       scale_out_50_enabled: Number(b.scale_out_50_enabled ?? current.scale_out_50_enabled ?? 1) ? 1 : 0,
+      trailing_equity_lock_enabled: Number(b.trailing_equity_lock_enabled ?? current.trailing_equity_lock_enabled ?? 1) ? 1 : 0,
+      trailing_lock_activate_usd: Math.max(0, Number(b.trailing_lock_activate_usd ?? current.trailing_lock_activate_usd ?? 25)),
+      trailing_lock_keep_pct: Math.max(35, Math.min(90, Math.round(Number(b.trailing_lock_keep_pct ?? current.trailing_lock_keep_pct ?? 65)))),
+      macro_news_pause_enabled: Number(b.macro_news_pause_enabled ?? current.macro_news_pause_enabled ?? 1) ? 1 : 0,
+      ...(b.telegram_chat_id !== undefined ? { telegram_chat_id: String(b.telegram_chat_id || "").trim() } : {}),
+      ...(b.telegram_bot_token !== undefined && String(b.telegram_bot_token).trim() !== "********"
+        ? { telegram_bot_token: String(b.telegram_bot_token || "").trim() }
+        : {}),
     },
     user.id
   );
@@ -3579,6 +3601,226 @@ app.post("/api/endgame/snipe", async (req, res) => {
   res.status(result.ok ? 200 : 400).json(result);
 });
 
+app.post("/api/position/reverse", async (req, res) => {
+  const user = getCurrentUser(req);
+  if (!isSubscriptionActive(user)) {
+    res.status(402).json({ ok: false, error: "Suscripción vencida. Renueva tu plan para operar." });
+    return;
+  }
+  const cfg = getConfig(user.id);
+  if (!hasApiKeys(cfg)) {
+    res.status(400).json({ ok: false, error: "Claves API no configuradas en Ajustes." });
+    return;
+  }
+  if (cfg.mode === "live" && process.env.ALLOW_LIVE_TRADING !== "1") {
+    res.status(403).json({ ok: false, error: "Modo LIVE bloqueado por ALLOW_LIVE_TRADING." });
+    return;
+  }
+  const ticker = String(req.body?.ticker || "").trim();
+  if (!ticker) throw new HttpError(400, "Falta ticker");
+  const result = await botManager.getBot(user.id).reversePosition(ticker);
+  if (result.ok) {
+    COPILOT_CACHE.delete(user.id);
+    recordAudit(
+      user.id,
+      user.email,
+      "MANUAL_REVERSE_POS",
+      ticker,
+      `${String(result.closed_side || "").toUpperCase()} -> ${result.opened_filled}x ${String(result.opened_side || "").toUpperCase()} @ ${result.open_price_cents}¢`,
+      clientIp(req)
+    );
+  }
+  res.status(result.ok ? 200 : 400).json(result);
+});
+
+app.post("/api/config/trailing-lock", (req, res) => {
+  const user = getCurrentUser(req);
+  const cur = getConfig(user.id);
+  const b = req.body || {};
+  const enabled =
+    b.enabled !== undefined
+      ? Number(b.enabled) ? 1 : 0
+      : Number(cur.trailing_equity_lock_enabled ?? 1) ? 0 : 1;
+  const activateUsd =
+    b.activate_usd !== undefined
+      ? Math.max(0, Math.min(25_000, Number(b.activate_usd)))
+      : Number(cur.trailing_lock_activate_usd ?? 25);
+  const keepPct =
+    b.keep_pct !== undefined
+      ? Math.max(35, Math.min(90, Math.round(Number(b.keep_pct))))
+      : Math.round(Number(cur.trailing_lock_keep_pct ?? 65));
+  saveConfig(
+    {
+      trailing_equity_lock_enabled: enabled,
+      trailing_lock_activate_usd: activateUsd,
+      trailing_lock_keep_pct: keepPct,
+    },
+    user.id
+  );
+  const botInst = botManager.getBot(user.id);
+  if (!enabled && botInst.trailingLockHitDay) {
+    botInst.trailingLockHitDay = "";
+    botInst.autoCloseOnlyDay = "";
+    botInst.closeOnly = false;
+    botInst.pauseReason = "";
+  }
+  const snap = botInst.getTrailingLockSnapshot(getConfig(user.id));
+  logEvent("INFO", `Candado Ganancias Diarias: ${enabled ? `ON (activa +$${activateUsd} · protege ${keepPct}%)` : "OFF"}.`, user.id);
+  res.json({ ok: true, trailing_lock: snap });
+});
+
+app.post("/api/config/macro-pause-toggle", (req, res) => {
+  const user = getCurrentUser(req);
+  const cur = getConfig(user.id);
+  const nextVal = req.body?.enabled !== undefined ? (Number(req.body.enabled) ? 1 : 0) : Number(cur.macro_news_pause_enabled ?? 1) ? 0 : 1;
+  saveConfig({ macro_news_pause_enabled: nextVal }, user.id);
+  const botInst = botManager.getBot(user.id);
+  if (!nextVal && (botInst.pauseReason || "").includes("Noticias Macro")) {
+    botInst.pauseReason = "";
+  }
+  const snap = botInst.getMacroCalendarSnapshot(getConfig(user.id));
+  logEvent("INFO", `Escudo Noticias Macro EE. UU. (NFP/CPI/FOMC/EIA): ${nextVal ? "ON" : "OFF"}.`, user.id);
+  res.json({ ok: true, macro_calendar: snap });
+});
+
+app.post("/api/config/toggle-series-hour", (req, res) => {
+  const user = getCurrentUser(req);
+  const series = String(req.body?.series || "").trim().toUpperCase();
+  const hour = Math.trunc(Number(req.body?.hour));
+  if (!series || !VALID_15M_SERIES_SET.has(series) || !Number.isFinite(hour) || hour < 0 || hour > 23) {
+    res.status(400).json({ ok: false, error: "Serie u hora (0–23) inválida." });
+    return;
+  }
+  const cur = getConfig(user.id);
+  const map: Record<string, number[]> = { ...(cur.blocked_hours_by_series || {}) };
+  const list = new Set<number>(Array.isArray(map[series]) ? map[series] : []);
+  let blocked: boolean;
+  if (list.has(hour)) {
+    list.delete(hour);
+    blocked = false;
+  } else {
+    list.add(hour);
+    blocked = true;
+  }
+  if (list.size === 0) {
+    delete map[series];
+  } else {
+    map[series] = Array.from(list).sort((a, b) => a - b);
+  }
+  saveConfig({ blocked_hours_by_series: map }, user.id);
+  logEvent(
+    "INFO",
+    `Mapa de Calor 24h: hora ${String(hour).padStart(2, "0")}:00 en ${series} ${blocked ? "BLOQUEADA" : "HABILITADA"}.`,
+    user.id
+  );
+  res.json({ ok: true, series, hour, blocked, blocked_hours_by_series: map });
+});
+
+app.get("/api/trades/:id/postmortem", async (req, res) => {
+  const user = getCurrentUser(req);
+  const tradeId = Math.trunc(Number(req.params.id));
+  const clicked = getTradeByIdForUser(tradeId, user.id);
+  if (!clicked) {
+    res.status(404).json({ ok: false, error: "Operación no encontrada." });
+    return;
+  }
+  const ticker = clicked.ticker;
+  const series = String(ticker || "").split("-")[0].toUpperCase();
+  const sInfo = getKalshi15mSeriesInfo(series);
+  const roundLegs = getTradesByTickerForUser(ticker, user.id, clicked.mode);
+
+  const entryLeg = roundLegs.find((r) => !isClosedTradeSide(r.side)) || clicked;
+  const exitLegs = roundLegs.filter((r) => isClosedTradeSide(r.side));
+  const totalExitPnl = Number(exitLegs.reduce((acc, r) => acc + extractTradePnlUsd(r), 0).toFixed(2));
+  const entrySide: "yes" | "no" = String(entryLeg.side || "").toLowerCase().includes("no") ? "no" : "yes";
+  const entryPx = Math.max(1, Math.min(99, Math.trunc(Number(entryLeg.price_cents || 50))));
+  const entryCt = Math.max(1, Math.trunc(Number(entryLeg.contracts || 1)));
+  const entryMs = Date.parse(entryLeg.created_at || clicked.created_at || "");
+
+  // Infer settlement outcome if round settled or exited decisively
+  let inferredWonAt100: boolean | null = null;
+  for (const xl of exitLegs) {
+    const sUp = String(xl.side || "").toUpperCase();
+    if (sUp.includes("SETTLE WIN")) inferredWonAt100 = true;
+    else if (sUp.includes("SETTLE LOSS")) inferredWonAt100 = false;
+  }
+  const holdToWinNetUsd = Number((((100 - entryPx - kalshiTakerFeeCents(entryPx)) * entryCt) / 100).toFixed(2));
+  const holdToLossNetUsd = Number((((-entryPx - kalshiTakerFeeCents(entryPx)) * entryCt) / 100).toFixed(2));
+
+  // Fetch recent 1m candles if trade occurred within the available history window
+  let replayCandles: Array<{ ts: number; open: number; high: number; low: number; close: number }> = [];
+  if (Number.isFinite(entryMs) && Date.now() - entryMs <= 24 * 3600_000) {
+    try {
+      const [, rawCandles] = await fetchCandles1m(series, 240);
+      const startSec = Math.floor((entryMs - 16 * 60_000) / 1000);
+      const endSec = Math.floor((entryMs + 18 * 60_000) / 1000);
+      replayCandles = rawCandles
+        .filter((c) => Number(c.ts) >= startSec && Number(c.ts) <= endSec)
+        .map((c) => ({ ts: c.ts, open: c.open, high: c.high, low: c.low, close: c.close }));
+    } catch {}
+  }
+
+  res.json({
+    ok: true,
+    ticker,
+    series,
+    short_label: sInfo.shortLabel,
+    price_decimals: sInfo.priceDecimals ?? 2,
+    clicked_trade: clicked,
+    entry_leg: entryLeg,
+    exit_legs: exitLegs,
+    entry_side: entrySide,
+    entry_cents: entryPx,
+    entry_contracts: entryCt,
+    realized_pnl_usd: totalExitPnl,
+    inferred_settled_win: inferredWonAt100,
+    counterfactual_win_100_usd: holdToWinNetUsd,
+    counterfactual_loss_0_usd: holdToLossNetUsd,
+    model_probs: entryLeg.model_probs || null,
+    predicted_prob_yes: entryLeg.predicted_prob_yes ?? null,
+    candles_1m: replayCandles,
+  });
+});
+
+app.post("/api/alerts/telegram-test", async (req, res) => {
+  const user = getCurrentUser(req);
+  const cur = getConfig(user.id);
+  const rawToken = String(req.body?.telegram_bot_token ?? "").trim();
+  const token =
+    rawToken && rawToken !== "********"
+      ? rawToken
+      : String(cur.telegram_bot_token || (user.id === 1 ? process.env.TELEGRAM_BOT_TOKEN || "" : "")).trim();
+  const chatId = String(
+    req.body?.telegram_chat_id ?? cur.telegram_chat_id ?? (user.id === 1 ? process.env.TELEGRAM_CHAT_ID || "" : "")
+  ).trim();
+
+  if (!token || !chatId) {
+    res.status(400).json({
+      ok: false,
+      error: "Ingresa el Bot Token (de @BotFather) y tu Chat ID numérico de Telegram.",
+    });
+    return;
+  }
+
+  saveConfig({ telegram_bot_token: token, telegram_chat_id: chatId }, user.id);
+  const b = botManager.getBot(user.id);
+  const sendRes = await sendTelegramMessage({
+    botToken: token,
+    chatId,
+    htmlText:
+      `✅ <b>Kalshi Quant Pro — Telegram Conectado</b>\n` +
+      `Modo activo: <b>${cur.mode.toUpperCase()}</b> · Saldo: <b>$${Number(b.lastBalance ?? 0).toFixed(2)} USD</b>\n` +
+      `Recibirás cada compra, TP, SL, Liquidación y Candado Diario aquí con botones de control remoto.`,
+    withButtons: true,
+  });
+  if (!sendRes.ok) {
+    res.status(400).json({ ok: false, error: `Telegram rechazó el envío: ${sendRes.error}` });
+    return;
+  }
+  logEvent("INFO", `Bot de Telegram conectado y verificado (Chat ID ${chatId}).`, user.id);
+  res.json({ ok: true, chat_id: chatId });
+});
+
 app.get("/api/analytics", async (req, res) => {
   const user = getCurrentUser(req);
   const cfg = getConfig(user.id);
@@ -3593,6 +3835,7 @@ app.get("/api/analytics", async (req, res) => {
   res.json({
     ...summary,
     mode: cfg.mode,
+    blocked_hours_by_series: cfg.blocked_hours_by_series || {},
     trades: getRecentTrades(60, user.id, cfg.mode),
   });
 });
@@ -3701,7 +3944,30 @@ app.post("/api/push/unsubscribe", (req, res) => {
   res.json({ ok: true });
 });
 
-const SW_JS = `self.addEventListener('push', function(event) {
+const SW_JS = `const CACHE_NAME = 'kalshi-quant-pwa-v1';
+const STATIC_ASSETS = ['/favicon.svg', '/manifest.json', '/styles.css'];
+self.addEventListener('install', function(event) {
+  self.skipWaiting();
+  event.waitUntil(caches.open(CACHE_NAME).then(function(c) { return c.addAll(STATIC_ASSETS).catch(function(){}); }));
+});
+self.addEventListener('activate', function(event) {
+  event.waitUntil(self.clients.claim());
+});
+self.addEventListener('fetch', function(event) {
+  if (event.request.method !== 'GET') return;
+  const u = new URL(event.request.url);
+  if (u.pathname.startsWith('/api/')) return;
+  if (STATIC_ASSETS.includes(u.pathname) || u.pathname.startsWith('/vendor/')) {
+    event.respondWith(
+      fetch(event.request).then(function(resp) {
+        const clone = resp.clone();
+        caches.open(CACHE_NAME).then(function(c) { c.put(event.request, clone); });
+        return resp;
+      }).catch(function() { return caches.match(event.request); })
+    );
+  }
+});
+self.addEventListener('push', function(event) {
   let data = { title: 'Kalshi Quant Pro', body: 'Nueva operación ejecutada', url: '/' };
   try { if (event.data) data = Object.assign(data, event.data.json()); } catch (_) {}
   event.waitUntil(self.registration.showNotification(data.title, {

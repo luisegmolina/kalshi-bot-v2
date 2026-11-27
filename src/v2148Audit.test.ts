@@ -1195,3 +1195,154 @@ test("v2.157: Default 13.8m opening window + evaluateEarlyOpeningGuard captures 
   assert.equal(cleanEarlyEth.allowed, true);
 });
 
+test("v2.158: Trailing Equity Lock, US Macro News Shield, 24h Series Heatmap & Telegram Interactive Formatter", async () => {
+  const { computeTrailingEquityLockState } = await import("./riskLocks.js");
+  const { evaluateMacroCalendar, isCategoryPausedByMacro } = await import("./macroCalendar.js");
+  const { buildAnalyticsSummary } = await import("./analytics.js");
+  const { formatTelegramTradeHtml, buildTelegramInteractiveKeyboard } = await import("./telegramAlerts.js");
+
+  // 1. Dynamic Daily Profit Lock (#6)
+  const belowArm = computeTrailingEquityLockState({
+    enabled: true,
+    activateAtUsd: 25,
+    keepPct: 65,
+    storedPeakTodayUsd: 18.5,
+    currentPnlOverrideUsd: 18.5,
+  });
+  assert.equal(belowArm.armed, false);
+  assert.equal(belowArm.triggered, false);
+
+  const armedAtPeak = computeTrailingEquityLockState({
+    enabled: true,
+    activateAtUsd: 25,
+    keepPct: 65,
+    storedPeakTodayUsd: 28.0,
+    currentPnlOverrideUsd: 40.0,
+  });
+  assert.equal(armedAtPeak.armed, true);
+  assert.equal(armedAtPeak.peak_pnl_usd, 40.0);
+  assert.equal(armedAtPeak.floor_usd, 26.0);
+  assert.equal(armedAtPeak.triggered, false);
+
+  const triggeredOnPullback = computeTrailingEquityLockState({
+    enabled: true,
+    activateAtUsd: 25,
+    keepPct: 65,
+    storedPeakTodayUsd: 40.0,
+    currentPnlOverrideUsd: 25.5,
+  });
+  assert.equal(triggeredOnPullback.armed, true);
+  assert.equal(triggeredOnPullback.floor_usd, 26.0);
+  assert.equal(triggeredOnPullback.triggered, true);
+
+  // 2. Automated US Macro News Calendar (#7)
+  // First Friday of Dec 2026 is 2026-12-04; 08:27 ET is 13:27 UTC -> NFP active pause ("all", preMin=4)
+  const nfpSnap = evaluateMacroCalendar(new Date("2026-12-04T13:27:00Z"), true);
+  assert.ok(nfpSnap.active_pause);
+  assert.ok(nfpSnap.active_pause.event_id.startsWith("NFP-"));
+  assert.equal(isCategoryPausedByMacro("crypto", nfpSnap).paused, true);
+  assert.equal(isCategoryPausedByMacro("commodities", nfpSnap).paused, true);
+
+  // FOMC Rate Decision on 2026-12-09 at 14:02 ET (19:02 UTC) -> pauses all categories
+  const fomcSnap = evaluateMacroCalendar(new Date("2026-12-09T19:02:00Z"), true);
+  assert.ok(fomcSnap.active_pause);
+  assert.ok(fomcSnap.active_pause.event_id.startsWith("FOMC-"));
+  assert.equal(isCategoryPausedByMacro("indices", fomcSnap).paused, true);
+
+  // EIA Crude Oil Inventories on Wednesday 2026-12-02 at 10:29 ET (15:29 UTC) -> pauses ONLY commodities!
+  const eiaSnap = evaluateMacroCalendar(new Date("2026-12-02T15:29:00Z"), true);
+  assert.ok(eiaSnap.active_pause);
+  assert.equal(isCategoryPausedByMacro("commodities", eiaSnap).paused, true);
+  assert.equal(isCategoryPausedByMacro("crypto", eiaSnap).paused, false);
+  assert.equal(isCategoryPausedByMacro("forex", eiaSnap).paused, false);
+
+  // Calm Tuesday 2026-12-01 at 13:00 ET (18:00 UTC) -> not paused, lists upcoming macro releases
+  const calmSnap = evaluateMacroCalendar(new Date("2026-12-01T18:00:00Z"), true);
+  assert.equal(calmSnap.active_pause, null);
+  assert.equal(calmSnap.upcoming.length, 3);
+
+  // 3. 24h × Market Profitability Heatmap (#8)
+  const prevTz = process.env.BOT_TIMEZONE;
+  process.env.BOT_TIMEZONE = "UTC";
+  try {
+    const analytics = buildAnalyticsSummary(
+      [
+        {
+          id: 1,
+          user_id: 1,
+          client_order_id: "",
+          created_at: "2026-11-27T14:10:00.000Z",
+          mode: "live",
+          ticker: "KXBTC15M-26NOV270915-15",
+          side: "yes (TP)",
+          contracts: 20,
+          price_cents: 68,
+          cost_usd: 0,
+          pnl_usd: 4.2,
+          status: "filled",
+          reason: "TAKE PROFIT MAKER",
+        },
+        {
+          id: 2,
+          user_id: 1,
+          client_order_id: "",
+          created_at: "2026-11-27T14:40:00.000Z",
+          mode: "live",
+          ticker: "KXBTC15M-26NOV270945-45",
+          side: "no (SL)",
+          contracts: 15,
+          price_cents: 32,
+          cost_usd: 0,
+          pnl_usd: -2.5,
+          status: "placed",
+          reason: "STOP LOSS",
+        },
+        {
+          id: 3,
+          user_id: 1,
+          client_order_id: "",
+          created_at: "2026-11-27T03:20:00.000Z",
+          mode: "live",
+          ticker: "KXETH15M-26NOV262230-30",
+          side: "yes (SETTLE WIN)",
+          contracts: 30,
+          price_cents: 100,
+          cost_usd: 0,
+          pnl_usd: 6.0,
+          status: "placed",
+          reason: "LIQUIDACIÓN KALSHI",
+        },
+      ],
+      "live"
+    );
+    assert.equal(analytics.heatmap_series_hour.length, 2);
+    const btcRow = analytics.heatmap_series_hour.find((r) => r.series === "KXBTC15M");
+    assert.ok(btcRow);
+    assert.equal(btcRow.hours.length, 24);
+    assert.equal(btcRow.hours[14].trades, 2);
+    assert.equal(btcRow.hours[14].wins, 1);
+    assert.equal(btcRow.hours[14].pnl, 1.7);
+  } finally {
+    if (prevTz === undefined) delete process.env.BOT_TIMEZONE;
+    else process.env.BOT_TIMEZONE = prevTz;
+  }
+
+  // 4. Interactive Telegram Trade HTML & Remote Keyboard (#10)
+  const tgHtml = formatTelegramTradeHtml({
+    mode: "live",
+    ticker: "KXBTC15M-26NOV271200-00",
+    side: "yes (TP)",
+    contracts: 25,
+    priceCents: 72,
+    pnlUsd: 5.4,
+    reason: "Edge +9.2¢ & Flow <MAKER>",
+  });
+  assert.ok(tgHtml.includes("LIVE"));
+  assert.ok(tgHtml.includes("&lt;MAKER&gt;"));
+  assert.ok(tgHtml.includes("+$5.40 USD"));
+  const kb = buildTelegramInteractiveKeyboard();
+  assert.equal(kb.inline_keyboard.length, 1);
+  assert.equal(kb.inline_keyboard[0][1].callback_data, "kqp_close_only");
+});
+
+

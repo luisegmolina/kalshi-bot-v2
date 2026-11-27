@@ -4,6 +4,7 @@ import path from "path";
 import { buildAnalyticsSummary } from "./analytics.js";
 import { DEFAULT_ENABLED_15M_SERIES, normalizeEnabledSeries } from "./kalshiSeries.js";
 import { getOrCreateVapidKeys, sendWebPushMessage } from "./webPush.js";
+import { formatTelegramTradeHtml, sendTelegramMessage } from "./telegramAlerts.js";
 import {
   computeTelemetryStats,
   filterTelemetryRecords,
@@ -90,6 +91,13 @@ export interface BotConfig {
   auto_endgame_harvest?: number;
   endgame_size_mult?: number;
   scale_out_50_enabled?: number;
+  trailing_equity_lock_enabled?: number;
+  trailing_lock_activate_usd?: number;
+  trailing_lock_keep_pct?: number;
+  macro_news_pause_enabled?: number;
+  blocked_hours_by_series?: Record<string, number[]>;
+  telegram_bot_token?: string;
+  telegram_chat_id?: string;
 }
 
 export interface TradeRecord {
@@ -282,6 +290,13 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   auto_endgame_harvest: 1,
   endgame_size_mult: 1.5,
   scale_out_50_enabled: 1,
+  trailing_equity_lock_enabled: 1,
+  trailing_lock_activate_usd: 25.0,
+  trailing_lock_keep_pct: 65,
+  macro_news_pause_enabled: 1,
+  blocked_hours_by_series: {},
+  telegram_bot_token: "",
+  telegram_chat_id: "",
 };
 
 // In-memory store (migrated from SQLite for AI Studio ephemeral container)
@@ -1500,7 +1515,28 @@ function sendPhoneNotification(
   // 1. Dispatch native Web Push VAPID notifications to subscribed browsers / PWAs (works with browser closed)
   dispatchUserWebPush(userId, title, `${contracts}x ${sideUp} @ ${priceCents}¢ · ${pnlLine}`, "/").catch(() => {});
 
-  // 2. Dispatch ntfy.sh mobile push if configured
+  // 2. Dispatch interactive Telegram Bot alert if configured
+  const userCfgTg = configsMap.get(Number(userId));
+  const tgToken = String(userCfgTg?.telegram_bot_token || (Number(userId) === 1 ? process.env.TELEGRAM_BOT_TOKEN || "" : "")).trim();
+  const tgChat = String(userCfgTg?.telegram_chat_id || (Number(userId) === 1 ? process.env.TELEGRAM_CHAT_ID || "" : "")).trim();
+  if (tgToken && tgChat && !isTestRuntime()) {
+    sendTelegramMessage({
+      botToken: tgToken,
+      chatId: tgChat,
+      htmlText: formatTelegramTradeHtml({
+        mode,
+        ticker,
+        side,
+        contracts,
+        priceCents,
+        pnlUsd,
+        reason,
+      }),
+      withButtons: true,
+    }).catch(() => {});
+  }
+
+  // 3. Dispatch ntfy.sh mobile push if configured
   if (!topic) return;
   fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
     method: "POST",
@@ -2265,6 +2301,45 @@ export async function dispatchUserWebPush(
 
 export function sendSystemPushAlert(title: string, body: string, userId = 1): void {
   dispatchUserWebPush(userId, title, body, "/").catch(() => {});
+  const userCfgTg = configsMap.get(Number(userId));
+  const tgToken = String(userCfgTg?.telegram_bot_token || (Number(userId) === 1 ? process.env.TELEGRAM_BOT_TOKEN || "" : "")).trim();
+  const tgChat = String(userCfgTg?.telegram_chat_id || (Number(userId) === 1 ? process.env.TELEGRAM_CHAT_ID || "" : "")).trim();
+  if (tgToken && tgChat && !isTestRuntime()) {
+    sendTelegramMessage({
+      botToken: tgToken,
+      chatId: tgChat,
+      htmlText: `<b>${title.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</b>\n${body.replace(/&/g, "&amp;").replace(/</g, "&lt;")}`,
+      withButtons: true,
+    }).catch(() => {});
+  }
+}
+
+export function getTradeByIdForUser(tradeId: number, userId = 1): TradeRecord | null {
+  const uid = Number(userId);
+  const tid = Math.trunc(Number(tradeId));
+  for (let i = tradesList.length - 1; i >= 0; i--) {
+    const t = tradesList[i];
+    if (t.id === tid && t.user_id === uid) {
+      return { ...t };
+    }
+  }
+  return null;
+}
+
+export function getTradesByTickerForUser(ticker: string, userId = 1, mode?: string): TradeRecord[] {
+  const uid = Number(userId);
+  const tk = String(ticker || "").trim().toUpperCase();
+  const modeLower = mode ? mode.toLowerCase() : null;
+  const out: TradeRecord[] = [];
+  for (const t of tradesList) {
+    if (t.user_id === uid && String(t.ticker || "").trim().toUpperCase() === tk) {
+      if (!modeLower || t.mode.toLowerCase() === modeLower) {
+        out.push({ ...t });
+      }
+    }
+  }
+  out.sort((a, b) => Date.parse(a.created_at || "") - Date.parse(b.created_at || ""));
+  return out;
 }
 
 export function getPersistedGeminiQuotaState(): GeminiQuotaPersistentState {

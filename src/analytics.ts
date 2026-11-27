@@ -34,6 +34,23 @@ export interface EmpiricalCalibrationSummary {
   buckets: CalibrationBucketRow[];
 }
 
+export interface SeriesHourHeatmapCell {
+  hour: number;
+  trades: number;
+  wins: number;
+  pnl: number;
+  win_rate: number;
+}
+
+export interface SeriesHourHeatmapRow {
+  series: string;
+  short_label: string;
+  total_trades: number;
+  total_pnl: number;
+  win_rate: number;
+  hours: SeriesHourHeatmapCell[];
+}
+
 export interface AnalyticsSummary {
   closed_trades: number;
   wins: number;
@@ -47,6 +64,7 @@ export interface AnalyticsSummary {
   pnl_30d: DailyPnlPoint[];
   by_strategy: Array<{ name: string; trades: number; wins: number; pnl: number }>;
   by_hour: Array<{ hour: string; trades: number; wins: number; pnl: number }>;
+  heatmap_series_hour: SeriesHourHeatmapRow[];
   calibration: EmpiricalCalibrationSummary;
 }
 
@@ -377,6 +395,54 @@ export function buildAnalyticsSummary(
     byHour[hLbl].pnl = Number((byHour[hLbl].pnl + p).toFixed(2));
   }
 
+  // Build 24h × Series Profitability Heatmap (Feature #8)
+  const seriesHourMap = new Map<string, { trades: number; wins: number; pnl: number; cells: Map<number, { trades: number; wins: number; pnl: number }> }>();
+  for (const r of rows) {
+    const sKey = String(r.ticker || "").split("-")[0].trim().toUpperCase();
+    if (!sKey) continue;
+    const dtMs = Date.parse(r.created_at || "");
+    if (!Number.isFinite(dtMs)) continue;
+    const hr = getAnalyticsLocalDateInfo(new Date(dtMs)).hour;
+    const p = extractTradePnlUsd(r);
+    let grp = seriesHourMap.get(sKey);
+    if (!grp) {
+      grp = { trades: 0, wins: 0, pnl: 0, cells: new Map() };
+      seriesHourMap.set(sKey, grp);
+    }
+    grp.trades += 1;
+    if (p > 0) grp.wins += 1;
+    grp.pnl = Number((grp.pnl + p).toFixed(2));
+    const cell = grp.cells.get(hr) || { trades: 0, wins: 0, pnl: 0 };
+    cell.trades += 1;
+    if (p > 0) cell.wins += 1;
+    cell.pnl = Number((cell.pnl + p).toFixed(2));
+    grp.cells.set(hr, cell);
+  }
+  const heatmapSeriesHour: SeriesHourHeatmapRow[] = Array.from(seriesHourMap.entries())
+    .map(([series, grp]) => {
+      const shortLabel = series.replace(/^KX|15M$/g, "") || series;
+      const hours: SeriesHourHeatmapCell[] = [];
+      for (let h = 0; h < 24; h++) {
+        const c = grp.cells.get(h);
+        hours.push({
+          hour: h,
+          trades: c ? c.trades : 0,
+          wins: c ? c.wins : 0,
+          pnl: c ? c.pnl : 0,
+          win_rate: c && c.trades > 0 ? Number(((c.wins / c.trades) * 100).toFixed(0)) : 0,
+        });
+      }
+      return {
+        series,
+        short_label: shortLabel,
+        total_trades: grp.trades,
+        total_pnl: grp.pnl,
+        win_rate: grp.trades > 0 ? Number(((grp.wins / grp.trades) * 100).toFixed(1)) : 0,
+        hours,
+      };
+    })
+    .sort((a, b) => b.total_trades - a.total_trades || b.total_pnl - a.total_pnl);
+
   const pnl30d: DailyPnlPoint[] = [];
   let running30d = preWindowPnl;
   for (let offset = 29; offset >= 0; offset--) {
@@ -419,6 +485,7 @@ export function buildAnalyticsSummary(
     pnl_30d: pnl30d,
     by_strategy: Object.values(byStrat).sort((a, b) => b.pnl - a.pnl),
     by_hour: Object.values(byHour).sort((a, b) => a.hour.localeCompare(b.hour)),
+    heatmap_series_hour: heatmapSeriesHour,
     calibration,
   };
 }

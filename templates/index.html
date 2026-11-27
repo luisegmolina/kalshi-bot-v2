@@ -269,8 +269,16 @@
         </div>
       </nav>
 
-      <!-- Account Footer -->
+      <!-- Account Footer + PWA Install & Pro Hotkeys -->
       <div class="p-3 border-t border-white/[0.08] text-xs space-y-2">
+        <div class="grid grid-cols-2 gap-1.5">
+          <button type="button" id="btnInstallPwa" onclick="promptInstallPwa()" class="py-1 px-2 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-[10px] font-mono font-semibold text-sky-200 transition-colors cursor-pointer truncate" title="Instalar Kalshi Quant Pro como App nativa (PC / iOS / Android)">
+            📲 Instalar App
+          </button>
+          <button type="button" id="btnHotkeysToggle" onclick="toggleHotkeysEnabled()" class="py-1 px-2 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[10px] font-mono font-semibold text-emerald-200 transition-colors cursor-pointer truncate" title="Atajos PC: Shift+Y Comprar YES · Shift+N Comprar NO · Shift+X Cerrar activa · Shift+H Cerrar 50% · Alt+1..4 Monto rápido ($25/$100/$500/$1.5K)">
+            ⌨️ Atajos: ON
+          </button>
+        </div>
         <div class="flex items-center justify-between gap-2">
           <span class="truncate text-slate-300 font-medium">{{ user.email }}</span>
           {% if user.role == 'admin' %}
@@ -454,6 +462,52 @@
             <div id="endgameRadarCards" class="hidden grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5 pt-1"></div>
           </div>
 
+          <!-- #6 DYNAMIC DAILY PROFIT LOCK + #7 US MACRO NEWS SHIELD STRIP -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            <!-- #6 Candado Dinámico de Ganancias Diarias (Trailing Equity Lock) -->
+            <div id="trailingLockCard" class="rounded-xl bg-[#0A101E] border border-emerald-500/25 px-3.5 py-2.5 space-y-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span id="trailingLockDot" class="h-2 w-2 rounded-full bg-emerald-400 shrink-0"></span>
+                  <span class="font-mono text-[11px] uppercase tracking-wider font-extrabold text-emerald-300">🔒 Candado Ganancias Diarias</span>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+                  <label class="inline-flex items-center gap-1 text-slate-400" title="Ganancia diaria mínima en USD para armar el candado">
+                    <span>Activa $</span>
+                    <input id="inTrailActivateUsd" type="number" min="0" max="50000" step="1" value="{{ cfg.trailing_lock_activate_usd if cfg.trailing_lock_activate_usd is defined else 25 }}" class="w-14 bg-[#101725] border border-white/15 rounded px-1.5 py-0.5 text-[10px] text-white tabular-nums outline-none focus:border-emerald-400" />
+                  </label>
+                  <label class="inline-flex items-center gap-1 text-slate-400" title="Porcentaje del pico de ganancias del día que queda blindado">
+                    <span>Guarda %</span>
+                    <input id="inTrailKeepPct" type="number" min="20" max="95" step="5" value="{{ cfg.trailing_lock_keep_pct if cfg.trailing_lock_keep_pct is defined else 65 }}" class="w-12 bg-[#101725] border border-white/15 rounded px-1.5 py-0.5 text-[10px] text-white tabular-nums outline-none focus:border-emerald-400" />
+                  </label>
+                  <button type="button" onclick="saveTrailingLockSettings(false)" class="px-2 py-0.5 rounded bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-slate-200 font-semibold cursor-pointer">Guardar</button>
+                  <button type="button" id="btnTrailingLockToggle" onclick="saveTrailingLockSettings(true)" class="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 font-bold cursor-pointer">ON</button>
+                </div>
+              </div>
+              <div id="trailingLockTelemetry" class="text-[11px] font-mono text-slate-300 flex flex-wrap items-center justify-between gap-2 tabular-nums">
+                <span>PnL Hoy: <strong class="text-slate-200">$0.00</strong> · Pico: <strong class="text-slate-200">$0.00</strong></span>
+                <span class="text-slate-400">Se arma al llegar a +${{ cfg.trailing_lock_activate_usd if cfg.trailing_lock_activate_usd is defined else 25 }}</span>
+              </div>
+            </div>
+
+            <!-- #7 Calendario & Escudo Automático de Noticias Macro US -->
+            <div id="macroCalendarCard" class="rounded-xl bg-[#0A101E] border border-sky-500/25 px-3.5 py-2.5 space-y-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span id="macroShieldDot" class="h-2 w-2 rounded-full bg-sky-400 shrink-0"></span>
+                  <span class="font-mono text-[11px] uppercase tracking-wider font-extrabold text-sky-300">📰 Escudo Noticias Macro (US)</span>
+                  <span id="macroEtClock" class="px-1.5 py-0.5 rounded bg-white/[0.05] border border-white/10 font-mono text-[10px] text-slate-300 tabular-nums">--:-- ET</span>
+                </div>
+                <button type="button" id="btnMacroPauseToggle" onclick="toggleMacroNewsPause()" class="px-2 py-0.5 rounded font-mono text-[10px] bg-sky-500/20 border border-sky-400/40 text-sky-200 font-bold cursor-pointer">
+                  Escudo: ON
+                </button>
+              </div>
+              <div id="macroCalendarBody" class="text-[11px] font-mono text-slate-300 truncate">
+                Verificando calendario NFP · CPI · FOMC · Claims · ISM · EIA...
+              </div>
+            </div>
+          </div>
+
           <!-- Primary Operational Split: Live 15m Chart (8) + Fast Execution Ticket (4) -->
           <div class="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
             <!-- Left 8 Cols: Live 15m Chart & Quant Radar -->
@@ -475,13 +529,29 @@
               <div class="relative bg-[#0B101C]">
                 <div id="tvChartContainer" class="w-full h-[340px]"></div>
                 <div class="px-4 py-1.5 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
-                  <div class="flex items-center gap-4">
+                  <div class="flex flex-wrap items-center gap-3">
                     <span><span class="inline-block w-2 h-0.5 bg-sky-400 align-middle mr-1"></span>EMA5</span>
                     <span><span class="inline-block w-2 h-0.5 bg-amber-400 align-middle mr-1"></span>EMA15</span>
                     <span><span class="inline-block w-2 h-0.5 bg-violet-400 align-middle mr-1"></span>VWAP</span>
                     <span><span class="inline-block w-2 h-0.5 bg-emerald-400 align-middle mr-1"></span>Strike Kalshi</span>
+                    <span class="text-[10px] text-slate-500">▲/▼ Entradas · ★ TP/Win · ■ SL</span>
                   </div>
                   <div id="chartRsiReadout" class="tabular-nums">RSI(14): --</div>
+                </div>
+                <!-- #5 Interactive Drag-to-TP Visual Ruler (0¢–100¢) for Open Position on Active Series -->
+                <div id="chartDragTpBar" class="hidden px-4 py-2 border-t border-sky-500/25 bg-[#081120] space-y-1.5">
+                  <div class="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] tabular-nums">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span class="text-sky-300 font-extrabold">🎯 Arrastrar TP en Gráfica</span>
+                      <span id="chartDragTpPosInfo" class="text-slate-300">--</span>
+                    </div>
+                    <div id="chartDragTpPreview" class="text-emerald-300 font-bold">TP --¢</div>
+                  </div>
+                  <div class="flex items-center gap-2.5 font-mono text-[10px] text-slate-500 tabular-nums">
+                    <span>2¢</span>
+                    <input id="chartTpRangeSlider" type="range" min="2" max="99" value="65" oninput="onChartTpSliderInput(this.value)" onchange="onChartTpSliderCommit(this.value)" class="flex-1 accent-sky-400 cursor-pointer h-1.5 bg-white/10 rounded-lg" />
+                    <span>99¢</span>
+                  </div>
                 </div>
               </div>
 
@@ -1316,6 +1386,24 @@
             </div>
           </div>
 
+          <!-- #8 24h × Market Profitability Heatmap with 1-Click Hour Blocking -->
+          <div id="seriesHourHeatmapPanel" class="panel p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
+              <div>
+                <h3 class="text-sm font-bold text-white">🗓️ Mapa de Calor 24h × Mercado (Bloqueo Horario en 1 Clic)</h3>
+                <p class="text-[11px] text-slate-400">Detecta a qué hora (reloj del bot) ganas o pierdes dinero en cada serie. <strong class="text-slate-200">Haz clic en cualquier celda</strong> para bloquear o desbloquear entradas del bot en esa hora específica.</p>
+              </div>
+              <div class="flex items-center gap-2 font-mono text-[10px]">
+                <span class="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/35 text-emerald-300">+PnL Ganador</span>
+                <span class="px-2 py-0.5 rounded bg-rose-500/20 border border-rose-500/35 text-rose-300">-PnL Perdedor</span>
+                <span class="px-2 py-0.5 rounded bg-amber-500/25 border border-amber-400/50 text-amber-200">🚫 Hora Bloqueada</span>
+              </div>
+            </div>
+            <div id="seriesHourHeatmapBox" class="overflow-x-auto text-xs font-mono">
+              <div class="text-slate-500 py-4 text-center font-sans">Cargando matriz de rentabilidad 24h × mercado...</div>
+            </div>
+          </div>
+
           <!-- Empirical Probability Calibration (5 Quant Models Brier Score & Reliability Buckets) -->
           <div class="panel p-4 space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
@@ -1873,6 +1961,32 @@
                 </div>
               </div>
               <div id="alertTestResult" class="hidden rounded-lg px-3.5 py-2.5 text-xs font-mono"></div>
+
+              <!-- #10 Interactive Telegram Bot (Push Alerts + Remote Control Keyboard) -->
+              <div class="pt-3 border-t border-white/[0.07] space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 class="text-xs font-bold text-sky-300 font-mono uppercase tracking-wider">🤖 Bot de Telegram Interactivo (Alertas + Control Remoto)</h3>
+                    <p class="text-[11px] text-slate-400">Recibe compras, cierres, candado de ganancias y controla el bot desde Telegram con botones <code class="text-slate-200">[💰 Saldo y PnL]</code>, <code class="text-slate-200">[⏸ Solo Cerrar]</code> y <code class="text-slate-200">[▶️ Reanudar]</code>.</p>
+                  </div>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                  <div class="md:col-span-5">
+                    <label class="block text-xs text-slate-300 mb-1">Token del Bot (@BotFather)</label>
+                    <input type="password" name="telegram_bot_token" id="cfg_telegram_bot_token" value="{{ cfg.telegram_bot_token or '' }}" placeholder="123456789:AAH..." class="field font-mono" autocomplete="off" />
+                  </div>
+                  <div class="md:col-span-4">
+                    <label class="block text-xs text-slate-300 mb-1">Chat ID de Telegram (@userinfobot)</label>
+                    <input type="text" name="telegram_chat_id" id="cfg_telegram_chat_id" value="{{ cfg.telegram_chat_id or '' }}" placeholder="ej. 987654321" class="field font-mono" autocomplete="off" />
+                  </div>
+                  <div class="md:col-span-3">
+                    <button type="button" id="btnTestTelegram" onclick="testTelegramAlertNow()" class="w-full py-2 px-3 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-200 text-xs font-semibold cursor-pointer">
+                      Conectar y Probar Telegram
+                    </button>
+                  </div>
+                </div>
+                <div id="telegramTestResult" class="hidden rounded-lg px-3.5 py-2.5 text-xs font-mono"></div>
+              </div>
             </div>
 
             <!-- Section 5: 2FA Account & LIVE Trading Security (TOTP) -->
@@ -1985,6 +2099,22 @@
     </div>
   </div>
 
+  <!-- #9 Post-Mortem 15m Round Replay & Counterfactual Audit Modal -->
+  <div id="postMortemModal" onclick="if(event.target===this)closeTradePostMortem()" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5">
+    <div class="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl bg-[#0B1120] border border-white/15 shadow-2xl p-4 sm:p-5 space-y-4">
+      <div class="flex items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+        <div>
+          <h3 id="pmModalTitle" class="text-sm sm:text-base font-extrabold text-white font-mono">🔍 Replay Post-Mortem de Ronda 15m</h3>
+          <p id="pmModalSub" class="text-[11px] text-slate-400 font-mono">--</p>
+        </div>
+        <button type="button" onclick="closeTradePostMortem()" class="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-mono text-slate-300 cursor-pointer">✕ Cerrar</button>
+      </div>
+      <div id="pmModalBody" class="space-y-4 text-xs">
+        <div class="text-slate-400 py-8 text-center font-mono">Reconstruyendo bloque de 15 minutos...</div>
+      </div>
+    </div>
+  </div>
+
   <!-- Server-injected presets & 15m catalog (single source of truth) -->
   <script id="presetsDataJson" type="application/json">{{ presets_json | safe }}</script>
   <script id="capitalTiersDataJson" type="application/json">{{ capital_tiers_json | safe }}</script>
@@ -2059,6 +2189,14 @@
       endgameRadar: [],
       lastEndgameRadarSig: null,
       scaleOut50Enabled: Number("{{ 1 if cfg.scale_out_50_enabled is not defined or cfg.scale_out_50_enabled else 0 }}") === 1,
+      hotkeysEnabled: localStorage.getItem("kalshi_hotkeys_enabled") !== "0",
+      deferredPwaPrompt: null,
+      trailingLockEnabled: Number("{{ 1 if cfg.trailing_equity_lock_enabled is not defined or cfg.trailing_equity_lock_enabled else 0 }}") === 1,
+      macroNewsPauseEnabled: Number("{{ 1 if cfg.macro_news_pause_enabled is not defined or cfg.macro_news_pause_enabled else 0 }}") === 1,
+      chartActiveTpPos: null,
+      lastTrailingSig: "",
+      lastMacroSig: "",
+      blockedHoursBySeries: {},
       lastHudHeight: 0,
       hudSpacerRaf: 0,
       probModelsWidth: 0,
@@ -3558,6 +3696,7 @@
         : tr(`Compra ${String(t.side || "").toUpperCase()} · ${t.ticker}`, `Buy ${String(t.side || "").toUpperCase()} · ${t.ticker}`);
       const body = `${t.contracts}× @ ${t.price_cents}¢${pnlTxt}${t.reason ? " · " + t.reason : ""}`;
       showToast(`${title} — ${body}`, isClose ? (pnl >= 0 ? "ok" : "warn") : "info", isClose ? tr("Operación Cerrada", "Trade Closed") : tr("Nueva Compra", "New Buy"));
+      triggerHaptic(isClose ? (pnl >= 0 ? [50, 40, 90] : [140, 60, 140]) : [45]);
       sendLocalOsNotification(title, body, "kalshi-trade-" + t.id);
     }
 
@@ -3604,6 +3743,657 @@
       } finally {
         btn.disabled = false;
         btn.textContent = tr("Enviar Alerta de Prueba", "Send Test Alert");
+      }
+    }
+
+    // ================= #4–#10 PRO TERMINAL: HAPTICS, PWA, TELEGRAM, HOTKEYS, LOCKS, HEATMAP & REPLAY =================
+
+    function triggerHaptic(pattern = [35]) {
+      try {
+        if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+          navigator.vibrate(pattern);
+        }
+      } catch {}
+    }
+
+    async function testTelegramAlertNow() {
+      const btn = document.getElementById("btnTestTelegram");
+      const box = document.getElementById("telegramTestResult");
+      const botToken = (document.getElementById("cfg_telegram_bot_token")?.value || "").trim();
+      const chatId = (document.getElementById("cfg_telegram_chat_id")?.value || "").trim();
+      if (!botToken || !chatId) {
+        return setInlineNotice(box, "warn", tr("Ingresa tu Token de @BotFather y tu Chat ID antes de probar.", "Enter your @BotFather Token and Chat ID first."));
+      }
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = tr("Conectando...", "Connecting...");
+      }
+      try {
+        const r = await fetch("/api/alerts/telegram-test", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ telegram_bot_token: botToken, telegram_chat_id: chatId }),
+        });
+        const j = await r.json();
+        if (j.ok) {
+          triggerHaptic([45, 35, 75]);
+          setInlineNotice(box, "ok", tr("✅ Bot de Telegram conectado y guardado. Revisa tu chat para usar los botones remotos.", "✅ Telegram Bot connected & saved. Check your chat for remote control buttons."));
+          showToast(tr("Mensaje interactivo enviado a tu Telegram", "Interactive message sent to your Telegram"), "ok");
+        } else {
+          setInlineNotice(box, "err", j.error || tr("No se pudo enviar mensaje a Telegram.", "Could not send Telegram message."));
+        }
+      } catch {
+        setInlineNotice(box, "err", tr("Error de red probando Telegram.", "Network error testing Telegram."));
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = tr("Conectar y Probar Telegram", "Connect & Test Telegram");
+        }
+      }
+    }
+
+    async function promptInstallPwa() {
+      if (STATE.deferredPwaPrompt) {
+        try {
+          STATE.deferredPwaPrompt.prompt();
+          const choice = await STATE.deferredPwaPrompt.userChoice;
+          if (choice && choice.outcome === "accepted") {
+            STATE.deferredPwaPrompt = null;
+            showToast(tr("📲 App instalada correctamente en tu dispositivo.", "📲 App installed on your device."), "ok");
+          }
+        } catch {}
+        return;
+      }
+      const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent || "");
+      if (isIos) {
+        showToast(
+          tr("📲 En Safari iOS: toca el botón Compartir (↑) y elige 'Agregar a pantalla de inicio'.", "📲 On iOS Safari: tap Share (↑) and select 'Add to Home Screen'."),
+          "info"
+        );
+      } else {
+        showToast(
+          tr("📲 Usa el icono 'Instalar aplicación' en la barra de direcciones de Chrome/Edge (o ya está instalada).", "📲 Click the 'Install App' icon in Chrome/Edge address bar (or already installed)."),
+          "info"
+        );
+      }
+    }
+
+    function syncHotkeysButtonUi() {
+      const btn = document.getElementById("btnHotkeysToggle");
+      if (!btn) return;
+      const on = Boolean(STATE.hotkeysEnabled);
+      btn.textContent = on ? tr("⌨️ Atajos: ON", "⌨️ Keys: ON") : tr("⌨️ Atajos: OFF", "⌨️ Keys: OFF");
+      btn.className =
+        "py-1 px-2 rounded-md border text-[10px] font-mono font-semibold transition-colors cursor-pointer truncate " +
+        (on
+          ? "bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/30 text-emerald-200"
+          : "bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-slate-400");
+    }
+
+    function toggleHotkeysEnabled() {
+      STATE.hotkeysEnabled = !STATE.hotkeysEnabled;
+      localStorage.setItem("kalshi_hotkeys_enabled", STATE.hotkeysEnabled ? "1" : "0");
+      syncHotkeysButtonUi();
+      showToast(
+        STATE.hotkeysEnabled
+          ? tr("⌨️ Atajos activados: Shift+Y (YES) · Shift+N (NO) · Shift+X (Cerrar) · Shift+H (50%) · Alt+1..4 ($25–$1.5K)", "⌨️ Hotkeys ON: Shift+Y (YES) · Shift+N (NO) · Shift+X (Close) · Shift+H (50%) · Alt+1..4 ($25–$1.5K)")
+          : tr("⌨️ Atajos de teclado desactivados.", "⌨️ Keyboard shortcuts disabled."),
+        "info"
+      );
+    }
+
+    function initPwaAndHotkeys() {
+      syncHotkeysButtonUi();
+      window.addEventListener("beforeinstallprompt", (e) => {
+        e.preventDefault();
+        STATE.deferredPwaPrompt = e;
+        const btn = document.getElementById("btnInstallPwa");
+        if (btn) btn.classList.add("ring-1", "ring-sky-400/60");
+      });
+
+      window.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape") {
+          const modal = document.getElementById("postMortemModal");
+          if (modal && !modal.classList.contains("hidden")) {
+            closeTradePostMortem();
+            return;
+          }
+        }
+        if (!STATE.hotkeysEnabled) return;
+        const tag = String(ev.target?.tagName || "").toLowerCase();
+        if (tag === "input" || tag === "textarea" || tag === "select" || ev.target?.isContentEditable) return;
+
+        // Alt+1..4 -> Quick USD Sizing ($25, $100, $500, $1500)
+        if (ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+          const mapUsd = { Digit1: 25, Digit2: 100, Digit3: 500, Digit4: 1500, "1": 25, "2": 100, "3": 500, "4": 1500 };
+          const amt = mapUsd[ev.code] || mapUsd[ev.key];
+          if (amt) {
+            ev.preventDefault();
+            setManualOrderUnit("usd");
+            setQty(amt);
+            showToast(tr(`⌨️ Monto rápido fijado en $${amt}`, `⌨️ Quick size set to $${amt}`), "info");
+            return;
+          }
+        }
+
+        if (ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+          const k = String(ev.key || "").toUpperCase();
+          if (k === "Y") {
+            ev.preventDefault();
+            setOrderAction("buy");
+            sendManualOrder("yes");
+          } else if (k === "N") {
+            ev.preventDefault();
+            setOrderAction("buy");
+            sendManualOrder("no");
+          } else if (k === "X" || k === "H") {
+            const openList = STATE.copilot?.open_positions || STATE.live?.open_positions || [];
+            if (!openList.length) return showToast(tr("Sin posición abierta para atajo.", "No open position for hotkey."), "warn");
+            const activeSeries = STATE.series || "";
+            const matchPos = openList.find((p) => String(p.ticker || "").startsWith(activeSeries + "-")) || openList[0];
+            if (!matchPos) return;
+            ev.preventDefault();
+            if (k === "X") closePosition(matchPos.ticker);
+            else if (Number(matchPos.contracts) >= 2) partialClosePos(matchPos.ticker, null);
+          }
+        }
+      });
+    }
+
+    async function saveTrailingLockSettings(toggleFlag) {
+      const nextEnabled = toggleFlag ? (STATE.trailingLockEnabled ? 0 : 1) : (STATE.trailingLockEnabled ? 1 : 0);
+      const actUsd = Number(document.getElementById("inTrailActivateUsd")?.value ?? 25);
+      const keepPct = Number(document.getElementById("inTrailKeepPct")?.value ?? 65);
+      try {
+        const r = await fetch("/api/config/trailing-lock", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            enabled: nextEnabled,
+            activate_usd: actUsd,
+            keep_pct: keepPct,
+          }),
+        });
+        const j = await r.json();
+        if (j.ok) {
+          const snap = j.trailing_lock || {};
+          STATE.trailingLockEnabled = Boolean(snap.enabled);
+          if (j.trailing_lock) renderTrailingLockUi(snap);
+          showToast(
+            STATE.trailingLockEnabled
+              ? tr(`🔒 Candado Diario activo: se arma en +$${snap.activate_at_usd ?? actUsd} y blinda ${snap.keep_pct ?? keepPct}% del pico.`, `🔒 Daily Lock ON: arms at +$${snap.activate_at_usd ?? actUsd} & locks ${snap.keep_pct ?? keepPct}% of peak.`)
+              : tr("🔓 Candado Dinámico de Ganancias desactivado.", "🔓 Dynamic Daily Profit Lock disabled."),
+            "ok"
+          );
+        }
+      } catch {
+        showToast(tr("Error guardando Candado de Ganancias", "Error saving Profit Lock"), "err");
+      }
+    }
+
+    function renderTrailingLockUi(tl) {
+      if (!tl) return;
+      STATE.trailingLockEnabled = Boolean(tl.enabled);
+      const isLocked = Boolean(tl.triggered || tl.locked);
+      const cur = Number(tl.current_pnl_usd ?? tl.todayRealizedPnlUsd ?? 0);
+      const pk = Number(tl.peak_pnl_usd ?? tl.peakDailyPnlUsd ?? 0);
+      const actUsd = Number(tl.activate_at_usd ?? tl.activateAtUsd ?? 25);
+      const keepPct = Number(tl.keep_pct ?? tl.keepPct ?? 65);
+      const floorUsd = Number(tl.floor_usd ?? tl.lockedFloorUsd ?? 0);
+      const sig = `${tl.enabled ? 1 : 0}:${tl.armed ? 1 : 0}:${isLocked ? 1 : 0}:${cur.toFixed(2)}:${pk.toFixed(2)}:${floorUsd.toFixed(2)}:${actUsd}:${keepPct}`;
+      if (sig === STATE.lastTrailingSig) return;
+      STATE.lastTrailingSig = sig;
+
+      const card = document.getElementById("trailingLockCard");
+      const dot = document.getElementById("trailingLockDot");
+      const btn = document.getElementById("btnTrailingLockToggle");
+      const tele = document.getElementById("trailingLockTelemetry");
+      const inAct = document.getElementById("inTrailActivateUsd");
+      const inKeep = document.getElementById("inTrailKeepPct");
+      if (inAct && document.activeElement !== inAct) inAct.value = String(Math.round(actUsd));
+      if (inKeep && document.activeElement !== inKeep) inKeep.value = String(Math.round(keepPct));
+
+      if (btn) {
+        btn.textContent = tl.enabled ? "ON" : "OFF";
+        btn.className =
+          "px-2 py-0.5 rounded border font-bold cursor-pointer " +
+          (tl.enabled
+            ? "bg-emerald-500/20 border-emerald-400/45 text-emerald-200"
+            : "bg-white/[0.04] border-white/15 text-slate-400");
+      }
+      if (card && dot) {
+        if (isLocked) {
+          card.className = "rounded-xl bg-[#181205] border border-amber-400/55 px-3.5 py-2.5 space-y-2";
+          dot.className = "h-2.5 w-2.5 rounded-full bg-amber-400 animate-ping shrink-0";
+        } else if (tl.armed) {
+          card.className = "rounded-xl bg-[#091814] border border-emerald-400/50 px-3.5 py-2.5 space-y-2";
+          dot.className = "h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0";
+        } else {
+          card.className = "rounded-xl bg-[#0A101E] border border-emerald-500/25 px-3.5 py-2.5 space-y-2";
+          dot.className = "h-2 w-2 rounded-full " + (tl.enabled ? "bg-emerald-400/80" : "bg-slate-500") + " shrink-0";
+        }
+      }
+      if (tele) {
+        const curCls = cur > 0 ? "text-emerald-300" : cur < 0 ? "text-rose-300" : "text-slate-200";
+        const statusHtml = !tl.enabled
+          ? `<span class="text-slate-500">${esc(tr("Candado desactivado", "Lock disabled"))}</span>`
+          : isLocked
+          ? `<span class="text-amber-300 font-bold">${esc(tr(tl.label_es || `🔒 CANDADO DISPARADO (Suelo +$${floorUsd.toFixed(2)})`, tl.label_en || `🔒 LOCK TRIGGERED (Floor +$${floorUsd.toFixed(2)})`))}</span>`
+          : tl.armed
+          ? `<span class="text-emerald-300 font-bold">${esc(tr(tl.label_es || `🛡️ Suelo +$${floorUsd.toFixed(2)} (${keepPct}%)`, tl.label_en || `🛡️ Floor +$${floorUsd.toFixed(2)} (${keepPct}%)`))}</span>`
+          : `<span class="text-slate-400">${esc(tr(tl.label_es || `Se arma en +$${actUsd.toFixed(0)}`, tl.label_en || `Arms at +$${actUsd.toFixed(0)}`))}</span>`;
+        tele.innerHTML = `<span>${esc(tr("PnL Hoy:", "Today:"))} <strong class="${curCls}">${cur >= 0 ? "+" : ""}$${cur.toFixed(2)}</strong> · ${esc(tr("Pico:", "Peak:"))} <strong class="text-emerald-200">+$${pk.toFixed(2)}</strong></span>${statusHtml}`;
+      }
+    }
+
+    async function toggleMacroNewsPause() {
+      const next = STATE.macroNewsPauseEnabled ? 0 : 1;
+      try {
+        const r = await fetch("/api/config/macro-pause-toggle", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: next }),
+        });
+        const j = await r.json();
+        if (j.ok) {
+          const mc = j.macro_calendar || {};
+          STATE.macroNewsPauseEnabled = Boolean(mc.enabled ?? next);
+          if (j.macro_calendar) renderMacroCalendarUi(mc);
+          showToast(
+            STATE.macroNewsPauseEnabled
+              ? tr("📰 Escudo Noticias Macro US activado (pausa entradas en NFP, CPI, FOMC, Claims, EIA).", "📰 US Macro News Shield enabled.")
+              : tr("📰 Escudo Noticias Macro US desactivado.", "📰 US Macro News Shield disabled."),
+            "info"
+          );
+        }
+      } catch {
+        showToast(tr("Error cambiando Escudo Macro", "Error toggling Macro Shield"), "err");
+      }
+    }
+
+    function renderMacroCalendarUi(mc) {
+      if (!mc) return;
+      STATE.macroNewsPauseEnabled = Boolean(mc.enabled);
+      const actPause = mc.active_pause || mc.activeEvent || null;
+      const upcomingList = Array.isArray(mc.upcoming) ? mc.upcoming : (Array.isArray(mc.upcomingEvents) ? mc.upcomingEvents : []);
+      const etClock = mc.et_time_str || mc.etClockLabel || "";
+      const nextIds = upcomingList.map((e) => `${e.event_id || e.id}:${e.starts_in_min ?? e.minutesAway}`).join(",");
+      const sig = `${mc.enabled ? 1 : 0}:${actPause ? 1 : 0}:${etClock}:${actPause?.event_id || ""}:${actPause?.resume_in_sec || ""}:${nextIds}`;
+      if (sig === STATE.lastMacroSig) return;
+      STATE.lastMacroSig = sig;
+
+      const card = document.getElementById("macroCalendarCard");
+      const dot = document.getElementById("macroShieldDot");
+      const clk = document.getElementById("macroEtClock");
+      const btn = document.getElementById("btnMacroPauseToggle");
+      const body = document.getElementById("macroCalendarBody");
+
+      if (clk && etClock) clk.textContent = etClock;
+      if (btn) {
+        btn.textContent = mc.enabled ? tr("Escudo: ON", "Shield: ON") : tr("Escudo: OFF", "Shield: OFF");
+        btn.className =
+          "px-2 py-0.5 rounded font-mono text-[10px] border font-bold cursor-pointer " +
+          (mc.enabled
+            ? "bg-sky-500/20 border-sky-400/40 text-sky-200"
+            : "bg-white/[0.04] border-white/15 text-slate-400");
+      }
+      if (card && dot) {
+        if (mc.enabled && actPause) {
+          card.className = "rounded-xl bg-[#1A1107] border border-amber-400/55 px-3.5 py-2.5 space-y-2";
+          dot.className = "h-2.5 w-2.5 rounded-full bg-amber-400 animate-ping shrink-0";
+        } else {
+          card.className = "rounded-xl bg-[#0A101E] border border-sky-500/25 px-3.5 py-2.5 space-y-2";
+          dot.className = "h-2 w-2 rounded-full " + (mc.enabled ? "bg-sky-400" : "bg-slate-500") + " shrink-0";
+        }
+      }
+      if (body) {
+        if (mc.enabled && actPause) {
+          const pTitle = tr(actPause.title_es || "Choque Macro", actPause.title_en || "Macro Shock");
+          body.innerHTML = `<span class="text-amber-300 font-bold">⏸ ${esc(pTitle)} — ${esc(tr(`entradas pausadas (${actPause.resume_in_sec || 0}s)`, `entries paused (${actPause.resume_in_sec || 0}s)`))}</span>`;
+        } else if (upcomingList.length) {
+          const chips = upcomingList.slice(0, 3).map((ev) => {
+            const mins = Math.max(0, Number(ev.starts_in_min ?? ev.minutesAway ?? 0));
+            const awayTxt = mins >= 1440
+              ? `${Math.floor(mins / 1440)}d ${Math.floor((mins % 1440) / 60)}h`
+              : mins >= 60
+              ? `${Math.floor(mins / 60)}h ${mins % 60}m`
+              : `${mins}m`;
+            const impCls = ev.impact === "high" || ev.impact === "extreme" ? "text-amber-300" : "text-sky-300";
+            const lbl = tr(ev.title_es || ev.shortLabel || "", ev.title_en || ev.shortLabel || "");
+            return `<span class="mr-3"><strong class="${impCls}">${esc(lbl)}</strong> <span class="text-slate-400">(${esc(ev.et_schedule || ev.dateEt || "")} · ${awayTxt})</span></span>`;
+          }).join("");
+          body.innerHTML = `<span class="text-emerald-300 mr-2">✓ ${esc(tr("Despejado", "Clear"))} ·</span>${chips}`;
+        } else {
+          body.textContent = tr("✓ Sin eventos macro de alto impacto próximos.", "✓ No imminent high-impact US macro events.");
+        }
+      }
+    }
+
+    async function reversePositionNow(ticker, btn) {
+      if (btn && btn.dataset.armed !== "1") {
+        btn.dataset.armed = "1";
+        const orig = btn.textContent;
+        btn.dataset.orig = orig;
+        btn.textContent = tr("¿Invertir?", "Reverse?");
+        btn.className = "px-2.5 py-1 rounded bg-violet-600 text-white text-[11px] font-bold cursor-pointer";
+        showToast(tr("Pulsa '¿Invertir?' otra vez para cerrar el lado actual y abrir el lado opuesto al instante.", "Click 'Reverse?' again to close current side and open opposite side immediately."), "warn");
+        setTimeout(() => {
+          if (btn && btn.dataset.armed === "1") {
+            btn.dataset.armed = "0";
+            btn.textContent = btn.dataset.orig || tr("⇄ Invertir", "⇄ Reverse");
+            btn.className = "px-2.5 py-1 rounded bg-violet-500/15 hover:bg-violet-500/25 border border-violet-400/35 text-violet-200 text-[11px] font-semibold cursor-pointer";
+          }
+        }, 4000);
+        return;
+      }
+      if (btn) {
+        btn.dataset.armed = "0";
+        btn.disabled = true;
+        btn.textContent = tr("Invirtiendo...", "Reversing...");
+      }
+      try {
+        const r = await fetch("/api/position/reverse", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ticker }),
+        });
+        const j = await r.json();
+        if (j.ok) {
+          triggerHaptic([50, 40, 80]);
+          const pnl = Number(j.closed_pnl_usd ?? j.close_pnl_usd ?? 0);
+          const newCt = j.opened_filled ?? j.new_contracts ?? 0;
+          const newSide = String(j.opened_side || j.new_side || "").toUpperCase();
+          const newPx = j.open_price_cents ?? j.new_entry_cents ?? "--";
+          showToast(
+            tr(
+              `⇄ Posición invertida en ${ticker}: cerrado (${pnl >= 0 ? "+" : ""}$${pnl.toFixed(2)}) → abierto ${newCt}× ${newSide} @ ${newPx}¢ (${j.latency_ms ?? "--"}ms)`,
+              `⇄ Reversed ${ticker}: closed (${pnl >= 0 ? "+" : ""}$${pnl.toFixed(2)}) → opened ${newCt}× ${newSide} @ ${newPx}¢ (${j.latency_ms ?? "--"}ms)`
+            ),
+            "ok"
+          );
+          pollCopilot(true);
+          pollLive();
+        } else {
+          showToast(j.error || tr("No se pudo invertir la posición", "Could not reverse position"), "err");
+        }
+      } catch {
+        showToast(tr("Error de red invirtiendo posición", "Network error reversing position"), "err");
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = tr("⇄ Invertir", "⇄ Reverse");
+          btn.className = "px-2.5 py-1 rounded bg-violet-500/15 hover:bg-violet-500/25 border border-violet-400/35 text-violet-200 text-[11px] font-semibold cursor-pointer";
+        }
+      }
+    }
+
+    function syncChartDragTpBar(positions, quoteSrc) {
+      const bar = document.getElementById("chartDragTpBar");
+      if (!bar) return;
+      const list = Array.isArray(positions) ? positions : [];
+      const activeSeries = String(STATE.series || "").toUpperCase();
+      const pos = list.find((p) => String(p.ticker || "").toUpperCase().startsWith(activeSeries + "-"));
+      if (!pos) {
+        STATE.chartActiveTpPos = null;
+        bar.classList.add("hidden");
+        return;
+      }
+      STATE.chartActiveTpPos = pos;
+      bar.classList.remove("hidden");
+      const qMap = STATE.live?.market_data?.position_quotes || {};
+      const perTk = qMap[pos.ticker];
+      const curBid = perTk
+        ? (pos.side === "yes" ? perTk.yes_bid : perTk.no_bid)
+        : (quoteSrc?.ticker === pos.ticker ? (pos.side === "yes" ? quoteSrc.yes_bid : quoteSrc.no_bid) : null);
+
+      const infoEl = document.getElementById("chartDragTpPosInfo");
+      const prevEl = document.getElementById("chartDragTpPreview");
+      const slider = document.getElementById("chartTpRangeSlider");
+      const targetCents = pos.tp_price || Math.min(99, Number(pos.entry_cents || 50) + 15);
+
+      if (infoEl) {
+        infoEl.innerHTML = `<strong class="${pos.side === 'yes' ? 'text-emerald-300' : 'text-rose-300'}">${pos.contracts}× ${String(pos.side).toUpperCase()}</strong> · Entrada <strong>${pos.entry_cents}¢</strong>${curBid != null ? ` · Bid <strong>${curBid}¢</strong>` : ""}`;
+      }
+      if (slider && document.activeElement !== slider) {
+        slider.value = String(targetCents);
+      }
+      const shownTp = slider && document.activeElement === slider ? Number(slider.value) : targetCents;
+      if (prevEl) {
+        const profitUsd = ((shownTp - Number(pos.entry_cents || 0)) * Number(pos.contracts || 0)) / 100;
+        prevEl.className = "font-bold " + (profitUsd >= 0 ? "text-emerald-300" : "text-rose-300");
+        prevEl.textContent = `TP ${shownTp}¢ (${profitUsd >= 0 ? "+" : ""}$${profitUsd.toFixed(2)})`;
+      }
+    }
+
+    function onChartTpSliderInput(val) {
+      const pos = STATE.chartActiveTpPos;
+      const prevEl = document.getElementById("chartDragTpPreview");
+      if (!pos || !prevEl) return;
+      const tp = Number(val || 50);
+      const profitUsd = ((tp - Number(pos.entry_cents || 0)) * Number(pos.contracts || 0)) / 100;
+      prevEl.className = "font-bold " + (profitUsd >= 0 ? "text-emerald-300" : "text-rose-300");
+      prevEl.textContent = `TP ${tp}¢ (${profitUsd >= 0 ? "+" : ""}$${profitUsd.toFixed(2)}) — ${tr("Suelta para enviar", "Release to apply")}`;
+    }
+
+    async function onChartTpSliderCommit(val) {
+      const pos = STATE.chartActiveTpPos;
+      if (!pos) return;
+      const tp = Math.max(2, Math.min(99, Math.round(Number(val || 0))));
+      const safeId = "tpIn_" + pos.ticker.replace(/[^a-zA-Z0-9_]/g, "_");
+      const inp = document.getElementById(safeId);
+      if (inp) inp.value = String(tp);
+      triggerHaptic([30]);
+      await updatePositionTp(pos.ticker, safeId, tp);
+    }
+
+    function renderSeriesHourHeatmap(rows, blockedMap) {
+      const box = document.getElementById("seriesHourHeatmapBox");
+      if (!box) return;
+      STATE.blockedHoursBySeries = blockedMap && typeof blockedMap === "object" ? blockedMap : {};
+      const list = Array.isArray(rows) ? rows : [];
+      if (!list.length) {
+        box.innerHTML = `<div class="text-slate-500 py-4 text-center font-sans">${esc(tr("Aún no hay operaciones cerradas para poblar el mapa de calor horario 24h.", "No closed trades yet to populate the 24h profitability heatmap."))}</div>`;
+        return;
+      }
+
+      const hdrHours = Array.from({ length: 24 }, (_, h) => `<th class="px-1 py-1 text-center text-[9px] text-slate-400 font-normal">${String(h).padStart(2, "0")}h</th>`).join("");
+      const bodyRows = list.slice(0, 18).map((row) => {
+        const ser = String(row.series || "");
+        const catItem = KALSHI_15M_CATALOG.find((x) => x.ticker === ser);
+        const label = catItem?.shortLabel || ser.replace(/^KX|15M$/g, "") || ser;
+        const blockedArr = Array.isArray(STATE.blockedHoursBySeries[ser]) ? STATE.blockedHoursBySeries[ser] : [];
+        const blockedSet = new Set(blockedArr.map((x) => Number(x)));
+        const totCls = Number(row.total_pnl || 0) >= 0 ? "text-emerald-300" : "text-rose-300";
+
+        const cells = (row.hours || []).map((cell) => {
+          const h = Number(cell.hour);
+          const isBlocked = blockedSet.has(h);
+          const n = Number(cell.trades || 0);
+          const pnl = Number(cell.pnl ?? cell.pnl_usd ?? 0);
+          let cls = "bg-white/[0.02] hover:bg-white/[0.08] text-slate-600 border-white/[0.05]";
+          let txt = "·";
+          if (isBlocked) {
+            cls = "bg-amber-500/25 hover:bg-amber-500/35 text-amber-200 border-amber-400/60 font-bold";
+            txt = "🚫";
+          } else if (n > 0) {
+            txt = `${pnl >= 0 ? "+" : "-"}$${Math.abs(pnl) >= 10 ? Math.round(Math.abs(pnl)) : Math.abs(pnl).toFixed(1)}`;
+            cls = pnl > 0
+              ? (pnl >= 10 ? "bg-emerald-500/30 hover:bg-emerald-500/40 text-emerald-100 border-emerald-400/50 font-bold" : "bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/30")
+              : pnl < 0
+              ? (pnl <= -10 ? "bg-rose-500/30 hover:bg-rose-500/40 text-rose-100 border-rose-400/50 font-bold" : "bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border-rose-500/30")
+              : "bg-sky-500/10 text-slate-300 border-sky-500/25";
+          }
+          const tip = `${ser} @ ${String(h).padStart(2, "0")}:00 — ${n} trades · PnL ${pnl >= 0 ? "+" : ""}$${pnl.toFixed(2)} · Win ${Number(cell.win_rate || 0).toFixed(0)}%${isBlocked ? " [BLOQUEADA]" : ""} (clic para alternar bloqueo)`;
+          return `<td class="p-0.5"><button type="button" onclick="toggleSeriesBlockedHour('${esc(ser)}', ${h})" title="${esc(tip)}" class="w-full min-w-[36px] py-1 px-0.5 rounded border text-[9px] tabular-nums cursor-pointer transition-colors ${cls}">${txt}</button></td>`;
+        }).join("");
+
+        return `<tr class="border-t border-white/[0.05]">
+          <td class="pr-2 py-1 font-bold text-slate-200 whitespace-nowrap">${esc(label)} <span class="text-[10px] font-normal ${totCls}">(${row.total_pnl >= 0 ? "+" : ""}$${Number(row.total_pnl || 0).toFixed(1)})</span></td>
+          ${cells}
+        </tr>`;
+      }).join("");
+
+      box.innerHTML = `<table class="w-full border-collapse">
+        <thead><tr><th class="text-left pr-2 py-1 text-[10px] text-slate-400">${esc(tr("Serie (Total)", "Series (Total)"))}</th>${hdrHours}</tr></thead>
+        <tbody>${bodyRows}</tbody>
+      </table>`;
+    }
+
+    async function toggleSeriesBlockedHour(series, hour) {
+      try {
+        const r = await fetch("/api/config/toggle-series-hour", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ series, hour }),
+        });
+        const j = await r.json();
+        if (j.ok) {
+          STATE.blockedHoursBySeries = j.blocked_hours_by_series || {};
+          showToast(
+            j.blocked
+              ? tr(`🚫 Bloqueada hora ${String(hour).padStart(2, "0")}:00 para ${series}`, `🚫 Blocked ${String(hour).padStart(2, "0")}:00 on ${series}`)
+              : tr(`✅ Desbloqueada hora ${String(hour).padStart(2, "0")}:00 para ${series}`, `✅ Unblocked ${String(hour).padStart(2, "0")}:00 on ${series}`),
+            j.blocked ? "warn" : "ok"
+          );
+          loadAnalytics();
+        }
+      } catch {
+        showToast(tr("Error alternando bloqueo horario", "Error toggling hour block"), "err");
+      }
+    }
+
+    function closeTradePostMortem() {
+      document.getElementById("postMortemModal")?.classList.add("hidden");
+    }
+
+    function renderPostMortemMiniChartSvg(candles, targetPrice, entryIso, exitIso) {
+      const list = Array.isArray(candles) ? candles : [];
+      if (!list.length) {
+        return `<div class="rounded-lg bg-[#070B14] border border-white/[0.07] p-4 text-center text-slate-500 font-mono text-[11px]">${esc(tr("Velas históricas 1m fuera del caché reciente — resumen de piernas abajo.", "1m candles outside recent cache — leg breakdown shown below."))}</div>`;
+      }
+      const W = 680, H = 185, padL = 12, padR = 56, padT = 14, padB = 22;
+      let minP = Infinity, maxP = -Infinity;
+      for (const c of list) {
+        if (Number(c.low) < minP) minP = Number(c.low);
+        if (Number(c.high) > maxP) maxP = Number(c.high);
+      }
+      if (targetPrice && Number(targetPrice) > 0) {
+        minP = Math.min(minP, Number(targetPrice));
+        maxP = Math.max(maxP, Number(targetPrice));
+      }
+      const span = Math.max(1e-6, (maxP - minP) * 1.12);
+      const lo = minP - span * 0.06;
+      const hi = maxP + span * 0.06;
+      const yOf = (px) => padT + ((hi - Number(px)) / Math.max(1e-9, hi - lo)) * (H - padT - padB);
+      const stepX = (W - padL - padR) / Math.max(1, list.length);
+      const bodyW = Math.max(3, Math.min(12, stepX * 0.64));
+      const entrySec = entryIso ? Math.floor(Date.parse(entryIso) / 1000) : null;
+      const exitSec = exitIso ? Math.floor(Date.parse(exitIso) / 1000) : null;
+
+      const barsSvg = list.map((c, idx) => {
+        const cx = padL + idx * stepX + stepX / 2;
+        const yO = yOf(c.open), yC = yOf(c.close), yH = yOf(c.high), yL = yOf(c.low);
+        const up = Number(c.close) >= Number(c.open);
+        const col = up ? "#10B981" : "#F43F5E";
+        const top = Math.min(yO, yC);
+        const bh = Math.max(1.5, Math.abs(yC - yO));
+        const barSec = Number(c.ts ?? c.time ?? 0);
+        const isEntryBar = entrySec && Math.abs(barSec - entrySec) <= 45;
+        const isExitBar = exitSec && Math.abs(barSec - exitSec) <= 45;
+        const tag = isEntryBar
+          ? `<circle cx="${cx.toFixed(1)}" cy="${(yL + 8).toFixed(1)}" r="4" fill="#38BDF8" />`
+          : isExitBar
+          ? `<circle cx="${cx.toFixed(1)}" cy="${(yH - 8).toFixed(1)}" r="4" fill="#FBBF24" />`
+          : "";
+        return `<line x1="${cx.toFixed(1)}" y1="${yH.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${yL.toFixed(1)}" stroke="${col}" stroke-width="1.2"/>
+          <rect x="${(cx - bodyW / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${bodyW.toFixed(1)}" height="${bh.toFixed(1)}" fill="${col}" rx="1"/>${tag}`;
+      }).join("");
+
+      const strikeSvg = targetPrice && Number(targetPrice) > 0
+        ? `<line x1="${padL}" y1="${yOf(targetPrice).toFixed(1)}" x2="${W - padR}" y2="${yOf(targetPrice).toFixed(1)}" stroke="#34D399" stroke-width="1.3" stroke-dasharray="4,3"/>
+           <text x="${W - padR + 4}" y="${(yOf(targetPrice) + 3).toFixed(1)}" fill="#34D399" font-size="9.5" font-family="JetBrains Mono">Strike</text>`
+        : "";
+
+      return `<div class="rounded-xl bg-[#070B14] border border-white/[0.08] p-2.5">
+        <div class="flex items-center justify-between text-[10px] font-mono text-slate-400 mb-1 px-1">
+          <span>Replay Velas 1m alrededor del bloque 15m</span>
+          <span><span class="text-sky-400">● Entrada</span> · <span class="text-amber-300">● Salida/Cierre</span> · <span class="text-emerald-300">-- Strike</span></span>
+        </div>
+        <svg viewBox="0 0 ${W} ${H}" class="w-full h-auto block">${strikeSvg}${barsSvg}</svg>
+      </div>`;
+    }
+
+    async function openTradePostMortem(tradeId) {
+      if (!tradeId) return;
+      const modal = document.getElementById("postMortemModal");
+      const sub = document.getElementById("pmModalSub");
+      const body = document.getElementById("pmModalBody");
+      if (!modal || !body) return;
+      modal.classList.remove("hidden");
+      if (sub) sub.textContent = `#${tradeId}`;
+      body.innerHTML = `<div class="text-slate-400 py-8 text-center font-mono">${esc(tr("Reconstruyendo bloque de 15 minutos...", "Reconstructing 15m round post-mortem..."))}</div>`;
+
+      try {
+        const r = await fetch(`/api/trades/${encodeURIComponent(tradeId)}/postmortem`);
+        const j = await r.json();
+        const t = j.clicked_trade || j.trade;
+        if (!j.ok || !t) {
+          body.innerHTML = `<div class="text-rose-400 py-6 text-center font-mono">${esc(j.error || "Error")}</div>`;
+          return;
+        }
+        if (sub) sub.textContent = `${j.ticker || t.ticker} · #${t.id} · ${fmtLocalTs(t.created_at, true)}`;
+        const actualPnl = Number(j.realized_pnl_usd ?? t.pnl_usd ?? 0);
+        const win100 = j.counterfactual_win_100_usd;
+        const loss0 = j.counterfactual_loss_0_usd;
+        const cfHtml = win100 !== undefined
+          ? `<div class="rounded-xl bg-[#0D1526] border border-sky-500/30 p-3 space-y-1 font-mono">
+              <div class="text-[10px] uppercase tracking-wider text-sky-300 font-bold">⚖️ Auditoría Contrafactual (¿Qué pasaba aguantando a liquidación $1.00?)</div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-xs tabular-nums">
+                <div><span class="text-slate-400">PnL Real Cerrado:</span> <strong class="${actualPnl >= 0 ? 'text-emerald-300' : 'text-rose-300'}">${actualPnl >= 0 ? "+" : ""}$${actualPnl.toFixed(2)}</strong></div>
+                <div><span class="text-slate-400">Si ganaba a 100¢:</span> <strong class="text-emerald-300">+$${Number(win100).toFixed(2)}</strong></div>
+                <div><span class="text-slate-400">Si perdía a 0¢:</span> <strong class="text-rose-300">${Number(loss0).toFixed(2).replace("-", "-$")}</strong></div>
+              </div>
+            </div>`
+          : "";
+
+        const mProbs = j.model_probs || j.prob_models;
+        const pmModels = mProbs
+          ? `<div class="rounded-xl bg-[#090E1A] border border-white/[0.07] p-3 font-mono text-[11px] flex flex-wrap items-center gap-3 tabular-nums">
+              <span class="text-slate-400 font-bold">5 Modelos al Entrar P(YES):</span>
+              ${Object.entries(mProbs).map(([k, v]) => typeof v === "number" ? `<span class="px-2 py-0.5 rounded bg-white/[0.04] text-sky-200">${esc(k)}: <strong>${(v * 100).toFixed(1)}%</strong></span>` : "").join("")}
+            </div>`
+          : "";
+
+        const allLegs = [];
+        if (j.entry_leg) allLegs.push(j.entry_leg);
+        if (Array.isArray(j.exit_legs)) {
+          for (const xl of j.exit_legs) {
+            if (!allLegs.some((x) => x.id === xl.id)) allLegs.push(xl);
+          }
+        }
+        if (!allLegs.length) allLegs.push(t);
+
+        const legsHtml = allLegs.map((lg) => {
+          const lp = Number(lg.pnl_usd || 0);
+          const lCls = lp > 0 ? "text-emerald-300" : lp < 0 ? "text-rose-300" : "text-slate-300";
+          return `<div class="flex flex-wrap items-center justify-between gap-2 py-1.5 border-b border-white/[0.05] font-mono text-[11px] tabular-nums">
+            <span><span class="text-slate-500">${esc(fmtLocalTs(lg.created_at, true))}</span> · <strong class="text-white">${esc(String(lg.side || "").toUpperCase())}</strong> · ${lg.contracts}× @ ${lg.price_cents}¢</span>
+            <span class="${lCls} font-bold">${lp !== 0 ? `${lp >= 0 ? "+" : ""}$${lp.toFixed(2)}` : `$${Number(lg.cost_usd || 0).toFixed(2)}`}</span>
+            <div class="w-full text-[10px] text-slate-400">${esc(lg.reason || "")}</div>
+          </div>`;
+        }).join("");
+
+        const lastExit = Array.isArray(j.exit_legs) && j.exit_legs.length ? j.exit_legs[j.exit_legs.length - 1] : null;
+        body.innerHTML = `
+          ${renderPostMortemMiniChartSvg(j.candles_1m || j.candles || [], j.target_price, j.entry_leg?.created_at || t.created_at, lastExit?.created_at)}
+          ${cfHtml}
+          ${pmModels}
+          <div class="rounded-xl bg-[#090E1A] border border-white/[0.07] p-3 space-y-1">
+            <div class="text-[10px] font-mono uppercase tracking-wider text-slate-400 font-bold mb-1">Secuencia Completa de Piernas en ${esc(j.ticker || t.ticker)}</div>
+            ${legsHtml}
+          </div>`;
+      } catch {
+        body.innerHTML = `<div class="text-rose-400 py-6 text-center font-mono">${esc(tr("Error de red cargando Replay Post-Mortem.", "Network error loading Post-Mortem Replay."))}</div>`;
       }
     }
 
@@ -4382,8 +5172,8 @@
       }
     }
 
-    async function updatePositionTp(ticker, inputId) {
-      const val = Number(document.getElementById(inputId)?.value || 0);
+    async function updatePositionTp(ticker, inputId, explicitTpCents) {
+      const val = explicitTpCents != null ? Number(explicitTpCents) : Number(document.getElementById(inputId)?.value || 0);
       if (!val || val < 2 || val > 99) return showToast(tr("Ingresa un precio TP entre 2 y 99¢", "Enter a TP price between 2 and 99¢"), "err");
       try {
         const r = await fetch("/api/position/update-tp", {
@@ -6030,13 +6820,29 @@
           ? j.markers
               .slice()
               .sort((a, b) => Number(a.time || 0) - Number(b.time || 0))
-              .map((m) => ({
-                time: m.time,
-                position: String(m.side).toLowerCase().includes("yes") ? "belowBar" : "aboveBar",
-                color: String(m.side).toLowerCase().includes("yes") ? "#10B981" : "#F43F5E",
-                shape: String(m.side).toLowerCase().includes("yes") ? "arrowUp" : "arrowDown",
-                text: `${String(m.side).toUpperCase().slice(0, 3)} ${m.price_cents}¢`,
-              }))
+              .map((m) => {
+                const sLow = String(m.side || "").toLowerCase();
+                const pnl = Number(m.pnl_usd || 0);
+                const isExit = sLow.includes("tp") || sLow.includes("sl") || sLow.includes("sell") || sLow.includes("close") || sLow.includes("settle") || pnl !== 0;
+                if (isExit) {
+                  const win = pnl >= 0 && !sLow.includes("sl") && !sLow.includes("loss");
+                  return {
+                    time: m.time,
+                    position: win ? "aboveBar" : "belowBar",
+                    color: win ? "#38BDF8" : "#FB7185",
+                    shape: win ? "circle" : "square",
+                    text: `${win ? "★" : "■"} ${pnl >= 0 ? "+" : "-"}$${Math.abs(pnl).toFixed(2)} (${m.price_cents}¢)`,
+                  };
+                }
+                const isYes = sLow.includes("yes");
+                return {
+                  time: m.time,
+                  position: isYes ? "belowBar" : "aboveBar",
+                  color: isYes ? "#10B981" : "#F43F5E",
+                  shape: isYes ? "arrowUp" : "arrowDown",
+                  text: `${isYes ? "▲ YES" : "▼ NO"} ${m.price_cents}¢`,
+                };
+              })
           : [];
         candleSeries.setMarkers(markersList);
       } catch {
@@ -6208,9 +7014,9 @@
         const pnlTxt = pnl !== 0 ? `${pnl >= 0 ? "+" : ""}$${pnl.toFixed(2)}` : "--";
         const notionalUsd = Number(t.cost_usd || 0) > 0 ? Number(t.cost_usd) : (Number(t.contracts || 0) * Number(t.price_cents || 0)) / 100;
         const unitDollars = (Number(t.price_cents || 0) / 100).toFixed(2);
-        return `<tr class="hover:bg-white/[0.02]">
+        return `<tr onclick="openTradePostMortem(${Number(t.id || 0)})" class="hover:bg-sky-500/[0.06] cursor-pointer transition-colors" title="${esc(tr("Clic para abrir Replay Post-Mortem de esta ronda 15m", "Click to open 15m Round Post-Mortem Replay"))}">
           <td class="py-2 pr-3 font-mono text-[11px] text-slate-400 whitespace-nowrap tabular-nums">${esc(ts)}</td>
-          <td class="py-2 pr-3 font-mono text-[11px] text-slate-200 whitespace-nowrap">${esc(t.ticker)}</td>
+          <td class="py-2 pr-3 font-mono text-[11px] text-slate-200 whitespace-nowrap">${esc(t.ticker)} <span class="ml-1 px-1 py-0.5 rounded bg-sky-500/15 text-sky-300 text-[9px]">🔍</span></td>
           <td class="py-2 pr-3 font-mono text-[11px] font-semibold ${sideCls} whitespace-nowrap">${esc(String(t.side || "").toUpperCase())}</td>
           <td class="py-2 pr-3 font-mono text-[11px] text-slate-200 text-right tabular-nums whitespace-nowrap">$${notionalUsd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span class="text-slate-500">(${Number(t.contracts || 0).toLocaleString("en-US")}×$${unitDollars})</span></td>
           <td class="py-2 pr-3 font-mono text-[11px] text-right tabular-nums whitespace-nowrap ${pnlCls}">${pnlTxt}</td>
@@ -6274,6 +7080,7 @@
 
         renderEquityD3(a.pnl_30d || []);
         renderStrategyBreakdown(a.by_strategy || []);
+        renderSeriesHourHeatmap(a.heatmap_series_hour || [], a.blocked_hours_by_series || {});
         renderEmpiricalCalibration(a.calibration || null);
         if (Array.isArray(a.trades)) renderTradesTable(a.trades, a.mode || STATE.mode);
       } catch {}
@@ -7048,6 +7855,8 @@
         }
       }
 
+      syncChartDragTpBar(positions, quoteSrc);
+
       if (!positions.length) {
         if (STATE.lastOpenPosSig === "__EMPTY__") return;
         STATE.lastOpenPosSig = "__EMPTY__";
@@ -7187,8 +7996,11 @@
                 ${p.tp_order_id ? esc(tr("Actualizar TP", "Update TP")) : esc(tr("Poner TP", "Set TP"))}
               </button>
             </div>
-            <div class="flex items-center gap-1.5">
+            <div class="flex flex-wrap items-center gap-1.5">
               ${partialBtn}
+              <button type="button" onclick="reversePositionNow('${esc(p.ticker)}', this)" class="px-2.5 py-1 rounded bg-violet-500/15 hover:bg-violet-500/25 border border-violet-400/35 text-violet-200 text-[11px] font-semibold cursor-pointer" title="${esc(tr("Cerrar este lado ahora y abrir al instante el lado opuesto al Ask actual", "Close this side now and immediately open the opposite side at live Ask"))}">
+                ${esc(tr("⇄ Invertir", "⇄ Reverse"))}
+              </button>
               <button type="button" onclick="closePosition('${esc(p.ticker)}')" class="px-3 py-1 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-[11px] font-semibold cursor-pointer">
                 ${esc(tr("Cerrar Ahora", "Close Now"))}
               </button>
@@ -7364,6 +8176,15 @@
         if (Array.isArray(j.endgame_radar)) {
           renderEndgameRadar(j.endgame_radar);
         }
+        if (j.trailing_lock) {
+          renderTrailingLockUi(j.trailing_lock);
+        }
+        if (j.macro_calendar) {
+          renderMacroCalendarUi(j.macro_calendar);
+        }
+        if (j.blocked_hours_by_series && typeof j.blocked_hours_by_series === "object") {
+          STATE.blockedHoursBySeries = j.blocked_hours_by_series;
+        }
         if (j.totp_enabled !== undefined) update2faUi(j.totp_enabled);
         if (j.auto_profile_decision) {
           renderAutoProfileSummary(j.auto_profile_decision, false);
@@ -7522,6 +8343,7 @@
       if (goTab === "ajustes") switchView("config");
 
       initBrowserAlerts();
+      initPwaAndHotkeys();
       renderCustomPresets();
       renderMultiSeriesPickers();
       updateMultiSeriesUi();
