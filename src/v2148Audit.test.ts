@@ -1102,7 +1102,7 @@ test("v2.157: Default 13.8m opening window + evaluateEarlyOpeningGuard captures 
   assert.equal(PRESETS_CFG.automata_15m.max_minutes_left, 13.8);
   assert.equal(MARKET_SPECIALIZED_PROFILES.KXBTC15M.max_minutes_left, 13.8);
   assert.equal(MARKET_SPECIALIZED_PROFILES.KXETH15M.max_minutes_left, 13.8);
-  assert.equal(MARKET_SPECIALIZED_PROFILES.KXXRP15M.max_minutes_left, 13.8);
+  assert.equal(MARKET_SPECIALIZED_PROFILES.KXXRP15M.max_minutes_left, 12.2);
   assert.equal(resolveMarketSpecializedConfig({ user_id: 1, ...DEFAULT_CONFIG }, "KXBNB15M").max_minutes_left, 13.8);
 
   // Blocks >13.8m (<72s into round: 1st 1m candle hasn't closed yet)
@@ -1414,6 +1414,63 @@ test("v2.160: Redacts telegram_bot_token in telemetry (#4597) and prevents syncE
   assert.equal(surv.trail_armed, false);
   assert.equal(surv.tp_cents, 0);
   assert.equal(surv.external, undefined);
+});
+
+test("v2.161: Surgical anti-loss calibration for KXNEAR15M, KXXRP15M, KXDOGE15M, KXNATGAS15M & 30m whipsaw SL cooldown", async () => {
+  const { getSeriesRiskMultiplier } = await import("./presets.js");
+
+  const baseCfg = { user_id: 1, ...DEFAULT_CONFIG, ai_min_confidence: 68, kelly_fraction: 0.25 };
+
+  // 1. NEAR tightened to +12c EV, <=3c spread, 42-66c price, 5.0-11.8m window, >=82% AI conf, 1 trade/round, 0.40x size
+  const nearCfg = resolveMarketSpecializedConfig(baseCfg, "KXNEAR15M");
+  assert.equal(MARKET_SPECIALIZED_PROFILES.KXNEAR15M.status, "live");
+  assert.equal(nearCfg.min_edge_cents, 12);
+  assert.equal(nearCfg.max_spread_cents, 3);
+  assert.equal(nearCfg.min_price_cents, 42);
+  assert.equal(nearCfg.max_price_cents, 66);
+  assert.equal(nearCfg.min_minutes_left, 5.0);
+  assert.equal(nearCfg.max_minutes_left, 11.8);
+  assert.equal(nearCfg.ai_min_confidence, 82);
+  assert.equal(nearCfg.max_trades_per_market, 1);
+  assert.equal(nearCfg.dynamic_trades_by_volatility, 0);
+  assert.equal(nearCfg.kelly_fraction, 0.14);
+  assert.equal(getSeriesRiskMultiplier("KXNEAR15M"), 0.4);
+
+  // 2. XRP & DOGE tightened against churn and >65-68c expensive entries
+  const xrpCfg = resolveMarketSpecializedConfig(baseCfg, "KXXRP15M");
+  assert.equal(xrpCfg.min_edge_cents, 10);
+  assert.equal(xrpCfg.max_spread_cents, 3);
+  assert.equal(xrpCfg.max_price_cents, 68);
+  assert.equal(xrpCfg.ai_min_confidence, 78);
+  assert.equal(getSeriesRiskMultiplier("KXXRP15M"), 0.55);
+
+  const dogeCfg = resolveMarketSpecializedConfig(baseCfg, "KXDOGE15M");
+  assert.equal(dogeCfg.min_edge_cents, 10);
+  assert.equal(dogeCfg.max_spread_cents, 3);
+  assert.equal(dogeCfg.max_price_cents, 65);
+  assert.equal(dogeCfg.ai_min_confidence, 80);
+  assert.equal(getSeriesRiskMultiplier("KXDOGE15M"), 0.55);
+
+  // 3. Bleeder/illiquid series discarded automatically in Multi-15m
+  assert.equal(MARKET_SPECIALIZED_PROFILES.KXNATGAS15M?.status, "discarded");
+  assert.equal(MARKET_SPECIALIZED_PROFILES.KXADA15M?.status, "discarded");
+  assert.equal(MARKET_SPECIALIZED_PROFILES.KXBCH15M?.status, "discarded");
+  assert.equal(MARKET_SPECIALIZED_PROFILES.KXTON15M?.status, "discarded");
+  assert.equal(MARKET_SPECIALIZED_PROFILES.KXZEC15M?.status, "discarded");
+
+  // 4. Core profit benchmarks (BTC, ETH, AUDUSD, EURUSD, Copper) remain untouched at full strength!
+  assert.equal(MARKET_SPECIALIZED_PROFILES.KXBTC15M.status, "live");
+  assert.equal(getSeriesRiskMultiplier("KXBTC15M"), 1.0);
+  assert.equal(getSeriesRiskMultiplier("KXETH15M"), 1.0);
+  assert.equal(MARKET_SPECIALIZED_PROFILES.KXAUDUSD15M.status, "live");
+
+  // 5. High-whipsaw altcoins pause for 30 minutes (1,800s) on 2 SLs while standard markets pause 15 minutes (900s)
+  const bot = new TradingBot(9961);
+  const t0 = 50_000;
+  bot.recordSeriesOutcome("KXNEAR15M-26NOV271500-00", "SL", t0);
+  const nearPause = bot.recordSeriesOutcome("KXNEAR15M-26NOV271515-15", "SL", t0 + 60);
+  assert.equal(nearPause.paused, true);
+  assert.equal(nearPause.pauseUntil - (t0 + 60), 1800);
 });
 
 

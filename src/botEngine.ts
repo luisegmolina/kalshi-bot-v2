@@ -56,7 +56,13 @@ import {
   isEndgameEliteSeries,
   kalshiTakerFeeCents,
 } from "./marketAnalyzer.js";
-import { calcExitProtectionLevels, MARKET_SPECIALIZED_PROFILES, resolveMarketSpecializedConfig } from "./presets.js";
+import {
+  calcExitProtectionLevels,
+  getSeriesRiskMultiplier,
+  HIGH_WHIPSAW_EXTENDED_PAUSE_SERIES,
+  MARKET_SPECIALIZED_PROFILES,
+  resolveMarketSpecializedConfig,
+} from "./presets.js";
 import {
   detectActivePresetKey,
   extractAdaptivePresetPatch,
@@ -1519,12 +1525,16 @@ export class TradingBot {
 
     const nextStreak = (this.seriesSlStreak.get(series) || 0) + 1;
     if (nextStreak >= SERIES_SL_PAUSE_THRESHOLD) {
-      const pauseUntil = nowTs + SERIES_SL_PAUSE_SEC;
+      const pauseDurationSec = HIGH_WHIPSAW_EXTENDED_PAUSE_SERIES.has(series)
+        ? SERIES_SL_PAUSE_SEC * 2 // 30 minutes (1,800s) extended cooldown for high-whipsaw altcoins (NEAR, DOGE, XRP, SOL, HYPE)
+        : SERIES_SL_PAUSE_SEC;
+      const pauseUntil = nowTs + pauseDurationSec;
+      const pauseMinLbl = Math.round(pauseDurationSec / 60);
       this.seriesSlPauseUntil.set(series, pauseUntil);
       this.seriesSlStreak.delete(series);
       logEvent(
         "WARN",
-        `⏸️ Pausa individual de 15 min activada en ${series} (${sInfo.shortLabel}) tras ${SERIES_SL_PAUSE_THRESHOLD} Stop Loss seguidos. Los demás mercados siguen operando.`,
+        `⏸️ Pausa individual de ${pauseMinLbl} min activada en ${series} (${sInfo.shortLabel}) tras ${SERIES_SL_PAUSE_THRESHOLD} Stop Loss seguidos. Los demás mercados siguen operando.`,
         this.userId
       );
       return { series, paused: true, streak: 0, pauseUntil };
@@ -4384,6 +4394,7 @@ export class TradingBot {
       obFetchedAtMs: number;
       obSummary: OrderbookLevelsLike | null;
       analysis: any;
+      marketCfg?: BotConfig;
     };
     primarySeries: string;
     multiScanEnabled: boolean;
@@ -4439,10 +4450,13 @@ export class TradingBot {
     if (isEndgameEntry && !isEndgameEliteSeries(chosen.series)) {
       return 0;
     }
-    // Refresh orderbook immediately for Endgame if Top-3 book depth wasn't loaded yet, or if quote is stale (>550ms)
+    const mktCfg = chosen.marketCfg || (multiScanEnabled ? resolveMarketSpecializedConfig(cfg, chosen.series) : cfg);
+    // Refresh orderbook immediately for Endgame if Top-3 book depth wasn't loaded yet, if series requires Exit-Book-Depth verification, or if quote is stale (>550ms)
+    const specExitBookFloor = !isEndgameEntry ? Number(MARKET_SPECIALIZED_PROFILES[chosen.series]?.min_exit_book_depth || 0) : 0;
     const needFreshBookPreEntry =
       wsLiveForEntry ||
       obAgeMs > 550 ||
+      specExitBookFloor > 0 ||
       (isEndgameEntry && (!execObSummary || (!execObSummary.yes_levels?.length && !execObSummary.no_levels?.length)));
     if (needFreshBookPreEntry) {
       const { summary: freshS } = await client.getLiveOrderbookSummaryFast(execTicker, 3);
@@ -4454,11 +4468,11 @@ export class TradingBot {
         plannedAsk: askPrice,
         liveAsk,
         liveBid,
-        minPriceCents: isEndgameEntry ? 89 : Number(cfg.min_price_cents),
-        maxPriceCents: isEndgameEntry ? 94 : Number(cfg.max_price_cents),
-        maxSpreadCents: isEndgameEntry ? 4 : Math.trunc(Number(cfg.max_spread_cents ?? 6)),
+        minPriceCents: isEndgameEntry ? 89 : Number(mktCfg.min_price_cents ?? cfg.min_price_cents),
+        maxPriceCents: isEndgameEntry ? 94 : Number(mktCfg.max_price_cents ?? cfg.max_price_cents),
+        maxSpreadCents: isEndgameEntry ? 4 : Math.trunc(Number(mktCfg.max_spread_cents ?? cfg.max_spread_cents ?? 6)),
         fairSideCents,
-        minEdgeCents: isEndgameEntry ? 5.3 : Number(cfg.min_edge_cents ?? 5),
+        minEdgeCents: isEndgameEntry ? 5.3 : Number(mktCfg.min_edge_cents ?? cfg.min_edge_cents ?? 5),
         maxDriftCents: 1,
         maxDropCents: isEndgameEntry ? 3 : 5,
       });
@@ -4485,7 +4499,7 @@ export class TradingBot {
       contractsPerTrade: Math.max(1, Math.min(HARD_MAX_CONTRACTS_PER_ORDER, Math.trunc(Number(cfg.contracts_per_trade || 3)))),
       maxOrderUsd: effectiveMaxOrderUsd,
       useKelly: isEndgameEntry ? false : Boolean(Number(cfg.use_kelly ?? 1)),
-      kellyFraction: Number(cfg.kelly_fraction ?? 0.25),
+      kellyFraction: Number(mktCfg.kelly_fraction ?? cfg.kelly_fraction ?? 0.25),
       fairProb: fairSideProb,
       priceCents: askPrice,
       balanceUsd: availableBalanceUsd,
@@ -4496,7 +4510,7 @@ export class TradingBot {
         : Number(
             (
               getActiveProfileRiskMult(cfg) *
-              Math.min(1.0, Number(MARKET_SPECIALIZED_PROFILES[chosen.series]?.risk_mult ?? 1.0))
+              getSeriesRiskMultiplier(chosen.series)
             ).toFixed(2)
           ),
     });
@@ -4513,6 +4527,25 @@ export class TradingBot {
         this.lowBalanceCooldownUntil = Date.now() + 20_000;
       }
       return 0;
+    }
+
+    // Anti-Air-Pocket Exit Liquidity Gate (#1054/#1164 KXNEAR15M, #1078 KXXRP15M, #1118 KXDOGE15M):
+    // Refuse mid-round entries on thin-book altcoins when resting Bid depth on our side cannot absorb exit without a 35c-40c cliff!
+    if (specExitBookFloor > 0 && execObSummary) {
+      const hasAnyLevels = (execObSummary.yes_levels?.length || 0) > 0 || (execObSummary.no_levels?.length || 0) > 0;
+      if (hasAnyLevels) {
+        const sideBidLevels = decision === "yes" ? (execObSummary.yes_levels || []) : (execObSummary.no_levels || []);
+        const exitBidDepth = sideBidLevels.reduce((sum, lv) => sum + Math.max(0, Math.floor(Number(lv?.[1] || 0))), 0);
+        const minReqExitDepth = Math.max(specExitBookFloor, Math.ceil(contracts * 1.5));
+        if (exitBidDepth < minReqExitDepth) {
+          logEvent(
+            "INFO",
+            `Protección anti-hueco de liquidez en ${execTicker} (${decision.toUpperCase()}): solo ${exitBidDepth} ct en Bid Top-3 (<${minReqExitDepth} ct requeridos para salir sin barrido); entrada omitida.`,
+            this.userId
+          );
+          return 0;
+        }
+      }
     }
 
     const handleInsufficientBalance = async (err: any): Promise<boolean> => {
