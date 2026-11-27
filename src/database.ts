@@ -137,6 +137,7 @@ export interface OpenPosition {
   _last_bot_exit_ms?: number;
   _sl_target_loss_ticks?: number;
   _sl_target_loss_ms?: number;
+  _exact_contracts?: number;
 }
 
 export interface LogRecord {

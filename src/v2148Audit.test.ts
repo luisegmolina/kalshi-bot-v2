@@ -682,36 +682,88 @@ test("v2.153: Endgame execution enforces Top-3 book depth (>=35 ct at exact Ask)
   }
 });
 
-test("v2.153: placeRestingSellOrder enforces reduce_only=true (#2549/#2578 anti-flip) and delayed commodity basis feed releases SL at <=22c (#2565 NatGas)", async () => {
-  // 1) Verify placeRestingSellOrder sends reduce_only=true in wire payload so rounded fractional TP Maker never flips short into opposite side
+test("v2.154: placeRestingSellOrder NEVER combines reduce_only with good_till_canceled (fixes HTTP 400 invalid_order on /api/position/update-tp), prevents fractional over-sell, and releases commodity SL at <=22c", async () => {
   const { privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
   const pem = privateKey.export({ type: "pkcs1", format: "pem" }).toString();
   const client = new KalshiClient("test-key", pem, "demo");
   const origFetch = globalThis.fetch;
-  let capturedBody: any = null;
+  const capturedBodies: any[] = [];
   try {
     globalThis.fetch = (async (_url: any, init?: RequestInit) => {
-      capturedBody = init?.body ? JSON.parse(String(init.body)) : null;
+      if (init?.body) capturedBodies.push(JSON.parse(String(init.body)));
       return new Response(
         JSON.stringify({
           order: {
-            order_id: "tp-ro-1",
-            client_order_id: "c-ro-1",
+            order_id: `tp-gtc-${capturedBodies.length}`,
+            client_order_id: `c-gtc-${capturedBodies.length}`,
             status: "resting",
             fill_count_fp: "0.00",
-            remaining_count_fp: "11.00",
+            remaining_count_fp: "10.12",
           },
         }),
         { status: 201 }
       );
     }) as typeof fetch;
 
-    await client.placeRestingSellOrder("KXBTC15M-TEST", "yes", 11, 72);
-    assert.ok(capturedBody, "Expected POST /events/orders JSON body");
-    assert.equal(capturedBody.reduce_only, true, "placeRestingSellOrder must always include reduce_only: true");
-    assert.equal(capturedBody.time_in_force, "good_till_canceled");
+    // 1a) Resting GTC TP Maker MUST NOT include reduce_only (Kalshi V2 rejects GTC + reduce_only with HTTP 400 invalid_order!)
+    await client.placeRestingSellOrder("KXBTC15M-TEST", "yes", 11, 72, 10.12);
+    assert.equal(capturedBodies.length, 1);
+    assert.equal(capturedBodies[0].time_in_force, "good_till_canceled");
+    assert.equal(
+      capturedBodies[0].reduce_only,
+      undefined,
+      "good_till_canceled resting TP must NEVER send reduce_only: true (Kalshi HTTP 400 invalid_order)"
+    );
+    assert.equal(capturedBodies[0].count, "10.12", "Uses exact fractional count 10.12 instead of rounded-up 11.00");
+
+    // 1b) IOC sellPosition STILL sends reduce_only: true with immediate_or_cancel
+    await client.sellPosition("KXBTC15M-TEST", "yes", 10, 68, 0);
+    assert.equal(capturedBodies.length, 2);
+    assert.equal(capturedBodies[1].time_in_force, "immediate_or_cancel");
+    assert.equal(capturedBodies[1].reduce_only, true);
   } finally {
     globalThis.fetch = origFetch;
+  }
+
+  // 1c) End-to-end upsertPositionTp self-heals when an existing resting order locks the position
+  resetInMemoryDbForTest();
+  botManager.resetForTest();
+  try {
+    const bot = new TradingBot(97);
+    const tk = "KXBTC15M-26NOV271315-15";
+    bot.openPositions[tk] = {
+      side: "yes",
+      entry_cents: 55,
+      contracts: 11,
+      external: true,
+      _exact_contracts: 10.63,
+    };
+    let sellAttempts = 0;
+    let canceledTickerOrders = false;
+    (bot as any).getClient = () => ({
+      cancelTickerOrders: async () => {
+        canceledTickerOrders = true;
+        return 1;
+      },
+      getExactPositionCount: async () => 10.63,
+      placeRestingSellOrder: async (_t: string, _s: string, _c: number, px: number, exactFp?: number) => {
+        sellAttempts++;
+        if (sellAttempts === 1) {
+          throw new Error('Kalshi HTTP 400: {"error":{"code":"insufficient_balance","message":"resting order lock"}}');
+        }
+        assert.equal(exactFp, 10.63);
+        return { order_id: "tp-recovered-1", filled: 0, remaining: 10, avg_price_cents: px, latency_ms: 15 };
+      },
+    });
+
+    const tpRes = await bot.upsertPositionTp(tk, 74);
+    assert.equal(tpRes.ok, true);
+    assert.equal(canceledTickerOrders, true);
+    assert.equal(tpRes.tp_order_id, "tp-recovered-1");
+    assert.equal(tpRes.tp_price, 74);
+  } finally {
+    botManager.resetForTest();
+    resetInMemoryDbForTest();
   }
 
   // 2) Verify delayed commodity futures feed (KXNATGAS15M NG=F #2565) does NOT block SL when live Kalshi book collapses <=22c
@@ -723,7 +775,7 @@ test("v2.153: placeRestingSellOrder enforces reduce_only=true (#2549/#2578 anti-
     cfg: { manual_pos_sl_mode: "target_break", strike_shield_enabled: 1 },
     spotCtx: {
       ticker: natgasTicker,
-      spotPrice: 3.398, // Stale 10m-delayed NG=F still pretending NO (<3.400) is winning by +0.09x ATR
+      spotPrice: 3.398,
       targetPrice: 3.400,
       yesIsAbove: true,
       atrPct: 0.65,
@@ -731,7 +783,7 @@ test("v2.153: placeRestingSellOrder enforces reduce_only=true (#2549/#2578 anti-
       updatedMs: nowMs,
     },
     minutesLeft: 4.5,
-    currentBid: 15, // Kalshi live orderbook collapsed to 15c (85% against!)
+    currentBid: 15,
     ticker: natgasTicker,
     slCents: 20,
     requireVerifiedTargetLoss: true,

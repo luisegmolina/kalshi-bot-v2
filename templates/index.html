@@ -4023,12 +4023,20 @@
         });
         const j = await r.json();
         if (j.ok) {
-          const verb = j.amended ? tr("actualizado in-place", "amended in-place") : j.replaced ? tr("reemplazado", "replaced") : tr("colocado", "placed");
+          const verb = j.executed_immediately
+            ? tr("ejecutado de inmediato", "executed immediately")
+            : j.amended
+            ? tr("actualizado in-place", "amended in-place")
+            : j.replaced
+            ? tr("reemplazado", "replaced")
+            : tr("colocado", "placed");
           showToast(`TP ${verb} @ ${j.tp_price}¢ (${j.latency_ms}ms)`, "ok");
           pollLive();
-          pollCopilot();
+          pollCopilot(true);
         } else {
           showToast(j.error || tr("Error actualizando TP", "Error updating TP"), "err");
+          pollLive();
+          pollCopilot(true);
         }
       } catch {
         showToast(tr("Error de red actualizando TP", "Network error updating TP"), "err");

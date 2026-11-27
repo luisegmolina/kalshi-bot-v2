@@ -1096,15 +1096,42 @@ export class TradingBot {
 
   async upsertPositionTp(ticker: string, tpPriceCents: number) {
     const cfg = getConfig(this.userId);
-    const pos = this.openPositions[ticker];
+    const client = this.getClient(cfg);
+    let pos = this.openPositions[ticker];
     if (!pos) {
-      return { ok: false, error: `No hay posición abierta en ${ticker}.` };
+      await this.syncExternalPositions(client, cfg, undefined, true).catch(() => {});
+      pos = this.openPositions[ticker];
+    }
+    if (!pos) {
+      return { ok: false, error: `No hay posición abierta en ${ticker} (puede haberse cerrado o liquidado).` };
     }
     const tpPx = Math.max(2, Math.min(99, Math.trunc(Number(tpPriceCents))));
     if (!Number.isFinite(tpPx) || tpPx < 2 || tpPx > 99) {
       return { ok: false, error: "Precio TP inválido (2 a 99¢)." };
     }
-    const desiredContracts = Math.max(1, Math.trunc(pos.contracts || 1));
+
+    // For manual/fractional positions, verify exact contracts on Kalshi so rounded-up counts (e.g. 10.12 -> 11) never over-sell!
+    if (pos.external && pos._exact_contracts === undefined) {
+      const liveExact = await client.getExactPositionCount(ticker);
+      if (liveExact === 0) {
+        delete this.openPositions[ticker];
+        deletePosition(cfg.mode, ticker, this.userId);
+        return { ok: false, error: `La posición en ${ticker} ya se cerró o liquidó en Kalshi.` };
+      }
+      if (liveExact !== null && liveExact > 0) {
+        pos._exact_contracts = liveExact;
+      }
+    }
+
+    const exactContracts =
+      pos._exact_contracts !== undefined && Number.isFinite(pos._exact_contracts) && pos._exact_contracts >= 0.01
+        ? Number(pos._exact_contracts.toFixed(2))
+        : undefined;
+    const desiredContracts =
+      exactContracts !== undefined && exactContracts >= 1
+        ? Math.max(1, Math.floor(exactContracts + 1e-6))
+        : Math.max(1, Math.trunc(pos.contracts || 1));
+
     if (pos.tp_order_id && pos.tp_price === tpPx && pos._tp_order_contracts === desiredContracts) {
       return {
         ok: true,
@@ -1117,30 +1144,98 @@ export class TradingBot {
         latency_ms: 0,
       };
     }
-    const client = this.getClient(cfg);
+
     const t0 = Date.now();
     try {
       let newOrderId = pos.tp_order_id || "";
       let amended = false;
       let replaced = false;
-      if (pos.tp_order_id) {
-        const res = await client.amendOrder(pos.tp_order_id, {
-          ticker,
-          side: pos.side,
-          action: "sell",
-          priceCents: tpPx,
-          remainingCount: desiredContracts,
-          fallbackCancelReplace: true,
-        });
-        newOrderId = res.order_id || pos.tp_order_id;
-        amended = Boolean(res.amended);
-        replaced = Boolean(res.replaced);
-      } else {
-        const res = await client.placeRestingSellOrder(ticker, pos.side, desiredContracts, tpPx);
+      let immediateFilled = 0;
+      let immediateAvgPx = tpPx;
+
+      const placeFreshTp = async (exactFp?: number) => {
+        const res = await client.placeRestingSellOrder(ticker, pos!.side, desiredContracts, tpPx, exactFp);
         newOrderId = res.order_id;
+        immediateFilled = res.filled || 0;
+        if (res.avg_price_cents) immediateAvgPx = res.avg_price_cents;
+      };
+
+      try {
+        if (pos.tp_order_id && (!exactContracts || exactContracts % 1 === 0)) {
+          const res = await client.amendOrder(pos.tp_order_id, {
+            ticker,
+            side: pos.side,
+            action: "sell",
+            priceCents: tpPx,
+            remainingCount: desiredContracts,
+            fallbackCancelReplace: true,
+          });
+          newOrderId = res.order_id || pos.tp_order_id;
+          amended = Boolean(res.amended);
+          replaced = Boolean(res.replaced);
+        } else {
+          if (pos.tp_order_id) {
+            await client.cancelOrder(pos.tp_order_id, { marketTicker: ticker }).catch(() => {});
+            replaced = true;
+          }
+          await placeFreshTp(exactContracts);
+        }
+      } catch (firstErr: any) {
+        // Self-heal when an untracked resting order locks the position or stale tp_order_id already filled/expired
+        await client.cancelTickerOrders(ticker).catch(() => {});
+        const liveExact = await client.getExactPositionCount(ticker);
+        if (liveExact === 0) {
+          delete this.openPositions[ticker];
+          deletePosition(cfg.mode, ticker, this.userId);
+          return {
+            ok: false,
+            error: `La posición en ${ticker} ya se ejecutó o liquidó en Kalshi.`,
+            latency_ms: Date.now() - t0,
+          };
+        }
+        const retryExact = liveExact !== null && liveExact > 0 ? liveExact : exactContracts;
+        if (retryExact !== undefined) pos._exact_contracts = retryExact;
+        replaced = Boolean(pos.tp_order_id);
+        amended = false;
+        delete pos.tp_order_id;
+        await placeFreshTp(retryExact);
       }
+
+      const latencyMs = Date.now() - t0;
+      if (immediateFilled >= desiredContracts) {
+        const entry = Math.trunc(pos.entry_cents || immediateAvgPx);
+        const { feesUsd, netUsd } = calcNetClosePnlUsd(entry, immediateAvgPx, immediateFilled, false, false);
+        this.markTickerRecentlyExited(ticker);
+        delete this.openPositions[ticker];
+        deletePosition(cfg.mode, ticker, this.userId);
+        recordTrade({
+          mode: cfg.mode,
+          ticker,
+          side: `${pos.side} (TP)`,
+          contracts: immediateFilled,
+          price_cents: immediateAvgPx,
+          cost_usd: 0,
+          client_order_id: newOrderId || "",
+          order_id: newOrderId || "",
+          reason: `TAKE PROFIT INMEDIATO ${immediateAvgPx - entry >= 0 ? "+" : ""}${immediateAvgPx - entry}¢ | Entrada ${entry}¢ -> Salida ${immediateAvgPx}¢ | Fees ~$${feesUsd.toFixed(2)} | PnL neto ${netUsd >= 0 ? "+" : ""}${netUsd.toFixed(2)} USD`,
+          pnl_usd: netUsd,
+          user_id: this.userId,
+        });
+        logEvent("TRADE", `TP ejecutado de inmediato en ${ticker}: ${immediateFilled}x ${pos.side.toUpperCase()} @ ${immediateAvgPx}¢ | PnL neto ${netUsd >= 0 ? "+" : ""}${netUsd.toFixed(2)} USD (${latencyMs}ms)`, this.userId);
+        return {
+          ok: true,
+          ticker,
+          tp_price: immediateAvgPx,
+          tp_order_id: newOrderId || "executed",
+          amended: false,
+          replaced: false,
+          executed_immediately: true,
+          latency_ms: latencyMs,
+        };
+      }
+
       if (!newOrderId) {
-        return { ok: false, error: "Kalshi no devolvió ID de orden TP." };
+        return { ok: false, error: "Kalshi no devolvió ID de orden TP.", latency_ms: latencyMs };
       }
       pos.tp_order_id = newOrderId;
       pos.tp_price = tpPx;
@@ -1162,7 +1257,6 @@ export class TradingBot {
         be_armed: Boolean(pos.be_armed),
         is_external: Boolean(pos.external),
       });
-      const latencyMs = Date.now() - t0;
       const verb = amended ? "actualizado in-place" : replaced ? "reemplazado" : "colocado";
       logEvent("INFO", `TP Maker ${verb} en ${ticker}: ${pos.contracts}x ${pos.side.toUpperCase()} @ ${tpPx}¢ (${latencyMs}ms)`, this.userId);
       return {
@@ -1175,7 +1269,9 @@ export class TradingBot {
         latency_ms: latencyMs,
       };
     } catch (e: any) {
-      return { ok: false, error: e?.message || String(e), latency_ms: Date.now() - t0 };
+      const cleanErr = formatKalshiErrorMessage(e);
+      logEvent("WARN", `Error actualizando TP en ${ticker} @ ${tpPx}¢: ${cleanErr}`, this.userId);
+      return { ok: false, error: cleanErr, latency_ms: Date.now() - t0 };
     }
   }
 
@@ -1781,6 +1877,7 @@ export class TradingBot {
         entry_cents: ep.entry_cents,
         contracts: ep.contracts,
         external: true,
+        ...(ep.exact_contracts !== undefined ? { _exact_contracts: ep.exact_contracts } : {}),
       };
       savePosition(cfg.mode, ep.ticker, ep.side, ep.entry_cents, ep.contracts, {
         user_id: this.userId,
@@ -1813,6 +1910,9 @@ export class TradingBot {
       const prevEntry = cur.entry_cents;
       cur.side = ep.side;
       cur.contracts = ep.contracts;
+      if (ep.exact_contracts !== undefined) {
+        cur._exact_contracts = ep.exact_contracts;
+      }
       if (!sameSide) {
         cur.entry_cents = ep.entry_cents;
         cur.trail_armed = false;
@@ -4591,6 +4691,7 @@ export interface KalshiRemotePosition {
   ticker: string;
   side: "yes" | "no";
   contracts: number;
+  exact_contracts?: number;
   entry_cents: number;
 }
 

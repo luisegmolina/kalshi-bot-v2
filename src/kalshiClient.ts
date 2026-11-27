@@ -1127,6 +1127,7 @@ export class KalshiClient {
     side: "yes" | "no";
     action: "buy" | "sell";
     count: number;
+    exactCountFp?: number;
     priceCents: number;
     orderType: "ioc" | "limit";
     reduceOnly?: boolean;
@@ -1139,6 +1140,7 @@ export class KalshiClient {
       side,
       action,
       count,
+      exactCountFp,
       priceCents,
       orderType,
       reduceOnly = false,
@@ -1146,8 +1148,12 @@ export class KalshiClient {
       quietPostOnlyCross = false,
       slippageCents = 0,
     } = params;
-    const qty = Math.trunc(count);
-    if (!ticker || !["yes", "no"].includes(side) || !["buy", "sell"].includes(action) || priceCents < 1 || priceCents > 99 || qty < 1) {
+    const rawExact =
+      exactCountFp !== undefined && Number.isFinite(exactCountFp) && exactCountFp >= 0.01
+        ? Number(exactCountFp.toFixed(2))
+        : null;
+    const qty = rawExact !== null ? rawExact : Math.trunc(count);
+    if (!ticker || !["yes", "no"].includes(side) || !["buy", "sell"].includes(action) || priceCents < 1 || priceCents > 99 || qty < 0.01) {
       throw new Error("Parámetros de orden inválidos.");
     }
 
@@ -1170,7 +1176,9 @@ export class KalshiClient {
       self_trade_prevention_type: "taker_at_cross",
       client_order_id: clientOrderId,
     };
-    if (reduceOnly) payload.reduce_only = true;
+    // Kalshi V2 strictly forbids combining `reduce_only: true` with `good_till_canceled` (returns HTTP 400 `invalid_order`).
+    // Only attach `reduce_only: true` on `immediate_or_cancel` orders!
+    if (reduceOnly && orderType === "ioc") payload.reduce_only = true;
     if (postOnly && orderType === "limit") payload.post_only = true;
 
     const neededUsd = Number((((qty * execCents) / 100) * 1.08).toFixed(2));
@@ -1253,16 +1261,43 @@ export class KalshiClient {
     });
   }
 
-  async placeRestingSellOrder(ticker: string, side: string, count: number, priceCents: number): Promise<FastOrderResult> {
-    return this.placeOrderFast({
-      ticker,
-      side: side === "no" ? "no" : "yes",
-      action: "sell",
-      count,
-      priceCents,
-      orderType: "limit",
-      reduceOnly: true,
-    });
+  async placeRestingSellOrder(
+    ticker: string,
+    side: string,
+    count: number,
+    priceCents: number,
+    exactCountFp?: number
+  ): Promise<FastOrderResult> {
+    const cleanSide = side === "no" ? "no" : "yes";
+    const useExact =
+      exactCountFp !== undefined && Number.isFinite(exactCountFp) && exactCountFp >= 0.01
+        ? Number(exactCountFp.toFixed(2))
+        : undefined;
+    try {
+      return await this.placeOrderFast({
+        ticker,
+        side: cleanSide,
+        action: "sell",
+        count,
+        exactCountFp: useExact,
+        priceCents,
+        orderType: "limit",
+      });
+    } catch (err: any) {
+      // If a whole-contract-only market rejects fractional `count` (e.g. "10.12"), fall back to `Math.floor(exactCountFp)` ("10.00")
+      // so we NEVER over-sell above our real holdings or flip short into opposite contracts!
+      if (useExact !== undefined && useExact % 1 !== 0 && Math.floor(useExact) >= 1) {
+        return this.placeOrderFast({
+          ticker,
+          side: cleanSide,
+          action: "sell",
+          count: Math.floor(useExact),
+          priceCents,
+          orderType: "limit",
+        });
+      }
+      throw err;
+    }
   }
 
   async placeRestingBuyOrder(ticker: string, side: string, count: number, priceCents: number): Promise<FastOrderResult> {
@@ -1380,6 +1415,23 @@ export class KalshiClient {
     }
   }
 
+  async getExactPositionCount(ticker: string): Promise<number | null> {
+    try {
+      const data = await this.request("GET", `/trade-api/v2/portfolio/positions?ticker=${encodeURIComponent(ticker)}`);
+      const positions = data?.market_positions || data?.positions || [];
+      for (const p of positions) {
+        if (p.ticker === ticker) {
+          const raw = p.position !== undefined && p.position !== null ? p.position : p.position_fp ?? 0;
+          const n = Math.abs(Number(raw || 0));
+          return Number.isFinite(n) && n >= 0.02 ? Number(n.toFixed(2)) : 0;
+        }
+      }
+      return 0;
+    } catch {
+      return null;
+    }
+  }
+
   async getPositionCount(ticker: string): Promise<number | null> {
     try {
       const data = await this.request("GET", `/trade-api/v2/portfolio/positions?ticker=${encodeURIComponent(ticker)}`);
@@ -1398,11 +1450,11 @@ export class KalshiClient {
 
   async getOpenPositions(
     seriesTicker = ""
-  ): Promise<Array<{ ticker: string; side: "yes" | "no"; contracts: number; entry_cents: number }> | null> {
+  ): Promise<Array<{ ticker: string; side: "yes" | "no"; contracts: number; exact_contracts?: number; entry_cents: number }> | null> {
     try {
       const data = await this.request("GET", "/trade-api/v2/portfolio/positions?limit=100");
       const positions = data?.market_positions || data?.positions || [];
-      const out: Array<{ ticker: string; side: "yes" | "no"; contracts: number; entry_cents: number }> = [];
+      const out: Array<{ ticker: string; side: "yes" | "no"; contracts: number; exact_contracts?: number; entry_cents: number }> = [];
       const seriesUp = (seriesTicker || "").trim().toUpperCase();
       for (const p of positions) {
         const tk = String(p.ticker || "");
@@ -1422,7 +1474,13 @@ export class KalshiClient {
             Math.min(99, Math.round((Math.abs(Number(p.market_exposure_dollars)) * 100) / Math.max(0.01, cntFloat)))
           );
         }
-        out.push({ ticker: tk, side, contracts: cnt, entry_cents: entryCents });
+        out.push({
+          ticker: tk,
+          side,
+          contracts: cnt,
+          exact_contracts: Number(cntFloat.toFixed(2)),
+          entry_cents: entryCents,
+        });
       }
       return out;
     } catch {
