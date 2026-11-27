@@ -104,6 +104,7 @@ export function extractAdaptivePresetPatch(presetKey: string): Partial<BotConfig
   if (patch.ai_min_confidence === undefined) {
     patch.ai_min_confidence = 65;
   }
+  patch.copilot_endgame_only = patch.strategy_mode === "copilot_endgame" ? 1 : 0;
   return patch;
 }
 
@@ -112,6 +113,7 @@ export function extractAdaptivePresetPatch(presetKey: string): Partial<BotConfig
  */
 export function detectActivePresetKey(cfg: Partial<BotConfig>): string | null {
   const strat = String(cfg.strategy_mode || "");
+  if (strat === "copilot_endgame" || Number(cfg.copilot_endgame_only || 0) === 1) return null;
   const model = String(cfg.prob_model || "");
   const maker = Number(cfg.maker_entry || 0) ? 1 : 0;
 

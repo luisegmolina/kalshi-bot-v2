@@ -423,3 +423,92 @@ export function evaluateRunnerLateHarvest(params: {
   }
   return { shouldHarvest: false, reasonEs: "" };
 }
+
+export interface MidRoundGammaStrikeGateEval {
+  allowed: boolean;
+  strikeDistAtr: number | null;
+  reasonEs: string;
+}
+
+/**
+ * v2.165 Opción B: Determina si el bot está en Modo Híbrido Seguro
+ * ("Copiloto Manual + Endgame Élite 1:30"), donde NO abre entradas Mid-Round autónomas
+ * y únicamente:
+ *   1) Caza automáticamente cierres `Endgame Élite 1:30` (89–94¢ -> 100¢, >=2.5x ATR), y
+ *   2) Gestiona al milisegundo (`TP Maker`, `50% Scale-Out`, `Break-Even`, `Escudo de Target`, `SL`)
+ *      todas las posiciones abiertas manualmente por el usuario.
+ */
+export function isCopilotEndgameOnlyMode(cfg: {
+  strategy_mode?: string | null;
+  copilot_endgame_only?: number | boolean | null;
+}): boolean {
+  return String(cfg.strategy_mode || "").trim() === "copilot_endgame" || Number(cfg.copilot_endgame_only || 0) === 1;
+}
+
+/**
+ * v2.165 Opción A: Escudo Anti-Gamma Tardío & Anti-Strike Pegado en Entradas `Mid-Round`
+ * - Bloquea entradas autónomas normales (`IA + Quant`, `Pro Contexto`, `Ganar Ronda`, etc.) cuando:
+ *   1) Faltan menos de `minMidRoundMinutes` (por defecto `5.5m`), reservando el cierre exclusivamente
+ *      para el motor ganador `Endgame Élite 1:30` (`89–94¢`, `>= 2.5x ATR`), o
+ *   2) El precio Spot está pegado al Strike a menos de `minStrikeAtr` (por defecto `< 0.35x ATR`),
+ *      eliminando entradas 50/50 de moneda al aire como `#1194 KXETH15M` (`3.6m` y `+0.11x ATR` -> `-33¢` SL).
+ */
+export function evaluateMidRoundGammaStrikeGate(params: {
+  enabled: boolean;
+  isEndgame: boolean;
+  strategyMode: string;
+  minutesLeft: number;
+  minMidRoundMinutes?: number;
+  price: number | null;
+  targetPrice: number | null;
+  atrPct: number;
+  minStrikeAtr?: number;
+}): MidRoundGammaStrikeGateEval {
+  const strat = String(params.strategyMode || "").trim();
+  const minMinutes = Math.max(2.0, Math.min(12.0, Number(params.minMidRoundMinutes ?? 5.5)));
+  const minAtrDist = Math.max(0.05, Math.min(2.5, Number(params.minStrikeAtr ?? 0.35)));
+
+  let strikeDistAtr: number | null = null;
+  if (
+    params.targetPrice !== null &&
+    Number.isFinite(params.targetPrice) &&
+    params.targetPrice > 0 &&
+    params.price !== null &&
+    Number.isFinite(params.price) &&
+    params.price > 0 &&
+    Number.isFinite(params.atrPct) &&
+    params.atrPct > 0
+  ) {
+    const distPct = Math.abs(((params.price - params.targetPrice) / params.targetPrice) * 100);
+    strikeDistAtr = Number((distPct / params.atrPct).toFixed(3));
+  }
+
+  if (
+    !params.enabled ||
+    params.isEndgame ||
+    strat === "endgame_safe" ||
+    strat === "manual" ||
+    strat === "copilot_manual" ||
+    strat === "copilot_endgame"
+  ) {
+    return { allowed: true, strikeDistAtr, reasonEs: "" };
+  }
+
+  if (params.minutesLeft < minMinutes) {
+    return {
+      allowed: false,
+      strikeDistAtr,
+      reasonEs: `Escudo Anti-Gamma Tardío: bloqueada entrada Mid-Round faltando ${params.minutesLeft.toFixed(1)}m (< ${minMinutes.toFixed(1)}m). Cierre reservado solo para Endgame Élite 1:30 (89–94¢, ≥2.5× ATR).`,
+    };
+  }
+
+  if (strikeDistAtr !== null && strikeDistAtr < minAtrDist) {
+    return {
+      allowed: false,
+      strikeDistAtr,
+      reasonEs: `Escudo Anti-Strike Pegado: Spot a solo ${strikeDistAtr.toFixed(2)}× ATR del Strike (< ${minAtrDist.toFixed(2)}× ATR mínimo). Evitando volado 50/50.`,
+    };
+  }
+
+  return { allowed: true, strikeDistAtr, reasonEs: "" };
+}

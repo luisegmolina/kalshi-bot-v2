@@ -100,6 +100,10 @@ export interface BotConfig {
   theta_cliff_stop_enabled?: number;
   streak_accelerator_enabled?: number;
   runner_smart_harvest_enabled?: number;
+  midround_gamma_shield_enabled?: number;
+  midround_min_minutes?: number;
+  midround_min_strike_atr?: number;
+  copilot_endgame_only?: number;
   blocked_hours_by_series?: Record<string, number[]>;
   telegram_bot_token?: string;
   telegram_chat_id?: string;
@@ -308,6 +312,10 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   theta_cliff_stop_enabled: 1,
   streak_accelerator_enabled: 1,
   runner_smart_harvest_enabled: 1,
+  midround_gamma_shield_enabled: 1,
+  midround_min_minutes: 5.5,
+  midround_min_strike_atr: 0.35,
+  copilot_endgame_only: 0,
   blocked_hours_by_series: {},
   telegram_bot_token: "",
   telegram_chat_id: "",

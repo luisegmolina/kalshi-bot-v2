@@ -1547,7 +1547,10 @@
                 <a href="/admin" class="px-3 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-xs font-semibold text-amber-200 transition-colors" title="Ir a /admin para usar ⚖️ Equilibrar Shards Kalshi (45% Cripto #2 / 55% Macro #0)">
                   ⚖️ Shards 45% #2 / 55% #0
                 </a>
-                <button type="button" id="btnApplyAdminPersonalCfg" onclick="applyAdminPersonalConfigNow(this)" class="px-4 py-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#1a1102] font-extrabold text-xs transition-colors cursor-pointer">
+                <button type="button" id="btnApplyAdminPersonalCopilot" onclick="applyAdminPersonalConfigNow(this, 'copilot_endgame')" class="px-3.5 py-2.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/55 text-emerald-200 font-extrabold text-xs transition-colors cursor-pointer" title="Opción B: Cero entradas Mid-Round autónomas — solo caza Endgame Élite 1:30 (89–94¢ → 100¢) y gestiona tus órdenes manuales con TP Maker + Break-Even + Escudo Target">
+                  🛡️ Modo Copiloto + Endgame 1:30
+                </button>
+                <button type="button" id="btnApplyAdminPersonalCfg" onclick="applyAdminPersonalConfigNow(this, 'autonomous')" class="px-4 py-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#1a1102] font-extrabold text-xs transition-colors cursor-pointer" title="Opción A: Autónomo IA+Quant blindado contra Gamma Tardío (≥5.5m y ≥0.35× ATR) + Endgame Élite 1:30">
                   👑 Activar config personal
                 </button>
               </div>
@@ -1560,9 +1563,9 @@
                 <div class="text-slate-400">NDQ 100, S&amp;P 500 · SILVER, WTI, COPPER, US 10Y</div>
               </div>
               <div class="rounded-lg bg-black/35 border border-white/[0.07] px-3 py-2 space-y-0.5">
-                <div class="text-[10px] uppercase text-sky-300 font-bold">B. Motor, Ventana y Salidas</div>
-                <div class="text-slate-200">IA + Quant Híbrido · ensemble · IA ≥ 68%</div>
-                <div class="text-slate-400">2.0–13.8m · Edge 6¢ · Spr ≤4¢ · TP +16¢/SL -18¢ (50%/50%)</div>
+                <div class="text-[10px] uppercase text-sky-300 font-bold">B. Blindaje Anti-Gamma (A) &amp; Híbrido (B)</div>
+                <div class="text-slate-200">Mid-Round ≥5.5m · Colchón Strike ≥0.35× ATR</div>
+                <div class="text-slate-400">O 1-clic a Copiloto Manual + Endgame 1:30 Élite</div>
               </div>
               <div class="rounded-lg bg-black/35 border border-white/[0.07] px-3 py-2 space-y-0.5">
                 <div class="text-[10px] uppercase text-violet-300 font-bold">C. Escala USD &amp; 5 Propulsores</div>
@@ -1713,15 +1716,16 @@
 
                 <div>
                   <label class="block text-xs text-slate-300 mb-1">Motor de Estrategia</label>
-                  <select name="strategy_mode" id="cfg_strategy_mode" class="field">
-                    <option value="ai_quant_hybrid" {% if cfg.strategy_mode == 'ai_quant_hybrid' %}selected{% endif %}>IA + Quant Híbrido (Recomendado)</option>
+                  <select name="strategy_mode" id="cfg_strategy_mode" onchange="onStrategyModeSelectChange()" class="field">
+                    <option value="ai_quant_hybrid" {% if cfg.strategy_mode == 'ai_quant_hybrid' and cfg.copilot_endgame_only != 1 %}selected{% endif %}>IA + Quant Híbrido (Recomendado)</option>
+                    <option value="copilot_endgame" {% if cfg.strategy_mode == 'copilot_endgame' or cfg.copilot_endgame_only == 1 %}selected{% endif %}>🛡️ Copiloto Manual + Endgame Élite 1:30 (Opción B)</option>
                     <option value="round_winner" {% if cfg.strategy_mode == 'round_winner' %}selected{% endif %}>Ganar Ronda (Macro 60m + EV)</option>
                     <option value="pro_context" {% if cfg.strategy_mode == 'pro_context' %}selected{% endif %}>Pro Contexto (+EV Cuantitativo)</option>
                     <option value="smart_15m_automaton" {% if cfg.strategy_mode == 'smart_15m_automaton' %}selected{% endif %}>Autómata 15m (3 Fases)</option>
                     <option value="ai_gemini" {% if cfg.strategy_mode == 'ai_gemini' %}selected{% endif %}>IA Gemini Directo</option>
                     <option value="chop_reversion" {% if cfg.strategy_mode == 'chop_reversion' %}selected{% endif %}>Caza-Latigazos (Reversión)</option>
                     <option value="endgame_safe" {% if cfg.strategy_mode == 'endgame_safe' %}selected{% endif %}>Endgame Seguro (Cierre 15m)</option>
-                    <option value="copilot_manual" {% if cfg.strategy_mode == 'copilot_manual' %}selected{% endif %}>Solo Copiloto Manual</option>
+                    <option value="copilot_manual" {% if cfg.strategy_mode == 'copilot_manual' %}selected{% endif %}>Solo Copiloto Manual (Sin Endgame)</option>
                   </select>
                 </div>
 
@@ -2026,6 +2030,35 @@
                       <select name="runner_smart_harvest_enabled" id="cfg_runner_smart_harvest_enabled" class="field">
                         <option value="1" {% if cfg.runner_smart_harvest_enabled != 0 %}selected{% endif %}>Activo (Asegura ≥ 88¢)</option>
                         <option value="0" {% if cfg.runner_smart_harvest_enabled == 0 %}selected{% endif %}>Aguantar siempre a 100¢</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- v2.165: Opción A (Blindaje Mid-Round Anti-Gamma Tardío) + Opción B (Modo Copiloto Manual + Endgame Élite 1:30) -->
+                <div class="col-span-2 sm:col-span-3 lg:col-span-6 pt-3 border-t border-white/[0.07]">
+                  <div class="text-xs font-bold text-emerald-300 font-mono uppercase tracking-wider mb-2">🛡️ Blindaje Anti-Gamma Mid-Round (Opción A) &amp; Modo Copiloto + Endgame 1:30 (Opción B · v2.165)</div>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div title="Opción A: Prohíbe entradas Mid-Round tardías (<5.5m) o pegadas al Strike (<0.35× ATR), dejando el cierre exclusivamente al motor Endgame Élite 1:30 (89–94¢, ≥2.5× ATR)">
+                      <label class="block text-[11px] text-emerald-300 font-semibold mb-1">A1. Escudo Anti-Gamma Mid-Round</label>
+                      <select name="midround_gamma_shield_enabled" id="cfg_midround_gamma_shield_enabled" class="field">
+                        <option value="1" {% if cfg.midround_gamma_shield_enabled != 0 %}selected{% endif %}>Activo (Bloquea Gamma + Strike pegado)</option>
+                        <option value="0" {% if cfg.midround_gamma_shield_enabled == 0 %}selected{% endif %}>Desactivado</option>
+                      </select>
+                    </div>
+                    <div title="Prohíbe abrir entradas normales TP/SL cuando falten menos de estos minutos (por defecto 5.5m). Los últimos 1.9m–0.65m quedan reservados solo para Endgame Élite 1:30">
+                      <label class="block text-[11px] text-slate-300 mb-1">A2. Corte Mín Mid-Round (min)</label>
+                      <input type="number" step="0.1" name="midround_min_minutes" id="cfg_midround_min_minutes" min="2" max="12" value="{{ cfg.midround_min_minutes if cfg.midround_min_minutes is not none else 5.5 }}" class="field font-mono tabular-nums" />
+                    </div>
+                    <div title="Exige que el Spot tenga al menos este colchón en múltiplos de ATR sobre el Strike antes de abrir en Mid-Round (evita volados 50/50 de 0.11× ATR como #1194)">
+                      <label class="block text-[11px] text-slate-300 mb-1">A3. Colchón Mín Strike (×ATR)</label>
+                      <input type="number" step="0.05" name="midround_min_strike_atr" id="cfg_midround_min_strike_atr" min="0.05" max="2.5" value="{{ cfg.midround_min_strike_atr if cfg.midround_min_strike_atr is not none else 0.35 }}" class="field font-mono tabular-nums" />
+                    </div>
+                    <div title="Opción B: Cuando está activo, el bot NO abre entradas Mid-Round por su cuenta; solo caza automáticamente los Endgame Élite 1:30 (89–94¢ → 100¢) y gestiona al milisegundo (TP Maker, Break-Even, Escudo Target) tus compras manuales">
+                      <label class="block text-[11px] text-amber-300 font-semibold mb-1">B. Modo Operativo Autónomo</label>
+                      <select name="copilot_endgame_only" id="cfg_copilot_endgame_only" onchange="onCopilotEndgameToggleChange()" class="field">
+                        <option value="0" {% if cfg.copilot_endgame_only != 1 and cfg.strategy_mode != 'copilot_endgame' %}selected{% endif %}>Autónomo Completo (Mid-Round Blindado + Endgame)</option>
+                        <option value="1" {% if cfg.copilot_endgame_only == 1 or cfg.strategy_mode == 'copilot_endgame' %}selected{% endif %}>🛡️ Solo Copiloto Manual + Endgame Élite 1:30</option>
                       </select>
                     </div>
                   </div>
@@ -6179,10 +6212,18 @@
         "liquidity_guard_mode", "max_book_impact_cents",
         "smart_maker_first_enabled", "btc_lead_lag_enabled", "theta_cliff_stop_enabled",
         "streak_accelerator_enabled", "runner_smart_harvest_enabled",
+        "midround_gamma_shield_enabled", "midround_min_minutes", "midround_min_strike_atr", "copilot_endgame_only",
       ];
       for (const f of fields) {
         const el = document.getElementById("cfg_" + f);
         if (el && c[f] !== undefined && c[f] !== null) el.value = String(c[f]);
+      }
+      const copEl = document.getElementById("cfg_copilot_endgame_only");
+      const stEl = document.getElementById("cfg_strategy_mode");
+      if (copEl && stEl) {
+        const isCopEnd = Number(c.copilot_endgame_only || 0) === 1 || c.strategy_mode === "copilot_endgame";
+        copEl.value = isCopEnd ? "1" : "0";
+        if (isCopEnd) stEl.value = "copilot_endgame";
       }
       if (c.scale_out_50_enabled !== undefined) {
         STATE.scaleOut50Enabled = Number(c.scale_out_50_enabled) !== 0;
@@ -6203,7 +6244,33 @@
       onSizingModeChange();
     }
 
-    async function applyAdminPersonalConfigNow(btn) {
+    function onStrategyModeSelectChange() {
+      const stEl = document.getElementById("cfg_strategy_mode");
+      const copEl = document.getElementById("cfg_copilot_endgame_only");
+      if (!stEl || !copEl) return;
+      if (stEl.value === "copilot_endgame") {
+        copEl.value = "1";
+        const egEl = document.getElementById("cfg_auto_endgame_harvest");
+        if (egEl) egEl.value = "1";
+      } else if (copEl.value === "1") {
+        copEl.value = "0";
+      }
+    }
+
+    function onCopilotEndgameToggleChange() {
+      const copEl = document.getElementById("cfg_copilot_endgame_only");
+      const stEl = document.getElementById("cfg_strategy_mode");
+      if (!copEl || !stEl) return;
+      if (copEl.value === "1") {
+        stEl.value = "copilot_endgame";
+        const egEl = document.getElementById("cfg_auto_endgame_harvest");
+        if (egEl) egEl.value = "1";
+      } else if (stEl.value === "copilot_endgame") {
+        stEl.value = "ai_quant_hybrid";
+      }
+    }
+
+    async function applyAdminPersonalConfigNow(btn, variant = "autonomous") {
       const origTxt = btn ? btn.textContent : "";
       if (btn) {
         btn.disabled = true;
@@ -6213,6 +6280,7 @@
         const r = await fetch("/api/admin/apply-personal-config", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode_variant: variant }),
         });
         const j = await r.json();
         if (!j.ok) {
@@ -6239,11 +6307,17 @@
         }
         if (j.trailing_lock) renderTrailingLockUi(j.trailing_lock);
         if (j.streak_sizer) renderQuantBoostersUi(j.streak_sizer, STATE.live?.btc_lead, j.config);
+        const isCop = j.mode_variant === "copilot_endgame" || variant === "copilot_endgame";
         showToast(
-          tr(
-            "👑 'config personal' activado: 12 mercados Élite (4 pos máx), 3.9% Kelly ($240 máx), 5 Propulsores ON y Candados (-$250 / +$220 70% / Meta +$480). Recuerda mantener Shards 45% #2 / 55% #0.",
-            "👑 'config personal' activated: 12 Elite markets, 3.9% Kelly ($240 cap), 5 Boosters ON & 3 Daily Locks."
-          ),
+          isCop
+            ? tr(
+                "🛡️ 'config personal' [Opción B: Copiloto + Endgame 1:30] activado: 0 entradas Mid-Round autónomas; caza Endgame Élite 1:30 y protege tus compras manuales (TP Maker + Break-Even + Escudo Target).",
+                "🛡️ 'config personal' [Option B: Copilot + Endgame 1:30] activated: 0 autonomous mid-round trades; hunts Elite 1:30 Endgame & protects manual trades."
+              )
+            : tr(
+                "👑 'config personal' [Opción A: Autónomo Blindado] activado: 12 mercados Élite, Mid-Round ≥5.5m & ≥0.35× ATR, 3.9% Kelly ($240 máx), 5 Propulsores ON y Candados (-$250 / +$220 70% / Meta +$480).",
+                "👑 'config personal' [Option A: Shielded Autonomous] activated: 12 Elite markets, Mid-Round ≥5.5m & ≥0.35× ATR, 3.9% Kelly ($240 cap), 5 Boosters ON & 3 Daily Locks."
+              ),
           "ok"
         );
         pollLive();
@@ -6305,6 +6379,10 @@
         auto_schedule_start: numVal("cfg_auto_schedule_start"),
         multi_series_scan: numVal("cfg_multi_series_scan"),
         max_total_open_positions: numVal("cfg_max_total_open_positions"),
+        midround_gamma_shield_enabled: numVal("cfg_midround_gamma_shield_enabled"),
+        midround_min_minutes: numVal("cfg_midround_min_minutes"),
+        midround_min_strike_atr: numVal("cfg_midround_min_strike_atr"),
+        copilot_endgame_only: numVal("cfg_copilot_endgame_only"),
       };
     }
 

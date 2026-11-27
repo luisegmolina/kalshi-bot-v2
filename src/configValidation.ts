@@ -25,6 +25,7 @@ export const VALID_STRATEGY_MODES = new Set<string>([
   "endgame_safe",
   "chop_reversion",
   "copilot_manual",
+  "copilot_endgame",
   "ai_gemini",
   "auto_hybrid",
   "auto_trend",
@@ -76,6 +77,8 @@ export interface ConfigValidationInput {
   max_book_impact_cents?: number;
   manual_pos_sl_mode?: string;
   endgame_size_mult?: number;
+  midround_min_minutes?: number;
+  midround_min_strike_atr?: number;
 }
 
 /**
@@ -174,6 +177,18 @@ export function validateBotConfigInput(v: ConfigValidationInput): string | null 
   if (v.endgame_size_mult !== undefined && (!Number.isFinite(v.endgame_size_mult) || v.endgame_size_mult < 0.5 || v.endgame_size_mult > 4.0)) {
     return "Multiplicador de capital Endgame fuera de rango (0.5x a 4.0x).";
   }
+  if (
+    v.midround_min_minutes !== undefined &&
+    (!Number.isFinite(v.midround_min_minutes) || v.midround_min_minutes < 2.0 || v.midround_min_minutes > 12.0)
+  ) {
+    return "Corte mínimo Mid-Round anti-gamma fuera de rango (2.0m a 12.0m).";
+  }
+  if (
+    v.midround_min_strike_atr !== undefined &&
+    (!Number.isFinite(v.midround_min_strike_atr) || v.midround_min_strike_atr < 0.05 || v.midround_min_strike_atr > 2.5)
+  ) {
+    return "Colchón mínimo Strike Mid-Round fuera de rango (0.05× a 2.50× ATR).";
+  }
   return null;
 }
 
@@ -253,6 +268,10 @@ export function sanitizeCustomPresetSettings(
   merged.order_size_usd = Number(clamp(num("order_size_usd", currentCfg.order_size_usd ?? 100), 1, HARD_MAX_ORDER_USD).toFixed(2));
   merged.max_order_usd = Number(clamp(num("max_order_usd", currentCfg.max_order_usd ?? HARD_MAX_ORDER_USD), 1, HARD_MAX_ORDER_USD).toFixed(2));
   merged.max_book_impact_cents = Math.trunc(clamp(num("max_book_impact_cents", currentCfg.max_book_impact_cents ?? 1), 0, 5));
+  merged.midround_gamma_shield_enabled = num("midround_gamma_shield_enabled", currentCfg.midround_gamma_shield_enabled ?? 1) ? 1 : 0;
+  merged.midround_min_minutes = Number(clamp(num("midround_min_minutes", currentCfg.midround_min_minutes ?? 5.5), 2.0, 12.0).toFixed(2));
+  merged.midround_min_strike_atr = Number(clamp(num("midround_min_strike_atr", currentCfg.midround_min_strike_atr ?? 0.35), 0.05, 2.5).toFixed(2));
+  merged.copilot_endgame_only = num("copilot_endgame_only", currentCfg.copilot_endgame_only ?? 0) ? 1 : 0;
 
   if (rawSettings.sizing_mode && VALID_SIZING_MODES.has(String(rawSettings.sizing_mode) as SizingMode)) {
     merged.sizing_mode = String(rawSettings.sizing_mode) as SizingMode;

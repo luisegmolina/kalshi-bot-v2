@@ -91,8 +91,10 @@ import { processTelegramUpdatesOnce } from "./telegramAlerts.js";
 import {
   computeDailyStreakRiskMultiplier,
   evaluateBtcLeadLagSignal,
+  evaluateMidRoundGammaStrikeGate,
   evaluateRunnerLateHarvest,
   evaluateThetaCliffExit,
+  isCopilotEndgameOnlyMode,
   planSmartMakerFirstEntry,
   type BtcLeadSnapshot,
   type StreakSizerSnapshot,
@@ -133,7 +135,12 @@ export function evaluateAutoProfileRuntimeSwitch(params: {
   autoEndgameHarvestEnabled: boolean;
   elapsedSinceLastSwitchMs: number;
 }): { shouldSwitch: boolean; targetPresetKey: string } {
-  if (!params.autoSelectEnabled || params.openPositionsCount > 0) {
+  if (
+    !params.autoSelectEnabled ||
+    params.openPositionsCount > 0 ||
+    params.currentStrategyMode === "copilot_endgame" ||
+    params.currentStrategyMode === "copilot_manual"
+  ) {
     return { shouldSwitch: false, targetPresetKey: params.currentPresetKey };
   }
   const isCurrentlyEndgame =
@@ -3766,6 +3773,7 @@ export class TradingBot {
       const targetPrice = extractTargetPrice(market);
       const closeIso = new Date(closeMs).toISOString();
       const stratPre = cfg.strategy_mode || "ai_quant_hybrid";
+      const copilotEndgamePre = isCopilotEndgameOnlyMode(cfg);
       let preMinL = Number(cfg.min_minutes_left);
       let preMaxL = Number(cfg.max_minutes_left);
       if (stratPre === "smart_15m_automaton") {
@@ -3775,9 +3783,18 @@ export class TradingBot {
         preMinL = Math.max(0.3, Number(cfg.min_minutes_left ?? 0.4));
         preMaxL = Math.min(3.0, Math.max(0.95, Number(cfg.max_minutes_left ?? 2.8)));
       }
-      if (Number(cfg.auto_endgame_harvest ?? 1) === 1 && stratPre !== "copilot_manual" && stratPre !== "manual") {
+      if (
+        (Number(cfg.auto_endgame_harvest ?? 1) === 1 || copilotEndgamePre) &&
+        stratPre !== "copilot_manual" &&
+        stratPre !== "manual"
+      ) {
         preMinL = Math.min(preMinL, 0.4);
       }
+      const midRoundGammaBlockedPre =
+        !copilotEndgamePre &&
+        stratPre !== "endgame_safe" &&
+        Number(cfg.midround_gamma_shield_enabled ?? 1) !== 0 &&
+        minutesLeft < Math.max(2.0, Math.min(12.0, Number(cfg.midround_min_minutes ?? 5.5)));
       const nowSecPre = Date.now() / 1000;
       const openKeysPre = Object.keys(this.openPositions);
       const maxPosPre = multiScanEnabled ? maxTotalPos : 1;
@@ -3789,6 +3806,8 @@ export class TradingBot {
       const maxDailySeriesPre = Math.max(1, Math.trunc(Number(cfg.max_daily_trades_per_series ?? 18)));
       const primaryCanEnterPre =
         stratPre !== "copilot_manual" &&
+        !copilotEndgamePre &&
+        !midRoundGammaBlockedPre &&
         !this.closeOnly &&
         openKeysPre.length < maxPosPre &&
         !primarySeriesAlreadyOpen &&
@@ -3873,7 +3892,7 @@ export class TradingBot {
 
       const currentKey = detectActivePresetKey(cfg);
       const switchEval = evaluateAutoProfileRuntimeSwitch({
-        autoSelectEnabled: Number(cfg.auto_select_profile || 0) === 1,
+        autoSelectEnabled: Number(cfg.auto_select_profile || 0) === 1 && !isCopilotEndgameOnlyMode(cfg),
         openPositionsCount: Object.keys(this.openPositions).length,
         currentStrategyMode: cfg.strategy_mode || "ai_quant_hybrid",
         currentPresetKey: currentKey,
@@ -4095,10 +4114,11 @@ export class TradingBot {
       const otherSeries = enabledSeriesList.filter((s) => s !== primarySeries);
       const fastScanCfg: BotConfig = {
         ...cfg,
-        strategy_mode:
-          cfg.strategy_mode === "ai_gemini" || cfg.strategy_mode === "ai_quant_hybrid"
-            ? "pro_context"
-            : cfg.strategy_mode,
+        strategy_mode: isCopilotEndgameOnlyMode(cfg)
+          ? "copilot_endgame"
+          : cfg.strategy_mode === "ai_gemini" || cfg.strategy_mode === "ai_quant_hybrid"
+          ? "pro_context"
+          : cfg.strategy_mode,
       };
       const wsSubscribeBatch = new Set<string>(Object.keys(this.openPositions));
       if (primaryIsOpen && ticker) wsSubscribeBatch.add(ticker);
@@ -4295,6 +4315,7 @@ export class TradingBot {
       return;
     }
 
+    const copilotEndgameActive = isCopilotEndgameOnlyMode(cfg);
     // Filter actionable candidates passing all execution & risk gates, sorted by highest net +EV score
     const eligible = candidates
       .filter((c) => {
@@ -4302,6 +4323,8 @@ export class TradingBot {
         const dec = c.analysis?.decision;
         const isEndgameCand = Boolean(c.analysis?.is_endgame_harvest);
         if (dec !== "yes" && dec !== "no") return false;
+        // v2.165 Opción B: In "Copiloto Manual + Endgame Élite 1:30" mode, NEVER open autonomous mid-round trades!
+        if (copilotEndgameActive && !isEndgameCand) return false;
         // Block secondary Multi-15m mid-round entries on empirically discarded negative-EV markets (e.g. KXZEC15M)
         if (multiScanEnabled && c.series !== primarySeries && !isEndgameCand) {
           const specStatus = MARKET_SPECIALIZED_PROFILES[c.series]?.status;
@@ -4355,6 +4378,19 @@ export class TradingBot {
           }
           return true;
         }
+        // v2.165 Opción A: Hard Mid-Round Late-Gamma (<5.5m) & Strike-Cushion (<0.35x ATR) Shield (#1194 fix)
+        const midRoundGammaCheck = evaluateMidRoundGammaStrikeGate({
+          enabled: Number(effC.midround_gamma_shield_enabled ?? cfg.midround_gamma_shield_enabled ?? 1) !== 0,
+          isEndgame: false,
+          strategyMode: effC.strategy_mode || stratCur,
+          minutesLeft: c.minutesLeft,
+          minMidRoundMinutes: Number(effC.midround_min_minutes ?? cfg.midround_min_minutes ?? 5.5),
+          price: Number.isFinite(Number(c.analysis?.price)) ? Number(c.analysis.price) : null,
+          targetPrice: Number.isFinite(Number(c.analysis?.target_price)) ? Number(c.analysis.target_price) : null,
+          atrPct: Number(c.analysis?.atr_pct ?? 0),
+          minStrikeAtr: Number(effC.midround_min_strike_atr ?? cfg.midround_min_strike_atr ?? 0.35),
+        });
+        if (!midRoundGammaCheck.allowed) return false;
         // Per-market independent 15m round trade budget scaled dynamically by live market volatility + daily cap + post-SL round lock
         const adaptiveCap = computeAdaptiveRoundTradeCap({
           configuredMaxTrades: Number(effC.max_trades_per_market ?? 3),
@@ -4611,6 +4647,9 @@ export class TradingBot {
     // When WebSocket L2 is connected, getLiveOrderbookSummaryFast reads memory in ~0.01ms (0 network RTT!);
     // when on HTTP fallback, avoid a duplicate pre-order HTTP RTT unless quote is >550ms old.
     if (isEndgameEntry && !isEndgameEliteSeries(chosen.series)) {
+      return 0;
+    }
+    if (isCopilotEndgameOnlyMode(cfg) && !isEndgameEntry) {
       return 0;
     }
     const mktCfg = chosen.marketCfg || (multiScanEnabled ? resolveMarketSpecializedConfig(cfg, chosen.series) : cfg);

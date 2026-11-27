@@ -1999,5 +1999,223 @@ test("v2.164: Fixes #4672 reversePosition partial-close corruption & #4687/#4688
   assert.equal(Number(s2.toFixed(2)), 186.7);
 });
 
+test("v2.165 Option A: Mid-Round Gamma (<5.5m) & Strike-Cushion (<0.35x ATR) Shield blocks #1194 KXETH15M trap while preserving Endgame 1:30", async () => {
+  const { evaluateMidRoundGammaStrikeGate } = await import("./quantBoosters.js");
+  const { ADMIN_PERSONAL_CONFIG_PRESET } = await import("./presets.js");
+
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.midround_gamma_shield_enabled, 1);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.midround_min_minutes, 5.5);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.midround_min_strike_atr, 0.35);
+
+  // 1) Exact #1194 replay: KXETH15M at 3.6m left and +0.11x ATR from Strike -> BLOCKED on time (<5.5m)
+  const trap1194Time = evaluateMidRoundGammaStrikeGate({
+    enabled: true,
+    isEndgame: false,
+    strategyMode: "ai_quant_hybrid",
+    minutesLeft: 3.6,
+    minMidRoundMinutes: 5.5,
+    price: 2502.2,
+    targetPrice: 2500.0,
+    atrPct: 0.8,
+    minStrikeAtr: 0.35,
+  });
+  assert.equal(trap1194Time.allowed, false);
+  assert.ok(trap1194Time.reasonEs.includes("Escudo Anti-Gamma Tardío"));
+
+  // 2) Mid-round at 8.5m left, but Spot glued to Strike (+0.11x ATR < 0.35x ATR) -> BLOCKED on Strike cushion
+  const trapKnifeStrike = evaluateMidRoundGammaStrikeGate({
+    enabled: true,
+    isEndgame: false,
+    strategyMode: "ai_quant_hybrid",
+    minutesLeft: 8.5,
+    minMidRoundMinutes: 5.5,
+    price: 2502.2,
+    targetPrice: 2500.0,
+    atrPct: 0.8,
+    minStrikeAtr: 0.35,
+  });
+  assert.equal(trapKnifeStrike.allowed, false);
+  assert.ok(trapKnifeStrike.reasonEs.includes("Escudo Anti-Strike Pegado"));
+
+  // 3) Clean Mid-Round setup at 8.5m left with +0.62x ATR cushion -> ALLOWED
+  const cleanMidRound = evaluateMidRoundGammaStrikeGate({
+    enabled: true,
+    isEndgame: false,
+    strategyMode: "ai_quant_hybrid",
+    minutesLeft: 8.5,
+    minMidRoundMinutes: 5.5,
+    price: 2512.5,
+    targetPrice: 2500.0,
+    atrPct: 0.8,
+    minStrikeAtr: 0.35,
+  });
+  assert.equal(cleanMidRound.allowed, true);
+
+  // 4) Endgame 1:30 harvest at 1.25m left -> ALWAYS ALLOWED (exempt from 5.5m Mid-Round cutoff)
+  const endgame130 = evaluateMidRoundGammaStrikeGate({
+    enabled: true,
+    isEndgame: true,
+    strategyMode: "ai_quant_hybrid",
+    minutesLeft: 1.25,
+    minMidRoundMinutes: 5.5,
+    price: 2560.0,
+    targetPrice: 2500.0,
+    atrPct: 0.8,
+    minStrikeAtr: 0.35,
+  });
+  assert.equal(endgame130.allowed, true);
+});
+
+test("v2.165 Option B: 'Copiloto Manual + Endgame Élite 1:30' blocks all autonomous Mid-Round buys, allows Endgame 1:30, and protects Auto-Perfil/Validation", async () => {
+  const { isCopilotEndgameOnlyMode } = await import("./quantBoosters.js");
+  const { validateBotConfigInput } = await import("./configValidation.js");
+  const { detectActivePresetKey, extractAdaptivePresetPatch } = await import("./autoProfileSelector.js");
+
+  assert.equal(isCopilotEndgameOnlyMode({ strategy_mode: "copilot_endgame", copilot_endgame_only: 0 }), true);
+  assert.equal(isCopilotEndgameOnlyMode({ strategy_mode: "ai_quant_hybrid", copilot_endgame_only: 1 }), true);
+  assert.equal(isCopilotEndgameOnlyMode({ strategy_mode: "ai_quant_hybrid", copilot_endgame_only: 0 }), false);
+
+  // Auto-Perfil must NEVER overwrite copilot_endgame
+  const noSwitch = evaluateAutoProfileRuntimeSwitch({
+    autoSelectEnabled: true,
+    openPositionsCount: 0,
+    currentStrategyMode: "copilot_endgame",
+    currentPresetKey: "ai_hibrido",
+    autoDecision: makeMockAutoDecision("ganar_ronda", 95),
+    minutesLeft: 9.5,
+    autoEndgameHarvestEnabled: true,
+    elapsedSinceLastSwitchMs: 1_500_000,
+  });
+  assert.equal(noSwitch.shouldSwitch, false);
+
+  // Preset switching cleanly resets copilot_endgame_only=0 and detectActivePresetKey returns null while in Option B
+  assert.equal(detectActivePresetKey({ strategy_mode: "copilot_endgame", copilot_endgame_only: 1 }), null);
+  const patchAi = extractAdaptivePresetPatch("ai_hibrido");
+  assert.equal(patchAi.copilot_endgame_only, 0);
+
+  // Config validation accepts copilot_endgame + valid Option A bounds and rejects out-of-range bounds
+  const baseVal: any = {
+    series_ticker: "KXBTC15M",
+    strategy_mode: "copilot_endgame",
+    min_price_cents: 36,
+    max_price_cents: 72,
+    min_minutes_left: 2.0,
+    max_minutes_left: 13.8,
+    contracts_per_trade: 5,
+    poll_interval_sec: 2,
+    max_daily_spend_usd: 250,
+    max_trades_per_market: 2,
+    kelly_fraction: 0.25,
+    rsi_oversold: 26,
+    rsi_overbought: 74,
+    trade_start_hour: 0,
+    trade_end_hour: 23,
+    tp_cents: 16,
+    sl_cents: 18,
+    min_edge_cents: 6,
+    max_spread_cents: 4,
+    min_atr_pct: 0.04,
+    max_atr_pct: 0.38,
+    maker_timeout_sec: 10,
+    reentry_cooldown_sec: 45,
+    max_daily_loss_usd: 250,
+    max_daily_profit_usd: 480,
+    ai_min_confidence: 68,
+    midround_min_minutes: 5.5,
+    midround_min_strike_atr: 0.35,
+  };
+  assert.equal(validateBotConfigInput(baseVal), null);
+  assert.ok(validateBotConfigInput({ ...baseVal, midround_min_minutes: 1.2 })?.includes("Mid-Round"));
+  assert.ok(validateBotConfigInput({ ...baseVal, midround_min_strike_atr: 4.0 })?.includes("Strike"));
+
+  // Ironclad execution check: executeCandidateEntry refuses autonomous Mid-Round when Option B is active, but executes Elite Endgame 1:30!
+  const uidCop = 9965;
+  const botCop = new TradingBot(uidCop);
+  let placedOrders = 0;
+  const mockClient: any = {
+    isWsConnected: () => true,
+    getLiveOrderbookSummaryFast: async () => ({
+      summary: {
+        yes_bid: 91,
+        yes_ask: 92,
+        no_bid: 7,
+        no_ask: 9,
+        yes_levels: [[92, 60]],
+        no_levels: [[8, 60]],
+      },
+      source: "ws",
+    }),
+    placeLimitOrder: async () => {
+      placedOrders++;
+      return { order_id: "ord-endgame-1", client_order_id: "cid-endgame-1", filled: 10, avg_price_cents: 92 };
+    },
+  };
+  const cfgCop: any = {
+    user_id: uidCop,
+    ...DEFAULT_CONFIG,
+    mode: "demo",
+    strategy_mode: "copilot_endgame",
+    copilot_endgame_only: 1,
+    tp_cents: 16,
+    sl_cents: 18,
+  };
+
+  // Mid-round candidate MUST be blocked with 0 orders
+  const midSpent = await (botCop as any).executeCandidateEntry({
+    client: mockClient,
+    cfg: cfgCop,
+    chosen: {
+      series: "KXETH15M",
+      ticker: "KXETH15M-26NOV271800-30",
+      minutesLeft: 8.5,
+      yesAsk: 52,
+      noAsk: 49,
+      yesBid: 50,
+      noBid: 47,
+      obFetchedAtMs: Date.now(),
+      obSummary: { yes_bid: 50, yes_ask: 52, no_bid: 47, no_ask: 49, yes_levels: [[52, 60]], no_levels: [[49, 60]] },
+      analysis: { decision: "yes", is_endgame_harvest: false, fair_yes_cents: 64 },
+    },
+    primarySeries: "KXETH15M",
+    multiScanEnabled: true,
+    stratCur: "copilot_endgame",
+    availableBalanceUsd: 360,
+    remainingDailyUsd: 250,
+    maxSpendCfg: 250,
+    todaySpend: 0,
+  });
+  assert.equal(midSpent, 0);
+  assert.equal(placedOrders, 0, "Option B MUST NOT place any autonomous mid-round orders");
+
+  // Elite Endgame 1:30 candidate MUST still execute cleanly!
+  const endSpent = await (botCop as any).executeCandidateEntry({
+    client: mockClient,
+    cfg: cfgCop,
+    chosen: {
+      series: "KXAUDUSD15M",
+      ticker: "KXAUDUSD15M-26NOV271800-30",
+      minutesLeft: 1.2,
+      yesAsk: 92,
+      noAsk: 9,
+      yesBid: 91,
+      noBid: 7,
+      obFetchedAtMs: Date.now(),
+      obSummary: { yes_bid: 91, yes_ask: 92, no_bid: 7, no_ask: 9, yes_levels: [[92, 60]], no_levels: [[8, 60]] },
+      analysis: { decision: "yes", is_endgame_harvest: true, fair_yes_cents: 99.2 },
+    },
+    primarySeries: "KXBTC15M",
+    multiScanEnabled: true,
+    stratCur: "copilot_endgame",
+    availableBalanceUsd: 360,
+    remainingDailyUsd: 250,
+    maxSpendCfg: 250,
+    todaySpend: 0,
+  });
+  assert.ok(endSpent > 0, "Option B MUST execute Elite Endgame 1:30 harvest orders");
+  assert.equal(placedOrders, 1);
+  assert.equal(botCop.openPositions["KXAUDUSD15M-26NOV271800-30"]?.is_endgame, true);
+});
+
+
 
 

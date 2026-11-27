@@ -405,7 +405,7 @@ function evaluateSignalSync(
         decision = "no"; chosenProb = 1 - fairProbYes; chosenAsk = noAsk;
       }
     }
-  } else if (strategy === "endgame_safe") {
+  } else if (strategy === "endgame_safe" || strategy === "copilot_endgame") {
     const winMax = Math.min(2.5, Math.max(0.95, Number(cfg.max_minutes_left ?? 1.5)));
     const winMin = Math.max(0.3, Math.min(winMax - 0.1, Number(cfg.min_minutes_left ?? 0.45)));
     if (minutesLeft >= winMin && minutesLeft <= winMax) {

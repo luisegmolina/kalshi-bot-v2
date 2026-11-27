@@ -15,6 +15,7 @@ import {
 import { getActiveProfileRiskMult } from "./autoProfileSelector.js";
 import { calcProbGbmClassic, computeAllProbModels, normalCdf } from "./probModels.js";
 import { classifyGeminiHttpStatus, runGeminiMarketPrediction, type AiPrediction } from "./aiTrader.js";
+import { evaluateMidRoundGammaStrikeGate, isCopilotEndgameOnlyMode } from "./quantBoosters.js";
 
 export { normalCdf };
 
@@ -1157,7 +1158,36 @@ export async function analyzeMarket(params: {
     priceDecimals: pDecSeries,
   });
 
-  if (strategy === "ai_quant_hybrid") {
+  const copilotEndgameOnly = isCopilotEndgameOnlyMode(cfg);
+  const midRoundGammaGate = evaluateMidRoundGammaStrikeGate({
+    enabled: Number(cfg.midround_gamma_shield_enabled ?? 1) !== 0,
+    isEndgame: strategy === "endgame_safe",
+    strategyMode: copilotEndgameOnly ? "copilot_endgame" : strategy,
+    minutesLeft: minutes_left,
+    minMidRoundMinutes: Number(cfg.midround_min_minutes ?? 5.5),
+    price,
+    targetPrice: target_price,
+    atrPct,
+    minStrikeAtr: Number(cfg.midround_min_strike_atr ?? 0.35),
+  });
+
+  if (copilotEndgameOnly) {
+    if (Number(cfg.auto_endgame_harvest ?? 1) !== 0 && endgameEval.side && endgameEval.ask !== null) {
+      decision = endgameEval.side;
+      chosenProb = endgameEval.prob;
+      chosenAsk = endgameEval.ask;
+      confluenceScore = 6;
+      isEndgameHarvest = true;
+      reason = endgameEval.reason;
+    } else {
+      decision = "wait";
+      const tpManualLbl = Math.trunc(Number(cfg.tp_cents ?? 16));
+      reason = `Modo Copiloto + Endgame 1:30: cuidando tus entradas manuales (${tpManualLbl > 0 ? `TP +${tpManualLbl}¢ + Escudo` : "Escudo Target"}) y esperando cierre Élite (~1:30, 89–94¢, ≥2.5× ATR). ${endgameEval.reason || ""}`.trim();
+    }
+  } else if (!midRoundGammaGate.allowed) {
+    decision = "wait";
+    reason = midRoundGammaGate.reasonEs;
+  } else if (strategy === "ai_quant_hybrid") {
     const minAiConf = Math.max(40, Math.min(95, Math.trunc(Number(cfg.ai_min_confidence ?? 65))));
     if (atrPct < minAtr) {
       reason = `IA + Quant: volatilidad baja (ATR=${atrPct.toFixed(3)}% < ${minAtr.toFixed(3)}%). Esperando actividad.`;
@@ -1792,6 +1822,7 @@ export async function analyzeMarket(params: {
     strategy !== "manual" &&
     strategy !== "copilot_manual" &&
     strategy !== "endgame_safe" &&
+    !copilotEndgameOnly &&
     endgameEval.side &&
     endgameEval.ask !== null
   ) {

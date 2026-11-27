@@ -2594,14 +2594,34 @@ app.post("/api/presets/apply", (req, res) => {
 
 app.post("/api/admin/apply-personal-config", (req, res) => {
   const admin = requireAdmin(req);
+  const rawVariant = String(req.body?.mode_variant || "autonomous").trim().toLowerCase();
+  const isCopilotVariant = rawVariant === "copilot_endgame";
   const {
     key: _k,
     name,
     target_bankroll_usd: _tb,
     target_daily_usd: _td,
     shard_split_note_es,
-    ...patch
+    ...basePatch
   } = ADMIN_PERSONAL_CONFIG_PRESET;
+  const patch: Partial<BotConfig> = isCopilotVariant
+    ? {
+        ...basePatch,
+        strategy_mode: "copilot_endgame",
+        copilot_endgame_only: 1,
+        auto_endgame_harvest: 1,
+        midround_gamma_shield_enabled: 1,
+        midround_min_minutes: 5.5,
+        midround_min_strike_atr: 0.35,
+      }
+    : {
+        ...basePatch,
+        strategy_mode: "ai_quant_hybrid",
+        copilot_endgame_only: 0,
+        midround_gamma_shield_enabled: 1,
+        midround_min_minutes: 5.5,
+        midround_min_strike_atr: 0.35,
+      };
   saveConfig(patch, admin.id);
   COPILOT_CACHE.delete(admin.id);
   const b = botManager.getBot(admin.id);
@@ -2609,9 +2629,12 @@ app.post("/api/admin/apply-personal-config", (req, res) => {
   b.activeMarketCache = null;
   const updatedCfg = getConfig(admin.id);
   b.reconcileDailyLimits(updatedCfg);
+  const modeDescEs = isCopilotVariant
+    ? "Opción B: Modo Copiloto Manual + Endgame Élite 1:30 (0 entradas Mid-Round autónomas)"
+    : "Opción A: IA+Quant Ensemble (68%) Blindado Anti-Gamma (≥5.5m y ≥0.35× ATR)";
   logEvent(
     "INFO",
-    `👑 Perfil exclusivo Admin "${name}" activado: 12 mercados Élite (4 pos máx) · IA+Quant Ensemble (68%) · 3.9% Kelly ($240 máx) · TP +16¢/SL -18¢ (50%/50%) · 5 Propulsores ON · Candados -$250 / +$220 (70%) / Meta +$480.`,
+    `👑 Perfil exclusivo Admin "${name}" activado [${modeDescEs}]: 12 mercados Élite (4 pos máx) · 3.9% Kelly ($240 máx) · TP +16¢/SL -18¢ (50%/50%) · 5 Propulsores ON · Candados -$250 / +$220 (70%) / Meta +$480.`,
     admin.id
   );
   recordAudit(
@@ -2619,12 +2642,13 @@ app.post("/api/admin/apply-personal-config", (req, res) => {
     admin.email,
     "ADMIN_PERSONAL_CONFIG_APPLY",
     name,
-    "12 mercados Élite · 3.9% Kelly ($240 máx) · Stop -$250 · Candado +$220 (70%) · Meta +$480",
+    `${modeDescEs} · 12 mercados Élite · 3.9% Kelly ($240 máx) · Stop -$250 · Candado +$220 (70%) · Meta +$480`,
     clientIp(req)
   );
   res.json({
     ok: true,
     name,
+    mode_variant: isCopilotVariant ? "copilot_endgame" : "autonomous",
     shard_split_note_es,
     trailing_lock: b.getTrailingLockSnapshot(updatedCfg),
     streak_sizer: b.getStreakSizerSnapshot(updatedCfg, updatedCfg.series_ticker),
@@ -2997,6 +3021,10 @@ app.get("/api/live", async (req, res) => {
       theta_cliff_stop_enabled: Number(cfg.theta_cliff_stop_enabled ?? 1) ? 1 : 0,
       streak_accelerator_enabled: Number(cfg.streak_accelerator_enabled ?? 1) ? 1 : 0,
       runner_smart_harvest_enabled: Number(cfg.runner_smart_harvest_enabled ?? 1) ? 1 : 0,
+      midround_gamma_shield_enabled: Number(cfg.midround_gamma_shield_enabled ?? 1) ? 1 : 0,
+      midround_min_minutes: Number(cfg.midround_min_minutes ?? 5.5),
+      midround_min_strike_atr: Number(cfg.midround_min_strike_atr ?? 0.35),
+      copilot_endgame_only: cfg.strategy_mode === "copilot_endgame" || Number(cfg.copilot_endgame_only ?? 0) ? 1 : 0,
       hard_max_order_usd: HARD_MAX_ORDER_USD,
       hard_max_contracts: HARD_MAX_CONTRACTS_PER_ORDER,
     },
@@ -3056,7 +3084,29 @@ app.post("/config", (req, res) => {
     ? (rawManualSlMode as "target_break" | "hold_settlement" | "normal_sl")
     : "target_break";
   const strike_shield_enabled = Number(b.strike_shield_enabled ?? current.strike_shield_enabled ?? 1) ? 1 : 0;
-  const auto_endgame_harvest = Number(b.auto_endgame_harvest ?? current.auto_endgame_harvest ?? 1) ? 1 : 0;
+  const midround_gamma_shield_enabled = Number(b.midround_gamma_shield_enabled ?? current.midround_gamma_shield_enabled ?? 1) ? 1 : 0;
+  const midround_min_minutes = Number(b.midround_min_minutes ?? current.midround_min_minutes ?? 5.5);
+  const midround_min_strike_atr = Number(b.midround_min_strike_atr ?? current.midround_min_strike_atr ?? 0.35);
+  const copilot_endgame_only =
+    strategy_mode === "copilot_endgame"
+      ? 1
+      : b.copilot_endgame_only !== undefined
+      ? Number(b.copilot_endgame_only)
+        ? 1
+        : 0
+      : strategy_mode
+      ? 0
+      : Number(current.copilot_endgame_only ?? 0)
+      ? 1
+      : 0;
+  const effective_strategy_mode =
+    copilot_endgame_only === 1 && strategy_mode !== "copilot_endgame" ? "copilot_endgame" : strategy_mode;
+  const auto_endgame_harvest =
+    copilot_endgame_only === 1 && b.auto_endgame_harvest === undefined
+      ? 1
+      : Number(b.auto_endgame_harvest ?? current.auto_endgame_harvest ?? 1)
+      ? 1
+      : 0;
   const endgame_size_mult = Number(b.endgame_size_mult ?? current.endgame_size_mult ?? 1.5);
 
   const multi_series_scan = Number(b.multi_series_scan ?? current.multi_series_scan ?? 0) ? 1 : 0;
@@ -3069,7 +3119,7 @@ app.post("/config", (req, res) => {
   const configValidationErr = validateBotConfigInput({
     series_ticker: seriesUpper,
     enabled_series,
-    strategy_mode,
+    strategy_mode: effective_strategy_mode,
     min_price_cents,
     max_price_cents,
     min_minutes_left,
@@ -3104,6 +3154,8 @@ app.post("/config", (req, res) => {
     max_book_impact_cents,
     manual_pos_sl_mode,
     endgame_size_mult,
+    midround_min_minutes,
+    midround_min_strike_atr,
   });
   if (configValidationErr) {
     throw new HttpError(422, configValidationErr);
@@ -3150,7 +3202,7 @@ app.post("/config", (req, res) => {
             private_key_pem: private_key_pem.trim(),
           }),
       series_ticker: seriesUpper,
-      strategy_mode,
+      strategy_mode: effective_strategy_mode,
       side,
       rsi_overbought,
       rsi_oversold,
@@ -3208,6 +3260,10 @@ app.post("/config", (req, res) => {
       theta_cliff_stop_enabled: Number(b.theta_cliff_stop_enabled ?? current.theta_cliff_stop_enabled ?? 1) ? 1 : 0,
       streak_accelerator_enabled: Number(b.streak_accelerator_enabled ?? current.streak_accelerator_enabled ?? 1) ? 1 : 0,
       runner_smart_harvest_enabled: Number(b.runner_smart_harvest_enabled ?? current.runner_smart_harvest_enabled ?? 1) ? 1 : 0,
+      midround_gamma_shield_enabled,
+      midround_min_minutes: Number(midround_min_minutes.toFixed(2)),
+      midround_min_strike_atr: Number(midround_min_strike_atr.toFixed(2)),
+      copilot_endgame_only,
       ...(b.telegram_chat_id !== undefined ? { telegram_chat_id: String(b.telegram_chat_id || "").trim() } : {}),
       ...(b.telegram_bot_token !== undefined && String(b.telegram_bot_token).trim() !== "********"
         ? { telegram_bot_token: String(b.telegram_bot_token || "").trim() }

@@ -1335,7 +1335,10 @@ export function getSeriesRiskMultiplier(seriesTicker: string): number {
  */
 export function resolveMarketSpecializedConfig(baseCfg: BotConfig, seriesTicker: string): BotConfig {
   const sUp = String(seriesTicker || "").trim().toUpperCase();
-  const keepAiWrapper = baseCfg.strategy_mode === "ai_quant_hybrid" || baseCfg.strategy_mode === "ai_gemini";
+  const keepAiWrapper =
+    baseCfg.strategy_mode === "ai_quant_hybrid" ||
+    baseCfg.strategy_mode === "ai_gemini" ||
+    baseCfg.strategy_mode === "copilot_endgame";
   const isEndgame = baseCfg.strategy_mode === "endgame_safe";
   const isMajorBenchmark = sUp === "KXBTC15M" || sUp === "KXETH15M" || sUp === "KXNDQ15M" || sUp === "KXINX15M";
   const minSafeMinutes = isEndgame ? 0.45 : isMajorBenchmark ? 3.5 : 4.0;
@@ -1511,12 +1514,16 @@ export const ADMIN_PERSONAL_CONFIG_PRESET: Partial<BotConfig> & {
   trade_start_hour: 0,
   trade_end_hour: 23,
   auto_schedule_start: 1,
-  // 5 Propulsores v2.162 Todos Activos
+  // 5 Propulsores v2.162 Todos Activos + Blindaje Anti-Gamma Mid-Round v2.165 (Opción A)
   smart_maker_first_enabled: 1,
   btc_lead_lag_enabled: 1,
   theta_cliff_stop_enabled: 1,
   streak_accelerator_enabled: 1,
   runner_smart_harvest_enabled: 1,
+  midround_gamma_shield_enabled: 1,
+  midround_min_minutes: 5.5,
+  midround_min_strike_atr: 0.35,
+  copilot_endgame_only: 0,
   // 3 Candados Diarios Obligatorios + Escudo Macro
   max_daily_loss_usd: 250,
   max_daily_spend_usd: 250,
