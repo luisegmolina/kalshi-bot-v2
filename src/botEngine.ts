@@ -21,6 +21,7 @@ import {
   isWithinTradingSchedule,
   listUsers,
   logEvent,
+  reconcileRecordedTpTradeByOrderId,
   recordTrade,
   saveConfig,
   savePosition,
@@ -32,6 +33,7 @@ import {
   KalshiClient,
   formatKalshiErrorMessage,
   isInsufficientBalanceOrShardError,
+  roundKalshiFillCount,
 } from "./kalshiClient.js";
 import {
   ALL_KALSHI_15M_TICKERS,
@@ -42,7 +44,7 @@ import {
   normalizeEnabledSeries,
   seriesFromMarketTicker,
 } from "./kalshiSeries.js";
-import { analyzeMarket, kalshiTakerFeeCents } from "./marketAnalyzer.js";
+import { analyzeMarket, fetchCandles1m, fetchCompositeSpotForSeries, atrPctCalc, kalshiTakerFeeCents } from "./marketAnalyzer.js";
 import { calcExitProtectionLevels, MARKET_SPECIALIZED_PROFILES, resolveMarketSpecializedConfig } from "./presets.js";
 import {
   detectActivePresetKey,
@@ -197,8 +199,8 @@ export function parseFillPriceCents(avgRaw: any, side: string, fallback: number)
       return Math.max(1, Math.min(99, Math.trunc(fallback)));
     }
     const val = Number(avgRaw);
-    if (!Number.isFinite(val)) return Math.max(1, Math.min(99, Math.trunc(fallback)));
-    const avgBook = val <= 1.0 ? Math.round(val * 100) : Math.round(val);
+    if (!Number.isFinite(val) || val <= 0) return Math.max(1, Math.min(99, Math.trunc(fallback)));
+    const avgBook = val <= 1.0 ? Math.max(1, Math.min(99, Math.round(val * 100))) : Math.round(val);
     if (avgBook < 1 || avgBook > 99) return Math.max(1, Math.min(99, Math.trunc(fallback)));
     return Math.max(1, Math.min(99, side === "no" ? 100 - avgBook : avgBook));
   } catch {
@@ -220,32 +222,39 @@ export interface SpotStrikeContext {
 }
 
 /**
- * Evaluates the "Never SL While Winning Target / Winning Position" & Manual/Endgame Protection rules:
+ * Evaluates the "Stop Loss ONLY When Both SL Condition AND Losing 15m Round Hold" rule:
  * 0) UNIVERSAL HARD RULE (Bot, Manual, Endgame):
- *    - NEVER trigger Stop Loss ("SL") when the position is winning in price (`currentBid >= entry_cents`).
- *    - NEVER trigger Stop Loss ("SL") when live Spot is on the winning side of the contract's Target/Strike
- *      (YES: `signedWinDistUsd >= 0`, NO: `signedWinDistUsd > 0`) — regardless of ATR cushion size, minutes left,
+ *    - NEVER trigger Stop Loss ("SL") when the position is winning in price (`currentBid >= entry_cents`)
+ *      or when the configured SL cents drop (`currentBid <= entry_cents - slCents`) is not met.
+ *    - NEVER trigger Stop Loss ("SL") when live Spot is winning or tied with the contract's Target/Strike
+ *      (`signedWinDistUsd >= 0` for both YES and NO) — regardless of ATR cushion size, minutes left,
  *      or manual/shield settings.
+ *    - When `requireVerifiedTargetLoss` is enabled (all live Kalshi checks) and Spot-vs-Target is missing/stale,
+ *      HOLD/BLOCK Stop Loss fail-safely until Spot-vs-Target confirms the position is losing the 15m round.
  * 1) Endgame Harvester positions (`pos.is_endgame === true`, `tp=0 / sl=0`):
  *    - Holds through normal book noise to 100c settlement, EXCEPT triggers an Emergency Target-Breach Stop ("SL")
- *      if Spot actually reverses across the Target by >= 0.30x ATR while > 0.30m remain, Bid >= 15c, and position is not winning.
- * 2) Manual orders (`pos.external === true`):
- *    - `hold_settlement`: NEVER trigger automatic SL, BE, or TRAIL (holds to 100c settlement or manual TP Maker).
- *    - `target_break` (default): ALSO holds through up to 0.20x ATR micro-noise around the Target.
+ *      ONLY when BOTH losing the 15m round (`cushionAtr <= -0.30`) AND down by >= SL threshold (`>= 18c` below entry).
+ * 2) Strike-Zone Micro-Noise Protection (Bot & Manual `target_break`):
+ *    - Holds through up to `0.22x ATR` micro-noise at the Strike (`cushionAtr >= -0.22` while `minutesLeft > 0.6`)
+ *      so 1-second ticks barely touching Target never prematurely stop out winning 15m rounds.
  */
 export function evaluateStrikeShieldDecision(params: {
-  pos: Pick<OpenPosition, "side" | "external" | "is_endgame"> & { entry_cents?: number };
+  pos: Pick<OpenPosition, "side" | "external" | "is_endgame"> & { entry_cents?: number; sl_cents?: number };
   trigger: "TP" | "TRAIL" | "BE" | "SL" | null;
   cfg: Pick<BotConfig, "manual_pos_sl_mode" | "strike_shield_enabled">;
   spotCtx: SpotStrikeContext | null | undefined;
   minutesLeft: number;
   currentBid: number;
   ticker?: string;
+  slCents?: number;
+  requireVerifiedTargetLoss?: boolean;
   nowMs?: number;
 }): {
   overrideTrigger: "TP" | "TRAIL" | "BE" | "SL" | null;
   shielded: boolean;
   shieldReason?: string;
+  cushionAtr?: number;
+  hasFreshSpot?: boolean;
 } {
   const nowMs = params.nowMs ?? Date.now();
   const { pos, cfg, spotCtx, minutesLeft, currentBid, ticker } = params;
@@ -274,19 +283,29 @@ export function evaluateStrikeShieldDecision(params: {
     cushionAtr = atrUsd > 0 ? signedWinDistUsd / atrUsd : 0;
   }
 
-  const isWinningTarget =
-    hasFreshSpot &&
-    signedWinDistUsd !== null &&
-    (pos.side === "yes" ? signedWinDistUsd >= 0 : signedWinDistUsd > 0);
+  const isWinningTarget = hasFreshSpot && signedWinDistUsd !== null && signedWinDistUsd >= 0;
   const entryCents = Number(pos.entry_cents);
-  const isWinningPosition = Number.isFinite(entryCents) && entryCents > 0 && currentBid >= entryCents;
+  const hasValidEntry = Number.isFinite(entryCents) && entryCents > 0;
+  const isWinningPosition = hasValidEntry && currentBid >= entryCents;
+  const effSlCents = Math.max(0, Math.trunc(Number(params.slCents ?? pos.sl_cents ?? 0)));
 
-  // 0. UNIVERSAL HARD RULES: NEVER activate Stop Loss if winning the position OR winning the Target!
+  // 0. UNIVERSAL HARD RULES: NEVER activate Stop Loss unless SL price condition is met AND losing the 15m round!
   if (trigger === "SL" && isWinningPosition) {
     return {
       overrideTrigger: null,
       shielded: true,
       shieldReason: `Posición en ganancia (Bid ${currentBid}¢ >= entrada ${Math.trunc(entryCents)}¢): Stop Loss bloqueado.`,
+      cushionAtr,
+      hasFreshSpot,
+    };
+  }
+  if (trigger === "SL" && hasValidEntry && effSlCents > 0 && currentBid > entryCents - effSlCents) {
+    return {
+      overrideTrigger: null,
+      shielded: true,
+      shieldReason: `Condición de precio SL no cumplida (Bid ${currentBid}¢ > umbral ${Math.trunc(entryCents - effSlCents)}¢): Stop Loss bloqueado.`,
+      cushionAtr,
+      hasFreshSpot,
     };
   }
   if (trigger === "SL" && isWinningTarget) {
@@ -294,14 +313,28 @@ export function evaluateStrikeShieldDecision(params: {
       overrideTrigger: null,
       shielded: true,
       shieldReason: `Ganando el Target (Spot a favor +${Math.max(0, cushionAtr).toFixed(2)}x ATR sobre Strike): Stop Loss bloqueado.`,
+      cushionAtr,
+      hasFreshSpot,
+    };
+  }
+  if (trigger === "SL" && params.requireVerifiedTargetLoss && !hasFreshSpot && currentBid > 8) {
+    return {
+      overrideTrigger: null,
+      shielded: true,
+      shieldReason: `Verificando Spot vs Target en vivo antes de ejecutar Stop Loss (protección de ronda 15m activa).`,
+      cushionAtr,
+      hasFreshSpot,
     };
   }
 
-  // 1. Endgame Harvester positions (tp=0, sl=0): hold to 100c unless Spot truly breaches Target against us!
+  // 1. Endgame Harvester positions (tp=0, sl=0): hold to 100c unless BOTH losing the 15m round AND down >= SL threshold!
   if (pos.is_endgame) {
+    const endgameSlDrop = effSlCents > 0 ? Math.max(15, effSlCents) : 18;
+    const endgameSlPriceMet = !hasValidEntry || currentBid <= entryCents - endgameSlDrop;
     if (
       !isWinningTarget &&
       !isWinningPosition &&
+      endgameSlPriceMet &&
       hasFreshSpot &&
       cushionAtr <= -0.30 &&
       minutesLeft > 0.30 &&
@@ -310,13 +343,15 @@ export function evaluateStrikeShieldDecision(params: {
       return {
         overrideTrigger: "SL",
         shielded: false,
-        shieldReason: `Emergencia Endgame: Spot cruzó el Target en contra (${cushionAtr.toFixed(2)}x ATR).`,
+        shieldReason: `Emergencia Endgame: Spot perdió el Target (${cushionAtr.toFixed(2)}x ATR) y cumplió caída SL.`,
+        cushionAtr,
+        hasFreshSpot,
       };
     }
     if (trigger === "SL" || trigger === "BE" || trigger === "TRAIL") {
-      return { overrideTrigger: null, shielded: true };
+      return { overrideTrigger: null, shielded: true, cushionAtr, hasFreshSpot };
     }
-    return { overrideTrigger: trigger, shielded: false };
+    return { overrideTrigger: trigger, shielded: false, cushionAtr, hasFreshSpot };
   }
 
   // 2. Manual user positions opened on Kalshi (`external: true`)
@@ -328,24 +363,38 @@ export function evaluateStrikeShieldDecision(params: {
           overrideTrigger: null,
           shielded: true,
           shieldReason: "Orden manual en modo Aguantar a Liquidación (SL/BE automático desactivado).",
+          cushionAtr,
+          hasFreshSpot,
         };
       }
-      return { overrideTrigger: trigger, shielded: false };
+      return { overrideTrigger: trigger, shielded: false, cushionAtr, hasFreshSpot };
     }
     if (manualMode === "target_break" && trigger === "SL") {
-      // Extra 0.20x ATR micro-noise buffer around Target for manual orders in target_break mode
-      if (hasFreshSpot && cushionAtr >= -0.20) {
+      if (hasFreshSpot && cushionAtr >= -0.22 && minutesLeft > 0.4) {
         return {
           overrideTrigger: null,
           shielded: true,
           shieldReason: `Orden manual protegida: Spot sigue en zona del Target (${cushionAtr >= 0 ? "+" : ""}${cushionAtr.toFixed(2)}x ATR); falso SL en libro ignorado.`,
+          cushionAtr,
+          hasFreshSpot,
         };
       }
     }
-    return { overrideTrigger: trigger, shielded: false };
+    return { overrideTrigger: trigger, shielded: false, cushionAtr, hasFreshSpot };
   }
 
-  return { overrideTrigger: trigger, shielded: false };
+  // 3. Bot positions: also guard against 1-tick micro-noise touches at the Strike (`cushionAtr >= -0.22`)
+  if (trigger === "SL" && Number(cfg.strike_shield_enabled ?? 1) !== 0 && hasFreshSpot && cushionAtr >= -0.22 && minutesLeft > 0.6) {
+    return {
+      overrideTrigger: null,
+      shielded: true,
+      shieldReason: `Spot pegado al Target (${cushionAtr.toFixed(2)}x ATR): Stop Loss retenido hasta confirmar pérdida real de la ronda 15m.`,
+      cushionAtr,
+      hasFreshSpot,
+    };
+  }
+
+  return { overrideTrigger: trigger, shielded: false, cushionAtr, hasFreshSpot };
 }
 
 /**
@@ -532,56 +581,78 @@ export function extractFillPricesCents(fl: any): {
   yesPriceCents: number;
   noPriceCents: number;
   reportedPriceCents: number;
+  reportedExactCents: number;
 } {
   const rawSide = String(fl?.side || "yes").toLowerCase();
   const reportedSide: "yes" | "no" = rawSide === "no" ? "no" : "yes";
-  const parseCentsField = (v: any): number | null => {
+  const parseExactCentsField = (v: any, isDollars = false): number | null => {
     if (v === undefined || v === null || String(v).trim() === "") return null;
     const n = Number(v);
-    if (!Number.isFinite(n) || n <= 0) return null;
-    const c = n > 0 && n < 1 ? Math.round(n * 100) : Math.round(n);
-    return c >= 1 && c <= 99 ? c : null;
-  };
-  const parseDollarsField = (v: any): number | null => {
-    if (v === undefined || v === null || String(v).trim() === "") return null;
-    const n = Number(v);
-    if (!Number.isFinite(n) || n <= 0) return null;
-    const c = Math.round(n * 100);
-    return c >= 1 && c <= 99 ? c : null;
+    if (!Number.isFinite(n) || n < 0) return null;
+    if (isDollars) {
+      if (n <= 0 || n >= 1) return null;
+      return Math.max(0.01, Math.min(99.99, n * 100));
+    }
+    if (n > 0 && n < 1) {
+      return Math.max(0.01, Math.min(99.99, n * 100));
+    }
+    if (n >= 1 && n <= 99) {
+      return n;
+    }
+    return null;
   };
 
-  let yesPx =
-    parseCentsField(fl?.yes_price) ??
-    parseDollarsField(fl?.yes_price_dollars) ??
-    parseDollarsField(fl?.yes_price_fixed);
-  let noPx =
-    parseCentsField(fl?.no_price) ??
-    parseDollarsField(fl?.no_price_dollars) ??
-    parseDollarsField(fl?.no_price_fixed);
-  const genericPx = parseCentsField(fl?.price);
+  let yesExact =
+    parseExactCentsField(fl?.yes_price_dollars, true) ??
+    parseExactCentsField(fl?.yes_price_fixed, true) ??
+    parseExactCentsField(fl?.yes_price, false);
+  let noExact =
+    parseExactCentsField(fl?.no_price_dollars, true) ??
+    parseExactCentsField(fl?.no_price_fixed, true) ??
+    parseExactCentsField(fl?.no_price, false);
 
-  if (yesPx === null && noPx !== null) {
-    yesPx = Math.max(1, Math.min(99, 100 - noPx));
-  } else if (noPx === null && yesPx !== null) {
-    noPx = Math.max(1, Math.min(99, 100 - yesPx));
-  } else if (yesPx === null && noPx === null) {
-    const base = genericPx ?? 50;
-    if (reportedSide === "yes") {
-      yesPx = base;
-      noPx = Math.max(1, Math.min(99, 100 - base));
-    } else {
-      noPx = base;
-      yesPx = Math.max(1, Math.min(99, 100 - base));
+  // Handle integer sub-penny rounding where Kalshi reports yes_price=100, no_price=0 (or vice versa)
+  if (yesExact === null && noExact === null) {
+    const rawYesInt = fl?.yes_price !== undefined && fl?.yes_price !== null ? Number(fl.yes_price) : NaN;
+    const rawNoInt = fl?.no_price !== undefined && fl?.no_price !== null ? Number(fl.no_price) : NaN;
+    if (rawYesInt >= 99 && rawNoInt >= 0 && rawNoInt < 1) {
+      yesExact = 99;
+      noExact = 1;
+    } else if (rawNoInt >= 99 && rawYesInt >= 0 && rawYesInt < 1) {
+      noExact = 99;
+      yesExact = 1;
     }
   }
 
-  const safeYes = Math.max(1, Math.min(99, yesPx ?? 50));
-  const safeNo = Math.max(1, Math.min(99, noPx ?? 100 - safeYes));
+  const genericExact =
+    parseExactCentsField(fl?.price_dollars, true) ??
+    parseExactCentsField(fl?.price, false);
+
+  if (yesExact === null && noExact !== null) {
+    yesExact = Math.max(0.01, Math.min(99.99, 100 - noExact));
+  } else if (noExact === null && yesExact !== null) {
+    noExact = Math.max(0.01, Math.min(99.99, 100 - yesExact));
+  } else if (yesExact === null && noExact === null) {
+    const base = genericExact ?? 50;
+    if (reportedSide === "yes") {
+      yesExact = base;
+      noExact = Math.max(0.01, Math.min(99.99, 100 - base));
+    } else {
+      noExact = base;
+      yesExact = Math.max(0.01, Math.min(99.99, 100 - base));
+    }
+  }
+
+  const safeYesExact = Math.max(0.01, Math.min(99.99, yesExact ?? 50));
+  const safeNoExact = Math.max(0.01, Math.min(99.99, noExact ?? 100 - safeYesExact));
+  const safeYes = Math.max(1, Math.min(99, Math.round(safeYesExact)));
+  const safeNo = Math.max(1, Math.min(99, Math.round(safeNoExact)));
   return {
     reportedSide,
     yesPriceCents: safeYes,
     noPriceCents: safeNo,
     reportedPriceCents: reportedSide === "yes" ? safeYes : safeNo,
+    reportedExactCents: reportedSide === "yes" ? safeYesExact : safeNoExact,
   };
 }
 
@@ -847,7 +918,7 @@ export class TradingBot {
     try {
       const odI = await client.getOrder(tpOid, ticker);
       const rfI = odI?.fill_count_fp ?? odI?.fill_count ?? odI?.filled_count ?? 0;
-      const parsedFilled = Math.trunc(Number(rfI || 0));
+      const parsedFilled = roundKalshiFillCount(rfI);
       if (parsedFilled > 0) {
         filledM = parsedFilled;
         exitCents = parseFillPriceCents(odI?.average_fill_price, side, tpFallback);
@@ -855,10 +926,10 @@ export class TradingBot {
     } catch {}
 
     // Fallback: Kalshi V2 Events shard/archive sometimes returns empty/404 on getOrder immediately
-    // after a resting TP Maker fills; query recent fills and normalize unified-book YES/NO price.
+    // after a resting TP Maker fills; query recent fills for THIS ticker and normalize unified-book YES/NO price.
     if (filledM <= 0) {
       try {
-        const recentFills = await client.getFills(25);
+        const recentFills = await client.getFills(50, ticker);
         let cntSum = 0;
         let weightedExitSum = 0;
         for (const fl of recentFills || []) {
@@ -1706,6 +1777,15 @@ export class TradingBot {
       const cur = this.openPositions[ep.ticker];
       if (!cur) continue;
       const sameSide = cur.side === ep.side;
+      // Ignore lagging Kalshi /positions replica bounce upward within 3s of a partial bot exit (#2420/#2422)
+      if (
+        sameSide &&
+        ep.contracts > cur.contracts &&
+        cur._last_bot_exit_ms &&
+        Date.now() - cur._last_bot_exit_ms < 3_000
+      ) {
+        continue;
+      }
       const prevContracts = cur.contracts;
       const prevEntry = cur.entry_cents;
       cur.side = ep.side;
@@ -1794,6 +1874,7 @@ export class TradingBot {
       isMaker: boolean;
       totalContracts: number;
       weightedCentsSum: number;
+      weightedExactCentsSum: number;
       weightedYesCentsSum: number;
       weightedNoCentsSum: number;
       fillIds: string[];
@@ -1814,9 +1895,11 @@ export class TradingBot {
       const orderId = String(fl.order_id || "").trim();
       const clientOid = String(fl.client_order_id || "").trim();
 
-      // Skip individual fills already recorded anywhere (client_order_id, order_id, or fill_ids)
-      if (fillId && hasTradeRefRecorded(cfg.mode, fillId, this.userId)) continue;
-      if (clientOid && hasTradeRefRecorded(cfg.mode, clientOid, this.userId)) continue;
+      // Skip individual fills already recorded anywhere (client_order_id, order_id, or fill_ids),
+      // EXCEPT allow knownTp orders to aggregate all fills so partial TP Maker snapshots (#1006/#1010) self-heal!
+      const isKnownTpOrder = Boolean(orderId && this.knownTpOrders.has(orderId));
+      if (!isKnownTpOrder && fillId && hasTradeRefRecorded(cfg.mode, fillId, this.userId)) continue;
+      if (!isKnownTpOrder && clientOid && hasTradeRefRecorded(cfg.mode, clientOid, this.userId)) continue;
 
       const action = String(fl.action || "buy").toLowerCase();
       const isSell = action === "sell";
@@ -1826,6 +1909,7 @@ export class TradingBot {
       const pxNorm = extractFillPricesCents(fl);
       const side = pxNorm.reportedSide;
       const pxCents = pxNorm.reportedPriceCents;
+      const exactPxCents = pxNorm.reportedExactCents;
       const effectiveFillId = fillId || `fill_${tk}_${fillIso}_${cnt}_${pxCents}`;
       const groupKey = orderId ? `oid::${orderId}::${side}::${isSell ? "S" : "B"}` : `fid::${effectiveFillId}`;
 
@@ -1833,6 +1917,7 @@ export class TradingBot {
       if (prev) {
         prev.totalContracts += cnt;
         prev.weightedCentsSum += cnt * pxCents;
+        prev.weightedExactCentsSum += cnt * exactPxCents;
         prev.weightedYesCentsSum += cnt * pxNorm.yesPriceCents;
         prev.weightedNoCentsSum += cnt * pxNorm.noPriceCents;
         if (!prev.fillIds.includes(effectiveFillId)) prev.fillIds.push(effectiveFillId);
@@ -1851,6 +1936,7 @@ export class TradingBot {
           isMaker: fl.is_taker === false,
           totalContracts: cnt,
           weightedCentsSum: cnt * pxCents,
+          weightedExactCentsSum: cnt * exactPxCents,
           weightedYesCentsSum: cnt * pxNorm.yesPriceCents,
           weightedNoCentsSum: cnt * pxNorm.noPriceCents,
           fillIds: [effectiveFillId],
@@ -1872,14 +1958,15 @@ export class TradingBot {
 
     for (const grp of orderedFillGroups) {
       const avgPxCents = Math.max(1, Math.min(99, Math.round(grp.weightedCentsSum / Math.max(1, grp.totalContracts))));
+      const avgExactPxCents = Math.max(0.01, Math.min(99.99, grp.weightedExactCentsSum / Math.max(1, grp.totalContracts)));
       const avgYesCents = Math.max(1, Math.min(99, Math.round(grp.weightedYesCentsSum / Math.max(1, grp.totalContracts))));
       const avgNoCents = Math.max(1, Math.min(99, Math.round(grp.weightedNoCentsSum / Math.max(1, grp.totalContracts))));
 
       // If order_id belongs to a bot-placed resting TP Maker order, reconcile it on the
-      // ORIGINAL position side with real Maker PnL (fixes Kalshi V2 unified-book `no (SELL)` inversion).
+      // ORIGINAL position side with real Maker PnL (fixes Kalshi V2 unified-book `no (SELL)` inversion
+      // AND upgrades partial 1x/3x TP Maker snapshots like #1006/#1010 once all fills settle).
       const knownTp = grp.orderId ? this.knownTpOrders.get(grp.orderId) : undefined;
       if (knownTp) {
-        if (hasTradeRefRecorded(cfg.mode, grp.orderId, this.userId)) continue;
         const exitPx = knownTp.side === "yes" ? avgYesCents : avgNoCents;
         const diffTp = exitPx - knownTp.entry_cents;
         const { feesUsd: feesTp, netUsd: pnlTp } = calcNetClosePnlUsd(
@@ -1890,6 +1977,24 @@ export class TradingBot {
           false
         );
         const payTp = Number(((exitPx * grp.totalContracts) / 100).toFixed(2));
+        const tpReason = `TAKE PROFIT MAKER ${diffTp >= 0 ? "+" : ""}${diffTp}¢ | Entrada ${knownTp.entry_cents}¢ -> Salida ${exitPx}¢ | Cobro $${payTp.toFixed(2)} | Fees ~$${feesTp.toFixed(2)} | PnL neto ${pnlTp >= 0 ? "+" : ""}${pnlTp.toFixed(2)} USD`;
+        if (hasTradeRefRecorded(cfg.mode, grp.orderId, this.userId)) {
+          if (
+            reconcileRecordedTpTradeByOrderId({
+              mode: cfg.mode,
+              orderId: grp.orderId,
+              totalContracts: grp.totalContracts,
+              exitCents: exitPx,
+              pnlUsd: pnlTp,
+              reason: tpReason,
+              fillIds: grp.fillIds,
+              userId: this.userId,
+            })
+          ) {
+            syncedCount++;
+          }
+          continue;
+        }
         recordTrade({
           mode: cfg.mode,
           ticker: grp.ticker,
@@ -1900,7 +2005,7 @@ export class TradingBot {
           client_order_id: grp.orderId,
           order_id: grp.orderId,
           fill_ids: grp.fillIds,
-          reason: `TAKE PROFIT MAKER ${diffTp >= 0 ? "+" : ""}${diffTp}¢ | Entrada ${knownTp.entry_cents}¢ -> Salida ${exitPx}¢ | Cobro $${payTp.toFixed(2)} | Fees ~$${feesTp.toFixed(2)} | PnL neto ${pnlTp >= 0 ? "+" : ""}${pnlTp.toFixed(2)} USD`,
+          reason: tpReason,
           status: "filled",
           pnl_usd: pnlTp,
           user_id: this.userId,
@@ -1956,7 +2061,7 @@ export class TradingBot {
         continue;
       }
 
-      const costUsd = grp.isSell ? 0.0 : Number(((grp.totalContracts * avgPxCents) / 100).toFixed(2));
+      const costUsd = grp.isSell ? 0.0 : Number(((grp.totalContracts * avgExactPxCents) / 100).toFixed(2));
       const isHistorical = grp.createdMs !== null && Date.now() - grp.createdMs > 90_000;
       const primaryRef = grp.clientOrderId || grp.orderId || grp.fillIds[0];
 
@@ -3444,12 +3549,15 @@ export class TradingBot {
           }
           askPrice = makerPx;
         } else {
+          const effLiqGuardMode: LiquidityGuardMode = isEndgameEntry
+            ? "cap_to_book"
+            : ((cfg.liquidity_guard_mode || "maker_overflow") as LiquidityGuardMode);
           const liqPlan = planLiquidityProtectedOrder({
             desiredContracts: contracts,
             side: decision,
             targetAskCents: askPrice,
             orderbook: execObSummary,
-            guardMode: (cfg.liquidity_guard_mode || "maker_overflow") as LiquidityGuardMode,
+            guardMode: effLiqGuardMode,
             maxBookImpactCents: Math.trunc(Number(cfg.max_book_impact_cents ?? 1)),
           });
 
@@ -3486,27 +3594,35 @@ export class TradingBot {
 
           if (overflowContracts > 0 && liqPlan.guardMode === "maker_overflow") {
             try {
+              let usedMakerPx = liqPlan.makerPriceCents;
               const makerRes = await client
                 .placeOrderFast({
                   ticker: execTicker,
                   side: decision,
                   action: "buy",
                   count: overflowContracts,
-                  priceCents: liqPlan.makerPriceCents,
+                  priceCents: usedMakerPx,
                   orderType: "limit",
                   postOnly: true,
+                  quietPostOnlyCross: true,
                 })
-                .catch(async () =>
-                  client.placeOrderFast({
-                    ticker: execTicker,
-                    side: decision,
-                    action: "buy",
-                    count: overflowContracts,
-                    priceCents: liqPlan.makerPriceCents,
-                    orderType: "limit",
-                    postOnly: false,
-                  })
-                );
+                .catch(async (crossErr: any) => {
+                  const errTxt = String(crossErr?.message || crossErr || "");
+                  if (/post[_\s-]*only|would[_\s-]*cross/i.test(errTxt) && usedMakerPx > 1) {
+                    usedMakerPx = Math.max(1, usedMakerPx - 1);
+                    return client.placeOrderFast({
+                      ticker: execTicker,
+                      side: decision,
+                      action: "buy",
+                      count: overflowContracts,
+                      priceCents: usedMakerPx,
+                      orderType: "limit",
+                      postOnly: true,
+                      quietPostOnlyCross: true,
+                    });
+                  }
+                  throw crossErr;
+                });
               let makerFilledTotal = makerRes.filled || 0;
               const remMaker = Math.max(0, overflowContracts - makerFilledTotal);
               if (remMaker > 0 && makerRes.order_id) {
@@ -3516,7 +3632,7 @@ export class TradingBot {
                 try {
                   const mOrd = await client.getOrder(makerRes.order_id, execTicker);
                   const rawMF = mOrd?.fill_count_fp ?? mOrd?.fill_count ?? mOrd?.filled_count ?? makerFilledTotal;
-                  makerFilledTotal = Math.max(makerFilledTotal, Math.trunc(Number(rawMF || 0)));
+                  makerFilledTotal = Math.max(makerFilledTotal, roundKalshiFillCount(rawMF));
                   const stMaker = String(mOrd?.status || "").toLowerCase();
                   if (stMaker === "resting" || makerFilledTotal < overflowContracts) {
                     await client.cancelOrderFast(makerRes.order_id, { marketTicker: execTicker }).catch(() => {});
@@ -3530,11 +3646,12 @@ export class TradingBot {
               }
               logEvent(
                 "INFO",
-                `Protección anti-barrido en ${execTicker}: ${filled}x llenados (${makerFilledTotal}x vía Limit Maker @ ${liqPlan.makerPriceCents}¢ · profundidad Ask=${liqPlan.availableAtAsk} ct).`,
+                `Protección anti-barrido en ${execTicker}: ${filled}x llenados (${makerFilledTotal}x vía Limit Maker @ ${usedMakerPx}¢ · profundidad Ask=${liqPlan.availableAtAsk} ct).`,
                 this.userId
               );
             } catch (mErr: any) {
-              if (!(await handleInsufficientBalance(mErr))) {
+              const rawMErr = String(mErr?.message || mErr || "");
+              if (!/post[_\s-]*only|would[_\s-]*cross/i.test(rawMErr) && !(await handleInsufficientBalance(mErr))) {
                 logEvent("WARN", `Remanente Limit Maker no colocado (${overflowContracts}x @ ${liqPlan.makerPriceCents}¢): ${formatKalshiErrorMessage(mErr)}`, this.userId);
               }
             }
@@ -3690,7 +3807,8 @@ export class TradingBot {
   private async refreshSpotContextForTicker(
     client: KalshiClient,
     cfg: BotConfig,
-    tk: string
+    tk: string,
+    forceFreshSpot = false
   ): Promise<SpotStrikeContext | null> {
     try {
       const sKey = seriesFromMarketTicker(tk);
@@ -3714,29 +3832,38 @@ export class TradingBot {
         }
       }
       if (!targetInfo || !targetInfo.targetPrice || targetInfo.yesIsAbove === null) return null;
-      const anLight = await analyzeMarket({
-        series_ticker: sKey,
-        ticker: tk,
-        cfg,
-        target_price: targetInfo.targetPrice,
-        yes_is_above: targetInfo.yesIsAbove,
-        minutes_left: 5,
-        yes_ask: null,
-        no_ask: null,
-        yes_bid: null,
-        no_bid: null,
-        balance_usd: this.lastBalance,
-        remaining_daily_usd: 1_000_000,
-        skip_ai: true,
-      });
-      if (Number(anLight?.price) > 0) {
+
+      // Fast, candle-resilient Spot verification: directly fetch live composite Spot (bypassing 9s SWR cache when pre-SL)
+      // so a 1m candle endpoint hiccup NEVER blinds Stop-Loss Target verification!
+      const sInfo = getKalshi15mSeriesInfo(sKey);
+      const atrScale = sInfo.atrScale || 1.0;
+      const [spotPx] = await fetchCompositeSpotForSeries(sKey, { forceFresh: forceFreshSpot });
+      let resolvedSpot = spotPx && spotPx > 0 ? spotPx : 0;
+      let resolvedAtr =
+        this.spotContextByTicker.get(tk)?.atrPct ||
+        this.spotContextBySeries.get(sKey)?.atrPct ||
+        0;
+
+      if (resolvedSpot <= 0 || resolvedAtr <= 0) {
+        try {
+          const [, candles] = await fetchCandles1m(sKey, 30);
+          if (candles.length > 0) {
+            if (resolvedSpot <= 0) resolvedSpot = candles[candles.length - 1].close;
+            if (resolvedAtr <= 0) resolvedAtr = atrPctCalc(candles, 14);
+          }
+        } catch {
+          void cfg;
+        }
+      }
+
+      if (resolvedSpot > 0) {
         const ctx: SpotStrikeContext = {
           ticker: tk,
-          spotPrice: Number(anLight.price),
+          spotPrice: resolvedSpot,
           targetPrice: targetInfo.targetPrice,
           yesIsAbove: targetInfo.yesIsAbove,
-          atrPct: Number(anLight.atr_pct ?? 0.08),
-          atrScale: getKalshi15mSeriesInfo(sKey).atrScale || 1.0,
+          atrPct: resolvedAtr > 0 ? resolvedAtr : Number((0.08 * atrScale).toFixed(4)),
+          atrScale,
           updatedMs: Date.now(),
         };
         this.setSpotContext(sKey, tk, ctx);
@@ -3935,15 +4062,17 @@ export class TradingBot {
     let spotCtxForShield: SpotStrikeContext | null =
       this.spotContextByTicker.get(ticker) ||
       (seriesKeyForShield ? this.spotContextBySeries.get(seriesKeyForShield) || null : null);
-    // CRITICAL PRE-SL VERIFICATION: before any Stop Loss can ever fire, ensure we have a fresh
-    // Spot-vs-Target reading (< 3.5s old) for THIS exact contract ticker so we NEVER fire SL while winning Target!
+    const hasLiveMarketEndpoints =
+      typeof (client as any).getMarket === "function" || typeof (client as any).getOpenMarkets === "function";
+    // CRITICAL PRE-SL VERIFICATION: before any Stop Loss can ever fire, force a fresh (<1.8s)
+    // Spot-vs-Target reading for THIS exact contract ticker so we NEVER fire SL while winning Target!
     if (
       (protEval.trigger === "SL" || pos.is_endgame) &&
       (!spotCtxForShield ||
         (spotCtxForShield.ticker && spotCtxForShield.ticker !== ticker) ||
-        Date.now() - spotCtxForShield.updatedMs > 3_500)
+        Date.now() - spotCtxForShield.updatedMs > 1_800)
     ) {
-      const refreshedCtx = await this.refreshSpotContextForTicker(client, cfg, ticker);
+      const refreshedCtx = await this.refreshSpotContextForTicker(client, cfg, ticker, true);
       if (refreshedCtx) {
         spotCtxForShield = refreshedCtx;
       }
@@ -3956,8 +4085,12 @@ export class TradingBot {
       minutesLeft: mLeftCur,
       currentBid,
       ticker,
+      slCents: sl,
+      requireVerifiedTargetLoss: hasLiveMarketEndpoints,
     });
     if (shieldEval.shielded && shieldEval.shieldReason && protEval.trigger === "SL") {
+      delete pos._sl_target_loss_ticks;
+      delete pos._sl_target_loss_ms;
       if (nowTs - (pos._last_shield_log_ts || 0) >= 25) {
         pos._last_shield_log_ts = nowTs;
         logEvent("INFO", `🛡️ ${ticker}: ${shieldEval.shieldReason}`, this.userId);
@@ -3969,8 +4102,34 @@ export class TradingBot {
       if (trigger !== "SL") {
         delete pos._sl_confirm_ticks;
         delete pos._sl_first_seen_ms;
+        delete pos._sl_target_loss_ticks;
+        delete pos._sl_target_loss_ms;
       }
       return;
+    }
+
+    // 2-Tick Sustained Round-Loss Confirmation on shallow marginal Target crosses (-0.65 < cushionAtr < -0.22):
+    // Prevents 1-second spot wicks across Target (#2416 KXBTC15M, #2442 KXDOGE15M) from stopping out winning rounds,
+    // while allowing deep decisive round losses (cushionAtr <= -0.65) to exit immediately!
+    if (
+      trigger === "SL" &&
+      shieldEval.hasFreshSpot &&
+      shieldEval.cushionAtr !== undefined &&
+      shieldEval.cushionAtr > -0.65 &&
+      mLeftCur > 1.2
+    ) {
+      const nowConfMs = Date.now();
+      const prevLossTicks = Math.max(0, Math.trunc(pos._sl_target_loss_ticks || 0));
+      const firstLossMs = pos._sl_target_loss_ms && pos._sl_target_loss_ms > 0 ? pos._sl_target_loss_ms : nowConfMs;
+      const nextLossTicks = prevLossTicks + 1;
+      pos._sl_target_loss_ticks = nextLossTicks;
+      pos._sl_target_loss_ms = firstLossMs;
+      if (nextLossTicks < 2 || nowConfMs - firstLossMs < 1_800) {
+        return;
+      }
+    } else if (trigger !== "SL") {
+      delete pos._sl_target_loss_ticks;
+      delete pos._sl_target_loss_ms;
     }
 
     // If trigger === "TP" and a resting TP Maker order is already active at <= currentBid + 1¢,
@@ -4117,9 +4276,20 @@ export class TradingBot {
 
       const rawResp = res.response || {};
       const orderObj = rawResp.order || rawResp;
-      const rawFilled = orderObj.fill_count_fp ?? orderObj.fill_count ?? orderObj.filled_count ?? orderObj.taker_fill_count ?? 0;
-      const filled = Math.trunc(Number(rawFilled || 0));
+      const rawFilled =
+        orderObj.fill_count_fp ?? orderObj.fill_count ?? orderObj.filled_count ?? orderObj.taker_fill_count ?? res.filled ?? 0;
+      const filled = roundKalshiFillCount(rawFilled);
       if (filled <= 0) {
+        if ((pos._last_bot_exit_ms && Date.now() - pos._last_bot_exit_ms < 8_000) || slRetries >= 1) {
+          const liveRem = await client.getPositionCount(ticker).catch(() => null);
+          if (liveRem === 0) {
+            this.markTickerRecentlyExited(ticker);
+            delete this.openPositions[ticker];
+            deletePosition(cfg.mode, ticker, this.userId);
+            this.lastCloseTs[ticker] = Date.now() / 1000;
+            return;
+          }
+        }
         if (trigger === "SL" || trigger === "TRAIL" || trigger === "BE") pos._sl_retries = slRetries + 1;
         if (nowTs - (pos._last_exit_warn_ts || 0) >= 10) {
           pos._last_exit_warn_ts = nowTs;
@@ -4136,9 +4306,10 @@ export class TradingBot {
         delete this.openPositions[ticker];
         deletePosition(cfg.mode, ticker, this.userId);
       } else {
+        const fillNowMs = Date.now();
+        pos._last_bot_exit_ms = fillNowMs;
         pos.contracts = contracts - filled;
         if (trigger === "SL" || (contracts > 55 && (trigger === "BE" || trigger === "TRAIL"))) {
-          const fillNowMs = Date.now();
           if (trigger === "SL") pos._last_sl_fill_ms = fillNowMs;
           pos._next_sl_slice_ms = fillNowMs + 1_200;
         }

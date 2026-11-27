@@ -717,8 +717,7 @@ app.use((req, res, next) => {
       p === "/api/ai/trade" &&
       capturedJson &&
       typeof capturedJson === "object" &&
-      capturedJson.executed === false &&
-      capturedJson.prediction?.ok === true;
+      capturedJson.executed === false;
     const jsonFailed = capturedJson && typeof capturedJson === "object" && capturedJson.ok === false && !isBenignAiSkip;
     const isError = status >= 400 || Boolean(jsonFailed);
 
@@ -5335,7 +5334,7 @@ app.post("/api/ai/trade", async (req, res) => {
         ok: false,
         executed: false,
         prediction,
-        error: `Ventaja IA (+${selEdge.toFixed(1)}¢) menor que Edge mínimo (${cfg.min_edge_cents}¢).`,
+        error: `Ventaja IA (${selEdge >= 0 ? "+" : ""}${selEdge.toFixed(1)}¢) menor que Edge mínimo (${cfg.min_edge_cents}¢).`,
       });
       return;
     }
@@ -5439,31 +5438,39 @@ app.post("/api/ai/trade", async (req, res) => {
         : liqPlanAi.makerContracts;
     if (aiMakerOverflow > 0 && liqPlanAi.guardMode === "maker_overflow") {
       try {
+        let aiMakerPx = liqPlanAi.makerPriceCents;
         const mRes = await client
           .placeOrderFast({
             ticker: ctx.ticker,
             side,
             action: "buy",
             count: aiMakerOverflow,
-            priceCents: liqPlanAi.makerPriceCents,
+            priceCents: aiMakerPx,
             orderType: "limit",
             postOnly: true,
+            quietPostOnlyCross: true,
           })
-          .catch(async () =>
-            client.placeOrderFast({
-              ticker: ctx.ticker,
-              side,
-              action: "buy",
-              count: aiMakerOverflow,
-              priceCents: liqPlanAi.makerPriceCents,
-              orderType: "limit",
-              postOnly: false,
-            })
-          );
+          .catch(async (crossErr: any) => {
+            const errTxt = String(crossErr?.message || crossErr || "");
+            if (/post[_\s-]*only|would[_\s-]*cross/i.test(errTxt) && aiMakerPx > 1) {
+              aiMakerPx = Math.max(1, aiMakerPx - 1);
+              return client.placeOrderFast({
+                ticker: ctx.ticker,
+                side,
+                action: "buy",
+                count: aiMakerOverflow,
+                priceCents: aiMakerPx,
+                orderType: "limit",
+                postOnly: true,
+                quietPostOnlyCross: true,
+              });
+            }
+            throw crossErr;
+          });
         if (mRes.filled > 0) filled += mRes.filled;
         logEvent(
           "INFO",
-          `IA anti-barrido en ${ctx.ticker}: ${filled}x IOC + ${Math.max(0, aiMakerOverflow - (mRes.filled || 0))}x Limit Maker @ ${liqPlanAi.makerPriceCents}¢.`,
+          `IA anti-barrido en ${ctx.ticker}: ${filled}x IOC + ${Math.max(0, aiMakerOverflow - (mRes.filled || 0))}x Limit Maker @ ${aiMakerPx}¢.`,
           user.id
         );
       } catch {

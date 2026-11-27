@@ -134,6 +134,9 @@ export interface OpenPosition {
   _next_sl_slice_ms?: number;
   _last_sl_fill_ms?: number;
   _sl_vacuum_hold_done?: boolean;
+  _last_bot_exit_ms?: number;
+  _sl_target_loss_ticks?: number;
+  _sl_target_loss_ms?: number;
 }
 
 export interface LogRecord {
@@ -1387,13 +1390,14 @@ export function logEvent(level: string, message: string, userId = 1): void {
     const u = usersMap.get(uid);
     const cfg = configsMap.get(uid);
     const teleLevel: TelemetryLevel = lvlUp === "ERROR" ? "ERROR" : lvlUp === "WARN" ? "WARN" : "ACTION";
+    const msgTickerMatch = message.match(/\b(KX[A-Z0-9]+15M(?:-[A-Z0-9-]+)?)\b/);
     recordTelemetryEvent({
       source: "bot_engine",
       level: teleLevel,
       user_id: uid,
       user_email: u?.email || `user#${uid}`,
       action: `BOT_${lvlUp}`,
-      target: cfg?.series_ticker || "",
+      target: msgTickerMatch?.[1] || cfg?.series_ticker || "",
       ok: lvlUp !== "ERROR",
       status_code: null,
       latency_ms: null,
@@ -1867,6 +1871,44 @@ export function appendSyncedOrderFill(
   row.fill_ids = Array.from(new Set([...(row.fill_ids || []), ...trulyNew]));
   schedulePersist(true);
   return true;
+}
+
+export function reconcileRecordedTpTradeByOrderId(params: {
+  mode: string;
+  orderId: string;
+  totalContracts: number;
+  exitCents: number;
+  pnlUsd: number;
+  reason: string;
+  fillIds: string[];
+  userId?: number;
+}): boolean {
+  const clean = String(params.orderId || "").trim().toLowerCase();
+  if (!clean) return false;
+  const uid = Number(params.userId ?? 1);
+  const modeLower = params.mode.toLowerCase();
+  for (const row of tradesList) {
+    if (
+      row.user_id === uid &&
+      row.mode.toLowerCase() === modeLower &&
+      String(row.side || "").toUpperCase().includes("(TP)") &&
+      (String(row.order_id || "").trim().toLowerCase() === clean ||
+        String(row.client_order_id || "").trim().toLowerCase() === clean)
+    ) {
+      const nextCnt = Math.max(1, Math.trunc(params.totalContracts));
+      if (nextCnt <= Math.max(0, Math.trunc(row.contracts || 0))) {
+        return false;
+      }
+      row.contracts = nextCnt;
+      row.price_cents = Math.max(1, Math.min(99, Math.trunc(params.exitCents)));
+      row.pnl_usd = Number(Number(params.pnlUsd || 0).toFixed(4));
+      row.reason = params.reason;
+      row.fill_ids = Array.from(new Set([...(row.fill_ids || []), ...params.fillIds.filter(Boolean)]));
+      schedulePersist(true);
+      return true;
+    }
+  }
+  return false;
 }
 
 export function hasMatchingPrimaryTradeNearby(params: {

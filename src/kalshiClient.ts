@@ -294,6 +294,19 @@ export function formatKalshiErrorMessage(err: unknown): string {
   return trimmed.length > 220 ? `${trimmed.slice(0, 217)}...` : trimmed;
 }
 
+export function roundKalshiFillCount(raw: unknown): number {
+  const n = Number(raw || 0);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  if (Math.abs(n - Math.round(n)) <= 0.12) return Math.max(0, Math.round(n));
+  return n >= 0.5 ? Math.round(n) : 0;
+}
+
+export function roundKalshiPositionContracts(raw: unknown): number {
+  const val = Math.abs(Number(raw || 0));
+  if (!Number.isFinite(val) || val < 0.05) return 0;
+  return Math.max(1, Math.ceil(val - 0.02));
+}
+
 /**
  * Extracts fill/status metadata consistently across Kalshi V2 event orders and legacy order payloads.
  */
@@ -306,12 +319,12 @@ export function extractOrderFill(rawResp: any, side: "yes" | "no", fallbackCents
     orderObj.fill_count_fp ?? orderObj.fill_count ?? orderObj.filled_count ?? (combinedTm > 0 ? combinedTm : 0);
   const rawRem = orderObj.remaining_count_fp ?? orderObj.remaining_count ?? 0;
   const status = String(orderObj.status || "").toLowerCase();
-  let filled = Math.max(0, Math.trunc(Number(directFilled || 0)));
-  const remaining = Math.max(0, Math.trunc(Number(rawRem || 0)));
+  let filled = roundKalshiFillCount(directFilled);
+  const remaining = roundKalshiFillCount(rawRem);
   if (filled === 0 && status === "executed" && remaining === 0) {
     const initialCt = Number(orderObj.initial_count_fp ?? orderObj.initial_count ?? orderObj.count_fp ?? orderObj.count ?? 0);
     if (Number.isFinite(initialCt) && initialCt > 0) {
-      filled = Math.trunc(initialCt);
+      filled = roundKalshiFillCount(initialCt);
     }
   }
 
@@ -319,10 +332,10 @@ export function extractOrderFill(rawResp: any, side: "yes" | "no", fallbackCents
   const avgRaw = orderObj.average_fill_price;
   if (avgRaw !== undefined && avgRaw !== null && String(avgRaw).trim() !== "") {
     const val = Number(avgRaw);
-    if (Number.isFinite(val)) {
-      const avgBook = val <= 1.0 ? Math.round(val * 100) : Math.round(val);
+    if (Number.isFinite(val) && val > 0) {
+      const avgBook = val <= 1.0 ? Math.max(1, Math.min(99, Math.round(val * 100))) : Math.round(val);
       if (avgBook >= 1 && avgBook <= 99) {
-        avgPriceCents = side === "no" ? 100 - avgBook : avgBook;
+        avgPriceCents = Math.max(1, Math.min(99, side === "no" ? 100 - avgBook : avgBook));
       }
     }
   }
@@ -647,7 +660,13 @@ export class KalshiClient {
     method: string,
     path: string,
     jsonBody?: any,
-    opts: { timeoutMs?: number; maxRetries?: number; quiet404?: boolean; softGatewayFallback?: boolean } = {}
+    opts: {
+      timeoutMs?: number;
+      maxRetries?: number;
+      quiet404?: boolean;
+      quietPostOnlyCross?: boolean;
+      softGatewayFallback?: boolean;
+    } = {}
   ): Promise<any> {
     const url = `${this.baseUrl}${path}`;
     const isOrderWrite = (method === "POST" || method === "DELETE") && path.includes("/orders");
@@ -743,7 +762,9 @@ export class KalshiClient {
         }
         const cleanWire = sanitizeKalshiWireText(txt, resp.status);
         const isTransientGateway = resp.status === 502 || resp.status === 503 || resp.status === 504;
-        if (!(opts.quiet404 && resp.status === 404) && kalshiTelemetryHook) {
+        const isQuietPostOnlyCross =
+          Boolean(opts.quietPostOnlyCross) && resp.status === 400 && /post[_\s-]*only|would[_\s-]*cross/i.test(cleanWire);
+        if (!(opts.quiet404 && resp.status === 404) && !isQuietPostOnlyCross && kalshiTelemetryHook) {
           try {
             kalshiTelemetryHook({
               mode: this.mode,
@@ -1110,9 +1131,21 @@ export class KalshiClient {
     orderType: "ioc" | "limit";
     reduceOnly?: boolean;
     postOnly?: boolean;
+    quietPostOnlyCross?: boolean;
     slippageCents?: number;
   }): Promise<FastOrderResult> {
-    const { ticker, side, action, count, priceCents, orderType, reduceOnly = false, postOnly = false, slippageCents = 0 } = params;
+    const {
+      ticker,
+      side,
+      action,
+      count,
+      priceCents,
+      orderType,
+      reduceOnly = false,
+      postOnly = false,
+      quietPostOnlyCross = false,
+      slippageCents = 0,
+    } = params;
     const qty = Math.trunc(count);
     if (!ticker || !["yes", "no"].includes(side) || !["buy", "sell"].includes(action) || priceCents < 1 || priceCents > 99 || qty < 1) {
       throw new Error("Parámetros de orden inválidos.");
@@ -1156,7 +1189,9 @@ export class KalshiClient {
     const t0 = Date.now();
     let res: any;
     try {
-      res = await this.request("POST", "/trade-api/v2/portfolio/events/orders", payload);
+      res = await this.request("POST", "/trade-api/v2/portfolio/events/orders", payload, {
+        quietPostOnlyCross: Boolean(postOnly && quietPostOnlyCross),
+      });
     } catch (orderErr: any) {
       if (action === "buy" && isInsufficientBalanceOrShardError(orderErr)) {
         const shardFund = await this.ensureShardFundedForTicker(ticker, neededUsd);
@@ -1351,8 +1386,7 @@ export class KalshiClient {
       for (const p of positions) {
         if (p.ticker === ticker) {
           const raw = p.position !== undefined && p.position !== null ? p.position : p.position_fp ?? 0;
-          const val = Math.abs(Number(raw || 0));
-          return val < 0.99 ? 0 : Math.trunc(val);
+          return roundKalshiPositionContracts(raw);
         }
       }
       return 0;
@@ -1374,10 +1408,10 @@ export class KalshiClient {
         if (seriesUp && !tk.toUpperCase().startsWith(seriesUp)) continue;
         const rawPos = p.position !== undefined && p.position !== null ? p.position : p.position_fp ?? 0;
         const posFloat = Number(rawPos || 0);
-        if (Math.abs(posFloat) < 0.99) continue;
+        const cnt = roundKalshiPositionContracts(posFloat);
+        if (cnt <= 0) continue;
         const side: "yes" | "no" = posFloat > 0 ? "yes" : "no";
         const cntFloat = Math.abs(posFloat);
-        const cnt = Math.trunc(cntFloat);
         let entryCents = 50;
         if (p.market_exposure !== undefined && p.market_exposure !== null) {
           entryCents = Math.max(1, Math.min(99, Math.round(Math.abs(Number(p.market_exposure)) / Math.max(0.01, cntFloat))));

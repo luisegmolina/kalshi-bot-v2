@@ -89,7 +89,7 @@ const MODEL_OVERLOAD_COOLDOWN_STEP2_MS = 300_000;
 const MODEL_OVERLOAD_COOLDOWN_MAX_MS = 900_000;
 const MODEL_OVERLOAD_COOLDOWN_PERSISTENT_MS = 3_600_000;
 const MODEL_RATE_LIMIT_COOLDOWN_MS = 60_000;
-const MODEL_NOT_FOUND_COOLDOWN_MS = 600_000;
+const MODEL_NOT_FOUND_COOLDOWN_MS = 6 * 3_600_000;
 const modelCooldownUntil = new Map<string, number>();
 const modelFailureStreak = new Map<string, number>();
 

@@ -10,9 +10,22 @@ import {
   resetAiModelHealth,
 } from "./aiTrader.js";
 import { buildAnalyticsSummary, classifyStrategyLabel } from "./analytics.js";
-import { evaluateAutoProfileRuntimeSwitch } from "./botEngine.js";
-import { KalshiClient, setKalshiTelemetryHook, type KalshiWireTelemetryEvent } from "./kalshiClient.js";
-import { DEFAULT_CONFIG, type TradeRecord } from "./database.js";
+import {
+  TradingBot,
+  botManager,
+  evaluateAutoProfileRuntimeSwitch,
+  evaluateStrikeShieldDecision,
+  extractFillPricesCents,
+  parseFillPriceCents,
+} from "./botEngine.js";
+import {
+  KalshiClient,
+  roundKalshiFillCount,
+  roundKalshiPositionContracts,
+  setKalshiTelemetryHook,
+  type KalshiWireTelemetryEvent,
+} from "./kalshiClient.js";
+import { DEFAULT_CONFIG, getRecentTrades, resetInMemoryDbForTest, recordTrade, type TradeRecord } from "./database.js";
 import { MARKET_SPECIALIZED_PROFILES, resolveMarketSpecializedConfig } from "./presets.js";
 import type { AutoProfileSelectionResult } from "./autoProfileSelector.js";
 import crypto from "node:crypto";
@@ -225,5 +238,195 @@ test("KalshiClient.getOrderbook coalesces concurrent calls and marks gateway 503
   } finally {
     globalThis.fetch = origFetch;
     setKalshiTelemetryHook(null);
+  }
+});
+
+test("v2.152: Stop Loss ONLY fires when BOTH SL price condition AND losing 15m round hold (blocks micro-noise, unverified spot, and non-SL price)", async () => {
+  const nowMs = Date.now();
+  const ticker = "KXDOGE15M-26NOV270915-15";
+
+  // 1) Bot position touching Strike within -0.15x ATR micro-noise (#2442 KXDOGE15M / #2416 KXBTC15M) -> SL BLOCKED
+  const strikeNoiseBlocked = evaluateStrikeShieldDecision({
+    pos: { side: "yes", external: false, entry_cents: 54 },
+    trigger: "SL",
+    cfg: { manual_pos_sl_mode: "target_break", strike_shield_enabled: 1 },
+    spotCtx: {
+      ticker,
+      spotPrice: 0.19995,
+      targetPrice: 0.20000,
+      yesIsAbove: true,
+      atrPct: 0.20,
+      atrScale: 1.0,
+      updatedMs: nowMs,
+    },
+    minutesLeft: 6.0,
+    currentBid: 31,
+    ticker,
+    slCents: 20,
+    requireVerifiedTargetLoss: true,
+    nowMs,
+  });
+  assert.equal(strikeNoiseBlocked.overrideTrigger, null);
+  assert.equal(strikeNoiseBlocked.shielded, true);
+
+  // 2) Live check with missing/unverified Spot-vs-Target (`requireVerifiedTargetLoss: true`) -> fail-safe SL BLOCKED
+  const unverifiedBlocked = evaluateStrikeShieldDecision({
+    pos: { side: "no", external: false, entry_cents: 60 },
+    trigger: "SL",
+    cfg: { manual_pos_sl_mode: "target_break", strike_shield_enabled: 1 },
+    spotCtx: null,
+    minutesLeft: 5.0,
+    currentBid: 38,
+    ticker,
+    slCents: 18,
+    requireVerifiedTargetLoss: true,
+    nowMs,
+  });
+  assert.equal(unverifiedBlocked.overrideTrigger, null);
+  assert.equal(unverifiedBlocked.shielded, true);
+
+  // 3) Losing the 15m round (-1.2x ATR) BUT SL price condition NOT met (Bid 46c > 54c - 20c = 34c) -> SL BLOCKED
+  const slNotMetBlocked = evaluateStrikeShieldDecision({
+    pos: { side: "yes", external: false, entry_cents: 54 },
+    trigger: "SL",
+    cfg: { manual_pos_sl_mode: "target_break", strike_shield_enabled: 1 },
+    spotCtx: {
+      ticker,
+      spotPrice: 0.19940,
+      targetPrice: 0.20000,
+      yesIsAbove: true,
+      atrPct: 0.20,
+      atrScale: 1.0,
+      updatedMs: nowMs,
+    },
+    minutesLeft: 5.0,
+    currentBid: 46,
+    ticker,
+    slCents: 20,
+    requireVerifiedTargetLoss: true,
+    nowMs,
+  });
+  assert.equal(slNotMetBlocked.overrideTrigger, null);
+  assert.equal(slNotMetBlocked.shielded, true);
+
+  // 4) BOTH SL price condition met (Bid 31c <= 34c) AND genuinely losing 15m round (-1.5x ATR) -> SL FIRES!
+  const bothConditionsMet = evaluateStrikeShieldDecision({
+    pos: { side: "yes", external: false, entry_cents: 54 },
+    trigger: "SL",
+    cfg: { manual_pos_sl_mode: "target_break", strike_shield_enabled: 1 },
+    spotCtx: {
+      ticker,
+      spotPrice: 0.19940,
+      targetPrice: 0.20000,
+      yesIsAbove: true,
+      atrPct: 0.20,
+      atrScale: 1.0,
+      updatedMs: nowMs,
+    },
+    minutesLeft: 5.0,
+    currentBid: 31,
+    ticker,
+    slCents: 20,
+    requireVerifiedTargetLoss: true,
+    nowMs,
+  });
+  assert.equal(bothConditionsMet.overrideTrigger, "SL");
+  assert.equal(bothConditionsMet.shielded, false);
+});
+
+test("v2.152: Sub-penny 0.1c fills (#925), fractional 1.01+5.99 fills (#3868/#3870), orphan positions (#1011/#927), and partial TP Maker reconciliation (#1010)", async () => {
+  // 1) Sub-penny $0.0010 NO fill (916x NO @ 0.1c = $0.92, #925) never defaults to 50c ($458.00)!
+  const subPenny = extractFillPricesCents({
+    side: "no",
+    yes_price_dollars: "0.9990",
+    no_price_dollars: "0.0010",
+  });
+  assert.equal(subPenny.noPriceCents, 1);
+  assert.equal(subPenny.yesPriceCents, 99);
+  assert.ok(Math.abs(subPenny.reportedExactCents - 0.1) < 0.001);
+  assert.equal(Number(((916 * subPenny.reportedExactCents) / 100).toFixed(2)), 0.92);
+  assert.equal(parseFillPriceCents("0.9990", "no", 50), 1);
+
+  // 2) Fractional fills 1.01 + 5.99 = 7 (#3868 + #3870) and fractional positions 12.63 -> 13 (#927), 20.93 -> 21 (#1011)
+  assert.equal(roundKalshiFillCount("1.01"), 1);
+  assert.equal(roundKalshiFillCount("5.99"), 6);
+  assert.equal(roundKalshiFillCount("1.01") + roundKalshiFillCount("5.99"), 7);
+  assert.equal(roundKalshiPositionContracts(12.63), 13);
+  assert.equal(roundKalshiPositionContracts(-20.93), 21);
+  assert.equal(roundKalshiPositionContracts(0.01), 0);
+
+  // 3) Partial 1x TP Maker snapshot (#1010) upgrades cleanly to full 7x TP Maker when remaining fills arrive in syncKalshiHistory
+  resetInMemoryDbForTest();
+  botManager.resetForTest();
+  try {
+    const bot = new TradingBot(95);
+    const tpOrderId = "01a21d5e-5860-7d46-af06-c6fe790ca118";
+    const tk = "KXNEAR15M-26NOV270930-30";
+    bot.registerKnownTpOrder({
+      order_id: tpOrderId,
+      ticker: tk,
+      side: "no",
+      entry_cents: 59,
+      tp_price: 77,
+      contracts: 7,
+      placed_at_ms: Date.now(),
+    });
+    // Earlier partial snapshot only recorded 1x of 7x
+    recordTrade({
+      user_id: 95,
+      mode: "live",
+      ticker: tk,
+      side: "no (TP)",
+      contracts: 1,
+      price_cents: 77,
+      cost_usd: 0,
+      client_order_id: tpOrderId,
+      order_id: tpOrderId,
+      reason: "TAKE PROFIT MAKER +18¢ | parcial",
+      pnl_usd: 0.16,
+      silent: true,
+    });
+
+    const mockClient: any = {
+      getFills: async () => [
+        {
+          trade_id: "f-tp-1",
+          order_id: tpOrderId,
+          ticker: tk,
+          side: "yes",
+          action: "sell",
+          count: 1,
+          yes_price: 23,
+          no_price: 77,
+          is_taker: false,
+          created_time: new Date().toISOString(),
+        },
+        {
+          trade_id: "f-tp-2",
+          order_id: tpOrderId,
+          ticker: tk,
+          side: "yes",
+          action: "sell",
+          count: 6,
+          yes_price: 23,
+          no_price: 77,
+          is_taker: false,
+          created_time: new Date().toISOString(),
+        },
+      ],
+      getSettlements: async () => [],
+    };
+    await bot.syncKalshiHistory(
+      mockClient,
+      { user_id: 95, ...DEFAULT_CONFIG, mode: "live", settlements_since_ts: new Date(Date.now() - 3600_000).toISOString() },
+      true
+    );
+    const rows = getRecentTrades(5, 95, "live");
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].contracts, 7);
+    assert.ok(rows[0].pnl_usd > 1.0, `Expected full 7x Maker TP PnL > $1.00, got ${rows[0].pnl_usd}`);
+  } finally {
+    botManager.resetForTest();
+    resetInMemoryDbForTest();
   }
 });

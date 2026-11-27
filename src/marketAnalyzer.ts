@@ -346,12 +346,16 @@ function cloneCandlesLight(src: Candle[]): Candle[] {
   return copy;
 }
 
-export async function fetchCompositeSpotForSeries(seriesTicker: string): Promise<[number | null, number]> {
+export async function fetchCompositeSpotForSeries(
+  seriesTicker: string,
+  opts: { forceFresh?: boolean } = {}
+): Promise<[number | null, number]> {
   const info = getKalshi15mSeriesInfo(seriesTicker);
   const key = `SERIES::${info.ticker}`;
   const now = Date.now();
   const cached = SPOT_CACHE.get(key);
-  if (cached && now - cached.ts < 2500) {
+  const maxDirectCacheMs = opts.forceFresh ? 650 : 2500;
+  if (cached && now - cached.ts < maxDirectCacheMs) {
     return cached.data;
   }
 
@@ -408,7 +412,7 @@ export async function fetchCompositeSpotForSeries(seriesTicker: string): Promise
   };
 
   // Stale-while-revalidate (2.5s..9s): return warm spot in 0ms while refreshing asynchronously
-  if (cached && now - cached.ts < 9_000) {
+  if (!opts.forceFresh && cached && now - cached.ts < 9_000) {
     startRefresh().catch(() => {});
     return cached.data;
   }
