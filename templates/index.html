@@ -380,6 +380,12 @@
             </span>
           </div>
         </div>
+
+        <!-- Tier 3: Individual Open Positions Always-Visible Summary Strip (PC & Mobile, auto-hidden when 0 positions) -->
+        <div id="stickyPositionsStrip" class="{% if open_positions | length == 0 %}hidden {% endif %}px-2.5 sm:px-4 lg:px-6 py-1.5 bg-[#060B16]/95 border-t border-emerald-500/20 flex items-center gap-2 overflow-x-auto">
+          <span class="shrink-0 text-[9px] font-mono uppercase tracking-wider text-emerald-400/90 font-bold hidden sm:inline">En vivo:</span>
+          <div id="stickyPosCards" class="flex items-center gap-2 shrink-0"></div>
+        </div>
       </header>
 
       <!-- Mobile Quick Asset, Start/Stop & Account Bar -->
@@ -3158,6 +3164,7 @@
       "Cierre Bloque Ganado 15m": "15m Decided-Block Harvest",
       "Activo Automático (80–94¢ → 100¢)": "Auto-Active (80–94¢ → 100¢)",
       "Escala Capital Bloque Ganado (x)": "Decided-Block Size Mult (x)",
+      "En vivo:": "Live:",
       "Captura liquidaciones en los últimos 24–168s con >=2x ATR de colchón sobre el strike (80–94¢ -> 100¢ y $0 fee de liquidación).": "Captures settlements in the final 24–168s with >=2x ATR strike cushion (80–94¢ -> 100¢ and $0 settlement fee).",
     };
 
@@ -3322,6 +3329,7 @@
       renderFilteredLogs();
       syncStickyBotAndSignalUi(STATE.live);
       if (STATE.live?.analysis) renderBotEngineVisual(STATE.live.analysis, STATE.live.cfg_limits, STATE.live.running, STATE.live.market_data);
+      STATE.lastOpenPosSig = "";
       if (Array.isArray(STATE.live?.open_positions)) renderOpenPositions(STATE.live.open_positions, STATE.live.market_data || {});
       if (!STATE.editingOrderId && Array.isArray(STATE.copilot?.orders)) renderRestingOrders(STATE.copilot.orders);
       if (Array.isArray(STATE.live?.trades)) renderTradesTable(STATE.live.trades, STATE.live.mode || STATE.mode);
@@ -6525,8 +6533,40 @@
 
     // ================= LIVE POLLING (DEDUPED) =================
 
+    function onStickyPosChipClick(seriesTicker, ev) {
+      if (ev && ev.target && ev.target.closest("button[data-close-chip]")) return;
+      if (seriesTicker && seriesTicker !== STATE.series) {
+        switchSeries(seriesTicker);
+      }
+    }
+
+    function quickCloseStickyPosition(ticker, btn, ev) {
+      if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
+      if (btn && btn.dataset.armed !== "1") {
+        btn.dataset.armed = "1";
+        btn.textContent = tr("¿Cerrar?", "Close?");
+        btn.className = "ml-0.5 px-1.5 py-0.5 rounded bg-rose-600 text-white font-mono text-[9px] font-bold cursor-pointer shrink-0";
+        setTimeout(() => {
+          if (btn && btn.dataset.armed === "1") {
+            btn.dataset.armed = "0";
+            btn.textContent = "✕";
+            btn.className = "ml-0.5 px-1.5 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-rose-300 font-mono text-[9px] font-bold cursor-pointer shrink-0";
+          }
+        }, 3500);
+        return;
+      }
+      if (btn) {
+        btn.dataset.armed = "0";
+        btn.disabled = true;
+        btn.textContent = "...";
+      }
+      closePosition(ticker);
+    }
+
     function renderOpenPositions(positions, md) {
       const box = document.getElementById("openPositionsList");
+      const stickyStripEl = document.getElementById("stickyPositionsStrip");
+      const stickyCardsEl = document.getElementById("stickyPosCards");
       document.getElementById("openPosCountBadge").textContent = String(positions.length);
       document.getElementById("navPosCount").textContent = String(positions.length);
       const stickyCntEl = document.getElementById("hdrStickyPosCount");
@@ -6537,6 +6577,13 @@
       if (closeAllBtn) closeAllBtn.classList.toggle("hidden", positions.length === 0);
 
       const quoteSrc = (md && md.ticker) ? md : (STATE.copilot?.ticker ? STATE.copilot : md);
+      const resolveCurBid = (p) => {
+        const qMap = STATE.copilot?.quotes_by_ticker || STATE.live?.quotes_by_ticker || {};
+        const perTk = qMap[p.ticker];
+        return perTk
+          ? (p.side === "yes" ? perTk.yes_bid : perTk.no_bid)
+          : (quoteSrc?.ticker === p.ticker ? (p.side === "yes" ? quoteSrc.yes_bid : quoteSrc.no_bid) : null);
+      };
 
       // Compute aggregate live unrealized PnL for the always-visible sticky bar
       if (stickyUpnlEl) {
@@ -6545,14 +6592,10 @@
           stickyUpnlEl.className = "text-slate-400";
           if (stickyPillEl) stickyPillEl.className = "inline-flex items-center gap-1.5 px-2 py-0.5 rounded border bg-white/[0.03] hover:bg-white/[0.07] border-white/[0.09] cursor-pointer transition-colors";
         } else {
-          const qMapAll = STATE.copilot?.quotes_by_ticker || STATE.live?.quotes_by_ticker || {};
           let sumUpnl = 0;
           let anyQuoted = false;
           for (const p of positions) {
-            const perTk = qMapAll[p.ticker];
-            const curB = perTk
-              ? (p.side === "yes" ? perTk.yes_bid : perTk.no_bid)
-              : (quoteSrc?.ticker === p.ticker ? (p.side === "yes" ? quoteSrc.yes_bid : quoteSrc.no_bid) : null);
+            const curB = resolveCurBid(p);
             if (curB != null) {
               anyQuoted = true;
               sumUpnl += ((curB - p.entry_cents) * p.contracts) / 100;
@@ -6579,16 +6622,28 @@
 
       if (!positions.length) {
         STATE.lastOpenPosSig = "";
+        if (stickyStripEl) stickyStripEl.classList.add("hidden");
+        if (stickyCardsEl) stickyCardsEl.innerHTML = "";
         box.innerHTML = `<div class="text-slate-500 py-3 text-center">${esc(tr("Sin posiciones abiertas en este momento.", "No open positions right now."))}</div>`;
         return;
       }
 
+      if (stickyStripEl) stickyStripEl.classList.remove("hidden");
+
+      const formatStickyChipLive = (p) => {
+        const curBid = resolveCurBid(p);
+        if (curBid == null) {
+          return `<span class="text-slate-400">${p.entry_cents}¢</span><span class="text-slate-500 ml-1">--</span>`;
+        }
+        const diff = curBid - p.entry_cents;
+        const usd = (diff * p.contracts) / 100;
+        const cls = usd > 0.004 ? "text-emerald-400" : usd < -0.004 ? "text-rose-400" : "text-slate-200";
+        const pnlStr = `${usd >= 0 ? "+" : "-"}$${Math.abs(usd).toFixed(2)}`;
+        return `<span class="text-slate-400">${p.entry_cents}¢→<strong class="text-slate-200">${curBid}¢</strong></span><span class="${cls} font-extrabold ml-1.5">${pnlStr}</span>`;
+      };
+
       const formatUpnl = (p) => {
-        const qMap = STATE.copilot?.quotes_by_ticker || STATE.live?.quotes_by_ticker || {};
-        const perTk = qMap[p.ticker];
-        const curBid = perTk
-          ? (p.side === "yes" ? perTk.yes_bid : perTk.no_bid)
-          : (quoteSrc?.ticker === p.ticker ? (p.side === "yes" ? quoteSrc.yes_bid : quoteSrc.no_bid) : null);
+        const curBid = resolveCurBid(p);
         if (curBid == null) return '<span class="text-slate-500">--</span>';
         const diff = curBid - p.entry_cents;
         const usd = (diff * p.contracts) / 100;
@@ -6599,23 +6654,54 @@
       };
 
       const sig = positions
-        .map((p) => `${p.ticker}:${p.side}:${p.contracts}:${p.entry_cents}:${p.tp_order_id || ""}:${p.tp_price || ""}:${p.external ? 1 : 0}`)
+        .map((p) => `${p.ticker}:${p.side}:${p.contracts}:${p.entry_cents}:${p.tp_order_id || ""}:${p.tp_price || ""}:${p.is_endgame ? 1 : 0}:${p.external ? 1 : 0}`)
         .join("|");
 
       const activeId = document.activeElement?.id || "";
       const typingInTp = activeId.startsWith("tpIn_");
 
-      // Fast in-place PnL update without destroying DOM or stealing input focus during 750ms polling
+      // Fast in-place PnL update in BOTH sticky top strip and Command Center panel without stealing focus or scroll
       if (sig === STATE.lastOpenPosSig || typingInTp) {
         for (const p of positions) {
           const safeKey = p.ticker.replace(/[^a-zA-Z0-9_]/g, "_");
           const pnlEl = document.getElementById("posUpnl_" + safeKey);
           if (pnlEl) pnlEl.innerHTML = formatUpnl(p);
+          const stickyLiveEl = document.getElementById("stickyPosLive_" + safeKey);
+          if (stickyLiveEl) stickyLiveEl.innerHTML = formatStickyChipLive(p);
         }
         if (sig === STATE.lastOpenPosSig) return;
       }
 
       STATE.lastOpenPosSig = sig;
+
+      if (stickyCardsEl) {
+        stickyCardsEl.innerHTML = positions.map((p) => {
+          const safeKey = p.ticker.replace(/[^a-zA-Z0-9_]/g, "_");
+          const seriesPrefix = String(p.ticker || "").split("-")[0].toUpperCase();
+          const catItem = KALSHI_15M_CATALOG.find((x) => x.ticker === seriesPrefix);
+          const shortAsset = catItem?.shortLabel || seriesPrefix.replace(/^KX|15M$/g, "") || p.ticker;
+          const investedUsd = (p.contracts * p.entry_cents) / 100;
+          const sideCls = p.side === "yes" ? "text-emerald-400" : "text-rose-400";
+          const targetBadge = p.is_endgame
+            ? `<span class="px-1 py-0.2 rounded bg-amber-500/20 text-amber-300 text-[9px] font-bold">100¢</span>`
+            : p.tp_price
+            ? `<span class="px-1 py-0.2 rounded bg-sky-500/15 text-sky-300 text-[9px] font-semibold">TP ${p.tp_price}¢</span>`
+            : "";
+          const manBadge = p.external
+            ? `<span class="px-1 py-0.2 rounded bg-white/10 text-slate-300 text-[9px] font-bold">M</span>`
+            : "";
+          return `<div onclick="onStickyPosChipClick('${esc(seriesPrefix)}', event)" class="inline-flex items-center gap-1.5 rounded-lg bg-[#0C1426] hover:bg-[#111C33] border border-white/[0.11] px-2.5 py-1 font-mono text-[10px] sm:text-[11px] tabular-nums shrink-0 cursor-pointer transition-colors" title="${esc(p.ticker)} — ${esc(tr("clic para ver mercado sin perder tu posición en pantalla", "click to view market without losing your scroll position"))}">
+            <span class="font-extrabold text-white">${esc(shortAsset)}</span>
+            <span class="font-bold ${sideCls}">${Number(p.contracts).toLocaleString("en-US")}× ${esc(String(p.side || "").toUpperCase())}</span>
+            <span class="text-slate-400 hidden sm:inline">$${investedUsd.toFixed(2)}</span>
+            <span class="text-slate-600">·</span>
+            <span id="stickyPosLive_${safeKey}" class="inline-flex items-center">${formatStickyChipLive(p)}</span>
+            ${targetBadge}
+            ${manBadge}
+            <button type="button" data-close-chip="1" onclick="quickCloseStickyPosition('${esc(p.ticker)}', this, event)" class="ml-0.5 px-1.5 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-rose-300 font-mono text-[9px] font-bold cursor-pointer shrink-0" title="${esc(tr("Cerrar esta posición", "Close this position"))}">✕</button>
+          </div>`;
+        }).join("");
+      }
       box.innerHTML = positions.map((p) => {
         const safeKey = p.ticker.replace(/[^a-zA-Z0-9_]/g, "_");
         const safeId = "tpIn_" + safeKey;
