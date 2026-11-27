@@ -2057,7 +2057,14 @@
       endgameSoundEnabled: localStorage.getItem("kalshi_endgame_sound") !== "0",
       seenEndgameReadyTickers: new Set(),
       endgameRadar: [],
+      lastEndgameRadarSig: null,
       scaleOut50Enabled: Number("{{ 1 if cfg.scale_out_50_enabled is not defined or cfg.scale_out_50_enabled else 0 }}") === 1,
+      lastHudHeight: 0,
+      hudSpacerRaf: 0,
+      probModelsWidth: 0,
+      lastProbModelsSig: "",
+      probModelsRaf: 0,
+      resizeRaf: 0,
       swRegistration: null,
       chartLimit: 120,
       lastBacktestRows: null,
@@ -3693,11 +3700,12 @@
       if (apiBanner) apiBanner.classList.toggle("hidden", domSection === "config" || Boolean(STATE.hasApiKeys));
 
       if (domSection === "command") {
-        setTimeout(() => {
-          if (tvChart) {
-            const c = document.getElementById("tvChartContainer");
-            if (c && c.clientWidth > 0) tvChart.applyOptions({ width: c.clientWidth });
-          }
+        requestAnimationFrame(() => {
+          const c = tvChart ? document.getElementById("tvChartContainer") : null;
+          const cw = c ? c.clientWidth : 0;
+          const pmEl = document.getElementById("probModelsD3");
+          if (pmEl && pmEl.clientWidth > 0) STATE.probModelsWidth = pmEl.clientWidth;
+          if (tvChart && cw > 0) tvChart.applyOptions({ width: cw });
           refreshProbModels();
           if (name === "markets") {
             const dr = document.getElementById("cmdMultiSeriesDrawer");
@@ -3709,7 +3717,7 @@
           } else {
             window.scrollTo({ top: 0, behavior: "smooth" });
           }
-        }, 40);
+        });
       } else if (domSection === "analytics") {
         loadAnalytics();
         setTimeout(() => {
@@ -4188,7 +4196,16 @@
         }
       }
 
+      const radarSig = list.length
+        ? list
+            .map((it) => `${it.ticker}:${it.status}:${it.seconds_left}:${it.ask_cents ?? ""}:${it.top3_depth}:${it.cushion_atr}:${it.has_open_position ? 1 : 0}`)
+            .join("|")
+        : "__EMPTY__";
+      if (radarSig === STATE.lastEndgameRadarSig) return;
+      STATE.lastEndgameRadarSig = radarSig;
+
       if (stickyStrip && stickyContent) {
+        const hadHidden = stickyStrip.classList.contains("hidden");
         if (readyList.length > 0) {
           stickyStrip.classList.remove("hidden");
           stickyContent.innerHTML = readyList
@@ -4202,11 +4219,12 @@
               </div>`
             )
             .join("");
-        } else {
+          if (hadHidden) syncFixedHudSpacer();
+        } else if (!hadHidden) {
           stickyStrip.classList.add("hidden");
           stickyContent.innerHTML = "";
+          syncFixedHudSpacer();
         }
-        if (typeof syncStickyHeaderHeight === "function") syncStickyHeaderHeight();
       }
 
       if (!panel || !cardsBox || !summaryEl) return;
@@ -5937,8 +5955,18 @@
       vwapSeries = tvChart.addLineSeries({ color: "#A78BFA", lineWidth: 1.2, lineStyle: 2, priceLineVisible: false, lastValueVisible: false });
 
       window.addEventListener("resize", () => {
-        if (tvChart && container.clientWidth > 0) tvChart.applyOptions({ width: container.clientWidth });
-        if (STATE.lastProbModels) renderProbModelsD3(STATE.lastProbModels.pm, STATE.lastProbModels.ask);
+        if (STATE.resizeRaf) return;
+        STATE.resizeRaf = requestAnimationFrame(() => {
+          STATE.resizeRaf = 0;
+          const cw = container.clientWidth;
+          const pmEl = document.getElementById("probModelsD3");
+          if (pmEl && pmEl.clientWidth > 0) STATE.probModelsWidth = pmEl.clientWidth;
+          if (tvChart && cw > 0) tvChart.applyOptions({ width: cw });
+          if (STATE.lastProbModels) {
+            STATE.lastProbModelsSig = "";
+            renderProbModelsD3(STATE.lastProbModels.pm, STATE.lastProbModels.ask);
+          }
+        });
       });
     }
 
@@ -6051,43 +6079,56 @@
       if (!rawRows.length) return;
 
       STATE.lastProbModels = { pm: src, ask: yesAskCents };
-      container.innerHTML = "";
-      const w = Math.max(260, container.clientWidth - 16);
-      const h = 168;
-      const ml = 76, mr = 46, mt = 14, mb = 14;
-      const svg = d3.select(container).append("svg").attr("width", w).attr("height", h);
-      const x = d3.scaleLinear().domain([0, 100]).range([ml, w - mr]);
-      const y = d3.scaleBand().domain(rawRows.map((r) => r.label)).range([mt, h - mb]).padding(0.26);
+      const drawProbModelsFrame = () => {
+        STATE.probModelsRaf = 0;
+        const curContainer = document.getElementById("probModelsD3");
+        if (!curContainer || typeof d3 === "undefined") return;
+        // Read cached ResizeObserver width (or read clientWidth BEFORE mutating innerHTML so Chrome NEVER forces a synchronous reflow!)
+        const rawW = STATE.probModelsWidth > 0 ? STATE.probModelsWidth : curContainer.clientWidth;
+        if (rawW > 0 && STATE.probModelsWidth <= 0) STATE.probModelsWidth = rawW;
+        const w = Math.max(260, (rawW || 360) - 16);
+        const sig =
+          rawRows.map((r) => `${r.key}:${Number(r.prob).toFixed(3)}`).join("|") +
+          `::${yesAskCents ?? ""}::${STATE.probModel}::${Math.round(w)}`;
+        if (sig === STATE.lastProbModelsSig) return;
+        STATE.lastProbModelsSig = sig;
 
-      svg.selectAll(".bg-bar")
-        .data(rawRows)
-        .enter()
-        .append("rect")
-        .attr("x", ml)
-        .attr("y", (d) => y(d.label))
-        .attr("width", w - ml - mr)
-        .attr("height", y.bandwidth())
-        .attr("rx", 3)
-        .attr("fill", "rgba(255,255,255,0.04)");
+        curContainer.innerHTML = "";
+        const h = 168;
+        const ml = 76, mr = 46, mt = 14, mb = 14;
+        const svg = d3.select(curContainer).append("svg").attr("width", w).attr("height", h);
+        const x = d3.scaleLinear().domain([0, 100]).range([ml, w - mr]);
+        const y = d3.scaleBand().domain(rawRows.map((r) => r.label)).range([mt, h - mb]).padding(0.26);
 
-      svg.selectAll(".val-bar")
-        .data(rawRows)
-        .enter()
-        .append("rect")
-        .attr("x", ml)
-        .attr("y", (d) => y(d.label))
-        .attr("width", (d) => Math.max(2, x(Math.max(0, Math.min(100, d.prob * 100))) - ml))
-        .attr("height", y.bandwidth())
-        .attr("rx", 3)
-        .attr("fill", (d) => (d.key === STATE.probModel ? "#38BDF8" : d.prob >= 0.5 ? "#10B981" : "#F43F5E"));
+        svg.selectAll(".bg-bar")
+          .data(rawRows)
+          .enter()
+          .append("rect")
+          .attr("x", ml)
+          .attr("y", (d) => y(d.label))
+          .attr("width", w - ml - mr)
+          .attr("height", y.bandwidth())
+          .attr("rx", 3)
+          .attr("fill", "rgba(255,255,255,0.04)");
 
-      svg.selectAll(".lbl")
-        .data(rawRows)
-        .enter()
-        .append("text")
-        .attr("x", ml - 6)
-        .attr("y", (d) => y(d.label) + y.bandwidth() / 2 + 4)
-        .attr("text-anchor", "end")
+        svg.selectAll(".val-bar")
+          .data(rawRows)
+          .enter()
+          .append("rect")
+          .attr("x", ml)
+          .attr("y", (d) => y(d.label))
+          .attr("width", (d) => Math.max(2, x(Math.max(0, Math.min(100, d.prob * 100))) - ml))
+          .attr("height", y.bandwidth())
+          .attr("rx", 3)
+          .attr("fill", (d) => (d.key === STATE.probModel ? "#38BDF8" : d.prob >= 0.5 ? "#10B981" : "#F43F5E"));
+
+        svg.selectAll(".lbl")
+          .data(rawRows)
+          .enter()
+          .append("text")
+          .attr("x", ml - 6)
+          .attr("y", (d) => y(d.label) + y.bandwidth() / 2 + 4)
+          .attr("text-anchor", "end")
         .attr("fill", (d) => (d.key === STATE.probModel ? "#7DD3FC" : "#94A3B8"))
         .attr("font-family", "JetBrains Mono, monospace")
         .attr("font-size", "10.5px")
@@ -6125,6 +6166,10 @@
           .attr("font-family", "JetBrains Mono, monospace")
           .attr("font-size", "9.5px")
           .text(`Ask ${Math.round(yesAskCents)}¢`);
+      }
+      };
+      if (!STATE.probModelsRaf) {
+        STATE.probModelsRaf = requestAnimationFrame(drawProbModelsFrame);
       }
     }
 
@@ -6284,12 +6329,13 @@
     function renderEquityD3(points) {
       const container = document.getElementById("equityChartD3");
       if (!container || typeof d3 === "undefined") return;
-      container.innerHTML = "";
       if (!points.length) {
         container.innerHTML = `<div class="h-full flex items-center justify-center text-xs text-slate-500">${esc(tr("Sin historial cerrado en los últimos 30 días.", "No closed history in the last 30 days."))}</div>`;
         return;
       }
+      // Read clientWidth BEFORE mutating innerHTML so Chrome never triggers a synchronous forced reflow
       const w = Math.max(300, container.clientWidth);
+      container.innerHTML = "";
       const h = 228;
       const m = { t: 16, r: 18, b: 26, l: 48 };
       const svg = d3.select(container).append("svg").attr("width", w).attr("height", h);
@@ -6895,13 +6941,24 @@
 
     // ================= LIVE POLLING (DEDUPED) =================
 
-    function syncFixedHudSpacer() {
-      const hud = document.getElementById("stickyTelemetryHud");
+    function applyHudSpacerHeight(rawH) {
       const sp = document.getElementById("stickyHudSpacer");
-      if (!hud || !sp) return;
-      const h = Math.max(76, hud.offsetHeight || 86);
+      if (!sp) return;
+      const h = Math.max(76, Math.round(Number(rawH) || 86));
+      if (Math.abs(h - (STATE.lastHudHeight || 0)) < 1) return;
+      STATE.lastHudHeight = h;
       sp.style.height = h + "px";
       document.documentElement.style.setProperty("--hud-offset", (h + 14) + "px");
+    }
+
+    function syncFixedHudSpacer() {
+      if (STATE.hudSpacerRaf) return;
+      STATE.hudSpacerRaf = requestAnimationFrame(() => {
+        STATE.hudSpacerRaf = 0;
+        const hud = document.getElementById("stickyTelemetryHud");
+        if (!hud) return;
+        applyHudSpacerHeight(hud.offsetHeight || 86);
+      });
     }
 
     function onStickyPosChipClick(seriesTicker, ev) {
@@ -6992,16 +7049,21 @@
       }
 
       if (!positions.length) {
-        STATE.lastOpenPosSig = "";
-        if (stickyStripEl) stickyStripEl.classList.add("hidden");
+        if (STATE.lastOpenPosSig === "__EMPTY__") return;
+        STATE.lastOpenPosSig = "__EMPTY__";
+        if (stickyStripEl && !stickyStripEl.classList.contains("hidden")) {
+          stickyStripEl.classList.add("hidden");
+          syncFixedHudSpacer();
+        }
         if (stickyCardsEl) stickyCardsEl.innerHTML = "";
-        syncFixedHudSpacer();
         box.innerHTML = `<div class="text-slate-500 py-3 text-center">${esc(tr("Sin posiciones abiertas en este momento.", "No open positions right now."))}</div>`;
         return;
       }
 
-      if (stickyStripEl) stickyStripEl.classList.remove("hidden");
-      syncFixedHudSpacer();
+      if (stickyStripEl && stickyStripEl.classList.contains("hidden")) {
+        stickyStripEl.classList.remove("hidden");
+        syncFixedHudSpacer();
+      }
 
       const formatStickyChipLive = (p) => {
         const curBid = resolveCurBid(p);
@@ -7477,7 +7539,28 @@
       syncFixedHudSpacer();
       if (typeof ResizeObserver !== "undefined") {
         const hudEl = document.getElementById("stickyTelemetryHud");
-        if (hudEl) new ResizeObserver(() => syncFixedHudSpacer()).observe(hudEl);
+        if (hudEl) {
+          new ResizeObserver((entries) => {
+            const entry = entries && entries[0];
+            const boxH = entry?.borderBoxSize?.[0]?.blockSize ?? entry?.contentRect?.height;
+            if (boxH && boxH > 0) {
+              if (STATE.hudSpacerRaf) {
+                cancelAnimationFrame(STATE.hudSpacerRaf);
+                STATE.hudSpacerRaf = 0;
+              }
+              requestAnimationFrame(() => applyHudSpacerHeight(boxH));
+            } else {
+              syncFixedHudSpacer();
+            }
+          }).observe(hudEl);
+        }
+        const pmBox = document.getElementById("probModelsD3");
+        if (pmBox) {
+          new ResizeObserver((entries) => {
+            const w = entries?.[0]?.contentRect?.width;
+            if (w && w > 0) STATE.probModelsWidth = w;
+          }).observe(pmBox);
+        }
       }
 
       // Instant zero-cache position sync the millisecond the user returns from Kalshi tab/app or regains Wi-Fi/DNS
