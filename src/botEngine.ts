@@ -90,6 +90,7 @@ import { evaluateMacroCalendar, isCategoryPausedByMacro, type MacroCalendarSnaps
 import { processTelegramUpdatesOnce } from "./telegramAlerts.js";
 import {
   computeDailyStreakRiskMultiplier,
+  computeTwap60sSettlementStatus,
   evaluateBtcLeadLagSignal,
   evaluateMidRoundGammaStrikeGate,
   evaluateRunnerLateHarvest,
@@ -98,6 +99,7 @@ import {
   planSmartMakerFirstEntry,
   type BtcLeadSnapshot,
   type StreakSizerSnapshot,
+  type Twap60sSettlementSnapshot,
 } from "./quantBoosters.js";
 
 export function calcNetClosePnlUsd(
@@ -763,6 +765,8 @@ export interface EndgameRadarItem {
   recommended_usd: number;
   recommended_contracts: number;
   expected_profit_usd: number;
+  book_available_usd?: number;
+  max_book_profit_usd?: number;
   status: "ready" | "warming";
   has_open_position: boolean;
   reason: string;
@@ -791,6 +795,7 @@ export class TradingBot {
   quotesByTicker: Record<string, TickerQuoteSnapshot> = {};
   spotContextBySeries = new Map<string, SpotStrikeContext>();
   spotContextByTicker = new Map<string, SpotStrikeContext>();
+  private twapSamplesByTicker = new Map<string, Array<{ tsMs: number; price: number }>>();
   private marketTargetByTicker = new Map<string, { targetPrice: number | null; yesIsAbove: boolean | null }>();
   openPositions: Record<string, OpenPosition> = {};
   private settledOrClosedTickers = new Map<string, number>();
@@ -2502,6 +2507,8 @@ export class TradingBot {
             recommended_usd: Number(((recCt * effAsk) / 100).toFixed(2)),
             recommended_contracts: recCt,
             expected_profit_usd: estProfit,
+            book_available_usd: Number(((top3Depth * effAsk) / 100).toFixed(2)),
+            max_book_profit_usd: Number(((top3Depth * Math.max(0, netYield)) / 100).toFixed(2)),
             status: isReady ? "ready" : "warming",
             has_open_position: Boolean(this.openPositions[tk]),
             reason: statusReason,
@@ -2615,11 +2622,15 @@ export class TradingBot {
 
     const side = endgameEval.side;
     const askPx = endgameEval.ask;
+    const hasExplicitCustomUsd = customUsd !== undefined && Number.isFinite(customUsd) && customUsd > 0;
     const maxPctUsd = bal !== null && bal > 0 ? Number((bal * 0.15).toFixed(2)) : HARD_MAX_ORDER_USD;
+    const explicitMaxUsd = bal !== null && bal > 0 ? Number((bal * 0.92).toFixed(2)) : HARD_MAX_ORDER_USD;
     const default12PctUsd = bal !== null && bal > 0 ? Number((bal * 0.12).toFixed(2)) : 36;
-    const requestedUsd =
-      customUsd !== undefined && Number.isFinite(customUsd) && customUsd > 0 ? Number(customUsd) : default12PctUsd;
-    const cappedUsd = Math.max(1, Math.min(HARD_MAX_ORDER_USD, maxPctUsd, requestedUsd));
+    const requestedUsd = hasExplicitCustomUsd ? Number(customUsd) : default12PctUsd;
+    const cappedUsd = Math.max(
+      1,
+      Math.min(HARD_MAX_ORDER_USD, hasExplicitCustomUsd ? explicitMaxUsd : maxPctUsd, requestedUsd)
+    );
     const unitWithFeeUsd = (askPx + kalshiTakerFeeCents(askPx) + 0.5) / 100;
     const maxAffordable = bal !== null && bal > 0 ? Math.floor((bal * 0.92) / Math.max(0.02, unitWithFeeUsd)) : 9999;
     const desiredCt = Math.max(1, Math.min(HARD_MAX_CONTRACTS_PER_ORDER, maxAffordable, Math.floor(cappedUsd / (askPx / 100))));
@@ -5256,6 +5267,73 @@ export class TradingBot {
         const oldestKey = this.marketTargetByTicker.keys().next().value;
         if (oldestKey) this.marketTargetByTicker.delete(oldestKey);
       }
+      if (Number.isFinite(ctx.spotPrice) && ctx.spotPrice > 0) {
+        const nowMs = ctx.updatedMs || Date.now();
+        const arr = this.twapSamplesByTicker.get(ticker) || [];
+        if (arr.length === 0 || nowMs - arr[arr.length - 1].tsMs >= 450) {
+          arr.push({ tsMs: nowMs, price: ctx.spotPrice });
+        }
+        const cutoffMs = nowMs - 90_000;
+        while (arr.length > 0 && arr[0].tsMs < cutoffMs) {
+          arr.shift();
+        }
+        this.twapSamplesByTicker.set(ticker, arr);
+        if (this.twapSamplesByTicker.size > 120) {
+          const oldestTk = this.twapSamplesByTicker.keys().next().value;
+          if (oldestTk) this.twapSamplesByTicker.delete(oldestTk);
+        }
+      }
+    }
+  }
+
+  peekCachedShardsSummary(cfg: BotConfig): {
+    has_shards: boolean;
+    shard_0_macro_usd: number;
+    shard_2_crypto_usd: number;
+  } | null {
+    try {
+      const hasKeys =
+        cfg.mode === "live"
+          ? Boolean((cfg.live_api_key_id || cfg.api_key_id) && (cfg.live_private_key_pem || cfg.private_key_pem))
+          : Boolean((cfg.demo_api_key_id || cfg.api_key_id) && (cfg.demo_private_key_pem || cfg.private_key_pem));
+      if (!hasKeys) return null;
+      const client = this.getClient(cfg);
+      const shards = client.lastBalanceDetails?.shards;
+      if (!Array.isArray(shards) || shards.length === 0) return null;
+      const s0 = Number((shards.find((s) => s.exchange_index === 0)?.balance_usd ?? 0).toFixed(2));
+      const s2 = Number((shards.find((s) => s.exchange_index === 2)?.balance_usd ?? 0).toFixed(2));
+      return { has_shards: true, shard_0_macro_usd: s0, shard_2_crypto_usd: s2 };
+    } catch {
+      return null;
+    }
+  }
+
+  getLiveTwap60sSnapshot(cfg: BotConfig, liveAnalysis?: any): Twap60sSettlementSnapshot | null {
+    try {
+      const series = String(cfg.series_ticker || "KXBTC15M").trim().toUpperCase();
+      const sInfo = getKalshi15mSeriesInfo(series);
+      if (sInfo.category !== "crypto") return null;
+      const an = liveAnalysis || this.lastAnalysis;
+      const closeIso = an?.close_time || this.lastMarketData?.close_time || null;
+      const closeMs = closeIso ? parseIsoMs(closeIso) : this.activeMarketCache?.series === series ? this.activeMarketCache.closeMs : null;
+      if (!closeMs) return null;
+      const tk = String(an?.ticker || this.lastMarketData?.ticker || this.activeMarketCache?.market?.ticker || "").trim();
+      const spotCtx = (tk && this.spotContextByTicker.get(tk)) || this.spotContextBySeries.get(series);
+      const currentSpot = Number(an?.price || spotCtx?.spotPrice || 0);
+      const targetPrice = Number(an?.target_price || spotCtx?.targetPrice || 0);
+      const yesIsAbove = an?.yes_is_above !== undefined ? an.yes_is_above : spotCtx?.yesIsAbove ?? true;
+      const samples = tk ? this.twapSamplesByTicker.get(tk) || [] : [];
+      return computeTwap60sSettlementStatus({
+        seriesTicker: series,
+        category: sInfo.category,
+        samples,
+        closeTimeMs: closeMs,
+        currentSpot,
+        targetPrice,
+        yesIsAbove,
+      });
+    } catch {
+      return null;
     }
   }
 

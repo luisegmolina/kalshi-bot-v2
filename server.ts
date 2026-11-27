@@ -73,6 +73,7 @@ import {
 } from "./src/kalshiClient.js";
 import { runPresetsBacktest } from "./src/backtester.js";
 import { ADMIN_PERSONAL_CONFIG_PRESET, MARKET_SPECIALIZED_PROFILES, PRESETS_CFG, PRESET_KEYS } from "./src/presets.js";
+import { isCopilotEndgameOnlyMode } from "./src/quantBoosters.js";
 import {
   detectActivePresetKey,
   extractAdaptivePresetPatch,
@@ -2279,6 +2280,90 @@ app.post("/api/admin/kalshi/rebalance-shards", async (req, res) => {
   }
 });
 
+app.post("/api/kalshi/rebalance-shards", async (req, res) => {
+  const user = getCurrentUser(req);
+  if (!isSubscriptionActive(user)) {
+    res.status(402).json({ ok: false, error: "Suscripción vencida." });
+    return;
+  }
+  const cfg = getConfig(user.id);
+  if (!hasApiKeys(cfg)) {
+    res.status(400).json({ ok: false, error: "Configura primero tus claves API de Kalshi en Ajustes." });
+    return;
+  }
+  try {
+    const rawCryptoPct = Number(req.body?.crypto_pct);
+    const cryptoPct = Number.isFinite(rawCryptoPct) ? Math.max(20, Math.min(80, Math.round(rawCryptoPct))) : 45;
+    const macroPct = 100 - cryptoPct;
+    const b = botManager.getBot(user.id);
+    const client = b.getClient(cfg);
+    await client.getBalance(true);
+    const shards = client.lastBalanceDetails?.shards || [];
+    const s0 = shards.find((s) => s.exchange_index === 0)?.balance_usd ?? 0;
+    const s2 = shards.find((s) => s.exchange_index === 2)?.balance_usd ?? 0;
+    const total = s0 + s2;
+    if (total < 4) {
+      res.status(400).json({ ok: false, error: `Saldo combinado en Shards #0 y #2 insuficiente ($${total.toFixed(2)}).` });
+      return;
+    }
+    const targetS0 = (total * macroPct) / 100;
+    const deltaS0 = s0 - targetS0;
+    const diffUsd = Number(Math.abs(deltaS0).toFixed(2));
+    if (diffUsd < 1.5) {
+      await client.setTargetShardAllocation([
+        { exchange_index: 0, percent: macroPct },
+        { exchange_index: 2, percent: cryptoPct },
+      ]);
+      res.json({
+        ok: true,
+        message: `Shards ya equilibrados (${macroPct}% Macro #0: $${s0.toFixed(2)} · ${cryptoPct}% Cripto #2: $${s2.toFixed(2)}).`,
+        shards_summary: b.peekCachedShardsSummary(cfg),
+      });
+      return;
+    }
+    const sourceIdx = deltaS0 > 0 ? 0 : 2;
+    const destIdx = sourceIdx === 0 ? 2 : 0;
+    const tx = await client.transferBetweenShards(sourceIdx, destIdx, diffUsd);
+    const alloc = await client.setTargetShardAllocation([
+      { exchange_index: 0, percent: macroPct },
+      { exchange_index: 2, percent: cryptoPct },
+    ]);
+    if (tx.ok) {
+      b.lastBalance = client.lastBalanceDetails?.balance_usd ?? b.lastBalance;
+      recordAudit(
+        user.id,
+        user.email,
+        "KALSHI_SHARD_REBALANCE",
+        `S#${sourceIdx}->S#${destIdx}`,
+        `$${tx.transferred_usd.toFixed(2)} transferidos (${macroPct}/${cryptoPct})`,
+        clientIp(req)
+      );
+      const summary = b.peekCachedShardsSummary(cfg);
+      res.json({
+        ok: true,
+        transferred_usd: tx.transferred_usd,
+        shards_summary: summary,
+        message: `Shards equilibrados ${macroPct}%/#0 · ${cryptoPct}%/#2: Macro #0 $${(summary?.shard_0_macro_usd ?? s0).toFixed(2)} · Cripto #2 $${(summary?.shard_2_crypto_usd ?? s2).toFixed(2)}.`,
+      });
+      return;
+    }
+    if (alloc.ok) {
+      res.json({
+        ok: true,
+        shards_summary: b.peekCachedShardsSummary(cfg),
+        message: `Auto-rebalanceo ${macroPct}% Macro #0 / ${cryptoPct}% Cripto #2 activado en Kalshi.`,
+      });
+      return;
+    }
+    res.status(400).json({
+      ok: false,
+      error: `Tu API Key rechazó la transferencia interna (Macro #0: $${s0.toFixed(2)} · Cripto #2: $${s2.toFixed(2)}). Verifica permisos de transferencia en Kalshi.`,
+    });
+  } catch (e: any) {
+    res.status(400).json({ ok: false, error: formatKalshiErrorMessage(e) });
+  }
+});
+
 app.get("/api/admin/gemini/quota", (req, res) => {
   requireAdmin(req);
   res.json({
@@ -2942,6 +3027,9 @@ app.get("/api/live", async (req, res) => {
     macro_calendar: macroCalendar,
     streak_sizer: streakSizer,
     btc_lead: b.lastBtcLeadSnapshot,
+    shards_summary: b.peekCachedShardsSummary(cfg),
+    twap_60s: b.getLiveTwap60sSnapshot(cfg, liveAnalysis),
+    quick_op_mode: b.closeOnly ? "close_only" : isCopilotEndgameOnlyMode(cfg) ? "copilot_endgame" : "autonomous",
     blocked_hours_by_series: cfg.blocked_hours_by_series || {},
     telegram_configured: Boolean(
       (cfg.telegram_bot_token || (uid === 1 ? process.env.TELEGRAM_BOT_TOKEN : "")) &&
@@ -3677,6 +3765,59 @@ app.post("/api/config/scale-out-toggle", (req, res) => {
     user.id
   );
   res.json({ ok: true, scale_out_50_enabled: nextVal });
+});
+
+app.post("/api/bot/quick-mode", (req, res) => {
+  const user = getCurrentUser(req);
+  const opMode = String(req.body?.op_mode || "").trim().toLowerCase();
+  if (opMode !== "autonomous" && opMode !== "copilot_endgame" && opMode !== "close_only") {
+    res.status(400).json({ ok: false, error: "Modo rápido inválido." });
+    return;
+  }
+  const b = botManager.getBot(user.id);
+  const cur = getConfig(user.id);
+  let labelEs = "";
+  if (opMode === "close_only") {
+    b.closeOnly = true;
+    b.pauseReason = "Modo Solo Cerrar activo (manual).";
+    labelEs = "⏸ Modo Solo Cerrar activo (sin nuevas entradas; salidas protegidas).";
+  } else if (opMode === "copilot_endgame") {
+    b.closeOnly = false;
+    b.pauseReason = "";
+    saveConfig(
+      {
+        strategy_mode: "copilot_endgame",
+        copilot_endgame_only: 1,
+        auto_endgame_harvest: 1,
+      },
+      user.id
+    );
+    b.lastAnalysis = null;
+    labelEs = "🛡️ Modo Copiloto Manual + Endgame Élite 1:30 activado (0 entradas Mid-Round autónomas).";
+  } else {
+    b.closeOnly = false;
+    b.pauseReason = "";
+    const nextStrat = cur.strategy_mode === "copilot_endgame" || cur.strategy_mode === "copilot_manual" ? "ai_quant_hybrid" : cur.strategy_mode;
+    saveConfig(
+      {
+        strategy_mode: nextStrat,
+        copilot_endgame_only: 0,
+        midround_gamma_shield_enabled: 1,
+      },
+      user.id
+    );
+    b.lastAnalysis = null;
+    labelEs = `🤖 Modo Autónomo Blindado activado (${nextStrat} · Mid-Round ≥${cur.midround_min_minutes ?? 5.5}m & ≥${cur.midround_min_strike_atr ?? 0.35}× ATR + Endgame 1:30).`;
+  }
+  logEvent("INFO", labelEs, user.id);
+  const updatedCfg = getConfig(user.id);
+  res.json({
+    ok: true,
+    quick_op_mode: opMode,
+    close_only: b.closeOnly,
+    message: labelEs,
+    config: sanitizeConfigForClient(updatedCfg),
+  });
 });
 
 app.post("/api/endgame/snipe", async (req, res) => {

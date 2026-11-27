@@ -2216,6 +2216,94 @@ test("v2.165 Option B: 'Copiloto Manual + Endgame Élite 1:30' blocks all autono
   assert.equal(botCop.openPositions["KXAUDUSD15M-26NOV271800-30"]?.is_endgame, true);
 });
 
+test("v2.166 Web Suite: 3-Bucket Origin Attribution + $2,000 Scale Meter, 60s TWAP Settlement Meter, Shards HUD & Custom Endgame Snipe", async () => {
+  const { buildAnalyticsSummary, classifyEntryOriginBucket } = await import("./analytics.js");
+  const { computeTwap60sSettlementStatus } = await import("./quantBoosters.js");
+
+  // 1) Origin classification & proportional attribution across Manual, Endgame 1:30, and Mid-Round
+  assert.equal(classifyEntryOriginBucket("COMPRA MANUAL 50x YES @ 48¢"), "manual");
+  assert.equal(classifyEntryOriginBucket("RADAR CIERRE SEGURO 1:30 [1-CLIC] -> YES @ 92¢"), "manual");
+  assert.equal(classifyEntryOriginBucket("CIERRE SEGURO BLOQUE 15M -> YES @ 91¢ -> 100¢"), "bot_endgame");
+  assert.equal(classifyEntryOriginBucket("IA + QUANT [ENSEMBLE] -> NO @ 46¢"), "bot_midround");
+
+  const nowIso = new Date().toISOString();
+  const sampleTrades: any[] = [
+    // Pure manual win: +$20
+    { id: 1, user_id: 1, created_at: nowIso, mode: "live", ticker: "KXBTC15M-R1", side: "yes", contracts: 50, price_cents: 45, cost_usd: 22.5, client_order_id: "c1", reason: "COMPRA MANUAL", status: "filled", pnl_usd: 0 },
+    { id: 2, user_id: 1, created_at: nowIso, mode: "live", ticker: "KXBTC15M-R1", side: "yes (TP MAKER)", contracts: 50, price_cents: 86, cost_usd: 0, client_order_id: "c2", reason: "TP Maker PnL +20.00 USD", status: "filled", pnl_usd: 20.0 },
+    // Mixed round (25% bot_endgame 25ct + 75% manual 75ct): +$12 total -> +$3 endgame / +$9 manual
+    { id: 3, user_id: 1, created_at: nowIso, mode: "live", ticker: "KXAUDUSD15M-R2", side: "yes", contracts: 25, price_cents: 91, cost_usd: 22.75, client_order_id: "c3", reason: "CIERRE SEGURO BLOQUE 15M", status: "filled", pnl_usd: 0 },
+    { id: 4, user_id: 1, created_at: nowIso, mode: "live", ticker: "KXAUDUSD15M-R2", side: "yes", contracts: 75, price_cents: 92, cost_usd: 69.0, client_order_id: "c4", reason: "SINCRONIZADO KALSHI", status: "filled", pnl_usd: 0 },
+    { id: 5, user_id: 1, created_at: nowIso, mode: "live", ticker: "KXAUDUSD15M-R2", side: "yes (SETTLE WIN)", contracts: 100, price_cents: 100, cost_usd: 0, client_order_id: "c5", reason: "Liquidación 100¢", status: "settled", pnl_usd: 12.0 },
+    // Mid-round loss: -$8
+    { id: 6, user_id: 1, created_at: nowIso, mode: "live", ticker: "KXETH15M-R3", side: "no", contracts: 30, price_cents: 48, cost_usd: 14.4, client_order_id: "c6", reason: "IA + QUANT HÍBRIDO", status: "filled", pnl_usd: 0 },
+    { id: 7, user_id: 1, created_at: nowIso, mode: "live", ticker: "KXETH15M-R3", side: "no (SL)", contracts: 30, price_cents: 21, cost_usd: 0, client_order_id: "c7", reason: "Stop Loss", status: "filled", pnl_usd: -8.0 },
+  ];
+  const summary = buildAnalyticsSummary(sampleTrades, "live", 1, new Date());
+  const bManual = summary.origin_attribution.find((b) => b.key === "manual")!;
+  const bEndgame = summary.origin_attribution.find((b) => b.key === "bot_endgame")!;
+  const bMid = summary.origin_attribution.find((b) => b.key === "bot_midround")!;
+  assert.equal(bManual.pnl_usd, 29.0);
+  assert.equal(bEndgame.pnl_usd, 3.0);
+  assert.equal(bMid.pnl_usd, -8.0);
+  assert.equal(summary.scale_readiness.ready_for_scale, false);
+
+  // Verify scale_readiness turns TRUE once >=40 autonomous rounds achieve PF >= 1.35 and net profit > 0
+  const fortyEndgameTrades: any[] = [];
+  for (let i = 0; i < 42; i++) {
+    const tk = `KXEURUSD15M-E${i}`;
+    fortyEndgameTrades.push(
+      { id: 100 + i * 2, user_id: 1, created_at: nowIso, mode: "live", ticker: tk, side: "yes", contracts: 40, price_cents: 92, cost_usd: 36.8, client_order_id: `e${i}`, reason: "CIERRE SEGURO BLOQUE 15M", status: "filled", pnl_usd: 0 },
+      { id: 101 + i * 2, user_id: 1, created_at: nowIso, mode: "live", ticker: tk, side: "yes (SETTLE WIN)", contracts: 40, price_cents: 100, cost_usd: 0, client_order_id: `es${i}`, reason: "Liquidación", status: "settled", pnl_usd: 2.95 }
+    );
+  }
+  const validatedSummary = buildAnalyticsSummary(fortyEndgameTrades, "live", 1, new Date());
+  assert.equal(validatedSummary.scale_readiness.autonomous_rounds, 42);
+  assert.equal(validatedSummary.scale_readiness.ready_for_scale, true);
+  assert.equal(validatedSummary.scale_readiness.progress_pct, 100);
+
+  // 2) 60s TWAP Settlement Meter math in final minute of Crypto 15m
+  const nowMs = 1_800_000_040_000;
+  const closeMs = nowMs + 20_000; // 20s remaining -> 40s (67%) already locked in!
+  const twapSamples = Array.from({ length: 20 }, (_, idx) => ({
+    tsMs: closeMs - 60_000 + idx * 2_000,
+    price: 90_820,
+  }));
+  const twap = computeTwap60sSettlementStatus({
+    seriesTicker: "KXBTC15M",
+    category: "crypto",
+    samples: twapSamples,
+    closeTimeMs: closeMs,
+    currentSpot: 90_820,
+    targetPrice: 90_780,
+    yesIsAbove: true,
+    nowMs,
+  });
+  assert.ok(twap && twap.active);
+  assert.equal(twap!.twap_price, 90_820);
+  assert.equal(twap!.winning_side, "yes");
+  assert.equal(twap!.locked_pct, 67);
+  // (60 * 90780 - 40 * 90820) / 20 = 90700 -> requires -$120 (-0.132%) instant drop to flip!
+  assert.equal(twap!.spot_needed_to_flip, 90_700);
+  assert.equal(twap!.locked_safe, true);
+
+  // Non-crypto or >62s remaining returns null
+  assert.equal(
+    computeTwap60sSettlementStatus({
+      seriesTicker: "KXAUDUSD15M",
+      category: "forex",
+      samples: twapSamples,
+      closeTimeMs: closeMs,
+      currentSpot: 0.652,
+      targetPrice: 0.651,
+      yesIsAbove: true,
+      nowMs,
+    }),
+    null
+  );
+});
+
+
 
 
 

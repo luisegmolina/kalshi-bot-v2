@@ -51,6 +51,35 @@ export interface SeriesHourHeatmapRow {
   hours: SeriesHourHeatmapCell[];
 }
 
+export type OriginBucketKey = "manual" | "bot_endgame" | "bot_midround";
+
+export interface OriginBucketMetrics {
+  key: OriginBucketKey;
+  label_es: string;
+  rounds: number;
+  wins: number;
+  losses: number;
+  win_rate: number;
+  profit_factor: number;
+  pnl_usd: number;
+  today_pnl_usd: number;
+}
+
+export interface CapitalScaleReadiness {
+  autonomous_rounds: number;
+  target_rounds: number;
+  autonomous_wins: number;
+  autonomous_losses: number;
+  autonomous_win_rate: number;
+  autonomous_profit_factor: number;
+  target_profit_factor: number;
+  autonomous_pnl_usd: number;
+  autonomous_today_pnl_usd: number;
+  ready_for_scale: boolean;
+  progress_pct: number;
+  verdict_es: string;
+}
+
 export interface AnalyticsSummary {
   closed_trades: number;
   wins: number;
@@ -66,6 +95,8 @@ export interface AnalyticsSummary {
   by_hour: Array<{ hour: string; trades: number; wins: number; pnl: number }>;
   heatmap_series_hour: SeriesHourHeatmapRow[];
   calibration: EmpiricalCalibrationSummary;
+  origin_attribution: OriginBucketMetrics[];
+  scale_readiness: CapitalScaleReadiness;
 }
 
 const analyticsTzFormatters = new Map<string, Intl.DateTimeFormat>();
@@ -145,6 +176,197 @@ export function classifyStrategyLabel(reasonTxt: string): string {
   if (txt.includes("TENDENCIA")) return "Auto Tendencia";
   if (txt.includes("SOBREVENTA") || txt.includes("SOBRECOMPRA")) return "Auto Reversión";
   return "Otro";
+}
+
+export function classifyEntryOriginBucket(reasonTxt: string): OriginBucketKey {
+  const txt = String(reasonTxt || "").toUpperCase();
+  if (
+    txt.includes("[1-CLIC]") ||
+    txt.includes("MANUAL") ||
+    txt.includes("COPILOTO") ||
+    txt.includes("SINCRONIZADO KALSHI") ||
+    txt.includes("ORDEN EN LIBRO")
+  ) {
+    return "manual";
+  }
+  if (txt.includes("CIERRE SEGURO BLOQUE") || txt.includes("ENDGAME")) {
+    return "bot_endgame";
+  }
+  return "bot_midround";
+}
+
+function buildOriginAttributionAndReadiness(
+  entryRows: TradeRecord[],
+  closedRows: TradeRecord[],
+  todayKey: string
+): { origin_attribution: OriginBucketMetrics[]; scale_readiness: CapitalScaleReadiness } {
+  const entryContractsByTicker = new Map<string, Record<OriginBucketKey, number>>();
+  for (const er of entryRows) {
+    const tk = String(er.ticker || "").trim();
+    if (!tk) continue;
+    const bucket = classifyEntryOriginBucket(er.reason);
+    const cts = Math.max(1, Number(er.contracts || 1));
+    const cur = entryContractsByTicker.get(tk) || { manual: 0, bot_endgame: 0, bot_midround: 0 };
+    cur[bucket] += cts;
+    entryContractsByTicker.set(tk, cur);
+  }
+
+  // Group closed PnL by 15m ticker round so multi-leg exits (50% TP + 50% Runner) count as 1 logical round
+  const closedByTicker = new Map<string, { pnl: number; todayPnl: number; fallbackBucket: OriginBucketKey }>();
+  for (const r of closedRows) {
+    const tk = String(r.ticker || "").trim();
+    if (!tk) continue;
+    const p = extractTradePnlUsd(r);
+    const dtMs = Date.parse(r.created_at || "");
+    const rDay = Number.isFinite(dtMs) ? getAnalyticsLocalDateInfo(new Date(dtMs)).dayKey : todayKey;
+    const prev = closedByTicker.get(tk) || {
+      pnl: 0,
+      todayPnl: 0,
+      fallbackBucket: classifyEntryOriginBucket(r.reason),
+    };
+    prev.pnl = Number((prev.pnl + p).toFixed(4));
+    if (rDay === todayKey) {
+      prev.todayPnl = Number((prev.todayPnl + p).toFixed(4));
+    }
+    closedByTicker.set(tk, prev);
+  }
+
+  const acc: Record<
+    OriginBucketKey,
+    { label_es: string; rounds: number; wins: number; losses: number; grossWin: number; grossLoss: number; pnl: number; todayPnl: number }
+  > = {
+    manual: {
+      label_es: "🖐️ Abiertas por Ti (Manual + Copiloto)",
+      rounds: 0,
+      wins: 0,
+      losses: 0,
+      grossWin: 0,
+      grossLoss: 0,
+      pnl: 0,
+      todayPnl: 0,
+    },
+    bot_endgame: {
+      label_es: "🎯 Bot Autónomo · Endgame 1:30",
+      rounds: 0,
+      wins: 0,
+      losses: 0,
+      grossWin: 0,
+      grossLoss: 0,
+      pnl: 0,
+      todayPnl: 0,
+    },
+    bot_midround: {
+      label_es: "🤖 Bot Autónomo · Mid-Round",
+      rounds: 0,
+      wins: 0,
+      losses: 0,
+      grossWin: 0,
+      grossLoss: 0,
+      pnl: 0,
+      todayPnl: 0,
+    },
+  };
+
+  for (const [tk, round] of closedByTicker.entries()) {
+    const ctsMap = entryContractsByTicker.get(tk);
+    const totalEntryCts = ctsMap ? ctsMap.manual + ctsMap.bot_endgame + ctsMap.bot_midround : 0;
+    const shares: Array<[OriginBucketKey, number]> =
+      ctsMap && totalEntryCts > 0
+        ? (["manual", "bot_endgame", "bot_midround"] as OriginBucketKey[])
+            .filter((k) => ctsMap[k] > 0)
+            .map((k) => [k, ctsMap[k] / totalEntryCts])
+        : [[round.fallbackBucket, 1]];
+
+    // Primary bucket gets the round win/loss count; PnL is split proportionally across participating origins
+    let primaryKey: OriginBucketKey = shares[0][0];
+    let bestShare = -1;
+    for (const [k, sh] of shares) {
+      if (sh > bestShare) {
+        bestShare = sh;
+        primaryKey = k;
+      }
+      const partPnl = round.pnl * sh;
+      const partToday = round.todayPnl * sh;
+      acc[k].pnl += partPnl;
+      acc[k].todayPnl += partToday;
+      if (partPnl > 0.005) acc[k].grossWin += partPnl;
+      else if (partPnl < -0.005) acc[k].grossLoss += Math.abs(partPnl);
+    }
+    acc[primaryKey].rounds += 1;
+    if (round.pnl > 0.005) acc[primaryKey].wins += 1;
+    else if (round.pnl < -0.005) acc[primaryKey].losses += 1;
+  }
+
+  const keysOrder: OriginBucketKey[] = ["manual", "bot_endgame", "bot_midround"];
+  const origin_attribution: OriginBucketMetrics[] = keysOrder.map((k) => {
+    const b = acc[k];
+    const decided = b.wins + b.losses;
+    const wr = decided > 0 ? Number(((b.wins / decided) * 100).toFixed(1)) : 0;
+    const pf =
+      b.grossLoss > 0
+        ? Number((b.grossWin / b.grossLoss).toFixed(2))
+        : b.grossWin > 0
+        ? 99.0
+        : 0;
+    return {
+      key: k,
+      label_es: b.label_es,
+      rounds: b.rounds,
+      wins: b.wins,
+      losses: b.losses,
+      win_rate: wr,
+      profit_factor: pf,
+      pnl_usd: Number(b.pnl.toFixed(2)),
+      today_pnl_usd: Number(b.todayPnl.toFixed(2)),
+    };
+  });
+
+  const autoRounds = acc.bot_endgame.rounds + acc.bot_midround.rounds;
+  const autoWins = acc.bot_endgame.wins + acc.bot_midround.wins;
+  const autoLosses = acc.bot_endgame.losses + acc.bot_midround.losses;
+  const autoDecided = autoWins + autoLosses;
+  const autoWr = autoDecided > 0 ? Number(((autoWins / autoDecided) * 100).toFixed(1)) : 0;
+  const autoGw = acc.bot_endgame.grossWin + acc.bot_midround.grossWin;
+  const autoGl = acc.bot_endgame.grossLoss + acc.bot_midround.grossLoss;
+  const autoPf = autoGl > 0 ? Number((autoGw / autoGl).toFixed(2)) : autoGw > 0 ? 99.0 : 0;
+  const autoPnl = Number((acc.bot_endgame.pnl + acc.bot_midround.pnl).toFixed(2));
+  const autoTodayPnl = Number((acc.bot_endgame.todayPnl + acc.bot_midround.todayPnl).toFixed(2));
+
+  const targetRounds = 40;
+  const targetPf = 1.35;
+  const ready = autoRounds >= targetRounds && autoPnl > 0 && autoPf >= targetPf;
+  const samplePct = Math.min(100, Math.round((autoRounds / targetRounds) * 100));
+  const pfPct = autoPf >= targetPf ? 100 : Math.min(99, Math.max(0, Math.round((autoPf / targetPf) * 100)));
+  const progressPct = ready ? 100 : Math.min(99, Math.round(samplePct * 0.65 + (autoPnl > 0 ? pfPct * 0.35 : 0)));
+
+  let verdictEs = "";
+  if (ready) {
+    verdictEs = `✅ VALIDADO PARA ESCALAR CAPITAL: ${autoRounds}/${targetRounds} rondas autónomas con PF ${autoPf >= 50 ? "∞" : autoPf.toFixed(2)} (≥ ${targetPf}) y PnL neto +$${autoPnl.toFixed(2)}.`;
+  } else if (autoRounds < targetRounds && autoPnl > 0 && autoPf >= targetPf) {
+    verdictEs = `🟡 EN BUEN CAMINO: PnL autónomo positivo (+$${autoPnl.toFixed(2)} · PF ${autoPf >= 50 ? "∞" : autoPf.toFixed(2)}), faltan ${targetRounds - autoRounds} rondas para completar la muestra (${autoRounds}/${targetRounds}).`;
+  } else if (acc.bot_endgame.pnl > 0 && acc.bot_midround.pnl < 0) {
+    verdictEs = `🛡️ USA MODO COPILOTO + ENDGAME 1:30: Endgame autónomo gana (+$${acc.bot_endgame.pnl.toFixed(2)}), mientras Mid-Round resta ($${acc.bot_midround.pnl.toFixed(2)}). Valida 3–5 días antes de inyectar $2,000.`;
+  } else {
+    verdictEs = `⏳ EN FASE DE VALIDACIÓN ($361): acumula ≥ ${targetRounds} rondas autónomas con PF ≥ ${targetPf} y PnL positivo antes de inyectar $2,000 USD.`;
+  }
+
+  return {
+    origin_attribution,
+    scale_readiness: {
+      autonomous_rounds: autoRounds,
+      target_rounds: targetRounds,
+      autonomous_wins: autoWins,
+      autonomous_losses: autoLosses,
+      autonomous_win_rate: autoWr,
+      autonomous_profit_factor: autoPf,
+      target_profit_factor: targetPf,
+      autonomous_pnl_usd: autoPnl,
+      autonomous_today_pnl_usd: autoTodayPnl,
+      ready_for_scale: ready,
+      progress_pct: progressPct,
+      verdict_es: verdictEs,
+    },
+  };
 }
 
 function inferActualYesOutcome(closedRowsForTicker: TradeRecord[]): 0 | 1 | null {
@@ -473,6 +695,7 @@ export function buildAnalyticsSummary(
         : 0;
 
   const calibration = computeEmpiricalCalibration(entryRows, rows);
+  const { origin_attribution, scale_readiness } = buildOriginAttributionAndReadiness(entryRows, rows, todayKey);
 
   return {
     closed_trades: rows.length,
@@ -489,5 +712,7 @@ export function buildAnalyticsSummary(
     by_hour: Object.values(byHour).sort((a, b) => a.hour.localeCompare(b.hour)),
     heatmap_series_hour: heatmapSeriesHour,
     calibration,
+    origin_attribution,
+    scale_readiness,
   };
 }

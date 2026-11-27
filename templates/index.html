@@ -350,22 +350,27 @@
             <!-- Language Switcher ES / EN -->
             <button type="button" id="btnLangToggle" onclick="toggleAppLang()" class="px-2 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.12] font-mono text-[10px] sm:text-[11px] font-bold text-sky-300 transition-colors cursor-pointer shrink-0" title="Cambiar idioma / Switch language">EN</button>
 
-            <!-- Available Balance (Always Visible on PC & Mobile) -->
+            <!-- Available Balance + Live Shards (#2 Crypto / #0 Macro) + 1-Click 45/55 Rebalance -->
             <div class="text-right border-l border-white/[0.08] pl-2 sm:pl-3 shrink-0">
-              <div class="text-[9px] sm:text-[10px] font-mono uppercase tracking-wider text-slate-500 leading-none">Saldo</div>
+              <div class="flex items-center justify-end gap-1.5 leading-none">
+                <span class="text-[9px] sm:text-[10px] font-mono uppercase tracking-wider text-slate-500">Saldo</span>
+                <button type="button" id="btnQuickRebalanceShards" onclick="rebalanceShardsQuick(this)" class="px-1.5 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/40 font-mono text-[9px] font-bold text-amber-200 cursor-pointer transition-colors" title="Equilibrar Shards Kalshi en 1 clic (45% Cripto #2 / 55% Macro #0)">⚖️ 45/55</button>
+              </div>
               <div id="hdrBalance" class="font-mono text-xs sm:text-sm font-extrabold text-white tabular-nums leading-tight mt-0.5 whitespace-nowrap">
                 {% if balance != none %}${{ "%.2f" | format(balance) }}{% else %}--{% endif %}
               </div>
+              <div id="hdrShardsText" class="hidden sm:block font-mono text-[9px] text-slate-400 tabular-nums leading-none mt-0.5 whitespace-nowrap" title="Reparto actual de efectivo en Kalshi entre Shard #2 (Cripto: BTC/ETH) y Shard #0 (Macro: FX, Índices, Materias, Tasas)"></div>
             </div>
           </div>
         </div>
 
-        <!-- Tier 2: Always-Visible Live Strip (Spot vs Target + Live Open Position & Real-Time uPnL + Strategy/Latency) -->
+        <!-- Tier 2: Always-Visible Live Strip (Spot vs Target + 60s TWAP Settlement + Open Pos uPnL + 1-Click Quick Mode Switcher) -->
         <div class="px-2.5 sm:px-4 lg:px-6 py-1 bg-[#050811]/95 border-t border-white/[0.06] flex items-center justify-between gap-3 overflow-x-auto text-[11px] font-mono tabular-nums">
-          <div class="flex items-center gap-2.5 sm:gap-4 shrink-0">
+          <div class="flex items-center gap-2.5 sm:gap-3.5 shrink-0">
             <span class="text-slate-400">Spot <strong id="hdrSpot" class="text-white">--</strong></span>
             <span class="text-slate-400">Target <strong id="hdrStrike" class="text-emerald-300">--</strong></span>
             <span id="hdrStrikeDelta" class="hidden text-[10px] font-bold px-1.5 py-0.5 rounded border"></span>
+            <span id="hdrTwap60sPill" class="hidden text-[10px] font-extrabold px-2 py-0.5 rounded border whitespace-nowrap"></span>
             <button type="button" id="hdrOpenPosPill" onclick="jumpToOpenPositions()" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded border bg-white/[0.03] hover:bg-white/[0.07] border-white/[0.09] cursor-pointer transition-colors" title="Posiciones abiertas y PnL flotante en tiempo real">
               <span class="text-slate-400">Pos:</span>
               <strong id="hdrStickyPosCount" class="text-white">{{ open_positions | length }}</strong>
@@ -374,8 +379,14 @@
             </button>
           </div>
 
-          <div class="hidden md:flex items-center gap-3 shrink-0 text-slate-400">
-            <span id="hdrActiveStrat" class="text-sky-300 truncate max-w-[180px]">{{ cfg.strategy_mode }}</span>
+          <div class="flex items-center gap-2.5 shrink-0 text-slate-400">
+            <!-- v2.166 Upgrade #4: 1-Click Quick Operational Mode Switcher (Auto A vs Copiloto+1:30 B vs Solo Cerrar) -->
+            <div id="hdrQuickModeGroup" class="inline-flex items-center rounded-md bg-[#0B1120] border border-white/10 p-0.5 text-[10px] font-bold">
+              <button type="button" data-qmode="autonomous" onclick="setQuickOpMode('autonomous', this)" class="qmode-btn px-2 py-0.5 rounded cursor-pointer transition-colors text-slate-400 hover:text-white" title="Opción A: Bot Autónomo Blindado (Mid-Round ≥5.5m & ≥0.35× ATR + Endgame 1:30)">🤖 Auto A</button>
+              <button type="button" data-qmode="copilot_endgame" onclick="setQuickOpMode('copilot_endgame', this)" class="qmode-btn px-2 py-0.5 rounded cursor-pointer transition-colors text-slate-400 hover:text-white" title="Opción B: Cero Mid-Round autónomos — solo Copiloto Manual + caza automática Endgame Élite 1:30">🛡️ Copiloto+1:30</button>
+              <button type="button" data-qmode="close_only" onclick="setQuickOpMode('close_only', this)" class="qmode-btn px-2 py-0.5 rounded cursor-pointer transition-colors text-slate-400 hover:text-white" title="Solo Cerrar: pausa nuevas compras automáticas y sigue gestionando salidas">⏸ Cerrar</button>
+            </div>
+            <span id="hdrActiveStrat" class="hidden xl:inline text-sky-300 truncate max-w-[175px]">{{ cfg.strategy_mode }}</span>
             <button type="button" id="hdrCapitalPill" onclick="switchView('strategies')" class="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-[10px] font-bold cursor-pointer truncate max-w-[200px]" title="Escala de Capital USD activa (clic para ajustar)">
               {{ cfg.order_size_pct or 4 }}% Saldo · Máx ${{ cfg.max_order_usd | round | int if cfg.max_order_usd else 5000 }}
             </button>
@@ -436,7 +447,7 @@
       </div>
 
       <!-- MAIN CONTENT AREA (pb-24 on mobile leaves full room above thumb-friendly bottom nav) -->
-      <main class="flex-1 p-4 pb-24 lg:p-6 lg:pb-6 max-w-[1600px] w-full mx-auto">
+      <main class="flex-1 p-4 pb-24 lg:p-6 lg:pb-6 max-w-[1920px] w-full mx-auto">
 
         <!-- ========================================================== -->
         <!-- VIEW 1: CENTRO DE MANDO                                    -->
@@ -543,7 +554,7 @@
               </div>
 
               <div class="relative bg-[#0B101C]">
-                <div id="tvChartContainer" class="w-full h-[340px]"></div>
+                <div id="tvChartContainer" class="w-full h-[340px] 2xl:h-[410px]"></div>
                 <div class="px-4 py-1.5 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
                   <div class="flex flex-wrap items-center gap-3">
                     <span><span class="inline-block w-2 h-0.5 bg-sky-400 align-middle mr-1"></span>EMA5</span>
@@ -1355,6 +1366,31 @@
               <button type="button" onclick="copyAllLogsClipboard(this)" class="px-3 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-slate-200 font-semibold text-xs cursor-pointer">
                 Copiar Bitácora
               </button>
+            </div>
+          </div>
+
+          <!-- v2.166 Upgrade #1: 3-Bucket Origin Attribution (Manual vs Endgame 1:30 vs Mid-Round) + $2,000 Scale Readiness Meter -->
+          <div id="originAttributionPanel" class="panel p-4 space-y-3.5 border-amber-400/30 bg-gradient-to-r from-[#0B1220] via-[#0B151E] to-[#10121E]">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
+              <div>
+                <h3 class="text-sm font-bold text-white">⚖️ Radiografía Real por Origen de Entrada &amp; Semáforo de Escalado (+\$2,000 USD)</h3>
+                <p class="text-[11px] text-slate-400">Separa al centavo cuánto ganaron tus compras manuales asistidas frente al motor autónomo <code class="text-amber-300">Endgame 1:30</code> y al motor <code class="text-sky-300">Mid-Round</code>.</p>
+              </div>
+              <span id="scaleReadyBadge" class="px-2.5 py-1 rounded-md bg-amber-500/15 border border-amber-400/40 font-mono text-[11px] font-extrabold text-amber-200">Evaluando muestra...</span>
+            </div>
+
+            <div id="originBucketsGrid" class="grid grid-cols-1 md:grid-cols-3 gap-3 font-mono text-xs">
+              <div class="rounded-lg bg-[#070B14] border border-white/[0.07] p-3 text-slate-400">Cargando atribución...</div>
+            </div>
+
+            <div class="rounded-lg bg-[#070B14] border border-white/[0.07] p-3 space-y-2">
+              <div class="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] tabular-nums">
+                <span id="scaleReadyVerdict" class="text-slate-200 font-semibold">Meta de validación: ≥ 40 rondas autónomas con Profit Factor ≥ 1.35 y PnL neto positivo.</span>
+                <span id="scaleReadyMetrics" class="text-amber-300 font-bold">0/40 rondas · PF 0.00</span>
+              </div>
+              <div class="h-2 rounded-full bg-white/[0.07] overflow-hidden">
+                <div id="scaleReadyBar" class="h-full bg-amber-400 transition-all duration-500" style="width: 0%"></div>
+              </div>
             </div>
           </div>
 
@@ -5118,16 +5154,160 @@
       } catch {}
     }
 
-    async function snipeEndgameNow(ticker, btn) {
+    function playProfitCashChime() {
+      if (!STATE.endgameSoundEnabled) return;
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!window.__kalshiAudioCtx) window.__kalshiAudioCtx = new AudioCtx();
+        const ctx = window.__kalshiAudioCtx;
+        if (ctx.state === "suspended") ctx.resume().catch(() => {});
+        const now = ctx.currentTime;
+        const notes = [1046.5, 1318.51, 1567.98, 2093.0];
+        notes.forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(freq, now + idx * 0.075);
+          gain.gain.setValueAtTime(0.001, now + idx * 0.075);
+          gain.gain.exponentialRampToValueAtTime(0.13, now + idx * 0.075 + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.075 + 0.24);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + idx * 0.075);
+          osc.stop(now + idx * 0.075 + 0.26);
+        });
+      } catch {}
+    }
+
+    async function rebalanceShardsQuick(btn) {
+      const orig = btn ? btn.textContent : "";
       if (btn) {
         btn.disabled = true;
-        btn.textContent = tr("Disparando IOC...", "Firing IOC...");
+        btn.textContent = "⚖️...";
       }
       try {
+        const r = await fetch("/api/kalshi/rebalance-shards", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ crypto_pct: 45 }),
+        });
+        const j = await r.json();
+        if (j.ok) {
+          if (j.shards_summary) renderShardsHud(j.shards_summary);
+          showToast("✓ " + (j.message || tr("Shards equilibrados 45% Cripto / 55% Macro.", "Shards rebalanced 45% Crypto / 55% Macro.")), "ok");
+          pollLive();
+        } else {
+          showToast(j.error || tr("No se pudo equilibrar shards.", "Could not rebalance shards."), "warn");
+        }
+      } catch {
+        showToast(tr("Error de red equilibrando shards.", "Network error rebalancing shards."), "err");
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = orig || "⚖️ 45/55";
+        }
+      }
+    }
+
+    function renderShardsHud(sh) {
+      const el = document.getElementById("hdrShardsText");
+      if (!el) return;
+      if (!sh || !sh.has_shards) {
+        el.textContent = "";
+        return;
+      }
+      const s2 = Number(sh.shard_2_crypto_usd || 0);
+      const s0 = Number(sh.shard_0_macro_usd || 0);
+      el.innerHTML = `<span class="text-sky-300">#2 $${s2.toFixed(0)}</span> <span class="text-slate-600">·</span> <span class="text-emerald-300">#0 $${s0.toFixed(0)}</span>`;
+    }
+
+    async function setQuickOpMode(opMode, btn) {
+      if (btn) btn.disabled = true;
+      try {
+        const r = await fetch("/api/bot/quick-mode", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ op_mode: opMode }),
+        });
+        const j = await r.json();
+        if (!j.ok) {
+          showToast(j.error || tr("No se pudo cambiar el modo.", "Could not switch mode."), "err");
+          return;
+        }
+        renderQuickOpModeHud(j.quick_op_mode || opMode);
+        if (j.config) {
+          STATE.strategyMode = j.config.strategy_mode;
+          syncFormFromConfig(j.config);
+          const hdrSt = document.getElementById("hdrActiveStrat");
+          if (hdrSt) hdrSt.textContent = `${j.config.strategy_mode} · ${j.config.prob_model}`;
+        }
+        showToast(j.message || tr("Modo operativo actualizado.", "Operational mode updated."), "ok");
+        pollLive();
+      } catch {
+        showToast(tr("Error de red cambiando modo rápido.", "Network error switching quick mode."), "err");
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    function renderQuickOpModeHud(activeMode) {
+      const cur = activeMode || "autonomous";
+      document.querySelectorAll("#hdrQuickModeGroup .qmode-btn").forEach((b) => {
+        const m = b.getAttribute("data-qmode");
+        const isAct = m === cur;
+        let cls = "qmode-btn px-2 py-0.5 rounded cursor-pointer transition-colors ";
+        if (isAct) {
+          if (m === "copilot_endgame") cls += "bg-emerald-500/25 border border-emerald-400/50 text-emerald-200";
+          else if (m === "close_only") cls += "bg-amber-500/25 border border-amber-400/50 text-amber-200";
+          else cls += "bg-sky-500/25 border border-sky-400/50 text-sky-200";
+        } else {
+          cls += "text-slate-400 hover:text-white border border-transparent";
+        }
+        b.className = cls;
+      });
+    }
+
+    function renderTwap60sHud(twap) {
+      const pill = document.getElementById("hdrTwap60sPill");
+      if (!pill) return;
+      if (!twap || !twap.active) {
+        pill.classList.add("hidden");
+        pill.textContent = "";
+        return;
+      }
+      pill.classList.remove("hidden");
+      const winYes = twap.winning_side === "yes";
+      const safe = Boolean(twap.locked_safe);
+      pill.className =
+        "text-[10px] font-extrabold px-2 py-0.5 rounded border whitespace-nowrap tabular-nums " +
+        (safe
+          ? winYes
+            ? "bg-emerald-500/20 border-emerald-400/55 text-emerald-200"
+            : "bg-rose-500/20 border-rose-400/55 text-rose-200"
+          : "bg-amber-500/20 border-amber-400/50 text-amber-200");
+      const pDec = Number(twap.target_price || 0) < 10 ? 4 : 2;
+      const sign = Number(twap.delta_vs_strike || 0) >= 0 ? "+" : "-";
+      const absD = Math.abs(Number(twap.delta_vs_strike || 0)).toFixed(pDec);
+      const tag = safe ? tr("AMARRADO", "LOCKED") : `${twap.locked_pct}%`;
+      pill.textContent = `⏱ TWAP 60s: $${Number(twap.twap_price).toLocaleString("en-US", { minimumFractionDigits: pDec, maximumFractionDigits: pDec })} (${sign}$${absD} · ${String(twap.winning_side).toUpperCase()} · ${tag})`;
+      if (twap.spot_needed_to_flip != null && twap.move_needed_pct != null) {
+        pill.title = `Promedio BRTI 60s acumulado (${twap.elapsed_sec}/60s = ${twap.locked_pct}% fijado). Para voltear el resultado en los ${twap.seconds_left}s restantes el Spot necesitaría promediar $${Number(twap.spot_needed_to_flip).toLocaleString("en-US", { minimumFractionDigits: pDec, maximumFractionDigits: pDec })} (${twap.move_needed_pct >= 0 ? "+" : ""}${twap.move_needed_pct}%).`;
+      }
+    }
+
+    async function snipeEndgameNow(ticker, btn, customUsd) {
+      const origLabel = btn ? btn.textContent : "";
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = tr("IOC...", "IOC...");
+      }
+      try {
+        const payload = customUsd && Number(customUsd) > 0 ? { ticker, usd: Number(customUsd) } : { ticker };
         const r = await fetch("/api/endgame/snipe", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ticker }),
+          body: JSON.stringify(payload),
         });
         const j = await r.json();
         if (j.ok) {
@@ -5148,7 +5328,7 @@
       } finally {
         if (btn) {
           btn.disabled = false;
-          btn.textContent = tr("⚡ Disparar 12%", "⚡ Snipe 12%");
+          btn.textContent = origLabel || tr("⚡ 12%", "⚡ 12%");
         }
       }
     }
@@ -5170,9 +5350,10 @@
         if (!STATE.seenEndgameReadyTickers.has(rItem.ticker)) {
           STATE.seenEndgameReadyTickers.add(rItem.ticker);
           playEndgameRadarChime(false);
+          const bookUsdAlert = rItem.book_available_usd ?? Number(((Number(rItem.top3_depth || 0) * Number(rItem.ask_cents || 92)) / 100).toFixed(0));
           sendLocalOsNotification(
             tr(`🎯 Cierre Seguro 1:30 LISTO — ${rItem.short_label}`, `🎯 1:30 Safe Close READY — ${rItem.short_label}`),
-            `${String(rItem.side || "").toUpperCase()} @ ${rItem.ask_cents}¢ · +${Number(rItem.cushion_atr || 0).toFixed(1)}x ATR · Top3 ${rItem.top3_depth} ct`,
+            `${String(rItem.side || "").toUpperCase()} @ ${rItem.ask_cents}¢ · +${Number(rItem.cushion_atr || 0).toFixed(1)}x ATR · Libro $${bookUsdAlert} (${rItem.top3_depth} ct)`,
             "endgame-" + rItem.ticker
           );
         }
@@ -5192,14 +5373,19 @@
           stickyStrip.classList.remove("hidden");
           stickyContent.innerHTML = readyList
             .slice(0, 3)
-            .map(
-              (it) => `<div class="inline-flex items-center gap-2 rounded-md bg-amber-500/15 border border-amber-400/45 px-2.5 py-0.5 text-amber-100">
+            .map((it) => {
+              const bookUsd = Math.max(0, Number(it.book_available_usd ?? ((Number(it.top3_depth || 0) * Number(it.ask_cents || 92)) / 100)));
+              const maxBookGain = Number(it.max_book_profit_usd ?? 0);
+              return `<div class="inline-flex items-center gap-1.5 rounded-md bg-amber-500/15 border border-amber-400/45 px-2.5 py-0.5 text-amber-100">
                 <span class="font-extrabold text-amber-300">🎯 1:30 ${esc(it.short_label)}</span>
                 <span class="${it.side === 'yes' ? 'text-emerald-300' : 'text-rose-300'} font-bold">${esc(String(it.side).toUpperCase())} @ ${it.ask_cents}¢</span>
-                <span class="text-slate-300">${it.seconds_left}s · +${Number(it.cushion_atr).toFixed(1)}x ATR · Libro ${it.top3_depth}ct</span>
-                <button type="button" onclick="snipeEndgameNow('${esc(it.ticker)}', this)" class="px-2 py-0.5 rounded bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-[10px] cursor-pointer">⚡ Disparar $${Number(it.recommended_usd).toFixed(0)}</button>
-              </div>`
-            )
+                <span class="text-slate-300">${it.seconds_left}s · +${Number(it.cushion_atr).toFixed(1)}x ATR · Disp: <strong class="text-white">$${bookUsd.toFixed(0)}</strong> (+$${maxBookGain.toFixed(1)})</span>
+                <button type="button" onclick="snipeEndgameNow('${esc(it.ticker)}', this)" class="px-2 py-0.5 rounded bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-[10px] cursor-pointer">⚡ $${Number(it.recommended_usd).toFixed(0)}</button>
+                <button type="button" onclick="snipeEndgameNow('${esc(it.ticker)}', this, 50)" class="px-1.5 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/45 text-emerald-200 font-bold text-[10px] cursor-pointer">$50</button>
+                <button type="button" onclick="snipeEndgameNow('${esc(it.ticker)}', this, 100)" class="px-1.5 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/45 text-emerald-200 font-bold text-[10px] cursor-pointer">$100</button>
+                <button type="button" onclick="snipeEndgameNow('${esc(it.ticker)}', this, ${Math.max(10, Math.round(bookUsd))})" class="px-1.5 py-0.5 rounded bg-amber-400/25 hover:bg-amber-400/40 border border-amber-300/50 text-amber-100 font-bold text-[10px] cursor-pointer" title="Tomar toda la liquidez disponible al Ask exacto sin barrido">Máx $${bookUsd.toFixed(0)}</button>
+              </div>`;
+            })
             .join("");
           if (hadHidden) syncFixedHudSpacer();
         } else if (!hadHidden) {
@@ -5248,6 +5434,8 @@
         .map((it) => {
           const isReady = it.status === "ready";
           const sideCls = it.side === "yes" ? "text-emerald-400" : "text-rose-400";
+          const bookUsd = Math.max(0, Number(it.book_available_usd ?? ((Number(it.top3_depth || 0) * Number(it.ask_cents || 92)) / 100)));
+          const maxBookGain = Number(it.max_book_profit_usd ?? ((Number(it.top3_depth || 0) * Math.max(0, Number(it.net_yield_cents || 7))) / 100));
           const statusPill = it.has_open_position
             ? `<span class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[10px] font-bold">EN POSICIÓN</span>`
             : isReady
@@ -5256,8 +5444,13 @@
           const actionBtn = it.has_open_position
             ? `<span class="text-[10px] font-mono text-sky-300 font-semibold">${esc(tr("Posición activa → 100¢", "Active → 100¢"))}</span>`
             : isReady
-            ? `<button type="button" onclick="snipeEndgameNow('${esc(it.ticker)}', this)" class="px-3 py-1 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-mono text-[11px] font-extrabold cursor-pointer">⚡ Disparar 12% ($${Number(it.recommended_usd).toFixed(0)})</button>`
-            : `<span class="text-[10px] font-mono text-slate-400 truncate max-w-[190px]" title="${esc(it.reason)}">${esc(it.reason)}</span>`;
+            ? `<div class="flex flex-wrap items-center gap-1">
+                <button type="button" onclick="snipeEndgameNow('${esc(it.ticker)}', this)" class="px-2 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-mono text-[10px] font-extrabold cursor-pointer">⚡ 12% ($${Number(it.recommended_usd).toFixed(0)})</button>
+                <button type="button" onclick="snipeEndgameNow('${esc(it.ticker)}', this, 50)" class="px-2 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/45 text-emerald-200 font-mono text-[10px] font-bold cursor-pointer">$50</button>
+                <button type="button" onclick="snipeEndgameNow('${esc(it.ticker)}', this, 100)" class="px-2 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/45 text-emerald-200 font-mono text-[10px] font-bold cursor-pointer">$100</button>
+                <button type="button" onclick="snipeEndgameNow('${esc(it.ticker)}', this, ${Math.max(10, Math.round(bookUsd))})" class="px-2 py-1 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/45 text-amber-200 font-mono text-[10px] font-bold cursor-pointer" title="Comprar hasta el máximo disponible en el Ask sin barrido ($${bookUsd.toFixed(0)} → +$${maxBookGain.toFixed(2)})">Máx $${bookUsd.toFixed(0)}</button>
+              </div>`
+            : `<span class="text-[10px] font-mono text-slate-400 truncate max-w-[200px]" title="${esc(it.reason)}">${esc(it.reason)}</span>`;
 
           return `<div class="rounded-lg bg-[#070B14] border ${isReady ? 'border-emerald-400/45' : 'border-white/10'} p-3 space-y-2 font-mono">
             <div class="flex items-center justify-between gap-2">
@@ -5272,10 +5465,10 @@
             </div>
             <div class="grid grid-cols-3 gap-1.5 text-[10px] text-slate-400 tabular-nums">
               <div>Colchón: <strong class="text-white">+${Number(it.cushion_atr).toFixed(1)}x ATR</strong></div>
-              <div>Libro Top3: <strong class="${it.top3_depth >= 35 ? 'text-emerald-300' : 'text-amber-300'}">${it.top3_depth} ct</strong></div>
-              <div>Neto est.: <strong class="text-emerald-300">+$${Number(it.expected_profit_usd).toFixed(2)}</strong></div>
+              <div>Disp. Libro: <strong class="${it.top3_depth >= 35 ? 'text-emerald-300' : 'text-amber-300'}">$${bookUsd.toFixed(0)} (${it.top3_depth}ct)</strong></div>
+              <div>Ganas Máx: <strong class="text-emerald-300">+$${maxBookGain.toFixed(2)}</strong></div>
             </div>
-            <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-white/[0.06]">
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/[0.06]">
               <button type="button" onclick="switchSeries('${esc(it.series)}')" class="px-2 py-0.5 rounded bg-white/[0.05] hover:bg-white/[0.12] text-slate-300 text-[10px] cursor-pointer">${esc(tr("Ver Gráfico", "View Chart"))}</button>
               ${actionBtn}
             </div>
@@ -7387,10 +7580,73 @@
 
         renderEquityD3(a.pnl_30d || []);
         renderStrategyBreakdown(a.by_strategy || []);
+        renderOriginAttribution(a.origin_attribution || [], a.scale_readiness || null);
         renderSeriesHourHeatmap(a.heatmap_series_hour || [], a.blocked_hours_by_series || {});
         renderEmpiricalCalibration(a.calibration || null);
         if (Array.isArray(a.trades)) renderTradesTable(a.trades, a.mode || STATE.mode);
       } catch {}
+    }
+
+    function renderOriginAttribution(buckets, readiness) {
+      const grid = document.getElementById("originBucketsGrid");
+      const badge = document.getElementById("scaleReadyBadge");
+      const verdictEl = document.getElementById("scaleReadyVerdict");
+      const metricsEl = document.getElementById("scaleReadyMetrics");
+      const barEl = document.getElementById("scaleReadyBar");
+      if (grid && Array.isArray(buckets) && buckets.length) {
+        grid.innerHTML = buckets
+          .map((b) => {
+            const pnl = Number(b.pnl_usd || 0);
+            const today = Number(b.today_pnl_usd || 0);
+            const pf = Number(b.profit_factor || 0);
+            const pfStr = pf >= 50 ? "∞" : pf.toFixed(2);
+            const pnlCls = pnl > 0 ? "text-emerald-400" : pnl < 0 ? "text-rose-400" : "text-slate-300";
+            const borderCls =
+              b.key === "bot_endgame"
+                ? "border-amber-400/35"
+                : b.key === "manual"
+                ? "border-emerald-400/30"
+                : "border-sky-400/25";
+            return `<div class="rounded-lg bg-[#070B14] border ${borderCls} p-3 space-y-1.5 tabular-nums">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[11px] font-bold text-white truncate">${esc(b.label_es)}</span>
+                <span class="text-[10px] text-slate-400">${b.rounds || 0} rondas</span>
+              </div>
+              <div class="flex items-baseline justify-between gap-2">
+                <span class="text-lg font-extrabold ${pnlCls}">${pnl >= 0 ? "+" : ""}$${pnl.toFixed(2)}</span>
+                <span class="text-[11px] text-slate-400">Hoy: <strong class="${today >= 0 ? 'text-emerald-300' : 'text-rose-300'}">${today >= 0 ? "+" : ""}$${today.toFixed(2)}</strong></span>
+              </div>
+              <div class="flex items-center justify-between text-[10px] text-slate-400 pt-1 border-t border-white/[0.06]">
+                <span>WR: <strong class="text-white">${Number(b.win_rate || 0).toFixed(1)}%</strong> (${b.wins || 0}G/${b.losses || 0}P)</span>
+                <span>PF: <strong class="${pf >= 1.35 ? 'text-emerald-300' : 'text-slate-200'}">${pfStr}</strong></span>
+              </div>
+            </div>`;
+          })
+          .join("");
+      }
+      if (readiness) {
+        const ready = Boolean(readiness.ready_for_scale);
+        const pfAuto = Number(readiness.autonomous_profit_factor || 0);
+        const pfAutoStr = pfAuto >= 50 ? "∞" : pfAuto.toFixed(2);
+        if (badge) {
+          badge.textContent = ready
+            ? tr("✅ LISTO PARA ESCALAR", "✅ READY TO SCALE")
+            : `${readiness.progress_pct || 0}% ${tr("Validado", "Validated")}`;
+          badge.className =
+            "px-2.5 py-1 rounded-md border font-mono text-[11px] font-extrabold " +
+            (ready
+              ? "bg-emerald-500/20 border-emerald-400/50 text-emerald-200"
+              : "bg-amber-500/15 border border-amber-400/40 text-amber-200");
+        }
+        if (verdictEl && readiness.verdict_es) verdictEl.textContent = readiness.verdict_es;
+        if (metricsEl) {
+          metricsEl.textContent = `${readiness.autonomous_rounds || 0}/${readiness.target_rounds || 40} rondas autónomas · PF ${pfAutoStr} (meta ≥${readiness.target_profit_factor || 1.35})`;
+        }
+        if (barEl) {
+          barEl.style.width = `${Math.max(2, Math.min(100, Number(readiness.progress_pct || 0)))}%`;
+          barEl.className = "h-full transition-all duration-500 " + (ready ? "bg-emerald-400" : "bg-amber-400");
+        }
+      }
     }
 
     function renderEmpiricalCalibration(cal) {
@@ -7772,382 +8028,6 @@
       const demoPemTa = document.getElementById("cfg_demo_private_key_pem");
       if (demoPemTa) {
         demoPemTa.placeholder = demoOk
-          ? tr("Clave DEMO cifrada ya guardada — pega otra solo si deseas reemplazarla", "Encrypted DEMO key already saved — paste a new one only to replace it")
-          : "-----BEGIN RSA PRIVATE KEY----- ...";
-      }
-      document.getElementById("btnClearDemoKeys")?.classList.toggle("hidden", !demoOk);
-      document.getElementById("btnActivateDemoNow")?.classList.toggle("hidden", activeMode === "demo");
-      const cardDemo = document.getElementById("cardApiDemo");
-      if (cardDemo) {
-        cardDemo.className = "rounded-xl bg-[#090E1A] border p-4 space-y-3 " + (activeMode === "demo" ? "border-sky-400/55" : "border-white/10");
-      }
-
-      // Update LIVE card badge & controls
-      const liveOk = Boolean(c.live_configured);
-      const liveBadge = document.getElementById("liveKeyStatusBadge");
-      if (liveBadge) {
-        liveBadge.textContent = liveOk
-          ? `${tr("✓ Guardada", "✓ Saved")}${c.live_key_masked ? " · " + c.live_key_masked : ""}`
-          : tr("Sin configurar", "Not configured");
-        liveBadge.className =
-          "px-2 py-0.5 rounded-md font-mono text-[10px] font-bold border " +
-          (liveOk
-            ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
-            : "bg-white/[0.04] border-white/15 text-slate-400");
-      }
-      const liveIdInp = document.getElementById("cfg_live_api_key_id");
-      if (liveIdInp && document.activeElement !== liveIdInp && c.live_api_key_id !== undefined && !liveIdInp.value) {
-        liveIdInp.value = c.live_api_key_id || "";
-      }
-      const livePemTa = document.getElementById("cfg_live_private_key_pem");
-      if (livePemTa) {
-        livePemTa.placeholder = liveOk
-          ? tr("Clave LIVE cifrada ya guardada — pega otra solo si deseas reemplazarla", "Encrypted LIVE key already saved — paste a new one only to replace it")
-          : "-----BEGIN RSA PRIVATE KEY----- ...";
-      }
-      document.getElementById("btnClearLiveKeys")?.classList.toggle("hidden", !liveOk);
-      document.getElementById("btnActivateLiveNow")?.classList.toggle("hidden", activeMode === "live");
-      const cardLive = document.getElementById("cardApiLive");
-      if (cardLive) {
-        cardLive.className = "rounded-xl bg-[#090E1A] border p-4 space-y-3 " + (activeMode === "live" ? "border-amber-400/60" : "border-white/10");
-      }
-
-      // Sync API Banner visibility and tailored message
-      const apiBanner = document.getElementById("apiBanner");
-      const apiBannerMsg = document.getElementById("apiBannerMsg");
-      if (apiBannerMsg) {
-        apiBannerMsg.textContent =
-          activeMode === "live"
-            ? tr(
-                "Conecta tu API Key ID y Clave Privada PEM de LIVE (Dinero Real) en Configuración & API para operar en vivo.",
-                "Connect your LIVE (Real Money) Kalshi API Key ID and Private PEM Key in Settings & API to trade live."
-              )
-            : tr(
-                "Conecta tu API Key ID y Clave Privada PEM de Kalshi (Demo o Live) para habilitar ejecución automática y órdenes en vivo.",
-                "Connect your Kalshi API Key ID and Private PEM Key (Demo or Live) to enable auto-trading and live orders."
-              );
-      }
-      if (apiBanner) {
-        apiBanner.classList.toggle("hidden", STATE.view === "config" || Boolean(STATE.hasApiKeys));
-      }
-    }
-
-    function onCfgModeSelectChange() {
-      const sel = document.getElementById("cfg_mode")?.value || "demo";
-      const totpWrap = document.getElementById("cfgTotpLiveWrap");
-      if (totpWrap) {
-        totpWrap.classList.toggle("hidden", !(STATE.totpEnabled && STATE.mode !== "live" && sel === "live"));
-      }
-    }
-
-    function openMode2faModal() {
-      const m = document.getElementById("modeSwitch2faModal");
-      const inp = document.getElementById("modalLiveTotpInput");
-      if (!m) return;
-      if (inp) inp.value = "";
-      m.classList.remove("hidden");
-      m.classList.add("flex");
-      setTimeout(() => inp?.focus(), 40);
-    }
-
-    function closeMode2faModal() {
-      const m = document.getElementById("modeSwitch2faModal");
-      if (!m) return;
-      m.classList.add("hidden");
-      m.classList.remove("flex");
-    }
-
-    async function submitMode2faModal() {
-      const code = String(document.getElementById("modalLiveTotpInput")?.value || "").trim();
-      if (!/^\d{6}$/.test(code)) {
-        showToast(tr("Ingresa los 6 dígitos de tu app Authenticator.", "Enter the 6-digit code from your Authenticator app."), "warn");
-        return;
-      }
-      await quickSwitchEnvironment("live", code);
-    }
-
-    function onHeaderModePillClick() {
-      const nextMode = STATE.mode === "live" ? "demo" : "live";
-      quickSwitchEnvironment(nextMode);
-    }
-
-    async function quickSwitchEnvironment(targetMode, totpCode = "") {
-      const next = String(targetMode || "").toLowerCase() === "live" ? "live" : "demo";
-      const creds = STATE.credentials || {};
-      const isConfigured = next === "live" ? Boolean(creds.live_configured) : Boolean(creds.demo_configured);
-
-      if (!isConfigured) {
-        switchView("config");
-        const focusEl = document.getElementById(next === "live" ? "cfg_live_api_key_id" : "cfg_demo_api_key_id");
-        setTimeout(() => focusEl?.focus(), 60);
-        showToast(
-          next === "live"
-            ? tr("Configura primero tu API de LIVE (Dinero Real) aquí; quedará guardada junto a tu API DEMO.", "Configure your LIVE (Real Money) API here first; it will stay saved alongside your DEMO API.")
-            : tr("Configura primero tu API de DEMO aquí; quedará guardada junto a tu API LIVE.", "Configure your DEMO API here first; it will stay saved alongside your LIVE API."),
-          "info"
-        );
-        return;
-      }
-
-      if (next === "live" && STATE.mode !== "live" && STATE.totpEnabled && !totpCode) {
-        const inlineCode = String(document.getElementById("cfg_totp_code_live")?.value || "").trim();
-        if (/^\d{6}$/.test(inlineCode)) {
-          totpCode = inlineCode;
-        } else {
-          openMode2faModal();
-          return;
-        }
-      }
-
-      try {
-        const r = await fetch("/api/mode/switch", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mode: next, totp_code: totpCode || undefined }),
-        });
-        const j = await r.json();
-        if (!j.ok) {
-          if (j.needs_keys) {
-            switchView("config");
-            showToast(j.error || tr("Configura las claves de este entorno primero.", "Configure keys for this environment first."), "warn");
-            return;
-          }
-          if (j.needs_totp && !totpCode) {
-            openMode2faModal();
-            return;
-          }
-          showToast(j.error || tr("No se pudo cambiar el entorno.", "Could not switch environment."), "err");
-          return;
-        }
-        closeMode2faModal();
-        updateCredentialsUi(j.credentials, j.has_api_keys);
-        if (j.balance != null) {
-          document.getElementById("hdrBalance").textContent = "$" + Number(j.balance).toFixed(2);
-        } else {
-          document.getElementById("hdrBalance").textContent = "--";
-        }
-        showToast(
-          next === "live"
-            ? tr("Entorno cambiado a LIVE (Dinero Real). Tu API DEMO sigue guardada.", "Switched to LIVE (Real Money). Your DEMO API remains saved.")
-            : tr("Entorno cambiado a DEMO (Práctica). Tu API LIVE sigue guardada.", "Switched to DEMO (Practice). Your LIVE API remains saved."),
-          "ok"
-        );
-        pollCopilot(true);
-        pollLive();
-        if (STATE.view === "analytics") loadAnalytics();
-      } catch {
-        showToast(tr("Error de red cambiando de entorno.", "Network error switching environment."), "err");
-      }
-    }
-
-    async function clearSavedApiKeys(targetMode, btn) {
-      const m = targetMode === "live" ? "live" : "demo";
-      if (btn && btn.dataset.armed !== "1") {
-        btn.dataset.armed = "1";
-        const orig = btn.textContent;
-        btn.dataset.origLabel = orig;
-        btn.textContent = tr("¿Confirmar?", "Confirm?");
-        btn.className = "px-2.5 py-1 rounded bg-rose-600 text-white text-[11px] font-bold cursor-pointer";
-        setTimeout(() => {
-          if (btn && btn.dataset.armed === "1") {
-            btn.dataset.armed = "0";
-            btn.textContent = btn.dataset.origLabel || orig;
-            btn.className = "px-2.5 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-[11px] font-semibold cursor-pointer";
-          }
-        }, 4000);
-        return;
-      }
-      if (btn) btn.dataset.armed = "0";
-      const totpCode = m === "live" && STATE.totpEnabled
-        ? String(document.getElementById("cfg_totp_code_live")?.value || "").trim()
-        : "";
-      try {
-        const r = await fetch("/api/api-keys/clear", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ target_mode: m, totp_code: totpCode || undefined }),
-        });
-        const j = await r.json();
-        if (!j.ok) {
-          if (j.needs_totp) {
-            document.getElementById("cfgTotpLiveWrap")?.classList.remove("hidden");
-            document.getElementById("cfg_totp_code_live")?.focus();
-          }
-          showToast(j.error || tr("No se pudieron borrar las claves.", "Could not clear keys."), "err");
-          return;
-        }
-        if (m === "live") {
-          const i = document.getElementById("cfg_live_api_key_id");
-          const p = document.getElementById("cfg_live_private_key_pem");
-          if (i) i.value = "";
-          if (p) p.value = "";
-        } else {
-          const i = document.getElementById("cfg_demo_api_key_id");
-          const p = document.getElementById("cfg_demo_private_key_pem");
-          if (i) i.value = "";
-          if (p) p.value = "";
-        }
-        updateCredentialsUi(j.credentials, j.has_api_keys);
-        showToast(
-          tr(`Credenciales ${m.toUpperCase()} eliminadas (el otro entorno sigue intacto).`, `${m.toUpperCase()} credentials cleared (the other environment remains intact).`),
-          "info"
-        );
-        pollLive();
-      } catch {
-        showToast(tr("Error de red eliminando credenciales.", "Network error clearing credentials."), "err");
-      }
-    }
-
-    async function testKalshiConnection(targetMode) {
-      const m = String(targetMode || document.getElementById("cfg_mode")?.value || STATE.mode || "demo").toLowerCase() === "live" ? "live" : "demo";
-      const isLive = m === "live";
-      const btn = document.getElementById(isLive ? "btnTestConnLive" : "btnTestConnDemo");
-      const box = document.getElementById(isLive ? "connTestResultLive" : "connTestResultDemo");
-      const keyInput = document.getElementById(isLive ? "cfg_live_api_key_id" : "cfg_demo_api_key_id");
-      const pemInput = document.getElementById(isLive ? "cfg_live_private_key_pem" : "cfg_demo_private_key_pem");
-
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = tr("Probando...", "Testing...");
-      }
-      const t0 = performance.now();
-      try {
-        const r = await fetch("/api/test-connection", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            mode: m,
-            api_key_id: keyInput?.value || "",
-            private_key_pem: pemInput?.value || "",
-            save_if_valid: true,
-          }),
-        });
-        const j = await r.json();
-        const ms = Math.round(performance.now() - t0);
-        if (j.ok) {
-          if (pemInput) pemInput.value = "";
-          if (j.credentials) updateCredentialsUi(j.credentials, j.has_api_keys);
-          const savedTag = j.saved ? tr(" · Guardada permanentemente ✓", " · Saved permanently ✓") : tr(" · Guardada ✓", " · Saved ✓");
-          setInlineNotice(
-            box,
-            "ok",
-            tr(
-              `Conexión ${m.toUpperCase()} exitosa · Saldo: $${Number(j.balance || 0).toFixed(2)} · ${ms}ms${savedTag}`,
-              `${m.toUpperCase()} connection succeeded · Balance: $${Number(j.balance || 0).toFixed(2)} · ${ms}ms${savedTag}`
-            )
-          );
-          showToast(
-            tr(`API ${m.toUpperCase()} verificada y guardada ($${Number(j.balance || 0).toFixed(2)}).`, `${m.toUpperCase()} API verified and saved ($${Number(j.balance || 0).toFixed(2)}).`),
-            "ok"
-          );
-        } else {
-          setInlineNotice(box, "err", j.error || tr("Conexión rechazada", "Connection rejected"));
-        }
-      } catch {
-        setInlineNotice(box, "err", tr("Error de red probando conexión.", "Network error testing connection."));
-      } finally {
-        if (btn) {
-          btn.disabled = false;
-          btn.textContent = isLive ? tr("Probar y Guardar LIVE", "Test & Save LIVE") : tr("Probar y Guardar DEMO", "Test & Save DEMO");
-        }
-      }
-    }
-
-    // ================= LIVE POLLING (DEDUPED) =================
-
-    function applyHudSpacerHeight(rawH) {
-      const sp = document.getElementById("stickyHudSpacer");
-      if (!sp) return;
-      const h = Math.max(76, Math.round(Number(rawH) || 86));
-      if (Math.abs(h - (STATE.lastHudHeight || 0)) < 1) return;
-      STATE.lastHudHeight = h;
-      sp.style.height = h + "px";
-      document.documentElement.style.setProperty("--hud-offset", (h + 14) + "px");
-    }
-
-    function syncFixedHudSpacer() {
-      if (STATE.hudSpacerRaf) return;
-      STATE.hudSpacerRaf = requestAnimationFrame(() => {
-        STATE.hudSpacerRaf = 0;
-        const hud = document.getElementById("stickyTelemetryHud");
-        if (!hud) return;
-        applyHudSpacerHeight(hud.offsetHeight || 86);
-      });
-    }
-
-    function onStickyPosChipClick(seriesTicker, ev) {
-      if (ev && ev.target && ev.target.closest("button[data-close-chip]")) return;
-      if (seriesTicker && seriesTicker !== STATE.series) {
-        switchSeries(seriesTicker);
-      }
-    }
-
-    function quickCloseStickyPosition(ticker, btn, ev) {
-      if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
-      if (btn && btn.dataset.armed !== "1") {
-        btn.dataset.armed = "1";
-        btn.textContent = tr("¿Cerrar?", "Close?");
-        btn.className = "ml-0.5 px-1.5 py-0.5 rounded bg-rose-600 text-white font-mono text-[9px] font-bold cursor-pointer shrink-0";
-        setTimeout(() => {
-          if (btn && btn.dataset.armed === "1") {
-            btn.dataset.armed = "0";
-            btn.textContent = "✕";
-            btn.className = "ml-0.5 px-1.5 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-rose-300 font-mono text-[9px] font-bold cursor-pointer shrink-0";
-          }
-        }, 3500);
-        return;
-      }
-      if (btn) {
-        btn.dataset.armed = "0";
-        btn.disabled = true;
-        btn.textContent = "...";
-      }
-      closePosition(ticker);
-    }
-
-    function renderOpenPositions(positions, md) {
-      const box = document.getElementById("openPositionsList");
-      const stickyStripEl = document.getElementById("stickyPositionsStrip");
-      const stickyCardsEl = document.getElementById("stickyPosCards");
-      document.getElementById("openPosCountBadge").textContent = String(positions.length);
-      document.getElementById("navPosCount").textContent = String(positions.length);
-      const stickyCntEl = document.getElementById("hdrStickyPosCount");
-      const stickyUpnlEl = document.getElementById("hdrStickyUpnl");
-      const stickyPillEl = document.getElementById("hdrOpenPosPill");
-      if (stickyCntEl) stickyCntEl.textContent = String(positions.length);
-      const closeAllBtn = document.getElementById("btnCloseAllPos");
-      if (closeAllBtn) closeAllBtn.classList.toggle("hidden", positions.length === 0);
-
-      const quoteSrc = (md && md.ticker) ? md : (STATE.copilot?.ticker ? STATE.copilot : md);
-      const resolveCurBid = (p) => {
-        const qMap = STATE.copilot?.quotes_by_ticker || STATE.live?.quotes_by_ticker || {};
-        const perTk = qMap[p.ticker];
-        return perTk
-          ? (p.side === "yes" ? perTk.yes_bid : perTk.no_bid)
-          : (quoteSrc?.ticker === p.ticker ? (p.side === "yes" ? quoteSrc.yes_bid : quoteSrc.no_bid) : null);
-      };
-
-      // Compute aggregate live unrealized PnL for the always-visible sticky bar
-      if (stickyUpnlEl) {
-        if (!positions.length) {
-          stickyUpnlEl.textContent = "$0.00";
-          stickyUpnlEl.className = "text-slate-400";
-          if (stickyPillEl) stickyPillEl.className = "inline-flex items-center gap-1.5 px-2 py-0.5 rounded border bg-white/[0.03] hover:bg-white/[0.07] border-white/[0.09] cursor-pointer transition-colors";
-        } else {
-          let sumUpnl = 0;
-          let anyQuoted = false;
-          for (const p of positions) {
-            const curB = resolveCurBid(p);
-            if (curB != null) {
-              anyQuoted = true;
-              sumUpnl += ((curB - p.entry_cents) * p.contracts) / 100;
-            }
-          }
-          if (!anyQuoted) {
-            stickyUpnlEl.textContent = "--";
-            stickyUpnlEl.className = "text-slate-400";
-          } else {
-            stickyUpnlEl.textContent = `${sumUpnl >= 0 ? "+" : "-"}$${Math.abs(sumUpnl).toFixed(2)}`;
             stickyUpnlEl.className = sumUpnl > 0.004 ? "text-emerald-400 font-bold" : sumUpnl < -0.004 ? "text-rose-400 font-bold" : "text-slate-300 font-bold";
             if (stickyPillEl) {
               stickyPillEl.className =
@@ -8514,6 +8394,9 @@
         }
 
         if (j.balance != null) document.getElementById("hdrBalance").textContent = "$" + Number(j.balance).toFixed(2);
+        renderShardsHud(j.shards_summary || null);
+        renderQuickOpModeHud(j.quick_op_mode || (j.close_only ? "close_only" : "autonomous"));
+        renderTwap60sHud(j.twap_60s || null);
         const maxDailyCapHdr = j.cfg_limits?.max_daily_spend_usd != null
           ? Number(j.cfg_limits.max_daily_spend_usd)
           : Number(document.getElementById("cfg_max_daily_spend_usd")?.value || 100);
@@ -8585,6 +8468,9 @@
                 const ageMs = Number.isFinite(tMs) ? Math.abs(nowMs - tMs) : 0;
                 if (ageMs <= 180_000) {
                   notifyTradeOnDevice(t);
+                  if (Number(t.pnl_usd || 0) > 0) {
+                    playProfitCashChime();
+                  }
                 }
               }
             }

@@ -512,3 +512,110 @@ export function evaluateMidRoundGammaStrikeGate(params: {
 
   return { allowed: true, strikeDistAtr, reasonEs: "" };
 }
+
+export interface Twap60sSettlementSnapshot {
+  active: boolean;
+  series: string;
+  seconds_left: number;
+  elapsed_sec: number;
+  locked_pct: number;
+  sample_count: number;
+  twap_price: number;
+  target_price: number;
+  delta_vs_strike: number;
+  winning_side: "yes" | "no";
+  spot_needed_to_flip: number | null;
+  move_needed_pct: number | null;
+  locked_safe: boolean;
+  label_es: string;
+}
+
+/**
+ * v2.166 Upgrade #5: Medidor en Vivo del Promedio de Liquidación 60s (`CF Benchmarks BRTI TWAP`)
+ * En los últimos 60 segundos de contratos Cripto 15m (`KXBTC15M`, `KXETH15M`, etc.), Kalshi liquida con el
+ * promedio simple segundo a segundo de los últimos 60s — NO con el último tick aislado.
+ * Calcula el promedio acumulado real (`twap_price`), el % del promedio ya fijado (`locked_pct`) y qué precio
+ * imposible necesitaría promediar el activo en los segundos restantes para voltear el resultado.
+ */
+export function computeTwap60sSettlementStatus(params: {
+  seriesTicker: string;
+  category: string;
+  samples: Array<{ tsMs: number; price: number }>;
+  closeTimeMs: number;
+  currentSpot: number;
+  targetPrice: number | null;
+  yesIsAbove: boolean | null;
+  nowMs?: number;
+}): Twap60sSettlementSnapshot | null {
+  const nowMs = params.nowMs ?? Date.now();
+  const sUp = String(params.seriesTicker || "").trim().toUpperCase();
+  if (
+    params.category !== "crypto" ||
+    !Number.isFinite(params.closeTimeMs) ||
+    !params.targetPrice ||
+    params.targetPrice <= 0 ||
+    !Number.isFinite(params.currentSpot) ||
+    params.currentSpot <= 0
+  ) {
+    return null;
+  }
+  const remMs = params.closeTimeMs - nowMs;
+  const secondsLeft = Math.max(0, Math.round(remMs / 1000));
+  if (remMs < -3_000 || secondsLeft > 62) {
+    return null;
+  }
+
+  const windowStartMs = params.closeTimeMs - 60_000;
+  const inWindow = (params.samples || []).filter(
+    (s) => Number.isFinite(s.tsMs) && s.tsMs >= windowStartMs - 1_500 && s.tsMs <= params.closeTimeMs + 1_000 && s.price > 0
+  );
+  const prices = inWindow.map((s) => s.price);
+  if (secondsLeft <= 60 && (prices.length === 0 || Math.abs(nowMs - (inWindow[inWindow.length - 1]?.tsMs || 0)) > 900)) {
+    prices.push(params.currentSpot);
+  }
+  if (prices.length === 0) {
+    prices.push(params.currentSpot);
+  }
+
+  const twapPrice = prices.reduce((acc, v) => acc + v, 0) / prices.length;
+  const elapsedSec = Math.max(1, Math.min(60, 60 - Math.min(60, secondsLeft)));
+  const remainingSec = Math.max(0, 60 - elapsedSec);
+  const lockedPct = Math.min(100, Math.round((elapsedSec / 60) * 100));
+  const deltaVsStrike = twapPrice - params.targetPrice;
+  const aboveStrike = twapPrice >= params.targetPrice;
+  const yesWin = params.yesIsAbove === false ? !aboveStrike : aboveStrike;
+  const winningSide: "yes" | "no" = yesWin ? "yes" : "no";
+
+  let spotNeededToFlip: number | null = null;
+  let moveNeededPct: number | null = null;
+  if (remainingSec > 0) {
+    spotNeededToFlip = (60 * params.targetPrice - elapsedSec * twapPrice) / remainingSec;
+    moveNeededPct = Number((((spotNeededToFlip - params.currentSpot) / params.currentSpot) * 100).toFixed(3));
+  }
+
+  const lockedSafe =
+    (elapsedSec >= 15 && moveNeededPct !== null && Math.abs(moveNeededPct) >= 0.12) ||
+    (remainingSec <= 6 && Math.abs(deltaVsStrike) / params.targetPrice >= 0.0002);
+
+  const pDec = params.targetPrice < 10 ? 4 : 2;
+  const sign = deltaVsStrike >= 0 ? "+" : "-";
+  const absDelta = Math.abs(deltaVsStrike).toFixed(pDec);
+  const statusTag = lockedSafe ? "AMARRADO" : elapsedSec >= 20 ? "FAVORABLE" : "EN CURSO";
+
+  return {
+    active: true,
+    series: sUp,
+    seconds_left: secondsLeft,
+    elapsed_sec: elapsedSec,
+    locked_pct: lockedPct,
+    sample_count: prices.length,
+    twap_price: Number(twapPrice.toFixed(pDec)),
+    target_price: params.targetPrice,
+    delta_vs_strike: Number(deltaVsStrike.toFixed(pDec)),
+    winning_side: winningSide,
+    spot_needed_to_flip: spotNeededToFlip !== null ? Number(spotNeededToFlip.toFixed(pDec)) : null,
+    move_needed_pct: moveNeededPct,
+    locked_safe: lockedSafe,
+    label_es: `TWAP 60s: $${twapPrice.toFixed(pDec)} (${sign}$${absDelta} · ${winningSide.toUpperCase()} · ${lockedPct}% fijado · ${statusTag})`,
+  };
+}
