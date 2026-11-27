@@ -238,7 +238,7 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   min_price_cents: 22,
   max_price_cents: 78,
   min_minutes_left: 2.0,
-  max_minutes_left: 12.5,
+  max_minutes_left: 13.8,
   contracts_per_trade: 3,
   max_daily_spend_usd: 100.0,
   max_trades_per_market: 3,
@@ -897,6 +897,19 @@ export function initDb(): void {
   if (!configsMap.has(1)) {
     configsMap.set(1, { user_id: 1, ...DEFAULT_CONFIG });
     mutated = true;
+  }
+  // Smoothly upgrade legacy 12.5m/13.0m upper window on active live profiles to the calibrated 13.8m sweet spot
+  for (const [, c] of configsMap.entries()) {
+    const sm = String(c.strategy_mode || "");
+    if (
+      sm !== "endgame_safe" &&
+      sm !== "chop_reversion" &&
+      !Number(c.maker_entry || 0) &&
+      (c.max_minutes_left === 12.5 || c.max_minutes_left === 13.0)
+    ) {
+      c.max_minutes_left = 13.8;
+      mutated = true;
+    }
   }
   if (!persistBlockedByCorruption && (!loadInfo.fileExisted || loadInfo.recoveredFromBackup || mutated)) {
     flushDbToDisk();

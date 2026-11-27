@@ -3414,7 +3414,7 @@ export class TradingBot {
       let preMaxL = Number(cfg.max_minutes_left);
       if (stratPre === "smart_15m_automaton") {
         preMinL = Math.min(preMinL, 1.2);
-        preMaxL = Math.max(preMaxL, 13.5);
+        preMaxL = Math.max(preMaxL, 13.8);
       } else if (stratPre === "endgame_safe") {
         preMinL = Math.max(0.3, Number(cfg.min_minutes_left ?? 0.4));
         preMaxL = Math.min(3.0, Math.max(0.95, Number(cfg.max_minutes_left ?? 2.8)));
@@ -3600,7 +3600,7 @@ export class TradingBot {
       let maxL = Number(cfg.max_minutes_left);
       if (stratCur === "smart_15m_automaton") {
         minL = Math.min(minL, 1.2);
-        maxL = Math.max(maxL, 13.5);
+        maxL = Math.max(maxL, 13.8);
       } else if (stratCur === "endgame_safe") {
         minL = Math.max(0.3, Number(cfg.min_minutes_left ?? 0.4));
         maxL = Math.min(3.0, Math.max(0.95, Number(cfg.max_minutes_left ?? 2.8)));
@@ -4652,7 +4652,7 @@ export class TradingBot {
       if (mLeft <= 2.5) {
         tp = baseTp > 0 ? Math.min(baseTp, 9) : 0;
         sl = baseSl > 0 ? Math.min(baseSl, 9) : 0;
-      } else if (mLeft > 11.5) {
+      } else if (mLeft > 13.8) {
         tp = baseTp > 0 ? Math.min(baseTp, 12) : 0;
         sl = baseSl > 0 ? Math.min(baseSl, 10) : 0;
       } else {

@@ -2850,7 +2850,7 @@ app.get("/api/live", async (req, res) => {
       : null;
   const stratCur = cfg.strategy_mode || "pro_context";
   let effMinLeft = Number(cfg.min_minutes_left ?? 2);
-  let effMaxLeft = Number(cfg.max_minutes_left ?? 12.5);
+  let effMaxLeft = Number(cfg.max_minutes_left ?? 13.8);
   if (stratCur === "smart_15m_automaton") {
     effMinLeft = Math.min(effMinLeft, 1.0);
     effMaxLeft = Math.max(effMaxLeft, 14.5);

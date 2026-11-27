@@ -744,10 +744,97 @@ export function phaseTpSl(cfg: Partial<BotConfig>, minutesLeft: number): [number
   if (mLeft <= 2.5) {
     return [baseTp > 0 ? Math.min(baseTp, 9) : 0, baseSl > 0 ? Math.min(baseSl, 9) : 0, "FINAL (<=2.5m)"];
   }
-  if (mLeft > 11.5) {
-    return [baseTp > 0 ? Math.min(baseTp, 12) : 0, baseSl > 0 ? Math.min(baseSl, 10) : 0, "APERTURA (>11.5m)"];
+  if (mLeft > 13.8) {
+    return [baseTp > 0 ? Math.min(baseTp, 12) : 0, baseSl > 0 ? Math.min(baseSl, 10) : 0, "APERTURA (>13.8m)"];
   }
-  return [baseTp > 0 ? Math.max(baseTp, 18) : 0, baseSl > 0 ? Math.max(baseSl, 16) : 0, "MEDIA (2.5m-11.5m)"];
+  return [baseTp > 0 ? Math.max(baseTp, 18) : 0, baseSl > 0 ? Math.max(baseSl, 16) : 0, "ACTIVA (2.5m-13.8m)"];
+}
+
+export interface EarlyOpeningGuardParams {
+  side: "yes" | "no";
+  minutesLeft: number;
+  spreadCents: number;
+  maxSpreadCents: number;
+  price: number;
+  targetPrice: number | null;
+  yesIsAbove: boolean | null;
+  atrPct: number;
+  atrScale?: number;
+  ema5: number;
+  ema15: number;
+  prevCandleClose?: number | null;
+  macroBias: "yes" | "no" | "wait";
+}
+
+/**
+ * Calibrated Early-Opening Filter (`12.5m < minutesLeft <= 13.8m`, i.e., after the 1st 1m candle + 12s):
+ * Allows capturing early 52c–65c momentum breakouts BEFORE they reach 80c–88c at 12.5m,
+ * while strictly blocking 1st-minute opening traps (wide spreads, 50/50 Strike coin flips, or fading Macro 60m).
+ */
+export function evaluateEarlyOpeningGuard(p: EarlyOpeningGuardParams): { allowed: boolean; reason?: string } {
+  if (p.minutesLeft <= 12.5) {
+    return { allowed: true };
+  }
+  if (p.minutesLeft > 13.85) {
+    return {
+      allowed: false,
+      reason: `Filtro apertura limpia (${p.minutesLeft.toFixed(1)}m > 13.8m): esperando cierre de la 1.ª vela de 1m y asentamiento del libro.`,
+    };
+  }
+  const tightCap = Math.min(Math.max(2, p.maxSpreadCents), 4);
+  if (p.spreadCents > tightCap) {
+    return {
+      allowed: false,
+      reason: `Filtro apertura limpia (${p.minutesLeft.toFixed(1)}m): spread inicial aún ancho (${p.spreadCents}¢ > ${tightCap}¢).`,
+    };
+  }
+  if (!p.targetPrice || p.targetPrice <= 0 || p.price <= 0 || p.yesIsAbove === null) {
+    return {
+      allowed: false,
+      reason: `Filtro apertura limpia (${p.minutesLeft.toFixed(1)}m): Strike aún no verificable.`,
+    };
+  }
+  const aboveTarget = p.price > p.targetPrice;
+  const yesWinning = p.yesIsAbove ? aboveTarget : !aboveTarget;
+  const onWinningSide = p.side === "yes" ? yesWinning : !yesWinning;
+  if (!onWinningSide) {
+    return {
+      allowed: false,
+      reason: `Filtro apertura temprana (${p.minutesLeft.toFixed(1)}m): evitando entrar contra la ruptura inicial del Strike.`,
+    };
+  }
+
+  const scale = Math.max(0.2, Number(p.atrScale ?? 1.0));
+  const effAtrPct = Math.max(p.atrPct, 0.025 * scale);
+  const atrUsd = (effAtrPct / 100) * p.price;
+  const cushionAtr = atrUsd > 0 ? Math.abs(p.price - p.targetPrice) / atrUsd : 0;
+  if (cushionAtr < 0.30) {
+    return {
+      allowed: false,
+      reason: `Filtro apertura temprana (${p.minutesLeft.toFixed(1)}m): Spot aún pegado al Strike (${cushionAtr.toFixed(2)}x < 0.30x ATR · zona 50/50).`,
+    };
+  }
+
+  if ((p.macroBias === "yes" || p.macroBias === "no") && p.macroBias !== p.side) {
+    return {
+      allowed: false,
+      reason: `Filtro apertura temprana (${p.minutesLeft.toFixed(1)}m): evitando operar ${p.side.toUpperCase()} contra el sesgo Macro 60m (${p.macroBias.toUpperCase()}).`,
+    };
+  }
+
+  const prevBarConfirmed =
+    p.prevCandleClose != null && p.prevCandleClose > 0
+      ? (p.yesIsAbove ? p.prevCandleClose > p.targetPrice : p.prevCandleClose < p.targetPrice) === (p.side === "yes")
+      : false;
+  const emaAligned = p.side === "yes" ? p.ema5 >= p.ema15 : p.ema5 <= p.ema15;
+  if (!prevBarConfirmed && !emaAligned) {
+    return {
+      allowed: false,
+      reason: `Filtro apertura temprana (${p.minutesLeft.toFixed(1)}m): esperando que 1.ª vela / EMA5 confirme dirección ${p.side.toUpperCase()}.`,
+    };
+  }
+
+  return { allowed: true };
 }
 
 export function preRoundContext(candles: Candle[], closes: number[]) {
@@ -1411,8 +1498,8 @@ export async function analyzeMarket(params: {
     const mLeft = Number(minutes_left || 0);
     if (atrPct < minAtr) {
       reason = `Autómata 15m: volatilidad baja (ATR=${atrPct.toFixed(3)}% < ${minAtr.toFixed(3)}%). Esperando movimiento.`;
-    } else if (mLeft > 11.5) {
-      reason = `Autómata 15m [Fase 1 · Apertura ${mLeft.toFixed(1)}m]: asentando strike y contexto de mercado.`;
+    } else if (mLeft > 13.8) {
+      reason = `Autómata 15m [Fase 1 · Apertura ${mLeft.toFixed(1)}m]: esperando cierre de 1.ª vela (13.8m) y asentamiento de Strike.`;
     } else if (mLeft <= 2.5) {
       const preBias = ctx60m.bias;
       if (preBias === "wait") {
@@ -1749,6 +1836,27 @@ export async function analyzeMarket(params: {
       } else if (flowGate.confluenceBonus > 0) {
         confluenceScore = Math.min(6, confluenceScore + flowGate.confluenceBonus);
         reason = `${reason}${flowGate.reasonSuffix}`;
+      }
+    }
+    if ((decision === "yes" || decision === "no") && strategy !== "manual" && strategy !== "copilot_manual" && minutes_left > 12.5) {
+      const earlyGuard = evaluateEarlyOpeningGuard({
+        side: decision,
+        minutesLeft: minutes_left,
+        spreadCents: selectedSpread,
+        maxSpreadCents: maxSpread,
+        price,
+        targetPrice: target_price,
+        yesIsAbove: yes_is_above,
+        atrPct,
+        atrScale,
+        ema5,
+        ema15,
+        prevCandleClose: candles.length >= 2 ? candles[candles.length - 2].close : null,
+        macroBias: ctx60m.bias,
+      });
+      if (!earlyGuard.allowed && earlyGuard.reason) {
+        decision = "wait";
+        reason = earlyGuard.reason;
       }
     }
   }

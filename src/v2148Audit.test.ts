@@ -28,6 +28,7 @@ import {
 import { DEFAULT_CONFIG, getRecentTrades, resetInMemoryDbForTest, recordTrade, type TradeRecord } from "./database.js";
 import {
   ENDGAME_MIN_TOP3_BOOK_CONTRACTS,
+  evaluateEarlyOpeningGuard,
   evaluateEndgameBlockHarvest,
   isEndgameEliteSeries,
 } from "./marketAnalyzer.js";
@@ -36,7 +37,7 @@ import {
   evaluateOrderbookFlowGate,
   resetOrderbookFlowHistoryForTest,
 } from "./orderbookFlow.js";
-import { MARKET_SPECIALIZED_PROFILES, resolveMarketSpecializedConfig } from "./presets.js";
+import { MARKET_SPECIALIZED_PROFILES, PRESETS_CFG, resolveMarketSpecializedConfig } from "./presets.js";
 import type { AutoProfileSelectionResult } from "./autoProfileSelector.js";
 import crypto from "node:crypto";
 
@@ -441,6 +442,7 @@ test("v2.152: Sub-penny 0.1c fills (#925), fractional 1.01+5.99 fills (#3868/#38
   }
 });
 
+
 test("v2.153: 4 Golden Rules block Gold contango (#1080 KXGOLD15M), thin altcoins, delayed bars, <89c asks, and <2.5x ATR while allowing deep benchmarks at ~1:30", () => {
   // Rule 1: Whitelist check
   assert.equal(isEndgameEliteSeries("KXBTC15M"), true);
@@ -686,6 +688,7 @@ test("v2.153: Endgame execution enforces Top-3 book depth (>=35 ct at exact Ask)
     resetInMemoryDbForTest();
   }
 });
+
 
 test("v2.154: placeRestingSellOrder NEVER combines reduce_only with good_till_canceled (fixes HTTP 400 invalid_order on /api/position/update-tp), prevents fractional over-sell, and releases commodity SL at <=22c", async () => {
   const { privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -1005,6 +1008,7 @@ test("v2.155 (#2): Automated 50% TP Maker + 50% Runner 100c scale-out and manual
   }
 });
 
+
 test("v2.155 (#1): snipeEndgameOpportunity blocks Gold contango and executes 1-click 12% 0c-sweep IOC on Elite 1:30 benchmarks", async () => {
   resetInMemoryDbForTest();
   botManager.resetForTest();
@@ -1089,3 +1093,105 @@ test("v2.155 (#1): snipeEndgameOpportunity blocks Gold contango and executes 1-c
     resetInMemoryDbForTest();
   }
 });
+
+test("v2.157: Default 13.8m opening window + evaluateEarlyOpeningGuard captures clean early breakouts while blocking 1st-minute traps", () => {
+  assert.equal(DEFAULT_CONFIG.max_minutes_left, 13.8);
+  assert.equal(PRESETS_CFG.ai_hibrido.max_minutes_left, 13.8);
+  assert.equal(PRESETS_CFG.ganar_ronda.max_minutes_left, 13.8);
+  assert.equal(PRESETS_CFG.equilibrado.max_minutes_left, 13.8);
+  assert.equal(PRESETS_CFG.automata_15m.max_minutes_left, 13.8);
+  assert.equal(MARKET_SPECIALIZED_PROFILES.KXBTC15M.max_minutes_left, 13.8);
+  assert.equal(MARKET_SPECIALIZED_PROFILES.KXETH15M.max_minutes_left, 13.8);
+  assert.equal(MARKET_SPECIALIZED_PROFILES.KXXRP15M.max_minutes_left, 13.8);
+  assert.equal(resolveMarketSpecializedConfig({ user_id: 1, ...DEFAULT_CONFIG }, "KXBNB15M").max_minutes_left, 13.8);
+
+  // Blocks >13.8m (<72s into round: 1st 1m candle hasn't closed yet)
+  assert.equal(
+    evaluateEarlyOpeningGuard({
+      side: "yes",
+      minutesLeft: 14.4,
+      spreadCents: 2,
+      maxSpreadCents: 5,
+      price: 3120,
+      targetPrice: 3100,
+      yesIsAbove: true,
+      atrPct: 0.08,
+      ema5: 3118,
+      ema15: 3110,
+      prevCandleClose: 3119,
+      macroBias: "yes",
+    }).allowed,
+    false
+  );
+
+  // Blocks unseeded wide spread (>4c), 50/50 Strike coin-flip (<0.30x ATR), or opposing Macro 60m inside 12.5m..13.8m
+  assert.equal(
+    evaluateEarlyOpeningGuard({
+      side: "yes",
+      minutesLeft: 13.4,
+      spreadCents: 5,
+      maxSpreadCents: 5,
+      price: 3115,
+      targetPrice: 3100,
+      yesIsAbove: true,
+      atrPct: 0.08,
+      ema5: 3114,
+      ema15: 3108,
+      prevCandleClose: 3113,
+      macroBias: "yes",
+    }).allowed,
+    false
+  );
+  assert.equal(
+    evaluateEarlyOpeningGuard({
+      side: "yes",
+      minutesLeft: 13.4,
+      spreadCents: 2,
+      maxSpreadCents: 5,
+      price: 3100.3,
+      targetPrice: 3100,
+      yesIsAbove: true,
+      atrPct: 0.08,
+      ema5: 3100.3,
+      ema15: 3100.1,
+      prevCandleClose: 3100.2,
+      macroBias: "yes",
+    }).allowed,
+    false
+  );
+  assert.equal(
+    evaluateEarlyOpeningGuard({
+      side: "yes",
+      minutesLeft: 13.4,
+      spreadCents: 2,
+      maxSpreadCents: 5,
+      price: 3105,
+      targetPrice: 3100,
+      yesIsAbove: true,
+      atrPct: 0.08,
+      ema5: 3104,
+      ema15: 3101,
+      prevCandleClose: 3104,
+      macroBias: "no",
+    }).allowed,
+    false
+  );
+
+  // ALLOWS clean early ETH breakout at 13.4m (spread 2c, +0.98x ATR over Target, 1st 1m candle + Macro 60m aligned!)
+  const cleanEarlyEth = evaluateEarlyOpeningGuard({
+    side: "yes",
+    minutesLeft: 13.4,
+    spreadCents: 2,
+    maxSpreadCents: 5,
+    price: 3102.5,
+    targetPrice: 3100.0,
+    yesIsAbove: true,
+    atrPct: 0.08,
+    ema5: 3102.2,
+    ema15: 3100.5,
+    prevCandleClose: 3101.8,
+    macroBias: "yes",
+  });
+  assert.equal(cleanEarlyEth.allowed, true);
+});
+
