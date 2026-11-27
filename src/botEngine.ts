@@ -44,7 +44,16 @@ import {
   normalizeEnabledSeries,
   seriesFromMarketTicker,
 } from "./kalshiSeries.js";
-import { analyzeMarket, fetchCandles1m, fetchCompositeSpotForSeries, atrPctCalc, kalshiTakerFeeCents } from "./marketAnalyzer.js";
+import {
+  analyzeMarket,
+  atrPctCalc,
+  ENDGAME_MIN_TOP3_BOOK_CONTRACTS,
+  fetchCandles1m,
+  fetchCompositeSpotForSeries,
+  isBasisProneCategory,
+  isEndgameEliteSeries,
+  kalshiTakerFeeCents,
+} from "./marketAnalyzer.js";
 import { calcExitProtectionLevels, MARKET_SPECIALIZED_PROFILES, resolveMarketSpecializedConfig } from "./presets.js";
 import {
   detectActivePresetKey,
@@ -218,6 +227,7 @@ export interface SpotStrikeContext {
   yesIsAbove: boolean | null;
   atrPct: number;
   atrScale: number;
+  isBasisProne?: boolean;
   updatedMs: number;
 }
 
@@ -283,7 +293,13 @@ export function evaluateStrikeShieldDecision(params: {
     cushionAtr = atrUsd > 0 ? signedWinDistUsd / atrUsd : 0;
   }
 
-  const isWinningTarget = hasFreshSpot && signedWinDistUsd !== null && signedWinDistUsd >= 0;
+  const isBasisProneSpot =
+    Boolean(spotCtx?.isBasisProne) ||
+    (Boolean(ticker) && isBasisProneCategory(getKalshi15mSeriesInfo(seriesFromMarketTicker(ticker!)).category));
+  // Guard against delayed/contangoed Yahoo futures feeds (GC=F, NG=F, CL=F) falsely claiming "winning target"
+  // when Kalshi's live institutional book already collapsed to <= 22c (>= 78% against us, fixes #2565 NatGas -> 3c)!
+  const basisFeedContradictedByBook = isBasisProneSpot && currentBid <= 22;
+  const isWinningTarget = hasFreshSpot && signedWinDistUsd !== null && signedWinDistUsd >= 0 && !basisFeedContradictedByBook;
   const entryCents = Number(pos.entry_cents);
   const hasValidEntry = Number.isFinite(entryCents) && entryCents > 0;
   const isWinningPosition = hasValidEntry && currentBid >= entryCents;
@@ -370,7 +386,7 @@ export function evaluateStrikeShieldDecision(params: {
       return { overrideTrigger: trigger, shielded: false, cushionAtr, hasFreshSpot };
     }
     if (manualMode === "target_break" && trigger === "SL") {
-      if (hasFreshSpot && cushionAtr >= -0.22 && minutesLeft > 0.4) {
+      if (hasFreshSpot && !basisFeedContradictedByBook && cushionAtr >= -0.22 && minutesLeft > 0.4) {
         return {
           overrideTrigger: null,
           shielded: true,
@@ -384,7 +400,14 @@ export function evaluateStrikeShieldDecision(params: {
   }
 
   // 3. Bot positions: also guard against 1-tick micro-noise touches at the Strike (`cushionAtr >= -0.22`)
-  if (trigger === "SL" && Number(cfg.strike_shield_enabled ?? 1) !== 0 && hasFreshSpot && cushionAtr >= -0.22 && minutesLeft > 0.6) {
+  if (
+    trigger === "SL" &&
+    Number(cfg.strike_shield_enabled ?? 1) !== 0 &&
+    hasFreshSpot &&
+    !basisFeedContradictedByBook &&
+    cushionAtr >= -0.22 &&
+    minutesLeft > 0.6
+  ) {
     return {
       overrideTrigger: null,
       shielded: true,
@@ -3161,8 +3184,8 @@ export class TradingBot {
         if (this.isSeriesSlPaused(c.series, nowTs)) return false;
         const sInfoCand = getKalshi15mSeriesInfo(c.series);
         if ((this.categorySlCooldownUntil.get(sInfoCand.category) || 0) > nowTs) return false;
-        const cMinL = isEndgameCand ? 0.4 : c.marketCfg ? Number(c.marketCfg.min_minutes_left ?? effMinLeft) : effMinLeft;
-        const cMaxL = isEndgameCand ? 3.0 : c.marketCfg ? Number(c.marketCfg.max_minutes_left ?? effMaxLeft) : effMaxLeft;
+        const cMinL = isEndgameCand ? 0.65 : c.marketCfg ? Number(c.marketCfg.min_minutes_left ?? effMinLeft) : effMinLeft;
+        const cMaxL = isEndgameCand ? 1.92 : c.marketCfg ? Number(c.marketCfg.max_minutes_left ?? effMaxLeft) : effMaxLeft;
         if (c.minutesLeft < cMinL || c.minutesLeft > cMaxL) return false;
         if (this.openPositions[c.ticker]) return false;
         // Also avoid opening multiple simultaneous contracts on the exact same underlying series
@@ -3173,16 +3196,32 @@ export class TradingBot {
         const curTradesInRound = getMarketTradeCount(cfg.mode, c.ticker, this.userId);
         const todayTradesInSeries = getSeriesTodayTradeCount(cfg.mode, c.series, this.userId);
         if (isEndgameCand) {
-          // Endgame Block Harvest: allow 1 clean settlement harvest even if an earlier mid-round TP trade ran,
-          // provided the round never suffered an SL and daily series cap is respected.
+          // 4 Golden Rules Endgame Gate:
+          // 1) Elite zero-contango major benchmarks ONLY (blocks Gold GC=F, commodities, rates, and thin altcoins)
+          if (!isEndgameEliteSeries(c.series)) return false;
           if (this.lastRoundOutcomeByTicker[c.ticker.toUpperCase()] === "SL") return false;
           if (curTradesInRound >= 2) return false;
           const maxDailyEndgame = Number(effC.max_daily_trades_per_series ?? cfg.max_daily_trades_per_series ?? 18);
           if (todayTradesInSeries >= maxDailyEndgame) return false;
+          // 2) Orderbook price 89c..94c & tight spread <= 4c
           const aPxEnd = dec === "yes" ? c.yesAsk : c.noAsk;
           const bPxEnd = dec === "yes" ? c.yesBid : c.noBid;
-          if (aPxEnd === null || bPxEnd === null || aPxEnd < 80 || aPxEnd > 94) return false;
-          if (aPxEnd < bPxEnd || aPxEnd - bPxEnd > 5) return false;
+          if (aPxEnd === null || bPxEnd === null || aPxEnd < 89 || aPxEnd > 94) return false;
+          if (aPxEnd < bPxEnd || aPxEnd - bPxEnd > 4) return false;
+          // 3) Pre-screen Top-3 book depth at exact Ask (0c impact) when orderbook snapshot is present
+          if (c.obSummary) {
+            const preDepth = planLiquidityProtectedOrder({
+              desiredContracts: ENDGAME_MIN_TOP3_BOOK_CONTRACTS,
+              side: dec,
+              targetAskCents: aPxEnd,
+              orderbook: c.obSummary,
+              guardMode: "cap_to_book",
+              maxBookImpactCents: 0,
+            });
+            if (preDepth.hasOrderbookData && preDepth.availableAtAsk < ENDGAME_MIN_TOP3_BOOK_CONTRACTS) {
+              return false;
+            }
+          }
           return true;
         }
         // Per-market independent 15m round trade budget scaled dynamically by live market volatility + daily cap + post-SL round lock
@@ -3296,6 +3335,7 @@ export class TradingBot {
       if (
         multiScanEnabled &&
         chosen.series !== primarySeries &&
+        !chosen.analysis?.is_endgame_harvest &&
         (stratCur === "ai_quant_hybrid" || stratCur === "ai_gemini")
       ) {
         if (aiValidationsThisTick >= 1) {
@@ -3437,7 +3477,15 @@ export class TradingBot {
     const wsLiveForEntry = client.isWsConnected();
     // When WebSocket L2 is connected, getLiveOrderbookSummaryFast reads memory in ~0.01ms (0 network RTT!);
     // when on HTTP fallback, avoid a duplicate pre-order HTTP RTT unless quote is >550ms old.
-    if (wsLiveForEntry || obAgeMs > 550) {
+    if (isEndgameEntry && !isEndgameEliteSeries(chosen.series)) {
+      return 0;
+    }
+    // Refresh orderbook immediately for Endgame if Top-3 book depth wasn't loaded yet, or if quote is stale (>550ms)
+    const needFreshBookPreEntry =
+      wsLiveForEntry ||
+      obAgeMs > 550 ||
+      (isEndgameEntry && (!execObSummary || (!execObSummary.yes_levels?.length && !execObSummary.no_levels?.length)));
+    if (needFreshBookPreEntry) {
       const { summary: freshS } = await client.getLiveOrderbookSummaryFast(execTicker, 3);
       execObSummary = freshS;
       const liveAsk = decision === "yes" ? freshS.yes_ask : freshS.no_ask;
@@ -3447,13 +3495,13 @@ export class TradingBot {
         plannedAsk: askPrice,
         liveAsk,
         liveBid,
-        minPriceCents: isEndgameEntry ? 80 : Number(cfg.min_price_cents),
+        minPriceCents: isEndgameEntry ? 89 : Number(cfg.min_price_cents),
         maxPriceCents: isEndgameEntry ? 94 : Number(cfg.max_price_cents),
-        maxSpreadCents: isEndgameEntry ? 5 : Math.trunc(Number(cfg.max_spread_cents ?? 6)),
+        maxSpreadCents: isEndgameEntry ? 4 : Math.trunc(Number(cfg.max_spread_cents ?? 6)),
         fairSideCents,
-        minEdgeCents: isEndgameEntry ? 5.5 : Number(cfg.min_edge_cents ?? 5),
+        minEdgeCents: isEndgameEntry ? 5.3 : Number(cfg.min_edge_cents ?? 5),
         maxDriftCents: 1,
-        maxDropCents: 5,
+        maxDropCents: isEndgameEntry ? 3 : 5,
       });
       if (!guard.allowed) {
         logEvent("INFO", `Protección anti-slippage en ${execTicker} (${decision.toUpperCase()}): ${guard.reason}`, this.userId);
@@ -3463,19 +3511,27 @@ export class TradingBot {
       if (liveBid !== null) freshBid = liveBid;
     }
 
+    // Golden Rule #4: On ~1:30 Endgame Seguro entries, size at 12% of total balance (strictly bounded 10%..15% of balance)
+    // so the account grows steadily ($30-$48 on ~$316 balance; ~$200 only once balance reaches >=$1,400+) and 1 black-swan candle can NEVER blow up the account!
+    const hasPositiveBalance = availableBalanceUsd !== null && Number.isFinite(availableBalanceUsd) && availableBalanceUsd > 0;
+    const endgameMaxPctCapUsd = hasPositiveBalance ? Number((availableBalanceUsd! * 0.15).toFixed(2)) : HARD_MAX_ORDER_USD;
+    const configuredMaxOrderUsd = Math.min(HARD_MAX_ORDER_USD, Math.max(1, Number(cfg.max_order_usd ?? HARD_MAX_ORDER_USD)));
+    const effectiveMaxOrderUsd = isEndgameEntry
+      ? Math.max(1, Math.min(configuredMaxOrderUsd, endgameMaxPctCapUsd))
+      : configuredMaxOrderUsd;
     const sizing = computeDynamicPositionSize({
-      sizingMode: (cfg.sizing_mode || "pct_balance") as SizingMode,
-      orderSizePct: Number(cfg.order_size_pct ?? 4),
+      sizingMode: isEndgameEntry && hasPositiveBalance ? "pct_balance" : ((cfg.sizing_mode || "pct_balance") as SizingMode),
+      orderSizePct: isEndgameEntry && hasPositiveBalance ? 12 : Number(cfg.order_size_pct ?? 4),
       orderSizeUsd: Number(cfg.order_size_usd ?? 100),
       contractsPerTrade: Math.max(1, Math.min(HARD_MAX_CONTRACTS_PER_ORDER, Math.trunc(Number(cfg.contracts_per_trade || 3)))),
-      maxOrderUsd: Math.min(HARD_MAX_ORDER_USD, Math.max(1, Number(cfg.max_order_usd ?? HARD_MAX_ORDER_USD))),
+      maxOrderUsd: effectiveMaxOrderUsd,
       useKelly: isEndgameEntry ? false : Boolean(Number(cfg.use_kelly ?? 1)),
       kellyFraction: Number(cfg.kelly_fraction ?? 0.25),
       fairProb: fairSideProb,
       priceCents: askPrice,
       balanceUsd: availableBalanceUsd,
       remainingDailyUsd,
-      aiContractsMult: aiMult,
+      aiContractsMult: isEndgameEntry ? 1.0 : aiMult,
       profileRiskMult: isEndgameEntry
         ? 1.0
         : Number(
@@ -3524,7 +3580,7 @@ export class TradingBot {
     this.markTickerOrderInFlight(execTicker);
     try {
       try {
-        const useMaker = Boolean(Number(cfg.maker_entry || 0)) && askPrice - freshBid >= 2;
+        const useMaker = !isEndgameEntry && Boolean(Number(cfg.maker_entry || 0)) && askPrice - freshBid >= 2;
         if (useMaker) {
           const makerPx = Math.min(askPrice - 1, freshBid + 1);
           const makerTimeout = Math.max(4, Math.min(30, Math.trunc(Number(cfg.maker_timeout_sec || 10))));
@@ -3558,8 +3614,21 @@ export class TradingBot {
             targetAskCents: askPrice,
             orderbook: execObSummary,
             guardMode: effLiqGuardMode,
-            maxBookImpactCents: Math.trunc(Number(cfg.max_book_impact_cents ?? 1)),
+            maxBookImpactCents: isEndgameEntry ? 0 : Math.trunc(Number(cfg.max_book_impact_cents ?? 1)),
           });
+
+          // Golden Rule #3: Require deep Top-3 orderbook liquidity (>= 35 contracts resting at exact Ask 89..94c) on Endgame IOC!
+          if (
+            isEndgameEntry &&
+            (!liqPlan.hasOrderbookData || liqPlan.availableAtAsk < Math.max(ENDGAME_MIN_TOP3_BOOK_CONTRACTS, Math.min(contracts, ENDGAME_MIN_TOP3_BOOK_CONTRACTS)))
+          ) {
+            logEvent(
+              "INFO",
+              `Regla de Oro Endgame en ${execTicker}: profundidad insuficiente en Libro Top 3 (${liqPlan.availableAtAsk} ct < ${ENDGAME_MIN_TOP3_BOOK_CONTRACTS} ct mín. @ ${askPrice}¢); entrada omitida para no barrer el libro.`,
+              this.userId
+            );
+            return 0;
+          }
 
           if (liqPlan.iocContracts <= 0 && liqPlan.makerContracts <= 0) {
             logEvent(
@@ -3784,7 +3853,11 @@ export class TradingBot {
   }
 
   private setSpotContext(seriesKey: string, ticker: string, ctx: SpotStrikeContext): void {
-    const entry: SpotStrikeContext = { ...ctx, ticker };
+    const isBasisProne =
+      ctx.isBasisProne !== undefined
+        ? ctx.isBasisProne
+        : Boolean(seriesKey && isBasisProneCategory(getKalshi15mSeriesInfo(seriesKey).category));
+    const entry: SpotStrikeContext = { ...ctx, ticker, isBasisProne };
     if (seriesKey) {
       this.spotContextBySeries.set(seriesKey, entry);
     }

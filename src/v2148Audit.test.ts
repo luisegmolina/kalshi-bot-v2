@@ -26,6 +26,11 @@ import {
   type KalshiWireTelemetryEvent,
 } from "./kalshiClient.js";
 import { DEFAULT_CONFIG, getRecentTrades, resetInMemoryDbForTest, recordTrade, type TradeRecord } from "./database.js";
+import {
+  ENDGAME_MIN_TOP3_BOOK_CONTRACTS,
+  evaluateEndgameBlockHarvest,
+  isEndgameEliteSeries,
+} from "./marketAnalyzer.js";
 import { MARKET_SPECIALIZED_PROFILES, resolveMarketSpecializedConfig } from "./presets.js";
 import type { AutoProfileSelectionResult } from "./autoProfileSelector.js";
 import crypto from "node:crypto";
@@ -429,4 +434,309 @@ test("v2.152: Sub-penny 0.1c fills (#925), fractional 1.01+5.99 fills (#3868/#38
     botManager.resetForTest();
     resetInMemoryDbForTest();
   }
+});
+
+test("v2.153: 4 Golden Rules block Gold contango (#1080 KXGOLD15M), thin altcoins, delayed bars, <89c asks, and <2.5x ATR while allowing deep benchmarks at ~1:30", () => {
+  // Rule 1: Whitelist check
+  assert.equal(isEndgameEliteSeries("KXBTC15M"), true);
+  assert.equal(isEndgameEliteSeries("KXUSDCAD15M"), true);
+  assert.equal(isEndgameEliteSeries("KXEURUSD15M"), true);
+  assert.equal(isEndgameEliteSeries("KXINX15M"), true);
+  assert.equal(isEndgameEliteSeries("KXGOLD15M"), false);
+  assert.equal(isEndgameEliteSeries("KXSILVER15M"), false);
+  assert.equal(isEndgameEliteSeries("KXNATGAS15M"), false);
+  assert.equal(isEndgameEliteSeries("KXNEAR15M"), false);
+  assert.equal(isEndgameEliteSeries("KXDOGE15M"), false);
+  assert.equal(isEndgameEliteSeries("KX30YRRATE15M"), false);
+
+  // Exact reproduction of Gold #1080 loss (KXGOLD15M, 41s left, +10.0x fake GC=F contango ATR, 86c YES Ask) -> BLOCKED!
+  const goldBlocked = evaluateEndgameBlockHarvest({
+    seriesTicker: "KXGOLD15M",
+    strictGoldenRules: true,
+    price: 2675.0,
+    targetPrice: 2655.0,
+    yesIsAbove: true,
+    minutesLeft: 41 / 60,
+    atrPct: 0.075,
+    chg3mPct: 0.02,
+    yesAsk: 86,
+    noAsk: 16,
+    spreadYes: 2,
+    spreadNo: 2,
+    maxSpread: 4,
+    fairProbYes: 0.96,
+    prevCandleClose: 2674.5,
+  });
+  assert.equal(goldBlocked.side, null);
+  assert.match(goldBlocked.reason, /bloqueado en KXGOLD15M/i);
+
+  // Delayed exchange bars (>240s lag) on S&P 500 -> BLOCKED
+  const delayedBlocked = evaluateEndgameBlockHarvest({
+    seriesTicker: "KXINX15M",
+    strictGoldenRules: true,
+    hasDelayedBars: true,
+    price: 6020,
+    targetPrice: 6000,
+    yesIsAbove: true,
+    minutesLeft: 1.4,
+    atrPct: 0.05,
+    chg3mPct: 0.04,
+    yesAsk: 91,
+    noAsk: 11,
+    spreadYes: 2,
+    spreadNo: 2,
+    maxSpread: 4,
+    fairProbYes: 0.95,
+    prevCandleClose: 6019,
+  });
+  assert.equal(delayedBlocked.side, null);
+
+  // BTC with >=3x ATR cushion at 1.5m (90s) BUT Ask is 86c (<89c book confirmation) -> BLOCKED
+  const unconfirmedBookBlocked = evaluateEndgameBlockHarvest({
+    seriesTicker: "KXBTC15M",
+    strictGoldenRules: true,
+    price: 95_350,
+    targetPrice: 95_000,
+    yesIsAbove: true,
+    minutesLeft: 1.5,
+    atrPct: 0.10,
+    chg3mPct: 0.08,
+    yesAsk: 86,
+    noAsk: 16,
+    spreadYes: 2,
+    spreadNo: 2,
+    maxSpread: 4,
+    fairProbYes: 0.95,
+    prevCandleClose: 95_320,
+  });
+  assert.equal(unconfirmedBookBlocked.side, null);
+
+  // BTC at 1.5m (90s) with only 2.0x ATR (<2.5x ATR required) -> BLOCKED
+  const shallowCushionBlocked = evaluateEndgameBlockHarvest({
+    seriesTicker: "KXBTC15M",
+    strictGoldenRules: true,
+    price: 95_190,
+    targetPrice: 95_000,
+    yesIsAbove: true,
+    minutesLeft: 1.5,
+    atrPct: 0.10,
+    chg3mPct: 0.04,
+    yesAsk: 91,
+    noAsk: 11,
+    spreadYes: 2,
+    spreadNo: 2,
+    maxSpread: 4,
+    fairProbYes: 0.95,
+    prevCandleClose: 95_180,
+  });
+  assert.equal(shallowCushionBlocked.side, null);
+
+  // Valid ~1:30 (90s) Endgame setup on KXUSDCAD15M (#1016 archetype): >=3.0x ATR, prior candle confirmed, Ask 91c, spread 2c -> ALLOWED!
+  const usdcadAllowed = evaluateEndgameBlockHarvest({
+    seriesTicker: "KXUSDCAD15M",
+    strictGoldenRules: true,
+    price: 1.3965,
+    targetPrice: 1.4000,
+    yesIsAbove: true,
+    minutesLeft: 1.5,
+    atrPct: 0.04,
+    atrScale: 0.45,
+    chg3mPct: -0.05,
+    yesAsk: 11,
+    noAsk: 91,
+    spreadYes: 2,
+    spreadNo: 2,
+    maxSpread: 4,
+    fairProbYes: 0.04,
+    prevCandleClose: 1.3970,
+  });
+  assert.equal(usdcadAllowed.side, "no");
+  assert.equal(usdcadAllowed.ask, 91);
+  assert.ok(usdcadAllowed.cushionAtr >= 2.5);
+  assert.ok(usdcadAllowed.netYieldCents >= 8.0);
+});
+
+test("v2.153: Endgame execution enforces Top-3 book depth (>=35 ct at exact Ask), pure 0c-sweep IOC, and 12% (10%-15%) bankroll sizing", async () => {
+  resetInMemoryDbForTest();
+  botManager.resetForTest();
+  try {
+    const bot = new TradingBot(96);
+    const tk = "KXBTC15M-26NOV271300-00";
+    let placedIocCalls: Array<{ ticker: string; side: string; count: number; priceCents: number; slip: number }> = [];
+    let restingBuyCalled = false;
+
+    const makeMockClient = (noAskDepthAt91: number): any => ({
+      isWsConnected: () => true,
+      getLiveOrderbookSummaryFast: async () => ({
+        summary: {
+          yes_bid: 9,
+          yes_ask: 11,
+          no_bid: 89,
+          no_ask: 91,
+          // NO Ask @ 91c corresponds to YES Bid @ 9c (100 - 9 = 91c)
+          yes_levels: [
+            [9, noAskDepthAt91],
+            [4, 500],
+          ],
+          no_levels: [[89, 120]],
+        },
+        source: "ws",
+      }),
+      placeRestingBuyOrder: async () => {
+        restingBuyCalled = true;
+        return { filled: 0, order_id: "never" };
+      },
+      placeLimitOrder: async (ticker: string, side: string, count: number, priceCents: number, slip = 0) => {
+        placedIocCalls.push({ ticker, side, count, priceCents, slip });
+        return {
+          client_order_id: "c-endgame-1",
+          order_id: "o-endgame-1",
+          filled: count,
+          remaining: 0,
+          avg_price_cents: priceCents,
+          status: "executed",
+          exchange_index: 0,
+          latency_ms: 18,
+          response: { order: { fill_count_fp: count.toFixed(2), taker_fill_cost_dollars: ((count * priceCents) / 100).toFixed(2) } },
+        };
+      },
+      getBalance: async () => 316,
+    });
+
+    const baseCandidate = {
+      series: "KXBTC15M",
+      ticker: tk,
+      minutesLeft: 1.5,
+      yesAsk: 11,
+      noAsk: 91,
+      yesBid: 9,
+      noBid: 89,
+      obFetchedAtMs: Date.now(),
+      obSummary: null,
+      analysis: {
+        decision: "no",
+        is_endgame_harvest: true,
+        fair_yes_cents: 4,
+        fair_no_cents: 96,
+        edge_no_cents: 8.2,
+        phase_tp_cents: 0,
+        phase_sl_cents: 0,
+        reason: "CIERRE SEGURO BLOQUE 15M [90s] -> NO @ 91¢",
+      },
+    };
+
+    const userCfg = {
+      user_id: 96,
+      ...DEFAULT_CONFIG,
+      mode: "live" as const,
+      maker_entry: 1, // Even with maker_entry=1, Endgame MUST use pure IOC!
+      sizing_mode: "fixed_usd" as const,
+      order_size_usd: 200, // Even if user had $200 configured, Rule #4 caps Endgame to 12% (<=15%) of $316!
+      max_order_usd: 500,
+    };
+
+    // Case A: Thin Top-3 book (only 12 ct resting at 91c < 35 ct minimum, even with 500 ct deeper at 96c) -> SKIPPED (0 filled)!
+    const thinFilled = await (bot as any).executeCandidateEntry({
+      client: makeMockClient(12),
+      cfg: userCfg,
+      chosen: { ...baseCandidate },
+      primarySeries: "KXBTC15M",
+      multiScanEnabled: true,
+      stratCur: "ai_quant_hybrid",
+      availableBalanceUsd: 316,
+      remainingDailyUsd: 500,
+      maxSpendCfg: 500,
+      todaySpend: 0,
+    });
+    assert.equal(thinFilled, 0);
+    assert.equal(placedIocCalls.length, 0);
+    assert.equal(restingBuyCalled, false);
+    assert.ok(ENDGAME_MIN_TOP3_BOOK_CONTRACTS >= 35);
+
+    // Case B: Deep Top-3 book (280 ct resting at exact 91c) on $316 account -> Pure IOC, 0c sweep, ~12% ($37.31) sizing!
+    const deepFilled = await (bot as any).executeCandidateEntry({
+      client: makeMockClient(280),
+      cfg: userCfg,
+      chosen: { ...baseCandidate },
+      primarySeries: "KXBTC15M",
+      multiScanEnabled: true,
+      stratCur: "ai_quant_hybrid",
+      availableBalanceUsd: 316,
+      remainingDailyUsd: 500,
+      maxSpendCfg: 500,
+      todaySpend: 0,
+    });
+    assert.ok(deepFilled > 0);
+    assert.equal(restingBuyCalled, false, "Endgame must use pure IOC, never resting maker buy");
+    assert.equal(placedIocCalls.length, 1);
+    assert.equal(placedIocCalls[0].priceCents, 91);
+    assert.equal(placedIocCalls[0].slip, 0);
+    const deployedUsdOn316 = (placedIocCalls[0].count * 91) / 100;
+    assert.ok(
+      deployedUsdOn316 >= 31.6 && deployedUsdOn316 <= 47.4,
+      `Expected 10%-15% of $316 ($31.60-$47.40), got $${deployedUsdOn316.toFixed(2)} (${placedIocCalls[0].count}x)`
+    );
+  } finally {
+    botManager.resetForTest();
+    resetInMemoryDbForTest();
+  }
+});
+
+test("v2.153: placeRestingSellOrder enforces reduce_only=true (#2549/#2578 anti-flip) and delayed commodity basis feed releases SL at <=22c (#2565 NatGas)", async () => {
+  // 1) Verify placeRestingSellOrder sends reduce_only=true in wire payload so rounded fractional TP Maker never flips short into opposite side
+  const { privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const pem = privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+  const client = new KalshiClient("test-key", pem, "demo");
+  const origFetch = globalThis.fetch;
+  let capturedBody: any = null;
+  try {
+    globalThis.fetch = (async (_url: any, init?: RequestInit) => {
+      capturedBody = init?.body ? JSON.parse(String(init.body)) : null;
+      return new Response(
+        JSON.stringify({
+          order: {
+            order_id: "tp-ro-1",
+            client_order_id: "c-ro-1",
+            status: "resting",
+            fill_count_fp: "0.00",
+            remaining_count_fp: "11.00",
+          },
+        }),
+        { status: 201 }
+      );
+    }) as typeof fetch;
+
+    await client.placeRestingSellOrder("KXBTC15M-TEST", "yes", 11, 72);
+    assert.ok(capturedBody, "Expected POST /events/orders JSON body");
+    assert.equal(capturedBody.reduce_only, true, "placeRestingSellOrder must always include reduce_only: true");
+    assert.equal(capturedBody.time_in_force, "good_till_canceled");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // 2) Verify delayed commodity futures feed (KXNATGAS15M NG=F #2565) does NOT block SL when live Kalshi book collapses <=22c
+  const nowMs = Date.now();
+  const natgasTicker = "KXNATGAS15M-26NOV271145-45";
+  const collapsedCommoditySl = evaluateStrikeShieldDecision({
+    pos: { side: "no", external: false, entry_cents: 84 },
+    trigger: "SL",
+    cfg: { manual_pos_sl_mode: "target_break", strike_shield_enabled: 1 },
+    spotCtx: {
+      ticker: natgasTicker,
+      spotPrice: 3.398, // Stale 10m-delayed NG=F still pretending NO (<3.400) is winning by +0.09x ATR
+      targetPrice: 3.400,
+      yesIsAbove: true,
+      atrPct: 0.65,
+      atrScale: 1.0,
+      updatedMs: nowMs,
+    },
+    minutesLeft: 4.5,
+    currentBid: 15, // Kalshi live orderbook collapsed to 15c (85% against!)
+    ticker: natgasTicker,
+    slCents: 20,
+    requireVerifiedTargetLoss: true,
+    nowMs,
+  });
+  assert.equal(collapsedCommoditySl.overrideTrigger, "SL");
+  assert.equal(collapsedCommoditySl.shielded, false);
 });

@@ -1261,6 +1261,7 @@ export class KalshiClient {
       count,
       priceCents,
       orderType: "limit",
+      reduceOnly: true,
     });
   }
 

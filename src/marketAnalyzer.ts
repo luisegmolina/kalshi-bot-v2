@@ -1024,8 +1024,9 @@ export async function analyzeMarket(params: {
   let aiPrediction: AiPrediction | null = null;
   let isEndgameHarvest = false;
 
-  // Pre-compute Endgame Block Harvest opportunity (24s..180s left, large winning cushion over Target, 80c..94c -> 100c settlement)
+  // Pre-compute Endgame Block Harvest opportunity (4 Golden Rules: ~1:30 window, >=2.5x ATR, 89..94c, Elite Non-Contango Liquid Series)
   const endgameEval = evaluateEndgameBlockHarvest({
+    seriesTicker: seriesInfo.ticker,
     price,
     targetPrice: target_price,
     yesIsAbove: yes_is_above,
@@ -1040,11 +1041,13 @@ export async function analyzeMarket(params: {
     maxSpread,
     fairProbYes,
     isBasisProneFeed,
+    hasDelayedBars: hasDelayedExchangeBars,
+    strictGoldenRules: true,
     prevCandleClose: candles.length >= 2 ? candles[candles.length - 2]?.close ?? null : null,
-    minMinutesLeft: strategy === "endgame_safe" ? Math.max(0.3, Number(cfg.min_minutes_left ?? 0.4)) : 0.4,
-    maxMinutesLeft: strategy === "endgame_safe" ? Math.min(3.0, Math.max(0.95, Number(cfg.max_minutes_left ?? 2.8))) : 3.0,
-    minPriceCents: strategy === "endgame_safe" ? Math.trunc(Number(cfg.min_price_cents ?? 80)) : 80,
-    maxPriceCents: strategy === "endgame_safe" ? Math.trunc(Number(cfg.max_price_cents ?? 94)) : 94,
+    minMinutesLeft: strategy === "endgame_safe" ? Math.max(0.5, Number(cfg.min_minutes_left ?? 0.65)) : 0.65,
+    maxMinutesLeft: strategy === "endgame_safe" ? Math.min(2.2, Math.max(0.95, Number(cfg.max_minutes_left ?? 1.92))) : 1.92,
+    minPriceCents: strategy === "endgame_safe" ? Math.max(89, Math.trunc(Number(cfg.min_price_cents ?? 89))) : 89,
+    maxPriceCents: strategy === "endgame_safe" ? Math.min(94, Math.trunc(Number(cfg.max_price_cents ?? 94))) : 94,
     priceDecimals: pDecSeries,
   });
 
@@ -1768,23 +1771,26 @@ export async function analyzeMarket(params: {
     profileRiskMult,
   });
 
-  const endgameMult = Math.max(0.5, Math.min(4.0, Number(cfg.endgame_size_mult ?? 1.5)));
+  const endgameTargetPct = Math.max(10, Math.min(15, Number(cfg.endgame_size_mult ?? 1.2) * 10));
   const effUseKellyForSignal = isEndgameHarvest ? false : useKelly;
   const dynamicSizing =
     (decision === "yes" || decision === "no") && chosenAsk
       ? computeDynamicPositionSize({
-          sizingMode,
-          orderSizePct: Number(cfg.order_size_pct ?? 4),
+          sizingMode: isEndgameHarvest && balance_usd !== null && balance_usd > 0 ? "pct_balance" : sizingMode,
+          orderSizePct: isEndgameHarvest && balance_usd !== null && balance_usd > 0 ? 12 : Number(cfg.order_size_pct ?? 4),
           orderSizeUsd: Number(cfg.order_size_usd ?? 100),
           contractsPerTrade: baseContracts,
-          maxOrderUsd: Number(cfg.max_order_usd ?? HARD_MAX_ORDER_USD),
+          maxOrderUsd:
+            isEndgameHarvest && balance_usd !== null && balance_usd > 0
+              ? Math.min(Number(cfg.max_order_usd ?? HARD_MAX_ORDER_USD), Number((balance_usd * (endgameTargetPct / 100)).toFixed(2)))
+              : Number(cfg.max_order_usd ?? HARD_MAX_ORDER_USD),
           useKelly: effUseKellyForSignal,
           kellyFraction: Number(cfg.kelly_fraction ?? 0.25),
           fairProb: chosenProb,
           priceCents: chosenAsk,
           balanceUsd: balance_usd,
           remainingDailyUsd: remaining_daily_usd,
-          aiContractsMult: isEndgameHarvest ? endgameMult : 1.0,
+          aiContractsMult: 1.0,
           profileRiskMult: isEndgameHarvest ? 1.0 : profileRiskMult,
         })
       : previewSizing;
@@ -1914,7 +1920,35 @@ export function computeConfluenceScore(p: ConfluenceScoreParams): number {
   return Math.max(0, Math.min(6, score));
 }
 
+/**
+ * Golden Rule #1 Whitelist for ~1:30 Endgame Block Harvesting:
+ * ONLY deep-book, low-wick major benchmarks with 0 futures contango vs Kalshi spot settlement!
+ * Strictly EXCLUDES:
+ * - All 6 Commodities (`KXGOLD15M` GC=F, `KXSILVER15M` SI=F, `KXWTI15M` CL=F, `KXBRENT15M` BZ=F, `KXNATGAS15M` NG=F, `KXCOPPER15M` HG=F)
+ *   because front-month futures contango + 10m CME exchange delay fabricate fake +10x ATR cushions (e.g. #1080 Gold -$24.32).
+ * - All thin/whip-saw Altcoins (`KXNEAR15M`, `KXDOGE15M`, `KXHYPE15M`, `KXZEC15M`, `KXBNB15M`, `KXSOL15M`, `KXXRP15M`, `KXADA15M`, `KXBCH15M`, `KXTON15M`).
+ * - Treasury Yield index proxies (`KX10YRRATE15M`, `KX30YRRATE15M`, `KX2YRRATE15M`).
+ */
+export const ENDGAME_ELITE_SERIES: ReadonlySet<string> = new Set<string>([
+  "KXBTC15M",
+  "KXETH15M",
+  "KXEURUSD15M",
+  "KXUSDCAD15M",
+  "KXAUDUSD15M",
+  "KXGBPUSD15M",
+  "KXUSDJPY15M",
+  "KXINX15M",
+  "KXNDQ15M",
+]);
+
+export const ENDGAME_MIN_TOP3_BOOK_CONTRACTS = 35;
+
+export function isEndgameEliteSeries(seriesTicker: string): boolean {
+  return ENDGAME_ELITE_SERIES.has(String(seriesTicker || "").trim().toUpperCase());
+}
+
 export interface EndgameHarvestParams {
+  seriesTicker?: string;
   price: number;
   targetPrice: number | null;
   yesIsAbove: boolean | null;
@@ -1929,6 +1963,8 @@ export interface EndgameHarvestParams {
   maxSpread: number;
   fairProbYes: number;
   isBasisProneFeed?: boolean;
+  hasDelayedBars?: boolean;
+  strictGoldenRules?: boolean;
   prevCandleClose?: number | null;
   minMinutesLeft?: number;
   maxMinutesLeft?: number;
@@ -1948,15 +1984,42 @@ export interface EndgameHarvestResult {
 
 /**
  * Evaluates late-round 15-minute settlement harvesting ("Bloque Casi Ganado" / Endgame):
- * Enters in the final 0.40m..3.00m (24s..180s) ONLY when Spot already commands a massive ATR cushion
- * on the winning side of the Strike, buying 80c..94c contracts to collect 100c at expiration ($0 settlement fee,
- * TP=0 / SL=0 so thin-book bid dips never shake out a winning block).
+ * Enforces the 4 Golden Rules when `strictGoldenRules` / `seriesTicker` are active:
+ * 1) Only deep-book, zero-contango major benchmarks (`ENDGAME_ELITE_SERIES`) with live non-delayed bars.
+ * 2) ~1:30 closing window (40s..115s) with >= 2.5x ATR real cushion over Target + prior 1m bar confirmation.
+ * 3) Orderbook Ask strictly in 89c..94c (spread <= 4c) so Kalshi's live market confirms the block is decided.
+ * 4) Sized at 10%–15% (12% optimal) of balance using 0c-sweep IOC verified against Top-3 book depth.
  */
 export function evaluateEndgameBlockHarvest(p: EndgameHarvestParams): EndgameHarvestResult {
   const mLeft = Number(p.minutesLeft || 0);
   const secsLeft = Math.round(mLeft * 60);
-  const winMin = Math.max(0.3, Number(p.minMinutesLeft ?? 0.4));
-  const winMax = Math.min(3.2, Math.max(winMin + 0.2, Number(p.maxMinutesLeft ?? 3.0)));
+  if (p.seriesTicker) {
+    const sUp = String(p.seriesTicker).trim().toUpperCase();
+    if (!isEndgameEliteSeries(sUp)) {
+      return {
+        side: null,
+        ask: null,
+        prob: 0.5,
+        netYieldCents: 0,
+        cushionAtr: 0,
+        reason: `Endgame Seguro bloqueado en ${sUp}: reservado a mercados profundos sin contango ni mechas de altcoin (BTC, ETH, FX Majors, S&P/NDQ).`,
+      };
+    }
+  }
+  if (p.hasDelayedBars) {
+    return {
+      side: null,
+      ask: null,
+      prob: 0.5,
+      netYieldCents: 0,
+      cushionAtr: 0,
+      reason: `Endgame Seguro bloqueado: feed externo con retraso de bolsa; nunca operar cierre con cotización diferida.`,
+    };
+  }
+  const defaultMinM = p.strictGoldenRules ? 0.65 : 0.4;
+  const defaultMaxM = p.strictGoldenRules ? 1.92 : 3.0;
+  const winMin = Math.max(0.3, Number(p.minMinutesLeft ?? defaultMinM));
+  const winMax = Math.min(3.2, Math.max(winMin + 0.2, Number(p.maxMinutesLeft ?? defaultMaxM)));
   if (mLeft > winMax) {
     return {
       side: null,
@@ -1964,7 +2027,7 @@ export function evaluateEndgameBlockHarvest(p: EndgameHarvestParams): EndgameHar
       prob: 0.5,
       netYieldCents: 0,
       cushionAtr: 0,
-      reason: `Endgame Seguro: esperando ventana final (${Math.round(winMax * 60)}s–${Math.round(winMin * 60)}s). Faltan ${secsLeft}s.`,
+      reason: `Endgame Seguro: esperando ventana ~1:30 (${Math.round(winMax * 60)}s–${Math.round(winMin * 60)}s). Faltan ${secsLeft}s.`,
     };
   }
   if (mLeft < winMin) {
@@ -1994,17 +2057,18 @@ export function evaluateEndgameBlockHarvest(p: EndgameHarvestParams): EndgameHar
   const atrUsd = (effAtrPct / 100) * p.price;
   const cushionAtr = atrUsd > 0 ? distUsd / atrUsd : 0;
 
-  // Require wider ATR cushion earlier in the endgame (1.8m..3.0m -> >=2.4x ATR) and >=1.9x ATR inside 1.8m
-  const reqAtrMult = mLeft > 1.8 ? 2.4 : 1.9;
-  const minPctFloor = (mLeft > 1.8 ? 0.0012 : 0.0009) * Math.max(0.45, atrScale);
+  // Golden Rule #2: >= 2.5x ATR real cushion over Target when strictGoldenRules is enabled
+  const reqAtrMult = p.strictGoldenRules ? 2.5 : mLeft > 1.8 ? 2.4 : 1.9;
+  const minPctFloor = (p.strictGoldenRules ? 0.0012 : mLeft > 1.8 ? 0.0012 : 0.0009) * Math.max(0.45, atrScale);
   const minSafeDist = Math.max(reqAtrMult * atrUsd, p.price * minPctFloor);
 
   const aboveTarget = p.price > p.targetPrice;
   const winSide: "yes" | "no" = p.yesIsAbove ? (aboveTarget ? "yes" : "no") : aboveTarget ? "no" : "yes";
   const winAsk = winSide === "yes" ? p.yesAsk : p.noAsk;
   const winSpread = winSide === "yes" ? p.spreadYes : p.spreadNo;
-  const cMin = Math.max(75, Math.trunc(Number(p.minPriceCents ?? 80)));
-  const cMax = Math.min(96, Math.trunc(Number(p.maxPriceCents ?? 94)));
+  const defaultMinPx = p.strictGoldenRules ? 89 : 80;
+  const cMin = Math.max(p.strictGoldenRules ? 89 : 75, Math.trunc(Number(p.minPriceCents ?? defaultMinPx)));
+  const cMax = Math.min(p.strictGoldenRules ? 94 : 96, Math.trunc(Number(p.maxPriceCents ?? 94)));
   const pDec = p.priceDecimals ?? (p.price < 10 ? 4 : 2);
 
   if (distUsd < minSafeDist) {
@@ -2018,7 +2082,7 @@ export function evaluateEndgameBlockHarvest(p: EndgameHarvestParams): EndgameHar
     };
   }
 
-  // Confirm prior 1m bar was ALSO on the winning side (blocks single-tick spike mirages) and 3m momentum isn't crashing toward strike
+  // Confirm prior 1m bar was ALSO on the winning side (blocks single-tick spike mirages) and 3m momentum isn't pulling back
   if (p.prevCandleClose != null && p.prevCandleClose > 0) {
     const prevAbove = p.prevCandleClose > p.targetPrice;
     if (prevAbove !== aboveTarget) {
@@ -2032,8 +2096,11 @@ export function evaluateEndgameBlockHarvest(p: EndgameHarvestParams): EndgameHar
       };
     }
   }
+  const adverse3mCap = p.strictGoldenRules
+    ? Math.max(0.6 * effAtrPct, 0.05 * atrScale)
+    : Math.max(0.75 * effAtrPct, 0.06 * atrScale);
   const adverse3mPct = aboveTarget ? Math.max(0, -p.chg3mPct) : Math.max(0, p.chg3mPct);
-  if (adverse3mPct > Math.max(0.75 * effAtrPct, 0.06 * atrScale)) {
+  if (adverse3mPct > adverse3mCap) {
     return {
       side: null,
       ask: winAsk,
@@ -2044,7 +2111,7 @@ export function evaluateEndgameBlockHarvest(p: EndgameHarvestParams): EndgameHar
     };
   }
 
-  const effMaxSpread = Math.min(Math.max(2, p.maxSpread), 5);
+  const effMaxSpread = Math.min(Math.max(2, p.maxSpread), p.strictGoldenRules ? 4 : 5);
   if (winSpread > effMaxSpread && winSpread > 0) {
     return {
       side: null,
@@ -2055,7 +2122,7 @@ export function evaluateEndgameBlockHarvest(p: EndgameHarvestParams): EndgameHar
       reason: `Endgame Seguro (${secsLeft}s): spread alto (${winSpread}¢ > ${effMaxSpread}¢).`,
     };
   }
-  const minBasisSafeAsk = p.isBasisProneFeed ? Math.max(cMin, 84) : cMin;
+  const minBasisSafeAsk = p.isBasisProneFeed ? Math.max(cMin, p.strictGoldenRules ? 90 : 84) : cMin;
   if (winAsk === null || winAsk < minBasisSafeAsk || winAsk > cMax) {
     return {
       side: null,
@@ -2063,7 +2130,7 @@ export function evaluateEndgameBlockHarvest(p: EndgameHarvestParams): EndgameHar
       prob: 0.5,
       netYieldCents: 0,
       cushionAtr,
-      reason: `Endgame Seguro (${secsLeft}s): ${winSide.toUpperCase()} @ ${winAsk ?? "--"}¢ fuera de rango rentable (${minBasisSafeAsk}¢–${cMax}¢).`,
+      reason: `Endgame Seguro (${secsLeft}s): ${winSide.toUpperCase()} @ ${winAsk ?? "--"}¢ fuera de banda segura (${minBasisSafeAsk}¢–${cMax}¢; el libro aún no confirma cierre seguro).`,
     };
   }
 
