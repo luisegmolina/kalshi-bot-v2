@@ -1914,5 +1914,90 @@ test("v2.163: Admin-only 'config personal' preset enforces exact 12 Elite market
   assert.ok(serverSrc.includes('app.post("/api/admin/apply-personal-config", (req, res) => {\n  const admin = requireAdmin(req);'));
 });
 
+test("v2.164: Fixes #4672 reversePosition partial-close corruption & #4687/#4688 shard rebalance HTTP 429 burst", async () => {
+  // 1) #4672: If closing leg only partially fills (e.g. 1/48 on thin book), reversePosition MUST abort before buying opposite leg!
+  const uidRev = 9964;
+  const botRev = new TradingBot(uidRev);
+  const tk = "KXAUDUSD15M-26NOV271700-30";
+  botRev.openPositions[tk] = {
+    side: "yes",
+    entry_cents: 93,
+    contracts: 48,
+    is_endgame: true,
+  };
+  let buyOppositeCalled = 0;
+  let sellAttempts = 0;
+  const mockPartialClient: any = {
+    getOrderbook: async () => ({
+      orderbook_fp: {
+        yes_dollars: [["0.93", "1"]],
+        no_dollars: [["0.06", "50"]],
+      },
+    }),
+    sellPosition: async () => {
+      sellAttempts++;
+      if (sellAttempts === 1) {
+        return { client_order_id: "c1", order_id: "o1", filled: 1, avg_price_cents: 93 };
+      }
+      return { client_order_id: "c2", order_id: "o2", filled: 0, avg_price_cents: 93 };
+    },
+    getPositionCount: async () => 47,
+    getLiveOrderbookSummaryFast: async () => ({
+      summary: { yes_bid: 93, yes_ask: 94, no_bid: 6, no_ask: 8, yes_levels: [[93, 0]], no_levels: [[6, 50]] },
+      source: "ws",
+    }),
+    placeLimitOrder: async () => {
+      buyOppositeCalled++;
+      return { filled: 48, avg_price_cents: 8 };
+    },
+  };
+  (botRev as any).getClient = () => mockPartialClient;
+
+  const revRes: any = await botRev.reversePosition(tk);
+  assert.equal(revRes.ok, false, "reversePosition MUST abort when 47/48 contracts remain open");
+  assert.equal(buyOppositeCalled, 0, "Opposite-side BUY MUST NOT fire while previous side is still open");
+  assert.equal(botRev.openPositions[tk]?.contracts, 47);
+  assert.equal(botRev.openPositions[tk]?.side, "yes");
+
+  // 2) #4687/#4688: transferBetweenShards updates shard balances optimistically with ZERO extra GET /portfolio/balance calls!
+  const cryptoMod = await import("crypto");
+  const { privateKey } = cryptoMod.generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  const { KalshiClient } = await import("./kalshiClient.js");
+  const kc = new KalshiClient("k-test", privateKey, "live");
+  kc.lastBalanceDetails = {
+    balance_usd: 373.41,
+    balance_cents: 37341,
+    portfolio_value_usd: 0,
+    balance_breakdown: [],
+    shards: [
+      { exchange_index: 0, balance_usd: 133.0488 },
+      { exchange_index: 1, balance_usd: 0 },
+      { exchange_index: 2, balance_usd: 240.3647 },
+      { exchange_index: 3, balance_usd: 0 },
+    ],
+    updated_ts: 1795818306,
+    fetched_at: new Date().toISOString(),
+  };
+  let balanceGetCount = 0;
+  let transferPostCount = 0;
+  (kc as any).request = async (method: string, path: string) => {
+    if (method === "GET" && path.includes("/portfolio/balance")) balanceGetCount++;
+    if (method === "POST" && path.includes("intra_exchange_instance_transfer")) transferPostCount++;
+    return {};
+  };
+  const tx = await kc.transferBetweenShards(2, 0, 53.66);
+  assert.equal(tx.ok, true);
+  assert.equal(transferPostCount, 1);
+  assert.equal(balanceGetCount, 0, "Must NOT fire back-to-back GET /portfolio/balance after transfer");
+  const s0 = kc.lastBalanceDetails?.shards?.find((s) => s.exchange_index === 0)?.balance_usd ?? 0;
+  const s2 = kc.lastBalanceDetails?.shards?.find((s) => s.exchange_index === 2)?.balance_usd ?? 0;
+  assert.equal(Number(s0.toFixed(2)), 186.71);
+  assert.equal(Number(s2.toFixed(2)), 186.7);
+});
+
 
 

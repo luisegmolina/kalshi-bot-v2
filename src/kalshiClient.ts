@@ -673,9 +673,14 @@ export class KalshiClient {
     const isOrderWrite = (method === "POST" || method === "DELETE") && path.includes("/orders");
     const isHotRead = method === "GET" && (path.includes("/orderbook") || path.includes("/positions") || path.includes("/orders"));
     const isMarketsDiscovery = method === "GET" && path.startsWith("/trade-api/v2/markets?");
+    const isBalanceRead = method === "GET" && path.includes("/portfolio/balance");
     const timeoutMs = opts.timeoutMs ?? (isOrderWrite ? 3200 : isHotRead ? 2500 : 5000);
     const maxAttempts = opts.maxRetries !== undefined ? opts.maxRetries + 1 : isMarketsDiscovery ? 4 : 3;
-    const retryDelaysMs = isMarketsDiscovery ? [350, 850, 1750, 2800] : [150, 400, 900];
+    const retryDelaysMs = isMarketsDiscovery
+      ? [350, 850, 1750, 2800]
+      : isBalanceRead
+      ? [700, 1450, 2200]
+      : [150, 400, 900];
 
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const headers = this.signHeaders(method, path);
@@ -928,8 +933,40 @@ export class KalshiClient {
         source_subaccount: 0,
         destination_subaccount: 0,
       });
-      this.invalidateBalanceCache();
-      await this.getBalance(true).catch(() => {});
+      // Update cached shard breakdown optimistically instead of firing a back-to-back GET /portfolio/balance
+      // within <650ms (prevents #4687 Kalshi HTTP 429 burst and ensures #4688 reports exact post-transfer shards!).
+      if (this.lastBalanceDetails && Array.isArray(this.lastBalanceDetails.shards)) {
+        const srcIdx = Math.trunc(sourceShard);
+        const dstIdx = Math.trunc(destShard);
+        const nextShards = this.lastBalanceDetails.shards.map((s) => {
+          if (s.exchange_index === srcIdx) {
+            return { ...s, balance_usd: Number(Math.max(0, s.balance_usd - cleanUsd).toFixed(4)) };
+          }
+          if (s.exchange_index === dstIdx) {
+            return { ...s, balance_usd: Number((s.balance_usd + cleanUsd).toFixed(4)) };
+          }
+          return { ...s };
+        });
+        if (!nextShards.some((s) => s.exchange_index === dstIdx)) {
+          nextShards.push({ exchange_index: dstIdx, balance_usd: cleanUsd });
+          nextShards.sort((a, b) => a.exchange_index - b.exchange_index);
+        }
+        const nowTransferMs = Date.now();
+        this.lastBalanceDetails = {
+          ...this.lastBalanceDetails,
+          shards: nextShards,
+          fetched_at: new Date(nowTransferMs).toISOString(),
+        };
+        this.lastBalanceFetchMs = nowTransferMs;
+        if (process.env.NODE_ENV !== "test" && this.apiKeyId) {
+          SHARED_KALSHI_BALANCE_CACHE.set(`${this.mode}::${this.apiKeyId}`, {
+            ts: nowTransferMs,
+            details: this.lastBalanceDetails,
+          });
+        }
+      } else {
+        this.invalidateBalanceCache();
+      }
       return { ok: true, transferred_usd: cleanUsd };
     } catch (err: any) {
       return {

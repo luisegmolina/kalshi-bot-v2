@@ -1886,8 +1886,9 @@ export class TradingBot {
       user_id: this.userId,
     });
     const latencyMs = Date.now() - t0;
+    const remContracts = Math.max(0, contracts - filled);
     logEvent("TRADE", `CIERRE MANUAL en ${ticker}: ${filled}x ${side.toUpperCase()} @ ${execCents}¢ | PnL neto ${pnlUsd >= 0 ? "+" : ""}${pnlUsd.toFixed(2)} USD (${latencyMs}ms)`, this.userId);
-    return { ok: true, filled, price_cents: execCents, pnl_usd: pnlUsd, latency_ms: latencyMs };
+    return { ok: true, filled, remaining_contracts: remContracts, price_cents: execCents, pnl_usd: pnlUsd, latency_ms: latencyMs };
   }
 
   /**
@@ -2059,11 +2060,41 @@ export class TradingBot {
     const oppSide: "yes" | "no" = prevSide === "yes" ? "no" : "yes";
     const targetContracts = Math.max(1, Math.trunc(pos.contracts));
 
-    const closeRes = await this.flattenPosition(ticker);
+    let closeRes: any = await this.flattenPosition(ticker);
     if (!closeRes.ok) {
       return {
         ok: false,
         error: `No se pudo cerrar la pata ${prevSide.toUpperCase()} antes de invertir: ${closeRes.error || "sin liquidez"}`,
+        latency_ms: Date.now() - t0,
+      };
+    }
+    let closedFilledTotal = Math.max(0, Math.trunc(Number(closeRes.filled || 0)));
+    let closePnlTotal = Number(closeRes.pnl_usd || 0);
+    // If Pass 1 only partially filled (#4672: 1/48 filled at top Bid), attempt one immediate second sweep;
+    // NEVER open the opposite side while any contracts of `prevSide` remain open on Kalshi's unified book!
+    if (this.openPositions[ticker] && Number(closeRes.remaining_contracts || 0) > 0) {
+      const closePass2: any = await this.flattenPosition(ticker);
+      if (closePass2.ok && Number(closePass2.filled || 0) > 0) {
+        closedFilledTotal += Math.trunc(Number(closePass2.filled));
+        closePnlTotal = Number((closePnlTotal + Number(closePass2.pnl_usd || 0)).toFixed(2));
+        closeRes = closePass2;
+      }
+    }
+    const localStillOpen = this.openPositions[ticker];
+    const remoteRem =
+      !localStillOpen && typeof (client as any).getPositionCount === "function"
+        ? await client.getPositionCount(ticker).catch(() => 0)
+        : localStillOpen
+        ? localStillOpen.contracts
+        : 0;
+    if (localStillOpen || (remoteRem !== null && remoteRem > 0)) {
+      const remOpen = localStillOpen ? localStillOpen.contracts : remoteRem;
+      return {
+        ok: false,
+        error: `Cierre parcial (${closedFilledTotal}/${targetContracts} ct) por liquidez limitada en el libro; aún quedan ${remOpen}x ${prevSide.toUpperCase()} abiertos. Cierra el resto antes de invertir para no mezclar posiciones.`,
+        closed_filled: closedFilledTotal,
+        remaining_open: remOpen,
+        close_pnl_usd: closePnlTotal,
         latency_ms: Date.now() - t0,
       };
     }
@@ -2175,10 +2206,10 @@ export class TradingBot {
         ticker,
         closed_side: prevSide,
         opened_side: oppSide,
-        closed_filled: closeRes.filled,
+        closed_filled: closedFilledTotal || targetContracts,
         opened_filled: buyRes.filled,
         open_price_cents: execPx,
-        close_pnl_usd: closeRes.pnl_usd,
+        close_pnl_usd: closePnlTotal,
         latency_ms: latencyMs,
       };
     } catch (e: any) {
@@ -5898,7 +5929,13 @@ class BotManager {
   stopDuplicateKeyBots(activeUserId: number, mode?: string, apiKeyId?: string): number[] {
     const targetCfg = getConfig(activeUserId);
     const targetMode = String(mode || targetCfg.mode || "").trim().toLowerCase();
-    const targetKey = String(apiKeyId ?? targetCfg.api_key_id ?? "").trim();
+    const resolveEffectiveKey = (c: BotConfig, m: string) =>
+      String(
+        m === "live"
+          ? c.live_api_key_id || c.api_key_id || ""
+          : c.demo_api_key_id || c.api_key_id || ""
+      ).trim();
+    const targetKey = String(apiKeyId || resolveEffectiveKey(targetCfg, targetMode)).trim();
     if (!targetKey || !targetMode) return [];
 
     const activeUser = getUserById(activeUserId);
@@ -5908,10 +5945,8 @@ class BotManager {
     for (const [uid, b] of this.bots.entries()) {
       if (uid === Math.trunc(activeUserId) || !b.running) continue;
       const otherCfg = getConfig(uid);
-      if (
-        String(otherCfg.mode || "").trim().toLowerCase() === targetMode &&
-        String(otherCfg.api_key_id || "").trim() === targetKey
-      ) {
+      const otherMode = String(otherCfg.mode || "").trim().toLowerCase();
+      if (otherMode === targetMode && resolveEffectiveKey(otherCfg, otherMode) === targetKey) {
         b.stop(
           `Bot detenido automáticamente para evitar doble ejecución y errores 429: la misma API Key ${targetMode.toUpperCase()} pasó a estar activa en el usuario "${activeLabel}".`,
           true
