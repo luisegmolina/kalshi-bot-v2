@@ -26,7 +26,10 @@
       background-color: #090D16;
       color: #F1F5F9;
       font-family: 'Manrope', ui-sans-serif, system-ui, sans-serif;
-      overflow-x: hidden;
+      overflow-x: clip;
+    }
+    #multiScanStrip, #openPositionsPanel, #logsExecutionPanel, #tradesHistoryPanel, #btMeta {
+      scroll-margin-top: var(--hud-offset, 132px);
     }
     .font-mono, .tabular-nums { font-variant-numeric: tabular-nums; }
     select option { background-color: #101725; color: #F8FAFC; }
@@ -153,8 +156,8 @@
   <div id="toastBar" class="hidden msg-toast msg-tone-info"></div>
 
   <div class="min-h-screen flex flex-col lg:flex-row">
-    <!-- Persistent Left Navigation Rail (244px) -->
-    <aside class="hidden lg:flex lg:flex-col lg:w-[244px] shrink-0 bg-[#0C1220] border-r border-white/[0.08] sticky top-0 h-screen select-none">
+    <!-- Persistent Left Navigation Rail (244px, viewport-locked on PC) -->
+    <aside class="hidden lg:flex lg:flex-col lg:w-[244px] shrink-0 bg-[#0C1220] border-r border-white/[0.08] lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 select-none">
       <div class="h-14 px-4 flex items-center justify-between border-b border-white/[0.08]">
         <div class="flex items-center gap-2.5 min-w-0">
           <img src="/favicon.svg" alt="Kalshi Quant Pro" class="h-7 w-7 shrink-0 rounded-md" />
@@ -282,9 +285,9 @@
     </aside>
 
     <!-- Main Workspace Column -->
-    <div class="flex-1 min-w-0 flex flex-col">
-      <!-- Always-Visible Sticky Operational HUD (PC & Mobile: Countdown, Spot/Target, Open Pos uPnL, Balance, Bot State & Signal) -->
-      <header id="stickyTelemetryHud" class="sticky top-0 z-30 bg-[#080C15]/95 backdrop-blur-md border-b border-white/[0.09] shadow-lg shadow-black/30">
+    <div class="flex-1 min-w-0 flex flex-col lg:pl-[244px]">
+      <!-- Always-Visible Viewport-Locked Operational HUD (PC & Mobile: Countdown, Spot/Target, Open Pos uPnL, Balance, Bot State & Individual Positions) -->
+      <header id="stickyTelemetryHud" class="fixed top-0 left-0 right-0 lg:left-[244px] z-40 bg-[#080C15]/98 backdrop-blur-md border-b border-white/[0.09] shadow-lg shadow-black/40">
         <!-- Tier 1: Large 15m Countdown, Active Ticker, Signal, Bot State, Mode, Language & Available Balance -->
         <div class="min-h-[54px] px-2.5 sm:px-4 lg:px-6 py-1.5 flex items-center justify-between gap-2">
           <div class="flex items-center gap-2 sm:gap-3 min-w-0">
@@ -387,6 +390,7 @@
           <div id="stickyPosCards" class="flex items-center gap-2 shrink-0"></div>
         </div>
       </header>
+      <div id="stickyHudSpacer" class="shrink-0" style="height: {% if open_positions | length > 0 %}122px{% else %}86px{% endif %}" aria-hidden="true"></div>
 
       <!-- Mobile Quick Asset, Start/Stop & Account Bar -->
       <div class="flex lg:hidden items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0B101D] px-2.5 py-1.5">
@@ -6533,6 +6537,15 @@
 
     // ================= LIVE POLLING (DEDUPED) =================
 
+    function syncFixedHudSpacer() {
+      const hud = document.getElementById("stickyTelemetryHud");
+      const sp = document.getElementById("stickyHudSpacer");
+      if (!hud || !sp) return;
+      const h = Math.max(76, hud.offsetHeight || 86);
+      sp.style.height = h + "px";
+      document.documentElement.style.setProperty("--hud-offset", (h + 14) + "px");
+    }
+
     function onStickyPosChipClick(seriesTicker, ev) {
       if (ev && ev.target && ev.target.closest("button[data-close-chip]")) return;
       if (seriesTicker && seriesTicker !== STATE.series) {
@@ -6624,11 +6637,13 @@
         STATE.lastOpenPosSig = "";
         if (stickyStripEl) stickyStripEl.classList.add("hidden");
         if (stickyCardsEl) stickyCardsEl.innerHTML = "";
+        syncFixedHudSpacer();
         box.innerHTML = `<div class="text-slate-500 py-3 text-center">${esc(tr("Sin posiciones abiertas en este momento.", "No open positions right now."))}</div>`;
         return;
       }
 
       if (stickyStripEl) stickyStripEl.classList.remove("hidden");
+      syncFixedHudSpacer();
 
       const formatStickyChipLive = (p) => {
         const curBid = resolveCurBid(p);
@@ -7048,6 +7063,11 @@
       pollCopilot(true);
       updateCountdown();
       highlightActivePresetCard();
+      syncFixedHudSpacer();
+      if (typeof ResizeObserver !== "undefined") {
+        const hudEl = document.getElementById("stickyTelemetryHud");
+        if (hudEl) new ResizeObserver(() => syncFixedHudSpacer()).observe(hudEl);
+      }
 
       // Instant zero-cache position sync the millisecond the user returns from Kalshi tab/app or regains Wi-Fi/DNS
       window.addEventListener("focus", () => { if (canRunBackgroundNetPoll(false)) pollCopilot(true); });

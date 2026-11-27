@@ -236,7 +236,10 @@ test("All inline <script> blocks in index.html and server.ts (Auth + Admin i18n)
   assert.match(renderedIndex, /id="cfg_dynamic_trades_by_volatility"/);
   assert.match(renderedIndex, /id="cfg_max_daily_trades_per_series"/);
   // Verify v2.148 sticky telemetry HUD, 6-section PC/Mobile nav & complete ES/EN i18n coverage
-  assert.match(renderedIndex, /id="stickyTelemetryHud"/);
+  assert.match(renderedIndex, /id="stickyTelemetryHud"[^>]*class="fixed top-0 left-0 right-0 lg:left-\[244px\]/);
+  assert.match(renderedIndex, /id="stickyHudSpacer"/);
+  assert.match(renderedIndex, /overflow-x:\s*clip/);
+  assert.doesNotMatch(renderedIndex, /html,\s*body\s*\{[^}]*overflow-x:\s*hidden/);
   assert.match(renderedIndex, /id="stickyPositionsStrip"/);
   assert.match(renderedIndex, /id="stickyPosCards"/);
   assert.match(renderedIndex, /id="openPositionsPanel"/);
