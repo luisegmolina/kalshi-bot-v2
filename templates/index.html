@@ -2183,6 +2183,7 @@
       logLevel: "ALL",
       logQuery: "",
       seenTradeIds: new Set(),
+      seenTradeFingerprints: new Set(),
       tradesBootstrapped: false,
       browserAlertsEnabled: localStorage.getItem("kalshi_browser_alerts") === "1",
       endgameSoundEnabled: localStorage.getItem("kalshi_endgame_sound") !== "0",
@@ -2422,7 +2423,7 @@
       try {
         const btn = ev.target?.closest?.("button, a[href]");
         if (!btn) return;
-        const label = (btn.innerText || btn.getAttribute("aria-label") || btn.id || "Botón").replace(/\s+/g, " ").trim().slice(0, 70);
+        const label = (btn.textContent || btn.getAttribute("aria-label") || btn.id || "Botón").replace(/\s+/g, " ").trim().slice(0, 70);
         const onclickAttr = (btn.getAttribute("onclick") || "").split("(")[0].trim();
         if (!label && !onclickAttr) return;
         recordClientTelemetry(
@@ -8258,7 +8259,11 @@
         if (Array.isArray(j.trades)) {
           renderTradesTable(j.trades, j.mode || STATE.mode);
           if (!STATE.tradesBootstrapped) {
-            for (const t of j.trades) STATE.seenTradeIds.add(t.id);
+            for (const t of j.trades) {
+              STATE.seenTradeIds.add(t.id);
+              const fp0 = `${t.ticker}::${String(t.side || "").toLowerCase().slice(0, 8)}::${Math.floor((Date.parse(t.created_at || "") || 0) / 15000)}`;
+              STATE.seenTradeFingerprints.add(fp0);
+            }
             STATE.tradesBootstrapped = true;
           } else {
             const nowMs = Date.now();
@@ -8266,6 +8271,9 @@
               if (!STATE.seenTradeIds.has(t.id)) {
                 STATE.seenTradeIds.add(t.id);
                 const tMs = Date.parse(t.created_at || "");
+                const fp = `${t.ticker}::${String(t.side || "").toLowerCase().slice(0, 8)}::${Math.floor((Number.isFinite(tMs) ? tMs : nowMs) / 15000)}`;
+                if (STATE.seenTradeFingerprints.has(fp)) continue;
+                STATE.seenTradeFingerprints.add(fp);
                 const ageMs = Number.isFinite(tMs) ? Math.abs(nowMs - tMs) : 0;
                 if (ageMs <= 180_000) {
                   notifyTradeOnDevice(t);

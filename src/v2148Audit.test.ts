@@ -1345,4 +1345,75 @@ test("v2.158: Trailing Equity Lock, US Macro News Shield, 24h Series Heatmap & T
   assert.equal(kb.inline_keyboard[0][1].callback_data, "kqp_close_only");
 });
 
+test("v2.160: Redacts telegram_bot_token in telemetry (#4597) and prevents syncExternalPositions race from deleting 50% Runner 100c (#2821/#2841)", async () => {
+  const { sanitizeTelemetryPayload, sanitizeTelemetryString } = await import("./telemetryRecorder.js");
+  const { getConfig } = await import("./database.js");
+
+  // 1. Telemetry secret redaction (#4593 / #4597)
+  const sanitized = sanitizeTelemetryPayload({
+    body: {
+      telegram_bot_token: "9018929814:AAEwoSCsO8UPI0qEa5IITcmDsO3hbo_KM6s",
+      telegram_chat_id: "6710628428",
+    },
+    raw_note: "Failed URL https://api.telegram.org/bot9018929814:AAEwoSCsO8UPI0qEa5IITcmDsO3hbo_KM6s/sendMessage",
+  });
+  assert.equal(sanitized.body.telegram_bot_token, "[REDACTED]");
+  assert.equal(sanitized.body.telegram_chat_id, "6710628428");
+  assert.ok(!sanitized.raw_note.includes("AAEwoSCsO8UPI0qEa5IITcmDsO3hbo_KM6s"));
+  assert.ok(sanitizeTelemetryString("token=9018929814:AAEwoSCsO8UPI0qEa5IITcmDsO3hbo_KM6s").includes("[REDACTED_TELEGRAM_TOKEN]"));
+
+  // 2. Sub-30ms syncExternalPositions + tryReconcileFilledTpOrder race (#2841/#2842 KXNEAR15M 22x -> 11x)
+  const bot = new TradingBot(9960);
+  const ticker = "KXNEAR15M-26NOV271530-30";
+  bot.openPositions[ticker] = {
+    side: "no",
+    entry_cents: 61,
+    contracts: 22,
+    tp_order_id: "tp-near-11x",
+    tp_price: 79,
+    tp_cents: 18,
+    sl_cents: 20,
+    scale_out_50: true,
+    _tp_order_contracts: 11,
+    _scale_out_initial_contracts: 22,
+    trail_armed: true,
+  };
+
+  const mockClient: any = {
+    getOrder: async () => ({
+      order_id: "tp-near-11x",
+      fill_count_fp: "11.00",
+      average_fill_price: "0.2100", // unified book YES ask 21c = NO exit 79c!
+    }),
+    getFills: async () => [],
+  };
+  const cfg = { ...getConfig(1), mode: "demo" as const };
+
+  // Simulate `syncExternalPositions` seeing Kalshi drop from 22x to 11x 28ms BEFORE `tryReconcileFilledTpOrder` runs!
+  await bot.syncExternalPositions(
+    mockClient,
+    cfg,
+    [
+      {
+        ticker,
+        side: "no",
+        contracts: 11,
+        entry_cents: 61,
+      },
+    ],
+    true
+  );
+
+  // Position MUST still exist in `openPositions` with 11 contracts and `runner_100c = true` (NEVER deleted or re-imported as manual!)
+  const surv = bot.openPositions[ticker];
+  assert.ok(surv, "Remaining 11x Runner MUST NOT be deleted from openPositions");
+  assert.equal(surv.contracts, 11);
+  assert.equal(surv.runner_100c, true);
+  assert.equal(surv.scale_out_50, false);
+  assert.equal(surv.be_armed, true);
+  assert.equal(surv.trail_armed, false);
+  assert.equal(surv.tp_cents, 0);
+  assert.equal(surv.external, undefined);
+});
+
 

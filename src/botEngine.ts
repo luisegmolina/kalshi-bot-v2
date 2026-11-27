@@ -1031,23 +1031,40 @@ export class TradingBot {
       );
     }
 
-    if (filledM >= Math.trunc(pos.contracts || filledM)) {
+    // Protect against sub-30ms race (#2821/#2841) where `syncExternalPositions` already decremented `pos.contracts`
+    // from `22 -> 11` milliseconds before `tryReconcileFilledTpOrder` sees `filledM = 11` on a `scale_out_50` position!
+    const wasScaleOut50 = Boolean(pos.scale_out_50);
+    const initialScaleOutTotal = Math.max(
+      Math.trunc(pos.contracts || 0),
+      Math.trunc(pos._scale_out_initial_contracts || 0)
+    );
+    const isPartialScaleOutFill = wasScaleOut50 && initialScaleOutTotal > filledM;
+
+    if (!isPartialScaleOutFill && filledM >= Math.trunc(pos.contracts || filledM)) {
       this.markTickerRecentlyExited(ticker);
       delete this.openPositions[ticker];
       deletePosition(cfg.mode, ticker, this.userId);
     } else {
-      const rem = Math.max(1, Math.trunc(pos.contracts) - filledM);
-      const activateRunner = Boolean(pos.scale_out_50);
+      const curContracts = Math.trunc(pos.contracts || 0);
+      // If `syncExternalPositions` already lowered `pos.contracts` to the post-TP1 remainder (e.g. `11`), keep `curContracts` instead of subtracting twice!
+      const rem = isPartialScaleOutFill
+        ? curContracts > 0 && curContracts <= initialScaleOutTotal - filledM
+          ? curContracts
+          : Math.max(1, initialScaleOutTotal - filledM)
+        : Math.max(1, curContracts - filledM);
+      const activateRunner = wasScaleOut50 || Boolean(pos.runner_100c);
       pos.contracts = rem;
       pos._last_bot_exit_ms = Date.now();
       delete pos.tp_order_id;
       delete pos.tp_price;
       delete pos._tp_order_contracts;
+      delete pos._scale_out_initial_contracts;
       pos._tp_recorded_fills = 0;
       if (activateRunner) {
         pos.runner_100c = true;
         pos.scale_out_50 = false;
         pos.be_armed = true;
+        pos.trail_armed = false;
         pos.tp_cents = 0;
         logEvent(
           "TRADE",
@@ -2700,6 +2717,10 @@ export class TradingBot {
       }
       const prevContracts = cur.contracts;
       const prevEntry = cur.entry_cents;
+      if (sameSide && cur.scale_out_50 && ep.contracts > 0 && ep.contracts < prevContracts) {
+        // Remember pre-sync initial contracts so `tryReconcileFilledTpOrder` knows TP1 was a 50% scale-out and NEVER deletes the remaining Runner!
+        cur._scale_out_initial_contracts = Math.max(prevContracts, cur._scale_out_initial_contracts || 0);
+      }
       cur.side = ep.side;
       cur.contracts = ep.contracts;
       if (ep.exact_contracts !== undefined) {
@@ -2709,14 +2730,26 @@ export class TradingBot {
         cur.entry_cents = ep.entry_cents;
         cur.trail_armed = false;
         cur.be_armed = false;
+        cur.runner_100c = false;
+        cur.scale_out_50 = false;
         delete cur.tp_order_id;
         delete cur.tp_price;
+        delete cur._tp_order_contracts;
+        delete cur._scale_out_initial_contracts;
       } else if (ep.entry_cents > 0 && cur.external) {
         cur.entry_cents = ep.entry_cents;
         // If manual scale-in shifted average entry by >=3¢, reset BE/TRAIL flags for the new cost basis
         if (ep.contracts > prevContracts && Math.abs(ep.entry_cents - prevEntry) >= 3) {
           cur.trail_armed = false;
           cur.be_armed = false;
+        }
+      }
+      // If `scale_out_50` TP1 order filled on Kalshi (dropping `prevContracts -> ep.contracts`), reconcile TP1 immediately so Runner 100¢ arms right now!
+      if (sameSide && cur.scale_out_50 && cur.tp_order_id && ep.contracts > 0 && ep.contracts < prevContracts) {
+        const reconciledScaleOut = await this.tryReconcileFilledTpOrder(client, cfg, ep.ticker, cur, cur.tp_order_id).catch(() => null);
+        if (reconciledScaleOut) {
+          changed = true;
+          continue;
         }
       }
       savePosition(cfg.mode, ep.ticker, cur.side, cur.entry_cents || ep.entry_cents, cur.contracts, {
@@ -2729,6 +2762,10 @@ export class TradingBot {
         be_armed: Boolean(cur.be_armed),
         is_external: Boolean(cur.external),
         is_endgame: Boolean(cur.is_endgame),
+        runner_100c: Boolean(cur.runner_100c),
+        scale_out_50: Boolean(cur.scale_out_50),
+        tp_order_contracts: cur._tp_order_contracts,
+        scale_out_initial_contracts: cur._scale_out_initial_contracts,
       });
       logEvent(
         "INFO",
@@ -4758,6 +4795,9 @@ export class TradingBot {
             this.openPositions[execTicker].tp_order_id = tpRes.order_id;
             this.openPositions[execTicker].tp_price = tpTarget;
             this.openPositions[execTicker]._tp_order_contracts = tpOrderQty;
+            if (useScaleOut50) {
+              this.openPositions[execTicker]._scale_out_initial_contracts = filled;
+            }
             this.registerKnownTpOrder({
               order_id: tpRes.order_id,
               ticker: execTicker,
@@ -4776,6 +4816,7 @@ export class TradingBot {
               is_endgame: isEndgameEntry,
               scale_out_50: useScaleOut50,
               tp_order_contracts: tpOrderQty,
+              scale_out_initial_contracts: useScaleOut50 ? filled : undefined,
             });
             const scaleLabel = useScaleOut50 ? `TP1 Escalonado 50% (${tpOrderQty}/${filled}x)` : `TP Maker (${tpOrderQty}x)`;
             logEvent("INFO", `${scaleLabel} colocado en libro: ${decision.toUpperCase()} en ${execTicker} @ ${tpTarget}¢ (${tpRes.latency_ms}ms)`, this.userId);
@@ -5067,11 +5108,11 @@ export class TradingBot {
       protEval.trigger = "BE";
     }
     const prot = protEval.prot;
-    // Clear stale/invalid trail_armed if TP < 15¢ or protected manual/endgame mode disables trailing protection
-    if ((!prot.trailEnabled || isProtectedManual || pos.is_endgame) && pos.trail_armed) {
+    // Clear stale/invalid trail_armed if TP < 15¢ or protected manual/endgame/runner_100c mode disables trailing protection
+    if ((!prot.trailEnabled || isProtectedManual || pos.is_endgame || pos.runner_100c) && pos.trail_armed) {
       pos.trail_armed = false;
     }
-    if (!isProtectedManual && !pos.is_endgame && protEval.newlyArmedTrail) {
+    if (!isProtectedManual && !pos.is_endgame && !pos.runner_100c && protEval.newlyArmedTrail) {
       pos.trail_armed = true;
       pos.be_armed = true;
       savePosition(cfg.mode, ticker, side, entry, contracts, {
@@ -5223,6 +5264,11 @@ export class TradingBot {
       delete pos._sl_first_seen_ms;
     }
 
+    // Respect 1.0s cooldown after a 0-fill IOC exit attempt (#4530-#4536) so stale quotes refresh before retrying
+    if (pos._next_sl_slice_ms && Date.now() < pos._next_sl_slice_ms && mLeftCur > 1.0) {
+      return;
+    }
+
     const slRetries = Math.trunc(pos._sl_retries || 0);
     const slipSchedule = buildExitSlippageSchedule(trigger, opts.spreadCents);
     let effSlip = slipSchedule[Math.min(slRetries, slipSchedule.length - 1)];
@@ -5320,6 +5366,9 @@ export class TradingBot {
         orderObj.fill_count_fp ?? orderObj.fill_count ?? orderObj.filled_count ?? orderObj.taker_fill_count ?? res.filled ?? 0;
       const filled = roundKalshiFillCount(rawFilled);
       if (filled <= 0) {
+        // Evict stale cached quote on 0-fill and space next IOC retry by 1.0s (#4530-#4536)
+        delete this.quotesByTicker[ticker];
+        pos._next_sl_slice_ms = Date.now() + 1_000;
         if ((pos._last_bot_exit_ms && Date.now() - pos._last_bot_exit_ms < 8_000) || slRetries >= 1) {
           const liveRem = await client.getPositionCount(ticker).catch(() => null);
           if (liveRem === 0) {

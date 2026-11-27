@@ -138,6 +138,7 @@ export interface OpenPosition {
   _last_shield_log_ts?: number;
   _tp_recorded_fills?: number;
   _tp_order_contracts?: number;
+  _scale_out_initial_contracts?: number;
   _sl_confirm_ticks?: number;
   _sl_first_seen_ms?: number;
   _sl_retries?: number;
@@ -2162,6 +2163,9 @@ export function getOpenPositions(mode: string, userId = 1): Record<string, OpenP
       if (p.tp_cents !== undefined) item.tp_cents = p.tp_cents;
       if (p.sl_cents !== undefined) item.sl_cents = p.sl_cents;
       if (p._tp_order_contracts !== undefined) item._tp_order_contracts = p._tp_order_contracts;
+      if (p._scale_out_initial_contracts !== undefined) {
+        item._scale_out_initial_contracts = p._scale_out_initial_contracts;
+      }
       out[p.ticker] = item;
     }
   }
@@ -2187,6 +2191,7 @@ export function savePosition(
     runner_100c?: boolean;
     scale_out_50?: boolean;
     tp_order_contracts?: number;
+    scale_out_initial_contracts?: number;
   } = {}
 ): void {
   const uid = Number(opts.user_id ?? 1);
@@ -2213,6 +2218,11 @@ export function savePosition(
       ? { _tp_order_contracts: Math.trunc(opts.tp_order_contracts) }
       : prev?._tp_order_contracts !== undefined && opts.tp_order_id
       ? { _tp_order_contracts: prev._tp_order_contracts }
+      : {}),
+    ...(opts.scale_out_initial_contracts !== undefined
+      ? { _scale_out_initial_contracts: Math.trunc(opts.scale_out_initial_contracts) }
+      : prev?._scale_out_initial_contracts !== undefined
+      ? { _scale_out_initial_contracts: prev._scale_out_initial_contracts }
       : {}),
   });
   schedulePersist(true);

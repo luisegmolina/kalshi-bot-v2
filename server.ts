@@ -3801,8 +3801,14 @@ app.post("/api/alerts/telegram-test", async (req, res) => {
     });
     return;
   }
+  if (!/^\d{6,15}:[A-Za-z0-9_-]{20,}$/.test(token)) {
+    res.status(400).json({
+      ok: false,
+      error: "Formato de Token incompleto: debe incluir el ID numérico inicial seguido de ':' (ejemplo: 1234567890:AAH...).",
+    });
+    return;
+  }
 
-  saveConfig({ telegram_bot_token: token, telegram_chat_id: chatId }, user.id);
   const b = botManager.getBot(user.id);
   const sendRes = await sendTelegramMessage({
     botToken: token,
@@ -3817,6 +3823,7 @@ app.post("/api/alerts/telegram-test", async (req, res) => {
     res.status(400).json({ ok: false, error: `Telegram rechazó el envío: ${sendRes.error}` });
     return;
   }
+  saveConfig({ telegram_bot_token: token, telegram_chat_id: chatId }, user.id);
   logEvent("INFO", `Bot de Telegram conectado y verificado (Chat ID ${chatId}).`, user.id);
   res.json({ ok: true, chat_id: chatId });
 });

@@ -37,12 +37,15 @@ export interface TelemetryQueryFilter {
 }
 
 const SENSITIVE_KEY_RE =
-  /(password|pass_hash|private_key|api_key|secret|totp|cookie|authorization|signature|session|token_jwk|vapid_private)/i;
+  /(password|pass_hash|private_key|api_key|secret|totp|cookie|authorization|signature|session|token_jwk|vapid_private|bot_token|telegram_bot_token|access_token|auth_token)/i;
 const PEM_BLOCK_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/gi;
+const TELEGRAM_TOKEN_VALUE_RE = /(?:bot)?\d{6,15}:[A-Za-z0-9_-]{25,}/g;
 
 export function sanitizeTelemetryString(val: string, maxLen = 1800): string {
   if (!val) return "";
-  let cleaned = String(val).replace(PEM_BLOCK_RE, "[REDACTED_PEM_KEY]");
+  let cleaned = String(val)
+    .replace(PEM_BLOCK_RE, "[REDACTED_PEM_KEY]")
+    .replace(TELEGRAM_TOKEN_VALUE_RE, "[REDACTED_TELEGRAM_TOKEN]");
   if (cleaned.length > maxLen) {
     cleaned = `${cleaned.slice(0, maxLen)}… [truncated ${cleaned.length - maxLen} chars]`;
   }
