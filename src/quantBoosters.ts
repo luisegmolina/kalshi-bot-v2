@@ -1,0 +1,425 @@
+import { kalshiMakerFeeCents, kalshiTakerFeeCents } from "./marketAnalyzer.js";
+
+export interface SmartMakerPlan {
+  shouldTryMakerFirst: boolean;
+  makerPriceCents: number;
+  waitMs: number;
+  feeSavingsPerContractCents: number;
+  reasonEs: string;
+}
+
+/**
+ * Idea #1: Entrada "Smart Maker-First 1.5s"
+ * En spreads de 2¢ a 4¢ (mitad de ronda, >= 3.2m restantes y precio 18¢..82¢), coloca primero
+ * una orden Post-Only Limit Maker a `Bid + 1¢` durante 1.5 segundos para ahorrar ~75% de comisión
+ * (1.75% vs 7.0% Taker) + 1¢..3¢ de precio antes de caer en respaldo IOC si el rompimiento sigue válido.
+ */
+export function planSmartMakerFirstEntry(params: {
+  enabled: boolean;
+  legacyMakerEntry: boolean;
+  isEndgame: boolean;
+  askCents: number;
+  bidCents: number;
+  minutesLeft: number;
+  waitMsOverride?: number;
+}): SmartMakerPlan {
+  const { enabled, legacyMakerEntry, isEndgame, askCents, bidCents, minutesLeft } = params;
+  const waitMs = Math.max(50, Math.min(3_000, Math.trunc(params.waitMsOverride ?? 1_500)));
+  if (!enabled || legacyMakerEntry || isEndgame) {
+    return {
+      shouldTryMakerFirst: false,
+      makerPriceCents: askCents,
+      waitMs: 0,
+      feeSavingsPerContractCents: 0,
+      reasonEs: "",
+    };
+  }
+  const spread = askCents - bidCents;
+  if (minutesLeft < 3.2 || bidCents < 1 || askCents < 18 || askCents > 82 || spread < 2 || spread > 4) {
+    return {
+      shouldTryMakerFirst: false,
+      makerPriceCents: askCents,
+      waitMs: 0,
+      feeSavingsPerContractCents: 0,
+      reasonEs: "",
+    };
+  }
+  const makerPriceCents = Math.min(askCents - 1, bidCents + 1);
+  if (makerPriceCents < 1 || makerPriceCents >= askCents) {
+    return {
+      shouldTryMakerFirst: false,
+      makerPriceCents: askCents,
+      waitMs: 0,
+      feeSavingsPerContractCents: 0,
+      reasonEs: "",
+    };
+  }
+  const takerCost = askCents + kalshiTakerFeeCents(askCents);
+  const makerCost = makerPriceCents + kalshiMakerFeeCents(makerPriceCents);
+  const feeSavingsPerContractCents = Number(Math.max(0, takerCost - makerCost).toFixed(2));
+  return {
+    shouldTryMakerFirst: true,
+    makerPriceCents,
+    waitMs,
+    feeSavingsPerContractCents,
+    reasonEs: `Smart Maker 1.5s @ ${makerPriceCents}¢ (spread ${spread}¢, ahorro ~+${feeSavingsPerContractCents.toFixed(1)}¢/ct vs Ask ${askCents}¢)`,
+  };
+}
+
+export interface BtcLeadSnapshot {
+  spotPrice: number;
+  chg1mPct: number;
+  chg3mPct: number;
+  volRatio: number;
+  emaBullish: boolean;
+  updatedMs: number;
+}
+
+export interface BtcLeadLagEval {
+  action: "allow" | "block" | "boost";
+  blocked: boolean;
+  edgeScoreBonus: number;
+  edgeDiscountCents: number;
+  reasonEs: string;
+}
+
+export const LIQUID_CRYPTO_FOLLOWERS = new Set(["KXETH15M", "KXSOL15M", "KXHYPE15M"]);
+
+/**
+ * Idea #2: Filtro y Señal Líder `BTC -> Altcoins` (Lead-Lag Cripto)
+ * 1) Escudo Anti-Trampa: bloquea compras alcistas en altcoins cuando BTC cae con fuerza en 1m/3m (y viceversa).
+ * 2) Francotirador de Retraso: cuando BTC rompe con impulso + volumen y una altcoin líquida (ETH/SOL/HYPE)
+ *    aún tiene libro ajustado (<=66¢, spread <=3¢), impulsa prioridad (+2.8 score) y -1.5¢ en extra-edge.
+ */
+export function evaluateBtcLeadLagSignal(params: {
+  enabled: boolean;
+  series: string;
+  category: string;
+  isEndgame: boolean;
+  decision: "yes" | "no" | "wait";
+  yesIsAbove: boolean | null;
+  askCents: number | null;
+  spreadCents: number | null;
+  btcSnap: BtcLeadSnapshot | null | undefined;
+  nowMs?: number;
+}): BtcLeadLagEval {
+  const nowMs = params.nowMs ?? Date.now();
+  const seriesUpper = String(params.series || "").trim().toUpperCase();
+  if (
+    !params.enabled ||
+    params.isEndgame ||
+    params.category !== "crypto" ||
+    seriesUpper === "KXBTC15M" ||
+    (params.decision !== "yes" && params.decision !== "no") ||
+    !params.btcSnap ||
+    params.btcSnap.spotPrice <= 0 ||
+    nowMs - params.btcSnap.updatedMs > 25_000
+  ) {
+    return { action: "allow", blocked: false, edgeScoreBonus: 0, edgeDiscountCents: 0, reasonEs: "" };
+  }
+
+  const { chg1mPct, chg3mPct, volRatio, emaBullish } = params.btcSnap;
+  // Normalize whether this contract bet profits from the altcoin Spot going UP vs DOWN
+  const bettingSpotUp = params.yesIsAbove === false ? params.decision === "no" : params.decision === "yes";
+
+  const btcDumpingHard = chg1mPct <= -0.07 || (chg3mPct <= -0.14 && chg1mPct <= -0.02);
+  const btcPumpingHard = chg1mPct >= 0.07 || (chg3mPct >= 0.14 && chg1mPct >= 0.02);
+
+  if (bettingSpotUp && btcDumpingHard) {
+    return {
+      action: "block",
+      blocked: true,
+      edgeScoreBonus: 0,
+      edgeDiscountCents: 0,
+      reasonEs: `Escudo Líder BTC: bloqueada compra alcista (${params.decision.toUpperCase()}) en ${seriesUpper} porque BTC cae (${chg1mPct >= 0 ? "+" : ""}${chg1mPct.toFixed(2)}% 1m / ${chg3mPct >= 0 ? "+" : ""}${chg3mPct.toFixed(2)}% 3m).`,
+    };
+  }
+  if (!bettingSpotUp && btcPumpingHard) {
+    return {
+      action: "block",
+      blocked: true,
+      edgeScoreBonus: 0,
+      edgeDiscountCents: 0,
+      reasonEs: `Escudo Líder BTC: bloqueada compra bajista (${params.decision.toUpperCase()}) en ${seriesUpper} porque BTC sube (+${chg1mPct.toFixed(2)}% 1m / +${chg3mPct.toFixed(2)}% 3m).`,
+    };
+  }
+
+  const btcStrongUp = (chg1mPct >= 0.10 || chg3mPct >= 0.18) && emaBullish && volRatio >= 1.1;
+  const btcStrongDown = (chg1mPct <= -0.10 || chg3mPct <= -0.18) && !emaBullish && volRatio >= 1.1;
+  const alignedImpulse = (bettingSpotUp && btcStrongUp) || (!bettingSpotUp && btcStrongDown);
+  const askOk = params.askCents !== null && params.askCents >= 25 && params.askCents <= 66;
+  const spreadOk = params.spreadCents === null || params.spreadCents <= 3;
+
+  if (alignedImpulse && LIQUID_CRYPTO_FOLLOWERS.has(seriesUpper) && askOk && spreadOk) {
+    return {
+      action: "boost",
+      blocked: false,
+      edgeScoreBonus: 2.8,
+      edgeDiscountCents: 1.5,
+      reasonEs: `⚡ Impulso Líder BTC (${chg1mPct >= 0 ? "+" : ""}${chg1mPct.toFixed(2)}% 1m · Vol ${volRatio.toFixed(1)}x) respalda ${seriesUpper}`,
+    };
+  }
+
+  return { action: "allow", blocked: false, edgeScoreBonus: 0, edgeDiscountCents: 0, reasonEs: "" };
+}
+
+export interface ThetaCliffEval {
+  triggerTheta: boolean;
+  nextThetaTicks: number;
+  nextFirstSeenMs: number;
+  reasonEs: string;
+}
+
+/**
+ * Idea #3: Salida por "Acantilado de Tiempo" en Minuto 3:00 (Theta Stop)
+ * Entre 3.05m y 1.15m restantes, si una posición normal va perdiendo el Strike claramente (`cushionAtr <= -0.25`,
+ * fuera del micro-ruido de -0.22 ATR) y ya pierde >= 7¢ en libro pero aún conserva valor rescatable (>= 20¢)
+ * sin momentum rápido de rescate, corta temprano con confirmación de 2 lecturas (>= 1.4s) antes del desplome a 0¢.
+ */
+export function evaluateThetaCliffExit(params: {
+  enabled: boolean;
+  isEndgame: boolean;
+  isRunner100c: boolean;
+  isProtectedManual: boolean;
+  minutesLeft: number;
+  entryCents: number;
+  currentBid: number;
+  slCents: number;
+  hasFreshSpot: boolean;
+  cushionAtr: number;
+  spotChg3mPct?: number | null;
+  yesIsAbove?: boolean | null;
+  side: "yes" | "no";
+  prevThetaTicks?: number;
+  firstThetaSeenMs?: number;
+  nowMs?: number;
+}): ThetaCliffEval {
+  const nowMs = params.nowMs ?? Date.now();
+  const reset: ThetaCliffEval = { triggerTheta: false, nextThetaTicks: 0, nextFirstSeenMs: 0, reasonEs: "" };
+  if (
+    !params.enabled ||
+    params.isEndgame ||
+    params.isRunner100c ||
+    params.isProtectedManual ||
+    !params.hasFreshSpot
+  ) {
+    return reset;
+  }
+  const { minutesLeft, entryCents, currentBid, slCents, cushionAtr } = params;
+  if (minutesLeft < 1.15 || minutesLeft > 3.05) {
+    return reset;
+  }
+  // Must be losing Target beyond Strike-Shield micro-noise (-0.22x ATR) AND down >= 7c in contract price,
+  // while still holding >= 20c salvageable Bid (and above regular SL threshold if regular SL already applies).
+  const downCents = entryCents - currentBid;
+  const aboveRegularSl = slCents <= 0 || currentBid > entryCents - slCents;
+  if (cushionAtr > -0.25 || downCents < 7 || currentBid < 20 || !aboveRegularSl) {
+    return reset;
+  }
+
+  // Hold if 3m spot momentum is strongly surging back toward the Strike while still reasonably close (> -0.45 ATR)
+  if (params.spotChg3mPct != null && Number.isFinite(params.spotChg3mPct) && cushionAtr > -0.45) {
+    const bettingSpotUp = params.yesIsAbove === false ? params.side === "no" : params.side === "yes";
+    const favorable3m = bettingSpotUp ? params.spotChg3mPct : -params.spotChg3mPct;
+    if (favorable3m >= 0.12) {
+      return reset;
+    }
+  }
+
+  const prevTicks = Math.max(0, Math.trunc(params.prevThetaTicks || 0));
+  const firstSeen = params.firstThetaSeenMs && params.firstThetaSeenMs > 0 ? params.firstThetaSeenMs : nowMs;
+  const nextTicks = prevTicks + 1;
+  if (nextTicks < 2 || nowMs - firstSeen < 1_400) {
+    return {
+      triggerTheta: false,
+      nextThetaTicks: nextTicks,
+      nextFirstSeenMs: firstSeen,
+      reasonEs: "",
+    };
+  }
+  return {
+    triggerTheta: true,
+    nextThetaTicks: nextTicks,
+    nextFirstSeenMs: firstSeen,
+    reasonEs: `THETA STOP (${minutesLeft.toFixed(1)}m restantes · ${cushionAtr.toFixed(2)}x ATR bajo Strike): rescate temprano en ${currentBid}¢ (-${downCents}¢) antes del desplome gamma.`,
+  };
+}
+
+export const STREAK_BOOST_ELITE_SERIES = new Set([
+  "KXBTC15M",
+  "KXETH15M",
+  "KXAUDUSD15M",
+  "KXUSDCAD15M",
+  "KXEURUSD15M",
+  "KXSILVER15M",
+  "KXWTI15M",
+  "KXCOPPER15M",
+  "KXNDQ15M",
+  "KXINX15M",
+  "KX5YRRATE15M",
+  "KX30YRRATE15M",
+]);
+
+export interface StreakSizerSnapshot {
+  enabled: boolean;
+  mode: "shield" | "normal" | "boost";
+  risk_mult: number;
+  today_pnl_usd: number;
+  closed_trades_today: number;
+  win_rate_pct: number;
+  consecutive_wins: number;
+  consecutive_losses: number;
+  max_extra_house_money_usd: number;
+  label_es: string;
+}
+
+/**
+ * Idea #4: Acelerador / Freno Automático según Racha del Día (Anti-Martingala)
+ * - Modo Escudo (0.55x): tras >= 2 pérdidas seguidas o PnL hoy <= -$12 (o <= -3.5% del saldo), recorta riesgo a 0.55x
+ *   hasta encadenar 2 victorias seguidas con PnL > -$12.
+ * - Modo Impulso con Dinero de la Casa (1.25x): cuando PnL hoy >= +$20, >= 4 cierres con WR >= 65% y 0 pérdidas recientes,
+ *   impulsa 1.25x SOLO en mercados Élite rentables y topando el extra USD al 30% de la ganancia neta del día.
+ */
+export function computeDailyStreakRiskMultiplier(params: {
+  enabled: boolean;
+  series?: string;
+  todayPnlUsd: number;
+  balanceUsd: number | null;
+  todayClosedPnlsChronological: number[];
+}): StreakSizerSnapshot {
+  const cleanPnls = (params.todayClosedPnlsChronological || []).filter(
+    (v) => Number.isFinite(v) && Math.abs(v) > 0.04
+  );
+  const closedCount = cleanPnls.length;
+  let wins = 0;
+  for (const p of cleanPnls) {
+    if (p > 0) wins++;
+  }
+  const winRatePct = closedCount > 0 ? Math.round((wins / closedCount) * 100) : 0;
+
+  let consecutiveWins = 0;
+  let consecutiveLosses = 0;
+  for (let i = cleanPnls.length - 1; i >= 0; i--) {
+    const v = cleanPnls[i];
+    if (v > 0) {
+      if (consecutiveLosses > 0) break;
+      consecutiveWins++;
+    } else if (v < 0) {
+      if (consecutiveWins > 0) break;
+      consecutiveLosses++;
+    }
+  }
+
+  const todayPnl = Number((Number(params.todayPnlUsd) || 0).toFixed(2));
+  if (!params.enabled) {
+    return {
+      enabled: false,
+      mode: "normal",
+      risk_mult: 1.0,
+      today_pnl_usd: todayPnl,
+      closed_trades_today: closedCount,
+      win_rate_pct: winRatePct,
+      consecutive_wins: consecutiveWins,
+      consecutive_losses: consecutiveLosses,
+      max_extra_house_money_usd: 0,
+      label_es: "Escala por Racha: OFF (1.00×)",
+    };
+  }
+
+  const balFloorUsd =
+    params.balanceUsd !== null && Number.isFinite(params.balanceUsd) && params.balanceUsd > 0
+      ? Math.min(12.0, Math.max(6.0, params.balanceUsd * 0.035))
+      : 12.0;
+
+  const drawdownTriggered = todayPnl <= -balFloorUsd;
+  const recoveredByTwoWins = consecutiveWins >= 2 && todayPnl > -12.0;
+  if (consecutiveLosses >= 2 || (drawdownTriggered && !recoveredByTwoWins)) {
+    const reason =
+      consecutiveLosses >= 2
+        ? `${consecutiveLosses} SLs seguidos`
+        : `PnL hoy $${todayPnl.toFixed(2)}`;
+    return {
+      enabled: true,
+      mode: "shield",
+      risk_mult: 0.55,
+      today_pnl_usd: todayPnl,
+      closed_trades_today: closedCount,
+      win_rate_pct: winRatePct,
+      consecutive_wins: consecutiveWins,
+      consecutive_losses: consecutiveLosses,
+      max_extra_house_money_usd: 0,
+      label_es: `🛡️ Escudo Anti-Racha 0.55× (${reason})`,
+    };
+  }
+
+  const seriesUpper = String(params.series || "").trim().toUpperCase();
+  const isEliteTarget = !seriesUpper || STREAK_BOOST_ELITE_SERIES.has(seriesUpper);
+  if (
+    todayPnl >= 20.0 &&
+    closedCount >= 4 &&
+    winRatePct >= 65 &&
+    consecutiveLosses === 0 &&
+    isEliteTarget
+  ) {
+    const maxExtraHouseMoneyUsd = Number((todayPnl * 0.30).toFixed(2));
+    return {
+      enabled: true,
+      mode: "boost",
+      risk_mult: 1.25,
+      today_pnl_usd: todayPnl,
+      closed_trades_today: closedCount,
+      win_rate_pct: winRatePct,
+      consecutive_wins: consecutiveWins,
+      consecutive_losses: consecutiveLosses,
+      max_extra_house_money_usd: maxExtraHouseMoneyUsd,
+      label_es: `🔥 Impulso Casa 1.25× (WR ${winRatePct}% · extra topado a $${maxExtraHouseMoneyUsd.toFixed(2)})`,
+    };
+  }
+
+  return {
+    enabled: true,
+    mode: "normal",
+    risk_mult: 1.0,
+    today_pnl_usd: todayPnl,
+    closed_trades_today: closedCount,
+    win_rate_pct: winRatePct,
+    consecutive_wins: consecutiveWins,
+    consecutive_losses: consecutiveLosses,
+    max_extra_house_money_usd: 0,
+    label_es: `⚖️ Escala Base 1.00× (${closedCount} cierres hoy · WR ${winRatePct}%)`,
+  };
+}
+
+/**
+ * Idea #5: Cosecha Inteligente del `50% Runner 100¢` en `88¢–97¢` si el Colchón se Achica
+ * Cuando la segunda mitad (`runner_100c`) ya vale >= 88¢ en los últimos 2.40m..0.30m de la ronda,
+ * pero el colchón Spot vs Strike cae por debajo de 1.30x ATR, cobra de inmediato en 88¢..97¢
+ * en lugar de arriesgar toda la ganancia por los últimos centavos en el minuto final.
+ */
+export function evaluateRunnerLateHarvest(params: {
+  enabled: boolean;
+  isRunner100c: boolean;
+  minutesLeft: number;
+  currentBid: number;
+  entryCents: number;
+  hasFreshSpot: boolean;
+  cushionAtr: number;
+}): { shouldHarvest: boolean; reasonEs: string } {
+  if (!params.enabled || !params.isRunner100c || !params.hasFreshSpot) {
+    return { shouldHarvest: false, reasonEs: "" };
+  }
+  const { minutesLeft, currentBid, entryCents, cushionAtr } = params;
+  if (
+    minutesLeft >= 0.30 &&
+    minutesLeft <= 2.40 &&
+    currentBid >= 88 &&
+    currentBid >= entryCents + 8 &&
+    cushionAtr < 1.30
+  ) {
+    return {
+      shouldHarvest: true,
+      reasonEs: `COSECHA RUNNER ${currentBid}¢ (${minutesLeft.toFixed(1)}m restantes): colchón contra Strike bajó a ${cushionAtr >= 0 ? "+" : ""}${cushionAtr.toFixed(2)}x ATR (<1.30x); asegurando ganancia.`,
+    };
+  }
+  return { shouldHarvest: false, reasonEs: "" };
+}

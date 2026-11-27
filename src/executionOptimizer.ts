@@ -113,11 +113,13 @@ export function evaluateFreshEntryPrice(input: FreshEntryCheckInput): FreshEntry
  * Always tries exact live bid (0¢) or minimal 1¢ first so we don't leave cents on the table.
  */
 export function buildExitSlippageSchedule(
-  trigger: "TP" | "BE" | "TRAIL" | "SL" | "MANUAL",
+  trigger: "TP" | "BE" | "TRAIL" | "SL" | "THETA" | "HARVEST" | "MANUAL",
   spreadCents?: number | null
 ): number[] {
   const tightSpread = spreadCents != null && Number.isFinite(spreadCents) && spreadCents <= 2;
+  if (trigger === "HARVEST") return [0, 1, 2];
   if (trigger === "TP" || trigger === "BE") return [0, 1, 3];
+  if (trigger === "THETA") return tightSpread ? [0, 1, 3] : [1, 2, 4];
   if (trigger === "MANUAL") return [0, 2, 6];
   if (trigger === "TRAIL") return tightSpread ? [0, 2, 5] : [1, 3, 6];
   // SL: prioritize quick fill while still avoiding throwing away 3¢ immediately when 1¢ fills

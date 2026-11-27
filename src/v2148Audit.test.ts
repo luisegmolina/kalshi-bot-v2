@@ -1473,4 +1473,328 @@ test("v2.161: Surgical anti-loss calibration for KXNEAR15M, KXXRP15M, KXDOGE15M,
   assert.equal(nearPause.pauseUntil - (t0 + 60), 1800);
 });
 
+test("v2.162: All 5 Quant Profit Boosters & Loss Shields (Smart Maker 1.5s, BTC Lead-Lag, Theta Stop 3m, Streak Sizer, Runner Harvest 88c+)", async () => {
+  const {
+    planSmartMakerFirstEntry,
+    evaluateBtcLeadLagSignal,
+    evaluateThetaCliffExit,
+    computeDailyStreakRiskMultiplier,
+    evaluateRunnerLateHarvest,
+  } = await import("./quantBoosters.js");
+  const { recordTrade, clearTrades } = await import("./database.js");
+
+  // --- 1. Smart Maker-First 1.5s: pure planner + hybrid Maker+IOC execution ---
+  const smPlan = planSmartMakerFirstEntry({
+    enabled: true,
+    legacyMakerEntry: false,
+    isEndgame: false,
+    askCents: 53,
+    bidCents: 50,
+    minutesLeft: 8.5,
+  });
+  assert.equal(smPlan.shouldTryMakerFirst, true);
+  assert.equal(smPlan.makerPriceCents, 51);
+  assert.ok(smPlan.feeSavingsPerContractCents > 3.0, "Saves 2c price + ~1.3c fee per contract");
+
+  // Tight 1c spread skips Maker-First and goes straight to IOC
+  const tightPlan = planSmartMakerFirstEntry({
+    enabled: true,
+    legacyMakerEntry: false,
+    isEndgame: false,
+    askCents: 51,
+    bidCents: 50,
+    minutesLeft: 8.5,
+  });
+  assert.equal(tightPlan.shouldTryMakerFirst, false);
+
+  // End-to-end hybrid fill: 3x filled via Post-Only Maker @ 51c + 5x filled via fallback IOC @ 53c -> 8x @ 52c avg!
+  const uidSm = 9962;
+  clearTrades(uidSm, "live");
+  const botSm = new TradingBot(uidSm);
+  let makerPostCalls = 0;
+  let iocFallbackCalls = 0;
+  const mockSmClient: any = {
+    isWsConnected: () => true,
+    getLiveOrderbookSummaryFast: async () => ({
+      summary: {
+        yes_bid: 50,
+        yes_ask: 53,
+        no_bid: 47,
+        no_ask: 50,
+        yes_levels: [[50, 120]],
+        no_levels: [[47, 120]],
+      },
+      source: "ws",
+    }),
+    placeOrderFast: async (p: any) => {
+      makerPostCalls++;
+      assert.equal(p.postOnly, true);
+      assert.equal(p.priceCents, 51);
+      return { order_id: "sm-oid-1", filled: 3, status: "resting" };
+    },
+    getOrder: async () => ({ fill_count_fp: "3.00", status: "resting" }),
+    cancelOrderFast: async () => ({ notFound: false }),
+    placeLimitOrder: async (_tk: string, _side: string, count: number, px: number) => {
+      iocFallbackCalls++;
+      assert.equal(count, 5);
+      assert.equal(px, 53);
+      return {
+        client_order_id: "ioc-leg-5",
+        order_id: "ioc-oid-5",
+        filled: 5,
+        remaining: 0,
+        avg_price_cents: 53,
+        status: "executed",
+        latency_ms: 8,
+        response: { order: { fill_count_fp: "5.00", average_fill_price: "0.5300" } },
+      };
+    },
+    placeRestingSellOrder: async (_tk: string, _side: string, count: number, px: number) => ({
+      order_id: "tp-sm-1",
+      filled: 0,
+      remaining: count,
+      avg_price_cents: px,
+      status: "resting",
+      latency_ms: 6,
+    }),
+    getBalance: async () => 300,
+  };
+  await (botSm as any).executeCandidateEntry({
+    client: mockSmClient,
+    cfg: {
+      user_id: uidSm,
+      ...DEFAULT_CONFIG,
+      mode: "live",
+      sizing_mode: "contracts",
+      contracts_per_trade: 8,
+      use_kelly: 0,
+      smart_maker_first_enabled: 1,
+    },
+    chosen: {
+      series: "KXBTC15M",
+      ticker: "KXBTC15M-26NOV271700-00",
+      minutesLeft: 8.5,
+      yesAsk: 53,
+      noAsk: 50,
+      yesBid: 50,
+      noBid: 47,
+      obFetchedAtMs: Date.now(),
+      obSummary: { yes_levels: [[50, 120]], no_levels: [[47, 120]], yes_bid: 50, no_bid: 47 },
+      analysis: {
+        decision: "yes",
+        is_endgame_harvest: false,
+        fair_yes_cents: 66,
+        fair_no_cents: 34,
+        edge_yes_cents: 11.2,
+        reason: "Hybrid Smart Maker test",
+      },
+    },
+    primarySeries: "KXBTC15M",
+    multiScanEnabled: false,
+    stratCur: "pro_context",
+    availableBalanceUsd: 300,
+    remainingDailyUsd: 300,
+    maxSpendCfg: 100,
+    todaySpend: 0,
+  });
+  assert.equal(makerPostCalls, 1);
+  assert.equal(iocFallbackCalls, 1);
+  const smOpen = botSm.openPositions["KXBTC15M-26NOV271700-00"];
+  assert.ok(smOpen);
+  assert.equal(smOpen.contracts, 8);
+  assert.equal(smOpen.entry_cents, Math.round((3 * 51 + 5 * 53) / 8)); // 52c weighted!
+
+  // --- 2. BTC -> Altcoins Lead-Lag Shield & Sniper Boost ---
+  const nowMs = Date.now();
+  const btcDumpBlock = evaluateBtcLeadLagSignal({
+    enabled: true,
+    series: "KXSOL15M",
+    category: "crypto",
+    isEndgame: false,
+    decision: "yes",
+    yesIsAbove: true,
+    askCents: 54,
+    spreadCents: 2,
+    btcSnap: { spotPrice: 95000, chg1mPct: -0.09, chg3mPct: -0.16, volRatio: 1.4, emaBullish: false, updatedMs: nowMs },
+    nowMs,
+  });
+  assert.equal(btcDumpBlock.blocked, true);
+
+  const btcBreakoutBoost = evaluateBtcLeadLagSignal({
+    enabled: true,
+    series: "KXETH15M",
+    category: "crypto",
+    isEndgame: false,
+    decision: "yes",
+    yesIsAbove: true,
+    askCents: 55,
+    spreadCents: 2,
+    btcSnap: { spotPrice: 95500, chg1mPct: 0.14, chg3mPct: 0.24, volRatio: 1.5, emaBullish: true, updatedMs: nowMs },
+    nowMs,
+  });
+  assert.equal(btcBreakoutBoost.action, "boost");
+  assert.equal(btcBreakoutBoost.edgeScoreBonus, 2.8);
+
+  // --- 3. Theta Stop at 3:00m Cliff (2-tick confirmation, respects -0.22 ATR Strike-Shield zone) ---
+  const microNoiseHold = evaluateThetaCliffExit({
+    enabled: true,
+    isEndgame: false,
+    isRunner100c: false,
+    isProtectedManual: false,
+    minutesLeft: 2.3,
+    entryCents: 56,
+    currentBid: 44,
+    slCents: 20,
+    hasFreshSpot: true,
+    cushionAtr: -0.18, // inside -0.22x Strike micro-noise -> hold!
+    side: "yes",
+    nowMs,
+  });
+  assert.equal(microNoiseHold.triggerTheta, false);
+
+  const thetaTick1 = evaluateThetaCliffExit({
+    enabled: true,
+    isEndgame: false,
+    isRunner100c: false,
+    isProtectedManual: false,
+    minutesLeft: 2.3,
+    entryCents: 56,
+    currentBid: 43,
+    slCents: 20,
+    hasFreshSpot: true,
+    cushionAtr: -0.38,
+    side: "yes",
+    nowMs,
+  });
+  assert.equal(thetaTick1.triggerTheta, false);
+  assert.equal(thetaTick1.nextThetaTicks, 1);
+
+  const thetaTick2 = evaluateThetaCliffExit({
+    enabled: true,
+    isEndgame: false,
+    isRunner100c: false,
+    isProtectedManual: false,
+    minutesLeft: 2.2,
+    entryCents: 56,
+    currentBid: 42,
+    slCents: 20,
+    hasFreshSpot: true,
+    cushionAtr: -0.41,
+    side: "yes",
+    prevThetaTicks: thetaTick1.nextThetaTicks,
+    firstThetaSeenMs: thetaTick1.nextFirstSeenMs,
+    nowMs: nowMs + 1_600,
+  });
+  assert.equal(thetaTick2.triggerTheta, true);
+
+  // --- 4. Daily Streak Sizer (0.55x Shield vs 1.25x House-Money Elite Boost) ---
+  const shieldSnap = computeDailyStreakRiskMultiplier({
+    enabled: true,
+    series: "KXBTC15M",
+    todayPnlUsd: -9.5,
+    balanceUsd: 360,
+    todayClosedPnlsChronological: [4.2, -6.8, -6.9],
+  });
+  assert.equal(shieldSnap.mode, "shield");
+  assert.equal(shieldSnap.risk_mult, 0.55);
+
+  const boostElite = computeDailyStreakRiskMultiplier({
+    enabled: true,
+    series: "KXBTC15M",
+    todayPnlUsd: 26.0,
+    balanceUsd: 360,
+    todayClosedPnlsChronological: [6.5, -3.0, 8.0, 7.5, 7.0],
+  });
+  assert.equal(boostElite.mode, "boost");
+  assert.equal(boostElite.risk_mult, 1.25);
+  assert.equal(boostElite.max_extra_house_money_usd, 7.8); // 30% of $26.00
+
+  // Non-elite altcoins (e.g. KXNEAR15M) NEVER receive 1.25x House-Money boost!
+  const nearNoBoost = computeDailyStreakRiskMultiplier({
+    enabled: true,
+    series: "KXNEAR15M",
+    todayPnlUsd: 26.0,
+    balanceUsd: 360,
+    todayClosedPnlsChronological: [6.5, -3.0, 8.0, 7.5, 7.0],
+  });
+  assert.equal(nearNoBoost.mode, "normal");
+  assert.equal(nearNoBoost.risk_mult, 1.0);
+
+  // --- 5. Runner 100c Smart Harvest at >=88c when Strike cushion shrinks < 1.30x ATR ---
+  const holdStrongRunner = evaluateRunnerLateHarvest({
+    enabled: true,
+    isRunner100c: true,
+    minutesLeft: 1.5,
+    currentBid: 92,
+    entryCents: 52,
+    hasFreshSpot: true,
+    cushionAtr: 2.1, // strong cushion -> ride to 100c!
+  });
+  assert.equal(holdStrongRunner.shouldHarvest, false);
+
+  const harvestShrinkingRunner = evaluateRunnerLateHarvest({
+    enabled: true,
+    isRunner100c: true,
+    minutesLeft: 1.5,
+    currentBid: 91,
+    entryCents: 52,
+    hasFreshSpot: true,
+    cushionAtr: 0.95, // < 1.30x ATR in final 1.5m -> bank 91c immediately!
+  });
+  assert.equal(harvestShrinkingRunner.shouldHarvest, true);
+
+  // End-to-end checkTpSl Runner Harvest execution
+  const tkRunner = "KXAUDUSD15M-26NOV271715-15";
+  botSm.openPositions[tkRunner] = {
+    side: "yes",
+    entry_cents: 50,
+    contracts: 6,
+    tp_cents: 0,
+    sl_cents: 18,
+    runner_100c: true,
+    be_armed: true,
+  };
+  (botSm as any).activeMarketsBySeries.set("KXAUDUSD15M", {
+    ts: Date.now(),
+    market: { ticker: tkRunner },
+    closeMs: Date.now() + 90_000, // 1.5m left
+  });
+  botSm.spotContextByTicker.set(tkRunner, {
+    ticker: tkRunner,
+    spotPrice: 0.6504,
+    targetPrice: 0.65,
+    yesIsAbove: true,
+    atrPct: 0.08, // 1 ATR = 0.00052 -> dist 0.0004 = +0.77x ATR (<1.30x!)
+    atrScale: 1.0,
+    updatedMs: Date.now(),
+  });
+  let runnerHarvestSold = 0;
+  const harvestClient: any = {
+    getPositionCount: async () => 6,
+    sellPosition: async (_t: string, _s: string, cnt: number, bid: number, slip: number) => {
+      runnerHarvestSold = cnt;
+      assert.equal(bid, 91);
+      assert.ok(bid - slip >= 87, "Runner Harvest limit never drops below 87c");
+      return {
+        client_order_id: "rh-1",
+        order_id: "rh-oid-1",
+        filled: cnt,
+        response: { order: { fill_count_fp: String(cnt), average_fill_price: "0.9100" } },
+      };
+    },
+  };
+  await (botSm as any).checkTpSl(
+    harvestClient,
+    { user_id: uidSm, ...DEFAULT_CONFIG, mode: "live", runner_smart_harvest_enabled: 1 },
+    tkRunner,
+    91,
+    9,
+    { positionsJustSynced: true, spreadCents: 2 }
+  );
+  assert.equal(runnerHarvestSold, 6);
+  assert.equal(botSm.openPositions[tkRunner], undefined);
+  void recordTrade;
+});
+
+
 

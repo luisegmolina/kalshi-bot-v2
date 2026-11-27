@@ -2865,6 +2865,7 @@ app.get("/api/live", async (req, res) => {
   const endgameRadar = await b.getEndgameRadarLive(cfg);
   const trailingLock = b.getTrailingLockSnapshot(cfg);
   const macroCalendar = b.getMacroCalendarSnapshot(cfg);
+  const streakSizer = b.getStreakSizerSnapshot(cfg, cfg.series_ticker);
   b.pollTelegramCommandsIfDue(cfg);
   res.json({
     running: b.running,
@@ -2874,6 +2875,8 @@ app.get("/api/live", async (req, res) => {
     endgame_radar: endgameRadar,
     trailing_lock: trailingLock,
     macro_calendar: macroCalendar,
+    streak_sizer: streakSizer,
+    btc_lead: b.lastBtcLeadSnapshot,
     blocked_hours_by_series: cfg.blocked_hours_by_series || {},
     telegram_configured: Boolean(
       (cfg.telegram_bot_token || (uid === 1 ? process.env.TELEGRAM_BOT_TOKEN : "")) &&
@@ -2948,6 +2951,11 @@ app.get("/api/live", async (req, res) => {
       auto_endgame_harvest: Number(cfg.auto_endgame_harvest ?? 1) ? 1 : 0,
       endgame_size_mult: Number(cfg.endgame_size_mult ?? 1.5),
       scale_out_50_enabled: Number(cfg.scale_out_50_enabled ?? 1) ? 1 : 0,
+      smart_maker_first_enabled: Number(cfg.smart_maker_first_enabled ?? 1) ? 1 : 0,
+      btc_lead_lag_enabled: Number(cfg.btc_lead_lag_enabled ?? 1) ? 1 : 0,
+      theta_cliff_stop_enabled: Number(cfg.theta_cliff_stop_enabled ?? 1) ? 1 : 0,
+      streak_accelerator_enabled: Number(cfg.streak_accelerator_enabled ?? 1) ? 1 : 0,
+      runner_smart_harvest_enabled: Number(cfg.runner_smart_harvest_enabled ?? 1) ? 1 : 0,
       hard_max_order_usd: HARD_MAX_ORDER_USD,
       hard_max_contracts: HARD_MAX_CONTRACTS_PER_ORDER,
     },
@@ -3154,6 +3162,11 @@ app.post("/config", (req, res) => {
       trailing_lock_activate_usd: Math.max(0, Number(b.trailing_lock_activate_usd ?? current.trailing_lock_activate_usd ?? 25)),
       trailing_lock_keep_pct: Math.max(35, Math.min(90, Math.round(Number(b.trailing_lock_keep_pct ?? current.trailing_lock_keep_pct ?? 65)))),
       macro_news_pause_enabled: Number(b.macro_news_pause_enabled ?? current.macro_news_pause_enabled ?? 1) ? 1 : 0,
+      smart_maker_first_enabled: Number(b.smart_maker_first_enabled ?? current.smart_maker_first_enabled ?? 1) ? 1 : 0,
+      btc_lead_lag_enabled: Number(b.btc_lead_lag_enabled ?? current.btc_lead_lag_enabled ?? 1) ? 1 : 0,
+      theta_cliff_stop_enabled: Number(b.theta_cliff_stop_enabled ?? current.theta_cliff_stop_enabled ?? 1) ? 1 : 0,
+      streak_accelerator_enabled: Number(b.streak_accelerator_enabled ?? current.streak_accelerator_enabled ?? 1) ? 1 : 0,
+      runner_smart_harvest_enabled: Number(b.runner_smart_harvest_enabled ?? current.runner_smart_harvest_enabled ?? 1) ? 1 : 0,
       ...(b.telegram_chat_id !== undefined ? { telegram_chat_id: String(b.telegram_chat_id || "").trim() } : {}),
       ...(b.telegram_bot_token !== undefined && String(b.telegram_bot_token).trim() !== "********"
         ? { telegram_bot_token: String(b.telegram_bot_token || "").trim() }

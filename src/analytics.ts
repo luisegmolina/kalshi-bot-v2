@@ -120,11 +120,13 @@ export function extractTradePnlUsd(row: Pick<TradeRecord, "pnl_usd" | "reason">)
 export function isClosedTradeSide(side: string): boolean {
   const s = String(side || "").toUpperCase();
   return (
-    s.includes("(TP)") ||
+    s.includes("(TP") ||
     s.includes("(SL)") ||
+    s.includes("(THETA") ||
+    s.includes("(HARVEST") ||
     s.includes("(BE)") ||
     s.includes("(TRAIL)") ||
-    s.includes("(CLOSE)") ||
+    s.includes("(CLOSE") ||
     s.includes("(SELL)") ||
     s.includes("(SETTLE")
   );

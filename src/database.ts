@@ -95,6 +95,11 @@ export interface BotConfig {
   trailing_lock_activate_usd?: number;
   trailing_lock_keep_pct?: number;
   macro_news_pause_enabled?: number;
+  smart_maker_first_enabled?: number;
+  btc_lead_lag_enabled?: number;
+  theta_cliff_stop_enabled?: number;
+  streak_accelerator_enabled?: number;
+  runner_smart_harvest_enabled?: number;
   blocked_hours_by_series?: Record<string, number[]>;
   telegram_bot_token?: string;
   telegram_chat_id?: string;
@@ -135,6 +140,7 @@ export interface OpenPosition {
   is_endgame?: boolean;
   runner_100c?: boolean;
   scale_out_50?: boolean;
+  entry_is_maker?: boolean;
   _last_shield_log_ts?: number;
   _tp_recorded_fills?: number;
   _tp_order_contracts?: number;
@@ -149,6 +155,8 @@ export interface OpenPosition {
   _last_bot_exit_ms?: number;
   _sl_target_loss_ticks?: number;
   _sl_target_loss_ms?: number;
+  _theta_loss_ticks?: number;
+  _theta_first_seen_ms?: number;
   _exact_contracts?: number;
 }
 
@@ -295,6 +303,11 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   trailing_lock_activate_usd: 25.0,
   trailing_lock_keep_pct: 65,
   macro_news_pause_enabled: 1,
+  smart_maker_first_enabled: 1,
+  btc_lead_lag_enabled: 1,
+  theta_cliff_stop_enabled: 1,
+  streak_accelerator_enabled: 1,
+  runner_smart_harvest_enabled: 1,
   blocked_hours_by_series: {},
   telegram_bot_token: "",
   telegram_chat_id: "",
@@ -1484,19 +1497,25 @@ function sendPhoneNotification(
   const sideUp = String(side || "").toUpperCase();
   let title = `COMPRA ${sideUp} · ${ticker}`;
   let tags = "chart_with_upwards_trend,moneybag";
-  if (sideUp.includes("(TP)")) {
+  if (sideUp.includes("(TP")) {
     title = `TAKE PROFIT · ${ticker}`;
     tags = "dart,white_check_mark";
+  } else if (sideUp.includes("(HARVEST")) {
+    title = `COSECHA RUNNER · ${ticker}`;
+    tags = "trophy,white_check_mark";
   } else if (sideUp.includes("(TRAIL)")) {
     title = `TRAILING STOP · ${ticker}`;
     tags = "chart_with_upwards_trend,shield";
   } else if (sideUp.includes("(BE)")) {
     title = `BREAK-EVEN · ${ticker}`;
     tags = "shield";
+  } else if (sideUp.includes("(THETA")) {
+    title = `THETA STOP 3M · ${ticker}`;
+    tags = "hourglass_flowing_sand,shield";
   } else if (sideUp.includes("(SL)")) {
     title = `STOP LOSS · ${ticker}`;
     tags = "octagonal_sign,warning";
-  } else if (sideUp.includes("(CLOSE)") || sideUp.includes("(SELL)")) {
+  } else if (sideUp.includes("(CLOSE") || sideUp.includes("(SELL)")) {
     title = `VENTA ${sideUp.split(" ")[0]} · ${ticker}`;
     tags = pnlUsd >= 0 ? "money_with_wings,white_check_mark" : "money_with_wings";
   } else if (sideUp.includes("(SETTLE WIN)")) {
@@ -2157,6 +2176,7 @@ export function getOpenPositions(mode: string, userId = 1): Record<string, OpenP
         is_endgame: Boolean(p.is_endgame),
         runner_100c: Boolean(p.runner_100c),
         scale_out_50: Boolean(p.scale_out_50),
+        entry_is_maker: Boolean(p.entry_is_maker),
       };
       if (p.tp_order_id) item.tp_order_id = p.tp_order_id;
       if (p.tp_price && p.tp_price > 0) item.tp_price = p.tp_price;
@@ -2190,6 +2210,7 @@ export function savePosition(
     is_endgame?: boolean;
     runner_100c?: boolean;
     scale_out_50?: boolean;
+    entry_is_maker?: boolean;
     tp_order_contracts?: number;
     scale_out_initial_contracts?: number;
   } = {}
@@ -2214,6 +2235,7 @@ export function savePosition(
     is_endgame: opts.is_endgame !== undefined ? Boolean(opts.is_endgame) : Boolean(prev?.is_endgame),
     runner_100c: opts.runner_100c !== undefined ? Boolean(opts.runner_100c) : Boolean(prev?.runner_100c),
     scale_out_50: opts.scale_out_50 !== undefined ? Boolean(opts.scale_out_50) : Boolean(prev?.scale_out_50),
+    entry_is_maker: opts.entry_is_maker !== undefined ? Boolean(opts.entry_is_maker) : Boolean(prev?.entry_is_maker),
     ...(opts.tp_order_contracts !== undefined
       ? { _tp_order_contracts: Math.trunc(opts.tp_order_contracts) }
       : prev?._tp_order_contracts !== undefined && opts.tp_order_id
@@ -2463,14 +2485,47 @@ function extractPnlUsd(row: TradeRecord): number {
 function isClosedSide(side: string): boolean {
   const s = String(side || "").toUpperCase();
   return (
-    s.includes("(TP)") ||
+    s.includes("(TP") ||
     s.includes("(SL)") ||
+    s.includes("(THETA") ||
+    s.includes("(HARVEST") ||
     s.includes("(BE)") ||
     s.includes("(TRAIL)") ||
-    s.includes("(CLOSE)") ||
+    s.includes("(CLOSE") ||
     s.includes("(SELL)") ||
     s.includes("(SETTLE")
   );
+}
+
+export function getTodayClosedTradePnlsChronological(mode: string, userId = 1): number[] {
+  const uid = Number(userId);
+  const modeLower = mode.toLowerCase();
+  const { dayKey } = getLocalDateInfo();
+  const seenCloseKeys = new Set<string>();
+  const matched: Array<{ tsMs: number; id: number; pnl: number }> = [];
+  for (const r of tradesList) {
+    if (
+      r.user_id === uid &&
+      r.mode.toLowerCase() === modeLower &&
+      isSameLocalDay(r.created_at, dayKey) &&
+      isClosedSide(r.side)
+    ) {
+      const oid = String(r.order_id || "").trim().toLowerCase();
+      const cid = String(r.client_order_id || "").trim().toLowerCase();
+      const dedupKey = oid ? `oid:${oid}` : cid ? `cid:${cid}` : "";
+      if (dedupKey) {
+        if (seenCloseKeys.has(dedupKey)) continue;
+        seenCloseKeys.add(dedupKey);
+      }
+      matched.push({
+        tsMs: Date.parse(r.created_at) || 0,
+        id: r.id,
+        pnl: extractPnlUsd(r),
+      });
+    }
+  }
+  matched.sort((a, b) => (a.tsMs !== b.tsMs ? a.tsMs - b.tsMs : a.id - b.id));
+  return matched.map((m) => m.pnl);
 }
 
 export function getTodayRealizedPnl(mode: string, userId = 1): number {
