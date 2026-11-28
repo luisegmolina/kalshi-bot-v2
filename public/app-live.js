@@ -793,11 +793,11 @@
       }
       if (c.trailing_lock_activate_usd !== undefined) {
         const inAct = document.getElementById("inTrailActivateUsd");
-        if (inAct) inAct.value = String(Math.round(Number(c.trailing_lock_activate_usd)));
+        if (inAct) inAct.value = String(Number(Number(c.trailing_lock_activate_usd).toFixed(2)));
       }
       if (c.trailing_lock_keep_pct !== undefined) {
         const inKeep = document.getElementById("inTrailKeepPct");
-        if (inKeep) inKeep.value = String(Math.round(Number(c.trailing_lock_keep_pct)));
+        if (inKeep) inKeep.value = String(Number(Number(c.trailing_lock_keep_pct).toFixed(1)));
       }
       if (Array.isArray(c.enabled_series) && c.enabled_series.length) {
         STATE.enabledSeries = c.enabled_series.slice();
@@ -895,7 +895,13 @@
     }
 
     function collectConfigParamsFromForm() {
-      const numVal = (id) => Number(document.getElementById(id)?.value);
+      const numVal = (id) => {
+        const raw = document.getElementById(id)?.value;
+        const specKey = id.startsWith("cfg_") ? id.slice(4) : id;
+        const spec = CLIENT_CONFIG_NUMERIC_SPECS[specKey];
+        const p = parseStrictNumberClient(raw, spec || { kind: "float", decimals: 4 });
+        return p.ok ? p.value : Number(String(raw || "").replace(",", "."));
+      };
       const strVal = (id) => String(document.getElementById(id)?.value || "");
       return {
         series_ticker: strVal("cfg_series_ticker"),
@@ -1086,10 +1092,28 @@
     }
 
     async function saveMultiSeriesSelection(opts = {}) {
+      let maxPosVal = STATE.maxTotalOpenPositions;
+      if (opts.maxPos !== undefined) {
+        const maxInp = document.getElementById("cmdMaxSimultaneousInput");
+        const mpParsed = parseStrictNumberClient(opts.maxPos, {
+          kind: "int",
+          min: 1,
+          max: 30,
+          es: "Máx posiciones simultáneas",
+          en: "Max simultaneous positions",
+        });
+        if (!mpParsed.ok) {
+          if (maxInp) markInputValidationError(maxInp);
+          showToast(mpParsed.error, "err");
+          return;
+        }
+        maxPosVal = mpParsed.value;
+        if (maxInp) maxInp.value = mpParsed.normalizedStr;
+      }
       const payload = {
         enabled: opts.enabled !== undefined ? Boolean(opts.enabled) : STATE.multiSeriesScan,
         enabled_series: opts.enabledSeries || STATE.enabledSeries,
-        max_total_open_positions: opts.maxPos !== undefined ? Number(opts.maxPos) : STATE.maxTotalOpenPositions,
+        max_total_open_positions: maxPosVal,
         silent_log: Boolean(opts.silentLog),
       };
       try {
@@ -1434,6 +1458,11 @@
     }
 
     async function saveCustomPresetFromConfig() {
+      const check = validateAndNormalizeConfigForm();
+      if (!check.ok) {
+        showToast(check.error, "err");
+        return;
+      }
       const nameEl = document.getElementById("cfgSavePresetName");
       const descEl = document.getElementById("cfgSavePresetDesc");
       const settings = collectConfigParamsFromForm();
@@ -2937,7 +2966,7 @@
           <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.05]">
             <div class="flex flex-wrap items-center gap-1.5">
               <span class="text-[11px] font-mono text-slate-400">TP ¢:</span>
-              <input id="${safeId}" type="number" min="2" max="99" value="${curTpVal}" class="w-16 bg-[#101725] border border-white/15 rounded px-2 py-1 text-xs font-mono text-white tabular-nums outline-none focus:border-sky-400" />
+              <input id="${safeId}" type="text" inputmode="numeric" autocomplete="off" value="${curTpVal}" class="w-16 bg-[#101725] border border-white/15 rounded px-2 py-1 text-xs font-mono text-white tabular-nums outline-none focus:border-sky-400" />
               <span class="text-[10px] font-mono text-emerald-300 tabular-nums">(${tpProfitUsd >= 0 ? "+" : ""}$${tpProfitUsd.toFixed(2)})</span>
               <button type="button" onclick="updatePositionTp('${esc(p.ticker)}', '${safeId}')" class="px-2.5 py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-200 text-[11px] font-semibold cursor-pointer">
                 ${p.tp_order_id ? esc(tr("Actualizar TP", "Update TP")) : esc(tr("Poner TP", "Set TP"))}
@@ -2972,9 +3001,9 @@
         const editRow = isEditing
           ? `<div class="mt-2 pt-2 border-t border-white/[0.06] flex flex-wrap items-center gap-2">
                <label class="text-[10px] font-mono text-slate-400">${esc(tr("Precio ¢", "Price ¢"))}</label>
-               <input id="amendPx_${esc(o.order_id)}" type="number" min="1" max="99" value="${o.price === '?' ? 50 : o.price}" class="w-16 bg-[#101725] border border-sky-400/50 rounded px-2 py-1 text-xs font-mono text-white tabular-nums" />
+               <input id="amendPx_${esc(o.order_id)}" type="text" inputmode="numeric" autocomplete="off" value="${o.price === '?' ? 50 : o.price}" class="w-16 bg-[#101725] border border-sky-400/50 rounded px-2 py-1 text-xs font-mono text-white tabular-nums" />
                <label class="text-[10px] font-mono text-slate-400">${esc(tr("Cant", "Qty"))}</label>
-               <input id="amendQty_${esc(o.order_id)}" type="number" min="1" max="25000" value="${o.count}" class="w-24 bg-[#101725] border border-sky-400/50 rounded px-2 py-1 text-xs font-mono text-white tabular-nums" />
+               <input id="amendQty_${esc(o.order_id)}" type="text" inputmode="numeric" autocomplete="off" value="${o.count}" class="w-24 bg-[#101725] border border-sky-400/50 rounded px-2 py-1 text-xs font-mono text-white tabular-nums" />
                <button type="button" onclick="saveAmendOrder('${esc(o.order_id)}')" class="px-2.5 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-[#04140c] text-[11px] font-bold cursor-pointer">${esc(tr("Guardar", "Save"))}</button>
                <button type="button" onclick="toggleEditOrder('${esc(o.order_id)}')" class="px-2 py-1 rounded bg-white/[0.05] text-slate-300 text-[11px] cursor-pointer">${esc(tr("Cerrar", "Close"))}</button>
              </div>`
@@ -3323,6 +3352,17 @@
       }
       if (goTab === "ajustes") switchView("config");
 
+      initNumericInputsUx();
+      const cfgFormEl = document.getElementById("configForm");
+      if (cfgFormEl) {
+        cfgFormEl.addEventListener("submit", (ev) => {
+          const check = validateAndNormalizeConfigForm();
+          if (!check.ok) {
+            ev.preventDefault();
+            showToast(check.error, "err");
+          }
+        });
+      }
       initBrowserAlerts();
       initPwaAndHotkeys();
       renderCustomPresets();
@@ -3388,11 +3428,13 @@
         }
       });
 
-      // Adaptive sub-second fast polling loop (500ms with open positions, 750ms idle, 3000ms hidden, exponential backoff on DNS/offline)
+      // Adaptive sub-second fast polling loop (500ms with open positions, 750ms idle; paused when tab is hidden to save 100% background API calls)
       async function fastCopilotLoop() {
-        await pollCopilot(false);
+        if (!document.hidden) {
+          await pollCopilot(false);
+        }
         const hasOpenPos = Array.isArray(STATE.copilot?.open_positions) && STATE.copilot.open_positions.length > 0;
-        let delayMs = document.hidden ? 3000 : (hasOpenPos ? 500 : 750);
+        let delayMs = document.hidden ? 2500 : (hasOpenPos ? 500 : 750);
         if (STATE.netOffline || (typeof navigator !== "undefined" && navigator.onLine === false)) {
           delayMs = 5000;
         } else if (STATE.netFailStreak > 0) {

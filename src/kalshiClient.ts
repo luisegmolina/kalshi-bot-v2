@@ -448,6 +448,29 @@ export function parseRestingOrder(o: any, hint?: ParseRestingOrderHint): ParsedR
 
 const SHARED_KALSHI_BALANCE_CACHE = new Map<string, { ts: number; details: KalshiBalanceDetails }>();
 const SHARED_KALSHI_BALANCE_INFLIGHT = new Map<string, Promise<number>>();
+const SHARED_OPEN_MARKETS_CACHE = new Map<string, { ts: number; markets: any[] }>();
+const SHARED_OPEN_MARKETS_INFLIGHT = new Map<string, Promise<any[]>>();
+const SHARED_ORDERBOOK_CACHE = new Map<string, { ts: number; raw: any; summary: ReturnType<typeof KalshiClient.parseOrderbookSummary> }>();
+const SHARED_ORDERBOOK_INFLIGHT = new Map<string, Promise<any>>();
+const SHARED_MARKETS_COOLDOWN_UNTIL_MS = new Map<string, number>();
+
+let sharedMarketCacheTestOverride = false;
+
+export function setSharedMarketCacheForTest(enabled: boolean): void {
+  sharedMarketCacheTestOverride = enabled;
+}
+
+export function clearSharedKalshiMarketCaches(): void {
+  SHARED_OPEN_MARKETS_CACHE.clear();
+  SHARED_OPEN_MARKETS_INFLIGHT.clear();
+  SHARED_ORDERBOOK_CACHE.clear();
+  SHARED_ORDERBOOK_INFLIGHT.clear();
+  SHARED_MARKETS_COOLDOWN_UNTIL_MS.clear();
+}
+
+function isSharedMarketCacheActive(): boolean {
+  return process.env.NODE_ENV !== "test" || sharedMarketCacheTestOverride;
+}
 
 export class KalshiClient {
   apiKeyId: string;
@@ -568,9 +591,13 @@ export class KalshiClient {
         no_ask: wsBook.no_ask,
       };
       this.orderbookCache.set(ticker, { ts: wsBook.updated_at_ms, raw: wsBook, summary });
+      if (isSharedMarketCacheActive()) {
+        if (SHARED_ORDERBOOK_CACHE.size > 200) SHARED_ORDERBOOK_CACHE.clear();
+        SHARED_ORDERBOOK_CACHE.set(`${this.mode}::${ticker}`, { ts: wsBook.updated_at_ms, raw: wsBook, summary });
+      }
       return { summary, source: "ws" };
     }
-    const cached = this.getCachedOrderbookSummary(ticker, 250);
+    const cached = this.getCachedOrderbookSummary(ticker, 300);
     if (cached) {
       return { summary: cached, source: "cache" };
     }
@@ -599,10 +626,17 @@ export class KalshiClient {
     this.getBalance(false).catch(() => {});
   }
 
-  getCachedOrderbookSummary(ticker: string, maxAgeMs = 250) {
+  getCachedOrderbookSummary(ticker: string, maxAgeMs = 300) {
+    const now = Date.now();
     const entry = this.orderbookCache.get(ticker);
-    if (entry && Date.now() - entry.ts <= maxAgeMs) {
+    if (entry && now - entry.ts <= maxAgeMs) {
       return entry.summary;
+    }
+    if (isSharedMarketCacheActive()) {
+      const shared = SHARED_ORDERBOOK_CACHE.get(`${this.mode}::${ticker}`);
+      if (shared && now - shared.ts <= maxAgeMs) {
+        return shared.summary;
+      }
     }
     return null;
   }
@@ -730,7 +764,12 @@ export class KalshiClient {
       const txt = await resp.text();
       if (resp.status === 429) {
         if (isMarketsDiscovery) {
-          this.marketsRateCooldownUntilMs = Math.max(this.marketsRateCooldownUntilMs, Date.now() + 1800);
+          const until429 = Date.now() + 1800 + Math.floor(Math.random() * 400);
+          this.marketsRateCooldownUntilMs = Math.max(this.marketsRateCooldownUntilMs, until429);
+          SHARED_MARKETS_COOLDOWN_UNTIL_MS.set(
+            this.mode,
+            Math.max(SHARED_MARKETS_COOLDOWN_UNTIL_MS.get(this.mode) || 0, until429)
+          );
         }
         if (attempt >= maxAttempts - 1) {
           if (kalshiTelemetryHook) {
@@ -1063,7 +1102,8 @@ export class KalshiClient {
     await prev;
     try {
       const now = Date.now();
-      const targetMs = Math.max(this.lastMarketsReqMs + minIntervalMs, this.marketsRateCooldownUntilMs);
+      const sharedCooldown = SHARED_MARKETS_COOLDOWN_UNTIL_MS.get(this.mode) || 0;
+      const targetMs = Math.max(this.lastMarketsReqMs + minIntervalMs, this.marketsRateCooldownUntilMs, sharedCooldown);
       if (targetMs > now) {
         await new Promise((r) => setTimeout(r, Math.min(2500, targetMs - now)));
       }
@@ -1078,6 +1118,17 @@ export class KalshiClient {
     const existing = this.openMarketsInFlight.get(cleanSeries);
     if (existing) return existing;
 
+    const sharedActive = isSharedMarketCacheActive();
+    const sharedKey = `${this.mode}::${cleanSeries}`;
+    if (sharedActive) {
+      const cached = SHARED_OPEN_MARKETS_CACHE.get(sharedKey);
+      if (cached && Date.now() - cached.ts <= 2500) {
+        return cached.markets;
+      }
+      const sharedFlight = SHARED_OPEN_MARKETS_INFLIGHT.get(sharedKey);
+      if (sharedFlight) return sharedFlight;
+    }
+
     const job = (async (): Promise<any[]> => {
       await this.paceMarketsDiscoverySlot();
       const qs = new URLSearchParams({
@@ -1086,15 +1137,26 @@ export class KalshiClient {
         limit: "15",
       }).toString();
       const data = await this.request("GET", `/trade-api/v2/markets?${qs}`);
-      return data?.markets || [];
+      const markets = data?.markets || [];
+      if (sharedActive) {
+        if (SHARED_OPEN_MARKETS_CACHE.size > 120) SHARED_OPEN_MARKETS_CACHE.clear();
+        SHARED_OPEN_MARKETS_CACHE.set(sharedKey, { ts: Date.now(), markets });
+      }
+      return markets;
     })();
 
     this.openMarketsInFlight.set(cleanSeries, job);
+    if (sharedActive) {
+      SHARED_OPEN_MARKETS_INFLIGHT.set(sharedKey, job);
+    }
     try {
       return await job;
     } finally {
       if (this.openMarketsInFlight.get(cleanSeries) === job) {
         this.openMarketsInFlight.delete(cleanSeries);
+      }
+      if (sharedActive && SHARED_OPEN_MARKETS_INFLIGHT.get(sharedKey) === job) {
+        SHARED_OPEN_MARKETS_INFLIGHT.delete(sharedKey);
       }
     }
   }
@@ -1108,12 +1170,26 @@ export class KalshiClient {
     const nowPre = Date.now();
     const cooldownUntil = this.orderbookErrorCooldownUntil.get(ticker) || 0;
     if (cooldownUntil > nowPre) {
-      return this.orderbookCache.get(ticker)?.raw || {};
+      return this.orderbookCache.get(ticker)?.raw || SHARED_ORDERBOOK_CACHE.get(`${this.mode}::${ticker}`)?.raw || {};
     }
     const flightKey = `${ticker}::${depth}`;
     const existingFlight = this.orderbookInFlight.get(flightKey);
     if (existingFlight) {
       return existingFlight;
+    }
+    const sharedActive = isSharedMarketCacheActive();
+    const sharedObKey = `${this.mode}::${ticker}`;
+    const sharedFlightKey = `${this.mode}::${ticker}::${depth}`;
+    if (sharedActive) {
+      const warmShared = SHARED_ORDERBOOK_CACHE.get(sharedObKey);
+      if (warmShared && nowPre - warmShared.ts <= 300) {
+        this.orderbookCache.set(ticker, warmShared);
+        return warmShared.raw;
+      }
+      const sharedFlight = SHARED_ORDERBOOK_INFLIGHT.get(sharedFlightKey);
+      if (sharedFlight) {
+        return sharedFlight;
+      }
     }
     const job = (async (): Promise<any> => {
       try {
@@ -1135,24 +1211,35 @@ export class KalshiClient {
             if (oldestKey) this.orderbookCache.delete(oldestKey);
           }
         }
-        this.orderbookCache.set(ticker, {
+        const entry = {
           ts: nowMs,
           raw,
-          summary: KalshiClient.parseOrderbookSummary(raw, 3),
-        });
+          summary: KalshiClient.parseOrderbookSummary(raw, Math.max(3, depth)),
+        };
+        this.orderbookCache.set(ticker, entry);
+        if (sharedActive) {
+          if (SHARED_ORDERBOOK_CACHE.size > 200) SHARED_ORDERBOOK_CACHE.clear();
+          SHARED_ORDERBOOK_CACHE.set(sharedObKey, entry);
+        }
         return raw;
       } catch {
         // Back off HTTP /orderbook on this ticker for 12s if CloudFront returns 503 so WS/market quotes take over without spam
         this.orderbookErrorCooldownUntil.set(ticker, Date.now() + 12_000);
-        return this.orderbookCache.get(ticker)?.raw || {};
+        return this.orderbookCache.get(ticker)?.raw || SHARED_ORDERBOOK_CACHE.get(sharedObKey)?.raw || {};
       }
     })();
     this.orderbookInFlight.set(flightKey, job);
+    if (sharedActive) {
+      SHARED_ORDERBOOK_INFLIGHT.set(sharedFlightKey, job);
+    }
     try {
       return await job;
     } finally {
       if (this.orderbookInFlight.get(flightKey) === job) {
         this.orderbookInFlight.delete(flightKey);
+      }
+      if (sharedActive && SHARED_ORDERBOOK_INFLIGHT.get(sharedFlightKey) === job) {
+        SHARED_ORDERBOOK_INFLIGHT.delete(sharedFlightKey);
       }
     }
   }

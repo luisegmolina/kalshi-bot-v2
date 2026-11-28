@@ -39,7 +39,7 @@ export interface TrailingEquityLockSnapshot {
 export function computeTrailingEquityLockState(input: TrailingEquityLockInput): TrailingEquityLockSnapshot {
   const now = input.now ?? new Date();
   const { dayKey } = getAnalyticsLocalDateInfo(now);
-  const keepPct = Math.max(35, Math.min(90, Math.round(Number(input.keepPct || 65))));
+  const keepPct = Math.max(20, Math.min(95, Number(Number(input.keepPct ?? 65).toFixed(1))));
   const rawAct = Number(input.activateAtUsd ?? 25);
   const autoAct =
     input.balanceUsd && Number.isFinite(input.balanceUsd) && input.balanceUsd > 0

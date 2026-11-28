@@ -140,7 +140,12 @@ import {
 } from "./src/kalshiSeries.js";
 import { extractTargetPrice, marketYesIsAbove } from "./src/botEngine.js";
 import {
+  centsToUsdExact,
+  parseConfigNumericField,
+  parseStrictFloat,
+  parseStrictInt,
   sanitizeCustomPresetSettings,
+  usdToCentsExact,
   VALID_MANUAL_POS_SL_MODES,
   validateBotConfigInput,
 } from "./src/configValidation.js";
@@ -176,12 +181,69 @@ app.use(express.urlencoded({ extended: true, limit: "256kb" }));
 app.use(express.json({ limit: "256kb" }));
 app.use(cookieParser());
 
-// Security headers (iframe-safe for preview embedding) & same-origin check on mutating routes
+const DANGEROUS_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function scrubPrototypePollution(val: unknown, depth = 0): void {
+  if (!val || typeof val !== "object" || depth > 8) return;
+  if (Array.isArray(val)) {
+    for (let i = 0; i < val.length; i++) scrubPrototypePollution(val[i], depth + 1);
+    return;
+  }
+  for (const key of Object.keys(val as Record<string, unknown>)) {
+    if (DANGEROUS_PROTO_KEYS.has(key)) {
+      delete (val as Record<string, unknown>)[key];
+    } else {
+      scrubPrototypePollution((val as Record<string, unknown>)[key], depth + 1);
+    }
+  }
+}
+
+const API_RATE_BUCKETS = new Map<string, { count: number; windowStartMs: number }>();
+
+function checkApiRateLimit(req: Request): boolean {
+  if (process.env.NODE_ENV === "test" && req.headers["x-test-enforce-ratelimit"] !== "1") {
+    return true;
+  }
+  const now = Date.now();
+  if (API_RATE_BUCKETS.size > 2000) {
+    for (const [k, v] of API_RATE_BUCKETS.entries()) {
+      if (now - v.windowStartMs > 60_000) API_RATE_BUCKETS.delete(k);
+    }
+  }
+  const isMutating = req.method === "POST" || req.method === "PUT" || req.method === "PATCH" || req.method === "DELETE";
+  const maxPerMin = isMutating ? 90 : 360;
+  const ip = String(req.headers["x-forwarded-for"] || req.ip || "local").split(",")[0].trim();
+  const sessTag = String(req.cookies?.kalshi_session || "").slice(0, 18);
+  const bucketKey = `${isMutating ? "W" : "R"}::${ip}::${sessTag}`;
+  const cur = API_RATE_BUCKETS.get(bucketKey);
+  if (!cur || now - cur.windowStartMs >= 60_000) {
+    API_RATE_BUCKETS.set(bucketKey, { count: 1, windowStartMs: now });
+    return true;
+  }
+  cur.count += 1;
+  return cur.count <= maxPerMin;
+}
+
+// Security headers, prototype-pollution guard, API rate limiter & same-origin CSRF check on mutating routes
 app.use((req, res, next) => {
+  scrubPrototypePollution(req.body);
+  scrubPrototypePollution(req.query);
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
+  res.setHeader("Content-Security-Policy", "frame-ancestors 'self'; object-src 'none'; base-uri 'self'");
+  if (process.env.NODE_ENV === "production") {
+    res.setHeader("X-Frame-Options", "SAMEORIGIN");
+    if (isHttps(req)) {
+      res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    }
+  }
   if (req.path.startsWith("/api/")) {
     res.setHeader("Cache-Control", "no-store");
+    if (!checkApiRateLimit(req)) {
+      res.status(429).json({ ok: false, error: "Demasiadas peticiones seguidas. Espera unos segundos e intenta de nuevo." });
+      return;
+    }
   }
   const isMutating = req.method === "POST" || req.method === "PUT" || req.method === "PATCH" || req.method === "DELETE";
   const secFetchSite = String(req.headers["sec-fetch-site"] || "").toLowerCase();
@@ -407,15 +469,67 @@ function sanitizeConfigForClient(cfg: BotConfig): BotConfig {
     private_key_pem: (cfg.private_key_pem || "").trim() ? "[ENCRYPTED]" : "",
     demo_private_key_pem: (cfg.demo_private_key_pem || "").trim() ? "[ENCRYPTED]" : "",
     live_private_key_pem: (cfg.live_private_key_pem || "").trim() ? "[ENCRYPTED]" : "",
+    telegram_bot_token: (cfg.telegram_bot_token || "").trim() ? "********" : "",
   };
+}
+
+function sanitizeCredentialsSummaryForClient(creds: ReturnType<typeof getCredentialsSummary>) {
+  return {
+    ...creds,
+    demo_api_key_id: "",
+    live_api_key_id: "",
+  };
+}
+
+const REVOKED_SESSION_SIGS = new Map<string, number>();
+
+function revokeSessionCookie(cookieVal?: string): void {
+  if (!cookieVal) return;
+  const parts = String(cookieVal).split(".");
+  if (parts.length !== 3 && parts.length !== 4) return;
+  const sig = parts[parts.length - 1];
+  const expSec = Number(parts[1]) || Math.trunc(Date.now() / 1000) + 86400;
+  if (REVOKED_SESSION_SIGS.size > 2000) {
+    const nowSec = Math.trunc(Date.now() / 1000);
+    for (const [k, exp] of REVOKED_SESSION_SIGS.entries()) {
+      if (exp < nowSec) REVOKED_SESSION_SIGS.delete(k);
+    }
+    if (REVOKED_SESSION_SIGS.size > 2000) REVOKED_SESSION_SIGS.clear();
+  }
+  REVOKED_SESSION_SIGS.set(sig, expSec);
+}
+
+function signTotpChallenge(userId: number, pwHash: string, ip: string): string {
+  const uidStr = String(Math.trunc(userId));
+  const exp = String(Math.trunc(Date.now() / 1000) + 180);
+  const pwTag = String(pwHash || "").slice(-12);
+  const payload = `${uidStr}.${exp}`;
+  const sig = crypto.createHmac("sha256", SECRET_KEY).update(`totp_step::${payload}::${pwTag}::${ip}`).digest("hex");
+  return `${payload}.${sig}`;
+}
+
+function verifyTotpChallenge(token: string, expectedUserId: number, pwHash: string, ip: string): boolean {
+  if (!token) return false;
+  const parts = String(token).split(".");
+  if (parts.length !== 3) return false;
+  const [uidStr, expStr, sig] = parts;
+  if (!/^\d+$/.test(uidStr) || !/^\d+$/.test(expStr)) return false;
+  if (Number(uidStr) !== Math.trunc(expectedUserId)) return false;
+  if (Number(expStr) < Math.trunc(Date.now() / 1000)) return false;
+  const pwTag = String(pwHash || "").slice(-12);
+  const expected = crypto.createHmac("sha256", SECRET_KEY).update(`totp_step::${uidStr}.${expStr}::${pwTag}::${ip}`).digest("hex");
+  const a = Buffer.from(sig, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 function signSession(userId: number): string {
   const uidStr = String(Math.trunc(userId));
   const exp = String(Math.trunc(Date.now() / 1000) + 60 * 60 * 24 * 14);
+  const nonce = crypto.randomBytes(6).toString("hex");
   const u = getUserById(userId);
   const pwTag = String(u?.password_hash || "").slice(-12);
-  const payload = `${uidStr}.${exp}`;
+  const payload = `${uidStr}.${exp}.${nonce}`;
   const sig = crypto.createHmac("sha256", SECRET_KEY).update(`session::${payload}::${pwTag}`).digest("hex");
   return `${payload}.${sig}`;
 }
@@ -423,14 +537,17 @@ function signSession(userId: number): string {
 function verifySession(cookieVal?: string): number | null {
   if (!cookieVal) return null;
   const parts = String(cookieVal).split(".");
-  if (parts.length !== 3) return null;
-  const [uidStr, expStr, sig] = parts;
+  if (parts.length !== 3 && parts.length !== 4) return null;
+  const uidStr = parts[0];
+  const expStr = parts[1];
+  const sig = parts[parts.length - 1];
+  const payload = parts.length === 4 ? `${parts[0]}.${parts[1]}.${parts[2]}` : `${parts[0]}.${parts[1]}`;
   if (!/^\d+$/.test(uidStr) || !/^\d+$/.test(expStr)) return null;
   if (Number(expStr) < Math.trunc(Date.now() / 1000)) return null;
+  if (REVOKED_SESSION_SIGS.has(sig)) return null;
   const u = getUserById(Number(uidStr));
   if (!u) return null;
   const pwTag = String(u.password_hash || "").slice(-12);
-  const payload = `${uidStr}.${expStr}`;
   const expected = crypto.createHmac("sha256", SECRET_KEY).update(`session::${payload}::${pwTag}`).digest("hex");
   const a = Buffer.from(sig, "utf8");
   const b = Buffer.from(expected, "utf8");
@@ -1001,14 +1118,14 @@ function authPage(
   altLink: string,
   altText: string,
   error = "",
-  totpStep?: { email: string; password: string }
+  totpStep?: { email: string; challengeToken: string }
 ): string {
   const errHtml = error
     ? `<div class="msg-inline msg-tone-err text-xs font-medium">${escHtml(error)}</div>`
     : "";
   const fieldsHtml = totpStep
     ? `<input type="hidden" name="email" value="${escHtml(totpStep.email)}" />
-       <input type="hidden" name="password" value="${escHtml(totpStep.password)}" />
+       <input type="hidden" name="totp_challenge" value="${escHtml(totpStep.challengeToken)}" />
        <div class="msg-inline msg-tone-info text-xs">Ingresa el código de 6 dígitos de tu app Authenticator para <strong>${escHtml(totpStep.email)}</strong>.</div>
        <input type="text" name="totp_code" required autofocus inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="000000" class="w-full bg-[#060911] border border-sky-500/40 rounded-lg px-3.5 py-3 text-center font-mono text-xl tracking-[0.35em] text-white outline-none focus:border-emerald-500 transition-colors" />`
     : `<input type="text" name="email" required autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username" inputmode="email" placeholder="Correo o usuario" class="w-full bg-[#060911] border border-white/10 rounded-lg px-3.5 py-2.5 text-base text-white outline-none focus:border-emerald-500 transition-colors" />
@@ -1083,12 +1200,30 @@ app.post("/login", (req, res) => {
     return;
   }
 
-  const user = authenticateUser(email, password);
+  const totpChallengeIn = String(req.body?.totp_challenge || "").trim();
+  let user: User | null = null;
+  if (totpChallengeIn && !password) {
+    const candidate = listUsers().find((u) => u.email.toLowerCase() === email.toLowerCase()) || null;
+    if (candidate && verifyTotpChallenge(totpChallengeIn, candidate.id, candidate.password_hash, ip)) {
+      user = candidate;
+    }
+  } else {
+    user = authenticateUser(email, password);
+  }
   if (!user) {
     recent.push(nowT);
     LOGIN_FAILS.set(rateKey, recent);
-    recordAudit(null, email, "LOGIN_FAIL", "", "Credenciales incorrectas", ip);
-    res.status(401).send(authPage("Iniciar Sesión", "/login", "Entrar al Panel", "/register", "¿No tienes cuenta? Regístrate", "Credenciales incorrectas."));
+    recordAudit(null, email, "LOGIN_FAIL", "", totpChallengeIn && !password ? "Challenge 2FA expirado o inválido" : "Credenciales incorrectas", ip);
+    res.status(401).send(
+      authPage(
+        "Iniciar Sesión",
+        "/login",
+        "Entrar al Panel",
+        "/register",
+        "¿No tienes cuenta? Regístrate",
+        totpChallengeIn && !password ? "La sesión temporal de verificación 2FA expiró. Ingresa tu clave de nuevo." : "Credenciales incorrectas."
+      )
+    );
     return;
   }
   if (!Number(user.is_active || 0)) {
@@ -1099,9 +1234,13 @@ app.post("/login", (req, res) => {
   const totpState = getUserTotpState(user.id);
   if (totpState.enabled) {
     const totpCode = String(req.body?.totp_code || "").trim();
+    const challengeToken = signTotpChallenge(user.id, user.password_hash, ip);
     if (!totpCode) {
       res.status(200).send(
-        authPage("Verificación 2FA", "/login", "Verificar Código", "/login", "← Cambiar cuenta", "", { email, password })
+        authPage("Verificación 2FA", "/login", "Verificar Código", "/login", "← Cambiar cuenta", "", {
+          email: user.email,
+          challengeToken,
+        })
       );
       return;
     }
@@ -1117,7 +1256,7 @@ app.post("/login", (req, res) => {
           "/login",
           "← Cambiar cuenta",
           "Código 2FA inválido o expirado.",
-          { email, password }
+          { email: user.email, challengeToken }
         )
       );
       return;
@@ -1164,7 +1303,8 @@ app.post("/register", (req, res) => {
   res.redirect(303, "/");
 });
 
-app.get("/logout", (req, res) => {
+function handleLogout(req: Request, res: Response): void {
+  revokeSessionCookie(req.cookies?.kalshi_session);
   const https = isHttps(req);
   res.clearCookie("kalshi_session", {
     path: "/",
@@ -1174,7 +1314,10 @@ app.get("/logout", (req, res) => {
     partitioned: https,
   } as any);
   res.redirect(303, "/login");
-});
+}
+
+app.get("/logout", handleLogout);
+app.post("/logout", handleLogout);
 
 // ================= ADMIN PANEL =================
 
@@ -1277,6 +1420,7 @@ app.get("/admin", (req, res) => {
         <p class="text-xs text-slate-400 font-mono tabular-nums mt-0.5">Usuarios registrados: ${users.length} · Bots activos ahora: ${running.size}</p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
+        <button type="button" id="btnGlobalKillAdmin" onclick="triggerGlobalAdminKillSwitch(this)" class="px-3.5 py-2 sm:py-1.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/45 text-xs font-extrabold text-rose-200 cursor-pointer" title="Emergencia: detiene TODOS los bots de todos los usuarios y cancela sus órdenes resting abiertas en Kalshi">🚨 Kill Switch Global</button>
         <a href="/" class="flex-1 sm:flex-none text-center px-3.5 py-2 sm:py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-xs font-bold text-emerald-300">← Volver a mi Bot</a>
         <button type="button" id="adminLangBtn" onclick="_toggleAdminLang()" class="px-3 py-2 sm:py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-xs font-medium text-slate-200 border border-white/10 cursor-pointer">EN</button>
         <a href="/logout" class="px-3.5 py-2 sm:py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/25 text-rose-300 text-xs font-medium">Salir</a>
@@ -1363,15 +1507,15 @@ app.get("/admin", (req, res) => {
         <div class="grid grid-cols-3 gap-2.5 flex-1">
           <div>
             <label class="block text-[10px] font-mono text-slate-400 mb-1">Tope RPM (req/min)</label>
-            <input id="inpGemRpmLimit" type="number" min="1" max="2000" class="w-full bg-[#0b111e] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white outline-none focus:border-amber-400" placeholder="15" />
+            <input id="inpGemRpmLimit" type="text" inputmode="numeric" class="w-full bg-[#0b111e] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white outline-none focus:border-amber-400" placeholder="15" />
           </div>
           <div>
             <label class="block text-[10px] font-mono text-slate-400 mb-1">Cuota Diaria (req/día)</label>
-            <input id="inpGemDailyLimit" type="number" min="10" max="1000000" class="w-full bg-[#0b111e] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white outline-none focus:border-amber-400" placeholder="1500" />
+            <input id="inpGemDailyLimit" type="text" inputmode="numeric" class="w-full bg-[#0b111e] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white outline-none focus:border-amber-400" placeholder="1500" />
           </div>
           <div>
             <label class="block text-[10px] font-mono text-slate-400 mb-1">Presupuesto Mes (USD)</label>
-            <input id="inpGemBudgetUsd" type="number" min="0.5" step="0.5" class="w-full bg-[#0b111e] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white outline-none focus:border-amber-400" placeholder="20" />
+            <input id="inpGemBudgetUsd" type="text" inputmode="decimal" class="w-full bg-[#0b111e] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white outline-none focus:border-amber-400" placeholder="20" />
           </div>
         </div>
         <button type="button" onclick="saveGeminiQuotaLimitsAdmin()" class="px-3.5 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 text-xs font-bold cursor-pointer whitespace-nowrap">💾 Guardar Topes de Cuota</button>
@@ -1874,9 +2018,9 @@ app.get("/admin", (req, res) => {
 
     async function saveGeminiQuotaLimitsAdmin() {
       try {
-        const rpm_limit = Number(document.getElementById("inpGemRpmLimit")?.value || 15);
-        const daily_req_limit = Number(document.getElementById("inpGemDailyLimit")?.value || 1500);
-        const monthly_budget_usd = Number(document.getElementById("inpGemBudgetUsd")?.value || 20);
+        const rpm_limit = String(document.getElementById("inpGemRpmLimit")?.value ?? "").trim();
+        const daily_req_limit = String(document.getElementById("inpGemDailyLimit")?.value ?? "").trim();
+        const monthly_budget_usd = String(document.getElementById("inpGemBudgetUsd")?.value ?? "").trim();
         const r = await fetch("/api/admin/gemini/limits", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -1976,6 +2120,39 @@ app.get("/admin", (req, res) => {
       }
     }
 
+    async function triggerGlobalAdminKillSwitch(btn) {
+      if (btn && btn.dataset.armed !== "1") {
+        btn.dataset.armed = "1";
+        const orig = btn.textContent;
+        btn.dataset.origLabel = orig;
+        btn.textContent = _adminTr("¿CONFIRMAR KILL GLOBAL?", "CONFIRM GLOBAL KILL?");
+        btn.className = "px-3.5 py-2 sm:py-1.5 rounded-lg bg-rose-600 text-white text-xs font-extrabold cursor-pointer";
+        showTeleBanner(_adminTr("⚠️ Pulsa de nuevo en 5s para detener TODOS los bots y cancelar sus órdenes resting.", "⚠️ Click again within 5s to stop ALL user bots and cancel resting orders."), true);
+        setTimeout(() => {
+          if (btn && btn.dataset.armed === "1") {
+            btn.dataset.armed = "0";
+            btn.textContent = btn.dataset.origLabel || orig;
+            btn.className = "px-3.5 py-2 sm:py-1.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/45 text-xs font-extrabold text-rose-200 cursor-pointer";
+          }
+        }, 5000);
+        return;
+      }
+      if (btn) {
+        btn.dataset.armed = "0";
+        btn.disabled = true;
+      }
+      try {
+        const r = await fetch("/api/admin/kill-all", { method: "POST" });
+        const j = await r.json();
+        showTeleBanner(j.ok ? "🚨 " + j.message : (j.error || "Error en Kill Switch Global"), !j.ok);
+        if (j.ok) setTimeout(() => window.location.reload(), 900);
+      } catch {
+        showTeleBanner(_adminTr("Error de red ejecutando Kill Switch Global.", "Network error executing Global Kill Switch."), true);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
     async function clearTelemetryNow() {
       try {
         const r = await fetch("/api/admin/telemetry/clear", { method: "POST" });
@@ -2018,18 +2195,52 @@ app.post("/admin/users/create", (req, res) => {
 
 app.post("/admin/users/:uid/extend", (req, res) => {
   const admin = requireAdmin(req);
-  const uid = Number(req.params.uid);
-  const plan = String(req.body?.plan || "monthly");
-  const days = Number(req.body?.days || 30);
+  const uidParsed = parseStrictInt(req.params.uid, { min: 1, max: 1_000_000_000, label: "ID de usuario" });
+  const daysParsed = parseStrictInt(req.body?.days ?? 30, { min: 1, max: 3650, label: "Días de extensión" });
+  if (!uidParsed.ok || !daysParsed.ok) {
+    res.redirect(303, "/admin?flash_err=Par%C3%A1metros+de+extensi%C3%B3n+inv%C3%A1lidos");
+    return;
+  }
+  const uid = uidParsed.value;
+  const days = daysParsed.value;
+  const rawPlan = String(req.body?.plan || "monthly").trim();
+  const plan = ["monthly", "annual", "trial", "lifetime", "pending"].includes(rawPlan) ? rawPlan : "monthly";
   const u = getUserById(uid);
+  if (!u) {
+    res.redirect(303, "/admin?flash_err=Usuario+no+encontrado");
+    return;
+  }
   extendUserSubscription(uid, plan, days);
-  recordAudit(admin.id, admin.email, "ADMIN_EXTEND_SUB", u ? u.email : `#${uid}`, `+${days}d (${plan})`, clientIp(req));
+  recordAudit(admin.id, admin.email, "ADMIN_EXTEND_SUB", u.email, `+${days}d (${plan})`, clientIp(req));
   res.redirect(303, "/admin?flash_ok=Suscripci%C3%B3n+actualizada");
+});
+
+app.post("/api/admin/kill-all", async (req, res) => {
+  const admin = requireAdmin(req);
+  const summary = await botManager.killAllBots(`🚨 Kill Switch Global ejecutado por Super Admin (${admin.email}).`);
+  recordAudit(
+    admin.id,
+    admin.email,
+    "ADMIN_GLOBAL_KILL_SWITCH",
+    "ALL_USERS",
+    `Bots detenidos=${summary.stopped_users.length} (${summary.stopped_users.join(",") || "ninguno"})`,
+    clientIp(req)
+  );
+  res.json({
+    ok: true,
+    ...summary,
+    message: `Kill Switch Global completado: ${summary.stopped_users.length} bot(s) detenido(s) y órdenes resting canceladas.`,
+  });
 });
 
 app.post("/admin/users/:uid/toggle", (req, res) => {
   const admin = requireAdmin(req);
-  const uid = Number(req.params.uid);
+  const uidParsed = parseStrictInt(req.params.uid, { min: 1, max: 1_000_000_000 });
+  if (!uidParsed.ok) {
+    res.redirect(303, "/admin?flash_err=ID+de+usuario+inv%C3%A1lido");
+    return;
+  }
+  const uid = uidParsed.value;
   const u = getUserById(uid);
   if (u && u.role !== "admin") {
     const newState = !Boolean(u.is_active);
@@ -2042,7 +2253,12 @@ app.post("/admin/users/:uid/toggle", (req, res) => {
 
 app.post("/admin/users/:uid/stop-bot", (req, res) => {
   const admin = requireAdmin(req);
-  const uid = Number(req.params.uid);
+  const uidParsed = parseStrictInt(req.params.uid, { min: 1, max: 1_000_000_000 });
+  if (!uidParsed.ok) {
+    res.redirect(303, "/admin?flash_err=ID+de+usuario+inv%C3%A1lido");
+    return;
+  }
+  const uid = uidParsed.value;
   const u = getUserById(uid);
   botManager.getBot(uid).stop("Detenido por administrador.");
   recordAudit(admin.id, admin.email, "ADMIN_STOP_BOT", u ? u.email : `#${uid}`, "", clientIp(req));
@@ -2051,14 +2267,14 @@ app.post("/admin/users/:uid/stop-bot", (req, res) => {
 
 app.post("/admin/users/:uid/reset-password", (req, res) => {
   const admin = requireAdmin(req);
-  const uid = Number(req.params.uid);
+  const uidParsed = parseStrictInt(req.params.uid, { min: 1, max: 1_000_000_000 });
   const newPassword = String(req.body?.new_password || "");
-  const u = getUserById(uid);
-  if (!u) {
+  const u = uidParsed.ok ? getUserById(uidParsed.value) : null;
+  if (!u || !uidParsed.ok) {
     res.redirect(303, "/admin?flash_err=Usuario+no+encontrado");
     return;
   }
-  if (resetUserPassword(uid, newPassword)) {
+  if (resetUserPassword(uidParsed.value, newPassword)) {
     recordAudit(admin.id, admin.email, "ADMIN_RESET_PASSWORD", u.email, "Contraseña restablecida por admin", clientIp(req));
     res.redirect(303, "/admin?flash_ok=Contrase%C3%B1a+actualizada+correctamente");
   } else {
@@ -2068,12 +2284,13 @@ app.post("/admin/users/:uid/reset-password", (req, res) => {
 
 app.post("/admin/users/:uid/delete", (req, res) => {
   const admin = requireAdmin(req);
-  const uid = Number(req.params.uid);
-  const u = getUserById(uid);
-  if (!u || u.role === "admin") {
+  const uidParsed = parseStrictInt(req.params.uid, { min: 1, max: 1_000_000_000 });
+  const u = uidParsed.ok ? getUserById(uidParsed.value) : null;
+  if (!u || !uidParsed.ok || u.role === "admin") {
     res.redirect(303, "/admin?flash_err=No+se+puede+eliminar+esta+cuenta");
     return;
   }
+  const uid = uidParsed.value;
   botManager.getBot(uid).stop("Cuenta eliminada por administrador.");
   if (deleteUserCompletely(uid)) {
     recordAudit(admin.id, admin.email, "ADMIN_DELETE_USER", u.email, `ID #${uid} y datos eliminados`, clientIp(req));
@@ -2163,11 +2380,13 @@ app.post("/api/telemetry/client", (req, res) => {
 
 app.get("/api/admin/telemetry", (req, res) => {
   const admin = requireAdmin(req);
+  const limParsed = parseStrictInt(req.query.limit ?? 150, { min: 1, max: 1200 });
+  const uidParsed = req.query.user_id ? parseStrictInt(req.query.user_id, { min: 1, max: 1_000_000_000 }) : null;
   const events = queryTelemetryEvents({
-    limit: Number(req.query.limit || 150),
+    limit: limParsed.ok ? limParsed.value : 150,
     level: String(req.query.level || "ALL"),
     source: String(req.query.source || "all"),
-    user_id: req.query.user_id ? Number(req.query.user_id) : null,
+    user_id: uidParsed && uidParsed.ok ? uidParsed.value : null,
     q: String(req.query.q || ""),
   });
   res.json({
@@ -2183,7 +2402,10 @@ app.get("/api/admin/telemetry/ai-bundle", (req, res) => {
   const rawMode = String(req.query.mode || "latest_error").toLowerCase();
   const focusMode =
     rawMode === "full_panorama" ? "full_panorama" : rawMode === "single_event" ? "single_event" : "latest_error";
-  const focalId = req.query.event_id ? Number(req.query.event_id) : null;
+  const parsedFocal = req.query.event_id !== undefined && String(req.query.event_id).trim() !== ""
+    ? parseStrictInt(req.query.event_id, { label: "event_id", min: 1, max: 1_000_000_000 })
+    : null;
+  const focalId = parsedFocal && parsedFocal.ok ? parsedFocal.value : null;
   const report = buildTelemetryAiFeedbackMarkdown({
     appVersion: getAppVersion(),
     focusMode,
@@ -2307,8 +2529,15 @@ app.post("/api/kalshi/rebalance-shards", async (req, res) => {
     return;
   }
   try {
-    const rawCryptoPct = Number(req.body?.crypto_pct);
-    const cryptoPct = Number.isFinite(rawCryptoPct) ? Math.max(20, Math.min(80, Math.round(rawCryptoPct))) : 45;
+    let cryptoPct = 45;
+    if (req.body?.crypto_pct !== undefined && req.body?.crypto_pct !== null && String(req.body.crypto_pct).trim() !== "") {
+      const cpParsed = parseStrictFloat(req.body.crypto_pct, { min: 20, max: 80, decimals: 1, label: "% Cripto Shard" });
+      if (!cpParsed.ok) {
+        res.status(400).json({ ok: false, error: cpParsed.error });
+        return;
+      }
+      cryptoPct = Math.round(cpParsed.value);
+    }
     const macroPct = 100 - cryptoPct;
     const b = botManager.getBot(user.id);
     const client = b.getClient(cfg);
@@ -2404,10 +2633,37 @@ app.post("/api/admin/gemini/probe", async (req, res) => {
 
 app.post("/api/admin/gemini/limits", (req, res) => {
   const admin = requireAdmin(req);
+  let rpmVal: number | undefined;
+  let dailyVal: number | undefined;
+  let budgetVal: number | undefined;
+  if (req.body?.rpm_limit !== undefined && String(req.body.rpm_limit).trim() !== "") {
+    const p = parseStrictInt(req.body.rpm_limit, { min: 1, max: 5000, label: "Tope RPM" });
+    if (!p.ok) {
+      res.status(400).json({ ok: false, error: p.error });
+      return;
+    }
+    rpmVal = p.value;
+  }
+  if (req.body?.daily_req_limit !== undefined && String(req.body.daily_req_limit).trim() !== "") {
+    const p = parseStrictInt(req.body.daily_req_limit, { min: 10, max: 1_000_000, label: "Cuota diaria" });
+    if (!p.ok) {
+      res.status(400).json({ ok: false, error: p.error });
+      return;
+    }
+    dailyVal = p.value;
+  }
+  if (req.body?.monthly_budget_usd !== undefined && String(req.body.monthly_budget_usd).trim() !== "") {
+    const p = parseStrictFloat(req.body.monthly_budget_usd, { min: 0.5, max: 100_000, decimals: 2, label: "Presupuesto mensual USD" });
+    if (!p.ok) {
+      res.status(400).json({ ok: false, error: p.error });
+      return;
+    }
+    budgetVal = p.value;
+  }
   const quota = updateGeminiQuotaLimits({
-    rpm_limit: req.body?.rpm_limit !== undefined ? Number(req.body.rpm_limit) : undefined,
-    daily_req_limit: req.body?.daily_req_limit !== undefined ? Number(req.body.daily_req_limit) : undefined,
-    monthly_budget_usd: req.body?.monthly_budget_usd !== undefined ? Number(req.body.monthly_budget_usd) : undefined,
+    rpm_limit: rpmVal,
+    daily_req_limit: dailyVal,
+    monthly_budget_usd: budgetVal,
   });
   recordAudit(
     admin.id,
@@ -2469,7 +2725,7 @@ app.get("/", (req, res) => {
   }
   const b = botManager.getBot(user.id);
   const cfg = getConfig(user.id);
-  const credsSummary = getCredentialsSummary(cfg);
+  const credsSummary = sanitizeCredentialsSummaryForClient(getCredentialsSummary(cfg));
   res.render("index.html", {
     app_version: getAppVersion(),
     user,
@@ -2604,6 +2860,7 @@ app.post("/api/capital-tiers/apply", (req, res) => {
   );
   recordAudit(user.id, user.email, "CAPITAL_TIER_APPLY", tierKey, `${tier.label_es} (${tier.summary_es})`, clientIp(req));
   const updated = getConfig(user.id);
+  b.reconcileDailyLimits(updated);
   res.json({
     ok: true,
     tier_key: tierKey,
@@ -2643,7 +2900,12 @@ app.post("/api/custom-presets", (req, res) => {
 
 app.post("/api/custom-presets/:id/apply", (req, res) => {
   const user = getCurrentUser(req);
-  const preset = getCustomPresetById(Number(req.params.id), user.id);
+  const parsedId = parseStrictInt(req.params.id, { label: "ID de perfil", min: 1, max: 1_000_000_000 });
+  if (!parsedId.ok) {
+    res.status(400).json({ ok: false, error: parsedId.error });
+    return;
+  }
+  const preset = getCustomPresetById(parsedId.value, user.id);
   if (!preset) {
     res.status(404).json({ ok: false, error: "Configuración personalizada no encontrada." });
     return;
@@ -2652,14 +2914,21 @@ app.post("/api/custom-presets/:id/apply", (req, res) => {
   COPILOT_CACHE.delete(user.id);
   const b = botManager.getBot(user.id);
   b.lastAnalysis = null;
+  const updatedCustomCfg = getConfig(user.id);
+  b.reconcileDailyLimits(updatedCustomCfg);
   logEvent("INFO", `Perfil personalizado activado: "${preset.name}" (${preset.settings.strategy_mode || ""} · ${preset.settings.prob_model || ""}).`, user.id);
   recordAudit(user.id, user.email, "CUSTOM_PRESET_APPLY", preset.name, `ID #${preset.id}`, clientIp(req));
-  res.json({ ok: true, preset, config: sanitizeConfigForClient(getConfig(user.id)) });
+  res.json({ ok: true, preset, config: sanitizeConfigForClient(updatedCustomCfg) });
 });
 
 app.delete("/api/custom-presets/:id", (req, res) => {
   const user = getCurrentUser(req);
-  const preset = getCustomPresetById(Number(req.params.id), user.id);
+  const parsedId = parseStrictInt(req.params.id, { label: "ID de perfil", min: 1, max: 1_000_000_000 });
+  if (!parsedId.ok) {
+    res.status(400).json({ ok: false, error: parsedId.error });
+    return;
+  }
+  const preset = getCustomPresetById(parsedId.value, user.id);
   if (!preset) {
     res.status(404).json({ ok: false, error: "Configuración personalizada no encontrada." });
     return;
@@ -3073,7 +3342,7 @@ app.get("/api/live", async (req, res) => {
     allow_live: process.env.ALLOW_LIVE_TRADING === "1",
     sub_active: isSubscriptionActive(user),
     has_api_keys: hasApiKeys(cfg),
-    credentials: getCredentialsSummary(cfg),
+    credentials: sanitizeCredentialsSummaryForClient(getCredentialsSummary(cfg)),
     close_only: Boolean(b.closeOnly),
     pause_reason: b.pauseReason || "",
     paused_series: b.getPausedSeriesList(),
@@ -3170,67 +3439,99 @@ app.post("/api/risk/auto-scale-locks", (req, res) => {
 
 app.post("/config", (req, res) => {
   const user = getCurrentUser(req);
-  const b = req.body || {};
-  const mode = String(b.mode || "");
-  const tp_cents = Number(b.tp_cents ?? 0);
-  const sl_cents = Number(b.sl_cents ?? 0);
+  const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+  const current = getConfig(user.id);
+
+  const reqField = (key: string, fallback: number): number => {
+    const parsed = parseConfigNumericField(b, key, fallback);
+    if (!parsed.ok) {
+      throw new HttpError(422, parsed.error || `Campo inválido: ${key}`);
+    }
+    return parsed.value;
+  };
+  const reqFlag = (key: keyof BotConfig, fallback: number): number => {
+    const raw = b[key as string];
+    if (raw === undefined) return fallback ? 1 : 0;
+    if (typeof raw === "boolean") return raw ? 1 : 0;
+    const s = String(raw).trim();
+    if (s === "1" || s === "true") return 1;
+    if (s === "0" || s === "false") return 0;
+    throw new HttpError(422, `Valor booleano inválido en ${String(key)}.`);
+  };
+
+  const mode = String(b.mode || "").trim();
+  const tp_cents = reqField("tp_cents", current.tp_cents ?? 0);
+  const sl_cents = reqField("sl_cents", current.sl_cents ?? 0);
   const api_key_id = String(b.api_key_id || "");
   const private_key_pem = String(b.private_key_pem || "");
   const series_ticker = String(b.series_ticker || "");
   const strategy_mode = String(b.strategy_mode || "");
   const side = String(b.side || "no");
-  const rsi_overbought = Number(b.rsi_overbought ?? 72);
-  const rsi_oversold = Number(b.rsi_oversold ?? 28);
-  const min_price_cents = Number(b.min_price_cents);
-  const max_price_cents = Number(b.max_price_cents);
-  const min_minutes_left = Number(b.min_minutes_left);
-  const max_minutes_left = Number(b.max_minutes_left);
-  const contracts_per_trade = Number(b.contracts_per_trade);
-  const max_daily_spend_usd = Number(b.max_daily_spend_usd);
-  const max_trades_per_market = Number(b.max_trades_per_market);
-  const poll_interval_sec = Number(b.poll_interval_sec);
-  const min_edge_cents = Number(b.min_edge_cents ?? 5);
-  const max_spread_cents = Number(b.max_spread_cents ?? 6);
-  const use_kelly = Number(b.use_kelly ?? 1) ? 1 : 0;
-  const kelly_fraction = Number(b.kelly_fraction ?? 0.25);
-  const min_atr_pct = Number(b.min_atr_pct ?? 0.04);
-  const max_atr_pct = Number(b.max_atr_pct ?? 0.35);
-  const max_daily_loss_usd = Number(b.max_daily_loss_usd ?? 20.0);
-  const max_daily_profit_usd = Number(b.max_daily_profit_usd ?? 0.0);
-  const reentry_cooldown_sec = Number(b.reentry_cooldown_sec ?? 60);
-  const maker_entry = Number(b.maker_entry ?? 0) ? 1 : 0;
-  const maker_timeout_sec = Number(b.maker_timeout_sec ?? 12);
-  const trade_start_hour = Number(b.trade_start_hour ?? 0);
-  const trade_end_hour = Number(b.trade_end_hour ?? 23);
+  const rsi_overbought = reqField("rsi_overbought", current.rsi_overbought ?? 72);
+  const rsi_oversold = reqField("rsi_oversold", current.rsi_oversold ?? 28);
+  if (b.min_price_cents === undefined || b.max_price_cents === undefined || b.min_minutes_left === undefined || b.max_minutes_left === undefined || b.contracts_per_trade === undefined || b.max_daily_spend_usd === undefined || b.max_trades_per_market === undefined || b.poll_interval_sec === undefined) {
+    throw new HttpError(422, "Faltan parámetros numéricos obligatorios en la configuración.");
+  }
+  const min_price_cents = reqField("min_price_cents", current.min_price_cents);
+  const max_price_cents = reqField("max_price_cents", current.max_price_cents);
+  const min_minutes_left = reqField("min_minutes_left", current.min_minutes_left);
+  const max_minutes_left = reqField("max_minutes_left", current.max_minutes_left);
+  const contracts_per_trade = reqField("contracts_per_trade", current.contracts_per_trade);
+  const max_daily_spend_usd = reqField("max_daily_spend_usd", current.max_daily_spend_usd);
+  const max_trades_per_market = reqField("max_trades_per_market", current.max_trades_per_market);
+  const max_daily_trades_per_series = reqField("max_daily_trades_per_series", current.max_daily_trades_per_series ?? 18);
+  const poll_interval_sec = reqField("poll_interval_sec", current.poll_interval_sec);
+  const min_edge_cents = reqField("min_edge_cents", current.min_edge_cents ?? 5);
+  const max_spread_cents = reqField("max_spread_cents", current.max_spread_cents ?? 6);
+  const use_kelly = reqFlag("use_kelly", current.use_kelly ?? 1);
+  const kelly_fraction = reqField("kelly_fraction", current.kelly_fraction ?? 0.25);
+  const min_atr_pct = reqField("min_atr_pct", current.min_atr_pct ?? 0.04);
+  const max_atr_pct = reqField("max_atr_pct", current.max_atr_pct ?? 0.35);
+  const max_daily_loss_usd = reqField("max_daily_loss_usd", current.max_daily_loss_usd ?? 20.0);
+  const max_daily_profit_usd = reqField("max_daily_profit_usd", current.max_daily_profit_usd ?? 0.0);
+  const reentry_cooldown_sec = reqField("reentry_cooldown_sec", current.reentry_cooldown_sec ?? 60);
+  const maker_entry = reqFlag("maker_entry", current.maker_entry ?? 0);
+  const maker_timeout_sec = reqField("maker_timeout_sec", current.maker_timeout_sec ?? 12);
+  const trade_start_hour = reqField("trade_start_hour", current.trade_start_hour ?? 0);
+  const trade_end_hour = reqField("trade_end_hour", current.trade_end_hour ?? 23);
   const rawProbModel = String(b.prob_model || "ensemble").trim() as ProbModelKey;
+  if (b.prob_model !== undefined && !VALID_PROB_MODELS.has(rawProbModel)) {
+    throw new HttpError(422, "Modelo de probabilidad inválido.");
+  }
   const prob_model: ProbModelKey = VALID_PROB_MODELS.has(rawProbModel) ? rawProbModel : "ensemble";
-  const ai_min_confidence = Number(b.ai_min_confidence ?? 65);
-  const current = getConfig(user.id);
+  const ai_min_confidence = reqField("ai_min_confidence", current.ai_min_confidence ?? 65);
   const rawSizingMode = String(b.sizing_mode ?? current.sizing_mode ?? "pct_balance").trim();
+  if (b.sizing_mode !== undefined && !VALID_SIZING_MODES.has(rawSizingMode as SizingMode)) {
+    throw new HttpError(422, "Modo de tamaño inválido.");
+  }
   const sizing_mode: SizingMode = VALID_SIZING_MODES.has(rawSizingMode as SizingMode) ? (rawSizingMode as SizingMode) : "pct_balance";
-  const order_size_pct = Number(b.order_size_pct ?? current.order_size_pct ?? 4.0);
-  const order_size_usd = Number(b.order_size_usd ?? current.order_size_usd ?? 100.0);
-  const max_order_usd = Number(b.max_order_usd ?? current.max_order_usd ?? HARD_MAX_ORDER_USD);
+  const order_size_pct = reqField("order_size_pct", current.order_size_pct ?? 4.0);
+  const order_size_usd = reqField("order_size_usd", current.order_size_usd ?? 100.0);
+  const max_order_usd = reqField("max_order_usd", current.max_order_usd ?? HARD_MAX_ORDER_USD);
   const rawLiqGuard = String(b.liquidity_guard_mode ?? current.liquidity_guard_mode ?? "maker_overflow").trim();
+  if (b.liquidity_guard_mode !== undefined && !VALID_LIQUIDITY_GUARD_MODES.has(rawLiqGuard as LiquidityGuardMode)) {
+    throw new HttpError(422, "Modo de protección anti-barrido inválido.");
+  }
   const liquidity_guard_mode: LiquidityGuardMode = VALID_LIQUIDITY_GUARD_MODES.has(rawLiqGuard as LiquidityGuardMode)
     ? (rawLiqGuard as LiquidityGuardMode)
     : "maker_overflow";
-  const max_book_impact_cents = Number(b.max_book_impact_cents ?? current.max_book_impact_cents ?? 1);
+  const max_book_impact_cents = reqField("max_book_impact_cents", current.max_book_impact_cents ?? 1);
   const rawManualSlMode = String(b.manual_pos_sl_mode ?? current.manual_pos_sl_mode ?? "target_break").trim();
+  if (b.manual_pos_sl_mode !== undefined && !VALID_MANUAL_POS_SL_MODES.has(rawManualSlMode)) {
+    throw new HttpError(422, "Modo de protección SL en órdenes manuales inválido.");
+  }
   const manual_pos_sl_mode: "target_break" | "hold_settlement" | "normal_sl" = VALID_MANUAL_POS_SL_MODES.has(rawManualSlMode)
     ? (rawManualSlMode as "target_break" | "hold_settlement" | "normal_sl")
     : "target_break";
-  const strike_shield_enabled = Number(b.strike_shield_enabled ?? current.strike_shield_enabled ?? 1) ? 1 : 0;
-  const midround_gamma_shield_enabled = Number(b.midround_gamma_shield_enabled ?? current.midround_gamma_shield_enabled ?? 1) ? 1 : 0;
-  const midround_min_minutes = Number(b.midround_min_minutes ?? current.midround_min_minutes ?? 5.5);
-  const midround_min_strike_atr = Number(b.midround_min_strike_atr ?? current.midround_min_strike_atr ?? 0.35);
+  const strike_shield_enabled = reqFlag("strike_shield_enabled", current.strike_shield_enabled ?? 1);
+  const midround_gamma_shield_enabled = reqFlag("midround_gamma_shield_enabled", current.midround_gamma_shield_enabled ?? 1);
+  const midround_min_minutes = reqField("midround_min_minutes", current.midround_min_minutes ?? 5.5);
+  const midround_min_strike_atr = reqField("midround_min_strike_atr", current.midround_min_strike_atr ?? 0.35);
   const copilot_endgame_only =
     strategy_mode === "copilot_endgame"
       ? 1
       : b.copilot_endgame_only !== undefined
-      ? Number(b.copilot_endgame_only)
-        ? 1
-        : 0
+      ? reqFlag("copilot_endgame_only", 0)
       : strategy_mode
       ? 0
       : Number(current.copilot_endgame_only ?? 0)
@@ -3241,13 +3542,13 @@ app.post("/config", (req, res) => {
   const auto_endgame_harvest =
     copilot_endgame_only === 1 && b.auto_endgame_harvest === undefined
       ? 1
-      : Number(b.auto_endgame_harvest ?? current.auto_endgame_harvest ?? 1)
-      ? 1
-      : 0;
-  const endgame_size_mult = Number(b.endgame_size_mult ?? current.endgame_size_mult ?? 1.5);
+      : reqFlag("auto_endgame_harvest", current.auto_endgame_harvest ?? 1);
+  const endgame_size_mult = reqField("endgame_size_mult", current.endgame_size_mult ?? 1.5);
+  const trailing_lock_activate_usd = reqField("trailing_lock_activate_usd", current.trailing_lock_activate_usd ?? 25);
+  const trailing_lock_keep_pct = reqField("trailing_lock_keep_pct", current.trailing_lock_keep_pct ?? 65);
 
-  const multi_series_scan = Number(b.multi_series_scan ?? current.multi_series_scan ?? 0) ? 1 : 0;
-  const max_total_open_positions = Math.trunc(Number(b.max_total_open_positions ?? current.max_total_open_positions ?? 6));
+  const multi_series_scan = reqFlag("multi_series_scan", current.multi_series_scan ?? 0);
+  const max_total_open_positions = reqField("max_total_open_positions", current.max_total_open_positions ?? 6);
 
   if (mode !== "demo" && mode !== "live") throw new HttpError(422, "Modo inválido.");
   if (side !== "yes" && side !== "no") throw new HttpError(422, "Lado fijo inválido (usa yes o no).");
@@ -3293,6 +3594,9 @@ app.post("/config", (req, res) => {
     endgame_size_mult,
     midround_min_minutes,
     midround_min_strike_atr,
+    max_daily_trades_per_series,
+    trailing_lock_activate_usd,
+    trailing_lock_keep_pct,
   });
   if (configValidationErr) {
     throw new HttpError(422, configValidationErr);
@@ -3350,11 +3654,8 @@ app.post("/config", (req, res) => {
       contracts_per_trade,
       max_daily_spend_usd,
       max_trades_per_market,
-      max_daily_trades_per_series: Math.max(
-        1,
-        Math.min(200, Math.trunc(Number(b.max_daily_trades_per_series ?? current.max_daily_trades_per_series ?? 18)))
-      ),
-      dynamic_trades_by_volatility: Number(b.dynamic_trades_by_volatility ?? current.dynamic_trades_by_volatility ?? 1) ? 1 : 0,
+      max_daily_trades_per_series,
+      dynamic_trades_by_volatility: reqFlag("dynamic_trades_by_volatility", current.dynamic_trades_by_volatility ?? 1),
       poll_interval_sec: Math.max(1, Math.trunc(poll_interval_sec)),
       min_edge_cents,
       max_spread_cents,
@@ -3369,11 +3670,11 @@ app.post("/config", (req, res) => {
       maker_timeout_sec,
       trade_start_hour,
       trade_end_hour,
-      auto_schedule_start: Number(b.auto_schedule_start ?? current.auto_schedule_start ?? 1) ? 1 : 0,
+      auto_schedule_start: reqFlag("auto_schedule_start", current.auto_schedule_start ?? 1),
       prob_model,
-      ai_min_confidence: Math.trunc(ai_min_confidence),
+      ai_min_confidence,
       ntfy_topic: cleanNtfy,
-      auto_select_profile: Number(b.auto_select_profile ?? current.auto_select_profile ?? 0) ? 1 : 0,
+      auto_select_profile: reqFlag("auto_select_profile", current.auto_select_profile ?? 0),
       multi_series_scan,
       enabled_series,
       max_total_open_positions,
@@ -3387,28 +3688,32 @@ app.post("/config", (req, res) => {
       strike_shield_enabled,
       auto_endgame_harvest,
       endgame_size_mult,
-      scale_out_50_enabled: Number(b.scale_out_50_enabled ?? current.scale_out_50_enabled ?? 1) ? 1 : 0,
-      trailing_equity_lock_enabled: Number(b.trailing_equity_lock_enabled ?? current.trailing_equity_lock_enabled ?? 1) ? 1 : 0,
-      trailing_lock_activate_usd: Math.max(0, Number(b.trailing_lock_activate_usd ?? current.trailing_lock_activate_usd ?? 25)),
-      trailing_lock_keep_pct: Math.max(35, Math.min(90, Math.round(Number(b.trailing_lock_keep_pct ?? current.trailing_lock_keep_pct ?? 65)))),
-      macro_news_pause_enabled: Number(b.macro_news_pause_enabled ?? current.macro_news_pause_enabled ?? 1) ? 1 : 0,
-      smart_maker_first_enabled: Number(b.smart_maker_first_enabled ?? current.smart_maker_first_enabled ?? 1) ? 1 : 0,
-      btc_lead_lag_enabled: Number(b.btc_lead_lag_enabled ?? current.btc_lead_lag_enabled ?? 1) ? 1 : 0,
-      theta_cliff_stop_enabled: Number(b.theta_cliff_stop_enabled ?? current.theta_cliff_stop_enabled ?? 1) ? 1 : 0,
-      streak_accelerator_enabled: Number(b.streak_accelerator_enabled ?? current.streak_accelerator_enabled ?? 1) ? 1 : 0,
-      runner_smart_harvest_enabled: Number(b.runner_smart_harvest_enabled ?? current.runner_smart_harvest_enabled ?? 1) ? 1 : 0,
+      scale_out_50_enabled: reqFlag("scale_out_50_enabled", current.scale_out_50_enabled ?? 1),
+      trailing_equity_lock_enabled: reqFlag("trailing_equity_lock_enabled", current.trailing_equity_lock_enabled ?? 1),
+      trailing_lock_activate_usd,
+      trailing_lock_keep_pct,
+      macro_news_pause_enabled: reqFlag("macro_news_pause_enabled", current.macro_news_pause_enabled ?? 1),
+      smart_maker_first_enabled: reqFlag("smart_maker_first_enabled", current.smart_maker_first_enabled ?? 1),
+      btc_lead_lag_enabled: reqFlag("btc_lead_lag_enabled", current.btc_lead_lag_enabled ?? 1),
+      theta_cliff_stop_enabled: reqFlag("theta_cliff_stop_enabled", current.theta_cliff_stop_enabled ?? 1),
+      streak_accelerator_enabled: reqFlag("streak_accelerator_enabled", current.streak_accelerator_enabled ?? 1),
+      runner_smart_harvest_enabled: reqFlag("runner_smart_harvest_enabled", current.runner_smart_harvest_enabled ?? 1),
       midround_gamma_shield_enabled,
       midround_min_minutes: Number(midround_min_minutes.toFixed(2)),
-      midround_min_strike_atr: Number(midround_min_strike_atr.toFixed(2)),
+      midround_min_strike_atr: Number(midround_min_strike_atr.toFixed(3)),
       copilot_endgame_only,
-      auto_scale_daily_locks: Number(b.auto_scale_daily_locks ?? current.auto_scale_daily_locks ?? 0) ? 1 : 0,
-      pre_endgame_discount_enabled: Number(b.pre_endgame_discount_enabled ?? current.pre_endgame_discount_enabled ?? 1) ? 1 : 0,
-      winner_endgame_addons_enabled: Number(b.winner_endgame_addons_enabled ?? current.winner_endgame_addons_enabled ?? 1) ? 1 : 0,
-      elastic_tp_enabled: Number(b.elastic_tp_enabled ?? current.elastic_tp_enabled ?? 1) ? 1 : 0,
-      endgame_maker_snipe_enabled: Number(b.endgame_maker_snipe_enabled ?? current.endgame_maker_snipe_enabled ?? 1) ? 1 : 0,
+      auto_scale_daily_locks: reqFlag("auto_scale_daily_locks", current.auto_scale_daily_locks ?? 0),
+      pre_endgame_discount_enabled: reqFlag("pre_endgame_discount_enabled", current.pre_endgame_discount_enabled ?? 1),
+      winner_endgame_addons_enabled: reqFlag("winner_endgame_addons_enabled", current.winner_endgame_addons_enabled ?? 1),
+      elastic_tp_enabled: reqFlag("elastic_tp_enabled", current.elastic_tp_enabled ?? 1),
+      endgame_maker_snipe_enabled: reqFlag("endgame_maker_snipe_enabled", current.endgame_maker_snipe_enabled ?? 1),
       ...(b.telegram_chat_id !== undefined ? { telegram_chat_id: String(b.telegram_chat_id || "").trim() } : {}),
-      ...(b.telegram_bot_token !== undefined && String(b.telegram_bot_token).trim() !== "********"
-        ? { telegram_bot_token: String(b.telegram_bot_token || "").trim() }
+      ...(b.clear_telegram_token === "1"
+        ? { telegram_bot_token: "" }
+        : b.telegram_bot_token !== undefined &&
+          String(b.telegram_bot_token).trim() !== "" &&
+          String(b.telegram_bot_token).trim() !== "********"
+        ? { telegram_bot_token: String(b.telegram_bot_token).trim() }
         : {}),
     },
     user.id
@@ -3439,10 +3744,12 @@ app.post("/config", (req, res) => {
   if (bCfg.running) {
     botManager.stopDuplicateKeyBots(user.id, updatedAfterSave.mode, updatedAfterSave.api_key_id);
   }
-  // Trigger schedule supervisor immediately so if schedule limits & API keys are satisfied (and user didn't stop it), it auto-starts right away
-  try {
-    botManager.superviseOnce();
-  } catch {}
+  // Trigger schedule supervisor immediately in non-test runtime so if schedule limits & API keys are satisfied (and user didn't stop it), it auto-starts right away
+  if (process.env.NODE_ENV !== "test") {
+    try {
+      botManager.superviseOnce();
+    } catch {}
+  }
   recordAudit(
     user.id,
     user.email,
@@ -3524,10 +3831,19 @@ app.post("/api/bot/multi-series", (req, res) => {
       : Number(cfg.multi_series_scan || 0)
         ? 0
         : 1;
-  const maxPos =
-    req.body?.max_total_open_positions !== undefined
-      ? Math.max(1, Math.min(HARD_MAX_SIMULTANEOUS_POSITIONS, Math.trunc(Number(req.body.max_total_open_positions || 6))))
-      : Math.max(1, Math.min(HARD_MAX_SIMULTANEOUS_POSITIONS, Math.trunc(Number(cfg.max_total_open_positions || 6))));
+  let maxPos = Math.max(1, Math.min(HARD_MAX_SIMULTANEOUS_POSITIONS, Math.trunc(Number(cfg.max_total_open_positions || 6))));
+  if (req.body?.max_total_open_positions !== undefined) {
+    const mpParsed = parseStrictInt(req.body.max_total_open_positions, {
+      min: 1,
+      max: HARD_MAX_SIMULTANEOUS_POSITIONS,
+      label: "Máximo de posiciones simultáneas",
+    });
+    if (!mpParsed.ok) {
+      res.status(400).json({ ok: false, error: mpParsed.error });
+      return;
+    }
+    maxPos = mpParsed.value;
+  }
   const nextEnabledSeries =
     req.body?.enabled_series !== undefined
       ? normalizeEnabledSeries(req.body.enabled_series, cfg.series_ticker)
@@ -3676,11 +3992,17 @@ app.post("/trades/clear", (req, res) => {
   bTr.dailyLossHitDay = "";
   bTr.dailyProfitHitDay = "";
   bTr.dailySpendHitDay = "";
+  bTr.trailingLockHitDay = "";
   if (bTr.autoCloseOnlyDay) {
     bTr.closeOnly = false;
     bTr.autoCloseOnlyDay = "";
+    bTr.autoCloseOnlySource = "";
   }
-  if ((bTr.pauseReason || "").includes("Límite") || (bTr.pauseReason || "").includes("Meta diaria")) {
+  if (
+    (bTr.pauseReason || "").includes("Límite") ||
+    (bTr.pauseReason || "").includes("Meta diaria") ||
+    (bTr.pauseReason || "").includes("Candado")
+  ) {
     bTr.pauseReason = "";
   }
   res.json({ ok: true });
@@ -3701,7 +4023,20 @@ app.post("/api/manual/buy", async (req, res) => {
     res.status(403).json({ ok: false, error: "Modo LIVE bloqueado por ALLOW_LIVE_TRADING." });
     return;
   }
-  const result = await botManager.getBot(user.id).manualBuy(req.body?.side, req.body?.contracts);
+  let contractsArg: number | undefined;
+  if (req.body?.contracts !== undefined) {
+    const ctParsed = parseStrictInt(req.body.contracts, {
+      min: 1,
+      max: HARD_MAX_CONTRACTS_PER_ORDER,
+      label: "Contratos",
+    });
+    if (!ctParsed.ok) {
+      res.status(400).json({ ok: false, error: ctParsed.error });
+      return;
+    }
+    contractsArg = ctParsed.value;
+  }
+  const result = await botManager.getBot(user.id).manualBuy(req.body?.side, contractsArg);
   if (result.ok) {
     COPILOT_CACHE.delete(user.id);
     recordAudit(
@@ -3768,11 +4103,12 @@ app.post("/api/position/update-tp", async (req, res) => {
     return;
   }
   const ticker = String(req.body?.ticker || "").trim();
-  const tpPriceCents = Math.trunc(Number(req.body?.tp_price_cents || 0));
-  if (!ticker || !Number.isFinite(tpPriceCents) || tpPriceCents < 2 || tpPriceCents > 99) {
-    res.status(400).json({ ok: false, error: "Ticker o precio TP inválido (2 a 99¢)." });
+  const tpParsed = parseStrictInt(req.body?.tp_price_cents, { min: 2, max: 99, label: "Precio TP (¢)" });
+  if (!ticker || !tpParsed.ok) {
+    res.status(400).json({ ok: false, error: tpParsed.error || "Ticker o precio TP inválido (2 a 99¢)." });
     return;
   }
+  const tpPriceCents = tpParsed.value;
   const result = await botManager.getBot(user.id).upsertPositionTp(ticker, tpPriceCents);
   if (result.ok) {
     COPILOT_CACHE.delete(user.id);
@@ -3795,8 +4131,21 @@ app.post("/api/position/close-partial", async (req, res) => {
     return;
   }
   const ticker = String(req.body?.ticker || "").trim();
-  const fraction = Number(req.body?.fraction ?? 0.5);
   if (!ticker) throw new HttpError(400, "Falta ticker");
+  let fraction = 0.5;
+  if (req.body?.fraction !== undefined) {
+    const fracParsed = parseStrictFloat(req.body.fraction, {
+      min: 0.05,
+      max: 0.95,
+      decimals: 2,
+      label: "Fracción de cierre parcial",
+    });
+    if (!fracParsed.ok) {
+      res.status(400).json({ ok: false, error: fracParsed.error });
+      return;
+    }
+    fraction = fracParsed.value;
+  }
   const result = await botManager.getBot(user.id).partialClosePosition(ticker, fraction);
   if (result.ok) {
     COPILOT_CACHE.delete(user.id);
@@ -3816,7 +4165,10 @@ app.post("/api/position/close-partial", async (req, res) => {
 app.post("/api/config/scale-out-toggle", (req, res) => {
   const user = getCurrentUser(req);
   const cur = getConfig(user.id);
-  const nextVal = req.body?.enabled !== undefined ? (Number(req.body.enabled) ? 1 : 0) : Number(cur.scale_out_50_enabled ?? 1) ? 0 : 1;
+  const rawEn = req.body?.enabled;
+  const nextVal = rawEn !== undefined
+    ? (rawEn === true || rawEn === 1 || rawEn === "1" || String(rawEn).trim().toLowerCase() === "true" ? 1 : 0)
+    : Number(cur.scale_out_50_enabled ?? 1) ? 0 : 1;
   saveConfig({ scale_out_50_enabled: nextVal }, user.id);
   logEvent(
     "INFO",
@@ -3905,7 +4257,20 @@ app.post("/api/endgame/snipe", async (req, res) => {
     return;
   }
   const ticker = String(req.body?.ticker || "").trim();
-  const customUsd = req.body?.usd !== undefined && Number(req.body.usd) > 0 ? Number(req.body.usd) : undefined;
+  let customUsd: number | undefined;
+  if (req.body?.usd !== undefined && req.body?.usd !== null && String(req.body.usd).trim() !== "") {
+    const usdParsed = parseStrictFloat(req.body.usd, {
+      min: 1,
+      max: HARD_MAX_ORDER_USD,
+      decimals: 2,
+      label: "Monto Snipe USD",
+    });
+    if (!usdParsed.ok) {
+      res.status(400).json({ ok: false, error: usdParsed.error });
+      return;
+    }
+    customUsd = usdParsed.value;
+  }
   const result = await botManager.getBot(user.id).snipeEndgameOpportunity(ticker, customUsd);
   if (result.ok) {
     COPILOT_CACHE.delete(user.id);
@@ -3959,16 +4324,36 @@ app.post("/api/config/trailing-lock", (req, res) => {
   const b = req.body || {};
   const enabled =
     b.enabled !== undefined
-      ? Number(b.enabled) ? 1 : 0
+      ? Boolean(b.enabled) && String(b.enabled) !== "0" && String(b.enabled) !== "false" ? 1 : 0
       : Number(cur.trailing_equity_lock_enabled ?? 1) ? 0 : 1;
-  const activateUsd =
-    b.activate_usd !== undefined
-      ? Math.max(0, Math.min(25_000, Number(b.activate_usd)))
-      : Number(cur.trailing_lock_activate_usd ?? 25);
-  const keepPct =
-    b.keep_pct !== undefined
-      ? Math.max(35, Math.min(90, Math.round(Number(b.keep_pct))))
-      : Math.round(Number(cur.trailing_lock_keep_pct ?? 65));
+  let activateUsd = Number(cur.trailing_lock_activate_usd ?? 25);
+  if (b.activate_usd !== undefined) {
+    const actParsed = parseStrictFloat(b.activate_usd, {
+      min: 0,
+      max: 50_000,
+      decimals: 2,
+      label: "Activación Candado ($)",
+    });
+    if (!actParsed.ok) {
+      res.status(400).json({ ok: false, error: actParsed.error });
+      return;
+    }
+    activateUsd = actParsed.value;
+  }
+  let keepPct = Number(cur.trailing_lock_keep_pct ?? 65);
+  if (b.keep_pct !== undefined) {
+    const keepParsed = parseStrictFloat(b.keep_pct, {
+      min: 20,
+      max: 95,
+      decimals: 1,
+      label: "Porcentaje guardado (%)",
+    });
+    if (!keepParsed.ok) {
+      res.status(400).json({ ok: false, error: keepParsed.error });
+      return;
+    }
+    keepPct = keepParsed.value;
+  }
   saveConfig(
     {
       trailing_equity_lock_enabled: enabled,
@@ -3981,8 +4366,11 @@ app.post("/api/config/trailing-lock", (req, res) => {
   if (!enabled && botInst.trailingLockHitDay) {
     botInst.trailingLockHitDay = "";
     botInst.autoCloseOnlyDay = "";
+    botInst.autoCloseOnlySource = "";
     botInst.closeOnly = false;
     botInst.pauseReason = "";
+  } else {
+    botInst.reconcileDailyLimits(getConfig(user.id));
   }
   const snap = botInst.getTrailingLockSnapshot(getConfig(user.id));
   logEvent("INFO", `Candado Ganancias Diarias: ${enabled ? `ON (activa +$${activateUsd} · protege ${keepPct}%)` : "OFF"}.`, user.id);
@@ -3992,7 +4380,10 @@ app.post("/api/config/trailing-lock", (req, res) => {
 app.post("/api/config/macro-pause-toggle", (req, res) => {
   const user = getCurrentUser(req);
   const cur = getConfig(user.id);
-  const nextVal = req.body?.enabled !== undefined ? (Number(req.body.enabled) ? 1 : 0) : Number(cur.macro_news_pause_enabled ?? 1) ? 0 : 1;
+  const rawEn = req.body?.enabled;
+  const nextVal = rawEn !== undefined
+    ? (rawEn === true || rawEn === 1 || rawEn === "1" || String(rawEn).trim().toLowerCase() === "true" ? 1 : 0)
+    : Number(cur.macro_news_pause_enabled ?? 1) ? 0 : 1;
   saveConfig({ macro_news_pause_enabled: nextVal }, user.id);
   const botInst = botManager.getBot(user.id);
   if (!nextVal && (botInst.pauseReason || "").includes("Noticias Macro")) {
@@ -4006,11 +4397,12 @@ app.post("/api/config/macro-pause-toggle", (req, res) => {
 app.post("/api/config/toggle-series-hour", (req, res) => {
   const user = getCurrentUser(req);
   const series = String(req.body?.series || "").trim().toUpperCase();
-  const hour = Math.trunc(Number(req.body?.hour));
-  if (!series || !VALID_15M_SERIES_SET.has(series) || !Number.isFinite(hour) || hour < 0 || hour > 23) {
-    res.status(400).json({ ok: false, error: "Serie u hora (0–23) inválida." });
+  const hourParsed = parseStrictInt(req.body?.hour, { min: 0, max: 23, label: "Hora (0–23)" });
+  if (!series || !VALID_15M_SERIES_SET.has(series) || !hourParsed.ok) {
+    res.status(400).json({ ok: false, error: hourParsed.error || "Serie u hora (0–23) inválida." });
     return;
   }
+  const hour = hourParsed.value;
   const cur = getConfig(user.id);
   const map: Record<string, number[]> = { ...(cur.blocked_hours_by_series || {}) };
   const list = new Set<number>(Array.isArray(map[series]) ? map[series] : []);
@@ -4038,8 +4430,8 @@ app.post("/api/config/toggle-series-hour", (req, res) => {
 
 app.get("/api/trades/:id/postmortem", async (req, res) => {
   const user = getCurrentUser(req);
-  const tradeId = Math.trunc(Number(req.params.id));
-  const clicked = getTradeByIdForUser(tradeId, user.id);
+  const idParsed = parseStrictInt(req.params.id, { min: 1, max: 1_000_000_000, label: "ID de operación" });
+  const clicked = idParsed.ok ? getTradeByIdForUser(idParsed.value, user.id) : null;
   if (!clicked) {
     res.status(404).json({ ok: false, error: "Operación no encontrada." });
     return;
@@ -4334,7 +4726,7 @@ app.post("/api/mode/switch", async (req, res) => {
     return;
   }
   const current = getConfig(user.id);
-  const credsBefore = getCredentialsSummary(current);
+  const credsBefore = sanitizeCredentialsSummaryForClient(getCredentialsSummary(current));
   const targetConfigured = targetMode === "live" ? credsBefore.live_configured : credsBefore.demo_configured;
 
   if (!targetConfigured && req.body?.allow_unconfigured !== true) {
@@ -4426,7 +4818,7 @@ app.post("/api/mode/switch", async (req, res) => {
     mode: targetMode,
     balance: freshBalance,
     has_api_keys: hasApiKeys(updatedCfg),
-    credentials: getCredentialsSummary(updatedCfg),
+    credentials: sanitizeCredentialsSummaryForClient(getCredentialsSummary(updatedCfg)),
   });
 });
 
@@ -4478,7 +4870,7 @@ app.post("/api/api-keys/clear", (req, res) => {
     ok: true,
     cleared_mode: targetMode,
     has_api_keys: hasApiKeys(updated),
-    credentials: getCredentialsSummary(updated),
+    credentials: sanitizeCredentialsSummaryForClient(getCredentialsSummary(updated)),
   });
 });
 
@@ -4541,7 +4933,7 @@ app.post("/api/test-connection", async (req, res) => {
       balance,
       saved,
       has_api_keys: hasApiKeys(updatedCfg),
-      credentials: getCredentialsSummary(updatedCfg),
+      credentials: sanitizeCredentialsSummaryForClient(getCredentialsSummary(updatedCfg)),
     });
   } catch (e: any) {
     res.status(400).json({ ok: false, error: formatKalshiErrorMessage(e) });
@@ -4979,14 +5371,68 @@ app.post("/api/manual/order", async (req, res) => {
       res.status(400).json({ ok: false, error: "Tipo de orden inválido (ioc/limit)." });
       return;
     }
-    const rawUsdAmount = body.usd_amount !== undefined && body.usd_amount !== null && String(body.usd_amount).trim() !== ""
-      ? Number(body.usd_amount)
-      : null;
-    const requestedContracts = Math.max(1, Math.min(HARD_MAX_CONTRACTS_PER_ORDER, Math.trunc(Number(body.contracts || 1))));
+    const hasUsdInput = body.usd_amount !== undefined && body.usd_amount !== null && !(typeof body.usd_amount === "string" && body.usd_amount.trim() === "");
+    let rawUsdAmount: number | null = null;
+    if (hasUsdInput) {
+      const usdParsed = parseStrictFloat(body.usd_amount, {
+        min: 1,
+        max: HARD_MAX_ORDER_USD,
+        decimals: 2,
+        label: "Monto (USD)",
+      });
+      if (!usdParsed.ok) {
+        res.status(400).json({ ok: false, error: usdParsed.error });
+        return;
+      }
+      rawUsdAmount = usdParsed.value;
+    }
+
+    let requestedContracts = 1;
+    if (!hasUsdInput || body.contracts !== undefined) {
+      const ctRaw = body.contracts !== undefined ? body.contracts : 1;
+      const ctParsed = parseStrictInt(ctRaw, {
+        min: 1,
+        max: HARD_MAX_CONTRACTS_PER_ORDER,
+        label: "Contratos",
+      });
+      if (!ctParsed.ok && !hasUsdInput) {
+        res.status(400).json({ ok: false, error: ctParsed.error });
+        return;
+      }
+      if (ctParsed.ok) requestedContracts = ctParsed.value;
+    }
+
     const limitCentsRaw = body.limit_cents;
-    const hasExplicitPrice = limitCentsRaw !== undefined && limitCentsRaw !== null && String(limitCentsRaw).trim() !== "";
-    const slippageCents = Math.max(0, Math.min(10, Math.trunc(Number(body.slippage_cents || 0))));
-    const autoTp = Math.max(0, Math.min(80, Math.trunc(Number(body.auto_tp_cents || 0))));
+    const hasExplicitPrice = limitCentsRaw !== undefined && limitCentsRaw !== null && !(typeof limitCentsRaw === "string" && limitCentsRaw.trim() === "");
+    let explicitLimitCents: number | null = null;
+    if (hasExplicitPrice) {
+      const pxParsed = parseStrictInt(limitCentsRaw, { min: 1, max: 99, label: "Precio límite (¢)" });
+      if (!pxParsed.ok) {
+        res.status(400).json({ ok: false, error: pxParsed.error });
+        return;
+      }
+      explicitLimitCents = pxParsed.value;
+    }
+
+    let slippageCents = 0;
+    if (body.slippage_cents !== undefined && body.slippage_cents !== null && String(body.slippage_cents).trim() !== "") {
+      const slpParsed = parseStrictInt(body.slippage_cents, { min: 0, max: 10, label: "Slippage (¢)" });
+      if (!slpParsed.ok) {
+        res.status(400).json({ ok: false, error: slpParsed.error });
+        return;
+      }
+      slippageCents = slpParsed.value;
+    }
+
+    let autoTp = 0;
+    if (body.auto_tp_cents !== undefined && body.auto_tp_cents !== null && String(body.auto_tp_cents).trim() !== "") {
+      const tpParsed = parseStrictInt(body.auto_tp_cents, { min: 0, max: 80, label: "Auto-TP (¢)" });
+      if (!tpParsed.ok) {
+        res.status(400).json({ ok: false, error: tpParsed.error });
+        return;
+      }
+      autoTp = tpParsed.value;
+    }
     const postOnly = Boolean(body.post_only);
 
     const botInst = botManager.getBot(user.id);
@@ -5018,15 +5464,15 @@ app.post("/api/manual/order", async (req, res) => {
     let bal: number | null = null;
     let latestObSummary: OrderbookLevelsLike | null = client.getCachedOrderbookSummary(ticker, 400);
 
-    if (orderType === "limit" && hasExplicitPrice) {
+    if (orderType === "limit" && explicitLimitCents !== null) {
       // 1-RTT Fast Path for Limit Maker with explicit price
-      price = Math.trunc(Number(limitCentsRaw));
+      price = explicitLimitCents;
       if (action === "buy") {
         bal = await botInst.getBalanceFast(client, false);
       }
-    } else if (hasExplicitPrice && orderType === "ioc") {
+    } else if (explicitLimitCents !== null && orderType === "ioc") {
       // 1-RTT Fast Path for IOC when user specified an explicit price cap
-      price = Math.trunc(Number(limitCentsRaw));
+      price = explicitLimitCents;
       if (action === "buy") {
         bal = await botInst.getBalanceFast(client, false);
       }
@@ -5073,10 +5519,11 @@ app.post("/api/manual/order", async (req, res) => {
     let contracts = requestedContracts;
     if (rawUsdAmount !== null && Number.isFinite(rawUsdAmount) && rawUsdAmount > 0) {
       const clampedUsd = Math.min(rawUsdAmount, maxOrderUsdAllowed);
-      contracts = Math.max(1, Math.min(HARD_MAX_CONTRACTS_PER_ORDER, Math.floor(clampedUsd / (price / 100))));
+      const budgetCents = usdToCentsExact(clampedUsd);
+      contracts = Math.max(1, Math.min(HARD_MAX_CONTRACTS_PER_ORDER, Math.floor(budgetCents / price)));
     }
 
-    const estCost = (price / 100) * contracts;
+    const estCost = centsToUsdExact(price * contracts);
     if (action === "buy") {
       if (estCost > maxOrderUsdAllowed + 0.01) {
         res.status(400).json({
@@ -5335,19 +5782,37 @@ app.post("/api/manual/amend-order", async (req, res) => {
   const ticker = String(body.ticker || "").trim();
   const side = String(body.side || "yes").toLowerCase() as "yes" | "no";
   const action = String(body.action || "buy").toLowerCase() as "buy" | "sell";
-  const priceCents = Math.trunc(Number(body.price_cents || 0));
-  const contracts = Math.max(1, Math.min(HARD_MAX_CONTRACTS_PER_ORDER, Math.trunc(Number(body.contracts || 1))));
-  const filledCount = Math.max(0, Math.trunc(Number(body.filled_count || 0)));
+  const pxParsed = parseStrictInt(body.price_cents, { min: 1, max: 99, label: "Precio de la orden (¢)" });
+  const ctParsed = parseStrictInt(body.contracts ?? 1, {
+    min: 1,
+    max: HARD_MAX_CONTRACTS_PER_ORDER,
+    label: "Contratos",
+  });
+  const flParsed =
+    body.filled_count !== undefined && body.filled_count !== null && String(body.filled_count).trim() !== ""
+      ? parseStrictInt(body.filled_count, { min: 0, max: HARD_MAX_CONTRACTS_PER_ORDER, label: "Contratos llenados" })
+      : { ok: true, value: 0 };
   const clientOrderId = body.client_order_id ? String(body.client_order_id).trim() : undefined;
-  const exchangeIndex =
-    body.exchange_index !== undefined && body.exchange_index !== null && String(body.exchange_index) !== ""
-      ? Math.trunc(Number(body.exchange_index))
-      : null;
+  let exchangeIndex: number | null = null;
+  if (body.exchange_index !== undefined && body.exchange_index !== null && String(body.exchange_index).trim() !== "") {
+    const exParsed = parseStrictInt(body.exchange_index, { min: -1, max: 64, label: "Shard exchange_index" });
+    if (!exParsed.ok) {
+      res.status(400).json({ ok: false, error: exParsed.error });
+      return;
+    }
+    exchangeIndex = exParsed.value;
+  }
 
-  if (!oid || !ticker || (side !== "yes" && side !== "no") || (action !== "buy" && action !== "sell") || priceCents < 1 || priceCents > 99) {
-    res.status(400).json({ ok: false, error: "Parámetros inválidos para actualizar la orden." });
+  if (!oid || !ticker || (side !== "yes" && side !== "no") || (action !== "buy" && action !== "sell") || !pxParsed.ok || !ctParsed.ok || !flParsed.ok) {
+    res.status(400).json({
+      ok: false,
+      error: (!pxParsed.ok && pxParsed.error) || (!ctParsed.ok && ctParsed.error) || (!flParsed.ok && flParsed.error) || "Parámetros inválidos para actualizar la orden.",
+    });
     return;
   }
+  const priceCents = pxParsed.value;
+  const contracts = ctParsed.value;
+  const filledCount = flParsed.value;
 
   try {
     const b = botManager.getBot(user.id);
@@ -5406,10 +5871,15 @@ app.post("/api/manual/cancel-order", async (req, res) => {
   const cfg = getConfig(user.id);
   const oid = String(req.body?.order_id || "").trim();
   const marketTicker = String(req.body?.market_ticker || req.body?.ticker || "").trim() || undefined;
-  const exchangeIndex =
-    req.body?.exchange_index !== undefined && req.body?.exchange_index !== null && String(req.body?.exchange_index) !== ""
-      ? Math.trunc(Number(req.body.exchange_index))
-      : -1;
+  let exchangeIndex = -1;
+  if (req.body?.exchange_index !== undefined && req.body?.exchange_index !== null && String(req.body?.exchange_index).trim() !== "") {
+    const exParsed = parseStrictInt(req.body.exchange_index, { min: -1, max: 64, label: "Shard exchange_index" });
+    if (!exParsed.ok) {
+      res.status(400).json({ ok: false, error: exParsed.error });
+      return;
+    }
+    exchangeIndex = exParsed.value;
+  }
 
   if (!oid || !hasApiKeys(cfg)) {
     res.status(400).json({ ok: false, error: "Orden o claves inválidas." });
@@ -5680,7 +6150,8 @@ app.get("/api/candles", async (req, res) => {
   const botInst = botManager.getBot(user.id);
   const rawSeries = String(req.query.series || cfg.series_ticker || "KXBTC15M").trim().toUpperCase();
   const series = VALID_15M_SERIES_SET.has(rawSeries) ? rawSeries : cfg.series_ticker || "KXBTC15M";
-  const limit = Math.max(30, Math.min(240, Math.trunc(Number(req.query.limit || 120))));
+  const limParsed = parseStrictInt(req.query.limit ?? 120, { min: 30, max: 240 });
+  const limit = limParsed.ok ? limParsed.value : 120;
 
   try {
     const sInfo = getKalshi15mSeriesInfo(series);
@@ -6265,15 +6736,40 @@ app.post("/api/backtest", async (req, res) => {
     res.status(400).json({ ok: false, error: "Serie 15m inválida." });
     return;
   }
-  const hours = Math.max(4, Math.min(48, Math.trunc(Number(req.body?.hours || 24))));
-  const rawUsdPerTrade = req.body?.usd_per_trade !== undefined ? Number(req.body.usd_per_trade) : 0;
-  const usdPerTrade =
-    rawUsdPerTrade === -1
-      ? -1
-      : Number.isFinite(rawUsdPerTrade) && rawUsdPerTrade > 0
-      ? Math.min(HARD_MAX_ORDER_USD, rawUsdPerTrade)
-      : 0;
-  const fixedCt = Math.max(0, Math.min(HARD_MAX_CONTRACTS_PER_ORDER, Math.trunc(Number(req.body?.contracts ?? 1))));
+  const hoursParsed = parseStrictInt(req.body?.hours ?? 24, { min: 4, max: 48, label: "Horas de backtest" });
+  if (!hoursParsed.ok) {
+    res.status(400).json({ ok: false, error: hoursParsed.error });
+    return;
+  }
+  const hours = hoursParsed.value;
+  let usdPerTrade = 0;
+  if (req.body?.usd_per_trade !== undefined && req.body?.usd_per_trade !== null && String(req.body.usd_per_trade).trim() !== "") {
+    if (Number(req.body.usd_per_trade) === -1 || String(req.body.usd_per_trade).trim() === "-1") {
+      usdPerTrade = -1;
+    } else {
+      const usdParsed = parseStrictFloat(req.body.usd_per_trade, {
+        min: 0,
+        max: HARD_MAX_ORDER_USD,
+        decimals: 2,
+        label: "Monto USD por trato",
+      });
+      if (!usdParsed.ok) {
+        res.status(400).json({ ok: false, error: usdParsed.error });
+        return;
+      }
+      usdPerTrade = usdParsed.value;
+    }
+  }
+  const ctParsed = parseStrictInt(req.body?.contracts ?? 1, {
+    min: 0,
+    max: HARD_MAX_CONTRACTS_PER_ORDER,
+    label: "Contratos de backtest",
+  });
+  if (!ctParsed.ok) {
+    res.status(400).json({ ok: false, error: ctParsed.error });
+    return;
+  }
+  const fixedCt = ctParsed.value;
   try {
     const liveBal = botManager.getBot(user.id).lastBalance;
     const result = await runPresetsBacktest(series, cfg, hours, fixedCt, usdPerTrade, liveBal);
@@ -6328,24 +6824,38 @@ process.on("uncaughtException", (err) => {
   } catch {}
 });
 
-const PORT = Number(process.env.PORT || 3000);
-const server = app.listen(PORT, "0.0.0.0", () => {
-  console.log(`Kalshi Quant Pro server listening on http://0.0.0.0:${PORT}`);
-  if (process.env.NODE_ENV !== "test") {
-    botManager.startSupervisor(15_000);
-  }
-});
+export { app };
 
-function gracefulShutdown(signal: string) {
-  console.log(`[Server] Received ${signal}, flushing state and closing gracefully...`);
+const PORT = Number(process.env.PORT || 3000);
+const server =
+  process.env.NODE_ENV !== "test"
+    ? app.listen(PORT, "0.0.0.0", () => {
+        console.log(`Kalshi Quant Pro server listening on http://0.0.0.0:${PORT}`);
+        botManager.startSupervisor(15_000);
+      })
+    : null;
+
+let isShuttingDown = false;
+
+async function gracefulShutdown(signal: string): Promise<void> {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  console.log(`[Server] Received ${signal}, draining in-flight orders and flushing state...`);
   botManager.stopSupervisor();
+  try {
+    await botManager.waitForInFlightOrders(2500);
+  } catch {}
   for (const uid of botManager.runningIds()) {
     botManager.getBot(uid).stop(`Servidor reiniciando (${signal}).`, false);
   }
   flushDbToDisk();
-  server.close(() => {
+  if (server) {
+    server.close(() => {
+      process.exit(0);
+    });
+  } else {
     process.exit(0);
-  });
+  }
   setTimeout(() => {
     flushDbToDisk();
     process.exit(0);

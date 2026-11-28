@@ -505,11 +505,11 @@
                 <div class="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
                   <label class="inline-flex items-center gap-1 text-slate-400" title="Ganancia diaria mínima en USD para armar el candado">
                     <span>Activa $</span>
-                    <input id="inTrailActivateUsd" type="number" min="0" max="50000" step="1" value="{{ cfg.trailing_lock_activate_usd if cfg.trailing_lock_activate_usd is defined else 25 }}" class="w-14 bg-[#101725] border border-white/15 rounded px-1.5 py-0.5 text-[10px] text-white tabular-nums outline-none focus:border-emerald-400" />
+                    <input id="inTrailActivateUsd" type="text" inputmode="decimal" autocomplete="off" value="{{ cfg.trailing_lock_activate_usd if cfg.trailing_lock_activate_usd is defined else 25 }}" class="w-14 bg-[#101725] border border-white/15 rounded px-1.5 py-0.5 text-[10px] text-white tabular-nums outline-none focus:border-emerald-400" />
                   </label>
                   <label class="inline-flex items-center gap-1 text-slate-400" title="Porcentaje del pico de ganancias del día que queda blindado">
                     <span>Guarda %</span>
-                    <input id="inTrailKeepPct" type="number" min="20" max="95" step="5" value="{{ cfg.trailing_lock_keep_pct if cfg.trailing_lock_keep_pct is defined else 65 }}" class="w-12 bg-[#101725] border border-white/15 rounded px-1.5 py-0.5 text-[10px] text-white tabular-nums outline-none focus:border-emerald-400" />
+                    <input id="inTrailKeepPct" type="text" inputmode="decimal" autocomplete="off" value="{{ cfg.trailing_lock_keep_pct if cfg.trailing_lock_keep_pct is defined else 65 }}" class="w-12 bg-[#101725] border border-white/15 rounded px-1.5 py-0.5 text-[10px] text-white tabular-nums outline-none focus:border-emerald-400" />
                   </label>
                   <button type="button" onclick="saveTrailingLockSettings(false)" class="px-2 py-0.5 rounded bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-slate-200 font-semibold cursor-pointer">Guardar</button>
                   <button type="button" id="btnTrailingLockToggle" onclick="saveTrailingLockSettings(true)" class="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 font-bold cursor-pointer">ON</button>
@@ -680,7 +680,7 @@
                       <button type="button" id="ordUnitCtBtn" onclick="setManualOrderUnit('contracts')" class="px-1.5 py-0.5 rounded text-slate-400 hover:text-white cursor-pointer transition-colors">Ct</button>
                     </div>
                   </div>
-                  <input id="ordContracts" type="number" min="1" max="25000" step="1" value="{{ cfg.order_size_usd | round | int if cfg.order_size_usd else 100 }}" oninput="updateManualOrderPreview()" class="field font-mono tabular-nums" />
+                  <input id="ordContracts" type="text" inputmode="decimal" autocomplete="off" value="{{ cfg.order_size_usd | round | int if cfg.order_size_usd else 100 }}" oninput="updateManualOrderPreview()" class="field font-mono tabular-nums" />
                 </div>
               </div>
 
@@ -705,11 +705,11 @@
               <div class="grid grid-cols-2 gap-2.5">
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Precio Límite (¢)</label>
-                  <input id="ordPrice" type="number" min="1" max="99" placeholder="Auto (Ask/Bid)" class="field font-mono tabular-nums" />
+                  <input id="ordPrice" type="text" inputmode="numeric" autocomplete="off" placeholder="Auto (Ask/Bid)" oninput="updateManualOrderPreview()" class="field font-mono tabular-nums" />
                 </div>
                 <div id="autoTpWrap">
                   <label class="flex items-center gap-1.5 text-[11px] text-slate-400 mb-1"><span>Auto-TP (+¢)</span><button type="button" class="help-btn" onclick="openHelp('auto_tp')">?</button></label>
-                  <input id="ordAutoTp" type="number" min="0" max="80" value="{{ cfg.tp_cents }}" class="field font-mono tabular-nums" />
+                  <input id="ordAutoTp" type="text" inputmode="numeric" autocomplete="off" value="{{ cfg.tp_cents }}" class="field font-mono tabular-nums" />
                 </div>
               </div>
 
@@ -938,7 +938,7 @@
                   </button>
                   <div class="inline-flex items-center gap-1 bg-[#0D1424] border border-white/10 rounded-md px-2 py-0.5 text-[11px] font-mono">
                     <span class="text-slate-400">Máx Pos:</span>
-                    <input id="cmdMaxSimultaneousInput" type="number" min="1" max="30" value="{{ cfg.max_total_open_positions or 6 }}" onchange="saveMultiSeriesSelection({ maxPos: this.value })" class="w-10 bg-transparent text-white font-bold text-center outline-none tabular-nums" />
+                    <input id="cmdMaxSimultaneousInput" type="text" inputmode="numeric" autocomplete="off" value="{{ cfg.max_total_open_positions or 6 }}" onchange="saveMultiSeriesSelection({ maxPos: this.value })" class="w-10 bg-transparent text-white font-bold text-center outline-none tabular-nums" />
                   </div>
                   <button type="button" id="btnCmdMultiToggle" onclick="toggleMultiSeriesScan()" class="px-3 py-1 rounded-md border text-xs font-semibold transition-colors cursor-pointer {% if cfg.multi_series_scan %}bg-sky-500/20 border-sky-400/50 text-sky-200{% else %}bg-white/[0.04] hover:bg-white/[0.09] border-white/15 text-slate-300{% endif %}">
                     {% if cfg.multi_series_scan %}Multi-15m: ON{% else %}Multi-15m: OFF{% endif %}
@@ -1637,7 +1637,7 @@
           </div>
           {% endif %}
 
-          <form id="configForm" method="post" action="/config" class="space-y-5">
+          <form id="configForm" method="post" action="/config" novalidate class="space-y-5">
             <!-- Section 1: Dual Kalshi API Credentials (DEMO + LIVE Persisted Independently) -->
             <div class="panel p-5 space-y-4">
               <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-3">
@@ -1798,12 +1798,12 @@
 
                 <div>
                   <label class="block text-xs text-slate-300 mb-1">Confianza Mínima IA (%)</label>
-                  <input type="number" name="ai_min_confidence" id="cfg_ai_min_confidence" min="40" max="95" value="{{ cfg.ai_min_confidence }}" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="decimal" autocomplete="off" name="ai_min_confidence" id="cfg_ai_min_confidence" value="{{ cfg.ai_min_confidence }}" class="field font-mono tabular-nums" />
                 </div>
 
                 <div>
                   <label class="block text-xs text-slate-300 mb-1">Escaneo Rápido (seg, mín 1)</label>
-                  <input type="number" name="poll_interval_sec" id="cfg_poll_interval_sec" min="1" max="300" value="{{ cfg.poll_interval_sec }}" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="numeric" autocomplete="off" name="poll_interval_sec" id="cfg_poll_interval_sec" value="{{ cfg.poll_interval_sec }}" class="field font-mono tabular-nums" />
                 </div>
 
                 <div>
@@ -1816,12 +1816,12 @@
 
                 <div>
                   <label class="block text-xs text-slate-300 mb-1">Timeout Maker (seg)</label>
-                  <input type="number" name="maker_timeout_sec" id="cfg_maker_timeout_sec" min="4" max="30" value="{{ cfg.maker_timeout_sec }}" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="numeric" autocomplete="off" name="maker_timeout_sec" id="cfg_maker_timeout_sec" value="{{ cfg.maker_timeout_sec }}" class="field font-mono tabular-nums" />
                 </div>
 
                 <div>
                   <label class="block text-xs text-slate-300 mb-1">Cooldown Re-entrada (seg)</label>
-                  <input type="number" name="reentry_cooldown_sec" id="cfg_reentry_cooldown_sec" min="0" max="900" value="{{ cfg.reentry_cooldown_sec }}" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="numeric" autocomplete="off" name="reentry_cooldown_sec" id="cfg_reentry_cooldown_sec" value="{{ cfg.reentry_cooldown_sec }}" class="field font-mono tabular-nums" />
                 </div>
 
                 <div class="sm:col-span-2 lg:col-span-2 pt-1">
@@ -1845,7 +1845,7 @@
 
                 <div class="pt-1">
                   <label class="block text-xs text-slate-300 mb-1">Máx Posiciones Simultáneas (1–30)</label>
-                  <input type="number" name="max_total_open_positions" id="cfg_max_total_open_positions" min="1" max="30" value="{{ cfg.max_total_open_positions or 6 }}" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="numeric" autocomplete="off" name="max_total_open_positions" id="cfg_max_total_open_positions" value="{{ cfg.max_total_open_positions or 6 }}" class="field font-mono tabular-nums" />
                 </div>
 
                 <div class="sm:col-span-2 lg:col-span-4 pt-2 border-t border-white/[0.07] space-y-2.5">
@@ -1894,36 +1894,36 @@
               <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Edge Mínimo (¢)</label>
-                  <input type="number" name="min_edge_cents" id="cfg_min_edge_cents" min="1" max="40" value="{{ cfg.min_edge_cents }}" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="decimal" autocomplete="off" name="min_edge_cents" id="cfg_min_edge_cents" value="{{ cfg.min_edge_cents }}" class="field font-mono tabular-nums" />
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Spread Máx (¢)</label>
-                  <input type="number" name="max_spread_cents" id="cfg_max_spread_cents" min="1" max="30" value="{{ cfg.max_spread_cents }}" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="numeric" autocomplete="off" name="max_spread_cents" id="cfg_max_spread_cents" value="{{ cfg.max_spread_cents }}" class="field font-mono tabular-nums" />
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Precio Mín (¢)</label>
-                  <input type="number" name="min_price_cents" id="cfg_min_price_cents" min="1" max="98" value="{{ cfg.min_price_cents }}" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="numeric" autocomplete="off" name="min_price_cents" id="cfg_min_price_cents" value="{{ cfg.min_price_cents }}" class="field font-mono tabular-nums" />
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Precio Máx (¢)</label>
-                  <input type="number" name="max_price_cents" id="cfg_max_price_cents" min="2" max="99" value="{{ cfg.max_price_cents }}" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="numeric" autocomplete="off" name="max_price_cents" id="cfg_max_price_cents" value="{{ cfg.max_price_cents }}" class="field font-mono tabular-nums" />
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Minutos Mín</label>
-                  <input type="number" step="0.05" name="min_minutes_left" id="cfg_min_minutes_left" min="0" max="14.5" value="{{ cfg.min_minutes_left }}" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="decimal" autocomplete="off" name="min_minutes_left" id="cfg_min_minutes_left" value="{{ cfg.min_minutes_left }}" class="field font-mono tabular-nums" />
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Minutos Máx</label>
-                  <input type="number" step="0.05" name="max_minutes_left" id="cfg_max_minutes_left" min="0.5" max="15" value="{{ cfg.max_minutes_left }}" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="decimal" autocomplete="off" name="max_minutes_left" id="cfg_max_minutes_left" value="{{ cfg.max_minutes_left }}" class="field font-mono tabular-nums" />
                 </div>
 
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Take Profit (+¢, 0=Hold)</label>
-                  <input type="number" name="tp_cents" id="cfg_tp_cents" min="0" max="90" value="{{ cfg.tp_cents }}" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="numeric" autocomplete="off" name="tp_cents" id="cfg_tp_cents" value="{{ cfg.tp_cents }}" class="field font-mono tabular-nums" />
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Stop Loss (-¢, 0=Off)</label>
-                  <input type="number" name="sl_cents" id="cfg_sl_cents" min="0" max="90" value="{{ cfg.sl_cents }}" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="numeric" autocomplete="off" name="sl_cents" id="cfg_sl_cents" value="{{ cfg.sl_cents }}" class="field font-mono tabular-nums" />
                 </div>
                 <div title="Evita que un bajón falso del libro de Kalshi venda tus órdenes manuales mientras el precio Spot siga ganando el Target">
                   <label class="block text-[11px] text-emerald-300 font-semibold mb-1">SL en Órdenes Manuales</label>
@@ -1949,7 +1949,7 @@
                 </div>
                 <div title="Multiplicador de tamaño directo (sin recorte Kelly) para entradas de Bloque Casi Ganado (80–94¢)">
                   <label class="block text-[11px] text-amber-300 font-semibold mb-1">Escala Capital Bloque Ganado (x)</label>
-                  <input type="number" step="0.1" name="endgame_size_mult" id="cfg_endgame_size_mult" min="0.5" max="4" value="{{ cfg.endgame_size_mult or 1.5 }}" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="decimal" autocomplete="off" name="endgame_size_mult" id="cfg_endgame_size_mult" value="{{ cfg.endgame_size_mult or 1.5 }}" class="field font-mono tabular-nums" />
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Modo de Tamaño</label>
@@ -1961,19 +1961,19 @@
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">% Saldo / Orden</label>
-                  <input type="number" step="0.25" name="order_size_pct" id="cfg_order_size_pct" min="0.25" max="50" value="{{ cfg.order_size_pct or 4 }}" oninput="renderPresetsUsdSimulations()" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="decimal" autocomplete="off" name="order_size_pct" id="cfg_order_size_pct" value="{{ cfg.order_size_pct or 4 }}" oninput="renderPresetsUsdSimulations()" class="field font-mono tabular-nums" />
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Monto Fijo USD ($)</label>
-                  <input type="number" step="1" name="order_size_usd" id="cfg_order_size_usd" min="1" max="25000" value="{{ cfg.order_size_usd or 100 }}" oninput="renderPresetsUsdSimulations()" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="decimal" autocomplete="off" name="order_size_usd" id="cfg_order_size_usd" value="{{ cfg.order_size_usd or 100 }}" oninput="renderPresetsUsdSimulations()" class="field font-mono tabular-nums" />
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Tope Máx / Orden ($)</label>
-                  <input type="number" step="1" name="max_order_usd" id="cfg_max_order_usd" min="1" max="25000" value="{{ cfg.max_order_usd or 5000 }}" oninput="renderPresetsUsdSimulations()" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="decimal" autocomplete="off" name="max_order_usd" id="cfg_max_order_usd" value="{{ cfg.max_order_usd or 5000 }}" oninput="renderPresetsUsdSimulations()" class="field font-mono tabular-nums" />
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Contratos Base (1–25,000)</label>
-                  <input type="number" name="contracts_per_trade" id="cfg_contracts_per_trade" min="1" max="25000" value="{{ cfg.contracts_per_trade }}" oninput="renderPresetsUsdSimulations()" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="numeric" autocomplete="off" name="contracts_per_trade" id="cfg_contracts_per_trade" value="{{ cfg.contracts_per_trade }}" oninput="renderPresetsUsdSimulations()" class="field font-mono tabular-nums" />
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Sizing Kelly</label>
@@ -1984,7 +1984,7 @@
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Fracción Kelly</label>
-                  <input type="number" step="0.01" name="kelly_fraction" id="cfg_kelly_fraction" min="0.05" max="0.50" value="{{ cfg.kelly_fraction }}" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="decimal" autocomplete="off" name="kelly_fraction" id="cfg_kelly_fraction" value="{{ cfg.kelly_fraction }}" class="field font-mono tabular-nums" />
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Protección Anti-Barrido</label>
@@ -1996,11 +1996,11 @@
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Impacto Máx Libro (¢)</label>
-                  <input type="number" name="max_book_impact_cents" id="cfg_max_book_impact_cents" min="0" max="5" value="{{ cfg.max_book_impact_cents if cfg.max_book_impact_cents is not none else 1 }}" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="numeric" autocomplete="off" name="max_book_impact_cents" id="cfg_max_book_impact_cents" value="{{ cfg.max_book_impact_cents if cfg.max_book_impact_cents is not none else 1 }}" class="field font-mono tabular-nums" />
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Tope Tratos / 15m</label>
-                  <input type="number" name="max_trades_per_market" id="cfg_max_trades_per_market" min="1" max="10" value="{{ cfg.max_trades_per_market }}" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="numeric" autocomplete="off" name="max_trades_per_market" id="cfg_max_trades_per_market" value="{{ cfg.max_trades_per_market }}" class="field font-mono tabular-nums" />
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Escala Volatilidad 15m</label>
@@ -2011,34 +2011,34 @@
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Máx Tratos / Serie Día</label>
-                  <input type="number" name="max_daily_trades_per_series" id="cfg_max_daily_trades_per_series" min="1" max="200" value="{{ cfg.max_daily_trades_per_series or 18 }}" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="numeric" autocomplete="off" name="max_daily_trades_per_series" id="cfg_max_daily_trades_per_series" value="{{ cfg.max_daily_trades_per_series or 18 }}" class="field font-mono tabular-nums" />
                 </div>
 
                 <div title="Tope de pérdida neta diaria realizada (no cuenta capital invertido)">
                   <label class="block text-[11px] text-slate-400 mb-1">Gasto Diario Máx ($)</label>
-                  <input type="number" step="1" name="max_daily_spend_usd" id="cfg_max_daily_spend_usd" min="0" value="{{ cfg.max_daily_spend_usd }}" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="decimal" autocomplete="off" name="max_daily_spend_usd" id="cfg_max_daily_spend_usd" value="{{ cfg.max_daily_spend_usd }}" class="field font-mono tabular-nums" />
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Pérdida Diaria Máx ($)</label>
-                  <input type="number" step="1" name="max_daily_loss_usd" id="cfg_max_daily_loss_usd" min="0" value="{{ cfg.max_daily_loss_usd }}" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="decimal" autocomplete="off" name="max_daily_loss_usd" id="cfg_max_daily_loss_usd" value="{{ cfg.max_daily_loss_usd }}" class="field font-mono tabular-nums" />
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Meta Ganancia Día ($)</label>
-                  <input type="number" step="1" name="max_daily_profit_usd" id="cfg_max_daily_profit_usd" min="0" value="{{ cfg.max_daily_profit_usd }}" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="decimal" autocomplete="off" name="max_daily_profit_usd" id="cfg_max_daily_profit_usd" value="{{ cfg.max_daily_profit_usd }}" class="field font-mono tabular-nums" />
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">ATR Mín (%)</label>
-                  <input type="number" step="0.005" name="min_atr_pct" id="cfg_min_atr_pct" min="0.005" max="2" value="{{ cfg.min_atr_pct }}" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="decimal" autocomplete="off" name="min_atr_pct" id="cfg_min_atr_pct" value="{{ cfg.min_atr_pct }}" class="field font-mono tabular-nums" />
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">ATR Máx (%)</label>
-                  <input type="number" step="0.01" name="max_atr_pct" id="cfg_max_atr_pct" min="0" max="5" value="{{ cfg.max_atr_pct }}" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="decimal" autocomplete="off" name="max_atr_pct" id="cfg_max_atr_pct" value="{{ cfg.max_atr_pct }}" class="field font-mono tabular-nums" />
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Horario (Inicio–Fin)</label>
                   <div class="grid grid-cols-2 gap-1.5">
-                    <input type="number" name="trade_start_hour" id="cfg_trade_start_hour" min="0" max="23" value="{{ cfg.trade_start_hour }}" class="field font-mono tabular-nums px-2" />
-                    <input type="number" name="trade_end_hour" id="cfg_trade_end_hour" min="0" max="23" value="{{ cfg.trade_end_hour }}" class="field font-mono tabular-nums px-2" />
+                    <input type="text" inputmode="numeric" autocomplete="off" name="trade_start_hour" id="cfg_trade_start_hour" value="{{ cfg.trade_start_hour }}" class="field font-mono tabular-nums px-2" />
+                    <input type="text" inputmode="numeric" autocomplete="off" name="trade_end_hour" id="cfg_trade_end_hour" value="{{ cfg.trade_end_hour }}" class="field font-mono tabular-nums px-2" />
                   </div>
                 </div>
                 <div class="col-span-2 sm:col-span-3 lg:col-span-6 pt-1">
@@ -2104,11 +2104,11 @@
                     </div>
                     <div title="Prohíbe abrir entradas normales TP/SL cuando falten menos de estos minutos (por defecto 5.5m). Los últimos 1.9m–0.65m quedan reservados solo para Endgame Élite 1:30">
                       <label class="block text-[11px] text-slate-300 mb-1">A2. Corte Mín Mid-Round (min)</label>
-                      <input type="number" step="0.1" name="midround_min_minutes" id="cfg_midround_min_minutes" min="2" max="12" value="{{ cfg.midround_min_minutes if cfg.midround_min_minutes is not none else 5.5 }}" class="field font-mono tabular-nums" />
+                      <input type="text" inputmode="decimal" autocomplete="off" name="midround_min_minutes" id="cfg_midround_min_minutes" value="{{ cfg.midround_min_minutes if cfg.midround_min_minutes is not none else 5.5 }}" class="field font-mono tabular-nums" />
                     </div>
                     <div title="Exige ≥0.35× ATR cuando quedan ≤8.5m (zona gamma) y solo ≥0.10× ATR en inicio de ronda (>8.5m) para no bloquear rupturas tempranas baratas (50¢–58¢)">
                       <label class="block text-[11px] text-slate-300 mb-1">A3. Colchón Strike ≤8.5m (×ATR)</label>
-                      <input type="number" step="0.05" name="midround_min_strike_atr" id="cfg_midround_min_strike_atr" min="0.05" max="2.5" value="{{ cfg.midround_min_strike_atr if cfg.midround_min_strike_atr is not none else 0.35 }}" class="field font-mono tabular-nums" />
+                      <input type="text" inputmode="decimal" autocomplete="off" name="midround_min_strike_atr" id="cfg_midround_min_strike_atr" value="{{ cfg.midround_min_strike_atr if cfg.midround_min_strike_atr is not none else 0.35 }}" class="field font-mono tabular-nums" />
                     </div>
                     <div title="Opción B: Cuando está activo, el bot NO abre entradas Mid-Round por su cuenta; solo caza automáticamente los Endgame Élite 1:30 (89–94¢ → 100¢) y gestiona al milisegundo (TP Maker, Break-Even, Escudo Target) tus compras manuales">
                       <label class="block text-[11px] text-amber-300 font-semibold mb-1">B. Modo Operativo Autónomo</label>

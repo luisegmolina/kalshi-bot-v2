@@ -920,6 +920,17 @@ export class TradingBot {
     return true;
   }
 
+  hasInFlightOrders(nowMs = Date.now()): boolean {
+    for (const [tk, ts] of this.pendingBotOrderTickers.entries()) {
+      if (nowMs - ts >= 25_000) {
+        this.pendingBotOrderTickers.delete(tk);
+      } else {
+        return true;
+      }
+    }
+    return false;
+  }
+
   getClient(cfg: BotConfig): KalshiClient {
     const sig = `${cfg.api_key_id}::${cfg.private_key_pem}::${cfg.mode}`;
     if (!this.client || this.clientSig !== sig) {
@@ -6717,6 +6728,58 @@ class BotManager {
       clearInterval(this.supervisorTimer);
       this.supervisorTimer = null;
     }
+  }
+
+  async waitForInFlightOrders(timeoutMs = 2500): Promise<void> {
+    const deadline = Date.now() + Math.max(100, timeoutMs);
+    while (Date.now() < deadline) {
+      let anyInFlight = false;
+      for (const b of this.bots.values()) {
+        if (b.hasInFlightOrders()) {
+          anyInFlight = true;
+          break;
+        }
+      }
+      if (!anyInFlight) return;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  }
+
+  /**
+   * Emergency Global Admin Kill-Switch: stops every user's autonomous bot, disables auto-restart until manually
+   * resumed, and cancels resting Kalshi orders on every active bot account.
+   */
+  async killAllBots(reason = "🚨 Kill Switch Global ejecutado por Super Admin."): Promise<{
+    stopped_users: number[];
+    canceled_users: number[];
+  }> {
+    const stoppedUsers: number[] = [];
+    const canceledUsers: number[] = [];
+    const users = listUsers();
+    const candidateIds = new Set<number>([
+      ...users.map((u) => u.id),
+      ...Array.from(this.bots.keys()),
+    ]);
+    for (const uid of candidateIds) {
+      const b = this.bots.get(uid);
+      const cfg = getConfig(uid);
+      const wasActive = Boolean(b?.running) || Number(cfg.auto_running || 0) === 1;
+      if (!wasActive) continue;
+      const botInst = this.getBot(uid);
+      const wasRunning = botInst.running;
+      try {
+        await botInst.killSwitch();
+        canceledUsers.push(uid);
+      } catch {
+        botInst.stop(reason, true);
+      }
+      if (wasRunning || wasActive) {
+        saveConfig({ auto_running: 0, stopped_by_user: 1 }, uid);
+        logEvent("WARN", reason, uid);
+        stoppedUsers.push(uid);
+      }
+    }
+    return { stopped_users: stoppedUsers, canceled_users: canceledUsers };
   }
 
   resetForTest(): void {

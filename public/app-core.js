@@ -49,6 +49,199 @@
         .replace(/'/g, "&#39;");
     }
 
+    // ================= MIRRORED CLIENT-SIDE NUMERIC VALIDATION (ES/EN COMMA & DOT) =================
+
+    const CLIENT_CONFIG_NUMERIC_SPECS = {
+      ai_min_confidence: { kind: "float", min: 40, max: 95, decimals: 1, es: "Confianza mínima IA (%)", en: "Min AI confidence (%)" },
+      poll_interval_sec: { kind: "int", min: 1, max: 300, decimals: 0, es: "Escaneo rápido (seg)", en: "Fast scan interval (s)" },
+      maker_timeout_sec: { kind: "int", min: 4, max: 30, decimals: 0, es: "Timeout Maker (seg)", en: "Maker timeout (s)" },
+      reentry_cooldown_sec: { kind: "int", min: 0, max: 900, decimals: 0, es: "Cooldown re-entrada (seg)", en: "Re-entry cooldown (s)" },
+      max_total_open_positions: { kind: "int", min: 1, max: 30, decimals: 0, es: "Máx posiciones simultáneas", en: "Max simultaneous positions" },
+      min_edge_cents: { kind: "float", min: 1, max: 40, decimals: 2, es: "Edge mínimo (¢)", en: "Min edge (¢)" },
+      max_spread_cents: { kind: "int", min: 1, max: 30, decimals: 0, es: "Spread máximo (¢)", en: "Max spread (¢)" },
+      min_price_cents: { kind: "int", min: 1, max: 98, decimals: 0, es: "Precio mínimo (¢)", en: "Min price (¢)" },
+      max_price_cents: { kind: "int", min: 2, max: 99, decimals: 0, es: "Precio máximo (¢)", en: "Max price (¢)" },
+      min_minutes_left: { kind: "float", min: 0, max: 14.5, decimals: 2, es: "Minutos mínimos", en: "Min minutes left" },
+      max_minutes_left: { kind: "float", min: 0.5, max: 15, decimals: 2, es: "Minutos máximos", en: "Max minutes left" },
+      tp_cents: { kind: "int", min: 0, max: 90, decimals: 0, es: "Take Profit (¢)", en: "Take Profit (¢)" },
+      sl_cents: { kind: "int", min: 0, max: 90, decimals: 0, es: "Stop Loss (¢)", en: "Stop Loss (¢)" },
+      endgame_size_mult: { kind: "float", min: 0.5, max: 4.0, decimals: 2, es: "Escala capital Bloque Ganado (x)", en: "Endgame size multiplier (x)" },
+      order_size_pct: { kind: "float", min: 0.25, max: 50, decimals: 2, es: "% Saldo / Orden", en: "Order size (%)" },
+      order_size_usd: { kind: "float", min: 1, max: 25000, decimals: 2, es: "Monto fijo USD ($)", en: "Fixed USD size ($)" },
+      max_order_usd: { kind: "float", min: 1, max: 25000, decimals: 2, es: "Tope máx / orden ($)", en: "Max order cap ($)" },
+      contracts_per_trade: { kind: "int", min: 1, max: 50000, decimals: 0, es: "Contratos base", en: "Base contracts" },
+      kelly_fraction: { kind: "float", min: 0.05, max: 0.5, decimals: 3, es: "Fracción Kelly", en: "Kelly fraction" },
+      max_book_impact_cents: { kind: "int", min: 0, max: 5, decimals: 0, es: "Impacto máx libro (¢)", en: "Max book impact (¢)" },
+      max_trades_per_market: { kind: "int", min: 1, max: 10, decimals: 0, es: "Tope tratos / 15m", en: "Max trades / 15m" },
+      max_daily_trades_per_series: { kind: "int", min: 1, max: 200, decimals: 0, es: "Máx tratos / serie día", en: "Max daily trades / series" },
+      max_daily_spend_usd: { kind: "float", min: 0, max: 1000000, decimals: 2, es: "Gasto diario máx ($)", en: "Max daily spend ($)" },
+      max_daily_loss_usd: { kind: "float", min: 0, max: 1000000, decimals: 2, es: "Pérdida diaria máx ($)", en: "Max daily loss ($)" },
+      max_daily_profit_usd: { kind: "float", min: 0, max: 1000000, decimals: 2, es: "Meta ganancia día ($)", en: "Daily profit goal ($)" },
+      min_atr_pct: { kind: "float", min: 0.005, max: 2.0, decimals: 4, es: "ATR mín (%)", en: "Min ATR (%)" },
+      max_atr_pct: { kind: "float", min: 0, max: 5.0, decimals: 4, es: "ATR máx (%)", en: "Max ATR (%)" },
+      trade_start_hour: { kind: "int", min: 0, max: 23, decimals: 0, es: "Hora inicio", en: "Start hour" },
+      trade_end_hour: { kind: "int", min: 0, max: 23, decimals: 0, es: "Hora fin", en: "End hour" },
+      midround_min_minutes: { kind: "float", min: 2.0, max: 12.0, decimals: 2, es: "Corte mín Mid-Round (min)", en: "Mid-Round cutoff (min)" },
+      midround_min_strike_atr: { kind: "float", min: 0.05, max: 2.5, decimals: 3, es: "Colchón Strike Mid-Round (×ATR)", en: "Mid-Round Strike cushion (×ATR)" },
+    };
+
+    function roundCleanClient(val, decimals = 4) {
+      if (!Number.isFinite(val) || val === 0) return 0;
+      const d = Math.max(0, Math.min(8, Math.trunc(decimals)));
+      if (d === 0) {
+        const r = Math.round(val);
+        return r === 0 ? 0 : r;
+      }
+      const f = Math.pow(10, d);
+      const r = Math.round((val + Math.sign(val) * 1e-12) * f) / f;
+      return r === 0 ? 0 : Number(r.toFixed(d));
+    }
+
+    function parseStrictNumberClient(raw, opts = {}) {
+      const label = tr(opts.es || opts.label || "Valor", opts.en || opts.label || "Value");
+      const kind = opts.kind === "int" ? "int" : "float";
+      if (raw === null || raw === undefined || typeof raw === "boolean" || typeof raw === "object") {
+        return { ok: false, value: NaN, error: tr(`${label}: ingresa un número válido.`, `${label}: enter a valid number.`) };
+      }
+      const s = String(raw).trim();
+      if (!s) {
+        return { ok: false, value: NaN, error: tr(`${label}: el campo no puede estar vacío.`, `${label}: field cannot be empty.`) };
+      }
+      if (s.length > 32) {
+        return { ok: false, value: NaN, error: tr(`${label}: valor demasiado largo.`, `${label}: value too long.`) };
+      }
+      if (kind === "int") {
+        if (!/^-?\d+$/.test(s)) {
+          return { ok: false, value: NaN, error: tr(`${label}: debe ser un número entero sin decimales.`, `${label}: must be a whole integer without decimals.`) };
+        }
+      } else if (!/^-?\d+(?:[.,]\d+)?$/.test(s)) {
+        return {
+          ok: false,
+          value: NaN,
+          error: tr(`${label}: formato inválido (usa punto o coma decimal, ej. 3.9 o 3,9).`, `${label}: invalid number (use dot or comma decimal, e.g. 3.9).`),
+        };
+      }
+      const n = Number(s.replace(",", "."));
+      if (!Number.isFinite(n) || Math.abs(n) > 1_000_000_000) {
+        return { ok: false, value: NaN, error: tr(`${label}: número fuera de límite.`, `${label}: number out of bounds.`) };
+      }
+      const clean = kind === "int" ? (Math.trunc(n) === 0 ? 0 : Math.trunc(n)) : roundCleanClient(n, opts.decimals ?? 4);
+      if (opts.min !== undefined && clean < opts.min - 1e-9) {
+        return {
+          ok: false,
+          value: NaN,
+          error: opts.max !== undefined
+            ? tr(`${label} fuera de rango (${opts.min} a ${opts.max}).`, `${label} out of range (${opts.min} to ${opts.max}).`)
+            : tr(`${label} debe ser ≥ ${opts.min}.`, `${label} must be ≥ ${opts.min}.`),
+        };
+      }
+      if (opts.max !== undefined && clean > opts.max + 1e-9) {
+        return {
+          ok: false,
+          value: NaN,
+          error: opts.min !== undefined
+            ? tr(`${label} fuera de rango (${opts.min} a ${opts.max}).`, `${label} out of range (${opts.min} to ${opts.max}).`)
+            : tr(`${label} debe ser ≤ ${opts.max}.`, `${label} must be ≤ ${opts.max}.`),
+        };
+      }
+      return { ok: true, value: clean, normalizedStr: String(clean) };
+    }
+
+    function markInputValidationError(el) {
+      if (!el) return;
+      el.classList.add("border-rose-500", "ring-1", "ring-rose-500/50");
+      try {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        el.focus();
+      } catch {}
+    }
+
+    function clearInputValidationError(el) {
+      if (!el || !el.classList) return;
+      el.classList.remove("border-rose-500", "ring-1", "ring-rose-500/50");
+    }
+
+    function validateAndNormalizeConfigForm() {
+      const values = {};
+      for (const [key, spec] of Object.entries(CLIENT_CONFIG_NUMERIC_SPECS)) {
+        const el = document.getElementById("cfg_" + key);
+        if (!el) continue;
+        clearInputValidationError(el);
+        const res = parseStrictNumberClient(el.value, spec);
+        if (!res.ok) {
+          markInputValidationError(el);
+          return { ok: false, error: res.error, values };
+        }
+        el.value = res.normalizedStr;
+        values[key] = res.value;
+      }
+      if (values.min_price_cents >= values.max_price_cents) {
+        markInputValidationError(document.getElementById("cfg_min_price_cents"));
+        return {
+          ok: false,
+          error: tr("Precio Mín (¢) debe ser menor que Precio Máx (¢).", "Min Price (¢) must be less than Max Price (¢)."),
+          values,
+        };
+      }
+      if (values.min_minutes_left >= values.max_minutes_left) {
+        markInputValidationError(document.getElementById("cfg_min_minutes_left"));
+        return {
+          ok: false,
+          error: tr("Minutos Mín debe ser menor que Minutos Máx.", "Min Minutes must be less than Max Minutes."),
+          values,
+        };
+      }
+      if (values.max_atr_pct > 0 && values.min_atr_pct > values.max_atr_pct) {
+        markInputValidationError(document.getElementById("cfg_min_atr_pct"));
+        return {
+          ok: false,
+          error: tr("ATR Mín (%) no puede ser mayor que ATR Máx (%).", "Min ATR (%) cannot exceed Max ATR (%)."),
+          values,
+        };
+      }
+      return { ok: true, values };
+    }
+
+    function initNumericInputsUx() {
+      if (window.__kalshiNumericUxBound) return;
+      window.__kalshiNumericUxBound = true;
+      document.addEventListener("keydown", (ev) => {
+        const el = ev.target;
+        if (!el || el.tagName !== "INPUT") return;
+        const im = String(el.getAttribute("inputmode") || "");
+        if (im !== "decimal" && im !== "numeric") return;
+        if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+        if (ev.key === "e" || ev.key === "E" || ev.key === "+") {
+          ev.preventDefault();
+        }
+        if (im === "numeric" && (ev.key === "." || ev.key === ",")) {
+          ev.preventDefault();
+        }
+      });
+      document.addEventListener("paste", (ev) => {
+        const el = ev.target;
+        if (!el || el.tagName !== "INPUT") return;
+        const im = String(el.getAttribute("inputmode") || "");
+        if (im !== "decimal" && im !== "numeric") return;
+        const clip = ev.clipboardData?.getData("text");
+        if (typeof clip !== "string") return;
+        ev.preventDefault();
+        let cleaned = clip.trim().replace(/^[$€£\s]+|[%\s¢]+$/g, "");
+        if (im === "decimal" && /^-?\d+,\d+$/.test(cleaned)) {
+          cleaned = cleaned.replace(",", ".");
+        }
+        const start = typeof el.selectionStart === "number" ? el.selectionStart : el.value.length;
+        const end = typeof el.selectionEnd === "number" ? el.selectionEnd : el.value.length;
+        el.value = el.value.slice(0, start) + cleaned + el.value.slice(end);
+        clearInputValidationError(el);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      document.addEventListener("input", (ev) => {
+        const el = ev.target;
+        if (el && el.tagName === "INPUT") clearInputValidationError(el);
+      });
+    }
+
     // ================= STYLED MESSAGES & ERROR SANITIZER =================
 
     function sanitizeErrorText(raw) {
@@ -1145,6 +1338,26 @@
       "Escala Capital Bloque Ganado (x)": "Decided-Block Size Mult (x)",
       "En vivo:": "Live:",
       "Captura liquidaciones en los últimos 24–168s con >=2x ATR de colchón sobre el strike (80–94¢ -> 100¢ y $0 fee de liquidación).": "Captures settlements in the final 24–168s with >=2x ATR strike cushion (80–94¢ -> 100¢ and $0 settlement fee).",
+      "🔒 Candado Ganancias Diarias": "🔒 Daily Profit Lock",
+      "Activa $": "Arm $",
+      "Guarda %": "Keep %",
+      "Guardar": "Save",
+      "📰 Escudo Noticias Macro (US)": "📰 US Macro News Shield",
+      "⚡ Propulsores +EV (5)": "⚡ +EV Boosters (5)",
+      "6. Seguridad 2FA (Google Authenticator / Authy / iOS Passwords)": "6. 2FA Security (Google Authenticator / Authy / iOS Passwords)",
+      "🤖 Bot de Telegram Interactivo (Alertas + Control Remoto)": "🤖 Interactive Telegram Bot (Alerts + Remote Control)",
+      "Token del Bot (@BotFather)": "Bot Token (@BotFather)",
+      "Chat ID de Telegram (@userinfobot)": "Telegram Chat ID (@userinfobot)",
+      "Conectar y Probar Telegram": "Connect & Test Telegram",
+      "A1. Escudo Anti-Gamma Mid-Round": "A1. Mid-Round Anti-Gamma Shield",
+      "A2. Corte Mín Mid-Round (min)": "A2. Mid-Round Min Cutoff (min)",
+      "A3. Colchón Strike ≤8.5m (×ATR)": "A3. Strike Cushion ≤8.5m (×ATR)",
+      "B. Modo Operativo Autónomo": "B. Autonomous Operating Mode",
+      "1. Candados % Saldo": "1. % Balance Locks",
+      "2. Pre-Endgame 2:30 (80–88¢)": "2. Pre-Endgame 2:30 (80–88¢)",
+      "3. Winner Double-Dip 1:30": "3. Winner Double-Dip 1:30",
+      "4. TP1 Elástico (+8¢)": "4. Elastic TP1 (+8¢)",
+      "5. Maker-Snipe 1.2s Cierres": "5. 1.2s Endgame Maker-Snipe",
     };
 
     const PLACEHOLDER_ES_TO_EN = {
@@ -1686,8 +1899,38 @@
 
     async function saveTrailingLockSettings(toggleFlag) {
       const nextEnabled = toggleFlag ? (STATE.trailingLockEnabled ? 0 : 1) : (STATE.trailingLockEnabled ? 1 : 0);
-      const actUsd = Number(document.getElementById("inTrailActivateUsd")?.value ?? 25);
-      const keepPct = Number(document.getElementById("inTrailKeepPct")?.value ?? 65);
+      const actEl = document.getElementById("inTrailActivateUsd");
+      const keepEl = document.getElementById("inTrailKeepPct");
+      const actParsed = parseStrictNumberClient(actEl?.value ?? 25, {
+        kind: "float",
+        min: 0,
+        max: 50000,
+        decimals: 2,
+        es: "Activación Candado ($)",
+        en: "Profit Lock Activation ($)",
+      });
+      if (!actParsed.ok) {
+        markInputValidationError(actEl);
+        showToast(actParsed.error, "err");
+        return;
+      }
+      const keepParsed = parseStrictNumberClient(keepEl?.value ?? 65, {
+        kind: "float",
+        min: 20,
+        max: 95,
+        decimals: 1,
+        es: "Guarda Candado (%)",
+        en: "Profit Lock Keep (%)",
+      });
+      if (!keepParsed.ok) {
+        markInputValidationError(keepEl);
+        showToast(keepParsed.error, "err");
+        return;
+      }
+      const actUsd = actParsed.value;
+      const keepPct = keepParsed.value;
+      if (actEl) actEl.value = actParsed.normalizedStr;
+      if (keepEl) keepEl.value = keepParsed.normalizedStr;
       try {
         const r = await fetch("/api/config/trailing-lock", {
           method: "POST",
@@ -1709,6 +1952,8 @@
               : tr("🔓 Candado Dinámico de Ganancias desactivado.", "🔓 Dynamic Daily Profit Lock disabled."),
             "ok"
           );
+        } else {
+          showToast(j.error || tr("Error guardando Candado de Ganancias", "Error saving Profit Lock"), "err");
         }
       } catch {
         showToast(tr("Error guardando Candado de Ganancias", "Error saving Profit Lock"), "err");
@@ -1734,8 +1979,8 @@
       const tele = document.getElementById("trailingLockTelemetry");
       const inAct = document.getElementById("inTrailActivateUsd");
       const inKeep = document.getElementById("inTrailKeepPct");
-      if (inAct && document.activeElement !== inAct) inAct.value = String(Math.round(actUsd));
-      if (inKeep && document.activeElement !== inKeep) inKeep.value = String(Math.round(keepPct));
+      if (inAct && document.activeElement !== inAct) inAct.value = String(Number(actUsd.toFixed(2)));
+      if (inKeep && document.activeElement !== inKeep) inKeep.value = String(Number(keepPct.toFixed(1)));
 
       if (btn) {
         btn.textContent = tl.enabled ? "ON" : "OFF";
@@ -2466,9 +2711,12 @@
       }
       if (lbl) lbl.textContent = isUsd ? tr("Monto (USD)", "Amount (USD)") : tr("Contratos", "Contracts");
       if (inp) {
-        inp.max = "25000";
-        if (Number(inp.value) > 25000) inp.value = "25000";
-        if (!isUsd && Number(inp.value) < 1) inp.value = "10";
+        inp.setAttribute("inputmode", isUsd ? "decimal" : "numeric");
+        const parsedCur = parseStrictNumberClient(inp.value, { kind: "float", min: 0, max: 25000, decimals: 2 });
+        if (parsedCur.ok && parsedCur.value > 25000) inp.value = "25000";
+        if (!isUsd) {
+          inp.value = parsedCur.ok && parsedCur.value >= 1 ? String(Math.trunc(parsedCur.value)) : "10";
+        }
       }
       if (chipsRow) {
         if (isUsd) {
@@ -2497,8 +2745,15 @@
     function updateManualOrderPreview() {
       const prevEl = document.getElementById("ordSizePreview");
       if (!prevEl) return;
-      const rawVal = Math.max(0, Number(document.getElementById("ordContracts")?.value || 0));
-      const explicitPx = Number(document.getElementById("ordPrice")?.value || 0);
+      const sizeParsed = parseStrictNumberClient(document.getElementById("ordContracts")?.value ?? "", {
+        kind: STATE.manualOrderUnit === "usd" ? "float" : "int",
+        min: 0,
+        max: 25000,
+        decimals: 2,
+      });
+      const rawVal = sizeParsed.ok ? Math.max(0, sizeParsed.value) : 0;
+      const pxParsed = parseStrictNumberClient(document.getElementById("ordPrice")?.value ?? "", { kind: "int", min: 1, max: 99 });
+      const explicitPx = pxParsed.ok ? pxParsed.value : 0;
       const c = STATE.copilot || {};
       const refAsk = explicitPx >= 1 && explicitPx <= 99 ? explicitPx : (c.yes_ask || c.no_ask || 50);
       const yesAskRows = Array.isArray(c.book?.no) ? c.book.no : [];
@@ -2511,7 +2766,8 @@
       let estUsd = 0;
       if (STATE.manualOrderUnit === "usd") {
         estUsd = Math.min(25000, rawVal);
-        estCt = refAsk > 0 ? Math.max(0, Math.min(25000, Math.floor(estUsd / (refAsk / 100)))) : 0;
+        const budgetCents = Math.round(estUsd * 100);
+        estCt = refAsk > 0 ? Math.max(0, Math.min(25000, Math.floor(budgetCents / refAsk))) : 0;
         estUsd = (estCt * refAsk) / 100;
       } else {
         estCt = Math.min(25000, Math.trunc(rawVal));
@@ -2563,23 +2819,82 @@
 
     async function sendManualOrder(side) {
       if (STATE.orderInFlight) return;
+      const sizeEl = document.getElementById("ordContracts");
+      const pxEl = document.getElementById("ordPrice");
+      const tpEl = document.getElementById("ordAutoTp");
+      const msgBox = document.getElementById("orderResultMsg");
+      const isUsd = STATE.manualOrderUnit === "usd";
+
+      const sizeParsed = parseStrictNumberClient(sizeEl?.value ?? "", {
+        kind: isUsd ? "float" : "int",
+        min: 1,
+        max: isUsd ? 25000 : 50000,
+        decimals: 2,
+        es: isUsd ? "Monto (USD)" : "Contratos",
+        en: isUsd ? "Amount (USD)" : "Contracts",
+      });
+      if (!sizeParsed.ok) {
+        markInputValidationError(sizeEl);
+        setInlineNotice(msgBox, "err", sizeParsed.error);
+        showToast(sizeParsed.error, "err");
+        return;
+      }
+      sizeEl.value = sizeParsed.normalizedStr;
+
+      const rawPxStr = String(pxEl?.value ?? "").trim();
+      let cleanLimitPx = "";
+      if (rawPxStr !== "") {
+        const pxParsed = parseStrictNumberClient(rawPxStr, {
+          kind: "int",
+          min: 1,
+          max: 99,
+          es: "Precio Límite (¢)",
+          en: "Limit Price (¢)",
+        });
+        if (!pxParsed.ok) {
+          markInputValidationError(pxEl);
+          setInlineNotice(msgBox, "err", pxParsed.error);
+          showToast(pxParsed.error, "err");
+          return;
+        }
+        cleanLimitPx = pxParsed.normalizedStr;
+        pxEl.value = cleanLimitPx;
+      }
+
+      let cleanAutoTp = 0;
+      if (STATE.orderAction === "buy" && String(tpEl?.value ?? "").trim() !== "") {
+        const tpParsed = parseStrictNumberClient(tpEl.value, {
+          kind: "int",
+          min: 0,
+          max: 80,
+          es: "Auto-TP (¢)",
+          en: "Auto-TP (¢)",
+        });
+        if (!tpParsed.ok) {
+          markInputValidationError(tpEl);
+          setInlineNotice(msgBox, "err", tpParsed.error);
+          showToast(tpParsed.error, "err");
+          return;
+        }
+        cleanAutoTp = tpParsed.value;
+        tpEl.value = tpParsed.normalizedStr;
+      }
+
       STATE.orderInFlight = true;
       const btnY = document.getElementById("btnSendYes");
       const btnN = document.getElementById("btnSendNo");
-      const msgBox = document.getElementById("orderResultMsg");
       btnY.disabled = true;
       btnN.disabled = true;
       setInlineNotice(msgBox, "info", tr("Enviando orden directa a Kalshi V2...", "Routing direct order to Kalshi V2..."));
 
-      const rawSize = Number(document.getElementById("ordContracts").value || 1);
       const payload = {
         side,
         action: STATE.orderAction,
         order_type: document.getElementById("ordType").value,
-        contracts: STATE.manualOrderUnit === "contracts" ? rawSize : 1,
-        usd_amount: STATE.manualOrderUnit === "usd" ? rawSize : undefined,
-        limit_cents: document.getElementById("ordPrice").value,
-        auto_tp_cents: STATE.orderAction === "buy" ? Number(document.getElementById("ordAutoTp").value || 0) : 0,
+        contracts: !isUsd ? sizeParsed.value : 1,
+        usd_amount: isUsd ? sizeParsed.value : undefined,
+        limit_cents: cleanLimitPx,
+        auto_tp_cents: STATE.orderAction === "buy" ? cleanAutoTp : 0,
         ticker: STATE.copilot.ticker || "",
       };
 
@@ -3251,8 +3566,21 @@
     }
 
     async function updatePositionTp(ticker, inputId, explicitTpCents) {
-      const val = explicitTpCents != null ? Number(explicitTpCents) : Number(document.getElementById(inputId)?.value || 0);
-      if (!val || val < 2 || val > 99) return showToast(tr("Ingresa un precio TP entre 2 y 99¢", "Enter a TP price between 2 and 99¢"), "err");
+      const inpEl = inputId ? document.getElementById(inputId) : null;
+      const rawVal = explicitTpCents != null ? explicitTpCents : inpEl?.value;
+      const tpParsed = parseStrictNumberClient(rawVal, {
+        kind: "int",
+        min: 2,
+        max: 99,
+        es: "Precio TP (¢)",
+        en: "TP Price (¢)",
+      });
+      if (!tpParsed.ok) {
+        if (inpEl) markInputValidationError(inpEl);
+        return showToast(tpParsed.error, "err");
+      }
+      const val = tpParsed.value;
+      if (inpEl) inpEl.value = tpParsed.normalizedStr;
       try {
         const r = await fetch("/api/position/update-tp", {
           method: "POST",
@@ -3289,9 +3617,32 @@
     async function saveAmendOrder(orderId) {
       const ord = (STATE.copilot.orders || []).find((o) => o.order_id === orderId);
       if (!ord) return;
-      const newPx = Number(document.getElementById("amendPx_" + orderId)?.value || ord.price);
-      const newQty = Number(document.getElementById("amendQty_" + orderId)?.value || ord.count);
-      if (newPx < 1 || newPx > 99 || newQty < 1) return showToast(tr("Precio (1–99¢) o cantidad inválida.", "Invalid price (1–99¢) or quantity."), "err");
+      const pxEl = document.getElementById("amendPx_" + orderId);
+      const qtyEl = document.getElementById("amendQty_" + orderId);
+      const pxParsed = parseStrictNumberClient(pxEl?.value ?? ord.price, {
+        kind: "int",
+        min: 1,
+        max: 99,
+        es: "Precio de orden (¢)",
+        en: "Order price (¢)",
+      });
+      if (!pxParsed.ok) {
+        markInputValidationError(pxEl);
+        return showToast(pxParsed.error, "err");
+      }
+      const qtyParsed = parseStrictNumberClient(qtyEl?.value ?? ord.count, {
+        kind: "int",
+        min: 1,
+        max: 50000,
+        es: "Cantidad de contratos",
+        en: "Contract quantity",
+      });
+      if (!qtyParsed.ok) {
+        markInputValidationError(qtyEl);
+        return showToast(qtyParsed.error, "err");
+      }
+      const newPx = pxParsed.value;
+      const newQty = qtyParsed.value;
 
       try {
         const r = await fetch("/api/manual/amend-order", {

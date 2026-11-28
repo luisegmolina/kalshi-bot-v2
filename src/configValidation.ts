@@ -39,6 +39,224 @@ export const VALID_MANUAL_POS_SL_MODES = new Set<string>([
   "normal_sl",
 ]);
 
+export interface NumericParseOptions {
+  min?: number;
+  max?: number;
+  decimals?: number;
+  label?: string;
+}
+
+export interface NumericParseResult {
+  ok: boolean;
+  value: number;
+  error?: string;
+}
+
+const STRICT_DECIMAL_RE = /^-?\d+(?:[.,]\d+)?$/;
+const MAX_NUMERIC_STR_LEN = 32;
+const ABS_NUMERIC_CEILING = 1_000_000_000;
+
+/**
+ * Eliminates IEEE-754 floating-point drift (e.g. `0.1 + 0.2 -> 0.3`, `-0 -> 0`)
+ * at the specified decimal precision.
+ */
+export function roundCleanFloat(val: number, decimals = 4): number {
+  if (!Number.isFinite(val) || val === 0) return 0;
+  const d = Math.max(0, Math.min(8, Math.trunc(decimals)));
+  if (d === 0) {
+    const r = Math.round(val);
+    return r === 0 ? 0 : r;
+  }
+  const factor = Math.pow(10, d);
+  const rounded = Math.round((val + Math.sign(val) * 1e-12) * factor) / factor;
+  return rounded === 0 ? 0 : Number(rounded.toFixed(d));
+}
+
+/**
+ * Converts a dollar float safely into integer cents without binary float drift
+ * (`19.99 * 100 -> 1999`, `0.1 + 0.2 -> 30`).
+ */
+export function usdToCentsExact(usd: number): number {
+  if (!Number.isFinite(usd) || usd === 0) return 0;
+  const c = Math.round((usd + Math.sign(usd) * 1e-9) * 100);
+  return c === 0 ? 0 : c;
+}
+
+export function centsToUsdExact(cents: number): number {
+  if (!Number.isFinite(cents) || cents === 0) return 0;
+  return roundCleanFloat(cents / 100, 2);
+}
+
+/**
+ * Strictly parses a user-supplied floating-point number:
+ * - Accepts Spanish comma `,` and English dot `.` decimal separators (`"3,9"`, `"0,25"`, `"20.5"`).
+ * - Rejects `null`, `undefined`, booleans, arrays, objects, empty/whitespace strings,
+ *   scientific notation (`"1e5"`, `1e308`), multiple separators (`"1.5.2"`, `"1,5,2"`),
+ *   `NaN`, `±Infinity`, and strings > 32 chars.
+ * - Normalizes `-0` to `0` and rounds to `opts.decimals` (default `4`).
+ */
+export function parseStrictFloat(raw: unknown, opts: NumericParseOptions = {}): NumericParseResult {
+  const label = opts.label || "Valor numérico";
+  if (raw === null || raw === undefined || typeof raw === "boolean" || typeof raw === "object" || typeof raw === "function" || typeof raw === "symbol" || typeof raw === "bigint") {
+    return { ok: false, value: NaN, error: `${label}: formato inválido (ingresa un número válido).` };
+  }
+
+  let parsed: number;
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw) || Math.abs(raw) > ABS_NUMERIC_CEILING) {
+      return { ok: false, value: NaN, error: `${label}: valor numérico fuera de límite permitido.` };
+    }
+    // Reject scientific-notation extremes passed as raw numbers
+    if (/[eE]/.test(String(raw)) && Math.abs(raw) >= 1e21) {
+      return { ok: false, value: NaN, error: `${label}: no se permite notación científica.` };
+    }
+    parsed = raw === 0 ? 0 : raw;
+  } else if (typeof raw === "string") {
+    if (raw.length > MAX_NUMERIC_STR_LEN) {
+      return { ok: false, value: NaN, error: `${label}: texto demasiado largo.` };
+    }
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return { ok: false, value: NaN, error: `${label}: el campo no puede estar vacío.` };
+    }
+    if (!STRICT_DECIMAL_RE.test(trimmed)) {
+      return { ok: false, value: NaN, error: `${label}: número inválido (usa dígitos y punto o coma decimal, ej. 3.9 o 3,9).` };
+    }
+    const normalized = trimmed.replace(",", ".");
+    const num = Number(normalized);
+    if (!Number.isFinite(num) || Math.abs(num) > ABS_NUMERIC_CEILING) {
+      return { ok: false, value: NaN, error: `${label}: valor numérico fuera de límite.` };
+    }
+    parsed = num === 0 ? 0 : num;
+  } else {
+    return { ok: false, value: NaN, error: `${label}: tipo de dato no soportado.` };
+  }
+
+  const clean = roundCleanFloat(parsed, opts.decimals ?? 4);
+  if (opts.min !== undefined && clean < opts.min - 1e-9) {
+    return {
+      ok: false,
+      value: NaN,
+      error: opts.max !== undefined
+        ? `${label} fuera de rango (${opts.min} a ${opts.max}).`
+        : `${label} debe ser mayor o igual a ${opts.min}.`,
+    };
+  }
+  if (opts.max !== undefined && clean > opts.max + 1e-9) {
+    return {
+      ok: false,
+      value: NaN,
+      error: opts.min !== undefined
+        ? `${label} fuera de rango (${opts.min} a ${opts.max}).`
+        : `${label} debe ser menor o igual a ${opts.max}.`,
+    };
+  }
+  return { ok: true, value: clean === 0 ? 0 : clean };
+}
+
+/**
+ * Strictly parses an integer parameter (e.g. Kalshi tick cents `1..99`, contracts `1..25000`, hours `0..23`).
+ * Rejects fractional values (`"15.5"`, `"15,5"`) while allowing exact integer representations (`15`, `"15"`).
+ */
+export function parseStrictInt(raw: unknown, opts: Omit<NumericParseOptions, "decimals"> = {}): NumericParseResult {
+  const label = opts.label || "Valor entero";
+  if (typeof raw === "string") {
+    if (raw.length > MAX_NUMERIC_STR_LEN) {
+      return { ok: false, value: NaN, error: `${label}: texto demasiado largo.` };
+    }
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return { ok: false, value: NaN, error: `${label}: el campo no puede estar vacío.` };
+    }
+    if (!/^-?\d+$/.test(trimmed)) {
+      return { ok: false, value: NaN, error: `${label}: debe ser un número entero sin decimales.` };
+    }
+  } else if (typeof raw === "number") {
+    if (!Number.isFinite(raw) || !Number.isInteger(raw)) {
+      return { ok: false, value: NaN, error: `${label}: debe ser un número entero exacto.` };
+    }
+  }
+  const res = parseStrictFloat(raw, { ...opts, decimals: 0 });
+  if (!res.ok) return res;
+  const intVal = Math.trunc(res.value);
+  return { ok: true, value: intVal === 0 ? 0 : intVal };
+}
+
+export interface FieldValidationSpec {
+  kind: "int" | "float";
+  min: number;
+  max: number;
+  decimals: number;
+  labelEs: string;
+  labelEn: string;
+}
+
+/**
+ * Canonical validation specs mirrored between server (`src/configValidation.ts`) and client (`public/app-core.js`).
+ */
+export const CONFIG_NUMERIC_FIELD_SPECS: Record<string, FieldValidationSpec> = {
+  ai_min_confidence: { kind: "float", min: 40, max: 95, decimals: 1, labelEs: "Confianza mínima IA (%)", labelEn: "Min AI confidence (%)" },
+  poll_interval_sec: { kind: "int", min: 1, max: 300, decimals: 0, labelEs: "Escaneo rápido (seg)", labelEn: "Fast scan interval (s)" },
+  maker_timeout_sec: { kind: "int", min: 4, max: 30, decimals: 0, labelEs: "Timeout Maker (seg)", labelEn: "Maker timeout (s)" },
+  reentry_cooldown_sec: { kind: "int", min: 0, max: 900, decimals: 0, labelEs: "Cooldown re-entrada (seg)", labelEn: "Re-entry cooldown (s)" },
+  max_total_open_positions: { kind: "int", min: 1, max: HARD_MAX_SIMULTANEOUS_POSITIONS, decimals: 0, labelEs: "Máx posiciones simultáneas", labelEn: "Max simultaneous positions" },
+  min_edge_cents: { kind: "float", min: 1, max: 40, decimals: 2, labelEs: "Edge mínimo (¢)", labelEn: "Min edge (¢)" },
+  max_spread_cents: { kind: "int", min: 1, max: 30, decimals: 0, labelEs: "Spread máximo (¢)", labelEn: "Max spread (¢)" },
+  min_price_cents: { kind: "int", min: 1, max: 98, decimals: 0, labelEs: "Precio mínimo (¢)", labelEn: "Min price (¢)" },
+  max_price_cents: { kind: "int", min: 2, max: 99, decimals: 0, labelEs: "Precio máximo (¢)", labelEn: "Max price (¢)" },
+  min_minutes_left: { kind: "float", min: 0, max: 14.5, decimals: 2, labelEs: "Minutos mínimos", labelEn: "Min minutes left" },
+  max_minutes_left: { kind: "float", min: 0.5, max: 15, decimals: 2, labelEs: "Minutos máximos", labelEn: "Max minutes left" },
+  tp_cents: { kind: "int", min: 0, max: 90, decimals: 0, labelEs: "Take Profit (¢)", labelEn: "Take Profit (¢)" },
+  sl_cents: { kind: "int", min: 0, max: 90, decimals: 0, labelEs: "Stop Loss (¢)", labelEn: "Stop Loss (¢)" },
+  endgame_size_mult: { kind: "float", min: 0.5, max: 4.0, decimals: 2, labelEs: "Multiplicador capital Endgame (x)", labelEn: "Endgame size multiplier (x)" },
+  order_size_pct: { kind: "float", min: 0.25, max: 50, decimals: 2, labelEs: "Porcentaje por operación (%)", labelEn: "Order size (%)" },
+  order_size_usd: { kind: "float", min: 1, max: HARD_MAX_ORDER_USD, decimals: 2, labelEs: "Monto fijo USD ($)", labelEn: "Fixed USD size ($)" },
+  max_order_usd: { kind: "float", min: 1, max: HARD_MAX_ORDER_USD, decimals: 2, labelEs: "Tope máximo por orden ($)", labelEn: "Max order cap ($)" },
+  contracts_per_trade: { kind: "int", min: 1, max: HARD_MAX_CONTRACTS_PER_ORDER, decimals: 0, labelEs: "Contratos base", labelEn: "Base contracts" },
+  kelly_fraction: { kind: "float", min: 0.05, max: 0.5, decimals: 3, labelEs: "Fracción Kelly", labelEn: "Kelly fraction" },
+  max_book_impact_cents: { kind: "int", min: 0, max: 5, decimals: 0, labelEs: "Impacto máximo en libro (¢)", labelEn: "Max book impact (¢)" },
+  max_trades_per_market: { kind: "int", min: 1, max: 10, decimals: 0, labelEs: "Tope tratos / 15m", labelEn: "Max trades / 15m" },
+  max_daily_trades_per_series: { kind: "int", min: 1, max: 200, decimals: 0, labelEs: "Máx tratos / serie día", labelEn: "Max daily trades / series" },
+  max_daily_spend_usd: { kind: "float", min: 0, max: 1_000_000, decimals: 2, labelEs: "Gasto diario máximo ($)", labelEn: "Max daily spend ($)" },
+  max_daily_loss_usd: { kind: "float", min: 0, max: 1_000_000, decimals: 2, labelEs: "Pérdida diaria máxima ($)", labelEn: "Max daily loss ($)" },
+  max_daily_profit_usd: { kind: "float", min: 0, max: 1_000_000, decimals: 2, labelEs: "Meta ganancia día ($)", labelEn: "Daily profit goal ($)" },
+  min_atr_pct: { kind: "float", min: 0.005, max: 2.0, decimals: 4, labelEs: "ATR mínimo (%)", labelEn: "Min ATR (%)" },
+  max_atr_pct: { kind: "float", min: 0, max: 5.0, decimals: 4, labelEs: "ATR máximo (%)", labelEn: "Max ATR (%)" },
+  trade_start_hour: { kind: "int", min: 0, max: 23, decimals: 0, labelEs: "Hora inicio", labelEn: "Start hour" },
+  trade_end_hour: { kind: "int", min: 0, max: 23, decimals: 0, labelEs: "Hora fin", labelEn: "End hour" },
+  rsi_oversold: { kind: "float", min: 5, max: 49, decimals: 2, labelEs: "RSI sobreventa", labelEn: "RSI oversold" },
+  rsi_overbought: { kind: "float", min: 51, max: 95, decimals: 2, labelEs: "RSI sobrecompra", labelEn: "RSI overbought" },
+  midround_min_minutes: { kind: "float", min: 2.0, max: 12.0, decimals: 2, labelEs: "Corte mínimo Mid-Round (min)", labelEn: "Mid-Round cutoff (min)" },
+  midround_min_strike_atr: { kind: "float", min: 0.05, max: 2.5, decimals: 3, labelEs: "Colchón Strike Mid-Round (×ATR)", labelEn: "Mid-Round Strike cushion (×ATR)" },
+  trailing_lock_activate_usd: { kind: "float", min: 0, max: 50_000, decimals: 2, labelEs: "Activación Candado Ganancias ($)", labelEn: "Trailing Lock activation ($)" },
+  trailing_lock_keep_pct: { kind: "float", min: 20, max: 95, decimals: 1, labelEs: "Porcentaje guardado Candado (%)", labelEn: "Trailing Lock keep (%)" },
+};
+
+/**
+ * Parses a field from a request payload using `CONFIG_NUMERIC_FIELD_SPECS`, falling back
+ * to `fallback` ONLY when the key is `undefined` (omitted), NEVER when blank `""` or invalid!
+ */
+export function parseConfigNumericField(
+  rawBody: Record<string, unknown>,
+  key: keyof typeof CONFIG_NUMERIC_FIELD_SPECS,
+  fallback: number
+): NumericParseResult {
+  const spec = CONFIG_NUMERIC_FIELD_SPECS[key];
+  const raw = rawBody[key];
+  if (raw === undefined) {
+    return { ok: true, value: roundCleanFloat(fallback, spec.decimals) };
+  }
+  if (spec.kind === "int") {
+    return parseStrictInt(raw, { min: spec.min, max: spec.max, label: spec.labelEs });
+  }
+  return parseStrictFloat(raw, {
+    min: spec.min,
+    max: spec.max,
+    decimals: spec.decimals,
+    label: spec.labelEs,
+  });
+}
+
 export interface ConfigValidationInput {
   series_ticker: string;
   strategy_mode: string;
@@ -79,6 +297,9 @@ export interface ConfigValidationInput {
   endgame_size_mult?: number;
   midround_min_minutes?: number;
   midround_min_strike_atr?: number;
+  max_daily_trades_per_series?: number;
+  trailing_lock_activate_usd?: number;
+  trailing_lock_keep_pct?: number;
 }
 
 /**
@@ -93,43 +314,98 @@ export function validateBotConfigInput(v: ConfigValidationInput): string | null 
   if (!VALID_STRATEGY_MODES.has(v.strategy_mode)) {
     return "Estrategia inválida.";
   }
-  if (!(1 <= v.min_price_cents && v.min_price_cents < v.max_price_cents && v.max_price_cents <= 99)) {
-    return "Rango de precios inválido (requiere 1 <= mín < máx <= 99).";
+  if (
+    !Number.isInteger(v.min_price_cents) ||
+    !Number.isInteger(v.max_price_cents) ||
+    !(1 <= v.min_price_cents && v.min_price_cents < v.max_price_cents && v.max_price_cents <= 99)
+  ) {
+    return "Rango de precios inválido (requiere enteros 1 <= mín < máx <= 99¢).";
   }
-  if (!(0.0 <= v.min_minutes_left && v.min_minutes_left < v.max_minutes_left && v.max_minutes_left <= 15.0)) {
+  if (
+    !Number.isFinite(v.min_minutes_left) ||
+    !Number.isFinite(v.max_minutes_left) ||
+    !(0.0 <= v.min_minutes_left && v.min_minutes_left < v.max_minutes_left && v.max_minutes_left <= 15.0)
+  ) {
     return "Ventana de minutos inválida (requiere 0 <= mín < máx <= 15).";
   }
-  if (!(1 <= v.contracts_per_trade && v.contracts_per_trade <= HARD_MAX_CONTRACTS_PER_ORDER)) {
+  if (!Number.isInteger(v.contracts_per_trade) || !(1 <= v.contracts_per_trade && v.contracts_per_trade <= HARD_MAX_CONTRACTS_PER_ORDER)) {
     return `Contratos base fuera de rango (1 a ${HARD_MAX_CONTRACTS_PER_ORDER.toLocaleString("en-US")}).`;
   }
-  if (!Number.isFinite(v.poll_interval_sec) || v.poll_interval_sec < 1 || v.poll_interval_sec > 300) {
+  if (!Number.isInteger(v.poll_interval_sec) || v.poll_interval_sec < 1 || v.poll_interval_sec > 300) {
     return "Intervalo de escaneo inválido (1 a 300s).";
   }
-  if (!Number.isFinite(v.max_daily_spend_usd) || v.max_daily_spend_usd < 0 || !(1 <= v.max_trades_per_market && v.max_trades_per_market <= 10)) {
+  if (
+    !Number.isFinite(v.max_daily_spend_usd) ||
+    v.max_daily_spend_usd < 0 ||
+    v.max_daily_spend_usd > 1_000_000 ||
+    !Number.isInteger(v.max_trades_per_market) ||
+    !(1 <= v.max_trades_per_market && v.max_trades_per_market <= 10)
+  ) {
     return "Límite diario o máximo de trades por mercado inválido.";
   }
-  if (!(0.05 <= v.kelly_fraction && v.kelly_fraction <= 0.5) || !(v.rsi_oversold < v.rsi_overbought)) {
+  if (
+    v.max_daily_trades_per_series !== undefined &&
+    (!Number.isInteger(v.max_daily_trades_per_series) || v.max_daily_trades_per_series < 1 || v.max_daily_trades_per_series > 200)
+  ) {
+    return "Máximo de tratos diarios por serie fuera de rango (1 a 200).";
+  }
+  if (
+    !Number.isFinite(v.kelly_fraction) ||
+    !(0.05 <= v.kelly_fraction && v.kelly_fraction <= 0.5) ||
+    !Number.isFinite(v.rsi_oversold) ||
+    !Number.isFinite(v.rsi_overbought) ||
+    !(5 <= v.rsi_oversold && v.rsi_oversold < v.rsi_overbought && v.rsi_overbought <= 95)
+  ) {
     return "Fracción Kelly (0.05–0.50) o umbrales RSI inválidos.";
   }
-  if (!(0 <= v.trade_start_hour && v.trade_start_hour <= 23 && 0 <= v.trade_end_hour && v.trade_end_hour <= 23)) {
-    return "Horario local inválido (0 a 23).";
+  if (
+    !Number.isInteger(v.trade_start_hour) ||
+    !Number.isInteger(v.trade_end_hour) ||
+    !(0 <= v.trade_start_hour && v.trade_start_hour <= 23 && 0 <= v.trade_end_hour && v.trade_end_hour <= 23)
+  ) {
+    return "Horario local inválido (enteros de 0 a 23).";
   }
-  if (!(0 <= v.tp_cents && v.tp_cents <= 90 && 0 <= v.sl_cents && v.sl_cents <= 90)) {
-    return "TP/SL fuera de rango (0 a 90¢).";
+  if (
+    !Number.isInteger(v.tp_cents) ||
+    !Number.isInteger(v.sl_cents) ||
+    !(0 <= v.tp_cents && v.tp_cents <= 90 && 0 <= v.sl_cents && v.sl_cents <= 90)
+  ) {
+    return "TP/SL fuera de rango (enteros de 0 a 90¢).";
   }
-  if (!(1 <= v.min_edge_cents && v.min_edge_cents <= 40 && 1 <= v.max_spread_cents && v.max_spread_cents <= 30)) {
+  if (
+    !Number.isFinite(v.min_edge_cents) ||
+    !(1 <= v.min_edge_cents && v.min_edge_cents <= 40) ||
+    !Number.isInteger(v.max_spread_cents) ||
+    !(1 <= v.max_spread_cents && v.max_spread_cents <= 30)
+  ) {
     return "Edge mínimo (1–40¢) o Spread máximo (1–30¢) inválido.";
   }
-  if (!(0.005 <= v.min_atr_pct && v.min_atr_pct <= 2.0) || !(0.0 <= v.max_atr_pct && v.max_atr_pct <= 5.0)) {
+  if (
+    !Number.isFinite(v.min_atr_pct) ||
+    !Number.isFinite(v.max_atr_pct) ||
+    !(0.005 <= v.min_atr_pct && v.min_atr_pct <= 2.0) ||
+    !(0.0 <= v.max_atr_pct && v.max_atr_pct <= 5.0)
+  ) {
     return "Rango de ATR inválido.";
   }
   if (v.max_atr_pct > 0 && v.min_atr_pct > v.max_atr_pct) {
     return "ATR mínimo no puede ser mayor que ATR máximo.";
   }
-  if (!(4 <= v.maker_timeout_sec && v.maker_timeout_sec <= 30 && 0 <= v.reentry_cooldown_sec && v.reentry_cooldown_sec <= 900)) {
+  if (
+    !Number.isInteger(v.maker_timeout_sec) ||
+    !Number.isInteger(v.reentry_cooldown_sec) ||
+    !(4 <= v.maker_timeout_sec && v.maker_timeout_sec <= 30 && 0 <= v.reentry_cooldown_sec && v.reentry_cooldown_sec <= 900)
+  ) {
     return "Timeout Maker (4–30s) o Cooldown (0–900s) inválido.";
   }
-  if (!Number.isFinite(v.max_daily_loss_usd) || v.max_daily_loss_usd < 0 || !Number.isFinite(v.max_daily_profit_usd) || v.max_daily_profit_usd < 0) {
+  if (
+    !Number.isFinite(v.max_daily_loss_usd) ||
+    v.max_daily_loss_usd < 0 ||
+    v.max_daily_loss_usd > 1_000_000 ||
+    !Number.isFinite(v.max_daily_profit_usd) ||
+    v.max_daily_profit_usd < 0 ||
+    v.max_daily_profit_usd > 1_000_000
+  ) {
     return "Límites diarios de ganancia/pérdida inválidos.";
   }
   if (!Number.isFinite(v.ai_min_confidence) || v.ai_min_confidence < 40 || v.ai_min_confidence > 95) {
@@ -137,7 +413,7 @@ export function validateBotConfigInput(v: ConfigValidationInput): string | null 
   }
   if (
     v.max_total_open_positions !== undefined &&
-    (!Number.isFinite(v.max_total_open_positions) ||
+    (!Number.isInteger(v.max_total_open_positions) ||
       v.max_total_open_positions < 1 ||
       v.max_total_open_positions > HARD_MAX_SIMULTANEOUS_POSITIONS)
   ) {
@@ -168,7 +444,10 @@ export function validateBotConfigInput(v: ConfigValidationInput): string | null 
   if (v.liquidity_guard_mode !== undefined && !VALID_LIQUIDITY_GUARD_MODES.has(v.liquidity_guard_mode as LiquidityGuardMode)) {
     return "Modo anti-barrido inválido (usa maker_overflow, cap_to_book u off).";
   }
-  if (v.max_book_impact_cents !== undefined && (!Number.isFinite(v.max_book_impact_cents) || v.max_book_impact_cents < 0 || v.max_book_impact_cents > 5)) {
+  if (
+    v.max_book_impact_cents !== undefined &&
+    (!Number.isInteger(v.max_book_impact_cents) || v.max_book_impact_cents < 0 || v.max_book_impact_cents > 5)
+  ) {
     return "Impacto máximo en libro fuera de rango (0 a 5¢).";
   }
   if (v.manual_pos_sl_mode !== undefined && !VALID_MANUAL_POS_SL_MODES.has(v.manual_pos_sl_mode)) {
@@ -189,6 +468,18 @@ export function validateBotConfigInput(v: ConfigValidationInput): string | null 
   ) {
     return "Colchón mínimo Strike Mid-Round fuera de rango (0.05× a 2.50× ATR).";
   }
+  if (
+    v.trailing_lock_activate_usd !== undefined &&
+    (!Number.isFinite(v.trailing_lock_activate_usd) || v.trailing_lock_activate_usd < 0 || v.trailing_lock_activate_usd > 50_000)
+  ) {
+    return "Activación del Candado de Ganancias fuera de rango ($0 a $50,000).";
+  }
+  if (
+    v.trailing_lock_keep_pct !== undefined &&
+    (!Number.isFinite(v.trailing_lock_keep_pct) || v.trailing_lock_keep_pct < 20 || v.trailing_lock_keep_pct > 95)
+  ) {
+    return "Porcentaje guardado del Candado fuera de rango (20% a 95%).";
+  }
   return null;
 }
 
@@ -198,7 +489,8 @@ function clamp(n: number, lo: number, hi: number): number {
 
 /**
  * Merges and sanitizes raw custom-preset parameters on top of currentCfg so applying
- * a saved custom preset can never inject invalid or out-of-range values into BotConfig.
+ * a saved custom preset can never inject invalid or out-of-range values into BotConfig,
+ * while accepting Spanish comma or English dot floats and preserving all 50+ strategy/booster fields.
  */
 export function sanitizeCustomPresetSettings(
   currentCfg: BotConfig,
@@ -208,18 +500,25 @@ export function sanitizeCustomPresetSettings(
   const num = (k: keyof BotConfig, fallback: number): number => {
     const v = rawSettings[k];
     if (v === undefined || v === null || v === "") return fallback;
-    const parsed = Number(v);
-    return Number.isFinite(parsed) ? parsed : fallback;
+    const p = parseStrictFloat(v, { decimals: 4 });
+    return p.ok ? p.value : fallback;
+  };
+  const flag = (k: keyof BotConfig, fallback: number): number => {
+    const v = rawSettings[k];
+    if (v === undefined || v === null || v === "") return fallback ? 1 : 0;
+    if (typeof v === "boolean") return v ? 1 : 0;
+    const p = parseStrictFloat(v, { decimals: 0 });
+    return (p.ok ? p.value : Number(v)) ? 1 : 0;
   };
 
-  const rsiOs = clamp(num("rsi_oversold", currentCfg.rsi_oversold), 5, 49);
-  const rsiOb = clamp(num("rsi_overbought", currentCfg.rsi_overbought), Math.max(51, rsiOs + 2), 95);
+  const rsiOs = roundCleanFloat(clamp(num("rsi_oversold", currentCfg.rsi_oversold), 5, 49), 2);
+  const rsiOb = roundCleanFloat(clamp(num("rsi_overbought", currentCfg.rsi_overbought), Math.max(51, rsiOs + 2), 95), 2);
   const minPx = Math.trunc(clamp(num("min_price_cents", currentCfg.min_price_cents), 1, 98));
   const maxPx = Math.trunc(clamp(num("max_price_cents", currentCfg.max_price_cents), minPx + 1, 99));
-  const minMin = clamp(num("min_minutes_left", currentCfg.min_minutes_left), 0, 14.5);
-  const maxMin = clamp(num("max_minutes_left", currentCfg.max_minutes_left), Math.min(15, minMin + 0.5), 15);
-  const minAtr = clamp(num("min_atr_pct", currentCfg.min_atr_pct), 0.005, 2.0);
-  const rawMaxAtr = clamp(num("max_atr_pct", currentCfg.max_atr_pct), 0, 5.0);
+  const minMin = roundCleanFloat(clamp(num("min_minutes_left", currentCfg.min_minutes_left), 0, 14.5), 2);
+  const maxMin = roundCleanFloat(clamp(num("max_minutes_left", currentCfg.max_minutes_left), Math.min(15, minMin + 0.5), 15), 2);
+  const minAtr = roundCleanFloat(clamp(num("min_atr_pct", currentCfg.min_atr_pct), 0.005, 2.0), 4);
+  const rawMaxAtr = roundCleanFloat(clamp(num("max_atr_pct", currentCfg.max_atr_pct), 0, 5.0), 4);
   const maxAtr = rawMaxAtr > 0 && rawMaxAtr < minAtr ? minAtr : rawMaxAtr;
 
   merged.rsi_oversold = rsiOs;
@@ -231,30 +530,31 @@ export function sanitizeCustomPresetSettings(
   merged.contracts_per_trade = Math.trunc(
     clamp(num("contracts_per_trade", currentCfg.contracts_per_trade), 1, HARD_MAX_CONTRACTS_PER_ORDER)
   );
-  merged.max_daily_spend_usd = Math.max(0, num("max_daily_spend_usd", currentCfg.max_daily_spend_usd));
+  merged.max_daily_spend_usd = roundCleanFloat(clamp(num("max_daily_spend_usd", currentCfg.max_daily_spend_usd), 0, 1_000_000), 2);
   merged.max_trades_per_market = Math.trunc(clamp(num("max_trades_per_market", currentCfg.max_trades_per_market), 1, 10));
   merged.max_daily_trades_per_series = Math.trunc(
     clamp(num("max_daily_trades_per_series", currentCfg.max_daily_trades_per_series ?? 18), 1, 200)
   );
-  merged.dynamic_trades_by_volatility = num("dynamic_trades_by_volatility", currentCfg.dynamic_trades_by_volatility ?? 1) ? 1 : 0;
+  merged.dynamic_trades_by_volatility = flag("dynamic_trades_by_volatility", currentCfg.dynamic_trades_by_volatility ?? 1);
   merged.poll_interval_sec = Math.trunc(clamp(num("poll_interval_sec", currentCfg.poll_interval_sec), 1, 300));
   merged.tp_cents = Math.trunc(clamp(num("tp_cents", currentCfg.tp_cents), 0, 90));
   merged.sl_cents = Math.trunc(clamp(num("sl_cents", currentCfg.sl_cents), 0, 90));
-  merged.min_edge_cents = clamp(num("min_edge_cents", currentCfg.min_edge_cents), 1, 40);
+  merged.min_edge_cents = roundCleanFloat(clamp(num("min_edge_cents", currentCfg.min_edge_cents), 1, 40), 2);
   merged.max_spread_cents = Math.trunc(clamp(num("max_spread_cents", currentCfg.max_spread_cents), 1, 30));
-  merged.use_kelly = num("use_kelly", currentCfg.use_kelly) ? 1 : 0;
-  merged.kelly_fraction = clamp(num("kelly_fraction", currentCfg.kelly_fraction), 0.05, 0.5);
+  merged.use_kelly = flag("use_kelly", currentCfg.use_kelly);
+  merged.kelly_fraction = roundCleanFloat(clamp(num("kelly_fraction", currentCfg.kelly_fraction), 0.05, 0.5), 3);
   merged.min_atr_pct = minAtr;
   merged.max_atr_pct = maxAtr;
-  merged.max_daily_loss_usd = Math.max(0, num("max_daily_loss_usd", currentCfg.max_daily_loss_usd));
-  merged.max_daily_profit_usd = Math.max(0, num("max_daily_profit_usd", currentCfg.max_daily_profit_usd));
+  merged.max_daily_loss_usd = roundCleanFloat(clamp(num("max_daily_loss_usd", currentCfg.max_daily_loss_usd), 0, 1_000_000), 2);
+  merged.max_daily_profit_usd = roundCleanFloat(clamp(num("max_daily_profit_usd", currentCfg.max_daily_profit_usd), 0, 1_000_000), 2);
   merged.reentry_cooldown_sec = Math.trunc(clamp(num("reentry_cooldown_sec", currentCfg.reentry_cooldown_sec), 0, 900));
-  merged.maker_entry = num("maker_entry", currentCfg.maker_entry) ? 1 : 0;
+  merged.maker_entry = flag("maker_entry", currentCfg.maker_entry);
   merged.maker_timeout_sec = Math.trunc(clamp(num("maker_timeout_sec", currentCfg.maker_timeout_sec), 4, 30));
   merged.trade_start_hour = Math.trunc(clamp(num("trade_start_hour", currentCfg.trade_start_hour), 0, 23));
   merged.trade_end_hour = Math.trunc(clamp(num("trade_end_hour", currentCfg.trade_end_hour), 0, 23));
-  merged.auto_schedule_start = num("auto_schedule_start", currentCfg.auto_schedule_start ?? 1) ? 1 : 0;
-  merged.multi_series_scan = num("multi_series_scan", currentCfg.multi_series_scan ?? 0) ? 1 : 0;
+  merged.auto_schedule_start = flag("auto_schedule_start", currentCfg.auto_schedule_start ?? 1);
+  merged.auto_select_profile = flag("auto_select_profile", currentCfg.auto_select_profile ?? 0);
+  merged.multi_series_scan = flag("multi_series_scan", currentCfg.multi_series_scan ?? 0);
   if (rawSettings.enabled_series !== undefined) {
     merged.enabled_series = normalizeEnabledSeries(rawSettings.enabled_series, currentCfg.series_ticker);
   } else if (Array.isArray(currentCfg.enabled_series)) {
@@ -263,21 +563,43 @@ export function sanitizeCustomPresetSettings(
   merged.max_total_open_positions = Math.trunc(
     clamp(num("max_total_open_positions", currentCfg.max_total_open_positions ?? 6), 1, HARD_MAX_SIMULTANEOUS_POSITIONS)
   );
-  merged.ai_min_confidence = Math.trunc(clamp(num("ai_min_confidence", currentCfg.ai_min_confidence), 40, 95));
-  merged.order_size_pct = Number(clamp(num("order_size_pct", currentCfg.order_size_pct ?? 4), 0.25, 50).toFixed(2));
-  merged.order_size_usd = Number(clamp(num("order_size_usd", currentCfg.order_size_usd ?? 100), 1, HARD_MAX_ORDER_USD).toFixed(2));
-  merged.max_order_usd = Number(clamp(num("max_order_usd", currentCfg.max_order_usd ?? HARD_MAX_ORDER_USD), 1, HARD_MAX_ORDER_USD).toFixed(2));
+  merged.ai_min_confidence = roundCleanFloat(clamp(num("ai_min_confidence", currentCfg.ai_min_confidence), 40, 95), 1);
+  merged.order_size_pct = roundCleanFloat(clamp(num("order_size_pct", currentCfg.order_size_pct ?? 4), 0.25, 50), 2);
+  merged.order_size_usd = roundCleanFloat(clamp(num("order_size_usd", currentCfg.order_size_usd ?? 100), 1, HARD_MAX_ORDER_USD), 2);
+  merged.max_order_usd = roundCleanFloat(clamp(num("max_order_usd", currentCfg.max_order_usd ?? HARD_MAX_ORDER_USD), 1, HARD_MAX_ORDER_USD), 2);
   merged.max_book_impact_cents = Math.trunc(clamp(num("max_book_impact_cents", currentCfg.max_book_impact_cents ?? 1), 0, 5));
-  merged.midround_gamma_shield_enabled = num("midround_gamma_shield_enabled", currentCfg.midround_gamma_shield_enabled ?? 1) ? 1 : 0;
-  merged.midround_min_minutes = Number(clamp(num("midround_min_minutes", currentCfg.midround_min_minutes ?? 5.5), 2.0, 12.0).toFixed(2));
-  merged.midround_min_strike_atr = Number(clamp(num("midround_min_strike_atr", currentCfg.midround_min_strike_atr ?? 0.35), 0.05, 2.5).toFixed(2));
-  merged.copilot_endgame_only = num("copilot_endgame_only", currentCfg.copilot_endgame_only ?? 0) ? 1 : 0;
-  merged.auto_scale_daily_locks = num("auto_scale_daily_locks", currentCfg.auto_scale_daily_locks ?? 0) ? 1 : 0;
-  merged.pre_endgame_discount_enabled = num("pre_endgame_discount_enabled", currentCfg.pre_endgame_discount_enabled ?? 1) ? 1 : 0;
-  merged.winner_endgame_addons_enabled = num("winner_endgame_addons_enabled", currentCfg.winner_endgame_addons_enabled ?? 1) ? 1 : 0;
-  merged.elastic_tp_enabled = num("elastic_tp_enabled", currentCfg.elastic_tp_enabled ?? 1) ? 1 : 0;
-  merged.endgame_maker_snipe_enabled = num("endgame_maker_snipe_enabled", currentCfg.endgame_maker_snipe_enabled ?? 1) ? 1 : 0;
+  merged.strike_shield_enabled = flag("strike_shield_enabled", currentCfg.strike_shield_enabled ?? 1);
+  merged.auto_endgame_harvest = flag("auto_endgame_harvest", currentCfg.auto_endgame_harvest ?? 1);
+  merged.endgame_size_mult = roundCleanFloat(clamp(num("endgame_size_mult", currentCfg.endgame_size_mult ?? 1.5), 0.5, 4.0), 2);
+  merged.scale_out_50_enabled = flag("scale_out_50_enabled", currentCfg.scale_out_50_enabled ?? 1);
+  merged.trailing_equity_lock_enabled = flag("trailing_equity_lock_enabled", currentCfg.trailing_equity_lock_enabled ?? 1);
+  merged.trailing_lock_activate_usd = roundCleanFloat(
+    clamp(num("trailing_lock_activate_usd", currentCfg.trailing_lock_activate_usd ?? 25), 0, 50_000),
+    2
+  );
+  merged.trailing_lock_keep_pct = roundCleanFloat(
+    clamp(num("trailing_lock_keep_pct", currentCfg.trailing_lock_keep_pct ?? 65), 20, 95),
+    1
+  );
+  merged.macro_news_pause_enabled = flag("macro_news_pause_enabled", currentCfg.macro_news_pause_enabled ?? 1);
+  merged.smart_maker_first_enabled = flag("smart_maker_first_enabled", currentCfg.smart_maker_first_enabled ?? 1);
+  merged.btc_lead_lag_enabled = flag("btc_lead_lag_enabled", currentCfg.btc_lead_lag_enabled ?? 1);
+  merged.theta_cliff_stop_enabled = flag("theta_cliff_stop_enabled", currentCfg.theta_cliff_stop_enabled ?? 1);
+  merged.streak_accelerator_enabled = flag("streak_accelerator_enabled", currentCfg.streak_accelerator_enabled ?? 1);
+  merged.runner_smart_harvest_enabled = flag("runner_smart_harvest_enabled", currentCfg.runner_smart_harvest_enabled ?? 1);
+  merged.midround_gamma_shield_enabled = flag("midround_gamma_shield_enabled", currentCfg.midround_gamma_shield_enabled ?? 1);
+  merged.midround_min_minutes = roundCleanFloat(clamp(num("midround_min_minutes", currentCfg.midround_min_minutes ?? 5.5), 2.0, 12.0), 2);
+  merged.midround_min_strike_atr = roundCleanFloat(clamp(num("midround_min_strike_atr", currentCfg.midround_min_strike_atr ?? 0.35), 0.05, 2.5), 3);
+  merged.copilot_endgame_only = flag("copilot_endgame_only", currentCfg.copilot_endgame_only ?? 0);
+  merged.auto_scale_daily_locks = flag("auto_scale_daily_locks", currentCfg.auto_scale_daily_locks ?? 0);
+  merged.pre_endgame_discount_enabled = flag("pre_endgame_discount_enabled", currentCfg.pre_endgame_discount_enabled ?? 1);
+  merged.winner_endgame_addons_enabled = flag("winner_endgame_addons_enabled", currentCfg.winner_endgame_addons_enabled ?? 1);
+  merged.elastic_tp_enabled = flag("elastic_tp_enabled", currentCfg.elastic_tp_enabled ?? 1);
+  merged.endgame_maker_snipe_enabled = flag("endgame_maker_snipe_enabled", currentCfg.endgame_maker_snipe_enabled ?? 1);
 
+  if (rawSettings.manual_pos_sl_mode && VALID_MANUAL_POS_SL_MODES.has(String(rawSettings.manual_pos_sl_mode))) {
+    merged.manual_pos_sl_mode = String(rawSettings.manual_pos_sl_mode) as BotConfig["manual_pos_sl_mode"];
+  }
   if (rawSettings.sizing_mode && VALID_SIZING_MODES.has(String(rawSettings.sizing_mode) as SizingMode)) {
     merged.sizing_mode = String(rawSettings.sizing_mode) as SizingMode;
   }
@@ -300,7 +622,7 @@ export function sanitizeCustomPresetSettings(
     merged.side = rawSettings.side;
   }
 
-  // Never allow named strategy presets to capture or overwrite API keys, environment mode, or user identity
+  // Never allow named strategy presets to capture or overwrite API keys, environment mode, alerts, or user identity
   delete merged.user_id;
   delete merged.mode;
   delete merged.api_key_id;
@@ -310,6 +632,8 @@ export function sanitizeCustomPresetSettings(
   delete merged.live_api_key_id;
   delete merged.live_private_key_pem;
   delete merged.ntfy_topic;
+  delete merged.telegram_bot_token;
+  delete merged.telegram_chat_id;
 
   return merged;
 }

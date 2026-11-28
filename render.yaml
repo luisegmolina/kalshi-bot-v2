@@ -15,8 +15,14 @@ services:
         value: production
       - key: RENDER_DISK_PATH
         value: /var/data
+      - key: BOT_TIMEZONE
+        value: America/Chicago
       - key: GEMINI_API_KEY
         sync: false
+      - key: GEMINI_MODEL
+        value: gemini-4-hydrogen
+      - key: GEMINI_FALLBACK_MODEL
+        value: gemini-3.1-flash-lite
       - key: ADMIN_USER
         value: admin
       - key: ADMIN_PASS
@@ -25,5 +31,7 @@ services:
         generateValue: true
       - key: ENCRYPTION_KEY
         generateValue: true
+      - key: FREE_TRIAL_DAYS
+        value: "7"
       - key: ALLOW_LIVE_TRADING
         value: "0"

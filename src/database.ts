@@ -1167,6 +1167,8 @@ function hydrateStoredDualCredentialSlots(cfg: BotConfig): BotConfig {
 
   if (demoPemEnc && !demoPemEnc.startsWith("enc::")) demoPemEnc = encryptSecret(demoPemEnc);
   if (livePemEnc && !livePemEnc.startsWith("enc::")) livePemEnc = encryptSecret(livePemEnc);
+  let tgTokenEnc = String(cfg.telegram_bot_token || "").trim();
+  if (tgTokenEnc && !tgTokenEnc.startsWith("enc::")) tgTokenEnc = encryptSecret(tgTokenEnc);
 
   const activeId = mode === "live" ? liveId : demoId;
   const activePemEnc = mode === "live" ? livePemEnc : demoPemEnc;
@@ -1181,6 +1183,7 @@ function hydrateStoredDualCredentialSlots(cfg: BotConfig): BotConfig {
     live_private_key_pem: livePemEnc,
     api_key_id: activeId,
     private_key_pem: activePemEnc,
+    telegram_bot_token: tgTokenEnc,
   };
 }
 
@@ -1199,12 +1202,14 @@ export function getConfig(userId = 1): BotConfig {
     stored.live_api_key_id !== normalized.live_api_key_id ||
     stored.live_private_key_pem !== normalized.live_private_key_pem ||
     stored.api_key_id !== normalized.api_key_id ||
-    stored.private_key_pem !== normalized.private_key_pem
+    stored.private_key_pem !== normalized.private_key_pem ||
+    stored.telegram_bot_token !== normalized.telegram_bot_token
   ) {
     configsMap.set(uid, normalized);
   }
   const demoPem = decryptSecret(String(normalized.demo_private_key_pem || ""));
   const livePem = decryptSecret(String(normalized.live_private_key_pem || ""));
+  const tgTokenPlain = decryptSecret(String(normalized.telegram_bot_token || ""));
   const activeMode: "demo" | "live" = normalized.mode === "live" ? "live" : "demo";
   const activeKeyId = activeMode === "live" ? normalized.live_api_key_id : normalized.demo_api_key_id;
   const activePem = activeMode === "live" ? livePem : demoPem;
@@ -1222,6 +1227,7 @@ export function getConfig(userId = 1): BotConfig {
     live_private_key_pem: livePem,
     api_key_id: activeKeyId,
     private_key_pem: activePem,
+    telegram_bot_token: tgTokenPlain,
   };
 }
 
@@ -1251,6 +1257,35 @@ export function getCredentialsSummary(userOrCfg: number | BotConfig = 1): DualCr
 export interface SaveConfigOptions {
   clearDemoKeys?: boolean;
   clearLiveKeys?: boolean;
+  clearTelegramToken?: boolean;
+}
+
+let persistScheduleCount = 0;
+
+export function getPersistScheduleCount(): number {
+  return persistScheduleCount;
+}
+
+function areConfigsEquivalent(a: BotConfig | undefined, b: BotConfig): boolean {
+  if (!a) return false;
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  for (const k of keys) {
+    const va = (a as any)[k];
+    const vb = (b as any)[k];
+    if (Array.isArray(va) || Array.isArray(vb)) {
+      if (!Array.isArray(va) || !Array.isArray(vb) || va.length !== vb.length) return false;
+      for (let i = 0; i < va.length; i++) {
+        if (va[i] !== vb[i]) return false;
+      }
+      continue;
+    }
+    if (va && typeof va === "object" && vb && typeof vb === "object") {
+      if (JSON.stringify(va) !== JSON.stringify(vb)) return false;
+      continue;
+    }
+    if (va !== vb) return false;
+  }
+  return true;
 }
 
 export function saveConfig(
@@ -1259,7 +1294,8 @@ export function saveConfig(
   options?: SaveConfigOptions
 ): void {
   const uid = Number(userId);
-  const rawExisting = configsMap.get(uid) || { user_id: uid, ...DEFAULT_CONFIG };
+  const hadStoredBefore = configsMap.get(uid);
+  const rawExisting = hadStoredBefore || { user_id: uid, ...DEFAULT_CONFIG };
   const existing = hydrateStoredDualCredentialSlots(rawExisting);
   const allowed = new Set(Object.keys(DEFAULT_CONFIG));
   const next: BotConfig = { ...existing, user_id: uid };
@@ -1278,7 +1314,8 @@ export function saveConfig(
       k === "demo_api_key_id" ||
       k === "demo_private_key_pem" ||
       k === "live_api_key_id" ||
-      k === "live_private_key_pem"
+      k === "live_private_key_pem" ||
+      k === "telegram_bot_token"
     ) {
       continue;
     }
@@ -1289,6 +1326,23 @@ export function saveConfig(
       next.enabled_series = normalizeEnabledSeries(v, fb);
     } else {
       (next as any)[k] = v;
+    }
+  }
+
+  // Encrypt Telegram bot token at rest with AES-256-GCM (preserving existing cipher when plaintext is unchanged)
+  if (options?.clearTelegramToken) {
+    next.telegram_bot_token = "";
+  } else if (updates.telegram_bot_token !== undefined) {
+    const trimmedTg = String(updates.telegram_bot_token).trim();
+    if (!trimmedTg) {
+      next.telegram_bot_token = "";
+    } else if (trimmedTg !== "********" && trimmedTg !== "[ENCRYPTED]") {
+      const curTgPlain = decryptSecret(String(existing.telegram_bot_token || ""));
+      if (trimmedTg === curTgPlain && existing.telegram_bot_token?.startsWith("enc::")) {
+        next.telegram_bot_token = existing.telegram_bot_token;
+      } else {
+        next.telegram_bot_token = trimmedTg.startsWith("enc::") ? trimmedTg : encryptSecret(trimmedTg);
+      }
     }
   }
 
@@ -1303,7 +1357,13 @@ export function saveConfig(
     }
     if (updates.demo_private_key_pem !== undefined) {
       const trimmedDemoPem = String(updates.demo_private_key_pem).trim();
-      if (trimmedDemoPem) next.demo_private_key_pem = encryptSecret(trimmedDemoPem);
+      if (trimmedDemoPem && trimmedDemoPem !== "[ENCRYPTED]") {
+        const curDemoPlain = decryptSecret(String(existing.demo_private_key_pem || ""));
+        next.demo_private_key_pem =
+          trimmedDemoPem === curDemoPlain && existing.demo_private_key_pem?.startsWith("enc::")
+            ? existing.demo_private_key_pem
+            : encryptSecret(trimmedDemoPem);
+      }
     }
   }
 
@@ -1318,7 +1378,13 @@ export function saveConfig(
     }
     if (updates.live_private_key_pem !== undefined) {
       const trimmedLivePem = String(updates.live_private_key_pem).trim();
-      if (trimmedLivePem) next.live_private_key_pem = encryptSecret(trimmedLivePem);
+      if (trimmedLivePem && trimmedLivePem !== "[ENCRYPTED]") {
+        const curLivePlain = decryptSecret(String(existing.live_private_key_pem || ""));
+        next.live_private_key_pem =
+          trimmedLivePem === curLivePlain && existing.live_private_key_pem?.startsWith("enc::")
+            ? existing.live_private_key_pem
+            : encryptSecret(trimmedLivePem);
+      }
     }
   }
 
@@ -1342,10 +1408,22 @@ export function saveConfig(
     if (!echoedFromPreviousMode) {
       if (next.mode === "live") {
         if (legacyId) next.live_api_key_id = legacyId;
-        if (legacyPem) next.live_private_key_pem = encryptSecret(legacyPem);
+        if (legacyPem && legacyPem !== "[ENCRYPTED]") {
+          const curPlain = decryptSecret(String(existing.live_private_key_pem || ""));
+          next.live_private_key_pem =
+            legacyPem === curPlain && existing.live_private_key_pem?.startsWith("enc::")
+              ? existing.live_private_key_pem
+              : encryptSecret(legacyPem);
+        }
       } else {
         if (legacyId) next.demo_api_key_id = legacyId;
-        if (legacyPem) next.demo_private_key_pem = encryptSecret(legacyPem);
+        if (legacyPem && legacyPem !== "[ENCRYPTED]") {
+          const curPlain = decryptSecret(String(existing.demo_private_key_pem || ""));
+          next.demo_private_key_pem =
+            legacyPem === curPlain && existing.demo_private_key_pem?.startsWith("enc::")
+              ? existing.demo_private_key_pem
+              : encryptSecret(legacyPem);
+        }
       }
     }
   }
@@ -1359,7 +1437,12 @@ export function saveConfig(
     next.private_key_pem = next.demo_private_key_pem;
   }
 
+  // Dirty-check: skip redundant synchronous fsync write if stored config already matches `next`
+  if (hadStoredBefore && areConfigsEquivalent(hadStoredBefore, next)) {
+    return;
+  }
   configsMap.set(uid, next);
+  persistScheduleCount++;
   schedulePersist(true, true);
 }
 
@@ -1689,6 +1772,10 @@ export function recordTrade(params: {
     pnl_usd: Number(Number(params.pnl_usd || 0).toFixed(4)),
   };
   tradesList.push(row);
+  if (tradesList.length > 5000) {
+    tradesList.splice(0, tradesList.length - 4750);
+  }
+  persistScheduleCount++;
   schedulePersist(true);
   if (!params.silent) {
     sendPhoneNotification(
@@ -2243,15 +2330,16 @@ export function savePosition(
   } = {}
 ): void {
   const uid = Number(opts.user_id ?? 1);
-  const prev = positionsMap.get(posKey(uid, mode, ticker));
-  positionsMap.set(posKey(uid, mode, ticker), {
+  const key = posKey(uid, mode, ticker);
+  const prev = positionsMap.get(key);
+  const nextPos = {
     user_id: uid,
     mode,
     ticker,
     side,
     entry_cents: Math.trunc(entryCents),
     contracts: Math.trunc(contracts),
-    updated_at: new Date().toISOString(),
+    updated_at: prev?.updated_at || new Date().toISOString(),
     tp_order_id: opts.tp_order_id || "",
     tp_price: opts.tp_price || 0,
     tp_cents: opts.tp_cents !== undefined ? Math.trunc(opts.tp_cents) : prev?.tp_cents,
@@ -2288,13 +2376,21 @@ export function savePosition(
       : prev?._elastic_tp_expanded
       ? { _elastic_tp_expanded: true }
       : {}),
-  });
+  };
+  if (prev && JSON.stringify(prev) === JSON.stringify(nextPos)) {
+    return;
+  }
+  nextPos.updated_at = new Date().toISOString();
+  positionsMap.set(key, nextPos);
+  persistScheduleCount++;
   schedulePersist(true);
 }
 
 export function deletePosition(mode: string, ticker: string, userId = 1): void {
-  positionsMap.delete(posKey(Number(userId), mode, ticker));
-  schedulePersist(true);
+  if (positionsMap.delete(posKey(Number(userId), mode, ticker))) {
+    persistScheduleCount++;
+    schedulePersist(true);
+  }
 }
 
 export function clearLogs(userId = 1): void {
@@ -2746,6 +2842,8 @@ const PRESET_SAFE_KEYS: ReadonlyArray<keyof BotConfig> = [
   "contracts_per_trade",
   "max_daily_spend_usd",
   "max_trades_per_market",
+  "max_daily_trades_per_series",
+  "dynamic_trades_by_volatility",
   "poll_interval_sec",
   "tp_cents",
   "sl_cents",
@@ -2763,6 +2861,7 @@ const PRESET_SAFE_KEYS: ReadonlyArray<keyof BotConfig> = [
   "trade_start_hour",
   "trade_end_hour",
   "auto_schedule_start",
+  "auto_select_profile",
   "multi_series_scan",
   "enabled_series",
   "max_total_open_positions",
@@ -2773,6 +2872,29 @@ const PRESET_SAFE_KEYS: ReadonlyArray<keyof BotConfig> = [
   "max_order_usd",
   "liquidity_guard_mode",
   "max_book_impact_cents",
+  "manual_pos_sl_mode",
+  "strike_shield_enabled",
+  "auto_endgame_harvest",
+  "endgame_size_mult",
+  "scale_out_50_enabled",
+  "trailing_equity_lock_enabled",
+  "trailing_lock_activate_usd",
+  "trailing_lock_keep_pct",
+  "macro_news_pause_enabled",
+  "smart_maker_first_enabled",
+  "btc_lead_lag_enabled",
+  "theta_cliff_stop_enabled",
+  "streak_accelerator_enabled",
+  "runner_smart_harvest_enabled",
+  "midround_gamma_shield_enabled",
+  "midround_min_minutes",
+  "midround_min_strike_atr",
+  "copilot_endgame_only",
+  "auto_scale_daily_locks",
+  "pre_endgame_discount_enabled",
+  "winner_endgame_addons_enabled",
+  "elastic_tp_enabled",
+  "endgame_maker_snipe_enabled",
 ];
 
 function sanitizePresetSettings(input: Partial<BotConfig>): Partial<BotConfig> {
