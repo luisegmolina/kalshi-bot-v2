@@ -132,6 +132,34 @@ test("Bot never stops itself when LIVE mode is locked by ALLOW_LIVE_TRADING (hol
   }
 });
 
+test("Bot stops persistently when its background run loop rejects unexpectedly", async () => {
+  resetInMemoryDbForTest();
+  botManager.resetForTest();
+  initDb();
+
+  const user = createUser("runloop-error@example.com", "StrongPass123!", "user", "monthly", 30);
+  assert.ok(user);
+  saveConfig({ mode: "demo", api_key_id: "demo-key-2", private_key_pem: privateKey }, user.id);
+  const bot = botManager.getBot(user.id);
+  const originalRunLoop = (bot as any).runLoop;
+
+  try {
+    (bot as any).runLoop = async () => {
+      throw new Error("simulated loop failure");
+    };
+    bot.start(true);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    assert.equal(bot.running, false);
+    assert.equal(getConfig(user.id).auto_running, 0);
+    assert.equal(getConfig(user.id).stopped_by_user, 1);
+  } finally {
+    (bot as any).runLoop = originalRunLoop;
+    botManager.resetForTest();
+    resetInMemoryDbForTest();
+  }
+});
+
 test("Per-series 2-SL pause isolates only the affected 15m series for 15 minutes and supports manual resume", () => {
   try {
     resetInMemoryDbForTest();

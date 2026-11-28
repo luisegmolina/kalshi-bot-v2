@@ -8,6 +8,7 @@ import {
   extractOrderFill,
   formatKalshiErrorMessage,
 } from "./kalshiClient.js";
+import { resolveKalshiApiBaseUrl, resolveKalshiWsUrl } from "./kalshiEndpoints.js";
 
 const { privateKey } = crypto.generateKeyPairSync("rsa", {
   modulusLength: 2048,
@@ -115,6 +116,56 @@ describe("Kalshi V2 pure order helpers", () => {
 });
 
 describe("KalshiClient ultra-fast V2 endpoints", () => {
+  it("uses configured HTTPS/WSS endpoints and rejects insecure endpoint overrides", () => {
+    const previous = {
+      liveBase: process.env.KALSHI_LIVE_BASE_URL,
+      demoWs: process.env.KALSHI_DEMO_WS_URL,
+    };
+    try {
+      process.env.KALSHI_LIVE_BASE_URL = "https://api.example.test";
+      process.env.KALSHI_DEMO_WS_URL = "wss://stream.example.test/trade-api/ws/v2";
+      assert.equal(resolveKalshiApiBaseUrl("live"), "https://api.example.test");
+      assert.equal(resolveKalshiWsUrl("demo"), "wss://stream.example.test/trade-api/ws/v2");
+      assert.equal(new KalshiClient("test-key", privateKey, "live").baseUrl, "https://api.example.test");
+
+      process.env.KALSHI_LIVE_BASE_URL = "http://api.example.test";
+      assert.throws(() => resolveKalshiApiBaseUrl("live"), /HTTPS origin/);
+      process.env.KALSHI_DEMO_WS_URL = "ws://stream.example.test/trade-api/ws/v2";
+      assert.throws(() => resolveKalshiWsUrl("demo"), /WSS URL/);
+    } finally {
+      if (previous.liveBase === undefined) delete process.env.KALSHI_LIVE_BASE_URL;
+      else process.env.KALSHI_LIVE_BASE_URL = previous.liveBase;
+      if (previous.demoWs === undefined) delete process.env.KALSHI_DEMO_WS_URL;
+      else process.env.KALSHI_DEMO_WS_URL = previous.demoWs;
+    }
+  });
+
+  it("applies the request timeout until the response body has been consumed", async () => {
+    let sawAbort = false;
+    globalThis.fetch = (async (_url: any, init: any) => ({
+      status: 200,
+      text: () =>
+        new Promise((resolve, reject) => {
+          init.signal.addEventListener(
+            "abort",
+            () => {
+              sawAbort = true;
+              reject(new Error("response body aborted"));
+            },
+            { once: true }
+          );
+          setTimeout(() => resolve("{}"), 40);
+        }),
+    })) as any;
+
+    const client = new KalshiClient("test-key", privateKey, "demo");
+    await assert.rejects(
+      client.request("GET", "/trade-api/v2/test", undefined, { timeoutMs: 5, maxRetries: 0 }),
+      /response body aborted/
+    );
+    assert.equal(sawAbort, true);
+  });
+
   it("placeOrderFast sends IOC/Limit orders to /portfolio/events/orders with slippage and reduce_only", async () => {
     const calls: Array<{ url: string; method: string; body: any }> = [];
     globalThis.fetch = (async (url: any, init: any) => {

@@ -1,124 +1,114 @@
-========================================================================
-KALSHI AUTO-TRADING BOT v2 (ANALISIS DE VELAS + DECISION UP/DOWN)
-GUIA COMPLETA DE INSTALACION Y CONFIGURACION EN UBUNTU
-========================================================================
+KALSHI QUANT PRO - INSTALACION EN UBUNTU
+========================================
 
-1. QUE HACE ESTA VERSION v2
+ARQUITECTURA ACTUAL
+-------------------
+Esta version usa Node.js >=22, TypeScript, Express, Nunjucks y un estado
+persistente JSON cifrado. No requiere Python, uvicorn ni SQLite.
+
+REQUISITOS
+----------
+- Ubuntu actualizado.
+- Node.js 22 o superior y npm.
+- Credenciales de administrador seguras.
+- Para conservar estado entre reinicios: volumen persistente con permisos
+  restringidos y respaldo de kalshi-state.json.
+
+INSTALACION Y COMPILACION
+-------------------------
+1. Clona el repositorio y entra al directorio:
+     git clone https://github.com/luisegmolina/kalshi-bot-v2.git
+     cd kalshi-bot-v2
+
+2. Instala exactamente las dependencias del lockfile y compila:
+     npm ci
+     npm run build
+
+3. Configura las variables de entorno antes de iniciar. Como minimo en
+   produccion:
+     NODE_ENV=production
+     PORT=3000
+     ADMIN_USER=admin
+     ADMIN_PASS=<clave unica de al menos 8 caracteres>
+     SECRET_KEY=<secreto aleatorio de al menos 32 bytes>
+     ENCRYPTION_KEY=<secreto aleatorio de al menos 32 bytes>
+     ALLOW_LIVE_TRADING=0
+     RENDER_DISK_PATH=/ruta/al/volumen-persistente
+
+   No guardes estas variables en Git. Puedes definirlas en el gestor de
+   secretos del servicio o en un archivo .env local excluido por .gitignore.
+   No publiques el puerto sin HTTPS y un proxy correctamente configurado.
+
+4. Inicia el servidor compilado:
+     npm start
+
+   Para desarrollo local, define ADMIN_USER y ADMIN_PASS y usa:
+     npm run dev
+
+PERSISTENCIA Y SECRETOS
+-----------------------
+- El archivo de estado se guarda en
+  $RENDER_DISK_PATH/kalshi-state.json. Si no se define RENDER_DISK_PATH ni
+  DATA_DIR, se usa ./data/kalshi-state.json.
+- El archivo contiene los datos de usuarios, operaciones, posiciones y
+  configuracion. PEMs, secreto TOTP y token Telegram se cifran con AES-256-GCM.
+- En produccion, conserva ENCRYPTION_KEY de forma independiente y segura. Si se
+  pierde, los secretos cifrados no se pueden recuperar.
+- Realiza backups consistentes del archivo y valida periodicamente su
+  restauracion. El backup .bak no reemplaza una copia fuera del servidor.
+- Para desarrollo sin ENCRYPTION_KEY se genera una clave maestra local oculta
+  junto al archivo de estado. Conserva ambos archivos si necesitas restaurar.
+
+CONFIGURACION DE KALSHI
+----------------------
+- Los endpoints REST aceptan KALSHI_LIVE_BASE_URL y KALSHI_DEMO_BASE_URL.
+  Deben ser origenes HTTPS, sin usuario, ruta, query ni fragmento.
+- Los endpoints WebSocket aceptan KALSHI_LIVE_WS_URL y KALSHI_DEMO_WS_URL,
+  que deben usar WSS.
+- Los valores predeterminados estan en .env.example.
+- Comienza siempre en DEMO. El servidor bloquea trading LIVE salvo que
+  ALLOW_LIVE_TRADING=1 este habilitado expresamente.
+- El Kill Switch detiene el bot y cancela ordenes resting; no liquida por si
+  solo las posiciones ya ejecutadas.
+
+SERVICIO SYSTEMD (OPCIONAL)
 ---------------------------
-- Descarga velas reales de 1 minuto de BTC, ETH, SOL o XRP desde Coinbase
-  (con respaldo automatico en Binance). El precio spot compuesto consulta
-  Coinbase, Kraken, Bitstamp y Gemini cuando estan disponibles.
-- Calcula EMA 5, EMA 15, RSI (14), cambio de 3 min y cambio de 15 min.
-- Decide automaticamente entre UP (YES), DOWN (NO) o ESPERAR segun la
-  estrategia que elijas en el Panel Admin:
-    * auto_hybrid (Recomendado): Detecta picos sobrecomprados/sobrevendidos
-      para cazar reversiones y, si no hay extremos, sigue tendencias claras.
-    * auto_trend: Solo entra a favor del momentum (EMA5 vs EMA15).
-    * auto_reversion: Solo entra contra picos verticales (RSI extremo).
-    * manual: Fija un lado manualmente (YES o NO).
-- Respeta rango de precio, ventana de tiempo, spread, limite diario y Kill Switch.
-- Las posiciones abiertas gestionadas por el bot se guardan en SQLite para
-  recuperarlas tras reiniciar el proceso. El Kill Switch cancela ordenes
-  pendientes, pero NO liquida posiciones ya ejecutadas.
-- El modelo probabilistico solo habilita operaciones si puede identificar
-  el strike y si YES significa inequívocamente above o below.
-- Kelly=0 bloquea la entrada; no se sustituye por el tamaño fijo.
+Crea /etc/systemd/system/kalshi-quant-pro.service y adapta rutas/usuario:
 
+  [Unit]
+  Description=Kalshi Quant Pro
+  After=network-online.target
+  Wants=network-online.target
 
-2. INSTALACION EN UBUNTU
-------------------------
-1) Actualiza el sistema e instala Python y unzip:
-   sudo apt update && sudo apt upgrade -y
-   sudo apt install -y python3 python3-venv python3-pip unzip
+  [Service]
+  Type=simple
+  User=kalshi
+  WorkingDirectory=/opt/kalshi-bot-v2
+  EnvironmentFile=/etc/kalshi-quant-pro.env
+  ExecStart=/usr/bin/npm start
+  Restart=on-failure
+  RestartSec=5
+  NoNewPrivileges=true
+  PrivateTmp=true
 
-2) Sube kalshi-bot-v2.zip a tu servidor y descomprimelo:
-   unzip kalshi-bot-v2.zip
-   cd kalshi-bot-v2
+  [Install]
+  WantedBy=multi-user.target
 
-3) Crea el entorno virtual e instala las librerias:
-   python3 -m venv venv
-   source venv/bin/activate
-   pip install -r requirements.txt
+Protege el archivo de entorno (por ejemplo, propietario root y modo 600), y
+asegura que el usuario del servicio tenga acceso al volumen persistente. Activa:
 
-4) Prueba manual rapida (credenciales obligatorias):
-   export ADMIN_USER="admin"
-   export ADMIN_PASS="UnaClaveLargaYUnica_2026!"
-   # ADMIN_PASS debe tener al menos 12 caracteres.
-   uvicorn app:app --host 127.0.0.1 --port 8000
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now kalshi-quant-pro
+  sudo systemctl status kalshi-quant-pro
 
-5) Acceso seguro al Panel Admin:
-   - Si estas en el mismo PC: abre http://127.0.0.1:8000
-   - Si estas en un VPS remoto, abre un tunel SSH desde tu PC:
-     ssh -L 8000:127.0.0.1:8000 usuario@IP_DE_TU_SERVIDOR
-     Luego abre http://localhost:8000 en tu navegador.
+SEGURIDAD
+---------
+- No habilites LIVE hasta completar pruebas en DEMO y revisar fills, comisiones,
+  cierres, reinicios y reconciliacion con la cuenta Kalshi.
+- Usa HTTPS, secretos fuertes y un administrador protegido; configura el proxy
+  de confianza segun la topologia real.
+- No compartas backups, archivos .env, claves privadas ni ENCRYPTION_KEY.
+- El modelo y las señales no garantizan rentabilidad. Mantén limites de riesgo
+  conservadores y supervisa el estado de ordenes y posiciones en Kalshi.
 
-
-3. DEJARLO CORRIENDO 24/7 CON SYSTEMD
--------------------------------------
-Crea el archivo de servicio:
-   sudo nano /etc/systemd/system/kalshi-bot.service
-
-Pega esto (cambia "ubuntu" por tu usuario real y cambia la clave):
-
-[Unit]
-Description=Kalshi Auto-Trading Bot v2
-After=network.target
-
-[Service]
-User=ubuntu
-WorkingDirectory=/home/ubuntu/kalshi-bot-v2
-Environment="ADMIN_USER=admin"
-Environment="ADMIN_PASS=TuClaveSegura2026!"
-ExecStart=/home/ubuntu/kalshi-bot-v2/venv/bin/uvicorn app:app --host 127.0.0.1 --port 8000
-Restart=always
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-
-Activa y arranca el servicio:
-   sudo systemctl daemon-reload
-   sudo systemctl enable --now kalshi-bot
-   sudo systemctl status kalshi-bot
-
-Para ver logs del sistema en vivo:
-   journalctl -u kalshi-bot -f
-
-
-4. CONFIGURACION RECOMENDADA PARA EMPEZAR (MODO DEMO)
------------------------------------------------------
-1) Modo de Operacion: Modo Prueba (Demo)
-2) Pega tu API Key ID y tu Clave Privada PEM del entorno Demo de Kalshi.
-3) Serie (Ticker): KXBTC15M (para BTC 15m) o KXETH15M (para ETH 15m).
-4) Motor de Estrategia: Auto - Hibrido (o Auto - Reversion si quieres
-   cazar cuotas baratas de 10c a 35c).
-5) Precio Min / Max Contrato:
-   - Para Reversion: Min 8c / Max 35c
-   - Para Hibrido o Tendencia: Min 15c / Max 65c
-6) Minutos Restantes: Min 3 / Max 12.
-7) Contratos / Trade: 5 o 10.
-8) Limite Diario ($): 25 o 50.
-9) Haz clic en "Guardar Configuracion" y luego en "Iniciar".
-10) Recarga el panel para ver la caja de "Analisis Tecnico en Vivo"
-    y confirmar que los indicadores y los logs funcionan sin errores.
-
-
-5) SEGURIDAD Y OPERACION (IMPORTANTE)
-------------------------------------
-- No uses el modo LIVE hasta validar la estrategia en DEMO y revisar fills,
-  comisiones y resultados fuera de muestra. Ningun indicador garantiza ganancias.
-- El arranque LIVE queda bloqueado por defecto. Solo despues de asumir ese
-  riesgo, habilitalo explicitamente con ALLOW_LIVE_TRADING=1 en el servicio.
-  La base de datos incluida conserva tu modo original; revisalo antes de arrancar.
-- Usa una clave ADMIN_PASS unica de 12+ caracteres y limita el panel a localhost
-  o a un tunel SSH / proxy HTTPS. No publiques el puerto HTTP directamente.
-- El PEM se guarda en la base SQLite local en texto plano. Protege el archivo
-  y el directorio con permisos restrictivos (por ejemplo chmod 600 kalshi_bot.db).
-- Por defecto se utiliza kalshi_bot.db, la base de datos que acompana al proyecto.
-  Puedes cambiarla con la variable de entorno DB_PATH.
-- Haz copia de seguridad de bot.db antes de actualizar. No compartas el archivo
-  de base de datos ni la clave privada.
-- El Kill Switch cancela ordenes resting; verifica y gestiona manualmente las
-  posiciones abiertas si necesitas salir inmediatamente.
-- El sistema no es un asesor financiero. Comprueba la documentacion oficial
-  de Kalshi y realiza pruebas controladas antes de operar con dinero real.
+Ver arquitectura, cambios, limitaciones y roadmap en AUDITORIA.md.

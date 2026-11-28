@@ -1,9 +1,10 @@
 import crypto from "crypto";
 import { createRequire } from "module";
 import { KalshiWsStream } from "./kalshiWs.js";
+import { resolveKalshiApiBaseUrl } from "./kalshiEndpoints.js";
 
-export const DEMO_BASE_URL = "https://demo-api.kalshi.co";
-export const LIVE_BASE_URL = "https://external-api.kalshi.com";
+export const DEMO_BASE_URL = resolveKalshiApiBaseUrl("demo");
+export const LIVE_BASE_URL = resolveKalshiApiBaseUrl("live");
 
 const NATIVE_FETCH = globalThis.fetch;
 const KALSHI_KEEPALIVE_DISPATCHER: unknown = (() => {
@@ -496,7 +497,7 @@ export class KalshiClient {
   constructor(apiKeyId: string, privateKeyPem: string, mode = "demo") {
     this.apiKeyId = (apiKeyId || "").trim();
     this.mode = mode === "live" ? "live" : "demo";
-    this.baseUrl = this.mode === "demo" ? DEMO_BASE_URL : LIVE_BASE_URL;
+    this.baseUrl = resolveKalshiApiBaseUrl(this.mode);
 
     if (privateKeyPem && privateKeyPem.trim()) {
       this.privateKey = crypto.createPrivateKey({
@@ -722,6 +723,7 @@ export class KalshiClient {
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       const t0 = Date.now();
       let resp: Response;
+      let txt: string;
       try {
         const fetchInit: Record<string, any> = {
           method,
@@ -734,6 +736,7 @@ export class KalshiClient {
           fetchInit.dispatcher = KALSHI_KEEPALIVE_DISPATCHER;
         }
         resp = await fetch(url, fetchInit as RequestInit);
+        txt = await resp.text();
       } catch (netErr: any) {
         clearTimeout(timer);
         if (method === "GET" && attempt < maxAttempts - 1) {
@@ -761,7 +764,6 @@ export class KalshiClient {
       }
       this.lastLatencyMs = Date.now() - t0;
 
-      const txt = await resp.text();
       if (resp.status === 429) {
         if (isMarketsDiscovery) {
           const until429 = Date.now() + 1800 + Math.floor(Math.random() * 400);
