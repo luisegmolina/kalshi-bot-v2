@@ -112,6 +112,7 @@ export interface BotConfig {
   blocked_hours_by_series?: Record<string, number[]>;
   telegram_bot_token?: string;
   telegram_chat_id?: string;
+  weekend_auto_schedule?: number;
 }
 
 export interface TradeRecord {
@@ -131,6 +132,7 @@ export interface TradeRecord {
   status: string;
   pnl_usd: number;
   predicted_prob_yes?: number;
+  strategy_mode?: string;
   model_probs?: Record<string, number>;
 }
 
@@ -1727,6 +1729,7 @@ export function recordTrade(params: {
   created_at?: string;
   silent?: boolean;
   predicted_prob_yes?: number;
+  strategy_mode?: string;
   model_probs?: Record<string, number>;
 }): void {
   const uid = Number(params.user_id ?? 1);
@@ -1766,6 +1769,7 @@ export function recordTrade(params: {
     ...(cleanOrderId ? { order_id: cleanOrderId } : {}),
     ...(cleanFillIds && cleanFillIds.length > 0 ? { fill_ids: cleanFillIds } : {}),
     ...(predProb !== undefined ? { predicted_prob_yes: predProb } : {}),
+    ...(params.strategy_mode ? { strategy_mode: String(params.strategy_mode).trim() } : {}),
     ...(cleanModelProbs ? { model_probs: cleanModelProbs } : {}),
     reason: params.reason || "",
     status: params.status || "placed",

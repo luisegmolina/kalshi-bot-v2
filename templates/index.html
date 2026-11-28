@@ -1784,6 +1784,10 @@
                     <option value="weekend_overreaction" {% if cfg.strategy_mode == 'weekend_overreaction' %}selected{% endif %}>🌊 Reversión Fin de Semana (Maker BTC/ETH)</option>
                     <option value="copilot_manual" {% if cfg.strategy_mode == 'copilot_manual' %}selected{% endif %}>Solo Copiloto Manual (Sin Endgame)</option>
                   </select>
+                  <label class="mt-2 flex items-center gap-2 text-[11px] text-sky-200 cursor-pointer select-none">
+                    <input type="checkbox" name="weekend_auto_schedule" value="1" {% if cfg.weekend_auto_schedule == 1 %}checked{% endif %} class="rounded border-sky-400/40 bg-slate-900 text-sky-500" />
+                    <span>Auto Fin de Semana (Vie 17:00 – Dom 18:00 EST · CME cerrado)</span>
+                  </label>
                 </div>
 
                 <div>
