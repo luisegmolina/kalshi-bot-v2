@@ -24,6 +24,7 @@ export const VALID_STRATEGY_MODES = new Set<string>([
   "smart_15m_automaton",
   "endgame_safe",
   "chop_reversion",
+  "weekend_overreaction",
   "copilot_manual",
   "copilot_endgame",
   "ai_gemini",

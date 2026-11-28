@@ -163,8 +163,8 @@ test("getAdminCredentials honors 8-char ADMIN_PASS and syncs admin login via ini
   }
 });
 
-test("All 9 calibrated presets satisfy server validation rules and valid prob models", () => {
-  assert.equal(PRESET_KEYS.length, 9);
+test("All 10 calibrated presets satisfy server validation rules and valid prob models", () => {
+  assert.equal(PRESET_KEYS.length, 10);
   const validStrats = new Set([
     "ai_quant_hybrid",
     "pro_context",
@@ -172,6 +172,7 @@ test("All 9 calibrated presets satisfy server validation rules and valid prob mo
     "smart_15m_automaton",
     "endgame_safe",
     "chop_reversion",
+    "weekend_overreaction",
     "copilot_manual",
     "ai_gemini",
   ]);

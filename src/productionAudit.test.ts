@@ -527,7 +527,7 @@ describe("Production Readiness Audit Suite (Phases 1–9)", () => {
     }) as typeof fetch;
 
     // 2A. Test all 9 Strategy Presets one by one
-    assert.equal(PRESET_KEYS.length, 9);
+    assert.equal(PRESET_KEYS.length, 10);
     for (const presetKey of PRESET_KEYS) {
       const expected = PRESETS_CFG[presetKey];
       const r = await origFetch(`${baseUrl}/api/presets/apply`, {

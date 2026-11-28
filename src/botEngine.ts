@@ -65,6 +65,16 @@ import {
   resolveMarketSpecializedConfig,
 } from "./presets.js";
 import {
+  computeSpot2mMovePct,
+  evaluateWeekendOverreactionEntry,
+  evaluateWeekendOverreactionExit,
+  isInWeekendOverreactionWindow,
+  maybeRecordWeekendBlockOpen,
+  WEEKEND_MAKER_ENTRY_TIMEOUT_SEC,
+  WEEKEND_OVERREACTION_ALLOWED_SERIES,
+  type WeekendBlockState,
+} from "./weekendOverreaction.js";
+import {
   detectActivePresetKey,
   extractAdaptivePresetPatch,
   getActiveProfileRiskMult,
@@ -843,6 +853,11 @@ export class TradingBot {
   peakTodayPnlByDay: { dayKey: string; peakUsd: number } = { dayKey: "", peakUsd: 0 };
   lastBtcLeadSnapshot: BtcLeadSnapshot | null = null;
   private lastTelegramPollMs = 0;
+  private weekendBlockStates = new Map<string, WeekendBlockState>();
+  private weekendSlBreachedSinceMs = new Map<string, number>();
+  private weekendPendingPartialExit = new Set<string>();
+  private weekendConsecutiveSl = 0;
+  private weekendCircuitBreakerDay = "";
   private lastPreEndgameShardRebalanceQuarter = -1;
   autoCloseOnlyDay = "";
   autoCloseOnlySource: "" | "daily_profit" | "trailing_lock" = "";
@@ -3769,6 +3784,284 @@ export class TradingBot {
     }
   }
 
+  /**
+   * Dedicated state machine for "Reversión Fin de Semana" (`weekend_overreaction`):
+   * - Operates strictly on KXBTC15M & KXETH15M.
+   * - Micro-detail #1: Always cancels resting TP order and awaits confirmation before sending IOC SL/Time-Stop (`reduce_only: true`).
+   * - Micro-detail #2: Expires unfilled `post_only` Maker entry orders in 10–15s (`maker_timeout_sec`) so no entry hangs for a 2nd hit.
+   * - Micro-detail #3: On partial IOC SL/Time-Stop fill, marks `weekendPendingPartialExit` so the very next tick retries at `new_best_bid - 2c` until `position == 0`.
+   */
+  private async runWeekendOverreactionCycle(cfg: BotConfig, client: KalshiClient, localDayKey: string): Promise<void> {
+    if (this.weekendCircuitBreakerDay && this.weekendCircuitBreakerDay !== localDayKey) {
+      this.weekendCircuitBreakerDay = "";
+      this.weekendConsecutiveSl = 0;
+    }
+
+    const enabled = normalizeEnabledSeries(cfg.enabled_series, cfg.series_ticker);
+    const targetSeries = enabled.filter((s) => WEEKEND_OVERREACTION_ALLOWED_SERIES.has(s));
+    const seriesList = targetSeries.length > 0 ? targetSeries : ["KXBTC15M", "KXETH15M"];
+
+    if (this.lastBalance === null || Date.now() - this.lastBalanceTs > 15_000) {
+      try {
+        const bal = await client.getBalance();
+        if (Number.isFinite(bal)) {
+          this.lastBalance = bal;
+          this.lastBalanceTs = Date.now();
+        }
+      } catch {
+        // Keep last cached balance on transient fetch error
+      }
+    }
+
+    const nowMs = Date.now();
+    const todayNetPnl = getTodayRealizedPnl(cfg.mode, this.userId);
+    const accountBalance = Math.max(0, Number(this.lastBalance ?? 500));
+
+    for (const s of seriesList) {
+      let markets: any[] = [];
+      try {
+        markets = await client.getOpenMarkets(s);
+      } catch {
+        continue;
+      }
+      const mkt = Array.isArray(markets) && markets.length > 0 ? markets[0] : null;
+      const ticker = String(mkt?.ticker || "").trim();
+      if (!ticker) continue;
+
+      const closeMs = mkt?.close_time ? Date.parse(String(mkt.close_time)) : NaN;
+      const secondsToExpiry = Number.isFinite(closeMs) ? Math.max(0, (closeMs - nowMs) / 1000) : 0;
+      if (secondsToExpiry <= 0) continue;
+
+      let ob: any;
+      try {
+        ob = await client.getOrderbook(ticker, 5);
+      } catch {
+        continue;
+      }
+      const yesBid = Number(ob?.yes_bid ?? 0);
+      const yesAsk = Number(ob?.yes_ask ?? 0);
+      const noBid = Number(ob?.no_bid ?? 0);
+      const noAsk = Number(ob?.no_ask ?? 0);
+      const yesTopSize = Number(ob?.yes_bids?.[0]?.[1] ?? ob?.yes_bid_size ?? 0);
+      const noTopSize = Number(ob?.no_bids?.[0]?.[1] ?? ob?.no_bid_size ?? 0);
+      const yesTopDepthUsd = yesTopSize * (yesBid / 100);
+      const noTopDepthUsd = noTopSize * (noBid / 100);
+
+      // 1. Manage existing open position on this ticker (TP Maker already resting; evaluate SL / Time-Stop / Partial Retry)
+      const pos = this.openPositions[ticker];
+      if (pos && pos.contracts > 0) {
+        const currentBid = pos.side === "yes" ? yesBid : noBid;
+        const exitDec = evaluateWeekendOverreactionExit({
+          entryPriceCents: pos.entry_cents,
+          currentBidCents: currentBid,
+          secondsToExpiry,
+          nowMs,
+          slBreachedSinceMs: this.weekendSlBreachedSinceMs.get(ticker) ?? null,
+          slOffsetCents: Math.max(1, Number(cfg.sl_cents || 8)),
+          pendingPartialExit: this.weekendPendingPartialExit.has(ticker),
+        });
+
+        if (exitDec.slBreachedSinceMs !== null) {
+          this.weekendSlBreachedSinceMs.set(ticker, exitDec.slBreachedSinceMs);
+        } else {
+          this.weekendSlBreachedSinceMs.delete(ticker);
+        }
+
+        if (exitDec.action === "exit_sl_ioc" || exitDec.action === "exit_time_stop_ioc") {
+          // Micro-detail #1: Cancel resting TP order and await confirmation BEFORE sending IOC reduce_only exit
+          const tpOrderId = String(pos.tp_order_id || this.knownTpOrders.get(ticker)?.order_id || "").trim();
+          if (tpOrderId) {
+            try {
+              await client.cancelOrder(tpOrderId, { marketTicker: ticker });
+              pos.tp_order_id = "";
+              this.knownTpOrders.delete(ticker);
+            } catch (err) {
+              logEvent("WARN", `⚠️ [Rev. Finde] No se pudo cancelar TP ${tpOrderId} antes de salir: ${formatKalshiErrorMessage(err)}`, this.userId);
+              continue; // Retry next tick once TP contracts are freed
+            }
+          }
+
+          const limitCents = exitDec.limitPriceCents ?? Math.max(1, Math.round(currentBid) - 2);
+          try {
+            const sellRes = await client.sellPosition(
+              ticker,
+              pos.side,
+              Math.max(1, Math.round(pos.contracts)),
+              limitCents,
+              0
+            );
+            const filled = roundKalshiFillCount(Number((sellRes as any)?.filled ?? (sellRes as any)?.fill_count ?? (sellRes as any)?.raw?.order?.fill_count ?? 0));
+            const remaining = Math.max(0, roundKalshiFillCount(pos.contracts - filled));
+
+            if (remaining > 0) {
+              // Micro-detail #3: Partial IOC fill -> update remaining count and retry on next tick at new best_bid - 2c
+              pos.contracts = remaining;
+              savePosition(cfg.mode, ticker, pos.side, pos.entry_cents, remaining, {
+                user_id: this.userId,
+                tp_order_id: "",
+                tp_price: pos.tp_price,
+                tp_cents: pos.tp_cents,
+                sl_cents: pos.sl_cents,
+                entry_is_maker: true,
+              });
+              this.weekendPendingPartialExit.add(ticker);
+              logEvent(
+                "WARN",
+                `⚡ [Rev. Finde] Salida IOC parcial en ${ticker}: cerró ${filled} ct @ ${limitCents}¢, quedan ${remaining} ct → reintento inmediato en el próximo tick.`,
+                this.userId
+              );
+            } else {
+              delete this.openPositions[ticker];
+              deletePosition(cfg.mode, ticker, this.userId);
+              this.weekendPendingPartialExit.delete(ticker);
+              this.weekendSlBreachedSinceMs.delete(ticker);
+              if (exitDec.action === "exit_sl_ioc") {
+                this.weekendConsecutiveSl += 1;
+              }
+              logEvent("INFO", `🛑 [Rev. Finde] ${exitDec.reason} (${ticker} cerrado completamente @ ${limitCents}¢).`, this.userId);
+            }
+          } catch (err) {
+            this.weekendPendingPartialExit.add(ticker);
+            logEvent("ERROR", `❌ [Rev. Finde] Error al enviar salida IOC en ${ticker}: ${formatKalshiErrorMessage(err)}`, this.userId);
+          }
+        }
+        continue;
+      }
+
+      if (this.closeOnly) continue;
+
+      // 2. Record P_open at ~840s (14:00 left)
+      let blockState = this.weekendBlockStates.get(ticker) ?? {
+        ticker,
+        pOpenYesCents: null,
+        pOpenRecordedAtSec: null,
+        entered: false,
+      };
+      blockState = maybeRecordWeekendBlockOpen(blockState, secondsToExpiry, yesBid, yesAsk);
+      this.weekendBlockStates.set(ticker, blockState);
+
+      // 3. Evaluate overreaction entry with 2m spot quiet confirmation
+      let spotMove2mPct: number | null = null;
+      try {
+        const [, candles] = await fetchCandles1m(s, 10);
+        spotMove2mPct = computeSpot2mMovePct(candles);
+      } catch {
+        spotMove2mPct = null;
+      }
+
+      const entryDec = evaluateWeekendOverreactionEntry({
+        seriesTicker: s,
+        ticker,
+        secondsToExpiry,
+        yesBid,
+        yesAsk,
+        noBid,
+        noAsk,
+        yesTopDepthUsd,
+        noTopDepthUsd,
+        spotMove2mPct,
+        blockState,
+        consecutiveStopLosses: this.weekendConsecutiveSl,
+        todayNetPnlUsd: todayNetPnl,
+        accountBalanceUsd: accountBalance,
+        riskPctOfBalance: Number(cfg.order_size_pct || 2),
+        maxOrderUsd: Number(cfg.max_order_usd || 15),
+      });
+
+      this.lastMarketInfo = `[Rev. Finde ${s}] ${entryDec.reason}`;
+
+      if (entryDec.circuitBreakerTripped) {
+        this.weekendCircuitBreakerDay = localDayKey;
+        this.pauseReason = entryDec.reason;
+        logEvent("WARN", `🛑 [Rev. Finde] ${entryDec.reason}`, this.userId);
+        return;
+      }
+
+      if (!entryDec.ok || !entryDec.side || !entryDec.entryPriceCents || !entryDec.contracts) {
+        continue;
+      }
+
+      // 4. Place Maker post_only entry and enforce strict 10-15s timeout (Micro-detail #2)
+      const makerTimeoutSec = Math.max(10, Math.min(15, Number(cfg.maker_timeout_sec || WEEKEND_MAKER_ENTRY_TIMEOUT_SEC)));
+      this.pendingBotOrderTickers.set(ticker, Date.now());
+      try {
+        const res = await client.placeRestingBuyOrder(ticker, entryDec.side, entryDec.contracts, entryDec.entryPriceCents);
+        const orderId = String(res?.order_id || "").trim();
+        let filled = roundKalshiFillCount(Number((res as any)?.filled ?? (res as any)?.fill_count ?? (res as any)?.raw?.order?.fill_count ?? 0));
+
+        // Poll up to makerTimeoutSec (10-15s), then cancel any unfilled remainder immediately
+        const deadline = Date.now() + makerTimeoutSec * 1000;
+        while (orderId && filled < entryDec.contracts && Date.now() < deadline && this.running) {
+          await new Promise((r) => setTimeout(r, 1000));
+          try {
+            const ord = await client.getOrder(orderId, ticker);
+            const f = roundKalshiFillCount(Number(ord?.fill_count ?? ord?.filled_count ?? 0));
+            if (f > filled) filled = f;
+            const st = String(ord?.status || "").toLowerCase();
+            if (st === "executed" || st === "canceled" || st === "cancelled") break;
+          } catch {
+            break;
+          }
+        }
+
+        if (orderId && filled < entryDec.contracts) {
+          await client.cancelOrder(orderId, { marketTicker: ticker }).catch(() => {});
+        }
+
+        if (filled >= 1) {
+          blockState.entered = true;
+          this.weekendBlockStates.set(ticker, blockState);
+          const tpCents = entryDec.tpPriceCents ?? Math.min(95, entryDec.entryPriceCents + 18);
+
+          // Place passive resting Maker TP (+18c)
+          let tpOrderId = "";
+          try {
+            const tpRes = await client.placeRestingSellOrder(ticker, entryDec.side, filled, tpCents);
+            tpOrderId = String(tpRes?.order_id || "").trim();
+          } catch (tpErr) {
+            logEvent("WARN", `⚠️ [Rev. Finde] TP Maker @ ${tpCents}¢ no colocado en ${ticker}: ${formatKalshiErrorMessage(tpErr)}`, this.userId);
+          }
+
+          const newPos: OpenPosition = {
+            side: entryDec.side,
+            entry_cents: entryDec.entryPriceCents,
+            contracts: filled,
+            opened_at_ms: Date.now(),
+            tp_order_id: tpOrderId,
+            tp_price: tpCents,
+            tp_cents: Math.max(1, tpCents - entryDec.entryPriceCents),
+            sl_cents: Math.max(1, Number(cfg.sl_cents || 8)),
+            entry_is_maker: true,
+          };
+          this.openPositions[ticker] = newPos;
+          savePosition(cfg.mode, ticker, newPos.side, newPos.entry_cents, newPos.contracts, {
+            user_id: this.userId,
+            tp_order_id: tpOrderId,
+            tp_price: tpCents,
+            tp_cents: newPos.tp_cents,
+            sl_cents: newPos.sl_cents,
+            entry_is_maker: true,
+          });
+          logEvent(
+            "INFO",
+            `🌊 [Rev. Finde] Entrada Maker llena: ${filled} ct ${entryDec.side.toUpperCase()} @ ${entryDec.entryPriceCents}¢ en ${ticker} | TP pasivo @ ${tpCents}¢ | SL -8¢.`,
+            this.userId
+          );
+        } else {
+          logEvent(
+            "INFO",
+            `⏱️ [Rev. Finde] Orden Maker @ ${entryDec.entryPriceCents}¢ en ${ticker} expirada tras ${makerTimeoutSec}s sin fill (cancelada para evitar 2do golpe).`,
+            this.userId
+          );
+        }
+      } catch (err) {
+        logEvent("WARN", `⚠️ [Rev. Finde] Error al colocar entrada Maker en ${ticker}: ${formatKalshiErrorMessage(err)}`, this.userId);
+      } finally {
+        this.pendingBotOrderTickers.delete(ticker);
+      }
+    }
+  }
+
   private async tick(cfg: BotConfig): Promise<void> {
     const nowSec = Date.now() / 1000;
     this.pruneStaleTickerMaps(nowSec);
@@ -3840,6 +4133,12 @@ export class TradingBot {
 
     const client = this.getClient(cfg);
     const series = cfg.series_ticker;
+
+    const weekendAutoActive = Number(cfg.weekend_auto_schedule ?? 0) === 1 && isInWeekendOverreactionWindow();
+    if (cfg.strategy_mode === "weekend_overreaction" || weekendAutoActive) {
+      await this.runWeekendOverreactionCycle(cfg, client, localDayKey);
+      return;
+    }
 
     if (!inSchedule && cfg.strategy_mode !== "copilot_manual") {
       // Keep open positions 100% protected (TP/SL/Settlements) even while outside entry schedule hours!

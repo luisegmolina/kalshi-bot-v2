@@ -165,6 +165,9 @@ export function isClosedTradeSide(side: string): boolean {
 
 export function classifyStrategyLabel(reasonTxt: string): string {
   const txt = String(reasonTxt || "").toUpperCase();
+  if (txt.includes("WEEKEND_OVERREACTION") || txt.includes("REV. FINDE") || txt.includes("REVERSIÓN FIN DE SEMANA") || txt.includes("REVERSION FIN DE SEMANA")) {
+    return "Reversión Fin de Semana";
+  }
   if (txt.includes("ENDGAME") || txt.includes("CIERRE SEGURO BLOQUE")) return "Endgame Seguro";
   if (txt.includes("GEMINI") || txt.includes("IA ") || txt.includes("IA + QUANT")) return "Gemini AI";
   if (txt.includes("CAZA-LATIGAZOS")) return "Caza-Latigazos";
