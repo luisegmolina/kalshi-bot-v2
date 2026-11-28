@@ -1,3 +1,7 @@
+window.__stratLabel = window.__stratLabel || function (m) {
+  const L = { weekend_overreaction: "Rev. Fin de Semana", ai_quant_hybrid: "IA + Quant", copilot_endgame: "Copiloto + Endgame", copilot_manual: "Copiloto Manual", pro_context: "Pro Contexto", round_winner: "Ganar Ronda", smart_15m_automaton: "Autómata 15m", endgame_safe: "Endgame Seguro", chop_reversion: "Caza-Latigazos", ai_gemini: "IA Gemini" };
+  return L[m] || m || "";
+};
     async function cancelSingleOrder(orderId, ticker, exchangeIndex) {
       try {
         const r = await fetch("/api/manual/cancel-order", {
@@ -527,7 +531,22 @@
       renderPresetsUsdSimulations();
     }
 
+    function confirmRiskyProfile(label, kind) {
+      const live = String(STATE.mode || STATE.cfgMode || "").toLowerCase() === "live";
+      if (kind === "discarded") {
+        return window.confirm(tr(`⚠️ "${label}" está DESCARTADO: su backtest no es rentable en LIVE.\n\n¿Aplicarlo de todos modos?`, `⚠️ "${label}" is DISCARDED: its backtest is not profitable in LIVE.\n\nApply anyway?`));
+      }
+      if (kind === "demo" && live) {
+        return window.confirm(tr(`"${label}" es SOLO DEMO y tu cuenta está en LIVE (dinero real).\n\n¿Aplicarlo de todos modos?`, `"${label}" is DEMO-ONLY and your account is on LIVE (real money).\n\nApply anyway?`));
+      }
+      return true;
+    }
+
     async function applyMarketProfileNow(seriesTicker) {
+      const mpCard = document.querySelector(`.market-prof-card[data-series="${seriesTicker}"]`);
+      const mpTxt = mpCard ? mpCard.textContent || "" : "";
+      const mpKind = mpTxt.includes("DESCARTADO") ? "discarded" : mpTxt.includes("SOLO DEMO") ? "demo" : "live";
+      if (!confirmRiskyProfile(seriesTicker, mpKind)) return;
       try {
         const r = await fetch("/api/presets/apply-market", {
           method: "POST",
@@ -544,7 +563,7 @@
         highlightActivePresetCard();
         const btSel = document.getElementById("btSeries");
         if (btSel) btSel.value = STATE.series;
-        document.getElementById("hdrActiveStrat").textContent = `${j.config.strategy_mode} · ${j.config.prob_model}`;
+        document.getElementById("hdrActiveStrat").textContent = `${window.__stratLabel(j.config.strategy_mode)} · ${j.config.prob_model}`;
         document.getElementById("activeModelLabel").textContent = j.config.prob_model;
         const lbl = STATE.lang === "en" ? (j.label_en || j.label_es) : j.label_es;
         showToast(
@@ -560,6 +579,7 @@
     }
 
     async function applyPresetNow(presetKey) {
+      if ((presetKey === "maker" || presetKey === "caza_latigazos") && !confirmRiskyProfile(presetKey, "discarded")) return;
       try {
         const r = await fetch("/api/presets/apply", {
           method: "POST",
@@ -572,7 +592,7 @@
         STATE.probModel = j.config.prob_model;
         syncFormFromConfig(j.config);
         highlightActivePresetCard();
-        document.getElementById("hdrActiveStrat").textContent = `${j.config.strategy_mode} · ${j.config.prob_model}`;
+        document.getElementById("hdrActiveStrat").textContent = `${window.__stratLabel(j.config.strategy_mode)} · ${j.config.prob_model}`;
         document.getElementById("activeModelLabel").textContent = j.config.prob_model;
         showToast(
           tr(`Estrategia "${j.label}" activada (tu escala de capital y límites se conservan).`, `Strategy "${j.label}" activated (your capital scale and limits are preserved).`),
@@ -697,7 +717,7 @@
           STATE.probModel = j.config.prob_model;
           syncFormFromConfig(j.config);
           highlightActivePresetCard();
-          document.getElementById("hdrActiveStrat").textContent = `${j.config.strategy_mode} · ${j.config.prob_model}`;
+          document.getElementById("hdrActiveStrat").textContent = `${window.__stratLabel(j.config.strategy_mode)} · ${j.config.prob_model}`;
           document.getElementById("activeModelLabel").textContent = j.config.prob_model;
         }
         const cond = STATE.lang === "en" ? rec.market_condition_en : rec.market_condition_es;
@@ -739,7 +759,7 @@
           STATE.probModel = j.config.prob_model;
           syncFormFromConfig(j.config);
           highlightActivePresetCard();
-          document.getElementById("hdrActiveStrat").textContent = `${j.config.strategy_mode} · ${j.config.prob_model}`;
+          document.getElementById("hdrActiveStrat").textContent = `${window.__stratLabel(j.config.strategy_mode)} · ${j.config.prob_model}`;
           document.getElementById("activeModelLabel").textContent = j.config.prob_model;
         }
         showToast(
@@ -863,7 +883,7 @@
             setQty(25);
           }
           const hdrSt = document.getElementById("hdrActiveStrat");
-          if (hdrSt) hdrSt.textContent = `${j.config.strategy_mode} · ${j.config.prob_model}`;
+          if (hdrSt) hdrSt.textContent = `${window.__stratLabel(j.config.strategy_mode)} · ${j.config.prob_model}`;
           const modLbl = document.getElementById("activeModelLabel");
           if (modLbl) modLbl.textContent = j.config.prob_model;
         }
@@ -1488,7 +1508,7 @@
         }
         syncFormFromConfig(j.config);
         highlightActivePresetCard();
-        document.getElementById("hdrActiveStrat").textContent = `${j.config.strategy_mode} · ${j.config.prob_model}`;
+        document.getElementById("hdrActiveStrat").textContent = `${window.__stratLabel(j.config.strategy_mode)} · ${j.config.prob_model}`;
         document.getElementById("activeModelLabel").textContent = j.config.prob_model;
         showToast(tr(`Configuración "${j.preset?.name}" activada.`, `Configuration "${j.preset?.name}" activated.`), "ok");
         pollLive();
@@ -1612,63 +1632,229 @@
       }
     }
 
-    // ================= TRADINGVIEW CHART + D3 CHARTS =================
+    // ================= PRO TRADING CHART (candles + volume + EMA/VWAP + RSI pane + legend) =================
+    let volSeries = null;
+    let rsiChart = null;
+    let rsiSeries = null;
+    let chartSyncLock = false;
+    const CHART_PREF_KEY = "kqp_chart_prefs_v1";
+    function loadChartPrefs() {
+      let p = {};
+      try { p = JSON.parse(localStorage.getItem(CHART_PREF_KEY) || "{}") || {}; } catch {}
+      return { ema5: p.ema5 !== false, ema15: p.ema15 !== false, vwap: p.vwap !== false, vol: p.vol !== false, rsi: p.rsi !== false };
+    }
+
+    function chartDecimals() { return Number(STATE.chartDecimals ?? 2); }
+    function fmtChartPx(v) {
+      if (v == null || !Number.isFinite(Number(v))) return "--";
+      const d = chartDecimals();
+      return Number(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+    }
+    function fmtChartVol(v) {
+      const n = Number(v);
+      if (!Number.isFinite(n)) return "--";
+      if (n >= 1e6) return (n / 1e6).toFixed(2) + "M";
+      if (n >= 1e3) return (n / 1e3).toFixed(1) + "K";
+      return n.toFixed(n < 10 ? 2 : 0);
+    }
+
+    function refreshChartToolbar() {
+      if (!STATE.chartPrefs) STATE.chartPrefs = loadChartPrefs();
+      document.querySelectorAll(".chart-ind-btn").forEach((b) => {
+        const on = STATE.chartPrefs[b.dataset.ind] !== false;
+        b.className = "chart-ind-btn px-2 py-1 rounded text-[11px] font-mono cursor-pointer border " +
+          (on ? "text-sky-200 bg-sky-500/15 border-sky-500/35" : "text-slate-500 bg-white/[0.03] border-white/10 hover:text-slate-300");
+        b.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+    }
+
+    function applyChartPrefs() {
+      if (!STATE.chartPrefs) STATE.chartPrefs = loadChartPrefs();
+      const p = STATE.chartPrefs;
+      if (ema5Series) ema5Series.applyOptions({ visible: p.ema5 });
+      if (ema15Series) ema15Series.applyOptions({ visible: p.ema15 });
+      if (vwapSeries) vwapSeries.applyOptions({ visible: p.vwap });
+      if (volSeries) volSeries.applyOptions({ visible: p.vol });
+      const rsiEl = document.getElementById("tvRsiContainer");
+      if (rsiEl) rsiEl.style.display = p.rsi ? "" : "none";
+      if (p.rsi && rsiChart && rsiEl && rsiEl.clientWidth > 0) rsiChart.applyOptions({ width: rsiEl.clientWidth });
+      refreshChartToolbar();
+    }
+
+    function toggleChartInd(key) {
+      if (!STATE.chartPrefs) STATE.chartPrefs = loadChartPrefs();
+      STATE.chartPrefs[key] = STATE.chartPrefs[key] === false;
+      try { localStorage.setItem(CHART_PREF_KEY, JSON.stringify(STATE.chartPrefs)); } catch {}
+      applyChartPrefs();
+    }
+
+    function fitChartView() {
+      if (!tvChart) return;
+      tvChart.timeScale().fitContent();
+      tvChart.timeScale().scrollToRealTime();
+      tvChart.priceScale("right").applyOptions({ autoScale: true });
+    }
+
+    function toggleChartFullscreen() {
+      const panel = document.getElementById("chartPanel");
+      if (!panel) return;
+      if (document.fullscreenElement) { document.exitFullscreen?.(); return; }
+      if (panel.classList.contains("chart-fs-css")) {
+        panel.classList.remove("chart-fs-css");
+        document.body.classList.remove("overflow-hidden");
+        requestAnimationFrame(() => { resizeChartsToContainer(); fitChartView(); });
+        return;
+      }
+      const useCssFallback = () => {
+        panel.classList.add("chart-fs-css");
+        document.body.classList.add("overflow-hidden");
+        requestAnimationFrame(() => { resizeChartsToContainer(); fitChartView(); });
+      };
+      if (!panel.requestFullscreen) { useCssFallback(); return; }
+      panel.requestFullscreen().catch(useCssFallback);
+    }
+
+    function resizeChartsToContainer() {
+      if (!STATE.chartPrefs) STATE.chartPrefs = loadChartPrefs();
+      const container = document.getElementById("tvChartContainer");
+      if (!container || !tvChart) return;
+      const fs = !!document.fullscreenElement || !!document.querySelector("#chartPanel.chart-fs-css");
+      if (fs) {
+        const rsiH = STATE.chartPrefs.rsi ? 110 : 0;
+        container.style.height = Math.max(260, window.innerHeight - 190 - rsiH) + "px";
+      } else {
+        container.style.height = "";
+      }
+      const w = container.clientWidth;
+      const h = container.clientHeight;
+      if (w > 0) tvChart.applyOptions({ width: w, height: h > 0 ? h : 340 });
+      const rsiEl = document.getElementById("tvRsiContainer");
+      if (rsiChart && rsiEl && rsiEl.clientWidth > 0) rsiChart.applyOptions({ width: rsiEl.clientWidth });
+    }
+
+    function renderChartLegend(c, idx) {
+      if (!STATE.chartPrefs) STATE.chartPrefs = loadChartPrefs();
+      const el = document.getElementById("chartLegend");
+      if (!el || !c) return;
+      const chg = Number(c.close) - Number(c.open);
+      const pct = Number(c.open) ? (chg / Number(c.open)) * 100 : 0;
+      const up = chg >= 0;
+      const cls = up ? "text-emerald-400" : "text-rose-400";
+      const p = STATE.chartPrefs;
+      const strike = STATE.chartStrike;
+      const dStrike = strike ? Number(c.close) - strike : null;
+      el.innerHTML =
+        `<span class="text-slate-500">O</span> <span class="${cls}">${fmtChartPx(c.open)}</span> ` +
+        `<span class="text-slate-500">H</span> <span class="${cls}">${fmtChartPx(c.high)}</span> ` +
+        `<span class="text-slate-500">L</span> <span class="${cls}">${fmtChartPx(c.low)}</span> ` +
+        `<span class="text-slate-500">C</span> <span class="${cls}">${fmtChartPx(c.close)}</span> ` +
+        `<span class="${cls}">${up ? "+" : ""}${pct.toFixed(2)}%</span>` +
+        (p.vol ? ` <span class="text-slate-500">Vol</span> <span class="text-slate-300">${fmtChartVol(c.volume)}</span>` : "") +
+        `<br>` +
+        (p.ema5 ? `<span class="text-sky-400">EMA5 ${fmtChartPx(c.ema5)}</span> ` : "") +
+        (p.ema15 ? `<span class="text-amber-400">EMA15 ${fmtChartPx(c.ema15)}</span> ` : "") +
+        (p.vwap ? `<span class="text-violet-400">VWAP ${fmtChartPx(c.vwap)}</span> ` : "") +
+        (dStrike != null ? `<span class="${dStrike >= 0 ? "text-emerald-400" : "text-rose-400"}">Δ Strike ${dStrike >= 0 ? "+" : ""}${fmtChartPx(dStrike)}</span>` : "");
+    }
 
     function initTvChart() {
       const container = document.getElementById("tvChartContainer");
       if (!container || typeof LightweightCharts === "undefined") return;
+      const crossLine = { color: "rgba(148,163,184,0.45)", width: 1, style: 3, labelBackgroundColor: "#1E293B" };
+      const baseLayout = {
+        background: { type: "solid", color: "#0B101C" },
+        textColor: "#94A3B8",
+        fontFamily: "'JetBrains Mono', monospace",
+        fontSize: 11,
+      };
+      const baseGrid = { vertLines: { color: "rgba(255,255,255,0.035)" }, horzLines: { color: "rgba(255,255,255,0.045)" } };
       tvChart = LightweightCharts.createChart(container, {
         width: container.clientWidth,
-        height: 340,
-        layout: {
-          background: { type: "solid", color: "#0B101C" },
-          textColor: "#94A3B8",
-          fontFamily: "'JetBrains Mono', monospace",
-          fontSize: 11,
-        },
-        grid: {
-          vertLines: { color: "rgba(255,255,255,0.04)" },
-          horzLines: { color: "rgba(255,255,255,0.04)" },
-        },
-        crosshair: { mode: 1 },
-        rightPriceScale: { borderColor: "rgba(255,255,255,0.08)" },
-        timeScale: { borderColor: "rgba(255,255,255,0.08)", timeVisible: true, secondsVisible: false },
+        height: container.clientHeight || 340,
+        layout: baseLayout,
+        grid: baseGrid,
+        crosshair: { mode: 0, vertLine: crossLine, horzLine: crossLine },
+        rightPriceScale: { borderColor: "rgba(255,255,255,0.08)", scaleMargins: { top: 0.06, bottom: 0.2 } },
+        timeScale: { borderColor: "rgba(255,255,255,0.08)", timeVisible: true, secondsVisible: false, rightOffset: 8, barSpacing: 7, minBarSpacing: 2 },
+        handleScale: { axisPressedMouseMove: true, mouseWheel: true, pinch: true },
+        handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
       });
 
       candleSeries = tvChart.addCandlestickSeries({
-        upColor: "#10B981",
-        downColor: "#F43F5E",
-        borderUpColor: "#10B981",
-        borderDownColor: "#F43F5E",
-        wickUpColor: "#10B981",
-        wickDownColor: "#F43F5E",
+        upColor: "#10B981", downColor: "#F43F5E",
+        borderUpColor: "#10B981", borderDownColor: "#F43F5E",
+        wickUpColor: "#10B981", wickDownColor: "#F43F5E",
+        lastValueVisible: true, priceLineVisible: true, priceLineStyle: 2, priceLineWidth: 1,
       });
-      ema5Series = tvChart.addLineSeries({ color: "#38BDF8", lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false });
-      ema15Series = tvChart.addLineSeries({ color: "#F59E0B", lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false });
-      vwapSeries = tvChart.addLineSeries({ color: "#A78BFA", lineWidth: 1.2, lineStyle: 2, priceLineVisible: false, lastValueVisible: false });
+      volSeries = tvChart.addHistogramSeries({ priceFormat: { type: "volume" }, priceScaleId: "vol", lastValueVisible: false, priceLineVisible: false });
+      tvChart.priceScale("vol").applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } });
+      ema5Series = tvChart.addLineSeries({ color: "#38BDF8", lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+      ema15Series = tvChart.addLineSeries({ color: "#F59E0B", lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+      vwapSeries = tvChart.addLineSeries({ color: "#C4B5FD", lineWidth: 1.5, lineStyle: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
 
+      const rsiEl = document.getElementById("tvRsiContainer");
+      if (rsiEl) {
+        rsiChart = LightweightCharts.createChart(rsiEl, {
+          width: rsiEl.clientWidth,
+          height: 92,
+          layout: baseLayout,
+          grid: baseGrid,
+          crosshair: { mode: 0, vertLine: crossLine, horzLine: crossLine },
+          rightPriceScale: { borderColor: "rgba(255,255,255,0.08)", scaleMargins: { top: 0.12, bottom: 0.12 } },
+          timeScale: { visible: false, borderVisible: false, rightOffset: 8, barSpacing: 7, minBarSpacing: 2 },
+          handleScale: false,
+          handleScroll: false,
+        });
+        rsiSeries = rsiChart.addLineSeries({ color: "#C084FC", lineWidth: 1.5, priceLineVisible: false, lastValueVisible: true, autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }) });
+        [[70, "#F43F5E"], [50, "rgba(148,163,184,0.5)"], [30, "#10B981"]].forEach(([price, color]) => {
+          rsiSeries.createPriceLine({ price, color, lineWidth: 1, lineStyle: 2, axisLabelVisible: price !== 50, title: "" });
+        });
+        tvChart.timeScale().subscribeVisibleLogicalRangeChange((r) => {
+          if (!r || chartSyncLock) return;
+          chartSyncLock = true;
+          try { rsiChart.timeScale().setVisibleLogicalRange(r); } catch {}
+          chartSyncLock = false;
+        });
+      }
+
+      tvChart.subscribeCrosshairMove((param) => {
+        const rows = STATE.chartRows;
+        if (!rows || !rows.length) return;
+        let row = null;
+        if (param && param.time != null) row = STATE.chartRowByTime?.get(param.time) || null;
+        renderChartLegend(row || rows[rows.length - 1]);
+      });
+
+      document.addEventListener("fullscreenchange", () => requestAnimationFrame(() => { resizeChartsToContainer(); fitChartView(); }));
+      if (typeof ResizeObserver !== "undefined") {
+        new ResizeObserver(() => {
+          if (STATE.resizeRaf) return;
+          STATE.resizeRaf = requestAnimationFrame(() => { STATE.resizeRaf = 0; resizeChartsToContainer(); });
+        }).observe(container);
+      }
       window.addEventListener("resize", () => {
         if (STATE.resizeRaf) return;
         STATE.resizeRaf = requestAnimationFrame(() => {
           STATE.resizeRaf = 0;
-          const cw = container.clientWidth;
+          resizeChartsToContainer();
           const pmEl = document.getElementById("probModelsD3");
           if (pmEl && pmEl.clientWidth > 0) STATE.probModelsWidth = pmEl.clientWidth;
-          if (tvChart && cw > 0) tvChart.applyOptions({ width: cw });
           if (STATE.lastProbModels) {
             STATE.lastProbModelsSig = "";
             renderProbModelsD3(STATE.lastProbModels.pm, STATE.lastProbModels.ask);
           }
         });
       });
+      applyChartPrefs();
     }
 
     async function loadChart(limit = 120) {
+      const limitChanged = STATE.chartLimit !== limit;
       STATE.chartLimit = limit;
       document.querySelectorAll(".chart-lim-btn").forEach((b) => {
         const active = Number(b.dataset.lim) === limit;
-        b.className = "chart-lim-btn px-2 py-1 rounded text-[11px] font-mono cursor-pointer " +
-          (active ? "text-sky-300 bg-sky-500/15 border border-sky-500/30" : "text-slate-400 hover:text-white bg-white/[0.04]");
+        b.className = "chart-lim-btn px-2 py-1 rounded text-[11px] font-mono cursor-pointer border " +
+          (active ? "text-sky-300 bg-sky-500/15 border-sky-500/35" : "text-slate-400 hover:text-white bg-white/[0.04] border-transparent");
       });
       try {
         const r = await fetch(`/api/candles?series=${encodeURIComponent(STATE.series)}&limit=${limit}`);
@@ -1676,6 +1862,7 @@
         markNetPollSuccess();
         if (!j.ok || !Array.isArray(j.candles) || !j.candles.length) return;
         const decimals = j.price_decimals != null ? Number(j.price_decimals) : (j.spot < 10 ? 4 : 2);
+        STATE.chartDecimals = decimals;
         const cat = String(j.category || "crypto");
         const fmtAssetPx = (val) => {
           const formatted = Number(val).toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
@@ -1685,25 +1872,35 @@
         };
         document.getElementById("chartAssetLabel").textContent = `${j.label || j.asset} · ${j.series} · 1m`;
         document.getElementById("hdrSpot").textContent = fmtAssetPx(j.spot);
+        STATE.chartStrike = j.target_price ? Number(j.target_price) : null;
         if (j.target_price) {
           document.getElementById("hdrStrike").textContent = fmtAssetPx(j.target_price);
           syncStickySpotStrikeDelta(j.spot, j.target_price, STATE.copilot?.yes_is_above ?? true);
         }
         const lastC = j.candles[j.candles.length - 1];
-        document.getElementById("chartRsiReadout").textContent = `RSI(14): ${lastC.rsi} · Spot ${fmtAssetPx(j.spot)}`;
+        const rsiNow = Number(lastC.rsi);
+        const rsiTag = rsiNow >= 70 ? tr(" · sobrecompra", " · overbought") : rsiNow <= 30 ? tr(" · sobreventa", " · oversold") : "";
+        document.getElementById("chartRsiReadout").textContent = `RSI(14): ${lastC.rsi}${rsiTag} · Spot ${fmtAssetPx(j.spot)}`;
 
         if (!tvChart) initTvChart();
         if (!candleSeries) return;
         const minMove = Number(Math.pow(10, -decimals).toFixed(decimals));
-        candleSeries.applyOptions({ priceFormat: { type: "price", precision: decimals, minMove } });
-        ema5Series.applyOptions({ priceFormat: { type: "price", precision: decimals, minMove } });
-        ema15Series.applyOptions({ priceFormat: { type: "price", precision: decimals, minMove } });
-        vwapSeries.applyOptions({ priceFormat: { type: "price", precision: decimals, minMove } });
+        const pf = { priceFormat: { type: "price", precision: decimals, minMove } };
+        candleSeries.applyOptions(pf);
+        ema5Series.applyOptions(pf);
+        ema15Series.applyOptions(pf);
+        vwapSeries.applyOptions(pf);
 
         candleSeries.setData(j.candles.map((c) => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close })));
+        volSeries.setData(j.candles.map((c) => ({ time: c.time, value: Number(c.volume) || 0, color: c.close >= c.open ? "rgba(16,185,129,0.32)" : "rgba(244,63,94,0.32)" })));
         ema5Series.setData(j.candles.map((c) => ({ time: c.time, value: c.ema5 })));
         ema15Series.setData(j.candles.map((c) => ({ time: c.time, value: c.ema15 })));
         vwapSeries.setData(j.candles.map((c) => ({ time: c.time, value: c.vwap })));
+        if (rsiSeries) rsiSeries.setData(j.candles.map((c) => ({ time: c.time, value: Number(c.rsi) })));
+
+        STATE.chartRows = j.candles;
+        STATE.chartRowByTime = new Map(j.candles.map((c) => [c.time, c]));
+        renderChartLegend(lastC);
 
         if (strikeLine) {
           try { candleSeries.removePriceLine(strikeLine); } catch {}
@@ -1748,6 +1945,12 @@
               })
           : [];
         candleSeries.setMarkers(markersList);
+
+        const fitKey = `${STATE.series}:${limit}`;
+        if (STATE.chartFitKey !== fitKey || limitChanged) {
+          STATE.chartFitKey = fitKey;
+          fitChartView();
+        }
       } catch {
         markNetPollFailure();
       }
@@ -3213,7 +3416,7 @@
           : Number(document.getElementById("cfg_max_daily_spend_usd")?.value || 100);
         const capLabelHdr = maxDailyCapHdr > 0 ? `$${maxDailyCapHdr.toFixed(0)}` : "∞";
         document.getElementById("hdrDailySpend").innerHTML = `$${Number(j.today_spend || 0).toFixed(2)} <span class="text-slate-500 text-xs">/ ${capLabelHdr}</span>`;
-        document.getElementById("hdrActiveStrat").textContent = `${j.strategy_mode} · ${j.prob_model}`;
+        document.getElementById("hdrActiveStrat").textContent = `${window.__stratLabel(j.strategy_mode)} · ${j.prob_model}`;
 
         const pb = document.getElementById("pauseBanner");
         if (j.pause_reason) {
@@ -3334,6 +3537,48 @@
       }
     }
 
+    // ================= FORM DRAFT (keep edits when server validation fails) + A11Y LABELS =================
+    const CFG_DRAFT_KEY = "kqp_cfg_draft_v1";
+    function saveConfigDraft() {
+      const form = document.getElementById("configForm");
+      if (!form) return;
+      const draft = {};
+      form.querySelectorAll("input[name], select[name], textarea[name]").forEach((el) => {
+        const n = el.name;
+        if (!n || /pem|totp|password|token/i.test(n) || el.type === "hidden" || el.type === "file") return;
+        draft[n] = el.type === "checkbox" ? (el.checked ? "1" : "0") : el.value;
+      });
+      try { sessionStorage.setItem(CFG_DRAFT_KEY, JSON.stringify(draft)); } catch {}
+    }
+    function restoreConfigDraft() {
+      let draft = null;
+      try { draft = JSON.parse(sessionStorage.getItem(CFG_DRAFT_KEY) || "null"); } catch {}
+      const form = document.getElementById("configForm");
+      if (!draft || !form) return false;
+      let n = 0;
+      Object.entries(draft).forEach(([name, val]) => {
+        const el = form.elements[name];
+        if (!el || el.length) return;
+        if (el.type === "checkbox") el.checked = val === "1";
+        else el.value = val;
+        n++;
+      });
+      return n > 0;
+    }
+    function clearConfigDraft() { try { sessionStorage.removeItem(CFG_DRAFT_KEY); } catch {} }
+
+    function initA11yLabels() {
+      document.querySelectorAll("input[id], select[id], textarea[id]").forEach((el) => {
+        if (el.type === "hidden" || el.getAttribute("aria-label") || el.getAttribute("aria-labelledby")) return;
+        if (document.querySelector('label[for="' + el.id + '"]') || el.closest("label")) return;
+        const wrap = el.parentElement;
+        const lab = wrap ? Array.from(wrap.children).find((c) => c.tagName === "LABEL" && !c.getAttribute("for")) : null;
+        if (lab) { lab.setAttribute("for", el.id); return; }
+        const fallback = el.getAttribute("placeholder") || el.getAttribute("title") || el.name || el.id;
+        el.setAttribute("aria-label", String(fallback).replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").replace(/^cfg |^cmd /i, "").trim());
+      });
+    }
+
     // ================= BOOTSTRAP =================
     (function boot() {
       const qs = new URLSearchParams(window.location.search);
@@ -3355,6 +3600,7 @@
         window.history.replaceState({}, "", cleanUrl);
       }
       if (goTab === "ajustes") switchView("config");
+      if (flashOk) clearConfigDraft();
 
       initNumericInputsUx();
       const cfgFormEl = document.getElementById("configForm");
@@ -3364,9 +3610,15 @@
           if (!check.ok) {
             ev.preventDefault();
             showToast(check.error, "err");
+          } else {
+            saveConfigDraft();
           }
         });
+        if (flashErr && restoreConfigDraft()) {
+          showToast(tr("Se conservaron tus cambios sin guardar. Corrige el campo indicado y vuelve a guardar.", "Your unsaved edits were preserved. Fix the flagged field and save again."), "warn");
+        }
       }
+      initA11yLabels();
       initBrowserAlerts();
       initPwaAndHotkeys();
       renderCustomPresets();
@@ -3438,7 +3690,7 @@
           await pollCopilot(false);
         }
         const hasOpenPos = Array.isArray(STATE.copilot?.open_positions) && STATE.copilot.open_positions.length > 0;
-        let delayMs = document.hidden ? 2500 : (hasOpenPos ? 500 : 750);
+        let delayMs = document.hidden ? 2500 : (hasOpenPos ? 500 : (STATE.view === "command" ? 750 : 2000));
         if (STATE.netOffline || (typeof navigator !== "undefined" && navigator.onLine === false)) {
           delayMs = 5000;
         } else if (STATE.netFailStreak > 0) {

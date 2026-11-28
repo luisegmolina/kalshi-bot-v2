@@ -153,6 +153,20 @@ import { evaluateFreshEntryPrice } from "./src/executionOptimizer.js";
 import { sendTelegramMessage } from "./src/telegramAlerts.js";
 import { extractTradePnlUsd, isClosedTradeSide } from "./src/analytics.js";
 
+let assetVerCache: { sig: string; v: string } | null = null;
+function getAssetVersion(): string {
+  try {
+    const files = ["app-core.js", "app-live.js", "styles.css"].map((f) => fs.statSync(path.join(process.cwd(), "public", f)));
+    const sig = files.map((st) => `${st.size}:${Math.floor(st.mtimeMs)}`).join("|");
+    if (assetVerCache && assetVerCache.sig === sig) return assetVerCache.v;
+    const v = crypto.createHash("sha1").update(sig).digest("hex").slice(0, 8);
+    assetVerCache = { sig, v };
+    return v;
+  } catch {
+    return "0";
+  }
+}
+
 function getAppVersion(): string {
   try {
     return fs.readFileSync(path.join(process.cwd(), "version.txt"), "utf8").trim() || "3.0-SaaS";
@@ -340,7 +354,7 @@ app.get(["/app-core.js", "/app-live.js"], (req, res) => {
     return;
   }
   res.setHeader("Content-Type", "application/javascript; charset=utf-8");
-  res.setHeader("Cache-Control", "public, max-age=3600");
+  res.setHeader("Cache-Control", "public, max-age=0, must-revalidate");
   res.sendFile(jsPath);
 });
 
@@ -2749,6 +2763,7 @@ app.get("/", (req, res) => {
   const credsSummary = sanitizeCredentialsSummaryForClient(getCredentialsSummary(cfg));
   res.render("index.html", {
     app_version: getAppVersion(),
+    asset_v: getAssetVersion(),
     user,
     sub_active: isSubscriptionActive(user),
     sub_days_left: subscriptionDaysLeft(user),
@@ -3728,7 +3743,15 @@ app.post("/config", (req, res) => {
       winner_endgame_addons_enabled: reqFlag("winner_endgame_addons_enabled", current.winner_endgame_addons_enabled ?? 1),
       elastic_tp_enabled: reqFlag("elastic_tp_enabled", current.elastic_tp_enabled ?? 1),
       endgame_maker_snipe_enabled: reqFlag("endgame_maker_snipe_enabled", current.endgame_maker_snipe_enabled ?? 1),
-      weekend_auto_schedule: reqFlag("weekend_auto_schedule", current.weekend_auto_schedule ?? 0),
+      weekend_auto_schedule: (() => {
+        // Unchecked checkboxes are not submitted: when the form marks the field as present, absence means OFF.
+        if (b.weekend_auto_schedule_present !== undefined) {
+          const raw = Array.isArray(b.weekend_auto_schedule) ? b.weekend_auto_schedule[b.weekend_auto_schedule.length - 1] : b.weekend_auto_schedule;
+          const s = String(raw ?? "").trim().toLowerCase();
+          return s === "1" || s === "true" || s === "on" ? 1 : 0;
+        }
+        return reqFlag("weekend_auto_schedule", current.weekend_auto_schedule ?? 0);
+      })(),
       ...(b.telegram_chat_id !== undefined ? { telegram_chat_id: String(b.telegram_chat_id || "").trim() } : {}),
       ...(b.clear_telegram_token === "1"
         ? { telegram_bot_token: "" }

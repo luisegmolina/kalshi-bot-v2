@@ -1042,7 +1042,7 @@
       "Ventana": "Window",
       "Entrada": "Entry",
       "Backtest Empírico Real (Velas 1m en Vivo)": "Real Empirical Backtest (Live 1m Candles)",
-      "Simula los 9 perfiles con fees exactos de Kalshi (Taker 7% / Maker 1.75%), spread realista y protección BE/Trail.": "Simulates all 9 profiles with exact Kalshi fees (7% Taker / 1.75% Maker), realistic spreads, and BE/Trail protection.",
+      "Simula todos los perfiles con fees exactos de Kalshi (Taker 7% / Maker 1.75%), spread realista y protección BE/Trail.": "Simulates all profiles with exact Kalshi fees (7% Taker / 1.75% Maker), realistic spreads, and BE/Trail protection.",
       "12 horas": "12 hours",
       "24 horas": "24 hours",
       "48 horas": "48 hours",

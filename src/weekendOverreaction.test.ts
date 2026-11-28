@@ -14,6 +14,7 @@ import {
 import { classifyStrategyLabel } from "./analytics.js";
 import { PRESETS_CFG } from "./presets.js";
 import { validateBotConfigInput } from "./configValidation.js";
+import { getConfig, saveConfig } from "./database.js";
 
 describe("Weekend Overreaction Mean-Reversion (Reversión Fin de Semana)", () => {
   it("preset reversion_finde exists and passes server config validation", () => {
@@ -252,5 +253,12 @@ describe("Weekend Overreaction Mean-Reversion (Reversión Fin de Semana)", () =>
     assert.equal(isInWeekendOverreactionWindow(new Date("2026-11-29T23:00:00Z")), false); // Sun 18:00 EST (CME reopen)
 
     assert.equal(classifyStrategyLabel("[weekend_overreaction] Sobre-reacción YES"), "Reversión Fin de Semana");
+  });
+
+  it("weekend_auto_schedule persists through saveConfig/getConfig and can be switched off", () => {
+    saveConfig({ weekend_auto_schedule: 1 }, 9971);
+    assert.equal(getConfig(9971).weekend_auto_schedule, 1);
+    saveConfig({ weekend_auto_schedule: 0 }, 9971);
+    assert.equal(getConfig(9971).weekend_auto_schedule, 0);
   });
 });
