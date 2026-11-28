@@ -225,6 +225,17 @@ describe("Weekend Overreaction Mean-Reversion (Reversión Fin de Semana)", () =>
     });
     assert.equal(timeStop.action, "exit_time_stop_ioc");
     assert.equal(timeStop.limitPriceCents, 24);
+
+    // 5. Missing/0c bid quote MUST hold (never dump at 1c on stale/empty orderbook)
+    const zeroBid = evaluateWeekendOverreactionExit({
+      entryPriceCents: 50,
+      currentBidCents: 0,
+      secondsToExpiry: 60,
+      nowMs: 60_000,
+      slBreachedSinceMs: 50_000,
+      pendingPartialExit: true,
+    });
+    assert.equal(zeroBid.action, "hold");
   });
 
   it("computeSpot2mMovePct computes exact 2-minute absolute percentage move from 1m candles", () => {

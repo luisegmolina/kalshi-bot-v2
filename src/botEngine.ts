@@ -3843,7 +3843,7 @@ export class TradingBot {
 
       let ob: any;
       try {
-        ob = await client.getOrderbook(ticker, 5);
+        ob = await client.getLiveOrderbookSummaryFast(ticker, 5);
       } catch {
         continue;
       }
@@ -3851,15 +3851,24 @@ export class TradingBot {
       const yesAsk = Number(ob?.yes_ask ?? 0);
       const noBid = Number(ob?.no_bid ?? 0);
       const noAsk = Number(ob?.no_ask ?? 0);
-      const yesTopSize = Number(ob?.yes_bids?.[0]?.[1] ?? ob?.yes_bid_size ?? 0);
-      const noTopSize = Number(ob?.no_bids?.[0]?.[1] ?? ob?.no_bid_size ?? 0);
+      if ((yesBid <= 0 && noBid <= 0) || (yesAsk <= 0 && noAsk <= 0)) {
+        continue;
+      }
+      const yesTopSize = Number(ob?.yes_bid_size ?? ob?.yes_bids?.[0]?.[1] ?? 0);
+      const noTopSize = Number(ob?.no_bid_size ?? ob?.no_bids?.[0]?.[1] ?? 0);
       const yesTopDepthUsd = yesTopSize * (yesBid / 100);
       const noTopDepthUsd = noTopSize * (noBid / 100);
 
-      // 1. Manage existing open position on this ticker (TP Maker already resting; evaluate SL / Time-Stop / Partial Retry)
+      // 1. Manage ONLY positions opened by weekend_overreaction (never touch manual/external user positions)
       const pos = this.openPositions[ticker];
       if (pos && pos.contracts > 0) {
+        if (pos.external || !pos.entry_is_maker) {
+          continue;
+        }
         const currentBid = pos.side === "yes" ? yesBid : noBid;
+        if (!Number.isFinite(currentBid) || currentBid <= 0) {
+          continue;
+        }
         const exitDec = evaluateWeekendOverreactionExit({
           entryPriceCents: pos.entry_cents,
           currentBidCents: currentBid,
@@ -3994,9 +4003,12 @@ export class TradingBot {
       this.lastMarketInfo = `[Rev. Finde ${s}] ${entryDec.reason}`;
 
       if (entryDec.circuitBreakerTripped) {
+        const firstTripToday = this.weekendCircuitBreakerDay !== localDayKey;
         this.weekendCircuitBreakerDay = localDayKey;
         this.pauseReason = entryDec.reason;
-        logEvent("WARN", `🛑 [Rev. Finde] ${entryDec.reason}`, this.userId);
+        if (firstTripToday) {
+          logEvent("WARN", `🛑 [Rev. Finde] ${entryDec.reason}`, this.userId);
+        }
         return;
       }
 

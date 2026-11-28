@@ -344,6 +344,14 @@ export function evaluateWeekendOverreactionEntry(input: WeekendEntryInput): Week
  * 3. Hard Stop Loss at entry - 8c after 3s confirmation, exiting with aggressive IOC (best_bid - 2c).
  */
 export function evaluateWeekendOverreactionExit(input: WeekendExitInput): WeekendExitDecision {
+  // Guard: never trigger SL or Time-Stop on missing/0c quote data (prevents false 1c market dumps)
+  if (!Number.isFinite(input.currentBidCents) || input.currentBidCents <= 0) {
+    return {
+      action: "hold",
+      slBreachedSinceMs: null,
+      reason: "Sin cotización bid válida (>0¢) — esperando libro L2 fresco.",
+    };
+  }
   const aggressiveLimit = computeAggressiveSlLimitPrice(input.currentBidCents);
 
   if (input.pendingPartialExit) {
