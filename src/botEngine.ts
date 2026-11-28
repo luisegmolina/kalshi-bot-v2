@@ -424,7 +424,7 @@ export function evaluateStrikeShieldDecision(params: {
 
   // 2. Manual user positions opened on Kalshi (`external: true`)
   if (pos.external) {
-    const manualMode = cfg.manual_pos_sl_mode || "target_break";
+    const manualMode = cfg.manual_pos_sl_mode || "hold_settlement";
     if (manualMode === "hold_settlement") {
       if (trigger === "SL" || trigger === "BE" || trigger === "TRAIL") {
         return {
@@ -470,6 +470,13 @@ export function evaluateStrikeShieldDecision(params: {
   }
 
   return { overrideTrigger: trigger, shielded: false, cushionAtr, hasFreshSpot };
+}
+
+export function shouldBotManagePosition(
+  pos: Pick<OpenPosition, "external">,
+  cfg: Pick<BotConfig, "manual_pos_sl_mode">
+): boolean {
+  return !pos.external || (cfg.manual_pos_sl_mode ?? "hold_settlement") !== "hold_settlement";
 }
 
 /**
@@ -1322,8 +1329,11 @@ export class TradingBot {
           await placeFreshTp(exactContracts);
         }
       } catch (firstErr: any) {
-        // Self-heal when an untracked resting order locks the position or stale tp_order_id already filled/expired
-        await client.cancelTickerOrders(ticker).catch(() => {});
+        // Only cancel the TP order owned by this position; never clear unrelated user orders.
+        const trackedTpOrderId = String(pos.tp_order_id || "").trim();
+        if (!trackedTpOrderId) throw firstErr;
+        const cancelRes = await client.cancelOrderFast(trackedTpOrderId, { marketTicker: ticker });
+        if (!cancelRes.ok) throw firstErr;
         const liveExact = await client.getExactPositionCount(ticker);
         if (liveExact === 0) {
           delete this.openPositions[ticker];
@@ -3612,8 +3622,10 @@ export class TradingBot {
       // v2.168 Leak #1 Fix: Automatically arm resting TP Maker (1.75% fee) & 50% Scale-Out on newly imported
       // external manual positions (e.g. bought on Kalshi official mobile/web app) so they never pay 7% Taker IOC!
       const extPos = this.openPositions[positionTicker];
+      if (!extPos || !shouldBotManagePosition(extPos, cfg)) {
+        continue;
+      }
       if (
-        extPos &&
         extPos.external &&
         !extPos.tp_order_id &&
         !extPos._external_tp_attempted &&
@@ -6250,7 +6262,7 @@ export class TradingBot {
     opts: { prefetchedTpOrder?: any; positionsJustSynced?: boolean; spreadCents?: number | null } = {}
   ): Promise<void> {
     const pos = this.openPositions[ticker];
-    if (!pos) return;
+    if (!pos || !shouldBotManagePosition(pos, cfg)) return;
     const isAuto = cfg.strategy_mode === "smart_15m_automaton" && !pos.external;
     let tp = Math.trunc(pos.tp_cents ?? cfg.tp_cents ?? 0);
     let sl = Math.trunc(pos.sl_cents ?? cfg.sl_cents ?? 0);
@@ -6408,7 +6420,7 @@ export class TradingBot {
             return cEntry && cEntry.closeMs > Date.now() ? (cEntry.closeMs - Date.now()) / 60_000 : 5.0;
           })();
 
-    const isProtectedManual = Boolean(pos.external) && (cfg.manual_pos_sl_mode || "target_break") === "hold_settlement";
+    const isProtectedManual = Boolean(pos.external) && (cfg.manual_pos_sl_mode || "hold_settlement") === "hold_settlement";
     const effTpForProt = pos.runner_100c ? 0 : tp;
     const protEval = evaluateExitProtectionState({
       tpCents: effTpForProt,
@@ -6813,31 +6825,7 @@ export class TradingBot {
 
       let res: any = {};
       try {
-        try {
-          res = await client.sellPosition(ticker, side, orderContracts, currentBid, effSlip);
-        } catch (firstErr: any) {
-          if (/insufficient|saldo insuficiente|lock|position/i.test(String(firstErr?.message || ""))) {
-            // Unlock any manual resting sell orders on this ticker on Kalshi and sync true unlocked contract count
-            await client.cancelTickerOrders(ticker).catch(() => {});
-            const realCnt = await client.getPositionCount(ticker).catch(() => null);
-            if (realCnt === 0) {
-              this.markTickerRecentlyExited(ticker);
-              delete this.openPositions[ticker];
-              deletePosition(cfg.mode, ticker, this.userId);
-              this.lastCloseTs[ticker] = Date.now() / 1000;
-              logEvent("INFO", `Posición ${ticker} ya cerrada en Kalshi tras liberar órdenes resting.`, this.userId);
-              return;
-            }
-            if (realCnt !== null && realCnt > 0) {
-              contracts = Math.trunc(realCnt);
-              pos.contracts = contracts;
-              orderContracts = Math.min(orderContracts, contracts);
-            }
-            res = await client.sellPosition(ticker, side, orderContracts, currentBid, effSlip);
-          } else {
-            throw firstErr;
-          }
-        }
+        res = await client.sellPosition(ticker, side, orderContracts, currentBid, effSlip);
       } catch (sellErr: any) {
         pos._sl_retries = slRetries + 1;
         if (nowTs - (pos._last_exit_warn_ts || 0) >= 8) {

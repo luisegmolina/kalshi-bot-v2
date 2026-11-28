@@ -921,7 +921,7 @@
         max_minutes_left: numVal("cfg_max_minutes_left"),
         tp_cents: numVal("cfg_tp_cents"),
         sl_cents: numVal("cfg_sl_cents"),
-        manual_pos_sl_mode: strVal("cfg_manual_pos_sl_mode") || "target_break",
+        manual_pos_sl_mode: strVal("cfg_manual_pos_sl_mode") || "hold_settlement",
         strike_shield_enabled: numVal("cfg_strike_shield_enabled"),
         auto_endgame_harvest: numVal("cfg_auto_endgame_harvest"),
         endgame_size_mult: numVal("cfg_endgame_size_mult"),

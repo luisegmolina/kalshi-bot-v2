@@ -1536,7 +1536,7 @@ export const ADMIN_PERSONAL_CONFIG_PRESET: Partial<BotConfig> & {
   auto_endgame_harvest: 1,
   endgame_size_mult: 1.2,
   strike_shield_enabled: 1,
-  manual_pos_sl_mode: "target_break",
+  manual_pos_sl_mode: "hold_settlement",
   sizing_mode: "pct_balance",
   order_size_pct: 3.9,
   use_kelly: 1,
