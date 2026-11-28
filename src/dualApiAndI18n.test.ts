@@ -242,9 +242,13 @@ test("All inline <script> blocks in index.html and server.ts (Auth + Admin i18n)
   assert.doesNotMatch(renderedIndex, /html,\s*body\s*\{[^}]*overflow-x:\s*hidden/);
   assert.match(renderedIndex, /id="stickyPositionsStrip"/);
   assert.match(renderedIndex, /id="stickyPosCards"/);
+  const appCoreJs = fs.readFileSync(path.join(process.cwd(), "public", "app-core.js"), "utf8");
+  const appLiveJs = fs.readFileSync(path.join(process.cwd(), "public", "app-live.js"), "utf8");
+  const fullClientBundle = `${renderedIndex}\n${appCoreJs}\n${appLiveJs}`;
+
   assert.match(renderedIndex, /id="openPositionsPanel"/);
   assert.match(renderedIndex, /id="openPositionsList"/);
-  assert.match(renderedIndex, /quickCloseStickyPosition/);
+  assert.match(fullClientBundle, /quickCloseStickyPosition/);
   assert.match(renderedIndex, /id="hdrCountdown"/);
   assert.match(renderedIndex, /id="hdrStickyUpnl"/);
   assert.match(renderedIndex, /id="hdrBotStatusPill"/);
@@ -252,13 +256,13 @@ test("All inline <script> blocks in index.html and server.ts (Auth + Admin i18n)
   assert.match(renderedIndex, /id="mobileBottomNav"/);
   assert.match(renderedIndex, /id="nav-markets"/);
   assert.match(renderedIndex, /id="nav-logs"/);
-  assert.match(renderedIndex, /SL on Manual Orders/);
-  assert.match(renderedIndex, /15m Decided-Block Harvest/);
-  assert.match(renderedIndex, /DISCARDED LIVE/);
-  assert.doesNotMatch(renderedIndex, /Contratos Base \(1–50,000\)/);
-  assert.doesNotMatch(renderedIndex, /hdrTodaySpend/);
+  assert.match(fullClientBundle, /SL on Manual Orders/);
+  assert.match(fullClientBundle, /15m Decided-Block Harvest/);
+  assert.match(fullClientBundle, /DISCARDED LIVE/);
+  assert.doesNotMatch(fullClientBundle, /Contratos Base \(1–50,000\)/);
+  assert.doesNotMatch(fullClientBundle, /hdrTodaySpend/);
 
-  // Parse every executable <script> block in rendered index.html via vm.Script
+  // Parse every executable <script> block in rendered index.html + extracted /app-core.js & /app-live.js via vm.Script
   const scriptRegex = /<script(?![^>]*type="application\/json")[^>]*>([\s\S]*?)<\/script>/gi;
   let match: RegExpExecArray | null;
   let jsBlocksChecked = 0;
@@ -269,6 +273,8 @@ test("All inline <script> blocks in index.html and server.ts (Auth + Admin i18n)
     jsBlocksChecked++;
   }
   assert.ok(jsBlocksChecked >= 1, "Expected at least 1 executable inline JS block in index.html");
+  assert.doesNotThrow(() => new vm.Script(appCoreJs, { filename: "public/app-core.js" }));
+  assert.doesNotThrow(() => new vm.Script(appLiveJs, { filename: "public/app-live.js" }));
 
   // Also verify AUTH_I18N_SCRIPT and ADMIN_I18N_SCRIPT in server.ts have valid JS syntax
   const serverSrc = fs.readFileSync(path.join(process.cwd(), "server.ts"), "utf8");

@@ -1,6 +1,6 @@
 {
   "name": "kalshi-quant-pro",
-  "version": "2.168.1",
+  "version": "2.169.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "tsx server.ts",
     "build:css": "tailwindcss -i src/styles.css -o public/styles.css --minify",
-    "build": "tailwindcss -i src/styles.css -o public/styles.css --minify && tsc",
+    "build": "tailwindcss -i src/styles.css -o public/styles.css --minify && tsc && node scripts/verify-build.mjs",
     "lint": "tsc --noEmit",
     "test": "NODE_ENV=test tsx --test src/*.test.ts",
     "start": "node dist/server.js"

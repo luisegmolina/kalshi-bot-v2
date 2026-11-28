@@ -267,6 +267,18 @@ app.get("/styles.css", (_req, res) => {
   res.sendFile(cssPath);
 });
 
+app.get(["/app-core.js", "/app-live.js"], (req, res) => {
+  const jsFile = req.path === "/app-core.js" ? "app-core.js" : "app-live.js";
+  const jsPath = path.join(process.cwd(), "public", jsFile);
+  if (!fs.existsSync(jsPath)) {
+    res.status(404).type("application/javascript").send(`/* ${jsFile} not found */`);
+    return;
+  }
+  res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+  res.setHeader("Cache-Control", "public, max-age=3600");
+  res.sendFile(jsPath);
+});
+
 app.get(["/favicon.svg", "/favicon.ico", "/icon.svg"], (_req, res) => {
   const iconPath = path.join(process.cwd(), "public", "favicon.svg");
   if (!fs.existsSync(iconPath)) {

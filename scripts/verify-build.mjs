@@ -1,0 +1,49 @@
+import fs from "fs";
+import path from "path";
+import vm from "vm";
+
+const ROOT = process.cwd();
+const CRITICAL_FILES = [
+  "templates/index.html",
+  "public/app-core.js",
+  "public/app-live.js",
+  "server.ts",
+];
+
+for (const rel of CRITICAL_FILES) {
+  const full = path.join(ROOT, rel);
+  if (!fs.existsSync(full)) {
+    throw new Error(`[verify-build] Missing critical file: ${rel}`);
+  }
+  const content = fs.readFileSync(full, "utf8");
+  if (content.includes("... [truncated for diff preview]")) {
+    throw new Error(`[verify-build] FATAL: Diff-preview truncation marker detected in ${rel}!`);
+  }
+}
+
+const html = fs.readFileSync(path.join(ROOT, "templates/index.html"), "utf8");
+if (!html.trimEnd().endsWith("</html>")) {
+  throw new Error("[verify-build] FATAL: templates/index.html does not end with </html> (truncated file)!");
+}
+
+const appCore = fs.readFileSync(path.join(ROOT, "public/app-core.js"), "utf8");
+const appLive = fs.readFileSync(path.join(ROOT, "public/app-live.js"), "utf8");
+
+new vm.Script(appCore, { filename: "public/app-core.js" });
+new vm.Script(appLive, { filename: "public/app-live.js" });
+new vm.Script(`${appCore}\n${appLive}`, { filename: "combined-client-bundle.js" });
+
+for (const fnName of [
+  "function canRunBackgroundNetPoll(",
+  "function renderCompoundPlannerUi(",
+  "function renderFilteredLogs(",
+  "function updateCredentialsUi(",
+  "function renderOpenPositions(",
+  "async function fastCopilotLoop(",
+]) {
+  if (!appCore.includes(fnName) && !appLive.includes(fnName)) {
+    throw new Error(`[verify-build] FATAL: Expected client function missing: ${fnName}`);
+  }
+}
+
+console.log("[verify-build] UI HTML + app-core.js + app-live.js AST & integrity verified OK.");

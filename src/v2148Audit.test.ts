@@ -2388,10 +2388,24 @@ test("v2.166 Web Suite: 3-Bucket Origin Attribution + $2,000 Scale Meter, 60s TW
   }
   assert.ok(jsScriptCount >= 1);
   const rawHtml = fsMod.readFileSync("templates/index.html", "utf8");
-  assert.ok(rawHtml.includes("function renderFilteredLogs("), "renderFilteredLogs must be intact");
-  assert.ok(rawHtml.includes("function updateCredentialsUi("), "updateCredentialsUi must be intact");
-  assert.ok(rawHtml.includes("function renderOpenPositions("), "renderOpenPositions must be intact");
-  assert.ok(rawHtml.includes("function renderCompoundPlannerUi("), "renderCompoundPlannerUi must be intact");
+  const appCoreSrc = fsMod.readFileSync("public/app-core.js", "utf8");
+  const appLiveSrc = fsMod.readFileSync("public/app-live.js", "utf8");
+  assert.ok(rawHtml.trimEnd().endsWith("</html>"), "templates/index.html must end with </html>");
+  assert.ok(!rawHtml.includes("truncated for diff preview"), "No diff truncation marker in index.html");
+  assert.ok(!appCoreSrc.includes("truncated for diff preview"), "No diff truncation marker in app-core.js");
+  assert.ok(!appLiveSrc.includes("truncated for diff preview"), "No diff truncation marker in app-live.js");
+  assert.ok(Buffer.byteLength(rawHtml, "utf8") < 240_000, "templates/index.html must stay <240KB so IDE diff never truncates it");
+  assert.ok(Buffer.byteLength(appCoreSrc, "utf8") < 240_000, "public/app-core.js must stay <240KB");
+  assert.ok(Buffer.byteLength(appLiveSrc, "utf8") < 240_000, "public/app-live.js must stay <240KB");
+  assert.doesNotThrow(() => new vmMod.Script(appCoreSrc, { filename: "public/app-core.js" }));
+  assert.doesNotThrow(() => new vmMod.Script(appLiveSrc, { filename: "public/app-live.js" }));
+  assert.doesNotThrow(() => new vmMod.Script(`${appCoreSrc}\n${appLiveSrc}`, { filename: "combined-app.js" }));
+  const combinedUiSrc = `${rawHtml}\n${appCoreSrc}\n${appLiveSrc}`;
+  assert.ok(combinedUiSrc.includes("function renderFilteredLogs("), "renderFilteredLogs must be intact");
+  assert.ok(combinedUiSrc.includes("function updateCredentialsUi("), "updateCredentialsUi must be intact");
+  assert.ok(combinedUiSrc.includes("function renderOpenPositions("), "renderOpenPositions must be intact");
+  assert.ok(combinedUiSrc.includes("function renderCompoundPlannerUi("), "renderCompoundPlannerUi must be intact");
+  assert.ok(combinedUiSrc.includes("async function fastCopilotLoop("), "fastCopilotLoop bootstrap must be intact");
 });
 
 test("v2.167: Unpinches early-round (>8.5m) 0.18x ATR breakouts while keeping <=8.5m 0.35x ATR gamma shield + adds KXUSDJPY15M", async () => {
