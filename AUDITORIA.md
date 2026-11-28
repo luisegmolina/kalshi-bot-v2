@@ -80,3 +80,39 @@ Las pruebas nuevas cubren los overrides HTTPS/WSS, que el timeout de Kalshi perm
 6. **P2 — Validación estadística y costes:** backtest reproducible con datos históricos, separación temporal train/test, calibración probabilística y modelado de comisiones, slippage y liquidez observada.
 7. **P2 — Mantenibilidad del servidor:** dividir `server.ts` por dominios/rutas y definir esquemas tipados compartidos entre UI/API; reforzar compilación estricta de TypeScript de forma gradual.
 8. **P2 — Seguridad de dependencias y secretos:** automatizar `npm audit`/actualizaciones, rotación documentada de `ENCRYPTION_KEY`, revisión de backups y escaneo continuo de secretos del historial Git.
+
+## Ampliación Modo Pro: perfiles, modelos y experiencia de usuario
+
+### Fase 1 — Diagnóstico crítico
+
+- **Muestra de calibración inflada:** el calibrador consideraba cada entrada repetida del mismo ticker como una observación independiente, aunque todas compartían resultado de liquidación. Además, destacaba como “mejor” un modelo con una sola muestra. Esto podía sobreponderar rondas con reentradas y presentar una ventaja accidental como evidencia.
+- **Entrada numérica inválida en modelos:** las CDF normal y Student-t convertían `NaN` en probabilidad cero; el clamp podía terminar transformándola en una predicción extrema de 1%. Una métrica de mercado no finita también podía contaminar los resultados del ensemble.
+- **Puntuación del selector mal descrita:** el selector puntúa reglas y margen entre perfiles, no una probabilidad calibrada ni rentabilidad estimada. La interfaz la presentaba como “confianza” y sugería que activaba el perfil “más rentable”.
+- **Riesgo de confusión LIVE:** las tarjetas usaban “ACTIVAR LIVE” aunque aplicar el perfil solo configura parámetros; no habilita LIVE ni inicia el bot. Cinco columnas y textos de 9–10 px hacían difíciles de leer los detalles.
+- **Límites de la evaluación:** los cinco modelos (GBM, Parkinson + drift, Student-t con saltos, OU y ensemble adaptativo) se revisaron sin alterar sus fórmulas ni pesos. No hay un conjunto histórico independiente adjunto que permita justificar un cambio de estrategia, parámetros o selector de órdenes. El selector de perfiles conserva límites de capital, modo, credenciales y topes de riesgo por diseño.
+
+### Fase 2 — Plan de mejora aplicado
+
+1. Usar una única predicción —la primera entrada con telemetría válida en orden cronológico— por ticker liquidado.
+2. Añadir intervalos bootstrap del 95% al Brier por modelo y no declarar ganador automáticamente con la misma muestra descriptiva.
+3. Hacer que entradas numéricas inválidas produzcan una salida neutral y claramente marcada, no una señal extrema.
+4. Aumentar legibilidad y jerarquía en perfiles/calibración; describir con precisión el carácter heurístico y separar elegibilidad LIVE de activación.
+5. Mantener sin cambios la ejecución, límites, fórmulas de trading y gates de LIVE mientras no exista validación temporal independiente.
+
+### Fase 3 — Cambios de código realizados
+
+- `src/analytics.ts`: orden cronológico determinista; deduplicación a nivel ticker/ronda; muestra total basada en rondas; intervalo bootstrap reproducible de 1.000 réplicas para el Brier de cada modelo; campos del modelo ganador permanecen nulos para impedir una selección automática basada en la misma muestra.
+- `src/probModels.ts`: `normalCdf` y `studentTCdf` devuelven 0.5 ante `NaN` y Student-t también neutraliza grados de libertad no finitos. `computeAllProbModels` devuelve probabilidades neutrales, confianza 0 y `INVALID_INPUT` cuando faltan valores numéricos requeridos o no son finitos.
+- `src/improvements.test.ts`, `src/probModels.test.ts`: regresiones para entradas repetidas en una ronda, intervalos bootstrap, ausencia de ganador, `NaN` en CDF/modelos y salida neutral.
+- `templates/index.html`: tarjetas de perfiles más legibles y adaptables (1/2/3/4 columnas según viewport); etiquetas LIVE inequívocas (“ELEGIBLE EN LIVE” no significa activo), estado DEMO/descartado; métricas con textos mayores. Las vistas de selector y calibración explican límites y alcance.
+- `public/app-live.js`, `public/app-core.js`: muestran “ajuste heurístico /100” en lugar de confianza porcentual para el selector; resumen de calibración por rondas únicas, intervalo 95% y sin ganador; traducciones actualizadas.
+- `public/styles.css`: artefacto reconstruido por Tailwind.
+
+### Validación de esta ampliación
+
+- `npm test`: **180 pruebas, 8 suites, 0 fallos** (ejecución completa; no se enviaron órdenes).
+- `npm run build`: correcto; Tailwind, TypeScript y `scripts/verify-build.mjs`.
+- `npm run lint`: correcto; `tsc --noEmit` y verificación de integridad del cliente.
+- `git diff --check`: sin errores de whitespace.
+
+No se ejecutó una instancia visual de la app: el puerto local previamente probado pertenecía a otro servicio. No se conectó Kalshi, no se verificaron credenciales, no se habilitó `ALLOW_LIVE_TRADING` y no se hizo despliegue. Los resultados del calibrador son descriptivos: rondas consecutivas pueden seguir correlacionadas; los intervalos no son una prueba de rentabilidad, no corrigen por todos los segmentos/regímenes ni sustituyen un backtest temporal fuera de muestra.

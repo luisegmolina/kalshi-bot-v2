@@ -26,11 +26,39 @@ function makeCandles(base = 65000, step = 12, range = 30, count = 25): ProbCandl
 
 test("CDFs are symmetric and bounded", () => {
   assert.ok(Math.abs(normalCdf(0) - 0.5) < 1e-6);
+  assert.equal(normalCdf(Number.NaN), 0.5);
   assert.ok(Math.abs(normalCdf(2) + normalCdf(-2) - 1) < 1e-6);
   assert.ok(Math.abs(studentTCdf(0, 4.5) - 0.5) < 1e-6);
+  assert.equal(studentTCdf(Number.NaN, 4.5), 0.5);
+  assert.equal(studentTCdf(2, Number.NaN), 0.5);
   assert.ok(Math.abs(studentTCdf(2.5, 4.5) + studentTCdf(-2.5, 4.5) - 1) < 1e-5);
   // Fat tail: Student-t puts more probability outside +2.5 sigma than Normal
   assert.ok(1 - studentTCdf(2.5, 4.2) > 1 - normalCdf(2.5));
+});
+
+test("Probability models fail closed to neutral when required inputs are non-finite", () => {
+  const result = computeAllProbModels({
+    price: 65000,
+    targetPrice: 64800,
+    candles: makeCandles(),
+    minutesLeft: 5,
+    yesIsAbove: true,
+    ema5: 65000,
+    ema15: 64900,
+    vwap: 64950,
+    rsi: 55,
+    atrPct: Number.NaN,
+    bbPos: 60,
+    chg3mPct: 0.1,
+    chg15mPct: 0.2,
+  });
+  assert.equal(result.ensemble, 0.5);
+  assert.equal(result.gbm_classic, 0.5);
+  assert.equal(result.parkinson_drift, 0.5);
+  assert.equal(result.student_t_jumps, 0.5);
+  assert.equal(result.mean_reversion_ou, 0.5);
+  assert.equal(result.model_confidence, 0);
+  assert.equal(result.regime_hint, "INVALID_INPUT");
 });
 
 test("Parkinson range volatility rises when candle High-Low range expands", () => {

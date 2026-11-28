@@ -80,6 +80,7 @@ function erfApprox(x: number): number {
 }
 
 export function normalCdf(x: number): number {
+  if (Number.isNaN(x)) return 0.5;
   if (!Number.isFinite(x)) return x > 0 ? 1 : 0;
   return 0.5 * (1 + erfApprox(x / Math.SQRT2));
 }
@@ -110,7 +111,9 @@ function logGamma(z: number): number {
  * for smooth, accurate fat-tail quantiles across small degrees of freedom.
  */
 export function studentTCdf(tVal: number, df = 4.5): number {
+  if (Number.isNaN(tVal)) return 0.5;
   if (!Number.isFinite(tVal)) return tVal > 0 ? 1 : 0;
+  if (!Number.isFinite(df)) return 0.5;
   if (tVal === 0) return 0.5;
   const nu = Math.max(2.2, df);
   const absT = Math.min(35, Math.abs(tVal));
@@ -324,6 +327,19 @@ export function computeAllProbModels(inputs: ProbModelInputs): ProbModelResult {
   const closes = inputs.candles.map((c) => c.close);
   const sigClose = closeToCloseSigma1m(closes, 20);
   const sigPark = parkinsonSigma1m(inputs.candles, 18);
+  const hasValidInputs = [
+    inputs.price,
+    inputs.targetPrice,
+    inputs.minutesLeft,
+    inputs.ema5,
+    inputs.ema15,
+    inputs.vwap,
+    inputs.rsi,
+    inputs.atrPct,
+    inputs.bbPos,
+    inputs.chg3mPct,
+    inputs.chg15mPct,
+  ].every(Number.isFinite);
 
   const validSpread =
     inputs.yesAsk != null &&
@@ -340,7 +356,13 @@ export function computeAllProbModels(inputs: ProbModelInputs): ProbModelResult {
   const requested = String(inputs.activeModel || "ensemble").toLowerCase() as ProbModelKey;
   const activeModel: ProbModelKey = VALID_PROB_MODELS.has(requested) ? requested : "ensemble";
 
-  if (!inputs.targetPrice || inputs.targetPrice <= 0 || inputs.price <= 0 || inputs.yesIsAbove == null) {
+  if (
+    !hasValidInputs ||
+    !inputs.targetPrice ||
+    inputs.targetPrice <= 0 ||
+    inputs.price <= 0 ||
+    inputs.yesIsAbove == null
+  ) {
     return {
       active_model: activeModel,
       fair_prob_yes: 0.5,
@@ -353,7 +375,7 @@ export function computeAllProbModels(inputs: ProbModelInputs): ProbModelResult {
       sigma_1m_parkinson: Number(sigPark.toFixed(6)),
       implied_mid_yes: impliedMidYes !== null ? round4(impliedMidYes) : null,
       model_confidence: 0,
-      regime_hint: "NO_TARGET",
+      regime_hint: !inputs.targetPrice || inputs.targetPrice <= 0 ? "NO_TARGET" : "INVALID_INPUT",
     };
   }
 

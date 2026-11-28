@@ -624,7 +624,7 @@
       const cReason = document.getElementById("cmdAutoReason");
       if (cCond) cCond.textContent = cond || "--";
       if (cBest) cBest.textContent = rec.label || rec.recommended_key;
-      if (cConf) cConf.textContent = `(${rec.confidence}%)`;
+      if (cConf) cConf.textContent = `${tr("Ajuste", "Fit")} ${rec.confidence}/100`;
       if (cReason) cReason.textContent = reason || "";
 
       const box = document.getElementById("autoProfileResultBox");
@@ -639,7 +639,7 @@
 
         if (lblEl) lblEl.textContent = rec.label || rec.recommended_key;
         if (condEl) condEl.textContent = cond || "--";
-        if (confEl) confEl.textContent = `${tr("Confianza", "Confidence")} ${rec.confidence}%`;
+        if (confEl) confEl.textContent = `${tr("Ajuste heurístico", "Rule-based fit")} ${rec.confidence}/100`;
         if (rsnEl) rsnEl.textContent = reason || "";
 
         if (metEl && rec.metrics) {
@@ -703,18 +703,18 @@
         const cond = STATE.lang === "en" ? rec.market_condition_en : rec.market_condition_es;
         showToast(
           tr(
-            `Auto-Perfil activó "${rec.label}" para ${cond} (${rec.confidence}%).`,
-            `Auto-Profile activated "${rec.label}" for ${cond} (${rec.confidence}%).`
+            `Perfil recomendado "${rec.label}" aplicado para ${cond} (ajuste ${rec.confidence}/100).`,
+            `Recommended profile "${rec.label}" applied for ${cond} (fit ${rec.confidence}/100).`
           ),
           "ok",
-          tr("Perfil Óptimo Aplicado", "Optimal Profile Applied")
+          tr("Perfil Recomendado Aplicado", "Recommended Profile Applied")
         );
         pollLive();
       } catch {
         showToast(tr("Error de red calculando el perfil óptimo.", "Network error computing optimal profile."), "err");
       } finally {
-        if (btn1) { btn1.disabled = false; btn1.textContent = tr("Auto-Perfil Ahora", "Auto-Profile Now"); }
-        if (btn2) { btn2.disabled = false; btn2.textContent = tr("Auto-Seleccionar Mejor Perfil", "Auto-Select Best Profile"); }
+        if (btn1) { btn1.disabled = false; btn1.textContent = tr("Evaluar y Aplicar Perfil", "Evaluate and Apply Profile"); }
+        if (btn2) { btn2.disabled = false; btn2.textContent = tr("Aplicar Perfil Recomendado", "Apply Recommended Profile"); }
       }
     }
 
@@ -2069,23 +2069,27 @@
 
       if (badge) {
         badge.textContent = cal.best_label
-          ? `${tr("Mejor Modelo:", "Best Model:")} ${cal.best_label} (${n} ${tr("muestras", "samples")})`
-          : `${n} ${tr("muestras calibradas", "calibrated samples")}`;
+          ? `${tr("Ventaja observada (bootstrap):", "Observed advantage (bootstrap):")} ${cal.best_label} (${n} ${tr("rondas", "rounds")})`
+          : `${n} ${tr("rondas únicas", "unique rounds")} · ${n < 30 ? tr("muestra exploratoria, sin ganador", "exploratory sample, no winner") : tr("comparación descriptiva, sin ganador", "descriptive comparison, no winner")}`;
       }
 
       modelsBox.innerHTML = (cal.models || []).map((m) => {
         const isBest = cal.best_model && m.model === cal.best_model;
         const brierTxt = m.brier_score != null ? Number(m.brier_score).toFixed(4) : "--";
+        const ciTxt = m.brier_ci_low != null && m.brier_ci_high != null
+          ? `${Number(m.brier_ci_low).toFixed(4)}–${Number(m.brier_ci_high).toFixed(4)}`
+          : "--";
         const accTxt = m.accuracy_pct != null ? `${Number(m.accuracy_pct).toFixed(1)}%` : "--";
-        return `<div class="flex items-center justify-between px-2.5 py-1.5 rounded border ${isBest ? "bg-emerald-500/10 border-emerald-500/35" : "bg-[#090D16] border-white/[0.06]"}">
+        return `<div class="flex flex-col gap-1.5 px-2.5 py-2 rounded border sm:flex-row sm:items-center sm:justify-between ${isBest ? "bg-emerald-500/10 border-emerald-500/35" : "bg-[#090D16] border-white/[0.06]"}">
           <div class="flex items-center gap-2 min-w-0">
             <span class="text-slate-200 font-semibold truncate">${esc(m.label)}</span>
-            ${isBest ? `<span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-bold">TOP</span>` : ""}
+            ${isBest ? `<span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">${esc(tr("VENTAJA OBSERVADA", "OBSERVED ADVANTAGE"))}</span>` : ""}
           </div>
-          <div class="flex items-center gap-3 tabular-nums shrink-0 text-[11px]">
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums text-[11px]">
             <span class="text-slate-400">Brier <strong class="${isBest ? "text-emerald-300" : "text-sky-300"}">${brierTxt}</strong></span>
-            <span class="text-slate-400">${esc(tr("Acierto", "Acc"))} <strong class="text-white">${accTxt}</strong></span>
-            <span class="text-slate-500">(${m.samples})</span>
+            <span class="text-slate-400" title="${esc(tr("Intervalo bootstrap del 95%", "95% bootstrap interval"))}">IC 95% <strong class="text-slate-200">${ciTxt}</strong></span>
+            <span class="text-slate-400">${esc(tr("Acierto", "Accuracy"))} <strong class="text-white">${accTxt}</strong></span>
+            <span class="text-slate-500">${m.samples} ${esc(tr("rondas", "rounds"))}</span>
           </div>
         </div>`;
       }).join("");
