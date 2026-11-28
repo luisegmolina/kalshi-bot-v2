@@ -3415,7 +3415,7 @@ app.get("/api/live", async (req, res) => {
       max_order_usd: Number(cfg.max_order_usd ?? HARD_MAX_ORDER_USD),
       liquidity_guard_mode: cfg.liquidity_guard_mode || "maker_overflow",
       max_book_impact_cents: Number(cfg.max_book_impact_cents ?? 1),
-      manual_pos_sl_mode: cfg.manual_pos_sl_mode || "target_break",
+      manual_pos_sl_mode: cfg.manual_pos_sl_mode || "hold_settlement",
       strike_shield_enabled: Number(cfg.strike_shield_enabled ?? 1) ? 1 : 0,
       auto_endgame_harvest: Number(cfg.auto_endgame_harvest ?? 1) ? 1 : 0,
       endgame_size_mult: Number(cfg.endgame_size_mult ?? 1.5),
@@ -3537,13 +3537,13 @@ app.post("/config", (req, res) => {
     ? (rawLiqGuard as LiquidityGuardMode)
     : "maker_overflow";
   const max_book_impact_cents = reqField("max_book_impact_cents", current.max_book_impact_cents ?? 1);
-  const rawManualSlMode = String(b.manual_pos_sl_mode ?? current.manual_pos_sl_mode ?? "target_break").trim();
+  const rawManualSlMode = String(b.manual_pos_sl_mode ?? current.manual_pos_sl_mode ?? "hold_settlement").trim();
   if (b.manual_pos_sl_mode !== undefined && !VALID_MANUAL_POS_SL_MODES.has(rawManualSlMode)) {
     throw new HttpError(422, "Modo de protección SL en órdenes manuales inválido.");
   }
   const manual_pos_sl_mode: "target_break" | "hold_settlement" | "normal_sl" = VALID_MANUAL_POS_SL_MODES.has(rawManualSlMode)
     ? (rawManualSlMode as "target_break" | "hold_settlement" | "normal_sl")
-    : "target_break";
+    : "hold_settlement";
   const strike_shield_enabled = reqFlag("strike_shield_enabled", current.strike_shield_enabled ?? 1);
   const midround_gamma_shield_enabled = reqFlag("midround_gamma_shield_enabled", current.midround_gamma_shield_enabled ?? 1);
   const midround_min_minutes = reqField("midround_min_minutes", current.midround_min_minutes ?? 5.5);

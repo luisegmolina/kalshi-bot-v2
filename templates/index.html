@@ -1930,11 +1930,11 @@
                   <label class="block text-[11px] text-slate-400 mb-1">Stop Loss (-¢, 0=Off)</label>
                   <input type="text" inputmode="numeric" autocomplete="off" name="sl_cents" id="cfg_sl_cents" value="{{ cfg.sl_cents }}" class="field font-mono tabular-nums" />
                 </div>
-                <div title="Evita que un bajón falso del libro de Kalshi venda tus órdenes manuales mientras el precio Spot siga ganando el Target">
-                  <label class="block text-[11px] text-emerald-300 font-semibold mb-1">SL en Órdenes Manuales</label>
+                <div title="Define si el bot puede modificar posiciones manuales. 'No tocar' conserva tus órdenes y deja la posición bajo tu control hasta la liquidación.">
+                  <label class="block text-[11px] text-emerald-300 font-semibold mb-1">Gestión de Posiciones Manuales</label>
                   <select name="manual_pos_sl_mode" id="cfg_manual_pos_sl_mode" class="field">
-                    <option value="target_break" {% if (cfg.manual_pos_sl_mode or 'target_break') == 'target_break' %}selected{% endif %}>Solo si pierde el Target (Recomendado)</option>
-                    <option value="hold_settlement" {% if cfg.manual_pos_sl_mode == 'hold_settlement' %}selected{% endif %}>Sin SL (Aguantar a Liquidación / TP)</option>
+                    <option value="hold_settlement" {% if (cfg.manual_pos_sl_mode or 'hold_settlement') == 'hold_settlement' %}selected{% endif %}>No tocar: solo gestión manual / liquidación</option>
+                    <option value="target_break" {% if cfg.manual_pos_sl_mode == 'target_break' %}selected{% endif %}>Cerrar si pierde el Target</option>
                     <option value="normal_sl" {% if cfg.manual_pos_sl_mode == 'normal_sl' %}selected{% endif %}>Usar SL en centavos normal</option>
                   </select>
                 </div>

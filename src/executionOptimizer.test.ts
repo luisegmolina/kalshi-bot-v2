@@ -12,6 +12,7 @@ import {
   evaluateExitProtectionState,
   evaluateStrikeShieldDecision,
   planSafeStopLossSlice,
+  shouldBotManagePosition,
   shouldHoldStopLossForWickConfirmation,
 } from "./botEngine.js";
 import { KalshiClient } from "./kalshiClient.js";
@@ -43,8 +44,17 @@ test("evaluateFreshEntryPrice aborts when live Ask jumped more than maxDriftCent
     minEdgeCents: 5,
     maxDriftCents: 1,
   });
+
   assert.equal(res.allowed, false);
   assert.equal(res.driftCents, 2);
+});
+
+test("manual positions stay untouched by default while bot positions and explicitly managed manual positions remain manageable", () => {
+  assert.equal(shouldBotManagePosition({ external: true }, { manual_pos_sl_mode: undefined }), false);
+  assert.equal(shouldBotManagePosition({ external: true }, { manual_pos_sl_mode: "hold_settlement" }), false);
+  assert.equal(shouldBotManagePosition({ external: false }, { manual_pos_sl_mode: "hold_settlement" }), true);
+  assert.equal(shouldBotManagePosition({ external: true }, { manual_pos_sl_mode: "target_break" }), true);
+  assert.equal(shouldBotManagePosition({ external: true }, { manual_pos_sl_mode: "normal_sl" }), true);
 });
 
 test("evaluateFreshEntryPrice allows +1c drift when fresh net edge remains valid and captures cheaper fills", () => {
@@ -515,7 +525,7 @@ test("planSafeStopLossSlice chunks large thin-book SLs and pauses on self-inflic
   assert.equal(urgentFinal.sliceContracts, 175);
 });
 
-test("syncKalshiHistory reconciles opposite-side manual closes with true net PnL & checkTpSl unlocks resting orders", async () => {
+test("syncKalshiHistory reconciles opposite-side manual closes with true net PnL & leaves held manual positions untouched", async () => {
   resetInMemoryDbForTest();
   try {
     const bot = new TradingBot(88);
@@ -559,19 +569,13 @@ test("syncKalshiHistory reconciles opposite-side manual closes with true net PnL
         },
       ],
       getSettlements: async () => [],
-      cancelTickerOrders: async () => 1,
-      getPositionCount: async () => 45,
-      sellPosition: async (_tk: string, _side: string, qty: number, bid: number) => {
-        if (!mockClient._unlocked) {
-          mockClient._unlocked = true;
-          throw new Error("HTTP 400: Saldo insuficiente");
-        }
-        mockClient._soldQty = qty;
-        return {
-          order_id: "ord-sl-unlocked",
-          client_order_id: "cid-sl-unlocked",
-          response: { order: { fill_count: qty, average_fill_price: bid / 100 } },
-        };
+      cancelTickerOrders: async () => {
+        mockClient._cancelledTickerOrders = true;
+        return 1;
+      },
+      sellPosition: async () => {
+        mockClient._soldQty = true;
+        throw new Error("A held manual position must not be sold by the bot");
       },
     };
 
@@ -591,7 +595,7 @@ test("syncKalshiHistory reconciles opposite-side manual closes with true net PnL
     assert.ok(closeRow.pnl_usd > 15, `Expected positive net PnL (~+$18), got ${closeRow.pnl_usd}`);
     assert.equal(getTodayRealizedPnl("live", 88), Number(closeRow.pnl_usd.toFixed(2)));
 
-    // Verify checkTpSl recovers from locked resting orders ("Saldo insuficiente") by canceling ticker orders & syncing count
+    // Held manual positions are not auto-managed or sold by the bot.
     bot.openPositions["KXBTC15M-26NOV261515-15"] = {
       side: "yes",
       entry_cents: 55,
@@ -599,13 +603,20 @@ test("syncKalshiHistory reconciles opposite-side manual closes with true net PnL
       external: true,
       opened_at_ms: Date.now() - 30_000,
     };
-    await (bot as any).checkTpSl(mockClient, { ...cfg, tp_cents: 16, sl_cents: 20 }, "KXBTC15M-26NOV261515-15", 32, 68, {
-      positionsJustSynced: true,
-      spreadCents: 2,
-    });
-    assert.equal(mockClient._unlocked, true);
-    assert.equal(mockClient._soldQty, 45);
-    assert.equal(bot.openPositions["KXBTC15M-26NOV261515-15"], undefined);
+    await (bot as any).checkTpSl(
+      mockClient,
+      { ...cfg, manual_pos_sl_mode: "hold_settlement", tp_cents: 16, sl_cents: 20 },
+      "KXBTC15M-26NOV261515-15",
+      32,
+      68,
+      {
+        positionsJustSynced: true,
+        spreadCents: 2,
+      }
+    );
+    assert.equal(mockClient._cancelledTickerOrders, undefined);
+    assert.equal(mockClient._soldQty, undefined);
+    assert.ok(bot.openPositions["KXBTC15M-26NOV261515-15"]);
   } finally {
     resetInMemoryDbForTest();
   }
@@ -712,6 +723,7 @@ test("v2.145: Break-Even never sells in a loss (< entry + 2c), TP Maker holds ag
       user_id: 91,
       ...DEFAULT_CONFIG,
       mode: "live" as const,
+      manual_pos_sl_mode: "target_break" as const,
       tp_cents: 18,
       sl_cents: 20,
       settlements_since_ts: new Date(Date.now() - 3600_000).toISOString(),

@@ -308,7 +308,7 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   max_order_usd: 5000.0,
   liquidity_guard_mode: "maker_overflow",
   max_book_impact_cents: 1,
-  manual_pos_sl_mode: "target_break",
+  manual_pos_sl_mode: "hold_settlement",
   strike_shield_enabled: 1,
   auto_endgame_harvest: 1,
   endgame_size_mult: 1.5,

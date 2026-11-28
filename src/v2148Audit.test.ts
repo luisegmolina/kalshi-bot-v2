@@ -734,7 +734,7 @@ test("v2.154: placeRestingSellOrder NEVER combines reduce_only with good_till_ca
     globalThis.fetch = origFetch;
   }
 
-  // 1c) End-to-end upsertPositionTp self-heals when an existing resting order locks the position
+  // 1c) End-to-end upsertPositionTp must not cancel an unknown resting order that locks the position
   resetInMemoryDbForTest();
   botManager.resetForTest();
   try {
@@ -749,27 +749,31 @@ test("v2.154: placeRestingSellOrder NEVER combines reduce_only with good_till_ca
     };
     let sellAttempts = 0;
     let canceledTickerOrders = false;
+    let canceledTrackedTp = false;
     (bot as any).getClient = () => ({
       cancelTickerOrders: async () => {
         canceledTickerOrders = true;
         return 1;
       },
+      cancelOrderFast: async () => {
+        canceledTrackedTp = true;
+        return { ok: true, notFound: false, latency_ms: 1 };
+      },
       getExactPositionCount: async () => 10.63,
       placeRestingSellOrder: async (_t: string, _s: string, _c: number, px: number, exactFp?: number) => {
         sellAttempts++;
-        if (sellAttempts === 1) {
-          throw new Error('Kalshi HTTP 400: {"error":{"code":"insufficient_balance","message":"resting order lock"}}');
-        }
         assert.equal(exactFp, 10.63);
-        return { order_id: "tp-recovered-1", filled: 0, remaining: 10, avg_price_cents: px, latency_ms: 15 };
+        assert.equal(px, 74);
+        throw new Error('Kalshi HTTP 400: {"error":{"code":"insufficient_balance","message":"resting order lock"}}');
       },
     });
 
     const tpRes = await bot.upsertPositionTp(tk, 74);
-    assert.equal(tpRes.ok, true);
-    assert.equal(canceledTickerOrders, true);
-    assert.equal(tpRes.tp_order_id, "tp-recovered-1");
-    assert.equal(tpRes.tp_price, 74);
+    assert.equal(tpRes.ok, false);
+    assert.equal(canceledTickerOrders, false);
+    assert.equal(canceledTrackedTp, false);
+    assert.equal(sellAttempts, 1);
+    assert.ok(bot.openPositions[tk], "A failed TP update must preserve the imported manual position");
   } finally {
     botManager.resetForTest();
     resetInMemoryDbForTest();
@@ -2694,7 +2698,15 @@ test("v2.168 Full Profit Suite: 5 Real-Money Leak Fixes + 3 Execution Upgrades +
     getOrder: async () => ({ status: "resting", fill_count: 0, remaining_count: 10 }),
     getPositionCount: async () => 20,
   };
-  const cfgExt: any = { ...DEFAULT_CONFIG, user_id: uidExt, mode: "demo", tp_cents: 16, sl_cents: 18, scale_out_50_enabled: 1 };
+  const cfgExt: any = {
+    ...DEFAULT_CONFIG,
+    user_id: uidExt,
+    mode: "demo",
+    tp_cents: 16,
+    sl_cents: 18,
+    scale_out_50_enabled: 1,
+    manual_pos_sl_mode: "target_break",
+  };
   await (botExt as any).manageSavedPositions(mockExtClient, cfgExt, undefined, null, null, { positionsJustSynced: true });
   assert.equal(restingSells.length, 1, "Mid-round manual buy gets auto TP Maker; 91¢ Endgame manual buy rides to 100¢");
   assert.equal(restingSells[0].ticker, tkMidManual);
@@ -3044,7 +3056,14 @@ test("v2.171: Weekend/Holiday safeguards — closed CME delayed feed guard (#502
     },
     getPositionCount: async () => 2,
   };
-  const cfgWti: any = { ...DEFAULT_CONFIG, user_id: uidWti, mode: "demo", tp_cents: 15, sl_cents: 18 };
+  const cfgWti: any = {
+    ...DEFAULT_CONFIG,
+    user_id: uidWti,
+    mode: "demo",
+    tp_cents: 15,
+    sl_cents: 18,
+    manual_pos_sl_mode: "target_break",
+  };
   await (botWti as any).manageSavedPositions(mockWtiClient, cfgWti, wtiTk, 69, 28, { positionsJustSynced: true });
   assert.equal(restingTpPlaced, 0, "Late manual 82¢ buy inside <=3.5m MUST NOT cap upside with 95¢ TP");
   assert.equal(botWti.openPositions[wtiTk]?.is_endgame, true, "Late manual >=78¢ buy inside <=3.5m rides to 100¢ Endgame");
