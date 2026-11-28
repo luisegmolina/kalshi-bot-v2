@@ -2303,26 +2303,95 @@ test("v2.166 Web Suite: 3-Bucket Origin Attribution + $2,000 Scale Meter, 60s TW
     null
   );
 
-  // 3) Guardrail: Every inline <script> block in templates/index.html MUST parse with zero JavaScript SyntaxErrors!
+  // 3) Guardrail: Full Nunjucks render of templates/index.html + vm.Script AST parse on every executable <script>
   const fsMod = await import("fs");
+  const pathMod = await import("path");
   const vmMod = await import("vm");
-  const rawHtml = fsMod.readFileSync("templates/index.html", "utf8");
-  const scriptRegex = /<script(?![^>]*src=)[^>]*>([\s\S]*?)<\/script>/gi;
+  const nunjucksMod = (await import("nunjucks")).default;
+  const { PRESETS_CFG, ADMIN_PERSONAL_CONFIG_PRESET, MARKET_SPECIALIZED_PROFILES } = await import("./presets.js");
+  const { KALSHI_15M_CATALOG } = await import("./kalshiSeries.js");
+  const { CAPITAL_TIERS } = await import("./positionSizing.js");
+
+  const njEnv = nunjucksMod.configure(pathMod.join(process.cwd(), "templates"), { autoescape: true });
+  njEnv.addFilter("format", (fmt: string, val: any) => {
+    const num = Number(val ?? 0);
+    if (!Number.isFinite(num)) return String(val ?? "");
+    if (fmt === "%.2f") return num.toFixed(2);
+    if (fmt === "%+.2f") return (num >= 0 ? "+" : "") + num.toFixed(2);
+    if (fmt === "%.0f") return num.toFixed(0);
+    if (fmt === "%.1f") return num.toFixed(1);
+    if (fmt === "%+.1f") return (num >= 0 ? "+" : "") + num.toFixed(1);
+    if (fmt === "%.4g") return Number(num.toPrecision(4)).toString();
+    return String(num);
+  });
+  njEnv.addFilter("float", (val: any) => (Number.isFinite(Number(val)) ? Number(val) : 0));
+  njEnv.addFilter("urlencode", (val: any) => encodeURIComponent(String(val ?? "")));
+
+  const renderedHtml = njEnv.render("index.html", {
+    app_version: "2.168.1",
+    user: { id: 1, email: "admin@test.com", role: "admin" },
+    sub_active: true,
+    sub_days_left: null,
+    cfg: { ...DEFAULT_CONFIG, mode: "live" },
+    creds_summary: { active_configured: true, demo_configured: true, live_configured: true },
+    creds_summary_json: JSON.stringify({ active_configured: true, demo_configured: true, live_configured: true }),
+    running: true,
+    balance: 361.33,
+    market_info: "KXBTC15M",
+    analysis: null,
+    today_spend: 0,
+    trades: [],
+    logs: [],
+    open_positions: [],
+    allow_live: true,
+    plan_monthly_price: "29",
+    plan_annual_price: "290",
+    zelle_info: "",
+    zelle_name: "",
+    cashapp_tag: "",
+    pay_whatsapp_url: "",
+    presets_cfg: PRESETS_CFG,
+    presets_json: JSON.stringify(PRESETS_CFG),
+    admin_personal_preset: ADMIN_PERSONAL_CONFIG_PRESET,
+    market_profiles_cfg: MARKET_SPECIALIZED_PROFILES,
+    market_profiles_json: JSON.stringify(MARKET_SPECIALIZED_PROFILES),
+    capital_tiers: CAPITAL_TIERS,
+    capital_tiers_json: JSON.stringify(CAPITAL_TIERS),
+    active_capital_tier: "intermedio",
+    hard_max_order_usd: 5000,
+    hard_max_contracts: 5000,
+    kalshi_15m_catalog: KALSHI_15M_CATALOG,
+    kalshi_15m_catalog_json: JSON.stringify(KALSHI_15M_CATALOG),
+    enabled_series_json: JSON.stringify(["KXBTC15M"]),
+    custom_presets: [],
+    custom_presets_json: "[]",
+    totp_enabled: false,
+  });
+
+  const scriptRegex = /<script([^>]*)>([\s\S]*?)<\/script>/gi;
   let match: RegExpExecArray | null;
-  let inlineCount = 0;
-  while ((match = scriptRegex.exec(rawHtml)) !== null) {
-    inlineCount++;
-    const sanitizedJs = match[1]
-      .replace(/\{%[\s\S]*?%\}/g, "")
-      .replace(/\{\{[\s\S]*?\}\}/g, "null");
+  let jsScriptCount = 0;
+  while ((match = scriptRegex.exec(renderedHtml)) !== null) {
+    const attrs = match[1] || "";
+    const body = match[2] || "";
+    if (/\bsrc\s*=/i.test(attrs)) continue;
+    if (/application\/json/i.test(attrs)) {
+      assert.doesNotThrow(() => JSON.parse(body), "Embedded JSON <script> block must be valid JSON");
+      continue;
+    }
+    jsScriptCount++;
+    const lineOffset = renderedHtml.slice(0, match.index).split("\n").length - 1;
     assert.doesNotThrow(
-      () => new vmMod.Script(sanitizedJs, { filename: `templates/index.html#script-${inlineCount}` }),
-      `Inline <script> #${inlineCount} in templates/index.html must have zero JS SyntaxErrors`
+      () => new vmMod.Script(body, { filename: "rendered-index.html", lineOffset }),
+      `Rendered executable <script> #${jsScriptCount} in templates/index.html must have zero JS SyntaxErrors`
     );
   }
-  assert.ok(inlineCount >= 1);
+  assert.ok(jsScriptCount >= 1);
+  const rawHtml = fsMod.readFileSync("templates/index.html", "utf8");
+  assert.ok(rawHtml.includes("function renderFilteredLogs("), "renderFilteredLogs must be intact");
   assert.ok(rawHtml.includes("function updateCredentialsUi("), "updateCredentialsUi must be intact");
   assert.ok(rawHtml.includes("function renderOpenPositions("), "renderOpenPositions must be intact");
+  assert.ok(rawHtml.includes("function renderCompoundPlannerUi("), "renderCompoundPlannerUi must be intact");
 });
 
 test("v2.167: Unpinches early-round (>8.5m) 0.18x ATR breakouts while keeping <=8.5m 0.35x ATR gamma shield + adds KXUSDJPY15M", async () => {
