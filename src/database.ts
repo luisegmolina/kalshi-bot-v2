@@ -717,16 +717,26 @@ function getOrCreateDiskMasterKey(): string | null {
   }
 }
 
+function isProdRuntime(): boolean {
+  return String(process.env.NODE_ENV || "").trim().toLowerCase() === "production";
+}
+
+let ephemeralDevEncryptionKey: string | null = null;
+
 function getSecretKeyMaterial(): string {
   const envEnc = (process.env.ENCRYPTION_KEY || "").trim();
   if (envEnc) return envEnc;
+  if (isProdRuntime()) {
+    throw new Error(
+      "[FATAL] ENCRYPTION_KEY is required in production (NODE_ENV=production). Refusing to start with an insecure fallback key."
+    );
+  }
   const diskKey = getOrCreateDiskMasterKey();
   if (diskKey) return diskKey;
-  return (
-    process.env.SECRET_KEY ||
-    process.env.ADMIN_PASS ||
-    "kalshi-quant-pro-dev-secret-2026"
-  ).trim();
+  if (!ephemeralDevEncryptionKey) {
+    ephemeralDevEncryptionKey = (process.env.SECRET_KEY || "").trim() || crypto.randomBytes(32).toString("hex");
+  }
+  return ephemeralDevEncryptionKey;
 }
 
 function getCandidateKeyMaterials(): string[] {
@@ -740,10 +750,18 @@ function getCandidateKeyMaterials(): string[] {
     }
   };
   push(process.env.ENCRYPTION_KEY);
+  if (isProdRuntime()) {
+    // In production, only ENCRYPTION_KEY is permitted — never fall back to public/weak keys.
+    if (out.length === 0) {
+      throw new Error(
+        "[FATAL] ENCRYPTION_KEY is required in production (NODE_ENV=production)."
+      );
+    }
+    return out;
+  }
   push(getOrCreateDiskMasterKey());
   push(process.env.SECRET_KEY);
-  push(process.env.ADMIN_PASS);
-  push("kalshi-quant-pro-dev-secret-2026");
+  push(ephemeralDevEncryptionKey);
   return out;
 }
 
@@ -900,6 +918,8 @@ export function verifyPassword(password: string, stored: string): boolean {
   }
 }
 
+let ephemeralDevAdminPass: string | null = null;
+
 export function getAdminCredentials(): { adminUser: string; adminPass: string; isGeneratedFallback: boolean } {
   const adminUser = (
     process.env.ADMIN_USER ||
@@ -911,9 +931,20 @@ export function getAdminCredentials(): { adminUser: string; adminPass: string; i
     .toLowerCase();
   const envPass = (process.env.ADMIN_PASS || process.env.ADMIN_PASSWORD || "").trim();
   if (envPass.length > 0) {
+    if (isProdRuntime() && envPass.length < 8) {
+      throw new Error("[FATAL] ADMIN_PASS must be at least 8 characters in production.");
+    }
     return { adminUser, adminPass: envPass, isGeneratedFallback: false };
   }
-  return { adminUser, adminPass: "kalshi_admin_2026", isGeneratedFallback: true };
+  if (isProdRuntime()) {
+    throw new Error(
+      "[FATAL] ADMIN_PASS is required in production (NODE_ENV=production). Refusing to start with a default admin password."
+    );
+  }
+  if (!ephemeralDevAdminPass) {
+    ephemeralDevAdminPass = `dev_${crypto.randomBytes(12).toString("hex")}`;
+  }
+  return { adminUser, adminPass: ephemeralDevAdminPass, isGeneratedFallback: true };
 }
 
 export function initDb(): void {

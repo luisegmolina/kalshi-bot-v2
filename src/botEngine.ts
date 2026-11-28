@@ -1704,16 +1704,25 @@ export class TradingBot {
     };
   }
 
-  async killSwitch(): Promise<void> {
+  async killSwitch(): Promise<{ ok: boolean; cancelled: number; error?: string }> {
     this.stop("KILL SWITCH activado manualmente.");
     const cfg = getConfig(this.userId);
-    try {
-      const client = this.getClient(cfg);
-      const cancelled = await client.cancelAllOrders();
-      logEvent("WARN", `KILL SWITCH: órdenes resting canceladas=${cancelled}.`, this.userId);
-    } catch (e: any) {
-      logEvent("ERROR", `Error en Kill Switch: ${e?.message || e}`, this.userId);
+    let lastErr = "";
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const client = this.getClient(cfg);
+        const cancelled = await client.cancelAllOrders();
+        logEvent("WARN", `KILL SWITCH: órdenes resting canceladas=${cancelled}.`, this.userId);
+        return { ok: true, cancelled };
+      } catch (e: any) {
+        lastErr = e?.message || String(e);
+        logEvent("ERROR", `Error en Kill Switch (intento ${attempt}/2): ${lastErr}`, this.userId);
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 400));
+        }
+      }
     }
+    return { ok: false, cancelled: 0, error: lastErr || "Error al cancelar órdenes en Kalshi" };
   }
 
   async manualBuy(sideRaw: string, contractsRaw?: number) {
@@ -5541,12 +5550,29 @@ export class TradingBot {
                   }
                 }
                 if (smFilled < contracts) {
-                  await client.cancelOrderFast(smOid, { marketTicker: execTicker }).catch(() => {});
+                  let smCancelledOk = false;
+                  for (let cTry = 1; cTry <= 2; cTry++) {
+                    try {
+                      await client.cancelOrderFast(smOid, { marketTicker: execTicker });
+                      smCancelledOk = true;
+                      break;
+                    } catch (cErr: any) {
+                      logEvent("WARN", `⚠️ Smart Maker cancel fallo (${cTry}/2) en ${execTicker} (${smOid}): ${formatKalshiErrorMessage(cErr)}`, this.userId);
+                    }
+                  }
                   try {
                     const finalOrd = await client.getOrder(smOid, execTicker);
                     const rawFinalF = finalOrd?.fill_count_fp ?? finalOrd?.fill_count ?? finalOrd?.filled_count ?? smFilled;
                     smFilled = Math.max(smFilled, roundKalshiFillCount(rawFinalF));
+                    const finalSt = String(finalOrd?.status || "").toLowerCase();
+                    if (finalSt === "canceled" || finalSt === "cancelled" || finalSt === "executed") {
+                      smCancelledOk = true;
+                    }
                   } catch {}
+                  if (!smCancelledOk) {
+                    logEvent("WARN", `🛡️ Smart Maker no confirmó cancelación de ${smOid} en ${execTicker}: se bloquea fallback IOC para evitar doble exposición.`, this.userId);
+                    remainingAfterSmartMaker = 0;
+                  }
                 }
               }
               if (smFilled > 0) {

@@ -287,7 +287,7 @@
         </div>
         <div class="flex items-center justify-between text-[11px] text-slate-500">
           <span class="font-mono">{% if sub_days_left == none %}Vitalicio{% elif sub_active %}{{ sub_days_left }}d plan{% else %}Plan vencido{% endif %}</span>
-          <a href="/logout" class="text-slate-400 hover:text-rose-300">Salir</a>
+          <form method="post" action="/logout" class="inline"><button type="submit" class="text-slate-400 hover:text-rose-300 cursor-pointer">Salir</button></form>
         </div>
       </div>
     </aside>

@@ -1,12 +1,13 @@
 # AUDITORIA.md — Auditoría Integral de Producción y Endurecimiento (`v2.173`)
 
-**Sistema:** Kalshi Quant Pro (`kalshi-bot-v2` · versión final `2.173`)  
-**Fecha de cierre de auditoría:** 2026-11-27  
-**Estado de salida:** ✅ **LISTO PARA PRODUCCIÓN** — 2 pasadas completas consecutivas (Pasadas 3 y 4) con **0 hallazgos Críticos, 0 Altos y 0 Medios**, `npm run build` OK, `npm run lint` OK, `npm test` (`166/166` pruebas pasando en 7 suites) y `npm audit --omit=dev` con `0 vulnerabilities`.
+**Sistema:** Kalshi Quant Pro (`kalshi-bot-v2` · versión `2.173`)  
+**Fecha de última revisión:** 2026-11-28  
+**Estado de salida:** ✅ **ENDURECIDO TRAS PASADA 5** — `npm run build` OK, `npm run lint` OK, `npm test` (`174/174` pruebas pasando en 8 suites) y `npm audit --omit=dev` con `0 vulnerabilities`.  
+*(Nota honesta: la purga de archivos `.zip`/`.db` del historial remoto de Git y la verificación de `ADMIN_PASS`/`ENCRYPTION_KEY`/`SECRET_KEY` en el panel de Render requieren acción directa del propietario en su cuenta).*
 
 > **Nota arquitectónica verificada sobre el código real (Regla 1 y 2 — cero supuestos):**  
 > Aunque el enunciado genérico menciona React y PostgreSQL, la inspección exhaustiva del repositorio confirmó que la arquitectura real en producción es:
-> - **Servidor:** Node.js (`>=22.0.0`) + Express `4.21` + TypeScript `5.8` ([server.ts](server.ts)).
+> - **Servidor:** Node.js (`>=22.0.0`) + Express `5.3.0` + TypeScript `7.0.2` ([server.ts](server.ts)).
 > - **Cliente Web:** Plantilla SSR Nunjucks ([templates/index.html](templates/index.html)) + dos módulos SPA Vanilla JS ([public/app-core.js](public/app-core.js), [public/app-live.js](public/app-live.js)) + Tailwind CSS v4 ([src/styles.css](src/styles.css) -> [public/styles.css](public/styles.css)) + Lightweight Charts / D3 locales.
 > - **Persistencia:** Almacén transaccional atómico en JSON (`kalshi-state.json` + respaldo `.bak` con `writeFileSync` -> `fsyncSync` -> `renameSync` POSIX atómico) montado sobre Render Persistent Disk (`/var/data`), con cifrado `AES-256-GCM` en reposo para secretos por usuario ([src/database.ts](src/database.ts)).
 > - **Integración de Mercado:** Kalshi Trade API v2 oficial (`https://api.elections.kalshi.com` en `live` y `https://demo-api.kalshi.co` en `demo`) con firma `RSA-PSS SHA256`, libro L2 por WebSocket + HTTP coalescido, y feeds spot multi-exchange (Binance, Coinbase, Kraken, Yahoo Finance) para las 30 series de 15 minutos (`KXBTC15M`, `KXETH15M`, FX, Índices y Commodities).

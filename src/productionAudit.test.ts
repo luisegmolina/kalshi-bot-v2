@@ -821,9 +821,15 @@ describe("Production Readiness Audit Suite (Phases 1–9)", () => {
     assert.ok(getAuditLogs(10).some((a) => a.action === "ADMIN_GLOBAL_KILL_SWITCH"));
     globalThis.fetch = origFetch;
 
-    // 5. Session revocation on /logout immediately invalidates the old cookie
-    const logoutRes = await origFetch(`${baseUrl}/logout`, {
+    // 5. Session revocation on POST /logout immediately invalidates the old cookie (and GET /logout is disabled)
+    const getLogoutRes = await origFetch(`${baseUrl}/logout`, {
       headers: { Cookie: traderCookie },
+      redirect: "manual",
+    });
+    assert.equal(getLogoutRes.status, 404);
+    const logoutRes = await origFetch(`${baseUrl}/logout`, {
+      method: "POST",
+      headers: { Cookie: traderCookie, Origin: baseUrl },
       redirect: "manual",
     });
     assert.equal(logoutRes.status, 303);

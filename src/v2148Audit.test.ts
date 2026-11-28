@@ -1353,15 +1353,15 @@ test("v2.160: Redacts telegram_bot_token in telemetry (#4597) and prevents syncE
   // 1. Telemetry secret redaction (#4593 / #4597)
   const sanitized = sanitizeTelemetryPayload({
     body: {
-      telegram_bot_token: "9018929814:AAEwoSCsO8UPI0qEa5IITcmDsO3hbo_KM6s",
+      telegram_bot_token: "123456:TEST_BOT_TOKEN_EXAMPLE_00000000000",
       telegram_chat_id: "6710628428",
     },
-    raw_note: "Failed URL https://api.telegram.org/bot9018929814:AAEwoSCsO8UPI0qEa5IITcmDsO3hbo_KM6s/sendMessage",
+    raw_note: "Failed URL https://api.telegram.org/bot123456:TEST_BOT_TOKEN_EXAMPLE_00000000000/sendMessage",
   });
   assert.equal(sanitized.body.telegram_bot_token, "[REDACTED]");
   assert.equal(sanitized.body.telegram_chat_id, "6710628428");
-  assert.ok(!sanitized.raw_note.includes("AAEwoSCsO8UPI0qEa5IITcmDsO3hbo_KM6s"));
-  assert.ok(sanitizeTelemetryString("token=9018929814:AAEwoSCsO8UPI0qEa5IITcmDsO3hbo_KM6s").includes("[REDACTED_TELEGRAM_TOKEN]"));
+  assert.ok(!sanitized.raw_note.includes("TEST_BOT_TOKEN_EXAMPLE"));
+  assert.ok(sanitizeTelemetryString("token=123456:TEST_BOT_TOKEN_EXAMPLE_00000000000").includes("[REDACTED_TELEGRAM_TOKEN]"));
 
   // 2. Sub-30ms syncExternalPositions + tryReconcileFilledTpOrder race (#2841/#2842 KXNEAR15M 22x -> 11x)
   const bot = new TradingBot(9960);

@@ -3,7 +3,7 @@ services:
     name: kalshi-quant-pro
     runtime: node
     plan: starter
-    buildCommand: npm install && npm run build
+    buildCommand: npm ci && npm run build
     startCommand: npm start
     healthCheckPath: /healthz
     disk:

@@ -163,20 +163,23 @@ function getAppVersion(): string {
 
 const { adminUser, isGeneratedFallback } = getAdminCredentials();
 const ENV_SECRET = (process.env.SECRET_KEY || "").trim();
+if (!ENV_SECRET && String(process.env.NODE_ENV || "").trim().toLowerCase() === "production") {
+  throw new Error("[FATAL] SECRET_KEY is required in production (NODE_ENV=production).");
+}
 const SECRET_KEY = Buffer.from(ENV_SECRET || crypto.randomBytes(32).toString("hex"), "utf8");
 const FREE_TRIAL_DAYS = Number(process.env.FREE_TRIAL_DAYS ?? "7") || 0;
 
 initDb();
 
 if (isGeneratedFallback) {
-  console.warn(`[Kalshi Quant Pro] ADMIN_PASS not set; initialized default admin user "${adminUser}" for preview.`);
+  console.warn(`[Kalshi Quant Pro] ADMIN_PASS not set (dev/test); generated ephemeral password for "${adminUser}".`);
 } else {
   console.log(`[Kalshi Quant Pro] Admin user "${adminUser}" synced from environment variables.`);
 }
 
 const app = express();
 app.disable("x-powered-by");
-app.set("trust proxy", true);
+app.set("trust proxy", 1);
 app.use(express.urlencoded({ extended: true, limit: "256kb" }));
 app.use(express.json({ limit: "256kb" }));
 app.use(cookieParser());
@@ -444,16 +447,13 @@ function setSessionCookie(req: Request, res: Response, userId: number): void {
   res.cookie("kalshi_session", signSession(userId), {
     httpOnly: true,
     secure: https,
-    sameSite: https ? "none" : "lax",
-    partitioned: https,
+    sameSite: "lax",
     maxAge: 14 * 24 * 60 * 60 * 1000,
-  } as any);
+  });
 }
 
 function clientIp(req: Request): string {
-  const xff = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
-  if (xff) return xff;
-  return req.ip || req.socket?.remoteAddress || "";
+  return String(req.ip || req.socket?.remoteAddress || "unknown").trim();
 }
 
 function hasApiKeys(cfg: BotConfig): boolean {
@@ -1177,15 +1177,19 @@ function authPage(
 
 // ================= AUTH ROUTES =================
 
+const USED_TOTP_CODES = new Map<string, number>();
+
 app.get("/login", (_req, res) => {
   res.status(200).send(authPage("Iniciar Sesión", "/login", "Entrar al Panel", "/register", "¿No tienes cuenta? Regístrate"));
 });
 
 app.post("/login", (req, res) => {
   const email = String(req.body?.email || "").trim();
+  const emailLower = email.toLowerCase();
   const password = String(req.body?.password || "");
   const ip = clientIp(req) || "unknown";
-  const rateKey = `${ip}::${email.toLowerCase()}`;
+  const rateKey = `${ip}::${emailLower}`;
+  const acctRateKey = `acct::${emailLower}`;
   const nowT = Date.now() / 1000;
 
   if (LOGIN_FAILS.size > 500) {
@@ -1194,7 +1198,8 @@ app.post("/login", (req, res) => {
     }
   }
   const recent = (LOGIN_FAILS.get(rateKey) || []).filter((ts) => nowT - ts < 900);
-  if (recent.length >= 6) {
+  const recentAcct = emailLower ? (LOGIN_FAILS.get(acctRateKey) || []).filter((ts) => nowT - ts < 900) : [];
+  if (recent.length >= 6 || recentAcct.length >= 8) {
     recordAudit(null, email, "LOGIN_FAIL", "", "Bloqueado por demasiados intentos", ip);
     res.status(429).send(authPage("Iniciar Sesión", "/login", "Entrar al Panel", "/register", "¿No tienes cuenta? Regístrate", "Demasiados intentos fallidos. Espera 15 minutos."));
     return;
@@ -1213,6 +1218,10 @@ app.post("/login", (req, res) => {
   if (!user) {
     recent.push(nowT);
     LOGIN_FAILS.set(rateKey, recent);
+    if (emailLower) {
+      recentAcct.push(nowT);
+      LOGIN_FAILS.set(acctRateKey, recentAcct);
+    }
     recordAudit(null, email, "LOGIN_FAIL", "", totpChallengeIn && !password ? "Challenge 2FA expirado o inválido" : "Credenciales incorrectas", ip);
     res.status(401).send(
       authPage(
@@ -1244,10 +1253,17 @@ app.post("/login", (req, res) => {
       );
       return;
     }
-    if (!verifyTotpCode(totpState.secret, totpCode)) {
+    const totpReplayKey = `${user.id}::${totpCode}`;
+    const usedAt = USED_TOTP_CODES.get(totpReplayKey);
+    const isReplayed = usedAt !== undefined && nowT - usedAt < 90;
+    if (isReplayed || !verifyTotpCode(totpState.secret, totpCode)) {
       recent.push(nowT);
       LOGIN_FAILS.set(rateKey, recent);
-      recordAudit(user.id, user.email, "LOGIN_2FA_FAIL", "", "Código 2FA incorrecto", ip);
+      if (emailLower) {
+        recentAcct.push(nowT);
+        LOGIN_FAILS.set(acctRateKey, recentAcct);
+      }
+      recordAudit(user.id, user.email, "LOGIN_2FA_FAIL", "", isReplayed ? "Código 2FA ya utilizado (replay)" : "Código 2FA incorrecto", ip);
       res.status(401).send(
         authPage(
           "Verificación 2FA",
@@ -1255,14 +1271,21 @@ app.post("/login", (req, res) => {
           "Verificar Código",
           "/login",
           "← Cambiar cuenta",
-          "Código 2FA inválido o expirado.",
+          isReplayed ? "Este código 2FA ya fue usado. Espera el siguiente código." : "Código 2FA inválido o expirado.",
           { email: user.email, challengeToken }
         )
       );
       return;
     }
+    USED_TOTP_CODES.set(totpReplayKey, nowT);
+    if (USED_TOTP_CODES.size > 500) {
+      for (const [k, ts] of USED_TOTP_CODES.entries()) {
+        if (nowT - ts >= 90) USED_TOTP_CODES.delete(k);
+      }
+    }
   }
   LOGIN_FAILS.delete(rateKey);
+  if (emailLower) LOGIN_FAILS.delete(acctRateKey);
 
   recordAudit(user.id, user.email, "LOGIN_OK", "", `Rol: ${user.role}${totpState.enabled ? " · 2FA" : ""}`, ip);
   setSessionCookie(req, res, user.id);
@@ -1310,13 +1333,11 @@ function handleLogout(req: Request, res: Response): void {
     path: "/",
     httpOnly: true,
     secure: https,
-    sameSite: https ? "none" : "lax",
-    partitioned: https,
-  } as any);
+    sameSite: "lax",
+  });
   res.redirect(303, "/login");
 }
 
-app.get("/logout", handleLogout);
 app.post("/logout", handleLogout);
 
 // ================= ADMIN PANEL =================
@@ -3974,9 +3995,14 @@ app.post("/kill", async (req, res) => {
     res.redirect(303, `/?flash_err=${msg}&go_tab=ajustes`);
     return;
   }
-  await botManager.getBot(user.id).killSwitch();
-  recordAudit(user.id, user.email, "KILL_SWITCH", "", "", clientIp(req));
-  res.redirect(303, "/?flash_ok=Kill+Switch+ejecutado");
+  const killRes = await botManager.getBot(user.id).killSwitch();
+  recordAudit(user.id, user.email, "KILL_SWITCH", "", killRes.ok ? `Canceladas: ${killRes.cancelled}` : `Error cancelando: ${killRes.error}`, clientIp(req));
+  if (!killRes.ok) {
+    const errMsg = encodeURIComponent(`Bot detenido, pero falló la cancelación en Kalshi: ${killRes.error || "verifica tus órdenes abiertas"}`);
+    res.redirect(303, `/?flash_err=${errMsg}`);
+    return;
+  }
+  res.redirect(303, `/?flash_ok=${encodeURIComponent(`Kill Switch ejecutado (${killRes.cancelled} órdenes canceladas)`)}`);
 });
 
 app.post("/logs/clear", (req, res) => {

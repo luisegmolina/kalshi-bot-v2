@@ -1326,6 +1326,9 @@ export class KalshiClient {
         quietPostOnlyCross: Boolean(postOnly && quietPostOnlyCross),
       });
     } catch (orderErr: any) {
+      if (orderErr && typeof orderErr === "object") {
+        (orderErr as any).client_order_id = payload.client_order_id;
+      }
       if (action === "buy" && isInsufficientBalanceOrShardError(orderErr)) {
         const shardFund = await this.ensureShardFundedForTicker(ticker, neededUsd);
         if (shardFund.transferred) {
