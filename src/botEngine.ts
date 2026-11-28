@@ -1440,7 +1440,12 @@ export class TradingBot {
       this.userId
     );
     const token = ++this.runToken;
-    this.runLoop(token).catch(() => {});
+    this.runLoop(token).catch((error: unknown) => {
+      if (!this.running || token !== this.runToken) return;
+      const message = error instanceof Error ? error.message : String(error);
+      logEvent("ERROR", `El ciclo del bot terminó inesperadamente: ${message}`, this.userId);
+      this.stop("Bot detenido por un error inesperado del ciclo.", true);
+    });
   }
 
   stop(reason = "Bot DETENIDO manualmente.", persist = true): void {

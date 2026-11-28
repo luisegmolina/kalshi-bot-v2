@@ -1,9 +1,10 @@
 import crypto from "crypto";
 import https from "https";
 import type { Duplex } from "stream";
+import { resolveKalshiWsUrl } from "./kalshiEndpoints.js";
 
-export const DEMO_WS_URL = "wss://demo-api.kalshi.co/trade-api/ws/v2";
-export const LIVE_WS_URL = "wss://api.elections.kalshi.com/trade-api/ws/v2";
+export const DEMO_WS_URL = resolveKalshiWsUrl("demo");
+export const LIVE_WS_URL = resolveKalshiWsUrl("live");
 
 export interface LiveBookSummary {
   yes_levels: Array<[number, number]>;
@@ -191,7 +192,7 @@ export class KalshiWsStream {
     mode: string,
     signHeadersFn: (method: string, path: string) => Record<string, string>
   ) {
-    this.wsUrl = mode === "demo" ? DEMO_WS_URL : LIVE_WS_URL;
+    this.wsUrl = resolveKalshiWsUrl(mode);
     this.signHeadersFn = signHeadersFn;
   }
 

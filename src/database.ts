@@ -423,6 +423,7 @@ function getMasterKeyFilePath(filePath: string): string {
 
 let persistInFlight = false;
 let persistPending = false;
+let persistGeneration = 0;
 
 function buildDbSnapshotJson(): string {
   return JSON.stringify({
@@ -479,6 +480,7 @@ export function flushDbToDisk(): boolean {
   if (persistBlockedByCorruption) return false;
   const filePath = getPersistFilePath();
   if (!filePath) return false;
+  persistGeneration++;
   try {
     writeAtomicSyncWithFsync(filePath, buildDbSnapshotJson());
     lastPersistError = null;
@@ -518,12 +520,20 @@ async function flushDbToDiskAsync(): Promise<void> {
       const tmpPath = `${filePath}.${process.pid}.async.tmp`;
       const fh = await fs.promises.open(tmpPath, "w", 0o600);
       try {
-        await fh.writeFile(buildDbSnapshotJson(), "utf8");
+        const generation = persistGeneration;
+        const snapshot = buildDbSnapshotJson();
+        await fh.writeFile(snapshot, "utf8");
         await fh.sync();
+        if (generation !== persistGeneration) {
+          persistPending = true;
+          continue;
+        }
+        // Keep the generation check and rename in one event-loop turn so an older async snapshot
+        // cannot replace a newer synchronous credential/configuration write.
+        fs.renameSync(tmpPath, filePath);
       } finally {
         await fh.close();
       }
-      await fs.promises.rename(tmpPath, filePath);
       lastPersistError = null;
       lastPersistedAt = new Date().toISOString();
     } while (persistPending);
@@ -537,6 +547,7 @@ async function flushDbToDiskAsync(): Promise<void> {
 
 function schedulePersist(immediate = false, durableSync = false): void {
   if (isTestRuntime() || persistBlockedByCorruption) return;
+  persistGeneration++;
   if (durableSync) {
     // Guaranteed synchronous fsync for critical identity & Kalshi API credential mutations
     flushDbToDisk();

@@ -12,6 +12,7 @@ import {
   listUsers,
   resetInMemoryDbForTest,
   saveConfig,
+  savePosition,
   setPersistPathForTest,
 } from "./database.js";
 
@@ -128,4 +129,78 @@ test("corrupt primary + missing backup quarantines file and refuses to overwrite
     assert.equal(diag.writable, false);
     assert.ok(diag.warning && diag.warning.includes("Corrupt state file"));
   });
+});
+
+test("async position persistence cannot replace a newer synchronous config snapshot", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "kalshi-db-race-test-"));
+  const dbFile = path.join(tmpDir, "kalshi-state.json");
+  const fsPromises = fs.promises as any;
+  const originalOpen = fsPromises.open;
+  let markWriteStarted!: () => void;
+  let releaseWrite!: () => void;
+  const writeStarted = new Promise<void>((resolve) => {
+    markWriteStarted = resolve;
+  });
+  const writeGate = new Promise<void>((resolve) => {
+    releaseWrite = resolve;
+  });
+  let delayedFirstWrite = false;
+
+  try {
+    setPersistPathForTest(dbFile);
+    resetInMemoryDbForTest();
+    initDb();
+    fsPromises.open = async (...args: any[]) => {
+      const handle = await originalOpen.apply(fsPromises, args);
+      if (!delayedFirstWrite && String(args[0]).endsWith(".async.tmp")) {
+        delayedFirstWrite = true;
+        return {
+          writeFile: async (...writeArgs: any[]) => {
+            await handle.writeFile(...writeArgs);
+            markWriteStarted();
+            await writeGate;
+          },
+          sync: (...syncArgs: any[]) => handle.sync(...syncArgs),
+          close: () => handle.close(),
+        };
+      }
+      return handle;
+    };
+
+    savePosition("demo", "KXBTC15M-RACE", "yes", 52, 4);
+    let startTimer: NodeJS.Timeout;
+    await Promise.race([
+      writeStarted,
+      new Promise<never>((_, reject) => {
+        startTimer = setTimeout(() => reject(new Error("Async persistence did not start")), 3000);
+      }),
+    ]);
+    clearTimeout(startTimer!);
+
+    saveConfig({ max_daily_spend_usd: 123 }, 1);
+    releaseWrite();
+
+    const deadline = Date.now() + 3000;
+    const asyncTempPath = `${dbFile}.${process.pid}.async.tmp`;
+    while (fs.existsSync(asyncTempPath) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(fs.existsSync(asyncTempPath), false, "the asynchronous write should finish");
+    const persistedSnapshot = JSON.parse(fs.readFileSync(dbFile, "utf8"));
+
+    assert.ok(
+      persistedSnapshot.configs?.some((cfg: any) => cfg.user_id === 1 && cfg.max_daily_spend_usd === 123),
+      "the newer synchronous config write must remain in the final snapshot"
+    );
+    assert.ok(
+      persistedSnapshot.positions?.some(([, position]: any[]) => position.ticker === "KXBTC15M-RACE"),
+      "the asynchronous position write must also reach the final snapshot"
+    );
+  } finally {
+    releaseWrite();
+    fsPromises.open = originalOpen;
+    setPersistPathForTest(null);
+    resetInMemoryDbForTest();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

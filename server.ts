@@ -6839,18 +6839,6 @@ app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
   res.status(500).send("Error interno del servidor.");
 });
 
-// Prevent isolated async network/socket rejections from terminating the Node server and closing active bots
-process.on("unhandledRejection", (reason) => {
-  console.error("[Server Warning] Unhandled promise rejection (kept alive):", reason);
-});
-
-process.on("uncaughtException", (err) => {
-  console.error("[Server Error] Uncaught exception (flushing DB & keeping bots alive):", err);
-  try {
-    flushDbToDisk();
-  } catch {}
-});
-
 export { app };
 
 const PORT = Number(process.env.PORT || 3000);
@@ -6864,30 +6852,55 @@ const server =
 
 let isShuttingDown = false;
 
-async function gracefulShutdown(signal: string): Promise<void> {
+async function gracefulShutdown(signal: string, exitCode = 0, emergency = false): Promise<void> {
   if (isShuttingDown) return;
   isShuttingDown = true;
-  console.log(`[Server] Received ${signal}, draining in-flight orders and flushing state...`);
+  console.log(`[Server] Received ${signal}, stopping bots and flushing state...`);
   botManager.stopSupervisor();
+  if (emergency) {
+    try {
+      await botManager.killAllBots(`🚨 Apagado de emergencia por ${signal}.`);
+    } catch (err) {
+      console.error("[Server] Emergency order cancellation failed:", err);
+      for (const uid of botManager.runningIds()) {
+        botManager.getBot(uid).stop(`Apagado de emergencia por ${signal}.`, true);
+      }
+    }
+  } else {
+    for (const uid of botManager.runningIds()) {
+      botManager.getBot(uid).stop(`Servidor reiniciando (${signal}).`, false);
+    }
+  }
   try {
     await botManager.waitForInFlightOrders(2500);
   } catch {}
-  for (const uid of botManager.runningIds()) {
-    botManager.getBot(uid).stop(`Servidor reiniciando (${signal}).`, false);
-  }
   flushDbToDisk();
   if (server) {
     server.close(() => {
-      process.exit(0);
+      process.exit(exitCode);
     });
   } else {
-    process.exit(0);
+    process.exit(exitCode);
   }
   setTimeout(() => {
     flushDbToDisk();
-    process.exit(0);
+    process.exit(exitCode);
   }, 4000).unref();
 }
 
+function handleFatalProcessError(kind: string, error: unknown): void {
+  console.error(`[Server Fatal] ${kind}; stopping trading before exit:`, error);
+  void gracefulShutdown(kind, 1, true).catch((shutdownError) => {
+    console.error("[Server Fatal] Emergency shutdown failed:", shutdownError);
+    try {
+      flushDbToDisk();
+    } finally {
+      process.exit(1);
+    }
+  });
+}
+
+process.on("unhandledRejection", (reason) => handleFatalProcessError("unhandledRejection", reason));
+process.on("uncaughtException", (err) => handleFatalProcessError("uncaughtException", err));
 process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
 process.on("SIGINT", () => gracefulShutdown("SIGINT"));
