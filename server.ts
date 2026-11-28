@@ -3013,6 +3013,8 @@ app.get("/api/live", async (req, res) => {
     effMaxLeft = Math.min(2.5, Math.max(0.95, Number(cfg.max_minutes_left ?? 1.5)));
   }
   const endgameRadar = await b.getEndgameRadarLive(cfg);
+  const compoundPlanner = b.getCompoundPlannerSnapshot(cfg);
+  const effLocks = compoundPlanner.locks;
   const trailingLock = b.getTrailingLockSnapshot(cfg);
   const macroCalendar = b.getMacroCalendarSnapshot(cfg);
   const streakSizer = b.getStreakSizerSnapshot(cfg, cfg.series_ticker);
@@ -3023,6 +3025,7 @@ app.get("/api/live", async (req, res) => {
     market_info: b.lastMarketInfo,
     analysis: liveAnalysis,
     endgame_radar: endgameRadar,
+    compound_planner: compoundPlanner,
     trailing_lock: trailingLock,
     macro_calendar: macroCalendar,
     streak_sizer: streakSizer,
@@ -3091,7 +3094,9 @@ app.get("/api/live", async (req, res) => {
       max_trades_per_market: Math.max(1, Math.trunc(Number(cfg.max_trades_per_market ?? 3))),
       max_daily_trades_per_series: Math.max(1, Math.trunc(Number(cfg.max_daily_trades_per_series ?? 18))),
       dynamic_trades_by_volatility: Number(cfg.dynamic_trades_by_volatility ?? 1) ? 1 : 0,
-      max_daily_spend_usd: Number(cfg.max_daily_spend_usd ?? 100),
+      max_daily_spend_usd: effLocks.auto_scaled ? effLocks.max_daily_spend_usd : Number(cfg.max_daily_spend_usd ?? 100),
+      max_daily_loss_usd: effLocks.max_daily_loss_usd,
+      max_daily_profit_usd: effLocks.max_daily_profit_usd,
       contracts_per_trade: Number(cfg.contracts_per_trade ?? 3),
       sizing_mode: cfg.sizing_mode || "pct_balance",
       order_size_pct: Number(cfg.order_size_pct ?? 4),
@@ -3113,9 +3118,32 @@ app.get("/api/live", async (req, res) => {
       midround_min_minutes: Number(cfg.midround_min_minutes ?? 5.5),
       midround_min_strike_atr: Number(cfg.midround_min_strike_atr ?? 0.35),
       copilot_endgame_only: cfg.strategy_mode === "copilot_endgame" || Number(cfg.copilot_endgame_only ?? 0) ? 1 : 0,
+      auto_scale_daily_locks: Number(cfg.auto_scale_daily_locks ?? 0) ? 1 : 0,
+      pre_endgame_discount_enabled: Number(cfg.pre_endgame_discount_enabled ?? 1) ? 1 : 0,
+      winner_endgame_addons_enabled: Number(cfg.winner_endgame_addons_enabled ?? 1) ? 1 : 0,
+      elastic_tp_enabled: Number(cfg.elastic_tp_enabled ?? 1) ? 1 : 0,
+      endgame_maker_snipe_enabled: Number(cfg.endgame_maker_snipe_enabled ?? 1) ? 1 : 0,
       hard_max_order_usd: HARD_MAX_ORDER_USD,
       hard_max_contracts: HARD_MAX_CONTRACTS_PER_ORDER,
     },
+  });
+});
+
+app.post("/api/risk/auto-scale-locks", (req, res) => {
+  const user = getCurrentUser(req);
+  const current = getConfig(user.id);
+  const explicit = req.body?.enabled;
+  const nextVal = explicit !== undefined ? (Number(explicit) ? 1 : 0) : Number(current.auto_scale_daily_locks ?? 0) ? 0 : 1;
+  saveConfig({ auto_scale_daily_locks: nextVal }, user.id);
+  const updated = getConfig(user.id);
+  const b = botManager.getBot(user.id);
+  b.reconcileDailyLimits(updated);
+  res.json({
+    ok: true,
+    auto_scale_daily_locks: nextVal,
+    compound_planner: b.getCompoundPlannerSnapshot(updated),
+    trailing_lock: b.getTrailingLockSnapshot(updated),
+    config: sanitizeConfigForClient(updated),
   });
 });
 
@@ -3352,6 +3380,11 @@ app.post("/config", (req, res) => {
       midround_min_minutes: Number(midround_min_minutes.toFixed(2)),
       midround_min_strike_atr: Number(midround_min_strike_atr.toFixed(2)),
       copilot_endgame_only,
+      auto_scale_daily_locks: Number(b.auto_scale_daily_locks ?? current.auto_scale_daily_locks ?? 0) ? 1 : 0,
+      pre_endgame_discount_enabled: Number(b.pre_endgame_discount_enabled ?? current.pre_endgame_discount_enabled ?? 1) ? 1 : 0,
+      winner_endgame_addons_enabled: Number(b.winner_endgame_addons_enabled ?? current.winner_endgame_addons_enabled ?? 1) ? 1 : 0,
+      elastic_tp_enabled: Number(b.elastic_tp_enabled ?? current.elastic_tp_enabled ?? 1) ? 1 : 0,
+      endgame_maker_snipe_enabled: Number(b.endgame_maker_snipe_enabled ?? current.endgame_maker_snipe_enabled ?? 1) ? 1 : 0,
       ...(b.telegram_chat_id !== undefined ? { telegram_chat_id: String(b.telegram_chat_id || "").trim() } : {}),
       ...(b.telegram_bot_token !== undefined && String(b.telegram_bot_token).trim() !== "********"
         ? { telegram_bot_token: String(b.telegram_bot_token || "").trim() }

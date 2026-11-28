@@ -473,6 +473,26 @@
             <div id="endgameRadarCards" class="hidden grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5 pt-1"></div>
           </div>
 
+          <!-- v2.168: PLANIFICADOR COMPUESTO RUMBO A $400/DÍA + CANDADOS AUTO-ESCALABLES + MOTORES ALPHA -->
+          <div id="compoundPlannerStrip" class="rounded-xl bg-[#09111E] border border-emerald-500/30 px-4 py-2.5 flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 text-xs">
+            <div class="flex flex-wrap items-center gap-2.5 min-w-0">
+              <span class="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 font-mono text-[10px] font-extrabold text-emerald-200 uppercase tracking-wider shrink-0">📈 Ruta $400/día</span>
+              <span id="cpTodayTargetTxt" class="font-mono text-[11px] text-slate-200 tabular-nums">Meta Hoy (~7.3%): <strong class="text-emerald-300">--</strong></span>
+              <span class="text-slate-600 hidden sm:inline">|</span>
+              <span id="cpLocksTxt" class="font-mono text-[11px] text-slate-300 tabular-nums">Candados Hoy: <strong class="text-amber-200">--</strong></span>
+              <span class="text-slate-600 hidden md:inline">|</span>
+              <span id="cpRoadmapTxt" class="font-mono text-[11px] text-sky-200 tabular-nums">Proyección a $5,500: <strong>--</strong></span>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5 shrink-0 font-mono text-[10px]">
+              <span class="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/30 text-sky-200" title="Pre-Endgame 2:30 caza gangas 80–88¢ cuando ya hay ≥3.2× ATR de colchón">⚡ Ganga 2:30</span>
+              <span class="px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-400/30 text-violet-200" title="Winner Double-Dip suma 1 tramo Endgame 1:30 sobre Runners gratis con ganancia asegurada">🔥 Double-Dip</span>
+              <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30 text-emerald-200" title="TP1 Elástico expande +8¢ el TP Maker en rupturas explosivas ≥1.65× ATR asegurando piso Trailing">🚀 TP Elástico</span>
+              <button type="button" id="btnAutoScaleLocksQuick" onclick="toggleAutoScaleLocksQuick(this)" class="px-2 py-0.5 rounded border font-bold cursor-pointer transition-colors {% if cfg.auto_scale_daily_locks %}bg-emerald-500/20 border-emerald-400/45 text-emerald-200{% else %}bg-white/[0.05] border-white/15 text-slate-300{% endif %}" title="Auto-escala Stop Día (4.5%), Candado (+4.0%) y Meta (+8.7%) según tu saldo real actual en Kalshi">
+                {% if cfg.auto_scale_daily_locks %}⚖️ Candados % Saldo: ON{% else %}⚖️ Candados % Saldo: OFF{% endif %}
+              </button>
+            </div>
+          </div>
+
           <!-- #6 DYNAMIC DAILY PROFIT LOCK + #7 US MACRO NEWS SHIELD + v2.162 5 QUANT BOOSTERS STRIP -->
           <div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
             <!-- #6 Candado Dinámico de Ganancias Diarias (Trailing Equity Lock) -->
@@ -2095,6 +2115,48 @@
                       <select name="copilot_endgame_only" id="cfg_copilot_endgame_only" onchange="onCopilotEndgameToggleChange()" class="field">
                         <option value="0" {% if cfg.copilot_endgame_only != 1 and cfg.strategy_mode != 'copilot_endgame' %}selected{% endif %}>Autónomo Completo (Mid-Round Blindado + Endgame)</option>
                         <option value="1" {% if cfg.copilot_endgame_only == 1 or cfg.strategy_mode == 'copilot_endgame' %}selected{% endif %}>🛡️ Solo Copiloto Manual + Endgame Élite 1:30</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- v2.168: Motores Alpha de Ganancia Real & Candados Auto-Escalables Rumbo a $400/día -->
+                <div class="col-span-2 sm:col-span-3 lg:col-span-6 pt-3 border-t border-white/[0.07]">
+                  <div class="text-xs font-bold text-amber-300 font-mono uppercase tracking-wider mb-2">🚀 Motores Alpha v2.168 &amp; Candados Proporcionales por Saldo (Rumbo a $400/día)</div>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                    <div title="Auto-escala Stop Día (4.5%), Candado Dinámico (+4.0%) y Meta Día (+8.7%) según tu saldo real actual para proteger cuentas de $350–$2,500 igual que $5,500">
+                      <label class="block text-[11px] text-emerald-300 font-semibold mb-1">1. Candados % Saldo</label>
+                      <select name="auto_scale_daily_locks" id="cfg_auto_scale_daily_locks" class="field">
+                        <option value="1" {% if cfg.auto_scale_daily_locks == 1 %}selected{% endif %}>Activo (4.5% / 4.0% / 8.7%)</option>
+                        <option value="0" {% if cfg.auto_scale_daily_locks != 1 %}selected{% endif %}>USD Fijos Manuales</option>
+                      </select>
+                    </div>
+                    <div title="Caza gangas 80–88¢ entre 2.65m y 1.93m cuando el activo Élite ya rompió ≥3.2× ATR a favor (+11¢ a +19¢ netos a 100¢)">
+                      <label class="block text-[11px] text-sky-300 font-semibold mb-1">2. Pre-Endgame 2:30 (80–88¢)</label>
+                      <select name="pre_endgame_discount_enabled" id="cfg_pre_endgame_discount_enabled" class="field">
+                        <option value="1" {% if cfg.pre_endgame_discount_enabled != 0 %}selected{% endif %}>Activo (≥3.2× ATR)</option>
+                        <option value="0" {% if cfg.pre_endgame_discount_enabled == 0 %}selected{% endif %}>Desactivado</option>
+                      </select>
+                    </div>
+                    <div title="Permite 1 re-entrada Endgame 1:30 (89–94¢, ≥2.8× ATR) sobre una posición ganadora que ya es Runner Gratis o tiene Break-Even">
+                      <label class="block text-[11px] text-violet-300 font-semibold mb-1">3. Winner Double-Dip 1:30</label>
+                      <select name="winner_endgame_addons_enabled" id="cfg_winner_endgame_addons_enabled" class="field">
+                        <option value="1" {% if cfg.winner_endgame_addons_enabled != 0 %}selected{% endif %}>Activo (Sobre Runner Gratis)</option>
+                        <option value="0" {% if cfg.winner_endgame_addons_enabled == 0 %}selected{% endif %}>Desactivado</option>
+                      </select>
+                    </div>
+                    <div title="Cuando una operación Mid-Round se acerca a ≤5¢ de su TP Maker con ≥4.0m y ≥1.65× ATR a favor, sube el TP +8¢ y bloquea piso Trailing al instante">
+                      <label class="block text-[11px] text-emerald-300 font-semibold mb-1">4. TP1 Elástico (+8¢)</label>
+                      <select name="elastic_tp_enabled" id="cfg_elastic_tp_enabled" class="field">
+                        <option value="1" {% if cfg.elastic_tp_enabled != 0 %}selected{% endif %}>Activo (+8¢ + Piso Trail)</option>
+                        <option value="0" {% if cfg.elastic_tp_enabled == 0 %}selected{% endif %}>Desactivado</option>
+                      </select>
+                    </div>
+                    <div title="En cierres Endgame con spread 3–4¢ y ≥65s restantes, prueba 1.2s Limit Maker Post-Only en Bid+1¢ (1.75% fee) antes del barrido IOC">
+                      <label class="block text-[11px] text-amber-300 font-semibold mb-1">5. Maker-Snipe 1.2s Cierres</label>
+                      <select name="endgame_maker_snipe_enabled" id="cfg_endgame_maker_snipe_enabled" class="field">
+                        <option value="1" {% if cfg.endgame_maker_snipe_enabled != 0 %}selected{% endif %}>Activo (Ahorra +3¢..+4¢/ct)</option>
+                        <option value="0" {% if cfg.endgame_maker_snipe_enabled == 0 %}selected{% endif %}>Solo IOC Directo</option>
                       </select>
                     </div>
                   </div>
@@ -5296,6 +5358,66 @@
       }
     }
 
+    function renderCompoundPlannerUi(cp) {
+      if (!cp) return;
+      const tEl = document.getElementById("cpTodayTargetTxt");
+      const lEl = document.getElementById("cpLocksTxt");
+      const rEl = document.getElementById("cpRoadmapTxt");
+      const bEl = document.getElementById("btnAutoScaleLocksQuick");
+      if (tEl) {
+        const pnl = Number(cp.today_pnl_usd || 0);
+        const sign = pnl >= 0 ? "+" : "";
+        const pnlCls = pnl > 0 ? "text-emerald-300" : pnl < 0 ? "text-rose-300" : "text-slate-300";
+        tEl.innerHTML = `Meta Hoy (~${Number(cp.realistic_daily_target_pct || 7.3).toFixed(1)}%): <strong class="text-emerald-300">+$${Number(cp.today_compound_target_usd || 25).toFixed(2)}</strong> <span class="${pnlCls}">(${sign}$${pnl.toFixed(2)} · ${cp.today_progress_pct || 0}%)</span>`;
+      }
+      if (lEl && cp.locks) {
+        const lk = cp.locks;
+        lEl.innerHTML = `Candados: <strong class="text-rose-300">-$${Number(lk.max_daily_loss_usd || 0).toFixed(0)}</strong> · <strong class="text-amber-200">+$${Number(lk.trailing_lock_activate_usd || 0).toFixed(0)} (${lk.trailing_lock_keep_pct}%)</strong> · <strong class="text-emerald-300">+$${Number(lk.max_daily_profit_usd || 0).toFixed(0)}</strong>`;
+      }
+      if (rEl) {
+        if (Number(cp.balance_usd || 0) >= Number(cp.target_bankroll_for_400_usd || 5500)) {
+          rEl.innerHTML = `<strong class="text-emerald-300">🏆 Banca en nivel $400/día ($${Number(cp.balance_usd).toFixed(0)})</strong>`;
+        } else {
+          rEl.innerHTML = `A $400/día: <strong>~${cp.est_compound_days_to_400} ses.</strong> <span class="text-slate-400">(con +$2k: +$${Number(cp.with_2000_deposit_daily_usd || 0).toFixed(0)}/día · ~${cp.with_2000_deposit_days_to_400} ses.)</span>`;
+        }
+      }
+      if (bEl && cp.locks) {
+        const on = Boolean(cp.locks.auto_scaled) || Number(document.getElementById("cfg_auto_scale_daily_locks")?.value || 0) === 1;
+        bEl.textContent = on ? "⚖️ Candados % Saldo: ON" : "⚖️ Candados % Saldo: OFF";
+        bEl.className =
+          "px-2 py-0.5 rounded border font-bold cursor-pointer transition-colors " +
+          (on ? "bg-emerald-500/20 border-emerald-400/45 text-emerald-200" : "bg-white/[0.05] border-white/15 text-slate-300");
+      }
+    }
+
+    async function toggleAutoScaleLocksQuick(btn) {
+      if (btn) btn.disabled = true;
+      try {
+        const r = await fetch("/api/risk/auto-scale-locks", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        const j = await r.json();
+        if (j.ok) {
+          if (j.config) syncFormFromConfig(j.config);
+          if (j.compound_planner) renderCompoundPlannerUi(j.compound_planner);
+          if (j.trailing_lock) renderTrailingLockUi(j.trailing_lock);
+          showToast(
+            j.auto_scale_daily_locks
+              ? tr("⚖️ Candados diarios auto-escalados a tu saldo real (4.5% Stop · 4.0% Candado · 8.7% Meta).", "⚖️ Daily locks auto-scaled to live balance.")
+              : tr("Candados diarios en modo USD fijo manual.", "Daily locks set to manual static USD."),
+            "ok"
+          );
+          pollLive();
+        }
+      } catch {
+        showToast(tr("Error cambiando auto-escalado de candados.", "Error toggling auto-scaled locks."), "err");
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
     async function snipeEndgameNow(ticker, btn, customUsd) {
       const origLabel = btn ? btn.textContent : "";
       if (btn) {
@@ -6406,6 +6528,8 @@
         "smart_maker_first_enabled", "btc_lead_lag_enabled", "theta_cliff_stop_enabled",
         "streak_accelerator_enabled", "runner_smart_harvest_enabled",
         "midround_gamma_shield_enabled", "midround_min_minutes", "midround_min_strike_atr", "copilot_endgame_only",
+        "auto_scale_daily_locks", "pre_endgame_discount_enabled", "winner_endgame_addons_enabled",
+        "elastic_tp_enabled", "endgame_maker_snipe_enabled",
       ];
       for (const f of fields) {
         const el = document.getElementById("cfg_" + f);
@@ -6576,6 +6700,11 @@
         midround_min_minutes: numVal("cfg_midround_min_minutes"),
         midround_min_strike_atr: numVal("cfg_midround_min_strike_atr"),
         copilot_endgame_only: numVal("cfg_copilot_endgame_only"),
+        auto_scale_daily_locks: numVal("cfg_auto_scale_daily_locks"),
+        pre_endgame_discount_enabled: numVal("cfg_pre_endgame_discount_enabled"),
+        winner_endgame_addons_enabled: numVal("cfg_winner_endgame_addons_enabled"),
+        elastic_tp_enabled: numVal("cfg_elastic_tp_enabled"),
+        endgame_maker_snipe_enabled: numVal("cfg_endgame_maker_snipe_enabled"),
       };
     }
 
@@ -7805,229 +7934,6 @@
         const lv = String(lg.level || "INFO").toUpperCase();
         if (counts[lv] != null) counts[lv]++;
       }
-      const setTxt = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = String(v); };
-      setTxt("cntLogAll", counts.ALL);
-      setTxt("cntLogTrade", counts.TRADE);
-      setTxt("cntLogInfo", counts.INFO);
-      setTxt("cntLogWarn", counts.WARN);
-      setTxt("cntLogError", counts.ERROR);
-
-      const filtered = all.filter((lg) => {
-        const lv = String(lg.level || "INFO").toUpperCase();
-        if (STATE.logLevel !== "ALL" && lv !== STATE.logLevel) return false;
-        if (STATE.logQuery) {
-          const hay = `${lv} ${lg.message || ""} ${lg.created_at || ""}`.toLowerCase();
-          if (!hay.includes(STATE.logQuery)) return false;
-        }
-        return true;
-      });
-
-      if (!filtered.length) {
-        box.innerHTML = `<div class="text-slate-500 py-4 text-center">${esc(all.length ? tr("Ningún evento coincide con el filtro.", "No log entries match your filter.") : tr("Sin eventos recientes.", "No recent events."))}</div>`;
-        return;
-      }
-
-      box.innerHTML = filtered.map((lg) => {
-        const lv = String(lg.level || "INFO").toUpperCase();
-        const cls = lv === "ERROR" ? "text-rose-400" : lv === "WARN" ? "text-amber-400" : lv === "TRADE" ? "text-emerald-400" : "text-sky-400";
-        const ts = fmtLocalTs(lg.created_at, false);
-        return `<div class="leading-relaxed border-b border-white/[0.04] pb-1"><span class="text-slate-500">${esc(ts)}</span> <span class="font-bold ${cls}">[${esc(lv)}]</span> <span class="text-slate-300">${esc(lg.message)}</span></div>`;
-      }).join("");
-    }
-
-    async function writeTextToClipboard(text) {
-      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-        try {
-          await navigator.clipboard.writeText(text);
-          return true;
-        } catch {}
-      }
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.setAttribute("readonly", "");
-      ta.style.position = "fixed";
-      ta.style.top = "-9999px";
-      document.body.appendChild(ta);
-      ta.select();
-      ta.setSelectionRange(0, text.length);
-      let ok = false;
-      try { ok = document.execCommand("copy"); } catch {}
-      ta.remove();
-      return ok;
-    }
-
-    function flashCopyBtnFeedback(btn, label) {
-      if (!btn) return;
-      const orig = btn.dataset.origLabel || btn.textContent;
-      btn.dataset.origLabel = orig;
-      btn.textContent = label;
-      clearTimeout(btn._copyTimer);
-      btn._copyTimer = setTimeout(() => { btn.textContent = orig; }, 2200);
-    }
-
-    async function copyAllTradesClipboard(modeOverride, btn) {
-      const targetMode = modeOverride || STATE.mode || "live";
-      if (btn) btn.disabled = true;
-      try {
-        // Sync latest Kalshi fills/settlements if LIVE before copying
-        if (targetMode === "live") {
-          await fetch("/api/trades/sync", { method: "POST" }).catch(() => {});
-        }
-        const r = await fetch(`/api/export/trades.csv?mode=${encodeURIComponent(targetMode)}`, { cache: "no-store" });
-        const csvText = await r.text();
-        const lineCount = Math.max(0, csvText.trim().split("\n").length - 1);
-        const ok = await writeTextToClipboard(csvText);
-        if (ok) {
-          flashCopyBtnFeedback(btn, tr(`¡Copiado! (${lineCount})`, `Copied! (${lineCount})`));
-          showToast(tr(`Historial ${targetMode.toUpperCase()} copiado al portapapeles (${lineCount} operaciones).`, `${targetMode.toUpperCase()} trade history copied to clipboard (${lineCount} rows).`), "ok");
-        } else {
-          showToast(tr("No se pudo acceder al portapapeles en este navegador.", "Could not access clipboard in this browser."), "err");
-        }
-      } catch {
-        showToast(tr("Error de red copiando el historial.", "Network error copying trade history."), "err");
-      } finally {
-        if (btn) btn.disabled = false;
-      }
-    }
-
-    async function copyAllLogsClipboard(btn) {
-      if (btn) btn.disabled = true;
-      try {
-        const qs = new URLSearchParams();
-        if (STATE.logLevel && STATE.logLevel !== "ALL") qs.set("level", STATE.logLevel);
-        if (STATE.logQuery) qs.set("q", STATE.logQuery);
-        const url = "/api/export/logs.csv" + (qs.toString() ? "?" + qs.toString() : "");
-        const r = await fetch(url, { cache: "no-store" });
-        const csvText = await r.text();
-        const lineCount = Math.max(0, csvText.trim().split("\n").length - 1);
-        const ok = await writeTextToClipboard(csvText);
-        if (ok) {
-          flashCopyBtnFeedback(btn, tr(`¡Copiado! (${lineCount})`, `Copied! (${lineCount})`));
-          showToast(tr(`Bitácora de ejecución copiada al portapapeles (${lineCount} eventos).`, `Execution log copied to clipboard (${lineCount} entries).`), "ok");
-        } else {
-          showToast(tr("No se pudo acceder al portapapeles en este navegador.", "Could not access clipboard in this browser."), "err");
-        }
-      } catch {
-        showToast(tr("Error de red copiando la bitácora.", "Network error copying logs."), "err");
-      } finally {
-        if (btn) btn.disabled = false;
-      }
-    }
-
-    async function copyFullDiagnosticBundle(btn) {
-      if (btn) btn.disabled = true;
-      try {
-        await fetch("/api/trades/sync", { method: "POST" }).catch(() => {});
-        const [trRes, lgRes] = await Promise.all([
-          fetch("/api/export/trades.csv?mode=live", { cache: "no-store" }),
-          fetch("/api/export/logs.csv", { cache: "no-store" }),
-        ]);
-        const [tradesCsv, logsCsv] = await Promise.all([trRes.text(), lgRes.text()]);
-        const trCount = Math.max(0, tradesCsv.trim().split("\n").length - 1);
-        const lgCount = Math.max(0, logsCsv.trim().split("\n").length - 1);
-        const bundle = [
-          `=== KALSHI QUANT PRO · REPORTE LIVE + BITÁCORA (${new Date().toISOString()}) ===`,
-          `Modo activo: ${STATE.mode.toUpperCase()} | Estrategia: ${STATE.strategyMode} | Modelo: ${STATE.probModel} | Multi-15m: ${STATE.multiSeriesScan ? "ON (" + STATE.enabledSeries.length + " series)" : "OFF"}`,
-          "",
-          `--- HISTORIAL DE OPERACIONES LIVE (${trCount} filas) ---`,
-          tradesCsv.trim(),
-          "",
-          `--- BITÁCORA DE EJECUCIÓN (${lgCount} filas) ---`,
-          logsCsv.trim(),
-        ].join("\n");
-        const ok = await writeTextToClipboard(bundle);
-        if (ok) {
-          flashCopyBtnFeedback(btn, tr(`¡Todo Copiado! (${trCount}+${lgCount})`, `All Copied! (${trCount}+${lgCount})`));
-          showToast(tr(`Copiado completo: ${trCount} operaciones LIVE + ${lgCount} eventos de bitácora listos para pegar.`, `Copied all: ${trCount} LIVE trades + ${lgCount} log events ready to paste.`), "ok");
-        } else {
-          showToast(tr("No se pudo acceder al portapapeles.", "Clipboard access denied."), "err");
-        }
-      } catch {
-        showToast(tr("Error copiando paquete completo LIVE + Bitácora.", "Error copying full LIVE + Logs bundle."), "err");
-      } finally {
-        if (btn) btn.disabled = false;
-      }
-    }
-
-    function exportFilteredLogs() {
-      const qs = new URLSearchParams();
-      if (STATE.logLevel && STATE.logLevel !== "ALL") qs.set("level", STATE.logLevel);
-      if (STATE.logQuery) qs.set("q", STATE.logQuery);
-      const url = "/api/export/logs.csv" + (qs.toString() ? "?" + qs.toString() : "");
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "kalshi_logs.csv";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      showToast(tr("Exportando logs filtrados a CSV...", "Exporting filtered logs to CSV..."), "ok");
-    }
-
-    async function clearEventLogs() {
-      await fetch("/logs/clear", { method: "POST" });
-      STATE.logsCache = [];
-      renderFilteredLogs();
-      showToast(tr("Bitácora de logs limpiada.", "Execution logs cleared."), "ok");
-    }
-
-    function updateCredentialsUi(creds, hasActiveKeysOverride) {
-      if (creds && typeof creds === "object") {
-        STATE.credentials = { ...STATE.credentials, ...creds };
-      }
-      const c = STATE.credentials || {};
-      const activeMode = String(c.active_mode || STATE.mode || "demo").toLowerCase() === "live" ? "live" : "demo";
-      STATE.mode = activeMode;
-      STATE.hasApiKeys =
-        hasActiveKeysOverride !== undefined
-          ? Boolean(hasActiveKeysOverride)
-          : Boolean(activeMode === "live" ? c.live_configured : c.demo_configured);
-
-      const sbVer = document.getElementById("sidebarVersionMode");
-      if (sbVer) sbVer.textContent = `v${STATE.appVersion} · ${activeMode.toUpperCase()}`;
-
-      const hdrBtn = document.getElementById("hdrModeSwitchBtn");
-      const hdrDot = document.getElementById("hdrModeDot");
-      const hdrTxt = document.getElementById("hdrModeText");
-      if (hdrTxt) hdrTxt.textContent = activeMode.toUpperCase();
-      if (hdrBtn) {
-        hdrBtn.className =
-          "inline-flex items-center gap-1 px-2 py-1 rounded-lg border font-mono text-[10px] sm:text-[11px] font-bold transition-colors cursor-pointer shrink-0 whitespace-nowrap " +
-          (activeMode === "live"
-            ? "bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/50 text-amber-200"
-            : "bg-sky-500/15 hover:bg-sky-500/25 border-sky-400/40 text-sky-200");
-      }
-      if (hdrDot) {
-        hdrDot.className = "h-1.5 w-1.5 rounded-full " + (activeMode === "live" ? "bg-amber-400 animate-pulse" : "bg-sky-400");
-      }
-
-      const modeSel = document.getElementById("cfg_mode");
-      if (modeSel && document.activeElement !== modeSel) modeSel.value = activeMode;
-
-      const copyModeBtn = document.getElementById("btnCopyModeTrades");
-      if (copyModeBtn && !copyModeBtn.disabled) {
-        copyModeBtn.textContent = `${tr("Copiar", "Copy")} ${activeMode.toUpperCase()}`;
-      }
-
-      // Update DEMO card badge & controls
-      const demoOk = Boolean(c.demo_configured);
-      const demoBadge = document.getElementById("demoKeyStatusBadge");
-      if (demoBadge) {
-        demoBadge.textContent = demoOk
-          ? `${tr("✓ Guardada", "✓ Saved")}${c.demo_key_masked ? " · " + c.demo_key_masked : ""}`
-          : tr("Sin configurar", "Not configured");
-        demoBadge.className =
-          "px-2 py-0.5 rounded-md font-mono text-[10px] font-bold border " +
-          (demoOk
-            ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
-            : "bg-white/[0.04] border-white/15 text-slate-400");
-      }
-      const demoIdInp = document.getElementById("cfg_demo_api_key_id");
-      if (demoIdInp && document.activeElement !== demoIdInp && c.demo_api_key_id !== undefined && !demoIdInp.value) {
-        demoIdInp.value = c.demo_api_key_id || "";
-      }
-      const demoPemTa = document.getElementById("cfg_demo_private_key_pem");
-      if (demoPemTa) {
-        demoPemTa.placeholder = demoOk
           ? tr("Clave DEMO cifrada ya guardada — pega otra solo si deseas reemplazarla", "Encrypted DEMO key already saved — paste a new one only to replace it")
           : "-----BEGIN RSA PRIVATE KEY----- ...";
       }
@@ -8773,6 +8679,7 @@
         renderShardsHud(j.shards_summary || null);
         renderQuickOpModeHud(j.quick_op_mode || (j.close_only ? "close_only" : "autonomous"));
         renderTwap60sHud(j.twap_60s || null);
+        if (j.compound_planner) renderCompoundPlannerUi(j.compound_planner);
         const maxDailyCapHdr = j.cfg_limits?.max_daily_spend_usd != null
           ? Number(j.cfg_limits.max_daily_spend_usd)
           : Number(document.getElementById("cfg_max_daily_spend_usd")?.value || 100);

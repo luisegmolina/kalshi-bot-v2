@@ -2378,6 +2378,469 @@ test("v2.167: Unpinches early-round (>8.5m) 0.18x ATR breakouts while keeping <=
   assert.equal(midLatePin.allowed, false, "<=8.5m must still enforce full 0.35x ATR cushion");
 });
 
+test("v2.168 Full Profit Suite: 5 Real-Money Leak Fixes + 3 Execution Upgrades + 4 Alpha Engines toward $400/day", async () => {
+  const {
+    computeEndgameQualityBankrollPct,
+    computeSmartMakerEdgeCreditCents,
+    evaluateElasticTpExpansion,
+    evaluatePreEndgameDiscountHarvest,
+    planEndgameMakerSnipe,
+  } = await import("./quantBoosters.js");
+  const { computeCompound400Planner, resolveEffectiveDailyRiskLocks } = await import("./riskLocks.js");
+  const { ADMIN_PERSONAL_CONFIG_PRESET } = await import("./presets.js");
+
+  // --- LEAK #3 + ALPHA #4: Auto-Scaled Daily Risk Locks & $400/day Compound Planner ---
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.auto_scale_daily_locks, 1);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.pre_endgame_discount_enabled, 1);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.winner_endgame_addons_enabled, 1);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.elastic_tp_enabled, 1);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.endgame_maker_snipe_enabled, 1);
+
+  const locks361 = resolveEffectiveDailyRiskLocks(ADMIN_PERSONAL_CONFIG_PRESET, 361.33);
+  assert.equal(locks361.auto_scaled, true);
+  assert.equal(locks361.max_daily_loss_usd, 16.26); // 4.5% of $361.33 instead of -$250!
+  assert.equal(locks361.trailing_lock_activate_usd, 14.45); // 4.0% of $361.33 instead of +$220!
+  assert.equal(locks361.max_daily_profit_usd, 31.44); // 8.7% of $361.33 instead of +$480!
+
+  const locks2361 = resolveEffectiveDailyRiskLocks(ADMIN_PERSONAL_CONFIG_PRESET, 2361.33);
+  assert.equal(locks2361.max_daily_loss_usd, 106.26);
+  assert.equal(locks2361.trailing_lock_activate_usd, 94.45);
+  assert.equal(locks2361.max_daily_profit_usd, 205.44);
+
+  const locks5500 = resolveEffectiveDailyRiskLocks(ADMIN_PERSONAL_CONFIG_PRESET, 5500);
+  assert.equal(locks5500.max_daily_loss_usd, 247.5);
+  assert.equal(locks5500.trailing_lock_activate_usd, 220);
+  assert.equal(locks5500.max_daily_profit_usd, 478.5);
+
+  const planner = computeCompound400Planner({
+    balanceUsd: 361.33,
+    todayPnlUsd: 13.5,
+    cfg: ADMIN_PERSONAL_CONFIG_PRESET,
+  });
+  assert.equal(planner.today_compound_target_usd, 26.27);
+  assert.ok(planner.with_2000_deposit_daily_usd > 170 && planner.with_2000_deposit_daily_usd < 175);
+  assert.ok(planner.with_2000_deposit_days_to_400 < planner.est_compound_days_to_400);
+
+  // --- LEAK #4: Smart Maker 1.5s Expected Edge Credit on 2–4¢ Mid-Round Spreads ---
+  const smCredit3c = computeSmartMakerEdgeCreditCents({
+    enabled: true,
+    legacyMakerEntry: false,
+    isEndgame: false,
+    askCents: 52,
+    bidCents: 49, // 3¢ spread -> Maker @ 50¢ saves 2¢ price + ~1.31¢ fee -> +1.4¢ expected credit
+    minutesLeft: 8.5,
+  });
+  assert.ok(smCredit3c >= 1.2 && smCredit3c <= 1.8);
+  assert.equal(
+    computeSmartMakerEdgeCreditCents({
+      enabled: true,
+      legacyMakerEntry: false,
+      isEndgame: false,
+      askCents: 52,
+      bidCents: 51, // 1¢ spread -> 0¢ credit
+      minutesLeft: 8.5,
+    }),
+    0
+  );
+
+  // --- UPGRADE #1: Dynamic Endgame Quality Bankroll Sizing (10% -> 12% -> 16%–18%) ---
+  assert.equal(computeEndgameQualityBankrollPct({ cushionAtr: 2.6, askCents: 94 }).orderSizePct, 10);
+  assert.equal(computeEndgameQualityBankrollPct({ cushionAtr: 2.8, askCents: 92 }).orderSizePct, 12);
+  assert.equal(computeEndgameQualityBankrollPct({ cushionAtr: 3.5, askCents: 91 }).orderSizePct, 16);
+  assert.equal(computeEndgameQualityBankrollPct({ cushionAtr: 4.0, askCents: 90 }).orderSizePct, 18);
+
+  // --- UPGRADE #2: Endgame Maker-Snipe 1.2s on 3–4¢ Spreads (>=65s remaining) ---
+  const snipePlan = planEndgameMakerSnipe({
+    enabled: true,
+    askCents: 93,
+    bidCents: 89, // 4¢ spread -> Bid+1¢ = 90¢ (+3¢ price + Maker fee savings!)
+    minutesLeft: 1.35,
+    waitMsOverride: 60,
+  });
+  assert.equal(snipePlan.shouldTryMakerSnipe, true);
+  assert.equal(snipePlan.makerPriceCents, 90);
+  assert.ok(snipePlan.extraProfitPerContractCents >= 3.2);
+
+  // Tight 1–2¢ spread or <65s left skips Maker-Snipe and goes straight to 0¢-sweep IOC
+  assert.equal(
+    planEndgameMakerSnipe({ enabled: true, askCents: 92, bidCents: 91, minutesLeft: 1.35 }).shouldTryMakerSnipe,
+    false
+  );
+  assert.equal(
+    planEndgameMakerSnipe({ enabled: true, askCents: 93, bidCents: 89, minutesLeft: 0.85 }).shouldTryMakerSnipe,
+    false
+  );
+
+  // --- UPGRADE #3: Preventive Shard Auto-Rebalance at Minute ~3:00 ---
+  const uidReb = 99681;
+  const botReb = new TradingBot(uidReb);
+  let rebTransfer: any = null;
+  const mockRebClient: any = {
+    lastBalanceDetails: {
+      balance_usd: 360,
+      shards: [
+        { exchange_index: 0, balance_usd: 50 }, // Only 13.9% in Shard #0 (<35% threshold!)
+        { exchange_index: 2, balance_usd: 310 },
+      ],
+    },
+    transferBetweenShards: async (src: number, dst: number, amt: number) => {
+      rebTransfer = { src, dst, amt };
+      return { ok: true, transferred_usd: amt };
+    },
+  };
+  const rebCfg: any = { ...DEFAULT_CONFIG, user_id: uidReb, multi_series_scan: 1 };
+  const rebRes = await botReb.runPreEndgameShardRebalanceCheck(mockRebClient, rebCfg, 3.0, 1_800_000_000_000);
+  assert.equal(rebRes.rebalanced, true);
+  assert.equal(rebTransfer.src, 2);
+  assert.equal(rebTransfer.dst, 0);
+  assert.equal(rebTransfer.amt, 148); // 55% of $360 = $198 -> +$148 moved from Shard #2 to Shard #0!
+
+  // Second call in the same 15m quarter MUST be a no-op
+  const rebResDup = await botReb.runPreEndgameShardRebalanceCheck(mockRebClient, rebCfg, 2.8, 1_800_000_050_000);
+  assert.equal(rebResDup.rebalanced, false);
+
+  // --- ALPHA #1: Pre-Endgame 2:30 Bargain Harvester (80–88¢ @ 1.93m–2.65m with >=3.2x ATR) ---
+  const preBargain = evaluatePreEndgameDiscountHarvest({
+    enabled: true,
+    isEliteSeries: true,
+    isBasisProneFeed: false,
+    hasDelayedBars: false,
+    price: 91_200,
+    targetPrice: 90_800,
+    yesIsAbove: true,
+    minutesLeft: 2.35,
+    atrPct: 0.12, // 1 ATR = $109.44 -> $400 cushion = +3.65x ATR!
+    atrScale: 1.0,
+    chg3mPct: 0.25,
+    prevCandleClose: 91_150,
+    yesAsk: 84,
+    noAsk: 18,
+    spreadYes: 2,
+    spreadNo: 2,
+    maxSpread: 4,
+    fairProbYes: 0.94,
+  });
+  assert.equal(preBargain.side, "yes");
+  assert.equal(preBargain.ask, 84);
+  assert.equal(preBargain.isPreEndgameDiscount, true);
+  assert.ok(preBargain.netYieldCents >= 15.0); // +15.06¢ net/ct vs +6.5¢ at 93¢!
+
+  // Non-elite series or <3.2x ATR MUST reject Pre-Endgame 2:30
+  assert.equal(
+    evaluatePreEndgameDiscountHarvest({
+      enabled: true,
+      isEliteSeries: false,
+      isBasisProneFeed: true,
+      hasDelayedBars: false,
+      price: 2700,
+      targetPrice: 2680,
+      yesIsAbove: true,
+      minutesLeft: 2.3,
+      atrPct: 0.1,
+      chg3mPct: 0.2,
+      prevCandleClose: 2698,
+      yesAsk: 84,
+      noAsk: 18,
+      spreadYes: 2,
+      spreadNo: 2,
+      fairProbYes: 0.94,
+    }).side,
+    null
+  );
+
+  // --- LEAK #1: External Manual Position Auto-Places Resting TP Maker (1.75% fee) & Preserves >=86¢ Endgame ---
+  const uidExt = 99682;
+  const botExt = new TradingBot(uidExt);
+  const tkMidManual = "KXBTC15M-26NOV271900-00";
+  const tkEndManual = "KXETH15M-26NOV271900-00";
+  botExt.openPositions[tkMidManual] = {
+    side: "yes",
+    entry_cents: 50,
+    contracts: 20,
+    external: true,
+  };
+  botExt.openPositions[tkEndManual] = {
+    side: "yes",
+    entry_cents: 91,
+    contracts: 30,
+    external: true,
+  };
+  const restingSells: any[] = [];
+  const mockExtClient: any = {
+    getLiveOrderbookSummaryFast: async (tk: string) => ({
+      summary:
+        tk === tkMidManual
+          ? { yes_bid: 52, yes_ask: 54, no_bid: 46, no_ask: 48, yes_levels: [[52, 40]], no_levels: [[46, 40]] }
+          : { yes_bid: 92, yes_ask: 93, no_bid: 7, no_ask: 8, yes_levels: [[92, 40]], no_levels: [[7, 40]] },
+      source: "ws",
+    }),
+    placeRestingSellOrder: async (ticker: string, side: string, count: number, tpPx: number) => {
+      restingSells.push({ ticker, side, count, tpPx });
+      return { order_id: `tp-ext-${restingSells.length}`, latency_ms: 8 };
+    },
+    getOrder: async () => ({ status: "resting", fill_count: 0, remaining_count: 10 }),
+    getPositionCount: async () => 20,
+  };
+  const cfgExt: any = { ...DEFAULT_CONFIG, user_id: uidExt, mode: "demo", tp_cents: 16, sl_cents: 18, scale_out_50_enabled: 1 };
+  await (botExt as any).manageSavedPositions(mockExtClient, cfgExt, undefined, null, null, { positionsJustSynced: true });
+  assert.equal(restingSells.length, 1, "Mid-round manual buy gets auto TP Maker; 91¢ Endgame manual buy rides to 100¢");
+  assert.equal(restingSells[0].ticker, tkMidManual);
+  assert.equal(restingSells[0].count, 10); // 50% scale-out on 20x!
+  assert.equal(restingSells[0].tpPx, 66); // 50¢ + 16¢ TP
+  assert.equal(botExt.openPositions[tkMidManual]?.tp_order_id, "tp-ext-1");
+  assert.equal(botExt.openPositions[tkMidManual]?.scale_out_50, true);
+  assert.equal(botExt.openPositions[tkEndManual]?.is_endgame, true);
+  assert.equal(botExt.openPositions[tkEndManual]?.tp_order_id, undefined);
+
+  // --- LEAK #5: syncKalshiHistory 50% Scale-Out Partial Fill Arms Runner 100¢ + Credits 1.75% Maker Entry ---
+  const uidSync = 99683;
+  const botSync = new TradingBot(uidSync);
+  const tkScale = "KXEURUSD15M-26NOV271915-15";
+  botSync.openPositions[tkScale] = {
+    side: "yes",
+    entry_cents: 50,
+    contracts: 20,
+    tp_order_id: "oid-tp50-sync",
+    tp_price: 66,
+    tp_cents: 16,
+    sl_cents: 18,
+    scale_out_50: true,
+    entry_is_maker: true,
+    _scale_out_initial_contracts: 20,
+  };
+  botSync.registerKnownTpOrder({
+    order_id: "oid-tp50-sync",
+    ticker: tkScale,
+    side: "yes",
+    entry_cents: 50,
+    tp_price: 66,
+    contracts: 10,
+    placed_at_ms: Date.now(),
+    entry_is_maker: true,
+    scale_out_50: true,
+  });
+  const nowIsoSync = new Date().toISOString();
+  const mockSyncClient: any = {
+    getFills: async () => [
+      {
+        trade_id: "fill-tp50-1",
+        order_id: "oid-tp50-sync",
+        ticker: tkScale,
+        action: "sell",
+        side: "yes",
+        yes_price: 66,
+        no_price: 34,
+        count: 10,
+        is_taker: false,
+        created_time: nowIsoSync,
+      },
+    ],
+    getSettlements: async () => [],
+  };
+  const cfgSync: any = {
+    ...DEFAULT_CONFIG,
+    user_id: uidSync,
+    mode: "demo",
+    settlements_since_ts: new Date(Date.now() - 3600_000).toISOString(),
+  };
+  const syncedN = await botSync.syncKalshiHistory(mockSyncClient, cfgSync, true);
+  assert.equal(syncedN, 1);
+  assert.equal(botSync.openPositions[tkScale]?.contracts, 10, "Remaining 10x contracts stay open as Runner");
+  assert.equal(botSync.openPositions[tkScale]?.runner_100c, true, "Runner 100¢ MUST arm on 50% TP sync");
+  assert.equal(botSync.openPositions[tkScale]?.be_armed, true, "Break-Even MUST arm on 50% TP sync");
+  assert.equal(botSync.openPositions[tkScale]?.scale_out_50, false);
+
+  // --- ALPHA #2: Winner Double-Dip 1:30 Add-On Over Risk-Free Runner ---
+  const canDip = botSync.canWinnerDoubleDipOnPosition({
+    pos: botSync.openPositions[tkScale],
+    side: "yes",
+    isEndgameCand: true,
+    isPreEndgameCand: false,
+    cushionAtr: 3.1,
+    cfg: cfgSync,
+  });
+  assert.equal(canDip, true, "Risk-free Runner 100¢ with >=2.8x ATR qualifies for 1x Endgame Double-Dip");
+  assert.equal(
+    botSync.canWinnerDoubleDipOnPosition({
+      pos: { side: "yes", entry_cents: 50, contracts: 10, runner_100c: false, be_armed: false },
+      side: "yes",
+      isEndgameCand: true,
+      isPreEndgameCand: false,
+      cushionAtr: 3.1,
+      cfg: cfgSync,
+    }),
+    false,
+    "Unprotected position without Runner/BE MUST NOT double-dip"
+  );
+
+  const mockDipClient: any = {
+    isWsConnected: () => true,
+    getLiveOrderbookSummaryFast: async () => ({
+      summary: { yes_bid: 90, yes_ask: 91, no_bid: 9, no_ask: 10, yes_levels: [[90, 60]], no_levels: [[9, 60]] },
+      source: "ws",
+    }),
+    placeLimitOrder: async () => ({ order_id: "ord-dip-1", client_order_id: "cid-dip-1", filled: 10, avg_price_cents: 91 }),
+  };
+  const dipCost = await (botSync as any).executeCandidateEntry({
+    client: mockDipClient,
+    cfg: cfgSync,
+    chosen: {
+      series: "KXEURUSD15M",
+      ticker: tkScale,
+      minutesLeft: 1.2,
+      yesAsk: 91,
+      noAsk: 10,
+      yesBid: 90,
+      noBid: 9,
+      obFetchedAtMs: Date.now(),
+      obSummary: { yes_bid: 90, yes_ask: 91, no_bid: 9, no_ask: 10, yes_levels: [[90, 60]], no_levels: [[9, 60]] },
+      analysis: { decision: "yes", is_endgame_harvest: true, endgame_cushion_atr: 3.1, fair_yes_cents: 99 },
+    },
+    primarySeries: "KXBTC15M",
+    multiScanEnabled: true,
+    stratCur: "ai_quant_hybrid",
+    availableBalanceUsd: 360,
+    remainingDailyUsd: 250,
+    maxSpendCfg: 250,
+    todaySpend: 0,
+  });
+  assert.ok(dipCost > 0);
+  assert.equal(botSync.openPositions[tkScale]?.contracts, 20, "10x Runner + 10x Endgame Double-Dip = 20x");
+  assert.equal(botSync.openPositions[tkScale]?._endgame_addon_done, true);
+  assert.equal(
+    botSync.canWinnerDoubleDipOnPosition({
+      pos: botSync.openPositions[tkScale],
+      side: "yes",
+      isEndgameCand: true,
+      isPreEndgameCand: false,
+      cushionAtr: 3.5,
+      cfg: cfgSync,
+    }),
+    false,
+    "Second Double-Dip on same ticker MUST be blocked"
+  );
+
+  // --- ALPHA #3: Elastic TP1 Maker (+8¢ TP1 Expansion + Immediate Trail/BE Floor on >=1.65x ATR Breakout) ---
+  const elasticCheck = evaluateElasticTpExpansion({
+    enabled: true,
+    isEndgame: false,
+    isRunner100c: false,
+    isProtectedManual: false,
+    alreadyExpanded: false,
+    hasTpOrder: true,
+    entryCents: 48,
+    tpPriceCents: 64, // +16¢ TP1
+    currentBidCents: 61, // 3¢ away from TP1!
+    minutesLeft: 7.2,
+    hasFreshSpot: true,
+    cushionAtr: 2.05,
+    volRatio: 1.35,
+  });
+  assert.equal(elasticCheck.shouldExpand, true);
+  assert.equal(elasticCheck.newTpPriceCents, 72); // Expanded +8¢ to 72¢ (+24¢)!
+
+  const uidEl = 99684;
+  const botEl = new TradingBot(uidEl);
+  const tkEl = "KXBTC15M-26NOV271930-30";
+  botEl.openPositions[tkEl] = {
+    side: "yes",
+    entry_cents: 48,
+    contracts: 20,
+    tp_order_id: "tp-orig-64",
+    tp_price: 64,
+    tp_cents: 16,
+    sl_cents: 18,
+    scale_out_50: true,
+    _tp_order_contracts: 10,
+  };
+  (botEl as any).setSpotContext("KXBTC15M", tkEl, {
+    ticker: tkEl,
+    spotPrice: 91_250,
+    targetPrice: 91_000,
+    yesIsAbove: true,
+    atrPct: 0.12, // 1 ATR = ~$109.5 -> $250 = +2.28x ATR!
+    atrScale: 1.0,
+    updatedMs: Date.now(),
+  });
+  let amendedToPx = 0;
+  const mockElClient: any = {
+    getOrder: async () => ({ status: "resting", fill_count: 0, remaining_count: 10 }),
+    amendOrder: async (_oid: string, opts: any) => {
+      amendedToPx = opts.priceCents;
+      return { order_id: "tp-expanded-72", amended: true };
+    },
+  };
+  const cfgEl: any = { ...DEFAULT_CONFIG, user_id: uidEl, mode: "demo", tp_cents: 16, sl_cents: 18, elastic_tp_enabled: 1 };
+  await (botEl as any).checkTpSl(mockElClient, cfgEl, tkEl, 61, 38, { positionsJustSynced: true });
+  assert.equal(amendedToPx, 72, "Resting TP1 Maker order MUST be amended in-place from 64¢ to 72¢");
+  assert.equal(botEl.openPositions[tkEl]?.tp_price, 72);
+  assert.equal(botEl.openPositions[tkEl]?.trail_armed, true, "Trailing floor MUST arm immediately when Elastic TP expands");
+  assert.equal(botEl.openPositions[tkEl]?.be_armed, true);
+  assert.equal(botEl.openPositions[tkEl]?._elastic_tp_expanded, true);
+
+  // --- UPGRADE #2 EXECUTION: Endgame Maker-Snipe 1.2s executes via placeOrderFast @ Bid+1¢ before IOC ---
+  const uidSnipe = 99685;
+  const botSnipe = new TradingBot(uidSnipe);
+  let makerFastCalls = 0;
+  let iocFallbackCalls = 0;
+  const mockSnipeClient: any = {
+    isWsConnected: () => true,
+    getLiveOrderbookSummaryFast: async () => ({
+      summary: {
+        yes_bid: 89,
+        yes_ask: 93, // 4¢ spread -> Endgame Maker-Snipe @ 90¢!
+        no_bid: 7,
+        no_ask: 11,
+        yes_levels: [[93, 60]],
+        no_levels: [[7, 60]],
+      },
+      source: "ws",
+    }),
+    placeOrderFast: async (opts: any) => {
+      makerFastCalls++;
+      assert.equal(opts.postOnly, true);
+      assert.equal(opts.priceCents, 90);
+      return { order_id: "ord-end-maker-1", filled: opts.count, response: { order: { average_fill_price: 90 } } };
+    },
+    getOrder: async () => ({ status: "executed", fill_count: 50 }),
+    placeLimitOrder: async () => {
+      iocFallbackCalls++;
+      return { order_id: "ord-ioc", filled: 0, avg_price_cents: 93 };
+    },
+  };
+  const cfgSnipe: any = { ...DEFAULT_CONFIG, user_id: uidSnipe, mode: "demo", endgame_maker_snipe_enabled: 1 };
+  const snipeSpent = await (botSnipe as any).executeCandidateEntry({
+    client: mockSnipeClient,
+    cfg: cfgSnipe,
+    chosen: {
+      series: "KXBTC15M",
+      ticker: "KXBTC15M-26NOV271945-45",
+      minutesLeft: 1.3,
+      yesAsk: 93,
+      noAsk: 11,
+      yesBid: 89,
+      noBid: 7,
+      obFetchedAtMs: Date.now(),
+      obSummary: { yes_bid: 89, yes_ask: 93, no_bid: 7, no_ask: 11, yes_levels: [[93, 60]], no_levels: [[7, 60]] },
+      analysis: { decision: "yes", is_endgame_harvest: true, endgame_cushion_atr: 3.6, fair_yes_cents: 99 },
+    },
+    primarySeries: "KXBTC15M",
+    multiScanEnabled: true,
+    stratCur: "ai_quant_hybrid",
+    availableBalanceUsd: 360,
+    remainingDailyUsd: 250,
+    maxSpendCfg: 250,
+    todaySpend: 0,
+  });
+  assert.ok(snipeSpent > 0);
+  assert.equal(makerFastCalls, 1, "Endgame Maker-Snipe 1.2s MUST place Post-Only Maker order @ 90¢ on 89/93 book");
+  assert.equal(iocFallbackCalls, 0, "Full Maker fill skips IOC Taker leg completely");
+  assert.equal(botSnipe.openPositions["KXBTC15M-26NOV271945-45"]?.entry_cents, 90);
+  assert.equal(botSnipe.openPositions["KXBTC15M-26NOV271945-45"]?.entry_is_maker, true);
+});
+
+
+
 
 
 

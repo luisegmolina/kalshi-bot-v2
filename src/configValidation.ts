@@ -272,6 +272,11 @@ export function sanitizeCustomPresetSettings(
   merged.midround_min_minutes = Number(clamp(num("midround_min_minutes", currentCfg.midround_min_minutes ?? 5.5), 2.0, 12.0).toFixed(2));
   merged.midround_min_strike_atr = Number(clamp(num("midround_min_strike_atr", currentCfg.midround_min_strike_atr ?? 0.35), 0.05, 2.5).toFixed(2));
   merged.copilot_endgame_only = num("copilot_endgame_only", currentCfg.copilot_endgame_only ?? 0) ? 1 : 0;
+  merged.auto_scale_daily_locks = num("auto_scale_daily_locks", currentCfg.auto_scale_daily_locks ?? 0) ? 1 : 0;
+  merged.pre_endgame_discount_enabled = num("pre_endgame_discount_enabled", currentCfg.pre_endgame_discount_enabled ?? 1) ? 1 : 0;
+  merged.winner_endgame_addons_enabled = num("winner_endgame_addons_enabled", currentCfg.winner_endgame_addons_enabled ?? 1) ? 1 : 0;
+  merged.elastic_tp_enabled = num("elastic_tp_enabled", currentCfg.elastic_tp_enabled ?? 1) ? 1 : 0;
+  merged.endgame_maker_snipe_enabled = num("endgame_maker_snipe_enabled", currentCfg.endgame_maker_snipe_enabled ?? 1) ? 1 : 0;
 
   if (rawSettings.sizing_mode && VALID_SIZING_MODES.has(String(rawSettings.sizing_mode) as SizingMode)) {
     merged.sizing_mode = String(rawSettings.sizing_mode) as SizingMode;

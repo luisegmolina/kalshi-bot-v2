@@ -85,17 +85,27 @@ import {
   type OrderbookLevelsLike,
   type SizingMode,
 } from "./positionSizing.js";
-import { computeTrailingEquityLockState, type TrailingEquityLockSnapshot } from "./riskLocks.js";
+import {
+  computeCompound400Planner,
+  computeTrailingEquityLockState,
+  resolveEffectiveDailyRiskLocks,
+  type Compound400PlannerSnapshot,
+  type EffectiveDailyRiskLocks,
+  type TrailingEquityLockSnapshot,
+} from "./riskLocks.js";
 import { evaluateMacroCalendar, isCategoryPausedByMacro, type MacroCalendarSnapshot } from "./macroCalendar.js";
 import { processTelegramUpdatesOnce } from "./telegramAlerts.js";
 import {
   computeDailyStreakRiskMultiplier,
+  computeEndgameQualityBankrollPct,
   computeTwap60sSettlementStatus,
   evaluateBtcLeadLagSignal,
+  evaluateElasticTpExpansion,
   evaluateMidRoundGammaStrikeGate,
   evaluateRunnerLateHarvest,
   evaluateThetaCliffExit,
   isCopilotEndgameOnlyMode,
+  planEndgameMakerSnipe,
   planSmartMakerFirstEntry,
   type BtcLeadSnapshot,
   type StreakSizerSnapshot,
@@ -622,6 +632,8 @@ export interface KnownTpOrderRecord {
   tp_price: number;
   contracts: number;
   placed_at_ms: number;
+  entry_is_maker?: boolean;
+  scale_out_50?: boolean;
 }
 
 /**
@@ -829,6 +841,7 @@ export class TradingBot {
   peakTodayPnlByDay: { dayKey: string; peakUsd: number } = { dayKey: "", peakUsd: 0 };
   lastBtcLeadSnapshot: BtcLeadSnapshot | null = null;
   private lastTelegramPollMs = 0;
+  private lastPreEndgameShardRebalanceQuarter = -1;
   autoCloseOnlyDay = "";
   pauseReason = "";
   schedulePaused = false;
@@ -854,8 +867,10 @@ export class TradingBot {
           side: pos.side,
           entry_cents: Math.trunc(pos.entry_cents || 50),
           tp_price: Math.trunc(pos.tp_price || pos.entry_cents || 50),
-          contracts: Math.max(1, Math.trunc(pos.contracts || 1)),
+          contracts: Math.max(1, Math.trunc(pos._tp_order_contracts || pos.contracts || 1)),
           placed_at_ms: nowMs,
+          entry_is_maker: Boolean(pos.entry_is_maker),
+          scale_out_50: Boolean(pos.scale_out_50),
         });
       }
     }
@@ -1343,8 +1358,10 @@ export class TradingBot {
         side: pos.side,
         entry_cents: Math.trunc(pos.entry_cents || 50),
         tp_price: tpPx,
-        contracts: Math.max(1, Math.trunc(pos.contracts || 1)),
+        contracts: desiredContracts,
         placed_at_ms: Date.now(),
+        entry_is_maker: Boolean(pos.entry_is_maker),
+        scale_out_50: Boolean(pos.scale_out_50),
       });
       savePosition(cfg.mode, ticker, pos.side, pos.entry_cents, pos.contracts, {
         user_id: this.userId,
@@ -2181,6 +2198,8 @@ export class TradingBot {
               tp_price: tpTarget,
               contracts: tpQty,
               placed_at_ms: Date.now(),
+              entry_is_maker: false,
+              scale_out_50: useScale50,
             });
             savePosition(cfg.mode, ticker, oppSide, execPx, buyRes.filled, {
               user_id: this.userId,
@@ -2231,8 +2250,24 @@ export class TradingBot {
     }
   }
 
+  getEffectiveDailyLocks(cfgInput?: BotConfig): EffectiveDailyRiskLocks {
+    const cfg = cfgInput || getConfig(this.userId);
+    return resolveEffectiveDailyRiskLocks(cfg, this.lastBalance);
+  }
+
+  getCompoundPlannerSnapshot(cfgInput?: BotConfig): Compound400PlannerSnapshot {
+    const cfg = cfgInput || getConfig(this.userId);
+    const todayPnl = getTodayRealizedPnl(cfg.mode, this.userId);
+    return computeCompound400Planner({
+      balanceUsd: this.lastBalance,
+      todayPnlUsd: todayPnl,
+      cfg,
+    });
+  }
+
   getTrailingLockSnapshot(cfgInput?: BotConfig): TrailingEquityLockSnapshot {
     const cfg = cfgInput || getConfig(this.userId);
+    const effLocks = this.getEffectiveDailyLocks(cfg);
     const { dayKey } = getLocalDateInfo();
     if (this.peakTodayPnlByDay.dayKey !== dayKey) {
       this.peakTodayPnlByDay = { dayKey, peakUsd: 0 };
@@ -2244,8 +2279,8 @@ export class TradingBot {
     }
     const snap = computeTrailingEquityLockState({
       enabled: Number(cfg.trailing_equity_lock_enabled ?? 1) !== 0,
-      activateAtUsd: Number(cfg.trailing_lock_activate_usd ?? 25),
-      keepPct: Number(cfg.trailing_lock_keep_pct ?? 65),
+      activateAtUsd: effLocks.trailing_lock_activate_usd,
+      keepPct: effLocks.trailing_lock_keep_pct,
       balanceUsd: this.lastBalance,
       trades: recent,
       storedPeakTodayUsd: this.peakTodayPnlByDay.peakUsd,
@@ -3029,15 +3064,27 @@ export class TradingBot {
       if (knownTp) {
         const exitPx = knownTp.side === "yes" ? avgYesCents : avgNoCents;
         const diffTp = exitPx - knownTp.entry_cents;
+        const activePosPre = this.openPositions[grp.ticker];
+        const entryWasMaker = Boolean(knownTp.entry_is_maker ?? activePosPre?.entry_is_maker);
         const { feesUsd: feesTp, netUsd: pnlTp } = calcNetClosePnlUsd(
           knownTp.entry_cents,
           exitPx,
           grp.totalContracts,
           true,
-          false
+          entryWasMaker
         );
         const payTp = Number(((exitPx * grp.totalContracts) / 100).toFixed(2));
-        const tpReason = `TAKE PROFIT MAKER ${diffTp >= 0 ? "+" : ""}${diffTp}¢ | Entrada ${knownTp.entry_cents}¢ -> Salida ${exitPx}¢ | Cobro $${payTp.toFixed(2)} | Fees ~$${feesTp.toFixed(2)} | PnL neto ${pnlTp >= 0 ? "+" : ""}${pnlTp.toFixed(2)} USD`;
+        const activePos = this.openPositions[grp.ticker];
+        const initialScaleTotal = activePos
+          ? Math.max(activePos.contracts, activePos._scale_out_initial_contracts || 0)
+          : 0;
+        const isPartialScaleOutSync = Boolean(
+          activePos &&
+            activePos.tp_order_id === grp.orderId &&
+            (Boolean(activePos.scale_out_50 || knownTp.scale_out_50) && initialScaleTotal > grp.totalContracts)
+        );
+        const tpLabelSync = isPartialScaleOutSync || knownTp.scale_out_50 ? "TAKE PROFIT 50% MAKER" : "TAKE PROFIT MAKER";
+        const tpReason = `${tpLabelSync} ${diffTp >= 0 ? "+" : ""}${diffTp}¢ | Entrada ${knownTp.entry_cents}¢ -> Salida ${exitPx}¢ | Cobro $${payTp.toFixed(2)} | Fees ~$${feesTp.toFixed(2)} | PnL neto ${pnlTp >= 0 ? "+" : ""}${pnlTp.toFixed(2)} USD`;
         if (hasTradeRefRecorded(cfg.mode, grp.orderId, this.userId)) {
           if (
             reconcileRecordedTpTradeByOrderId({
@@ -3058,7 +3105,7 @@ export class TradingBot {
         recordTrade({
           mode: cfg.mode,
           ticker: grp.ticker,
-          side: `${knownTp.side} (TP)`,
+          side: isPartialScaleOutSync || knownTp.scale_out_50 ? `${knownTp.side} (TP 50%)` : `${knownTp.side} (TP)`,
           contracts: grp.totalContracts,
           price_cents: exitPx,
           cost_usd: 0.0,
@@ -3072,16 +3119,50 @@ export class TradingBot {
           created_at: grp.createdIso || undefined,
         });
         this.recordSeriesOutcome(grp.ticker, "WIN_OR_PROTECTED");
-        const activePos = this.openPositions[grp.ticker];
-        if (activePos && activePos.tp_order_id === grp.orderId && grp.totalContracts >= activePos.contracts) {
-          this.markTickerRecentlyExited(grp.ticker);
-          delete this.openPositions[grp.ticker];
-          deletePosition(cfg.mode, grp.ticker, this.userId);
-          this.lastCloseTs[grp.ticker] = Date.now() / 1000;
+        if (activePos && activePos.tp_order_id === grp.orderId) {
+          if (!isPartialScaleOutSync && grp.totalContracts >= activePos.contracts) {
+            this.markTickerRecentlyExited(grp.ticker);
+            delete this.openPositions[grp.ticker];
+            deletePosition(cfg.mode, grp.ticker, this.userId);
+            this.lastCloseTs[grp.ticker] = Date.now() / 1000;
+          } else {
+            const remSync =
+              isPartialScaleOutSync && activePos.contracts > 0 && activePos.contracts <= initialScaleTotal - grp.totalContracts
+                ? activePos.contracts
+                : Math.max(1, (isPartialScaleOutSync ? initialScaleTotal : activePos.contracts) - grp.totalContracts);
+            const armRunner = Boolean(activePos.scale_out_50 || knownTp.scale_out_50 || activePos.runner_100c);
+            activePos.contracts = remSync;
+            activePos._last_bot_exit_ms = Date.now();
+            delete activePos.tp_order_id;
+            delete activePos.tp_price;
+            delete activePos._tp_order_contracts;
+            delete activePos._scale_out_initial_contracts;
+            activePos._tp_recorded_fills = 0;
+            if (armRunner) {
+              activePos.runner_100c = true;
+              activePos.scale_out_50 = false;
+              activePos.be_armed = true;
+              activePos.trail_armed = false;
+              activePos.tp_cents = 0;
+            }
+            savePosition(cfg.mode, grp.ticker, activePos.side, activePos.entry_cents, remSync, {
+              user_id: this.userId,
+              tp_cents: activePos.tp_cents,
+              sl_cents: activePos.sl_cents,
+              trail_armed: Boolean(activePos.trail_armed),
+              be_armed: Boolean(activePos.be_armed),
+              is_external: Boolean(activePos.external),
+              is_endgame: Boolean(activePos.is_endgame),
+              runner_100c: Boolean(activePos.runner_100c),
+              scale_out_50: Boolean(activePos.scale_out_50),
+              entry_is_maker: Boolean(activePos.entry_is_maker),
+            });
+            this.lastCloseTs[grp.ticker] = Date.now() / 1000;
+          }
         }
         logEvent(
           "TRADE",
-          `TAKE PROFIT MAKER ${diffTp >= 0 ? "+" : ""}${diffTp}¢ en ${grp.ticker} (${grp.totalContracts}x ${knownTp.side.toUpperCase()} vendido @ ${exitPx}¢ | PnL neto ${pnlTp >= 0 ? "+" : ""}${pnlTp.toFixed(2)} USD)`,
+          `${tpLabelSync} ${diffTp >= 0 ? "+" : ""}${diffTp}¢ en ${grp.ticker} (${grp.totalContracts}x ${knownTp.side.toUpperCase()} vendido @ ${exitPx}¢ | PnL neto ${pnlTp >= 0 ? "+" : ""}${pnlTp.toFixed(2)} USD)`,
           this.userId
         );
         syncedCount++;
@@ -3479,6 +3560,95 @@ export class TradingBot {
       const yesBid = q ? q.yesBid : (currentYesBid ?? null);
       const noBid = q ? q.noBid : (currentNoBid ?? null);
       const spreadCents = q ? q.spreadCents : (opts.currentSpreadCents ?? null);
+
+      // v2.168 Leak #1 Fix: Automatically arm resting TP Maker (1.75% fee) & 50% Scale-Out on newly imported
+      // external manual positions (e.g. bought on Kalshi official mobile/web app) so they never pay 7% Taker IOC!
+      const extPos = this.openPositions[positionTicker];
+      if (
+        extPos &&
+        extPos.external &&
+        !extPos.tp_order_id &&
+        !extPos._external_tp_attempted &&
+        !extPos.is_endgame &&
+        !extPos.runner_100c &&
+        typeof (client as any).placeRestingSellOrder === "function"
+      ) {
+        extPos._external_tp_attempted = true;
+        const tpCfgExt = Math.max(0, Math.trunc(extPos.tp_cents ?? cfg.tp_cents ?? 0));
+        const entryExt = Math.trunc(extPos.entry_cents || 0);
+        const sideBidExt = extPos.side === "yes" ? yesBid : noBid;
+        const totalIntExt =
+          extPos._exact_contracts !== undefined && Number.isFinite(extPos._exact_contracts) && extPos._exact_contracts >= 1
+            ? Math.floor(extPos._exact_contracts + 1e-6)
+            : Math.trunc(extPos.contracts || 0);
+        if (entryExt >= 86) {
+          // Manual late-round Endgame buy (86c..98c): ride to 100c settlement ($0 exit fee)!
+          extPos.is_endgame = true;
+          extPos.tp_cents = 0;
+          savePosition(cfg.mode, positionTicker, extPos.side, entryExt, extPos.contracts, {
+            user_id: this.userId,
+            tp_cents: 0,
+            sl_cents: extPos.sl_cents,
+            is_external: true,
+            is_endgame: true,
+            external_tp_attempted: true,
+          });
+        } else if (tpCfgExt > 0 && entryExt >= 5 && entryExt <= 85 && totalIntExt >= 1) {
+          const tpTargetExt = Math.min(95, Math.max(entryExt + tpCfgExt, (sideBidExt ?? entryExt) + 2));
+          const useScale50Ext = Number(cfg.scale_out_50_enabled ?? 1) !== 0 && totalIntExt >= 2 && entryExt <= 82;
+          const tpQtyExt = useScale50Ext ? Math.max(1, Math.ceil(totalIntExt * 0.5)) : totalIntExt;
+          try {
+            const tpResExt = await client.placeRestingSellOrder(positionTicker, extPos.side, tpQtyExt, tpTargetExt);
+            if (tpResExt?.order_id) {
+              extPos.tp_order_id = tpResExt.order_id;
+              extPos.tp_price = tpTargetExt;
+              extPos.tp_cents = tpCfgExt;
+              extPos.scale_out_50 = useScale50Ext;
+              extPos._tp_order_contracts = tpQtyExt;
+              if (useScale50Ext) {
+                extPos._scale_out_initial_contracts = extPos.contracts;
+              }
+              this.registerKnownTpOrder({
+                order_id: tpResExt.order_id,
+                ticker: positionTicker,
+                side: extPos.side,
+                entry_cents: entryExt,
+                tp_price: tpTargetExt,
+                contracts: tpQtyExt,
+                placed_at_ms: Date.now(),
+                entry_is_maker: Boolean(extPos.entry_is_maker),
+                scale_out_50: useScale50Ext,
+              });
+              savePosition(cfg.mode, positionTicker, extPos.side, entryExt, extPos.contracts, {
+                user_id: this.userId,
+                tp_order_id: tpResExt.order_id,
+                tp_price: tpTargetExt,
+                tp_cents: tpCfgExt,
+                sl_cents: extPos.sl_cents,
+                is_external: true,
+                scale_out_50: useScale50Ext,
+                tp_order_contracts: tpQtyExt,
+                scale_out_initial_contracts: useScale50Ext ? extPos.contracts : undefined,
+                external_tp_attempted: true,
+              });
+              logEvent(
+                "INFO",
+                `🎯 TP Maker automático (${useScale50Ext ? `50% = ${tpQtyExt}/${extPos.contracts}x` : `${tpQtyExt}x`}) colocado sobre posición manual en ${positionTicker} @ ${tpTargetExt}¢ (1.75% fee).`,
+                this.userId
+              );
+            }
+          } catch {
+            savePosition(cfg.mode, positionTicker, extPos.side, entryExt, extPos.contracts, {
+              user_id: this.userId,
+              tp_cents: extPos.tp_cents,
+              sl_cents: extPos.sl_cents,
+              is_external: true,
+              external_tp_attempted: true,
+            });
+          }
+        }
+      }
+
       await this.checkTpSl(client, cfg, positionTicker, yesBid, noBid, {
         prefetchedTpOrder: opts.prefetchedTpOrders?.[positionTicker],
         positionsJustSynced: Boolean(opts.positionsJustSynced),
@@ -3493,11 +3663,12 @@ export class TradingBot {
    */
   reconcileDailyLimits(cfgOverride?: BotConfig): void {
     const cfg = cfgOverride || getConfig(this.userId);
+    const effLocks = this.getEffectiveDailyLocks(cfg);
     const { dayKey: localDayKey } = getLocalDateInfo();
     const todayPnl = getTodayRealizedPnl(cfg.mode, this.userId);
     const todaySpend = getTodaySpend(cfg.mode, this.userId);
 
-    const maxProfit = Number(cfg.max_daily_profit_usd || 0);
+    const maxProfit = effLocks.max_daily_profit_usd;
     if (this.closeOnly && this.autoCloseOnlyDay) {
       if (this.autoCloseOnlyDay !== localDayKey || maxProfit <= 0 || todayPnl < Math.abs(maxProfit)) {
         this.closeOnly = false;
@@ -3509,7 +3680,7 @@ export class TradingBot {
       }
     }
 
-    const maxLoss = Number(cfg.max_daily_loss_usd ?? 0);
+    const maxLoss = effLocks.max_daily_loss_usd;
     const lossStillBreached = maxLoss > 0 && todayPnl <= -Math.abs(maxLoss);
     if (!lossStillBreached) {
       if (this.dailyLossHitDay) this.dailyLossHitDay = "";
@@ -3523,7 +3694,7 @@ export class TradingBot {
       }
     }
 
-    const maxSpend = Number(cfg.max_daily_spend_usd || 0);
+    const maxSpend = effLocks.max_daily_spend_usd;
     const spendStillBreached = maxSpend > 0 && todaySpend >= maxSpend;
     if (!spendStillBreached) {
       if (this.dailySpendHitDay) this.dailySpendHitDay = "";
@@ -3565,6 +3736,7 @@ export class TradingBot {
     const { dayKey: localDayKey, hour: curHour } = getLocalDateInfo();
 
     // 1. Evaluate daily limit rollovers AND live limit increases immediately
+    const effLocksRollover = this.getEffectiveDailyLocks(cfg);
     if (this.closeOnly && this.autoCloseOnlyDay) {
       if (this.autoCloseOnlyDay !== localDayKey) {
         this.closeOnly = false;
@@ -3572,7 +3744,7 @@ export class TradingBot {
         this.dailyProfitHitDay = "";
         logEvent("INFO", "🌅 Nuevo día local: modo Solo Cerrar por meta diaria reiniciado automáticamente.", this.userId);
       } else {
-        const mpChk = Number(cfg.max_daily_profit_usd || 0);
+        const mpChk = effLocksRollover.max_daily_profit_usd;
         if (mpChk <= 0 || getTodayRealizedPnl(cfg.mode, this.userId) < Math.abs(mpChk)) {
           this.closeOnly = false;
           this.autoCloseOnlyDay = "";
@@ -3582,7 +3754,7 @@ export class TradingBot {
       }
     }
     if (this.dailyLossHitDay) {
-      const mlChk = Number(cfg.max_daily_loss_usd ?? 0);
+      const mlChk = effLocksRollover.max_daily_loss_usd;
       if (this.dailyLossHitDay !== localDayKey) {
         this.dailyLossHitDay = "";
         logEvent("INFO", "🌅 Nuevo día local: límite de pérdida diaria reiniciado automáticamente.", this.userId);
@@ -3592,7 +3764,7 @@ export class TradingBot {
       }
     }
     if (this.dailySpendHitDay) {
-      const msChk = Number(cfg.max_daily_spend_usd || 0);
+      const msChk = effLocksRollover.max_daily_spend_usd;
       if (this.dailySpendHitDay !== localDayKey) {
         this.dailySpendHitDay = "";
         logEvent("INFO", "🌅 Nuevo día local: límite de gasto diario reiniciado automáticamente.", this.userId);
@@ -3775,9 +3947,16 @@ export class TradingBot {
       }
     );
 
+    const effLocksTick = this.getEffectiveDailyLocks(cfg);
     const todaySpend = getTodaySpend(cfg.mode, this.userId);
-    const maxDailyCapTick = Number(cfg.max_daily_spend_usd || 0);
+    const maxDailyCapTick = effLocksTick.max_daily_spend_usd;
     const remainingDaily = maxDailyCapTick > 0 ? Math.max(0, maxDailyCapTick - todaySpend) : 1_000_000;
+
+    // v2.168 Execution Upgrade #3: Preventive Shard Auto-Rebalance at Minute ~3:00 (2.4m..3.6m)
+    // Ensures Shard #0 (55% Macro/FX) and Shard #2 (45% Crypto) are pre-funded BEFORE the 1:30 Endgame burst!
+    if (primaryIsOpen && multiScanEnabled && process.env.NODE_ENV !== "test") {
+      this.runPreEndgameShardRebalanceCheck(client, cfg, minutesLeft).catch(() => {});
+    }
 
     let primaryAnalysis: any = null;
     if (primaryIsOpen) {
@@ -3966,8 +4145,8 @@ export class TradingBot {
       return;
     }
 
-    const maxLoss = Number(cfg.max_daily_loss_usd ?? 20);
-    const maxProfit = Number(cfg.max_daily_profit_usd ?? 0);
+    const maxLoss = effLocksTick.max_daily_loss_usd;
+    const maxProfit = effLocksTick.max_daily_profit_usd;
     if (maxLoss > 0 || maxProfit > 0) {
       const todayPnl = getTodayRealizedPnl(cfg.mode, this.userId);
       if (maxProfit > 0 && todayPnl >= Math.abs(maxProfit)) {
@@ -3990,7 +4169,7 @@ export class TradingBot {
       }
     }
 
-    const maxSpendCfg = Number(cfg.max_daily_spend_usd || 0);
+    const maxSpendCfg = effLocksTick.max_daily_spend_usd;
     if (maxSpendCfg > 0 && todaySpend >= maxSpendCfg) {
       this.pauseReason = `Límite gasto diario ($${todaySpend.toFixed(2)}/$${maxSpendCfg.toFixed(0)}). Reanuda mañana.`;
       if (this.dailySpendHitDay !== localDayKey) {
@@ -4317,7 +4496,10 @@ export class TradingBot {
 
     const maxAllowedPositions = multiScanEnabled ? maxTotalPos : 1;
     const currentOpenCount = Object.keys(this.openPositions).length;
-    if (currentOpenCount >= maxAllowedPositions) {
+    const hasPotentialDoubleDip =
+      Number(cfg.winner_endgame_addons_enabled ?? 1) !== 0 &&
+      candidates.some((c) => Boolean(c.analysis?.is_endgame_harvest) && Boolean(this.openPositions[c.ticker]));
+    if (currentOpenCount >= maxAllowedPositions && !hasPotentialDoubleDip) {
       return;
     }
 
@@ -4333,6 +4515,7 @@ export class TradingBot {
         const effC = c.marketCfg || cfg;
         const dec = c.analysis?.decision;
         const isEndgameCand = Boolean(c.analysis?.is_endgame_harvest);
+        const isPreEndgameCand = Boolean(c.analysis?.is_pre_endgame_discount);
         if (dec !== "yes" && dec !== "no") return false;
         // v2.165 Opción B: In "Copiloto Manual + Endgame Élite 1:30" mode, NEVER open autonomous mid-round trades!
         if (copilotEndgameActive && !isEndgameCand) return false;
@@ -4350,14 +4533,35 @@ export class TradingBot {
         const blockedHoursForSeries = cfg.blocked_hours_by_series?.[c.series];
         if (Array.isArray(blockedHoursForSeries) && blockedHoursForSeries.includes(curHour)) return false;
         const cMinL = isEndgameCand ? 0.65 : c.marketCfg ? Number(c.marketCfg.min_minutes_left ?? effMinLeft) : effMinLeft;
-        const cMaxL = isEndgameCand ? 1.92 : c.marketCfg ? Number(c.marketCfg.max_minutes_left ?? effMaxLeft) : effMaxLeft;
+        const cMaxL = isEndgameCand
+          ? isPreEndgameCand
+            ? 2.65
+            : 1.92
+          : c.marketCfg
+          ? Number(c.marketCfg.max_minutes_left ?? effMaxLeft)
+          : effMaxLeft;
         if (c.minutesLeft < cMinL || c.minutesLeft > cMaxL) return false;
-        if (this.openPositions[c.ticker]) return false;
+
+        // v2.168 Alpha Engine #2: "Winner Double-Dip" — allow 1x Endgame 1:30 add-on onto an already-winning risk-free Runner!
+        const existingPosOnTicker = this.openPositions[c.ticker];
+        const canDoubleDip = this.canWinnerDoubleDipOnPosition({
+          pos: existingPosOnTicker,
+          side: dec,
+          isEndgameCand,
+          isPreEndgameCand,
+          cushionAtr: Number(c.analysis?.endgame_cushion_atr ?? 0),
+          cfg: effC,
+        });
+        if (existingPosOnTicker && !canDoubleDip) return false;
+        if (!canDoubleDip && Object.keys(this.openPositions).length >= maxAllowedPositions) return false;
         // Also avoid opening multiple simultaneous contracts on the exact same underlying series
-        const alreadyHasSeriesOpen = Object.keys(this.openPositions).some((tkOpen) =>
-          tkOpen.toUpperCase().startsWith(`${c.series}-`)
+        const alreadyHasSeriesOpen = Object.keys(this.openPositions).some(
+          (tkOpen) => tkOpen !== c.ticker && tkOpen.toUpperCase().startsWith(`${c.series}-`)
         );
         if (alreadyHasSeriesOpen) return false;
+        if (!existingPosOnTicker && Object.keys(this.openPositions).some((tkOpen) => tkOpen.toUpperCase().startsWith(`${c.series}-`))) {
+          return false;
+        }
         const curTradesInRound = getMarketTradeCount(cfg.mode, c.ticker, this.userId);
         const todayTradesInSeries = getSeriesTodayTradeCount(cfg.mode, c.series, this.userId);
         if (isEndgameCand) {
@@ -4365,13 +4569,15 @@ export class TradingBot {
           // 1) Elite zero-contango major benchmarks ONLY (blocks Gold GC=F, commodities, rates, and thin altcoins)
           if (!isEndgameEliteSeries(c.series)) return false;
           if (this.lastRoundOutcomeByTicker[c.ticker.toUpperCase()] === "SL") return false;
-          if (curTradesInRound >= 2) return false;
+          if (curTradesInRound >= (canDoubleDip ? 3 : 2)) return false;
           const maxDailyEndgame = Number(effC.max_daily_trades_per_series ?? cfg.max_daily_trades_per_series ?? 18);
           if (todayTradesInSeries >= maxDailyEndgame) return false;
-          // 2) Orderbook price 89c..94c & tight spread <= 4c
+          // 2) Orderbook price 89c..94c (or 80c..88c for Pre-Endgame 2:30 >=3.2x ATR) & tight spread <= 4c
+          const minEndAsk = isPreEndgameCand ? 80 : 89;
+          const maxEndAsk = isPreEndgameCand ? 88 : 94;
           const aPxEnd = dec === "yes" ? c.yesAsk : c.noAsk;
           const bPxEnd = dec === "yes" ? c.yesBid : c.noBid;
-          if (aPxEnd === null || bPxEnd === null || aPxEnd < 89 || aPxEnd > 94) return false;
+          if (aPxEnd === null || bPxEnd === null || aPxEnd < minEndAsk || aPxEnd > maxEndAsk) return false;
           if (aPxEnd < bPxEnd || aPxEnd - bPxEnd > 4) return false;
           // 3) Pre-screen Top-3 book depth at exact Ask (0c impact) when orderbook snapshot is present
           if (c.obSummary) {
@@ -4453,7 +4659,12 @@ export class TradingBot {
     }
 
     const slotsAvailable = Math.max(0, maxAllowedPositions - Object.keys(this.openPositions).length);
-    const maxEntriesThisTick = multiScanEnabled ? Math.min(slotsAvailable, 2) : 1;
+    const hasEndgameEligible = eligible.some((e) => Boolean(e.analysis?.is_endgame_harvest));
+    const maxEntriesThisTick = multiScanEnabled
+      ? hasEndgameEligible
+        ? Math.min(Math.max(slotsAvailable, 1), 4)
+        : Math.min(slotsAvailable, 2)
+      : 1;
     let runningCashBalance = balance;
 
     // Correlation & Portfolio Risk Guard:
@@ -4475,8 +4686,8 @@ export class TradingBot {
     }
 
     const effDailyLossCap = Math.max(
-      Number(cfg.max_daily_loss_usd || 0),
-      Number(cfg.max_daily_spend_usd || 0)
+      effLocksTick.max_daily_loss_usd,
+      effLocksTick.max_daily_spend_usd
     );
     let runningRemainingDaily =
       effDailyLossCap > 0
@@ -4487,26 +4698,30 @@ export class TradingBot {
     let aiValidationsThisTick = 0;
     for (const chosen of eligible) {
       if (enteredCount >= maxEntriesThisTick) break;
-      if (Object.keys(this.openPositions).length >= maxAllowedPositions) break;
+      const isAddingDoubleDip = Boolean(this.openPositions[chosen.ticker]);
+      if (!isAddingDoubleDip && Object.keys(this.openPositions).length >= maxAllowedPositions) break;
       if (runningCashBalance !== null && runningCashBalance < 0.6) break;
       if (effDailyLossCap > 0 && runningRemainingDaily < 1.0) break;
 
+      const isEndgameChosen = Boolean(chosen.analysis?.is_endgame_harvest);
       const candCat = getKalshi15mSeriesInfo(chosen.series).category;
       const candSide: "yes" | "no" = chosen.analysis.decision;
       const csKey = `${candCat}::${candSide}`;
       const existingSameDirInCat = openByCatSide.get(csKey) || 0;
       const existingTotalInCat = openByCatTotal.get(candCat) || 0;
-      // Crypto 15m assets move with >0.88 correlation on 1m spikes: never stack >1 same-direction crypto trade or >2 total crypto trades at once!
-      const maxSameDirForCat = candCat === "crypto" ? 1 : 2;
-      if (existingSameDirInCat >= maxSameDirForCat) {
-        continue;
-      }
-      if (candCat === "crypto" && existingTotalInCat >= 2) {
-        continue;
-      }
-      // At most 1 new entry per asset class per tick so we pick the single strongest setup instead of firing 3 altcoins simultaneously
-      if (multiScanEnabled && categoriesEnteredThisTick.has(candCat)) {
-        continue;
+      // v2.168 Leak #2 Fix: Mid-round entries obey strict per-category correlation caps, whereas independent
+      // >=2.5x ATR Endgame 1:30 closes at :00/:15/:30/:45 can harvest multiple Elite series simultaneously!
+      if (!isEndgameChosen) {
+        const maxSameDirForCat = candCat === "crypto" ? 1 : 2;
+        if (existingSameDirInCat >= maxSameDirForCat) {
+          continue;
+        }
+        if (candCat === "crypto" && existingTotalInCat >= 2) {
+          continue;
+        }
+        if (multiScanEnabled && categoriesEnteredThisTick.has(candCat)) {
+          continue;
+        }
       }
 
       // If user runs AI-Hybrid or AI-Gemini and this is a secondary multi-market candidate (which used fast pro_context during scan),
@@ -4637,6 +4852,10 @@ export class TradingBot {
 
     const aiPred = execAnalysis.ai_prediction;
     const isEndgameEntry = Boolean(execAnalysis?.is_endgame_harvest) || stratCur === "endgame_safe";
+    const isPreEndgameEntry = Boolean(execAnalysis?.is_pre_endgame_discount);
+    const endgameMinAskGuard = isPreEndgameEntry ? 80 : 89;
+    const endgameMaxAskGuard = isPreEndgameEntry ? 88 : 94;
+    const endgameMinEdgeGuard = isPreEndgameEntry ? 10.5 : 5.3;
     const endgameMult = Math.max(0.5, Math.min(4.0, Number(cfg.endgame_size_mult ?? 1.5)));
     const aiMult = isEndgameEntry
       ? endgameMult
@@ -4681,11 +4900,11 @@ export class TradingBot {
         plannedAsk: askPrice,
         liveAsk,
         liveBid,
-        minPriceCents: isEndgameEntry ? 89 : Number(mktCfg.min_price_cents ?? cfg.min_price_cents),
-        maxPriceCents: isEndgameEntry ? 94 : Number(mktCfg.max_price_cents ?? cfg.max_price_cents),
+        minPriceCents: isEndgameEntry ? endgameMinAskGuard : Number(mktCfg.min_price_cents ?? cfg.min_price_cents),
+        maxPriceCents: isEndgameEntry ? endgameMaxAskGuard : Number(mktCfg.max_price_cents ?? cfg.max_price_cents),
         maxSpreadCents: isEndgameEntry ? 4 : Math.trunc(Number(mktCfg.max_spread_cents ?? cfg.max_spread_cents ?? 6)),
         fairSideCents,
-        minEdgeCents: isEndgameEntry ? 5.3 : Number(mktCfg.min_edge_cents ?? cfg.min_edge_cents ?? 5),
+        minEdgeCents: isEndgameEntry ? endgameMinEdgeGuard : Number(mktCfg.min_edge_cents ?? cfg.min_edge_cents ?? 5),
         maxDriftCents: 1,
         maxDropCents: isEndgameEntry ? 3 : 5,
       });
@@ -4697,10 +4916,15 @@ export class TradingBot {
       if (liveBid !== null) freshBid = liveBid;
     }
 
-    // Golden Rule #4: On ~1:30 Endgame Seguro entries, size at 12% of total balance (strictly bounded 10%..15% of balance)
-    // so the account grows steadily ($30-$48 on ~$316 balance; ~$200 only once balance reaches >=$1,400+) and 1 black-swan candle can NEVER blow up the account!
+    // Golden Rule #4 + v2.168 Upgrade #1: Dynamic Quality Bankroll Sizing (10% conservative -> 12% standard -> 16%–18% A+ >=3.3x ATR)
     const hasPositiveBalance = availableBalanceUsd !== null && Number.isFinite(availableBalanceUsd) && availableBalanceUsd > 0;
-    const endgameMaxPctCapUsd = hasPositiveBalance ? Number((availableBalanceUsd! * 0.15).toFixed(2)) : HARD_MAX_ORDER_USD;
+    const endgameQualityPlan = computeEndgameQualityBankrollPct({
+      cushionAtr: Number(execAnalysis?.endgame_cushion_atr ?? 2.6),
+      askCents: askPrice,
+    });
+    const endgameMaxPctCapUsd = hasPositiveBalance
+      ? Number((availableBalanceUsd! * (endgameQualityPlan.maxCapPct / 100)).toFixed(2))
+      : HARD_MAX_ORDER_USD;
     const configuredMaxOrderUsd = Math.min(HARD_MAX_ORDER_USD, Math.max(1, Number(cfg.max_order_usd ?? HARD_MAX_ORDER_USD)));
     const streakSnap = !isEndgameEntry ? this.getStreakSizerSnapshot(cfg, chosen.series) : null;
     const baseProfileSeriesMult = Number(
@@ -4711,7 +4935,7 @@ export class TradingBot {
       : configuredMaxOrderUsd;
     const sizingBase = computeDynamicPositionSize({
       sizingMode: isEndgameEntry && hasPositiveBalance ? "pct_balance" : ((cfg.sizing_mode || "pct_balance") as SizingMode),
-      orderSizePct: isEndgameEntry && hasPositiveBalance ? 12 : Number(cfg.order_size_pct ?? 4),
+      orderSizePct: isEndgameEntry && hasPositiveBalance ? endgameQualityPlan.orderSizePct : Number(cfg.order_size_pct ?? 4),
       orderSizeUsd: Number(cfg.order_size_usd ?? 100),
       contractsPerTrade: Math.max(1, Math.min(HARD_MAX_CONTRACTS_PER_ORDER, Math.trunc(Number(cfg.contracts_per_trade || 3)))),
       maxOrderUsd: effectiveMaxOrderUsd,
@@ -4841,19 +5065,56 @@ export class TradingBot {
           askPrice = makerPx;
           entryMostlyMaker = true;
         } else {
-          // Idea #1: Smart Maker-First 1.5s on 2c..4c spreads (saves 75% Kalshi fee + 1c..3c entry improvement)
-          const smartMakerPlan = planSmartMakerFirstEntry({
-            enabled:
-              Number(cfg.smart_maker_first_enabled ?? 1) !== 0 &&
-              typeof (client as any).placeOrderFast === "function" &&
-              typeof (client as any).getOrder === "function",
-            legacyMakerEntry: false,
-            isEndgame: isEndgameEntry,
-            askCents: askPrice,
-            bidCents: freshBid,
-            minutesLeft: chosen.minutesLeft,
-            waitMsOverride: process.env.NODE_ENV === "test" ? 80 : 1_500,
-          });
+          // Idea #1 (Mid-Round Smart Maker 1.5s) + v2.168 Upgrade #2 (Endgame Maker-Snipe 1.2s on 3–4¢ spreads when >=65s left)
+          let endgameDepthVerifiedForSnipe = true;
+          if (isEndgameEntry && execObSummary) {
+            const preEndLiq = planLiquidityProtectedOrder({
+              desiredContracts: contracts,
+              side: decision,
+              targetAskCents: askPrice,
+              orderbook: execObSummary,
+              guardMode: "cap_to_book",
+              maxBookImpactCents: 0,
+            });
+            if (
+              !preEndLiq.hasOrderbookData ||
+              preEndLiq.availableAtAsk < Math.max(ENDGAME_MIN_TOP3_BOOK_CONTRACTS, Math.min(contracts, ENDGAME_MIN_TOP3_BOOK_CONTRACTS))
+            ) {
+              endgameDepthVerifiedForSnipe = false;
+            }
+          }
+          const endgameMakerSnipePlan = isEndgameEntry
+            ? planEndgameMakerSnipe({
+                enabled:
+                  endgameDepthVerifiedForSnipe &&
+                  Number(cfg.endgame_maker_snipe_enabled ?? 1) !== 0 &&
+                  typeof (client as any).placeOrderFast === "function" &&
+                  typeof (client as any).getOrder === "function",
+                askCents: askPrice,
+                bidCents: freshBid,
+                minutesLeft: chosen.minutesLeft,
+                waitMsOverride: process.env.NODE_ENV === "test" ? 60 : 1_200,
+              })
+            : null;
+          const smartMakerPlan = endgameMakerSnipePlan?.shouldTryMakerSnipe
+            ? {
+                shouldTryMakerFirst: true,
+                makerPriceCents: endgameMakerSnipePlan.makerPriceCents,
+                waitMs: endgameMakerSnipePlan.waitMs,
+                feeSavingsPerContractCents: endgameMakerSnipePlan.extraProfitPerContractCents,
+              }
+            : planSmartMakerFirstEntry({
+                enabled:
+                  Number(cfg.smart_maker_first_enabled ?? 1) !== 0 &&
+                  typeof (client as any).placeOrderFast === "function" &&
+                  typeof (client as any).getOrder === "function",
+                legacyMakerEntry: false,
+                isEndgame: isEndgameEntry,
+                askCents: askPrice,
+                bidCents: freshBid,
+                minutesLeft: chosen.minutesLeft,
+                waitMsOverride: process.env.NODE_ENV === "test" ? 80 : 1_500,
+              });
           let remainingAfterSmartMaker = contracts;
           if (smartMakerPlan.shouldTryMakerFirst) {
             try {
@@ -4902,7 +5163,7 @@ export class TradingBot {
                 orderObj = smRes.response?.order || smRes.response || {};
                 logEvent(
                   "INFO",
-                  `✨ Smart Maker 1.5s llenó ${smartMakerFilledCount}/${contracts}x ${decision.toUpperCase()} en ${execTicker} @ ${smPx}¢ (ahorro ~+${smartMakerPlan.feeSavingsPerContractCents.toFixed(1)}¢/ct · 1.75% fee).`,
+                  `✨ ${isEndgameEntry ? "Endgame Maker-Snipe 1.2s" : "Smart Maker 1.5s"} llenó ${smartMakerFilledCount}/${contracts}x ${decision.toUpperCase()} en ${execTicker} @ ${smPx}¢ (ahorro ~+${smartMakerPlan.feeSavingsPerContractCents.toFixed(1)}¢/ct · 1.75% fee).`,
                   this.userId
                 );
               }
@@ -4915,13 +5176,13 @@ export class TradingBot {
                   plannedAsk: askPrice,
                   liveAsk: liveA,
                   liveBid: liveB,
-                  minPriceCents: Number(mktCfg.min_price_cents ?? cfg.min_price_cents),
-                  maxPriceCents: Number(mktCfg.max_price_cents ?? cfg.max_price_cents),
-                  maxSpreadCents: Math.trunc(Number(mktCfg.max_spread_cents ?? cfg.max_spread_cents ?? 6)),
-                  fairSideCents: fairSideProb * 100,
-                  minEdgeCents: Number(mktCfg.min_edge_cents ?? cfg.min_edge_cents ?? 5),
+                  minPriceCents: isEndgameEntry ? endgameMinAskGuard : Number(mktCfg.min_price_cents ?? cfg.min_price_cents),
+                  maxPriceCents: isEndgameEntry ? endgameMaxAskGuard : Number(mktCfg.max_price_cents ?? cfg.max_price_cents),
+                  maxSpreadCents: isEndgameEntry ? 4 : Math.trunc(Number(mktCfg.max_spread_cents ?? cfg.max_spread_cents ?? 6)),
+                  fairSideCents: isEndgameEntry ? 100 : fairSideProb * 100,
+                  minEdgeCents: isEndgameEntry ? endgameMinEdgeGuard : Number(mktCfg.min_edge_cents ?? cfg.min_edge_cents ?? 5),
                   maxDriftCents: 1,
-                  maxDropCents: 5,
+                  maxDropCents: isEndgameEntry ? 3 : 5,
                 });
                 if (!postGuard.allowed) {
                   if (smartMakerFilledCount > 0) {
@@ -5178,26 +5439,77 @@ export class TradingBot {
         avgPriceCents <= 82;
       const tpOrderQty = useScaleOut50 ? Math.max(1, Math.ceil(filled * 0.5)) : filled;
 
-      this.openPositions[execTicker] = {
-        side: decision,
-        entry_cents: avgPriceCents,
-        contracts: filled,
-        opened_at_ms: Date.now(),
-        tp_cents: tpCfg,
-        sl_cents: slCfg,
-        is_endgame: isEndgameEntry,
-        scale_out_50: useScaleOut50,
-        entry_is_maker: entryMostlyMaker,
-      };
-      savePosition(cfg.mode, execTicker, decision, avgPriceCents, filled, {
-        user_id: this.userId,
-        tp_cents: tpCfg,
-        sl_cents: slCfg,
-        is_endgame: isEndgameEntry,
-        scale_out_50: useScaleOut50,
-        entry_is_maker: entryMostlyMaker,
-      });
-      if (tpCfg > 0) {
+      const existingRunnerPos = this.openPositions[execTicker];
+      const isDoubleDipMerge = Boolean(
+        existingRunnerPos &&
+          isEndgameEntry &&
+          existingRunnerPos.side === decision &&
+          !existingRunnerPos.is_endgame
+      );
+
+      if (isDoubleDipMerge && existingRunnerPos) {
+        const mergedContracts = existingRunnerPos.contracts + filled;
+        const mergedEntryCents = Math.max(
+          1,
+          Math.min(
+            99,
+            Math.round((existingRunnerPos.contracts * existingRunnerPos.entry_cents + filled * avgPriceCents) / mergedContracts)
+          )
+        );
+        const keepTpOrder = Boolean(existingRunnerPos.tp_order_id);
+        this.openPositions[execTicker] = {
+          ...existingRunnerPos,
+          entry_cents: mergedEntryCents,
+          contracts: mergedContracts,
+          is_endgame: !keepTpOrder,
+          runner_100c: Boolean(existingRunnerPos.runner_100c),
+          be_armed: true,
+          entry_is_maker: Boolean(existingRunnerPos.entry_is_maker && entryMostlyMaker),
+          _endgame_addon_done: true,
+        };
+        savePosition(cfg.mode, execTicker, decision, mergedEntryCents, mergedContracts, {
+          user_id: this.userId,
+          tp_order_id: existingRunnerPos.tp_order_id || "",
+          tp_price: existingRunnerPos.tp_price || 0,
+          tp_cents: keepTpOrder ? existingRunnerPos.tp_cents : 0,
+          sl_cents: keepTpOrder ? existingRunnerPos.sl_cents : 0,
+          trail_armed: Boolean(existingRunnerPos.trail_armed),
+          be_armed: true,
+          is_external: Boolean(existingRunnerPos.external),
+          is_endgame: !keepTpOrder,
+          runner_100c: Boolean(existingRunnerPos.runner_100c),
+          scale_out_50: Boolean(existingRunnerPos.scale_out_50),
+          entry_is_maker: Boolean(existingRunnerPos.entry_is_maker && entryMostlyMaker),
+          tp_order_contracts: existingRunnerPos._tp_order_contracts,
+          endgame_addon_done: true,
+        });
+        logEvent(
+          "TRADE",
+          `🔥 WINNER DOUBLE-DIP 1:30 en ${execTicker}: sumados +${filled}x ${decision.toUpperCase()} @ ${avgPriceCents}¢ sobre Runner gratis (${existingRunnerPos.contracts}x -> ${mergedContracts}x promedio ${mergedEntryCents}¢ -> 100¢).`,
+          this.userId
+        );
+      } else {
+        this.openPositions[execTicker] = {
+          side: decision,
+          entry_cents: avgPriceCents,
+          contracts: filled,
+          opened_at_ms: Date.now(),
+          tp_cents: tpCfg,
+          sl_cents: slCfg,
+          is_endgame: isEndgameEntry,
+          scale_out_50: useScaleOut50,
+          entry_is_maker: entryMostlyMaker,
+        };
+        savePosition(cfg.mode, execTicker, decision, avgPriceCents, filled, {
+          user_id: this.userId,
+          tp_cents: tpCfg,
+          sl_cents: slCfg,
+          is_endgame: isEndgameEntry,
+          scale_out_50: useScaleOut50,
+          entry_is_maker: entryMostlyMaker,
+        });
+      }
+      if (tpCfg > 0 && !isDoubleDipMerge) {
         // Cap resting TP Maker target at 95c (instead of 99c dead liquidity) when entry < 92c so Maker exits fill cleanly
         const tpCap = avgPriceCents <= 88 ? 95 : 99;
         const tpTarget = Math.min(tpCap, Math.max(avgPriceCents + 2, avgPriceCents + tpCfg));
@@ -5218,6 +5530,8 @@ export class TradingBot {
               tp_price: tpTarget,
               contracts: tpOrderQty,
               placed_at_ms: Date.now(),
+              entry_is_maker: entryMostlyMaker,
+              scale_out_50: useScaleOut50,
             });
             savePosition(cfg.mode, execTicker, decision, avgPriceCents, filled, {
               user_id: this.userId,
@@ -5284,6 +5598,86 @@ export class TradingBot {
         }
       }
     }
+  }
+
+  canWinnerDoubleDipOnPosition(params: {
+    pos: OpenPosition | undefined;
+    side: "yes" | "no";
+    isEndgameCand: boolean;
+    isPreEndgameCand: boolean;
+    cushionAtr: number;
+    cfg: BotConfig;
+  }): boolean {
+    const { pos, side, isEndgameCand, isPreEndgameCand, cushionAtr, cfg } = params;
+    if (!pos) return false;
+    if (Number(cfg.winner_endgame_addons_enabled ?? 1) === 0) return false;
+    if (!isEndgameCand || isPreEndgameCand) return false;
+    if (pos.side !== side) return false;
+    if (pos.is_endgame || pos._endgame_addon_done) return false;
+    if (!pos.runner_100c && !pos.be_armed) return false;
+    if (cushionAtr < 2.8) return false;
+    return true;
+  }
+
+  /**
+   * v2.168 Execution Upgrade #3: Preventive Shard Auto-Rebalance at Minute ~3:00 (`2.4m..3.6m`).
+   * Runs at most once per 15-minute block when no positions are open and Shard #0 / Shard #2 skew exceeds 72%/35%,
+   * ensuring 55% Shard #0 (FX/Indices) / 45% Shard #2 (Crypto) liquidity BEFORE the 1:30 Endgame window opens!
+   */
+  async runPreEndgameShardRebalanceCheck(
+    client: KalshiClient,
+    cfg: BotConfig,
+    minutesLeft: number,
+    nowMs = Date.now()
+  ): Promise<{ rebalanced: boolean; transferred_usd: number; from_shard?: number; to_shard?: number }> {
+    if (Number(cfg.multi_series_scan || 0) !== 1) {
+      return { rebalanced: false, transferred_usd: 0 };
+    }
+    if (minutesLeft < 2.35 || minutesLeft > 3.65 || Object.keys(this.openPositions).length > 0) {
+      return { rebalanced: false, transferred_usd: 0 };
+    }
+    if (typeof (client as any).transferBetweenShards !== "function") {
+      return { rebalanced: false, transferred_usd: 0 };
+    }
+    const quarterBucket = Math.floor(nowMs / 900_000);
+    if (this.lastPreEndgameShardRebalanceQuarter === quarterBucket) {
+      return { rebalanced: false, transferred_usd: 0 };
+    }
+    const shards = client.lastBalanceDetails?.shards;
+    if (!Array.isArray(shards) || shards.length === 0) {
+      return { rebalanced: false, transferred_usd: 0 };
+    }
+    const s0 = Number(shards.find((s) => s.exchange_index === 0)?.balance_usd ?? 0);
+    const s2 = Number(shards.find((s) => s.exchange_index === 2)?.balance_usd ?? 0);
+    const tot = s0 + s2;
+    if (tot < 25) {
+      return { rebalanced: false, transferred_usd: 0 };
+    }
+    const s0Ratio = s0 / tot;
+    if (s0Ratio >= 0.35 && s0Ratio <= 0.72) {
+      this.lastPreEndgameShardRebalanceQuarter = quarterBucket;
+      return { rebalanced: false, transferred_usd: 0 };
+    }
+    const targetS0 = Number((tot * 0.55).toFixed(2));
+    const deltaToS0 = Number((targetS0 - s0).toFixed(2));
+    if (Math.abs(deltaToS0) < 5) {
+      this.lastPreEndgameShardRebalanceQuarter = quarterBucket;
+      return { rebalanced: false, transferred_usd: 0 };
+    }
+    this.lastPreEndgameShardRebalanceQuarter = quarterBucket;
+    const fromShard = deltaToS0 > 0 ? 2 : 0;
+    const toShard = deltaToS0 > 0 ? 0 : 2;
+    const transferAmt = Number(Math.abs(deltaToS0).toFixed(2));
+    const tx = await client.transferBetweenShards(fromShard, toShard, transferAmt);
+    if (tx.ok) {
+      logEvent(
+        "INFO",
+        `⚖️ Pre-Endgame Auto-Rebalanceo (min ${minutesLeft.toFixed(1)}): movidos $${transferAmt.toFixed(2)} USD de Shard #${fromShard} -> Shard #${toShard} (55%/45% listo para cierres 1:30).`,
+        this.userId
+      );
+      return { rebalanced: true, transferred_usd: tx.transferred_usd, from_shard: fromShard, to_shard: toShard };
+    }
+    return { rebalanced: false, transferred_usd: 0 };
   }
 
   peekCachedShardsSummary(cfg: BotConfig): {
@@ -5644,8 +6038,19 @@ export class TradingBot {
       mLeftCur >= 0.30 &&
       mLeftCur <= 2.40 &&
       currentBid >= 88;
+    const mayTriggerElasticTp =
+      !protEval.trigger &&
+      !pos.is_endgame &&
+      !pos.runner_100c &&
+      !isProtectedManual &&
+      !pos._elastic_tp_expanded &&
+      Boolean(pos.tp_order_id && pos.tp_price) &&
+      Number(cfg.elastic_tp_enabled ?? 1) !== 0 &&
+      mLeftCur >= 4.0 &&
+      pos.tp_price! - currentBid >= 1 &&
+      pos.tp_price! - currentBid <= 5;
     if (
-      (protEval.trigger === "SL" || pos.is_endgame || mayTriggerTheta || mayTriggerRunnerHarvest) &&
+      (protEval.trigger === "SL" || pos.is_endgame || mayTriggerTheta || mayTriggerRunnerHarvest || mayTriggerElasticTp) &&
       (!spotCtxForShield ||
         (spotCtxForShield.ticker && spotCtxForShield.ticker !== ticker) ||
         Date.now() - spotCtxForShield.updatedMs > 1_800)
@@ -5675,6 +6080,90 @@ export class TradingBot {
       }
     }
     let trigger: "TP" | "TRAIL" | "BE" | "SL" | "THETA" | "HARVEST" | null = shieldEval.overrideTrigger;
+
+    // v2.168 Alpha Engine #3: Elastic TP1 Maker (+8c TP expansion + immediate Trail/BE floor on explosive breakouts)
+    if (!trigger && mayTriggerElasticTp && pos.tp_order_id && pos.tp_price) {
+      const liveVolR =
+        ticker === this.lastMarketData?.ticker && this.lastAnalysis?.vol_ratio != null
+          ? Number(this.lastAnalysis.vol_ratio)
+          : null;
+      const elasticEval = evaluateElasticTpExpansion({
+        enabled: true,
+        isEndgame: Boolean(pos.is_endgame),
+        isRunner100c: Boolean(pos.runner_100c),
+        isProtectedManual,
+        alreadyExpanded: Boolean(pos._elastic_tp_expanded),
+        hasTpOrder: true,
+        entryCents: entry,
+        tpPriceCents: pos.tp_price,
+        currentBidCents: currentBid,
+        minutesLeft: mLeftCur,
+        hasFreshSpot: Boolean(shieldEval.hasFreshSpot),
+        cushionAtr: shieldEval.cushionAtr ?? 0,
+        volRatio: liveVolR,
+      });
+      if (elasticEval.shouldExpand) {
+        pos._elastic_tp_expanded = true;
+        const tpQtyCur = Math.max(
+          1,
+          Math.trunc(pos._tp_order_contracts || (pos.scale_out_50 ? Math.ceil(contracts * 0.5) : contracts))
+        );
+        try {
+          let nextTpOid = pos.tp_order_id;
+          if (typeof (client as any).amendOrder === "function") {
+            const amR = await client.amendOrder(pos.tp_order_id, {
+              ticker,
+              side,
+              action: "sell",
+              priceCents: elasticEval.newTpPriceCents,
+              remainingCount: tpQtyCur,
+              fallbackCancelReplace: true,
+            });
+            if (amR?.order_id) nextTpOid = amR.order_id;
+          } else if (typeof (client as any).placeRestingSellOrder === "function") {
+            if (typeof (client as any).cancelOrderFast === "function") {
+              await client.cancelOrderFast(pos.tp_order_id, { marketTicker: ticker }).catch(() => {});
+            }
+            const repR = await client.placeRestingSellOrder(ticker, side, tpQtyCur, elasticEval.newTpPriceCents);
+            if (repR?.order_id) nextTpOid = repR.order_id;
+          }
+          pos.tp_order_id = nextTpOid;
+          pos.tp_price = elasticEval.newTpPriceCents;
+          pos.tp_cents = elasticEval.newTpCents;
+          pos.trail_armed = true;
+          pos.be_armed = true;
+          this.registerKnownTpOrder({
+            order_id: nextTpOid,
+            ticker,
+            side,
+            entry_cents: entry,
+            tp_price: elasticEval.newTpPriceCents,
+            contracts: tpQtyCur,
+            placed_at_ms: Date.now(),
+            entry_is_maker: Boolean(pos.entry_is_maker),
+            scale_out_50: Boolean(pos.scale_out_50),
+          });
+          savePosition(cfg.mode, ticker, side, entry, contracts, {
+            user_id: this.userId,
+            tp_order_id: nextTpOid,
+            tp_price: elasticEval.newTpPriceCents,
+            tp_cents: elasticEval.newTpCents,
+            sl_cents: pos.sl_cents,
+            trail_armed: true,
+            be_armed: true,
+            is_external: Boolean(pos.external),
+            scale_out_50: Boolean(pos.scale_out_50),
+            entry_is_maker: Boolean(pos.entry_is_maker),
+            tp_order_contracts: tpQtyCur,
+            scale_out_initial_contracts: pos._scale_out_initial_contracts,
+            elastic_tp_expanded: true,
+          });
+          logEvent("TRADE", `${ticker}: ${elasticEval.reasonEs}`, this.userId);
+        } catch {
+          // Keep existing resting TP intact if Kalshi amend transiently fails
+        }
+      }
+    }
 
     // Idea #5: Smart Late Harvest for 50% Runner 100¢ when Bid >= 88¢ in final <= 2.4m and cushion shrinks < 1.30x ATR
     if (!trigger && pos.runner_100c) {

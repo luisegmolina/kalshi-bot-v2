@@ -104,6 +104,11 @@ export interface BotConfig {
   midround_min_minutes?: number;
   midround_min_strike_atr?: number;
   copilot_endgame_only?: number;
+  auto_scale_daily_locks?: number;
+  pre_endgame_discount_enabled?: number;
+  winner_endgame_addons_enabled?: number;
+  elastic_tp_enabled?: number;
+  endgame_maker_snipe_enabled?: number;
   blocked_hours_by_series?: Record<string, number[]>;
   telegram_bot_token?: string;
   telegram_chat_id?: string;
@@ -162,6 +167,9 @@ export interface OpenPosition {
   _theta_loss_ticks?: number;
   _theta_first_seen_ms?: number;
   _exact_contracts?: number;
+  _external_tp_attempted?: boolean;
+  _endgame_addon_done?: boolean;
+  _elastic_tp_expanded?: boolean;
 }
 
 export interface LogRecord {
@@ -316,6 +324,11 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   midround_min_minutes: 5.5,
   midround_min_strike_atr: 0.35,
   copilot_endgame_only: 0,
+  auto_scale_daily_locks: 0,
+  pre_endgame_discount_enabled: 1,
+  winner_endgame_addons_enabled: 1,
+  elastic_tp_enabled: 1,
+  endgame_maker_snipe_enabled: 1,
   blocked_hours_by_series: {},
   telegram_bot_token: "",
   telegram_chat_id: "",
@@ -2194,6 +2207,9 @@ export function getOpenPositions(mode: string, userId = 1): Record<string, OpenP
       if (p._scale_out_initial_contracts !== undefined) {
         item._scale_out_initial_contracts = p._scale_out_initial_contracts;
       }
+      if (p._external_tp_attempted) item._external_tp_attempted = true;
+      if (p._endgame_addon_done) item._endgame_addon_done = true;
+      if (p._elastic_tp_expanded) item._elastic_tp_expanded = true;
       out[p.ticker] = item;
     }
   }
@@ -2221,6 +2237,9 @@ export function savePosition(
     entry_is_maker?: boolean;
     tp_order_contracts?: number;
     scale_out_initial_contracts?: number;
+    external_tp_attempted?: boolean;
+    endgame_addon_done?: boolean;
+    elastic_tp_expanded?: boolean;
   } = {}
 ): void {
   const uid = Number(opts.user_id ?? 1);
@@ -2253,6 +2272,21 @@ export function savePosition(
       ? { _scale_out_initial_contracts: Math.trunc(opts.scale_out_initial_contracts) }
       : prev?._scale_out_initial_contracts !== undefined
       ? { _scale_out_initial_contracts: prev._scale_out_initial_contracts }
+      : {}),
+    ...(opts.external_tp_attempted !== undefined
+      ? { _external_tp_attempted: Boolean(opts.external_tp_attempted) }
+      : prev?._external_tp_attempted
+      ? { _external_tp_attempted: true }
+      : {}),
+    ...(opts.endgame_addon_done !== undefined
+      ? { _endgame_addon_done: Boolean(opts.endgame_addon_done) }
+      : prev?._endgame_addon_done
+      ? { _endgame_addon_done: true }
+      : {}),
+    ...(opts.elastic_tp_expanded !== undefined
+      ? { _elastic_tp_expanded: Boolean(opts.elastic_tp_expanded) }
+      : prev?._elastic_tp_expanded
+      ? { _elastic_tp_expanded: true }
       : {}),
   });
   schedulePersist(true);

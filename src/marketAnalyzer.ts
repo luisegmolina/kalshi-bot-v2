@@ -15,7 +15,13 @@ import {
 import { getActiveProfileRiskMult } from "./autoProfileSelector.js";
 import { calcProbGbmClassic, computeAllProbModels, normalCdf } from "./probModels.js";
 import { classifyGeminiHttpStatus, runGeminiMarketPrediction, type AiPrediction } from "./aiTrader.js";
-import { evaluateMidRoundGammaStrikeGate, isCopilotEndgameOnlyMode } from "./quantBoosters.js";
+import {
+  computeEndgameQualityBankrollPct,
+  computeSmartMakerEdgeCreditCents,
+  evaluateMidRoundGammaStrikeGate,
+  evaluatePreEndgameDiscountHarvest,
+  isCopilotEndgameOnlyMode,
+} from "./quantBoosters.js";
 
 export { normalCdf };
 
@@ -1010,12 +1016,29 @@ export async function analyzeMarket(params: {
   const spreadCents = yes_bid !== null && no_bid !== null ? Math.max(0, spreadYes, spreadNo) : 0;
 
   const useMakerEdge = Boolean(Number(cfg.maker_entry || 0));
+  const smartMakerEnabled = Number(cfg.smart_maker_first_enabled ?? 1) !== 0;
   const effYesPx = useMakerEdge && yes_ask && yes_bid != null && spreadYes >= 2 ? Math.min(yes_ask - 1, yes_bid + 1) : yes_ask;
   const effNoPx = useMakerEdge && no_ask && no_bid != null && spreadNo >= 2 ? Math.min(no_ask - 1, no_bid + 1) : no_ask;
   const feeYes = effYesPx ? (useMakerEdge && spreadYes >= 2 ? kalshiMakerFeeCents(effYesPx) : kalshiTakerFeeCents(effYesPx)) : 0;
   const feeNo = effNoPx ? (useMakerEdge && spreadNo >= 2 ? kalshiMakerFeeCents(effNoPx) : kalshiTakerFeeCents(effNoPx)) : 0;
-  const edgeYes = effYesPx ? roundTo(fairYesCents - effYesPx - feeYes, 1) : 0;
-  const edgeNo = effNoPx ? roundTo(fairNoCents - effNoPx - feeNo, 1) : 0;
+  const smCreditYes = computeSmartMakerEdgeCreditCents({
+    enabled: smartMakerEnabled,
+    legacyMakerEntry: useMakerEdge,
+    isEndgame: cfg.strategy_mode === "endgame_safe",
+    askCents: yes_ask,
+    bidCents: yes_bid,
+    minutesLeft: minutes_left,
+  });
+  const smCreditNo = computeSmartMakerEdgeCreditCents({
+    enabled: smartMakerEnabled,
+    legacyMakerEntry: useMakerEdge,
+    isEndgame: cfg.strategy_mode === "endgame_safe",
+    askCents: no_ask,
+    bidCents: no_bid,
+    minutesLeft: minutes_left,
+  });
+  const edgeYes = effYesPx ? roundTo(fairYesCents - effYesPx - feeYes + smCreditYes, 1) : 0;
+  const edgeNo = effNoPx ? roundTo(fairNoCents - effNoPx - feeNo + smCreditNo, 1) : 0;
 
   const atrScale = seriesInfo.atrScale || 1.0;
   const orderbookFlow: OrderbookFlowMetrics = computeOrderbookImbalance({
@@ -1130,8 +1153,11 @@ export async function analyzeMarket(params: {
   let chosenAsk: number | null = null;
   let aiPrediction: AiPrediction | null = null;
   let isEndgameHarvest = false;
+  let isPreEndgameDiscount = false;
+  let endgameCushionAtr = 0;
 
   // Pre-compute Endgame Block Harvest opportunity (4 Golden Rules: ~1:30 window, >=2.5x ATR, 89..94c, Elite Non-Contango Liquid Series)
+  const prevBarClose = candles.length >= 2 ? candles[candles.length - 2]?.close ?? null : null;
   const endgameEval = evaluateEndgameBlockHarvest({
     seriesTicker: seriesInfo.ticker,
     price,
@@ -1150,13 +1176,42 @@ export async function analyzeMarket(params: {
     isBasisProneFeed,
     hasDelayedBars: hasDelayedExchangeBars,
     strictGoldenRules: true,
-    prevCandleClose: candles.length >= 2 ? candles[candles.length - 2]?.close ?? null : null,
+    prevCandleClose: prevBarClose,
     minMinutesLeft: strategy === "endgame_safe" ? Math.max(0.5, Number(cfg.min_minutes_left ?? 0.65)) : 0.65,
     maxMinutesLeft: strategy === "endgame_safe" ? Math.min(2.2, Math.max(0.95, Number(cfg.max_minutes_left ?? 1.92))) : 1.92,
     minPriceCents: strategy === "endgame_safe" ? Math.max(89, Math.trunc(Number(cfg.min_price_cents ?? 89))) : 89,
     maxPriceCents: strategy === "endgame_safe" ? Math.min(94, Math.trunc(Number(cfg.max_price_cents ?? 94))) : 94,
     priceDecimals: pDecSeries,
   });
+
+  // v2.168 Alpha Engine #1: Pre-Endgame 2:30 Bargain Harvester (80c..88c @ 1.93m..2.65m with >=3.2x ATR on Elite Series)
+  const preEndgameEval = evaluatePreEndgameDiscountHarvest({
+    enabled: Number(cfg.pre_endgame_discount_enabled ?? 1) !== 0,
+    isEliteSeries: isEndgameEliteSeries(seriesInfo.ticker),
+    isBasisProneFeed,
+    hasDelayedBars: hasDelayedExchangeBars,
+    price,
+    targetPrice: target_price,
+    yesIsAbove: yes_is_above,
+    minutesLeft: minutes_left,
+    atrPct,
+    atrScale,
+    chg3mPct: chg3m,
+    prevCandleClose: prevBarClose,
+    yesAsk: yes_ask,
+    noAsk: no_ask,
+    spreadYes,
+    spreadNo,
+    maxSpread,
+    fairProbYes,
+  });
+
+  const activeEndgameSignal =
+    endgameEval.side && endgameEval.ask !== null
+      ? { ...endgameEval, isPreEndgameDiscount: false }
+      : preEndgameEval.side && preEndgameEval.ask !== null
+      ? preEndgameEval
+      : { ...endgameEval, isPreEndgameDiscount: false };
 
   const copilotEndgameOnly = isCopilotEndgameOnlyMode(cfg);
   const midRoundGammaGate = evaluateMidRoundGammaStrikeGate({
@@ -1172,13 +1227,15 @@ export async function analyzeMarket(params: {
   });
 
   if (copilotEndgameOnly) {
-    if (Number(cfg.auto_endgame_harvest ?? 1) !== 0 && endgameEval.side && endgameEval.ask !== null) {
-      decision = endgameEval.side;
-      chosenProb = endgameEval.prob;
-      chosenAsk = endgameEval.ask;
+    if (Number(cfg.auto_endgame_harvest ?? 1) !== 0 && activeEndgameSignal.side && activeEndgameSignal.ask !== null) {
+      decision = activeEndgameSignal.side;
+      chosenProb = activeEndgameSignal.prob;
+      chosenAsk = activeEndgameSignal.ask;
       confluenceScore = 6;
       isEndgameHarvest = true;
-      reason = endgameEval.reason;
+      isPreEndgameDiscount = Boolean(activeEndgameSignal.isPreEndgameDiscount);
+      endgameCushionAtr = activeEndgameSignal.cushionAtr;
+      reason = activeEndgameSignal.reason;
     } else {
       decision = "wait";
       const tpManualLbl = Math.trunc(Number(cfg.tp_cents ?? 16));
@@ -1823,15 +1880,17 @@ export async function analyzeMarket(params: {
     strategy !== "copilot_manual" &&
     strategy !== "endgame_safe" &&
     !copilotEndgameOnly &&
-    endgameEval.side &&
-    endgameEval.ask !== null
+    activeEndgameSignal.side &&
+    activeEndgameSignal.ask !== null
   ) {
-    decision = endgameEval.side;
-    chosenProb = endgameEval.prob;
-    chosenAsk = endgameEval.ask;
+    decision = activeEndgameSignal.side;
+    chosenProb = activeEndgameSignal.prob;
+    chosenAsk = activeEndgameSignal.ask;
     confluenceScore = 6;
     isEndgameHarvest = true;
-    reason = endgameEval.reason;
+    isPreEndgameDiscount = Boolean(activeEndgameSignal.isPreEndgameDiscount);
+    endgameCushionAtr = activeEndgameSignal.cushionAtr;
+    reason = activeEndgameSignal.reason;
   }
 
   if ((decision === "yes" || decision === "no") && chosenAsk !== null && !isEndgameHarvest) {
@@ -1945,18 +2004,27 @@ export async function analyzeMarket(params: {
     profileRiskMult,
   });
 
-  const endgameTargetPct = Math.max(10, Math.min(15, Number(cfg.endgame_size_mult ?? 1.2) * 10));
+  const endgameQualityPreview = computeEndgameQualityBankrollPct({
+    cushionAtr: endgameCushionAtr > 0 ? endgameCushionAtr : 2.6,
+    askCents: chosenAsk || 91,
+  });
   const effUseKellyForSignal = isEndgameHarvest ? false : useKelly;
   const dynamicSizing =
     (decision === "yes" || decision === "no") && chosenAsk
       ? computeDynamicPositionSize({
           sizingMode: isEndgameHarvest && balance_usd !== null && balance_usd > 0 ? "pct_balance" : sizingMode,
-          orderSizePct: isEndgameHarvest && balance_usd !== null && balance_usd > 0 ? 12 : Number(cfg.order_size_pct ?? 4),
+          orderSizePct:
+            isEndgameHarvest && balance_usd !== null && balance_usd > 0
+              ? endgameQualityPreview.orderSizePct
+              : Number(cfg.order_size_pct ?? 4),
           orderSizeUsd: Number(cfg.order_size_usd ?? 100),
           contractsPerTrade: baseContracts,
           maxOrderUsd:
             isEndgameHarvest && balance_usd !== null && balance_usd > 0
-              ? Math.min(Number(cfg.max_order_usd ?? HARD_MAX_ORDER_USD), Number((balance_usd * (endgameTargetPct / 100)).toFixed(2)))
+              ? Math.min(
+                  Number(cfg.max_order_usd ?? HARD_MAX_ORDER_USD),
+                  Number((balance_usd * (endgameQualityPreview.maxCapPct / 100)).toFixed(2))
+                )
               : Number(cfg.max_order_usd ?? HARD_MAX_ORDER_USD),
           useKelly: effUseKellyForSignal,
           kellyFraction: Number(cfg.kelly_fraction ?? 0.25),
@@ -2020,6 +2088,8 @@ export async function analyzeMarket(params: {
     phase_sl_cents: isEndgameHarvest ? 0 : phSl,
     phase_label: isEndgameHarvest ? "ENDGAME BLOQUE 15M" : phLbl,
     is_endgame_harvest: isEndgameHarvest,
+    is_pre_endgame_discount: isPreEndgameDiscount,
+    endgame_cushion_atr: roundTo(endgameCushionAtr, 2),
     yes_is_above,
     orderbook_flow: orderbookFlow,
     prob_models: probModels,
