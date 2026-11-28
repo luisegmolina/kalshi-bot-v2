@@ -1684,9 +1684,16 @@ window.__stratLabel = window.__stratLabel || function (m) {
     function toggleChartInd(key) {
       if (!STATE.chartPrefs) STATE.chartPrefs = loadChartPrefs();
       STATE.chartPrefs[key] = STATE.chartPrefs[key] === false;
+      if (STATE.chartRows && STATE.chartRows.length) renderChartLegend(STATE.chartRows[STATE.chartRows.length - 1]);
       try { localStorage.setItem(CHART_PREF_KEY, JSON.stringify(STATE.chartPrefs)); } catch {}
       applyChartPrefs();
     }
+
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Escape") return;
+      const p = document.getElementById("chartPanel");
+      if (p && p.classList.contains("chart-fs-css")) toggleChartFullscreen();
+    });
 
     function fitChartView() {
       if (!tvChart) return;

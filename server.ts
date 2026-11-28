@@ -342,7 +342,7 @@ app.get("/styles.css", (_req, res) => {
     return;
   }
   res.setHeader("Content-Type", "text/css; charset=utf-8");
-  res.setHeader("Cache-Control", "public, max-age=3600");
+  res.setHeader("Cache-Control", "public, max-age=0, must-revalidate");
   res.sendFile(cssPath);
 });
 
