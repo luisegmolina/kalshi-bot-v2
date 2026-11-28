@@ -251,12 +251,15 @@ export const STREAK_BOOST_ELITE_SERIES = new Set([
   "KXAUDUSD15M",
   "KXUSDCAD15M",
   "KXEURUSD15M",
+  "KXGBPUSD15M",
+  "KXUSDJPY15M",
   "KXSILVER15M",
   "KXWTI15M",
   "KXCOPPER15M",
   "KXNDQ15M",
   "KXINX15M",
   "KX5YRRATE15M",
+  "KX10YRRATE15M",
   "KX30YRRATE15M",
 ]);
 
@@ -502,11 +505,15 @@ export function evaluateMidRoundGammaStrikeGate(params: {
     };
   }
 
-  if (strikeDistAtr !== null && strikeDistAtr < minAtrDist) {
+  // v2.167 Early-Round Unpinch: At round start (>8.5m left, 8.6m..13.8m), the Strike was just set at 0.00x ATR,
+  // so clean early breakouts @ 48c..58c naturally sit at 0.12x..0.32x ATR before RSI/Ask get overextended.
+  // Require the full `minAtrDist` (0.35x ATR) in the mid/late gamma zone (<=8.5m), and only 0.10x ATR above 8.5m.
+  const effectiveMinAtr = params.minutesLeft <= 8.5 ? minAtrDist : Math.min(minAtrDist, 0.10);
+  if (strikeDistAtr !== null && strikeDistAtr < effectiveMinAtr) {
     return {
       allowed: false,
       strikeDistAtr,
-      reasonEs: `Escudo Anti-Strike Pegado: Spot a solo ${strikeDistAtr.toFixed(2)}× ATR del Strike (< ${minAtrDist.toFixed(2)}× ATR mínimo). Evitando volado 50/50.`,
+      reasonEs: `Escudo Anti-Strike Pegado: Spot a solo ${strikeDistAtr.toFixed(2)}× ATR del Strike (< ${effectiveMinAtr.toFixed(2)}× ATR mínimo con ${params.minutesLeft.toFixed(1)}m). Evitando volado 50/50.`,
     };
   }
 

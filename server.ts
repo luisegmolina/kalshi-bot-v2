@@ -2719,7 +2719,7 @@ app.post("/api/admin/apply-personal-config", (req, res) => {
     : "Opción A: IA+Quant Ensemble (68%) Blindado Anti-Gamma (≥5.5m y ≥0.35× ATR)";
   logEvent(
     "INFO",
-    `👑 Perfil exclusivo Admin "${name}" activado [${modeDescEs}]: 12 mercados Élite (4 pos máx) · 3.9% Kelly ($240 máx) · TP +16¢/SL -18¢ (50%/50%) · 5 Propulsores ON · Candados -$250 / +$220 (70%) / Meta +$480.`,
+    `👑 Perfil exclusivo Admin "${name}" activado [${modeDescEs}]: 13 mercados Élite (4 pos máx) · 3.9% Kelly ($240 máx) · TP +16¢/SL -18¢ (50%/50%) · 5 Propulsores ON · Candados -$250 / +$220 (70%) / Meta +$480.`,
     admin.id
   );
   recordAudit(
@@ -2727,7 +2727,7 @@ app.post("/api/admin/apply-personal-config", (req, res) => {
     admin.email,
     "ADMIN_PERSONAL_CONFIG_APPLY",
     name,
-    `${modeDescEs} · 12 mercados Élite · 3.9% Kelly ($240 máx) · Stop -$250 · Candado +$220 (70%) · Meta +$480`,
+    `${modeDescEs} · 13 mercados Élite · 3.9% Kelly ($240 máx) · Stop -$250 · Candado +$220 (70%) · Meta +$480`,
     clientIp(req)
   );
   res.json({

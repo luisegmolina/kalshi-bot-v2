@@ -1576,7 +1576,7 @@
                   <span class="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 font-mono text-[10px] font-bold text-emerald-300">Banca ~$5,500 → Meta ~$400/día</span>
                 </div>
                 <p class="text-xs text-slate-300 leading-relaxed">
-                  Activa en 1 clic la canasta institucional de <strong class="text-emerald-300">12 mercados Élite</strong> (apaga todas las altcoins pequeñas y <code class="text-rose-300">NATGAS</code>), calibra <strong class="text-white">3.9% Kelly ($240 máx/orden)</strong>, <strong class="text-sky-300">5 Propulsores v2.162 ON</strong> y los <strong class="text-amber-200">3 Candados Diarios (-$250 / +$220 al 70% / Meta +$480)</strong> sin tocar tus llaves API.
+                  Activa en 1 clic la canasta institucional de <strong class="text-emerald-300">13 mercados Élite</strong> (incluye los 5 FX Majors con <code class="text-emerald-200">USD/JPY</code> y apaga altcoins chicas + <code class="text-rose-300">NATGAS</code>), calibra <strong class="text-white">3.9% Kelly ($240 máx/orden)</strong>, <strong class="text-sky-300">5 Propulsores ON</strong> y los <strong class="text-amber-200">3 Candados Diarios (-$250 / +$220 al 70% / Meta +$480)</strong> sin tocar tus llaves API.
                 </p>
               </div>
               <div class="flex flex-wrap items-center gap-2 shrink-0">
@@ -1594,13 +1594,13 @@
 
             <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2.5 text-[11px] font-mono">
               <div class="rounded-lg bg-black/35 border border-white/[0.07] px-3 py-2 space-y-0.5">
-                <div class="text-[10px] uppercase text-emerald-300 font-bold">A. Canasta 12 Mercados Élite (4 Pos Máx)</div>
-                <div class="text-slate-200">BTC, ETH · AUD/USD, USD/CAD, EUR/USD, GBP/USD</div>
+                <div class="text-[10px] uppercase text-emerald-300 font-bold">A. Canasta 13 Mercados Élite (4 Pos Máx)</div>
+                <div class="text-slate-200">BTC, ETH · AUD, CAD, EUR, GBP, USD/JPY</div>
                 <div class="text-slate-400">NDQ 100, S&amp;P 500 · SILVER, WTI, COPPER, US 10Y</div>
               </div>
               <div class="rounded-lg bg-black/35 border border-white/[0.07] px-3 py-2 space-y-0.5">
                 <div class="text-[10px] uppercase text-sky-300 font-bold">B. Blindaje Anti-Gamma (A) &amp; Híbrido (B)</div>
-                <div class="text-slate-200">Mid-Round ≥5.5m · Colchón Strike ≥0.35× ATR</div>
+                <div class="text-slate-200">Mid-Round ≥5.5m · ≥0.35× ATR (&lt;8.5m) / ≥0.10× (&gt;8.5m)</div>
                 <div class="text-slate-400">O 1-clic a Copiloto Manual + Endgame 1:30 Élite</div>
               </div>
               <div class="rounded-lg bg-black/35 border border-white/[0.07] px-3 py-2 space-y-0.5">
@@ -1836,7 +1836,7 @@
                     </div>
                     <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
                       {% if user.role == 'admin' %}
-                      <button type="button" onclick="applyAdminPersonalConfigNow(this)" class="px-2 py-1 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200 font-extrabold cursor-pointer" title="Exclusivo Admin: carga los 12 mercados Élite + parámetros completos de config personal">👑 config personal (12)</button>
+                      <button type="button" onclick="applyAdminPersonalConfigNow(this)" class="px-2 py-1 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200 font-extrabold cursor-pointer" title="Exclusivo Admin: carga los 13 mercados Élite + parámetros completos de config personal">👑 config personal (13)</button>
                       {% endif %}
                       <button type="button" onclick="applyMultiSeriesPreset('top8', false)" class="px-2 py-1 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-semibold cursor-pointer">Liquidez Top (8)</button>
                       <button type="button" onclick="applyMultiSeriesPreset('crypto', false)" class="px-2 py-1 rounded bg-sky-500/15 border border-sky-500/35 text-sky-300 font-semibold cursor-pointer">Cripto (12)</button>
@@ -2086,8 +2086,8 @@
                       <label class="block text-[11px] text-slate-300 mb-1">A2. Corte Mín Mid-Round (min)</label>
                       <input type="number" step="0.1" name="midround_min_minutes" id="cfg_midround_min_minutes" min="2" max="12" value="{{ cfg.midround_min_minutes if cfg.midround_min_minutes is not none else 5.5 }}" class="field font-mono tabular-nums" />
                     </div>
-                    <div title="Exige que el Spot tenga al menos este colchón en múltiplos de ATR sobre el Strike antes de abrir en Mid-Round (evita volados 50/50 de 0.11× ATR como #1194)">
-                      <label class="block text-[11px] text-slate-300 mb-1">A3. Colchón Mín Strike (×ATR)</label>
+                    <div title="Exige ≥0.35× ATR cuando quedan ≤8.5m (zona gamma) y solo ≥0.10× ATR en inicio de ronda (>8.5m) para no bloquear rupturas tempranas baratas (50¢–58¢)">
+                      <label class="block text-[11px] text-slate-300 mb-1">A3. Colchón Strike ≤8.5m (×ATR)</label>
                       <input type="number" step="0.05" name="midround_min_strike_atr" id="cfg_midround_min_strike_atr" min="0.05" max="2.5" value="{{ cfg.midround_min_strike_atr if cfg.midround_min_strike_atr is not none else 0.35 }}" class="field font-mono tabular-nums" />
                     </div>
                     <div title="Opción B: Cuando está activo, el bot NO abre entradas Mid-Round por su cuenta; solo caza automáticamente los Endgame Élite 1:30 (89–94¢ → 100¢) y gestiona al milisegundo (TP Maker, Break-Even, Escudo Target) tus compras manuales">
@@ -6508,8 +6508,8 @@
                 "🛡️ 'config personal' [Option B: Copilot + Endgame 1:30] activated: 0 autonomous mid-round trades; hunts Elite 1:30 Endgame & protects manual trades."
               )
             : tr(
-                "👑 'config personal' [Opción A: Autónomo Blindado] activado: 12 mercados Élite, Mid-Round ≥5.5m & ≥0.35× ATR, 3.9% Kelly ($240 máx), 5 Propulsores ON y Candados (-$250 / +$220 70% / Meta +$480).",
-                "👑 'config personal' [Option A: Shielded Autonomous] activated: 12 Elite markets, Mid-Round ≥5.5m & ≥0.35× ATR, 3.9% Kelly ($240 cap), 5 Boosters ON & 3 Daily Locks."
+                "👑 'config personal' [Opción A: Autónomo Blindado] activado: 13 mercados Élite (+USD/JPY), inicio destrabado (>8.5m ≥0.10× ATR / ≤8.5m ≥0.35× ATR), 3.9% Kelly ($240 máx) y 3 Candados.",
+                "👑 'config personal' [Option A: Shielded Autonomous] activated: 13 Elite markets (+USD/JPY), early unpinch (>8.5m ≥0.10× ATR / ≤8.5m ≥0.35× ATR), 3.9% Kelly ($240 cap) & 3 Locks."
               ),
           "ok"
         );

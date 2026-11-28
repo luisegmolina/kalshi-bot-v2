@@ -1802,7 +1802,7 @@ test("v2.163: Admin-only 'config personal' preset enforces exact 12 Elite market
   const fs = await import("fs");
 
   assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.name, "config personal");
-  assert.equal(ADMIN_PERSONAL_ELITE_12_SERIES.length, 12);
+  assert.equal(ADMIN_PERSONAL_ELITE_12_SERIES.length, 13);
   assert.deepEqual(ADMIN_PERSONAL_CONFIG_PRESET.enabled_series, [
     "KXBTC15M",
     "KXETH15M",
@@ -1810,6 +1810,7 @@ test("v2.163: Admin-only 'config personal' preset enforces exact 12 Elite market
     "KXUSDCAD15M",
     "KXEURUSD15M",
     "KXGBPUSD15M",
+    "KXUSDJPY15M",
     "KXNDQ15M",
     "KXINX15M",
     "KXSILVER15M",
@@ -2323,6 +2324,60 @@ test("v2.166 Web Suite: 3-Bucket Origin Attribution + $2,000 Scale Meter, 60s TW
   assert.ok(rawHtml.includes("function updateCredentialsUi("), "updateCredentialsUi must be intact");
   assert.ok(rawHtml.includes("function renderOpenPositions("), "renderOpenPositions must be intact");
 });
+
+test("v2.167: Unpinches early-round (>8.5m) 0.18x ATR breakouts while keeping <=8.5m 0.35x ATR gamma shield + adds KXUSDJPY15M", async () => {
+  const { evaluateMidRoundGammaStrikeGate, STREAK_BOOST_ELITE_SERIES } = await import("./quantBoosters.js");
+  const { ADMIN_PERSONAL_CONFIG_PRESET } = await import("./presets.js");
+  const { isEndgameEliteSeries } = await import("./marketAnalyzer.js");
+
+  // 1) KXUSDJPY15M is in config personal AND Endgame 1:30 whitelist AND Streak Boost Elite set
+  assert.ok(ADMIN_PERSONAL_CONFIG_PRESET.enabled_series!.includes("KXUSDJPY15M"));
+  assert.equal(isEndgameEliteSeries("KXUSDJPY15M"), true);
+  assert.equal(STREAK_BOOST_ELITE_SERIES.has("KXUSDJPY15M"), true);
+
+  // 2) Early round (11.5m left > 8.5m) with +0.18x ATR fresh breakout (@ ~52c before RSI exhaustion) -> ALLOWED!
+  const earlyBreakout = evaluateMidRoundGammaStrikeGate({
+    enabled: true,
+    isEndgame: false,
+    strategyMode: "ai_quant_hybrid",
+    minutesLeft: 11.5,
+    minMidRoundMinutes: 5.5,
+    price: 2503.6, // +0.144% / 0.80% ATR = +0.18x ATR
+    targetPrice: 2500.0,
+    atrPct: 0.8,
+    minStrikeAtr: 0.35,
+  });
+  assert.equal(earlyBreakout.allowed, true, "Early >8.5m breakout at 0.18x ATR MUST NOT be pinched out");
+
+  // 3) Dead-flat 0.04x ATR noise even at 11.5m left (< 0.10x ATR floor) -> BLOCKED
+  const earlyDeadFlat = evaluateMidRoundGammaStrikeGate({
+    enabled: true,
+    isEndgame: false,
+    strategyMode: "ai_quant_hybrid",
+    minutesLeft: 11.5,
+    minMidRoundMinutes: 5.5,
+    price: 2500.8, // +0.032% / 0.80% ATR = +0.04x ATR
+    targetPrice: 2500.0,
+    atrPct: 0.8,
+    minStrikeAtr: 0.35,
+  });
+  assert.equal(earlyDeadFlat.allowed, false);
+
+  // 4) Mid-late gamma zone (7.2m left <= 8.5m) with +0.18x ATR -> STILL BLOCKED (< 0.35x ATR)
+  const midLatePin = evaluateMidRoundGammaStrikeGate({
+    enabled: true,
+    isEndgame: false,
+    strategyMode: "ai_quant_hybrid",
+    minutesLeft: 7.2,
+    minMidRoundMinutes: 5.5,
+    price: 2503.6,
+    targetPrice: 2500.0,
+    atrPct: 0.8,
+    minStrikeAtr: 0.35,
+  });
+  assert.equal(midLatePin.allowed, false, "<=8.5m must still enforce full 0.35x ATR cushion");
+});
+
 
 
 

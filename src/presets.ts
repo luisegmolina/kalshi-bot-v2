@@ -1444,11 +1444,12 @@ export const ADMIN_PERSONAL_ELITE_12_SERIES: ReadonlyArray<string> = [
   // Cripto Profundo (Shard #2 — mantener ~45% del saldo aquí)
   "KXBTC15M",
   "KXETH15M",
-  // Forex Líquido (Shard #0 — mantener ~55% del saldo aquí junto con Índices/Materias/Tasas)
+  // Forex Líquido Majors sin Contango (Shard #0 — mantener ~55% del saldo aquí junto con Índices/Materias/Tasas)
   "KXAUDUSD15M",
   "KXUSDCAD15M",
   "KXEURUSD15M",
   "KXGBPUSD15M",
+  "KXUSDJPY15M",
   // Índices EE. UU. 08:30–15:00 CT (Shard #0)
   "KXNDQ15M",
   "KXINX15M",
@@ -1458,6 +1459,8 @@ export const ADMIN_PERSONAL_ELITE_12_SERIES: ReadonlyArray<string> = [
   "KXCOPPER15M",
   "KX10YRRATE15M",
 ];
+
+export const ADMIN_PERSONAL_ELITE_SERIES = ADMIN_PERSONAL_ELITE_12_SERIES;
 
 export const ADMIN_PERSONAL_CONFIG_PRESET: Partial<BotConfig> & {
   key: "config_personal";
