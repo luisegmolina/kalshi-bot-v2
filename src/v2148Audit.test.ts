@@ -2474,24 +2474,25 @@ test("v2.168 Full Profit Suite: 5 Real-Money Leak Fixes + 3 Execution Upgrades +
   const { ADMIN_PERSONAL_CONFIG_PRESET } = await import("./presets.js");
 
   // --- LEAK #3 + ALPHA #4: Auto-Scaled Daily Risk Locks & $400/day Compound Planner ---
-  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.auto_scale_daily_locks, 1);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.auto_scale_daily_locks, 0);
   assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.pre_endgame_discount_enabled, 1);
   assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.winner_endgame_addons_enabled, 1);
   assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.elastic_tp_enabled, 1);
   assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.endgame_maker_snipe_enabled, 1);
 
-  const locks361 = resolveEffectiveDailyRiskLocks(ADMIN_PERSONAL_CONFIG_PRESET, 361.33);
+  const autoScaledCfg = { ...ADMIN_PERSONAL_CONFIG_PRESET, auto_scale_daily_locks: 1 };
+  const locks361 = resolveEffectiveDailyRiskLocks(autoScaledCfg, 361.33);
   assert.equal(locks361.auto_scaled, true);
-  assert.equal(locks361.max_daily_loss_usd, 16.26); // 4.5% of $361.33 instead of -$250!
-  assert.equal(locks361.trailing_lock_activate_usd, 14.45); // 4.0% of $361.33 instead of +$220!
-  assert.equal(locks361.max_daily_profit_usd, 31.44); // 8.7% of $361.33 instead of +$480!
+  assert.equal(locks361.max_daily_loss_usd, 16.26); // 4.5% of $361.33 when opt-in Candados % Saldo ON
+  assert.equal(locks361.trailing_lock_activate_usd, 14.45);
+  assert.equal(locks361.max_daily_profit_usd, 31.44);
 
-  const locks2361 = resolveEffectiveDailyRiskLocks(ADMIN_PERSONAL_CONFIG_PRESET, 2361.33);
+  const locks2361 = resolveEffectiveDailyRiskLocks(autoScaledCfg, 2361.33);
   assert.equal(locks2361.max_daily_loss_usd, 106.26);
   assert.equal(locks2361.trailing_lock_activate_usd, 94.45);
   assert.equal(locks2361.max_daily_profit_usd, 205.44);
 
-  const locks5500 = resolveEffectiveDailyRiskLocks(ADMIN_PERSONAL_CONFIG_PRESET, 5500);
+  const locks5500 = resolveEffectiveDailyRiskLocks(autoScaledCfg, 5500);
   assert.equal(locks5500.max_daily_loss_usd, 247.5);
   assert.equal(locks5500.trailing_lock_activate_usd, 220);
   assert.equal(locks5500.max_daily_profit_usd, 478.5);
@@ -3048,6 +3049,64 @@ test("v2.171: Weekend/Holiday safeguards — closed CME delayed feed guard (#502
   assert.equal(restingTpPlaced, 0, "Late manual 82¢ buy inside <=3.5m MUST NOT cap upside with 95¢ TP");
   assert.equal(botWti.openPositions[wtiTk]?.is_endgame, true, "Late manual >=78¢ buy inside <=3.5m rides to 100¢ Endgame");
 });
+
+test("v2.172: Fixes false 'Meta diaria alcanzada' lock, $18 vs $250 config personal mismatch, & getTickerClosedPnl TP 50% accounting", async () => {
+  const { getTickerClosedPnl, saveConfig } = await import("./database.js");
+  const { ADMIN_PERSONAL_CONFIG_PRESET } = await import("./presets.js");
+  const { resolveEffectiveDailyRiskLocks } = await import("./riskLocks.js");
+
+  // 1) `config personal` honors its explicit -$250 / +$220 / +$480 locks on a $465.22 balance (NOT -$18 / +$40!)
+  const locksDefaultPersonal = resolveEffectiveDailyRiskLocks(ADMIN_PERSONAL_CONFIG_PRESET, 465.22);
+  assert.equal(locksDefaultPersonal.auto_scaled, false);
+  assert.equal(locksDefaultPersonal.max_daily_spend_usd, 250);
+  assert.equal(locksDefaultPersonal.max_daily_loss_usd, 250);
+  assert.equal(locksDefaultPersonal.trailing_lock_activate_usd, 220);
+  assert.equal(locksDefaultPersonal.max_daily_profit_usd, 480);
+
+  // 2) `getTickerClosedPnl` MUST count "TP 50%", "CLOSE 50%", "THETA", and "HARVEST" so settlement sync never double-counts partial closes!
+  const uid72 = 9972;
+  const tk72 = "KXBTC15M-26NOV272045-45";
+  recordTrade({
+    mode: "live",
+    ticker: tk72,
+    side: "yes (TP 50%)",
+    contracts: 16,
+    price_cents: 76,
+    cost_usd: 0,
+    reason: "TAKE PROFIT 50% MAKER +15¢ | PnL neto +2.08 USD",
+    pnl_usd: 2.08,
+    user_id: uid72,
+  });
+  recordTrade({
+    mode: "live",
+    ticker: tk72,
+    side: "yes (THETA)",
+    contracts: 4,
+    price_cents: 45,
+    cost_usd: 0,
+    reason: "THETA STOP 3M -10¢ | PnL neto -0.45 USD",
+    pnl_usd: -0.45,
+    user_id: uid72,
+  });
+  assert.equal(getTickerClosedPnl("live", tk72, uid72), 1.63, "Partial TP 50% and THETA exits must be deducted before settlement");
+
+  // 3) `reconcileDailyLimits` clears false trailing-lock / daily-profit closeOnly & pauseBanner immediately when switching to `config personal`
+  saveConfig({ ...ADMIN_PERSONAL_CONFIG_PRESET, mode: "live" }, uid72);
+  const bot72 = new TradingBot(uid72);
+  bot72.lastBalance = 465.22;
+  bot72.closeOnly = true;
+  bot72.autoCloseOnlyDay = "2026-11-27";
+  bot72.autoCloseOnlySource = "trailing_lock";
+  bot72.trailingLockHitDay = "2026-11-27";
+  bot72.pauseReason = "Meta diaria alcanzada · Reanuda automáticamente mañana.";
+  bot72.reconcileDailyLimits();
+  assert.equal(bot72.closeOnly, false);
+  assert.equal(bot72.autoCloseOnlyDay, "");
+  assert.equal(bot72.autoCloseOnlySource, "");
+  assert.equal(bot72.trailingLockHitDay, "");
+  assert.equal(bot72.pauseReason, "");
+});
+
 
 
 

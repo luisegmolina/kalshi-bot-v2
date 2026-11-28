@@ -1527,8 +1527,8 @@ export const ADMIN_PERSONAL_CONFIG_PRESET: Partial<BotConfig> & {
   midround_min_minutes: 5.5,
   midround_min_strike_atr: 0.35,
   copilot_endgame_only: 0,
-  // v2.168 Motores Alpha & Candados Auto-Escalables por Saldo Real
-  auto_scale_daily_locks: 1,
+  // v2.168 Motores Alpha (auto_scale_daily_locks=0 por defecto para respetar los candados explícitos -$250 / +$220 / +$480)
+  auto_scale_daily_locks: 0,
   pre_endgame_discount_enabled: 1,
   winner_endgame_addons_enabled: 1,
   elastic_tp_enabled: 1,

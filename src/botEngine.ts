@@ -845,6 +845,7 @@ export class TradingBot {
   private lastTelegramPollMs = 0;
   private lastPreEndgameShardRebalanceQuarter = -1;
   autoCloseOnlyDay = "";
+  autoCloseOnlySource: "" | "daily_profit" | "trailing_lock" = "";
   pauseReason = "";
   schedulePaused = false;
 
@@ -2368,6 +2369,9 @@ export class TradingBot {
         this.closeOnly = nextCloseOnly;
         if (!nextCloseOnly) {
           this.autoCloseOnlyDay = "";
+          this.autoCloseOnlySource = "";
+          this.dailyProfitHitDay = "";
+          this.trailingLockHitDay = "";
           this.pauseReason = "";
         }
         logEvent(
@@ -3681,14 +3685,37 @@ export class TradingBot {
     const todaySpend = getTodaySpend(cfg.mode, this.userId);
 
     const maxProfit = effLocks.max_daily_profit_usd;
+    const profitStillBreached = maxProfit > 0 && todayPnl >= Math.abs(maxProfit);
+    const trailingNow = this.getTrailingLockSnapshot(cfg);
+    if (!trailingNow.triggered && this.trailingLockHitDay) {
+      this.trailingLockHitDay = "";
+    }
+    if (!profitStillBreached && this.dailyProfitHitDay) {
+      this.dailyProfitHitDay = "";
+    }
     if (this.closeOnly && this.autoCloseOnlyDay) {
-      if (this.autoCloseOnlyDay !== localDayKey || maxProfit <= 0 || todayPnl < Math.abs(maxProfit)) {
+      const stillAutoLocked =
+        this.autoCloseOnlyDay === localDayKey && (profitStillBreached || trailingNow.triggered);
+      if (!stillAutoLocked) {
         this.closeOnly = false;
         this.autoCloseOnlyDay = "";
+        this.autoCloseOnlySource = "";
         this.dailyProfitHitDay = "";
-        if ((this.pauseReason || "").includes("Meta diaria")) {
+        this.trailingLockHitDay = "";
+        if (
+          (this.pauseReason || "").includes("Meta diaria") ||
+          (this.pauseReason || "").includes("Candado") ||
+          (this.pauseReason || "").includes("Suelo")
+        ) {
           this.pauseReason = "";
         }
+      }
+    } else if (
+      !this.closeOnly &&
+      ((this.pauseReason || "").includes("Meta diaria") || (this.pauseReason || "").includes("Candado Disparado"))
+    ) {
+      if (!profitStillBreached && !trailingNow.triggered) {
+        this.pauseReason = "";
       }
     }
 
@@ -3753,15 +3780,21 @@ export class TradingBot {
       if (this.autoCloseOnlyDay !== localDayKey) {
         this.closeOnly = false;
         this.autoCloseOnlyDay = "";
+        this.autoCloseOnlySource = "";
         this.dailyProfitHitDay = "";
-        logEvent("INFO", "🌅 Nuevo día local: modo Solo Cerrar por meta diaria reiniciado automáticamente.", this.userId);
+        this.trailingLockHitDay = "";
+        logEvent("INFO", "🌅 Nuevo día local: modo Solo Cerrar automático reiniciado.", this.userId);
       } else {
         const mpChk = effLocksRollover.max_daily_profit_usd;
-        if (mpChk <= 0 || getTodayRealizedPnl(cfg.mode, this.userId) < Math.abs(mpChk)) {
+        const profitActive = mpChk > 0 && getTodayRealizedPnl(cfg.mode, this.userId) >= Math.abs(mpChk);
+        const trailSnapChk = this.getTrailingLockSnapshot(cfg);
+        if (!profitActive && !trailSnapChk.triggered) {
           this.closeOnly = false;
           this.autoCloseOnlyDay = "";
+          this.autoCloseOnlySource = "";
           this.dailyProfitHitDay = "";
-          logEvent("INFO", "▶️ Meta diaria ajustada/desactivada: modo Solo Cerrar liberado automáticamente.", this.userId);
+          this.trailingLockHitDay = "";
+          logEvent("INFO", "▶️ Meta/Candado diario ajustado o desactivado: modo Solo Cerrar liberado automáticamente.", this.userId);
         }
       }
     }
@@ -4127,7 +4160,17 @@ export class TradingBot {
       return;
     }
     if (this.closeOnly) {
-      this.pauseReason = this.autoCloseOnlyDay ? "Meta diaria alcanzada · Reanuda automáticamente mañana." : "Modo Solo Cerrar activo (manual).";
+      if (this.autoCloseOnlyDay) {
+        if (this.autoCloseOnlySource === "trailing_lock") {
+          const lockLbl = this.getTrailingLockSnapshot(cfg).label_es;
+          this.pauseReason = `${lockLbl} · Reanuda mañana o pulsa Auto A.`;
+        } else {
+          const todayPnlCur = getTodayRealizedPnl(cfg.mode, this.userId);
+          this.pauseReason = `Meta diaria alcanzada (+$${todayPnlCur.toFixed(2)} / +$${effLocksTick.max_daily_profit_usd.toFixed(0)}). Reanuda automáticamente mañana.`;
+        }
+      } else {
+        this.pauseReason = "Modo Solo Cerrar activo (manual).";
+      }
       return;
     }
 
@@ -4139,11 +4182,12 @@ export class TradingBot {
     // Feature #6: Dynamic Daily Trailing Equity Lock ("Candado de Ganancias Diarias")
     const trailingSnap = this.getTrailingLockSnapshot(cfg);
     if (trailingSnap.triggered) {
-      this.pauseReason = trailingSnap.label_es;
+      this.pauseReason = `${trailingSnap.label_es} · Reanuda mañana o pulsa Auto A.`;
+      this.autoCloseOnlyDay = localDayKey;
+      this.autoCloseOnlySource = "trailing_lock";
+      this.closeOnly = true;
       if (this.trailingLockHitDay !== localDayKey) {
         this.trailingLockHitDay = localDayKey;
-        this.autoCloseOnlyDay = localDayKey;
-        this.closeOnly = true;
         logEvent("TRADE", `${trailingSnap.label_es} -> pasando a modo Solo Cerrar por hoy.`, this.userId);
         sendSystemPushAlert("🔒 Candado de Ganancia Diaria Activado", trailingSnap.label_es, this.userId);
       }
@@ -4162,11 +4206,12 @@ export class TradingBot {
     if (maxLoss > 0 || maxProfit > 0) {
       const todayPnl = getTodayRealizedPnl(cfg.mode, this.userId);
       if (maxProfit > 0 && todayPnl >= Math.abs(maxProfit)) {
-        this.pauseReason = `Meta diaria alcanzada (+$${todayPnl.toFixed(2)}). Reanuda mañana.`;
+        this.pauseReason = `Meta diaria alcanzada (+$${todayPnl.toFixed(2)} / +$${maxProfit.toFixed(0)}). Reanuda automáticamente mañana.`;
+        this.autoCloseOnlyDay = localDayKey;
+        this.autoCloseOnlySource = "daily_profit";
+        this.closeOnly = true;
         if (this.dailyProfitHitDay !== localDayKey) {
           this.dailyProfitHitDay = localDayKey;
-          this.autoCloseOnlyDay = localDayKey;
-          this.closeOnly = true;
           logEvent("TRADE", `🎯 Meta de ganancia diaria alcanzada (+$${todayPnl.toFixed(2)} >= +$${maxProfit.toFixed(2)}): pausa temporal hasta mañana.`, this.userId);
         }
         return;

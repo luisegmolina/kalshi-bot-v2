@@ -2632,12 +2632,15 @@ export function getTickerClosedPnl(mode: string, ticker: string, userId = 1): nu
     if (r.user_id !== uid || r.mode.toLowerCase() !== modeLower || r.ticker !== ticker) continue;
     const s = r.side.toUpperCase();
     if (
-      s.includes("(TP)") ||
-      s.includes("(SL)") ||
-      s.includes("(BE)") ||
-      s.includes("(TRAIL)") ||
-      s.includes("(CLOSE)") ||
-      s.includes("(SELL)")
+      !s.includes("(SETTLE") &&
+      (s.includes("(TP") ||
+        s.includes("(SL)") ||
+        s.includes("(THETA") ||
+        s.includes("(HARVEST") ||
+        s.includes("(BE)") ||
+        s.includes("(TRAIL)") ||
+        s.includes("(CLOSE") ||
+        s.includes("(SELL)"))
     ) {
       sum += extractPnlUsd(r);
     }

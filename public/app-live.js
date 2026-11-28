@@ -2396,8 +2396,13 @@
             : "bg-white/[0.04] border-white/15 text-slate-400");
       }
       const demoIdInp = document.getElementById("cfg_demo_api_key_id");
-      if (demoIdInp && document.activeElement !== demoIdInp && c.demo_api_key_id !== undefined && !demoIdInp.value) {
-        demoIdInp.value = c.demo_api_key_id || "";
+      if (demoIdInp) {
+        demoIdInp.placeholder = demoOk
+          ? tr(
+              `ID DEMO cifrada guardada (${c.demo_key_masked || "✓"}) — pega otra solo para reemplazarla`,
+              `Encrypted DEMO ID saved (${c.demo_key_masked || "✓"}) — paste a new one only to replace it`
+            )
+          : "ej. 9a1b2c3d-demo-....";
       }
       const demoPemTa = document.getElementById("cfg_demo_private_key_pem");
       if (demoPemTa) {
@@ -2426,8 +2431,13 @@
             : "bg-white/[0.04] border-white/15 text-slate-400");
       }
       const liveIdInp = document.getElementById("cfg_live_api_key_id");
-      if (liveIdInp && document.activeElement !== liveIdInp && c.live_api_key_id !== undefined && !liveIdInp.value) {
-        liveIdInp.value = c.live_api_key_id || "";
+      if (liveIdInp) {
+        liveIdInp.placeholder = liveOk
+          ? tr(
+              `ID LIVE cifrada guardada (${c.live_key_masked || "✓"}) — pega otra solo para reemplazarla`,
+              `Encrypted LIVE ID saved (${c.live_key_masked || "✓"}) — paste a new one only to replace it`
+            )
+          : "ej. 7f8e9d0c-live-....";
       }
       const livePemTa = document.getElementById("cfg_live_private_key_pem");
       if (livePemTa) {
@@ -3146,6 +3156,23 @@
         if (j.balance != null) document.getElementById("hdrBalance").textContent = "$" + Number(j.balance).toFixed(2);
         renderShardsHud(j.shards_summary || null);
         renderQuickOpModeHud(j.quick_op_mode || (j.close_only ? "close_only" : "autonomous"));
+        const closeBtnSide = document.getElementById("closeOnlyBtn");
+        if (closeBtnSide) {
+          closeBtnSide.classList.toggle("bg-amber-500/20", Boolean(j.close_only));
+          closeBtnSide.classList.toggle("text-amber-200", Boolean(j.close_only));
+          closeBtnSide.classList.toggle("border-amber-500/35", Boolean(j.close_only));
+        }
+        const totalCatLen = Array.isArray(KALSHI_15M_CATALOG) ? KALSHI_15M_CATALOG.length : 30;
+        const enLen = Array.isArray(j.enabled_series) ? j.enabled_series.length : STATE.enabledSeries.length;
+        const navMktBdg = document.getElementById("navMarketsBadge");
+        if (navMktBdg) navMktBdg.textContent = Number(j.multi_series_scan) ? `${enLen}/${totalCatLen}` : String(totalCatLen);
+        const sideSerCnt = document.getElementById("sidebarSeriesCountLabel");
+        if (sideSerCnt) {
+          sideSerCnt.textContent = Number(j.multi_series_scan)
+            ? `${enLen}/${totalCatLen} ${tr("activas", "active")}`
+            : `${totalCatLen} series`;
+        }
+        if (j.cfg_limits) highlightActiveCapitalTier(j.cfg_limits);
         renderTwap60sHud(j.twap_60s || null);
         if (j.compound_planner) renderCompoundPlannerUi(j.compound_planner);
         const maxDailyCapHdr = j.cfg_limits?.max_daily_spend_usd != null

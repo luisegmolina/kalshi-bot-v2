@@ -401,6 +401,9 @@ function hasApiKeys(cfg: BotConfig): boolean {
 function sanitizeConfigForClient(cfg: BotConfig): BotConfig {
   return {
     ...cfg,
+    api_key_id: "",
+    demo_api_key_id: "",
+    live_api_key_id: "",
     private_key_pem: (cfg.private_key_pem || "").trim() ? "[ENCRYPTED]" : "",
     demo_private_key_pem: (cfg.demo_private_key_pem || "").trim() ? "[ENCRYPTED]" : "",
     live_private_key_pem: (cfg.live_private_key_pem || "").trim() ? "[ENCRYPTED]" : "",
@@ -2724,6 +2727,12 @@ app.post("/api/admin/apply-personal-config", (req, res) => {
   const b = botManager.getBot(admin.id);
   b.lastAnalysis = null;
   b.activeMarketCache = null;
+  b.closeOnly = false;
+  b.autoCloseOnlyDay = "";
+  b.autoCloseOnlySource = "";
+  b.dailyProfitHitDay = "";
+  b.trailingLockHitDay = "";
+  b.pauseReason = "";
   const updatedCfg = getConfig(admin.id);
   b.reconcileDailyLimits(updatedCfg);
   const modeDescEs = isCopilotVariant
@@ -3470,6 +3479,11 @@ app.post("/api/bot/close-only", (req, res) => {
   const b = botManager.getBot(user.id);
   b.closeOnly = !Boolean(b.closeOnly);
   b.autoCloseOnlyDay = "";
+  b.autoCloseOnlySource = "";
+  if (!b.closeOnly) {
+    b.dailyProfitHitDay = "";
+    b.trailingLockHitDay = "";
+  }
   b.pauseReason = b.closeOnly ? "Modo Solo Cerrar activo (manual)." : "";
   recordAudit(user.id, user.email, "CLOSE_ONLY_TOGGLE", "", b.closeOnly ? "Solo Cerrar: ON" : "Solo Cerrar: OFF", clientIp(req));
   res.json({ ok: true, close_only: b.closeOnly });
@@ -3824,10 +3838,16 @@ app.post("/api/bot/quick-mode", (req, res) => {
   let labelEs = "";
   if (opMode === "close_only") {
     b.closeOnly = true;
+    b.autoCloseOnlyDay = "";
+    b.autoCloseOnlySource = "";
     b.pauseReason = "Modo Solo Cerrar activo (manual).";
     labelEs = "⏸ Modo Solo Cerrar activo (sin nuevas entradas; salidas protegidas).";
   } else if (opMode === "copilot_endgame") {
     b.closeOnly = false;
+    b.autoCloseOnlyDay = "";
+    b.autoCloseOnlySource = "";
+    b.dailyProfitHitDay = "";
+    b.trailingLockHitDay = "";
     b.pauseReason = "";
     saveConfig(
       {
@@ -3841,6 +3861,10 @@ app.post("/api/bot/quick-mode", (req, res) => {
     labelEs = "🛡️ Modo Copiloto Manual + Endgame Élite 1:30 activado (0 entradas Mid-Round autónomas).";
   } else {
     b.closeOnly = false;
+    b.autoCloseOnlyDay = "";
+    b.autoCloseOnlySource = "";
+    b.dailyProfitHitDay = "";
+    b.trailingLockHitDay = "";
     b.pauseReason = "";
     const nextStrat = cur.strategy_mode === "copilot_endgame" || cur.strategy_mode === "copilot_manual" ? "ai_quant_hybrid" : cur.strategy_mode;
     saveConfig(

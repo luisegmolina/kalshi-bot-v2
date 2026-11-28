@@ -185,7 +185,7 @@
             <svg class="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z"/></svg>
             <span>Mercados 15m</span>
           </span>
-          <span class="font-mono text-[10px] text-cyan-400">{{ kalshi_15m_catalog | length }}</span>
+          <span id="navMarketsBadge" class="font-mono text-[10px] text-cyan-400">{% if cfg.multi_series_scan %}{{ (cfg.enabled_series | length) if cfg.enabled_series else 8 }}/{{ kalshi_15m_catalog | length }}{% else %}{{ kalshi_15m_catalog | length }}{% endif %}</span>
         </button>
 
         <button type="button" id="nav-strategies" onclick="switchView('strategies')" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
@@ -221,7 +221,7 @@
         <div class="pt-4 mt-4 border-t border-white/[0.08] px-1 space-y-2">
           <div class="px-1 flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-500">
             <span>Mercado 15 Min</span>
-            <span class="text-sky-400">{{ kalshi_15m_catalog | length }} series</span>
+            <span id="sidebarSeriesCountLabel" class="text-sky-400">{% if cfg.multi_series_scan %}{{ (cfg.enabled_series | length) if cfg.enabled_series else 8 }}/{{ kalshi_15m_catalog | length }} activas{% else %}{{ kalshi_15m_catalog | length }} series{% endif %}</span>
           </div>
           <div class="grid grid-cols-3 gap-1.5" id="seriesSwitcher">
             <button type="button" data-series="KXBTC15M" onclick="switchSeries('KXBTC15M')" class="series-btn py-1.5 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXBTC15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-white{% endif %}">BTC</button>
@@ -1682,8 +1682,8 @@
                   </div>
 
                   <div>
-                    <label class="block text-[11px] text-slate-300 mb-1">API Key ID (DEMO)</label>
-                    <input type="text" name="demo_api_key_id" id="cfg_demo_api_key_id" value="{{ cfg.demo_api_key_id }}" placeholder="ej. 9a1b2c3d-demo-...." class="field font-mono text-xs" autocomplete="off" />
+                    <label class="block text-[11px] text-slate-300 mb-1">API Key ID (DEMO — vacío = conservar guardada)</label>
+                    <input type="text" name="demo_api_key_id" id="cfg_demo_api_key_id" value="" placeholder="{% if creds_summary.demo_configured %}ID DEMO cifrada guardada ({{ creds_summary.demo_key_masked }}) — pega otra solo para reemplazarla{% else %}ej. 9a1b2c3d-demo-....{% endif %}" class="field font-mono text-xs" autocomplete="off" />
                   </div>
 
                   <div>
@@ -1723,8 +1723,8 @@
                   </div>
 
                   <div>
-                    <label class="block text-[11px] text-slate-300 mb-1">API Key ID (LIVE Dinero Real)</label>
-                    <input type="text" name="live_api_key_id" id="cfg_live_api_key_id" value="{{ cfg.live_api_key_id }}" placeholder="ej. 7f8e9d0c-live-...." class="field font-mono text-xs" autocomplete="off" />
+                    <label class="block text-[11px] text-slate-300 mb-1">API Key ID (LIVE Dinero Real — vacío = conservar guardada)</label>
+                    <input type="text" name="live_api_key_id" id="cfg_live_api_key_id" value="" placeholder="{% if creds_summary.live_configured %}ID LIVE cifrada guardada ({{ creds_summary.live_key_masked }}) — pega otra solo para reemplazarla{% else %}ej. 7f8e9d0c-live-....{% endif %}" class="field font-mono text-xs" autocomplete="off" />
                   </div>
 
                   <div>
