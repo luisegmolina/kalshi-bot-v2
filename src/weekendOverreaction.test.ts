@@ -7,9 +7,11 @@ import {
   computeWeekendOverreactionQty,
   evaluateWeekendOverreactionEntry,
   evaluateWeekendOverreactionExit,
+  isInWeekendOverreactionWindow,
   maybeRecordWeekendBlockOpen,
   type WeekendBlockState,
 } from "./weekendOverreaction.js";
+import { classifyStrategyLabel } from "./analytics.js";
 import { PRESETS_CFG } from "./presets.js";
 import { validateBotConfigInput } from "./configValidation.js";
 
@@ -228,5 +230,16 @@ describe("Weekend Overreaction Mean-Reversion (Reversión Fin de Semana)", () =>
   it("computeSpot2mMovePct computes exact 2-minute absolute percentage move from 1m candles", () => {
     const pct = computeSpot2mMovePct([{ close: 90000 }, { close: 90040 }, { close: 90090 }]);
     assert.equal(pct, 0.1);
+  });
+
+  it("isInWeekendOverreactionWindow activates strictly Friday 17:00 EST through Sunday 18:00 EST and labels strategy_mode cleanly", () => {
+    // 2026-11-27 is Friday (EST = UTC-5)
+    assert.equal(isInWeekendOverreactionWindow(new Date("2026-11-27T21:59:00Z")), false); // Fri 16:59 EST
+    assert.equal(isInWeekendOverreactionWindow(new Date("2026-11-27T22:00:00Z")), true);  // Fri 17:00 EST
+    assert.equal(isInWeekendOverreactionWindow(new Date("2026-11-28T15:00:00Z")), true);  // Sat 10:00 EST
+    assert.equal(isInWeekendOverreactionWindow(new Date("2026-11-29T22:59:00Z")), true);  // Sun 17:59 EST
+    assert.equal(isInWeekendOverreactionWindow(new Date("2026-11-29T23:00:00Z")), false); // Sun 18:00 EST (CME reopen)
+
+    assert.equal(classifyStrategyLabel("[weekend_overreaction] Sobre-reacción YES"), "Reversión Fin de Semana");
   });
 });

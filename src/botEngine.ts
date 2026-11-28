@@ -3915,6 +3915,20 @@ export class TradingBot {
               deletePosition(cfg.mode, ticker, this.userId);
               this.weekendPendingPartialExit.delete(ticker);
               this.weekendSlBreachedSinceMs.delete(ticker);
+              const grossPnl = ((limitCents - pos.entry_cents) / 100) * Math.max(1, filled || pos.contracts);
+              recordTrade({
+                mode: cfg.mode,
+                ticker,
+                side: pos.side,
+                contracts: Math.max(1, filled || pos.contracts),
+                price_cents: limitCents,
+                cost_usd: Math.round(((limitCents / 100) * Math.max(1, filled || pos.contracts)) * 100) / 100,
+                pnl_usd: Math.round(grossPnl * 100) / 100,
+                status: exitDec.action === "exit_sl_ioc" ? "STOP_LOSS" : "TIME_STOP",
+                strategy_mode: "weekend_overreaction",
+                reason: `[weekend_overreaction] ${exitDec.reason}`,
+                user_id: this.userId,
+              });
               if (exitDec.action === "exit_sl_ioc") {
                 this.weekendConsecutiveSl += 1;
               }
@@ -4041,6 +4055,19 @@ export class TradingBot {
             tp_cents: newPos.tp_cents,
             sl_cents: newPos.sl_cents,
             entry_is_maker: true,
+          });
+          recordTrade({
+            mode: cfg.mode,
+            ticker,
+            side: entryDec.side,
+            contracts: filled,
+            price_cents: entryDec.entryPriceCents,
+            cost_usd: Math.round((filled * (entryDec.entryPriceCents / 100)) * 100) / 100,
+            order_id: orderId,
+            status: "FILLED",
+            strategy_mode: "weekend_overreaction",
+            reason: `[weekend_overreaction] ${entryDec.reason}`,
+            user_id: this.userId,
           });
           logEvent(
             "INFO",

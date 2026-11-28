@@ -3707,6 +3707,7 @@ app.post("/config", (req, res) => {
       winner_endgame_addons_enabled: reqFlag("winner_endgame_addons_enabled", current.winner_endgame_addons_enabled ?? 1),
       elastic_tp_enabled: reqFlag("elastic_tp_enabled", current.elastic_tp_enabled ?? 1),
       endgame_maker_snipe_enabled: reqFlag("endgame_maker_snipe_enabled", current.endgame_maker_snipe_enabled ?? 1),
+      weekend_auto_schedule: reqFlag("weekend_auto_schedule", current.weekend_auto_schedule ?? 0),
       ...(b.telegram_chat_id !== undefined ? { telegram_chat_id: String(b.telegram_chat_id || "").trim() } : {}),
       ...(b.clear_telegram_token === "1"
         ? { telegram_bot_token: "" }
@@ -4585,7 +4586,7 @@ app.get("/api/export/trades.csv", (req, res) => {
   const reqMode = String(req.query.mode || cfg.mode || "demo").trim().toLowerCase();
   const exportMode = reqMode === "live" || reqMode === "demo" ? reqMode : cfg.mode;
   const rows = getAllTradesForCsv(exportMode, 2000, user.id);
-  const cols = ["id", "created_at", "mode", "ticker", "side", "contracts", "price_cents", "cost_usd", "pnl_usd", "status", "reason", "client_order_id"];
+  const cols = ["id", "created_at", "mode", "strategy_mode", "ticker", "side", "contracts", "price_cents", "cost_usd", "pnl_usd", "status", "reason", "client_order_id"];
   const lines = [cols.join(",")];
   for (const r of rows) {
     lines.push(cols.map((c) => toCsvCell((r as any)[c])).join(","));
