@@ -2901,25 +2901,55 @@
 
     function renderCompoundPlannerUi(cp) {
       if (!cp) return;
+      const badgeEl = document.getElementById("cpGoalBadge");
       const tEl = document.getElementById("cpTodayTargetTxt");
       const lEl = document.getElementById("cpLocksTxt");
+      const sepEl = document.getElementById("cpRoadmapSep");
       const rEl = document.getElementById("cpRoadmapTxt");
       const bEl = document.getElementById("btnAutoScaleLocksQuick");
+      const goalUsd = Number(cp.daily_goal_final_usd || 0);
+      const targetBankroll = Number(cp.target_bankroll_usd || cp.target_bankroll_for_400_usd || 0);
+      const isAdmin = Boolean(cp.is_admin);
+      const hasExplicitGoal = Boolean(cp.has_explicit_profit_goal) || isAdmin;
+
+      if (badgeEl) {
+        if (hasExplicitGoal && goalUsd > 0) {
+          badgeEl.textContent = isAdmin && Math.round(goalUsd) === 400
+            ? tr("📈 Ruta $400/día", "📈 $400/day Path")
+            : `📈 ${tr("Meta", "Goal")} $${goalUsd.toFixed(0)}/${tr("día", "day")}`;
+        } else {
+          badgeEl.textContent = tr("📈 Plan Diario & Riesgo", "📈 Daily Plan & Risk");
+        }
+      }
       if (tEl) {
         const pnl = Number(cp.today_pnl_usd || 0);
         const sign = pnl >= 0 ? "+" : "";
         const pnlCls = pnl > 0 ? "text-emerald-300" : pnl < 0 ? "text-rose-300" : "text-slate-300";
-        tEl.innerHTML = `Meta Hoy (~${Number(cp.realistic_daily_target_pct || 7.3).toFixed(1)}%): <strong class="text-emerald-300">+$${Number(cp.today_compound_target_usd || 25).toFixed(2)}</strong> <span class="${pnlCls}">(${sign}$${pnl.toFixed(2)} · ${cp.today_progress_pct || 0}%)</span>`;
+        tEl.innerHTML = `${tr("Meta Hoy", "Today Goal")} (~${Number(cp.realistic_daily_target_pct || 7.3).toFixed(1)}%): <strong class="text-emerald-300">+$${Number(cp.today_compound_target_usd || 25).toFixed(2)}</strong> <span class="${pnlCls}">(${sign}$${pnl.toFixed(2)} · ${cp.today_progress_pct || 0}%)</span>`;
       }
       if (lEl && cp.locks) {
         const lk = cp.locks;
-        lEl.innerHTML = `Candados: <strong class="text-rose-300">-$${Number(lk.max_daily_loss_usd || 0).toFixed(0)}</strong> · <strong class="text-amber-200">+$${Number(lk.trailing_lock_activate_usd || 0).toFixed(0)} (${lk.trailing_lock_keep_pct}%)</strong> · <strong class="text-emerald-300">+$${Number(lk.max_daily_profit_usd || 0).toFixed(0)}</strong>`;
+        const maxProfLbl = Number(lk.max_daily_profit_usd || 0) > 0
+          ? `+$${Number(lk.max_daily_profit_usd).toFixed(0)}`
+          : tr("Libre", "Open");
+        lEl.innerHTML = `${tr("Candados", "Locks")}: <strong class="text-rose-300">-$${Number(lk.max_daily_loss_usd || 0).toFixed(0)}</strong> · <strong class="text-amber-200">+$${Number(lk.trailing_lock_activate_usd || 0).toFixed(0)} (${lk.trailing_lock_keep_pct}%)</strong> · <strong class="text-emerald-300">${maxProfLbl}</strong>`;
       }
       if (rEl) {
-        if (Number(cp.balance_usd || 0) >= Number(cp.target_bankroll_for_400_usd || 5500)) {
-          rEl.innerHTML = `<strong class="text-emerald-300">🏆 Banca en nivel $400/día ($${Number(cp.balance_usd).toFixed(0)})</strong>`;
+        if (!hasExplicitGoal) {
+          rEl.textContent = "";
+          rEl.classList.add("hidden");
+          if (sepEl) sepEl.classList.add("hidden");
         } else {
-          rEl.innerHTML = `A $400/día: <strong>~${cp.est_compound_days_to_400} ses.</strong> <span class="text-slate-400">(con +$2k: +$${Number(cp.with_2000_deposit_daily_usd || 0).toFixed(0)}/día · ~${cp.with_2000_deposit_days_to_400} ses.)</span>`;
+          rEl.classList.remove("hidden");
+          if (sepEl) sepEl.classList.remove("hidden");
+          const daysGoal = cp.est_compound_days_to_goal ?? cp.est_compound_days_to_400;
+          if (Number(cp.balance_usd || 0) >= targetBankroll && targetBankroll > 0) {
+            rEl.innerHTML = `<strong class="text-emerald-300">🏆 ${tr("Banca lista para", "Bankroll at")} +$${goalUsd.toFixed(0)}/${tr("día", "day")} ($${Number(cp.balance_usd).toFixed(0)})</strong>`;
+          } else if (isAdmin) {
+            rEl.innerHTML = `A $${goalUsd.toFixed(0)}/${tr("día", "day")}: <strong>~${daysGoal} ses.</strong> <span class="text-slate-400">(con +$2k: +$${Number(cp.with_2000_deposit_daily_usd || 0).toFixed(0)}/${tr("día", "day")} · ~${cp.with_2000_deposit_days_to_400} ses.)</span>`;
+          } else {
+            rEl.innerHTML = `${tr("A", "To")} +$${goalUsd.toFixed(0)}/${tr("día", "day")} ($${targetBankroll.toLocaleString("en-US")}): <strong>~${daysGoal} ses.</strong>`;
+          }
         }
       }
       if (bEl && cp.locks) {

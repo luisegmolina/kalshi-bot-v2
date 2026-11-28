@@ -473,15 +473,15 @@
             <div id="endgameRadarCards" class="hidden grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5 pt-1"></div>
           </div>
 
-          <!-- v2.168: PLANIFICADOR COMPUESTO RUMBO A $400/DÍA + CANDADOS AUTO-ESCALABLES + MOTORES ALPHA -->
+          <!-- v2.170: PLANIFICADOR DINÁMICO PERSONALIZADO POR USUARIO + CANDADOS AUTO-ESCALABLES + MOTORES ALPHA -->
           <div id="compoundPlannerStrip" class="rounded-xl bg-[#09111E] border border-emerald-500/30 px-4 py-2.5 flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 text-xs">
             <div class="flex flex-wrap items-center gap-2.5 min-w-0">
-              <span class="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 font-mono text-[10px] font-extrabold text-emerald-200 uppercase tracking-wider shrink-0">📈 Ruta $400/día</span>
-              <span id="cpTodayTargetTxt" class="font-mono text-[11px] text-slate-200 tabular-nums">Meta Hoy (~7.3%): <strong class="text-emerald-300">--</strong></span>
+              <span id="cpGoalBadge" class="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 font-mono text-[10px] font-extrabold text-emerald-200 uppercase tracking-wider shrink-0">{% if user.role == 'admin' and cfg.max_daily_profit_usd == 480 %}📈 Ruta $400/día{% elif cfg.max_daily_profit_usd and cfg.max_daily_profit_usd > 0 %}📈 Meta ${{ cfg.max_daily_profit_usd | round | int }}/día{% else %}📈 Plan Diario &amp; Riesgo{% endif %}</span>
+              <span id="cpTodayTargetTxt" class="font-mono text-[11px] text-slate-200 tabular-nums">Meta Hoy: <strong class="text-emerald-300">--</strong></span>
               <span class="text-slate-600 hidden sm:inline">|</span>
               <span id="cpLocksTxt" class="font-mono text-[11px] text-slate-300 tabular-nums">Candados Hoy: <strong class="text-amber-200">--</strong></span>
-              <span class="text-slate-600 hidden md:inline">|</span>
-              <span id="cpRoadmapTxt" class="font-mono text-[11px] text-sky-200 tabular-nums">Proyección a $5,500: <strong>--</strong></span>
+              <span id="cpRoadmapSep" class="text-slate-600 hidden md:inline">|</span>
+              <span id="cpRoadmapTxt" class="font-mono text-[11px] text-sky-200 tabular-nums">Proyección: <strong>--</strong></span>
             </div>
             <div class="flex flex-wrap items-center gap-1.5 shrink-0 font-mono text-[10px]">
               <span class="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/30 text-sky-200" title="Pre-Endgame 2:30 caza gangas 80–88¢ cuando ya hay ≥3.2× ATR de colchón">⚡ Ganga 2:30</span>
@@ -2120,11 +2120,11 @@
                   </div>
                 </div>
 
-                <!-- v2.168: Motores Alpha de Ganancia Real & Candados Auto-Escalables Rumbo a $400/día -->
+                <!-- v2.170: Motores Alpha de Ganancia Real & Candados Proporcionales por Saldo -->
                 <div class="col-span-2 sm:col-span-3 lg:col-span-6 pt-3 border-t border-white/[0.07]">
-                  <div class="text-xs font-bold text-amber-300 font-mono uppercase tracking-wider mb-2">🚀 Motores Alpha v2.168 &amp; Candados Proporcionales por Saldo (Rumbo a $400/día)</div>
+                  <div class="text-xs font-bold text-amber-300 font-mono uppercase tracking-wider mb-2">🚀 Motores Alpha v2.170 &amp; Candados Proporcionales por Saldo</div>
                   <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-                    <div title="Auto-escala Stop Día (4.5%), Candado Dinámico (+4.0%) y Meta Día (+8.7%) según tu saldo real actual para proteger cuentas de $350–$2,500 igual que $5,500">
+                    <div title="Auto-escala Stop Día (4.5%), Candado Dinámico (+4.0%) y Meta Día (+8.7%) proporcionalmente a tu saldo real actual en Kalshi">
                       <label class="block text-[11px] text-emerald-300 font-semibold mb-1">1. Candados % Saldo</label>
                       <select name="auto_scale_daily_locks" id="cfg_auto_scale_daily_locks" class="field">
                         <option value="1" {% if cfg.auto_scale_daily_locks == 1 %}selected{% endif %}>Activo (4.5% / 4.0% / 8.7%)</option>

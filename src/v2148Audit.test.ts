@@ -2498,11 +2498,39 @@ test("v2.168 Full Profit Suite: 5 Real-Money Leak Fixes + 3 Execution Upgrades +
   const planner = computeCompound400Planner({
     balanceUsd: 361.33,
     todayPnlUsd: 13.5,
+    isAdmin: true,
     cfg: ADMIN_PERSONAL_CONFIG_PRESET,
   });
-  assert.equal(planner.today_compound_target_usd, 26.27);
-  assert.ok(planner.with_2000_deposit_daily_usd > 170 && planner.with_2000_deposit_daily_usd < 175);
+  assert.equal(planner.is_admin, true);
+  assert.equal(planner.daily_goal_final_usd, 400);
+  assert.equal(planner.target_bankroll_usd, 5500);
+  assert.equal(planner.today_compound_target_usd, 25.94);
+  assert.ok(planner.with_2000_deposit_daily_usd > 168 && planner.with_2000_deposit_daily_usd < 175);
   assert.ok(planner.with_2000_deposit_days_to_400 < planner.est_compound_days_to_400);
+
+  // Regular non-admin SaaS users get THEIR own configured goal (no hardcoded $400/day or +$2k admin note!)
+  const user50Goal = computeCompound400Planner({
+    balanceUsd: 200,
+    todayPnlUsd: 6,
+    isAdmin: false,
+    cfg: { ...DEFAULT_CONFIG, max_daily_profit_usd: 50, max_daily_loss_usd: 20, order_size_pct: 4 },
+  });
+  assert.equal(user50Goal.is_admin, false);
+  assert.equal(user50Goal.has_explicit_profit_goal, true);
+  assert.equal(user50Goal.daily_goal_final_usd, 50);
+  assert.ok(user50Goal.target_bankroll_usd > 600 && user50Goal.target_bankroll_usd < 750);
+  assert.ok(!user50Goal.headline_es.includes("+$2k"));
+  assert.ok(!user50Goal.headline_es.includes("$400/día"));
+
+  const userOpenGoal = computeCompound400Planner({
+    balanceUsd: 150,
+    todayPnlUsd: 0,
+    isAdmin: false,
+    cfg: { ...DEFAULT_CONFIG, max_daily_profit_usd: 0, max_daily_loss_usd: 20, order_size_pct: 2 },
+  });
+  assert.equal(userOpenGoal.is_admin, false);
+  assert.equal(userOpenGoal.has_explicit_profit_goal, false);
+  assert.equal(userOpenGoal.daily_goal_final_usd, 30); // 1.5x of $20 max_daily_loss_usd!
 
   // --- LEAK #4: Smart Maker 1.5s Expected Edge Credit on 2–4¢ Mid-Round Spreads ---
   const smCredit3c = computeSmartMakerEdgeCreditCents({

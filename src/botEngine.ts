@@ -2258,9 +2258,11 @@ export class TradingBot {
   getCompoundPlannerSnapshot(cfgInput?: BotConfig): Compound400PlannerSnapshot {
     const cfg = cfgInput || getConfig(this.userId);
     const todayPnl = getTodayRealizedPnl(cfg.mode, this.userId);
+    const u = getUserById(this.userId);
     return computeCompound400Planner({
       balanceUsd: this.lastBalance,
       todayPnlUsd: todayPnl,
+      isAdmin: u?.role === "admin",
       cfg,
     });
   }

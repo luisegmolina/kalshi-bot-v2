@@ -198,14 +198,18 @@ export function resolveEffectiveDailyRiskLocks(
 }
 
 export interface Compound400PlannerSnapshot {
+  is_admin: boolean;
+  has_explicit_profit_goal: boolean;
   balance_usd: number;
   today_pnl_usd: number;
   daily_goal_final_usd: number;
+  target_bankroll_usd: number;
   target_bankroll_for_400_usd: number;
   realistic_daily_target_pct: number;
   today_compound_target_usd: number;
   today_progress_pct: number;
   bankroll_progress_pct: number;
+  est_compound_days_to_goal: number;
   est_compound_days_to_400: number;
   with_2000_deposit_balance_usd: number;
   with_2000_deposit_daily_usd: number;
@@ -215,13 +219,17 @@ export interface Compound400PlannerSnapshot {
 }
 
 /**
- * v2.168 Alpha Engine #4: Live Compounding Roadmap to +$400 USD/day.
- * Keeps daily expectations realistic relative to current live bankroll (~7.27% target on winning sessions,
- * ~5.5% conservative compound average across all sessions) so the bot compounds steadily to $5,500 without over-leveraging.
+ * v2.170 Dynamic Multi-Tenant Compounding & Daily Risk Planner:
+ * Adapts to EACH user's own configured parameters (`max_daily_profit_usd`, `max_daily_loss_usd`, `order_size_pct`)
+ * rather than assuming every user wants $400/day:
+ *   - Admin on `config personal` (`max_daily_profit_usd = 480`): targets $400/day ($5,500 bankroll) + shows +$2k simulation.
+ *   - Any user with custom `max_daily_profit_usd > 0` (e.g. $50/day or $100/day): computes required bankroll & sessions for THEIR goal!
+ *   - Any user with `max_daily_profit_usd = 0` (open goal): derives a proportional goal from their `max_daily_loss_usd` (1.5x R:R).
  */
 export function computeCompound400Planner(params: {
   balanceUsd: number | null | undefined;
   todayPnlUsd: number;
+  isAdmin?: boolean;
   cfg: {
     auto_scale_daily_locks?: number | boolean | null;
     max_daily_loss_usd?: number | null;
@@ -229,27 +237,55 @@ export function computeCompound400Planner(params: {
     trailing_lock_activate_usd?: number | null;
     trailing_lock_keep_pct?: number | null;
     max_daily_profit_usd?: number | null;
+    order_size_pct?: number | null;
   };
 }): Compound400PlannerSnapshot {
+  const isAdmin = Boolean(params.isAdmin);
   const bal =
     params.balanceUsd !== null && params.balanceUsd !== undefined && Number.isFinite(params.balanceUsd) && params.balanceUsd > 0
       ? Number(params.balanceUsd.toFixed(2))
       : 0;
   const todayPnl = Number((Number(params.todayPnlUsd) || 0).toFixed(2));
-  const targetBankroll = 5500;
-  const finalDailyGoal = 400;
-  const dailyPct = 7.27;
-  const compoundAvgRate = 0.055; // 5.5%/day net realistic average across winning + flat sessions
+  const rawCfgProfit = Math.max(0, Number(params.cfg.max_daily_profit_usd ?? 0));
+  const rawCfgLoss = Math.max(0, Number(params.cfg.max_daily_loss_usd ?? 20));
+  const hasExplicitGoal = rawCfgProfit > 0;
 
-  const todayTarget = bal > 0 ? Number(Math.max(15, (bal * dailyPct) / 100).toFixed(2)) : 25;
+  // Scale expected healthy daily return rate gently with user's configured order_size_pct (default ~3.9–4% -> ~7.27%/day)
+  const sizePct = Math.max(1, Math.min(10, Number(params.cfg.order_size_pct ?? 4)));
+  const dailyPct = Number(Math.max(3.5, Math.min(11.0, (sizePct / 3.95) * 7.27)).toFixed(2));
+  const compoundAvgRate = Math.max(0.025, Number(((dailyPct * 0.756) / 100).toFixed(4))); // ~5.5% conservative compound avg when dailyPct=7.27%
+
+  let finalDailyGoal: number;
+  if (isAdmin && Math.round(rawCfgProfit) === 480) {
+    finalDailyGoal = 400;
+  } else if (rawCfgProfit > 0) {
+    finalDailyGoal = Number(rawCfgProfit.toFixed(2));
+  } else if (rawCfgLoss > 0) {
+    finalDailyGoal = Number(Math.max(15, rawCfgLoss * 1.5).toFixed(2));
+  } else {
+    finalDailyGoal = bal > 0 ? Number(Math.max(15, (bal * dailyPct) / 100).toFixed(2)) : 30;
+  }
+
+  const targetBankroll =
+    finalDailyGoal === 400 && Math.abs(dailyPct - 7.27) < 0.25
+      ? 5500
+      : Math.max(100, Math.round(finalDailyGoal / (dailyPct / 100)));
+
+  const rawTodayTarget = bal > 0 ? (bal * dailyPct) / 100 : Math.min(finalDailyGoal, 25);
+  const todayTarget = Number(
+    Math.max(
+      hasExplicitGoal ? Math.min(finalDailyGoal, 10) : 10,
+      hasExplicitGoal && bal >= targetBankroll ? finalDailyGoal : rawTodayTarget
+    ).toFixed(2)
+  );
   const todayProg = Math.max(0, Math.min(100, Math.round((todayPnl / Math.max(1, todayTarget)) * 100)));
-  const bankrollProg = Math.max(0, Math.min(100, Number(((bal / targetBankroll) * 100).toFixed(1))));
+  const bankrollProg = Math.max(0, Math.min(100, Number(((bal / Math.max(1, targetBankroll)) * 100).toFixed(1))));
 
   const estDays =
     bal >= targetBankroll
       ? 0
       : bal > 0
-      ? Math.max(1, Math.ceil(Math.log(targetBankroll / Math.max(50, bal)) / Math.log(1 + compoundAvgRate)))
+      ? Math.max(1, Math.ceil(Math.log(targetBankroll / Math.max(25, bal)) / Math.log(1 + compoundAvgRate)))
       : 60;
 
   const plus2kBal = Number((bal + 2000).toFixed(2));
@@ -257,24 +293,29 @@ export function computeCompound400Planner(params: {
   const plus2kDays =
     plus2kBal >= targetBankroll
       ? 0
-      : Math.max(1, Math.ceil(Math.log(targetBankroll / Math.max(50, plus2kBal)) / Math.log(1 + compoundAvgRate)));
+      : Math.max(1, Math.ceil(Math.log(targetBankroll / Math.max(25, plus2kBal)) / Math.log(1 + compoundAvgRate)));
 
   const locks = resolveEffectiveDailyRiskLocks(params.cfg, bal > 0 ? bal : null);
   const pnlSign = todayPnl >= 0 ? "+" : "";
+  const admin2kNote = isAdmin ? ` (con +$2k: ~$${plus2kDaily.toFixed(0)}/día y ~${plus2kDays} sesiones)` : "";
   const headlineEs =
     bal >= targetBankroll
-      ? `🏆 Banca en nivel meta ($${bal.toFixed(0)}/$${targetBankroll}): objetivo diario activo +$${todayTarget.toFixed(0)} USD (${pnlSign}$${todayPnl.toFixed(2)} hoy).`
-      : `📈 Meta Compuesta Hoy: +$${todayTarget.toFixed(2)} (${pnlSign}$${todayPnl.toFixed(2)} · ${todayProg}%) | Rumbo a $400/día ($5,500): ~${estDays} sesiones (con +$2k: ~$${plus2kDaily.toFixed(0)}/día y ~${plus2kDays} sesiones).`;
+      ? `🏆 Banca lista para meta +$${finalDailyGoal.toFixed(0)}/día ($${bal.toFixed(0)}/$${targetBankroll}): hoy ${pnlSign}$${todayPnl.toFixed(2)}.`
+      : `📈 Meta Hoy: +$${todayTarget.toFixed(2)} (${pnlSign}$${todayPnl.toFixed(2)} · ${todayProg}%) | Rumbo a +$${finalDailyGoal.toFixed(0)}/día ($${targetBankroll}): ~${estDays} sesiones${admin2kNote}.`;
 
   return {
+    is_admin: isAdmin,
+    has_explicit_profit_goal: hasExplicitGoal,
     balance_usd: bal,
     today_pnl_usd: todayPnl,
     daily_goal_final_usd: finalDailyGoal,
+    target_bankroll_usd: targetBankroll,
     target_bankroll_for_400_usd: targetBankroll,
     realistic_daily_target_pct: dailyPct,
     today_compound_target_usd: todayTarget,
     today_progress_pct: todayProg,
     bankroll_progress_pct: bankrollProg,
+    est_compound_days_to_goal: estDays,
     est_compound_days_to_400: estDays,
     with_2000_deposit_balance_usd: plus2kBal,
     with_2000_deposit_daily_usd: plus2kDaily,
