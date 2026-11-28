@@ -181,6 +181,7 @@ export function evaluateThetaCliffExit(params: {
   isEndgame: boolean;
   isRunner100c: boolean;
   isProtectedManual: boolean;
+  isBasisProne?: boolean;
   minutesLeft: number;
   entryCents: number;
   currentBid: number;
@@ -201,6 +202,7 @@ export function evaluateThetaCliffExit(params: {
     params.isEndgame ||
     params.isRunner100c ||
     params.isProtectedManual ||
+    params.isBasisProne ||
     !params.hasFreshSpot
   ) {
     return reset;

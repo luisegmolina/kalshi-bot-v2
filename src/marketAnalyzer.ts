@@ -494,6 +494,7 @@ export async function fetchCandles1m(seriesTicker: string, limit = 45): Promise<
     if (existing) return existing;
 
     const job = (async (): Promise<[string, Candle[]]> => {
+      let staleCbCandles: Candle[] | null = null;
       try {
         if (coinbasePair) {
           const cbRaw = await fetchJsonWithTimeout(
@@ -510,8 +511,22 @@ export async function fetchCandles1m(seriesTicker: string, limit = 45): Promise<
               close: Number(c[4]),
               volume: Math.max(Number(c[5] || 0), 1e-6),
             }));
-            setBoundedMap(CANDLE_CACHE, cacheKey, { ts: Date.now(), data: [asset, candles] }, 75);
-            return [asset, candles];
+            const nowSecCb = Math.floor(Date.now() / 1000);
+            const latestCbTs = Number(candles[candles.length - 1]?.ts || 0);
+            const oldestCbTs = Number(candles[0]?.ts || 0);
+            const maxSpanSec = Math.max(2400, candles.length * 95);
+            // Coinbase skips zero-volume 1m bars on quiet weekend/holiday nights (lagging 240s–330s);
+            // only use Coinbase directly when the latest 1m bar is fresh (<= 125s) and continuous,
+            // otherwise fall through immediately to continuous 24/7 feeds (Binance / Hyperliquid / Kraken).
+            if (
+              latestCbTs > 1_000_000_000 &&
+              nowSecCb - latestCbTs <= 125 &&
+              (candles.length < 15 || latestCbTs - oldestCbTs <= maxSpanSec)
+            ) {
+              setBoundedMap(CANDLE_CACHE, cacheKey, { ts: Date.now(), data: [asset, candles] }, 75);
+              return [asset, candles];
+            }
+            staleCbCandles = candles;
           }
         }
 
@@ -557,6 +572,11 @@ export async function fetchCandles1m(seriesTicker: string, limit = 45): Promise<
             setBoundedMap(CANDLE_CACHE, cacheKey, { ts: Date.now(), data: [asset, candles] }, 75);
             return [asset, candles];
           }
+        }
+
+        if (staleCbCandles && staleCbCandles.length >= 20) {
+          setBoundedMap(CANDLE_CACHE, cacheKey, { ts: Date.now(), data: [asset, staleCbCandles] }, 75);
+          return [asset, staleCbCandles];
         }
 
         if (cached && Date.now() - cached.ts < 60_000) {
@@ -896,6 +916,25 @@ export function isBasisProneCategory(category: string): boolean {
 /**
  * Scale-aware market regime classifier shared across live bot analysis and AI/Copilot endpoints.
  */
+export function resolveEffectiveMinAtrPct(params: {
+  seriesTicker: string;
+  configuredMinAtrPct: number;
+  atrScale: number;
+  spreadCents: number;
+}): number {
+  const scale = Math.max(0.05, Number(params.atrScale || 1.0));
+  const base = Math.max(0, Number(params.configuredMinAtrPct ?? 0.04)) * scale;
+  const sUp = String(params.seriesTicker || "").trim().toUpperCase();
+  // On ultra-deep 24/7 benchmarks (BTC & ETH) when live book spread is razor-tight (1–2¢),
+  // relax the dead-market ATR floor to 0.024% (BTC) / 0.028% (ETH) so quiet evening/weekend
+  // sessions remain operable while preserving +EV, Strike-Shield (>=0.35x ATR), and Confluence.
+  if ((sUp === "KXBTC15M" || sUp === "KXETH15M") && params.spreadCents >= 0 && params.spreadCents <= 2) {
+    const quietFloor = sUp === "KXBTC15M" ? 0.024 : 0.028;
+    return Math.min(base, quietFloor);
+  }
+  return base;
+}
+
 export function classifyMarketRegime(params: {
   ema5: number;
   ema15: number;
@@ -1049,7 +1088,12 @@ export async function analyzeMarket(params: {
     noBid: no_bid,
   });
   const baseMinAtr = Number(cfg.min_atr_pct ?? 0.04);
-  const effMinAtr = baseMinAtr * atrScale;
+  const effMinAtr = resolveEffectiveMinAtrPct({
+    seriesTicker: seriesInfo.ticker,
+    configuredMinAtrPct: baseMinAtr,
+    atrScale,
+    spreadCents,
+  });
   const rawMaxAtr = Number(cfg.max_atr_pct ?? 0.35);
   const effMaxAtr = rawMaxAtr > 0 ? rawMaxAtr * Math.max(atrScale, 0.5) : 0;
 
@@ -1058,7 +1102,7 @@ export async function analyzeMarket(params: {
     ema15,
     chg15mPct: chg15m,
     atrPct,
-    minAtrPct: baseMinAtr,
+    minAtrPct: effMinAtr / Math.max(0.05, atrScale),
     atrScale,
   });
 

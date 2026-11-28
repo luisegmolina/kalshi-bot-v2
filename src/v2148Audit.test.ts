@@ -31,6 +31,7 @@ import {
   evaluateEarlyOpeningGuard,
   evaluateEndgameBlockHarvest,
   isEndgameEliteSeries,
+  resolveEffectiveMinAtrPct,
 } from "./marketAnalyzer.js";
 import {
   computeOrderbookImbalance,
@@ -2949,6 +2950,105 @@ test("v2.168 Full Profit Suite: 5 Real-Money Leak Fixes + 3 Execution Upgrades +
   assert.equal(botSnipe.openPositions["KXBTC15M-26NOV271945-45"]?.entry_cents, 90);
   assert.equal(botSnipe.openPositions["KXBTC15M-26NOV271945-45"]?.entry_is_maker, true);
 });
+
+test("v2.171: Weekend/Holiday safeguards — closed CME delayed feed guard (#5023 WTI), late manual Endgame hold, & tight-spread BTC/ETH ATR floor", async () => {
+  const { evaluateThetaCliffExit } = await import("./quantBoosters.js");
+
+  // 1) Adaptive ATR floor on 1–2¢ spread BTC/ETH vs wide spread or altcoins
+  assert.equal(
+    resolveEffectiveMinAtrPct({ seriesTicker: "KXBTC15M", configuredMinAtrPct: 0.045, atrScale: 1.0, spreadCents: 1 }),
+    0.024
+  );
+  assert.equal(
+    resolveEffectiveMinAtrPct({ seriesTicker: "KXETH15M", configuredMinAtrPct: 0.045, atrScale: 1.0, spreadCents: 2 }),
+    0.028
+  );
+  assert.equal(
+    resolveEffectiveMinAtrPct({ seriesTicker: "KXBTC15M", configuredMinAtrPct: 0.045, atrScale: 1.0, spreadCents: 4 }),
+    0.045,
+    "Wide spread (>=3¢) keeps full min_atr_pct guard"
+  );
+  assert.equal(
+    resolveEffectiveMinAtrPct({ seriesTicker: "KXNEAR15M", configuredMinAtrPct: 0.055, atrScale: 1.0, spreadCents: 1 }),
+    0.055,
+    "Altcoins NEVER relax min_atr_pct"
+  );
+
+  // 2) #5023 Fix: Closed/delayed CME feed (`hasDelayedBars: true` or `isBasisProne: true`) MUST NOT trigger Theta Stop!
+  const shieldDelayed = evaluateStrikeShieldDecision({
+    pos: { side: "yes", external: true, entry_cents: 82, sl_cents: 18 },
+    trigger: null,
+    cfg: { manual_pos_sl_mode: "target_break", strike_shield_enabled: 1 },
+    spotCtx: {
+      ticker: "KXWTI15M-26NOV272045-45",
+      spotPrice: 83.08,
+      targetPrice: 83.4,
+      yesIsAbove: true,
+      atrPct: 0.11,
+      atrScale: 0.45,
+      isBasisProne: true,
+      hasDelayedBars: true,
+      updatedMs: Date.now(),
+    },
+    minutesLeft: 2.0,
+    currentBid: 69,
+    ticker: "KXWTI15M-26NOV272045-45",
+    slCents: 18,
+    requireVerifiedTargetLoss: true,
+  });
+  assert.equal(shieldDelayed.hasFreshSpot, false, "Frozen/closed CME bars MUST mark hasFreshSpot = false");
+
+  const thetaBasisBlocked = evaluateThetaCliffExit({
+    enabled: true,
+    isEndgame: false,
+    isRunner100c: false,
+    isProtectedManual: false,
+    isBasisProne: true,
+    minutesLeft: 2.0,
+    entryCents: 82,
+    currentBid: 69,
+    slCents: 18,
+    hasFreshSpot: true,
+    cushionAtr: -3.41,
+    side: "yes",
+    prevThetaTicks: 2,
+    firstThetaSeenMs: Date.now() - 2500,
+  });
+  assert.equal(thetaBasisBlocked.triggerTheta, false, "Basis-prone commodities/indices MUST NEVER fire Theta Cliff Stop");
+
+  // 3) Manual late-round buy (>=78¢ with <=3.5m left) marks `is_endgame = true` (rides to 100¢ without 95¢ TP or Theta Stop)
+  const uidWti = 9971;
+  const botWti = new TradingBot(uidWti);
+  const wtiTk = "KXWTI15M-26NOV272045-45";
+  (botWti as any).activeMarketsBySeries.set("KXWTI15M", {
+    market: { ticker: wtiTk },
+    closeMs: Date.now() + 2.6 * 60_000,
+    fetchedMs: Date.now(),
+  });
+  botWti.openPositions[wtiTk] = {
+    side: "yes",
+    entry_cents: 82,
+    contracts: 2,
+    external: true,
+  };
+  let restingTpPlaced = 0;
+  const mockWtiClient: any = {
+    getLiveOrderbookSummaryFast: async () => ({
+      summary: { yes_bid: 69, yes_ask: 72, no_bid: 28, no_ask: 31, yes_levels: [[69, 10]], no_levels: [[28, 10]] },
+      source: "ws",
+    }),
+    placeRestingSellOrder: async () => {
+      restingTpPlaced++;
+      return { order_id: "tp-should-not-place", latency_ms: 4 };
+    },
+    getPositionCount: async () => 2,
+  };
+  const cfgWti: any = { ...DEFAULT_CONFIG, user_id: uidWti, mode: "demo", tp_cents: 15, sl_cents: 18 };
+  await (botWti as any).manageSavedPositions(mockWtiClient, cfgWti, wtiTk, 69, 28, { positionsJustSynced: true });
+  assert.equal(restingTpPlaced, 0, "Late manual 82¢ buy inside <=3.5m MUST NOT cap upside with 95¢ TP");
+  assert.equal(botWti.openPositions[wtiTk]?.is_endgame, true, "Late manual >=78¢ buy inside <=3.5m rides to 100¢ Endgame");
+});
+
 
 
 

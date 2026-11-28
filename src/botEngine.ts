@@ -268,6 +268,7 @@ export interface SpotStrikeContext {
   atrPct: number;
   atrScale: number;
   isBasisProne?: boolean;
+  hasDelayedBars?: boolean;
   updatedMs: number;
 }
 
@@ -312,6 +313,7 @@ export function evaluateStrikeShieldDecision(params: {
   const tickerMatches = !ticker || !spotCtx?.ticker || spotCtx.ticker === ticker;
   const hasFreshSpot =
     Boolean(spotCtx) &&
+    !spotCtx?.hasDelayedBars &&
     tickerMatches &&
     spotCtx!.spotPrice > 0 &&
     spotCtx!.targetPrice != null &&
@@ -3579,12 +3581,20 @@ export class TradingBot {
         const tpCfgExt = Math.max(0, Math.trunc(extPos.tp_cents ?? cfg.tp_cents ?? 0));
         const entryExt = Math.trunc(extPos.entry_cents || 0);
         const sideBidExt = extPos.side === "yes" ? yesBid : noBid;
+        const sKeyExt = seriesFromMarketTicker(positionTicker);
+        const cEntryExt = sKeyExt ? this.activeMarketsBySeries.get(sKeyExt) : undefined;
+        const mLeftExt =
+          positionTicker === currentTicker && this.lastMarketData?.minutes_left != null
+            ? Number(this.lastMarketData.minutes_left)
+            : cEntryExt && cEntryExt.closeMs > Date.now()
+            ? (cEntryExt.closeMs - Date.now()) / 60_000
+            : 10.0;
         const totalIntExt =
           extPos._exact_contracts !== undefined && Number.isFinite(extPos._exact_contracts) && extPos._exact_contracts >= 1
             ? Math.floor(extPos._exact_contracts + 1e-6)
             : Math.trunc(extPos.contracts || 0);
-        if (entryExt >= 86) {
-          // Manual late-round Endgame buy (86c..98c): ride to 100c settlement ($0 exit fee)!
+        if (entryExt >= 86 || (entryExt >= 78 && mLeftExt <= 3.5)) {
+          // Manual late-round Endgame / Pre-Endgame buy (e.g. 78c..98c in final <=3.5m, or >=86c anytime): ride to 100c ($0 exit fee)!
           extPos.is_endgame = true;
           extPos.tp_cents = 0;
           savePosition(cfg.mode, positionTicker, extPos.side, entryExt, extPos.contracts, {
@@ -5768,15 +5778,18 @@ export class TradingBot {
       const atrScale = sInfo.atrScale || 1.0;
       const [spotPx] = await fetchCompositeSpotForSeries(sKey, { forceFresh: forceFreshSpot });
       let resolvedSpot = spotPx && spotPx > 0 ? spotPx : 0;
-      let resolvedAtr =
-        this.spotContextByTicker.get(tk)?.atrPct ||
-        this.spotContextBySeries.get(sKey)?.atrPct ||
-        0;
+      const prevCtx = this.spotContextByTicker.get(tk) || this.spotContextBySeries.get(sKey);
+      let resolvedAtr = prevCtx?.atrPct || 0;
+      let hasDelayedBars = Boolean(prevCtx?.hasDelayedBars);
 
-      if (resolvedSpot <= 0 || resolvedAtr <= 0) {
+      // Always verify 1m bar freshness on non-24/7 categories (CME Commodities/FX/Indices/Rates) so closed/holiday
+      // frozen Yahoo quotes (e.g. Black Friday CL=F #5023) are NEVER treated as live real-time Spot!
+      if (sInfo.category !== "crypto" || resolvedSpot <= 0 || resolvedAtr <= 0) {
         try {
           const [, candles] = await fetchCandles1m(sKey, 30);
           if (candles.length > 0) {
+            const lastBarTs = Number(candles[candles.length - 1]?.ts || 0);
+            hasDelayedBars = lastBarTs > 1_000_000_000 && Math.floor(Date.now() / 1000) - lastBarTs > 240;
             if (resolvedSpot <= 0) resolvedSpot = candles[candles.length - 1].close;
             if (resolvedAtr <= 0) resolvedAtr = atrPctCalc(candles, 14);
           }
@@ -5793,6 +5806,7 @@ export class TradingBot {
           yesIsAbove: targetInfo.yesIsAbove,
           atrPct: resolvedAtr > 0 ? resolvedAtr : Number((0.08 * atrScale).toFixed(4)),
           atrScale,
+          hasDelayedBars,
           updatedMs: Date.now(),
         };
         this.setSpotContext(sKey, tk, ctx);
@@ -6190,11 +6204,16 @@ export class TradingBot {
         ticker === this.lastMarketData?.ticker && this.lastAnalysis?.chg_3m_pct != null
           ? Number(this.lastAnalysis.chg_3m_pct)
           : null;
+      const isBasisSeriesTheta = Boolean(
+        spotCtxForShield?.isBasisProne ||
+          (seriesKeyForShield && isBasisProneCategory(getKalshi15mSeriesInfo(seriesKeyForShield).category))
+      );
       const thetaEval = evaluateThetaCliffExit({
         enabled: Number(cfg.theta_cliff_stop_enabled ?? 1) !== 0,
         isEndgame: Boolean(pos.is_endgame),
         isRunner100c: false,
         isProtectedManual,
+        isBasisProne: isBasisSeriesTheta,
         minutesLeft: mLeftCur,
         entryCents: entry,
         currentBid,
