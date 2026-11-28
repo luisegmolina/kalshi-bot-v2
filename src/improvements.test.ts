@@ -150,7 +150,7 @@ test("Kalshi V2 WebSocket: L2 orderbook_snapshot + orderbook_delta reducer & cli
   assert.deepEqual(unmasked, payload);
 });
 
-test("Analytics Empirical Calibration: Brier Score ranking & reliability buckets across 5 models", () => {
+test("Analytics Empirical Calibration: unique-round samples, bootstrap intervals and reliability buckets", () => {
   const entries: TradeRecord[] = [
     {
       id: 1,
@@ -199,6 +199,21 @@ test("Analytics Empirical Calibration: Brier Score ranking & reliability buckets
       },
     },
   ];
+  entries.push({
+    ...entries[0],
+    id: 3,
+    created_at: "2026-11-24T10:01:00Z",
+    reason: "Repeat entry in same round",
+    client_order_id: "c3",
+    predicted_prob_yes: 0.01,
+    model_probs: {
+      ensemble: 0.01,
+      student_t_jumps: 0.01,
+      parkinson_drift: 0.01,
+      mean_reversion_ou: 0.01,
+      gbm_classic: 0.01,
+    },
+  });
 
   const closed: TradeRecord[] = [
     {
@@ -235,12 +250,15 @@ test("Analytics Empirical Calibration: Brier Score ranking & reliability buckets
 
   const cal = computeEmpiricalCalibration(entries, closed);
   assert.equal(cal.total_samples, 2);
-  // student_t_jumps predicted 0.88 for YES=1 and 0.12 for YES=0 => Brier = 0.0144 (lowest!)
-  assert.equal(cal.best_model, "student_t_jumps");
+  // The repeated BTC entry is not an independent round and must not affect calibration.
+  // student_t_jumps predicted 0.88 for YES=1 and 0.12 for YES=0 => Brier = 0.0144.
+  assert.equal(cal.best_model, null);
   const topRow = cal.models[0];
   assert.equal(topRow.model, "student_t_jumps");
   assert.equal(topRow.accuracy_pct, 100);
   assert.ok(topRow.brier_score !== null && topRow.brier_score < 0.02);
+  assert.equal(topRow.brier_ci_low, 0.0144);
+  assert.equal(topRow.brier_ci_high, 0.0144);
 
   // Buckets: 0-35% has 1 sample (0% actual YES), 65-100% has 1 sample (100% actual YES)
   const bLow = cal.buckets.find((b) => b.bucket === "0–35%");
@@ -249,6 +267,63 @@ test("Analytics Empirical Calibration: Brier Score ranking & reliability buckets
   assert.equal(bLow?.actual_win_pct, 0);
   assert.equal(bHigh?.count, 1);
   assert.equal(bHigh?.actual_win_pct, 100);
+});
+
+test("Analytics Empirical Calibration reports descriptive intervals without selecting a winner", () => {
+  const entries: TradeRecord[] = [];
+  const closed: TradeRecord[] = [];
+  for (let i = 0; i < 40; i++) {
+    const ticker = `KXBTC15M-BOOT-${i}`;
+    const yesWon = i % 2 === 0;
+    const studentProb = yesWon ? 0.9 : 0.1;
+    entries.push({
+      id: i + 1,
+      user_id: 1,
+      created_at: new Date(Date.UTC(2026, 10, 24, 10, i)).toISOString(),
+      mode: "demo",
+      ticker,
+      side: "YES",
+      contracts: 1,
+      price_cents: 50,
+      cost_usd: 0.5,
+      status: "executed",
+      reason: "Bootstrap calibration case",
+      client_order_id: `boot-entry-${i}`,
+      pnl_usd: 0,
+      predicted_prob_yes: studentProb,
+      model_probs: {
+        ensemble: 0.5,
+        student_t_jumps: studentProb,
+        parkinson_drift: 0.5,
+        mean_reversion_ou: 0.5,
+        gbm_classic: 0.5,
+      },
+    });
+    closed.push({
+      id: 1000 + i,
+      user_id: 1,
+      created_at: new Date(Date.UTC(2026, 10, 24, 11, i)).toISOString(),
+      mode: "demo",
+      ticker,
+      side: yesWon ? "YES (SETTLE WIN)" : "NO (SETTLE WIN)",
+      contracts: 1,
+      price_cents: 100,
+      cost_usd: 0,
+      status: "settled",
+      reason: "Bootstrap calibration outcome",
+      client_order_id: `boot-close-${i}`,
+      pnl_usd: 0,
+    });
+  }
+
+  const cal = computeEmpiricalCalibration(entries, closed);
+  assert.equal(cal.total_samples, 40);
+  assert.equal(cal.best_model, null);
+  assert.equal(cal.models[0].brier_score, 0.01);
+  assert.ok(cal.models[0].brier_ci_low !== null);
+  assert.ok(cal.models[0].brier_ci_high !== null);
+  assert.ok(cal.models[0].brier_ci_low! <= cal.models[0].brier_score!);
+  assert.ok(cal.models[0].brier_ci_high! >= cal.models[0].brier_score!);
 });
 
 test("KalshiWsStream reassembles fragmented RFC 6455 frames and enforces 2MB fragBytes safety cap", () => {

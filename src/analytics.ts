@@ -15,6 +15,8 @@ export interface ModelCalibrationRow {
   label: string;
   samples: number;
   brier_score: number | null;
+  brier_ci_low: number | null;
+  brier_ci_high: number | null;
   accuracy_pct: number | null;
   avg_confidence_pct: number | null;
 }
@@ -401,6 +403,39 @@ const CALIB_MODEL_DEFS: ReadonlyArray<{ key: string; label: string }> = [
   { key: "gbm_classic", label: "GBM Black-Scholes" },
 ];
 
+const CALIBRATION_BOOTSTRAP_REPLICATES = 1000;
+
+function bootstrapMeanInterval(values: number[], seedKey: string): [number, number] | null {
+  if (values.length < 2) return null;
+
+  let seed = 2166136261;
+  for (const char of seedKey) {
+    seed = Math.imul(seed ^ char.charCodeAt(0), 16777619);
+  }
+  for (const value of values) {
+    seed = Math.imul(seed ^ Math.round(value * 1_000_000), 16777619);
+  }
+  if (seed === 0) seed = 0x9e3779b9;
+
+  const samples = new Array<number>(CALIBRATION_BOOTSTRAP_REPLICATES);
+  for (let replicate = 0; replicate < samples.length; replicate++) {
+    let sum = 0;
+    for (let i = 0; i < values.length; i++) {
+      seed ^= seed << 13;
+      seed ^= seed >>> 17;
+      seed ^= seed << 5;
+      const index = Math.floor(((seed >>> 0) / 0x1_0000_0000) * values.length);
+      sum += values[index];
+    }
+    samples[replicate] = sum / values.length;
+  }
+
+  samples.sort((a, b) => a - b);
+  const lowIndex = Math.floor((samples.length - 1) * 0.025);
+  const highIndex = Math.ceil((samples.length - 1) * 0.975);
+  return [Number(samples[lowIndex].toFixed(4)), Number(samples[highIndex].toFixed(4))];
+}
+
 export function computeEmpiricalCalibration(
   entryRows: TradeRecord[],
   closedRows: TradeRecord[]
@@ -412,9 +447,12 @@ export function computeEmpiricalCalibration(
     closedByTicker.set(cr.ticker, arr);
   }
 
-  const stats: Record<string, { n: number; brierSum: number; correct: number; confSum: number }> = {};
+  const stats: Record<
+    string,
+    { n: number; brierSum: number; correct: number; confSum: number; losses: number[] }
+  > = {};
   for (const m of CALIB_MODEL_DEFS) {
-    stats[m.key] = { n: 0, brierSum: 0, correct: 0, confSum: 0 };
+    stats[m.key] = { n: 0, brierSum: 0, correct: 0, confSum: 0, losses: [] };
   }
 
   const bucketDefs = [
@@ -425,19 +463,22 @@ export function computeEmpiricalCalibration(
   ];
 
   let totalSamples = 0;
-  const seenEntryTickers = new Set<string>();
+  const seenTickers = new Set<string>();
+  const sortedEntries = [...entryRows].sort((a, b) => {
+    const aTime = Date.parse(a.created_at);
+    const bTime = Date.parse(b.created_at);
+    const safeATime = Number.isFinite(aTime) ? aTime : Number.MAX_SAFE_INTEGER;
+    const safeBTime = Number.isFinite(bTime) ? bTime : Number.MAX_SAFE_INTEGER;
+    return safeATime - safeBTime || Number(a.id) - Number(b.id);
+  });
 
-  for (const er of entryRows) {
+  for (const er of sortedEntries) {
+    if (seenTickers.has(er.ticker)) continue;
     if (!er.model_probs && er.predicted_prob_yes === undefined) continue;
-    const dedupKey = `${er.ticker}::${er.id}`;
-    if (seenEntryTickers.has(dedupKey)) continue;
     const closedList = closedByTicker.get(er.ticker);
     if (!closedList || !closedList.length) continue;
     const outcomeYes = inferActualYesOutcome(closedList);
     if (outcomeYes === null) continue;
-
-    seenEntryTickers.add(dedupKey);
-    totalSamples++;
 
     const primaryP =
       er.predicted_prob_yes !== undefined
@@ -445,6 +486,21 @@ export function computeEmpiricalCalibration(
         : er.model_probs?.ensemble !== undefined
           ? Number(er.model_probs.ensemble)
           : null;
+
+    const modelPredictions: Record<string, number> = {};
+    for (const m of CALIB_MODEL_DEFS) {
+      const raw = er.model_probs?.[m.key];
+      const pVal = raw !== undefined && Number.isFinite(Number(raw))
+        ? Number(raw)
+        : m.key === "ensemble" && primaryP !== null && Number.isFinite(primaryP)
+          ? primaryP
+          : null;
+      if (pVal !== null) modelPredictions[m.key] = Math.max(0.01, Math.min(0.99, pVal));
+    }
+    if (Object.keys(modelPredictions).length === 0) continue;
+
+    seenTickers.add(er.ticker);
+    totalSamples++;
 
     if (primaryP !== null && Number.isFinite(primaryP)) {
       const clamped = Math.max(0.01, Math.min(0.99, primaryP));
@@ -459,17 +515,13 @@ export function computeEmpiricalCalibration(
     }
 
     for (const m of CALIB_MODEL_DEFS) {
-      let pVal: number | null = null;
-      if (er.model_probs && Number.isFinite(Number(er.model_probs[m.key]))) {
-        pVal = Number(er.model_probs[m.key]);
-      } else if (m.key === "ensemble" && primaryP !== null && Number.isFinite(primaryP)) {
-        pVal = primaryP;
-      }
-      if (pVal === null) continue;
-      const p = Math.max(0.01, Math.min(0.99, pVal));
+      const p = modelPredictions[m.key];
+      if (p === undefined) continue;
       const st = stats[m.key];
+      const loss = (p - outcomeYes) * (p - outcomeYes);
       st.n++;
-      st.brierSum += (p - outcomeYes) * (p - outcomeYes);
+      st.brierSum += loss;
+      st.losses.push(loss);
       const predDir = p >= 0.5 ? 1 : 0;
       if (predDir === outcomeYes) st.correct++;
       st.confSum += Math.max(p, 1 - p) * 100;
@@ -484,15 +536,20 @@ export function computeEmpiricalCalibration(
         label: m.label,
         samples: 0,
         brier_score: null,
+        brier_ci_low: null,
+        brier_ci_high: null,
         accuracy_pct: null,
         avg_confidence_pct: null,
       };
     }
+    const interval = bootstrapMeanInterval(st.losses, m.key);
     return {
       model: m.key,
       label: m.label,
       samples: st.n,
       brier_score: Number((st.brierSum / st.n).toFixed(4)),
+      brier_ci_low: interval?.[0] ?? null,
+      brier_ci_high: interval?.[1] ?? null,
       accuracy_pct: Number(((st.correct / st.n) * 100).toFixed(1)),
       avg_confidence_pct: Number((st.confSum / st.n).toFixed(1)),
     };
@@ -504,12 +561,13 @@ export function computeEmpiricalCalibration(
     if (b.brier_score === null) return -1;
     return a.brier_score - b.brier_score || (b.accuracy_pct || 0) - (a.accuracy_pct || 0);
   });
-  const best = sortedModels.find((r) => r.brier_score !== null && r.samples > 0) || null;
 
   return {
     total_samples: totalSamples,
-    best_model: best ? best.model : null,
-    best_label: best ? best.label : null,
+    // Keep the legacy fields null: selecting a winner on the same outcomes used
+    // for comparison would overstate what this descriptive history establishes.
+    best_model: null,
+    best_label: null,
     models: sortedModels,
     buckets: bucketDefs.map((b) => ({
       bucket: b.label,
