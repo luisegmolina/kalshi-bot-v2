@@ -1,90 +1,59 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  adminDemoHourKey,
-  buildAdminDemoPerformanceIndex,
+  canAdminDemoShadowOpenEntry,
+  createAdminDemoRuntimeConfig,
   createAdminQuietDemoProfile,
-  evaluateAdminDemoLiveGate,
 } from "./adminAdaptiveProfile.js";
-import { DEFAULT_CONFIG, getLocalDateInfo, type TradeRecord } from "./database.js";
+import { DEFAULT_CONFIG, type BotConfig } from "./database.js";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-function closedDemoTrade(id: number, createdAt: string, pnl: number, ticker = "KXBTC15M-26NOV281200-00"): TradeRecord {
-  return {
-    id,
+test("Admin Demo worker uses only Demo credentials without changing the saved LIVE selection", () => {
+  const liveCfg: BotConfig = {
     user_id: 1,
-    created_at: createdAt,
-    mode: "demo",
-    ticker,
-    side: "yes (TP)",
-    contracts: 10,
-    price_cents: 70,
-    cost_usd: 0,
-    client_order_id: `demo-exit-${id}`,
-    reason: "TAKE PROFIT net PnL",
-    status: "placed",
-    pnl_usd: pnl,
-  };
-}
-
-test("Admin LIVE gate needs 20 positive net Demo closes across at least 3 local days for the same market-hour", () => {
-  const nowMs = Date.now();
-  const hour = getLocalDateInfo(new Date(nowMs - 60_000)).hour;
-  const training = Array.from({ length: 21 }, (_, i) =>
-    closedDemoTrade(i + 1, new Date(nowMs - (i % 3) * DAY_MS - 60_000).toISOString(), i % 4 === 0 ? -0.5 : 1)
-  );
-  const index = buildAdminDemoPerformanceIndex(training, nowMs);
-  const stats = index.get(adminDemoHourKey("KXBTC15M", hour));
-
-  assert.ok(stats);
-  assert.equal(stats.closedTrades, 21);
-  assert.equal(stats.activeDays, 3);
-  assert.equal(evaluateAdminDemoLiveGate(stats).allowed, true);
-  assert.equal(evaluateAdminDemoLiveGate(index.get(adminDemoHourKey("KXETH15M", hour))).reason, "no_demo_history");
-});
-
-test("Admin LIVE gate blocks insufficient, stale, and negative Demo performance", () => {
-  const nowMs = Date.now();
-  const hour = getLocalDateInfo(new Date(nowMs - 60_000)).hour;
-  const insufficient = Array.from({ length: 10 }, (_, i) =>
-    closedDemoTrade(i + 1, new Date(nowMs - (i % 3) * DAY_MS - 60_000).toISOString(), 1)
-  );
-  const negative = Array.from({ length: 21 }, (_, i) =>
-    closedDemoTrade(i + 1, new Date(nowMs - (i % 3) * DAY_MS - 60_000).toISOString(), i % 2 === 0 ? -2 : 1)
-  );
-  const stale = [closedDemoTrade(1, new Date(nowMs - 31 * DAY_MS).toISOString(), 10)];
-
-  const insufficientStats = buildAdminDemoPerformanceIndex(insufficient, nowMs).get(adminDemoHourKey("KXBTC15M", hour));
-  const negativeStats = buildAdminDemoPerformanceIndex(negative, nowMs).get(adminDemoHourKey("KXBTC15M", hour));
-  const staleStats = buildAdminDemoPerformanceIndex(stale, nowMs).get(adminDemoHourKey("KXBTC15M", hour));
-
-  assert.equal(evaluateAdminDemoLiveGate(insufficientStats).reason, "insufficient_sample");
-  assert.equal(evaluateAdminDemoLiveGate(negativeStats).reason, "not_profitable");
-  assert.equal(evaluateAdminDemoLiveGate(staleStats).reason, "no_demo_history");
-});
-
-test("Demo performance indexing ignores entry fills and malformed close records", () => {
-  const now = new Date();
-  const entry = {
-    ...closedDemoTrade(1, now.toISOString(), 8),
-    side: "yes",
-    cost_usd: 5,
-    reason: "ENTRY",
-  };
-  const malformed = {
-    ...closedDemoTrade(2, "invalid-time", 8),
-  };
-  const index = buildAdminDemoPerformanceIndex([entry, malformed], now.getTime());
-
-  assert.equal(index.size, 0);
-});
-
-test("quiet Demo profile tightens filters and size without changing mode, keys, or increasing any risk cap", () => {
-  const cfg = {
     ...DEFAULT_CONFIG,
+    mode: "live",
+    live_api_key_id: "live-key",
+    live_private_key_pem: "live-private-key",
+    demo_api_key_id: "demo-key",
+    demo_private_key_pem: "demo-private-key",
+    api_key_id: "live-key",
+    private_key_pem: "live-private-key",
+  };
+  const demoRuntimeCfg = createAdminDemoRuntimeConfig(liveCfg);
+
+  assert.ok(demoRuntimeCfg);
+  assert.equal(demoRuntimeCfg.mode, "demo");
+  assert.equal(demoRuntimeCfg.api_key_id, "demo-key");
+  assert.equal(demoRuntimeCfg.private_key_pem, "demo-private-key");
+  assert.equal(demoRuntimeCfg.live_api_key_id, "live-key");
+  assert.equal(liveCfg.mode, "live");
+  assert.equal(liveCfg.api_key_id, "live-key");
+});
+
+test("Admin Demo worker refuses to start without a separate Demo credential pair", () => {
+  const cfg: BotConfig = {
     user_id: 1,
-    mode: "demo" as const,
+    ...DEFAULT_CONFIG,
+    mode: "live",
+    api_key_id: "live-key",
+    private_key_pem: "live-private-key",
+  };
+
+  assert.equal(createAdminDemoRuntimeConfig(cfg), null);
+});
+
+test("parallel Demo entries are allowed only outside the specialized schedule", () => {
+  assert.equal(canAdminDemoShadowOpenEntry(true, "demo", 6, 7, 18), true);
+  assert.equal(canAdminDemoShadowOpenEntry(true, "demo", 7, 7, 18), false);
+  assert.equal(canAdminDemoShadowOpenEntry(true, "live", 6, 7, 18), false);
+  assert.equal(canAdminDemoShadowOpenEntry(false, "demo", 6, 7, 18), false);
+});
+
+test("quiet Demo profile applies small order, position, and daily loss caps", () => {
+  const cfg: BotConfig = {
+    user_id: 1,
+    ...DEFAULT_CONFIG,
+    mode: "demo",
     demo_api_key_id: "demo-key-kept",
     live_api_key_id: "live-key-kept",
     max_daily_loss_usd: 50,

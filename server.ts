@@ -3086,13 +3086,15 @@ app.post("/api/admin/adaptive-profile", (req, res) => {
   if (!enabled) {
     saveConfig({ admin_adaptive_mode: 0, auto_select_profile: 0 }, admin.id);
     bot.lastAnalysis = null;
-    logEvent("INFO", "Auto Admin desactivado; el bot conserva su perfil actual y sigue gestionando posiciones abiertas.", admin.id);
-    recordAudit(admin.id, admin.email, "ADMIN_ADAPTIVE_PROFILE", "OFF", "Cambio automático y filtro Demo desactivados", clientIp(req));
+    botManager.syncAdminDemoShadow(admin.id);
+    logEvent("INFO", "Auto Admin desactivado; el worker Demo paralelo se detiene y el bot principal conserva su modo y gestiona sus posiciones.", admin.id);
+    recordAudit(admin.id, admin.email, "ADMIN_ADAPTIVE_PROFILE", "OFF", "Perfil adaptativo y worker Demo paralelo desactivados", clientIp(req));
     res.json({
       ok: true,
       enabled: false,
       running: bot.running,
       mode: current.mode,
+      demo_worker: botManager.getAdminDemoShadowStatus(admin.id),
       config: sanitizeConfigForClient(getConfig(admin.id)),
     });
     return;
@@ -3130,13 +3132,14 @@ app.post("/api/admin/adaptive-profile", (req, res) => {
   bot.activeMarketCache = null;
   if (!bot.running && process.env.NODE_ENV !== "test") {
     botManager.stopDuplicateKeyBots(admin.id, current.mode, current.api_key_id);
-    bot.start(true, "👑 Perfil Admin Adaptativo iniciado: selector por mercado; pruebas conservadoras fuera de horario solo si el modo seleccionado es Demo; filtro histórico antes de cada entrada LIVE.");
+    bot.start(true, "👑 Perfil Admin iniciado: bot principal en su modo habitual; worker Demo paralelo para probar horarios fuera del perfil especializado.");
   }
+  botManager.syncAdminDemoShadow(admin.id);
 
   const updated = getConfig(admin.id);
   logEvent(
     "INFO",
-    `👑 Perfil Admin Adaptativo ACTIVADO en modo ${updated.mode.toUpperCase()}: perfil por régimen; pruebas conservadoras fuera de horario solo en Demo; LIVE bloqueado por serie/hora sin evidencia Demo positiva.`,
+    `👑 Perfil Admin ACTIVADO: principal ${updated.mode.toUpperCase()} sin puerta Demo; worker Demo paralelo ${botManager.getAdminDemoShadowStatus(admin.id).running ? "activo" : "en espera"}.`,
     admin.id
   );
   recordAudit(
@@ -3144,7 +3147,7 @@ app.post("/api/admin/adaptive-profile", (req, res) => {
     admin.email,
     "ADMIN_ADAPTIVE_PROFILE",
     "ON",
-    `Modo ${updated.mode}; filtro LIVE requiere muestra Demo positiva`,
+    `Modo principal ${updated.mode}; LIVE independiente de los resultados Demo`,
     clientIp(req)
   );
   res.json({
@@ -3152,6 +3155,7 @@ app.post("/api/admin/adaptive-profile", (req, res) => {
     enabled: true,
     running: bot.running,
     mode: updated.mode,
+    demo_worker: botManager.getAdminDemoShadowStatus(admin.id),
     config: sanitizeConfigForClient(updated),
   });
 });
@@ -3456,6 +3460,7 @@ app.get("/api/live", async (req, res) => {
     scale_out_50_enabled: Number(cfg.scale_out_50_enabled ?? 1) ? 1 : 0,
     auto_select_profile: Number(cfg.auto_select_profile || 0),
     admin_adaptive_mode: user.role === "admin" ? Number(cfg.admin_adaptive_mode || 0) : 0,
+    admin_demo_worker: user.role === "admin" ? botManager.getAdminDemoShadowStatus(uid) : null,
     active_preset_key: detectActivePresetKey(cfg),
     active_capital_tier: detectActiveCapitalTier(cfg),
     auto_profile_decision: autoProfileDecision,

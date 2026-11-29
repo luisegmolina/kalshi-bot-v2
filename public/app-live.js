@@ -792,17 +792,26 @@ window.__stratLabel = window.__stratLabel || function (m) {
         ? tr("👑 Auto Admin: ACTIVADO", "👑 Admin Auto: ON")
         : tr("👑 Activar Auto Admin", "👑 Enable Admin Auto");
       if (status) {
-        status.textContent = enabled
-          ? STATE.mode === "live"
-            ? tr(
-                  "LIVE: solo acepta entradas en series/horas que superen la puerta de evidencia Demo de 30 días. El historial se recopila cuando el modo Demo está seleccionado; no cambia el modo ni envía órdenes Demo en segundo plano.",
-                  "LIVE: entries are allowed only for series/hours that pass the 30-day Demo evidence gate. Demo history is collected while Demo mode is selected; this does not switch modes or send background Demo orders."
-              )
-            : tr(
-                "DEMO: prueba con límites reducidos fuera del horario configurado. No es una garantía de rentabilidad.",
-                "DEMO: tests with reduced limits outside configured hours. This is not a profitability guarantee."
-              )
-          : tr("Desactivado. El bot conserva el perfil actual y sigue gestionando posiciones abiertas.", "Off. The bot keeps its current profile and continues managing open positions.");
+        const worker = STATE.adminDemoWorker;
+        if (!enabled) {
+          status.textContent = tr(
+            "Desactivado. El bot principal conserva su modo y sigue gestionando posiciones abiertas.",
+            "Off. The main bot keeps its mode and continues managing open positions."
+          );
+        } else if (worker?.running) {
+          const positions = Number(worker.open_positions || 0);
+          const pnl = Number(worker.today_pnl_usd || 0).toFixed(2);
+          status.textContent = tr(
+            `LIVE mantiene su operativa normal. Worker Demo paralelo activo: ${positions} posición(es), PnL Demo hoy $${pnl}; solo prueba fuera de horarios especializados.`,
+            `LIVE keeps its normal behavior. Parallel Demo worker active: ${positions} position(s), Demo PnL today $${pnl}; tests only outside specialized hours.`
+          );
+        } else {
+          const reason = worker?.reason || tr("Worker Demo en espera.", "Demo worker is waiting.");
+          status.textContent = tr(
+            `LIVE mantiene su operativa normal. Worker Demo paralelo en espera: ${reason}`,
+            `LIVE keeps its normal behavior. Parallel Demo worker waiting: ${reason}`
+          );
+        }
       }
     }
 
@@ -820,6 +829,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
           return;
         }
         STATE.adminAdaptiveMode = Boolean(j.enabled);
+        STATE.adminDemoWorker = j.demo_worker || null;
         if (j.config) {
           STATE.autoSelectProfile = Number(j.config.auto_select_profile || 0) === 1;
           STATE.strategyMode = j.config.strategy_mode || STATE.strategyMode;
@@ -3476,6 +3486,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
         STATE.probModel = j.prob_model || STATE.probModel;
         if (j.admin_adaptive_mode !== undefined) {
           STATE.adminAdaptiveMode = Number(j.admin_adaptive_mode) === 1;
+          STATE.adminDemoWorker = j.admin_demo_worker || null;
           updateAdminAdaptiveProfileUi();
         }
         if (j.active_capital_tier) {

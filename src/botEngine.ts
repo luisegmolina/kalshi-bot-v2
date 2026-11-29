@@ -82,11 +82,9 @@ import {
   type AutoProfileSelectionResult,
 } from "./autoProfileSelector.js";
 import {
-  adminDemoHourKey,
-  buildAdminDemoPerformanceIndex,
+  canAdminDemoShadowOpenEntry,
+  createAdminDemoRuntimeConfig,
   createAdminQuietDemoProfile,
-  evaluateAdminDemoLiveGate,
-  type AdminDemoHourStats,
 } from "./adminAdaptiveProfile.js";
 import {
   buildExitSlippageSchedule,
@@ -848,6 +846,7 @@ export class TradingBot {
   private lastCloseTs: Record<string, number> = {};
   private lastRoundOutcomeByTicker: Record<string, "WIN" | "SL"> = {};
   private lastBotPosPollMs = 0;
+  private readonly adminDemoShadowHistorySinceMs = Date.now() - 24 * 3600_000;
   lastSettlementSync = 0;
   private lastPosSync: Record<string, number> = {};
   private client: KalshiClient | null = null;
@@ -867,9 +866,8 @@ export class TradingBot {
   peakTodayPnlByDay: { dayKey: string; peakUsd: number } = { dayKey: "", peakUsd: 0 };
   lastBtcLeadSnapshot: BtcLeadSnapshot | null = null;
   private lastTelegramPollMs = 0;
-  private lastAdminDemoPerformanceAt = 0;
-  private adminDemoPerformanceBySeriesHour = new Map<string, AdminDemoHourStats>();
-  private adminAdaptiveGateLogState = new Map<string, string>();
+  readonly isAdminDemoShadow: boolean;
+  private lifecycleCallback: (() => void) | null = null;
   private weekendBlockStates = new Map<string, WeekendBlockState>();
   private weekendSlBreachedSinceMs = new Map<string, number>();
   private weekendPendingPartialExit = new Set<string>();
@@ -881,15 +879,31 @@ export class TradingBot {
   pauseReason = "";
   schedulePaused = false;
 
-  constructor(userId = 1) {
+  constructor(userId = 1, options: { adminDemoShadow?: boolean } = {}) {
     this.userId = Math.trunc(userId);
+    this.isAdminDemoShadow = options.adminDemoShadow === true;
     try {
-      const cfg = getConfig(this.userId);
+      const cfg = this.getRuntimeConfig();
       this.openPositions = getOpenPositions(cfg.mode, this.userId);
       this.seedKnownTpOrdersFromOpenPositions();
     } catch {
       this.openPositions = {};
     }
+  }
+
+  private getRuntimeConfig(): BotConfig {
+    const cfg = getConfig(this.userId);
+    if (!this.isAdminDemoShadow) return cfg;
+    return createAdminDemoRuntimeConfig(cfg) || {
+      ...cfg,
+      mode: "demo",
+      api_key_id: "",
+      private_key_pem: "",
+    };
+  }
+
+  setLifecycleCallback(callback: (() => void) | null): void {
+    this.lifecycleCallback = callback;
   }
 
   private seedKnownTpOrdersFromOpenPositions(): void {
@@ -1253,7 +1267,7 @@ export class TradingBot {
   }
 
   async upsertPositionTp(ticker: string, tpPriceCents: number) {
-    const cfg = getConfig(this.userId);
+    const cfg = this.getRuntimeConfig();
     const client = this.getClient(cfg);
     let pos = this.openPositions[ticker];
     if (!pos) {
@@ -1445,7 +1459,7 @@ export class TradingBot {
       }
       return;
     }
-    const cfg = getConfig(this.userId);
+    const cfg = this.getRuntimeConfig();
     this.openPositions = getOpenPositions(cfg.mode, this.userId);
     this.seedKnownTpOrdersFromOpenPositions();
     this.running = true;
@@ -1466,6 +1480,7 @@ export class TradingBot {
       logEvent("ERROR", `El ciclo del bot terminó inesperadamente: ${message}`, this.userId);
       this.stop("Bot detenido por un error inesperado del ciclo.", true);
     });
+    if (!this.isAdminDemoShadow) this.lifecycleCallback?.();
   }
 
   stop(reason = "Bot DETENIDO manualmente.", persist = true): void {
@@ -1492,6 +1507,7 @@ export class TradingBot {
     this.schedulePaused = false;
     this.lastAnalysis = null;
     logEvent("WARN", reason, this.userId);
+    if (!this.isAdminDemoShadow) this.lifecycleCallback?.();
   }
 
   pruneExpiredSeriesSlPauses(nowTs = Date.now() / 1000, logResumes = true): string[] {
@@ -1731,7 +1747,7 @@ export class TradingBot {
 
   async killSwitch(): Promise<{ ok: boolean; cancelled: number; error?: string }> {
     this.stop("KILL SWITCH activado manualmente.");
-    const cfg = getConfig(this.userId);
+    const cfg = this.getRuntimeConfig();
     let lastErr = "";
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
@@ -1756,7 +1772,7 @@ export class TradingBot {
     if (side !== "yes" && side !== "no") {
       return { ok: false, error: "Lado inválido (usa yes o no)." };
     }
-    const cfg = getConfig(this.userId);
+    const cfg = this.getRuntimeConfig();
     if (cfg.mode === "live" && process.env.ALLOW_LIVE_TRADING !== "1") {
       return { ok: false, error: "Modo LIVE bloqueado en el servidor." };
     }
@@ -1844,7 +1860,7 @@ export class TradingBot {
 
   async flattenPosition(ticker: string) {
     const t0 = Date.now();
-    const cfg = getConfig(this.userId);
+    const cfg = this.getRuntimeConfig();
     const pos = this.openPositions[ticker];
     if (!pos) {
       deletePosition(cfg.mode, ticker, this.userId);
@@ -1990,7 +2006,7 @@ export class TradingBot {
    */
   async partialClosePosition(ticker: string, fraction = 0.5) {
     const t0 = Date.now();
-    const cfg = getConfig(this.userId);
+    const cfg = this.getRuntimeConfig();
     const client = this.getClient(cfg);
     let pos = this.openPositions[ticker];
     if (!pos) {
@@ -2138,7 +2154,7 @@ export class TradingBot {
    */
   async reversePosition(ticker: string) {
     const t0 = Date.now();
-    const cfg = getConfig(this.userId);
+    const cfg = this.getRuntimeConfig();
     const client = this.getClient(cfg);
     let pos = this.openPositions[ticker];
     if (!pos) {
@@ -2314,12 +2330,12 @@ export class TradingBot {
   }
 
   getEffectiveDailyLocks(cfgInput?: BotConfig): EffectiveDailyRiskLocks {
-    const cfg = cfgInput || getConfig(this.userId);
+    const cfg = cfgInput || this.getRuntimeConfig();
     return resolveEffectiveDailyRiskLocks(cfg, this.lastBalance);
   }
 
   getCompoundPlannerSnapshot(cfgInput?: BotConfig): Compound400PlannerSnapshot {
-    const cfg = cfgInput || getConfig(this.userId);
+    const cfg = cfgInput || this.getRuntimeConfig();
     const todayPnl = getTodayRealizedPnl(cfg.mode, this.userId);
     const u = getUserById(this.userId);
     return computeCompound400Planner({
@@ -2331,7 +2347,7 @@ export class TradingBot {
   }
 
   getTrailingLockSnapshot(cfgInput?: BotConfig): TrailingEquityLockSnapshot {
-    const cfg = cfgInput || getConfig(this.userId);
+    const cfg = cfgInput || this.getRuntimeConfig();
     const effLocks = this.getEffectiveDailyLocks(cfg);
     const { dayKey } = getLocalDateInfo();
     if (this.peakTodayPnlByDay.dayKey !== dayKey) {
@@ -2358,12 +2374,12 @@ export class TradingBot {
   }
 
   getMacroCalendarSnapshot(cfgInput?: BotConfig): MacroCalendarSnapshot {
-    const cfg = cfgInput || getConfig(this.userId);
+    const cfg = cfgInput || this.getRuntimeConfig();
     return evaluateMacroCalendar(new Date(), Number(cfg.macro_news_pause_enabled ?? 1) !== 0);
   }
 
   getStreakSizerSnapshot(cfgInput?: BotConfig, series?: string): StreakSizerSnapshot {
-    const cfg = cfgInput || getConfig(this.userId);
+    const cfg = cfgInput || this.getRuntimeConfig();
     const todayPnl = getTodayRealizedPnl(cfg.mode, this.userId);
     const closedPnls = getTodayClosedTradePnlsChronological(cfg.mode, this.userId);
     return computeDailyStreakRiskMultiplier({
@@ -2404,7 +2420,7 @@ export class TradingBot {
     if (process.env.NODE_ENV === "test") return;
     const now = Date.now();
     if (now - this.lastTelegramPollMs < 4_500) return;
-    const cfg = cfgInput || getConfig(this.userId);
+    const cfg = cfgInput || this.getRuntimeConfig();
     const token = String(cfg.telegram_bot_token || (this.userId === 1 ? process.env.TELEGRAM_BOT_TOKEN || "" : "")).trim();
     const chatId = String(cfg.telegram_chat_id || (this.userId === 1 ? process.env.TELEGRAM_CHAT_ID || "" : "")).trim();
     if (!token || !chatId) return;
@@ -2466,7 +2482,7 @@ export class TradingBot {
       .filter((item) => item.seconds_left >= 28 && item.seconds_left <= 175);
     this.lastEndgameRadar = freshMem;
 
-    const cfg = cfgInput || getConfig(this.userId);
+    const cfg = cfgInput || this.getRuntimeConfig();
     const hasKeys =
       cfg.mode === "live"
         ? Boolean((cfg.live_api_key_id || cfg.api_key_id) && (cfg.live_private_key_pem || cfg.private_key_pem))
@@ -2648,7 +2664,7 @@ export class TradingBot {
    */
   async snipeEndgameOpportunity(tickerInput: string, customUsd?: number) {
     const t0 = Date.now();
-    const cfg = getConfig(this.userId);
+    const cfg = this.getRuntimeConfig();
     const cleanTicker = String(tickerInput || "").trim().toUpperCase();
     const series = seriesFromMarketTicker(cleanTicker);
     if (!cleanTicker || !series || !isEndgameEliteSeries(series)) {
@@ -2999,7 +3015,9 @@ export class TradingBot {
     if (!force && nowTs - this.lastSettlementSync < 15) return 0;
     this.lastSettlementSync = nowTs;
 
-    let sinceMs = parseIsoMs(cfg.settlements_since_ts);
+    let sinceMs = this.isAdminDemoShadow
+      ? this.adminDemoShadowHistorySinceMs
+      : parseIsoMs(cfg.settlements_since_ts);
     if (opts.manualResyncIfEmpty && getRecentTrades(1, this.userId, cfg.mode).length === 0) {
       // Explicit user click on "Sincronizar Kalshi" while local table is empty (e.g. right after "Limpiar"):
       // re-import clean last-24h Kalshi fills & settlements on demand without disturbing background sync behavior.
@@ -3007,13 +3025,13 @@ export class TradingBot {
       const oneDayAgoMs = Date.parse(oneDayAgoIso);
       if (sinceMs === null || sinceMs > oneDayAgoMs) {
         sinceMs = oneDayAgoMs;
-        saveConfig({ settlements_since_ts: oneDayAgoIso }, this.userId);
+        if (!this.isAdminDemoShadow) saveConfig({ settlements_since_ts: oneDayAgoIso }, this.userId);
       }
     } else if (sinceMs === null) {
       // Default to 7-day lookback instead of discarding prior LIVE trades on first sync / restart
       const sevenDaysAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
       sinceMs = Date.parse(sevenDaysAgo);
-      saveConfig({ settlements_since_ts: sevenDaysAgo }, this.userId);
+      if (!this.isAdminDemoShadow) saveConfig({ settlements_since_ts: sevenDaysAgo }, this.userId);
     }
 
     const series = (cfg.series_ticker || "KXBTC15M").toUpperCase();
@@ -3500,7 +3518,7 @@ export class TradingBot {
         logEvent("INFO", "✅ Suscripción activa: bot reanudado automáticamente.", this.userId);
       }
 
-      const cfg = getConfig(this.userId);
+      const cfg = this.getRuntimeConfig();
       const interval = Math.max(1, Math.trunc(Number(cfg.poll_interval_sec || 2)));
       let waitMs = interval * 1000;
 
@@ -3740,7 +3758,7 @@ export class TradingBot {
    * limits in Settings (`POST /config`) or switches mode, clearing stale pause banners in 0ms without Stop+Start.
    */
   reconcileDailyLimits(cfgOverride?: BotConfig): void {
-    const cfg = cfgOverride || getConfig(this.userId);
+    const cfg = cfgOverride || this.getRuntimeConfig();
     const effLocks = this.getEffectiveDailyLocks(cfg);
     const { dayKey: localDayKey } = getLocalDateInfo();
     const todayPnl = getTodayRealizedPnl(cfg.mode, this.userId);
@@ -4154,13 +4172,6 @@ export class TradingBot {
     const { dayKey: localDayKey, hour: curHour } = getLocalDateInfo();
     const adminAdaptiveEnabled =
       Number(cfg.admin_adaptive_mode || 0) === 1 && getUserById(this.userId)?.role === "admin";
-    if (adminAdaptiveEnabled && cfg.mode === "live" && Date.now() - this.lastAdminDemoPerformanceAt >= 30_000) {
-      this.adminDemoPerformanceBySeriesHour = buildAdminDemoPerformanceIndex(
-        getRecentTrades(5000, this.userId, "demo"),
-        Date.now()
-      );
-      this.lastAdminDemoPerformanceAt = Date.now();
-    }
 
     // 1. Evaluate daily limit rollovers AND live limit increases immediately
     const effLocksRollover = this.getEffectiveDailyLocks(cfg);
@@ -4533,7 +4544,7 @@ export class TradingBot {
       if (switchEval.shouldSwitch) {
         const patch = extractAdaptivePresetPatch(switchEval.targetPresetKey);
         if (Object.keys(patch).length > 0) {
-          saveConfig(patch, this.userId);
+          if (!this.isAdminDemoShadow) saveConfig(patch, this.userId);
           Object.assign(cfg, patch);
           this.lastAutoProfileSwitchTs = Date.now();
           const switchedLabel =
@@ -4994,6 +5005,20 @@ export class TradingBot {
         const isEndgameCand = Boolean(c.analysis?.is_endgame_harvest);
         const isPreEndgameCand = Boolean(c.analysis?.is_pre_endgame_discount);
         if (dec !== "yes" && dec !== "no") return false;
+        if (this.isAdminDemoShadow) {
+          const scheduleCfg = resolveMarketSpecializedConfig(cfg, c.series);
+          if (
+            !canAdminDemoShadowOpenEntry(
+              adminAdaptiveEnabled,
+              cfg.mode,
+              curHour,
+              scheduleCfg.trade_start_hour,
+              scheduleCfg.trade_end_hour
+            )
+          ) {
+            return false;
+          }
+        }
         // v2.165 Opción B: In "Copiloto Manual + Endgame Élite 1:30" mode, NEVER open autonomous mid-round trades!
         if (copilotEndgameActive && !isEndgameCand) return false;
         // Block secondary Multi-15m mid-round entries on empirically discarded negative-EV markets (e.g. KXZEC15M)
@@ -5043,28 +5068,6 @@ export class TradingBot {
           ) {
             return false;
           }
-        }
-
-        if (adminAdaptiveEnabled && cfg.mode === "live") {
-          const gateKey = adminDemoHourKey(c.series, curHour);
-          const gate = evaluateAdminDemoLiveGate(this.adminDemoPerformanceBySeriesHour.get(gateKey));
-          const gateState = gate.allowed ? "ready" : gate.reason;
-          const previousGateState = this.adminAdaptiveGateLogState.get(gateKey);
-          if (previousGateState !== gateState) {
-            const stats = gate.stats;
-            const detail = stats
-              ? `muestra=${stats.closedTrades}, días=${stats.activeDays}, PnL=$${stats.netPnlUsd.toFixed(2)}, PF=${stats.profitFactor.toFixed(2)}`
-              : "sin cierres Demo válidos";
-            logEvent(
-              "INFO",
-              gate.allowed
-                ? `✅ Auto Admin habilita LIVE para ${c.series} a las ${String(curHour).padStart(2, "0")}:00 (${detail}).`
-                : `⏸️ Auto Admin pausa LIVE en ${c.series} a las ${String(curHour).padStart(2, "0")}:00 hasta que Demo confirme expectativa positiva (${gate.reason}; ${detail}).`,
-              this.userId
-            );
-            this.adminAdaptiveGateLogState.set(gateKey, gateState);
-          }
-          if (!gate.allowed) return false;
         }
 
         // v2.168 Alpha Engine #2: "Winner Double-Dip" — allow 1x Endgame 1:30 add-on onto an already-winning risk-free Runner!
@@ -7035,6 +7038,8 @@ export class TradingBot {
 
 class BotManager {
   private bots = new Map<number, TradingBot>();
+  private adminDemoShadowBots = new Map<number, TradingBot>();
+  private adminDemoShadowBlockReasons = new Map<number, string>();
   private supervisorTimer: NodeJS.Timeout | null = null;
 
   getBot(userId: number): TradingBot {
@@ -7042,9 +7047,75 @@ class BotManager {
     let b = this.bots.get(uid);
     if (!b) {
       b = new TradingBot(uid);
+      b.setLifecycleCallback(() => this.syncAdminDemoShadow(uid));
       this.bots.set(uid, b);
     }
     return b;
+  }
+
+  getAdminDemoShadowStatus(userId: number) {
+    const uid = Math.trunc(userId);
+    const cfg = getConfig(uid);
+    const user = getUserById(uid);
+    const enabled = Number(cfg.admin_adaptive_mode || 0) === 1 && user?.role === "admin";
+    const shadow = this.adminDemoShadowBots.get(uid);
+    return {
+      enabled,
+      running: Boolean(shadow?.running),
+      mode: "demo",
+      reason: this.adminDemoShadowBlockReasons.get(uid) || "",
+      open_positions: Object.keys(getOpenPositions("demo", uid)).length,
+      today_pnl_usd: getTodayRealizedPnl("demo", uid),
+      demo_credentials_configured: Boolean(
+        String(cfg.demo_api_key_id || "").trim() && String(cfg.demo_private_key_pem || "").trim()
+      ),
+    };
+  }
+
+  syncAdminDemoShadow(userId: number): void {
+    const uid = Math.trunc(userId);
+    const cfg = getConfig(uid);
+    const user = getUserById(uid);
+    const mainBot = this.bots.get(uid);
+    const enabled = Number(cfg.admin_adaptive_mode || 0) === 1 && user?.role === "admin";
+    let reason = "";
+    if (!enabled) reason = "Perfil Admin desactivado.";
+    else if (!mainBot?.running) reason = "El bot principal LIVE no está activo.";
+    else if (cfg.mode !== "live") reason = "El perfil paralelo Demo solo se ejecuta junto al bot principal LIVE.";
+    else if (!user || !isSubscriptionActive(user)) reason = "Suscripción inactiva.";
+    else if (!String(cfg.demo_api_key_id || "").trim() || !String(cfg.demo_private_key_pem || "").trim()) {
+      reason = "Configura credenciales Demo para iniciar las pruebas paralelas.";
+    }
+
+    const demoKey = String(cfg.demo_api_key_id || "").trim();
+    if (!reason) {
+      for (const [otherId, otherBot] of this.bots.entries()) {
+        if (otherId === uid || !otherBot.running) continue;
+        const otherCfg = getConfig(otherId);
+        const otherDemoKey = String(otherCfg.demo_api_key_id || (otherCfg.mode === "demo" ? otherCfg.api_key_id : "") || "").trim();
+        if (otherCfg.mode === "demo" && otherDemoKey && otherDemoKey === demoKey) {
+          reason = "La misma API Demo ya está siendo usada por otro bot activo.";
+          break;
+        }
+      }
+    }
+
+    const shadow = this.adminDemoShadowBots.get(uid);
+    if (reason) {
+      this.adminDemoShadowBlockReasons.set(uid, reason);
+      if (shadow?.running) shadow.stop(`Worker Demo paralelo detenido: ${reason}`, false);
+      return;
+    }
+
+    this.adminDemoShadowBlockReasons.delete(uid);
+    let worker = shadow;
+    if (!worker) {
+      worker = new TradingBot(uid, { adminDemoShadow: true });
+      this.adminDemoShadowBots.set(uid, worker);
+    }
+    if (!worker.running) {
+      worker.start(false, "🧪 Worker Demo paralelo iniciado: solo abre operaciones en horarios fuera del perfil especializado; gestiona sus posiciones Demo de forma independiente.");
+    }
   }
 
   runningIds(): Set<number> {
@@ -7155,6 +7226,7 @@ class BotManager {
         }
       }
     }
+    for (const u of users) this.syncAdminDemoShadow(u.id);
     return started;
   }
 
@@ -7237,7 +7309,12 @@ class BotManager {
     for (const b of this.bots.values()) {
       b.stop("Test cleanup", false);
     }
+    for (const b of this.adminDemoShadowBots.values()) {
+      b.stop("Test cleanup", false);
+    }
     this.bots.clear();
+    this.adminDemoShadowBots.clear();
+    this.adminDemoShadowBlockReasons.clear();
   }
 }
 

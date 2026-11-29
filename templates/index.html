@@ -1609,10 +1609,10 @@
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 font-mono text-[10px] font-extrabold uppercase tracking-wider text-amber-200">👑 Exclusivo Admin</span>
                   <h2 class="text-sm sm:text-base font-extrabold text-white font-mono">config personal</h2>
-                  <span class="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 font-mono text-[10px] font-bold text-emerald-300">Cambio adaptativo + filtro Demo</span>
+                  <span class="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 font-mono text-[10px] font-bold text-emerald-300">LIVE normal + pruebas Demo paralelas</span>
                 </div>
                 <p class="text-xs text-slate-300 leading-relaxed">
-                  Un botón activa el perfil Admin y su selección automática por mercado. En modo Demo, permite pruebas pequeñas fuera del horario configurado; en LIVE, cada serie y hora necesita evidencia Demo reciente y rentable antes de aceptar entradas. Conserva el modo y las credenciales seleccionados, y no promete ganancias ni cambia posiciones abiertas.
+                  Un botón mantiene el bot principal en su modo habitual (LIVE incluido) y activa un worker Demo independiente para probar oportunidades fuera de los horarios especializados. El worker usa solo credenciales y posiciones Demo; sus resultados nunca bloquean las entradas LIVE. Demo requiere credenciales propias y no garantiza ganancias.
                 </p>
               </div>
               <div class="flex flex-wrap items-center gap-2 shrink-0">
@@ -1637,14 +1637,14 @@
                 <div class="text-slate-400">Filtros más estrictos; no opera Endgame.</div>
               </div>
               <div class="rounded-lg bg-black/35 border border-white/[0.07] px-3 py-2 space-y-0.5">
-                <div class="text-[10px] uppercase text-violet-300 font-bold">C. Puerta LIVE</div>
-                <div class="text-slate-200">20 cierres Demo de esa serie/hora, en 3 días distintos.</div>
-                <div class="text-slate-400">PnL neto positivo y factor de ganancia ≥1.15.</div>
+                <div class="text-[10px] uppercase text-violet-300 font-bold">C. Aislamiento</div>
+                <div class="text-slate-200">Worker Demo y bot LIVE separados.</div>
+                <div class="text-slate-400">Demo nunca administra ni cierra posiciones LIVE.</div>
               </div>
               <div class="rounded-lg bg-black/35 border border-white/[0.07] px-3 py-2 space-y-0.5">
-                <div class="text-[10px] uppercase text-amber-300 font-bold">D. Evidencia acotada</div>
-                <div class="text-slate-200">Historial Demo de los últimos 30 días.</div>
-                <div class="text-slate-400">Sin umbral cumplido, se bloquean nuevas entradas LIVE.</div>
+                <div class="text-[10px] uppercase text-amber-300 font-bold">D. LIVE habitual</div>
+                <div class="text-slate-200">No espera resultados Demo para operar.</div>
+                <div class="text-slate-400">Se mantienen las reglas y límites LIVE existentes.</div>
               </div>
             </div>
             <p id="adminAdaptiveProfileStatus" class="text-[11px] text-slate-400" aria-live="polite"></p>
@@ -2430,6 +2430,7 @@
       manualOrderUnit: "usd",
       autoSelectProfile: Number("{{ cfg.auto_select_profile or 0 }}") === 1,
       adminAdaptiveMode: Number("{{ cfg.admin_adaptive_mode or 0 }}") === 1,
+      adminDemoWorker: null,
       multiSeriesScan: Number("{{ cfg.multi_series_scan or 0 }}") === 1,
       enabledSeries: Array.isArray(INITIAL_ENABLED_SERIES) && INITIAL_ENABLED_SERIES.length ? INITIAL_ENABLED_SERIES : ["KXBTC15M"],
       maxTotalOpenPositions: Number("{{ cfg.max_total_open_positions or 6 }}"),
