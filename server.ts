@@ -6664,12 +6664,14 @@ app.get("/api/stream/chart", (req, res) => {
   const pushFrame = (spot: number, sources: number, spotSource: "brti_ws" | "brti_rest", tsMs: number, force = false) => {
     if (closed || !(spot > 0)) return;
     const curCfg = getConfig(uid);
-    const payload = buildLiveTickPayload(uid, curCfg, series, spot, sources, spotSource, tsMs);
-    const secBucket = Math.floor(Date.now() / 1000);
+    const nowMs = Date.now();
+    const effectiveTsMs = Math.max(Number(tsMs) || nowMs, nowMs);
+    const payload = buildLiveTickPayload(uid, curCfg, series, spot, sources, spotSource, effectiveTsMs);
+    const secBucket = Math.floor(nowMs / 1000);
     const sig = `${payload.spot}|${payload.target_price}|${payload.yes_bid}|${payload.yes_ask}|${payload.no_bid}|${payload.no_ask}|${secBucket}`;
     if (!force && sig === lastSentSig) return;
     lastSentSig = sig;
-    lastKeepaliveMs = Date.now();
+    lastKeepaliveMs = nowMs;
     try {
       res.write(`data: ${JSON.stringify(payload)}\n\n`);
     } catch {

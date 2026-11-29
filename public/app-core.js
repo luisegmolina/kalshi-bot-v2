@@ -2660,6 +2660,9 @@
         STATE.lastTickSpot = null;
         STATE.lastTickSpotTsMs = 0;
         STATE.liveTicks1s = [];
+        STATE.chartRows = [];
+        STATE.chartFitKey = "";
+        if (typeof resetChartSeriesForSwitch === "function") resetChartSeriesForSwitch();
         updateSeriesButtonsUi(series);
         const cfgSel = document.getElementById("cfg_series_ticker");
         if (cfgSel) cfgSel.value = series;
