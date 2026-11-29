@@ -23,6 +23,14 @@ import {
   isCopilotEndgameOnlyMode,
 } from "./quantBoosters.js";
 import { brtiStream } from "./brtiStream.js";
+import { getGlobalMlModel } from "./database.js";
+import {
+  blendLocalMlIntoConsensus,
+  evaluateLocalMlEvFilter,
+  extractMlFeatureVector,
+  predictLocalMlProbYes,
+  type LocalMlModelArtifact,
+} from "./localMlModel.js";
 
 export { normalCdf };
 
@@ -1037,6 +1045,8 @@ export async function analyzeMarket(params: {
   open_position?: { side: string; entry_cents: number; contracts: number } | null;
   ob_summary?: OrderbookLevelsLike | null;
   skip_ai?: boolean;
+  ml_model?: LocalMlModelArtifact | null;
+  ml_enabled?: boolean;
 }) {
   const {
     series_ticker,
@@ -1054,6 +1064,8 @@ export async function analyzeMarket(params: {
     open_position = null,
     ob_summary = null,
     skip_ai = false,
+    ml_model,
+    ml_enabled,
   } = params;
 
   const seriesInfo = getKalshi15mSeriesInfo(series_ticker);
@@ -1113,13 +1125,74 @@ export async function analyzeMarket(params: {
     basisProneFeed: isBasisProneFeed,
   });
 
-  const fairProbYes = yes_is_above !== null ? probModels.fair_prob_yes : 0.5;
-  const fairYesCents = roundTo(fairProbYes * 100, 1);
-  const fairNoCents = roundTo((1 - fairProbYes) * 100, 1);
-
   const spreadYes = yes_ask !== null && yes_bid !== null ? Math.max(0, yes_ask - yes_bid) : 0;
   const spreadNo = no_ask !== null && no_bid !== null ? Math.max(0, no_ask - no_bid) : 0;
   const spreadCents = yes_bid !== null && no_bid !== null ? Math.max(0, spreadYes, spreadNo) : 0;
+
+  const atrScale = seriesInfo.atrScale || 1.0;
+  const orderbookFlow: OrderbookFlowMetrics = computeOrderbookImbalance({
+    ticker: ticker || seriesInfo.ticker,
+    yesLevels: ob_summary?.yes_levels ?? null,
+    noLevels: ob_summary?.no_levels ?? null,
+    yesBid: yes_bid,
+    noBid: no_bid,
+  });
+
+  const ctx60m = preRoundContext(candles, closes);
+  const mlFeatures = extractMlFeatureVector({
+    price,
+    targetPrice: target_price,
+    yesIsAbove: yes_is_above,
+    minutesLeft: minutes_left,
+    yesAsk: yes_ask,
+    yesBid: yes_bid,
+    noAsk: no_ask,
+    noBid: no_bid,
+    spreadCents,
+    obiImbalance: orderbookFlow.obi,
+    rsi,
+    ema5,
+    ema15,
+    vwap,
+    atrPct,
+    bbPos,
+    chg3mPct: chg3m,
+    chg15mPct: chg15m,
+    macro60mScore: ctx60m.score,
+  });
+
+  const activeMlModel = ml_model !== undefined ? ml_model : getGlobalMlModel();
+  const isMlUserEnabled =
+    ml_enabled !== undefined ? Boolean(ml_enabled) : Number(cfg.ml_model_enabled ?? 0) === 1;
+  const rawStrategyMode = cfg.strategy_mode || "pro_context";
+  const mlRawProbYes =
+    activeMlModel && target_price && target_price > 0 && yes_is_above !== null
+      ? predictLocalMlProbYes(activeMlModel, mlFeatures)
+      : null;
+  const mlConsensus = blendLocalMlIntoConsensus({
+    baseFairProbYes: yes_is_above !== null ? probModels.fair_prob_yes : 0.5,
+    baseEnsemble: probModels.ensemble,
+    mlProbYes: mlRawProbYes,
+    mlEnabled: isMlUserEnabled && Boolean(activeMlModel),
+    blendWeight: activeMlModel?.blend_weight ?? 0.2,
+    skipBlend:
+      rawStrategyMode === "endgame_safe" ||
+      rawStrategyMode === "manual" ||
+      rawStrategyMode === "copilot_manual",
+  });
+  if (mlRawProbYes !== null) {
+    probModels.ml_local = mlRawProbYes;
+    probModels.ml_blend_active = mlConsensus.blendApplied;
+    probModels.ml_blend_weight = mlConsensus.blendWeight;
+    if (mlConsensus.blendApplied) {
+      probModels.ensemble = mlConsensus.blendedEnsemble;
+      probModels.fair_prob_yes = mlConsensus.blendedFairProbYes;
+    }
+  }
+
+  const fairProbYes = yes_is_above !== null ? probModels.fair_prob_yes : 0.5;
+  const fairYesCents = roundTo(fairProbYes * 100, 1);
+  const fairNoCents = roundTo((1 - fairProbYes) * 100, 1);
 
   const useMakerEdge = Boolean(Number(cfg.maker_entry || 0));
   const smartMakerEnabled = Number(cfg.smart_maker_first_enabled ?? 1) !== 0;
@@ -1146,14 +1219,6 @@ export async function analyzeMarket(params: {
   const edgeYes = effYesPx ? roundTo(fairYesCents - effYesPx - feeYes + smCreditYes, 1) : 0;
   const edgeNo = effNoPx ? roundTo(fairNoCents - effNoPx - feeNo + smCreditNo, 1) : 0;
 
-  const atrScale = seriesInfo.atrScale || 1.0;
-  const orderbookFlow: OrderbookFlowMetrics = computeOrderbookImbalance({
-    ticker: ticker || seriesInfo.ticker,
-    yesLevels: ob_summary?.yes_levels ?? null,
-    noLevels: ob_summary?.no_levels ?? null,
-    yesBid: yes_bid,
-    noBid: no_bid,
-  });
   const baseMinAtr = Number(cfg.min_atr_pct ?? 0.04);
   const effMinAtr = resolveEffectiveMinAtrPct({
     seriesTicker: seriesInfo.ticker,
@@ -1211,13 +1276,17 @@ export async function analyzeMarket(params: {
       phase_sl_cents: phSl,
       phase_label: phLbl,
       prob_models: probModels,
+      ml_features: mlFeatures,
+      ml_local_prob_yes: mlRawProbYes,
+      ml_model_active: mlConsensus.blendApplied,
+      ml_filter_blocked: false,
+      ml_filter_reason: null as string | null,
       ai_prediction: null as AiPrediction | null,
       candles_tail: candles.slice(-12),
     };
   }
 
-  const ctx60m = preRoundContext(candles, closes);
-  const strategy = cfg.strategy_mode || "pro_context";
+  const strategy = rawStrategyMode;
   const rsiOb = Number(cfg.rsi_overbought ?? 72);
   const rsiOs = Number(cfg.rsi_oversold ?? 28);
   const minEdge = Number(cfg.min_edge_cents ?? 5);
@@ -2068,6 +2137,33 @@ export async function analyzeMarket(params: {
     }
   }
 
+  let mlFilterBlocked = false;
+  let mlFilterReason: string | null = null;
+  if (
+    (decision === "yes" || decision === "no") &&
+    chosenAsk !== null &&
+    !isEndgameHarvest &&
+    strategy !== "endgame_safe" &&
+    strategy !== "manual" &&
+    strategy !== "copilot_manual" &&
+    mlConsensus.blendApplied
+  ) {
+    const mlGate = evaluateLocalMlEvFilter({
+      side: decision,
+      mlProbYes: mlRawProbYes,
+      askCents: chosenAsk,
+      feeCents: decision === "yes" ? feeYes : feeNo,
+      mlEnabled: true,
+      isEndgameHarvest,
+    });
+    if (!mlGate.allowed && mlGate.reason) {
+      mlFilterBlocked = true;
+      mlFilterReason = mlGate.reason;
+      decision = "wait";
+      reason = mlGate.reason;
+    }
+  }
+
   if (!target_price || target_price <= 0 || yes_is_above === null) {
     decision = "wait";
     reason = "Strike o dirección YES (above/below) no verificable; se bloquea la entrada por seguridad.";
@@ -2210,6 +2306,11 @@ export async function analyzeMarket(params: {
     yes_is_above,
     orderbook_flow: orderbookFlow,
     prob_models: probModels,
+    ml_features: mlFeatures,
+    ml_local_prob_yes: mlRawProbYes,
+    ml_model_active: mlConsensus.blendApplied,
+    ml_filter_blocked: mlFilterBlocked,
+    ml_filter_reason: mlFilterReason,
     ai_prediction: aiPrediction,
     candles_tail: candles.slice(-12),
   };

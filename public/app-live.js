@@ -2770,6 +2770,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
         { key: "parkinson_drift", label: "Parkinson", prob: valOf("parkinson_drift") },
         { key: "mean_reversion_ou", label: "OU Rev.", prob: valOf("mean_reversion_ou") },
         { key: "gbm_classic", label: "GBM", prob: valOf("gbm_classic") },
+        { key: "ml_local", label: "ML Local", prob: valOf("ml_local") },
       ].filter((r) => r.prob !== null);
       if (!rawRows.length) return;
 
@@ -2789,7 +2790,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
         STATE.lastProbModelsSig = sig;
 
         curContainer.innerHTML = "";
-        const h = 168;
+        const h = rawRows.length > 5 ? 194 : 168;
         const ml = 76, mr = 46, mt = 14, mb = 14;
         const svg = d3.select(curContainer).append("svg").attr("width", w).attr("height", h);
         const x = d3.scaleLinear().domain([0, 100]).range([ml, w - mr]);

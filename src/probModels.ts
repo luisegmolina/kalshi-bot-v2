@@ -57,6 +57,9 @@ export interface ProbModelResult {
   implied_mid_yes: number | null;
   model_confidence: number;
   regime_hint: string;
+  ml_local?: number | null;
+  ml_blend_active?: boolean;
+  ml_blend_weight?: number;
 }
 
 function clampProb(p: number): number {

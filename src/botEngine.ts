@@ -8,6 +8,7 @@ import {
   getLocalDateInfo,
   getMarketTradeCount,
   getOpenPositions,
+  getPendingMlDatasetTickers,
   getRecentTrades,
   getSeriesTodayTradeCount,
   getTickerClosedPnl,
@@ -23,13 +24,16 @@ import {
   listUsers,
   logEvent,
   reconcileRecordedTpTradeByOrderId,
+  recordMlDatasetSnapshot,
   recordTrade,
+  resolveMlDatasetOutcome,
   saveConfig,
   savePosition,
   sendSystemPushAlert,
   type BotConfig,
   type OpenPosition,
 } from "./database.js";
+import { resolveMlPhaseBucket } from "./localMlModel.js";
 import {
   KalshiClient,
   formatKalshiErrorMessage,
@@ -1088,6 +1092,7 @@ export class TradingBot {
   private lifecycleCallback: (() => void) | null = null;
   private weekendBlockStates = new Map<string, WeekendBlockState>();
   private weekendSlBreachedSinceMs = new Map<string, number>();
+  private lastMlResolveMs = 0;
   private weekendPendingPartialExit = new Set<string>();
   private weekendConsecutiveSl = 0;
   private weekendCircuitBreakerDay = "";
@@ -3661,6 +3666,18 @@ export class TradingBot {
       });
       syncedCount++;
       this.settledOrClosedTickers.set(tk, Date.now());
+      const rawMarketResult = String(st.market_result || st.result || "").trim().toLowerCase();
+      const mlOutcomeYes: 0 | 1 | null =
+        rawMarketResult === "yes"
+          ? 1
+          : rawMarketResult === "no"
+          ? 0
+          : (side === "yes" && won) || (side === "no" && !won)
+          ? 1
+          : 0;
+      if (mlOutcomeYes !== null) {
+        resolveMlDatasetOutcome(tk, mlOutcomeYes, "kalshi_settlement");
+      }
       if (this.openPositions[tk]) {
         delete this.openPositions[tk];
         deletePosition(cfg.mode, tk, this.userId);
@@ -3688,6 +3705,81 @@ export class TradingBot {
 
   async syncSettlements(client: KalshiClient, cfg: BotConfig): Promise<void> {
     await this.syncKalshiHistory(client, cfg, false);
+  }
+
+  private captureMlSnapshotFromAnalysis(
+    seriesTicker: string,
+    ticker: string,
+    closeIso: string | null,
+    targetPrice: number | null,
+    yesIsAbove: boolean | null,
+    minutesLeft: number,
+    analysis: any
+  ): void {
+    const phase = resolveMlPhaseBucket(minutesLeft);
+    if (!phase) return;
+    if (!ticker || !targetPrice || targetPrice <= 0 || yesIsAbove === null) return;
+    const feats = analysis?.ml_features;
+    const pm = analysis?.prob_models;
+    const spotPx = Number(analysis?.price ?? 0);
+    if (!Array.isArray(feats) || feats.length !== 14 || !pm || spotPx <= 0) return;
+    recordMlDatasetSnapshot({
+      ticker,
+      series_ticker: seriesTicker,
+      phase_bucket: phase,
+      close_time: closeIso || null,
+      target_price: targetPrice,
+      yes_is_above: yesIsAbove,
+      spot_price: spotPx,
+      features: feats,
+      model_probs: {
+        ensemble: Number(pm.ensemble ?? 0.5),
+        gbm_classic: Number(pm.gbm_classic ?? 0.5),
+        parkinson_drift: Number(pm.parkinson_drift ?? 0.5),
+        student_t_jumps: Number(pm.student_t_jumps ?? 0.5),
+        mean_reversion_ou: Number(pm.mean_reversion_ou ?? 0.5),
+      },
+      bot_decision: String(analysis?.decision || "wait"),
+    });
+  }
+
+  private async resolvePendingMlSnapshots(client: KalshiClient): Promise<void> {
+    const nowMs = Date.now();
+    if (nowMs - this.lastMlResolveMs < 45_000) return;
+    this.lastMlResolveMs = nowMs;
+    const pending = getPendingMlDatasetTickers(20);
+    if (pending.length === 0) return;
+
+    let checked = 0;
+    for (const item of pending) {
+      if (checked >= 4) break;
+      const closeMs = item.close_time ? parseIsoMs(item.close_time) : null;
+      const fallbackExpired = !closeMs && nowMs - (Date.parse(item.captured_at) || nowMs) > 17 * 60_000;
+      if (closeMs !== null && nowMs < closeMs + 35_000) continue;
+      if (closeMs === null && !fallbackExpired) continue;
+
+      checked++;
+      try {
+        const mktResp = await client.getMarket(item.ticker);
+        const mkt = mktResp?.market || mktResp || null;
+        const resStr = String(mkt?.result || "").trim().toLowerCase();
+        if (resStr === "yes" || resStr === "no") {
+          resolveMlDatasetOutcome(item.ticker, resStr === "yes" ? 1 : 0, "kalshi_settlement");
+          continue;
+        }
+      } catch {
+        // Non-fatal: fall through to spot fallback if well past close_time
+      }
+
+      if (closeMs !== null && nowMs >= closeMs + 150_000) {
+        const ctx = this.spotContextBySeries.get(item.series_ticker);
+        if (ctx && ctx.spotPrice > 0 && nowMs - ctx.updatedMs <= 180_000 && item.target_price > 0) {
+          const above = ctx.spotPrice >= item.target_price;
+          const outcomeYes: 0 | 1 = (item.yes_is_above ? above : !above) ? 1 : 0;
+          resolveMlDatasetOutcome(item.ticker, outcomeYes, "spot_close");
+        }
+      }
+    }
   }
 
   private pruneStaleTickerMaps(nowSec: number): void {
@@ -4884,6 +4976,16 @@ export class TradingBot {
         });
       }
       const liveMinutesLeftAfterAnalysis = Number(Math.max(0, (closeMs - Date.now()) / 60_000).toFixed(2));
+      this.captureMlSnapshotFromAnalysis(
+        primarySeries,
+        ticker,
+        closeIso || null,
+        targetPrice,
+        marketYesIsAbove(market),
+        minutesLeft,
+        primaryAnalysis
+      );
+      this.resolvePendingMlSnapshots(client).catch(() => {});
       this.lastAnalysis = {
         ...primaryAnalysis,
         minutes_left: liveMinutesLeftAfterAnalysis,
@@ -5279,6 +5381,15 @@ export class TradingBot {
             updatedMs: Date.now(),
           });
         }
+        this.captureMlSnapshotFromAnalysis(
+          sCode,
+          tk,
+          String(mkt?.close_time || "") || null,
+          tPriceCand,
+          yAboveCand,
+          mLeft,
+          an
+        );
         if (!seriesInSchedule && !adminQuietDemo && (an.decision === "yes" || an.decision === "no")) {
           an.decision = "wait";
           an.reason = `Fuera de horario óptimo de ${sCode} (${baseSeriesSpecCfg.trade_start_hour}:00–${baseSeriesSpecCfg.trade_end_hour}:59).`;
@@ -6383,6 +6494,7 @@ export class TradingBot {
             parkinson_drift: Number(pm.parkinson_drift ?? 0.5),
             mean_reversion_ou: Number(pm.mean_reversion_ou ?? 0.5),
             gbm_classic: Number(pm.gbm_classic ?? 0.5),
+            ...(pm.ml_local != null ? { ml_local: Number(pm.ml_local) } : {}),
           }
         : undefined;
       const predProbYes = Number(

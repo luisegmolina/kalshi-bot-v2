@@ -1357,6 +1357,69 @@
             </div>
           </div>
 
+          <!-- Collapsible Free Local ML Engine (6th Consensus Model & 15m Dataset) -->
+          <details id="localMlDrawer" class="panel overflow-hidden border-sky-500/25 group" ontoggle="if(this.open && typeof loadLocalMlStatus==='function') loadLocalMlStatus()">
+            <summary class="px-4 py-3 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02]">
+              <div>
+                <h3 class="text-sm font-bold text-white tracking-tight" data-es="3. Motor ML Local Gratuito (6.º Modelo de Consenso + Filtro +EV)" data-en="3. Free Local ML Engine (6th Consensus Model +EV Filter)">3. Motor ML Local Gratuito (6.º Modelo de Consenso + Filtro +EV)</h3>
+                <p id="mlSummaryLine" class="text-[11px] font-mono text-slate-400 tabular-nums" data-es="Dataset automático 15m · Entrenamiento 1 clic o Google Colab · $0 API" data-en="Automatic 15m dataset · 1-click or Google Colab training · $0 API">Dataset automático 15m · Entrenamiento 1 clic o Google Colab · $0 API</p>
+              </div>
+              <span class="font-mono text-[10px] text-sky-300" data-es="Expandir / Contraer" data-en="Expand / Collapse">Expandir / Contraer</span>
+            </summary>
+            <div class="p-4 border-t border-white/[0.07] space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/[0.07]">
+                <div class="space-y-1">
+                  <div class="text-xs font-semibold text-white" data-es="Activación en tu Bot (Consenso + Filtro +EV)" data-en="Your Bot Activation (Consensus +EV Filter)">Activación en tu Bot (Consenso + Filtro +EV)</div>
+                  <div id="mlUserStatusDesc" class="text-[11px] text-slate-400" data-es="Nunca omite Stop Loss, Escudo de Target, fees de Kalshi ni Endgame 1:30." data-en="Never bypasses Stop Loss, Target Shield, Kalshi fees, or Endgame 1:30.">Nunca omite Stop Loss, Escudo de Target, fees de Kalshi ni Endgame 1:30.</div>
+                </div>
+                <button type="button" id="btnMlUserToggle" onclick="toggleUserMlModel()" class="px-3.5 py-2 rounded-md border text-xs font-bold cursor-pointer {% if cfg.ml_model_enabled == 1 %}bg-emerald-500/20 border-emerald-400/50 text-emerald-200{% else %}bg-white/[0.05] border-white/15 text-slate-200{% endif %}">
+                  {% if cfg.ml_model_enabled == 1 %}6.º Modelo ML: ACTIVO{% else %}6.º Modelo ML: APAGADO{% endif %}
+                </button>
+              </div>
+
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono tabular-nums">
+                <div class="bg-[#090D16] border border-white/[0.07] rounded-lg p-3">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-500 font-sans" data-es="Snapshots 15m" data-en="15m Snapshots">Snapshots 15m</div>
+                  <div id="mlStatTotal" class="text-sm font-bold text-white mt-0.5">0</div>
+                </div>
+                <div class="bg-[#090D16] border border-white/[0.07] rounded-lg p-3">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-500 font-sans" data-es="Etiquetadas / Pend." data-en="Labeled / Pending">Etiquetadas / Pend.</div>
+                  <div id="mlStatLabeled" class="text-sm font-bold text-sky-300 mt-0.5">0 / 0</div>
+                </div>
+                <div class="bg-[#090D16] border border-white/[0.07] rounded-lg p-3">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-500 font-sans" data-es="Brier OOS vs Libro" data-en="OOS Brier vs Book">Brier OOS vs Libro</div>
+                  <div id="mlStatBrier" class="text-sm font-bold text-emerald-300 mt-0.5">--</div>
+                </div>
+                <div class="bg-[#090D16] border border-white/[0.07] rounded-lg p-3">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-500 font-sans" data-es="Precisión OOS" data-en="OOS Accuracy">Precisión OOS</div>
+                  <div id="mlStatAcc" class="text-sm font-bold text-slate-200 mt-0.5">--</div>
+                </div>
+              </div>
+
+              <div id="mlModelMetaBox" class="rounded-lg bg-[#090D16] border border-white/[0.07] p-3 text-[11px] font-mono text-slate-300 space-y-1">
+                <div id="mlModelMetaLine" class="text-slate-400">Sin modelo global publicado. El recolector guarda rondas 15m automáticamente mientras el bot escanea.</div>
+                <div id="mlModelFeaturesLine" class="text-[10px] text-slate-500 hidden"></div>
+              </div>
+
+              {% if user.role == 'admin' %}
+              <div class="pt-2 border-t border-white/[0.07] space-y-2.5">
+                <div class="text-[11px] font-semibold text-slate-300" data-es="Controles Admin Global (Entrenamiento 100% Gratuito)" data-en="Global Admin Controls (100% Free Training)">Controles Admin Global (Entrenamiento 100% Gratuito)</div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <button type="button" id="btnMlTrainNow" onclick="trainLocalMlModel()" class="px-3.5 py-2 rounded-md bg-sky-500 hover:bg-sky-400 text-[#04101d] font-bold text-xs cursor-pointer" data-es="Entrenar Ahora (1 Clic)" data-en="Train Now (1-Click)">Entrenar Ahora (1 Clic)</button>
+                  <a href="/api/admin/ml/dataset.csv" class="px-3 py-2 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-semibold text-slate-200" data-es="Descargar Dataset CSV" data-en="Download CSV Dataset">Descargar Dataset CSV</a>
+                  <a href="/api/admin/ml/colab.ipynb" class="px-3 py-2 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-semibold text-slate-200" data-es="Notebook Google Colab" data-en="Google Colab Notebook">Notebook Google Colab</a>
+                  <label class="px-3 py-2 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-semibold text-slate-200 cursor-pointer">
+                    <span data-es="Importar Modelo JSON" data-en="Import JSON Model">Importar Modelo JSON</span>
+                    <input type="file" id="mlModelUploadInput" accept=".json,application/json" onchange="uploadLocalMlModelFile(this)" class="hidden" />
+                  </label>
+                  <button type="button" id="btnMlDisableModel" onclick="disableGlobalMlModel()" class="px-3 py-2 rounded-md bg-white/[0.04] hover:bg-rose-500/20 border border-white/10 text-xs font-semibold text-slate-300 cursor-pointer" data-es="Desactivar Modelo" data-en="Disable Model">Desactivar Modelo</button>
+                </div>
+                <div id="mlActionFeedback" class="text-[11px] font-mono text-slate-400 hidden"></div>
+              </div>
+              {% endif %}
+            </div>
+          </details>
+
           {% if market_profiles_cfg %}
           <!-- Collapsible Per-Market 48h Specialized Profiles -->
           <details id="marketProfilesDrawer" class="panel overflow-hidden border-sky-500/25 group">
@@ -1919,6 +1982,14 @@
                     <option value="parkinson_drift" {% if cfg.prob_model == 'parkinson_drift' %}selected{% endif %}>parkinson_drift (Vol. Rango)</option>
                     <option value="mean_reversion_ou" {% if cfg.prob_model == 'mean_reversion_ou' %}selected{% endif %}>mean_reversion_ou (Ornstein-Uhlenbeck)</option>
                     <option value="gbm_classic" {% if cfg.prob_model == 'gbm_classic' %}selected{% endif %}>gbm_classic (Black-Scholes)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label class="block text-xs text-slate-300 mb-1" data-es="6.º Modelo ML Local (+EV)" data-en="6th Local ML Model (+EV)">6.º Modelo ML Local (+EV)</label>
+                  <select name="ml_model_enabled" id="cfg_ml_model_enabled" class="field font-mono">
+                    <option value="0" {% if cfg.ml_model_enabled != 1 %}selected{% endif %}>Apagado (5 modelos matemáticos)</option>
+                    <option value="1" {% if cfg.ml_model_enabled == 1 %}selected{% endif %}>Activo (Consenso + Filtro +EV)</option>
                   </select>
                 </div>
 

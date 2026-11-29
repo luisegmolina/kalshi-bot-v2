@@ -1612,6 +1612,7 @@
       if (STATE.lastAutoDecision) renderAutoProfileSummary(STATE.lastAutoDecision, false);
       renderAutoSwitchHistory(STATE.live?.auto_switch_history, STATE.live?.admin_strategy_override ?? STATE.adminStrategyOverride);
       renderCustomPresets();
+      if (LOCAL_ML_CACHE) renderLocalMlPanel(LOCAL_ML_CACHE);
       highlightActiveCapitalTier();
       renderFilteredLogs();
       syncStickyBotAndSignalUi(STATE.live);
@@ -2694,6 +2695,7 @@
         } else if (domSection === "strategies") {
           highlightActivePresetCard();
           renderCustomPresets();
+          loadLocalMlStatus();
           window.scrollTo({ top: 0, behavior: "smooth" });
         } else {
           window.scrollTo({ top: 0, behavior: "smooth" });
@@ -3916,9 +3918,233 @@
       }
     }
 
+    // ================= FREE LOCAL ML ENGINE UI (SAFE DOM BINDINGS) =================
+    let LOCAL_ML_CACHE = null;
+
+    function setMlFeedback(msg, isError = false) {
+      const el = document.getElementById("mlActionFeedback");
+      if (!el) return;
+      if (!msg) {
+        el.textContent = "";
+        el.classList.add("hidden");
+        return;
+      }
+      el.textContent = msg;
+      el.classList.remove("hidden", "text-slate-400", "text-emerald-300", "text-rose-300");
+      el.classList.add(isError ? "text-rose-300" : "text-emerald-300");
+    }
+
+    function renderLocalMlPanel(data) {
+      if (!data) return;
+      LOCAL_ML_CACHE = data;
+      const stats = data.stats || {};
+      const model = data.model || null;
+      const enabled = Boolean(data.user_enabled);
+
+      const summaryLine = document.getElementById("mlSummaryLine");
+      if (summaryLine) {
+        if (model) {
+          const srcTxt = model.source === "colab" ? "Colab" : "Web 1-Click";
+          summaryLine.textContent = `${srcTxt} · ${model.version} · ${model.total_samples} ${tr("rondas", "rounds")} · Brier ${Number(model.val_brier).toFixed(4)}`;
+        } else {
+          summaryLine.textContent = tr(
+            `Dataset 15m: ${stats.labeled_snapshots || 0} etiquetadas / ${stats.pending_snapshots || 0} pendientes · $0 API`,
+            `15m Dataset: ${stats.labeled_snapshots || 0} labeled / ${stats.pending_snapshots || 0} pending · $0 API`
+          );
+        }
+      }
+
+      const btnToggle = document.getElementById("btnMlUserToggle");
+      if (btnToggle) {
+        btnToggle.textContent = enabled
+          ? tr("6.º Modelo ML: ACTIVO", "6th ML Model: ON")
+          : tr("6.º Modelo ML: APAGADO", "6th ML Model: OFF");
+        btnToggle.className = enabled
+          ? "px-3.5 py-2 rounded-md border text-xs font-bold cursor-pointer bg-emerald-500/20 border-emerald-400/50 text-emerald-200"
+          : "px-3.5 py-2 rounded-md border text-xs font-bold cursor-pointer bg-white/[0.05] border-white/15 text-slate-200";
+      }
+
+      const cfgSel = document.getElementById("cfg_ml_model_enabled");
+      if (cfgSel) cfgSel.value = enabled ? "1" : "0";
+
+      const statTotal = document.getElementById("mlStatTotal");
+      const statLabeled = document.getElementById("mlStatLabeled");
+      const statBrier = document.getElementById("mlStatBrier");
+      const statAcc = document.getElementById("mlStatAcc");
+      if (statTotal) statTotal.textContent = String(stats.total_snapshots ?? 0);
+      if (statLabeled) statLabeled.textContent = `${stats.labeled_snapshots ?? 0} / ${stats.pending_snapshots ?? 0}`;
+      if (statBrier) {
+        statBrier.textContent = model
+          ? `${Number(model.val_brier).toFixed(4)} vs ${Number(model.baseline_brier).toFixed(4)}`
+          : "--";
+      }
+      if (statAcc) {
+        statAcc.textContent = model ? `${(Number(model.val_accuracy) * 100).toFixed(1)}%` : "--";
+      }
+
+      const metaLine = document.getElementById("mlModelMetaLine");
+      const featLine = document.getElementById("mlModelFeaturesLine");
+      if (metaLine) {
+        if (model) {
+          const skill = Number(model.brier_skill_pct || 0);
+          const warnTxt = model.maturity_warning
+            ? tr(" · Aviso: <200 rondas (recomendado validar en DEMO)", " · Note: <200 rounds (DEMO validation recommended)")
+            : "";
+          metaLine.textContent =
+            `${model.version} · ${model.kind} · ${tr("Peso", "Weight")} ${Math.round(Number(model.blend_weight || 0.2) * 100)}%` +
+            ` · Train ${model.train_samples} / Val ${model.val_samples}` +
+            ` · Skill ${skill >= 0 ? "+" : ""}${skill.toFixed(1)}%${warnTxt}`;
+        } else {
+          const minReq = stats.min_samples_to_train || 40;
+          metaLine.textContent = tr(
+            `Sin modelo global publicado. El recolector guarda rondas 15m automáticamente (mínimo ${minReq} liquidadas para entrenar en 1 clic).`,
+            `No global model published yet. The collector records 15m rounds automatically (minimum ${minReq} settled rounds for 1-click training).`
+          );
+        }
+      }
+      if (featLine) {
+        if (model && Array.isArray(model.top_features) && model.top_features.length > 0) {
+          const topStr = model.top_features
+            .map((f) => `${f.name}: ${Number(f.weight) >= 0 ? "+" : ""}${Number(f.weight).toFixed(2)}`)
+            .join(" · ");
+          featLine.textContent = `${tr("Top variables", "Top features")}: ${topStr}`;
+          featLine.classList.remove("hidden");
+        } else {
+          featLine.textContent = "";
+          featLine.classList.add("hidden");
+        }
+      }
+    }
+
+    async function loadLocalMlStatus() {
+      try {
+        const r = await fetch("/api/ml/status", { credentials: "same-origin" });
+        if (!r.ok) return;
+        const j = await r.json();
+        if (j && j.ok) renderLocalMlPanel(j);
+      } catch {}
+    }
+
+    async function toggleUserMlModel() {
+      const nextEnabled = !(LOCAL_ML_CACHE && LOCAL_ML_CACHE.user_enabled);
+      try {
+        const r = await fetch("/api/ml/user-toggle", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: nextEnabled ? 1 : 0 }),
+        });
+        const j = await r.json();
+        if (!r.ok || !j.ok) {
+          showToast(j.error || tr("No se pudo actualizar el estado del 6.º modelo ML.", "Could not update 6th ML model status."), "err");
+          return;
+        }
+        renderLocalMlPanel({ ...(LOCAL_ML_CACHE || {}), ...j });
+        showToast(
+          j.user_enabled
+            ? tr("6.º Modelo ML activado en tu consenso y filtro +EV.", "6th ML Model enabled in your consensus and +EV filter.")
+            : tr("6.º Modelo ML desactivado para tu bot.", "6th ML Model disabled for your bot."),
+          "ok"
+        );
+      } catch {
+        showToast(tr("Error de red actualizando el 6.º modelo ML.", "Network error updating 6th ML model."), "err");
+      }
+    }
+
+    async function trainLocalMlModel() {
+      const btn = document.getElementById("btnMlTrainNow");
+      if (btn) btn.disabled = true;
+      setMlFeedback(tr("Entrenando modelo walk-forward 75/25...", "Training 75/25 walk-forward model..."), false);
+      try {
+        const r = await fetch("/api/admin/ml/train", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ blend_weight: 0.2 }),
+        });
+        const j = await r.json();
+        if (!r.ok || !j.ok) {
+          setMlFeedback(j.error || tr("Error en entrenamiento.", "Training failed."), true);
+          showToast(j.error || tr("Error entrenando modelo ML.", "Error training ML model."), "err");
+          return;
+        }
+        renderLocalMlPanel({ ...(LOCAL_ML_CACHE || {}), model: j.model, stats: j.stats });
+        setMlFeedback(
+          tr(
+            `Modelo publicado (${j.model.version}) · Brier OOS ${Number(j.model.val_brier).toFixed(4)} vs Libro ${Number(j.model.baseline_brier).toFixed(4)}.`,
+            `Model published (${j.model.version}) · OOS Brier ${Number(j.model.val_brier).toFixed(4)} vs Book ${Number(j.model.baseline_brier).toFixed(4)}.`
+          ),
+          false
+        );
+        showToast(tr("Modelo ML local entrenado y publicado.", "Local ML model trained and published."), "ok");
+      } catch {
+        setMlFeedback(tr("Error de red durante entrenamiento.", "Network error during training."), true);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function uploadLocalMlModelFile(input) {
+      const file = input && input.files ? input.files[0] : null;
+      if (!file) return;
+      if (file.size > 240000) {
+        setMlFeedback(tr("Archivo demasiado grande (máx 240 KB).", "File too large (max 240 KB)."), true);
+        input.value = "";
+        return;
+      }
+      try {
+        const text = await file.text();
+        let parsed;
+        try {
+          parsed = JSON.parse(text);
+        } catch {
+          setMlFeedback(tr("JSON inválido en el archivo seleccionado.", "Invalid JSON in selected file."), true);
+          input.value = "";
+          return;
+        }
+        const r = await fetch("/api/admin/ml/upload", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: parsed }),
+        });
+        const j = await r.json();
+        if (!r.ok || !j.ok) {
+          setMlFeedback(j.error || tr("Archivo de modelo rechazado.", "Model artifact rejected."), true);
+          showToast(j.error || tr("Modelo JSON inválido.", "Invalid model JSON."), "err");
+          return;
+        }
+        renderLocalMlPanel({ ...(LOCAL_ML_CACHE || {}), model: j.model, stats: j.stats });
+        setMlFeedback(
+          tr(`Modelo importado (${j.model.version} · ${j.model.kind}).`, `Model imported (${j.model.version} · ${j.model.kind}).`),
+          false
+        );
+        showToast(tr("Modelo JSON importado correctamente.", "JSON model imported successfully."), "ok");
+      } catch {
+        setMlFeedback(tr("Error leyendo o enviando el archivo JSON.", "Error reading or uploading JSON file."), true);
+      } finally {
+        input.value = "";
+      }
+    }
+
+    async function disableGlobalMlModel() {
+      try {
+        const r = await fetch("/api/admin/ml/disable", { method: "POST" });
+        const j = await r.json();
+        if (!r.ok || !j.ok) {
+          setMlFeedback(j.error || tr("No se pudo desactivar el modelo.", "Could not disable model."), true);
+          return;
+        }
+        renderLocalMlPanel({ ...(LOCAL_ML_CACHE || {}), model: null, stats: j.stats });
+        setMlFeedback(tr("Modelo global desactivado (dataset 15m conservado).", "Global model disabled (15m dataset preserved)."), false);
+        showToast(tr("Modelo ML global desactivado.", "Global ML model disabled."), "ok");
+      } catch {
+        setMlFeedback(tr("Error de red desactivando modelo.", "Network error disabling model."), true);
+      }
+    }
+
     document.addEventListener("DOMContentLoaded", () => {
       updateSlBoundsHint();
       renderAutoSwitchHistory([], STATE.adminStrategyOverride);
+      loadLocalMlStatus();
     });
+
 
 

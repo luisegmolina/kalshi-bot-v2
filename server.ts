@@ -7,6 +7,7 @@ import path from "path";
 import {
   authenticateUser,
   clearLogs,
+  clearMlDataset,
   clearTelemetryEvents,
   clearTrades,
   createUser,
@@ -28,9 +29,13 @@ import {
   getCredentialsSummary,
   getCustomPresetById,
   getFilteredLogs,
+  getGlobalMlModel,
   getLocalDateInfo,
+  getMlDatasetRecords,
+  getMlDatasetStats,
   getOpenPositions,
   getPersistenceDiagnostics,
+  getPublicMlModelSummary,
   getRecentLogs,
   getRecentTrades,
   getTelemetryStats,
@@ -56,6 +61,7 @@ import {
   savePosition,
   savePushSubscription,
   sendTestPhoneNotification,
+  setGlobalMlModel,
   setPendingUserTotpSecret,
   setUserActive,
   subscriptionDaysLeft,
@@ -63,6 +69,15 @@ import {
   type BotConfig,
   type User,
 } from "./src/database.js";
+import {
+  blendLocalMlIntoConsensus,
+  buildColabNotebookJson,
+  extractMlFeatureVector,
+  formatMlDatasetCsv,
+  predictLocalMlProbYes,
+  trainLogisticLocalMlModel,
+  validateLocalMlModelArtifact,
+} from "./src/localMlModel.js";
 import { buildOtpAuthUri, generateTotpSecret, verifyTotpCode } from "./src/totp.js";
 import { botManager, calcNetClosePnlUsd, centsFromMarket, parseFillPriceCents } from "./src/botEngine.js";
 import {
@@ -2518,6 +2533,166 @@ app.post("/api/admin/telemetry/clear", (req, res) => {
   res.json({ ok: true, removed });
 });
 
+// ================= FREE LOCAL ML ENGINE ROUTES =================
+
+app.get("/api/ml/status", (req, res) => {
+  const user = getCurrentUser(req);
+  const cfg = getConfig(user.id);
+  res.json({
+    ok: true,
+    is_admin: user.role === "admin",
+    user_enabled: Number(cfg.ml_model_enabled ?? 0) === 1,
+    stats: getMlDatasetStats(),
+    model: getPublicMlModelSummary(),
+  });
+});
+
+app.post("/api/ml/user-toggle", (req, res) => {
+  const user = getCurrentUser(req);
+  const current = getConfig(user.id);
+  const rawEnabled = req.body?.enabled;
+  const nextVal =
+    rawEnabled !== undefined
+      ? rawEnabled === true || rawEnabled === 1 || String(rawEnabled).trim() === "1" || String(rawEnabled).trim().toLowerCase() === "true"
+        ? 1
+        : 0
+      : Number(current.ml_model_enabled ?? 0) === 1
+      ? 0
+      : 1;
+  saveConfig({ ml_model_enabled: nextVal }, user.id);
+  recordAudit(
+    user.id,
+    user.email,
+    "ML_USER_TOGGLE",
+    `user#${user.id}`,
+    `6to modelo ML local ${nextVal === 1 ? "ACTIVADO" : "DESACTIVADO"}`,
+    clientIp(req)
+  );
+  logEvent(
+    "INFO",
+    `6.º Modelo ML Local ${nextVal === 1 ? "activado en tu consenso y filtro +EV" : "desactivado para tu bot"}.`,
+    user.id
+  );
+  res.json({
+    ok: true,
+    user_enabled: nextVal === 1,
+    model: getPublicMlModelSummary(),
+    stats: getMlDatasetStats(),
+  });
+});
+
+app.post("/api/admin/ml/train", (req, res) => {
+  const admin = requireAdmin(req);
+  const rawWeight = req.body?.blend_weight;
+  const blendWeight =
+    rawWeight !== undefined && Number.isFinite(Number(rawWeight))
+      ? Math.max(0.05, Math.min(0.5, Number(rawWeight)))
+      : 0.2;
+  const records = getMlDatasetRecords();
+  const trained = trainLogisticLocalMlModel(records, { blendWeight });
+  if (!trained.ok || !trained.artifact) {
+    res.status(400).json({
+      ok: false,
+      error: trained.error || "No se pudo entrenar el modelo ML local.",
+      stats: getMlDatasetStats(),
+    });
+    return;
+  }
+  const summary = setGlobalMlModel(trained.artifact);
+  recordAudit(
+    admin.id,
+    admin.email,
+    "ADMIN_ML_TRAIN",
+    trained.artifact.version,
+    `train=${trained.artifact.train_samples} val=${trained.artifact.val_samples} brier=${trained.artifact.val_brier} base=${trained.artifact.baseline_brier}`,
+    clientIp(req)
+  );
+  logEvent(
+    "INFO",
+    `Modelo ML local entrenado (1 Clic): ${trained.artifact.version} | Brier OOS ${trained.artifact.val_brier.toFixed(4)} vs Libro ${trained.artifact.baseline_brier.toFixed(4)} | Acc ${(trained.artifact.val_accuracy * 100).toFixed(1)}%.`,
+    admin.id
+  );
+  res.json({
+    ok: true,
+    model: summary,
+    stats: getMlDatasetStats(),
+  });
+});
+
+app.post("/api/admin/ml/upload", (req, res) => {
+  const admin = requireAdmin(req);
+  const candidate =
+    req.body && typeof req.body === "object" && "model" in req.body
+      ? (req.body as Record<string, unknown>).model
+      : req.body;
+  const validated = validateLocalMlModelArtifact(candidate);
+  if (!validated.ok || !validated.artifact) {
+    res.status(400).json({
+      ok: false,
+      error: validated.error || "Archivo de modelo ML inválido.",
+    });
+    return;
+  }
+  const summary = setGlobalMlModel(validated.artifact);
+  recordAudit(
+    admin.id,
+    admin.email,
+    "ADMIN_ML_UPLOAD",
+    validated.artifact.version,
+    `kind=${validated.artifact.kind} source=${validated.artifact.source} brier=${validated.artifact.val_brier}`,
+    clientIp(req)
+  );
+  logEvent(
+    "INFO",
+    `Modelo ML global importado: ${validated.artifact.version} (${validated.artifact.kind} · ${validated.artifact.source}) | Brier OOS ${validated.artifact.val_brier.toFixed(4)}.`,
+    admin.id
+  );
+  res.json({
+    ok: true,
+    model: summary,
+    stats: getMlDatasetStats(),
+  });
+});
+
+app.post("/api/admin/ml/disable", (req, res) => {
+  const admin = requireAdmin(req);
+  setGlobalMlModel(null);
+  recordAudit(admin.id, admin.email, "ADMIN_ML_DISABLE", "global_ml_model", "Modelo global desactivado (dataset conservado)", clientIp(req));
+  logEvent("INFO", "Modelo ML global desactivado por el administrador (dataset 15m conservado).", admin.id);
+  res.json({
+    ok: true,
+    model: null,
+    stats: getMlDatasetStats(),
+  });
+});
+
+app.post("/api/admin/ml/dataset/clear", (req, res) => {
+  const admin = requireAdmin(req);
+  const removed = clearMlDataset();
+  recordAudit(admin.id, admin.email, "ADMIN_ML_DATASET_CLEAR", "ml_dataset", `${removed} snapshots eliminados`, clientIp(req));
+  res.json({
+    ok: true,
+    removed,
+    stats: getMlDatasetStats(),
+  });
+});
+
+app.get("/api/admin/ml/dataset.csv", (req, res) => {
+  requireAdmin(req);
+  const csv = formatMlDatasetCsv(getMlDatasetRecords());
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
+  res.setHeader("Content-Disposition", 'attachment; filename="kalshi_ml_dataset.csv"');
+  res.status(200).send(csv);
+});
+
+app.get("/api/admin/ml/colab.ipynb", (req, res) => {
+  requireAdmin(req);
+  const ipynb = buildColabNotebookJson();
+  res.setHeader("Content-Type", "application/x-ipynb+json; charset=utf-8");
+  res.setHeader("Content-Disposition", 'attachment; filename="kalshi_ml_colab.ipynb"');
+  res.status(200).send(ipynb);
+});
+
 app.post("/api/admin/kalshi/rebalance-shards", async (req, res) => {
   const admin = requireAdmin(req);
   const cfg = getConfig(admin.id);
@@ -3704,6 +3879,7 @@ app.get("/api/live", async (req, res) => {
       winner_endgame_addons_enabled: Number(cfg.winner_endgame_addons_enabled ?? 1) ? 1 : 0,
       elastic_tp_enabled: Number(cfg.elastic_tp_enabled ?? 1) ? 1 : 0,
       endgame_maker_snipe_enabled: Number(cfg.endgame_maker_snipe_enabled ?? 1) ? 1 : 0,
+      ml_model_enabled: Number(cfg.ml_model_enabled ?? 0) ? 1 : 0,
       hard_max_order_usd: HARD_MAX_ORDER_USD,
       hard_max_contracts: HARD_MAX_CONTRACTS_PER_ORDER,
     },
@@ -4009,6 +4185,7 @@ app.post("/config", (req, res) => {
       winner_endgame_addons_enabled: reqFlag("winner_endgame_addons_enabled", current.winner_endgame_addons_enabled ?? 1),
       elastic_tp_enabled: reqFlag("elastic_tp_enabled", current.elastic_tp_enabled ?? 1),
       endgame_maker_snipe_enabled: reqFlag("endgame_maker_snipe_enabled", current.endgame_maker_snipe_enabled ?? 1),
+      ml_model_enabled: reqFlag("ml_model_enabled", current.ml_model_enabled ?? 0),
       weekend_auto_schedule: (() => {
         // Unchecked checkboxes are not submitted: when the form marks the field as present, absence means OFF.
         if (b.weekend_auto_schedule_present !== undefined) {
@@ -6402,6 +6579,52 @@ async function buildLiveAiContext(userId: number) {
     activeModel: cfg.prob_model || "ensemble",
     basisProneFeed: isBasisProne,
   });
+
+  const globalMl = getGlobalMlModel();
+  if (globalMl && targetPrice && targetPrice > 0) {
+    const mlFeatsCtx = extractMlFeatureVector({
+      price: spotPrice,
+      targetPrice,
+      yesIsAbove,
+      minutesLeft,
+      yesAsk,
+      yesBid,
+      noAsk,
+      noBid,
+      spreadCents,
+      obiImbalance: 0,
+      rsi,
+      ema5,
+      ema15,
+      vwap,
+      atrPct,
+      bbPos,
+      chg3mPct,
+      chg15mPct,
+      macro60mScore: ctx60m.score,
+    });
+    const mlProbCtx = predictLocalMlProbYes(globalMl, mlFeatsCtx);
+    if (mlProbCtx !== null) {
+      const mlConsCtx = blendLocalMlIntoConsensus({
+        baseFairProbYes: probModels.fair_prob_yes,
+        baseEnsemble: probModels.ensemble,
+        mlProbYes: mlProbCtx,
+        mlEnabled: Number(cfg.ml_model_enabled ?? 0) === 1,
+        blendWeight: globalMl.blend_weight,
+        skipBlend:
+          cfg.strategy_mode === "endgame_safe" ||
+          cfg.strategy_mode === "manual" ||
+          cfg.strategy_mode === "copilot_manual",
+      });
+      probModels.ml_local = mlProbCtx;
+      probModels.ml_blend_active = mlConsCtx.blendApplied;
+      probModels.ml_blend_weight = mlConsCtx.blendWeight;
+      if (mlConsCtx.blendApplied) {
+        probModels.ensemble = mlConsCtx.blendedEnsemble;
+        probModels.fair_prob_yes = mlConsCtx.blendedFairProbYes;
+      }
+    }
+  }
 
   const openPosRaw = ticker && botInst.openPositions[ticker] ? botInst.openPositions[ticker] : null;
   const ctx: AiMarketContext = {

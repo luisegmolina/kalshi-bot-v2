@@ -604,6 +604,7 @@ export function sanitizeCustomPresetSettings(
   merged.winner_endgame_addons_enabled = flag("winner_endgame_addons_enabled", currentCfg.winner_endgame_addons_enabled ?? 1);
   merged.elastic_tp_enabled = flag("elastic_tp_enabled", currentCfg.elastic_tp_enabled ?? 1);
   merged.endgame_maker_snipe_enabled = flag("endgame_maker_snipe_enabled", currentCfg.endgame_maker_snipe_enabled ?? 1);
+  merged.ml_model_enabled = flag("ml_model_enabled", currentCfg.ml_model_enabled ?? 0);
 
   if (rawSettings.manual_pos_sl_mode && VALID_MANUAL_POS_SL_MODES.has(String(rawSettings.manual_pos_sl_mode))) {
     merged.manual_pos_sl_mode = String(rawSettings.manual_pos_sl_mode) as BotConfig["manual_pos_sl_mode"];

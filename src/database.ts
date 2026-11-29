@@ -15,6 +15,20 @@ import {
   type TelemetryQueryFilter,
   type TelemetrySource,
 } from "./telemetryRecorder.js";
+import {
+  ML_MAX_DATASET_RECORDS,
+  ML_MIN_SAMPLES_TO_TRAIN,
+  ML_RECOMMENDED_SAMPLES,
+  summarizeLocalMlModel,
+  validateLocalMlModelArtifact,
+  type LocalMlModelArtifact,
+  type MlDatasetRecord,
+  type MlDatasetStats,
+  type MlModelProbsSnapshot,
+  type MlPhaseBucket,
+  type MlPublicModelSummary,
+  type MlResolutionSource,
+} from "./localMlModel.js";
 
 export interface User {
   id: number;
@@ -115,6 +129,7 @@ export interface BotConfig {
   telegram_bot_token?: string;
   telegram_chat_id?: string;
   weekend_auto_schedule?: number;
+  ml_model_enabled?: number;
 }
 
 export interface TradeRecord {
@@ -336,6 +351,7 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   elastic_tp_enabled: 1,
   endgame_maker_snipe_enabled: 1,
   weekend_auto_schedule: 0,
+  ml_model_enabled: 0,
   blocked_hours_by_series: {},
   telegram_bot_token: "",
   telegram_chat_id: "",
@@ -352,6 +368,8 @@ const auditLogsList: AuditLogRecord[] = [];
 const customPresetsList: CustomPresetRecord[] = [];
 const telemetryList: TelemetryEventRecord[] = [];
 const MAX_TELEMETRY_EVENTS = 1200;
+const mlDatasetList: MlDatasetRecord[] = [];
+let globalMlModel: LocalMlModelArtifact | null = null;
 let geminiQuotaState: GeminiQuotaPersistentState = { ...DEFAULT_GEMINI_QUOTA_STATE };
 
 // Atomic file-backed persistence (skipped automatically during unit tests)
@@ -361,6 +379,7 @@ let nextLogId = 1;
 let nextAuditId = 1;
 let nextCustomPresetId = 1;
 let nextTelemetryId = 1;
+let nextMlSnapshotId = 1;
 let persistTimer: NodeJS.Timeout | null = null;
 let persistenceLoaded = false;
 let persistBlockedByCorruption = false;
@@ -396,6 +415,8 @@ export function resetInMemoryDbForTest(): void {
   auditLogsList.length = 0;
   customPresetsList.length = 0;
   telemetryList.length = 0;
+  mlDatasetList.length = 0;
+  globalMlModel = null;
   geminiQuotaState = { ...DEFAULT_GEMINI_QUOTA_STATE };
   nextUserId = 1;
   nextTradeId = 1;
@@ -403,6 +424,7 @@ export function resetInMemoryDbForTest(): void {
   nextAuditId = 1;
   nextCustomPresetId = 1;
   nextTelemetryId = 1;
+  nextMlSnapshotId = 1;
   persistenceLoaded = false;
   persistBlockedByCorruption = false;
   lastPersistError = null;
@@ -439,6 +461,7 @@ function buildDbSnapshotJson(): string {
     nextAuditId,
     nextCustomPresetId,
     nextTelemetryId,
+    nextMlSnapshotId,
     users: Array.from(usersMap.values()),
     configs: Array.from(configsMap.values()),
     trades: tradesList.slice(-4000),
@@ -448,6 +471,8 @@ function buildDbSnapshotJson(): string {
     auditLogs: auditLogsList.slice(-2000),
     customPresets: customPresetsList.slice(-500),
     telemetryEvents: telemetryList.slice(-MAX_TELEMETRY_EVENTS),
+    mlDataset: mlDatasetList.slice(-ML_MAX_DATASET_RECORDS),
+    globalMlModel,
     geminiQuotaState,
   });
 }
@@ -626,6 +651,16 @@ function applyParsedSnapshot(snap: any): void {
     telemetryList.length = 0;
     telemetryList.push(...snap.telemetryEvents.slice(-MAX_TELEMETRY_EVENTS));
   }
+  if (Array.isArray(snap.mlDataset)) {
+    mlDatasetList.length = 0;
+    mlDatasetList.push(...snap.mlDataset.slice(-ML_MAX_DATASET_RECORDS));
+  }
+  if (snap.globalMlModel && typeof snap.globalMlModel === "object") {
+    const validated = validateLocalMlModelArtifact(snap.globalMlModel);
+    globalMlModel = validated.ok && validated.artifact ? validated.artifact : null;
+  } else {
+    globalMlModel = null;
+  }
   if (snap.geminiQuotaState && typeof snap.geminiQuotaState === "object") {
     geminiQuotaState = {
       ...DEFAULT_GEMINI_QUOTA_STATE,
@@ -638,6 +673,7 @@ function applyParsedSnapshot(snap: any): void {
   nextAuditId = Math.max(1, Number(snap.nextAuditId || 1));
   nextCustomPresetId = Math.max(1, Number(snap.nextCustomPresetId || 1));
   nextTelemetryId = Math.max(1, Number(snap.nextTelemetryId || (telemetryList.length ? telemetryList[telemetryList.length - 1].id + 1 : 1)));
+  nextMlSnapshotId = Math.max(1, Number(snap.nextMlSnapshotId || (mlDatasetList.length ? mlDatasetList[mlDatasetList.length - 1].id + 1 : 1)));
   // Self-heal any historical duplicate Kalshi fill sync rows on load
   const { trades: deduped, removed } = deduplicateTradeRecords(tradesList);
   if (removed > 0) {
@@ -2958,6 +2994,7 @@ const PRESET_SAFE_KEYS: ReadonlyArray<keyof BotConfig> = [
   "winner_endgame_addons_enabled",
   "elastic_tp_enabled",
   "endgame_maker_snipe_enabled",
+  "ml_model_enabled",
 ];
 
 function sanitizePresetSettings(input: Partial<BotConfig>): Partial<BotConfig> {
@@ -3113,3 +3150,180 @@ export function clearTelemetryEvents(): number {
   schedulePersist(true);
   return removed;
 }
+
+// ================= FREE LOCAL ML DATASET & GLOBAL MODEL =================
+
+export function recordMlDatasetSnapshot(input: {
+  ticker: string;
+  series_ticker: string;
+  phase_bucket: MlPhaseBucket;
+  close_time?: string | null;
+  target_price: number;
+  yes_is_above: boolean;
+  spot_price: number;
+  features: number[];
+  model_probs: MlModelProbsSnapshot;
+  bot_decision?: string;
+  captured_at?: string;
+}): { inserted: boolean; record: MlDatasetRecord } {
+  const tk = String(input.ticker || "").trim().toUpperCase();
+  const series = String(input.series_ticker || "").trim().toUpperCase();
+  const existing = mlDatasetList.find(
+    (r) => r.ticker === tk && r.phase_bucket === input.phase_bucket
+  );
+  if (existing) {
+    return { inserted: false, record: existing };
+  }
+
+  const record: MlDatasetRecord = {
+    id: nextMlSnapshotId++,
+    ticker: tk,
+    series_ticker: series,
+    captured_at: input.captured_at || new Date().toISOString(),
+    close_time: input.close_time ?? null,
+    phase_bucket: input.phase_bucket,
+    target_price: Number(input.target_price),
+    yes_is_above: Boolean(input.yes_is_above),
+    spot_price: Number(input.spot_price),
+    features: [...input.features],
+    model_probs: { ...input.model_probs },
+    bot_decision: String(input.bot_decision || "wait").slice(0, 16),
+    outcome_yes: null,
+    resolved_at: null,
+    resolution_source: null,
+  };
+
+  mlDatasetList.push(record);
+  if (mlDatasetList.length > ML_MAX_DATASET_RECORDS) {
+    mlDatasetList.splice(0, mlDatasetList.length - ML_MAX_DATASET_RECORDS);
+  }
+  schedulePersist(false);
+  return { inserted: true, record };
+}
+
+export function resolveMlDatasetOutcome(
+  ticker: string,
+  outcomeYes: 0 | 1,
+  source: MlResolutionSource
+): number {
+  const tk = String(ticker || "").trim().toUpperCase();
+  if (!tk) return 0;
+  const nowIso = new Date().toISOString();
+  let updated = 0;
+  for (let i = 0; i < mlDatasetList.length; i++) {
+    const r = mlDatasetList[i];
+    if (r.ticker === tk && r.outcome_yes === null) {
+      r.outcome_yes = outcomeYes;
+      r.resolved_at = nowIso;
+      r.resolution_source = source;
+      updated++;
+    }
+  }
+  if (updated > 0) {
+    schedulePersist(false);
+  }
+  return updated;
+}
+
+export interface PendingMlTickerInfo {
+  ticker: string;
+  series_ticker: string;
+  close_time: string | null;
+  target_price: number;
+  yes_is_above: boolean;
+  captured_at: string;
+}
+
+export function getPendingMlDatasetTickers(limit = 40): PendingMlTickerInfo[] {
+  const seen = new Map<string, PendingMlTickerInfo>();
+  for (let i = mlDatasetList.length - 1; i >= 0; i--) {
+    const r = mlDatasetList[i];
+    if (r.outcome_yes !== null) continue;
+    if (!seen.has(r.ticker)) {
+      seen.set(r.ticker, {
+        ticker: r.ticker,
+        series_ticker: r.series_ticker,
+        close_time: r.close_time,
+        target_price: r.target_price,
+        yes_is_above: r.yes_is_above,
+        captured_at: r.captured_at,
+      });
+      if (seen.size >= limit) break;
+    }
+  }
+  return Array.from(seen.values());
+}
+
+export function getMlDatasetRecords(limit?: number): MlDatasetRecord[] {
+  const slice =
+    typeof limit === "number" && limit > 0 && mlDatasetList.length > limit
+      ? mlDatasetList.slice(-limit)
+      : mlDatasetList;
+  return slice.map((r) => ({
+    ...r,
+    features: [...r.features],
+    model_probs: { ...r.model_probs },
+  }));
+}
+
+export function getMlDatasetStats(): MlDatasetStats {
+  let labeled = 0;
+  let pending = 0;
+  let yesCount = 0;
+  const tickers = new Set<string>();
+  const seriesCounts: Record<string, number> = {};
+  let lastCapturedAt: string | null = null;
+  let lastResolvedAt: string | null = null;
+
+  for (let i = 0; i < mlDatasetList.length; i++) {
+    const r = mlDatasetList[i];
+    tickers.add(r.ticker);
+    seriesCounts[r.series_ticker] = (seriesCounts[r.series_ticker] || 0) + 1;
+    if (!lastCapturedAt || r.captured_at > lastCapturedAt) lastCapturedAt = r.captured_at;
+    if (r.outcome_yes === 0 || r.outcome_yes === 1) {
+      labeled++;
+      if (r.outcome_yes === 1) yesCount++;
+      if (r.resolved_at && (!lastResolvedAt || r.resolved_at > lastResolvedAt)) {
+        lastResolvedAt = r.resolved_at;
+      }
+    } else {
+      pending++;
+    }
+  }
+
+  return {
+    total_snapshots: mlDatasetList.length,
+    labeled_snapshots: labeled,
+    pending_snapshots: pending,
+    unique_tickers: tickers.size,
+    labeled_yes_rate: labeled > 0 ? Number((yesCount / labeled).toFixed(4)) : null,
+    series_counts: seriesCounts,
+    min_samples_to_train: ML_MIN_SAMPLES_TO_TRAIN,
+    recommended_samples: ML_RECOMMENDED_SAMPLES,
+    ready_to_train: labeled >= ML_MIN_SAMPLES_TO_TRAIN,
+    last_captured_at: lastCapturedAt,
+    last_resolved_at: lastResolvedAt,
+  };
+}
+
+export function clearMlDataset(): number {
+  const removed = mlDatasetList.length;
+  mlDatasetList.length = 0;
+  schedulePersist(true);
+  return removed;
+}
+
+export function getGlobalMlModel(): LocalMlModelArtifact | null {
+  return globalMlModel;
+}
+
+export function setGlobalMlModel(model: LocalMlModelArtifact | null): MlPublicModelSummary | null {
+  globalMlModel = model;
+  schedulePersist(true);
+  return summarizeLocalMlModel(globalMlModel);
+}
+
+export function getPublicMlModelSummary(): MlPublicModelSummary | null {
+  return summarizeLocalMlModel(globalMlModel);
+}
+
