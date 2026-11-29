@@ -1385,6 +1385,67 @@
       "3. Winner Double-Dip 1:30": "3. Winner Double-Dip 1:30",
       "4. TP1 Elástico (+8¢)": "4. Elastic TP1 (+8¢)",
       "5. Maker-Snipe 1.2s Cierres": "5. 1.2s Endgame Maker-Snipe",
+      "Radar Cierre Seguro 1:30": "1:30 Safe-Close Radar",
+      "Sonido: ON": "Sound: ON",
+      "Sonido: OFF": "Sound: OFF",
+      "Probar": "Test",
+      "Plan Diario, Candado de Ganancias, Escudo Macro & Propulsores +EV": "Daily Plan, Profit Lock, Macro Shield & +EV Boosters",
+      "Plan Diario & Riesgo": "Daily Plan & Risk",
+      "Expandir / Contraer": "Expand / Collapse",
+      "Candado Ganancias Diarias": "Daily Profit Lock",
+      "Escudo Noticias Macro (US)": "US Macro News Shield",
+      "Propulsores +EV (5)": "+EV Boosters (5)",
+      "Base 1.00×": "Base 1.00×",
+      "Ganga 2:30": "2:30 Discount",
+      "Double-Dip": "Double-Dip",
+      "TP Elástico": "Elastic TP",
+      "Candados % Saldo: ON": "% Balance Locks: ON",
+      "Candados % Saldo: OFF": "% Balance Locks: OFF",
+      "Motor de Análisis, Auto-Perfil & Escáner Multi-15m": "Analysis Engine, Auto-Profile & Multi-15m Scanner",
+      "Compuertas matemáticas, telemetría de régimen, auto-selector de perfil y selector multi-mercado.": "Math gates, regime telemetry, auto-profile selector, and multi-market scanner.",
+      "Auto A": "Auto A",
+      "Copiloto+1:30": "Copilot+1:30",
+      "Cerrar": "Close Only",
+      "1. Perfiles Oficiales del Bot (6 Estrategias Distintas · Ronda 15m + Endgame 1:30)": "1. Official Bot Profiles (6 Distinct Strategies · 15m Round + Endgame 1:30)",
+      "Cada perfil trae su propio Stop Loss preconfigurado con límites mínimo/máximo validados, reglas explícitas de entrada/no-entrada y cierre obligatorio antes de liquidación.": "Each profile includes its own preconfigured Stop Loss with validated min/max bounds, explicit entry/no-entry rules, and mandatory late-round exit.",
+      "Endgame 1:30 Siempre Activo": "Endgame 1:30 Always Active",
+      "Rango SL": "SL Range",
+      "Ventana / Exit": "Window / Exit",
+      "Reglas de entrada, no-entrada y cierre 15m": "Entry, no-entry & 15m close rules",
+      "Entrada:": "Entry:",
+      "No-Entrada:": "No-Entry:",
+      "Tamaño:": "Sizing:",
+      "Cierre 15m:": "15m Close:",
+      "Registro de Cambio Automático de Estrategia & Override Admin": "Automatic Strategy Switch Log & Admin Override",
+      "Historial en vivo de cambios por régimen de mercado (con histéresis ≥4 pts, ≥2 ticks y cooldown 15m).": "Live history of market-regime strategy switches (hysteresis ≥4 pts, ≥2 ticks, 15m cooldown).",
+      "Sin Override Admin": "No Admin Override",
+      "Override Manual Admin (Perfil)": "Manual Admin Override (Profile)",
+      "Alcance": "Scope",
+      "Solo mi cuenta": "My account only",
+      "Global (Todos los usuarios)": "Global (All users)",
+      "Motivo (auditoría)": "Reason (audit log)",
+      "Fijar Override": "Set Override",
+      "Liberar": "Release",
+      "Sin cambios automáticos registrados en esta sesión.": "No automatic strategy switches logged in this session.",
+      "2. Escala de Capital en USD (Independiente de la Estrategia)": "2. USD Capital Scale (Independent of Strategy)",
+      "Perfiles por Mercado 15m (Backtest Histórico 48h)": "Per-Market 15m Profiles (48h Historical Backtest)",
+      "Parámetros por serie individual (BTC, ETH, FX, Índices). El backtest no garantiza resultados futuros.": "Parameters per individual series (BTC, ETH, FX, Indices). Backtest does not guarantee future results.",
+      "Copiloto Manual + Endgame Élite 1:30 (Opción B)": "Manual Copilot + Elite 1:30 Endgame (Option B)",
+      "Tendencia Macro 60m + EV": "60m Macro Trend + EV",
+      "Autómata 3 Fases 15m": "15m 3-Phase Automaton",
+      "Defensivo / Preservación (+EV)": "Defensive / Preservation (+EV)",
+      "Cierre Seguro 1:30 (Endgame)": "Safe Endgame 1:30",
+      "Reversión Fin de Semana (Maker BTC/ETH)": "Weekend Mean-Reversion (Maker BTC/ETH)",
+      "Reversión Rango (Legado)": "Range Reversion (Legacy)",
+      "Stop Loss (-¢)": "Stop Loss (-¢)",
+      "Ajustes Avanzados: 5 Propulsores +EV, Blindaje Anti-Gamma (6.0m / 0.45× ATR) & Motores Alpha": "Advanced Settings: 5 +EV Boosters, Anti-Gamma Shield (6.0m / 0.45× ATR) & Alpha Motors",
+      "5 Propulsores +EV & Escudos Inteligentes": "5 +EV Boosters & Smart Shields",
+      "Blindaje Anti-Gamma Mid-Round (Opción A) & Modo Copiloto + Endgame 1:30 (Opción B)": "Mid-Round Anti-Gamma Shield (Option A) & Copilot + 1:30 Endgame Mode (Option B)",
+      "Motores Alpha & Candados Proporcionales por Saldo": "Alpha Motors & Proportional Balance Locks",
+      "4. Notificaciones al Celular & Bot Telegram (Opcional)": "4. Mobile Alerts & Telegram Bot (Optional)",
+      "Bot de Telegram Interactivo (Alertas + Control Remoto)": "Interactive Telegram Bot (Alerts + Remote Control)",
+      "Recibe compras, cierres y candado de ganancias, y controla el bot desde Telegram con comandos remotos.": "Receive buy, close, and profit-lock alerts and control the bot from Telegram with remote commands.",
+      "Solo Copiloto Manual + Endgame Élite 1:30": "Manual Copilot Only + Elite 1:30 Endgame",
     };
 
     const PLACEHOLDER_ES_TO_EN = {
@@ -1402,6 +1463,7 @@
       "Código 6 dígitos o clave": "6-digit code or password",
       "Auto (Ask/Bid)": "Auto (Ask/Bid)",
       "Precio Maker ¢": "Maker Price ¢",
+      "Ej. Evento FOMC / alta volatilidad": "e.g. FOMC event / high volatility",
     };
 
     const TITLE_ES_TO_EN = {
@@ -1420,6 +1482,11 @@
       "Bloquea falsos SL por mechas del libro en posiciones del bot cuando el activo lleva >=1.35x ATR de ventaja sobre el Target": "Blocks false book-wick SLs on bot positions when Spot holds >=1.35x ATR cushion over Target",
       "En los últimos 3.0m–0.4m compra bloques ya decididos (>=1.9x–2.4x ATR sobre Target, 80–94¢ -> 100¢ y $0 fee salida)": "Buys decided 15m blocks in the final 3.0m–0.4m (>=1.9x–2.4x ATR over Target, 80–94¢ -> 100¢ with $0 settlement fee)",
       "Multiplicador de tamaño directo (sin recorte Kelly) para entradas de Bloque Casi Ganado (80–94¢)": "Direct size multiplier (no Kelly haircut) for Decided-Block Endgame entries (80–94¢)",
+      "Opción A: Bot Autónomo Blindado (Mid-Round ≥6.0m & ≥0.45× ATR + Endgame 1:30)": "Option A: Shielded Autonomous Bot (Mid-Round ≥6.0m & ≥0.45× ATR + Endgame 1:30)",
+      "Opción B: Cero Mid-Round autónomos — solo Copiloto Manual + caza automática Endgame Élite 1:30": "Option B: Zero autonomous Mid-Round entries — Manual Copilot + automated Elite 1:30 Endgame only",
+      "Solo Cerrar: pausa nuevas compras automáticas y sigue gestionando salidas": "Close Only: pauses new autonomous buys while continuing to manage exits",
+      "Equilibrar Shards Kalshi en 1 clic (45% Cripto #2 / 55% Macro #0)": "Rebalance Kalshi Shards in 1 click (45% Crypto #2 / 55% Macro #0)",
+      "Probar sonido de alerta 1:30": "Test 1:30 alert sound",
     };
 
     function applyAppLang(lang) {
@@ -1520,21 +1587,18 @@
         }
       });
 
-      document.querySelectorAll(".mp-label").forEach((el) => {
-        const txt = STATE.lang === "en" ? (el.getAttribute("data-en") || el.getAttribute("data-es")) : el.getAttribute("data-es");
-        if (txt) el.textContent = txt;
-      });
-      document.querySelectorAll(".mp-rationale").forEach((el) => {
+      document.querySelectorAll("[data-es][data-en]").forEach((el) => {
         const txt = STATE.lang === "en" ? (el.getAttribute("data-en") || el.getAttribute("data-es")) : el.getAttribute("data-es");
         if (txt) {
           el.textContent = txt;
-          el.setAttribute("title", txt);
+          if (el.classList.contains("mp-rationale")) el.setAttribute("title", txt);
         }
       });
 
       updateCredentialsUi(STATE.credentials, STATE.hasApiKeys);
       updateAlertButtonsUi();
       updateAutoProfileButtonsUi();
+      updateSlBoundsHint();
       update2faUi(STATE.totpEnabled);
       setOrderAction(STATE.orderAction);
       setManualOrderUnit(STATE.manualOrderUnit);
@@ -1543,6 +1607,7 @@
       renderMultiScan(STATE.live?.multi_scan || []);
       renderSlPausedBar(STATE.live?.paused_series || []);
       if (STATE.lastAutoDecision) renderAutoProfileSummary(STATE.lastAutoDecision, false);
+      renderAutoSwitchHistory(STATE.live?.auto_switch_history, STATE.live?.admin_strategy_override ?? STATE.adminStrategyOverride);
       renderCustomPresets();
       highlightActiveCapitalTier();
       renderFilteredLogs();
@@ -3718,4 +3783,139 @@
         showToast(tr("Error de red actualizando orden", "Network error amending order"), "err");
       }
     }
+
+    // ================= LOCALE FORMATTERS, PER-PROFILE SL BOUNDS & ADMIN OVERRIDE =================
+    function getAppLocale() {
+      return STATE.lang === "en" ? "en-US" : "es-ES";
+    }
+
+    function fmtLocaleNum(val, decimals = 0) {
+      const n = Number(val);
+      if (!Number.isFinite(n)) return "--";
+      try {
+        return new Intl.NumberFormat(getAppLocale(), {
+          minimumFractionDigits: decimals,
+          maximumFractionDigits: decimals,
+        }).format(n);
+      } catch {
+        return n.toFixed(decimals);
+      }
+    }
+
+    function fmtLocaleUsd(val, decimals = 2) {
+      const n = Number(val);
+      if (!Number.isFinite(n)) return "--";
+      const sign = n < 0 ? "-" : "";
+      return `${sign}$${fmtLocaleNum(Math.abs(n), decimals)}`;
+    }
+
+    function fmtLocaleTime(iso) {
+      if (!iso) return "--";
+      try {
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return String(iso);
+        return new Intl.DateTimeFormat(getAppLocale(), {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+        }).format(d);
+      } catch {
+        return String(iso);
+      }
+    }
+
+    function updateSlBoundsHint() {
+      const hintEl = document.getElementById("cfgSlBoundsHint");
+      const stEl = document.getElementById("cfg_strategy_mode");
+      if (!hintEl || !stEl) return;
+      const mode = String(stEl.value || STATE.strategyMode || "ai_quant_hybrid");
+      const bounds = (typeof STRATEGY_SL_BOUNDS === "object" && STRATEGY_SL_BOUNDS && STRATEGY_SL_BOUNDS[mode])
+        ? STRATEGY_SL_BOUNDS[mode]
+        : { min: 0, max: 30, defaultSl: 16 };
+      hintEl.textContent = tr(
+        `[${bounds.min}–${bounds.max}¢ · Def ${bounds.defaultSl}¢]`,
+        `[${bounds.min}–${bounds.max}¢ · Def ${bounds.defaultSl}¢]`
+      );
+    }
+
+    function renderAutoSwitchHistory(history, adminOverride) {
+      const ov = String(adminOverride ?? STATE.adminStrategyOverride ?? "").trim();
+      STATE.adminStrategyOverride = ov;
+      const badge = document.getElementById("adminOverrideStatusBadge");
+      if (badge) {
+        if (ov) {
+          const p = PRESETS?.[ov];
+          const pName = p ? (STATE.lang === "en" ? (p.label_en || p.label) : p.label) : ov;
+          badge.textContent = tr(`Override Admin Activo: ${pName}`, `Active Admin Override: ${pName}`);
+          badge.className = "px-2.5 py-1 rounded-md font-mono text-[10px] font-bold border bg-amber-500/20 border-amber-400/50 text-amber-200";
+        } else {
+          badge.textContent = tr("Sin Override Admin", "No Admin Override");
+          badge.className = "px-2.5 py-1 rounded-md font-mono text-[10px] font-bold border bg-white/[0.04] border-white/10 text-slate-400";
+        }
+      }
+      const box = document.getElementById("autoSwitchHistoryList");
+      if (!box) return;
+      const rows = Array.isArray(history) ? history : [];
+      if (!rows.length) {
+        box.innerHTML = `<div class="py-2 text-center text-slate-500">${esc(tr("Sin cambios automáticos registrados en esta sesión.", "No automatic strategy switches logged in this session."))}</div>`;
+        return;
+      }
+      box.innerHTML = rows.slice(0, 12).map((row) => {
+        const src = String(row.source || "auto");
+        const tagCls = src.startsWith("admin")
+          ? "bg-amber-500/20 border-amber-400/40 text-amber-200"
+          : "bg-sky-500/15 border-sky-400/35 text-sky-200";
+        const srcLabel = src === "admin_override_global"
+          ? tr("ADMIN GLOBAL", "GLOBAL ADMIN")
+          : src === "admin_override"
+            ? tr("ADMIN OVERRIDE", "ADMIN OVERRIDE")
+            : tr("AUTO RÉGIMEN", "AUTO REGIME");
+        return `<div class="rounded bg-[#090D16] border border-white/[0.06] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2 min-w-0">
+            <span class="px-1.5 py-0.5 rounded border text-[9px] font-bold ${tagCls}">${esc(srcLabel)}</span>
+            <span class="text-slate-400">${esc(row.from_preset || "manual")} →</span>
+            <strong class="text-white">${esc(row.to_preset || "--")}</strong>
+            <span class="text-slate-300 truncate">${esc(row.reason || "")}</span>
+          </div>
+          <span class="text-[10px] text-slate-500 shrink-0 tabular-nums">${esc(fmtLocaleTime(row.ts))}</span>
+        </div>`;
+      }).join("");
+    }
+
+    async function applyAdminStrategyOverride(clearMode = false) {
+      const sel = document.getElementById("adminOverridePresetSelect");
+      const scopeSel = document.getElementById("adminOverrideScopeSelect");
+      const reasonIn = document.getElementById("adminOverrideReasonInput");
+      const scope = scopeSel ? scopeSel.value : "user";
+      const presetKey = clearMode ? "" : (sel ? sel.value : "");
+      const reason = reasonIn ? reasonIn.value.trim() : "";
+      try {
+        const r = await fetch("/api/admin/strategy-override", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ scope, preset_key: presetKey, reason }),
+        });
+        const j = await r.json();
+        if (!r.ok || !j.ok) {
+          showToast(j.error || tr("Error aplicando override admin.", "Error applying admin override."), "err");
+          return;
+        }
+        STATE.adminStrategyOverride = j.override_preset || "";
+        showToast(
+          clearMode
+            ? tr(`Override admin liberado (${j.updated_users} cuenta(s)).`, `Admin override cleared (${j.updated_users} account(s)).`)
+            : tr(`Override admin fijado en ${j.override_preset} (${j.updated_users} cuenta(s)).`, `Admin override locked to ${j.override_preset} (${j.updated_users} account(s)).`),
+          "ok"
+        );
+        if (typeof pollLive === "function") pollLive();
+      } catch {
+        showToast(tr("Error de red aplicando override admin.", "Network error applying admin override."), "err");
+      }
+    }
+
+    document.addEventListener("DOMContentLoaded", () => {
+      updateSlBoundsHint();
+      renderAutoSwitchHistory([], STATE.adminStrategyOverride);
+    });
+
 

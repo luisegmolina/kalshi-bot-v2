@@ -13,6 +13,7 @@ import {
   type LiquidityGuardMode,
   type SizingMode,
 } from "./positionSizing.js";
+import { getProfileSlBounds } from "./presets.js";
 
 export const VALID_SERIES_TICKERS = VALID_15M_SERIES_SET;
 
@@ -373,6 +374,10 @@ export function validateBotConfigInput(v: ConfigValidationInput): string | null 
   ) {
     return "TP/SL fuera de rango (enteros de 0 a 90¢).";
   }
+  const slBounds = getProfileSlBounds(v.strategy_mode);
+  if (v.sl_cents < slBounds.min || v.sl_cents > slBounds.max) {
+    return `Stop Loss fuera del rango validado para ${slBounds.labelEs} (${slBounds.min} a ${slBounds.max}¢).`;
+  }
   if (
     !Number.isFinite(v.min_edge_cents) ||
     !(1 <= v.min_edge_cents && v.min_edge_cents <= 40) ||
@@ -617,6 +622,8 @@ export function sanitizeCustomPresetSettings(
     const st = String(rawSettings.strategy_mode).trim();
     if (VALID_STRATEGY_MODES.has(st)) merged.strategy_mode = st;
   }
+  const customSlBounds = getProfileSlBounds(String(merged.strategy_mode || currentCfg.strategy_mode || ""));
+  merged.sl_cents = Math.trunc(clamp(Number(merged.sl_cents ?? customSlBounds.defaultSl), customSlBounds.min, customSlBounds.max));
   const pmCandidate = String(rawSettings.prob_model || "");
   if (pmCandidate && VALID_PROB_MODELS.has(pmCandidate as any)) {
     merged.prob_model = pmCandidate;
@@ -625,7 +632,7 @@ export function sanitizeCustomPresetSettings(
     merged.side = rawSettings.side;
   }
 
-  // Never allow named strategy presets to capture or overwrite API keys, environment mode, alerts, or user identity
+  // Never allow named strategy presets to capture or overwrite API keys, environment mode, alerts, admin override, or user identity
   delete merged.user_id;
   delete merged.mode;
   delete merged.api_key_id;
@@ -637,6 +644,7 @@ export function sanitizeCustomPresetSettings(
   delete merged.ntfy_topic;
   delete merged.telegram_bot_token;
   delete merged.telegram_chat_id;
+  delete merged.admin_strategy_override;
 
   return merged;
 }

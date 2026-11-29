@@ -354,7 +354,7 @@
             <div class="text-right border-l border-white/[0.08] pl-2 sm:pl-3 shrink-0">
               <div class="flex items-center justify-end gap-1.5 leading-none">
                 <span class="text-[9px] sm:text-[10px] font-mono uppercase tracking-wider text-slate-500">Saldo</span>
-                <button type="button" id="btnQuickRebalanceShards" onclick="rebalanceShardsQuick(this)" class="px-1.5 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/40 font-mono text-[9px] font-bold text-amber-200 cursor-pointer transition-colors" title="Equilibrar Shards Kalshi en 1 clic (45% Cripto #2 / 55% Macro #0)">⚖️ 45/55</button>
+                <button type="button" id="btnQuickRebalanceShards" onclick="rebalanceShardsQuick(this)" class="px-1.5 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/40 font-mono text-[9px] font-bold text-amber-200 cursor-pointer transition-colors" title="Equilibrar Shards Kalshi en 1 clic (45% Cripto #2 / 55% Macro #0)">45/55</button>
               </div>
               <div id="hdrBalance" class="font-mono text-xs sm:text-sm font-extrabold text-white tabular-nums leading-tight mt-0.5 whitespace-nowrap">
                 {% if balance != none %}${{ "%.2f" | format(balance) }}{% else %}--{% endif %}
@@ -380,11 +380,11 @@
           </div>
 
           <div class="flex items-center gap-2.5 shrink-0 text-slate-400">
-            <!-- v2.166 Upgrade #4: 1-Click Quick Operational Mode Switcher (Auto A vs Copiloto+1:30 B vs Solo Cerrar) -->
+            <!-- 1-Click Quick Operational Mode Switcher (Auto A vs Copiloto+1:30 B vs Solo Cerrar) -->
             <div id="hdrQuickModeGroup" class="inline-flex items-center rounded-md bg-[#0B1120] border border-white/10 p-0.5 text-[10px] font-bold">
-              <button type="button" data-qmode="autonomous" onclick="setQuickOpMode('autonomous', this)" class="qmode-btn px-2 py-0.5 rounded cursor-pointer transition-colors text-slate-400 hover:text-white" title="Opción A: Bot Autónomo Blindado (Mid-Round ≥5.5m & ≥0.35× ATR + Endgame 1:30)">🤖 Auto A</button>
-              <button type="button" data-qmode="copilot_endgame" onclick="setQuickOpMode('copilot_endgame', this)" class="qmode-btn px-2 py-0.5 rounded cursor-pointer transition-colors text-slate-400 hover:text-white" title="Opción B: Cero Mid-Round autónomos — solo Copiloto Manual + caza automática Endgame Élite 1:30">🛡️ Copiloto+1:30</button>
-              <button type="button" data-qmode="close_only" onclick="setQuickOpMode('close_only', this)" class="qmode-btn px-2 py-0.5 rounded cursor-pointer transition-colors text-slate-400 hover:text-white" title="Solo Cerrar: pausa nuevas compras automáticas y sigue gestionando salidas">⏸ Cerrar</button>
+              <button type="button" data-qmode="autonomous" onclick="setQuickOpMode('autonomous', this)" class="qmode-btn px-2 py-0.5 rounded cursor-pointer transition-colors text-slate-400 hover:text-white" title="Opción A: Bot Autónomo Blindado (Mid-Round ≥6.0m & ≥0.45× ATR + Endgame 1:30)">Auto A</button>
+              <button type="button" data-qmode="copilot_endgame" onclick="setQuickOpMode('copilot_endgame', this)" class="qmode-btn px-2 py-0.5 rounded cursor-pointer transition-colors text-slate-400 hover:text-white" title="Opción B: Cero Mid-Round autónomos — solo Copiloto Manual + caza automática Endgame Élite 1:30">Copiloto+1:30</button>
+              <button type="button" data-qmode="close_only" onclick="setQuickOpMode('close_only', this)" class="qmode-btn px-2 py-0.5 rounded cursor-pointer transition-colors text-slate-400 hover:text-white" title="Solo Cerrar: pausa nuevas compras automáticas y sigue gestionando salidas">Cerrar</button>
             </div>
             <span id="hdrActiveStrat" class="hidden xl:inline text-sky-300 truncate max-w-[175px]">{{ cfg.strategy_mode }}</span>
             <button type="button" id="hdrCapitalPill" onclick="switchView('strategies')" class="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-[10px] font-bold cursor-pointer truncate max-w-[200px]" title="Escala de Capital USD activa (clic para ajustar)">
@@ -454,16 +454,16 @@
         <!-- ========================================================== -->
         <section id="view-command" class="view-section space-y-5">
           <!-- LIVE 1:30 SAFE-CLOSE RADAR ("CIERRES SEGUROS 1:30" WITH AUDIO CHIME & 1-CLICK SNIPE) -->
-          <div id="endgameRadarPanel" class="rounded-xl bg-[#0A101E] border border-amber-500/30 px-4 py-3 space-y-2.5 transition-all">
+          <div id="endgameRadarPanel" class="rounded-xl bg-[#0A101E] border border-amber-500/30 px-4 py-2.5 space-y-2 transition-all">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex flex-wrap items-center gap-2 min-w-0">
-                <span id="endgameRadarDot" class="h-2.5 w-2.5 rounded-full bg-amber-400/70 shrink-0"></span>
-                <span class="font-mono text-[11px] uppercase tracking-wider font-extrabold text-amber-300">🎯 Radar Cierre Seguro 1:30</span>
+                <span id="endgameRadarDot" class="h-2 w-2 rounded-full bg-amber-400/80 shrink-0"></span>
+                <span class="font-mono text-[11px] uppercase tracking-wider font-extrabold text-amber-300">Radar Cierre Seguro 1:30</span>
                 <span id="endgameRadarSummary" class="text-[11px] text-slate-400 truncate">Monitoreando los 9 mercados élite sin contango (BTC, ETH, FX Majors, S&amp;P, NDQ) para la ventana 115s–40s.</span>
               </div>
               <div class="flex items-center gap-1.5 shrink-0 font-mono text-[10px]">
                 <button type="button" id="btnEndgameSoundToggle" onclick="toggleEndgameSound()" class="px-2 py-1 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-amber-200 font-semibold cursor-pointer">
-                  🔔 Sonido: ON
+                  Sonido: ON
                 </button>
                 <button type="button" onclick="playEndgameRadarChime(true)" class="px-2 py-1 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-slate-300 cursor-pointer" title="Probar sonido de alerta 1:30">
                   Probar
@@ -473,87 +473,96 @@
             <div id="endgameRadarCards" class="hidden grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5 pt-1"></div>
           </div>
 
-          <!-- v2.170: PLANIFICADOR DINÁMICO PERSONALIZADO POR USUARIO + CANDADOS AUTO-ESCALABLES + MOTORES ALPHA -->
-          <div id="compoundPlannerStrip" class="rounded-xl bg-[#09111E] border border-emerald-500/30 px-4 py-2.5 flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 text-xs">
-            <div class="flex flex-wrap items-center gap-2.5 min-w-0">
-              <span id="cpGoalBadge" class="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 font-mono text-[10px] font-extrabold text-emerald-200 uppercase tracking-wider shrink-0">{% if cfg.max_daily_profit_usd and cfg.max_daily_profit_usd > 0 %}📈 Tope diario ${{ cfg.max_daily_profit_usd | round | int }}{% else %}📈 Plan Diario &amp; Riesgo{% endif %}</span>
-              <span id="cpTodayTargetTxt" class="font-mono text-[11px] text-slate-200 tabular-nums">Meta Hoy: <strong class="text-emerald-300">--</strong></span>
-              <span class="text-slate-600 hidden sm:inline">|</span>
-              <span id="cpLocksTxt" class="font-mono text-[11px] text-slate-300 tabular-nums">Candados Hoy: <strong class="text-amber-200">--</strong></span>
-              <span id="cpRoadmapSep" class="text-slate-600 hidden md:inline">|</span>
-              <span id="cpRoadmapTxt" class="font-mono text-[11px] text-sky-200 tabular-nums">Proyección: <strong>--</strong></span>
-            </div>
-            <div class="flex flex-wrap items-center gap-1.5 shrink-0 font-mono text-[10px]">
-              <span class="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/30 text-sky-200" title="Pre-Endgame 2:30 caza gangas 80–88¢ cuando ya hay ≥3.2× ATR de colchón">⚡ Ganga 2:30</span>
-              <span class="px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-400/30 text-violet-200" title="Winner Double-Dip suma 1 tramo Endgame 1:30 sobre Runners gratis con ganancia asegurada">🔥 Double-Dip</span>
-              <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30 text-emerald-200" title="TP1 Elástico expande +8¢ el TP Maker en rupturas explosivas ≥1.65× ATR asegurando piso Trailing">🚀 TP Elástico</span>
-              <button type="button" id="btnAutoScaleLocksQuick" onclick="toggleAutoScaleLocksQuick(this)" class="px-2 py-0.5 rounded border font-bold cursor-pointer transition-colors {% if cfg.auto_scale_daily_locks %}bg-emerald-500/20 border-emerald-400/45 text-emerald-200{% else %}bg-white/[0.05] border-white/15 text-slate-300{% endif %}" title="Auto-escala Stop Día (4.5%), Candado (+4.0%) y Meta (+8.7%) según tu saldo real actual en Kalshi">
-                {% if cfg.auto_scale_daily_locks %}⚖️ Candados % Saldo: ON{% else %}⚖️ Candados % Saldo: OFF{% endif %}
-              </button>
-            </div>
-          </div>
+          <!-- COLLAPSIBLE RISK SHIELDS & DAILY PLAN DRAWER (Keeps Live 15m Chart + Ticket Above the Fold) -->
+          <details id="riskShieldsDrawer" class="panel overflow-hidden group">
+            <summary class="px-4 py-2.5 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02] transition-colors">
+              <div class="flex flex-wrap items-center gap-2.5 text-xs">
+                <span class="h-2 w-2 rounded-full bg-emerald-400 shrink-0"></span>
+                <span class="font-bold text-slate-100">Plan Diario, Candado de Ganancias, Escudo Macro &amp; Propulsores +EV</span>
+                <span id="cpGoalBadge" class="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/35 font-mono text-[10px] font-bold text-emerald-200 uppercase tracking-wider">{% if cfg.max_daily_profit_usd and cfg.max_daily_profit_usd > 0 %}Tope diario ${{ cfg.max_daily_profit_usd | round | int }}{% else %}Plan Diario &amp; Riesgo{% endif %}</span>
+              </div>
+              <span class="font-mono text-[10px] text-slate-400 group-open:text-sky-300">Expandir / Contraer</span>
+            </summary>
+            <div class="p-3.5 pt-2.5 border-t border-white/[0.07] space-y-3">
+              <!-- PLANIFICADOR DINÁMICO PERSONALIZADO POR USUARIO + CANDADOS AUTO-ESCALABLES -->
+              <div id="compoundPlannerStrip" class="rounded-lg bg-[#09111E] border border-emerald-500/25 px-3.5 py-2.5 flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 text-xs">
+                <div class="flex flex-wrap items-center gap-2.5 min-w-0">
+                  <span id="cpTodayTargetTxt" class="font-mono text-[11px] text-slate-200 tabular-nums">Meta Hoy: <strong class="text-emerald-300">--</strong></span>
+                  <span class="text-slate-600 hidden sm:inline">|</span>
+                  <span id="cpLocksTxt" class="font-mono text-[11px] text-slate-300 tabular-nums">Candados Hoy: <strong class="text-amber-200">--</strong></span>
+                  <span id="cpRoadmapSep" class="text-slate-600 hidden md:inline">|</span>
+                  <span id="cpRoadmapTxt" class="font-mono text-[11px] text-sky-200 tabular-nums">Proyección: <strong>--</strong></span>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5 shrink-0 font-mono text-[10px]">
+                  <span class="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/30 text-sky-200" title="Pre-Endgame 2:30 caza gangas 80–88¢ cuando ya hay ≥3.2× ATR de colchón">Ganga 2:30</span>
+                  <span class="px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-400/30 text-violet-200" title="Winner Double-Dip suma 1 tramo Endgame 1:30 sobre Runners gratis con ganancia asegurada">Double-Dip</span>
+                  <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30 text-emerald-200" title="TP1 Elástico expande +8¢ el TP Maker en rupturas explosivas ≥1.65× ATR asegurando piso Trailing">TP Elástico</span>
+                  <button type="button" id="btnAutoScaleLocksQuick" onclick="toggleAutoScaleLocksQuick(this)" class="px-2 py-0.5 rounded border font-bold cursor-pointer transition-colors {% if cfg.auto_scale_daily_locks %}bg-emerald-500/20 border-emerald-400/45 text-emerald-200{% else %}bg-white/[0.05] border-white/15 text-slate-300{% endif %}" title="Auto-escala Stop Día (4.5%), Candado (+4.0%) y Meta (+8.7%) según tu saldo real actual en Kalshi">
+                    {% if cfg.auto_scale_daily_locks %}Candados % Saldo: ON{% else %}Candados % Saldo: OFF{% endif %}
+                  </button>
+                </div>
+              </div>
 
-          <!-- #6 DYNAMIC DAILY PROFIT LOCK + #7 US MACRO NEWS SHIELD + v2.162 5 QUANT BOOSTERS STRIP -->
-          <div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
-            <!-- #6 Candado Dinámico de Ganancias Diarias (Trailing Equity Lock) -->
-            <div id="trailingLockCard" class="rounded-xl bg-[#0A101E] border border-emerald-500/25 px-3.5 py-2.5 space-y-2">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="flex items-center gap-2 min-w-0">
-                  <span id="trailingLockDot" class="h-2 w-2 rounded-full bg-emerald-400 shrink-0"></span>
-                  <span class="font-mono text-[11px] uppercase tracking-wider font-extrabold text-emerald-300">🔒 Candado Ganancias Diarias</span>
+              <!-- DYNAMIC DAILY PROFIT LOCK + US MACRO NEWS SHIELD + 5 QUANT BOOSTERS -->
+              <div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
+                <div id="trailingLockCard" class="rounded-lg bg-[#090E1A] border border-emerald-500/25 px-3.5 py-2.5 space-y-2">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <span id="trailingLockDot" class="h-2 w-2 rounded-full bg-emerald-400 shrink-0"></span>
+                      <span class="font-mono text-[11px] uppercase tracking-wider font-extrabold text-emerald-300">Candado Ganancias Diarias</span>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+                      <label class="inline-flex items-center gap-1 text-slate-400" title="Ganancia diaria mínima en USD para armar el candado">
+                        <span>Activa $</span>
+                        <input id="inTrailActivateUsd" type="text" inputmode="decimal" autocomplete="off" value="{{ cfg.trailing_lock_activate_usd if cfg.trailing_lock_activate_usd is defined else 25 }}" class="w-14 bg-[#101725] border border-white/15 rounded px-1.5 py-0.5 text-[10px] text-white tabular-nums outline-none focus:border-emerald-400" />
+                      </label>
+                      <label class="inline-flex items-center gap-1 text-slate-400" title="Porcentaje del pico de ganancias del día que queda blindado">
+                        <span>Guarda %</span>
+                        <input id="inTrailKeepPct" type="text" inputmode="decimal" autocomplete="off" value="{{ cfg.trailing_lock_keep_pct if cfg.trailing_lock_keep_pct is defined else 65 }}" class="w-12 bg-[#101725] border border-white/15 rounded px-1.5 py-0.5 text-[10px] text-white tabular-nums outline-none focus:border-emerald-400" />
+                      </label>
+                      <button type="button" onclick="saveTrailingLockSettings(false)" class="px-2 py-0.5 rounded bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-slate-200 font-semibold cursor-pointer">Guardar</button>
+                      <button type="button" id="btnTrailingLockToggle" onclick="saveTrailingLockSettings(true)" class="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 font-bold cursor-pointer">ON</button>
+                    </div>
+                  </div>
+                  <div id="trailingLockTelemetry" class="text-[11px] font-mono text-slate-300 flex flex-wrap items-center justify-between gap-2 tabular-nums">
+                    <span>PnL Hoy: <strong class="text-slate-200">$0.00</strong> · Pico: <strong class="text-slate-200">$0.00</strong></span>
+                    <span class="text-slate-400">Se arma al llegar a +${{ cfg.trailing_lock_activate_usd if cfg.trailing_lock_activate_usd is defined else 25 }}</span>
+                  </div>
                 </div>
-                <div class="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
-                  <label class="inline-flex items-center gap-1 text-slate-400" title="Ganancia diaria mínima en USD para armar el candado">
-                    <span>Activa $</span>
-                    <input id="inTrailActivateUsd" type="text" inputmode="decimal" autocomplete="off" value="{{ cfg.trailing_lock_activate_usd if cfg.trailing_lock_activate_usd is defined else 25 }}" class="w-14 bg-[#101725] border border-white/15 rounded px-1.5 py-0.5 text-[10px] text-white tabular-nums outline-none focus:border-emerald-400" />
-                  </label>
-                  <label class="inline-flex items-center gap-1 text-slate-400" title="Porcentaje del pico de ganancias del día que queda blindado">
-                    <span>Guarda %</span>
-                    <input id="inTrailKeepPct" type="text" inputmode="decimal" autocomplete="off" value="{{ cfg.trailing_lock_keep_pct if cfg.trailing_lock_keep_pct is defined else 65 }}" class="w-12 bg-[#101725] border border-white/15 rounded px-1.5 py-0.5 text-[10px] text-white tabular-nums outline-none focus:border-emerald-400" />
-                  </label>
-                  <button type="button" onclick="saveTrailingLockSettings(false)" class="px-2 py-0.5 rounded bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-slate-200 font-semibold cursor-pointer">Guardar</button>
-                  <button type="button" id="btnTrailingLockToggle" onclick="saveTrailingLockSettings(true)" class="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 font-bold cursor-pointer">ON</button>
-                </div>
-              </div>
-              <div id="trailingLockTelemetry" class="text-[11px] font-mono text-slate-300 flex flex-wrap items-center justify-between gap-2 tabular-nums">
-                <span>PnL Hoy: <strong class="text-slate-200">$0.00</strong> · Pico: <strong class="text-slate-200">$0.00</strong></span>
-                <span class="text-slate-400">Se arma al llegar a +${{ cfg.trailing_lock_activate_usd if cfg.trailing_lock_activate_usd is defined else 25 }}</span>
-              </div>
-            </div>
 
-            <!-- #7 Calendario & Escudo Automático de Noticias Macro US -->
-            <div id="macroCalendarCard" class="rounded-xl bg-[#0A101E] border border-sky-500/25 px-3.5 py-2.5 space-y-2">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="flex items-center gap-2 min-w-0">
-                  <span id="macroShieldDot" class="h-2 w-2 rounded-full bg-sky-400 shrink-0"></span>
-                  <span class="font-mono text-[11px] uppercase tracking-wider font-extrabold text-sky-300">📰 Escudo Noticias Macro (US)</span>
-                  <span id="macroEtClock" class="px-1.5 py-0.5 rounded bg-white/[0.05] border border-white/10 font-mono text-[10px] text-slate-300 tabular-nums">--:-- ET</span>
+                <div id="macroCalendarCard" class="rounded-lg bg-[#090E1A] border border-sky-500/25 px-3.5 py-2.5 space-y-2">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <span id="macroShieldDot" class="h-2 w-2 rounded-full bg-sky-400 shrink-0"></span>
+                      <span class="font-mono text-[11px] uppercase tracking-wider font-extrabold text-sky-300">Escudo Noticias Macro (US)</span>
+                      <span id="macroEtClock" class="px-1.5 py-0.5 rounded bg-white/[0.05] border border-white/10 font-mono text-[10px] text-slate-300 tabular-nums">--:-- ET</span>
+                    </div>
+                    <button type="button" id="btnMacroPauseToggle" onclick="toggleMacroNewsPause()" class="px-2 py-0.5 rounded font-mono text-[10px] bg-sky-500/20 border border-sky-400/40 text-sky-200 font-bold cursor-pointer">
+                      Escudo: ON
+                    </button>
+                  </div>
+                  <div id="macroCalendarBody" class="text-[11px] font-mono text-slate-300 truncate">
+                    Verificando calendario NFP · CPI · FOMC · Claims · ISM · EIA...
+                  </div>
                 </div>
-                <button type="button" id="btnMacroPauseToggle" onclick="toggleMacroNewsPause()" class="px-2 py-0.5 rounded font-mono text-[10px] bg-sky-500/20 border border-sky-400/40 text-sky-200 font-bold cursor-pointer">
-                  Escudo: ON
-                </button>
-              </div>
-              <div id="macroCalendarBody" class="text-[11px] font-mono text-slate-300 truncate">
-                Verificando calendario NFP · CPI · FOMC · Claims · ISM · EIA...
-              </div>
-            </div>
 
-            <!-- v2.162: 5 Propulsores +EV & Escudo por Racha en Vivo -->
-            <div id="quantBoostersCard" class="rounded-xl bg-[#0A101E] border border-violet-500/25 px-3.5 py-2.5 space-y-2">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="flex items-center gap-2 min-w-0">
-                  <span id="quantBoostersDot" class="h-2 w-2 rounded-full bg-violet-400 shrink-0"></span>
-                  <span class="font-mono text-[11px] uppercase tracking-wider font-extrabold text-violet-300">⚡ Propulsores +EV (5)</span>
+                <div id="quantBoostersCard" class="rounded-lg bg-[#090E1A] border border-violet-500/25 px-3.5 py-2.5 space-y-2">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <span id="quantBoostersDot" class="h-2 w-2 rounded-full bg-violet-400 shrink-0"></span>
+                      <span class="font-mono text-[11px] uppercase tracking-wider font-extrabold text-violet-300">Propulsores +EV (5)</span>
+                    </div>
+                    <span id="streakModeBadge" class="px-2 py-0.5 rounded font-mono text-[10px] bg-violet-500/20 border border-violet-400/40 text-violet-200 font-bold tabular-nums">
+                      Base 1.00×
+                    </span>
+                  </div>
+                  <div id="quantBoostersBody" class="text-[11px] font-mono text-slate-300 truncate">
+                    Maker 1.5s · Líder BTC · Theta 3m · Racha · Runner 88¢+
+                  </div>
                 </div>
-                <span id="streakModeBadge" class="px-2 py-0.5 rounded font-mono text-[10px] bg-violet-500/20 border border-violet-400/40 text-violet-200 font-bold tabular-nums">
-                  ⚖️ Base 1.00×
-                </span>
-              </div>
-              <div id="quantBoostersBody" class="text-[11px] font-mono text-slate-300 truncate">
-                Maker 1.5s · Líder BTC · Theta 3m · Racha · Runner 88¢+
               </div>
             </div>
-          </div>
+          </details>
 
           <!-- Primary Operational Split: Live 15m Chart (8) + Fast Execution Ticket (4) -->
           <div class="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
@@ -807,24 +816,26 @@
             </div>
           </div>
 
-          <!-- REAL-TIME BOT ANALYSIS VISUALIZER (Under-the-hood engine view) -->
-          <div id="botEngineVisualPanel" class="panel p-4 space-y-4">
-            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3">
+          <!-- REAL-TIME BOT ANALYSIS VISUALIZER (Collapsible Diagnostic Drawer) -->
+          <details id="engineDiagnosticsDrawer" class="panel overflow-hidden group">
+            <summary class="px-4 py-3 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02] transition-colors">
               <div class="flex items-center gap-2.5 min-w-0">
                 <span id="engPulseDot" class="h-2.5 w-2.5 rounded-full bg-sky-400 animate-pulse shrink-0"></span>
                 <div class="min-w-0">
                   <div class="flex items-center gap-2">
-                    <h2 class="text-sm font-bold text-white tracking-tight">Motor de Análisis del Bot en Tiempo Real</h2>
-                    <button type="button" class="help-btn" onclick="openHelp('bot_engine')">?</button>
+                    <h2 class="text-sm font-bold text-white tracking-tight">Motor de Análisis, Auto-Perfil &amp; Escáner Multi-15m</h2>
+                    <button type="button" class="help-btn" onclick="event.preventDefault(); event.stopPropagation(); openHelp('bot_engine')">?</button>
                   </div>
-                  <p class="text-[11px] text-slate-400">Radiografía en vivo de las compuertas matemáticas, edge neto y telemetría que evalúa el bot antes de entrar.</p>
+                  <p class="text-[11px] text-slate-400">Compuertas matemáticas, telemetría de régimen, auto-selector de perfil y selector multi-mercado.</p>
                 </div>
               </div>
               <div class="flex items-center gap-2 shrink-0">
                 <span id="engModeTag" class="px-2.5 py-1 rounded-md bg-sky-500/15 border border-sky-500/30 font-mono text-[11px] font-semibold text-sky-300">ESCANEO EN VIVO</span>
                 <span id="engVerdictPill" class="px-2.5 py-1 rounded-md bg-white/[0.06] border border-white/10 font-mono text-[11px] font-bold text-slate-200">EVALUANDO...</span>
+                <span class="font-mono text-[10px] text-slate-400 group-open:text-sky-300 hidden sm:inline">Expandir / Contraer</span>
               </div>
-            </div>
+            </summary>
+            <div id="botEngineVisualPanel" class="p-4 pt-3 border-t border-white/[0.07] space-y-4">
 
             <!-- Fair Value vs Market Price Tug-of-War Meter -->
             <div class="rounded-lg bg-[#090D16] border border-white/[0.07] p-3.5 space-y-2.5">
@@ -998,7 +1009,8 @@
                 <div class="col-span-full text-slate-500 text-[11px] font-sans py-1">Activa <strong class="text-sky-300">Multi-15m: ON</strong> y elige tus mercados favoritos (Cripto, Oro, Petróleo, S&amp;P 500, Forex o Bonos) para operar todos simultáneamente.</div>
               </div>
             </div>
-          </div>
+            </div>
+          </details>
 
           <!-- Row 2: AI + 5 Quant Models (6) & Positions + Resting Orders with Inline Amend/Cancel (6) -->
           <div class="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
@@ -1167,13 +1179,150 @@
             <div id="advisorRegime" class="text-[11px] font-mono text-sky-200"></div>
           </div>
 
-          <!-- Independent Capital Scale Selector (Decoupled from Strategy Presets — Top of Strategies) -->
+          <!-- 6 Canonical Active Strategy Profiles (Consolidated Catalog — Zero Overlap) -->
+          <div class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 class="text-sm font-bold text-white tracking-tight">1. Perfiles Oficiales del Bot (6 Estrategias Distintas · Ronda 15m + Endgame 1:30)</h3>
+                <p class="text-[11px] text-slate-400">Cada perfil trae su propio Stop Loss preconfigurado con límites mínimo/máximo validados, reglas explícitas de entrada/no-entrada y cierre obligatorio antes de liquidación.</p>
+              </div>
+              <span class="px-2.5 py-1 rounded-md bg-emerald-500/15 border border-emerald-500/35 font-mono text-[10px] font-bold text-emerald-200">Endgame 1:30 Siempre Activo</span>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4" id="presetsGrid">
+              {% for key, p in (active_presets_cfg or presets_cfg) %}
+              {% if not p.hidden_from_catalog %}
+              <div
+                class="panel p-4 flex flex-col justify-between gap-3 preset-card"
+                data-preset-key="{{ key }}"
+                data-strategy="{{ p.strategy_mode }}"
+                data-model="{{ p.prob_model }}"
+                data-risk-mult="{{ p.risk_mult or 1 }}"
+                data-tp="{{ p.tp_cents }}"
+                data-sl="{{ p.sl_cents }}"
+                data-sl-min="{{ p.sl_min_cents if p.sl_min_cents is defined else 0 }}"
+                data-sl-max="{{ p.sl_max_cents if p.sl_max_cents is defined else 30 }}"
+                data-maker="{{ p.maker_entry }}"
+                data-min-px="{{ p.min_price_cents }}"
+                data-max-px="{{ p.max_price_cents }}"
+              >
+                <div class="space-y-2">
+                  <div class="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 class="text-sm font-bold text-white" data-es="{{ p.label }}" data-en="{{ p.label_en or p.label }}">{{ p.label }}</h3>
+                      <p class="text-[11px] font-mono text-sky-300/90 mt-0.5" data-es="{{ p.badge }}" data-en="{{ p.badge_en or p.badge }}">{{ p.badge }}</p>
+                    </div>
+                    <span class="font-mono text-[10px] uppercase tracking-wider text-slate-400 shrink-0">{{ p.risk_tier }} · {{ ((p.risk_mult or 1) * 100) | round | int }}%</span>
+                  </div>
+                  <p class="text-xs text-slate-300 leading-relaxed" data-es="{{ p.objective_es or p.summary }}" data-en="{{ p.objective_en or p.summary_en or p.summary }}">{{ p.objective_es or p.summary }}</p>
+                  <div class="text-[11px] text-slate-500"><span>Ideal:</span> <span class="text-slate-300" data-es="{{ p.optimal_for }}" data-en="{{ p.optimal_for_en or p.optimal_for }}">{{ p.optimal_for }}</span></div>
+
+                  <!-- Live USD Impact Box tailored to user's active Capital Scale / Balance -->
+                  <div class="preset-usd-sim rounded-md bg-emerald-500/[0.06] border border-emerald-500/25 px-2.5 py-2 font-mono text-[11px] tabular-nums space-y-0.5">
+                    <div class="flex items-center justify-between text-emerald-200">
+                      <span>Tu Ticket USD est.:</span>
+                      <strong class="sim-ticket text-white">--</strong>
+                    </div>
+                    <div class="flex items-center justify-between text-[10px] text-slate-300">
+                      <span class="sim-tpsl">TP / SL en USD: --</span>
+                      <span class="sim-liq text-sky-300">IOC+Maker</span>
+                    </div>
+                  </div>
+
+                  <!-- Key Calibrated Numbers + Validated Per-Profile SL Bounds -->
+                  <div class="grid grid-cols-3 gap-2 pt-2 border-t border-white/[0.06] font-mono text-[11px] tabular-nums">
+                    <div><span class="text-[10px] text-slate-500 block">Modelo</span><span class="text-slate-200">{% if p.prob_model == 'student_t_jumps' %}Student-t{% elif p.prob_model == 'parkinson_drift' %}Parkinson{% elif p.prob_model == 'mean_reversion_ou' %}OU-Rev{% elif p.prob_model == 'gbm_classic' %}GBM{% else %}Ensemble{% endif %}</span></div>
+                    <div><span class="text-[10px] text-slate-500 block">Edge / Spr</span><span class="text-slate-200">+{{ p.min_edge_cents }}¢ / {{ p.max_spread_cents }}¢</span></div>
+                    <div><span class="text-[10px] text-slate-500 block">TP / SL</span><span class="text-slate-200">{% if p.tp_cents > 0 %}+{{ p.tp_cents }}¢{% else %}Hold $1{% endif %} / {% if p.sl_cents > 0 %}-{{ p.sl_cents }}¢{% else %}Off{% endif %}</span></div>
+                    <div><span class="text-[10px] text-slate-500 block">Rango SL</span><span class="text-amber-200">{% if p.sl_min_cents is defined %}{{ p.sl_min_cents }}–{{ p.sl_max_cents }}¢{% else %}0–30¢{% endif %}</span></div>
+                    <div><span class="text-[10px] text-slate-500 block">Ventana / Exit</span><span class="text-slate-300">{{ p.min_minutes_left }}–{{ p.max_minutes_left }}m</span></div>
+                    <div><span class="text-[10px] text-slate-500 block">Tratos 15m</span><span class="text-sky-300">{% if p.max_trades_per_market > 1 %}1–{{ p.max_trades_per_market }} (Vol){% else %}1 fijo{% endif %}</span></div>
+                  </div>
+
+                  <!-- Collapsible Full 15m Round Rules per Profile -->
+                  <details class="rounded-md bg-[#090D16] border border-white/[0.06] px-2.5 py-1.5 text-[11px]">
+                    <summary class="cursor-pointer select-none font-mono text-[10px] text-sky-300 hover:text-sky-200">Reglas de entrada, no-entrada y cierre 15m</summary>
+                    <div class="mt-2 space-y-1.5 text-[11px] text-slate-300 leading-snug border-t border-white/[0.06] pt-2">
+                      <div><strong class="text-emerald-300">Entrada:</strong> <span data-es="{{ p.entry_rules_es or p.summary }}" data-en="{{ p.entry_rules_en or p.summary_en or p.summary }}">{{ p.entry_rules_es or p.summary }}</span></div>
+                      <div><strong class="text-rose-300">No-Entrada:</strong> <span data-es="{{ p.no_entry_rules_es or '' }}" data-en="{{ p.no_entry_rules_en or '' }}">{{ p.no_entry_rules_es or 'Sin ventaja neta +EV tras fees.' }}</span></div>
+                      <div><strong class="text-sky-300">Tamaño:</strong> <span data-es="{{ p.sizing_rule_es or '' }}" data-en="{{ p.sizing_rule_en or '' }}">{{ p.sizing_rule_es or 'Escala proporcional al saldo con tope USD.' }}</span></div>
+                      <div><strong class="text-amber-300">Cierre 15m:</strong> <span data-es="{{ p.late_round_rule_es or '' }}" data-en="{{ p.late_round_rule_en or '' }}">{{ p.late_round_rule_es or 'Theta Stop 3:00m + Endgame 1:30 activo.' }}</span></div>
+                    </div>
+                  </details>
+                </div>
+
+                <div class="pt-3 border-t border-white/[0.06] flex items-center gap-2">
+                  <button type="button" onclick="applyPresetNow('{{ key }}')" class="flex-1 py-2 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 font-bold text-xs transition-colors cursor-pointer">
+                    Activar Ahora
+                  </button>
+                  <button type="button" onclick="loadPresetToForm('{{ key }}')" class="px-3 py-2 rounded-md bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.09] text-slate-300 font-semibold text-xs transition-colors cursor-pointer">
+                    Editar
+                  </button>
+                </div>
+              </div>
+              {% endif %}
+              {% endfor %}
+            </div>
+          </div>
+
+          <!-- Auto-Switch Audit Log & Admin Strategy Override -->
+          <div id="autoSwitchAuditPanel" class="panel p-4 space-y-3 border-sky-500/25">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
+              <div>
+                <h3 class="text-sm font-bold text-white">Registro de Cambio Automático de Estrategia &amp; Override Admin</h3>
+                <p class="text-[11px] text-slate-400">Historial en vivo de cambios por régimen de mercado (con histéresis ≥4 pts, ≥2 ticks y cooldown 15m).</p>
+              </div>
+              <span id="adminOverrideStatusBadge" class="px-2.5 py-1 rounded-md font-mono text-[10px] font-bold border {% if cfg.admin_strategy_override %}bg-amber-500/20 border-amber-400/50 text-amber-200{% else %}bg-white/[0.04] border-white/10 text-slate-400{% endif %}">
+                {% if cfg.admin_strategy_override %}Override Admin Activo: {{ cfg.admin_strategy_override }}{% else %}Sin Override Admin{% endif %}
+              </span>
+            </div>
+
+            {% if user.role == 'admin' %}
+            <div class="rounded-lg bg-[#090E1A] border border-amber-500/30 p-3 flex flex-col lg:flex-row lg:items-end gap-2.5 text-xs">
+              <div class="flex-1 min-w-[180px]">
+                <label class="block text-[11px] text-amber-200 font-semibold mb-1">Override Manual Admin (Perfil)</label>
+                <select id="adminOverridePresetSelect" class="field font-mono text-xs">
+                  {% for key, p in (active_presets_cfg or presets_cfg) %}
+                  {% if not p.hidden_from_catalog %}
+                  <option value="{{ key }}" {% if cfg.admin_strategy_override == key %}selected{% endif %}>{{ p.label }} ({{ key }})</option>
+                  {% endif %}
+                  {% endfor %}
+                </select>
+              </div>
+              <div class="w-full lg:w-44">
+                <label class="block text-[11px] text-slate-400 mb-1">Alcance</label>
+                <select id="adminOverrideScopeSelect" class="field font-mono text-xs">
+                  <option value="user">Solo mi cuenta</option>
+                  <option value="global">Global (Todos los usuarios)</option>
+                </select>
+              </div>
+              <div class="flex-1 min-w-[180px]">
+                <label class="block text-[11px] text-slate-400 mb-1">Motivo (auditoría)</label>
+                <input type="text" id="adminOverrideReasonInput" maxlength="160" placeholder="Ej. Evento FOMC / alta volatilidad" class="field text-xs" />
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <button type="button" id="btnAdminOverrideApply" onclick="applyAdminStrategyOverride(false)" class="px-3.5 py-2 rounded-md bg-amber-400 hover:bg-amber-300 text-[#1a1102] font-bold text-xs cursor-pointer">
+                  Fijar Override
+                </button>
+                <button type="button" id="btnAdminOverrideClear" onclick="applyAdminStrategyOverride(true)" class="px-3 py-2 rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-slate-200 font-semibold text-xs cursor-pointer">
+                  Liberar
+                </button>
+              </div>
+            </div>
+            {% endif %}
+
+            <div id="autoSwitchHistoryList" class="space-y-1.5 text-[11px] font-mono text-slate-400 max-h-44 overflow-y-auto">
+              <div class="py-2 text-center text-slate-500">Sin cambios automáticos registrados en esta sesión.</div>
+            </div>
+          </div>
+
+          <!-- Independent Capital Scale Selector (Decoupled from Strategy Presets) -->
           <div id="capitalScaleSection" class="panel p-4 sm:p-5 space-y-3.5 border-emerald-500/30">
             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3">
               <div>
-                <h3 class="text-sm font-bold text-white tracking-tight">1. Escala de Capital en USD (Independiente de la Estrategia)</h3>
+                <h3 class="text-sm font-bold text-white tracking-tight">2. Escala de Capital en USD (Independiente de la Estrategia)</h3>
                 <p class="text-[11px] text-slate-400">
-                  Opera desde $15 hasta $25,000 por orden. Los perfiles de abajo ya NO fuerzan centavos ni 1–3 contratos: escalan automáticamente en dólares según tu saldo y protegen órdenes grandes con <strong class="text-emerald-300">IOC + Resto Limit Maker</strong> para no barrer el libro.
+                  Opera desde $15 hasta $25,000 por orden. Los perfiles escalan automáticamente en dólares según tu saldo y protegen órdenes grandes con <strong class="text-emerald-300">IOC + Resto Limit Maker</strong> para no barrer el libro.
                 </p>
               </div>
               <div class="flex flex-wrap items-center gap-2">
@@ -1209,193 +1358,135 @@
           </div>
 
           {% if market_profiles_cfg %}
-          <!-- Per-Market Empirically Calibrated 15m Profiles (Independent per Asset) -->
-          <div id="marketSpecializedSection" class="panel p-4 sm:p-5 space-y-3.5 border-sky-500/30">
-            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3">
+          <!-- Collapsible Per-Market 48h Specialized Profiles -->
+          <details id="marketProfilesDrawer" class="panel overflow-hidden border-sky-500/25 group">
+            <summary class="px-4 py-3 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02]">
               <div>
-                <h3 class="text-sm font-bold text-white tracking-tight">2. Perfiles por mercado 15m (backtest histórico de 48 h)</h3>
-                <p class="text-xs text-slate-400 leading-relaxed">
-                  Consulta los parámetros y resultados históricos por serie. El backtest no garantiza resultados futuros. El estado indica elegibilidad del perfil, no que el bot o el trading LIVE estén activos.
-                </p>
+                <h3 class="text-sm font-bold text-white tracking-tight">Perfiles por Mercado 15m (Backtest Histórico 48h)</h3>
+                <p class="text-[11px] text-slate-400">Parámetros por serie individual (BTC, ETH, FX, Índices). El backtest no garantiza resultados futuros.</p>
               </div>
-              <span class="px-2.5 py-1 rounded-md bg-sky-500/15 border border-sky-500/35 font-mono text-[11px] text-sky-200 font-bold">
-                Tratos Dinámicos por Volatilidad + Tope Diario
-              </span>
-            </div>
+              <span class="font-mono text-[10px] text-sky-300">Expandir / Contraer</span>
+            </summary>
+            <div id="marketSpecializedSection" class="p-4 border-t border-white/[0.07] space-y-3.5">
+              <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3" id="marketProfilesGrid">
+                {% for mkey, mp in market_profiles_cfg %}
+                <div class="market-prof-card rounded-lg bg-[#090D16] border {% if mp.status == 'live' %}border-emerald-500/30 hover:border-emerald-400/60{% elif mp.status == 'discarded' %}border-rose-500/30 hover:border-rose-400/60{% else %}border-amber-500/25 hover:border-amber-400/50{% endif %} p-3 flex flex-col justify-between gap-2.5 transition-colors" data-series="{{ mp.series_ticker }}">
+                  <div class="space-y-1.5">
+                    <div class="flex items-center justify-between gap-1.5">
+                      <span class="font-mono text-sm font-extrabold text-white">{{ mp.asset }} <span class="text-[11px] text-slate-400 font-normal">{{ mp.series_ticker }}</span></span>
+                      <span class="px-2 py-1 rounded font-mono text-[10px] font-bold {% if mp.status == 'live' %}bg-emerald-500/20 text-emerald-300 border border-emerald-500/40{% elif mp.status == 'discarded' %}bg-rose-500/20 text-rose-300 border border-rose-500/40{% else %}bg-amber-500/15 text-amber-300 border border-amber-500/35{% endif %}">
+                        {% if mp.status == 'live' %}ELEGIBLE EN LIVE{% elif mp.status == 'discarded' %}DESCARTADO{% else %}SOLO DEMO{% endif %}
+                      </span>
+                    </div>
+                    <div class="mp-label text-xs font-semibold text-sky-300 truncate" data-es="{{ mp.label_es }}" data-en="{{ mp.label_en }}">{{ mp.label_es }}</div>
+                    <p class="mp-rationale text-[11px] text-slate-400 leading-snug line-clamp-2" data-es="{{ mp.rationale_es }}" data-en="{{ mp.rationale_en }}" title="{{ mp.rationale_es }}">{{ mp.rationale_es }}</p>
 
-            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3" id="marketProfilesGrid">
-              {% for mkey, mp in market_profiles_cfg %}
-              <div class="market-prof-card rounded-lg bg-[#090D16] border {% if mp.status == 'live' %}border-emerald-500/30 hover:border-emerald-400/60{% elif mp.status == 'discarded' %}border-rose-500/30 hover:border-rose-400/60{% else %}border-amber-500/25 hover:border-amber-400/50{% endif %} p-3 flex flex-col justify-between gap-2.5 transition-colors" data-series="{{ mp.series_ticker }}">
-                <div class="space-y-1.5">
-                  <div class="flex items-center justify-between gap-1.5">
-                    <span class="font-mono text-sm font-extrabold text-white">{{ mp.asset }} <span class="text-[11px] text-slate-400 font-normal">{{ mp.series_ticker }}</span></span>
-                    <span class="px-2 py-1 rounded font-mono text-[10px] font-bold {% if mp.status == 'live' %}bg-emerald-500/20 text-emerald-300 border border-emerald-500/40{% elif mp.status == 'discarded' %}bg-rose-500/20 text-rose-300 border border-rose-500/40{% else %}bg-amber-500/15 text-amber-300 border border-amber-500/35{% endif %}">
-                      {% if mp.status == 'live' %}ELEGIBLE EN LIVE{% elif mp.status == 'discarded' %}DESCARTADO{% else %}SOLO DEMO{% endif %}
-                    </span>
+                    <div class="grid grid-cols-2 gap-x-2 gap-y-1.5 pt-1.5 border-t border-white/[0.06] font-mono text-[11px] tabular-nums">
+                      <div><span class="text-slate-500">WR / PF:</span> <strong class="{% if mp.status == 'discarded' %}text-rose-300{% else %}text-emerald-300{% endif %}">{{ mp.backtest_48h.win_rate_pct }}%</strong> · {{ mp.backtest_48h.profit_factor }}</div>
+                      <div><span class="text-slate-500">EV/tr:</span> <strong class="{% if mp.backtest_48h.ev_per_trade_usd >= 0 %}text-white{% else %}text-rose-300{% endif %}">{% if mp.backtest_48h.ev_per_trade_usd >= 0 %}+${{ "%.2f" | format(mp.backtest_48h.ev_per_trade_usd) }}{% else %}-${{ "%.2f" | format(mp.backtest_48h.ev_per_trade_usd * -1) }}{% endif %}</strong></div>
+                      <div><span class="text-slate-500">Edge/TP/SL:</span> <span class="text-slate-200">+{{ mp.min_edge_cents }}¢ · +{{ mp.tp_cents }}/-{{ mp.sl_cents }}¢</span></div>
+                      <div><span class="text-slate-500">15m / Día:</span> <span class="text-sky-300">{% if mp.max_trades_per_market > 1 %}1–{{ mp.max_trades_per_market }}{% else %}1{% endif %} · ≤{{ mp.max_daily_trades_per_series }}/d</span></div>
+                      <div class="col-span-2"><span class="text-slate-500">Horario:</span> <span class="text-slate-300">{{ "%02d" | format(mp.trade_start_hour) }}:00–{{ "%02d" | format(mp.trade_end_hour) }}:59 · ATR {{ mp.min_atr_pct }}–{{ mp.max_atr_pct }}%</span></div>
+                    </div>
                   </div>
-                  <div class="mp-label text-xs font-semibold text-sky-300 truncate" data-es="{{ mp.label_es }}" data-en="{{ mp.label_en }}">{{ mp.label_es }}</div>
-                  <p class="mp-rationale text-[11px] text-slate-400 leading-snug line-clamp-2" data-es="{{ mp.rationale_es }}" data-en="{{ mp.rationale_en }}" title="{{ mp.rationale_es }}">{{ mp.rationale_es }}</p>
-
-                  <div class="grid grid-cols-2 gap-x-2 gap-y-1.5 pt-1.5 border-t border-white/[0.06] font-mono text-[11px] tabular-nums">
-                    <div><span class="text-slate-500">WR / PF:</span> <strong class="{% if mp.status == 'discarded' %}text-rose-300{% else %}text-emerald-300{% endif %}">{{ mp.backtest_48h.win_rate_pct }}%</strong> · {{ mp.backtest_48h.profit_factor }}</div>
-                    <div><span class="text-slate-500">EV/tr:</span> <strong class="{% if mp.backtest_48h.ev_per_trade_usd >= 0 %}text-white{% else %}text-rose-300{% endif %}">{% if mp.backtest_48h.ev_per_trade_usd >= 0 %}+${{ "%.2f" | format(mp.backtest_48h.ev_per_trade_usd) }}{% else %}-${{ "%.2f" | format(mp.backtest_48h.ev_per_trade_usd * -1) }}{% endif %}</strong></div>
-                    <div><span class="text-slate-500">Edge/TP/SL:</span> <span class="text-slate-200">+{{ mp.min_edge_cents }}¢ · +{{ mp.tp_cents }}/-{{ mp.sl_cents }}¢</span></div>
-                    <div><span class="text-slate-500">15m / Día:</span> <span class="text-sky-300">{% if mp.max_trades_per_market > 1 %}1–{{ mp.max_trades_per_market }}{% else %}1{% endif %} · ≤{{ mp.max_daily_trades_per_series }}/d</span></div>
-                    <div class="col-span-2"><span class="text-slate-500">Horario:</span> <span class="text-slate-300">{{ "%02d" | format(mp.trade_start_hour) }}:00–{{ "%02d" | format(mp.trade_end_hour) }}:59 · ATR {{ mp.min_atr_pct }}–{{ mp.max_atr_pct }}%</span></div>
-                  </div>
+                  <button
+                    type="button"
+                    onclick="applyMarketProfileNow('{{ mp.series_ticker }}')"
+                    class="w-full py-2 rounded-md {% if mp.status == 'live' %}bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300{% elif mp.status == 'discarded' %}bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300{% else %}bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-200{% endif %} font-bold text-xs transition-colors cursor-pointer"
+                  >
+                    Aplicar parámetros
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onclick="applyMarketProfileNow('{{ mp.series_ticker }}')"
-                  class="w-full py-2 rounded-md {% if mp.status == 'live' %}bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300{% elif mp.status == 'discarded' %}bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300{% else %}bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-200{% endif %} font-bold text-xs transition-colors cursor-pointer"
-                >
-                  Aplicar parámetros
-                </button>
+                {% endfor %}
               </div>
-              {% endfor %}
             </div>
-          </div>
+          </details>
           {% endif %}
 
-          <!-- User's Saved Custom Configurations -->
-          <div id="customPresetsSection" class="panel p-4 space-y-4">
-            <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-3">
-              <div>
-                <div class="flex items-center gap-2">
-                  <h3 class="text-sm font-bold text-white">Mis Configuraciones Guardadas</h3>
-                  <button type="button" class="help-btn" onclick="openHelp('custom_presets')">?</button>
-                </div>
+          <!-- Collapsible User's Saved Custom Configurations -->
+          <details id="customPresetsDrawer" class="panel overflow-hidden group">
+            <summary class="px-4 py-3 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02]">
+              <div class="flex items-center gap-2">
+                <h3 class="text-sm font-bold text-white">Mis Configuraciones Guardadas</h3>
+                <button type="button" class="help-btn" onclick="event.preventDefault(); event.stopPropagation(); openHelp('custom_presets')">?</button>
+              </div>
+              <span class="font-mono text-[10px] text-slate-400 group-open:text-sky-300">Expandir / Contraer</span>
+            </summary>
+            <div id="customPresetsSection" class="p-4 border-t border-white/[0.07] space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-3">
                 <p class="text-[11px] text-slate-400">Guarda combinaciones completas de estrategia + escala USD con el nombre que prefieras.</p>
+                <div class="flex flex-wrap items-center gap-2">
+                  <input type="text" id="quickPresetName" maxlength="48" placeholder="Ej. BTC $1,500 Institucional" class="bg-[#0B101C] border border-white/15 focus:border-sky-400 rounded-md px-2.5 py-1.5 text-xs text-slate-100 outline-none w-44 sm:w-52" />
+                  <input type="text" id="quickPresetDesc" maxlength="120" placeholder="Nota opcional..." class="bg-[#0B101C] border border-white/15 focus:border-sky-400 rounded-md px-2.5 py-1.5 text-xs text-slate-100 outline-none w-40 sm:w-48 hidden sm:block" />
+                  <button type="button" onclick="saveCustomPresetFromQuick()" class="px-3.5 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs cursor-pointer shrink-0">
+                    + Guardar Actual
+                  </button>
+                </div>
               </div>
-              <div class="flex flex-wrap items-center gap-2">
-                <input type="text" id="quickPresetName" maxlength="48" placeholder="Ej. BTC $1,500 Institucional" class="bg-[#0B101C] border border-white/15 focus:border-sky-400 rounded-md px-2.5 py-1.5 text-xs text-slate-100 outline-none w-44 sm:w-52" />
-                <input type="text" id="quickPresetDesc" maxlength="120" placeholder="Nota opcional..." class="bg-[#0B101C] border border-white/15 focus:border-sky-400 rounded-md px-2.5 py-1.5 text-xs text-slate-100 outline-none w-40 sm:w-48 hidden sm:block" />
-                <button type="button" onclick="saveCustomPresetFromQuick()" class="px-3.5 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs cursor-pointer shrink-0">
-                  + Guardar Actual
-                </button>
-              </div>
+              <div id="customPresetsGrid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3"></div>
             </div>
-            <div id="customPresetsGrid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3"></div>
-          </div>
+          </details>
 
-          <!-- 9 Calibrated Strategy Presets Grid (with Live USD Simulation per Card) -->
-          <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4" id="presetsGrid">
-            {% for key, p in presets_cfg %}
-            <div
-              class="panel p-4 flex flex-col justify-between gap-3 preset-card"
-              data-preset-key="{{ key }}"
-              data-strategy="{{ p.strategy_mode }}"
-              data-model="{{ p.prob_model }}"
-              data-risk-mult="{{ p.risk_mult or 1 }}"
-              data-tp="{{ p.tp_cents }}"
-              data-sl="{{ p.sl_cents }}"
-              data-maker="{{ p.maker_entry }}"
-              data-min-px="{{ p.min_price_cents }}"
-              data-max-px="{{ p.max_price_cents }}"
-            >
-              <div class="space-y-2">
-                <div class="flex items-start justify-between gap-2">
-                  <div>
-                    <h3 class="text-sm font-bold text-white">{{ p.label }}</h3>
-                    <p class="text-[11px] font-mono text-sky-300/90 mt-0.5">{{ p.badge }}</p>
-                  </div>
-                  <span class="font-mono text-[10px] uppercase tracking-wider text-slate-400 shrink-0">{{ p.risk_tier }} · {{ ((p.risk_mult or 1) * 100) | round | int }}%</span>
-                </div>
-                <p class="text-xs text-slate-400 leading-relaxed">{{ p.summary }}</p>
-                <div class="text-[11px] text-slate-500">Ideal: <span class="text-slate-300">{{ p.optimal_for }}</span></div>
-
-                <!-- Live USD Impact Box tailored to user's active Capital Scale / Balance -->
-                <div class="preset-usd-sim rounded-md bg-emerald-500/[0.06] border border-emerald-500/25 px-2.5 py-2 font-mono text-[11px] tabular-nums space-y-0.5">
-                  <div class="flex items-center justify-between text-emerald-200">
-                    <span>Tu Ticket USD est.:</span>
-                    <strong class="sim-ticket text-white">--</strong>
-                  </div>
-                  <div class="flex items-center justify-between text-[10px] text-slate-300">
-                    <span class="sim-tpsl">TP / SL en USD: --</span>
-                    <span class="sim-liq text-sky-300">IOC+Maker</span>
-                  </div>
-                </div>
-
-                <!-- Key Calibrated Numbers -->
-                <div class="grid grid-cols-3 gap-2 pt-2 border-t border-white/[0.06] font-mono text-[11px] tabular-nums">
-                  <div><span class="text-[10px] text-slate-500 block">Modelo</span><span class="text-slate-200">{% if p.prob_model == 'student_t_jumps' %}Student-t{% elif p.prob_model == 'parkinson_drift' %}Parkinson{% elif p.prob_model == 'mean_reversion_ou' %}OU-Rev{% elif p.prob_model == 'gbm_classic' %}GBM{% else %}Ensemble{% endif %}</span></div>
-                  <div><span class="text-[10px] text-slate-500 block">Edge / Spr</span><span class="text-slate-200">+${{ "%.2f" | format(p.min_edge_cents / 100) }} ({{ p.min_edge_cents }}¢) / {{ p.max_spread_cents }}¢</span></div>
-                  <div><span class="text-[10px] text-slate-500 block">TP / SL</span><span class="text-slate-200">{% if p.tp_cents > 0 %}+{{ p.tp_cents }}¢{% else %}Hold $1{% endif %} / {% if p.sl_cents > 0 %}-{{ p.sl_cents }}¢{% else %}Off{% endif %}</span></div>
-                  <div><span class="text-[10px] text-slate-500 block">Precio $</span><span class="text-slate-300">${{ "%.2f" | format(p.min_price_cents / 100) }}–${{ "%.2f" | format(p.max_price_cents / 100) }}</span></div>
-                  <div><span class="text-[10px] text-slate-500 block">Ventana</span><span class="text-slate-300">{{ p.min_minutes_left }}–{{ p.max_minutes_left }}m</span></div>
-                  <div><span class="text-[10px] text-slate-500 block">Tratos 15m</span><span class="text-sky-300">{% if p.max_trades_per_market > 1 %}1–{{ p.max_trades_per_market }} (Vol){% else %}1 fijo{% endif %}</span></div>
-                </div>
+          <!-- Collapsible Real Historical Backtest Panel -->
+          <details id="backtestDrawer" class="panel overflow-hidden group">
+            <summary class="px-4 py-3 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02]">
+              <div class="flex items-center gap-2">
+                <h3 class="text-sm font-bold text-white">Backtest Empírico Real (Velas 1m en Vivo)</h3>
+                <button type="button" class="help-btn" onclick="event.preventDefault(); event.stopPropagation(); openHelp('backtest')">?</button>
               </div>
-
-              <div class="pt-3 border-t border-white/[0.06] flex items-center gap-2">
-                <button type="button" onclick="applyPresetNow('{{ key }}')" class="flex-1 py-2 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 font-bold text-xs transition-colors cursor-pointer">
-                  Activar Ahora
-                </button>
-                <button type="button" onclick="loadPresetToForm('{{ key }}')" class="px-3 py-2 rounded-md bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.09] text-slate-300 font-semibold text-xs transition-colors cursor-pointer">
-                  Editar
-                </button>
-              </div>
-            </div>
-            {% endfor %}
-          </div>
-
-          <!-- Real Historical Backtest Panel -->
-          <div class="panel p-4 space-y-4">
-            <div class="flex flex-wrap items-end justify-between gap-3 border-b border-white/[0.07] pb-3">
-              <div>
-                <div class="flex items-center gap-2">
-                  <h3 class="text-sm font-bold text-white">Backtest Empírico Real (Velas 1m en Vivo)</h3>
-                  <button type="button" class="help-btn" onclick="openHelp('backtest')">?</button>
-                </div>
+              <span class="font-mono text-[10px] text-slate-400 group-open:text-sky-300">Expandir / Contraer</span>
+            </summary>
+            <div class="p-4 border-t border-white/[0.07] space-y-4">
+              <div class="flex flex-wrap items-end justify-between gap-3 border-b border-white/[0.07] pb-3">
                 <p class="text-[11px] text-slate-400">Simula todos los perfiles con fees exactos de Kalshi (Taker 7% / Maker 1.75%), spread realista y protección BE/Trail.</p>
+                <div class="flex flex-wrap items-center gap-2">
+                  <select id="btSeries" class="field w-auto font-mono text-xs">
+                    {% for item in kalshi_15m_catalog %}
+                    <option value="{{ item.ticker }}" {% if cfg.series_ticker == item.ticker %}selected{% endif %}>{{ item.shortLabel }} 15m ({{ item.categoryLabelEs }})</option>
+                    {% endfor %}
+                  </select>
+                  <select id="btHours" class="field w-auto font-mono text-xs">
+                    <option value="12">12 horas</option>
+                    <option value="24" selected>24 horas</option>
+                    <option value="48">48 horas</option>
+                  </select>
+                  <select id="btContracts" class="field w-auto font-mono text-xs">
+                    <option value="usd:-1" selected>Mi Escala USD Actual</option>
+                    <option value="usd:25">$25 USD / orden</option>
+                    <option value="usd:100">$100 USD / orden</option>
+                    <option value="usd:500">$500 USD / orden</option>
+                    <option value="usd:1500">$1,500 USD / orden</option>
+                    <option value="usd:5000">$5,000 USD / orden</option>
+                    <option value="ct:1">1 contrato (unitario)</option>
+                  </select>
+                  <button type="button" id="btnRunBt" onclick="runBacktestNow()" class="px-4 py-2 rounded-md bg-sky-500 hover:bg-sky-400 text-[#04101d] font-bold text-xs cursor-pointer">
+                    Correr Backtest
+                  </button>
+                </div>
               </div>
-              <div class="flex flex-wrap items-center gap-2">
-                <select id="btSeries" class="field w-auto font-mono text-xs">
-                  {% for item in kalshi_15m_catalog %}
-                  <option value="{{ item.ticker }}" {% if cfg.series_ticker == item.ticker %}selected{% endif %}>{{ item.shortLabel }} 15m ({{ item.categoryLabelEs }})</option>
-                  {% endfor %}
-                </select>
-                <select id="btHours" class="field w-auto font-mono text-xs">
-                  <option value="12">12 horas</option>
-                  <option value="24" selected>24 horas</option>
-                  <option value="48">48 horas</option>
-                </select>
-                <select id="btContracts" class="field w-auto font-mono text-xs">
-                  <option value="usd:-1" selected>Mi Escala USD Actual</option>
-                  <option value="usd:25">$25 USD / orden</option>
-                  <option value="usd:100">$100 USD / orden</option>
-                  <option value="usd:500">$500 USD / orden</option>
-                  <option value="usd:1500">$1,500 USD / orden</option>
-                  <option value="usd:5000">$5,000 USD / orden</option>
-                  <option value="ct:1">1 contrato (unitario)</option>
-                </select>
-                <button type="button" id="btnRunBt" onclick="runBacktestNow()" class="px-4 py-2 rounded-md bg-sky-500 hover:bg-sky-400 text-[#04101d] font-bold text-xs cursor-pointer">
-                  Correr Backtest
-                </button>
-              </div>
-            </div>
 
-            <div id="btMeta" class="text-[11px] font-mono text-slate-400">Pulsa "Correr Backtest" para evaluar todos los perfiles sobre datos reales recientes.</div>
-            <div class="overflow-x-auto">
-              <table class="w-full text-left text-xs font-mono tabular-nums">
-                <thead class="text-[10px] uppercase tracking-wider text-slate-500 border-b border-white/[0.08]">
-                  <tr>
-                    <th class="py-2 pr-3 font-sans">Perfil</th>
-                    <th class="py-2 pr-3">Modelo</th>
-                    <th class="py-2 pr-3 text-right">Trades</th>
-                    <th class="py-2 pr-3 text-right">Win Rate</th>
-                    <th class="py-2 pr-3 text-right">Profit Factor</th>
-                    <th class="py-2 pr-3 text-right">Max DD</th>
-                    <th class="py-2 pr-3 text-right">PnL Neto</th>
-                    <th class="py-2 text-right">Acción</th>
-                  </tr>
-                </thead>
-                <tbody id="btTableBody">
-                  <tr><td colspan="8" class="py-6 text-center text-slate-500 font-sans">Sin resultados de backtest todavía.</td></tr>
-                </tbody>
-              </table>
+              <div id="btMeta" class="text-[11px] font-mono text-slate-400">Pulsa "Correr Backtest" para evaluar todos los perfiles sobre datos reales recientes.</div>
+              <div class="overflow-x-auto">
+                <table class="w-full text-left text-xs font-mono tabular-nums">
+                  <thead class="text-[10px] uppercase tracking-wider text-slate-500 border-b border-white/[0.08]">
+                    <tr>
+                      <th class="py-2 pr-3 font-sans">Perfil</th>
+                      <th class="py-2 pr-3">Modelo</th>
+                      <th class="py-2 pr-3 text-right">Trades</th>
+                      <th class="py-2 pr-3 text-right">Win Rate</th>
+                      <th class="py-2 pr-3 text-right">Profit Factor</th>
+                      <th class="py-2 pr-3 text-right">Max DD</th>
+                      <th class="py-2 pr-3 text-right">PnL Neto</th>
+                      <th class="py-2 text-right">Acción</th>
+                    </tr>
+                  </thead>
+                  <tbody id="btTableBody">
+                    <tr><td colspan="8" class="py-6 text-center text-slate-500 font-sans">Sin resultados de backtest todavía.</td></tr>
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </div>
+          </details>
         </section>
 
         <!-- ========================================================== -->
@@ -1804,15 +1895,14 @@
                   <label class="block text-xs text-slate-300 mb-1">Motor de Estrategia</label>
                   <select name="strategy_mode" id="cfg_strategy_mode" onchange="onStrategyModeSelectChange()" class="field">
                     <option value="ai_quant_hybrid" {% if cfg.strategy_mode == 'ai_quant_hybrid' and cfg.copilot_endgame_only != 1 %}selected{% endif %}>IA + Quant Híbrido (Recomendado)</option>
-                    <option value="copilot_endgame" {% if cfg.strategy_mode == 'copilot_endgame' or cfg.copilot_endgame_only == 1 %}selected{% endif %}>🛡️ Copiloto Manual + Endgame Élite 1:30 (Opción B)</option>
-                    <option value="round_winner" {% if cfg.strategy_mode == 'round_winner' %}selected{% endif %}>Ganar Ronda (Macro 60m + EV)</option>
-                    <option value="pro_context" {% if cfg.strategy_mode == 'pro_context' %}selected{% endif %}>Pro Contexto (+EV Cuantitativo)</option>
-                    <option value="smart_15m_automaton" {% if cfg.strategy_mode == 'smart_15m_automaton' %}selected{% endif %}>Autómata 15m (3 Fases)</option>
+                    <option value="copilot_endgame" {% if cfg.strategy_mode == 'copilot_endgame' or cfg.copilot_endgame_only == 1 %}selected{% endif %}>Copiloto Manual + Endgame Élite 1:30 (Opción B)</option>
+                    <option value="round_winner" {% if cfg.strategy_mode == 'round_winner' %}selected{% endif %}>Tendencia Macro 60m + EV</option>
+                    <option value="smart_15m_automaton" {% if cfg.strategy_mode == 'smart_15m_automaton' %}selected{% endif %}>Autómata 3 Fases 15m</option>
+                    <option value="pro_context" {% if cfg.strategy_mode == 'pro_context' %}selected{% endif %}>Defensivo / Preservación (+EV)</option>
+                    <option value="endgame_safe" {% if cfg.strategy_mode == 'endgame_safe' %}selected{% endif %}>Cierre Seguro 1:30 (Endgame)</option>
+                    <option value="weekend_overreaction" {% if cfg.strategy_mode == 'weekend_overreaction' %}selected{% endif %}>Reversión Fin de Semana (Maker BTC/ETH)</option>
                     <option value="ai_gemini" {% if cfg.strategy_mode == 'ai_gemini' %}selected{% endif %}>IA Gemini Directo</option>
-                    <option value="chop_reversion" {% if cfg.strategy_mode == 'chop_reversion' %}selected{% endif %}>Caza-Latigazos (Reversión)</option>
-                    <option value="endgame_safe" {% if cfg.strategy_mode == 'endgame_safe' %}selected{% endif %}>Endgame Seguro (Cierre 15m)</option>
-                    <option value="weekend_overreaction" {% if cfg.strategy_mode == 'weekend_overreaction' %}selected{% endif %}>🌊 Reversión Fin de Semana (Maker BTC/ETH)</option>
-                    <option value="copilot_manual" {% if cfg.strategy_mode == 'copilot_manual' %}selected{% endif %}>Solo Copiloto Manual (Sin Endgame)</option>
+                    <option value="chop_reversion" {% if cfg.strategy_mode == 'chop_reversion' %}selected{% endif %}>Reversión Rango (Legado)</option>
                   </select>
                   <label class="mt-2 flex items-center gap-2 text-[11px] text-sky-200 cursor-pointer select-none">
                     <input type="hidden" name="weekend_auto_schedule_present" value="1" />
@@ -1958,7 +2048,7 @@
                   <input type="text" inputmode="numeric" autocomplete="off" name="tp_cents" id="cfg_tp_cents" value="{{ cfg.tp_cents }}" class="field font-mono tabular-nums" />
                 </div>
                 <div>
-                  <label class="block text-[11px] text-slate-400 mb-1">Stop Loss (-¢, 0=Off)</label>
+                  <label class="block text-[11px] text-slate-400 mb-1">Stop Loss (-¢) <span id="cfgSlBoundsHint" class="text-[10px] font-mono text-amber-300"></span></label>
                   <input type="text" inputmode="numeric" autocomplete="off" name="sl_cents" id="cfg_sl_cents" value="{{ cfg.sl_cents }}" class="field font-mono tabular-nums" />
                 </div>
                 <div title="Define si el bot puede modificar posiciones manuales. 'No tocar' conserva tus órdenes y deja la posición bajo tu control hasta la liquidación.">
@@ -2084,118 +2174,124 @@
                   </select>
                 </div>
 
-                <!-- v2.162: 5 Propulsores Cuantitativos +EV y Escudos Anti-Pérdida -->
-                <div class="col-span-2 sm:col-span-3 lg:col-span-6 pt-3 border-t border-white/[0.07]">
-                  <div class="text-xs font-bold text-violet-300 font-mono uppercase tracking-wider mb-2">⚡ 5 Propulsores +EV &amp; Escudos Inteligentes (v2.162)</div>
-                  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-                    <div title="En spreads de 2–4¢ prueba primero Limit Maker Post-Only a Bid+1¢ por 1.5s (ahorra 75% fee) con respaldo IOC automático">
-                      <label class="block text-[11px] text-slate-300 mb-1">1. Smart Maker 1.5s</label>
-                      <select name="smart_maker_first_enabled" id="cfg_smart_maker_first_enabled" class="field">
-                        <option value="1" {% if cfg.smart_maker_first_enabled != 0 %}selected{% endif %}>Activo (Ahorra 75% Fee)</option>
-                        <option value="0" {% if cfg.smart_maker_first_enabled == 0 %}selected{% endif %}>Desactivado</option>
-                      </select>
+                <!-- Collapsible Advanced Quant Boosters, Mid-Round Anti-Gamma & Alpha Motors -->
+                <details id="cfgAdvancedQuantDrawer" class="col-span-2 sm:col-span-3 lg:col-span-6 rounded-lg bg-[#090E1A] border border-white/[0.08] overflow-hidden group">
+                  <summary class="px-3.5 py-2.5 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 hover:bg-white/[0.02]">
+                    <span class="text-xs font-bold text-sky-300 font-mono uppercase tracking-wider">Ajustes Avanzados: 5 Propulsores +EV, Blindaje Anti-Gamma (6.0m / 0.45× ATR) &amp; Motores Alpha</span>
+                    <span class="font-mono text-[10px] text-slate-400 group-open:text-sky-300">Expandir / Contraer</span>
+                  </summary>
+                  <div class="p-3.5 pt-2.5 border-t border-white/[0.07] space-y-4">
+                    <div>
+                      <div class="text-xs font-bold text-violet-300 font-mono uppercase tracking-wider mb-2">5 Propulsores +EV &amp; Escudos Inteligentes</div>
+                      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                        <div title="En spreads de 2–4¢ prueba primero Limit Maker Post-Only a Bid+1¢ por 1.5s (ahorra 75% fee) con respaldo IOC automático">
+                          <label class="block text-[11px] text-slate-300 mb-1">1. Smart Maker 1.5s</label>
+                          <select name="smart_maker_first_enabled" id="cfg_smart_maker_first_enabled" class="field">
+                            <option value="1" {% if cfg.smart_maker_first_enabled != 0 %}selected{% endif %}>Activo (Ahorra 75% Fee)</option>
+                            <option value="0" {% if cfg.smart_maker_first_enabled == 0 %}selected{% endif %}>Desactivado</option>
+                          </select>
+                        </div>
+                        <div title="Bloquea compras en altcoins contra el movimiento 1m/3m de BTC e impulsa ETH/SOL/HYPE cuando BTC lidera">
+                          <label class="block text-[11px] text-slate-300 mb-1">2. Líder BTC → Altcoins</label>
+                          <select name="btc_lead_lag_enabled" id="cfg_btc_lead_lag_enabled" class="field">
+                            <option value="1" {% if cfg.btc_lead_lag_enabled != 0 %}selected{% endif %}>Activo (Escudo + Impulso)</option>
+                            <option value="0" {% if cfg.btc_lead_lag_enabled == 0 %}selected{% endif %}>Desactivado</option>
+                          </select>
+                        </div>
+                        <div title="Entre 3.0m y 1.15m restantes rescata contratos perdiendo el Strike (≤ -0.25 ATR) antes del desplome gamma a 0¢">
+                          <label class="block text-[11px] text-slate-300 mb-1">3. Theta Stop (3:00m)</label>
+                          <select name="theta_cliff_stop_enabled" id="cfg_theta_cliff_stop_enabled" class="field">
+                            <option value="1" {% if cfg.theta_cliff_stop_enabled != 0 %}selected{% endif %}>Activo (Rescate Pre-Gamma)</option>
+                            <option value="0" {% if cfg.theta_cliff_stop_enabled == 0 %}selected{% endif %}>Desactivado</option>
+                          </select>
+                        </div>
+                        <div title="Baja tamaño a 0.55× tras 2 SLs o -$12 hoy; impulsa 1.25× en mercados Élite cuando vas ≥ +$20 usando solo dinero ganado">
+                          <label class="block text-[11px] text-slate-300 mb-1">4. Escala por Racha</label>
+                          <select name="streak_accelerator_enabled" id="cfg_streak_accelerator_enabled" class="field">
+                            <option value="1" {% if cfg.streak_accelerator_enabled != 0 %}selected{% endif %}>Activo (0.55× / 1.25× Casa)</option>
+                            <option value="0" {% if cfg.streak_accelerator_enabled == 0 %}selected{% endif %}>Desactivado (1.00× Fijo)</option>
+                          </select>
+                        </div>
+                        <div title="Cobra la mitad Runner 100¢ en 88–97¢ en los últimos 2.4m si el colchón contra el Strike cae de 1.30× ATR">
+                          <label class="block text-[11px] text-slate-300 mb-1">5. Cosecha Runner 88¢+</label>
+                          <select name="runner_smart_harvest_enabled" id="cfg_runner_smart_harvest_enabled" class="field">
+                            <option value="1" {% if cfg.runner_smart_harvest_enabled != 0 %}selected{% endif %}>Activo (Asegura ≥ 88¢)</option>
+                            <option value="0" {% if cfg.runner_smart_harvest_enabled == 0 %}selected{% endif %}>Aguantar siempre a 100¢</option>
+                          </select>
+                        </div>
+                      </div>
                     </div>
-                    <div title="Bloquea compras en altcoins contra el movimiento 1m/3m de BTC e impulsa ETH/SOL/HYPE cuando BTC lidera">
-                      <label class="block text-[11px] text-slate-300 mb-1">2. Líder BTC → Altcoins</label>
-                      <select name="btc_lead_lag_enabled" id="cfg_btc_lead_lag_enabled" class="field">
-                        <option value="1" {% if cfg.btc_lead_lag_enabled != 0 %}selected{% endif %}>Activo (Escudo + Impulso)</option>
-                        <option value="0" {% if cfg.btc_lead_lag_enabled == 0 %}selected{% endif %}>Desactivado</option>
-                      </select>
-                    </div>
-                    <div title="Entre 3.0m y 1.15m restantes rescata contratos perdiendo el Strike (≤ -0.25 ATR) antes del desplome gamma a 0¢">
-                      <label class="block text-[11px] text-slate-300 mb-1">3. Theta Stop (3:00m)</label>
-                      <select name="theta_cliff_stop_enabled" id="cfg_theta_cliff_stop_enabled" class="field">
-                        <option value="1" {% if cfg.theta_cliff_stop_enabled != 0 %}selected{% endif %}>Activo (Rescate Pre-Gamma)</option>
-                        <option value="0" {% if cfg.theta_cliff_stop_enabled == 0 %}selected{% endif %}>Desactivado</option>
-                      </select>
-                    </div>
-                    <div title="Baja tamaño a 0.55× tras 2 SLs o -$12 hoy; impulsa 1.25× en mercados Élite cuando vas ≥ +$20 usando solo dinero ganado">
-                      <label class="block text-[11px] text-slate-300 mb-1">4. Escala por Racha</label>
-                      <select name="streak_accelerator_enabled" id="cfg_streak_accelerator_enabled" class="field">
-                        <option value="1" {% if cfg.streak_accelerator_enabled != 0 %}selected{% endif %}>Activo (0.55× / 1.25× Casa)</option>
-                        <option value="0" {% if cfg.streak_accelerator_enabled == 0 %}selected{% endif %}>Desactivado (1.00× Fijo)</option>
-                      </select>
-                    </div>
-                    <div title="Cobra la mitad Runner 100¢ en 88–97¢ en los últimos 2.4m si el colchón contra el Strike cae de 1.30× ATR">
-                      <label class="block text-[11px] text-slate-300 mb-1">5. Cosecha Runner 88¢+</label>
-                      <select name="runner_smart_harvest_enabled" id="cfg_runner_smart_harvest_enabled" class="field">
-                        <option value="1" {% if cfg.runner_smart_harvest_enabled != 0 %}selected{% endif %}>Activo (Asegura ≥ 88¢)</option>
-                        <option value="0" {% if cfg.runner_smart_harvest_enabled == 0 %}selected{% endif %}>Aguantar siempre a 100¢</option>
-                      </select>
-                    </div>
-                  </div>
-                </div>
 
-                <!-- v2.165: Opción A (Blindaje Mid-Round Anti-Gamma Tardío) + Opción B (Modo Copiloto Manual + Endgame Élite 1:30) -->
-                <div class="col-span-2 sm:col-span-3 lg:col-span-6 pt-3 border-t border-white/[0.07]">
-                  <div class="text-xs font-bold text-emerald-300 font-mono uppercase tracking-wider mb-2">🛡️ Blindaje Anti-Gamma Mid-Round (Opción A) &amp; Modo Copiloto + Endgame 1:30 (Opción B · v2.165)</div>
-                  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                    <div title="Opción A: Prohíbe entradas Mid-Round tardías (<5.5m) o pegadas al Strike (<0.35× ATR), dejando el cierre exclusivamente al motor Endgame Élite 1:30 (89–94¢, ≥2.5× ATR)">
-                      <label class="block text-[11px] text-emerald-300 font-semibold mb-1">A1. Escudo Anti-Gamma Mid-Round</label>
-                      <select name="midround_gamma_shield_enabled" id="cfg_midround_gamma_shield_enabled" class="field">
-                        <option value="1" {% if cfg.midround_gamma_shield_enabled != 0 %}selected{% endif %}>Activo (Bloquea Gamma + Strike pegado)</option>
-                        <option value="0" {% if cfg.midround_gamma_shield_enabled == 0 %}selected{% endif %}>Desactivado</option>
-                      </select>
+                    <div class="pt-3 border-t border-white/[0.07]">
+                      <div class="text-xs font-bold text-emerald-300 font-mono uppercase tracking-wider mb-2">Blindaje Anti-Gamma Mid-Round (Opción A) &amp; Modo Copiloto + Endgame 1:30 (Opción B)</div>
+                      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        <div title="Opción A: Prohíbe entradas Mid-Round tardías (<6.0m) o pegadas al Strike (<0.45× ATR), dejando el cierre exclusivamente al motor Endgame Élite 1:30 (89–94¢, ≥2.5× ATR)">
+                          <label class="block text-[11px] text-emerald-300 font-semibold mb-1">A1. Escudo Anti-Gamma Mid-Round</label>
+                          <select name="midround_gamma_shield_enabled" id="cfg_midround_gamma_shield_enabled" class="field">
+                            <option value="1" {% if cfg.midround_gamma_shield_enabled != 0 %}selected{% endif %}>Activo (Bloquea Gamma + Strike pegado)</option>
+                            <option value="0" {% if cfg.midround_gamma_shield_enabled == 0 %}selected{% endif %}>Desactivado</option>
+                          </select>
+                        </div>
+                        <div title="Prohíbe abrir entradas normales TP/SL cuando falten menos de estos minutos (por defecto 6.0m). Los últimos 1.9m–0.65m quedan reservados solo para Endgame Élite 1:30">
+                          <label class="block text-[11px] text-slate-300 mb-1">A2. Corte Mín Mid-Round (min)</label>
+                          <input type="text" inputmode="decimal" autocomplete="off" name="midround_min_minutes" id="cfg_midround_min_minutes" value="{{ cfg.midround_min_minutes if cfg.midround_min_minutes is not none else 6.0 }}" class="field font-mono tabular-nums" />
+                        </div>
+                        <div title="Exige ≥0.45× ATR cuando quedan ≤8.5m (zona gamma) y solo ≥0.10× ATR en inicio de ronda (>8.5m) para no bloquear rupturas tempranas baratas (50¢–58¢)">
+                          <label class="block text-[11px] text-slate-300 mb-1">A3. Colchón Strike ≤8.5m (×ATR)</label>
+                          <input type="text" inputmode="decimal" autocomplete="off" name="midround_min_strike_atr" id="cfg_midround_min_strike_atr" value="{{ cfg.midround_min_strike_atr if cfg.midround_min_strike_atr is not none else 0.45 }}" class="field font-mono tabular-nums" />
+                        </div>
+                        <div title="Opción B: Cuando está activo, el bot NO abre entradas Mid-Round por su cuenta; solo caza automáticamente los Endgame Élite 1:30 (89–94¢ → 100¢) y gestiona al milisegundo (TP Maker, Break-Even, Escudo Target) tus compras manuales">
+                          <label class="block text-[11px] text-amber-300 font-semibold mb-1">B. Modo Operativo Autónomo</label>
+                          <select name="copilot_endgame_only" id="cfg_copilot_endgame_only" onchange="onCopilotEndgameToggleChange()" class="field">
+                            <option value="0" {% if cfg.copilot_endgame_only != 1 and cfg.strategy_mode != 'copilot_endgame' %}selected{% endif %}>Autónomo Completo (Mid-Round Blindado + Endgame)</option>
+                            <option value="1" {% if cfg.copilot_endgame_only == 1 or cfg.strategy_mode == 'copilot_endgame' %}selected{% endif %}>Solo Copiloto Manual + Endgame Élite 1:30</option>
+                          </select>
+                        </div>
+                      </div>
                     </div>
-                    <div title="Prohíbe abrir entradas normales TP/SL cuando falten menos de estos minutos (por defecto 5.5m). Los últimos 1.9m–0.65m quedan reservados solo para Endgame Élite 1:30">
-                      <label class="block text-[11px] text-slate-300 mb-1">A2. Corte Mín Mid-Round (min)</label>
-                      <input type="text" inputmode="decimal" autocomplete="off" name="midround_min_minutes" id="cfg_midround_min_minutes" value="{{ cfg.midround_min_minutes if cfg.midround_min_minutes is not none else 5.5 }}" class="field font-mono tabular-nums" />
-                    </div>
-                    <div title="Exige ≥0.35× ATR cuando quedan ≤8.5m (zona gamma) y solo ≥0.10× ATR en inicio de ronda (>8.5m) para no bloquear rupturas tempranas baratas (50¢–58¢)">
-                      <label class="block text-[11px] text-slate-300 mb-1">A3. Colchón Strike ≤8.5m (×ATR)</label>
-                      <input type="text" inputmode="decimal" autocomplete="off" name="midround_min_strike_atr" id="cfg_midround_min_strike_atr" value="{{ cfg.midround_min_strike_atr if cfg.midround_min_strike_atr is not none else 0.35 }}" class="field font-mono tabular-nums" />
-                    </div>
-                    <div title="Opción B: Cuando está activo, el bot NO abre entradas Mid-Round por su cuenta; solo caza automáticamente los Endgame Élite 1:30 (89–94¢ → 100¢) y gestiona al milisegundo (TP Maker, Break-Even, Escudo Target) tus compras manuales">
-                      <label class="block text-[11px] text-amber-300 font-semibold mb-1">B. Modo Operativo Autónomo</label>
-                      <select name="copilot_endgame_only" id="cfg_copilot_endgame_only" onchange="onCopilotEndgameToggleChange()" class="field">
-                        <option value="0" {% if cfg.copilot_endgame_only != 1 and cfg.strategy_mode != 'copilot_endgame' %}selected{% endif %}>Autónomo Completo (Mid-Round Blindado + Endgame)</option>
-                        <option value="1" {% if cfg.copilot_endgame_only == 1 or cfg.strategy_mode == 'copilot_endgame' %}selected{% endif %}>🛡️ Solo Copiloto Manual + Endgame Élite 1:30</option>
-                      </select>
-                    </div>
-                  </div>
-                </div>
 
-                <!-- v2.170: Motores Alpha de Ganancia Real & Candados Proporcionales por Saldo -->
-                <div class="col-span-2 sm:col-span-3 lg:col-span-6 pt-3 border-t border-white/[0.07]">
-                  <div class="text-xs font-bold text-amber-300 font-mono uppercase tracking-wider mb-2">🚀 Motores Alpha v2.170 &amp; Candados Proporcionales por Saldo</div>
-                  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-                    <div title="Auto-escala Stop Día (4.5%), Candado Dinámico (+4.0%) y Meta Día (+8.7%) proporcionalmente a tu saldo real actual en Kalshi">
-                      <label class="block text-[11px] text-emerald-300 font-semibold mb-1">1. Candados % Saldo</label>
-                      <select name="auto_scale_daily_locks" id="cfg_auto_scale_daily_locks" class="field">
-                        <option value="1" {% if cfg.auto_scale_daily_locks == 1 %}selected{% endif %}>Activo (4.5% / 4.0% / 8.7%)</option>
-                        <option value="0" {% if cfg.auto_scale_daily_locks != 1 %}selected{% endif %}>USD Fijos Manuales</option>
-                      </select>
-                    </div>
-                    <div title="Caza gangas 80–88¢ entre 2.65m y 1.93m cuando el activo Élite ya rompió ≥3.2× ATR a favor (+11¢ a +19¢ netos a 100¢)">
-                      <label class="block text-[11px] text-sky-300 font-semibold mb-1">2. Pre-Endgame 2:30 (80–88¢)</label>
-                      <select name="pre_endgame_discount_enabled" id="cfg_pre_endgame_discount_enabled" class="field">
-                        <option value="1" {% if cfg.pre_endgame_discount_enabled != 0 %}selected{% endif %}>Activo (≥3.2× ATR)</option>
-                        <option value="0" {% if cfg.pre_endgame_discount_enabled == 0 %}selected{% endif %}>Desactivado</option>
-                      </select>
-                    </div>
-                    <div title="Permite 1 re-entrada Endgame 1:30 (89–94¢, ≥2.8× ATR) sobre una posición ganadora que ya es Runner Gratis o tiene Break-Even">
-                      <label class="block text-[11px] text-violet-300 font-semibold mb-1">3. Winner Double-Dip 1:30</label>
-                      <select name="winner_endgame_addons_enabled" id="cfg_winner_endgame_addons_enabled" class="field">
-                        <option value="1" {% if cfg.winner_endgame_addons_enabled != 0 %}selected{% endif %}>Activo (Sobre Runner Gratis)</option>
-                        <option value="0" {% if cfg.winner_endgame_addons_enabled == 0 %}selected{% endif %}>Desactivado</option>
-                      </select>
-                    </div>
-                    <div title="Cuando una operación Mid-Round se acerca a ≤5¢ de su TP Maker con ≥4.0m y ≥1.65× ATR a favor, sube el TP +8¢ y bloquea piso Trailing al instante">
-                      <label class="block text-[11px] text-emerald-300 font-semibold mb-1">4. TP1 Elástico (+8¢)</label>
-                      <select name="elastic_tp_enabled" id="cfg_elastic_tp_enabled" class="field">
-                        <option value="1" {% if cfg.elastic_tp_enabled != 0 %}selected{% endif %}>Activo (+8¢ + Piso Trail)</option>
-                        <option value="0" {% if cfg.elastic_tp_enabled == 0 %}selected{% endif %}>Desactivado</option>
-                      </select>
-                    </div>
-                    <div title="En cierres Endgame con spread 3–4¢ y ≥65s restantes, prueba 1.2s Limit Maker Post-Only en Bid+1¢ (1.75% fee) antes del barrido IOC">
-                      <label class="block text-[11px] text-amber-300 font-semibold mb-1">5. Maker-Snipe 1.2s Cierres</label>
-                      <select name="endgame_maker_snipe_enabled" id="cfg_endgame_maker_snipe_enabled" class="field">
-                        <option value="1" {% if cfg.endgame_maker_snipe_enabled != 0 %}selected{% endif %}>Activo (Ahorra +3¢..+4¢/ct)</option>
-                        <option value="0" {% if cfg.endgame_maker_snipe_enabled == 0 %}selected{% endif %}>Solo IOC Directo</option>
-                      </select>
+                    <div class="pt-3 border-t border-white/[0.07]">
+                      <div class="text-xs font-bold text-amber-300 font-mono uppercase tracking-wider mb-2">Motores Alpha &amp; Candados Proporcionales por Saldo</div>
+                      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                        <div title="Auto-escala Stop Día (4.5%), Candado Dinámico (+4.0%) y Meta Día (+8.7%) proporcionalmente a tu saldo real actual en Kalshi">
+                          <label class="block text-[11px] text-emerald-300 font-semibold mb-1">1. Candados % Saldo</label>
+                          <select name="auto_scale_daily_locks" id="cfg_auto_scale_daily_locks" class="field">
+                            <option value="1" {% if cfg.auto_scale_daily_locks == 1 %}selected{% endif %}>Activo (4.5% / 4.0% / 8.7%)</option>
+                            <option value="0" {% if cfg.auto_scale_daily_locks != 1 %}selected{% endif %}>USD Fijos Manuales</option>
+                          </select>
+                        </div>
+                        <div title="Caza gangas 80–88¢ entre 2.65m y 1.93m cuando el activo Élite ya rompió ≥3.2× ATR a favor (+11¢ a +19¢ netos a 100¢)">
+                          <label class="block text-[11px] text-sky-300 font-semibold mb-1">2. Pre-Endgame 2:30 (80–88¢)</label>
+                          <select name="pre_endgame_discount_enabled" id="cfg_pre_endgame_discount_enabled" class="field">
+                            <option value="1" {% if cfg.pre_endgame_discount_enabled != 0 %}selected{% endif %}>Activo (≥3.2× ATR)</option>
+                            <option value="0" {% if cfg.pre_endgame_discount_enabled == 0 %}selected{% endif %}>Desactivado</option>
+                          </select>
+                        </div>
+                        <div title="Permite 1 re-entrada Endgame 1:30 (89–94¢, ≥2.8× ATR) sobre una posición ganadora que ya es Runner Gratis o tiene Break-Even">
+                          <label class="block text-[11px] text-violet-300 font-semibold mb-1">3. Winner Double-Dip 1:30</label>
+                          <select name="winner_endgame_addons_enabled" id="cfg_winner_endgame_addons_enabled" class="field">
+                            <option value="1" {% if cfg.winner_endgame_addons_enabled != 0 %}selected{% endif %}>Activo (Sobre Runner Gratis)</option>
+                            <option value="0" {% if cfg.winner_endgame_addons_enabled == 0 %}selected{% endif %}>Desactivado</option>
+                          </select>
+                        </div>
+                        <div title="Cuando una operación Mid-Round se acerca a ≤5¢ de su TP Maker con ≥4.0m y ≥1.65× ATR a favor, sube el TP +8¢ y bloquea piso Trailing al instante">
+                          <label class="block text-[11px] text-emerald-300 font-semibold mb-1">4. TP1 Elástico (+8¢)</label>
+                          <select name="elastic_tp_enabled" id="cfg_elastic_tp_enabled" class="field">
+                            <option value="1" {% if cfg.elastic_tp_enabled != 0 %}selected{% endif %}>Activo (+8¢ + Piso Trail)</option>
+                            <option value="0" {% if cfg.elastic_tp_enabled == 0 %}selected{% endif %}>Desactivado</option>
+                          </select>
+                        </div>
+                        <div title="En cierres Endgame con spread 3–4¢ y ≥65s restantes, prueba 1.2s Limit Maker Post-Only en Bid+1¢ (1.75% fee) antes del barrido IOC">
+                          <label class="block text-[11px] text-amber-300 font-semibold mb-1">5. Maker-Snipe 1.2s Cierres</label>
+                          <select name="endgame_maker_snipe_enabled" id="cfg_endgame_maker_snipe_enabled" class="field">
+                            <option value="1" {% if cfg.endgame_maker_snipe_enabled != 0 %}selected{% endif %}>Activo (Ahorra +3¢..+4¢/ct)</option>
+                            <option value="0" {% if cfg.endgame_maker_snipe_enabled == 0 %}selected{% endif %}>Solo IOC Directo</option>
+                          </select>
+                        </div>
+                      </div>
                     </div>
                   </div>
-                </div>
+                </details>
               </div>
 
               <!-- Hidden legacy fields kept valid -->
@@ -2204,66 +2300,66 @@
               <input type="hidden" name="rsi_oversold" value="{{ cfg.rsi_oversold or 28 }}" />
             </div>
 
-            <!-- Section 4: Mobile Push Notifications (Buys & Sells) -->
-            <div class="panel p-5 space-y-4">
-              <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3">
-                <div>
-                  <div class="flex items-center gap-2">
-                    <h2 class="text-sm font-bold text-white">4. Notificaciones al Celular (Compras, Ventas, TP y SL)</h2>
-                    <button type="button" class="help-btn" onclick="openHelp('mobile_alerts')">?</button>
-                  </div>
+            <!-- Section 4: Collapsible Mobile Push & Telegram Alerts -->
+            <details id="cfgAlertsDrawer" class="panel overflow-hidden group">
+              <summary class="px-5 py-3.5 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02]">
+                <div class="flex items-center gap-2">
+                  <h2 class="text-sm font-bold text-white">4. Notificaciones al Celular &amp; Bot Telegram (Opcional)</h2>
+                  <button type="button" class="help-btn" onclick="event.preventDefault(); event.stopPropagation(); openHelp('mobile_alerts')">?</button>
+                </div>
+                <span class="font-mono text-[10px] text-slate-400 group-open:text-sky-300">Expandir / Contraer</span>
+              </summary>
+              <div class="p-5 pt-4 border-t border-white/[0.07] space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-2 pb-2">
                   <p class="text-[11px] text-slate-400">Recibe alertas instantáneas en tu teléfono cada vez que el bot o tú compren, vendan o liquiden una operación.</p>
-                </div>
-                <button type="button" id="btnConfigPhoneAlerts" onclick="toggleBrowserAlerts()" class="px-3.5 py-1.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-200 text-xs font-semibold cursor-pointer">
-                  Activar Alertas en este Dispositivo
-                </button>
-              </div>
-
-              <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
-                <div class="md:col-span-6">
-                  <label class="flex items-center gap-1.5 text-xs text-slate-300 mb-1">
-                    <span>Canal ntfy.sh (alertas push incluso con la web cerrada)</span>
-                    <button type="button" class="help-btn" onclick="openHelp('ntfy_topic')">?</button>
-                  </label>
-                  <input type="text" name="ntfy_topic" id="cfg_ntfy_topic" value="{{ cfg.ntfy_topic }}" placeholder="ej. mi-kalshi-alertas-2026" class="field font-mono" autocomplete="off" />
-                </div>
-                <div class="md:col-span-3">
-                  <button type="button" id="btnTestNtfy" onclick="testPhoneAlert()" class="w-full py-2 px-3 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-200 text-xs font-semibold cursor-pointer">
-                    Enviar Alerta de Prueba
+                  <button type="button" id="btnConfigPhoneAlerts" onclick="toggleBrowserAlerts()" class="px-3.5 py-1.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-200 text-xs font-semibold cursor-pointer">
+                    Activar Alertas en este Dispositivo
                   </button>
                 </div>
-                <div class="md:col-span-3 text-[11px] text-slate-400 leading-snug">
-                  Instala la app gratis <strong class="text-slate-200">ntfy</strong> en iOS/Android y suscríbete al mismo canal.
-                </div>
-              </div>
-              <div id="alertTestResult" class="hidden rounded-lg px-3.5 py-2.5 text-xs font-mono"></div>
 
-              <!-- #10 Interactive Telegram Bot (Push Alerts + Remote Control Keyboard) -->
-              <div class="pt-3 border-t border-white/[0.07] space-y-3">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 class="text-xs font-bold text-sky-300 font-mono uppercase tracking-wider">🤖 Bot de Telegram Interactivo (Alertas + Control Remoto)</h3>
-                    <p class="text-[11px] text-slate-400">Recibe compras, cierres, candado de ganancias y controla el bot desde Telegram con botones <code class="text-slate-200">[💰 Saldo y PnL]</code>, <code class="text-slate-200">[⏸ Solo Cerrar]</code> y <code class="text-slate-200">[▶️ Reanudar]</code>.</p>
-                  </div>
-                </div>
-                <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-                  <div class="md:col-span-5">
-                    <label class="block text-xs text-slate-300 mb-1">Token del Bot (@BotFather)</label>
-                    <input type="text" name="telegram_bot_token" id="cfg_telegram_bot_token" value="{{ '********' if cfg.telegram_bot_token else '' }}" placeholder="{% if cfg.telegram_bot_token %}Token guardado — pega otro solo para reemplazarlo{% else %}123456789:AAH...{% endif %}" style="-webkit-text-security: disc;" spellcheck="false" class="field font-mono" autocomplete="off" />
-                  </div>
-                  <div class="md:col-span-4">
-                    <label class="block text-xs text-slate-300 mb-1">Chat ID de Telegram (@userinfobot)</label>
-                    <input type="text" name="telegram_chat_id" id="cfg_telegram_chat_id" value="{{ cfg.telegram_chat_id or '' }}" placeholder="ej. 987654321" class="field font-mono" autocomplete="off" />
+                <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+                  <div class="md:col-span-6">
+                    <label class="flex items-center gap-1.5 text-xs text-slate-300 mb-1">
+                      <span>Canal ntfy.sh (alertas push incluso con la web cerrada)</span>
+                      <button type="button" class="help-btn" onclick="openHelp('ntfy_topic')">?</button>
+                    </label>
+                    <input type="text" name="ntfy_topic" id="cfg_ntfy_topic" value="{{ cfg.ntfy_topic }}" placeholder="ej. mi-kalshi-alertas-2026" class="field font-mono" autocomplete="off" />
                   </div>
                   <div class="md:col-span-3">
-                    <button type="button" id="btnTestTelegram" onclick="testTelegramAlertNow()" class="w-full py-2 px-3 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-200 text-xs font-semibold cursor-pointer">
-                      Conectar y Probar Telegram
+                    <button type="button" id="btnTestNtfy" onclick="testPhoneAlert()" class="w-full py-2 px-3 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-200 text-xs font-semibold cursor-pointer">
+                      Enviar Alerta de Prueba
                     </button>
                   </div>
+                  <div class="md:col-span-3 text-[11px] text-slate-400 leading-snug">
+                    Instala la app gratis <strong class="text-slate-200">ntfy</strong> en iOS/Android y suscríbete al mismo canal.
+                  </div>
                 </div>
-                <div id="telegramTestResult" class="hidden rounded-lg px-3.5 py-2.5 text-xs font-mono"></div>
+                <div id="alertTestResult" class="hidden rounded-lg px-3.5 py-2.5 text-xs font-mono"></div>
+
+                <div class="pt-3 border-t border-white/[0.07] space-y-3">
+                  <div>
+                    <h3 class="text-xs font-bold text-sky-300 font-mono uppercase tracking-wider">Bot de Telegram Interactivo (Alertas + Control Remoto)</h3>
+                    <p class="text-[11px] text-slate-400">Recibe compras, cierres y candado de ganancias, y controla el bot desde Telegram con comandos remotos.</p>
+                  </div>
+                  <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                    <div class="md:col-span-5">
+                      <label class="block text-xs text-slate-300 mb-1">Token del Bot (@BotFather)</label>
+                      <input type="text" name="telegram_bot_token" id="cfg_telegram_bot_token" value="{{ '********' if cfg.telegram_bot_token else '' }}" placeholder="{% if cfg.telegram_bot_token %}Token guardado — pega otro solo para reemplazarlo{% else %}123456789:AAH...{% endif %}" style="-webkit-text-security: disc;" spellcheck="false" class="field font-mono" autocomplete="off" />
+                    </div>
+                    <div class="md:col-span-4">
+                      <label class="block text-xs text-slate-300 mb-1">Chat ID de Telegram (@userinfobot)</label>
+                      <input type="text" name="telegram_chat_id" id="cfg_telegram_chat_id" value="{{ cfg.telegram_chat_id or '' }}" placeholder="ej. 987654321" class="field font-mono" autocomplete="off" />
+                    </div>
+                    <div class="md:col-span-3">
+                      <button type="button" id="btnTestTelegram" onclick="testTelegramAlertNow()" class="w-full py-2 px-3 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-200 text-xs font-semibold cursor-pointer">
+                        Conectar y Probar Telegram
+                      </button>
+                    </div>
+                  </div>
+                  <div id="telegramTestResult" class="hidden rounded-lg px-3.5 py-2.5 text-xs font-mono"></div>
+                </div>
               </div>
-            </div>
+            </details>
 
             <!-- Section 5: Save as Named Custom Profile + Save Config -->
             <div class="panel p-5 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
@@ -2291,53 +2387,56 @@
             </div>
           </form>
 
-          <!-- Section 6: Standalone 2FA Account & LIVE Trading Security Form (Isolated from configForm per Chromium DOM single-action guidelines) -->
-          <form id="sec2faForm" onsubmit="event.preventDefault(); disable2faNow();" class="panel p-5 space-y-4">
-            <input type="text" name="username" value="{{ user.email }}" autocomplete="username" class="hidden" aria-hidden="true" tabindex="-1" />
-            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3">
-              <div>
-                <h2 class="text-sm font-bold text-white">6. Seguridad 2FA (Google Authenticator / Authy / iOS Passwords)</h2>
-                <p class="text-[11px] text-slate-400">Protege el inicio de sesión y el cambio a modo LIVE (dinero real) con un código TOTP temporal de 6 dígitos.</p>
+          <!-- Section 6: Collapsible Standalone 2FA Account & LIVE Trading Security Form -->
+          <details id="cfg2faDrawer" class="panel overflow-hidden group">
+            <summary class="px-5 py-3.5 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02]">
+              <h2 class="text-sm font-bold text-white">6. Seguridad 2FA (Google Authenticator / Authy / iOS Passwords)</h2>
+              <div class="flex items-center gap-2">
+                <span id="sec2faStatusBadge" class="px-2.5 py-1 rounded-md font-mono text-[11px] font-bold border {% if totp_enabled %}bg-emerald-500/15 border-emerald-500/40 text-emerald-300{% else %}bg-white/[0.04] border-white/15 text-slate-400{% endif %}">
+                  {% if totp_enabled %}2FA ACTIVO ✓{% else %}2FA INACTIVO{% endif %}
+                </span>
+                <span class="font-mono text-[10px] text-slate-400 group-open:text-sky-300">Expandir / Contraer</span>
               </div>
-              <span id="sec2faStatusBadge" class="px-2.5 py-1 rounded-md font-mono text-[11px] font-bold border {% if totp_enabled %}bg-emerald-500/15 border-emerald-500/40 text-emerald-300{% else %}bg-white/[0.04] border-white/15 text-slate-400{% endif %}">
-                {% if totp_enabled %}2FA ACTIVO ✓{% else %}2FA INACTIVO{% endif %}
-              </span>
-            </div>
+            </summary>
+            <form id="sec2faForm" onsubmit="event.preventDefault(); disable2faNow();" class="p-5 pt-4 border-t border-white/[0.07] space-y-4">
+              <input type="text" name="username" value="{{ user.email }}" autocomplete="username" class="hidden" aria-hidden="true" tabindex="-1" />
+              <p class="text-[11px] text-slate-400">Protege el inicio de sesión y el cambio a modo LIVE (dinero real) con un código TOTP temporal de 6 dígitos.</p>
 
-            <div id="sec2faSetupControls" class="{% if totp_enabled %}hidden{% endif %} space-y-3">
-              <button type="button" id="btn2faSetup" onclick="setup2faNow()" class="px-3.5 py-2 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-200 text-xs font-semibold cursor-pointer">
-                Generar Clave 2FA
-              </button>
-              <div id="sec2faPendingBox" class="hidden rounded-lg bg-[#090D16] border border-sky-500/30 p-3.5 space-y-3">
-                <div class="text-xs text-slate-300 leading-relaxed">
-                  1. Abre <strong class="text-white">Google Authenticator</strong>, <strong class="text-white">Authy</strong> o <strong class="text-white">Contraseñas de iOS</strong> y agrega esta clave secreta Base32 (o pulsa el enlace directo en tu móvil):
-                </div>
-                <div class="flex flex-wrap items-center gap-2">
-                  <code id="sec2faSecretTxt" class="px-3 py-1.5 rounded bg-black/50 border border-white/10 font-mono text-xs text-emerald-300 select-all tracking-wider">--</code>
-                  <a id="sec2faOtpLink" href="#" class="px-2.5 py-1.5 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-200 text-[11px] font-semibold">Abrir en App 2FA</a>
-                </div>
-                <div class="flex flex-wrap items-end gap-2.5">
-                  <div>
-                    <label class="block text-[11px] text-slate-400 mb-1">2. Código de 6 dígitos generado por tu app</label>
-                    <input type="text" id="sec2faVerifyCode" inputmode="numeric" maxlength="6" placeholder="123456" class="field font-mono tracking-widest w-36" autocomplete="one-time-code" />
+              <div id="sec2faSetupControls" class="{% if totp_enabled %}hidden{% endif %} space-y-3">
+                <button type="button" id="btn2faSetup" onclick="setup2faNow()" class="px-3.5 py-2 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-200 text-xs font-semibold cursor-pointer">
+                  Generar Clave 2FA
+                </button>
+                <div id="sec2faPendingBox" class="hidden rounded-lg bg-[#090D16] border border-sky-500/30 p-3.5 space-y-3">
+                  <div class="text-xs text-slate-300 leading-relaxed">
+                    1. Abre <strong class="text-white">Google Authenticator</strong>, <strong class="text-white">Authy</strong> o <strong class="text-white">Contraseñas de iOS</strong> y agrega esta clave secreta Base32 (o pulsa el enlace directo en tu móvil):
                   </div>
-                  <button type="button" onclick="enable2faNow()" class="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs cursor-pointer">
-                    Verificar y Activar 2FA
-                  </button>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <code id="sec2faSecretTxt" class="px-3 py-1.5 rounded bg-black/50 border border-white/10 font-mono text-xs text-emerald-300 select-all tracking-wider">--</code>
+                    <a id="sec2faOtpLink" href="#" class="px-2.5 py-1.5 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-200 text-[11px] font-semibold">Abrir en App 2FA</a>
+                  </div>
+                  <div class="flex flex-wrap items-end gap-2.5">
+                    <div>
+                      <label class="block text-[11px] text-slate-400 mb-1">2. Código de 6 dígitos generado por tu app</label>
+                      <input type="text" id="sec2faVerifyCode" inputmode="numeric" maxlength="6" placeholder="123456" class="field font-mono tracking-widest w-36" autocomplete="one-time-code" />
+                    </div>
+                    <button type="button" onclick="enable2faNow()" class="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs cursor-pointer">
+                      Verificar y Activar 2FA
+                    </button>
+                  </div>
                 </div>
               </div>
-            </div>
 
-            <div id="sec2faDisableControls" class="{% if not totp_enabled %}hidden{% endif %} flex flex-wrap items-end gap-2.5">
-              <div>
-                <label class="block text-[11px] text-slate-400 mb-1">Código 2FA actual o contraseña de cuenta</label>
-                <input type="password" id="sec2faDisableInput" placeholder="Código 6 dígitos o clave" class="field font-mono w-56" autocomplete="current-password" />
+              <div id="sec2faDisableControls" class="{% if not totp_enabled %}hidden{% endif %} flex flex-wrap items-end gap-2.5">
+                <div>
+                  <label class="block text-[11px] text-slate-400 mb-1">Código 2FA actual o contraseña de cuenta</label>
+                  <input type="password" id="sec2faDisableInput" placeholder="Código 6 dígitos o clave" class="field font-mono w-56" autocomplete="current-password" />
+                </div>
+                <button type="submit" class="px-3.5 py-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-xs font-semibold cursor-pointer">
+                  Desactivar 2FA
+                </button>
               </div>
-              <button type="submit" class="px-3.5 py-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-xs font-semibold cursor-pointer">
-                Desactivar 2FA
-              </button>
-            </div>
-          </form>
+            </form>
+          </details>
         </section>
       </main>
 
@@ -2399,10 +2498,16 @@
   <script id="enabledSeriesDataJson" type="application/json">{{ enabled_series_json | safe }}</script>
   <script id="customPresetsDataJson" type="application/json">{{ custom_presets_json | safe }}</script>
   <script id="credsSummaryDataJson" type="application/json">{{ creds_summary_json | safe }}</script>
+  <script id="strategySlBoundsJson" type="application/json">{{ strategy_sl_bounds_json | safe if strategy_sl_bounds_json else '{}' }}</script>
 
   <script>
     const PRESETS = (() => {
       try { return JSON.parse(document.getElementById("presetsDataJson").textContent || "{}"); }
+      catch { return {}; }
+    })();
+
+    const STRATEGY_SL_BOUNDS = (() => {
+      try { return JSON.parse(document.getElementById("strategySlBoundsJson").textContent || "{}"); }
       catch { return {}; }
     })();
 
@@ -2433,6 +2538,8 @@
 
     const STATE = {
       appVersion: "{{ app_version }}",
+      userRole: "{{ user.role }}",
+      adminStrategyOverride: "{{ cfg.admin_strategy_override or '' }}",
       view: "command",
       lang: (localStorage.getItem("kalshi_lang") || (document.cookie.match(/kalshi_lang=(en|es)/)?.[1]) || "es") === "en" ? "en" : "es",
       mode: "{{ cfg.mode or 'demo' }}",

@@ -5,16 +5,36 @@ import type { ProbModelKey } from "./probModels.js";
 export interface PresetDefinition extends Partial<BotConfig> {
   key: string;
   label: string;
+  label_en?: string;
   short_label: string;
+  short_label_en?: string;
   badge: string;
+  badge_en?: string;
   risk_tier: "bajo" | "medio" | "alto" | "especial";
   risk_mult: number; // Multiplier applied to user's USD/pct Capital Scale (0.5x .. 1.0x)
   accent: "slate" | "sky" | "emerald" | "indigo" | "purple" | "amber" | "rose";
   prob_model: ProbModelKey;
   ai_min_confidence?: number;
   recommendation_status?: "live" | "paper" | "discarded";
+  hidden_from_catalog?: boolean;
+  merged_into?: string;
+  sl_min_cents: number;
+  sl_max_cents: number;
+  time_exit_minutes: number;
   summary: string;
+  summary_en?: string;
   optimal_for: string;
+  optimal_for_en?: string;
+  objective_es?: string;
+  objective_en?: string;
+  entry_rules_es?: string;
+  entry_rules_en?: string;
+  no_entry_rules_es?: string;
+  no_entry_rules_en?: string;
+  sizing_rule_es?: string;
+  sizing_rule_en?: string;
+  late_round_rule_es?: string;
+  late_round_rule_en?: string;
 }
 
 export interface MarketBacktestMetrics48h {
@@ -69,9 +89,12 @@ export interface MarketSpecializedProfile {
 export const PRESETS_CFG: Record<string, PresetDefinition> = {
   ai_hibrido: {
     key: "ai_hibrido",
-    label: "IA + Quant Autónomo",
+    label: "IA + Quant Tendencia",
+    label_en: "AI + Quant Trend",
     short_label: "IA + Quant",
-    badge: "Gemini AI · 1–3 Tratos Vol · +EV",
+    short_label_en: "AI + Quant",
+    badge: "Gemini AI · SL -16¢ [10–22¢] · +EV ≥8¢",
+    badge_en: "Gemini AI · SL -16¢ [10–22¢] · +EV ≥8¢",
     risk_tier: "medio",
     risk_mult: 1.0,
     accent: "indigo",
@@ -98,6 +121,9 @@ export const PRESETS_CFG: Record<string, PresetDefinition> = {
     dynamic_trades_by_volatility: 1,
     tp_cents: 18,
     sl_cents: 16,
+    sl_min_cents: 10,
+    sl_max_cents: 22,
+    time_exit_minutes: 3.0,
     auto_endgame_harvest: 1,
     midround_gamma_shield_enabled: 1,
     midround_min_minutes: 6.0,
@@ -110,14 +136,29 @@ export const PRESETS_CFG: Record<string, PresetDefinition> = {
     poll_interval_sec: 2,
     trade_start_hour: 0,
     trade_end_hour: 23,
-    summary: "Mid-Round recalibrado (+8¢ EV, IA ≥74%, 38–68¢, TP +18¢/SL -16¢, ≥6.0m y ≥0.45× ATR) + Endgame 1:30 siempre activo.",
-    optimal_for: "Operativa autónoma principal recalibrada con IA + Endgame 1:30",
+    summary: "Tendencia +EV con veto contextual Gemini IA (≥74%), 38–68¢, TP +18¢ / SL -16¢ (rango 10–22¢) y Endgame 1:30 siempre activo.",
+    summary_en: "+EV trend engine with Gemini AI trap veto (≥74%), 38–68¢, TP +18¢ / SL -16¢ (bounds 10–22¢), and permanent Endgame 1:30.",
+    optimal_for: "Operativa autónoma principal en mercados líquidos con IA activa",
+    optimal_for_en: "Primary autonomous execution in liquid markets with AI veto active",
+    objective_es: "Capturar continuación limpia en ventanas de 15m con ventaja neta ≥+8¢ tras comisiones y veto de trampas por IA.",
+    objective_en: "Capture clean 15m trend continuation with ≥+8¢ net edge after fees and real-time AI trap filtering.",
+    entry_rules_es: "Edge neto ≥+8¢, IA ≥74%, precio 38–68¢, spread ≤4¢, ≥6.0m restantes y colchón ≥0.45× ATR respecto al Strike.",
+    entry_rules_en: "Net edge ≥+8¢, AI ≥74%, price 38–68¢, spread ≤4¢, ≥6.0m left and ≥0.45× ATR Strike cushion.",
+    no_entry_rules_es: "No operar con spread >4¢, ATR fuera de 0.04–0.36%, zona gamma <6.0m en Mid-Round ni con veto de flujo L2/IA.",
+    no_entry_rules_en: "Skip if spread >4¢, ATR outside 0.04–0.36%, Mid-Round <6.0m gamma zone, or L2 wall/AI veto.",
+    sizing_rule_es: "Escala 1.0× con Kelly fraccional 0.22 (máx 2 tratos/ronda; 2.º solo si el 1.º cierra positivo).",
+    sizing_rule_en: "1.0× scale with 0.22 fractional Kelly (max 2 trades/round; 2nd only after a winning exit).",
+    late_round_rule_es: "50% TP Maker + Break-Even + Theta Cliff ≤3.0m si pierde Target + cosecha Endgame 1:30 automática (40–115s).",
+    late_round_rule_en: "50% Maker TP + Break-Even + ≤3.0m Theta Cliff exit if losing Target + automatic 1:30 Endgame harvest (40–115s).",
   },
   ganar_ronda: {
     key: "ganar_ronda",
-    label: "Ganar Ronda 60m",
-    short_label: "Ganar Ronda",
-    badge: "Macro 60m · 1–3 Tratos Vol · WR ~75%",
+    label: "Tendencia Macro 60m",
+    label_en: "60m Macro Trend",
+    short_label: "Macro 60m",
+    short_label_en: "60m Macro",
+    badge: "Sin IA · SL -16¢ [10–22¢] · Flujo 60m",
+    badge_en: "No AI · SL -16¢ [10–22¢] · 60m Flow",
     risk_tier: "medio",
     risk_mult: 1.0,
     accent: "emerald",
@@ -143,6 +184,9 @@ export const PRESETS_CFG: Record<string, PresetDefinition> = {
     dynamic_trades_by_volatility: 1,
     tp_cents: 18,
     sl_cents: 16,
+    sl_min_cents: 10,
+    sl_max_cents: 22,
+    time_exit_minutes: 3.0,
     auto_endgame_harvest: 1,
     midround_gamma_shield_enabled: 1,
     midround_min_minutes: 6.0,
@@ -155,18 +199,35 @@ export const PRESETS_CFG: Record<string, PresetDefinition> = {
     poll_interval_sec: 2,
     trade_start_hour: 0,
     trade_end_hour: 23,
-    summary: "Opera a favor del sesgo horario (Macro 60m +8¢ EV, 38–68¢, TP +18¢/SL -16¢) + Endgame 1:30 siempre activo.",
-    optimal_for: "ETH, BTC y tendencias limpias + Endgame 1:30 sin consumo IA",
+    summary: "Opera estrictamente a favor del sesgo horario 60m (+8¢ EV, 38–68¢, TP +18¢ / SL -16¢ [10–22¢]) sin consumo IA + Endgame 1:30.",
+    summary_en: "Trades strictly with the 60m macro flow (+8¢ EV, 38–68¢, TP +18¢ / SL -16¢ [10–22¢]) with zero AI latency + Endgame 1:30.",
+    optimal_for: "Tendencias limpias de 60m en ETH, BTC, FX e Índices sin cuota IA",
+    optimal_for_en: "Clean 60m directional trends in ETH, BTC, FX, and Indices without AI calls",
+    objective_es: "Alinear cada entrada de 15m con la dirección horaria dominante (EMA20/50 + VWAP60) para maximizar continuación.",
+    objective_en: "Align every 15m entry with dominant hourly direction (EMA20/50 + VWAP60) for maximum continuation.",
+    entry_rules_es: "Sesgo Macro 60m alineado, edge neto ≥+8¢, precio 38–68¢, spread ≤4¢, ≥6.0m y ≥0.45× ATR sobre Target.",
+    entry_rules_en: "Aligned 60m Macro bias, net edge ≥+8¢, price 38–68¢, spread ≤4¢, ≥6.0m left and ≥0.45× ATR over Target.",
+    no_entry_rules_es: "Prohibido entrar contra el flujo Macro 60m, en rango indeciso sin sesgo o con spread >4¢.",
+    no_entry_rules_en: "Never trade against 60m Macro flow, in directionless chop, or when spread >4¢.",
+    sizing_rule_es: "Escala 1.0× con Kelly 0.22 y bloqueo de re-entrada por 45s.",
+    sizing_rule_en: "1.0× scale with 0.22 Kelly fraction and 45s re-entry cooldown.",
+    late_round_rule_es: "Scale-out 50% TP Maker, protección Break-Even, salida Theta Cliff ≤3.0m si pierde Strike + Endgame 1:30 ON.",
+    late_round_rule_en: "50% Maker TP scale-out, Break-Even lock, ≤3.0m Theta Cliff cut if losing Strike + Endgame 1:30 ON.",
   },
   equilibrado: {
     key: "equilibrado",
     label: "Equilibrado Pro",
+    label_en: "Balanced Pro",
     short_label: "Equilibrado Pro",
-    badge: "Student-t · TP 16 / SL 16 · Endgame 1:30",
+    short_label_en: "Balanced Pro",
+    badge: "Fusionado en Defensivo / Autómata",
+    badge_en: "Merged into Defensive / Automaton",
     risk_tier: "medio",
     risk_mult: 1.0,
     accent: "emerald",
     recommendation_status: "live",
+    hidden_from_catalog: true,
+    merged_into: "conservador",
     strategy_mode: "pro_context",
     prob_model: "student_t_jumps",
     min_edge_cents: 8,
@@ -188,6 +249,9 @@ export const PRESETS_CFG: Record<string, PresetDefinition> = {
     dynamic_trades_by_volatility: 1,
     tp_cents: 16,
     sl_cents: 16,
+    sl_min_cents: 8,
+    sl_max_cents: 22,
+    time_exit_minutes: 3.0,
     auto_endgame_harvest: 1,
     midround_gamma_shield_enabled: 1,
     midround_min_minutes: 6.0,
@@ -200,14 +264,19 @@ export const PRESETS_CFG: Record<string, PresetDefinition> = {
     poll_interval_sec: 2,
     trade_start_hour: 0,
     trade_end_hour: 23,
-    summary: "Confluencia técnica +EV (Student-t, 38–68¢, TP +16¢/SL -16¢, ≥6.0m) + Endgame 1:30 siempre activo.",
-    optimal_for: "BTC, Forex y alta consistencia multi-activo + Endgame 1:30",
+    summary: "Alias compatible fusionado en Defensivo / Preservación y Autómata 3 Fases 15m.",
+    summary_en: "Legacy alias merged into Defensive / Preservation and 15m 3-Phase Automaton.",
+    optimal_for: "Compatibilidad con configuraciones previas",
+    optimal_for_en: "Backward compatibility for existing saved configs",
   },
   automata_15m: {
     key: "automata_15m",
-    label: "Autómata 15m",
+    label: "Autómata 3 Fases 15m",
+    label_en: "15m 3-Phase Automaton",
     short_label: "Autómata 15m",
-    badge: "3 Fases · TP 18 / SL 16 · Endgame 1:30",
+    short_label_en: "15m Automaton",
+    badge: "3 Fases · SL -15¢ [10–20¢] · Mixto",
+    badge_en: "3 Phases · SL -15¢ [10–20¢] · Mixed",
     risk_tier: "medio",
     risk_mult: 1.0,
     accent: "sky",
@@ -231,8 +300,11 @@ export const PRESETS_CFG: Record<string, PresetDefinition> = {
     max_trades_per_market: 2,
     max_daily_trades_per_series: 14,
     dynamic_trades_by_volatility: 1,
-    tp_cents: 18,
-    sl_cents: 16,
+    tp_cents: 17,
+    sl_cents: 15,
+    sl_min_cents: 10,
+    sl_max_cents: 20,
+    time_exit_minutes: 3.0,
     auto_endgame_harvest: 1,
     midround_gamma_shield_enabled: 1,
     midround_min_minutes: 6.0,
@@ -245,18 +317,35 @@ export const PRESETS_CFG: Record<string, PresetDefinition> = {
     poll_interval_sec: 2,
     trade_start_hour: 0,
     trade_end_hour: 23,
-    summary: "Adapta estrategia en 3 fases (+8¢ EV, 38–68¢, TP +18¢/SL -16¢) + Endgame 1:30 siempre activo.",
-    optimal_for: "Cobertura integral del bloque de 15m + Endgame 1:30",
+    summary: "Adapta entrada y TP/SL por fase del bloque (Apertura → Mitad → Cierre, SL -15¢ [10–20¢]) + Endgame 1:30 siempre activo.",
+    summary_en: "Adapts entry and TP/SL across all 3 round phases (Open → Mid → Close, SL -15¢ [10–20¢]) + permanent Endgame 1:30.",
+    optimal_for: "Mercados mixtos o en transición donde cambia la dinámica durante la ronda de 15m",
+    optimal_for_en: "Mixed or transitioning regimes where round dynamics shift across the 15m block",
+    objective_es: "Ajustar automáticamente el comportamiento a cada etapa de los 15 minutos sin quedar expuesto al riesgo gamma del cierre.",
+    objective_en: "Automatically adjust behavior across the 15-minute lifecycle without getting trapped in late-round gamma.",
+    entry_rules_es: "Fase 1 (13.8–9m) ruptura temprana +0.30× ATR; Fase 2 (9–6m) continuación +8¢ EV con spread ≤4¢; Fase 3 delegada a Endgame 1:30.",
+    entry_rules_en: "Phase 1 (13.8–9m) early breakout +0.30× ATR; Phase 2 (9–6m) +8¢ EV continuation with ≤4¢ spread; Phase 3 handled by Endgame 1:30.",
+    no_entry_rules_es: "Bloquea el primer minuto (<72s), bloquea Mid-Round entre 6.0m y 1.92m (zona gamma) y spreads >4¢.",
+    no_entry_rules_en: "Blocks opening minute (<72s), blocks 6.0m–1.92m Mid-Round gamma pocket, and skips spreads >4¢.",
+    sizing_rule_es: "Escala 1.0× con Kelly 0.22; reduce a 1 trato si hay volatilidad irregular.",
+    sizing_rule_en: "1.0× scale with 0.22 Kelly; throttles to 1 trade during choppy volatility.",
+    late_round_rule_es: "TP +17¢ con Trailing/Break-Even, corte Theta Cliff ≤3.0m si pierde Target + transición limpia a Endgame 1:30.",
+    late_round_rule_en: "TP +17¢ with Trailing/Break-Even, ≤3.0m Theta Cliff exit if losing Target + clean handoff to Endgame 1:30.",
   },
   maker: {
     key: "maker",
     label: "Maker Pro 1.75%",
+    label_en: "Maker Pro 1.75%",
     short_label: "Maker Pro",
-    badge: "Solo Papel · Post-Only · Edge 9¢",
+    short_label_en: "Maker Pro",
+    badge: "Descartado · Solo Papel",
+    badge_en: "Discarded · Paper Only",
     risk_tier: "medio",
     risk_mult: 0.75,
     accent: "purple",
     recommendation_status: "discarded",
+    hidden_from_catalog: true,
+    merged_into: "conservador",
     strategy_mode: "pro_context",
     prob_model: "student_t_jumps",
     min_edge_cents: 9,
@@ -278,6 +367,9 @@ export const PRESETS_CFG: Record<string, PresetDefinition> = {
     dynamic_trades_by_volatility: 1,
     tp_cents: 16,
     sl_cents: 16,
+    sl_min_cents: 8,
+    sl_max_cents: 22,
+    time_exit_minutes: 3.0,
     auto_endgame_harvest: 1,
     max_daily_loss_usd: 15,
     max_daily_profit_usd: 0,
@@ -287,63 +379,88 @@ export const PRESETS_CFG: Record<string, PresetDefinition> = {
     poll_interval_sec: 2,
     trade_start_hour: 0,
     trade_end_hour: 23,
-    summary: "Recalibrado a 44–82¢ (+9¢ EV) para reducir selección adversa. En 15m puro se recomienda usar IOC+Maker overflow en vez de Maker pasivo.",
-    optimal_for: "Solo pruebas en DEMO cuando el spread sea 4–6¢ en calma",
+    summary: "Descartado del catálogo activo por selección adversa en 15m; usa Smart Maker-First dentro de los perfiles LIVE.",
+    summary_en: "Hidden from active catalog due to adverse selection in 15m rounds; use Smart Maker-First inside LIVE profiles instead.",
+    optimal_for: "Descartado para LIVE (solo compatibilidad DEMO)",
+    optimal_for_en: "Discarded for LIVE (DEMO legacy compatibility only)",
   },
   conservador: {
     key: "conservador",
-    label: "Conservador +EV",
-    short_label: "Conservador",
-    badge: "Edge 8¢ · 1–2 Tratos Vol · Escala 0.7x",
+    label: "Defensivo / Preservación",
+    label_en: "Defensive / Preservation",
+    short_label: "Defensivo",
+    short_label_en: "Defensive",
+    badge: "Escala 0.65× · SL -14¢ [8–18¢] · +9¢ EV",
+    badge_en: "0.65× Scale · SL -14¢ [8–18¢] · +9¢ EV",
     risk_tier: "bajo",
-    risk_mult: 0.7,
-    accent: "sky",
+    risk_mult: 0.65,
+    accent: "slate",
     recommendation_status: "live",
     strategy_mode: "pro_context",
     prob_model: "student_t_jumps",
-    min_edge_cents: 8,
+    min_edge_cents: 9,
     max_spread_cents: 4,
     use_kelly: 1,
-    kelly_fraction: 0.18,
+    kelly_fraction: 0.16,
     min_atr_pct: 0.04,
-    max_atr_pct: 0.35,
+    max_atr_pct: 0.34,
     rsi_overbought: 74,
     rsi_oversold: 26,
-    min_price_cents: 36,
-    max_price_cents: 70,
+    min_price_cents: 38,
+    max_price_cents: 68,
     min_minutes_left: 2.5,
     max_minutes_left: 13.2,
     contracts_per_trade: 2,
-    max_daily_spend_usd: 50,
+    max_daily_spend_usd: 45,
     max_trades_per_market: 2,
-    max_daily_trades_per_series: 12,
+    max_daily_trades_per_series: 10,
     dynamic_trades_by_volatility: 1,
     tp_cents: 16,
-    sl_cents: 16,
+    sl_cents: 14,
+    sl_min_cents: 8,
+    sl_max_cents: 18,
+    time_exit_minutes: 3.2,
     auto_endgame_harvest: 1,
     midround_gamma_shield_enabled: 1,
     midround_min_minutes: 6.0,
     midround_min_strike_atr: 0.45,
     max_daily_loss_usd: 10,
     max_daily_profit_usd: 25,
-    reentry_cooldown_sec: 45,
+    reentry_cooldown_sec: 55,
     maker_entry: 0,
     maker_timeout_sec: 10,
     poll_interval_sec: 2,
     trade_start_hour: 0,
     trade_end_hour: 23,
-    summary: "Alta selectividad (+8¢ neto), spread ≤4¢, Kelly prudente (0.18) y hasta 2 tratos solo si el primero cerró en ganancia.",
-    optimal_for: "Preservación de capital y mínimo drawdown ($39–$54 en 48h)",
+    summary: "Absorbe Equilibrado y Micro: alta selectividad (+9¢ EV, Student-t, escala 0.65×, SL -14¢ [8–18¢]) para proteger capital en calma, volatilidad alta o cuentas pequeñas.",
+    summary_en: "Consolidates Balanced & Micro: strict selectivity (+9¢ EV, Student-t, 0.65× scale, SL -14¢ [8–18¢]) to protect capital in calm tape, high volatility, or small accounts.",
+    optimal_for: "Preservación de capital, volatilidad extrema, spread amplio o cuentas <$20",
+    optimal_for_en: "Capital preservation, extreme volatility, wide spreads, or accounts <$20",
+    objective_es: "Minimizar drawdown entrando solo en desajustes claros (+9¢ netos) con exposición reducida al 65%.",
+    objective_en: "Minimize drawdown by entering only clear mispricings (+9¢ net edge) at 65% scaled exposure.",
+    entry_rules_es: "Edge neto ≥+9¢ con colas pesadas Student-t, spread ≤4¢, precio 38–68¢, ≥6.0m restantes y ≥0.45× ATR al Strike.",
+    entry_rules_en: "Net edge ≥+9¢ via heavy-tailed Student-t, spread ≤4¢, price 38–68¢, ≥6.0m left and ≥0.45× ATR to Strike.",
+    no_entry_rules_es: "No entra si hay spread >4¢, volatilidad extrema >0.34% o calma <0.04%; limita a 10 tratos diarios por serie.",
+    no_entry_rules_en: "Skips spreads >4¢, extreme vol >0.34%, or dead tape <0.04%; caps daily trades at 10 per series.",
+    sizing_rule_es: "Escala reducida 0.65× con Kelly prudente 0.16 y cooldown de 55s.",
+    sizing_rule_en: "Reduced 0.65× scale with prudent 0.16 Kelly and 55s cooldown.",
+    late_round_rule_es: "SL ajustado -14¢ (rango 8–18¢), salida temprana por tiempo ≤3.2m si pierde Target, TP +16¢ + Endgame 1:30 ON.",
+    late_round_rule_en: "Tight -14¢ SL (8–18¢ bounds), early ≤3.2m time-exit if losing Target, TP +16¢ + Endgame 1:30 ON.",
   },
   caza_latigazos: {
     key: "caza_latigazos",
     label: "Caza-Latigazos",
+    label_en: "Whipsaw Hunter",
     short_label: "Caza-Latigazos",
-    badge: "Solo Papel · Reversión · Escala 0.7x",
+    short_label_en: "Whipsaw",
+    badge: "Descartado · Solo Papel",
+    badge_en: "Discarded · Paper Only",
     risk_tier: "alto",
     risk_mult: 0.7,
     accent: "rose",
     recommendation_status: "discarded",
+    hidden_from_catalog: true,
+    merged_into: "reversion_finde",
     strategy_mode: "chop_reversion",
     prob_model: "student_t_jumps",
     min_edge_cents: 6,
@@ -365,6 +482,9 @@ export const PRESETS_CFG: Record<string, PresetDefinition> = {
     dynamic_trades_by_volatility: 1,
     tp_cents: 16,
     sl_cents: 16,
+    sl_min_cents: 8,
+    sl_max_cents: 24,
+    time_exit_minutes: 3.0,
     auto_endgame_harvest: 1,
     max_daily_loss_usd: 15,
     max_daily_profit_usd: 0,
@@ -374,14 +494,19 @@ export const PRESETS_CFG: Record<string, PresetDefinition> = {
     poll_interval_sec: 2,
     trade_start_hour: 0,
     trade_end_hour: 23,
-    summary: "Desaconsejado en LIVE: en ventanas de 15m la continuación 5m→15m supera el 65%, haciendo que comprar contra-tendencia pierda EV neto.",
-    optimal_for: "Descartado para LIVE (mantener únicamente en observación DEMO)",
+    summary: "Descartado para LIVE: la continuación 5m→15m supera el 65%, generando EV negativo contra-tendencia. Para reversión usar Reversión Fin de Semana.",
+    summary_en: "Discarded for LIVE: 5m→15m continuation exceeds 65%, creating negative EV counter-trend. Use Weekend Mean-Reversion instead.",
+    optimal_for: "Descartado para LIVE (solo observación DEMO)",
+    optimal_for_en: "Discarded for LIVE (DEMO observation only)",
   },
   endgame_safe: {
     key: "endgame_safe",
-    label: "Endgame Seguro",
-    short_label: "Endgame Seguro",
-    badge: "40–115s (~1:30) · 89–94¢ · Majors Líquidos",
+    label: "Cierre Seguro 1:30",
+    label_en: "Safe Endgame 1:30",
+    short_label: "Cierre 1:30",
+    short_label_en: "Endgame 1:30",
+    badge: "40–115s · SL 0¢ [0–12¢] · Majors ≥2.5× ATR",
+    badge_en: "40–115s · SL 0¢ [0–12¢] · Majors ≥2.5× ATR",
     risk_tier: "especial",
     risk_mult: 1.0,
     accent: "amber",
@@ -407,6 +532,9 @@ export const PRESETS_CFG: Record<string, PresetDefinition> = {
     dynamic_trades_by_volatility: 1,
     tp_cents: 0,
     sl_cents: 0,
+    sl_min_cents: 0,
+    sl_max_cents: 12,
+    time_exit_minutes: 0.0,
     auto_endgame_harvest: 1,
     max_daily_loss_usd: 15,
     max_daily_profit_usd: 0,
@@ -416,14 +544,29 @@ export const PRESETS_CFG: Record<string, PresetDefinition> = {
     poll_interval_sec: 1,
     trade_start_hour: 0,
     trade_end_hour: 23,
-    summary: "4 Reglas de Oro (~1:30 / 40–115s): solo Majors líquidos sin contango (BTC, ETH, FX, S&P/NDQ), >=2.5x ATR, 89–94¢ IOC con Libro Top 3 profundo y 12% del saldo.",
-    optimal_for: "Cierre seguro ~1:30 en mercados profundos (excluye Oro/materias primas con contango y altcoins)",
+    summary: "4 Reglas de Oro (~1:30 / 40–115s): solo Majors líquidos sin contango (BTC, ETH, FX, S&P/NDQ), ≥2.5× ATR, 89–94¢ IOC y cobro a liquidación $1.00 (SL 0¢ [0–12¢]).",
+    summary_en: "4 Golden Rules (~1:30 / 40–115s): liquid non-contango Majors only (BTC, ETH, FX, S&P/NDQ), ≥2.5× ATR, 89–94¢ IOC held to $1.00 settlement (SL 0¢ [0–12¢]).",
+    optimal_for: "Cosecha de cierre final 1:30 en libros profundos sin riesgo Mid-Round",
+    optimal_for_en: "Final 1:30 settlement harvesting in deep books with zero Mid-Round exposure",
+    objective_es: "Capturar el rendimiento final de +6¢ a +11¢ por contrato en los últimos 40–115s cuando el precio ya se alejó ≥2.5× ATR del Strike.",
+    objective_en: "Capture final +6¢ to +11¢ yield per contract in the last 40–115s once spot clears ≥2.5× ATR from Strike.",
+    entry_rules_es: "Solo Majors en lista blanca, 40–115s restantes, colchón ≥2.5× ATR, Ask 89–94¢, libro Top 3 ≥35 ct y vela previa confirmada.",
+    entry_rules_en: "Whitelisted Majors only, 40–115s left, ≥2.5× ATR cushion, 89–94¢ Ask, ≥35 ct Top-3 depth, and prior candle confirmation.",
+    no_entry_rules_es: "Bloquea Oro/materias con contango, altcoins ilíquidas, feeds retrasados >240s, Asks <89¢ o >94¢ y libros <35 ct.",
+    no_entry_rules_en: "Blocks contango commodities (Gold/Silver), thin altcoins, >240s delayed feeds, Asks outside 89–94¢, and <35 ct books.",
+    sizing_rule_es: "IOC puro 0¢ sweep limitado al 10–15% del saldo (objetivo 12%), máx 1 entrada por ronda.",
+    sizing_rule_en: "Pure 0¢-sweep IOC capped at 10–15% of bankroll (12% target), max 1 entry per round.",
+    late_round_rule_es: "Retención hasta liquidación $1.00 (SL 0¢ por defecto; máx 12¢ con Escudo Strike obligatorio si el usuario activa SL).",
+    late_round_rule_en: "Hold to $1.00 settlement (0¢ SL default; max 12¢ with mandatory Strike Shield if user enables SL).",
   },
   reversion_finde: {
     key: "reversion_finde",
     label: "Reversión Fin de Semana",
+    label_en: "Weekend Mean-Reversion",
     short_label: "Rev. Finde",
-    badge: "BTC/ETH · Maker Post-Only · TP +18¢ / SL -8¢",
+    short_label_en: "Wknd Rev.",
+    badge: "BTC/ETH · Maker Post-Only · SL -8¢ [4–8¢]",
+    badge_en: "BTC/ETH · Maker Post-Only · SL -8¢ [4–8¢]",
     risk_tier: "especial",
     risk_mult: 0.75,
     accent: "sky",
@@ -449,6 +592,9 @@ export const PRESETS_CFG: Record<string, PresetDefinition> = {
     dynamic_trades_by_volatility: 0,
     tp_cents: 18,
     sl_cents: 8,
+    sl_min_cents: 4,
+    sl_max_cents: 8,
+    time_exit_minutes: 2.0,
     auto_endgame_harvest: 1,
     max_daily_loss_usd: 25,
     max_daily_profit_usd: 0,
@@ -458,18 +604,35 @@ export const PRESETS_CFG: Record<string, PresetDefinition> = {
     poll_interval_sec: 1,
     trade_start_hour: 0,
     trade_end_hour: 23,
-    summary: "Pesca Maker post_only de sobre-reacciones (≥22¢ desde P_open 40–60¢, ≥25¢ piso) en KXBTC15M/KXETH15M con filtro spot 2m/6m + Target, TP +18¢, SL duro -8¢, Time-Stop 2m + Endgame 1:30 siempre activo.",
-    optimal_for: "Fines de semana en BTC y ETH (libros profundos ≥$300, SL máx -8¢) + Endgame 1:30",
+    summary: "Maker post_only (1.75% fee) en sobre-reacciones ≥22¢ de BTC/ETH de fin de semana, TP +18¢, SL duro -8¢ [4–8¢], Time-Stop 2m + Endgame 1:30.",
+    summary_en: "Maker post_only (1.75% fee) fading ≥22¢ weekend BTC/ETH overreactions, TP +18¢, hard SL -8¢ [4–8¢], 2m Time-Stop + Endgame 1:30.",
+    optimal_for: "Fines de semana en BTC y ETH (libros profundos ≥$300, baja tendencia institucional)",
+    optimal_for_en: "Weekends on BTC and ETH (deep ≥$300 books, lower institutional trend persistence)",
+    objective_es: "Capturar rebotes de pánico en fines de semana pagando tarifa Maker (1.75%) con pérdida máxima estricta de -8¢.",
+    objective_en: "Fade weekend panic spikes paying 1.75% Maker fees with a hard -8¢ maximum stop-loss cap.",
+    entry_rules_es: "Solo KXBTC15M/KXETH15M, caída ≥22¢ desde P_open (40–60¢), precio 25–45¢, libro ≥$300, spread ≤3¢ y filtro spot 2m/6m.",
+    entry_rules_en: "KXBTC15M/KXETH15M only, ≥22¢ drop from 40–60¢ open, price 25–45¢, ≥$300 book depth, spread ≤3¢, and 2m/6m spot filter.",
+    no_entry_rules_es: "No opera fuera de BTC/ETH, sin liquidez ≥$300, con spread >3¢, precio <25¢ o ruptura direccional sostenida.",
+    no_entry_rules_en: "Never trades non-BTC/ETH, books <$300, spread >3¢, price <25¢, or sustained directional breakouts.",
+    sizing_rule_es: "Escala 0.75× en Maker Post-Only (timeout 12s), máx 1 trato por ronda y cooldown 120s.",
+    sizing_rule_en: "0.75× scale via Maker Post-Only (12s timeout), max 1 trade per round, 120s cooldown.",
+    late_round_rule_es: "TP +18¢ Maker, SL duro -8¢ (límite validado 4–8¢), salida obligatoria Time-Stop a los 2.0m + Endgame 1:30 ON.",
+    late_round_rule_en: "Maker TP +18¢, hard -8¢ SL (validated 4–8¢ bounds), mandatory 2.0m Time-Stop exit + Endgame 1:30 ON.",
   },
   micro: {
     key: "micro",
     label: "Defensivo / Selectivo",
+    label_en: "Defensive / Micro",
     short_label: "Defensivo",
-    badge: "Sin Kelly · Edge 8¢ · Escala 0.5x",
+    short_label_en: "Micro",
+    badge: "Fusionado en Defensivo / Preservación",
+    badge_en: "Merged into Defensive / Preservation",
     risk_tier: "bajo",
     risk_mult: 0.5,
     accent: "slate",
     recommendation_status: "live",
+    hidden_from_catalog: true,
+    merged_into: "conservador",
     strategy_mode: "pro_context",
     prob_model: "student_t_jumps",
     min_edge_cents: 8,
@@ -491,6 +654,9 @@ export const PRESETS_CFG: Record<string, PresetDefinition> = {
     dynamic_trades_by_volatility: 1,
     tp_cents: 16,
     sl_cents: 16,
+    sl_min_cents: 8,
+    sl_max_cents: 18,
+    time_exit_minutes: 3.2,
     auto_endgame_harvest: 1,
     midround_gamma_shield_enabled: 1,
     midround_min_minutes: 6.0,
@@ -503,12 +669,87 @@ export const PRESETS_CFG: Record<string, PresetDefinition> = {
     poll_interval_sec: 2,
     trade_start_hour: 0,
     trade_end_hour: 23,
-    summary: "Filtro estricto +8¢ EV con spread ≤4¢ y mitad de exposición (0.5x de tu Escala de Capital USD, hasta 2 tratos en alta volatilidad).",
-    optimal_for: "Protección máxima a cualquier nivel de capital ($15 a $100k+)",
+    summary: "Alias compatible fusionado en Defensivo / Preservación.",
+    summary_en: "Legacy alias merged into Defensive / Preservation.",
+    optimal_for: "Compatibilidad con configuraciones previas",
+    optimal_for_en: "Backward compatibility for existing saved configs",
   },
 };
 
 export const PRESET_KEYS = Object.keys(PRESETS_CFG);
+
+/** Canonical 6 active production profiles shown in UI & active auto-switching. */
+export const ACTIVE_PRESET_KEYS: ReadonlyArray<string> = [
+  "ai_hibrido",
+  "ganar_ronda",
+  "automata_15m",
+  "conservador",
+  "endgame_safe",
+  "reversion_finde",
+];
+
+export const ACTIVE_PRESETS_CFG: Record<string, PresetDefinition> = Object.fromEntries(
+  ACTIVE_PRESET_KEYS.map((k) => [k, PRESETS_CFG[k]])
+);
+
+export const LEGACY_PRESET_ALIASES: Record<string, string> = {
+  equilibrado: "conservador",
+  micro: "conservador",
+  maker: "conservador",
+  caza_latigazos: "reversion_finde",
+};
+
+export function resolveCanonicalPresetKey(key: string): string {
+  const k = String(key || "").trim();
+  if (ACTIVE_PRESETS_CFG[k]) return k;
+  return LEGACY_PRESET_ALIASES[k] || "ai_hibrido";
+}
+
+export interface ProfileSlBounds {
+  min: number;
+  max: number;
+  defaultSl: number;
+  allowZero: boolean;
+  labelEs: string;
+  labelEn: string;
+}
+
+export const STRATEGY_SL_BOUNDS: Record<string, ProfileSlBounds> = {
+  ai_quant_hybrid: { min: 10, max: 22, defaultSl: 16, allowZero: false, labelEs: "IA + Quant Tendencia", labelEn: "AI + Quant Trend" },
+  round_winner: { min: 10, max: 22, defaultSl: 16, allowZero: false, labelEs: "Tendencia Macro 60m", labelEn: "60m Macro Trend" },
+  smart_15m_automaton: { min: 10, max: 20, defaultSl: 15, allowZero: false, labelEs: "Autómata 3 Fases 15m", labelEn: "15m 3-Phase Automaton" },
+  pro_context: { min: 8, max: 22, defaultSl: 14, allowZero: false, labelEs: "Defensivo / Preservación", labelEn: "Defensive / Preservation" },
+  endgame_safe: { min: 0, max: 12, defaultSl: 0, allowZero: true, labelEs: "Cierre Seguro 1:30", labelEn: "Safe Endgame 1:30" },
+  weekend_overreaction: { min: 4, max: 8, defaultSl: 8, allowZero: false, labelEs: "Reversión Fin de Semana", labelEn: "Weekend Mean-Reversion" },
+  copilot_endgame: { min: 0, max: 30, defaultSl: 0, allowZero: true, labelEs: "Copiloto + Endgame 1:30", labelEn: "Copilot + Endgame 1:30" },
+  copilot_manual: { min: 0, max: 30, defaultSl: 0, allowZero: true, labelEs: "Copiloto + Endgame 1:30", labelEn: "Copilot + Endgame 1:30" },
+  chop_reversion: { min: 8, max: 24, defaultSl: 16, allowZero: false, labelEs: "Caza-Latigazos (Papel)", labelEn: "Whipsaw (Paper)" },
+};
+
+export function getProfileSlBounds(strategyOrPresetKey: string): ProfileSlBounds {
+  const k = String(strategyOrPresetKey || "").trim();
+  const preset = PRESETS_CFG[k];
+  if (preset) {
+    return {
+      min: preset.sl_min_cents,
+      max: preset.sl_max_cents,
+      defaultSl: Number(preset.sl_cents ?? preset.sl_min_cents),
+      allowZero: preset.sl_min_cents === 0,
+      labelEs: preset.label,
+      labelEn: preset.label_en || preset.label,
+    };
+  }
+  return (
+    STRATEGY_SL_BOUNDS[k] || {
+      min: 0,
+      max: 30,
+      defaultSl: 16,
+      allowZero: true,
+      labelEs: k || "Perfil",
+      labelEn: k || "Profile",
+    }
+  );
+}
 
 /**
  * Empirically calibrated per-market profiles derived from 48-hour 1-minute walk-forward backtests

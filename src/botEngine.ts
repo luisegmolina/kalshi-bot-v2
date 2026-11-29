@@ -149,38 +149,65 @@ export function calcNetClosePnlUsd(
   return { grossUsd, feesUsd, netUsd };
 }
 
+export interface AutoSwitchHistoryEntry {
+  ts: string;
+  from_key: string;
+  to_key: string;
+  to_label_es: string;
+  to_label_en: string;
+  trigger: "auto_regime" | "endgame_rollover" | "admin_override" | "admin_override_clear";
+  condition_es: string;
+  condition_en: string;
+  reason_es: string;
+  reason_en: string;
+  confidence: number;
+  score_lead: number;
+}
+
 /**
  * Evaluates whether Auto-Perfil (`auto_select_profile`) should switch runtime strategy between trades.
+ * - Respects manual Admin strategy overrides (`adminOverridePreset`) unconditionally.
  * - Avoids mutating persistent `cfg` into `endgame_safe` when `auto_endgame_harvest` already handles Endgame natively.
  * - Immediately exits `endgame_safe` (0ms hysteresis) on round rollover (`minutesLeft > 3.2`) so a new 15m round is never blinded.
+ * - Enforces cooldown (`cooldownMs`, default 15m), confidence (`>=78%`), score-lead hysteresis (`minScoreLead`, default >=4 pts),
+ *   and consecutive-tick confirmation (`consecutiveTicks >= 2`) to eliminate flapping.
  */
 export function evaluateAutoProfileRuntimeSwitch(params: {
   autoSelectEnabled: boolean;
   openPositionsCount: number;
   currentStrategyMode: string;
-  currentPresetKey: string;
+  currentPresetKey: string | null;
   autoDecision: AutoProfileSelectionResult;
   minutesLeft: number;
   autoEndgameHarvestEnabled: boolean;
   elapsedSinceLastSwitchMs: number;
-}): { shouldSwitch: boolean; targetPresetKey: string } {
+  adminOverridePreset?: string | null;
+  consecutiveTicks?: number;
+  minScoreLead?: number;
+  cooldownMs?: number;
+}): { shouldSwitch: boolean; targetPresetKey: string; reason: string } {
+  const curKey = String(params.currentPresetKey || "");
+  const adminLock = String(params.adminOverridePreset || "").trim();
+  if (adminLock) {
+    return { shouldSwitch: false, targetPresetKey: curKey, reason: "admin_override_locked" };
+  }
   if (
     !params.autoSelectEnabled ||
     params.openPositionsCount > 0 ||
     params.currentStrategyMode === "copilot_endgame" ||
     params.currentStrategyMode === "copilot_manual"
   ) {
-    return { shouldSwitch: false, targetPresetKey: params.currentPresetKey };
+    return { shouldSwitch: false, targetPresetKey: curKey, reason: "disabled_or_busy" };
   }
   const isCurrentlyEndgame =
-    params.currentStrategyMode === "endgame_safe" || params.currentPresetKey === "endgame_safe";
+    params.currentStrategyMode === "endgame_safe" || curKey === "endgame_safe";
   const newRoundStartedAfterEndgame = isCurrentlyEndgame && params.minutesLeft > 3.2;
 
   let candidateKey = params.autoDecision.recommended_key;
   if (candidateKey === "endgame_safe" && params.autoEndgameHarvestEnabled) {
     const nonEndgameTop = (params.autoDecision.top_candidates || []).find((c) => c.key !== "endgame_safe");
     if (!isCurrentlyEndgame) {
-      return { shouldSwitch: false, targetPresetKey: params.currentPresetKey };
+      return { shouldSwitch: false, targetPresetKey: curKey, reason: "endgame_handled_natively" };
     }
     candidateKey = nonEndgameTop?.key || "ai_hibrido";
   }
@@ -188,18 +215,36 @@ export function evaluateAutoProfileRuntimeSwitch(params: {
   if (newRoundStartedAfterEndgame) {
     const recoveryKey = candidateKey === "endgame_safe" ? "ai_hibrido" : candidateKey;
     return {
-      shouldSwitch: recoveryKey !== params.currentPresetKey || isCurrentlyEndgame,
+      shouldSwitch: recoveryKey !== curKey || isCurrentlyEndgame,
       targetPresetKey: recoveryKey,
+      reason: "endgame_rollover",
     };
   }
 
-  if (params.elapsedSinceLastSwitchMs < 900_000) {
-    return { shouldSwitch: false, targetPresetKey: params.currentPresetKey };
+  const cooldownMs = Math.max(0, Number(params.cooldownMs ?? 900_000));
+  if (params.elapsedSinceLastSwitchMs < cooldownMs) {
+    return { shouldSwitch: false, targetPresetKey: curKey, reason: "cooldown_active" };
   }
-  if (candidateKey !== params.currentPresetKey && params.autoDecision.confidence >= 78) {
-    return { shouldSwitch: true, targetPresetKey: candidateKey };
+
+  const top1Score = params.autoDecision.top_candidates?.[0]?.score ?? 0;
+  const top2Score = params.autoDecision.top_candidates?.[1]?.score ?? 0;
+  const computedLead =
+    params.autoDecision.score_lead !== undefined
+      ? Number(params.autoDecision.score_lead)
+      : Math.max(0, top1Score - top2Score);
+  const minScoreLead = Math.max(0, Number(params.minScoreLead ?? 4));
+  const consecutiveTicks = Math.max(0, Number(params.consecutiveTicks ?? 2));
+
+  if (candidateKey !== curKey && params.autoDecision.confidence >= 78) {
+    if (computedLead < minScoreLead) {
+      return { shouldSwitch: false, targetPresetKey: curKey, reason: "hysteresis_lead_too_small" };
+    }
+    if (consecutiveTicks < 2) {
+      return { shouldSwitch: false, targetPresetKey: curKey, reason: "hysteresis_confirm_pending" };
+    }
+    return { shouldSwitch: true, targetPresetKey: candidateKey, reason: "regime_confirmed" };
   }
-  return { shouldSwitch: false, targetPresetKey: params.currentPresetKey };
+  return { shouldSwitch: false, targetPresetKey: curKey, reason: "no_change" };
 }
 
 function parseIsoMs(ts?: string | null): number | null {
@@ -987,6 +1032,19 @@ export class TradingBot {
   lastAnalysis: any = null;
   lastAutoProfileDecision: AutoProfileSelectionResult | null = null;
   private lastAutoProfileSwitchTs = 0;
+  private pendingAutoProfileKey = "";
+  private pendingAutoProfileTicks = 0;
+  autoSwitchHistory: AutoSwitchHistoryEntry[] = [];
+
+  recordStrategySwitch(entry: Omit<AutoSwitchHistoryEntry, "ts">): void {
+    this.autoSwitchHistory.unshift({
+      ts: new Date().toISOString(),
+      ...entry,
+    });
+    if (this.autoSwitchHistory.length > 25) {
+      this.autoSwitchHistory.length = 25;
+    }
+  }
   lastMarketData: any = {};
   quotesByTicker: Record<string, TickerQuoteSnapshot> = {};
   spotContextBySeries = new Map<string, SpotStrikeContext>();
@@ -4861,12 +4919,26 @@ export class TradingBot {
           dist_atr_ratio: distAtrRatio,
           ai_available: Boolean((process.env.GEMINI_API_KEY || "").trim()),
           balance_usd: balance,
+          series_ticker: primarySeries,
+          is_weekend: weekendOverlayActive,
         },
         { excludeDiscarded: true }
       );
       this.lastAutoProfileDecision = autoDecision;
 
       const currentKey = detectActivePresetKey(cfg);
+      if (autoDecision.recommended_key && autoDecision.recommended_key !== currentKey) {
+        if (this.pendingAutoProfileKey === autoDecision.recommended_key) {
+          this.pendingAutoProfileTicks = Math.min(20, this.pendingAutoProfileTicks + 1);
+        } else {
+          this.pendingAutoProfileKey = autoDecision.recommended_key;
+          this.pendingAutoProfileTicks = 1;
+        }
+      } else {
+        this.pendingAutoProfileKey = "";
+        this.pendingAutoProfileTicks = 0;
+      }
+
       const switchEval = evaluateAutoProfileRuntimeSwitch({
         autoSelectEnabled: Number(cfg.auto_select_profile || 0) === 1 && !isCopilotEndgameOnlyMode(cfg),
         openPositionsCount: Object.keys(this.openPositions).length,
@@ -4876,6 +4948,8 @@ export class TradingBot {
         minutesLeft,
         autoEndgameHarvestEnabled: Number(cfg.auto_endgame_harvest ?? 1) === 1,
         elapsedSinceLastSwitchMs: Date.now() - this.lastAutoProfileSwitchTs,
+        adminOverridePreset: cfg.admin_strategy_override || "",
+        consecutiveTicks: this.pendingAutoProfileTicks,
       });
       if (switchEval.shouldSwitch) {
         const patch = extractAdaptivePresetPatch(switchEval.targetPresetKey);
@@ -4883,13 +4957,32 @@ export class TradingBot {
           if (!this.isAdminDemoShadow) saveConfig(patch, this.userId);
           Object.assign(cfg, patch);
           this.lastAutoProfileSwitchTs = Date.now();
-          const switchedLabel =
+          this.pendingAutoProfileKey = "";
+          this.pendingAutoProfileTicks = 0;
+          const switchedLabelEs =
             switchEval.targetPresetKey === autoDecision.recommended_key
               ? autoDecision.label
               : switchEval.targetPresetKey;
+          const switchedLabelEn =
+            switchEval.targetPresetKey === autoDecision.recommended_key
+              ? (autoDecision.label_en || autoDecision.label)
+              : switchEval.targetPresetKey;
+          this.recordStrategySwitch({
+            from_key: currentKey || cfg.strategy_mode || "custom",
+            to_key: switchEval.targetPresetKey,
+            to_label_es: switchedLabelEs,
+            to_label_en: switchedLabelEn,
+            trigger: switchEval.reason === "endgame_rollover" ? "endgame_rollover" : "auto_regime",
+            condition_es: autoDecision.market_condition_es,
+            condition_en: autoDecision.market_condition_en,
+            reason_es: autoDecision.reason_es,
+            reason_en: autoDecision.reason_en,
+            confidence: autoDecision.confidence,
+            score_lead: Number(autoDecision.score_lead ?? 0),
+          });
           logEvent(
             "INFO",
-            `Auto-Perfil adaptó estrategia a "${switchedLabel}" (${autoDecision.market_condition_es} · ${autoDecision.confidence}%): ${autoDecision.reason_es}`,
+            `Auto-Perfil adaptó estrategia a "${switchedLabelEs}" (${autoDecision.market_condition_es} · ${autoDecision.confidence}% · +${Number(autoDecision.score_lead ?? 0)}pts): ${autoDecision.reason_es}`,
             this.userId
           );
         }

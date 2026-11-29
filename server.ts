@@ -72,7 +72,15 @@ import {
   setKalshiTelemetryHook,
 } from "./src/kalshiClient.js";
 import { runPresetsBacktest } from "./src/backtester.js";
-import { ADMIN_PERSONAL_CONFIG_PRESET, MARKET_SPECIALIZED_PROFILES, PRESETS_CFG, PRESET_KEYS } from "./src/presets.js";
+import {
+  ACTIVE_PRESETS_CFG,
+  ACTIVE_PRESET_KEYS,
+  ADMIN_PERSONAL_CONFIG_PRESET,
+  MARKET_SPECIALIZED_PROFILES,
+  PRESETS_CFG,
+  PRESET_KEYS,
+  STRATEGY_SL_BOUNDS,
+} from "./src/presets.js";
 import { isCopilotEndgameOnlyMode } from "./src/quantBoosters.js";
 import {
   detectActivePresetKey,
@@ -315,6 +323,28 @@ app.use((req, res, next) => {
         res.status(403).json({ ok: false, error: "Cabecera Origin inválida." });
         return;
       }
+    }
+  } else if (isMutating && !req.headers.origin && req.headers.referer && secFetchSite !== "same-origin" && !hasCustomHeader) {
+    try {
+      const refererHost = new URL(String(req.headers.referer).trim()).host.toLowerCase().replace(/:(80|443)$/, "");
+      const candidateHosts = [
+        String(req.headers["x-forwarded-host"] || ""),
+        String(req.headers.host || ""),
+      ]
+        .flatMap((h) => h.split(","))
+        .map((h) => h.trim().toLowerCase().replace(/:(80|443)$/, ""))
+        .filter(Boolean);
+      if (candidateHosts.length > 0 && !candidateHosts.includes(refererHost)) {
+        if (req.path.startsWith("/api/")) {
+          res.status(403).json({ ok: false, error: "Referer no autorizado." });
+        } else {
+          res.status(403).send("Referer no autorizado.");
+        }
+        return;
+      }
+    } catch {
+      res.status(403).json({ ok: false, error: "Cabecera Referer inválida." });
+      return;
     }
   }
   next();
@@ -2795,6 +2825,9 @@ app.get("/", (req, res) => {
     pay_whatsapp_url: (process.env.WHATSAPP_PAY_URL || "").trim(),
     presets_cfg: PRESETS_CFG,
     presets_json: JSON.stringify(PRESETS_CFG),
+    active_presets_cfg: ACTIVE_PRESETS_CFG,
+    active_presets_json: JSON.stringify(ACTIVE_PRESETS_CFG),
+    strategy_sl_bounds_json: JSON.stringify(STRATEGY_SL_BOUNDS),
     admin_personal_preset: user.role === "admin" ? ADMIN_PERSONAL_CONFIG_PRESET : null,
     market_profiles_cfg: MARKET_SPECIALIZED_PROFILES,
     market_profiles_json: JSON.stringify(MARKET_SPECIALIZED_PROFILES),
@@ -2817,7 +2850,10 @@ app.get("/api/presets", (req, res) => {
   res.json({
     ok: true,
     keys: PRESET_KEYS,
+    active_keys: ACTIVE_PRESET_KEYS,
     presets: PRESETS_CFG,
+    active_presets: ACTIVE_PRESETS_CFG,
+    sl_bounds: STRATEGY_SL_BOUNDS,
     market_profiles: MARKET_SPECIALIZED_PROFILES,
     capital_tiers: CAPITAL_TIERS,
     capital_tier_keys: CAPITAL_TIER_KEYS,
@@ -2984,6 +3020,14 @@ app.delete("/api/custom-presets/:id", (req, res) => {
 
 app.post("/api/presets/apply", (req, res) => {
   const user = getCurrentUser(req);
+  const currentCfg = getConfig(user.id);
+  if (user.role !== "admin" && String(currentCfg.admin_strategy_override || "").trim()) {
+    res.status(403).json({
+      ok: false,
+      error: `Estrategia bloqueada por el Admin global (${currentCfg.admin_strategy_override}).`,
+    });
+    return;
+  }
   const key = String(req.body?.preset_key || "").trim();
   const preset = PRESETS_CFG[key];
   if (!preset) {
@@ -3003,6 +3047,108 @@ app.post("/api/presets/apply", (req, res) => {
   );
   recordAudit(user.id, user.email, "PRESET_APPLY", key, `${preset.label} (${preset.strategy_mode} · ${preset.prob_model}, capital intacto)`, clientIp(req));
   res.json({ ok: true, preset_key: key, label: preset.label, config: sanitizeConfigForClient(getConfig(user.id)) });
+});
+
+app.post("/api/admin/strategy-override", (req, res) => {
+  const admin = requireAdmin(req);
+  const scope = String(req.body?.scope || "user").trim().toLowerCase() === "global" ? "global" : "user";
+  const rawPreset = String(req.body?.preset_key ?? "").trim();
+  const clearOverride = !rawPreset || rawPreset === "clear" || rawPreset === "off" || rawPreset === "none";
+  const reasonNote = String(req.body?.reason || "").trim().slice(0, 180);
+
+  if (!clearOverride && !PRESETS_CFG[rawPreset]) {
+    throw new HttpError(400, `Perfil de estrategia desconocido para override: ${rawPreset}`);
+  }
+
+  let targetUsers: User[];
+  if (scope === "global") {
+    targetUsers = listUsers().filter((u) => Number(u.is_active || 0) === 1);
+  } else {
+    const rawTargetId = req.body?.target_user_id;
+    const targetId =
+      rawTargetId !== undefined && rawTargetId !== null && String(rawTargetId).trim() !== ""
+        ? Math.trunc(Number(rawTargetId))
+        : admin.id;
+    const targetUser = getUserById(targetId);
+    if (!targetUser) {
+      throw new HttpError(404, `Usuario objetivo no encontrado (#${targetId}).`);
+    }
+    targetUsers = [targetUser];
+  }
+
+  const preset = clearOverride ? null : PRESETS_CFG[rawPreset];
+  for (const tu of targetUsers) {
+    const prevCfg = getConfig(tu.id);
+    const prevKey = detectActivePresetKey(prevCfg) || prevCfg.strategy_mode || "custom";
+    const bot = botManager.getBot(tu.id);
+    if (clearOverride) {
+      saveConfig({ admin_strategy_override: "" }, tu.id);
+      bot.recordStrategySwitch({
+        from_key: prevKey,
+        to_key: prevKey,
+        to_label_es: "Control automático liberado",
+        to_label_en: "Auto-switch unlocked",
+        trigger: "admin_override_clear",
+        condition_es: "Override Admin desactivado",
+        condition_en: "Admin override cleared",
+        reason_es: reasonNote || "El Admin liberó el bloqueo manual de estrategia.",
+        reason_en: reasonNote || "Admin released manual strategy lock.",
+        confidence: 100,
+        score_lead: 0,
+      });
+      logEvent("INFO", `Override manual Admin liberado (${scope}). Auto-Perfil disponible nuevamente.`, tu.id);
+    } else {
+      const patch = extractAdaptivePresetPatch(rawPreset);
+      saveConfig(
+        {
+          ...patch,
+          admin_strategy_override: rawPreset,
+          auto_select_profile: 0,
+        },
+        tu.id
+      );
+      COPILOT_CACHE.delete(tu.id);
+      bot.lastAnalysis = null;
+      bot.recordStrategySwitch({
+        from_key: prevKey,
+        to_key: rawPreset,
+        to_label_es: preset!.label,
+        to_label_en: preset!.label_en || preset!.label,
+        trigger: "admin_override",
+        condition_es: scope === "global" ? "Override Admin Global" : "Override Admin Manual",
+        condition_en: scope === "global" ? "Global Admin Override" : "Manual Admin Override",
+        reason_es: reasonNote || `Bloqueado manualmente en "${preset!.label}" por el Admin global.`,
+        reason_en: reasonNote || `Manually locked to "${preset!.label_en || preset!.label}" by global Admin.`,
+        confidence: 100,
+        score_lead: 0,
+      });
+      logEvent(
+        "INFO",
+        `Override Admin (${scope}) fijó estrategia en "${preset!.label}" (SL -${preset!.sl_cents}¢, Auto-Perfil pausado). ${reasonNote}`.trim(),
+        tu.id
+      );
+    }
+  }
+
+  recordAudit(
+    admin.id,
+    admin.email,
+    "ADMIN_STRATEGY_OVERRIDE",
+    clearOverride ? "CLEAR" : rawPreset,
+    `scope=${scope} users=${targetUsers.length}${reasonNote ? ` · ${reasonNote}` : ""}`,
+    clientIp(req)
+  );
+
+  res.json({
+    ok: true,
+    scope,
+    cleared: clearOverride,
+    preset_key: clearOverride ? "" : rawPreset,
+    label: clearOverride ? "" : preset!.label,
+    label_en: clearOverride ? "" : (preset!.label_en || preset!.label),
+    affected_users: targetUsers.length,
+    config: sanitizeConfigForClient(getConfig(targetUsers[0]?.id ?? admin.id)),
+  });
 });
 
 app.post("/api/admin/apply-personal-config", (req, res) => {
@@ -3216,6 +3362,9 @@ app.post("/api/presets/auto-select", async (req, res) => {
   const b = botManager.getBot(user.id);
   const cfg = getConfig(user.id);
   const shouldApply = req.body?.apply !== false;
+  if (shouldApply && user.role !== "admin" && String(cfg.admin_strategy_override || "").trim()) {
+    throw new HttpError(403, `Estrategia bloqueada por el Admin global (${cfg.admin_strategy_override}).`);
+  }
   const liveAnalysis = await getLiveAnalysisSnapshot(user.id, cfg, b);
   const recommendation = buildAutoProfileDecisionFromAnalysis(liveAnalysis, b.lastBalance);
   b.lastAutoProfileDecision = recommendation;
@@ -3469,10 +3618,12 @@ app.get("/api/live", async (req, res) => {
     scale_out_50_enabled: Number(cfg.scale_out_50_enabled ?? 1) ? 1 : 0,
     auto_select_profile: Number(cfg.auto_select_profile || 0),
     admin_adaptive_mode: user.role === "admin" ? Number(cfg.admin_adaptive_mode || 0) : 0,
+    admin_strategy_override: String(cfg.admin_strategy_override || ""),
     admin_demo_worker: user.role === "admin" ? botManager.getAdminDemoShadowStatus(uid) : null,
     active_preset_key: detectActivePresetKey(cfg),
     active_capital_tier: detectActiveCapitalTier(cfg),
     auto_profile_decision: autoProfileDecision,
+    auto_switch_history: b.autoSwitchHistory.slice(0, 15),
     today_spend: getTodaySpend(cfg.mode, uid),
     trades: getRecentTrades(60, uid, cfg.mode),
     logs: getRecentLogs(150, uid),
@@ -3665,8 +3816,8 @@ app.post("/config", (req, res) => {
     : "hold_settlement";
   const strike_shield_enabled = reqFlag("strike_shield_enabled", current.strike_shield_enabled ?? 1);
   const midround_gamma_shield_enabled = reqFlag("midround_gamma_shield_enabled", current.midround_gamma_shield_enabled ?? 1);
-  const midround_min_minutes = reqField("midround_min_minutes", current.midround_min_minutes ?? 5.5);
-  const midround_min_strike_atr = reqField("midround_min_strike_atr", current.midround_min_strike_atr ?? 0.35);
+  const midround_min_minutes = reqField("midround_min_minutes", current.midround_min_minutes ?? 6.0);
+  const midround_min_strike_atr = reqField("midround_min_strike_atr", current.midround_min_strike_atr ?? 0.45);
   const copilot_endgame_only =
     strategy_mode === "copilot_endgame"
       ? 1
@@ -3679,6 +3830,12 @@ app.post("/config", (req, res) => {
       : 0;
   const effective_strategy_mode =
     copilot_endgame_only === 1 && strategy_mode !== "copilot_endgame" ? "copilot_endgame" : strategy_mode;
+  const activeAdminLock = String(current.admin_strategy_override || "").trim();
+  if (user.role !== "admin" && activeAdminLock) {
+    if (effective_strategy_mode !== current.strategy_mode || Number(auto_select_profile || 0) === 1) {
+      throw new HttpError(403, `Estrategia bloqueada por el Admin global (${activeAdminLock}).`);
+    }
+  }
   // Endgame 1:30 stays permanently enabled across ALL configurations
   const auto_endgame_harvest = 1;
   const endgame_size_mult = reqField("endgame_size_mult", current.endgame_size_mult ?? 1.5);
@@ -3689,6 +3846,9 @@ app.post("/config", (req, res) => {
   const max_total_open_positions = reqField("max_total_open_positions", current.max_total_open_positions ?? 6);
 
   if (mode !== "demo" && mode !== "live") throw new HttpError(422, "Modo inválido.");
+  if (mode === "live" && process.env.ALLOW_LIVE_TRADING !== "1") {
+    throw new HttpError(403, "El entorno LIVE (Dinero Real) está bloqueado en el servidor (ALLOW_LIVE_TRADING != 1).");
+  }
   if (side !== "yes" && side !== "no") throw new HttpError(422, "Lado fijo inválido (usa yes o no).");
   const seriesUpper = series_ticker.toUpperCase().trim();
   const enabled_series = normalizeEnabledSeries(b.enabled_series ?? current.enabled_series, seriesUpper);

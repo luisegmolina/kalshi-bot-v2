@@ -917,6 +917,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
       } else if (copEl.value === "1") {
         copEl.value = "0";
       }
+      if (typeof updateSlBoundsHint === "function") updateSlBoundsHint();
     }
 
     function onCopilotEndgameToggleChange() {
@@ -4136,6 +4137,9 @@ window.__stratLabel = window.__stratLabel || function (m) {
         if (j.auto_select_profile !== undefined) {
           STATE.autoSelectProfile = Number(j.auto_select_profile || 0) === 1;
           updateAutoProfileButtonsUi();
+        }
+        if ((j.admin_strategy_override !== undefined || Array.isArray(j.auto_switch_history)) && typeof renderAutoSwitchHistory === "function") {
+          renderAutoSwitchHistory(j.auto_switch_history, j.admin_strategy_override);
         }
         if (j.ws_connected !== undefined) updateWsBadgeUi(j.ws_connected);
         if (j.multi_series_scan !== undefined) {

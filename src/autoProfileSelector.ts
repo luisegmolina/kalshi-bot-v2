@@ -17,11 +17,14 @@ export interface AutoProfileMarketSnapshot {
   dist_atr_ratio?: number | null;
   ai_available?: boolean;
   balance_usd?: number | null;
+  series_ticker?: string | null;
+  is_weekend?: boolean;
 }
 
 export interface ProfileScoreItem {
   key: string;
   label: string;
+  label_en?: string;
   badge: string;
   score: number;
   fit_es: string;
@@ -31,9 +34,12 @@ export interface ProfileScoreItem {
 export interface AutoProfileSelectionResult {
   recommended_key: string;
   label: string;
+  label_en?: string;
   short_label: string;
+  short_label_en?: string;
   badge: string;
   confidence: number;
+  score_lead?: number;
   market_condition_es: string;
   market_condition_en: string;
   reason_es: string;
@@ -123,6 +129,7 @@ export function detectActivePresetKey(cfg: Partial<BotConfig>): string | null {
   if (strat === "smart_15m_automaton") return "automata_15m";
   if (strat === "chop_reversion") return "caza_latigazos";
   if (strat === "endgame_safe") return "endgame_safe";
+  if (strat === "weekend_overreaction") return "reversion_finde";
 
   if (strat === "pro_context") {
     if (maker === 1) return "maker";
@@ -290,8 +297,13 @@ export function selectBestProfileForMarket(
     },
     endgame_safe: {
       score: 36,
-      fit_es: "Especialista en cierre final (27–90s) con colchón ≥2x ATR al strike.",
-      fit_en: "Specialist for final 27–90s settlements with ≥2x ATR strike cushion.",
+      fit_es: "Especialista en cierre final (40–115s) con colchón ≥2.5× ATR al strike en Majors líquidos.",
+      fit_en: "Specialist for final 40–115s settlements with ≥2.5× ATR strike cushion on liquid Majors.",
+    },
+    reversion_finde: {
+      score: 30,
+      fit_es: "Reversión Maker post_only (1.75% fee) en sobre-reacciones BTC/ETH de fin de semana con SL duro -8¢.",
+      fit_en: "Post-only Maker mean-reversion (1.75% fee) on weekend BTC/ETH overreactions with hard -8¢ SL.",
     },
     micro: {
       score: 28,
@@ -300,11 +312,26 @@ export function selectBestProfileForMarket(
     },
   };
 
+  // 0. Weekend BTC/ETH overreaction boost when weekend flag is active
+  const seriesUpper = String(snapshot.series_ticker || "").trim().toUpperCase();
+  const isBtcEth = seriesUpper === "KXBTC15M" || seriesUpper === "KXETH15M";
+  if (snapshot.is_weekend && isBtcEth && (isRange || rsiExtreme || bbExtreme) && !isIlliquidSpread && minutesLeft >= 4.0) {
+    scores.reversion_finde.score += 56;
+    scores.reversion_finde.fit_es = `Fin de semana en ${seriesUpper} con sobre-reacción (RSI ${rsi.toFixed(0)}): Maker Post-Only con SL duro -8¢ y Time-Stop 2m.`;
+    scores.reversion_finde.fit_en = `Weekend ${seriesUpper} overreaction (RSI ${rsi.toFixed(0)}): Post-Only Maker with hard -8¢ SL and 2m Time-Stop.`;
+  }
+
   // 1. Small account safeguard (<$20) & High-Capital ($2,500+) fee/liquidity awareness
   if (balanceUsd !== null && balanceUsd > 0 && balanceUsd < 20) {
-    scores.micro.score += 64;
-    scores.micro.fit_es = `Saldo bajo ($${balanceUsd.toFixed(2)}): protege tu cuenta operando tamaño mínimo controlado con +8¢ EV.`;
-    scores.micro.fit_en = `Small balance ($${balanceUsd.toFixed(2)}): protects equity using controlled minimum sizing with +8¢ EV.`;
+    if (opts.excludeDiscarded) {
+      scores.conservador.score += 64;
+      scores.conservador.fit_es = `Saldo bajo ($${balanceUsd.toFixed(2)}): Defensivo / Preservación protege tu cuenta (0.65× escala, +9¢ EV, SL -14¢).`;
+      scores.conservador.fit_en = `Small balance ($${balanceUsd.toFixed(2)}): Defensive / Preservation protects equity (0.65× scale, +9¢ EV, SL -14¢).`;
+    } else {
+      scores.micro.score += 64;
+      scores.micro.fit_es = `Saldo bajo ($${balanceUsd.toFixed(2)}): protege tu cuenta operando tamaño mínimo controlado con +8¢ EV.`;
+      scores.micro.fit_en = `Small balance ($${balanceUsd.toFixed(2)}): protects equity using controlled minimum sizing with +8¢ EV.`;
+    }
   } else if (balanceUsd !== null && balanceUsd >= 2500 && spread !== null && spread >= 3 && spread <= 7) {
     scores.maker.score += 8;
     scores.maker.fit_es = `Cuenta de alto capital ($${balanceUsd.toLocaleString("en-US", { maximumFractionDigits: 0 })}) con spread ${spread}¢: Limit Maker ahorra 75% en comisiones USD y evita barrer el libro.`;
@@ -429,14 +456,19 @@ export function selectBestProfileForMarket(
     scores.ai_hibrido.score -= 28;
   }
 
-  // Rank candidates (optionally excluding empirically negative-EV / discarded presets in live Auto-Profile mode)
+  // Rank candidates (in production excludeDiscarded mode, only evaluate the 6 canonical active profiles)
   const rankedAll: ProfileScoreItem[] = Object.entries(scores)
-    .filter(([key]) => !opts.excludeDiscarded || PRESETS_CFG[key]?.recommendation_status !== "discarded")
+    .filter(([key]) => {
+      if (!opts.excludeDiscarded) return true;
+      const def = PRESETS_CFG[key];
+      return def?.recommendation_status !== "discarded" && !def?.hidden_from_catalog;
+    })
     .map(([key, info]) => {
       const def: PresetDefinition | undefined = PRESETS_CFG[key];
       return {
         key,
         label: def?.label || key,
+        label_en: def?.label_en || def?.label || key,
         badge: def?.badge || "",
         score: Math.round(clamp(info.score, 10, 100)),
         fit_es: info.fit_es,
@@ -444,14 +476,16 @@ export function selectBestProfileForMarket(
       };
     })
     .sort((a, b) => b.score - a.score);
+  const fallbackKey = opts.excludeDiscarded ? "conservador" : "equilibrado";
   const ranked = rankedAll.length > 0 ? rankedAll : [
     {
-      key: "equilibrado",
-      label: PRESETS_CFG.equilibrado.label,
-      badge: PRESETS_CFG.equilibrado.badge,
+      key: fallbackKey,
+      label: PRESETS_CFG[fallbackKey].label,
+      label_en: PRESETS_CFG[fallbackKey].label_en || PRESETS_CFG[fallbackKey].label,
+      badge: PRESETS_CFG[fallbackKey].badge,
       score: 60,
-      fit_es: scores.equilibrado.fit_es,
-      fit_en: scores.equilibrado.fit_en,
+      fit_es: scores[fallbackKey].fit_es,
+      fit_en: scores[fallbackKey].fit_en,
     },
   ];
 
@@ -464,9 +498,12 @@ export function selectBestProfileForMarket(
   return {
     recommended_key: best.key,
     label: bestDef?.label || best.label,
+    label_en: bestDef?.label_en || bestDef?.label || best.label,
     short_label: bestDef?.short_label || best.label,
+    short_label_en: bestDef?.short_label_en || bestDef?.short_label || best.label,
     badge: bestDef?.badge || best.badge,
     confidence,
+    score_lead: gap,
     market_condition_es: condEs,
     market_condition_en: condEn,
     reason_es: best.fit_es,

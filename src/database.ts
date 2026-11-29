@@ -78,6 +78,7 @@ export interface BotConfig {
   ntfy_topic: string;
   auto_select_profile: number;
   admin_adaptive_mode: number;
+  admin_strategy_override?: string;
   multi_series_scan: number;
   enabled_series: string[];
   max_total_open_positions: number;
@@ -301,6 +302,7 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   ntfy_topic: "",
   auto_select_profile: 0,
   admin_adaptive_mode: 0,
+  admin_strategy_override: "",
   multi_series_scan: 0,
   enabled_series: [...DEFAULT_ENABLED_15M_SERIES],
   max_total_open_positions: 6,
