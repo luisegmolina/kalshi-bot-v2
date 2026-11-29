@@ -2104,7 +2104,7 @@ export async function analyzeMarket(params: {
     chg_3m_pct: roundTo(chg3m, 2),
     chg_15m_pct: roundTo(chg15m, 2),
     decision,
-    target_price: target_price ? roundTo(target_price, pDec) : null,
+    target_price: target_price != null && Number.isFinite(target_price) && target_price > 0 ? target_price : null,
     reason: `${reason}${srcTag}`,
     minutes_left: roundTo(Math.max(0, Number(minutes_left || 0)), 2),
     yes_ask,

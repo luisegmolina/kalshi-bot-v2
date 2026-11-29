@@ -72,7 +72,7 @@ export const KALSHI_15M_CATALOG: ReadonlyArray<Kalshi15mSeriesInfo> = [
     category: "crypto",
     categoryLabelEs: "Cripto 24/7",
     categoryLabelEn: "Crypto 24/7",
-    priceDecimals: 3,
+    priceDecimals: 4,
     atrScale: 1.0,
     maxBasisPct: 0.03,
     coinbasePair: "SOL-USD",

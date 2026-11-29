@@ -138,7 +138,12 @@ import {
   normalizeEnabledSeries,
   VALID_15M_SERIES_SET,
 } from "./src/kalshiSeries.js";
-import { extractTargetPrice, marketYesIsAbove } from "./src/botEngine.js";
+import {
+  extractStrikeDecimals,
+  extractTargetPrice,
+  marketYesIsAbove,
+  resolveAuthoritativeMarketTarget,
+} from "./src/botEngine.js";
 import {
   centsToUsdExact,
   parseConfigNumericField,
@@ -5121,6 +5126,7 @@ async function fetchPublicKalshiSnapshot(series: string): Promise<{
   mkt: any | null;
   ticker: string | null;
   target_price: number | null;
+  target_decimals: number;
   yes_is_above: boolean | null;
   close_time: string | null;
   yes_bid: number | null;
@@ -5135,7 +5141,7 @@ async function fetchPublicKalshiSnapshot(series: string): Promise<{
   const sUp = series.trim().toUpperCase();
   const nowSec = Date.now() / 1000;
   const cached = PUBLIC_KALSHI_CACHE.get(sUp);
-  if (cached && nowSec - cached.ts < 1.5) return cached.data;
+  if (cached && nowSec - cached.ts < (cached.data.target_price != null ? 1.5 : 0.8)) return cached.data;
   const pendingPub = PUBLIC_KALSHI_INFLIGHT.get(sUp);
   if (pendingPub) return pendingPub;
 
@@ -5196,10 +5202,12 @@ async function fetchPublicKalshiSnapshot(series: string): Promise<{
       setBoundedServerMap(PAST_CACHE, pastKey, { ts: nowSec, data: past_results }, 80);
     }
 
+    const target_decimals = extractStrikeDecimals(mkt, target_price, getKalshi15mSeriesInfo(sUp).priceDecimals);
     const snap = {
       mkt,
       ticker,
       target_price,
+      target_decimals,
       yes_is_above,
       close_time,
       yes_bid,
@@ -5258,6 +5266,7 @@ app.get("/api/copilot/state", async (req, res) => {
         asset: assetLbl,
         ticker: pub.ticker,
         target_price: pub.target_price,
+        target_decimals: pub.target_decimals,
         yes_is_above: pub.yes_is_above,
         close_time: pub.close_time,
         yes_bid: pub.yes_bid,
@@ -5436,6 +5445,7 @@ app.get("/api/copilot/state", async (req, res) => {
       setBoundedServerMap(PAST_CACHE, pastKey, { ts: now, data: pastResults }, 80);
     }
 
+    const targetDecimals = extractStrikeDecimals(mkt, targetPrice, getKalshi15mSeriesInfo(sUp).priceDecimals);
     const payload = {
       ok: true,
       has_keys: true,
@@ -5444,6 +5454,7 @@ app.get("/api/copilot/state", async (req, res) => {
       ticker,
       asset: assetLbl,
       target_price: targetPrice,
+      target_decimals: targetDecimals,
       yes_is_above: yesIsAbove,
       close_time: closeTime,
       past_results: pastResults,
@@ -6301,11 +6312,41 @@ app.get("/api/candles", async (req, res) => {
   try {
     const sInfo = getKalshi15mSeriesInfo(series);
     const asset = sInfo.asset;
-    const priceDecimals = sInfo.priceDecimals;
-    const [[, candles], [compositeSpot, sourcesCount]] = await Promise.all([
+    const baseDecimals = sInfo.priceDecimals;
+    const nowMs = Date.now();
+    const botCachedEntry = botInst.getCachedActiveMarketEntry(series);
+    const copCached = COPILOT_CACHE.get(user.id)?.data || null;
+    const warmResolved = resolveAuthoritativeMarketTarget({
+      series,
+      fallbackDecimals: baseDecimals,
+      nowMs,
+      botCachedEntry,
+      copilotSnapshot: copCached,
+    });
+    const needKalshiMarketFetch = warmResolved.target_source !== "kalshi_live";
+
+    const [[, candles], [compositeSpot, sourcesCount], liveKalshiFetch] = await Promise.all([
       fetchCandles1m(series, limit),
       fetchCompositeSpotForSeries(series),
+      needKalshiMarketFetch
+        ? (async () => {
+            let fetchedMarket: any | null = null;
+            let publicSnapshot: Awaited<ReturnType<typeof fetchPublicKalshiSnapshot>> | null = null;
+            if (hasApiKeys(cfg)) {
+              try {
+                fetchedMarket = await botInst.getActiveMarketFast(botInst.getClient(cfg), series, false);
+              } catch {}
+            }
+            if (!fetchedMarket || extractTargetPrice(fetchedMarket) == null) {
+              try {
+                publicSnapshot = await fetchPublicKalshiSnapshot(series);
+              } catch {}
+            }
+            return { fetchedMarket, publicSnapshot };
+          })()
+        : Promise.resolve({ fetchedMarket: null, publicSnapshot: null }),
     ]);
+
     if (compositeSpot && compositeSpot > 0 && candles.length > 0) {
       const last = candles[candles.length - 1];
       last.close = compositeSpot;
@@ -6313,6 +6354,19 @@ app.get("/api/candles", async (req, res) => {
       last.low = Math.min(last.low, compositeSpot);
     }
 
+    const authoritative = needKalshiMarketFetch
+      ? resolveAuthoritativeMarketTarget({
+          series,
+          fallbackDecimals: baseDecimals,
+          nowMs: Date.now(),
+          fetchedMarket: liveKalshiFetch.fetchedMarket,
+          publicSnapshot: liveKalshiFetch.publicSnapshot,
+          botCachedEntry: botInst.getCachedActiveMarketEntry(series),
+          copilotSnapshot: COPILOT_CACHE.get(user.id)?.data || null,
+        })
+      : warmResolved;
+
+    const priceDecimals = Math.max(baseDecimals, authoritative.target_decimals);
     const closes = candles.map((c) => c.close);
     const ema5Arr = emaSeries(closes, 5);
     const ema15Arr = emaSeries(closes, 15);
@@ -6320,20 +6374,14 @@ app.get("/api/candles", async (req, res) => {
     const rsiArr = rsiSeries(closes, 14);
     const spot = compositeSpot && compositeSpot > 0 ? compositeSpot : closes[closes.length - 1];
 
-    const lastAn = botInst.lastAnalysis;
-    const lastMd = botInst.lastMarketData || {};
-    const ticker = lastMd.ticker && String(lastMd.ticker).toUpperCase().startsWith(series) ? String(lastMd.ticker) : `${series}-PREVIEW`;
+    const ticker = authoritative.ticker || `${series}-PREVIEW`;
+    const closeMs = authoritative.close_time ? Date.parse(authoritative.close_time) : NaN;
     const minutesLeft =
-      lastMd.ticker && String(lastMd.ticker).toUpperCase().startsWith(series) && lastMd.minutes_left != null
-        ? Number(lastMd.minutes_left)
+      Number.isFinite(closeMs) && closeMs > Date.now()
+        ? Math.max(0.05, (closeMs - Date.now()) / 60_000)
         : Math.max(0.5, 15 - ((new Date().getMinutes() % 15) + new Date().getSeconds() / 60));
-    let targetPrice =
-      lastAn && lastAn.asset === asset && lastAn.target_price ? Number(lastAn.target_price) : null;
-    if (!targetPrice && candles.length > 0) {
-      const blockStartSec = Math.floor(Date.now() / 1000 / 900) * 900;
-      const blockCandle = candles.find((c) => Number(c.ts || 0) >= blockStartSec) || candles[Math.max(0, candles.length - 15)];
-      if (blockCandle?.open) targetPrice = Number(blockCandle.open);
-    }
+    // Always use Kalshi's exact official floor_strike — NEVER fabricate a mismatched strike from Coinbase/Binance candle open.
+    const targetPrice = authoritative.target_price;
 
     const firstTs = candles[0]?.ts || 0;
     const seenMarkerKeys = new Set<string>();
@@ -6366,6 +6414,10 @@ app.get("/api/candles", async (req, res) => {
       label: sInfo.label,
       category: sInfo.category,
       price_decimals: priceDecimals,
+      target_decimals: authoritative.target_decimals,
+      target_source: authoritative.target_source,
+      yes_is_above: authoritative.yes_is_above,
+      close_time: authoritative.close_time,
       spot,
       sources_count: sourcesCount,
       ticker,

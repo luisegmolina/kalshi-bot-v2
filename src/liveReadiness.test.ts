@@ -3,7 +3,12 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { KalshiClient, inferTargetShardForTicker } from "./kalshiClient.js";
 import { KalshiWsStream } from "./kalshiWs.js";
-import { TradingBot } from "./botEngine.js";
+import {
+  TradingBot,
+  extractStrikeDecimals,
+  extractTargetPrice,
+  resolveAuthoritativeMarketTarget,
+} from "./botEngine.js";
 import {
   initDb,
   saveConfig,
@@ -311,3 +316,109 @@ test("TradingBot.pruneStaleTickerMaps bounds knownTpOrders and weekend maps over
   assert.equal((bot as any).weekendSlBreachedSinceMs.size, 0);
   assert.equal((bot as any).weekendPendingPartialExit.size, 0);
 });
+
+test("resolveAuthoritativeMarketTarget & extractStrikeDecimals match exact Kalshi floor_strike and reject stale/cross-series data", () => {
+  const nowMs = Date.UTC(2026, 10, 29, 7, 20, 0);
+  const futureClose = new Date(nowMs + 10 * 60_000).toISOString();
+  const expiredClose = new Date(nowMs - 5_000).toISOString();
+
+  // Exact 4-decimal SOL strike preservation via custom_strike.round_digits + floor_strike
+  const solMkt = {
+    ticker: "KXSOL15M-26NOV290230-30",
+    close_time: futureClose,
+    floor_strike: 70.7213,
+    strike_type: "greater_or_equal",
+    custom_strike: { round_digits: "4" },
+    yes_sub_title: "Target Price: $70.7213",
+  };
+  assert.equal(extractStrikeDecimals(solMkt, 70.7213, 2), 4);
+  const solRes = resolveAuthoritativeMarketTarget({
+    series: "KXSOL15M",
+    fallbackDecimals: 2,
+    nowMs,
+    fetchedMarket: solMkt,
+  });
+  assert.equal(solRes.target_source, "kalshi_live");
+  assert.equal(solRes.target_price, 70.7213);
+  assert.equal(solRes.target_decimals, 4);
+  assert.equal(solRes.yes_is_above, true);
+
+  // Expired market or mismatched series must NEVER be accepted as BTC's strike
+  const staleRes = resolveAuthoritativeMarketTarget({
+    series: "KXBTC15M",
+    fallbackDecimals: 2,
+    nowMs,
+    botCachedEntry: {
+      market: { ticker: "KXBTC15M-OLD", close_time: expiredClose, floor_strike: 58000.12 },
+      closeMs: Date.parse(expiredClose),
+    },
+    copilotSnapshot: {
+      series: "KXETH15M",
+      ticker: "KXETH15M-26NOV290230-30",
+      target_price: 1648.36,
+      close_time: futureClose,
+    },
+  });
+  assert.equal(staleRes.target_source, "none");
+  assert.equal(staleRes.target_price, null);
+
+  // Market open with TBD floor_strike must report kalshi_tbd (null target_price), never invent a fake price
+  const tbdRes = resolveAuthoritativeMarketTarget({
+    series: "KXBTC15M",
+    fallbackDecimals: 2,
+    nowMs,
+    fetchedMarket: {
+      ticker: "KXBTC15M-26NOV290245-45",
+      close_time: futureClose,
+      floor_strike: null,
+      yes_sub_title: "Target price: TBD",
+    },
+  });
+  assert.equal(tbdRes.target_source, "kalshi_tbd");
+  assert.equal(tbdRes.target_price, null);
+  assert.equal(tbdRes.ticker, "KXBTC15M-26NOV290245-45");
+
+  // Placeholder floor_strike: 0 falls back cleanly to yes_sub_title
+  assert.equal(
+    extractTargetPrice({ floor_strike: 0, yes_sub_title: "Target Price: $59,455.37" }),
+    59455.37
+  );
+});
+
+test("getActiveMarketFast uses short 1.5s TTL when Kalshi floor_strike is initially TBD at rollover", async () => {
+  initDb();
+  const bot = new TradingBot(9106);
+  const closeIso = new Date(Date.now() + 14 * 60_000).toISOString();
+  let calls = 0;
+  const fakeClient: any = {
+    getOpenMarkets: async (series: string) => {
+      calls++;
+      if (calls === 1) {
+        return [{ ticker: `${series}-26NOV290245-45`, close_time: closeIso, floor_strike: null, yes_sub_title: "Target price: TBD" }];
+      }
+      return [{ ticker: `${series}-26NOV290245-45`, close_time: closeIso, floor_strike: 59455.37, yes_sub_title: "Target Price: $59,455.37" }];
+    },
+  };
+
+  const first = await bot.getActiveMarketFast(fakeClient, "KXBTC15M");
+  assert.equal(calls, 1);
+  assert.equal(extractTargetPrice(first), null);
+
+  // Simulate 1.6s elapsed since TBD fetch: must refresh and pick up official floor_strike (NOT stay cached for 30s!)
+  const entry = bot.getCachedActiveMarketEntry("KXBTC15M");
+  assert.ok(entry);
+  entry.ts -= 1_600;
+
+  const second = await bot.getActiveMarketFast(fakeClient, "KXBTC15M");
+  assert.equal(calls, 2);
+  assert.equal(extractTargetPrice(second), 59455.37);
+
+  // Once floor_strike is present, subsequent call within 20s must hit cache (0 extra HTTP calls)
+  const entry2 = bot.getCachedActiveMarketEntry("KXBTC15M");
+  assert.ok(entry2);
+  entry2.ts -= 5_000;
+  const third = await bot.getActiveMarketFast(fakeClient, "KXBTC15M");
+  assert.equal(calls, 2);
+  assert.equal(extractTargetPrice(third), 59455.37);
+});
+

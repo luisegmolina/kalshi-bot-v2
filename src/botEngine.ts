@@ -211,21 +211,179 @@ export function extractTargetPrice(market: any): number | null {
     const val = market?.[key];
     if (val !== undefined && val !== null && String(val).trim() !== "") {
       const n = Number(val);
-      if (Number.isFinite(n)) return n;
+      if (Number.isFinite(n) && n > 0) return n;
     }
   }
   const text = `${market?.title || ""} ${market?.subtitle || ""} ${market?.yes_sub_title || ""}`;
   const mTarget = text.match(/Target\s+(?:price|yield|level|rate)\s*:\s*\$?([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?)/i);
   if (mTarget) {
     const n = Number(mTarget[1].replace(/,/g, ""));
-    if (Number.isFinite(n)) return n;
+    if (Number.isFinite(n) && n > 0) return n;
   }
   const m = text.match(/\$([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]+)?)/);
   if (m) {
     const n = Number(m[1].replace(/,/g, ""));
-    if (Number.isFinite(n)) return n;
+    if (Number.isFinite(n) && n > 0) return n;
   }
   return null;
+}
+
+export function extractStrikeDecimals(market: any, targetPrice: number | null, fallbackDecimals = 2): number {
+  let dec = Math.max(0, Math.min(6, Math.trunc(Number(fallbackDecimals) || 0)));
+  const rawRound = market?.custom_strike?.round_digits;
+  if (rawRound !== undefined && rawRound !== null && String(rawRound).trim() !== "") {
+    const rd = Number(rawRound);
+    if (Number.isInteger(rd) && rd >= 0 && rd <= 6) {
+      dec = Math.max(dec, rd);
+    }
+  }
+  if (targetPrice != null && Number.isFinite(targetPrice) && targetPrice > 0) {
+    const s = String(targetPrice);
+    const dot = s.indexOf(".");
+    if (dot >= 0 && !s.includes("e") && !s.includes("E")) {
+      dec = Math.max(dec, Math.min(6, s.length - dot - 1));
+    }
+  }
+  return dec;
+}
+
+export interface AuthoritativeMarketTarget {
+  ticker: string | null;
+  target_price: number | null;
+  yes_is_above: boolean | null;
+  close_time: string | null;
+  target_decimals: number;
+  target_source: "kalshi_live" | "kalshi_tbd" | "none";
+}
+
+export function resolveAuthoritativeMarketTarget(params: {
+  series: string;
+  fallbackDecimals: number;
+  nowMs?: number;
+  botCachedEntry?: { market: any | null; closeMs: number } | null;
+  copilotSnapshot?: {
+    series?: string | null;
+    ticker?: string | null;
+    target_price?: number | null;
+    yes_is_above?: boolean | null;
+    close_time?: string | null;
+    target_decimals?: number | null;
+  } | null;
+  fetchedMarket?: any | null;
+  publicSnapshot?: {
+    mkt?: any | null;
+    ticker?: string | null;
+    target_price?: number | null;
+    yes_is_above?: boolean | null;
+    close_time?: string | null;
+    target_decimals?: number | null;
+  } | null;
+}): AuthoritativeMarketTarget {
+  const sUp = String(params.series || "").trim().toUpperCase();
+  const nowMs = params.nowMs ?? Date.now();
+  const baseDec = Math.max(0, Math.min(6, Math.trunc(Number(params.fallbackDecimals) || 2)));
+
+  const fromMarketObj = (mkt: any): AuthoritativeMarketTarget | null => {
+    if (!mkt || !mkt.ticker) return null;
+    const tk = String(mkt.ticker).trim();
+    if (sUp && !tk.toUpperCase().startsWith(sUp)) return null;
+    const closeIso = mkt.close_time || mkt.expiration_time || null;
+    const closeMs = parseIsoMs(closeIso);
+    if (!closeMs || closeMs <= nowMs + 1_000) return null;
+    const tp = extractTargetPrice(mkt);
+    return {
+      ticker: tk,
+      target_price: tp,
+      yes_is_above: marketYesIsAbove(mkt),
+      close_time: new Date(closeMs).toISOString(),
+      target_decimals: extractStrikeDecimals(mkt, tp, baseDec),
+      target_source: tp != null ? "kalshi_live" : "kalshi_tbd",
+    };
+  };
+
+  let bestTbd: AuthoritativeMarketTarget | null = null;
+  const consider = (cand: AuthoritativeMarketTarget | null): AuthoritativeMarketTarget | null => {
+    if (!cand) return null;
+    if (cand.target_price != null && cand.target_price > 0) return cand;
+    if (!bestTbd && cand.ticker) bestTbd = cand;
+    return null;
+  };
+
+  // 1. Freshly fetched market from Kalshi takes highest priority
+  const fromFetched = consider(fromMarketObj(params.fetchedMarket));
+  if (fromFetched) return fromFetched;
+
+  // 2. Public Kalshi snapshot for this exact series
+  if (params.publicSnapshot) {
+    const pubFromMkt = consider(fromMarketObj(params.publicSnapshot.mkt));
+    if (pubFromMkt) return pubFromMkt;
+    const pubCloseMs = parseIsoMs(params.publicSnapshot.close_time);
+    const pubTk = params.publicSnapshot.ticker ? String(params.publicSnapshot.ticker).trim() : null;
+    if (pubTk && (!sUp || pubTk.toUpperCase().startsWith(sUp)) && pubCloseMs && pubCloseMs > nowMs + 1_000) {
+      const pubTp =
+        params.publicSnapshot.target_price != null && Number(params.publicSnapshot.target_price) > 0
+          ? Number(params.publicSnapshot.target_price)
+          : null;
+      const pubCand: AuthoritativeMarketTarget = {
+        ticker: pubTk,
+        target_price: pubTp,
+        yes_is_above: params.publicSnapshot.yes_is_above ?? null,
+        close_time: new Date(pubCloseMs).toISOString(),
+        target_decimals: extractStrikeDecimals(
+          params.publicSnapshot.mkt,
+          pubTp,
+          Math.max(baseDec, Number(params.publicSnapshot.target_decimals || 0))
+        ),
+        target_source: pubTp != null ? "kalshi_live" : "kalshi_tbd",
+      };
+      const picked = consider(pubCand);
+      if (picked) return picked;
+    }
+  }
+
+  // 3. Bot's in-memory active market cache for this exact series (0ms, zero extra HTTP calls)
+  if (params.botCachedEntry?.market && params.botCachedEntry.closeMs > nowMs + 1_000) {
+    const fromBotCache = consider(fromMarketObj(params.botCachedEntry.market));
+    if (fromBotCache) return fromBotCache;
+  }
+
+  // 4. Copilot cached snapshot if matching this exact series and still open
+  if (params.copilotSnapshot) {
+    const copSeries = String(params.copilotSnapshot.series || "").trim().toUpperCase();
+    const copTk = params.copilotSnapshot.ticker ? String(params.copilotSnapshot.ticker).trim() : null;
+    const copCloseMs = parseIsoMs(params.copilotSnapshot.close_time);
+    if (copSeries === sUp && copTk && copCloseMs && copCloseMs > nowMs + 1_000) {
+      const copTp =
+        params.copilotSnapshot.target_price != null && Number(params.copilotSnapshot.target_price) > 0
+          ? Number(params.copilotSnapshot.target_price)
+          : null;
+      const copCand: AuthoritativeMarketTarget = {
+        ticker: copTk,
+        target_price: copTp,
+        yes_is_above: params.copilotSnapshot.yes_is_above ?? null,
+        close_time: new Date(copCloseMs).toISOString(),
+        target_decimals: extractStrikeDecimals(
+          null,
+          copTp,
+          Math.max(baseDec, Number(params.copilotSnapshot.target_decimals || 0))
+        ),
+        target_source: copTp != null ? "kalshi_live" : "kalshi_tbd",
+      };
+      const picked = consider(copCand);
+      if (picked) return picked;
+    }
+  }
+
+  if (bestTbd) return bestTbd;
+
+  return {
+    ticker: null,
+    target_price: null,
+    yes_is_above: null,
+    close_time: null,
+    target_decimals: baseDec,
+    target_source: "none",
+  };
 }
 
 export function marketYesIsAbove(market: any): boolean | null {
@@ -1191,6 +1349,11 @@ export class TradingBot {
     return { filled: filledM, exitCents, pnlUsd: pnlM };
   }
 
+  getCachedActiveMarketEntry(series: string): { ts: number; market: any; closeMs: number } | null {
+    const sUp = String(series || "").trim().toUpperCase();
+    return sUp ? (this.activeMarketsBySeries.get(sUp) || null) : null;
+  }
+
   async getActiveMarketFast(client: KalshiClient, series: string, force = false): Promise<any | null> {
     const sUp = String(series || "KXBTC15M").trim().toUpperCase();
     const nowMs = Date.now();
@@ -1208,8 +1371,12 @@ export class TradingBot {
         return null;
       }
       // Active 15m round market ticker stays constant until close; hold cache down to 2s before close
-      // (prevents 30-series HTTP 429 burst at :59:45..:00:00 while still flipping promptly at rollover)
-      if (cachedEntry.market !== null && nowMs - cachedEntry.ts < activeTtlMs && cachedEntry.closeMs > nowMs + 2_000) {
+      // (prevents 30-series HTTP 429 burst at :59:45..:00:00 while still flipping promptly at rollover).
+      // If Kalshi hasn't published floor_strike yet ("Target price: TBD" in the first ~1s after rollover),
+      // use a short 1.5s TTL so we lock onto the official Kalshi target immediately instead of caching TBD for 35s.
+      const hasStrike = cachedEntry.market !== null && extractTargetPrice(cachedEntry.market) !== null;
+      const effectiveTtlMs = hasStrike ? activeTtlMs : 1_500;
+      if (cachedEntry.market !== null && nowMs - cachedEntry.ts < effectiveTtlMs && cachedEntry.closeMs > nowMs + 2_000) {
         return cachedEntry.market;
       }
     }

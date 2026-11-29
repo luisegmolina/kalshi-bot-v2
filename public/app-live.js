@@ -1934,7 +1934,99 @@ window.__stratLabel = window.__stratLabel || function (m) {
       applyChartPrefs();
     }
 
+    function countPriceDecimals(val) {
+      if (val == null || !Number.isFinite(Number(val))) return 0;
+      const s = String(Number(val));
+      if (s.includes("e") || s.includes("E")) return 0;
+      const dot = s.indexOf(".");
+      return dot >= 0 ? Math.min(6, s.length - dot - 1) : 0;
+    }
+
+    function applyAuthoritativeStrike(targetPrice, opts = {}) {
+      const targetSeries = String(opts.series || STATE.series || "").trim().toUpperCase();
+      const activeSeries = String(STATE.series || "").trim().toUpperCase();
+      if (targetSeries && activeSeries && targetSeries !== activeSeries) return;
+
+      const sInfo = (Array.isArray(KALSHI_15M_CATALOG) ? KALSHI_15M_CATALOG : []).find((x) => x.ticker === activeSeries) || {};
+      const cat = String(opts.category || sInfo.category || "crypto");
+      const rawNum = targetPrice != null && String(targetPrice).trim() !== "" ? Number(targetPrice) : NaN;
+      const hasValid = Number.isFinite(rawNum) && rawNum > 0;
+      const dec = Math.max(
+        Number(opts.decimals ?? STATE.chartDecimals ?? sInfo.priceDecimals ?? 2) || 0,
+        hasValid ? countPriceDecimals(rawNum) : 0
+      );
+
+      if (hasValid && dec > (STATE.chartDecimals || 0)) {
+        STATE.chartDecimals = dec;
+        if (candleSeries) {
+          const minMove = Number(Math.pow(10, -dec).toFixed(dec));
+          const pf = { priceFormat: { type: "price", precision: dec, minMove } };
+          try { candleSeries.applyOptions(pf); } catch {}
+          try { ema5Series?.applyOptions(pf); } catch {}
+          try { ema15Series?.applyOptions(pf); } catch {}
+          try { vwapSeries?.applyOptions(pf); } catch {}
+        }
+      }
+
+      const fmtVal = (val) => {
+        const formatted = Number(val).toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec });
+        if (cat === "rates") return formatted + "%";
+        if (cat === "forex" || cat === "indices") return formatted;
+        return "$" + formatted;
+      };
+
+      const hdrEl = document.getElementById("hdrStrike");
+      if (!hasValid) {
+        STATE.chartStrike = null;
+        STATE.chartStrikeLinePrice = null;
+        if (hdrEl) hdrEl.textContent = opts.isTbd ? "TBD" : "--";
+        try { syncStickySpotStrikeDelta(0, 0, true); } catch {}
+        if (strikeLine && candleSeries) {
+          try { candleSeries.removePriceLine(strikeLine); } catch {}
+          strikeLine = null;
+        }
+        return;
+      }
+
+      const prevStrike = STATE.chartStrike;
+      STATE.chartStrike = rawNum;
+      if (hdrEl) hdrEl.textContent = fmtVal(rawNum);
+      const spotRef =
+        opts.spot != null && Number(opts.spot) > 0
+          ? Number(opts.spot)
+          : STATE.chartRows?.length
+          ? Number(STATE.chartRows[STATE.chartRows.length - 1].close || 0)
+          : 0;
+      const yesAbove = opts.yesIsAbove !== undefined && opts.yesIsAbove !== null
+        ? Boolean(opts.yesIsAbove)
+        : (STATE.copilot?.yes_is_above ?? true);
+      if (spotRef > 0) {
+        try { syncStickySpotStrikeDelta(spotRef, rawNum, yesAbove); } catch {}
+      }
+
+      if (candleSeries && (opts.forceLine || !strikeLine || STATE.chartStrikeLinePrice !== rawNum)) {
+        if (strikeLine) {
+          try { candleSeries.removePriceLine(strikeLine); } catch {}
+          strikeLine = null;
+        }
+        strikeLine = candleSeries.createPriceLine({
+          price: rawNum,
+          color: "#10B981",
+          lineWidth: 1,
+          lineStyle: 2,
+          axisLabelVisible: true,
+          title: "Target",
+        });
+        STATE.chartStrikeLinePrice = rawNum;
+      }
+
+      if (prevStrike !== rawNum && !STATE.chartHover && STATE.chartRows?.length) {
+        renderChartLegend(STATE.chartRows[STATE.chartRows.length - 1]);
+      }
+    }
+
     async function loadChart(limit = 120) {
+      const reqSeries = String(STATE.series || "KXBTC15M").trim().toUpperCase();
       const limitChanged = STATE.chartLimit !== limit;
       STATE.chartLimit = limit;
       document.querySelectorAll(".chart-lim-btn").forEach((b) => {
@@ -1943,11 +2035,16 @@ window.__stratLabel = window.__stratLabel || function (m) {
           (active ? "text-sky-300 bg-sky-500/15 border-sky-500/35" : "text-slate-400 hover:text-white bg-white/[0.04] border-transparent");
       });
       try {
-        const r = await fetch(`/api/candles?series=${encodeURIComponent(STATE.series)}&limit=${limit}`);
+        const r = await fetch(`/api/candles?series=${encodeURIComponent(reqSeries)}&limit=${limit}`, { cache: "no-store" });
         const j = await r.json();
         markNetPollSuccess();
+        if (String(STATE.series || "").trim().toUpperCase() !== reqSeries) return;
         if (!j.ok || !Array.isArray(j.candles) || !j.candles.length) return;
-        const decimals = j.price_decimals != null ? Number(j.price_decimals) : (j.spot < 10 ? 4 : 2);
+        const decimals = Math.max(
+          j.price_decimals != null ? Number(j.price_decimals) : (j.spot < 10 ? 4 : 2),
+          j.target_decimals != null ? Number(j.target_decimals) : 0,
+          j.target_price != null ? countPriceDecimals(j.target_price) : 0
+        );
         STATE.chartDecimals = decimals;
         const cat = String(j.category || "crypto");
         const fmtAssetPx = (val) => {
@@ -1959,11 +2056,6 @@ window.__stratLabel = window.__stratLabel || function (m) {
         document.getElementById("chartAssetLabel").textContent = `${j.label || j.asset} · ${j.series} · 1m`;
         document.getElementById("hdrSpot").textContent = fmtAssetPx(j.spot);
         STATE.chartFmt = fmtAssetPx;
-        STATE.chartStrike = j.target_price ? Number(j.target_price) : null;
-        if (j.target_price) {
-          document.getElementById("hdrStrike").textContent = fmtAssetPx(j.target_price);
-          syncStickySpotStrikeDelta(j.spot, j.target_price, STATE.copilot?.yes_is_above ?? true);
-        }
         const lastC = j.candles[j.candles.length - 1];
         const rsiNow = Number(lastC.rsi);
         const rsiTag = rsiNow >= 70 ? tr(" · sobrecompra", " · overbought") : rsiNow <= 30 ? tr(" · sobreventa", " · oversold") : "";
@@ -1987,22 +2079,24 @@ window.__stratLabel = window.__stratLabel || function (m) {
 
         STATE.chartRows = j.candles;
         STATE.chartRowByTime = new Map(j.candles.map((c) => [c.time, c]));
-        renderChartLegend(lastC);
 
-        if (strikeLine) {
-          try { candleSeries.removePriceLine(strikeLine); } catch {}
-          strikeLine = null;
-        }
-        if (j.target_price) {
-          strikeLine = candleSeries.createPriceLine({
-            price: Number(j.target_price),
-            color: "#10B981",
-            lineWidth: 1,
-            lineStyle: 2,
-            axisLabelVisible: true,
-            title: "Strike",
-          });
-        }
+        const copMatches = String(STATE.copilot?.series || "").trim().toUpperCase() === reqSeries;
+        const resolvedStrike =
+          j.target_price != null && Number(j.target_price) > 0
+            ? Number(j.target_price)
+            : (copMatches && STATE.copilot?.target_price != null && Number(STATE.copilot.target_price) > 0
+                ? Number(STATE.copilot.target_price)
+                : null);
+        applyAuthoritativeStrike(resolvedStrike, {
+          series: reqSeries,
+          category: cat,
+          decimals,
+          spot: j.spot,
+          yesIsAbove: j.yes_is_above ?? (copMatches ? STATE.copilot?.yes_is_above : null) ?? true,
+          isTbd: j.target_source === "kalshi_tbd",
+          forceLine: true,
+        });
+        renderChartLegend(lastC);
         const markersList = Array.isArray(j.markers)
           ? j.markers
               .slice()
@@ -3401,6 +3495,15 @@ window.__stratLabel = window.__stratLabel || function (m) {
         if (j.ticker) document.getElementById("hdrTicker").textContent = j.ticker;
         if (j.balance != null) document.getElementById("hdrBalance").textContent = "$" + Number(j.balance).toFixed(2);
         if (j.kalshi_latency_ms != null) document.getElementById("hdrLatency").textContent = j.kalshi_latency_ms + " ms";
+        // Immediately sync Kalshi's authoritative floor_strike to header + TradingView chart Target line (instant 15m rollover sync)
+        if (String(j.series || "").trim().toUpperCase() === String(STATE.series || "").trim().toUpperCase()) {
+          applyAuthoritativeStrike(j.target_price, {
+            series: j.series,
+            decimals: j.target_decimals,
+            yesIsAbove: j.yes_is_above ?? true,
+            isTbd: Boolean(j.ticker && j.target_price == null),
+          });
+        }
 
         document.getElementById("qYesBid").textContent = j.yes_bid ?? "--";
         document.getElementById("qYesAsk").textContent = j.yes_ask ?? "--";
@@ -3585,9 +3688,15 @@ window.__stratLabel = window.__stratLabel || function (m) {
         const an = j.analysis;
         syncStickyBotAndSignalUi(j);
         if (an) {
-          if (an.price && an.target_price) {
-            const sInfoHdr = KALSHI_15M_CATALOG.find((x) => x.ticker === (j.series_ticker || STATE.series)) || {};
-            const decHdr = sInfoHdr.priceDecimals != null ? Number(sInfoHdr.priceDecimals) : (Number(an.price) < 10 ? 4 : 2);
+          const liveSeriesUp = String(j.series_ticker || "").trim().toUpperCase();
+          const activeSeriesUp = String(STATE.series || "").trim().toUpperCase();
+          const sameSeries = !liveSeriesUp || liveSeriesUp === activeSeriesUp;
+          if (sameSeries && an.price) {
+            const sInfoHdr = KALSHI_15M_CATALOG.find((x) => x.ticker === activeSeriesUp) || {};
+            const decHdr = Math.max(
+              sInfoHdr.priceDecimals != null ? Number(sInfoHdr.priceDecimals) : (Number(an.price) < 10 ? 4 : 2),
+              STATE.chartDecimals || 0
+            );
             const fmtHdrPx = (val) => {
               const f = Number(val).toLocaleString("en-US", { minimumFractionDigits: decHdr, maximumFractionDigits: decHdr });
               if (sInfoHdr.category === "rates") return f + "%";
@@ -3595,8 +3704,22 @@ window.__stratLabel = window.__stratLabel || function (m) {
               return "$" + f;
             };
             document.getElementById("hdrSpot").textContent = fmtHdrPx(an.price);
-            document.getElementById("hdrStrike").textContent = fmtHdrPx(an.target_price);
-            syncStickySpotStrikeDelta(an.price, an.target_price, STATE.copilot?.yes_is_above ?? true);
+            const copHasAuthStrike =
+              String(STATE.copilot?.series || "").trim().toUpperCase() === activeSeriesUp &&
+              STATE.copilot?.target_price != null &&
+              Number(STATE.copilot.target_price) > 0;
+            const strikeToApply = copHasAuthStrike
+              ? Number(STATE.copilot.target_price)
+              : (an.target_price != null && Number(an.target_price) > 0 ? Number(an.target_price) : null);
+            if (strikeToApply != null) {
+              applyAuthoritativeStrike(strikeToApply, {
+                series: activeSeriesUp,
+                category: sInfoHdr.category,
+                decimals: decHdr,
+                spot: an.price,
+                yesIsAbove: STATE.copilot?.yes_is_above ?? true,
+              });
+            }
           }
           const dec = String(an.decision || "wait").toUpperCase();
           const decEl = document.getElementById("radarDecision");

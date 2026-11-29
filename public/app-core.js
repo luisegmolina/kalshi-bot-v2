@@ -2649,6 +2649,8 @@
         const j = await r.json();
         if (!j.ok) return showToast(j.error || tr("Error cambiando serie", "Error switching series"), "err");
         STATE.series = series;
+        STATE.chartStrike = null;
+        STATE.chartStrikeLinePrice = null;
         updateSeriesButtonsUi(series);
         const cfgSel = document.getElementById("cfg_series_ticker");
         if (cfgSel) cfgSel.value = series;
@@ -2656,7 +2658,7 @@
         if (btSel) btSel.value = series;
         showToast(tr("Mercado cambiado a ", "Market switched to ") + series, "ok");
         loadChart(STATE.chartLimit);
-        pollCopilot();
+        pollCopilot(true);
         pollLive();
         refreshProbModels();
       } catch {
