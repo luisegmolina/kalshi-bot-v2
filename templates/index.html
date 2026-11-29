@@ -193,7 +193,7 @@
             <svg class="w-4 h-4 text-sky-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M9.75 3.104v5.714a2.25 2.25 0 01-.659 1.591L5 14.5M9.75 3.104c-.251.023-.501.05-.75.082m.75-.082a24.301 24.301 0 014.5 0m0 0v5.714c0 .597.237 1.17.659 1.591L19.8 15.3M14.25 3.104c.251.023.501.05.75.082M19.8 15.3l-1.57.393A9.065 9.065 0 0112 15a9.065 9.065 0 00-6.23-.693L5 14.5m14.8.8l1.402 1.402c1.232 1.232.65 3.318-1.067 3.611A48.309 48.309 0 0112 21c-2.773 0-5.491-.235-8.135-.687-1.718-.293-2.3-2.379-1.067-3.61L5 14.5"/></svg>
             <span>Perfiles &amp; IA</span>
           </span>
-          <span class="font-mono text-[10px] text-sky-400">{{ presets_cfg | length }}</span>
+          <span class="font-mono text-[10px] text-sky-400">{{ (active_presets_cfg or presets_cfg) | length }}</span>
         </button>
 
         <button type="button" id="nav-analytics" onclick="switchView('analytics')" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
@@ -272,11 +272,11 @@
       <!-- Account Footer + PWA Install & Pro Hotkeys -->
       <div class="p-3 border-t border-white/[0.08] text-xs space-y-2">
         <div class="grid grid-cols-2 gap-1.5">
-          <button type="button" id="btnInstallPwa" onclick="promptInstallPwa()" class="py-1 px-2 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-[10px] font-mono font-semibold text-sky-200 transition-colors cursor-pointer truncate" title="Instalar Kalshi Quant Pro como App nativa (PC / iOS / Android)">
-            📲 Instalar App
+          <button type="button" id="btnInstallPwa" onclick="promptInstallPwa()" class="py-1 px-2 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-[10px] font-mono font-semibold text-sky-200 transition-colors cursor-pointer truncate" data-es="Instalar App" data-en="Install App" title="Instalar Kalshi Quant Pro como App nativa (PC / iOS / Android)">
+            Instalar App
           </button>
           <button type="button" id="btnHotkeysToggle" onclick="toggleHotkeysEnabled()" class="py-1 px-2 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[10px] font-mono font-semibold text-emerald-200 transition-colors cursor-pointer truncate" title="Atajos PC: Shift+Y Comprar YES · Shift+N Comprar NO · Shift+X Cerrar activa · Shift+H Cerrar 50% · Alt+1..4 Monto rápido ($25/$100/$500/$1.5K)">
-            ⌨️ Atajos: ON
+            Atajos: ON
           </button>
         </div>
         <div class="flex items-center justify-between gap-2">
@@ -365,8 +365,8 @@
         </div>
 
         <!-- Tier 2: Always-Visible Live Strip (Spot vs Target + 60s TWAP Settlement + Open Pos uPnL + 1-Click Quick Mode Switcher) -->
-        <div class="px-2.5 sm:px-4 lg:px-6 py-1 bg-[#050811]/95 border-t border-white/[0.06] flex items-center justify-between gap-3 overflow-x-auto text-[11px] font-mono tabular-nums">
-          <div class="flex items-center gap-2.5 sm:gap-3.5 shrink-0">
+        <div class="px-2.5 sm:px-4 lg:px-5 py-1 bg-[#050811]/95 border-t border-white/[0.06] flex items-center justify-between gap-x-2.5 gap-y-1 overflow-x-auto lg:flex-wrap lg:overflow-visible text-[11px] font-mono tabular-nums">
+          <div class="flex items-center gap-2 sm:gap-3 shrink-0">
             <span class="text-slate-400">Spot <strong id="hdrSpot" class="text-white">--</strong></span>
             <span class="text-slate-400">Target <strong id="hdrStrike" class="text-emerald-300">--</strong></span>
             <span id="hdrStrikeDelta" class="hidden text-[10px] font-bold px-1.5 py-0.5 rounded border"></span>
@@ -379,22 +379,22 @@
             </button>
           </div>
 
-          <div class="flex items-center gap-2.5 shrink-0 text-slate-400">
+          <div class="flex items-center gap-2 shrink-0 text-slate-400">
             <!-- 1-Click Quick Operational Mode Switcher (Auto A vs Copiloto+1:30 B vs Solo Cerrar) -->
             <div id="hdrQuickModeGroup" class="inline-flex items-center rounded-md bg-[#0B1120] border border-white/10 p-0.5 text-[10px] font-bold">
               <button type="button" data-qmode="autonomous" onclick="setQuickOpMode('autonomous', this)" class="qmode-btn px-2 py-0.5 rounded cursor-pointer transition-colors text-slate-400 hover:text-white" title="Opción A: Bot Autónomo Blindado (Mid-Round ≥6.0m & ≥0.45× ATR + Endgame 1:30)">Auto A</button>
               <button type="button" data-qmode="copilot_endgame" onclick="setQuickOpMode('copilot_endgame', this)" class="qmode-btn px-2 py-0.5 rounded cursor-pointer transition-colors text-slate-400 hover:text-white" title="Opción B: Cero Mid-Round autónomos — solo Copiloto Manual + caza automática Endgame Élite 1:30">Copiloto+1:30</button>
               <button type="button" data-qmode="close_only" onclick="setQuickOpMode('close_only', this)" class="qmode-btn px-2 py-0.5 rounded cursor-pointer transition-colors text-slate-400 hover:text-white" title="Solo Cerrar: pausa nuevas compras automáticas y sigue gestionando salidas">Cerrar</button>
             </div>
-            <span id="hdrActiveStrat" class="hidden xl:inline text-sky-300 truncate max-w-[175px]">{{ cfg.strategy_mode }}</span>
-            <button type="button" id="hdrCapitalPill" onclick="switchView('strategies')" class="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-[10px] font-bold cursor-pointer truncate max-w-[200px]" title="Escala de Capital USD activa (clic para ajustar)">
+            <span id="hdrActiveStrat" class="hidden xl:inline text-sky-300 truncate max-w-[135px]">{{ cfg.strategy_mode }}</span>
+            <button type="button" id="hdrCapitalPill" onclick="switchView('strategies')" class="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-[10px] font-bold cursor-pointer truncate max-w-[165px]" title="Escala de Capital USD activa (clic para ajustar)">
               {{ cfg.order_size_pct or 4 }}% Saldo · Máx ${{ cfg.max_order_usd | round | int if cfg.max_order_usd else 5000 }}
             </button>
-            <span class="hidden lg:inline border-l border-white/[0.08] pl-3" title="Solo cuenta pérdidas netas realizadas hoy (no el capital invertido)">
+            <span class="hidden lg:inline border-l border-white/[0.08] pl-2.5 whitespace-nowrap" title="Solo cuenta pérdidas netas realizadas hoy (no el capital invertido)">
               <span class="text-slate-500">Gasto Hoy</span>
               <strong id="hdrDailySpend" class="text-slate-200 ml-1">${{ "%.2f" | format(today_spend) }} <span class="text-slate-500 font-normal">/ ${{ "%.0f" | format(cfg.max_daily_spend_usd) }}</span></strong>
             </span>
-            <span class="hidden xl:inline-flex items-center gap-1.5 border-l border-white/[0.08] pl-3">
+            <span class="hidden xl:inline-flex items-center gap-1 border-l border-white/[0.08] pl-2.5 whitespace-nowrap">
               <span id="hdrWsBadge" class="px-1.5 py-0.5 rounded font-mono text-[9px] font-bold border bg-white/[0.04] border-white/10 text-slate-400" title="Stream WebSocket Kalshi V2 (orderbook_delta + fill)">HTTP</span>
               <span id="hdrLatency" class="text-emerald-400 font-semibold">-- ms</span>
             </span>
@@ -1322,7 +1322,7 @@
               <div>
                 <h3 class="text-sm font-bold text-white tracking-tight">2. Escala de Capital en USD (Independiente de la Estrategia)</h3>
                 <p class="text-[11px] text-slate-400">
-                  Opera desde $15 hasta $25,000 por orden. Los perfiles escalan automáticamente en dólares según tu saldo y protegen órdenes grandes con <strong class="text-emerald-300">IOC + Resto Limit Maker</strong> para no barrer el libro.
+                  <span data-es="Opera desde $15 hasta $25,000 por orden. Los perfiles escalan automáticamente en dólares según tu saldo y protegen órdenes grandes con" data-en="Trade from $15 up to $25,000 per order. Profiles scale automatically in USD with your balance and protect large orders via">Opera desde $15 hasta $25,000 por orden. Los perfiles escalan automáticamente en dólares según tu saldo y protegen órdenes grandes con</span> <strong class="text-emerald-300">IOC + Resto Limit Maker</strong> <span data-es="para no barrer el libro." data-en="to avoid sweeping the orderbook.">para no barrer el libro.</span>
                 </p>
               </div>
               <div class="flex flex-wrap items-center gap-2">
@@ -2390,7 +2390,7 @@
           <!-- Section 6: Collapsible Standalone 2FA Account & LIVE Trading Security Form -->
           <details id="cfg2faDrawer" class="panel overflow-hidden group">
             <summary class="px-5 py-3.5 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02]">
-              <h2 class="text-sm font-bold text-white">6. Seguridad 2FA (Google Authenticator / Authy / iOS Passwords)</h2>
+              <h2 class="text-sm font-bold text-white">5. Seguridad 2FA (Google Authenticator / Authy / iOS Passwords)</h2>
               <div class="flex items-center gap-2">
                 <span id="sec2faStatusBadge" class="px-2.5 py-1 rounded-md font-mono text-[11px] font-bold border {% if totp_enabled %}bg-emerald-500/15 border-emerald-500/40 text-emerald-300{% else %}bg-white/[0.04] border-white/15 text-slate-400{% endif %}">
                   {% if totp_enabled %}2FA ACTIVO ✓{% else %}2FA INACTIVO{% endif %}

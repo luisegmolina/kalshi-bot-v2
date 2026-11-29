@@ -1371,7 +1371,10 @@
       "Guardar": "Save",
       "📰 Escudo Noticias Macro (US)": "📰 US Macro News Shield",
       "⚡ Propulsores +EV (5)": "⚡ +EV Boosters (5)",
+      "5. Seguridad 2FA (Google Authenticator / Authy / iOS Passwords)": "5. 2FA Security (Google Authenticator / Authy / iOS Passwords)",
       "6. Seguridad 2FA (Google Authenticator / Authy / iOS Passwords)": "6. 2FA Security (Google Authenticator / Authy / iOS Passwords)",
+      "Atajos: ON": "Keys: ON",
+      "Atajos: OFF": "Keys: OFF",
       "🤖 Bot de Telegram Interactivo (Alertas + Control Remoto)": "🤖 Interactive Telegram Bot (Alerts + Remote Control)",
       "Token del Bot (@BotFather)": "Bot Token (@BotFather)",
       "Chat ID de Telegram (@userinfobot)": "Telegram Chat ID (@userinfobot)",
@@ -1911,7 +1914,7 @@
       const btn = document.getElementById("btnHotkeysToggle");
       if (!btn) return;
       const on = Boolean(STATE.hotkeysEnabled);
-      btn.textContent = on ? tr("⌨️ Atajos: ON", "⌨️ Keys: ON") : tr("⌨️ Atajos: OFF", "⌨️ Keys: OFF");
+      btn.textContent = on ? tr("Atajos: ON", "Keys: ON") : tr("Atajos: OFF", "Keys: OFF");
       btn.className =
         "py-1 px-2 rounded-md border text-[10px] font-mono font-semibold transition-colors cursor-pointer truncate " +
         (on

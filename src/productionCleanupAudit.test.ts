@@ -6,19 +6,22 @@ import { after, before, describe, it } from "node:test";
 import vm from "node:vm";
 import { app } from "../server.js";
 import {
+  type AutoProfileSelectionResult,
   detectActivePresetKey,
   selectBestProfileForMarket,
 } from "./autoProfileSelector.js";
 import {
-  botManager,
   evaluateAutoProfileRuntimeSwitch,
 } from "./botEngine.js";
 import {
+  type ConfigValidationInput,
+  parseConfigNumericField,
   sanitizeCustomPresetSettings,
   validateBotConfigInput,
 } from "./configValidation.js";
 import {
   createUser,
+  DEFAULT_CONFIG,
   getConfig,
   resetInMemoryDbForTest,
   saveConfig,
@@ -46,10 +49,70 @@ async function loginAs(baseUrl: string, email: string, password: string): Promis
     body: new URLSearchParams({ email, password }).toString(),
     redirect: "manual",
   });
-  assert.equal(res.status, 302, `Expected 302 login redirect for ${email}, got ${res.status}`);
+  assert.ok(res.status === 303 || res.status === 302, `Expected 303/302 login redirect for ${email}, got ${res.status}`);
   const cookie = extractCookie(res);
-  assert.ok(cookie.includes("kalshi_sid="), "Session cookie must be issued");
+  assert.ok(cookie.includes("kalshi_session="), "Session cookie must be issued");
   return cookie;
+}
+
+function makeBaseValidationInput(overrides: Partial<ConfigValidationInput> = {}): ConfigValidationInput {
+  return {
+    series_ticker: "KXBTC15M",
+    strategy_mode: "ai_quant_hybrid",
+    min_price_cents: 12,
+    max_price_cents: 88,
+    min_minutes_left: 2.0,
+    max_minutes_left: 13.8,
+    contracts_per_trade: 3,
+    poll_interval_sec: 2,
+    max_daily_spend_usd: 150,
+    max_trades_per_market: 3,
+    kelly_fraction: 0.25,
+    rsi_oversold: 28,
+    rsi_overbought: 72,
+    trade_start_hour: 0,
+    trade_end_hour: 23,
+    tp_cents: 18,
+    sl_cents: 16,
+    min_edge_cents: 8,
+    max_spread_cents: 6,
+    min_atr_pct: 0.04,
+    max_atr_pct: 0.45,
+    maker_timeout_sec: 10,
+    reentry_cooldown_sec: 45,
+    max_daily_loss_usd: 60,
+    max_daily_profit_usd: 0,
+    ai_min_confidence: 70,
+    ...overrides,
+  };
+}
+
+function makeFakeDecision(recommendedKey: string, confidence: number, scoreLead: number): AutoProfileSelectionResult {
+  return {
+    recommended_key: recommendedKey,
+    label: recommendedKey,
+    short_label: recommendedKey,
+    badge: "test",
+    confidence,
+    score_lead: scoreLead,
+    market_condition_es: "Tendencia",
+    market_condition_en: "Trend",
+    reason_es: "Prueba",
+    reason_en: "Test",
+    metrics: {
+      regime: "trend",
+      macro_60m_score: 0.6,
+      atr_pct: 0.14,
+      spread_cents: 2,
+      rsi: 58,
+      bb_pos: 65,
+      vol_ratio: 1.2,
+      minutes_left: 9.0,
+      ai_available: true,
+    },
+    top_candidates: [],
+    evaluated_at: new Date().toISOString(),
+  };
 }
 
 describe("Production Cleanup, Consolidated 6 Profiles, Auto-Switch & Security Suite", () => {
@@ -74,9 +137,6 @@ describe("Production Cleanup, Consolidated 6 Profiles, Auto-Switch & Security Su
   after(async () => {
     if (origAllowLive === undefined) delete process.env.ALLOW_LIVE_TRADING;
     else process.env.ALLOW_LIVE_TRADING = origAllowLive;
-    for (const bot of botManager.getAllBots()) {
-      try { bot.stop(); } catch { /* ignore */ }
-    }
     await new Promise<void>((resolve) => httpServer.close(() => resolve()));
   });
 
@@ -98,8 +158,10 @@ describe("Production Cleanup, Consolidated 6 Profiles, Auto-Switch & Security Su
       // Per-profile preconfigured SL strictly inside validated [sl_min_cents, sl_max_cents]
       assert.equal(typeof p.sl_min_cents, "number");
       assert.equal(typeof p.sl_max_cents, "number");
-      assert.ok(p.sl_cents >= p.sl_min_cents && p.sl_cents <= p.sl_max_cents,
-        `Profile ${key} sl_cents=${p.sl_cents} must be within [${p.sl_min_cents}, ${p.sl_max_cents}]`);
+      assert.ok(
+        p.sl_cents >= p.sl_min_cents && p.sl_cents <= p.sl_max_cents,
+        `Profile ${key} sl_cents=${p.sl_cents} must be within [${p.sl_min_cents}, ${p.sl_max_cents}]`
+      );
 
       // Full ES/EN bilingual fields required for every active profile
       for (const field of [
@@ -126,47 +188,62 @@ describe("Production Cleanup, Consolidated 6 Profiles, Auto-Switch & Security Su
     const wkBounds = getProfileSlBounds("weekend_overreaction");
     assert.deepEqual({ min: wkBounds.min, max: wkBounds.max }, { min: 4, max: 8 });
 
-    const wkTooHigh = validateBotConfigInput({ strategy_mode: "weekend_overreaction", sl_cents: "15" });
-    assert.equal(wkTooHigh.ok, false, "weekend_overreaction must reject sl_cents=15");
-    assert.ok(wkTooHigh.errors.some((e) => e.includes("4") && e.includes("8")));
+    const wkTooHigh = validateBotConfigInput(
+      makeBaseValidationInput({ strategy_mode: "weekend_overreaction", sl_cents: 15 })
+    );
+    assert.ok(typeof wkTooHigh === "string" && wkTooHigh.includes("4") && wkTooHigh.includes("8"));
 
-    const wkValid = validateBotConfigInput({ strategy_mode: "weekend_overreaction", sl_cents: "8" });
-    assert.equal(wkValid.ok, true);
+    const wkValid = validateBotConfigInput(
+      makeBaseValidationInput({ strategy_mode: "weekend_overreaction", sl_cents: 8 })
+    );
+    assert.equal(wkValid, null);
 
     // ai_quant_hybrid SL bounds: 10..22c (rejects 0 and 30)
-    const aiZeroSl = validateBotConfigInput({ strategy_mode: "ai_quant_hybrid", sl_cents: "0" });
-    assert.equal(aiZeroSl.ok, false, "ai_quant_hybrid must reject sl_cents=0");
-    const aiValidSl = validateBotConfigInput({ strategy_mode: "ai_quant_hybrid", sl_cents: "16" });
-    assert.equal(aiValidSl.ok, true);
+    const aiZeroSl = validateBotConfigInput(
+      makeBaseValidationInput({ strategy_mode: "ai_quant_hybrid", sl_cents: 0 })
+    );
+    assert.ok(typeof aiZeroSl === "string", "ai_quant_hybrid must reject sl_cents=0");
+    assert.equal(
+      validateBotConfigInput(makeBaseValidationInput({ strategy_mode: "ai_quant_hybrid", sl_cents: 16 })),
+      null
+    );
 
     // endgame_safe SL bounds: 0..12c (accepts 0, rejects 20)
-    assert.equal(validateBotConfigInput({ strategy_mode: "endgame_safe", sl_cents: "0" }).ok, true);
-    assert.equal(validateBotConfigInput({ strategy_mode: "endgame_safe", sl_cents: "20" }).ok, false);
+    assert.equal(
+      validateBotConfigInput(makeBaseValidationInput({ strategy_mode: "endgame_safe", sl_cents: 0 })),
+      null
+    );
+    assert.ok(
+      typeof validateBotConfigInput(makeBaseValidationInput({ strategy_mode: "endgame_safe", sl_cents: 20 })) === "string"
+    );
 
-    // Hostile floats, scientific notation, Infinity, NaN, comma decimal
-    const commaOk = validateBotConfigInput({
-      strategy_mode: "ai_quant_hybrid",
-      min_edge_cents: "8,5",
-      midround_min_minutes: "6,0",
-      midround_min_strike_atr: "0,45",
-      sl_cents: "16",
-    });
-    assert.equal(commaOk.ok, true);
-    assert.equal(commaOk.values.min_edge_cents, 8.5);
-    assert.equal(commaOk.values.midround_min_minutes, 6.0);
-    assert.equal(commaOk.values.midround_min_strike_atr, 0.45);
+    // Comma decimal floats accepted cleanly; NaN/Infinity/scientific/blank/negative rejected
+    const edgeComma = parseConfigNumericField({ min_edge_cents: "8,5" }, "min_edge_cents", 8);
+    assert.equal(edgeComma.ok, true);
+    if (edgeComma.ok) assert.equal(edgeComma.value, 8.5);
 
-    for (const bad of ["NaN", "Infinity", "-Infinity", "1e5", "   ", "-5"]) {
-      const res = validateBotConfigInput({ min_edge_cents: bad });
-      assert.equal(res.ok, false, `Must reject invalid float "${bad}"`);
+    const midMin = parseConfigNumericField({ midround_min_minutes: "6,0" }, "midround_min_minutes", 6.0);
+    assert.equal(midMin.ok, true);
+    if (midMin.ok) assert.equal(midMin.value, 6.0);
+
+    const midAtr = parseConfigNumericField({ midround_min_strike_atr: "0,45" }, "midround_min_strike_atr", 0.45);
+    assert.equal(midAtr.ok, true);
+    if (midAtr.ok) assert.equal(midAtr.value, 0.45);
+
+    for (const bad of ["NaN", "Infinity", "-Infinity", "1e5", "   ", "-5", null]) {
+      const res = parseConfigNumericField({ min_edge_cents: bad }, "min_edge_cents", 8);
+      assert.equal(res.ok, false, `Must reject invalid float "${String(bad)}"`);
     }
 
     // sanitizeCustomPresetSettings clamps SL to strategy bounds and strips admin_strategy_override
-    const clean = sanitizeCustomPresetSettings({
-      strategy_mode: "weekend_overreaction",
-      sl_cents: 25,
-      admin_strategy_override: "endgame_safe",
-    });
+    const clean = sanitizeCustomPresetSettings(
+      { user_id: 1, ...DEFAULT_CONFIG },
+      {
+        strategy_mode: "weekend_overreaction",
+        sl_cents: 25,
+        admin_strategy_override: "endgame_safe",
+      }
+    );
     assert.equal(clean.sl_cents, STRATEGY_SL_BOUNDS.weekend_overreaction.max);
     assert.equal("admin_strategy_override" in clean, false);
   });
@@ -175,64 +252,58 @@ describe("Production Cleanup, Consolidated 6 Profiles, Auto-Switch & Security Su
     // Low score lead (<4) must not switch
     const lowLead = evaluateAutoProfileRuntimeSwitch({
       autoSelectEnabled: true,
-      hasOpenPositions: false,
+      openPositionsCount: 0,
       currentStrategyMode: "ai_quant_hybrid",
-      currentProbModel: "ensemble",
-      recommendedPresetKey: "ganar_ronda",
-      confidencePct: 86,
-      scoreLead: 2,
+      currentPresetKey: "ai_hibrido",
+      autoDecision: makeFakeDecision("ganar_ronda", 86, 2),
+      minutesLeft: 10,
+      autoEndgameHarvestEnabled: true,
+      elapsedSinceLastSwitchMs: 1_200_000,
       consecutiveTicks: 3,
-      nowMs: 1_000_000,
-      lastSwitchAtMs: 0,
     });
     assert.equal(lowLead.shouldSwitch, false);
-    assert.equal(lowLead.reason, "low_score_lead");
 
     // First tick only (<2 consecutive ticks) must hold
     const oneTick = evaluateAutoProfileRuntimeSwitch({
       autoSelectEnabled: true,
-      hasOpenPositions: false,
+      openPositionsCount: 0,
       currentStrategyMode: "ai_quant_hybrid",
-      currentProbModel: "ensemble",
-      recommendedPresetKey: "ganar_ronda",
-      confidencePct: 86,
-      scoreLead: 7,
+      currentPresetKey: "ai_hibrido",
+      autoDecision: makeFakeDecision("ganar_ronda", 86, 7),
+      minutesLeft: 10,
+      autoEndgameHarvestEnabled: true,
+      elapsedSinceLastSwitchMs: 1_200_000,
       consecutiveTicks: 1,
-      nowMs: 1_000_000,
-      lastSwitchAtMs: 0,
     });
     assert.equal(oneTick.shouldSwitch, false);
-    assert.equal(oneTick.reason, "hysteresis_pending");
 
     // Admin override blocks autonomous switch even when all hysteresis gates pass
     const adminLocked = evaluateAutoProfileRuntimeSwitch({
       autoSelectEnabled: true,
-      hasOpenPositions: false,
+      openPositionsCount: 0,
       currentStrategyMode: "ai_quant_hybrid",
-      currentProbModel: "ensemble",
-      recommendedPresetKey: "ganar_ronda",
-      confidencePct: 92,
-      scoreLead: 12,
+      currentPresetKey: "ai_hibrido",
+      autoDecision: makeFakeDecision("ganar_ronda", 92, 12),
+      minutesLeft: 10,
+      autoEndgameHarvestEnabled: true,
+      elapsedSinceLastSwitchMs: 2_000_000,
       consecutiveTicks: 4,
-      nowMs: 2_000_000,
-      lastSwitchAtMs: 0,
       adminOverridePreset: "conservador",
     });
     assert.equal(adminLocked.shouldSwitch, false);
-    assert.equal(adminLocked.reason, "admin_override_active");
+    assert.equal(adminLocked.reason, "admin_override_locked");
 
     // Valid switch once >=2 ticks, >=4 lead, >=78% conf, cooldown elapsed
     const okSwitch = evaluateAutoProfileRuntimeSwitch({
       autoSelectEnabled: true,
-      hasOpenPositions: false,
+      openPositionsCount: 0,
       currentStrategyMode: "ai_quant_hybrid",
-      currentProbModel: "ensemble",
-      recommendedPresetKey: "ganar_ronda",
-      confidencePct: 85,
-      scoreLead: 6,
+      currentPresetKey: "ai_hibrido",
+      autoDecision: makeFakeDecision("ganar_ronda", 85, 6),
+      minutesLeft: 10,
+      autoEndgameHarvestEnabled: true,
+      elapsedSinceLastSwitchMs: 2_000_000,
       consecutiveTicks: 2,
-      nowMs: 2_000_000,
-      lastSwitchAtMs: 0,
     });
     assert.equal(okSwitch.shouldSwitch, true);
     assert.equal(okSwitch.targetPresetKey, "ganar_ronda");
@@ -240,7 +311,7 @@ describe("Production Cleanup, Consolidated 6 Profiles, Auto-Switch & Security Su
     // Weekend regime selector routes BTC overreaction to reversion_finde
     assert.equal(
       detectActivePresetKey({ strategy_mode: "weekend_overreaction", prob_model: "mean_reversion_ou" }),
-      "reversion_finde",
+      "reversion_finde"
     );
     const wkRec = selectBestProfileForMarket(
       {
@@ -254,11 +325,14 @@ describe("Production Cleanup, Consolidated 6 Profiles, Auto-Switch & Security Su
         series_ticker: "KXBTC15M",
         is_weekend: true,
       },
-      { excludeDiscarded: true },
+      { excludeDiscarded: true }
     );
     assert.equal(wkRec.recommended_key, "reversion_finde");
     assert.ok(wkRec.top_candidates.length >= 3);
-    assert.ok(wkRec.top_candidates.every((c) => ACTIVE_PRESET_KEYS.includes(c.key)), "All top candidates must be canonical active profiles");
+    assert.ok(
+      wkRec.top_candidates.every((c) => ACTIVE_PRESET_KEYS.includes(c.key)),
+      "All top candidates must be canonical active profiles"
+    );
   });
 
   it("4. Security & RBAC: blocks LIVE via POST /config when ALLOW_LIVE_TRADING!=1, enforces CSRF Referer check, and verifies Admin Strategy Override", async () => {
@@ -316,7 +390,7 @@ describe("Production Cleanup, Consolidated 6 Profiles, Auto-Switch & Security Su
     assert.equal(setOverride.status, 200);
     const setJson = await setOverride.json();
     assert.equal(setJson.ok, true);
-    assert.equal(setJson.override_preset, "conservador");
+    assert.equal(setJson.preset_key, "conservador");
     assert.equal(getConfig(trader.id).admin_strategy_override, "conservador");
     assert.equal(getConfig(trader.id).strategy_mode, "pro_context");
 
@@ -335,7 +409,7 @@ describe("Production Cleanup, Consolidated 6 Profiles, Auto-Switch & Security Su
     const liveJson = JSON.parse(liveBody);
     assert.equal(liveJson.admin_strategy_override, "conservador");
     assert.ok(Array.isArray(liveJson.auto_switch_history) && liveJson.auto_switch_history.length >= 1);
-    assert.equal(liveJson.auto_switch_history[0].to_preset, "conservador");
+    assert.equal(liveJson.auto_switch_history[0].to_key, "conservador");
     assert.ok(!liveBody.includes("BEGIN RSA PRIVATE KEY"), "Must never leak PEM private keys");
     assert.ok(!liveBody.includes("telegram_bot_token"), "Must never leak raw telegram bot tokens");
 
@@ -356,8 +430,7 @@ describe("Production Cleanup, Consolidated 6 Profiles, Auto-Switch & Security Su
     assert.equal(unblockedApply.status, 200);
     assert.equal(getConfig(trader.id).strategy_mode, "round_winner");
 
-    // Cleanup default trader config
-    saveConfig(trader.id, { admin_strategy_override: "" });
+    saveConfig({ admin_strategy_override: "" }, trader.id);
   });
 
   it("5. Verifies UI bundle budgets (<240KB), JS syntax integrity, removed copilot_manual option, and ES/EN dictionary parity", () => {

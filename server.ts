@@ -3751,6 +3751,9 @@ app.post("/config", (req, res) => {
   };
 
   const mode = String(b.mode || "").trim();
+  if (mode === "live" && process.env.ALLOW_LIVE_TRADING !== "1") {
+    throw new HttpError(403, "El entorno LIVE (Dinero Real) está bloqueado en el servidor (ALLOW_LIVE_TRADING != 1).");
+  }
   const tp_cents = reqField("tp_cents", current.tp_cents ?? 0);
   const sl_cents = reqField("sl_cents", current.sl_cents ?? 0);
   const api_key_id = String(b.api_key_id || "");
@@ -3830,9 +3833,10 @@ app.post("/config", (req, res) => {
       : 0;
   const effective_strategy_mode =
     copilot_endgame_only === 1 && strategy_mode !== "copilot_endgame" ? "copilot_endgame" : strategy_mode;
+  const auto_select_profile = reqFlag("auto_select_profile", current.auto_select_profile ?? 0);
   const activeAdminLock = String(current.admin_strategy_override || "").trim();
   if (user.role !== "admin" && activeAdminLock) {
-    if (effective_strategy_mode !== current.strategy_mode || Number(auto_select_profile || 0) === 1) {
+    if (effective_strategy_mode !== current.strategy_mode || auto_select_profile === 1) {
       throw new HttpError(403, `Estrategia bloqueada por el Admin global (${activeAdminLock}).`);
     }
   }
@@ -3972,7 +3976,7 @@ app.post("/config", (req, res) => {
       prob_model,
       ai_min_confidence,
       ntfy_topic: cleanNtfy,
-      auto_select_profile: reqFlag("auto_select_profile", current.auto_select_profile ?? 0),
+      auto_select_profile,
       multi_series_scan,
       enabled_series,
       max_total_open_positions,
@@ -7431,7 +7435,9 @@ app.post("/api/backtest", async (req, res) => {
 app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
   if (err instanceof HttpError) {
     const reqPath = req.path || "";
-    if (reqPath.startsWith("/api/")) {
+    const acceptHdr = String(req.headers.accept || "");
+    const wantsJson = reqPath.startsWith("/api/") || (acceptHdr.includes("application/json") && !acceptHdr.includes("text/html"));
+    if (wantsJson) {
       res.status(err.statusCode).json({ detail: err.message, ok: false, error: err.message });
       return;
     }
