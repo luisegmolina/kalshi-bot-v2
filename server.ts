@@ -3067,6 +3067,95 @@ app.post("/api/admin/apply-personal-config", (req, res) => {
   });
 });
 
+app.post("/api/admin/adaptive-profile", (req, res) => {
+  const admin = requireAdmin(req);
+  const current = getConfig(admin.id);
+  const requested = req.body?.enabled;
+  let enabled: boolean;
+  if (requested === undefined) {
+    enabled = Number(current.admin_adaptive_mode || 0) !== 1;
+  } else if (requested === true || requested === 1 || requested === "1" || requested === "true") {
+    enabled = true;
+  } else if (requested === false || requested === 0 || requested === "0" || requested === "false") {
+    enabled = false;
+  } else {
+    throw new HttpError(400, "El campo enabled debe ser booleano.");
+  }
+  const bot = botManager.getBot(admin.id);
+
+  if (!enabled) {
+    saveConfig({ admin_adaptive_mode: 0, auto_select_profile: 0 }, admin.id);
+    bot.lastAnalysis = null;
+    logEvent("INFO", "Auto Admin desactivado; el bot conserva su perfil actual y sigue gestionando posiciones abiertas.", admin.id);
+    recordAudit(admin.id, admin.email, "ADMIN_ADAPTIVE_PROFILE", "OFF", "Cambio automático y filtro Demo desactivados", clientIp(req));
+    res.json({
+      ok: true,
+      enabled: false,
+      running: bot.running,
+      mode: current.mode,
+      config: sanitizeConfigForClient(getConfig(admin.id)),
+    });
+    return;
+  }
+
+  if (!isSubscriptionActive(admin)) {
+    throw new HttpError(402, "Tu suscripción venció o está pendiente. Activa un plan para iniciar el perfil adaptativo.");
+  }
+  if (!hasApiKeys(current)) {
+    throw new HttpError(422, "Configura primero las credenciales de Kalshi del modo seleccionado (Demo o LIVE).");
+  }
+  if (current.mode === "live" && process.env.ALLOW_LIVE_TRADING !== "1") {
+    throw new HttpError(403, "Trading LIVE bloqueado en el servidor.");
+  }
+
+  const {
+    key: _key,
+    name,
+    target_bankroll_usd: _targetBankroll,
+    target_daily_usd: _targetDaily,
+    shard_split_note_es: _shardNote,
+    ...basePatch
+  } = ADMIN_PERSONAL_CONFIG_PRESET;
+  saveConfig(
+    {
+      ...basePatch,
+      auto_select_profile: 1,
+      admin_adaptive_mode: 1,
+      auto_schedule_start: 1,
+    },
+    admin.id
+  );
+  COPILOT_CACHE.delete(admin.id);
+  bot.lastAnalysis = null;
+  bot.activeMarketCache = null;
+  if (!bot.running && process.env.NODE_ENV !== "test") {
+    botManager.stopDuplicateKeyBots(admin.id, current.mode, current.api_key_id);
+    bot.start(true, "👑 Perfil Admin Adaptativo iniciado: selector por mercado; pruebas conservadoras fuera de horario solo si el modo seleccionado es Demo; filtro histórico antes de cada entrada LIVE.");
+  }
+
+  const updated = getConfig(admin.id);
+  logEvent(
+    "INFO",
+    `👑 Perfil Admin Adaptativo ACTIVADO en modo ${updated.mode.toUpperCase()}: perfil por régimen; pruebas conservadoras fuera de horario solo en Demo; LIVE bloqueado por serie/hora sin evidencia Demo positiva.`,
+    admin.id
+  );
+  recordAudit(
+    admin.id,
+    admin.email,
+    "ADMIN_ADAPTIVE_PROFILE",
+    "ON",
+    `Modo ${updated.mode}; filtro LIVE requiere muestra Demo positiva`,
+    clientIp(req)
+  );
+  res.json({
+    ok: true,
+    enabled: true,
+    running: bot.running,
+    mode: updated.mode,
+    config: sanitizeConfigForClient(updated),
+  });
+});
+
 function buildAutoProfileDecisionFromAnalysis(
   analysis: any,
   balanceUsd: number | null
@@ -3366,6 +3455,7 @@ app.get("/api/live", async (req, res) => {
     ),
     scale_out_50_enabled: Number(cfg.scale_out_50_enabled ?? 1) ? 1 : 0,
     auto_select_profile: Number(cfg.auto_select_profile || 0),
+    admin_adaptive_mode: user.role === "admin" ? Number(cfg.admin_adaptive_mode || 0) : 0,
     active_preset_key: detectActivePresetKey(cfg),
     active_capital_tier: detectActiveCapitalTier(cfg),
     auto_profile_decision: autoProfileDecision,

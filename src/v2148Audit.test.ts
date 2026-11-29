@@ -1916,8 +1916,9 @@ test("v2.163: Admin-only 'config personal' preset enforces exact 12 Elite market
   // Verify strict Admin-only gating in both template and server route
   const htmlSrc = fs.readFileSync("templates/index.html", "utf8");
   const serverSrc = fs.readFileSync("server.ts", "utf8");
-  assert.ok(htmlSrc.includes("{% if user.role == 'admin' %}\n          <!-- ADMIN-ONLY EXCLUSIVE PROFILE: \"config personal\""));
+  assert.ok(htmlSrc.includes("{% if user.role == 'admin' %}\n          <!-- ADMIN-ONLY ADAPTIVE PROFILE -->"));
   assert.ok(serverSrc.includes('app.post("/api/admin/apply-personal-config", (req, res) => {\n  const admin = requireAdmin(req);'));
+  assert.ok(serverSrc.includes('app.post("/api/admin/adaptive-profile", (req, res) => {\n  const admin = requireAdmin(req);'));
 });
 
 test("v2.164: Fixes #4672 reversePosition partial-close corruption & #4687/#4688 shard rebalance HTTP 429 burst", async () => {

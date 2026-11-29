@@ -82,6 +82,13 @@ import {
   type AutoProfileSelectionResult,
 } from "./autoProfileSelector.js";
 import {
+  adminDemoHourKey,
+  buildAdminDemoPerformanceIndex,
+  createAdminQuietDemoProfile,
+  evaluateAdminDemoLiveGate,
+  type AdminDemoHourStats,
+} from "./adminAdaptiveProfile.js";
+import {
   buildExitSlippageSchedule,
   computeAdaptiveRoundTradeCap,
   evaluateFreshEntryPrice,
@@ -860,6 +867,9 @@ export class TradingBot {
   peakTodayPnlByDay: { dayKey: string; peakUsd: number } = { dayKey: "", peakUsd: 0 };
   lastBtcLeadSnapshot: BtcLeadSnapshot | null = null;
   private lastTelegramPollMs = 0;
+  private lastAdminDemoPerformanceAt = 0;
+  private adminDemoPerformanceBySeriesHour = new Map<string, AdminDemoHourStats>();
+  private adminAdaptiveGateLogState = new Map<string, string>();
   private weekendBlockStates = new Map<string, WeekendBlockState>();
   private weekendSlBreachedSinceMs = new Map<string, number>();
   private weekendPendingPartialExit = new Set<string>();
@@ -4142,6 +4152,15 @@ export class TradingBot {
     }
 
     const { dayKey: localDayKey, hour: curHour } = getLocalDateInfo();
+    const adminAdaptiveEnabled =
+      Number(cfg.admin_adaptive_mode || 0) === 1 && getUserById(this.userId)?.role === "admin";
+    if (adminAdaptiveEnabled && cfg.mode === "live" && Date.now() - this.lastAdminDemoPerformanceAt >= 30_000) {
+      this.adminDemoPerformanceBySeriesHour = buildAdminDemoPerformanceIndex(
+        getRecentTrades(5000, this.userId, "demo"),
+        Date.now()
+      );
+      this.lastAdminDemoPerformanceAt = Date.now();
+    }
 
     // 1. Evaluate daily limit rollovers AND live limit increases immediately
     const effLocksRollover = this.getEffectiveDailyLocks(cfg);
@@ -4643,6 +4662,7 @@ export class TradingBot {
       edgeScore: number;
       marketCfg?: BotConfig;
       btcEdgeDiscount?: number;
+      adminQuietDemo?: boolean;
     }
 
     const buildScanItem = (
@@ -4696,13 +4716,18 @@ export class TradingBot {
       }
       if (!multiScanEnabled || enabledSeriesList.includes(primarySeries)) {
         const primarySpecCfg = multiScanEnabled ? resolveMarketSpecializedConfig(cfg, primarySeries) : null;
+        let primaryMarketCfg = primarySpecCfg || undefined;
+        let primaryQuietDemo = false;
         if (primarySpecCfg) {
           const primarySeriesInSchedule = isWithinTradingSchedule(
             curHour,
             Math.max(0, Math.min(23, Math.trunc(Number(primarySpecCfg.trade_start_hour ?? 0)))),
             Math.max(0, Math.min(23, Math.trunc(Number(primarySpecCfg.trade_end_hour ?? 23))))
           );
-          if (!primarySeriesInSchedule && (primaryAnalysis.decision === "yes" || primaryAnalysis.decision === "no")) {
+          primaryQuietDemo = adminAdaptiveEnabled && cfg.mode === "demo" && !primarySeriesInSchedule;
+          if (primaryQuietDemo) {
+            primaryMarketCfg = createAdminQuietDemoProfile(primarySpecCfg);
+          } else if (!primarySeriesInSchedule && (primaryAnalysis.decision === "yes" || primaryAnalysis.decision === "no")) {
             primaryAnalysis.decision = "wait";
             primaryAnalysis.reason = `Fuera de horario óptimo de ${primarySeries} (${primarySpecCfg.trade_start_hour}:00–${primarySpecCfg.trade_end_hour}:59).`;
           }
@@ -4724,7 +4749,8 @@ export class TradingBot {
           obSummary: latestObSummary,
           analysis: primaryAnalysis,
           edgeScore: primaryEdge + Number(primaryAnalysis.confluence_score ?? 0) * 0.4,
-          marketCfg: primarySpecCfg || undefined,
+          marketCfg: primaryMarketCfg,
+          adminQuietDemo: primaryQuietDemo,
         });
       }
     } else if (!multiScanEnabled || enabledSeriesList.includes(primarySeries)) {
@@ -4768,12 +4794,14 @@ export class TradingBot {
         const sp = yAsk !== null && yBid !== null ? Math.max(0, yAsk - yBid) : null;
         this.recordTickerQuote(tk, yBid, nBid, yAsk, nAsk);
 
-        const seriesSpecCfg = resolveMarketSpecializedConfig(fastScanCfg, sCode);
+        const baseSeriesSpecCfg = resolveMarketSpecializedConfig(fastScanCfg, sCode);
         const seriesInSchedule = isWithinTradingSchedule(
           curHour,
-          Math.max(0, Math.min(23, Math.trunc(Number(seriesSpecCfg.trade_start_hour ?? 0)))),
-          Math.max(0, Math.min(23, Math.trunc(Number(seriesSpecCfg.trade_end_hour ?? 23))))
+          Math.max(0, Math.min(23, Math.trunc(Number(baseSeriesSpecCfg.trade_start_hour ?? 0)))),
+          Math.max(0, Math.min(23, Math.trunc(Number(baseSeriesSpecCfg.trade_end_hour ?? 23))))
         );
+        const adminQuietDemo = adminAdaptiveEnabled && cfg.mode === "demo" && !seriesInSchedule;
+        const seriesSpecCfg = adminQuietDemo ? createAdminQuietDemoProfile(baseSeriesSpecCfg) : baseSeriesSpecCfg;
         const tPriceCand = extractTargetPrice(mkt);
         const yAboveCand = marketYesIsAbove(mkt);
         const an = await analyzeMarket({
@@ -4804,11 +4832,27 @@ export class TradingBot {
             updatedMs: Date.now(),
           });
         }
-        if (!seriesInSchedule && (an.decision === "yes" || an.decision === "no")) {
+        if (!seriesInSchedule && !adminQuietDemo && (an.decision === "yes" || an.decision === "no")) {
           an.decision = "wait";
-          an.reason = `Fuera de horario óptimo de ${sCode} (${seriesSpecCfg.trade_start_hour}:00–${seriesSpecCfg.trade_end_hour}:59).`;
+          an.reason = `Fuera de horario óptimo de ${sCode} (${baseSeriesSpecCfg.trade_start_hour}:00–${baseSeriesSpecCfg.trade_end_hour}:59).`;
         }
-        return { closed: false as const, sCode, mkt, tk, mLeft, yAsk, nAsk, yBid, nBid, sp, fetchedMs, obS, an, seriesSpecCfg };
+        return {
+          closed: false as const,
+          sCode,
+          mkt,
+          tk,
+          mLeft,
+          yAsk,
+          nAsk,
+          yBid,
+          nBid,
+          sp,
+          fetchedMs,
+          obS,
+          an,
+          seriesSpecCfg,
+          adminQuietDemo,
+        };
       });
 
       if (wsSubscribeBatch.size > 0) {
@@ -4841,6 +4885,7 @@ export class TradingBot {
               analysis: v.an,
               edgeScore: decEdge + Number(v.an.confluence_score ?? 0) * 0.4,
               marketCfg: v.seriesSpecCfg,
+              adminQuietDemo: v.adminQuietDemo,
             });
           }
         }
@@ -4973,6 +5018,54 @@ export class TradingBot {
           ? Number(c.marketCfg.max_minutes_left ?? effMaxLeft)
           : effMaxLeft;
         if (c.minutesLeft < cMinL || c.minutesLeft > cMaxL) return false;
+
+        if (c.adminQuietDemo) {
+          if (cfg.mode !== "demo" || isEndgameCand || Object.keys(this.openPositions).length > 0) return false;
+          const quietEdge = dec === "yes" ? Number(c.analysis?.edge_yes_cents ?? 0) : Number(c.analysis?.edge_no_cents ?? 0);
+          const quietAsk = dec === "yes" ? c.yesAsk : c.noAsk;
+          const quietBid = dec === "yes" ? c.yesBid : c.noBid;
+          const quietAtr = Number(c.analysis?.atr_pct ?? 0);
+          const quietDailyPnl = getTodayRealizedPnl(cfg.mode, this.userId);
+          const quietLossLimit = Math.min(
+            Number(effC.max_daily_loss_usd ?? 15),
+            Number(effC.max_daily_spend_usd ?? 30)
+          );
+          if (
+            getTodaySpend(cfg.mode, this.userId) >= quietLossLimit ||
+            (Number(effC.max_daily_profit_usd ?? 0) > 0 && quietDailyPnl >= Number(effC.max_daily_profit_usd)) ||
+            quietAsk === null ||
+            quietBid === null ||
+            quietAsk < quietBid ||
+            quietAsk - quietBid > Number(effC.max_spread_cents ?? 3) ||
+            quietEdge < Number(effC.min_edge_cents ?? 9) ||
+            quietAtr < Number(effC.min_atr_pct ?? 0.05) ||
+            quietAtr > Number(effC.max_atr_pct ?? 0.28)
+          ) {
+            return false;
+          }
+        }
+
+        if (adminAdaptiveEnabled && cfg.mode === "live") {
+          const gateKey = adminDemoHourKey(c.series, curHour);
+          const gate = evaluateAdminDemoLiveGate(this.adminDemoPerformanceBySeriesHour.get(gateKey));
+          const gateState = gate.allowed ? "ready" : gate.reason;
+          const previousGateState = this.adminAdaptiveGateLogState.get(gateKey);
+          if (previousGateState !== gateState) {
+            const stats = gate.stats;
+            const detail = stats
+              ? `muestra=${stats.closedTrades}, días=${stats.activeDays}, PnL=$${stats.netPnlUsd.toFixed(2)}, PF=${stats.profitFactor.toFixed(2)}`
+              : "sin cierres Demo válidos";
+            logEvent(
+              "INFO",
+              gate.allowed
+                ? `✅ Auto Admin habilita LIVE para ${c.series} a las ${String(curHour).padStart(2, "0")}:00 (${detail}).`
+                : `⏸️ Auto Admin pausa LIVE en ${c.series} a las ${String(curHour).padStart(2, "0")}:00 hasta que Demo confirme expectativa positiva (${gate.reason}; ${detail}).`,
+              this.userId
+            );
+            this.adminAdaptiveGateLogState.set(gateKey, gateState);
+          }
+          if (!gate.allowed) return false;
+        }
 
         // v2.168 Alpha Engine #2: "Winner Double-Dip" — allow 1x Endgame 1:30 add-on onto an already-winning risk-free Runner!
         const existingPosOnTicker = this.openPositions[c.ticker];

@@ -555,6 +555,7 @@ export function sanitizeCustomPresetSettings(
   merged.trade_end_hour = Math.trunc(clamp(num("trade_end_hour", currentCfg.trade_end_hour), 0, 23));
   merged.auto_schedule_start = flag("auto_schedule_start", currentCfg.auto_schedule_start ?? 1);
   merged.auto_select_profile = flag("auto_select_profile", currentCfg.auto_select_profile ?? 0);
+  merged.admin_adaptive_mode = Number(currentCfg.admin_adaptive_mode ?? 0) === 1 ? 1 : 0;
   merged.multi_series_scan = flag("multi_series_scan", currentCfg.multi_series_scan ?? 0);
   if (rawSettings.enabled_series !== undefined) {
     merged.enabled_series = normalizeEnabledSeries(rawSettings.enabled_series, currentCfg.series_ticker);

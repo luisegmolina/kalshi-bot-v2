@@ -777,6 +777,74 @@ window.__stratLabel = window.__stratLabel || function (m) {
       }
     }
 
+    function updateAdminAdaptiveProfileUi() {
+      const button = document.getElementById("btnAdminAdaptiveProfile");
+      const status = document.getElementById("adminAdaptiveProfileStatus");
+      if (!button) return;
+      const enabled = Boolean(STATE.adminAdaptiveMode);
+      button.setAttribute("aria-pressed", enabled ? "true" : "false");
+      button.className =
+        "px-4 py-2.5 rounded-lg border font-extrabold text-xs transition-colors cursor-pointer " +
+        (enabled
+          ? "bg-emerald-500/20 border-emerald-400/55 text-emerald-200"
+          : "bg-amber-400 hover:bg-amber-300 border-amber-400 text-[#1a1102]");
+      button.textContent = enabled
+        ? tr("👑 Auto Admin: ACTIVADO", "👑 Admin Auto: ON")
+        : tr("👑 Activar Auto Admin", "👑 Enable Admin Auto");
+      if (status) {
+        status.textContent = enabled
+          ? STATE.mode === "live"
+            ? tr(
+                  "LIVE: solo acepta entradas en series/horas que superen la puerta de evidencia Demo de 30 días. El historial se recopila cuando el modo Demo está seleccionado; no cambia el modo ni envía órdenes Demo en segundo plano.",
+                  "LIVE: entries are allowed only for series/hours that pass the 30-day Demo evidence gate. Demo history is collected while Demo mode is selected; this does not switch modes or send background Demo orders."
+              )
+            : tr(
+                "DEMO: prueba con límites reducidos fuera del horario configurado. No es una garantía de rentabilidad.",
+                "DEMO: tests with reduced limits outside configured hours. This is not a profitability guarantee."
+              )
+          : tr("Desactivado. El bot conserva el perfil actual y sigue gestionando posiciones abiertas.", "Off. The bot keeps its current profile and continues managing open positions.");
+      }
+    }
+
+    async function toggleAdminAdaptiveProfile(button) {
+      if (button) button.disabled = true;
+      try {
+        const r = await fetch("/api/admin/adaptive-profile", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: !STATE.adminAdaptiveMode }),
+        });
+        const j = await r.json();
+        if (!j.ok) {
+          showToast(j.error || tr("No se pudo actualizar Auto Admin.", "Could not update Admin Auto."), "err");
+          return;
+        }
+        STATE.adminAdaptiveMode = Boolean(j.enabled);
+        if (j.config) {
+          STATE.autoSelectProfile = Number(j.config.auto_select_profile || 0) === 1;
+          STATE.strategyMode = j.config.strategy_mode || STATE.strategyMode;
+          STATE.probModel = j.config.prob_model || STATE.probModel;
+          syncFormFromConfig(j.config);
+          updateAutoProfileButtonsUi();
+          highlightActivePresetCard();
+        }
+        updateAdminAdaptiveProfileUi();
+        showToast(
+          j.enabled
+            ? tr(`Auto Admin activado en modo ${String(j.mode || STATE.mode).toUpperCase()}.`, `Admin Auto enabled in ${String(j.mode || STATE.mode).toUpperCase()} mode.`)
+            : tr("Auto Admin desactivado; la gestión de posiciones abiertas continúa.", "Admin Auto disabled; open-position management continues."),
+          j.enabled ? "ok" : "info"
+        );
+        pollLive();
+        pollCopilot(true);
+      } catch {
+        showToast(tr("Error de red actualizando Auto Admin.", "Network error updating Admin Auto."), "err");
+      } finally {
+        if (button) button.disabled = false;
+        updateAdminAdaptiveProfileUi();
+      }
+    }
+
     function syncFormFromConfig(c) {
       const fields = [
         "series_ticker", "strategy_mode", "prob_model", "min_edge_cents", "max_spread_cents", "min_price_cents",
@@ -3406,6 +3474,10 @@ window.__stratLabel = window.__stratLabel || function (m) {
         }
         STATE.strategyMode = j.strategy_mode || STATE.strategyMode;
         STATE.probModel = j.prob_model || STATE.probModel;
+        if (j.admin_adaptive_mode !== undefined) {
+          STATE.adminAdaptiveMode = Number(j.admin_adaptive_mode) === 1;
+          updateAdminAdaptiveProfileUi();
+        }
         if (j.active_capital_tier) {
           STATE.activeCapitalTier = j.active_capital_tier;
         }

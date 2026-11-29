@@ -476,7 +476,7 @@
           <!-- v2.170: PLANIFICADOR DINÁMICO PERSONALIZADO POR USUARIO + CANDADOS AUTO-ESCALABLES + MOTORES ALPHA -->
           <div id="compoundPlannerStrip" class="rounded-xl bg-[#09111E] border border-emerald-500/30 px-4 py-2.5 flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 text-xs">
             <div class="flex flex-wrap items-center gap-2.5 min-w-0">
-              <span id="cpGoalBadge" class="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 font-mono text-[10px] font-extrabold text-emerald-200 uppercase tracking-wider shrink-0">{% if user.role == 'admin' and cfg.max_daily_profit_usd == 480 %}📈 Ruta $400/día{% elif cfg.max_daily_profit_usd and cfg.max_daily_profit_usd > 0 %}📈 Meta ${{ cfg.max_daily_profit_usd | round | int }}/día{% else %}📈 Plan Diario &amp; Riesgo{% endif %}</span>
+              <span id="cpGoalBadge" class="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 font-mono text-[10px] font-extrabold text-emerald-200 uppercase tracking-wider shrink-0">{% if cfg.max_daily_profit_usd and cfg.max_daily_profit_usd > 0 %}📈 Tope diario ${{ cfg.max_daily_profit_usd | round | int }}{% else %}📈 Plan Diario &amp; Riesgo{% endif %}</span>
               <span id="cpTodayTargetTxt" class="font-mono text-[11px] text-slate-200 tabular-nums">Meta Hoy: <strong class="text-emerald-300">--</strong></span>
               <span class="text-slate-600 hidden sm:inline">|</span>
               <span id="cpLocksTxt" class="font-mono text-[11px] text-slate-300 tabular-nums">Candados Hoy: <strong class="text-amber-200">--</strong></span>
@@ -1602,54 +1602,52 @@
         <!-- ========================================================== -->
         <section id="view-config" class="view-section hidden space-y-5">
           {% if user.role == 'admin' %}
-          <!-- ADMIN-ONLY EXCLUSIVE PROFILE: "config personal" (~$5,500 Bankroll -> ~$400/day Target) -->
+          <!-- ADMIN-ONLY ADAPTIVE PROFILE -->
           <div id="adminPersonalConfigBanner" class="panel p-5 border-amber-400/45 bg-gradient-to-r from-[#141008] via-[#0E1322] to-[#091815] space-y-3.5">
             <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
               <div class="space-y-1">
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 font-mono text-[10px] font-extrabold uppercase tracking-wider text-amber-200">👑 Exclusivo Admin</span>
                   <h2 class="text-sm sm:text-base font-extrabold text-white font-mono">config personal</h2>
-                  <span class="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 font-mono text-[10px] font-bold text-emerald-300">Banca ~$5,500 → Meta ~$400/día</span>
+                  <span class="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 font-mono text-[10px] font-bold text-emerald-300">Cambio adaptativo + filtro Demo</span>
                 </div>
                 <p class="text-xs text-slate-300 leading-relaxed">
-                  Activa en 1 clic la canasta institucional de <strong class="text-emerald-300">13 mercados Élite</strong> (incluye los 5 FX Majors con <code class="text-emerald-200">USD/JPY</code> y apaga altcoins chicas + <code class="text-rose-300">NATGAS</code>), calibra <strong class="text-white">3.9% Kelly ($240 máx/orden)</strong>, <strong class="text-sky-300">5 Propulsores ON</strong> y los <strong class="text-amber-200">3 Candados Diarios (-$250 / +$220 al 70% / Meta +$480)</strong> sin tocar tus llaves API.
+                  Un botón activa el perfil Admin y su selección automática por mercado. En modo Demo, permite pruebas pequeñas fuera del horario configurado; en LIVE, cada serie y hora necesita evidencia Demo reciente y rentable antes de aceptar entradas. Conserva el modo y las credenciales seleccionados, y no promete ganancias ni cambia posiciones abiertas.
                 </p>
               </div>
               <div class="flex flex-wrap items-center gap-2 shrink-0">
                 <a href="/admin" class="px-3 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-xs font-semibold text-amber-200 transition-colors" title="Ir a /admin para usar ⚖️ Equilibrar Shards Kalshi (45% Cripto #2 / 55% Macro #0)">
                   ⚖️ Shards 45% #2 / 55% #0
                 </a>
-                <button type="button" id="btnApplyAdminPersonalCopilot" onclick="applyAdminPersonalConfigNow(this, 'copilot_endgame')" class="px-3.5 py-2.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/55 text-emerald-200 font-extrabold text-xs transition-colors cursor-pointer" title="Opción B: Cero entradas Mid-Round autónomas — solo caza Endgame Élite 1:30 (89–94¢ → 100¢) y gestiona tus órdenes manuales con TP Maker + Break-Even + Escudo Target">
-                  🛡️ Modo Copiloto + Endgame 1:30
-                </button>
-                <button type="button" id="btnApplyAdminPersonalCfg" onclick="applyAdminPersonalConfigNow(this, 'autonomous')" class="px-4 py-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#1a1102] font-extrabold text-xs transition-colors cursor-pointer" title="Opción A: Autónomo IA+Quant blindado contra Gamma Tardío (≥5.5m y ≥0.35× ATR) + Endgame Élite 1:30">
-                  👑 Activar config personal
+                <button type="button" id="btnAdminAdaptiveProfile" onclick="toggleAdminAdaptiveProfile(this)" aria-pressed="{{ 'true' if cfg.admin_adaptive_mode else 'false' }}" class="px-4 py-2.5 rounded-lg border font-extrabold text-xs transition-colors cursor-pointer {% if cfg.admin_adaptive_mode %}bg-emerald-500/20 border-emerald-400/55 text-emerald-200{% else %}bg-amber-400 hover:bg-amber-300 border-amber-400 text-[#1a1102]{% endif %}">
+                  {% if cfg.admin_adaptive_mode %}👑 Auto Admin: ACTIVADO{% else %}👑 Activar Auto Admin{% endif %}
                 </button>
               </div>
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2.5 text-[11px] font-mono">
               <div class="rounded-lg bg-black/35 border border-white/[0.07] px-3 py-2 space-y-0.5">
-                <div class="text-[10px] uppercase text-emerald-300 font-bold">A. Canasta 13 Mercados Élite (4 Pos Máx)</div>
-                <div class="text-slate-200">BTC, ETH · AUD, CAD, EUR, GBP, USD/JPY</div>
-                <div class="text-slate-400">NDQ 100, S&amp;P 500 · SILVER, WTI, COPPER, US 10Y</div>
+                <div class="text-[10px] uppercase text-emerald-300 font-bold">A. Horario activo</div>
+                <div class="text-slate-200">Usa la canasta habilitada y el selector de perfil por régimen.</div>
+                <div class="text-slate-400">La activación no cambia Demo/LIVE ni las llaves.</div>
               </div>
               <div class="rounded-lg bg-black/35 border border-white/[0.07] px-3 py-2 space-y-0.5">
-                <div class="text-[10px] uppercase text-sky-300 font-bold">B. Blindaje Anti-Gamma (A) &amp; Híbrido (B)</div>
-                <div class="text-slate-200">Mid-Round ≥5.5m · ≥0.35× ATR (&lt;8.5m) / ≥0.10× (&gt;8.5m)</div>
-                <div class="text-slate-400">O 1-clic a Copiloto Manual + Endgame 1:30 Élite</div>
+                <div class="text-[10px] uppercase text-sky-300 font-bold">B. Horario tranquilo</div>
+                <div class="text-slate-200">Solo Demo; máximo $10 y una posición abierta.</div>
+                <div class="text-slate-400">Filtros más estrictos; no opera Endgame.</div>
               </div>
               <div class="rounded-lg bg-black/35 border border-white/[0.07] px-3 py-2 space-y-0.5">
-                <div class="text-[10px] uppercase text-violet-300 font-bold">C. Escala USD &amp; 5 Propulsores</div>
-                <div class="text-slate-200">3.9% Saldo + Kelly (0.25) · Tope $240/orden</div>
-                <div class="text-slate-400">IOC+Maker (1¢) · Endgame ON · 5/5 Propulsores ON</div>
+                <div class="text-[10px] uppercase text-violet-300 font-bold">C. Puerta LIVE</div>
+                <div class="text-slate-200">20 cierres Demo de esa serie/hora, en 3 días distintos.</div>
+                <div class="text-slate-400">PnL neto positivo y factor de ganancia ≥1.15.</div>
               </div>
               <div class="rounded-lg bg-black/35 border border-white/[0.07] px-3 py-2 space-y-0.5">
-                <div class="text-[10px] uppercase text-amber-300 font-bold">D. 3 Candados Diarios Sagrados</div>
-                <div class="text-slate-200">Stop Día: -$250 · Meta Día: +$480</div>
-                <div class="text-slate-400">Candado Dinámico: arma en +$220 y blinda 70%</div>
+                <div class="text-[10px] uppercase text-amber-300 font-bold">D. Evidencia acotada</div>
+                <div class="text-slate-200">Historial Demo de los últimos 30 días.</div>
+                <div class="text-slate-400">Sin umbral cumplido, se bloquean nuevas entradas LIVE.</div>
               </div>
             </div>
+            <p id="adminAdaptiveProfileStatus" class="text-[11px] text-slate-400" aria-live="polite"></p>
           </div>
           {% endif %}
 
@@ -2431,6 +2429,7 @@
       activeCapitalTier: "{{ active_capital_tier or 'custom' }}",
       manualOrderUnit: "usd",
       autoSelectProfile: Number("{{ cfg.auto_select_profile or 0 }}") === 1,
+      adminAdaptiveMode: Number("{{ cfg.admin_adaptive_mode or 0 }}") === 1,
       multiSeriesScan: Number("{{ cfg.multi_series_scan or 0 }}") === 1,
       enabledSeries: Array.isArray(INITIAL_ENABLED_SERIES) && INITIAL_ENABLED_SERIES.length ? INITIAL_ENABLED_SERIES : ["KXBTC15M"],
       maxTotalOpenPositions: Number("{{ cfg.max_total_open_positions or 6 }}"),
