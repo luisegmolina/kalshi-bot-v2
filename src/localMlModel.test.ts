@@ -301,6 +301,8 @@ describe("Free Local ML Engine — Unit & Security Suite", () => {
     assert.equal(nb.nbformat, 4);
     assert.ok(Array.isArray(nb.cells) && nb.cells.length >= 4);
     assert.ok(nbRaw.includes("gbdt_v1") && nbRaw.includes("kalshi_local_ml_model.json"));
+    assert.ok(!nbRaw.includes('"-q"') && !nbRaw.includes('"-1,"'), "Colab notebook must never quote flags or negative integers");
+    assert.ok(nbRaw.includes("%pip install --quiet") && nbRaw.includes("LEAF_IDX = -1") && nbRaw.includes("labels=[0, 1]"));
   });
 });
 
