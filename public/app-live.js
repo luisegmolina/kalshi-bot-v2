@@ -1746,16 +1746,76 @@ window.__stratLabel = window.__stratLabel || function (m) {
       });
     }
 
-    function applyChartPrefs() {
+    const CHART_MODE_KEY = "kqp_chart_mode_v1";
+    function loadSavedChartMode() {
+      try {
+        const v = localStorage.getItem(CHART_MODE_KEY);
+        if (v === "live15m" || v === "candles") return v;
+      } catch {}
+      return "live15m";
+    }
+
+    function applyChartModeVisibility() {
+      const isLive15m = (STATE.chartMode || "live15m") === "live15m";
       if (!STATE.chartPrefs) STATE.chartPrefs = loadChartPrefs();
       const p = STATE.chartPrefs;
-      if (ema5Series) ema5Series.applyOptions({ visible: p.ema5 });
-      if (ema15Series) ema15Series.applyOptions({ visible: p.ema15 });
-      if (vwapSeries) vwapSeries.applyOptions({ visible: p.vwap });
-      if (volSeries) volSeries.applyOptions({ visible: p.vol });
+      if (liveBaselineSeries) liveBaselineSeries.applyOptions({ visible: isLive15m });
+      if (candleSeries) candleSeries.applyOptions({ visible: !isLive15m });
+      if (ema5Series) ema5Series.applyOptions({ visible: !isLive15m && p.ema5 });
+      if (ema15Series) ema15Series.applyOptions({ visible: !isLive15m && p.ema15 });
+      if (vwapSeries) vwapSeries.applyOptions({ visible: !isLive15m && p.vwap });
+      if (volSeries) volSeries.applyOptions({ visible: !isLive15m && p.vol });
+      if (tvChart) {
+        tvChart.applyOptions({
+          timeScale: {
+            borderColor: "rgba(255,255,255,0.08)",
+            timeVisible: true,
+            secondsVisible: isLive15m,
+            rightOffset: isLive15m ? 14 : 8,
+            barSpacing: isLive15m ? 4 : 7,
+            minBarSpacing: isLive15m ? 1 : 2,
+          },
+        });
+      }
       const rsiEl = document.getElementById("tvRsiContainer");
-      if (rsiEl) rsiEl.style.display = p.rsi ? "" : "none";
-      if (p.rsi && rsiChart && rsiEl && rsiEl.clientWidth > 0) rsiChart.applyOptions({ width: rsiEl.clientWidth });
+      if (rsiEl) rsiEl.style.display = !isLive15m && p.rsi ? "" : "none";
+      if (!isLive15m && p.rsi && rsiChart && rsiEl && rsiEl.clientWidth > 0) rsiChart.applyOptions({ width: rsiEl.clientWidth });
+      document.querySelectorAll(".chart-lim-btn").forEach((b) => {
+        const lim = b.dataset.lim;
+        const active = isLive15m ? lim === "live15m" : Number(lim) === Number(STATE.chartLimit || 120);
+        if (lim === "live15m") {
+          b.className = "chart-lim-btn px-2 py-1 rounded text-[11px] font-mono cursor-pointer border " +
+            (active ? "text-emerald-300 bg-emerald-500/15 border-emerald-500/40 font-semibold" : "text-slate-400 hover:text-white bg-white/[0.04] border-transparent");
+        } else {
+          b.className = "chart-lim-btn px-2 py-1 rounded text-[11px] font-mono cursor-pointer border " +
+            (active ? "text-sky-300 bg-sky-500/15 border-sky-500/35" : "text-slate-400 hover:text-white bg-white/[0.04] border-transparent");
+        }
+      });
+    }
+
+    function setChartMode(modeOrLimit) {
+      if (modeOrLimit === "live15m") {
+        STATE.chartMode = "live15m";
+        try { localStorage.setItem(CHART_MODE_KEY, "live15m"); } catch {}
+        applyChartModeVisibility();
+        if (STATE.liveTicks1s?.length && liveBaselineSeries) {
+          try { liveBaselineSeries.setData(STATE.liveTicks1s); } catch {}
+          fitChartView();
+        } else {
+          loadChart(STATE.chartLimit || 120);
+        }
+        return;
+      }
+      const lim = Math.max(60, Math.min(240, Number(modeOrLimit) || 120));
+      STATE.chartMode = "candles";
+      try { localStorage.setItem(CHART_MODE_KEY, "candles"); } catch {}
+      applyChartModeVisibility();
+      loadChart(lim);
+    }
+
+    function applyChartPrefs() {
+      if (!STATE.chartPrefs) STATE.chartPrefs = loadChartPrefs();
+      applyChartModeVisibility();
       refreshChartToolbar();
     }
 
@@ -1871,6 +1931,21 @@ window.__stratLabel = window.__stratLabel || function (m) {
         wickUpColor: "#10B981", wickDownColor: "#F43F5E",
         lastValueVisible: true, priceLineVisible: true, priceLineStyle: 2, priceLineWidth: 1,
       });
+      liveBaselineSeries = tvChart.addBaselineSeries({
+        baseValue: { type: "price", price: 0 },
+        topLineColor: "#10B981",
+        topFillColor1: "rgba(16, 185, 129, 0.28)",
+        topFillColor2: "rgba(16, 185, 129, 0.02)",
+        bottomLineColor: "#F43F5E",
+        bottomFillColor1: "rgba(244, 63, 94, 0.02)",
+        bottomFillColor2: "rgba(244, 63, 94, 0.28)",
+        lineWidth: 2,
+        lastValueVisible: true,
+        priceLineVisible: true,
+        priceLineStyle: 2,
+        priceLineWidth: 1,
+        crosshairMarkerRadius: 4,
+      });
       volSeries = tvChart.addHistogramSeries({ priceFormat: { type: "volume" }, priceScaleId: "vol", lastValueVisible: false, priceLineVisible: false });
       tvChart.priceScale("vol").applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } });
       ema5Series = tvChart.addLineSeries({ color: "#38BDF8", lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
@@ -1962,6 +2037,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
           const minMove = Number(Math.pow(10, -dec).toFixed(dec));
           const pf = { priceFormat: { type: "price", precision: dec, minMove } };
           try { candleSeries.applyOptions(pf); } catch {}
+          try { liveBaselineSeries?.applyOptions(pf); } catch {}
           try { ema5Series?.applyOptions(pf); } catch {}
           try { ema15Series?.applyOptions(pf); } catch {}
           try { vwapSeries?.applyOptions(pf); } catch {}
@@ -1985,6 +2061,10 @@ window.__stratLabel = window.__stratLabel || function (m) {
           try { candleSeries.removePriceLine(strikeLine); } catch {}
           strikeLine = null;
         }
+        if (liveStrikeLine && liveBaselineSeries) {
+          try { liveBaselineSeries.removePriceLine(liveStrikeLine); } catch {}
+          liveStrikeLine = null;
+        }
         return;
       }
 
@@ -1994,6 +2074,8 @@ window.__stratLabel = window.__stratLabel || function (m) {
       const spotRef =
         opts.spot != null && Number(opts.spot) > 0
           ? Number(opts.spot)
+          : STATE.lastTickSpot != null && Number(STATE.lastTickSpot) > 0
+          ? Number(STATE.lastTickSpot)
           : STATE.chartRows?.length
           ? Number(STATE.chartRows[STATE.chartRows.length - 1].close || 0)
           : 0;
@@ -2017,6 +2099,27 @@ window.__stratLabel = window.__stratLabel || function (m) {
           axisLabelVisible: true,
           title: "Target",
         });
+        if (liveBaselineSeries) {
+          try {
+            liveBaselineSeries.applyOptions({
+              baseValue: { type: "price", price: rawNum },
+              topLineColor: yesAbove ? "#10B981" : "#F43F5E",
+              bottomLineColor: yesAbove ? "#F43F5E" : "#10B981",
+            });
+          } catch {}
+          if (liveStrikeLine) {
+            try { liveBaselineSeries.removePriceLine(liveStrikeLine); } catch {}
+            liveStrikeLine = null;
+          }
+          liveStrikeLine = liveBaselineSeries.createPriceLine({
+            price: rawNum,
+            color: "#10B981",
+            lineWidth: 1,
+            lineStyle: 2,
+            axisLabelVisible: true,
+            title: "Target",
+          });
+        }
         STATE.chartStrikeLinePrice = rawNum;
       }
 
@@ -2025,15 +2128,76 @@ window.__stratLabel = window.__stratLabel || function (m) {
       }
     }
 
+    function renderLivePredictionParity(frame) {
+      const feedDot = document.getElementById("chartFeedDot");
+      const feedTxt = document.getElementById("chartFeedTxt");
+      const kProbEl = document.getElementById("chartKalshiProb");
+      const mProbEl = document.getElementById("chartModelProb");
+      const edgeEl = document.getElementById("chartLiveEdge");
+      if (!frame) return;
+
+      const isWs = frame.spot_source === "brti_ws";
+      const srcCnt = Number(frame.sources ?? frame.sources_count ?? 0);
+      if (feedTxt) {
+        feedTxt.textContent = isWs
+          ? tr(`BRTI WS (${srcCnt || 2}f) · 1s`, `BRTI WS (${srcCnt || 2}x) · 1s`)
+          : tr("BRTI Vivo · REST", "BRTI Live · REST");
+      }
+      if (feedDot) {
+        feedDot.className = "h-1.5 w-1.5 rounded-full animate-pulse " + (isWs ? "bg-emerald-400" : "bg-sky-400");
+      }
+
+      const pred = frame.prediction || null;
+      if (kProbEl) {
+        if (pred && pred.kalshi_yes_pct != null) {
+          const yP = Math.round(Number(pred.kalshi_yes_pct));
+          const nP = Math.max(0, 100 - yP);
+          kProbEl.innerHTML = `<span class="text-emerald-300">YES ${yP}%</span> <span class="text-slate-500">/</span> <span class="text-rose-300">NO ${nP}%</span>`;
+        } else if (frame.yes_ask != null) {
+          const yP = Math.round(Number(frame.yes_ask));
+          kProbEl.innerHTML = `<span class="text-emerald-300">YES ${yP}%</span> <span class="text-slate-500">/</span> <span class="text-rose-300">NO ${Math.max(0, 100 - yP)}%</span>`;
+        } else {
+          kProbEl.textContent = "--";
+        }
+      }
+
+      if (mProbEl) {
+        if (pred && pred.model_yes_pct != null) {
+          const mY = Number(pred.model_yes_pct);
+          const cls = mY >= 50 ? "text-emerald-300" : "text-rose-300";
+          mProbEl.innerHTML = `<span class="${cls}">YES ${mY.toFixed(1)}%</span> <span class="text-slate-500">(${(100 - mY).toFixed(1)}% NO)</span>`;
+        } else {
+          mProbEl.textContent = "--";
+        }
+      }
+
+      if (edgeEl) {
+        if (pred && (pred.edge_yes_cents != null || pred.edge_no_cents != null)) {
+          const eY = pred.edge_yes_cents != null ? Number(pred.edge_yes_cents) : -999;
+          const eN = pred.edge_no_cents != null ? Number(pred.edge_no_cents) : -999;
+          const bestSide = eY >= eN ? "YES" : "NO";
+          const bestEdge = Math.max(eY, eN);
+          edgeEl.textContent = `Edge ${bestSide} ${bestEdge >= 0 ? "+" : ""}${bestEdge.toFixed(1)}¢`;
+          edgeEl.className =
+            "px-1.5 py-0.5 rounded border font-semibold " +
+            (bestEdge >= 5
+              ? "bg-emerald-500/15 border-emerald-400/45 text-emerald-300"
+              : bestEdge > 0
+              ? "bg-sky-500/15 border-sky-400/35 text-sky-300"
+              : "bg-white/[0.04] border-white/10 text-slate-400");
+        } else {
+          edgeEl.textContent = "Edge --";
+          edgeEl.className = "px-1.5 py-0.5 rounded bg-white/[0.05] border border-white/10 text-slate-400 font-semibold";
+        }
+      }
+    }
+
     async function loadChart(limit = 120) {
       const reqSeries = String(STATE.series || "KXBTC15M").trim().toUpperCase();
       const limitChanged = STATE.chartLimit !== limit;
       STATE.chartLimit = limit;
-      document.querySelectorAll(".chart-lim-btn").forEach((b) => {
-        const active = Number(b.dataset.lim) === limit;
-        b.className = "chart-lim-btn px-2 py-1 rounded text-[11px] font-mono cursor-pointer border " +
-          (active ? "text-sky-300 bg-sky-500/15 border-sky-500/35" : "text-slate-400 hover:text-white bg-white/[0.04] border-transparent");
-      });
+      if (!STATE.chartMode) STATE.chartMode = loadSavedChartMode();
+      applyChartModeVisibility();
       try {
         const r = await fetch(`/api/candles?series=${encodeURIComponent(reqSeries)}&limit=${limit}`, { cache: "no-store" });
         const j = await r.json();
@@ -2053,19 +2217,40 @@ window.__stratLabel = window.__stratLabel || function (m) {
           if (cat === "forex" || cat === "indices") return formatted;
           return "$" + formatted;
         };
-        document.getElementById("chartAssetLabel").textContent = `${j.label || j.asset} · ${j.series} · 1m`;
-        document.getElementById("hdrSpot").textContent = fmtAssetPx(j.spot);
+        const isLive15m = STATE.chartMode === "live15m";
+        document.getElementById("chartAssetLabel").textContent = `${j.label || j.asset} · ${j.series} · ${isLive15m ? "1s BRTI" : "1m"}`;
+
+        // Never jump backwards in time if our live SSE WebSocket already delivered a newer tick!
+        const apiSpotTs = Number(j.spot_ts_ms || Date.now());
+        const useNewerWsSpot =
+          STATE.lastTickSpot != null &&
+          STATE.lastTickSpot > 0 &&
+          Number(STATE.lastTickSpotTsMs || 0) > apiSpotTs + 150;
+        const effectiveSpot = useNewerWsSpot ? Number(STATE.lastTickSpot) : Number(j.spot);
+        if (!useNewerWsSpot && effectiveSpot > 0) {
+          STATE.lastTickSpot = effectiveSpot;
+          STATE.lastTickSpotTsMs = apiSpotTs;
+        }
+        if (effectiveSpot > 0 && j.candles.length > 0) {
+          const lastBar = j.candles[j.candles.length - 1];
+          lastBar.close = effectiveSpot;
+          lastBar.high = Math.max(lastBar.high, effectiveSpot);
+          lastBar.low = Math.min(lastBar.low, effectiveSpot);
+        }
+
+        document.getElementById("hdrSpot").textContent = fmtAssetPx(effectiveSpot);
         STATE.chartFmt = fmtAssetPx;
         const lastC = j.candles[j.candles.length - 1];
         const rsiNow = Number(lastC.rsi);
         const rsiTag = rsiNow >= 70 ? tr(" · sobrecompra", " · overbought") : rsiNow <= 30 ? tr(" · sobreventa", " · oversold") : "";
-        document.getElementById("chartRsiReadout").textContent = `RSI(14): ${lastC.rsi}${rsiTag} · Spot ${fmtAssetPx(j.spot)}`;
+        document.getElementById("chartRsiReadout").textContent = `RSI(14): ${lastC.rsi}${rsiTag} · Spot ${fmtAssetPx(effectiveSpot)}`;
 
         if (!tvChart) initTvChart();
         if (!candleSeries) return;
         const minMove = Number(Math.pow(10, -decimals).toFixed(decimals));
         const pf = { priceFormat: { type: "price", precision: decimals, minMove } };
         candleSeries.applyOptions(pf);
+        if (liveBaselineSeries) liveBaselineSeries.applyOptions(pf);
         ema5Series.applyOptions(pf);
         ema15Series.applyOptions(pf);
         vwapSeries.applyOptions(pf);
@@ -2076,6 +2261,28 @@ window.__stratLabel = window.__stratLabel || function (m) {
         ema15Series.setData(j.candles.map((c) => ({ time: c.time, value: c.ema15 })));
         vwapSeries.setData(j.candles.map((c) => ({ time: c.time, value: c.vwap })));
         if (rsiSeries) rsiSeries.setData(j.candles.map((c) => ({ time: c.time, value: Number(c.rsi) })));
+
+        // Merge server 1s ticks with any even newer live ticks already received over SSE
+        const mergedTicks = Array.isArray(j.ticks_1s) ? j.ticks_1s.map((pt) => ({ time: Number(pt.time), value: Number(pt.value) })) : [];
+        if (Array.isArray(STATE.liveTicks1s) && STATE.liveTicks1s.length) {
+          const lastSrvTime = mergedTicks.length ? mergedTicks[mergedTicks.length - 1].time : 0;
+          for (const pt of STATE.liveTicks1s) {
+            if (pt.time > lastSrvTime) mergedTicks.push({ time: pt.time, value: pt.value });
+            else if (pt.time === lastSrvTime && mergedTicks.length) mergedTicks[mergedTicks.length - 1].value = pt.value;
+          }
+        }
+        const cleanTicks = [];
+        for (const pt of mergedTicks) {
+          if (!(pt.time > 0 && Number.isFinite(pt.value) && pt.value > 0)) continue;
+          const prev = cleanTicks[cleanTicks.length - 1];
+          if (prev && pt.time < prev.time) continue;
+          if (prev && pt.time === prev.time) prev.value = pt.value;
+          else cleanTicks.push(pt);
+        }
+        STATE.liveTicks1s = cleanTicks.slice(-1080);
+        if (liveBaselineSeries && STATE.liveTicks1s.length) {
+          try { liveBaselineSeries.setData(STATE.liveTicks1s); } catch {}
+        }
 
         STATE.chartRows = j.candles;
         STATE.chartRowByTime = new Map(j.candles.map((c) => [c.time, c]));
@@ -2091,11 +2298,13 @@ window.__stratLabel = window.__stratLabel || function (m) {
           series: reqSeries,
           category: cat,
           decimals,
-          spot: j.spot,
+          spot: effectiveSpot,
           yesIsAbove: j.yes_is_above ?? (copMatches ? STATE.copilot?.yes_is_above : null) ?? true,
           isTbd: j.target_source === "kalshi_tbd",
           forceLine: true,
         });
+        applyChartModeVisibility();
+        renderLivePredictionParity(j);
         renderChartLegend(lastC);
         const markersList = Array.isArray(j.markers)
           ? j.markers
@@ -2127,7 +2336,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
           : [];
         candleSeries.setMarkers(markersList);
 
-        const fitKey = `${STATE.series}:${limit}`;
+        const fitKey = `${reqSeries}:${STATE.chartMode}:${limit}`;
         if (STATE.chartFitKey !== fitKey || limitChanged) {
           STATE.chartFitKey = fitKey;
           fitChartView();
@@ -2137,58 +2346,165 @@ window.__stratLabel = window.__stratLabel || function (m) {
       }
     }
 
-    // ================= REAL-TIME CHART TICKS (live spot -> last candle, ~0.7s) =================
+    // ================= REAL-TIME BRTI STREAM (SSE 250ms + WS-backed fallback) =================
     let chartTickBusy = false;
     let chartTickFails = 0;
-    function applyLiveTick(spot) {
-      const rows = STATE.chartRows;
-      if (!rows || !rows.length || !candleSeries || !(spot > 0)) return;
-      const nowSec = Math.floor(Date.now() / 1000);
-      const bucket = Math.floor(nowSec / 60) * 60;
-      let last = rows[rows.length - 1];
-      const kEma = (n) => 2 / (n + 1);
-      if (bucket > last.time) {
-        const prev = last;
-        last = {
-          time: bucket, open: prev.close, high: Math.max(prev.close, spot), low: Math.min(prev.close, spot), close: spot, volume: 0,
-          ema5: prev.ema5 + kEma(5) * (spot - prev.ema5),
-          ema15: prev.ema15 + kEma(15) * (spot - prev.ema15),
-          vwap: prev.vwap, rsi: prev.rsi,
-        };
-        rows.push(last);
-        if (rows.length > 400) rows.shift();
-        STATE.chartRowByTime.set(bucket, last);
-      } else {
-        const prevRow = rows.length > 1 ? rows[rows.length - 2] : last;
-        last.close = spot;
-        last.high = Math.max(last.high, spot);
-        last.low = Math.min(last.low, spot);
-        last.ema5 = prevRow.ema5 + kEma(5) * (spot - prevRow.ema5);
-        last.ema15 = prevRow.ema15 + kEma(15) * (spot - prevRow.ema15);
+    let chartEventSource = null;
+    let chartSseSeries = "";
+    let chartSseReconnectTimer = null;
+
+    function applyLiveTick(spot, tickTsMs = Date.now(), frame = null) {
+      if (!(spot > 0)) return;
+      const tsNum = Number(tickTsMs) || Date.now();
+      if (STATE.lastTickSpotTsMs && tsNum < STATE.lastTickSpotTsMs - 1000) return;
+      STATE.lastTickSpot = spot;
+      STATE.lastTickSpotTsMs = tsNum;
+
+      const nowSec = Math.floor(tsNum / 1000);
+      // 1. Update 1-second BRTI live baseline series (Kalshi 15m Vivo mode)
+      if (!Array.isArray(STATE.liveTicks1s)) STATE.liveTicks1s = [];
+      const last1s = STATE.liveTicks1s[STATE.liveTicks1s.length - 1];
+      if (!last1s || nowSec > last1s.time) {
+        const pt = { time: nowSec, value: spot };
+        STATE.liveTicks1s.push(pt);
+        if (STATE.liveTicks1s.length > 1080) STATE.liveTicks1s.shift();
+        if (liveBaselineSeries) {
+          try { liveBaselineSeries.update(pt); } catch {}
+        }
+      } else if (nowSec === last1s.time) {
+        last1s.value = spot;
+        if (liveBaselineSeries) {
+          try { liveBaselineSeries.update({ time: nowSec, value: spot }); } catch {}
+        }
       }
-      const d = chartDecimals();
-      const rnd = (v) => Number(Number(v).toFixed(d));
-      candleSeries.update({ time: last.time, open: last.open, high: last.high, low: last.low, close: last.close });
-      ema5Series.update({ time: last.time, value: rnd(last.ema5) });
-      ema15Series.update({ time: last.time, value: rnd(last.ema15) });
-      if (!STATE.chartHover) renderChartLegend(last);
+
+      // 2. Update 1-minute candle series simultaneously so switching timeframes is instantaneous
+      const rows = STATE.chartRows;
+      if (rows && rows.length && candleSeries) {
+        const bucket = Math.floor(nowSec / 60) * 60;
+        let last = rows[rows.length - 1];
+        const kEma = (n) => 2 / (n + 1);
+        if (bucket > last.time) {
+          const prev = last;
+          last = {
+            time: bucket, open: prev.close, high: Math.max(prev.close, spot), low: Math.min(prev.close, spot), close: spot, volume: 0,
+            ema5: prev.ema5 + kEma(5) * (spot - prev.ema5),
+            ema15: prev.ema15 + kEma(15) * (spot - prev.ema15),
+            vwap: prev.vwap, rsi: prev.rsi,
+          };
+          rows.push(last);
+          if (rows.length > 400) rows.shift();
+          STATE.chartRowByTime.set(bucket, last);
+        } else {
+          const prevRow = rows.length > 1 ? rows[rows.length - 2] : last;
+          last.close = spot;
+          last.high = Math.max(last.high, spot);
+          last.low = Math.min(last.low, spot);
+          last.ema5 = prevRow.ema5 + kEma(5) * (spot - prevRow.ema5);
+          last.ema15 = prevRow.ema15 + kEma(15) * (spot - prevRow.ema15);
+        }
+        const d = chartDecimals();
+        const rnd = (v) => Number(Number(v).toFixed(d));
+        try { candleSeries.update({ time: last.time, open: last.open, high: last.high, low: last.low, close: last.close }); } catch {}
+        try { ema5Series?.update({ time: last.time, value: rnd(last.ema5) }); } catch {}
+        try { ema15Series?.update({ time: last.time, value: rnd(last.ema15) }); } catch {}
+        if (!STATE.chartHover) renderChartLegend(last);
+      }
+
       const fmt = STATE.chartFmt;
       const hs = document.getElementById("hdrSpot");
       if (hs && fmt) hs.textContent = fmt(spot);
-      if (STATE.chartStrike) {
+
+      if (frame) {
+        if (frame.ticker) {
+          const tkEl = document.getElementById("hdrTicker");
+          if (tkEl) tkEl.textContent = frame.ticker;
+        }
+        if (frame.yes_bid != null) { const el = document.getElementById("qYesBid"); if (el) el.textContent = frame.yes_bid; }
+        if (frame.yes_ask != null) { const el = document.getElementById("qYesAsk"); if (el) el.textContent = frame.yes_ask; }
+        if (frame.no_bid != null) { const el = document.getElementById("qNoBid"); if (el) el.textContent = frame.no_bid; }
+        if (frame.no_ask != null) { const el = document.getElementById("qNoAsk"); if (el) el.textContent = frame.no_ask; }
+        if (frame.target_price != null && Number(frame.target_price) > 0) {
+          applyAuthoritativeStrike(frame.target_price, {
+            series: frame.series,
+            decimals: frame.target_decimals,
+            spot,
+            yesIsAbove: frame.yes_is_above ?? true,
+          });
+        } else if (STATE.chartStrike) {
+          try { syncStickySpotStrikeDelta(spot, STATE.chartStrike, frame.yes_is_above ?? STATE.copilot?.yes_is_above ?? true); } catch {}
+        }
+        renderLivePredictionParity(frame);
+      } else if (STATE.chartStrike) {
         try { syncStickySpotStrikeDelta(spot, STATE.chartStrike, STATE.copilot?.yes_is_above ?? true); } catch {}
       }
     }
 
-    async function chartTickLoop() {
-      let delay = 700;
+    function disconnectChartStream() {
+      if (chartSseReconnectTimer) {
+        clearTimeout(chartSseReconnectTimer);
+        chartSseReconnectTimer = null;
+      }
+      if (chartEventSource) {
+        try { chartEventSource.close(); } catch {}
+        chartEventSource = null;
+      }
+      chartSseSeries = "";
+      STATE.chartSseConnected = false;
+    }
+
+    function connectChartStream(seriesOverride) {
+      const targetSeries = String(seriesOverride || STATE.series || "KXBTC15M").trim().toUpperCase();
+      if (typeof EventSource === "undefined" || document.hidden || STATE.view !== "command") {
+        disconnectChartStream();
+        return;
+      }
+      if (chartEventSource && chartSseSeries === targetSeries && chartEventSource.readyState !== 2) {
+        return;
+      }
+      disconnectChartStream();
+      chartSseSeries = targetSeries;
       try {
-        if (!document.hidden && STATE.view === "command" && tvChart && STATE.chartRows?.length && canRunBackgroundNetPoll(false) && !chartTickBusy) {
+        const es = new EventSource(`/api/stream/chart?series=${encodeURIComponent(targetSeries)}`);
+        chartEventSource = es;
+        es.onopen = () => {
+          STATE.chartSseConnected = true;
+          chartTickFails = 0;
+        };
+        es.onmessage = (ev) => {
+          try {
+            const j = JSON.parse(ev.data);
+            if (!j || !j.ok || !(Number(j.spot) > 0)) return;
+            if (String(j.series || "").trim().toUpperCase() !== String(STATE.series || "").trim().toUpperCase()) return;
+            STATE.chartSseConnected = true;
+            applyLiveTick(Number(j.spot), Number(j.ts || Date.now()), j);
+          } catch {}
+        };
+        es.onerror = () => {
+          STATE.chartSseConnected = false;
+          if (chartEventSource === es) {
+            try { es.close(); } catch {}
+            chartEventSource = null;
+          }
+          if (!document.hidden && STATE.view === "command") {
+            if (chartSseReconnectTimer) clearTimeout(chartSseReconnectTimer);
+            chartSseReconnectTimer = setTimeout(() => connectChartStream(STATE.series), 2500);
+          }
+        };
+      } catch {
+        STATE.chartSseConnected = false;
+      }
+    }
+
+    async function chartTickLoop() {
+      let delay = STATE.chartSseConnected ? 2000 : 400;
+      try {
+        if (!STATE.chartSseConnected && !document.hidden && STATE.view === "command" && tvChart && canRunBackgroundNetPoll(false) && !chartTickBusy) {
           chartTickBusy = true;
           const r = await fetch("/api/spot-tick?series=" + encodeURIComponent(STATE.series), { cache: "no-store" });
           if (r.status === 401) { window.location.href = "/login"; return; }
           const j = await r.json();
-          if (j.ok && j.spot > 0) { chartTickFails = 0; applyLiveTick(Number(j.spot)); }
+          if (j.ok && j.spot > 0) { chartTickFails = 0; applyLiveTick(Number(j.spot), Number(j.ts || Date.now()), j); }
           else chartTickFails++;
         }
       } catch {
@@ -2196,10 +2512,10 @@ window.__stratLabel = window.__stratLabel || function (m) {
       } finally {
         chartTickBusy = false;
       }
-      if (chartTickFails > 0) delay = Math.min(8000, 700 * Math.pow(2, Math.min(chartTickFails, 4)));
+      if (chartTickFails > 0) delay = Math.min(6000, 400 * Math.pow(2, Math.min(chartTickFails, 4)));
       setTimeout(chartTickLoop, delay);
     }
-    setTimeout(chartTickLoop, 1500);
+    setTimeout(chartTickLoop, 1000);
 
     async function refreshProbModels() {
       if (!canRunBackgroundNetPoll(false)) return;
@@ -3915,8 +4231,10 @@ window.__stratLabel = window.__stratLabel || function (m) {
       setManualOrderUnit("usd");
       onSizingModeChange();
       highlightActiveCapitalTier();
+      STATE.chartMode = loadSavedChartMode();
       initTvChart();
       loadChart(120);
+      connectChartStream(STATE.series);
       refreshProbModels();
       pollLive();
       pollCopilot(true);
@@ -3950,24 +4268,36 @@ window.__stratLabel = window.__stratLabel || function (m) {
       }
 
       // Instant zero-cache position sync the millisecond the user returns from Kalshi tab/app or regains Wi-Fi/DNS
-      window.addEventListener("focus", () => { if (canRunBackgroundNetPoll(false)) pollCopilot(true); });
+      window.addEventListener("focus", () => {
+        if (canRunBackgroundNetPoll(false)) {
+          pollCopilot(true);
+          if (STATE.view === "command") connectChartStream(STATE.series);
+        }
+      });
       window.addEventListener("online", () => {
         STATE.netFailStreak = 0;
         STATE.netOffline = false;
         STATE.nextNetRetryAt = 0;
         pollCopilot(true);
         pollLive();
-        if (STATE.view === "command") loadChart(STATE.chartLimit);
+        if (STATE.view === "command") {
+          loadChart(STATE.chartLimit);
+          connectChartStream(STATE.series);
+        }
       });
       window.addEventListener("offline", () => {
         STATE.netOffline = true;
+        disconnectChartStream();
         const latEl = document.getElementById("hdrLatency");
         if (latEl) latEl.textContent = tr("Sin red...", "Offline...");
       });
       document.addEventListener("visibilitychange", () => {
-        if (!document.hidden && canRunBackgroundNetPoll(false)) {
+        if (document.hidden) {
+          disconnectChartStream();
+        } else if (canRunBackgroundNetPoll(false)) {
           pollCopilot(true);
           pollLive();
+          if (STATE.view === "command") connectChartStream(STATE.series);
         }
       });
 
@@ -3989,5 +4319,6 @@ window.__stratLabel = window.__stratLabel || function (m) {
 
       setInterval(updateCountdown, 1000);
       setInterval(() => { if (!document.hidden && canRunBackgroundNetPoll(false)) pollLive(); }, 2200);
+      setInterval(() => { if (!document.hidden && STATE.view === "command" && canRunBackgroundNetPoll(false)) refreshProbModels(); }, 4500);
       setInterval(() => { if (!document.hidden && STATE.view === "command" && canRunBackgroundNetPoll(false)) loadChart(STATE.chartLimit); }, 10000);
     })();

@@ -31,10 +31,12 @@
 
     let tvChart = null;
     let candleSeries = null;
+    let liveBaselineSeries = null;
     let ema5Series = null;
     let ema15Series = null;
     let vwapSeries = null;
     let strikeLine = null;
+    let liveStrikeLine = null;
 
     function tr(es, en) {
       return STATE.lang === "en" ? en : es;
@@ -2579,6 +2581,7 @@
       if (apiBanner) apiBanner.classList.toggle("hidden", domSection === "config" || Boolean(STATE.hasApiKeys));
 
       if (domSection === "command") {
+        if (typeof connectChartStream === "function") connectChartStream(STATE.series);
         requestAnimationFrame(() => {
           const c = tvChart ? document.getElementById("tvChartContainer") : null;
           const cw = c ? c.clientWidth : 0;
@@ -2597,21 +2600,24 @@
             window.scrollTo({ top: 0, behavior: "smooth" });
           }
         });
-      } else if (domSection === "analytics") {
-        loadAnalytics();
-        setTimeout(() => {
-          if (name === "logs") {
-            document.getElementById("logsExecutionPanel")?.scrollIntoView({ behavior: "smooth", block: "start" });
-          } else {
-            window.scrollTo({ top: 0, behavior: "smooth" });
-          }
-        }, 50);
-      } else if (domSection === "strategies") {
-        highlightActivePresetCard();
-        renderCustomPresets();
-        window.scrollTo({ top: 0, behavior: "smooth" });
       } else {
-        window.scrollTo({ top: 0, behavior: "smooth" });
+        if (typeof disconnectChartStream === "function") disconnectChartStream();
+        if (domSection === "analytics") {
+          loadAnalytics();
+          setTimeout(() => {
+            if (name === "logs") {
+              document.getElementById("logsExecutionPanel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+            } else {
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }
+          }, 50);
+        } else if (domSection === "strategies") {
+          highlightActivePresetCard();
+          renderCustomPresets();
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        } else {
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }
       }
     }
 
@@ -2651,6 +2657,9 @@
         STATE.series = series;
         STATE.chartStrike = null;
         STATE.chartStrikeLinePrice = null;
+        STATE.lastTickSpot = null;
+        STATE.lastTickSpotTsMs = 0;
+        STATE.liveTicks1s = [];
         updateSeriesButtonsUi(series);
         const cfgSel = document.getElementById("cfg_series_ticker");
         if (cfgSel) cfgSel.value = series;
@@ -2658,6 +2667,7 @@
         if (btSel) btSel.value = series;
         showToast(tr("Mercado cambiado a ", "Market switched to ") + series, "ok");
         loadChart(STATE.chartLimit);
+        if (typeof connectChartStream === "function") connectChartStream(series);
         pollCopilot(true);
         pollLive();
         refreshProbModels();

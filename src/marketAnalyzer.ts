@@ -22,6 +22,7 @@ import {
   evaluatePreEndgameDiscountHarvest,
   isCopilotEndgameOnlyMode,
 } from "./quantBoosters.js";
+import { brtiStream } from "./brtiStream.js";
 
 export { normalCdf };
 
@@ -104,17 +105,32 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 2400, init?: Reques
 
 async function fetchCoinbaseSpot(coinbasePair: string): Promise<number | null> {
   if (!coinbasePair) return null;
-  const data = await fetchJsonWithTimeout(`https://api.coinbase.com/v2/prices/${encodeURIComponent(coinbasePair)}/spot`, 1400);
-  const val = Number(data?.data?.amount);
-  return Number.isFinite(val) && val > 0 ? val : null;
+  // Use Coinbase Exchange real-time L1 orderbook ticker (sub-second bid/ask midpoint),
+  // NOT api.coinbase.com/v2/prices/.../spot which is CDN-cached 10-30s behind BRTI!
+  const data = await fetchJsonWithTimeout(
+    `https://api.exchange.coinbase.com/products/${encodeURIComponent(coinbasePair)}/ticker`,
+    1200
+  );
+  const bid = Number(data?.bid);
+  const ask = Number(data?.ask);
+  if (Number.isFinite(bid) && bid > 0 && Number.isFinite(ask) && ask > 0 && ask >= bid) {
+    return (bid + ask) / 2;
+  }
+  const price = Number(data?.price);
+  return Number.isFinite(price) && price > 0 ? price : null;
 }
 
 async function fetchKrakenSpot(krakenPair: string): Promise<number | null> {
   if (!krakenPair) return null;
-  const data = await fetchJsonWithTimeout(`https://api.kraken.com/0/public/Ticker?pair=${encodeURIComponent(krakenPair)}`, 1400);
+  const data = await fetchJsonWithTimeout(`https://api.kraken.com/0/public/Ticker?pair=${encodeURIComponent(krakenPair)}`, 1200);
   const res = data?.result;
   if (res && typeof res === "object") {
     const first = Object.values(res)[0] as any;
+    const bid = Number(first?.b?.[0]);
+    const ask = Number(first?.a?.[0]);
+    if (Number.isFinite(bid) && bid > 0 && Number.isFinite(ask) && ask > 0 && ask >= bid) {
+      return (bid + ask) / 2;
+    }
     const val = Number(first?.c?.[0]);
     return Number.isFinite(val) && val > 0 ? val : null;
   }
@@ -123,12 +139,22 @@ async function fetchKrakenSpot(krakenPair: string): Promise<number | null> {
 
 async function fetchBitstampSpot(asset: string): Promise<number | null> {
   const data = await fetchJsonWithTimeout(`https://www.bitstamp.net/api/v2/ticker/${asset.toLowerCase()}usd/`, 1200);
+  const bid = Number(data?.bid);
+  const ask = Number(data?.ask);
+  if (Number.isFinite(bid) && bid > 0 && Number.isFinite(ask) && ask > 0 && ask >= bid) {
+    return (bid + ask) / 2;
+  }
   const val = Number(data?.last);
   return Number.isFinite(val) && val > 0 ? val : null;
 }
 
 async function fetchGeminiSpot(asset: string): Promise<number | null> {
   const data = await fetchJsonWithTimeout(`https://api.gemini.com/v1/pubticker/${asset.toLowerCase()}usd`, 1200);
+  const bid = Number(data?.bid);
+  const ask = Number(data?.ask);
+  if (Number.isFinite(bid) && bid > 0 && Number.isFinite(ask) && ask > 0 && ask >= bid) {
+    return (bid + ask) / 2;
+  }
   const val = Number(data?.last);
   return Number.isFinite(val) && val > 0 ? val : null;
 }
@@ -370,8 +396,19 @@ export async function fetchCompositeSpotForSeries(
   const info = getKalshi15mSeriesInfo(seriesTicker);
   const key = `SERIES::${info.ticker}`;
   const now = Date.now();
+
+  // 0ms Real-Time BRTI WebSocket L1 midpoints (Coinbase Exchange + Kraken v2) — identical constituent methodology to Kalshi BRTI!
+  if (info.category === "crypto") {
+    const wsSpot = brtiStream.getLiveBrtiSpot(info.ticker, opts.forceFresh ? 3_500 : 5_000);
+    if (wsSpot && wsSpot.spot > 0) {
+      const wsRes: [number | null, number] = [wsSpot.spot, wsSpot.sources];
+      setBoundedMap(SPOT_CACHE, key, { ts: wsSpot.tsMs, data: wsRes }, 64);
+      return wsRes;
+    }
+  }
+
   const cached = SPOT_CACHE.get(key);
-  const maxDirectCacheMs = opts.forceFresh ? 650 : 2500;
+  const maxDirectCacheMs = opts.forceFresh ? 250 : 1200;
   if (cached && now - cached.ts < maxDirectCacheMs) {
     return cached.data;
   }
@@ -384,21 +421,49 @@ export async function fetchCompositeSpotForSeries(
       try {
         if (info.category === "crypto") {
           const majorBitstamp = ["BTC", "ETH", "SOL", "XRP"].includes(info.asset);
-          const tasks: Array<Promise<number | null>> = [];
-          if (info.coinbasePair) tasks.push(fetchCoinbaseSpot(info.coinbasePair));
-          if (info.hyperliquidCoin) tasks.push(fetchHyperliquidSpot(info.hyperliquidCoin));
-          if (info.krakenPair) tasks.push(fetchKrakenSpot(info.krakenPair));
+          const spotTasks: Array<Promise<number | null>> = [];
+          if (info.coinbasePair) spotTasks.push(fetchCoinbaseSpot(info.coinbasePair));
+          if (info.krakenPair) spotTasks.push(fetchKrakenSpot(info.krakenPair));
           if (majorBitstamp) {
-            tasks.push(fetchBitstampSpot(info.asset));
-            tasks.push(fetchGeminiSpot(info.asset));
+            spotTasks.push(fetchBitstampSpot(info.asset));
+            spotTasks.push(fetchGeminiSpot(info.asset));
           }
-          const fastValid = await raceSpotQuorum(tasks, 2, 160, (allValid) => {
-            setBoundedMap(SPOT_CACHE, key, { ts: Date.now(), data: [median(allValid), allValid.length] }, 64);
-          });
-          if (fastValid.length > 0) {
-            const res: [number | null, number] = [median(fastValid), fastValid.length];
-            setBoundedMap(SPOT_CACHE, key, { ts: Date.now(), data: res }, 64);
-            return res;
+          // Only include Hyperliquid perpetuals if there are NO genuine USD spot constituents (e.g., HYPE)
+          // so perpetual futures basis never pulls BTC/ETH/SOL/XRP off CF Benchmarks BRTI!
+          const tasks =
+            spotTasks.length > 0
+              ? spotTasks
+              : info.hyperliquidCoin
+              ? [fetchHyperliquidSpot(info.hyperliquidCoin)]
+              : [];
+
+          if (tasks.length > 0) {
+            const fastValid = await raceSpotQuorum(tasks, Math.min(2, tasks.length), 140, (allValid) => {
+              const med = median(allValid);
+              const tsNow = Date.now();
+              setBoundedMap(SPOT_CACHE, key, { ts: tsNow, data: [med, allValid.length] }, 64);
+              brtiStream.recordTick(info.ticker, med, tsNow);
+            });
+            if (fastValid.length > 0) {
+              const med = median(fastValid);
+              const tsNow = Date.now();
+              const res: [number | null, number] = [med, fastValid.length];
+              setBoundedMap(SPOT_CACHE, key, { ts: tsNow, data: res }, 64);
+              brtiStream.recordTick(info.ticker, med, tsNow);
+              return res;
+            }
+          }
+
+          // Fallback to Hyperliquid only if all USD spot REST calls failed
+          if (spotTasks.length > 0 && info.hyperliquidCoin) {
+            const hl = await fetchHyperliquidSpot(info.hyperliquidCoin);
+            if (hl && hl > 0) {
+              const tsNow = Date.now();
+              const res: [number | null, number] = [hl, 1];
+              setBoundedMap(SPOT_CACHE, key, { ts: tsNow, data: res }, 64);
+              brtiStream.recordTick(info.ticker, hl, tsNow);
+              return res;
+            }
           }
         }
 
@@ -411,8 +476,10 @@ export async function fetchCompositeSpotForSeries(
               ? ySnap.candles[ySnap.candles.length - 1].close
               : null;
           if (yPx && yPx > 0) {
+            const tsNow = Date.now();
             const res: [number | null, number] = [yPx, 1];
-            setBoundedMap(SPOT_CACHE, key, { ts: Date.now(), data: res }, 64);
+            setBoundedMap(SPOT_CACHE, key, { ts: tsNow, data: res }, 64);
+            brtiStream.recordTick(info.ticker, yPx, tsNow);
             return res;
           }
         }
@@ -428,8 +495,8 @@ export async function fetchCompositeSpotForSeries(
     return job;
   };
 
-  // Stale-while-revalidate (2.5s..9s): return warm spot in 0ms while refreshing asynchronously
-  if (!opts.forceFresh && cached && now - cached.ts < 9_000) {
+  // Stale-while-revalidate (1.2s..6s): return warm spot in 0ms while refreshing asynchronously
+  if (!opts.forceFresh && cached && now - cached.ts < 6_000) {
     startRefresh().catch(() => {});
     return cached.data;
   }
@@ -485,7 +552,7 @@ export async function fetchCandles1m(seriesTicker: string, limit = 45): Promise<
   const cacheKey = `${info.ticker}::${safeLimit}`;
   const now = Date.now();
   const cached = CANDLE_CACHE.get(cacheKey);
-  if (cached && now - cached.ts < 8_000) {
+  if (cached && now - cached.ts < 4_000) {
     return [cached.data[0], cloneCandlesLight(cached.data[1])];
   }
 

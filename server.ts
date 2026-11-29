@@ -144,6 +144,7 @@ import {
   marketYesIsAbove,
   resolveAuthoritativeMarketTarget,
 } from "./src/botEngine.js";
+import { brtiStream, computeRealtimePrediction } from "./src/brtiStream.js";
 import {
   centsToUsdExact,
   parseConfigNumericField,
@@ -3332,7 +3333,7 @@ async function getLiveAnalysisSnapshot(uid: number, cfg: BotConfig, b: ReturnTyp
   const series = (cfg.series_ticker || "KXBTC15M").trim().toUpperCase();
   const cacheKey = `${uid}::${series}::${cfg.strategy_mode}::${cfg.prob_model}::${cfg.min_edge_cents}`;
   const cached = PREVIEW_ANALYSIS_CACHE.get(cacheKey);
-  if (cached && now - cached.ts < 6000) {
+  if (cached && now - cached.ts < 2000) {
     const cachedCloseMs = Date.parse(String(cached.data?.close_time || ""));
     if (Number.isFinite(cachedCloseMs) && cachedCloseMs > now) {
       return { ...cached.data, minutes_left: Number(((cachedCloseMs - now) / 60_000).toFixed(2)) };
@@ -6327,7 +6328,7 @@ app.get("/api/candles", async (req, res) => {
 
     const [[, candles], [compositeSpot, sourcesCount], liveKalshiFetch] = await Promise.all([
       fetchCandles1m(series, limit),
-      fetchCompositeSpotForSeries(series),
+      fetchCompositeSpotForSeries(series, { forceFresh: true }),
       needKalshiMarketFetch
         ? (async () => {
             let fetchedMarket: any | null = null;
@@ -6346,6 +6347,10 @@ app.get("/api/candles", async (req, res) => {
           })()
         : Promise.resolve({ fetchedMarket: null, publicSnapshot: null }),
     ]);
+
+    const liveWsQuote = brtiStream.getLiveBrtiSpot(series, 4_500);
+    const spotSource: "brti_ws" | "brti_rest" = liveWsQuote && liveWsQuote.spot > 0 ? "brti_ws" : "brti_rest";
+    const spotTsMs = liveWsQuote?.tsMs || Date.now();
 
     if (compositeSpot && compositeSpot > 0 && candles.length > 0) {
       const last = candles[candles.length - 1];
@@ -6372,6 +6377,7 @@ app.get("/api/candles", async (req, res) => {
     const ema15Arr = emaSeries(closes, 15);
     const vwapArr = vwapSeries(candles, 20);
     const rsiArr = rsiSeries(closes, 14);
+    const atrPct = atrPctCalc(candles, 14);
     const spot = compositeSpot && compositeSpot > 0 ? compositeSpot : closes[closes.length - 1];
 
     const ticker = authoritative.ticker || `${series}-PREVIEW`;
@@ -6382,6 +6388,62 @@ app.get("/api/candles", async (req, res) => {
         : Math.max(0.5, 15 - ((new Date().getMinutes() % 15) + new Date().getSeconds() / 60));
     // Always use Kalshi's exact official floor_strike — NEVER fabricate a mismatched strike from Coinbase/Binance candle open.
     const targetPrice = authoritative.target_price;
+
+    // Extract latest Kalshi quotes for live prediction parity (0ms from cache/WS)
+    const copSnap = COPILOT_CACHE.get(user.id)?.data;
+    const pubSnap = liveKalshiFetch.publicSnapshot || PUBLIC_KALSHI_CACHE.get(series)?.data || null;
+    const qFromTicker = authoritative.ticker ? botInst.quotesByTicker?.[authoritative.ticker] : null;
+    const yesBid =
+      qFromTicker?.yes_bid ??
+      (copSnap && String(copSnap.series || "").toUpperCase() === series ? copSnap.yes_bid : null) ??
+      pubSnap?.yes_bid ??
+      null;
+    const yesAsk =
+      qFromTicker?.yes_ask ??
+      (copSnap && String(copSnap.series || "").toUpperCase() === series ? copSnap.yes_ask : null) ??
+      pubSnap?.yes_ask ??
+      null;
+    const noBid =
+      qFromTicker?.no_bid ??
+      (copSnap && String(copSnap.series || "").toUpperCase() === series ? copSnap.no_bid : null) ??
+      pubSnap?.no_bid ??
+      null;
+    const noAsk =
+      qFromTicker?.no_ask ??
+      (copSnap && String(copSnap.series || "").toUpperCase() === series ? copSnap.no_ask : null) ??
+      pubSnap?.no_ask ??
+      null;
+
+    const prediction = computeRealtimePrediction({
+      spot,
+      targetPrice,
+      yesIsAbove: authoritative.yes_is_above,
+      minutesLeft,
+      atrPct,
+      yesBid,
+      yesAsk,
+      noBid,
+      noAsk,
+    });
+
+    // Build 1-second real-time tick history for Kalshi 15m live mode (seed with recent 1m closes before WS buffer start)
+    const rawTicks1s = brtiStream.getRecentTicks1s(series, 960);
+    const firstTickSec = rawTicks1s.length > 0 ? rawTicks1s[0].time : Math.floor(Date.now() / 1000);
+    const seedCutoffSec = Math.floor(Date.now() / 1000) - 960;
+    const seededTicks: Array<{ time: number; value: number }> = [];
+    for (const c of candles) {
+      const tSec = Number(c.ts || 0);
+      if (tSec >= seedCutoffSec && tSec < firstTickSec && Number.isFinite(c.close) && c.close > 0) {
+        seededTicks.push({ time: tSec, value: c.close });
+      }
+    }
+    const ticks1s = [...seededTicks, ...rawTicks1s];
+    const nowSecTick = Math.floor(Date.now() / 1000);
+    if (spot > 0 && (!ticks1s.length || ticks1s[ticks1s.length - 1].time < nowSecTick)) {
+      ticks1s.push({ time: nowSecTick, value: spot });
+    } else if (spot > 0 && ticks1s.length && ticks1s[ticks1s.length - 1].time === nowSecTick) {
+      ticks1s[ticks1s.length - 1].value = spot;
+    }
 
     const firstTs = candles[0]?.ts || 0;
     const seenMarkerKeys = new Set<string>();
@@ -6407,6 +6469,7 @@ app.get("/api/candles", async (req, res) => {
         return true;
       });
 
+    res.setHeader("Cache-Control", "no-store");
     res.json({
       ok: true,
       series,
@@ -6419,10 +6482,19 @@ app.get("/api/candles", async (req, res) => {
       yes_is_above: authoritative.yes_is_above,
       close_time: authoritative.close_time,
       spot,
+      spot_source: spotSource,
+      spot_ts_ms: spotTsMs,
       sources_count: sourcesCount,
+      atr_pct: Number(atrPct.toFixed(4)),
+      yes_bid: yesBid,
+      yes_ask: yesAsk,
+      no_bid: noBid,
+      no_ask: noAsk,
+      prediction,
       ticker,
       target_price: targetPrice,
       minutes_left: Number(minutesLeft.toFixed(2)),
+      ticks_1s: ticks1s,
       candles: candles.map((c, idx) => ({
         time: Number(c.ts || 0),
         open: c.open,
@@ -6442,23 +6514,227 @@ app.get("/api/candles", async (req, res) => {
   }
 });
 
-// Ultra-light live spot tick for the chart (shared 650ms spot cache + in-flight dedupe across users)
+function buildLiveTickPayload(uid: number, cfg: BotConfig, series: string, spot: number, sources: number, spotSource: "brti_ws" | "brti_rest", tsMs: number) {
+  const botInst = botManager.getBot(uid);
+  const sInfo = getKalshi15mSeriesInfo(series);
+  const auth = resolveAuthoritativeMarketTarget({
+    series,
+    fallbackDecimals: sInfo.priceDecimals,
+    nowMs: Date.now(),
+    botCachedEntry: botInst.getCachedActiveMarketEntry(series),
+    copilotSnapshot: COPILOT_CACHE.get(uid)?.data || null,
+    publicSnapshot: PUBLIC_KALSHI_CACHE.get(series)?.data || null,
+  });
+  const closeMs = auth.close_time ? Date.parse(auth.close_time) : NaN;
+  const minutesLeft =
+    Number.isFinite(closeMs) && closeMs > Date.now()
+      ? Math.max(0.02, (closeMs - Date.now()) / 60_000)
+      : Math.max(0.05, 15 - ((new Date().getMinutes() % 15) + new Date().getSeconds() / 60));
+
+  const copSnap = COPILOT_CACHE.get(uid)?.data;
+  const pubSnap = PUBLIC_KALSHI_CACHE.get(series)?.data || null;
+  const qByTk = auth.ticker ? botInst.quotesByTicker?.[auth.ticker] : null;
+  const wsOb = auth.ticker && hasApiKeys(cfg) ? botInst.getClient(cfg).getCachedOrderbookSummary(auth.ticker, 10_000) : null;
+
+  const yesBid =
+    wsOb?.yes_bid ??
+    qByTk?.yes_bid ??
+    (copSnap && String(copSnap.series || "").toUpperCase() === series ? copSnap.yes_bid : null) ??
+    pubSnap?.yes_bid ??
+    null;
+  const yesAsk =
+    wsOb?.yes_ask ??
+    qByTk?.yes_ask ??
+    (copSnap && String(copSnap.series || "").toUpperCase() === series ? copSnap.yes_ask : null) ??
+    pubSnap?.yes_ask ??
+    null;
+  const noBid =
+    wsOb?.no_bid ??
+    qByTk?.no_bid ??
+    (copSnap && String(copSnap.series || "").toUpperCase() === series ? copSnap.no_bid : null) ??
+    pubSnap?.no_bid ??
+    null;
+  const noAsk =
+    wsOb?.no_ask ??
+    qByTk?.no_ask ??
+    (copSnap && String(copSnap.series || "").toUpperCase() === series ? copSnap.no_ask : null) ??
+    pubSnap?.no_ask ??
+    null;
+
+  const lastAn = botInst.lastAnalysis;
+  const atrPct =
+    lastAn && lastAn.asset === sInfo.asset && Number(lastAn.atr_pct) > 0
+      ? Number(lastAn.atr_pct)
+      : 0.08 * (sInfo.atrScale || 1.0);
+
+  const prediction = computeRealtimePrediction({
+    spot,
+    targetPrice: auth.target_price,
+    yesIsAbove: auth.yes_is_above,
+    minutesLeft,
+    atrPct,
+    yesBid,
+    yesAsk,
+    noBid,
+    noAsk,
+  });
+
+  return {
+    ok: true,
+    series,
+    spot,
+    sources,
+    spot_source: spotSource,
+    ts: tsMs,
+    ticker: auth.ticker,
+    target_price: auth.target_price,
+    target_decimals: auth.target_decimals,
+    target_source: auth.target_source,
+    yes_is_above: auth.yes_is_above,
+    close_time: auth.close_time,
+    yes_bid: yesBid,
+    yes_ask: yesAsk,
+    no_bid: noBid,
+    no_ask: noAsk,
+    prediction,
+  };
+}
+
+// Ultra-light live spot + prediction tick for the chart (0ms when BRTI WS is live, 250ms REST fallback)
 app.get("/api/spot-tick", async (req, res) => {
   const user = getCurrentUser(req);
   const cfg = getConfig(user.id);
   const rawSeries = String(req.query.series || cfg.series_ticker || "KXBTC15M").trim().toUpperCase();
   const series = VALID_15M_SERIES_SET.has(rawSeries) ? rawSeries : cfg.series_ticker || "KXBTC15M";
   try {
-    const [spot, sources] = await fetchCompositeSpotForSeries(series, { forceFresh: true });
+    const liveWs = brtiStream.getLiveBrtiSpot(series, 4_500);
+    const [spot, sources] = liveWs
+      ? ([liveWs.spot, liveWs.sources] as [number, number])
+      : await fetchCompositeSpotForSeries(series, { forceFresh: true });
     if (!spot || !(spot > 0)) {
       res.status(503).json({ ok: false, error: "spot_unavailable" });
       return;
     }
     res.setHeader("Cache-Control", "no-store");
-    res.json({ ok: true, series, spot, sources, ts: Date.now() });
+    res.json(
+      buildLiveTickPayload(
+        user.id,
+        cfg,
+        series,
+        spot,
+        sources,
+        liveWs ? "brti_ws" : "brti_rest",
+        liveWs?.tsMs || Date.now()
+      )
+    );
   } catch (e: any) {
     res.status(503).json({ ok: false, error: e?.message || String(e) });
   }
+});
+
+// Active SSE chart stream count per user (prevents tab leaks over 7-day sessions)
+const ACTIVE_CHART_STREAMS_BY_USER = new Map<number, number>();
+
+// Real-time Server-Sent Events stream (250ms BRTI WebSocket + Kalshi quote & prediction parity)
+app.get("/api/stream/chart", (req, res) => {
+  const user = getCurrentUser(req);
+  const uid = user.id;
+  const cfg = getConfig(uid);
+  const rawSeries = String(req.query.series || cfg.series_ticker || "KXBTC15M").trim().toUpperCase();
+  const series = VALID_15M_SERIES_SET.has(rawSeries) ? rawSeries : cfg.series_ticker || "KXBTC15M";
+
+  const curStreams = ACTIVE_CHART_STREAMS_BY_USER.get(uid) || 0;
+  if (curStreams >= 5) {
+    res.status(429).json({ ok: false, error: "too_many_streams" });
+    return;
+  }
+  ACTIVE_CHART_STREAMS_BY_USER.set(uid, curStreams + 1);
+
+  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no");
+  res.flushHeaders?.();
+
+  let closed = false;
+  let lastSentSig = "";
+  let lastKeepaliveMs = Date.now();
+  let pendingRest = false;
+
+  const pushFrame = (spot: number, sources: number, spotSource: "brti_ws" | "brti_rest", tsMs: number, force = false) => {
+    if (closed || !(spot > 0)) return;
+    const curCfg = getConfig(uid);
+    const payload = buildLiveTickPayload(uid, curCfg, series, spot, sources, spotSource, tsMs);
+    const secBucket = Math.floor(Date.now() / 1000);
+    const sig = `${payload.spot}|${payload.target_price}|${payload.yes_bid}|${payload.yes_ask}|${payload.no_bid}|${payload.no_ask}|${secBucket}`;
+    if (!force && sig === lastSentSig) return;
+    lastSentSig = sig;
+    lastKeepaliveMs = Date.now();
+    try {
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    } catch {
+      cleanup();
+    }
+  };
+
+  const emitLatest = async (force = false) => {
+    if (closed) return;
+    const liveWs = brtiStream.getLiveBrtiSpot(series, 4_500);
+    if (liveWs && liveWs.spot > 0) {
+      pushFrame(liveWs.spot, liveWs.sources, "brti_ws", liveWs.tsMs, force);
+      return;
+    }
+    if (pendingRest) return;
+    pendingRest = true;
+    try {
+      const [spot, sources] = await fetchCompositeSpotForSeries(series, { forceFresh: true });
+      if (spot && spot > 0) {
+        pushFrame(spot, sources, "brti_rest", Date.now(), force);
+      }
+    } catch {
+    } finally {
+      pendingRest = false;
+    }
+  };
+
+  const unsubWs = brtiStream.subscribe(series, (q) => {
+    if (!closed && q.spot > 0) {
+      pushFrame(q.spot, q.sources, "brti_ws", q.tsMs, false);
+    }
+  });
+
+  // 250ms sync heartbeat for non-WS assets + Kalshi quote/countdown parity
+  const tickTimer = setInterval(() => {
+    if (closed) return;
+    void emitLatest(false);
+    if (Date.now() - lastKeepaliveMs > 15_000) {
+      lastKeepaliveMs = Date.now();
+      try {
+        res.write(`: keepalive\n\n`);
+      } catch {
+        cleanup();
+      }
+    }
+  }, 250);
+
+  // Immediately push initial frame
+  void emitLatest(true);
+
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
+    clearInterval(tickTimer);
+    unsubWs();
+    const cur = ACTIVE_CHART_STREAMS_BY_USER.get(uid) || 1;
+    if (cur <= 1) ACTIVE_CHART_STREAMS_BY_USER.delete(uid);
+    else ACTIVE_CHART_STREAMS_BY_USER.set(uid, cur - 1);
+    try {
+      res.end();
+    } catch {}
+  };
+
+  req.on("close", cleanup);
+  req.on("error", cleanup);
 });
 
 app.get("/api/prob-models/live", async (req, res) => {
@@ -7035,6 +7311,7 @@ const server =
   process.env.NODE_ENV !== "test"
     ? app.listen(PORT, "0.0.0.0", () => {
         console.log(`Kalshi Quant Pro server listening on http://0.0.0.0:${PORT}`);
+        brtiStream.ensureStarted();
         botManager.startSupervisor(15_000);
       })
     : null;
@@ -7045,6 +7322,7 @@ async function gracefulShutdown(signal: string, exitCode = 0, emergency = false)
   if (isShuttingDown) return;
   isShuttingDown = true;
   console.log(`[Server] Received ${signal}, stopping bots and flushing state...`);
+  brtiStream.stop();
   botManager.stopSupervisor();
   if (emergency) {
     try {

@@ -18,6 +18,11 @@ import {
 } from "./database.js";
 import { isClosedTradeSide } from "./analytics.js";
 import { formatTelegramTradeHtml } from "./telegramAlerts.js";
+import {
+  BrtiStreamHub,
+  computeBrtiComposite,
+  computeRealtimePrediction,
+} from "./brtiStream.js";
 
 test("KalshiClient.getOpenPositions sends count_filter=position, settlement_status=unsettled, and paginates cursor", async () => {
   const { privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -421,4 +426,107 @@ test("getActiveMarketFast uses short 1.5s TTL when Kalshi floor_strike is initia
   assert.equal(calls, 2);
   assert.equal(extractTargetPrice(third), 59455.37);
 });
+
+test("computeBrtiComposite computes BRTI median, filters stale feeds and single-exchange outliers", () => {
+  const now = 1_700_000_000_000;
+  // 3 fresh quotes + 1 outlier (>0.45% off median) + 1 stale (>15s old)
+  const res = computeBrtiComposite(
+    [
+      { exchange: "coinbase", bid: 60000, ask: 60002, mid: 60001, tsMs: now - 100 },
+      { exchange: "kraken", bid: 59998, ask: 60000, mid: 59999, tsMs: now - 200 },
+      { exchange: "bitstamp", bid: 60002, ask: 60004, mid: 60003, tsMs: now - 300 },
+      { exchange: "gemini", bid: 61500, ask: 61510, mid: 61505, tsMs: now - 150 }, // +2.5% outlier -> must drop
+      { exchange: "rest", bid: 55000, ask: 55002, mid: 55001, tsMs: now - 25_000 }, // stale -> must ignore
+    ],
+    now,
+    15_000
+  );
+  assert.ok(res);
+  assert.equal(res.spot, 60001);
+  assert.equal(res.sources, 3);
+  assert.deepEqual(res.exchanges.slice().sort(), ["bitstamp", "coinbase", "kraken"]);
+  assert.equal(res.tsMs, now - 100);
+
+  // All stale returns null
+  assert.equal(
+    computeBrtiComposite([{ exchange: "coinbase", bid: 60000, ask: 60002, mid: 60001, tsMs: now - 20_000 }], now, 15_000),
+    null
+  );
+});
+
+test("BrtiStreamHub records external quotes, maintains monotonic 1-second tick ring buffer, and caps at 1080 ticks", () => {
+  const hub = new BrtiStreamHub();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const baseSec = nowSec - 10;
+  // Record out-of-order / duplicate second ticks -> must deduplicate same second and ignore backward timestamp
+  hub.recordTick("KXBTC15M", 60000, baseSec * 1000 + 100);
+  hub.recordTick("KXBTC15M", 60005, baseSec * 1000 + 800); // same second updates value
+  hub.recordTick("KXBTC15M", 59990, (baseSec - 5) * 1000); // older second ignored
+  hub.recordTick("KXBTC15M", 60010, (baseSec + 1) * 1000);
+
+  const ticks = hub.getRecentTicks1s("KXBTC15M", 60);
+  assert.deepEqual(ticks, [
+    { time: baseSec, value: 60005 },
+    { time: baseSec + 1, value: 60010 },
+  ]);
+
+  // Verify 1080-second ring buffer cap on a fresh series
+  const capStart = nowSec - 1079;
+  for (let i = 0; i < 1200; i++) {
+    hub.recordTick("KXETH15M", 2000 + i, (capStart - 120 + i) * 1000);
+  }
+  const allTicks = hub.getRecentTicks1s("KXETH15M", 1080);
+  assert.equal(allTicks.length, 1080);
+  assert.equal(allTicks[allTicks.length - 1].value, 3199);
+  assert.equal(allTicks[0].time, capStart);
+});
+
+test("computeRealtimePrediction computes Kalshi parity, GBM model probability, edge cents, and winning side", () => {
+  const pred = computeRealtimePrediction({
+    spot: 60120,
+    targetPrice: 60000,
+    yesIsAbove: true,
+    minutesLeft: 5,
+    atrPct: 0.12,
+    yesBid: 64,
+    yesAsk: 66,
+    noBid: 34,
+    noAsk: 36,
+  });
+  assert.equal(pred.winning_side, "yes");
+  assert.equal(pred.delta_usd, 120);
+  assert.equal(pred.kalshi_yes_pct, 65);
+  assert.equal(pred.kalshi_no_pct, 35);
+  assert.ok(pred.model_yes_pct !== null && pred.model_yes_pct > 55 && pred.model_yes_pct < 99.5);
+  assert.equal(pred.edge_yes_cents, Number((pred.model_yes_pct! - 66).toFixed(1)));
+  assert.equal(pred.edge_no_cents, Number(((100 - pred.model_yes_pct!) - 36).toFixed(1)));
+
+  // Below strike flips winning_side to no when yesIsAbove=true
+  const predNo = computeRealtimePrediction({
+    spot: 59850,
+    targetPrice: 60000,
+    yesIsAbove: true,
+    minutesLeft: 5,
+    atrPct: 0.12,
+    yesBid: 28,
+    yesAsk: 30,
+  });
+  assert.equal(predNo.winning_side, "no");
+  assert.ok(predNo.model_yes_pct !== null && predNo.model_yes_pct < 45);
+
+  // Missing target returns null model fields while keeping Kalshi quotes intact
+  const predTbd = computeRealtimePrediction({
+    spot: 60000,
+    targetPrice: null,
+    yesIsAbove: true,
+    minutesLeft: 5,
+    atrPct: 0.12,
+    yesBid: 49,
+    yesAsk: 51,
+  });
+  assert.equal(predTbd.model_yes_pct, null);
+  assert.equal(predTbd.winning_side, null);
+  assert.equal(predTbd.kalshi_yes_pct, 50);
+});
+
 

@@ -1,0 +1,466 @@
+import WebSocket from "ws";
+import { KALSHI_15M_CATALOG, getKalshi15mSeriesInfo } from "./kalshiSeries.js";
+import { normalCdf } from "./probModels.js";
+
+export interface ExchangeL1Quote {
+  exchange: "coinbase" | "kraken" | "bitstamp" | "gemini" | "rest";
+  bid: number;
+  ask: number;
+  mid: number;
+  tsMs: number;
+}
+
+export interface BrtiCompositeQuote {
+  spot: number;
+  sources: number;
+  exchanges: string[];
+  tsMs: number;
+}
+
+export interface LiveTick1s {
+  time: number; // Unix seconds (integer, strictly monotonic)
+  value: number;
+}
+
+export interface RealtimePredictionSnapshot {
+  model_yes_pct: number | null;
+  kalshi_yes_pct: number | null;
+  kalshi_no_pct: number | null;
+  edge_yes_cents: number | null;
+  edge_no_cents: number | null;
+  delta_usd: number | null;
+  delta_pct: number | null;
+  winning_side: "yes" | "no" | "tie" | null;
+  minutes_left: number;
+}
+
+function medianSorted(sorted: number[]): number {
+  const n = sorted.length;
+  if (n === 0) return NaN;
+  const mid = Math.floor(n / 2);
+  return n % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+}
+
+/**
+ * Computes a CF Benchmarks BRTI-aligned composite spot from live L1 orderbook midpoints `(bid+ask)/2`.
+ * Drops stale feeds (> maxAgeMs) and rejects single-exchange outlier spikes (> 0.45% from median when >= 3 feeds).
+ */
+export function computeBrtiComposite(
+  quotes: ExchangeL1Quote[],
+  nowMs = Date.now(),
+  maxAgeMs = 5_000
+): BrtiCompositeQuote | null {
+  const fresh = quotes.filter(
+    (q) =>
+      q &&
+      Number.isFinite(q.mid) &&
+      q.mid > 0 &&
+      Number.isFinite(q.tsMs) &&
+      nowMs - q.tsMs <= maxAgeMs
+  );
+  if (!fresh.length) return null;
+
+  const sortedAll = fresh.map((q) => q.mid).sort((a, b) => a - b);
+  const rawMed = medianSorted(sortedAll);
+
+  const filtered =
+    fresh.length >= 3 && rawMed > 0
+      ? fresh.filter((q) => Math.abs(q.mid - rawMed) / rawMed <= 0.0045)
+      : fresh;
+  const used = filtered.length > 0 ? filtered : fresh;
+  const usedSorted = used.map((q) => q.mid).sort((a, b) => a - b);
+  const spot = medianSorted(usedSorted);
+  if (!Number.isFinite(spot) || spot <= 0) return null;
+
+  let latestTs = 0;
+  for (const q of used) {
+    if (q.tsMs > latestTs) latestTs = q.tsMs;
+  }
+
+  return {
+    spot,
+    sources: used.length,
+    exchanges: used.map((q) => q.exchange),
+    tsMs: latestTs || nowMs,
+  };
+}
+
+/**
+ * Ultra-fast (<0.05ms) real-time probability & Kalshi prediction alignment snapshot.
+ * Recalculated on every sub-second BRTI spot or Kalshi orderbook tick so the web chart
+ * moves in lockstep with Kalshi's own live market probability.
+ */
+export function computeRealtimePrediction(params: {
+  spot: number | null;
+  targetPrice: number | null;
+  yesIsAbove?: boolean | null;
+  minutesLeft: number;
+  atrPct?: number | null;
+  yesBid?: number | null;
+  yesAsk?: number | null;
+  noBid?: number | null;
+  noAsk?: number | null;
+}): RealtimePredictionSnapshot {
+  const minLeft = Math.max(0.02, Number(params.minutesLeft || 0.02));
+  const validC = (v: any): number | null => {
+    if (v === null || v === undefined || String(v).trim() === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 && n <= 100 ? n : null;
+  };
+
+  const yBid = validC(params.yesBid);
+  const yAsk = validC(params.yesAsk);
+  const nBid = validC(params.noBid);
+  const nAsk = validC(params.noAsk);
+
+  let kalshiYesPct: number | null = null;
+  if (yBid !== null && yAsk !== null && yAsk >= yBid) {
+    kalshiYesPct = Number(((yBid + yAsk) / 2).toFixed(1));
+  } else if (yAsk !== null && yAsk >= 1 && yAsk <= 99) {
+    kalshiYesPct = Number(yAsk.toFixed(1));
+  } else if (yBid !== null && yBid >= 1 && yBid <= 99) {
+    kalshiYesPct = Number(yBid.toFixed(1));
+  } else if (nAsk !== null && nAsk >= 1 && nAsk <= 99) {
+    kalshiYesPct = Number((100 - nAsk).toFixed(1));
+  }
+  const kalshiNoPct = kalshiYesPct !== null ? Number((100 - kalshiYesPct).toFixed(1)) : null;
+
+  const spot = params.spot != null && Number.isFinite(params.spot) && params.spot > 0 ? Number(params.spot) : null;
+  const target =
+    params.targetPrice != null && Number.isFinite(params.targetPrice) && params.targetPrice > 0
+      ? Number(params.targetPrice)
+      : null;
+
+  if (spot === null || target === null) {
+    return {
+      model_yes_pct: null,
+      kalshi_yes_pct: kalshiYesPct,
+      kalshi_no_pct: kalshiNoPct,
+      edge_yes_cents: null,
+      edge_no_cents: null,
+      delta_usd: null,
+      delta_pct: null,
+      winning_side: null,
+      minutes_left: Number(minLeft.toFixed(2)),
+    };
+  }
+
+  const yesIsAbove = params.yesIsAbove !== false;
+  const deltaUsd = spot - target;
+  const deltaPct = (deltaUsd / target) * 100;
+  const winningSide: "yes" | "no" | "tie" =
+    Math.abs(deltaUsd) < 1e-12
+      ? "tie"
+      : yesIsAbove
+      ? spot >= target
+        ? "yes"
+        : "no"
+      : spot <= target
+      ? "yes"
+      : "no";
+
+  // Match probModels.ts volatility scaling (1m ATR% -> per-minute log-return sigma)
+  const atrPct =
+    params.atrPct != null && Number.isFinite(params.atrPct) && params.atrPct > 0
+      ? Math.max(0.015, Math.min(2.5, Number(params.atrPct)))
+      : 0.08;
+  const sigma1m = Math.max(0.00018, (atrPct / 100) * 0.68);
+  const sigmaT = Math.max(1e-6, sigma1m * Math.sqrt(minLeft));
+  const z = (Math.log(spot / target) - 0.5 * sigma1m * sigma1m * minLeft) / sigmaT;
+  const probAbove = normalCdf(z);
+  const rawYesProb = yesIsAbove ? probAbove : 1 - probAbove;
+  const modelYesPct = Number(Math.max(0.1, Math.min(99.9, rawYesProb * 100)).toFixed(1));
+
+  const edgeYes = yAsk !== null && yAsk >= 1 && yAsk <= 99 ? Number((modelYesPct - yAsk).toFixed(1)) : null;
+  const edgeNo = nAsk !== null && nAsk >= 1 && nAsk <= 99 ? Number((100 - modelYesPct - nAsk).toFixed(1)) : null;
+
+  return {
+    model_yes_pct: modelYesPct,
+    kalshi_yes_pct: kalshiYesPct,
+    kalshi_no_pct: kalshiNoPct,
+    edge_yes_cents: edgeYes,
+    edge_no_cents: edgeNo,
+    delta_usd: deltaUsd,
+    delta_pct: Number(deltaPct.toFixed(4)),
+    winning_side: winningSide,
+    minutes_left: Number(minLeft.toFixed(2)),
+  };
+}
+
+const MAX_1S_TICKS_PER_SERIES = 1080; // 18 minutes of 1-second resolution
+const MAX_TRACKED_SERIES = 40;
+
+export class BrtiStreamHub {
+  private started = false;
+  private closed = false;
+  private cbWs: WebSocket | null = null;
+  private krWs: WebSocket | null = null;
+  private cbReconnectTimer: NodeJS.Timeout | null = null;
+  private krReconnectTimer: NodeJS.Timeout | null = null;
+  private cbBackoffMs = 1_000;
+  private krBackoffMs = 1_000;
+
+  private readonly cbPairToSeries = new Map<string, string>();
+  private readonly krPairToSeries = new Map<string, string>();
+  private readonly quotesBySeries = new Map<string, Map<string, ExchangeL1Quote>>();
+  private readonly ticks1sBySeries = new Map<string, LiveTick1s[]>();
+  private readonly listenersBySeries = new Map<string, Set<(q: BrtiCompositeQuote) => void>>();
+
+  constructor() {
+    for (const info of KALSHI_15M_CATALOG) {
+      if (info.category !== "crypto") continue;
+      if (info.coinbasePair) {
+        this.cbPairToSeries.set(info.coinbasePair.toUpperCase(), info.ticker);
+      }
+      if (info.krakenPair) {
+        const krSym = `${info.asset.toUpperCase()}/USD`;
+        this.krPairToSeries.set(krSym, info.ticker);
+        if (info.asset.toUpperCase() === "BTC") {
+          this.krPairToSeries.set("XBT/USD", info.ticker);
+        }
+        if (info.asset.toUpperCase() === "DOGE") {
+          this.krPairToSeries.set("XDG/USD", info.ticker);
+        }
+      }
+    }
+  }
+
+  ensureStarted(): void {
+    if (this.started || this.closed || process.env.NODE_ENV === "test") return;
+    this.started = true;
+    this.connectCoinbase();
+    this.connectKraken();
+  }
+
+  stop(): void {
+    this.closed = true;
+    if (this.cbReconnectTimer) clearTimeout(this.cbReconnectTimer);
+    if (this.krReconnectTimer) clearTimeout(this.krReconnectTimer);
+    this.cbReconnectTimer = null;
+    this.krReconnectTimer = null;
+    try {
+      this.cbWs?.close();
+    } catch {}
+    try {
+      this.krWs?.close();
+    } catch {}
+    this.cbWs = null;
+    this.krWs = null;
+  }
+
+  subscribe(seriesTicker: string, cb: (q: BrtiCompositeQuote) => void): () => void {
+    this.ensureStarted();
+    const sUp = getKalshi15mSeriesInfo(seriesTicker).ticker;
+    let set = this.listenersBySeries.get(sUp);
+    if (!set) {
+      set = new Set();
+      this.listenersBySeries.set(sUp, set);
+    }
+    set.add(cb);
+    return () => {
+      const cur = this.listenersBySeries.get(sUp);
+      if (!cur) return;
+      cur.delete(cb);
+      if (cur.size === 0) this.listenersBySeries.delete(sUp);
+    };
+  }
+
+  recordExternalQuote(
+    seriesTicker: string,
+    exchange: ExchangeL1Quote["exchange"],
+    bid: number,
+    ask: number,
+    tsMs = Date.now()
+  ): BrtiCompositeQuote | null {
+    const sUp = getKalshi15mSeriesInfo(seriesTicker).ticker;
+    const validBid = Number.isFinite(bid) && bid > 0 ? bid : 0;
+    const validAsk = Number.isFinite(ask) && ask > 0 ? ask : 0;
+    const mid = validBid > 0 && validAsk > 0 ? (validBid + validAsk) / 2 : validBid || validAsk;
+    if (!Number.isFinite(mid) || mid <= 0) return null;
+
+    let exMap = this.quotesBySeries.get(sUp);
+    if (!exMap) {
+      if (this.quotesBySeries.size >= MAX_TRACKED_SERIES) {
+        const oldest = this.quotesBySeries.keys().next().value;
+        if (oldest !== undefined) this.quotesBySeries.delete(oldest);
+      }
+      exMap = new Map();
+      this.quotesBySeries.set(sUp, exMap);
+    }
+    exMap.set(exchange, { exchange, bid: validBid || mid, ask: validAsk || mid, mid, tsMs });
+
+    const comp = computeBrtiComposite(Array.from(exMap.values()), tsMs, 5_500);
+    if (comp) {
+      this.recordTick(sUp, comp.spot, comp.tsMs);
+      const listeners = this.listenersBySeries.get(sUp);
+      if (listeners && listeners.size > 0) {
+        for (const fn of listeners) {
+          try {
+            fn(comp);
+          } catch {}
+        }
+      }
+    }
+    return comp;
+  }
+
+  recordTick(seriesTicker: string, spot: number, tsMs = Date.now()): void {
+    if (!Number.isFinite(spot) || spot <= 0) return;
+    const sUp = getKalshi15mSeriesInfo(seriesTicker).ticker;
+    const sec = Math.floor(tsMs / 1000);
+    let arr = this.ticks1sBySeries.get(sUp);
+    if (!arr) {
+      if (this.ticks1sBySeries.size >= MAX_TRACKED_SERIES) {
+        const oldest = this.ticks1sBySeries.keys().next().value;
+        if (oldest !== undefined) this.ticks1sBySeries.delete(oldest);
+      }
+      arr = [];
+      this.ticks1sBySeries.set(sUp, arr);
+    }
+    const last = arr.length > 0 ? arr[arr.length - 1] : null;
+    if (last && sec < last.time) {
+      return; // Ignore out-of-order older tick
+    }
+    if (last && sec === last.time) {
+      last.value = spot;
+    } else {
+      arr.push({ time: sec, value: spot });
+      if (arr.length > MAX_1S_TICKS_PER_SERIES) {
+        arr.splice(0, arr.length - MAX_1S_TICKS_PER_SERIES);
+      }
+    }
+  }
+
+  getLiveBrtiSpot(seriesTicker: string, maxAgeMs = 4_500): BrtiCompositeQuote | null {
+    this.ensureStarted();
+    const sUp = getKalshi15mSeriesInfo(seriesTicker).ticker;
+    const exMap = this.quotesBySeries.get(sUp);
+    if (!exMap || exMap.size === 0) return null;
+    return computeBrtiComposite(Array.from(exMap.values()), Date.now(), maxAgeMs);
+  }
+
+  getRecentTicks1s(seriesTicker: string, windowSec = 960): LiveTick1s[] {
+    const sUp = getKalshi15mSeriesInfo(seriesTicker).ticker;
+    const arr = this.ticks1sBySeries.get(sUp);
+    if (!arr || !arr.length) return [];
+    const cutoff = Math.floor(Date.now() / 1000) - Math.max(60, Math.min(MAX_1S_TICKS_PER_SERIES, windowSec));
+    const out: LiveTick1s[] = [];
+    for (const pt of arr) {
+      if (pt.time >= cutoff) out.push({ time: pt.time, value: pt.value });
+    }
+    return out;
+  }
+
+  isConnected(): boolean {
+    return (
+      (this.cbWs !== null && this.cbWs.readyState === WebSocket.OPEN) ||
+      (this.krWs !== null && this.krWs.readyState === WebSocket.OPEN)
+    );
+  }
+
+  private connectCoinbase(): void {
+    if (this.closed) return;
+    const productIds = Array.from(this.cbPairToSeries.keys());
+    if (!productIds.length) return;
+    try {
+      const ws = new WebSocket("wss://ws-feed.exchange.coinbase.com", { handshakeTimeout: 5_000 });
+      this.cbWs = ws;
+      ws.on("open", () => {
+        this.cbBackoffMs = 1_000;
+        try {
+          ws.send(JSON.stringify({ type: "subscribe", product_ids: productIds, channels: ["ticker"] }));
+        } catch {}
+      });
+      ws.on("message", (raw) => {
+        try {
+          const msg = JSON.parse(raw.toString());
+          if (msg?.type !== "ticker") return;
+          const pid = String(msg.product_id || "").toUpperCase();
+          const series = this.cbPairToSeries.get(pid);
+          if (!series) return;
+          const bid = Number(msg.best_bid);
+          const ask = Number(msg.best_ask);
+          const price = Number(msg.price);
+          const tsMs = Date.now();
+          if (Number.isFinite(bid) && bid > 0 && Number.isFinite(ask) && ask > 0) {
+            this.recordExternalQuote(series, "coinbase", bid, ask, tsMs);
+          } else if (Number.isFinite(price) && price > 0) {
+            this.recordExternalQuote(series, "coinbase", price, price, tsMs);
+          }
+        } catch {}
+      });
+      ws.on("error", () => {});
+      ws.on("close", () => {
+        if (this.cbWs === ws) this.cbWs = null;
+        if (this.closed) return;
+        const wait = this.cbBackoffMs + Math.floor(Math.random() * 400);
+        this.cbBackoffMs = Math.min(15_000, Math.round(this.cbBackoffMs * 1.7));
+        if (this.cbReconnectTimer) clearTimeout(this.cbReconnectTimer);
+        this.cbReconnectTimer = setTimeout(() => this.connectCoinbase(), wait);
+      });
+    } catch {
+      const wait = this.cbBackoffMs;
+      this.cbBackoffMs = Math.min(15_000, Math.round(this.cbBackoffMs * 1.7));
+      if (this.cbReconnectTimer) clearTimeout(this.cbReconnectTimer);
+      this.cbReconnectTimer = setTimeout(() => this.connectCoinbase(), wait);
+    }
+  }
+
+  private connectKraken(): void {
+    if (this.closed) return;
+    const symbols = Array.from(
+      new Set(
+        KALSHI_15M_CATALOG.filter((x) => x.category === "crypto" && x.krakenPair).map(
+          (x) => `${x.asset.toUpperCase()}/USD`
+        )
+      )
+    );
+    if (!symbols.length) return;
+    try {
+      const ws = new WebSocket("wss://ws.kraken.com/v2", { handshakeTimeout: 5_000 });
+      this.krWs = ws;
+      ws.on("open", () => {
+        this.krBackoffMs = 1_000;
+        try {
+          ws.send(JSON.stringify({ method: "subscribe", params: { channel: "ticker", symbol: symbols } }));
+        } catch {}
+      });
+      ws.on("message", (raw) => {
+        try {
+          const msg = JSON.parse(raw.toString());
+          if (msg?.channel !== "ticker" || !Array.isArray(msg.data)) return;
+          const tsMs = Date.now();
+          for (const d of msg.data) {
+            const sym = String(d?.symbol || "").toUpperCase();
+            const series = this.krPairToSeries.get(sym);
+            if (!series) continue;
+            const bid = Number(d?.bid);
+            const ask = Number(d?.ask);
+            const last = Number(d?.last);
+            if (Number.isFinite(bid) && bid > 0 && Number.isFinite(ask) && ask > 0) {
+              this.recordExternalQuote(series, "kraken", bid, ask, tsMs);
+            } else if (Number.isFinite(last) && last > 0) {
+              this.recordExternalQuote(series, "kraken", last, last, tsMs);
+            }
+          }
+        } catch {}
+      });
+      ws.on("error", () => {});
+      ws.on("close", () => {
+        if (this.krWs === ws) this.krWs = null;
+        if (this.closed) return;
+        const wait = this.krBackoffMs + Math.floor(Math.random() * 400);
+        this.krBackoffMs = Math.min(15_000, Math.round(this.krBackoffMs * 1.7));
+        if (this.krReconnectTimer) clearTimeout(this.krReconnectTimer);
+        this.krReconnectTimer = setTimeout(() => this.connectKraken(), wait);
+      });
+    } catch {
+      const wait = this.krBackoffMs;
+      this.krBackoffMs = Math.min(15_000, Math.round(this.krBackoffMs * 1.7));
+      if (this.krReconnectTimer) clearTimeout(this.krReconnectTimer);
+      this.krReconnectTimer = setTimeout(() => this.connectKraken(), wait);
+    }
+  }
+}
+
+export const brtiStream = new BrtiStreamHub();
