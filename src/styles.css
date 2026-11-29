@@ -135,3 +135,49 @@
   color: #ecfdf5 !important;
 }
 
+
+/* Mobile hardening: never let flex rows or panels push the page wider than the viewport */
+@media (max-width: 640px) {
+  html,
+  body {
+    overflow-x: hidden;
+  }
+  .panel,
+  .panel .flex-wrap,
+  .panel .flex-wrap > * {
+    max-width: 100%;
+    min-width: 0;
+  }
+  .panel .flex-wrap > button,
+  .panel .flex-wrap > a {
+    white-space: normal;
+  }
+}
+
+/* Chart toolbar and fullscreen polish */
+#chartPanel:fullscreen {
+  display: flex;
+  flex-direction: column;
+  background: #0b101c;
+  overflow: auto;
+}
+.chart-ind-btn:focus-visible,
+.chart-lim-btn:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 1px;
+}
+
+#chartPanel.chart-fs-css {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  background: #0b101c;
+  overflow: auto;
+  border-radius: 0;
+}
+/* Contrast fix: slate-500 on dark panels was below WCAG AA (4.5:1) */
+.text-slate-500 {
+  color: #8da0b8 !important;
+}

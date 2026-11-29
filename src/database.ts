@@ -331,6 +331,7 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   winner_endgame_addons_enabled: 1,
   elastic_tp_enabled: 1,
   endgame_maker_snipe_enabled: 1,
+  weekend_auto_schedule: 0,
   blocked_hours_by_series: {},
   telegram_bot_token: "",
   telegram_chat_id: "",

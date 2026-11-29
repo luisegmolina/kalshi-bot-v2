@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/styles.css?v={{ app_version }}-{{ asset_v }}" />
   <script src="/vendor/d3.min.js"></script>
   <script src="/vendor/lightweight-charts.js"></script>
   <style>
@@ -193,7 +193,7 @@
             <svg class="w-4 h-4 text-sky-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M9.75 3.104v5.714a2.25 2.25 0 01-.659 1.591L5 14.5M9.75 3.104c-.251.023-.501.05-.75.082m.75-.082a24.301 24.301 0 014.5 0m0 0v5.714c0 .597.237 1.17.659 1.591L19.8 15.3M14.25 3.104c.251.023.501.05.75.082M19.8 15.3l-1.57.393A9.065 9.065 0 0112 15a9.065 9.065 0 00-6.23-.693L5 14.5m14.8.8l1.402 1.402c1.232 1.232.65 3.318-1.067 3.611A48.309 48.309 0 0112 21c-2.773 0-5.491-.235-8.135-.687-1.718-.293-2.3-2.379-1.067-3.61L5 14.5"/></svg>
             <span>Perfiles &amp; IA</span>
           </span>
-          <span class="font-mono text-[10px] text-sky-400">9</span>
+          <span class="font-mono text-[10px] text-sky-400">{{ presets_cfg | length }}</span>
         </button>
 
         <button type="button" id="nav-analytics" onclick="switchView('analytics')" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
@@ -558,7 +558,7 @@
           <!-- Primary Operational Split: Live 15m Chart (8) + Fast Execution Ticket (4) -->
           <div class="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
             <!-- Left 8 Cols: Live 15m Chart & Quant Radar -->
-            <div class="xl:col-span-8 panel overflow-hidden">
+            <div id="chartPanel" class="xl:col-span-8 panel overflow-hidden bg-[#0B101C]">
               <div class="px-4 py-3 border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-2">
                 <div class="flex items-center gap-2.5">
                   <h1 class="text-sm font-bold text-white tracking-tight">Mercado 15m en Tiempo Real</h1>
@@ -566,21 +566,37 @@
                   <span id="chartAssetLabel" class="font-mono text-xs text-slate-400">{{ cfg.series_ticker }} · 1m</span>
                   <div id="pastResultsRow" class="hidden sm:flex items-center gap-1 ml-2 text-[10px] font-mono"></div>
                 </div>
-                <div class="flex items-center gap-1.5">
-                  <button type="button" onclick="loadChart(60)" data-lim="60" class="chart-lim-btn px-2 py-1 rounded text-[11px] font-mono text-slate-400 hover:text-white bg-white/[0.04] cursor-pointer">1h</button>
-                  <button type="button" onclick="loadChart(120)" data-lim="120" class="chart-lim-btn px-2 py-1 rounded text-[11px] font-mono text-sky-300 bg-sky-500/15 border border-sky-500/30 cursor-pointer">2h</button>
-                  <button type="button" onclick="loadChart(180)" data-lim="180" class="chart-lim-btn px-2 py-1 rounded text-[11px] font-mono text-slate-400 hover:text-white bg-white/[0.04] cursor-pointer">3h</button>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <div class="flex items-center gap-1" role="group" aria-label="Rango de tiempo">
+                    <button type="button" onclick="loadChart(60)" data-lim="60" title="Últimos 60 minutos" class="chart-lim-btn px-2 py-1 rounded text-[11px] font-mono text-slate-400 hover:text-white bg-white/[0.04] cursor-pointer border border-transparent">1h</button>
+                    <button type="button" onclick="loadChart(120)" data-lim="120" title="Últimas 2 horas" class="chart-lim-btn px-2 py-1 rounded text-[11px] font-mono text-sky-300 bg-sky-500/15 border border-sky-500/35 cursor-pointer">2h</button>
+                    <button type="button" onclick="loadChart(180)" data-lim="180" title="Últimas 3 horas" class="chart-lim-btn px-2 py-1 rounded text-[11px] font-mono text-slate-400 hover:text-white bg-white/[0.04] cursor-pointer border border-transparent">3h</button>
+                    <button type="button" onclick="loadChart(240)" data-lim="240" title="Últimas 4 horas" class="chart-lim-btn px-2 py-1 rounded text-[11px] font-mono text-slate-400 hover:text-white bg-white/[0.04] cursor-pointer border border-transparent">4h</button>
+                  </div>
+                  <span class="hidden sm:inline w-px h-4 bg-white/10"></span>
+                  <div class="flex items-center gap-1" role="group" aria-label="Indicadores">
+                    <button type="button" onclick="toggleChartInd('ema5')" data-ind="ema5" title="Media móvil exponencial 5" class="chart-ind-btn px-2 py-1 rounded text-[11px] font-mono cursor-pointer border text-sky-200 bg-sky-500/15 border-sky-500/35">EMA5</button>
+                    <button type="button" onclick="toggleChartInd('ema15')" data-ind="ema15" title="Media móvil exponencial 15" class="chart-ind-btn px-2 py-1 rounded text-[11px] font-mono cursor-pointer border text-sky-200 bg-sky-500/15 border-sky-500/35">EMA15</button>
+                    <button type="button" onclick="toggleChartInd('vwap')" data-ind="vwap" title="Precio medio ponderado por volumen" class="chart-ind-btn px-2 py-1 rounded text-[11px] font-mono cursor-pointer border text-sky-200 bg-sky-500/15 border-sky-500/35">VWAP</button>
+                    <button type="button" onclick="toggleChartInd('vol')" data-ind="vol" title="Volumen por vela" class="chart-ind-btn px-2 py-1 rounded text-[11px] font-mono cursor-pointer border text-sky-200 bg-sky-500/15 border-sky-500/35">VOL</button>
+                    <button type="button" onclick="toggleChartInd('rsi')" data-ind="rsi" title="RSI(14): sobrecompra &gt;70, sobreventa &lt;30" class="chart-ind-btn px-2 py-1 rounded text-[11px] font-mono cursor-pointer border text-sky-200 bg-sky-500/15 border-sky-500/35">RSI</button>
+                  </div>
+                  <span class="hidden sm:inline w-px h-4 bg-white/10"></span>
+                  <button type="button" onclick="fitChartView()" title="Reencuadrar y volver a la última vela" class="px-2 py-1 rounded text-[11px] font-mono text-slate-300 hover:text-white bg-white/[0.04] border border-white/10 cursor-pointer">Ajustar</button>
+                  <button type="button" onclick="toggleChartFullscreen()" title="Pantalla completa" aria-label="Pantalla completa" class="px-2 py-1 rounded text-[11px] font-mono text-slate-300 hover:text-white bg-white/[0.04] border border-white/10 cursor-pointer">⛶</button>
                 </div>
               </div>
 
               <div class="relative bg-[#0B101C]">
+                <div id="chartLegend" class="px-3 py-1.5 min-h-[40px] border-b border-white/[0.05] font-mono text-[11px] leading-snug tabular-nums text-slate-300 overflow-x-auto whitespace-nowrap"></div>
                 <div id="tvChartContainer" class="w-full h-[340px] 2xl:h-[410px]"></div>
+                <div id="tvRsiContainer" class="w-full h-[92px] border-t border-white/[0.06]"></div>
                 <div class="px-4 py-1.5 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
                   <div class="flex flex-wrap items-center gap-3">
                     <span><span class="inline-block w-2 h-0.5 bg-sky-400 align-middle mr-1"></span>EMA5</span>
                     <span><span class="inline-block w-2 h-0.5 bg-amber-400 align-middle mr-1"></span>EMA15</span>
                     <span><span class="inline-block w-2 h-0.5 bg-violet-400 align-middle mr-1"></span>VWAP</span>
-                    <span><span class="inline-block w-2 h-0.5 bg-emerald-400 align-middle mr-1"></span>Strike Kalshi</span>
+                    <span><span class="inline-block w-2 h-0.5 bg-emerald-400 align-middle mr-1"></span>Strike Kalshi (línea punteada)</span>
                     <span class="text-[10px] text-slate-500">▲/▼ Entradas · ★ TP/Win · ■ SL</span>
                   </div>
                   <div id="chartRsiReadout" class="tabular-nums">RSI(14): --</div>
@@ -1315,7 +1331,7 @@
                   <h3 class="text-sm font-bold text-white">Backtest Empírico Real (Velas 1m en Vivo)</h3>
                   <button type="button" class="help-btn" onclick="openHelp('backtest')">?</button>
                 </div>
-                <p class="text-[11px] text-slate-400">Simula los 9 perfiles con fees exactos de Kalshi (Taker 7% / Maker 1.75%), spread realista y protección BE/Trail.</p>
+                <p class="text-[11px] text-slate-400">Simula todos los perfiles con fees exactos de Kalshi (Taker 7% / Maker 1.75%), spread realista y protección BE/Trail.</p>
               </div>
               <div class="flex flex-wrap items-center gap-2">
                 <select id="btSeries" class="field w-auto font-mono text-xs">
@@ -1376,7 +1392,7 @@
               <div class="text-xs font-bold text-white">Diagnóstico y Copia Rápida en 1 Clic</div>
               <p class="text-[11px] text-slate-400">Copia al portapapeles todo tu Historial de Operaciones LIVE y la Bitácora de Ejecución completa sin descargar archivos.</p>
             </div>
-            <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <div class="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
               <button type="button" onclick="copyFullDiagnosticBundle(this)" class="px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs cursor-pointer">
                 Copiar Todo (LIVE + Bitácora)
               </button>
@@ -1785,7 +1801,8 @@
                     <option value="copilot_manual" {% if cfg.strategy_mode == 'copilot_manual' %}selected{% endif %}>Solo Copiloto Manual (Sin Endgame)</option>
                   </select>
                   <label class="mt-2 flex items-center gap-2 text-[11px] text-sky-200 cursor-pointer select-none">
-                    <input type="checkbox" name="weekend_auto_schedule" value="1" {% if cfg.weekend_auto_schedule == 1 %}checked{% endif %} class="rounded border-sky-400/40 bg-slate-900 text-sky-500" />
+                    <input type="hidden" name="weekend_auto_schedule_present" value="1" />
+                    <input type="checkbox" id="cfg_weekend_auto_schedule" name="weekend_auto_schedule" value="1" {% if cfg.weekend_auto_schedule == 1 %}checked{% endif %} class="rounded border-sky-400/40 bg-slate-900 text-sky-500" />
                     <span>Auto Fin de Semana (Vie 17:00 – Dom 18:00 EST · CME cerrado)</span>
                   </label>
                 </div>
@@ -2462,7 +2479,7 @@
       nextNetRetryAt: 0,
     };
   </script>
-  <script src="/app-core.js?v={{ app_version }}"></script>
-  <script src="/app-live.js?v={{ app_version }}"></script>
+  <script src="/app-core.js?v={{ app_version }}-{{ asset_v }}"></script>
+  <script src="/app-live.js?v={{ app_version }}-{{ asset_v }}"></script>
 </body>
 </html>
