@@ -183,6 +183,7 @@ export class KalshiWsStream {
   private pingTimer: NodeJS.Timeout | null = null;
   private reconnectAttempts = 0;
   private cmdId = 1;
+  private orderbookSid: number | null = null;
   private subscribedTickers = new Set<string>();
   private books = new Map<string, TickerOrderbookState>();
   lastMessageAtMs = 0;
@@ -225,25 +226,38 @@ export class KalshiWsStream {
       this.connect();
       return;
     }
-    if (this.connected && evicted.length > 0) {
+    if (this.connected && evicted.length > 0 && this.orderbookSid !== null) {
       this.sendJson({
         id: this.cmdId++,
-        cmd: "unsubscribe",
+        cmd: "update_subscription",
         params: {
-          channels: ["orderbook_delta"],
+          sid: this.orderbookSid,
+          action: "delete_markets",
           market_tickers: evicted,
         },
       });
     }
     if (added && this.connected && newlyAdded.length > 0) {
-      this.sendJson({
-        id: this.cmdId++,
-        cmd: "subscribe",
-        params: {
-          channels: ["orderbook_delta"],
-          market_tickers: newlyAdded,
-        },
-      });
+      if (this.orderbookSid !== null) {
+        this.sendJson({
+          id: this.cmdId++,
+          cmd: "update_subscription",
+          params: {
+            sid: this.orderbookSid,
+            action: "add_markets",
+            market_tickers: newlyAdded,
+          },
+        });
+      } else {
+        this.sendJson({
+          id: this.cmdId++,
+          cmd: "subscribe",
+          params: {
+            channels: ["orderbook_delta"],
+            market_tickers: newlyAdded,
+          },
+        });
+      }
     }
   }
 
@@ -257,11 +271,24 @@ export class KalshiWsStream {
     if (summary.yes_bid !== null && summary.no_bid !== null && summary.yes_bid + summary.no_bid > 100) {
       // Defensive guard: discard crossed book state and re-request fresh snapshot
       this.books.delete(ticker);
-      this.sendJson({
-        id: this.cmdId++,
-        cmd: "subscribe",
-        params: { channels: ["orderbook_delta"], market_tickers: [ticker] },
-      });
+      if (this.orderbookSid !== null) {
+        this.sendJson({
+          id: this.cmdId++,
+          cmd: "update_subscription",
+          params: { sid: this.orderbookSid, action: "delete_markets", market_tickers: [ticker] },
+        });
+        this.sendJson({
+          id: this.cmdId++,
+          cmd: "update_subscription",
+          params: { sid: this.orderbookSid, action: "add_markets", market_tickers: [ticker] },
+        });
+      } else {
+        this.sendJson({
+          id: this.cmdId++,
+          cmd: "subscribe",
+          params: { channels: ["orderbook_delta"], market_tickers: [ticker] },
+        });
+      }
       return null;
     }
     return summary;
@@ -484,7 +511,17 @@ export class KalshiWsStream {
       const pkt = JSON.parse(rawText);
       const t = String(pkt?.type || "");
       const msg = pkt?.msg || pkt;
-      if (t === "orderbook_snapshot" || t === "orderbook_delta") {
+      if (t === "subscribed") {
+        const ch = String(msg?.channel || "").toLowerCase();
+        const sidNum = Number(msg?.sid ?? pkt?.sid);
+        if (ch === "orderbook_delta" && Number.isFinite(sidNum)) {
+          this.orderbookSid = sidNum;
+        }
+      } else if (t === "orderbook_snapshot" || t === "orderbook_delta") {
+        const sidNum = Number(pkt?.sid ?? msg?.sid);
+        if (this.orderbookSid === null && Number.isFinite(sidNum)) {
+          this.orderbookSid = sidNum;
+        }
         const tk = String(msg?.market_ticker || msg?.ticker || "").trim();
         if (tk) {
           const prev = this.books.get(tk);
@@ -500,6 +537,7 @@ export class KalshiWsStream {
 
   private handleDisconnect(): void {
     this.connected = false;
+    this.orderbookSid = null;
     this.stopPingLoop();
     this.rxBuf = Buffer.alloc(0);
     this.fragBufs = [];
@@ -547,6 +585,7 @@ export class KalshiWsStream {
       this.socket = null;
     }
     this.connected = false;
+    this.orderbookSid = null;
     this.books.clear();
   }
 }

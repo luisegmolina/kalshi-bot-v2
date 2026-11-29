@@ -385,6 +385,9 @@
           error_raw: opts.error_raw ? String(opts.error_raw).slice(0, 1500) : undefined,
           ui_state: _getUiSnapshotForTelemetry(),
         });
+        if (_teleQueue.length > 50) {
+          _teleQueue.splice(0, _teleQueue.length - 50);
+        }
         if (_teleQueue.length >= 6 || opts.level === "ERROR") {
           if (_teleFlushTimer) clearTimeout(_teleFlushTimer);
           _flushClientTelemetry();
@@ -3366,6 +3369,10 @@
       const readyList = list.filter((x) => x.status === "ready" && !x.has_open_position);
       for (const rItem of readyList) {
         if (!STATE.seenEndgameReadyTickers.has(rItem.ticker)) {
+          if (STATE.seenEndgameReadyTickers.size > 200) {
+            const oldestTk = STATE.seenEndgameReadyTickers.values().next().value;
+            if (oldestTk !== undefined) STATE.seenEndgameReadyTickers.delete(oldestTk);
+          }
           STATE.seenEndgameReadyTickers.add(rItem.ticker);
           playEndgameRadarChime(false);
           const bookUsdAlert = rItem.book_available_usd ?? Number(((Number(rItem.top3_depth || 0) * Number(rItem.ask_cents || 92)) / 100).toFixed(0));

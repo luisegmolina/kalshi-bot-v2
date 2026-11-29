@@ -156,6 +156,7 @@ export function isClosedTradeSide(side: string): boolean {
     s.includes("(TP") ||
     s.includes("(SL)") ||
     s.includes("(THETA") ||
+    s.includes("(TIME_STOP") ||
     s.includes("(HARVEST") ||
     s.includes("(BE)") ||
     s.includes("(TRAIL)") ||

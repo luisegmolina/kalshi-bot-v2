@@ -1458,7 +1458,7 @@ app.get("/admin", (req, res) => {
         <button type="button" id="btnGlobalKillAdmin" onclick="triggerGlobalAdminKillSwitch(this)" class="px-3.5 py-2 sm:py-1.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/45 text-xs font-extrabold text-rose-200 cursor-pointer" title="Emergencia: detiene TODOS los bots de todos los usuarios y cancela sus órdenes resting abiertas en Kalshi">🚨 Kill Switch Global</button>
         <a href="/" class="flex-1 sm:flex-none text-center px-3.5 py-2 sm:py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-xs font-bold text-emerald-300">← Volver a mi Bot</a>
         <button type="button" id="adminLangBtn" onclick="_toggleAdminLang()" class="px-3 py-2 sm:py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-xs font-medium text-slate-200 border border-white/10 cursor-pointer">EN</button>
-        <a href="/logout" class="px-3.5 py-2 sm:py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/25 text-rose-300 text-xs font-medium">Salir</a>
+        <form method="post" action="/logout" class="inline"><button type="submit" class="px-3.5 py-2 sm:py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/25 text-rose-300 text-xs font-medium cursor-pointer">Salir</button></form>
       </div>
     </div>
     ${banner}
@@ -5433,7 +5433,7 @@ app.get("/api/copilot/state", async (req, res) => {
       }
       nextPast.reverse();
       pastResults = nextPast;
-      PAST_CACHE.set(pastKey, { ts: now, data: pastResults });
+      setBoundedServerMap(PAST_CACHE, pastKey, { ts: now, data: pastResults }, 80);
     }
 
     const payload = {
@@ -7026,9 +7026,9 @@ async function gracefulShutdown(signal: string, exitCode = 0, emergency = false)
 }
 
 function handleFatalProcessError(kind: string, error: unknown): void {
-  console.error(`[Server Fatal] ${kind}; stopping trading before exit:`, error);
-  void gracefulShutdown(kind, 1, true).catch((shutdownError) => {
-    console.error("[Server Fatal] Emergency shutdown failed:", shutdownError);
+  console.error(`[Server Fatal] ${kind}; stopping loops and flushing state before exit (keeping resting TP orders intact):`, error);
+  void gracefulShutdown(kind, 1, false).catch((shutdownError) => {
+    console.error("[Server Fatal] Graceful shutdown failed:", shutdownError);
     try {
       flushDbToDisk();
     } finally {
@@ -7037,7 +7037,21 @@ function handleFatalProcessError(kind: string, error: unknown): void {
   });
 }
 
-process.on("unhandledRejection", (reason) => handleFatalProcessError("unhandledRejection", reason));
+process.on("unhandledRejection", (reason) => {
+  const errMsg = reason instanceof Error ? reason.stack || reason.message : String(reason || "unhandledRejection");
+  console.error("[Server Warning] Unhandled promise rejection captured without killing live bots:", errMsg);
+  try {
+    recordTelemetryEvent({
+      source: "system",
+      level: "ERROR",
+      user_id: 1,
+      action: "UNHANDLED_REJECTION",
+      ok: false,
+      summary: `Promesa rechazada capturada de forma segura: ${String(reason instanceof Error ? reason.message : reason).slice(0, 240)}`,
+      error_raw: errMsg.slice(0, 1500),
+    });
+  } catch {}
+});
 process.on("uncaughtException", (err) => handleFatalProcessError("uncaughtException", err));
 process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
 process.on("SIGINT", () => gracefulShutdown("SIGINT"));

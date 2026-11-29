@@ -88,6 +88,9 @@ export function formatTelegramTradeHtml(params: {
     sideUp.includes("SL") ||
     sideUp.includes("BE") ||
     sideUp.includes("TRAIL") ||
+    sideUp.includes("THETA") ||
+    sideUp.includes("TIME_STOP") ||
+    sideUp.includes("HARVEST") ||
     sideUp.includes("CLOSE") ||
     sideUp.includes("SELL") ||
     sideUp.includes("SETTLE") ||

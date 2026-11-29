@@ -2155,6 +2155,9 @@ export class TradingBot {
   async reversePosition(ticker: string) {
     const t0 = Date.now();
     const cfg = this.getRuntimeConfig();
+    if (cfg.mode === "live" && process.env.ALLOW_LIVE_TRADING !== "1") {
+      return { ok: false, error: "Modo LIVE bloqueado por ALLOW_LIVE_TRADING.", latency_ms: Date.now() - t0 };
+    }
     const client = this.getClient(cfg);
     let pos = this.openPositions[ticker];
     if (!pos) {
@@ -2665,6 +2668,13 @@ export class TradingBot {
   async snipeEndgameOpportunity(tickerInput: string, customUsd?: number) {
     const t0 = Date.now();
     const cfg = this.getRuntimeConfig();
+    if (cfg.mode === "live" && process.env.ALLOW_LIVE_TRADING !== "1") {
+      return {
+        ok: false,
+        error: "Modo LIVE bloqueado por ALLOW_LIVE_TRADING.",
+        latency_ms: Date.now() - t0,
+      };
+    }
     const cleanTicker = String(tickerInput || "").trim().toUpperCase();
     const series = seriesFromMarketTicker(cleanTicker);
     if (!cleanTicker || !series || !isEndgameEliteSeries(series)) {
@@ -3485,6 +3495,32 @@ export class TradingBot {
         }
       }
     }
+    if (this.knownTpOrders.size > 40) {
+      for (const [oid, entry] of this.knownTpOrders.entries()) {
+        if (nowMs - entry.placed_at_ms > 2 * 3600_000) {
+          this.knownTpOrders.delete(oid);
+        }
+      }
+    }
+    if (this.weekendBlockStates.size > 40) {
+      for (const tk of Array.from(this.weekendBlockStates.keys())) {
+        if (!this.openPositions[tk] && this.weekendBlockStates.size > 20) {
+          this.weekendBlockStates.delete(tk);
+        }
+      }
+    }
+    if (this.weekendSlBreachedSinceMs.size > 20) {
+      for (const [tk, tsMs] of this.weekendSlBreachedSinceMs.entries()) {
+        if (!this.openPositions[tk] && nowMs - tsMs > 30 * 60_000) {
+          this.weekendSlBreachedSinceMs.delete(tk);
+        }
+      }
+    }
+    if (this.weekendPendingPartialExit.size > 20) {
+      for (const tk of Array.from(this.weekendPendingPartialExit)) {
+        if (!this.openPositions[tk]) this.weekendPendingPartialExit.delete(tk);
+      }
+    }
   }
 
   private async runLoop(token: number): Promise<void> {
@@ -3580,9 +3616,10 @@ export class TradingBot {
       prefetchedTpOrders?: Record<string, any>;
       positionsJustSynced?: boolean;
       currentSpreadCents?: number | null;
+      excludeTickers?: ReadonlySet<string>;
     } = {}
   ): Promise<void> {
-    const posTickers = Object.keys(this.openPositions);
+    const posTickers = Object.keys(this.openPositions).filter((tk) => !opts.excludeTickers?.has(tk));
     if (!posTickers.length) return;
 
     if (currentTicker && (currentYesBid != null || currentNoBid != null)) {
@@ -3845,7 +3882,8 @@ export class TradingBot {
    * - Micro-detail #2: Expires unfilled `post_only` Maker entry orders in 10–15s (`maker_timeout_sec`) so no entry hangs for a 2nd hit.
    * - Micro-detail #3: On partial IOC SL/Time-Stop fill, marks `weekendPendingPartialExit` so the very next tick retries at `new_best_bid - 2c` until `position == 0`.
    */
-  private async runWeekendOverreactionCycle(cfg: BotConfig, client: KalshiClient, localDayKey: string): Promise<void> {
+  private async runWeekendOverreactionCycle(cfg: BotConfig, client: KalshiClient, localDayKey: string): Promise<Set<string>> {
+    const managedTickers = new Set<string>();
     if (this.weekendCircuitBreakerDay && this.weekendCircuitBreakerDay !== localDayKey) {
       this.weekendCircuitBreakerDay = "";
       this.weekendConsecutiveSl = 0;
@@ -3886,12 +3924,13 @@ export class TradingBot {
       const secondsToExpiry = Number.isFinite(closeMs) ? Math.max(0, (closeMs - nowMs) / 1000) : 0;
       if (secondsToExpiry <= 0) continue;
 
-      let ob: any;
+      let obResp: any;
       try {
-        ob = await client.getLiveOrderbookSummaryFast(ticker, 5);
+        obResp = await client.getLiveOrderbookSummaryFast(ticker, 5);
       } catch {
         continue;
       }
+      const ob = obResp?.summary ?? obResp;
       const yesBid = Number(ob?.yes_bid ?? 0);
       const yesAsk = Number(ob?.yes_ask ?? 0);
       const noBid = Number(ob?.no_bid ?? 0);
@@ -3899,8 +3938,9 @@ export class TradingBot {
       if ((yesBid <= 0 && noBid <= 0) || (yesAsk <= 0 && noAsk <= 0)) {
         continue;
       }
-      const yesTopSize = Number(ob?.yes_bid_size ?? ob?.yes_bids?.[0]?.[1] ?? 0);
-      const noTopSize = Number(ob?.no_bid_size ?? ob?.no_bids?.[0]?.[1] ?? 0);
+      this.recordTickerQuote(ticker, yesBid > 0 ? yesBid : null, noBid > 0 ? noBid : null, yesAsk > 0 ? yesAsk : null, noAsk > 0 ? noAsk : null);
+      const yesTopSize = Number(ob?.yes_bid_size ?? ob?.yes_levels?.[0]?.[1] ?? ob?.yes_bids?.[0]?.[1] ?? 0);
+      const noTopSize = Number(ob?.no_bid_size ?? ob?.no_levels?.[0]?.[1] ?? ob?.no_bids?.[0]?.[1] ?? 0);
       const yesTopDepthUsd = yesTopSize * (yesBid / 100);
       const noTopDepthUsd = noTopSize * (noBid / 100);
 
@@ -3910,6 +3950,7 @@ export class TradingBot {
         if (pos.external || !pos.entry_is_maker) {
           continue;
         }
+        managedTickers.add(ticker);
         const currentBid = pos.side === "yes" ? yesBid : noBid;
         if (!Number.isFinite(currentBid) || currentBid <= 0) {
           continue;
@@ -3932,19 +3973,37 @@ export class TradingBot {
 
         if (exitDec.action === "exit_sl_ioc" || exitDec.action === "exit_time_stop_ioc") {
           // Micro-detail #1: Cancel resting TP order and await confirmation BEFORE sending IOC reduce_only exit
-          const tpOrderId = String(pos.tp_order_id || this.knownTpOrders.get(ticker)?.order_id || "").trim();
+          const tpOrderId = String(pos.tp_order_id || "").trim();
           if (tpOrderId) {
-            try {
-              await client.cancelOrder(tpOrderId, { marketTicker: ticker });
-              pos.tp_order_id = "";
-              this.knownTpOrders.delete(ticker);
-            } catch (err) {
-              logEvent("WARN", `⚠️ [Rev. Finde] No se pudo cancelar TP ${tpOrderId} antes de salir: ${formatKalshiErrorMessage(err)}`, this.userId);
-              continue; // Retry next tick once TP contracts are freed
+            const cancelRes = await client.cancelOrderFast(tpOrderId, { marketTicker: ticker });
+            if (cancelRes.notFound) {
+              const reconciled = await this.tryReconcileFilledTpOrder(client, cfg, ticker, pos, tpOrderId);
+              if (reconciled) {
+                this.weekendPendingPartialExit.delete(ticker);
+                this.weekendSlBreachedSinceMs.delete(ticker);
+                continue;
+              }
+              const remCount = await client.getPositionCount(ticker).catch(() => -1);
+              if (remCount === 0) {
+                this.markTickerRecentlyExited(ticker);
+                delete this.openPositions[ticker];
+                deletePosition(cfg.mode, ticker, this.userId);
+                this.lastCloseTs[ticker] = Date.now() / 1000;
+                this.weekendPendingPartialExit.delete(ticker);
+                this.weekendSlBreachedSinceMs.delete(ticker);
+                continue;
+              }
+            } else if (!cancelRes.ok) {
+              logEvent("WARN", `⚠️ [Rev. Finde] No se pudo cancelar TP ${tpOrderId} antes de salir: ${cancelRes.error || "error temporal"}`, this.userId);
+              continue; // Keep tp_order_id and retry next tick once TP contracts are freed
             }
+            pos.tp_order_id = "";
+            delete pos.tp_price;
+            this.knownTpOrders.delete(tpOrderId);
           }
 
           const limitCents = exitDec.limitPriceCents ?? Math.max(1, Math.round(currentBid) - 2);
+          this.markTickerOrderInFlight(ticker);
           try {
             const sellRes = await client.sellPosition(
               ticker,
@@ -3954,7 +4013,31 @@ export class TradingBot {
               0
             );
             const filled = roundKalshiFillCount(Number((sellRes as any)?.filled ?? (sellRes as any)?.fill_count ?? (sellRes as any)?.raw?.order?.fill_count ?? 0));
+            const execCents = Math.max(
+              1,
+              Math.min(99, Math.round(Number((sellRes as any)?.avg_price_cents || limitCents)))
+            );
             const remaining = Math.max(0, roundKalshiFillCount(pos.contracts - filled));
+            const exitTag = exitDec.action === "exit_sl_ioc" ? "SL" : "TIME_STOP";
+            const closedSideLabel = `${pos.side} (${exitTag})`;
+
+            if (filled > 0) {
+              const { feesUsd, netUsd } = calcNetClosePnlUsd(pos.entry_cents, execCents, filled, false, true);
+              recordTrade({
+                mode: cfg.mode,
+                ticker,
+                side: closedSideLabel,
+                contracts: filled,
+                price_cents: execCents,
+                cost_usd: 0,
+                pnl_usd: netUsd,
+                order_id: String((sellRes as any)?.order_id || ""),
+                status: exitDec.action === "exit_sl_ioc" ? "STOP_LOSS" : "TIME_STOP",
+                strategy_mode: "weekend_overreaction",
+                reason: `[weekend_overreaction] ${exitDec.reason} | PnL ${netUsd >= 0 ? "+" : ""}${netUsd.toFixed(2)} USD (fees ~$${feesUsd.toFixed(2)})`,
+                user_id: this.userId,
+              });
+            }
 
             if (remaining > 0) {
               // Micro-detail #3: Partial IOC fill -> update remaining count and retry on next tick at new best_bid - 2c
@@ -3970,36 +4053,29 @@ export class TradingBot {
               this.weekendPendingPartialExit.add(ticker);
               logEvent(
                 "WARN",
-                `⚡ [Rev. Finde] Salida IOC parcial en ${ticker}: cerró ${filled} ct @ ${limitCents}¢, quedan ${remaining} ct → reintento inmediato en el próximo tick.`,
+                `⚡ [Rev. Finde] Salida IOC parcial en ${ticker}: cerró ${filled} ct @ ${execCents}¢, quedan ${remaining} ct → reintento inmediato en el próximo tick.`,
                 this.userId
               );
             } else {
+              this.markTickerRecentlyExited(ticker);
               delete this.openPositions[ticker];
               deletePosition(cfg.mode, ticker, this.userId);
+              this.lastCloseTs[ticker] = Date.now() / 1000;
               this.weekendPendingPartialExit.delete(ticker);
               this.weekendSlBreachedSinceMs.delete(ticker);
-              const grossPnl = ((limitCents - pos.entry_cents) / 100) * Math.max(1, filled || pos.contracts);
-              recordTrade({
-                mode: cfg.mode,
-                ticker,
-                side: pos.side,
-                contracts: Math.max(1, filled || pos.contracts),
-                price_cents: limitCents,
-                cost_usd: Math.round(((limitCents / 100) * Math.max(1, filled || pos.contracts)) * 100) / 100,
-                pnl_usd: Math.round(grossPnl * 100) / 100,
-                status: exitDec.action === "exit_sl_ioc" ? "STOP_LOSS" : "TIME_STOP",
-                strategy_mode: "weekend_overreaction",
-                reason: `[weekend_overreaction] ${exitDec.reason}`,
-                user_id: this.userId,
-              });
               if (exitDec.action === "exit_sl_ioc") {
                 this.weekendConsecutiveSl += 1;
+                this.recordSeriesOutcome(ticker, "SL");
+              } else {
+                this.recordSeriesOutcome(ticker, execCents >= pos.entry_cents ? "WIN_OR_PROTECTED" : "SL");
               }
-              logEvent("INFO", `🛑 [Rev. Finde] ${exitDec.reason} (${ticker} cerrado completamente @ ${limitCents}¢).`, this.userId);
+              logEvent("INFO", `🛑 [Rev. Finde] ${exitDec.reason} (${ticker} cerrado completamente @ ${execCents}¢).`, this.userId);
             }
           } catch (err) {
             this.weekendPendingPartialExit.add(ticker);
             logEvent("ERROR", `❌ [Rev. Finde] Error al enviar salida IOC en ${ticker}: ${formatKalshiErrorMessage(err)}`, this.userId);
+          } finally {
+            this.clearTickerOrderInFlight(ticker);
           }
         }
         continue;
@@ -4054,7 +4130,7 @@ export class TradingBot {
         if (firstTripToday) {
           logEvent("WARN", `🛑 [Rev. Finde] ${entryDec.reason}`, this.userId);
         }
-        return;
+        return managedTickers;
       }
 
       if (!entryDec.ok || !entryDec.side || !entryDec.entryPriceCents || !entryDec.contracts) {
@@ -4063,19 +4139,29 @@ export class TradingBot {
 
       // 4. Place Maker post_only entry and enforce strict 10-15s timeout (Micro-detail #2)
       const makerTimeoutSec = Math.max(10, Math.min(15, Number(cfg.maker_timeout_sec || WEEKEND_MAKER_ENTRY_TIMEOUT_SEC)));
-      this.pendingBotOrderTickers.set(ticker, Date.now());
+      this.markTickerOrderInFlight(ticker);
       try {
-        const res = await client.placeRestingBuyOrder(ticker, entryDec.side, entryDec.contracts, entryDec.entryPriceCents);
+        const res = await client.placeOrderFast({
+          ticker,
+          side: entryDec.side,
+          action: "buy",
+          count: entryDec.contracts,
+          priceCents: entryDec.entryPriceCents,
+          orderType: "limit",
+          postOnly: true,
+          quietPostOnlyCross: true,
+        });
         const orderId = String(res?.order_id || "").trim();
         let filled = roundKalshiFillCount(Number((res as any)?.filled ?? (res as any)?.fill_count ?? (res as any)?.raw?.order?.fill_count ?? 0));
 
         // Poll up to makerTimeoutSec (10-15s), then cancel any unfilled remainder immediately
-        const deadline = Date.now() + makerTimeoutSec * 1000;
+        const pollStepMs = process.env.NODE_ENV === "test" ? 25 : 1000;
+        const deadline = Date.now() + (process.env.NODE_ENV === "test" ? 60 : makerTimeoutSec * 1000);
         while (orderId && filled < entryDec.contracts && Date.now() < deadline && this.running) {
-          await new Promise((r) => setTimeout(r, 1000));
+          await new Promise((r) => setTimeout(r, pollStepMs));
           try {
             const ord = await client.getOrder(orderId, ticker);
-            const f = roundKalshiFillCount(Number(ord?.fill_count ?? ord?.filled_count ?? 0));
+            const f = roundKalshiFillCount(Number(ord?.fill_count_fp ?? ord?.fill_count ?? ord?.filled_count ?? 0));
             if (f > filled) filled = f;
             const st = String(ord?.status || "").toLowerCase();
             if (st === "executed" || st === "canceled" || st === "cancelled") break;
@@ -4085,12 +4171,20 @@ export class TradingBot {
         }
 
         if (orderId && filled < entryDec.contracts) {
-          await client.cancelOrder(orderId, { marketTicker: ticker }).catch(() => {});
+          await client.cancelOrderFast(orderId, { marketTicker: ticker }).catch(() => {});
+          // Final authoritative fill check after cancel so a fill during cancel RTT is never orphaned!
+          try {
+            const finalOrd = await client.getOrder(orderId, ticker);
+            const finalF = roundKalshiFillCount(Number(finalOrd?.fill_count_fp ?? finalOrd?.fill_count ?? finalOrd?.filled_count ?? filled));
+            if (finalF > filled) filled = finalF;
+          } catch {}
         }
 
         if (filled >= 1) {
           blockState.entered = true;
           this.weekendBlockStates.set(ticker, blockState);
+          managedTickers.add(ticker);
+          this.markTickerRecentlyOpened(ticker);
           const tpCents = entryDec.tpPriceCents ?? Math.min(95, entryDec.entryPriceCents + 18);
 
           // Place passive resting Maker TP (+18c)
@@ -4100,6 +4194,20 @@ export class TradingBot {
             tpOrderId = String(tpRes?.order_id || "").trim();
           } catch (tpErr) {
             logEvent("WARN", `⚠️ [Rev. Finde] TP Maker @ ${tpCents}¢ no colocado en ${ticker}: ${formatKalshiErrorMessage(tpErr)}`, this.userId);
+          }
+
+          if (tpOrderId) {
+            this.registerKnownTpOrder({
+              order_id: tpOrderId,
+              ticker,
+              side: entryDec.side,
+              entry_cents: entryDec.entryPriceCents,
+              tp_price: tpCents,
+              contracts: filled,
+              placed_at_ms: Date.now(),
+              entry_is_maker: true,
+              scale_out_50: false,
+            });
           }
 
           const newPos: OpenPosition = {
@@ -4137,7 +4245,7 @@ export class TradingBot {
           });
           logEvent(
             "INFO",
-            `🌊 [Rev. Finde] Entrada Maker llena: ${filled} ct ${entryDec.side.toUpperCase()} @ ${entryDec.entryPriceCents}¢ en ${ticker} | TP pasivo @ ${tpCents}¢ | SL -8¢.`,
+            `🌊 [Rev. Finde] Entrada Maker llena: ${filled} ct ${entryDec.side.toUpperCase()} @ ${entryDec.entryPriceCents}¢ en ${ticker} | TP pasivo @ ${tpCents}¢ | SL -${newPos.sl_cents}¢.`,
             this.userId
           );
         } else {
@@ -4148,11 +4256,15 @@ export class TradingBot {
           );
         }
       } catch (err) {
-        logEvent("WARN", `⚠️ [Rev. Finde] Error al colocar entrada Maker en ${ticker}: ${formatKalshiErrorMessage(err)}`, this.userId);
+        const errTxt = String((err as any)?.message || err || "");
+        if (!/post[_\s-]*only|would[_\s-]*cross/i.test(errTxt)) {
+          logEvent("WARN", `⚠️ [Rev. Finde] Error al colocar entrada Maker en ${ticker}: ${formatKalshiErrorMessage(err)}`, this.userId);
+        }
       } finally {
-        this.pendingBotOrderTickers.delete(ticker);
+        this.clearTickerOrderInFlight(ticker);
       }
     }
+    return managedTickers;
   }
 
   private async tick(cfg: BotConfig): Promise<void> {
@@ -4231,7 +4343,13 @@ export class TradingBot {
 
     const weekendAutoActive = Number(cfg.weekend_auto_schedule ?? 0) === 1 && isInWeekendOverreactionWindow();
     if (cfg.strategy_mode === "weekend_overreaction" || weekendAutoActive) {
-      await this.runWeekendOverreactionCycle(cfg, client, localDayKey);
+      await this.syncExternalPositions(client, cfg, undefined, false);
+      this.syncSettlements(client, cfg).catch(() => {});
+      const weekendManaged = await this.runWeekendOverreactionCycle(cfg, client, localDayKey);
+      await this.manageSavedPositions(client, cfg, undefined, undefined, undefined, {
+        positionsJustSynced: true,
+        excludeTickers: weekendManaged,
+      });
       return;
     }
 
@@ -5584,7 +5702,12 @@ export class TradingBot {
             if (filled >= contracts || stM === "executed" || stM === "canceled") break;
           }
           if (mOid && filled < contracts) {
-            await client.cancelOrder(mOid, { marketTicker: execTicker, exchangeIndex: res.exchange_index ?? -1 });
+            await client.cancelOrderFast(mOid, { marketTicker: execTicker, exchangeIndex: res.exchange_index ?? -1 }).catch(() => {});
+            try {
+              const finalMOrd = await client.getOrder(mOid, execTicker);
+              const rawFinalM = finalMOrd?.fill_count_fp ?? finalMOrd?.fill_count ?? finalMOrd?.filled_count ?? filled;
+              filled = Math.max(filled, roundKalshiFillCount(rawFinalM));
+            } catch {}
           }
           if (filled <= 0) {
             logEvent("INFO", `Entrada Maker expirada (0/${contracts}) en ${execTicker} @ ${makerPx}¢ tras ${makerTimeout}s.`, this.userId);
@@ -5678,9 +5801,12 @@ export class TradingBot {
                   let smCancelledOk = false;
                   for (let cTry = 1; cTry <= 2; cTry++) {
                     try {
-                      await client.cancelOrderFast(smOid, { marketTicker: execTicker });
-                      smCancelledOk = true;
-                      break;
+                      const cRes = await client.cancelOrderFast(smOid, { marketTicker: execTicker });
+                      if (cRes?.ok || cRes?.notFound) {
+                        smCancelledOk = true;
+                        break;
+                      }
+                      logEvent("WARN", `⚠️ Smart Maker cancel no confirmado (${cTry}/2) en ${execTicker} (${smOid}): ${cRes?.error || "error temporal"}`, this.userId);
                     } catch (cErr: any) {
                       logEvent("WARN", `⚠️ Smart Maker cancel fallo (${cTry}/2) en ${execTicker} (${smOid}): ${formatKalshiErrorMessage(cErr)}`, this.userId);
                     }
@@ -5855,6 +5981,7 @@ export class TradingBot {
                 // Settle Maker overflow within 900ms and cancel any unfilled remainder so NO orphan resting BUY order
                 // remains on the book to get adversely filled if the market reverses toward SL!
                 await new Promise((r) => setTimeout(r, 900));
+                let needFinalMakerFillCheck = false;
                 try {
                   const mOrd = await client.getOrder(makerRes.order_id, execTicker);
                   const rawMF = mOrd?.fill_count_fp ?? mOrd?.fill_count ?? mOrd?.filled_count ?? makerFilledTotal;
@@ -5862,9 +5989,18 @@ export class TradingBot {
                   const stMaker = String(mOrd?.status || "").toLowerCase();
                   if (stMaker === "resting" || makerFilledTotal < overflowContracts) {
                     await client.cancelOrderFast(makerRes.order_id, { marketTicker: execTicker }).catch(() => {});
+                    needFinalMakerFillCheck = true;
                   }
                 } catch {
                   await client.cancelOrderFast(makerRes.order_id, { marketTicker: execTicker }).catch(() => {});
+                  needFinalMakerFillCheck = true;
+                }
+                if (needFinalMakerFillCheck) {
+                  try {
+                    const postCancelOrd = await client.getOrder(makerRes.order_id, execTicker);
+                    const rawPostMF = postCancelOrd?.fill_count_fp ?? postCancelOrd?.fill_count ?? postCancelOrd?.filled_count ?? makerFilledTotal;
+                    makerFilledTotal = Math.max(makerFilledTotal, roundKalshiFillCount(rawPostMF));
+                  } catch {}
                 }
               }
               if (makerFilledTotal > 0) {
@@ -6914,9 +7050,19 @@ export class TradingBot {
             logEvent("INFO", `TP Maker ${prevTpOid} ya ejecutado en ${ticker} (posición en 0); venta redundante evitada.`, this.userId);
             return;
           }
+        } else if (!cancelRes.ok) {
+          // Transient cancel error (429/503/timeout): retain pos.tp_order_id so the next tick retries canceling TP cleanly
+          // instead of dropping the reference and getting permanently stuck with insufficient_position!
+          pos._sl_retries = slRetries + 1;
+          if (nowTs - (pos._last_exit_warn_ts || 0) >= 6) {
+            pos._last_exit_warn_ts = nowTs;
+            logEvent("WARN", `⚠️ Cancelación de TP ${prevTpOid} falló temporalmente antes de ${trigger} en ${ticker}: ${cancelRes.error || "reintentando próximo tick"}`, this.userId);
+          }
+          return;
         }
         delete pos.tp_order_id;
         delete pos.tp_price;
+        this.knownTpOrders.delete(prevTpOid);
       }
 
       let res: any = {};

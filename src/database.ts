@@ -439,7 +439,7 @@ function buildDbSnapshotJson(): string {
     nextTelemetryId,
     users: Array.from(usersMap.values()),
     configs: Array.from(configsMap.values()),
-    trades: tradesList.slice(-2500),
+    trades: tradesList.slice(-4000),
     positions: Array.from(positionsMap.entries()),
     logs: logsList.slice(-800),
     pushSubs: Array.from(pushSubsMap.values()),
@@ -571,7 +571,7 @@ function schedulePersist(immediate = false, durableSync = false): void {
   persistTimer = setTimeout(() => {
     persistTimer = null;
     flushDbToDiskAsync().catch(() => {});
-  }, 250);
+  }, 1500);
   if (typeof persistTimer.unref === "function") {
     persistTimer.unref();
   }
@@ -1631,6 +1631,15 @@ function resolveNtfyTopic(userId = 1, overrideTopic?: string): string {
   return "";
 }
 
+function resolveDecryptedTelegramConfig(userId = 1): { botToken: string; chatId: string } {
+  const userCfgTg = configsMap.get(Number(userId));
+  const rawStored = String(userCfgTg?.telegram_bot_token || "").trim();
+  const decryptedStored = rawStored ? decryptSecret(rawStored).trim() : "";
+  const botToken = decryptedStored || (Number(userId) === 1 ? (process.env.TELEGRAM_BOT_TOKEN || "").trim() : "");
+  const chatId = String(userCfgTg?.telegram_chat_id || (Number(userId) === 1 ? process.env.TELEGRAM_CHAT_ID || "" : "")).trim();
+  return { botToken, chatId };
+}
+
 function sendPhoneNotification(
   mode: string,
   ticker: string,
@@ -1644,7 +1653,9 @@ function sendPhoneNotification(
 ): void {
   const topic = resolveNtfyTopic(userId);
   const subsCount = getPushSubscriptions(userId).length;
-  if (!topic && subsCount === 0) return;
+  const { botToken: tgToken, chatId: tgChat } = resolveDecryptedTelegramConfig(userId);
+  const hasTelegram = Boolean(tgToken && tgChat);
+  if (!topic && subsCount === 0 && !hasTelegram) return;
   const sideUp = String(side || "").toUpperCase();
   let title = `COMPRA ${sideUp} · ${ticker}`;
   let tags = "chart_with_upwards_trend,moneybag";
@@ -1662,6 +1673,9 @@ function sendPhoneNotification(
     tags = "shield";
   } else if (sideUp.includes("(THETA")) {
     title = `THETA STOP 3M · ${ticker}`;
+    tags = "hourglass_flowing_sand,shield";
+  } else if (sideUp.includes("(TIME_STOP")) {
+    title = `TIME STOP · ${ticker}`;
     tags = "hourglass_flowing_sand,shield";
   } else if (sideUp.includes("(SL)")) {
     title = `STOP LOSS · ${ticker}`;
@@ -1684,13 +1698,12 @@ function sendPhoneNotification(
   const body = `Modo: ${String(mode).toUpperCase()}\nOperación: ${contracts}x ${sideUp} @ ${priceCents}c\n${pnlLine}\n${reason}`;
 
   // 1. Dispatch native Web Push VAPID notifications to subscribed browsers / PWAs (works with browser closed)
-  dispatchUserWebPush(userId, title, `${contracts}x ${sideUp} @ ${priceCents}¢ · ${pnlLine}`, "/").catch(() => {});
+  if (subsCount > 0) {
+    dispatchUserWebPush(userId, title, `${contracts}x ${sideUp} @ ${priceCents}¢ · ${pnlLine}`, "/").catch(() => {});
+  }
 
-  // 2. Dispatch interactive Telegram Bot alert if configured
-  const userCfgTg = configsMap.get(Number(userId));
-  const tgToken = String(userCfgTg?.telegram_bot_token || (Number(userId) === 1 ? process.env.TELEGRAM_BOT_TOKEN || "" : "")).trim();
-  const tgChat = String(userCfgTg?.telegram_chat_id || (Number(userId) === 1 ? process.env.TELEGRAM_CHAT_ID || "" : "")).trim();
-  if (tgToken && tgChat && !isTestRuntime()) {
+  // 2. Dispatch interactive Telegram Bot alert if configured (decrypted token)
+  if (hasTelegram && !isTestRuntime()) {
     sendTelegramMessage({
       botToken: tgToken,
       chatId: tgChat,
@@ -2520,9 +2533,7 @@ export async function dispatchUserWebPush(
 
 export function sendSystemPushAlert(title: string, body: string, userId = 1): void {
   dispatchUserWebPush(userId, title, body, "/").catch(() => {});
-  const userCfgTg = configsMap.get(Number(userId));
-  const tgToken = String(userCfgTg?.telegram_bot_token || (Number(userId) === 1 ? process.env.TELEGRAM_BOT_TOKEN || "" : "")).trim();
-  const tgChat = String(userCfgTg?.telegram_chat_id || (Number(userId) === 1 ? process.env.TELEGRAM_CHAT_ID || "" : "")).trim();
+  const { botToken: tgToken, chatId: tgChat } = resolveDecryptedTelegramConfig(userId);
   if (tgToken && tgChat && !isTestRuntime()) {
     sendTelegramMessage({
       botToken: tgToken,
@@ -2675,6 +2686,7 @@ function isClosedSide(side: string): boolean {
     s.includes("(TP") ||
     s.includes("(SL)") ||
     s.includes("(THETA") ||
+    s.includes("(TIME_STOP") ||
     s.includes("(HARVEST") ||
     s.includes("(BE)") ||
     s.includes("(TRAIL)") ||

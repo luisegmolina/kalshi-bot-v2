@@ -3473,7 +3473,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
       if (!canRunBackgroundNetPoll(false)) return;
       STATE.pollLiveBusy = true;
       try {
-        const r = await fetch("/api/live");
+        const r = await fetch("/api/live", { cache: "no-store" });
         if (r.status === 401) { window.location.href = "/login"; return; }
         const j = await r.json();
         markNetPollSuccess();
@@ -3630,10 +3630,18 @@ window.__stratLabel = window.__stratLabel || function (m) {
             const nowMs = Date.now();
             for (const t of j.trades) {
               if (!STATE.seenTradeIds.has(t.id)) {
+                if (STATE.seenTradeIds.size > 500) {
+                  const firstId = STATE.seenTradeIds.values().next().value;
+                  if (firstId !== undefined) STATE.seenTradeIds.delete(firstId);
+                }
                 STATE.seenTradeIds.add(t.id);
                 const tMs = Date.parse(t.created_at || "");
                 const fp = `${t.ticker}::${String(t.side || "").toLowerCase().slice(0, 8)}::${Math.floor((Number.isFinite(tMs) ? tMs : nowMs) / 15000)}`;
                 if (STATE.seenTradeFingerprints.has(fp)) continue;
+                if (STATE.seenTradeFingerprints.size > 500) {
+                  const firstFp = STATE.seenTradeFingerprints.values().next().value;
+                  if (firstFp !== undefined) STATE.seenTradeFingerprints.delete(firstFp);
+                }
                 STATE.seenTradeFingerprints.add(fp);
                 const ageMs = Number.isFinite(tMs) ? Math.abs(nowMs - tMs) : 0;
                 if (ageMs <= 180_000) {

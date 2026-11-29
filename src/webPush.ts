@@ -147,6 +147,93 @@ export function encryptWebPushPayload(plaintext: string, p256dhB64: string, auth
   return Buffer.concat([header, encrypted]);
 }
 
+function isPrivateOrLocalIp(host: string): boolean {
+  const clean = host.replace(/^\[|\]$/g, "").toLowerCase();
+  if (!clean) return true;
+  if (
+    clean === "localhost" ||
+    clean === "localhost.localdomain" ||
+    clean.endsWith(".local") ||
+    clean.endsWith(".internal") ||
+    clean.endsWith(".localhost") ||
+    clean === "metadata.google.internal" ||
+    clean === "metadata"
+  ) {
+    return true;
+  }
+  // Reject integer/hex/octal obfuscated IPs (e.g. 2130706433, 0x7f000001)
+  if (/^(?:0x[0-9a-f]+|\d+)$/i.test(clean)) return true;
+
+  // IPv4 literal check
+  const ipv4Match = clean.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const [a, b, c, d] = ipv4Match.slice(1).map(Number);
+    if (a > 255 || b > 255 || c > 255 || d > 255) return true;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true; // AWS/GCP/Render metadata & link-local
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    if (a >= 224) return true; // multicast / reserved
+    return false;
+  }
+
+  // IPv6 literal check
+  if (clean.includes(":")) {
+    if (
+      clean === "::" ||
+      clean === "::1" ||
+      clean.startsWith("fe80:") ||
+      clean.startsWith("fc") ||
+      clean.startsWith("fd") ||
+      clean.startsWith("::ffff:127.") ||
+      clean.startsWith("::ffff:10.") ||
+      clean.startsWith("::ffff:192.168.") ||
+      clean.startsWith("::ffff:169.254.") ||
+      /^::ffff:172\.(1[6-9]|2\d|3[01])\./.test(clean) ||
+      /^::ffff:7f/i.test(clean)
+    ) {
+      return true;
+    }
+    return true; // Reject raw IPv6 literals for push endpoints (legitimate browser push services use HTTPS hostnames)
+  }
+
+  // Require at least one dot in public hostname
+  if (!clean.includes(".")) return true;
+  return false;
+}
+
+/**
+ * Validates that a Web Push subscription endpoint is a safe public HTTPS URL (prevents SSRF).
+ */
+export function validatePushEndpointUrl(
+  endpoint: string
+): { ok: true; url: string; error?: string } | { ok: false; url?: string; error: string } {
+  const trimmed = String(endpoint || "").trim();
+  if (!trimmed || trimmed.length > 512) {
+    return { ok: false, error: "Endpoint Web Push vacío o demasiado largo." };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: "URL de endpoint Web Push inválida." };
+  }
+  if (parsed.protocol !== "https:") {
+    return { ok: false, error: "El endpoint Web Push debe usar HTTPS." };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: "El endpoint Web Push no puede contener credenciales embebidas." };
+  }
+  if (parsed.port && parsed.port !== "443") {
+    return { ok: false, error: "Puerto no permitido en endpoint Web Push (solo 443)." };
+  }
+  if (isPrivateOrLocalIp(parsed.hostname)) {
+    return { ok: false, error: "Host local o privado bloqueado en endpoint Web Push." };
+  }
+  return { ok: true, url: parsed.toString() };
+}
+
 /**
  * Dispatches an encrypted RFC 8291/8292 Web Push notification to a browser/PWA endpoint.
  */
@@ -156,10 +243,15 @@ export async function sendWebPushMessage(
   vapid: VapidKeys,
   timeoutMs = 5000
 ): Promise<{ ok: boolean; status: number; expired: boolean }> {
+  const validEp = validatePushEndpointUrl(target.endpoint);
+  if (!validEp.ok) {
+    throw new Error(validEp.error);
+  }
   const bodyBuf = encryptWebPushPayload(JSON.stringify(payloadObj), target.p256dh, target.auth);
-  const authHeader = createVapidAuthorizationHeader(target.endpoint, vapid);
-  const resp = await fetch(target.endpoint, {
+  const authHeader = createVapidAuthorizationHeader(validEp.url, vapid);
+  const resp = await fetch(validEp.url, {
     method: "POST",
+    redirect: "manual",
     headers: {
       Authorization: authHeader,
       "Content-Type": "application/octet-stream",

@@ -103,6 +103,7 @@ const CRYPTO_SHARD_2_PREFIXES = new Set([
   "KXPEPE15M",
   "KXBONK15M",
   "KXTRUMP15M",
+  "KXTON15M",
 ]);
 
 export function parseKalshiShardBreakdown(rawBreakdown: any[] | null | undefined, totalBalanceUsd?: number): KalshiShardBalance[] {
@@ -1226,7 +1227,14 @@ export class KalshiClient {
         return raw;
       } catch {
         // Back off HTTP /orderbook on this ticker for 12s if CloudFront returns 503 so WS/market quotes take over without spam
-        this.orderbookErrorCooldownUntil.set(ticker, Date.now() + 12_000);
+        const nowErr = Date.now();
+        if (this.orderbookErrorCooldownUntil.size > 80) {
+          for (const [k, untilMs] of this.orderbookErrorCooldownUntil.entries()) {
+            if (untilMs <= nowErr) this.orderbookErrorCooldownUntil.delete(k);
+          }
+          if (this.orderbookErrorCooldownUntil.size > 100) this.orderbookErrorCooldownUntil.clear();
+        }
+        this.orderbookErrorCooldownUntil.set(ticker, nowErr + 12_000);
         return this.orderbookCache.get(ticker)?.raw || SHARED_ORDERBOOK_CACHE.get(sharedObKey)?.raw || {};
       }
     })();
@@ -1582,35 +1590,54 @@ export class KalshiClient {
     seriesTicker = ""
   ): Promise<Array<{ ticker: string; side: "yes" | "no"; contracts: number; exact_contracts?: number; entry_cents: number }> | null> {
     try {
-      const data = await this.request("GET", "/trade-api/v2/portfolio/positions?limit=100");
-      const positions = data?.market_positions || data?.positions || [];
       const out: Array<{ ticker: string; side: "yes" | "no"; contracts: number; exact_contracts?: number; entry_cents: number }> = [];
+      const seenTickers = new Set<string>();
       const seriesUp = (seriesTicker || "").trim().toUpperCase();
-      for (const p of positions) {
-        const tk = String(p.ticker || "");
-        if (seriesUp && !tk.toUpperCase().startsWith(seriesUp)) continue;
-        const rawPos = p.position !== undefined && p.position !== null ? p.position : p.position_fp ?? 0;
-        const posFloat = Number(rawPos || 0);
-        const cnt = roundKalshiPositionContracts(posFloat);
-        if (cnt <= 0) continue;
-        const side: "yes" | "no" = posFloat > 0 ? "yes" : "no";
-        const cntFloat = Math.abs(posFloat);
-        let entryCents = 50;
-        if (p.market_exposure !== undefined && p.market_exposure !== null) {
-          entryCents = Math.max(1, Math.min(99, Math.round(Math.abs(Number(p.market_exposure)) / Math.max(0.01, cntFloat))));
-        } else if (p.market_exposure_dollars !== undefined && p.market_exposure_dollars !== null) {
-          entryCents = Math.max(
-            1,
-            Math.min(99, Math.round((Math.abs(Number(p.market_exposure_dollars)) * 100) / Math.max(0.01, cntFloat)))
-          );
-        }
-        out.push({
-          ticker: tk,
-          side,
-          contracts: cnt,
-          exact_contracts: Number(cntFloat.toFixed(2)),
-          entry_cents: entryCents,
+      let cursor = "";
+      const maxPages = 10;
+
+      for (let page = 0; page < maxPages; page++) {
+        const qs = new URLSearchParams({
+          limit: "100",
+          settlement_status: "unsettled",
+          count_filter: "position",
         });
+        if (cursor) qs.set("cursor", cursor);
+        const data = await this.request("GET", `/trade-api/v2/portfolio/positions?${qs.toString()}`);
+        const positions = data?.market_positions || data?.positions || [];
+        for (const p of positions) {
+          const tk = String(p.ticker || "").trim();
+          if (!tk || seenTickers.has(tk)) continue;
+          if (seriesUp && !tk.toUpperCase().startsWith(seriesUp)) continue;
+          const rawPos = p.position !== undefined && p.position !== null ? p.position : p.position_fp ?? 0;
+          const posFloat = Number(rawPos || 0);
+          const cnt = roundKalshiPositionContracts(posFloat);
+          if (cnt <= 0) continue;
+          seenTickers.add(tk);
+          const side: "yes" | "no" = posFloat > 0 ? "yes" : "no";
+          const cntFloat = Math.abs(posFloat);
+          let entryCents = 50;
+          if (p.market_exposure !== undefined && p.market_exposure !== null) {
+            entryCents = Math.max(1, Math.min(99, Math.round(Math.abs(Number(p.market_exposure)) / Math.max(0.01, cntFloat))));
+          } else if (p.market_exposure_dollars !== undefined && p.market_exposure_dollars !== null) {
+            entryCents = Math.max(
+              1,
+              Math.min(99, Math.round((Math.abs(Number(p.market_exposure_dollars)) * 100) / Math.max(0.01, cntFloat)))
+            );
+          }
+          out.push({
+            ticker: tk,
+            side,
+            contracts: cnt,
+            exact_contracts: Number(cntFloat.toFixed(2)),
+            entry_cents: entryCents,
+          });
+        }
+        const nextCursor = String(data?.cursor || "").trim();
+        if (!nextCursor || nextCursor === cursor || positions.length < 100) {
+          break;
+        }
+        cursor = nextCursor;
       }
       return out;
     } catch {
