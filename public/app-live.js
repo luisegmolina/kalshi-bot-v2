@@ -878,6 +878,8 @@ window.__stratLabel = window.__stratLabel || function (m) {
         const el = document.getElementById("cfg_" + f);
         if (el && c[f] !== undefined && c[f] !== null) el.value = String(c[f]);
       }
+      const egElSync = document.getElementById("cfg_auto_endgame_harvest");
+      if (egElSync) egElSync.value = "1";
       const copEl = document.getElementById("cfg_copilot_endgame_only");
       const stEl = document.getElementById("cfg_strategy_mode");
       if (copEl && stEl) {

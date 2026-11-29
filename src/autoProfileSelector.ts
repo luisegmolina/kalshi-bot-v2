@@ -102,8 +102,9 @@ export function extractAdaptivePresetPatch(presetKey: string): Partial<BotConfig
     patch.poll_interval_sec = Math.max(1, Math.trunc(Number(patch.poll_interval_sec || 2)));
   }
   if (patch.ai_min_confidence === undefined) {
-    patch.ai_min_confidence = 65;
+    patch.ai_min_confidence = 72;
   }
+  patch.auto_endgame_harvest = 1;
   patch.copilot_endgame_only = patch.strategy_mode === "copilot_endgame" ? 1 : 0;
   return patch;
 }

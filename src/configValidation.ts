@@ -571,7 +571,8 @@ export function sanitizeCustomPresetSettings(
   merged.max_order_usd = roundCleanFloat(clamp(num("max_order_usd", currentCfg.max_order_usd ?? HARD_MAX_ORDER_USD), 1, HARD_MAX_ORDER_USD), 2);
   merged.max_book_impact_cents = Math.trunc(clamp(num("max_book_impact_cents", currentCfg.max_book_impact_cents ?? 1), 0, 5));
   merged.strike_shield_enabled = flag("strike_shield_enabled", currentCfg.strike_shield_enabled ?? 1);
-  merged.auto_endgame_harvest = flag("auto_endgame_harvest", currentCfg.auto_endgame_harvest ?? 1);
+  // Endgame 1:30 stays permanently enabled across ALL configurations
+  merged.auto_endgame_harvest = 1;
   merged.endgame_size_mult = roundCleanFloat(clamp(num("endgame_size_mult", currentCfg.endgame_size_mult ?? 1.5), 0.5, 4.0), 2);
   merged.scale_out_50_enabled = flag("scale_out_50_enabled", currentCfg.scale_out_50_enabled ?? 1);
   merged.trailing_equity_lock_enabled = flag("trailing_equity_lock_enabled", currentCfg.trailing_equity_lock_enabled ?? 1);
@@ -590,8 +591,8 @@ export function sanitizeCustomPresetSettings(
   merged.streak_accelerator_enabled = flag("streak_accelerator_enabled", currentCfg.streak_accelerator_enabled ?? 1);
   merged.runner_smart_harvest_enabled = flag("runner_smart_harvest_enabled", currentCfg.runner_smart_harvest_enabled ?? 1);
   merged.midround_gamma_shield_enabled = flag("midround_gamma_shield_enabled", currentCfg.midround_gamma_shield_enabled ?? 1);
-  merged.midround_min_minutes = roundCleanFloat(clamp(num("midround_min_minutes", currentCfg.midround_min_minutes ?? 5.5), 2.0, 12.0), 2);
-  merged.midround_min_strike_atr = roundCleanFloat(clamp(num("midround_min_strike_atr", currentCfg.midround_min_strike_atr ?? 0.35), 0.05, 2.5), 3);
+  merged.midround_min_minutes = roundCleanFloat(clamp(num("midround_min_minutes", currentCfg.midround_min_minutes ?? 6.0), 2.0, 12.0), 2);
+  merged.midround_min_strike_atr = roundCleanFloat(clamp(num("midround_min_strike_atr", currentCfg.midround_min_strike_atr ?? 0.45), 0.05, 2.5), 3);
   merged.copilot_endgame_only = flag("copilot_endgame_only", currentCfg.copilot_endgame_only ?? 0);
   merged.auto_scale_daily_locks = flag("auto_scale_daily_locks", currentCfg.auto_scale_daily_locks ?? 0);
   merged.pre_endgame_discount_enabled = flag("pre_endgame_discount_enabled", currentCfg.pre_endgame_discount_enabled ?? 1);

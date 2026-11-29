@@ -157,7 +157,7 @@ test("Expanded MARKET_SPECIALIZED_PROFILES cover Copper, DOGE, NEAR, HYPE, and Z
   assert.equal(MARKET_SPECIALIZED_PROFILES.KXCOPPER15M?.status, "live");
   assert.equal(MARKET_SPECIALIZED_PROFILES.KXAUDUSD15M?.status, "live");
   assert.equal(MARKET_SPECIALIZED_PROFILES.KXDOGE15M?.status, "live");
-  assert.equal(MARKET_SPECIALIZED_PROFILES.KXNEAR15M?.status, "live");
+  assert.equal(MARKET_SPECIALIZED_PROFILES.KXNEAR15M?.status, "paper");
   assert.equal(MARKET_SPECIALIZED_PROFILES.KXHYPE15M?.status, "paper");
   assert.equal(MARKET_SPECIALIZED_PROFILES.KXZEC15M?.status, "discarded");
 
@@ -1428,7 +1428,7 @@ test("v2.161: Surgical anti-loss calibration for KXNEAR15M, KXXRP15M, KXDOGE15M,
 
   // 1. NEAR tightened to +12c EV, <=3c spread, 42-66c price, 5.0-11.8m window, >=82% AI conf, 1 trade/round, 0.40x size
   const nearCfg = resolveMarketSpecializedConfig(baseCfg, "KXNEAR15M");
-  assert.equal(MARKET_SPECIALIZED_PROFILES.KXNEAR15M.status, "live");
+  assert.equal(MARKET_SPECIALIZED_PROFILES.KXNEAR15M.status, "paper");
   assert.equal(nearCfg.min_edge_cents, 12);
   assert.equal(nearCfg.max_spread_cents, 3);
   assert.equal(nearCfg.min_price_cents, 42);
@@ -1843,15 +1843,15 @@ test("v2.163: Admin-only 'config personal' preset enforces exact 12 Elite market
   // Exact strategy, sizing, 5 boosters, and 3 daily locks
   assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.strategy_mode, "ai_quant_hybrid");
   assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.prob_model, "ensemble");
-  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.ai_min_confidence, 68);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.ai_min_confidence, 74);
   assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.multi_series_scan, 1);
   assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.max_total_open_positions, 4);
   assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.min_minutes_left, 2.0);
   assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.max_minutes_left, 13.8);
-  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.min_edge_cents, 6);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.min_edge_cents, 8);
   assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.max_spread_cents, 4);
   assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.tp_cents, 16);
-  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.sl_cents, 18);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.sl_cents, 16);
   assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.scale_out_50_enabled, 1);
   assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.auto_endgame_harvest, 1);
   assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.sizing_mode, "pct_balance");
@@ -2011,8 +2011,8 @@ test("v2.165 Option A: Mid-Round Gamma (<5.5m) & Strike-Cushion (<0.35x ATR) Shi
   const { ADMIN_PERSONAL_CONFIG_PRESET } = await import("./presets.js");
 
   assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.midround_gamma_shield_enabled, 1);
-  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.midround_min_minutes, 5.5);
-  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.midround_min_strike_atr, 0.35);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.midround_min_minutes, 6.0);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.midround_min_strike_atr, 0.45);
 
   // 1) Exact #1194 replay: KXETH15M at 3.6m left and +0.11x ATR from Strike -> BLOCKED on time (<5.5m)
   const trap1194Time = evaluateMidRoundGammaStrikeGate({

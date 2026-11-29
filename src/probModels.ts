@@ -403,16 +403,16 @@ export function computeAllProbModels(inputs: ProbModelInputs): ProbModelResult {
     wOu = 0.08;
     regimeHint = "ENDGAME_TAIL";
   } else if (isTrend) {
-    wGbm = 0.12;
-    wPark = 0.46;
-    wStu = 0.30;
-    wOu = 0.12;
+    wGbm = 0.10;
+    wPark = 0.40;
+    wStu = 0.32;
+    wOu = 0.18;
     regimeHint = "TREND_MOMENTUM";
   } else {
-    wGbm = 0.12;
-    wPark = 0.23;
+    wGbm = 0.10;
+    wPark = 0.20;
     wStu = 0.28;
-    wOu = 0.37;
+    wOu = 0.42;
     regimeHint = "MEAN_REVERSION";
   }
 

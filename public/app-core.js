@@ -399,20 +399,32 @@
       } catch {}
     }
 
-    document.addEventListener("click", (ev) => {
-      try {
-        const btn = ev.target?.closest?.("button, a[href]");
-        if (!btn) return;
-        const label = (btn.textContent || btn.getAttribute("aria-label") || btn.id || "Botón").replace(/\s+/g, " ").trim().slice(0, 70);
-        const onclickAttr = (btn.getAttribute("onclick") || "").split("(")[0].trim();
-        if (!label && !onclickAttr) return;
-        recordClientTelemetry(
-          onclickAttr ? `UI_CLICK ${onclickAttr}` : "UI_CLICK",
-          `Clic en "${label || onclickAttr}"`,
-          { level: "ACTION", ok: true }
-        );
-      } catch {}
-    }, { capture: true, passive: true });
+    let _lastUiClickSig = "";
+    let _lastUiClickAt = 0;
+    if (!window.__kqClickTelemetryBound) {
+      window.__kqClickTelemetryBound = true;
+      document.addEventListener("click", (ev) => {
+        try {
+          if (ev.isTrusted === false) return;
+          const btn = ev.target?.closest?.("button, a[href]");
+          if (!btn) return;
+          const label = (btn.textContent || btn.getAttribute("aria-label") || btn.id || "Botón").replace(/\s+/g, " ").trim().slice(0, 70);
+          const onclickAttr = (btn.getAttribute("onclick") || "").split("(")[0].trim();
+          if (!label && !onclickAttr) return;
+          const act = onclickAttr ? `UI_CLICK ${onclickAttr}` : "UI_CLICK";
+          const sig = `${act}|${label}|${btn.id || ""}`;
+          const nowMs = Date.now();
+          if (sig === _lastUiClickSig && nowMs - _lastUiClickAt < 250) return;
+          _lastUiClickSig = sig;
+          _lastUiClickAt = nowMs;
+          recordClientTelemetry(
+            act,
+            `Clic en "${label || onclickAttr}"`,
+            { level: "ACTION", ok: true }
+          );
+        } catch {}
+      }, { capture: true, passive: true });
+    }
 
     window.addEventListener("error", (ev) => {
       recordClientTelemetry(

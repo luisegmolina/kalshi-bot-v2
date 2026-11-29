@@ -1976,11 +1976,10 @@
                     <option value="0" {% if cfg.strike_shield_enabled == 0 %}selected{% endif %}>Solo regla fija (Nunca SL ganando Target)</option>
                   </select>
                 </div>
-                <div title="En los últimos 3.0m–0.4m compra bloques ya decididos (>=1.9x–2.4x ATR sobre Target, 80–94¢ -> 100¢ y $0 fee salida)">
-                  <label class="block text-[11px] text-amber-300 font-semibold mb-1">Cierre Bloque Ganado 15m</label>
+                <div title="Regla permanente en todas las configuraciones: en los últimos ~1:30 compra bloques ya decididos (>=2.5x ATR sobre Target, 80–94¢ -> 100¢ y $0 fee salida)">
+                  <label class="block text-[11px] text-amber-300 font-semibold mb-1">Endgame 1:30 (Siempre Activo)</label>
                   <select name="auto_endgame_harvest" id="cfg_auto_endgame_harvest" class="field">
-                    <option value="1" {% if cfg.auto_endgame_harvest != 0 %}selected{% endif %}>Activo Automático (80–94¢ → 100¢)</option>
-                    <option value="0" {% if cfg.auto_endgame_harvest == 0 %}selected{% endif %}>Desactivado</option>
+                    <option value="1" selected>Siempre Activo (80–94¢ → 100¢ · Todas las configs)</option>
                   </select>
                 </div>
                 <div title="Multiplicador de tamaño directo (sin recorte Kelly) para entradas de Bloque Casi Ganado (80–94¢)">

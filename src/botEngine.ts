@@ -66,10 +66,12 @@ import {
 } from "./presets.js";
 import {
   computeSpot2mMovePct,
+  computeSpotWindowMovePct,
   evaluateWeekendOverreactionEntry,
   evaluateWeekendOverreactionExit,
   isInWeekendOverreactionWindow,
   maybeRecordWeekendBlockOpen,
+  resolveWeekendSlOffsetCents,
   WEEKEND_MAKER_ENTRY_TIMEOUT_SEC,
   WEEKEND_OVERREACTION_ALLOWED_SERIES,
   type WeekendBlockState,
@@ -1058,6 +1060,11 @@ export class TradingBot {
       api_key_id: "",
       private_key_pem: "",
     };
+  }
+
+  private logBotEvent(level: "INFO" | "WARN" | "ERROR", msg: string): void {
+    const prefix = this.isAdminDemoShadow && !msg.includes("[DEMO]") ? "[DEMO] " : "";
+    logEvent(level, `${prefix}${msg}`, this.userId);
   }
 
   setLifecycleCallback(callback: (() => void) | null): void {
@@ -4049,8 +4056,15 @@ export class TradingBot {
    * - Micro-detail #2: Expires unfilled `post_only` Maker entry orders in 10–15s (`maker_timeout_sec`) so no entry hangs for a 2nd hit.
    * - Micro-detail #3: On partial IOC SL/Time-Stop fill, marks `weekendPendingPartialExit` so the very next tick retries at `new_best_bid - 2c` until `position == 0`.
    */
-  private async runWeekendOverreactionCycle(cfg: BotConfig, client: KalshiClient, localDayKey: string): Promise<Set<string>> {
+  private async runWeekendOverreactionCycle(
+    cfg: BotConfig,
+    client: KalshiClient,
+    localDayKey: string,
+    opts?: { allowEntries?: boolean }
+  ): Promise<Set<string>> {
+    const allowEntries = opts?.allowEntries !== false;
     const managedTickers = new Set<string>();
+    const weekendSlOffset = resolveWeekendSlOffsetCents(cfg.sl_cents);
     if (this.weekendCircuitBreakerDay && this.weekendCircuitBreakerDay !== localDayKey) {
       this.weekendCircuitBreakerDay = "";
       this.weekendConsecutiveSl = 0;
@@ -4091,6 +4105,9 @@ export class TradingBot {
       const secondsToExpiry = Number.isFinite(closeMs) ? Math.max(0, (closeMs - nowMs) / 1000) : 0;
       if (secondsToExpiry <= 0) continue;
 
+      const targetPrice = extractTargetPrice(mkt);
+      const yesIsAbove = marketYesIsAbove(mkt);
+
       let obResp: any;
       try {
         obResp = await client.getLiveOrderbookSummaryFast(ticker, 5);
@@ -4122,14 +4139,29 @@ export class TradingBot {
         if (!Number.isFinite(currentBid) || currentBid <= 0) {
           continue;
         }
+        let winningTarget: boolean | null = null;
+        if (targetPrice && targetPrice > 0) {
+          const rawSpotCtx = this.spotContextByTicker.get(ticker) || this.spotContextBySeries.get(s);
+          const spotCtx = rawSpotCtx && Date.now() - rawSpotCtx.updatedMs <= 25_000 ? rawSpotCtx : null;
+          let spotVal: number | null = spotCtx?.spotPrice ?? null;
+          if (!spotVal || !Number.isFinite(spotVal)) {
+            const [compPrice] = await fetchCompositeSpotForSeries(s).catch(() => [null, 0] as const);
+            if (compPrice && Number.isFinite(compPrice) && compPrice > 0) spotVal = compPrice;
+          }
+          if (spotVal && Number.isFinite(spotVal) && spotVal > 0) {
+            const yesWin = yesIsAbove ? spotVal >= targetPrice : spotVal < targetPrice;
+            winningTarget = pos.side === "yes" ? yesWin : !yesWin;
+          }
+        }
         const exitDec = evaluateWeekendOverreactionExit({
           entryPriceCents: pos.entry_cents,
           currentBidCents: currentBid,
           secondsToExpiry,
           nowMs,
           slBreachedSinceMs: this.weekendSlBreachedSinceMs.get(ticker) ?? null,
-          slOffsetCents: Math.max(1, Number(cfg.sl_cents || 8)),
+          slOffsetCents: resolveWeekendSlOffsetCents(pos.sl_cents || weekendSlOffset),
           pendingPartialExit: this.weekendPendingPartialExit.has(ticker),
+          winningTarget,
         });
 
         if (exitDec.slBreachedSinceMs !== null) {
@@ -4161,7 +4193,7 @@ export class TradingBot {
                 continue;
               }
             } else if (!cancelRes.ok) {
-              logEvent("WARN", `⚠️ [Rev. Finde] No se pudo cancelar TP ${tpOrderId} antes de salir: ${cancelRes.error || "error temporal"}`, this.userId);
+              this.logBotEvent("WARN", `⚠️ [Rev. Finde] No se pudo cancelar TP ${tpOrderId} antes de salir: ${cancelRes.error || "error temporal"}`);
               continue; // Keep tp_order_id and retry next tick once TP contracts are freed
             }
             pos.tp_order_id = "";
@@ -4214,14 +4246,13 @@ export class TradingBot {
                 tp_order_id: "",
                 tp_price: pos.tp_price,
                 tp_cents: pos.tp_cents,
-                sl_cents: pos.sl_cents,
+                sl_cents: resolveWeekendSlOffsetCents(pos.sl_cents || weekendSlOffset),
                 entry_is_maker: true,
               });
               this.weekendPendingPartialExit.add(ticker);
-              logEvent(
+              this.logBotEvent(
                 "WARN",
-                `⚡ [Rev. Finde] Salida IOC parcial en ${ticker}: cerró ${filled} ct @ ${execCents}¢, quedan ${remaining} ct → reintento inmediato en el próximo tick.`,
-                this.userId
+                `⚡ [Rev. Finde] Salida IOC parcial en ${ticker}: cerró ${filled} ct @ ${execCents}¢, quedan ${remaining} ct → reintento inmediato en el próximo tick.`
               );
             } else {
               this.markTickerRecentlyExited(ticker);
@@ -4236,11 +4267,11 @@ export class TradingBot {
               } else {
                 this.recordSeriesOutcome(ticker, execCents >= pos.entry_cents ? "WIN_OR_PROTECTED" : "SL");
               }
-              logEvent("INFO", `🛑 [Rev. Finde] ${exitDec.reason} (${ticker} cerrado completamente @ ${execCents}¢).`, this.userId);
+              this.logBotEvent("INFO", `🛑 [Rev. Finde] ${exitDec.reason} (${ticker} cerrado completamente @ ${execCents}¢).`);
             }
           } catch (err) {
             this.weekendPendingPartialExit.add(ticker);
-            logEvent("ERROR", `❌ [Rev. Finde] Error al enviar salida IOC en ${ticker}: ${formatKalshiErrorMessage(err)}`, this.userId);
+            this.logBotEvent("ERROR", `❌ [Rev. Finde] Error al enviar salida IOC en ${ticker}: ${formatKalshiErrorMessage(err)}`);
           } finally {
             this.clearTickerOrderInFlight(ticker);
           }
@@ -4248,7 +4279,7 @@ export class TradingBot {
         continue;
       }
 
-      if (this.closeOnly) continue;
+      if (this.closeOnly || !allowEntries) continue;
 
       // 2. Record P_open at ~840s (14:00 left)
       let blockState = this.weekendBlockStates.get(ticker) ?? {
@@ -4260,13 +4291,19 @@ export class TradingBot {
       blockState = maybeRecordWeekendBlockOpen(blockState, secondsToExpiry, yesBid, yesAsk);
       this.weekendBlockStates.set(ticker, blockState);
 
-      // 3. Evaluate overreaction entry with 2m spot quiet confirmation
+      // 3. Evaluate overreaction entry with 2m + 6m spot quiet & Target distance confirmation
       let spotMove2mPct: number | null = null;
+      let spotMove6mPct: number | null = null;
+      let spotPrice: number | null = null;
       try {
         const [, candles] = await fetchCandles1m(s, 10);
         spotMove2mPct = computeSpot2mMovePct(candles);
+        spotMove6mPct = computeSpotWindowMovePct(candles, 6);
+        const lastClose = Number(candles?.[candles.length - 1]?.close);
+        if (Number.isFinite(lastClose) && lastClose > 0) spotPrice = lastClose;
       } catch {
         spotMove2mPct = null;
+        spotMove6mPct = null;
       }
 
       const entryDec = evaluateWeekendOverreactionEntry({
@@ -4280,6 +4317,11 @@ export class TradingBot {
         yesTopDepthUsd,
         noTopDepthUsd,
         spotMove2mPct,
+        spotMove6mPct,
+        spotPrice,
+        targetPrice,
+        yesIsAbove,
+        slOffsetCents: weekendSlOffset,
         blockState,
         consecutiveStopLosses: this.weekendConsecutiveSl,
         todayNetPnlUsd: todayNetPnl,
@@ -4295,7 +4337,7 @@ export class TradingBot {
         this.weekendCircuitBreakerDay = localDayKey;
         this.pauseReason = entryDec.reason;
         if (firstTripToday) {
-          logEvent("WARN", `🛑 [Rev. Finde] ${entryDec.reason}`, this.userId);
+          this.logBotEvent("WARN", `🛑 [Rev. Finde] ${entryDec.reason}`);
         }
         return managedTickers;
       }
@@ -4360,7 +4402,7 @@ export class TradingBot {
             const tpRes = await client.placeRestingSellOrder(ticker, entryDec.side, filled, tpCents);
             tpOrderId = String(tpRes?.order_id || "").trim();
           } catch (tpErr) {
-            logEvent("WARN", `⚠️ [Rev. Finde] TP Maker @ ${tpCents}¢ no colocado en ${ticker}: ${formatKalshiErrorMessage(tpErr)}`, this.userId);
+            this.logBotEvent("WARN", `⚠️ [Rev. Finde] TP Maker @ ${tpCents}¢ no colocado en ${ticker}: ${formatKalshiErrorMessage(tpErr)}`);
           }
 
           if (tpOrderId) {
@@ -4385,7 +4427,7 @@ export class TradingBot {
             tp_order_id: tpOrderId,
             tp_price: tpCents,
             tp_cents: Math.max(1, tpCents - entryDec.entryPriceCents),
-            sl_cents: Math.max(1, Number(cfg.sl_cents || 8)),
+            sl_cents: weekendSlOffset,
             entry_is_maker: true,
           };
           this.openPositions[ticker] = newPos;
@@ -4410,22 +4452,20 @@ export class TradingBot {
             reason: `[weekend_overreaction] ${entryDec.reason}`,
             user_id: this.userId,
           });
-          logEvent(
+          this.logBotEvent(
             "INFO",
-            `🌊 [Rev. Finde] Entrada Maker llena: ${filled} ct ${entryDec.side.toUpperCase()} @ ${entryDec.entryPriceCents}¢ en ${ticker} | TP pasivo @ ${tpCents}¢ | SL -${newPos.sl_cents}¢.`,
-            this.userId
+            `🌊 [Rev. Finde] Entrada Maker llena: ${filled} ct ${entryDec.side.toUpperCase()} @ ${entryDec.entryPriceCents}¢ en ${ticker} | TP pasivo @ ${tpCents}¢ | SL -${newPos.sl_cents}¢.`
           );
         } else {
-          logEvent(
+          this.logBotEvent(
             "INFO",
-            `⏱️ [Rev. Finde] Orden Maker @ ${entryDec.entryPriceCents}¢ en ${ticker} expirada tras ${makerTimeoutSec}s sin fill (cancelada para evitar 2do golpe).`,
-            this.userId
+            `⏱️ [Rev. Finde] Orden Maker @ ${entryDec.entryPriceCents}¢ en ${ticker} expirada tras ${makerTimeoutSec}s sin fill (cancelada para evitar 2do golpe).`
           );
         }
       } catch (err) {
         const errTxt = String((err as any)?.message || err || "");
         if (!/post[_\s-]*only|would[_\s-]*cross/i.test(errTxt)) {
-          logEvent("WARN", `⚠️ [Rev. Finde] Error al colocar entrada Maker en ${ticker}: ${formatKalshiErrorMessage(err)}`, this.userId);
+          this.logBotEvent("WARN", `⚠️ [Rev. Finde] Error al colocar entrada Maker en ${ticker}: ${formatKalshiErrorMessage(err)}`);
         }
       } finally {
         this.clearTickerOrderInFlight(ticker);
@@ -4509,15 +4549,31 @@ export class TradingBot {
     const series = cfg.series_ticker;
 
     const weekendAutoActive = Number(cfg.weekend_auto_schedule ?? 0) === 1 && isInWeekendOverreactionWindow();
+    let weekendOverlayActive = false;
     if (cfg.strategy_mode === "weekend_overreaction" || weekendAutoActive) {
       await this.syncExternalPositions(client, cfg, undefined, false);
       this.syncSettlements(client, cfg).catch(() => {});
-      const weekendManaged = await this.runWeekendOverreactionCycle(cfg, client, localDayKey);
+      // Parallel Demo shadow worker manages its existing Demo positions ONLY during active weekend window
+      // (never duplicates LIVE weekend entries on the same schedule).
+      const weekendManaged = await this.runWeekendOverreactionCycle(cfg, client, localDayKey, {
+        allowEntries: !this.isAdminDemoShadow,
+      });
       await this.manageSavedPositions(client, cfg, undefined, undefined, undefined, {
         positionsJustSynced: true,
         excludeTickers: weekendManaged,
       });
-      return;
+      // Always keep Endgame 1:30 active even during weekend_overreaction / weekend_auto_schedule!
+      // Route the remainder of the tick strictly in Endgame-only overlay mode (0 Mid-Round entries, 100% Endgame 1:30).
+      if (this.closeOnly || this.isAdminDemoShadow) {
+        return;
+      }
+      weekendOverlayActive = true;
+      cfg = {
+        ...cfg,
+        strategy_mode: "copilot_endgame",
+        copilot_endgame_only: 1,
+        auto_endgame_harvest: 1,
+      };
     }
 
     if (!inSchedule && cfg.strategy_mode !== "copilot_manual") {
@@ -4708,18 +4764,13 @@ export class TradingBot {
         preMinL = Math.max(0.3, Number(cfg.min_minutes_left ?? 0.4));
         preMaxL = Math.min(3.0, Math.max(0.95, Number(cfg.max_minutes_left ?? 2.8)));
       }
-      if (
-        (Number(cfg.auto_endgame_harvest ?? 1) === 1 || copilotEndgamePre) &&
-        stratPre !== "copilot_manual" &&
-        stratPre !== "manual"
-      ) {
-        preMinL = Math.min(preMinL, 0.4);
-      }
+      // Endgame 1:30 stays permanently active across ALL configurations
+      preMinL = Math.min(preMinL, 0.4);
       const midRoundGammaBlockedPre =
         !copilotEndgamePre &&
         stratPre !== "endgame_safe" &&
         Number(cfg.midround_gamma_shield_enabled ?? 1) !== 0 &&
-        minutesLeft < Math.max(2.0, Math.min(12.0, Number(cfg.midround_min_minutes ?? 5.5)));
+        minutesLeft < Math.max(2.0, Math.min(12.0, Number(cfg.midround_min_minutes ?? 6.0)));
       const nowSecPre = Date.now() / 1000;
       const openKeysPre = Object.keys(this.openPositions);
       const maxPosPre = multiScanEnabled ? maxTotalPos : 1;
@@ -4846,9 +4897,16 @@ export class TradingBot {
     }
 
     if (cfg.strategy_mode === "copilot_manual") {
+      // Even in Copilot Manual, keep Endgame 1:30 always active (0 Mid-Round autonomous entries)
       this.pauseReason = "";
-      return;
+      cfg = {
+        ...cfg,
+        strategy_mode: "copilot_endgame",
+        copilot_endgame_only: 1,
+        auto_endgame_harvest: 1,
+      };
     }
+    void weekendOverlayActive;
     if (this.closeOnly) {
       if (this.autoCloseOnlyDay) {
         if (this.autoCloseOnlySource === "trailing_lock") {
@@ -5281,7 +5339,7 @@ export class TradingBot {
       return;
     }
 
-    const copilotEndgameActive = isCopilotEndgameOnlyMode(cfg);
+    const copilotEndgameActive = isCopilotEndgameOnlyMode(cfg) || cfg.strategy_mode === "copilot_manual";
     // Filter actionable candidates passing all execution & risk gates, sorted by highest net +EV score
     const eligible = candidates
       .filter((c) => {
@@ -5408,17 +5466,17 @@ export class TradingBot {
           }
           return true;
         }
-        // v2.165 Opción A: Hard Mid-Round Late-Gamma (<5.5m) & Strike-Cushion (<0.35x ATR) Shield (#1194 fix)
+        // Mid-Round Late-Gamma & Strike-Cushion Shield (recalibrated default >= 6.0m & >= 0.45x ATR)
         const midRoundGammaCheck = evaluateMidRoundGammaStrikeGate({
           enabled: Number(effC.midround_gamma_shield_enabled ?? cfg.midround_gamma_shield_enabled ?? 1) !== 0,
           isEndgame: false,
           strategyMode: effC.strategy_mode || stratCur,
           minutesLeft: c.minutesLeft,
-          minMidRoundMinutes: Number(effC.midround_min_minutes ?? cfg.midround_min_minutes ?? 5.5),
+          minMidRoundMinutes: Number(effC.midround_min_minutes ?? cfg.midround_min_minutes ?? 6.0),
           price: Number.isFinite(Number(c.analysis?.price)) ? Number(c.analysis.price) : null,
           targetPrice: Number.isFinite(Number(c.analysis?.target_price)) ? Number(c.analysis.target_price) : null,
           atrPct: Number(c.analysis?.atr_pct ?? 0),
-          minStrikeAtr: Number(effC.midround_min_strike_atr ?? cfg.midround_min_strike_atr ?? 0.35),
+          minStrikeAtr: Number(effC.midround_min_strike_atr ?? cfg.midround_min_strike_atr ?? 0.45),
         });
         if (!midRoundGammaCheck.allowed) return false;
         // Per-market independent 15m round trade budget scaled dynamically by live market volatility + daily cap + post-SL round lock

@@ -1338,7 +1338,7 @@ export async function analyzeMarket(params: {
   });
 
   if (copilotEndgameOnly) {
-    if (Number(cfg.auto_endgame_harvest ?? 1) !== 0 && activeEndgameSignal.side && activeEndgameSignal.ask !== null) {
+    if (activeEndgameSignal.side && activeEndgameSignal.ask !== null) {
       decision = activeEndgameSignal.side;
       chosenProb = activeEndgameSignal.prob;
       chosenAsk = activeEndgameSignal.ask;
@@ -1356,7 +1356,7 @@ export async function analyzeMarket(params: {
     decision = "wait";
     reason = midRoundGammaGate.reasonEs;
   } else if (strategy === "ai_quant_hybrid") {
-    const minAiConf = Math.max(40, Math.min(95, Math.trunc(Number(cfg.ai_min_confidence ?? 65))));
+    const minAiConf = Math.max(40, Math.min(95, Math.trunc(Number(cfg.ai_min_confidence ?? 74))));
     if (atrPct < minAtr) {
       reason = `IA + Quant: volatilidad baja (ATR=${atrPct.toFixed(3)}% < ${minAtr.toFixed(3)}%). Esperando actividad.`;
     } else if (isKnifeEdgeMidLate) {
@@ -1382,7 +1382,7 @@ export async function analyzeMarket(params: {
         const exhausted =
           (preBias === "yes" && (rsi >= 66 || bbPos >= 84)) ||
           (preBias === "no" && (rsi <= 34 || bbPos <= 16));
-        if (!exhausted && momOk && (sSp <= maxSpread || sSp === 0) && sEdge >= minEdge && (minutes_left >= 7.0 || onWin)) {
+        if (!exhausted && momOk && (sSp <= maxSpread || sSp === 0) && sEdge >= minEdge && (minutes_left >= 8.0 || onWin)) {
           candSide = preBias;
           candEdge = sEdge;
           candAsk = sAsk;
@@ -1398,19 +1398,20 @@ export async function analyzeMarket(params: {
         const bestAsk = bestSide === "yes" ? yes_ask : no_ask;
         const bestSpread = bestSide === "yes" ? spreadYes : spreadNo;
         let qScore = 0;
-        if (bestEdge >= minEdge + 1) qScore += 2;
+        if (bestEdge >= minEdge + 1.5) qScore += 2;
         if (bestSide === "yes" && (price >= vwap || ema5 > ema15)) qScore += 1;
         else if (bestSide === "no" && (price <= vwap || ema5 < ema15)) qScore += 1;
         if (bestSide === "yes" && (rsi <= rsiOs || bbPos <= 18 || (regime === "TENDENCIA ALCISTA" && chg3m > 0.05))) qScore += 1;
         else if (bestSide === "no" && (rsi >= rsiOb || bbPos >= 82 || (regime === "TENDENCIA BAJISTA" && chg3m < -0.05))) qScore += 1;
         if (volRatio >= 1.15) qScore += 1;
-        const effEdgeReq =
-          (ctx60m.bias === "yes" || ctx60m.bias === "no") && ctx60m.bias !== bestSide ? minEdge + 3 : minEdge + 1;
+        const isCounterMacro = (ctx60m.bias === "yes" || ctx60m.bias === "no") && ctx60m.bias !== bestSide;
+        const effEdgeReq = isCounterMacro ? minEdge + 4 : minEdge + 1.5;
+        const minQScore = isCounterMacro || regime === "RANGO LATERAL" ? 4 : 3;
         const aboveTgtQ = target_price ? price >= target_price : null;
         const yesWinQ = yes_is_above !== null && aboveTgtQ !== null ? (yes_is_above ? aboveTgtQ : !aboveTgtQ) : null;
         const onWinQ = yesWinQ !== null ? (bestSide === "yes" ? yesWinQ : !yesWinQ) : true;
         const lateUnderdogBlockedQ =
-          minutes_left < 6.5 && !onWinQ && !(bestEdge >= effEdgeReq + 8 && Math.abs(chg3m) >= 0.14);
+          minutes_left < 8.0 && !onWinQ && !(bestEdge >= effEdgeReq + 8 && Math.abs(chg3m) >= 0.14);
         const exhaustedDipOrPeakQ =
           (bestSide === "no" && (rsi <= 35 || bbPos <= 18) && rsi > rsiOs) ||
           (bestSide === "yes" && (rsi >= 65 || bbPos >= 82) && rsi < rsiOb);
@@ -1419,7 +1420,7 @@ export async function analyzeMarket(params: {
           !exhaustedDipOrPeakQ &&
           (bestSpread <= maxSpread || bestSpread === 0) &&
           bestEdge >= effEdgeReq &&
-          qScore >= (regime === "RANGO LATERAL" ? 4 : 3)
+          qScore >= minQScore
         ) {
           candSide = bestSide;
           candEdge = bestEdge;
@@ -1484,12 +1485,20 @@ export async function analyzeMarket(params: {
 
           confluenceScore = Math.min(6, Math.max(liveConfluence, candScore, Math.round(aiPrediction.confidence / 17)));
           if (aiPrediction.decision === candSide && aiPrediction.confidence >= minAiConf) {
-            decision = candSide;
             const quantProb = candSide === "yes" ? fairProbYes : 1 - fairProbYes;
             const aiProb = candSide === "yes" ? aiPrediction.fair_prob_yes : 1 - aiPrediction.fair_prob_yes;
-            chosenProb = Number((0.55 * quantProb + 0.45 * aiProb).toFixed(4));
-            chosenAsk = candAsk;
-            reason = `IA + QUANT CONFIRMADO (${aiPrediction.confidence}% · ${candSource} · +EV +${candEdge.toFixed(1)}¢) -> ${candSide.toUpperCase()} | ${aiPrediction.reasoning}`;
+            const blendedProb = Number((0.6 * quantProb + 0.4 * aiProb).toFixed(4));
+            const blendedFee = kalshiTakerFeeCents(candAsk);
+            const blendedNetEdge = blendedProb * 100 - candAsk - blendedFee;
+            const minBlendedEdge = Math.max(4, minEdge - 2);
+            if (blendedNetEdge < minBlendedEdge) {
+              reason = `IA + QUANT RECALIBRADO: prob. combinada (${(blendedProb * 100).toFixed(0)}¢) deja solo +${blendedNetEdge.toFixed(1)}¢ neto (< +${minBlendedEdge.toFixed(1)}¢ req) frente a Ask ${candAsk}¢.`;
+            } else {
+              decision = candSide;
+              chosenProb = blendedProb;
+              chosenAsk = candAsk;
+              reason = `IA + QUANT CONFIRMADO (${aiPrediction.confidence}% · ${candSource} · +EV +${blendedNetEdge.toFixed(1)}¢) -> ${candSide.toUpperCase()} | ${aiPrediction.reasoning}`;
+            }
           } else {
             reason = `IA VETÓ señal ${candSide.toUpperCase()} (${aiPrediction.decision.toUpperCase()} ${aiPrediction.confidence}%): ${aiPrediction.reasoning}`;
           }
@@ -1981,14 +1990,11 @@ export async function analyzeMarket(params: {
     }
   }
 
-  // Dual-Mode Autonomous Endgame Block Harvester:
-  // When auto_endgame_harvest is enabled (default ON), if mid-round TP/SL strategies are waiting or blocked inside the
-  // final 3.0m..0.4m window, automatically capture high-cushion winning blocks (80c..94c -> 100c, 0c settlement fee, 0ms AI delay)!
+  // Dual-Mode Autonomous Endgame Block Harvester (ALWAYS active across ALL configurations):
+  // Whenever mid-round strategies are waiting or blocked inside the final 2.65m..0.65m window,
+  // automatically capture high-cushion winning blocks (80c..94c -> 100c, 0c settlement fee, 0ms AI delay)!
   if (
     decision === "wait" &&
-    Number(cfg.auto_endgame_harvest ?? 1) === 1 &&
-    strategy !== "manual" &&
-    strategy !== "copilot_manual" &&
     strategy !== "endgame_safe" &&
     !copilotEndgameOnly &&
     activeEndgameSignal.side &&

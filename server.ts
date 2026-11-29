@@ -754,20 +754,22 @@ setKalshiTelemetryHook((ev) => {
     (ev.path.includes("/markets/") ? ev.path.split("/markets/")[1]?.split("/")[0] || "" : "") ||
     ev.path;
   const isSoftFallback = !ev.ok && Boolean(ev.degraded_fallback);
+  const isDemoMode = String(ev.mode || "").toLowerCase() === "demo";
+  const demoTag = isDemoMode ? "[DEMO] " : "";
   recordTelemetryEvent({
     source: "kalshi_api",
     level: ev.ok ? "ACTION" : isSoftFallback ? "WARN" : "ERROR",
     user_id: 1,
-    action: `KALSHI ${ev.method} ${ev.path.split("?")[0]}`,
+    action: `${demoTag}KALSHI ${ev.method} ${ev.path.split("?")[0]}`,
     target: String(tickerGuess || ev.mode),
     ok: ev.ok,
     status_code: ev.status_code,
     latency_ms: ev.latency_ms,
     summary: ev.ok
-      ? `Kalshi ${ev.method} OK (${ev.status_code ?? 200} · ${ev.latency_ms}ms${ev.retry_count ? ` · retry=${ev.retry_count}` : ""})`
+      ? `${demoTag}Kalshi ${ev.method} OK (${ev.status_code ?? 200} · ${ev.latency_ms}ms${ev.retry_count ? ` · retry=${ev.retry_count}` : ""})`
       : isSoftFallback
-        ? `Pasarela Kalshi ${ev.status_code} transitoria tras ${ev.retry_count ?? 1} reintentos; respaldado por caché L2/WS (${ev.latency_ms}ms)`
-        : formatKalshiErrorMessage(ev.error_message || ev.response_raw || "Error Kalshi"),
+        ? `${demoTag}Pasarela Kalshi ${ev.status_code} transitoria tras ${ev.retry_count ?? 1} reintentos; respaldado por caché L2/WS (${ev.latency_ms}ms)`
+        : `${demoTag}${formatKalshiErrorMessage(ev.error_message || ev.response_raw || "Error Kalshi")}`,
     input: ev.request_body ?? { query: ev.path.split("?")[1] || "", retry_count: ev.retry_count ?? 0 },
     result: ev.response_raw ? ev.response_raw : undefined,
     error_raw: !ev.ok ? ev.error_message || ev.response_raw || null : null,
@@ -2952,7 +2954,7 @@ app.post("/api/custom-presets/:id/apply", (req, res) => {
     res.status(404).json({ ok: false, error: "Configuración personalizada no encontrada." });
     return;
   }
-  saveConfig(preset.settings, user.id);
+  saveConfig({ ...preset.settings, auto_endgame_harvest: 1 }, user.id);
   COPILOT_CACHE.delete(user.id);
   const b = botManager.getBot(user.id);
   b.lastAnalysis = null;
@@ -3022,16 +3024,17 @@ app.post("/api/admin/apply-personal-config", (req, res) => {
         copilot_endgame_only: 1,
         auto_endgame_harvest: 1,
         midround_gamma_shield_enabled: 1,
-        midround_min_minutes: 5.5,
-        midround_min_strike_atr: 0.35,
+        midround_min_minutes: 6.0,
+        midround_min_strike_atr: 0.45,
       }
     : {
         ...basePatch,
         strategy_mode: "ai_quant_hybrid",
         copilot_endgame_only: 0,
+        auto_endgame_harvest: 1,
         midround_gamma_shield_enabled: 1,
-        midround_min_minutes: 5.5,
-        midround_min_strike_atr: 0.35,
+        midround_min_minutes: 6.0,
+        midround_min_strike_atr: 0.45,
       };
   saveConfig(patch, admin.id);
   COPILOT_CACHE.delete(admin.id);
@@ -3048,10 +3051,10 @@ app.post("/api/admin/apply-personal-config", (req, res) => {
   b.reconcileDailyLimits(updatedCfg);
   const modeDescEs = isCopilotVariant
     ? "Opción B: Modo Copiloto Manual + Endgame Élite 1:30 (0 entradas Mid-Round autónomas)"
-    : "Opción A: IA+Quant Ensemble (68%) Blindado Anti-Gamma (≥5.5m y ≥0.35× ATR)";
+    : "Opción A: IA+Quant Ensemble (74%) Recalibrado (≥6.0m, ≥0.45× ATR, +8¢ EV) + Endgame 1:30";
   logEvent(
     "INFO",
-    `👑 Perfil exclusivo Admin "${name}" activado [${modeDescEs}]: 13 mercados Élite (4 pos máx) · 3.9% Kelly ($240 máx) · TP +16¢/SL -18¢ (50%/50%) · 5 Propulsores ON · Candados -$250 / +$220 (70%) / Meta +$480.`,
+    `👑 Perfil exclusivo Admin "${name}" activado [${modeDescEs}]: 13 mercados Élite (4 pos máx) · 3.9% Kelly ($240 máx) · TP +16¢/SL -16¢ (50%/50%) · 5 Propulsores ON · Candados -$250 / +$220 (70%) / Meta +$480.`,
     admin.id
   );
   recordAudit(
@@ -3676,10 +3679,8 @@ app.post("/config", (req, res) => {
       : 0;
   const effective_strategy_mode =
     copilot_endgame_only === 1 && strategy_mode !== "copilot_endgame" ? "copilot_endgame" : strategy_mode;
-  const auto_endgame_harvest =
-    copilot_endgame_only === 1 && b.auto_endgame_harvest === undefined
-      ? 1
-      : reqFlag("auto_endgame_harvest", current.auto_endgame_harvest ?? 1);
+  // Endgame 1:30 stays permanently enabled across ALL configurations
+  const auto_endgame_harvest = 1;
   const endgame_size_mult = reqField("endgame_size_mult", current.endgame_size_mult ?? 1.5);
   const trailing_lock_activate_usd = reqField("trailing_lock_activate_usd", current.trailing_lock_activate_usd ?? 25);
   const trailing_lock_keep_pct = reqField("trailing_lock_keep_pct", current.trailing_lock_keep_pct ?? 65);

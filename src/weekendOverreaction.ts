@@ -31,6 +31,15 @@ export const WEEKEND_MAX_SPOT_MOVE_2M_PCT: Record<string, number> = {
   KXBTC15M: 0.12,
   KXETH15M: 0.15,
 };
+export const WEEKEND_MAX_SPOT_MOVE_6M_PCT: Record<string, number> = {
+  KXBTC15M: 0.25,
+  KXETH15M: 0.32,
+};
+export const WEEKEND_MAX_ADVERSE_TARGET_DIST_PCT: Record<string, number> = {
+  KXBTC15M: 0.28,
+  KXETH15M: 0.36,
+};
+export const WEEKEND_MIN_ENTRY_PRICE_CENTS = 25;
 
 export const WEEKEND_MAKER_ENTRY_TIMEOUT_SEC = 12; // 10-15s strict expiry
 export const WEEKEND_TP_OFFSET_CENTS = 18;
@@ -40,6 +49,16 @@ export const WEEKEND_SL_AGGRESSIVE_SLIPPAGE_CENTS = 2;
 
 export const WEEKEND_MAX_CONSECUTIVE_SL = 3;
 export const WEEKEND_MAX_DAILY_LOSS_PCT = 5;
+
+/**
+ * Enforces the hard -8c Stop Loss ceiling for weekend_overreaction so it NEVER inherits
+ * a wider SL (e.g. -20c from ai_quant_hybrid) when weekend_auto_schedule triggers automatically.
+ */
+export function resolveWeekendSlOffsetCents(cfgSlCents?: number | null): number {
+  const n = Math.trunc(Number(cfgSlCents));
+  if (!Number.isFinite(n) || n <= 0) return WEEKEND_SL_OFFSET_CENTS;
+  return Math.max(1, Math.min(WEEKEND_SL_OFFSET_CENTS, n));
+}
 
 /**
  * Returns true during the CME-closed weekend window:
@@ -80,6 +99,12 @@ export interface WeekendEntryInput {
   yesTopDepthUsd: number;
   noTopDepthUsd: number;
   spotMove2mPct: number | null;
+  spotMove6mPct?: number | null;
+  spotPrice?: number | null;
+  targetPrice?: number | null;
+  yesIsAbove?: boolean | null;
+  fairProbYes?: number | null;
+  slOffsetCents?: number | null;
   blockState: WeekendBlockState;
   consecutiveStopLosses: number;
   todayNetPnlUsd: number;
@@ -94,6 +119,7 @@ export interface WeekendEntryDecision {
   entryPriceCents?: number;
   tpPriceCents?: number;
   slTriggerCents?: number;
+  slOffsetCents?: number;
   contracts?: number;
   riskUsd?: number;
   dropFromOpenCents?: number;
@@ -110,6 +136,7 @@ export interface WeekendExitInput {
   slOffsetCents?: number;
   slConfirmMs?: number;
   pendingPartialExit?: boolean;
+  winningTarget?: boolean | null;
 }
 
 export interface WeekendExitDecision {
@@ -152,14 +179,22 @@ export function computeWeekendOverreactionQty(riskBudgetUsd: number, entryPriceC
 }
 
 /**
+ * Computes absolute percentage spot price move over the last `minutesBack` minutes from 1m OHLCV candles.
+ */
+export function computeSpotWindowMovePct(candles1m: Array<{ close: number }>, minutesBack: number): number | null {
+  const steps = Math.max(1, Math.trunc(minutesBack));
+  if (!Array.isArray(candles1m) || candles1m.length < steps + 1) return null;
+  const latest = Number(candles1m[candles1m.length - 1]?.close);
+  const earlier = Number(candles1m[candles1m.length - 1 - steps]?.close);
+  if (!Number.isFinite(latest) || !Number.isFinite(earlier) || earlier <= 0) return null;
+  return Math.round((Math.abs(latest - earlier) / earlier) * 100 * 10000) / 10000;
+}
+
+/**
  * Computes absolute percentage spot price move over the last 2 minutes from 1m OHLCV candles.
  */
 export function computeSpot2mMovePct(candles1m: Array<{ close: number }>): number | null {
-  if (!Array.isArray(candles1m) || candles1m.length < 3) return null;
-  const latest = Number(candles1m[candles1m.length - 1]?.close);
-  const twoMinAgo = Number(candles1m[candles1m.length - 3]?.close);
-  if (!Number.isFinite(latest) || !Number.isFinite(twoMinAgo) || twoMinAgo <= 0) return null;
-  return Math.round((Math.abs(latest - twoMinAgo) / twoMinAgo) * 100 * 10000) / 10000;
+  return computeSpotWindowMovePct(candles1m, 2);
 }
 
 /**
@@ -248,7 +283,7 @@ export function evaluateWeekendOverreactionEntry(input: WeekendEntryInput): Week
     };
   }
 
-  // Spot 2-minute quiet filter (<= 0.12% BTC, <= 0.15% ETH)
+  // Spot 2-minute & 6-minute quiet filter (prevents catching falling knives after an earlier real move)
   const maxSpotPct = WEEKEND_MAX_SPOT_MOVE_2M_PCT[series] ?? 0.12;
   if (input.spotMove2mPct === null || !Number.isFinite(input.spotMove2mPct)) {
     return {
@@ -260,6 +295,13 @@ export function evaluateWeekendOverreactionEntry(input: WeekendEntryInput): Week
     return {
       ok: false,
       reason: `Movimiento spot real en 2m (${input.spotMove2mPct.toFixed(3)}% > ${maxSpotPct}%): no es sobre-reacción falsa.`,
+    };
+  }
+  const maxSpot6mPct = WEEKEND_MAX_SPOT_MOVE_6M_PCT[series] ?? 0.25;
+  if (input.spotMove6mPct != null && Number.isFinite(input.spotMove6mPct) && input.spotMove6mPct > maxSpot6mPct) {
+    return {
+      ok: false,
+      reason: `Tendencia spot real en 6m (${input.spotMove6mPct.toFixed(3)}% > ${maxSpot6mPct}%): evitando atrapar cuchillo cayendo.`,
     };
   }
 
@@ -313,6 +355,46 @@ export function evaluateWeekendOverreactionEntry(input: WeekendEntryInput): Week
   }
 
   const entryPriceCents = computeSmartMakerEntryPrice(bestBid, bestAsk);
+  if (entryPriceCents < WEEKEND_MIN_ENTRY_PRICE_CENTS) {
+    return {
+      ok: false,
+      reason: `Precio Maker ${entryPriceCents}¢ demasiado bajo (< ${WEEKEND_MIN_ENTRY_PRICE_CENTS}¢): evitando contrato desplomado.`,
+    };
+  }
+
+  // Target-distance & fair-value sanity guard (blocks buying dying contracts when spot is already far on the losing side)
+  if (
+    input.spotPrice != null &&
+    Number.isFinite(input.spotPrice) &&
+    input.spotPrice > 0 &&
+    input.targetPrice != null &&
+    Number.isFinite(input.targetPrice) &&
+    input.targetPrice > 0 &&
+    input.yesIsAbove != null
+  ) {
+    const yesWinning = input.yesIsAbove ? input.spotPrice >= input.targetPrice : input.spotPrice < input.targetPrice;
+    const chosenWinning = chosenSide === "yes" ? yesWinning : !yesWinning;
+    const distPct = Math.abs(((input.spotPrice - input.targetPrice) / input.targetPrice) * 100);
+    const maxAdverseDist = WEEKEND_MAX_ADVERSE_TARGET_DIST_PCT[series] ?? 0.28;
+    if (!chosenWinning && distPct > maxAdverseDist) {
+      return {
+        ok: false,
+        reason: `Spot ya alejado ${distPct.toFixed(3)}% en contra del Target (> ${maxAdverseDist}%): contrato ${chosenSide.toUpperCase()} decantado.`,
+      };
+    }
+  }
+
+  if (input.fairProbYes != null && Number.isFinite(input.fairProbYes) && input.fairProbYes > 0 && input.fairProbYes < 1) {
+    const fairSideCents = (chosenSide === "yes" ? input.fairProbYes : 1 - input.fairProbYes) * 100;
+    if (fairSideCents < entryPriceCents - 3) {
+      return {
+        ok: false,
+        reason: `Sin valor real: prob. justa ${fairSideCents.toFixed(0)}¢ < entrada Maker ${entryPriceCents}¢.`,
+      };
+    }
+  }
+
+  const slOffset = resolveWeekendSlOffsetCents(input.slOffsetCents);
   const riskPct = Math.max(0.5, Math.min(5, Number(input.riskPctOfBalance ?? 2)));
   const rawRiskUsd = balance > 0 ? (balance * riskPct) / 100 : 10;
   const riskUsd = input.maxOrderUsd && input.maxOrderUsd > 0 ? Math.min(rawRiskUsd, input.maxOrderUsd) : rawRiskUsd;
@@ -329,11 +411,12 @@ export function evaluateWeekendOverreactionEntry(input: WeekendEntryInput): Week
     side: chosenSide,
     entryPriceCents,
     tpPriceCents: Math.min(95, entryPriceCents + WEEKEND_TP_OFFSET_CENTS),
-    slTriggerCents: Math.max(1, entryPriceCents - WEEKEND_SL_OFFSET_CENTS),
+    slTriggerCents: Math.max(1, entryPriceCents - slOffset),
+    slOffsetCents: slOffset,
     contracts,
     riskUsd: Math.round(contracts * (entryPriceCents / 100) * 100) / 100,
     dropFromOpenCents: Math.round(dropCents * 10) / 10,
-    reason: `Sobre-reacción ${chosenSide.toUpperCase()} (-${dropCents.toFixed(1)}¢ desde P_open, spot 2m ${input.spotMove2mPct.toFixed(3)}%) → Maker post_only @ ${entryPriceCents}¢ (${contracts} ct).`,
+    reason: `Sobre-reacción ${chosenSide.toUpperCase()} (-${dropCents.toFixed(1)}¢ desde P_open, spot 2m ${input.spotMove2mPct.toFixed(3)}%) → Maker post_only @ ${entryPriceCents}¢ (${contracts} ct · SL -${slOffset}¢).`,
   };
 }
 
@@ -341,7 +424,8 @@ export function evaluateWeekendOverreactionEntry(input: WeekendEntryInput): Week
  * Evaluates exit state machine:
  * 1. Immediate retry if a prior IOC SL/Time-Stop filled partially.
  * 2. Mandatory Time-Stop at <= 120s (2m00s) before expiry.
- * 3. Hard Stop Loss at entry - 8c after 3s confirmation, exiting with aggressive IOC (best_bid - 2c).
+ * 3. Hard Stop Loss capped at max -8c after 3s confirmation, exiting with aggressive IOC (best_bid - 2c),
+ *    NEVER triggering while the position is winning the Target or in profit.
  */
 export function evaluateWeekendOverreactionExit(input: WeekendExitInput): WeekendExitDecision {
   // Guard: never trigger SL or Time-Stop on missing/0c quote data (prevents false 1c market dumps)
@@ -372,7 +456,16 @@ export function evaluateWeekendOverreactionExit(input: WeekendExitInput): Weeken
     };
   }
 
-  const slOffset = input.slOffsetCents ?? WEEKEND_SL_OFFSET_CENTS;
+  // Global rule: NEVER trigger Stop Loss while winning the Target or while position is in profit
+  if (input.winningTarget === true || input.currentBidCents >= input.entryPriceCents) {
+    return {
+      action: "hold",
+      slBreachedSinceMs: null,
+      reason: "Escudo Target/Ganancia activo: posición ganando — Stop Loss desactivado.",
+    };
+  }
+
+  const slOffset = resolveWeekendSlOffsetCents(input.slOffsetCents);
   const slConfirmMs = input.slConfirmMs ?? WEEKEND_SL_CONFIRM_MS;
   const slTrigger = Math.max(1, input.entryPriceCents - slOffset);
 
