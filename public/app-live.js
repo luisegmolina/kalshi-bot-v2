@@ -1778,16 +1778,11 @@ window.__stratLabel = window.__stratLabel || function (m) {
       const out = [];
       for (const c of sorted) {
         const t = Math.floor(Number(c.time));
-        const open = Number(c.open);
-        const close = Number(c.close);
+        const open = Number(c.open), close = Number(c.close);
         const high = Number.isFinite(Number(c.high)) ? Math.max(Number(c.high), open, close) : Math.max(open, close);
         const low = Number.isFinite(Number(c.low)) ? Math.min(Number(c.low), open, close) : Math.min(open, close);
         const row = {
-          time: t,
-          open,
-          high,
-          low,
-          close,
+          time: t, open, high, low, close,
           volume: Number.isFinite(Number(c.volume)) ? Number(c.volume) : 0,
           ema5: Number.isFinite(Number(c.ema5)) ? Number(c.ema5) : close,
           ema15: Number.isFinite(Number(c.ema15)) ? Number(c.ema15) : close,
@@ -1801,50 +1796,93 @@ window.__stratLabel = window.__stratLabel || function (m) {
       return out;
     }
 
-    function buildLive15mSeriesPayload(ticks, candles) {
-      let baseTicks = sanitizeTicks1s(ticks);
-      if (baseTicks.length < 2 && Array.isArray(candles) && candles.length) {
-        baseTicks = sanitizeTicks1s(candles.slice(-20).map((c) => ({ time: c.time, value: c.close })));
+    function stepLiveIndicators(st, price, dtSec) {
+      const dt = Math.max(1, Math.min(60, Number(dtSec) || 1));
+      const a5 = 1 - Math.exp(-dt / 150), a15 = 1 - Math.exp(-dt / 450), aV = 1 - Math.exp(-dt / 600), aR = 1 - Math.exp(-dt / 420);
+      const delta = price - st.lastPrice;
+      const avgGain = st.avgGain * (1 - aR) + (delta > 0 ? delta : 0) * aR;
+      const avgLoss = st.avgLoss * (1 - aR) + (delta < 0 ? -delta : 0) * aR;
+      const denom = avgGain + avgLoss;
+      return {
+        ema5: st.ema5 + a5 * (price - st.ema5),
+        ema15: st.ema15 + a15 * (price - st.ema15),
+        vwap: st.vwap + aV * (price - st.vwap),
+        rsi: denom > 1e-12 ? Math.max(1, Math.min(99, (avgGain / denom) * 100)) : st.rsi,
+        avgGain, avgLoss, lastPrice: price,
+      };
+    }
+
+    function buildLive15mSeriesPayload(rawWsTicks, candles) {
+      const wsTicks = sanitizeTicks1s(rawWsTicks);
+      const cArr = Array.isArray(candles) ? candles : [];
+      if (!wsTicks.length && !cArr.length) return { ticks: [], ema5: [], ema15: [], vwap: [], rsi: [], indState: null };
+
+      const lastWs = wsTicks[wsTicks.length - 1] || null;
+      const lastC = cArr[cArr.length - 1] || null;
+      const nowSec = Math.floor(Date.now() / 1000);
+      const endSec = Math.max(lastWs ? lastWs.time : 0, lastC ? Math.min(nowSec, lastC.time + 59) : 0, nowSec);
+      const startSec = endSec - 900;
+      const firstWsSec = wsTicks.length ? wsTicks[0].time : endSec + 1;
+      const wsBySec = new Map();
+      for (const pt of wsTicks) if (pt.time >= startSec && pt.time <= endSec) wsBySec.set(pt.time, pt.value);
+      const cByBkt = new Map();
+      for (const c of cArr) cByBkt.set(Math.floor(c.time / 60) * 60, c);
+
+      let prevPx = null;
+      for (const c of cArr) { if (c.time <= startSec) prevPx = c.close; else break; }
+      if (prevPx == null) prevPx = cArr[0]?.open ?? wsTicks[0]?.value ?? null;
+      let lastPx = prevPx;
+      const loopStart = Math.max(startSec, Math.min(cArr.length ? cArr[0].time : firstWsSec, firstWsSec));
+      const ticks = [];
+
+      for (let t = loopStart; t <= endSec; t++) {
+        let val = lastPx;
+        if (t >= firstWsSec) {
+          if (wsBySec.has(t)) lastPx = wsBySec.get(t);
+          val = lastPx;
+        } else {
+          const b = Math.floor(t / 60) * 60, c = cByBkt.get(b);
+          if (c) {
+            const s = t - b, up = c.close >= c.open;
+            const p0 = c.open, p1 = up ? c.low : c.high, p2 = up ? c.high : c.low, p3 = c.close;
+            val = s <= 18 ? p0 + (p1 - p0) * (s / 18) : s <= 42 ? p1 + (p2 - p1) * ((s - 18) / 24) : p2 + (p3 - p2) * ((s - 42) / 17);
+            lastPx = val;
+          }
+        }
+        if (Number.isFinite(val) && val > 0) ticks.push({ time: t, value: val });
       }
-      if (!baseTicks.length) {
-        return { ticks: [], ema5: [], ema15: [], vwap: [], rsi: [] };
+      if (!ticks.length) return { ticks: [], ema5: [], ema15: [], vwap: [], rsi: [], indState: null };
+
+      let seed = null;
+      for (const c of cArr) { if (c.time <= ticks[0].time) seed = c; else break; }
+      if (!seed) seed = cArr[0] || null;
+      const p0 = ticks[0].value, sRsi = seed && Number.isFinite(seed.rsi) ? Math.max(5, Math.min(95, seed.rsi)) : 50;
+      const sc = Math.max(p0 * 0.00015, 1e-6);
+      let indState = {
+        ema5: seed && Number.isFinite(seed.ema5) ? seed.ema5 : p0,
+        ema15: seed && Number.isFinite(seed.ema15) ? seed.ema15 : p0,
+        vwap: seed && Number.isFinite(seed.vwap) ? seed.vwap : p0,
+        rsi: sRsi, avgGain: sc * (sRsi / 100), avgLoss: sc * ((100 - sRsi) / 100),
+        lastPrice: p0, lastTime: ticks[0].time,
+      };
+      const d = chartDecimals(), rnd = (v) => Number(Number(v).toFixed(d));
+      const ema5 = [], ema15 = [], vwap = [], rsi = [];
+      for (let i = 0; i < ticks.length; i++) {
+        const pt = ticks[i];
+        if (i > 0) indState = { ...stepLiveIndicators(indState, pt.value, pt.time - indState.lastTime), lastTime: pt.time };
+        ema5.push({ time: pt.time, value: rnd(indState.ema5) });
+        ema15.push({ time: pt.time, value: rnd(indState.ema15) });
+        vwap.push({ time: pt.time, value: rnd(indState.vwap) });
+        rsi.push({ time: pt.time, value: Number(indState.rsi.toFixed(1)) });
       }
-      const d = chartDecimals();
-      const rnd = (v) => Number(Number(v).toFixed(d));
-      const ema5 = [];
-      const ema15 = [];
-      const vwap = [];
-      const rsi = [];
-      let ci = 0;
-      const cLen = Array.isArray(candles) ? candles.length : 0;
-      for (const pt of baseTicks) {
-        while (ci + 1 < cLen && candles[ci + 1].time <= pt.time) ci++;
-        const ref = cLen > 0 ? candles[ci] : null;
-        ema5.push({ time: pt.time, value: rnd(ref ? ref.ema5 : pt.value) });
-        ema15.push({ time: pt.time, value: rnd(ref ? ref.ema15 : pt.value) });
-        vwap.push({ time: pt.time, value: rnd(ref ? ref.vwap : pt.value) });
-        rsi.push({ time: pt.time, value: Number((ref ? ref.rsi : 50).toFixed(1)) });
-      }
-      return { ticks: baseTicks, ema5, ema15, vwap, rsi };
+      return { ticks, ema5, ema15, vwap, rsi, indState };
     }
 
     function resetChartSeriesForSwitch() {
-      if (strikeLine && candleSeries) {
-        try { candleSeries.removePriceLine(strikeLine); } catch {}
-        strikeLine = null;
-      }
-      if (liveStrikeLine && liveBaselineSeries) {
-        try { liveBaselineSeries.removePriceLine(liveStrikeLine); } catch {}
-        liveStrikeLine = null;
-      }
-      try { candleSeries?.setData([]); } catch {}
-      try { liveBaselineSeries?.setData([]); } catch {}
-      try { volSeries?.setData([]); } catch {}
-      try { ema5Series?.setData([]); } catch {}
-      try { ema15Series?.setData([]); } catch {}
-      try { vwapSeries?.setData([]); } catch {}
-      try { rsiSeries?.setData([]); } catch {}
-      STATE.chartMarkers = [];
+      if (strikeLine && candleSeries) { try { candleSeries.removePriceLine(strikeLine); } catch {} strikeLine = null; }
+      if (liveStrikeLine && liveBaselineSeries) { try { liveBaselineSeries.removePriceLine(liveStrikeLine); } catch {} liveStrikeLine = null; }
+      [candleSeries, liveBaselineSeries, volSeries, ema5Series, ema15Series, vwapSeries, rsiSeries].forEach((s) => { try { s?.setData([]); } catch {} });
+      STATE.chartMarkers = []; STATE.liveIndState = null; STATE.liveIndPrevState = null;
     }
 
     function applyChartModeVisibility() {
@@ -1863,15 +1901,24 @@ window.__stratLabel = window.__stratLabel || function (m) {
             borderColor: "rgba(255,255,255,0.08)",
             timeVisible: true,
             secondsVisible: isLive15m,
-            rightOffset: isLive15m ? 10 : 8,
-            barSpacing: isLive15m ? 5 : 7,
-            minBarSpacing: isLive15m ? 1.5 : 2,
+            rightOffset: isLive15m ? 25 : 8,
+            minBarSpacing: isLive15m ? 0.25 : 2,
           },
         });
       }
       const rsiEl = document.getElementById("tvRsiContainer");
       if (rsiEl) rsiEl.style.display = p.rsi ? "" : "none";
-      if (p.rsi && rsiChart && rsiEl && rsiEl.clientWidth > 0) rsiChart.applyOptions({ width: rsiEl.clientWidth });
+      if (p.rsi && rsiChart && rsiEl && rsiEl.clientWidth > 0) {
+        rsiChart.applyOptions({
+          width: rsiEl.clientWidth,
+          timeScale: {
+            visible: false,
+            borderVisible: false,
+            rightOffset: isLive15m ? 25 : 8,
+            minBarSpacing: isLive15m ? 0.25 : 2,
+          },
+        });
+      }
       document.querySelectorAll(".chart-lim-btn").forEach((b) => {
         const lim = b.dataset.lim;
         const active = isLive15m ? lim === "live15m" : Number(lim) === Number(STATE.chartLimit || 120);
@@ -1897,7 +1944,9 @@ window.__stratLabel = window.__stratLabel || function (m) {
         try { volSeries?.setData([]); } catch {}
 
         const liveData = buildLive15mSeriesPayload(STATE.liveTicks1s || [], candles);
-        STATE.liveTicks1s = liveData.ticks;
+        STATE.liveIndState = liveData.indState;
+        STATE.liveIndPrevState = liveData.indState ? { ...liveData.indState } : null;
+        STATE.liveRenderedLastSec = liveData.ticks.length ? liveData.ticks[liveData.ticks.length - 1].time : 0;
         if (liveBaselineSeries && liveData.ticks.length) {
           const anchor = STATE.chartStrike && STATE.chartStrike > 0 ? STATE.chartStrike : liveData.ticks[0].value;
           const yesAbove = STATE.copilot?.yes_is_above ?? true;
@@ -1917,6 +1966,8 @@ window.__stratLabel = window.__stratLabel || function (m) {
       } else {
         // Clear inactive 1s live baseline series so 1s timestamps NEVER stretch or break 1m candles & EMA/VWAP lines!
         try { liveBaselineSeries?.setData([]); } catch {}
+        STATE.liveIndState = null;
+        STATE.liveIndPrevState = null;
         if (candles.length) {
           try { candleSeries.setData(candles.map((c) => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close }))); } catch {}
           try { volSeries?.setData(candles.map((c) => ({ time: c.time, value: c.volume, color: c.close >= c.open ? "rgba(16,185,129,0.32)" : "rgba(244,63,94,0.32)" }))); } catch {}
@@ -2535,7 +2586,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
       // 2. Update in-memory 1-second BRTI tick buffer (always monotonic)
       if (!Array.isArray(STATE.liveTicks1s)) STATE.liveTicks1s = [];
       const last1s = STATE.liveTicks1s[STATE.liveTicks1s.length - 1];
-      const nowSec = last1s ? Math.max(nowSecRaw, last1s.time) : nowSecRaw;
+      const nowSec = Math.max(nowSecRaw, last1s ? last1s.time : 0, Number(STATE.liveRenderedLastSec || 0));
       if (!last1s || nowSec > last1s.time) {
         STATE.liveTicks1s.push({ time: nowSec, value: spot });
         if (STATE.liveTicks1s.length > 1080) STATE.liveTicks1s.shift();
@@ -2551,11 +2602,23 @@ window.__stratLabel = window.__stratLabel || function (m) {
           }
           try { liveBaselineSeries.update({ time: nowSec, value: spot }); } catch {}
         }
-        if (latestRow) {
-          try { ema5Series?.update({ time: nowSec, value: rnd(latestRow.ema5) }); } catch {}
-          try { ema15Series?.update({ time: nowSec, value: rnd(latestRow.ema15) }); } catch {}
-          try { vwapSeries?.update({ time: nowSec, value: rnd(latestRow.vwap) }); } catch {}
-          try { rsiSeries?.update({ time: nowSec, value: Number(Number(latestRow.rsi || 50).toFixed(1)) }); } catch {}
+        STATE.liveRenderedLastSec = nowSec;
+        if (STATE.liveIndState) {
+          let updated;
+          if (nowSec > STATE.liveIndState.lastTime) {
+            STATE.liveIndPrevState = { ...STATE.liveIndState };
+            const stepped = stepLiveIndicators(STATE.liveIndState, spot, nowSec - STATE.liveIndState.lastTime);
+            updated = { ...stepped, lastTime: nowSec };
+          } else {
+            const base = STATE.liveIndPrevState || STATE.liveIndState;
+            const stepped = stepLiveIndicators(base, spot, Math.max(1, nowSec - base.lastTime));
+            updated = { ...stepped, lastTime: nowSec };
+          }
+          STATE.liveIndState = updated;
+          try { ema5Series?.update({ time: nowSec, value: rnd(updated.ema5) }); } catch {}
+          try { ema15Series?.update({ time: nowSec, value: rnd(updated.ema15) }); } catch {}
+          try { vwapSeries?.update({ time: nowSec, value: rnd(updated.vwap) }); } catch {}
+          try { rsiSeries?.update({ time: nowSec, value: Number(updated.rsi.toFixed(1)) }); } catch {}
         }
       } else if (latestRow && candleSeries) {
         try { candleSeries.update({ time: latestRow.time, open: latestRow.open, high: latestRow.high, low: latestRow.low, close: latestRow.close }); } catch {}

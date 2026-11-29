@@ -6426,23 +6426,16 @@ app.get("/api/candles", async (req, res) => {
       noAsk,
     });
 
-    // Build 1-second real-time tick history for Kalshi 15m live mode (seed with recent 1m closes before WS buffer start)
-    const rawTicks1s = brtiStream.getRecentTicks1s(series, 960);
-    const firstTickSec = rawTicks1s.length > 0 ? rawTicks1s[0].time : Math.floor(Date.now() / 1000);
-    const seedCutoffSec = Math.floor(Date.now() / 1000) - 960;
-    const seededTicks: Array<{ time: number; value: number }> = [];
-    for (const c of candles) {
-      const tSec = Number(c.ts || 0);
-      if (tSec >= seedCutoffSec && tSec < firstTickSec && Number.isFinite(c.close) && c.close > 0) {
-        seededTicks.push({ time: tSec, value: c.close });
-      }
-    }
-    const ticks1s = [...seededTicks, ...rawTicks1s];
+    // Send genuine 1-second BRTI WS ticks; client aligns pre-WS 1m OHLC onto a uniform 1s 15m timeline (no 60s/1s cliff)
+    const ticks1s = brtiStream.getRecentTicks1s(series, 960);
     const nowSecTick = Math.floor(Date.now() / 1000);
-    if (spot > 0 && (!ticks1s.length || ticks1s[ticks1s.length - 1].time < nowSecTick)) {
-      ticks1s.push({ time: nowSecTick, value: spot });
-    } else if (spot > 0 && ticks1s.length && ticks1s[ticks1s.length - 1].time === nowSecTick) {
-      ticks1s[ticks1s.length - 1].value = spot;
+    if (spot > 0 && ticks1s.length > 0) {
+      const lastPt = ticks1s[ticks1s.length - 1];
+      if (lastPt.time < nowSecTick) {
+        ticks1s.push({ time: nowSecTick, value: spot });
+      } else if (lastPt.time === nowSecTick) {
+        lastPt.value = spot;
+      }
     }
 
     const firstTs = candles[0]?.ts || 0;
