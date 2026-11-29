@@ -6295,6 +6295,25 @@ app.get("/api/candles", async (req, res) => {
   }
 });
 
+// Ultra-light live spot tick for the chart (shared 650ms spot cache + in-flight dedupe across users)
+app.get("/api/spot-tick", async (req, res) => {
+  const user = getCurrentUser(req);
+  const cfg = getConfig(user.id);
+  const rawSeries = String(req.query.series || cfg.series_ticker || "KXBTC15M").trim().toUpperCase();
+  const series = VALID_15M_SERIES_SET.has(rawSeries) ? rawSeries : cfg.series_ticker || "KXBTC15M";
+  try {
+    const [spot, sources] = await fetchCompositeSpotForSeries(series, { forceFresh: true });
+    if (!spot || !(spot > 0)) {
+      res.status(503).json({ ok: false, error: "spot_unavailable" });
+      return;
+    }
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, series, spot, sources, ts: Date.now() });
+  } catch (e: any) {
+    res.status(503).json({ ok: false, error: e?.message || String(e) });
+  }
+});
+
 app.get("/api/prob-models/live", async (req, res) => {
   const user = getCurrentUser(req);
   try {

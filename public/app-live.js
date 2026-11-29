@@ -1828,6 +1828,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
         const rows = STATE.chartRows;
         if (!rows || !rows.length) return;
         let row = null;
+        STATE.chartHover = !!(param && param.time != null);
         if (param && param.time != null) row = STATE.chartRowByTime?.get(param.time) || null;
         renderChartLegend(row || rows[rows.length - 1]);
       });
@@ -1879,6 +1880,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
         };
         document.getElementById("chartAssetLabel").textContent = `${j.label || j.asset} · ${j.series} · 1m`;
         document.getElementById("hdrSpot").textContent = fmtAssetPx(j.spot);
+        STATE.chartFmt = fmtAssetPx;
         STATE.chartStrike = j.target_price ? Number(j.target_price) : null;
         if (j.target_price) {
           document.getElementById("hdrStrike").textContent = fmtAssetPx(j.target_price);
@@ -1962,6 +1964,70 @@ window.__stratLabel = window.__stratLabel || function (m) {
         markNetPollFailure();
       }
     }
+
+    // ================= REAL-TIME CHART TICKS (live spot -> last candle, ~0.7s) =================
+    let chartTickBusy = false;
+    let chartTickFails = 0;
+    function applyLiveTick(spot) {
+      const rows = STATE.chartRows;
+      if (!rows || !rows.length || !candleSeries || !(spot > 0)) return;
+      const nowSec = Math.floor(Date.now() / 1000);
+      const bucket = Math.floor(nowSec / 60) * 60;
+      let last = rows[rows.length - 1];
+      const kEma = (n) => 2 / (n + 1);
+      if (bucket > last.time) {
+        const prev = last;
+        last = {
+          time: bucket, open: prev.close, high: Math.max(prev.close, spot), low: Math.min(prev.close, spot), close: spot, volume: 0,
+          ema5: prev.ema5 + kEma(5) * (spot - prev.ema5),
+          ema15: prev.ema15 + kEma(15) * (spot - prev.ema15),
+          vwap: prev.vwap, rsi: prev.rsi,
+        };
+        rows.push(last);
+        if (rows.length > 400) rows.shift();
+        STATE.chartRowByTime.set(bucket, last);
+      } else {
+        const prevRow = rows.length > 1 ? rows[rows.length - 2] : last;
+        last.close = spot;
+        last.high = Math.max(last.high, spot);
+        last.low = Math.min(last.low, spot);
+        last.ema5 = prevRow.ema5 + kEma(5) * (spot - prevRow.ema5);
+        last.ema15 = prevRow.ema15 + kEma(15) * (spot - prevRow.ema15);
+      }
+      const d = chartDecimals();
+      const rnd = (v) => Number(Number(v).toFixed(d));
+      candleSeries.update({ time: last.time, open: last.open, high: last.high, low: last.low, close: last.close });
+      ema5Series.update({ time: last.time, value: rnd(last.ema5) });
+      ema15Series.update({ time: last.time, value: rnd(last.ema15) });
+      if (!STATE.chartHover) renderChartLegend(last);
+      const fmt = STATE.chartFmt;
+      const hs = document.getElementById("hdrSpot");
+      if (hs && fmt) hs.textContent = fmt(spot);
+      if (STATE.chartStrike) {
+        try { syncStickySpotStrikeDelta(spot, STATE.chartStrike, STATE.copilot?.yes_is_above ?? true); } catch {}
+      }
+    }
+
+    async function chartTickLoop() {
+      let delay = 700;
+      try {
+        if (!document.hidden && STATE.view === "command" && tvChart && STATE.chartRows?.length && canRunBackgroundNetPoll(false) && !chartTickBusy) {
+          chartTickBusy = true;
+          const r = await fetch("/api/spot-tick?series=" + encodeURIComponent(STATE.series), { cache: "no-store" });
+          if (r.status === 401) { window.location.href = "/login"; return; }
+          const j = await r.json();
+          if (j.ok && j.spot > 0) { chartTickFails = 0; applyLiveTick(Number(j.spot)); }
+          else chartTickFails++;
+        }
+      } catch {
+        chartTickFails++;
+      } finally {
+        chartTickBusy = false;
+      }
+      if (chartTickFails > 0) delay = Math.min(8000, 700 * Math.pow(2, Math.min(chartTickFails, 4)));
+      setTimeout(chartTickLoop, delay);
+    }
+    setTimeout(chartTickLoop, 1500);
 
     async function refreshProbModels() {
       if (!canRunBackgroundNetPoll(false)) return;
@@ -3709,5 +3775,5 @@ window.__stratLabel = window.__stratLabel || function (m) {
 
       setInterval(updateCountdown, 1000);
       setInterval(() => { if (!document.hidden && canRunBackgroundNetPoll(false)) pollLive(); }, 2200);
-      setInterval(() => { if (!document.hidden && STATE.view === "command" && canRunBackgroundNetPoll(false)) loadChart(STATE.chartLimit); }, 15000);
+      setInterval(() => { if (!document.hidden && STATE.view === "command" && canRunBackgroundNetPoll(false)) loadChart(STATE.chartLimit); }, 10000);
     })();
