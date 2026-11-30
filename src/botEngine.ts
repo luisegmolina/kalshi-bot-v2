@@ -3978,6 +3978,10 @@ export class TradingBot {
       const lastLog = this.lastMlInvalidQuoteLogMs.get(logKey) || 0;
       if (Date.now() - lastLog >= 600_000) {
         this.lastMlInvalidQuoteLogMs.set(logKey, Date.now());
+        if (this.lastMlInvalidQuoteLogMs.size > 500) {
+          const oldestKey = this.lastMlInvalidQuoteLogMs.keys().next().value;
+          if (oldestKey !== undefined) this.lastMlInvalidQuoteLogMs.delete(oldestKey);
+        }
         const repairsNote =
           coherenceRepairs.length > 0
             ? ` [coherencia: ${coherenceRepairs

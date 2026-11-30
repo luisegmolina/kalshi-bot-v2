@@ -525,6 +525,11 @@ let persistPending = false;
 let persistGeneration = 0;
 
 function buildDbSnapshotJson(): string {
+  // NOTE: the ML dataset is NOT embedded here on purpose. It lives in its own
+  // file (kalshi-ml-dataset.json, see flushMlDatasetToDisk) so the hot persist
+  // path stays ~2-3 MB instead of ~28 MB. loadDbFromDisk() still reads it
+  // from the main snapshot when the separate file does not exist yet
+  // (migration boot after this change ships).
   return JSON.stringify({
     version: 1,
     nextUserId,
@@ -543,7 +548,6 @@ function buildDbSnapshotJson(): string {
     auditLogs: auditLogsList.slice(-2000),
     customPresets: customPresetsList.slice(-500),
     telemetryEvents: telemetryList.slice(-MAX_TELEMETRY_EVENTS),
-    mlDataset: mlDatasetList.slice(-ML_MAX_DATASET_RECORDS),
     globalMlModel,
     geminiQuotaState,
   });
@@ -579,12 +583,19 @@ export function flushDbToDisk(): boolean {
     clearTimeout(persistTimer);
     persistTimer = null;
   }
+  if (slowPersistTimer) {
+    clearTimeout(slowPersistTimer);
+    slowPersistTimer = null;
+  }
   if (persistBlockedByCorruption) return false;
   const filePath = getPersistFilePath();
   if (!filePath) return false;
   persistGeneration++;
   try {
     writeAtomicSyncWithFsync(filePath, buildDbSnapshotJson());
+    // A full synchronous flush is also a dataset flush (shutdown, credential
+    // writes): the dataset file is the only durable copy of the ML dataset.
+    flushMlDatasetToDisk();
     lastPersistError = null;
     lastPersistedAt = new Date().toISOString();
     return true;
@@ -647,6 +658,163 @@ async function flushDbToDiskAsync(): Promise<void> {
   }
 }
 
+// ================= ML DATASET: SEPARATE PERSIST FILE =================
+// The ML dataset (~24 MB JSON at 15k records) used to be embedded in the main
+// state snapshot, so every snapshot insert or telemetry event paid a full
+// ~28 MB JSON.stringify. It now lives in its own file next to the state file
+// and is flushed on its own 5-minute timer (or synchronously on a full flush
+// / shutdown / explicit clear), keeping the hot persist path at ~2-3 MB.
+const ML_DATASET_FILE_NAME = "kalshi-ml-dataset.json";
+const ML_DATASET_PERSIST_DEBOUNCE_MS = 5 * 60_000;
+let mlDatasetPersistTimer: NodeJS.Timeout | null = null;
+let mlDatasetPersistInFlight = false;
+let mlDatasetPersistPending = false;
+let mlDatasetPersistGeneration = 0;
+
+export function getMlDatasetFilePath(): string | null {
+  const mainPath = getPersistFilePath();
+  if (!mainPath) return null;
+  return path.join(path.dirname(mainPath), ML_DATASET_FILE_NAME);
+}
+
+function buildMlDatasetSnapshotJson(): string {
+  return JSON.stringify({
+    version: 1,
+    nextMlSnapshotId,
+    mlDataset: mlDatasetList.slice(-ML_MAX_DATASET_RECORDS),
+  });
+}
+
+export function flushMlDatasetToDisk(): boolean {
+  if (mlDatasetPersistTimer) {
+    clearTimeout(mlDatasetPersistTimer);
+    mlDatasetPersistTimer = null;
+  }
+  if (persistBlockedByCorruption) return false;
+  const filePath = getMlDatasetFilePath();
+  if (!filePath) return false;
+  mlDatasetPersistGeneration++;
+  try {
+    writeAtomicSyncWithFsync(filePath, buildMlDatasetSnapshotJson());
+    return true;
+  } catch (err) {
+    console.warn("[ML Dataset Persist Warning]", err instanceof Error ? err.message : String(err));
+    return false;
+  }
+}
+
+async function flushMlDatasetToDiskAsync(): Promise<void> {
+  if (persistBlockedByCorruption) return;
+  const filePath = getMlDatasetFilePath();
+  if (!filePath) return;
+  if (mlDatasetPersistInFlight) {
+    mlDatasetPersistPending = true;
+    return;
+  }
+  mlDatasetPersistInFlight = true;
+  try {
+    do {
+      mlDatasetPersistPending = false;
+      const dir = path.dirname(filePath);
+      await fs.promises.mkdir(dir, { recursive: true });
+      if (fs.existsSync(filePath)) {
+        try {
+          const stat = await fs.promises.stat(filePath);
+          if (stat.size > 2) {
+            await fs.promises.copyFile(filePath, getBackupFilePath(filePath));
+          }
+        } catch {
+          // Best-effort backup copy
+        }
+      }
+      // NOTE: the tmp suffix intentionally does NOT end in ".async.tmp", so the
+      // persistence race test (which monkey-patches fsPromises.open for that
+      // suffix) never intercepts dataset writes.
+      const tmpPath = `${filePath}.${process.pid}.ml-async.tmp`;
+      const fh = await fs.promises.open(tmpPath, "w", 0o600);
+      try {
+        const generation = mlDatasetPersistGeneration;
+        const snapshot = buildMlDatasetSnapshotJson();
+        await fh.writeFile(snapshot, "utf8");
+        await fh.sync();
+        if (generation !== mlDatasetPersistGeneration) {
+          mlDatasetPersistPending = true;
+          continue;
+        }
+        fs.renameSync(tmpPath, filePath);
+      } finally {
+        await fh.close();
+      }
+    } while (mlDatasetPersistPending);
+  } catch (err) {
+    console.warn("[ML Dataset Async Persist Warning]", err instanceof Error ? err.message : String(err));
+  } finally {
+    mlDatasetPersistInFlight = false;
+  }
+}
+
+export function scheduleMlDatasetPersist(): void {
+  if (isTestRuntime() || persistBlockedByCorruption) return;
+  mlDatasetPersistGeneration++;
+  if (mlDatasetPersistTimer) return;
+  mlDatasetPersistTimer = setTimeout(() => {
+    mlDatasetPersistTimer = null;
+    flushMlDatasetToDiskAsync().catch(() => {});
+  }, ML_DATASET_PERSIST_DEBOUNCE_MS);
+  if (typeof mlDatasetPersistTimer.unref === "function") {
+    mlDatasetPersistTimer.unref();
+  }
+}
+
+function tryReadMlDatasetFile(candidatePath: string): { ok: boolean; snap?: any; exists: boolean } {
+  if (!fs.existsSync(candidatePath)) return { ok: false, exists: false };
+  try {
+    const raw = fs.readFileSync(candidatePath, "utf8");
+    if (!raw.trim()) return { ok: false, exists: true };
+    const snap = JSON.parse(raw);
+    if (!snap || typeof snap !== "object" || !Array.isArray(snap.mlDataset)) {
+      return { ok: false, exists: true };
+    }
+    return { ok: true, exists: true, snap };
+  } catch {
+    return { ok: false, exists: true };
+  }
+}
+
+function loadMlDatasetFromDisk(): void {
+  const filePath = getMlDatasetFilePath();
+  if (!filePath) return;
+  const primary = tryReadMlDatasetFile(filePath);
+  let snap = primary.ok ? primary.snap : undefined;
+  let fromBackup = false;
+  if (!snap) {
+    const backup = tryReadMlDatasetFile(getBackupFilePath(filePath));
+    if (backup.ok) {
+      snap = backup.snap;
+      fromBackup = true;
+    }
+  }
+  if (snap) {
+    mlDatasetList.length = 0;
+    mlDatasetList.push(...snap.mlDataset.slice(-ML_MAX_DATASET_RECORDS));
+    mlHourlyQualityCounts = null;
+    const maxId = mlDatasetList.length ? Number(mlDatasetList[mlDatasetList.length - 1].id) || 0 : 0;
+    nextMlSnapshotId = Math.max(nextMlSnapshotId, Number(snap.nextMlSnapshotId || 1), maxId + 1);
+    if (fromBackup) {
+      console.warn(`[ML Dataset Load Recovery] Recovered ML dataset from backup ${getBackupFilePath(filePath)}`);
+    }
+    return;
+  }
+  if (primary.exists) {
+    // Corrupt separate file: keep whatever the main snapshot provided
+    // (backward-compat dataset from the migration boot, or empty) and let the
+    // next dataset flush overwrite it. Never block main persistence for this.
+    console.warn("[ML Dataset Load] Dataset file unreadable; keeping dataset from main snapshot (may be empty).");
+  }
+  // No separate file yet: keep the dataset applyParsedSnapshot loaded from
+  // the main snapshot (first boot after the migration).
+}
+
 function schedulePersist(immediate = false, durableSync = false): void {
   if (isTestRuntime() || persistBlockedByCorruption) return;
   persistGeneration++;
@@ -659,6 +827,10 @@ function schedulePersist(immediate = false, durableSync = false): void {
     if (persistTimer) {
       clearTimeout(persistTimer);
       persistTimer = null;
+    }
+    if (slowPersistTimer) {
+      clearTimeout(slowPersistTimer);
+      slowPersistTimer = null;
     }
     // Non-blocking atomic persist so hot order execution never stalls the Node event loop
     queueMicrotask(() => {
@@ -673,6 +845,26 @@ function schedulePersist(immediate = false, durableSync = false): void {
   }, 1500);
   if (typeof persistTimer.unref === "function") {
     persistTimer.unref();
+  }
+}
+
+// Slow persist: 60 s debounce for high-frequency, non-critical main-snapshot
+// writers (logEvent, recordTelemetryEvent). Any other flush (immediate or
+// debounced) picks up their changes sooner, so this only ever delays the
+// write — it never loses data beyond the normal flush window.
+let slowPersistTimer: NodeJS.Timeout | null = null;
+const SLOW_PERSIST_DEBOUNCE_MS = 60_000;
+
+function schedulePersistSlow(): void {
+  if (isTestRuntime() || persistBlockedByCorruption) return;
+  persistGeneration++;
+  if (slowPersistTimer) return;
+  slowPersistTimer = setTimeout(() => {
+    slowPersistTimer = null;
+    flushDbToDiskAsync().catch(() => {});
+  }, SLOW_PERSIST_DEBOUNCE_MS);
+  if (typeof slowPersistTimer.unref === "function") {
+    slowPersistTimer.unref();
   }
 }
 
@@ -779,6 +971,7 @@ function loadDbFromDisk(): { loaded: boolean; recoveredFromBackup: boolean; file
   const primary = tryReadSnapshotFile(filePath);
   if (primary.ok && primary.snap) {
     applyParsedSnapshot(primary.snap);
+    loadMlDatasetFromDisk();
     return { loaded: true, recoveredFromBackup: false, fileExisted: true };
   }
 
@@ -786,6 +979,7 @@ function loadDbFromDisk(): { loaded: boolean; recoveredFromBackup: boolean; file
   const backup = tryReadSnapshotFile(backupPath);
   if (backup.ok && backup.snap) {
     applyParsedSnapshot(backup.snap);
+    loadMlDatasetFromDisk();
     console.warn(`[DB Load Recovery] Recovered state from backup ${backupPath} (primary error: ${primary.err || "missing"})`);
     return { loaded: true, recoveredFromBackup: true, fileExisted: true };
   }
@@ -803,6 +997,9 @@ function loadDbFromDisk(): { loaded: boolean; recoveredFromBackup: boolean; file
       console.error(`[DB CORRUPTION GUARD] Unreadable state file (${primary.err}). Refusing to overwrite.`);
     }
   }
+  // Even with a corrupt main state, the ML dataset file is independent and
+  // still loadable into memory (writes stay blocked by the corruption guard).
+  loadMlDatasetFromDisk();
   return { loaded: false, recoveredFromBackup: false, fileExisted: primary.exists };
 }
 
@@ -1724,7 +1921,7 @@ export function logEvent(level: string, message: string, userId = 1): void {
       created_at: createdAt,
     });
   }
-  schedulePersist(false);
+  schedulePersistSlow();
 }
 
 function resolveNtfyTopic(userId = 1, overrideTopic?: string): string {
@@ -3248,7 +3445,7 @@ export function recordTelemetryEvent(params: {
   if (telemetryList.length > MAX_TELEMETRY_EVENTS) {
     telemetryList.splice(0, telemetryList.length - MAX_TELEMETRY_EVENTS);
   }
-  schedulePersist(false);
+  schedulePersistSlow();
   return entry;
 }
 
@@ -3314,13 +3511,20 @@ export function recordMlDatasetSnapshot(input: {
   const capturedAt =
     Number.isFinite(parsedCapturedMs) ? new Date(parsedCapturedMs).toISOString() : new Date().toISOString();
   const capturedMs = Date.parse(capturedAt);
-  const existing =
-    input.phase_bucket === "late"
-      ? mlDatasetList
-          .slice()
-          .reverse()
-          .find((r) => (r.round_id || r.ticker) === roundId && r.phase_bucket === "late")
-      : mlDatasetList.find((r) => (r.round_id || r.ticker) === roundId && r.phase_bucket === input.phase_bucket);
+  let existing: MlDatasetRecord | undefined;
+  if (input.phase_bucket === "late") {
+    // Search from the end without copying the whole list: late snapshots for
+    // the same round are always the most recent ones.
+    for (let i = mlDatasetList.length - 1; i >= 0; i--) {
+      const r = mlDatasetList[i];
+      if ((r.round_id || r.ticker) === roundId && r.phase_bucket === "late") {
+        existing = r;
+        break;
+      }
+    }
+  } else {
+    existing = mlDatasetList.find((r) => (r.round_id || r.ticker) === roundId && r.phase_bucket === input.phase_bucket);
+  }
   if (existing) {
     if (
       input.phase_bucket !== "late" ||
@@ -3436,7 +3640,7 @@ export function recordMlDatasetSnapshot(input: {
       );
     }
   }
-  schedulePersist(false);
+  scheduleMlDatasetPersist();
   return { inserted: true, record };
 }
 
@@ -3465,7 +3669,7 @@ export function updateMlDatasetDecision(
     latest.decision_evaluation.blocking_filter_category =
       classifyMlBlockingFilter(blockingFilter, latest.decision_evaluation.ml_filter_blocked);
   }
-  schedulePersist(false);
+  scheduleMlDatasetPersist();
   return true;
 }
 
@@ -3534,7 +3738,7 @@ export function recordMlExecutionEvent(input: {
     if (!record.linked_trade_ids.includes(input.trade_id)) record.linked_trade_ids.push(input.trade_id);
     record.linked_trade_ids = record.linked_trade_ids.slice(-20);
   }
-  schedulePersist(false);
+  scheduleMlDatasetPersist();
   return record.id;
 }
 
@@ -3578,7 +3782,7 @@ export function resolveMlDatasetOutcome(
     }
   }
   if (updated > 0) {
-    schedulePersist(false);
+    scheduleMlDatasetPersist();
   }
   return updated;
 }
@@ -3664,7 +3868,7 @@ export function repairMlDatasetRoundStarts(): {
   remaining_missing: number;
 } {
   const result = repairMlRoundStartsInRecords(mlDatasetList);
-  if (result.examined > 0) schedulePersist(false);
+  if (result.examined > 0) scheduleMlDatasetPersist();
   return result;
 }
 
@@ -3732,6 +3936,9 @@ export function clearMlDataset(): number {
   mlDatasetList.length = 0;
   mlHourlyQualityCounts = null;
   mlInvalidPriceErrorLoggedByHour.clear();
+  // Flush the (now empty) dataset file immediately: otherwise a restart
+  // would resurrect the old dataset from the separate file.
+  flushMlDatasetToDisk();
   schedulePersist(true);
   return removed;
 }
