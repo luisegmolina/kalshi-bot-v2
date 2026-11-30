@@ -26,6 +26,7 @@ import {
   reconcileRecordedTpTradeByOrderId,
   recordMlExecutionEvent,
   recordMlDatasetSnapshot,
+  updateMlDatasetDecision,
   recordTrade,
   resolveMlDatasetOutcome,
   saveConfig,
@@ -5658,6 +5659,7 @@ export class TradingBot {
         if (leadEval.blocked) {
           c.analysis.decision = "wait";
           c.analysis.reason = leadEval.reasonEs;
+          updateMlDatasetDecision(c.ticker, "wait", leadEval.reasonEs);
           const scanRow = scanSummary.find((s) => s.series === c.series);
           if (scanRow) scanRow.decision = "wait";
         } else if (leadEval.action === "boost") {
@@ -5673,15 +5675,28 @@ export class TradingBot {
 
     const maxAllowedPositions = multiScanEnabled ? maxTotalPos : 1;
     const currentOpenCount = Object.keys(this.openPositions).length;
+    const markMlEntryBlocks = (reason: string, allowedTickers: ReadonlySet<string> = new Set()): void => {
+      for (const candidate of candidates) {
+        const decision = candidate.analysis?.decision;
+        if (
+          (decision === "yes" || decision === "no") &&
+          !allowedTickers.has(candidate.ticker)
+        ) {
+          updateMlDatasetDecision(candidate.ticker, "wait", reason);
+        }
+      }
+    };
     const hasPotentialDoubleDip =
       Number(cfg.winner_endgame_addons_enabled ?? 1) !== 0 &&
       candidates.some((c) => Boolean(c.analysis?.is_endgame_harvest) && Boolean(this.openPositions[c.ticker]));
     if (currentOpenCount >= maxAllowedPositions && !hasPotentialDoubleDip) {
+      markMlEntryBlocks("max_open_positions");
       return;
     }
 
     // Respect low-balance cooldown so we never hammer Kalshi with insufficient_balance when cash is deployed
     if (Date.now() < this.lowBalanceCooldownUntil) {
+      markMlEntryBlocks("low_balance_cooldown");
       return;
     }
 
@@ -5865,6 +5880,9 @@ export class TradingBot {
       })
       .sort((a, b) => b.edgeScore - a.edgeScore);
 
+    const eligibleTickers = new Set(eligible.map((candidate) => candidate.ticker));
+    markMlEntryBlocks("downstream_entry_risk_gate", eligibleTickers);
+
     if (!eligible.length) return;
 
     // Zero-blocking pre-entry balance path: only block if balance was never loaded; otherwise refresh asynchronously in background
@@ -5913,12 +5931,30 @@ export class TradingBot {
 
     let enteredCount = 0;
     let aiValidationsThisTick = 0;
-    for (const chosen of eligible) {
-      if (enteredCount >= maxEntriesThisTick) break;
+    const markRemainingEligible = (startIndex: number, reason: string): void => {
+      for (const candidate of eligible.slice(startIndex)) {
+        updateMlDatasetDecision(candidate.ticker, "wait", reason);
+      }
+    };
+    for (let eligibleIndex = 0; eligibleIndex < eligible.length; eligibleIndex++) {
+      const chosen = eligible[eligibleIndex];
+      if (enteredCount >= maxEntriesThisTick) {
+        markRemainingEligible(eligibleIndex, "per_tick_entry_limit");
+        break;
+      }
       const isAddingDoubleDip = Boolean(this.openPositions[chosen.ticker]);
-      if (!isAddingDoubleDip && Object.keys(this.openPositions).length >= maxAllowedPositions) break;
-      if (runningCashBalance !== null && runningCashBalance < 0.6) break;
-      if (effDailyLossCap > 0 && runningRemainingDaily < 1.0) break;
+      if (!isAddingDoubleDip && Object.keys(this.openPositions).length >= maxAllowedPositions) {
+        markRemainingEligible(eligibleIndex, "max_open_positions");
+        break;
+      }
+      if (runningCashBalance !== null && runningCashBalance < 0.6) {
+        markRemainingEligible(eligibleIndex, "low_balance");
+        break;
+      }
+      if (effDailyLossCap > 0 && runningRemainingDaily < 1.0) {
+        markRemainingEligible(eligibleIndex, "daily_risk_budget");
+        break;
+      }
 
       const isEndgameChosen = Boolean(chosen.analysis?.is_endgame_harvest);
       const candCat = getKalshi15mSeriesInfo(chosen.series).category;
@@ -5931,12 +5967,15 @@ export class TradingBot {
       if (!isEndgameChosen) {
         const maxSameDirForCat = candCat === "crypto" ? 1 : 2;
         if (existingSameDirInCat >= maxSameDirForCat) {
+          updateMlDatasetDecision(chosen.ticker, "wait", "correlated_portfolio_limit");
           continue;
         }
         if (candCat === "crypto" && existingTotalInCat >= 2) {
+          updateMlDatasetDecision(chosen.ticker, "wait", "correlated_portfolio_limit");
           continue;
         }
         if (multiScanEnabled && categoriesEnteredThisTick.has(candCat)) {
+          updateMlDatasetDecision(chosen.ticker, "wait", "per_tick_category_limit");
           continue;
         }
       }
@@ -5950,6 +5989,7 @@ export class TradingBot {
         (stratCur === "ai_quant_hybrid" || stratCur === "ai_gemini")
       ) {
         if (aiValidationsThisTick >= 1) {
+          updateMlDatasetDecision(chosen.ticker, "wait", "ai_validation_limit");
           continue;
         }
         aiValidationsThisTick++;
@@ -5985,6 +6025,7 @@ export class TradingBot {
           open_position: null,
         });
         if (aiVerified.decision !== candSide) {
+          updateMlDatasetDecision(chosen.ticker, "wait", "ai_revalidation_block");
           continue;
         }
         chosen.analysis = aiVerified;
@@ -6005,6 +6046,7 @@ export class TradingBot {
 
       if (spentUsd === -1) {
         // Low balance intercepted cleanly; stop opening further entries this tick
+        markRemainingEligible(eligibleIndex, "low_balance_entry_intercept");
         break;
       }
       if (spentUsd > 0) {

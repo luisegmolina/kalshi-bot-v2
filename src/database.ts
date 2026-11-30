@@ -33,6 +33,7 @@ import {
 } from "./localMlModel.js";
 import {
   buildMlQualityReport,
+  classifyMlBlockingFilter,
   getMlChicagoCalendar,
   getMlChicagoSession,
   validateMlQuotes,
@@ -3426,6 +3427,35 @@ export function recordMlDatasetSnapshot(input: {
   }
   schedulePersist(false);
   return { inserted: true, record };
+}
+
+export function updateMlDatasetDecision(
+  ticker: string,
+  decision: string,
+  blockingFilter: string | null
+): boolean {
+  const tk = String(ticker || "").trim().toUpperCase();
+  let latest: MlDatasetRecord | null = null;
+  for (const record of mlDatasetList) {
+    if (
+      record.ticker === tk &&
+      (!latest || Date.parse(record.captured_at) > Date.parse(latest.captured_at))
+    ) {
+      latest = record;
+    }
+  }
+  if (!latest) return false;
+
+  const normalizedDecision = String(decision || "wait").slice(0, 16);
+  latest.bot_decision = normalizedDecision;
+  if (latest.decision_evaluation) {
+    latest.decision_evaluation.decision = normalizedDecision;
+    latest.decision_evaluation.blocking_filter = blockingFilter;
+    latest.decision_evaluation.blocking_filter_category =
+      classifyMlBlockingFilter(blockingFilter, latest.decision_evaluation.ml_filter_blocked);
+  }
+  schedulePersist(false);
+  return true;
 }
 
 export function recordMlExecutionEvent(input: {

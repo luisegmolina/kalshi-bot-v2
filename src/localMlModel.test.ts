@@ -5,6 +5,7 @@ import { app } from "../server.js";
 import {
   clearMlDataset,
   createUser,
+  getAllTelemetryEvents,
   getAdminCredentials,
   getConfig,
   getGlobalMlModel,
@@ -19,6 +20,7 @@ import {
   resetInMemoryDbForTest,
   resolveMlDatasetOutcome,
   setGlobalMlModel,
+  updateMlDatasetDecision,
 } from "./database.js";
 import {
   blendLocalMlIntoConsensus,
@@ -306,6 +308,63 @@ describe("Free Local ML Engine — Unit & Security Suite", () => {
       (log) => log.level === "ERROR" && log.message.includes("ML dataset:") && log.message.includes("2026-11-29T22:00")
     );
     assert.equal(errors.length, 1);
+    const telemetryErrors = getAllTelemetryEvents().filter(
+      (event) => event.level === "ERROR" && event.summary.includes("ML dataset:") && event.summary.includes("2026-11-29T22:00")
+    );
+    assert.equal(telemetryErrors.length, 1, "the hourly quality error is also recorded in forensic telemetry");
+  });
+
+  it("updates dataset decision metadata when a downstream gate blocks an entry", () => {
+    resetInMemoryDbForTest();
+    const ticker = "KXBTC15M-ML-DOWNSTREAM-BLOCK";
+    const model_probs = {
+      ensemble: 0.6,
+      gbm_classic: 0.6,
+      parkinson_drift: 0.6,
+      student_t_jumps: 0.6,
+      mean_reversion_ou: 0.6,
+    };
+    recordMlDatasetSnapshot({
+      ticker,
+      series_ticker: "KXBTC15M",
+      round_id: ticker,
+      phase_bucket: "late",
+      close_time: "2026-11-30T04:15:00.000Z",
+      captured_at: "2026-11-30T04:14:10.000Z",
+      target_price: 90_000,
+      yes_is_above: true,
+      spot_price: 90_100,
+      features: Array.from({ length: 14 }, () => 0),
+      model_probs,
+      bot_decision: "yes",
+      decision_evaluation: {
+        decision: "yes",
+        blocking_filter: null,
+        blocking_filter_category: null,
+        net_ev_yes_cents: 2,
+        net_ev_no_cents: null,
+        executable_price_cents: 61,
+        requested_contracts: 1,
+        min_edge_cents: 1,
+        max_spread_cents: 5,
+        min_price_cents: 1,
+        max_price_cents: 99,
+        stop_loss_cents: 10,
+        target_cents: 90,
+        minutes_left: 0.83,
+        strike_shield_enabled: false,
+        strike_shield_cushion_atr: null,
+        ml_filter_blocked: false,
+      },
+      quotes: { yes_bid: 60, yes_ask: 61, no_bid: 39, no_ask: 40 },
+    });
+
+    assert.equal(updateMlDatasetDecision(ticker, "wait", "btc_lead_lag: opposing impulse"), true);
+    const updated = getMlDatasetRecords().find((record) => record.ticker === ticker);
+    assert.equal(updated?.bot_decision, "wait");
+    assert.equal(updated?.decision_evaluation?.decision, "wait");
+    assert.equal(updated?.decision_evaluation?.blocking_filter, "btc_lead_lag: opposing impulse");
+    assert.equal(updated?.decision_evaluation?.blocking_filter_category, "other");
   });
 
   it("records only exchange-confirmed fills and preserves exact snapshot-to-round linkage", () => {
