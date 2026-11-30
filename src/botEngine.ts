@@ -140,7 +140,9 @@ import {
   computeTwap60sSettlementStatus,
   evaluateBtcLeadLagSignal,
   evaluateElasticTpExpansion,
+  evaluateLateGammaProfitLock,
   evaluateMidRoundGammaStrikeGate,
+  evaluateRunnerBreakEvenTrigger,
   evaluateRunnerLateHarvest,
   evaluateThetaCliffExit,
   isCopilotEndgameOnlyMode,
@@ -5333,7 +5335,7 @@ export class TradingBot {
       let preMinL = Number(cfg.min_minutes_left);
       let preMaxL = Number(cfg.max_minutes_left);
       if (stratPre === "smart_15m_automaton") {
-        preMinL = Math.min(preMinL, 1.2);
+        preMinL = Math.min(preMinL, 2.5);
         preMaxL = Math.max(preMaxL, 13.8);
       } else if (stratPre === "endgame_safe") {
         preMinL = Math.max(0.3, Number(cfg.min_minutes_left ?? 0.4));
@@ -5759,7 +5761,7 @@ export class TradingBot {
       let minL = Number(cfg.min_minutes_left);
       let maxL = Number(cfg.max_minutes_left);
       if (stratCur === "smart_15m_automaton") {
-        minL = Math.min(minL, 1.2);
+        minL = Math.min(minL, 2.5);
         maxL = Math.max(maxL, 13.8);
       } else if (stratCur === "endgame_safe") {
         minL = Math.max(0.3, Number(cfg.min_minutes_left ?? 0.4));
@@ -5902,7 +5904,7 @@ export class TradingBot {
         ...cfg,
         strategy_mode: isCopilotEndgameOnlyMode(cfg)
           ? "copilot_endgame"
-          : cfg.strategy_mode === "ai_gemini" || cfg.strategy_mode === "ai_quant_hybrid"
+          : cfg.strategy_mode === "ai_gemini"
           ? "pro_context"
           : cfg.strategy_mode,
       };
@@ -5974,6 +5976,7 @@ export class TradingBot {
           open_position: this.openPositions[tk] || null,
           ob_summary: obS,
           skip_ai: true,
+          allow_stage1_decision_without_ai: seriesSpecCfg.strategy_mode === "ai_quant_hybrid",
         });
         if (Number(an?.price) > 0) {
           this.setSpotContext(sCode, tk, {
@@ -6629,6 +6632,16 @@ export class TradingBot {
       const liveAsk = decision === "yes" ? freshS.yes_ask : freshS.no_ask;
       const liveBid = decision === "yes" ? freshS.yes_bid : freshS.no_bid;
       const fairSideCents = isEndgameEntry ? 100 : fairSideProb * 100;
+      const effMinEdgeGuard = isEndgameEntry
+        ? endgameMinEdgeGuard
+        : Number(mktCfg.min_edge_cents ?? cfg.min_edge_cents ?? 5);
+      const preEntryEdgeCents =
+        decision === "yes"
+          ? Number(execAnalysis?.edge_yes_cents ?? 0)
+          : Number(execAnalysis?.edge_no_cents ?? 0);
+      // Allow +2¢ drift on high-conviction Mid-Round entries with >= +4¢ excess edge cushion so
+      // strong +12¢ EV setups aren't aborted by a +2¢ tick during Gemini verification (Endgame stays <= 1¢).
+      const adaptiveMaxDriftCents = !isEndgameEntry && preEntryEdgeCents >= effMinEdgeGuard + 4 ? 2 : 1;
       const guard = evaluateFreshEntryPrice({
         plannedAsk: askPrice,
         liveAsk,
@@ -6637,8 +6650,8 @@ export class TradingBot {
         maxPriceCents: isEndgameEntry ? endgameMaxAskGuard : Number(mktCfg.max_price_cents ?? cfg.max_price_cents),
         maxSpreadCents: isEndgameEntry ? 4 : Math.trunc(Number(mktCfg.max_spread_cents ?? cfg.max_spread_cents ?? 6)),
         fairSideCents,
-        minEdgeCents: isEndgameEntry ? endgameMinEdgeGuard : Number(mktCfg.min_edge_cents ?? cfg.min_edge_cents ?? 5),
-        maxDriftCents: 1,
+        minEdgeCents: effMinEdgeGuard,
+        maxDriftCents: adaptiveMaxDriftCents,
         maxDropCents: isEndgameEntry ? 3 : 5,
       });
       if (!guard.allowed) {
@@ -7795,9 +7808,15 @@ export class TradingBot {
       wasTrailArmed: isProtectedManual || pos.is_endgame || pos.runner_100c ? false : Boolean(pos.trail_armed),
       wasBeArmed: isProtectedManual || pos.is_endgame ? false : Boolean(pos.be_armed),
     });
-    // Runner 100¢ mode: rides free to 100¢ settlement ($0 exit fee), but arms a +2¢..+3¢ Break-Even safety net
-    // if price pulls back near entry after TP1 50% already banked profit!
-    if (pos.runner_100c && pos.be_armed && !protEval.trigger && diff >= 2 && diff <= 3) {
+    // Runner 100¢ mode: rides free to 100¢ settlement ($0 exit fee), with full Break-Even safety net
+    // across 0¢..+3¢ (never bypassed by a 2¢ gap-down after TP1 50% already banked profit!).
+    const runnerBeInitial = evaluateRunnerBreakEvenTrigger({
+      isRunner100c: Boolean(pos.runner_100c),
+      beArmed: Boolean(pos.be_armed),
+      hasExistingTrigger: Boolean(protEval.trigger),
+      diffCents: diff,
+    });
+    if (runnerBeInitial.shouldTriggerBe) {
       protEval.trigger = "BE";
     }
     const prot = protEval.prot;
@@ -7868,8 +7887,29 @@ export class TradingBot {
       mLeftCur >= 4.0 &&
       pos.tp_price! - currentBid >= 1 &&
       pos.tp_price! - currentBid <= 5;
+    const mayTriggerLateProfitLock =
+      !protEval.trigger &&
+      !pos.is_endgame &&
+      !pos.runner_100c &&
+      !isProtectedManual &&
+      Number(cfg.theta_cliff_stop_enabled ?? 1) !== 0 &&
+      mLeftCur >= 0.45 &&
+      mLeftCur <= 2.50 &&
+      diff >= 6;
+    const mayTriggerRunnerGapBe =
+      !protEval.trigger &&
+      Boolean(pos.runner_100c) &&
+      Boolean(pos.be_armed) &&
+      diff < 0 &&
+      diff >= -4;
     if (
-      (protEval.trigger === "SL" || pos.is_endgame || mayTriggerTheta || mayTriggerRunnerHarvest || mayTriggerElasticTp) &&
+      (protEval.trigger === "SL" ||
+        pos.is_endgame ||
+        mayTriggerTheta ||
+        mayTriggerRunnerHarvest ||
+        mayTriggerElasticTp ||
+        mayTriggerLateProfitLock ||
+        mayTriggerRunnerGapBe) &&
       (!spotCtxForShield ||
         (spotCtxForShield.ticker && spotCtxForShield.ticker !== ticker) ||
         Date.now() - spotCtxForShield.updatedMs > 1_800)
@@ -8001,7 +8041,25 @@ export class TradingBot {
       }
     }
 
+    // Runner 100¢ gap-down Break-Even fallback: if Runner gapped to -4¢..-1¢ AND fresh Spot lost the Strike,
+    // fire BE immediately instead of riding a previously-winning Runner down to full -16¢ SL!
+    if (!trigger && pos.runner_100c && pos.be_armed) {
+      const runnerGapBe = evaluateRunnerBreakEvenTrigger({
+        isRunner100c: true,
+        beArmed: true,
+        hasExistingTrigger: false,
+        diffCents: diff,
+        hasFreshSpot: Boolean(shieldEval.hasFreshSpot),
+        cushionAtr: shieldEval.cushionAtr,
+      });
+      if (runnerGapBe.shouldTriggerBe) {
+        trigger = "BE";
+        logEvent("INFO", `🛡️ ${ticker}: ${runnerGapBe.reasonEs}`, this.userId);
+      }
+    }
+
     // Idea #3: 3:00 Theta Cliff Stop — salvage 20¢..50¢ before final-minute gamma collapse when losing Strike <= -0.25x ATR
+    // Plus Late-Round Fragile-Strike Profit Lock (`0.45m..2.50m`): lock +6¢+ net gains when Strike cushion < 0.45x ATR.
     if (!trigger && !pos.runner_100c) {
       const liveChg3m =
         ticker === this.lastMarketData?.ticker && this.lastAnalysis?.chg_3m_pct != null
@@ -8034,10 +8092,33 @@ export class TradingBot {
       if (thetaEval.triggerTheta) {
         trigger = "THETA";
         logEvent("INFO", `⏳ ${ticker}: ${thetaEval.reasonEs}`, this.userId);
+      } else {
+        const lateLockEval = evaluateLateGammaProfitLock({
+          enabled: Number(cfg.theta_cliff_stop_enabled ?? 1) !== 0,
+          isEndgame: Boolean(pos.is_endgame),
+          isRunner100c: false,
+          isProtectedManual,
+          isBasisProne: isBasisSeriesTheta,
+          minutesLeft: mLeftCur,
+          entryCents: entry,
+          currentBid,
+          hasFreshSpot: Boolean(shieldEval.hasFreshSpot),
+          cushionAtr: shieldEval.cushionAtr ?? 99,
+          prevLockTicks: pos._late_lock_ticks,
+          firstLockSeenMs: pos._late_lock_first_ms,
+        });
+        pos._late_lock_ticks = lateLockEval.nextLockTicks;
+        pos._late_lock_first_ms = lateLockEval.nextFirstSeenMs;
+        if (lateLockEval.triggerLock) {
+          trigger = "TRAIL";
+          logEvent("INFO", `🔒 ${ticker}: ${lateLockEval.reasonEs}`, this.userId);
+        }
       }
     } else if (trigger) {
       delete pos._theta_loss_ticks;
       delete pos._theta_first_seen_ms;
+      delete pos._late_lock_ticks;
+      delete pos._late_lock_first_ms;
     }
 
     if (!trigger || ((trigger === "SL" || trigger === "BE") && currentBid <= 2)) {
@@ -8081,9 +8162,11 @@ export class TradingBot {
       return;
     }
 
-    // Hard Break-Even Profit Floor: NEVER allow a Break-Even ("BE") exit to sell below entry + 2¢
+    // Hard Break-Even Profit Floor: NEVER allow a non-Runner Break-Even ("BE") exit to sell below entry + 2¢
     // (fixes #831-#833 where thin-book BE sweeps sold at -4¢, -7¢, -8¢ below entry!).
-    if (trigger === "BE" && currentBid < entry + 2) {
+    // Exception: `runner_100c` already banked +16¢..+18¢ profit on TP1 50%, so exiting at entry-4¢..entry+3¢
+    // locks net-positive round PnL instead of letting a gap-down bleed to full -16¢ SL!
+    if (trigger === "BE" && !pos.runner_100c && currentBid < entry + 2) {
       pos.be_armed = false;
       savePosition(cfg.mode, ticker, side, entry, contracts, {
         user_id: this.userId,
@@ -8159,8 +8242,11 @@ export class TradingBot {
       effSlip = Math.min(effSlip, Math.max(0, currentBid - 87));
     }
     if (trigger === "BE") {
-      // Strictly clamp BE IOC limit price to >= entry + 2¢ so Kalshi's matching engine can NEVER fill BE in a loss!
-      effSlip = Math.min(effSlip, Math.max(0, currentBid - (entry + 2)));
+      // Strictly clamp non-Runner BE IOC limit price to >= entry + 2¢ so Kalshi can NEVER fill BE in a loss.
+      // For `runner_100c` (TP1 50% already banked +16¢..+18¢), allow <=1¢ slip to guarantee clean exit on gap-downs.
+      effSlip = pos.runner_100c
+        ? Math.min(effSlip, 1)
+        : Math.min(effSlip, Math.max(0, currentBid - (entry + 2)));
     }
 
     this.markTickerOrderInFlight(ticker);

@@ -310,7 +310,7 @@ export const PRESETS_CFG: Record<string, PresetDefinition> = {
     rsi_oversold: 27,
     min_price_cents: 38,
     max_price_cents: 68,
-    min_minutes_left: 1.2,
+    min_minutes_left: 2.5,
     max_minutes_left: 13.8,
     contracts_per_trade: 3,
     max_daily_spend_usd: 100,
@@ -1662,10 +1662,13 @@ export function getSeriesRiskMultiplier(seriesTicker: string): number {
  */
 export function resolveMarketSpecializedConfig(baseCfg: BotConfig, seriesTicker: string): BotConfig {
   const sUp = String(seriesTicker || "").trim().toUpperCase();
-  const keepAiWrapper =
+  const keepUserStrategy =
     baseCfg.strategy_mode === "ai_quant_hybrid" ||
     baseCfg.strategy_mode === "ai_gemini" ||
-    baseCfg.strategy_mode === "copilot_endgame";
+    baseCfg.strategy_mode === "copilot_endgame" ||
+    baseCfg.strategy_mode === "smart_15m_automaton" ||
+    baseCfg.strategy_mode === "round_winner" ||
+    baseCfg.strategy_mode === "weekend_overreaction";
   const isEndgame = baseCfg.strategy_mode === "endgame_safe";
   const isMajorBenchmark = sUp === "KXBTC15M" || sUp === "KXETH15M" || sUp === "KXNDQ15M" || sUp === "KXINX15M";
   const minSafeMinutes = isEndgame ? 0.45 : isMajorBenchmark ? 3.5 : 4.0;
@@ -1674,7 +1677,7 @@ export function resolveMarketSpecializedConfig(baseCfg: BotConfig, seriesTicker:
     return {
       ...baseCfg,
       series_ticker: sUp,
-      strategy_mode: keepAiWrapper ? baseCfg.strategy_mode : spec.strategy_mode,
+      strategy_mode: keepUserStrategy ? baseCfg.strategy_mode : spec.strategy_mode,
       prob_model: spec.prob_model,
       min_edge_cents: Math.max(Number(baseCfg.min_edge_cents || 6) - 1, spec.min_edge_cents),
       max_spread_cents: Math.min(Number(baseCfg.max_spread_cents || 6), spec.max_spread_cents),
@@ -1715,7 +1718,7 @@ export function resolveMarketSpecializedConfig(baseCfg: BotConfig, seriesTicker:
   return {
     ...baseCfg,
     series_ticker: sUp,
-    strategy_mode: keepAiWrapper ? baseCfg.strategy_mode : "pro_context",
+    strategy_mode: keepUserStrategy ? baseCfg.strategy_mode : "pro_context",
     prob_model: sInfo.category === "crypto" ? "student_t_jumps" : "ensemble",
     min_edge_cents: Math.max(Number(baseCfg.min_edge_cents || 7), catMinEdge),
     max_spread_cents: Math.min(Number(baseCfg.max_spread_cents || 5), catMaxSpread),
@@ -1723,8 +1726,8 @@ export function resolveMarketSpecializedConfig(baseCfg: BotConfig, seriesTicker:
     max_price_cents: isEndgame ? Math.max(85, Number(baseCfg.max_price_cents || 93)) : Math.min(isSecondaryAltcoin ? 68 : 72, Number(baseCfg.max_price_cents || 72)),
     min_minutes_left: isEndgame ? Math.max(0.45, Number(baseCfg.min_minutes_left || 0.45)) : Math.max(minSafeMinutes, Number(baseCfg.min_minutes_left || 4.0)),
     max_minutes_left: Math.min(13.8, Number(baseCfg.max_minutes_left || 13.8)),
-    tp_cents: Number(baseCfg.tp_cents || 0) > 0 ? Math.max(14, Number(baseCfg.tp_cents)) : 16,
-    sl_cents: Number(baseCfg.sl_cents || 0) > 0 ? Math.max(18, Number(baseCfg.sl_cents)) : 20,
+    tp_cents: Number(baseCfg.tp_cents || 0) > 0 ? Math.max(12, Number(baseCfg.tp_cents)) : 16,
+    sl_cents: Number(baseCfg.sl_cents || 0) > 0 ? Math.min(20, Math.max(10, Number(baseCfg.sl_cents))) : 18,
     ai_min_confidence: Math.max(Number(baseCfg.ai_min_confidence ?? 68), isSecondaryAltcoin ? 76 : 68),
     kelly_fraction: Math.min(Number(baseCfg.kelly_fraction ?? 0.25), isSecondaryAltcoin ? 0.18 : 0.22),
     max_trades_per_market: catMaxRoundTrades,

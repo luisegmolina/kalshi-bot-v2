@@ -221,6 +221,8 @@ export interface OpenPosition {
   _sl_target_loss_ms?: number;
   _theta_loss_ticks?: number;
   _theta_first_seen_ms?: number;
+  _late_lock_ticks?: number;
+  _late_lock_first_ms?: number;
   _exact_contracts?: number;
   _external_tp_attempted?: boolean;
   _endgame_addon_done?: boolean;

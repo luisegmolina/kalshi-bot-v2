@@ -943,3 +943,132 @@ export function evaluateElasticTpExpansion(params: {
     reasonEs: `🚀 TP1 Elástico en ruptura fuerte (+${params.cushionAtr.toFixed(2)}× ATR · ${params.minutesLeft.toFixed(1)}m): ampliado TP Maker ${curTpPx}¢ → ${newTpPx}¢ (+${newTpCents}¢) y piso Trailing activado.`,
   };
 }
+
+export interface RunnerBreakEvenEval {
+  shouldTriggerBe: boolean;
+  allowBelowPlusTwo: boolean;
+  reasonEs: string;
+}
+
+/**
+ * Evaluates Break-Even protection for a `50% Runner -> 100¢` position (where TP1 50% already banked profit).
+ * Fixes the narrow `diff >= 2 && diff <= 3` gap-down bypass where a sharp pullback from +6¢ -> +1¢ or 0¢
+ * skipped Break-Even completely and bled all the way down to -16¢ SL:
+ *  - Fires BE across the full profitable/flat zone `0 <= diff <= 3` (combined round remains strictly net positive!).
+ *  - If price gaps slightly below entry (`-4 <= diff < 0`) AND fresh Spot confirms the Strike is lost
+ *    (`cushionAtr <= -0.15`), still exits as BE immediately instead of riding to a full -16¢ SL wipeout.
+ */
+export function evaluateRunnerBreakEvenTrigger(params: {
+  isRunner100c: boolean;
+  beArmed: boolean;
+  hasExistingTrigger: boolean;
+  diffCents: number;
+  hasFreshSpot?: boolean;
+  cushionAtr?: number;
+}): RunnerBreakEvenEval {
+  if (!params.isRunner100c || !params.beArmed || params.hasExistingTrigger) {
+    return { shouldTriggerBe: false, allowBelowPlusTwo: false, reasonEs: "" };
+  }
+  const diff = Math.trunc(params.diffCents);
+  if (diff >= 0 && diff <= 3) {
+    return {
+      shouldTriggerBe: true,
+      allowBelowPlusTwo: true,
+      reasonEs: `Break-Even Runner 100¢ (+${diff}¢): protegiendo ganancia ya cobrada en TP1 antes de retroceso.`,
+    };
+  }
+  if (
+    diff < 0 &&
+    diff >= -4 &&
+    params.hasFreshSpot &&
+    typeof params.cushionAtr === "number" &&
+    Number.isFinite(params.cushionAtr) &&
+    params.cushionAtr <= -0.15
+  ) {
+    return {
+      shouldTriggerBe: true,
+      allowBelowPlusTwo: true,
+      reasonEs: `Break-Even Runner 100¢ (${diff}¢ · Spot ${params.cushionAtr.toFixed(2)}× ATR bajo Strike): cortando retroceso antes del SL completo.`,
+    };
+  }
+  return { shouldTriggerBe: false, allowBelowPlusTwo: false, reasonEs: "" };
+}
+
+export interface LateGammaProfitLockEval {
+  triggerLock: boolean;
+  nextLockTicks: number;
+  nextFirstSeenMs: number;
+  reasonEs: string;
+}
+
+/**
+ * Late-Round Fragile-Strike Profit Lock (`0.45m <= minutesLeft <= 2.50m`):
+ * Protects non-Endgame, non-Runner Mid-Round positions that are sitting on net unrealized profit (`diff >= +6¢`)
+ * in the final 2.5 minutes while their Spot-vs-Strike cushion is fragile (`< 0.45× ATR`), where a single
+ * 10-second candle can flip a +10¢ winner into a -50¢ settlement loss.
+ *  - Comfortable runaway winners (`cushionAtr >= 0.45× ATR`) are NEVER cut early and ride freely to TP/100¢.
+ *  - Basis-prone commodities/indices/rates with delayed/contangoed Yahoo feeds are skipped to avoid false cuts.
+ *  - Requires 2 consecutive ticks (`>= 1,400ms`) so a 1-second blip never triggers premature exits.
+ */
+export function evaluateLateGammaProfitLock(params: {
+  enabled: boolean;
+  isEndgame: boolean;
+  isRunner100c: boolean;
+  isProtectedManual: boolean;
+  isBasisProne?: boolean;
+  minutesLeft: number;
+  entryCents: number;
+  currentBid: number;
+  hasFreshSpot: boolean;
+  cushionAtr: number;
+  prevLockTicks?: number;
+  firstLockSeenMs?: number;
+  nowMs?: number;
+}): LateGammaProfitLockEval {
+  const reset: LateGammaProfitLockEval = {
+    triggerLock: false,
+    nextLockTicks: 0,
+    nextFirstSeenMs: 0,
+    reasonEs: "",
+  };
+  if (
+    !params.enabled ||
+    params.isEndgame ||
+    params.isRunner100c ||
+    params.isProtectedManual ||
+    params.isBasisProne ||
+    !params.hasFreshSpot
+  ) {
+    return reset;
+  }
+  const { minutesLeft, entryCents, currentBid, cushionAtr } = params;
+  const diff = Math.trunc(currentBid) - Math.trunc(entryCents);
+  if (minutesLeft < 0.45 || minutesLeft > 2.50) return reset;
+  // Require at least +6¢ gross gain so exit clears taker fee (~1.7¢) with solid net profit
+  if (diff < 6) return reset;
+  // Runaway winners (>= 0.45x ATR cushion over Strike) stay open for full TP or $1.00 settlement
+  if (!Number.isFinite(cushionAtr) || cushionAtr >= 0.45) return reset;
+
+  const nowMs = params.nowMs ?? Date.now();
+  const prevTicks = Math.max(0, Math.trunc(params.prevLockTicks || 0));
+  const firstSeen =
+    params.firstLockSeenMs && params.firstLockSeenMs > 0 ? params.firstLockSeenMs : nowMs;
+  const nextTicks = prevTicks + 1;
+  const elapsedMs = Math.max(0, nowMs - firstSeen);
+
+  if (nextTicks >= 2 && elapsedMs >= 1_400) {
+    return {
+      triggerLock: true,
+      nextLockTicks: nextTicks,
+      nextFirstSeenMs: firstSeen,
+      reasonEs: `CIERRE PROTECTOR GAMMA (+${diff}¢ en ${currentBid}¢ · ${minutesLeft.toFixed(1)}m restantes): colchón frágil (${cushionAtr >= 0 ? "+" : ""}${cushionAtr.toFixed(2)}× ATR < 0.45×); asegurando ganancia neta antes del cierre.`,
+    };
+  }
+  return {
+    triggerLock: false,
+    nextLockTicks: nextTicks,
+    nextFirstSeenMs: firstSeen,
+    reasonEs: "",
+  };
+}
+

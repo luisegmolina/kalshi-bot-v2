@@ -84,6 +84,9 @@ const ADAPTIVE_STRATEGY_KEYS: Array<keyof BotConfig> = [
   "maker_timeout_sec",
   "poll_interval_sec",
   "ai_min_confidence",
+  "midround_gamma_shield_enabled",
+  "midround_min_minutes",
+  "midround_min_strike_atr",
 ];
 
 /**
