@@ -1052,6 +1052,10 @@
                 <p id="aiReasoningTxt" class="text-xs text-slate-300 leading-relaxed">
                   Pulsa <strong>Analizar IA</strong> para que Gemini evalúe el consenso de los 5 modelos cuantitativos, microestructura y momentum de la ronda de 15m.
                 </p>
+                <!-- Parte 1, tarea 8e: la misma recomendación del asesor que
+                     muestra Perfiles & IA (una sola fuente: /api/ai/advisor-state).
+                     Si dice "sin recomendación", ambas pantallas dicen lo mismo. -->
+                <div id="aiAdvisorLine" class="text-[11px] font-mono text-sky-200 border-t border-white/[0.06] pt-2">Asesor de perfil (Gemini): sin recomendación todavía.</div>
                 <div id="aiRiskFlags" class="hidden text-[11px] font-mono text-amber-300"></div>
               </div>
 
@@ -1177,6 +1181,19 @@
             </div>
             <p id="advisorReason" class="text-xs msg-body-text leading-relaxed"></p>
             <div id="advisorRegime" class="text-[11px] font-mono text-sky-200"></div>
+            <div id="advisorNumbers" class="text-[11px] font-mono text-emerald-200/90"></div>
+            <div id="advisorCalib" class="text-[11px] font-mono text-amber-300"></div>
+          </div>
+
+          <!-- Auditoría de cambios de perfil (Parte 1, tarea 11): método,
+               puntajes de los tres métodos, veto y discrepancias visibles. -->
+          <div class="panel p-4 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h3 class="text-sm font-bold text-white tracking-tight">Auditoría de cambios de perfil</h3>
+              <button type="button" onclick="refreshAdvisorState()" class="px-2.5 py-1 rounded-md bg-white/[0.06] hover:bg-white/[0.11] border border-white/10 text-white text-[11px] font-semibold cursor-pointer">Actualizar</button>
+            </div>
+            <p class="text-[11px] text-slate-400">Cada cambio guarda qué método lo disparó, los puntajes de backtest / reglas / Gemini, el trailing del saliente y del entrante, y si hubo veto. Las discrepancias (métodos que no coinciden) se destacan.</p>
+            <div id="switchAuditBody" class="text-[11px] font-mono text-slate-300">Sin registros todavía. Pulsa "Actualizar".</div>
           </div>
 
           <!-- 6 Canonical Active Strategy Profiles (Consolidated Catalog — Zero Overlap) -->
@@ -1510,25 +1527,36 @@
                   </select>
                   <select id="btHours" class="field w-auto font-mono text-xs">
                     <option value="12">12 horas</option>
-                    <option value="24" selected>24 horas</option>
+                    <option value="24">24 horas (vista rápida — insuficiente)</option>
                     <option value="48">48 horas</option>
+                    <option value="72">72 horas</option>
+                    <option value="168" selected>7 días (ranking)</option>
                   </select>
                   <select id="btContracts" class="field w-auto font-mono text-xs">
                     <option value="usd:-1" selected>Mi Escala USD Actual</option>
                     <option value="usd:25">$25 USD / orden</option>
+                    <option value="usd:50">$50 USD / orden</option>
                     <option value="usd:100">$100 USD / orden</option>
                     <option value="usd:500">$500 USD / orden</option>
                     <option value="usd:1500">$1,500 USD / orden</option>
                     <option value="usd:5000">$5,000 USD / orden</option>
                     <option value="ct:1">1 contrato (unitario)</option>
                   </select>
+                  <label class="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer select-none" title="Corre el mismo ranking a $25, $50 y $100 sobre las mismas velas; si el ganador cambia, el reporte dice SIN GANADOR ESTABLE">
+                    <input type="checkbox" id="btCheckStability" class="accent-sky-500" /> Estabilidad $25/$50/$100
+                  </label>
                   <button type="button" id="btnRunBt" onclick="runBacktestNow()" class="px-4 py-2 rounded-md bg-sky-500 hover:bg-sky-400 text-[#04101d] font-bold text-xs cursor-pointer">
                     Correr Backtest
+                  </button>
+                  <button type="button" id="btnRunWf" onclick="runWalkForwardNow()" class="px-4 py-2 rounded-md bg-white/[0.06] hover:bg-white/[0.11] border border-white/10 text-white font-semibold text-xs cursor-pointer" title="Elige el perfil con los días 1–6 y lo prueba en el día 7, avanzando un día cada vez">
+                    Walk-Forward
                   </button>
                 </div>
               </div>
 
               <div id="btMeta" class="text-[11px] font-mono text-slate-400">Pulsa "Correr Backtest" para evaluar todos los perfiles sobre datos reales recientes.</div>
+              <div id="btVerdict" class="hidden text-[11px] font-mono"></div>
+              <div id="wfResults" class="hidden text-[11px] font-mono text-slate-300"></div>
               <div class="overflow-x-auto">
                 <table class="w-full text-left text-xs font-mono tabular-nums">
                   <thead class="text-[10px] uppercase tracking-wider text-slate-500 border-b border-white/[0.08]">
@@ -1536,15 +1564,17 @@
                       <th class="py-2 pr-3 font-sans">Perfil</th>
                       <th class="py-2 pr-3">Modelo</th>
                       <th class="py-2 pr-3 text-right">Trades</th>
-                      <th class="py-2 pr-3 text-right">Win Rate</th>
+                      <th class="py-2 pr-3 text-right">Win Rate (IC95)</th>
                       <th class="py-2 pr-3 text-right">Profit Factor</th>
                       <th class="py-2 pr-3 text-right">Max DD</th>
                       <th class="py-2 pr-3 text-right">PnL Neto</th>
+                      <th class="py-2 pr-3 text-right">PnL/Ronda</th>
+                      <th class="py-2 pr-3 text-right">Estado</th>
                       <th class="py-2 text-right">Acción</th>
                     </tr>
                   </thead>
                   <tbody id="btTableBody">
-                    <tr><td colspan="8" class="py-6 text-center text-slate-500 font-sans">Sin resultados de backtest todavía.</td></tr>
+                    <tr><td colspan="10" class="py-6 text-center text-slate-500 font-sans">Sin resultados de backtest todavía.</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -2674,5 +2704,6 @@
   </script>
   <script src="/app-core.js?v={{ app_version }}-{{ asset_v }}"></script>
   <script src="/app-live.js?v={{ app_version }}-{{ asset_v }}"></script>
+  <script src="/app-profile-ranking.js?v={{ app_version }}-{{ asset_v }}"></script>
 </body>
 </html>

@@ -333,3 +333,53 @@ test("runGeminiStrategyAdvisor blocks discarded presets (caza_latigazos / maker)
   assert.ok((rec.suggested_tweaks.min_edge_cents ?? 0) >= 5);
   resetAiModelHealth();
 });
+
+test("runGeminiStrategyAdvisor incluye los números del backtest en el prompt y exige citarlos (tarea 8a)", async () => {
+  resetAiModelHealth();
+  let capturedPrompt = "";
+  const rec = await runGeminiStrategyAdvisor({
+    series_ticker: "KXBTC15M",
+    asset: "BTC",
+    regime: "RANGO LATERAL",
+    atr_pct: 0.08,
+    rsi: 51,
+    spread_cents: 2,
+    macro_60m_label: "NEUTRAL",
+    macro_60m_score: 50,
+    backtest_rows: [
+      { key: "micro", label: "Defensivo / Selectivo", trades: 60, win_rate: 65, profit_factor: 1.4, net_pnl: 12.9, max_drawdown: 7.9, status: "ranked", pnl_per_round: 0.0645, win_rate_ci_low: 52.1, win_rate_ci_high: 76.1 },
+      { key: "conservador", label: "Defensivo / Preservación", trades: 20, win_rate: 55, profit_factor: 0.86, net_pnl: -4.59, max_drawdown: 15.21, status: "insufficient_data", pnl_per_round: -0.023, win_rate_ci_low: 34.2, win_rate_ci_high: 74.2 },
+      { key: "reversion_finde", label: "Reversión Fin de Semana", trades: 0, win_rate: 0, profit_factor: 0, net_pnl: 0, max_drawdown: 0, status: "no_data", pnl_per_round: 0 },
+    ],
+    backtest_window: { hours: 168, usd_per_trade: 25, window_start: "2026-11-23T00:00:00.000Z", window_end: "2026-11-30T00:00:00.000Z" },
+    invoker: async ({ contents }) => {
+      capturedPrompt = contents;
+      return {
+        text: JSON.stringify({
+          recommended_preset: "micro",
+          confidence: 82,
+          market_regime_note: "Rango",
+          reasoning: "Selectivo lidera el ranking 7d",
+          numbers_used: [
+            "micro: trades=60, WR=65%, PF=1.4, PnL=+$12.90",
+            "perfil_inventado: trades=999, WR=99%, PF=9.9, PnL=+$999",
+          ],
+        }),
+      };
+    },
+  });
+  // El prompt lleva la ventana, el tamaño, el IC y los estados de muestra.
+  assert.match(capturedPrompt, /RESULTADOS BACKTEST 168H/);
+  assert.match(capturedPrompt, /\$25\/orden/);
+  assert.match(capturedPrompt, /PnL\/ronda=\$0\.0645/);
+  assert.match(capturedPrompt, /IC95 52\.1–76\.1%/);
+  assert.match(capturedPrompt, /DATOS INSUFICIENTES: 20 trades < 30/);
+  assert.match(capturedPrompt, /SIN DATOS: 0 trades/);
+  assert.match(capturedPrompt, /cita los números exactos/);
+  // La recomendación conserva solo los números citados que existen en el backtest.
+  assert.equal(rec.numbers_used.length, 1);
+  assert.match(rec.numbers_used[0], /micro: trades=60/);
+  assert.equal(rec.backtest_window!.hours, 168);
+  assert.equal(rec.backtest_window!.usd_per_trade, 25);
+  resetAiModelHealth();
+});

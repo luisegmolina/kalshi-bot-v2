@@ -36,6 +36,7 @@ import {
   classifyMlBlockingFilter,
   getMlChicagoCalendar,
   getMlChicagoSession,
+  resolveMlRoundStart,
   validateMlQuotes,
   type MlQualityReport,
   type MlQuoteSnapshot,
@@ -3288,6 +3289,7 @@ export function recordMlDatasetSnapshot(input: {
   decision_evaluation?: MlDecisionEvaluation | null;
   seconds_left?: number | null;
   quotes?: MlQuoteSnapshot;
+  quote_source?: string | null;
   spread_cents?: number | null;
   executable_price_cents?: number | null;
   executable_yes_cents?: number | null;
@@ -3333,9 +3335,16 @@ export function recordMlDatasetSnapshot(input: {
     input.quotes || { yes_bid: null, yes_ask: null, no_bid: null, no_ask: null }
   );
   const calendar = getMlChicagoCalendar(capturedMs);
-  const closeMs = input.close_time ? Date.parse(input.close_time) : NaN;
-  const roundStartedAt =
-    Number.isFinite(closeMs) ? new Date(closeMs - 15 * 60_000).toISOString() : null;
+  // Round identity: derive close/round-start from close_time, else from
+  // captured_at + seconds_left, else from the close time embedded in the
+  // ticker; when nothing reconstructs it the record is explicitly marked
+  // round_start_unknown instead of silently leaving round_started_at empty.
+  const roundStart = resolveMlRoundStart({
+    ticker: tk,
+    captured_at: capturedAt,
+    close_time: input.close_time ?? null,
+    seconds_left: input.seconds_left ?? null,
+  });
   const datasetFeatures = [...input.features];
   if (datasetFeatures.length >= 14) {
     datasetFeatures[2] = quoteValidation.yes_mid_prob ?? 0;
@@ -3350,9 +3359,10 @@ export function recordMlDatasetSnapshot(input: {
     series_ticker: series,
     round_id: roundId,
     round_sequence: roundSequence,
-    round_started_at: roundStartedAt,
+    round_started_at: roundStart.round_started_at,
+    round_start_unknown: roundStart.round_start_unknown,
     captured_at: capturedAt,
-    close_time: input.close_time ?? null,
+    close_time: roundStart.close_time,
     phase_bucket: input.phase_bucket,
     target_price: Number(input.target_price),
     yes_is_above: Boolean(input.yes_is_above),
@@ -3395,6 +3405,7 @@ export function recordMlDatasetSnapshot(input: {
     regime: input.regime ?? null,
     price_valid: quoteValidation.price_valid,
     invalid_reason: quoteValidation.invalid_reason,
+    quote_source: input.quote_source ?? null,
     linked_trade_ids: [],
     execution_events: [],
     outcome_yes: null,
@@ -3582,8 +3593,12 @@ export interface PendingMlTickerInfo {
 }
 
 export function getPendingMlDatasetTickers(limit = 40): PendingMlTickerInfo[] {
+  // Oldest-first: the previous newest-first order starved the oldest tickers
+  // (the backfill only ever probed the newest 20, so >6h-old pendings never
+  // got a settlement check). Keep each ticker's OLDEST pending record so the
+  // returned list is ordered by true pending age.
   const seen = new Map<string, PendingMlTickerInfo>();
-  for (let i = mlDatasetList.length - 1; i >= 0; i--) {
+  for (let i = 0; i < mlDatasetList.length; i++) {
     const r = mlDatasetList[i];
     if (r.outcome_yes !== null) continue;
     if (!seen.has(r.ticker)) {
@@ -3595,10 +3610,62 @@ export function getPendingMlDatasetTickers(limit = 40): PendingMlTickerInfo[] {
         yes_is_above: r.yes_is_above,
         captured_at: r.captured_at,
       });
-      if (seen.size >= limit) break;
     }
   }
-  return Array.from(seen.values());
+  return Array.from(seen.values())
+    .sort((a, b) => Date.parse(a.captured_at) - Date.parse(b.captured_at))
+    .slice(0, Math.max(0, Math.trunc(limit)));
+}
+
+/**
+/**
+ * Backfills round_started_at on records stored before the collector derived it
+ * (the 1,561 rows with a null round_start in the 2026-11-30 quality report).
+ * Reconstructs from captured_at + seconds_left, or from the ticker's embedded
+ * close time; rows where nothing reconstructs it are marked
+ * round_start_unknown=true explicitly. Pure list version, so legacy rows can
+ * be repaired and unit-tested without going through recordMlDatasetSnapshot.
+ */
+export function repairMlRoundStartsInRecords(records: MlDatasetRecord[]): {
+  examined: number;
+  repaired: number;
+  marked_unknown: number;
+  remaining_missing: number;
+} {
+  let examined = 0;
+  let repaired = 0;
+  let markedUnknown = 0;
+  for (const r of records) {
+    if (r.round_started_at || r.round_start_unknown) continue;
+    examined++;
+    const resolved = resolveMlRoundStart({
+      ticker: r.ticker,
+      captured_at: r.captured_at,
+      close_time: r.close_time,
+      seconds_left: r.seconds_left ?? null,
+    });
+    if (resolved.round_started_at) {
+      r.round_started_at = resolved.round_started_at;
+      r.close_time = resolved.close_time;
+      repaired++;
+    } else {
+      r.round_start_unknown = true;
+      markedUnknown++;
+    }
+  }
+  const remainingMissing = records.filter((r) => !r.round_started_at && !r.round_start_unknown).length;
+  return { examined, repaired, marked_unknown: markedUnknown, remaining_missing: remainingMissing };
+}
+
+export function repairMlDatasetRoundStarts(): {
+  examined: number;
+  repaired: number;
+  marked_unknown: number;
+  remaining_missing: number;
+} {
+  const result = repairMlRoundStartsInRecords(mlDatasetList);
+  if (result.examined > 0) schedulePersist(false);
+  return result;
 }
 
 export function getMlDatasetRecords(limit?: number): MlDatasetRecord[] {

@@ -376,17 +376,17 @@ window.__stratLabel = window.__stratLabel || function (m) {
           return showToast(j.error || tr("No se pudo obtener recomendación IA", "Could not fetch AI recommendation"), "err");
         }
         const rec = j.recommendation;
-        const box = document.getElementById("advisorResultBox");
-        document.getElementById("advisorPresetLabel").textContent = rec.preset_label || rec.recommended_preset;
-        document.getElementById("advisorConf").textContent = `${tr("Confianza", "Confidence")} ${rec.confidence}%`;
-        document.getElementById("advisorReason").textContent = rec.reasoning;
+        // Tarea 8e: la recomendación se pinta desde la única fuente
+        // (/api/ai/advisor-state) vía refreshAdvisorState(), que actualiza
+        // también la línea del Cerebro IA con los mismos datos.
+        document.getElementById("advisorApplyBtn").onclick = () => applyPresetNow(rec.recommended_preset);
         const tw = rec.suggested_tweaks || {};
         const twTxt = tw.min_edge_cents != null
           ? ` · ${tr("Sugerido", "Suggested")}: Edge ${tw.min_edge_cents}¢ · TP +${tw.tp_cents ?? 0}¢ / SL -${tw.sl_cents ?? 0}¢ · ${tw.maker_entry ? "Maker" : "IOC"}`
           : "";
-        document.getElementById("advisorRegime").textContent = `${tr("Régimen", "Regime")}: ${rec.market_regime_note}${twTxt}`;
-        document.getElementById("advisorApplyBtn").onclick = () => applyPresetNow(rec.recommended_preset);
-        box.classList.remove("hidden");
+        const applyTw = () => { const el = document.getElementById("advisorRegime"); if (el && twTxt) el.textContent += twTxt; };
+        if (typeof refreshAdvisorState === "function") { refreshAdvisorState().then(applyTw); }
+        else { applyTw(); }
         showToast(tr(`Gemini recomienda: ${rec.preset_label}`, `Gemini recommends: ${rec.preset_label}`), "ok");
       } catch {
         showToast(tr("Error consultando Asesor IA", "Error querying AI Advisor"), "err");
@@ -1651,8 +1651,9 @@ window.__stratLabel = window.__stratLabel || function (m) {
         document.getElementById("btMeta")?.scrollIntoView({ behavior: "smooth", block: "center" });
       }
       const series = document.getElementById("btSeries").value;
-      const hours = Number(document.getElementById("btHours").value || 24);
+      const hours = Number(document.getElementById("btHours").value || 168);
       const rawStake = String(document.getElementById("btContracts").value || "usd:-1");
+      const checkStability = document.getElementById("btCheckStability")?.checked === true;
       let contracts = 1;
       let usd_per_trade = 0;
       if (rawStake.startsWith("usd:")) {
@@ -1668,42 +1669,20 @@ window.__stratLabel = window.__stratLabel || function (m) {
         const r = await fetch("/api/backtest", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ series_ticker: series, hours, contracts, usd_per_trade }),
+          body: JSON.stringify({ series_ticker: series, hours, contracts, usd_per_trade, check_stability: checkStability }),
         });
         const j = await r.json();
         if (!j.ok) {
           showToast(j.error || tr("Error en backtest", "Backtest failed"), "err");
           return;
         }
-        STATE.lastBacktestRows = j.results || [];
-        const scaleNote = j.usd_per_trade === -1
-          ? tr(`Tu Escala USD (Capital base $${Number(j.start_balance || 1000).toLocaleString("en-US")})`, `Your USD Scale (Bankroll $${Number(j.start_balance || 1000).toLocaleString("en-US")})`)
-          : j.usd_per_trade > 0
-          ? `$${Number(j.usd_per_trade).toLocaleString("en-US")} USD/orden`
-          : `${j.fixed_contracts} ct`;
-        document.getElementById("btMeta").textContent =
-          `${j.asset} (${j.series_ticker}) · ${scaleNote} · ${j.candles_count} ${tr("velas 1m", "1m candles")} · ${j.blocks_count} ${tr("rondas 15m", "15m rounds")} · ${tr("Mejor perfil", "Best profile")}: ${j.best_label || "--"}`;
-
-        const tbody = document.getElementById("btTableBody");
-        tbody.innerHTML = (j.results || []).map((row) => {
-          const pnl = Number(row.net_pnl ?? 0);
-          const dd = Number(row.max_drawdown ?? 0);
-          const pnlCls = pnl > 0 ? "text-emerald-400" : pnl < 0 ? "text-rose-400" : "text-slate-400";
-          const pfTxt = row.profit_factor === null || row.profit_factor === undefined ? "∞" : Number(row.profit_factor).toFixed(2);
-          const actionCell = row.key === "current"
-            ? `<span class="text-[11px] font-sans text-slate-500">${esc(tr("Actual", "Current"))}</span>`
-            : `<button type="button" onclick="applyPresetNow('${esc(row.key)}')" class="px-2.5 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-[11px] font-sans font-semibold cursor-pointer">${esc(tr("Activar", "Activate"))}</button>`;
-          return `<tr class="border-b border-white/[0.05] hover:bg-white/[0.02]">
-            <td class="py-2.5 pr-3 font-sans font-semibold text-white">${esc(row.label)}</td>
-            <td class="py-2.5 pr-3 text-slate-400 text-[11px]">${esc(row.prob_model || "")}</td>
-            <td class="py-2.5 pr-3 text-right text-slate-300">${row.trades}</td>
-            <td class="py-2.5 pr-3 text-right text-slate-200">${Number(row.win_rate || 0).toFixed(1)}%</td>
-            <td class="py-2.5 pr-3 text-right text-slate-300">${pfTxt}</td>
-            <td class="py-2.5 pr-3 text-right text-rose-300">$${dd.toFixed(2)}</td>
-            <td class="py-2.5 pr-3 text-right font-bold ${pnlCls}">${pnl >= 0 ? "+" : ""}$${pnl.toFixed(2)}</td>
-            <td class="py-2.5 text-right">${actionCell}</td>
-          </tr>`;
-        }).join("");
+        // El pintado del ranking vive en app-profile-ranking.js (este bundle
+        // tiene presupuesto <240KB): misma ventana congelada y mismo ranking.
+        if (typeof renderProfileRankingResults === "function") {
+          renderProfileRankingResults(j);
+        } else {
+          STATE.lastBacktestRows = (j.by_size ? j.by_size["$25"] : j).results || [];
+        }
         showToast(tr("Backtest completado con velas reales.", "Backtest completed on real candles."), "ok");
       } catch {
         showToast(tr("Error ejecutando backtest", "Error running backtest"), "err");
@@ -4547,4 +4526,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
       setInterval(() => { if (!document.hidden && canRunBackgroundNetPoll(false)) pollLive(); }, 2200);
       setInterval(() => { if (!document.hidden && STATE.view === "command" && canRunBackgroundNetPoll(false)) refreshProbModels(); }, 4500);
       setInterval(() => { if (!document.hidden && STATE.view === "command" && canRunBackgroundNetPoll(false)) loadChart(STATE.chartLimit); }, 10000);
+      // Parte 1, tarea 8e: al cargar, las dos pantallas de Gemini leen de la
+      // misma fuente (/api/ai/advisor-state) y muestran lo mismo.
+      if (typeof refreshAdvisorState === "function") refreshAdvisorState();
     })();

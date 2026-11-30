@@ -47,6 +47,8 @@ export interface MlDatasetRecord {
   round_id?: string;
   round_sequence?: number;
   round_started_at?: string | null;
+  /** True when round_start could not be reconstructed from any source (explicit, not silent). */
+  round_start_unknown?: boolean;
   captured_at: string;
   close_time: string | null;
   phase_bucket: MlPhaseBucket;
@@ -89,6 +91,8 @@ export interface MlDatasetRecord {
   regime?: string | null;
   price_valid?: boolean;
   invalid_reason?: string | null;
+  /** Where the snapshot quotes came from: orderbook | analysis | mixed | complement. */
+  quote_source?: string | null;
   linked_trade_ids?: number[];
   execution_events?: Array<{
     snapshot_id?: number;
@@ -241,7 +245,7 @@ export interface MlFeatureExtractionInput {
 export const ML_MIN_SAMPLES_TO_TRAIN = 40;
 export const ML_RECOMMENDED_SAMPLES = 200;
 export const ML_MAX_DATASET_RECORDS = 25_000;
-export const ML_LATE_SNAPSHOT_INTERVAL_MS = 10_000;
+export const ML_LATE_SNAPSHOT_INTERVAL_MS = 5_000;
 export const ML_MAX_ARTIFACT_BYTES = 512_000;
 export const ML_DEFAULT_BLEND_WEIGHT = 0.2;
 
@@ -271,13 +275,15 @@ function sigmoid(z: number): number {
 
 /**
  * Resolves the phase bucket for automatic 15-minute round snapshot capture.
- * Returns null outside the two informative windows so each round contributes at most
- * 2 deduplicated observations ("early" and "mid") rather than noisy 2-second duplicates.
+ * The buckets tile the whole round with no gaps: late covers the final 90 s,
+ * mid covers 1.5–8 min left, early covers 8–15 min left. Returns null only
+ * outside a round (negative, over 15 min, or non-finite) — the old 1.5–3.5 min
+ * hole (and the >13.5 min hole) dropped every snapshot taken in those windows.
  */
 export function resolveMlPhaseBucket(minutesLeft: number): MlPhaseBucket | null {
   if (!Number.isFinite(minutesLeft)) return null;
-  if (minutesLeft >= 8.0 && minutesLeft <= 13.5) return "early";
-  if (minutesLeft >= 3.5 && minutesLeft < 8.0) return "mid";
+  if (minutesLeft >= 8.0 && minutesLeft <= 15) return "early";
+  if (minutesLeft > 1.5 && minutesLeft < 8.0) return "mid";
   if (minutesLeft >= 0 && minutesLeft <= 1.5) return "late";
   return null;
 }
@@ -1022,6 +1028,7 @@ export function formatMlDatasetCsv(records: ReadonlyArray<MlDatasetRecord>): str
     "round_id",
     "round_sequence",
     "round_started_at",
+    "round_start_unknown",
     "phase_bucket",
     "seconds_left",
     "spot_strike_distance",
@@ -1059,6 +1066,7 @@ export function formatMlDatasetCsv(records: ReadonlyArray<MlDatasetRecord>): str
     "regime",
     "price_valid",
     "invalid_reason",
+    "quote_source",
     "decision_evaluation",
     "linked_trade_ids",
     "execution_events",
@@ -1083,6 +1091,7 @@ export function formatMlDatasetCsv(records: ReadonlyArray<MlDatasetRecord>): str
       r.round_id ?? r.ticker,
       r.round_sequence ?? "",
       r.round_started_at ?? "",
+      r.round_start_unknown ? 1 : "",
       r.phase_bucket,
       r.seconds_left ?? "",
       r.spot_strike_distance ?? "",
@@ -1120,6 +1129,7 @@ export function formatMlDatasetCsv(records: ReadonlyArray<MlDatasetRecord>): str
       r.regime ?? "",
       r.price_valid === undefined ? "" : r.price_valid ? 1 : 0,
       r.invalid_reason ?? "",
+      r.quote_source ?? "",
       r.decision_evaluation ? JSON.stringify(r.decision_evaluation) : "",
       JSON.stringify(r.linked_trade_ids ?? []),
       JSON.stringify(r.execution_events ?? []),

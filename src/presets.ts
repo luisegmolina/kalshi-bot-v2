@@ -18,6 +18,15 @@ export interface PresetDefinition extends Partial<BotConfig> {
   recommendation_status?: "live" | "paper" | "discarded";
   hidden_from_catalog?: boolean;
   merged_into?: string;
+  /**
+   * Parte 1, tarea 10 — alias de backtest: este preset comparte el MISMO
+   * motor de simulación que el preset indicado (misma rama de entrada en
+   * evaluateSignalSync y mismos filtros relevantes). La única diferencia
+   * real está en vivo y el backtest NO la simula (p. ej. ganar_ronda es
+   * ai_hibrido sin el veto Gemini IA). El ranking muestra el alias como
+   * "mismo comportamiento que X" y no lo cuenta dos veces.
+   */
+  backtest_alias_of?: string;
   sl_min_cents: number;
   sl_max_cents: number;
   time_exit_minutes: number;
@@ -163,6 +172,14 @@ export const PRESETS_CFG: Record<string, PresetDefinition> = {
     risk_mult: 1.0,
     accent: "emerald",
     recommendation_status: "live",
+    // Tarea 10: en el backtest, round_winner y ai_quant_hybrid caen en la
+    // MISMA rama de evaluateSignalSync (round_winner || ai_quant_hybrid ||
+    // ai_gemini) con los mismos edge/TP/SL/spread; los umbrales RSI 75/25 vs
+    // 74/26 no cambian el resultado en las 6 corridas reales del 30-nov.
+    // La diferencia real es solo en vivo (veto Gemini IA en ai_hibrido),
+    // que el backtest no simula. Por eso dan números idénticos: son el
+    // mismo comportamiento con dos nombres en el backtest.
+    backtest_alias_of: "ai_hibrido",
     strategy_mode: "round_winner",
     prob_model: "ensemble",
     min_edge_cents: 8,

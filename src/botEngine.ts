@@ -8,7 +8,6 @@ import {
   getLocalDateInfo,
   getMarketTradeCount,
   getOpenPositions,
-  getPendingMlDatasetTickers,
   getRecentTrades,
   getSeriesTodayTradeCount,
   getTickerClosedPnl,
@@ -63,7 +62,8 @@ import {
   isEndgameEliteSeries,
   kalshiTakerFeeCents,
 } from "./marketAnalyzer.js";
-import { classifyMlBlockingFilter } from "./mlDataset.js";
+import { classifyMlBlockingFilter, resolveMlSnapshotQuotes } from "./mlDataset.js";
+import { ML_BACKFILL_DEFAULTS, runMlOutcomeBackfillForClient } from "./mlBackfill.js";
 import {
   calcExitProtectionLevels,
   getSeriesRiskMultiplier,
@@ -90,6 +90,20 @@ import {
   selectBestProfileForMarket,
   type AutoProfileSelectionResult,
 } from "./autoProfileSelector.js";
+// Parte 1 (tareas 6/7/11): jerarquía de selección de perfil, histéresis y
+// registro de cambios con motivo. Módulos nuevos; no tocan el motor de
+// ejecución ni los criterios de entrada de ninguna estrategia.
+import {
+  decideProfileSwitch,
+  resolveAutoSwitchMode,
+  type AutoSwitchMode,
+} from "./profileHierarchy.js";
+import {
+  recordProfileSwitch,
+  trailingStatsFromRow,
+} from "./profileSwitchLog.js";
+import type { ProfileRanking } from "./profileRanking.js";
+import type { AiStrategyRecommendation } from "./aiTrader.js";
 import {
   canAdminDemoShadowOpenEntry,
   createAdminDemoRuntimeConfig,
@@ -169,6 +183,13 @@ export interface AutoSwitchHistoryEntry {
   reason_en: string;
   confidence: number;
   score_lead: number;
+  // Parte 1, tarea 11: método que disparó el cambio y contexto de la jerarquía.
+  method?: "backtest" | "rules" | "emergency_rules" | "manual";
+  veto_reason?: string | null;
+  margin_pct?: number | null;
+  backtest_candidate?: string | null;
+  rules_candidate?: string | null;
+  gemini_candidate?: string | null;
 }
 
 /**
@@ -1038,6 +1059,32 @@ export class TradingBot {
   lastMarketInfo = "Esperando inicio del bot...";
   lastAnalysis: any = null;
   lastAutoProfileDecision: AutoProfileSelectionResult | null = null;
+  // Parte 1, tareas 6/7/11 — jerarquía de selección de perfil.
+  // Ranking vigente del backtest (7 días) y última recomendación de Gemini:
+  // el auto-switch solo cambia el perfil cuando el backtest propone, las
+  // reglas no vetan y la histéresis lo permite. Sin ranking cacheado no hay
+  // cambio (ver decideProfileSwitch). Se alimentan desde server.ts cuando el
+  // operador corre un backtest de 7 días o pide recomendación a Gemini.
+  lastProfileRanking: ProfileRanking | null = null;
+  lastGeminiRecommendation: AiStrategyRecommendation | null = null;
+  private autoSwitchModeOverride: AutoSwitchMode | null = null;
+
+  setProfileRanking(ranking: ProfileRanking | null): void {
+    this.lastProfileRanking = ranking;
+  }
+
+  setGeminiRecommendation(rec: AiStrategyRecommendation | null): void {
+    this.lastGeminiRecommendation = rec;
+  }
+
+  setAutoSwitchMode(mode: AutoSwitchMode): void {
+    this.autoSwitchModeOverride = mode;
+  }
+
+  getAutoSwitchMode(): AutoSwitchMode {
+    return this.autoSwitchModeOverride ?? resolveAutoSwitchMode();
+  }
+
   private lastAutoProfileSwitchTs = 0;
   private pendingAutoProfileKey = "";
   private pendingAutoProfileTicks = 0;
@@ -1096,6 +1143,21 @@ export class TradingBot {
   private weekendBlockStates = new Map<string, WeekendBlockState>();
   private weekendSlBreachedSinceMs = new Map<string, number>();
   private lastMlResolveMs = 0;
+  /** Last full-scan analysis per ticker, so the late sampler can refresh quotes without re-running analyzeMarket. */
+  private lastMlAnalysisByTicker = new Map<
+    string,
+    {
+      seriesTicker: string;
+      closeIso: string | null;
+      targetPrice: number | null;
+      yesIsAbove: boolean | null;
+      analysis: any;
+      cfg: BotConfig;
+    }
+  >();
+  private lastMlLateSampleMs = 0;
+  private lastMlLateSampleByRoundMs = new Map<string, number>();
+  private lastMlInvalidQuoteLogMs = new Map<string, number>();
   private weekendPendingPartialExit = new Set<string>();
   private weekendConsecutiveSl = 0;
   private weekendCircuitBreakerDay = "";
@@ -3771,12 +3833,31 @@ export class TradingBot {
     const pm = analysis?.prob_models;
     const spotPx = Number(analysis?.price ?? 0);
     if (!Array.isArray(feats) || feats.length !== 14 || !pm || spotPx <= 0) return;
-    const quotes = {
-      yes_bid: Number.isFinite(analysis?.yes_bid) ? Number(analysis.yes_bid) : null,
-      yes_ask: Number.isFinite(analysis?.yes_ask) ? Number(analysis.yes_ask) : null,
-      no_bid: Number.isFinite(analysis?.no_bid) ? Number(analysis.no_bid) : null,
-      no_ask: Number.isFinite(analysis?.no_ask) ? Number(analysis.no_ask) : null,
-    };
+    // Quotes: live orderbook first (freshest executable prices), analysis
+    // passthrough second (it already fell back to the market object's bid/ask
+    // fields), complement derivation last (yes_ask = 100 - no_bid, the
+    // exchange's own binary identity). The old code read ONLY the analysis
+    // passthrough and ignored the live book entirely — and the primary scan
+    // had already clobbered the market-field fallback with nulls from a
+    // one-sided book — which is why 99% of snapshots arrived with no usable
+    // bid/ask. Validation rules are unchanged; a fully empty or crossed book
+    // still records an invalid snapshot.
+    const { quotes, quote_source: quoteSource } = resolveMlSnapshotQuotes(analysis, orderbook);
+    // Cache the last full analysis per ticker: the late sampler reuses it and
+    // only refreshes quotes from the live book, so late sampling does not
+    // have to re-run the (slow) full analyzeMarket per tick.
+    this.lastMlAnalysisByTicker.set(ticker, {
+      seriesTicker,
+      closeIso,
+      targetPrice,
+      yesIsAbove,
+      analysis,
+      cfg,
+    });
+    if (this.lastMlAnalysisByTicker.size > 100) {
+      const oldestKey = this.lastMlAnalysisByTicker.keys().next().value;
+      if (oldestKey) this.lastMlAnalysisByTicker.delete(oldestKey);
+    }
     const decision = String(analysis?.decision || "wait");
     const executablePrice =
       decision === "yes"
@@ -3804,7 +3885,7 @@ export class TradingBot {
         : analysis?.ml_filter_blocked
         ? String(analysis?.ml_filter_reason || "ml_ev_filter")
         : null;
-    recordMlDatasetSnapshot({
+    const storedSnapshot = recordMlDatasetSnapshot({
       ticker,
       series_ticker: seriesTicker,
       round_id: ticker,
@@ -3846,6 +3927,7 @@ export class TradingBot {
       },
       seconds_left: Number(secondsLeft.toFixed(3)),
       quotes,
+      quote_source: quoteSource,
       spread_cents:
         decision === "yes" && quotes.yes_bid !== null && quotes.yes_ask !== null
           ? quotes.yes_ask - quotes.yes_bid
@@ -3872,34 +3954,106 @@ export class TradingBot {
         : null,
       regime: typeof analysis?.regime === "string" ? analysis.regime : null,
     });
+    // Per-cause invalid-price log (throttled: at most once per 10 min per
+    // ticker + reason, so a dead book cannot flood the log every tick). The
+    // hourly ERROR counter in recordMlDatasetSnapshot stays as the hard gate.
+    if (storedSnapshot.inserted && !storedSnapshot.record.price_valid) {
+      const logKey = `${ticker}:${storedSnapshot.record.invalid_reason || "invalid"}`;
+      const lastLog = this.lastMlInvalidQuoteLogMs.get(logKey) || 0;
+      if (Date.now() - lastLog >= 600_000) {
+        this.lastMlInvalidQuoteLogMs.set(logKey, Date.now());
+        logEvent(
+          "WARN",
+          `ML snapshot inválido ${ticker} (${phase}, fuente ${quoteSource}): ${storedSnapshot.record.invalid_reason}`,
+          this.userId
+        );
+      }
+    }
   }
 
   private async resolvePendingMlSnapshots(client: KalshiClient): Promise<void> {
     const nowMs = Date.now();
-    if (nowMs - this.lastMlResolveMs < 45_000) return;
+    if (nowMs - this.lastMlResolveMs < 30_000) return;
     this.lastMlResolveMs = nowMs;
-    const pending = getPendingMlDatasetTickers(20);
-    if (pending.length === 0) return;
+    try {
+      const stats = await runMlOutcomeBackfillForClient(client, {
+        limit: ML_BACKFILL_DEFAULTS.limit,
+        maxProbes: ML_BACKFILL_DEFAULTS.maxProbes,
+        maxResolutions: ML_BACKFILL_DEFAULTS.maxResolutions,
+      });
+      if (stats.resolved > 0) {
+        logEvent(
+          "INFO",
+          `ML backfill: ${stats.resolved} tickers etiquetados (${stats.resolved_tickers.join(", ")}); pendientes restantes ${stats.pending_remaining}; sin liquidar aún ${stats.skipped_not_settled.length}.`,
+          this.userId
+        );
+      }
+      if (stats.errors.length > 0) {
+        logEvent(
+          "WARN",
+          `ML backfill: ${stats.errors.length} tickers con error consultando liquidación Kalshi; se reintentará.`,
+          this.userId
+        );
+      }
+    } catch (err: any) {
+      const detail = String(err?.message || err || "error desconocido").slice(0, 180);
+      logEvent("WARN", `ML backfill: fallo la pasada de etiquetado (${detail}); se reintentará.`, this.userId);
+    }
+  }
 
-    let checked = 0;
-    for (const item of pending) {
-      if (checked >= 4) break;
-      const closeMs = item.close_time ? parseIsoMs(item.close_time) : null;
-      const fallbackExpired = !closeMs && nowMs - (Date.parse(item.captured_at) || nowMs) > 17 * 60_000;
-      if (closeMs !== null && nowMs < closeMs + 35_000) continue;
-      if (closeMs === null && !fallbackExpired) continue;
-
-      checked++;
+  /**
+   * Lightweight late sampler: the full multi-series scan (analyzeMarket with
+   * candle + spot fetches per series) takes far longer than the 90 s late
+   * window to revisit every series, which is why only 2.68% of closed rounds
+   * had a late snapshot. This sweep runs every 5 s, checks only the cached
+   * active market per series (no HTTP on cache hit), and for rounds inside
+   * their final 90 s reuses the last full-scan analysis while refreshing the
+   * quotes from the live orderbook (WS/cache, ~0 ms). It never trades and
+   * never blocks the tick — it only records dataset rows. The 5 s DB dedup
+   * (ML_LATE_SNAPSHOT_INTERVAL_MS) bounds storage to ~18 late rows per round.
+   */
+  private async sampleMlLateSnapshots(
+    client: KalshiClient,
+    cfg: BotConfig,
+    enabledSeriesList: string[]
+  ): Promise<void> {
+    if (process.env.NODE_ENV === "test") return;
+    const nowMs = Date.now();
+    if (nowMs - this.lastMlLateSampleMs < 5_000) return;
+    this.lastMlLateSampleMs = nowMs;
+    if (this.lastMlLateSampleByRoundMs.size > 500) {
+      for (const [roundId, sampledMs] of this.lastMlLateSampleByRoundMs) {
+        if (nowMs - sampledMs > 30 * 60_000) this.lastMlLateSampleByRoundMs.delete(roundId);
+      }
+    }
+    for (const sCode of enabledSeriesList) {
       try {
-        const mktResp = await client.getMarket(item.ticker);
-        const mkt = mktResp?.market || mktResp || null;
-        const resStr = String(mkt?.result || "").trim().toLowerCase();
-        if (resStr === "yes" || resStr === "no") {
-          resolveMlDatasetOutcome(item.ticker, resStr === "yes" ? 1 : 0, "kalshi_settlement");
-        }
-      } catch (err: any) {
-        const detail = String(err?.message || err || "error desconocido").slice(0, 180);
-        logEvent("WARN", `ML outcome pendiente para ${item.ticker}: fallo consultando liquidación Kalshi (${detail}); se reintentará.`, this.userId);
+        const mkt = await this.getActiveMarketFast(client, sCode, false);
+        if (!mkt?.ticker) continue;
+        const closeMs = parseIsoMs(mkt.close_time || mkt.expiration_time);
+        if (!closeMs) continue;
+        const secondsLeft = (closeMs - Date.now()) / 1000;
+        if (!(secondsLeft > 0 && secondsLeft <= 90)) continue;
+        const tk = String(mkt.ticker);
+        const lastSample = this.lastMlLateSampleByRoundMs.get(tk) || 0;
+        if (nowMs - lastSample < 5_000) continue;
+        const cached = this.lastMlAnalysisByTicker.get(tk);
+        if (!cached) continue;
+        const { summary: obS } = await client.getLiveOrderbookSummaryFast(tk, 3);
+        this.lastMlLateSampleByRoundMs.set(tk, Date.now());
+        this.captureMlSnapshotFromAnalysis(
+          cached.seriesTicker,
+          tk,
+          cached.closeIso,
+          cached.targetPrice,
+          cached.yesIsAbove,
+          secondsLeft / 60,
+          cached.analysis,
+          cached.cfg,
+          obS
+        );
+      } catch {
+        // Best-effort collector: a failed late sample never breaks the tick.
       }
     }
   }
@@ -4976,14 +5130,15 @@ export class TradingBot {
     if (primaryIsOpen && obFastRes.status === "fulfilled" && obFastRes.value?.summary) {
       const obS = obFastRes.value.summary;
       latestObSummary = obS;
-      if (obS.yes_bid !== null) {
-        yesBid = obS.yes_bid;
-        noAsk = obS.no_ask;
-      }
-      if (obS.no_bid !== null) {
-        noBid = obS.no_bid;
-        yesAsk = obS.yes_ask;
-      }
+      // Per-leg override only: the old paired overwrite replaced the
+      // market-field fallback of the opposite leg with null whenever the
+      // live book was one-sided (e.g. YES bids resting but no NO bids makes
+      // obS.yes_ask null), destroying a valid yes_ask before analyzeMarket
+      // and the ML collector ever saw it.
+      if (obS.yes_bid !== null) yesBid = obS.yes_bid;
+      if (obS.no_bid !== null) noBid = obS.no_bid;
+      if (obS.yes_ask !== null) yesAsk = obS.yes_ask;
+      if (obS.no_ask !== null) noAsk = obS.no_ask;
     }
 
     if (noBid !== null && yesAsk === null) yesAsk = 100 - noBid;
@@ -5182,7 +5337,93 @@ export class TradingBot {
         adminOverridePreset: cfg.admin_strategy_override || "",
         consecutiveTicks: this.pendingAutoProfileTicks,
       });
-      if (switchEval.shouldSwitch) {
+      // Parte 1, tareas 6/7: la jerarquía es la autoridad final del cambio.
+      // El guardado de bajo nivel ya pasó (cooldown 15m, lead, ticks); aquí
+      // se exige además: backtest 7d que proponga, reglas sin veto, margen
+      // 20% en PnL/ronda y 4h mínimo en el perfil. El rollover mecánico
+      // endgame→nueva ronda no es una selección y no pasa por la jerarquía.
+      // Gemini solo asesora: nunca autoriza ni bloquea por sí sola.
+      let hierarchyDecision: ReturnType<typeof decideProfileSwitch> | null = null;
+      let hierarchyAllows = switchEval.shouldSwitch;
+      if (switchEval.shouldSwitch && switchEval.reason !== "endgame_rollover") {
+        hierarchyDecision = decideProfileSwitch({
+          mode: this.getAutoSwitchMode(),
+          autoSelectEnabled: Number(cfg.auto_select_profile || 0) === 1 && !isCopilotEndgameOnlyMode(cfg),
+          openPositionsCount: Object.keys(this.openPositions).length,
+          adminOverridePreset: cfg.admin_strategy_override || "",
+          currentKey,
+          candidateKey: switchEval.targetPresetKey,
+          ranking: this.lastProfileRanking,
+          rules: {
+            recommended_key: autoDecision.recommended_key,
+            confidence: autoDecision.confidence,
+            score_lead: Number(autoDecision.score_lead ?? 0),
+          },
+          gemini: this.lastGeminiRecommendation
+            ? {
+                recommended_preset: this.lastGeminiRecommendation.recommended_preset,
+                confidence: this.lastGeminiRecommendation.confidence,
+              }
+            : null,
+          regime: {
+            regime: autoDecision.metrics.regime,
+            macro_60m_score: autoDecision.metrics.macro_60m_score,
+            minutes_left: minutesLeft,
+            is_weekend: weekendOverlayActive,
+            spread_cents: spreadCents,
+          },
+          elapsedSinceLastSwitchMs: Date.now() - this.lastAutoProfileSwitchTs,
+          consecutiveTicks: this.pendingAutoProfileTicks,
+          isEndgameRollover: false,
+        });
+        hierarchyAllows = hierarchyDecision.allowed;
+        if (!hierarchyAllows) {
+          // Intento bloqueado por la jerarquía: queda en el registro de
+          // auditoría (tarea 11) con su motivo, no se pierde en silencio.
+          recordProfileSwitch({
+            from_key: currentKey || cfg.strategy_mode || "custom",
+            to_key: switchEval.targetPresetKey,
+            method: "backtest",
+            applied: false,
+            blocked_reason: hierarchyDecision.reason,
+            scores: {
+              backtest: this.lastProfileRanking
+                ? {
+                    candidate: this.lastProfileRanking.winner_key,
+                    pnl_per_round:
+                      this.lastProfileRanking.rows.find((r) => r.key === this.lastProfileRanking!.winner_key)?.pnl_per_round ?? null,
+                    rank: null,
+                  }
+                : null,
+              rules: {
+                candidate: autoDecision.recommended_key,
+                score: autoDecision.top_candidates?.[0]?.score ?? null,
+                confidence: autoDecision.confidence,
+              },
+              gemini: this.lastGeminiRecommendation
+                ? {
+                    candidate: this.lastGeminiRecommendation.recommended_preset,
+                    confidence: this.lastGeminiRecommendation.confidence,
+                    calibrated: false,
+                  }
+                : null,
+            },
+            trailing: {
+              outgoing: trailingStatsFromRow(this.lastProfileRanking?.rows.find((r) => r.key === currentKey)),
+              incoming: trailingStatsFromRow(this.lastProfileRanking?.rows.find((r) => r.key === switchEval.targetPresetKey)),
+            },
+            veto: hierarchyDecision.veto,
+            hysteresis: {
+              elapsed_since_last_switch_ms: Date.now() - this.lastAutoProfileSwitchTs,
+              min_time_ms: 4 * 3600_000,
+              margin_pct: hierarchyDecision.margin_pct,
+            },
+            reason_es: hierarchyDecision.reason,
+            reason_en: hierarchyDecision.reason,
+          });
+        }
+      }
+      if (switchEval.shouldSwitch && hierarchyAllows) {
         const patch = extractAdaptivePresetPatch(switchEval.targetPresetKey);
         if (Object.keys(patch).length > 0) {
           if (!this.isAdminDemoShadow) saveConfig(patch, this.userId);
@@ -5210,6 +5451,65 @@ export class TradingBot {
             reason_en: autoDecision.reason_en,
             confidence: autoDecision.confidence,
             score_lead: Number(autoDecision.score_lead ?? 0),
+            method:
+              hierarchyDecision?.method === "backtest"
+                ? "backtest"
+                : hierarchyDecision?.method === "emergency_rules"
+                ? "emergency_rules"
+                : "rules",
+            veto_reason: hierarchyDecision?.veto?.reason ?? null,
+            margin_pct: hierarchyDecision?.margin_pct ?? null,
+            backtest_candidate: this.lastProfileRanking?.winner_key ?? null,
+            rules_candidate: autoDecision.recommended_key,
+            gemini_candidate: this.lastGeminiRecommendation?.recommended_preset ?? null,
+          });
+          // Registro estructurado (tarea 11): método, puntajes de los tres
+          // métodos, trailing del saliente y del entrante, veto.
+          recordProfileSwitch({
+            from_key: currentKey || cfg.strategy_mode || "custom",
+            to_key: switchEval.targetPresetKey,
+            method:
+              hierarchyDecision?.method === "backtest"
+                ? "backtest"
+                : hierarchyDecision?.method === "emergency_rules"
+                ? "emergency_rules"
+                : "rules",
+            applied: true,
+            blocked_reason: null,
+            scores: {
+              backtest: this.lastProfileRanking
+                ? {
+                    candidate: this.lastProfileRanking.winner_key,
+                    pnl_per_round:
+                      this.lastProfileRanking.rows.find((r) => r.key === this.lastProfileRanking!.winner_key)?.pnl_per_round ?? null,
+                    rank: null,
+                  }
+                : null,
+              rules: {
+                candidate: autoDecision.recommended_key,
+                score: autoDecision.top_candidates?.[0]?.score ?? null,
+                confidence: autoDecision.confidence,
+              },
+              gemini: this.lastGeminiRecommendation
+                ? {
+                    candidate: this.lastGeminiRecommendation.recommended_preset,
+                    confidence: this.lastGeminiRecommendation.confidence,
+                    calibrated: false,
+                  }
+                : null,
+            },
+            trailing: {
+              outgoing: trailingStatsFromRow(this.lastProfileRanking?.rows.find((r) => r.key === currentKey)),
+              incoming: trailingStatsFromRow(this.lastProfileRanking?.rows.find((r) => r.key === switchEval.targetPresetKey)),
+            },
+            veto: hierarchyDecision?.veto ?? null,
+            hysteresis: {
+              elapsed_since_last_switch_ms: Date.now() - this.lastAutoProfileSwitchTs,
+              min_time_ms: 4 * 3600_000,
+              margin_pct: hierarchyDecision?.margin_pct ?? null,
+            },
+            reason_es: hierarchyDecision?.reason || autoDecision.reason_es,
+            reason_en: hierarchyDecision?.reason || autoDecision.reason_en,
           });
           logEvent(
             "INFO",
@@ -5529,7 +5829,7 @@ export class TradingBot {
         this.captureMlSnapshotFromAnalysis(
           sCode,
           tk,
-          String(mkt?.close_time || "") || null,
+          String(mkt?.close_time || mkt?.expiration_time || "") || null,
           tPriceCand,
           yAboveCand,
           mLeft,
@@ -5595,6 +5895,12 @@ export class TradingBot {
         if (a.status !== b.status) return a.status === "open" ? -1 : 1;
         return b.best_edge_cents - a.best_edge_cents;
       });
+    }
+    // ML late sampler (fire-and-forget): refreshes late snapshots every 5 s
+    // in the final 90 s of each round using the cached analyses above. The
+    // full scan above is too slow to revisit every series inside that window.
+    if (multiScanEnabled) {
+      this.sampleMlLateSnapshots(client, cfg, enabledSeriesList).catch(() => {});
     }
     // Idea #2: BTC -> Altcoins Lead-Lag Filter & Impulse Sniper
     const btcLeadEnabled = Number(cfg.btc_lead_lag_enabled ?? 1) !== 0;

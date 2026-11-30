@@ -67,6 +67,11 @@ export interface AiStrategyRecommendation {
   model: string;
   recommended_preset: string;
   preset_label: string;
+  /**
+   * Puntaje 50–95 declarado por el modelo. NO es una probabilidad calibrada
+   * (tarea 8c): la UI debe mostrarlo como "puntaje sin calibrar" hasta que
+   * haya tasa de acierto medida con n >= 20 (ver geminiCalibration.ts).
+   */
   confidence: number;
   market_regime_note: string;
   reasoning: string;
@@ -77,6 +82,20 @@ export interface AiStrategyRecommendation {
     maker_entry?: number;
   };
   generated_at: string;
+  /**
+   * Parte 1, tarea 8a: números exactos del backtest que Gemini citó para
+   * justificar su recomendación (perfil, trades, WR, PF, PnL). Si Gemini
+   * no cita números, la recomendación llega con la lista vacía y la UI lo
+   * muestra como "sin números citados".
+   */
+  numbers_used: string[];
+  /** Ventana y tamaño del backtest que alimentó el prompt (o null si no hubo). */
+  backtest_window: {
+    hours: number;
+    usd_per_trade: number;
+    window_start: string | null;
+    window_end: string | null;
+  } | null;
 }
 
 const aiCache = new Map<string, { ts: number; prediction: AiPrediction }>();
@@ -1127,10 +1146,26 @@ export async function runGeminiStrategyAdvisor(params: {
     profit_factor: number;
     net_pnl: number;
     max_drawdown: number;
+    /** Estado del ranking (tarea 2): ranked | insufficient_data | no_data. */
+    status?: string;
+    /** Clave canónica si es duplicado empírico (tarea 10). */
+    duplicate_of?: string | null;
+    /** PnL neto por ronda (tarea 1). */
+    pnl_per_round?: number;
+    /** Intervalo de confianza Wilson 95% del win rate. */
+    win_rate_ci_low?: number;
+    win_rate_ci_high?: number;
   }>;
+  /** Ventana y tamaño del backtest que generó las filas (tarea 8a). */
+  backtest_window?: {
+    hours: number;
+    usd_per_trade: number;
+    window_start: string | null;
+    window_end: string | null;
+  };
   invoker?: GeminiModelInvoker;
 }): Promise<AiStrategyRecommendation> {
-  const advKey = `${params.series_ticker}::${params.regime}::${params.spread_cents}::${params.backtest_rows?.length ?? 0}`;
+  const advKey = `${params.series_ticker}::${params.regime}::${params.spread_cents}::${params.backtest_rows?.length ?? 0}::${params.backtest_window?.hours ?? 0}h::$${params.backtest_window?.usd_per_trade ?? 0}`;
   if (!params.invoker) {
     const cachedAdv = advisorCache.get(advKey);
     if (cachedAdv && Date.now() - cachedAdv.ts < 90_000) {
@@ -1156,22 +1191,43 @@ export async function runGeminiStrategyAdvisor(params: {
     })
     .join("\n");
 
+  const btWindow = params.backtest_window ?? null;
   const btSummary = (params.backtest_rows || [])
     .filter((r) => allowedKeySet.has(r.key))
-    .slice(0, 10)
-    .map(
-      (r) =>
-        `- ${r.key} (${r.label}): trades=${r.trades}, WR=${r.win_rate}%, PF=${r.profit_factor}, PnL=${r.net_pnl >= 0 ? "+" : ""}$${r.net_pnl.toFixed(2)}, DD=$${r.max_drawdown.toFixed(2)}`
-    )
+    .slice(0, 12)
+    .map((r) => {
+      // Tarea 8a: el prompt lleva el ranking COMPLETO con trades, win rate
+      // (+IC Wilson), PF, Max DD, PnL por ronda y estado de muestra, para
+      // que Gemini se base en los mismos datos que el ranking.
+      const ci =
+        r.win_rate_ci_low !== undefined && r.win_rate_ci_high !== undefined
+          ? ` IC95 ${r.win_rate_ci_low}–${r.win_rate_ci_high}%`
+          : "";
+      const ppr = r.pnl_per_round !== undefined ? `, PnL/ronda=$${r.pnl_per_round.toFixed(4)}` : "";
+      const status =
+        r.status === "no_data"
+          ? " [SIN DATOS: 0 trades — NO rankeable]"
+          : r.status === "insufficient_data"
+          ? ` [DATOS INSUFICIENTES: ${r.trades} trades < 30 — NO rankeable]`
+          : "";
+      const dup = r.duplicate_of ? ` [mismo comportamiento que ${r.duplicate_of}]` : "";
+      return `- ${r.key} (${r.label}): trades=${r.trades}, WR=${r.win_rate}%${ci}, PF=${r.profit_factor}, PnL=${r.net_pnl >= 0 ? "+" : ""}$${r.net_pnl.toFixed(2)}${ppr}, DD=$${r.max_drawdown.toFixed(2)}${status}${dup}`;
+    })
     .join("\n");
+  const btHeader = btWindow
+    ? `\nRESULTADOS BACKTEST ${btWindow.hours}H (${btWindow.window_start || "?"} → ${btWindow.window_end || "?"}; tamaño $${btWindow.usd_per_trade}/orden; métrica: PnL neto por ronda):\n${btSummary}`
+    : btSummary
+    ? `\nRESULTADOS BACKTEST RECIENTE (ventana sin registrar — pide un backtest de 7 días antes de fiarte del ranking):\n${btSummary}`
+    : "";
 
   const prompt = [
     `Eres un gestor cuantitativo seleccionando el mejor perfil de bot automático para Kalshi 15m (${params.series_ticker} · ${params.asset}).`,
     `CONDICIONES ACTUALES EN VIVO:`,
     `- Régimen: ${params.regime} | Macro 60m: ${params.macro_60m_label} (${params.macro_60m_score}%)`,
     `- ATR 1m: ${params.atr_pct.toFixed(3)}% | RSI(14): ${params.rsi.toFixed(1)} | Spread actual: ${params.spread_cents}c`,
-    btSummary ? `\nRESULTADOS BACKTEST 24H RECIENTE:\n${btSummary}` : "",
+    btHeader,
     `\nPERFILES APROBADOS DISPONIBLES (elige EXACTAMENTE una clave de esta lista; NUNCA recomiendes caza_latigazos ni maker):\n${presetCatalog}`,
+    `\nREGLAS: (1) Basa tu recomendación en los números del backtest de arriba, no solo en el régimen. (2) Si ningún perfil llega a 30 trades, responde DATOS INSUFICIENTES y no corones ganador. (3) En "numbers_used" cita los números exactos que usaste (perfil, trades, WR, PF, PnL). (4) Tu recomendación es ASESORÍA: no cambia el perfil por sí sola.`,
     `\nDevuelve el mejor perfil aprobado para maximizar expectativa neta con drawdown controlado y explica brevemente en español.`,
   ]
     .filter(Boolean)
@@ -1189,15 +1245,20 @@ export async function runGeminiStrategyAdvisor(params: {
             enum: availableKeys,
             description: "One exact approved preset key from the catalog",
           },
-          confidence: { type: Type.NUMBER, description: "Confidence 50-95" },
+          confidence: { type: Type.NUMBER, description: "Confidence 50-95 (puntaje declarado, NO probabilidad calibrada)" },
           market_regime_note: { type: Type.STRING, description: "Short regime summary under 80 chars" },
           reasoning: { type: Type.STRING, description: "Concise rationale in Spanish under 240 chars" },
+          numbers_used: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: "Exact backtest numbers cited for this pick, e.g. 'micro: trades=60, WR=65%, PF=1.4, PnL=+$12.00'. Empty only if no backtest rows were provided.",
+          },
           suggested_min_edge_cents: { type: Type.NUMBER },
           suggested_tp_cents: { type: Type.NUMBER },
           suggested_sl_cents: { type: Type.NUMBER },
           suggested_maker_entry: { type: Type.NUMBER },
         },
-        required: ["recommended_preset", "confidence", "market_regime_note", "reasoning"],
+        required: ["recommended_preset", "confidence", "market_regime_note", "reasoning", "numbers_used"],
       },
       params.invoker ? { invoker: params.invoker } : {}
     );
@@ -1211,6 +1272,16 @@ export async function runGeminiStrategyAdvisor(params: {
     const rawKey = String(parsed.recommended_preset || "ai_hibrido").trim();
     const chosenKey = allowedKeySet.has(rawKey) ? rawKey : "ai_hibrido";
     const presetObj = PRESETS_CFG[chosenKey];
+    // Tarea 8a: solo se aceptan números citados que correspondan a filas
+    // reales del backtest enviado (perfil presente en las filas); el resto
+    // se descarta para que Gemini no invente cifras.
+    const rowKeys = new Set((params.backtest_rows || []).map((r) => r.key));
+    const numbersUsed = Array.isArray(parsed.numbers_used)
+      ? parsed.numbers_used
+          .map((s: unknown) => String(s || "").slice(0, 200))
+          .filter((s: string) => s.length > 0 && [...rowKeys].some((k) => s.includes(k)))
+          .slice(0, 5)
+      : [];
 
     const recommendation: AiStrategyRecommendation = {
       ok: true,
@@ -1233,6 +1304,8 @@ export async function runGeminiStrategyAdvisor(params: {
         maker_entry: Number(parsed.suggested_maker_entry) === 1 ? 1 : Number(presetObj.maker_entry || 0),
       },
       generated_at: new Date().toISOString(),
+      numbers_used: numbersUsed,
+      backtest_window: btWindow,
     };
 
     if (!params.invoker) {

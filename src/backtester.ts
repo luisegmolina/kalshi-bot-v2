@@ -18,6 +18,13 @@ import {
 import { computeAllProbModels } from "./probModels.js";
 import { PRESETS_CFG, calcExitProtectionLevels } from "./presets.js";
 import { extractAdaptivePresetPatch, getActiveProfileRiskMult } from "./autoProfileSelector.js";
+import {
+  rankProfiles,
+  assessSizeStability,
+  STABILITY_SIZES_USD,
+  type ProfileRanking,
+  type SizeStabilityAssessment,
+} from "./profileRanking.js";
 import { computeDynamicPositionSize, HARD_MAX_CONTRACTS_PER_ORDER, HARD_MAX_ORDER_USD, type SizingMode } from "./positionSizing.js";
 
 export { PRESETS_CFG };
@@ -31,6 +38,9 @@ const BINANCE_ENDPOINTS = [
 interface HistCandle extends Candle {
   ts: number;
 }
+
+/** Vela 1m con timestamp (tipo público para walk-forward y tests). */
+export type HistCandleLike = HistCandle;
 
 function makerFeeUsd(priceCents: number, contracts: number): number {
   const p = Math.max(1, Math.min(99, Math.trunc(priceCents))) / 100;
@@ -67,12 +77,24 @@ async function fetchJson(url: string, timeoutMs = 8000, init?: RequestInit): Pro
   }
 }
 
-export async function fetchHistory1m(seriesTicker: string, hours = 24): Promise<[string, HistCandle[]]> {
-  const hrs = Math.max(4, Math.min(48, Math.trunc(hours || 24)));
+export async function fetchHistory1m(
+  seriesTicker: string,
+  hours = 24,
+  opts: { endMs?: number } = {}
+): Promise<[string, HistCandle[]]> {
+  // Parte 1, tarea 3: ventana hasta 14 días (336h) para walk-forward con
+  // varios folds; el ranking por defecto usa 7 días (168h). La paginación
+  // de Coinbase ya pedía en tramos de 295 velas, así que 10.080 velas
+  // (7 días) son ~35 peticiones, no un cambio de protocolo.
+  const hrs = Math.max(4, Math.min(336, Math.trunc(hours || 24)));
   const info = getKalshi15mSeriesInfo(seriesTicker);
   const { asset, binanceSym, coinbasePair, krakenPair, hyperliquidCoin, yahooSym } = info;
   const totalMins = (hrs + 2) * 60;
-  const endMs = Math.floor(Date.now() / 60_000) * 60_000;
+  // Parte 1, tarea 5 (reproducibilidad): la ventana se CONGELA al iniciar
+  // la corrida. `endMs` permite fijar el borde derecho; por defecto es el
+  // minuto actual. Las consultas usan end=endMs, así que la vela en
+  // formación (ts >= endMs) queda excluida; abajo se descarta por seguridad.
+  const endMs = opts.endMs ?? Math.floor(Date.now() / 60_000) * 60_000;
   const startLimitMs = endMs - totalMins * 60_000;
   const byTs = new Map<number, HistCandle>();
 
@@ -218,6 +240,9 @@ export async function fetchHistory1m(seriesTicker: string, hours = 24): Promise<
 
   const candles = Array.from(byTs.keys())
     .sort((a, b) => a - b)
+    // Ventana congelada: fuera la vela en formación (ts >= endMs) y fuera
+    // de rango; lo que queda es el snapshot exacto de esta corrida.
+    .filter((k) => k < endMs / 1000 && k >= startLimitMs / 1000)
     .map((k) => byTs.get(k)!);
   if (candles.length < 120) {
     throw new Error(`Datos históricos insuficientes para ${asset} (${candles.length} velas).`);
@@ -543,7 +568,39 @@ function evaluateSignalSync(
   return [decision, ct, tpEff, slEff];
 }
 
-export function simulatePreset(candles: HistCandle[], cfg: Partial<BotConfig>, fixedContracts = 1, startBalance = 100.0) {
+export interface SimulatedTradeTrace {
+  entry_ts: number;
+  side: "yes" | "no";
+  entry_cents: number;
+  contracts: number;
+  exit: string;
+  exit_cents: number;
+  net_pnl: number;
+}
+
+export interface SimulatePresetResult {
+  blocks: number;
+  trades: number;
+  wins: number;
+  losses: number;
+  win_rate: number;
+  net_pnl: number;
+  fees_usd: number;
+  profit_factor: number;
+  max_drawdown: number;
+  avg_entry: number;
+  exits: Record<string, number>;
+  /** Traza por trade, solo cuando opts.trace=true (tarea 4). */
+  trades_detail?: SimulatedTradeTrace[];
+}
+
+export function simulatePreset(
+  candles: HistCandle[],
+  cfg: Partial<BotConfig>,
+  fixedContracts = 1,
+  startBalance = 100.0,
+  opts: { trace?: boolean } = {}
+): SimulatePresetResult {
   const simCfg: Partial<BotConfig> = { ...cfg };
   if (fixedContracts && fixedContracts > 0) {
     simCfg.sizing_mode = "contracts";
@@ -574,6 +631,8 @@ export function simulatePreset(candles: HistCandle[], cfg: Partial<BotConfig>, f
   };
 
   let balance = startBalance;
+  // Traza por trade (tarea 4): solo se rellena cuando opts.trace=true.
+  const tradeTrace: SimulatedTradeTrace[] = [];
   let peakPnl = 0;
   let maxDd = 0;
   let cumPnl = 0;
@@ -636,6 +695,7 @@ export function simulatePreset(candles: HistCandle[], cfg: Partial<BotConfig>, f
       tp: number;
       sl: number;
       entryFee: number;
+      entryTs: number;
       beArmed: boolean;
       trailArmed: boolean;
     } | null = null;
@@ -721,6 +781,9 @@ export function simulatePreset(candles: HistCandle[], cfg: Partial<BotConfig>, f
           }
           peakPnl = Math.max(peakPnl, cumPnl);
           maxDd = Math.max(maxDd, Number((peakPnl - cumPnl).toFixed(2)));
+          if (opts.trace) {
+            tradeTrace.push({ entry_ts: pos.entryTs, side: pos.side, entry_cents: pos.entry, contracts: pos.ct, exit: exitTag, exit_cents: exitPx, net_pnl: netPnl });
+          }
           exitCounts[exitTag]++;
           lastCloseTs = c.ts;
           pos = null;
@@ -805,7 +868,7 @@ export function simulatePreset(candles: HistCandle[], cfg: Partial<BotConfig>, f
       if (costUsd > balance * 0.95) continue;
 
       balance = Number((balance - costUsd - entryFee).toFixed(2));
-      pos = { side: dec, entry: entryPx, ct, tp: tpEff, sl: slEff, entryFee, beArmed: false, trailArmed: false };
+      pos = { side: dec, entry: entryPx, ct, tp: tpEff, sl: slEff, entryFee, entryTs: c.ts, beArmed: false, trailArmed: false };
       blockTrades++;
       dailyTradesByDay.set(dayKey, todaySeriesCnt + 1);
       tradesCount++;
@@ -832,6 +895,9 @@ export function simulatePreset(candles: HistCandle[], cfg: Partial<BotConfig>, f
       }
       peakPnl = Math.max(peakPnl, cumPnl);
       maxDd = Math.max(maxDd, Number((peakPnl - cumPnl).toFixed(2)));
+      if (opts.trace) {
+        tradeTrace.push({ entry_ts: pos.entryTs, side: pos.side, entry_cents: pos.entry, contracts: pos.ct, exit: "SETTLE", exit_cents: payoutC, net_pnl: netPnl });
+      }
       exitCounts.SETTLE++;
     }
   }
@@ -852,20 +918,62 @@ export function simulatePreset(candles: HistCandle[], cfg: Partial<BotConfig>, f
     max_drawdown: Number(maxDd.toFixed(2)),
     avg_entry: tradesCount > 0 ? Number((entrySum / tradesCount).toFixed(1)) : 0,
     exits: exitCounts,
+    ...(opts.trace ? { trades_detail: tradeTrace } : {}),
   };
 }
 
-export async function runPresetsBacktest(
+export interface PresetSimConfig {
+  key: string;
+  label: string;
+  simCfg: Partial<BotConfig>;
+  fixedContracts: number;
+  startBalance: number;
+}
+
+export interface BacktestRunOptions {
+  /** Borde derecho congelado de la ventana (ms). Por defecto, el minuto actual. */
+  endMs?: number;
+  /** Incluye la traza por trade en cada fila (tarea 4). */
+  trace?: boolean;
+}
+
+export interface BacktestRunResult {
+  ok: true;
+  asset: string;
+  series_ticker: string;
+  prob_model: string;
+  hours: number;
+  fixed_contracts: number;
+  usd_per_trade: number;
+  start_balance: number;
+  candles_count: number;
+  blocks_count: number;
+  /** Ventana congelada (tarea 5): mismos timestamps en cada reporte. */
+  window_start: string | null;
+  window_end: string | null;
+  frozen_at: string;
+  forming_candle_excluded: boolean;
+  /** Ganador SOLO si el ranking es válido; null con DATOS INSUFICIENTES. */
+  best_preset: string | null;
+  best_label: string | null;
+  best_status: string;
+  /** Ranking único (tareas 1/2/10): métrica, CI, duplicados, veredicto. */
+  ranking: ProfileRanking;
+  results: any[];
+}
+
+/**
+ * Construye las configuraciones de simulación (actual + presets) para un
+ * tamaño de orden dado. Compartido por runPresetsBacktest y walk-forward
+ * para que ambos simulen exactamente lo mismo.
+ */
+export function buildPresetSimConfigs(
   seriesTicker: string,
-  userCfg: BotConfig,
-  hours = 24,
+  userCfg: Partial<BotConfig>,
   fixedContracts = 1,
   usdPerTrade = 0,
   liveBalanceUsd: number | null = null
-) {
-  const [asset, candles] = await fetchHistory1m(seriesTicker, hours);
-  const rows: any[] = [];
-
+): { baseSimCfg: Partial<BotConfig>; simFixedContracts: number; simStartBalance: number; configs: PresetSimConfig[] } {
   // Determine simulation bankroll & capital scale:
   // - usdPerTrade === -1 => use user's real active Capital Scale & balance
   // - usdPerTrade > 0    => simulate explicit USD ticket per trade ($25 .. $25,000) with matching bankroll & daily caps
@@ -910,14 +1018,15 @@ export async function runPresetsBacktest(
     };
   }
 
-  const curRes = simulatePreset(candles, baseSimCfg, simFixedContracts, simStartBalance);
-  rows.push({
-    key: "current",
-    label: "Tu Config Actual",
-    strategy: userCfg.strategy_mode || "",
-    prob_model: userCfg.prob_model || "ensemble",
-    ...curRes,
-  });
+  const configs: PresetSimConfig[] = [
+    {
+      key: "current",
+      label: "Tu Config Actual",
+      simCfg: baseSimCfg,
+      fixedContracts: simFixedContracts,
+      startBalance: simStartBalance,
+    },
+  ];
   for (const [key, pcfg] of Object.entries(PRESETS_CFG)) {
     const modelToUse = pcfg.prob_model || userCfg.prob_model || "ensemble";
     const stratPatch = extractAdaptivePresetPatch(key);
@@ -928,17 +1037,63 @@ export async function runPresetsBacktest(
       // When user explicitly selected fixed USD ticket (e.g. $500/trade), evaluate pure ticket without Kelly zeroing
       use_kelly: usdPerTrade > 0 ? 0 : (stratPatch.use_kelly ?? baseSimCfg.use_kelly ?? 1),
     };
-    const res = simulatePreset(candles, mergedPresetSim, simFixedContracts, simStartBalance);
-    rows.push({
+    configs.push({
       key,
       label: pcfg.label,
-      strategy: pcfg.strategy_mode || "",
-      prob_model: modelToUse,
-      ...res,
+      simCfg: mergedPresetSim,
+      fixedContracts: simFixedContracts,
+      startBalance: simStartBalance,
     });
   }
+  return { baseSimCfg, simFixedContracts, simStartBalance, configs };
+}
+
+/**
+ * Corre todos los presets sobre velas YA congeladas (misma ventana para
+ * todos los tamaños y para el walk-forward: sin fuga, reproducible).
+ */
+export function runPresetsBacktestOnCandles(
+  asset: string,
+  candles: HistCandle[],
+  seriesTicker: string,
+  userCfg: Partial<BotConfig>,
+  hours = 24,
+  fixedContracts = 1,
+  usdPerTrade = 0,
+  liveBalanceUsd: number | null = null,
+  opts: BacktestRunOptions = {}
+): BacktestRunResult {
+  const frozenAtMs = opts.endMs ?? Math.floor(Date.now() / 60_000) * 60_000;
+  const { simFixedContracts, simStartBalance, configs } = buildPresetSimConfigs(
+    seriesTicker,
+    userCfg,
+    fixedContracts,
+    usdPerTrade,
+    liveBalanceUsd
+  );
+  const rows: any[] = configs.map((c) => {
+    const res = simulatePreset(candles, c.simCfg, c.fixedContracts, c.startBalance, { trace: opts.trace });
+    return {
+      key: c.key,
+      label: c.label,
+      strategy: c.simCfg.strategy_mode || "",
+      prob_model: c.simCfg.prob_model || "ensemble",
+      ...res,
+    };
+  });
+  // Orden de presentación heredado (PnL neto desc); el GANADOR lo decide el ranking.
   rows.sort((a, b) => b.net_pnl - a.net_pnl || b.profit_factor - a.profit_factor || b.win_rate - a.win_rate);
-  const best = rows.find((r) => r.key !== "current" && r.trades > 0) || rows[0] || null;
+
+  const windowStart = candles.length > 0 ? new Date(candles[0].ts * 1000).toISOString() : null;
+  const windowEnd = candles.length > 0 ? new Date(candles[candles.length - 1].ts * 1000).toISOString() : null;
+  const ranking = rankProfiles(rows, {
+    hours: Math.trunc(hours),
+    window_start: windowStart,
+    window_end: windowEnd,
+    frozen_at: new Date(frozenAtMs).toISOString(),
+    usd_per_trade: usdPerTrade,
+    series_ticker: seriesTicker.toUpperCase(),
+  });
 
   return {
     ok: true,
@@ -951,8 +1106,81 @@ export async function runPresetsBacktest(
     start_balance: simStartBalance,
     candles_count: candles.length,
     blocks_count: rows.length ? rows[0].blocks : 0,
-    best_preset: best ? best.key : null,
-    best_label: best ? best.label : null,
-    results: rows,
+    window_start: windowStart,
+    window_end: windowEnd,
+    frozen_at: new Date(frozenAtMs).toISOString(),
+    forming_candle_excluded: true,
+    best_preset: ranking.winner_key,
+    best_label: ranking.winner_label,
+    best_status: ranking.verdict,
+    ranking,
+    results: ranking.rows,
+  };
+}
+
+export async function runPresetsBacktest(
+  seriesTicker: string,
+  userCfg: BotConfig,
+  hours = 24,
+  fixedContracts = 1,
+  usdPerTrade = 0,
+  liveBalanceUsd: number | null = null,
+  opts: BacktestRunOptions = {}
+): Promise<BacktestRunResult> {
+  const frozenAtMs = opts.endMs ?? Math.floor(Date.now() / 60_000) * 60_000;
+  const [asset, candles] = await fetchHistory1m(seriesTicker, hours, { endMs: frozenAtMs });
+  return runPresetsBacktestOnCandles(asset, candles, seriesTicker, userCfg, hours, fixedContracts, usdPerTrade, liveBalanceUsd, {
+    ...opts,
+    endMs: frozenAtMs,
+  });
+}
+
+export interface StabilityRunResult {
+  ok: true;
+  asset: string;
+  series_ticker: string;
+  hours: number;
+  window_start: string | null;
+  window_end: string | null;
+  frozen_at: string;
+  /** Ranking por tamaño de orden, todos sobre la MISMA ventana congelada. */
+  by_size: Record<string, BacktestRunResult>;
+  stability: SizeStabilityAssessment;
+}
+
+/**
+ * Estabilidad ante el tamaño (tarea 4): mismo ranking a $25, $50 y $100
+ * sobre las mismas velas congeladas. Si el ganador cambia, el veredicto es
+ * "SIN GANADOR ESTABLE" y no se corona a nadie.
+ */
+export async function runPresetsBacktestWithStability(
+  seriesTicker: string,
+  userCfg: BotConfig,
+  hours = 168,
+  liveBalanceUsd: number | null = null,
+  opts: BacktestRunOptions = {}
+): Promise<StabilityRunResult> {
+  const frozenAtMs = opts.endMs ?? Math.floor(Date.now() / 60_000) * 60_000;
+  const [asset, candles] = await fetchHistory1m(seriesTicker, hours, { endMs: frozenAtMs });
+  const bySize: Record<string, BacktestRunResult> = {};
+  const rankingsBySize: Record<string, ProfileRanking> = {};
+  for (const usd of STABILITY_SIZES_USD) {
+    const run = runPresetsBacktestOnCandles(asset, candles, seriesTicker, userCfg, hours, 0, usd, liveBalanceUsd, {
+      ...opts,
+      endMs: frozenAtMs,
+    });
+    bySize[`$${usd}`] = run;
+    rankingsBySize[`$${usd}`] = run.ranking;
+  }
+  return {
+    ok: true,
+    asset,
+    series_ticker: seriesTicker.toUpperCase(),
+    hours: Math.trunc(hours),
+    window_start: bySize["$25"].window_start,
+    window_end: bySize["$25"].window_end,
+    frozen_at: new Date(frozenAtMs).toISOString(),
+    by_size: bySize,
+    stability: assessSizeStability(rankingsBySize),
   };
 }

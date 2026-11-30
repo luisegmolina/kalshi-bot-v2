@@ -99,6 +99,10 @@ export function validateMlQuotes(quotes: MlQuoteSnapshot): MlQuoteValidation {
   ] as const) {
     if (bid === null || ask === null) {
       reasons.push(`${side}_quote_missing`);
+      // Per-field cause: the side token alone cannot tell which leg of the
+      // book was empty (one-sided Kalshi books usually lack exactly one leg).
+      if (bid === null) reasons.push(`${side}_bid_missing`);
+      if (ask === null) reasons.push(`${side}_ask_missing`);
     } else if (bid < 1 || ask > 99 || bid >= ask) {
       reasons.push(`${side}_quote_crossed_or_out_of_range`);
     }
@@ -134,6 +138,238 @@ export function validateMlQuotes(quotes: MlQuoteSnapshot): MlQuoteValidation {
   };
 }
 
+export type MlQuoteSource = "orderbook" | "analysis" | "mixed" | "complement";
+
+/**
+ * Names the exact quote legs that are missing, for the per-cause invalid-price log.
+ * Returns e.g. ["yes_ask", "no_bid"] or [] when the four legs are present.
+ */
+export function diagnoseMlQuoteGaps(quotes: MlQuoteSnapshot): string[] {
+  const gaps: string[] = [];
+  for (const field of ["yes_bid", "yes_ask", "no_bid", "no_ask"] as const) {
+    const value = quotes[field];
+    if (value === null || value === undefined || !Number.isFinite(value)) gaps.push(field);
+  }
+  return gaps;
+}
+
+/**
+ * Merges the two quote sources a snapshot can carry — the live orderbook (the
+ * freshest executable prices) and the analysis passthrough (which already fell
+ * back to the market object's yes/no bid/ask fields) — and, as a last resort,
+ * derives the missing legs from the Kalshi binary identity
+ * `yes_ask = 100 - no_bid` / `no_ask = 100 - yes_bid` (and symmetrically
+ * `yes_bid = 100 - no_ask` / `no_bid = 100 - yes_ask`). The identity is not
+ * invented data: Kalshi's own book builders (`parseOrderbookSummary`,
+ * `summarizeBookState`) derive asks exactly this way, because a YES ask IS the
+ * complement of the best resting NO bid. A snapshot is still invalid when the
+ * book is empty on both sides or crossed — validation is unchanged.
+ *
+ * quote_source records which path produced the quotes:
+ * - "orderbook": all four legs came from the live book.
+ * - "analysis": all four legs came from the analysis passthrough.
+ * - "mixed": legs came from both sources, no derivation needed.
+ * - "complement": at least one leg was derived from the opposite side.
+ */
+export function resolveMlSnapshotQuotes(
+  analysis: { yes_bid?: unknown; yes_ask?: unknown; no_bid?: unknown; no_ask?: unknown } | null | undefined,
+  orderbook: { yes_bid?: unknown; yes_ask?: unknown; no_bid?: unknown; no_ask?: unknown } | null | undefined
+): { quotes: MlQuoteSnapshot; quote_source: MlQuoteSource } {
+  const asCents = (value: unknown): number | null => {
+    if (value === null || value === undefined || value === "") return null;
+    const n = typeof value === "number" ? value : Number(value);
+    return Number.isFinite(n) ? n : null;
+  };
+  const fromOrderbook: Record<string, boolean> = {};
+  const quotes: MlQuoteSnapshot = { yes_bid: null, yes_ask: null, no_bid: null, no_ask: null };
+  for (const field of ["yes_bid", "yes_ask", "no_bid", "no_ask"] as const) {
+    const obValue = asCents((orderbook as Record<string, unknown> | null | undefined)?.[field]);
+    if (obValue !== null) {
+      quotes[field] = obValue;
+      fromOrderbook[field] = true;
+    } else {
+      quotes[field] = asCents((analysis as Record<string, unknown> | null | undefined)?.[field]);
+    }
+  }
+  const allFromOrderbook = (["yes_bid", "yes_ask", "no_bid", "no_ask"] as const).every(
+    (field) => fromOrderbook[field]
+  );
+  const allFromAnalysis = (["yes_bid", "yes_ask", "no_bid", "no_ask"] as const).every(
+    (field) => !fromOrderbook[field] && quotes[field] !== null
+  );
+  let quoteSource: MlQuoteSource = allFromOrderbook
+    ? "orderbook"
+    : allFromAnalysis
+    ? "analysis"
+    : "mixed";
+  const derive = (target: keyof MlQuoteSnapshot, source: keyof MlQuoteSnapshot): boolean => {
+    if (quotes[target] !== null || quotes[source] === null) return false;
+    const derived = 100 - Number(quotes[source]);
+    if (!Number.isFinite(derived) || derived < 1 || derived > 99) return false;
+    quotes[target] = derived;
+    return true;
+  };
+  // Evaluate every derivation (no || short-circuit: each leg is independent).
+  const derivedYesAsk = derive("yes_ask", "no_bid");
+  const derivedNoAsk = derive("no_ask", "yes_bid");
+  const derivedYesBid = derive("yes_bid", "no_ask");
+  const derivedNoBid = derive("no_bid", "yes_ask");
+  const derivedAny = derivedYesAsk || derivedNoAsk || derivedYesBid || derivedNoBid;
+  if (derivedAny) quoteSource = "complement";
+  return { quotes, quote_source: quoteSource };
+}
+
+/** Counts every invalid_reason token across records (the per-cause breakdown). */
+export function summarizeMlInvalidReasons(
+  records: ReadonlyArray<{ price_valid?: boolean; invalid_reason?: string | null }>
+): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const record of records) {
+    if (record.price_valid !== false && !record.invalid_reason) continue;
+    const reason = record.invalid_reason;
+    if (!reason) continue;
+    for (const token of reason.split(";")) {
+      const key = token.trim();
+      if (key) counts[key] = (counts[key] || 0) + 1;
+    }
+  }
+  return counts;
+}
+
+export const ML_ROUND_MS = 15 * 60_000;
+
+const KALSHI_15M_TICKER_CLOSE_RE =
+  /^KX[A-Z0-9]+15M-(\d{2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(\d{2})(\d{2})(\d{2})(?:-|$)/;
+
+const TICKER_MONTHS: Record<string, number> = {
+  JAN: 0,
+  FEB: 1,
+  MAR: 2,
+  APR: 3,
+  MAY: 4,
+  JUN: 5,
+  JUL: 6,
+  AUG: 7,
+  SEP: 8,
+  OCT: 9,
+  NOV: 10,
+  DEC: 11,
+};
+
+const easternOffsetFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/New_York",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+});
+
+/** UTC offset (ms) of America/New_York at the given UTC instant. */
+function easternOffsetMs(utcMs: number): number {
+  const parts = Object.fromEntries(
+    easternOffsetFormatter.formatToParts(new Date(utcMs)).map((part) => [part.type, part.value])
+  );
+  const wallAsUtc = Date.UTC(
+    Number(parts.year),
+    Number(parts.month) - 1,
+    Number(parts.day),
+    Number(parts.hour),
+    Number(parts.minute),
+    Number(parts.second)
+  );
+  return wallAsUtc - Math.floor(utcMs / 1000) * 1000;
+}
+
+/** Converts a wall-clock time in America/New_York to UTC milliseconds. */
+function easternWallToUtcMs(year: number, month: number, day: number, hour: number, minute: number): number {
+  const targetWallAsUtc = Date.UTC(year, month, day, hour, minute);
+  // Fixed-point iteration from the target wall time (NOT from the previous
+  // guess: the NY offset is constant inside a DST period, so guessing forward
+  // from the previous guess diverges by one offset per step).
+  let guess = targetWallAsUtc - easternOffsetMs(targetWallAsUtc);
+  guess = targetWallAsUtc - easternOffsetMs(guess);
+  return guess;
+}
+
+/**
+ * Parses the close time embedded in a Kalshi 15m market ticker
+ * (e.g. "KXGOLD15M-26NOV241245-45" -> 2026-11-24 12:45 America/New_York).
+ * Kalshi publishes 15m tickers with the round's close wall time in ET.
+ * Returns null when the ticker does not carry a parseable close time.
+ */
+export function parseKalshi15mTickerCloseMs(ticker: string): number | null {
+  const match = KALSHI_15M_TICKER_CLOSE_RE.exec(String(ticker || "").trim().toUpperCase());
+  if (!match) return null;
+  const year = 2000 + Number(match[1]);
+  const month = TICKER_MONTHS[match[2]];
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  if (month === undefined || day < 1 || day > 31 || hour > 23 || minute > 59) return null;
+  const utcMs = easternWallToUtcMs(year, month, day, hour, minute);
+  return Number.isFinite(utcMs) ? utcMs : null;
+}
+
+export interface MlRoundStartResolution {
+  round_started_at: string | null;
+  round_start_unknown: boolean;
+  close_time: string | null;
+}
+
+/**
+ * Reconstructs a round's start (close - 15 min) for one snapshot, in priority order:
+ * 1. explicit close_time; 2. captured_at + seconds_left; 3. the close time embedded
+ * in the market ticker — accepted ONLY when it falls inside the round that contains
+ * captured_at (after capture, within 15 min + 2 min tolerance), so a misread of the
+ * ticker convention (start vs close, ET vs UTC) can only skip the derivation, never
+ * produce a wrong round_start.
+ * When nothing reconstructs it, the record is marked round_start_unknown=true
+ * explicitly instead of leaving round_started_at silently empty.
+ */
+export function resolveMlRoundStart(input: {
+  ticker: string;
+  captured_at: string;
+  close_time?: string | null;
+  seconds_left?: number | null;
+}): MlRoundStartResolution {
+  const capturedMs = Date.parse(String(input.captured_at || ""));
+  const explicitCloseMs = input.close_time ? Date.parse(input.close_time) : NaN;
+  let closeMs: number | null = Number.isFinite(explicitCloseMs) ? explicitCloseMs : null;
+  if (closeMs === null && Number.isFinite(capturedMs)) {
+    const rawSecondsLeft = input.seconds_left;
+    const secondsLeft =
+      rawSecondsLeft === null || rawSecondsLeft === undefined ? NaN : Number(rawSecondsLeft);
+    if (Number.isFinite(secondsLeft) && secondsLeft >= -120 && secondsLeft <= ML_ROUND_MS / 1000 + 120) {
+      closeMs = capturedMs + Math.round(secondsLeft * 1000);
+    }
+  }
+  if (closeMs === null && Number.isFinite(capturedMs)) {
+    const tickerCloseMs = parseKalshi15mTickerCloseMs(input.ticker);
+    if (
+      tickerCloseMs !== null &&
+      tickerCloseMs > capturedMs &&
+      tickerCloseMs <= capturedMs + ML_ROUND_MS + 120_000
+    ) {
+      closeMs = tickerCloseMs;
+    }
+  }
+  if (closeMs === null || !Number.isFinite(capturedMs)) {
+    return {
+      round_started_at: null,
+      round_start_unknown: true,
+      close_time: Number.isFinite(explicitCloseMs) ? new Date(explicitCloseMs).toISOString() : null,
+    };
+  }
+  return {
+    round_started_at: new Date(closeMs - ML_ROUND_MS).toISOString(),
+    round_start_unknown: false,
+    close_time: new Date(closeMs).toISOString(),
+  };
+}
+
 export interface MlQualityRecord {
   ticker: string;
   series_ticker: string;
@@ -143,6 +379,9 @@ export interface MlQualityRecord {
   seconds_left?: number | null;
   round_sequence?: number;
   round_started_at?: string | null;
+  /** True when round_start could not be reconstructed from any source (explicit, not silent). */
+  round_start_unknown?: boolean;
+  quote_source?: string | null;
   phase_bucket: string;
   features: number[];
   is_weekend?: boolean;
@@ -207,6 +446,8 @@ export interface MlQualityReport {
   };
   invalid_prices: number;
   invalid_price_pct: number;
+  /** Per-cause breakdown of invalid_reason tokens (e.g. yes_ask_missing: 120). */
+  invalid_reasons: Record<string, number>;
   pending_outcomes: number;
   pending_outcome_pct: number;
   pending_age_minutes: {
@@ -289,6 +530,7 @@ export function buildMlQualityReport(records: ReadonlyArray<MlQualityRecord>, no
   const lateSnapshotsByRound = new Map<string, number[]>();
   const rounds = new Map<string, { closed: boolean; hasLate: boolean }>();
   let invalidPrices = 0;
+  const invalidReasons: Record<string, number> = {};
   let pending = 0;
   let lateSnapshots = 0;
   let weekend = 0;
@@ -325,7 +567,9 @@ export function buildMlQualityReport(records: ReadonlyArray<MlQualityRecord>, no
     if (record.is_weekend === undefined ? calendar.is_weekend : record.is_weekend) weekend++;
     else weekday++;
     if (record.is_weekend !== undefined && record.is_weekend !== calendar.is_weekend) weekendMismatches++;
-    if (!record.round_started_at) missingRoundStart++;
+    // Explicitly-marked unknown round starts are not "missing": the collector
+    // already proved no source can reconstruct them; only silent nulls count.
+    if (!record.round_started_at && !record.round_start_unknown) missingRoundStart++;
 
     const minutesLeft = getMinutesLeft(record);
     if (minutesLeft === null) histogram.unknown++;
@@ -347,6 +591,11 @@ export function buildMlQualityReport(records: ReadonlyArray<MlQualityRecord>, no
     } else {
       invalidPrices++;
       hourCount.invalid++;
+      const reason = validateMlQuotes(record as MlQuoteSnapshot).invalid_reason || record.invalid_reason || "";
+      for (const token of reason.split(";")) {
+        const key = token.trim();
+        if (key) invalidReasons[key] = (invalidReasons[key] || 0) + 1;
+      }
     }
     if (record.outcome_yes === null) {
       pending++;
@@ -466,6 +715,7 @@ export function buildMlQualityReport(records: ReadonlyArray<MlQualityRecord>, no
     },
     invalid_prices: invalidPrices,
     invalid_price_pct: Number(invalidPricePct.toFixed(2)),
+    invalid_reasons: invalidReasons,
     pending_outcomes: pending,
     pending_outcome_pct: total ? Number(((pending / total) * 100).toFixed(2)) : 0,
     pending_age_minutes: {

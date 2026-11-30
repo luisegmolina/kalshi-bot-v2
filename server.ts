@@ -81,6 +81,7 @@ import {
   validateLocalMlModelArtifact,
 } from "./src/localMlModel.js";
 import { buildOtpAuthUri, generateTotpSecret, verifyTotpCode } from "./src/totp.js";
+import { runMlOutcomeBackfillForClient, runMlRoundStartRepair } from "./src/mlBackfill.js";
 import { botManager, calcNetClosePnlUsd, centsFromMarket, parseFillPriceCents } from "./src/botEngine.js";
 import {
   KalshiClient,
@@ -88,7 +89,30 @@ import {
   isInsufficientBalanceOrShardError,
   setKalshiTelemetryHook,
 } from "./src/kalshiClient.js";
-import { runPresetsBacktest } from "./src/backtester.js";
+import {
+  fetchHistory1m,
+  runPresetsBacktest,
+  runPresetsBacktestWithStability,
+  buildPresetSimConfigs,
+} from "./src/backtester.js";
+import { runWalkForward } from "./src/walkForward.js";
+import {
+  rememberBacktestRanking,
+  getLastBacktestRanking,
+} from "./src/profileRanking.js";
+import {
+  recordGeminiRecommendation,
+  geminiHitRate,
+  geminiConfidenceLabel,
+  getGeminiAdvisorState,
+} from "./src/geminiCalibration.js";
+import {
+  recordProfileSwitch,
+  trailingStatsFromRow,
+  getProfileSwitchLog,
+  findSwitchDisagreements,
+} from "./src/profileSwitchLog.js";
+import { setAutoSwitchMode, type AutoSwitchMode } from "./src/profileHierarchy.js";
 import {
   ACTIVE_PRESETS_CFG,
   ACTIVE_PRESET_KEYS,
@@ -399,8 +423,9 @@ app.get("/styles.css", (_req, res) => {
   res.sendFile(cssPath);
 });
 
-app.get(["/app-core.js", "/app-live.js"], (req, res) => {
-  const jsFile = req.path === "/app-core.js" ? "app-core.js" : "app-live.js";
+app.get(["/app-core.js", "/app-live.js", "/app-profile-ranking.js"], (req, res) => {
+  const jsFile =
+    req.path === "/app-core.js" ? "app-core.js" : req.path === "/app-profile-ranking.js" ? "app-profile-ranking.js" : "app-live.js";
   const jsPath = path.join(process.cwd(), "public", jsFile);
   if (!fs.existsSync(jsPath)) {
     res.status(404).type("application/javascript").send(`/* ${jsFile} not found */`);
@@ -2706,6 +2731,25 @@ app.get("/api/admin/ml/dataset/quality", (req, res) => {
   res.status(quality.checks.pass ? 200 : 422).json({ ok: quality.checks.pass, quality });
 });
 
+app.post("/api/admin/ml/dataset/backfill", async (req, res) => {
+  const admin = requireAdmin(req);
+  const cfg = getConfig(admin.id);
+  if (!hasApiKeys(cfg)) {
+    res.status(400).json({ ok: false, error: "Configura primero tus claves API de Kalshi en Ajustes." });
+    return;
+  }
+  try {
+    const client = botManager.getBot(admin.id).getClient(cfg);
+    const outcomes = await runMlOutcomeBackfillForClient(client);
+    const roundStarts = runMlRoundStartRepair();
+    const quality = getMlDatasetQualityReport();
+    recordAudit(admin.id, admin.email, "ADMIN_ML_DATASET_BACKFILL", "ml_dataset", `Backfill ML: ${outcomes.resolved} resueltos, ${roundStarts.repaired} round_start reparados`, clientIp(req));
+    res.json({ ok: true, outcomes, roundStarts, quality });
+  } catch (err: any) {
+    res.status(500).json({ ok: false, error: String(err?.message || err) });
+  }
+});
+
 app.get("/api/admin/ml/colab.ipynb", (req, res) => {
   requireAdmin(req);
   const ipynb = buildColabNotebookJson();
@@ -3231,6 +3275,7 @@ app.post("/api/presets/apply", (req, res) => {
     return;
   }
   // Strategy-only patch: NEVER overwrites user's capital scale, sizing_mode, order_size_pct/usd, max_order_usd, contracts_per_trade, or daily limits!
+  const prevKey = detectActivePresetKey(currentCfg) || currentCfg.strategy_mode || "custom";
   const patch = extractAdaptivePresetPatch(key);
   saveConfig(patch, user.id);
   COPILOT_CACHE.delete(user.id);
@@ -3242,6 +3287,35 @@ app.post("/api/presets/apply", (req, res) => {
     user.id
   );
   recordAudit(user.id, user.email, "PRESET_APPLY", key, `${preset.label} (${preset.strategy_mode} · ${preset.prob_model}, capital intacto)`, clientIp(req));
+  // Parte 1, tarea 11: cada cambio manual queda en el registro estructurado
+  // con método, puntajes y trailing del saliente/entrante (si hay ranking).
+  const ranking = b.lastProfileRanking;
+  recordProfileSwitch({
+    from_key: prevKey,
+    to_key: key,
+    method: "manual",
+    applied: true,
+    blocked_reason: null,
+    scores: {
+      backtest: ranking
+        ? { candidate: ranking.winner_key, pnl_per_round: ranking.rows.find((r) => r.key === ranking.winner_key)?.pnl_per_round ?? null, rank: null }
+        : null,
+      rules: b.lastAutoProfileDecision
+        ? { candidate: b.lastAutoProfileDecision.recommended_key, score: b.lastAutoProfileDecision.top_candidates?.[0]?.score ?? null, confidence: b.lastAutoProfileDecision.confidence }
+        : null,
+      gemini: b.lastGeminiRecommendation
+        ? { candidate: b.lastGeminiRecommendation.recommended_preset, confidence: b.lastGeminiRecommendation.confidence, calibrated: false }
+        : null,
+    },
+    trailing: {
+      outgoing: trailingStatsFromRow(ranking?.rows.find((r) => r.key === prevKey)),
+      incoming: trailingStatsFromRow(ranking?.rows.find((r) => r.key === key)),
+    },
+    veto: null,
+    hysteresis: null,
+    reason_es: `Cambio manual del operador a ${preset.label}`,
+    reason_en: `Manual operator switch to ${preset.label}`,
+  });
   res.json({ ok: true, preset_key: key, label: preset.label, config: sanitizeConfigForClient(getConfig(user.id)) });
 });
 
@@ -3590,6 +3664,35 @@ app.post("/api/presets/auto-select", async (req, res) => {
         `${recommendation.label} (${recommendation.market_condition_es} · ${recommendation.confidence}%)`,
         clientIp(req)
       );
+      // Parte 1, tarea 11: el cambio manual por reglas queda registrado con
+      // método y puntajes (Gemini solo asesora: se registra su candidato).
+      if (changed) {
+        const ranking = b.lastProfileRanking;
+        recordProfileSwitch({
+          from_key: prevKey || "custom",
+          to_key: recommendation.recommended_key,
+          method: "rules",
+          applied: true,
+          blocked_reason: null,
+          scores: {
+            backtest: ranking
+              ? { candidate: ranking.winner_key, pnl_per_round: ranking.rows.find((r) => r.key === ranking.winner_key)?.pnl_per_round ?? null, rank: null }
+              : null,
+            rules: { candidate: recommendation.recommended_key, score: recommendation.top_candidates?.[0]?.score ?? null, confidence: recommendation.confidence },
+            gemini: b.lastGeminiRecommendation
+              ? { candidate: b.lastGeminiRecommendation.recommended_preset, confidence: b.lastGeminiRecommendation.confidence, calibrated: false }
+              : null,
+          },
+          trailing: {
+            outgoing: trailingStatsFromRow(ranking?.rows.find((r) => r.key === prevKey)),
+            incoming: trailingStatsFromRow(ranking?.rows.find((r) => r.key === recommendation.recommended_key)),
+          },
+          veto: null,
+          hysteresis: null,
+          reason_es: `Aplicación manual de la recomendación de reglas: ${recommendation.label} (${recommendation.market_condition_es})`,
+          reason_en: `Manual apply of rules recommendation: ${recommendation.label}`,
+        });
+      }
     }
   }
 
@@ -3813,6 +3916,12 @@ app.get("/api/live", async (req, res) => {
     ),
     scale_out_50_enabled: Number(cfg.scale_out_50_enabled ?? 1) ? 1 : 0,
     auto_select_profile: Number(cfg.auto_select_profile || 0),
+    // Parte 1, tarea 6/8e/11: modo de jerarquía + última asesoría Gemini +
+    // discrepancias entre métodos para la vista de auditoría.
+    auto_switch_mode: b.getAutoSwitchMode(),
+    gemini_advisor_last: getGeminiAdvisorState().last,
+    gemini_hit_rate: geminiHitRate(),
+    switch_disagreements: findSwitchDisagreements(5),
     admin_adaptive_mode: user.role === "admin" ? Number(cfg.admin_adaptive_mode || 0) : 0,
     admin_strategy_override: String(cfg.admin_strategy_override || ""),
     admin_demo_worker: user.role === "admin" ? botManager.getAdminDemoShadowStatus(uid) : null,
@@ -7224,7 +7333,25 @@ app.post("/api/ai/optimize-profile", async (req, res) => {
   const user = getCurrentUser(req);
   try {
     const { ctx, marketSource } = await buildLiveAiContext(user.id);
-    const backtestRows = Array.isArray(req.body?.backtest_rows) ? req.body.backtest_rows : undefined;
+    // Parte 1, tarea 8a: el asesor SIEMPRE recibe los números del backtest.
+    // Si el panel no los envió (el usuario no corrió un backtest antes), se
+    // usan las filas del último ranking cacheado (misma fuente que el
+    // ranking); si tampoco hay, Gemini decide solo con el régimen y el
+    // prompt lo advierte. Antes, la llamada automática no pasaba las filas.
+    let backtestRows = Array.isArray(req.body?.backtest_rows) ? req.body.backtest_rows : undefined;
+    let backtestWindow = undefined as
+      | { hours: number; usd_per_trade: number; window_start: string | null; window_end: string | null }
+      | undefined;
+    const cachedRanking = getLastBacktestRanking();
+    if ((!backtestRows || backtestRows.length === 0) && cachedRanking) {
+      backtestRows = cachedRanking.ranking.rows;
+      backtestWindow = {
+        hours: cachedRanking.ranking.window.hours,
+        usd_per_trade: cachedRanking.ranking.window.usd_per_trade,
+        window_start: cachedRanking.ranking.window.window_start,
+        window_end: cachedRanking.ranking.window.window_end,
+      };
+    }
     const recommendation = await runGeminiStrategyAdvisor({
       series_ticker: ctx.series_ticker,
       asset: ctx.asset,
@@ -7235,11 +7362,43 @@ app.post("/api/ai/optimize-profile", async (req, res) => {
       macro_60m_label: ctx.macro_60m_label,
       macro_60m_score: ctx.macro_60m_score,
       backtest_rows: backtestRows,
+      backtest_window: backtestWindow,
     });
+    // Parte 1, tareas 8b/8e/11: la recomendación queda REGISTRADA (con sus
+    // números citados) en la única fuente que leen las dos pantallas de
+    // Gemini; cada CAMBIO de recomendación queda en el audit log.
+    const geminiRecord = recordGeminiRecommendation({
+      recommended_preset: recommendation.recommended_preset,
+      preset_label: recommendation.preset_label,
+      confidence: recommendation.confidence,
+      market_regime_note: recommendation.market_regime_note,
+      reasoning: recommendation.reasoning,
+      numbers_used: recommendation.numbers_used || [],
+      backtest_window: recommendation.backtest_window,
+    });
+    if (geminiRecord.changed) {
+      recordAudit(
+        user.id,
+        user.email,
+        "GEMINI_ADVISOR_CHANGE",
+        recommendation.recommended_preset,
+        `Gemini cambió de recomendación: ${geminiRecord.previous_preset} → ${recommendation.recommended_preset} (confianza ${recommendation.confidence}, puntaje sin calibrar)`,
+        clientIp(req)
+      );
+    }
+    const botInst = botManager.getBot(user.id);
+    botInst.setGeminiRecommendation(recommendation);
+    const hitRate = geminiHitRate();
     res.json({
       ok: true,
       market_source: marketSource,
       recommendation,
+      // Tarea 8c: la confianza es un puntaje sin calibrar hasta n>=20 medidos.
+      confidence_label: geminiConfidenceLabel(recommendation.confidence, hitRate.evaluated).text,
+      confidence_calibrated: hitRate.measured,
+      gemini_hit_rate: hitRate,
+      gemini_changed_recommendation: geminiRecord.changed,
+      gemini_previous_preset: geminiRecord.previous_preset,
       context: serializeAiContext(ctx),
     });
   } catch (e: any) {
@@ -7666,7 +7825,9 @@ app.post("/api/backtest", async (req, res) => {
     res.status(400).json({ ok: false, error: "Serie 15m inválida." });
     return;
   }
-  const hoursParsed = parseStrictInt(req.body?.hours ?? 24, { min: 4, max: 48, label: "Horas de backtest" });
+  // Parte 1, tarea 3: ventana hasta 7 días (168h) — el ranking por defecto
+  // usa 168h; 24h queda como vista rápida (el ranking la marca insuficiente).
+  const hoursParsed = parseStrictInt(req.body?.hours ?? 168, { min: 4, max: 168, label: "Horas de backtest" });
   if (!hoursParsed.ok) {
     res.status(400).json({ ok: false, error: hoursParsed.error });
     return;
@@ -7700,13 +7861,141 @@ app.post("/api/backtest", async (req, res) => {
     return;
   }
   const fixedCt = ctParsed.value;
+  // Parte 1, tarea 5: la ventana se puede congelar pasando end_ms (borde
+  // derecho en ms); si no se pasa, se congela en el minuto actual.
+  const endMsRaw = req.body?.end_ms !== undefined && req.body?.end_ms !== null ? Number(req.body.end_ms) : NaN;
+  const endMs = Number.isFinite(endMsRaw) && endMsRaw > 0 ? Math.floor(endMsRaw / 60_000) * 60_000 : undefined;
+  const checkStability = req.body?.check_stability === true || String(req.body?.check_stability || "") === "1";
   try {
     const liveBal = botManager.getBot(user.id).lastBalance;
-    const result = await runPresetsBacktest(series, cfg, hours, fixedCt, usdPerTrade, liveBal);
+    if (checkStability) {
+      // Parte 1, tarea 4: mismo ranking a $25/$50/$100 sobre las mismas
+      // velas congeladas; si el ganador cambia: "SIN GANADOR ESTABLE".
+      const stabilityResult = await runPresetsBacktestWithStability(series, cfg, hours, liveBal, { endMs });
+      const botInst = botManager.getBot(user.id);
+      botInst.setProfileRanking(stabilityResult.by_size["$25"].ranking);
+      rememberBacktestRanking(stabilityResult.by_size["$25"].ranking, stabilityResult.stability);
+      res.json({ ...stabilityResult, usd_per_trade: usdPerTrade });
+      return;
+    }
+    const result = await runPresetsBacktest(series, cfg, hours, fixedCt, usdPerTrade, liveBal, { endMs });
+    // El ranking queda cacheado: el asesor Gemini y el auto-switch leen de
+    // esta misma fuente (tareas 1 y 6), no de otra corrida distinta.
+    const botInst = botManager.getBot(user.id);
+    botInst.setProfileRanking(result.ranking);
+    rememberBacktestRanking(result.ranking, null);
     res.json(result);
   } catch (e: any) {
     res.status(400).json({ ok: false, error: e?.message || String(e) });
   }
+});
+
+// Parte 1, tarea 9: validación fuera de muestra (walk-forward). Elige el
+// perfil con los días 1–6 y lo prueba en el día 7, avanzando un día cada
+// vez. Solo simulación: no toca el bot en vivo.
+app.post("/api/walk-forward", async (req, res) => {
+  const user = getCurrentUser(req);
+  const cfg = getConfig(user.id);
+  const series = String(req.body?.series_ticker || cfg.series_ticker || "KXBTC15M").trim().toUpperCase();
+  if (!VALID_15M_SERIES_SET.has(series)) {
+    res.status(400).json({ ok: false, error: "Serie 15m inválida." });
+    return;
+  }
+  const hoursParsed = parseStrictInt(req.body?.hours ?? 168, { min: 96, max: 336, label: "Horas de walk-forward" });
+  if (!hoursParsed.ok) {
+    res.status(400).json({ ok: false, error: hoursParsed.error });
+    return;
+  }
+  const hours = hoursParsed.value;
+  const usdParsed = parseStrictFloat(req.body?.usd_per_trade ?? 25, {
+    min: 1,
+    max: HARD_MAX_ORDER_USD,
+    decimals: 2,
+    label: "Monto USD por trato",
+  });
+  if (!usdParsed.ok) {
+    res.status(400).json({ ok: false, error: usdParsed.error });
+    return;
+  }
+  try {
+    const liveBal = botManager.getBot(user.id).lastBalance;
+    const endMs = Math.floor(Date.now() / 60_000) * 60_000;
+    const [asset, candles] = await fetchHistory1m(series, hours, { endMs });
+    const { configs } = buildPresetSimConfigs(series, cfg, 0, usdParsed.value, liveBal);
+    const activeKey = detectActivePresetKey(cfg) || "conservador";
+    const result = runWalkForward(candles, configs, {
+      seriesTicker: series,
+      hours,
+      usdPerTrade: usdParsed.value,
+      activeKey,
+      trainDays: 6,
+      testDays: 1,
+    });
+    res.json({
+      ok: true,
+      asset,
+      series_ticker: series,
+      hours,
+      usd_per_trade: usdParsed.value,
+      window_start: candles.length > 0 ? new Date(candles[0].ts * 1000).toISOString() : null,
+      window_end: candles.length > 0 ? new Date(candles[candles.length - 1].ts * 1000).toISOString() : null,
+      frozen_at: new Date(endMs).toISOString(),
+      ...result,
+    });
+  } catch (e: any) {
+    res.status(400).json({ ok: false, error: e?.message || String(e) });
+  }
+});
+
+// Parte 1, tarea 8e: ÚNICA fuente del estado del asesor Gemini. Las dos
+// pantallas (Cerebro IA del Command Center y Recomendación IA de Perfiles
+// & IA) leen de aquí y muestran lo mismo.
+app.get("/api/ai/advisor-state", async (req, res) => {
+  const user = getCurrentUser(req);
+  const state = getGeminiAdvisorState();
+  const hitRate = state.hit_rate;
+  res.json({
+    ok: true,
+    last: state.last,
+    history: state.history,
+    hit_rate: hitRate,
+    total_recorded: state.total_recorded,
+    confidence_label: state.last
+      ? geminiConfidenceLabel(state.last.confidence, hitRate.evaluated).text
+      : null,
+    confidence_calibrated: hitRate.measured,
+    // Vista de auditoría (tarea 11): cambios de perfil y discrepancias.
+    switch_log: getProfileSwitchLog(15),
+    switch_disagreements: findSwitchDisagreements(15),
+    auto_switch_mode: botManager.getBot(user.id).getAutoSwitchMode(),
+  });
+});
+
+// Parte 1, tarea 6: modo de auto-cambio. "hierarchy" (por defecto:
+// backtest propone, reglas vetan, Gemini asesora) o "rules" (solo reglas,
+// mientras se valida el sistema). En memoria; pendiente persistirlo como
+// campo en database.ts (lo gestiona otro agente).
+app.post("/api/profile-switch-mode", async (req, res) => {
+  const admin = requireAdmin(req);
+  const mode = String(req.body?.mode || "").trim().toLowerCase();
+  if (mode !== "hierarchy" && mode !== "rules") {
+    res.status(400).json({ ok: false, error: "Modo inválido: usa 'hierarchy' o 'rules'." });
+    return;
+  }
+  setAutoSwitchMode(mode as AutoSwitchMode);
+  const botInst = botManager.getBot(admin.id);
+  botInst.setAutoSwitchMode(mode as AutoSwitchMode);
+  recordAudit(
+    admin.id,
+    admin.email,
+    "AUTO_SWITCH_MODE",
+    mode,
+    mode === "rules"
+      ? "Auto-cambio restringido a solo reglas (validación del sistema)"
+      : "Auto-cambio en jerarquía completa (backtest propone, reglas vetan, Gemini asesora)",
+    clientIp(req)
+  );
+  res.json({ ok: true, auto_switch_mode: mode });
 });
 
 // Error handler matching FastAPI exception handler

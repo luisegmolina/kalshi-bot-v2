@@ -191,14 +191,20 @@ describe("Free Local ML Engine — Unit & Security Suite", () => {
     assert.equal(fBelow[13], 0, "Wednesday sets is_weekend=0");
   });
 
-  it("buckets 15m capture windows into early, mid, or null", () => {
+  it("buckets 15m capture windows into early, mid, or late with no gaps", () => {
     assert.equal(resolveMlPhaseBucket(11.2), "early");
+    assert.equal(resolveMlPhaseBucket(15), "early");
+    assert.equal(resolveMlPhaseBucket(14.5), "early");
+    assert.equal(resolveMlPhaseBucket(8.0), "early");
     assert.equal(resolveMlPhaseBucket(6.0), "mid");
-    assert.equal(resolveMlPhaseBucket(14.5), null);
+    assert.equal(resolveMlPhaseBucket(2.5), "mid", "the old 1.5-3.5m hole now buckets as mid");
+    assert.equal(resolveMlPhaseBucket(1.501), "mid");
     assert.equal(resolveMlPhaseBucket(1.5), "late");
     assert.equal(resolveMlPhaseBucket(0.2), "late");
+    assert.equal(resolveMlPhaseBucket(0), "late");
     assert.equal(resolveMlPhaseBucket(-0.001), null);
-    assert.equal(resolveMlPhaseBucket(1.501), null);
+    assert.equal(resolveMlPhaseBucket(15.01), null);
+    assert.equal(resolveMlPhaseBucket(Number.NaN), null);
   });
 
   it("uses Chicago calendar boundaries and rejects invalid or synthetic market quotes", () => {
@@ -448,7 +454,7 @@ describe("Free Local ML Engine — Unit & Security Suite", () => {
     );
   });
 
-  it("deduplicates early/mid, samples late every ten seconds, labels after resolution, and reports quality", () => {
+  it("deduplicates early/mid, samples late every five seconds, labels after resolution, and reports quality", () => {
     resetInMemoryDbForTest();
     const base = {
       ticker: "KXBTC15M-26NOV29-TEST",
@@ -471,10 +477,10 @@ describe("Free Local ML Engine — Unit & Security Suite", () => {
       seconds_left: 60,
     };
     const first = recordMlDatasetSnapshot({ ...base, captured_at: "2026-11-30T04:14:00.000Z" });
-    const tooSoon = recordMlDatasetSnapshot({ ...base, captured_at: "2026-11-30T04:14:09.999Z" });
-    const next = recordMlDatasetSnapshot({ ...base, captured_at: "2026-11-30T04:14:10.000Z" });
+    const tooSoon = recordMlDatasetSnapshot({ ...base, captured_at: "2026-11-30T04:14:04.999Z" });
+    const next = recordMlDatasetSnapshot({ ...base, captured_at: "2026-11-30T04:14:05.000Z" });
     assert.equal(first.inserted, true);
-    assert.equal(ML_LATE_SNAPSHOT_INTERVAL_MS, 10_000);
+    assert.equal(ML_LATE_SNAPSHOT_INTERVAL_MS, 5_000);
     assert.equal(first.record.features[2], 0.6, "dataset midpoint is derived from real bids and asks");
     assert.equal(first.record.features[13], 1, "dataset weekend feature uses Sunday 22:00 CST");
     assert.equal(first.record.price_valid, true);
@@ -509,7 +515,7 @@ describe("Free Local ML Engine — Unit & Security Suite", () => {
     assert.equal(linkedSnapshot, next.record.id);
     const report = getMlDatasetQualityReport(Date.parse("2026-11-30T04:16:00Z"));
     assert.equal(report.late_snapshots, 2);
-    assert.equal(report.late_sampling_gaps_seconds.median, 10);
+    assert.equal(report.late_sampling_gaps_seconds.median, 5);
     assert.equal(report.invalid_prices, 0);
     assert.equal(report.checks.pass, true);
     assert.equal(report.timezone, "America/Chicago");
