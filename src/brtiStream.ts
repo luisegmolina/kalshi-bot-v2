@@ -246,6 +246,25 @@ export class BrtiStreamHub {
     } catch {}
     this.cbWs = null;
     this.krWs = null;
+    this.quotesBySeries.clear();
+    this.ticks1sBySeries.clear();
+    this.listenersBySeries.clear();
+  }
+
+  pruneStaleQuotes(nowMs = Date.now(), maxAgeMs = 15 * 60_000): number {
+    let pruned = 0;
+    for (const [series, exMap] of this.quotesBySeries.entries()) {
+      for (const [ex, q] of exMap.entries()) {
+        if (nowMs - q.tsMs > maxAgeMs) {
+          exMap.delete(ex);
+          pruned++;
+        }
+      }
+      if (exMap.size === 0) {
+        this.quotesBySeries.delete(series);
+      }
+    }
+    return pruned;
   }
 
   subscribe(seriesTicker: string, cb: (q: BrtiCompositeQuote) => void): () => void {

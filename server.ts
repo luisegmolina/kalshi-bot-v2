@@ -7,8 +7,6 @@ import path from "path";
 import {
   authenticateUser,
   clearLogs,
-  clearMlDataset,
-  clearTelemetryEvents,
   clearTrades,
   createUser,
   deleteCustomPreset,
@@ -21,7 +19,6 @@ import {
   extendUserSubscription,
   flushDbToDisk,
   getAdminCredentials,
-  getAllTelemetryEvents,
   getAllTradesForCsv,
   getAnalyticsSummary,
   getAuditLogs,
@@ -32,15 +29,10 @@ import {
   getGlobalMlModel,
   getLocalDateInfo,
   getMemoryDiagnostics,
-  getMlDatasetRecordsReadonly,
-  getMlDatasetQualityReport,
-  getMlDatasetStats,
   getOpenPositions,
   getPersistenceDiagnostics,
-  getPublicMlModelSummary,
   getRecentLogs,
   getRecentTrades,
-  getTelemetryStats,
   getTodaySpend,
   getTradeByIdForUser,
   getTradesByTickerForUser,
@@ -53,7 +45,6 @@ import {
   listUsers,
   logEvent,
   notifyAdminsCriticalAlert,
-  queryTelemetryEvents,
   recordAudit,
   recordTelemetryEvent,
   recordMlExecutionEvent,
@@ -64,7 +55,6 @@ import {
   savePosition,
   savePushSubscription,
   sendTestPhoneNotification,
-  setGlobalMlModel,
   setPendingUserTotpSecret,
   setUserActive,
   subscriptionDaysLeft,
@@ -73,17 +63,11 @@ import {
   type User,
 } from "./src/database.js";
 import {
-  ML_DATASET_CSV_HEADERS,
   blendLocalMlIntoConsensus,
-  buildColabNotebookJson,
   extractMlFeatureVector,
-  formatMlDatasetCsvRow,
   predictLocalMlProbYes,
-  trainLogisticLocalMlModel,
-  validateLocalMlModelArtifact,
 } from "./src/localMlModel.js";
 import { buildOtpAuthUri, generateTotpSecret, verifyTotpCode } from "./src/totp.js";
-import { runMlOutcomeBackfillForClient, runMlRoundStartRepair } from "./src/mlBackfill.js";
 import { botManager, calcNetClosePnlUsd, centsFromMarket, parseFillPriceCents } from "./src/botEngine.js";
 import {
   KalshiClient,
@@ -147,7 +131,6 @@ import {
   updateGeminiQuotaLimits,
   type AiMarketContext,
 } from "./src/aiTrader.js";
-import { buildTelemetryAiFeedbackMarkdown } from "./src/telemetryRecorder.js";
 import {
   CAPITAL_TIERS,
   CAPITAL_TIER_KEYS,
@@ -178,6 +161,7 @@ import {
   isBasisProneCategory,
   kalshiTakerFeeCents,
   preRoundContext,
+  pruneMarketAnalyzerCaches,
   rsiCalc,
   rsiSeries,
   vwapAndVolume,
@@ -197,6 +181,15 @@ import {
   resolveAuthoritativeMarketTarget,
 } from "./src/botEngine.js";
 import { brtiStream, computeRealtimePrediction } from "./src/brtiStream.js";
+import { createGzipCompressionMiddleware } from "./src/httpCompression.js";
+import {
+  getRuntimeHealthMetrics,
+  registerHousekeepingHook,
+  startRuntimeMonitor,
+  stopRuntimeMonitor,
+} from "./src/runtimeMonitor.js";
+import { createMlRouter } from "./src/routes/mlRoutes.js";
+import { createTelemetryRouter } from "./src/routes/telemetryRoutes.js";
 import {
   centsToUsdExact,
   parseConfigNumericField,
@@ -255,6 +248,7 @@ app.set("trust proxy", 1);
 app.use(express.urlencoded({ extended: true, limit: "256kb" }));
 app.use(express.json({ limit: "256kb" }));
 app.use(cookieParser());
+app.use(createGzipCompressionMiddleware({ thresholdBytes: 2048, level: 5 }));
 
 const DANGEROUS_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
@@ -284,6 +278,11 @@ function checkApiRateLimit(req: Request): boolean {
     for (const [k, v] of API_RATE_BUCKETS.entries()) {
       if (now - v.windowStartMs > 60_000) API_RATE_BUCKETS.delete(k);
     }
+    while (API_RATE_BUCKETS.size > 2000) {
+      const oldest = API_RATE_BUCKETS.keys().next().value;
+      if (oldest === undefined) break;
+      API_RATE_BUCKETS.delete(oldest);
+    }
   }
   const isMutating = req.method === "POST" || req.method === "PUT" || req.method === "PATCH" || req.method === "DELETE";
   const maxPerMin = isMutating ? 90 : 360;
@@ -292,6 +291,7 @@ function checkApiRateLimit(req: Request): boolean {
   const bucketKey = `${isMutating ? "W" : "R"}::${ip}::${sessTag}`;
   const cur = API_RATE_BUCKETS.get(bucketKey);
   if (!cur || now - cur.windowStartMs >= 60_000) {
+    API_RATE_BUCKETS.delete(bucketKey);
     API_RATE_BUCKETS.set(bucketKey, { count: 1, windowStartMs: now });
     return true;
   }
@@ -399,6 +399,7 @@ let lastHighRssWarnMs = 0;
 app.get("/healthz", (_req, res) => {
   const diag = getPersistenceDiagnostics();
   const mem = getMemoryDiagnostics();
+  const runtime = getRuntimeHealthMetrics();
   if (mem.rss_mb > 400 && Date.now() - lastHighRssWarnMs > 5 * 60_000) {
     lastHighRssWarnMs = Date.now();
     console.warn(
@@ -418,6 +419,7 @@ app.get("/healthz", (_req, res) => {
       external: mem.external_mb,
       ml_dataset_records: mem.collections.ml_dataset_records,
     },
+    event_loop_lag_ms: runtime.event_loop_lag_ms,
     storage: {
       env_configured: diag.env_configured,
       persistent_disk_mounted: diag.is_separate_mount,
@@ -600,13 +602,19 @@ function revokeSessionCookie(cookieVal?: string): void {
   if (parts.length !== 3 && parts.length !== 4) return;
   const sig = parts[parts.length - 1];
   const expSec = Number(parts[1]) || Math.trunc(Date.now() / 1000) + 86400;
-  if (REVOKED_SESSION_SIGS.size > 2000) {
+  if (REVOKED_SESSION_SIGS.size >= 2000) {
     const nowSec = Math.trunc(Date.now() / 1000);
     for (const [k, exp] of REVOKED_SESSION_SIGS.entries()) {
       if (exp < nowSec) REVOKED_SESSION_SIGS.delete(k);
     }
-    if (REVOKED_SESSION_SIGS.size > 2000) REVOKED_SESSION_SIGS.clear();
+    // FIFO eviction preserves active session revocations instead of wiping the entire set.
+    while (REVOKED_SESSION_SIGS.size >= 2000) {
+      const oldest = REVOKED_SESSION_SIGS.keys().next().value;
+      if (oldest === undefined) break;
+      REVOKED_SESSION_SIGS.delete(oldest);
+    }
   }
+  REVOKED_SESSION_SIGS.delete(sig);
   REVOKED_SESSION_SIGS.set(sig, expSec);
 }
 
@@ -770,6 +778,7 @@ function buildAdminLiveSystemSnapshot(focusUserId = 1): Record<string, any> {
   const runningSet = botManager.runningIds();
   const persistDiag = getPersistenceDiagnostics();
   const mem = getMemoryDiagnostics();
+  const runtime = getRuntimeHealthMetrics();
   return {
     app_version: getAppVersion(),
     uptime_sec: Math.round(process.uptime()),
@@ -778,6 +787,7 @@ function buildAdminLiveSystemSnapshot(focusUserId = 1): Record<string, any> {
     users_total: users.length,
     running_bots: Array.from(runningSet),
     memory: mem,
+    runtime,
     gemini_health: getAiModelHealthSnapshot(),
     storage: {
       writable: persistDiag.writable,
@@ -1307,9 +1317,14 @@ app.post("/login", (req, res) => {
   const acctRateKey = `acct::${emailLower}`;
   const nowT = Date.now() / 1000;
 
-  if (LOGIN_FAILS.size > 500) {
+  if (LOGIN_FAILS.size >= 500) {
     for (const [k, tsArr] of LOGIN_FAILS.entries()) {
       if (!tsArr.some((ts) => nowT - ts < 900)) LOGIN_FAILS.delete(k);
+    }
+    while (LOGIN_FAILS.size >= 500) {
+      const oldest = LOGIN_FAILS.keys().next().value;
+      if (oldest === undefined) break;
+      LOGIN_FAILS.delete(oldest);
     }
   }
   const recent = (LOGIN_FAILS.get(rateKey) || []).filter((ts) => nowT - ts < 900);
@@ -1332,10 +1347,10 @@ app.post("/login", (req, res) => {
   }
   if (!user) {
     recent.push(nowT);
-    LOGIN_FAILS.set(rateKey, recent);
+    setBoundedServerMap(LOGIN_FAILS, rateKey, recent, 500);
     if (emailLower) {
       recentAcct.push(nowT);
-      LOGIN_FAILS.set(acctRateKey, recentAcct);
+      setBoundedServerMap(LOGIN_FAILS, acctRateKey, recentAcct, 500);
     }
     recordAudit(null, email, "LOGIN_FAIL", "", totpChallengeIn && !password ? "Challenge 2FA expirado o inválido" : "Credenciales incorrectas", ip);
     res.status(401).send(
@@ -1373,10 +1388,10 @@ app.post("/login", (req, res) => {
     const isReplayed = usedAt !== undefined && nowT - usedAt < 90;
     if (isReplayed || !verifyTotpCode(totpState.secret, totpCode)) {
       recent.push(nowT);
-      LOGIN_FAILS.set(rateKey, recent);
+      setBoundedServerMap(LOGIN_FAILS, rateKey, recent, 500);
       if (emailLower) {
         recentAcct.push(nowT);
-        LOGIN_FAILS.set(acctRateKey, recentAcct);
+        setBoundedServerMap(LOGIN_FAILS, acctRateKey, recentAcct, 500);
       }
       recordAudit(user.id, user.email, "LOGIN_2FA_FAIL", "", isReplayed ? "Código 2FA ya utilizado (replay)" : "Código 2FA incorrecto", ip);
       res.status(401).send(
@@ -1392,12 +1407,17 @@ app.post("/login", (req, res) => {
       );
       return;
     }
-    USED_TOTP_CODES.set(totpReplayKey, nowT);
-    if (USED_TOTP_CODES.size > 500) {
+    if (USED_TOTP_CODES.size >= 500) {
       for (const [k, ts] of USED_TOTP_CODES.entries()) {
         if (nowT - ts >= 90) USED_TOTP_CODES.delete(k);
       }
+      while (USED_TOTP_CODES.size >= 500) {
+        const oldest = USED_TOTP_CODES.keys().next().value;
+        if (oldest === undefined) break;
+        USED_TOTP_CODES.delete(oldest);
+      }
     }
+    USED_TOTP_CODES.set(totpReplayKey, nowT);
   }
   LOGIN_FAILS.delete(rateKey);
   if (emailLower) LOGIN_FAILS.delete(acctRateKey);
@@ -1416,9 +1436,14 @@ app.post("/register", (req, res) => {
   const password = String(req.body?.password || "");
   const ip = clientIp(req) || "unknown";
   const nowT = Date.now() / 1000;
-  if (REGISTER_ATTEMPTS.size > 500) {
+  if (REGISTER_ATTEMPTS.size >= 500) {
     for (const [k, tsArr] of REGISTER_ATTEMPTS.entries()) {
       if (!tsArr.some((ts) => nowT - ts < 900)) REGISTER_ATTEMPTS.delete(k);
+    }
+    while (REGISTER_ATTEMPTS.size >= 500) {
+      const oldest = REGISTER_ATTEMPTS.keys().next().value;
+      if (oldest === undefined) break;
+      REGISTER_ATTEMPTS.delete(oldest);
     }
   }
   const recentRegs = (REGISTER_ATTEMPTS.get(ip) || []).filter((ts) => nowT - ts < 900);
@@ -1428,7 +1453,7 @@ app.post("/register", (req, res) => {
     return;
   }
   recentRegs.push(nowT);
-  REGISTER_ATTEMPTS.set(ip, recentRegs);
+  setBoundedServerMap(REGISTER_ATTEMPTS, ip, recentRegs, 500);
 
   const plan = FREE_TRIAL_DAYS > 0 ? "trial" : "pending";
   const user = createUser(email, password, "user", plan, FREE_TRIAL_DAYS);
@@ -2460,339 +2485,28 @@ app.get("/admin/audit/export.csv", (req, res) => {
   res.status(200).send(lines.join("\n"));
 });
 
-// ================= ADMIN-ONLY TELEMETRY & AI FEEDBACK ENDPOINTS =================
+// ================= MODULAR ADMIN TELEMETRY & LOCAL ML ROUTES =================
+app.use(
+  createTelemetryRouter({
+    verifySession,
+    requireAdmin,
+    clientIp,
+    getAppVersion,
+    buildUserTelemetryContextSnapshot,
+    buildAdminLiveSystemSnapshot,
+    clientTelemetryRateMap: CLIENT_TELEMETRY_RATE,
+    setBoundedServerMap,
+  })
+);
 
-app.post("/api/telemetry/client", (req, res) => {
-  const uid = verifySession(req.cookies?.kalshi_session);
-  const user = uid ? getUserById(uid) : null;
-  if (!user || !Number(user.is_active || 0)) {
-    res.status(401).json({ ok: false });
-    return;
-  }
-  const nowMs = Date.now();
-  const bucket = CLIENT_TELEMETRY_RATE.get(user.id);
-  if (!bucket || nowMs - bucket.windowStart > 10_000) {
-    setBoundedServerMap(CLIENT_TELEMETRY_RATE, user.id, { windowStart: nowMs, count: 1 }, 200);
-  } else {
-    bucket.count++;
-    if (bucket.count > 45) {
-      res.json({ ok: true, throttled: true });
-      return;
-    }
-  }
-
-  const body = req.body || {};
-  const rawEvents = Array.isArray(body.events) ? body.events.slice(0, 15) : [body];
-  let recorded = 0;
-  const ctxSnap = buildUserTelemetryContextSnapshot(user.id);
-
-  for (const item of rawEvents) {
-    if (!item || typeof item !== "object") continue;
-    const lvlRaw = String(item.level || "ACTION").toUpperCase();
-    const level = lvlRaw === "ERROR" || lvlRaw === "WARN" || lvlRaw === "INFO" ? lvlRaw : "ACTION";
-    const ok = item.ok !== undefined ? Boolean(item.ok) : level !== "ERROR";
-    const action = String(item.action || "UI_EVENT").slice(0, 120);
-    const summary = String(item.summary || action).slice(0, 500);
-    recordTelemetryEvent({
-      source: "web_ui",
-      level: level as any,
-      user_id: user.id,
-      user_email: user.email,
-      action,
-      target: String(item.target || ""),
-      ok,
-      status_code: item.status_code !== undefined ? Number(item.status_code) : null,
-      latency_ms: item.latency_ms !== undefined ? Number(item.latency_ms) : null,
-      summary,
-      input: item.ui_state || item.input || undefined,
-      result: item.result || undefined,
-      error_raw: item.error_raw ? String(item.error_raw) : null,
-      context: ctxSnap,
-    });
-    recorded++;
-  }
-  res.json({ ok: true, recorded });
-});
-
-app.get("/api/admin/telemetry", (req, res) => {
-  const admin = requireAdmin(req);
-  const limParsed = parseStrictInt(req.query.limit ?? 150, { min: 1, max: 1200 });
-  const uidParsed = req.query.user_id ? parseStrictInt(req.query.user_id, { min: 1, max: 1_000_000_000 }) : null;
-  const events = queryTelemetryEvents({
-    limit: limParsed.ok ? limParsed.value : 150,
-    level: String(req.query.level || "ALL"),
-    source: String(req.query.source || "all"),
-    user_id: uidParsed && uidParsed.ok ? uidParsed.value : null,
-    q: String(req.query.q || ""),
-  });
-  res.json({
-    ok: true,
-    stats: getTelemetryStats(),
-    system: buildAdminLiveSystemSnapshot(admin.id),
-    events,
-  });
-});
-
-app.get("/api/admin/telemetry/ai-bundle", (req, res) => {
-  const admin = requireAdmin(req);
-  const rawMode = String(req.query.mode || "latest_error").toLowerCase();
-  const focusMode =
-    rawMode === "full_panorama" ? "full_panorama" : rawMode === "single_event" ? "single_event" : "latest_error";
-  const parsedFocal = req.query.event_id !== undefined && String(req.query.event_id).trim() !== ""
-    ? parseStrictInt(req.query.event_id, { label: "event_id", min: 1, max: 1_000_000_000 })
-    : null;
-  const focalId = parsedFocal && parsedFocal.ok ? parsedFocal.value : null;
-  const report = buildTelemetryAiFeedbackMarkdown({
-    appVersion: getAppVersion(),
-    focusMode,
-    focalEventId: focalId,
-    allRecords: getAllTelemetryEvents(),
-    liveSystemSnapshot: buildAdminLiveSystemSnapshot(admin.id),
-    maxTimelineEvents: focusMode === "full_panorama" ? 90 : 45,
-  });
-  res.json({
-    ok: true,
-    focus_mode: focusMode,
-    focal_event_id: report.focalEvent?.id ?? null,
-    included_count: report.includedCount,
-    errors_count: report.errorsCount,
-    markdown: report.markdown,
-  });
-});
-
-app.get("/admin/telemetry/export.json", (req, res) => {
-  const admin = requireAdmin(req);
-  const payload = {
-    exported_at: new Date().toISOString(),
-    app_version: getAppVersion(),
-    system: buildAdminLiveSystemSnapshot(admin.id),
-    stats: getTelemetryStats(),
-    events: queryTelemetryEvents({ limit: 1200 }),
-  };
-  res.setHeader("Content-Type", "application/json; charset=utf-8");
-  res.setHeader("Content-Disposition", 'attachment; filename="kalshi_forensic_telemetry.json"');
-  res.status(200).send(JSON.stringify(payload, null, 2));
-});
-
-app.post("/api/admin/telemetry/clear", (req, res) => {
-  const admin = requireAdmin(req);
-  const removed = clearTelemetryEvents();
-  recordAudit(admin.id, admin.email, "ADMIN_CLEAR_TELEMETRY", "telemetry", `${removed} eventos limpiados`, clientIp(req));
-  res.json({ ok: true, removed });
-});
-
-// ================= FREE LOCAL ML ENGINE ROUTES =================
-
-app.get("/api/ml/status", (req, res) => {
-  const user = getCurrentUser(req);
-  const cfg = getConfig(user.id);
-  res.json({
-    ok: true,
-    is_admin: user.role === "admin",
-    user_enabled: Number(cfg.ml_model_enabled ?? 0) === 1,
-    stats: getMlDatasetStats(),
-    model: getPublicMlModelSummary(),
-  });
-});
-
-app.post("/api/ml/user-toggle", (req, res) => {
-  const user = getCurrentUser(req);
-  const current = getConfig(user.id);
-  const rawEnabled = req.body?.enabled;
-  const nextVal =
-    rawEnabled !== undefined
-      ? rawEnabled === true || rawEnabled === 1 || String(rawEnabled).trim() === "1" || String(rawEnabled).trim().toLowerCase() === "true"
-        ? 1
-        : 0
-      : Number(current.ml_model_enabled ?? 0) === 1
-      ? 0
-      : 1;
-  saveConfig({ ml_model_enabled: nextVal }, user.id);
-  recordAudit(
-    user.id,
-    user.email,
-    "ML_USER_TOGGLE",
-    `user#${user.id}`,
-    `6to modelo ML local ${nextVal === 1 ? "ACTIVADO" : "DESACTIVADO"}`,
-    clientIp(req)
-  );
-  logEvent(
-    "INFO",
-    `6.º Modelo ML Local ${nextVal === 1 ? "activado en tu consenso y filtro +EV" : "desactivado para tu bot"}.`,
-    user.id
-  );
-  res.json({
-    ok: true,
-    user_enabled: nextVal === 1,
-    model: getPublicMlModelSummary(),
-    stats: getMlDatasetStats(),
-  });
-});
-
-app.post("/api/admin/ml/train", (req, res) => {
-  const admin = requireAdmin(req);
-  const rawWeight = req.body?.blend_weight;
-  const blendWeight =
-    rawWeight !== undefined && Number.isFinite(Number(rawWeight))
-      ? Math.max(0.05, Math.min(0.5, Number(rawWeight)))
-      : 0.2;
-  const records = getMlDatasetRecordsReadonly();
-  const trained = trainLogisticLocalMlModel(records, { blendWeight });
-  if (!trained.ok || !trained.artifact) {
-    res.status(400).json({
-      ok: false,
-      error: trained.error || "No se pudo entrenar el modelo ML local.",
-      stats: getMlDatasetStats(),
-      quality: getMlDatasetQualityReport(),
-    });
-    return;
-  }
-  const summary = setGlobalMlModel(trained.artifact);
-  recordAudit(
-    admin.id,
-    admin.email,
-    "ADMIN_ML_TRAIN",
-    trained.artifact.version,
-    `train=${trained.artifact.train_samples} val=${trained.artifact.val_samples} brier=${trained.artifact.val_brier} base=${trained.artifact.baseline_brier}`,
-    clientIp(req)
-  );
-  logEvent(
-    "INFO",
-    `Modelo ML local entrenado (1 Clic): ${trained.artifact.version} | Brier OOS ${trained.artifact.val_brier.toFixed(4)} vs Libro ${trained.artifact.baseline_brier.toFixed(4)} | Acc ${(trained.artifact.val_accuracy * 100).toFixed(1)}%.`,
-    admin.id
-  );
-  res.json({
-    ok: true,
-    model: summary,
-    stats: getMlDatasetStats(),
-    validation_split: trained.validation_split,
-    quality: getMlDatasetQualityReport(),
-  });
-});
-
-app.post("/api/admin/ml/upload", (req, res) => {
-  const admin = requireAdmin(req);
-  const candidate =
-    req.body && typeof req.body === "object" && "model" in req.body
-      ? (req.body as Record<string, unknown>).model
-      : req.body;
-  const validated = validateLocalMlModelArtifact(candidate);
-  if (!validated.ok || !validated.artifact) {
-    res.status(400).json({
-      ok: false,
-      error: validated.error || "Archivo de modelo ML inválido.",
-    });
-    return;
-  }
-  const summary = setGlobalMlModel(validated.artifact);
-  recordAudit(
-    admin.id,
-    admin.email,
-    "ADMIN_ML_UPLOAD",
-    validated.artifact.version,
-    `kind=${validated.artifact.kind} source=${validated.artifact.source} brier=${validated.artifact.val_brier}`,
-    clientIp(req)
-  );
-  logEvent(
-    "INFO",
-    `Modelo ML global importado: ${validated.artifact.version} (${validated.artifact.kind} · ${validated.artifact.source}) | Brier OOS ${validated.artifact.val_brier.toFixed(4)}.`,
-    admin.id
-  );
-  res.json({
-    ok: true,
-    model: summary,
-    stats: getMlDatasetStats(),
-  });
-});
-
-app.post("/api/admin/ml/disable", (req, res) => {
-  const admin = requireAdmin(req);
-  setGlobalMlModel(null);
-  recordAudit(admin.id, admin.email, "ADMIN_ML_DISABLE", "global_ml_model", "Modelo global desactivado (dataset conservado)", clientIp(req));
-  logEvent("INFO", "Modelo ML global desactivado por el administrador (dataset 15m conservado).", admin.id);
-  res.json({
-    ok: true,
-    model: null,
-    stats: getMlDatasetStats(),
-  });
-});
-
-app.post("/api/admin/ml/dataset/clear", (req, res) => {
-  const admin = requireAdmin(req);
-  const removed = clearMlDataset();
-  recordAudit(admin.id, admin.email, "ADMIN_ML_DATASET_CLEAR", "ml_dataset", `${removed} snapshots eliminados`, clientIp(req));
-  res.json({
-    ok: true,
-    removed,
-    stats: getMlDatasetStats(),
-  });
-});
-
-app.get("/api/admin/ml/dataset.csv", (req, res) => {
-  requireAdmin(req);
-  const quality = getMlDatasetQualityReport();
-  if (!quality.checks.pass) {
-    res.status(422).json({
-      ok: false,
-      error: "La exportación ML no superó los controles de calidad; recopila snapshots late y cotizaciones ejecutables.",
-      quality,
-    });
-    return;
-  }
-  const records = getMlDatasetRecordsReadonly();
-  res.status(200);
-  res.setHeader("Content-Type", "text/csv; charset=utf-8");
-  res.setHeader("Content-Disposition", 'attachment; filename="kalshi_ml_dataset.csv"');
-  res.write(`${ML_DATASET_CSV_HEADERS.join(",")}\n`);
-  let chunk = "";
-  let inChunk = 0;
-  for (let i = 0; i < records.length; i++) {
-    chunk += `${formatMlDatasetCsvRow(records[i])}\n`;
-    inChunk++;
-    if (inChunk >= 250) {
-      res.write(chunk);
-      chunk = "";
-      inChunk = 0;
-    }
-  }
-  if (chunk.length > 0) {
-    res.write(chunk);
-  }
-  res.end();
-});
-
-app.get("/api/admin/ml/dataset/quality", (req, res) => {
-  requireAdmin(req);
-  const quality = getMlDatasetQualityReport();
-  res.status(quality.checks.pass ? 200 : 422).json({ ok: quality.checks.pass, quality });
-});
-
-app.post("/api/admin/ml/dataset/backfill", async (req, res) => {
-  const admin = requireAdmin(req);
-  const cfg = getConfig(admin.id);
-  if (!hasApiKeys(cfg)) {
-    res.status(400).json({ ok: false, error: "Configura primero tus claves API de Kalshi en Ajustes." });
-    return;
-  }
-  try {
-    const client = botManager.getBot(admin.id).getClient(cfg);
-    const outcomes = await runMlOutcomeBackfillForClient(client);
-    const roundStarts = runMlRoundStartRepair();
-    const quality = getMlDatasetQualityReport();
-    recordAudit(admin.id, admin.email, "ADMIN_ML_DATASET_BACKFILL", "ml_dataset", `Backfill ML: ${outcomes.resolved} resueltos, ${roundStarts.repaired} round_start reparados`, clientIp(req));
-    res.json({ ok: true, outcomes, roundStarts, quality });
-  } catch (err: any) {
-    res.status(500).json({ ok: false, error: String(err?.message || err) });
-  }
-});
-
-app.get("/api/admin/ml/colab.ipynb", (req, res) => {
-  requireAdmin(req);
-  const ipynb = buildColabNotebookJson();
-  res.setHeader("Content-Type", "application/x-ipynb+json; charset=utf-8");
-  res.setHeader("Content-Disposition", 'attachment; filename="kalshi_ml_colab.ipynb"');
-  res.status(200).send(ipynb);
-});
+app.use(
+  createMlRouter({
+    getCurrentUser,
+    requireAdmin,
+    clientIp,
+    hasApiKeys,
+  })
+);
 
 app.post("/api/admin/kalshi/rebalance-shards", async (req, res) => {
   const admin = requireAdmin(req);
@@ -3100,20 +2814,20 @@ app.get("/", (req, res) => {
     cashapp_tag: (process.env.CASHAPP_TAG || "").trim().replace(/^\$/, ""),
     pay_whatsapp_url: (process.env.WHATSAPP_PAY_URL || "").trim(),
     presets_cfg: PRESETS_CFG,
-    presets_json: JSON.stringify(PRESETS_CFG),
+    presets_json: STATIC_PRESETS_JSON,
     active_presets_cfg: ACTIVE_PRESETS_CFG,
-    active_presets_json: JSON.stringify(ACTIVE_PRESETS_CFG),
-    strategy_sl_bounds_json: JSON.stringify(STRATEGY_SL_BOUNDS),
+    active_presets_json: STATIC_ACTIVE_PRESETS_JSON,
+    strategy_sl_bounds_json: STATIC_STRATEGY_SL_BOUNDS_JSON,
     admin_personal_preset: user.role === "admin" ? ADMIN_PERSONAL_CONFIG_PRESET : null,
     market_profiles_cfg: MARKET_SPECIALIZED_PROFILES,
-    market_profiles_json: JSON.stringify(MARKET_SPECIALIZED_PROFILES),
+    market_profiles_json: STATIC_MARKET_PROFILES_JSON,
     capital_tiers: CAPITAL_TIERS,
-    capital_tiers_json: JSON.stringify(CAPITAL_TIERS),
+    capital_tiers_json: STATIC_CAPITAL_TIERS_JSON,
     active_capital_tier: detectActiveCapitalTier(cfg),
     hard_max_order_usd: HARD_MAX_ORDER_USD,
     hard_max_contracts: HARD_MAX_CONTRACTS_PER_ORDER,
     kalshi_15m_catalog: KALSHI_15M_CATALOG,
-    kalshi_15m_catalog_json: JSON.stringify(KALSHI_15M_CATALOG),
+    kalshi_15m_catalog_json: STATIC_KALSHI_15M_CATALOG_JSON,
     enabled_series_json: JSON.stringify(normalizeEnabledSeries(cfg.enabled_series, cfg.series_ticker)),
     custom_presets: listCustomPresets(user.id),
     custom_presets_json: JSON.stringify(listCustomPresets(user.id)),
@@ -8158,11 +7872,84 @@ app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
 
 export { app };
 
+// Pre-serialized immutable JSON blobs rendered in GET / dashboard (eliminates 6x JSON.stringify per page load)
+const STATIC_PRESETS_JSON = JSON.stringify(PRESETS_CFG);
+const STATIC_ACTIVE_PRESETS_JSON = JSON.stringify(ACTIVE_PRESETS_CFG);
+const STATIC_STRATEGY_SL_BOUNDS_JSON = JSON.stringify(STRATEGY_SL_BOUNDS);
+const STATIC_MARKET_PROFILES_JSON = JSON.stringify(MARKET_SPECIALIZED_PROFILES);
+const STATIC_CAPITAL_TIERS_JSON = JSON.stringify(CAPITAL_TIERS);
+const STATIC_KALSHI_15M_CATALOG_JSON = JSON.stringify(KALSHI_15M_CATALOG);
+
+// Register periodic memory hygiene sweepers across server, market data, and WebSocket streams
+registerHousekeepingHook(() => {
+  let pruned = 0;
+  const nowMs = Date.now();
+  const nowSec = Math.trunc(nowMs / 1000);
+  for (const [k, v] of API_RATE_BUCKETS.entries()) {
+    if (nowMs - v.windowStartMs > 120_000) {
+      API_RATE_BUCKETS.delete(k);
+      pruned++;
+    }
+  }
+  for (const [k, exp] of REVOKED_SESSION_SIGS.entries()) {
+    if (exp < nowSec) {
+      REVOKED_SESSION_SIGS.delete(k);
+      pruned++;
+    }
+  }
+  for (const [k, tsArr] of LOGIN_FAILS.entries()) {
+    if (!tsArr.some((ts) => nowSec - ts < 900)) {
+      LOGIN_FAILS.delete(k);
+      pruned++;
+    }
+  }
+  for (const [k, tsArr] of REGISTER_ATTEMPTS.entries()) {
+    if (!tsArr.some((ts) => nowSec - ts < 900)) {
+      REGISTER_ATTEMPTS.delete(k);
+      pruned++;
+    }
+  }
+  for (const [k, ts] of USED_TOTP_CODES.entries()) {
+    if (nowSec - ts >= 90) {
+      USED_TOTP_CODES.delete(k);
+      pruned++;
+    }
+  }
+  for (const [k, v] of PREVIEW_ANALYSIS_CACHE.entries()) {
+    if (nowMs - v.ts > 60_000) {
+      PREVIEW_ANALYSIS_CACHE.delete(k);
+      pruned++;
+    }
+  }
+  for (const [k, v] of COPILOT_CACHE.entries()) {
+    if (nowSec - v.ts > 300) {
+      COPILOT_CACHE.delete(k);
+      pruned++;
+    }
+  }
+  for (const [k, v] of PUBLIC_KALSHI_CACHE.entries()) {
+    if (nowSec - v.ts > 300) {
+      PUBLIC_KALSHI_CACHE.delete(k);
+      pruned++;
+    }
+  }
+  for (const [k, v] of PAST_CACHE.entries()) {
+    if (nowSec - v.ts > 900) {
+      PAST_CACHE.delete(k);
+      pruned++;
+    }
+  }
+  pruned += pruneMarketAnalyzerCaches(nowMs);
+  pruned += brtiStream.pruneStaleQuotes(nowMs);
+  return pruned;
+});
+
 const PORT = Number(process.env.PORT || 3000);
 const server =
   process.env.NODE_ENV !== "test"
     ? app.listen(PORT, "0.0.0.0", () => {
         console.log(`Kalshi Quant Pro server listening on http://0.0.0.0:${PORT}`);
+        startRuntimeMonitor();
         brtiStream.ensureStarted();
         botManager.startSupervisor(15_000);
       })
@@ -8174,6 +7961,7 @@ async function gracefulShutdown(signal: string, exitCode = 0, emergency = false)
   if (isShuttingDown) return;
   isShuttingDown = true;
   console.log(`[Server] Received ${signal}, stopping bots and flushing state...`);
+  stopRuntimeMonitor();
   for (const closeStream of Array.from(ACTIVE_CHART_STREAM_CLOSERS)) {
     try {
       closeStream();

@@ -333,6 +333,30 @@ const SPOT_INFLIGHT = new Map<string, Promise<[number | null, number]>>();
 const CANDLE_CACHE = new Map<string, CacheEntry<[string, Candle[]]>>();
 const CANDLE_INFLIGHT = new Map<string, Promise<[string, Candle[]]>>();
 
+/** Reclaims stale Yahoo/spot/1m-candle cache entries during periodic runtime housekeeping. */
+export function pruneMarketAnalyzerCaches(nowMs = Date.now()): number {
+  let pruned = 0;
+  for (const [k, v] of YAHOO_CACHE.entries()) {
+    if (nowMs - v.ts > 5 * 60_000) {
+      YAHOO_CACHE.delete(k);
+      pruned++;
+    }
+  }
+  for (const [k, v] of SPOT_CACHE.entries()) {
+    if (nowMs - v.ts > 5 * 60_000) {
+      SPOT_CACHE.delete(k);
+      pruned++;
+    }
+  }
+  for (const [k, v] of CANDLE_CACHE.entries()) {
+    if (nowMs - v.ts > 10 * 60_000) {
+      CANDLE_CACHE.delete(k);
+      pruned++;
+    }
+  }
+  return pruned;
+}
+
 /**
  * Resolves as soon as `quorum` valid (>0) numbers arrive, or `graceMsAfterFirst` ms after
  * the 1st valid source responds — eliminating tail-latency stalls (300–1400ms) when any
@@ -543,7 +567,7 @@ export async function fetchCompositeUsdSpot(asset: string, krakenPair: string): 
         return [null, 0];
       }
       const res: [number | null, number] = [median(valid), valid.length];
-      SPOT_CACHE.set(key, { ts: Date.now(), data: res });
+      setBoundedMap(SPOT_CACHE, key, { ts: Date.now(), data: res }, 64);
       return res;
     } finally {
       SPOT_INFLIGHT.delete(key);

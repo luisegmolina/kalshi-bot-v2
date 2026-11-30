@@ -869,6 +869,7 @@ async function flushMlDatasetToDiskAsync(): Promise<void> {
         await fh.write(metaLine, undefined, "utf8");
         let chunk = "";
         let countInChunk = 0;
+        let chunksWritten = 0;
         let aborted = false;
         for (let i = 0; i < records.length; i++) {
           chunk += `${JSON.stringify(records[i])}\n`;
@@ -877,10 +878,15 @@ async function flushMlDatasetToDiskAsync(): Promise<void> {
             await fh.write(chunk, undefined, "utf8");
             chunk = "";
             countInChunk = 0;
+            chunksWritten++;
             if (generation !== mlDatasetPersistGeneration) {
               mlDatasetPersistPending = true;
               aborted = true;
               break;
+            }
+            // Yield to the event loop every 1,000 records so background flushes never stall live orderbook ticks.
+            if (chunksWritten % 4 === 0) {
+              await new Promise<void>((resolve) => setImmediate(resolve));
             }
           }
         }
@@ -2146,7 +2152,11 @@ function isSameLocalDay(isoTs: string, targetDayKey: string): boolean {
     const ms = Date.parse(isoTs);
     if (!Number.isFinite(ms)) return false;
     dayKey = getLocalDateInfo(new Date(ms)).dayKey;
-    if (isoDayKeyCache.size > 2500) isoDayKeyCache.clear();
+    while (isoDayKeyCache.size >= 2500) {
+      const oldest = isoDayKeyCache.keys().next().value;
+      if (oldest === undefined) break;
+      isoDayKeyCache.delete(oldest);
+    }
     isoDayKeyCache.set(cacheKey, dayKey);
   }
   return dayKey === targetDayKey;
