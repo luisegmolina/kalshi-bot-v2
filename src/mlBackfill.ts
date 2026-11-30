@@ -55,7 +55,9 @@ export function createKalshiOutcomeFetcher(client: {
   };
 }
 
-export async function runMlOutcomeBackfill(
+let activeMlBackfillPromise: Promise<MlBackfillStats> | null = null;
+
+async function runMlOutcomeBackfillImpl(
   fetcher: MlOutcomeFetcher,
   opts: { limit?: number; maxProbes?: number; maxResolutions?: number } = {}
 ): Promise<MlBackfillStats> {
@@ -93,6 +95,22 @@ export async function runMlOutcomeBackfill(
   }
   stats.pending_remaining = getMlDatasetStats().pending_snapshots;
   return stats;
+}
+
+export async function runMlOutcomeBackfill(
+  fetcher: MlOutcomeFetcher,
+  opts: { limit?: number; maxProbes?: number; maxResolutions?: number } = {}
+): Promise<MlBackfillStats> {
+  if (activeMlBackfillPromise) {
+    return activeMlBackfillPromise;
+  }
+  const run = runMlOutcomeBackfillImpl(fetcher, opts).finally(() => {
+    if (activeMlBackfillPromise === run) {
+      activeMlBackfillPromise = null;
+    }
+  });
+  activeMlBackfillPromise = run;
+  return run;
 }
 
 /** Same runner, driven directly by a Kalshi client (used by the engine). */

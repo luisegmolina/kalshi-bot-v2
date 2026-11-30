@@ -1100,6 +1100,7 @@ export class TradingBot {
   private lastAutoProfileSwitchTs = 0;
   private pendingAutoProfileKey = "";
   private pendingAutoProfileTicks = 0;
+  private lastBlockedProfileSwitchLog: { key: string; tsMs: number } = { key: "", tsMs: 0 };
   autoSwitchHistory: AutoSwitchHistoryEntry[] = [];
 
   recordStrategySwitch(entry: Omit<AutoSwitchHistoryEntry, "ts">): void {
@@ -3882,6 +3883,8 @@ export class TradingBot {
     orderbook?: OrderbookLevelsLike | null,
     extra?: { lastPriceCents?: number | null; obSource?: string | null }
   ): void {
+    // Never let the parallel Admin Demo Shadow worker write Kalshi Demo orderbooks into the LIVE ML dataset
+    if (this.isAdminDemoShadow) return;
     const capturedAtMs = Date.now();
     const closeMs = closeIso ? parseIsoMs(closeIso) : null;
     const secondsLeft = closeMs !== null ? (closeMs - capturedAtMs) / 1000 : minutesLeft * 60;
@@ -4082,6 +4085,7 @@ export class TradingBot {
   }
 
   private async resolvePendingMlSnapshots(client: KalshiClient): Promise<void> {
+    if (this.isAdminDemoShadow) return;
     const nowMs = Date.now();
     if (nowMs - this.lastMlResolveMs < 30_000) return;
     this.lastMlResolveMs = nowMs;
@@ -4127,7 +4131,7 @@ export class TradingBot {
     cfg: BotConfig,
     enabledSeriesList: string[]
   ): Promise<void> {
-    if (process.env.NODE_ENV === "test") return;
+    if (process.env.NODE_ENV === "test" || this.isAdminDemoShadow) return;
     const nowMs = Date.now();
     if (nowMs - this.lastMlLateSampleMs < 5_000) return;
     this.lastMlLateSampleMs = nowMs;
@@ -5453,7 +5457,7 @@ export class TradingBot {
       }
 
       const switchEval = evaluateAutoProfileRuntimeSwitch({
-        autoSelectEnabled: Number(cfg.auto_select_profile || 0) === 1 && !isCopilotEndgameOnlyMode(cfg),
+        autoSelectEnabled: !this.isAdminDemoShadow && Number(cfg.auto_select_profile || 0) === 1 && !isCopilotEndgameOnlyMode(cfg),
         openPositionsCount: Object.keys(this.openPositions).length,
         currentStrategyMode: cfg.strategy_mode || "ai_quant_hybrid",
         currentPresetKey: currentKey,
@@ -5475,7 +5479,7 @@ export class TradingBot {
       if (switchEval.shouldSwitch && switchEval.reason !== "endgame_rollover") {
         hierarchyDecision = decideProfileSwitch({
           mode: this.getAutoSwitchMode(),
-          autoSelectEnabled: Number(cfg.auto_select_profile || 0) === 1 && !isCopilotEndgameOnlyMode(cfg),
+          autoSelectEnabled: !this.isAdminDemoShadow && Number(cfg.auto_select_profile || 0) === 1 && !isCopilotEndgameOnlyMode(cfg),
           openPositionsCount: Object.keys(this.openPositions).length,
           adminOverridePreset: cfg.admin_strategy_override || "",
           currentKey,
@@ -5505,53 +5509,64 @@ export class TradingBot {
         });
         hierarchyAllows = hierarchyDecision.allowed;
         if (!hierarchyAllows) {
-          // Intento bloqueado por la jerarquía: queda en el registro de
-          // auditoría (tarea 11) con su motivo, no se pierde en silencio.
-          recordProfileSwitch({
-            from_key: currentKey || cfg.strategy_mode || "custom",
-            to_key: switchEval.targetPresetKey,
-            regime: getRegime(Date.now()),
-            method: "backtest",
-            applied: false,
-            blocked_reason: hierarchyDecision.reason,
-            scores: {
-              backtest: this.lastProfileRanking
-                ? {
-                    candidate: this.lastProfileRanking.winner_key,
-                    pnl_per_round:
-                      this.lastProfileRanking.rows.find((r) => r.key === this.lastProfileRanking!.winner_key)?.pnl_per_round ?? null,
-                    rank: null,
-                  }
-                : null,
-              rules: {
-                candidate: autoDecision.recommended_key,
-                score: autoDecision.top_candidates?.[0]?.score ?? null,
-                confidence: autoDecision.confidence,
+          // Reset tick counter and deduplicate identical blocked audit entries (30m cooldown)
+          // so the 100-entry profile audit log is never flooded every 1s tick.
+          this.pendingAutoProfileTicks = 0;
+          const nowBlockMs = Date.now();
+          const fromAuditKey = currentKey || cfg.strategy_mode || "custom";
+          const blockDedupKey = `${fromAuditKey}|${switchEval.targetPresetKey}|${hierarchyDecision.reason}`;
+          const shouldLogBlocked =
+            !this.isAdminDemoShadow &&
+            (this.lastBlockedProfileSwitchLog.key !== blockDedupKey ||
+              nowBlockMs - this.lastBlockedProfileSwitchLog.tsMs >= 30 * 60_000);
+          if (shouldLogBlocked) {
+            this.lastBlockedProfileSwitchLog = { key: blockDedupKey, tsMs: nowBlockMs };
+            recordProfileSwitch({
+              from_key: fromAuditKey,
+              to_key: switchEval.targetPresetKey,
+              regime: getRegime(nowBlockMs),
+              method: "backtest",
+              applied: false,
+              blocked_reason: hierarchyDecision.reason,
+              scores: {
+                backtest: this.lastProfileRanking
+                  ? {
+                      candidate: this.lastProfileRanking.winner_key,
+                      pnl_per_round:
+                        this.lastProfileRanking.rows.find((r) => r.key === this.lastProfileRanking!.winner_key)?.pnl_per_round ?? null,
+                      rank: null,
+                    }
+                  : null,
+                rules: {
+                  candidate: autoDecision.recommended_key,
+                  score: autoDecision.top_candidates?.[0]?.score ?? null,
+                  confidence: autoDecision.confidence,
+                },
+                gemini: this.lastGeminiRecommendation
+                  ? {
+                      candidate: this.lastGeminiRecommendation.recommended_preset,
+                      confidence: this.lastGeminiRecommendation.confidence,
+                      calibrated: false,
+                    }
+                  : null,
               },
-              gemini: this.lastGeminiRecommendation
-                ? {
-                    candidate: this.lastGeminiRecommendation.recommended_preset,
-                    confidence: this.lastGeminiRecommendation.confidence,
-                    calibrated: false,
-                  }
-                : null,
-            },
-            trailing: {
-              outgoing: trailingStatsFromRow(this.lastProfileRanking?.rows.find((r) => r.key === currentKey)),
-              incoming: trailingStatsFromRow(this.lastProfileRanking?.rows.find((r) => r.key === switchEval.targetPresetKey)),
-            },
-            veto: hierarchyDecision.veto,
-            hysteresis: {
-              elapsed_since_last_switch_ms: Date.now() - this.lastAutoProfileSwitchTs,
-              min_time_ms: 4 * 3600_000,
-              margin_pct: hierarchyDecision.margin_pct,
-            },
-            reason_es: hierarchyDecision.reason,
-            reason_en: hierarchyDecision.reason,
-          });
+              trailing: {
+                outgoing: trailingStatsFromRow(this.lastProfileRanking?.rows.find((r) => r.key === currentKey)),
+                incoming: trailingStatsFromRow(this.lastProfileRanking?.rows.find((r) => r.key === switchEval.targetPresetKey)),
+              },
+              veto: hierarchyDecision.veto,
+              hysteresis: {
+                elapsed_since_last_switch_ms: nowBlockMs - this.lastAutoProfileSwitchTs,
+                min_time_ms: 4 * 3600_000,
+                margin_pct: hierarchyDecision.margin_pct,
+              },
+              reason_es: hierarchyDecision.reason,
+              reason_en: hierarchyDecision.reason,
+            });
+          }
         }
       }
-      if (switchEval.shouldSwitch && hierarchyAllows) {
+      if (switchEval.shouldSwitch && hierarchyAllows && !this.isAdminDemoShadow) {
         const patch = extractAdaptivePresetPatch(switchEval.targetPresetKey);
         if (Object.keys(patch).length > 0) {
           if (!this.isAdminDemoShadow) saveConfig(patch, this.userId);
@@ -6635,13 +6650,21 @@ export class TradingBot {
     }
 
     // Golden Rule #4 + v2.168 Upgrade #1: Dynamic Quality Bankroll Sizing (10% conservative -> 12% standard -> 16%–18% A+ >=3.3x ATR)
+    // Pre-Endgame 2:30 carries 2+ minutes of unhedged gamma risk without SL, so cap it conservatively (5% Forex/basis-prone, 7% crypto).
     const hasPositiveBalance = availableBalanceUsd !== null && Number.isFinite(availableBalanceUsd) && availableBalanceUsd > 0;
+    const isBasisProneSeries = getKalshi15mSeriesInfo(chosen.series).category !== "crypto";
     const endgameQualityPlan = computeEndgameQualityBankrollPct({
       cushionAtr: Number(execAnalysis?.endgame_cushion_atr ?? 2.6),
       askCents: askPrice,
     });
+    const effectiveEndgameMaxCapPct = isPreEndgameEntry
+      ? (isBasisProneSeries ? 5 : 7)
+      : endgameQualityPlan.maxCapPct;
+    const effectiveEndgameOrderPct = isPreEndgameEntry
+      ? Math.min(effectiveEndgameMaxCapPct, Math.max(3, Number((Number(cfg.order_size_pct ?? 4) * 1.25).toFixed(2))))
+      : endgameQualityPlan.orderSizePct;
     const endgameMaxPctCapUsd = hasPositiveBalance
-      ? Number((availableBalanceUsd! * (endgameQualityPlan.maxCapPct / 100)).toFixed(2))
+      ? Number((availableBalanceUsd! * (effectiveEndgameMaxCapPct / 100)).toFixed(2))
       : HARD_MAX_ORDER_USD;
     const configuredMaxOrderUsd = Math.min(HARD_MAX_ORDER_USD, Math.max(1, Number(cfg.max_order_usd ?? HARD_MAX_ORDER_USD)));
     const streakSnap = !isEndgameEntry ? this.getStreakSizerSnapshot(cfg, chosen.series) : null;
@@ -6653,7 +6676,7 @@ export class TradingBot {
       : configuredMaxOrderUsd;
     const sizingBase = computeDynamicPositionSize({
       sizingMode: isEndgameEntry && hasPositiveBalance ? "pct_balance" : ((cfg.sizing_mode || "pct_balance") as SizingMode),
-      orderSizePct: isEndgameEntry && hasPositiveBalance ? endgameQualityPlan.orderSizePct : Number(cfg.order_size_pct ?? 4),
+      orderSizePct: isEndgameEntry && hasPositiveBalance ? effectiveEndgameOrderPct : Number(cfg.order_size_pct ?? 4),
       orderSizeUsd: Number(cfg.order_size_usd ?? 100),
       contractsPerTrade: Math.max(1, Math.min(HARD_MAX_CONTRACTS_PER_ORDER, Math.trunc(Number(cfg.contracts_per_trade || 3)))),
       maxOrderUsd: effectiveMaxOrderUsd,
@@ -6755,6 +6778,13 @@ export class TradingBot {
     let entryMostlyMaker = false;
     let smartMakerWeightedSumCents = 0;
     let smartMakerFilledCount = 0;
+    const entryAuxiliaryOrderRefs = new Set<string>();
+    const trackEntryOrderRef = (o?: { order_id?: string | null; client_order_id?: string | null } | null): void => {
+      const oid = String(o?.order_id || "").trim();
+      const cid = String(o?.client_order_id || "").trim();
+      if (oid) entryAuxiliaryOrderRefs.add(oid);
+      if (cid) entryAuxiliaryOrderRefs.add(cid);
+    };
     try {
       try {
         const useMaker = !isEndgameEntry && Boolean(Number(cfg.maker_entry || 0)) && askPrice - freshBid >= 2;
@@ -6854,6 +6884,7 @@ export class TradingBot {
               });
               let smFilled = Math.max(0, roundKalshiFillCount(smRes.filled || 0));
               const smOid = smRes.order_id;
+              trackEntryOrderRef(smRes);
               if (smOid && smFilled < contracts) {
                 const smDeadline = Date.now() + smartMakerPlan.waitMs;
                 const stepMs = Math.max(25, Math.min(500, Math.floor(smartMakerPlan.waitMs / 3)));
@@ -6882,6 +6913,10 @@ export class TradingBot {
                     } catch (cErr: any) {
                       logEvent("WARN", `⚠️ Smart Maker cancel fallo (${cTry}/2) en ${execTicker} (${smOid}): ${formatKalshiErrorMessage(cErr)}`, this.userId);
                     }
+                  }
+                  // Brief settle pause after cancel so any in-flight maker fill is captured before IOC fallback sizing
+                  if (process.env.NODE_ENV !== "test") {
+                    await new Promise((r) => setTimeout(r, 120));
                   }
                   try {
                     const finalOrd = await client.getOrder(smOid, execTicker);
@@ -6991,6 +7026,7 @@ export class TradingBot {
           let iocLegFilled = 0;
           if (liqPlan.iocContracts > 0) {
             res = await client.placeLimitOrder(execTicker, decision, liqPlan.iocContracts, liqPlan.iocPriceCents, 0);
+            trackEntryOrderRef(res);
             const rawResp = res.response || {};
             orderObj = rawResp.order || rawResp;
             iocLegFilled = res.filled;
@@ -7047,6 +7083,7 @@ export class TradingBot {
                   }
                   throw crossErr;
                 });
+              trackEntryOrderRef(makerRes);
               let makerFilledTotal = makerRes.filled || 0;
               const remMaker = Math.max(0, overflowContracts - makerFilledTotal);
               if (remMaker > 0 && makerRes.order_id) {
@@ -7068,6 +7105,9 @@ export class TradingBot {
                   needFinalMakerFillCheck = true;
                 }
                 if (needFinalMakerFillCheck) {
+                  if (process.env.NODE_ENV !== "test") {
+                    await new Promise((r) => setTimeout(r, 120));
+                  }
                   try {
                     const postCancelOrd = await client.getOrder(makerRes.order_id, execTicker);
                     const rawPostMF = postCancelOrd?.fill_count_fp ?? postCancelOrd?.fill_count ?? postCancelOrd?.filled_count ?? makerFilledTotal;
@@ -7159,6 +7199,7 @@ export class TradingBot {
       const streakTag =
         streakSnap && streakSnap.mode !== "normal" ? `[${streakSnap.mode === "boost" ? "Impulso 1.25x" : "Escudo 0.55x"}] ` : "";
       const multiTag = multiScanEnabled && chosen.series !== primarySeries ? `[MULTI ${chosen.series}] ` : "";
+      trackEntryOrderRef(res);
       recordTrade({
         mode: cfg.mode,
         ticker: execTicker,
@@ -7168,6 +7209,7 @@ export class TradingBot {
         cost_usd: realCost,
         client_order_id: res.client_order_id || "",
         order_id: res.order_id || "",
+        ...(entryAuxiliaryOrderRefs.size > 0 ? { fill_ids: Array.from(entryAuxiliaryOrderRefs) } : {}),
         reason: `${multiTag}${makerTag}${streakTag}${execAnalysis.reason || ""}`,
         user_id: this.userId,
         predicted_prob_yes: predProbYes,

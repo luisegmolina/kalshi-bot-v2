@@ -730,6 +730,12 @@ export function trainLogisticLocalMlModel(
   const nVal = valSet.length;
   const nTrain = trainSet.length;
   if (nTrain < 20) {
+    if (nTrain === 0 && nVal === 0 && split.validation_days.length === 1) {
+      return {
+        ok: false,
+        error: `Solo hay 1 día calendario con rondas late ejecutables (${split.validation_days[0]}: ${labeled.length} rondas); se requieren al menos 2 días distintos para validación temporal por día (holdout).`,
+      };
+    }
     return {
       ok: false,
       error: `Muestras insuficientes para holdout temporal por día/ronda (train=${nTrain}, val=${nVal}).`,

@@ -404,7 +404,7 @@ app.use((req, res, next) => {
 
 let lastHighRssWarnMs = 0;
 
-app.get("/healthz", (_req, res) => {
+app.get(["/healthz", "/api/healthz"], (_req, res) => {
   const diag = getPersistenceDiagnostics();
   const mem = getMemoryDiagnostics();
   const runtime = getRuntimeHealthMetrics();
@@ -957,6 +957,7 @@ app.use((req, res, next) => {
   const p = req.path || "";
   if (
     p === "/healthz" ||
+    p === "/api/healthz" ||
     p === "/styles.css" ||
     p.startsWith("/vendor/") ||
     p.endsWith(".svg") ||

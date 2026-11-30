@@ -805,7 +805,8 @@ export function evaluatePreEndgameDiscountHarvest(params: {
     return empty;
   }
   const scale = Math.max(0.05, Number(params.atrScale || 1.0));
-  const effAtrPct = Math.max(params.atrPct, 0.025 * scale);
+  const minAtrFloorPct = params.isBasisProneFeed ? Math.max(0.012, 0.05 * scale) : 0.025 * scale;
+  const effAtrPct = Math.max(params.atrPct, minAtrFloorPct);
   const atrUsd = (effAtrPct / 100) * params.price;
   const distUsd = Math.abs(params.price - params.targetPrice);
   const cushionAtr = atrUsd > 0 ? Number((distUsd / atrUsd).toFixed(2)) : 0;
@@ -846,7 +847,12 @@ export function evaluatePreEndgameDiscountHarvest(params: {
   }
 
   const rawSideProb = winSide === "yes" ? params.fairProbYes : 1 - params.fairProbYes;
-  const calibratedProb = Number(Math.min(0.98, Math.max(rawSideProb, Math.min(0.955, (winAsk + 7) / 100))).toFixed(4));
+  const breakevenProb = (winAsk + takerFeeCents) / 100;
+  const minModelEv = params.isBasisProneFeed ? 0.03 : 0.015;
+  if (!Number.isFinite(rawSideProb) || rawSideProb < breakevenProb + minModelEv) {
+    return empty;
+  }
+  const calibratedProb = Number(Math.min(0.98, rawSideProb).toFixed(4));
   const secsLeft = Math.round(mLeft * 60);
 
   return {
