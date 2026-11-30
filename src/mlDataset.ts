@@ -104,6 +104,19 @@ export function validateMlQuotes(quotes: MlQuoteSnapshot): MlQuoteValidation {
 export type MlQuoteSource = "orderbook" | "analysis" | "mixed" | "complement";
 
 /**
+ * One leg the coherence guard discarded because it made its side crossed.
+ * `discarded_value` was the stale (analysis-sourced) price; `repaired_value`
+ * is the re-derivation from the fresh opposite leg, or null when no coherent
+ * re-derivation existed and the leg was left missing (still invalid, but for
+ * the honest reason — missing, not crossed).
+ */
+export interface MlCoherenceRepair {
+  leg: keyof MlQuoteSnapshot;
+  discarded_value: number;
+  repaired_value: number | null;
+}
+
+/**
  * Names the exact quote legs that are missing, for the per-cause invalid-price log.
  * Returns e.g. ["yes_ask", "no_bid"] or [] when the four legs are present.
  */
@@ -133,43 +146,65 @@ export function diagnoseMlQuoteGaps(quotes: MlQuoteSnapshot): string[] {
  * - "analysis": all four legs came from the analysis passthrough.
  * - "mixed": legs came from both sources, no derivation needed.
  * - "complement": at least one leg was derived from the opposite side.
+ *
+ * Coherence guard (30-nov-2026): a crossed side (bid >= ask) means the two
+ * legs came from different instants — the fresh live book on one leg, a
+ * stale market-object field on the other. The stale leg is the suspect: it is
+ * discarded and re-derived from the fresh opposite leg when that yields a
+ * coherent price; otherwise the leg is left missing (still invalid, but for
+ * the honest reason). A side whose legs both come from the same source is
+ * left alone: a crossed live book is the book guards' job (WS guard,
+ * parseOrderbookSummary), and a locked book (bid == ask) is a real market
+ * state the validator still marks invalid (punto 4, no tocado aquí).
+ * `coherence_repairs` records every discarded leg so the caller can log it.
  */
 export function resolveMlSnapshotQuotes(
   analysis: { yes_bid?: unknown; yes_ask?: unknown; no_bid?: unknown; no_ask?: unknown } | null | undefined,
   orderbook: { yes_bid?: unknown; yes_ask?: unknown; no_bid?: unknown; no_ask?: unknown } | null | undefined
-): { quotes: MlQuoteSnapshot; quote_source: MlQuoteSource } {
+): { quotes: MlQuoteSnapshot; quote_source: MlQuoteSource; coherence_repairs: MlCoherenceRepair[] } {
   const asCents = (value: unknown): number | null => {
     if (value === null || value === undefined || value === "") return null;
     const n = typeof value === "number" ? value : Number(value);
     return Number.isFinite(n) ? n : null;
   };
+  const fields = ["yes_bid", "yes_ask", "no_bid", "no_ask"] as const;
+  type LegField = (typeof fields)[number];
+  type LegProvenance = "orderbook" | "analysis" | null;
   const fromOrderbook: Record<string, boolean> = {};
+  // Provenance per leg: the live book is the fresh source, the analysis
+  // passthrough is the older one (market-object fields, up to ~35 s old).
+  // Derived legs inherit the provenance of the leg they were derived from,
+  // so a leg derived from a stale leg can never count as fresh.
+  const legSource: Record<LegField, LegProvenance> = {
+    yes_bid: null,
+    yes_ask: null,
+    no_bid: null,
+    no_ask: null,
+  };
   const quotes: MlQuoteSnapshot = { yes_bid: null, yes_ask: null, no_bid: null, no_ask: null };
-  for (const field of ["yes_bid", "yes_ask", "no_bid", "no_ask"] as const) {
+  for (const field of fields) {
     const obValue = asCents((orderbook as Record<string, unknown> | null | undefined)?.[field]);
     if (obValue !== null) {
       quotes[field] = obValue;
       fromOrderbook[field] = true;
+      legSource[field] = "orderbook";
     } else {
       quotes[field] = asCents((analysis as Record<string, unknown> | null | undefined)?.[field]);
+      if (quotes[field] !== null) legSource[field] = "analysis";
     }
   }
-  const allFromOrderbook = (["yes_bid", "yes_ask", "no_bid", "no_ask"] as const).every(
-    (field) => fromOrderbook[field]
-  );
-  const allFromAnalysis = (["yes_bid", "yes_ask", "no_bid", "no_ask"] as const).every(
-    (field) => !fromOrderbook[field] && quotes[field] !== null
-  );
-  let quoteSource: MlQuoteSource = allFromOrderbook
-    ? "orderbook"
-    : allFromAnalysis
-    ? "analysis"
-    : "mixed";
-  const derive = (target: keyof MlQuoteSnapshot, source: keyof MlQuoteSnapshot): boolean => {
+  const classifySource = (derivedAny: boolean): MlQuoteSource => {
+    if (derivedAny) return "complement";
+    const allFromOrderbook = fields.every((field) => fromOrderbook[field]);
+    const allFromAnalysis = fields.every((field) => !fromOrderbook[field] && quotes[field] !== null);
+    return allFromOrderbook ? "orderbook" : allFromAnalysis ? "analysis" : "mixed";
+  };
+  const derive = (target: LegField, source: LegField): boolean => {
     if (quotes[target] !== null || quotes[source] === null) return false;
     const derived = 100 - Number(quotes[source]);
     if (!Number.isFinite(derived) || derived < 1 || derived > 99) return false;
     quotes[target] = derived;
+    legSource[target] = legSource[source];
     return true;
   };
   // Evaluate every derivation (no || short-circuit: each leg is independent).
@@ -177,9 +212,64 @@ export function resolveMlSnapshotQuotes(
   const derivedNoAsk = derive("no_ask", "yes_bid");
   const derivedYesBid = derive("yes_bid", "no_ask");
   const derivedNoBid = derive("no_bid", "yes_ask");
-  const derivedAny = derivedYesAsk || derivedNoAsk || derivedYesBid || derivedNoBid;
-  if (derivedAny) quoteSource = "complement";
-  return { quotes, quote_source: quoteSource };
+  let derivedAny = derivedYesAsk || derivedNoAsk || derivedYesBid || derivedNoBid;
+  let quoteSource = classifySource(derivedAny);
+
+  // Coherence guard: decide every discard from the pre-repair provenance, so
+  // one side's repair cannot change what the other side sees.
+  const complementOf: Record<LegField, LegField> = {
+    yes_ask: "no_bid",
+    no_ask: "yes_bid",
+    yes_bid: "no_ask",
+    no_bid: "yes_ask",
+  };
+  const sides = [
+    { bid: "yes_bid", ask: "yes_ask" },
+    { bid: "no_bid", ask: "no_ask" },
+  ] as const;
+  const repairs: MlCoherenceRepair[] = [];
+  for (const { bid, ask } of sides) {
+    const bidValue = quotes[bid];
+    const askValue = quotes[ask];
+    if (bidValue === null || askValue === null || bidValue < askValue) continue;
+    // Crossed side: repair only when exactly one leg is stale (analysis) and
+    // the other is fresh (orderbook). Both fresh or both stale: leave as-is.
+    const bidStale = legSource[bid] === "analysis";
+    const askStale = legSource[ask] === "analysis";
+    if (bidStale === askStale) continue;
+    const staleLeg: LegField = bidStale ? bid : ask;
+    const survivingLeg: LegField = bidStale ? ask : bid;
+    const discardedValue = quotes[staleLeg];
+    if (discardedValue === null) continue;
+    // Discard the stale leg first; then try to re-derive it from the fresh
+    // opposite leg (never from a leg derived from the discarded one: its
+    // provenance is "analysis", so it cannot count as fresh).
+    quotes[staleLeg] = null;
+    legSource[staleLeg] = null;
+    fromOrderbook[staleLeg] = false;
+    let repairedValue: number | null = null;
+    const opposite = complementOf[staleLeg];
+    if (legSource[opposite] === "orderbook" && quotes[opposite] !== null) {
+      const candidate = 100 - Number(quotes[opposite]);
+      const survivingValue = quotes[survivingLeg];
+      const coherent =
+        Number.isFinite(candidate) &&
+        candidate >= 1 &&
+        candidate <= 99 &&
+        survivingValue !== null &&
+        (staleLeg === "yes_ask" || staleLeg === "no_ask" ? candidate > survivingValue : candidate < survivingValue);
+      if (coherent) {
+        repairedValue = candidate;
+        quotes[staleLeg] = candidate;
+        legSource[staleLeg] = "orderbook";
+        fromOrderbook[staleLeg] = true;
+        derivedAny = true;
+      }
+    }
+    repairs.push({ leg: staleLeg, discarded_value: discardedValue, repaired_value: repairedValue });
+  }
+  if (repairs.length > 0) quoteSource = classifySource(derivedAny);
+  return { quotes, quote_source: quoteSource, coherence_repairs: repairs };
 }
 
 /** Counts every invalid_reason token across records (the per-cause breakdown). */

@@ -103,6 +103,72 @@ describe("ML dataset quotes: per-field diagnosis and live-book merge (Parte 2, t
     assert.ok(validateMlQuotes(oneLeg.quotes).invalid_reason?.includes("no_bid_missing"));
   });
 
+  it("coherence guard re-derives a crossed mixed side from the fresh leg", () => {
+    // Diagnosis case: live book one-sided (yes_bid 97, no_bid 2) + stale
+    // analysis yes_ask 92 -> merged yes side crossed (97 >= 92). The guard
+    // discards the stale ask and re-derives it from the fresh no_bid: 98.
+    const repaired = resolveMlSnapshotQuotes(
+      { yes_bid: 95, yes_ask: 92, no_bid: 8, no_ask: 5 },
+      { yes_bid: 97, yes_ask: null, no_bid: 2, no_ask: 3 }
+    );
+    assert.deepEqual(repaired.quotes, { yes_bid: 97, yes_ask: 98, no_bid: 2, no_ask: 3 });
+    assert.deepEqual(repaired.coherence_repairs, [
+      { leg: "yes_ask", discarded_value: 92, repaired_value: 98 },
+    ]);
+    assert.equal(repaired.quote_source, "complement");
+    assert.equal(validateMlQuotes(repaired.quotes).price_valid, true);
+  });
+
+  it("coherence guard drops the stale leg when no fresh opposite leg exists", () => {
+    // Book one-sided (yes_bid 97, no_ask 3) + stale analysis legs (yes_ask 92,
+    // no_bid 8): both sides crossed. No fresh opposite leg to re-derive
+    // from, so the stale legs are left missing — still invalid, but for the
+    // honest reason (missing, not crossed).
+    const dropped = resolveMlSnapshotQuotes(
+      { yes_bid: 95, yes_ask: 92, no_bid: 8, no_ask: 5 },
+      { yes_bid: 97, yes_ask: null, no_bid: null, no_ask: 3 }
+    );
+    assert.deepEqual(dropped.quotes, { yes_bid: 97, yes_ask: null, no_bid: null, no_ask: 3 });
+    assert.deepEqual(dropped.coherence_repairs, [
+      { leg: "yes_ask", discarded_value: 92, repaired_value: null },
+      { leg: "no_bid", discarded_value: 8, repaired_value: null },
+    ]);
+    const v = validateMlQuotes(dropped.quotes);
+    assert.equal(v.price_valid, false);
+    assert.ok(v.invalid_reason?.includes("yes_ask_missing"), v.invalid_reason ?? "");
+    assert.ok(v.invalid_reason?.includes("no_bid_missing"), v.invalid_reason ?? "");
+    assert.ok(!v.invalid_reason?.includes("crossed"), v.invalid_reason ?? "");
+  });
+
+  it("coherence guard leaves crossed same-source pairs alone (no invented price)", () => {
+    // Both legs from analysis: the pair is crossed as recorded; there is no
+    // fresh leg to repair from.
+    const fromAnalysis = resolveMlSnapshotQuotes(
+      { yes_bid: 97, yes_ask: 92, no_bid: 8, no_ask: 3 },
+      null
+    );
+    assert.deepEqual(fromAnalysis.quotes, { yes_bid: 97, yes_ask: 92, no_bid: 8, no_ask: 3 });
+    assert.deepEqual(fromAnalysis.coherence_repairs, []);
+    assert.ok(
+      validateMlQuotes(fromAnalysis.quotes).invalid_reason?.includes("yes_quote_crossed_or_out_of_range")
+    );
+    // Both legs from the live book: also left alone (a crossed book is the
+    // book guards' job, not the resolver's).
+    const fromBook = resolveMlSnapshotQuotes(null, { yes_bid: 97, yes_ask: 92, no_bid: 8, no_ask: 3 });
+    assert.deepEqual(fromBook.quotes, { yes_bid: 97, yes_ask: 92, no_bid: 8, no_ask: 3 });
+    assert.deepEqual(fromBook.coherence_repairs, []);
+  });
+
+  it("coherence guard does not launder a locked book (bid == ask) into valid", () => {
+    // Punto 4 (validator) is NOT touched here: a locked book stays invalid.
+    const locked = resolveMlSnapshotQuotes(null, { yes_bid: 98, yes_ask: 98, no_bid: 2, no_ask: 2 });
+    assert.deepEqual(locked.quotes, { yes_bid: 98, yes_ask: 98, no_bid: 2, no_ask: 2 });
+    assert.deepEqual(locked.coherence_repairs, []);
+    const v = validateMlQuotes(locked.quotes);
+    assert.equal(v.price_valid, false);
+    assert.ok(v.invalid_reason?.includes("zero_spread_while_open"), v.invalid_reason ?? "");
+  });
+
   it("summarizeMlInvalidReasons counts every invalid_reason token", () => {
     const rows = [
       qualityRow({ price_valid: false, invalid_reason: "yes_quote_missing;yes_ask_missing" }),

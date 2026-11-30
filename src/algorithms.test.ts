@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   calcNetClosePnlUsd,
+  centsFromMarket,
   extractTargetPrice,
   marketYesIsAbove,
   parseFillPriceCents,
@@ -560,6 +561,26 @@ test("reconcileKalshiPositions detects manual opens, updates, and closes immedia
   assert.equal(diff.updated.length, 1);
   assert.equal(diff.updated[0].ticker, "KXETH15M-LIVE");
   assert.equal(diff.updated[0].contracts, 8);
+});
+
+test("centsFromMarket treats 0/100 market fields as no resting order (null)", () => {
+  // A 0 or 100 on a market field means "no order on this side", not a price.
+  assert.equal(centsFromMarket({ yes_bid: 0 }, "yes_bid", "yes_bid_dollars"), null);
+  assert.equal(centsFromMarket({ yes_bid: 100 }, "yes_bid", "yes_bid_dollars"), null);
+  assert.equal(centsFromMarket({ yes_bid: 0, yes_bid_dollars: 0 }, "yes_bid", "yes_bid_dollars"), null);
+  assert.equal(centsFromMarket({ yes_bid: 100, yes_bid_dollars: 1 }, "yes_bid", "yes_bid_dollars"), null);
+  // Normal prices pass through, including the 1..99 edges.
+  assert.equal(centsFromMarket({ yes_bid: 60 }, "yes_bid", "yes_bid_dollars"), 60);
+  assert.equal(centsFromMarket({ yes_bid: 1 }, "yes_bid", "yes_bid_dollars"), 1);
+  assert.equal(centsFromMarket({ yes_bid: 99 }, "yes_bid", "yes_bid_dollars"), 99);
+  // Dollars fallback still works, and is range-checked the same way.
+  assert.equal(centsFromMarket({}, "yes_bid", "yes_bid_dollars"), null);
+  assert.equal(centsFromMarket({ yes_bid_dollars: 0.6 }, "yes_bid", "yes_bid_dollars"), 60);
+  assert.equal(centsFromMarket({ yes_bid_dollars: 0 }, "yes_bid", "yes_bid_dollars"), null);
+  assert.equal(centsFromMarket({ yes_bid_dollars: 1 }, "yes_bid", "yes_bid_dollars"), null);
+  // Out-of-range values (never executable) also fall through to null.
+  assert.equal(centsFromMarket({ yes_bid: 150 }, "yes_bid", "yes_bid_dollars"), null);
+  assert.equal(centsFromMarket({ yes_bid: -5 }, "yes_bid", "yes_bid_dollars"), null);
 });
 
 

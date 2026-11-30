@@ -113,6 +113,48 @@ describe("Kalshi V2 pure order helpers", () => {
     assert.equal(fill.avg_price_cents, 38); // 100 - 62
     assert.equal(fill.exchange_index, 2);
   });
+
+  it("parseOrderbookSummary nulls the legs of a crossed book (WS-guard mirror)", () => {
+    // Crossed HTTP book (yes_bid 97 + no_bid 8 = 105 > 100): the legs must not
+    // reach the collector or the trading paths as executable prices.
+    const crossed = KalshiClient.parseOrderbookSummary({
+      orderbook: {
+        yes: [[97, 10]],
+        no: [[8, 10]],
+      },
+    });
+    assert.equal(crossed.yes_bid, null);
+    assert.equal(crossed.no_bid, null);
+    assert.equal(crossed.yes_ask, null);
+    assert.equal(crossed.no_ask, null);
+    // The level arrays stay as raw evidence (depth/display only).
+    assert.deepEqual(crossed.yes_levels, [[97, 10]]);
+    assert.deepEqual(crossed.no_levels, [[8, 10]]);
+
+    // A locked book (sum exactly 100, spread 0) still passes, like the WS guard.
+    const locked = KalshiClient.parseOrderbookSummary({
+      orderbook: {
+        yes: [[98, 10]],
+        no: [[2, 10]],
+      },
+    });
+    assert.equal(locked.yes_bid, 98);
+    assert.equal(locked.yes_ask, 98);
+    assert.equal(locked.no_bid, 2);
+    assert.equal(locked.no_ask, 2);
+
+    // A normal book is untouched.
+    const normal = KalshiClient.parseOrderbookSummary({
+      orderbook: {
+        yes: [[60, 10]],
+        no: [[38, 10]],
+      },
+    });
+    assert.equal(normal.yes_bid, 60);
+    assert.equal(normal.yes_ask, 62);
+    assert.equal(normal.no_bid, 38);
+    assert.equal(normal.no_ask, 40);
+  });
 });
 
 describe("KalshiClient ultra-fast V2 endpoints", () => {

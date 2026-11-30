@@ -481,12 +481,23 @@ export function centsFromMarket(market: any, centsKey: string, dollarsKey: strin
   const val = market?.[centsKey];
   if (val !== undefined && val !== null) {
     const n = Number(val);
-    if (Number.isFinite(n)) return Math.round(n);
+    if (Number.isFinite(n)) {
+      const cents = Math.round(n);
+      // A 0 or 100 on a market field means "no resting order on this side",
+      // not an executable price: treat it as absent so the caller falls back
+      // (live book, complement, or null) instead of trading/collecting a 0¢
+      // or 100¢ quote. Only 1..99 are executable Kalshi prices; anything
+      // outside that range falls through to the dollars field, then null.
+      if (cents >= 1 && cents <= 99) return cents;
+    }
   }
   const dval = market?.[dollarsKey];
   if (dval !== undefined && dval !== null) {
     const n = Number(dval);
-    if (Number.isFinite(n)) return Math.round(n * 100);
+    if (Number.isFinite(n)) {
+      const cents = Math.round(n * 100);
+      if (cents >= 1 && cents <= 99) return cents;
+    }
   }
   return null;
 }
@@ -3843,7 +3854,11 @@ export class TradingBot {
     // one-sided book — which is why 99% of snapshots arrived with no usable
     // bid/ask. Validation rules are unchanged; a fully empty or crossed book
     // still records an invalid snapshot.
-    const { quotes, quote_source: quoteSource } = resolveMlSnapshotQuotes(analysis, orderbook);
+    const {
+      quotes,
+      quote_source: quoteSource,
+      coherence_repairs: coherenceRepairs,
+    } = resolveMlSnapshotQuotes(analysis, orderbook);
     // Cache the last full analysis per ticker: the late sampler reuses it and
     // only refreshes quotes from the live book, so late sampling does not
     // have to re-run the (slow) full analyzeMarket per tick.
@@ -3963,9 +3978,15 @@ export class TradingBot {
       const lastLog = this.lastMlInvalidQuoteLogMs.get(logKey) || 0;
       if (Date.now() - lastLog >= 600_000) {
         this.lastMlInvalidQuoteLogMs.set(logKey, Date.now());
+        const repairsNote =
+          coherenceRepairs.length > 0
+            ? ` [coherencia: ${coherenceRepairs
+                .map((r) => `${r.leg} ${r.discarded_value}->${r.repaired_value ?? "null"}`)
+                .join(", ")}]`
+            : "";
         logEvent(
           "WARN",
-          `ML snapshot inválido ${ticker} (${phase}, fuente ${quoteSource}): ${storedSnapshot.record.invalid_reason}`,
+          `ML snapshot inválido ${ticker} (${phase}, fuente ${quoteSource}): ${storedSnapshot.record.invalid_reason}${repairsNote}`,
           this.userId
         );
       }

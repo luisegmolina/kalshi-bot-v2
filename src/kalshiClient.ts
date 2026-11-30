@@ -679,6 +679,24 @@ export class KalshiClient {
     const yesBid = yesLv.length ? yesLv[0][0] : null;
     const noBid = noLv.length ? noLv[0][0] : null;
 
+    // Mirror the WS guard in kalshiWs.getBookSummary: a crossed book
+    // (yes_bid + no_bid > 100) is transient feed noise, not executable
+    // prices. Null the legs so the HTTP fallback cannot inject crossed quotes
+    // into the collector or the trading paths; the level arrays stay as raw
+    // evidence (depth/display only). A locked book (sum exactly 100, spread
+    // 0) still passes, like the WS guard. All leg consumers already handle
+    // null legs (empty-book case).
+    if (yesBid !== null && noBid !== null && yesBid + noBid > 100) {
+      return {
+        yes_levels: yesLv,
+        no_levels: noLv,
+        yes_bid: null,
+        no_bid: null,
+        yes_ask: null,
+        no_ask: null,
+      };
+    }
+
     return {
       yes_levels: yesLv,
       no_levels: noLv,
