@@ -186,15 +186,18 @@ export class KalshiWsStream {
   private orderbookSid: number | null = null;
   private subscribedTickers = new Set<string>();
   private books = new Map<string, TickerOrderbookState>();
+  private maxSubscribedTickers: number;
   lastMessageAtMs = 0;
   onFillCallback: ((fillMsg: any) => void) | null = null;
 
   constructor(
     mode: string,
-    signHeadersFn: (method: string, path: string) => Record<string, string>
+    signHeadersFn: (method: string, path: string) => Record<string, string>,
+    maxSubscribedTickers = 40
   ) {
     this.wsUrl = resolveKalshiWsUrl(mode);
     this.signHeadersFn = signHeadersFn;
+    this.maxSubscribedTickers = Math.max(10, Math.trunc(maxSubscribedTickers || 40));
   }
 
   isConnected(): boolean {
@@ -208,7 +211,7 @@ export class KalshiWsStream {
     const evicted: string[] = [];
     for (const tk of clean) {
       if (!this.subscribedTickers.has(tk)) {
-        if (this.subscribedTickers.size >= 40) {
+        if (this.subscribedTickers.size >= this.maxSubscribedTickers) {
           // Prune oldest subscribed ticker & book AND unsubscribe on wire so 24/7 operation stays bounded
           const oldest = this.subscribedTickers.values().next().value;
           if (oldest) {
@@ -261,11 +264,25 @@ export class KalshiWsStream {
     }
   }
 
-  getBookSummary(ticker: string, maxAgeMs = 3500, topN = 5): LiveBookSummary | null {
+  getBookSummary(
+    ticker: string,
+    maxAgeMs = 3500,
+    topN = 5,
+    quietConnectionMaxAgeMs?: number
+  ): LiveBookSummary | null {
     if (!this.connected) return null;
     const st = this.books.get(ticker);
     if (!st) return null;
-    if (Date.now() - st.updatedAtMs > maxAgeMs) return null;
+    const nowMs = Date.now();
+    // On an active WS connection (recent frames/pongs on the socket), a quiet market
+    // with no orderbook deltas for >3.5s still has a valid resting L2 state; keeping it
+    // avoids unnecessary HTTP /orderbook bursts across 20+ series every few seconds.
+    const wsLinkFresh = this.lastMessageAtMs > 0 && nowMs - this.lastMessageAtMs <= 30_000;
+    const effectiveMaxAgeMs =
+      wsLinkFresh && quietConnectionMaxAgeMs !== undefined && quietConnectionMaxAgeMs > maxAgeMs
+        ? quietConnectionMaxAgeMs
+        : maxAgeMs;
+    if (nowMs - st.updatedAtMs > effectiveMaxAgeMs) return null;
     if (st.yes.size === 0 && st.no.size === 0) return null;
     const summary = summarizeBookState(st, topN);
     if (summary.yes_bid !== null && summary.no_bid !== null && summary.yes_bid + summary.no_bid > 100) {

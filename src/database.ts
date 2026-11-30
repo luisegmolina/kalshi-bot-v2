@@ -435,6 +435,7 @@ function isMlSnapshotPriceInvalid(record: MlDatasetRecord): boolean {
         yes_ask: record.yes_ask ?? null,
         no_bid: record.no_bid ?? null,
         no_ask: record.no_ask ?? null,
+        last_price_cents: record.last_price_cents ?? null,
       }).price_valid
     : !record.price_valid;
 }
@@ -3486,6 +3487,7 @@ export function recordMlDatasetSnapshot(input: {
   decision_evaluation?: MlDecisionEvaluation | null;
   seconds_left?: number | null;
   quotes?: MlQuoteSnapshot;
+  last_price_cents?: number | null;
   quote_source?: string | null;
   spread_cents?: number | null;
   executable_price_cents?: number | null;
@@ -3511,7 +3513,16 @@ export function recordMlDatasetSnapshot(input: {
   const capturedAt =
     Number.isFinite(parsedCapturedMs) ? new Date(parsedCapturedMs).toISOString() : new Date().toISOString();
   const capturedMs = Date.parse(capturedAt);
+  const quoteValidation = validateMlQuotes({
+    yes_bid: input.quotes?.yes_bid ?? null,
+    yes_ask: input.quotes?.yes_ask ?? null,
+    no_bid: input.quotes?.no_bid ?? null,
+    no_ask: input.quotes?.no_ask ?? null,
+    last_price_cents: input.last_price_cents ?? input.quotes?.last_price_cents ?? null,
+  });
+
   let existing: MlDatasetRecord | undefined;
+  let existingIndex = -1;
   if (input.phase_bucket === "late") {
     // Search from the end without copying the whole list: late snapshots for
     // the same round are always the most recent ones.
@@ -3519,15 +3530,28 @@ export function recordMlDatasetSnapshot(input: {
       const r = mlDatasetList[i];
       if ((r.round_id || r.ticker) === roundId && r.phase_bucket === "late") {
         existing = r;
+        existingIndex = i;
         break;
       }
     }
   } else {
-    existing = mlDatasetList.find((r) => (r.round_id || r.ticker) === roundId && r.phase_bucket === input.phase_bucket);
+    existingIndex = mlDatasetList.findIndex(
+      (r) => (r.round_id || r.ticker) === roundId && r.phase_bucket === input.phase_bucket
+    );
+    existing = existingIndex >= 0 ? mlDatasetList[existingIndex] : undefined;
   }
+
+  let upgradeExistingInvalid = false;
   if (existing) {
-    if (
-      input.phase_bucket !== "late" ||
+    if (input.phase_bucket !== "late") {
+      // Do not freeze an invalid early/mid snapshot if a later tick in the same phase
+      // brings valid quotes: upgrade the existing row in place instead of sticking forever.
+      if (isMlSnapshotPriceInvalid(existing) && quoteValidation.price_valid) {
+        upgradeExistingInvalid = true;
+      } else {
+        return { inserted: false, record: existing };
+      }
+    } else if (
       capturedMs <= Date.parse(existing.captured_at) ||
       capturedMs - Date.parse(existing.captured_at) < ML_LATE_SNAPSHOT_INTERVAL_MS
     ) {
@@ -3535,9 +3559,6 @@ export function recordMlDatasetSnapshot(input: {
     }
   }
 
-  const quoteValidation = validateMlQuotes(
-    input.quotes || { yes_bid: null, yes_ask: null, no_bid: null, no_ask: null }
-  );
   const calendar = getMlChicagoCalendar(capturedMs);
   // Round identity: derive close/round-start from close_time, else from
   // captured_at + seconds_left, else from the close time embedded in the
@@ -3556,9 +3577,11 @@ export function recordMlDatasetSnapshot(input: {
     datasetFeatures[13] = calendar.is_weekend ? 1 : 0;
   }
   const roundSequence =
-    mlDatasetList.reduce((max, r) => ((r.round_id || r.ticker) === roundId ? Math.max(max, r.round_sequence || 0) : max), 0) + 1;
+    upgradeExistingInvalid && existing?.round_sequence
+      ? existing.round_sequence
+      : mlDatasetList.reduce((max, r) => ((r.round_id || r.ticker) === roundId ? Math.max(max, r.round_sequence || 0) : max), 0) + 1;
   const record: MlDatasetRecord = {
-    id: nextMlSnapshotId++,
+    id: upgradeExistingInvalid && existing ? existing.id : nextMlSnapshotId++,
     ticker: tk,
     series_ticker: series,
     round_id: roundId,
@@ -3583,6 +3606,7 @@ export function recordMlDatasetSnapshot(input: {
     yes_ask: quoteValidation.yes_ask,
     no_bid: quoteValidation.no_bid,
     no_ask: quoteValidation.no_ask,
+    last_price_cents: quoteValidation.last_price_cents ?? null,
     yes_ask_implied_prob: quoteValidation.yes_ask === null ? null : quoteValidation.yes_ask / 100,
     no_ask_implied_prob: quoteValidation.no_ask === null ? null : quoteValidation.no_ask / 100,
     yes_mid_prob: quoteValidation.yes_mid_prob,
@@ -3607,22 +3631,31 @@ export function recordMlDatasetSnapshot(input: {
     day_volatility_pct: input.day_volatility_pct ?? null,
     day_volatility_sample_minutes: input.day_volatility_sample_minutes ?? null,
     regime: input.regime ?? null,
+    book_state: quoteValidation.book_state,
+    quotes_imputed: quoteValidation.quotes_imputed,
+    imputation_source: quoteValidation.imputation_source,
     price_valid: quoteValidation.price_valid,
     invalid_reason: quoteValidation.invalid_reason,
     quote_source: input.quote_source ?? null,
-    linked_trade_ids: [],
-    execution_events: [],
-    outcome_yes: null,
-    resolved_at: null,
-    resolution_source: null,
+    linked_trade_ids: upgradeExistingInvalid && existing?.linked_trade_ids ? [...existing.linked_trade_ids] : [],
+    execution_events: upgradeExistingInvalid && existing?.execution_events ? [...existing.execution_events] : [],
+    outcome_yes: upgradeExistingInvalid && existing ? existing.outcome_yes : null,
+    resolved_at: upgradeExistingInvalid && existing ? existing.resolved_at : null,
+    resolution_source: upgradeExistingInvalid && existing ? existing.resolution_source : null,
   };
 
-  mlDatasetList.push(record);
-  if (mlDatasetList.length > ML_MAX_DATASET_RECORDS) {
-    const removed = mlDatasetList.splice(0, mlDatasetList.length - ML_MAX_DATASET_RECORDS);
-    for (const oldRecord of removed) updateMlHourlyQualityCount(oldRecord, -1);
+  if (upgradeExistingInvalid && existing && existingIndex >= 0) {
+    updateMlHourlyQualityCount(existing, -1);
+    mlDatasetList[existingIndex] = record;
+    updateMlHourlyQualityCount(record, 1);
+  } else {
+    mlDatasetList.push(record);
+    if (mlDatasetList.length > ML_MAX_DATASET_RECORDS) {
+      const removed = mlDatasetList.splice(0, mlDatasetList.length - ML_MAX_DATASET_RECORDS);
+      for (const oldRecord of removed) updateMlHourlyQualityCount(oldRecord, -1);
+    }
+    updateMlHourlyQualityCount(record, 1);
   }
-  updateMlHourlyQualityCount(record, 1);
   if (!record.price_valid) {
     const hourKey = getMlSnapshotHourKey(record);
     const hourlyCounts = getMlHourlyQualityCount(hourKey);

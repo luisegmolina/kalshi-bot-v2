@@ -212,8 +212,9 @@ describe("Free Local ML Engine — Unit & Security Suite", () => {
     assert.equal(getMlChicagoCalendar(Date.parse("2026-11-30T06:30:00Z")).is_weekend, false);
     assert.equal(validateMlQuotes({ yes_bid: 60, yes_ask: 62, no_bid: 38, no_ask: 40 }).price_valid, true);
     assert.equal(validateMlQuotes({ yes_bid: 61, yes_ask: 60, no_bid: 39, no_ask: 40 }).price_valid, false);
+    assert.equal(validateMlQuotes({ yes_bid: 60, yes_ask: 60, no_bid: 40, no_ask: 40 }).book_state, "locked");
     assert.ok(
-      validateMlQuotes({ yes_bid: 60, yes_ask: 60, no_bid: 40, no_ask: 40 }).invalid_reason?.includes(
+      validateMlQuotes({ yes_bid: 60, yes_ask: 60, no_bid: 35, no_ask: 40 }).invalid_reason?.includes(
         "zero_spread_while_open"
       )
     );
@@ -538,6 +539,72 @@ describe("Free Local ML Engine — Unit & Security Suite", () => {
     assert.equal(legacyReport.checks.pass, false);
   });
 
+  it("upgrades an invalid early/mid snapshot in place once valid quotes arrive without duplicating the phase", () => {
+    resetInMemoryDbForTest();
+    const shared = {
+      ticker: "KXBTC15M-26NOV30-UPGRADE",
+      series_ticker: "KXBTC15M",
+      round_id: "KXBTC15M-26NOV30-UPGRADE",
+      phase_bucket: "early" as const,
+      close_time: "2026-11-30T16:45:00.000Z",
+      target_price: 90_000,
+      yes_is_above: true,
+      spot_price: 90_100,
+      features: Array.from({ length: 14 }, (_, i) => (i === 1 ? 14 : 0)),
+      model_probs: {
+        ensemble: 0.55,
+        gbm_classic: 0.55,
+        parkinson_drift: 0.55,
+        student_t_jumps: 0.55,
+        mean_reversion_ou: 0.55,
+      },
+      seconds_left: 840,
+    };
+    const firstEmpty = recordMlDatasetSnapshot({
+      ...shared,
+      captured_at: "2026-11-30T16:30:02.000Z",
+      quotes: { yes_bid: null, yes_ask: null, no_bid: null, no_ask: null },
+      quote_source: "empty",
+    });
+    assert.equal(firstEmpty.inserted, true);
+    assert.equal(firstEmpty.record.price_valid, false);
+    assert.equal(getMlDatasetRecords().length, 1);
+
+    // Another invalid early tick still dedups (does not bloat dataset)
+    const secondEmpty = recordMlDatasetSnapshot({
+      ...shared,
+      captured_at: "2026-11-30T16:30:05.000Z",
+      quotes: { yes_bid: null, yes_ask: null, no_bid: null, no_ask: null },
+      quote_source: "empty",
+    });
+    assert.equal(secondEmpty.inserted, false);
+    assert.equal(getMlDatasetRecords().length, 1);
+
+    // Once valid quotes arrive in the same early phase, the invalid row upgrades in place!
+    const healed = recordMlDatasetSnapshot({
+      ...shared,
+      captured_at: "2026-11-30T16:30:10.000Z",
+      quotes: { yes_bid: 54, yes_ask: 56, no_bid: 44, no_ask: 46 },
+      quote_source: "orderbook",
+    });
+    assert.equal(healed.inserted, true);
+    assert.equal(healed.record.id, firstEmpty.record.id);
+    assert.equal(healed.record.price_valid, true);
+    assert.equal(healed.record.book_state, "two_sided");
+    assert.equal(getMlDatasetRecords().length, 1);
+
+    // A subsequent valid early tick is strictly deduplicated
+    const afterHealed = recordMlDatasetSnapshot({
+      ...shared,
+      captured_at: "2026-11-30T16:30:20.000Z",
+      quotes: { yes_bid: 55, yes_ask: 57, no_bid: 43, no_ask: 45 },
+      quote_source: "orderbook",
+    });
+    assert.equal(afterHealed.inserted, false);
+    assert.equal(getMlDatasetRecords()[0].yes_bid, 54);
+    assert.equal(getMlDatasetQualityReport(Date.parse("2026-11-30T16:31:00.000Z")).invalid_prices, 0);
+  });
+
   it("splits by whole Chicago days and round IDs, selecting at most one late row per round", () => {
     const rows = buildSyntheticDataset(40);
     const duplicate = {
@@ -681,6 +748,7 @@ describe("Free Local ML Engine — Unit & Security Suite", () => {
     assert.ok(csv.includes("strike_dist_atr,minutes_left,yes_mid_prob"));
     assert.ok(csv.includes("seconds_left,spot_strike_distance,target_price"));
     assert.ok(csv.includes("no_ask,yes_ask_implied_prob,no_ask_implied_prob"));
+    assert.ok(csv.includes("last_price_cents,book_state,quotes_imputed,imputation_source"));
     assert.ok(csv.includes("'=CMD"), "CSV must neutralize spreadsheet formula injection");
 
     const nbRaw = buildColabNotebookJson();

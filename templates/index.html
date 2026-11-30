@@ -1415,6 +1415,7 @@
 
               <div id="mlModelMetaBox" class="rounded-lg bg-[#090D16] border border-white/[0.07] p-3 text-[11px] font-mono text-slate-300 space-y-1">
                 <div id="mlModelMetaLine" class="text-slate-400">Sin modelo global publicado. El recolector guarda rondas 15m automáticamente mientras el bot escanea.</div>
+                <div id="mlQualityLine" class="text-[10px] text-slate-400"></div>
                 <div id="mlModelFeaturesLine" class="text-[10px] text-slate-500 hidden"></div>
               </div>
 
@@ -1424,6 +1425,7 @@
                 <div class="flex flex-wrap items-center gap-2">
                   <button type="button" id="btnMlTrainNow" onclick="trainLocalMlModel()" class="px-3.5 py-2 rounded-md bg-sky-500 hover:bg-sky-400 text-[#04101d] font-bold text-xs cursor-pointer" data-es="Entrenar Ahora (1 Clic)" data-en="Train Now (1-Click)">Entrenar Ahora (1 Clic)</button>
                   <a href="/api/admin/ml/dataset.csv" class="px-3 py-2 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-semibold text-slate-200" data-es="Descargar Dataset CSV" data-en="Download CSV Dataset">Descargar Dataset CSV</a>
+                  <a href="/api/admin/ml/dataset/quality" target="_blank" rel="noopener" class="px-3 py-2 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-semibold text-slate-200" data-es="Reporte Calidad JSON" data-en="Quality Report JSON">Reporte Calidad JSON</a>
                   <a href="/api/admin/ml/colab.ipynb" class="px-3 py-2 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-semibold text-slate-200" data-es="Notebook Google Colab" data-en="Google Colab Notebook">Notebook Google Colab</a>
                   <label class="px-3 py-2 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-semibold text-slate-200 cursor-pointer">
                     <span data-es="Importar Modelo JSON" data-en="Import JSON Model">Importar Modelo JSON</span>

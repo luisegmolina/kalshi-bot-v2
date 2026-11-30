@@ -49,11 +49,20 @@ describe("ML dataset quotes: per-field diagnosis and live-book merge (Parte 2, t
     }
     // Back-compat: the old side tokens and the other rules are unchanged.
     assert.ok(empty.invalid_reason?.includes("yes_quote_missing"));
+    assert.equal(empty.book_state, "empty");
+    // Incoherent zero spread (spread 0 without yes_bid + no_bid === 100) still fails.
     assert.ok(
-      validateMlQuotes({ yes_bid: 60, yes_ask: 60, no_bid: 40, no_ask: 40 }).invalid_reason?.includes(
+      validateMlQuotes({ yes_bid: 60, yes_ask: 60, no_bid: 35, no_ask: 40 }).invalid_reason?.includes(
         "zero_spread_while_open"
       )
     );
+    // Coherent locked book (punto 4: yes_bid === yes_ask, no_bid === no_ask, sum === 100, mid > 1c) is valid.
+    const lockedMid = validateMlQuotes({ yes_bid: 60, yes_ask: 60, no_bid: 40, no_ask: 40 });
+    assert.equal(lockedMid.price_valid, true);
+    assert.equal(lockedMid.book_state, "locked");
+    assert.equal(lockedMid.yes_mid_prob, 0.6);
+    // Locked at 1c/99c still fails mid_at_or_below_one_cent.
+    assert.equal(validateMlQuotes({ yes_bid: 1, yes_ask: 1, no_bid: 99, no_ask: 99 }).price_valid, false);
     assert.equal(validateMlQuotes({ yes_bid: 60, yes_ask: 62, no_bid: 38, no_ask: 40 }).price_valid, true);
   });
 
@@ -93,14 +102,33 @@ describe("ML dataset quotes: per-field diagnosis and live-book merge (Parte 2, t
 
   it("still records invalid when the book is empty on both sides (no invented quotes)", () => {
     const empty = resolveMlSnapshotQuotes(null, { yes_bid: null, yes_ask: null, no_bid: null, no_ask: null });
+    assert.equal(empty.quote_source, "empty");
     assert.equal(validateMlQuotes(empty.quotes).price_valid, false);
     assert.ok(validateMlQuotes(empty.quotes).invalid_reason?.includes("yes_bid_missing"));
-    // One leg alone cannot reconstruct the opposite side's ask.
+    // Mid-range one-sided book without last_price cannot reliably reconstruct midpoint.
     const oneLeg = resolveMlSnapshotQuotes(null, { yes_bid: 60, yes_ask: null, no_bid: null, no_ask: null });
     assert.deepEqual(oneLeg.quotes, { yes_bid: 60, yes_ask: null, no_bid: null, no_ask: 40 });
-    assert.equal(validateMlQuotes(oneLeg.quotes).price_valid, false);
-    assert.ok(validateMlQuotes(oneLeg.quotes).invalid_reason?.includes("yes_ask_missing"));
-    assert.ok(validateMlQuotes(oneLeg.quotes).invalid_reason?.includes("no_bid_missing"));
+    const vOne = validateMlQuotes(oneLeg.quotes);
+    assert.equal(vOne.book_state, "one_sided");
+    assert.equal(vOne.price_valid, false);
+    assert.ok(vOne.invalid_reason?.includes("yes_ask_missing"));
+    assert.ok(vOne.invalid_reason?.includes("no_bid_missing"));
+    // Mid-range one-sided book WITH consistent market last_price imputes mid honestly without inventing yes_ask.
+    const vOneLast = validateMlQuotes({ ...oneLeg.quotes, last_price_cents: 62 });
+    assert.equal(vOneLast.price_valid, true);
+    assert.equal(vOneLast.book_state, "one_sided");
+    assert.equal(vOneLast.quotes_imputed, true);
+    assert.equal(vOneLast.imputation_source, "market_last_price");
+    assert.equal(vOneLast.yes_mid_prob, 0.62);
+    assert.equal(vOneLast.yes_ask, null);
+    // Decided NO-only book (no_bid >= 85) imputes tight bound symmetrically without fabricating yes_bid.
+    const vNoDecided = validateMlQuotes({ yes_bid: null, yes_ask: 3, no_bid: 97, no_ask: null });
+    assert.equal(vNoDecided.price_valid, true);
+    assert.equal(vNoDecided.book_state, "one_sided");
+    assert.equal(vNoDecided.quotes_imputed, true);
+    assert.equal(vNoDecided.imputation_source, "one_sided_book_bound");
+    assert.equal(vNoDecided.yes_mid_prob, 0.015);
+    assert.equal(vNoDecided.yes_bid, null);
   });
 
   it("coherence guard re-derives a crossed mixed side from the fresh leg", () => {
@@ -122,8 +150,8 @@ describe("ML dataset quotes: per-field diagnosis and live-book merge (Parte 2, t
   it("coherence guard drops the stale leg when no fresh opposite leg exists", () => {
     // Book one-sided (yes_bid 97, no_ask 3) + stale analysis legs (yes_ask 92,
     // no_bid 8): both sides crossed. No fresh opposite leg to re-derive
-    // from, so the stale legs are left missing — still invalid, but for the
-    // honest reason (missing, not crossed).
+    // from, so the stale legs are dropped (never left crossed); the surviving
+    // decided one-sided book (yes_bid=97 >= 85) is then honestly marked one_sided + imputed.
     const dropped = resolveMlSnapshotQuotes(
       { yes_bid: 95, yes_ask: 92, no_bid: 8, no_ask: 5 },
       { yes_bid: 97, yes_ask: null, no_bid: null, no_ask: 3 }
@@ -134,10 +162,12 @@ describe("ML dataset quotes: per-field diagnosis and live-book merge (Parte 2, t
       { leg: "no_bid", discarded_value: 8, repaired_value: null },
     ]);
     const v = validateMlQuotes(dropped.quotes);
-    assert.equal(v.price_valid, false);
-    assert.ok(v.invalid_reason?.includes("yes_ask_missing"), v.invalid_reason ?? "");
-    assert.ok(v.invalid_reason?.includes("no_bid_missing"), v.invalid_reason ?? "");
-    assert.ok(!v.invalid_reason?.includes("crossed"), v.invalid_reason ?? "");
+    assert.equal(v.price_valid, true);
+    assert.equal(v.book_state, "one_sided");
+    assert.equal(v.quotes_imputed, true);
+    assert.equal(v.imputation_source, "one_sided_book_bound");
+    assert.equal(v.yes_mid_prob, 0.985);
+    assert.equal(v.yes_ask, null);
   });
 
   it("coherence guard leaves crossed same-source pairs alone (no invented price)", () => {
@@ -159,14 +189,15 @@ describe("ML dataset quotes: per-field diagnosis and live-book merge (Parte 2, t
     assert.deepEqual(fromBook.coherence_repairs, []);
   });
 
-  it("coherence guard does not launder a locked book (bid == ask) into valid", () => {
-    // Punto 4 (validator) is NOT touched here: a locked book stays invalid.
+  it("accepts a coherent locked book (punto 4: bid == ask, sum 100, mid > 1c) with book_state=locked", () => {
     const locked = resolveMlSnapshotQuotes(null, { yes_bid: 98, yes_ask: 98, no_bid: 2, no_ask: 2 });
     assert.deepEqual(locked.quotes, { yes_bid: 98, yes_ask: 98, no_bid: 2, no_ask: 2 });
     assert.deepEqual(locked.coherence_repairs, []);
     const v = validateMlQuotes(locked.quotes);
-    assert.equal(v.price_valid, false);
-    assert.ok(v.invalid_reason?.includes("zero_spread_while_open"), v.invalid_reason ?? "");
+    assert.equal(v.price_valid, true);
+    assert.equal(v.book_state, "locked");
+    assert.equal(v.yes_spread_cents, 0);
+    assert.equal(v.yes_mid_prob, 0.98);
   });
 
   it("summarizeMlInvalidReasons counts every invalid_reason token", () => {
@@ -314,5 +345,79 @@ describe("ML quality report: unknown round starts and invalid-reason breakdown (
     assert.equal(report.invalid_reasons["no_bid_missing"], 1);
     assert.equal(report.invalid_reasons["yes_quote_missing"], 1);
     assert.equal(report.minutes_left_histogram["1.5-3.5m"], 1);
+    assert.equal(report.invalid_by_phase.late.invalid, 2);
+    assert.equal(report.invalid_by_phase.mid.invalid, 0);
+    assert.equal(report.invalid_by_series["KXBTC15M"].invalid, 2);
+    assert.equal(report.recent_hour_key, "2026-11-29T22:00");
+    assert.equal(report.recent_hour_invalid_reasons["yes_ask_missing"], 1);
+  });
+
+  it("reports invalid_by_phase, invalid_by_source, invalid_by_series, book_state_counts, and recent_hour breakdowns", () => {
+    const nowMs = Date.parse("2026-11-30T16:45:00.000Z");
+    const rows: MlQualityRecord[] = [
+      // Earlier hour: broken legacy empty row
+      qualityRow({
+        ticker: "KXWTI15M-26NOV301015",
+        series_ticker: "KXWTI15M",
+        round_id: "KXWTI15M-26NOV301015",
+        captured_at: "2026-11-30T15:01:00.000Z",
+        close_time: "2026-11-30T15:15:00.000Z",
+        phase_bucket: "early",
+        seconds_left: 840,
+        yes_bid: null,
+        yes_ask: null,
+        no_bid: null,
+        no_ask: null,
+        yes_mid_prob: null,
+        price_valid: false,
+        quote_source: "empty",
+      }),
+      // Recent hour: valid two-sided late + valid decided one-sided late
+      qualityRow({
+        ticker: "KXBTC15M-26NOV301145",
+        series_ticker: "KXBTC15M",
+        round_id: "KXBTC15M-26NOV301145",
+        captured_at: "2026-11-30T16:44:00.000Z",
+        close_time: "2026-11-30T16:45:00.000Z",
+        phase_bucket: "late",
+        seconds_left: 60,
+        quote_source: "orderbook",
+      }),
+      qualityRow({
+        ticker: "KXETH15M-26NOV301145",
+        series_ticker: "KXETH15M",
+        round_id: "KXETH15M-26NOV301145",
+        captured_at: "2026-11-30T16:44:30.000Z",
+        close_time: "2026-11-30T16:45:00.000Z",
+        phase_bucket: "late",
+        seconds_left: 30,
+        yes_bid: 97,
+        yes_ask: null,
+        no_bid: null,
+        no_ask: 3,
+        yes_mid_prob: 0.985,
+        spread_cents: null,
+        book_state: "one_sided",
+        quotes_imputed: true,
+        imputation_source: "one_sided_book_bound",
+        price_valid: true,
+        quote_source: "orderbook",
+      }),
+    ];
+    const report = buildMlQualityReport(rows, nowMs);
+    assert.equal(report.book_state_counts.empty, 1);
+    assert.equal(report.book_state_counts.two_sided, 1);
+    assert.equal(report.book_state_counts.one_sided, 1);
+    assert.equal(report.imputed_snapshots, 1);
+    assert.equal(report.invalid_by_phase.early.invalid_pct, 100);
+    assert.equal(report.invalid_by_phase.late.invalid_pct, 0);
+    assert.equal(report.invalid_by_source.empty.invalid, 1);
+    assert.equal(report.invalid_by_source.orderbook.invalid, 0);
+    assert.equal(report.invalid_by_series["KXWTI15M"].empty, 1);
+    assert.equal(report.invalid_by_series["KXETH15M"].one_sided, 1);
+    assert.equal(report.recent_hour_key, "2026-11-30T10:00");
+    assert.equal(report.checks.recent_hour_invalid_price_rate_ok, true);
+    assert.equal(report.checks.hourly_invalid_price_rate_ok, false);
+    assert.deepEqual(report.recent_hour_invalid_reasons, {});
   });
 });

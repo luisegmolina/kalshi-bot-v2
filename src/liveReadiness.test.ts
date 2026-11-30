@@ -106,6 +106,45 @@ test("KalshiWsStream uses V2 update_subscription with server sid for add_markets
   assert.equal((ws as any).orderbookSid, null);
 });
 
+test("KalshiWsStream honors custom 80-ticker cap and quietConnectionMaxAgeMs while connection is alive", () => {
+  const ws = new KalshiWsStream("demo", () => ({}), 80);
+  const sent: any[] = [];
+  (ws as any).connected = true;
+  (ws as any).sendJson = (obj: any) => sent.push(obj);
+
+  ws.ensureSubscribed(["KXBTC15M-C1"]);
+  (ws as any).handleTextMessage(JSON.stringify({ type: "subscribed", msg: { channel: "orderbook_delta", sid: 88 } }));
+
+  // Subscribing 60 more tickers (total 61 <= 80) must not evict C1
+  const batch60 = Array.from({ length: 60 }, (_, i) => `KXBTC15M-C${i + 2}`);
+  ws.ensureSubscribed(batch60);
+  assert.equal(sent.some((m) => m.params?.action === "delete_markets"), false);
+
+  // Receive a resting snapshot on KXBTC15M-C1 and simulate 12s of quiet book while WS still gets heartbeats/deltas
+  (ws as any).handleTextMessage(
+    JSON.stringify({
+      type: "orderbook_snapshot",
+      msg: { market_ticker: "KXBTC15M-C1", yes: [[62, 10]], no: [[36, 12]] },
+    })
+  );
+  const book = (ws as any).books.get("KXBTC15M-C1");
+  assert.ok(book);
+  book.updatedAtMs = Date.now() - 12_000;
+  (ws as any).lastMessageAtMs = Date.now() - 1_000;
+
+  // Without quietConnectionMaxAgeMs (3.5s TTL), book expires
+  assert.equal(ws.getBookSummary("KXBTC15M-C1", 3500, 5), null);
+  // With quietConnectionMaxAgeMs (45s TTL) while connection is alive, resting L2 book remains fresh
+  const fresh = ws.getBookSummary("KXBTC15M-C1", 3500, 5, 45_000);
+  assert.ok(fresh);
+  assert.equal(fresh.yes_bid, 62);
+  assert.equal(fresh.no_bid, 36);
+
+  // If connection itself goes silent (>30s), quietConnectionMaxAgeMs must no longer keep the book alive
+  (ws as any).lastMessageAtMs = Date.now() - 35_000;
+  assert.equal(ws.getBookSummary("KXBTC15M-C1", 3500, 5, 45_000), null);
+});
+
 test("TradingBot checkTpSl retains tp_order_id when cancelOrderFast fails transiently instead of trapping position", async () => {
   initDb();
   const uid = 9101;

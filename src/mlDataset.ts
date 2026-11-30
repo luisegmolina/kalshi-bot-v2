@@ -17,11 +17,15 @@ export function getMlChicagoSession(hour: number): string {
   return "overnight";
 }
 
+export type MlBookState = "two_sided" | "locked" | "one_sided" | "empty" | "invalid";
+export type MlImputationSource = "market_last_price" | "one_sided_book_bound" | null;
+
 export interface MlQuoteSnapshot {
   yes_bid: number | null;
   yes_ask: number | null;
   no_bid: number | null;
   no_ask: number | null;
+  last_price_cents?: number | null;
 }
 
 export interface MlQuoteValidation extends MlQuoteSnapshot {
@@ -29,6 +33,9 @@ export interface MlQuoteValidation extends MlQuoteSnapshot {
   no_spread_cents: number | null;
   yes_mid_prob: number | null;
   no_mid_prob: number | null;
+  book_state: MlBookState;
+  quotes_imputed: boolean;
+  imputation_source: MlImputationSource;
   price_valid: boolean;
   invalid_reason: string | null;
 }
@@ -48,13 +55,212 @@ export function classifyMlBlockingFilter(reason: string | null | undefined, mlFi
   return "other";
 }
 
+/** Minimum resting bid (cents) required to impute a tight one-sided book bound without last_price. */
+export const ML_ONE_SIDED_TIGHT_BID_MIN_CENTS = 85;
+
 export function validateMlQuotes(quotes: MlQuoteSnapshot): MlQuoteValidation {
-  const normalized = {
-    yes_bid: Number.isFinite(quotes.yes_bid) ? quotes.yes_bid : null,
-    yes_ask: Number.isFinite(quotes.yes_ask) ? quotes.yes_ask : null,
-    no_bid: Number.isFinite(quotes.no_bid) ? quotes.no_bid : null,
-    no_ask: Number.isFinite(quotes.no_ask) ? quotes.no_ask : null,
+  const toFinite = (v: unknown): number | null => {
+    if (v === null || v === undefined || v === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
   };
+  const normalized = {
+    yes_bid: toFinite(quotes.yes_bid),
+    yes_ask: toFinite(quotes.yes_ask),
+    no_bid: toFinite(quotes.no_bid),
+    no_ask: toFinite(quotes.no_ask),
+  };
+  const rawLast = toFinite(quotes.last_price_cents);
+  const lastPriceCents = rawLast !== null && rawLast >= 1 && rawLast <= 99 ? Math.round(rawLast) : null;
+
+  const allMissing =
+    normalized.yes_bid === null &&
+    normalized.yes_ask === null &&
+    normalized.no_bid === null &&
+    normalized.no_ask === null;
+
+  if (allMissing) {
+    return {
+      ...normalized,
+      last_price_cents: lastPriceCents,
+      yes_spread_cents: null,
+      no_spread_cents: null,
+      yes_mid_prob: null,
+      no_mid_prob: null,
+      book_state: "empty",
+      quotes_imputed: false,
+      imputation_source: null,
+      price_valid: false,
+      invalid_reason:
+        "yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing",
+    };
+  }
+
+  // Case A: Honest one-sided Kalshi book (exactly one resting bid + its binary complement ask).
+  // Never fabricates the missing executable ask and never uses model fair_yes_cents (no circularity).
+  const yesOnlyOneSided =
+    normalized.yes_bid !== null &&
+    normalized.yes_bid >= 1 &&
+    normalized.yes_bid <= 99 &&
+    normalized.yes_ask === null &&
+    normalized.no_bid === null &&
+    (normalized.no_ask === null || normalized.no_ask === 100 - normalized.yes_bid);
+
+  const noOnlyOneSided =
+    normalized.no_bid !== null &&
+    normalized.no_bid >= 1 &&
+    normalized.no_bid <= 99 &&
+    normalized.no_ask === null &&
+    normalized.yes_bid === null &&
+    (normalized.yes_ask === null || normalized.yes_ask === 100 - normalized.no_bid);
+
+  if (yesOnlyOneSided) {
+    const yesBid = normalized.yes_bid!;
+    const noAsk = normalized.no_ask ?? 100 - yesBid;
+    if (lastPriceCents !== null && lastPriceCents >= yesBid && lastPriceCents <= 99) {
+      const yesMid = Number((lastPriceCents / 100).toFixed(4));
+      return {
+        yes_bid: yesBid,
+        yes_ask: null,
+        no_bid: null,
+        no_ask: noAsk,
+        last_price_cents: lastPriceCents,
+        yes_spread_cents: null,
+        no_spread_cents: null,
+        yes_mid_prob: yesMid,
+        no_mid_prob: Number((1 - yesMid).toFixed(4)),
+        book_state: "one_sided",
+        quotes_imputed: true,
+        imputation_source: "market_last_price",
+        price_valid: true,
+        invalid_reason: null,
+      };
+    }
+    if (yesBid >= ML_ONE_SIDED_TIGHT_BID_MIN_CENTS) {
+      const yesMid = Number(((yesBid + 100) / 200).toFixed(4));
+      return {
+        yes_bid: yesBid,
+        yes_ask: null,
+        no_bid: null,
+        no_ask: noAsk,
+        last_price_cents: lastPriceCents,
+        yes_spread_cents: null,
+        no_spread_cents: null,
+        yes_mid_prob: yesMid,
+        no_mid_prob: Number((1 - yesMid).toFixed(4)),
+        book_state: "one_sided",
+        quotes_imputed: true,
+        imputation_source: "one_sided_book_bound",
+        price_valid: true,
+        invalid_reason: null,
+      };
+    }
+    return {
+      yes_bid: yesBid,
+      yes_ask: null,
+      no_bid: null,
+      no_ask: noAsk,
+      last_price_cents: lastPriceCents,
+      yes_spread_cents: null,
+      no_spread_cents: null,
+      yes_mid_prob: null,
+      no_mid_prob: null,
+      book_state: "one_sided",
+      quotes_imputed: false,
+      imputation_source: null,
+      price_valid: false,
+      invalid_reason: "yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing",
+    };
+  }
+
+  if (noOnlyOneSided) {
+    const noBid = normalized.no_bid!;
+    const yesAsk = normalized.yes_ask ?? 100 - noBid;
+    if (lastPriceCents !== null && lastPriceCents >= 1 && lastPriceCents <= yesAsk) {
+      const yesMid = Number((lastPriceCents / 100).toFixed(4));
+      return {
+        yes_bid: null,
+        yes_ask: yesAsk,
+        no_bid: noBid,
+        no_ask: null,
+        last_price_cents: lastPriceCents,
+        yes_spread_cents: null,
+        no_spread_cents: null,
+        yes_mid_prob: yesMid,
+        no_mid_prob: Number((1 - yesMid).toFixed(4)),
+        book_state: "one_sided",
+        quotes_imputed: true,
+        imputation_source: "market_last_price",
+        price_valid: true,
+        invalid_reason: null,
+      };
+    }
+    if (noBid >= ML_ONE_SIDED_TIGHT_BID_MIN_CENTS) {
+      const yesMid = Number((yesAsk / 200).toFixed(4));
+      return {
+        yes_bid: null,
+        yes_ask: yesAsk,
+        no_bid: noBid,
+        no_ask: null,
+        last_price_cents: lastPriceCents,
+        yes_spread_cents: null,
+        no_spread_cents: null,
+        yes_mid_prob: yesMid,
+        no_mid_prob: Number((1 - yesMid).toFixed(4)),
+        book_state: "one_sided",
+        quotes_imputed: true,
+        imputation_source: "one_sided_book_bound",
+        price_valid: true,
+        invalid_reason: null,
+      };
+    }
+    return {
+      yes_bid: null,
+      yes_ask: yesAsk,
+      no_bid: noBid,
+      no_ask: null,
+      last_price_cents: lastPriceCents,
+      yes_spread_cents: null,
+      no_spread_cents: null,
+      yes_mid_prob: null,
+      no_mid_prob: null,
+      book_state: "one_sided",
+      quotes_imputed: false,
+      imputation_source: null,
+      price_valid: false,
+      invalid_reason: "yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing",
+    };
+  }
+
+  // Case B: Coherent locked book (punto 4): all four legs present, bid === ask on both sides,
+  // yes_bid + no_bid === 100, and both mids strictly above 1¢ (excludes synthetic 1¢/99¢ artifacts).
+  const isCoherentLocked =
+    normalized.yes_bid !== null &&
+    normalized.yes_ask !== null &&
+    normalized.no_bid !== null &&
+    normalized.no_ask !== null &&
+    normalized.yes_bid === normalized.yes_ask &&
+    normalized.no_bid === normalized.no_ask &&
+    normalized.yes_bid + normalized.no_bid === 100 &&
+    normalized.yes_bid >= 2 &&
+    normalized.yes_bid <= 98;
+
+  if (isCoherentLocked) {
+    return {
+      ...normalized,
+      last_price_cents: lastPriceCents,
+      yes_spread_cents: 0,
+      no_spread_cents: 0,
+      yes_mid_prob: normalized.yes_bid! / 100,
+      no_mid_prob: normalized.no_bid! / 100,
+      book_state: "locked",
+      quotes_imputed: false,
+      imputation_source: null,
+      price_valid: true,
+      invalid_reason: null,
+    };
+  }
+
   const reasons: string[] = [];
   for (const [side, bid, ask] of [
     ["yes", normalized.yes_bid, normalized.yes_ask],
@@ -90,18 +296,23 @@ export function validateMlQuotes(quotes: MlQuoteSnapshot): MlQuoteValidation {
   if ((yesMid !== null && yesMid <= 0.01) || (noMid !== null && noMid <= 0.01)) {
     reasons.push("mid_at_or_below_one_cent");
   }
+  const priceValid = reasons.length === 0;
   return {
     ...normalized,
+    last_price_cents: lastPriceCents,
     yes_spread_cents: yesSpread,
     no_spread_cents: noSpread,
     yes_mid_prob: yesMid,
     no_mid_prob: noMid,
-    price_valid: reasons.length === 0,
+    book_state: priceValid ? "two_sided" : "invalid",
+    quotes_imputed: false,
+    imputation_source: null,
+    price_valid: priceValid,
     invalid_reason: reasons.length ? reasons.join(";") : null,
   };
 }
 
-export type MlQuoteSource = "orderbook" | "analysis" | "mixed" | "complement";
+export type MlQuoteSource = "orderbook" | "analysis" | "mixed" | "complement" | "empty" | "http_error";
 
 /**
  * One leg the coherence guard discarded because it made its side crossed.
@@ -194,9 +405,11 @@ export function resolveMlSnapshotQuotes(
     }
   }
   const classifySource = (derivedAny: boolean): MlQuoteSource => {
+    const presentFields = fields.filter((field) => quotes[field] !== null);
+    if (presentFields.length === 0) return "empty";
     if (derivedAny) return "complement";
-    const allFromOrderbook = fields.every((field) => fromOrderbook[field]);
-    const allFromAnalysis = fields.every((field) => !fromOrderbook[field] && quotes[field] !== null);
+    const allFromOrderbook = presentFields.every((field) => fromOrderbook[field]);
+    const allFromAnalysis = presentFields.every((field) => !fromOrderbook[field]);
     return allFromOrderbook ? "orderbook" : allFromAnalysis ? "analysis" : "mixed";
   };
   const derive = (target: LegField, source: LegField): boolean => {
@@ -442,13 +655,28 @@ export interface MlQualityRecord {
   yes_ask?: number | null;
   no_bid?: number | null;
   no_ask?: number | null;
+  last_price_cents?: number | null;
   yes_mid_prob?: number | null;
   spread_cents?: number | null;
+  book_state?: MlBookState | null;
+  quotes_imputed?: boolean;
+  imputation_source?: MlImputationSource;
   price_valid?: boolean;
   invalid_reason?: string | null;
   outcome_yes: 0 | 1 | null;
   resolved_at?: string | null;
   resolution_source?: string | null;
+}
+
+export interface MlInvalidBreakdownEntry {
+  total: number;
+  invalid: number;
+  invalid_pct: number;
+}
+
+export interface MlSeriesInvalidBreakdownEntry extends MlInvalidBreakdownEntry {
+  empty: number;
+  one_sided: number;
 }
 
 export interface MlQualityReport {
@@ -459,7 +687,17 @@ export interface MlQualityReport {
   series_counts: Record<string, number>;
   day_counts: Record<string, number>;
   day_phase_counts: Record<string, Record<string, number>>;
-  invalid_prices_by_hour: Record<string, { total: number; invalid: number; invalid_pct: number }>;
+  book_state_counts: Record<string, number>;
+  imputed_snapshots: number;
+  imputed_snapshot_pct: number;
+  invalid_prices_by_hour: Record<string, MlInvalidBreakdownEntry>;
+  invalid_by_phase: Record<string, MlInvalidBreakdownEntry>;
+  invalid_by_source: Record<string, MlInvalidBreakdownEntry>;
+  invalid_by_series: Record<string, MlSeriesInvalidBreakdownEntry>;
+  recent_hour_key: string | null;
+  recent_hour_invalid_reasons: Record<string, number>;
+  recent_hour_invalid_by_phase: Record<string, MlInvalidBreakdownEntry>;
+  recent_hour_invalid_by_source: Record<string, MlInvalidBreakdownEntry>;
   late_snapshots: number;
   observed_rounds: number;
   closed_rounds: number;
@@ -521,6 +759,7 @@ export interface MlQualityReport {
     closed_rounds_have_late: boolean;
     invalid_price_rate_ok: boolean;
     hourly_invalid_price_rate_ok: boolean;
+    recent_hour_invalid_price_rate_ok: boolean;
     weekend_timezone_consistent: boolean;
     pass: boolean;
   };
@@ -562,12 +801,28 @@ function isRecordPriceValid(record: MlQualityRecord): boolean {
   return validateMlQuotes(record as MlQuoteSnapshot).price_valid;
 }
 
+function finalizeBreakdown(
+  map: Record<string, MlInvalidBreakdownEntry>
+): Record<string, MlInvalidBreakdownEntry> {
+  for (const counts of Object.values(map)) {
+    counts.invalid_pct = counts.total ? Number(((counts.invalid / counts.total) * 100).toFixed(2)) : 0;
+  }
+  return map;
+}
+
 export function buildMlQualityReport(records: ReadonlyArray<MlQualityRecord>, nowMs = Date.now()): MlQualityReport {
   const phaseCounts: Record<string, number> = {};
   const seriesCounts: Record<string, number> = {};
   const dayCounts: Record<string, number> = {};
   const dayPhaseCounts: Record<string, Record<string, number>> = {};
-  const hourlyCounts: Record<string, { total: number; invalid: number; invalid_pct: number }> = {};
+  const bookStateCounts: Record<string, number> = {};
+  const hourlyCounts: Record<string, MlInvalidBreakdownEntry> = {};
+  const invalidByPhase: Record<string, MlInvalidBreakdownEntry> = {};
+  const invalidBySource: Record<string, MlInvalidBreakdownEntry> = {};
+  const invalidBySeries: Record<string, MlSeriesInvalidBreakdownEntry> = {};
+  const hourlyReasons = new Map<string, Record<string, number>>();
+  const hourlyByPhase = new Map<string, Record<string, MlInvalidBreakdownEntry>>();
+  const hourlyBySource = new Map<string, Record<string, MlInvalidBreakdownEntry>>();
   const histogram: Record<string, number> = {
     "late_<=1.5m": 0,
     "1.5-3.5m": 0,
@@ -583,6 +838,7 @@ export function buildMlQualityReport(records: ReadonlyArray<MlQualityRecord>, no
   const lateSnapshotsByRound = new Map<string, number[]>();
   const rounds = new Map<string, { closed: boolean; hasLate: boolean }>();
   let invalidPrices = 0;
+  let imputedSnapshots = 0;
   const invalidReasons: Record<string, number> = {};
   let pending = 0;
   let lateSnapshots = 0;
@@ -602,6 +858,50 @@ export function buildMlQualityReport(records: ReadonlyArray<MlQualityRecord>, no
     hourCount.total++;
     const dailyPhases = (dayPhaseCounts[calendar.day_key] ||= {});
     dailyPhases[record.phase_bucket] = (dailyPhases[record.phase_bucket] || 0) + 1;
+
+    const quoteEval = validateMlQuotes(record as MlQuoteSnapshot);
+    const bookState = record.book_state || quoteEval.book_state;
+    bookStateCounts[bookState] = (bookStateCounts[bookState] || 0) + 1;
+    const isImputed = record.quotes_imputed ?? quoteEval.quotes_imputed;
+    if (isImputed) imputedSnapshots++;
+
+    const phaseKey = record.phase_bucket || "unknown";
+    const sourceKey =
+      record.quote_source ||
+      (bookState === "empty" ? "empty" : "unknown");
+    const seriesKey = record.series_ticker || "unknown";
+
+    const phaseEntry = (invalidByPhase[phaseKey] ||= { total: 0, invalid: 0, invalid_pct: 0 });
+    phaseEntry.total++;
+    const sourceEntry = (invalidBySource[sourceKey] ||= { total: 0, invalid: 0, invalid_pct: 0 });
+    sourceEntry.total++;
+    const seriesEntry = (invalidBySeries[seriesKey] ||= {
+      total: 0,
+      invalid: 0,
+      invalid_pct: 0,
+      empty: 0,
+      one_sided: 0,
+    });
+    seriesEntry.total++;
+    if (bookState === "empty") seriesEntry.empty++;
+    if (bookState === "one_sided") seriesEntry.one_sided++;
+
+    let hrPhaseMap = hourlyByPhase.get(hourKey);
+    if (!hrPhaseMap) {
+      hrPhaseMap = {};
+      hourlyByPhase.set(hourKey, hrPhaseMap);
+    }
+    const hrPhaseEntry = (hrPhaseMap[phaseKey] ||= { total: 0, invalid: 0, invalid_pct: 0 });
+    hrPhaseEntry.total++;
+
+    let hrSourceMap = hourlyBySource.get(hourKey);
+    if (!hrSourceMap) {
+      hrSourceMap = {};
+      hourlyBySource.set(hourKey, hrSourceMap);
+    }
+    const hrSourceEntry = (hrSourceMap[sourceKey] ||= { total: 0, invalid: 0, invalid_pct: 0 });
+    hrSourceEntry.total++;
+
     const roundId = record.round_id || record.ticker;
     const round = rounds.get(roundId) || { closed: false, hasLate: false };
     const closeMs = record.close_time ? Date.parse(record.close_time) : NaN;
@@ -634,8 +934,12 @@ export function buildMlQualityReport(records: ReadonlyArray<MlQualityRecord>, no
     else histogram[">13.5m"]++;
 
     if (isRecordPriceValid(record)) {
-      if (Number.isFinite(record.yes_mid_prob)) mids.push(Number(record.yes_mid_prob));
-      const spread = Number.isFinite(record.spread_cents)
+      const midVal =
+        Number.isFinite(record.yes_mid_prob) && record.yes_mid_prob !== null
+          ? Number(record.yes_mid_prob)
+          : quoteEval.yes_mid_prob;
+      if (midVal !== null && Number.isFinite(midVal)) mids.push(midVal);
+      const spread = Number.isFinite(record.spread_cents) && record.spread_cents !== null
         ? Number(record.spread_cents)
         : record.yes_bid !== undefined && record.yes_bid !== null && record.yes_ask !== undefined && record.yes_ask !== null
         ? record.yes_ask - record.yes_bid
@@ -644,10 +948,23 @@ export function buildMlQualityReport(records: ReadonlyArray<MlQualityRecord>, no
     } else {
       invalidPrices++;
       hourCount.invalid++;
-      const reason = validateMlQuotes(record as MlQuoteSnapshot).invalid_reason || record.invalid_reason || "";
+      phaseEntry.invalid++;
+      sourceEntry.invalid++;
+      seriesEntry.invalid++;
+      hrPhaseEntry.invalid++;
+      hrSourceEntry.invalid++;
+      const reason = quoteEval.invalid_reason || record.invalid_reason || "";
+      let hrReasonCounts = hourlyReasons.get(hourKey);
+      if (!hrReasonCounts) {
+        hrReasonCounts = {};
+        hourlyReasons.set(hourKey, hrReasonCounts);
+      }
       for (const token of reason.split(";")) {
         const key = token.trim();
-        if (key) invalidReasons[key] = (invalidReasons[key] || 0) + 1;
+        if (key) {
+          invalidReasons[key] = (invalidReasons[key] || 0) + 1;
+          hrReasonCounts[key] = (hrReasonCounts[key] || 0) + 1;
+        }
       }
     }
     if (record.outcome_yes === null) {
@@ -667,9 +984,18 @@ export function buildMlQualityReport(records: ReadonlyArray<MlQualityRecord>, no
 
   const total = records.length;
   const invalidPricePct = total ? (invalidPrices / total) * 100 : 0;
-  for (const counts of Object.values(hourlyCounts)) {
+  finalizeBreakdown(hourlyCounts);
+  finalizeBreakdown(invalidByPhase);
+  finalizeBreakdown(invalidBySource);
+  for (const counts of Object.values(invalidBySeries)) {
     counts.invalid_pct = counts.total ? Number(((counts.invalid / counts.total) * 100).toFixed(2)) : 0;
   }
+  const sortedHourKeys = Object.keys(hourlyCounts).sort();
+  const recentHourKey = sortedHourKeys.length ? sortedHourKeys[sortedHourKeys.length - 1] : null;
+  const recentHourInvalidReasons = recentHourKey ? hourlyReasons.get(recentHourKey) || {} : {};
+  const recentHourInvalidByPhase = recentHourKey ? finalizeBreakdown(hourlyByPhase.get(recentHourKey) || {}) : {};
+  const recentHourInvalidBySource = recentHourKey ? finalizeBreakdown(hourlyBySource.get(recentHourKey) || {}) : {};
+  const recentHourInvalidOk = recentHourKey ? hourlyCounts[recentHourKey].invalid_pct <= 5 : true;
   const hourlyInvalidOk = Object.values(hourlyCounts).every((counts) => counts.invalid_pct <= 5);
   const pendingAgeMedian = median(pendingAges);
   const closedRounds = Array.from(rounds.values()).filter((round) => round.closed);
@@ -697,6 +1023,7 @@ export function buildMlQualityReport(records: ReadonlyArray<MlQualityRecord>, no
     closed_rounds_have_late: closedRoundsWithoutLate === 0,
     invalid_price_rate_ok: invalidPricePct <= 5,
     hourly_invalid_price_rate_ok: hourlyInvalidOk,
+    recent_hour_invalid_price_rate_ok: recentHourInvalidOk,
     weekend_timezone_consistent: weekendMismatches === 0,
     pass:
       lateSnapshots > 0 &&
@@ -713,7 +1040,17 @@ export function buildMlQualityReport(records: ReadonlyArray<MlQualityRecord>, no
     series_counts: seriesCounts,
     day_counts: dayCounts,
     day_phase_counts: dayPhaseCounts,
+    book_state_counts: bookStateCounts,
+    imputed_snapshots: imputedSnapshots,
+    imputed_snapshot_pct: total ? Number(((imputedSnapshots / total) * 100).toFixed(2)) : 0,
     invalid_prices_by_hour: hourlyCounts,
+    invalid_by_phase: invalidByPhase,
+    invalid_by_source: invalidBySource,
+    invalid_by_series: invalidBySeries,
+    recent_hour_key: recentHourKey,
+    recent_hour_invalid_reasons: recentHourInvalidReasons,
+    recent_hour_invalid_by_phase: recentHourInvalidByPhase,
+    recent_hour_invalid_by_source: recentHourInvalidBySource,
     late_snapshots: lateSnapshots,
     observed_rounds: rounds.size,
     closed_rounds: closedRounds.length,

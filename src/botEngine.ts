@@ -3833,7 +3833,8 @@ export class TradingBot {
     minutesLeft: number,
     analysis: any,
     cfg: BotConfig,
-    orderbook?: OrderbookLevelsLike | null
+    orderbook?: OrderbookLevelsLike | null,
+    extra?: { lastPriceCents?: number | null; obSource?: string | null }
   ): void {
     const capturedAtMs = Date.now();
     const closeMs = closeIso ? parseIsoMs(closeIso) : null;
@@ -3848,17 +3849,16 @@ export class TradingBot {
     // Quotes: live orderbook first (freshest executable prices), analysis
     // passthrough second (it already fell back to the market object's bid/ask
     // fields), complement derivation last (yes_ask = 100 - no_bid, the
-    // exchange's own binary identity). The old code read ONLY the analysis
-    // passthrough and ignored the live book entirely — and the primary scan
-    // had already clobbered the market-field fallback with nulls from a
-    // one-sided book — which is why 99% of snapshots arrived with no usable
-    // bid/ask. Validation rules are unchanged; a fully empty or crossed book
-    // still records an invalid snapshot.
+    // exchange's own binary identity).
     const {
       quotes,
-      quote_source: quoteSource,
+      quote_source: resolvedQuoteSource,
       coherence_repairs: coherenceRepairs,
     } = resolveMlSnapshotQuotes(analysis, orderbook);
+    const quoteSource =
+      resolvedQuoteSource === "empty" && extra?.obSource === "http_error"
+        ? "http_error"
+        : resolvedQuoteSource;
     // Cache the last full analysis per ticker: the late sampler reuses it and
     // only refreshes quotes from the live book, so late sampling does not
     // have to re-run the (slow) full analyzeMarket per tick.
@@ -3943,6 +3943,7 @@ export class TradingBot {
       },
       seconds_left: Number(secondsLeft.toFixed(3)),
       quotes,
+      last_price_cents: extra?.lastPriceCents ?? null,
       quote_source: quoteSource,
       spread_cents:
         decision === "yes" && quotes.yes_bid !== null && quotes.yes_ask !== null
@@ -4065,8 +4066,19 @@ export class TradingBot {
         if (nowMs - lastSample < 5_000) continue;
         const cached = this.lastMlAnalysisByTicker.get(tk);
         if (!cached) continue;
-        const { summary: obS } = await client.getLiveOrderbookSummaryFast(tk, 3);
+        client.ensureWsStream([tk], () => this.triggerWsFillSync());
+        const { summary: obS, source: obSource } = await client.getLiveOrderbookSummaryFast(tk, 3);
         this.lastMlLateSampleByRoundMs.set(tk, Date.now());
+        // Strip stale early/mid quotes from cached.analysis so late snapshots
+        // never mix a live late bid with a minutes-old opposite leg (which can
+        // silently pass validation as a synthetic wide spread when uncrossed).
+        const lateAnalysisFreshQuotesOnly = {
+          ...cached.analysis,
+          yes_bid: null,
+          yes_ask: null,
+          no_bid: null,
+          no_ask: null,
+        };
         this.captureMlSnapshotFromAnalysis(
           cached.seriesTicker,
           tk,
@@ -4074,9 +4086,13 @@ export class TradingBot {
           cached.targetPrice,
           cached.yesIsAbove,
           secondsLeft / 60,
-          cached.analysis,
+          lateAnalysisFreshQuotesOnly,
           cached.cfg,
-          obS
+          obS,
+          {
+            lastPriceCents: centsFromMarket(mkt, "last_price", "last_price_dollars"),
+            obSource,
+          }
         );
       } catch {
         // Best-effort collector: a failed late sample never breaks the tick.
@@ -5153,8 +5169,10 @@ export class TradingBot {
     });
 
     let latestObSummary: OrderbookLevelsLike | null = null;
+    let primaryObSource: string | null = null;
     if (primaryIsOpen && obFastRes.status === "fulfilled" && obFastRes.value?.summary) {
       const obS = obFastRes.value.summary;
+      primaryObSource = obFastRes.value.source || null;
       latestObSummary = obS;
       // Per-leg override only: the old paired overwrite replaced the
       // market-field fallback of the opposite leg with null whenever the
@@ -5747,7 +5765,11 @@ export class TradingBot {
           minutesLeft,
           primaryAnalysis,
           primaryMarketCfg || cfg,
-          latestObSummary
+          latestObSummary,
+          {
+            lastPriceCents: centsFromMarket(market, "last_price", "last_price_dollars"),
+            obSource: primaryObSource,
+          }
         );
         this.resolvePendingMlSnapshots(client).catch(() => {});
         scanSummary.push(buildScanItem(primarySeries, ticker, minutesLeft, yesAsk, noAsk, curSpreadCents, primaryAnalysis, "open"));
@@ -5788,6 +5810,19 @@ export class TradingBot {
       };
       const wsSubscribeBatch = new Set<string>(Object.keys(this.openPositions));
       if (primaryIsOpen && ticker) wsSubscribeBatch.add(ticker);
+      // Pre-subscribe cached active tickers BEFORE launching the multi-series scan
+      // so WS orderbook snapshots arrive ahead of orderbook reads instead of after.
+      const preScanNowMs = Date.now();
+      for (const sCode of otherSeries) {
+        const cachedMkt = this.getCachedActiveMarketEntry(sCode);
+        if (cachedMkt?.market?.ticker && cachedMkt.closeMs > preScanNowMs) {
+          wsSubscribeBatch.add(String(cachedMkt.market.ticker));
+        }
+      }
+      if (wsSubscribeBatch.size > 0) {
+        client.ensureWsStream(Array.from(wsSubscribeBatch), () => this.triggerWsFillSync());
+        this.wsConnected = client.isWsConnected();
+      }
 
       const otherResults = await mapWithConcurrency(otherSeries, 4, async (sCode) => {
         const mkt = await this.getActiveMarketFast(client, sCode, false);
@@ -5800,8 +5835,11 @@ export class TradingBot {
         }
         const tk = String(mkt.ticker);
         const mLeft = (cMs - Date.now()) / 60_000;
-        wsSubscribeBatch.add(tk);
-        const { summary: obS } = await client.getLiveOrderbookSummaryFast(tk, 3);
+        if (!wsSubscribeBatch.has(tk)) {
+          wsSubscribeBatch.add(tk);
+          client.ensureWsStream([tk], () => this.triggerWsFillSync());
+        }
+        const { summary: obS, source: obSource } = await client.getLiveOrderbookSummaryFast(tk, 3);
         const fetchedMs = Date.now();
         let yBid = obS.yes_bid ?? centsFromMarket(mkt, "yes_bid", "yes_bid_dollars");
         let nBid = obS.no_bid ?? centsFromMarket(mkt, "no_bid", "no_bid_dollars");
@@ -5863,7 +5901,11 @@ export class TradingBot {
           mLeft,
           an,
           seriesSpecCfg,
-          obS
+          obS,
+          {
+            lastPriceCents: centsFromMarket(mkt, "last_price", "last_price_dollars"),
+            obSource,
+          }
         );
         return {
           closed: false as const,

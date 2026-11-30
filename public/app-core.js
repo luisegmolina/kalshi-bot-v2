@@ -4002,6 +4002,23 @@
           );
         }
       }
+      const qLine = document.getElementById("mlQualityLine");
+      if (qLine) {
+        const qs = data.quality_summary;
+        if (qs) {
+          const isPass = qs.status === "PASS";
+          qLine.className = isPass ? "text-[10px] text-emerald-300" : "text-[10px] text-amber-300";
+          const failNote = !isPass && Array.isArray(qs.failures) && qs.failures.length > 0 ? ` · ${qs.failures[0]}` : "";
+          qLine.textContent =
+            `${tr("Calidad Dataset", "Dataset Quality")}: ${qs.status}` +
+            ` · Late(<=1:30): ${qs.late_rows ?? 0}` +
+            ` · ${tr("Precio inv.", "Inv. price")}: ${qs.invalid_price_pct ?? 0}%` +
+            ` · ${tr("Pend.", "Pend.")}: ${qs.pending_pct ?? 0}%` +
+            ` · Trades: ${qs.linked_trades ?? 0}${failNote}`;
+        } else {
+          qLine.textContent = "";
+        }
+      }
       if (featLine) {
         if (model && Array.isArray(model.top_features) && model.top_features.length > 0) {
           const topStr = model.top_features

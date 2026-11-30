@@ -557,7 +557,8 @@ export class KalshiClient {
   ensureWsStream(tickers: string[], onFill?: (fillMsg: any) => void): void {
     if (!this.apiKeyId || !this.privateKey || !this.keyType || process.env.NODE_ENV === "test") return;
     if (!this.wsStream) {
-      this.wsStream = new KalshiWsStream(this.mode, (method, path) => this.signHeaders(method, path));
+      // 80-ticker capacity comfortably holds 21+ 15m series across overlapping rollovers + open positions.
+      this.wsStream = new KalshiWsStream(this.mode, (method, path) => this.signHeaders(method, path), 80);
     }
     if (onFill) {
       this.wsStream.onFillCallback = onFill;
@@ -573,6 +574,11 @@ export class KalshiClient {
     return this.wsStream?.lastMessageAtMs || 0;
   }
 
+  isOrderbookInErrorCooldown(ticker: string, nowMs = Date.now()): boolean {
+    const until = this.orderbookErrorCooldownUntil.get(ticker) || 0;
+    return until > nowMs;
+  }
+
   /**
    * Returns top-3 orderbook summary in 0ms from the live Kalshi V2 WebSocket L2 stream when fresh,
    * falling back seamlessly to HTTP /orderbook?depth=3 if WS is connecting or stale.
@@ -580,9 +586,12 @@ export class KalshiClient {
   async getLiveOrderbookSummaryFast(
     ticker: string,
     depth = 5
-  ): Promise<{ summary: ReturnType<typeof KalshiClient.parseOrderbookSummary>; source: "ws" | "cache" | "http" }> {
+  ): Promise<{
+    summary: ReturnType<typeof KalshiClient.parseOrderbookSummary>;
+    source: "ws" | "cache" | "http" | "http_error";
+  }> {
     const effTopN = Math.max(3, Math.trunc(depth || 5));
-    const wsBook = this.wsStream?.getBookSummary(ticker, 3500, effTopN);
+    const wsBook = this.wsStream?.getBookSummary(ticker, 3500, effTopN, 45_000);
     if (wsBook) {
       const summary = {
         yes_levels: wsBook.yes_levels,
@@ -605,7 +614,14 @@ export class KalshiClient {
     }
     try {
       const raw = await this.getOrderbook(ticker, effTopN);
-      return { summary: KalshiClient.parseOrderbookSummary(raw, effTopN), source: "http" };
+      const summary = KalshiClient.parseOrderbookSummary(raw, effTopN);
+      const emptyAfterError =
+        this.isOrderbookInErrorCooldown(ticker) &&
+        summary.yes_bid === null &&
+        summary.no_bid === null &&
+        summary.yes_ask === null &&
+        summary.no_ask === null;
+      return { summary, source: emptyAfterError ? "http_error" : "http" };
     } catch (err: any) {
       const msg = String(err?.message || "");
       // Graceful fallback to recent cached orderbook (<=15s) during transient CloudFront 502/503/504 blips

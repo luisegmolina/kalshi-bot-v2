@@ -1,4 +1,9 @@
-import { selectLatestValidLateSnapshotPerRound, splitMlRecordsByRoundAndDay } from "./mlDataset.js";
+import {
+  selectLatestValidLateSnapshotPerRound,
+  splitMlRecordsByRoundAndDay,
+  type MlBookState,
+  type MlImputationSource,
+} from "./mlDataset.js";
 
 /**
  * Free Local ML Engine for Kalshi 15-Minute Binary Markets.
@@ -65,6 +70,7 @@ export interface MlDatasetRecord {
   yes_ask?: number | null;
   no_bid?: number | null;
   no_ask?: number | null;
+  last_price_cents?: number | null;
   yes_ask_implied_prob?: number | null;
   no_ask_implied_prob?: number | null;
   yes_mid_prob?: number | null;
@@ -89,9 +95,12 @@ export interface MlDatasetRecord {
   day_volatility_pct?: number | null;
   day_volatility_sample_minutes?: number | null;
   regime?: string | null;
+  book_state?: MlBookState | null;
+  quotes_imputed?: boolean;
+  imputation_source?: MlImputationSource;
   price_valid?: boolean;
   invalid_reason?: string | null;
-  /** Where the snapshot quotes came from: orderbook | analysis | mixed | complement. */
+  /** Where the snapshot quotes came from: orderbook | analysis | mixed | complement | empty | http_error. */
   quote_source?: string | null;
   linked_trade_ids?: number[];
   execution_events?: Array<{
@@ -697,7 +706,9 @@ export function trainLogisticLocalMlModel(
       r.features.length === ML_FEATURE_NAMES.length &&
       r.features.every(Number.isFinite) &&
       Number.isFinite(r.yes_mid_prob) &&
-      Number(r.yes_mid_prob) > 0.01
+      (r.book_state === "one_sided"
+        ? Number(r.yes_mid_prob) > 0 && Number(r.yes_mid_prob) < 1
+        : Number(r.yes_mid_prob) > 0.01)
   );
 
   if (labeled.length < minSamples) {
@@ -1064,6 +1075,10 @@ export function formatMlDatasetCsv(records: ReadonlyArray<MlDatasetRecord>): str
     "day_volatility_pct",
     "day_volatility_sample_minutes",
     "regime",
+    "last_price_cents",
+    "book_state",
+    "quotes_imputed",
+    "imputation_source",
     "price_valid",
     "invalid_reason",
     "quote_source",
@@ -1127,6 +1142,10 @@ export function formatMlDatasetCsv(records: ReadonlyArray<MlDatasetRecord>): str
       r.day_volatility_pct ?? "",
       r.day_volatility_sample_minutes ?? "",
       r.regime ?? "",
+      r.last_price_cents ?? "",
+      r.book_state ?? "",
+      r.quotes_imputed === undefined ? "" : r.quotes_imputed ? 1 : 0,
+      r.imputation_source ?? "",
       r.price_valid === undefined ? "" : r.price_valid ? 1 : 0,
       r.invalid_reason ?? "",
       r.quote_source ?? "",
