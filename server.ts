@@ -32,6 +32,7 @@ import {
   getGlobalMlModel,
   getLocalDateInfo,
   getMlDatasetRecords,
+  getMlDatasetQualityReport,
   getMlDatasetStats,
   getOpenPositions,
   getPersistenceDiagnostics,
@@ -54,6 +55,7 @@ import {
   queryTelemetryEvents,
   recordAudit,
   recordTelemetryEvent,
+  recordMlExecutionEvent,
   recordTrade,
   resetUserPassword,
   saveConfig,
@@ -2595,6 +2597,7 @@ app.post("/api/admin/ml/train", (req, res) => {
       ok: false,
       error: trained.error || "No se pudo entrenar el modelo ML local.",
       stats: getMlDatasetStats(),
+      quality: getMlDatasetQualityReport(),
     });
     return;
   }
@@ -2616,6 +2619,8 @@ app.post("/api/admin/ml/train", (req, res) => {
     ok: true,
     model: summary,
     stats: getMlDatasetStats(),
+    validation_split: trained.validation_split,
+    quality: getMlDatasetQualityReport(),
   });
 });
 
@@ -2679,10 +2684,26 @@ app.post("/api/admin/ml/dataset/clear", (req, res) => {
 
 app.get("/api/admin/ml/dataset.csv", (req, res) => {
   requireAdmin(req);
-  const csv = formatMlDatasetCsv(getMlDatasetRecords());
+  const records = getMlDatasetRecords();
+  const quality = getMlDatasetQualityReport();
+  if (!quality.checks.pass) {
+    res.status(422).json({
+      ok: false,
+      error: "La exportación ML no superó los controles de calidad; recopila snapshots late y cotizaciones ejecutables.",
+      quality,
+    });
+    return;
+  }
+  const csv = formatMlDatasetCsv(records);
   res.setHeader("Content-Type", "text/csv; charset=utf-8");
   res.setHeader("Content-Disposition", 'attachment; filename="kalshi_ml_dataset.csv"');
   res.status(200).send(csv);
+});
+
+app.get("/api/admin/ml/dataset/quality", (req, res) => {
+  requireAdmin(req);
+  const quality = getMlDatasetQualityReport();
+  res.status(quality.checks.pass ? 200 : 422).json({ ok: quality.checks.pass, quality });
 });
 
 app.get("/api/admin/ml/colab.ipynb", (req, res) => {
@@ -6046,6 +6067,7 @@ app.post("/api/manual/order", async (req, res) => {
       }
     }
 
+    const requestedPriceCents = price;
     let orderRes: any = { order_id: "", client_order_id: "", filled: 0, avg_price_cents: price, latency_ms: 0 };
     let filled = 0;
     let makerOverflowOrderId: string | null = null;
@@ -6133,6 +6155,19 @@ app.post("/api/manual/order", async (req, res) => {
     }
 
     if (orderType !== "limit" && filled <= 0 && !makerOverflowOrderId) {
+      if (action === "buy") {
+        recordMlExecutionEvent({
+          ticker,
+          outcome: "attempted",
+          side,
+          requested_contracts: contracts,
+          requested_price_cents: requestedPriceCents,
+          filled_contracts: 0,
+          average_fill_price_cents: null,
+          order_id: orderRes.order_id || null,
+          client_order_id: orderRes.client_order_id || null,
+        });
+      }
       res.status(400).json({
         ok: false,
         error: `Orden IOC (${action.toUpperCase()}) no llenada en ${ticker} @ ${price}¢.`,
@@ -6144,6 +6179,18 @@ app.post("/api/manual/order", async (req, res) => {
     if (filled > 0) {
       price = orderRes.avg_price_cents || price;
       botInst.lastBalanceTs = 0;
+    } else if (action === "buy") {
+      recordMlExecutionEvent({
+        ticker,
+        outcome: "attempted",
+        side,
+        requested_contracts: contracts,
+        requested_price_cents: requestedPriceCents,
+        filled_contracts: 0,
+        average_fill_price_cents: null,
+        order_id: orderRes.order_id || null,
+        client_order_id: orderRes.client_order_id || null,
+      });
     }
 
     COPILOT_CACHE.delete(user.id);
@@ -6166,6 +6213,14 @@ app.post("/api/manual/order", async (req, res) => {
         reason: `Terminal Manual (${orderType.toUpperCase()} · ${orderRes.latency_ms}ms)`,
         client_order_id: orderRes.client_order_id || orderRes.order_id || "",
         order_id: orderRes.order_id || "",
+        ml_execution: {
+          requested_contracts: contracts,
+          requested_price_cents: requestedPriceCents,
+          filled_contracts: filled,
+          average_fill_price_cents: makerOverflowOrderId ? null : price,
+          order_id: orderRes.order_id || null,
+          client_order_id: orderRes.client_order_id || orderRes.order_id || null,
+        },
         pnl_usd: 0.0,
         user_id: user.id,
       });

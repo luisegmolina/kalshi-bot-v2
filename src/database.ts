@@ -17,6 +17,7 @@ import {
 } from "./telemetryRecorder.js";
 import {
   ML_MAX_DATASET_RECORDS,
+  ML_LATE_SNAPSHOT_INTERVAL_MS,
   ML_MIN_SAMPLES_TO_TRAIN,
   ML_RECOMMENDED_SAMPLES,
   summarizeLocalMlModel,
@@ -28,7 +29,16 @@ import {
   type MlPhaseBucket,
   type MlPublicModelSummary,
   type MlResolutionSource,
+  type MlDecisionEvaluation,
 } from "./localMlModel.js";
+import {
+  buildMlQualityReport,
+  getMlChicagoCalendar,
+  getMlChicagoSession,
+  validateMlQuotes,
+  type MlQualityReport,
+  type MlQuoteSnapshot,
+} from "./mlDataset.js";
 
 export interface User {
   id: number;
@@ -151,6 +161,28 @@ export interface TradeRecord {
   predicted_prob_yes?: number;
   strategy_mode?: string;
   model_probs?: Record<string, number>;
+  ml_snapshot_id?: number;
+  fee_usd?: number | null;
+  fee_source?: "exchange" | "fee_schedule_estimate";
+}
+
+export interface MlExecutionEvent {
+  snapshot_id: number;
+  round_id: string;
+  trade_id?: number;
+  occurred_at: string;
+  outcome: "attempted" | "filled" | "settled";
+  side: string;
+  requested_contracts: number;
+  requested_price_cents: number | null;
+  filled_contracts: number;
+  average_fill_price_cents: number | null;
+  order_id: string | null;
+  client_order_id: string | null;
+  fee_usd: number | null;
+  fee_source?: "exchange" | "fee_schedule_estimate" | null;
+  pnl_usd: number | null;
+  resolution_source?: MlResolutionSource | null;
 }
 
 export interface OpenPosition {
@@ -369,6 +401,7 @@ const customPresetsList: CustomPresetRecord[] = [];
 const telemetryList: TelemetryEventRecord[] = [];
 const MAX_TELEMETRY_EVENTS = 1200;
 const mlDatasetList: MlDatasetRecord[] = [];
+const mlInvalidPriceErrorLoggedByHour = new Set<string>();
 let globalMlModel: LocalMlModelArtifact | null = null;
 let geminiQuotaState: GeminiQuotaPersistentState = { ...DEFAULT_GEMINI_QUOTA_STATE };
 
@@ -386,6 +419,41 @@ let persistBlockedByCorruption = false;
 let lastPersistError: string | null = null;
 let lastPersistedAt: string | null = null;
 let customPersistPathOverride: string | null = null;
+let mlHourlyQualityCounts: Map<string, { total: number; invalid: number }> | null = null;
+
+function getMlSnapshotHourKey(record: MlDatasetRecord): string {
+  const calendar = getMlChicagoCalendar(Date.parse(record.captured_at));
+  return `${calendar.day_key}T${String(calendar.hour).padStart(2, "0")}:00`;
+}
+
+function isMlSnapshotPriceInvalid(record: MlDatasetRecord): boolean {
+  return record.price_valid === undefined
+    ? !validateMlQuotes({
+        yes_bid: record.yes_bid ?? null,
+        yes_ask: record.yes_ask ?? null,
+        no_bid: record.no_bid ?? null,
+        no_ask: record.no_ask ?? null,
+      }).price_valid
+    : !record.price_valid;
+}
+
+function updateMlHourlyQualityCount(record: MlDatasetRecord, delta: 1 | -1): void {
+  if (!mlHourlyQualityCounts) return;
+  const key = getMlSnapshotHourKey(record);
+  const count = mlHourlyQualityCounts.get(key) || { total: 0, invalid: 0 };
+  count.total += delta;
+  if (isMlSnapshotPriceInvalid(record)) count.invalid += delta;
+  if (count.total <= 0) mlHourlyQualityCounts.delete(key);
+  else mlHourlyQualityCounts.set(key, count);
+}
+
+function getMlHourlyQualityCount(hourKey: string): { total: number; invalid: number } | null {
+  if (!mlHourlyQualityCounts) {
+    mlHourlyQualityCounts = new Map();
+    for (const record of mlDatasetList) updateMlHourlyQualityCount(record, 1);
+  }
+  return mlHourlyQualityCounts.get(hourKey) || null;
+}
 
 function isTestRuntime(): boolean {
   if (customPersistPathOverride) return false;
@@ -416,6 +484,8 @@ export function resetInMemoryDbForTest(): void {
   customPresetsList.length = 0;
   telemetryList.length = 0;
   mlDatasetList.length = 0;
+  mlHourlyQualityCounts = null;
+  mlInvalidPriceErrorLoggedByHour.clear();
   globalMlModel = null;
   geminiQuotaState = { ...DEFAULT_GEMINI_QUOTA_STATE };
   nextUserId = 1;
@@ -654,6 +724,7 @@ function applyParsedSnapshot(snap: any): void {
   if (Array.isArray(snap.mlDataset)) {
     mlDatasetList.length = 0;
     mlDatasetList.push(...snap.mlDataset.slice(-ML_MAX_DATASET_RECORDS));
+    mlHourlyQualityCounts = null;
   }
   if (snap.globalMlModel && typeof snap.globalMlModel === "object") {
     const validated = validateLocalMlModelArtifact(snap.globalMlModel);
@@ -1827,6 +1898,16 @@ export function recordTrade(params: {
   predicted_prob_yes?: number;
   strategy_mode?: string;
   model_probs?: Record<string, number>;
+  fee_usd?: number | null;
+  fee_source?: "exchange" | "fee_schedule_estimate";
+  ml_execution?: {
+    requested_contracts: number;
+    requested_price_cents: number | null;
+    filled_contracts: number;
+    average_fill_price_cents: number | null;
+    order_id?: string | null;
+    client_order_id?: string | null;
+  };
 }): void {
   const uid = Number(params.user_id ?? 1);
   const createdIso =
@@ -1867,11 +1948,48 @@ export function recordTrade(params: {
     ...(predProb !== undefined ? { predicted_prob_yes: predProb } : {}),
     ...(params.strategy_mode ? { strategy_mode: String(params.strategy_mode).trim() } : {}),
     ...(cleanModelProbs ? { model_probs: cleanModelProbs } : {}),
+    ...(params.fee_usd !== undefined
+      ? {
+          fee_usd: Number.isFinite(params.fee_usd) ? Number(Number(params.fee_usd).toFixed(4)) : null,
+          ...(params.fee_source ? { fee_source: params.fee_source } : {}),
+        }
+      : {}),
     reason: params.reason || "",
     status: params.status || "placed",
     pnl_usd: Number(Number(params.pnl_usd || 0).toFixed(4)),
   };
+  const mlSnapshot = mlDatasetList
+    .filter((snapshot) => snapshot.ticker === String(params.ticker || "").trim().toUpperCase())
+    .filter((snapshot) => {
+      const ageMs = Date.parse(createdIso) - Date.parse(snapshot.captured_at);
+      return ageMs >= 0 && ageMs <= 15 * 60_000;
+    })
+    .sort((a, b) => Date.parse(b.captured_at) - Date.parse(a.captured_at))[0];
+  if (mlSnapshot) {
+    row.ml_snapshot_id = mlSnapshot.id;
+  }
   tradesList.push(row);
+  if (mlSnapshot) {
+    mlSnapshot.linked_trade_ids ||= [];
+    if (!mlSnapshot.linked_trade_ids.includes(row.id)) mlSnapshot.linked_trade_ids.push(row.id);
+    mlSnapshot.linked_trade_ids = mlSnapshot.linked_trade_ids.slice(-20);
+  }
+  if (mlSnapshot && params.ml_execution) {
+    recordMlExecutionEvent({
+      ticker: params.ticker,
+      snapshot_id: mlSnapshot.id,
+      trade_id: row.id,
+      occurred_at: createdIso,
+      outcome: "filled",
+      side: params.side,
+      requested_contracts: params.ml_execution.requested_contracts,
+      requested_price_cents: params.ml_execution.requested_price_cents,
+      filled_contracts: params.ml_execution.filled_contracts,
+      average_fill_price_cents: params.ml_execution.average_fill_price_cents,
+      order_id: params.ml_execution.order_id ?? (cleanOrderId || null),
+      client_order_id: (params.ml_execution.client_order_id ?? String(params.client_order_id || "").trim()) || null,
+    });
+  }
   if (tradesList.length > 5000) {
     tradesList.splice(0, tradesList.length - 4750);
   }
@@ -3158,36 +3276,126 @@ export function recordMlDatasetSnapshot(input: {
   series_ticker: string;
   phase_bucket: MlPhaseBucket;
   close_time?: string | null;
+  round_id?: string;
+  captured_at?: string;
   target_price: number;
   yes_is_above: boolean;
   spot_price: number;
   features: number[];
   model_probs: MlModelProbsSnapshot;
   bot_decision?: string;
-  captured_at?: string;
+  decision_evaluation?: MlDecisionEvaluation | null;
+  seconds_left?: number | null;
+  quotes?: MlQuoteSnapshot;
+  spread_cents?: number | null;
+  executable_price_cents?: number | null;
+  executable_yes_cents?: number | null;
+  executable_no_cents?: number | null;
+  top_yes_bid_depth?: number | null;
+  top_yes_ask_depth?: number | null;
+  top_no_bid_depth?: number | null;
+  top_no_ask_depth?: number | null;
+  recent_trade_flow?: number | null;
+  fair_yes_cents?: number | null;
+  fair_no_cents?: number | null;
+  net_ev_yes_cents?: number | null;
+  net_ev_no_cents?: number | null;
+  day_volatility_pct?: number | null;
+  day_volatility_sample_minutes?: number | null;
+  regime?: string | null;
 }): { inserted: boolean; record: MlDatasetRecord } {
   const tk = String(input.ticker || "").trim().toUpperCase();
   const series = String(input.series_ticker || "").trim().toUpperCase();
-  const existing = mlDatasetList.find(
-    (r) => r.ticker === tk && r.phase_bucket === input.phase_bucket
-  );
+  const roundId = String(input.round_id || tk).trim().toUpperCase();
+  const parsedCapturedMs = Date.parse(String(input.captured_at || ""));
+  const capturedAt =
+    Number.isFinite(parsedCapturedMs) ? new Date(parsedCapturedMs).toISOString() : new Date().toISOString();
+  const capturedMs = Date.parse(capturedAt);
+  const existing =
+    input.phase_bucket === "late"
+      ? mlDatasetList
+          .slice()
+          .reverse()
+          .find((r) => (r.round_id || r.ticker) === roundId && r.phase_bucket === "late")
+      : mlDatasetList.find((r) => (r.round_id || r.ticker) === roundId && r.phase_bucket === input.phase_bucket);
   if (existing) {
-    return { inserted: false, record: existing };
+    if (
+      input.phase_bucket !== "late" ||
+      capturedMs <= Date.parse(existing.captured_at) ||
+      capturedMs - Date.parse(existing.captured_at) < ML_LATE_SNAPSHOT_INTERVAL_MS
+    ) {
+      return { inserted: false, record: existing };
+    }
   }
 
+  const quoteValidation = validateMlQuotes(
+    input.quotes || { yes_bid: null, yes_ask: null, no_bid: null, no_ask: null }
+  );
+  const calendar = getMlChicagoCalendar(capturedMs);
+  const closeMs = input.close_time ? Date.parse(input.close_time) : NaN;
+  const roundStartedAt =
+    Number.isFinite(closeMs) ? new Date(closeMs - 15 * 60_000).toISOString() : null;
+  const datasetFeatures = [...input.features];
+  if (datasetFeatures.length >= 14) {
+    datasetFeatures[2] = quoteValidation.yes_mid_prob ?? 0;
+    datasetFeatures[3] = Math.max(quoteValidation.yes_spread_cents ?? 0, quoteValidation.no_spread_cents ?? 0);
+    datasetFeatures[13] = calendar.is_weekend ? 1 : 0;
+  }
+  const roundSequence =
+    mlDatasetList.reduce((max, r) => ((r.round_id || r.ticker) === roundId ? Math.max(max, r.round_sequence || 0) : max), 0) + 1;
   const record: MlDatasetRecord = {
     id: nextMlSnapshotId++,
     ticker: tk,
     series_ticker: series,
-    captured_at: input.captured_at || new Date().toISOString(),
+    round_id: roundId,
+    round_sequence: roundSequence,
+    round_started_at: roundStartedAt,
+    captured_at: capturedAt,
     close_time: input.close_time ?? null,
     phase_bucket: input.phase_bucket,
     target_price: Number(input.target_price),
     yes_is_above: Boolean(input.yes_is_above),
     spot_price: Number(input.spot_price),
-    features: [...input.features],
+    spot_strike_distance: Number.isFinite(Number(input.spot_price)) && Number.isFinite(Number(input.target_price))
+      ? Number(input.spot_price) - Number(input.target_price)
+      : null,
+    features: datasetFeatures,
     model_probs: { ...input.model_probs },
     bot_decision: String(input.bot_decision || "wait").slice(0, 16),
+    decision_evaluation: input.decision_evaluation ? { ...input.decision_evaluation } : null,
+    seconds_left: input.seconds_left ?? null,
+    yes_bid: quoteValidation.yes_bid,
+    yes_ask: quoteValidation.yes_ask,
+    no_bid: quoteValidation.no_bid,
+    no_ask: quoteValidation.no_ask,
+    yes_ask_implied_prob: quoteValidation.yes_ask === null ? null : quoteValidation.yes_ask / 100,
+    no_ask_implied_prob: quoteValidation.no_ask === null ? null : quoteValidation.no_ask / 100,
+    yes_mid_prob: quoteValidation.yes_mid_prob,
+    no_mid_prob: quoteValidation.no_mid_prob,
+    yes_spread_cents: quoteValidation.yes_spread_cents,
+    no_spread_cents: quoteValidation.no_spread_cents,
+    spread_cents: input.spread_cents ?? null,
+    executable_price_cents: input.executable_price_cents ?? null,
+    executable_yes_cents: input.executable_yes_cents ?? quoteValidation.yes_ask,
+    executable_no_cents: input.executable_no_cents ?? quoteValidation.no_ask,
+    top_yes_bid_depth: input.top_yes_bid_depth ?? null,
+    top_yes_ask_depth: input.top_yes_ask_depth ?? null,
+    top_no_bid_depth: input.top_no_bid_depth ?? null,
+    top_no_ask_depth: input.top_no_ask_depth ?? null,
+    recent_trade_flow: input.recent_trade_flow ?? null,
+    fair_yes_cents: input.fair_yes_cents ?? null,
+    fair_no_cents: input.fair_no_cents ?? null,
+    net_ev_yes_cents: input.net_ev_yes_cents ?? null,
+    net_ev_no_cents: input.net_ev_no_cents ?? null,
+    day_of_week: calendar.day_of_week,
+    chicago_session: getMlChicagoSession(calendar.hour),
+    day_volatility_pct: input.day_volatility_pct ?? null,
+    day_volatility_sample_minutes: input.day_volatility_sample_minutes ?? null,
+    regime: input.regime ?? null,
+    price_valid: quoteValidation.price_valid,
+    invalid_reason: quoteValidation.invalid_reason,
+    linked_trade_ids: [],
+    execution_events: [],
     outcome_yes: null,
     resolved_at: null,
     resolution_source: null,
@@ -3195,10 +3403,98 @@ export function recordMlDatasetSnapshot(input: {
 
   mlDatasetList.push(record);
   if (mlDatasetList.length > ML_MAX_DATASET_RECORDS) {
-    mlDatasetList.splice(0, mlDatasetList.length - ML_MAX_DATASET_RECORDS);
+    const removed = mlDatasetList.splice(0, mlDatasetList.length - ML_MAX_DATASET_RECORDS);
+    for (const oldRecord of removed) updateMlHourlyQualityCount(oldRecord, -1);
+  }
+  updateMlHourlyQualityCount(record, 1);
+  if (!record.price_valid) {
+    const hourKey = getMlSnapshotHourKey(record);
+    const hourlyCounts = getMlHourlyQualityCount(hourKey);
+    const invalidPct = hourlyCounts ? (hourlyCounts.invalid / hourlyCounts.total) * 100 : 0;
+    if (hourlyCounts && invalidPct > 5 && !mlInvalidPriceErrorLoggedByHour.has(hourKey)) {
+      mlInvalidPriceErrorLoggedByHour.add(hourKey);
+      if (mlInvalidPriceErrorLoggedByHour.size > 500) {
+        const oldestHour = mlInvalidPriceErrorLoggedByHour.values().next().value;
+        if (oldestHour) mlInvalidPriceErrorLoggedByHour.delete(oldestHour);
+      }
+      logEvent(
+        "ERROR",
+        `ML dataset: ${Number(invalidPct.toFixed(2))}% de precios inválidos en ${hourKey} (${hourlyCounts.invalid}/${hourlyCounts.total}); supera el límite de 5%.`,
+        1
+      );
+    }
   }
   schedulePersist(false);
   return { inserted: true, record };
+}
+
+export function recordMlExecutionEvent(input: {
+  ticker: string;
+  snapshot_id?: number;
+  trade_id?: number;
+  occurred_at?: string;
+  outcome: MlExecutionEvent["outcome"];
+  side: string;
+  requested_contracts: number;
+  requested_price_cents?: number | null;
+  filled_contracts: number;
+  average_fill_price_cents?: number | null;
+  order_id?: string | null;
+  client_order_id?: string | null;
+  fee_usd?: number | null;
+  fee_source?: "exchange" | "fee_schedule_estimate" | null;
+  pnl_usd?: number | null;
+}): number | null {
+  const ticker = String(input.ticker || "").trim().toUpperCase();
+  const occurredAt = input.occurred_at || new Date().toISOString();
+  const occurredMs = Date.parse(occurredAt);
+  const record = input.snapshot_id !== undefined
+    ? mlDatasetList.find((r) => r.id === input.snapshot_id && r.ticker === ticker)
+    : mlDatasetList
+        .filter((r) => r.ticker === ticker && Date.parse(r.captured_at) <= occurredMs)
+        .sort((a, b) => Date.parse(b.captured_at) - Date.parse(a.captured_at))[0];
+  if (!record || occurredMs - Date.parse(record.captured_at) > 15 * 60_000) return null;
+  if (Date.parse(record.captured_at) > occurredMs) return null;
+  const filledContracts = Math.max(0, Math.trunc(input.filled_contracts || 0));
+  if (input.outcome === "filled" && filledContracts <= 0) {
+    throw new Error("Cannot record a filled ML execution without exchange-confirmed contracts.");
+  }
+  if (input.outcome !== "filled" && filledContracts > 0) {
+    throw new Error("Only a filled ML execution may contain exchange-confirmed filled contracts.");
+  }
+  const event: MlExecutionEvent = {
+    snapshot_id: record.id,
+    round_id: record.round_id || record.ticker,
+    ...(input.trade_id !== undefined ? { trade_id: input.trade_id } : {}),
+    occurred_at: occurredAt,
+    outcome: input.outcome,
+    side: String(input.side || "").slice(0, 16),
+    requested_contracts: Math.max(0, Math.trunc(input.requested_contracts || 0)),
+    requested_price_cents:
+      input.requested_price_cents != null && Number.isFinite(input.requested_price_cents)
+        ? input.requested_price_cents
+        : null,
+    filled_contracts: filledContracts,
+    average_fill_price_cents:
+      input.average_fill_price_cents != null && Number.isFinite(input.average_fill_price_cents)
+        ? input.average_fill_price_cents
+        : null,
+    order_id: String(input.order_id || "").trim() || null,
+    client_order_id: String(input.client_order_id || "").trim() || null,
+    fee_usd: input.fee_usd != null && Number.isFinite(input.fee_usd) ? input.fee_usd : null,
+    fee_source: input.fee_source ?? null,
+    pnl_usd: input.pnl_usd != null && Number.isFinite(input.pnl_usd) ? input.pnl_usd : null,
+  };
+  record.execution_events ||= [];
+  record.execution_events.push(event);
+  record.execution_events = record.execution_events.slice(-20);
+  if (input.trade_id !== undefined) {
+    record.linked_trade_ids ||= [];
+    if (!record.linked_trade_ids.includes(input.trade_id)) record.linked_trade_ids.push(input.trade_id);
+    record.linked_trade_ids = record.linked_trade_ids.slice(-20);
+  }
+  schedulePersist(false);
+  return record.id;
 }
 
 export function resolveMlDatasetOutcome(
@@ -3213,9 +3509,30 @@ export function resolveMlDatasetOutcome(
   for (let i = 0; i < mlDatasetList.length; i++) {
     const r = mlDatasetList[i];
     if (r.ticker === tk && r.outcome_yes === null) {
+      const closeMs = r.close_time ? Date.parse(r.close_time) : NaN;
+      if (Number.isFinite(closeMs) && Date.now() < closeMs) continue;
       r.outcome_yes = outcomeYes;
       r.resolved_at = nowIso;
       r.resolution_source = source;
+      r.execution_events ||= [];
+      r.execution_events.push({
+        snapshot_id: r.id,
+        round_id: r.round_id || r.ticker,
+        occurred_at: nowIso,
+        outcome: "settled",
+        side: outcomeYes === 1 ? "market_yes" : "market_no",
+        requested_contracts: 0,
+        requested_price_cents: null,
+        filled_contracts: 0,
+        average_fill_price_cents: null,
+        order_id: null,
+        client_order_id: null,
+        fee_usd: null,
+        fee_source: null,
+        pnl_usd: null,
+        resolution_source: source,
+      });
+      r.execution_events = r.execution_events.slice(-20);
       updated++;
     }
   }
@@ -3263,7 +3580,14 @@ export function getMlDatasetRecords(limit?: number): MlDatasetRecord[] {
     ...r,
     features: [...r.features],
     model_probs: { ...r.model_probs },
+    linked_trade_ids: [...(r.linked_trade_ids || [])],
+    execution_events: (r.execution_events || []).map((event) => ({ ...event })),
+    decision_evaluation: r.decision_evaluation ? { ...r.decision_evaluation } : null,
   }));
+}
+
+export function getMlDatasetQualityReport(nowMs = Date.now()): MlQualityReport {
+  return buildMlQualityReport(mlDatasetList, nowMs);
 }
 
 export function getMlDatasetStats(): MlDatasetStats {
@@ -3309,6 +3633,8 @@ export function getMlDatasetStats(): MlDatasetStats {
 export function clearMlDataset(): number {
   const removed = mlDatasetList.length;
   mlDatasetList.length = 0;
+  mlHourlyQualityCounts = null;
+  mlInvalidPriceErrorLoggedByHour.clear();
   schedulePersist(true);
   return removed;
 }

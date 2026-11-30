@@ -8,10 +8,14 @@ import {
   getAdminCredentials,
   getConfig,
   getGlobalMlModel,
+  getRecentLogs,
   getMlDatasetRecords,
+  getMlDatasetQualityReport,
   getMlDatasetStats,
   initDb,
   recordMlDatasetSnapshot,
+  recordMlExecutionEvent,
+  recordTrade,
   resetInMemoryDbForTest,
   resolveMlDatasetOutcome,
   setGlobalMlModel,
@@ -23,6 +27,7 @@ import {
   extractMlFeatureVector,
   formatMlDatasetCsv,
   ML_FEATURE_NAMES,
+  ML_LATE_SNAPSHOT_INTERVAL_MS,
   predictLocalMlProbYes,
   resolveMlPhaseBucket,
   trainLogisticLocalMlModel,
@@ -30,6 +35,14 @@ import {
   type LocalMlModelArtifact,
   type MlDatasetRecord,
 } from "./localMlModel.js";
+import {
+  buildMlQualityReport,
+  classifyMlBlockingFilter,
+  getMlChicagoCalendar,
+  selectLatestValidLateSnapshotPerRound,
+  splitMlRecordsByRoundAndDay,
+  validateMlQuotes,
+} from "./mlDataset.js";
 
 function extractCookie(res: Response): string {
   const raw = res.headers.get("set-cookie") || "";
@@ -50,11 +63,11 @@ async function loginAs(baseUrl: string, email: string, password: string): Promis
 }
 
 function buildSyntheticDataset(count = 100): MlDatasetRecord[] {
-  const baseMs = Date.UTC(2026, 10, 1, 12, 0, 0);
+  const baseMs = Date.UTC(2026, 8, 1, 12, 0, 0);
   const rows: MlDatasetRecord[] = [];
   for (let i = 0; i < count; i++) {
     // Deterministic pseudo-random signal where strike_dist_atr + obi + macro strongly predict YES
-    const phase = i % 2 === 0 ? "early" : "mid";
+    const phase = "late" as const;
     const s = Math.sin(i * 1.73 + 0.4);
     const strikeDist = Number((s * 2.2).toFixed(4));
     const obi = Number((Math.cos(i * 1.13) * 0.4 + s * 0.45).toFixed(4));
@@ -65,7 +78,7 @@ function buildSyntheticDataset(count = 100): MlDatasetRecord[] {
 
     const features = [
       strikeDist,
-      phase === "early" ? 10.5 : 5.5,
+      0.8,
       yesMid,
       2,
       Math.max(-1, Math.min(1, obi)),
@@ -83,13 +96,27 @@ function buildSyntheticDataset(count = 100): MlDatasetRecord[] {
       id: i + 1,
       ticker: `KXBTC15M-26NOV01-${String(i).padStart(3, "0")}`,
       series_ticker: "KXBTC15M",
-      captured_at: new Date(baseMs + i * 900_000).toISOString(),
-      close_time: new Date(baseMs + (i + 1) * 900_000).toISOString(),
+      round_id: `KXBTC15M-26NOV01-${String(i).padStart(3, "0")}`,
+      round_sequence: 1,
+      round_started_at: new Date(baseMs + i * 86_400_000).toISOString(),
+      captured_at: new Date(baseMs + i * 86_400_000 + 850_000).toISOString(),
+      close_time: new Date(baseMs + i * 86_400_000 + 900_000).toISOString(),
       phase_bucket: phase,
+      seconds_left: 50,
       target_price: 90000,
       yes_is_above: true,
       spot_price: 90000 + strikeDist * 95,
       features,
+      yes_bid: Math.round(yesMid * 100) - 1,
+      yes_ask: Math.round(yesMid * 100) + 1,
+      no_bid: 100 - (Math.round(yesMid * 100) + 1),
+      no_ask: 100 - (Math.round(yesMid * 100) - 1),
+      yes_mid_prob: Math.round(yesMid * 100) / 100,
+      no_mid_prob: 1 - Math.round(yesMid * 100) / 100,
+      yes_spread_cents: 2,
+      no_spread_cents: 2,
+      spread_cents: 2,
+      price_valid: true,
       model_probs: {
         ensemble: yesMid,
         gbm_classic: yesMid,
@@ -166,7 +193,300 @@ describe("Free Local ML Engine — Unit & Security Suite", () => {
     assert.equal(resolveMlPhaseBucket(11.2), "early");
     assert.equal(resolveMlPhaseBucket(6.0), "mid");
     assert.equal(resolveMlPhaseBucket(14.5), null);
-    assert.equal(resolveMlPhaseBucket(1.5), null);
+    assert.equal(resolveMlPhaseBucket(1.5), "late");
+    assert.equal(resolveMlPhaseBucket(0.2), "late");
+    assert.equal(resolveMlPhaseBucket(-0.001), null);
+    assert.equal(resolveMlPhaseBucket(1.501), null);
+  });
+
+  it("uses Chicago calendar boundaries and rejects invalid or synthetic market quotes", () => {
+    assert.equal(getMlChicagoCalendar(Date.parse("2026-11-30T04:00:00Z")).is_weekend, true);
+    assert.equal(getMlChicagoCalendar(Date.parse("2026-11-30T06:30:00Z")).is_weekend, false);
+    assert.equal(validateMlQuotes({ yes_bid: 60, yes_ask: 62, no_bid: 38, no_ask: 40 }).price_valid, true);
+    assert.equal(validateMlQuotes({ yes_bid: 61, yes_ask: 60, no_bid: 39, no_ask: 40 }).price_valid, false);
+    assert.ok(
+      validateMlQuotes({ yes_bid: 60, yes_ask: 60, no_bid: 40, no_ask: 40 }).invalid_reason?.includes(
+        "zero_spread_while_open"
+      )
+    );
+    assert.equal(validateMlQuotes({ yes_bid: 1, yes_ask: 1, no_bid: 98, no_ask: 99 }).price_valid, false);
+    assert.equal(classifyMlBlockingFilter("Faltan 75s para la ventana"), "minutes");
+    assert.equal(classifyMlBlockingFilter("Spread alto: 9¢"), "price");
+    assert.equal(classifyMlBlockingFilter("Tamaño insuficiente por liquidez"), "size");
+    assert.equal(classifyMlBlockingFilter("Escudo de target bloqueó entrada"), "target_shield");
+    assert.equal(classifyMlBlockingFilter("cualquier razón", true), "ev");
+  });
+
+  it("reports closed-round late coverage, measured cadence, price distributions, and pending age bins", () => {
+    const quotes = { yes_bid: 59, yes_ask: 61, no_bid: 39, no_ask: 41 };
+    const shared = {
+      series_ticker: "KXBTC15M",
+      close_time: "2026-11-30T04:15:00.000Z",
+      features: Array.from({ length: 14 }, (_, index) => (index === 1 ? 1 : 0)),
+      outcome_yes: null as 0 | 1 | null,
+      ...quotes,
+      yes_mid_prob: 0.6,
+      spread_cents: 2,
+      price_valid: true,
+    };
+    const rows = [
+      {
+        ...shared,
+        ticker: "KXBTC15M-ROUND-LATE",
+        round_id: "KXBTC15M-ROUND-LATE",
+        phase_bucket: "late",
+        seconds_left: 60,
+        captured_at: "2026-11-30T04:14:00.000Z",
+      },
+      {
+        ...shared,
+        ticker: "KXBTC15M-ROUND-LATE",
+        round_id: "KXBTC15M-ROUND-LATE",
+        phase_bucket: "late",
+        seconds_left: 50,
+        captured_at: "2026-11-30T04:14:10.000Z",
+      },
+      {
+        ...shared,
+        ticker: "KXBTC15M-ROUND-MISSED",
+        round_id: "KXBTC15M-ROUND-MISSED",
+        phase_bucket: "mid",
+        seconds_left: 300,
+        captured_at: "2026-11-30T04:14:20.000Z",
+      },
+    ];
+    const report = buildMlQualityReport(rows, Date.parse("2026-11-30T04:16:00Z"));
+    assert.equal(report.late_snapshots, 2);
+    assert.equal(report.minutes_left_histogram["late_<=1.5m"], 2);
+    assert.equal(report.closed_rounds, 2);
+    assert.equal(report.closed_rounds_without_late, 1);
+    assert.equal(report.late_round_coverage_pct, 50);
+    assert.equal(report.checks.closed_rounds_have_late, false);
+    assert.equal(report.checks.pass, false);
+    assert.equal(report.late_sampling_gaps_seconds.median, 10);
+    assert.equal(report.late_sampling_gaps_seconds.over_10s, 0);
+    assert.equal(report.yes_mid_prob_distribution.bins["0_50_to_0_80"], 3);
+    assert.equal(report.spread_distribution.bins["1_to_2c"], 3);
+    assert.equal(report.pending_age_buckets.under_15m.count, 3);
+
+    const legacyLate = buildMlQualityReport(
+      [{ ...shared, ticker: "LEGACY", series_ticker: "KXBTC15M", captured_at: "2026-11-30T04:14:00.000Z", phase_bucket: "late", features: [...shared.features.slice(0, 1), 0.5, ...shared.features.slice(2)] }],
+      Date.parse("2026-11-30T04:16:00Z")
+    );
+    assert.equal(legacyLate.late_snapshots, 0, "a rounded legacy feature is not exact seconds-left evidence");
+  });
+
+  it("logs hourly invalid-price ERROR once per Chicago hour", () => {
+    resetInMemoryDbForTest();
+    const model_probs = {
+      ensemble: 0.5,
+      gbm_classic: 0.5,
+      parkinson_drift: 0.5,
+      student_t_jumps: 0.5,
+      mean_reversion_ou: 0.5,
+    };
+    for (let i = 0; i < 6; i++) {
+      recordMlDatasetSnapshot({
+        ticker: `KXBTC15M-INVALID-${i}`,
+        series_ticker: "KXBTC15M",
+        round_id: `KXBTC15M-INVALID-${i}`,
+        phase_bucket: "mid",
+        close_time: "2026-11-30T04:30:00.000Z",
+        captured_at: `2026-11-30T04:14:${String(i).padStart(2, "0")}.000Z`,
+        target_price: 90_000,
+        yes_is_above: true,
+        spot_price: 90_100,
+        features: Array.from({ length: 14 }, (_, index) => (index === 1 ? 5 : 0)),
+        model_probs,
+      });
+    }
+    const report = getMlDatasetQualityReport(Date.parse("2026-11-30T04:16:00Z"));
+    assert.equal(report.invalid_prices_by_hour["2026-11-29T22:00"].invalid_pct, 100);
+    const errors = getRecentLogs(50, 1).filter(
+      (log) => log.level === "ERROR" && log.message.includes("ML dataset:") && log.message.includes("2026-11-29T22:00")
+    );
+    assert.equal(errors.length, 1);
+  });
+
+  it("records only exchange-confirmed fills and preserves exact snapshot-to-round linkage", () => {
+    resetInMemoryDbForTest();
+    const now = Date.now();
+    const ticker = "KXBTC15M-ML-FILL-LINK";
+    const model_probs = {
+      ensemble: 0.6,
+      gbm_classic: 0.6,
+      parkinson_drift: 0.6,
+      student_t_jumps: 0.6,
+      mean_reversion_ou: 0.6,
+    };
+    const snapshot = recordMlDatasetSnapshot({
+      ticker,
+      series_ticker: "KXBTC15M",
+      round_id: ticker,
+      phase_bucket: "late",
+      close_time: new Date(now + 50_000).toISOString(),
+      captured_at: new Date(now - 10_000).toISOString(),
+      target_price: 90_000,
+      yes_is_above: true,
+      spot_price: 90_125,
+      features: Array.from({ length: 14 }, (_, index) => (index === 1 ? 0.8 : 0)),
+      model_probs,
+      seconds_left: 60,
+      quotes: { yes_bid: 59, yes_ask: 61, no_bid: 39, no_ask: 41 },
+    });
+    assert.equal(snapshot.record.spot_strike_distance, 125);
+    assert.equal(snapshot.record.yes_ask_implied_prob, 0.61);
+    recordTrade({
+      mode: "live",
+      ticker,
+      side: "yes",
+      contracts: 5,
+      price_cents: 61,
+      cost_usd: 3.05,
+      silent: true,
+    });
+    assert.equal(getMlDatasetRecords()[0].execution_events?.length ?? 0, 0, "trade history alone is not fill confirmation");
+    assert.equal(getMlDatasetRecords()[0].linked_trade_ids?.length, 1, "trade history remains linked without asserting a fill");
+    recordTrade({
+      mode: "live",
+      ticker,
+      side: "yes",
+      contracts: 2,
+      price_cents: 60,
+      cost_usd: 1.2,
+      silent: true,
+      ml_execution: {
+        requested_contracts: 5,
+        requested_price_cents: 61,
+        filled_contracts: 2,
+        average_fill_price_cents: 60,
+        order_id: "confirmed-order",
+      },
+    });
+    const event = getMlDatasetRecords()[0].execution_events?.[0];
+    assert.equal(event?.snapshot_id, snapshot.record.id);
+    assert.equal(event?.round_id, ticker);
+    assert.equal(event?.outcome, "filled");
+    assert.equal(event?.requested_contracts, 5);
+    assert.equal(event?.requested_price_cents, 61);
+    assert.equal(event?.filled_contracts, 2);
+    assert.equal(event?.average_fill_price_cents, 60);
+    assert.equal(event?.fee_usd, null);
+    assert.equal(event?.pnl_usd, null);
+    assert.throws(
+      () =>
+        recordMlExecutionEvent({
+          ticker,
+          snapshot_id: snapshot.record.id,
+          outcome: "filled",
+          side: "yes",
+          requested_contracts: 1,
+          requested_price_cents: 61,
+          filled_contracts: 0,
+          average_fill_price_cents: null,
+        }),
+      /exchange-confirmed contracts/
+    );
+  });
+
+  it("deduplicates early/mid, samples late every ten seconds, labels after resolution, and reports quality", () => {
+    resetInMemoryDbForTest();
+    const base = {
+      ticker: "KXBTC15M-26NOV29-TEST",
+      series_ticker: "KXBTC15M",
+      round_id: "KXBTC15M-26NOV29-TEST",
+      phase_bucket: "late" as const,
+      close_time: "2026-11-30T00:15:00.000Z",
+      target_price: 90_000,
+      yes_is_above: true,
+      spot_price: 90_100,
+      features: Array.from({ length: 14 }, (_, index) => (index === 2 ? 0.6 : 1)),
+      model_probs: {
+        ensemble: 0.6,
+        gbm_classic: 0.6,
+        parkinson_drift: 0.6,
+        student_t_jumps: 0.6,
+        mean_reversion_ou: 0.6,
+      },
+      quotes: { yes_bid: 59, yes_ask: 61, no_bid: 39, no_ask: 41 },
+      seconds_left: 60,
+    };
+    const first = recordMlDatasetSnapshot({ ...base, captured_at: "2026-11-30T04:14:00.000Z" });
+    const tooSoon = recordMlDatasetSnapshot({ ...base, captured_at: "2026-11-30T04:14:09.999Z" });
+    const next = recordMlDatasetSnapshot({ ...base, captured_at: "2026-11-30T04:14:10.000Z" });
+    assert.equal(first.inserted, true);
+    assert.equal(ML_LATE_SNAPSHOT_INTERVAL_MS, 10_000);
+    assert.equal(first.record.features[2], 0.6, "dataset midpoint is derived from real bids and asks");
+    assert.equal(first.record.features[13], 1, "dataset weekend feature uses Sunday 22:00 CST");
+    assert.equal(first.record.price_valid, true);
+    assert.equal(first.record.yes_ask_implied_prob, 0.61);
+    assert.equal(first.record.spot_strike_distance, 100);
+    const futureClose = new Date(Date.now() + 60 * 60_000).toISOString();
+    const premature = recordMlDatasetSnapshot({
+      ...base,
+      ticker: "KXBTC15M-FUTURE-ROUND",
+      round_id: "KXBTC15M-FUTURE-ROUND",
+      phase_bucket: "mid",
+      close_time: futureClose,
+      captured_at: new Date().toISOString(),
+    });
+    assert.equal(resolveMlDatasetOutcome(premature.record.ticker, 1, "kalshi_settlement"), 0);
+    assert.equal(getMlDatasetRecords().find((record) => record.ticker === premature.record.ticker)?.outcome_yes, null);
+    assert.equal(tooSoon.inserted, false);
+    assert.equal(next.inserted, true);
+    assert.equal(next.record.round_sequence, 2);
+    assert.equal(selectLatestValidLateSnapshotPerRound(getMlDatasetRecords()).length, 0, "unresolved rounds cannot train");
+    const resolved = resolveMlDatasetOutcome(base.ticker, 1, "kalshi_settlement");
+    assert.equal(resolved, 2);
+    assert.equal(selectLatestValidLateSnapshotPerRound(getMlDatasetRecords()).length, 1);
+    const linkedSnapshot = recordMlExecutionEvent({
+      ticker: base.ticker,
+      outcome: "attempted",
+      side: "yes",
+      requested_contracts: 3,
+      filled_contracts: 0,
+      occurred_at: "2026-11-30T04:14:16.000Z",
+    });
+    assert.equal(linkedSnapshot, next.record.id);
+    const report = getMlDatasetQualityReport(Date.parse("2026-11-30T04:16:00Z"));
+    assert.equal(report.late_snapshots, 2);
+    assert.equal(report.late_sampling_gaps_seconds.median, 10);
+    assert.equal(report.invalid_prices, 0);
+    assert.equal(report.checks.pass, true);
+    assert.equal(report.timezone, "America/Chicago");
+    const legacyReport = buildMlQualityReport(
+      [
+        {
+          ticker: "KXBTC15M-LEGACY",
+          series_ticker: "KXBTC15M",
+          captured_at: "2026-11-30T04:14:00.000Z",
+          phase_bucket: "mid",
+          features: Array.from({ length: 14 }, (_, index) => (index === 1 ? 8 : 0)),
+          outcome_yes: null,
+        },
+      ],
+      Date.parse("2026-11-30T04:16:00Z")
+    );
+    assert.equal(legacyReport.late_snapshots, 0);
+    assert.equal(legacyReport.invalid_price_pct, 100);
+    assert.equal(legacyReport.weekend_counts.weekend, 1);
+    assert.equal(legacyReport.checks.pass, false);
+  });
+
+  it("splits by whole Chicago days and round IDs, selecting at most one late row per round", () => {
+    const rows = buildSyntheticDataset(40);
+    const duplicate = {
+      ...rows[0],
+      id: 1000,
+      round_sequence: 2,
+      captured_at: rows[39].captured_at,
+    };
+    const split = splitMlRecordsByRoundAndDay([...rows, duplicate]);
+    const trainRounds = new Set(split.train.map((row) => row.round_id));
+    assert.ok(split.validation.length >= 10);
+    assert.ok(split.train.length >= 20);
+    assert.ok(split.validation.every((row) => !trainRounds.has(row.round_id)));
+    assert.equal(selectLatestValidLateSnapshotPerRound([...rows, duplicate]).length, 40);
   });
 
   it("trains walk-forward L2 Logistic model in 1 click and beats random on out-of-sample fold", () => {
@@ -294,6 +614,8 @@ describe("Free Local ML Engine — Unit & Security Suite", () => {
     ds[0].bot_decision = "=CMD|'/C calc'!A0";
     const csv = formatMlDatasetCsv(ds);
     assert.ok(csv.includes("strike_dist_atr,minutes_left,yes_mid_prob"));
+    assert.ok(csv.includes("seconds_left,spot_strike_distance,target_price"));
+    assert.ok(csv.includes("no_ask,yes_ask_implied_prob,no_ask_implied_prob"));
     assert.ok(csv.includes("'=CMD"), "CSV must neutralize spreadsheet formula injection");
 
     const nbRaw = buildColabNotebookJson();
@@ -327,8 +649,10 @@ describe("Free Local ML Engine — HTTP RBAC & Multi-User Isolation", () => {
       const ins = recordMlDatasetSnapshot({
         ticker: r.ticker,
         series_ticker: r.series_ticker,
+        round_id: r.round_id,
         phase_bucket: r.phase_bucket,
         close_time: r.close_time,
+        seconds_left: r.seconds_left,
         target_price: r.target_price,
         yes_is_above: r.yes_is_above,
         spot_price: r.spot_price,
@@ -336,14 +660,22 @@ describe("Free Local ML Engine — HTTP RBAC & Multi-User Isolation", () => {
         model_probs: r.model_probs,
         bot_decision: r.bot_decision,
         captured_at: r.captured_at,
+        quotes: {
+          yes_bid: r.yes_bid ?? null,
+          yes_ask: r.yes_ask ?? null,
+          no_bid: r.no_bid ?? null,
+          no_ask: r.no_ask ?? null,
+        },
       });
       assert.equal(ins.inserted, true);
       // Verify deduplication for same (ticker, phase_bucket)
       const dup = recordMlDatasetSnapshot({
         ticker: r.ticker,
         series_ticker: r.series_ticker,
+        round_id: r.round_id,
         phase_bucket: r.phase_bucket,
         close_time: r.close_time,
+        seconds_left: r.seconds_left,
         target_price: r.target_price,
         yes_is_above: r.yes_is_above,
         spot_price: r.spot_price,
@@ -351,6 +683,12 @@ describe("Free Local ML Engine — HTTP RBAC & Multi-User Isolation", () => {
         model_probs: r.model_probs,
         bot_decision: r.bot_decision,
         captured_at: r.captured_at,
+        quotes: {
+          yes_bid: r.yes_bid ?? null,
+          yes_ask: r.yes_ask ?? null,
+          no_bid: r.no_bid ?? null,
+          no_ask: r.no_ask ?? null,
+        },
       });
       assert.equal(dup.inserted, false);
       resolveMlDatasetOutcome(r.ticker, r.outcome_yes!, "kalshi_settlement");
@@ -458,5 +796,42 @@ describe("Free Local ML Engine — HTTP RBAC & Multi-User Isolation", () => {
     assert.equal(getGlobalMlModel(), null);
     assert.equal(getMlDatasetRecords().length, 60);
     assert.equal(getMlDatasetStats().labeled_snapshots, 60);
+  });
+
+  it("blocks CSV export and returns an hourly invalid-price counter when the quality gate fails", async () => {
+    recordMlDatasetSnapshot({
+      ticker: "KXBTC15M-LEGACY-INVALID",
+      series_ticker: "KXBTC15M",
+      phase_bucket: "early",
+      close_time: "2026-11-30T12:15:00.000Z",
+      target_price: 90_000,
+      yes_is_above: true,
+      spot_price: 90_100,
+      features: Array.from({ length: 14 }, () => 0),
+      model_probs: {
+        ensemble: 0.5,
+        gbm_classic: 0.5,
+        parkinson_drift: 0.5,
+        student_t_jumps: 0.5,
+        mean_reversion_ou: 0.5,
+      },
+      captured_at: "2026-11-30T12:00:00.000Z",
+    });
+
+    const qualityRes = await fetch(`${baseUrl}/api/admin/ml/dataset/quality`, {
+      headers: { Cookie: adminCookie },
+    });
+    assert.equal(qualityRes.status, 422);
+    const qualityJson = (await qualityRes.json()) as any;
+    assert.equal(qualityJson.ok, false);
+    assert.equal(qualityJson.quality.invalid_prices, 1);
+    assert.equal(Object.values(qualityJson.quality.invalid_prices_by_hour).some((hour: any) => hour.invalid_pct > 5), true);
+
+    const csvRes = await fetch(`${baseUrl}/api/admin/ml/dataset.csv`, {
+      headers: { Cookie: adminCookie },
+    });
+    assert.equal(csvRes.status, 422);
+    const csvJson = (await csvRes.json()) as any;
+    assert.match(csvJson.error, /calidad/);
   });
 });

@@ -24,6 +24,7 @@ import {
 } from "./quantBoosters.js";
 import { brtiStream } from "./brtiStream.js";
 import { getGlobalMlModel } from "./database.js";
+import { getMlChicagoCalendar } from "./mlDataset.js";
 import {
   blendLocalMlIntoConsensus,
   evaluateLocalMlEvFilter,
@@ -1100,6 +1101,19 @@ export async function analyzeMarket(params: {
   const c15 = closes.length >= 16 ? closes[closes.length - 16] : closes[0];
   const chg3m = c3 ? ((price - c3) / c3) * 100 : 0;
   const chg15m = c15 ? ((price - c15) / c15) * 100 : 0;
+  const chicagoDay = getMlChicagoCalendar(Date.now()).day_key;
+  const chicagoDayCandles = candles.filter(
+    (c) => c.ts > 1_000_000_000 && getMlChicagoCalendar(c.ts * 1000).day_key === chicagoDay
+  );
+  const dayMeanClose = chicagoDayCandles.length
+    ? chicagoDayCandles.reduce((sum, candle) => sum + candle.close, 0) / chicagoDayCandles.length
+    : 0;
+  const dayVolatilityPct =
+    chicagoDayCandles.length >= 2 && dayMeanClose > 0
+      ? ((Math.max(...chicagoDayCandles.map((c) => c.high)) - Math.min(...chicagoDayCandles.map((c) => c.low))) /
+          dayMeanClose) *
+        100
+      : null;
 
   const isBasisProneFeed = isBasisProneCategory(seriesInfo.category);
 
@@ -2289,6 +2303,8 @@ export async function analyzeMarket(params: {
     vwap: roundTo(vwap, pDec),
     vol_ratio: roundTo(volRatio, 2),
     regime,
+    day_volatility_pct: dayVolatilityPct,
+    day_volatility_sample_minutes: chicagoDayCandles.length,
     confluence_score: Math.max(0, Math.min(6, Math.trunc(confluenceScore))),
     spread_cents: spreadCents,
     kelly_contracts: kellyContracts,

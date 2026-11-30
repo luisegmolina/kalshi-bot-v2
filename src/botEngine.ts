@@ -24,6 +24,7 @@ import {
   listUsers,
   logEvent,
   reconcileRecordedTpTradeByOrderId,
+  recordMlExecutionEvent,
   recordMlDatasetSnapshot,
   recordTrade,
   resolveMlDatasetOutcome,
@@ -61,6 +62,7 @@ import {
   isEndgameEliteSeries,
   kalshiTakerFeeCents,
 } from "./marketAnalyzer.js";
+import { classifyMlBlockingFilter } from "./mlDataset.js";
 import {
   calcExitProtectionLevels,
   getSeriesRiskMultiplier,
@@ -2059,6 +2061,17 @@ export class TradingBot {
     const res = await client.placeLimitOrder(ticker, side, qty, askPrice);
     const filled = res.filled;
     if (filled <= 0) {
+      recordMlExecutionEvent({
+        ticker,
+        outcome: "attempted",
+        side,
+        requested_contracts: qty,
+        requested_price_cents: askPrice,
+        filled_contracts: 0,
+        average_fill_price_cents: null,
+        order_id: res.order_id || null,
+        client_order_id: res.client_order_id || null,
+      });
       return { ok: false, error: `Orden no llenada en ${ticker} @ ${askPrice}¢.`, latency_ms: Date.now() - t0 };
     }
 
@@ -2074,6 +2087,14 @@ export class TradingBot {
       cost_usd: realCost,
       client_order_id: res.client_order_id || "",
       order_id: res.order_id || "",
+      ml_execution: {
+        requested_contracts: qty,
+        requested_price_cents: askPrice,
+        filled_contracts: filled,
+        average_fill_price_cents: avgCents,
+        order_id: res.order_id || null,
+        client_order_id: res.client_order_id || null,
+      },
       reason: `COMPRA MANUAL COPILOTO -> ${side.toUpperCase()} @ ${avgCents}¢ (${res.latency_ms}ms)`,
       user_id: this.userId,
     });
@@ -3022,6 +3043,17 @@ export class TradingBot {
     try {
       const res = await client.placeLimitOrder(cleanTicker, side, liqPlan.iocContracts, askPx, 0);
       if (res.filled <= 0) {
+        recordMlExecutionEvent({
+          ticker: cleanTicker,
+          outcome: "attempted",
+          side,
+          requested_contracts: liqPlan.iocContracts,
+          requested_price_cents: askPx,
+          filled_contracts: 0,
+          average_fill_price_cents: null,
+          order_id: res.order_id || null,
+          client_order_id: res.client_order_id || null,
+        });
         return {
           ok: false,
           error: `Orden IOC 0¢-sweep no llenada en ${cleanTicker} @ ${askPx}¢.`,
@@ -3058,6 +3090,14 @@ export class TradingBot {
         cost_usd: realCost,
         client_order_id: res.client_order_id || "",
         order_id: res.order_id || "",
+        ml_execution: {
+          requested_contracts: liqPlan.iocContracts,
+          requested_price_cents: askPx,
+          filled_contracts: res.filled,
+          average_fill_price_cents: avgPx,
+          order_id: res.order_id || null,
+          client_order_id: res.client_order_id || null,
+        },
         reason: `RADAR CIERRE SEGURO 1:30 [1-CLIC] -> ${side.toUpperCase()} @ ${avgPx}¢ -> Cobro 100¢ (+${netYield.toFixed(1)}¢ netos · $0 fee salida) | Ventaja +${endgameEval.cushionAtr.toFixed(1)}x ATR`,
         user_id: this.userId,
       });
@@ -3663,6 +3703,8 @@ export class TradingBot {
         user_id: this.userId,
         created_at: stIso || undefined,
         silent: isHistorical,
+        fee_usd: feeUsd,
+        fee_source: "exchange",
       });
       syncedCount++;
       this.settledOrClosedTickers.set(tk, Date.now());
@@ -3714,20 +3756,60 @@ export class TradingBot {
     targetPrice: number | null,
     yesIsAbove: boolean | null,
     minutesLeft: number,
-    analysis: any
+    analysis: any,
+    cfg: BotConfig,
+    orderbook?: OrderbookLevelsLike | null
   ): void {
-    const phase = resolveMlPhaseBucket(minutesLeft);
+    const capturedAtMs = Date.now();
+    const closeMs = closeIso ? parseIsoMs(closeIso) : null;
+    const secondsLeft = closeMs !== null ? (closeMs - capturedAtMs) / 1000 : minutesLeft * 60;
+    const phase = resolveMlPhaseBucket(secondsLeft / 60);
     if (!phase) return;
     if (!ticker || !targetPrice || targetPrice <= 0 || yesIsAbove === null) return;
     const feats = analysis?.ml_features;
     const pm = analysis?.prob_models;
     const spotPx = Number(analysis?.price ?? 0);
     if (!Array.isArray(feats) || feats.length !== 14 || !pm || spotPx <= 0) return;
+    const quotes = {
+      yes_bid: Number.isFinite(analysis?.yes_bid) ? Number(analysis.yes_bid) : null,
+      yes_ask: Number.isFinite(analysis?.yes_ask) ? Number(analysis.yes_ask) : null,
+      no_bid: Number.isFinite(analysis?.no_bid) ? Number(analysis.no_bid) : null,
+      no_ask: Number.isFinite(analysis?.no_ask) ? Number(analysis.no_ask) : null,
+    };
+    const decision = String(analysis?.decision || "wait");
+    const executablePrice =
+      decision === "yes"
+        ? quotes.yes_ask
+        : decision === "no"
+        ? quotes.no_ask
+        : null;
+    const fairYesCents = Number.isFinite(analysis?.fair_yes_cents) ? Number(analysis.fair_yes_cents) : null;
+    const fairNoCents = Number.isFinite(analysis?.fair_no_cents) ? Number(analysis.fair_no_cents) : null;
+    const netEvYes =
+      fairYesCents !== null && quotes.yes_ask !== null
+        ? Number((fairYesCents - quotes.yes_ask - kalshiTakerFeeCents(quotes.yes_ask)).toFixed(2))
+        : null;
+    const netEvNo =
+      fairNoCents !== null && quotes.no_ask !== null
+        ? Number((fairNoCents - quotes.no_ask - kalshiTakerFeeCents(quotes.no_ask)).toFixed(2))
+        : null;
+    const yesBidDepth = orderbook?.yes_levels?.[0]?.[1] ?? null;
+    const noBidDepth = orderbook?.no_levels?.[0]?.[1] ?? null;
+    const yesAskDepth = orderbook?.no_levels?.[0]?.[1] ?? null;
+    const noAskDepth = orderbook?.yes_levels?.[0]?.[1] ?? null;
+    const blockingFilter =
+      decision === "wait"
+        ? String(analysis?.ml_filter_reason || analysis?.reason || "wait_without_reason")
+        : analysis?.ml_filter_blocked
+        ? String(analysis?.ml_filter_reason || "ml_ev_filter")
+        : null;
     recordMlDatasetSnapshot({
       ticker,
       series_ticker: seriesTicker,
+      round_id: ticker,
       phase_bucket: phase,
       close_time: closeIso || null,
+      captured_at: new Date(capturedAtMs).toISOString(),
       target_price: targetPrice,
       yes_is_above: yesIsAbove,
       spot_price: spotPx,
@@ -3739,7 +3821,55 @@ export class TradingBot {
         student_t_jumps: Number(pm.student_t_jumps ?? 0.5),
         mean_reversion_ou: Number(pm.mean_reversion_ou ?? 0.5),
       },
-      bot_decision: String(analysis?.decision || "wait"),
+      bot_decision: decision,
+      decision_evaluation: {
+        decision,
+        blocking_filter: blockingFilter,
+        blocking_filter_category: classifyMlBlockingFilter(blockingFilter, Boolean(analysis?.ml_filter_blocked)),
+        net_ev_yes_cents: netEvYes,
+        net_ev_no_cents: netEvNo,
+        executable_price_cents: executablePrice,
+        requested_contracts: Math.max(0, Math.trunc(Number(analysis?.kelly_contracts ?? 0))),
+        min_edge_cents: Number(cfg.min_edge_cents ?? 0),
+        max_spread_cents: Number(cfg.max_spread_cents ?? 0),
+        min_price_cents: Number(cfg.min_price_cents ?? 0),
+        max_price_cents: Number(cfg.max_price_cents ?? 0),
+        stop_loss_cents: Number(analysis?.phase_sl_cents ?? cfg.sl_cents ?? 0),
+        target_cents: Number(analysis?.phase_tp_cents ?? cfg.tp_cents ?? 0),
+        minutes_left: Number((secondsLeft / 60).toFixed(4)),
+        strike_shield_enabled: Number(cfg.strike_shield_enabled ?? 0) === 1,
+        strike_shield_cushion_atr: Number.isFinite(analysis?.endgame_cushion_atr)
+          ? Number(analysis.endgame_cushion_atr)
+          : null,
+        ml_filter_blocked: Boolean(analysis?.ml_filter_blocked),
+      },
+      seconds_left: Number(secondsLeft.toFixed(3)),
+      quotes,
+      spread_cents:
+        decision === "yes" && quotes.yes_bid !== null && quotes.yes_ask !== null
+          ? quotes.yes_ask - quotes.yes_bid
+          : decision === "no" && quotes.no_bid !== null && quotes.no_ask !== null
+          ? quotes.no_ask - quotes.no_bid
+          : Number.isFinite(analysis?.spread_cents)
+          ? Number(analysis.spread_cents)
+          : null,
+      executable_price_cents: executablePrice,
+      executable_yes_cents: quotes.yes_ask,
+      executable_no_cents: quotes.no_ask,
+      top_yes_bid_depth: yesBidDepth,
+      top_yes_ask_depth: yesAskDepth,
+      top_no_bid_depth: noBidDepth,
+      top_no_ask_depth: noAskDepth,
+      recent_trade_flow: null,
+      fair_yes_cents: fairYesCents,
+      fair_no_cents: fairNoCents,
+      net_ev_yes_cents: netEvYes,
+      net_ev_no_cents: netEvNo,
+      day_volatility_pct: Number.isFinite(analysis?.day_volatility_pct) ? Number(analysis.day_volatility_pct) : null,
+      day_volatility_sample_minutes: Number.isFinite(analysis?.day_volatility_sample_minutes)
+        ? Number(analysis.day_volatility_sample_minutes)
+        : null,
+      regime: typeof analysis?.regime === "string" ? analysis.regime : null,
     });
   }
 
@@ -3765,19 +3895,10 @@ export class TradingBot {
         const resStr = String(mkt?.result || "").trim().toLowerCase();
         if (resStr === "yes" || resStr === "no") {
           resolveMlDatasetOutcome(item.ticker, resStr === "yes" ? 1 : 0, "kalshi_settlement");
-          continue;
         }
-      } catch {
-        // Non-fatal: fall through to spot fallback if well past close_time
-      }
-
-      if (closeMs !== null && nowMs >= closeMs + 150_000) {
-        const ctx = this.spotContextBySeries.get(item.series_ticker);
-        if (ctx && ctx.spotPrice > 0 && nowMs - ctx.updatedMs <= 180_000 && item.target_price > 0) {
-          const above = ctx.spotPrice >= item.target_price;
-          const outcomeYes: 0 | 1 = (item.yes_is_above ? above : !above) ? 1 : 0;
-          resolveMlDatasetOutcome(item.ticker, outcomeYes, "spot_close");
-        }
+      } catch (err: any) {
+        const detail = String(err?.message || err || "error desconocido").slice(0, 180);
+        logEvent("WARN", `ML outcome pendiente para ${item.ticker}: fallo consultando liquidación Kalshi (${detail}); se reintentará.`, this.userId);
       }
     }
   }
@@ -4595,6 +4716,13 @@ export class TradingBot {
             side: entryDec.side,
             contracts: filled,
             price_cents: entryDec.entryPriceCents,
+            ml_execution: {
+              requested_contracts: entryDec.contracts,
+              requested_price_cents: entryDec.entryPriceCents,
+              filled_contracts: filled,
+              average_fill_price_cents: entryDec.entryPriceCents,
+              order_id: orderId || null,
+            },
             cost_usd: Math.round((filled * (entryDec.entryPriceCents / 100)) * 100) / 100,
             order_id: orderId,
             status: "FILLED",
@@ -4607,6 +4735,16 @@ export class TradingBot {
             `🌊 [Rev. Finde] Entrada Maker llena: ${filled} ct ${entryDec.side.toUpperCase()} @ ${entryDec.entryPriceCents}¢ en ${ticker} | TP pasivo @ ${tpCents}¢ | SL -${newPos.sl_cents}¢.`
           );
         } else {
+          recordMlExecutionEvent({
+            ticker,
+            outcome: "attempted",
+            side: entryDec.side,
+            requested_contracts: entryDec.contracts,
+            requested_price_cents: entryDec.entryPriceCents,
+            filled_contracts: 0,
+            average_fill_price_cents: null,
+            order_id: orderId || null,
+          });
           this.logBotEvent(
             "INFO",
             `⏱️ [Rev. Finde] Orden Maker @ ${entryDec.entryPriceCents}¢ en ${ticker} expirada tras ${makerTimeoutSec}s sin fill (cancelada para evitar 2do golpe).`
@@ -4976,16 +5114,6 @@ export class TradingBot {
         });
       }
       const liveMinutesLeftAfterAnalysis = Number(Math.max(0, (closeMs - Date.now()) / 60_000).toFixed(2));
-      this.captureMlSnapshotFromAnalysis(
-        primarySeries,
-        ticker,
-        closeIso || null,
-        targetPrice,
-        marketYesIsAbove(market),
-        minutesLeft,
-        primaryAnalysis
-      );
-      this.resolvePendingMlSnapshots(client).catch(() => {});
       this.lastAnalysis = {
         ...primaryAnalysis,
         minutes_left: liveMinutesLeftAfterAnalysis,
@@ -5281,6 +5409,18 @@ export class TradingBot {
             primaryAnalysis.reason = `Fuera de horario óptimo de ${primarySeries} (${primarySpecCfg.trade_start_hour}:00–${primarySpecCfg.trade_end_hour}:59).`;
           }
         }
+        this.captureMlSnapshotFromAnalysis(
+          primarySeries,
+          ticker,
+          new Date(closeMs).toISOString(),
+          extractTargetPrice(market),
+          marketYesIsAbove(market),
+          minutesLeft,
+          primaryAnalysis,
+          primaryMarketCfg || cfg,
+          latestObSummary
+        );
+        this.resolvePendingMlSnapshots(client).catch(() => {});
         scanSummary.push(buildScanItem(primarySeries, ticker, minutesLeft, yesAsk, noAsk, curSpreadCents, primaryAnalysis, "open"));
         const primaryEdge =
           primaryAnalysis.decision === "yes"
@@ -5381,6 +5521,10 @@ export class TradingBot {
             updatedMs: Date.now(),
           });
         }
+        if (!seriesInSchedule && !adminQuietDemo && (an.decision === "yes" || an.decision === "no")) {
+          an.decision = "wait";
+          an.reason = `Fuera de horario óptimo de ${sCode} (${baseSeriesSpecCfg.trade_start_hour}:00–${baseSeriesSpecCfg.trade_end_hour}:59).`;
+        }
         this.captureMlSnapshotFromAnalysis(
           sCode,
           tk,
@@ -5388,12 +5532,10 @@ export class TradingBot {
           tPriceCand,
           yAboveCand,
           mLeft,
-          an
+          an,
+          seriesSpecCfg,
+          obS
         );
-        if (!seriesInSchedule && !adminQuietDemo && (an.decision === "yes" || an.decision === "no")) {
-          an.decision = "wait";
-          an.reason = `Fuera de horario óptimo de ${sCode} (${baseSeriesSpecCfg.trade_start_hour}:00–${baseSeriesSpecCfg.trade_end_hour}:59).`;
-        }
         return {
           closed: false as const,
           sCode,
@@ -6455,6 +6597,17 @@ export class TradingBot {
           }
 
           if (filled <= 0) {
+            recordMlExecutionEvent({
+              ticker: execTicker,
+              outcome: "attempted",
+              side: decision,
+              requested_contracts: liqPlan.iocContracts || contracts,
+              requested_price_cents: askPrice,
+              filled_contracts: 0,
+              average_fill_price_cents: null,
+              order_id: res?.order_id || null,
+              client_order_id: res?.client_order_id || null,
+            });
             logEvent("WARN", `Orden IOC no llenada (0/${liqPlan.iocContracts || contracts}) en ${execTicker} @ ${askPrice}¢ (${res.latency_ms || 0}ms)`, this.userId);
             return 0;
           }
@@ -6518,6 +6671,14 @@ export class TradingBot {
         user_id: this.userId,
         predicted_prob_yes: predProbYes,
         model_probs: modelProbs,
+        ml_execution: {
+          requested_contracts: contracts,
+          requested_price_cents: askPrice,
+          filled_contracts: filled,
+          average_fill_price_cents: avgPriceCents,
+          order_id: res.order_id || null,
+          client_order_id: res.client_order_id || null,
+        },
       });
       this.clearTickerRecentlyExited(execTicker);
       this.markTickerRecentlyOpened(execTicker);

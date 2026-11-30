@@ -1,3 +1,5 @@
+import { selectLatestValidLateSnapshotPerRound, splitMlRecordsByRoundAndDay } from "./mlDataset.js";
+
 /**
  * Free Local ML Engine for Kalshi 15-Minute Binary Markets.
  *
@@ -25,7 +27,7 @@ export const ML_FEATURE_NAMES = [
 ] as const;
 
 export type MlFeatureName = (typeof ML_FEATURE_NAMES)[number];
-export type MlPhaseBucket = "early" | "mid";
+export type MlPhaseBucket = "early" | "mid" | "late";
 export type MlModelKind = "logistic_v1" | "gbdt_v1";
 export type MlModelSource = "web" | "colab";
 export type MlResolutionSource = "kalshi_settlement" | "spot_close";
@@ -42,6 +44,9 @@ export interface MlDatasetRecord {
   id: number;
   ticker: string;
   series_ticker: string;
+  round_id?: string;
+  round_sequence?: number;
+  round_started_at?: string | null;
   captured_at: string;
   close_time: string | null;
   phase_bucket: MlPhaseBucket;
@@ -51,9 +56,80 @@ export interface MlDatasetRecord {
   features: number[];
   model_probs: MlModelProbsSnapshot;
   bot_decision: string;
+  decision_evaluation?: MlDecisionEvaluation | null;
+  seconds_left?: number | null;
+  spot_strike_distance?: number | null;
+  yes_bid?: number | null;
+  yes_ask?: number | null;
+  no_bid?: number | null;
+  no_ask?: number | null;
+  yes_ask_implied_prob?: number | null;
+  no_ask_implied_prob?: number | null;
+  yes_mid_prob?: number | null;
+  no_mid_prob?: number | null;
+  yes_spread_cents?: number | null;
+  no_spread_cents?: number | null;
+  spread_cents?: number | null;
+  executable_price_cents?: number | null;
+  executable_yes_cents?: number | null;
+  executable_no_cents?: number | null;
+  top_yes_bid_depth?: number | null;
+  top_yes_ask_depth?: number | null;
+  top_no_bid_depth?: number | null;
+  top_no_ask_depth?: number | null;
+  recent_trade_flow?: number | null;
+  fair_yes_cents?: number | null;
+  fair_no_cents?: number | null;
+  net_ev_yes_cents?: number | null;
+  net_ev_no_cents?: number | null;
+  day_of_week?: number | null;
+  chicago_session?: string | null;
+  day_volatility_pct?: number | null;
+  day_volatility_sample_minutes?: number | null;
+  regime?: string | null;
+  price_valid?: boolean;
+  invalid_reason?: string | null;
+  linked_trade_ids?: number[];
+  execution_events?: Array<{
+    snapshot_id?: number;
+    round_id?: string;
+    occurred_at: string;
+    outcome: "attempted" | "filled" | "settled";
+    side: string;
+    requested_contracts: number;
+    requested_price_cents: number | null;
+    filled_contracts: number;
+    average_fill_price_cents: number | null;
+    order_id: string | null;
+    client_order_id: string | null;
+    fee_usd: number | null;
+    fee_source?: "exchange" | "fee_schedule_estimate" | null;
+    pnl_usd: number | null;
+    resolution_source?: MlResolutionSource | null;
+  }>;
   outcome_yes: 0 | 1 | null;
   resolved_at: string | null;
   resolution_source: MlResolutionSource | null;
+}
+
+export interface MlDecisionEvaluation {
+  decision: string;
+  blocking_filter: string | null;
+  blocking_filter_category?: "ev" | "price" | "size" | "stop" | "target_shield" | "minutes" | "other" | null;
+  net_ev_yes_cents: number | null;
+  net_ev_no_cents: number | null;
+  executable_price_cents: number | null;
+  requested_contracts: number;
+  min_edge_cents: number;
+  max_spread_cents: number;
+  min_price_cents: number;
+  max_price_cents: number;
+  stop_loss_cents: number;
+  target_cents: number;
+  minutes_left: number;
+  strike_shield_enabled: boolean;
+  strike_shield_cushion_atr: number | null;
+  ml_filter_blocked: boolean;
 }
 
 export interface GbdtTreeNode {
@@ -164,7 +240,8 @@ export interface MlFeatureExtractionInput {
 
 export const ML_MIN_SAMPLES_TO_TRAIN = 40;
 export const ML_RECOMMENDED_SAMPLES = 200;
-export const ML_MAX_DATASET_RECORDS = 5000;
+export const ML_MAX_DATASET_RECORDS = 25_000;
+export const ML_LATE_SNAPSHOT_INTERVAL_MS = 10_000;
 export const ML_MAX_ARTIFACT_BYTES = 512_000;
 export const ML_DEFAULT_BLEND_WEIGHT = 0.2;
 
@@ -201,6 +278,7 @@ export function resolveMlPhaseBucket(minutesLeft: number): MlPhaseBucket | null 
   if (!Number.isFinite(minutesLeft)) return null;
   if (minutesLeft >= 8.0 && minutesLeft <= 13.5) return "early";
   if (minutesLeft >= 3.5 && minutesLeft < 8.0) return "mid";
+  if (minutesLeft >= 0 && minutesLeft <= 1.5) return "late";
   return null;
 }
 
@@ -586,49 +664,61 @@ export interface TrainLogisticResult {
   ok: boolean;
   artifact?: LocalMlModelArtifact;
   summary?: MlPublicModelSummary;
+  validation_split?: {
+    train_days: string[];
+    validation_days: string[];
+    train_rounds: number;
+    validation_rounds: number;
+  };
   error?: string;
 }
 
 /**
  * 1-click walk-forward L2 Logistic Regression trainer in pure TypeScript.
- * - Strictly sorts records chronologically by `captured_at` (75% train -> 25% out-of-sample validation).
+ * - Uses one valid resolved late snapshot per round and holds out complete Chicago-local days.
  * - Standardizes features strictly on the training fold to prevent lookahead leakage.
- * - Compares out-of-sample Brier score directly against Kalshi's implied book probability (`yes_mid_prob`).
+ * - Compares out-of-sample Brier score against the executable book midpoint.
  */
 export function trainLogisticLocalMlModel(
   records: ReadonlyArray<MlDatasetRecord>,
   opts: TrainLogisticOptions = {}
 ): TrainLogisticResult {
   const minSamples = Math.max(20, Math.trunc(opts.minSamples ?? ML_MIN_SAMPLES_TO_TRAIN));
-  const labeled = records
-    .filter(
-      (r) =>
-        (r.outcome_yes === 0 || r.outcome_yes === 1) &&
-        Array.isArray(r.features) &&
-        r.features.length === ML_FEATURE_NAMES.length &&
-        r.features.every(Number.isFinite)
-    )
-    .sort((a, b) => (Date.parse(a.captured_at) || 0) - (Date.parse(b.captured_at) || 0));
+  const labeled = selectLatestValidLateSnapshotPerRound(records).filter(
+    (r) =>
+      (r.outcome_yes === 0 || r.outcome_yes === 1) &&
+      Array.isArray(r.features) &&
+      r.features.length === ML_FEATURE_NAMES.length &&
+      r.features.every(Number.isFinite) &&
+      Number.isFinite(r.yes_mid_prob) &&
+      Number(r.yes_mid_prob) > 0.01
+  );
 
   if (labeled.length < minSamples) {
     return {
       ok: false,
-      error: `Se necesitan al menos ${minSamples} rondas liquidadas para entrenar (actualmente hay ${labeled.length}).`,
+      error: `Se necesitan al menos ${minSamples} rondas late liquidadas con libro ejecutable (actualmente hay ${labeled.length}).`,
     };
   }
 
-  const nTotal = labeled.length;
-  const nVal = Math.max(10, Math.floor(nTotal * 0.25));
-  const nTrain = nTotal - nVal;
+  const split = splitMlRecordsByRoundAndDay(labeled);
+  const trainSet = split.train;
+  const valSet = split.validation;
+  const nTotal = trainSet.length + valSet.length;
+  const nVal = valSet.length;
+  const nTrain = trainSet.length;
   if (nTrain < 20) {
     return {
       ok: false,
-      error: `Muestras insuficientes para partición temporal walk-forward (train=${nTrain}, val=${nVal}).`,
+      error: `Muestras insuficientes para holdout temporal por día/ronda (train=${nTrain}, val=${nVal}).`,
     };
   }
-
-  const trainSet = labeled.slice(0, nTrain);
-  const valSet = labeled.slice(nTrain);
+  if (nVal < 10) {
+    return {
+      ok: false,
+      error: `Holdout insuficiente por día/ronda (train=${nTrain}, val=${nVal}); no se permite dividir filas al azar.`,
+    };
+  }
 
   const trainYesCount = trainSet.reduce((acc, r) => acc + (r.outcome_yes === 1 ? 1 : 0), 0);
   if (trainYesCount < 3 || trainYesCount > nTrain - 3) {
@@ -738,7 +828,7 @@ export function trainLogisticLocalMlModel(
     baseline_brier: roundNum(baselineBrier, 5),
     val_accuracy: roundNum(valAccuracy, 4),
     val_logloss: roundNum(valLogloss, 5),
-    notes: `Walk-forward 75/25 L2 Logistic (${nTotal} rondas)`,
+    notes: `L2 Logistic; late, una ronda por muestra, holdout Chicago por día (${nTotal} rondas)`,
     means: means.map((v) => roundNum(v, 6)),
     stds: stds.map((v) => roundNum(v, 6)),
     weights: weights.map((v) => roundNum(v, 6)),
@@ -749,6 +839,12 @@ export function trainLogisticLocalMlModel(
     ok: true,
     artifact,
     summary: summarizeLocalMlModel(artifact),
+    validation_split: {
+      train_days: split.train_days,
+      validation_days: split.validation_days,
+      train_rounds: new Set(trainSet.map((r) => r.round_id || r.ticker)).size,
+      validation_rounds: new Set(valSet.map((r) => r.round_id || r.ticker)).size,
+    },
   };
 }
 
@@ -923,11 +1019,50 @@ export function formatMlDatasetCsv(records: ReadonlyArray<MlDatasetRecord>): str
     "captured_at",
     "ticker",
     "series_ticker",
+    "round_id",
+    "round_sequence",
+    "round_started_at",
     "phase_bucket",
+    "seconds_left",
+    "spot_strike_distance",
     "target_price",
     "yes_is_above",
     "spot_price",
     ...ML_FEATURE_NAMES,
+    "yes_bid",
+    "yes_ask",
+    "no_bid",
+    "no_ask",
+    "yes_ask_implied_prob",
+    "no_ask_implied_prob",
+    "yes_mid_prob",
+    "no_mid_prob",
+    "yes_spread_cents",
+    "no_spread_cents",
+    "spread_cents",
+    "executable_price_cents",
+    "executable_yes_cents",
+    "executable_no_cents",
+    "top_yes_bid_depth",
+    "top_yes_ask_depth",
+    "top_no_bid_depth",
+    "top_no_ask_depth",
+    "recent_trade_flow",
+    "fair_yes_cents",
+    "fair_no_cents",
+    "net_ev_yes_cents",
+    "net_ev_no_cents",
+    "day_of_week",
+    "chicago_session",
+    "day_volatility_pct",
+    "day_volatility_sample_minutes",
+    "regime",
+    "price_valid",
+    "invalid_reason",
+    "decision_evaluation",
+    "linked_trade_ids",
+    "execution_events",
+    "weekend_timezone",
     "prob_ensemble",
     "prob_gbm_classic",
     "prob_parkinson_drift",
@@ -945,11 +1080,50 @@ export function formatMlDatasetCsv(records: ReadonlyArray<MlDatasetRecord>): str
       r.captured_at,
       r.ticker,
       r.series_ticker,
+      r.round_id ?? r.ticker,
+      r.round_sequence ?? "",
+      r.round_started_at ?? "",
       r.phase_bucket,
+      r.seconds_left ?? "",
+      r.spot_strike_distance ?? "",
       r.target_price,
       r.yes_is_above ? 1 : 0,
       r.spot_price,
       ...ML_FEATURE_NAMES.map((_, i) => r.features[i] ?? 0),
+      r.yes_bid ?? "",
+      r.yes_ask ?? "",
+      r.no_bid ?? "",
+      r.no_ask ?? "",
+      r.yes_ask_implied_prob ?? "",
+      r.no_ask_implied_prob ?? "",
+      r.yes_mid_prob ?? "",
+      r.no_mid_prob ?? "",
+      r.yes_spread_cents ?? "",
+      r.no_spread_cents ?? "",
+      r.spread_cents ?? "",
+      r.executable_price_cents ?? "",
+      r.executable_yes_cents ?? "",
+      r.executable_no_cents ?? "",
+      r.top_yes_bid_depth ?? "",
+      r.top_yes_ask_depth ?? "",
+      r.top_no_bid_depth ?? "",
+      r.top_no_ask_depth ?? "",
+      r.recent_trade_flow ?? "",
+      r.fair_yes_cents ?? "",
+      r.fair_no_cents ?? "",
+      r.net_ev_yes_cents ?? "",
+      r.net_ev_no_cents ?? "",
+      r.day_of_week ?? "",
+      r.chicago_session ?? "",
+      r.day_volatility_pct ?? "",
+      r.day_volatility_sample_minutes ?? "",
+      r.regime ?? "",
+      r.price_valid === undefined ? "" : r.price_valid ? 1 : 0,
+      r.invalid_reason ?? "",
+      r.decision_evaluation ? JSON.stringify(r.decision_evaluation) : "",
+      JSON.stringify(r.linked_trade_ids ?? []),
+      JSON.stringify(r.execution_events ?? []),
+      "America/Chicago",
       r.model_probs.ensemble,
       r.model_probs.gbm_classic,
       r.model_probs.parkinson_drift,
@@ -990,8 +1164,9 @@ export function buildColabNotebookJson(): string {
           "\n",
           "Este cuaderno entrena gratis un modelo probabilístico calibrado con los snapshots reales de 15 minutos exportados desde tu plataforma (`kalshi_ml_dataset.csv`) y genera `kalshi_local_ml_model.json` listo para importar en **Perfiles & IA → Motor ML Local Gratuito**.\n",
           "\n",
-          "- **Validación temporal estricta (75% pasado → 25% futuro)** para evitar fuga de datos.\n",
-          "- **Compara Brier Score fuera de muestra** frente al precio implícito del libro de Kalshi (`yes_mid_prob`).\n",
+          "- **Solo usa capturas late válidas, una por ronda**, para hacer coincidir entrenamiento y uso endgame.\n",
+          "- **Holdout de días completos de America/Chicago** y sin `round_id` compartidos; no se permite split aleatorio por filas.\n",
+          "- **Compara Brier Score fuera de muestra** frente al midpoint real bid/ask de Kalshi.\n",
           "- Soporta **LightGBM (`gbdt_v1`)** y **Regresión Logística L2 (`logistic_v1`)**.\n",
         ],
       },
@@ -1016,12 +1191,13 @@ export function buildColabNotebookJson(): string {
           "uploaded = files.upload()\n",
           "csv_name = next(iter(uploaded.keys()))\n",
           "df = pd.read_csv(csv_name)\n",
-          "df = df[df['outcome_yes'].isin([0, 1])].copy()\n",
+          "df = df[(df['outcome_yes'].isin([0, 1])) & (df['price_valid'] == 1) & (df['phase_bucket'] == 'late')].copy()\n",
           "df['captured_at'] = pd.to_datetime(df['captured_at'], utc=True, errors='coerce')\n",
-          "df = df.sort_values('captured_at').reset_index(drop=True)\n",
+          "df = df.sort_values(['captured_at', 'round_sequence']).drop_duplicates('round_id', keep='last').reset_index(drop=True)\n",
+          "df['chicago_day'] = df['captured_at'].dt.tz_convert('America/Chicago').dt.strftime('%Y-%m-%d')\n",
           "yes_rate = float(df['outcome_yes'].mean()) if len(df) > 0 else 0.0\n",
           "print(f'Rondas etiquetadas válidas: {len(df)} | Tasa YES: {yes_rate:.1%}')\n",
-          "assert len(df) >= 40, 'Necesitas al menos 40 rondas liquidadas para entrenar.'\n",
+          "assert len(df) >= 40, 'Necesitas al menos 40 rondas late liquidadas con libro válido.'\n",
         ],
       },
       {
@@ -1030,10 +1206,25 @@ export function buildColabNotebookJson(): string {
         metadata: {},
         outputs: [],
         source: [
-          "# Partición temporal estricta 75% train / 25% validación fuera de muestra\n",
-          "split_idx = max(20, int(len(df) * 0.75))\n",
-          "train_df = df.iloc[:split_idx]\n",
-          "val_df = df.iloc[split_idx:]\n",
+          "# Holdout de días completos de Chicago; ampliar validation si una ronda cruza medianoche.\n",
+          "days = sorted(df['chicago_day'].dropna().unique())\n",
+          "assert len(days) >= 2, 'Se necesitan al menos dos días Chicago para validar sin fuga.'\n",
+          "n_val_days = max(1, int(np.ceil(len(days) * 0.25)))\n",
+          "validation_days = set(days[-n_val_days:])\n",
+          "train_days = set(days[:-n_val_days])\n",
+          "while True:\n",
+          "    train_rounds = set(df.loc[df['chicago_day'].isin(train_days), 'round_id'])\n",
+          "    val_rounds = set(df.loc[df['chicago_day'].isin(validation_days), 'round_id'])\n",
+          "    overlap = train_rounds & val_rounds\n",
+          "    if not overlap: break\n",
+          "    move_days = set(df.loc[df['round_id'].isin(overlap), 'chicago_day']) & train_days\n",
+          "    if not move_days: break\n",
+          "    train_days -= move_days\n",
+          "    validation_days |= move_days\n",
+          "train_df = df[df['chicago_day'].isin(train_days)].copy()\n",
+          "val_df = df[df['chicago_day'].isin(validation_days)].copy()\n",
+          "assert not (set(train_df['round_id']) & set(val_df['round_id'])), 'Fuga de round_id entre train y validation.'\n",
+          "assert len(train_df) >= 20 and len(val_df) >= 10, 'Holdout agrupado insuficiente; no uses split aleatorio.'\n",
           "\n",
           "X_train = train_df[FEATURE_NAMES].astype(float).fillna(0.0).values\n",
           "y_train = train_df['outcome_yes'].astype(int).values\n",
