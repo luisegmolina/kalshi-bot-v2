@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   buildMlQualityReport,
+  computeMlBookSpreadFeatureCents,
   diagnoseMlQuoteGaps,
   ML_ROUND_MS,
   parseKalshi15mTickerCloseMs,
@@ -189,15 +190,64 @@ describe("ML dataset quotes: per-field diagnosis and live-book merge (Parte 2, t
     assert.deepEqual(fromBook.coherence_repairs, []);
   });
 
-  it("accepts a coherent locked book (punto 4: bid == ask, sum 100, mid > 1c) with book_state=locked", () => {
+  it("accepts a coherent locked book (punto 4: bid == ask, sum 100, mid > 1c) with book_state=locked, and rejects mixed-source locked books (H3)", () => {
     const locked = resolveMlSnapshotQuotes(null, { yes_bid: 98, yes_ask: 98, no_bid: 2, no_ask: 2 });
     assert.deepEqual(locked.quotes, { yes_bid: 98, yes_ask: 98, no_bid: 2, no_ask: 2 });
     assert.deepEqual(locked.coherence_repairs, []);
-    const v = validateMlQuotes(locked.quotes);
+    const v = validateMlQuotes({ ...locked.quotes, quote_source: locked.quote_source });
     assert.equal(v.price_valid, true);
     assert.equal(v.book_state, "locked");
     assert.equal(v.yes_spread_cents, 0);
     assert.equal(v.yes_mid_prob, 0.98);
+    assert.equal(computeMlBookSpreadFeatureCents(v), 0);
+
+    // H3: mixed-source locked book must NEVER pass validation as a coherent locked book
+    const mixedLocked = validateMlQuotes({
+      yes_bid: 60,
+      yes_ask: 60,
+      no_bid: 40,
+      no_ask: 40,
+      quote_source: "mixed",
+    });
+    assert.equal(mixedLocked.price_valid, false);
+    assert.ok(mixedLocked.invalid_reason?.includes("zero_spread_while_open"));
+  });
+
+  it("enforces 15c proximity cap on one-sided market_last_price (H2) and encodes resting-bid spread bound (H1)", () => {
+    // Stale last_price 39c away from resting YES bid (60 vs 99) is rejected
+    const staleYes = validateMlQuotes({
+      yes_bid: 60,
+      yes_ask: null,
+      no_bid: null,
+      no_ask: 40,
+      last_price_cents: 99,
+    });
+    assert.equal(staleYes.price_valid, false);
+    assert.equal(staleYes.book_state, "one_sided");
+    assert.equal(staleYes.quotes_imputed, false);
+
+    // Stale last_price 39c away from resting NO bid (no_bid 60 / yes_ask 40 vs last 1) is rejected
+    const staleNo = validateMlQuotes({
+      yes_bid: null,
+      yes_ask: 40,
+      no_bid: 60,
+      no_ask: null,
+      last_price_cents: 1,
+    });
+    assert.equal(staleNo.price_valid, false);
+    assert.equal(staleNo.book_state, "one_sided");
+
+    // Near last_price within 15c passes and encodes honest spread bound (100 - restingBid), never 0
+    const nearYes = validateMlQuotes({
+      yes_bid: 88,
+      yes_ask: null,
+      no_bid: null,
+      no_ask: 12,
+      last_price_cents: 93,
+    });
+    assert.equal(nearYes.price_valid, true);
+    assert.equal(nearYes.imputation_source, "market_last_price");
+    assert.equal(computeMlBookSpreadFeatureCents(nearYes), 12);
   });
 
   it("summarizeMlInvalidReasons counts every invalid_reason token", () => {

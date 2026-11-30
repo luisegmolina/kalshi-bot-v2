@@ -34,6 +34,7 @@ import {
 import {
   buildMlQualityReport,
   classifyMlBlockingFilter,
+  computeMlBookSpreadFeatureCents,
   getMlChicagoCalendar,
   getMlChicagoSession,
   resolveMlRoundStart,
@@ -436,6 +437,7 @@ function isMlSnapshotPriceInvalid(record: MlDatasetRecord): boolean {
         no_bid: record.no_bid ?? null,
         no_ask: record.no_ask ?? null,
         last_price_cents: record.last_price_cents ?? null,
+        quote_source: record.quote_source ?? null,
       }).price_valid
     : !record.price_valid;
 }
@@ -3519,6 +3521,7 @@ export function recordMlDatasetSnapshot(input: {
     no_bid: input.quotes?.no_bid ?? null,
     no_ask: input.quotes?.no_ask ?? null,
     last_price_cents: input.last_price_cents ?? input.quotes?.last_price_cents ?? null,
+    quote_source: input.quote_source ?? null,
   });
 
   let existing: MlDatasetRecord | undefined;
@@ -3573,7 +3576,7 @@ export function recordMlDatasetSnapshot(input: {
   const datasetFeatures = [...input.features];
   if (datasetFeatures.length >= 14) {
     datasetFeatures[2] = quoteValidation.yes_mid_prob ?? 0;
-    datasetFeatures[3] = Math.max(quoteValidation.yes_spread_cents ?? 0, quoteValidation.no_spread_cents ?? 0);
+    datasetFeatures[3] = computeMlBookSpreadFeatureCents(quoteValidation);
     datasetFeatures[13] = calendar.is_weekend ? 1 : 0;
   }
   const roundSequence =

@@ -644,6 +644,64 @@ describe("Free Local ML Engine — Unit & Security Suite", () => {
     assert.ok(pBear !== null && pBear < 0.35);
   });
 
+  it("excludes imputed one-sided snapshots from training by default and encodes one-sided spread bound instead of 0 (H1)", () => {
+    resetInMemoryDbForTest();
+    // Recording a decided one-sided snapshot stores real bound width (100 - 91 = 9) in features[3], not 0
+    const recorded = recordMlDatasetSnapshot({
+      ticker: "KXBTC15M-26NOV30-H1",
+      series_ticker: "KXBTC15M",
+      round_id: "KXBTC15M-26NOV30-H1",
+      phase_bucket: "late",
+      captured_at: "2026-11-30T16:44:50.000Z",
+      close_time: "2026-11-30T16:45:00.000Z",
+      target_price: 90_000,
+      yes_is_above: true,
+      spot_price: 90_400,
+      features: Array.from({ length: 14 }, (_, i) => (i === 1 ? 0.16 : 0)),
+      model_probs: {
+        ensemble: 0.94,
+        gbm_classic: 0.94,
+        parkinson_drift: 0.94,
+        student_t_jumps: 0.94,
+        mean_reversion_ou: 0.94,
+      },
+      quotes: { yes_bid: 91, yes_ask: null, no_bid: null, no_ask: 9 },
+      seconds_left: 10,
+      quote_source: "orderbook",
+    });
+    assert.equal(recorded.record.price_valid, true);
+    assert.equal(recorded.record.book_state, "one_sided");
+    assert.equal(recorded.record.quotes_imputed, true);
+    assert.equal(recorded.record.features[3], 9, "one-sided spread feature must encode 100 - bid, not 0");
+
+    // Trainer excludes imputed-only rounds by default, but falls back to an earlier executable snapshot in the same round
+    const ds = buildSyntheticDataset(40);
+    const imputedExtra = ds.map((r, idx) => ({
+      ...r,
+      id: 10_000 + idx,
+      captured_at: new Date(Date.parse(r.captured_at) + 5_000).toISOString(),
+      seconds_left: Math.max(1, (r.seconds_left ?? 30) - 5),
+      yes_bid: 92,
+      yes_ask: null,
+      no_bid: null,
+      no_ask: 8,
+      yes_mid_prob: 0.96,
+      book_state: "one_sided" as const,
+      quotes_imputed: true,
+      imputation_source: "one_sided_book_bound" as const,
+    }));
+    // All 40 rounds still train using the earlier two-sided executable snapshots instead of the later imputed ticks
+    const execSelected = selectLatestValidLateSnapshotPerRound([...ds, ...imputedExtra], { excludeImputed: true });
+    assert.equal(execSelected.length, 40);
+    assert.ok(execSelected.every((r) => r.quotes_imputed !== true && r.book_state !== "one_sided"));
+
+    // A dataset consisting ONLY of imputed snapshots refuses default executable training, and trains when opted in
+    const imputedOnlyDefault = trainLogisticLocalMlModel(imputedExtra, { minSamples: 30 });
+    assert.equal(imputedOnlyDefault.ok, false);
+    const imputedOnlyOptIn = trainLogisticLocalMlModel(imputedExtra, { minSamples: 30, includeImputed: true });
+    assert.equal(imputedOnlyOptIn.ok, true, imputedOnlyOptIn.error);
+  });
+
   it("validates and evaluates gbdt_v1 trees while rejecting cyclic, polluted, or oversized JSON artifacts", () => {
     const validGbdt: LocalMlModelArtifact = {
       id: "colab_gbdt_test",

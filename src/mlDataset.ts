@@ -26,6 +26,7 @@ export interface MlQuoteSnapshot {
   no_bid: number | null;
   no_ask: number | null;
   last_price_cents?: number | null;
+  quote_source?: MlQuoteSource | string | null;
 }
 
 export interface MlQuoteValidation extends MlQuoteSnapshot {
@@ -57,6 +58,28 @@ export function classifyMlBlockingFilter(reason: string | null | undefined, mlFi
 
 /** Minimum resting bid (cents) required to impute a tight one-sided book bound without last_price. */
 export const ML_ONE_SIDED_TIGHT_BID_MIN_CENTS = 85;
+/** Maximum distance (cents) between resting bid and last_price_cents to trust market_last_price on a one-sided book. */
+export const ML_ONE_SIDED_LAST_PRICE_MAX_GAP_CENTS = 15;
+
+/**
+ * Encodes the spread feature (cents) without conflating imputed one-sided books
+ * with zero-spread locked books: two-sided/locked books use their measured spread,
+ * while one-sided books encode the real resting-bid upper bound width (`100 - bid`).
+ */
+export function computeMlBookSpreadFeatureCents(
+  validation: Pick<MlQuoteValidation, "book_state" | "yes_bid" | "no_bid" | "yes_spread_cents" | "no_spread_cents">
+): number {
+  if (validation.yes_spread_cents !== null || validation.no_spread_cents !== null) {
+    return Math.max(validation.yes_spread_cents ?? 0, validation.no_spread_cents ?? 0);
+  }
+  if (validation.book_state === "one_sided") {
+    const restingBid = validation.yes_bid ?? validation.no_bid;
+    if (restingBid !== null && Number.isFinite(restingBid)) {
+      return Math.max(1, Math.min(99, Math.round(100 - restingBid)));
+    }
+  }
+  return 0;
+}
 
 export function validateMlQuotes(quotes: MlQuoteSnapshot): MlQuoteValidation {
   const toFinite = (v: unknown): number | null => {
@@ -117,7 +140,12 @@ export function validateMlQuotes(quotes: MlQuoteSnapshot): MlQuoteValidation {
   if (yesOnlyOneSided) {
     const yesBid = normalized.yes_bid!;
     const noAsk = normalized.no_ask ?? 100 - yesBid;
-    if (lastPriceCents !== null && lastPriceCents >= yesBid && lastPriceCents <= 99) {
+    if (
+      lastPriceCents !== null &&
+      lastPriceCents >= yesBid &&
+      lastPriceCents <= 99 &&
+      lastPriceCents - yesBid <= ML_ONE_SIDED_LAST_PRICE_MAX_GAP_CENTS
+    ) {
       const yesMid = Number((lastPriceCents / 100).toFixed(4));
       return {
         yes_bid: yesBid,
@@ -176,7 +204,12 @@ export function validateMlQuotes(quotes: MlQuoteSnapshot): MlQuoteValidation {
   if (noOnlyOneSided) {
     const noBid = normalized.no_bid!;
     const yesAsk = normalized.yes_ask ?? 100 - noBid;
-    if (lastPriceCents !== null && lastPriceCents >= 1 && lastPriceCents <= yesAsk) {
+    if (
+      lastPriceCents !== null &&
+      lastPriceCents >= 1 &&
+      lastPriceCents <= yesAsk &&
+      yesAsk - lastPriceCents <= ML_ONE_SIDED_LAST_PRICE_MAX_GAP_CENTS
+    ) {
       const yesMid = Number((lastPriceCents / 100).toFixed(4));
       return {
         yes_bid: null,
@@ -232,9 +265,11 @@ export function validateMlQuotes(quotes: MlQuoteSnapshot): MlQuoteValidation {
     };
   }
 
-  // Case B: Coherent locked book (punto 4): all four legs present, bid === ask on both sides,
-  // yes_bid + no_bid === 100, and both mids strictly above 1¢ (excludes synthetic 1¢/99¢ artifacts).
+  // Case B: Coherent locked book (punto 4): all four legs present from a coherent
+  // non-mixed source, bid === ask on both sides, yes_bid + no_bid === 100, and both
+  // mids strictly above 1¢ (excludes synthetic 1¢/99¢ artifacts and stale-vs-fresh mixes).
   const isCoherentLocked =
+    quotes.quote_source !== "mixed" &&
     normalized.yes_bid !== null &&
     normalized.yes_ask !== null &&
     normalized.no_bid !== null &&
@@ -1185,7 +1220,11 @@ export function splitMlRecordsByRoundAndDay<T extends MlQualityRecord>(
   };
 }
 
-export function selectLatestValidLateSnapshotPerRound<T extends MlQualityRecord>(records: ReadonlyArray<T>): T[] {
+export function selectLatestValidLateSnapshotPerRound<T extends MlQualityRecord>(
+  records: ReadonlyArray<T>,
+  opts?: { excludeImputed?: boolean }
+): T[] {
+  const excludeImputed = Boolean(opts?.excludeImputed);
   const latest = new Map<string, T>();
   for (const record of records) {
     const secondsLeft = getExactSecondsLeft(record);
@@ -1195,8 +1234,18 @@ export function selectLatestValidLateSnapshotPerRound<T extends MlQualityRecord>
       secondsLeft < 0 ||
       secondsLeft >= 90 ||
       record.outcome_yes === null ||
-      record.price_valid === false ||
-      !validateMlQuotes(record as MlQuoteSnapshot).price_valid
+      record.price_valid === false
+    ) {
+      continue;
+    }
+    const quoteEval = validateMlQuotes(record as MlQuoteSnapshot);
+    if (!quoteEval.price_valid) continue;
+    if (
+      excludeImputed &&
+      (record.quotes_imputed === true ||
+        record.book_state === "one_sided" ||
+        quoteEval.quotes_imputed ||
+        quoteEval.book_state === "one_sided")
     ) {
       continue;
     }

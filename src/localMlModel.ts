@@ -673,6 +673,8 @@ export interface TrainLogisticOptions {
   epochs?: number;
   blendWeight?: number;
   version?: string;
+  /** When false (default), excludes imputed one-sided snapshots so the model trains only on executable two-sided/locked books. */
+  includeImputed?: boolean;
 }
 
 export interface TrainLogisticResult {
@@ -691,6 +693,7 @@ export interface TrainLogisticResult {
 /**
  * 1-click walk-forward L2 Logistic Regression trainer in pure TypeScript.
  * - Uses one valid resolved late snapshot per round and holds out complete Chicago-local days.
+ * - Excludes imputed one-sided snapshots by default so the model trains strictly on executable books.
  * - Standardizes features strictly on the training fold to prevent lookahead leakage.
  * - Compares out-of-sample Brier score against the executable book midpoint.
  */
@@ -699,13 +702,15 @@ export function trainLogisticLocalMlModel(
   opts: TrainLogisticOptions = {}
 ): TrainLogisticResult {
   const minSamples = Math.max(20, Math.trunc(opts.minSamples ?? ML_MIN_SAMPLES_TO_TRAIN));
-  const labeled = selectLatestValidLateSnapshotPerRound(records).filter(
+  const includeImputed = Boolean(opts.includeImputed);
+  const labeled = selectLatestValidLateSnapshotPerRound(records, { excludeImputed: !includeImputed }).filter(
     (r) =>
       (r.outcome_yes === 0 || r.outcome_yes === 1) &&
       Array.isArray(r.features) &&
       r.features.length === ML_FEATURE_NAMES.length &&
       r.features.every(Number.isFinite) &&
       Number.isFinite(r.yes_mid_prob) &&
+      (includeImputed || (r.quotes_imputed !== true && r.book_state !== "one_sided")) &&
       (r.book_state === "one_sided"
         ? Number(r.yes_mid_prob) > 0 && Number(r.yes_mid_prob) < 1
         : Number(r.yes_mid_prob) > 0.01)
