@@ -1542,6 +1542,14 @@
                     <option value="usd:5000">$5,000 USD / orden</option>
                     <option value="ct:1">1 contrato (unitario)</option>
                   </select>
+                  <label class="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer select-none" title="Filtra las velas por régimen: días de semana (lun–vie) o fin de semana (sáb–dom). El mercado se comporta distinto en cada régimen; el ranking y el walk-forward nunca mezclan regímenes.">
+                    <span class="font-sans font-semibold">Régimen:</span>
+                    <select id="btRegime" class="field w-auto font-mono text-xs">
+                      <option value="all">Todos</option>
+                      <option value="weekday" selected>Días de semana</option>
+                      <option value="weekend">Fin de semana</option>
+                    </select>
+                  </label>
                   <label class="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer select-none" title="Corre el mismo ranking a $25, $50 y $100 sobre las mismas velas; si el ganador cambia, el reporte dice SIN GANADOR ESTABLE">
                     <input type="checkbox" id="btCheckStability" class="accent-sky-500" /> Estabilidad $25/$50/$100
                   </label>
@@ -1556,7 +1564,8 @@
 
               <div id="btMeta" class="text-[11px] font-mono text-slate-400">Pulsa "Correr Backtest" para evaluar todos los perfiles sobre datos reales recientes.</div>
               <div id="btVerdict" class="hidden text-[11px] font-mono"></div>
-              <div id="wfResults" class="hidden text-[11px] font-mono text-slate-300"></div>
+              <div id="wfResults" class="hidden text-[11px] font-mono text-slate-300 whitespace-pre-line"></div>
+              <div id="btRankingTitle" class="text-xs font-bold text-white">Ranking — Días de semana</div>
               <div class="overflow-x-auto">
                 <table class="w-full text-left text-xs font-mono tabular-nums">
                   <thead class="text-[10px] uppercase tracking-wider text-slate-500 border-b border-white/[0.08]">

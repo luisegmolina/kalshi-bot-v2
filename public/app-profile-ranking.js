@@ -3,14 +3,39 @@
 // STATE, applyPresetNow). Se mantiene en archivo propio porque app-live.js
 // tiene un presupuesto de bundle <240KB (tests) y ya estaba en 238.3KB.
 //
+// Filtro de régimen (días de semana vs fin de semana): el mercado se comporta
+// distinto de lunes a viernes que en fin de semana, así que el ranking y el
+// walk-forward nunca mezclan regímenes. Valores del contrato:
+// "all" | "weekday" | "weekend" (por defecto "weekday").
+//
 // Funciones globales (classic script, top-level):
 // - renderProfileRankingResults(j): pinta el ranking del backtest.
 // - runWalkForwardNow(): validación fuera de muestra (tarea 9).
 // - refreshAdvisorState(): ÚNICA fuente del asesor Gemini (tarea 8e): las
 //   dos pantallas (Cerebro IA y Recomendación IA) se actualizan desde aquí.
+// - getSelectedBacktestRegime() / backtestRegimeLabel(r): régimen del panel.
+
+const BACKTEST_REGIMES = ["all", "weekday", "weekend"];
+
+function getSelectedBacktestRegime() {
+  const el = document.getElementById("btRegime");
+  const v = el ? String(el.value || "").trim().toLowerCase() : "";
+  return BACKTEST_REGIMES.includes(v) ? v : "weekday";
+}
+
+function backtestRegimeLabel(regime) {
+  if (regime === "weekend") return tr("Fin de semana", "Weekend");
+  if (regime === "all") return tr("Todos", "All");
+  return tr("Días de semana", "Weekdays");
+}
 
 function renderProfileRankingResults(j) {
   const run = j.by_size ? j.by_size["$25"] : j;
+  // El régimen aplicado lo confirma el servidor (j.regime); si aún no lo
+  // devuelve, se usa el seleccionado en el panel (app-live.js ya lo envía
+  // en el body de /api/backtest).
+  const regime = (j.regime && BACKTEST_REGIMES.includes(j.regime)) ? j.regime : getSelectedBacktestRegime();
+  const regimeTxt = backtestRegimeLabel(regime);
   STATE.lastBacktestRows = run.results || [];
   const scaleNote = run.usd_per_trade === -1
     ? tr(`Tu Escala USD (Capital base $${Number(run.start_balance || 1000).toLocaleString("en-US")})`, `Your USD Scale (Bankroll $${Number(run.start_balance || 1000).toLocaleString("en-US")})`)
@@ -22,13 +47,17 @@ function renderProfileRankingResults(j) {
     : "";
   const bestTxt = run.best_label || tr("sin ganador", "no winner");
   document.getElementById("btMeta").textContent =
-    `${run.asset} (${run.series_ticker}) · ${scaleNote} · ${run.candles_count} ${tr("velas 1m", "1m candles")} · ${run.blocks_count} ${tr("rondas 15m", "15m rounds")} · ${tr("Mejor perfil", "Best profile")}: ${bestTxt}${winTxt}`;
+    `${run.asset} (${run.series_ticker}) · ${tr("Régimen", "Regime")}: ${regimeTxt} · ${scaleNote} · ${run.candles_count} ${tr("velas 1m", "1m candles")} · ${run.blocks_count} ${tr("rondas 15m", "15m rounds")} · ${tr("Mejor perfil", "Best profile")}: ${bestTxt}${winTxt}`;
+  const titleEl = document.getElementById("btRankingTitle");
+  if (titleEl) titleEl.textContent = `${tr("Ranking", "Ranking")} — ${regimeTxt}`;
   const verdictEl = document.getElementById("btVerdict");
   const ranking = run.ranking || {};
   const stabilityTxt = j.stability ? ` · ${tr("Estabilidad", "Stability")}: ${j.stability.verdict} — ${j.stability.reason}` : "";
   if (verdictEl) {
     verdictEl.classList.remove("hidden");
-    verdictEl.textContent = `${tr("Veredicto", "Verdict")}: ${ranking.verdict || "--"} — ${ranking.verdict_reason || ""}${stabilityTxt}`;
+    // El veredicto (incluido "SIN GANADOR ESTABLE") corresponde al régimen
+    // mostrado arriba, nunca a una mezcla de regímenes.
+    verdictEl.textContent = `${tr("Veredicto", "Verdict")} (${regimeTxt}): ${ranking.verdict || "--"} — ${ranking.verdict_reason || ""}${stabilityTxt}`;
     verdictEl.className = `text-[11px] font-mono ${ranking.verdict === "WINNER" ? "text-emerald-300" : "text-amber-300"}`;
   }
   const wfEl = document.getElementById("wfResults");
@@ -83,7 +112,7 @@ async function runWalkForwardNow() {
     const r = await fetch("/api/walk-forward", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ series_ticker: series, hours, usd_per_trade: usd_per_trade > 0 ? usd_per_trade : 25 }),
+      body: JSON.stringify({ series_ticker: series, hours, usd_per_trade: usd_per_trade > 0 ? usd_per_trade : 25, regime: getSelectedBacktestRegime() }),
     });
     const j = await r.json();
     const wfEl = document.getElementById("wfResults");
@@ -91,16 +120,45 @@ async function runWalkForwardNow() {
       showToast(j.error || tr("Error en walk-forward", "Walk-forward failed"), "err");
       return;
     }
-    const foldLines = (j.folds || []).map((f) => {
+    const fmt = (v) => (v === null || v === undefined ? "--" : (v >= 0 ? "+" : "") + "$" + Number(v).toFixed(2));
+    const foldLinesFor = (block) => (block.folds || []).map((f) => {
       const testDay = new Date(f.test_start).toLocaleDateString();
-      const fmt = (v) => (v === null || v === undefined ? "--" : (v >= 0 ? "+" : "") + "$" + Number(v).toFixed(2));
-      return `${testDay}: ${tr("elegido", "chosen")} ${f.chosen_label || "--"} (PnL test ${fmt(f.chosen_test_net_pnl)}) vs ${tr("activo", "active")} ${f.active_label || "--"} (${fmt(f.active_test_net_pnl)}) → ${fmt(f.outperformance_usd)}`;
+      return `  ${testDay}: ${tr("elegido", "chosen")} ${f.chosen_label || "--"} (PnL test ${fmt(f.chosen_test_net_pnl)}) vs ${tr("activo", "active")} ${f.active_label || "--"} (${fmt(f.active_test_net_pnl)}) → ${fmt(f.outperformance_usd)}`;
     }).join("\n");
+    // Un bloque de veredicto por régimen: "X/Y días persisten".
+    const renderWfRegime = (key, block) => {
+      if (!block) return null;
+      const label = backtestRegimeLabel(key);
+      const verdict = String(block.verdict || "--");
+      if (verdict === "DATOS INSUFICIENTES") {
+        return `${label}: ${tr("Datos insuficientes", "Insufficient data")}${block.verdict_reason ? ` — ${block.verdict_reason}` : ""}`;
+      }
+      const beats = block.folds_chosen_beats_active ?? "--";
+      const valid = block.folds_with_valid_train ?? (block.folds || []).length;
+      const folds = foldLinesFor(block);
+      return `${label}: ${verdict} — ${beats}/${valid} ${tr("días persisten", "days persist")}${block.verdict_reason ? ` — ${block.verdict_reason}` : ""}${folds ? `\n${folds}` : ""}`;
+    };
+    const trainDays = j.train_days ?? j.weekday?.train_days ?? j.weekend?.train_days ?? "?";
+    const testDays = j.test_days ?? j.weekday?.test_days ?? j.weekend?.test_days ?? "?";
+    let wfText;
+    let toastVerdict;
+    if (j.weekday || j.weekend) {
+      // Contrato por régimen: veredictos separados, nunca un solo número mezclado.
+      const parts = [renderWfRegime("weekday", j.weekday), renderWfRegime("weekend", j.weekend)].filter(Boolean);
+      wfText = `${tr("Walk-Forward", "Walk-Forward")} (${trainDays}d → ${testDays}d):\n${parts.join("\n")}`;
+      toastVerdict = j.weekday ? String(j.weekday.verdict || "") : String(j.weekend?.verdict || "");
+    } else {
+      // Respuesta legacy (sin separar por régimen): se muestra tal cual pero
+      // etiquetada como mezclada, nunca como si fuera de un solo régimen.
+      const folds = foldLinesFor(j);
+      wfText = `${tr("Walk-Forward", "Walk-Forward")} (${j.train_days}d → ${j.test_days}d) — ${backtestRegimeLabel(getSelectedBacktestRegime())} (${tr("mezclado: el servidor aún no separa por régimen", "mixed: server does not split by regime yet")}): ${j.verdict} — ${j.verdict_reason}${folds ? `\n${folds}` : ""}`;
+      toastVerdict = j.verdict;
+    }
     if (wfEl) {
       wfEl.classList.remove("hidden");
-      wfEl.textContent = `${tr("Walk-Forward", "Walk-Forward")} (${j.train_days}d → ${j.test_days}d): ${j.verdict} — ${j.verdict_reason}\n${foldLines}`;
+      wfEl.textContent = wfText;
     }
-    showToast(tr(`Walk-Forward: ${j.verdict}`, `Walk-Forward: ${j.verdict}`), j.verdict === "PERSISTE" ? "ok" : "info");
+    showToast(tr(`Walk-Forward: ${toastVerdict}`, `Walk-Forward: ${toastVerdict}`), toastVerdict === "PERSISTE" ? "ok" : "info");
   } catch {
     showToast(tr("Error ejecutando walk-forward", "Error running walk-forward"), "err");
   } finally {

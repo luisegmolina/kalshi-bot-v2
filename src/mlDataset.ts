@@ -1,48 +1,11 @@
-export const ML_DATASET_TIME_ZONE = "America/Chicago";
+import { getChicagoCalendar, REGIME_TIME_ZONE, type ChicagoCalendar } from "./regime.js";
 
-const calendarFormatter = new Intl.DateTimeFormat("en-US", {
-  timeZone: ML_DATASET_TIME_ZONE,
-  weekday: "short",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-});
+export const ML_DATASET_TIME_ZONE = REGIME_TIME_ZONE;
 
-const weekdayNumbers: Record<string, number> = {
-  Sun: 0,
-  Mon: 1,
-  Tue: 2,
-  Wed: 3,
-  Thu: 4,
-  Fri: 5,
-  Sat: 6,
-};
-
-export interface MlChicagoCalendar {
-  day_key: string;
-  day_of_week: number;
-  hour: number;
-  minute: number;
-  is_weekend: boolean;
-}
+export type MlChicagoCalendar = ChicagoCalendar;
 
 export function getMlChicagoCalendar(date: Date | number): MlChicagoCalendar {
-  const value = typeof date === "number" ? new Date(date) : date;
-  if (!Number.isFinite(value.getTime())) throw new Error("Invalid date for ML dataset calendar.");
-  const parts = Object.fromEntries(calendarFormatter.formatToParts(value).map((part) => [part.type, part.value]));
-  const weekday = parts.weekday;
-  const dayOfWeek = weekdayNumbers[weekday];
-  if (dayOfWeek === undefined) throw new Error(`Unsupported Chicago weekday: ${weekday}`);
-  return {
-    day_key: `${parts.year}-${parts.month}-${parts.day}`,
-    day_of_week: dayOfWeek,
-    hour: Number(parts.hour),
-    minute: Number(parts.minute),
-    is_weekend: dayOfWeek === 0 || dayOfWeek === 6,
-  };
+  return getChicagoCalendar(date);
 }
 
 export function getMlChicagoSession(hour: number): string {

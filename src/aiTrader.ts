@@ -2,6 +2,7 @@ import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 import type { ProbModelResult } from "./probModels.js";
 import { PRESETS_CFG } from "./presets.js";
 import { getPersistedGeminiQuotaState, savePersistedGeminiQuotaState } from "./database.js";
+import { getRegime, type Regime } from "./regime.js";
 
 export const AI_MODEL_NAME = "gemini-4-hydrogen";
 export const AI_FALLBACK_MODEL_NAME = "gemini-3.1-flash-lite";
@@ -96,6 +97,11 @@ export interface AiStrategyRecommendation {
     window_start: string | null;
     window_end: string | null;
   } | null;
+  /**
+   * Régimen (America/Chicago) al que aplica esta recomendación: Gemini
+   * solo debe recomendar con los números de ESE régimen, nunca mezclados.
+   */
+  regime?: Regime | null;
 }
 
 const aiCache = new Map<string, { ts: number; prediction: AiPrediction }>();
@@ -1129,6 +1135,26 @@ export async function runGeminiMarketPrediction(
   }
 }
 
+/** Una fila de backtest tal como la recibe el asesor (ranking por régimen o mezclado). */
+export interface AdvisorBacktestRow {
+  key: string;
+  label: string;
+  trades: number;
+  win_rate: number;
+  profit_factor: number;
+  net_pnl: number;
+  max_drawdown: number;
+  /** Estado del ranking (tarea 2): ranked | insufficient_data | no_data. */
+  status?: string;
+  /** Clave canónica si es duplicado empírico (tarea 10). */
+  duplicate_of?: string | null;
+  /** PnL neto por ronda (tarea 1). */
+  pnl_per_round?: number;
+  /** Intervalo de confianza Wilson 95% del win rate. */
+  win_rate_ci_low?: number;
+  win_rate_ci_high?: number;
+}
+
 export async function runGeminiStrategyAdvisor(params: {
   series_ticker: string;
   asset: string;
@@ -1138,24 +1164,7 @@ export async function runGeminiStrategyAdvisor(params: {
   spread_cents: number;
   macro_60m_label: string;
   macro_60m_score: number;
-  backtest_rows?: Array<{
-    key: string;
-    label: string;
-    trades: number;
-    win_rate: number;
-    profit_factor: number;
-    net_pnl: number;
-    max_drawdown: number;
-    /** Estado del ranking (tarea 2): ranked | insufficient_data | no_data. */
-    status?: string;
-    /** Clave canónica si es duplicado empírico (tarea 10). */
-    duplicate_of?: string | null;
-    /** PnL neto por ronda (tarea 1). */
-    pnl_per_round?: number;
-    /** Intervalo de confianza Wilson 95% del win rate. */
-    win_rate_ci_low?: number;
-    win_rate_ci_high?: number;
-  }>;
+  backtest_rows?: AdvisorBacktestRow[];
   /** Ventana y tamaño del backtest que generó las filas (tarea 8a). */
   backtest_window?: {
     hours: number;
@@ -1163,9 +1172,26 @@ export async function runGeminiStrategyAdvisor(params: {
     window_start: string | null;
     window_end: string | null;
   };
+  /**
+   * Régimen actual (America/Chicago). Por defecto getRegime(Date.now()).
+   * La recomendación solo vale para este régimen.
+   */
+  current_regime?: Regime;
+  /**
+   * Números del backtest SEPARADOS por régimen (por régimen, 30-nov-2026).
+   * Cuando se pasa, el prompt usa SOLO esta sección y NO la mezclada
+   * (`backtest_rows`): Gemini nunca debe recomendar por números mezclados.
+   * El régimen sin filas se marca "SIN DATOS" explícitamente.
+   */
+  backtest_by_regime?: {
+    weekday?: AdvisorBacktestRow[];
+    weekend?: AdvisorBacktestRow[];
+  };
   invoker?: GeminiModelInvoker;
 }): Promise<AiStrategyRecommendation> {
-  const advKey = `${params.series_ticker}::${params.regime}::${params.spread_cents}::${params.backtest_rows?.length ?? 0}::${params.backtest_window?.hours ?? 0}h::$${params.backtest_window?.usd_per_trade ?? 0}`;
+  const currentRegime: Regime = params.current_regime ?? getRegime(Date.now());
+  const byRegime = params.backtest_by_regime ?? null;
+  const advKey = `${params.series_ticker}::${params.regime}::${params.spread_cents}::${currentRegime}::${byRegime ? `wd${byRegime.weekday?.length ?? 0}/we${byRegime.weekend?.length ?? 0}` : `mixed${params.backtest_rows?.length ?? 0}`}::${params.backtest_window?.hours ?? 0}h::$${params.backtest_window?.usd_per_trade ?? 0}`;
   if (!params.invoker) {
     const cachedAdv = advisorCache.get(advKey);
     if (cachedAdv && Date.now() - cachedAdv.ts < 90_000) {
@@ -1192,42 +1218,66 @@ export async function runGeminiStrategyAdvisor(params: {
     .join("\n");
 
   const btWindow = params.backtest_window ?? null;
-  const btSummary = (params.backtest_rows || [])
-    .filter((r) => allowedKeySet.has(r.key))
-    .slice(0, 12)
-    .map((r) => {
-      // Tarea 8a: el prompt lleva el ranking COMPLETO con trades, win rate
-      // (+IC Wilson), PF, Max DD, PnL por ronda y estado de muestra, para
-      // que Gemini se base en los mismos datos que el ranking.
-      const ci =
-        r.win_rate_ci_low !== undefined && r.win_rate_ci_high !== undefined
-          ? ` IC95 ${r.win_rate_ci_low}–${r.win_rate_ci_high}%`
+  // Tarea 8a: el prompt lleva el ranking COMPLETO con trades, win rate
+  // (+IC Wilson), PF, Max DD, PnL por ronda y estado de muestra, para
+  // que Gemini se base en los mismos datos que el ranking.
+  const formatAdvisorRows = (rows: AdvisorBacktestRow[]): string =>
+    rows
+      .filter((r) => allowedKeySet.has(r.key))
+      .slice(0, 12)
+      .map((r) => {
+        const ci =
+          r.win_rate_ci_low !== undefined && r.win_rate_ci_high !== undefined
+            ? ` IC95 ${r.win_rate_ci_low}–${r.win_rate_ci_high}%`
+            : "";
+        const ppr = r.pnl_per_round !== undefined ? `, PnL/ronda=$${r.pnl_per_round.toFixed(4)}` : "";
+        const status =
+          r.status === "no_data"
+            ? " [SIN DATOS: 0 trades — NO rankeable]"
+            : r.status === "insufficient_data"
+            ? ` [DATOS INSUFICIENTES: ${r.trades} trades < 30 — NO rankeable]`
+            : "";
+        const dup = r.duplicate_of ? ` [mismo comportamiento que ${r.duplicate_of}]` : "";
+        return `- ${r.key} (${r.label}): trades=${r.trades}, WR=${r.win_rate}%${ci}, PF=${r.profit_factor}, PnL=${r.net_pnl >= 0 ? "+" : ""}$${r.net_pnl.toFixed(2)}${ppr}, DD=$${r.max_drawdown.toFixed(2)}${status}${dup}`;
+      })
+      .join("\n");
+  const btSummary = formatAdvisorRows(params.backtest_rows || []);
+  // Por régimen (30-nov-2026): cuando llegan números separados por
+  // régimen, el prompt lleva SOLO esta sección y NUNCA la mezclada. El
+  // régimen sin datos se marca "SIN DATOS" para ese régimen.
+  const btRegimeHeader = byRegime
+    ? (() => {
+        const windowTag = btWindow
+          ? ` (${btWindow.hours}H, $${btWindow.usd_per_trade}/orden; métrica: PnL neto por ronda)`
           : "";
-      const ppr = r.pnl_per_round !== undefined ? `, PnL/ronda=$${r.pnl_per_round.toFixed(4)}` : "";
-      const status =
-        r.status === "no_data"
-          ? " [SIN DATOS: 0 trades — NO rankeable]"
-          : r.status === "insufficient_data"
-          ? ` [DATOS INSUFICIENTES: ${r.trades} trades < 30 — NO rankeable]`
-          : "";
-      const dup = r.duplicate_of ? ` [mismo comportamiento que ${r.duplicate_of}]` : "";
-      return `- ${r.key} (${r.label}): trades=${r.trades}, WR=${r.win_rate}%${ci}, PF=${r.profit_factor}, PnL=${r.net_pnl >= 0 ? "+" : ""}$${r.net_pnl.toFixed(2)}${ppr}, DD=$${r.max_drawdown.toFixed(2)}${status}${dup}`;
-    })
-    .join("\n");
-  const btHeader = btWindow
-    ? `\nRESULTADOS BACKTEST ${btWindow.hours}H (${btWindow.window_start || "?"} → ${btWindow.window_end || "?"}; tamaño $${btWindow.usd_per_trade}/orden; métrica: PnL neto por ronda):\n${btSummary}`
-    : btSummary
-    ? `\nRESULTADOS BACKTEST RECIENTE (ventana sin registrar — pide un backtest de 7 días antes de fiarte del ranking):\n${btSummary}`
-    : "";
+        const section = (label: string, rows?: AdvisorBacktestRow[]): string => {
+          const body = formatAdvisorRows(rows || []);
+          return `- ${label}${windowTag}:\n${body || "  SIN DATOS: no hay backtest de este régimen — NO corones ganador para este régimen"}`;
+        };
+        return (
+          `\nRESULTADOS BACKTEST POR RÉGIMEN (America/Chicago; NUNCA mezcles semana y fin de semana):\n` +
+          `${section("DÍAS DE SEMANA (lunes–viernes)", byRegime.weekday)}\n` +
+          `${section("FIN DE SEMANA (sábado–domingo)", byRegime.weekend)}`
+        );
+      })()
+    : null;
+  const btHeader = btRegimeHeader
+    ? btRegimeHeader
+    : btWindow
+      ? `\nRESULTADOS BACKTEST ${btWindow.hours}H (${btWindow.window_start || "?"} → ${btWindow.window_end || "?"}; tamaño $${btWindow.usd_per_trade}/orden; métrica: PnL neto por ronda):\n${btSummary}`
+      : btSummary
+        ? `\nRESULTADOS BACKTEST RECIENTE (ventana sin registrar — pide un backtest de 7 días antes de fiarte del ranking):\n${btSummary}`
+        : "";
 
   const prompt = [
     `Eres un gestor cuantitativo seleccionando el mejor perfil de bot automático para Kalshi 15m (${params.series_ticker} · ${params.asset}).`,
     `CONDICIONES ACTUALES EN VIVO:`,
     `- Régimen: ${params.regime} | Macro 60m: ${params.macro_60m_label} (${params.macro_60m_score}%)`,
+    `- Régimen actual (America/Chicago): ${currentRegime === "weekday" ? "días de semana (lunes–viernes)" : "fin de semana (sábado–domingo)"} — la recomendación solo vale para ESTE régimen`,
     `- ATR 1m: ${params.atr_pct.toFixed(3)}% | RSI(14): ${params.rsi.toFixed(1)} | Spread actual: ${params.spread_cents}c`,
     btHeader,
     `\nPERFILES APROBADOS DISPONIBLES (elige EXACTAMENTE una clave de esta lista; NUNCA recomiendes caza_latigazos ni maker):\n${presetCatalog}`,
-    `\nREGLAS: (1) Basa tu recomendación en los números del backtest de arriba, no solo en el régimen. (2) Si ningún perfil llega a 30 trades, responde DATOS INSUFICIENTES y no corones ganador. (3) En "numbers_used" cita los números exactos que usaste (perfil, trades, WR, PF, PnL). (4) Tu recomendación es ASESORÍA: no cambia el perfil por sí sola.`,
+    `\nREGLAS: (1) Basa tu recomendación en los números del backtest de arriba, no solo en el régimen. (2) Si ningún perfil llega a 30 trades, responde DATOS INSUFICIENTES y no corones ganador. (3) En "numbers_used" cita los números exactos que usaste (perfil, trades, WR, PF, PnL). (4) Tu recomendación es ASESORÍA: no cambia el perfil por sí sola. (5) NUNCA recomiendes a partir de números mezclados de semana y fin de semana: usa SOLO los números del régimen actual (${currentRegime}); si el régimen actual marca SIN DATOS, responde DATOS INSUFICIENTES y no corones ganador.`,
     `\nDevuelve el mejor perfil aprobado para maximizar expectativa neta con drawdown controlado y explica brevemente en español.`,
   ]
     .filter(Boolean)
@@ -1274,8 +1324,13 @@ export async function runGeminiStrategyAdvisor(params: {
     const presetObj = PRESETS_CFG[chosenKey];
     // Tarea 8a: solo se aceptan números citados que correspondan a filas
     // reales del backtest enviado (perfil presente en las filas); el resto
-    // se descarta para que Gemini no invente cifras.
-    const rowKeys = new Set((params.backtest_rows || []).map((r) => r.key));
+    // se descarta para que Gemini no invente cifras. Con números por
+    // régimen, las filas válidas son la unión de ambos regímenes.
+    const rowKeys = new Set([
+      ...(params.backtest_rows || []).map((r) => r.key),
+      ...((byRegime?.weekday || []).map((r) => r.key)),
+      ...((byRegime?.weekend || []).map((r) => r.key)),
+    ]);
     const numbersUsed = Array.isArray(parsed.numbers_used)
       ? parsed.numbers_used
           .map((s: unknown) => String(s || "").slice(0, 200))
@@ -1306,6 +1361,7 @@ export async function runGeminiStrategyAdvisor(params: {
       generated_at: new Date().toISOString(),
       numbers_used: numbersUsed,
       backtest_window: btWindow,
+      regime: currentRegime,
     };
 
     if (!params.invoker) {

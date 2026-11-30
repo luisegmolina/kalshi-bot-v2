@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { simulatePreset, runPresetsBacktestOnCandles, buildPresetSimConfigs } from "./backtester.js";
 import { DEFAULT_CONFIG, type BotConfig } from "./database.js";
 import { PRESETS_CFG } from "./presets.js";
+import { getRegime } from "./regime.js";
 
 function waveCandles(count: number, baseTs = 1700000100) {
   return Array.from({ length: count }, (_, i) => {
@@ -119,4 +120,65 @@ test("buildPresetSimConfigs comparte la misma construcción para backtest y walk
   assert.equal(configs[0].key, "current");
   assert.ok(configs.some((c) => c.key === "conservador"));
   assert.ok(configs.every((c) => c.startBalance === 500));
+});
+
+test("filtro de régimen: cada trade pertenece al régimen de su día en America/Chicago", () => {
+  // 7 días desde el lunes 23-nov-2026 00:00 CST (5 de semana + 2 de finde).
+  const baseTs = Math.floor(Date.UTC(2026, 10, 23, 6, 0, 0) / 1000);
+  const candles = waveCandles(7 * 24 * 60, baseTs);
+  const permissive: Partial<BotConfig> = {
+    ...DEFAULT_CONFIG,
+    strategy_mode: "pro_context",
+    prob_model: "student_t_jumps",
+    min_edge_cents: 1,
+    min_atr_pct: 0.01,
+    max_atr_pct: 2,
+    max_spread_cents: 10,
+    min_price_cents: 1,
+    max_price_cents: 99,
+    min_minutes_left: 0.5,
+    max_minutes_left: 14.5,
+    tp_cents: 8,
+    sl_cents: 8,
+    use_kelly: 0,
+    contracts_per_trade: 1,
+    sizing_mode: "contracts",
+    max_daily_spend_usd: 10000,
+    max_daily_loss_usd: 10000,
+    max_trades_per_market: 3,
+    reentry_cooldown_sec: 0,
+    maker_entry: 0,
+  };
+  const weekday = simulatePreset(candles, permissive, 1, 100, { trace: true, regime: "weekday" });
+  const weekend = simulatePreset(candles, permissive, 1, 100, { trace: true, regime: "weekend" });
+  const all = simulatePreset(candles, permissive, 1, 100, { trace: true });
+  assert.ok(weekday.trades > 0 && weekend.trades > 0, "ambos regímenes deben operar en esta serie");
+  assert.equal(weekday.trades + weekend.trades, all.trades, "semana + finde = total, sin trades perdidos ni duplicados");
+  for (const t of weekday.trades_detail!) {
+    assert.equal(getRegime(t.entry_ts * 1000), "weekday", "trade de semana en día de semana");
+  }
+  for (const t of weekend.trades_detail!) {
+    assert.equal(getRegime(t.entry_ts * 1000), "weekend", "trade de finde en sábado o domingo");
+  }
+});
+
+test("runPresetsBacktestOnCandles con filtro de régimen: resultado y ranking llevan el régimen", () => {
+  const baseTs = Math.floor(Date.UTC(2026, 10, 23, 6, 0, 0) / 1000);
+  const candles = waveCandles(7 * 24 * 60, baseTs);
+  const frozenAt = (baseTs + 7 * 24 * 60 * 60) * 1000;
+  const weekendRun = runPresetsBacktestOnCandles("BTC", candles, "KXBTC15M", { ...DEFAULT_CONFIG }, 168, 1, 25, 500, {
+    endMs: frozenAt,
+    regime: "weekend",
+  });
+  assert.equal(weekendRun.regime, "weekend");
+  assert.equal(weekendRun.candles_count, 2 * 1440, "2 días de fin de semana = 2.880 velas");
+  assert.equal(weekendRun.ranking.window.regime, "weekend");
+  // Sin filtro (comportamiento histórico): mezclado.
+  const mixedRun = runPresetsBacktestOnCandles("BTC", candles, "KXBTC15M", { ...DEFAULT_CONFIG }, 168, 1, 25, 500, {
+    endMs: frozenAt,
+  });
+  assert.equal(mixedRun.regime, "all");
+  assert.equal(mixedRun.candles_count, 7 * 1440);
+  assert.equal(mixedRun.ranking.window.regime, "all");
+  assert.notEqual(weekendRun.blocks_count, mixedRun.blocks_count, "el filtro cambia los bloques simulados");
 });

@@ -383,3 +383,60 @@ test("runGeminiStrategyAdvisor incluye los números del backtest en el prompt y 
   assert.equal(rec.backtest_window!.usd_per_trade, 25);
   resetAiModelHealth();
 });
+
+test("runGeminiStrategyAdvisor por régimen: números separados, SIN DATOS en el régimen sin datos, nunca mezclados", async () => {
+  resetAiModelHealth();
+  let capturedPrompt = "";
+  const rec = await runGeminiStrategyAdvisor({
+    series_ticker: "KXBTC15M",
+    asset: "BTC",
+    regime: "RANGO LATERAL",
+    atr_pct: 0.08,
+    rsi: 51,
+    spread_cents: 2,
+    macro_60m_label: "NEUTRAL",
+    macro_60m_score: 50,
+    current_regime: "weekday",
+    backtest_window: { hours: 168, usd_per_trade: 25, window_start: "2026-11-23T00:00:00.000Z", window_end: "2026-11-30T00:00:00.000Z" },
+    backtest_by_regime: {
+      weekday: [
+        { key: "micro", label: "Defensivo / Selectivo", trades: 60, win_rate: 65, profit_factor: 1.4, net_pnl: 12.9, max_drawdown: 7.9, status: "ranked", pnl_per_round: 0.0645, win_rate_ci_low: 52.1, win_rate_ci_high: 76.1 },
+      ],
+      // Fin de semana: sin filas → debe marcarse SIN DATOS, no inventarse.
+    },
+    invoker: async ({ contents }) => {
+      capturedPrompt = contents;
+      return {
+        text: JSON.stringify({
+          recommended_preset: "micro",
+          confidence: 82,
+          market_regime_note: "Rango",
+          reasoning: "Selectivo lidera el ranking de semana",
+          numbers_used: [
+            "micro: trades=60, WR=65%, PF=1.4, PnL=+$12.90",
+            "perfil_inventado: trades=999, WR=99%, PF=9.9, PnL=+$999",
+          ],
+        }),
+      };
+    },
+  });
+  // Sección por régimen, no la mezclada.
+  assert.match(capturedPrompt, /RESULTADOS BACKTEST POR RÉGIMEN/);
+  assert.match(capturedPrompt, /NUNCA mezcles semana y fin de semana/);
+  assert.doesNotMatch(capturedPrompt, /RESULTADOS BACKTEST 168H/);
+  // Números de semana presentes; fin de semana marcado SIN DATOS.
+  assert.match(capturedPrompt, /DÍAS DE SEMANA \(lunes–viernes\)/);
+  assert.match(capturedPrompt, /micro \(Defensivo \/ Selectivo\): trades=60, WR=65%/);
+  assert.match(capturedPrompt, /FIN DE SEMANA \(sábado–domingo\)/);
+  assert.match(capturedPrompt, /SIN DATOS: no hay backtest de este régimen/);
+  // Regla anti-mezcla y régimen actual explícito.
+  assert.match(capturedPrompt, /NUNCA recomiendes a partir de números mezclados/);
+  assert.match(capturedPrompt, /régimen actual \(weekday\)/);
+  assert.match(capturedPrompt, /Régimen actual \(America\/Chicago\): días de semana/);
+  // La recomendación registra a qué régimen aplica; los números citados
+  // solo aceptan filas reales (la inventada se descarta).
+  assert.equal(rec.regime, "weekday");
+  assert.equal(rec.numbers_used.length, 1);
+  assert.match(rec.numbers_used[0], /micro: trades=60/);
+  resetAiModelHealth();
+});

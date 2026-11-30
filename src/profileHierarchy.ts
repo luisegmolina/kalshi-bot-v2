@@ -18,6 +18,11 @@
  * enfriamiento tras cada cambio (sin otro cambio durante al menos 4 horas
  * salvo veto de reglas por cambio de régimen brusco, registrado).
  *
+ * RÉGIMEN (30-nov-2026): en modo jerarquía el ranking debe ser del régimen
+ * actual en America/Chicago (ver regime.ts): un ganador de fin de semana
+ * no se selecciona un lunes y viceversa; un ranking mezclado ("all") o sin
+ * régimen no autoriza ningún cambio.
+ *
  * MODO: `hierarchy` (por defecto, jerarquía completa) o `rules` (solo
  * reglas, para validar el sistema). Se resuelve desde la variable de entorno
  * AUTO_SWITCH_MODE o desde el modo en memoria que fija el operador en el
@@ -26,6 +31,7 @@
  */
 import { PRESETS_CFG } from "./presets.js";
 import type { ProfileRanking } from "./profileRanking.js";
+import { getRegime, regimeLabelES } from "./regime.js";
 
 export const MIN_TIME_IN_PROFILE_MS = 4 * 3600_000; // 4h = 16 rondas de 15m
 export const SWITCH_COOLDOWN_MS = 4 * 3600_000;
@@ -238,6 +244,21 @@ export function decideProfileSwitch(input: HierarchyDecisionInput): HierarchyDec
     if (input.ranking.winner_key !== input.candidateKey) {
       return deny(
         `El backtest propone ${input.ranking.winner_label} y el candidato era ${PRESETS_CFG[input.candidateKey]?.label || input.candidateKey}: la jerarquía exige que el candidato sea el ganador del backtest`
+      );
+    }
+    // (a2) RÉGIMEN (30-nov-2026): el ranking debe ser del régimen ACTUAL
+    // en America/Chicago. Un ganador de fin de semana NO se selecciona un
+    // lunes y viceversa; un ranking mezclado ("all") o sin régimen
+    // registrado no autoriza ningún cambio (sus números mezclan regímenes).
+    const currentRegime = getRegime(Date.now());
+    const rankingRegime = input.ranking.window.regime;
+    if (rankingRegime !== currentRegime) {
+      return deny(
+        rankingRegime === undefined
+          ? `Régimen del ranking desconocido: no se puede verificar que el ganador sea del régimen actual (${regimeLabelES(currentRegime)}); corre un backtest con filtro de régimen antes de cambiar`
+          : rankingRegime === "all"
+            ? `Ranking mezclado (all): el ganador sale de números de semana y fin de semana juntos; corre un backtest del régimen actual (${regimeLabelES(currentRegime)}) antes de cambiar`
+            : `Régimen distinto: el ranking es de ${regimeLabelES(rankingRegime)} y hoy es ${regimeLabelES(currentRegime)}; un ganador de fin de semana no se selecciona un lunes y viceversa`
       );
     }
     // (b) Margen del 20% en PnL neto por ronda sobre el perfil actual.

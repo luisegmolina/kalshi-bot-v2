@@ -8,8 +8,9 @@ import {
   type HierarchyDecisionInput,
 } from "./profileHierarchy.js";
 import { rankProfiles, type ProfileRanking } from "./profileRanking.js";
+import { getRegime, type Regime } from "./regime.js";
 
-function rankingWith(winnerKey: string, winnerPnlPerRound: number, currentKey = "conservador", currentPnlPerRound = 0.05): ProfileRanking {
+function rankingWith(winnerKey: string, winnerPnlPerRound: number, currentKey = "conservador", currentPnlPerRound = 0.05, regime: Regime | "all" | undefined = getRegime(Date.now())): ProfileRanking {
   const blocks = 700;
   const rows = [
     {
@@ -26,6 +27,7 @@ function rankingWith(winnerKey: string, winnerPnlPerRound: number, currentKey = 
   const r = rankProfiles(rows, {
     hours: 168, window_start: "2026-11-23T00:00:00.000Z", window_end: "2026-11-30T00:00:00.000Z",
     frozen_at: "2026-11-30T00:00:00.000Z", usd_per_trade: 25, series_ticker: "KXBTC15M",
+    regime,
   });
   return r;
 }
@@ -170,4 +172,47 @@ test("rollover endgame→nueva ronda no pasa por la jerarquía (mecánico)", () 
   }));
   assert.equal(d.allowed, true);
   assert.match(d.reason, /Rollover/);
+});
+
+test("jerarquía por régimen: un ganador de fin de semana NO se selecciona un lunes y viceversa", () => {
+  const today = getRegime(Date.now());
+  const other: Regime = today === "weekday" ? "weekend" : "weekday";
+  const d = decideProfileSwitch(baseInput({
+    ranking: rankingWith("micro", 0.08, "conservador", 0.05, other),
+  }));
+  assert.equal(d.allowed, false);
+  assert.match(d.reason, /Régimen distinto/);
+  // Y con el régimen actual sí se autoriza (el caso base ya lo cubre).
+  const ok = decideProfileSwitch(baseInput({
+    ranking: rankingWith("micro", 0.08, "conservador", 0.05, today),
+  }));
+  assert.equal(ok.allowed, true);
+});
+
+test("jerarquía por régimen: ranking mezclado (all) o sin régimen no autoriza cambio", () => {
+  const mixed = decideProfileSwitch(baseInput({
+    ranking: rankingWith("micro", 0.08, "conservador", 0.05, "all"),
+  }));
+  assert.equal(mixed.allowed, false);
+  assert.match(mixed.reason, /mezclado/);
+
+  // Sin clave `regime` en la ventana (ranking construido antes del cambio):
+  // no se puede verificar el régimen, así que no autoriza nada.
+  const noRegimeRanking = rankingWith("micro", 0.08);
+  delete (noRegimeRanking.window as Record<string, unknown>).regime;
+  const unknown = decideProfileSwitch(baseInput({ ranking: noRegimeRanking }));
+  assert.equal(unknown.allowed, false);
+  assert.match(unknown.reason, /desconocido/);
+});
+
+test("jerarquía por régimen: el veto de fin de semana sigue aplicando aunque el ranking sea del régimen actual", () => {
+  // Reversión de fin de semana en día de semana: veto de reglas (no de régimen del ranking).
+  const d = decideProfileSwitch(baseInput({
+    candidateKey: "reversion_finde",
+    ranking: rankingWith("reversion_finde", 0.08, "conservador", 0.05, getRegime(Date.now())),
+    rules: { recommended_key: "reversion_finde", confidence: 90, score_lead: 10 },
+    regime: { ...regimeTrend, is_weekend: false },
+  }));
+  assert.equal(d.allowed, false);
+  assert.ok(d.veto && d.veto.by === "rules");
 });

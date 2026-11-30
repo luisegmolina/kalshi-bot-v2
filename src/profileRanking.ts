@@ -19,6 +19,7 @@
  * backtest no simula).
  */
 import { PRESETS_CFG } from "./presets.js";
+import type { Regime, RegimeFilter } from "./regime.js";
 
 export const MIN_TRADES_FOR_RANKING = 30;
 export const TARGET_TRADES_FOR_RANKING = 50;
@@ -75,6 +76,13 @@ export interface ProfileRanking {
     frozen_at: string | null;
     usd_per_trade: number;
     series_ticker: string;
+    /**
+     * Régimen del que salió este ranking (por régimen): "weekday",
+     * "weekend" o "all" (mezclado). Opcional por compatibilidad con
+     * rankings construidos antes del cambio; un ranking sin régimen NO
+     * puede autorizar un cambio de perfil (ver profileHierarchy.ts).
+     */
+    regime?: RegimeFilter;
   };
   rows: RankedRow[];
   ranked_count: number;
@@ -290,6 +298,73 @@ export function assessSizeStability(
     winner_by_size: winnerBySize,
     winner_label_by_size: winnerLabelBySize,
     reason: `El ganador cambia con el tamaño (${detail}): NO se corona ningún perfil`,
+  };
+}
+
+export type RegimeStabilityVerdict = "STABLE" | "SIN GANADOR ESTABLE" | "DATOS INSUFICIENTES";
+
+export interface RegimeStabilityAssessment {
+  /** Ganador por régimen (null = ese régimen no tiene ganador válido). */
+  winner_by_regime: Record<Regime, string | null>;
+  winner_label_by_regime: Record<Regime, string | null>;
+  verdict: RegimeStabilityVerdict;
+  reason: string;
+}
+
+/**
+ * Estabilidad POR RÉGIMEN: el veredicto "SIN GANADOR ESTABLE" es por
+ * régimen. Si el ganador de semana y el de fin de semana son distintos,
+ * NO hay un ganador único: cada régimen usa el suyo y nunca se corona a
+ * un perfil con números mezclados. Si un régimen no tiene ganador válido,
+ * ese régimen queda como "sin ganador" (su ranking lo explica).
+ */
+export function assessRegimeStability(
+  rankingsByRegime: Partial<Record<Regime, ProfileRanking | null>>
+): RegimeStabilityAssessment {
+  const winnerByRegime: Record<Regime, string | null> = {
+    weekday: rankingsByRegime.weekday?.winner_key ?? null,
+    weekend: rankingsByRegime.weekend?.winner_key ?? null,
+  };
+  const winnerLabelByRegime: Record<Regime, string | null> = {
+    weekday: rankingsByRegime.weekday?.winner_label ?? null,
+    weekend: rankingsByRegime.weekend?.winner_label ?? null,
+  };
+  const present = (Object.values(winnerByRegime).filter((w): w is string => w !== null));
+  if (present.length === 0) {
+    return {
+      verdict: "DATOS INSUFICIENTES",
+      winner_by_regime: winnerByRegime,
+      winner_label_by_regime: winnerLabelByRegime,
+      reason:
+        "Ningún régimen tiene ganador válido (semana: " +
+        (rankingsByRegime.weekday?.verdict_reason ?? "sin ranking") +
+        "; fin de semana: " +
+        (rankingsByRegime.weekend?.verdict_reason ?? "sin ranking") +
+        ")",
+    };
+  }
+  const distinct = new Set(present);
+  if (distinct.size <= 1) {
+    const sole = present[0];
+    const missing = (Object.entries(winnerByRegime) as Array<[Regime, string | null]>)
+      .filter(([, w]) => w === null)
+      .map(([r]) => (r === "weekday" ? "semana" : "fin de semana"));
+    return {
+      verdict: "STABLE",
+      winner_by_regime: winnerByRegime,
+      winner_label_by_regime: winnerLabelByRegime,
+      reason:
+        `Ganador estable entre regímenes: ${winnerLabelByRegime.weekday ?? winnerLabelByRegime.weekend} (${sole})` +
+        (missing.length ? `; sin ganador válido en: ${missing.join(", ")} (ese régimen no cambia de perfil)` : ""),
+    };
+  }
+  return {
+    verdict: "SIN GANADOR ESTABLE",
+    winner_by_regime: winnerByRegime,
+    winner_label_by_regime: winnerLabelByRegime,
+    reason:
+      `El ganador cambia con el régimen (semana: ${winnerLabelByRegime.weekday ?? "sin ganador"}; ` +
+      `fin de semana: ${winnerLabelByRegime.weekend ?? "sin ganador"}): cada régimen usa su propio ganador, nunca uno mezclado`,
   };
 }
 

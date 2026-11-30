@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   rankProfiles,
   assessSizeStability,
+  assessRegimeStability,
   wilsonWinRateCI,
   MIN_TRADES_FOR_RANKING,
   type BacktestRowInput,
@@ -189,4 +190,52 @@ test("las 6 corridas reales del 30-nov no coronan ganador: 10-20 trades < 30", (
   assert.equal(ranking.verdict, "INSUFFICIENT_DATA");
   assert.equal(ranking.winner_key, null);
   assert.equal(MIN_TRADES_FOR_RANKING, 30);
+});
+
+test("ranking por régimen: la ventana registra el régimen aplicado", () => {
+  const ranking = rankProfiles([row({ key: "micro", label: "Defensivo / Selectivo" })], {
+    ...window(),
+    regime: "weekday",
+  });
+  assert.equal(ranking.window.regime, "weekday");
+  assert.equal(ranking.winner_key, "micro");
+});
+
+test("estabilidad por régimen: ganador distinto por régimen = SIN GANADOR ESTABLE", () => {
+  const mk = (winnerKey: string, winnerLabel: string, regime: "weekday" | "weekend"): ProfileRanking => {
+    const base = rankProfiles([row({ key: winnerKey, label: winnerLabel })], { ...window(), regime });
+    return { ...base, winner_key: winnerKey, winner_label: winnerLabel, verdict: "WINNER" as const };
+  };
+  // Semana gana Preservación, fin de semana gana Selectivo: no hay ganador único.
+  const unstable = assessRegimeStability({
+    weekday: mk("conservador", "Defensivo / Preservación", "weekday"),
+    weekend: mk("micro", "Defensivo / Selectivo", "weekend"),
+  });
+  assert.equal(unstable.verdict, "SIN GANADOR ESTABLE");
+  assert.equal(unstable.winner_by_regime.weekday, "conservador");
+  assert.equal(unstable.winner_by_regime.weekend, "micro");
+  assert.match(unstable.reason, /cambia con el régimen/);
+
+  // Mismo ganador en ambos: estable.
+  const stable = assessRegimeStability({
+    weekday: mk("conservador", "Defensivo / Preservación", "weekday"),
+    weekend: mk("conservador", "Defensivo / Preservación", "weekend"),
+  });
+  assert.equal(stable.verdict, "STABLE");
+
+  // Un régimen sin ganador válido: estable para el que sí tiene, y el otro queda sin ganador.
+  const partial = assessRegimeStability({
+    weekday: mk("conservador", "Defensivo / Preservación", "weekday"),
+    weekend: { ...mk("conservador", "X", "weekend"), winner_key: null, winner_label: null, verdict: "INSUFFICIENT_DATA" as const },
+  });
+  assert.equal(partial.verdict, "STABLE");
+  assert.equal(partial.winner_by_regime.weekend, null);
+  assert.match(partial.reason, /sin ganador válido en: fin de semana/);
+
+  // Ningún régimen con ganador: datos insuficientes.
+  const noData = assessRegimeStability({
+    weekday: { ...mk("conservador", "X", "weekday"), winner_key: null, winner_label: null, verdict: "INSUFFICIENT_DATA" as const },
+    weekend: null,
+  });
+  assert.equal(noData.verdict, "DATOS INSUFICIENTES");
 });

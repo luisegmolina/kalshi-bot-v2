@@ -26,6 +26,7 @@ import {
   type SizeStabilityAssessment,
 } from "./profileRanking.js";
 import { computeDynamicPositionSize, HARD_MAX_CONTRACTS_PER_ORDER, HARD_MAX_ORDER_USD, type SizingMode } from "./positionSizing.js";
+import { getRegime, type RegimeFilter } from "./regime.js";
 
 export { PRESETS_CFG };
 
@@ -599,8 +600,16 @@ export function simulatePreset(
   cfg: Partial<BotConfig>,
   fixedContracts = 1,
   startBalance = 100.0,
-  opts: { trace?: boolean } = {}
+  opts: { trace?: boolean; regime?: RegimeFilter } = {}
 ): SimulatePresetResult {
+  // Filtro de régimen (por régimen): cada trade pertenece al régimen de su
+  // día en America/Chicago. Se filtran las velas ANTES de simular, así que
+  // los bloques de 15m y el warmup se calculan solo con días de ese régimen
+  // y un trade de fin de semana nunca contamina un backtest de semana.
+  const regimeFilter: RegimeFilter = opts.regime ?? "all";
+  if (regimeFilter !== "all") {
+    candles = candles.filter((c) => getRegime(c.ts * 1000) === regimeFilter);
+  }
   const simCfg: Partial<BotConfig> = { ...cfg };
   if (fixedContracts && fixedContracts > 0) {
     simCfg.sizing_mode = "contracts";
@@ -935,6 +944,12 @@ export interface BacktestRunOptions {
   endMs?: number;
   /** Incluye la traza por trade en cada fila (tarea 4). */
   trace?: boolean;
+  /**
+   * Filtro de régimen (por régimen): "all" = sin filtrar (mezclado, el
+   * comportamiento histórico), "weekday" = solo lunes–viernes,
+   * "weekend" = solo sábado/domingo, siempre en America/Chicago.
+   */
+  regime?: RegimeFilter;
 }
 
 export interface BacktestRunResult {
@@ -943,6 +958,8 @@ export interface BacktestRunResult {
   series_ticker: string;
   prob_model: string;
   hours: number;
+  /** Régimen aplicado a esta corrida (all = mezclado, sin filtrar). */
+  regime: RegimeFilter;
   fixed_contracts: number;
   usd_per_trade: number;
   start_balance: number;
@@ -1064,6 +1081,12 @@ export function runPresetsBacktestOnCandles(
   opts: BacktestRunOptions = {}
 ): BacktestRunResult {
   const frozenAtMs = opts.endMs ?? Math.floor(Date.now() / 60_000) * 60_000;
+  const regimeFilter: RegimeFilter = opts.regime ?? "all";
+  // Filtro de régimen: se aplica UNA vez aquí, sobre las velas congeladas,
+  // para que todos los presets, el ranking y la ventana vean el mismo
+  // subconjunto (simulatePreset vuelve a filtrar, idempotente).
+  const regimeCandles =
+    regimeFilter === "all" ? candles : candles.filter((c) => getRegime(c.ts * 1000) === regimeFilter);
   const { simFixedContracts, simStartBalance, configs } = buildPresetSimConfigs(
     seriesTicker,
     userCfg,
@@ -1072,7 +1095,10 @@ export function runPresetsBacktestOnCandles(
     liveBalanceUsd
   );
   const rows: any[] = configs.map((c) => {
-    const res = simulatePreset(candles, c.simCfg, c.fixedContracts, c.startBalance, { trace: opts.trace });
+    const res = simulatePreset(regimeCandles, c.simCfg, c.fixedContracts, c.startBalance, {
+      trace: opts.trace,
+      regime: regimeFilter,
+    });
     return {
       key: c.key,
       label: c.label,
@@ -1084,8 +1110,9 @@ export function runPresetsBacktestOnCandles(
   // Orden de presentación heredado (PnL neto desc); el GANADOR lo decide el ranking.
   rows.sort((a, b) => b.net_pnl - a.net_pnl || b.profit_factor - a.profit_factor || b.win_rate - a.win_rate);
 
-  const windowStart = candles.length > 0 ? new Date(candles[0].ts * 1000).toISOString() : null;
-  const windowEnd = candles.length > 0 ? new Date(candles[candles.length - 1].ts * 1000).toISOString() : null;
+  const windowStart = regimeCandles.length > 0 ? new Date(regimeCandles[0].ts * 1000).toISOString() : null;
+  const windowEnd =
+    regimeCandles.length > 0 ? new Date(regimeCandles[regimeCandles.length - 1].ts * 1000).toISOString() : null;
   const ranking = rankProfiles(rows, {
     hours: Math.trunc(hours),
     window_start: windowStart,
@@ -1093,6 +1120,7 @@ export function runPresetsBacktestOnCandles(
     frozen_at: new Date(frozenAtMs).toISOString(),
     usd_per_trade: usdPerTrade,
     series_ticker: seriesTicker.toUpperCase(),
+    regime: regimeFilter,
   });
 
   return {
@@ -1101,10 +1129,11 @@ export function runPresetsBacktestOnCandles(
     series_ticker: seriesTicker.toUpperCase(),
     prob_model: userCfg.prob_model || "ensemble",
     hours: Math.trunc(hours),
+    regime: regimeFilter,
     fixed_contracts: Math.trunc(simFixedContracts),
     usd_per_trade: usdPerTrade,
     start_balance: simStartBalance,
-    candles_count: candles.length,
+    candles_count: regimeCandles.length,
     blocks_count: rows.length ? rows[0].blocks : 0,
     window_start: windowStart,
     window_end: windowEnd,
@@ -1140,6 +1169,8 @@ export interface StabilityRunResult {
   asset: string;
   series_ticker: string;
   hours: number;
+  /** Régimen aplicado a todas las corridas de esta evaluación. */
+  regime: RegimeFilter;
   window_start: string | null;
   window_end: string | null;
   frozen_at: string;
@@ -1177,6 +1208,7 @@ export async function runPresetsBacktestWithStability(
     asset,
     series_ticker: seriesTicker.toUpperCase(),
     hours: Math.trunc(hours),
+    regime: opts.regime ?? "all",
     window_start: bySize["$25"].window_start,
     window_end: bySize["$25"].window_end,
     frozen_at: new Date(frozenAtMs).toISOString(),

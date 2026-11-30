@@ -96,6 +96,7 @@ import {
   buildPresetSimConfigs,
 } from "./src/backtester.js";
 import { runWalkForward } from "./src/walkForward.js";
+import { getRegime, parseRegimeFilter, type Regime, type RegimeFilter } from "./src/regime.js";
 import {
   rememberBacktestRanking,
   getLastBacktestRanking,
@@ -3293,6 +3294,7 @@ app.post("/api/presets/apply", (req, res) => {
   recordProfileSwitch({
     from_key: prevKey,
     to_key: key,
+    regime: getRegime(Date.now()),
     method: "manual",
     applied: true,
     blocked_reason: null,
@@ -3671,6 +3673,7 @@ app.post("/api/presets/auto-select", async (req, res) => {
         recordProfileSwitch({
           from_key: prevKey || "custom",
           to_key: recommendation.recommended_key,
+          regime: getRegime(Date.now()),
           method: "rules",
           applied: true,
           blocked_reason: null,
@@ -7352,6 +7355,28 @@ app.post("/api/ai/optimize-profile", async (req, res) => {
         window_end: cachedRanking.ranking.window.window_end,
       };
     }
+    // Por régimen (30-nov-2026): el asesor recibe los números separados
+    // por régimen. El panel puede enviar backtest_by_regime; si no, se
+    // deriva del último ranking cacheado (un solo régimen; el otro queda
+    // SIN DATOS). Cuando hay números por régimen, el prompt NO lleva la
+    // sección mezclada.
+    const currentRegime = getRegime(Date.now());
+    const bodyByRegime = req.body?.backtest_by_regime;
+    let backtestByRegime: { weekday?: any[]; weekend?: any[] } | undefined;
+    if (bodyByRegime && (Array.isArray(bodyByRegime.weekday) || Array.isArray(bodyByRegime.weekend))) {
+      backtestByRegime = {
+        weekday: Array.isArray(bodyByRegime.weekday) ? bodyByRegime.weekday : undefined,
+        weekend: Array.isArray(bodyByRegime.weekend) ? bodyByRegime.weekend : undefined,
+      };
+    } else {
+      const cachedByRegime = cachedRankingByRegime();
+      if (cachedByRegime.weekday || cachedByRegime.weekend) {
+        backtestByRegime = {
+          weekday: cachedByRegime.weekday?.rows as any[] | undefined,
+          weekend: cachedByRegime.weekend?.rows as any[] | undefined,
+        };
+      }
+    }
     const recommendation = await runGeminiStrategyAdvisor({
       series_ticker: ctx.series_ticker,
       asset: ctx.asset,
@@ -7363,6 +7388,8 @@ app.post("/api/ai/optimize-profile", async (req, res) => {
       macro_60m_score: ctx.macro_60m_score,
       backtest_rows: backtestRows,
       backtest_window: backtestWindow,
+      current_regime: currentRegime,
+      backtest_by_regime: backtestByRegime,
     });
     // Parte 1, tareas 8b/8e/11: la recomendación queda REGISTRADA (con sus
     // números citados) en la única fuente que leen las dos pantallas de
@@ -7375,6 +7402,7 @@ app.post("/api/ai/optimize-profile", async (req, res) => {
       reasoning: recommendation.reasoning,
       numbers_used: recommendation.numbers_used || [],
       backtest_window: recommendation.backtest_window,
+      regime: recommendation.regime ?? currentRegime,
     });
     if (geminiRecord.changed) {
       recordAudit(
@@ -7817,6 +7845,33 @@ app.post("/api/ai/trade", async (req, res) => {
   }
 });
 
+// Por régimen (30-nov-2026): el último ranking cacheado es de UN régimen
+// (el del backtest que lo generó). Esta vista separa sus filas por régimen
+// sin inventar datos: el régimen sin ranking queda en null ("SIN DATOS") y
+// un ranking mezclado ("all") o sin régimen no se atribuye a ningún régimen.
+function cachedRankingByRegime(): {
+  current_regime: Regime;
+  weekday: { rows: unknown[]; window: unknown } | null;
+  weekend: { rows: unknown[]; window: unknown } | null;
+  note: string;
+} {
+  const currentRegime = getRegime(Date.now());
+  const cached = getLastBacktestRanking();
+  const rankingRegime = cached?.ranking.window.regime;
+  const entry =
+    cached && (rankingRegime === "weekday" || rankingRegime === "weekend")
+      ? { rows: cached.ranking.rows, window: cached.ranking.window }
+      : null;
+  const weekday = rankingRegime === "weekday" ? entry : null;
+  const weekend = rankingRegime === "weekend" ? entry : null;
+  const note = !cached
+    ? "SIN DATOS: no hay backtest cacheado; corre un backtest de 7 días por régimen primero"
+    : rankingRegime === "all" || rankingRegime === undefined
+      ? "SIN DATOS por régimen: el último backtest es mezclado (all) o sin régimen; corre un backtest con filtro weekday/weekend"
+      : `Último backtest: régimen ${rankingRegime} (${cached.ranking.window.hours}h); el otro régimen está SIN DATOS`;
+  return { current_regime: currentRegime, weekday, weekend, note };
+}
+
 app.post("/api/backtest", async (req, res) => {
   const user = getCurrentUser(req);
   const cfg = getConfig(user.id);
@@ -7833,6 +7888,18 @@ app.post("/api/backtest", async (req, res) => {
     return;
   }
   const hours = hoursParsed.value;
+  // Por régimen (30-nov-2026): filtro all|weekday|weekend, por defecto
+  // weekday (días de semana, lunes–viernes, en America/Chicago). Un valor
+  // inválido se rechaza, no se asume en silencio.
+  const regimeRaw = req.body?.regime;
+  if (regimeRaw !== undefined && regimeRaw !== null && String(regimeRaw).trim() !== "") {
+    const normalized = String(regimeRaw).trim().toLowerCase();
+    if (normalized !== "all" && normalized !== "weekday" && normalized !== "weekend") {
+      res.status(400).json({ ok: false, error: "Régimen inválido: usa 'all', 'weekday' o 'weekend'." });
+      return;
+    }
+  }
+  const regime: RegimeFilter = parseRegimeFilter(regimeRaw, "weekday");
   let usdPerTrade = 0;
   if (req.body?.usd_per_trade !== undefined && req.body?.usd_per_trade !== null && String(req.body.usd_per_trade).trim() !== "") {
     if (Number(req.body.usd_per_trade) === -1 || String(req.body.usd_per_trade).trim() === "-1") {
@@ -7871,14 +7938,14 @@ app.post("/api/backtest", async (req, res) => {
     if (checkStability) {
       // Parte 1, tarea 4: mismo ranking a $25/$50/$100 sobre las mismas
       // velas congeladas; si el ganador cambia: "SIN GANADOR ESTABLE".
-      const stabilityResult = await runPresetsBacktestWithStability(series, cfg, hours, liveBal, { endMs });
+      const stabilityResult = await runPresetsBacktestWithStability(series, cfg, hours, liveBal, { endMs, regime });
       const botInst = botManager.getBot(user.id);
       botInst.setProfileRanking(stabilityResult.by_size["$25"].ranking);
       rememberBacktestRanking(stabilityResult.by_size["$25"].ranking, stabilityResult.stability);
       res.json({ ...stabilityResult, usd_per_trade: usdPerTrade });
       return;
     }
-    const result = await runPresetsBacktest(series, cfg, hours, fixedCt, usdPerTrade, liveBal, { endMs });
+    const result = await runPresetsBacktest(series, cfg, hours, fixedCt, usdPerTrade, liveBal, { endMs, regime });
     // El ranking queda cacheado: el asesor Gemini y el auto-switch leen de
     // esta misma fuente (tareas 1 y 6), no de otra corrida distinta.
     const botInst = botManager.getBot(user.id);
@@ -7893,6 +7960,9 @@ app.post("/api/backtest", async (req, res) => {
 // Parte 1, tarea 9: validación fuera de muestra (walk-forward). Elige el
 // perfil con los días 1–6 y lo prueba en el día 7, avanzando un día cada
 // vez. Solo simulación: no toca el bot en vivo.
+// Por régimen (30-nov-2026): entreno y test son del MISMO régimen en
+// America/Chicago; el resultado trae veredictos separados en by_regime
+// (weekday/weekend) y nunca un solo número mezclado.
 app.post("/api/walk-forward", async (req, res) => {
   const user = getCurrentUser(req);
   const cfg = getConfig(user.id);
@@ -7954,6 +8024,10 @@ app.get("/api/ai/advisor-state", async (req, res) => {
   const user = getCurrentUser(req);
   const state = getGeminiAdvisorState();
   const hitRate = state.hit_rate;
+  // Por régimen (30-nov-2026): los números del backtest separados por
+  // régimen (el régimen sin ranking queda en null = "SIN DATOS"); Gemini
+  // nunca recomienda por números mezclados.
+  const byRegime = cachedRankingByRegime();
   res.json({
     ok: true,
     last: state.last,
@@ -7964,6 +8038,12 @@ app.get("/api/ai/advisor-state", async (req, res) => {
       ? geminiConfidenceLabel(state.last.confidence, hitRate.evaluated).text
       : null,
     confidence_calibrated: hitRate.measured,
+    current_regime: byRegime.current_regime,
+    backtest_by_regime: {
+      weekday: byRegime.weekday,
+      weekend: byRegime.weekend,
+      note: byRegime.note,
+    },
     // Vista de auditoría (tarea 11): cambios de perfil y discrepancias.
     switch_log: getProfileSwitchLog(15),
     switch_disagreements: findSwitchDisagreements(15),

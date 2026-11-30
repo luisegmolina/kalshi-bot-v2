@@ -1669,7 +1669,9 @@ window.__stratLabel = window.__stratLabel || function (m) {
         const r = await fetch("/api/backtest", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ series_ticker: series, hours, contracts, usd_per_trade, check_stability: checkStability }),
+          // El régimen del panel (app-profile-ranking.js) viaja en el body:
+          // el ranking y el walk-forward nunca mezclan regímenes.
+          body: JSON.stringify({ series_ticker: series, hours, contracts, usd_per_trade, check_stability: checkStability, regime: typeof getSelectedBacktestRegime === "function" ? getSelectedBacktestRegime() : "weekday" }),
         });
         const j = await r.json();
         if (!j.ok) {

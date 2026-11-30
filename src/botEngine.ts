@@ -102,6 +102,7 @@ import {
   recordProfileSwitch,
   trailingStatsFromRow,
 } from "./profileSwitchLog.js";
+import { getRegime } from "./regime.js";
 import type { ProfileRanking } from "./profileRanking.js";
 import type { AiStrategyRecommendation } from "./aiTrader.js";
 import {
@@ -5383,6 +5384,7 @@ export class TradingBot {
           recordProfileSwitch({
             from_key: currentKey || cfg.strategy_mode || "custom",
             to_key: switchEval.targetPresetKey,
+            regime: getRegime(Date.now()),
             method: "backtest",
             applied: false,
             blocked_reason: hierarchyDecision.reason,
@@ -5468,6 +5470,7 @@ export class TradingBot {
           recordProfileSwitch({
             from_key: currentKey || cfg.strategy_mode || "custom",
             to_key: switchEval.targetPresetKey,
+            regime: getRegime(Date.now()),
             method:
               hierarchyDecision?.method === "backtest"
                 ? "backtest"

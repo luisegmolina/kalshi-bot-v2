@@ -14,6 +14,8 @@
  * desde server.ts.
  */
 
+import type { Regime } from "./regime.js";
+
 export const MIN_GEMINI_SAMPLE = 20;
 
 export interface GeminiBacktestWindow {
@@ -37,6 +39,12 @@ export interface GeminiRecommendationRecord {
   /** Números del backtest que Gemini citó para justificar su recomendación. */
   numbers_used: string[];
   backtest_window: GeminiBacktestWindow | null;
+  /**
+   * Régimen (America/Chicago) al que aplica la recomendación: una
+   * recomendación de semana no se evalúa contra resultados de fin de
+   * semana ni viceversa.
+   */
+  regime: Regime | null;
   /** Resultado real, medido después (PnL posterior del recomendado vs el activo). */
   outcome: {
     evaluated_at: string;
@@ -80,6 +88,7 @@ export function recordGeminiRecommendation(input: {
   reasoning: string;
   numbers_used: string[];
   backtest_window: GeminiBacktestWindow | null;
+  regime?: Regime | null;
 }): { record: GeminiRecommendationRecord; changed: boolean; previous_preset: string | null } {
   const prev = records.length > 0 ? records[records.length - 1] : null;
   const evaluated = records.filter((r) => r.outcome !== null).length;
@@ -94,6 +103,7 @@ export function recordGeminiRecommendation(input: {
     reasoning: input.reasoning,
     numbers_used: [...input.numbers_used],
     backtest_window: input.backtest_window,
+    regime: input.regime ?? null,
     outcome: null,
   };
   records.push(record);

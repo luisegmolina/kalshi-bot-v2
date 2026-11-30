@@ -14,6 +14,7 @@
  * estructurado que alimenta la vista de auditoría del panel.
  */
 import type { RankedRow } from "./profileRanking.js";
+import type { Regime } from "./regime.js";
 
 export type SwitchMethod = "backtest" | "rules" | "manual" | "emergency_rules" | "gemini_advisory_blocked";
 
@@ -34,6 +35,8 @@ export interface ProfileSwitchLogEntry {
   ts: string;
   from_key: string;
   to_key: string;
+  /** Régimen (America/Chicago) en el que se intentó/aplicó el cambio. */
+  regime?: Regime | null;
   /** Método que disparó el cambio (o que lo intentó y fue bloqueado). */
   method: SwitchMethod;
   applied: boolean;
