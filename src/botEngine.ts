@@ -1155,7 +1155,7 @@ export class TradingBot {
   private weekendBlockStates = new Map<string, WeekendBlockState>();
   private weekendSlBreachedSinceMs = new Map<string, number>();
   private lastMlResolveMs = 0;
-  /** Last full-scan analysis per ticker, so the late sampler can refresh quotes without re-running analyzeMarket. */
+  /** Lightweight last full-scan analysis per ticker (no candles_tail, no credentials/PEMs) for late sampling. */
   private lastMlAnalysisByTicker = new Map<
     string,
     {
@@ -1163,8 +1163,45 @@ export class TradingBot {
       closeIso: string | null;
       targetPrice: number | null;
       yesIsAbove: boolean | null;
-      analysis: any;
-      cfg: BotConfig;
+      analysis: {
+        ml_features: number[];
+        prob_models: {
+          ensemble: number;
+          gbm_classic: number;
+          parkinson_drift: number;
+          student_t_jumps: number;
+          mean_reversion_ou: number;
+        };
+        price: number;
+        decision: string;
+        fair_yes_cents: number | null;
+        fair_no_cents: number | null;
+        ml_filter_reason: string | null;
+        reason: string | null;
+        ml_filter_blocked: boolean;
+        kelly_contracts: number;
+        phase_sl_cents: number | null;
+        phase_tp_cents: number | null;
+        endgame_cushion_atr: number | null;
+        spread_cents: number | null;
+        day_volatility_pct: number | null;
+        day_volatility_sample_minutes: number | null;
+        regime: string | null;
+        yes_bid: null;
+        yes_ask: null;
+        no_bid: null;
+        no_ask: null;
+      };
+      cfg: Pick<
+        BotConfig,
+        | "min_edge_cents"
+        | "max_spread_cents"
+        | "min_price_cents"
+        | "max_price_cents"
+        | "sl_cents"
+        | "tp_cents"
+        | "strike_shield_enabled"
+      >;
     }
   >();
   private lastMlLateSampleMs = 0;
@@ -3832,7 +3869,16 @@ export class TradingBot {
     yesIsAbove: boolean | null,
     minutesLeft: number,
     analysis: any,
-    cfg: BotConfig,
+    cfg: Pick<
+      BotConfig,
+      | "min_edge_cents"
+      | "max_spread_cents"
+      | "min_price_cents"
+      | "max_price_cents"
+      | "sl_cents"
+      | "tp_cents"
+      | "strike_shield_enabled"
+    >,
     orderbook?: OrderbookLevelsLike | null,
     extra?: { lastPriceCents?: number | null; obSource?: string | null }
   ): void {
@@ -3859,16 +3905,53 @@ export class TradingBot {
       resolvedQuoteSource === "empty" && extra?.obSource === "http_error"
         ? "http_error"
         : resolvedQuoteSource;
-    // Cache the last full analysis per ticker: the late sampler reuses it and
-    // only refreshes quotes from the live book, so late sampling does not
-    // have to re-run the (slow) full analyzeMarket per tick.
+    // Cache only the lightweight analysis + numeric risk fields needed by the late
+    // sampler (strips candles_tail and never retains credentials/PEMs in memory).
     this.lastMlAnalysisByTicker.set(ticker, {
       seriesTicker,
       closeIso,
       targetPrice,
       yesIsAbove,
-      analysis,
-      cfg,
+      analysis: {
+        ml_features: [...feats],
+        prob_models: {
+          ensemble: Number(pm.ensemble ?? 0.5),
+          gbm_classic: Number(pm.gbm_classic ?? 0.5),
+          parkinson_drift: Number(pm.parkinson_drift ?? 0.5),
+          student_t_jumps: Number(pm.student_t_jumps ?? 0.5),
+          mean_reversion_ou: Number(pm.mean_reversion_ou ?? 0.5),
+        },
+        price: spotPx,
+        decision: String(analysis?.decision || "wait"),
+        fair_yes_cents: Number.isFinite(analysis?.fair_yes_cents) ? Number(analysis.fair_yes_cents) : null,
+        fair_no_cents: Number.isFinite(analysis?.fair_no_cents) ? Number(analysis.fair_no_cents) : null,
+        ml_filter_reason: analysis?.ml_filter_reason ? String(analysis.ml_filter_reason) : null,
+        reason: analysis?.reason ? String(analysis.reason) : null,
+        ml_filter_blocked: Boolean(analysis?.ml_filter_blocked),
+        kelly_contracts: Math.max(0, Math.trunc(Number(analysis?.kelly_contracts ?? 0))),
+        phase_sl_cents: Number.isFinite(analysis?.phase_sl_cents) ? Number(analysis.phase_sl_cents) : null,
+        phase_tp_cents: Number.isFinite(analysis?.phase_tp_cents) ? Number(analysis.phase_tp_cents) : null,
+        endgame_cushion_atr: Number.isFinite(analysis?.endgame_cushion_atr) ? Number(analysis.endgame_cushion_atr) : null,
+        spread_cents: Number.isFinite(analysis?.spread_cents) ? Number(analysis.spread_cents) : null,
+        day_volatility_pct: Number.isFinite(analysis?.day_volatility_pct) ? Number(analysis.day_volatility_pct) : null,
+        day_volatility_sample_minutes: Number.isFinite(analysis?.day_volatility_sample_minutes)
+          ? Number(analysis.day_volatility_sample_minutes)
+          : null,
+        regime: typeof analysis?.regime === "string" ? analysis.regime : null,
+        yes_bid: null,
+        yes_ask: null,
+        no_bid: null,
+        no_ask: null,
+      },
+      cfg: {
+        min_edge_cents: Number(cfg.min_edge_cents ?? 0),
+        max_spread_cents: Number(cfg.max_spread_cents ?? 0),
+        min_price_cents: Number(cfg.min_price_cents ?? 0),
+        max_price_cents: Number(cfg.max_price_cents ?? 0),
+        sl_cents: Number(cfg.sl_cents ?? 0),
+        tp_cents: Number(cfg.tp_cents ?? 0),
+        strike_shield_enabled: Number(cfg.strike_shield_enabled ?? 0),
+      },
     });
     if (this.lastMlAnalysisByTicker.size > 100) {
       const oldestKey = this.lastMlAnalysisByTicker.keys().next().value;
@@ -8407,6 +8490,17 @@ class BotManager {
     }
   }
 
+  stopAllShadowBots(reason = "Servidor reiniciando."): number {
+    let stopped = 0;
+    for (const shadow of this.adminDemoShadowBots.values()) {
+      if (shadow.running) {
+        shadow.stop(reason, false);
+        stopped++;
+      }
+    }
+    return stopped;
+  }
+
   async waitForInFlightOrders(timeoutMs = 2500): Promise<void> {
     const deadline = Date.now() + Math.max(100, timeoutMs);
     while (Date.now() < deadline) {
@@ -8415,6 +8509,14 @@ class BotManager {
         if (b.hasInFlightOrders()) {
           anyInFlight = true;
           break;
+        }
+      }
+      if (!anyInFlight) {
+        for (const s of this.adminDemoShadowBots.values()) {
+          if (s.hasInFlightOrders()) {
+            anyInFlight = true;
+            break;
+          }
         }
       }
       if (!anyInFlight) return;

@@ -6,15 +6,24 @@ import path from "path";
 import {
   authenticateUser,
   createUser,
+  deleteUserCompletely,
+  flushDbToDisk,
+  flushMlDatasetToDisk,
   getConfig,
+  getMemoryDiagnostics,
+  getMlDatasetFilePath,
+  getMlDatasetQualityReport,
+  getMlDatasetRecordsReadonly,
   getPersistenceDiagnostics,
   initDb,
   listUsers,
+  recordMlDatasetSnapshot,
   resetInMemoryDbForTest,
   saveConfig,
   savePosition,
   setPersistPathForTest,
 } from "./database.js";
+import { KalshiClient } from "./kalshiClient.js";
 
 function withTempDbDir(fn: (dbFile: string, dir: string) => void): void {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "kalshi-db-test-"));
@@ -203,4 +212,226 @@ test("async position persistence cannot replace a newer synchronous config snaps
     resetInMemoryDbForTest();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+function makeMlSnapshotInput(overrides: Partial<Parameters<typeof recordMlDatasetSnapshot>[0]> = {}) {
+  return {
+    ticker: "KXBTC15M-26NOV301800-T95000",
+    series_ticker: "KXBTC15M",
+    round_id: "KXBTC15M-26NOV301800-T95000",
+    phase_bucket: "early" as const,
+    close_time: "2026-11-30T18:00:00.000Z",
+    captured_at: "2026-11-30T17:48:00.000Z",
+    target_price: 95000,
+    yes_is_above: true,
+    spot_price: 95120,
+    features: new Array(14).fill(0.1),
+    model_probs: {
+      ensemble: 0.62,
+      gbm_classic: 0.61,
+      parkinson_drift: 0.63,
+      student_t_jumps: 0.6,
+      mean_reversion_ou: 0.62,
+    },
+    bot_decision: "wait",
+    seconds_left: 720,
+    quotes: { yes_bid: 55, yes_ask: 58, no_bid: 42, no_ask: 45 },
+    quote_source: "orderbook",
+    ...overrides,
+  };
+}
+
+test("ML dataset persists via streaming NDJSON, skips sync ML flush on routine flushDbToDisk, and survives restart + truncated line + legacy JSON migration", () => {
+  withTempDbDir((dbFile, dir) => {
+    initDb();
+    const s1 = recordMlDatasetSnapshot(makeMlSnapshotInput({ phase_bucket: "early" }));
+    assert.equal(s1.inserted, true);
+    const s2 = recordMlDatasetSnapshot(
+      makeMlSnapshotInput({
+        phase_bucket: "late",
+        captured_at: "2026-11-30T17:59:10.000Z",
+        seconds_left: 50,
+      })
+    );
+    assert.equal(s2.inserted, true);
+    assert.equal(s2.record.round_sequence, 2);
+
+    const ndjsonPath = getMlDatasetFilePath()!;
+    assert.ok(ndjsonPath.endsWith("kalshi-ml-dataset.ndjson"));
+
+    // Routine flushDbToDisk() must NOT synchronously write the ML NDJSON file
+    assert.equal(fs.existsSync(ndjsonPath), false);
+    flushDbToDisk();
+    assert.equal(fs.existsSync(ndjsonPath), false);
+
+    // Shutdown flushDbToDisk({ includeMlDataset: true }) writes NDJSON
+    flushDbToDisk({ includeMlDataset: true });
+    assert.equal(fs.existsSync(ndjsonPath), true);
+    const lines = fs.readFileSync(ndjsonPath, "utf8").trim().split("\n");
+    assert.equal(lines.length, 3, "header meta line + 2 record lines");
+    assert.equal(JSON.parse(lines[0]).__meta, true);
+
+    // Truncated trailing line must be ignored gracefully without losing prior records
+    fs.appendFileSync(ndjsonPath, '{"id":999,"ticker":"KXBTC15M-TRUNCATED', "utf8");
+    resetInMemoryDbForTest();
+    initDb();
+    assert.equal(getMlDatasetRecordsReadonly().length, 2);
+
+    // Corrupt primary NDJSON falls back to .ndjson.bak
+    flushMlDatasetToDisk(); // creates .bak from previous file
+    fs.writeFileSync(ndjsonPath, "{not-valid-ndjson-at-all", "utf8");
+    resetInMemoryDbForTest();
+    initDb();
+    assert.equal(getMlDatasetRecordsReadonly().length, 2);
+
+    // Legacy kalshi-ml-dataset.json migration when no NDJSON files exist
+    fs.rmSync(ndjsonPath, { force: true });
+    fs.rmSync(`${ndjsonPath}.bak`, { force: true });
+    const legacyPath = path.join(dir, "kalshi-ml-dataset.json");
+    fs.writeFileSync(
+      legacyPath,
+      JSON.stringify({ version: 1, nextMlSnapshotId: 50, mlDataset: [s1.record] }),
+      "utf8"
+    );
+    resetInMemoryDbForTest();
+    initDb();
+    assert.equal(getMlDatasetRecordsReadonly().length, 1);
+    assert.equal(getMlDatasetRecordsReadonly()[0].ticker, s1.record.ticker);
+    assert.ok(fs.existsSync(dbFile));
+  });
+});
+
+test("hydrated BotConfig cache returns isolated clones and invalidates on saveConfig and deleteUserCompletely", () => {
+  withTempDbDir(() => {
+    initDb();
+    const user = createUser("cachetest@example.com", "StrongPass123!", "user", "monthly", 30)!;
+    saveConfig(
+      {
+        mode: "demo",
+        demo_api_key_id: "key-v1",
+        demo_private_key_pem: "-----BEGIN PRIVATE KEY-----\nV1\n-----END PRIVATE KEY-----",
+        max_daily_spend_usd: 111,
+      },
+      user.id
+    );
+
+    const first = getConfig(user.id);
+    assert.equal(first.max_daily_spend_usd, 111);
+    assert.equal(first.api_key_id, "key-v1");
+    // Mutating caller's returned array must NOT pollute the internal cache
+    first.enabled_series.push("KXFAKE15M");
+    const second = getConfig(user.id);
+    assert.equal(second.enabled_series.includes("KXFAKE15M"), false);
+
+    // Updating config invalidates cache immediately
+    saveConfig({ max_daily_spend_usd: 222, demo_api_key_id: "key-v2" }, user.id);
+    const updated = getConfig(user.id);
+    assert.equal(updated.max_daily_spend_usd, 222);
+    assert.equal(updated.api_key_id, "key-v2");
+
+    // Deleting user clears cached config
+    assert.equal(deleteUserCompletely(user.id), true);
+    const afterDelete = getConfig(user.id);
+    assert.notEqual(afterDelete.api_key_id, "key-v2");
+  });
+});
+
+test("O(1) mlRoundIndex preserves invalid->valid early upgrade, late throttling, round_sequence, and memory diagnostics", () => {
+  resetInMemoryDbForTest();
+  // Insert invalid early snapshot first
+  const inv = recordMlDatasetSnapshot(
+    makeMlSnapshotInput({
+      phase_bucket: "early",
+      quotes: { yes_bid: null, yes_ask: null, no_bid: null, no_ask: null },
+    })
+  );
+  assert.equal(inv.inserted, true);
+  assert.equal(inv.record.price_valid, false);
+  assert.equal(inv.record.round_sequence, 1);
+
+  // Upgrade same early snapshot in-place when valid quotes arrive
+  const upgraded = recordMlDatasetSnapshot(
+    makeMlSnapshotInput({
+      phase_bucket: "early",
+      captured_at: "2026-11-30T17:48:30.000Z",
+      quotes: { yes_bid: 55, yes_ask: 58, no_bid: 42, no_ask: 45 },
+    })
+  );
+  assert.equal(upgraded.inserted, true);
+  assert.equal(upgraded.record.price_valid, true);
+  assert.equal(upgraded.record.id, inv.record.id);
+  assert.equal(upgraded.record.round_sequence, 1);
+  assert.equal(getMlDatasetRecordsReadonly().length, 1);
+
+  // Second valid early snapshot is deduped
+  const dupEarly = recordMlDatasetSnapshot(
+    makeMlSnapshotInput({
+      phase_bucket: "early",
+      captured_at: "2026-11-30T17:49:00.000Z",
+    })
+  );
+  assert.equal(dupEarly.inserted, false);
+
+  // Late snapshots throttle at 5s and increment round_sequence
+  const late1 = recordMlDatasetSnapshot(
+    makeMlSnapshotInput({
+      phase_bucket: "late",
+      captured_at: "2026-11-30T17:59:10.000Z",
+      seconds_left: 50,
+    })
+  );
+  assert.equal(late1.inserted, true);
+  assert.equal(late1.record.round_sequence, 2);
+
+  const lateTooSoon = recordMlDatasetSnapshot(
+    makeMlSnapshotInput({
+      phase_bucket: "late",
+      captured_at: "2026-11-30T17:59:12.000Z",
+      seconds_left: 48,
+    })
+  );
+  assert.equal(lateTooSoon.inserted, false);
+
+  const late2 = recordMlDatasetSnapshot(
+    makeMlSnapshotInput({
+      phase_bucket: "late",
+      captured_at: "2026-11-30T17:59:16.000Z",
+      seconds_left: 44,
+    })
+  );
+  assert.equal(late2.inserted, true);
+  assert.equal(late2.record.round_sequence, 3);
+
+  // Versioned quality report cache + memory diagnostics work cleanly
+  const q1 = getMlDatasetQualityReport();
+  const q2 = getMlDatasetQualityReport();
+  assert.strictEqual(q1, q2, "repeated unparameterized quality report calls within TTL should hit cache");
+  const mem = getMemoryDiagnostics();
+  assert.ok(mem.rss_mb > 0 && mem.heap_used_mb > 0);
+  assert.equal(mem.collections.ml_dataset_records, 3);
+  assert.equal(mem.collections.ml_round_index_entries, 1);
+});
+
+test("KalshiClient.orderbookCache stays strictly bounded on the WebSocket hot path", async () => {
+  const client = new KalshiClient("", "", "demo");
+  const now = Date.now();
+  (client as any).wsStream = {
+    getBookSummary: (tk: string) => ({
+      ticker: tk,
+      updated_at_ms: now,
+      yes_levels: [[55, 10]],
+      no_levels: [[42, 10]],
+      yes_bid: 55,
+      no_bid: 42,
+      yes_ask: 58,
+      no_ask: 45,
+    }),
+  };
+
+  for (let i = 0; i < 140; i++) {
+    const res = await client.getLiveOrderbookSummaryFast(`KXBTC15M-WS-${i}`, 3);
+    assert.equal(res.source, "ws");
+  }
+  const cacheSize = ((client as any).orderbookCache as Map<string, unknown>).size;
+  assert.ok(cacheSize <= 80, `Expected orderbookCache to be capped <= 80, got ${cacheSize}`);
 });

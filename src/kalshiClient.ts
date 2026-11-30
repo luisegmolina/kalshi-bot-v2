@@ -474,6 +474,16 @@ function isSharedMarketCacheActive(): boolean {
   return process.env.NODE_ENV !== "test" || sharedMarketCacheTestOverride;
 }
 
+function setBoundedMapEntry<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number): void {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  while (map.size > maxSize) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
 export class KalshiClient {
   apiKeyId: string;
   mode: string;
@@ -579,6 +589,19 @@ export class KalshiClient {
     return until > nowMs;
   }
 
+  private setOrderbookCache(
+    ticker: string,
+    entry: { ts: number; raw: any; summary: ReturnType<typeof KalshiClient.parseOrderbookSummary> }
+  ): void {
+    const nowMs = Date.now();
+    if (this.orderbookCache.size >= 60) {
+      for (const [k, v] of this.orderbookCache.entries()) {
+        if (nowMs - v.ts > 60_000) this.orderbookCache.delete(k);
+      }
+    }
+    setBoundedMapEntry(this.orderbookCache, ticker, entry, 80);
+  }
+
   /**
    * Returns top-3 orderbook summary in 0ms from the live Kalshi V2 WebSocket L2 stream when fresh,
    * falling back seamlessly to HTTP /orderbook?depth=3 if WS is connecting or stale.
@@ -601,10 +624,10 @@ export class KalshiClient {
         yes_ask: wsBook.yes_ask,
         no_ask: wsBook.no_ask,
       };
-      this.orderbookCache.set(ticker, { ts: wsBook.updated_at_ms, raw: wsBook, summary });
+      const entry = { ts: wsBook.updated_at_ms, raw: wsBook, summary };
+      this.setOrderbookCache(ticker, entry);
       if (isSharedMarketCacheActive()) {
-        if (SHARED_ORDERBOOK_CACHE.size > 200) SHARED_ORDERBOOK_CACHE.clear();
-        SHARED_ORDERBOOK_CACHE.set(`${this.mode}::${ticker}`, { ts: wsBook.updated_at_ms, raw: wsBook, summary });
+        setBoundedMapEntry(SHARED_ORDERBOOK_CACHE, `${this.mode}::${ticker}`, entry, 200);
       }
       return { summary, source: "ws" };
     }
@@ -932,8 +955,7 @@ export class KalshiClient {
         };
         this.lastBalanceFetchMs = fetchedMs;
         if (sharedKey) {
-          if (SHARED_KALSHI_BALANCE_CACHE.size > 100) SHARED_KALSHI_BALANCE_CACHE.clear();
-          SHARED_KALSHI_BALANCE_CACHE.set(sharedKey, { ts: fetchedMs, details: this.lastBalanceDetails });
+          setBoundedMapEntry(SHARED_KALSHI_BALANCE_CACHE, sharedKey, { ts: fetchedMs, details: this.lastBalanceDetails }, 100);
         }
         return balUsd;
       } catch (err: any) {
@@ -1176,8 +1198,7 @@ export class KalshiClient {
       const data = await this.request("GET", `/trade-api/v2/markets?${qs}`);
       const markets = data?.markets || [];
       if (sharedActive) {
-        if (SHARED_OPEN_MARKETS_CACHE.size > 120) SHARED_OPEN_MARKETS_CACHE.clear();
-        SHARED_OPEN_MARKETS_CACHE.set(sharedKey, { ts: Date.now(), markets });
+        setBoundedMapEntry(SHARED_OPEN_MARKETS_CACHE, sharedKey, { ts: Date.now(), markets }, 120);
       }
       return markets;
     })();
@@ -1239,24 +1260,14 @@ export class KalshiClient {
         // Keep full envelope if orderbook_fp is present so V2 yes_dollars/no_dollars are never dropped
         const raw = data?.orderbook_fp ? data : data?.orderbook || data;
         const nowMs = Date.now();
-        if (this.orderbookCache.size > 60) {
-          for (const [k, v] of this.orderbookCache.entries()) {
-            if (nowMs - v.ts > 60_000) this.orderbookCache.delete(k);
-          }
-          if (this.orderbookCache.size > 80) {
-            const oldestKey = this.orderbookCache.keys().next().value;
-            if (oldestKey) this.orderbookCache.delete(oldestKey);
-          }
-        }
         const entry = {
           ts: nowMs,
           raw,
           summary: KalshiClient.parseOrderbookSummary(raw, Math.max(3, depth)),
         };
-        this.orderbookCache.set(ticker, entry);
+        this.setOrderbookCache(ticker, entry);
         if (sharedActive) {
-          if (SHARED_ORDERBOOK_CACHE.size > 200) SHARED_ORDERBOOK_CACHE.clear();
-          SHARED_ORDERBOOK_CACHE.set(sharedObKey, entry);
+          setBoundedMapEntry(SHARED_ORDERBOOK_CACHE, sharedObKey, entry, 200);
         }
         return raw;
       } catch {
@@ -1266,9 +1277,8 @@ export class KalshiClient {
           for (const [k, untilMs] of this.orderbookErrorCooldownUntil.entries()) {
             if (untilMs <= nowErr) this.orderbookErrorCooldownUntil.delete(k);
           }
-          if (this.orderbookErrorCooldownUntil.size > 100) this.orderbookErrorCooldownUntil.clear();
         }
-        this.orderbookErrorCooldownUntil.set(ticker, nowErr + 12_000);
+        setBoundedMapEntry(this.orderbookErrorCooldownUntil, ticker, nowErr + 12_000, 100);
         return this.orderbookCache.get(ticker)?.raw || SHARED_ORDERBOOK_CACHE.get(sharedObKey)?.raw || {};
       }
     })();

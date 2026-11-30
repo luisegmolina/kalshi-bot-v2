@@ -55,27 +55,66 @@ export interface ChicagoCalendar {
   is_weekend: boolean;
 }
 
+const MAX_CHICAGO_CALENDAR_CACHE_MINUTES = 6_000;
+const chicagoCalendarByMinute = new Map<number, Readonly<ChicagoCalendar>>();
+
 /**
  * Partes del calendario en America/Chicago para un instante dado.
  * Acepta ms desde epoch o Date. Es la ÚNICA fuente de día de semana del
  * bot: mlDataset.ts la reutiliza para su `is_weekend`.
  */
 export function getChicagoCalendar(timestampMs: number | Date): ChicagoCalendar {
-  const value = timestampMs instanceof Date ? timestampMs : new Date(timestampMs);
-  if (!Number.isFinite(value.getTime())) throw new Error("Invalid date for Chicago calendar.");
-  const parts = Object.fromEntries(
-    calendarFormatter.formatToParts(value).map((part) => [part.type, part.value])
-  );
-  const weekday = parts.weekday;
+  const ms = timestampMs instanceof Date ? timestampMs.getTime() : Number(timestampMs);
+  if (!Number.isFinite(ms)) throw new Error("Invalid date for Chicago calendar.");
+  const minuteBucket = Math.floor(ms / 60_000);
+  const cached = chicagoCalendarByMinute.get(minuteBucket);
+  if (cached) {
+    return { ...cached };
+  }
+  const value = new Date(minuteBucket * 60_000);
+  let weekday = "";
+  let year = "";
+  let month = "";
+  let day = "";
+  let hourStr = "";
+  let minuteStr = "";
+  for (const part of calendarFormatter.formatToParts(value)) {
+    switch (part.type) {
+      case "weekday":
+        weekday = part.value;
+        break;
+      case "year":
+        year = part.value;
+        break;
+      case "month":
+        month = part.value;
+        break;
+      case "day":
+        day = part.value;
+        break;
+      case "hour":
+        hourStr = part.value;
+        break;
+      case "minute":
+        minuteStr = part.value;
+        break;
+    }
+  }
   const dayOfWeek = weekdayNumbers[weekday];
   if (dayOfWeek === undefined) throw new Error(`Unsupported Chicago weekday: ${weekday}`);
-  return {
-    day_key: `${parts.year}-${parts.month}-${parts.day}`,
+  const result: ChicagoCalendar = {
+    day_key: `${year}-${month}-${day}`,
     day_of_week: dayOfWeek,
-    hour: Number(parts.hour) % 24,
-    minute: Number(parts.minute),
+    hour: Number(hourStr) % 24,
+    minute: Number(minuteStr),
     is_weekend: dayOfWeek === 0 || dayOfWeek === 6,
   };
+  if (chicagoCalendarByMinute.size >= MAX_CHICAGO_CALENDAR_CACHE_MINUTES) {
+    const oldest = chicagoCalendarByMinute.keys().next().value;
+    if (oldest !== undefined) chicagoCalendarByMinute.delete(oldest);
+  }
+  chicagoCalendarByMinute.set(minuteBucket, Object.freeze(result));
+  return { ...result };
 }
 
 /** Día de semana en Chicago (0 = domingo … 6 = sábado). */

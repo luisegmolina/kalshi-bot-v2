@@ -487,7 +487,15 @@ export class KalshiWsStream {
         }
         payload = unmasked;
       }
-      this.rxBuf = this.rxBuf.subarray(totalFrameLen);
+      const remaining = this.rxBuf.subarray(totalFrameLen);
+      if (remaining.length === 0) {
+        this.rxBuf = Buffer.alloc(0);
+      } else if (remaining.byteOffset > 65_536) {
+        // Detach small remainder from a large parent slab so GC can reclaim it immediately.
+        this.rxBuf = Buffer.from(remaining);
+      } else {
+        this.rxBuf = remaining;
+      }
 
       if (opcode === 0x08) {
         // Close frame

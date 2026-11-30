@@ -31,7 +31,8 @@ import {
   getFilteredLogs,
   getGlobalMlModel,
   getLocalDateInfo,
-  getMlDatasetRecords,
+  getMemoryDiagnostics,
+  getMlDatasetRecordsReadonly,
   getMlDatasetQualityReport,
   getMlDatasetStats,
   getOpenPositions,
@@ -72,10 +73,11 @@ import {
   type User,
 } from "./src/database.js";
 import {
+  ML_DATASET_CSV_HEADERS,
   blendLocalMlIntoConsensus,
   buildColabNotebookJson,
   extractMlFeatureVector,
-  formatMlDatasetCsv,
+  formatMlDatasetCsvRow,
   predictLocalMlProbYes,
   trainLogisticLocalMlModel,
   validateLocalMlModelArtifact,
@@ -392,14 +394,30 @@ app.use((req, res, next) => {
   next();
 });
 
+let lastHighRssWarnMs = 0;
+
 app.get("/healthz", (_req, res) => {
   const diag = getPersistenceDiagnostics();
+  const mem = getMemoryDiagnostics();
+  if (mem.rss_mb > 400 && Date.now() - lastHighRssWarnMs > 5 * 60_000) {
+    lastHighRssWarnMs = Date.now();
+    console.warn(
+      `[Memory Warning] High RSS=${mem.rss_mb}MB heapUsed=${mem.heap_used_mb}MB/${mem.heap_total_mb}MB external=${mem.external_mb}MB mlRecords=${mem.collections.ml_dataset_records}`
+    );
+  }
   res.status(200).json({
     ok: true,
     status: "healthy",
     version: getAppVersion(),
     uptime_sec: Math.round(process.uptime()),
     active_bots: botManager.runningIds().size,
+    memory_mb: {
+      rss: mem.rss_mb,
+      heap_used: mem.heap_used_mb,
+      heap_total: mem.heap_total_mb,
+      external: mem.external_mb,
+      ml_dataset_records: mem.collections.ml_dataset_records,
+    },
     storage: {
       env_configured: diag.env_configured,
       persistent_disk_mounted: diag.is_separate_mount,
@@ -536,7 +554,7 @@ function isHttps(req: Request): boolean {
 }
 
 function setSessionCookie(req: Request, res: Response, userId: number): void {
-  const https = isHttps(req);
+  const https = isHttps(req) || process.env.NODE_ENV === "production";
   res.cookie("kalshi_session", signSession(userId), {
     httpOnly: true,
     secure: https,
@@ -751,6 +769,7 @@ function buildAdminLiveSystemSnapshot(focusUserId = 1): Record<string, any> {
   const users = listUsers();
   const runningSet = botManager.runningIds();
   const persistDiag = getPersistenceDiagnostics();
+  const mem = getMemoryDiagnostics();
   return {
     app_version: getAppVersion(),
     uptime_sec: Math.round(process.uptime()),
@@ -758,6 +777,7 @@ function buildAdminLiveSystemSnapshot(focusUserId = 1): Record<string, any> {
     allow_live_trading: process.env.ALLOW_LIVE_TRADING === "1",
     users_total: users.length,
     running_bots: Array.from(runningSet),
+    memory: mem,
     gemini_health: getAiModelHealthSnapshot(),
     storage: {
       writable: persistDiag.writable,
@@ -2616,7 +2636,7 @@ app.post("/api/admin/ml/train", (req, res) => {
     rawWeight !== undefined && Number.isFinite(Number(rawWeight))
       ? Math.max(0.05, Math.min(0.5, Number(rawWeight)))
       : 0.2;
-  const records = getMlDatasetRecords();
+  const records = getMlDatasetRecordsReadonly();
   const trained = trainLogisticLocalMlModel(records, { blendWeight });
   if (!trained.ok || !trained.artifact) {
     res.status(400).json({
@@ -2710,7 +2730,6 @@ app.post("/api/admin/ml/dataset/clear", (req, res) => {
 
 app.get("/api/admin/ml/dataset.csv", (req, res) => {
   requireAdmin(req);
-  const records = getMlDatasetRecords();
   const quality = getMlDatasetQualityReport();
   if (!quality.checks.pass) {
     res.status(422).json({
@@ -2720,10 +2739,26 @@ app.get("/api/admin/ml/dataset.csv", (req, res) => {
     });
     return;
   }
-  const csv = formatMlDatasetCsv(records);
+  const records = getMlDatasetRecordsReadonly();
+  res.status(200);
   res.setHeader("Content-Type", "text/csv; charset=utf-8");
   res.setHeader("Content-Disposition", 'attachment; filename="kalshi_ml_dataset.csv"');
-  res.status(200).send(csv);
+  res.write(`${ML_DATASET_CSV_HEADERS.join(",")}\n`);
+  let chunk = "";
+  let inChunk = 0;
+  for (let i = 0; i < records.length; i++) {
+    chunk += `${formatMlDatasetCsvRow(records[i])}\n`;
+    inChunk++;
+    if (inChunk >= 250) {
+      res.write(chunk);
+      chunk = "";
+      inChunk = 0;
+    }
+  }
+  if (chunk.length > 0) {
+    res.write(chunk);
+  }
+  res.end();
 });
 
 app.get("/api/admin/ml/dataset/quality", (req, res) => {
@@ -3856,12 +3891,17 @@ async function getLiveAnalysisSnapshot(uid: number, cfg: BotConfig, b: ReturnTyp
       no_bid: snap?.no_bid ?? null,
       preview_mode: !b.running,
     };
-    if (PREVIEW_ANALYSIS_CACHE.size > 150) {
+    if (PREVIEW_ANALYSIS_CACHE.size >= 150) {
       for (const [k, v] of PREVIEW_ANALYSIS_CACHE.entries()) {
         if (now - v.ts > 30_000) PREVIEW_ANALYSIS_CACHE.delete(k);
       }
-      if (PREVIEW_ANALYSIS_CACHE.size > 150) PREVIEW_ANALYSIS_CACHE.clear();
+      while (PREVIEW_ANALYSIS_CACHE.size >= 150) {
+        const oldest = PREVIEW_ANALYSIS_CACHE.keys().next().value;
+        if (oldest === undefined) break;
+        PREVIEW_ANALYSIS_CACHE.delete(oldest);
+      }
     }
+    PREVIEW_ANALYSIS_CACHE.delete(cacheKey);
     PREVIEW_ANALYSIS_CACHE.set(cacheKey, { ts: now, data: out });
     return out;
   } catch {
@@ -7180,8 +7220,9 @@ app.get("/api/spot-tick", async (req, res) => {
   }
 });
 
-// Active SSE chart stream count per user (prevents tab leaks over 7-day sessions)
+// Active SSE chart stream count per user + active cleanup handles for graceful shutdown
 const ACTIVE_CHART_STREAMS_BY_USER = new Map<number, number>();
+const ACTIVE_CHART_STREAM_CLOSERS = new Set<() => void>();
 
 // Real-time Server-Sent Events stream (250ms BRTI WebSocket + Kalshi quote & prediction parity)
 app.get("/api/stream/chart", (req, res) => {
@@ -7273,6 +7314,7 @@ app.get("/api/stream/chart", (req, res) => {
   const cleanup = () => {
     if (closed) return;
     closed = true;
+    ACTIVE_CHART_STREAM_CLOSERS.delete(cleanup);
     clearInterval(tickTimer);
     unsubWs();
     const cur = ACTIVE_CHART_STREAMS_BY_USER.get(uid) || 1;
@@ -7282,6 +7324,7 @@ app.get("/api/stream/chart", (req, res) => {
       res.end();
     } catch {}
   };
+  ACTIVE_CHART_STREAM_CLOSERS.add(cleanup);
 
   req.on("close", cleanup);
   req.on("error", cleanup);
@@ -8131,8 +8174,14 @@ async function gracefulShutdown(signal: string, exitCode = 0, emergency = false)
   if (isShuttingDown) return;
   isShuttingDown = true;
   console.log(`[Server] Received ${signal}, stopping bots and flushing state...`);
+  for (const closeStream of Array.from(ACTIVE_CHART_STREAM_CLOSERS)) {
+    try {
+      closeStream();
+    } catch {}
+  }
   brtiStream.stop();
   botManager.stopSupervisor();
+  botManager.stopAllShadowBots(`Servidor reiniciando (${signal}).`);
   if (emergency) {
     try {
       await botManager.killAllBots(`🚨 Apagado de emergencia por ${signal}.`);
@@ -8150,7 +8199,7 @@ async function gracefulShutdown(signal: string, exitCode = 0, emergency = false)
   try {
     await botManager.waitForInFlightOrders(2500);
   } catch {}
-  flushDbToDisk();
+  flushDbToDisk({ includeMlDataset: true });
   if (server) {
     server.close(() => {
       process.exit(exitCode);
@@ -8159,7 +8208,7 @@ async function gracefulShutdown(signal: string, exitCode = 0, emergency = false)
     process.exit(exitCode);
   }
   setTimeout(() => {
-    flushDbToDisk();
+    flushDbToDisk({ includeMlDataset: true });
     process.exit(exitCode);
   }, 4000).unref();
 }
@@ -8169,7 +8218,7 @@ function handleFatalProcessError(kind: string, error: unknown): void {
   void gracefulShutdown(kind, 1, false).catch((shutdownError) => {
     console.error("[Server Fatal] Graceful shutdown failed:", shutdownError);
     try {
-      flushDbToDisk();
+      flushDbToDisk({ includeMlDataset: true });
     } finally {
       process.exit(1);
     }

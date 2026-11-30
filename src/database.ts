@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
+import { StringDecoder } from "string_decoder";
 import { buildAnalyticsSummary } from "./analytics.js";
 import { DEFAULT_ENABLED_15M_SERIES, normalizeEnabledSeries } from "./kalshiSeries.js";
 import { getOrCreateVapidKeys, sendWebPushMessage } from "./webPush.js";
@@ -424,6 +425,88 @@ let lastPersistedAt: string | null = null;
 let customPersistPathOverride: string | null = null;
 let mlHourlyQualityCounts: Map<string, { total: number; invalid: number }> | null = null;
 
+// Hydrated (decrypted) BotConfig cache per userId so hot paths (250ms SSE stream, 2.2s /api/live poll)
+// avoid running 3x AES-256-GCM decrypts on every tick. Invalidated on every configsMap mutation.
+const hydratedConfigCache = new Map<number, BotConfig>();
+
+// O(1) ML round index + versioned quality report cache (eliminates 2x O(25k) array scans per snapshot insert)
+interface MlRoundIndexEntry {
+  earlyIdx: number;
+  midIdx: number;
+  lastLateIdx: number;
+  maxSeq: number;
+}
+let mlDatasetVersion = 0;
+let mlRoundIndex: Map<string, MlRoundIndexEntry> | null = null;
+let mlQualityReportCache: { version: number; cachedAtMs: number; report: MlQualityReport } | null = null;
+const ML_QUALITY_REPORT_CACHE_TTL_MS = 5_000;
+
+function markMlDatasetMutated(invalidateIndex = false): void {
+  mlDatasetVersion++;
+  mlQualityReportCache = null;
+  if (invalidateIndex) mlRoundIndex = null;
+}
+
+function ensureMlRoundIndex(): Map<string, MlRoundIndexEntry> {
+  if (mlRoundIndex) return mlRoundIndex;
+  mlRoundIndex = new Map();
+  for (let i = 0; i < mlDatasetList.length; i++) {
+    const r = mlDatasetList[i];
+    const rid = r.round_id || r.ticker;
+    let entry = mlRoundIndex.get(rid);
+    if (!entry) {
+      entry = { earlyIdx: -1, midIdx: -1, lastLateIdx: -1, maxSeq: 0 };
+      mlRoundIndex.set(rid, entry);
+    }
+    if (r.phase_bucket === "early" && entry.earlyIdx === -1) entry.earlyIdx = i;
+    else if (r.phase_bucket === "mid" && entry.midIdx === -1) entry.midIdx = i;
+    else if (r.phase_bucket === "late") entry.lastLateIdx = i;
+    const seq = Number(r.round_sequence || 0);
+    if (seq > entry.maxSeq) entry.maxSeq = seq;
+  }
+  return mlRoundIndex;
+}
+
+export function getMemoryDiagnostics(): {
+  rss_mb: number;
+  heap_used_mb: number;
+  heap_total_mb: number;
+  external_mb: number;
+  array_buffers_mb: number;
+  collections: {
+    users: number;
+    configs_cached: number;
+    trades: number;
+    positions: number;
+    logs: number;
+    audit_logs: number;
+    telemetry_events: number;
+    ml_dataset_records: number;
+    ml_round_index_entries: number;
+  };
+} {
+  const m = process.memoryUsage();
+  const toMb = (b: number) => Number((b / (1024 * 1024)).toFixed(1));
+  return {
+    rss_mb: toMb(m.rss),
+    heap_used_mb: toMb(m.heapUsed),
+    heap_total_mb: toMb(m.heapTotal),
+    external_mb: toMb(m.external),
+    array_buffers_mb: toMb(m.arrayBuffers),
+    collections: {
+      users: usersMap.size,
+      configs_cached: hydratedConfigCache.size,
+      trades: tradesList.length,
+      positions: positionsMap.size,
+      logs: logsList.length,
+      audit_logs: auditLogsList.length,
+      telemetry_events: telemetryList.length,
+      ml_dataset_records: mlDatasetList.length,
+      ml_round_index_entries: mlRoundIndex ? mlRoundIndex.size : 0,
+    },
+  };
+}
+
 function getMlSnapshotHourKey(record: MlDatasetRecord): string {
   const calendar = getMlChicagoCalendar(Date.parse(record.captured_at));
   return `${calendar.day_key}T${String(calendar.hour).padStart(2, "0")}:00`;
@@ -476,11 +559,13 @@ export function setPersistPathForTest(filePath: string | null): void {
   lastPersistError = null;
   lastPersistedAt = null;
   cachedDiskMasterKey = undefined;
+  hydratedConfigCache.clear();
 }
 
 export function resetInMemoryDbForTest(): void {
   usersMap.clear();
   configsMap.clear();
+  hydratedConfigCache.clear();
   tradesList.length = 0;
   positionsMap.clear();
   logsList.length = 0;
@@ -490,6 +575,9 @@ export function resetInMemoryDbForTest(): void {
   telemetryList.length = 0;
   mlDatasetList.length = 0;
   mlHourlyQualityCounts = null;
+  mlRoundIndex = null;
+  mlQualityReportCache = null;
+  mlDatasetVersion = 0;
   mlInvalidPriceErrorLoggedByHour.clear();
   globalMlModel = null;
   geminiQuotaState = { ...DEFAULT_GEMINI_QUOTA_STATE };
@@ -529,10 +617,10 @@ let persistGeneration = 0;
 
 function buildDbSnapshotJson(): string {
   // NOTE: the ML dataset is NOT embedded here on purpose. It lives in its own
-  // file (kalshi-ml-dataset.json, see flushMlDatasetToDisk) so the hot persist
-  // path stays ~2-3 MB instead of ~28 MB. loadDbFromDisk() still reads it
-  // from the main snapshot when the separate file does not exist yet
-  // (migration boot after this change ships).
+  // streaming NDJSON file (kalshi-ml-dataset.ndjson, see flushMlDatasetToDisk)
+  // so the hot persist path stays ~2-3 MB instead of ~40 MB. loadDbFromDisk()
+  // still reads legacy kalshi-ml-dataset.json or embedded snap.mlDataset on
+  // migration boot.
   return JSON.stringify({
     version: 1,
     nextUserId,
@@ -581,7 +669,7 @@ function writeAtomicSyncWithFsync(filePath: string, content: string): void {
   fs.renameSync(tmpPath, filePath);
 }
 
-export function flushDbToDisk(): boolean {
+export function flushDbToDisk(options?: { includeMlDataset?: boolean }): boolean {
   if (persistTimer) {
     clearTimeout(persistTimer);
     persistTimer = null;
@@ -596,9 +684,12 @@ export function flushDbToDisk(): boolean {
   persistGeneration++;
   try {
     writeAtomicSyncWithFsync(filePath, buildDbSnapshotJson());
-    // A full synchronous flush is also a dataset flush (shutdown, credential
-    // writes): the dataset file is the only durable copy of the ML dataset.
-    flushMlDatasetToDisk();
+    // Skip synchronous ML dataset flush during routine config/credential writes
+    // so the Node event loop never stalls on a large dataset write; gracefulShutdown
+    // passes { includeMlDataset: true } to guarantee durability on process exit.
+    if (options?.includeMlDataset === true) {
+      flushMlDatasetToDisk();
+    }
     lastPersistError = null;
     lastPersistedAt = new Date().toISOString();
     return true;
@@ -623,15 +714,13 @@ async function flushDbToDiskAsync(): Promise<void> {
       persistPending = false;
       const dir = path.dirname(filePath);
       await fs.promises.mkdir(dir, { recursive: true });
-      if (fs.existsSync(filePath)) {
-        try {
-          const stat = await fs.promises.stat(filePath);
-          if (stat.size > 2) {
-            await fs.promises.copyFile(filePath, getBackupFilePath(filePath));
-          }
-        } catch {
-          // Best-effort backup copy
+      try {
+        const stat = await fs.promises.stat(filePath);
+        if (stat.size > 2) {
+          await fs.promises.copyFile(filePath, getBackupFilePath(filePath));
         }
+      } catch {
+        // File does not exist yet or best-effort backup copy failed
       }
       const tmpPath = `${filePath}.${process.pid}.async.tmp`;
       const fh = await fs.promises.open(tmpPath, "w", 0o600);
@@ -661,13 +750,15 @@ async function flushDbToDiskAsync(): Promise<void> {
   }
 }
 
-// ================= ML DATASET: SEPARATE PERSIST FILE =================
-// The ML dataset (~24 MB JSON at 15k records) used to be embedded in the main
-// state snapshot, so every snapshot insert or telemetry event paid a full
-// ~28 MB JSON.stringify. It now lives in its own file next to the state file
-// and is flushed on its own 5-minute timer (or synchronously on a full flush
-// / shutdown / explicit clear), keeping the hot persist path at ~2-3 MB.
-const ML_DATASET_FILE_NAME = "kalshi-ml-dataset.json";
+// ================= ML DATASET: STREAMING NDJSON PERSIST FILE =================
+// Stores the ML dataset as chunked newline-delimited JSON (kalshi-ml-dataset.ndjson)
+// so periodic 5-minute flushes and shutdown writes never allocate a monolithic
+// ~40 MB JSON.stringify string in the V8 heap (<1 MB peak write buffer).
+// Backward-compatible loader migrates transparently from legacy kalshi-ml-dataset.json
+// or embedded kalshi-state.json snapshots on first boot.
+const ML_DATASET_FILE_NAME = "kalshi-ml-dataset.ndjson";
+const ML_DATASET_LEGACY_FILE_NAME = "kalshi-ml-dataset.json";
+const ML_NDJSON_WRITE_CHUNK_RECORDS = 250;
 const ML_DATASET_PERSIST_DEBOUNCE_MS = 5 * 60_000;
 let mlDatasetPersistTimer: NodeJS.Timeout | null = null;
 let mlDatasetPersistInFlight = false;
@@ -680,12 +771,10 @@ export function getMlDatasetFilePath(): string | null {
   return path.join(path.dirname(mainPath), ML_DATASET_FILE_NAME);
 }
 
-function buildMlDatasetSnapshotJson(): string {
-  return JSON.stringify({
-    version: 1,
-    nextMlSnapshotId,
-    mlDataset: mlDatasetList.slice(-ML_MAX_DATASET_RECORDS),
-  });
+function getLegacyMlDatasetFilePath(): string | null {
+  const mainPath = getPersistFilePath();
+  if (!mainPath) return null;
+  return path.join(path.dirname(mainPath), ML_DATASET_LEGACY_FILE_NAME);
 }
 
 export function flushMlDatasetToDisk(): boolean {
@@ -697,10 +786,49 @@ export function flushMlDatasetToDisk(): boolean {
   const filePath = getMlDatasetFilePath();
   if (!filePath) return false;
   mlDatasetPersistGeneration++;
+  const tmpPath = `${filePath}.${process.pid}.tmp`;
   try {
-    writeAtomicSyncWithFsync(filePath, buildMlDatasetSnapshotJson());
+    const dir = path.dirname(filePath);
+    fs.mkdirSync(dir, { recursive: true });
+    if (fs.existsSync(filePath)) {
+      try {
+        const stat = fs.statSync(filePath);
+        if (stat.size > 2) {
+          fs.copyFileSync(filePath, getBackupFilePath(filePath));
+        }
+      } catch {
+        // Best-effort backup copy
+      }
+    }
+    const startIdx = Math.max(0, mlDatasetList.length - ML_MAX_DATASET_RECORDS);
+    const fd = fs.openSync(tmpPath, "w", 0o600);
+    try {
+      const metaLine = `${JSON.stringify({ __meta: true, version: 2, nextMlSnapshotId })}\n`;
+      fs.writeSync(fd, metaLine, null, "utf8");
+      let chunk = "";
+      let countInChunk = 0;
+      for (let i = startIdx; i < mlDatasetList.length; i++) {
+        chunk += `${JSON.stringify(mlDatasetList[i])}\n`;
+        countInChunk++;
+        if (countInChunk >= ML_NDJSON_WRITE_CHUNK_RECORDS) {
+          fs.writeSync(fd, chunk, null, "utf8");
+          chunk = "";
+          countInChunk = 0;
+        }
+      }
+      if (chunk.length > 0) {
+        fs.writeSync(fd, chunk, null, "utf8");
+      }
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmpPath, filePath);
     return true;
   } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {}
     console.warn("[ML Dataset Persist Warning]", err instanceof Error ? err.message : String(err));
     return false;
   }
@@ -720,33 +848,60 @@ async function flushMlDatasetToDiskAsync(): Promise<void> {
       mlDatasetPersistPending = false;
       const dir = path.dirname(filePath);
       await fs.promises.mkdir(dir, { recursive: true });
-      if (fs.existsSync(filePath)) {
-        try {
-          const stat = await fs.promises.stat(filePath);
-          if (stat.size > 2) {
-            await fs.promises.copyFile(filePath, getBackupFilePath(filePath));
-          }
-        } catch {
-          // Best-effort backup copy
+      try {
+        const stat = await fs.promises.stat(filePath);
+        if (stat.size > 2) {
+          await fs.promises.copyFile(filePath, getBackupFilePath(filePath));
         }
+      } catch {
+        // File does not exist yet or best-effort backup copy failed
       }
       // NOTE: the tmp suffix intentionally does NOT end in ".async.tmp", so the
       // persistence race test (which monkey-patches fsPromises.open for that
       // suffix) never intercepts dataset writes.
       const tmpPath = `${filePath}.${process.pid}.ml-async.tmp`;
       const fh = await fs.promises.open(tmpPath, "w", 0o600);
+      let renamed = false;
       try {
         const generation = mlDatasetPersistGeneration;
-        const snapshot = buildMlDatasetSnapshotJson();
-        await fh.writeFile(snapshot, "utf8");
+        const records = mlDatasetList.slice(-ML_MAX_DATASET_RECORDS);
+        const metaLine = `${JSON.stringify({ __meta: true, version: 2, nextMlSnapshotId })}\n`;
+        await fh.write(metaLine, undefined, "utf8");
+        let chunk = "";
+        let countInChunk = 0;
+        let aborted = false;
+        for (let i = 0; i < records.length; i++) {
+          chunk += `${JSON.stringify(records[i])}\n`;
+          countInChunk++;
+          if (countInChunk >= ML_NDJSON_WRITE_CHUNK_RECORDS) {
+            await fh.write(chunk, undefined, "utf8");
+            chunk = "";
+            countInChunk = 0;
+            if (generation !== mlDatasetPersistGeneration) {
+              mlDatasetPersistPending = true;
+              aborted = true;
+              break;
+            }
+          }
+        }
+        if (aborted) continue;
+        if (chunk.length > 0) {
+          await fh.write(chunk, undefined, "utf8");
+        }
         await fh.sync();
         if (generation !== mlDatasetPersistGeneration) {
           mlDatasetPersistPending = true;
           continue;
         }
         fs.renameSync(tmpPath, filePath);
+        renamed = true;
       } finally {
         await fh.close();
+        if (!renamed) {
+          try {
+            await fs.promises.unlink(tmpPath);
+          } catch {}
+        }
       }
     } while (mlDatasetPersistPending);
   } catch (err) {
@@ -769,7 +924,91 @@ export function scheduleMlDatasetPersist(): void {
   }
 }
 
-function tryReadMlDatasetFile(candidatePath: string): { ok: boolean; snap?: any; exists: boolean } {
+function tryReadMlDatasetNdjsonFile(
+  candidatePath: string
+): { ok: boolean; records?: MlDatasetRecord[]; nextMlSnapshotId?: number; exists: boolean; truncatedLines?: number } {
+  if (!fs.existsSync(candidatePath)) return { ok: false, exists: false };
+  const READ_BUF_SIZE = 256 * 1024;
+  const buf = Buffer.allocUnsafe(READ_BUF_SIZE);
+  const decoder = new StringDecoder("utf8");
+  const records: MlDatasetRecord[] = [];
+  let parsedMeta = false;
+  let metaNextId = 1;
+  let truncatedLines = 0;
+  let leftover = "";
+  let totalNonEmptyLines = 0;
+
+  const processLine = (rawLine: string, isFinalLine: boolean): void => {
+    const trimmed = rawLine.trim();
+    if (!trimmed) return;
+    totalNonEmptyLines++;
+    try {
+      const obj = JSON.parse(trimmed);
+      if (!obj || typeof obj !== "object") {
+        truncatedLines++;
+        return;
+      }
+      if ((obj as any).__meta === true) {
+        parsedMeta = true;
+        metaNextId = Math.max(metaNextId, Number((obj as any).nextMlSnapshotId || 1));
+        return;
+      }
+      if (typeof (obj as any).ticker === "string") {
+        records.push(obj as MlDatasetRecord);
+        if (records.length > ML_MAX_DATASET_RECORDS * 1.15) {
+          records.splice(0, records.length - ML_MAX_DATASET_RECORDS);
+        }
+      } else {
+        truncatedLines++;
+      }
+    } catch {
+      truncatedLines++;
+      if (!isFinalLine) {
+        // Non-final malformed line still counted so totally corrupt files fall back to .bak
+      }
+    }
+  };
+
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(candidatePath, "r");
+    let bytesRead = 0;
+    while ((bytesRead = fs.readSync(fd, buf, 0, READ_BUF_SIZE, null)) > 0) {
+      const text = leftover + decoder.write(buf.subarray(0, bytesRead));
+      let lineStart = 0;
+      let nlIdx = text.indexOf("\n", lineStart);
+      while (nlIdx !== -1) {
+        processLine(text.slice(lineStart, nlIdx), false);
+        lineStart = nlIdx + 1;
+        nlIdx = text.indexOf("\n", lineStart);
+      }
+      leftover = text.slice(lineStart);
+    }
+    const tail = leftover + decoder.end();
+    if (tail.trim()) {
+      processLine(tail, true);
+    }
+  } catch {
+    return { ok: false, exists: true };
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {}
+    }
+  }
+
+  if (totalNonEmptyLines === 0) return { ok: false, exists: true };
+  // Valid if we parsed the meta header (even for an intentionally empty 0-record dataset)
+  // OR we recovered at least one valid record (tolerating a truncated final line).
+  if (!parsedMeta && records.length === 0) {
+    return { ok: false, exists: true, truncatedLines };
+  }
+  const capped = records.length > ML_MAX_DATASET_RECORDS ? records.slice(-ML_MAX_DATASET_RECORDS) : records;
+  return { ok: true, exists: true, records: capped, nextMlSnapshotId: metaNextId, truncatedLines };
+}
+
+function tryReadMlDatasetLegacyJsonFile(candidatePath: string): { ok: boolean; snap?: any; exists: boolean } {
   if (!fs.existsSync(candidatePath)) return { ok: false, exists: false };
   try {
     const raw = fs.readFileSync(candidatePath, "utf8");
@@ -784,34 +1023,59 @@ function tryReadMlDatasetFile(candidatePath: string): { ok: boolean; snap?: any;
   }
 }
 
+function applyLoadedMlDataset(records: MlDatasetRecord[], loadedNextId: number): void {
+  mlDatasetList.length = 0;
+  mlDatasetList.push(...records.slice(-ML_MAX_DATASET_RECORDS));
+  mlHourlyQualityCounts = null;
+  markMlDatasetMutated(true);
+  const maxId = mlDatasetList.length ? Number(mlDatasetList[mlDatasetList.length - 1].id) || 0 : 0;
+  nextMlSnapshotId = Math.max(nextMlSnapshotId, Number(loadedNextId || 1), maxId + 1);
+}
+
 function loadMlDatasetFromDisk(): void {
-  const filePath = getMlDatasetFilePath();
-  if (!filePath) return;
-  const primary = tryReadMlDatasetFile(filePath);
-  let snap = primary.ok ? primary.snap : undefined;
-  let fromBackup = false;
-  if (!snap) {
-    const backup = tryReadMlDatasetFile(getBackupFilePath(filePath));
-    if (backup.ok) {
-      snap = backup.snap;
-      fromBackup = true;
-    }
-  }
-  if (snap) {
-    mlDatasetList.length = 0;
-    mlDatasetList.push(...snap.mlDataset.slice(-ML_MAX_DATASET_RECORDS));
-    mlHourlyQualityCounts = null;
-    const maxId = mlDatasetList.length ? Number(mlDatasetList[mlDatasetList.length - 1].id) || 0 : 0;
-    nextMlSnapshotId = Math.max(nextMlSnapshotId, Number(snap.nextMlSnapshotId || 1), maxId + 1);
-    if (fromBackup) {
-      console.warn(`[ML Dataset Load Recovery] Recovered ML dataset from backup ${getBackupFilePath(filePath)}`);
+  const ndjsonPath = getMlDatasetFilePath();
+  if (!ndjsonPath) return;
+
+  // 1. Primary streaming NDJSON file
+  const primaryNdjson = tryReadMlDatasetNdjsonFile(ndjsonPath);
+  if (primaryNdjson.ok && primaryNdjson.records) {
+    applyLoadedMlDataset(primaryNdjson.records, primaryNdjson.nextMlSnapshotId || 1);
+    if (primaryNdjson.truncatedLines && primaryNdjson.truncatedLines > 0) {
+      console.warn(
+        `[ML Dataset Load] Ignored ${primaryNdjson.truncatedLines} truncated/malformed NDJSON line(s) in ${ndjsonPath}; loaded ${mlDatasetList.length} records.`
+      );
     }
     return;
   }
-  if (primary.exists) {
-    // Corrupt separate file: keep whatever the main snapshot provided
-    // (backward-compat dataset from the migration boot, or empty) and let the
-    // next dataset flush overwrite it. Never block main persistence for this.
+
+  // 2. Backup streaming NDJSON file
+  const ndjsonBackupPath = getBackupFilePath(ndjsonPath);
+  const backupNdjson = tryReadMlDatasetNdjsonFile(ndjsonBackupPath);
+  if (backupNdjson.ok && backupNdjson.records) {
+    applyLoadedMlDataset(backupNdjson.records, backupNdjson.nextMlSnapshotId || 1);
+    console.warn(`[ML Dataset Load Recovery] Recovered ML dataset from NDJSON backup ${ndjsonBackupPath}`);
+    return;
+  }
+
+  // 3. Legacy monolithic JSON file (seamless migration from kalshi-ml-dataset.json)
+  const legacyPath = getLegacyMlDatasetFilePath();
+  if (legacyPath) {
+    const legacyPrimary = tryReadMlDatasetLegacyJsonFile(legacyPath);
+    if (legacyPrimary.ok && legacyPrimary.snap) {
+      applyLoadedMlDataset(legacyPrimary.snap.mlDataset, legacyPrimary.snap.nextMlSnapshotId || 1);
+      console.log(`[ML Dataset Migration] Loaded ${mlDatasetList.length} records from legacy ${legacyPath}; next flush will persist as streaming NDJSON.`);
+      return;
+    }
+    const legacyBackupPath = getBackupFilePath(legacyPath);
+    const legacyBackup = tryReadMlDatasetLegacyJsonFile(legacyBackupPath);
+    if (legacyBackup.ok && legacyBackup.snap) {
+      applyLoadedMlDataset(legacyBackup.snap.mlDataset, legacyBackup.snap.nextMlSnapshotId || 1);
+      console.warn(`[ML Dataset Load Recovery] Recovered ML dataset from legacy backup ${legacyBackupPath}`);
+      return;
+    }
+  }
+
+  if (primaryNdjson.exists) {
     console.warn("[ML Dataset Load] Dataset file unreadable; keeping dataset from main snapshot (may be empty).");
   }
   // No separate file yet: keep the dataset applyParsedSnapshot loaded from
@@ -880,6 +1144,7 @@ function applyParsedSnapshot(snap: any): void {
   }
   if (Array.isArray(snap.configs)) {
     configsMap.clear();
+    hydratedConfigCache.clear();
     for (const c of snap.configs) {
       if (c && Number.isFinite(Number(c.user_id))) configsMap.set(Number(c.user_id), c);
     }
@@ -922,6 +1187,7 @@ function applyParsedSnapshot(snap: any): void {
     mlDatasetList.length = 0;
     mlDatasetList.push(...snap.mlDataset.slice(-ML_MAX_DATASET_RECORDS));
     mlHourlyQualityCounts = null;
+    markMlDatasetMutated(true);
   }
   if (snap.globalMlModel && typeof snap.globalMlModel === "object") {
     const validated = validateLocalMlModelArtifact(snap.globalMlModel);
@@ -1319,6 +1585,7 @@ export function initDb(): void {
       mutated = true;
     }
   }
+  hydratedConfigCache.clear();
   if (!persistBlockedByCorruption && (!loadInfo.fileExisted || loadInfo.recoveredFromBackup || mutated)) {
     flushDbToDisk();
   }
@@ -1363,6 +1630,7 @@ export function createUser(
   usersMap.set(uid, user);
   if (!configsMap.has(uid)) {
     configsMap.set(uid, { user_id: uid, ...DEFAULT_CONFIG });
+    hydratedConfigCache.delete(uid);
   }
   schedulePersist(true, true);
   return { ...user };
@@ -1547,6 +1815,13 @@ function hydrateStoredDualCredentialSlots(cfg: BotConfig): BotConfig {
 
 export function getConfig(userId = 1): BotConfig {
   const uid = Number(userId);
+  const cached = hydratedConfigCache.get(uid);
+  if (cached) {
+    return {
+      ...cached,
+      enabled_series: [...cached.enabled_series],
+    };
+  }
   let stored = configsMap.get(uid);
   if (!stored) {
     stored = { user_id: uid, ...DEFAULT_CONFIG };
@@ -1573,7 +1848,7 @@ export function getConfig(userId = 1): BotConfig {
   const activePem = activeMode === "live" ? livePem : demoPem;
   const primarySeries = String(normalized.series_ticker || DEFAULT_CONFIG.series_ticker || "KXBTC15M").toUpperCase();
 
-  return {
+  const hydrated: BotConfig = {
     ...DEFAULT_CONFIG,
     ...normalized,
     user_id: uid,
@@ -1586,6 +1861,11 @@ export function getConfig(userId = 1): BotConfig {
     api_key_id: activeKeyId,
     private_key_pem: activePem,
     telegram_bot_token: tgTokenPlain,
+  };
+  hydratedConfigCache.set(uid, hydrated);
+  return {
+    ...hydrated,
+    enabled_series: [...hydrated.enabled_series],
   };
 }
 
@@ -1800,6 +2080,7 @@ export function saveConfig(
     return;
   }
   configsMap.set(uid, next);
+  hydratedConfigCache.delete(uid);
   persistScheduleCount++;
   schedulePersist(true, true);
 }
@@ -3240,6 +3521,7 @@ export function deleteUserCompletely(userId: number): boolean {
     if (customPresetsList[i].user_id === uid) customPresetsList.splice(i, 1);
   }
   configsMap.delete(uid);
+  hydratedConfigCache.delete(uid);
   usersMap.delete(uid);
   schedulePersist(true, true);
   return true;
@@ -3524,25 +3806,16 @@ export function recordMlDatasetSnapshot(input: {
     quote_source: input.quote_source ?? null,
   });
 
-  let existing: MlDatasetRecord | undefined;
+  const roundIndex = ensureMlRoundIndex();
+  const roundEntry = roundIndex.get(roundId);
   let existingIndex = -1;
-  if (input.phase_bucket === "late") {
-    // Search from the end without copying the whole list: late snapshots for
-    // the same round are always the most recent ones.
-    for (let i = mlDatasetList.length - 1; i >= 0; i--) {
-      const r = mlDatasetList[i];
-      if ((r.round_id || r.ticker) === roundId && r.phase_bucket === "late") {
-        existing = r;
-        existingIndex = i;
-        break;
-      }
-    }
-  } else {
-    existingIndex = mlDatasetList.findIndex(
-      (r) => (r.round_id || r.ticker) === roundId && r.phase_bucket === input.phase_bucket
-    );
-    existing = existingIndex >= 0 ? mlDatasetList[existingIndex] : undefined;
+  if (roundEntry) {
+    if (input.phase_bucket === "late") existingIndex = roundEntry.lastLateIdx;
+    else if (input.phase_bucket === "early") existingIndex = roundEntry.earlyIdx;
+    else existingIndex = roundEntry.midIdx;
   }
+  const existing =
+    existingIndex >= 0 && existingIndex < mlDatasetList.length ? mlDatasetList[existingIndex] : undefined;
 
   let upgradeExistingInvalid = false;
   if (existing) {
@@ -3582,7 +3855,7 @@ export function recordMlDatasetSnapshot(input: {
   const roundSequence =
     upgradeExistingInvalid && existing?.round_sequence
       ? existing.round_sequence
-      : mlDatasetList.reduce((max, r) => ((r.round_id || r.ticker) === roundId ? Math.max(max, r.round_sequence || 0) : max), 0) + 1;
+      : (roundEntry?.maxSeq || 0) + 1;
   const record: MlDatasetRecord = {
     id: upgradeExistingInvalid && existing ? existing.id : nextMlSnapshotId++,
     ticker: tk,
@@ -3651,11 +3924,26 @@ export function recordMlDatasetSnapshot(input: {
     updateMlHourlyQualityCount(existing, -1);
     mlDatasetList[existingIndex] = record;
     updateMlHourlyQualityCount(record, 1);
+    markMlDatasetMutated(false);
   } else {
+    const newIndex = mlDatasetList.length;
     mlDatasetList.push(record);
     if (mlDatasetList.length > ML_MAX_DATASET_RECORDS) {
       const removed = mlDatasetList.splice(0, mlDatasetList.length - ML_MAX_DATASET_RECORDS);
       for (const oldRecord of removed) updateMlHourlyQualityCount(oldRecord, -1);
+      // Indices shifted after splice; rebuild round index lazily on next lookup.
+      markMlDatasetMutated(true);
+    } else {
+      let entry = roundEntry;
+      if (!entry) {
+        entry = { earlyIdx: -1, midIdx: -1, lastLateIdx: -1, maxSeq: 0 };
+        roundIndex.set(roundId, entry);
+      }
+      if (input.phase_bucket === "early" && entry.earlyIdx === -1) entry.earlyIdx = newIndex;
+      else if (input.phase_bucket === "mid" && entry.midIdx === -1) entry.midIdx = newIndex;
+      else if (input.phase_bucket === "late") entry.lastLateIdx = newIndex;
+      if (roundSequence > entry.maxSeq) entry.maxSeq = roundSequence;
+      markMlDatasetMutated(false);
     }
     updateMlHourlyQualityCount(record, 1);
   }
@@ -3705,6 +3993,7 @@ export function updateMlDatasetDecision(
     latest.decision_evaluation.blocking_filter_category =
       classifyMlBlockingFilter(blockingFilter, latest.decision_evaluation.ml_filter_blocked);
   }
+  markMlDatasetMutated(false);
   scheduleMlDatasetPersist();
   return true;
 }
@@ -3774,6 +4063,7 @@ export function recordMlExecutionEvent(input: {
     if (!record.linked_trade_ids.includes(input.trade_id)) record.linked_trade_ids.push(input.trade_id);
     record.linked_trade_ids = record.linked_trade_ids.slice(-20);
   }
+  markMlDatasetMutated(false);
   scheduleMlDatasetPersist();
   return record.id;
 }
@@ -3818,6 +4108,7 @@ export function resolveMlDatasetOutcome(
     }
   }
   if (updated > 0) {
+    markMlDatasetMutated(false);
     scheduleMlDatasetPersist();
   }
   return updated;
@@ -3904,8 +4195,16 @@ export function repairMlDatasetRoundStarts(): {
   remaining_missing: number;
 } {
   const result = repairMlRoundStartsInRecords(mlDatasetList);
-  if (result.examined > 0) scheduleMlDatasetPersist();
+  if (result.examined > 0) {
+    markMlDatasetMutated(false);
+    scheduleMlDatasetPersist();
+  }
   return result;
+}
+
+/** Zero-clone read-only view for streaming CSV exports and in-process ML training. */
+export function getMlDatasetRecordsReadonly(): readonly MlDatasetRecord[] {
+  return mlDatasetList;
 }
 
 export function getMlDatasetRecords(limit?: number): MlDatasetRecord[] {
@@ -3923,8 +4222,21 @@ export function getMlDatasetRecords(limit?: number): MlDatasetRecord[] {
   }));
 }
 
-export function getMlDatasetQualityReport(nowMs = Date.now()): MlQualityReport {
-  return buildMlQualityReport(mlDatasetList, nowMs);
+export function getMlDatasetQualityReport(nowMs?: number): MlQualityReport {
+  if (nowMs !== undefined) {
+    return buildMlQualityReport(mlDatasetList, nowMs);
+  }
+  const now = Date.now();
+  if (
+    mlQualityReportCache &&
+    mlQualityReportCache.version === mlDatasetVersion &&
+    now - mlQualityReportCache.cachedAtMs < ML_QUALITY_REPORT_CACHE_TTL_MS
+  ) {
+    return mlQualityReportCache.report;
+  }
+  const report = buildMlQualityReport(mlDatasetList, now);
+  mlQualityReportCache = { version: mlDatasetVersion, cachedAtMs: now, report };
+  return report;
 }
 
 export function getMlDatasetStats(): MlDatasetStats {
@@ -3971,6 +4283,7 @@ export function clearMlDataset(): number {
   const removed = mlDatasetList.length;
   mlDatasetList.length = 0;
   mlHourlyQualityCounts = null;
+  markMlDatasetMutated(true);
   mlInvalidPriceErrorLoggedByHour.clear();
   // Flush the (now empty) dataset file immediately: otherwise a restart
   // would resurrect the old dataset from the separate file.
