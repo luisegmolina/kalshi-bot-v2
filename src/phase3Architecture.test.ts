@@ -58,7 +58,9 @@ test("createGzipCompressionMiddleware compresses large JSON/HTML with Vary heade
   testApp.use(createGzipCompressionMiddleware({ thresholdBytes: 1024, level: 5 }));
 
   const largePayload = { ok: true, items: Array.from({ length: 120 }, (_, i) => ({ id: i, text: "kalshi-quant-pro-payload" })) };
+  const largeHtml = `<!doctype html><html><body>${"<p>Kalshi Quant Pro</p>".repeat(120)}</body></html>`;
   testApp.get("/large", (_req, res) => res.json(largePayload));
+  testApp.get("/html", (_req, res) => res.status(200).send(largeHtml));
   testApp.get("/small", (_req, res) => res.json({ ok: true }));
   testApp.get("/sse", (_req, res) => {
     res.setHeader("Content-Type", "text/event-stream");
@@ -74,10 +76,18 @@ test("createGzipCompressionMiddleware compresses large JSON/HTML with Vary heade
     const gz = await httpRequestRaw(srv, "/large", { "Accept-Encoding": "gzip, deflate" });
     assert.equal(gz.status, 200);
     assert.equal(gz.headers["content-encoding"], "gzip");
+    assert.ok(String(gz.headers["content-type"] || "").includes("application/json"));
     assert.ok(String(gz.headers["vary"] || "").toLowerCase().includes("accept-encoding"));
     const inflated = JSON.parse(zlib.gunzipSync(gz.body).toString("utf8"));
     assert.equal(inflated.items.length, 120);
     assert.ok(gz.body.length < JSON.stringify(largePayload).length * 0.4, "gzip should reduce large JSON by >60%");
+
+    // 1b. Large HTML + Accept-Encoding: gzip -> compressed AND preserves text/html (never application/octet-stream)
+    const gzHtml = await httpRequestRaw(srv, "/html", { "Accept-Encoding": "gzip" });
+    assert.equal(gzHtml.status, 200);
+    assert.equal(gzHtml.headers["content-encoding"], "gzip");
+    assert.ok(String(gzHtml.headers["content-type"] || "").startsWith("text/html"));
+    assert.equal(zlib.gunzipSync(gzHtml.body).toString("utf8"), largeHtml);
 
     // 2. Large JSON without Accept-Encoding -> uncompressed
     const raw = await httpRequestRaw(srv, "/large", { "Accept-Encoding": "identity" });

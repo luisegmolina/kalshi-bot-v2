@@ -27,8 +27,9 @@ function isCompressibleContentType(ct: string): boolean {
 
 /**
  * Lightweight zero-dependency Express gzip compression middleware for buffered
- * `res.send` / `res.json` responses. Leaves streaming routes (`res.write` / SSE)
- * untouched so real-time ticks and chunked CSV exports stream without delay.
+ * `res.send` / `res.json` responses. Preserves exact Content-Type (including
+ * `text/html; charset=utf-8` for string/template sends) and leaves streaming
+ * routes (`res.write` / SSE) untouched so real-time ticks stream without delay.
  */
 export function createGzipCompressionMiddleware(options: GzipCompressionOptions = {}): RequestHandler {
   const threshold = Math.max(256, Math.trunc(options.thresholdBytes ?? 2048));
@@ -52,24 +53,29 @@ export function createGzipCompressionMiddleware(options: GzipCompressionOptions 
       if (body === undefined || body === null) {
         return originalSend(body);
       }
+      const status = res.statusCode || 200;
+      if (status < 200 || status >= 300 || status === 204 || status === 205) {
+        return originalSend(body);
+      }
       if (res.getHeader("Content-Encoding")) {
         return originalSend(body);
       }
 
-      const contentType = String(res.getHeader("Content-Type") || "");
+      const existingContentType = String(res.getHeader("Content-Type") || "");
       let buf: Buffer;
-      let effectiveContentType = contentType;
+      let effectiveContentType = existingContentType;
 
       if (Buffer.isBuffer(body)) {
         buf = body;
       } else if (typeof body === "string") {
         buf = Buffer.from(body, "utf8");
-        if (!effectiveContentType) effectiveContentType = "text/html; charset=utf-8";
+        if (!effectiveContentType) {
+          effectiveContentType = "text/html; charset=utf-8";
+        }
       } else if (typeof body === "object") {
         buf = Buffer.from(JSON.stringify(body), "utf8");
         if (!effectiveContentType) {
           effectiveContentType = "application/json; charset=utf-8";
-          res.setHeader("Content-Type", effectiveContentType);
         }
       } else {
         return originalSend(body);
@@ -84,10 +90,14 @@ export function createGzipCompressionMiddleware(options: GzipCompressionOptions 
         if (compressed.length >= buf.length) {
           return originalSend(body);
         }
+        // Explicitly preserve Content-Type before sending a Buffer so Express
+        // never downgrades HTML/JSON responses to application/octet-stream.
+        if (!existingContentType && effectiveContentType) {
+          res.setHeader("Content-Type", effectiveContentType);
+        }
         res.vary("Accept-Encoding");
         res.setHeader("Content-Encoding", "gzip");
         res.removeHeader("Content-Length");
-        res.setHeader("Content-Length", String(compressed.length));
         return originalSend(compressed);
       } catch {
         return originalSend(body);

@@ -236,6 +236,14 @@ const FREE_TRIAL_DAYS = Number(process.env.FREE_TRIAL_DAYS ?? "7") || 0;
 
 initDb();
 
+// Pre-serialized immutable JSON blobs rendered in GET / dashboard (eliminates 6x JSON.stringify per page load)
+const STATIC_PRESETS_JSON = JSON.stringify(PRESETS_CFG);
+const STATIC_ACTIVE_PRESETS_JSON = JSON.stringify(ACTIVE_PRESETS_CFG);
+const STATIC_STRATEGY_SL_BOUNDS_JSON = JSON.stringify(STRATEGY_SL_BOUNDS);
+const STATIC_MARKET_PROFILES_JSON = JSON.stringify(MARKET_SPECIALIZED_PROFILES);
+const STATIC_CAPITAL_TIERS_JSON = JSON.stringify(CAPITAL_TIERS);
+const STATIC_KALSHI_15M_CATALOG_JSON = JSON.stringify(KALSHI_15M_CATALOG);
+
 if (isGeneratedFallback) {
   console.warn(`[Kalshi Quant Pro] ADMIN_PASS not set (dev/test); generated ephemeral password for "${adminUser}".`);
 } else {
@@ -7871,14 +7879,6 @@ app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
 });
 
 export { app };
-
-// Pre-serialized immutable JSON blobs rendered in GET / dashboard (eliminates 6x JSON.stringify per page load)
-const STATIC_PRESETS_JSON = JSON.stringify(PRESETS_CFG);
-const STATIC_ACTIVE_PRESETS_JSON = JSON.stringify(ACTIVE_PRESETS_CFG);
-const STATIC_STRATEGY_SL_BOUNDS_JSON = JSON.stringify(STRATEGY_SL_BOUNDS);
-const STATIC_MARKET_PROFILES_JSON = JSON.stringify(MARKET_SPECIALIZED_PROFILES);
-const STATIC_CAPITAL_TIERS_JSON = JSON.stringify(CAPITAL_TIERS);
-const STATIC_KALSHI_15M_CATALOG_JSON = JSON.stringify(KALSHI_15M_CATALOG);
 
 // Register periodic memory hygiene sweepers across server, market data, and WebSocket streams
 registerHousekeepingHook(() => {
