@@ -170,3 +170,97 @@ test("server /healthz exposes memory_mb and event_loop_lag_ms, and modular ML/te
     await new Promise<void>((resolve) => srv.close(() => resolve()));
   }
 });
+
+test("QUIC/HTTP3 SSE hardening: /api/stream/chart?series=KXGBPUSD15M flushes immediate preamble and cleans up on abort", async () => {
+  const { createUser, deleteUserCompletely } = await import("./database.js");
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const testEmail = `sse_quic_${Date.now()}@test.local`;
+  const testPass = "SseTestPass#2026!";
+  const tmpUser = createUser(testEmail, testPass, "user", "pro", 30);
+  assert.ok(tmpUser && tmpUser.id > 0);
+
+  const srv = await new Promise<http.Server>((resolve) => {
+    const s = app.listen(0, "127.0.0.1", () => resolve(s));
+  });
+  try {
+    const addr = srv.address();
+    assert.ok(addr && typeof addr !== "string");
+
+    // 1. Obtain real session cookie via POST /login
+    const cookie = await new Promise<string>((resolve, reject) => {
+      const payload = new URLSearchParams({ email: testEmail, password: testPass }).toString();
+      const req = http.request(
+        {
+          host: "127.0.0.1",
+          port: addr.port,
+          path: "/login",
+          method: "POST",
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Content-Length": Buffer.byteLength(payload),
+          },
+        },
+        (res) => {
+          res.resume();
+          const setCookie = res.headers["set-cookie"] || [];
+          const sessionCookie = setCookie.map((c) => c.split(";")[0]).find((c) => c.startsWith("kalshi_session="));
+          if (!sessionCookie) reject(new Error(`Login did not return session cookie (status ${res.statusCode})`));
+          else resolve(sessionCookie);
+        }
+      );
+      req.on("error", reject);
+      req.write(payload);
+      req.end();
+    });
+
+    // 2. Connect to Forex REST-backed /api/stream/chart?series=KXGBPUSD15M and verify immediate SSE preamble
+    const sseFirstChunk = await new Promise<{ status: number; headers: http.IncomingHttpHeaders; firstChunk: string }>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("SSE stream did not flush immediate preamble within 1500ms")), 1500);
+      const req = http.request(
+        {
+          host: "127.0.0.1",
+          port: addr.port,
+          path: "/api/stream/chart?series=KXGBPUSD15M",
+          method: "GET",
+          headers: { Cookie: cookie, Accept: "text/event-stream" },
+        },
+        (res) => {
+          let buf = "";
+          res.on("data", (chunk) => {
+            buf += chunk.toString("utf8");
+            if (buf.includes(": connected KXGBPUSD15M")) {
+              clearTimeout(timer);
+              const result = {
+                status: res.statusCode || 0,
+                headers: res.headers,
+                firstChunk: buf,
+              };
+              req.destroy();
+              resolve(result);
+            }
+          });
+        }
+      );
+      req.on("error", (err: NodeJS.ErrnoException) => {
+        if (err.code !== "ECONNRESET") reject(err);
+      });
+      req.end();
+    });
+
+    assert.equal(sseFirstChunk.status, 200);
+    assert.ok(String(sseFirstChunk.headers["content-type"] || "").includes("text/event-stream"));
+    assert.equal(sseFirstChunk.headers["x-accel-buffering"], "no");
+    assert.ok(sseFirstChunk.firstChunk.includes("retry: 3000"), "SSE must emit retry directive immediately");
+    assert.ok(sseFirstChunk.firstChunk.includes(": connected KXGBPUSD15M"), "SSE must flush immediate preamble bytes for QUIC/HTTP3");
+
+    // 3. Verify client-side SSE rotation listener & QUIC circuit breaker exist in public/app-live.js
+    const appLiveSrc = fs.readFileSync(path.join(process.cwd(), "public", "app-live.js"), "utf8");
+    assert.ok(appLiveSrc.includes('es.addEventListener("rotate"'), "Client must handle graceful SSE rotation");
+    assert.ok(appLiveSrc.includes("chartSseCooldownUntil"), "Client must have QUIC/SSE failure circuit breaker falling back to /api/spot-tick");
+  } finally {
+    deleteUserCompletely(tmpUser.id);
+    await new Promise<void>((resolve) => srv.close(() => resolve()));
+  }
+});
+

@@ -7089,7 +7089,11 @@ app.get("/api/spot-tick", async (req, res) => {
 const ACTIVE_CHART_STREAMS_BY_USER = new Map<number, number>();
 const ACTIVE_CHART_STREAM_CLOSERS = new Set<() => void>();
 
-// Real-time Server-Sent Events stream (250ms BRTI WebSocket + Kalshi quote & prediction parity)
+// Real-time Server-Sent Events stream (250ms BRTI WebSocket + throttled REST fallback, HTTP/3 QUIC hardened)
+const CHART_SSE_KEEPALIVE_MS = 8_000;
+const CHART_SSE_REST_REFRESH_MS = 2_000;
+const CHART_SSE_MAX_LIFETIME_MS = 210_000; // Rotate cleanly before Cloud Run 300s proxy timeout
+
 app.get("/api/stream/chart", (req, res) => {
   const user = getCurrentUser(req);
   const uid = user.id;
@@ -7104,19 +7108,58 @@ app.get("/api/stream/chart", (req, res) => {
   }
   ACTIVE_CHART_STREAMS_BY_USER.set(uid, curStreams + 1);
 
+  // Prevent Node socket idle timeouts and disable Nagle buffering for instant SSE frames
+  try {
+    req.setTimeout?.(0);
+    res.setTimeout?.(0);
+    req.socket?.setKeepAlive?.(true, 10_000);
+    req.socket?.setNoDelay?.(true);
+  } catch {}
+
+  // Avoid hop-by-hop `Connection: keep-alive` which is forbidden in HTTP/2 & HTTP/3 (QUIC / Cloud Run GFE)
   res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
-  res.setHeader("Cache-Control", "no-cache, no-transform");
-  res.setHeader("Connection", "keep-alive");
+  res.setHeader("Cache-Control", "no-cache, no-store, no-transform");
   res.setHeader("X-Accel-Buffering", "no");
   res.flushHeaders?.();
 
   let closed = false;
   let lastSentSig = "";
   let lastKeepaliveMs = Date.now();
+  let lastRestFetchMs = 0;
+  let lastKnownSpot = 0;
+  let lastKnownSources = 1;
   let pendingRest = false;
+
+  const safeWrite = (chunk: string): boolean => {
+    if (closed || res.writableEnded || res.destroyed) return false;
+    try {
+      res.write(chunk);
+      return true;
+    } catch {
+      cleanup();
+      return false;
+    }
+  };
+
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
+    ACTIVE_CHART_STREAM_CLOSERS.delete(cleanup);
+    clearInterval(tickTimer);
+    clearTimeout(rotateTimer);
+    unsubWs();
+    const cur = ACTIVE_CHART_STREAMS_BY_USER.get(uid) || 1;
+    if (cur <= 1) ACTIVE_CHART_STREAMS_BY_USER.delete(uid);
+    else ACTIVE_CHART_STREAMS_BY_USER.set(uid, cur - 1);
+    try {
+      if (!res.writableEnded && !res.destroyed) res.end();
+    } catch {}
+  };
 
   const pushFrame = (spot: number, sources: number, spotSource: "brti_ws" | "brti_rest", tsMs: number, force = false) => {
     if (closed || !(spot > 0)) return;
+    lastKnownSpot = spot;
+    lastKnownSources = sources;
     const curCfg = getConfig(uid);
     const nowMs = Date.now();
     const effectiveTsMs = Math.max(Number(tsMs) || nowMs, nowMs);
@@ -7126,11 +7169,7 @@ app.get("/api/stream/chart", (req, res) => {
     if (!force && sig === lastSentSig) return;
     lastSentSig = sig;
     lastKeepaliveMs = nowMs;
-    try {
-      res.write(`data: ${JSON.stringify(payload)}\n\n`);
-    } catch {
-      cleanup();
-    }
+    safeWrite(`data: ${JSON.stringify(payload)}\n\n`);
   };
 
   const emitLatest = async (force = false) => {
@@ -7140,11 +7179,22 @@ app.get("/api/stream/chart", (req, res) => {
       pushFrame(liveWs.spot, liveWs.sources, "brti_ws", liveWs.tsMs, force);
       return;
     }
+    const nowMs = Date.now();
+    const restElapsed = nowMs - lastRestFetchMs;
+    // Re-emit quote/countdown parity between 2s REST refreshes (also prevents 4Hz REST hammering when a Forex feed returns empty)
+    if (!force && restElapsed < CHART_SSE_REST_REFRESH_MS) {
+      if (lastKnownSpot > 0) {
+        pushFrame(lastKnownSpot, lastKnownSources, "brti_rest", nowMs, false);
+      }
+      return;
+    }
     if (pendingRest) return;
     pendingRest = true;
+    const shouldForceFresh = force || restElapsed >= CHART_SSE_REST_REFRESH_MS;
+    lastRestFetchMs = nowMs;
     try {
-      const [spot, sources] = await fetchCompositeSpotForSeries(series, { forceFresh: true });
-      if (spot && spot > 0) {
+      const [spot, sources] = await fetchCompositeSpotForSeries(series, { forceFresh: shouldForceFresh });
+      if (!closed && spot && spot > 0) {
         pushFrame(spot, sources, "brti_rest", Date.now(), force);
       }
     } catch {
@@ -7159,40 +7209,36 @@ app.get("/api/stream/chart", (req, res) => {
     }
   });
 
-  // 250ms sync heartbeat for non-WS assets + Kalshi quote/countdown parity
+  // 250ms sync heartbeat for WS/quote parity + 8s QUIC-safe keepalive comment
   const tickTimer = setInterval(() => {
     if (closed) return;
     void emitLatest(false);
-    if (Date.now() - lastKeepaliveMs > 15_000) {
-      lastKeepaliveMs = Date.now();
-      try {
-        res.write(`: keepalive\n\n`);
-      } catch {
-        cleanup();
-      }
+    const nowMs = Date.now();
+    if (nowMs - lastKeepaliveMs >= CHART_SSE_KEEPALIVE_MS) {
+      lastKeepaliveMs = nowMs;
+      safeWrite(`: keepalive ${nowMs}\n\n`);
     }
   }, 250);
 
-  // Immediately push initial frame
-  void emitLatest(true);
-
-  const cleanup = () => {
+  // Graceful rotation before Cloud Run's proxy timeout prevents abrupt QUIC_TOO_MANY_RTOS drops
+  const rotateTimer = setTimeout(() => {
     if (closed) return;
-    closed = true;
-    ACTIVE_CHART_STREAM_CLOSERS.delete(cleanup);
-    clearInterval(tickTimer);
-    unsubWs();
-    const cur = ACTIVE_CHART_STREAMS_BY_USER.get(uid) || 1;
-    if (cur <= 1) ACTIVE_CHART_STREAMS_BY_USER.delete(uid);
-    else ACTIVE_CHART_STREAMS_BY_USER.set(uid, cur - 1);
-    try {
-      res.end();
-    } catch {}
-  };
+    safeWrite(`event: rotate\ndata: {"reason":"rotate"}\n\n`);
+    cleanup();
+  }, CHART_SSE_MAX_LIFETIME_MS);
+
   ACTIVE_CHART_STREAM_CLOSERS.add(cleanup);
 
   req.on("close", cleanup);
   req.on("error", cleanup);
+  res.on("close", cleanup);
+  res.on("error", cleanup);
+
+  // Immediately flush SSE preamble so HTTP/3 QUIC proxies receive body bytes in <1ms even on slow Forex/REST assets
+  safeWrite(`retry: 3000\n: connected ${series}\n\n`);
+
+  // Immediately push initial frame
+  void emitLatest(true);
 });
 
 app.get("/api/prob-models/live", async (req, res) => {
@@ -8097,6 +8143,12 @@ const server =
         botManager.startSupervisor(15_000);
       })
     : null;
+
+if (server) {
+  // Exceed Google Front End / Cloud Run idle keep-alive timeout to prevent abrupt QUIC/H2 resets
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+}
 
 let isShuttingDown = false;
 

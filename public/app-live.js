@@ -2538,6 +2538,8 @@ window.__stratLabel = window.__stratLabel || function (m) {
     let chartEventSource = null;
     let chartSseSeries = "";
     let chartSseReconnectTimer = null;
+    let chartSseErrorStreak = 0;
+    let chartSseCooldownUntil = 0;
 
     function applyLiveTick(spot, tickTsMs = Date.now(), frame = null) {
       if (!(spot > 0)) return;
@@ -2669,10 +2671,27 @@ window.__stratLabel = window.__stratLabel || function (m) {
       STATE.chartSseConnected = false;
     }
 
-    function connectChartStream(seriesOverride) {
+    function connectChartStream(seriesOverride, opts = {}) {
+      const forceReset = Boolean(opts && opts.forceReset);
+      if (forceReset) {
+        chartSseErrorStreak = 0;
+        chartSseCooldownUntil = 0;
+      }
       const targetSeries = String(seriesOverride || STATE.series || "KXBTC15M").trim().toUpperCase();
-      if (typeof EventSource === "undefined" || document.hidden || STATE.view !== "command") {
+      if (typeof EventSource === "undefined" || document.hidden || STATE.view !== "command" || STATE.netOffline || (typeof navigator !== "undefined" && navigator.onLine === false)) {
         disconnectChartStream();
+        return;
+      }
+      // If QUIC/HTTP3 long-lived SSE repeatedly dropped, stay cleanly on /api/spot-tick fallback until cooldown expires
+      const nowMs = Date.now();
+      if (!forceReset && chartSseCooldownUntil > nowMs) {
+        disconnectChartStream();
+        const remainingMs = Math.max(2000, chartSseCooldownUntil - nowMs);
+        chartSseReconnectTimer = setTimeout(() => {
+          chartSseCooldownUntil = 0;
+          chartSseErrorStreak = 0;
+          connectChartStream(STATE.series);
+        }, remainingMs);
         return;
       }
       if (chartEventSource && chartSseSeries === targetSeries && chartEventSource.readyState !== 2) {
@@ -2683,28 +2702,59 @@ window.__stratLabel = window.__stratLabel || function (m) {
       try {
         const es = new EventSource(`/api/stream/chart?series=${encodeURIComponent(targetSeries)}`);
         chartEventSource = es;
+        let receivedTick = false;
+        let rotating = false;
         es.onopen = () => {
+          if (chartEventSource !== es) return;
           STATE.chartSseConnected = true;
           chartTickFails = 0;
         };
+        es.addEventListener("rotate", () => {
+          if (chartEventSource !== es) return;
+          rotating = true;
+          STATE.chartSseConnected = false;
+          try { es.close(); } catch {}
+          chartEventSource = null;
+          if (!document.hidden && STATE.view === "command") {
+            if (chartSseReconnectTimer) clearTimeout(chartSseReconnectTimer);
+            chartSseReconnectTimer = setTimeout(() => connectChartStream(STATE.series), 150);
+          }
+        });
         es.onmessage = (ev) => {
           try {
             const j = JSON.parse(ev.data);
             if (!j || !j.ok || !(Number(j.spot) > 0)) return;
             if (String(j.series || "").trim().toUpperCase() !== String(STATE.series || "").trim().toUpperCase()) return;
+            receivedTick = true;
+            chartSseErrorStreak = 0;
+            chartSseCooldownUntil = 0;
             STATE.chartSseConnected = true;
             applyLiveTick(Number(j.spot), Number(j.ts || Date.now()), j);
           } catch {}
         };
         es.onerror = () => {
+          if (rotating) return;
           STATE.chartSseConnected = false;
           if (chartEventSource === es) {
             try { es.close(); } catch {}
             chartEventSource = null;
           }
-          if (!document.hidden && STATE.view === "command") {
+          // Exponential backoff + automatic QUIC circuit breaker -> seamless /api/spot-tick fallback
+          chartSseErrorStreak = receivedTick ? 1 : chartSseErrorStreak + 1;
+          if (!document.hidden && STATE.view === "command" && !STATE.netOffline) {
             if (chartSseReconnectTimer) clearTimeout(chartSseReconnectTimer);
-            chartSseReconnectTimer = setTimeout(() => connectChartStream(STATE.series), 2500);
+            if (chartSseErrorStreak >= 3) {
+              const cooldownMs = 120_000;
+              chartSseCooldownUntil = Date.now() + cooldownMs;
+              chartSseReconnectTimer = setTimeout(() => {
+                chartSseCooldownUntil = 0;
+                chartSseErrorStreak = 0;
+                connectChartStream(STATE.series);
+              }, cooldownMs);
+            } else {
+              const backoffMs = Math.min(25_000, 3000 * Math.pow(2, chartSseErrorStreak - 1)) + Math.floor(Math.random() * 500);
+              chartSseReconnectTimer = setTimeout(() => connectChartStream(STATE.series), backoffMs);
+            }
           }
         };
       } catch {
@@ -2713,7 +2763,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
     }
 
     async function chartTickLoop() {
-      let delay = STATE.chartSseConnected ? 2000 : 400;
+      let delay = STATE.chartSseConnected ? 2000 : 900;
       try {
         if (!STATE.chartSseConnected && !document.hidden && STATE.view === "command" && tvChart && canRunBackgroundNetPoll(false) && !chartTickBusy) {
           chartTickBusy = true;
@@ -2728,7 +2778,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
       } finally {
         chartTickBusy = false;
       }
-      if (chartTickFails > 0) delay = Math.min(6000, 400 * Math.pow(2, Math.min(chartTickFails, 4)));
+      if (chartTickFails > 0) delay = Math.min(6000, 900 * Math.pow(2, Math.min(chartTickFails, 3)));
       setTimeout(chartTickLoop, delay);
     }
     setTimeout(chartTickLoop, 1000);
@@ -4528,7 +4578,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
         pollLive();
         if (STATE.view === "command") {
           loadChart(STATE.chartLimit);
-          connectChartStream(STATE.series);
+          connectChartStream(STATE.series, { forceReset: true });
         }
       });
       window.addEventListener("offline", () => {
