@@ -1165,6 +1165,7 @@ export async function analyzeMarket(params: {
   ml_enabled?: boolean;
   candles_override?: Candle[] | null;
   spot_override?: number | null;
+  spot_sources_override?: number | null;
 }) {
   const {
     series_ticker,
@@ -1187,6 +1188,7 @@ export async function analyzeMarket(params: {
     ml_enabled,
     candles_override = null,
     spot_override = null,
+    spot_sources_override = null,
   } = params;
 
   const seriesInfo = getKalshi15mSeriesInfo(series_ticker);
@@ -1196,7 +1198,10 @@ export async function analyzeMarket(params: {
       ? Promise.resolve<[string, Candle[]]>(["override", candles_override.map((c) => ({ ...c }))])
       : fetchCandles1m(seriesInfo.ticker, 60),
     spot_override && spot_override > 0
-      ? Promise.resolve<[number | null, number]>([spot_override, 2])
+      ? Promise.resolve<[number | null, number]>([
+          spot_override,
+          spot_sources_override != null ? Math.max(0, Math.trunc(spot_sources_override)) : 2,
+        ])
       : fetchCompositeSpotForSeries(seriesInfo.ticker),
   ]);
 
@@ -1407,6 +1412,7 @@ export async function analyzeMarket(params: {
       regime,
       confluence_score: 0,
       spread_cents: spreadCents,
+      spot_sources_count: sourcesCount,
       kelly_contracts: 0,
       macro_60m_label: "INDECISO",
       macro_60m_score: 0,
@@ -1493,6 +1499,7 @@ export async function analyzeMarket(params: {
     fairProbYes,
     isBasisProneFeed,
     hasDelayedBars: hasDelayedExchangeBars,
+    spotSourcesCount: sourcesCount,
     strictGoldenRules: true,
     prevCandleClose: prevBarClose,
     minMinutesLeft: strategy === "endgame_safe" ? Math.max(0.5, Number(cfg.min_minutes_left ?? 0.65)) : 0.65,
@@ -2285,20 +2292,48 @@ export async function analyzeMarket(params: {
 
     // 3. Phantom Basis / Adverse-Selection Mirage Guard:
     //    Reject unrealistic model-vs-book divergences (>18.5c late-round or >19c non-crypto / >24c crypto against tight Kalshi books),
-    //    preventing adverse-selection traps where Kalshi's live orderflow/BRTI TWAP already priced in a move (#841 +20.2c @ 52c).
+    //    preventing adverse-selection traps where Kalshi's live orderflow/BRTI TWAP already priced in a move (#841 +20.2c @ 52c, #11548 KXNEAR15M +31.2c @ 60c).
     if ((decision === "yes" || decision === "no") && chosenAsk !== null) {
       const selEdgeCheck = decision === "yes" ? edgeYes : edgeNo;
       const selSpreadCheck = decision === "yes" ? spreadYes : spreadNo;
-      const maxBelievableEdge =
-        minutes_left < 6.5 && selSpreadCheck <= 4
-          ? 18.5
-          : seriesInfo.category === "crypto"
-          ? 24
-          : 19;
-      const maxMirageAsk = seriesInfo.category === "crypto" ? 58 : 78;
+      const isSingleSourceCrypto = seriesInfo.category === "crypto" && sourcesCount <= 1;
+      const maxBelievableEdge = isSingleSourceCrypto
+        ? 18
+        : minutes_left < 6.5 && selSpreadCheck <= 4
+        ? 18.5
+        : seriesInfo.category === "crypto"
+        ? 24
+        : 19;
+      const maxMirageAsk = isSingleSourceCrypto ? 72 : seriesInfo.category === "crypto" ? 58 : 78;
       if (selEdgeCheck > maxBelievableEdge && chosenAsk <= maxMirageAsk && selSpreadCheck <= 8) {
         decision = "wait";
-        reason = `Filtro anti-selección adversa (+${selEdgeCheck.toFixed(1)}¢ vs Ask ${chosenAsk}¢): divergencia excesiva frente al libro en vivo de Kalshi.`;
+        reason = isSingleSourceCrypto
+          ? `Filtro anti-desfase [Ref Spot] (+${selEdgeCheck.toFixed(1)}¢ > +18¢ vs Ask ${chosenAsk}¢ en ${seriesInfo.shortLabel}): 1 sola fuente diverge demasiado del libro Kalshi.`
+          : `Filtro anti-selección adversa (+${selEdgeCheck.toFixed(1)}¢ vs Ask ${chosenAsk}¢): divergencia excesiva frente al libro en vivo de Kalshi.`;
+      }
+    }
+
+    // 3b. Single-Source [Ref Spot] & Macro INDECISO Underdog Guard (fixes #11308/#11485/#11548 NEAR, #11317 5YRRATE @ 49c, #11256 XRP @ 41c):
+    if ((decision === "yes" || decision === "no") && chosenAsk !== null) {
+      const selEdgeS = decision === "yes" ? edgeYes : edgeNo;
+      const isReversionEntry =
+        strategy === "chop_reversion" ||
+        reason.includes("REVERSIÓN") ||
+        (decision === "yes" && (rsi <= rsiOs || bbPos <= 18)) ||
+        (decision === "no" && (rsi >= rsiOb || bbPos >= 82));
+      const ssMacroCheck = evaluateSingleSourceAndMacroGuard({
+        category: seriesInfo.category,
+        shortLabel: seriesInfo.shortLabel,
+        sourcesCount,
+        edgeCents: selEdgeS,
+        askCents: chosenAsk,
+        macroBias: ctx60m.bias,
+        isReversion: isReversionEntry,
+        isEndgame: isEndgameHarvest,
+      });
+      if (!ssMacroCheck.allowed) {
+        decision = "wait";
+        reason = ssMacroCheck.reasonEs;
       }
     }
 
@@ -2552,6 +2587,7 @@ export async function analyzeMarket(params: {
     day_volatility_sample_minutes: chicagoDayCandles.length,
     confluence_score: Math.max(0, Math.min(6, Math.trunc(confluenceScore))),
     spread_cents: spreadCents,
+    spot_sources_count: sourcesCount,
     kelly_contracts: kellyContracts,
     sizing_target_usd: dynamicSizing.targetUsd,
     sizing_mode: dynamicSizing.sizingMode,
@@ -2646,21 +2682,18 @@ export function computeConfluenceScore(p: ConfluenceScoreParams): number {
 
 /**
  * Golden Rule #1 Whitelist for ~1:30 Endgame Block Harvesting:
- * ONLY deep-book, low-wick major benchmarks with 0 futures contango vs Kalshi spot settlement!
+ * ONLY deep-book, zero-contango major benchmarks with live multi-source/cash pricing!
  * Strictly EXCLUDES:
+ * - All 5 Yahoo-priced Forex pairs (`KXAUDUSD15M`, `KXEURUSD15M`, `KXUSDCAD15M`, `KXGBPUSD15M`, `KXUSDJPY15M`)
+ *   because single-source Yahoo FX indicative quotes carry pip/feed basis vs Kalshi's official FX fix (fixes #11372 KXAUDUSD15M -$50.03).
  * - All 6 Commodities (`KXGOLD15M` GC=F, `KXSILVER15M` SI=F, `KXWTI15M` CL=F, `KXBRENT15M` BZ=F, `KXNATGAS15M` NG=F, `KXCOPPER15M` HG=F)
  *   because front-month futures contango + 10m CME exchange delay fabricate fake +10x ATR cushions (e.g. #1080 Gold -$24.32).
  * - All thin/whip-saw Altcoins (`KXNEAR15M`, `KXDOGE15M`, `KXHYPE15M`, `KXZEC15M`, `KXBNB15M`, `KXSOL15M`, `KXXRP15M`, `KXADA15M`, `KXBCH15M`, `KXTON15M`).
- * - Treasury Yield index proxies (`KX10YRRATE15M`, `KX30YRRATE15M`, `KX2YRRATE15M`).
+ * - Treasury Yield index proxies (`KX10YRRATE15M`, `KX30YRRATE15M`, `KX2YRRATE15M`, `KX5YRRATE15M`).
  */
 export const ENDGAME_ELITE_SERIES: ReadonlySet<string> = new Set<string>([
   "KXBTC15M",
   "KXETH15M",
-  "KXEURUSD15M",
-  "KXUSDCAD15M",
-  "KXAUDUSD15M",
-  "KXGBPUSD15M",
-  "KXUSDJPY15M",
   "KXINX15M",
   "KXNDQ15M",
 ]);
@@ -2688,6 +2721,7 @@ export interface EndgameHarvestParams {
   fairProbYes: number;
   isBasisProneFeed?: boolean;
   hasDelayedBars?: boolean;
+  spotSourcesCount?: number;
   strictGoldenRules?: boolean;
   prevCandleClose?: number | null;
   minMinutesLeft?: number;
@@ -2709,7 +2743,7 @@ export interface EndgameHarvestResult {
 /**
  * Evaluates late-round 15-minute settlement harvesting ("Bloque Casi Ganado" / Endgame):
  * Enforces the 4 Golden Rules when `strictGoldenRules` / `seriesTicker` are active:
- * 1) Only deep-book, zero-contango major benchmarks (`ENDGAME_ELITE_SERIES`) with live non-delayed bars.
+ * 1) Only deep-book, zero-contango major benchmarks (`ENDGAME_ELITE_SERIES`: BTC/ETH multi-source BRTI, S&P/NDQ cash) with live non-delayed bars.
  * 2) ~1:30 closing window (40s..115s) with >= 2.5x ATR real cushion over Target + prior 1m bar confirmation.
  * 3) Orderbook Ask strictly in 89c..94c (spread <= 4c) so Kalshi's live market confirms the block is decided.
  * 4) Sized at 10%–15% (12% optimal) of balance using 0c-sweep IOC verified against Top-3 book depth.
@@ -2726,7 +2760,21 @@ export function evaluateEndgameBlockHarvest(p: EndgameHarvestParams): EndgameHar
         prob: 0.5,
         netYieldCents: 0,
         cushionAtr: 0,
-        reason: `Endgame Seguro bloqueado en ${sUp}: reservado a mercados profundos sin contango ni mechas de altcoin (BTC, ETH, FX Majors, S&P/NDQ).`,
+        reason: `Endgame Seguro bloqueado en ${sUp}: reservado a benchmarks profundos sin desfase (BTC, ETH, S&P/NDQ; Forex/Commodities/Altcoins excluidos).`,
+      };
+    }
+    if (
+      (sUp === "KXBTC15M" || sUp === "KXETH15M") &&
+      p.spotSourcesCount !== undefined &&
+      p.spotSourcesCount < 2
+    ) {
+      return {
+        side: null,
+        ask: null,
+        prob: 0.5,
+        netYieldCents: 0,
+        cushionAtr: 0,
+        reason: `Endgame Seguro bloqueado en ${sUp}: requiere consenso multi-fuente BRTI (≥2 fuentes; actual ${p.spotSourcesCount}).`,
       };
     }
   }
@@ -2980,4 +3028,59 @@ export function evaluateModelConsensusGuard(params: ModelConsensusGuardInput): M
 
   return { allowed: true, code: "ok", spreadPctPts, reasonEs: "" };
 }
+
+export interface SingleSourceAndMacroGuardInput {
+  category: string;
+  shortLabel: string;
+  sourcesCount: number;
+  edgeCents: number;
+  askCents: number;
+  macroBias: "yes" | "no" | "wait";
+  isReversion?: boolean;
+  isEndgame?: boolean;
+}
+
+export interface SingleSourceAndMacroGuardResult {
+  allowed: boolean;
+  code: "ok" | "single_source_ev_mirage" | "single_source_underdog" | "macro_indeciso_underdog";
+  reasonEs: string;
+}
+
+/**
+ * Blocks LIVE basis/feed-lag traps discovered in audit (#11308/#11485/#11548 NEAR, #11317 5YRRATE, #11256 XRP):
+ * 1) Single-source crypto `[Ref Spot]` (`sourcesCount <= 1`) claiming > +18c EV is almost always feed-vs-index lag, not real edge.
+ * 2) Single-source crypto `[Ref Spot]` underdog/coin-flip entries (< 52c) lack orderbook backing and blow straight into SL.
+ * 3) Non-reversion underdog entries (< 52c) when 60m Macro is `INDECISO` (`macroBias === "wait"`).
+ */
+export function evaluateSingleSourceAndMacroGuard(
+  params: SingleSourceAndMacroGuardInput
+): SingleSourceAndMacroGuardResult {
+  if (params.isEndgame) {
+    return { allowed: true, code: "ok", reasonEs: "" };
+  }
+  const isSingleSourceCrypto = params.category === "crypto" && Number(params.sourcesCount || 0) <= 1;
+  if (isSingleSourceCrypto && params.edgeCents > 18) {
+    return {
+      allowed: false,
+      code: "single_source_ev_mirage",
+      reasonEs: `Filtro anti-desfase [Ref Spot]: +EV irreal (+${params.edgeCents.toFixed(1)}¢ > +18¢) con 1 sola fuente en ${params.shortLabel}; probable desfase frente al índice Kalshi.`,
+    };
+  }
+  if (isSingleSourceCrypto && params.askCents < 52) {
+    return {
+      allowed: false,
+      code: "single_source_underdog",
+      reasonEs: `Filtro [Ref Spot]: bloqueada entrada underdog (${params.askCents}¢ < 52¢) con 1 sola fuente en ${params.shortLabel}.`,
+    };
+  }
+  if (params.macroBias === "wait" && params.askCents < 52 && !params.isReversion) {
+    return {
+      allowed: false,
+      code: "macro_indeciso_underdog",
+      reasonEs: `Filtro Macro INDECISO: bloqueada compra underdog (${params.askCents}¢ < 52¢) sin tendencia 60m confirmada.`,
+    };
+  }
+  return { allowed: true, code: "ok", reasonEs: "" };
+}
+
 

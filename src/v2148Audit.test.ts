@@ -444,12 +444,15 @@ test("v2.152: Sub-penny 0.1c fills (#925), fractional 1.01+5.99 fills (#3868/#38
 });
 
 
-test("v2.153: 4 Golden Rules block Gold contango (#1080 KXGOLD15M), thin altcoins, delayed bars, <89c asks, and <2.5x ATR while allowing deep benchmarks at ~1:30", () => {
-  // Rule 1: Whitelist check
+test("v2.153+: 4 Golden Rules block Gold contango (#1080 KXGOLD15M), Yahoo Forex (#11372 KXAUDUSD15M), thin altcoins, delayed bars, <89c asks, and <2.5x ATR while allowing deep benchmarks at ~1:30", () => {
+  // Rule 1: Whitelist check (BTC, ETH, S&P, NDQ only — Yahoo Forex excluded due to feed basis)
   assert.equal(isEndgameEliteSeries("KXBTC15M"), true);
-  assert.equal(isEndgameEliteSeries("KXUSDCAD15M"), true);
-  assert.equal(isEndgameEliteSeries("KXEURUSD15M"), true);
+  assert.equal(isEndgameEliteSeries("KXETH15M"), true);
   assert.equal(isEndgameEliteSeries("KXINX15M"), true);
+  assert.equal(isEndgameEliteSeries("KXNDQ15M"), true);
+  assert.equal(isEndgameEliteSeries("KXAUDUSD15M"), false);
+  assert.equal(isEndgameEliteSeries("KXUSDCAD15M"), false);
+  assert.equal(isEndgameEliteSeries("KXEURUSD15M"), false);
   assert.equal(isEndgameEliteSeries("KXGOLD15M"), false);
   assert.equal(isEndgameEliteSeries("KXSILVER15M"), false);
   assert.equal(isEndgameEliteSeries("KXNATGAS15M"), false);
@@ -539,29 +542,30 @@ test("v2.153: 4 Golden Rules block Gold contango (#1080 KXGOLD15M), thin altcoin
   });
   assert.equal(shallowCushionBlocked.side, null);
 
-  // Valid ~1:30 (90s) Endgame setup on KXUSDCAD15M (#1016 archetype): >=3.0x ATR, prior candle confirmed, Ask 91c, spread 2c -> ALLOWED!
-  const usdcadAllowed = evaluateEndgameBlockHarvest({
-    seriesTicker: "KXUSDCAD15M",
+  // Valid ~1:30 (90s) Endgame setup on KXETH15M (multi-source BRTI): >=3.0x ATR, prior candle confirmed, Ask 91c, spread 2c -> ALLOWED!
+  const ethAllowed = evaluateEndgameBlockHarvest({
+    seriesTicker: "KXETH15M",
     strictGoldenRules: true,
-    price: 1.3965,
-    targetPrice: 1.4000,
+    spotSourcesCount: 3,
+    price: 3480,
+    targetPrice: 3500,
     yesIsAbove: true,
     minutesLeft: 1.5,
-    atrPct: 0.04,
-    atrScale: 0.45,
-    chg3mPct: -0.05,
+    atrPct: 0.14,
+    atrScale: 1.0,
+    chg3mPct: -0.08,
     yesAsk: 11,
     noAsk: 91,
     spreadYes: 2,
     spreadNo: 2,
     maxSpread: 4,
     fairProbYes: 0.04,
-    prevCandleClose: 1.3970,
+    prevCandleClose: 3483,
   });
-  assert.equal(usdcadAllowed.side, "no");
-  assert.equal(usdcadAllowed.ask, 91);
-  assert.ok(usdcadAllowed.cushionAtr >= 2.5);
-  assert.ok(usdcadAllowed.netYieldCents >= 8.0);
+  assert.equal(ethAllowed.side, "no");
+  assert.equal(ethAllowed.ask, 91);
+  assert.ok(ethAllowed.cushionAtr >= 2.5);
+  assert.ok(ethAllowed.netYieldCents >= 8.0);
 });
 
 test("v2.153: Endgame execution enforces Top-3 book depth (>=35 ct at exact Ask), pure 0c-sweep IOC, and 12% (10%-15%) bankroll sizing", async () => {
@@ -1043,7 +1047,7 @@ test("v2.155 (#1): snipeEndgameOpportunity blocks Gold contango and executes 1-c
         if (u.includes("coinbase.com")) {
           return new Response(JSON.stringify({ data: { amount: "95420.00" } }), { status: 200 });
         }
-        return new Response(JSON.stringify({ price: "95420.00" }), { status: 200 });
+        return new Response(JSON.stringify({ price: "95420.00", last: "95420.00" }), { status: 200 });
       }) as typeof fetch;
 
       let snipeOrders: Array<{ count: number; priceCents: number; slip: number }> = [];
@@ -2194,13 +2198,13 @@ test("v2.165 Option B: 'Copiloto Manual + Endgame Élite 1:30' blocks all autono
   assert.equal(midSpent, 0);
   assert.equal(placedOrders, 0, "Option B MUST NOT place any autonomous mid-round orders");
 
-  // Elite Endgame 1:30 candidate MUST still execute cleanly!
+  // Elite Endgame 1:30 candidate (KXETH15M) MUST still execute cleanly!
   const endSpent = await (botCop as any).executeCandidateEntry({
     client: mockClient,
     cfg: cfgCop,
     chosen: {
-      series: "KXAUDUSD15M",
-      ticker: "KXAUDUSD15M-26NOV271800-30",
+      series: "KXETH15M",
+      ticker: "KXETH15M-26NOV271800-30",
       minutesLeft: 1.2,
       yesAsk: 92,
       noAsk: 9,
@@ -2220,7 +2224,7 @@ test("v2.165 Option B: 'Copiloto Manual + Endgame Élite 1:30' blocks all autono
   });
   assert.ok(endSpent > 0, "Option B MUST execute Elite Endgame 1:30 harvest orders");
   assert.equal(placedOrders, 1);
-  assert.equal(botCop.openPositions["KXAUDUSD15M-26NOV271800-30"]?.is_endgame, true);
+  assert.equal(botCop.openPositions["KXETH15M-26NOV271800-30"]?.is_endgame, true);
 });
 
 test("v2.166 Web Suite: 3-Bucket Origin Attribution + $2,000 Scale Meter, 60s TWAP Settlement Meter, Shards HUD & Custom Endgame Snipe", async () => {
@@ -2419,9 +2423,9 @@ test("v2.167: Unpinches early-round (>8.5m) 0.18x ATR breakouts while keeping <=
   const { ADMIN_PERSONAL_CONFIG_PRESET } = await import("./presets.js");
   const { isEndgameEliteSeries } = await import("./marketAnalyzer.js");
 
-  // 1) KXUSDJPY15M is in config personal AND Endgame 1:30 whitelist AND Streak Boost Elite set
+  // 1) KXUSDJPY15M is in config personal AND Streak Boost Elite set, while excluded from Endgame 1:30 (Yahoo FX basis risk)
   assert.ok(ADMIN_PERSONAL_CONFIG_PRESET.enabled_series!.includes("KXUSDJPY15M"));
-  assert.equal(isEndgameEliteSeries("KXUSDJPY15M"), true);
+  assert.equal(isEndgameEliteSeries("KXUSDJPY15M"), false);
   assert.equal(STREAK_BOOST_ELITE_SERIES.has("KXUSDJPY15M"), true);
 
   // 2) Early round (11.5m left > 8.5m) with +0.18x ATR fresh breakout (@ ~52c before RSI exhaustion) -> ALLOWED!
@@ -2721,7 +2725,7 @@ test("v2.168 Full Profit Suite: 5 Real-Money Leak Fixes + 3 Execution Upgrades +
   // --- LEAK #5: syncKalshiHistory 50% Scale-Out Partial Fill Arms Runner 100¢ + Credits 1.75% Maker Entry ---
   const uidSync = 99683;
   const botSync = new TradingBot(uidSync);
-  const tkScale = "KXEURUSD15M-26NOV271915-15";
+  const tkScale = "KXETH15M-26NOV271915-15";
   botSync.openPositions[tkScale] = {
     side: "yes",
     entry_cents: 50,
@@ -2811,7 +2815,7 @@ test("v2.168 Full Profit Suite: 5 Real-Money Leak Fixes + 3 Execution Upgrades +
     client: mockDipClient,
     cfg: cfgSync,
     chosen: {
-      series: "KXEURUSD15M",
+      series: "KXETH15M",
       ticker: tkScale,
       minutesLeft: 1.2,
       yesAsk: 91,

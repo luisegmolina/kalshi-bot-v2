@@ -1,0 +1,401 @@
+id,created_at,level,message
+11569,2026-12-01T20:14:10.105Z,ERROR,ML dataset: 5.95% de precios inválidos en 2026-12-01T14:00 (5/84); supera el límite de 5%.
+11568,2026-12-01T20:14:04.644Z,WARN,"ML snapshot inválido KXCOPPER15M-26DEC011515-15 (late, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11567,2026-12-01T20:13:57.897Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+11565,2026-12-01T20:11:29.264Z,INFO,"Operación Multi-Mercado 15m ACTIVA: 29 mercados (BTC, ETH, SOL, XRP, DOGE, BNB +23) · máx 6 posiciones simultáneas."
+11564,2026-12-01T20:10:21.849Z,INFO,Modelo ML local entrenado (1 Clic): web-495r | Brier OOS 0.0323 vs Libro 0.0289 | Acc 96.5%.
+11563,2026-12-01T20:09:23.380Z,TRADE,BREAK-EVEN +4¢ en KXBRENT15M-26DEC011515-15 (3x NO vendido @ 72¢ | PnL neto +0.07 USD)
+11562,2026-12-01T20:09:01.221Z,INFO,Break-Even activado en KXBRENT15M-26DEC011515-15 (+12¢): protegiendo piso neto en +5¢ (73¢).
+11561,2026-12-01T20:09:00.366Z,WARN,STOP LOSS -27¢ en KXNEAR15M-26DEC011515-15 (5x NO vendido @ 33¢ | PnL neto -1.45 USD)
+11560,2026-12-01T20:09:00.366Z,WARN,⏸️ Pausa individual de 30 min activada en KXNEAR15M (NEAR) tras 2 Stop Loss seguidos. Los demás mercados siguen operando.
+11559,2026-12-01T20:08:46.248Z,INFO,🛡️ KXNEAR15M-26DEC011515-15: Ganando el Target (Spot a favor +0.39x ATR sobre Strike): Stop Loss bloqueado.
+11558,2026-12-01T20:08:21.070Z,INFO,🛡️ KXNEAR15M-26DEC011515-15: Ganando el Target (Spot a favor +1.16x ATR sobre Strike): Stop Loss bloqueado.
+11557,2026-12-01T20:08:09.852Z,INFO,Posición actualizada desde Kalshi: 4x NO en KXBRENT15M-26DEC011515-15 @ ~68¢.
+11556,2026-12-01T20:08:09.328Z,TRADE,"[LIVE] COMPRA REAL 3x NO en KXBRENT15M-26DEC011515-15 @ 68¢ ($2.04) · 12ms | [MULTI KXBRENT15M] AUTÓMATA 15M [FASE 2 · TENDENCIA DOWN 7.0m] -> NO | +EV +12.6¢, 3m -0.04% [Ref Live]"
+11555,2026-12-01T20:08:09.328Z,INFO,TP1 Escalonado 50% (2/3x) colocado en libro: NO en KXBRENT15M-26DEC011515-15 @ 85¢ (38ms)
+11554,2026-12-01T20:07:55.764Z,INFO,🛡️ KXNEAR15M-26DEC011515-15: Ganando el Target (Spot a favor +1.75x ATR sobre Strike): Stop Loss bloqueado.
+11553,2026-12-01T20:06:41.217Z,INFO,🛡️ KXNEAR15M-26DEC011515-15: Ganando el Target (Spot a favor +0.33x ATR sobre Strike): Stop Loss bloqueado.
+11552,2026-12-01T20:06:15.931Z,INFO,🛡️ KXNEAR15M-26DEC011515-15: Ganando el Target (Spot a favor +0.33x ATR sobre Strike): Stop Loss bloqueado.
+11551,2026-12-01T20:05:50.539Z,INFO,🛡️ KXNEAR15M-26DEC011515-15: Ganando el Target (Spot a favor +0.52x ATR sobre Strike): Stop Loss bloqueado.
+11550,2026-12-01T20:05:01.736Z,INFO,Posición manual detectada en Kalshi: 14x YES en KX5YRRATE15M-26DEC011515-15 @ ~46¢ (monitoreo ultra-rápido activo).
+11549,2026-12-01T20:05:01.256Z,INFO,Entrada Maker expirada (0/14) en KX5YRRATE15M-26DEC011515-15 @ 46¢ tras 10s.
+11548,2026-12-01T20:03:51.467Z,TRADE,"[LIVE] COMPRA REAL 5x NO en KXNEAR15M-26DEC011515-15 @ 60¢ ($3.00) · 11ms | [MULTI KXNEAR15M] AUTÓMATA 15M [FASE 1 · APERTURA DOWN 11.2m] -> NO | +EV +31.2¢, 3m -0.22%, Macro BAJISTA [Ref Spot]"
+11547,2026-12-01T20:03:51.467Z,INFO,TP1 Escalonado 50% (3/5x) colocado en libro: NO en KXNEAR15M-26DEC011515-15 @ 78¢ (12ms)
+11546,2026-12-01T20:03:21.100Z,INFO,Protección anti-slippage en KX10YRRATE15M-26DEC011515-15 (YES): Precio se desplomó -6¢ (52¢ → 46¢) durante análisis IA; entrada cancelada para evitar cuchillo cayendo (tesis invalidada).
+11545,2026-12-01T20:01:39.751Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011515-30 (YES): Edge fresco (+5.1¢ @ 45¢) cayó debajo del mínimo (+6¢).
+11544,2026-12-01T20:01:37.540Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011515-30 (YES): Edge fresco (+5.1¢ @ 45¢) cayó debajo del mínimo (+6¢).
+11543,2026-12-01T20:01:35.411Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011515-30 (YES): Edge fresco (+5.1¢ @ 45¢) cayó debajo del mínimo (+6¢).
+11542,2026-12-01T20:01:33.402Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011515-30 (YES): Edge fresco (+4.6¢ @ 47¢) cayó debajo del mínimo (+6¢).
+11541,2026-12-01T20:01:31.369Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011515-30 (YES): Edge fresco (+4.9¢ @ 46¢) cayó debajo del mínimo (+6¢).
+11540,2026-12-01T20:01:29.356Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011515-30 (YES): Edge fresco (+4.9¢ @ 46¢) cayó debajo del mínimo (+6¢).
+11539,2026-12-01T20:01:27.332Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011515-30 (YES): Edge fresco (+5.1¢ @ 45¢) cayó debajo del mínimo (+6¢).
+11538,2026-12-01T20:01:22.844Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011515-30 (YES): Edge fresco (+5.1¢ @ 45¢) cayó debajo del mínimo (+6¢).
+11537,2026-12-01T20:01:18.029Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011515-30 (YES): Edge fresco (+4.8¢ @ 46¢) cayó debajo del mínimo (+6¢).
+11536,2026-12-01T20:01:15.709Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011515-30 (YES): Edge fresco (+5.1¢ @ 45¢) cayó debajo del mínimo (+6¢).
+11535,2026-12-01T20:01:13.569Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011515-30 (YES): Edge fresco (+5.3¢ @ 44¢) cayó debajo del mínimo (+6¢).
+11533,2026-12-01T20:00:46.789Z,INFO,"ML backfill: 16 tickers etiquetados (KX30YRRATE15M-26DEC011500-00, KXSOL15M-26DEC011500-00, KXSILVER15M-26DEC011500-00, KXWTI15M-26DEC011500-00, KXNATGAS15M-26DEC011500-00, KXCOPPER15M-26DEC011500-00, KXINX15M-26DEC011500-00, KXEURUSD15M-26DEC011500-30, KXUSDJPY15M-26DEC011500-30, KXGBPUSD15M-26DEC011500-30, KXUSDCAD15M-26DEC011500-30, KXUSDMXN15M-26DEC011500-30, KX10YRRATE15M-26DEC011500-00, KX5YRRATE15M-26DEC011500-00, KXETH15M-26DEC011500-00, KXXRP15M-26DEC011500-00); pendientes restantes 41; sin liquidar aún 0."
+11532,2026-12-01T20:00:28.529Z,TRADE,SETTLE WIN en KXBTC15M-26DEC011500-00: 5x NO | PnL neto +1.34 USD
+11531,2026-12-01T20:00:28.525Z,TRADE,SETTLE WIN en KXBRENT15M-26DEC011500-00: 4x NO | PnL neto +1.43 USD
+11530,2026-12-01T20:00:04.189Z,INFO,Posición expirada/cerrada limpiada: KXBRENT15M-26DEC011500-00
+11529,2026-12-01T20:00:01.239Z,INFO,Posición expirada/cerrada limpiada: KXBTC15M-26DEC011500-00
+11528,2026-12-01T19:59:55.300Z,WARN,"ML snapshot inválido KXUSDJPY15M-26DEC011500-30 (late, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11527,2026-12-01T19:57:06.826Z,TRADE,🏃 Toma Escalonada 50% completada en KXBRENT15M-26DEC011500-00: 4x NO pasan a RUNNER GRATIS -> 100¢ (Break-Even activo).
+11526,2026-12-01T19:57:06.826Z,TRADE,TAKE PROFIT MAKER +17¢ en KXBRENT15M-26DEC011500-00 (4x NO vendido @ 82¢ | PnL neto +0.65 USD)
+11525,2026-12-01T19:56:41.107Z,INFO,Break-Even activado en KXBRENT15M-26DEC011500-00 (+13¢): protegiendo piso neto en +5¢ (70¢).
+11524,2026-12-01T19:56:01.212Z,INFO,🛡️ KXBRENT15M-26DEC011500-00: Ganando el Target (Spot a favor +49.13x ATR sobre Strike): Stop Loss bloqueado.
+11523,2026-12-01T19:55:35.788Z,INFO,🛡️ KXBRENT15M-26DEC011500-00: Ganando el Target (Spot a favor +49.13x ATR sobre Strike): Stop Loss bloqueado.
+11522,2026-12-01T19:55:03.915Z,INFO,🛡️ KXBRENT15M-26DEC011500-00: Ganando el Target (Spot a favor +49.13x ATR sobre Strike): Stop Loss bloqueado.
+11521,2026-12-01T19:54:38.173Z,INFO,🛡️ KXBRENT15M-26DEC011500-00: Ganando el Target (Spot a favor +49.13x ATR sobre Strike): Stop Loss bloqueado.
+11520,2026-12-01T19:54:36.342Z,TRADE,"[LIVE] COMPRA REAL 8x NO en KXBRENT15M-26DEC011500-00 @ 65¢ ($5.20) · 93ms | [MULTI KXBRENT15M] AUTÓMATA 15M [FASE 2 · TENDENCIA DOWN 5.4m] -> NO | +EV +13.0¢, 3m -0.17% · L2 Barrido Agresivo NO (-19%) [Ref Live]"
+11519,2026-12-01T19:54:36.342Z,INFO,TP1 Escalonado 50% (4/8x) colocado en libro: NO en KXBRENT15M-26DEC011500-00 @ 82¢ (16ms)
+11518,2026-12-01T19:54:27.621Z,INFO,Protección anti-slippage en KXUSDMXN15M-26DEC011500-30 (NO): Edge fresco (+5.4¢ @ 50¢) cayó debajo del mínimo (+6¢).
+11517,2026-12-01T19:54:27.134Z,INFO,Protección anti-slippage en KXUSDMXN15M-26DEC011500-30 (NO): Edge fresco (+5.9¢ @ 50¢) cayó debajo del mínimo (+6¢).
+11516,2026-12-01T19:54:26.647Z,INFO,Protección anti-slippage en KXUSDMXN15M-26DEC011500-30 (NO): Edge fresco (+5.9¢ @ 50¢) cayó debajo del mínimo (+6¢).
+11515,2026-12-01T19:54:26.177Z,INFO,Protección anti-slippage en KXUSDMXN15M-26DEC011500-30 (NO): Edge fresco (+5.9¢ @ 50¢) cayó debajo del mínimo (+6¢).
+11514,2026-12-01T19:54:24.046Z,INFO,Protección anti-slippage en KXUSDMXN15M-26DEC011500-30 (NO): Edge fresco (+5.9¢ @ 50¢) cayó debajo del mínimo (+6¢).
+11513,2026-12-01T19:54:23.105Z,INFO,Protección anti-slippage en KXUSDMXN15M-26DEC011500-30 (NO): Edge fresco (+2.3¢ @ 58¢) cayó debajo del mínimo (+6¢).
+11512,2026-12-01T19:54:22.635Z,INFO,Protección anti-slippage en KXUSDMXN15M-26DEC011500-30 (NO): Edge fresco (+2.3¢ @ 58¢) cayó debajo del mínimo (+6¢).
+11511,2026-12-01T19:54:22.157Z,INFO,Protección anti-slippage en KXUSDMXN15M-26DEC011500-30 (NO): Edge fresco (+2.3¢ @ 58¢) cayó debajo del mínimo (+6¢).
+11510,2026-12-01T19:54:21.685Z,INFO,Protección anti-slippage en KXUSDMXN15M-26DEC011500-30 (NO): Edge fresco (+2.3¢ @ 58¢) cayó debajo del mínimo (+6¢).
+11509,2026-12-01T19:54:21.186Z,INFO,Protección anti-slippage en KXUSDMXN15M-26DEC011500-30 (NO): Edge fresco (+2.3¢ @ 58¢) cayó debajo del mínimo (+6¢).
+11508,2026-12-01T19:54:20.715Z,INFO,Protección anti-slippage en KXUSDMXN15M-26DEC011500-30 (NO): Edge fresco (+2.3¢ @ 58¢) cayó debajo del mínimo (+6¢).
+11507,2026-12-01T19:54:19.653Z,INFO,Protección anti-slippage en KXUSDMXN15M-26DEC011500-30 (NO): Edge fresco (+3.3¢ @ 56¢) cayó debajo del mínimo (+6¢).
+11506,2026-12-01T19:54:17.733Z,INFO,Protección anti-slippage en KXUSDMXN15M-26DEC011500-30 (NO): Edge fresco (+4.3¢ @ 54¢) cayó debajo del mínimo (+6¢).
+11505,2026-12-01T19:54:17.248Z,INFO,Protección anti-slippage en KXUSDMXN15M-26DEC011500-30 (NO): Edge fresco (+4.3¢ @ 54¢) cayó debajo del mínimo (+6¢).
+11504,2026-12-01T19:54:16.777Z,INFO,Protección anti-slippage en KXUSDMXN15M-26DEC011500-30 (NO): Edge fresco (+4.3¢ @ 54¢) cayó debajo del mínimo (+6¢).
+11503,2026-12-01T19:54:16.291Z,INFO,Protección anti-slippage en KXUSDMXN15M-26DEC011500-30 (NO): Edge fresco (+4.3¢ @ 54¢) cayó debajo del mínimo (+6¢).
+11502,2026-12-01T19:54:15.811Z,INFO,Protección anti-slippage en KXUSDMXN15M-26DEC011500-30 (NO): Edge fresco (+4.3¢ @ 54¢) cayó debajo del mínimo (+6¢).
+11501,2026-12-01T19:54:15.313Z,INFO,Protección anti-slippage en KXUSDMXN15M-26DEC011500-30 (NO): Edge fresco (+4.3¢ @ 54¢) cayó debajo del mínimo (+6¢).
+11500,2026-12-01T19:54:14.841Z,INFO,Protección anti-slippage en KXUSDMXN15M-26DEC011500-30 (NO): Edge fresco (+4.3¢ @ 54¢) cayó debajo del mínimo (+6¢).
+11499,2026-12-01T19:53:50.830Z,INFO,Entrada Maker expirada (0/8) en KXBRENT15M-26DEC011500-00 @ 65¢ tras 10s.
+11498,2026-12-01T19:53:14.836Z,INFO,Entrada Maker expirada (0/8) en KXBRENT15M-26DEC011500-00 @ 63¢ tras 10s.
+11497,2026-12-01T19:50:34.172Z,TRADE,🏃 Toma Escalonada 50% completada en KXBTC15M-26DEC011500-00: 5x NO pasan a RUNNER GRATIS -> 100¢ (Break-Even activo).
+11496,2026-12-01T19:50:34.172Z,TRADE,TAKE PROFIT MAKER +15¢ en KXBTC15M-26DEC011500-00 (6x NO vendido @ 87¢ | PnL neto +0.80 USD)
+11495,2026-12-01T19:50:32.298Z,INFO,Trailing Stop activado en KXBTC15M-26DEC011500-00 (+13¢): asegurando piso en +9¢ (81¢).
+11494,2026-12-01T19:49:53.700Z,INFO,Break-Even activado en KXBTC15M-26DEC011500-00 (+10¢): protegiendo piso neto en +5¢ (77¢).
+11493,2026-12-01T19:48:19.657Z,TRADE,"[LIVE] COMPRA REAL 11x NO en KXBTC15M-26DEC011500-00 @ 72¢ ($7.92) · 14ms | [MULTI KXBTC15M] AUTÓMATA 15M [FASE 1 · APERTURA DOWN 11.7m] -> NO | +EV +6.7¢, 3m -0.06%, Macro BAJISTA [Ref 2 fuentes]"
+11492,2026-12-01T19:48:19.657Z,INFO,TP1 Escalonado 50% (6/11x) colocado en libro: NO en KXBTC15M-26DEC011500-00 @ 87¢ (45ms)
+11491,2026-12-01T19:46:53.165Z,INFO,Entrada Maker expirada (0/10) en KXBRENT15M-26DEC011500-00 @ 45¢ tras 10s.
+11489,2026-12-01T19:45:45.850Z,INFO,"ML backfill: 16 tickers etiquetados (KXBTC15M-26DEC011445-45, KXSOL15M-26DEC011445-45, KXETH15M-26DEC011445-45, KXXRP15M-26DEC011445-45, KXNEAR15M-26DEC011445-45, KXHYPE15M-26DEC011445-45, KXDOGE15M-26DEC011445-45, KXZEC15M-26DEC011445-45, KXBNB15M-26DEC011445-45, KXGOLD15M-26DEC011445-45, KXSILVER15M-26DEC011445-45, KXWTI15M-26DEC011445-45, KXBRENT15M-26DEC011445-45, KXNATGAS15M-26DEC011445-45, KXCOPPER15M-26DEC011445-45, KXINX15M-26DEC011445-45); pendientes restantes 67; sin liquidar aún 0."
+11487,2026-12-01T19:41:26.854Z,WARN,STOP LOSS -26¢ en KXNEAR15M-26DEC011445-45 (7x NO vendido @ 25¢ | PnL neto -2.03 USD)
+11486,2026-12-01T19:41:22.976Z,INFO,🛡️ KXNEAR15M-26DEC011445-45: Spot pegado al Target (-0.10x ATR): Stop Loss retenido hasta confirmar pérdida real de la ronda 15m.
+11485,2026-12-01T19:39:14.632Z,TRADE,"[LIVE] COMPRA REAL 7x NO en KXNEAR15M-26DEC011445-45 @ 51¢ ($3.57) · 64ms | [MULTI KXNEAR15M] AUTÓMATA 15M [FASE 2 · TENDENCIA DOWN 5.8m] -> NO | +EV +16.0¢, 3m -0.04% [Ref Spot]"
+11484,2026-12-01T19:39:14.632Z,INFO,TP1 Escalonado 50% (4/7x) colocado en libro: NO en KXNEAR15M-26DEC011445-45 @ 69¢ (59ms)
+11483,2026-12-01T19:34:52.705Z,INFO,ML backfill: 1 tickers etiquetados (KXNEAR15M-26DEC011430-30); pendientes restantes 25; sin liquidar aún 25.
+11482,2026-12-01T19:33:21.076Z,INFO,"ML backfill: 8 tickers etiquetados (KX5YRRATE15M-26DEC011430-30, KXETH15M-26DEC011430-30, KXSOL15M-26DEC011430-30, KXXRP15M-26DEC011430-30, KXDOGE15M-26DEC011430-30, KXBNB15M-26DEC011430-30, KXHYPE15M-26DEC011430-30, KXBRENT15M-26DEC011430-30); pendientes restantes 27; sin liquidar aún 26."
+11480,2026-12-01T19:32:48.767Z,ERROR,ML dataset: 8.58% de precios inválidos en 2026-12-01T13:00 (26/303); supera el límite de 5%.
+11478,2026-12-01T19:32:48.347Z,INFO,"ML backfill: 16 tickers etiquetados (KXUSDCAD15M-26DEC011430-30, KXGBPUSD15M-26DEC011430-30, KXGOLD15M-26DEC011430-30, KXSILVER15M-26DEC011430-30, KXWTI15M-26DEC011430-30, KXZEC15M-26DEC011430-30, KXNATGAS15M-26DEC011430-30, KXCOPPER15M-26DEC011430-30, KXINX15M-26DEC011430-30, KXEURUSD15M-26DEC011430-30, KXUSDJPY15M-26DEC011430-30, KXAUDUSD15M-26DEC011430-30, KXUSDMXN15M-26DEC011430-30, KX10YRRATE15M-26DEC011430-30, KX30YRRATE15M-26DEC011430-30, KXBTC15M-26DEC011430-30); pendientes restantes 21; sin liquidar aún 0."
+11477,2026-12-01T19:32:47.043Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+11475,2026-12-01T19:31:18.278Z,INFO,ML backfill: 1 tickers etiquetados (KXNEAR15M-26DEC011430-30); pendientes restantes 25; sin liquidar aún 25.
+11473,2026-12-01T19:30:47.146Z,INFO,"ML backfill: 16 tickers etiquetados (KXUSDCAD15M-26DEC011430-30, KXGBPUSD15M-26DEC011430-30, KXGOLD15M-26DEC011430-30, KXSILVER15M-26DEC011430-30, KXWTI15M-26DEC011430-30, KXZEC15M-26DEC011430-30, KXNATGAS15M-26DEC011430-30, KXCOPPER15M-26DEC011430-30, KXINX15M-26DEC011430-30, KXEURUSD15M-26DEC011430-30, KXUSDJPY15M-26DEC011430-30, KXAUDUSD15M-26DEC011430-30, KXUSDMXN15M-26DEC011430-30, KX10YRRATE15M-26DEC011430-30, KX30YRRATE15M-26DEC011430-30, KXBTC15M-26DEC011430-30); pendientes restantes 59; sin liquidar aún 0."
+11472,2026-12-01T19:29:59.666Z,WARN,"ML snapshot inválido KXINX15M-26DEC011430-30 (late, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11471,2026-12-01T19:29:53.898Z,WARN,"ML snapshot inválido KX10YRRATE15M-26DEC011430-30 (late, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11470,2026-12-01T19:27:15.492Z,WARN,🔔 PRUEBA: Alerta Cuota Gemini IA — Kalshi Quant Pro: Prueba OK · Cuota hoy 95% libre · Recibirás alerta automática al agotarse.
+11466,2026-12-01T19:22:28.626Z,INFO,Respaldo IOC tras Smart Maker cancelado en KX5YRRATE15M-26DEC011430-30: Edge fresco (+7.7¢ @ 55¢) cayó debajo del mínimo (+8¢).
+11465,2026-12-01T19:21:34.127Z,TRADE,TRAILING STOP +12¢ en KX30YRRATE15M-26DEC011430-30 (13x YES vendido @ 63¢ | PnL neto +1.29 USD)
+11464,2026-12-01T19:21:33.515Z,TRADE,KX30YRRATE15M-26DEC011430-30: 🚀 TP1 Elástico en ruptura fuerte (+7.03× ATR · 8.4m): ampliado TP Maker 68¢ → 76¢ (+25¢) y piso Trailing activado.
+11463,2026-12-01T19:21:32.540Z,INFO,Break-Even activado en KX30YRRATE15M-26DEC011430-30 (+12¢): protegiendo piso neto en +5¢ (56¢).
+11462,2026-12-01T19:21:32.072Z,INFO,Respaldo IOC tras Smart Maker cancelado en KX10YRRATE15M-26DEC011430-30: Precio se encareció +4¢ (51¢ → 55¢) durante análisis; entrada cancelada para no pagar de más.
+11461,2026-12-01T19:21:25.597Z,TRADE,"[LIVE] COMPRA REAL 13x YES en KX30YRRATE15M-26DEC011430-30 @ 51¢ ($6.63) · 12ms | [MULTI KX30YRRATE15M] AUTÓMATA 15M [FASE 2 · TENDENCIA UP 8.6m] -> YES | +EV +10.5¢, 3m +0.04% [Ref Live]"
+11460,2026-12-01T19:21:25.597Z,INFO,TP1 Escalonado 50% (7/13x) colocado en libro: YES en KX30YRRATE15M-26DEC011430-30 @ 68¢ (34ms)
+11459,2026-12-01T19:21:25.552Z,INFO,✨ Smart Maker 1.5s llenó 13/13x YES en KX30YRRATE15M-26DEC011430-30 @ 51¢ (ahorro ~+4.3¢/ct · 1.75% fee).
+11458,2026-12-01T19:20:09.952Z,TRADE,TRAILING STOP +14¢ en KXHYPE15M-26DEC011430-30 (7x YES vendido @ 70¢ | PnL neto +0.85 USD)
+11457,2026-12-01T19:20:09.420Z,TRADE,KXHYPE15M-26DEC011430-30: 🚀 TP1 Elástico en ruptura fuerte (+1.72× ATR · 9.8m): ampliado TP Maker 74¢ → 82¢ (+26¢) y piso Trailing activado.
+11456,2026-12-01T19:19:51.551Z,INFO,Trailing Stop activado en KXHYPE15M-26DEC011430-30 (+15¢): asegurando piso en +10¢ (66¢).
+11455,2026-12-01T19:19:47.095Z,INFO,Break-Even activado en KXHYPE15M-26DEC011430-30 (+13¢): protegiendo piso neto en +6¢ (62¢).
+11454,2026-12-01T19:18:16.728Z,TRADE,"[LIVE] COMPRA REAL 7x YES en KXHYPE15M-26DEC011430-30 @ 56¢ ($3.92) · 12ms | [MULTI KXHYPE15M] AUTÓMATA 15M [FASE 1 · APERTURA UP 11.8m] -> YES | +EV +15.7¢, 3m +0.15%, Macro ALCISTA [Ref Spot]"
+11453,2026-12-01T19:18:16.728Z,INFO,TP1 Escalonado 50% (4/7x) colocado en libro: YES en KXHYPE15M-26DEC011430-30 @ 74¢ (23ms)
+11452,2026-12-01T19:18:16.681Z,INFO,✨ Smart Maker 1.5s llenó 6/7x YES en KXHYPE15M-26DEC011430-30 @ 56¢ (ahorro ~+2.3¢/ct · 1.75% fee).
+11451,2026-12-01T19:16:17.358Z,INFO,ML backfill: 1 tickers etiquetados (KXDOGE15M-26DEC011415-15); pendientes restantes 25; sin liquidar aún 25.
+11449,2026-12-01T19:15:46.059Z,INFO,"ML backfill: 16 tickers etiquetados (KXBTC15M-26DEC011415-15, KXETH15M-26DEC011415-15, KXXRP15M-26DEC011415-15, KXNEAR15M-26DEC011415-15, KXBNB15M-26DEC011415-15, KXGOLD15M-26DEC011415-15, KXSOL15M-26DEC011415-15, KXZEC15M-26DEC011415-15, KXSILVER15M-26DEC011415-15, KXWTI15M-26DEC011415-15, KXBRENT15M-26DEC011415-15, KXNATGAS15M-26DEC011415-15, KXCOPPER15M-26DEC011415-15, KXINX15M-26DEC011415-15, KXEURUSD15M-26DEC011415-30, KXUSDJPY15M-26DEC011415-30); pendientes restantes 65; sin liquidar aún 0."
+11448,2026-12-01T19:14:57.284Z,WARN,"ML snapshot inválido KX5YRRATE15M-26DEC011415-15 (late, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11446,2026-12-01T19:11:56.933Z,INFO,Estrategia aplicada: Autómata 3 Fases 15m (smart_15m_automaton · ensemble · Edge 6¢ · TP 17¢ / SL 15¢) — Capital y límites conservados.
+11445,2026-12-01T19:11:54.927Z,INFO,Estrategia aplicada: Autómata 3 Fases 15m (smart_15m_automaton · ensemble · Edge 6¢ · TP 17¢ / SL 15¢) — Capital y límites conservados.
+11444,2026-12-01T19:11:43.830Z,INFO,"Auto-Perfil seleccionó ""IA + Quant Tendencia"" (Rango con Sesgo Alcista 60m · 92%): Gemini IA activa en rango/calma (ATR 0.06%): el veto IA bloquea falsos rompimientos y trampas."
+11443,2026-12-01T19:11:42.905Z,INFO,Auto-Perfil continuo DESACTIVADO (modo manual).
+11442,2026-12-01T19:11:35.472Z,INFO,"Operación Multi-Mercado 15m ACTIVA: 30 mercados (BTC, ETH, SOL, XRP, DOGE, BNB +24) · máx 4 posiciones simultáneas."
+11441,2026-12-01T19:10:00.172Z,TRADE,TAKE PROFIT MAKER +16¢ en KXGOLD15M-26DEC011415-15 (25x YES vendido @ 82¢ | PnL neto +3.54 USD)
+11440,2026-12-01T19:09:59.671Z,INFO,Trailing Stop activado en KXGOLD15M-26DEC011415-15 (+16¢): asegurando piso en +9¢ (75¢).
+11439,2026-12-01T19:09:57.232Z,INFO,Break-Even activado en KXGOLD15M-26DEC011415-15 (+12¢): protegiendo piso neto en +5¢ (71¢).
+11438,2026-12-01T19:09:57.211Z,INFO,Bot INICIADO. Posiciones recuperadas: 1.
+11437,2026-12-01T19:09:20.767Z,INFO,Estrategia aplicada: Autómata 3 Fases 15m (smart_15m_automaton · ensemble · Edge 6¢ · TP 17¢ / SL 15¢) — Capital y límites conservados.
+11436,2026-12-01T19:09:12.358Z,INFO,"Auto-Perfil seleccionó ""IA + Quant Tendencia"" (Mercado Lateral / Rango · 86%): Gemini IA activa en rango/calma (ATR 0.06%): el veto IA bloquea falsos rompimientos y trampas."
+11435,2026-12-01T19:08:48.012Z,INFO,TP Maker colocado en KXGOLD15M-26DEC011415-15: 25x YES @ 82¢ (25ms)
+11434,2026-12-01T19:08:47.978Z,TRADE,IA GEMINI LIVE 25x YES en KXGOLD15M-26DEC011415-15 @ 66¢ ($16.50) · 13ms | Conf 75% | El precio spot mantiene una ventaja clara sobre el strike con indicadores técnicos alcistas y modelos de probabilidad convergentes en 75%. Spread ajustado permite entrada favorable.
+11432,2026-12-01T19:03:22.944Z,WARN,Bot DETENIDO manualmente.
+11431,2026-12-01T19:03:07.644Z,INFO,Protección anti-slippage en KXBTC15M-26DEC011415-15 (YES): Edge fresco (+5.0¢ @ 66¢) cayó debajo del mínimo (+6¢).
+11427,2026-12-01T19:02:55.863Z,INFO,👑 Perfil Admin ACTIVADO: principal LIVE sin puerta Demo; worker Demo paralelo en espera.
+11424,2026-12-01T19:01:18.188Z,INFO,"ML backfill: 5 tickers etiquetados (KXETH15M-26DEC011400-00, KXXRP15M-26DEC011400-00, KXSOL15M-26DEC011400-00, KXBNB15M-26DEC011400-00, KXZEC15M-26DEC011400-00); pendientes restantes 23; sin liquidar aún 23."
+11422,2026-12-01T19:00:47.728Z,ERROR,ML dataset: 12.5% de precios inválidos en 2026-12-01T13:00 (1/8); supera el límite de 5%.
+11421,2026-12-01T19:00:47.136Z,INFO,"ML backfill: 16 tickers etiquetados (KX30YRRATE15M-26DEC011400-00, KX5YRRATE15M-26DEC011400-00, KXBTC15M-26DEC011400-00, KXGOLD15M-26DEC011400-00, KXSILVER15M-26DEC011400-00, KXWTI15M-26DEC011400-00, KXBRENT15M-26DEC011400-00, KXNATGAS15M-26DEC011400-00, KXCOPPER15M-26DEC011400-00, KXINX15M-26DEC011400-00, KXEURUSD15M-26DEC011400-30, KXUSDJPY15M-26DEC011400-30, KXGBPUSD15M-26DEC011400-30, KXUSDCAD15M-26DEC011400-30, KXAUDUSD15M-26DEC011400-30, KXUSDMXN15M-26DEC011400-30); pendientes restantes 52; sin liquidar aún 0."
+11420,2026-12-01T19:00:24.705Z,TRADE,SETTLE LOSS en KX10YRRATE15M-26DEC011400-00: 3x NO | PnL neto -1.36 USD
+11419,2026-12-01T19:00:04.429Z,INFO,Posición expirada/cerrada limpiada: KX10YRRATE15M-26DEC011400-00
+11418,2026-12-01T18:59:55.720Z,WARN,"ML snapshot inválido KX10YRRATE15M-26DEC011400-00 (late, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11417,2026-12-01T18:56:34.347Z,INFO,TP Maker reemplazado en KX10YRRATE15M-26DEC011400-00: 4x NO @ 29¢ (28ms)
+11416,2026-12-01T18:55:57.492Z,INFO,Posición actualizada desde Kalshi: 4x NO en KX10YRRATE15M-26DEC011400-00 @ ~14¢.
+11415,2026-12-01T18:55:56.991Z,INFO,🎯 TP Maker automático (1x) colocado sobre posición manual en KX10YRRATE15M-26DEC011400-00 @ 29¢ (1.75% fee).
+11414,2026-12-01T18:55:56.968Z,INFO,Posición manual detectada en Kalshi: 2x NO en KX10YRRATE15M-26DEC011400-00 @ ~14¢ (monitoreo ultra-rápido activo).
+11413,2026-12-01T18:52:18.347Z,TRADE,BREAK-EVEN +2¢ en KX10YRRATE15M-26DEC011400-00 (8x YES vendido @ 65¢ | PnL neto -0.10 USD)
+11412,2026-12-01T18:51:25.296Z,INFO,Posición actualizada desde Kalshi: 9x YES en KX10YRRATE15M-26DEC011400-00 @ ~63¢.
+11411,2026-12-01T18:51:22.028Z,TRADE,🏃 Toma Escalonada 50% completada en KX10YRRATE15M-26DEC011400-00: 8x YES pasan a RUNNER GRATIS -> 100¢ (Break-Even activo).
+11410,2026-12-01T18:51:22.028Z,TRADE,TAKE PROFIT MAKER +23¢ en KX10YRRATE15M-26DEC011400-00 (3x YES vendido @ 86¢ | PnL neto +0.63 USD)
+11409,2026-12-01T18:51:21.506Z,TRADE,KX10YRRATE15M-26DEC011400-00: 🚀 TP1 Elástico en ruptura fuerte (+7.80× ATR · 8.6m): ampliado TP Maker 78¢ → 86¢ (+23¢) y piso Trailing activado.
+11408,2026-12-01T18:51:21.483Z,INFO,Trailing Stop activado en KX10YRRATE15M-26DEC011400-00 (+14¢): asegurando piso en +9¢ (72¢).
+11407,2026-12-01T18:50:28.860Z,INFO,🛡️ KX10YRRATE15M-26DEC011400-00: Ganando el Target (Spot a favor +7.80x ATR sobre Strike): Stop Loss bloqueado.
+11406,2026-12-01T18:50:09.848Z,TRADE,TAKE PROFIT MAKER +11¢ en KXETH15M-26DEC011400-00 (13x YES vendido @ 69¢ | PnL neto +1.16 USD)
+11405,2026-12-01T18:50:09.623Z,INFO,TP Maker actualizado in-place en KXETH15M-26DEC011400-00: 13x YES @ 60¢ (98ms)
+11404,2026-12-01T18:49:03.339Z,TRADE,"[LIVE] COMPRA REAL 11x YES en KX10YRRATE15M-26DEC011400-00 @ 63¢ ($6.93) · 13ms | [MULTI KX10YRRATE15M] AUTÓMATA 15M [FASE 1 · APERTURA UP 11.0m] -> YES | +EV +10.6¢, 3m +0.04%, Macro ALCISTA [Ref Live]"
+11403,2026-12-01T18:49:03.339Z,INFO,TP1 Escalonado 50% (6/11x) colocado en libro: YES en KX10YRRATE15M-26DEC011400-00 @ 78¢ (25ms)
+11402,2026-12-01T18:48:44.157Z,INFO,🛡️ KXETH15M-26DEC011400-00: Ganando el Target (Spot a favor +0.20x ATR sobre Strike): Stop Loss bloqueado.
+11397,2026-12-01T18:47:26.429Z,TRADE,"[LIVE] COMPRA REAL 13x YES en KXETH15M-26DEC011400-00 @ 58¢ ($7.54) · 11ms | [MULTI KXETH15M] AUTÓMATA 15M [FASE 1 · APERTURA UP 12.6m] -> YES | +EV +7.3¢, 3m +0.03%, Macro ALCISTA · L2 Muro Institucional YES (2299 ct @ 56¢) [Ref 2 fuentes]"
+11396,2026-12-01T18:47:26.429Z,INFO,TP1 Escalonado 50% (7/13x) colocado en libro: YES en KXETH15M-26DEC011400-00 @ 78¢ (56ms)
+11392,2026-12-01T18:45:46.076Z,INFO,"ML backfill: 16 tickers etiquetados (KXBTC15M-26DEC011345-45, KXETH15M-26DEC011345-45, KXSOL15M-26DEC011345-45, KXXRP15M-26DEC011345-45, KXNEAR15M-26DEC011345-45, KXZEC15M-26DEC011345-45, KXBNB15M-26DEC011345-45, KXGOLD15M-26DEC011345-45, KXSILVER15M-26DEC011345-45, KXWTI15M-26DEC011345-45, KXBRENT15M-26DEC011345-45, KXNATGAS15M-26DEC011345-45, KXCOPPER15M-26DEC011345-45, KXINX15M-26DEC011345-45, KXEURUSD15M-26DEC011345-30, KXUSDJPY15M-26DEC011345-30); pendientes restantes 78; sin liquidar aún 0."
+11390,2026-12-01T18:42:58.622Z,INFO,Modelo ML local entrenado (1 Clic): web-451r | Brier OOS 0.0262 vs Libro 0.0270 | Acc 97.1%.
+11389,2026-12-01T18:42:41.060Z,INFO,Modelo ML local entrenado (1 Clic): web-451r | Brier OOS 0.0262 vs Libro 0.0270 | Acc 97.1%.
+11388,2026-12-01T18:37:00.918Z,ERROR,ML dataset: 5.28% de precios inválidos en 2026-12-01T12:00 (14/265); supera el límite de 5%.
+11387,2026-12-01T18:36:08.876Z,INFO,Mapa de Calor 24h: hora 00:00 en KX5YRRATE15M BLOQUEADA.
+11386,2026-12-01T18:36:08.453Z,INFO,Mapa de Calor 24h: hora 00:00 en KXSOL15M BLOQUEADA.
+11385,2026-12-01T18:36:08.106Z,INFO,Mapa de Calor 24h: hora 00:00 en KXNEAR15M BLOQUEADA.
+11384,2026-12-01T18:36:07.560Z,INFO,Mapa de Calor 24h: hora 00:00 en KXBRENT15M BLOQUEADA.
+11383,2026-12-01T18:32:33.182Z,INFO,"ML backfill: 7 tickers etiquetados (KXUSDMXN15M-26DEC011330-30, KXAUDUSD15M-26DEC011330-30, KX10YRRATE15M-26DEC011330-30, KX5YRRATE15M-26DEC011330-30, KXBTC15M-26DEC011330-30, KXETH15M-26DEC011330-30, KXSOL15M-26DEC011330-30); pendientes restantes 23; sin liquidar aún 23."
+11380,2026-12-01T18:32:01.011Z,INFO,"ML backfill: 16 tickers etiquetados (KX30YRRATE15M-26DEC011330-30, KXNEAR15M-26DEC011330-30, KXXRP15M-26DEC011330-30, KXGOLD15M-26DEC011330-30, KXSILVER15M-26DEC011330-30, KXBNB15M-26DEC011330-30, KXWTI15M-26DEC011330-30, KXZEC15M-26DEC011330-30, KXBRENT15M-26DEC011330-30, KXNATGAS15M-26DEC011330-30, KXCOPPER15M-26DEC011330-30, KXINX15M-26DEC011330-30, KXEURUSD15M-26DEC011330-30, KXUSDJPY15M-26DEC011330-30, KXGBPUSD15M-26DEC011330-30, KXUSDCAD15M-26DEC011330-30); pendientes restantes 19; sin liquidar aún 0."
+11379,2026-12-01T18:31:59.626Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+11376,2026-12-01T18:30:45.895Z,INFO,"ML backfill: 16 tickers etiquetados (KX30YRRATE15M-26DEC011330-30, KXNEAR15M-26DEC011330-30, KXXRP15M-26DEC011330-30, KXGOLD15M-26DEC011330-30, KXSILVER15M-26DEC011330-30, KXBNB15M-26DEC011330-30, KXWTI15M-26DEC011330-30, KXZEC15M-26DEC011330-30, KXBRENT15M-26DEC011330-30, KXNATGAS15M-26DEC011330-30, KXCOPPER15M-26DEC011330-30, KXINX15M-26DEC011330-30, KXEURUSD15M-26DEC011330-30, KXUSDJPY15M-26DEC011330-30, KXGBPUSD15M-26DEC011330-30, KXUSDCAD15M-26DEC011330-30); pendientes restantes 65; sin liquidar aún 0."
+11375,2026-12-01T18:30:19.622Z,TRADE,SETTLE LOSS en KXAUDUSD15M-26DEC011330-30: 53x YES | PnL neto -50.03 USD
+11374,2026-12-01T18:30:00.993Z,INFO,Posición expirada/cerrada limpiada: KXAUDUSD15M-26DEC011330-30
+11372,2026-12-01T18:28:38.999Z,TRADE,[LIVE] COMPRA REAL 53x YES en KXAUDUSD15M-26DEC011330-30 @ 94¢ ($49.82) · 11ms | [MULTI KXAUDUSD15M] CIERRE SEGURO BLOQUE 15M [81s] -> YES @ 94¢ -> Cobro 100¢ (+5.6¢ netos · $0 fee salida) | Ventaja +5.2x ATR sobre Target [Ref Live]
+11370,2026-12-01T18:26:44.777Z,WARN,STOP LOSS -44¢ en KXSOL15M-26DEC011330-30 (6x NO vendido @ 24¢ | PnL neto -2.81 USD)
+11369,2026-12-01T18:26:36.219Z,INFO,🛡️ KXSOL15M-26DEC011330-30: Ganando el Target (Spot a favor +0.13x ATR sobre Strike): Stop Loss bloqueado.
+11368,2026-12-01T18:25:17.236Z,INFO,🛡️ KXSOL15M-26DEC011330-30: Ganando el Target (Spot a favor +0.24x ATR sobre Strike): Stop Loss bloqueado.
+11367,2026-12-01T18:24:33.072Z,TRADE,TRAILING STOP +11¢ en KXEURUSD15M-26DEC011330-30 (12x YES vendido @ 57¢ | PnL neto +0.91 USD)
+11366,2026-12-01T18:24:32.576Z,TRADE,KXEURUSD15M-26DEC011330-30: 🚀 TP1 Elástico en ruptura fuerte (+5.71× ATR · 5.5m): ampliado TP Maker 61¢ → 69¢ (+23¢) y piso Trailing activado.
+11365,2026-12-01T18:24:32.554Z,INFO,Break-Even activado en KXEURUSD15M-26DEC011330-30 (+10¢): protegiendo piso neto en +5¢ (51¢).
+11364,2026-12-01T18:24:02.021Z,TRADE,"[LIVE] COMPRA REAL 12x YES en KXEURUSD15M-26DEC011330-30 @ 46¢ ($5.52) · 8ms | [MULTI KXEURUSD15M] AUTÓMATA 15M [FASE 2 · TENDENCIA UP 6.0m] -> YES | +EV +8.0¢, 3m +0.01% [Ref Live]"
+11363,2026-12-01T18:24:02.021Z,INFO,TP1 Escalonado 50% (6/12x) colocado en libro: YES en KXEURUSD15M-26DEC011330-30 @ 61¢ (30ms)
+11362,2026-12-01T18:23:58.758Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.6¢ @ 50¢) cayó debajo del mínimo (+7¢).
+11361,2026-12-01T18:23:58.281Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.6¢ @ 50¢) cayó debajo del mínimo (+7¢).
+11360,2026-12-01T18:23:57.797Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.6¢ @ 50¢) cayó debajo del mínimo (+7¢).
+11359,2026-12-01T18:23:57.326Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.3¢ @ 52¢) cayó debajo del mínimo (+7¢).
+11358,2026-12-01T18:23:56.854Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.3¢ @ 52¢) cayó debajo del mínimo (+7¢).
+11357,2026-12-01T18:23:56.379Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.3¢ @ 52¢) cayó debajo del mínimo (+7¢).
+11356,2026-12-01T18:23:55.797Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.3¢ @ 52¢) cayó debajo del mínimo (+7¢).
+11355,2026-12-01T18:23:55.216Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.3¢ @ 52¢) cayó debajo del mínimo (+7¢).
+11354,2026-12-01T18:23:54.746Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.3¢ @ 52¢) cayó debajo del mínimo (+7¢).
+11353,2026-12-01T18:23:54.273Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.2¢ @ 53¢) cayó debajo del mínimo (+7¢).
+11352,2026-12-01T18:23:53.798Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.2¢ @ 53¢) cayó debajo del mínimo (+7¢).
+11351,2026-12-01T18:23:53.293Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.2¢ @ 53¢) cayó debajo del mínimo (+7¢).
+11350,2026-12-01T18:23:52.790Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.2¢ @ 53¢) cayó debajo del mínimo (+7¢).
+11349,2026-12-01T18:23:52.317Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.2¢ @ 53¢) cayó debajo del mínimo (+7¢).
+11348,2026-12-01T18:23:51.844Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.2¢ @ 53¢) cayó debajo del mínimo (+7¢).
+11347,2026-12-01T18:23:51.372Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.2¢ @ 53¢) cayó debajo del mínimo (+7¢).
+11346,2026-12-01T18:23:50.899Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.2¢ @ 53¢) cayó debajo del mínimo (+7¢).
+11345,2026-12-01T18:23:45.001Z,WARN,STOP LOSS -18¢ en KX5YRRATE15M-26DEC011330-30 (16x NO vendido @ 31¢ | PnL neto -3.40 USD)
+11344,2026-12-01T18:23:29.832Z,INFO,🛡️ KX5YRRATE15M-26DEC011330-30: Ganando el Target (Spot a favor +1.46x ATR sobre Strike): Stop Loss bloqueado.
+11343,2026-12-01T18:23:23.992Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.3¢ @ 52¢) cayó debajo del mínimo (+7¢).
+11342,2026-12-01T18:23:23.513Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.3¢ @ 52¢) cayó debajo del mínimo (+7¢).
+11341,2026-12-01T18:23:23.035Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.3¢ @ 52¢) cayó debajo del mínimo (+7¢).
+11340,2026-12-01T18:23:22.561Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.3¢ @ 52¢) cayó debajo del mínimo (+7¢).
+11339,2026-12-01T18:23:22.088Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.3¢ @ 52¢) cayó debajo del mínimo (+7¢).
+11338,2026-12-01T18:23:21.614Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.1¢ @ 52¢) cayó debajo del mínimo (+7¢).
+11337,2026-12-01T18:23:21.125Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.1¢ @ 52¢) cayó debajo del mínimo (+7¢).
+11336,2026-12-01T18:23:20.652Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.1¢ @ 52¢) cayó debajo del mínimo (+7¢).
+11335,2026-12-01T18:23:20.178Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.1¢ @ 52¢) cayó debajo del mínimo (+7¢).
+11334,2026-12-01T18:23:19.689Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.1¢ @ 52¢) cayó debajo del mínimo (+7¢).
+11333,2026-12-01T18:23:19.195Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.1¢ @ 52¢) cayó debajo del mínimo (+7¢).
+11332,2026-12-01T18:23:18.614Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.1¢ @ 52¢) cayó debajo del mínimo (+7¢).
+11331,2026-12-01T18:23:16.677Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.1¢ @ 52¢) cayó debajo del mínimo (+7¢).
+11330,2026-12-01T18:23:16.187Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.1¢ @ 52¢) cayó debajo del mínimo (+7¢).
+11329,2026-12-01T18:23:15.607Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.1¢ @ 52¢) cayó debajo del mínimo (+7¢).
+11328,2026-12-01T18:23:15.111Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.1¢ @ 52¢) cayó debajo del mínimo (+7¢).
+11327,2026-12-01T18:23:14.636Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.1¢ @ 52¢) cayó debajo del mínimo (+7¢).
+11326,2026-12-01T18:23:14.162Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.1¢ @ 52¢) cayó debajo del mínimo (+7¢).
+11325,2026-12-01T18:23:13.687Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011330-30 (YES): Edge fresco (+6.1¢ @ 52¢) cayó debajo del mínimo (+7¢).
+11324,2026-12-01T18:23:11.378Z,TRADE,"[LIVE] COMPRA REAL 6x NO en KXSOL15M-26DEC011330-30 @ 68¢ ($4.08) · 10ms | [MULTI KXSOL15M] AUTÓMATA 15M [FASE 2 · TENDENCIA DOWN 6.8m] -> NO | +EV +12.7¢, 3m -0.27% [Ref 2 fuentes]"
+11323,2026-12-01T18:23:11.378Z,INFO,TP1 Escalonado 50% (3/6x) colocado en libro: NO en KXSOL15M-26DEC011330-30 @ 86¢ (50ms)
+11322,2026-12-01T18:21:38.864Z,TRADE,TRAILING STOP +12¢ en KXXRP15M-26DEC011330-30 (7x NO vendido @ 72¢ | PnL neto +0.62 USD)
+11321,2026-12-01T18:21:38.363Z,TRADE,KXXRP15M-26DEC011330-30: 🚀 TP1 Elástico en ruptura fuerte (+1.78× ATR · 8.4m): ampliado TP Maker 78¢ → 86¢ (+26¢) y piso Trailing activado.
+11320,2026-12-01T18:21:37.874Z,INFO,Break-Even activado en KXXRP15M-26DEC011330-30 (+12¢): protegiendo piso neto en +6¢ (66¢).
+11319,2026-12-01T18:20:21.383Z,TRADE,"[LIVE] COMPRA REAL 7x NO en KXXRP15M-26DEC011330-30 @ 60¢ ($4.20) · 10ms | [MULTI KXXRP15M] AUTÓMATA 15M [FASE 1 · APERTURA DOWN 9.6m] -> NO | +EV +12.0¢, 3m -0.08%, Macro BAJISTA [Ref 2 fuentes]"
+11318,2026-12-01T18:20:21.383Z,INFO,TP1 Escalonado 50% (4/7x) colocado en libro: NO en KXXRP15M-26DEC011330-30 @ 78¢ (47ms)
+11317,2026-12-01T18:20:18.176Z,TRADE,"[LIVE] COMPRA REAL 16x NO en KX5YRRATE15M-26DEC011330-30 @ 49¢ ($7.84) · 10ms | [MULTI KX5YRRATE15M] AUTÓMATA 15M [FASE 1 · APERTURA DOWN 9.8m] -> NO | +EV +10.6¢, 3m -0.04%, Macro INDECISO [Ref Live]"
+11316,2026-12-01T18:20:18.176Z,INFO,TP1 Escalonado 50% (8/16x) colocado en libro: NO en KX5YRRATE15M-26DEC011330-30 @ 64¢ (22ms)
+11315,2026-12-01T18:16:17.051Z,INFO,ML backfill: 1 tickers etiquetados (KXSOL15M-26DEC011315-15); pendientes restantes 23; sin liquidar aún 23.
+11313,2026-12-01T18:15:46.783Z,INFO,"ML backfill: 16 tickers etiquetados (KXGOLD15M-26DEC011315-15, KXXRP15M-26DEC011315-15, KXBNB15M-26DEC011315-15, KXNEAR15M-26DEC011315-15, KXZEC15M-26DEC011315-15, KXSILVER15M-26DEC011315-15, KXWTI15M-26DEC011315-15, KXBRENT15M-26DEC011315-15, KXNATGAS15M-26DEC011315-15, KXCOPPER15M-26DEC011315-15, KXINX15M-26DEC011315-15, KXEURUSD15M-26DEC011315-30, KXUSDJPY15M-26DEC011315-30, KXGBPUSD15M-26DEC011315-30, KXUSDCAD15M-26DEC011315-30, KXUSDMXN15M-26DEC011315-30); pendientes restantes 76; sin liquidar aún 0."
+11312,2026-12-01T18:14:22.531Z,ERROR,ML dataset: 5.1% de precios inválidos en 2026-12-01T12:00 (8/157); supera el límite de 5%.
+11309,2026-12-01T18:08:33.570Z,WARN,STOP LOSS -23¢ en KXNEAR15M-26DEC011315-15 (9x NO vendido @ 23¢ | PnL neto -2.34 USD)
+11308,2026-12-01T18:08:06.081Z,TRADE,"[LIVE] COMPRA REAL 9x NO en KXNEAR15M-26DEC011315-15 @ 46¢ ($4.14) · 16ms | [MULTI KXNEAR15M] AUTÓMATA 15M [FASE 2 · TENDENCIA DOWN 6.9m] -> NO | +EV +21.9¢, 3m -0.43% [Ref Spot]"
+11307,2026-12-01T18:08:06.081Z,INFO,TP1 Escalonado 50% (5/9x) colocado en libro: NO en KXNEAR15M-26DEC011315-15 @ 64¢ (98ms)
+11306,2026-12-01T18:00:51.299Z,INFO,"ML backfill: 9 tickers etiquetados (KXSOL15M-26DEC011300-00, KXZEC15M-26DEC011300-00, KXSILVER15M-26DEC011300-00, KXWTI15M-26DEC011300-00, KXBRENT15M-26DEC011300-00, KXNATGAS15M-26DEC011300-00, KXINX15M-26DEC011300-00, KXNEAR15M-26DEC011300-00, KXDOGE15M-26DEC011300-00); pendientes restantes 22; sin liquidar aún 21."
+11300,2026-12-01T17:59:57.783Z,WARN,"ML snapshot inválido KX30YRRATE15M-26DEC011300-00 (late, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11291,2026-12-01T17:51:41.873Z,WARN,Orden IOC no llenada (0/7) en KXXRP15M-26DEC011300-00 @ 65¢ (11ms)
+11290,2026-12-01T17:47:06.823Z,INFO,Modelo ML local entrenado (1 Clic): web-429r | Brier OOS 0.0248 vs Libro 0.0261 | Acc 98.2%.
+11288,2026-12-01T17:45:57.959Z,INFO,"ML backfill: 9 tickers etiquetados (KX10YRRATE15M-26DEC011245-45, KXGOLD15M-26DEC011245-45, KXWTI15M-26DEC011245-45, KXNATGAS15M-26DEC011245-45, KXCOPPER15M-26DEC011245-45, KXGBPUSD15M-26DEC011245-30, KXUSDCAD15M-26DEC011245-30, KXAUDUSD15M-26DEC011245-30, KXDOGE15M-26DEC011245-45); pendientes restantes 20; sin liquidar aún 20."
+11284,2026-12-01T17:45:26.296Z,ERROR,ML dataset: 11.25% de precios inválidos en 2026-12-01T11:00 (36/320); supera el límite de 5%.
+11282,2026-12-01T17:45:26.072Z,INFO,"ML backfill: 16 tickers etiquetados (KXBTC15M-26DEC011245-45, KXUSDMXN15M-26DEC011245-30, KX30YRRATE15M-26DEC011245-45, KX5YRRATE15M-26DEC011245-45, KXETH15M-26DEC011245-45, KXSOL15M-26DEC011245-45, KXXRP15M-26DEC011245-45, KXHYPE15M-26DEC011245-45, KXNEAR15M-26DEC011245-45, KXBNB15M-26DEC011245-45, KXSILVER15M-26DEC011245-45, KXZEC15M-26DEC011245-45, KXBRENT15M-26DEC011245-45, KXINX15M-26DEC011245-45, KXEURUSD15M-26DEC011245-30, KXUSDJPY15M-26DEC011245-30); pendientes restantes 20; sin liquidar aún 5."
+11281,2026-12-01T17:45:24.777Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+11277,2026-12-01T17:38:39.295Z,WARN,"SL no llenado (0/1) en KXEURUSD15M-26DEC011245-30 @ 22¢ (slip 0¢), reintentando."
+11276,2026-12-01T17:37:48.897Z,INFO,🛡️ KXEURUSD15M-26DEC011245-30: Ganando el Target (Spot a favor +1.84x ATR sobre Strike): Stop Loss bloqueado.
+11274,2026-12-01T17:37:00.049Z,WARN,STOP LOSS -39¢ en KXBRENT15M-26DEC011245-45 (9x NO vendido @ 22¢ | PnL neto -3.77 USD)
+11273,2026-12-01T17:36:58.399Z,WARN,STOP LOSS -39¢ en KXBRENT15M-26DEC011245-45 (2x NO vendido @ 22¢ | PnL neto -0.84 USD)
+11272,2026-12-01T17:36:44.210Z,INFO,🛡️ KXBRENT15M-26DEC011245-45: Ganando el Target (Spot a favor +76.34x ATR sobre Strike): Stop Loss bloqueado.
+11271,2026-12-01T17:36:18.842Z,INFO,🛡️ KXBRENT15M-26DEC011245-45: Ganando el Target (Spot a favor +76.34x ATR sobre Strike): Stop Loss bloqueado.
+11270,2026-12-01T17:35:57.546Z,WARN,STOP LOSS -21¢ en KXXRP15M-26DEC011245-45 (10x NO vendido @ 20¢ | PnL neto -2.38 USD)
+11269,2026-12-01T17:35:53.771Z,INFO,🛡️ KXBRENT15M-26DEC011245-45: Ganando el Target (Spot a favor +76.34x ATR sobre Strike): Stop Loss bloqueado.
+11268,2026-12-01T17:35:37.999Z,INFO,🎯 TP Maker automático (1x) colocado sobre posición manual en KXEURUSD15M-26DEC011245-30 @ 55¢ (1.75% fee).
+11267,2026-12-01T17:35:37.972Z,INFO,Posición manual detectada en Kalshi: 1x YES en KXEURUSD15M-26DEC011245-30 @ ~38¢ (monitoreo ultra-rápido activo).
+11266,2026-12-01T17:35:28.385Z,INFO,🛡️ KXBRENT15M-26DEC011245-45: Ganando el Target (Spot a favor +76.34x ATR sobre Strike): Stop Loss bloqueado.
+11265,2026-12-01T17:35:17.691Z,TRADE,TRAILING STOP +9¢ en KXEURUSD15M-26DEC011245-30 (8x YES vendido @ 47¢ | PnL neto +0.45 USD)
+11264,2026-12-01T17:35:17.007Z,TRADE,TRAILING STOP +10¢ en KXEURUSD15M-26DEC011245-30 (8x YES vendido @ 48¢ | PnL neto +0.53 USD)
+11263,2026-12-01T17:35:16.389Z,TRADE,KXEURUSD15M-26DEC011245-30: 🚀 TP1 Elástico en ruptura fuerte (+2.07× ATR · 9.7m): ampliado TP Maker 53¢ → 61¢ (+23¢) y piso Trailing activado.
+11262,2026-12-01T17:35:16.367Z,INFO,Break-Even activado en KXEURUSD15M-26DEC011245-30 (+10¢): protegiendo piso neto en +5¢ (43¢).
+11261,2026-12-01T17:35:03.219Z,INFO,🛡️ KXBRENT15M-26DEC011245-45: Ganando el Target (Spot a favor +76.34x ATR sobre Strike): Stop Loss bloqueado.
+11260,2026-12-01T17:34:37.866Z,INFO,🛡️ KXBRENT15M-26DEC011245-45: Ganando el Target (Spot a favor +75.54x ATR sobre Strike): Stop Loss bloqueado.
+11259,2026-12-01T17:34:12.676Z,INFO,🛡️ KXBRENT15M-26DEC011245-45: Ganando el Target (Spot a favor +75.54x ATR sobre Strike): Stop Loss bloqueado.
+11258,2026-12-01T17:33:47.137Z,INFO,🛡️ KXBRENT15M-26DEC011245-45: Ganando el Target (Spot a favor +72.40x ATR sobre Strike): Stop Loss bloqueado.
+11257,2026-12-01T17:33:21.871Z,INFO,🛡️ KXBRENT15M-26DEC011245-45: Ganando el Target (Spot a favor +70.14x ATR sobre Strike): Stop Loss bloqueado.
+11256,2026-12-01T17:33:18.177Z,TRADE,"[LIVE] COMPRA REAL 10x NO en KXXRP15M-26DEC011245-45 @ 41¢ ($4.10) · 12ms | [MULTI KXXRP15M] AUTÓMATA 15M [FASE 1 · APERTURA DOWN 11.7m] -> NO | +EV +11.0¢, 3m -0.05%, Macro INDECISO · L2 Muro Institucional NO (5785 ct @ 38¢) [Ref Spot]"
+11255,2026-12-01T17:33:18.176Z,INFO,TP1 Escalonado 50% (5/10x) colocado en libro: NO en KXXRP15M-26DEC011245-45 @ 59¢ (75ms)
+11254,2026-12-01T17:32:56.290Z,INFO,🛡️ KXBRENT15M-26DEC011245-45: Ganando el Target (Spot a favor +70.14x ATR sobre Strike): Stop Loss bloqueado.
+11253,2026-12-01T17:31:36.603Z,TRADE,"[LIVE] COMPRA REAL 11x NO en KXBRENT15M-26DEC011245-45 @ 61¢ ($6.71) · 12ms | [MULTI KXBRENT15M] AUTÓMATA 15M [FASE 1 · APERTURA DOWN 13.4m] -> NO | +EV +10.7¢, 3m -0.07%, Macro BAJISTA · L2 Muro Institucional NO (6129 ct @ 55¢) [Ref Live]"
+11252,2026-12-01T17:31:36.603Z,INFO,TP1 Escalonado 50% (6/11x) colocado en libro: NO en KXBRENT15M-26DEC011245-45 @ 78¢ (33ms)
+11251,2026-12-01T17:31:19.771Z,TRADE,"[LIVE] COMPRA REAL 16x YES en KXEURUSD15M-26DEC011245-30 @ 38¢ ($6.08) · 10ms | [MULTI KXEURUSD15M] AUTÓMATA 15M [FASE 1 · APERTURA UP 13.7m] -> YES | +EV +8.1¢, 3m +0.02%, Macro INDECISO [Ref Live]"
+11250,2026-12-01T17:31:19.771Z,INFO,TP1 Escalonado 50% (8/16x) colocado en libro: YES en KXEURUSD15M-26DEC011245-30 @ 53¢ (50ms)
+11249,2026-12-01T17:31:17.509Z,INFO,ML backfill: 1 tickers etiquetados (KXHYPE15M-26DEC011230-30); pendientes restantes 24; sin liquidar aún 24.
+11248,2026-12-01T17:31:17.481Z,INFO,Protección anti-slippage en KXEURUSD15M-26DEC011245-30 (YES): Edge fresco (+6.8¢ @ 37¢) cayó debajo del mínimo (+7¢).
+11241,2026-12-01T17:30:46.876Z,INFO,"ML backfill: 16 tickers etiquetados (KXETH15M-26DEC011230-30, KXSOL15M-26DEC011230-30, KXNEAR15M-26DEC011230-30, KXBNB15M-26DEC011230-30, KXZEC15M-26DEC011230-30, KXXRP15M-26DEC011230-30, KXDOGE15M-26DEC011230-30, KXGOLD15M-26DEC011230-30, KXSILVER15M-26DEC011230-30, KXWTI15M-26DEC011230-30, KXBRENT15M-26DEC011230-30, KXNATGAS15M-26DEC011230-30, KXCOPPER15M-26DEC011230-30, KXINX15M-26DEC011230-30, KXEURUSD15M-26DEC011230-30, KXUSDJPY15M-26DEC011230-30); pendientes restantes 67; sin liquidar aún 0."
+11191,2026-12-01T17:28:36.364Z,ERROR,ML dataset: 5.04% de precios inválidos en 2026-12-01T11:00 (6/119); supera el límite de 5%.
+11154,2026-12-01T17:24:51.585Z,TRADE,BREAK-EVEN +3¢ en KXXRP15M-26DEC011230-30 (4x NO vendido @ 47¢ | PnL neto -0.02 USD)
+11149,2026-12-01T17:20:03.593Z,TRADE,🏃 Toma Escalonada 50% completada en KXXRP15M-26DEC011230-30: 4x NO pasan a RUNNER GRATIS -> 100¢ (Break-Even activo).
+11148,2026-12-01T17:20:03.593Z,TRADE,TAKE PROFIT MAKER +18¢ en KXXRP15M-26DEC011230-30 (5x NO vendido @ 62¢ | PnL neto +0.79 USD)
+11147,2026-12-01T17:19:58.637Z,INFO,Trailing Stop activado en KXXRP15M-26DEC011230-30 (+15¢): asegurando piso en +10¢ (54¢).
+11145,2026-12-01T17:19:20.284Z,INFO,Break-Even activado en KXXRP15M-26DEC011230-30 (+12¢): protegiendo piso neto en +6¢ (50¢).
+11139,2026-12-01T17:18:00.470Z,TRADE,"[LIVE] COMPRA REAL 9x NO en KXXRP15M-26DEC011230-30 @ 44¢ ($3.96) · 11ms | [MULTI KXXRP15M] AUTÓMATA 15M [FASE 1 · APERTURA DOWN 12.0m] -> NO | +EV +10.0¢, 3m -0.13%, Macro BAJISTA · L2 Barrido Agresivo NO (+6%) [Ref 2 fuentes]"
+11138,2026-12-01T17:18:00.470Z,INFO,TP1 Escalonado 50% (5/9x) colocado en libro: NO en KXXRP15M-26DEC011230-30 @ 62¢ (13ms)
+11136,2026-12-01T17:17:23.916Z,INFO,"ML backfill: 9 tickers etiquetados (KXEURUSD15M-26DEC011215-30, KXUSDCAD15M-26DEC011215-30, KXAUDUSD15M-26DEC011215-30, KXUSDMXN15M-26DEC011215-30, KX10YRRATE15M-26DEC011215-15, KX30YRRATE15M-26DEC011215-15, KX5YRRATE15M-26DEC011215-15, KXDOGE15M-26DEC011215-15, KXHYPE15M-26DEC011215-15); pendientes restantes 25; sin liquidar aún 25."
+11133,2026-12-01T17:16:52.343Z,INFO,"ML backfill: 16 tickers etiquetados (KXUSDJPY15M-26DEC011215-30, KXGBPUSD15M-26DEC011215-30, KXNEAR15M-26DEC011215-15, KXGOLD15M-26DEC011215-15, KXBTC15M-26DEC011215-15, KXETH15M-26DEC011215-15, KXXRP15M-26DEC011215-15, KXZEC15M-26DEC011215-15, KXBNB15M-26DEC011215-15, KXSILVER15M-26DEC011215-15, KXSOL15M-26DEC011215-15, KXWTI15M-26DEC011215-15, KXBRENT15M-26DEC011215-15, KXNATGAS15M-26DEC011215-15, KXCOPPER15M-26DEC011215-15, KXINX15M-26DEC011215-15); pendientes restantes 21; sin liquidar aún 0."
+11132,2026-12-01T17:16:51.001Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+11127,2026-12-01T17:08:24.970Z,INFO,6.º Modelo ML Local desactivado para tu bot.
+11126,2026-12-01T17:08:21.398Z,INFO,6.º Modelo ML Local activado en tu consenso y filtro +EV.
+11125,2026-12-01T17:08:15.610Z,INFO,Modelo ML local entrenado (1 Clic): web-422r | Brier OOS 0.0262 vs Libro 0.0273 | Acc 98.0%.
+11124,2026-12-01T17:08:02.650Z,INFO,Estrategia aplicada: Autómata 3 Fases 15m (smart_15m_automaton · ensemble · Edge 8¢ · TP 17¢ / SL 15¢) — Capital y límites conservados.
+11123,2026-12-01T17:08:00.304Z,INFO,Auto-Perfil continuo DESACTIVADO (modo manual).
+11122,2026-12-01T17:07:57.622Z,INFO,Estrategia aplicada: Autómata 3 Fases 15m (smart_15m_automaton · ensemble · Edge 8¢ · TP 17¢ / SL 15¢) — Capital y límites conservados.
+11119,2026-12-01T17:07:00.528Z,ERROR,ML dataset: 6.9% de precios inválidos en 2026-12-01T11:00 (2/29); supera el límite de 5%.
+11117,2026-12-01T17:04:05.183Z,WARN,STOP LOSS -18¢ en KXBTC15M-26DEC011215-15 (3x NO vendido @ 41¢ | PnL neto -0.64 USD)
+11116,2026-12-01T17:03:53.063Z,INFO,🛡️ KXBTC15M-26DEC011215-15: Orden manual protegida: Spot sigue en zona del Target (-0.09x ATR); falso SL en libro ignorado.
+11115,2026-12-01T17:02:49.889Z,INFO,▶️ Límite de pérdida diaria actualizado ($150 USD): pausa liberada automáticamente.
+11114,2026-12-01T17:01:57.393Z,WARN,🛑 Límite de pérdida diaria alcanzado ($-19.65 <= -$19.58 (Auto-Escala 4.5% saldo)): pausa temporal hasta mañana.
+11113,2026-12-01T17:01:53.321Z,INFO,🎯 TP Maker automático (50% = 2/4x) colocado sobre posición manual en KXBTC15M-26DEC011215-15 @ 77¢ (1.75% fee).
+11112,2026-12-01T17:01:53.296Z,INFO,Posición manual detectada en Kalshi: 4x NO en KXBTC15M-26DEC011215-15 @ ~59¢ (monitoreo ultra-rápido activo).
+11111,2026-12-01T17:01:18.737Z,INFO,"ML backfill: 2 tickers etiquetados (KXHYPE15M-26DEC011200-00, KXDOGE15M-26DEC011200-00); pendientes restantes 25; sin liquidar aún 25."
+11108,2026-12-01T17:00:47.998Z,INFO,"ML backfill: 16 tickers etiquetados (KXAUDUSD15M-26DEC011200-30, KXUSDMXN15M-26DEC011200-30, KX10YRRATE15M-26DEC011200-00, KX30YRRATE15M-26DEC011200-00, KX5YRRATE15M-26DEC011200-00, KXBTC15M-26DEC011200-00, KXXRP15M-26DEC011200-00, KXGOLD15M-26DEC011200-00, KXETH15M-26DEC011200-00, KXSOL15M-26DEC011200-00, KXBNB15M-26DEC011200-00, KXNEAR15M-26DEC011200-00, KXZEC15M-26DEC011200-00, KXSILVER15M-26DEC011200-00, KXWTI15M-26DEC011200-00, KXBRENT15M-26DEC011200-00); pendientes restantes 90; sin liquidar aún 0."
+11106,2026-12-01T16:59:56.722Z,WARN,"ML snapshot inválido KX5YRRATE15M-26DEC011200-00 (late, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11102,2026-12-01T16:49:38.454Z,INFO,"ML backfill: 3 tickers etiquetados (KXBTC15M-26DEC011145-45, KXNEAR15M-26DEC011145-45, KXSOL15M-26DEC011145-45); pendientes restantes 25; sin liquidar aún 25."
+11092,2026-12-01T16:41:40.563Z,INFO,"Auto-Perfil seleccionó ""IA + Quant Tendencia"" (Tendencia Bajista Fuerte 60m · 89%): Gemini IA activa en rango/calma (ATR 0.04%): el veto IA bloquea falsos rompimientos y trampas."
+11091,2026-12-01T16:41:37.116Z,INFO,"Operación Multi-Mercado 15m ACTIVA: 28 mercados (BTC, ETH, SOL, XRP, BNB, NEAR +22) · máx 6 posiciones simultáneas."
+11090,2026-12-01T16:41:09.480Z,INFO,"ML backfill: 9 tickers etiquetados (KXHYPE15M-26DEC011100-00, KXNEAR15M-26DEC011115-15, KXDOGE15M-26DEC011115-15, KXSOL15M-26DEC011115-15, KXXRP15M-26DEC011115-15, KXHYPE15M-26DEC011130-30, KXETH15M-26DEC011130-30, KXBNB15M-26DEC011130-30, KXDOGE15M-26DEC011130-30); pendientes restantes 33; sin liquidar aún 25."
+11089,2026-12-01T16:41:08.947Z,INFO,Bot INICIADO. Posiciones recuperadas: 0.
+11084,2026-12-01T16:40:34.138Z,ERROR,ML dataset: 89.58% de precios inválidos en 2026-12-01T10:00 (825/921); supera el límite de 5%.
+10970,2026-12-01T16:04:21.286Z,INFO,Modelo ML local entrenado (1 Clic): web-430r | Brier OOS 0.0292 vs Libro 0.0311 | Acc 97.6%.
+10944,2026-12-01T16:00:42.795Z,ERROR,ML dataset: 100% de precios inválidos en 2026-12-01T10:00 (1/1); supera el límite de 5%.
+10932,2026-12-01T15:54:39.964Z,WARN,Bot DETENIDO manualmente.
+10931,2026-12-01T15:53:10.628Z,INFO,▶️ Pausa SL (15m) finalizada en KXDOGE15M (DOGE): reanudando entradas automáticamente.
+10916,2026-12-01T15:46:15.999Z,INFO,"ML backfill: 2 tickers etiquetados (KXHYPE15M-26DEC011045-45, KXBNB15M-26DEC011045-45); pendientes restantes 25; sin liquidar aún 25."
+10908,2026-12-01T15:45:45.547Z,INFO,"ML backfill: 16 tickers etiquetados (KXCOPPER15M-26DEC011045-45, KXINX15M-26DEC011045-45, KXEURUSD15M-26DEC011045-30, KXUSDJPY15M-26DEC011045-30, KXGBPUSD15M-26DEC011045-30, KXUSDCAD15M-26DEC011045-30, KXAUDUSD15M-26DEC011045-30, KXUSDMXN15M-26DEC011045-30, KX10YRRATE15M-26DEC011045-45, KX30YRRATE15M-26DEC011045-45, KX5YRRATE15M-26DEC011045-45, KXETH15M-26DEC011045-45, KXXRP15M-26DEC011045-45, KXDOGE15M-26DEC011045-45, KXSOL15M-26DEC011045-45, KXNEAR15M-26DEC011045-45); pendientes restantes 168; sin liquidar aún 0."
+10903,2026-12-01T15:44:44.217Z,WARN,"ML snapshot inválido KXSILVER15M-26DEC011045-45 (late, fuente orderbook): yes_quote_crossed_or_out_of_range;no_quote_crossed_or_out_of_range;zero_spread_while_open;mid_at_or_below_one_cent"
+10886,2026-12-01T15:43:31.802Z,WARN,"ML snapshot inválido KXWTI15M-26DEC011045-45 (late, fuente orderbook): yes_quote_crossed_or_out_of_range;no_quote_crossed_or_out_of_range;zero_spread_while_open;mid_at_or_below_one_cent"
+10879,2026-12-01T15:40:21.605Z,INFO,▶️ Límite de pérdida diaria ampliado: reanudando operación automáticamente.
+10878,2026-12-01T15:40:10.744Z,WARN,🛑 Límite de pérdida diaria alcanzado ($-19.65 <= -$19.61): pausa temporal hasta mañana.
+10877,2026-12-01T15:40:10.741Z,WARN,STOP LOSS -22¢ en KXHYPE15M-26DEC011045-45 (4x YES vendido @ 37¢ | PnL neto -1.01 USD)
+10876,2026-12-01T15:40:10.741Z,WARN,⏸️ Pausa individual de 30 min activada en KXHYPE15M (HYPE) tras 2 Stop Loss seguidos. Los demás mercados siguen operando.
+10875,2026-12-01T15:40:04.079Z,INFO,🛡️ KXHYPE15M-26DEC011045-45: Ganando el Target (Spot a favor +0.09x ATR sobre Strike): Stop Loss bloqueado.
+10874,2026-12-01T15:38:18.909Z,TRADE,"[LIVE] COMPRA REAL 4x YES en KXHYPE15M-26DEC011045-45 @ 59¢ ($2.36) · 17ms | [MULTI KXHYPE15M] IA + QUANT CONFIRMADO (75% · Confluencia 4/5 · +EV +16.6¢) -> YES | El precio cotiza sobre VWAP y EMA15 con tendencia alcista. La probabilidad del modelo ensemble (68.5%) supera el precio de mercado (56c), ofreciendo un EV positivo claro. [Ref Spot]"
+10873,2026-12-01T15:38:18.909Z,INFO,TP1 Escalonado 50% (2/4x) colocado en libro: YES en KXHYPE15M-26DEC011045-45 @ 79¢ (20ms)
+10872,2026-12-01T15:38:18.876Z,INFO,Protección anti-barrido en KXHYPE15M-26DEC011045-45: 4x llenados (0x vía Limit Maker @ 58¢ · profundidad Ask=1 ct).
+10871,2026-12-01T15:31:00.604Z,INFO,"ML backfill: 9 tickers etiquetados (KXUSDJPY15M-26DEC011030-30, KXGBPUSD15M-26DEC011030-30, KXUSDCAD15M-26DEC011030-30, KXUSDMXN15M-26DEC011030-30, KX10YRRATE15M-26DEC011030-30, KXBTC15M-26DEC011030-30, KX30YRRATE15M-26DEC011030-30, KX5YRRATE15M-26DEC011030-30, KXETH15M-26DEC011030-30); pendientes restantes 25; sin liquidar aún 25."
+10862,2026-12-01T15:29:06.313Z,WARN,"ML snapshot inválido KXGOLD15M-26DEC011030-30 (late, fuente orderbook): yes_quote_crossed_or_out_of_range;no_quote_crossed_or_out_of_range;zero_spread_while_open;mid_at_or_below_one_cent"
+10861,2026-12-01T15:28:49.221Z,WARN,"ML snapshot inválido KXSILVER15M-26DEC011030-30 (late, fuente orderbook): yes_quote_crossed_or_out_of_range;no_quote_crossed_or_out_of_range;zero_spread_while_open;mid_at_or_below_one_cent"
+10837,2026-12-01T15:23:10.359Z,WARN,STOP LOSS -23¢ en KXDOGE15M-26DEC011030-30 (9x NO vendido @ 39¢ | PnL neto -2.37 USD)
+10836,2026-12-01T15:23:10.359Z,WARN,⏸️ Pausa individual de 30 min activada en KXDOGE15M (DOGE) tras 2 Stop Loss seguidos. Los demás mercados siguen operando.
+10835,2026-12-01T15:23:06.641Z,INFO,🛡️ KXDOGE15M-26DEC011030-30: Ganando el Target (Spot a favor +0.18x ATR sobre Strike): Stop Loss bloqueado.
+10834,2026-12-01T15:22:19.093Z,TRADE,[LIVE] COMPRA REAL 9x NO en KXDOGE15M-26DEC011030-30 @ 62¢ ($5.58) · 13ms | [MULTI KXDOGE15M] IA + QUANT CONFIRMADO (85% · Macro60m BAJISTA · +EV +17.2¢) -> NO | Tendencia bajista confirmada por EMA y VWAP. El precio spot está por debajo del strike y los modelos técnicos sugieren una alta probabilidad de cierre bajista. Ventaja clara en el lado NO. [Ref Spot]
+10833,2026-12-01T15:22:19.093Z,INFO,TP1 Escalonado 50% (5/9x) colocado en libro: NO en KXDOGE15M-26DEC011030-30 @ 80¢ (20ms)
+10831,2026-12-01T15:16:34.368Z,INFO,"ML backfill: 6 tickers etiquetados (KXETH15M-26DEC011015-15, KXXRP15M-26DEC011015-15, KXSOL15M-26DEC011015-15, KXDOGE15M-26DEC011015-15, KXNEAR15M-26DEC011015-15, KXZEC15M-26DEC011015-15); pendientes restantes 25; sin liquidar aún 25."
+10816,2026-12-01T15:15:22.103Z,INFO,Mapa de Calor 24h: hora 00:00 en KXBNB15M BLOQUEADA.
+10815,2026-12-01T15:15:21.134Z,INFO,Mapa de Calor 24h: hora 00:00 en KXAUDUSD15M BLOQUEADA.
+10814,2026-12-01T15:15:20.289Z,INFO,Mapa de Calor 24h: hora 00:00 en KXXRP15M BLOQUEADA.
+10813,2026-12-01T15:15:19.184Z,INFO,Mapa de Calor 24h: hora 00:00 en KXGOLD15M BLOQUEADA.
+10812,2026-12-01T15:15:18.232Z,INFO,Mapa de Calor 24h: hora 00:00 en KXETH15M BLOQUEADA.
+10811,2026-12-01T15:15:17.329Z,INFO,Mapa de Calor 24h: hora 00:00 en KXEURUSD15M BLOQUEADA.
+10810,2026-12-01T15:15:16.343Z,INFO,Mapa de Calor 24h: hora 00:00 en KXDOGE15M BLOQUEADA.
+10809,2026-12-01T15:15:15.185Z,INFO,Mapa de Calor 24h: hora 00:00 en KXHYPE15M BLOQUEADA.
+10808,2026-12-01T15:15:14.244Z,INFO,Mapa de Calor 24h: hora 00:00 en KXBTC15M BLOQUEADA.
+10807,2026-12-01T15:14:53.599Z,WARN,"ML snapshot inválido KXUSDMXN15M-26DEC011015-30 (late, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+10804,2026-12-01T15:13:54.811Z,WARN,"ML snapshot inválido KXWTI15M-26DEC011015-15 (late, fuente orderbook): yes_quote_crossed_or_out_of_range;no_quote_crossed_or_out_of_range;zero_spread_while_open;mid_at_or_below_one_cent"
+10779,2026-12-01T15:05:37.863Z,INFO,Modelo ML global desactivado por el administrador (dataset 15m conservado).
+10778,2026-12-01T15:05:31.639Z,INFO,Modelo ML global desactivado por el administrador (dataset 15m conservado).
+10777,2026-12-01T15:04:25.502Z,INFO,Modelo ML local entrenado (1 Clic): web-464r | Brier OOS 0.0222 vs Libro 0.0261 | Acc 98.5%.
+10776,2026-12-01T15:01:50.169Z,INFO,"Operación Multi-Mercado 15m ACTIVA: 30 mercados (BTC, ETH, SOL, XRP, DOGE, BNB +24) · máx 4 posiciones simultáneas."
+10775,2026-12-01T15:01:37.315Z,INFO,"Auto-Perfil seleccionó ""IA + Quant Tendencia"" (Rango con Sesgo Alcista 60m · 92%): Gemini IA activa en rango/calma (ATR 0.25%): el veto IA bloquea falsos rompimientos y trampas."
+10759,2026-12-01T15:00:45.967Z,INFO,"ML backfill: 16 tickers etiquetados (KXUSDJPY15M-26DEC011000-30, KXAUDUSD15M-26DEC011000-30, KXINX15M-26DEC011000-00, KXGOLD15M-26DEC011000-00, KXSILVER15M-26DEC011000-00, KXWTI15M-26DEC011000-00, KXBRENT15M-26DEC011000-00, KXNATGAS15M-26DEC011000-00, KXCOPPER15M-26DEC011000-00, KXEURUSD15M-26DEC011000-30, KXGBPUSD15M-26DEC011000-30, KXBTC15M-26DEC011000-00, KXUSDCAD15M-26DEC011000-30, KXUSDMXN15M-26DEC011000-30, KXETH15M-26DEC011000-00, KX10YRRATE15M-26DEC011000-00); pendientes restantes 162; sin liquidar aún 0."
+10753,2026-12-01T15:00:34.393Z,ERROR,ML dataset: 100% de precios inválidos en 2026-12-01T09:00 (1/1); supera el límite de 5%.
+10729,2026-12-01T14:47:58.232Z,TRADE,TAKE PROFIT MAKER +15¢ en KXBNB15M-26DEC011000-00 (1x YES vendido @ 83¢ | PnL neto +0.13 USD)
+10728,2026-12-01T14:47:55.381Z,INFO,Trailing Stop activado en KXBNB15M-26DEC011000-00 (+13¢): asegurando piso en +9¢ (77¢).
+10727,2026-12-01T14:47:53.946Z,INFO,Break-Even activado en KXBNB15M-26DEC011000-00 (+11¢): protegiendo piso neto en +5¢ (73¢).
+10726,2026-12-01T14:46:18.534Z,INFO,"ML backfill: 2 tickers etiquetados (KXDOGE15M-26DEC010945-45, KXBNB15M-26DEC010945-45); pendientes restantes 25; sin liquidar aún 25."
+10725,2026-12-01T14:46:17.773Z,TRADE,[LIVE] COMPRA REAL 1x YES en KXBNB15M-26DEC011000-00 @ 68¢ ($0.68) · 9ms | [MULTI KXBNB15M] IA + QUANT CONFIRMADO (85% · Confluencia 4/5 · +EV +19.1¢) -> YES | BNB muestra impulso alcista claro superando el strike con margen. Modelos estadísticos sugieren alta probabilidad de cierre sobre 560.34. Spread ajustado y tendencia favorable. [Ref Spot]
+10724,2026-12-01T14:46:17.773Z,INFO,TP Maker (1x) colocado en libro: YES en KXBNB15M-26DEC011000-00 @ 83¢ (16ms)
+10723,2026-12-01T14:46:17.743Z,INFO,Protección anti-barrido en KXBNB15M-26DEC011000-00: 1x llenados (0x vía Limit Maker @ 67¢ · profundidad Ask=1 ct).
+10722,2026-12-01T14:46:14.443Z,INFO,Protección anti-slippage en KXBNB15M-26DEC011000-00 (YES): Precio se encareció +3¢ (67¢ → 70¢) durante análisis; entrada cancelada para no pagar de más.
+10717,2026-12-01T14:45:47.722Z,INFO,"ML backfill: 16 tickers etiquetados (KXCOPPER15M-26DEC010945-45, KXBTC15M-26DEC010945-45, KXSOL15M-26DEC010945-45, KXNEAR15M-26DEC010945-45, KXHYPE15M-26DEC010945-45, KXGOLD15M-26DEC010945-45, KXSILVER15M-26DEC010945-45, KXWTI15M-26DEC010945-45, KXBRENT15M-26DEC010945-45, KXNATGAS15M-26DEC010945-45, KXEURUSD15M-26DEC010945-30, KXUSDJPY15M-26DEC010945-30, KXGBPUSD15M-26DEC010945-30, KXETH15M-26DEC010945-45, KXUSDCAD15M-26DEC010945-30, KXAUDUSD15M-26DEC010945-30); pendientes restantes 174; sin liquidar aún 0."
+10701,2026-12-01T14:44:40.146Z,WARN,ML backfill: 1 tickers con error consultando liquidación Kalshi; se reintentará.
+10699,2026-12-01T14:44:33.807Z,WARN,"ML snapshot inválido KXSOL15M-26DEC010945-45 (late, fuente orderbook): yes_quote_crossed_or_out_of_range;no_quote_crossed_or_out_of_range;zero_spread_while_open;mid_at_or_below_one_cent"
+10698,2026-12-01T14:44:19.546Z,WARN,"ML snapshot inválido KXBNB15M-26DEC010945-45 (late, fuente orderbook): yes_quote_crossed_or_out_of_range;no_quote_crossed_or_out_of_range;zero_spread_while_open;mid_at_or_below_one_cent"
+10697,2026-12-01T14:44:15.508Z,WARN,"ML snapshot inválido KXXRP15M-26DEC010945-45 (late, fuente orderbook): yes_quote_crossed_or_out_of_range;no_quote_crossed_or_out_of_range;zero_spread_while_open;mid_at_or_below_one_cent"
+10696,2026-12-01T14:44:09.657Z,WARN,ML backfill: 1 tickers con error consultando liquidación Kalshi; se reintentará.
+10694,2026-12-01T14:43:52.804Z,WARN,"ML snapshot inválido KXBTC15M-26DEC010945-45 (late, fuente orderbook): yes_quote_crossed_or_out_of_range;no_quote_crossed_or_out_of_range;zero_spread_while_open;mid_at_or_below_one_cent"
+10689,2026-12-01T14:43:38.895Z,WARN,ML backfill: 1 tickers con error consultando liquidación Kalshi; se reintentará.
+10672,2026-12-01T14:43:08.218Z,WARN,ML backfill: 1 tickers con error consultando liquidación Kalshi; se reintentará.
+10671,2026-12-01T14:42:37.608Z,WARN,ML backfill: 1 tickers con error consultando liquidación Kalshi; se reintentará.
+10670,2026-12-01T14:42:07.033Z,WARN,ML backfill: 1 tickers con error consultando liquidación Kalshi; se reintentará.
+10669,2026-12-01T14:41:36.295Z,WARN,ML backfill: 1 tickers con error consultando liquidación Kalshi; se reintentará.
+10668,2026-12-01T14:41:05.760Z,WARN,ML backfill: 1 tickers con error consultando liquidación Kalshi; se reintentará.
+10667,2026-12-01T14:40:35.097Z,WARN,ML backfill: 1 tickers con error consultando liquidación Kalshi; se reintentará.
+10666,2026-12-01T14:40:04.793Z,WARN,ML backfill: 1 tickers con error consultando liquidación Kalshi; se reintentará.
+10665,2026-12-01T14:39:34.108Z,WARN,ML backfill: 1 tickers con error consultando liquidación Kalshi; se reintentará.
+10664,2026-12-01T14:39:03.148Z,WARN,ML backfill: 1 tickers con error consultando liquidación Kalshi; se reintentará.
+10663,2026-12-01T14:38:32.391Z,WARN,ML backfill: 1 tickers con error consultando liquidación Kalshi; se reintentará.
+10662,2026-12-01T14:38:01.511Z,WARN,ML backfill: 1 tickers con error consultando liquidación Kalshi; se reintentará.
+10661,2026-12-01T14:37:30.894Z,WARN,ML backfill: 1 tickers con error consultando liquidación Kalshi; se reintentará.
+10657,2026-12-01T14:37:00.322Z,WARN,ML backfill: 1 tickers con error consultando liquidación Kalshi; se reintentará.
+10656,2026-12-01T14:36:29.672Z,WARN,ML backfill: 1 tickers con error consultando liquidación Kalshi; se reintentará.
+10655,2026-12-01T14:35:59.479Z,WARN,ML backfill: 1 tickers con error consultando liquidación Kalshi; se reintentará.
+10654,2026-12-01T14:35:25.649Z,WARN,ML backfill: 1 tickers con error consultando liquidación Kalshi; se reintentará.
+10653,2026-12-01T14:34:55.226Z,WARN,ML backfill: 1 tickers con error consultando liquidación Kalshi; se reintentará.
+10652,2026-12-01T14:34:24.712Z,WARN,ML backfill: 1 tickers con error consultando liquidación Kalshi; se reintentará.
+10651,2026-12-01T14:33:54.321Z,WARN,ML backfill: 1 tickers con error consultando liquidación Kalshi; se reintentará.
+10650,2026-12-01T14:33:22.944Z,WARN,ML backfill: 1 tickers con error consultando liquidación Kalshi; se reintentará.
+10649,2026-12-01T14:32:52.504Z,WARN,ML backfill: 1 tickers con error consultando liquidación Kalshi; se reintentará.
+10647,2026-12-01T14:31:49.921Z,WARN,ML backfill: 1 tickers con error consultando liquidación Kalshi; se reintentará.
+10641,2026-12-01T14:30:48.292Z,INFO,"ML backfill: 8 tickers etiquetados (KXETH15M-26DEC010930-30, KXXRP15M-26DEC010930-30, KXDOGE15M-26DEC010930-30, KXSOL15M-26DEC010930-30, KXBNB15M-26DEC010930-30, KXNEAR15M-26DEC010930-30, KXZEC15M-26DEC010930-30, KXHYPE15M-26DEC010930-30); pendientes restantes 20; sin liquidar aún 17."
+10624,2026-12-01T14:29:38.800Z,WARN,"ML snapshot inválido KXGOLD15M-26DEC010930-30 (late, fuente orderbook): yes_quote_crossed_or_out_of_range;no_quote_crossed_or_out_of_range;zero_spread_while_open;mid_at_or_below_one_cent"
+10623,2026-12-01T14:28:41.632Z,WARN,"ML snapshot inválido KXDOGE15M-26DEC010930-30 (late, fuente orderbook): yes_quote_crossed_or_out_of_range;no_quote_crossed_or_out_of_range;zero_spread_while_open;mid_at_or_below_one_cent"
+10602,2026-12-01T14:23:50.085Z,WARN,STOP LOSS -22¢ en KXDOGE15M-26DEC010930-30 (17x NO vendido @ 36¢ | PnL neto -4.30 USD)
+10601,2026-12-01T14:23:48.425Z,WARN,STOP LOSS -24¢ en KXDOGE15M-26DEC010930-30 (2x NO vendido @ 34¢ | PnL neto -0.55 USD)
+10600,2026-12-01T14:23:36.448Z,INFO,🛡️ KXDOGE15M-26DEC010930-30: Ganando el Target (Spot a favor +0.50x ATR sobre Strike): Stop Loss bloqueado.
+10599,2026-12-01T14:22:45.285Z,TRADE,"[LIVE] COMPRA REAL 19x NO en KXDOGE15M-26DEC010930-30 @ 58¢ ($11.02) · 12ms | [MULTI KXDOGE15M] IA + QUANT CONFIRMADO (85% · Macro60m BAJISTA · +EV +23.5¢) -> NO | Tendencia bajista clara, precio bajo VWAP y EMA15. Modelos cuantitativos sugieren probabilidad de YES inferior al 30%. El mercado sobrevalora el YES frente a la presión vendedora actual. [Ref 2 fuentes]"
+10598,2026-12-01T14:22:45.285Z,INFO,TP1 Escalonado 50% (10/19x) colocado en libro: NO en KXDOGE15M-26DEC010930-30 @ 74¢ (62ms)
+10589,2026-12-01T14:16:18.817Z,INFO,"ML backfill: 6 tickers etiquetados (KXBNB15M-26DEC010915-15, KXETH15M-26DEC010915-15, KXXRP15M-26DEC010915-15, KXSOL15M-26DEC010915-15, KXHYPE15M-26DEC010915-15, KXNEAR15M-26DEC010915-15); pendientes restantes 24; sin liquidar aún 24."
+10586,2026-12-01T14:15:47.524Z,INFO,"ML backfill: 16 tickers etiquetados (KXNATGAS15M-26DEC010915-15, KX5YRRATE15M-26DEC010915-15, KXGOLD15M-26DEC010915-15, KXSILVER15M-26DEC010915-15, KXWTI15M-26DEC010915-15, KXBRENT15M-26DEC010915-15, KXCOPPER15M-26DEC010915-15, KXEURUSD15M-26DEC010915-30, KXUSDJPY15M-26DEC010915-30, KXDOGE15M-26DEC010915-15, KXGBPUSD15M-26DEC010915-30, KXUSDCAD15M-26DEC010915-30, KXAUDUSD15M-26DEC010915-30, KXUSDMXN15M-26DEC010915-30, KX10YRRATE15M-26DEC010915-15, KX30YRRATE15M-26DEC010915-15); pendientes restantes 161; sin liquidar aún 0."
+10568,2026-12-01T14:14:01.224Z,WARN,"ML snapshot inválido KXGOLD15M-26DEC010915-15 (late, fuente orderbook): yes_quote_crossed_or_out_of_range;no_quote_crossed_or_out_of_range;zero_spread_while_open;mid_at_or_below_one_cent"
+10567,2026-12-01T14:13:53.139Z,WARN,"ML snapshot inválido KXXRP15M-26DEC010915-15 (late, fuente orderbook): yes_quote_crossed_or_out_of_range;no_quote_crossed_or_out_of_range;zero_spread_while_open;mid_at_or_below_one_cent"
+10549,2026-12-01T14:13:30.715Z,WARN,"ML snapshot inválido KXBTC15M-26DEC010915-15 (late, fuente orderbook): yes_quote_crossed_or_out_of_range;no_quote_crossed_or_out_of_range;zero_spread_while_open;mid_at_or_below_one_cent"
+10543,2026-12-01T14:06:01.087Z,INFO,Modelo ML local entrenado (1 Clic): web-515r | Brier OOS 0.0261 vs Libro 0.0281 | Acc 96.7%.
+10542,2026-12-01T14:02:21.674Z,INFO,"ML backfill: 7 tickers etiquetados (KXNEAR15M-26DEC010900-00, KXETH15M-26DEC010900-00, KXSOL15M-26DEC010900-00, KXXRP15M-26DEC010900-00, KXDOGE15M-26DEC010900-00, KXBNB15M-26DEC010900-00, KXZEC15M-26DEC010900-00); pendientes restantes 24; sin liquidar aún 24."
+10539,2026-12-01T14:01:21.638Z,INFO,ML backfill: 1 tickers etiquetados (KXHYPE15M-26DEC010900-00); pendientes restantes 148; sin liquidar aún 29.
+10536,2026-12-01T14:00:50.859Z,INFO,"ML backfill: 16 tickers etiquetados (KXBRENT15M-26DEC010900-00, KXCOPPER15M-26DEC010900-00, KX5YRRATE15M-26DEC010900-00, KXNATGAS15M-26DEC010900-00, KXUSDCAD15M-26DEC010900-30, KX10YRRATE15M-26DEC010900-00, KXAUDUSD15M-26DEC010900-30, KXBTC15M-26DEC010900-00, KXSILVER15M-26DEC010900-00, KXGOLD15M-26DEC010900-00, KXWTI15M-26DEC010900-00, KXEURUSD15M-26DEC010900-30, KXUSDJPY15M-26DEC010900-30, KXGBPUSD15M-26DEC010900-30, KXUSDMXN15M-26DEC010900-30, KX30YRRATE15M-26DEC010900-00); pendientes restantes 165; sin liquidar aún 6."
+10520,2026-12-01T14:00:34.965Z,ERROR,ML dataset: 100% de precios inválidos en 2026-12-01T08:00 (1/1); supera el límite de 5%.
+10519,2026-12-01T13:59:18.739Z,WARN,"ML snapshot inválido KXGOLD15M-26DEC010900-00 (late, fuente orderbook): yes_quote_crossed_or_out_of_range;no_quote_crossed_or_out_of_range;zero_spread_while_open;mid_at_or_below_one_cent"
+10518,2026-12-01T13:59:16.718Z,WARN,"ML snapshot inválido KXETH15M-26DEC010900-00 (late, fuente orderbook): yes_quote_crossed_or_out_of_range;no_quote_crossed_or_out_of_range;zero_spread_while_open;mid_at_or_below_one_cent"
+10517,2026-12-01T13:59:10.563Z,WARN,"ML snapshot inválido KXSOL15M-26DEC010900-00 (late, fuente orderbook): yes_quote_crossed_or_out_of_range;no_quote_crossed_or_out_of_range;zero_spread_while_open;mid_at_or_below_one_cent"
+10495,2026-12-01T13:58:31.560Z,WARN,"ML snapshot inválido KXBNB15M-26DEC010900-00 (late, fuente orderbook): yes_quote_crossed_or_out_of_range;no_quote_crossed_or_out_of_range;zero_spread_while_open;mid_at_or_below_one_cent"

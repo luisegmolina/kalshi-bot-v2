@@ -659,7 +659,40 @@ export interface SpotStrikeContext {
   atrScale: number;
   isBasisProne?: boolean;
   hasDelayedBars?: boolean;
+  sourceCount?: number;
   updatedMs: number;
+}
+
+export interface RecentMakerAttemptRecord {
+  ticker: string;
+  side: "yes" | "no";
+  entry_cents: number;
+  tp_cents: number;
+  sl_cents: number;
+  tsMs: number;
+}
+
+/**
+ * Matches a newly discovered Kalshi position against a bot Maker entry that expired/canceled
+ * moments earlier (fixes #11549->#11550 KX5YRRATE15M race where an in-flight Maker fill was
+ * misclassified as "Posición manual detectada en Kalshi").
+ */
+export function matchRecentMakerAttempt(
+  attempts: Map<string, RecentMakerAttemptRecord>,
+  ticker: string,
+  side: "yes" | "no",
+  nowMs = Date.now(),
+  ttlMs = 25_000
+): RecentMakerAttemptRecord | null {
+  const rec = attempts.get(ticker);
+  if (!rec) return null;
+  if (nowMs - rec.tsMs > ttlMs) {
+    attempts.delete(ticker);
+    return null;
+  }
+  if (rec.side !== side) return null;
+  attempts.delete(ticker);
+  return rec;
 }
 
 /**
@@ -728,14 +761,28 @@ export function evaluateStrikeShieldDecision(params: {
   const isBasisProneSpot =
     Boolean(spotCtx?.isBasisProne) ||
     (Boolean(ticker) && isBasisProneCategory(getKalshi15mSeriesInfo(seriesFromMarketTicker(ticker!)).category));
-  // Guard against delayed/contangoed Yahoo futures feeds (GC=F, NG=F, CL=F) falsely claiming "winning target"
-  // when Kalshi's live institutional book already collapsed to <= 22c (>= 78% against us, fixes #2565 NatGas -> 3c)!
-  const basisFeedContradictedByBook = isBasisProneSpot && currentBid <= 22;
-  const isWinningTarget = hasFreshSpot && signedWinDistUsd !== null && signedWinDistUsd >= 0 && !basisFeedContradictedByBook;
   const entryCents = Number(pos.entry_cents);
   const hasValidEntry = Number.isFinite(entryCents) && entryCents > 0;
   const isWinningPosition = hasValidEntry && currentBid >= entryCents;
   const effSlCents = Math.max(0, Math.trunc(Number(params.slCents ?? pos.sl_cents ?? 0)));
+  const isBotManagedTpSl = !pos.external && !pos.is_endgame && hasValidEntry && effSlCents > 0;
+
+  // Guard against delayed/contangoed feeds AND thin-altcoin single-source lag falsely claiming "winning target"
+  // while Kalshi's live institutional book already collapsed past our Stop Loss (fixes #11253 BRENT +76x ATR -> -39c,
+  // #11324 SOL +0.13x ATR -> -44c, #11548 NEAR [Ref Spot] -> -27c, #10599/#10834 DOGE -> -24c, #10874 HYPE -> -22c)!
+  const basisFeedContradictedByBook = isBasisProneSpot && currentBid <= 22;
+  const bookCollapseBeyondSl = isBotManagedTpSl && currentBid <= entryCents - (effSlCents + 5);
+  const absurdBasisCushion = hasFreshSpot && cushionAtr > 12;
+  const singleSourceUnreliable = isBotManagedTpSl && hasFreshSpot && spotCtx?.sourceCount === 1;
+  const razorThinLeadUnreliable = isBotManagedTpSl && hasFreshSpot && cushionAtr >= 0 && cushionAtr < 0.65;
+  const targetShieldInvalidated =
+    basisFeedContradictedByBook ||
+    bookCollapseBeyondSl ||
+    absurdBasisCushion ||
+    singleSourceUnreliable ||
+    razorThinLeadUnreliable;
+  const isWinningTarget =
+    hasFreshSpot && signedWinDistUsd !== null && signedWinDistUsd >= 0 && !targetShieldInvalidated;
 
   // 0. UNIVERSAL HARD RULES: NEVER activate Stop Loss unless SL price condition is met AND losing the 15m round!
   if (trigger === "SL" && isWinningPosition) {
@@ -765,7 +812,7 @@ export function evaluateStrikeShieldDecision(params: {
       hasFreshSpot,
     };
   }
-  if (trigger === "SL" && params.requireVerifiedTargetLoss && !hasFreshSpot && currentBid > 8) {
+  if (trigger === "SL" && params.requireVerifiedTargetLoss && !hasFreshSpot && !bookCollapseBeyondSl && currentBid > 8) {
     return {
       overrideTrigger: null,
       shielded: true,
@@ -831,16 +878,17 @@ export function evaluateStrikeShieldDecision(params: {
     return { overrideTrigger: trigger, shielded: false, cushionAtr, hasFreshSpot };
   }
 
-  // 3. Bot positions: also guard against 1-tick micro-noise touches at the Strike (`cushionAtr >= -0.22`),
-  // UNLESS the book has already suffered a catastrophic collapse beyond `slCents + 6¢` while losing Target!
+  // 3. Bot positions: also guard against 1-tick micro-noise negative touches at the Strike (`-0.22 <= cushionAtr < 0`),
+  // UNLESS the target shield was invalidated (collapse >= SL+5c, single-source, absurd basis, or razor-thin lead)!
   const catastrophicLossBeyondSl =
-    hasValidEntry && effSlCents > 0 && currentBid <= entryCents - (effSlCents + 6);
+    hasValidEntry && effSlCents > 0 && currentBid <= entryCents - (effSlCents + 5);
   if (
     trigger === "SL" &&
     Number(cfg.strike_shield_enabled ?? 1) !== 0 &&
     hasFreshSpot &&
-    !basisFeedContradictedByBook &&
+    !targetShieldInvalidated &&
     !catastrophicLossBeyondSl &&
+    cushionAtr < 0 &&
     cushionAtr >= -0.22 &&
     minutesLeft > 0.6
   ) {
@@ -1313,6 +1361,7 @@ export class TradingBot {
   private settledOrClosedTickers = new Map<string, number>();
   private recentlyExitedTickers = new Map<string, number>();
   private recentlyOpenedTickers = new Map<string, number>();
+  private recentlyAttemptedMakerEntries = new Map<string, RecentMakerAttemptRecord>();
   private pendingBotOrderTickers = new Map<string, number>();
   private knownTpOrders = new Map<string, KnownTpOrderRecord>();
   private marketFetchInFlight = new Map<string, Promise<any | null>>();
@@ -3144,7 +3193,7 @@ export class TradingBot {
           const yAbove = marketYesIsAbove(mkt);
           if (!tPrice || tPrice <= 0 || yAbove === null) return null;
 
-          const [{ summary: obS }, [, candles], [compSpot]] = await Promise.all([
+          const [{ summary: obS }, [, candles], [compSpot, compSpotSources]] = await Promise.all([
             client.getLiveOrderbookSummaryFast(tk, 5),
             fetchCandles1m(sCode, 25),
             fetchCompositeSpotForSeries(sCode),
@@ -3202,6 +3251,7 @@ export class TradingBot {
             seriesTicker: sCode,
             strictGoldenRules: true,
             hasDelayedBars,
+            spotSourcesCount: compSpotSources,
             price: spot,
             targetPrice: tPrice,
             yesIsAbove: yAbove,
@@ -3311,7 +3361,7 @@ export class TradingBot {
     }
 
     const client = this.getClient(cfg);
-    const [mkt, { summary: obS }, bal, [, candles], [compSpot]] = await Promise.all([
+    const [mkt, { summary: obS }, bal, [, candles], [compSpot, compSpotSources]] = await Promise.all([
       client.getMarket(cleanTicker).catch(() => null),
       client.getLiveOrderbookSummaryFast(cleanTicker, 5),
       this.getBalanceFast(client, true).catch(() => this.lastBalance),
@@ -3343,6 +3393,7 @@ export class TradingBot {
       seriesTicker: series,
       strictGoldenRules: true,
       hasDelayedBars,
+      spotSourcesCount: compSpotSources,
       price: spot,
       targetPrice: tPrice,
       yesIsAbove: yAbove,
@@ -3549,7 +3600,7 @@ export class TradingBot {
       changed = true;
     }
 
-    // 2. Immediately add newly opened manual Kalshi positions
+    // 2. Immediately add newly opened Kalshi positions (adopting in-flight expired bot Maker fills as bot-managed!)
     for (const ep of diff.added) {
       const checkNow = Date.now();
       if (this.isTickerOrderInFlight(ep.ticker, checkNow) || this.openPositions[ep.ticker]) continue;
@@ -3557,6 +3608,38 @@ export class TradingBot {
       if (exitedAt && checkNow - exitedAt < 20_000) continue;
       const openedByBotAt = this.recentlyOpenedTickers.get(ep.ticker);
       if (openedByBotAt && checkNow - openedByBotAt < 12_000) continue;
+      const matchedMaker = matchRecentMakerAttempt(this.recentlyAttemptedMakerEntries, ep.ticker, ep.side, checkNow);
+      if (matchedMaker) {
+        const adoptedEntry = ep.entry_cents > 0 ? ep.entry_cents : matchedMaker.entry_cents;
+        const adoptedScaleOut = ep.contracts >= 2 && matchedMaker.tp_cents > 0;
+        this.openPositions[ep.ticker] = {
+          side: ep.side,
+          entry_cents: adoptedEntry,
+          contracts: ep.contracts,
+          opened_at_ms: checkNow,
+          tp_cents: matchedMaker.tp_cents,
+          sl_cents: matchedMaker.sl_cents,
+          scale_out_50: adoptedScaleOut,
+          entry_is_maker: true,
+          external: false,
+          ...(ep.exact_contracts !== undefined ? { _exact_contracts: ep.exact_contracts } : {}),
+        };
+        savePosition(cfg.mode, ep.ticker, ep.side, adoptedEntry, ep.contracts, {
+          user_id: this.userId,
+          is_external: false,
+          tp_cents: matchedMaker.tp_cents,
+          sl_cents: matchedMaker.sl_cents,
+          scale_out_50: adoptedScaleOut,
+          entry_is_maker: true,
+        });
+        logEvent(
+          "INFO",
+          `🔄 Orden Maker llenada en vuelo adoptada por el bot: ${ep.contracts}x ${ep.side.toUpperCase()} en ${ep.ticker} @ ${adoptedEntry}¢ (TP +${matchedMaker.tp_cents}¢ / SL -${matchedMaker.sl_cents}¢ activos).`,
+          this.userId
+        );
+        changed = true;
+        continue;
+      }
       this.openPositions[ep.ticker] = {
         side: ep.side,
         entry_cents: ep.entry_cents,
@@ -4483,6 +4566,11 @@ export class TradingBot {
     if (this.recentlyOpenedTickers.size > 40) {
       for (const [tk, tsMs] of this.recentlyOpenedTickers.entries()) {
         if (nowMs - tsMs > 60_000) this.recentlyOpenedTickers.delete(tk);
+      }
+    }
+    if (this.recentlyAttemptedMakerEntries.size > 20) {
+      for (const [tk, rec] of this.recentlyAttemptedMakerEntries.entries()) {
+        if (nowMs - rec.tsMs > 45_000) this.recentlyAttemptedMakerEntries.delete(tk);
       }
     }
     const quoteKeys = Object.keys(this.quotesByTicker);
@@ -5677,6 +5765,7 @@ export class TradingBot {
           yesIsAbove: marketYesIsAbove(market),
           atrPct: Number(primaryAnalysis.atr_pct ?? 0.08),
           atrScale: getKalshi15mSeriesInfo(primarySeries).atrScale || 1.0,
+          sourceCount: Number((primaryAnalysis as any).spot_sources_count ?? 0) || undefined,
           updatedMs: Date.now(),
         });
       }
@@ -6269,6 +6358,7 @@ export class TradingBot {
             yesIsAbove: yAboveCand,
             atrPct: Number(an.atr_pct ?? 0.08),
             atrScale: getKalshi15mSeriesInfo(sCode).atrScale || 1.0,
+            sourceCount: Number((an as any).spot_sources_count ?? 0) || undefined,
             updatedMs: Date.now(),
           });
         }
@@ -7471,6 +7561,10 @@ export class TradingBot {
           }
           if (mOid && filled < contracts) {
             await client.cancelOrderFast(mOid, { marketTicker: execTicker, exchangeIndex: res.exchange_index ?? -1 }).catch(() => {});
+            // Brief settle pause after cancel so any in-flight maker fill is captured before declaring 0 fills
+            if (process.env.NODE_ENV !== "test") {
+              await new Promise((r) => setTimeout(r, 120));
+            }
             try {
               const finalMOrd = await client.getOrder(mOid, execTicker);
               const rawFinalM = finalMOrd?.fill_count_fp ?? finalMOrd?.fill_count ?? finalMOrd?.filled_count ?? filled;
@@ -7478,6 +7572,17 @@ export class TradingBot {
             } catch {}
           }
           if (filled <= 0) {
+            // Remember this expired Maker attempt for 25s so any late-arriving Kalshi fill is adopted as a bot position (never "manual")
+            const plannedTp = Math.max(0, Math.trunc(Number(execAnalysis?.phase_tp_cents ?? mktCfg.tp_cents ?? cfg.tp_cents ?? 15)));
+            const plannedSl = Math.max(0, Math.trunc(Number(execAnalysis?.phase_sl_cents ?? mktCfg.sl_cents ?? cfg.sl_cents ?? 15)));
+            this.recentlyAttemptedMakerEntries.set(execTicker, {
+              ticker: execTicker,
+              side: decision,
+              entry_cents: makerPx,
+              tp_cents: plannedTp,
+              sl_cents: plannedSl,
+              tsMs: Date.now(),
+            });
             logEvent("INFO", `Entrada Maker expirada (0/${contracts}) en ${execTicker} @ ${makerPx}¢ tras ${makerTimeout}s.`, this.userId);
             return 0;
           }
@@ -8252,7 +8357,7 @@ export class TradingBot {
       // so a 1m candle endpoint hiccup NEVER blinds Stop-Loss Target verification!
       const sInfo = getKalshi15mSeriesInfo(sKey);
       const atrScale = sInfo.atrScale || 1.0;
-      const [spotPx] = await fetchCompositeSpotForSeries(sKey, { forceFresh: forceFreshSpot });
+      const [spotPx, spotSources] = await fetchCompositeSpotForSeries(sKey, { forceFresh: forceFreshSpot });
       let resolvedSpot = spotPx && spotPx > 0 ? spotPx : 0;
       const prevCtx = this.spotContextByTicker.get(tk) || this.spotContextBySeries.get(sKey);
       let resolvedAtr = prevCtx?.atrPct || 0;
@@ -8283,6 +8388,7 @@ export class TradingBot {
           atrPct: resolvedAtr > 0 ? resolvedAtr : Number((0.08 * atrScale).toFixed(4)),
           atrScale,
           hasDelayedBars,
+          sourceCount: spotSources > 0 ? spotSources : prevCtx?.sourceCount,
           updatedMs: Date.now(),
         };
         this.setSpotContext(sKey, tk, ctx);
