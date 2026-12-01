@@ -16,6 +16,7 @@
 import {
   getMlDatasetStats,
   getPendingMlDatasetTickers,
+  markMlDatasetTickerUnresolvable,
   repairMlDatasetRoundStarts,
   resolveMlDatasetOutcome,
 } from "./database.js";
@@ -36,6 +37,7 @@ export interface MlBackfillStats {
   resolved: number;
   resolved_tickers: string[];
   skipped_not_settled: string[];
+  skipped_not_found?: string[];
   errors: Array<{ ticker: string; error: string }>;
   pending_remaining: number;
 }
@@ -56,6 +58,17 @@ export function createKalshiOutcomeFetcher(client: {
 }
 
 let activeMlBackfillPromise: Promise<MlBackfillStats> | null = null;
+const notFoundMissCountByTicker = new Map<string, number>();
+
+export function resetMlBackfillNotFoundCache(): void {
+  notFoundMissCountByTicker.clear();
+}
+
+function isPermanentKalshiNotFoundError(err: unknown): boolean {
+  const msg = String((err as any)?.message || err || "").toLowerCase();
+  if (msg.includes("insufficient_shard_balance") || msg.includes("insufficient_balance")) return false;
+  return /\b404\b/.test(msg) || msg.includes("not_found") || msg.includes("market not found");
+}
 
 async function runMlOutcomeBackfillImpl(
   fetcher: MlOutcomeFetcher,
@@ -70,6 +83,7 @@ async function runMlOutcomeBackfillImpl(
     resolved: 0,
     resolved_tickers: [],
     skipped_not_settled: [],
+    skipped_not_found: [],
     errors: [],
     pending_remaining: 0,
   };
@@ -79,8 +93,24 @@ async function runMlOutcomeBackfillImpl(
     let outcome: MlBackfillOutcome;
     try {
       outcome = await fetcher(item.ticker);
+      notFoundMissCountByTicker.delete(item.ticker);
     } catch (err: any) {
-      stats.errors.push({ ticker: item.ticker, error: String(err?.message || err || "error").slice(0, 180) });
+      const errStr = String(err?.message || err || "error").slice(0, 180);
+      if (isPermanentKalshiNotFoundError(err)) {
+        const misses = (notFoundMissCountByTicker.get(item.ticker) ?? 0) + 1;
+        notFoundMissCountByTicker.set(item.ticker, misses);
+        if (notFoundMissCountByTicker.size > 500) {
+          const oldest = notFoundMissCountByTicker.keys().next().value;
+          if (oldest) notFoundMissCountByTicker.delete(oldest);
+        }
+        if (misses >= 2) {
+          markMlDatasetTickerUnresolvable(item.ticker, "kalshi_not_found");
+          notFoundMissCountByTicker.delete(item.ticker);
+          stats.skipped_not_found!.push(item.ticker);
+          continue;
+        }
+      }
+      stats.errors.push({ ticker: item.ticker, error: errStr });
       continue;
     }
     if (outcome === "yes" || outcome === "no") {

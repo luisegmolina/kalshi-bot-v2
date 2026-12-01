@@ -224,9 +224,17 @@ function onWhatIfSlInput(val) {
   lbl.textContent = n > 0 ? `-${n}¢ / ct` : tr("Sin tope", "No cap");
 }
 
+let _whatIfInFlight = false;
+let _whatIfLastSilentMs = 0;
+
 async function runWhatIfSimulation(silent = false) {
   const box = document.getElementById("whatIfResultsBox");
   if (!box) return;
+  const nowMs = Date.now();
+  if (silent && (_whatIfInFlight || nowMs - _whatIfLastSilentMs < 3000)) return;
+  if (_whatIfInFlight) return;
+  _whatIfInFlight = true;
+  if (silent) _whatIfLastSilentMs = nowMs;
   const origin = document.getElementById("wiOriginFilter")?.value || "all";
   const series = document.getElementById("wiSeriesFilter")?.value || "ALL";
   const slCap = Number(document.getElementById("wiSlCapSlider")?.value || 0);
@@ -306,6 +314,8 @@ async function runWhatIfSimulation(silent = false) {
     if (!silent) {
       box.innerHTML = `<div class="text-rose-300">${esc(tr("Error de red ejecutando simulación What-If.", "Network error running What-If simulation."))}</div>`;
     }
+  } finally {
+    _whatIfInFlight = false;
   }
 }
 

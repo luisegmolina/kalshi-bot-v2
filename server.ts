@@ -976,6 +976,7 @@ app.use((req, res, next) => {
     p.endsWith(".svg") ||
     p.endsWith(".ico") ||
     p === "/manifest.json" ||
+    p.startsWith("/.well-known/") ||
     p === "/api/push/subscribe" ||
     p === "/api/telemetry/client" ||
     p.startsWith("/api/admin/telemetry") ||
@@ -7726,7 +7727,7 @@ app.post("/api/ai/trade", async (req, res) => {
       ok: false,
       executed: false,
       retryable: status === 503 || status === 429 || status === 502,
-      model: "gemini-4-hydrogen",
+      model: getPrimaryAiModelName(),
       error: formatKalshiErrorMessage(formatGeminiErrorMessage(e)),
     });
   }

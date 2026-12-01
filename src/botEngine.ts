@@ -125,6 +125,7 @@ import {
   type SizingMode,
 } from "./positionSizing.js";
 import {
+  capEntryContractsToTrailingLockBuffer,
   computeCompound400Planner,
   computeTrailingEquityLockState,
   resolveEffectiveDailyRiskLocks,
@@ -504,6 +505,123 @@ export function centsFromMarket(market: any, centsKey: string, dollarsKey: strin
   return null;
 }
 
+/**
+ * Reconciles live orderbook legs over cached `/markets` fallback legs without ever
+ * producing a crossed book (e.g. live one-sided yes_bid=99 + stale fallback yes_ask=74 / no_bid=26).
+ */
+export function reconcileLiveAndMarketQuotes(
+  liveOb: { yes_bid: number | null; no_bid: number | null; yes_ask: number | null; no_ask: number | null } | null | undefined,
+  fallback: { yes_bid: number | null; no_bid: number | null; yes_ask: number | null; no_ask: number | null }
+): { yes_bid: number | null; no_bid: number | null; yes_ask: number | null; no_ask: number | null } {
+  const obYesBid = liveOb?.yes_bid ?? null;
+  const obNoBid = liveOb?.no_bid ?? null;
+  const obYesAsk = liveOb?.yes_ask ?? null;
+  const obNoAsk = liveOb?.no_ask ?? null;
+  const hasAnyLive = obYesBid !== null || obNoBid !== null || obYesAsk !== null || obNoAsk !== null;
+
+  let yesBid = obYesBid ?? fallback.yes_bid ?? null;
+  let noBid = obNoBid ?? fallback.no_bid ?? null;
+  let yesAsk = obYesAsk ?? fallback.yes_ask ?? null;
+  let noAsk = obNoAsk ?? fallback.no_ask ?? null;
+
+  // If merging a live leg with a stale fallback leg creates a crossed book, drop stale fallback legs
+  const isCrossed =
+    (yesBid !== null && noBid !== null && yesBid + noBid > 100) ||
+    (yesBid !== null && yesAsk !== null && yesBid > yesAsk) ||
+    (noBid !== null && noAsk !== null && noBid > noAsk);
+
+  if (isCrossed) {
+    if (hasAnyLive) {
+      yesBid = obYesBid;
+      noBid = obNoBid;
+      yesAsk = obYesAsk;
+      noAsk = obNoAsk;
+    } else {
+      yesBid = null;
+      noBid = null;
+      yesAsk = null;
+      noAsk = null;
+    }
+  }
+
+  if (noBid !== null && yesAsk === null) yesAsk = 100 - noBid;
+  if (yesBid !== null && noAsk === null) noAsk = 100 - yesBid;
+
+  // Final defensive check after complement derivation
+  if (
+    (yesBid !== null && noBid !== null && yesBid + noBid > 100) ||
+    (yesBid !== null && yesAsk !== null && yesBid > yesAsk) ||
+    (noBid !== null && noAsk !== null && noBid > noAsk)
+  ) {
+    return { yes_bid: null, no_bid: null, yes_ask: null, no_ask: null };
+  }
+  return { yes_bid: yesBid, no_bid: noBid, yes_ask: yesAsk, no_ask: noAsk };
+}
+
+/**
+ * Returns true when an ML snapshot comes from an empty/off-session book or a late/mid book
+ * already pinned at 99c/1c (effectively decided/settled), which otherwise floods invalid-quote warnings.
+ */
+export function shouldSkipMlPinnedOrClosedBook(
+  phase: "early" | "mid" | "late",
+  quotes: { yes_bid: number | null; yes_ask: number | null; no_bid: number | null; no_ask: number | null },
+  quoteSource: string
+): boolean {
+  if (quoteSource === "empty") return true;
+  if (phase === "late" || phase === "mid") {
+    const pinnedYes = quotes.yes_bid !== null && quotes.yes_bid >= 99 && (quotes.yes_ask === null || quotes.yes_ask >= 99);
+    const pinnedNo = quotes.no_bid !== null && quotes.no_bid >= 99 && (quotes.no_ask === null || quotes.no_ask >= 99);
+    if (pinnedYes || pinnedNo) return true;
+  }
+  return false;
+}
+
+/**
+ * Guards Mid-Round entries against ultra-thin orderbooks (e.g. Ask=1 ct on HYPE/DOGE) by verifying
+ * both Bid exit depth and Ask entry depth before placing an order.
+ */
+export function evaluateMidRoundBookDepthGuard(params: {
+  orderbook: OrderbookLevelsLike | null | undefined;
+  side: "yes" | "no";
+  contracts: number;
+  minExitBookDepth: number;
+  minAskEntryDepth?: number;
+}): { allowed: boolean; exitBidDepth: number; entryAskDepth: number; reason: string } {
+  const ob = params.orderbook;
+  if (!ob) return { allowed: true, exitBidDepth: 0, entryAskDepth: 0, reason: "" };
+  const yesLv = ob.yes_levels || [];
+  const noLv = ob.no_levels || [];
+  if (yesLv.length === 0 && noLv.length === 0) {
+    return { allowed: true, exitBidDepth: 0, entryAskDepth: 0, reason: "" };
+  }
+  const sideBidLevels = params.side === "yes" ? yesLv : noLv;
+  const oppBidLevels = params.side === "yes" ? noLv : yesLv; // Resting opposite bids supply our Ask liquidity on Kalshi
+  const exitBidDepth = sideBidLevels.reduce((sum, lv) => sum + Math.max(0, Math.floor(Number(lv?.[1] || 0))), 0);
+  const entryAskDepth = oppBidLevels.reduce((sum, lv) => sum + Math.max(0, Math.floor(Number(lv?.[1] || 0))), 0);
+
+  if (params.minExitBookDepth > 0) {
+    const minReqExitDepth = Math.max(params.minExitBookDepth, Math.ceil(params.contracts * 1.5));
+    if (exitBidDepth < minReqExitDepth) {
+      return {
+        allowed: false,
+        exitBidDepth,
+        entryAskDepth,
+        reason: `solo ${exitBidDepth} ct en Bid Top-3 (<${minReqExitDepth} ct requeridos para salir sin barrido)`,
+      };
+    }
+    const minReqAskDepth = Math.max(params.minAskEntryDepth ?? 10, Math.min(params.contracts, params.minExitBookDepth));
+    if (entryAskDepth < minReqAskDepth) {
+      return {
+        allowed: false,
+        exitBidDepth,
+        entryAskDepth,
+        reason: `solo ${entryAskDepth} ct en Ask Top-3 (<${minReqAskDepth} ct requeridos para entrar sin barrer libro)`,
+      };
+    }
+  }
+  return { allowed: true, exitBidDepth, entryAskDepth, reason: "" };
+}
+
 export function parseFillPriceCents(avgRaw: any, side: string, fallback: number): number {
   try {
     if (avgRaw === undefined || avgRaw === null || String(avgRaw).trim() === "") {
@@ -703,12 +821,16 @@ export function evaluateStrikeShieldDecision(params: {
     return { overrideTrigger: trigger, shielded: false, cushionAtr, hasFreshSpot };
   }
 
-  // 3. Bot positions: also guard against 1-tick micro-noise touches at the Strike (`cushionAtr >= -0.22`)
+  // 3. Bot positions: also guard against 1-tick micro-noise touches at the Strike (`cushionAtr >= -0.22`),
+  // UNLESS the book has already suffered a catastrophic collapse beyond `slCents + 6¢` while losing Target!
+  const catastrophicLossBeyondSl =
+    hasValidEntry && effSlCents > 0 && currentBid <= entryCents - (effSlCents + 6);
   if (
     trigger === "SL" &&
     Number(cfg.strike_shield_enabled ?? 1) !== 0 &&
     hasFreshSpot &&
     !basisFeedContradictedByBook &&
+    !catastrophicLossBeyondSl &&
     cushionAtr >= -0.22 &&
     minutesLeft > 0.6
   ) {
@@ -3910,6 +4032,9 @@ export class TradingBot {
       resolvedQuoteSource === "empty" && extra?.obSource === "http_error"
         ? "http_error"
         : resolvedQuoteSource;
+    if (shouldSkipMlPinnedOrClosedBook(phase, quotes, quoteSource)) {
+      return;
+    }
     // Cache only the lightweight analysis + numeric risk fields needed by the late
     // sampler (strips candles_tail and never retains credentials/PEMs in memory).
     this.lastMlAnalysisByTicker.set(ticker, {
@@ -4101,6 +4226,13 @@ export class TradingBot {
         logEvent(
           "INFO",
           `ML backfill: ${stats.resolved} tickers etiquetados (${stats.resolved_tickers.join(", ")}); pendientes restantes ${stats.pending_remaining}; sin liquidar aún ${stats.skipped_not_settled.length}.`,
+          this.userId
+        );
+      }
+      if (stats.skipped_not_found && stats.skipped_not_found.length > 0) {
+        logEvent(
+          "INFO",
+          `ML backfill: ${stats.skipped_not_found.length} ticker(s) marcados como no encontrados en Kalshi (HTTP 404 permanente): ${stats.skipped_not_found.join(", ")}.`,
           this.userId
         );
       }
@@ -5263,19 +5395,28 @@ export class TradingBot {
       const obS = obFastRes.value.summary;
       primaryObSource = obFastRes.value.source || null;
       latestObSummary = obS;
-      // Per-leg override only: the old paired overwrite replaced the
-      // market-field fallback of the opposite leg with null whenever the
-      // live book was one-sided (e.g. YES bids resting but no NO bids makes
-      // obS.yes_ask null), destroying a valid yes_ask before analyzeMarket
-      // and the ML collector ever saw it.
-      if (obS.yes_bid !== null) yesBid = obS.yes_bid;
-      if (obS.no_bid !== null) noBid = obS.no_bid;
-      if (obS.yes_ask !== null) yesAsk = obS.yes_ask;
-      if (obS.no_ask !== null) noAsk = obS.no_ask;
+      const merged = reconcileLiveAndMarketQuotes(obS, {
+        yes_bid: yesBid,
+        no_bid: noBid,
+        yes_ask: yesAsk,
+        no_ask: noAsk,
+      });
+      yesBid = merged.yes_bid;
+      noBid = merged.no_bid;
+      yesAsk = merged.yes_ask;
+      noAsk = merged.no_ask;
+    } else {
+      const merged = reconcileLiveAndMarketQuotes(null, {
+        yes_bid: yesBid,
+        no_bid: noBid,
+        yes_ask: yesAsk,
+        no_ask: noAsk,
+      });
+      yesBid = merged.yes_bid;
+      noBid = merged.no_bid;
+      yesAsk = merged.yes_ask;
+      noAsk = merged.no_ask;
     }
-
-    if (noBid !== null && yesAsk === null) yesAsk = 100 - noBid;
-    if (yesBid !== null && noAsk === null) noAsk = 100 - yesBid;
 
     let curSpreadCents: number | null = null;
     if (primaryIsOpen) {
@@ -5735,10 +5876,11 @@ export class TradingBot {
         return;
       }
       if (maxLoss > 0 && todayPnl <= -Math.abs(maxLoss)) {
-        this.pauseReason = `Límite pérdida diaria ($${todayPnl.toFixed(2)}). Reanuda mañana.`;
+        const autoScaleNote = effLocksTick.auto_scaled ? " (Auto-Escala 4.5% saldo)" : "";
+        this.pauseReason = `Límite pérdida diaria ($${todayPnl.toFixed(2)} / -$${Math.abs(maxLoss).toFixed(2)}${autoScaleNote}). Reanuda mañana.`;
         if (this.dailyLossHitDay !== localDayKey) {
           this.dailyLossHitDay = localDayKey;
-          logEvent("WARN", `🛑 Límite de pérdida diaria alcanzado ($${todayPnl.toFixed(2)} <= -$${Math.abs(maxLoss).toFixed(2)}): pausa temporal hasta mañana.`, this.userId);
+          logEvent("WARN", `🛑 Límite de pérdida diaria alcanzado ($${todayPnl.toFixed(2)} <= -$${Math.abs(maxLoss).toFixed(2)}${autoScaleNote}): pausa temporal hasta mañana.`, this.userId);
         }
         return;
       }
@@ -5941,12 +6083,16 @@ export class TradingBot {
         }
         const { summary: obS, source: obSource } = await client.getLiveOrderbookSummaryFast(tk, 3);
         const fetchedMs = Date.now();
-        let yBid = obS.yes_bid ?? centsFromMarket(mkt, "yes_bid", "yes_bid_dollars");
-        let nBid = obS.no_bid ?? centsFromMarket(mkt, "no_bid", "no_bid_dollars");
-        let yAsk = obS.yes_ask ?? centsFromMarket(mkt, "yes_ask", "yes_ask_dollars");
-        let nAsk = obS.no_ask ?? centsFromMarket(mkt, "no_ask", "no_ask_dollars");
-        if (nBid !== null && yAsk === null) yAsk = 100 - nBid;
-        if (yBid !== null && nAsk === null) nAsk = 100 - yBid;
+        const mergedMulti = reconcileLiveAndMarketQuotes(obS, {
+          yes_bid: centsFromMarket(mkt, "yes_bid", "yes_bid_dollars"),
+          no_bid: centsFromMarket(mkt, "no_bid", "no_bid_dollars"),
+          yes_ask: centsFromMarket(mkt, "yes_ask", "yes_ask_dollars"),
+          no_ask: centsFromMarket(mkt, "no_ask", "no_ask_dollars"),
+        });
+        const yBid = mergedMulti.yes_bid;
+        const nBid = mergedMulti.no_bid;
+        const yAsk = mergedMulti.yes_ask;
+        const nAsk = mergedMulti.no_ask;
         const sp = yAsk !== null && yBid !== null ? Math.max(0, yAsk - yBid) : null;
         this.recordTickerQuote(tk, yBid, nBid, yAsk, nAsk);
 
@@ -6739,7 +6885,35 @@ export class TradingBot {
       availableBalanceUsd !== null
         ? Math.max(0, Math.floor((availableBalanceUsd * 0.92) / Math.max(0.02, unitWithFeeUsd)))
         : sizing.contracts;
-    const contracts = Math.min(sizing.contracts, maxAffordableByCash);
+    let contracts = Math.min(sizing.contracts, maxAffordableByCash);
+
+    // Protect an armed Daily Trailing Equity Lock floor so a single losing trade can NEVER gap-crash
+    // a green day through the profit floor into red (fixes +$48.47 peak -> -$50.84 wipeout).
+    const activeTrailingSnap = this.getTrailingLockSnapshot(cfg);
+    if (contracts >= 1 && activeTrailingSnap.armed) {
+      const configuredSlCents = Math.max(12, Math.trunc(Number(mktCfg.sl_cents ?? cfg.sl_cents ?? 18)));
+      const unitWorstLossUsd = isEndgameEntry
+        ? unitWithFeeUsd
+        : Math.min(unitWithFeeUsd, (configuredSlCents + kalshiTakerFeeCents(askPrice) * 2) / 100);
+      const lockCap = capEntryContractsToTrailingLockBuffer({
+        lockSnapshot: activeTrailingSnap,
+        desiredContracts: contracts,
+        maxLossPerContractUsd: unitWorstLossUsd,
+        isEndgame: isEndgameEntry,
+      });
+      if (lockCap.capped) {
+        if (lockCap.contracts < 1) {
+          logEvent(
+            "INFO",
+            `Candado Diario armado (colchón $${activeTrailingSnap.buffer_to_floor_usd.toFixed(2)}): entrada en ${execTicker} omitida para proteger suelo +$${activeTrailingSnap.floor_usd.toFixed(2)}.`,
+            this.userId
+          );
+          return 0;
+        }
+        contracts = lockCap.contracts;
+      }
+    }
+
     if (contracts < 1 || (maxSpendCfg > 0 && todaySpend >= maxSpendCfg)) {
       if (availableBalanceUsd !== null && availableBalanceUsd < unitWithFeeUsd) {
         this.lowBalanceCooldownUntil = Date.now() + 20_000;
@@ -6747,22 +6921,22 @@ export class TradingBot {
       return 0;
     }
 
-    // Anti-Air-Pocket Exit Liquidity Gate (#1054/#1164 KXNEAR15M, #1078 KXXRP15M, #1118 KXDOGE15M):
-    // Refuse mid-round entries on thin-book altcoins when resting Bid depth on our side cannot absorb exit without a 35c-40c cliff!
+    // Anti-Air-Pocket Liquidity Gate (Bid exit depth + Ask entry depth on thin-book altcoins like HYPE/DOGE/NEAR):
     if (specExitBookFloor > 0 && execObSummary) {
-      const hasAnyLevels = (execObSummary.yes_levels?.length || 0) > 0 || (execObSummary.no_levels?.length || 0) > 0;
-      if (hasAnyLevels) {
-        const sideBidLevels = decision === "yes" ? (execObSummary.yes_levels || []) : (execObSummary.no_levels || []);
-        const exitBidDepth = sideBidLevels.reduce((sum, lv) => sum + Math.max(0, Math.floor(Number(lv?.[1] || 0))), 0);
-        const minReqExitDepth = Math.max(specExitBookFloor, Math.ceil(contracts * 1.5));
-        if (exitBidDepth < minReqExitDepth) {
-          logEvent(
-            "INFO",
-            `Protección anti-hueco de liquidez en ${execTicker} (${decision.toUpperCase()}): solo ${exitBidDepth} ct en Bid Top-3 (<${minReqExitDepth} ct requeridos para salir sin barrido); entrada omitida.`,
-            this.userId
-          );
-          return 0;
-        }
+      const depthGuard = evaluateMidRoundBookDepthGuard({
+        orderbook: execObSummary,
+        side: decision,
+        contracts,
+        minExitBookDepth: specExitBookFloor,
+        minAskEntryDepth: 10,
+      });
+      if (!depthGuard.allowed) {
+        logEvent(
+          "INFO",
+          `Protección anti-hueco de liquidez en ${execTicker} (${decision.toUpperCase()}): ${depthGuard.reason}; entrada omitida.`,
+          this.userId
+        );
+        return 0;
       }
     }
 
@@ -6879,7 +7053,7 @@ export class TradingBot {
                 askCents: askPrice,
                 bidCents: freshBid,
                 minutesLeft: chosen.minutesLeft,
-                waitMsOverride: process.env.NODE_ENV === "test" ? 80 : 1_500,
+                waitMsOverride: process.env.NODE_ENV === "test" ? 80 : 2_200,
               });
           let remainingAfterSmartMaker = contracts;
           if (smartMakerPlan.shouldTryMakerFirst) {

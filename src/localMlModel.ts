@@ -35,7 +35,7 @@ export type MlFeatureName = (typeof ML_FEATURE_NAMES)[number];
 export type MlPhaseBucket = "early" | "mid" | "late";
 export type MlModelKind = "logistic_v1" | "gbdt_v1";
 export type MlModelSource = "web" | "colab";
-export type MlResolutionSource = "kalshi_settlement" | "spot_close";
+export type MlResolutionSource = "kalshi_settlement" | "spot_close" | "kalshi_not_found";
 
 export interface MlModelProbsSnapshot {
   ensemble: number;

@@ -96,17 +96,23 @@ export function computeTrailingEquityLockState(input: TrailingEquityLockInput): 
   const triggered = armed && currentPnl <= floorUsd;
   const bufferUsd = armed ? Number((currentPnl - floorUsd).toFixed(2)) : Number((effActivateUsd - currentPnl).toFixed(2));
 
+  const fmtSignedUsd = (v: number): string => `${v >= 0 ? "+" : "-"}$${Math.abs(v).toFixed(2)}`;
   let labelEs: string;
   let labelEn: string;
   if (triggered) {
-    labelEs = `🔒 Candado Disparado: protegiendo +$${currentPnl.toFixed(2)} hoy (suelo +$${floorUsd.toFixed(2)} · pico +$${peakPnl.toFixed(2)})`;
-    labelEn = `🔒 Lock Triggered: protecting +$${currentPnl.toFixed(2)} today (floor +$${floorUsd.toFixed(2)} · peak +$${peakPnl.toFixed(2)})`;
+    if (currentPnl < 0) {
+      labelEs = `🔒 Candado Disparado en pérdida (${fmtSignedUsd(currentPnl)} por gap · suelo +$${floorUsd.toFixed(2)} · pico +$${peakPnl.toFixed(2)})`;
+      labelEn = `🔒 Lock Triggered in loss (${fmtSignedUsd(currentPnl)} via gap · floor +$${floorUsd.toFixed(2)} · peak +$${peakPnl.toFixed(2)})`;
+    } else {
+      labelEs = `🔒 Candado Disparado: protegiendo ${fmtSignedUsd(currentPnl)} hoy (suelo +$${floorUsd.toFixed(2)} · pico +$${peakPnl.toFixed(2)})`;
+      labelEn = `🔒 Lock Triggered: protecting ${fmtSignedUsd(currentPnl)} today (floor +$${floorUsd.toFixed(2)} · peak +$${peakPnl.toFixed(2)})`;
+    }
   } else if (armed) {
     labelEs = `🛡️ Suelo Activo +$${floorUsd.toFixed(2)} (${keepPct}% de pico +$${peakPnl.toFixed(2)})`;
     labelEn = `🛡️ Floor Active +$${floorUsd.toFixed(2)} (${keepPct}% of peak +$${peakPnl.toFixed(2)})`;
   } else {
-    labelEs = `Se activa en +$${effActivateUsd.toFixed(0)} hoy (actual ${currentPnl >= 0 ? "+" : ""}$${currentPnl.toFixed(2)})`;
-    labelEn = `Arms at +$${effActivateUsd.toFixed(0)} today (now ${currentPnl >= 0 ? "+" : ""}$${currentPnl.toFixed(2)})`;
+    labelEs = `Se activa en +$${effActivateUsd.toFixed(0)} hoy (actual ${fmtSignedUsd(currentPnl)})`;
+    labelEn = `Arms at +$${effActivateUsd.toFixed(0)} today (now ${fmtSignedUsd(currentPnl)})`;
   }
 
   return {
@@ -123,6 +129,38 @@ export function computeTrailingEquityLockState(input: TrailingEquityLockInput): 
     label_es: labelEs,
     label_en: labelEn,
   };
+}
+
+/**
+ * Caps a new trade's contract count so its worst-case loss cannot smash through an armed
+ * Daily Trailing Equity Lock profit floor (preventing +$48 peak -> -$50 red-day gap wipeouts).
+ */
+export function capEntryContractsToTrailingLockBuffer(params: {
+  lockSnapshot: Pick<TrailingEquityLockSnapshot, "enabled" | "armed" | "triggered" | "buffer_to_floor_usd"> | null | undefined;
+  desiredContracts: number;
+  maxLossPerContractUsd: number;
+  isEndgame: boolean;
+}): { contracts: number; capped: boolean; allowedRiskUsd: number | null } {
+  const desired = Math.max(0, Math.trunc(Number(params.desiredContracts || 0)));
+  const snap = params.lockSnapshot;
+  if (!snap || !snap.enabled || !snap.armed || desired <= 0) {
+    return { contracts: desired, capped: false, allowedRiskUsd: null };
+  }
+  if (snap.triggered || snap.buffer_to_floor_usd <= 0) {
+    return { contracts: 0, capped: true, allowedRiskUsd: 0 };
+  }
+  const unitRisk = Math.max(0.05, Number(params.maxLossPerContractUsd || 0.5));
+  // Reserve 15% safety margin above the trailing floor so fee slippage never pushes realized PnL below floor
+  const allowedRiskUsd = Number(Math.max(0, snap.buffer_to_floor_usd * (params.isEndgame ? 0.85 : 0.90)).toFixed(2));
+  const maxContractsByBuffer = Math.floor(allowedRiskUsd / unitRisk);
+  if (maxContractsByBuffer < desired) {
+    return {
+      contracts: Math.max(0, maxContractsByBuffer),
+      capped: true,
+      allowedRiskUsd,
+    };
+  }
+  return { contracts: desired, capped: false, allowedRiskUsd };
 }
 
 export interface EffectiveDailyRiskLocks {

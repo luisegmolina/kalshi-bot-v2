@@ -3971,7 +3971,7 @@ export function recordMlDatasetSnapshot(input: {
     const hourKey = getMlSnapshotHourKey(record);
     const hourlyCounts = getMlHourlyQualityCount(hourKey);
     const invalidPct = hourlyCounts ? (hourlyCounts.invalid / hourlyCounts.total) * 100 : 0;
-    if (hourlyCounts && invalidPct > 5 && !mlInvalidPriceErrorLoggedByHour.has(hourKey)) {
+    if (hourlyCounts && hourlyCounts.total >= 10 && invalidPct > 5 && !mlInvalidPriceErrorLoggedByHour.has(hourKey)) {
       mlInvalidPriceErrorLoggedByHour.add(hourKey);
       if (mlInvalidPriceErrorLoggedByHour.size > 500) {
         const oldestHour = mlInvalidPriceErrorLoggedByHour.values().next().value;
@@ -4143,6 +4143,29 @@ export interface PendingMlTickerInfo {
   captured_at: string;
 }
 
+export function markMlDatasetTickerUnresolvable(
+  ticker: string,
+  source: MlResolutionSource = "kalshi_not_found"
+): number {
+  const tk = String(ticker || "").trim().toUpperCase();
+  if (!tk) return 0;
+  const nowIso = new Date().toISOString();
+  let updated = 0;
+  for (let i = 0; i < mlDatasetList.length; i++) {
+    const r = mlDatasetList[i];
+    if (r.ticker === tk && r.outcome_yes === null && r.resolution_source !== source) {
+      r.resolution_source = source;
+      r.resolved_at = nowIso;
+      updated++;
+    }
+  }
+  if (updated > 0) {
+    markMlDatasetMutated(false);
+    scheduleMlDatasetPersist();
+  }
+  return updated;
+}
+
 export function getPendingMlDatasetTickers(limit = 40): PendingMlTickerInfo[] {
   // Oldest-first: the previous newest-first order starved the oldest tickers
   // (the backfill only ever probed the newest 20, so >6h-old pendings never
@@ -4151,7 +4174,7 @@ export function getPendingMlDatasetTickers(limit = 40): PendingMlTickerInfo[] {
   const seen = new Map<string, PendingMlTickerInfo>();
   for (let i = 0; i < mlDatasetList.length; i++) {
     const r = mlDatasetList[i];
-    if (r.outcome_yes !== null) continue;
+    if (r.outcome_yes !== null || r.resolution_source === "kalshi_not_found") continue;
     if (!seen.has(r.ticker)) {
       seen.set(r.ticker, {
         ticker: r.ticker,

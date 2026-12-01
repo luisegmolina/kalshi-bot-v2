@@ -2965,7 +2965,9 @@ window.__stratLabel = window.__stratLabel || function (m) {
         renderSeriesHourHeatmap(a.heatmap_series_hour || [], a.blocked_hours_by_series || {});
         renderEmpiricalCalibration(a.calibration || null);
         if (Array.isArray(a.trades)) renderTradesTable(a.trades, a.mode || STATE.mode);
-        if (typeof runWhatIfSimulation === "function") runWhatIfSimulation(true);
+        if (typeof runWhatIfSimulation === "function" && (STATE.view === "analytics" || STATE.view === "trades")) {
+          runWhatIfSimulation(true);
+        }
       } catch {}
     }
 

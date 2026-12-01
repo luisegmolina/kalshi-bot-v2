@@ -539,7 +539,7 @@ export function buildRetryPlan(nowMs = Date.now()): RetryStep[] {
   const fallback = getFallbackAiModelName();
   const primaryHot = !isModelInCooldown(primary, nowMs);
   const primaryStreak = modelFailureStreak.get(primary) ?? 0;
-  const primaryTimeoutMs = primaryStreak >= 1 ? 1_450 : 2_100;
+  const primaryTimeoutMs = primaryStreak >= 1 ? 1_450 : 1_800;
   if (primaryHot) {
     return [
       { model: primary, delayBeforeMs: 0, timeoutMs: primaryTimeoutMs },
@@ -858,10 +858,11 @@ export async function generateStructuredJsonWithRetry(
     while (true) {
       try {
         attemptedModels.push(step.model);
+        const isGemini4Model = /^gemini-4-/i.test(step.model);
         const cfg: Record<string, any> = {
           responseMimeType: "application/json",
           responseSchema,
-          temperature: 0.1,
+          ...(isGemini4Model ? {} : { temperature: 0.1 }),
           maxOutputTokens: 320,
         };
         if (!disabledThinkingModels.has(step.model)) {
