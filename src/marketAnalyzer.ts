@@ -1971,8 +1971,8 @@ export async function analyzeMarket(params: {
     const mLeft = Number(minutes_left || 0);
     if (atrPct < minAtr) {
       reason = `Autómata 15m: volatilidad baja (ATR=${atrPct.toFixed(3)}% < ${minAtr.toFixed(3)}%). Esperando movimiento.`;
-    } else if (mLeft > 13.8) {
-      reason = `Autómata 15m [Fase 1 · Apertura ${mLeft.toFixed(1)}m]: esperando cierre de 1.ª vela (13.8m) y asentamiento de Strike.`;
+    } else if (mLeft > 12.5) {
+      reason = `Autómata 15m [Fase 1 · Apertura ${mLeft.toFixed(1)}m]: esperando consolidación inicial (≤12.5m) para evitar ruido de apertura.`;
     } else if (mLeft <= 2.5) {
       const preBias = ctx60m.bias;
       if (preBias === "wait") {
@@ -1998,40 +1998,48 @@ export async function analyzeMarket(params: {
         }
       }
     } else if (mLeft > 9.5) {
-      // Fase 1 · Apertura Temprana (9.5m..13.8m): captura rupturas direccionales limpias tras la 1.ª vela
-      // usando impulso escalado por atrScale (apto para Cripto, FX e Índices) sin entrar contra el Strike ni Macro 60m.
-      const openMomMin = 0.02 * Math.max(0.25, atrScale);
+      // Fase 1 · Apertura Confirmada (9.5m..12.5m): exige alineación estricta (EMA5/EMA15 + VWAP + Macro 60m confirmado +
+      // favorito del libro >=50c + libro bid/ask válido) para bloquear trampas de apertura y Macro INDECISO (#1775-#1802).
+      const openMomMin = 0.03 * Math.max(0.25, atrScale);
       const aboveTgtA = target_price ? price > target_price : null;
       const yesWinA = yes_is_above !== null && aboveTgtA !== null ? (yes_is_above ? aboveTgtA : !aboveTgtA) : null;
+      const validYesBookA = yes_bid !== null && yes_ask !== null && yes_ask >= yes_bid && spreadYes <= maxSpread;
+      const validNoBookA = no_bid !== null && no_ask !== null && no_ask >= no_bid && spreadNo <= maxSpread;
       const openYes =
         (yesWinA === null || yesWinA) &&
-        (ema5 >= ema15 || price >= vwap) &&
+        ema5 > ema15 &&
+        price > vwap &&
+        yes_ask !== null &&
+        yes_ask >= 50 &&
         chg3m >= openMomMin &&
-        ctx60m.bias !== "no" &&
+        ctx60m.bias === "yes" &&
         edgeYes >= minEdge &&
-        (spreadYes <= maxSpread || spreadYes === 0);
+        validYesBookA;
       const openNo =
         (yesWinA === null || !yesWinA) &&
-        (ema5 <= ema15 || price <= vwap) &&
+        ema5 < ema15 &&
+        price < vwap &&
+        no_ask !== null &&
+        no_ask >= 50 &&
         chg3m <= -openMomMin &&
-        ctx60m.bias !== "yes" &&
+        ctx60m.bias === "no" &&
         edgeNo >= minEdge &&
-        (spreadNo <= maxSpread || spreadNo === 0);
+        validNoBookA;
 
       if (openYes && edgeYes >= edgeNo) {
         decision = "yes";
         chosenProb = fairProbYes;
         chosenAsk = yes_ask;
-        confluenceScore = ctx60m.bias === "yes" ? 4 : 3;
+        confluenceScore = 4;
         reason = `AUTÓMATA 15M [FASE 1 · APERTURA UP ${mLeft.toFixed(1)}m] -> YES | +EV +${edgeYes.toFixed(1)}¢, 3m +${chg3m.toFixed(2)}%, Macro ${ctx60m.label}`;
       } else if (openNo && edgeNo > edgeYes) {
         decision = "no";
         chosenProb = 1 - fairProbYes;
         chosenAsk = no_ask;
-        confluenceScore = ctx60m.bias === "no" ? 4 : 3;
+        confluenceScore = 4;
         reason = `AUTÓMATA 15M [FASE 1 · APERTURA DOWN ${mLeft.toFixed(1)}m] -> NO | +EV +${edgeNo.toFixed(1)}¢, 3m ${chg3m.toFixed(2)}%, Macro ${ctx60m.label}`;
       } else {
-        reason = `Autómata 15m [Fase 1 · Apertura ${mLeft.toFixed(1)}m]: esperando ruptura limpia con +EV ≥+${minEdge.toFixed(0)}¢ (YES ${edgeYes >= 0 ? "+" : ""}${edgeYes.toFixed(1)}¢ / NO ${edgeNo >= 0 ? "+" : ""}${edgeNo.toFixed(1)}¢).`;
+        reason = `Autómata 15m [Fase 1 · Apertura ${mLeft.toFixed(1)}m]: esperando tendencia confirmada (EMA+VWAP+Macro 60m+Ask≥50¢, YES ${edgeYes >= 0 ? "+" : ""}${edgeYes.toFixed(1)}¢ / NO ${edgeNo >= 0 ? "+" : ""}${edgeNo.toFixed(1)}¢).`;
       }
     } else {
       // Fase 2 · Desarrollo (4.0m..9.5m): continuación tendencial alineada (EMA+VWAP+Strike+favorito libro) o reversión extrema
@@ -2277,7 +2285,7 @@ export async function analyzeMarket(params: {
     const sUpGamma = String(series_ticker || "").trim().toUpperCase();
     const isMajorBenchmark =
       sUpGamma === "KXBTC15M" || sUpGamma === "KXETH15M" || sUpGamma === "KXNDQ15M" || sUpGamma === "KXINX15M";
-    const minGammaSafeMinutes = isMajorBenchmark ? 3.3 : 3.8;
+    const minGammaSafeMinutes = isMajorBenchmark ? 3.8 : 4.5;
     if ((decision === "yes" || decision === "no") && Number(cfg.sl_cents ?? 0) > 0 && minutes_left < minGammaSafeMinutes) {
       decision = "wait";
       reason = `Protección anti-gamma final (quedan ${minutes_left.toFixed(1)}m < ${minGammaSafeMinutes.toFixed(1)}m): bloqueada entrada TP/SL tardía para evitar barridos bruscos pre-liquidación.`;
@@ -2291,8 +2299,8 @@ export async function analyzeMarket(params: {
     }
 
     // 3. Phantom Basis / Adverse-Selection Mirage Guard:
-    //    Reject unrealistic model-vs-book divergences (>18.5c late-round or >19c non-crypto / >24c crypto against tight Kalshi books),
-    //    preventing adverse-selection traps where Kalshi's live orderflow/BRTI TWAP already priced in a move (#841 +20.2c @ 52c, #11548 KXNEAR15M +31.2c @ 60c).
+    //    Reject unrealistic model-vs-book divergences (>18c single-source/non-crypto or >21c multi-source crypto up to 74c Ask),
+    //    preventing adverse-selection & feed-offset traps (#841 +20.2c @ 52c, #11548 NEAR +31.2c @ 60c, #1797 DOGE +25.6c @ 64c).
     if ((decision === "yes" || decision === "no") && chosenAsk !== null) {
       const selEdgeCheck = decision === "yes" ? edgeYes : edgeNo;
       const selSpreadCheck = decision === "yes" ? spreadYes : spreadNo;
@@ -2302,9 +2310,9 @@ export async function analyzeMarket(params: {
         : minutes_left < 6.5 && selSpreadCheck <= 4
         ? 18.5
         : seriesInfo.category === "crypto"
-        ? 24
-        : 19;
-      const maxMirageAsk = isSingleSourceCrypto ? 72 : seriesInfo.category === "crypto" ? 58 : 78;
+        ? 21
+        : 18;
+      const maxMirageAsk = seriesInfo.category === "crypto" ? 74 : 78;
       if (selEdgeCheck > maxBelievableEdge && chosenAsk <= maxMirageAsk && selSpreadCheck <= 8) {
         decision = "wait";
         reason = isSingleSourceCrypto
@@ -2472,6 +2480,29 @@ export async function analyzeMarket(params: {
     if (basisDiffPct > seriesInfo.maxBasisPct && (bookStronglyDisagrees || basisDiffPct > seriesInfo.maxBasisPct * 2.5)) {
       decision = "wait";
       reason = `Protección anti-desfase de referencia (${seriesInfo.shortLabel} spot vs strike difiere ${(basisDiffPct * 100).toFixed(2)}%): entrada pausada por seguridad.`;
+    } else if (
+      (decision === "yes" || decision === "no") &&
+      chosenAsk !== null &&
+      !isEndgameHarvest &&
+      strategy !== "manual" &&
+      strategy !== "copilot_manual"
+    ) {
+      const basisContangoCheck = evaluateSpotVsBookBasisGuard({
+        category: seriesInfo.category,
+        shortLabel: seriesInfo.shortLabel,
+        side: decision,
+        price,
+        targetPrice: target_price,
+        yesIsAbove: yes_is_above,
+        atrPct,
+        atrScale,
+        askCents: chosenAsk,
+        isEndgame: isEndgameHarvest,
+      });
+      if (!basisContangoCheck.allowed) {
+        decision = "wait";
+        reason = basisContangoCheck.reasonEs;
+      }
     }
   }
   if (decision === "yes" && (yes_ask === null || yes_ask < 1 || yes_ask > 99)) {
@@ -3081,6 +3112,65 @@ export function evaluateSingleSourceAndMacroGuard(
     };
   }
   return { allowed: true, code: "ok", reasonEs: "" };
+}
+
+export interface SpotVsBookBasisGuardInput {
+  category: string;
+  shortLabel: string;
+  side: "yes" | "no";
+  price: number;
+  targetPrice: number;
+  yesIsAbove: boolean;
+  atrPct: number;
+  atrScale?: number;
+  askCents: number;
+  isEndgame?: boolean;
+}
+
+export interface SpotVsBookBasisGuardResult {
+  allowed: boolean;
+  cushionAtr: number;
+  code: "ok" | "basis_contango_offset";
+  reasonEs: string;
+}
+
+/**
+ * Detects permanent futures/CFD contango or feed-vs-index basis offset BEFORE entry
+ * (e.g. #11679 KXBRENT15M claiming +70.43x ATR in favor while Kalshi trades 58c-63c,
+ * or KX10YRRATE/KX30YRRATE claiming +7x ATR while Kalshi trades 51c-63c).
+ * Mathematically, a genuine >=3.5x..6x ATR lead cannot trade at <=74c-76c on Kalshi's real book.
+ */
+export function evaluateSpotVsBookBasisGuard(
+  params: SpotVsBookBasisGuardInput
+): SpotVsBookBasisGuardResult {
+  if (params.isEndgame || params.price <= 0 || params.targetPrice <= 0) {
+    return { allowed: true, cushionAtr: 0, code: "ok", reasonEs: "" };
+  }
+  const atrScale = Math.max(0.2, Number(params.atrScale || 1.0));
+  const rawDiff = params.price - params.targetPrice;
+  const yesSigned = params.yesIsAbove ? rawDiff : -rawDiff;
+  const signedWinDist = params.side === "yes" ? yesSigned : -yesSigned;
+  const effAtrPct = Math.max(params.atrPct || 0, 0.025 * atrScale);
+  const atrUsd = (effAtrPct / 100) * params.price;
+  const cushionAtr = atrUsd > 0 ? signedWinDist / atrUsd : 0;
+
+  const isBasisProne =
+    params.category === "commodities" ||
+    params.category === "indices" ||
+    params.category === "rates" ||
+    params.category === "forex";
+  const maxCushionAtrForMidBook = isBasisProne ? 3.5 : 6.0;
+  const maxContradictedAsk = isBasisProne ? 76 : 74;
+
+  if (cushionAtr >= maxCushionAtrForMidBook && params.askCents <= maxContradictedAsk) {
+    return {
+      allowed: false,
+      cushionAtr: roundTo(cushionAtr, 2),
+      code: "basis_contango_offset",
+      reasonEs: `Protección anti-contango/desfase (${params.shortLabel}): Spot marca +${cushionAtr.toFixed(1)}× ATR a favor pero Kalshi cotiza Ask ${params.askCents}¢; posible desfase de feed frente al índice de liquidación.`,
+    };
+  }
+  return { allowed: true, cushionAtr: roundTo(cushionAtr, 2), code: "ok", reasonEs: "" };
 }
 
 

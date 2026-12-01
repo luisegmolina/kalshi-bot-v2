@@ -319,7 +319,8 @@ test("Pre-Endgame 2:30 sizing is strictly capped at <=5% on Forex/basis-prone in
     endgame_maker_snipe_enabled: 0,
   };
 
-  const filled = await (bot as any).executeCandidateEntry({
+  // 1) Yahoo Forex (KXEURUSD15M) is now strictly excluded from Endgame/Pre-Endgame whitelist -> 0 contracts filled!
+  const forexBlocked = await (bot as any).executeCandidateEntry({
     client: mockClient,
     cfg,
     chosen: {
@@ -358,9 +359,52 @@ test("Pre-Endgame 2:30 sizing is strictly capped at <=5% on Forex/basis-prone in
     maxSpendCfg: 500,
     todaySpend: 0,
   });
+  assert.equal(forexBlocked, 0, "Yahoo Forex must be excluded from Endgame/Pre-Endgame execution");
+
+  // 2) Allowed basis-prone Elite index (KXINX15M) running Pre-Endgame 2:30 is strictly capped at <=5% (~32 ct) instead of 18% tier!
+  const inxTicker = `KXINX15M-TEST-PRE-${Date.now()}`;
+  const filled = await (bot as any).executeCandidateEntry({
+    client: mockClient,
+    cfg,
+    chosen: {
+      series: "KXINX15M",
+      ticker: inxTicker,
+      minutesLeft: 2.15,
+      yesBid: 84,
+      yesAsk: 86,
+      noBid: 14,
+      noAsk: 16,
+      obFetchedAtMs: Date.now(),
+      obSummary: {
+        yes_bid: 84,
+        yes_ask: 86,
+        no_bid: 14,
+        no_ask: 16,
+        yes_levels: [[84, 200]],
+        no_levels: [[14, 200]],
+      },
+      analysis: {
+        decision: "yes",
+        is_endgame_harvest: true,
+        is_pre_endgame_discount: true,
+        endgame_cushion_atr: 5.5,
+        fair_yes_cents: 93,
+        fair_no_cents: 7,
+        prob_models: { ensemble: 0.93, gbm_classic: 0.93, parkinson_drift: 0.93, student_t_jumps: 0.93, mean_reversion_ou: 0.93 },
+        reason: "PRE-ENDGAME GANGA 2:30",
+      },
+    },
+    primarySeries: "KXBTC15M",
+    multiScanEnabled: true,
+    stratCur: "smart_15m_automaton",
+    availableBalanceUsd: 554,
+    remainingDailyUsd: 500,
+    maxSpendCfg: 500,
+    todaySpend: 0,
+  });
 
   // 5% of $554 = $27.70 -> at 86c/ct max 32 contracts (vs 113 contracts / $97.18 before!)
-  assert.ok(filled > 0 && placedCount <= 33, `Expected Pre-Endgame Forex contracts <= 33 (~5% cap), got ${placedCount}`);
+  assert.ok(filled > 0 && placedCount <= 33, `Expected Pre-Endgame basis-prone index contracts <= 33 (~5% cap), got ${placedCount}`);
 });
 
 test("Single-day ML training failure reports clear 1-day calendar holdout explanation instead of train=0, val=0", () => {

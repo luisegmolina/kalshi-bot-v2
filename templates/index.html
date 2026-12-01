@@ -304,6 +304,18 @@
 
             <span id="hdrTicker" class="hidden md:inline-block font-mono text-xs font-bold text-white truncate max-w-[195px]">{{ cfg.series_ticker }}</span>
             <span id="hdrSignalBadge" onclick="switchView('command')" class="px-2 py-1 rounded-md border font-mono text-[10px] font-bold bg-white/[0.05] border-white/10 text-slate-300 cursor-pointer shrink-0 whitespace-nowrap" title="Última señal generada por el motor">ESPERA</span>
+            <button
+              type="button"
+              id="hdrActiveProfileBtn"
+              onclick="switchView('strategies')"
+              class="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border font-mono text-[10px] sm:text-[11px] font-bold bg-sky-500/12 hover:bg-sky-500/20 border-sky-400/40 text-sky-200 transition-all cursor-pointer shrink-0 whitespace-nowrap"
+              title="Perfil de estrategia activo en tiempo real (clic para cambiar)"
+            >
+              <span id="hdrActiveProfileDot" class="h-1.5 w-1.5 rounded-full bg-sky-400 shrink-0"></span>
+              <span id="hdrActiveProfilePrefix" class="hidden md:inline text-[9px] uppercase tracking-wider opacity-75">Perfil</span>
+              <span id="hdrActiveProfileName" class="truncate max-w-[110px] sm:max-w-[165px]">{{ active_profile_label }}</span>
+              <span id="hdrActiveProfileModeTag" class="hidden px-1 py-px rounded text-[8px] font-extrabold uppercase tracking-wider border"></span>
+            </button>
           </div>
 
           <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -2597,6 +2609,10 @@
       series: "{{ cfg.series_ticker }}",
       strategyMode: "{{ cfg.strategy_mode }}",
       probModel: "{{ cfg.prob_model }}",
+      activePresetKey: "{{ active_preset_key or '' }}",
+      quickOpMode: "{{ 'copilot_endgame' if cfg.strategy_mode == 'copilot_endgame' or cfg.copilot_endgame_only else 'autonomous' }}",
+      activeCustomPresetName: "",
+      lastRenderedProfileSig: "",
       activeCapitalTier: "{{ active_capital_tier or 'custom' }}",
       manualOrderUnit: "usd",
       autoSelectProfile: Number("{{ cfg.auto_select_profile or 0 }}") === 1,
@@ -2651,8 +2667,8 @@
     };
   </script>
   <script src="/app-core.js?v={{ app_version }}-{{ asset_v }}"></script>
-  <script src="/app-live.js?v={{ app_version }}-{{ asset_v }}"></script>
   <script src="/app-pro.js?v={{ app_version }}-{{ asset_v }}"></script>
+  <script src="/app-live.js?v={{ app_version }}-{{ asset_v }}"></script>
   <script src="/app-profile-ranking.js?v={{ app_version }}-{{ asset_v }}"></script>
 </body>
 </html>

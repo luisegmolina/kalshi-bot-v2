@@ -768,11 +768,13 @@ export function evaluateStrikeShieldDecision(params: {
   const isBotManagedTpSl = !pos.external && !pos.is_endgame && hasValidEntry && effSlCents > 0;
 
   // Guard against delayed/contangoed feeds AND thin-altcoin single-source lag falsely claiming "winning target"
-  // while Kalshi's live institutional book already collapsed past our Stop Loss (fixes #11253 BRENT +76x ATR -> -39c,
-  // #11324 SOL +0.13x ATR -> -44c, #11548 NEAR [Ref Spot] -> -27c, #10599/#10834 DOGE -> -24c, #10874 HYPE -> -22c)!
-  const basisFeedContradictedByBook = isBasisProneSpot && currentBid <= 22;
+  // while Kalshi's live institutional book already collapsed past our Stop Loss (fixes #11253/#11679 BRENT +70x ATR -> -36c,
+  // #11683 WTI +0.71x ATR -> -30c, #11647 BNB +2.69x ATR -> -35c, #11324 SOL +0.13x ATR -> -44c, #11548 NEAR -> -27c)!
+  const basisFeedContradictedByBook =
+    isBasisProneSpot && (currentBid <= 22 || (isBotManagedTpSl && currentBid <= entryCents - effSlCents));
   const bookCollapseBeyondSl = isBotManagedTpSl && currentBid <= entryCents - (effSlCents + 5);
-  const absurdBasisCushion = hasFreshSpot && cushionAtr > 12;
+  const absurdBasisCushion =
+    hasFreshSpot && (cushionAtr > 12 || (isBotManagedTpSl && cushionAtr > 4.0 && currentBid <= entryCents - effSlCents));
   const singleSourceUnreliable = isBotManagedTpSl && hasFreshSpot && spotCtx?.sourceCount === 1;
   const razorThinLeadUnreliable = isBotManagedTpSl && hasFreshSpot && cushionAtr >= 0 && cushionAtr < 0.65;
   const targetShieldInvalidated =
@@ -879,7 +881,7 @@ export function evaluateStrikeShieldDecision(params: {
   }
 
   // 3. Bot positions: also guard against 1-tick micro-noise negative touches at the Strike (`-0.22 <= cushionAtr < 0`),
-  // UNLESS the target shield was invalidated (collapse >= SL+5c, single-source, absurd basis, or razor-thin lead)!
+  // UNLESS the target shield was invalidated (collapse >= SL+5c, basis-prone SL breach, single-source, absurd basis, or razor-thin lead)!
   const catastrophicLossBeyondSl =
     hasValidEntry && effSlCents > 0 && currentBid <= entryCents - (effSlCents + 5);
   if (
@@ -909,6 +911,27 @@ export function shouldBotManagePosition(
   cfg: Pick<BotConfig, "manual_pos_sl_mode">
 ): boolean {
   return !pos.external || (cfg.manual_pos_sl_mode ?? "hold_settlement") !== "hold_settlement";
+}
+
+/**
+ * Pure global rapid-SL circuit breaker across ALL series:
+ * Prevents multi-market whipsaw cascades (#1799 DOGE -> #1801 INX -> #1802 BRENT: 3 SLs in 2 minutes)
+ * by pausing new non-Endgame entries for 5m after 2 distinct SLs within 10m, or 15m after 3 SLs within 20m.
+ */
+export function evaluateGlobalSlCircuitBreaker(
+  recentSlTimestampsSec: number[],
+  nowTs: number
+): { prunedTimestamps: number[]; cooldownSec: number; recent10m: number; recent20m: number } {
+  const pruned = recentSlTimestampsSec.filter((ts) => Number.isFinite(ts) && nowTs - ts <= 1200 && ts <= nowTs + 1);
+  const recent10m = pruned.filter((ts) => nowTs - ts <= 600).length;
+  const recent20m = pruned.length;
+  if (recent20m >= 3) {
+    return { prunedTimestamps: pruned, cooldownSec: 900, recent10m, recent20m };
+  }
+  if (recent10m >= 2) {
+    return { prunedTimestamps: pruned, cooldownSec: 300, recent10m, recent20m };
+  }
+  return { prunedTimestamps: pruned, cooldownSec: 0, recent10m, recent20m };
 }
 
 /**
@@ -1452,6 +1475,8 @@ export class TradingBot {
   private weekendConsecutiveSl = 0;
   private weekendCircuitBreakerDay = "";
   private lastPreEndgameShardRebalanceQuarter = -1;
+  private recentGlobalSlTimestamps: number[] = [];
+  private globalSlCooldownUntil = 0;
   /** Per-ticker progressive cooldown after IOC entry returns 0 filled contracts (stops 81x/min retry spam). */
   private iocNoFillState = new Map<string, { count: number; cooldownUntilMs: number; updatedAtMs: number }>();
   /** Separate inventory for hedged YES+NO Parity Arbitrage pairs (immune to directional SL/TP). */
@@ -2257,11 +2282,13 @@ export class TradingBot {
       };
     }
 
-    // Activate 75s cross-crypto shock cooldown on any crypto SL so correlated altcoins wait out the 1m whipsaw
+    // Activate cross-category shock cooldown on any SL so correlated series (e.g. BRENT/WTI, BTC/ETH/DOGE, FX) wait out whipsaws
     const sInfo = getKalshi15mSeriesInfo(series);
-    if (sInfo.category === "crypto") {
-      this.categorySlCooldownUntil.set("crypto", Math.max(this.categorySlCooldownUntil.get("crypto") || 0, nowTs + 75));
-    }
+    const catCoolSec = sInfo.category === "crypto" ? 90 : 120;
+    this.categorySlCooldownUntil.set(
+      sInfo.category,
+      Math.max(this.categorySlCooldownUntil.get(sInfo.category) || 0, nowTs + catCoolSec)
+    );
 
     // Deduplicate partial IOC Stop-Loss exits on the exact same 15m contract ticker (e.g. 12x + 6x 45ms apart)
     if (isFullRoundTicker) {
@@ -2278,6 +2305,22 @@ export class TradingBot {
       if (this.slCountedTickers.size > 240) {
         const firstKey = this.slCountedTickers.values().next().value;
         if (firstKey) this.slCountedTickers.delete(firstKey);
+      }
+    }
+
+    // Global rapid-SL circuit breaker across ALL series (stops multi-market SL cascades in choppy regimes)
+    const cb = evaluateGlobalSlCircuitBreaker([...this.recentGlobalSlTimestamps, nowTs], nowTs);
+    this.recentGlobalSlTimestamps = cb.prunedTimestamps;
+    if (cb.cooldownSec > 0) {
+      const nextGlobalUntil = Math.max(this.globalSlCooldownUntil, nowTs + cb.cooldownSec);
+      if (nextGlobalUntil > this.globalSlCooldownUntil + 5) {
+        this.globalSlCooldownUntil = nextGlobalUntil;
+        const coolMin = Math.round(cb.cooldownSec / 60);
+        logEvent(
+          "WARN",
+          `🛡️ Freno Anti-Racha Global (${coolMin} min): ${cb.recent20m >= 3 ? `${cb.recent20m} Stop Loss en 20m` : `${cb.recent10m} Stop Loss en 10m`}. Nuevas entradas Mid-Round pausadas; posiciones abiertas siguen protegidas.`,
+          this.userId
+        );
       }
     }
 
@@ -6629,10 +6672,14 @@ export class TradingBot {
         // v2.165 Opción B: In "Copiloto Manual + Endgame Élite 1:30" mode, NEVER open autonomous mid-round trades!
         if (copilotEndgameActive && !isEndgameCand) return false;
         // Block secondary Multi-15m mid-round entries on empirically discarded negative-EV markets (e.g. KXZEC15M)
+        // AND in LIVE mode also block "paper"-only series (e.g. KXNEAR15M, KXHYPE15M, KXSOL15M, KXINX15M) from draining real funds!
         if (multiScanEnabled && c.series !== primarySeries && !isEndgameCand) {
           const specStatus = MARKET_SPECIALIZED_PROFILES[c.series]?.status;
           if (specStatus === "discarded") return false;
+          if (cfg.mode === "live" && specStatus === "paper") return false;
         }
+        // Global rapid-SL circuit breaker pauses new mid-round entries across ALL series during whipsaw storms
+        if (!isEndgameCand && this.globalSlCooldownUntil > nowTs) return false;
         if (this.isSeriesSlPaused(c.series, nowTs)) return false;
         if (this.getIocNoFillCooldownRemainingMs(c.ticker) > 0) return false;
         const sInfoCand = getKalshi15mSeriesInfo(c.series);

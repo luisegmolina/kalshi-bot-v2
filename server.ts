@@ -2848,6 +2848,14 @@ app.get("/", (req, res) => {
     capital_tiers: CAPITAL_TIERS,
     capital_tiers_json: STATIC_CAPITAL_TIERS_JSON,
     active_capital_tier: detectActiveCapitalTier(cfg),
+    active_preset_key: detectActivePresetKey(cfg) || "",
+    active_profile_label: (() => {
+      const k = detectActivePresetKey(cfg);
+      if (k && PRESETS_CFG[k]) return PRESETS_CFG[k].short_label || PRESETS_CFG[k].label;
+      if (cfg.strategy_mode === "copilot_endgame" || Number(cfg.copilot_endgame_only || 0) === 1) return "Copiloto + 1:30";
+      if (cfg.strategy_mode === "copilot_manual") return "Copiloto Manual";
+      return cfg.strategy_mode || "Personalizado";
+    })(),
     hard_max_order_usd: HARD_MAX_ORDER_USD,
     hard_max_contracts: HARD_MAX_CONTRACTS_PER_ORDER,
     kalshi_15m_catalog: KALSHI_15M_CATALOG,
@@ -2924,13 +2932,15 @@ app.post("/api/presets/apply-market", (req, res) => {
     `${spec.label_es} (WR ${spec.backtest_48h.win_rate_pct}% · EV +$${spec.backtest_48h.ev_per_trade_usd}/trade)`,
     clientIp(req)
   );
+  const updatedMarketCfg = getConfig(user.id);
   res.json({
     ok: true,
     series_ticker: spec.series_ticker,
     label_es: spec.label_es,
     label_en: spec.label_en,
     status: spec.status,
-    config: sanitizeConfigForClient(getConfig(user.id)),
+    active_preset_key: detectActivePresetKey(updatedMarketCfg),
+    config: sanitizeConfigForClient(updatedMarketCfg),
   });
 });
 
@@ -3012,7 +3022,12 @@ app.post("/api/custom-presets/:id/apply", (req, res) => {
   b.reconcileDailyLimits(updatedCustomCfg);
   logEvent("INFO", `Perfil personalizado activado: "${preset.name}" (${preset.settings.strategy_mode || ""} · ${preset.settings.prob_model || ""}).`, user.id);
   recordAudit(user.id, user.email, "CUSTOM_PRESET_APPLY", preset.name, `ID #${preset.id}`, clientIp(req));
-  res.json({ ok: true, preset, config: sanitizeConfigForClient(updatedCustomCfg) });
+  res.json({
+    ok: true,
+    preset,
+    active_preset_key: detectActivePresetKey(updatedCustomCfg),
+    config: sanitizeConfigForClient(updatedCustomCfg),
+  });
 });
 
 app.delete("/api/custom-presets/:id", (req, res) => {
@@ -3091,7 +3106,14 @@ app.post("/api/presets/apply", (req, res) => {
     reason_es: `Cambio manual del operador a ${preset.label}`,
     reason_en: `Manual operator switch to ${preset.label}`,
   });
-  res.json({ ok: true, preset_key: key, label: preset.label, config: sanitizeConfigForClient(getConfig(user.id)) });
+  const updatedAppliedCfg = getConfig(user.id);
+  res.json({
+    ok: true,
+    preset_key: key,
+    active_preset_key: detectActivePresetKey(updatedAppliedCfg) || key,
+    label: preset.label,
+    config: sanitizeConfigForClient(updatedAppliedCfg),
+  });
 });
 
 app.post("/api/admin/strategy-override", (req, res) => {
@@ -3263,6 +3285,7 @@ app.post("/api/admin/apply-personal-config", (req, res) => {
     shard_split_note_es,
     trailing_lock: b.getTrailingLockSnapshot(updatedCfg),
     streak_sizer: b.getStreakSizerSnapshot(updatedCfg, updatedCfg.series_ticker),
+    active_preset_key: detectActivePresetKey(updatedCfg),
     config: sanitizeConfigForClient(updatedCfg),
   });
 });
@@ -3289,13 +3312,15 @@ app.post("/api/admin/adaptive-profile", (req, res) => {
     botManager.syncAdminDemoShadow(admin.id);
     logEvent("INFO", "Auto Admin desactivado; el worker Demo paralelo se detiene y el bot principal conserva su modo y gestiona sus posiciones.", admin.id);
     recordAudit(admin.id, admin.email, "ADMIN_ADAPTIVE_PROFILE", "OFF", "Perfil adaptativo y worker Demo paralelo desactivados", clientIp(req));
+    const disabledCfg = getConfig(admin.id);
     res.json({
       ok: true,
       enabled: false,
       running: bot.running,
       mode: current.mode,
       demo_worker: botManager.getAdminDemoShadowStatus(admin.id),
-      config: sanitizeConfigForClient(getConfig(admin.id)),
+      active_preset_key: detectActivePresetKey(disabledCfg),
+      config: sanitizeConfigForClient(disabledCfg),
     });
     return;
   }
@@ -4732,6 +4757,7 @@ app.post("/api/bot/quick-mode", (req, res) => {
     quick_op_mode: opMode,
     close_only: b.closeOnly,
     message: labelEs,
+    active_preset_key: detectActivePresetKey(updatedCfg),
     config: sanitizeConfigForClient(updatedCfg),
   });
 });

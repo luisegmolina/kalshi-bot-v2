@@ -429,3 +429,399 @@ function renderShadowComparator(sc) {
     <tbody class="divide-y divide-white/[0.05]">${rowsHtml}</tbody>
   </table>`;
 }
+
+// ================= REAL-TIME ACTIVE PROFILE TOP-BAR HUD & PROFILE SWITCHERS =================
+
+function inferClientPresetKey(cfg) {
+  if (!cfg || typeof cfg !== "object") return "";
+  const strat = String(cfg.strategy_mode || "");
+  if (strat === "copilot_endgame" || Number(cfg.copilot_endgame_only || 0) === 1) return "";
+  const model = String(cfg.prob_model || "");
+  const maker = Number(cfg.maker_entry || 0) ? 1 : 0;
+  if (strat === "ai_quant_hybrid") return "ai_hibrido";
+  if (strat === "round_winner") return "ganar_ronda";
+  if (strat === "smart_15m_automaton") return "automata_15m";
+  if (strat === "chop_reversion") return "caza_latigazos";
+  if (strat === "endgame_safe") return "endgame_safe";
+  if (strat === "weekend_overreaction") return "reversion_finde";
+  if (strat === "pro_context") {
+    if (maker === 1) return "maker";
+    if (Number(cfg.use_kelly || 0) === 0 && Number(cfg.max_price_cents || 76) <= 68 && Number(cfg.max_spread_cents || 5) <= 4) return "micro";
+    if (Number(cfg.kelly_fraction || 0.25) <= 0.19 && Number(cfg.max_spread_cents || 5) <= 4) return "conservador";
+    if (model === "student_t_jumps") return "equilibrado";
+  }
+  return "";
+}
+
+function renderActiveProfileHud(payload) {
+  if (payload && typeof payload === "object") {
+    if (payload.strategy_mode) STATE.strategyMode = payload.strategy_mode;
+    else if (payload.config?.strategy_mode) STATE.strategyMode = payload.config.strategy_mode;
+    if (payload.prob_model) STATE.probModel = payload.prob_model;
+    else if (payload.config?.prob_model) STATE.probModel = payload.config.prob_model;
+    if (payload.quick_op_mode) STATE.quickOpMode = payload.quick_op_mode;
+    if (payload.auto_select_profile !== undefined) STATE.autoSelectProfile = Number(payload.auto_select_profile || 0) === 1;
+    if (payload.admin_adaptive_mode !== undefined) STATE.adminAdaptiveMode = Number(payload.admin_adaptive_mode || 0) === 1;
+    if (payload.admin_strategy_override !== undefined) STATE.adminStrategyOverride = String(payload.admin_strategy_override || "");
+    if (payload.active_preset_key !== undefined) {
+      STATE.activePresetKey = payload.active_preset_key || "";
+    } else if (payload.config) {
+      STATE.activePresetKey = inferClientPresetKey(payload.config);
+    }
+    if (payload.custom_preset_name !== undefined) {
+      STATE.activeCustomPresetName = String(payload.custom_preset_name || "");
+    }
+  }
+
+  const strat = String(STATE.strategyMode || "");
+  const model = String(STATE.probModel || "");
+  const stratFallbackMap = {
+    weekend_overreaction: tr("Rev. Finde", "Wknd Rev."),
+    ai_quant_hybrid: tr("IA + Quant", "AI + Quant"),
+    copilot_endgame: tr("Copiloto + 1:30", "Copilot + 1:30"),
+    copilot_manual: tr("Copiloto Manual", "Manual Copilot"),
+    pro_context: tr("Pro Contexto", "Pro Context"),
+    round_winner: tr("Macro 60m", "60m Macro"),
+    smart_15m_automaton: tr("Autómata 15m", "15m Automaton"),
+    endgame_safe: tr("Cierre 1:30", "Endgame 1:30"),
+    chop_reversion: tr("Caza-Latigazos", "Whipsaw"),
+    ai_gemini: tr("IA Gemini", "Gemini AI"),
+  };
+  const stratHuman = typeof window.__stratLabel === "function" ? window.__stratLabel(strat) : (stratFallbackMap[strat] || strat || "--");
+
+  const hdrSt = document.getElementById("hdrActiveStrat");
+  if (hdrSt) {
+    hdrSt.textContent = model ? `${stratHuman} · ${model}` : stratHuman;
+  }
+
+  const btn = document.getElementById("hdrActiveProfileBtn");
+  const dot = document.getElementById("hdrActiveProfileDot");
+  const prefixEl = document.getElementById("hdrActiveProfilePrefix");
+  const nameEl = document.getElementById("hdrActiveProfileName");
+  const modeTag = document.getElementById("hdrActiveProfileModeTag");
+  if (!btn || !nameEl) return;
+
+  const key = String(STATE.activePresetKey || "").trim();
+  const presetObj = key && typeof PRESETS === "object" && PRESETS ? PRESETS[key] : null;
+  const isCopilotEndgame = STATE.quickOpMode === "copilot_endgame" || strat === "copilot_endgame";
+  const isEn = STATE.lang === "en";
+
+  let shortName = "";
+  let fullName = "";
+  let accent = "sky";
+
+  if (isCopilotEndgame) {
+    shortName = isEn ? "Copilot + 1:30" : "Copiloto + 1:30";
+    fullName = isEn ? "Manual Copilot + Elite 1:30 Endgame" : "Copiloto Manual + Endgame Élite 1:30";
+    accent = "emerald";
+  } else if (presetObj) {
+    shortName = (isEn ? presetObj.short_label_en || presetObj.label_en : presetObj.short_label || presetObj.label) || key;
+    fullName = (isEn ? presetObj.label_en || presetObj.label : presetObj.label) || shortName;
+    accent = presetObj.accent || "sky";
+  } else if (STATE.activeCustomPresetName) {
+    shortName = STATE.activeCustomPresetName;
+    fullName = `${tr("Perfil Personalizado", "Custom Profile")}: ${STATE.activeCustomPresetName}`;
+    accent = "purple";
+  } else {
+    shortName = stratFallbackMap[strat] || stratHuman || tr("Personalizado", "Custom");
+    fullName = stratHuman || shortName;
+    accent = "slate";
+  }
+
+  const accentStyles = {
+    indigo: { btn: "bg-indigo-500/15 hover:bg-indigo-500/25 border-indigo-400/45 text-indigo-200", dot: "bg-indigo-400" },
+    emerald: { btn: "bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-400/45 text-emerald-200", dot: "bg-emerald-400" },
+    sky: { btn: "bg-sky-500/15 hover:bg-sky-500/25 border-sky-400/45 text-sky-200", dot: "bg-sky-400" },
+    amber: { btn: "bg-amber-500/15 hover:bg-amber-500/25 border-amber-400/50 text-amber-200", dot: "bg-amber-400" },
+    purple: { btn: "bg-purple-500/15 hover:bg-purple-500/25 border-purple-400/45 text-purple-200", dot: "bg-purple-400" },
+    rose: { btn: "bg-rose-500/15 hover:bg-rose-500/25 border-rose-400/45 text-rose-200", dot: "bg-rose-400" },
+    slate: { btn: "bg-slate-500/15 hover:bg-slate-500/25 border-slate-400/40 text-slate-200", dot: "bg-slate-400" },
+  };
+  const st = accentStyles[accent] || accentStyles.sky;
+
+  const hasOverride = Boolean(STATE.adminStrategyOverride);
+  const isAuto = Boolean(STATE.autoSelectProfile) && !hasOverride && !isCopilotEndgame;
+  const isAdminAdaptive = Boolean(STATE.adminAdaptiveMode) && !hasOverride;
+
+  const sig = `${key}|${shortName}|${hasOverride ? "OV" : ""}|${isAuto ? "AUTO" : ""}|${isAdminAdaptive ? "ADM" : ""}`;
+  const changedLive = Boolean(STATE.lastRenderedProfileSig) && STATE.lastRenderedProfileSig !== sig;
+  STATE.lastRenderedProfileSig = sig;
+
+  if (prefixEl) prefixEl.textContent = tr("Perfil", "Profile");
+  nameEl.textContent = shortName;
+
+  btn.className = `inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border font-mono text-[10px] sm:text-[11px] font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap ${st.btn}${changedLive ? " ring-1 ring-white/70" : ""}`;
+  if (changedLive) {
+    setTimeout(() => {
+      btn.classList.remove("ring-1", "ring-white/70");
+    }, 1600);
+  }
+  if (dot) {
+    dot.className = `h-1.5 w-1.5 rounded-full shrink-0 ${st.dot}${isAuto ? " animate-pulse" : ""}`;
+  }
+  if (modeTag) {
+    if (hasOverride) {
+      modeTag.textContent = "LOCK";
+      modeTag.className = "inline-flex items-center px-1 py-px rounded text-[8px] font-extrabold uppercase tracking-wider border bg-amber-500/25 border-amber-400/55 text-amber-200";
+    } else if (isAdminAdaptive) {
+      modeTag.textContent = "ADM";
+      modeTag.className = "inline-flex items-center px-1 py-px rounded text-[8px] font-extrabold uppercase tracking-wider border bg-amber-500/20 border-amber-400/45 text-amber-200";
+    } else if (isAuto) {
+      modeTag.textContent = "AUTO";
+      modeTag.className = "inline-flex items-center px-1 py-px rounded text-[8px] font-extrabold uppercase tracking-wider border bg-emerald-500/25 border-emerald-400/50 text-emerald-200";
+    } else {
+      modeTag.textContent = "";
+      modeTag.className = "hidden";
+    }
+  }
+
+  const modeDesc = hasOverride
+    ? tr(`Bloqueado por Admin (${STATE.adminStrategyOverride})`, `Locked by Admin (${STATE.adminStrategyOverride})`)
+    : isAdminAdaptive
+    ? tr("Auto Admin Adaptativo", "Adaptive Admin Auto")
+    : isAuto
+    ? tr("Auto-Cambio Continuo ON", "Continuous Auto-Switch ON")
+    : tr("Manual", "Manual");
+  btn.title = `${tr("Perfil activo", "Active profile")}: ${fullName} · ${tr("Estrategia", "Strategy")}: ${stratHuman}${model ? ` (${model})` : ""} · ${tr("Control", "Control")}: ${modeDesc} — ${tr("Clic para abrir Perfiles & IA", "Click to open Profiles & AI")}`;
+}
+
+async function applyMarketProfileNow(seriesTicker) {
+  const mpCard = document.querySelector(`.market-prof-card[data-series="${seriesTicker}"]`);
+  const mpTxt = mpCard ? mpCard.textContent || "" : "";
+  const mpKind = mpTxt.includes("DESCARTADO") ? "discarded" : mpTxt.includes("SOLO DEMO") ? "demo" : "live";
+  if (!confirmRiskyProfile(seriesTicker, mpKind)) return;
+  try {
+    const r = await fetch("/api/presets/apply-market", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ series_ticker: seriesTicker }),
+    });
+    const j = await r.json();
+    if (!j.ok) return showToast(j.error || tr("Error aplicando perfil de mercado", "Error applying market profile"), "err");
+    STATE.series = j.series_ticker || seriesTicker;
+    STATE.strategyMode = j.config.strategy_mode;
+    STATE.probModel = j.config.prob_model;
+    syncFormFromConfig(j.config);
+    updateSeriesButtonsUi(STATE.series);
+    highlightActivePresetCard();
+    const btSel = document.getElementById("btSeries");
+    if (btSel) btSel.value = STATE.series;
+    renderActiveProfileHud({ active_preset_key: j.active_preset_key, config: j.config, custom_preset_name: "" });
+    document.getElementById("activeModelLabel").textContent = j.config.prob_model;
+    const lbl = STATE.lang === "en" ? (j.label_en || j.label_es) : j.label_es;
+    showToast(
+      tr(`Perfil calibrado "${lbl}" activado en ${STATE.series} (tu escala USD se conserva).`, `Calibrated profile "${lbl}" activated on ${STATE.series} (your USD scale is preserved).`),
+      j.status === "live" ? "ok" : "warn"
+    );
+    loadChart(STATE.chartLimit);
+    pollCopilot(true);
+    pollLive();
+  } catch {
+    showToast(tr("Error de red aplicando perfil por mercado", "Network error applying market profile"), "err");
+  }
+}
+
+async function applyPresetNow(presetKey) {
+  if ((presetKey === "maker" || presetKey === "caza_latigazos") && !confirmRiskyProfile(presetKey, "discarded")) return;
+  try {
+    const r = await fetch("/api/presets/apply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ preset_key: presetKey }),
+    });
+    const j = await r.json();
+    if (!j.ok) return showToast(j.error || tr("Error aplicando perfil", "Error applying profile"), "err");
+    STATE.strategyMode = j.config.strategy_mode;
+    STATE.probModel = j.config.prob_model;
+    syncFormFromConfig(j.config);
+    highlightActivePresetCard();
+    renderActiveProfileHud({ active_preset_key: j.active_preset_key || presetKey, config: j.config, custom_preset_name: "" });
+    document.getElementById("activeModelLabel").textContent = j.config.prob_model;
+    showToast(
+      tr(`Estrategia "${j.label}" activada (tu escala de capital y límites se conservan).`, `Strategy "${j.label}" activated (your capital scale and limits are preserved).`),
+      "ok"
+    );
+    pollLive();
+  } catch {
+    showToast(tr("Error de red aplicando perfil", "Network error applying profile"), "err");
+  }
+}
+
+function updateAutoProfileButtonsUi() {
+  const on = Boolean(STATE.autoSelectProfile);
+  const cmdBtn = document.getElementById("btnCmdAutoToggle");
+  if (cmdBtn) {
+    cmdBtn.textContent = on ? tr("Auto-Cambio: ON", "Auto-Switch: ON") : tr("Auto-Cambio: OFF", "Auto-Switch: OFF");
+    cmdBtn.className =
+      "px-3 py-1.5 rounded-md border text-xs font-semibold transition-colors cursor-pointer " +
+      (on
+        ? "bg-emerald-500/20 border-emerald-400/50 text-emerald-200"
+        : "bg-white/[0.04] hover:bg-white/[0.09] border-white/15 text-slate-300");
+  }
+  const stratBtn = document.getElementById("btnStratAutoToggle");
+  if (stratBtn) {
+    stratBtn.textContent = on
+      ? tr("Auto-Cambio Continuo: ON", "Continuous Auto-Switch: ON")
+      : tr("Auto-Cambio Continuo: OFF", "Continuous Auto-Switch: OFF");
+    stratBtn.className =
+      "px-3.5 py-2.5 rounded-lg border text-xs font-bold transition-colors cursor-pointer " +
+      (on
+        ? "bg-emerald-500/20 border-emerald-400/50 text-emerald-200"
+        : "bg-white/[0.05] hover:bg-white/[0.1] border-white/15 text-slate-200");
+  }
+  const cfgSel = document.getElementById("cfg_auto_select_profile");
+  if (cfgSel) cfgSel.value = on ? "1" : "0";
+}
+
+function renderAutoProfileSummary(rec, showResultBox = false) {
+  if (!rec) return;
+  STATE.lastAutoDecision = rec;
+  const cond = STATE.lang === "en" ? (rec.market_condition_en || rec.market_condition_es) : rec.market_condition_es;
+  const reason = STATE.lang === "en" ? (rec.reason_en || rec.reason_es) : rec.reason_es;
+
+  const cCond = document.getElementById("cmdAutoCondition");
+  const cBest = document.getElementById("cmdAutoBestLabel");
+  const cConf = document.getElementById("cmdAutoConf");
+  const cReason = document.getElementById("cmdAutoReason");
+  if (cCond) cCond.textContent = cond || "--";
+  if (cBest) cBest.textContent = rec.label || rec.recommended_key;
+  if (cConf) cConf.textContent = `${tr("Ajuste", "Fit")} ${rec.confidence}/100`;
+  if (cReason) cReason.textContent = reason || "";
+
+  const box = document.getElementById("autoProfileResultBox");
+  if (box) {
+    const lblEl = document.getElementById("autoProfLabel");
+    const condEl = document.getElementById("autoProfCond");
+    const confEl = document.getElementById("autoProfConf");
+    const rsnEl = document.getElementById("autoProfReason");
+    const metEl = document.getElementById("autoProfMetrics");
+    const top3El = document.getElementById("autoProfTop3");
+    const applyBtn = document.getElementById("autoProfApplyBtn");
+
+    if (lblEl) lblEl.textContent = rec.label || rec.recommended_key;
+    if (condEl) condEl.textContent = cond || "--";
+    if (confEl) confEl.textContent = `${tr("Ajuste heurístico", "Rule-based fit")} ${rec.confidence}/100`;
+    if (rsnEl) rsnEl.textContent = reason || "";
+
+    if (metEl && rec.metrics) {
+      const m = rec.metrics;
+      const sprTxt = m.spread_cents != null ? `${m.spread_cents}¢` : "--";
+      metEl.textContent = `${tr("Régimen", "Regime")}: ${m.regime} · Macro60m: ${m.macro_60m_score >= 0 ? "+" : ""}${m.macro_60m_score}% · ATR: ${Number(m.atr_pct || 0).toFixed(3)}% · Spread: ${sprTxt} · RSI: ${m.rsi} · ${tr("Falta", "Left")}: ${m.minutes_left}m`;
+    }
+
+    if (top3El && Array.isArray(rec.top_candidates)) {
+      top3El.innerHTML = rec.top_candidates
+        .map((c, idx) => {
+          const fit = STATE.lang === "en" ? (c.fit_en || c.fit_es) : c.fit_es;
+          const isFirst = idx === 0;
+          return `<div class="rounded-lg border ${isFirst ? "border-emerald-400/60 bg-[#063425]" : "border-white/15 bg-[#091815]"} p-2.5 space-y-1">
+            <div class="flex items-center justify-between gap-2 text-xs">
+              <span class="font-bold text-white truncate">#${idx + 1} ${esc(c.label)}</span>
+              <span class="font-mono text-[11px] font-bold ${isFirst ? "text-emerald-300" : "text-slate-300"} tabular-nums">${c.score}/100</span>
+            </div>
+            <p class="text-[11px] text-slate-200 leading-snug">${esc(fit)}</p>
+          </div>`;
+        })
+        .join("");
+    }
+
+    if (applyBtn) {
+      applyBtn.onclick = () => applyPresetNow(rec.recommended_key);
+    }
+
+    if (showResultBox) {
+      box.classList.remove("hidden");
+    }
+  }
+}
+
+async function runAutoSelectProfile(applyNow = true) {
+  const btn1 = document.getElementById("btnCmdAutoSelect");
+  const btn2 = document.getElementById("btnStratAutoSelect");
+  if (btn1) { btn1.disabled = true; btn1.textContent = tr("Evaluando...", "Evaluating..."); }
+  if (btn2) { btn2.disabled = true; btn2.textContent = tr("Evaluando mercado...", "Evaluating market..."); }
+  try {
+    const r = await fetch("/api/presets/auto-select", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ apply: applyNow }),
+    });
+    const j = await r.json();
+    if (!j.ok || !j.recommendation) {
+      showToast(j.error || tr("No se pudo evaluar el perfil automático.", "Could not evaluate auto-profile."), "err");
+      return;
+    }
+    const rec = j.recommendation;
+    renderAutoProfileSummary(rec, true);
+    if (j.config) {
+      STATE.strategyMode = j.config.strategy_mode;
+      STATE.probModel = j.config.prob_model;
+      syncFormFromConfig(j.config);
+      highlightActivePresetCard();
+      renderActiveProfileHud({ active_preset_key: j.active_preset_key || rec.recommended_key, config: j.config, custom_preset_name: "" });
+      document.getElementById("activeModelLabel").textContent = j.config.prob_model;
+    }
+    const cond = STATE.lang === "en" ? rec.market_condition_en : rec.market_condition_es;
+    showToast(
+      tr(
+        `Perfil recomendado "${rec.label}" aplicado para ${cond} (ajuste ${rec.confidence}/100).`,
+        `Recommended profile "${rec.label}" applied for ${cond} (fit ${rec.confidence}/100).`
+      ),
+      "ok",
+      tr("Perfil Recomendado Aplicado", "Recommended Profile Applied")
+    );
+    pollLive();
+  } catch {
+    showToast(tr("Error de red calculando el perfil óptimo.", "Network error computing optimal profile."), "err");
+  } finally {
+    if (btn1) { btn1.disabled = false; btn1.textContent = tr("Evaluar y Aplicar Perfil", "Evaluate and Apply Profile"); }
+    if (btn2) { btn2.disabled = false; btn2.textContent = tr("Aplicar Perfil Recomendado", "Apply Recommended Profile"); }
+  }
+}
+
+async function toggleAutoProfileMode() {
+  const nextEnabled = !STATE.autoSelectProfile;
+  try {
+    const r = await fetch("/api/bot/auto-profile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: nextEnabled, apply_now: nextEnabled }),
+    });
+    const j = await r.json();
+    if (!j.ok) {
+      showToast(j.error || tr("Error cambiando modo Auto-Perfil", "Error toggling Auto-Profile mode"), "err");
+      return;
+    }
+    STATE.autoSelectProfile = Number(j.auto_select_profile || 0) === 1;
+    updateAutoProfileButtonsUi();
+    if (j.recommendation) renderAutoProfileSummary(j.recommendation, STATE.autoSelectProfile);
+    if (j.config) {
+      STATE.strategyMode = j.config.strategy_mode;
+      STATE.probModel = j.config.prob_model;
+      syncFormFromConfig(j.config);
+      highlightActivePresetCard();
+      renderActiveProfileHud({
+        active_preset_key: j.active_preset_key,
+        auto_select_profile: j.auto_select_profile,
+        config: j.config,
+        custom_preset_name: "",
+      });
+      document.getElementById("activeModelLabel").textContent = j.config.prob_model;
+    } else {
+      renderActiveProfileHud({ active_preset_key: j.active_preset_key, auto_select_profile: j.auto_select_profile });
+    }
+    showToast(
+      STATE.autoSelectProfile
+        ? tr(
+            `Auto-Cambio Continuo ACTIVADO. Perfil actual: "${j.recommendation?.label || STATE.strategyMode}".`,
+            `Continuous Auto-Switch ENABLED. Active profile: "${j.recommendation?.label || STATE.strategyMode}".`
+          )
+        : tr("Auto-Cambio Continuo DESACTIVADO (modo manual).", "Continuous Auto-Switch DISABLED (manual mode)."),
+      STATE.autoSelectProfile ? "ok" : "info"
+    );
+    pollLive();
+  } catch {
+    showToast(tr("Error de red actualizando Auto-Perfil", "Network error updating Auto-Profile"), "err");
+  }
+}
+

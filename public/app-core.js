@@ -1622,6 +1622,7 @@
       STATE.lastOpenPosSig = "";
       if (Array.isArray(STATE.live?.open_positions)) renderOpenPositions(STATE.live.open_positions, STATE.live.market_data || {});
       if (!STATE.editingOrderId && Array.isArray(STATE.copilot?.orders)) renderRestingOrders(STATE.copilot.orders);
+      if (typeof renderActiveProfileHud === "function") renderActiveProfileHud();
       if (Array.isArray(STATE.live?.trades)) renderTradesTable(STATE.live.trades, STATE.live.mode || STATE.mode);
       if (STATE.view === "analytics" || STATE.view === "logs") loadAnalytics();
     }
@@ -3289,10 +3290,17 @@
         renderQuickOpModeHud(j.quick_op_mode || opMode);
         if (j.config) {
           STATE.strategyMode = j.config.strategy_mode;
+          STATE.probModel = j.config.prob_model || STATE.probModel;
+          STATE.activeCustomPresetName = "";
           syncFormFromConfig(j.config);
-          const hdrSt = document.getElementById("hdrActiveStrat");
-          if (hdrSt) hdrSt.textContent = `${j.config.strategy_mode} · ${j.config.prob_model}`;
         }
+        renderActiveProfileHud({
+          active_preset_key: j.active_preset_key,
+          strategy_mode: j.config?.strategy_mode || STATE.strategyMode,
+          prob_model: j.config?.prob_model || STATE.probModel,
+          quick_op_mode: j.quick_op_mode || opMode,
+          config: j.config,
+        });
         showToast(j.message || tr("Modo operativo actualizado.", "Operational mode updated."), "ok");
         pollLive();
       } catch {
@@ -3304,6 +3312,7 @@
 
     function renderQuickOpModeHud(activeMode) {
       const cur = activeMode || "autonomous";
+      STATE.quickOpMode = cur;
       document.querySelectorAll("#hdrQuickModeGroup .qmode-btn").forEach((b) => {
         const m = b.getAttribute("data-qmode");
         const isAct = m === cur;
@@ -3937,6 +3946,10 @@
           return;
         }
         STATE.adminStrategyOverride = j.override_preset || "";
+        renderActiveProfileHud({
+          active_preset_key: j.override_preset || STATE.activePresetKey,
+          admin_strategy_override: STATE.adminStrategyOverride,
+        });
         showToast(
           clearMode
             ? tr(`Override admin liberado (${j.updated_users} cuenta(s)).`, `Admin override cleared (${j.updated_users} account(s)).`)
