@@ -964,13 +964,17 @@ export function evaluateEarlyOpeningGuard(p: EarlyOpeningGuardParams): { allowed
   return { allowed: true };
 }
 
-export function preRoundContext(candles: Candle[], closes: number[]) {
+export function preRoundContext(candles: Candle[], closes: number[], atrScale = 1.0) {
   const price = closes[closes.length - 1];
   const ema20 = ema(closes, 20);
   const ema50 = ema(closes, 50);
   const [vwap60] = vwapAndVolume(candles, Math.min(60, candles.length));
   const c30 = closes.length >= 31 ? closes[closes.length - 31] : closes[0];
   const chg30m = c30 ? ((price - c30) / c30) * 100 : 0;
+
+  const scale = Math.max(0.2, Math.min(1.5, Number(atrScale) || 1.0));
+  const strongChg30 = 0.08 * scale;
+  const confirmChg30 = 0.02 * scale;
 
   let bullPts = 0;
   let bearPts = 0;
@@ -980,18 +984,18 @@ export function preRoundContext(candles: Candle[], closes: number[]) {
   if (price > vwap60) bullPts += 35;
   else if (price < vwap60) bearPts += 35;
 
-  if (chg30m >= 0.1) bullPts += 30;
-  else if (chg30m <= -0.1) bearPts += 30;
+  if (chg30m >= strongChg30) bullPts += 30;
+  else if (chg30m <= -strongChg30) bearPts += 30;
 
   let bias: "yes" | "no" | "wait" = "wait";
   let label = "INDECISO";
   let score = Math.max(bullPts, bearPts);
-  // Require 30m return to not contradict the 60m bias (prevents calling ALCISTA when 30m is -0.01% flat/rolling over)
-  if (bullPts >= 70 && chg30m >= 0.03) {
+  // Require 30m return to not contradict the 60m bias (scaled by atrScale so Forex/calm hours aren't stuck INDECISO all day)
+  if (bullPts >= 70 && chg30m >= confirmChg30) {
     bias = "yes";
     label = "ALCISTA";
     score = bullPts;
-  } else if (bearPts >= 70 && chg30m <= -0.03) {
+  } else if (bearPts >= 70 && chg30m <= -confirmChg30) {
     bias = "no";
     label = "BAJISTA";
     score = bearPts;
@@ -1178,7 +1182,7 @@ export async function analyzeMarket(params: {
     noBid: no_bid,
   });
 
-  const ctx60m = preRoundContext(candles, closes);
+  const ctx60m = preRoundContext(candles, closes, atrScale);
   const mlFeatures = extractMlFeatureVector({
     price,
     targetPrice: target_price,
@@ -1339,8 +1343,8 @@ export async function analyzeMarket(params: {
   const strikeDistPct = target_price > 0 ? Math.abs(((price - target_price) / target_price) * 100) : 0;
   const strikeDistAtr = atrPct > 0 ? strikeDistPct / atrPct : 99;
   const isKnifeEdgeMidLate =
-    minutes_left < 8.0 &&
-    strikeDistAtr < 0.28 &&
+    minutes_left < 6.0 &&
+    strikeDistAtr < 0.20 &&
     !(rsi <= rsiOs || rsi >= rsiOb || bbPos <= 12 || bbPos >= 88);
   const liveConfluence = computeConfluenceScore({
     edgeYes,
@@ -1439,11 +1443,11 @@ export async function analyzeMarket(params: {
     isEndgame: strategy === "endgame_safe",
     strategyMode: copilotEndgameOnly ? "copilot_endgame" : strategy,
     minutesLeft: minutes_left,
-    minMidRoundMinutes: Number(cfg.midround_min_minutes ?? 6.0),
+    minMidRoundMinutes: Number(cfg.midround_min_minutes ?? 4.0),
     price,
     targetPrice: target_price,
     atrPct,
-    minStrikeAtr: Number(cfg.midround_min_strike_atr ?? 0.45),
+    minStrikeAtr: Number(cfg.midround_min_strike_atr ?? 0.25),
   });
 
   if (copilotEndgameOnly) {
@@ -1465,7 +1469,7 @@ export async function analyzeMarket(params: {
     decision = "wait";
     reason = midRoundGammaGate.reasonEs;
   } else if (strategy === "ai_quant_hybrid") {
-    const minAiConf = Math.max(40, Math.min(95, Math.trunc(Number(cfg.ai_min_confidence ?? 74))));
+    const minAiConf = Math.max(40, Math.min(95, Math.trunc(Number(cfg.ai_min_confidence ?? 68))));
     if (atrPct < minAtr) {
       reason = `IA + Quant: volatilidad baja (ATR=${atrPct.toFixed(3)}% < ${minAtr.toFixed(3)}%). Esperando actividad.`;
     } else if (isKnifeEdgeMidLate) {
@@ -1479,7 +1483,7 @@ export async function analyzeMarket(params: {
       let candScore = 0;
       let candSource = "";
 
-      const mom3mThresh = 0.05 * Math.max(0.30, atrScale);
+      const mom3mThresh = 0.03 * Math.max(0.25, atrScale);
       const preBias = ctx60m.bias;
       if (preBias === "yes" || preBias === "no") {
         const sEdge = preBias === "yes" ? edgeYes : edgeNo;
@@ -1488,18 +1492,20 @@ export async function analyzeMarket(params: {
         const aboveTgt = price >= target_price;
         const yesWinning = yes_is_above ? aboveTgt : !aboveTgt;
         const onWin = preBias === "yes" ? yesWinning : !yesWinning;
-        const momOk = preBias === "yes" ? chg3m >= 0.01 * atrScale && ema5 >= ema15 * 0.9998 : chg3m <= -0.01 * atrScale && ema5 <= ema15 * 1.0002;
-        // In strong Macro 60m trend continuation with attractive R:R (Ask <= 65c), allow momentum up to RSI 70 / BB 88%
-        // instead of false exhaustion blocks at RSI 66 / BB 84%.
-        const macroAskAttractive = sAsk !== null && sAsk <= 65;
-        const rsiHighCap = macroAskAttractive ? 71 : 66;
-        const rsiLowCap = macroAskAttractive ? 29 : 34;
-        const bbHighCap = macroAskAttractive ? 89 : 84;
-        const bbLowCap = macroAskAttractive ? 11 : 16;
+        const momOk =
+          preBias === "yes"
+            ? chg3m >= -0.01 * atrScale && (ema5 >= ema15 * 0.9996 || price >= vwap)
+            : chg3m <= 0.01 * atrScale && (ema5 <= ema15 * 1.0004 || price <= vwap);
+        // Only block genuine blow-off exhaustion (RSI >=76 / BB >=94% when aligned & <=68c; >=72 / >=90% otherwise)
+        const macroAskAttractive = sAsk !== null && sAsk <= 68;
+        const rsiHighCap = macroAskAttractive ? 76 : 72;
+        const rsiLowCap = macroAskAttractive ? 24 : 28;
+        const bbHighCap = macroAskAttractive ? 94 : 90;
+        const bbLowCap = macroAskAttractive ? 6 : 10;
         const exhausted =
           (preBias === "yes" && (rsi >= rsiHighCap || bbPos >= bbHighCap)) ||
           (preBias === "no" && (rsi <= rsiLowCap || bbPos <= bbLowCap));
-        if (!exhausted && momOk && (sSp <= maxSpread || sSp === 0) && sEdge >= minEdge && (minutes_left >= 8.0 || onWin)) {
+        if (!exhausted && momOk && (sSp <= maxSpread || sSp === 0) && sEdge >= minEdge && (minutes_left >= 6.0 || onWin)) {
           candSide = preBias;
           candEdge = sEdge;
           candAsk = sAsk;
@@ -1514,26 +1520,32 @@ export async function analyzeMarket(params: {
         const bestEdge = bestSide === "yes" ? edgeYes : edgeNo;
         const bestAsk = bestSide === "yes" ? yes_ask : no_ask;
         const bestSpread = bestSide === "yes" ? spreadYes : spreadNo;
-        let qScore = 0;
-        if (bestEdge >= minEdge + 1.5) qScore += 2;
-        if (bestSide === "yes" && (price >= vwap || ema5 > ema15)) qScore += 1;
-        else if (bestSide === "no" && (price <= vwap || ema5 < ema15)) qScore += 1;
-        if (bestSide === "yes" && (rsi <= rsiOs || bbPos <= 18 || (regime === "TENDENCIA ALCISTA" && chg3m > mom3mThresh))) qScore += 1;
-        else if (bestSide === "no" && (rsi >= rsiOb || bbPos >= 82 || (regime === "TENDENCIA BAJISTA" && chg3m < -mom3mThresh))) qScore += 1;
-        if (volRatio >= 1.15) qScore += 1;
         const isCounterMacro = (ctx60m.bias === "yes" || ctx60m.bias === "no") && ctx60m.bias !== bestSide;
         const isMacroAligned = ctx60m.bias === bestSide;
-        const effEdgeReq = isCounterMacro ? minEdge + 4 : minEdge + 1.5;
-        const minQScore = isCounterMacro || regime === "RANGO LATERAL" ? 4 : 3;
+        // Neutral Macro 60m uses configured minEdge directly (no hidden +1.5c surcharge blocking +8.5c setups!)
+        const effEdgeReq = isCounterMacro ? minEdge + 2.5 : minEdge;
         const aboveTgtQ = target_price ? price >= target_price : null;
         const yesWinQ = yes_is_above !== null && aboveTgtQ !== null ? (yes_is_above ? aboveTgtQ : !aboveTgtQ) : null;
         const onWinQ = yesWinQ !== null ? (bestSide === "yes" ? yesWinQ : !yesWinQ) : true;
+        let qScore = 0;
+        if (bestEdge >= effEdgeReq) qScore += 2;
+        if (bestSide === "yes" && (price >= vwap || ema5 > ema15)) qScore += 1;
+        else if (bestSide === "no" && (price <= vwap || ema5 < ema15)) qScore += 1;
+        if (
+          onWinQ ||
+          (bestSide === "yes" && (rsi <= rsiOs || bbPos <= 22 || chg3m > mom3mThresh)) ||
+          (bestSide === "no" && (rsi >= rsiOb || bbPos >= 78 || chg3m < -mom3mThresh))
+        ) {
+          qScore += 1;
+        }
+        if (volRatio >= 1.1) qScore += 1;
+        const minQScore = isCounterMacro ? 4 : 3;
         const lateUnderdogBlockedQ =
-          minutes_left < 8.0 && !onWinQ && !(bestEdge >= effEdgeReq + 8 && Math.abs(chg3m) >= 0.14 * Math.max(0.35, atrScale));
-        const alignedCheapQ = isMacroAligned && bestAsk !== null && bestAsk <= 65;
+          minutes_left < 6.0 && !onWinQ && !(bestEdge >= effEdgeReq + 6 && Math.abs(chg3m) >= 0.12 * Math.max(0.30, atrScale));
+        const alignedCheapQ = (isMacroAligned || ctx60m.bias === "wait") && bestAsk !== null && bestAsk <= 68;
         const exhaustedDipOrPeakQ =
-          (bestSide === "no" && (rsi <= (alignedCheapQ ? 29 : 35) || bbPos <= (alignedCheapQ ? 11 : 18)) && rsi > rsiOs) ||
-          (bestSide === "yes" && (rsi >= (alignedCheapQ ? 71 : 65) || bbPos >= (alignedCheapQ ? 89 : 82)) && rsi < rsiOb);
+          (bestSide === "no" && (rsi <= (alignedCheapQ ? 24 : 28) || bbPos <= (alignedCheapQ ? 6 : 10)) && rsi > rsiOs) ||
+          (bestSide === "yes" && (rsi >= (alignedCheapQ ? 76 : 72) || bbPos >= (alignedCheapQ ? 94 : 90)) && rsi < rsiOb);
         if (
           !lateUnderdogBlockedQ &&
           !exhaustedDipOrPeakQ &&
@@ -1618,7 +1630,7 @@ export async function analyzeMarket(params: {
             const blendedProb = Number((0.6 * quantProb + 0.4 * aiProb).toFixed(4));
             const blendedFee = kalshiTakerFeeCents(candAsk);
             const blendedNetEdge = blendedProb * 100 - candAsk - blendedFee;
-            const minBlendedEdge = Math.max(4, minEdge - 2);
+            const minBlendedEdge = Math.max(2.5, minEdge - 2.5);
             if (blendedNetEdge < minBlendedEdge) {
               reason = `IA + QUANT RECALIBRADO: prob. combinada (${(blendedProb * 100).toFixed(0)}¢) deja solo +${blendedNetEdge.toFixed(1)}¢ neto (< +${minBlendedEdge.toFixed(1)}¢ req) frente a Ask ${candAsk}¢.`;
             } else {
@@ -1632,13 +1644,18 @@ export async function analyzeMarket(params: {
           }
         } catch (aiErr: any) {
           const geminiStatus = classifyGeminiHttpStatus(aiErr);
-          if ((geminiStatus === 429 || geminiStatus === 503) && candScore >= 4) {
-            // Do not stall verified high-confluence Stage-1 Quant +EV signals when Gemini free-tier quota (429) or overload (503) triggers
+          const isTransientAiError =
+            geminiStatus === 429 ||
+            geminiStatus === 503 ||
+            geminiStatus === 500 ||
+            /timeout|aborted|fetch failed/i.test(String(aiErr?.message || aiErr));
+          if (isTransientAiError && candScore >= 3) {
+            // Do not stall verified Stage-1 Quant +EV signals when Gemini quota/overload/timeout occurs
             decision = candSide;
             chosenProb = candSide === "yes" ? fairProbYes : 1 - fairProbYes;
             chosenAsk = candAsk;
             confluenceScore = Math.min(6, Math.max(liveConfluence, candScore));
-            reason = `QUANT +EV CONFIRMADO (${candSource} · +EV +${candEdge.toFixed(1)}¢ · respaldo autónomo por Gemini ${geminiStatus}) -> ${candSide.toUpperCase()}`;
+            reason = `QUANT +EV CONFIRMADO (${candSource} · +EV +${candEdge.toFixed(1)}¢ · respaldo autónomo por Gemini ${geminiStatus || "timeout"}) -> ${candSide.toUpperCase()}`;
           } else {
             reason = `IA + Quant en espera (Gemini no disponible para confirmar ${candSide.toUpperCase()}): ${aiErr?.message || aiErr}`;
           }
@@ -1711,7 +1728,18 @@ export async function analyzeMarket(params: {
     chosenAsk = decision === "yes" ? yes_ask : no_ask;
     reason = `Modo Manual activo -> lado fijo ${decision.toUpperCase()}`;
   } else if (strategy === "round_winner") {
-    const preBias = ctx60m.bias;
+    let preBias = ctx60m.bias;
+    let usedIntraRoundTrendFallback = false;
+    if (preBias === "wait") {
+      // During neutral 60m transition hours, allow strong aligned 15m breakout trends rather than sitting 100% idle
+      if (regime === "TENDENCIA ALCISTA" && ema5 > ema15 && price > vwap && yesWinningStrike && edgeYes >= minEdge + 1.0) {
+        preBias = "yes";
+        usedIntraRoundTrendFallback = true;
+      } else if (regime === "TENDENCIA BAJISTA" && ema5 < ema15 && price < vwap && !yesWinningStrike && edgeNo >= minEdge + 1.0) {
+        preBias = "no";
+        usedIntraRoundTrendFallback = true;
+      }
+    }
     if (atrPct < minAtr) {
       reason = `Ronda 15m: volatilidad baja (ATR=${atrPct.toFixed(3)}% < ${minAtr.toFixed(3)}%). Esperando dirección clara.`;
     } else if (preBias === "wait") {
@@ -1725,9 +1753,10 @@ export async function analyzeMarket(params: {
       const yesWinning = yes_is_above ? aboveTgt : !aboveTgt;
       const onWinningSide = preBias === "yes" ? yesWinning : !yesWinning;
       const exhausted =
-        (preBias === "yes" && (rsi >= 67 || bbPos >= 85)) ||
-        (preBias === "no" && (rsi <= 33 || bbPos <= 15));
-      const momOk = preBias === "yes" ? chg3m >= 0.0 && ema5 >= ema15 * 0.9997 : chg3m <= 0.0 && ema5 <= ema15 * 1.0003;
+        (preBias === "yes" && (rsi >= 75 || bbPos >= 92)) ||
+        (preBias === "no" && (rsi <= 25 || bbPos <= 8));
+      const momOk = preBias === "yes" ? chg3m >= -0.01 * atrScale && (ema5 >= ema15 * 0.9995 || price >= vwap) : chg3m <= 0.01 * atrScale && (ema5 <= ema15 * 1.0005 || price <= vwap);
+      const reqRoundEdge = usedIntraRoundTrendFallback ? minEdge + 1.0 : minEdge;
 
       if (exhausted) {
         reason = `Pre-Sesgo ${ctx60m.label} pero agotado (RSI=${rsi.toFixed(1)}). Evitando entrar en pico extremo.`;
@@ -1735,17 +1764,17 @@ export async function analyzeMarket(params: {
         reason = `Ronda 15m: spot pegado al Strike (${strikeDistPct.toFixed(3)}% con ${minutes_left.toFixed(1)}m). Esperando ruptura limpia.`;
       } else if (sideSpread > maxSpread && sideSpread > 0) {
         reason = `Ronda 15m: spread alto (${sideSpread}¢ > ${maxSpread}¢).`;
-      } else if (sideEdge < minEdge) {
-        reason = `Pre-Sesgo ${ctx60m.label} (${ctx60m.score}%) pero sin +EV suficiente (${sideEdge >= 0 ? "+" : ""}${sideEdge.toFixed(1)}¢ < +${minEdge.toFixed(0)}¢).`;
-      } else if (minutes_left < 7.0 && !(onWinningSide && momOk)) {
-        reason = `Confirmación tardía (${minutes_left.toFixed(1)}m): BTC aún no consolida del lado ${preBias.toUpperCase()} del Target.`;
+      } else if (sideEdge < reqRoundEdge) {
+        reason = `Pre-Sesgo ${ctx60m.label} (${ctx60m.score}%) pero sin +EV suficiente (${sideEdge >= 0 ? "+" : ""}${sideEdge.toFixed(1)}¢ < +${reqRoundEdge.toFixed(1)}¢).`;
+      } else if (minutes_left < 5.0 && !(onWinningSide && momOk)) {
+        reason = `Confirmación tardía (${minutes_left.toFixed(1)}m): Spot aún no consolida del lado ${preBias.toUpperCase()} del Target.`;
       } else {
         decision = preBias;
         chosenProb = sideProb;
         chosenAsk = sideAsk;
         confluenceScore = onWinningSide && momOk ? 4 : 3;
-        const phase = minutes_left < 7.0 ? "CONFIRMACIÓN" : "CONTINUACIÓN";
-        reason = `RONDA 15M [${phase}] PRE-SESGO ${ctx60m.label} (${ctx60m.score}%) -> ${preBias.toUpperCase()} | +EV +${sideEdge.toFixed(1)}¢, 30m ${ctx60m.chg_30m >= 0 ? "+" : ""}${ctx60m.chg_30m.toFixed(2)}%, VWAP60 $${ctx60m.vwap_60.toFixed(0)} | Fair ${(preBias === "yes" ? fairYesCents : fairNoCents).toFixed(0)}¢ vs Ask ${sideAsk}¢`;
+        const phase = usedIntraRoundTrendFallback ? "RUPTURA 15M" : minutes_left < 6.0 ? "CONFIRMACIÓN" : "CONTINUACIÓN";
+        reason = `RONDA 15M [${phase}] ${usedIntraRoundTrendFallback ? regime : `PRE-SESGO ${ctx60m.label} (${ctx60m.score}%)`} -> ${preBias.toUpperCase()} | +EV +${sideEdge.toFixed(1)}¢, 30m ${ctx60m.chg_30m >= 0 ? "+" : ""}${ctx60m.chg_30m.toFixed(2)}%, VWAP60 $${ctx60m.vwap_60.toFixed(0)} | Fair ${(preBias === "yes" ? fairYesCents : fairNoCents).toFixed(0)}¢ vs Ask ${sideAsk}¢`;
       }
     }
   } else if (strategy === "pro_context" || strategy === "pro_quant" || strategy === "copilot_manual") {
@@ -1790,15 +1819,14 @@ export async function analyzeMarket(params: {
         reasonsHit.push(`Vol ${volRatio.toFixed(1)}x`);
       }
 
-      let effectiveMinEdge = regime === "RANGO LATERAL" ? minEdge + 1.5 : minEdge;
-      const minRequiredScore = regime === "RANGO LATERAL" ? 4 : 3;
+      let effectiveMinEdge = regime === "RANGO LATERAL" ? minEdge + 0.5 : minEdge;
+      const minRequiredScore = 3;
       if (ctx60m.bias === bestSide) {
         proScore = Math.min(5, proScore + 1);
         reasonsHit.push(`Macro60m ${ctx60m.label}`);
       } else if ((ctx60m.bias === "yes" || ctx60m.bias === "no") && ctx60m.bias !== bestSide) {
-        proScore = Math.max(0, proScore - 1);
-        effectiveMinEdge = minEdge + 2.5;
-        reasonsHit.push("Contra-Macro60m (-1)");
+        effectiveMinEdge = minEdge + 2.0;
+        reasonsHit.push("Contra-Macro60m (+2¢ EV req)");
       }
       confluenceScore = Math.min(6, Math.max(liveConfluence, proScore));
 
@@ -1806,18 +1834,18 @@ export async function analyzeMarket(params: {
       const yesWinPro = yes_is_above !== null && aboveTgtPro !== null ? (yes_is_above ? aboveTgtPro : !aboveTgtPro) : null;
       const onWinPro = yesWinPro !== null ? (bestSide === "yes" ? yesWinPro : !yesWinPro) : true;
       const lateUnderdogBlocked =
-        minutes_left < 6.5 && !onWinPro && !(bestEdge >= effectiveMinEdge + 8 && Math.abs(chg3m) >= 0.14 * Math.max(0.35, atrScale));
-      const proMacroCheap = ctx60m.bias === bestSide && bestAsk !== null && bestAsk <= 65;
+        minutes_left < 6.0 && !onWinPro && !(bestEdge >= effectiveMinEdge + 6 && Math.abs(chg3m) >= 0.12 * Math.max(0.30, atrScale));
+      const proMacroCheap = (ctx60m.bias === bestSide || ctx60m.bias === "wait") && bestAsk !== null && bestAsk <= 68;
       const exhaustedTrendChase =
-        (bestSide === "no" && (rsi <= (proMacroCheap ? 29 : 35) || bbPos <= (proMacroCheap ? 11 : 18)) && !(rsi >= rsiOb || bbPos >= 82)) ||
-        (bestSide === "yes" && (rsi >= (proMacroCheap ? 71 : 65) || bbPos >= (proMacroCheap ? 89 : 82)) && !(rsi <= rsiOs || bbPos <= 18));
+        (bestSide === "no" && (rsi <= (proMacroCheap ? 24 : 28) || bbPos <= (proMacroCheap ? 6 : 10)) && !(rsi >= rsiOb || bbPos >= 82)) ||
+        (bestSide === "yes" && (rsi >= (proMacroCheap ? 76 : 72) || bbPos >= (proMacroCheap ? 94 : 90)) && !(rsi <= rsiOs || bbPos <= 18));
 
       if (bestSpread > maxSpread && bestSpread > 0) {
         reason = `Spread demasiado alto (${bestSpread}¢ > ${maxSpread}¢). Evitando sobreprecio.`;
       } else if (isKnifeEdgeMidLate) {
         reason = `Filtro anti-whipsaw: spot pegado al Strike (${strikeDistPct.toFixed(3)}% = ${strikeDistAtr.toFixed(2)}x ATR con ${minutes_left.toFixed(1)}m).`;
       } else if (lateUnderdogBlocked) {
-        reason = `Filtro cierre (<6.5m, faltan ${minutes_left.toFixed(1)}m): evitando comprar lado perdedor ${bestSide.toUpperCase()} @ ${bestAsk}¢ contra el Strike.`;
+        reason = `Filtro cierre (<6.0m, faltan ${minutes_left.toFixed(1)}m): evitando comprar lado perdedor ${bestSide.toUpperCase()} @ ${bestAsk}¢ contra el Strike.`;
       } else if (exhaustedTrendChase) {
         reason = `Filtro anti-agotamiento: evitando perseguir ${bestSide.toUpperCase()} en extremo local (RSI ${rsi.toFixed(1)}, BB ${bbPos.toFixed(0)}%).`;
       } else if (bestEdge < effectiveMinEdge) {
@@ -1864,21 +1892,19 @@ export async function analyzeMarket(params: {
     } else if (mLeft > 9.5) {
       // Fase 1 · Apertura Temprana (9.5m..13.8m): captura rupturas direccionales limpias tras la 1.ª vela
       // usando impulso escalado por atrScale (apto para Cripto, FX e Índices) sin entrar contra el Strike ni Macro 60m.
-      const openMomMin = 0.025 * Math.max(0.30, atrScale);
+      const openMomMin = 0.02 * Math.max(0.25, atrScale);
       const aboveTgtA = target_price ? price > target_price : null;
       const yesWinA = yes_is_above !== null && aboveTgtA !== null ? (yes_is_above ? aboveTgtA : !aboveTgtA) : null;
       const openYes =
         (yesWinA === null || yesWinA) &&
-        ema5 >= ema15 &&
-        price >= vwap &&
+        (ema5 >= ema15 || price >= vwap) &&
         chg3m >= openMomMin &&
         ctx60m.bias !== "no" &&
         edgeYes >= minEdge &&
         (spreadYes <= maxSpread || spreadYes === 0);
       const openNo =
         (yesWinA === null || !yesWinA) &&
-        ema5 <= ema15 &&
-        price <= vwap &&
+        (ema5 <= ema15 || price <= vwap) &&
         chg3m <= -openMomMin &&
         ctx60m.bias !== "yes" &&
         edgeNo >= minEdge &&
@@ -1900,20 +1926,18 @@ export async function analyzeMarket(params: {
         reason = `Autómata 15m [Fase 1 · Apertura ${mLeft.toFixed(1)}m]: esperando ruptura limpia con +EV ≥+${minEdge.toFixed(0)}¢ (YES ${edgeYes >= 0 ? "+" : ""}${edgeYes.toFixed(1)}¢ / NO ${edgeNo >= 0 ? "+" : ""}${edgeNo.toFixed(1)}¢).`;
       }
     } else {
-      // Fase 2 · Desarrollo (6.0m..9.5m): continuación tendencial escalada por atrScale o reversión extrema
-      const midMomMin = 0.04 * Math.max(0.30, atrScale);
+      // Fase 2 · Desarrollo (4.0m..9.5m): continuación tendencial escalada por atrScale o reversión extrema
+      const midMomMin = 0.03 * Math.max(0.25, atrScale);
       const revYes = (rsi <= rsiOs || bbPos <= 18) && edgeYes >= minEdge && (spreadYes <= maxSpread || spreadYes === 0);
       const revNo = (rsi >= rsiOb || bbPos >= 82) && edgeNo >= minEdge && (spreadNo <= maxSpread || spreadNo === 0);
       const trendYes =
-        ema5 > ema15 &&
-        price > vwap &&
+        (ema5 > ema15 || price > vwap) &&
         chg3m >= midMomMin &&
         ctx60m.bias !== "no" &&
         edgeYes >= minEdge &&
         (spreadYes <= maxSpread || spreadYes === 0);
       const trendNo =
-        ema5 < ema15 &&
-        price < vwap &&
+        (ema5 < ema15 || price < vwap) &&
         chg3m <= -midMomMin &&
         ctx60m.bias !== "yes" &&
         edgeNo >= minEdge &&
@@ -2071,15 +2095,15 @@ export async function analyzeMarket(params: {
       const isTrueRsiOversoldYes = decision === "yes" && rsi <= rsiOs;
       const isTrueRsiOverboughtNo = decision === "no" && rsi >= rsiOb;
       const alignedMacroCheap =
-        ctx60m.bias === decision && chosenAsk !== null && chosenAsk <= 65;
-      const maxRsiYes = alignedMacroCheap ? 71 : 68;
-      const minRsiNo = alignedMacroCheap ? 29 : 32;
-      const maxBbYes = alignedMacroCheap ? 89 : 86;
-      const minBbNo = alignedMacroCheap ? 11 : 14;
-      if (decision === "yes" && ((bbPos >= maxBbYes && rsi >= 64) || rsi >= maxRsiYes)) {
+        (ctx60m.bias === decision || ctx60m.bias === "wait") && chosenAsk !== null && chosenAsk <= 68;
+      const maxRsiYes = alignedMacroCheap ? 76 : 72;
+      const minRsiNo = alignedMacroCheap ? 24 : 28;
+      const maxBbYes = alignedMacroCheap ? 94 : 90;
+      const minBbNo = alignedMacroCheap ? 6 : 10;
+      if (decision === "yes" && ((bbPos >= maxBbYes && rsi >= 68) || rsi >= maxRsiYes)) {
         decision = "wait";
         reason = `Filtro anti-agotamiento: evitando comprar YES en pico local (BB=${bbPos.toFixed(0)}%, RSI=${rsi.toFixed(1)}).`;
-      } else if (decision === "no" && ((bbPos <= minBbNo && rsi <= 36) || rsi <= minRsiNo)) {
+      } else if (decision === "no" && ((bbPos <= minBbNo && rsi <= 32) || rsi <= minRsiNo)) {
         decision = "wait";
         reason = `Filtro anti-agotamiento: evitando comprar NO en piso local (BB=${bbPos.toFixed(0)}%, RSI=${rsi.toFixed(1)}).`;
       } else if (decision === "yes" && regime === "TENDENCIA BAJISTA" && !isTrueRsiOversoldYes) {
@@ -2091,14 +2115,14 @@ export async function analyzeMarket(params: {
       } else if (
         decision === "yes" &&
         !isTrueRsiOversoldYes &&
-        (chg3m < -0.03 * atrScale || (ema5 < ema15 && chg3m <= 0.005 * atrScale))
+        (chg3m < -0.05 * atrScale || (ema5 < ema15 * 0.9996 && chg3m < -0.01 * atrScale))
       ) {
         decision = "wait";
         reason = `Filtro de impulso corto: bloqueada compra YES contra caída local (3m=${chg3m.toFixed(2)}%, EMA5<EMA15).`;
       } else if (
         decision === "no" &&
         !isTrueRsiOverboughtNo &&
-        (chg3m > 0.03 * atrScale || (ema5 > ema15 && chg3m >= -0.005 * atrScale))
+        (chg3m > 0.05 * atrScale || (ema5 > ema15 * 1.0004 && chg3m > 0.01 * atrScale))
       ) {
         decision = "wait";
         reason = `Filtro de impulso corto: bloqueada compra NO contra subida local (3m=${chg3m.toFixed(2)}%, EMA5>EMA15).`;

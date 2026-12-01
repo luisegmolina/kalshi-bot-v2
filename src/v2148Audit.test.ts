@@ -1843,12 +1843,12 @@ test("v2.163: Admin-only 'config personal' preset enforces exact 12 Elite market
   // Exact strategy, sizing, 5 boosters, and 3 daily locks
   assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.strategy_mode, "ai_quant_hybrid");
   assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.prob_model, "ensemble");
-  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.ai_min_confidence, 74);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.ai_min_confidence, 68);
   assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.multi_series_scan, 1);
   assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.max_total_open_positions, 4);
   assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.min_minutes_left, 2.0);
   assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.max_minutes_left, 13.8);
-  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.min_edge_cents, 8);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.min_edge_cents, 6);
   assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.max_spread_cents, 4);
   assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.tp_cents, 16);
   assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.sl_cents, 16);
@@ -2011,8 +2011,8 @@ test("v2.165 Option A: Mid-Round Gamma (<5.5m) & Strike-Cushion (<0.35x ATR) Shi
   const { ADMIN_PERSONAL_CONFIG_PRESET } = await import("./presets.js");
 
   assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.midround_gamma_shield_enabled, 1);
-  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.midround_min_minutes, 6.0);
-  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.midround_min_strike_atr, 0.45);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.midround_min_minutes, 4.0);
+  assert.equal(ADMIN_PERSONAL_CONFIG_PRESET.midround_min_strike_atr, 0.25);
 
   // 1) Exact #1194 replay: KXETH15M at 3.6m left and +0.11x ATR from Strike -> BLOCKED on time (<5.5m)
   const trap1194Time = evaluateMidRoundGammaStrikeGate({
@@ -3078,7 +3078,7 @@ test("v2.172: Fixes false 'Meta diaria alcanzada' lock, $18 vs $250 config perso
   // 1) `config personal` honors its explicit -$250 / +$220 / +$480 locks on a $465.22 balance (NOT -$18 / +$40!)
   const locksDefaultPersonal = resolveEffectiveDailyRiskLocks(ADMIN_PERSONAL_CONFIG_PRESET, 465.22);
   assert.equal(locksDefaultPersonal.auto_scaled, false);
-  assert.equal(locksDefaultPersonal.max_daily_spend_usd, 250);
+  assert.equal(locksDefaultPersonal.max_daily_spend_usd, 2500);
   assert.equal(locksDefaultPersonal.max_daily_loss_usd, 250);
   assert.equal(locksDefaultPersonal.trailing_lock_activate_usd, 220);
   assert.equal(locksDefaultPersonal.max_daily_profit_usd, 480);

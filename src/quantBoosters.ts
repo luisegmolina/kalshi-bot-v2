@@ -470,8 +470,8 @@ export function evaluateMidRoundGammaStrikeGate(params: {
   minStrikeAtr?: number;
 }): MidRoundGammaStrikeGateEval {
   const strat = String(params.strategyMode || "").trim();
-  const minMinutes = Math.max(2.0, Math.min(12.0, Number(params.minMidRoundMinutes ?? 5.5)));
-  const minAtrDist = Math.max(0.05, Math.min(2.5, Number(params.minStrikeAtr ?? 0.35)));
+  const minMinutes = Math.max(2.0, Math.min(12.0, Number(params.minMidRoundMinutes ?? 4.0)));
+  const minAtrDist = Math.max(0.05, Math.min(2.5, Number(params.minStrikeAtr ?? 0.25)));
 
   let strikeDistAtr: number | null = null;
   if (

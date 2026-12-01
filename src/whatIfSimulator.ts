@@ -33,9 +33,33 @@ export interface RoundPhaseTimelineSnapshot {
   summary_es: string;
 }
 
+export function resolveMonotonicRoundMinutesLeft(opts: {
+  nowMs?: number;
+  closeTimeIso?: string | null;
+  fallbackCloseTimeIso?: string | null;
+} = {}): number {
+  const nowMs = Number.isFinite(Number(opts.nowMs)) ? Number(opts.nowMs) : Date.now();
+  const blockMs = 15 * 60 * 1000;
+  const utcRemMin = (blockMs - (nowMs % blockMs)) / 60_000;
+  const candidates = [opts.closeTimeIso, opts.fallbackCloseTimeIso];
+  for (const iso of candidates) {
+    if (!iso || typeof iso !== "string") continue;
+    const closeMs = Date.parse(iso);
+    if (!Number.isFinite(closeMs)) continue;
+    const remMin = (closeMs - nowMs) / 60_000;
+    // Accept exchange close_time only when inside the active 15m window (0.01..15.15m)
+    // and consistent with the canonical UTC 15m block boundary (±0.35m / 21s).
+    // Prevents random phase jumps during the first 50s of a new round rollover.
+    if (remMin > 0.01 && remMin <= 15.15 && Math.abs(remMin - utcRemMin) <= 0.35) {
+      return Number(remMin.toFixed(3));
+    }
+  }
+  return Number(Math.max(0, Math.min(15, utcRemMin)).toFixed(3));
+}
+
 export function evaluateRoundPhaseTimeline(
   minutesLeftRaw: number | null | undefined,
-  midRoundMinMinutes = 5.5
+  midRoundMinMinutes = 4.0
 ): RoundPhaseTimelineSnapshot {
   const m = minutesLeftRaw === null || minutesLeftRaw === undefined ? NaN : Number(minutesLeftRaw);
   if (!Number.isFinite(m) || m < 0) {
@@ -54,7 +78,7 @@ export function evaluateRoundPhaseTimeline(
   const clamped = Math.max(0, Math.min(15, m));
   const elapsed = Number((15 - clamped).toFixed(2));
   const cursorPct = Number(Math.max(0, Math.min(100, (elapsed / 15) * 100)).toFixed(1));
-  const gammaStart = Math.max(3.0, Math.min(7.5, Number(midRoundMinMinutes) || 5.5));
+  const gammaStart = Math.max(3.0, Math.min(7.5, Number(midRoundMinMinutes) || 4.0));
 
   if (clamped > 13.8) {
     return {

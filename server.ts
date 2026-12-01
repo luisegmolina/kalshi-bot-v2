@@ -97,6 +97,7 @@ import {
 import {
   computeTradeExcursionMetrics,
   evaluateRoundPhaseTimeline,
+  resolveMonotonicRoundMinutesLeft,
   simulateWhatIfOnTrades,
 } from "./src/whatIfSimulator.js";
 import { buildShadowStrategyComparison } from "./src/shadowComparator.js";
@@ -3781,8 +3782,8 @@ app.get("/api/live", async (req, res) => {
       streak_accelerator_enabled: Number(cfg.streak_accelerator_enabled ?? 1) ? 1 : 0,
       runner_smart_harvest_enabled: Number(cfg.runner_smart_harvest_enabled ?? 1) ? 1 : 0,
       midround_gamma_shield_enabled: Number(cfg.midround_gamma_shield_enabled ?? 1) ? 1 : 0,
-      midround_min_minutes: Number(cfg.midround_min_minutes ?? 5.5),
-      midround_min_strike_atr: Number(cfg.midround_min_strike_atr ?? 0.35),
+      midround_min_minutes: Number(cfg.midround_min_minutes ?? 4.0),
+      midround_min_strike_atr: Number(cfg.midround_min_strike_atr ?? 0.25),
       copilot_endgame_only: cfg.strategy_mode === "copilot_endgame" || Number(cfg.copilot_endgame_only ?? 0) ? 1 : 0,
       auto_scale_daily_locks: Number(cfg.auto_scale_daily_locks ?? 0) ? 1 : 0,
       pre_endgame_discount_enabled: Number(cfg.pre_endgame_discount_enabled ?? 1) ? 1 : 0,
@@ -3794,8 +3795,11 @@ app.get("/api/live", async (req, res) => {
       hard_max_contracts: HARD_MAX_CONTRACTS_PER_ORDER,
     },
     round_phase_timeline: evaluateRoundPhaseTimeline(
-      b.lastAnalysis?.minutes_left,
-      Number(cfg.midround_min_minutes ?? 5.5)
+      resolveMonotonicRoundMinutesLeft({
+        closeTimeIso: (b.lastMarketData as { close_time?: string | null } | null)?.close_time || null,
+        fallbackCloseTimeIso: b.lastAnalysis?.close_time || null,
+      }),
+      Number(cfg.midround_min_minutes ?? 4.0)
     ),
   });
 });

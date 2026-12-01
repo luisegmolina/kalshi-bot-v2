@@ -216,11 +216,12 @@ export function resolveEffectiveDailyRiskLocks(
 
   const bal = Number(balanceUsd);
   const scaledLoss = Math.max(12, Number((bal * 0.045).toFixed(2)));
+  const scaledSpend = Math.max(60, Number((bal * 0.65).toFixed(2)));
   const scaledActivate = Math.max(10, Number((bal * 0.04).toFixed(2)));
   const scaledProfit = Math.max(22, Number((bal * 0.087).toFixed(2)));
 
   const effLoss = rawLoss > 0 ? Math.min(rawLoss, scaledLoss) : scaledLoss;
-  const effSpend = rawSpend > 0 ? Math.min(rawSpend, scaledLoss) : 0;
+  const effSpend = rawSpend > 0 ? Math.min(rawSpend, scaledSpend) : 0;
   const effActivate = rawAct > 0 ? Math.min(rawAct, scaledActivate) : scaledActivate;
   const effProfit = rawProfit > 0 ? Math.min(rawProfit, scaledProfit) : scaledProfit;
 

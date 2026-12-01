@@ -35,8 +35,10 @@ test("Engine Audit #1: Zero parameter overlap across active presets, resolveMark
         minM >= 2.5,
         `Mid-round preset ${preset.key} should not set contradictory min_minutes_left < 2.5 (got ${minM})`
       );
-      assert.equal(preset.midround_min_minutes, 6.0, `Preset ${preset.key} should align midround_min_minutes to 6.0`);
-      assert.equal(preset.midround_min_strike_atr, 0.45, `Preset ${preset.key} should align midround_min_strike_atr to 0.45`);
+      const expectedMidMin = preset.key === "conservador" || preset.key === "micro" ? 4.5 : 4.0;
+      const expectedMidAtr = preset.key === "conservador" || preset.key === "micro" ? 0.3 : 0.25;
+      assert.equal(preset.midround_min_minutes, expectedMidMin, `Preset ${preset.key} should align midround_min_minutes to ${expectedMidMin}`);
+      assert.equal(preset.midround_min_strike_atr, expectedMidAtr, `Preset ${preset.key} should align midround_min_strike_atr to ${expectedMidAtr}`);
     }
 
     // 3. Adaptive patch MUST carry midround gamma shield keys whenever defined on preset

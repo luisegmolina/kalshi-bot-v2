@@ -452,28 +452,27 @@ export function computeAllProbModels(inputs: ProbModelInputs): ProbModelResult {
     const spread = Math.max(0, inputs.yesAsk - inputs.yesBid);
     if (inputs.basisProneFeed && spread <= 10) {
       const rawGap = Math.abs(ensembleRaw - impliedMidYes);
-      let basisBookWeight = spread <= 3 ? 0.68 : spread <= 6 ? 0.60 : 0.50;
-      if (rawGap > 0.14) {
-        basisBookWeight = Math.min(0.84, basisBookWeight + (rawGap - 0.14) * 0.9);
+      let basisBookWeight = spread <= 3 ? 0.56 : spread <= 6 ? 0.48 : 0.40;
+      if (rawGap > 0.16) {
+        basisBookWeight = Math.min(0.78, basisBookWeight + (rawGap - 0.16) * 0.85);
       }
       ensembleRaw = shrinkTowardBook(ensembleRaw, basisBookWeight, true);
       gbmAdj = shrinkTowardBook(gbm, basisBookWeight, true);
-      parkAdj = shrinkTowardBook(parkDrift, Math.max(0.52, basisBookWeight - 0.06), true);
+      parkAdj = shrinkTowardBook(parkDrift, Math.max(0.42, basisBookWeight - 0.06), true);
       stuAdj = shrinkTowardBook(stuT, basisBookWeight, true);
       ouAdj = shrinkTowardBook(ouRev, basisBookWeight, true);
     } else if (spread <= 8) {
-      // Empirical Brier calibration fix: blend Ensemble in linear probability space (1c = 0.01 payout)
-      // instead of log-odds so saturated raw CDFs (0.96, logit +3.18) never overpower a tight 58c-62c Kalshi book
-      // into overconfident ~88% predictions.
+      // Empirical Brier calibration: moderate linear shrinkage preserves real +6c..+12c mispricings
+      // while keeping saturated raw CDF tails anchored near tight Kalshi books.
       const rawGap = Math.abs(ensembleRaw - impliedMidYes);
-      let bookWeight = spread <= 2 ? 0.38 : spread <= 4 ? 0.30 : 0.20;
+      let bookWeight = spread <= 2 ? 0.28 : spread <= 4 ? 0.22 : 0.15;
       if (rawGap > 0.16 && spread <= 5) {
-        bookWeight = Math.min(0.64, bookWeight + (rawGap - 0.16) * 0.85);
+        bookWeight = Math.min(0.60, bookWeight + (rawGap - 0.16) * 1.15);
       }
       ensembleRaw = shrinkTowardBook(ensembleRaw, bookWeight, true);
-      if (rawGap > 0.24 && spread <= 5) {
-        stuAdj = shrinkTowardBook(stuT, bookWeight * 0.6);
-        parkAdj = shrinkTowardBook(parkDrift, bookWeight * 0.6);
+      if (rawGap > 0.26 && spread <= 5) {
+        stuAdj = shrinkTowardBook(stuT, bookWeight * 0.55);
+        parkAdj = shrinkTowardBook(parkDrift, bookWeight * 0.55);
       }
     }
   }

@@ -5,47 +5,99 @@ function computeClientRoundPhase(minsLeft, midRoundMinMinutes) {
   if (!Number.isFinite(m) || m < 0) return null;
   const clamped = Math.max(0, Math.min(15, m));
   const cursorPct = Number(Math.max(0, Math.min(100, ((15 - clamped) / 15) * 100)).toFixed(1));
-  const gammaStart = Math.max(3.0, Math.min(7.5, Number(midRoundMinMinutes) || 5.5));
-  if (clamped > 13.8) return { minutes_left: clamped, cursor_pct: cursorPct, phase_label_es: "Ruido de Apertura", phase_label_en: "Opening Noise", tone: "warn", summary_es: "Primeros 72s bloqueados para evitar spreads inflados y latigazos." };
-  if (clamped > 9.5) return { minutes_left: clamped, cursor_pct: cursorPct, phase_label_es: "Fase 1 · Apertura +EV", phase_label_en: "Phase 1 · Early +EV", tone: "ok", summary_es: "Ventana principal de entrada temprana con mayor valor temporal y liquidez Maker." };
-  if (clamped >= gammaStart) return { minutes_left: clamped, cursor_pct: cursorPct, phase_label_es: "Fase 2 · Desarrollo", phase_label_en: "Phase 2 · Mid-Round", tone: "ok", summary_es: "Zona de confirmación de tendencia y pullbacks con TP/SL dinámicos." };
-  if (clamped > 2.65) return { minutes_left: clamped, cursor_pct: cursorPct, phase_label_es: "Zona Gamma Bloqueada", phase_label_en: "Gamma Lockout", tone: "lock", summary_es: "Nuevas compras mid-round bloqueadas por aceleración gamma; solo gestión de salidas." };
-  if (clamped > 1.5) return { minutes_left: clamped, cursor_pct: cursorPct, phase_label_es: "Pre-Endgame 2:30", phase_label_en: "Pre-Endgame 2:30", tone: "info", summary_es: "Caza-gangas institucional (80–88¢) solo si existe colchón ≥3.2× ATR a favor." };
-  return { minutes_left: clamped, cursor_pct: cursorPct, phase_label_es: "Endgame Élite 1:30", phase_label_en: "Elite Endgame 1:30", tone: "info", summary_es: "Ventana de cierre seguro con validación TWAP 60s y probabilidad ≥93%." };
+  const gammaStart = Math.max(3.0, Math.min(7.5, Number(midRoundMinMinutes) || 4.0));
+  if (clamped > 13.8) return { minutes_left: clamped, cursor_pct: cursorPct, phase_key: "opening_noise", phase_label_es: "Ruido de Apertura", phase_label_en: "Opening Noise", tone: "warn", summary_es: "Primeros 72s bloqueados para evitar spreads inflados y latigazos." };
+  if (clamped > 9.5) return { minutes_left: clamped, cursor_pct: cursorPct, phase_key: "phase1_open", phase_label_es: "Fase 1 · Apertura +EV", phase_label_en: "Phase 1 · Early +EV", tone: "ok", summary_es: "Ventana principal de entrada temprana con mayor valor temporal y liquidez Maker." };
+  if (clamped >= gammaStart) return { minutes_left: clamped, cursor_pct: cursorPct, phase_key: "phase2_mid", phase_label_es: "Fase 2 · Desarrollo", phase_label_en: "Phase 2 · Mid-Round", tone: "ok", summary_es: "Zona de confirmación de tendencia y pullbacks con TP/SL dinámicos." };
+  if (clamped > 2.65) return { minutes_left: clamped, cursor_pct: cursorPct, phase_key: "gamma_lock", phase_label_es: "Zona Gamma Bloqueada", phase_label_en: "Gamma Lockout", tone: "lock", summary_es: "Nuevas compras mid-round bloqueadas por aceleración gamma; solo gestión de salidas." };
+  if (clamped > 1.5) return { minutes_left: clamped, cursor_pct: cursorPct, phase_key: "pre_endgame", phase_label_es: "Pre-Endgame 2:30", phase_label_en: "Pre-Endgame 2:30", tone: "info", summary_es: "Caza-gangas institucional (80–88¢) solo si existe colchón ≥3.2× ATR a favor." };
+  return { minutes_left: clamped, cursor_pct: cursorPct, phase_key: "endgame_130", phase_label_es: "Endgame Élite 1:30", phase_label_en: "Elite Endgame 1:30", tone: "info", summary_es: "Ventana de cierre seguro con validación TWAP 60s y probabilidad ≥93%." };
 }
 
-function resolveLiveRoundMinutesLeft(timeline, analysis) {
-  const tlValid = timeline && timeline.phase_key !== "expired" && Number.isFinite(Number(timeline.minutes_left)) && Number(timeline.minutes_left) > 0;
-  if (tlValid) return Number(timeline.minutes_left);
+function resolveLiveRoundMinutesLeft() {
+  const nowMs = Date.now();
+  const blockMs = 15 * 60 * 1000;
+  const utcRemMin = (blockMs - (nowMs % blockMs)) / 60000;
+  // Single monotonic clock source: NEVER read frozen snapshot fields like
+  // timeline.minutes_left, STATE.copilot.minutes_left, or analysis.minutes_left
+  // because async polls from previous-round rollovers cause random phase flickering
+  // during the first 50 seconds of every 15m block.
   if (typeof STATE !== "undefined") {
-    const closeCand = STATE.live?.analysis?.close_time || STATE.live?.market_data?.close_time || STATE.copilot?.close_time || null;
-    if (closeCand) {
-      const ms = Date.parse(closeCand) - Date.now();
-      if (Number.isFinite(ms) && ms > 0) return ms / 60000;
+    const closeCandidates = [
+      STATE.live?.market_data?.close_time,
+      STATE.live?.analysis?.close_time,
+      STATE.copilot?.close_time,
+    ];
+    for (let i = 0; i < closeCandidates.length; i++) {
+      const iso = closeCandidates[i];
+      if (!iso || typeof iso !== "string") continue;
+      const closeMs = Date.parse(iso);
+      if (!Number.isFinite(closeMs)) continue;
+      const remMin = (closeMs - nowMs) / 60000;
+      if (remMin > 0.01 && remMin <= 15.15 && Math.abs(remMin - utcRemMin) <= 0.35) {
+        return remMin;
+      }
     }
-    const copMins = Number(STATE.copilot?.minutes_left);
-    if (Number.isFinite(copMins) && copMins > 0) return copMins;
   }
-  const anMins = Number(analysis?.minutes_left);
-  if (Number.isFinite(anMins) && anMins > 0) return anMins;
-  const now = new Date();
-  const remSec = 900 - ((now.getMinutes() % 15) * 60 + now.getSeconds());
-  return Math.max(0, remSec / 60);
+  return Math.max(0, Math.min(15, utcRemMin));
 }
 
-function renderRoundTimeline15m(timeline, analysis, pauseReason) {
+function isAnalysisMatchingActiveRound(analysis, minsLeft) {
+  if (!analysis) return false;
+  if (analysis.close_time) {
+    const closeMs = Date.parse(analysis.close_time);
+    if (Number.isFinite(closeMs)) {
+      const anRemMin = (closeMs - Date.now()) / 60000;
+      return anRemMin > 0 && Math.abs(anRemMin - minsLeft) <= 0.6;
+    }
+  }
+  const anMins = Number(analysis.minutes_left);
+  if (Number.isFinite(anMins)) {
+    return Math.abs(anMins - minsLeft) <= 1.0;
+  }
+  return false;
+}
+
+function syncRoundTimelineSegmentWidths(gammaStart) {
+  const g = Math.max(3.0, Math.min(7.5, Number(gammaStart) || 4.0));
+  const wNoise = ((15 - 13.8) / 15) * 100;
+  const wPhase1 = ((13.8 - 9.5) / 15) * 100;
+  const wPhase2 = (Math.max(0.5, 9.5 - g) / 15) * 100;
+  const wGamma = (Math.max(0.1, g - 2.65) / 15) * 100;
+  const wEndgame = Math.max(5, 100 - wNoise - wPhase1 - wPhase2 - wGamma);
+  const segNoise = document.getElementById("roundTimelineSegNoise");
+  const segP1 = document.getElementById("roundTimelineSegPhase1");
+  const segP2 = document.getElementById("roundTimelineSegPhase2");
+  const segGamma = document.getElementById("roundTimelineSegGamma");
+  const segEnd = document.getElementById("roundTimelineSegEndgame");
+  if (segNoise) segNoise.style.width = `${wNoise.toFixed(2)}%`;
+  if (segP1) segP1.style.width = `${wPhase1.toFixed(2)}%`;
+  if (segP2) {
+    segP2.style.width = `${wPhase2.toFixed(2)}%`;
+    const gm = Math.floor(g);
+    const gs = String(Math.round((g - gm) * 60)).padStart(2, "0");
+    segP2.title = `Fase 2 Desarrollo (9:30–${gm}:${gs})`;
+  }
+  if (segGamma) {
+    segGamma.style.width = `${wGamma.toFixed(2)}%`;
+    const gm = Math.floor(g);
+    const gs = String(Math.round((g - gm) * 60)).padStart(2, "0");
+    segGamma.title = `Zona Gamma Bloqueada (${gm}:${gs}–2:39)`;
+  }
+  if (segEnd) segEnd.style.width = `${wEndgame.toFixed(2)}%`;
+}
+
+function renderRoundTimeline15m(_timeline, analysis, pauseReason) {
   const badge = document.getElementById("roundTimelinePhaseBadge");
   const clock = document.getElementById("roundTimelineClock");
   const gate = document.getElementById("roundTimelineGate");
   const cursor = document.getElementById("roundTimelineCursor");
   if (!badge || !clock || !gate || !cursor) return;
 
-  const midMin = typeof STATE !== "undefined" ? (STATE.live?.cfg_limits?.midround_min_minutes ?? 5.5) : 5.5;
-  const minsLeft = resolveLiveRoundMinutesLeft(timeline, analysis);
-  let tl = timeline && timeline.phase_key !== "expired" && Number(timeline.minutes_left) > 0 ? timeline : null;
-  if (!tl && Number.isFinite(minsLeft) && minsLeft >= 0) {
-    tl = computeClientRoundPhase(minsLeft, midMin);
-  }
+  const midMin = typeof STATE !== "undefined" ? (STATE.live?.cfg_limits?.midround_min_minutes ?? 4.0) : 4.0;
+  syncRoundTimelineSegmentWidths(midMin);
+  const minsLeft = resolveLiveRoundMinutesLeft();
+  const tl = computeClientRoundPhase(minsLeft, midMin);
 
   if (Number.isFinite(minsLeft) && minsLeft >= 0) {
     const totalSec = Math.max(0, Math.floor(minsLeft * 60));
@@ -72,9 +124,13 @@ function renderRoundTimeline15m(timeline, analysis, pauseReason) {
     badge.className = `px-2 py-0.5 rounded border text-[10px] font-bold ${toneCls}`;
   }
 
+  const freshAnalysisReason =
+    analysis?.reason && isAnalysisMatchingActiveRound(analysis, minsLeft)
+      ? analysis.reason
+      : null;
   const reasonTxt = pauseReason
     ? `⏸ ${pauseReason}`
-    : (analysis?.reason || tl?.summary_es || tr("Evaluando ventana de 15 minutos...", "Evaluating 15m round window..."));
+    : (freshAnalysisReason || tl?.summary_es || tr("Evaluando ventana de 15 minutos...", "Evaluating 15m round window..."));
   gate.textContent = String(reasonTxt).slice(0, 140);
   gate.title = String(reasonTxt);
 }

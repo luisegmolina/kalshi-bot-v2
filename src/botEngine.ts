@@ -5488,7 +5488,7 @@ export class TradingBot {
         !copilotEndgamePre &&
         stratPre !== "endgame_safe" &&
         Number(cfg.midround_gamma_shield_enabled ?? 1) !== 0 &&
-        minutesLeft < Math.max(2.0, Math.min(12.0, Number(cfg.midround_min_minutes ?? 6.0)));
+        minutesLeft < Math.max(2.0, Math.min(12.0, Number(cfg.midround_min_minutes ?? 4.0)));
       const nowSecPre = Date.now() / 1000;
       const openKeysPre = Object.keys(this.openPositions);
       const maxPosPre = multiScanEnabled ? maxTotalPos : 1;
@@ -6450,17 +6450,17 @@ export class TradingBot {
           }
           return true;
         }
-        // Mid-Round Late-Gamma & Strike-Cushion Shield (recalibrated default >= 6.0m & >= 0.45x ATR)
+        // Mid-Round Late-Gamma & Strike-Cushion Shield (recalibrated default >= 4.0m & >= 0.25x ATR)
         const midRoundGammaCheck = evaluateMidRoundGammaStrikeGate({
           enabled: Number(effC.midround_gamma_shield_enabled ?? cfg.midround_gamma_shield_enabled ?? 1) !== 0,
           isEndgame: false,
           strategyMode: effC.strategy_mode || stratCur,
           minutesLeft: c.minutesLeft,
-          minMidRoundMinutes: Number(effC.midround_min_minutes ?? cfg.midround_min_minutes ?? 6.0),
+          minMidRoundMinutes: Number(effC.midround_min_minutes ?? cfg.midround_min_minutes ?? 4.0),
           price: Number.isFinite(Number(c.analysis?.price)) ? Number(c.analysis.price) : null,
           targetPrice: Number.isFinite(Number(c.analysis?.target_price)) ? Number(c.analysis.target_price) : null,
           atrPct: Number(c.analysis?.atr_pct ?? 0),
-          minStrikeAtr: Number(effC.midround_min_strike_atr ?? cfg.midround_min_strike_atr ?? 0.45),
+          minStrikeAtr: Number(effC.midround_min_strike_atr ?? cfg.midround_min_strike_atr ?? 0.25),
         });
         if (!midRoundGammaCheck.allowed) return false;
         // Per-market independent 15m round trade budget scaled dynamically by live market volatility + daily cap + post-SL round lock
@@ -6479,11 +6479,11 @@ export class TradingBot {
         });
         if (adaptiveCap.blockedByDailyCap || adaptiveCap.blockedByRoundSl) return false;
         if (curTradesInRound >= adaptiveCap.effectiveMaxTrades) return false;
-        // Strict intra-round re-entry discipline (prevents giving back Trade #1 profits in late-round gamma or extended >58c tails):
+        // Intra-round re-entry discipline: allow Trade #2 after a winning exit while >= 4.5m remain and Ask <= 66c
         if (curTradesInRound >= 1) {
           if (multiScanEnabled && curTradesInRound >= 2) return false;
-          if (c.minutesLeft < 6.5) return false;
-          const minReentryWaitSec = Math.max(65, adaptiveCap.effectiveCooldownSec);
+          if (c.minutesLeft < 4.5) return false;
+          const minReentryWaitSec = Math.max(40, adaptiveCap.effectiveCooldownSec);
           if (nowTs - (this.lastCloseTs[c.ticker] || 0) < minReentryWaitSec) return false;
         } else if (adaptiveCap.effectiveCooldownSec > 0 && nowTs - (this.lastCloseTs[c.ticker] || 0) < adaptiveCap.effectiveCooldownSec) {
           return false;
@@ -6497,7 +6497,7 @@ export class TradingBot {
         const aPx = dec === "yes" ? c.yesAsk : c.noAsk;
         const bPx = dec === "yes" ? c.yesBid : c.noBid;
         if (aPx === null || bPx === null || aPx < effC.min_price_cents || aPx > effC.max_price_cents) return false;
-        if (curTradesInRound >= 1 && aPx > 58) return false;
+        if (curTradesInRound >= 1 && aPx > 66) return false;
         if (aPx < bPx || aPx - bPx > Math.trunc(Number(effC.max_spread_cents ?? 6))) return false;
         return true;
       })
@@ -6543,14 +6543,14 @@ export class TradingBot {
       openWorstCaseSlUsd += openPos.contracts * slRiskPerCt;
     }
 
-    const effDailyLossCap = Math.max(
-      effLocksTick.max_daily_loss_usd,
-      effLocksTick.max_daily_spend_usd
-    );
+    // Separate gross daily notional spend budget from net daily loss budget so a winning trade
+    // never deducts gross notional from `max_daily_loss_usd` and locks out the rest of the day!
+    const effDailyLossLimit = Math.max(0, Number(effLocksTick.max_daily_loss_usd || 0));
+    const realizedLossToday = Math.max(0, -Number(getTodayRealizedPnl(cfg.mode, this.userId) || 0));
+    let remainingLossBudget =
+      effDailyLossLimit > 0 ? Math.max(0, effDailyLossLimit - realizedLossToday - openWorstCaseSlUsd) : 1_000_000;
     let runningRemainingDaily =
-      effDailyLossCap > 0
-        ? Math.max(0, effDailyLossCap - todaySpend - openWorstCaseSlUsd)
-        : remainingDaily;
+      maxSpendCfg > 0 ? Math.max(0, maxSpendCfg - todaySpend) : remainingDaily;
 
     let enteredCount = 0;
     let aiValidationsThisTick = 0;
@@ -6574,7 +6574,7 @@ export class TradingBot {
         markRemainingEligible(eligibleIndex, "low_balance");
         break;
       }
-      if (effDailyLossCap > 0 && runningRemainingDaily < 1.0) {
+      if ((maxSpendCfg > 0 && runningRemainingDaily < 1.0) || (effDailyLossLimit > 0 && remainingLossBudget < 0.5)) {
         markRemainingEligible(eligibleIndex, "daily_risk_budget");
         break;
       }
@@ -6680,8 +6680,11 @@ export class TradingBot {
         if (runningCashBalance !== null) {
           runningCashBalance = Math.max(0, runningCashBalance - spentUsd * 1.03);
         }
-        if (effDailyLossCap > 0) {
-          runningRemainingDaily = Math.max(0, runningRemainingDaily - spentUsd * 0.45);
+        if (maxSpendCfg > 0) {
+          runningRemainingDaily = Math.max(0, runningRemainingDaily - spentUsd);
+        }
+        if (effDailyLossLimit > 0) {
+          remainingLossBudget = Math.max(0, remainingLossBudget - spentUsd * 0.45);
         }
       }
     }
@@ -6785,9 +6788,15 @@ export class TradingBot {
         decision === "yes"
           ? Number(execAnalysis?.edge_yes_cents ?? 0)
           : Number(execAnalysis?.edge_no_cents ?? 0);
-      // Allow +2¢ drift on high-conviction Mid-Round entries with >= +4¢ excess edge cushion so
-      // strong +12¢ EV setups aren't aborted by a +2¢ tick during Gemini verification (Endgame stays <= 1¢).
-      const adaptiveMaxDriftCents = !isEndgameEntry && preEntryEdgeCents >= effMinEdgeGuard + 4 ? 2 : 1;
+      // Allow +2c drift when excess edge >= +2c (+3c when >= +5c) so valid Mid-Round entries aren't aborted
+      // during 1-2s Gemini latency while evaluateFreshEntryPrice still enforces freshEdge >= effMinEdgeGuard!
+      const adaptiveMaxDriftCents = isEndgameEntry
+        ? 1
+        : preEntryEdgeCents >= effMinEdgeGuard + 5
+        ? 3
+        : preEntryEdgeCents >= effMinEdgeGuard + 2
+        ? 2
+        : 1;
       const guard = evaluateFreshEntryPrice({
         plannedAsk: askPrice,
         liveAsk,
