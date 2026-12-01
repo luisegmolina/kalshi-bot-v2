@@ -114,9 +114,13 @@ const MODEL_OVERLOAD_COOLDOWN_STEP2_MS = 300_000;
 const MODEL_OVERLOAD_COOLDOWN_MAX_MS = 900_000;
 const MODEL_OVERLOAD_COOLDOWN_PERSISTENT_MS = 3_600_000;
 const MODEL_RATE_LIMIT_COOLDOWN_MS = 60_000;
+const MODEL_SLOW_HEDGE_COOLDOWN_MS = 60_000;
 const MODEL_NOT_FOUND_COOLDOWN_MS = 6 * 3_600_000;
+const DEFAULT_SPECULATIVE_HEDGE_MS = 950;
 const modelCooldownUntil = new Map<string, number>();
 const modelFailureStreak = new Map<string, number>();
+const modelLatencyEwmaMs = new Map<string, number>();
+const modelSlowHedgeStreak = new Map<string, number>();
 
 export interface GeminiWireTelemetryEvent {
   ok: boolean;
@@ -487,11 +491,16 @@ export function getAiModelHealthSnapshot(nowMs = Date.now()) {
       cooldowns[m] = Math.round((until - nowMs) / 1000);
     }
   }
+  const latencies: Record<string, number> = {};
+  for (const [m, ms] of modelLatencyEwmaMs.entries()) {
+    latencies[m] = Math.round(ms);
+  }
   return {
     api_key_configured: Boolean((process.env.GEMINI_API_KEY || "").trim()),
     primary_model: primary,
     fallback_model: fallback,
     cooldowns_remaining_sec: cooldowns,
+    latency_ewma_ms: latencies,
     cache_entries: aiCache.size,
     advisor_cache_entries: advisorCache.size,
     quota: getGeminiQuotaSnapshot(nowMs),
@@ -507,8 +516,25 @@ export interface RetryStep {
 export function resetAiModelHealth(): void {
   modelCooldownUntil.clear();
   modelFailureStreak.clear();
+  modelLatencyEwmaMs.clear();
+  modelSlowHedgeStreak.clear();
   aiInFlight.clear();
   advisorInFlight.clear();
+}
+
+export function getAiLatencyMetrics(): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [m, ms] of modelLatencyEwmaMs.entries()) {
+    out[m] = Math.round(ms);
+  }
+  return out;
+}
+
+function recordModelLatency(model: string, latencyMs: number): void {
+  if (!Number.isFinite(latencyMs) || latencyMs < 0) return;
+  const prev = modelLatencyEwmaMs.get(model);
+  const next = prev === undefined ? latencyMs : prev * 0.65 + latencyMs * 0.35;
+  modelLatencyEwmaMs.set(model, next);
 }
 
 export function markModelOverloaded(model: string, nowMs = Date.now(), cooldownMs = MODEL_OVERLOAD_COOLDOWN_MS): void {
@@ -570,12 +596,21 @@ function getGeminiClient(): GoogleGenAI {
   if (!cachedGeminiClient || cachedGeminiApiKey !== apiKey) {
     cachedGeminiClient = new GoogleGenAI({
       apiKey,
-      httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+      httpOptions: {
+        headers: { "User-Agent": "aistudio-build" },
+        timeout: 6_000,
+      },
     });
     cachedGeminiApiKey = apiKey;
   }
   return cachedGeminiClient;
 }
+
+const MARKET_TRADER_SYSTEM_INSTRUCTION =
+  "Eres un motor cuantitativo de trading 15m en Kalshi. Devuelve JSON estricto, breve y preciso. " +
+  "Reglas: 1) Sin Target, spread>7c o bajo +EV neto tras fee(~1.7c) => decision='wait'. " +
+  "2) Opera 'yes'/'no' solo con ventaja clara sin perseguir agotamiento extremo. " +
+  "3) Reasoning conciso en español (<160 chars) y 1-2 risk_flags breves.";
 
 export function buildMarketPrompt(ctx: AiMarketContext): string {
   const distUsd = ctx.target_price ? ctx.spot_price - ctx.target_price : 0;
@@ -795,10 +830,18 @@ function isOverloadError(err: unknown): boolean {
   );
 }
 
-function withHardTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+function withHardTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  label: string,
+  abortController?: AbortController
+): Promise<T> {
   if (timeoutMs <= 0) return promise;
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
+      try {
+        abortController?.abort();
+      } catch {}
       reject(new Error(`Gemini timeout (${label} > ${timeoutMs}ms)`));
     }, timeoutMs);
     promise.then(
@@ -828,6 +871,8 @@ export async function generateStructuredJsonWithRetry(
     invoker?: GeminiModelInvoker;
     sleep?: (ms: number) => Promise<void>;
     now?: () => number;
+    systemInstruction?: string;
+    hedgeDelayMs?: number;
   } = {}
 ): Promise<{ text: string; modelUsed: string }> {
   const nowFn = opts.now ?? (() => Date.now());
@@ -845,6 +890,165 @@ export async function generateStructuredJsonWithRetry(
   const attemptedModels: string[] = [];
   const tStart = nowFn();
 
+  const buildModelConfig = (model: string, abortSignal?: AbortSignal): Record<string, any> => {
+    const isGemini4Model = /^gemini-4-/i.test(model);
+    const cfg: Record<string, any> = {
+      responseMimeType: "application/json",
+      responseSchema,
+      ...(opts.systemInstruction ? { systemInstruction: opts.systemInstruction } : {}),
+      // Gemini 4 includes thinking tokens in maxOutputTokens; omitting maxOutputTokens prevents truncated JSON retries
+      ...(isGemini4Model ? {} : { temperature: 0.1, maxOutputTokens: 280 }),
+      ...(abortSignal ? { abortSignal } : {}),
+    };
+    if (!disabledThinkingModels.has(model)) {
+      cfg.thinkingConfig = { thinkingLevel: getThinkingLevelForModel(model) };
+    }
+    return cfg;
+  };
+
+  const finalizeSuccess = (stepModel: string, text: string, usageMetadata: any, stepLatencyMs: number) => {
+    modelCooldownUntil.delete(stepModel);
+    modelFailureStreak.delete(stepModel);
+    if (stepModel === getPrimaryAiModelName()) {
+      modelSlowHedgeStreak.delete(stepModel);
+    }
+    recordModelLatency(stepModel, stepLatencyMs);
+    const tokensUsed = !opts.invoker
+      ? recordGeminiUsageSuccess(stepModel, usageMetadata, prompt.length, text.length, nowFn())
+      : 0;
+    if (geminiTelemetryHook && !opts.invoker) {
+      try {
+        geminiTelemetryHook({
+          ok: true,
+          model_used: stepModel,
+          attempted_models: attemptedModels,
+          status_code: 200,
+          latency_ms: Math.max(0, nowFn() - tStart),
+          tokens_used: tokensUsed,
+        });
+      } catch {}
+    }
+    return { text, modelUsed: stepModel };
+  };
+
+  // Speculative latency hedging: if primary (gemini-4-hydrogen) stalls past hedgeDelayMs (~950ms),
+  // launch low-latency fallback (gemini-3.1-flash-lite, MINIMAL thinking) in parallel and accept the first valid JSON.
+  // Disabled automatically for mocked unit tests unless opts.hedgeDelayMs is explicitly requested.
+  const effectiveHedgeMs =
+    opts.hedgeDelayMs !== undefined
+      ? Math.max(0, Math.trunc(opts.hedgeDelayMs))
+      : !opts.invoker
+      ? DEFAULT_SPECULATIVE_HEDGE_MS
+      : 0;
+  const canHedgeInitialPair =
+    effectiveHedgeMs > 0 &&
+    plan.length >= 2 &&
+    plan[0].model !== plan[1].model &&
+    plan[0].delayBeforeMs === 0 &&
+    plan[1].delayBeforeMs === 0;
+
+  if (canHedgeInitialPair) {
+    const primaryStep = plan[0];
+    const hedgeStep = plan[1];
+    const primaryAc = new AbortController();
+    const hedgeAc = new AbortController();
+    let hedgeTimer: ReturnType<typeof setTimeout> | null = null;
+    let hedgeLaunched = false;
+
+    const runSingleShot = async (step: RetryStep, ac: AbortController) => {
+      const shotStart = nowFn();
+      attemptedModels.push(step.model);
+      const response = await withHardTimeout(
+        invoke({
+          model: step.model,
+          contents: prompt,
+          config: buildModelConfig(step.model, !opts.invoker ? ac.signal : undefined),
+        }),
+        step.timeoutMs,
+        step.model,
+        ac
+      );
+      const text = (response?.text || "").trim();
+      if (!text) throw new Error("El modelo Gemini devolvió una respuesta vacía.");
+      return { model: step.model, text, usageMetadata: response?.usageMetadata, latencyMs: Math.max(0, nowFn() - shotStart) };
+    };
+
+    const hedgeWinner = await new Promise<{ model: string; text: string; usageMetadata: any; latencyMs: number; viaHedge: boolean } | null>((resolve) => {
+      let settled = false;
+      let primaryDone = false;
+      let hedgeDone = false;
+      const doneWin = (res: { model: string; text: string; usageMetadata: any; latencyMs: number }, viaHedge: boolean) => {
+        if (settled) return;
+        settled = true;
+        if (hedgeTimer) clearTimeout(hedgeTimer);
+        if (viaHedge) {
+          try { primaryAc.abort(); } catch {}
+        } else {
+          try { hedgeAc.abort(); } catch {}
+        }
+        resolve({ ...res, viaHedge });
+      };
+      const doneBothFailed = () => {
+        if (settled) return;
+        if (primaryDone && (!hedgeLaunched || hedgeDone)) {
+          settled = true;
+          if (hedgeTimer) clearTimeout(hedgeTimer);
+          resolve(null);
+        }
+      };
+      const launchHedge = () => {
+        if (settled || hedgeLaunched) return;
+        hedgeLaunched = true;
+        runSingleShot(hedgeStep, hedgeAc)
+          .then((res) => doneWin(res, true))
+          .catch(() => {
+            hedgeDone = true;
+            doneBothFailed();
+          });
+      };
+
+      hedgeTimer = setTimeout(launchHedge, effectiveHedgeMs);
+      runSingleShot(primaryStep, primaryAc)
+        .then((res) => doneWin(res, false))
+        .catch((err) => {
+          primaryDone = true;
+          const errMsg = (err instanceof Error ? err.message : String(err || "")).toLowerCase();
+          const isAuth =
+            errMsg.includes("gemini_api_key") ||
+            errMsg.includes("api_key_invalid") ||
+            errMsg.includes("api key not valid") ||
+            errMsg.includes("permission_denied") ||
+            errMsg.includes("403");
+          if (isAuth) {
+            if (hedgeTimer) clearTimeout(hedgeTimer);
+            doneBothFailed();
+            return;
+          }
+          if (isOverloadError(err)) {
+            recordModelTransientFailure(primaryStep.model, nowFn(), MODEL_OVERLOAD_COOLDOWN_MS);
+          }
+          if (!hedgeLaunched) {
+            if (hedgeTimer) clearTimeout(hedgeTimer);
+            launchHedge();
+          } else {
+            doneBothFailed();
+          }
+        });
+    });
+
+    if (hedgeWinner) {
+      if (hedgeWinner.viaHedge && hedgeWinner.model !== primaryStep.model) {
+        const slowStreak = (modelSlowHedgeStreak.get(primaryStep.model) ?? 0) + 1;
+        modelSlowHedgeStreak.set(primaryStep.model, slowStreak);
+        if (slowStreak >= 2) {
+          markModelOverloaded(primaryStep.model, nowFn(), MODEL_SLOW_HEDGE_COOLDOWN_MS);
+        }
+      }
+      return finalizeSuccess(hedgeWinner.model, hedgeWinner.text, hedgeWinner.usageMetadata, hedgeWinner.latencyMs);
+    }
+    // Both initial hedged attempts failed -> fall through cleanly to standard retry loop starting at step 2 (or fallback)
+  }
+
   let lastErr: unknown = null;
   for (let i = 0; i < plan.length; i++) {
     const step = plan[i];
@@ -857,17 +1061,10 @@ export async function generateStructuredJsonWithRetry(
     let retriedWithoutThinking = false;
     while (true) {
       try {
+        const shotStart = nowFn();
         attemptedModels.push(step.model);
-        const isGemini4Model = /^gemini-4-/i.test(step.model);
-        const cfg: Record<string, any> = {
-          responseMimeType: "application/json",
-          responseSchema,
-          ...(isGemini4Model ? {} : { temperature: 0.1 }),
-          maxOutputTokens: 320,
-        };
-        if (!disabledThinkingModels.has(step.model)) {
-          cfg.thinkingConfig = { thinkingLevel: getThinkingLevelForModel(step.model) };
-        }
+        const ac = new AbortController();
+        const cfg = buildModelConfig(step.model, !opts.invoker ? ac.signal : undefined);
         const response = await withHardTimeout(
           invoke({
             model: step.model,
@@ -875,31 +1072,14 @@ export async function generateStructuredJsonWithRetry(
             config: cfg,
           }),
           step.timeoutMs,
-          step.model
+          step.model,
+          ac
         );
         const text = (response?.text || "").trim();
         if (!text) {
           throw new Error("El modelo Gemini devolvió una respuesta vacía.");
         }
-        // Clear any prior overload cooldown and failure streak on success
-        modelCooldownUntil.delete(step.model);
-        modelFailureStreak.delete(step.model);
-        const tokensUsed = !opts.invoker
-          ? recordGeminiUsageSuccess(step.model, response?.usageMetadata, prompt.length, text.length, nowFn())
-          : 0;
-        if (geminiTelemetryHook && !opts.invoker) {
-          try {
-            geminiTelemetryHook({
-              ok: true,
-              model_used: step.model,
-              attempted_models: attemptedModels,
-              status_code: 200,
-              latency_ms: Math.max(0, nowFn() - tStart),
-              tokens_used: tokensUsed,
-            });
-          } catch {}
-        }
-        return { text, modelUsed: step.model };
+        return finalizeSuccess(step.model, text, response?.usageMetadata, Math.max(0, nowFn() - shotStart));
       } catch (err) {
         lastErr = err;
         const errMsg = (err instanceof Error ? err.message : String(err || "")).toLowerCase();
@@ -1053,45 +1233,25 @@ export async function runGeminiMarketPrediction(
   const t0 = Date.now();
 
   const job = (async (): Promise<AiPrediction> => {
-    const { text: rawText, modelUsed } = await generateStructuredJsonWithRetry(ai, prompt, {
-      type: Type.OBJECT,
-      properties: {
-        decision: {
-          type: Type.STRING,
-          description: "Trading decision: yes, no, or wait",
+    const { text: rawText, modelUsed } = await generateStructuredJsonWithRetry(
+      ai,
+      prompt,
+      {
+        type: Type.OBJECT,
+        properties: {
+          decision: { type: Type.STRING, description: "yes, no, or wait" },
+          confidence: { type: Type.NUMBER, description: "0-100" },
+          fair_prob_yes: { type: Type.NUMBER, description: "0.01-0.99 P(YES)" },
+          suggested_contracts_mult: { type: Type.NUMBER, description: "0.5-1.5" },
+          recommended_tp_cents: { type: Type.NUMBER, description: "0 or 10-25" },
+          recommended_sl_cents: { type: Type.NUMBER, description: "0 or 14-24" },
+          risk_flags: { type: Type.ARRAY, items: { type: Type.STRING }, description: "1-2 short tags ES" },
+          reasoning: { type: Type.STRING, description: "Spanish <160 chars" },
         },
-        confidence: {
-          type: Type.NUMBER,
-          description: "Confidence score from 0 to 100",
-        },
-        fair_prob_yes: {
-          type: Type.NUMBER,
-          description: "Estimated probability between 0.01 and 0.99 that YES settles winning",
-        },
-        suggested_contracts_mult: {
-          type: Type.NUMBER,
-          description: "Position sizing multiplier between 0.5 and 1.5",
-        },
-        recommended_tp_cents: {
-          type: Type.NUMBER,
-          description: "Recommended Maker take-profit in cents (0 for settlement hold, or 10-25)",
-        },
-        recommended_sl_cents: {
-          type: Type.NUMBER,
-          description: "Recommended stop-loss in cents (0 for settlement hold, or 14-24)",
-        },
-        risk_flags: {
-          type: Type.ARRAY,
-          items: { type: Type.STRING },
-          description: "1 to 3 concise tactical risk tags in Spanish",
-        },
-        reasoning: {
-          type: Type.STRING,
-          description: "Short tactical explanation in Spanish under 220 chars",
-        },
+        required: ["decision", "confidence", "fair_prob_yes", "suggested_contracts_mult", "reasoning"],
       },
-      required: ["decision", "confidence", "fair_prob_yes", "suggested_contracts_mult", "reasoning"],
-    });
+      { systemInstruction: MARKET_TRADER_SYSTEM_INSTRUCTION }
+    );
 
     let parsed: any;
     try {

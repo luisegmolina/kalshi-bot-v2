@@ -16,9 +16,9 @@ const KALSHI_KEEPALIVE_DISPATCHER: unknown = (() => {
       return new undiciMod.Agent({
         keepAliveTimeout: 60_000,
         keepAliveMaxTimeout: 300_000,
-        connections: 24,
+        connections: 48,
         pipelining: 1,
-        connect: { timeout: 3_000 },
+        connect: { timeout: 2_000 },
       });
     }
   } catch {}
@@ -454,6 +454,8 @@ const SHARED_OPEN_MARKETS_CACHE = new Map<string, { ts: number; markets: any[] }
 const SHARED_OPEN_MARKETS_INFLIGHT = new Map<string, Promise<any[]>>();
 const SHARED_ORDERBOOK_CACHE = new Map<string, { ts: number; raw: any; summary: ReturnType<typeof KalshiClient.parseOrderbookSummary> }>();
 const SHARED_ORDERBOOK_INFLIGHT = new Map<string, Promise<any>>();
+const SHARED_SINGLE_MARKET_CACHE = new Map<string, { ts: number; market: any }>();
+const SHARED_SINGLE_MARKET_INFLIGHT = new Map<string, Promise<any>>();
 const SHARED_MARKETS_COOLDOWN_UNTIL_MS = new Map<string, number>();
 
 let sharedMarketCacheTestOverride = false;
@@ -467,6 +469,8 @@ export function clearSharedKalshiMarketCaches(): void {
   SHARED_OPEN_MARKETS_INFLIGHT.clear();
   SHARED_ORDERBOOK_CACHE.clear();
   SHARED_ORDERBOOK_INFLIGHT.clear();
+  SHARED_SINGLE_MARKET_CACHE.clear();
+  SHARED_SINGLE_MARKET_INFLIGHT.clear();
   SHARED_MARKETS_COOLDOWN_UNTIL_MS.clear();
 }
 
@@ -499,6 +503,10 @@ export class KalshiClient {
   private orderbookInFlight = new Map<string, Promise<any>>();
   private orderbookErrorCooldownUntil = new Map<string, number>();
   private openMarketsInFlight = new Map<string, Promise<any[]>>();
+  private restingOrdersCache = new Map<string, { ts: number; orders: ParsedRestingOrder[] }>();
+  private restingOrdersInFlight = new Map<string, Promise<ParsedRestingOrder[]>>();
+  private openPositionsCache = new Map<string, { ts: number; positions: Array<{ ticker: string; side: "yes" | "no"; contracts: number; exact_contracts?: number; entry_cents: number }> }>();
+  private openPositionsInFlight = new Map<string, Promise<Array<{ ticker: string; side: "yes" | "no"; contracts: number; exact_contracts?: number; entry_cents: number }> | null>>();
   private marketsQueueTail: Promise<void> = Promise.resolve();
   private lastMarketsReqMs = 0;
   private marketsRateCooldownUntilMs = 0;
@@ -553,8 +561,13 @@ export class KalshiClient {
       "KALSHI-ACCESS-SIGNATURE": signature.toString("base64"),
       "Content-Type": "application/json",
       Accept: "application/json",
-      Connection: "keep-alive",
+      "Accept-Encoding": "gzip, deflate",
     };
+  }
+
+  invalidateOrderStateCaches(): void {
+    this.restingOrdersCache.clear();
+    this.openPositionsCache.clear();
   }
 
   async close(): Promise<void> {
@@ -1152,7 +1165,7 @@ export class KalshiClient {
 
   private async paceMarketsDiscoverySlot(): Promise<void> {
     if (process.env.NODE_ENV === "test") return;
-    const minIntervalMs = 95;
+    const minIntervalMs = 55;
     const prev = this.marketsQueueTail;
     let release!: () => void;
     this.marketsQueueTail = new Promise<void>((r) => {
@@ -1220,8 +1233,35 @@ export class KalshiClient {
   }
 
   async getMarket(ticker: string): Promise<any> {
-    const data = await this.request("GET", `/trade-api/v2/markets/${encodeURIComponent(ticker)}`);
-    return data?.market || data;
+    const cleanTicker = String(ticker || "").trim();
+    const sharedActive = isSharedMarketCacheActive();
+    const sharedKey = `${this.mode}::${cleanTicker}`;
+    if (sharedActive && cleanTicker) {
+      const cached = SHARED_SINGLE_MARKET_CACHE.get(sharedKey);
+      if (cached && Date.now() - cached.ts <= 1_000) {
+        return cached.market;
+      }
+      const pending = SHARED_SINGLE_MARKET_INFLIGHT.get(sharedKey);
+      if (pending) return pending;
+    }
+    const job = (async () => {
+      const data = await this.request("GET", `/trade-api/v2/markets/${encodeURIComponent(cleanTicker)}`);
+      const mkt = data?.market || data;
+      if (sharedActive && cleanTicker && mkt) {
+        setBoundedMapEntry(SHARED_SINGLE_MARKET_CACHE, sharedKey, { ts: Date.now(), market: mkt }, 160);
+      }
+      return mkt;
+    })();
+    if (sharedActive && cleanTicker) {
+      SHARED_SINGLE_MARKET_INFLIGHT.set(sharedKey, job);
+    }
+    try {
+      return await job;
+    } finally {
+      if (sharedActive && cleanTicker && SHARED_SINGLE_MARKET_INFLIGHT.get(sharedKey) === job) {
+        SHARED_SINGLE_MARKET_INFLIGHT.delete(sharedKey);
+      }
+    }
   }
 
   async getOrderbook(ticker: string, depth = 3): Promise<any> {
@@ -1405,6 +1445,7 @@ export class KalshiClient {
       }
     }
     const latencyMs = Date.now() - t0;
+    this.invalidateOrderStateCaches();
     const fill = extractOrderFill(res, side, execCents);
     if (fill.exchange_index !== null && fill.exchange_index >= 0) {
       this.seriesShardMap.set(ticker.split("-")[0].toUpperCase(), fill.exchange_index);
@@ -1540,6 +1581,7 @@ export class KalshiClient {
         `/trade-api/v2/portfolio/events/orders/${encodeURIComponent(oid)}/amend`,
         payload
       );
+      this.invalidateOrderStateCaches();
       const orderObj = res?.order || res || {};
       return {
         ok: true,
@@ -1599,14 +1641,41 @@ export class KalshiClient {
   }
 
   async getRestingOrders(ticker?: string, limit = 50, hint?: ParseRestingOrderHint): Promise<ParsedRestingOrder[]> {
+    const cacheEnabled = isSharedMarketCacheActive();
+    const cleanLimit = Math.trunc(limit);
+    const cacheKey = `${ticker || "*"}::${cleanLimit}`;
+    if (cacheEnabled && !hint) {
+      const cached = this.restingOrdersCache.get(cacheKey);
+      if (cached && Date.now() - cached.ts <= 400) {
+        return cached.orders;
+      }
+      const pending = this.restingOrdersInFlight.get(cacheKey);
+      if (pending) return pending;
+    }
+    const job = (async (): Promise<ParsedRestingOrder[]> => {
+      try {
+        const params: Record<string, string> = { status: "resting", limit: String(cleanLimit) };
+        if (ticker) params.ticker = ticker;
+        const qs = new URLSearchParams(params).toString();
+        const data = await this.request("GET", `/trade-api/v2/portfolio/orders?${qs}`);
+        const parsed = (data?.orders || []).map((o: any) => parseRestingOrder(o, hint));
+        if (cacheEnabled && !hint) {
+          setBoundedMapEntry(this.restingOrdersCache, cacheKey, { ts: Date.now(), orders: parsed }, 40);
+        }
+        return parsed;
+      } catch {
+        return [];
+      }
+    })();
+    if (cacheEnabled && !hint) {
+      this.restingOrdersInFlight.set(cacheKey, job);
+    }
     try {
-      const params: Record<string, string> = { status: "resting", limit: String(Math.trunc(limit)) };
-      if (ticker) params.ticker = ticker;
-      const qs = new URLSearchParams(params).toString();
-      const data = await this.request("GET", `/trade-api/v2/portfolio/orders?${qs}`);
-      return (data?.orders || []).map((o: any) => parseRestingOrder(o, hint));
-    } catch {
-      return [];
+      return await job;
+    } finally {
+      if (cacheEnabled && !hint && this.restingOrdersInFlight.get(cacheKey) === job) {
+        this.restingOrdersInFlight.delete(cacheKey);
+      }
     }
   }
 
@@ -1646,59 +1715,84 @@ export class KalshiClient {
   async getOpenPositions(
     seriesTicker = ""
   ): Promise<Array<{ ticker: string; side: "yes" | "no"; contracts: number; exact_contracts?: number; entry_cents: number }> | null> {
-    try {
-      const out: Array<{ ticker: string; side: "yes" | "no"; contracts: number; exact_contracts?: number; entry_cents: number }> = [];
-      const seenTickers = new Set<string>();
-      const seriesUp = (seriesTicker || "").trim().toUpperCase();
-      let cursor = "";
-      const maxPages = 10;
-
-      for (let page = 0; page < maxPages; page++) {
-        const qs = new URLSearchParams({
-          limit: "100",
-          settlement_status: "unsettled",
-          count_filter: "position",
-        });
-        if (cursor) qs.set("cursor", cursor);
-        const data = await this.request("GET", `/trade-api/v2/portfolio/positions?${qs.toString()}`);
-        const positions = data?.market_positions || data?.positions || [];
-        for (const p of positions) {
-          const tk = String(p.ticker || "").trim();
-          if (!tk || seenTickers.has(tk)) continue;
-          if (seriesUp && !tk.toUpperCase().startsWith(seriesUp)) continue;
-          const rawPos = p.position !== undefined && p.position !== null ? p.position : p.position_fp ?? 0;
-          const posFloat = Number(rawPos || 0);
-          const cnt = roundKalshiPositionContracts(posFloat);
-          if (cnt <= 0) continue;
-          seenTickers.add(tk);
-          const side: "yes" | "no" = posFloat > 0 ? "yes" : "no";
-          const cntFloat = Math.abs(posFloat);
-          let entryCents = 50;
-          if (p.market_exposure !== undefined && p.market_exposure !== null) {
-            entryCents = Math.max(1, Math.min(99, Math.round(Math.abs(Number(p.market_exposure)) / Math.max(0.01, cntFloat))));
-          } else if (p.market_exposure_dollars !== undefined && p.market_exposure_dollars !== null) {
-            entryCents = Math.max(
-              1,
-              Math.min(99, Math.round((Math.abs(Number(p.market_exposure_dollars)) * 100) / Math.max(0.01, cntFloat)))
-            );
-          }
-          out.push({
-            ticker: tk,
-            side,
-            contracts: cnt,
-            exact_contracts: Number(cntFloat.toFixed(2)),
-            entry_cents: entryCents,
-          });
-        }
-        const nextCursor = String(data?.cursor || "").trim();
-        if (!nextCursor || nextCursor === cursor || positions.length < 100) {
-          break;
-        }
-        cursor = nextCursor;
+    const cacheEnabled = isSharedMarketCacheActive();
+    const seriesUp = (seriesTicker || "").trim().toUpperCase();
+    const cacheKey = seriesUp || "*";
+    if (cacheEnabled) {
+      const cached = this.openPositionsCache.get(cacheKey);
+      if (cached && Date.now() - cached.ts <= 450) {
+        return cached.positions;
       }
-      return out;
-    } catch {
-      return null;
+      const pending = this.openPositionsInFlight.get(cacheKey);
+      if (pending) return pending;
+    }
+    const job = (async (): Promise<Array<{ ticker: string; side: "yes" | "no"; contracts: number; exact_contracts?: number; entry_cents: number }> | null> => {
+      try {
+        const out: Array<{ ticker: string; side: "yes" | "no"; contracts: number; exact_contracts?: number; entry_cents: number }> = [];
+        const seenTickers = new Set<string>();
+        let cursor = "";
+        const maxPages = 10;
+
+        for (let page = 0; page < maxPages; page++) {
+          const qs = new URLSearchParams({
+            limit: "100",
+            settlement_status: "unsettled",
+            count_filter: "position",
+          });
+          if (cursor) qs.set("cursor", cursor);
+          const data = await this.request("GET", `/trade-api/v2/portfolio/positions?${qs.toString()}`);
+          const positions = data?.market_positions || data?.positions || [];
+          for (const p of positions) {
+            const tk = String(p.ticker || "").trim();
+            if (!tk || seenTickers.has(tk)) continue;
+            if (seriesUp && !tk.toUpperCase().startsWith(seriesUp)) continue;
+            const rawPos = p.position !== undefined && p.position !== null ? p.position : p.position_fp ?? 0;
+            const posFloat = Number(rawPos || 0);
+            const cnt = roundKalshiPositionContracts(posFloat);
+            if (cnt <= 0) continue;
+            seenTickers.add(tk);
+            const side: "yes" | "no" = posFloat > 0 ? "yes" : "no";
+            const cntFloat = Math.abs(posFloat);
+            let entryCents = 50;
+            if (p.market_exposure !== undefined && p.market_exposure !== null) {
+              entryCents = Math.max(1, Math.min(99, Math.round(Math.abs(Number(p.market_exposure)) / Math.max(0.01, cntFloat))));
+            } else if (p.market_exposure_dollars !== undefined && p.market_exposure_dollars !== null) {
+              entryCents = Math.max(
+                1,
+                Math.min(99, Math.round((Math.abs(Number(p.market_exposure_dollars)) * 100) / Math.max(0.01, cntFloat)))
+              );
+            }
+            out.push({
+              ticker: tk,
+              side,
+              contracts: cnt,
+              exact_contracts: Number(cntFloat.toFixed(2)),
+              entry_cents: entryCents,
+            });
+          }
+          const nextCursor = String(data?.cursor || "").trim();
+          if (!nextCursor || nextCursor === cursor || positions.length < 100) {
+            break;
+          }
+          cursor = nextCursor;
+        }
+        if (cacheEnabled) {
+          setBoundedMapEntry(this.openPositionsCache, cacheKey, { ts: Date.now(), positions: out }, 30);
+        }
+        return out;
+      } catch {
+        return null;
+      }
+    })();
+    if (cacheEnabled) {
+      this.openPositionsInFlight.set(cacheKey, job);
+    }
+    try {
+      return await job;
+    } finally {
+      if (cacheEnabled && this.openPositionsInFlight.get(cacheKey) === job) {
+        this.openPositionsInFlight.delete(cacheKey);
+      }
     }
   }
 
@@ -1748,6 +1842,7 @@ export class KalshiClient {
     const t0 = Date.now();
     try {
       await this.request("DELETE", path, undefined, { quiet404: true });
+      this.invalidateOrderStateCaches();
       return { ok: true, notFound: false, latency_ms: Date.now() - t0 };
     } catch (e: any) {
       const msg = String(e?.message || e || "");
@@ -1804,6 +1899,7 @@ export class KalshiClient {
         }
       }
     }
+    this.invalidateOrderStateCaches();
     return { canceled, latency_ms: Date.now() - t0 };
   }
 
@@ -1844,6 +1940,7 @@ export class KalshiClient {
     // Fast path: single-RTT global cancel on Kalshi V2
     try {
       const res = await this.request("DELETE", "/trade-api/v2/portfolio/events/orders");
+      this.invalidateOrderStateCaches();
       if (Array.isArray(res?.orders)) return res.orders.length;
       if (typeof res?.canceled_count === "number") return res.canceled_count;
       if (typeof res?.cancelled_count === "number") return res.cancelled_count;
