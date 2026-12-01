@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import {
   AI_FALLBACK_MODEL_NAME,
   AI_MODEL_NAME,
+  GEMINI_HTTP_TIMEOUT_MS,
   generateStructuredJsonWithRetry,
   getAiLatencyMetrics,
   isModelInCooldown,
@@ -76,6 +77,21 @@ test("AI Speed #1: Speculative hedging fires flash-lite when primary stalls, omi
   );
   const metrics = getAiLatencyMetrics();
   assert.ok(typeof metrics[AI_FALLBACK_MODEL_NAME] === "number", "EWMA latency must be tracked per model");
+  assert.ok(
+    GEMINI_HTTP_TIMEOUT_MS >= 10_000,
+    `Gemini API rejects httpOptions.timeout < 10s with 400 INVALID_ARGUMENT (got ${GEMINI_HTTP_TIMEOUT_MS}ms)`
+  );
+
+  // Scenario C: A 400 deadline config error must NEVER quarantine primary model for 6 hours
+  resetAiModelHealth();
+  await assert.rejects(
+    generateStructuredJsonWithRetry(null, "deadline test", {}, {
+      invoker: async () => {
+        throw new Error('{"error":{"code":400,"message":"Manually set deadline 6s is too short. Minimum allowed deadline is 10s.","status":"INVALID_ARGUMENT"}}');
+      },
+    })
+  );
+  assert.equal(isModelInCooldown(AI_MODEL_NAME), false, "400 deadline error must not trigger 6h model cooldown");
   resetAiModelHealth();
 });
 

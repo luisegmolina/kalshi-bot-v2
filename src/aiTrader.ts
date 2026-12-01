@@ -585,6 +585,8 @@ export function getThinkingLevelForModel(model: string): ThinkingLevel {
   return model === getFallbackAiModelName() || model.includes("lite") ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW;
 }
 
+export const GEMINI_HTTP_TIMEOUT_MS = 15_000;
+
 let cachedGeminiClient: GoogleGenAI | null = null;
 let cachedGeminiApiKey = "";
 
@@ -598,7 +600,9 @@ function getGeminiClient(): GoogleGenAI {
       apiKey,
       httpOptions: {
         headers: { "User-Agent": "aistudio-build" },
-        timeout: 6_000,
+        // Gemini API strictly enforces a minimum server deadline of 10s (400 INVALID_ARGUMENT if <10s);
+        // fast per-shot timeouts and speculative hedging are enforced client-side via AbortSignal.
+        timeout: GEMINI_HTTP_TIMEOUT_MS,
       },
     });
     cachedGeminiApiKey = apiKey;
@@ -1099,10 +1103,12 @@ export async function generateStructuredJsonWithRetry(
           errMsg.includes("api key not valid") ||
           errMsg.includes("permission_denied") ||
           errMsg.includes("403");
+        const isDeadlineConfigError = errMsg.includes("deadline") || errMsg.includes("minimum allowed deadline");
         const isModelNotFound =
           errMsg.includes("not_found") ||
           errMsg.includes("404") ||
           (!isAuthOrKeyError &&
+            !isDeadlineConfigError &&
             step.model !== fallbackModel &&
             (errMsg.includes("invalid_argument") || errMsg.includes("not supported") || errMsg.includes("400")));
         if (isModelNotFound) {
