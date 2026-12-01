@@ -1313,6 +1313,7 @@ export class KalshiClient {
     postOnly?: boolean;
     quietPostOnlyCross?: boolean;
     slippageCents?: number;
+    clientOrderIdPrefix?: string;
   }): Promise<FastOrderResult> {
     const {
       ticker,
@@ -1326,6 +1327,7 @@ export class KalshiClient {
       postOnly = false,
       quietPostOnlyCross = false,
       slippageCents = 0,
+      clientOrderIdPrefix = "",
     } = params;
     const rawExact =
       exactCountFp !== undefined && Number.isFinite(exactCountFp) && exactCountFp >= 0.01
@@ -1345,7 +1347,10 @@ export class KalshiClient {
         : Math.trunc(priceCents);
 
     const { bookSide, priceDollars, execCents } = toEventBookOrder(side, action, adjustedCents);
-    const clientOrderId = crypto.randomUUID();
+    const cleanPrefix = String(clientOrderIdPrefix || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 12);
+    const makeClientOrderId = () =>
+      cleanPrefix ? `${cleanPrefix}${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}` : crypto.randomUUID();
+    const clientOrderId = makeClientOrderId();
     const payload: Record<string, any> = {
       ticker,
       side: bookSide,
@@ -1386,7 +1391,7 @@ export class KalshiClient {
       if (action === "buy" && isInsufficientBalanceOrShardError(orderErr)) {
         const shardFund = await this.ensureShardFundedForTicker(ticker, neededUsd);
         if (shardFund.transferred) {
-          payload.client_order_id = crypto.randomUUID();
+          payload.client_order_id = makeClientOrderId();
           res = await this.request("POST", "/trade-api/v2/portfolio/events/orders", payload);
         } else if (shardFund.richestShard && shardFund.richestShard.balance_usd > neededUsd) {
           throw new Error(
@@ -1418,7 +1423,14 @@ export class KalshiClient {
     };
   }
 
-  async placeLimitOrder(ticker: string, side: string, count: number, priceCents: number, slippageCents = 0): Promise<FastOrderResult> {
+  async placeLimitOrder(
+    ticker: string,
+    side: string,
+    count: number,
+    priceCents: number,
+    slippageCents = 0,
+    clientOrderIdPrefix?: string
+  ): Promise<FastOrderResult> {
     return this.placeOrderFast({
       ticker,
       side: side === "no" ? "no" : "yes",
@@ -1427,6 +1439,7 @@ export class KalshiClient {
       priceCents,
       orderType: "ioc",
       slippageCents,
+      clientOrderIdPrefix,
     });
   }
 

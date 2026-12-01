@@ -3791,9 +3791,15 @@ app.get("/api/live", async (req, res) => {
       elastic_tp_enabled: Number(cfg.elastic_tp_enabled ?? 1) ? 1 : 0,
       endgame_maker_snipe_enabled: Number(cfg.endgame_maker_snipe_enabled ?? 1) ? 1 : 0,
       ml_model_enabled: Number(cfg.ml_model_enabled ?? 0) ? 1 : 0,
+      parity_arb_enabled: Number(cfg.parity_arb_enabled ?? 1) ? 1 : 0,
+      parity_arb_max_combined_cents: Number(cfg.parity_arb_max_combined_cents ?? 96),
+      parity_arb_allocation_pct: Number(cfg.parity_arb_allocation_pct ?? 20),
+      overnight_guard_enabled: Number(cfg.overnight_guard_enabled ?? 1) ? 1 : 0,
       hard_max_order_usd: HARD_MAX_ORDER_USD,
       hard_max_contracts: HARD_MAX_CONTRACTS_PER_ORDER,
     },
+    parity_arb: b.getParityArbSnapshot(cfg),
+    overnight_guard: b.getOvernightGuardSnapshot(cfg),
     round_phase_timeline: evaluateRoundPhaseTimeline(
       resolveMonotonicRoundMinutesLeft({
         closeTimeIso: (b.lastMarketData as { close_time?: string | null } | null)?.close_time || null,
@@ -3913,8 +3919,12 @@ app.post("/config", (req, res) => {
     : "hold_settlement";
   const strike_shield_enabled = reqFlag("strike_shield_enabled", current.strike_shield_enabled ?? 1);
   const midround_gamma_shield_enabled = reqFlag("midround_gamma_shield_enabled", current.midround_gamma_shield_enabled ?? 1);
-  const midround_min_minutes = reqField("midround_min_minutes", current.midround_min_minutes ?? 6.0);
-  const midround_min_strike_atr = reqField("midround_min_strike_atr", current.midround_min_strike_atr ?? 0.45);
+  const midround_min_minutes = reqField("midround_min_minutes", current.midround_min_minutes ?? 4.0);
+  const midround_min_strike_atr = reqField("midround_min_strike_atr", current.midround_min_strike_atr ?? 0.25);
+  const parity_arb_enabled = reqFlag("parity_arb_enabled", current.parity_arb_enabled ?? 1);
+  const parity_arb_max_combined_cents = Math.trunc(reqField("parity_arb_max_combined_cents", current.parity_arb_max_combined_cents ?? 96));
+  const parity_arb_allocation_pct = reqField("parity_arb_allocation_pct", current.parity_arb_allocation_pct ?? 20);
+  const overnight_guard_enabled = reqFlag("overnight_guard_enabled", current.overnight_guard_enabled ?? 1);
   const copilot_endgame_only =
     strategy_mode === "copilot_endgame"
       ? 1
@@ -3993,6 +4003,8 @@ app.post("/config", (req, res) => {
     max_daily_trades_per_series,
     trailing_lock_activate_usd,
     trailing_lock_keep_pct,
+    parity_arb_max_combined_cents,
+    parity_arb_allocation_pct,
   });
   if (configValidationErr) {
     throw new HttpError(422, configValidationErr);
@@ -4104,6 +4116,10 @@ app.post("/config", (req, res) => {
       elastic_tp_enabled: reqFlag("elastic_tp_enabled", current.elastic_tp_enabled ?? 1),
       endgame_maker_snipe_enabled: reqFlag("endgame_maker_snipe_enabled", current.endgame_maker_snipe_enabled ?? 1),
       ml_model_enabled: reqFlag("ml_model_enabled", current.ml_model_enabled ?? 0),
+      parity_arb_enabled,
+      parity_arb_max_combined_cents,
+      parity_arb_allocation_pct: Number(parity_arb_allocation_pct.toFixed(1)),
+      overnight_guard_enabled,
       weekend_auto_schedule: (() => {
         // Unchecked checkboxes are not submitted: when the form marks the field as present, absence means OFF.
         if (b.weekend_auto_schedule_present !== undefined) {

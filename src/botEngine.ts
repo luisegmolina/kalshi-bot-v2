@@ -103,6 +103,16 @@ import {
   trailingStatsFromRow,
 } from "./profileSwitchLog.js";
 import { getRegime } from "./regime.js";
+import {
+  buildStrategyClientOrderPrefix,
+  computeMaxSafeSecondLegAsk,
+  evaluateOvernightEntryGate,
+  evaluateOvernightWindow,
+  evaluateParityArbOpportunity,
+  type OvernightWindowStatus,
+  type ParityArbOpportunity,
+  type ParityArbPosition,
+} from "./parityArbAndOvernight.js";
 import type { ProfileRanking } from "./profileRanking.js";
 import type { AiStrategyRecommendation } from "./aiTrader.js";
 import {
@@ -1336,6 +1346,24 @@ export class TradingBot {
   private weekendConsecutiveSl = 0;
   private weekendCircuitBreakerDay = "";
   private lastPreEndgameShardRebalanceQuarter = -1;
+  /** Separate inventory for hedged YES+NO Parity Arbitrage pairs (immune to directional SL/TP). */
+  parityArbPositions = new Map<string, ParityArbPosition>();
+  private parityArbInFlight = new Set<string>();
+  lastParityArbStatus: {
+    last_scan_ms: number;
+    active_pairs: number;
+    allocated_usd: number;
+    locked_profit_usd: number;
+    last_opportunity: string;
+    last_execution: string;
+  } = {
+    last_scan_ms: 0,
+    active_pairs: 0,
+    allocated_usd: 0,
+    locked_profit_usd: 0,
+    last_opportunity: "",
+    last_execution: "",
+  };
   autoCloseOnlyDay = "";
   autoCloseOnlySource: "" | "daily_profit" | "trailing_lock" = "";
   pauseReason = "";
@@ -3383,9 +3411,11 @@ export class TradingBot {
     // Re-evaluate timestamps AFTER awaiting getOpenPositions("") so any bot entry/exit that completed
     // while the HTTP snapshot was in flight is NEVER re-imported as a phantom manual position.
     const nowMsSync = Date.now();
+    this.pruneExpiredParityArbPositions(nowMsSync);
     const activeExtList = extList.filter((rp) => {
       const tk = String(rp.ticker || "").trim();
       if (!tk) return false;
+      if (this.parityArbPositions.has(tk) || this.parityArbInFlight.has(tk)) return false;
       if (this.isTickerOrderInFlight(tk, nowMsSync)) return false;
       const closedAt = this.settledOrClosedTickers.get(tk);
       if (closedAt && nowMsSync - closedAt < 30 * 60_000) return false;
@@ -4482,7 +4512,9 @@ export class TradingBot {
       excludeTickers?: ReadonlySet<string>;
     } = {}
   ): Promise<void> {
-    const posTickers = Object.keys(this.openPositions).filter((tk) => !opts.excludeTickers?.has(tk));
+    const posTickers = Object.keys(this.openPositions).filter(
+      (tk) => !opts.excludeTickers?.has(tk) && !this.parityArbPositions.has(tk)
+    );
     if (!posTickers.length) return;
 
     if (currentTicker && (currentYesBid != null || currentNoBid != null)) {
@@ -6296,6 +6328,59 @@ export class TradingBot {
     this.lastMultiScan = scanSummary;
     this.getEndgameRadarLive(cfg).catch(() => {});
 
+    // PRIORITY LEVEL 1: Intra-Market Parity Arbitrage (YES + NO <= 96c, risk-free net profit after fees)
+    // Runs across ALL phases of the 15m round (including Phase 3 13:00–15:00 & Overnight 00:00–06:00 ET)
+    // with dedicated capital allocation (default 20% of balance) and separate `arb_` inventory.
+    const parityArbEnabled = Number(cfg.parity_arb_enabled ?? 1) !== 0;
+    this.pruneExpiredParityArbPositions(Date.now());
+    if (parityArbEnabled && !this.closeOnly && Date.now() >= this.lowBalanceCooldownUntil && candidates.length > 0) {
+      const currentArbAllocatedUsd = Array.from(this.parityArbPositions.values()).reduce(
+        (acc, p) => acc + p.total_cost_usd,
+        0
+      );
+      const parityOpps: Array<{ opp: ParityArbOpportunity; closeIso: string | null }> = [];
+      for (const c of candidates) {
+        if (this.parityArbPositions.has(c.ticker) || this.parityArbInFlight.has(c.ticker) || this.openPositions[c.ticker]) {
+          continue;
+        }
+        const opp = evaluateParityArbOpportunity({
+          enabled: true,
+          ticker: c.ticker,
+          minutesLeft: c.minutesLeft,
+          yesAskCents: c.yesAsk,
+          noAskCents: c.noAsk,
+          orderbook: c.obSummary,
+          balanceUsd: balance,
+          allocationPct: Number(cfg.parity_arb_allocation_pct ?? 20),
+          currentlyAllocatedArbUsd: currentArbAllocatedUsd,
+          maxOrderUsd: Number(cfg.max_order_usd ?? HARD_MAX_ORDER_USD),
+          remainingDailyUsd: remainingDaily,
+          maxCombinedCents: Number(cfg.parity_arb_max_combined_cents ?? 96),
+          minNetProfitCents: 1.0,
+          minBookContracts: 2,
+        });
+        if (opp.eligible) {
+          const mktMeta = this.activeMarketsBySeries.get(c.series)?.market;
+          const closeIso = mktMeta ? String(mktMeta.close_time || mktMeta.expiration_time || "") || null : null;
+          parityOpps.push({ opp, closeIso });
+        }
+      }
+      this.lastParityArbStatus.last_scan_ms = Date.now();
+      this.lastParityArbStatus.active_pairs = this.parityArbPositions.size;
+      this.lastParityArbStatus.allocated_usd = Number(currentArbAllocatedUsd.toFixed(2));
+      if (parityOpps.length > 0) {
+        parityOpps.sort((a, b) => b.opp.netProfitCentsPerCt - a.opp.netProfitCentsPerCt);
+        const bestArb = parityOpps[0];
+        this.lastParityArbStatus.last_opportunity = `${bestArb.opp.ticker}: ${bestArb.opp.reason}`;
+        const arbRes = await this.executeParityArbPair(client, cfg, bestArb.opp, bestArb.closeIso);
+        if (arbRes.executed && balance !== null) {
+          balance = Math.max(0, balance - arbRes.totalCostUsd);
+        }
+      }
+    }
+
+    const overnightGuardEnabled = Number(cfg.overnight_guard_enabled ?? 1) !== 0;
+
     const maxAllowedPositions = multiScanEnabled ? maxTotalPos : 1;
     const currentOpenCount = Object.keys(this.openPositions).length;
     const markMlEntryBlocks = (reason: string, allowedTickers: ReadonlySet<string> = new Set()): void => {
@@ -6499,6 +6584,24 @@ export class TradingBot {
         if (aPx === null || bPx === null || aPx < effC.min_price_cents || aPx > effC.max_price_cents) return false;
         if (curTradesInRound >= 1 && aPx > 66) return false;
         if (aPx < bPx || aPx - bPx > Math.trunc(Number(effC.max_spread_cents ?? 6))) return false;
+        // 24/7 Overnight Guard (00:00–06:00 America/New_York): pauses pure Momentum, enforces >=15ct L2 depth,
+        // tighter spread, and +1.5c extra edge while reserving priority for Parity Arb & Endgame 1:30.
+        const overnightCheck = evaluateOvernightEntryGate({
+          enabled: overnightGuardEnabled,
+          strategyMode: effC.strategy_mode || stratCur,
+          isEndgame: false,
+          isParityArb: false,
+          isWeekendOverreaction: (effC.strategy_mode || stratCur) === "weekend_overreaction",
+          assetCategory: sInfoCand.category,
+          candEdgeCents: candEdge,
+          configuredMinEdgeCents: Number(effC.min_edge_cents ?? 6),
+          spreadCents: aPx - bPx,
+          configuredMaxSpreadCents: Math.trunc(Number(effC.max_spread_cents ?? 6)),
+          side: dec,
+          askCents: aPx,
+          orderbook: c.obSummary,
+        });
+        if (!overnightCheck.allowed) return false;
         return true;
       })
       .sort((a, b) => b.edgeScore - a.edgeScore);
@@ -6690,6 +6793,265 @@ export class TradingBot {
     }
   }
 
+  private pruneExpiredParityArbPositions(nowMs = Date.now()): void {
+    for (const [tk, pos] of this.parityArbPositions.entries()) {
+      const closeMs = pos.close_time ? Date.parse(pos.close_time) : NaN;
+      const expiredByClose = Number.isFinite(closeMs) && nowMs - closeMs > 25_000;
+      const expiredByAge = nowMs - pos.opened_at_ms > 16 * 60_000;
+      if (expiredByClose || expiredByAge) {
+        this.parityArbPositions.delete(tk);
+      }
+    }
+    let allocated = 0;
+    let lockedProfit = 0;
+    for (const p of this.parityArbPositions.values()) {
+      allocated += p.total_cost_usd;
+      lockedProfit += p.locked_net_profit_usd;
+    }
+    this.lastParityArbStatus.active_pairs = this.parityArbPositions.size;
+    this.lastParityArbStatus.allocated_usd = Number(allocated.toFixed(2));
+    this.lastParityArbStatus.locked_profit_usd = Number(lockedProfit.toFixed(2));
+  }
+
+  getParityArbSnapshot(cfg: BotConfig) {
+    this.pruneExpiredParityArbPositions(Date.now());
+    return {
+      enabled: Number(cfg.parity_arb_enabled ?? 1) !== 0,
+      max_combined_cents: Number(cfg.parity_arb_max_combined_cents ?? 96),
+      allocation_pct: Number(cfg.parity_arb_allocation_pct ?? 20),
+      active_pairs: this.parityArbPositions.size,
+      allocated_usd: this.lastParityArbStatus.allocated_usd,
+      locked_profit_usd: this.lastParityArbStatus.locked_profit_usd,
+      last_scan_ms: this.lastParityArbStatus.last_scan_ms,
+      last_opportunity: this.lastParityArbStatus.last_opportunity,
+      last_execution: this.lastParityArbStatus.last_execution,
+      positions: Array.from(this.parityArbPositions.values()),
+    };
+  }
+
+  getOvernightGuardSnapshot(cfg: BotConfig, nowMs = Date.now()): OvernightWindowStatus {
+    return evaluateOvernightWindow(Number(cfg.overnight_guard_enabled ?? 1) !== 0, nowMs);
+  }
+
+  /**
+   * Executes an atomic 2-leg Parity Arbitrage pair (YES + NO < $1.00):
+   * 1. Acquires per-ticker mutex so no concurrent tick can double-fire.
+   * 2. Sends Leg 1 IOC FIRST on the LESS liquid side (`arb_` prefix).
+   * 3. Sends Leg 2 IOC ONLY for the exact filled quantity of Leg 1, bounded by `maxSafeLeg2`.
+   * 4. If Leg 2 misses or partially fills, immediately unwinds the unhedged excess to neutralize legging risk.
+   * 5. Records the matched pair in `parityArbPositions` (separate from directional `openPositions`).
+   */
+  async executeParityArbPair(
+    client: KalshiClient,
+    cfg: BotConfig,
+    opp: ParityArbOpportunity,
+    closeTimeIso: string | null = null
+  ): Promise<{
+    executed: boolean;
+    matchedContracts: number;
+    unhedgedContracts: number;
+    unwoundContracts: number;
+    totalCostUsd: number;
+    lockedNetProfitUsd: number;
+    leg1ClientOrderId: string;
+    leg2ClientOrderId: string;
+    reason: string;
+  }> {
+    const emptyRes = (reason: string) => ({
+      executed: false,
+      matchedContracts: 0,
+      unhedgedContracts: 0,
+      unwoundContracts: 0,
+      totalCostUsd: 0,
+      lockedNetProfitUsd: 0,
+      leg1ClientOrderId: "",
+      leg2ClientOrderId: "",
+      reason,
+    });
+
+    if (!opp.eligible || opp.plannedContracts < 1) return emptyRes(opp.reason || "not_eligible");
+    if (
+      this.parityArbInFlight.has(opp.ticker) ||
+      this.parityArbPositions.has(opp.ticker) ||
+      this.openPositions[opp.ticker]
+    ) {
+      return emptyRes("mutex_or_position_exists");
+    }
+
+    this.parityArbInFlight.add(opp.ticker);
+    this.markTickerOrderInFlight(opp.ticker);
+    try {
+      const arbPrefix = buildStrategyClientOrderPrefix("arb");
+      const leg1Res = await client.placeLimitOrder(
+        opp.ticker,
+        opp.firstLegSide,
+        opp.plannedContracts,
+        opp.firstLegAskCents,
+        0,
+        arbPrefix
+      );
+      const leg1Filled = Math.max(0, Math.trunc(Number(leg1Res?.filled || 0)));
+      const leg1Price = Math.max(1, Math.min(99, Math.trunc(Number(leg1Res?.avg_price_cents || opp.firstLegAskCents))));
+      const leg1Cid = String(leg1Res?.client_order_id || `${arbPrefix}leg1`);
+
+      if (leg1Filled <= 0) {
+        logEvent(
+          "INFO",
+          `[ARB PARIDAD] Pata 1 (${opp.firstLegSide.toUpperCase()} @ ${opp.firstLegAskCents}¢) sin fill IOC en ${opp.ticker} — abortado sin riesgo.`,
+          this.userId
+        );
+        return {
+          ...emptyRes("leg1_no_fill"),
+          leg1ClientOrderId: leg1Cid,
+        };
+      }
+
+      // Leg 2: ONLY exact `leg1Filled` quantity, bounded strictly to guaranteed net-profitable ceiling
+      const maxSafeLeg2 = computeMaxSafeSecondLegAsk(leg1Price, 0.25);
+      const leg2Slip = Math.max(0, Math.min(2, maxSafeLeg2 - opp.secondLegAskCents));
+      let leg2Filled = 0;
+      let leg2Price = opp.secondLegAskCents;
+      let leg2Cid = `${arbPrefix}leg2`;
+      try {
+        const leg2Res = await client.placeLimitOrder(
+          opp.ticker,
+          opp.secondLegSide,
+          leg1Filled,
+          opp.secondLegAskCents,
+          leg2Slip,
+          arbPrefix
+        );
+        leg2Filled = Math.max(0, Math.trunc(Number(leg2Res?.filled || 0)));
+        leg2Price = Math.max(1, Math.min(99, Math.trunc(Number(leg2Res?.avg_price_cents || opp.secondLegAskCents))));
+        leg2Cid = String(leg2Res?.client_order_id || leg2Cid);
+      } catch (e2: any) {
+        logEvent(
+          "WARN",
+          `[ARB PARIDAD] Error en Pata 2 (${opp.secondLegSide.toUpperCase()}) en ${opp.ticker}: ${e2?.message || e2}. Iniciando unwind inmediato.`,
+          this.userId
+        );
+      }
+
+      const matchedContracts = Math.min(leg1Filled, leg2Filled);
+      const unhedgedContracts = Math.max(0, leg1Filled - matchedContracts);
+      let unwoundContracts = 0;
+
+      // Anti-Legging Risk Unwind: immediately flatten any unmatched Leg 1 excess
+      if (unhedgedContracts > 0) {
+        try {
+          const unwindRes = await client.sellPosition(
+            opp.ticker,
+            opp.firstLegSide,
+            unhedgedContracts,
+            Math.max(1, leg1Price - 2),
+            2
+          );
+          unwoundContracts = Math.max(0, Math.trunc(Number(unwindRes?.filled || 0)));
+          logEvent(
+            "WARN",
+            `[ARB PARIDAD] Legging parcial en ${opp.ticker}: pareados=${matchedContracts}ct, excedente=${unhedgedContracts}ct, unwind=${unwoundContracts}ct (${opp.firstLegSide.toUpperCase()}).`,
+            this.userId
+          );
+        } catch (unwindErr: any) {
+          logEvent(
+            "WARN",
+            `[ARB PARIDAD] Falló unwind automático de ${unhedgedContracts}ct en ${opp.ticker}: ${unwindErr?.message || unwindErr}`,
+            this.userId
+          );
+        }
+      }
+
+      if (matchedContracts <= 0) {
+        return {
+          executed: false,
+          matchedContracts: 0,
+          unhedgedContracts,
+          unwoundContracts,
+          totalCostUsd: 0,
+          lockedNetProfitUsd: 0,
+          leg1ClientOrderId: leg1Cid,
+          leg2ClientOrderId: leg2Cid,
+          reason: unwoundContracts >= unhedgedContracts ? "leg2_missed_unwound" : "leg2_missed_partial_unwind",
+        };
+      }
+
+      const yesEntry = opp.firstLegSide === "yes" ? leg1Price : leg2Price;
+      const noEntry = opp.firstLegSide === "no" ? leg1Price : leg2Price;
+      const combined = yesEntry + noEntry;
+      const feesPerCt = Number((kalshiTakerFeeCents(yesEntry) + kalshiTakerFeeCents(noEntry)).toFixed(3));
+      const netProfitPerCt = Number((100 - combined - feesPerCt).toFixed(3));
+      const totalCostUsd = Number(((matchedContracts * (combined + feesPerCt)) / 100).toFixed(2));
+      const lockedNetProfitUsd = Number(((matchedContracts * netProfitPerCt) / 100).toFixed(2));
+
+      const arbPos: ParityArbPosition = {
+        ticker: opp.ticker,
+        contracts: matchedContracts,
+        yes_entry_cents: yesEntry,
+        no_entry_cents: noEntry,
+        combined_cents: combined,
+        fees_cents_per_ct: feesPerCt,
+        locked_net_profit_usd: lockedNetProfitUsd,
+        total_cost_usd: totalCostUsd,
+        leg1_client_order_id: leg1Cid,
+        leg2_client_order_id: leg2Cid,
+        opened_at_ms: Date.now(),
+        close_time: closeTimeIso,
+      };
+      this.parityArbPositions.set(opp.ticker, arbPos);
+      this.pruneExpiredParityArbPositions(Date.now());
+      this.lastParityArbStatus.last_execution = `${opp.ticker} ×${matchedContracts}ct YES(${yesEntry}¢)+NO(${noEntry}¢)=${combined}¢ → +$${lockedNetProfitUsd.toFixed(2)} neto`;
+
+      const leg1CostUsd = Number(((matchedContracts * leg1Price) / 100).toFixed(2));
+      const leg2CostUsd = Number(((matchedContracts * leg2Price) / 100).toFixed(2));
+      recordTrade({
+        mode: cfg.mode,
+        ticker: opp.ticker,
+        side: `${opp.firstLegSide} (ARB)`,
+        contracts: matchedContracts,
+        price_cents: leg1Price,
+        cost_usd: leg1CostUsd,
+        client_order_id: leg1Cid,
+        reason: `[ARB PARIDAD Pata 1/2] YES ${yesEntry}¢ + NO ${noEntry}¢ = ${combined}¢ | Neto garantizado +${netProfitPerCt.toFixed(2)}¢/ct (+$${lockedNetProfitUsd.toFixed(2)})`,
+        status: "filled",
+        pnl_usd: 0,
+        user_id: this.userId,
+      });
+      recordTrade({
+        mode: cfg.mode,
+        ticker: opp.ticker,
+        side: `${opp.secondLegSide} (ARB)`,
+        contracts: matchedContracts,
+        price_cents: leg2Price,
+        cost_usd: leg2CostUsd,
+        client_order_id: leg2Cid,
+        reason: `[ARB PARIDAD Pata 2/2] Par bloqueado a $1.00 | Costo $${totalCostUsd.toFixed(2)} | Ganancia fija +$${lockedNetProfitUsd.toFixed(2)}`,
+        status: "filled",
+        pnl_usd: 0,
+        user_id: this.userId,
+      });
+      logEvent(
+        "TRADE",
+        `⚖️ [ARB PARIDAD YES+NO] ${opp.ticker} ×${matchedContracts}ct | YES ${yesEntry}¢ + NO ${noEntry}¢ = ${combined}¢ (fees ${feesPerCt.toFixed(2)}¢) | Ganancia fija al cierre: +$${lockedNetProfitUsd.toFixed(2)}`,
+        this.userId
+      );
+
+      return {
+        executed: true,
+        matchedContracts,
+        unhedgedContracts,
+        unwoundContracts,
+        totalCostUsd,
+        lockedNetProfitUsd,
+        leg1ClientOrderId: leg1Cid,
+        leg2ClientOrderId: leg2Cid,
+        reason: "parity_arb_locked",
+      };
+    } finally {
+      this.parityArbInFlight.delete(opp.ticker);
+      this.clearTickerOrderInFlight(opp.ticker);
+    }
+  }
+
   private async executeCandidateEntry(params: {
     client: KalshiClient;
     cfg: BotConfig;
@@ -6842,6 +7204,8 @@ export class TradingBot {
     const effectiveMaxOrderUsd = isEndgameEntry
       ? Math.max(1, Math.min(configuredMaxOrderUsd, endgameMaxPctCapUsd))
       : configuredMaxOrderUsd;
+    const overnightSizingWin = evaluateOvernightWindow(Number(cfg.overnight_guard_enabled ?? 1) !== 0);
+    const overnightSizeMult = isEndgameEntry ? 1.0 : overnightSizingWin.sizeMult;
     const sizingBase = computeDynamicPositionSize({
       sizingMode: isEndgameEntry && hasPositiveBalance ? "pct_balance" : ((cfg.sizing_mode || "pct_balance") as SizingMode),
       orderSizePct: isEndgameEntry && hasPositiveBalance ? effectiveEndgameOrderPct : Number(cfg.order_size_pct ?? 4),
@@ -6857,7 +7221,7 @@ export class TradingBot {
       aiContractsMult: isEndgameEntry ? 1.0 : aiMult,
       profileRiskMult: isEndgameEntry
         ? 1.0
-        : Number((baseProfileSeriesMult * (streakSnap?.risk_mult ?? 1.0)).toFixed(2)),
+        : Number((baseProfileSeriesMult * (streakSnap?.risk_mult ?? 1.0) * overnightSizeMult).toFixed(2)),
     });
     // Idea #4 House-Money Guard: when Streak Accelerator is in 1.25x boost mode, cap any extra contracts
     // strictly to <= 30% of today's realized profit so base principal is NEVER increased!

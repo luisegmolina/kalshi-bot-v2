@@ -232,6 +232,8 @@ export const CONFIG_NUMERIC_FIELD_SPECS: Record<string, FieldValidationSpec> = {
   midround_min_strike_atr: { kind: "float", min: 0.05, max: 2.5, decimals: 3, labelEs: "Colchón Strike Mid-Round (×ATR)", labelEn: "Mid-Round Strike cushion (×ATR)" },
   trailing_lock_activate_usd: { kind: "float", min: 0, max: 50_000, decimals: 2, labelEs: "Activación Candado Ganancias ($)", labelEn: "Trailing Lock activation ($)" },
   trailing_lock_keep_pct: { kind: "float", min: 20, max: 95, decimals: 1, labelEs: "Porcentaje guardado Candado (%)", labelEn: "Trailing Lock keep (%)" },
+  parity_arb_max_combined_cents: { kind: "int", min: 85, max: 98, decimals: 0, labelEs: "Tope Paridad YES+NO (¢)", labelEn: "Parity YES+NO cap (¢)" },
+  parity_arb_allocation_pct: { kind: "float", min: 5, max: 40, decimals: 1, labelEs: "Bolsa Arbitraje Paridad (%)", labelEn: "Parity Arb Allocation (%)" },
 };
 
 /**
@@ -302,6 +304,8 @@ export interface ConfigValidationInput {
   max_daily_trades_per_series?: number;
   trailing_lock_activate_usd?: number;
   trailing_lock_keep_pct?: number;
+  parity_arb_max_combined_cents?: number;
+  parity_arb_allocation_pct?: number;
 }
 
 /**
@@ -475,6 +479,18 @@ export function validateBotConfigInput(v: ConfigValidationInput): string | null 
     return "Colchón mínimo Strike Mid-Round fuera de rango (0.05× a 2.50× ATR).";
   }
   if (
+    v.parity_arb_max_combined_cents !== undefined &&
+    (!Number.isInteger(v.parity_arb_max_combined_cents) || v.parity_arb_max_combined_cents < 85 || v.parity_arb_max_combined_cents > 98)
+  ) {
+    return "Tope de paridad YES+NO fuera de rango (85¢ a 98¢).";
+  }
+  if (
+    v.parity_arb_allocation_pct !== undefined &&
+    (!Number.isFinite(v.parity_arb_allocation_pct) || v.parity_arb_allocation_pct < 5 || v.parity_arb_allocation_pct > 40)
+  ) {
+    return "Asignación máxima de Arbitraje Paridad fuera de rango (5% a 40%).";
+  }
+  if (
     v.trailing_lock_activate_usd !== undefined &&
     (!Number.isFinite(v.trailing_lock_activate_usd) || v.trailing_lock_activate_usd < 0 || v.trailing_lock_activate_usd > 50_000)
   ) {
@@ -596,8 +612,8 @@ export function sanitizeCustomPresetSettings(
   merged.streak_accelerator_enabled = flag("streak_accelerator_enabled", currentCfg.streak_accelerator_enabled ?? 1);
   merged.runner_smart_harvest_enabled = flag("runner_smart_harvest_enabled", currentCfg.runner_smart_harvest_enabled ?? 1);
   merged.midround_gamma_shield_enabled = flag("midround_gamma_shield_enabled", currentCfg.midround_gamma_shield_enabled ?? 1);
-  merged.midround_min_minutes = roundCleanFloat(clamp(num("midround_min_minutes", currentCfg.midround_min_minutes ?? 6.0), 2.0, 12.0), 2);
-  merged.midround_min_strike_atr = roundCleanFloat(clamp(num("midround_min_strike_atr", currentCfg.midround_min_strike_atr ?? 0.45), 0.05, 2.5), 3);
+  merged.midround_min_minutes = roundCleanFloat(clamp(num("midround_min_minutes", currentCfg.midround_min_minutes ?? 4.0), 2.0, 12.0), 2);
+  merged.midround_min_strike_atr = roundCleanFloat(clamp(num("midround_min_strike_atr", currentCfg.midround_min_strike_atr ?? 0.25), 0.05, 2.5), 3);
   merged.copilot_endgame_only = flag("copilot_endgame_only", currentCfg.copilot_endgame_only ?? 0);
   merged.auto_scale_daily_locks = flag("auto_scale_daily_locks", currentCfg.auto_scale_daily_locks ?? 0);
   merged.pre_endgame_discount_enabled = flag("pre_endgame_discount_enabled", currentCfg.pre_endgame_discount_enabled ?? 1);
@@ -605,6 +621,10 @@ export function sanitizeCustomPresetSettings(
   merged.elastic_tp_enabled = flag("elastic_tp_enabled", currentCfg.elastic_tp_enabled ?? 1);
   merged.endgame_maker_snipe_enabled = flag("endgame_maker_snipe_enabled", currentCfg.endgame_maker_snipe_enabled ?? 1);
   merged.ml_model_enabled = flag("ml_model_enabled", currentCfg.ml_model_enabled ?? 0);
+  merged.parity_arb_enabled = flag("parity_arb_enabled", currentCfg.parity_arb_enabled ?? 1);
+  merged.parity_arb_max_combined_cents = Math.trunc(clamp(num("parity_arb_max_combined_cents", currentCfg.parity_arb_max_combined_cents ?? 96), 85, 98));
+  merged.parity_arb_allocation_pct = roundCleanFloat(clamp(num("parity_arb_allocation_pct", currentCfg.parity_arb_allocation_pct ?? 20), 5, 40), 1);
+  merged.overnight_guard_enabled = flag("overnight_guard_enabled", currentCfg.overnight_guard_enabled ?? 1);
 
   if (rawSettings.manual_pos_sl_mode && VALID_MANUAL_POS_SL_MODES.has(String(rawSettings.manual_pos_sl_mode))) {
     merged.manual_pos_sl_mode = String(rawSettings.manual_pos_sl_mode) as BotConfig["manual_pos_sl_mode"];

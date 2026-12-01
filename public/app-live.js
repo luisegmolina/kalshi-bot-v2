@@ -873,6 +873,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
         "midround_gamma_shield_enabled", "midround_min_minutes", "midround_min_strike_atr", "copilot_endgame_only",
         "auto_scale_daily_locks", "pre_endgame_discount_enabled", "winner_endgame_addons_enabled",
         "elastic_tp_enabled", "endgame_maker_snipe_enabled",
+        "parity_arb_enabled", "parity_arb_max_combined_cents", "parity_arb_allocation_pct", "overnight_guard_enabled",
       ];
       for (const f of fields) {
         const el = document.getElementById("cfg_" + f);
@@ -1057,6 +1058,10 @@ window.__stratLabel = window.__stratLabel || function (m) {
         winner_endgame_addons_enabled: numVal("cfg_winner_endgame_addons_enabled"),
         elastic_tp_enabled: numVal("cfg_elastic_tp_enabled"),
         endgame_maker_snipe_enabled: numVal("cfg_endgame_maker_snipe_enabled"),
+        parity_arb_enabled: numVal("cfg_parity_arb_enabled"),
+        parity_arb_max_combined_cents: numVal("cfg_parity_arb_max_combined_cents"),
+        parity_arb_allocation_pct: numVal("cfg_parity_arb_allocation_pct"),
+        overnight_guard_enabled: numVal("cfg_overnight_guard_enabled"),
       };
     }
 
@@ -4164,6 +4169,25 @@ window.__stratLabel = window.__stratLabel || function (m) {
         }
         if (j.streak_sizer || j.cfg_limits) {
           renderQuantBoostersUi(j.streak_sizer, j.btc_lead, j.cfg_limits);
+        }
+        const parityOvernightBadge = document.getElementById("parityOvernightStatusBadge");
+        if (parityOvernightBadge && (j.parity_arb || j.overnight_guard)) {
+          const pArb = j.parity_arb || {};
+          const oGuard = j.overnight_guard || {};
+          const arbPart = pArb.enabled
+            ? `Arb ≤${pArb.max_combined_cents || 96}¢: ${pArb.active_pairs || 0} pares ($${Number(pArb.locked_profit_usd || 0).toFixed(2)} fijo)`
+            : "Arb YES+NO: OFF";
+          const nightPart = oGuard.active
+            ? `Madrugada ACTIVA (${oGuard.etTimeLabel || "00-06 ET"})`
+            : oGuard.enabled
+            ? `Madrugada en espera (${oGuard.etTimeLabel || "ET"})`
+            : "Madrugada: OFF";
+          parityOvernightBadge.textContent = `${arbPart} · ${nightPart}`;
+          parityOvernightBadge.className = oGuard.active
+            ? "text-[10px] font-mono text-indigo-300 font-semibold"
+            : Number(pArb.active_pairs || 0) > 0
+            ? "text-[10px] font-mono text-cyan-300 font-semibold"
+            : "text-[10px] font-mono text-slate-300";
         }
         if (j.blocked_hours_by_series && typeof j.blocked_hours_by_series === "object") {
           STATE.blockedHoursBySeries = j.blocked_hours_by_series;

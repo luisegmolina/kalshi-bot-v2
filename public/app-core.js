@@ -85,6 +85,8 @@
       trade_end_hour: { kind: "int", min: 0, max: 23, decimals: 0, es: "Hora fin", en: "End hour" },
       midround_min_minutes: { kind: "float", min: 2.0, max: 12.0, decimals: 2, es: "Corte mín Mid-Round (min)", en: "Mid-Round cutoff (min)" },
       midround_min_strike_atr: { kind: "float", min: 0.05, max: 2.5, decimals: 3, es: "Colchón Strike Mid-Round (×ATR)", en: "Mid-Round Strike cushion (×ATR)" },
+      parity_arb_max_combined_cents: { kind: "int", min: 85, max: 98, decimals: 0, es: "Tope Paridad YES+NO (¢)", en: "Parity YES+NO cap (¢)" },
+      parity_arb_allocation_pct: { kind: "float", min: 5, max: 40, decimals: 1, es: "Bolsa Arbitraje Paridad (%)", en: "Parity Arb Allocation (%)" },
     };
 
     function roundCleanClient(val, decimals = 4) {

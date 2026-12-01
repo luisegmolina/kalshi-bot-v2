@@ -116,7 +116,6 @@
 <body class="min-h-screen antialiased selection:bg-emerald-500/25 selection:text-emerald-200">
   <div id="d3Tooltip"></div>
 
-  <!-- Contextual Help Modal (triggered by "?" buttons across the UI) -->
   <div id="helpModal" class="hidden fixed inset-0 z-50 items-center justify-center msg-modal-backdrop p-4" onclick="if(event.target===this) closeHelp()">
     <div class="w-full max-w-md rounded-xl msg-modal-card overflow-hidden">
       <div class="px-4 py-3 msg-modal-header flex items-center justify-between gap-3">
@@ -136,7 +135,6 @@
     </div>
   </div>
 
-  <!-- 2FA Confirmation Modal for 1-Click Switch to LIVE (Real Money) -->
   <div id="modeSwitch2faModal" class="hidden fixed inset-0 z-50 items-center justify-center msg-modal-backdrop p-4" onclick="if(event.target===this) closeMode2faModal()">
     <div class="w-full max-w-sm rounded-xl msg-modal-card overflow-hidden">
       <div class="px-4 py-3 msg-modal-header flex items-center justify-between gap-3">
@@ -154,11 +152,9 @@
     </div>
   </div>
 
-  <!-- Toast feedback card (100% solid opaque high-contrast) -->
   <div id="toastBar" class="hidden msg-toast msg-tone-info"></div>
 
   <div class="min-h-screen flex flex-col lg:flex-row">
-    <!-- Persistent Left Navigation Rail (244px, viewport-locked on PC) -->
     <aside class="hidden lg:flex lg:flex-col lg:w-[244px] shrink-0 bg-[#0C1220] border-r border-white/[0.08] lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 select-none">
       <div class="h-14 px-4 flex items-center justify-between border-b border-white/[0.08]">
         <div class="flex items-center gap-2.5 min-w-0">
@@ -170,7 +166,6 @@
         </div>
       </div>
 
-      <!-- Workspace Navigation (6 Organized Sections) -->
       <nav class="p-3 space-y-1 flex-1 overflow-y-auto" aria-label="Navegación principal">
         <div class="px-2.5 pt-1 pb-1.5 text-[10px] font-mono uppercase tracking-wider text-slate-500">Operación</div>
 
@@ -219,7 +214,6 @@
           </span>
         </button>
 
-        <!-- Mercado 15m Quick Switcher (30 Series Kalshi) -->
         <div class="pt-4 mt-4 border-t border-white/[0.08] px-1 space-y-2">
           <div class="px-1 flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-500">
             <span>Mercado 15 Min</span>
@@ -240,7 +234,6 @@
           </select>
         </div>
 
-        <!-- Master Bot Controls -->
         <div class="pt-4 mt-4 border-t border-white/[0.08] px-1 space-y-2">
           <div class="px-1 flex items-center justify-between">
             <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500">Bot Autónomo</span>
@@ -271,7 +264,6 @@
         </div>
       </nav>
 
-      <!-- Account Footer + PWA Install & Pro Hotkeys -->
       <div class="p-3 border-t border-white/[0.08] text-xs space-y-2">
         <div class="grid grid-cols-2 gap-1.5">
           <button type="button" id="btnInstallPwa" onclick="promptInstallPwa()" class="py-1 px-2 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-[10px] font-mono font-semibold text-sky-200 transition-colors cursor-pointer truncate" data-es="Instalar App" data-en="Install App" title="Instalar Kalshi Quant Pro como App nativa (PC / iOS / Android)">
@@ -294,18 +286,14 @@
       </div>
     </aside>
 
-    <!-- Main Workspace Column -->
     <div class="flex-1 min-w-0 flex flex-col lg:pl-[244px]">
-      <!-- Always-Visible Viewport-Locked Operational HUD (PC & Mobile: Countdown, Spot/Target, Open Pos uPnL, Balance, Bot State & Individual Positions) -->
       <header id="stickyTelemetryHud" class="fixed top-0 left-0 right-0 lg:left-[244px] z-40 bg-[#080C15]/98 backdrop-blur-md border-b border-white/[0.09] shadow-lg shadow-black/40">
-        <!-- Tier 1: Large 15m Countdown, Signal, Bot State, Mode, Language & Available Balance (Zero-Overlap Responsive Layout) -->
         <div class="min-h-[50px] px-2 sm:px-4 lg:px-6 py-1.5 flex items-center justify-between gap-2 overflow-x-auto">
           <div class="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <div class="hidden sm:flex lg:hidden items-center shrink-0">
               <img src="/favicon.svg" alt="Kalshi Quant Pro" class="h-6 w-6 rounded-md" />
             </div>
 
-            <!-- Prominent Live 15m Countdown Pill -->
             <div id="hdrCountdownBox" class="relative overflow-hidden rounded-lg bg-[#0D1526] border border-sky-500/35 px-2 sm:px-2.5 py-1 flex items-center gap-1.5 shrink-0" title="Cuenta regresiva en vivo del bloque actual de 15 minutos">
               <span class="text-[9px] font-mono uppercase tracking-wider text-slate-400 hidden sm:inline">15m</span>
               <span id="hdrCountdown" class="font-mono text-sm sm:text-base font-extrabold text-sky-300 tabular-nums tracking-tight">--:--</span>
@@ -319,7 +307,6 @@
           </div>
 
           <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <!-- Bot Running Status Pill (Always Visible) -->
             <button
               type="button"
               id="hdrBotStatusPill"
@@ -331,7 +318,6 @@
               <span id="hdrBotStatusText">{% if running %}ACTIVO{% else %}DETENIDO{% endif %}</span>
             </button>
 
-            <!-- 1-Click DEMO / LIVE Environment Pill -->
             <button
               type="button"
               id="hdrModeSwitchBtn"
@@ -343,16 +329,13 @@
               <span id="hdrModeText">{{ cfg.mode | upper }}</span>
             </button>
 
-            <!-- Phone Push Alerts Toggle (Tablet/Desktop header; on mobile accessible in Settings to keep top bar clean) -->
             <button type="button" id="btnPhoneAlerts" onclick="toggleBrowserAlerts()" class="hidden sm:inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.1] text-[11px] font-semibold text-slate-300 transition-colors cursor-pointer shrink-0" title="Notificaciones al celular en compras y ventas">
               <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M14.857 17.082a23.848 23.848 0 005.454-1.31A8.967 8.967 0 0118 9.75v-.7V9A6 6 0 006 9v.75a8.967 8.967 0 01-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 01-5.714 0m5.714 0a3 3 0 11-5.714 0"/></svg>
               <span id="btnPhoneAlertsText" class="hidden xl:inline">Alertas</span>
             </button>
 
-            <!-- Language Switcher ES / EN -->
             <button type="button" id="btnLangToggle" onclick="toggleAppLang()" class="px-2 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.12] font-mono text-[10px] sm:text-[11px] font-bold text-sky-300 transition-colors cursor-pointer shrink-0" title="Cambiar idioma / Switch language">EN</button>
 
-            <!-- Available Balance + Live Shards (#2 Crypto / #0 Macro) + 1-Click 45/55 Rebalance -->
             <div class="text-right border-l border-white/[0.08] pl-2 sm:pl-3 shrink-0">
               <div class="flex items-center justify-end gap-1.5 leading-none">
                 <span class="text-[9px] sm:text-[10px] font-mono uppercase tracking-wider text-slate-500">Saldo</span>
@@ -366,7 +349,6 @@
           </div>
         </div>
 
-        <!-- Tier 2: Always-Visible Live Strip (Spot vs Target + 60s TWAP Settlement + Open Pos uPnL + 1-Click Quick Mode Switcher) -->
         <div class="px-2.5 sm:px-4 lg:px-5 py-1 bg-[#050811]/95 border-t border-white/[0.06] flex items-center justify-between gap-x-2.5 gap-y-1 overflow-x-auto lg:flex-wrap lg:overflow-visible text-[11px] font-mono tabular-nums">
           <div class="flex items-center gap-2 sm:gap-3 shrink-0">
             <span class="text-slate-400">Spot <strong id="hdrSpot" class="text-white">--</strong></span>
@@ -382,7 +364,6 @@
           </div>
 
           <div class="flex items-center gap-2 shrink-0 text-slate-400">
-            <!-- 1-Click Quick Operational Mode Switcher (Auto A vs Copiloto+1:30 B vs Solo Cerrar) -->
             <div id="hdrQuickModeGroup" class="inline-flex items-center rounded-md bg-[#0B1120] border border-white/10 p-0.5 text-[10px] font-bold">
               <button type="button" data-qmode="autonomous" onclick="setQuickOpMode('autonomous', this)" class="qmode-btn px-2 py-0.5 rounded cursor-pointer transition-colors text-slate-400 hover:text-white" title="Opción A: Bot Autónomo Blindado (Mid-Round ≥6.0m & ≥0.45× ATR + Endgame 1:30)">Auto A</button>
               <button type="button" data-qmode="copilot_endgame" onclick="setQuickOpMode('copilot_endgame', this)" class="qmode-btn px-2 py-0.5 rounded cursor-pointer transition-colors text-slate-400 hover:text-white" title="Opción B: Cero Mid-Round autónomos — solo Copiloto Manual + caza automática Endgame Élite 1:30">Copiloto+1:30</button>
@@ -403,19 +384,16 @@
           </div>
         </div>
 
-        <!-- Tier 3: Individual Open Positions Always-Visible Summary Strip (PC & Mobile, auto-hidden when 0 positions) -->
         <div id="stickyPositionsStrip" class="{% if open_positions | length == 0 %}hidden {% endif %}px-2.5 sm:px-4 lg:px-6 py-1.5 bg-[#060B16]/95 border-t border-emerald-500/20 flex items-center gap-2 overflow-x-auto">
           <span class="shrink-0 text-[9px] font-mono uppercase tracking-wider text-emerald-400/90 font-bold hidden sm:inline">En vivo:</span>
           <div id="stickyPosCards" class="flex items-center gap-2 shrink-0"></div>
         </div>
-        <!-- Tier 4: Sticky 1:30 Safe-Close Radar Alert Pill (auto-shown only when an Elite 1:30 opportunity turns READY) -->
         <div id="stickyEndgameStrip" class="hidden px-2.5 sm:px-4 lg:px-6 py-1.5 bg-[#120F04]/95 border-t border-amber-400/40 flex items-center justify-between gap-2 overflow-x-auto">
           <div id="stickyEndgameContent" class="flex items-center gap-2 font-mono text-[11px] shrink-0"></div>
         </div>
       </header>
       <div id="stickyHudSpacer" class="shrink-0" style="height: {% if open_positions | length > 0 %}122px{% else %}86px{% endif %}" aria-hidden="true"></div>
 
-      <!-- Mobile Quick Asset, Start/Stop & Account Bar -->
       <div class="flex lg:hidden items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0B101D] px-2.5 py-1.5">
         <select id="mobSeriesSelect" onchange="switchSeries(this.value)" class="flex-1 min-w-0 bg-[#101725] border border-white/15 rounded-md pl-2 pr-7 py-1.5 font-mono text-xs text-white truncate outline-none focus:border-sky-400" aria-label="Mercado 15m">
           {% for item in kalshi_15m_catalog %}
@@ -434,7 +412,6 @@
         <form method="post" action="/logout" class="inline shrink-0"><button type="submit" class="px-1.5 py-1.5 text-[11px] font-medium text-slate-400 hover:text-rose-300 cursor-pointer">Salir</button></form>
       </div>
 
-      <!-- Flash / Alert Banners (auto-dismissing & 100% solid opaque) -->
       <div id="flashContainer" class="px-4 lg:px-6 pt-3 empty:hidden"></div>
       <div id="pauseBanner" class="hidden mx-4 lg:mx-6 mt-3 msg-banner msg-tone-warn text-xs font-medium"></div>
       <div id="connDegradedBanner" class="hidden mx-4 lg:mx-6 mt-3 rounded-lg bg-[#1A0D10] border border-rose-500/40 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -457,14 +434,9 @@
         <button type="button" onclick="switchView('config')" class="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-[#04101d] font-bold cursor-pointer shrink-0">Configurar API</button>
       </div>
 
-      <!-- MAIN CONTENT AREA (pb-24 on mobile leaves full room above thumb-friendly bottom nav) -->
       <main class="flex-1 p-4 pb-24 lg:p-6 lg:pb-6 max-w-[1920px] w-full mx-auto">
 
-        <!-- ========================================================== -->
-        <!-- VIEW 1: CENTRO DE MANDO                                    -->
-        <!-- ========================================================== -->
         <section id="view-command" class="view-section space-y-5">
-          <!-- LIVE 1:30 SAFE-CLOSE RADAR ("CIERRES SEGUROS 1:30" WITH AUDIO CHIME & 1-CLICK SNIPE) -->
           <div id="endgameRadarPanel" class="rounded-xl bg-[#0A101E] border border-amber-500/30 px-4 py-2.5 space-y-2 transition-all">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex flex-wrap items-center gap-2 min-w-0">
@@ -484,7 +456,6 @@
             <div id="endgameRadarCards" class="hidden grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5 pt-1"></div>
           </div>
 
-          <!-- COLLAPSIBLE RISK SHIELDS & DAILY PLAN DRAWER (Keeps Live 15m Chart + Ticket Above the Fold) -->
           <details id="riskShieldsDrawer" class="panel overflow-hidden group">
             <summary class="px-4 py-2.5 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02] transition-colors">
               <div class="flex flex-wrap items-center gap-2.5 text-xs">
@@ -495,7 +466,6 @@
               <span class="font-mono text-[10px] text-slate-400 group-open:text-sky-300">Expandir / Contraer</span>
             </summary>
             <div class="p-3.5 pt-2.5 border-t border-white/[0.07] space-y-3">
-              <!-- PLANIFICADOR DINÁMICO PERSONALIZADO POR USUARIO + CANDADOS AUTO-ESCALABLES -->
               <div id="compoundPlannerStrip" class="rounded-lg bg-[#09111E] border border-emerald-500/25 px-3.5 py-2.5 flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 text-xs">
                 <div class="flex flex-wrap items-center gap-2.5 min-w-0">
                   <span id="cpTodayTargetTxt" class="font-mono text-[11px] text-slate-200 tabular-nums">Meta Hoy: <strong class="text-emerald-300">--</strong></span>
@@ -516,7 +486,6 @@
 
               {% include "partials/bankroll-ladder.html" %}
 
-              <!-- DYNAMIC DAILY PROFIT LOCK + US MACRO NEWS SHIELD + 5 QUANT BOOSTERS -->
               <div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
                 <div id="trailingLockCard" class="rounded-lg bg-[#090E1A] border border-emerald-500/25 px-3.5 py-2.5 space-y-2">
                   <div class="flex flex-wrap items-center justify-between gap-2">
@@ -577,9 +546,7 @@
             </div>
           </details>
 
-          <!-- Primary Operational Split: Live 15m Chart (8) + Fast Execution Ticket (4) -->
           <div class="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-            <!-- Left 8 Cols: Live 15m Chart & Quant Radar -->
             <div id="chartPanel" class="xl:col-span-8 panel overflow-hidden bg-[#0B101C]">
               <div class="px-4 py-3 border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-2">
                 <div class="flex items-center gap-2.5">
@@ -639,7 +606,6 @@
                   </div>
                   <div id="chartRsiReadout" class="tabular-nums">RSI(14): --</div>
                 </div>
-                <!-- #5 Interactive Drag-to-TP Visual Ruler (0¢–100¢) for Open Position on Active Series -->
                 <div id="chartDragTpBar" class="hidden px-4 py-2 border-t border-sky-500/25 bg-[#081120] space-y-1.5">
                   <div class="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] tabular-nums">
                     <div class="flex flex-wrap items-center gap-2">
@@ -658,7 +624,6 @@
 
               {% include "partials/round-timeline.html" %}
 
-              <!-- Live Bot Radar Readout -->
               <div class="px-4 py-3 border-t border-white/[0.07] bg-[#0D1422] grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                 <div>
                   <div class="text-[10px] font-mono uppercase tracking-wider text-slate-500 flex items-center gap-1"><span>Señal Bot</span><button type="button" class="help-btn" onclick="openHelp('radar_decision')">?</button></div>
@@ -682,7 +647,6 @@
               </div>
             </div>
 
-            <!-- Right 4 Cols: Ultra-Fast Kalshi Order Execution Ticket -->
             <div class="xl:col-span-4 panel p-4 space-y-4">
               <div class="flex items-center justify-between border-b border-white/[0.07] pb-3">
                 <div>
@@ -695,13 +659,11 @@
                 <span id="execLatencyTag" class="font-mono text-[11px] text-emerald-400 tabular-nums">Listo</span>
               </div>
 
-              <!-- Action Toggle: Buy vs Sell -->
               <div class="grid grid-cols-2 gap-1.5 bg-[#090D16] p-1 rounded-lg border border-white/[0.07]">
                 <button type="button" id="actBuyBtn" onclick="setOrderAction('buy')" class="py-1.5 rounded-md text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 cursor-pointer transition-colors">Comprar</button>
                 <button type="button" id="actSellBtn" onclick="setOrderAction('sell')" class="py-1.5 rounded-md text-xs font-bold text-slate-400 hover:text-white border border-transparent cursor-pointer transition-colors">Vender</button>
               </div>
 
-              <!-- Live Market Prices (YES / NO) -->
               <div class="grid grid-cols-2 gap-2.5 text-center">
                 <div class="rounded-lg bg-[#090D16] border border-white/[0.07] py-2.5 px-2.5">
                   <div class="text-[10px] font-mono uppercase tracking-wider text-emerald-400">YES (Sube)</div>
@@ -719,7 +681,6 @@
                 </div>
               </div>
 
-              <!-- Order Type & Size (USD / Contracts Toggle) -->
               <div class="grid grid-cols-2 gap-2.5">
                 <div>
                   <label class="flex items-center gap-1.5 text-[11px] text-slate-400 mb-1"><span>Tipo de Orden</span><button type="button" class="help-btn" onclick="openHelp('order_type')">?</button></label>
@@ -740,7 +701,6 @@
                 </div>
               </div>
 
-              <!-- Quick Size Chips + Live Estimate / Book Depth Preview -->
               <div class="space-y-1.5">
                 <div id="ordQuickChipsRow" class="flex flex-wrap items-center gap-1.5">
                   <span class="text-[10px] font-mono uppercase text-slate-500 mr-0.5">Monto:</span>
@@ -757,7 +717,6 @@
                 </div>
               </div>
 
-              <!-- Price + Auto-TP / Slippage -->
               <div class="grid grid-cols-2 gap-2.5">
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Precio Límite (¢)</label>
@@ -769,7 +728,6 @@
                 </div>
               </div>
 
-              <!-- Quick Price Helpers -->
               <div class="flex flex-wrap items-center gap-1.5">
                 <span class="text-[10px] font-mono uppercase text-slate-500">Precio:</span>
                 <button type="button" onclick="fillQuickPrice('bid')" class="px-2 py-0.5 rounded bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] font-mono text-[11px] text-slate-300 cursor-pointer">Bid</button>
@@ -779,7 +737,6 @@
                 <button type="button" onclick="document.getElementById('ordPrice').value=''" class="px-2 py-0.5 rounded bg-white/[0.03] hover:bg-white/[0.08] font-mono text-[11px] text-slate-500 cursor-pointer">Auto</button>
               </div>
 
-              <!-- Primary Dispatch Buttons -->
               <div class="grid grid-cols-2 gap-2.5 pt-1">
                 <button type="button" id="btnSendYes" onclick="sendManualOrder('yes')" class="py-2.5 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-[#04140c] font-bold text-xs transition-colors cursor-pointer">
                   Comprar YES
@@ -790,7 +747,6 @@
               </div>
               <div id="orderResultMsg" class="hidden rounded-lg px-3 py-2.5 text-[11px] font-mono"></div>
 
-              <!-- Clickable Top-3 Orderbook Depth -->
               <div class="pt-3 border-t border-white/[0.07]">
                 <div class="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-500 mb-2">
                   <span class="flex items-center gap-1.5"><span>Libro Top 3 (clic = fija precio)</span><button type="button" class="help-btn" onclick="openHelp('orderbook')">?</button></span>
@@ -811,7 +767,6 @@
                   </div>
                 </div>
 
-                <!-- Real-Time Institutional L2 Orderbook Flow / Imbalance Meter -->
                 <div id="l2FlowBox" class="mt-3 pt-2.5 border-t border-white/[0.06] space-y-1.5">
                   <div class="flex items-center justify-between gap-2 text-[10px] font-mono">
                     <span class="uppercase tracking-wider text-slate-400 font-semibold">Presión Institucional L2</span>
@@ -831,7 +786,6 @@
             </div>
           </div>
 
-          <!-- REAL-TIME BOT ANALYSIS VISUALIZER (Collapsible Diagnostic Drawer) -->
           <details id="engineDiagnosticsDrawer" class="panel overflow-hidden group">
             <summary class="px-4 py-3 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02] transition-colors">
               <div class="flex items-center gap-2.5 min-w-0">
@@ -852,7 +806,6 @@
             </summary>
             <div id="botEngineVisualPanel" class="p-4 pt-3 border-t border-white/[0.07] space-y-4">
 
-            <!-- Fair Value vs Market Price Tug-of-War Meter -->
             <div class="rounded-lg bg-[#090D16] border border-white/[0.07] p-3.5 space-y-2.5">
               <div class="flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums">
                 <div class="flex items-center gap-3">
@@ -865,13 +818,9 @@
                   <span class="text-rose-400">Edge NO: <strong id="engEdgeNo">--¢</strong></span>
                 </div>
               </div>
-              <!-- Visual Bar: 0 to 100 cents -->
               <div class="relative h-6 rounded-md bg-[#11192A] border border-white/[0.06] overflow-hidden">
-                <!-- 50% center marker -->
                 <div class="absolute top-0 bottom-0 left-1/2 w-px bg-white/15"></div>
-                <!-- Fair Value fill bar -->
                 <div id="engFairBar" class="absolute top-1 bottom-1 left-0 rounded-r bg-emerald-500/35 border-r-2 border-emerald-400 transition-all duration-500" style="width: 50%"></div>
-                <!-- Market Ask marker pin -->
                 <div id="engMktPin" class="absolute top-0 bottom-0 w-1 bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)] transition-all duration-500" style="left: 50%"></div>
                 <div class="absolute inset-0 flex items-center justify-between px-2.5 text-[10px] font-mono text-slate-400 pointer-events-none">
                   <span>0¢ (NO)</span>
@@ -888,7 +837,6 @@
               </div>
             </div>
 
-            <!-- 6 Visual Decision Gates (Pass / Wait / Block) -->
             <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2.5" id="engGatesGrid">
               <div id="gateWindow" class="rounded-lg bg-[#090D16] border border-white/[0.07] p-2.5 space-y-1">
                 <div class="flex items-center justify-between text-[10px] font-mono uppercase text-slate-400"><span>1. Ventana</span><span class="gate-status font-bold">--</span></div>
@@ -922,7 +870,6 @@
               </div>
             </div>
 
-            <!-- 4 Live Telemetry Gauges -->
             <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 text-xs font-mono">
               <div class="rounded-lg bg-[#090D16] border border-white/[0.06] p-3 space-y-1.5">
                 <div class="flex items-center justify-between text-[11px]"><span class="text-slate-400">RSI (14)</span><strong id="engRsiVal" class="text-white tabular-nums">--</strong></div>
@@ -960,7 +907,6 @@
               </div>
             </div>
 
-            <!-- Real-Time Market-Adaptive Auto-Profile Strip -->
             <div class="rounded-lg bg-[#0B1322] border border-emerald-500/30 p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div class="min-w-0 space-y-0.5">
                 <div class="flex flex-wrap items-center gap-2 text-xs">
@@ -983,7 +929,6 @@
               </div>
             </div>
 
-            <!-- Simultaneous Multi-Market 15m Scanner & Market Selector Strip (Up to 30 Kalshi Markets) -->
             <div id="multiScanStrip" class="rounded-lg bg-[#090E1A] border border-sky-500/25 p-3 space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex flex-wrap items-center gap-2 text-xs">
@@ -1004,7 +949,6 @@
                 </div>
               </div>
 
-              <!-- Collapsible 30-Market Selector Drawer -->
               <div id="cmdMultiSeriesDrawer" class="hidden rounded-lg bg-[#060A13] border border-white/10 p-3 space-y-2.5">
                 <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/[0.07]">
                   <span class="text-[11px] text-slate-300 font-semibold">Selecciona con qué mercados de 15 minutos deseas operar al mismo tiempo:</span>
@@ -1027,9 +971,7 @@
             </div>
           </details>
 
-          <!-- Row 2: AI + 5 Quant Models (6) & Positions + Resting Orders with Inline Amend/Cancel (6) -->
           <div class="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-            <!-- Left 6 Cols: Cerebro IA Gemini + 5-Model Quantitative Consensus -->
             <div class="xl:col-span-6 panel p-4 space-y-4">
               <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3">
                 <div>
@@ -1049,7 +991,6 @@
                 </div>
               </div>
 
-              <!-- Gemini Live Verdict -->
               <div id="aiVerdictBox" class="rounded-lg bg-[#090D16] border border-white/[0.07] p-3.5 space-y-2.5">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <div class="flex items-center gap-2.5">
@@ -1067,14 +1008,10 @@
                 <p id="aiReasoningTxt" class="text-xs text-slate-300 leading-relaxed">
                   Pulsa <strong>Analizar IA</strong> para que Gemini evalúe el consenso de los 5 modelos cuantitativos, microestructura y momentum de la ronda de 15m.
                 </p>
-                <!-- Parte 1, tarea 8e: la misma recomendación del asesor que
-                     muestra Perfiles & IA (una sola fuente: /api/ai/advisor-state).
-                     Si dice "sin recomendación", ambas pantallas dicen lo mismo. -->
                 <div id="aiAdvisorLine" class="text-[11px] font-mono text-sky-200 border-t border-white/[0.06] pt-2">Asesor de perfil (Gemini): sin recomendación todavía.</div>
                 <div id="aiRiskFlags" class="hidden text-[11px] font-mono text-amber-300"></div>
               </div>
 
-              <!-- 5-Model D3 Comparison Chart -->
               <div>
                 <div class="flex items-center justify-between text-[11px] text-slate-400 mb-2">
                   <span class="font-semibold text-slate-300">Comparativa 5 Modelos P(YES) vs Mercado</span>
@@ -1084,9 +1021,7 @@
               </div>
             </div>
 
-            <!-- Right 6 Cols: Open Positions (Inline TP Amend/Close) + Resting Orders (Inline Amend/Cancel) -->
             <div id="openPositionsPanel" class="xl:col-span-6 panel p-4 space-y-5">
-              <!-- Open Positions -->
               <div class="space-y-2.5">
                 <div class="flex items-center justify-between border-b border-white/[0.07] pb-2.5">
                   <div>
@@ -1111,7 +1046,6 @@
                 </div>
               </div>
 
-              <!-- Resting Orders -->
               <div class="space-y-2.5 pt-4 border-t border-white/[0.08]">
                 <div class="flex items-center justify-between">
                   <div>
@@ -1133,11 +1067,7 @@
           </div>
         </section>
 
-        <!-- ========================================================== -->
-        <!-- VIEW 2: ESTRATEGIAS & IA                                   -->
-        <!-- ========================================================== -->
         <section id="view-strategies" class="view-section hidden space-y-5">
-          <!-- Market-Adaptive Auto-Selector & Gemini Strategy Advisor Banner -->
           <div class="panel p-4 sm:p-5 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
             <div class="space-y-1 max-w-2xl">
               <div class="text-[11px] font-mono uppercase tracking-wider text-emerald-400 flex items-center gap-2">
@@ -1165,7 +1095,6 @@
             </div>
           </div>
 
-          <!-- Solid Opaque Auto-Profile Result Box -->
           <div id="autoProfileResultBox" class="hidden msg-banner msg-tone-ok space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex flex-wrap items-center gap-2.5">
@@ -1183,7 +1112,6 @@
             <div id="autoProfTop3" class="grid grid-cols-1 md:grid-cols-3 gap-2 pt-2 border-t border-emerald-400/25"></div>
           </div>
 
-          <!-- Advisor Result Box (100% Solid Opaque) -->
           <div id="advisorResultBox" class="hidden msg-banner msg-tone-info space-y-2.5">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-3">
@@ -1201,8 +1129,6 @@
             <div id="advisorCalib" class="text-[11px] font-mono text-amber-300"></div>
           </div>
 
-          <!-- Auditoría de cambios de perfil (Parte 1, tarea 11): método,
-               puntajes de los tres métodos, veto y discrepancias visibles. -->
           <div class="panel p-4 space-y-2">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <h3 class="text-sm font-bold text-white tracking-tight">Auditoría de cambios de perfil</h3>
@@ -1212,7 +1138,6 @@
             <div id="switchAuditBody" class="text-[11px] font-mono text-slate-300">Sin registros todavía. Pulsa "Actualizar".</div>
           </div>
 
-          <!-- 6 Canonical Active Strategy Profiles (Consolidated Catalog — Zero Overlap) -->
           <div class="space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -1250,7 +1175,6 @@
                   <p class="text-xs text-slate-300 leading-relaxed" data-es="{{ p.objective_es or p.summary }}" data-en="{{ p.objective_en or p.summary_en or p.summary }}">{{ p.objective_es or p.summary }}</p>
                   <div class="text-[11px] text-slate-500"><span>Ideal:</span> <span class="text-slate-300" data-es="{{ p.optimal_for }}" data-en="{{ p.optimal_for_en or p.optimal_for }}">{{ p.optimal_for }}</span></div>
 
-                  <!-- Live USD Impact Box tailored to user's active Capital Scale / Balance -->
                   <div class="preset-usd-sim rounded-md bg-emerald-500/[0.06] border border-emerald-500/25 px-2.5 py-2 font-mono text-[11px] tabular-nums space-y-0.5">
                     <div class="flex items-center justify-between text-emerald-200">
                       <span>Tu Ticket USD est.:</span>
@@ -1262,7 +1186,6 @@
                     </div>
                   </div>
 
-                  <!-- Key Calibrated Numbers + Validated Per-Profile SL Bounds -->
                   <div class="grid grid-cols-3 gap-2 pt-2 border-t border-white/[0.06] font-mono text-[11px] tabular-nums">
                     <div><span class="text-[10px] text-slate-500 block">Modelo</span><span class="text-slate-200">{% if p.prob_model == 'student_t_jumps' %}Student-t{% elif p.prob_model == 'parkinson_drift' %}Parkinson{% elif p.prob_model == 'mean_reversion_ou' %}OU-Rev{% elif p.prob_model == 'gbm_classic' %}GBM{% else %}Ensemble{% endif %}</span></div>
                     <div><span class="text-[10px] text-slate-500 block">Edge / Spr</span><span class="text-slate-200">+{{ p.min_edge_cents }}¢ / {{ p.max_spread_cents }}¢</span></div>
@@ -1272,7 +1195,6 @@
                     <div><span class="text-[10px] text-slate-500 block">Tratos 15m</span><span class="text-sky-300">{% if p.max_trades_per_market > 1 %}1–{{ p.max_trades_per_market }} (Vol){% else %}1 fijo{% endif %}</span></div>
                   </div>
 
-                  <!-- Collapsible Full 15m Round Rules per Profile -->
                   <details class="rounded-md bg-[#090D16] border border-white/[0.06] px-2.5 py-1.5 text-[11px]">
                     <summary class="cursor-pointer select-none font-mono text-[10px] text-sky-300 hover:text-sky-200">Reglas de entrada, no-entrada y cierre 15m</summary>
                     <div class="mt-2 space-y-1.5 text-[11px] text-slate-300 leading-snug border-t border-white/[0.06] pt-2">
@@ -1298,7 +1220,6 @@
             </div>
           </div>
 
-          <!-- Auto-Switch Audit Log & Admin Strategy Override -->
           <div id="autoSwitchAuditPanel" class="panel p-4 space-y-3 border-sky-500/25">
             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
               <div>
@@ -1349,7 +1270,6 @@
             </div>
           </div>
 
-          <!-- Independent Capital Scale Selector (Decoupled from Strategy Presets) -->
           <div id="capitalScaleSection" class="panel p-4 sm:p-5 space-y-3.5 border-emerald-500/30">
             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3">
               <div>
@@ -1390,7 +1310,6 @@
             </div>
           </div>
 
-          <!-- Collapsible Free Local ML Engine (6th Consensus Model & 15m Dataset) -->
           <details id="localMlDrawer" class="panel overflow-hidden border-sky-500/25 group" ontoggle="if(this.open && typeof loadLocalMlStatus==='function') loadLocalMlStatus()">
             <summary class="px-4 py-3 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02]">
               <div>
@@ -1456,7 +1375,6 @@
           </details>
 
           {% if market_profiles_cfg %}
-          <!-- Collapsible Per-Market 48h Specialized Profiles -->
           <details id="marketProfilesDrawer" class="panel overflow-hidden border-sky-500/25 group">
             <summary class="px-4 py-3 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02]">
               <div>
@@ -1501,7 +1419,6 @@
           </details>
           {% endif %}
 
-          <!-- Collapsible User's Saved Custom Configurations -->
           <details id="customPresetsDrawer" class="panel overflow-hidden group">
             <summary class="px-4 py-3 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02]">
               <div class="flex items-center gap-2">
@@ -1525,7 +1442,6 @@
             </div>
           </details>
 
-          <!-- Collapsible Real Historical Backtest Panel -->
           <details id="backtestDrawer" class="panel overflow-hidden group">
             <summary class="px-4 py-3 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02]">
               <div class="flex items-center gap-2">
@@ -1609,11 +1525,7 @@
           </details>
         </section>
 
-        <!-- ========================================================== -->
-        <!-- VIEW 3: ANALÍTICA & HISTORIAL                              -->
-        <!-- ========================================================== -->
         <section id="view-analytics" class="view-section hidden space-y-5">
-          <!-- 1-Click Full LIVE History + Execution Logs Copy Toolbar -->
           <div class="panel p-3.5 flex flex-wrap items-center justify-between gap-3 border-emerald-500/25">
             <div class="min-w-0">
               <div class="text-xs font-bold text-white">Diagnóstico y Copia Rápida en 1 Clic</div>
@@ -1632,7 +1544,6 @@
             </div>
           </div>
 
-          <!-- v2.166 Upgrade #1: 3-Bucket Origin Attribution (Manual vs Endgame 1:30 vs Mid-Round) + $2,000 Scale Readiness Meter -->
           <div id="originAttributionPanel" class="panel p-4 space-y-3.5 border-amber-400/30 bg-gradient-to-r from-[#0B1220] via-[#0B151E] to-[#10121E]">
             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
               <div>
@@ -1657,7 +1568,6 @@
             </div>
           </div>
 
-          <!-- KPI Row -->
           <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <div class="panel p-4">
               <div class="text-[10px] font-mono uppercase tracking-wider text-slate-500">PnL Neto Realizado</div>
@@ -1681,7 +1591,6 @@
             </div>
           </div>
 
-          <!-- D3 Equity Curve + Strategy Breakdown -->
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
             <div class="lg:col-span-8 panel p-4 space-y-3">
               <div class="flex items-center justify-between">
@@ -1703,7 +1612,6 @@
 
           {% include "partials/analytics-pro.html" %}
 
-          <!-- #8 24h × Market Profitability Heatmap with 1-Click Hour Blocking -->
           <div id="seriesHourHeatmapPanel" class="panel p-4 space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
               <div>
@@ -1721,7 +1629,6 @@
             </div>
           </div>
 
-          <!-- Empirical Probability Calibration (5 Quant Models Brier Score & Reliability Buckets) -->
           <div class="panel p-4 space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
               <div>
@@ -1741,7 +1648,6 @@
             </div>
           </div>
 
-          <!-- Trades Table + Live Logs -->
           <div class="grid grid-cols-1 xl:grid-cols-12 gap-5">
             <div id="tradesHistoryPanel" class="xl:col-span-7 panel p-4 space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
@@ -1799,7 +1705,6 @@
                 </div>
               </div>
 
-              <!-- Log Filters Toolbar -->
               <div class="space-y-2">
                 <div class="flex flex-wrap items-center gap-1.5" id="logLevelFilters">
                   <button type="button" data-level="ALL" onclick="setLogLevelFilter('ALL')" class="log-filter-btn px-2 py-1 rounded-md font-mono text-[10px] font-bold bg-sky-500/20 text-sky-200 border border-sky-500/40 cursor-pointer">TODOS <span id="cntLogAll" class="opacity-75">0</span></button>
@@ -1826,9 +1731,6 @@
           </div>
         </section>
 
-        <!-- ========================================================== -->
-        <!-- VIEW 4: CONFIGURACIÓN & API KALSHI                         -->
-        <!-- ========================================================== -->
         <section id="view-config" class="view-section hidden space-y-5">
           {% if user.role == 'admin' %}
           <!-- ADMIN-ONLY ADAPTIVE PROFILE -->
@@ -1881,7 +1783,6 @@
           {% endif %}
 
           <form id="configForm" method="post" action="/config" novalidate class="space-y-5">
-            <!-- Section 1: Dual Kalshi API Credentials (DEMO + LIVE Persisted Independently) -->
             <div class="panel p-5 space-y-4">
               <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-3">
                 <div>
@@ -1907,9 +1808,7 @@
                 <input type="text" name="totp_code_live" id="cfg_totp_code_live" inputmode="numeric" maxlength="6" pattern="[0-9]*" placeholder="000000" class="field font-mono tracking-widest max-w-xs" autocomplete="one-time-code" />
               </div>
 
-              <!-- Side-by-side Independent Credential Vaults: DEMO vs LIVE -->
               <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <!-- Card 1A: DEMO API Vault -->
                 <div id="cardApiDemo" class="rounded-xl bg-[#090E1A] border {% if cfg.mode == 'demo' %}border-sky-400/55{% else %}border-white/10{% endif %} p-4 space-y-3">
                   <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
                     <div>
@@ -1950,7 +1849,6 @@
                   <div id="connTestResultDemo" class="hidden rounded-lg px-3 py-2 text-xs font-mono"></div>
                 </div>
 
-                <!-- Card 1B: LIVE (Real Money) API Vault -->
                 <div id="cardApiLive" class="rounded-xl bg-[#090E1A] border {% if cfg.mode == 'live' %}border-amber-400/60{% else %}border-white/10{% endif %} p-4 space-y-3">
                   <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
                     <div>
@@ -1993,7 +1891,6 @@
               </div>
             </div>
 
-            <!-- Section 2: Autonomous Engine & AI -->
             <div class="panel p-5 space-y-4">
               <div class="border-b border-white/[0.07] pb-3">
                 <div class="flex items-center gap-2">
@@ -2127,7 +2024,6 @@
               </div>
             </div>
 
-            <!-- Section 3: Quantitative Filters & High-Capital USD Risk Management -->
             <div class="panel p-5 space-y-4">
               <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3">
                 <div>
@@ -2304,7 +2200,6 @@
                   </select>
                 </div>
 
-                <!-- Collapsible Advanced Quant Boosters, Mid-Round Anti-Gamma & Alpha Motors -->
                 <details id="cfgAdvancedQuantDrawer" class="col-span-2 sm:col-span-3 lg:col-span-6 rounded-lg bg-[#090E1A] border border-white/[0.08] overflow-hidden group">
                   <summary class="px-3.5 py-2.5 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 hover:bg-white/[0.02]">
                     <span class="text-xs font-bold text-sky-300 font-mono uppercase tracking-wider">Ajustes Avanzados: 5 Propulsores +EV, Blindaje Anti-Gamma (6.0m / 0.45× ATR) &amp; Motores Alpha</span>
@@ -2362,13 +2257,13 @@
                             <option value="0" {% if cfg.midround_gamma_shield_enabled == 0 %}selected{% endif %}>Desactivado</option>
                           </select>
                         </div>
-                        <div title="Prohíbe abrir entradas normales TP/SL cuando falten menos de estos minutos (por defecto 6.0m). Los últimos 1.9m–0.65m quedan reservados solo para Endgame Élite 1:30">
+                        <div title="Prohíbe abrir entradas normales TP/SL cuando falten menos de estos minutos (por defecto 4.0m). Los últimos 1.9m–0.65m quedan reservados solo para Endgame Élite 1:30">
                           <label class="block text-[11px] text-slate-300 mb-1">A2. Corte Mín Mid-Round (min)</label>
-                          <input type="text" inputmode="decimal" autocomplete="off" name="midround_min_minutes" id="cfg_midround_min_minutes" value="{{ cfg.midround_min_minutes if cfg.midround_min_minutes is not none else 6.0 }}" class="field font-mono tabular-nums" />
+                          <input type="text" inputmode="decimal" autocomplete="off" name="midround_min_minutes" id="cfg_midround_min_minutes" value="{{ cfg.midround_min_minutes if cfg.midround_min_minutes is not none else 4.0 }}" class="field font-mono tabular-nums" />
                         </div>
-                        <div title="Exige ≥0.45× ATR cuando quedan ≤8.5m (zona gamma) y solo ≥0.10× ATR en inicio de ronda (>8.5m) para no bloquear rupturas tempranas baratas (50¢–58¢)">
+                        <div title="Exige ≥0.25× ATR cuando quedan ≤8.5m (zona gamma) y solo ≥0.10× ATR en inicio de ronda (>8.5m) para no bloquear rupturas tempranas baratas (50¢–58¢)">
                           <label class="block text-[11px] text-slate-300 mb-1">A3. Colchón Strike ≤8.5m (×ATR)</label>
-                          <input type="text" inputmode="decimal" autocomplete="off" name="midround_min_strike_atr" id="cfg_midround_min_strike_atr" value="{{ cfg.midround_min_strike_atr if cfg.midround_min_strike_atr is not none else 0.45 }}" class="field font-mono tabular-nums" />
+                          <input type="text" inputmode="decimal" autocomplete="off" name="midround_min_strike_atr" id="cfg_midround_min_strike_atr" value="{{ cfg.midround_min_strike_atr if cfg.midround_min_strike_atr is not none else 0.25 }}" class="field font-mono tabular-nums" />
                         </div>
                         <div title="Opción B: Cuando está activo, el bot NO abre entradas Mid-Round por su cuenta; solo caza automáticamente los Endgame Élite 1:30 (89–94¢ → 100¢) y gestiona al milisegundo (TP Maker, Break-Even, Escudo Target) tus compras manuales">
                           <label class="block text-[11px] text-amber-300 font-semibold mb-1">B. Modo Operativo Autónomo</label>
@@ -2420,17 +2315,46 @@
                         </div>
                       </div>
                     </div>
+
+                    <div class="pt-3 border-t border-white/[0.07]">
+                      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                        <div class="text-xs font-bold text-cyan-300 font-mono uppercase tracking-wider">Arbitraje de Paridad YES+NO (Prioridad 1) &amp; Modo Madrugada 24/7 (00:00–06:00 ET)</div>
+                        <span id="parityOvernightStatusBadge" class="text-[10px] font-mono text-slate-300">Arb YES+NO: listo · Madrugada ET: evaluando...</span>
+                      </div>
+                      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        <div title="Prioridad Nivel 1: Escanea todas las rondas (incluso últimos 2 min y madrugada) buscando Ask(YES) + Ask(NO) ≤ tope con ganancia neta garantizada ≥1¢ tras comisiones asimétricas Kalshi. Ejecuta atómicamente la pata menos líquida primero (prefijo arb_) en inventario separado inmune a SL/TP.">
+                          <label class="block text-[11px] text-cyan-300 font-semibold mb-1">P1. Arbitraje Paridad YES+NO</label>
+                          <select name="parity_arb_enabled" id="cfg_parity_arb_enabled" class="field">
+                            <option value="1" {% if cfg.parity_arb_enabled != 0 %}selected{% endif %}>Activo (Prioridad 1 · Atómico)</option>
+                            <option value="0" {% if cfg.parity_arb_enabled == 0 %}selected{% endif %}>Desactivado</option>
+                          </select>
+                        </div>
+                        <div title="Suma máxima Ask(YES) + Ask(NO) en centavos para disparar arbitraje de paridad (por defecto 96¢; requiere además ≥1¢ neto tras comisiones de ambas patas)">
+                          <label class="block text-[11px] text-slate-300 mb-1">P2. Tope YES+NO (¢)</label>
+                          <input type="text" inputmode="numeric" autocomplete="off" name="parity_arb_max_combined_cents" id="cfg_parity_arb_max_combined_cents" value="{{ cfg.parity_arb_max_combined_cents if cfg.parity_arb_max_combined_cents is not none else 96 }}" class="field font-mono tabular-nums" />
+                        </div>
+                        <div title="Sub-bolsa máxima del saldo dedicada a pares simultáneos de Arbitraje de Paridad YES+NO (por defecto 20% del capital)">
+                          <label class="block text-[11px] text-slate-300 mb-1">P3. Bolsa Arb (% Saldo)</label>
+                          <input type="text" inputmode="decimal" autocomplete="off" name="parity_arb_allocation_pct" id="cfg_parity_arb_allocation_pct" value="{{ cfg.parity_arb_allocation_pct if cfg.parity_arb_allocation_pct is not none else 20 }}" class="field font-mono tabular-nums" />
+                        </div>
+                        <div title="Entre 00:00 y 06:00 hora de Nueva York (ET), pausa Momentum puro, exige liquidez mínima ≥15ct en libro L2, spread ≤3¢ y +1.5¢ extra de edge, y reduce tamaño mid-round al 50% priorizando Arbitraje YES+NO, Spot +EV y Endgame 1:30.">
+                          <label class="block text-[11px] text-indigo-300 font-semibold mb-1">M1. Modo Madrugada (00–06 ET)</label>
+                          <select name="overnight_guard_enabled" id="cfg_overnight_guard_enabled" class="field">
+                            <option value="1" {% if cfg.overnight_guard_enabled != 0 %}selected{% endif %}>Activo (00:00–06:00 ET · -50%)</option>
+                            <option value="0" {% if cfg.overnight_guard_enabled == 0 %}selected{% endif %}>Desactivado</option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </details>
               </div>
 
-              <!-- Hidden legacy fields kept valid -->
               <input type="hidden" name="side" value="{{ cfg.side or 'no' }}" />
               <input type="hidden" name="rsi_overbought" value="{{ cfg.rsi_overbought or 72 }}" />
               <input type="hidden" name="rsi_oversold" value="{{ cfg.rsi_oversold or 28 }}" />
             </div>
 
-            <!-- Section 4: Collapsible Mobile Push & Telegram Alerts -->
             <details id="cfgAlertsDrawer" class="panel overflow-hidden group">
               <summary class="px-5 py-3.5 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02]">
                 <div class="flex items-center gap-2">
@@ -2491,7 +2415,6 @@
               </div>
             </details>
 
-            <!-- Section 5: Save as Named Custom Profile + Save Config -->
             <div class="panel p-5 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
               <div class="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -2517,7 +2440,6 @@
             </div>
           </form>
 
-          <!-- Section 6: Collapsible Standalone 2FA Account & LIVE Trading Security Form -->
           <details id="cfg2faDrawer" class="panel overflow-hidden group">
             <summary class="px-5 py-3.5 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02]">
               <h2 class="text-sm font-bold text-white">5. Seguridad 2FA (Google Authenticator / Authy / iOS Passwords)</h2>
@@ -2570,7 +2492,6 @@
         </section>
       </main>
 
-      <!-- Thumb-Friendly Responsive Mobile Bottom Navigation Bar (6 Organized Sections, Zero Overlap) -->
       <style>
         @media (max-width: 1023px) {
           .msg-toast { bottom: 4.75rem !important; }
@@ -2605,7 +2526,6 @@
     </div>
   </div>
 
-  <!-- #9 Post-Mortem 15m Round Replay & Counterfactual Audit Modal -->
   <div id="postMortemModal" onclick="if(event.target===this)closeTradePostMortem()" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5">
     <div class="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl bg-[#0B1120] border border-white/15 shadow-2xl p-4 sm:p-5 space-y-4">
       <div class="flex items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
@@ -2621,7 +2541,6 @@
     </div>
   </div>
 
-  <!-- Server-injected presets & 15m catalog (single source of truth) -->
   <script id="presetsDataJson" type="application/json">{{ presets_json | safe }}</script>
   <script id="capitalTiersDataJson" type="application/json">{{ capital_tiers_json | safe }}</script>
   <script id="kalshi15mCatalogJson" type="application/json">{{ kalshi_15m_catalog_json | safe }}</script>

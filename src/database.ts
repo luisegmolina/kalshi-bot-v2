@@ -144,6 +144,10 @@ export interface BotConfig {
   telegram_chat_id?: string;
   weekend_auto_schedule?: number;
   ml_model_enabled?: number;
+  parity_arb_enabled?: number;
+  parity_arb_max_combined_cents?: number;
+  parity_arb_allocation_pct?: number;
+  overnight_guard_enabled?: number;
 }
 
 export interface TradeRecord {
@@ -390,6 +394,10 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   endgame_maker_snipe_enabled: 1,
   weekend_auto_schedule: 0,
   ml_model_enabled: 0,
+  parity_arb_enabled: 1,
+  parity_arb_max_combined_cents: 96,
+  parity_arb_allocation_pct: 20,
+  overnight_guard_enabled: 1,
   blocked_hours_by_series: {},
   telegram_bot_token: "",
   telegram_chat_id: "",
@@ -3617,6 +3625,10 @@ const PRESET_SAFE_KEYS: ReadonlyArray<keyof BotConfig> = [
   "elastic_tp_enabled",
   "endgame_maker_snipe_enabled",
   "ml_model_enabled",
+  "parity_arb_enabled",
+  "parity_arb_max_combined_cents",
+  "parity_arb_allocation_pct",
+  "overnight_guard_enabled",
 ];
 
 function sanitizePresetSettings(input: Partial<BotConfig>): Partial<BotConfig> {
