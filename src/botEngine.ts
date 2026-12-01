@@ -980,7 +980,7 @@ export function planSafeStopLossSlice(params: {
   const mLeft = Number.isFinite(params.minutesLeft) ? params.minutesLeft : 5.0;
 
   // Inside the final 1.2m before settlement, exit full size immediately
-  if (mLeft <= 1.2 || total <= 55) {
+  if (mLeft <= 1.2) {
     return {
       hold: false,
       sliceContracts: total,
@@ -988,7 +988,7 @@ export function planSafeStopLossSlice(params: {
     };
   }
 
-  // Respect brief 1.2s replenishment pause between consecutive partial SL waves
+  // Respect brief 1.2s replenishment pause between consecutive partial SL waves (for ALL position sizes!)
   if (params.pos._next_sl_slice_ms && nowMs < params.pos._next_sl_slice_ms) {
     return {
       hold: true,
@@ -1017,6 +1017,18 @@ export function planSafeStopLossSlice(params: {
     };
   }
 
+  // Small/medium positions (<=55ct) exit in a single clean shot, but cap slippage at <=3c when already
+  // >=10c below the SL trigger price so thin DEMO/altcoin books don't lose an extra 5-6c on emergency sweeps.
+  if (total <= 55) {
+    const deepBelowSl = params.slCents > 0 && params.currentBid <= slTriggerPrice - 10;
+    return {
+      hold: false,
+      sliceContracts: total,
+      cappedSlip: total > 40 || deepBelowSl ? Math.min(params.effSlip, 3) : params.effSlip,
+      markVacuumHoldDone: recentlySweptOwnBook && params.currentBid <= slTriggerPrice - 16 ? true : undefined,
+    };
+  }
+
   const sliceContracts = Math.min(total, Math.min(90, Math.max(45, Math.ceil(total * 0.35))));
   const cappedSlip = Math.min(params.effSlip, 3);
   return {
@@ -1025,6 +1037,51 @@ export function planSafeStopLossSlice(params: {
     cappedSlip,
     markVacuumHoldDone: recentlySweptOwnBook && params.currentBid <= slTriggerPrice - 16 ? true : undefined,
   };
+}
+
+/**
+ * Progressive per-ticker cooldown after an IOC entry returns 0 filled contracts
+ * (fixes 81x consecutive 0/17 @ 91c Endgame spam loop in 75 seconds).
+ */
+export function computeIocNoFillCooldownMs(attemptCount: number, isEndgame: boolean): number {
+  const n = Math.max(1, Math.trunc(attemptCount));
+  if (n === 1) return isEndgame ? 10_000 : 8_000;
+  if (n === 2) return isEndgame ? 22_000 : 18_000;
+  return 60_000;
+}
+
+/**
+ * Filters noisy ML snapshot WARN spam caused by completely unquoted/dead DEMO orderbooks
+ * while preserving genuine quote corruption warnings (crossed book, zero spread, primary series).
+ */
+export function shouldLogMlInvalidSnapshotWarning(params: {
+  mode: string;
+  quoteSource: string;
+  invalidReason: string | null | undefined;
+  isPrimarySeries: boolean;
+}): boolean {
+  const src = String(params.quoteSource || "").toLowerCase();
+  const reason = String(params.invalidReason || "").toLowerCase();
+  const isDemo = String(params.mode || "").toLowerCase() === "demo";
+
+  // Always log genuine quote corruption/coherence errors regardless of mode
+  if (
+    reason.includes("crossed") ||
+    reason.includes("out_of_range") ||
+    reason.includes("zero_spread") ||
+    reason.includes("stale")
+  ) {
+    return true;
+  }
+  // Suppress completely empty/unquoted books (inactive series / closed markets)
+  if (src === "empty") {
+    return false;
+  }
+  // In DEMO mode, non-primary secondary series frequently have 1-sided empty books — suppress routine WARN flood
+  if (isDemo && !params.isPrimarySeries && reason.includes("_missing")) {
+    return false;
+  }
+  return true;
 }
 
 export interface KnownTpOrderRecord {
@@ -1346,6 +1403,8 @@ export class TradingBot {
   private weekendConsecutiveSl = 0;
   private weekendCircuitBreakerDay = "";
   private lastPreEndgameShardRebalanceQuarter = -1;
+  /** Per-ticker progressive cooldown after IOC entry returns 0 filled contracts (stops 81x/min retry spam). */
+  private iocNoFillState = new Map<string, { count: number; cooldownUntilMs: number; updatedAtMs: number }>();
   /** Separate inventory for hedged YES+NO Parity Arbitrage pairs (immune to directional SL/TP). */
   parityArbPositions = new Map<string, ParityArbPosition>();
   private parityArbInFlight = new Set<string>();
@@ -1459,6 +1518,42 @@ export class TradingBot {
       return false;
     }
     return true;
+  }
+
+  recordIocNoFillAttempt(ticker: string, isEndgame: boolean, nowMs = Date.now()): { count: number; cooldownMs: number } {
+    const key = String(ticker || "").toUpperCase();
+    if (!key) return { count: 0, cooldownMs: 0 };
+    const prev = this.iocNoFillState.get(key);
+    const count = prev && nowMs - prev.updatedAtMs < 10 * 60_000 ? prev.count + 1 : 1;
+    const cooldownMs = computeIocNoFillCooldownMs(count, isEndgame);
+    this.iocNoFillState.set(key, {
+      count,
+      cooldownUntilMs: nowMs + cooldownMs,
+      updatedAtMs: nowMs,
+    });
+    if (this.iocNoFillState.size > 120) {
+      for (const [k, st] of this.iocNoFillState.entries()) {
+        if (nowMs - st.updatedAtMs > 15 * 60_000) this.iocNoFillState.delete(k);
+      }
+    }
+    return { count, cooldownMs };
+  }
+
+  getIocNoFillCooldownRemainingMs(ticker: string, nowMs = Date.now()): number {
+    const key = String(ticker || "").toUpperCase();
+    if (!key) return 0;
+    const st = this.iocNoFillState.get(key);
+    if (!st) return 0;
+    if (nowMs >= st.cooldownUntilMs) {
+      if (nowMs - st.updatedAtMs > 15 * 60_000) this.iocNoFillState.delete(key);
+      return 0;
+    }
+    return st.cooldownUntilMs - nowMs;
+  }
+
+  clearIocNoFillState(ticker: string): void {
+    const key = String(ticker || "").toUpperCase();
+    if (key) this.iocNoFillState.delete(key);
   }
 
   hasInFlightOrders(nowMs = Date.now()): boolean {
@@ -4217,7 +4312,17 @@ export class TradingBot {
     // Per-cause invalid-price log (throttled: at most once per 10 min per
     // ticker + reason, so a dead book cannot flood the log every tick). The
     // hourly ERROR counter in recordMlDatasetSnapshot stays as the hard gate.
-    if (storedSnapshot.inserted && !storedSnapshot.record.price_valid) {
+    const runtimeSnapCfg = this.getRuntimeConfig();
+    if (
+      storedSnapshot.inserted &&
+      !storedSnapshot.record.price_valid &&
+      shouldLogMlInvalidSnapshotWarning({
+        mode: runtimeSnapCfg.mode,
+        quoteSource,
+        invalidReason: storedSnapshot.record.invalid_reason,
+        isPrimarySeries: String(seriesTicker || "").toUpperCase() === String(runtimeSnapCfg.series_ticker || "KXBTC15M").toUpperCase(),
+      })
+    ) {
       const logKey = `${ticker}:${storedSnapshot.record.invalid_reason || "invalid"}`;
       const lastLog = this.lastMlInvalidQuoteLogMs.get(logKey) || 0;
       if (Date.now() - lastLog >= 600_000) {
@@ -6439,6 +6544,7 @@ export class TradingBot {
           if (specStatus === "discarded") return false;
         }
         if (this.isSeriesSlPaused(c.series, nowTs)) return false;
+        if (this.getIocNoFillCooldownRemainingMs(c.ticker) > 0) return false;
         const sInfoCand = getKalshi15mSeriesInfo(c.series);
         if ((this.categorySlCooldownUntil.get(sInfoCand.category) || 0) > nowTs) return false;
         // Feature #7: Category-specific Macro News Shield (e.g. EIA Oil/NatGas @ 10:30 ET pauses ONLY commodities)
@@ -7709,9 +7815,16 @@ export class TradingBot {
               order_id: res?.order_id || null,
               client_order_id: res?.client_order_id || null,
             });
-            logEvent("WARN", `Orden IOC no llenada (0/${liqPlan.iocContracts || contracts}) en ${execTicker} @ ${askPrice}¢ (${res.latency_ms || 0}ms)`, this.userId);
+            delete this.quotesByTicker[execTicker];
+            const noFillBackoff = this.recordIocNoFillAttempt(execTicker, isEndgameEntry);
+            logEvent(
+              "WARN",
+              `Orden IOC no llenada (0/${liqPlan.iocContracts || contracts}) en ${execTicker} @ ${askPrice}¢ (${res.latency_ms || 0}ms · pausa ${Math.round(noFillBackoff.cooldownMs / 1000)}s, intento #${noFillBackoff.count})`,
+              this.userId
+            );
             return 0;
           }
+          this.clearIocNoFillState(execTicker);
           }
         }
       } catch (entryErr: any) {

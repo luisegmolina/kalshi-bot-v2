@@ -1,0 +1,401 @@
+id,created_at,level,message
+11289,2026-12-01T17:46:13.401Z,WARN,"ML snapshot inválido KXHYPE15M-26DEC011300-00 (early, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11287,2026-12-01T17:45:57.959Z,INFO,"ML backfill: 9 tickers etiquetados (KX10YRRATE15M-26DEC011245-45, KXGOLD15M-26DEC011245-45, KXWTI15M-26DEC011245-45, KXNATGAS15M-26DEC011245-45, KXCOPPER15M-26DEC011245-45, KXGBPUSD15M-26DEC011245-30, KXUSDCAD15M-26DEC011245-30, KXAUDUSD15M-26DEC011245-30, KXDOGE15M-26DEC011245-45); pendientes restantes 20; sin liquidar aún 20."
+11286,2026-12-01T17:45:26.710Z,WARN,"ML snapshot inválido KXNEAR15M-26DEC011300-00 (early, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11285,2026-12-01T17:45:26.297Z,WARN,"ML snapshot inválido KXDOGE15M-26DEC011300-00 (early, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11283,2026-12-01T17:45:26.072Z,INFO,"ML backfill: 16 tickers etiquetados (KXBTC15M-26DEC011245-45, KXUSDMXN15M-26DEC011245-30, KX30YRRATE15M-26DEC011245-45, KX5YRRATE15M-26DEC011245-45, KXETH15M-26DEC011245-45, KXSOL15M-26DEC011245-45, KXXRP15M-26DEC011245-45, KXHYPE15M-26DEC011245-45, KXNEAR15M-26DEC011245-45, KXBNB15M-26DEC011245-45, KXSILVER15M-26DEC011245-45, KXZEC15M-26DEC011245-45, KXBRENT15M-26DEC011245-45, KXINX15M-26DEC011245-45, KXEURUSD15M-26DEC011245-30, KXUSDJPY15M-26DEC011245-30); pendientes restantes 20; sin liquidar aún 5."
+11280,2026-12-01T17:45:24.691Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+11279,2026-12-01T17:43:44.536Z,WARN,"ML snapshot inválido KXBTC15M-26DEC011245-45 (late, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11278,2026-12-01T17:43:30.740Z,WARN,"ML snapshot inválido KXHYPE15M-26DEC011245-45 (late, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11275,2026-12-01T17:37:00.221Z,WARN,"ML snapshot inválido KXDOGE15M-26DEC011245-45 (mid, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11247,2026-12-01T17:30:49.422Z,INFO,"ML backfill: 7 tickers etiquetados (KXGBPUSD15M-26DEC011230-30, KXUSDCAD15M-26DEC011230-30, KXAUDUSD15M-26DEC011230-30, KX10YRRATE15M-26DEC011230-30, KXUSDMXN15M-26DEC011230-30, KX30YRRATE15M-26DEC011230-30, KX5YRRATE15M-26DEC011230-30); pendientes restantes 26; sin liquidar aún 6."
+11246,2026-12-01T17:30:49.402Z,WARN,"ML snapshot inválido KXHYPE15M-26DEC011245-45 (early, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11245,2026-12-01T17:30:49.318Z,WARN,"ML snapshot inválido KXNEAR15M-26DEC011245-45 (early, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11244,2026-12-01T17:30:48.986Z,WARN,"ML snapshot inválido KXSOL15M-26DEC011245-45 (early, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11243,2026-12-01T17:30:48.950Z,WARN,"ML snapshot inválido KXXRP15M-26DEC011245-45 (early, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11242,2026-12-01T17:30:48.754Z,WARN,"ML snapshot inválido KXETH15M-26DEC011245-45 (early, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11240,2026-12-01T17:30:06.489Z,TRADE,SETTLE WIN en KXBTC15M-26DEC011230-30: 2x NO | PnL neto +0.94 USD
+11239,2026-12-01T17:30:01.259Z,INFO,Posición expirada/cerrada limpiada: KXBTC15M-26DEC011230-30
+11238,2026-12-01T17:29:20.764Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (149ms)
+11237,2026-12-01T17:29:19.535Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (148ms)
+11236,2026-12-01T17:29:18.576Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (57ms)
+11235,2026-12-01T17:29:17.646Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (148ms)
+11234,2026-12-01T17:29:16.692Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (55ms)
+11233,2026-12-01T17:29:15.814Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (147ms)
+11232,2026-12-01T17:29:14.860Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (54ms)
+11231,2026-12-01T17:29:13.943Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (146ms)
+11230,2026-12-01T17:29:12.935Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (59ms)
+11229,2026-12-01T17:29:11.949Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (60ms)
+11228,2026-12-01T17:29:10.917Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (57ms)
+11227,2026-12-01T17:29:09.968Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (148ms)
+11226,2026-12-01T17:29:08.964Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (53ms)
+11225,2026-12-01T17:29:08.114Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (56ms)
+11224,2026-12-01T17:29:07.243Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (170ms)
+11223,2026-12-01T17:29:06.200Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (57ms)
+11222,2026-12-01T17:29:05.283Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (107ms)
+11221,2026-12-01T17:29:04.155Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (55ms)
+11220,2026-12-01T17:29:03.234Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (56ms)
+11219,2026-12-01T17:29:02.305Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (56ms)
+11218,2026-12-01T17:29:01.395Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (151ms)
+11217,2026-12-01T17:29:00.388Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (56ms)
+11216,2026-12-01T17:28:59.470Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (56ms)
+11215,2026-12-01T17:28:58.546Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (55ms)
+11214,2026-12-01T17:28:57.634Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (55ms)
+11213,2026-12-01T17:28:56.518Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (55ms)
+11212,2026-12-01T17:28:55.607Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (146ms)
+11211,2026-12-01T17:28:54.597Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (54ms)
+11210,2026-12-01T17:28:53.662Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (179ms)
+11209,2026-12-01T17:28:52.661Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (54ms)
+11208,2026-12-01T17:28:51.740Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (54ms)
+11207,2026-12-01T17:28:50.828Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (55ms)
+11206,2026-12-01T17:28:49.834Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (148ms)
+11205,2026-12-01T17:28:48.881Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (60ms)
+11204,2026-12-01T17:28:47.956Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (160ms)
+11203,2026-12-01T17:28:46.991Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (147ms)
+11202,2026-12-01T17:28:46.039Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (54ms)
+11201,2026-12-01T17:28:45.185Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (56ms)
+11200,2026-12-01T17:28:44.321Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (61ms)
+11199,2026-12-01T17:28:43.460Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (61ms)
+11198,2026-12-01T17:28:42.536Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (164ms)
+11197,2026-12-01T17:28:41.405Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (54ms)
+11196,2026-12-01T17:28:40.548Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (54ms)
+11195,2026-12-01T17:28:39.539Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (57ms)
+11194,2026-12-01T17:28:38.627Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (55ms)
+11193,2026-12-01T17:28:37.766Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (147ms)
+11192,2026-12-01T17:28:36.810Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (160ms)
+11190,2026-12-01T17:28:35.841Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (163ms)
+11189,2026-12-01T17:28:34.876Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (55ms)
+11188,2026-12-01T17:28:34.020Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (239ms)
+11187,2026-12-01T17:28:32.885Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (57ms)
+11186,2026-12-01T17:28:32.018Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (55ms)
+11185,2026-12-01T17:28:31.030Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (56ms)
+11184,2026-12-01T17:28:30.688Z,WARN,"ML snapshot inválido KXHYPE15M-26DEC011230-30 (late, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11183,2026-12-01T17:28:30.685Z,WARN,"ML snapshot inválido KXBNB15M-26DEC011230-30 (late, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11182,2026-12-01T17:28:30.166Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (55ms)
+11181,2026-12-01T17:28:29.307Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (55ms)
+11180,2026-12-01T17:28:28.451Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (55ms)
+11179,2026-12-01T17:28:27.533Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (55ms)
+11178,2026-12-01T17:28:26.384Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (55ms)
+11177,2026-12-01T17:28:25.523Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (55ms)
+11176,2026-12-01T17:28:24.667Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (57ms)
+11175,2026-12-01T17:28:23.805Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (148ms)
+11174,2026-12-01T17:28:22.673Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (197ms)
+11173,2026-12-01T17:28:21.632Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (54ms)
+11172,2026-12-01T17:28:20.722Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (54ms)
+11171,2026-12-01T17:28:19.863Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (64ms)
+11170,2026-12-01T17:28:18.927Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (54ms)
+11169,2026-12-01T17:28:18.067Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (54ms)
+11168,2026-12-01T17:28:17.115Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (56ms)
+11167,2026-12-01T17:28:16.201Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (54ms)
+11166,2026-12-01T17:28:15.342Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (54ms)
+11165,2026-12-01T17:28:14.425Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (54ms)
+11164,2026-12-01T17:28:13.572Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (58ms)
+11163,2026-12-01T17:28:12.652Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (54ms)
+11162,2026-12-01T17:28:11.798Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (148ms)
+11161,2026-12-01T17:28:10.845Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (146ms)
+11160,2026-12-01T17:28:09.900Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (55ms)
+11159,2026-12-01T17:28:08.983Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (56ms)
+11158,2026-12-01T17:28:08.128Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (61ms)
+11157,2026-12-01T17:28:07.260Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (55ms)
+11156,2026-12-01T17:28:06.340Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (54ms)
+11155,2026-12-01T17:28:05.471Z,WARN,Orden IOC no llenada (0/17) en KXBTC15M-26DEC011230-30 @ 91¢ (91ms)
+11153,2026-12-01T17:23:03.304Z,WARN,"ML snapshot inválido KXDOGE15M-26DEC011230-30 (mid, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11152,2026-12-01T17:20:16.635Z,TRADE,🏃 Toma Escalonada 50% completada en KXBTC15M-26DEC011230-30: 2x NO pasan a RUNNER GRATIS -> 100¢ (Break-Even activo).
+11151,2026-12-01T17:20:16.635Z,TRADE,TAKE PROFIT MAKER +15¢ en KXBTC15M-26DEC011230-30 (2x NO vendido @ 69¢ | PnL neto +0.28 USD)
+11150,2026-12-01T17:20:15.347Z,INFO,Trailing Stop activado en KXBTC15M-26DEC011230-30 (+13¢): asegurando piso en +9¢ (63¢).
+11146,2026-12-01T17:19:37.504Z,INFO,Break-Even activado en KXBTC15M-26DEC011230-30 (+10¢): protegiendo piso neto en +5¢ (59¢).
+11144,2026-12-01T17:18:54.286Z,INFO,🛡️ KXBTC15M-26DEC011230-30: Ganando el Target (Spot a favor +0.55x ATR sobre Strike): Stop Loss bloqueado.
+11143,2026-12-01T17:18:26.034Z,TRADE,[DEMO] COMPRA REAL 4x NO en KXBTC15M-26DEC011230-30 @ 54¢ ($2.16) · 57ms | IA + QUANT CONFIRMADO (75% · Confluencia 3/5 · +EV +7.1¢) -> NO | El precio spot está por debajo del strike y los modelos de probabilidad promedian 35%. La tendencia lateral y el RSI neutral sugieren que es improbable un repunte mayor al 0.06% necesario. [Ref 2 fuentes]
+11142,2026-12-01T17:18:26.034Z,INFO,TP1 Escalonado 50% (2/4x) colocado en libro: NO en KXBTC15M-26DEC011230-30 @ 69¢ (75ms)
+11141,2026-12-01T17:18:25.951Z,INFO,✨ Smart Maker 1.5s llenó 4/4x NO en KXBTC15M-26DEC011230-30 @ 54¢ (ahorro ~+3.3¢/ct · 1.75% fee).
+11140,2026-12-01T17:18:18.483Z,INFO,Protección anti-slippage en KXBTC15M-26DEC011230-30 (NO): Precio se encareció +2¢ (54¢ → 56¢) durante análisis; entrada cancelada para no pagar de más.
+11137,2026-12-01T17:17:23.916Z,INFO,"ML backfill: 9 tickers etiquetados (KXEURUSD15M-26DEC011215-30, KXUSDCAD15M-26DEC011215-30, KXAUDUSD15M-26DEC011215-30, KXUSDMXN15M-26DEC011215-30, KX10YRRATE15M-26DEC011215-15, KX30YRRATE15M-26DEC011215-15, KX5YRRATE15M-26DEC011215-15, KXDOGE15M-26DEC011215-15, KXHYPE15M-26DEC011215-15); pendientes restantes 25; sin liquidar aún 25."
+11135,2026-12-01T17:16:52.884Z,WARN,"ML snapshot inválido KXHYPE15M-26DEC011230-30 (early, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11134,2026-12-01T17:16:52.343Z,INFO,"ML backfill: 16 tickers etiquetados (KXUSDJPY15M-26DEC011215-30, KXGBPUSD15M-26DEC011215-30, KXNEAR15M-26DEC011215-15, KXGOLD15M-26DEC011215-15, KXBTC15M-26DEC011215-15, KXETH15M-26DEC011215-15, KXXRP15M-26DEC011215-15, KXZEC15M-26DEC011215-15, KXBNB15M-26DEC011215-15, KXSILVER15M-26DEC011215-15, KXSOL15M-26DEC011215-15, KXWTI15M-26DEC011215-15, KXBRENT15M-26DEC011215-15, KXNATGAS15M-26DEC011215-15, KXCOPPER15M-26DEC011215-15, KXINX15M-26DEC011215-15); pendientes restantes 21; sin liquidar aún 0."
+11131,2026-12-01T17:16:50.974Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+11130,2026-12-01T17:14:04.181Z,WARN,"ML snapshot inválido KXETH15M-26DEC011215-15 (late, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11129,2026-12-01T17:13:31.633Z,WARN,"ML snapshot inválido KXDOGE15M-26DEC011215-15 (late, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11128,2026-12-01T17:13:31.629Z,WARN,"ML snapshot inválido KXSOL15M-26DEC011215-15 (late, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11121,2026-12-01T17:07:50.893Z,WARN,"ML snapshot inválido KXHYPE15M-26DEC011215-15 (mid, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11120,2026-12-01T17:07:00.528Z,WARN,"ML snapshot inválido KXDOGE15M-26DEC011215-15 (mid, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11118,2026-12-01T17:07:00.524Z,WARN,"ML snapshot inválido KXSOL15M-26DEC011215-15 (mid, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11110,2026-12-01T17:00:52.475Z,INFO,"ML backfill: 7 tickers etiquetados (KXNATGAS15M-26DEC011200-00, KXCOPPER15M-26DEC011200-00, KXINX15M-26DEC011200-00, KXEURUSD15M-26DEC011200-30, KXUSDJPY15M-26DEC011200-30, KXGBPUSD15M-26DEC011200-30, KXUSDCAD15M-26DEC011200-30); pendientes restantes 39; sin liquidar aún 25."
+11109,2026-12-01T17:00:50.679Z,WARN,"ML snapshot inválido KXHYPE15M-26DEC011215-15 (early, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11107,2026-12-01T17:00:47.224Z,WARN,"ML snapshot inválido KXZEC15M-26DEC011215-15 (early, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11105,2026-12-01T16:59:37.388Z,WARN,"ML snapshot inválido KXETH15M-26DEC011200-00 (late, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11104,2026-12-01T16:58:30.642Z,WARN,"ML snapshot inválido KXDOGE15M-26DEC011200-00 (late, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11103,2026-12-01T16:58:30.580Z,WARN,"ML snapshot inválido KXXRP15M-26DEC011200-00 (late, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11101,2026-12-01T16:46:22.711Z,INFO,"ML backfill: 6 tickers etiquetados (KXAUDUSD15M-26DEC011145-30, KXUSDMXN15M-26DEC011145-30, KX10YRRATE15M-26DEC011145-45, KX30YRRATE15M-26DEC011145-45, KXXRP15M-26DEC011145-45, KXETH15M-26DEC011145-45); pendientes restantes 58; sin liquidar aún 28."
+11100,2026-12-01T16:46:01.620Z,WARN,"ML snapshot inválido KXDOGE15M-26DEC011200-00 (early, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11099,2026-12-01T16:45:49.026Z,INFO,"ML backfill: 16 tickers etiquetados (KXUSDCAD15M-26DEC011145-30, KX5YRRATE15M-26DEC011145-45, KXDOGE15M-26DEC011145-45, KXBNB15M-26DEC011145-45, KXHYPE15M-26DEC011145-45, KXZEC15M-26DEC011145-45, KXGOLD15M-26DEC011145-45, KXSILVER15M-26DEC011145-45, KXWTI15M-26DEC011145-45, KXBRENT15M-26DEC011145-45, KXNATGAS15M-26DEC011145-45, KXCOPPER15M-26DEC011145-45, KXINX15M-26DEC011145-45, KXEURUSD15M-26DEC011145-30, KXUSDJPY15M-26DEC011145-30, KXGBPUSD15M-26DEC011145-30); pendientes restantes 96; sin liquidar aún 2."
+11098,2026-12-01T16:45:48.905Z,WARN,"ML snapshot inválido KXHYPE15M-26DEC011200-00 (early, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11097,2026-12-01T16:45:48.846Z,WARN,"ML snapshot inválido KXNEAR15M-26DEC011200-00 (early, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11096,2026-12-01T16:45:48.793Z,WARN,"ML snapshot inválido KXSOL15M-26DEC011200-00 (early, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11095,2026-12-01T16:45:48.278Z,WARN,"ML snapshot inválido KXETH15M-26DEC011200-00 (early, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11094,2026-12-01T16:44:03.708Z,WARN,"ML snapshot inválido KXBTC15M-26DEC011145-45 (late, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11093,2026-12-01T16:43:53.571Z,WARN,"ML snapshot inválido KXDOGE15M-26DEC011145-45 (late, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11088,2026-12-01T16:41:03.785Z,WARN,"ML snapshot inválido KXETH15M-26DEC011145-45 (mid, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11087,2026-12-01T16:40:58.907Z,WARN,"ML snapshot inválido KXHYPE15M-26DEC011145-45 (mid, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11086,2026-12-01T16:40:34.407Z,WARN,"ML snapshot inválido KXNEAR15M-26DEC011145-45 (mid, fuente analysis): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11085,2026-12-01T16:40:34.139Z,WARN,"ML snapshot inválido KXSOL15M-26DEC011145-45 (mid, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11083,2026-12-01T16:40:32.536Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+11082,2026-12-01T16:37:00.930Z,WARN,"ML snapshot inválido KXGOLD15M-26DEC011145-45 (mid, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11081,2026-12-01T16:37:00.881Z,WARN,"ML snapshot inválido KXZEC15M-26DEC011145-45 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11080,2026-12-01T16:37:00.873Z,WARN,"ML snapshot inválido KXHYPE15M-26DEC011145-45 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11079,2026-12-01T16:37:00.869Z,WARN,"ML snapshot inválido KXBNB15M-26DEC011145-45 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11078,2026-12-01T16:37:00.816Z,WARN,"ML snapshot inválido KXETH15M-26DEC011145-45 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11077,2026-12-01T16:37:00.808Z,WARN,"ML snapshot inválido KXSOL15M-26DEC011145-45 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11076,2026-12-01T16:36:23.186Z,INFO,Protección anti-slippage en KXBTC15M-26DEC011145-45 (NO): Edge fresco (+7.0¢ @ 58¢) cayó debajo del mínimo (+8¢).
+11075,2026-12-01T16:31:20.262Z,INFO,"ML backfill: 5 tickers etiquetados (KXUSDMXN15M-26DEC011130-30, KX30YRRATE15M-26DEC011130-30, KXSOL15M-26DEC011130-30, KXXRP15M-26DEC011130-30, KXNEAR15M-26DEC011130-30); pendientes restantes 188; sin liquidar aún 34."
+11074,2026-12-01T16:30:49.229Z,WARN,"ML snapshot inválido KX30YRRATE15M-26DEC011145-45 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11073,2026-12-01T16:30:49.128Z,WARN,"ML snapshot inválido KX10YRRATE15M-26DEC011145-45 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11072,2026-12-01T16:30:49.069Z,WARN,"ML snapshot inválido KXUSDMXN15M-26DEC011145-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11071,2026-12-01T16:30:48.931Z,WARN,"ML snapshot inválido KXAUDUSD15M-26DEC011145-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11070,2026-12-01T16:30:48.899Z,WARN,"ML snapshot inválido KXGBPUSD15M-26DEC011145-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11069,2026-12-01T16:30:48.766Z,WARN,"ML snapshot inválido KXUSDJPY15M-26DEC011145-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11068,2026-12-01T16:30:48.645Z,WARN,"ML snapshot inválido KXEURUSD15M-26DEC011145-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11067,2026-12-01T16:30:48.542Z,WARN,"ML snapshot inválido KXINX15M-26DEC011145-45 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11066,2026-12-01T16:30:48.522Z,WARN,"ML snapshot inválido KXCOPPER15M-26DEC011145-45 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11065,2026-12-01T16:30:48.362Z,WARN,"ML snapshot inválido KXNATGAS15M-26DEC011145-45 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11064,2026-12-01T16:30:48.341Z,INFO,"ML backfill: 16 tickers etiquetados (KX10YRRATE15M-26DEC011130-30, KXUSDCAD15M-26DEC011130-30, KX5YRRATE15M-26DEC011130-30, KXWTI15M-26DEC011130-30, KXBRENT15M-26DEC011130-30, KXBTC15M-26DEC011130-30, KXZEC15M-26DEC011130-30, KXGOLD15M-26DEC011130-30, KXSILVER15M-26DEC011130-30, KXNATGAS15M-26DEC011130-30, KXCOPPER15M-26DEC011130-30, KXINX15M-26DEC011130-30, KXEURUSD15M-26DEC011130-30, KXUSDJPY15M-26DEC011130-30, KXGBPUSD15M-26DEC011130-30, KXAUDUSD15M-26DEC011130-30); pendientes restantes 266; sin liquidar aún 6."
+11063,2026-12-01T16:30:48.309Z,WARN,"ML snapshot inválido KXBRENT15M-26DEC011145-45 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11062,2026-12-01T16:30:48.195Z,WARN,"ML snapshot inválido KXWTI15M-26DEC011145-45 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11061,2026-12-01T16:30:48.110Z,WARN,"ML snapshot inválido KXSILVER15M-26DEC011145-45 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11060,2026-12-01T16:30:47.963Z,WARN,"ML snapshot inválido KXZEC15M-26DEC011145-45 (early, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11059,2026-12-01T16:30:47.801Z,WARN,"ML snapshot inválido KXHYPE15M-26DEC011145-45 (early, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11058,2026-12-01T16:30:47.728Z,WARN,"ML snapshot inválido KXNEAR15M-26DEC011145-45 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11057,2026-12-01T16:30:47.693Z,WARN,"ML snapshot inválido KXBNB15M-26DEC011145-45 (early, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11056,2026-12-01T16:30:47.519Z,WARN,"ML snapshot inválido KXXRP15M-26DEC011145-45 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11055,2026-12-01T16:30:47.493Z,WARN,"ML snapshot inválido KXDOGE15M-26DEC011145-45 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11054,2026-12-01T16:30:47.382Z,WARN,"ML snapshot inválido KXSOL15M-26DEC011145-45 (early, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11053,2026-12-01T16:30:47.060Z,WARN,"ML snapshot inválido KXETH15M-26DEC011145-45 (early, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11052,2026-12-01T16:30:40.168Z,WARN,"ML snapshot inválido KX5YRRATE15M-26DEC011145-45 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11051,2026-12-01T16:30:38.031Z,WARN,"ML snapshot inválido KXUSDCAD15M-26DEC011145-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11050,2026-12-01T16:29:04.459Z,WARN,"ML snapshot inválido KXXRP15M-26DEC011130-30 (late, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11049,2026-12-01T16:28:35.599Z,WARN,"ML snapshot inválido KXBTC15M-26DEC011130-30 (late, fuente orderbook): yes_quote_crossed_or_out_of_range;no_quote_crossed_or_out_of_range;zero_spread_while_open;mid_at_or_below_one_cent"
+11048,2026-12-01T16:28:31.095Z,WARN,"ML snapshot inválido KX5YRRATE15M-26DEC011130-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11047,2026-12-01T16:28:31.091Z,WARN,"ML snapshot inválido KX30YRRATE15M-26DEC011130-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11046,2026-12-01T16:28:31.083Z,WARN,"ML snapshot inválido KX10YRRATE15M-26DEC011130-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11045,2026-12-01T16:28:30.991Z,WARN,"ML snapshot inválido KXUSDMXN15M-26DEC011130-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11044,2026-12-01T16:28:30.889Z,WARN,"ML snapshot inválido KXAUDUSD15M-26DEC011130-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11043,2026-12-01T16:28:30.881Z,WARN,"ML snapshot inválido KXUSDCAD15M-26DEC011130-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11042,2026-12-01T16:28:30.782Z,WARN,"ML snapshot inválido KXEURUSD15M-26DEC011130-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11041,2026-12-01T16:28:30.615Z,WARN,"ML snapshot inválido KXGBPUSD15M-26DEC011130-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11040,2026-12-01T16:28:30.594Z,WARN,"ML snapshot inválido KXUSDJPY15M-26DEC011130-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11039,2026-12-01T16:28:30.581Z,WARN,"ML snapshot inválido KXINX15M-26DEC011130-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11038,2026-12-01T16:28:30.552Z,WARN,"ML snapshot inválido KXCOPPER15M-26DEC011130-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11037,2026-12-01T16:28:30.533Z,WARN,"ML snapshot inválido KXBNB15M-26DEC011130-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11036,2026-12-01T16:28:30.501Z,WARN,"ML snapshot inválido KXNATGAS15M-26DEC011130-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11035,2026-12-01T16:28:30.496Z,WARN,"ML snapshot inválido KXBRENT15M-26DEC011130-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11034,2026-12-01T16:28:30.490Z,WARN,"ML snapshot inválido KXWTI15M-26DEC011130-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11033,2026-12-01T16:28:30.431Z,WARN,"ML snapshot inválido KXSILVER15M-26DEC011130-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11032,2026-12-01T16:28:30.427Z,WARN,"ML snapshot inválido KXGOLD15M-26DEC011130-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11031,2026-12-01T16:28:30.294Z,WARN,"ML snapshot inválido KXHYPE15M-26DEC011130-30 (late, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11030,2026-12-01T16:22:00.290Z,WARN,"ML snapshot inválido KXGOLD15M-26DEC011130-30 (mid, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11029,2026-12-01T16:22:00.283Z,WARN,"ML snapshot inválido KXZEC15M-26DEC011130-30 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11028,2026-12-01T16:22:00.253Z,WARN,"ML snapshot inválido KXNEAR15M-26DEC011130-30 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11027,2026-12-01T16:22:00.200Z,WARN,"ML snapshot inválido KXDOGE15M-26DEC011130-30 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11026,2026-12-01T16:22:00.193Z,WARN,"ML snapshot inválido KXXRP15M-26DEC011130-30 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11025,2026-12-01T16:22:00.188Z,WARN,"ML snapshot inválido KXSOL15M-26DEC011130-30 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11024,2026-12-01T16:22:00.126Z,WARN,"ML snapshot inválido KXBNB15M-26DEC011130-30 (mid, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11023,2026-12-01T16:22:00.122Z,WARN,"ML snapshot inválido KXETH15M-26DEC011130-30 (mid, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11022,2026-12-01T16:16:21.142Z,INFO,"ML backfill: 5 tickers etiquetados (KXWTI15M-26DEC011115-15, KXBRENT15M-26DEC011115-15, KXNATGAS15M-26DEC011115-15, KXCOPPER15M-26DEC011115-15, KXZEC15M-26DEC011115-15); pendientes restantes 116; sin liquidar aún 30."
+11021,2026-12-01T16:15:50.160Z,WARN,"ML snapshot inválido KX30YRRATE15M-26DEC011130-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11020,2026-12-01T16:15:50.082Z,WARN,"ML snapshot inválido KXUSDMXN15M-26DEC011130-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11019,2026-12-01T16:15:49.990Z,WARN,"ML snapshot inválido KXAUDUSD15M-26DEC011130-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11018,2026-12-01T16:15:49.906Z,WARN,"ML snapshot inválido KXGBPUSD15M-26DEC011130-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11017,2026-12-01T16:15:49.827Z,WARN,"ML snapshot inválido KXUSDJPY15M-26DEC011130-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11016,2026-12-01T16:15:49.738Z,WARN,"ML snapshot inválido KXEURUSD15M-26DEC011130-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11015,2026-12-01T16:15:49.589Z,WARN,"ML snapshot inválido KXINX15M-26DEC011130-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11014,2026-12-01T16:15:49.527Z,WARN,"ML snapshot inválido KXCOPPER15M-26DEC011130-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11013,2026-12-01T16:15:49.509Z,WARN,"ML snapshot inválido KXNATGAS15M-26DEC011130-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11012,2026-12-01T16:15:49.494Z,INFO,"ML backfill: 16 tickers etiquetados (KXINX15M-26DEC011115-15, KXEURUSD15M-26DEC011115-30, KXUSDJPY15M-26DEC011115-30, KXGBPUSD15M-26DEC011115-30, KXUSDCAD15M-26DEC011115-30, KXAUDUSD15M-26DEC011115-30, KXUSDMXN15M-26DEC011115-30, KX10YRRATE15M-26DEC011115-15, KX30YRRATE15M-26DEC011115-15, KX5YRRATE15M-26DEC011115-15, KXBTC15M-26DEC011115-15, KXETH15M-26DEC011115-15, KXHYPE15M-26DEC011115-15, KXGOLD15M-26DEC011115-15, KXSILVER15M-26DEC011115-15, KXBNB15M-26DEC011115-15); pendientes restantes 198; sin liquidar aún 2."
+11011,2026-12-01T16:15:49.387Z,WARN,"ML snapshot inválido KXSILVER15M-26DEC011130-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11010,2026-12-01T16:15:49.044Z,WARN,"ML snapshot inválido KXZEC15M-26DEC011130-30 (early, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11009,2026-12-01T16:15:48.993Z,WARN,"ML snapshot inválido KXBNB15M-26DEC011130-30 (early, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11008,2026-12-01T16:15:48.893Z,WARN,"ML snapshot inválido KXHYPE15M-26DEC011130-30 (early, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11007,2026-12-01T16:15:48.785Z,WARN,"ML snapshot inválido KXNEAR15M-26DEC011130-30 (early, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11006,2026-12-01T16:15:48.734Z,WARN,"ML snapshot inválido KXSOL15M-26DEC011130-30 (early, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+11005,2026-12-01T16:15:48.485Z,WARN,"ML snapshot inválido KXDOGE15M-26DEC011130-30 (early, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11004,2026-12-01T16:15:48.411Z,WARN,"ML snapshot inválido KXXRP15M-26DEC011130-30 (early, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11003,2026-12-01T16:15:48.222Z,WARN,"ML snapshot inválido KXETH15M-26DEC011130-30 (early, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+11002,2026-12-01T16:15:45.504Z,WARN,"ML snapshot inválido KXBRENT15M-26DEC011130-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11001,2026-12-01T16:15:45.432Z,WARN,"ML snapshot inválido KXWTI15M-26DEC011130-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+11000,2026-12-01T16:15:40.998Z,WARN,"ML snapshot inválido KX5YRRATE15M-26DEC011130-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10999,2026-12-01T16:15:38.872Z,WARN,"ML snapshot inválido KXUSDCAD15M-26DEC011130-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10998,2026-12-01T16:15:32.249Z,WARN,"ML snapshot inválido KX10YRRATE15M-26DEC011130-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10997,2026-12-01T16:13:41.432Z,WARN,"ML snapshot inválido KXSOL15M-26DEC011115-15 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10996,2026-12-01T16:13:31.398Z,WARN,"ML snapshot inválido KX5YRRATE15M-26DEC011115-15 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10995,2026-12-01T16:13:31.391Z,WARN,"ML snapshot inválido KX10YRRATE15M-26DEC011115-15 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10994,2026-12-01T16:13:31.385Z,WARN,"ML snapshot inválido KXUSDMXN15M-26DEC011115-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10993,2026-12-01T16:13:31.295Z,WARN,"ML snapshot inválido KX30YRRATE15M-26DEC011115-15 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10992,2026-12-01T16:13:31.281Z,WARN,"ML snapshot inválido KXUSDJPY15M-26DEC011115-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10991,2026-12-01T16:13:31.182Z,WARN,"ML snapshot inválido KXAUDUSD15M-26DEC011115-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10990,2026-12-01T16:13:31.086Z,WARN,"ML snapshot inválido KXUSDCAD15M-26DEC011115-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10989,2026-12-01T16:13:30.989Z,WARN,"ML snapshot inválido KXGBPUSD15M-26DEC011115-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10988,2026-12-01T16:13:30.894Z,WARN,"ML snapshot inválido KXGOLD15M-26DEC011115-15 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10987,2026-12-01T16:13:30.887Z,WARN,"ML snapshot inválido KXEURUSD15M-26DEC011115-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10986,2026-12-01T16:13:30.880Z,WARN,"ML snapshot inválido KXINX15M-26DEC011115-15 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10985,2026-12-01T16:13:30.839Z,WARN,"ML snapshot inválido KXCOPPER15M-26DEC011115-15 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10984,2026-12-01T16:13:30.823Z,WARN,"ML snapshot inválido KXNATGAS15M-26DEC011115-15 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10983,2026-12-01T16:13:30.818Z,WARN,"ML snapshot inválido KXBRENT15M-26DEC011115-15 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10982,2026-12-01T16:13:30.762Z,WARN,"ML snapshot inválido KXWTI15M-26DEC011115-15 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10981,2026-12-01T16:13:30.757Z,WARN,"ML snapshot inválido KXSILVER15M-26DEC011115-15 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10980,2026-12-01T16:13:30.697Z,WARN,"ML snapshot inválido KXDOGE15M-26DEC011115-15 (late, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+10979,2026-12-01T16:13:30.695Z,WARN,"ML snapshot inválido KXZEC15M-26DEC011115-15 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10978,2026-12-01T16:13:30.636Z,WARN,"ML snapshot inválido KXHYPE15M-26DEC011115-15 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10977,2026-12-01T16:13:30.560Z,WARN,"ML snapshot inválido KXBTC15M-26DEC011115-15 (late, fuente orderbook): yes_quote_crossed_or_out_of_range;no_quote_crossed_or_out_of_range;zero_spread_while_open;mid_at_or_below_one_cent"
+10976,2026-12-01T16:07:00.282Z,WARN,"ML snapshot inválido KXGOLD15M-26DEC011115-15 (mid, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+10975,2026-12-01T16:07:00.222Z,WARN,"ML snapshot inválido KXNEAR15M-26DEC011115-15 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10974,2026-12-01T16:07:00.213Z,WARN,"ML snapshot inválido KXBNB15M-26DEC011115-15 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10973,2026-12-01T16:07:00.161Z,WARN,"ML snapshot inválido KXDOGE15M-26DEC011115-15 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10972,2026-12-01T16:07:00.159Z,WARN,"ML snapshot inválido KXXRP15M-26DEC011115-15 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10971,2026-12-01T16:07:00.151Z,WARN,"ML snapshot inválido KXETH15M-26DEC011115-15 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10969,2026-12-01T16:01:24.991Z,INFO,"ML backfill: 8 tickers etiquetados (KXXRP15M-26DEC011100-00, KXETH15M-26DEC011100-00, KXNEAR15M-26DEC011100-00, KXSOL15M-26DEC011100-00, KXGOLD15M-26DEC011100-00, KXBNB15M-26DEC011100-00, KXZEC15M-26DEC011100-00, KXUSDJPY15M-26DEC011100-30); pendientes restantes 42; sin liquidar aún 26."
+10968,2026-12-01T16:00:51.813Z,INFO,"ML backfill: 16 tickers etiquetados (KXAUDUSD15M-26DEC011100-30, KX10YRRATE15M-26DEC011100-00, KX30YRRATE15M-26DEC011100-00, KXDOGE15M-26DEC011100-00, KXSILVER15M-26DEC011100-00, KXWTI15M-26DEC011100-00, KXBRENT15M-26DEC011100-00, KXNATGAS15M-26DEC011100-00, KXCOPPER15M-26DEC011100-00, KXINX15M-26DEC011100-00, KXEURUSD15M-26DEC011100-30, KXGBPUSD15M-26DEC011100-30, KXUSDCAD15M-26DEC011100-30, KXUSDMXN15M-26DEC011100-30, KX5YRRATE15M-26DEC011100-00, KXBTC15M-26DEC011100-00); pendientes restantes 177; sin liquidar aún 0."
+10967,2026-12-01T16:00:51.315Z,WARN,"ML snapshot inválido KXCOPPER15M-26DEC011115-15 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10966,2026-12-01T16:00:51.303Z,WARN,"ML snapshot inválido KXNATGAS15M-26DEC011115-15 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10965,2026-12-01T16:00:51.272Z,WARN,"ML snapshot inválido KXBRENT15M-26DEC011115-15 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10964,2026-12-01T16:00:51.247Z,WARN,"ML snapshot inválido KXWTI15M-26DEC011115-15 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10963,2026-12-01T16:00:51.162Z,WARN,"ML snapshot inválido KXBNB15M-26DEC011115-15 (early, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+10962,2026-12-01T16:00:51.153Z,WARN,"ML snapshot inválido KXSILVER15M-26DEC011115-15 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10961,2026-12-01T16:00:51.102Z,WARN,"ML snapshot inválido KXSOL15M-26DEC011115-15 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10960,2026-12-01T16:00:50.993Z,WARN,"ML snapshot inválido KXZEC15M-26DEC011115-15 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10959,2026-12-01T16:00:50.919Z,WARN,"ML snapshot inválido KXHYPE15M-26DEC011115-15 (early, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+10958,2026-12-01T16:00:50.775Z,WARN,"ML snapshot inválido KXNEAR15M-26DEC011115-15 (early, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+10957,2026-12-01T16:00:50.686Z,WARN,"ML snapshot inválido KXXRP15M-26DEC011115-15 (early, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+10956,2026-12-01T16:00:50.681Z,WARN,"ML snapshot inválido KXETH15M-26DEC011115-15 (early, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+10955,2026-12-01T16:00:50.672Z,WARN,"ML snapshot inválido KXDOGE15M-26DEC011115-15 (early, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+10954,2026-12-01T16:00:48.082Z,WARN,"ML snapshot inválido KX5YRRATE15M-26DEC011115-15 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10953,2026-12-01T16:00:47.790Z,WARN,"ML snapshot inválido KX30YRRATE15M-26DEC011115-15 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10952,2026-12-01T16:00:47.720Z,WARN,"ML snapshot inválido KX10YRRATE15M-26DEC011115-15 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10951,2026-12-01T16:00:47.663Z,WARN,"ML snapshot inválido KXUSDMXN15M-26DEC011115-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10950,2026-12-01T16:00:47.523Z,WARN,"ML snapshot inválido KXAUDUSD15M-26DEC011115-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10949,2026-12-01T16:00:47.440Z,WARN,"ML snapshot inválido KXUSDCAD15M-26DEC011115-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10948,2026-12-01T16:00:47.347Z,WARN,"ML snapshot inválido KXGBPUSD15M-26DEC011115-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10947,2026-12-01T16:00:47.221Z,WARN,"ML snapshot inválido KXUSDJPY15M-26DEC011115-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10946,2026-12-01T16:00:47.174Z,WARN,"ML snapshot inválido KXEURUSD15M-26DEC011115-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10945,2026-12-01T16:00:42.795Z,WARN,"ML snapshot inválido KXINX15M-26DEC011115-15 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10943,2026-12-01T15:59:03.302Z,WARN,"ML snapshot inválido KXETH15M-26DEC011100-00 (late, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+10942,2026-12-01T15:58:31.551Z,WARN,"ML snapshot inválido KX5YRRATE15M-26DEC011100-00 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10941,2026-12-01T15:58:31.498Z,WARN,"ML snapshot inválido KXUSDMXN15M-26DEC011100-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10940,2026-12-01T15:58:31.472Z,WARN,"ML snapshot inválido KXUSDCAD15M-26DEC011100-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10939,2026-12-01T15:58:31.418Z,WARN,"ML snapshot inválido KXGBPUSD15M-26DEC011100-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10938,2026-12-01T15:58:31.414Z,WARN,"ML snapshot inválido KXUSDJPY15M-26DEC011100-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10937,2026-12-01T15:58:31.410Z,WARN,"ML snapshot inválido KXEURUSD15M-26DEC011100-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10936,2026-12-01T15:58:31.405Z,WARN,"ML snapshot inválido KXINX15M-26DEC011100-00 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10935,2026-12-01T15:58:31.357Z,WARN,"ML snapshot inválido KXCOPPER15M-26DEC011100-00 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10934,2026-12-01T15:58:31.353Z,WARN,"ML snapshot inválido KXNATGAS15M-26DEC011100-00 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10933,2026-12-01T15:58:31.284Z,WARN,"ML snapshot inválido KXGOLD15M-26DEC011100-00 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10930,2026-12-01T15:52:00.988Z,WARN,"ML snapshot inválido KX30YRRATE15M-26DEC011100-00 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10929,2026-12-01T15:52:00.967Z,WARN,"ML snapshot inválido KX10YRRATE15M-26DEC011100-00 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10928,2026-12-01T15:52:00.928Z,WARN,"ML snapshot inválido KXAUDUSD15M-26DEC011100-30 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10927,2026-12-01T15:52:00.807Z,WARN,"ML snapshot inválido KXBRENT15M-26DEC011100-00 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10926,2026-12-01T15:52:00.804Z,WARN,"ML snapshot inválido KXWTI15M-26DEC011100-00 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10925,2026-12-01T15:52:00.789Z,WARN,"ML snapshot inválido KXSILVER15M-26DEC011100-00 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10924,2026-12-01T15:52:00.785Z,WARN,"ML snapshot inválido KXGOLD15M-26DEC011100-00 (mid, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+10923,2026-12-01T15:52:00.748Z,WARN,"ML snapshot inválido KXNEAR15M-26DEC011100-00 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10922,2026-12-01T15:52:00.745Z,WARN,"ML snapshot inválido KXZEC15M-26DEC011100-00 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10921,2026-12-01T15:52:00.729Z,WARN,"ML snapshot inválido KXHYPE15M-26DEC011100-00 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10920,2026-12-01T15:52:00.724Z,WARN,"ML snapshot inválido KXBNB15M-26DEC011100-00 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10919,2026-12-01T15:52:00.671Z,WARN,"ML snapshot inválido KXSOL15M-26DEC011100-00 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10918,2026-12-01T15:52:00.668Z,WARN,"ML snapshot inválido KXDOGE15M-26DEC011100-00 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10917,2026-12-01T15:52:00.662Z,WARN,"ML snapshot inválido KXETH15M-26DEC011100-00 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10915,2026-12-01T15:45:51.140Z,INFO,"ML backfill: 7 tickers etiquetados (KXSILVER15M-26DEC011045-45, KXGOLD15M-26DEC011045-45, KXWTI15M-26DEC011045-45, KXBRENT15M-26DEC011045-45, KXZEC15M-26DEC011045-45, KXNATGAS15M-26DEC011045-45, KXBTC15M-26DEC011045-45); pendientes restantes 62; sin liquidar aún 19."
+10914,2026-12-01T15:45:46.958Z,WARN,"ML snapshot inválido KX5YRRATE15M-26DEC011100-00 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10913,2026-12-01T15:45:46.500Z,WARN,"ML snapshot inválido KXGBPUSD15M-26DEC011100-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10912,2026-12-01T15:45:46.357Z,WARN,"ML snapshot inválido KXEURUSD15M-26DEC011100-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10911,2026-12-01T15:45:46.264Z,WARN,"ML snapshot inválido KXUSDJPY15M-26DEC011100-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10910,2026-12-01T15:45:46.141Z,WARN,"ML snapshot inválido KXINX15M-26DEC011100-00 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10909,2026-12-01T15:45:46.103Z,WARN,"ML snapshot inválido KXCOPPER15M-26DEC011100-00 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10907,2026-12-01T15:45:39.387Z,WARN,"ML snapshot inválido KXUSDCAD15M-26DEC011100-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10906,2026-12-01T15:45:39.379Z,WARN,"ML snapshot inválido KXNATGAS15M-26DEC011100-00 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10905,2026-12-01T15:45:37.047Z,WARN,"ML snapshot inválido KXUSDMXN15M-26DEC011100-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10904,2026-12-01T15:44:51.685Z,WARN,"ML snapshot inválido KXBTC15M-26DEC011045-45 (late, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+10902,2026-12-01T15:43:49.601Z,WARN,"ML snapshot inválido KXBNB15M-26DEC011045-45 (late, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+10901,2026-12-01T15:43:37.662Z,WARN,"ML snapshot inválido KXUSDJPY15M-26DEC011045-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10900,2026-12-01T15:43:37.596Z,WARN,"ML snapshot inválido KXUSDCAD15M-26DEC011045-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10899,2026-12-01T15:43:37.512Z,WARN,"ML snapshot inválido KXINX15M-26DEC011045-45 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10898,2026-12-01T15:43:37.488Z,WARN,"ML snapshot inválido KXSILVER15M-26DEC011045-45 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10897,2026-12-01T15:43:37.485Z,WARN,"ML snapshot inválido KXCOPPER15M-26DEC011045-45 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10896,2026-12-01T15:43:37.455Z,WARN,"ML snapshot inválido KXNATGAS15M-26DEC011045-45 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10895,2026-12-01T15:43:37.450Z,WARN,"ML snapshot inválido KXBRENT15M-26DEC011045-45 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10894,2026-12-01T15:43:37.410Z,WARN,"ML snapshot inválido KXWTI15M-26DEC011045-45 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10893,2026-12-01T15:43:37.394Z,WARN,"ML snapshot inválido KXHYPE15M-26DEC011045-45 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10892,2026-12-01T15:43:37.387Z,WARN,"ML snapshot inválido KXGOLD15M-26DEC011045-45 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10891,2026-12-01T15:43:37.349Z,WARN,"ML snapshot inválido KXZEC15M-26DEC011045-45 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10890,2026-12-01T15:43:37.343Z,WARN,"ML snapshot inválido KXNEAR15M-26DEC011045-45 (late, fuente orderbook): yes_quote_missing;yes_ask_missing;no_quote_missing;no_bid_missing"
+10889,2026-12-01T15:43:37.294Z,WARN,"ML snapshot inválido KXETH15M-26DEC011045-45 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10888,2026-12-01T15:43:37.288Z,WARN,"ML snapshot inválido KXXRP15M-26DEC011045-45 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10887,2026-12-01T15:43:37.282Z,WARN,"ML snapshot inválido KXDOGE15M-26DEC011045-45 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10885,2026-12-01T15:43:30.074Z,WARN,"ML snapshot inválido KX5YRRATE15M-26DEC011045-45 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10884,2026-12-01T15:43:30.059Z,WARN,"ML snapshot inválido KX30YRRATE15M-26DEC011045-45 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10883,2026-12-01T15:43:30.048Z,WARN,"ML snapshot inválido KX10YRRATE15M-26DEC011045-45 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10882,2026-12-01T15:43:30.045Z,WARN,"ML snapshot inválido KXEURUSD15M-26DEC011045-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10881,2026-12-01T15:43:30.015Z,WARN,"ML snapshot inválido KXUSDMXN15M-26DEC011045-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10880,2026-12-01T15:43:30.002Z,WARN,"ML snapshot inválido KXAUDUSD15M-26DEC011045-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10870,2026-12-01T15:30:50.916Z,INFO,"ML backfill: 16 tickers etiquetados (KXAUDUSD15M-26DEC011030-30, KXXRP15M-26DEC011030-30, KXDOGE15M-26DEC011030-30, KXSOL15M-26DEC011030-30, KXNEAR15M-26DEC011030-30, KXHYPE15M-26DEC011030-30, KXBNB15M-26DEC011030-30, KXZEC15M-26DEC011030-30, KXGOLD15M-26DEC011030-30, KXSILVER15M-26DEC011030-30, KXWTI15M-26DEC011030-30, KXBRENT15M-26DEC011030-30, KXNATGAS15M-26DEC011030-30, KXCOPPER15M-26DEC011030-30, KXINX15M-26DEC011030-30, KXEURUSD15M-26DEC011030-30); pendientes restantes 179; sin liquidar aún 0."
+10869,2026-12-01T15:30:46.971Z,WARN,"ML snapshot inválido KXBRENT15M-26DEC011045-45 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10868,2026-12-01T15:30:46.906Z,WARN,"ML snapshot inválido KXSILVER15M-26DEC011045-45 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10867,2026-12-01T15:30:46.899Z,WARN,"ML snapshot inválido KXWTI15M-26DEC011045-45 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10866,2026-12-01T15:30:40.144Z,WARN,"ML snapshot inválido KX10YRRATE15M-26DEC011045-45 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10865,2026-12-01T15:30:35.809Z,WARN,"ML snapshot inválido KXUSDMXN15M-26DEC011045-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10864,2026-12-01T15:30:35.616Z,WARN,"ML snapshot inválido KXCOPPER15M-26DEC011045-45 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10863,2026-12-01T15:30:35.605Z,WARN,"ML snapshot inválido KXNATGAS15M-26DEC011045-45 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10860,2026-12-01T15:28:31.441Z,WARN,"ML snapshot inválido KX5YRRATE15M-26DEC011030-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10859,2026-12-01T15:28:31.397Z,WARN,"ML snapshot inválido KX30YRRATE15M-26DEC011030-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10858,2026-12-01T15:28:31.394Z,WARN,"ML snapshot inválido KXGBPUSD15M-26DEC011030-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10857,2026-12-01T15:28:31.392Z,WARN,"ML snapshot inválido KX10YRRATE15M-26DEC011030-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10856,2026-12-01T15:28:31.382Z,WARN,"ML snapshot inválido KXUSDMXN15M-26DEC011030-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10855,2026-12-01T15:28:31.332Z,WARN,"ML snapshot inválido KXUSDCAD15M-26DEC011030-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10854,2026-12-01T15:28:31.321Z,WARN,"ML snapshot inválido KXUSDJPY15M-26DEC011030-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10853,2026-12-01T15:28:31.281Z,WARN,"ML snapshot inválido KXEURUSD15M-26DEC011030-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10852,2026-12-01T15:28:31.275Z,WARN,"ML snapshot inválido KXINX15M-26DEC011030-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10851,2026-12-01T15:28:31.271Z,WARN,"ML snapshot inválido KXCOPPER15M-26DEC011030-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10850,2026-12-01T15:28:31.262Z,WARN,"ML snapshot inválido KXNATGAS15M-26DEC011030-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10849,2026-12-01T15:28:31.222Z,WARN,"ML snapshot inválido KXBRENT15M-26DEC011030-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10848,2026-12-01T15:28:31.216Z,WARN,"ML snapshot inválido KXWTI15M-26DEC011030-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10847,2026-12-01T15:28:31.211Z,WARN,"ML snapshot inválido KXSILVER15M-26DEC011030-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10846,2026-12-01T15:28:31.201Z,WARN,"ML snapshot inválido KXGOLD15M-26DEC011030-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10845,2026-12-01T15:28:31.156Z,WARN,"ML snapshot inválido KXZEC15M-26DEC011030-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10844,2026-12-01T15:28:31.153Z,WARN,"ML snapshot inválido KXNEAR15M-26DEC011030-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10843,2026-12-01T15:28:31.147Z,WARN,"ML snapshot inválido KXHYPE15M-26DEC011030-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10842,2026-12-01T15:28:31.141Z,WARN,"ML snapshot inválido KXBNB15M-26DEC011030-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10841,2026-12-01T15:28:31.093Z,WARN,"ML snapshot inválido KXXRP15M-26DEC011030-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10840,2026-12-01T15:28:31.090Z,WARN,"ML snapshot inválido KXSOL15M-26DEC011030-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10839,2026-12-01T15:28:31.085Z,WARN,"ML snapshot inválido KXDOGE15M-26DEC011030-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10838,2026-12-01T15:28:31.079Z,WARN,"ML snapshot inválido KXETH15M-26DEC011030-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10832,2026-12-01T15:22:00.064Z,WARN,"ML snapshot inválido KXAUDUSD15M-26DEC011030-30 (mid, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10830,2026-12-01T15:16:23.387Z,INFO,"ML backfill: 3 tickers etiquetados (KX10YRRATE15M-26DEC011015-15, KX30YRRATE15M-26DEC011015-15, KX5YRRATE15M-26DEC011015-15); pendientes restantes 133; sin liquidar aún 31."
+10829,2026-12-01T15:15:50.318Z,INFO,"ML backfill: 16 tickers etiquetados (KXBTC15M-26DEC011015-15, KXGOLD15M-26DEC011015-15, KXBNB15M-26DEC011015-15, KXINX15M-26DEC011015-15, KXHYPE15M-26DEC011015-15, KXSILVER15M-26DEC011015-15, KXWTI15M-26DEC011015-15, KXBRENT15M-26DEC011015-15, KXNATGAS15M-26DEC011015-15, KXCOPPER15M-26DEC011015-15, KXEURUSD15M-26DEC011015-30, KXUSDJPY15M-26DEC011015-30, KXGBPUSD15M-26DEC011015-30, KXUSDCAD15M-26DEC011015-30, KXAUDUSD15M-26DEC011015-30, KXUSDMXN15M-26DEC011015-30); pendientes restantes 185; sin liquidar aún 6."
+10828,2026-12-01T15:15:49.127Z,WARN,"ML snapshot inválido KXETH15M-26DEC011030-30 (early, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+10827,2026-12-01T15:15:46.664Z,WARN,"ML snapshot inválido KX30YRRATE15M-26DEC011030-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10826,2026-12-01T15:15:46.654Z,WARN,"ML snapshot inválido KXUSDCAD15M-26DEC011030-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10825,2026-12-01T15:15:46.431Z,WARN,"ML snapshot inválido KXGBPUSD15M-26DEC011030-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10824,2026-12-01T15:15:46.235Z,WARN,"ML snapshot inválido KXINX15M-26DEC011030-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10823,2026-12-01T15:15:46.210Z,WARN,"ML snapshot inválido KXNATGAS15M-26DEC011030-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10822,2026-12-01T15:15:41.815Z,WARN,"ML snapshot inválido KX10YRRATE15M-26DEC011030-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10821,2026-12-01T15:15:41.720Z,WARN,"ML snapshot inválido KXUSDJPY15M-26DEC011030-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10820,2026-12-01T15:15:41.614Z,WARN,"ML snapshot inválido KXEURUSD15M-26DEC011030-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10819,2026-12-01T15:15:39.191Z,WARN,"ML snapshot inválido KX5YRRATE15M-26DEC011030-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10818,2026-12-01T15:15:32.421Z,WARN,"ML snapshot inválido KXUSDMXN15M-26DEC011030-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10817,2026-12-01T15:15:32.142Z,WARN,"ML snapshot inválido KXCOPPER15M-26DEC011030-30 (early, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10806,2026-12-01T15:14:44.148Z,WARN,"ML snapshot inválido KXETH15M-26DEC011015-15 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10805,2026-12-01T15:14:15.827Z,WARN,"ML snapshot inválido KXAUDUSD15M-26DEC011015-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10803,2026-12-01T15:13:35.861Z,WARN,"ML snapshot inválido KXZEC15M-26DEC011015-15 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10802,2026-12-01T15:13:35.799Z,WARN,"ML snapshot inválido KXNEAR15M-26DEC011015-15 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10801,2026-12-01T15:13:30.526Z,WARN,"ML snapshot inválido KX5YRRATE15M-26DEC011015-15 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10800,2026-12-01T15:13:30.524Z,WARN,"ML snapshot inválido KX30YRRATE15M-26DEC011015-15 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10799,2026-12-01T15:13:30.520Z,WARN,"ML snapshot inválido KX10YRRATE15M-26DEC011015-15 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10798,2026-12-01T15:13:30.472Z,WARN,"ML snapshot inválido KXUSDMXN15M-26DEC011015-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10797,2026-12-01T15:13:30.464Z,WARN,"ML snapshot inválido KXUSDCAD15M-26DEC011015-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10796,2026-12-01T15:13:30.458Z,WARN,"ML snapshot inválido KXGBPUSD15M-26DEC011015-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10795,2026-12-01T15:13:30.411Z,WARN,"ML snapshot inválido KXINX15M-26DEC011015-15 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10794,2026-12-01T15:13:30.407Z,WARN,"ML snapshot inválido KXUSDJPY15M-26DEC011015-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10793,2026-12-01T15:13:30.403Z,WARN,"ML snapshot inválido KXEURUSD15M-26DEC011015-30 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10792,2026-12-01T15:13:30.398Z,WARN,"ML snapshot inválido KXWTI15M-26DEC011015-15 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10791,2026-12-01T15:13:30.347Z,WARN,"ML snapshot inválido KXCOPPER15M-26DEC011015-15 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10790,2026-12-01T15:13:30.337Z,WARN,"ML snapshot inválido KXNATGAS15M-26DEC011015-15 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10789,2026-12-01T15:13:30.333Z,WARN,"ML snapshot inválido KXBRENT15M-26DEC011015-15 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10788,2026-12-01T15:13:30.286Z,WARN,"ML snapshot inválido KXSILVER15M-26DEC011015-15 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"
+10787,2026-12-01T15:13:30.276Z,WARN,"ML snapshot inválido KXGOLD15M-26DEC011015-15 (late, fuente empty): yes_quote_missing;yes_bid_missing;yes_ask_missing;no_quote_missing;no_bid_missing;no_ask_missing"

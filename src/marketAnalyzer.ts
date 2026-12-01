@@ -1077,6 +1077,8 @@ export async function analyzeMarket(params: {
   allow_stage1_decision_without_ai?: boolean;
   ml_model?: LocalMlModelArtifact | null;
   ml_enabled?: boolean;
+  candles_override?: Candle[] | null;
+  spot_override?: number | null;
 }) {
   const {
     series_ticker,
@@ -1097,13 +1099,19 @@ export async function analyzeMarket(params: {
     allow_stage1_decision_without_ai = false,
     ml_model,
     ml_enabled,
+    candles_override = null,
+    spot_override = null,
   } = params;
 
   const seriesInfo = getKalshi15mSeriesInfo(series_ticker);
   const asset = seriesInfo.asset;
   const [[, candles], [compositePrice, sourcesCount]] = await Promise.all([
-    fetchCandles1m(seriesInfo.ticker, 60),
-    fetchCompositeSpotForSeries(seriesInfo.ticker),
+    candles_override && candles_override.length > 0
+      ? Promise.resolve<[string, Candle[]]>(["override", candles_override.map((c) => ({ ...c }))])
+      : fetchCandles1m(seriesInfo.ticker, 60),
+    spot_override && spot_override > 0
+      ? Promise.resolve<[number | null, number]>([spot_override, 2])
+      : fetchCompositeSpotForSeries(seriesInfo.ticker),
   ]);
 
   if (compositePrice && compositePrice > 0 && candles.length > 0) {
@@ -1819,7 +1827,7 @@ export async function analyzeMarket(params: {
         reasonsHit.push(`Vol ${volRatio.toFixed(1)}x`);
       }
 
-      let effectiveMinEdge = regime === "RANGO LATERAL" ? minEdge + 0.5 : minEdge;
+      let effectiveMinEdge = regime === "RANGO LATERAL" ? minEdge + 1.5 : minEdge;
       const minRequiredScore = 3;
       if (ctx60m.bias === bestSide) {
         proScore = Math.min(5, proScore + 1);
@@ -1833,6 +1841,11 @@ export async function analyzeMarket(params: {
       const aboveTgtPro = target_price ? price >= target_price : null;
       const yesWinPro = yes_is_above !== null && aboveTgtPro !== null ? (yes_is_above ? aboveTgtPro : !aboveTgtPro) : null;
       const onWinPro = yesWinPro !== null ? (bestSide === "yes" ? yesWinPro : !yesWinPro) : true;
+      const sidewaysKnifeBlocked =
+        regime === "RANGO LATERAL" &&
+        minutes_left < 10.0 &&
+        target_price > 0 &&
+        (!onWinPro || strikeDistAtr < 0.35);
       const lateUnderdogBlocked =
         minutes_left < 6.0 && !onWinPro && !(bestEdge >= effectiveMinEdge + 6 && Math.abs(chg3m) >= 0.12 * Math.max(0.30, atrScale));
       const proMacroCheap = (ctx60m.bias === bestSide || ctx60m.bias === "wait") && bestAsk !== null && bestAsk <= 68;
@@ -1844,6 +1857,8 @@ export async function analyzeMarket(params: {
         reason = `Spread demasiado alto (${bestSpread}¢ > ${maxSpread}¢). Evitando sobreprecio.`;
       } else if (isKnifeEdgeMidLate) {
         reason = `Filtro anti-whipsaw: spot pegado al Strike (${strikeDistPct.toFixed(3)}% = ${strikeDistAtr.toFixed(2)}x ATR con ${minutes_left.toFixed(1)}m).`;
+      } else if (sidewaysKnifeBlocked) {
+        reason = `Filtro Rango Lateral: se exige lado ganador y colchón ≥0.35× ATR sobre Strike (${strikeDistAtr.toFixed(2)}x ATR).`;
       } else if (lateUnderdogBlocked) {
         reason = `Filtro cierre (<6.0m, faltan ${minutes_left.toFixed(1)}m): evitando comprar lado perdedor ${bestSide.toUpperCase()} @ ${bestAsk}¢ contra el Strike.`;
       } else if (exhaustedTrendChase) {
@@ -1926,22 +1941,34 @@ export async function analyzeMarket(params: {
         reason = `Autómata 15m [Fase 1 · Apertura ${mLeft.toFixed(1)}m]: esperando ruptura limpia con +EV ≥+${minEdge.toFixed(0)}¢ (YES ${edgeYes >= 0 ? "+" : ""}${edgeYes.toFixed(1)}¢ / NO ${edgeNo >= 0 ? "+" : ""}${edgeNo.toFixed(1)}¢).`;
       }
     } else {
-      // Fase 2 · Desarrollo (4.0m..9.5m): continuación tendencial escalada por atrScale o reversión extrema
+      // Fase 2 · Desarrollo (4.0m..9.5m): continuación tendencial alineada (EMA+VWAP+Strike+favorito libro) o reversión extrema
       const midMomMin = 0.03 * Math.max(0.25, atrScale);
-      const revYes = (rsi <= rsiOs || bbPos <= 18) && edgeYes >= minEdge && (spreadYes <= maxSpread || spreadYes === 0);
-      const revNo = (rsi >= rsiOb || bbPos >= 82) && edgeNo >= minEdge && (spreadNo <= maxSpread || spreadNo === 0);
+      const aboveTgt2 = target_price ? price > target_price : null;
+      const yesWin2 = yes_is_above !== null && aboveTgt2 !== null ? (yes_is_above ? aboveTgt2 : !aboveTgt2) : null;
+      const validYesBook2 = yes_bid !== null && yes_ask !== null && yes_ask >= yes_bid && spreadYes <= maxSpread;
+      const validNoBook2 = no_bid !== null && no_ask !== null && no_ask >= no_bid && spreadNo <= maxSpread;
+      const revYes = (rsi <= rsiOs || bbPos <= 18) && edgeYes >= minEdge && validYesBook2;
+      const revNo = (rsi >= rsiOb || bbPos >= 82) && edgeNo >= minEdge && validNoBook2;
       const trendYes =
-        (ema5 > ema15 || price > vwap) &&
+        (yesWin2 === null || yesWin2) &&
+        ema5 > ema15 &&
+        price > vwap &&
+        yes_ask !== null &&
+        yes_ask >= 50 &&
         chg3m >= midMomMin &&
         ctx60m.bias !== "no" &&
         edgeYes >= minEdge &&
-        (spreadYes <= maxSpread || spreadYes === 0);
+        validYesBook2;
       const trendNo =
-        (ema5 < ema15 || price < vwap) &&
+        (yesWin2 === null || !yesWin2) &&
+        ema5 < ema15 &&
+        price < vwap &&
+        no_ask !== null &&
+        no_ask >= 50 &&
         chg3m <= -midMomMin &&
         ctx60m.bias !== "yes" &&
         edgeNo >= minEdge &&
-        (spreadNo <= maxSpread || spreadNo === 0);
+        validNoBook2;
 
       if (revYes && edgeYes >= edgeNo) {
         decision = "yes";
@@ -2186,6 +2213,21 @@ export async function analyzeMarket(params: {
       if (selEdgeCheck > maxBelievableEdge && chosenAsk <= maxMirageAsk && selSpreadCheck <= 8) {
         decision = "wait";
         reason = `Filtro anti-selección adversa (+${selEdgeCheck.toFixed(1)}¢ vs Ask ${chosenAsk}¢): divergencia excesiva frente al libro en vivo de Kalshi.`;
+      }
+    }
+
+    // 4. Model Consensus & Mean-Reversion OU Front-Contradiction Guard (fixes KXNEAR15M #1738 flash-wick trap):
+    if ((decision === "yes" || decision === "no") && chosenAsk !== null && probModels) {
+      const consensusCheck = evaluateModelConsensusGuard({
+        side: decision,
+        askCents: chosenAsk,
+        probModels,
+        strategy,
+        isEndgame: isEndgameHarvest,
+      });
+      if (!consensusCheck.allowed) {
+        decision = "wait";
+        reason = consensusCheck.reasonEs;
       }
     }
   }
@@ -2755,3 +2797,101 @@ export function evaluateEndgameBlockHarvest(p: EndgameHarvestParams): EndgameHar
     reason: `CIERRE SEGURO BLOQUE 15M [${secsLeft}s] -> ${winSide.toUpperCase()} @ ${winAsk}¢ -> Cobro 100¢ (+${netYieldCents.toFixed(1)}¢ netos · $0 fee salida) | Ventaja +${cushionAtr.toFixed(1)}x ATR sobre Target`,
   };
 }
+
+export interface ModelConsensusGuardInput {
+  side: "yes" | "no";
+  askCents: number;
+  probModels: {
+    gbm_classic?: number;
+    parkinson_drift?: number;
+    student_t_jumps?: number;
+    mean_reversion_ou?: number;
+    ensemble?: number;
+    model_confidence?: number;
+  };
+  strategy: string;
+  isEndgame?: boolean;
+}
+
+export interface ModelConsensusGuardResult {
+  allowed: boolean;
+  code: "ok" | "exempt" | "extreme_model_disagreement" | "ou_contradicts_underdog" | "ensemble_underdog_no_edge";
+  spreadPctPts: number;
+  reasonEs: string;
+}
+
+/**
+ * Blocks flash-wick / phantom-edge entries where the 4 core probability models violently disagree
+ * (e.g. KXNEAR15M #1738: mean_reversion_ou=99% YES vs parkinson_drift=15.4% YES -> 84pp spread)
+ * or where a single aggressive sub-model tries to buy an underdog (<50c) contradicted by OU / Ensemble.
+ */
+export function evaluateModelConsensusGuard(params: ModelConsensusGuardInput): ModelConsensusGuardResult {
+  const strat = String(params.strategy || "").toLowerCase();
+  if (
+    params.isEndgame ||
+    strat === "manual" ||
+    strat === "copilot_manual" ||
+    strat === "endgame_safe" ||
+    strat === "chop_reversion" ||
+    strat === "auto_reversion" ||
+    strat === "weekend_overreaction"
+  ) {
+    return { allowed: true, code: "exempt", spreadPctPts: 0, reasonEs: "" };
+  }
+
+  const pm = params.probModels;
+  const core = [
+    Number(pm.gbm_classic ?? 0.5),
+    Number(pm.parkinson_drift ?? 0.5),
+    Number(pm.student_t_jumps ?? 0.5),
+    Number(pm.mean_reversion_ou ?? 0.5),
+  ].filter((v) => Number.isFinite(v));
+  const minP = core.length ? Math.min(...core) : 0.5;
+  const maxP = core.length ? Math.max(...core) : 0.5;
+  const spreadPctPts = Math.round((maxP - minP) * 100);
+  const conf = Number(pm.model_confidence ?? 50);
+
+  // 1. Extreme model disagreement (e.g. >= 45 percentage points spread + low model confidence < 45%)
+  if (spreadPctPts >= 45 && conf < 45) {
+    return {
+      allowed: false,
+      code: "extreme_model_disagreement",
+      spreadPctPts,
+      reasonEs: `Filtro consenso de modelos: desacuerdo extremo (${spreadPctPts} pts entre modelos, conf ${conf}%) — entrada bloqueada para evitar mecha falsa.`,
+    };
+  }
+
+  // 2. Direct Mean-Reversion OU front-contradiction on an underdog/coin-flip entry (<= 52c)
+  const ouYes = Number(pm.mean_reversion_ou ?? 0.5);
+  if (params.side === "no" && params.askCents <= 52 && ouYes >= 0.78) {
+    return {
+      allowed: false,
+      code: "ou_contradicts_underdog",
+      spreadPctPts,
+      reasonEs: `Filtro consenso OU: mean_reversion_ou marca ${(ouYes * 100).toFixed(0)}% YES (alto riesgo de rebote) frente a compra NO @ ${params.askCents}¢.`,
+    };
+  }
+  if (params.side === "yes" && params.askCents <= 52 && ouYes <= 0.22) {
+    return {
+      allowed: false,
+      code: "ou_contradicts_underdog",
+      spreadPctPts,
+      reasonEs: `Filtro consenso OU: mean_reversion_ou marca ${((1 - ouYes) * 100).toFixed(0)}% NO (alto riesgo de caída) frente a compra YES @ ${params.askCents}¢.`,
+    };
+  }
+
+  // 3. Ensemble floor sanity for underdog buys (< 50c): prevent a single sub-model from fabricating +20c fake edge
+  const ensYes = Number(pm.ensemble ?? 0.5);
+  const ensSideCents = (params.side === "yes" ? ensYes : 1 - ensYes) * 100;
+  if (params.askCents < 50 && ensSideCents - params.askCents < 4.0) {
+    return {
+      allowed: false,
+      code: "ensemble_underdog_no_edge",
+      spreadPctPts,
+      reasonEs: `Filtro consenso Ensemble: compra underdog ${params.side.toUpperCase()} @ ${params.askCents}¢ sin respaldo del Ensemble (${ensSideCents.toFixed(1)}¢).`,
+    };
+  }
+
+  return { allowed: true, code: "ok", spreadPctPts, reasonEs: "" };
+}
+
