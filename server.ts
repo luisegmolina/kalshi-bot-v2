@@ -20,6 +20,7 @@ import {
   flushDbToDisk,
   getAdminCredentials,
   getAllTradesForCsv,
+  getAllTradesSnapshot,
   getAnalyticsSummary,
   getAuditLogs,
   getConfig,
@@ -93,6 +94,12 @@ import {
   geminiConfidenceLabel,
   getGeminiAdvisorState,
 } from "./src/geminiCalibration.js";
+import {
+  computeTradeExcursionMetrics,
+  evaluateRoundPhaseTimeline,
+  simulateWhatIfOnTrades,
+} from "./src/whatIfSimulator.js";
+import { buildShadowStrategyComparison } from "./src/shadowComparator.js";
 import {
   recordProfileSwitch,
   trailingStatsFromRow,
@@ -207,7 +214,7 @@ import { extractTradePnlUsd, isClosedTradeSide } from "./src/analytics.js";
 let assetVerCache: { sig: string; v: string } | null = null;
 function getAssetVersion(): string {
   try {
-    const files = ["app-core.js", "app-live.js", "styles.css"].map((f) => fs.statSync(path.join(process.cwd(), "public", f)));
+    const files = ["app-core.js", "app-live.js", "app-pro.js", "styles.css"].map((f) => fs.statSync(path.join(process.cwd(), "public", f)));
     const sig = files.map((st) => `${st.size}:${Math.floor(st.mtimeMs)}`).join("|");
     if (assetVerCache && assetVerCache.sig === sig) return assetVerCache.v;
     const v = crypto.createHash("sha1").update(sig).digest("hex").slice(0, 8);
@@ -452,9 +459,15 @@ app.get("/styles.css", (_req, res) => {
   res.sendFile(cssPath);
 });
 
-app.get(["/app-core.js", "/app-live.js", "/app-profile-ranking.js"], (req, res) => {
+app.get(["/app-core.js", "/app-live.js", "/app-profile-ranking.js", "/app-pro.js"], (req, res) => {
   const jsFile =
-    req.path === "/app-core.js" ? "app-core.js" : req.path === "/app-profile-ranking.js" ? "app-profile-ranking.js" : "app-live.js";
+    req.path === "/app-core.js"
+      ? "app-core.js"
+      : req.path === "/app-profile-ranking.js"
+        ? "app-profile-ranking.js"
+        : req.path === "/app-pro.js"
+          ? "app-pro.js"
+          : "app-live.js";
   const jsPath = path.join(process.cwd(), "public", jsFile);
   if (!fs.existsSync(jsPath)) {
     res.status(404).type("application/javascript").send(`/* ${jsFile} not found */`);
@@ -3779,6 +3792,10 @@ app.get("/api/live", async (req, res) => {
       hard_max_order_usd: HARD_MAX_ORDER_USD,
       hard_max_contracts: HARD_MAX_CONTRACTS_PER_ORDER,
     },
+    round_phase_timeline: evaluateRoundPhaseTimeline(
+      b.lastAnalysis?.minutes_left,
+      Number(cfg.midround_min_minutes ?? 5.5)
+    ),
   });
 });
 
@@ -4485,6 +4502,74 @@ app.post("/api/positions/close-all", async (req, res) => {
   res.status(summary.ok || summary.closed > 0 ? 200 : 400).json(summary);
 });
 
+app.post("/api/bot/emergency-panic", async (req, res) => {
+  const user = getCurrentUser(req);
+  const cfg = getConfig(user.id);
+  const b = botManager.getBot(user.id);
+
+  // Step 1: Always halt new entries immediately (even before network I/O)
+  b.closeOnly = true;
+  b.autoCloseOnlyDay = "";
+  b.autoCloseOnlySource = "";
+  b.pauseReason = "Pánico de emergencia activado: solo cerrar (sin nuevas entradas).";
+
+  let canceled = 0;
+  let closed = 0;
+  let failed = 0;
+  let totalPnlUsd = 0;
+  const warnings: string[] = [];
+
+  if (hasApiKeys(cfg)) {
+    try {
+      const client = b.getClient(cfg);
+      canceled = await client.cancelAllOrders();
+      for (const [tk, p] of Object.entries(b.openPositions)) {
+        if (p.tp_order_id) {
+          delete p.tp_order_id;
+          delete p.tp_price;
+          savePosition(cfg.mode, tk, p.side, p.entry_cents, p.contracts, {
+            user_id: user.id,
+            trail_armed: Boolean(p.trail_armed),
+            be_armed: Boolean(p.be_armed),
+            is_external: Boolean(p.external),
+          });
+        }
+      }
+    } catch (e: any) {
+      warnings.push(`Cancelación de órdenes: ${e?.message || String(e)}`);
+    }
+
+    try {
+      const summary = await b.flattenAllPositions();
+      closed = summary.closed;
+      failed = summary.failed;
+      totalPnlUsd = summary.total_pnl_usd;
+      if (Array.isArray(summary.errors) && summary.errors.length) {
+        warnings.push(...summary.errors);
+      }
+    } catch (e: any) {
+      warnings.push(`Aplanado de posiciones: ${e?.message || String(e)}`);
+    }
+  }
+
+  COPILOT_CACHE.delete(user.id);
+  b.lastIdleSync = 0;
+  const details = `Canceladas=${canceled}, Cerradas=${closed}, Fallidas=${failed}, PnL=${totalPnlUsd >= 0 ? "+" : ""}${totalPnlUsd.toFixed(2)} USD, Modo=CLOSE_ONLY`;
+  recordAudit(user.id, user.email, "EMERGENCY_PANIC_FLATTEN", "", details, clientIp(req));
+  logEvent("WARN", `🚨 PÁNICO EJECUTADO: ${details}`, user.id);
+
+  res.json({
+    ok: true,
+    canceled,
+    closed,
+    failed,
+    total_pnl_usd: totalPnlUsd,
+    close_only: true,
+    warnings,
+    message_es: `Pánico ejecutado: ${canceled} orden(es) cancelada(s), ${closed} posición(es) cerrada(s) y bot en modo Solo Cerrar.`,
+  });
+});
+
 app.post("/api/position/update-tp", async (req, res) => {
   const user = getCurrentUser(req);
   if (!hasApiKeys(getConfig(user.id))) {
@@ -4861,6 +4946,17 @@ app.get("/api/trades/:id/postmortem", async (req, res) => {
     } catch {}
   }
 
+  const lastExitLeg = exitLegs.length > 0 ? exitLegs[exitLegs.length - 1] : null;
+  const exitMs = lastExitLeg ? Date.parse(lastExitLeg.created_at || "") : null;
+  const excursion = computeTradeExcursionMetrics({
+    candles: replayCandles,
+    entrySide,
+    entryTsMs: entryMs,
+    exitTsMs: exitMs !== null && Number.isFinite(exitMs) ? exitMs : null,
+    realizedPnlUsd: totalExitPnl,
+    holdToWinNetUsd,
+  });
+
   res.json({
     ok: true,
     ticker,
@@ -4880,6 +4976,7 @@ app.get("/api/trades/:id/postmortem", async (req, res) => {
     model_probs: entryLeg.model_probs || null,
     predicted_prob_yes: entryLeg.predicted_prob_yes ?? null,
     candles_1m: replayCandles,
+    excursion,
   });
 });
 
@@ -4940,12 +5037,36 @@ app.get("/api/analytics", async (req, res) => {
     } catch {}
   }
   const summary = getAnalyticsSummary(cfg.mode, user.id);
+  const allModeTrades = getAllTradesSnapshot(cfg.mode, user.id);
+  const shadowComparison = buildShadowStrategyComparison(
+    allModeTrades,
+    cfg.mode,
+    user.id,
+    cfg.strategy_mode
+  );
   res.json({
     ...summary,
+    shadow_comparison: shadowComparison,
     mode: cfg.mode,
     blocked_hours_by_series: cfg.blocked_hours_by_series || {},
     trades: getRecentTrades(60, user.id, cfg.mode),
   });
+});
+
+app.post("/api/analytics/what-if", (req, res) => {
+  const user = getCurrentUser(req);
+  const cfg = getConfig(user.id);
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  const allModeTrades = getAllTradesSnapshot(cfg.mode, user.id);
+  const sim = simulateWhatIfOnTrades(allModeTrades, cfg.mode, user.id, {
+    origin_filter: body.origin_filter,
+    series_filter: body.series_filter,
+    exclude_losing_series: Boolean(body.exclude_losing_series),
+    exclude_losing_hours: Boolean(body.exclude_losing_hours),
+    sim_sl_cap_cents: Number(body.sim_sl_cap_cents || 0),
+    sim_maker_fees: Boolean(body.sim_maker_fees),
+  });
+  res.json({ ok: true, ...sim });
 });
 
 app.post("/api/trades/sync", async (req, res) => {

@@ -197,6 +197,17 @@ export function resolveEffectiveDailyRiskLocks(
   };
 }
 
+export interface BankrollMilestoneTier {
+  level: number;
+  label: string;
+  bankroll_usd: number;
+  order_size_usd: number;
+  daily_stop_usd: number;
+  daily_target_usd: number;
+  reached: boolean;
+  is_current: boolean;
+}
+
 export interface Compound400PlannerSnapshot {
   is_admin: boolean;
   has_explicit_profit_goal: boolean;
@@ -216,6 +227,11 @@ export interface Compound400PlannerSnapshot {
   with_2000_deposit_days_to_400: number;
   locks: EffectiveDailyRiskLocks;
   headline_es: string;
+  current_tier_label: string;
+  next_milestone_usd: number | null;
+  next_milestone_gap_usd: number;
+  recommended_order_usd: number;
+  bankroll_ladder: BankrollMilestoneTier[];
 }
 
 /**
@@ -303,6 +319,42 @@ export function computeCompound400Planner(params: {
       ? `🏆 Banca lista para meta +$${finalDailyGoal.toFixed(0)}/día ($${bal.toFixed(0)}/$${targetBankroll}): hoy ${pnlSign}$${todayPnl.toFixed(2)}.`
       : `📈 Meta Hoy: +$${todayTarget.toFixed(2)} (${pnlSign}$${todayPnl.toFixed(2)} · ${todayProg}%) | Rumbo a +$${finalDailyGoal.toFixed(0)}/día ($${targetBankroll}): ~${estDays} sesiones${admin2kNote}.`;
 
+  // Progressive Bankroll Ladder ($250 -> $500 -> $1,000 -> $2,500 -> $5,500)
+  const ladderAnchors: Array<{ level: number; label: string; bankroll_usd: number }> = [
+    { level: 1, label: "N1 Base", bankroll_usd: 250 },
+    { level: 2, label: "N2 Impulso", bankroll_usd: 500 },
+    { level: 3, label: "N3 Tracción", bankroll_usd: 1000 },
+    { level: 4, label: "N4 Escala", bankroll_usd: 2500 },
+    { level: 5, label: "N5 Élite", bankroll_usd: Math.max(5500, targetBankroll) },
+  ];
+
+  let currentIdx = 0;
+  for (let i = 0; i < ladderAnchors.length; i++) {
+    if (bal >= ladderAnchors[i].bankroll_usd) {
+      currentIdx = i;
+    }
+  }
+  const bankrollLadder: BankrollMilestoneTier[] = ladderAnchors.map((a, idx) => ({
+    level: a.level,
+    label: a.label,
+    bankroll_usd: a.bankroll_usd,
+    order_size_usd: Math.max(5, Number(((a.bankroll_usd * sizePct) / 100).toFixed(0))),
+    daily_stop_usd: Math.max(12, Number((a.bankroll_usd * 0.045).toFixed(0))),
+    daily_target_usd: Math.max(15, Number(((a.bankroll_usd * dailyPct) / 100).toFixed(0))),
+    reached: bal >= a.bankroll_usd,
+    is_current: idx === currentIdx,
+  }));
+
+  const nextTier = bankrollLadder.find((t) => bal < t.bankroll_usd) || null;
+  const nextMilestoneUsd = nextTier ? nextTier.bankroll_usd : null;
+  const nextMilestoneGapUsd = nextTier ? Number(Math.max(0, nextTier.bankroll_usd - bal).toFixed(2)) : 0;
+  const currentTierLabel =
+    bal < bankrollLadder[0].bankroll_usd
+      ? "N0 Inicio"
+      : bankrollLadder[currentIdx].label;
+  const recommendedOrderUsd =
+    bal > 0 ? Math.max(2, Number(((bal * sizePct) / 100).toFixed(2))) : bankrollLadder[0].order_size_usd;
+
   return {
     is_admin: isAdmin,
     has_explicit_profit_goal: hasExplicitGoal,
@@ -322,5 +374,10 @@ export function computeCompound400Planner(params: {
     with_2000_deposit_days_to_400: plus2kDays,
     locks,
     headline_es: headlineEs,
+    current_tier_label: currentTierLabel,
+    next_milestone_usd: nextMilestoneUsd,
+    next_milestone_gap_usd: nextMilestoneGapUsd,
+    recommended_order_usd: recommendedOrderUsd,
+    bankroll_ladder: bankrollLadder,
   };
 }

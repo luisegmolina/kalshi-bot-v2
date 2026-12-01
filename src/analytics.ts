@@ -1,4 +1,5 @@
 import type { TradeRecord } from "./database.js";
+import { kalshiMakerFeeCents, kalshiTakerFeeCents } from "./marketAnalyzer.js";
 
 export interface DailyPnlPoint {
   date: string;
@@ -82,6 +83,30 @@ export interface CapitalScaleReadiness {
   verdict_es: string;
 }
 
+export interface ExecutionQualitySeriesRow {
+  series: string;
+  short_label: string;
+  fills: number;
+  maker_ratio_pct: number;
+  est_fees_usd: number;
+  maker_savings_usd: number;
+}
+
+export interface ExecutionQualitySummary {
+  total_fills: number;
+  total_entries: number;
+  total_exits: number;
+  maker_fills: number;
+  taker_fills: number;
+  settlement_exits: number;
+  maker_ratio_pct: number;
+  est_fees_paid_usd: number;
+  maker_savings_usd: number;
+  potential_extra_maker_savings_usd: number;
+  avg_entry_cents: number;
+  by_series: ExecutionQualitySeriesRow[];
+}
+
 export interface AnalyticsSummary {
   closed_trades: number;
   wins: number;
@@ -99,6 +124,7 @@ export interface AnalyticsSummary {
   calibration: EmpiricalCalibrationSummary;
   origin_attribution: OriginBucketMetrics[];
   scale_readiness: CapitalScaleReadiness;
+  execution_quality: ExecutionQualitySummary;
 }
 
 const analyticsTzFormatters = new Map<string, Intl.DateTimeFormat>();
@@ -758,6 +784,7 @@ export function buildAnalyticsSummary(
 
   const calibration = computeEmpiricalCalibration(entryRows, rows);
   const { origin_attribution, scale_readiness } = buildOriginAttributionAndReadiness(entryRows, rows, todayKey);
+  const execution_quality = computeExecutionQuality(trades, modeLower, uid);
 
   return {
     closed_trades: rows.length,
@@ -776,5 +803,126 @@ export function buildAnalyticsSummary(
     calibration,
     origin_attribution,
     scale_readiness,
+    execution_quality,
+  };
+}
+
+/**
+ * Pure Execution Quality & Fee Telemetry calculator (Maker 1.75% vs Taker 7% fee drag).
+ */
+export function computeExecutionQuality(
+  trades: TradeRecord[],
+  mode: string,
+  userId = 1
+): ExecutionQualitySummary {
+  const uid = Number(userId);
+  const modeLower = String(mode || "demo").toLowerCase();
+  const modeRows = trades.filter(
+    (r) => r.user_id === uid && String(r.mode || "").toLowerCase() === modeLower
+  );
+
+  let totalEntries = 0;
+  let totalExits = 0;
+  let makerFills = 0;
+  let takerFills = 0;
+  let settlementExits = 0;
+  let estFeesPaidUsd = 0;
+  let makerSavingsUsd = 0;
+  let potentialExtraSavingsUsd = 0;
+  let entryPxWeightedSum = 0;
+  let entryContractsSum = 0;
+
+  const bySeries = new Map<
+    string,
+    { fills: number; makerFills: number; estFeesUsd: number; makerSavingsUsd: number }
+  >();
+
+  for (const r of modeRows) {
+    const sideUp = String(r.side || "").toUpperCase();
+    const reasonUp = String(r.reason || "").toUpperCase();
+    const isClosed = isClosedTradeSide(r.side);
+    const isSettlement = sideUp.includes("SETTLE");
+    const cts = Math.max(1, Math.trunc(Number(r.contracts || 1)));
+    const px = Math.max(1, Math.min(99, Number(r.price_cents || 50)));
+    const sKey = String(r.ticker || "").split("-")[0].trim().toUpperCase() || "OTHER";
+
+    if (isClosed) {
+      totalExits++;
+    } else {
+      totalEntries++;
+      entryPxWeightedSum += px * cts;
+      entryContractsSum += cts;
+    }
+
+    if (isSettlement) {
+      settlementExits++;
+      continue;
+    }
+
+    const isMaker =
+      (isClosed && sideUp.includes("(TP")) ||
+      reasonUp.includes("MAKER") ||
+      reasonUp.includes("POST-ONLY") ||
+      reasonUp.includes("TP LIMIT");
+
+    const makerFeeUsd = (kalshiMakerFeeCents(px) * cts) / 100;
+    const takerFeeUsd = (kalshiTakerFeeCents(px) * cts) / 100;
+    const feeDiffUsd = Math.max(0, takerFeeUsd - makerFeeUsd);
+
+    const serAcc = bySeries.get(sKey) || {
+      fills: 0,
+      makerFills: 0,
+      estFeesUsd: 0,
+      makerSavingsUsd: 0,
+    };
+    serAcc.fills += 1;
+
+    if (isMaker) {
+      makerFills++;
+      estFeesPaidUsd += makerFeeUsd;
+      makerSavingsUsd += feeDiffUsd;
+      serAcc.makerFills += 1;
+      serAcc.estFeesUsd += makerFeeUsd;
+      serAcc.makerSavingsUsd += feeDiffUsd;
+    } else {
+      takerFills++;
+      estFeesPaidUsd += takerFeeUsd;
+      potentialExtraSavingsUsd += feeDiffUsd;
+      serAcc.estFeesUsd += takerFeeUsd;
+    }
+
+    bySeries.set(sKey, serAcc);
+  }
+
+  const billedFills = makerFills + takerFills;
+  const makerRatioPct = billedFills > 0 ? Number(((makerFills / billedFills) * 100).toFixed(1)) : 0;
+  const avgEntryCents =
+    entryContractsSum > 0 ? Number((entryPxWeightedSum / entryContractsSum).toFixed(1)) : 0;
+
+  const seriesRows: ExecutionQualitySeriesRow[] = Array.from(bySeries.entries())
+    .map(([series, st]) => ({
+      series,
+      short_label: series.replace(/^KX|15M$/g, "") || series,
+      fills: st.fills,
+      maker_ratio_pct: st.fills > 0 ? Number(((st.makerFills / st.fills) * 100).toFixed(1)) : 0,
+      est_fees_usd: Number(st.estFeesUsd.toFixed(2)),
+      maker_savings_usd: Number(st.makerSavingsUsd.toFixed(2)),
+    }))
+    .sort((a, b) => b.est_fees_usd - a.est_fees_usd || b.fills - a.fills)
+    .slice(0, 6);
+
+  return {
+    total_fills: billedFills,
+    total_entries: totalEntries,
+    total_exits: totalExits,
+    maker_fills: makerFills,
+    taker_fills: takerFills,
+    settlement_exits: settlementExits,
+    maker_ratio_pct: makerRatioPct,
+    est_fees_paid_usd: Number(estFeesPaidUsd.toFixed(2)),
+    maker_savings_usd: Number(makerSavingsUsd.toFixed(2)),
+    potential_extra_maker_savings_usd: Number(potentialExtraSavingsUsd.toFixed(2)),
+    avg_entry_cents: avgEntryCents,
+    by_series: seriesRows,
   };
 }

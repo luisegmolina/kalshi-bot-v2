@@ -2555,9 +2555,30 @@
           </div>`;
         }).join("");
 
+        const exc = j.excursion;
+        const holdLabel = exc && exc.hold_seconds != null
+          ? (exc.hold_seconds >= 60 ? `${Math.floor(exc.hold_seconds / 60)}m ${exc.hold_seconds % 60}s` : `${exc.hold_seconds}s`)
+          : "--";
+        const excHtml = exc
+          ? `<div class="rounded-xl bg-[#0B1220] border border-emerald-500/25 p-3 space-y-1.5 font-mono">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-[10px] uppercase tracking-wider text-emerald-300 font-bold">Excursión MFE / MAE &amp; Eficiencia de Salida</span>
+                <span class="text-[10px] text-slate-400">Duración: <strong class="text-slate-200">${esc(holdLabel)}</strong></span>
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-0.5 text-xs tabular-nums">
+                <div><span class="text-slate-400 block text-[10px]">MFE (Máx. Favor)</span><strong class="text-emerald-300">${exc.mfe_pct != null ? `+${Number(exc.mfe_pct).toFixed(2)}%` : "--"}</strong></div>
+                <div><span class="text-slate-400 block text-[10px]">MAE (Máx. Contra)</span><strong class="text-rose-300">${exc.mae_pct != null ? `-${Number(exc.mae_pct).toFixed(2)}%` : "--"}</strong></div>
+                <div><span class="text-slate-400 block text-[10px]">Captura vs 100¢</span><strong class="${Number(exc.exit_efficiency_pct || 0) >= 50 ? 'text-emerald-300' : 'text-amber-300'}">${exc.exit_efficiency_pct != null ? `${Number(exc.exit_efficiency_pct).toFixed(1)}%` : "--"}</strong></div>
+                <div><span class="text-slate-400 block text-[10px]">Velas 1m</span><strong class="text-sky-200">${Number(exc.candles_in_trade || 0)}</strong></div>
+              </div>
+              ${exc.verdict_es ? `<div class="text-[11px] text-slate-300 font-sans pt-1 border-t border-white/[0.06]">${esc(exc.verdict_es)}</div>` : ""}
+            </div>`
+          : "";
+
         const lastExit = Array.isArray(j.exit_legs) && j.exit_legs.length ? j.exit_legs[j.exit_legs.length - 1] : null;
         body.innerHTML = `
           ${renderPostMortemMiniChartSvg(j.candles_1m || j.candles || [], j.target_price, j.entry_leg?.created_at || t.created_at, lastExit?.created_at)}
+          ${excHtml}
           ${cfHtml}
           ${pmModels}
           <div class="rounded-xl bg-[#090E1A] border border-white/[0.07] p-3 space-y-1">
@@ -3363,10 +3384,16 @@
         if (!hasExplicitGoal) {
           rEl.textContent = "";
           rEl.classList.add("hidden");
-          if (sepEl) sepEl.classList.add("hidden");
+          if (sepEl) {
+            sepEl.classList.add("hidden");
+            sepEl.classList.remove("md:inline");
+          }
         } else {
           rEl.classList.remove("hidden");
-          if (sepEl) sepEl.classList.remove("hidden");
+          if (sepEl) {
+            sepEl.classList.remove("hidden");
+            sepEl.classList.add("md:inline");
+          }
           const daysGoal = cp.est_compound_days_to_goal ?? cp.est_compound_days_to_400;
           if (Number(cp.balance_usd || 0) >= targetBankroll && targetBankroll > 0) {
             rEl.innerHTML = `<strong class="text-emerald-300">🏆 ${tr("Banca lista para", "Bankroll at")} +$${goalUsd.toFixed(0)}/${tr("día", "day")} ($${Number(cp.balance_usd).toFixed(0)})</strong>`;
@@ -3384,6 +3411,8 @@
           "px-2 py-0.5 rounded border font-bold cursor-pointer transition-colors " +
           (on ? "bg-emerald-500/20 border-emerald-400/45 text-emerald-200" : "bg-white/[0.05] border-white/15 text-slate-300");
       }
+
+      if (typeof renderBankrollLadderUi === "function") renderBankrollLadderUi(cp);
     }
 
     async function toggleAutoScaleLocksQuick(btn) {
@@ -3674,7 +3703,7 @@
         if (btn) {
           btn.disabled = false;
           btn.textContent = tr("Cerrar Todas", "Close All");
-          btn.className = "px-2 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 font-mono text-[10px] font-semibold text-rose-300 cursor-pointer";
+          btn.className = "px-2 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 font-mono text-[10px] font-semibold text-rose-300 cursor-pointer whitespace-nowrap shrink-0";
         }
       }
     }

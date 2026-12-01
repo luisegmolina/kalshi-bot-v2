@@ -28,10 +28,12 @@ if (!html.trimEnd().endsWith("</html>")) {
 
 const appCore = fs.readFileSync(path.join(ROOT, "public/app-core.js"), "utf8");
 const appLive = fs.readFileSync(path.join(ROOT, "public/app-live.js"), "utf8");
+const appPro = fs.readFileSync(path.join(ROOT, "public/app-pro.js"), "utf8");
 
 new vm.Script(appCore, { filename: "public/app-core.js" });
 new vm.Script(appLive, { filename: "public/app-live.js" });
-new vm.Script(`${appCore}\n${appLive}`, { filename: "combined-client-bundle.js" });
+new vm.Script(appPro, { filename: "public/app-pro.js" });
+new vm.Script(`${appCore}\n${appLive}\n${appPro}`, { filename: "combined-client-bundle.js" });
 
 for (const fnName of [
   "function canRunBackgroundNetPoll(",

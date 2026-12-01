@@ -1062,16 +1062,24 @@ window.__stratLabel = window.__stratLabel || function (m) {
 
     // ================= MULTI-MARKET 30-SERIES ENGINE, WS BADGE & 2FA TOTP =================
 
-    function updateWsBadgeUi(wsConnected) {
+    function updateWsBadgeUi(wsConnected, liveObj) {
       STATE.wsConnected = Boolean(wsConnected);
       const badge = document.getElementById("hdrWsBadge");
-      if (!badge) return;
-      if (STATE.wsConnected) {
-        badge.textContent = "WS LIVE";
-        badge.className = "px-1.5 py-0.5 rounded font-mono text-[9px] font-bold border bg-emerald-500/20 border-emerald-400/45 text-emerald-300";
-      } else {
-        badge.textContent = "HTTP";
-        badge.className = "px-1.5 py-0.5 rounded font-mono text-[9px] font-bold border bg-white/[0.04] border-white/10 text-slate-400";
+      if (badge) {
+        if (STATE.wsConnected) {
+          badge.textContent = "WS LIVE";
+          badge.className = "px-1.5 py-0.5 rounded font-mono text-[9px] font-bold border bg-emerald-500/20 border-emerald-400/45 text-emerald-300";
+        } else {
+          badge.textContent = "HTTP";
+          badge.className = "px-1.5 py-0.5 rounded font-mono text-[9px] font-bold border bg-white/[0.04] border-white/10 text-slate-400";
+        }
+      }
+      const degraded = document.getElementById("connDegradedBanner");
+      if (degraded) {
+        const running = Boolean(liveObj?.running ?? STATE.live?.running);
+        const hasKeys = Boolean(liveObj?.has_api_keys ?? STATE.live?.has_api_keys);
+        const showDegraded = running && hasKeys && !STATE.wsConnected;
+        degraded.classList.toggle("hidden", !showDegraded);
       }
     }
 
@@ -2952,9 +2960,12 @@ window.__stratLabel = window.__stratLabel || function (m) {
         renderEquityD3(a.pnl_30d || []);
         renderStrategyBreakdown(a.by_strategy || []);
         renderOriginAttribution(a.origin_attribution || [], a.scale_readiness || null);
+        if (typeof renderExecutionQuality === "function") renderExecutionQuality(a.execution_quality || null);
+        if (typeof renderShadowComparator === "function") renderShadowComparator(a.shadow_comparison || null);
         renderSeriesHourHeatmap(a.heatmap_series_hour || [], a.blocked_hours_by_series || {});
         renderEmpiricalCalibration(a.calibration || null);
         if (Array.isArray(a.trades)) renderTradesTable(a.trades, a.mode || STATE.mode);
+        if (typeof runWhatIfSimulation === "function") runWhatIfSimulation(true);
       } catch {}
     }
 
@@ -4084,6 +4095,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
           renderRestingOrders(j.orders || []);
         }
         updateManualOrderPreview();
+        renderRoundTimeline15m(STATE.live?.round_phase_timeline || null, STATE.live?.analysis || null, STATE.live?.pause_reason || "");
       } catch {
         markNetPollFailure();
       } finally {
@@ -4123,7 +4135,8 @@ window.__stratLabel = window.__stratLabel || function (m) {
         if ((j.admin_strategy_override !== undefined || Array.isArray(j.auto_switch_history)) && typeof renderAutoSwitchHistory === "function") {
           renderAutoSwitchHistory(j.auto_switch_history, j.admin_strategy_override);
         }
-        if (j.ws_connected !== undefined) updateWsBadgeUi(j.ws_connected);
+        if (j.ws_connected !== undefined) updateWsBadgeUi(j.ws_connected, j);
+        renderRoundTimeline15m(j.round_phase_timeline || null, j.analysis || null, j.pause_reason || "");
         if (j.multi_series_scan !== undefined) {
           STATE.multiSeriesScan = Number(j.multi_series_scan || 0) === 1;
           if (Array.isArray(j.enabled_series) && j.enabled_series.length) {

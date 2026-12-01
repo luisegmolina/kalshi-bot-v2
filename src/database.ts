@@ -3460,6 +3460,14 @@ export function getAllTradesForCsv(mode: string, limit = 2000, userId = 1): Trad
   return getRecentTrades(limit, userId, mode);
 }
 
+export function getAllTradesSnapshot(mode: string, userId = 1): TradeRecord[] {
+  const uid = Number(userId);
+  const modeLower = String(mode || "demo").toLowerCase();
+  return tradesList.filter(
+    (r) => r.user_id === uid && String(r.mode || "").toLowerCase() === modeLower
+  );
+}
+
 export function getAnalyticsSummary(mode: string, userId = 1) {
   return buildAnalyticsSummary(tradesList, mode, Number(userId));
 }

@@ -437,6 +437,15 @@
       <!-- Flash / Alert Banners (auto-dismissing & 100% solid opaque) -->
       <div id="flashContainer" class="px-4 lg:px-6 pt-3 empty:hidden"></div>
       <div id="pauseBanner" class="hidden mx-4 lg:mx-6 mt-3 msg-banner msg-tone-warn text-xs font-medium"></div>
+      <div id="connDegradedBanner" class="hidden mx-4 lg:mx-6 mt-3 rounded-lg bg-[#1A0D10] border border-rose-500/40 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="h-2 w-2 rounded-full bg-rose-400 animate-pulse shrink-0"></span>
+          <span id="connDegradedText" class="text-rose-200 font-medium">Conexión WebSocket degradada (fallback HTTP). Revisa tus posiciones abiertas.</span>
+        </div>
+        <button type="button" onclick="setQuickOpMode('close_only')" class="px-2.5 py-1 rounded bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/45 text-rose-100 font-mono text-[10px] font-bold whitespace-nowrap shrink-0 cursor-pointer">
+          Activar Solo Cerrar
+        </button>
+      </div>
       <div id="slPausedSeriesBar" class="hidden mx-4 lg:mx-6 mt-3 rounded-lg bg-[#161006] border border-amber-500/35 px-3 py-2 text-xs"></div>
       <div id="apiBanner" class="{% if creds_summary.active_configured %}hidden {% endif %}mx-4 lg:mx-6 mt-3 msg-banner msg-tone-info flex flex-wrap items-center justify-between gap-3 text-xs">
         <div class="flex items-center gap-2.5 min-w-0">
@@ -504,6 +513,8 @@
                   </button>
                 </div>
               </div>
+
+              {% include "partials/bankroll-ladder.html" %}
 
               <!-- DYNAMIC DAILY PROFIT LOCK + US MACRO NEWS SHIELD + 5 QUANT BOOSTERS -->
               <div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
@@ -644,6 +655,8 @@
                   </div>
                 </div>
               </div>
+
+              {% include "partials/round-timeline.html" %}
 
               <!-- Live Bot Radar Readout -->
               <div class="px-4 py-3 border-t border-white/[0.07] bg-[#0D1422] grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
@@ -1087,8 +1100,9 @@
                     <button type="button" id="btnScaleOut50Toggle" onclick="toggleScaleOut50()" class="px-2 py-0.5 rounded border font-mono text-[10px] font-semibold cursor-pointer {% if cfg.scale_out_50_enabled is not defined or cfg.scale_out_50_enabled %}bg-emerald-500/20 border-emerald-400/45 text-emerald-200{% else %}bg-white/[0.04] border-white/15 text-slate-400{% endif %}" title="Vende 50% en TP Maker y deja correr el otro 50% gratis con Break-Even hacia liquidación 100¢">
                       {% if cfg.scale_out_50_enabled is not defined or cfg.scale_out_50_enabled %}50% TP + 50%→100¢: ON{% else %}50% TP + 50%→100¢: OFF{% endif %}
                     </button>
-                    <button type="button" id="btnCloseAllPos" onclick="closeAllPositions(this)" class="{% if open_positions | length == 0 %}hidden {% endif %}px-2 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 font-mono text-[10px] font-semibold text-rose-300 cursor-pointer" title="Cerrar todas las posiciones abiertas ahora">Cerrar Todas</button>
-                    <button type="button" id="btnFastSyncPos" onclick="pollCopilot(true)" class="px-2 py-0.5 rounded bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 font-mono text-[10px] font-semibold text-sky-300 cursor-pointer" title="Sincronizar posiciones de Kalshi ahora">Sync</button>
+                    <button type="button" id="btnCloseAllPos" onclick="closeAllPositions(this)" class="{% if open_positions | length == 0 %}hidden {% endif %}px-2 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 font-mono text-[10px] font-semibold text-rose-300 cursor-pointer whitespace-nowrap shrink-0" title="Cerrar todas las posiciones abiertas ahora">Cerrar Todas</button>
+                    <button type="button" id="btnEmergencyPanic" onclick="triggerEmergencyPanic(this)" class="px-2 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/50 font-mono text-[10px] font-bold text-rose-200 cursor-pointer whitespace-nowrap shrink-0" title="Emergencia 2-clics: cancela todas las órdenes resting, aplana todas las posiciones y activa Solo Cerrar">Pánico: Aplanar</button>
+                    <button type="button" id="btnFastSyncPos" onclick="pollCopilot(true)" class="px-2 py-0.5 rounded bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 font-mono text-[10px] font-semibold text-sky-300 cursor-pointer whitespace-nowrap shrink-0" title="Sincronizar posiciones de Kalshi ahora">Sync</button>
                     <span id="openPosCountBadge" class="font-mono text-xs text-slate-400 tabular-nums">{{ open_positions | length }}</span>
                   </div>
                 </div>
@@ -1686,6 +1700,8 @@
               </div>
             </div>
           </div>
+
+          {% include "partials/analytics-pro.html" %}
 
           <!-- #8 24h × Market Profitability Heatmap with 1-Click Hour Blocking -->
           <div id="seriesHourHeatmapPanel" class="panel p-4 space-y-3">
@@ -2717,6 +2733,7 @@
   </script>
   <script src="/app-core.js?v={{ app_version }}-{{ asset_v }}"></script>
   <script src="/app-live.js?v={{ app_version }}-{{ asset_v }}"></script>
+  <script src="/app-pro.js?v={{ app_version }}-{{ asset_v }}"></script>
   <script src="/app-profile-ranking.js?v={{ app_version }}-{{ asset_v }}"></script>
 </body>
 </html>
