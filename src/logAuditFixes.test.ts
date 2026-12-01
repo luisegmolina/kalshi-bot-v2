@@ -11,7 +11,7 @@ import {
   shouldSkipMlPinnedOrClosedBook,
 } from "./botEngine.js";
 import {
-  getLogs,
+  getRecentLogs,
   getMlDatasetRecords,
   getPendingMlDatasetTickers,
   recordMlDatasetSnapshot,
@@ -126,7 +126,7 @@ test("shouldSkipMlPinnedOrClosedBook filters 99c/1c pinned late books and empty 
   );
 });
 
-test("ML hourly invalid-quote ERROR alarm requires >= 10 hourly samples (eliminates false 1/1 100% errors)", () => {
+test("ML hourly invalid-quote ERROR alarm requires >= 5 hourly samples (eliminates false 1/1 100% errors)", () => {
   resetInMemoryDbForTest();
   // Insert a single invalid row in an hour -> should NOT emit ERROR log
   recordMlDatasetSnapshot({
@@ -144,13 +144,13 @@ test("ML hourly invalid-quote ERROR alarm requires >= 10 hourly samples (elimina
     quotes: { yes_bid: null, yes_ask: null, no_bid: null, no_ask: null },
     seconds_left: 600,
   });
-  const errorsAfterOne = getLogs(50, 1).filter(
+  const errorsAfterOne = getRecentLogs(50, 1).filter(
     (l) => l.level === "ERROR" && l.message.includes("ML dataset:")
   );
   assert.equal(errorsAfterOne.length, 0, "Single 1/1 invalid row must not trigger hourly 100% ERROR alarm");
 
-  // Once hour accumulates >= 10 snapshots with >5% invalid, ERROR alarm SHOULD fire
-  for (let i = 0; i < 9; i++) {
+  // Once hour accumulates >= 5 snapshots with >5% invalid, ERROR alarm SHOULD fire
+  for (let i = 0; i < 4; i++) {
     recordMlDatasetSnapshot({
       ticker: `KXBTC15M-26DEC011515-T${i}`,
       series_ticker: "KXBTC15M",
@@ -167,10 +167,10 @@ test("ML hourly invalid-quote ERROR alarm requires >= 10 hourly samples (elimina
       seconds_left: 540,
     });
   }
-  const errorsAfterTen = getLogs(50, 1).filter(
+  const errorsAfterFive = getRecentLogs(50, 1).filter(
     (l) => l.level === "ERROR" && l.message.includes("ML dataset:")
   );
-  assert.equal(errorsAfterTen.length, 1, "Genuine >=10-sample >5% corruption must emit hourly ERROR alarm once");
+  assert.equal(errorsAfterFive.length, 1, "Genuine >=5-sample >5% corruption must emit hourly ERROR alarm once");
 });
 
 test("ML backfill retires permanently missing Kalshi HTTP 404 tickers after 2 misses (stops infinite loop)", async () => {

@@ -937,7 +937,7 @@ export const MARKET_SPECIALIZED_PROFILES: Record<string, MarketSpecializedProfil
     maker_entry: 0,
     kelly_fraction: 0.18,
     risk_mult: 0.55,
-    ai_min_confidence: 82,
+    ai_min_confidence: 80,
     min_exit_book_depth: 40,
     trade_start_hour: 0,
     trade_end_hour: 23,

@@ -3971,7 +3971,7 @@ export function recordMlDatasetSnapshot(input: {
     const hourKey = getMlSnapshotHourKey(record);
     const hourlyCounts = getMlHourlyQualityCount(hourKey);
     const invalidPct = hourlyCounts ? (hourlyCounts.invalid / hourlyCounts.total) * 100 : 0;
-    if (hourlyCounts && hourlyCounts.total >= 10 && invalidPct > 5 && !mlInvalidPriceErrorLoggedByHour.has(hourKey)) {
+    if (hourlyCounts && hourlyCounts.total >= 5 && invalidPct > 5 && !mlInvalidPriceErrorLoggedByHour.has(hourKey)) {
       mlInvalidPriceErrorLoggedByHour.add(hourKey);
       if (mlInvalidPriceErrorLoggedByHour.size > 500) {
         const oldestHour = mlInvalidPriceErrorLoggedByHour.values().next().value;
