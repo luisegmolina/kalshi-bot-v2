@@ -112,6 +112,7 @@ import {
   ACTIVE_PRESETS_CFG,
   ACTIVE_PRESET_KEYS,
   ADMIN_PERSONAL_CONFIG_PRESET,
+  ADMIN_AUTO_WINNER_CONFIG_PATCH,
   MARKET_SPECIALIZED_PROFILES,
   PRESETS_CFG,
   PRESET_KEYS,
@@ -3194,17 +3195,9 @@ app.post("/api/admin/adaptive-profile", (req, res) => {
     throw new HttpError(403, "Trading LIVE bloqueado en el servidor.");
   }
 
-  const {
-    key: _key,
-    name,
-    target_bankroll_usd: _targetBankroll,
-    target_daily_usd: _targetDaily,
-    shard_split_note_es: _shardNote,
-    ...basePatch
-  } = ADMIN_PERSONAL_CONFIG_PRESET;
   saveConfig(
     {
-      ...basePatch,
+      ...ADMIN_AUTO_WINNER_CONFIG_PATCH,
       auto_select_profile: 1,
       admin_adaptive_mode: 1,
       auto_schedule_start: 1,
@@ -3216,14 +3209,14 @@ app.post("/api/admin/adaptive-profile", (req, res) => {
   bot.activeMarketCache = null;
   if (!bot.running && process.env.NODE_ENV !== "test") {
     botManager.stopDuplicateKeyBots(admin.id, current.mode, current.api_key_id);
-    bot.start(true, "👑 Perfil Admin iniciado: bot principal en su modo habitual; worker Demo paralelo para probar horarios fuera del perfil especializado.");
+    bot.start(true, "👑 Auto Admin iniciado (Config Ganadora BTC/ETH · 2 pos máx · 2.5% Kelly · SL manual activo · Pre-Endgame 2:30 OFF).");
   }
   botManager.syncAdminDemoShadow(admin.id);
 
   const updated = getConfig(admin.id);
   logEvent(
     "INFO",
-    `👑 Perfil Admin ACTIVADO: principal ${updated.mode.toUpperCase()} sin puerta Demo; worker Demo paralelo ${botManager.getAdminDemoShadowStatus(admin.id).running ? "activo" : "en espera"}.`,
+    `👑 Auto Admin ACTIVADO (${updated.mode.toUpperCase()}): Configuración Ganadora aplicada (KXBTC15M + KXETH15M · máx 2 pos · 2.5% Kelly 0.25x · SL manual target_break · Pre-Endgame 2:30 OFF · ML local OFF · Smart Maker + Scale-Out 50% + Endgame 1:30 ON).`,
     admin.id
   );
   recordAudit(
@@ -3231,7 +3224,7 @@ app.post("/api/admin/adaptive-profile", (req, res) => {
     admin.email,
     "ADMIN_ADAPTIVE_PROFILE",
     "ON",
-    `Modo principal ${updated.mode}; LIVE independiente de los resultados Demo`,
+    `Configuración Ganadora BTC/ETH aplicada en modo ${updated.mode}`,
     clientIp(req)
   );
   res.json({
@@ -3239,6 +3232,7 @@ app.post("/api/admin/adaptive-profile", (req, res) => {
     enabled: true,
     running: bot.running,
     mode: updated.mode,
+    active_preset_key: detectActivePresetKey(updated),
     demo_worker: botManager.getAdminDemoShadowStatus(admin.id),
     config: sanitizeConfigForClient(updated),
   });

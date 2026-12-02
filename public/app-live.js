@@ -617,7 +617,10 @@ window.__stratLabel = window.__stratLabel || function (m) {
         updateAdminAdaptiveProfileUi();
         showToast(
           j.enabled
-            ? tr(`Auto Admin activado en modo ${String(j.mode || STATE.mode).toUpperCase()}.`, `Admin Auto enabled in ${String(j.mode || STATE.mode).toUpperCase()} mode.`)
+            ? tr(
+                `👑 Auto Admin activado en ${String(j.mode || STATE.mode).toUpperCase()}: BTC/ETH · máx 2 pos · 2.5% Kelly · SL manual ON · Pre-Endgame OFF.`,
+                `👑 Admin Auto enabled in ${String(j.mode || STATE.mode).toUpperCase()}: BTC/ETH · max 2 pos · 2.5% Kelly · manual SL ON · Pre-Endgame OFF.`
+              )
             : tr("Auto Admin desactivado; la gestión de posiciones abiertas continúa.", "Admin Auto disabled; open-position management continues."),
           j.enabled ? "ok" : "info"
         );

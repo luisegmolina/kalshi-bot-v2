@@ -334,3 +334,33 @@ test("Profit Guard #5: Fee-aware Break-Even floor prevents net-negative BE exits
     resetInMemoryDbForTest();
   }
 });
+
+test("Auto Admin Winner Config #6: 1-click Auto Admin enforces BTC/ETH-only, 2 max pos, 2.5% Kelly, manual SL target_break, Pre-Endgame OFF, and passes validation", async () => {
+  const { ADMIN_AUTO_WINNER_CONFIG_PATCH, ADMIN_AUTO_WINNER_SERIES } = await import("./presets.js");
+  const { validateBotConfigInput } = await import("./configValidation.js");
+  const fs = await import("fs");
+
+  assert.deepEqual(ADMIN_AUTO_WINNER_SERIES, ["KXBTC15M", "KXETH15M"]);
+  assert.deepEqual(ADMIN_AUTO_WINNER_CONFIG_PATCH.enabled_series, ["KXBTC15M", "KXETH15M"]);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.max_total_open_positions, 2);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.order_size_pct, 2.5);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.kelly_fraction, 0.25);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.manual_pos_sl_mode, "target_break");
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.pre_endgame_discount_enabled, 0);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.ml_model_enabled, 0);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.smart_maker_first_enabled, 1);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.scale_out_50_enabled, 1);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.elastic_tp_enabled, 1);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.auto_endgame_harvest, 1);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.midround_gamma_shield_enabled, 1);
+
+  const valErr = validateBotConfigInput({
+    ...ADMIN_AUTO_WINNER_CONFIG_PATCH,
+    rsi_oversold: 26,
+    rsi_overbought: 74,
+  } as any);
+  assert.equal(valErr, null);
+
+  const serverSrc = fs.readFileSync("server.ts", "utf8");
+  assert.ok(serverSrc.includes("...ADMIN_AUTO_WINNER_CONFIG_PATCH,"), "/api/admin/adaptive-profile must apply ADMIN_AUTO_WINNER_CONFIG_PATCH");
+});
