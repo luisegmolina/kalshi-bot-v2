@@ -146,6 +146,7 @@ import {
 import { evaluateMacroCalendar, isCategoryPausedByMacro, type MacroCalendarSnapshot } from "./macroCalendar.js";
 import { processTelegramUpdatesOnce } from "./telegramAlerts.js";
 import {
+  applyEndgameSizeMultiplier,
   computeDailyStreakRiskMultiplier,
   computeEndgameQualityBankrollPct,
   computeTwap60sSettlementStatus,
@@ -1857,6 +1858,8 @@ export class TradingBot {
       }
       savePosition(cfg.mode, ticker, side, entry, rem, {
         user_id: this.userId,
+        tp_order_id: "",
+        tp_price: 0,
         tp_cents: pos.tp_cents,
         sl_cents: pos.sl_cents,
         trail_armed: Boolean(pos.trail_armed),
@@ -2579,7 +2582,17 @@ export class TradingBot {
     }
     this.clearTickerRecentlyExited(ticker);
     this.openPositions[ticker] = { side: side as "yes" | "no", entry_cents: avgCents, contracts: totalCt };
-    savePosition(cfg.mode, ticker, side as "yes" | "no", avgCents, totalCt, { user_id: this.userId });
+    savePosition(cfg.mode, ticker, side as "yes" | "no", avgCents, totalCt, {
+      user_id: this.userId,
+      tp_order_id: "",
+      tp_price: 0,
+      trail_armed: false,
+      be_armed: false,
+      is_external: false,
+      is_endgame: false,
+      runner_100c: false,
+      scale_out_50: false,
+    });
     logEvent("TRADE", `[${cfg.mode.toUpperCase()}] COMPRA MANUAL ${filled}x ${side.toUpperCase()} en ${ticker} @ ${avgCents}¢ ($${realCost.toFixed(2)}) · ${res.latency_ms}ms`, this.userId);
     return { ok: true, ticker, side, filled, price_cents: avgCents, cost_usd: realCost, latency_ms: Date.now() - t0, kalshi_ms: res.latency_ms };
   }
@@ -2840,6 +2853,8 @@ export class TradingBot {
       }
       savePosition(cfg.mode, ticker, side, entry, remaining, {
         user_id: this.userId,
+        tp_order_id: "",
+        tp_price: 0,
         tp_cents: 0,
         sl_cents: pos.sl_cents,
         trail_armed: false,
@@ -4034,6 +4049,8 @@ export class TradingBot {
             }
             savePosition(cfg.mode, grp.ticker, activePos.side, activePos.entry_cents, remSync, {
               user_id: this.userId,
+              tp_order_id: "",
+              tp_price: 0,
               tp_cents: activePos.tp_cents,
               sl_cents: activePos.sl_cents,
               trail_armed: Boolean(activePos.trail_armed),
@@ -7458,12 +7475,13 @@ export class TradingBot {
       cushionAtr: Number(execAnalysis?.endgame_cushion_atr ?? 2.6),
       askCents: askPrice,
     });
-    const effectiveEndgameMaxCapPct = isPreEndgameEntry
-      ? (isBasisProneSeries ? 3 : 4)
-      : endgameQualityPlan.maxCapPct;
-    const effectiveEndgameOrderPct = isPreEndgameEntry
-      ? Math.min(effectiveEndgameMaxCapPct, Math.max(3, Number((Number(cfg.order_size_pct ?? 4) * 1.25).toFixed(2))))
-      : endgameQualityPlan.orderSizePct;
+    const scaledEndgamePlan = applyEndgameSizeMultiplier(endgameQualityPlan, cfg.endgame_size_mult, {
+      isPreEndgame: isPreEndgameEntry,
+      isBasisProne: isBasisProneSeries,
+      baseOrderSizePct: Number(cfg.order_size_pct ?? 4),
+    });
+    const effectiveEndgameMaxCapPct = scaledEndgamePlan.maxCapPct;
+    const effectiveEndgameOrderPct = scaledEndgamePlan.orderSizePct;
     const endgameMaxPctCapUsd = hasPositiveBalance
       ? Number((availableBalanceUsd! * (effectiveEndgameMaxCapPct / 100)).toFixed(2))
       : HARD_MAX_ORDER_USD;
@@ -7489,7 +7507,7 @@ export class TradingBot {
       priceCents: askPrice,
       balanceUsd: availableBalanceUsd,
       remainingDailyUsd,
-      aiContractsMult: isEndgameEntry ? 1.0 : aiMult,
+      aiContractsMult: isEndgameEntry ? (hasPositiveBalance ? 1.0 : scaledEndgamePlan.multApplied) : aiMult,
       profileRiskMult: isEndgameEntry
         ? 1.0
         : Number((baseProfileSeriesMult * (streakSnap?.risk_mult ?? 1.0) * overnightSizeMult).toFixed(2)),
@@ -8223,10 +8241,17 @@ export class TradingBot {
                 tp_order_contracts: tpOrderQty,
                 scale_out_initial_contracts: useScaleOut50 ? filled : undefined,
               }
-            : {}),
+            : {
+                tp_order_id: "",
+                tp_price: 0,
+              }),
           tp_cents: tpCfg,
           sl_cents: slCfg,
+          trail_armed: false,
+          be_armed: false,
+          is_external: false,
           is_endgame: isEndgameEntry,
+          runner_100c: false,
           scale_out_50: useScaleOut50,
           entry_is_maker: entryMostlyMaker,
         });
@@ -8574,6 +8599,8 @@ export class TradingBot {
             }
             savePosition(cfg.mode, ticker, side, entry, nextContracts, {
               user_id: this.userId,
+              tp_order_id: "",
+              tp_price: 0,
               tp_cents: pos.tp_cents,
               sl_cents: pos.sl_cents,
               trail_armed: Boolean(pos.trail_armed),
@@ -8611,6 +8638,8 @@ export class TradingBot {
           delete pos.tp_price;
           savePosition(cfg.mode, ticker, side, entry, contracts, {
             user_id: this.userId,
+            tp_order_id: "",
+            tp_price: 0,
             trail_armed: Boolean(pos.trail_armed),
             be_armed: Boolean(pos.be_armed),
             is_external: Boolean(pos.external),

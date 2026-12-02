@@ -5489,7 +5489,7 @@ app.post("/api/manual/order", async (req, res) => {
       if (maxDailyCapManual > 0 && todayLoss >= maxDailyCapManual) {
         res.status(400).json({
           ok: false,
-          error: `Orden bloqueada por límite de pérdida diaria ($${todayLoss.toFixed(2)} / $${maxDailyCapManual.toFixed(2)}).`,
+          error: `Orden bloqueada por límite de gasto diario ($${todayLoss.toFixed(2)} / $${maxDailyCapManual.toFixed(2)}).`,
         });
         return;
       }
@@ -5668,10 +5668,15 @@ app.post("/api/manual/order", async (req, res) => {
       }
 
       const pMem = botInst.openPositions[ticker];
+      const sameSideManualBuy = Boolean(cur && cur.side === side);
       savePosition(modeStr, ticker, pMem.side, pMem.entry_cents, pMem.contracts, {
         user_id: user.id,
         tp_order_id: pMem.tp_order_id || "",
         tp_price: pMem.tp_price || 0,
+        trail_armed: Boolean(pMem.trail_armed),
+        be_armed: Boolean(pMem.be_armed),
+        is_external: Boolean(pMem.external),
+        ...(!sameSideManualBuy ? { is_endgame: false, runner_100c: false, scale_out_50: false } : {}),
       });
 
       if (autoTp > 0) {
@@ -5685,7 +5690,11 @@ app.post("/api/manual/order", async (req, res) => {
         await client.cancelOrder(pMem.tp_order_id, { marketTicker: ticker });
         delete pMem.tp_order_id;
         delete pMem.tp_price;
-        savePosition(modeStr, ticker, pMem.side, pMem.entry_cents, pMem.contracts, { user_id: user.id });
+        savePosition(modeStr, ticker, pMem.side, pMem.entry_cents, pMem.contracts, {
+          user_id: user.id,
+          tp_order_id: "",
+          tp_price: 0,
+        });
       }
     } else if (filled > 0 && action === "sell") {
       botInst.clearTickerRecentlyExited(ticker);
@@ -5704,6 +5713,9 @@ app.post("/api/manual/order", async (req, res) => {
             user_id: user.id,
             tp_order_id: cur.tp_order_id || "",
             tp_price: cur.tp_price || 0,
+            trail_armed: Boolean(cur.trail_armed),
+            be_armed: Boolean(cur.be_armed),
+            is_external: Boolean(cur.external),
           });
         }
       }
@@ -5881,6 +5893,8 @@ app.post("/api/manual/cancel-order", async (req, res) => {
         delete p.tp_price;
         savePosition(cfg.mode, tk, p.side, p.entry_cents, p.contracts, {
           user_id: user.id,
+          tp_order_id: "",
+          tp_price: 0,
           trail_armed: Boolean(p.trail_armed),
           be_armed: Boolean(p.be_armed),
           is_external: Boolean(p.external),
@@ -5915,6 +5929,8 @@ app.post("/api/manual/cancel-all", async (req, res) => {
         delete p.tp_price;
         savePosition(cfg.mode, tk, p.side, p.entry_cents, p.contracts, {
           user_id: user.id,
+          tp_order_id: "",
+          tp_price: 0,
           trail_armed: Boolean(p.trail_armed),
           be_armed: Boolean(p.be_armed),
           is_external: Boolean(p.external),
@@ -6888,7 +6904,7 @@ app.post("/api/ai/trade", async (req, res) => {
         ok: false,
         executed: false,
         prediction: null,
-        error: `Límite de gasto/pérdida diaria alcanzado ($${todayLossPre.toFixed(2)} / $${maxDailyCapPre.toFixed(2)}).`,
+        error: `Límite de gasto diario alcanzado ($${todayLossPre.toFixed(2)} / $${maxDailyCapPre.toFixed(2)}).`,
       });
       return;
     }
@@ -7039,7 +7055,7 @@ app.post("/api/ai/trade", async (req, res) => {
         ok: false,
         executed: false,
         prediction,
-        error: `Límite de pérdida diaria alcanzado ($${todayLossAi.toFixed(2)} / $${maxDailyCapAi.toFixed(2)}).`,
+        error: `Límite de gasto diario alcanzado ($${todayLossAi.toFixed(2)} / $${maxDailyCapAi.toFixed(2)}).`,
       });
       return;
     }
@@ -7166,6 +7182,7 @@ app.post("/api/ai/trade", async (req, res) => {
     });
 
     const cur = botInst.openPositions[ctx.ticker];
+    const sameSideAi = Boolean(cur && cur.side === side);
     if (cur && cur.side === side) {
       const newCt = cur.contracts + filled;
       cur.entry_cents = Math.round((cur.contracts * cur.entry_cents + filled * fillPx) / Math.max(1, newCt));
@@ -7174,7 +7191,26 @@ app.post("/api/ai/trade", async (req, res) => {
       botInst.openPositions[ctx.ticker] = { side, entry_cents: fillPx, contracts: filled };
     }
     const pos = botInst.openPositions[ctx.ticker];
-    savePosition(cfg.mode, ctx.ticker, pos.side, pos.entry_cents, pos.contracts, { user_id: user.id });
+    savePosition(
+      cfg.mode,
+      ctx.ticker,
+      pos.side,
+      pos.entry_cents,
+      pos.contracts,
+      sameSideAi
+        ? { user_id: user.id }
+        : {
+            user_id: user.id,
+            tp_order_id: "",
+            tp_price: 0,
+            trail_armed: false,
+            be_armed: false,
+            is_external: false,
+            is_endgame: false,
+            runner_100c: false,
+            scale_out_50: false,
+          }
+    );
 
     // Place resting TP Maker if TP configured or recommended by Gemini
     let tpPlaced: number | null = null;

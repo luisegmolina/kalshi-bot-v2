@@ -702,6 +702,55 @@ export function computeEndgameQualityBankrollPct(params: {
   return { orderSizePct: 12, maxCapPct: 15, tier: "standard" };
 }
 
+export interface EndgameScaledSizingPlan extends EndgameQualitySizingPlan {
+  multApplied: number;
+}
+
+/**
+ * Applies configured `endgame_size_mult` (0.5x–4.0x) to Endgame quality sizing while keeping
+ * strict bankroll ceilings: Pre-Endgame (80–88¢ unhedged) stays capped at <=3%–4% and
+ * Endgame 1:30 scales cleanly up to a 25% max single-trade cap.
+ */
+export function applyEndgameSizeMultiplier(
+  plan: EndgameQualitySizingPlan,
+  rawMult?: number | null,
+  opts?: {
+    isPreEndgame?: boolean;
+    isBasisProne?: boolean;
+    baseOrderSizePct?: number;
+  }
+): EndgameScaledSizingPlan {
+  const isPreEndgame = Boolean(opts?.isPreEndgame);
+  const isBasisProne = Boolean(opts?.isBasisProne);
+  const parsedMult = rawMult !== null && rawMult !== undefined ? Number(rawMult) : 1.5;
+  const mult = Math.max(0.5, Math.min(4.0, Number.isFinite(parsedMult) ? parsedMult : 1.5));
+  const relScale = mult / 1.5;
+
+  if (isPreEndgame) {
+    const baseCap = isBasisProne ? 3 : 4;
+    const baseCfgPct = Number.isFinite(Number(opts?.baseOrderSizePct)) ? Number(opts?.baseOrderSizePct) : 4;
+    const rawPreOrderPct = Math.min(baseCap, Math.max(3, Number((baseCfgPct * 1.25).toFixed(2))));
+    const preScale = Math.min(1.0, relScale);
+    const maxCapPct = Number(Math.max(1.5, Math.min(baseCap, baseCap * preScale)).toFixed(2));
+    const orderSizePct = Number(Math.max(1.5, Math.min(maxCapPct, rawPreOrderPct * preScale)).toFixed(2));
+    return {
+      orderSizePct,
+      maxCapPct,
+      tier: "conservative",
+      multApplied: preScale,
+    };
+  }
+
+  const maxCapPct = Number(Math.max(5, Math.min(25, plan.maxCapPct * relScale)).toFixed(2));
+  const orderSizePct = Number(Math.max(4, Math.min(maxCapPct, plan.orderSizePct * relScale)).toFixed(2));
+  return {
+    orderSizePct,
+    maxCapPct,
+    tier: plan.tier,
+    multApplied: Number(relScale.toFixed(4)),
+  };
+}
+
 export interface EndgameMakerSnipePlan {
   shouldTryMakerSnipe: boolean;
   makerPriceCents: number;

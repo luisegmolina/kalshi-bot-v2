@@ -38,6 +38,10 @@ import {
 import { analyzeMarket } from "./marketAnalyzer.js";
 import { CAPITAL_TIER_KEYS, CAPITAL_TIERS } from "./positionSizing.js";
 import {
+  applyEndgameSizeMultiplier,
+  computeEndgameQualityBankrollPct,
+} from "./quantBoosters.js";
+import {
   ADMIN_PERSONAL_CONFIG_PRESET,
   MARKET_SPECIALIZED_PROFILES,
   PRESET_KEYS,
@@ -918,5 +922,66 @@ describe("Production Readiness Audit Suite (Phases 1–9)", () => {
     }
     assert.equal(getPersistScheduleCount(), countAfterFirstPos, "Identical savePosition calls must trigger 0 extra disk writes");
     assert.equal(getOpenPositions("demo", uid)["KXBTC15M-26NOV281200-00"]?.contracts, 20);
+
+    // Phase 7: Partial savePosition updates MUST preserve tp_order_id, trail_armed, be_armed, and external unless explicitly cleared
+    const partialTicker = "KXBTC15M-26NOV281215-15";
+    savePosition("demo", partialTicker, "yes", 52, 10, {
+      user_id: uid,
+      tp_order_id: "tp-keep-99",
+      tp_price: 69,
+      tp_order_contracts: 5,
+      trail_armed: true,
+      be_armed: true,
+      is_external: true,
+    });
+    savePosition("demo", partialTicker, "yes", 52, 8, { user_id: uid });
+    const preservedPos = getOpenPositions("demo", uid)[partialTicker];
+    assert.equal(preservedPos?.contracts, 8);
+    assert.equal(preservedPos?.tp_order_id, "tp-keep-99");
+    assert.equal(preservedPos?.tp_price, 69);
+    assert.equal(preservedPos?._tp_order_contracts, 5);
+    assert.equal(preservedPos?.trail_armed, true);
+    assert.equal(preservedPos?.be_armed, true);
+    assert.equal(preservedPos?.external, true);
+
+    savePosition("demo", partialTicker, "yes", 52, 8, {
+      user_id: uid,
+      tp_order_id: "",
+      tp_price: 0,
+      trail_armed: false,
+    });
+    const clearedPos = getOpenPositions("demo", uid)[partialTicker];
+    assert.equal(clearedPos?.tp_order_id, undefined);
+    assert.equal(clearedPos?.tp_price, undefined);
+    assert.equal(clearedPos?._tp_order_contracts, undefined);
+    assert.equal(clearedPos?.trail_armed, false);
+    assert.equal(clearedPos?.be_armed, true);
+
+    // Phase 8: applyEndgameSizeMultiplier scales Endgame 1:30 around 1.5x baseline across 0.5x..4.0x while keeping Pre-Endgame <= 4%
+    const stdPlan = computeEndgameQualityBankrollPct({ cushionAtr: 2.9, askCents: 91 });
+    assert.equal(applyEndgameSizeMultiplier(stdPlan, 1.5).orderSizePct, 12);
+    assert.equal(applyEndgameSizeMultiplier(stdPlan, 1.5).maxCapPct, 15);
+    assert.equal(applyEndgameSizeMultiplier(stdPlan, 0.5).orderSizePct, 4);
+    assert.equal(applyEndgameSizeMultiplier(stdPlan, 1.2).orderSizePct, 9.6);
+    assert.equal(applyEndgameSizeMultiplier(stdPlan, 3.0).orderSizePct, 24);
+    const maxClamped = applyEndgameSizeMultiplier(stdPlan, 4.0);
+    assert.equal(maxClamped.orderSizePct, 25);
+    assert.equal(maxClamped.maxCapPct, 25);
+
+    const preCrypto = applyEndgameSizeMultiplier(stdPlan, 3.0, {
+      isPreEndgame: true,
+      isBasisProne: false,
+      baseOrderSizePct: 4,
+    });
+    assert.equal(preCrypto.orderSizePct, 4);
+    assert.equal(preCrypto.maxCapPct, 4);
+
+    const preDownscaled = applyEndgameSizeMultiplier(stdPlan, 0.5, {
+      isPreEndgame: true,
+      isBasisProne: true,
+      baseOrderSizePct: 4,
+    });
+    assert.equal(preDownscaled.orderSizePct, 1.5);
+    assert.equal(preDownscaled.maxCapPct, 1.5);
   });
 });

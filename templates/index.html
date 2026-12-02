@@ -2129,10 +2129,10 @@
                     <option value="0" {% if cfg.strike_shield_enabled == 0 %}selected{% endif %}>Solo regla fija (Nunca SL ganando Target)</option>
                   </select>
                 </div>
-                <div title="Regla permanente en todas las configuraciones: en los últimos ~1:30 compra bloques ya decididos (>=2.5x ATR sobre Target, 80–94¢ -> 100¢ y $0 fee salida)">
+                <div title="Regla permanente en todas las configuraciones: en los últimos ~1:30 compra bloques ya decididos (>=2.5x ATR sobre Target, 89–94¢ -> 100¢ y $0 fee salida). La franja 80–88¢ se activa con Pre-Endgame 2:30 en Motores Alpha.">
                   <label class="block text-[11px] text-amber-300 font-semibold mb-1">Endgame 1:30 (Siempre Activo)</label>
                   <select name="auto_endgame_harvest" id="cfg_auto_endgame_harvest" class="field">
-                    <option value="1" selected>Siempre Activo (80–94¢ → 100¢ · Todas las configs)</option>
+                    <option value="1" selected>Siempre Activo (89–94¢ → 100¢ · Todas las configs)</option>
                   </select>
                 </div>
                 <div title="Multiplicador de tamaño directo (sin recorte Kelly) para entradas de Bloque Casi Ganado (80–94¢)">

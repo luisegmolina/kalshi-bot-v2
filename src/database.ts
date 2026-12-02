@@ -3053,6 +3053,8 @@ export function savePosition(
   const uid = Number(opts.user_id ?? 1);
   const key = posKey(uid, mode, ticker);
   const prev = positionsMap.get(key);
+  const nextTpOrderId = opts.tp_order_id !== undefined ? opts.tp_order_id : prev?.tp_order_id || "";
+  const nextTpPrice = opts.tp_price !== undefined ? opts.tp_price : prev?.tp_price || 0;
   const nextPos = {
     user_id: uid,
     mode,
@@ -3061,20 +3063,20 @@ export function savePosition(
     entry_cents: Math.trunc(entryCents),
     contracts: Math.trunc(contracts),
     updated_at: prev?.updated_at || new Date().toISOString(),
-    tp_order_id: opts.tp_order_id || "",
-    tp_price: opts.tp_price || 0,
+    tp_order_id: nextTpOrderId,
+    tp_price: nextTpPrice,
     tp_cents: opts.tp_cents !== undefined ? Math.trunc(opts.tp_cents) : prev?.tp_cents,
     sl_cents: opts.sl_cents !== undefined ? Math.trunc(opts.sl_cents) : prev?.sl_cents,
-    trail_armed: Boolean(opts.trail_armed),
-    be_armed: Boolean(opts.be_armed),
-    external: Boolean(opts.is_external),
+    trail_armed: opts.trail_armed !== undefined ? Boolean(opts.trail_armed) : Boolean(prev?.trail_armed),
+    be_armed: opts.be_armed !== undefined ? Boolean(opts.be_armed) : Boolean(prev?.be_armed),
+    external: opts.is_external !== undefined ? Boolean(opts.is_external) : Boolean(prev?.external),
     is_endgame: opts.is_endgame !== undefined ? Boolean(opts.is_endgame) : Boolean(prev?.is_endgame),
     runner_100c: opts.runner_100c !== undefined ? Boolean(opts.runner_100c) : Boolean(prev?.runner_100c),
     scale_out_50: opts.scale_out_50 !== undefined ? Boolean(opts.scale_out_50) : Boolean(prev?.scale_out_50),
     entry_is_maker: opts.entry_is_maker !== undefined ? Boolean(opts.entry_is_maker) : Boolean(prev?.entry_is_maker),
     ...(opts.tp_order_contracts !== undefined
       ? { _tp_order_contracts: Math.trunc(opts.tp_order_contracts) }
-      : prev?._tp_order_contracts !== undefined && opts.tp_order_id
+      : prev?._tp_order_contracts !== undefined && nextTpOrderId
       ? { _tp_order_contracts: prev._tp_order_contracts }
       : {}),
     ...(opts.scale_out_initial_contracts !== undefined

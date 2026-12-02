@@ -377,6 +377,8 @@ export function createTradingRouter(deps: TradingRoutesDeps): Router {
             delete p.tp_price;
             savePosition(cfg.mode, tk, p.side, p.entry_cents, p.contracts, {
               user_id: user.id,
+              tp_order_id: "",
+              tp_price: 0,
               trail_armed: Boolean(p.trail_armed),
               be_armed: Boolean(p.be_armed),
               is_external: Boolean(p.external),

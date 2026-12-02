@@ -16,6 +16,7 @@ import { getActiveProfileRiskMult } from "./autoProfileSelector.js";
 import { calcProbGbmClassic, computeAllProbModels, normalCdf } from "./probModels.js";
 import { classifyGeminiHttpStatus, runGeminiMarketPrediction, type AiPrediction } from "./aiTrader.js";
 import {
+  applyEndgameSizeMultiplier,
   computeEndgameQualityBankrollPct,
   computeSmartMakerEdgeCreditCents,
   evaluateMidRoundGammaStrikeGate,
@@ -2542,9 +2543,14 @@ export async function analyzeMarket(params: {
     profileRiskMult,
   });
 
-  const endgameQualityPreview = computeEndgameQualityBankrollPct({
+  const endgameQualityBase = computeEndgameQualityBankrollPct({
     cushionAtr: endgameCushionAtr > 0 ? endgameCushionAtr : 2.6,
     askCents: chosenAsk || 91,
+  });
+  const endgameQualityPreview = applyEndgameSizeMultiplier(endgameQualityBase, cfg.endgame_size_mult, {
+    isPreEndgame: isPreEndgameDiscount,
+    isBasisProne: seriesInfo.category !== "crypto",
+    baseOrderSizePct: Number(cfg.order_size_pct ?? 4),
   });
   const effUseKellyForSignal = isEndgameHarvest ? false : useKelly;
   const dynamicSizing =
@@ -2570,7 +2576,7 @@ export async function analyzeMarket(params: {
           priceCents: chosenAsk,
           balanceUsd: balance_usd,
           remainingDailyUsd: remaining_daily_usd,
-          aiContractsMult: 1.0,
+          aiContractsMult: isEndgameHarvest && (balance_usd === null || balance_usd <= 0) ? endgameQualityPreview.multApplied : 1.0,
           profileRiskMult: isEndgameHarvest ? 1.0 : profileRiskMult,
         })
       : previewSizing;
