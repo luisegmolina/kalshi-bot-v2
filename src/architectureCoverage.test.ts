@@ -393,3 +393,33 @@ test("Architecture #6: securityRoutes & tradingRoutes register all endpoints and
     resetInMemoryDbForTest();
   }
 });
+
+test("Architecture #7: Guided 3-step onboarding wizard, 5 core UI presets, and collapsible analytics drawers are wired", () => {
+  const root = process.cwd();
+  const html = fs.readFileSync(path.join(root, "templates/index.html"), "utf8");
+  const onboardingPartial = fs.readFileSync(path.join(root, "templates/partials/onboarding-modal.html"), "utf8");
+  const analyticsPartial = fs.readFileSync(path.join(root, "templates/partials/analytics-pro.html"), "utf8");
+  const appPro = fs.readFileSync(path.join(root, "public/app-pro.js"), "utf8");
+
+  // 1. 3-Step Onboarding Wizard HTML + JS
+  assert.ok(html.includes('id="btnOpenOnboardingWizard"'), "index.html missing onboarding button");
+  assert.ok(html.includes('partials/onboarding-modal.html'), "index.html missing onboarding partial include");
+  for (const id of ['id="onboardingModal"', 'id="onbStep1"', 'id="onbStep2"', 'id="onbStep3"']) {
+    assert.ok(onboardingPartial.includes(id), `onboarding-modal.html missing ${id}`);
+  }
+  for (const fn of ["function openOnboardingWizard(", "async function runOnboardingConnectionTest(", "async function finishOnboardingWizard("]) {
+    assert.ok(appPro.includes(fn), `app-pro.js missing onboarding controller ${fn}`);
+  }
+
+  // 2. Consolidated 5 distinct core profiles in main grid + secondary drawer
+  assert.ok(html.includes("['ai_hibrido', 'automata_15m', 'endgame_safe', 'reversion_finde']"), "Main presets grid must filter to core distinct profiles");
+  assert.ok(html.includes('data-preset-key="copilot_endgame"'), "Main presets grid must include Copiloto Manual + Endgame 1:30 card");
+  assert.ok(html.includes('<details id="secondaryPresetsDrawer"'), "Secondary overlapping presets must be collapsed in secondaryPresetsDrawer");
+
+  // 3. Heavy secondary panels collapsed into <details> drawers to reduce frontend density
+  assert.ok(html.includes('<details id="autoSwitchAuditPanel"'), "autoSwitchAuditPanel must be a collapsible <details>");
+  assert.ok(html.includes('<details id="seriesHourHeatmapPanel"'), "seriesHourHeatmapPanel must be a collapsible <details>");
+  assert.ok(html.includes('<details id="modelCalibrationDrawer"'), "modelCalibrationDrawer must be a collapsible <details>");
+  assert.ok(analyticsPartial.includes('<details id="whatIfSimulatorPanel"'), "whatIfSimulatorPanel must be a collapsible <details>");
+  assert.ok(analyticsPartial.includes('<details id="shadowComparatorPanel"'), "shadowComparatorPanel must be a collapsible <details>");
+});

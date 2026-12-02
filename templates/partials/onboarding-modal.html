@@ -1,0 +1,92 @@
+  <div id="onboardingModal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onclick="if(event.target===this) closeOnboardingWizard()">
+    <div class="w-full max-w-xl rounded-2xl bg-[#0B101C] border border-emerald-400/35 shadow-2xl overflow-hidden">
+      <div class="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between gap-3 bg-[#090E18]">
+        <div>
+          <div class="font-mono text-[10px] uppercase tracking-wider text-emerald-300 font-bold">Inicio Rápido · Kalshi Quant Pro</div>
+          <h3 class="text-base font-bold text-white">Asistente de Configuración en 3 Pasos</h3>
+        </div>
+        <button type="button" onclick="closeOnboardingWizard()" class="px-2.5 py-1 rounded-md bg-white/[0.05] hover:bg-white/[0.1] text-slate-300 text-xs cursor-pointer">✕</button>
+      </div>
+
+      <div class="px-5 pt-4">
+        <div class="grid grid-cols-3 gap-2 font-mono text-[10px] text-center">
+          <button type="button" id="onbTab1" onclick="setOnboardingStep(1)" class="py-1.5 px-2 rounded-md border border-emerald-400/50 bg-emerald-500/15 text-emerald-200 font-bold cursor-pointer">1. Conectar API (Demo)</button>
+          <button type="button" id="onbTab2" onclick="setOnboardingStep(2)" class="py-1.5 px-2 rounded-md border border-white/10 bg-white/[0.03] text-slate-400 font-semibold cursor-pointer">2. Probar Conexión</button>
+          <button type="button" id="onbTab3" onclick="setOnboardingStep(3)" class="py-1.5 px-2 rounded-md border border-white/10 bg-white/[0.03] text-slate-400 font-semibold cursor-pointer">3. Escala &amp; Copiloto</button>
+        </div>
+      </div>
+
+      <div class="p-5 space-y-4">
+        <!-- PASO 1 -->
+        <div id="onbStep1" class="space-y-3">
+          <div class="rounded-lg bg-sky-500/10 border border-sky-400/30 p-3 text-xs text-sky-100 leading-relaxed">
+            <strong class="text-sky-300">Recomendado:</strong> Empieza con tu clave <strong>DEMO</strong> (sin dinero real) para familiarizarte con el Copiloto y el Endgame 1:30 antes de pasar a LIVE.
+          </div>
+          <div class="flex items-center gap-2 font-mono text-xs">
+            <button type="button" id="onbModeDemo" onclick="setOnboardingMode('demo')" class="flex-1 py-2 rounded-lg border border-sky-400/60 bg-sky-500/20 text-sky-100 font-bold cursor-pointer">DEMO (Práctica · Recomendado)</button>
+            <button type="button" id="onbModeLive" onclick="setOnboardingMode('live')" class="flex-1 py-2 rounded-lg border border-white/10 bg-white/[0.03] text-slate-400 font-semibold cursor-pointer">LIVE (Dinero Real)</button>
+          </div>
+          <div class="space-y-2.5 text-xs">
+            <div>
+              <label class="block text-[11px] text-slate-300 font-semibold mb-1">API Key ID de Kalshi</label>
+              <input type="text" id="onbApiKeyId" autocomplete="off" placeholder="Ej. 9a1b2c3d-4e5f-..." class="field font-mono text-xs" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-300 font-semibold mb-1">Clave Privada PEM (cifrada AES-256 en servidor)</label>
+              <textarea id="onbPrivateKeyPem" rows="4" placeholder="-----BEGIN PRIVATE KEY-----&#10;...&#10;-----END PRIVATE KEY-----" class="field font-mono text-[11px]"></textarea>
+            </div>
+          </div>
+          <div class="flex items-center justify-between pt-2">
+            <button type="button" onclick="setOnboardingStep(2)" class="text-xs text-slate-400 hover:text-white cursor-pointer">Ya tengo claves guardadas →</button>
+            <button type="button" onclick="setOnboardingStep(2); runOnboardingConnectionTest();" class="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs cursor-pointer">Guardar y Probar Conexión →</button>
+          </div>
+        </div>
+
+        <!-- PASO 2 -->
+        <div id="onbStep2" class="hidden space-y-3">
+          <p class="text-xs text-slate-300">Verificamos tus credenciales contra el servidor de Kalshi, comprobamos latencia y leemos tu saldo disponible.</p>
+          <div id="onbConnResultBox" class="rounded-lg bg-[#070B14] border border-white/10 p-4 font-mono text-xs text-slate-300 min-h-[76px] flex items-center justify-center text-center">
+            Pulsa el botón para probar tu conexión con Kalshi.
+          </div>
+          <div class="flex items-center justify-between gap-2 pt-2">
+            <button type="button" onclick="setOnboardingStep(1)" class="px-3 py-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-slate-300 text-xs font-semibold cursor-pointer">← Volver</button>
+            <div class="flex items-center gap-2">
+              <button type="button" id="btnOnbTestConn" onclick="runOnboardingConnectionTest()" class="px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-[#04101d] font-bold text-xs cursor-pointer">Probar Conexión</button>
+              <button type="button" id="btnOnbNext3" onclick="setOnboardingStep(3)" class="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs cursor-pointer">Siguiente Paso →</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- PASO 3 -->
+        <div id="onbStep3" class="hidden space-y-3.5">
+          <div class="space-y-1.5">
+            <label class="block text-xs font-bold text-white">1. Elige tu Escala de Capital USD</label>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-[11px]" id="onbTierPicker">
+              <button type="button" data-onb-tier="micro" onclick="selectOnboardingTier('micro')" class="p-2.5 rounded-lg border border-white/10 bg-[#090D16] text-left cursor-pointer"><div class="font-bold text-white">Micro</div><div class="text-[10px] text-emerald-300">$15–$250</div></button>
+              <button type="button" data-onb-tier="estandar" onclick="selectOnboardingTier('estandar')" class="p-2.5 rounded-lg border border-emerald-400/60 bg-emerald-500/15 text-left cursor-pointer"><div class="font-bold text-white">Estándar</div><div class="text-[10px] text-emerald-300">$250–$2.5k</div></button>
+              <button type="button" data-onb-tier="pro" onclick="selectOnboardingTier('pro')" class="p-2.5 rounded-lg border border-white/10 bg-[#090D16] text-left cursor-pointer"><div class="font-bold text-white">Pro</div><div class="text-[10px] text-emerald-300">$2.5k–$15k</div></button>
+              <button type="button" data-onb-tier="institucional" onclick="selectOnboardingTier('institucional')" class="p-2.5 rounded-lg border border-white/10 bg-[#090D16] text-left cursor-pointer"><div class="font-bold text-white">Institucional</div><div class="text-[10px] text-emerald-300">$15k+</div></button>
+            </div>
+          </div>
+          <div class="space-y-1.5">
+            <label class="block text-xs font-bold text-white">2. Elige tu Modo de Operación Inicial</label>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <button type="button" id="onbOpCopilot" onclick="selectOnboardingOpMode('copilot_endgame')" class="p-3 rounded-lg border border-sky-400/60 bg-sky-500/15 text-left cursor-pointer space-y-1">
+                <div class="font-bold text-white">🛡️ Copiloto Manual + Endgame 1:30</div>
+                <div class="text-[11px] text-slate-300">Recomendado: tú decides compras Mid-Round y el bot caza cierres seguros 1:30.</div>
+              </button>
+              <button type="button" id="onbOpAuto" onclick="selectOnboardingOpMode('autonomous')" class="p-3 rounded-lg border border-white/10 bg-[#090D16] text-left cursor-pointer space-y-1">
+                <div class="font-bold text-white">🤖 Autónomo Blindado 24/7</div>
+                <div class="text-[11px] text-slate-400">IA + Quant opera automáticamente con TP Maker, Stop Loss y Endgame 1:30.</div>
+              </button>
+            </div>
+          </div>
+          <div id="onbFinishStatus" class="hidden rounded-lg p-2.5 text-xs font-mono"></div>
+          <div class="flex items-center justify-between pt-2">
+            <button type="button" onclick="setOnboardingStep(2)" class="px-3 py-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-slate-300 text-xs font-semibold cursor-pointer">← Volver</button>
+            <button type="button" id="btnOnbFinish" onclick="finishOnboardingWizard()" class="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs cursor-pointer">Aplicar y Empezar a Operar ✓</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>

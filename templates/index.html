@@ -443,7 +443,10 @@
           </span>
           <span id="apiBannerMsg" class="msg-body-text font-medium">Conecta tu API Key ID y Clave Privada PEM de Kalshi (Demo o Live) para habilitar ejecución automática y órdenes en vivo.</span>
         </div>
-        <button type="button" onclick="switchView('config')" class="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-[#04101d] font-bold cursor-pointer shrink-0">Configurar API</button>
+        <div class="flex items-center gap-2 shrink-0">
+          <button type="button" id="btnOpenOnboardingWizard" onclick="openOnboardingWizard(1)" class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold cursor-pointer">🚀 Asistente 3 Pasos</button>
+          <button type="button" onclick="switchView('config')" class="px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-bold cursor-pointer">Ajustes</button>
+        </div>
       </div>
 
       <main class="flex-1 p-4 pb-24 lg:p-6 lg:pb-6 max-w-[1920px] w-full mx-auto">
@@ -1153,15 +1156,15 @@
           <div class="space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 class="text-sm font-bold text-white tracking-tight">1. Perfiles Oficiales del Bot (6 Estrategias Distintas · Ronda 15m + Endgame 1:30)</h3>
-                <p class="text-[11px] text-slate-400">Cada perfil trae su propio Stop Loss preconfigurado con límites mínimo/máximo validados, reglas explícitas de entrada/no-entrada y cierre obligatorio antes de liquidación.</p>
+                <h3 class="text-sm font-bold text-white tracking-tight">1. Perfiles Principales del Bot (5 Estrategias Distintas · Ronda 15m + Endgame 1:30)</h3>
+                <p class="text-[11px] text-slate-400">Selección depurada sin perfiles redundantes ni descartados. Cada perfil incluye Stop Loss validado, reglas explícitas y cierre Endgame 1:30.</p>
               </div>
               <span class="px-2.5 py-1 rounded-md bg-emerald-500/15 border border-emerald-500/35 font-mono text-[10px] font-bold text-emerald-200">Endgame 1:30 Siempre Activo</span>
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4" id="presetsGrid">
               {% for key, p in (active_presets_cfg or presets_cfg) %}
-              {% if not p.hidden_from_catalog %}
+              {% if not p.hidden_from_catalog and key in ['ai_hibrido', 'automata_15m', 'endgame_safe', 'reversion_finde'] %}
               <div
                 class="panel p-4 flex flex-col justify-between gap-3 preset-card"
                 data-preset-key="{{ key }}"
@@ -1229,19 +1232,77 @@
               </div>
               {% endif %}
               {% endfor %}
+
+              <!-- 5.º Perfil Core: Copiloto Manual + Endgame Élite 1:30 -->
+              <div class="panel p-4 flex flex-col justify-between gap-3 preset-card border-sky-400/35" data-preset-key="copilot_endgame" data-strategy="copilot_endgame">
+                <div class="space-y-2">
+                  <div class="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 class="text-sm font-bold text-white" data-es="Copiloto Manual + Endgame 1:30" data-en="Manual Copilot + Endgame 1:30">Copiloto Manual + Endgame 1:30</h3>
+                      <p class="text-[11px] font-mono text-sky-300/90 mt-0.5">0 Entradas Mid-Round · Control Total</p>
+                    </div>
+                    <span class="font-mono text-[10px] uppercase tracking-wider text-emerald-300 shrink-0">RECOMENDADO</span>
+                  </div>
+                  <p class="text-xs text-slate-300 leading-relaxed">Bloquea compras autónomas en mitad de ronda: tú decides entradas manuales en 1 clic mientras el bot protege salidas y caza únicamente cierres seguros 1:30 (≥93% prob.).</p>
+                  <div class="text-[11px] text-slate-500"><span>Ideal:</span> <span class="text-slate-300">Usuarios nuevos, cuentas en validación o control manual asistido por IA.</span></div>
+                  <div class="grid grid-cols-3 gap-2 pt-2 border-t border-white/[0.06] font-mono text-[11px] tabular-nums">
+                    <div><span class="text-[10px] text-slate-500 block">Mid-Round</span><span class="text-amber-200">Manual</span></div>
+                    <div><span class="text-[10px] text-slate-500 block">Endgame</span><span class="text-emerald-300">Auto 1:30</span></div>
+                    <div><span class="text-[10px] text-slate-500 block">Protección</span><span class="text-sky-300">TP/SL/BE</span></div>
+                  </div>
+                </div>
+                <div class="pt-3 border-t border-white/[0.06] flex items-center gap-2">
+                  <button type="button" onclick="setQuickOpMode('copilot_endgame')" class="flex-1 py-2 rounded-md bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/45 text-sky-200 font-bold text-xs transition-colors cursor-pointer">
+                    Activar Copiloto + 1:30
+                  </button>
+                </div>
+              </div>
             </div>
+
+            <details id="secondaryPresetsDrawer" class="panel overflow-hidden border-white/[0.08] group">
+              <summary class="px-4 py-2.5 cursor-pointer select-none list-none flex items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02] text-xs">
+                <span class="font-semibold text-slate-300">Otros perfiles especializados (Tendencia Macro 60m · Defensivo / Preservación)</span>
+                <span class="font-mono text-[10px] text-slate-400 group-open:text-sky-300">Expandir / Contraer</span>
+              </summary>
+              <div class="p-4 border-t border-white/[0.07] grid grid-cols-1 md:grid-cols-2 gap-4">
+                {% for key, p in (active_presets_cfg or presets_cfg) %}
+                {% if not p.hidden_from_catalog and key not in ['ai_hibrido', 'automata_15m', 'endgame_safe', 'reversion_finde'] %}
+                <div class="panel p-4 flex flex-col justify-between gap-3 preset-card" data-preset-key="{{ key }}" data-strategy="{{ p.strategy_mode }}" data-model="{{ p.prob_model }}" data-risk-mult="{{ p.risk_mult or 1 }}" data-tp="{{ p.tp_cents }}" data-sl="{{ p.sl_cents }}" data-sl-min="{{ p.sl_min_cents if p.sl_min_cents is defined else 0 }}" data-sl-max="{{ p.sl_max_cents if p.sl_max_cents is defined else 30 }}" data-maker="{{ p.maker_entry }}" data-min-px="{{ p.min_price_cents }}" data-max-px="{{ p.max_price_cents }}">
+                  <div class="space-y-1.5">
+                    <div class="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 class="text-sm font-bold text-white" data-es="{{ p.label }}" data-en="{{ p.label_en or p.label }}">{{ p.label }}</h3>
+                        <p class="text-[11px] font-mono text-sky-300/90">{{ p.badge }}</p>
+                      </div>
+                      <span class="font-mono text-[10px] uppercase text-slate-400 shrink-0">{{ p.risk_tier }} · {{ ((p.risk_mult or 1) * 100) | round | int }}%</span>
+                    </div>
+                    <p class="text-xs text-slate-300 leading-relaxed">{{ p.objective_es or p.summary }}</p>
+                  </div>
+                  <div class="pt-2.5 border-t border-white/[0.06] flex items-center gap-2">
+                    <button type="button" onclick="applyPresetNow('{{ key }}')" class="flex-1 py-2 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 font-bold text-xs cursor-pointer">Activar Ahora</button>
+                    <button type="button" onclick="loadPresetToForm('{{ key }}')" class="px-3 py-2 rounded-md bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.09] text-slate-300 font-semibold text-xs cursor-pointer">Editar</button>
+                  </div>
+                </div>
+                {% endif %}
+                {% endfor %}
+              </div>
+            </details>
           </div>
 
-          <div id="autoSwitchAuditPanel" class="panel p-4 space-y-3 border-sky-500/25">
-            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
+          <details id="autoSwitchAuditPanel" class="panel overflow-hidden border-sky-500/25 group">
+            <summary class="px-4 py-3 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02]">
               <div>
                 <h3 class="text-sm font-bold text-white">Registro de Cambio Automático de Estrategia &amp; Override Admin</h3>
-                <p class="text-[11px] text-slate-400">Historial en vivo de cambios por régimen de mercado (con histéresis ≥4 pts, ≥2 ticks y cooldown 15m).</p>
+                <p class="text-[11px] text-slate-400">Historial en vivo de cambios por régimen de mercado y control de Override manual Admin.</p>
               </div>
-              <span id="adminOverrideStatusBadge" class="px-2.5 py-1 rounded-md font-mono text-[10px] font-bold border {% if cfg.admin_strategy_override %}bg-amber-500/20 border-amber-400/50 text-amber-200{% else %}bg-white/[0.04] border-white/10 text-slate-400{% endif %}">
-                {% if cfg.admin_strategy_override %}Override Admin Activo: {{ cfg.admin_strategy_override }}{% else %}Sin Override Admin{% endif %}
-              </span>
-            </div>
+              <div class="flex items-center gap-2">
+                <span id="adminOverrideStatusBadge" class="px-2.5 py-1 rounded-md font-mono text-[10px] font-bold border {% if cfg.admin_strategy_override %}bg-amber-500/20 border-amber-400/50 text-amber-200{% else %}bg-white/[0.04] border-white/10 text-slate-400{% endif %}">
+                  {% if cfg.admin_strategy_override %}Override Admin Activo: {{ cfg.admin_strategy_override }}{% else %}Sin Override Admin{% endif %}
+                </span>
+                <span class="font-mono text-[10px] text-slate-400 group-open:text-sky-300">Expandir / Contraer</span>
+              </div>
+            </summary>
+            <div class="p-4 border-t border-white/[0.07] space-y-3">
 
             {% if user.role == 'admin' %}
             <div class="rounded-lg bg-[#090E1A] border border-amber-500/30 p-3 flex flex-col lg:flex-row lg:items-end gap-2.5 text-xs">
@@ -1280,7 +1341,8 @@
             <div id="autoSwitchHistoryList" class="space-y-1.5 text-[11px] font-mono text-slate-400 max-h-44 overflow-y-auto">
               <div class="py-2 text-center text-slate-500">Sin cambios automáticos registrados en esta sesión.</div>
             </div>
-          </div>
+            </div>
+          </details>
 
           <div id="capitalScaleSection" class="panel p-4 sm:p-5 space-y-3.5 border-emerald-500/30">
             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3">
@@ -1386,50 +1448,7 @@
             </div>
           </details>
 
-          {% if market_profiles_cfg %}
-          <details id="marketProfilesDrawer" class="panel overflow-hidden border-sky-500/25 group">
-            <summary class="px-4 py-3 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02]">
-              <div>
-                <h3 class="text-sm font-bold text-white tracking-tight">Perfiles por Mercado 15m (Backtest Histórico 48h)</h3>
-                <p class="text-[11px] text-slate-400">Parámetros por serie individual (BTC, ETH, FX, Índices). El backtest no garantiza resultados futuros.</p>
-              </div>
-              <span class="font-mono text-[10px] text-sky-300">Expandir / Contraer</span>
-            </summary>
-            <div id="marketSpecializedSection" class="p-4 border-t border-white/[0.07] space-y-3.5">
-              <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3" id="marketProfilesGrid">
-                {% for mkey, mp in market_profiles_cfg %}
-                <div class="market-prof-card rounded-lg bg-[#090D16] border {% if mp.status == 'live' %}border-emerald-500/30 hover:border-emerald-400/60{% elif mp.status == 'discarded' %}border-rose-500/30 hover:border-rose-400/60{% else %}border-amber-500/25 hover:border-amber-400/50{% endif %} p-3 flex flex-col justify-between gap-2.5 transition-colors" data-series="{{ mp.series_ticker }}">
-                  <div class="space-y-1.5">
-                    <div class="flex items-center justify-between gap-1.5">
-                      <span class="font-mono text-sm font-extrabold text-white">{{ mp.asset }} <span class="text-[11px] text-slate-400 font-normal">{{ mp.series_ticker }}</span></span>
-                      <span class="px-2 py-1 rounded font-mono text-[10px] font-bold {% if mp.status == 'live' %}bg-emerald-500/20 text-emerald-300 border border-emerald-500/40{% elif mp.status == 'discarded' %}bg-rose-500/20 text-rose-300 border border-rose-500/40{% else %}bg-amber-500/15 text-amber-300 border border-amber-500/35{% endif %}">
-                        {% if mp.status == 'live' %}ELEGIBLE EN LIVE{% elif mp.status == 'discarded' %}DESCARTADO{% else %}SOLO DEMO{% endif %}
-                      </span>
-                    </div>
-                    <div class="mp-label text-xs font-semibold text-sky-300 truncate" data-es="{{ mp.label_es }}" data-en="{{ mp.label_en }}">{{ mp.label_es }}</div>
-                    <p class="mp-rationale text-[11px] text-slate-400 leading-snug line-clamp-2" data-es="{{ mp.rationale_es }}" data-en="{{ mp.rationale_en }}" title="{{ mp.rationale_es }}">{{ mp.rationale_es }}</p>
-
-                    <div class="grid grid-cols-2 gap-x-2 gap-y-1.5 pt-1.5 border-t border-white/[0.06] font-mono text-[11px] tabular-nums">
-                      <div><span class="text-slate-500">WR / PF:</span> <strong class="{% if mp.status == 'discarded' %}text-rose-300{% else %}text-emerald-300{% endif %}">{{ mp.backtest_48h.win_rate_pct }}%</strong> · {{ mp.backtest_48h.profit_factor }}</div>
-                      <div><span class="text-slate-500">EV/tr:</span> <strong class="{% if mp.backtest_48h.ev_per_trade_usd >= 0 %}text-white{% else %}text-rose-300{% endif %}">{% if mp.backtest_48h.ev_per_trade_usd >= 0 %}+${{ "%.2f" | format(mp.backtest_48h.ev_per_trade_usd) }}{% else %}-${{ "%.2f" | format(mp.backtest_48h.ev_per_trade_usd * -1) }}{% endif %}</strong></div>
-                      <div><span class="text-slate-500">Edge/TP/SL:</span> <span class="text-slate-200">+{{ mp.min_edge_cents }}¢ · +{{ mp.tp_cents }}/-{{ mp.sl_cents }}¢</span></div>
-                      <div><span class="text-slate-500">15m / Día:</span> <span class="text-sky-300">{% if mp.max_trades_per_market > 1 %}1–{{ mp.max_trades_per_market }}{% else %}1{% endif %} · ≤{{ mp.max_daily_trades_per_series }}/d</span></div>
-                      <div class="col-span-2"><span class="text-slate-500">Horario:</span> <span class="text-slate-300">{{ "%02d" | format(mp.trade_start_hour) }}:00–{{ "%02d" | format(mp.trade_end_hour) }}:59 · ATR {{ mp.min_atr_pct }}–{{ mp.max_atr_pct }}%</span></div>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onclick="applyMarketProfileNow('{{ mp.series_ticker }}')"
-                    class="w-full py-2 rounded-md {% if mp.status == 'live' %}bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300{% elif mp.status == 'discarded' %}bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300{% else %}bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-200{% endif %} font-bold text-xs transition-colors cursor-pointer"
-                  >
-                    Aplicar parámetros
-                  </button>
-                </div>
-                {% endfor %}
-              </div>
-            </div>
-          </details>
-          {% endif %}
+          {% include "partials/market-profiles-drawer.html" %}
 
           <details id="customPresetsDrawer" class="panel overflow-hidden group">
             <summary class="px-4 py-3 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02]">
@@ -1624,32 +1643,38 @@
 
           {% include "partials/analytics-pro.html" %}
 
-          <div id="seriesHourHeatmapPanel" class="panel p-4 space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
+          <details id="seriesHourHeatmapPanel" class="panel overflow-hidden group">
+            <summary class="px-4 py-3 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02]">
               <div>
                 <h3 class="text-sm font-bold text-white">🗓️ Mapa de Calor 24h × Mercado (Bloqueo Horario en 1 Clic)</h3>
-                <p class="text-[11px] text-slate-400">Detecta a qué hora (reloj del bot) ganas o pierdes dinero en cada serie. <strong class="text-slate-200">Haz clic en cualquier celda</strong> para bloquear o desbloquear entradas del bot en esa hora específica.</p>
+                <p class="text-[11px] text-slate-400">Detecta a qué hora ganas o pierdes en cada serie y bloquea horas malas en 1 clic.</p>
               </div>
-              <div class="flex items-center gap-2 font-mono text-[10px]">
+              <span class="font-mono text-[10px] text-slate-400 group-open:text-sky-300">Expandir / Contraer</span>
+            </summary>
+            <div class="p-4 border-t border-white/[0.07] space-y-3">
+              <div class="flex flex-wrap items-center justify-end gap-2 font-mono text-[10px]">
                 <span class="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/35 text-emerald-300">+PnL Ganador</span>
                 <span class="px-2 py-0.5 rounded bg-rose-500/20 border border-rose-500/35 text-rose-300">-PnL Perdedor</span>
                 <span class="px-2 py-0.5 rounded bg-amber-500/25 border border-amber-400/50 text-amber-200">🚫 Hora Bloqueada</span>
               </div>
+              <div id="seriesHourHeatmapBox" class="overflow-x-auto text-xs font-mono">
+                <div class="text-slate-500 py-4 text-center font-sans">Cargando matriz de rentabilidad 24h × mercado...</div>
+              </div>
             </div>
-            <div id="seriesHourHeatmapBox" class="overflow-x-auto text-xs font-mono">
-              <div class="text-slate-500 py-4 text-center font-sans">Cargando matriz de rentabilidad 24h × mercado...</div>
-            </div>
-          </div>
+          </details>
 
-          <div class="panel p-4 space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
+          <details id="modelCalibrationDrawer" class="panel overflow-hidden group">
+            <summary class="px-4 py-3 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02]">
               <div>
                 <h3 class="text-sm font-bold text-white">Calibración empírica de los 5 modelos</h3>
-                <p class="text-xs text-slate-400 leading-relaxed">Una observación por ronda/serie; muestra Brier, intervalo bootstrap del 95% y precisión sobre rondas liquidadas. El resultado es descriptivo y no cambia el modelo operativo.</p>
+                <p class="text-[11px] text-slate-400">Brier, intervalo bootstrap 95% y fiabilidad sobre rondas liquidadas (descriptivo).</p>
               </div>
-              <span id="calibBestBadge" class="px-2.5 py-1 rounded-md bg-sky-500/15 border border-sky-500/30 font-mono text-[11px] text-sky-300 font-semibold">Recopilando muestras...</span>
-            </div>
-            <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div class="flex items-center gap-2">
+                <span id="calibBestBadge" class="px-2.5 py-1 rounded-md bg-sky-500/15 border border-sky-500/30 font-mono text-[11px] text-sky-300 font-semibold">Recopilando muestras...</span>
+                <span class="font-mono text-[10px] text-slate-400 group-open:text-sky-300">Expandir / Contraer</span>
+              </div>
+            </summary>
+            <div class="p-4 border-t border-white/[0.07] grid grid-cols-1 lg:grid-cols-12 gap-4">
               <div id="calibrationModelsBox" class="lg:col-span-7 space-y-1.5 text-xs font-mono">
                 <div class="text-slate-500 py-4 text-center font-sans">Las nuevas operaciones guardan las probabilidades de los 5 modelos para medir su precisión real al liquidar.</div>
               </div>
@@ -1658,7 +1683,7 @@
                 <div class="text-slate-500 py-3 text-center font-sans">Sin muestras cerradas con telemetría probabilística todavía.</div>
               </div>
             </div>
-          </div>
+          </details>
 
           <div class="grid grid-cols-1 xl:grid-cols-12 gap-5">
             <div id="tradesHistoryPanel" class="xl:col-span-7 panel p-4 space-y-3">
@@ -2537,6 +2562,8 @@
       </nav>
     </div>
   </div>
+
+  {% include "partials/onboarding-modal.html" %}
 
   <div id="postMortemModal" onclick="if(event.target===this)closeTradePostMortem()" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5">
     <div class="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl bg-[#0B1120] border border-white/15 shadow-2xl p-4 sm:p-5 space-y-4">

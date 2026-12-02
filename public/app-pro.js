@@ -825,3 +825,193 @@ async function toggleAutoProfileMode() {
   }
 }
 
+// ================= GUIDED 3-STEP ONBOARDING WIZARD =================
+const ONBOARDING_STATE = {
+  step: 1,
+  mode: "demo",
+  tier: "estandar",
+  opMode: "copilot_endgame",
+};
+
+function openOnboardingWizard(step = 1) {
+  const modal = document.getElementById("onboardingModal");
+  if (!modal) return;
+  modal.classList.remove("hidden");
+  setOnboardingMode(ONBOARDING_STATE.mode || "demo");
+  selectOnboardingTier(ONBOARDING_STATE.tier || "estandar");
+  selectOnboardingOpMode(ONBOARDING_STATE.opMode || "copilot_endgame");
+  setOnboardingStep(step);
+}
+
+function closeOnboardingWizard() {
+  const modal = document.getElementById("onboardingModal");
+  if (modal) modal.classList.add("hidden");
+  try { sessionStorage.setItem("kqp_onboarding_dismissed", "1"); } catch {}
+}
+
+function setOnboardingStep(step) {
+  const s = Math.max(1, Math.min(3, Math.trunc(Number(step) || 1)));
+  ONBOARDING_STATE.step = s;
+  for (let i = 1; i <= 3; i++) {
+    const pane = document.getElementById(`onbStep${i}`);
+    const tab = document.getElementById(`onbTab${i}`);
+    if (pane) pane.classList.toggle("hidden", i !== s);
+    if (tab) {
+      tab.className =
+        i === s
+          ? "py-1.5 px-2 rounded-md border border-emerald-400/50 bg-emerald-500/15 text-emerald-200 font-bold cursor-pointer"
+          : i < s
+          ? "py-1.5 px-2 rounded-md border border-sky-400/40 bg-sky-500/10 text-sky-200 font-semibold cursor-pointer"
+          : "py-1.5 px-2 rounded-md border border-white/10 bg-white/[0.03] text-slate-400 font-semibold cursor-pointer";
+    }
+  }
+}
+
+function setOnboardingMode(mode) {
+  const m = mode === "live" ? "live" : "demo";
+  ONBOARDING_STATE.mode = m;
+  const bDemo = document.getElementById("onbModeDemo");
+  const bLive = document.getElementById("onbModeLive");
+  if (bDemo) {
+    bDemo.className =
+      m === "demo"
+        ? "flex-1 py-2 rounded-lg border border-sky-400/60 bg-sky-500/20 text-sky-100 font-bold cursor-pointer"
+        : "flex-1 py-2 rounded-lg border border-white/10 bg-white/[0.03] text-slate-400 font-semibold cursor-pointer";
+  }
+  if (bLive) {
+    bLive.className =
+      m === "live"
+        ? "flex-1 py-2 rounded-lg border border-amber-400/60 bg-amber-500/20 text-amber-100 font-bold cursor-pointer"
+        : "flex-1 py-2 rounded-lg border border-white/10 bg-white/[0.03] text-slate-400 font-semibold cursor-pointer";
+  }
+}
+
+function selectOnboardingTier(tier) {
+  ONBOARDING_STATE.tier = tier || "estandar";
+  document.querySelectorAll("[data-onb-tier]").forEach((btn) => {
+    const active = btn.getAttribute("data-onb-tier") === ONBOARDING_STATE.tier;
+    btn.className = active
+      ? "p-2.5 rounded-lg border border-emerald-400/60 bg-emerald-500/15 text-left cursor-pointer"
+      : "p-2.5 rounded-lg border border-white/10 bg-[#090D16] text-left cursor-pointer";
+  });
+}
+
+function selectOnboardingOpMode(opMode) {
+  ONBOARDING_STATE.opMode = opMode === "autonomous" ? "autonomous" : "copilot_endgame";
+  const cBtn = document.getElementById("onbOpCopilot");
+  const aBtn = document.getElementById("onbOpAuto");
+  if (cBtn) {
+    cBtn.className =
+      ONBOARDING_STATE.opMode === "copilot_endgame"
+        ? "p-3 rounded-lg border border-sky-400/60 bg-sky-500/15 text-left cursor-pointer space-y-1"
+        : "p-3 rounded-lg border border-white/10 bg-[#090D16] text-left cursor-pointer space-y-1";
+  }
+  if (aBtn) {
+    aBtn.className =
+      ONBOARDING_STATE.opMode === "autonomous"
+        ? "p-3 rounded-lg border border-emerald-400/60 bg-emerald-500/15 text-left cursor-pointer space-y-1"
+        : "p-3 rounded-lg border border-white/10 bg-[#090D16] text-left cursor-pointer space-y-1";
+  }
+}
+
+async function runOnboardingConnectionTest() {
+  const box = document.getElementById("onbConnResultBox");
+  const btn = document.getElementById("btnOnbTestConn");
+  if (!box) return;
+  const apiKeyId = String(document.getElementById("onbApiKeyId")?.value || "").trim();
+  const privateKeyPem = String(document.getElementById("onbPrivateKeyPem")?.value || "").trim();
+  box.className = "rounded-lg bg-[#070B14] border border-sky-500/35 p-4 font-mono text-xs text-sky-200 min-h-[76px] flex items-center justify-center text-center";
+  box.textContent = `Probando conexión ${ONBOARDING_STATE.mode.toUpperCase()} con Kalshi...`;
+  if (btn) btn.disabled = true;
+  try {
+    const r = await fetch("/api/test-connection", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mode: ONBOARDING_STATE.mode,
+        api_key_id: apiKeyId || undefined,
+        private_key_pem: privateKeyPem || undefined,
+        save_if_valid: true,
+      }),
+    });
+    const j = await r.json();
+    if (j.ok) {
+      box.className = "rounded-lg bg-emerald-500/10 border border-emerald-400/45 p-4 font-mono text-xs text-emerald-200 min-h-[76px] flex flex-col items-center justify-center text-center gap-1";
+      box.innerHTML = `<div class="font-bold">✓ Conexión ${ONBOARDING_STATE.mode.toUpperCase()} exitosa y guardada</div><div>Saldo disponible: <strong>$${Number(j.balance_usd ?? j.balance ?? 0).toFixed(2)} USD</strong> · Latencia: ${Number(j.latency_ms || 0)}ms</div>`;
+      const apiBanner = document.getElementById("apiBanner");
+      if (apiBanner) apiBanner.classList.add("hidden");
+    } else {
+      box.className = "rounded-lg bg-rose-500/10 border border-rose-400/45 p-4 font-mono text-xs text-rose-200 min-h-[76px] flex items-center justify-center text-center";
+      box.textContent = `✕ ${j.error || "No se pudo conectar con Kalshi. Revisa tu API Key ID y PEM."}`;
+    }
+  } catch {
+    box.className = "rounded-lg bg-rose-500/10 border border-rose-400/45 p-4 font-mono text-xs text-rose-200 min-h-[76px] flex items-center justify-center text-center";
+    box.textContent = "✕ Error de red al probar conexión con Kalshi.";
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function finishOnboardingWizard() {
+  const statusEl = document.getElementById("onbFinishStatus");
+  const btn = document.getElementById("btnOnbFinish");
+  if (btn) btn.disabled = true;
+  if (statusEl) {
+    statusEl.className = "rounded-lg p-2.5 text-xs font-mono bg-sky-500/10 border border-sky-400/35 text-sky-200";
+    statusEl.textContent = "Aplicando escala de capital y modo operativo...";
+    statusEl.classList.remove("hidden");
+  }
+  try {
+    const [rTier, rMode] = await Promise.all([
+      fetch("/api/capital-tiers/apply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tier: ONBOARDING_STATE.tier }),
+      }),
+      fetch("/api/bot/quick-mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ op_mode: ONBOARDING_STATE.opMode }),
+      }),
+    ]);
+    const jTier = await rTier.json().catch(() => ({}));
+    const jMode = await rMode.json().catch(() => ({}));
+    if (jTier.ok && jMode.ok) {
+      try { localStorage.setItem("kqp_onboarding_completed", "1"); } catch {}
+      closeOnboardingWizard();
+      if (typeof showToast === "function") {
+        showToast("✓ Configuración inicial lista. ¡Bienvenido a Kalshi Quant Pro!", "ok");
+      }
+      if (typeof pollLive === "function") pollLive();
+    } else {
+      if (statusEl) {
+        statusEl.className = "rounded-lg p-2.5 text-xs font-mono bg-rose-500/10 border border-rose-400/45 text-rose-200";
+        statusEl.textContent = jTier.error || jMode.error || "No se pudo aplicar la configuración inicial.";
+      }
+    }
+  } catch {
+    if (statusEl) {
+      statusEl.className = "rounded-lg p-2.5 text-xs font-mono bg-rose-500/10 border border-rose-400/45 text-rose-200";
+      statusEl.textContent = "Error de red aplicando la configuración inicial.";
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+if (typeof window !== "undefined" && !window.__kqpOnboardingInit) {
+  window.__kqpOnboardingInit = true;
+  setTimeout(() => {
+    try {
+      const apiBanner = document.getElementById("apiBanner");
+      const missingKeys = apiBanner && !apiBanner.classList.contains("hidden");
+      const dismissed = sessionStorage.getItem("kqp_onboarding_dismissed") === "1";
+      const completed = localStorage.getItem("kqp_onboarding_completed") === "1";
+      if (missingKeys && !dismissed && !completed) {
+        openOnboardingWizard(1);
+      }
+    } catch {}
+  }, 1200);
+}
+
+
