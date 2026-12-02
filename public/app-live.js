@@ -1619,11 +1619,29 @@ window.__stratLabel = window.__stratLabel || function (m) {
       return { roundStartSec, roundCloseSec: roundStartSec + 900, authoritative: false };
     }
 
+    function formatLocalChartTime(unixSec, withSeconds = false) {
+      const n = Number(unixSec);
+      if (!Number.isFinite(n)) return "";
+      const dt = new Date(n * 1000);
+      try {
+        return dt.toLocaleTimeString([], {
+          hour: "numeric",
+          minute: "2-digit",
+          ...(withSeconds ? { second: "2-digit" } : {}),
+        });
+      } catch {
+        const hh = String(dt.getHours()).padStart(2, "0");
+        const mm = String(dt.getMinutes()).padStart(2, "0");
+        const ss = String(dt.getSeconds()).padStart(2, "0");
+        return withSeconds ? `${hh}:${mm}:${ss}` : `${hh}:${mm}`;
+      }
+    }
+
     function buildLive15mSeriesPayload(rawWsTicks, candles, kalshiRef = null) {
       const wsTicks = sanitizeTicks1s(rawWsTicks);
       const cArr = Array.isArray(candles) ? candles : [];
       if (!wsTicks.length && !cArr.length) {
-        return { ticks: [], ema5: [], ema15: [], vwap: [], rsi: [], indState: null, bounds: null, phaseMarkers: [] };
+        return { ticks: [], ema5: [], ema15: [], vwap: [], rsi: [], targetSegment: [], indState: null, bounds: null, window: null, phaseMarkers: [] };
       }
 
       const lastWs = wsTicks[wsTicks.length - 1] || null;
@@ -1632,14 +1650,15 @@ window.__stratLabel = window.__stratLabel || function (m) {
         kalshiRef && Number.isFinite(Number(kalshiRef.synced_now_ms))
           ? Math.floor(Number(kalshiRef.synced_now_ms) / 1000)
           : Math.floor(Date.now() / 1000);
-      const latestDataSec = Math.max(
+      const endSec = Math.max(
         lastWs ? lastWs.time : 0,
         lastC ? Math.min(syncedNowSec, lastC.time + 59) : 0,
         syncedNowSec
       );
-      const bounds = resolveKalshi15mBounds(kalshiRef, latestDataSec);
-      const startSec = bounds.roundStartSec;
-      const endSec = Math.min(bounds.roundCloseSec, Math.max(startSec + 1, latestDataSec));
+      // Match Kalshi's 15M chart framing: always display the full 15-minute window [endSec - 900, endSec]
+      // while marking the exact active 15m round start (where the Target line begins) inside the window.
+      const startSec = endSec - 900;
+      const bounds = resolveKalshi15mBounds(kalshiRef, endSec);
       const twapStartSec = bounds.roundCloseSec - 60;
 
       const firstWsSec = wsTicks.length ? wsTicks[0].time : endSec + 1;
@@ -1674,11 +1693,11 @@ window.__stratLabel = window.__stratLabel || function (m) {
         if (Number.isFinite(val) && val > 0) ticks.push({ time: t, value: val });
       }
       if (!ticks.length) {
-        return { ticks: [], ema5: [], ema15: [], vwap: [], rsi: [], indState: null, bounds, phaseMarkers: [] };
+        return { ticks: [], ema5: [], ema15: [], vwap: [], rsi: [], targetSegment: [], indState: null, bounds, window: { startSec, endSec }, phaseMarkers: [] };
       }
 
       // Context overlays (EMA5, EMA15, VWAP, RSI) stay strictly anchored to the 1m context candles
-      // so visual trend/chop structure matches the backend without synthetic 1s EMA drift.
+      // across the full 15-minute window so visual trend/chop structure matches the backend.
       const d = chartDecimals(), rnd = (v) => Number(Number(v).toFixed(d));
       const ema5 = [], ema15 = [], vwap = [], rsi = [];
       let cIdx = 0;
@@ -1708,37 +1727,70 @@ window.__stratLabel = window.__stratLabel || function (m) {
         rsi.push({ time: pt.time, value: Number(Math.max(1, Math.min(99, rs)).toFixed(1)) });
       }
 
-      const phaseMarkers = [];
-      const firstInRound = ticks.find((pt) => pt.time >= startSec);
-      if (firstInRound) {
-        phaseMarkers.push({
-          time: firstInRound.time,
-          position: "belowBar",
-          color: "#38BDF8",
-          shape: "circle",
-          text: "OPEN 15m",
-        });
-      }
-      const twapPt = ticks.find((pt) => pt.time >= twapStartSec);
-      if (twapPt) {
-        phaseMarkers.push({
-          time: twapPt.time,
-          position: "aboveBar",
-          color: "#F59E0B",
-          shape: "square",
-          text: "TWAP 60s",
-        });
+      // Kalshi-style horizontal Target segment starting strictly at the 15m round open (roundStartSec)
+      const targetPx =
+        kalshiRef && Number.isFinite(Number(kalshiRef.target_price)) && Number(kalshiRef.target_price) > 0
+          ? Number(kalshiRef.target_price)
+          : STATE.chartStrike && STATE.chartStrike > 0
+            ? Number(STATE.chartStrike)
+            : null;
+      const targetSegment = [];
+      if (targetPx && bounds.roundStartSec <= endSec) {
+        const segStart = Math.max(ticks[0].time, bounds.roundStartSec);
+        const segEnd = ticks[ticks.length - 1].time;
+        if (segEnd >= segStart) {
+          targetSegment.push({ time: segStart, value: targetPx });
+          if (segEnd > segStart) targetSegment.push({ time: segEnd, value: targetPx });
+        }
       }
 
-      return { ticks, ema5, ema15, vwap, rsi, indState: null, bounds, phaseMarkers };
+      const phaseMarkers = [];
+      if (bounds.roundStartSec >= startSec && bounds.roundStartSec <= endSec) {
+        const openPt = ticks.find((pt) => pt.time >= bounds.roundStartSec);
+        if (openPt) {
+          phaseMarkers.push({
+            time: openPt.time,
+            position: "aboveBar",
+            color: "#10B981",
+            shape: "circle",
+            text: targetPx ? `Target ${fmtChartPx(targetPx)}` : "OPEN 15m",
+          });
+        }
+      }
+      if (twapStartSec >= startSec && twapStartSec <= endSec) {
+        const twapPt = ticks.find((pt) => pt.time >= twapStartSec);
+        if (twapPt) {
+          phaseMarkers.push({
+            time: twapPt.time,
+            position: "aboveBar",
+            color: "#F59E0B",
+            shape: "square",
+            text: "TWAP 60s",
+          });
+        }
+      }
+
+      return {
+        ticks,
+        ema5,
+        ema15,
+        vwap,
+        rsi,
+        targetSegment,
+        indState: null,
+        bounds,
+        window: { startSec: ticks[0].time, endSec: ticks[ticks.length - 1].time },
+        phaseMarkers,
+      };
     }
 
     function resetChartSeriesForSwitch() {
       if (strikeLine && candleSeries) { try { candleSeries.removePriceLine(strikeLine); } catch {} strikeLine = null; }
       if (liveStrikeLine && liveBaselineSeries) { try { liveBaselineSeries.removePriceLine(liveStrikeLine); } catch {} liveStrikeLine = null; }
-      [candleSeries, liveBaselineSeries, volSeries, ema5Series, ema15Series, vwapSeries, rsiSeries].forEach((s) => { try { s?.setData([]); } catch {} });
+      [candleSeries, liveBaselineSeries, STATE.targetSegmentSeries, volSeries, ema5Series, ema15Series, vwapSeries, rsiSeries].forEach((s) => { try { s?.setData([]); } catch {} });
       STATE.chartMarkers = []; STATE.liveIndState = null; STATE.liveIndPrevState = null;
       STATE.kalshiRef = null; STATE.chartStrikeLineSig = ""; STATE.lastRolloverReloadTicker = "";
+      STATE.live15mWindow = null; STATE.live15mBounds = null;
     }
 
     function applyChartModeVisibility() {
@@ -1746,6 +1798,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
       if (!STATE.chartPrefs) STATE.chartPrefs = loadChartPrefs();
       const p = STATE.chartPrefs;
       if (liveBaselineSeries) liveBaselineSeries.applyOptions({ visible: isLive15m });
+      if (STATE.targetSegmentSeries) STATE.targetSegmentSeries.applyOptions({ visible: isLive15m });
       if (candleSeries) candleSeries.applyOptions({ visible: !isLive15m });
       if (ema5Series) ema5Series.applyOptions({ visible: p.ema5 });
       if (ema15Series) ema15Series.applyOptions({ visible: p.ema15 });
@@ -1753,12 +1806,17 @@ window.__stratLabel = window.__stratLabel || function (m) {
       if (volSeries) volSeries.applyOptions({ visible: !isLive15m && p.vol });
       if (tvChart) {
         tvChart.applyOptions({
+          rightPriceScale: {
+            borderColor: "rgba(255,255,255,0.08)",
+            scaleMargins: isLive15m ? { top: 0.14, bottom: 0.14 } : { top: 0.10, bottom: 0.18 },
+          },
           timeScale: {
             borderColor: "rgba(255,255,255,0.08)",
             timeVisible: true,
-            secondsVisible: isLive15m,
-            rightOffset: isLive15m ? 25 : 8,
-            minBarSpacing: isLive15m ? 0.25 : 2,
+            secondsVisible: false,
+            rightOffset: isLive15m ? 45 : 8,
+            minBarSpacing: isLive15m ? 0.2 : 2,
+            tickMarkFormatter: (t) => formatLocalChartTime(t, false),
           },
         });
       }
@@ -1770,8 +1828,8 @@ window.__stratLabel = window.__stratLabel || function (m) {
           timeScale: {
             visible: false,
             borderVisible: false,
-            rightOffset: isLive15m ? 25 : 8,
-            minBarSpacing: isLive15m ? 0.25 : 2,
+            rightOffset: isLive15m ? 45 : 8,
+            minBarSpacing: isLive15m ? 0.2 : 2,
           },
         });
       }
@@ -1803,6 +1861,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
         STATE.liveIndState = null;
         STATE.liveIndPrevState = null;
         STATE.live15mBounds = liveData.bounds || null;
+        STATE.live15mWindow = liveData.window || null;
         STATE.liveRenderedLastSec = liveData.ticks.length ? liveData.ticks[liveData.ticks.length - 1].time : 0;
         if (liveBaselineSeries && liveData.ticks.length) {
           const anchor = STATE.chartStrike && STATE.chartStrike > 0 ? STATE.chartStrike : liveData.ticks[0].value;
@@ -1816,14 +1875,15 @@ window.__stratLabel = window.__stratLabel || function (m) {
           } catch {}
           try { liveBaselineSeries.setData(liveData.ticks); } catch {}
           try {
-            const b = liveData.bounds;
+            const w = liveData.window;
             const tradeMarkers = (Array.isArray(STATE.chartMarkers) ? STATE.chartMarkers : []).filter(
-              (m) => !b || (m.time >= b.roundStartSec && m.time <= b.roundCloseSec)
+              (m) => !w || (m.time >= w.startSec && m.time <= w.endSec)
             );
             const merged = [...(liveData.phaseMarkers || []), ...tradeMarkers].sort((a, c) => a.time - c.time);
             liveBaselineSeries.setMarkers(merged);
           } catch {}
         }
+        try { STATE.targetSegmentSeries?.setData(liveData.targetSegment || []); } catch {}
         try { ema5Series?.setData(liveData.ema5); } catch {}
         try { ema15Series?.setData(liveData.ema15); } catch {}
         try { vwapSeries?.setData(liveData.vwap); } catch {}
@@ -1832,8 +1892,10 @@ window.__stratLabel = window.__stratLabel || function (m) {
         // Clear inactive 1s live baseline series so 1s timestamps NEVER stretch or break 1m candles & EMA/VWAP lines!
         try { liveBaselineSeries?.setData([]); } catch {}
         try { liveBaselineSeries?.setMarkers([]); } catch {}
+        try { STATE.targetSegmentSeries?.setData([]); } catch {}
         STATE.liveIndState = null;
         STATE.liveIndPrevState = null;
+        STATE.live15mWindow = null;
         if (candles.length) {
           try { candleSeries.setData(candles.map((c) => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close }))); } catch {}
           try { volSeries?.setData(candles.map((c) => ({ time: c.time, value: c.volume, color: c.close >= c.open ? "rgba(16,185,129,0.32)" : "rgba(244,63,94,0.32)" }))); } catch {}
@@ -1902,7 +1964,19 @@ window.__stratLabel = window.__stratLabel || function (m) {
 
     function fitChartView() {
       if (!tvChart) return;
-      tvChart.timeScale().fitContent();
+      const isLive15m = (STATE.chartMode || "live15m") === "live15m";
+      if (isLive15m && STATE.live15mWindow && STATE.live15mWindow.endSec > STATE.live15mWindow.startSec) {
+        try {
+          tvChart.timeScale().setVisibleRange({
+            from: STATE.live15mWindow.startSec,
+            to: STATE.live15mWindow.endSec,
+          });
+        } catch {
+          tvChart.timeScale().fitContent();
+        }
+      } else {
+        tvChart.timeScale().fitContent();
+      }
       tvChart.timeScale().scrollToRealTime();
       tvChart.priceScale("right").applyOptions({ autoScale: true });
     }
@@ -2043,9 +2117,20 @@ window.__stratLabel = window.__stratLabel || function (m) {
         height: container.clientHeight || 340,
         layout: baseLayout,
         grid: baseGrid,
+        localization: {
+          timeFormatter: (t) => formatLocalChartTime(t, true),
+        },
         crosshair: { mode: 0, vertLine: crossLine, horzLine: crossLine },
-        rightPriceScale: { borderColor: "rgba(255,255,255,0.08)", scaleMargins: { top: 0.06, bottom: 0.2 } },
-        timeScale: { borderColor: "rgba(255,255,255,0.08)", timeVisible: true, secondsVisible: false, rightOffset: 8, barSpacing: 7, minBarSpacing: 2 },
+        rightPriceScale: { borderColor: "rgba(255,255,255,0.08)", scaleMargins: { top: 0.14, bottom: 0.14 } },
+        timeScale: {
+          borderColor: "rgba(255,255,255,0.08)",
+          timeVisible: true,
+          secondsVisible: false,
+          rightOffset: 45,
+          barSpacing: 7,
+          minBarSpacing: 0.2,
+          tickMarkFormatter: (t) => formatLocalChartTime(t, false),
+        },
         handleScale: { axisPressedMouseMove: true, mouseWheel: true, pinch: true },
         handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
       });
@@ -2059,17 +2144,24 @@ window.__stratLabel = window.__stratLabel || function (m) {
       liveBaselineSeries = tvChart.addBaselineSeries({
         baseValue: { type: "price", price: 0 },
         topLineColor: "#10B981",
-        topFillColor1: "rgba(16, 185, 129, 0.28)",
+        topFillColor1: "rgba(16, 185, 129, 0.24)",
         topFillColor2: "rgba(16, 185, 129, 0.02)",
         bottomLineColor: "#F43F5E",
         bottomFillColor1: "rgba(244, 63, 94, 0.02)",
-        bottomFillColor2: "rgba(244, 63, 94, 0.28)",
+        bottomFillColor2: "rgba(244, 63, 94, 0.24)",
         lineWidth: 2,
         lastValueVisible: true,
         priceLineVisible: true,
         priceLineStyle: 2,
         priceLineWidth: 1,
         crosshairMarkerRadius: 4,
+      });
+      STATE.targetSegmentSeries = tvChart.addLineSeries({
+        color: "#10B981",
+        lineWidth: 2,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false,
       });
       volSeries = tvChart.addHistogramSeries({ priceFormat: { type: "volume" }, priceScaleId: "vol", lastValueVisible: false, priceLineVisible: false });
       tvChart.priceScale("vol").applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } });
@@ -2242,10 +2334,13 @@ window.__stratLabel = window.__stratLabel || function (m) {
             });
           } catch {}
         }
+        if (STATE.targetSegmentSeries) {
+          try { STATE.targetSegmentSeries.applyOptions({ color: lineColor }); } catch {}
+        }
         const lineOpts = {
           price: rawNum,
           color: lineColor,
-          lineWidth: 2,
+          lineWidth: isLive15m ? 1 : 2,
           lineStyle: 2,
           axisLabelVisible: true,
           title: lineTitle,
@@ -2388,6 +2483,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
         const pf = { priceFormat: { type: "price", precision: decimals, minMove } };
         candleSeries.applyOptions(pf);
         if (liveBaselineSeries) liveBaselineSeries.applyOptions(pf);
+        if (STATE.targetSegmentSeries) STATE.targetSegmentSeries.applyOptions(pf);
         ema5Series.applyOptions(pf);
         ema15Series.applyOptions(pf);
         vwapSeries.applyOptions(pf);
@@ -2488,7 +2584,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
         STATE.kalshiRef = frame.kalshi_ref;
       }
 
-      // Detect real 15m round rollover and reload clean round bounds/ticks (debounced per ticker)
+      // Detect real 15m round rollover and reload new strike/bounds while preserving the rolling 15m history
       const nextTicker = frame?.kalshi_ref?.ticker || frame?.ticker || null;
       if (
         prevTicker &&
@@ -2498,7 +2594,6 @@ window.__stratLabel = window.__stratLabel || function (m) {
         STATE.lastRolloverReloadTicker !== nextTicker
       ) {
         STATE.lastRolloverReloadTicker = nextTicker;
-        STATE.liveTicks1s = [];
         loadChart(STATE.chartLimit || 120);
         return;
       }
@@ -2563,7 +2658,16 @@ window.__stratLabel = window.__stratLabel || function (m) {
           }
           try { liveBaselineSeries.update({ time: nowSec, value: spot }); } catch {}
         }
+        if (
+          STATE.targetSegmentSeries &&
+          STATE.chartStrike > 0 &&
+          STATE.live15mBounds &&
+          nowSec >= STATE.live15mBounds.roundStartSec
+        ) {
+          try { STATE.targetSegmentSeries.update({ time: nowSec, value: STATE.chartStrike }); } catch {}
+        }
         STATE.liveRenderedLastSec = nowSec;
+        STATE.live15mWindow = { startSec: nowSec - 900, endSec: nowSec };
         if (latestRow) {
           try { ema5Series?.update({ time: nowSec, value: rnd(latestRow.ema5) }); } catch {}
           try { ema15Series?.update({ time: nowSec, value: rnd(latestRow.ema15) }); } catch {}
