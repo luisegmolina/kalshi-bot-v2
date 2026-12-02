@@ -2478,11 +2478,12 @@ export class TradingBot {
       ticker = String(mkt.ticker);
     }
 
-    const [ob, bal] = await Promise.all([
-      client.getOrderbook(ticker, 3),
+    const [obS, bal] = await Promise.all([
+      typeof (client as any).getLiveOrderbookSummaryFast === "function"
+        ? client.getLiveOrderbookSummaryFast(ticker, 3).then((r) => r.summary)
+        : client.getOrderbook(ticker, 3).then((ob) => KalshiClient.parseOrderbookSummary(ob, 3)),
       this.getBalanceFast(client),
     ]);
-    const obS = KalshiClient.parseOrderbookSummary(ob, 3);
     let askPrice = side === "yes" ? obS.yes_ask : obS.no_ask;
     if (askPrice === null) askPrice = side === "yes" ? md.yes_ask : md.no_ask;
     if (askPrice === null || askPrice < 1 || askPrice > 99) {
@@ -2582,19 +2583,23 @@ export class TradingBot {
     const entry = Math.trunc(pos.entry_cents);
     let contracts = Math.trunc(pos.contracts);
 
-    // Ultra-fast 1-RTT prep: cancel known TP order (if any) IN PARALLEL with fetching live top-3 orderbook
+    // Ultra-fast 0-RTT WS / 1-RTT prep: cancel known TP order (if any) IN PARALLEL with WS-first top-3 orderbook
     const knownTpOid = pos.tp_order_id || "";
     const [, obRes] = await Promise.allSettled([
       knownTpOid ? client.cancelOrder(knownTpOid, { marketTicker: ticker }) : Promise.resolve(false),
-      client.getOrderbook(ticker, 3),
+      typeof (client as any).getLiveOrderbookSummaryFast === "function"
+        ? client.getLiveOrderbookSummaryFast(ticker, 3).then((r) => r.summary)
+        : client.getOrderbook(ticker, 3).then((ob) => KalshiClient.parseOrderbookSummary(ob, 3)),
     ]);
     if (knownTpOid) {
       delete pos.tp_order_id;
       delete pos.tp_price;
     }
 
-    const ob = obRes.status === "fulfilled" ? obRes.value : {};
-    const obS = KalshiClient.parseOrderbookSummary(ob, 3);
+    const obS =
+      obRes.status === "fulfilled" && obRes.value
+        ? obRes.value
+        : KalshiClient.parseOrderbookSummary({}, 3);
     let rawBid = side === "yes" ? obS.yes_bid : obS.no_bid;
     const rawAsk = side === "yes" ? obS.yes_ask : obS.no_ask;
     if (rawBid === null && this.lastMarketData?.ticker === ticker) {
@@ -2735,11 +2740,13 @@ export class TradingBot {
     const side = pos.side;
     const entry = Math.trunc(pos.entry_cents);
 
-    // Cancel any resting TP order in parallel with reading live Top-5 book so contracts are unlocked in 1 RTT
+    // Cancel any resting TP order in parallel with WS-first Top-5 book so contracts unlock in <=1 RTT
     const knownTpOid = pos.tp_order_id || "";
     const [, obRes] = await Promise.allSettled([
       knownTpOid ? client.cancelOrder(knownTpOid, { marketTicker: ticker }) : Promise.resolve(false),
-      client.getOrderbook(ticker, 5),
+      typeof (client as any).getLiveOrderbookSummaryFast === "function"
+        ? client.getLiveOrderbookSummaryFast(ticker, 5).then((r) => r.summary)
+        : client.getOrderbook(ticker, 5).then((ob) => KalshiClient.parseOrderbookSummary(ob, 5)),
     ]);
     if (knownTpOid) {
       delete pos.tp_order_id;
@@ -2748,8 +2755,10 @@ export class TradingBot {
       pos._tp_recorded_fills = 0;
     }
 
-    const ob = obRes.status === "fulfilled" ? obRes.value : {};
-    const obS = KalshiClient.parseOrderbookSummary(ob, 5);
+    const obS =
+      obRes.status === "fulfilled" && obRes.value
+        ? obRes.value
+        : KalshiClient.parseOrderbookSummary({}, 5);
     let rawBid = side === "yes" ? obS.yes_bid : obS.no_bid;
     const rawAsk = side === "yes" ? obS.yes_ask : obS.no_ask;
     if (rawBid === null && this.lastMarketData?.ticker === ticker) {
@@ -2920,7 +2929,10 @@ export class TradingBot {
       };
     }
 
-    const { summary: obS } = await client.getLiveOrderbookSummaryFast(ticker, 5);
+    const [{ summary: obS }, bal] = await Promise.all([
+      client.getLiveOrderbookSummaryFast(ticker, 5),
+      this.getBalanceFast(client, true).catch(() => this.lastBalance),
+    ]);
     const oppAsk = oppSide === "yes" ? obS.yes_ask : obS.no_ask;
     if (oppAsk === null || oppAsk < 2 || oppAsk > 98) {
       return {
@@ -2932,7 +2944,6 @@ export class TradingBot {
       };
     }
 
-    const bal = await this.getBalanceFast(client, true).catch(() => this.lastBalance);
     const unitUsd = (oppAsk + kalshiTakerFeeCents(oppAsk) + 0.5) / 100;
     const maxAff = bal !== null && bal > 0 ? Math.max(1, Math.floor((bal * 0.92) / Math.max(0.02, unitUsd))) : targetContracts;
     const buyQty = Math.max(1, Math.min(HARD_MAX_CONTRACTS_PER_ORDER, targetContracts, maxAff));
@@ -7610,7 +7621,7 @@ export class TradingBot {
             await client.cancelOrderFast(mOid, { marketTicker: execTicker, exchangeIndex: res.exchange_index ?? -1 }).catch(() => {});
             // Brief settle pause after cancel so any in-flight maker fill is captured before declaring 0 fills
             if (process.env.NODE_ENV !== "test") {
-              await new Promise((r) => setTimeout(r, 120));
+              await new Promise((r) => setTimeout(r, 45));
             }
             try {
               const finalMOrd = await client.getOrder(mOid, execTicker);
@@ -7734,7 +7745,7 @@ export class TradingBot {
                   }
                   // Brief settle pause after cancel so any in-flight maker fill is captured before IOC fallback sizing
                   if (process.env.NODE_ENV !== "test") {
-                    await new Promise((r) => setTimeout(r, 120));
+                    await new Promise((r) => setTimeout(r, 45));
                   }
                   try {
                     const finalOrd = await client.getOrder(smOid, execTicker);
@@ -7924,7 +7935,7 @@ export class TradingBot {
                 }
                 if (needFinalMakerFillCheck) {
                   if (process.env.NODE_ENV !== "test") {
-                    await new Promise((r) => setTimeout(r, 120));
+                    await new Promise((r) => setTimeout(r, 45));
                   }
                   try {
                     const postCancelOrd = await client.getOrder(makerRes.order_id, execTicker);
@@ -8025,29 +8036,6 @@ export class TradingBot {
         streakSnap && streakSnap.mode !== "normal" ? `[${streakSnap.mode === "boost" ? "Impulso 1.25x" : "Escudo 0.55x"}] ` : "";
       const multiTag = multiScanEnabled && chosen.series !== primarySeries ? `[MULTI ${chosen.series}] ` : "";
       trackEntryOrderRef(res);
-      recordTrade({
-        mode: cfg.mode,
-        ticker: execTicker,
-        side: decision,
-        contracts: filled,
-        price_cents: avgPriceCents,
-        cost_usd: realCost,
-        client_order_id: res.client_order_id || "",
-        order_id: res.order_id || "",
-        ...(entryAuxiliaryOrderRefs.size > 0 ? { fill_ids: Array.from(entryAuxiliaryOrderRefs) } : {}),
-        reason: `${multiTag}${makerTag}${streakTag}${execAnalysis.reason || ""}`,
-        user_id: this.userId,
-        predicted_prob_yes: predProbYes,
-        model_probs: modelProbs,
-        ml_execution: {
-          requested_contracts: contracts,
-          requested_price_cents: askPrice,
-          filled_contracts: filled,
-          average_fill_price_cents: avgPriceCents,
-          order_id: res.order_id || null,
-          client_order_id: res.client_order_id || null,
-        },
-      });
       this.clearTickerRecentlyExited(execTicker);
       this.markTickerRecentlyOpened(execTicker);
       const isAutomaton = cfg.strategy_mode === "smart_15m_automaton";
@@ -8087,6 +8075,11 @@ export class TradingBot {
           !existingRunnerPos.is_endgame
       );
 
+      let placedTpOrderId = "";
+      let placedTpTarget = 0;
+      let placedTpLatencyMs = 0;
+      let tpPlacementError: string | null = null;
+
       if (isDoubleDipMerge && existingRunnerPos) {
         const mergedContracts = existingRunnerPos.contracts + filled;
         const mergedEntryCents = Math.max(
@@ -8107,7 +8100,82 @@ export class TradingBot {
           entry_is_maker: Boolean(existingRunnerPos.entry_is_maker && entryMostlyMaker),
           _endgame_addon_done: true,
         };
-        savePosition(cfg.mode, execTicker, decision, mergedEntryCents, mergedContracts, {
+      } else {
+        this.openPositions[execTicker] = {
+          side: decision,
+          entry_cents: avgPriceCents,
+          contracts: filled,
+          opened_at_ms: Date.now(),
+          tp_cents: tpCfg,
+          sl_cents: slCfg,
+          is_endgame: isEndgameEntry,
+          scale_out_50: useScaleOut50,
+          entry_is_maker: entryMostlyMaker,
+        };
+        // Hot-path latency optimization: send resting TP Maker IMMEDIATELY after buy fill
+        // before synchronous SQLite persistence (recordTrade/savePosition) so TP rests on Kalshi's book in 0ms local delay!
+        if (tpCfg > 0) {
+          // Cap resting TP Maker target at 95c (instead of 99c dead liquidity) when entry < 92c so Maker exits fill cleanly
+          const tpCap = avgPriceCents <= 88 ? 95 : 99;
+          const tpTarget = Math.min(tpCap, Math.max(avgPriceCents + 2, avgPriceCents + tpCfg));
+          try {
+            const tpRes = await client.placeRestingSellOrder(execTicker, decision, tpOrderQty, tpTarget);
+            if (tpRes.order_id) {
+              placedTpOrderId = tpRes.order_id;
+              placedTpTarget = tpTarget;
+              placedTpLatencyMs = tpRes.latency_ms || 0;
+              this.openPositions[execTicker].tp_order_id = tpRes.order_id;
+              this.openPositions[execTicker].tp_price = tpTarget;
+              this.openPositions[execTicker]._tp_order_contracts = tpOrderQty;
+              if (useScaleOut50) {
+                this.openPositions[execTicker]._scale_out_initial_contracts = filled;
+              }
+              this.registerKnownTpOrder({
+                order_id: tpRes.order_id,
+                ticker: execTicker,
+                side: decision,
+                entry_cents: avgPriceCents,
+                tp_price: tpTarget,
+                contracts: tpOrderQty,
+                placed_at_ms: Date.now(),
+                entry_is_maker: entryMostlyMaker,
+                scale_out_50: useScaleOut50,
+              });
+            }
+          } catch (tpErr: any) {
+            tpPlacementError = tpErr?.message || String(tpErr);
+          }
+        }
+      }
+
+      // Single consolidated DB persistence after hot-path order execution (saves 1 full DB write + zero I/O delay before TP!)
+      recordTrade({
+        mode: cfg.mode,
+        ticker: execTicker,
+        side: decision,
+        contracts: filled,
+        price_cents: avgPriceCents,
+        cost_usd: realCost,
+        client_order_id: res.client_order_id || "",
+        order_id: res.order_id || "",
+        ...(entryAuxiliaryOrderRefs.size > 0 ? { fill_ids: Array.from(entryAuxiliaryOrderRefs) } : {}),
+        reason: `${multiTag}${makerTag}${streakTag}${execAnalysis.reason || ""}`,
+        user_id: this.userId,
+        predicted_prob_yes: predProbYes,
+        model_probs: modelProbs,
+        ml_execution: {
+          requested_contracts: contracts,
+          requested_price_cents: askPrice,
+          filled_contracts: filled,
+          average_fill_price_cents: avgPriceCents,
+          order_id: res.order_id || null,
+          client_order_id: res.client_order_id || null,
+        },
+      });
+      if (isDoubleDipMerge && existingRunnerPos) {
+        const mergedPos = this.openPositions[execTicker];
+        const keepTpOrder = Boolean(existingRunnerPos.tp_order_id);
+        savePosition(cfg.mode, execTicker, decision, mergedPos.entry_cents, mergedPos.contracts, {
           user_id: this.userId,
           tp_order_id: existingRunnerPos.tp_order_id || "",
           tp_price: existingRunnerPos.tp_price || 0,
@@ -8125,71 +8193,31 @@ export class TradingBot {
         });
         logEvent(
           "TRADE",
-          `🔥 WINNER DOUBLE-DIP 1:30 en ${execTicker}: sumados +${filled}x ${decision.toUpperCase()} @ ${avgPriceCents}¢ sobre Runner gratis (${existingRunnerPos.contracts}x -> ${mergedContracts}x promedio ${mergedEntryCents}¢ -> 100¢).`,
+          `🔥 WINNER DOUBLE-DIP 1:30 en ${execTicker}: sumados +${filled}x ${decision.toUpperCase()} @ ${avgPriceCents}¢ sobre Runner gratis (${existingRunnerPos.contracts}x -> ${mergedPos.contracts}x promedio ${mergedPos.entry_cents}¢ -> 100¢).`,
           this.userId
         );
       } else {
-        this.openPositions[execTicker] = {
-          side: decision,
-          entry_cents: avgPriceCents,
-          contracts: filled,
-          opened_at_ms: Date.now(),
-          tp_cents: tpCfg,
-          sl_cents: slCfg,
-          is_endgame: isEndgameEntry,
-          scale_out_50: useScaleOut50,
-          entry_is_maker: entryMostlyMaker,
-        };
         savePosition(cfg.mode, execTicker, decision, avgPriceCents, filled, {
           user_id: this.userId,
+          ...(placedTpOrderId
+            ? {
+                tp_order_id: placedTpOrderId,
+                tp_price: placedTpTarget,
+                tp_order_contracts: tpOrderQty,
+                scale_out_initial_contracts: useScaleOut50 ? filled : undefined,
+              }
+            : {}),
           tp_cents: tpCfg,
           sl_cents: slCfg,
           is_endgame: isEndgameEntry,
           scale_out_50: useScaleOut50,
           entry_is_maker: entryMostlyMaker,
         });
-      }
-      if (tpCfg > 0 && !isDoubleDipMerge) {
-        // Cap resting TP Maker target at 95c (instead of 99c dead liquidity) when entry < 92c so Maker exits fill cleanly
-        const tpCap = avgPriceCents <= 88 ? 95 : 99;
-        const tpTarget = Math.min(tpCap, Math.max(avgPriceCents + 2, avgPriceCents + tpCfg));
-        try {
-          const tpRes = await client.placeRestingSellOrder(execTicker, decision, tpOrderQty, tpTarget);
-          if (tpRes.order_id) {
-            this.openPositions[execTicker].tp_order_id = tpRes.order_id;
-            this.openPositions[execTicker].tp_price = tpTarget;
-            this.openPositions[execTicker]._tp_order_contracts = tpOrderQty;
-            if (useScaleOut50) {
-              this.openPositions[execTicker]._scale_out_initial_contracts = filled;
-            }
-            this.registerKnownTpOrder({
-              order_id: tpRes.order_id,
-              ticker: execTicker,
-              side: decision,
-              entry_cents: avgPriceCents,
-              tp_price: tpTarget,
-              contracts: tpOrderQty,
-              placed_at_ms: Date.now(),
-              entry_is_maker: entryMostlyMaker,
-              scale_out_50: useScaleOut50,
-            });
-            savePosition(cfg.mode, execTicker, decision, avgPriceCents, filled, {
-              user_id: this.userId,
-              tp_order_id: tpRes.order_id,
-              tp_price: tpTarget,
-              tp_cents: tpCfg,
-              sl_cents: slCfg,
-              is_endgame: isEndgameEntry,
-              scale_out_50: useScaleOut50,
-              entry_is_maker: entryMostlyMaker,
-              tp_order_contracts: tpOrderQty,
-              scale_out_initial_contracts: useScaleOut50 ? filled : undefined,
-            });
-            const scaleLabel = useScaleOut50 ? `TP1 Escalonado 50% (${tpOrderQty}/${filled}x)` : `TP Maker (${tpOrderQty}x)`;
-            logEvent("INFO", `${scaleLabel} colocado en libro: ${decision.toUpperCase()} en ${execTicker} @ ${tpTarget}¢ (${tpRes.latency_ms}ms)`, this.userId);
-          }
-        } catch (tpErr: any) {
-          logEvent("WARN", `No se pudo colocar TP Maker en ${execTicker}: ${tpErr?.message || tpErr}`, this.userId);
+        if (placedTpOrderId) {
+          const scaleLabel = useScaleOut50 ? `TP1 Escalonado 50% (${tpOrderQty}/${filled}x)` : `TP Maker (${tpOrderQty}x)`;
+          logEvent("INFO", `${scaleLabel} colocado en libro: ${decision.toUpperCase()} en ${execTicker} @ ${placedTpTarget}¢ (${placedTpLatencyMs}ms)`, this.userId);
+        } else if (tpPlacementError) {
+          logEvent("WARN", `No se pudo colocar TP Maker en ${execTicker}: ${tpPlacementError}`, this.userId);
         }
       }
       logEvent("TRADE", `[${cfg.mode.toUpperCase()}] COMPRA REAL ${filled}x ${decision.toUpperCase()} en ${execTicker} @ ${avgPriceCents}¢ ($${realCost.toFixed(2)}) · ${res.latency_ms}ms | ${multiTag}${execAnalysis.reason || ""}`, this.userId);

@@ -932,6 +932,7 @@ test("v2.155 (#2): Automated 50% TP Maker + 50% Runner 100c scale-out and manual
       tp_cents: 16,
       sl_cents: 18,
       scale_out_50_enabled: 1,
+      overnight_guard_enabled: 0,
     };
 
     // 1) Bot enters 8x YES @ 50c -> places TP1 Maker for ONLY 4x (50%) @ 66c!
@@ -1578,6 +1579,7 @@ test("v2.162: All 5 Quant Profit Boosters & Loss Shields (Smart Maker 1.5s, BTC 
       contracts_per_trade: 8,
       use_kelly: 0,
       smart_maker_first_enabled: 1,
+      overnight_guard_enabled: 0,
     },
     chosen: {
       series: "KXBTC15M",

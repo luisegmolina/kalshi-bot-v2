@@ -2568,14 +2568,22 @@ window.__stratLabel = window.__stratLabel || function (m) {
     }
     setTimeout(chartTickLoop, 1000);
 
-    async function refreshProbModels() {
+    async function refreshProbModels(force = false) {
       if (!canRunBackgroundNetPoll(false)) return;
+      // Reuse fresh prob_models already delivered by /api/live (every 2.2s) to avoid redundant backend analysis calls
+      if (!force && STATE.live?.analysis?.prob_models && STATE.lastLiveOkMs && Date.now() - STATE.lastLiveOkMs < 8000) {
+        const lbl = document.getElementById("activeModelLabel");
+        if (lbl) lbl.textContent = STATE.live.prob_model || STATE.probModel;
+        renderProbModelsD3(STATE.live.analysis.prob_models, STATE.live.market_data?.yes_ask ?? null);
+        return;
+      }
       try {
         const r = await fetch("/api/prob-models/live");
         const j = await r.json();
         markNetPollSuccess();
         if (j.ok && j.context?.prob_models) {
-          document.getElementById("activeModelLabel").textContent = j.prob_model || STATE.probModel;
+          const lbl = document.getElementById("activeModelLabel");
+          if (lbl) lbl.textContent = j.prob_model || STATE.probModel;
           renderProbModelsD3(j.context.prob_models, j.context.yes_ask);
         }
       } catch {
@@ -3955,6 +3963,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
         const j = await r.json();
         markNetPollSuccess();
         STATE.live = j;
+        STATE.lastLiveOkMs = Date.now();
         if (j.mode) STATE.mode = j.mode;
         if (j.credentials || j.has_api_keys !== undefined) {
           updateCredentialsUi(j.credentials || STATE.credentials, j.has_api_keys);
@@ -4409,7 +4418,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
 
       setInterval(updateCountdown, 1000);
       setInterval(() => { if (!document.hidden && canRunBackgroundNetPoll(false)) pollLive(); }, 2200);
-      setInterval(() => { if (!document.hidden && STATE.view === "command" && canRunBackgroundNetPoll(false)) refreshProbModels(); }, 4500);
+      setInterval(() => { if (!document.hidden && STATE.view === "command" && canRunBackgroundNetPoll(false)) refreshProbModels(); }, 12000);
       setInterval(() => { if (!document.hidden && STATE.view === "command" && canRunBackgroundNetPoll(false)) loadChart(STATE.chartLimit); }, 10000);
       // Parte 1, tarea 8e: al cargar, las dos pantallas de Gemini leen de la
       // misma fuente (/api/ai/advisor-state) y muestran lo mismo.

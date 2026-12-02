@@ -20,6 +20,7 @@ interface TickerOrderbookState {
   yes: Map<number, number>;
   no: Map<number, number>;
   updatedAtMs: number;
+  cachedSummary?: { topN: number; summary: LiveBookSummary } | null;
 }
 
 function normalizeDollarCents(rawPx: any): number | null {
@@ -101,7 +102,7 @@ export function applyOrderbookWsEvent(
       // Single-book matching invariant: a live bid at `px` on one side means any resting bid > (100 - px)
       // on the opposite side is strictly crossed (`yes_bid + no_bid > 100` / `yes_bid > yes_ask`) and cannot rest on the book
       const crossThreshold = 100 - px;
-      for (const oppPx of Array.from(oppMap.keys())) {
+      for (const oppPx of oppMap.keys()) {
         if (oppPx > crossThreshold) {
           oppMap.delete(oppPx);
         }
@@ -109,6 +110,50 @@ export function applyOrderbookWsEvent(
     }
   }
   return next;
+}
+
+/**
+ * Zero-copy in-place variant of `applyOrderbookWsEvent` for the live WebSocket hot path.
+ * Avoids cloning both `yes` and `no` Maps on every incremental delta tick (hundreds/sec across 21+ series)
+ * and invalidates the memoized `cachedSummary` so `getBookSummary()` stays O(1) between ticks.
+ */
+export function applyOrderbookWsEventInPlace(
+  state: TickerOrderbookState | undefined,
+  eventType: "orderbook_snapshot" | "orderbook_delta",
+  msg: any,
+  nowMs = Date.now()
+): TickerOrderbookState {
+  if (eventType === "orderbook_snapshot" || !state) {
+    const fresh = applyOrderbookWsEvent(undefined, eventType, msg, nowMs);
+    fresh.cachedSummary = null;
+    return fresh;
+  }
+  state.updatedAtMs = nowMs;
+  state.cachedSummary = null;
+  const sideRaw = String(msg?.side || "yes").toLowerCase();
+  const isNo = sideRaw === "no";
+  const targetMap = isNo ? state.no : state.yes;
+  const oppMap = isNo ? state.yes : state.no;
+  const px =
+    msg?.price_dollars !== undefined && msg?.price_dollars !== null
+      ? normalizeDollarCents(msg.price_dollars)
+      : normalizeIntCents(msg?.price);
+  const delta = Number(msg?.delta_fp ?? msg?.delta ?? 0);
+  if (px !== null && Number.isFinite(delta) && delta !== 0) {
+    const updatedQty = Number(((targetMap.get(px) || 0) + delta).toFixed(4));
+    if (updatedQty <= 0.0001) {
+      targetMap.delete(px);
+    } else {
+      targetMap.set(px, updatedQty);
+      const crossThreshold = 100 - px;
+      for (const oppPx of oppMap.keys()) {
+        if (oppPx > crossThreshold) {
+          oppMap.delete(oppPx);
+        }
+      }
+    }
+  }
+  return state;
 }
 
 export function summarizeBookState(state: TickerOrderbookState, topN = 3): LiveBookSummary {
@@ -284,7 +329,14 @@ export class KalshiWsStream {
         : maxAgeMs;
     if (nowMs - st.updatedAtMs > effectiveMaxAgeMs) return null;
     if (st.yes.size === 0 && st.no.size === 0) return null;
-    const summary = summarizeBookState(st, topN);
+    const summary =
+      st.cachedSummary && st.cachedSummary.topN === topN
+        ? st.cachedSummary.summary
+        : (() => {
+            const s = summarizeBookState(st, topN);
+            st.cachedSummary = { topN, summary: s };
+            return s;
+          })();
     if (summary.yes_bid !== null && summary.no_bid !== null && summary.yes_bid + summary.no_bid > 100) {
       // Defensive guard: discard crossed book state and re-request fresh snapshot
       this.books.delete(ticker);
@@ -512,19 +564,24 @@ export class KalshiWsStream {
         // Pong
         this.lastMessageAtMs = Date.now();
       } else if (opcode === 0x01 || opcode === 0x00) {
-        if (this.fragBytes + payload.length > 2 * 1024 * 1024) {
-          this.fragBufs = [];
-          this.fragBytes = 0;
-          this.handleDisconnect();
-          return;
-        }
-        this.fragBufs.push(Buffer.from(payload));
-        this.fragBytes += payload.length;
-        if (fin) {
-          const full = this.fragBufs.length === 1 ? this.fragBufs[0] : Buffer.concat(this.fragBufs);
-          this.fragBufs = [];
-          this.fragBytes = 0;
-          this.handleTextMessage(full.toString("utf8"));
+        if (fin && this.fragBufs.length === 0) {
+          // Fast zero-copy path for unfragmented single-frame messages (99.9% of Kalshi WS frames)
+          this.handleTextMessage(payload.toString("utf8"));
+        } else {
+          if (this.fragBytes + payload.length > 2 * 1024 * 1024) {
+            this.fragBufs = [];
+            this.fragBytes = 0;
+            this.handleDisconnect();
+            return;
+          }
+          this.fragBufs.push(Buffer.from(payload));
+          this.fragBytes += payload.length;
+          if (fin) {
+            const full = this.fragBufs.length === 1 ? this.fragBufs[0] : Buffer.concat(this.fragBufs);
+            this.fragBufs = [];
+            this.fragBytes = 0;
+            this.handleTextMessage(full.toString("utf8"));
+          }
         }
       }
     }
@@ -550,7 +607,7 @@ export class KalshiWsStream {
         const tk = String(msg?.market_ticker || msg?.ticker || "").trim();
         if (tk) {
           const prev = this.books.get(tk);
-          this.books.set(tk, applyOrderbookWsEvent(prev, t, msg, this.lastMessageAtMs));
+          this.books.set(tk, applyOrderbookWsEventInPlace(prev, t, msg, this.lastMessageAtMs));
         }
       } else if (t === "fill") {
         if (this.onFillCallback) {

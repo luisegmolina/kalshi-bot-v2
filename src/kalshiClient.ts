@@ -507,6 +507,8 @@ export class KalshiClient {
   private restingOrdersInFlight = new Map<string, Promise<ParsedRestingOrder[]>>();
   private openPositionsCache = new Map<string, { ts: number; positions: Array<{ ticker: string; side: "yes" | "no"; contracts: number; exact_contracts?: number; entry_cents: number }> }>();
   private openPositionsInFlight = new Map<string, Promise<Array<{ ticker: string; side: "yes" | "no"; contracts: number; exact_contracts?: number; entry_cents: number }> | null>>();
+  private positionCountInFlight = new Map<string, Promise<number | null>>();
+  private exactPositionCountInFlight = new Map<string, Promise<number | null>>();
   private marketsQueueTail: Promise<void> = Promise.resolve();
   private lastMarketsReqMs = 0;
   private marketsRateCooldownUntilMs = 0;
@@ -1680,35 +1682,59 @@ export class KalshiClient {
   }
 
   async getExactPositionCount(ticker: string): Promise<number | null> {
-    try {
-      const data = await this.request("GET", `/trade-api/v2/portfolio/positions?ticker=${encodeURIComponent(ticker)}`);
-      const positions = data?.market_positions || data?.positions || [];
-      for (const p of positions) {
-        if (p.ticker === ticker) {
-          const raw = p.position !== undefined && p.position !== null ? p.position : p.position_fp ?? 0;
-          const n = Math.abs(Number(raw || 0));
-          return Number.isFinite(n) && n >= 0.02 ? Number(n.toFixed(2)) : 0;
+    const existing = this.exactPositionCountInFlight.get(ticker);
+    if (existing) return existing;
+    const job = (async (): Promise<number | null> => {
+      try {
+        const data = await this.request("GET", `/trade-api/v2/portfolio/positions?ticker=${encodeURIComponent(ticker)}`);
+        const positions = data?.market_positions || data?.positions || [];
+        for (const p of positions) {
+          if (p.ticker === ticker) {
+            const raw = p.position !== undefined && p.position !== null ? p.position : p.position_fp ?? 0;
+            const n = Math.abs(Number(raw || 0));
+            return Number.isFinite(n) && n >= 0.02 ? Number(n.toFixed(2)) : 0;
+          }
         }
+        return 0;
+      } catch {
+        return null;
       }
-      return 0;
-    } catch {
-      return null;
+    })();
+    this.exactPositionCountInFlight.set(ticker, job);
+    try {
+      return await job;
+    } finally {
+      if (this.exactPositionCountInFlight.get(ticker) === job) {
+        this.exactPositionCountInFlight.delete(ticker);
+      }
     }
   }
 
   async getPositionCount(ticker: string): Promise<number | null> {
-    try {
-      const data = await this.request("GET", `/trade-api/v2/portfolio/positions?ticker=${encodeURIComponent(ticker)}`);
-      const positions = data?.market_positions || data?.positions || [];
-      for (const p of positions) {
-        if (p.ticker === ticker) {
-          const raw = p.position !== undefined && p.position !== null ? p.position : p.position_fp ?? 0;
-          return roundKalshiPositionContracts(raw);
+    const existing = this.positionCountInFlight.get(ticker);
+    if (existing) return existing;
+    const job = (async (): Promise<number | null> => {
+      try {
+        const data = await this.request("GET", `/trade-api/v2/portfolio/positions?ticker=${encodeURIComponent(ticker)}`);
+        const positions = data?.market_positions || data?.positions || [];
+        for (const p of positions) {
+          if (p.ticker === ticker) {
+            const raw = p.position !== undefined && p.position !== null ? p.position : p.position_fp ?? 0;
+            return roundKalshiPositionContracts(raw);
+          }
         }
+        return 0;
+      } catch {
+        return null;
       }
-      return 0;
-    } catch {
-      return null;
+    })();
+    this.positionCountInFlight.set(ticker, job);
+    try {
+      return await job;
+    } finally {
+      if (this.positionCountInFlight.get(ticker) === job) {
+        this.positionCountInFlight.delete(ticker);
+      }
     }
   }
 
@@ -1833,10 +1859,21 @@ export class KalshiClient {
     if (!orderId) return { ok: false, latency_ms: 0, error: "missing_order_id" };
     const qsParams = new URLSearchParams();
     if (opts.marketTicker) qsParams.set("market_ticker", opts.marketTicker);
-    const exIdx =
-      opts.exchangeIndex !== undefined && opts.exchangeIndex !== null && Number.isFinite(Number(opts.exchangeIndex))
-        ? Math.trunc(Number(opts.exchangeIndex))
-        : -1;
+    let exIdx = -1;
+    if (
+      opts.exchangeIndex !== undefined &&
+      opts.exchangeIndex !== null &&
+      Number.isFinite(Number(opts.exchangeIndex)) &&
+      Math.trunc(Number(opts.exchangeIndex)) >= 0
+    ) {
+      exIdx = Math.trunc(Number(opts.exchangeIndex));
+    } else if (opts.marketTicker) {
+      const seriesPrefix = String(opts.marketTicker).trim().toUpperCase().split("-")[0];
+      const knownShard = this.seriesShardMap.get(seriesPrefix);
+      if (knownShard !== undefined && Number.isFinite(knownShard) && knownShard >= 0) {
+        exIdx = Math.trunc(knownShard);
+      }
+    }
     qsParams.set("exchange_index", String(exIdx));
     const path = `/trade-api/v2/portfolio/events/orders/${encodeURIComponent(orderId)}?${qsParams.toString()}`;
     const t0 = Date.now();

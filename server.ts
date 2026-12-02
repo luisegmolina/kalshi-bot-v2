@@ -3677,7 +3677,10 @@ app.get("/api/live", async (req, res) => {
   const uid = user.id;
   const b = botManager.getBot(uid);
   const cfg = getConfig(uid);
-  const liveAnalysis = await getLiveAnalysisSnapshot(uid, cfg, b);
+  const [liveAnalysis, endgameRadar] = await Promise.all([
+    getLiveAnalysisSnapshot(uid, cfg, b),
+    b.getEndgameRadarLive(cfg),
+  ]);
   const autoProfileDecision =
     b.running && b.lastAutoProfileDecision
       ? b.lastAutoProfileDecision
@@ -3694,7 +3697,6 @@ app.get("/api/live", async (req, res) => {
     effMinLeft = Math.max(0.3, Number(cfg.min_minutes_left ?? 0.45));
     effMaxLeft = Math.min(2.5, Math.max(0.95, Number(cfg.max_minutes_left ?? 1.5)));
   }
-  const endgameRadar = await b.getEndgameRadarLive(cfg);
   const compoundPlanner = b.getCompoundPlannerSnapshot(cfg);
   const effLocks = compoundPlanner.locks;
   const trailingLock = b.getTrailingLockSnapshot(cfg);
@@ -7150,6 +7152,9 @@ app.get("/api/stream/chart", (req, res) => {
 
   let closed = false;
   let lastSentSig = "";
+  let lastPushMs = 0;
+  let cachedCfg = cfg;
+  let cachedCfgMs = Date.now();
   let lastKeepaliveMs = Date.now();
   let lastRestFetchMs = 0;
   let lastKnownSpot = 0;
@@ -7186,14 +7191,21 @@ app.get("/api/stream/chart", (req, res) => {
     if (closed || !(spot > 0)) return;
     lastKnownSpot = spot;
     lastKnownSources = sources;
-    const curCfg = getConfig(uid);
     const nowMs = Date.now();
+    // Cap non-forced SSE frames at ~8 Hz (120ms) and refresh getConfig(uid) every 2s
+    // to prevent CPU saturation during volatile BTC bursts while keeping chart real-time.
+    if (!force && nowMs - lastPushMs < 120) return;
+    if (nowMs - cachedCfgMs >= 2_000) {
+      cachedCfg = getConfig(uid);
+      cachedCfgMs = nowMs;
+    }
     const effectiveTsMs = Math.max(Number(tsMs) || nowMs, nowMs);
-    const payload = buildLiveTickPayload(uid, curCfg, series, spot, sources, spotSource, effectiveTsMs);
+    const payload = buildLiveTickPayload(uid, cachedCfg, series, spot, sources, spotSource, effectiveTsMs);
     const secBucket = Math.floor(nowMs / 1000);
     const sig = `${payload.spot}|${payload.target_price}|${payload.yes_bid}|${payload.yes_ask}|${payload.no_bid}|${payload.no_ask}|${secBucket}`;
     if (!force && sig === lastSentSig) return;
     lastSentSig = sig;
+    lastPushMs = nowMs;
     lastKeepaliveMs = nowMs;
     safeWrite(`data: ${JSON.stringify(payload)}\n\n`);
   };
