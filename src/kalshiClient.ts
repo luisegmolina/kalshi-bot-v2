@@ -514,6 +514,8 @@ export class KalshiClient {
   private marketsRateCooldownUntilMs = 0;
   private warmedUp = false;
   private wsStream: KalshiWsStream | null = null;
+  private serverClockOffsetMs = 0;
+  private clockOffsetSamples = 0;
 
   constructor(apiKeyId: string, privateKeyPem: string, mode = "demo") {
     this.apiKeyId = (apiKeyId || "").trim();
@@ -536,11 +538,34 @@ export class KalshiClient {
     }
   }
 
+  private updateClockOffsetFromResponse(res: Response): void {
+    const dateHdr = res.headers?.get?.("date");
+    if (!dateHdr) return;
+    const serverMs = Date.parse(dateHdr);
+    if (!Number.isFinite(serverMs)) return;
+    const sampleOffset = serverMs - Date.now();
+    // Ignore extreme >10m outliers from malformed proxy headers
+    if (Math.abs(sampleOffset) > 600_000) return;
+    this.serverClockOffsetMs =
+      this.clockOffsetSamples === 0
+        ? sampleOffset
+        : Math.round(this.serverClockOffsetMs * 0.8 + sampleOffset * 0.2);
+    this.clockOffsetSamples++;
+  }
+
+  getSyncedNowMs(): number {
+    return Date.now() + this.serverClockOffsetMs;
+  }
+
+  getClockOffsetMs(): number {
+    return this.serverClockOffsetMs;
+  }
+
   private signHeaders(method: string, path: string): Record<string, string> {
     if (!this.apiKeyId || !this.privateKey || !this.keyType) {
       throw new Error("Faltan API Key ID o Private Key PEM en la configuración.");
     }
-    const timestampMs = String(Date.now());
+    const timestampMs = String(this.getSyncedNowMs());
     const qIdx = path.indexOf("?");
     const pathNoQuery = qIdx === -1 ? path : path.slice(0, qIdx);
     const upperMethod = method === "GET" || method === "POST" || method === "DELETE" ? method : method.toUpperCase();
@@ -620,17 +645,24 @@ export class KalshiClient {
   /**
    * Returns top-3 orderbook summary in 0ms from the live Kalshi V2 WebSocket L2 stream when fresh,
    * falling back seamlessly to HTTP /orderbook?depth=3 if WS is connecting or stale.
+   * When `forExecution: true`, enforces strict freshness (<=2.5s WS, <=250ms cache, 0 stale error fallback).
    */
   async getLiveOrderbookSummaryFast(
     ticker: string,
-    depth = 5
+    depth = 5,
+    opts: { forExecution?: boolean; maxWsAgeMs?: number; maxCacheAgeMs?: number } = {}
   ): Promise<{
     summary: ReturnType<typeof KalshiClient.parseOrderbookSummary>;
     source: "ws" | "cache" | "http" | "http_error";
+    ageMs?: number;
   }> {
     const effTopN = Math.max(3, Math.trunc(depth || 5));
-    const wsBook = this.wsStream?.getBookSummary(ticker, 3500, effTopN, 45_000);
+    const forExec = Boolean(opts.forExecution);
+    const wsMaxAgeMs = opts.maxWsAgeMs ?? (forExec ? 2_500 : 3_500);
+    const quietMaxAgeMs = forExec ? wsMaxAgeMs : 12_000;
+    const wsBook = this.wsStream?.getBookSummary(ticker, wsMaxAgeMs, effTopN, quietMaxAgeMs);
     if (wsBook) {
+      const nowMs = Date.now();
       const summary = {
         yes_levels: wsBook.yes_levels,
         no_levels: wsBook.no_levels,
@@ -644,29 +676,40 @@ export class KalshiClient {
       if (isSharedMarketCacheActive()) {
         setBoundedMapEntry(SHARED_ORDERBOOK_CACHE, `${this.mode}::${ticker}`, entry, 200);
       }
-      return { summary, source: "ws" };
+      return { summary, source: "ws", ageMs: Math.max(0, nowMs - wsBook.updated_at_ms) };
     }
-    const cached = this.getCachedOrderbookSummary(ticker, 300);
+    const maxCacheMs = opts.maxCacheAgeMs ?? (forExec ? 250 : 300);
+    const cached = this.getCachedOrderbookSummary(ticker, maxCacheMs);
     if (cached) {
-      return { summary: cached, source: "cache" };
+      const cachedTs = this.orderbookCache.get(ticker)?.ts ?? Date.now();
+      return { summary: cached, source: "cache", ageMs: Math.max(0, Date.now() - cachedTs) };
+    }
+    if (this.isOrderbookInErrorCooldown(ticker)) {
+      return {
+        summary: KalshiClient.parseOrderbookSummary({}, effTopN),
+        source: "http_error",
+        ageMs: Number.POSITIVE_INFINITY,
+      };
     }
     try {
-      const raw = await this.getOrderbook(ticker, effTopN);
+      const raw = await this.getOrderbook(ticker, effTopN, { maxStaleFallbackMs: forExec ? 0 : 5_000 });
       const summary = KalshiClient.parseOrderbookSummary(raw, effTopN);
-      const emptyAfterError =
-        this.isOrderbookInErrorCooldown(ticker) &&
-        summary.yes_bid === null &&
-        summary.no_bid === null &&
-        summary.yes_ask === null &&
-        summary.no_ask === null;
-      return { summary, source: emptyAfterError ? "http_error" : "http" };
+      if (this.isOrderbookInErrorCooldown(ticker)) {
+        return {
+          summary: forExec ? KalshiClient.parseOrderbookSummary({}, effTopN) : summary,
+          source: "http_error",
+          ageMs: Number.POSITIVE_INFINITY,
+        };
+      }
+      return { summary, source: "http", ageMs: 0 };
     } catch (err: any) {
       const msg = String(err?.message || "");
-      // Graceful fallback to recent cached orderbook (<=15s) during transient CloudFront 502/503/504 blips
-      if (/HTTP 50[0234]/.test(msg)) {
-        const fallbackCached = this.getCachedOrderbookSummary(ticker, 15_000);
+      // Graceful fallback to recent cached orderbook (<=5s, display/scan only) during transient CloudFront 502/503/504 blips
+      if (!forExec && /HTTP 50[0234]/.test(msg)) {
+        const fallbackCached = this.getCachedOrderbookSummary(ticker, 5_000);
         if (fallbackCached) {
-          return { summary: fallbackCached, source: "cache" };
+          const cachedTs = this.orderbookCache.get(ticker)?.ts ?? Date.now();
+          return { summary: fallbackCached, source: "cache", ageMs: Math.max(0, Date.now() - cachedTs) };
         }
       }
       throw err;
@@ -836,6 +879,7 @@ export class KalshiClient {
         clearTimeout(timer);
       }
       this.lastLatencyMs = Date.now() - t0;
+      this.updateClockOffsetFromResponse(resp);
 
       if (resp.status === 429) {
         if (isMarketsDiscovery) {
@@ -1266,11 +1310,21 @@ export class KalshiClient {
     }
   }
 
-  async getOrderbook(ticker: string, depth = 3): Promise<any> {
+  async getOrderbook(ticker: string, depth = 3, opts: { maxStaleFallbackMs?: number } = {}): Promise<any> {
     const nowPre = Date.now();
+    const sharedObKey = `${this.mode}::${ticker}`;
+    const maxStaleMs = opts.maxStaleFallbackMs ?? 5_000;
+    const getBoundedStaleRaw = (nowMs: number): any => {
+      if (maxStaleMs <= 0) return {};
+      const local = this.orderbookCache.get(ticker);
+      if (local && nowMs - local.ts <= maxStaleMs) return local.raw;
+      const shared = SHARED_ORDERBOOK_CACHE.get(sharedObKey);
+      if (shared && nowMs - shared.ts <= maxStaleMs) return shared.raw;
+      return {};
+    };
     const cooldownUntil = this.orderbookErrorCooldownUntil.get(ticker) || 0;
     if (cooldownUntil > nowPre) {
-      return this.orderbookCache.get(ticker)?.raw || SHARED_ORDERBOOK_CACHE.get(`${this.mode}::${ticker}`)?.raw || {};
+      return getBoundedStaleRaw(nowPre);
     }
     const flightKey = `${ticker}::${depth}`;
     const existingFlight = this.orderbookInFlight.get(flightKey);
@@ -1278,7 +1332,6 @@ export class KalshiClient {
       return existingFlight;
     }
     const sharedActive = isSharedMarketCacheActive();
-    const sharedObKey = `${this.mode}::${ticker}`;
     const sharedFlightKey = `${this.mode}::${ticker}::${depth}`;
     if (sharedActive) {
       const warmShared = SHARED_ORDERBOOK_CACHE.get(sharedObKey);
@@ -1321,7 +1374,7 @@ export class KalshiClient {
           }
         }
         setBoundedMapEntry(this.orderbookErrorCooldownUntil, ticker, nowErr + 12_000, 100);
-        return this.orderbookCache.get(ticker)?.raw || SHARED_ORDERBOOK_CACHE.get(sharedObKey)?.raw || {};
+        return getBoundedStaleRaw(nowErr);
       }
     })();
     this.orderbookInFlight.set(flightKey, job);
@@ -1430,20 +1483,31 @@ export class KalshiClient {
       if (orderErr && typeof orderErr === "object") {
         (orderErr as any).client_order_id = payload.client_order_id;
       }
-      if (action === "buy" && isInsufficientBalanceOrShardError(orderErr)) {
-        const shardFund = await this.ensureShardFundedForTicker(ticker, neededUsd);
-        if (shardFund.transferred) {
-          payload.client_order_id = makeClientOrderId();
-          res = await this.request("POST", "/trade-api/v2/portfolio/events/orders", payload);
-        } else if (shardFund.richestShard && shardFund.richestShard.balance_usd > neededUsd) {
-          throw new Error(
-            `Kalshi Shard #${shardFund.destShard} (${ticker.split("-")[0]}) solo tiene $${shardFund.destBalanceUsd.toFixed(2)} disponibles mientras el Shard #${shardFund.richestShard.exchange_index} guarda $${shardFund.richestShard.balance_usd.toFixed(2)} (Total $${(this.lastBalanceDetails?.balance_usd ?? 0).toFixed(2)}). Pulsa 'Equilibrar Shards Kalshi' en Admin o activa el permiso 'Transfers' en tu API Key de Kalshi. (Raw: ${orderErr?.message || orderErr})`
-          );
+      const errMsg = String(orderErr?.message || orderErr || "");
+      const isAmbiguousTransportErr =
+        /abort|timeout|econnreset|etimedout|fetch failed|socket|HTTP 50[234]/i.test(errMsg);
+      if (isAmbiguousTransportErr && payload.client_order_id) {
+        const reconciled = await this.reconcileOrderByClientOrderId(ticker, String(payload.client_order_id), execCents, side);
+        if (reconciled) {
+          res = reconciled;
+        }
+      }
+      if (!res) {
+        if (action === "buy" && isInsufficientBalanceOrShardError(orderErr)) {
+          const shardFund = await this.ensureShardFundedForTicker(ticker, neededUsd);
+          if (shardFund.transferred) {
+            payload.client_order_id = makeClientOrderId();
+            res = await this.request("POST", "/trade-api/v2/portfolio/events/orders", payload);
+          } else if (shardFund.richestShard && shardFund.richestShard.balance_usd > neededUsd) {
+            throw new Error(
+              `Kalshi Shard #${shardFund.destShard} (${ticker.split("-")[0]}) solo tiene $${shardFund.destBalanceUsd.toFixed(2)} disponibles mientras el Shard #${shardFund.richestShard.exchange_index} guarda $${shardFund.richestShard.balance_usd.toFixed(2)} (Total $${(this.lastBalanceDetails?.balance_usd ?? 0).toFixed(2)}). Pulsa 'Equilibrar Shards Kalshi' en Admin o activa el permiso 'Transfers' en tu API Key de Kalshi. (Raw: ${orderErr?.message || orderErr})`
+            );
+          } else {
+            throw orderErr;
+          }
         } else {
           throw orderErr;
         }
-      } else {
-        throw orderErr;
       }
     }
     const latencyMs = Date.now() - t0;
@@ -1464,6 +1528,42 @@ export class KalshiClient {
       latency_ms: latencyMs,
       response: res,
     };
+  }
+
+  /**
+   * Reconciles an ambiguous POST /orders transport timeout by querying Kalshi /portfolio/orders
+   * with the deterministic `client_order_id`, preventing phantom unmanaged fills or duplicate exits.
+   */
+  async reconcileOrderByClientOrderId(
+    ticker: string,
+    clientOrderId: string,
+    fallbackPriceCents: number,
+    side: "yes" | "no"
+  ): Promise<any | null> {
+    const cleanCid = String(clientOrderId || "").trim();
+    if (!cleanCid) return null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const qs = new URLSearchParams({ ticker, limit: "25" }).toString();
+        const data = await this.request("GET", `/trade-api/v2/portfolio/orders?${qs}`, undefined, {
+          timeoutMs: 2500,
+          maxRetries: 1,
+        });
+        const orders: any[] = Array.isArray(data?.orders) ? data.orders : [];
+        const hit = orders.find((o) => String(o?.client_order_id || "").trim() === cleanCid);
+        if (hit) {
+          return { order: hit, reconciled_after_timeout: true };
+        }
+      } catch {
+        // Retry once after brief settle pause
+      }
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, process.env.NODE_ENV === "test" ? 20 : 350));
+      }
+    }
+    void fallbackPriceCents;
+    void side;
+    return null;
   }
 
   async placeLimitOrder(

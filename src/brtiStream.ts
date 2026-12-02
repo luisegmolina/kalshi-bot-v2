@@ -197,8 +197,11 @@ export class BrtiStreamHub {
   private krWs: WebSocket | null = null;
   private cbReconnectTimer: NodeJS.Timeout | null = null;
   private krReconnectTimer: NodeJS.Timeout | null = null;
+  private watchdogTimer: NodeJS.Timeout | null = null;
   private cbBackoffMs = 1_000;
   private krBackoffMs = 1_000;
+  private cbLastFrameMs = 0;
+  private krLastFrameMs = 0;
 
   private readonly cbPairToSeries = new Map<string, string>();
   private readonly krPairToSeries = new Map<string, string>();
@@ -228,16 +231,48 @@ export class BrtiStreamHub {
   ensureStarted(): void {
     if (this.started || this.closed || process.env.NODE_ENV === "test") return;
     this.started = true;
+    this.ensureWatchdog();
     this.connectCoinbase();
     this.connectKraken();
+  }
+
+  private ensureWatchdog(): void {
+    if (this.watchdogTimer || this.closed) return;
+    this.watchdogTimer = setInterval(() => {
+      const now = Date.now();
+      const checkSocket = (ws: WebSocket | null, lastMs: number): void => {
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        const idleMs = lastMs > 0 ? now - lastMs : 0;
+        if (idleMs > 20_000) {
+          try {
+            ws.terminate();
+          } catch {}
+          return;
+        }
+        if (idleMs > 8_000) {
+          try {
+            ws.ping();
+          } catch {}
+        }
+      };
+      checkSocket(this.cbWs, this.cbLastFrameMs);
+      checkSocket(this.krWs, this.krLastFrameMs);
+    }, 8_000);
+    if (typeof this.watchdogTimer.unref === "function") {
+      this.watchdogTimer.unref();
+    }
   }
 
   stop(): void {
     this.closed = true;
     if (this.cbReconnectTimer) clearTimeout(this.cbReconnectTimer);
     if (this.krReconnectTimer) clearTimeout(this.krReconnectTimer);
+    if (this.watchdogTimer) clearInterval(this.watchdogTimer);
     this.cbReconnectTimer = null;
     this.krReconnectTimer = null;
+    this.watchdogTimer = null;
+    this.cbLastFrameMs = 0;
+    this.krLastFrameMs = 0;
     try {
       this.cbWs?.close();
     } catch {}
@@ -386,11 +421,17 @@ export class BrtiStreamHub {
       this.cbWs = ws;
       ws.on("open", () => {
         this.cbBackoffMs = 1_000;
+        this.cbLastFrameMs = Date.now();
+        this.ensureWatchdog();
         try {
           ws.send(JSON.stringify({ type: "subscribe", product_ids: productIds, channels: ["ticker"] }));
         } catch {}
       });
+      ws.on("pong", () => {
+        this.cbLastFrameMs = Date.now();
+      });
       ws.on("message", (raw) => {
+        this.cbLastFrameMs = Date.now();
         try {
           const msg = JSON.parse(raw.toString());
           if (msg?.type !== "ticker") return;
@@ -410,7 +451,10 @@ export class BrtiStreamHub {
       });
       ws.on("error", () => {});
       ws.on("close", () => {
-        if (this.cbWs === ws) this.cbWs = null;
+        if (this.cbWs === ws) {
+          this.cbWs = null;
+          this.cbLastFrameMs = 0;
+        }
         if (this.closed) return;
         const wait = this.cbBackoffMs + Math.floor(Math.random() * 400);
         this.cbBackoffMs = Math.min(15_000, Math.round(this.cbBackoffMs * 1.7));
@@ -440,11 +484,17 @@ export class BrtiStreamHub {
       this.krWs = ws;
       ws.on("open", () => {
         this.krBackoffMs = 1_000;
+        this.krLastFrameMs = Date.now();
+        this.ensureWatchdog();
         try {
           ws.send(JSON.stringify({ method: "subscribe", params: { channel: "ticker", symbol: symbols } }));
         } catch {}
       });
+      ws.on("pong", () => {
+        this.krLastFrameMs = Date.now();
+      });
       ws.on("message", (raw) => {
+        this.krLastFrameMs = Date.now();
         try {
           const msg = JSON.parse(raw.toString());
           if (msg?.channel !== "ticker" || !Array.isArray(msg.data)) return;
@@ -466,7 +516,10 @@ export class BrtiStreamHub {
       });
       ws.on("error", () => {});
       ws.on("close", () => {
-        if (this.krWs === ws) this.krWs = null;
+        if (this.krWs === ws) {
+          this.krWs = null;
+          this.krLastFrameMs = 0;
+        }
         if (this.closed) return;
         const wait = this.krBackoffMs + Math.floor(Math.random() * 400);
         this.krBackoffMs = Math.min(15_000, Math.round(this.krBackoffMs * 1.7));

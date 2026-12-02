@@ -1,9 +1,11 @@
+import crypto from "crypto";
 import {
   appendSyncedOrderFill,
   deduplicateTrades,
   deletePosition,
   findOpenEntryBasisForTicker,
   findSyncedTradeByOrderId,
+  getBotRuntimeRiskState,
   getConfig,
   getLocalDateInfo,
   getMarketTradeCount,
@@ -28,6 +30,7 @@ import {
   updateMlDatasetDecision,
   recordTrade,
   resolveMlDatasetOutcome,
+  saveBotRuntimeRiskState,
   saveConfig,
   savePosition,
   sendSystemPushAlert,
@@ -60,6 +63,7 @@ import {
   fetchCompositeSpotForSeries,
   isBasisProneCategory,
   isEndgameEliteSeries,
+  kalshiOrderFeeUsd,
   kalshiTakerFeeCents,
 } from "./marketAnalyzer.js";
 import { classifyMlBlockingFilter, resolveMlSnapshotQuotes } from "./mlDataset.js";
@@ -173,13 +177,9 @@ export function calcNetClosePnlUsd(
   entryIsMaker = false
 ): { grossUsd: number; feesUsd: number; netUsd: number } {
   const n = Math.max(0, Math.trunc(filled));
-  const eP = Math.max(1, Math.min(99, entryCents)) / 100;
-  const xP = Math.max(1, Math.min(99, execCents)) / 100;
   const grossUsd = Number((((execCents - entryCents) * n) / 100).toFixed(2));
-  const entryRate = entryIsMaker ? 0.0175 : 0.07;
-  const exitRate = exitIsMaker ? 0.0175 : 0.07;
-  const entryFee = entryRate * eP * (1 - eP) * n;
-  const exitFee = exitRate * xP * (1 - xP) * n;
+  const entryFee = kalshiOrderFeeUsd(entryCents, n, entryIsMaker);
+  const exitFee = kalshiOrderFeeUsd(execCents, n, exitIsMaker);
   const feesUsd = Number((entryFee + exitFee).toFixed(2));
   const netUsd = Number((grossUsd - feesUsd).toFixed(2));
   return { grossUsd, feesUsd, netUsd };
@@ -1517,6 +1517,7 @@ export class TradingBot {
   autoCloseOnlySource: "" | "daily_profit" | "trailing_lock" = "";
   pauseReason = "";
   schedulePaused = false;
+  private lastClockDriftWarnMs = 0;
 
   constructor(userId = 1, options: { adminDemoShadow?: boolean } = {}) {
     this.userId = Math.trunc(userId);
@@ -1525,8 +1526,142 @@ export class TradingBot {
       const cfg = this.getRuntimeConfig();
       this.openPositions = getOpenPositions(cfg.mode, this.userId);
       this.seedKnownTpOrdersFromOpenPositions();
+      this.hydrateRiskState(cfg.mode);
     } catch {
       this.openPositions = {};
+    }
+  }
+
+  hydrateRiskState(modeOverride?: string): void {
+    if (this.isAdminDemoShadow) return;
+    const mode = modeOverride || this.getRuntimeConfig().mode;
+    const saved = getBotRuntimeRiskState(this.userId, mode);
+    if (!saved) return;
+    const { dayKey } = getLocalDateInfo();
+    const nowSec = Date.now() / 1000;
+    this.closeOnly = Boolean(saved.close_only);
+    this.autoCloseOnlyDay = String(saved.auto_close_only_day || "");
+    this.autoCloseOnlySource =
+      saved.auto_close_only_source === "daily_profit" || saved.auto_close_only_source === "trailing_lock"
+        ? saved.auto_close_only_source
+        : "";
+    this.dailyLossHitDay = String(saved.daily_loss_hit_day || "");
+    this.dailyProfitHitDay = String(saved.daily_profit_hit_day || "");
+    this.dailySpendHitDay = String(saved.daily_spend_hit_day || "");
+    this.trailingLockHitDay = String(saved.trailing_lock_hit_day || "");
+    if (saved.peak_today_pnl_by_day && Number.isFinite(saved.peak_today_pnl_by_day[dayKey])) {
+      this.peakTodayPnlByDay = { dayKey, peakUsd: Number(saved.peak_today_pnl_by_day[dayKey]) };
+    }
+    if (Number.isFinite(saved.global_sl_cooldown_until) && saved.global_sl_cooldown_until > nowSec) {
+      this.globalSlCooldownUntil = saved.global_sl_cooldown_until;
+    }
+    if (Array.isArray(saved.recent_global_sl_timestamps)) {
+      this.recentGlobalSlTimestamps = saved.recent_global_sl_timestamps.filter(
+        (ts) => Number.isFinite(ts) && nowSec - ts < 3600
+      );
+    }
+    this.seriesSlPauseUntil.clear();
+    for (const [series, untilTs] of Object.entries(saved.series_sl_pause_until || {})) {
+      if (Number.isFinite(untilTs) && untilTs > nowSec) {
+        this.seriesSlPauseUntil.set(series, untilTs);
+      }
+    }
+    this.seriesSlStreak.clear();
+    for (const [series, streak] of Object.entries(saved.series_sl_streak || {})) {
+      if (Number.isFinite(streak) && streak > 0) {
+        this.seriesSlStreak.set(series, Math.trunc(streak));
+      }
+    }
+    this.lastRoundOutcomeByTicker = {};
+    for (const [tk, rec] of Object.entries(saved.last_round_outcome_by_ticker || {})) {
+      if (rec && Number.isFinite(rec.ts) && nowSec - rec.ts < 7200) {
+        this.lastRoundOutcomeByTicker[tk] = rec.outcome === "SL" ? "SL" : "WIN";
+      }
+    }
+  }
+
+  persistRiskState(modeOverride?: string): void {
+    if (this.isAdminDemoShadow) return;
+    try {
+      const mode = modeOverride || this.getRuntimeConfig().mode;
+      const nowSec = Date.now() / 1000;
+      const seriesPauseObj: Record<string, number> = {};
+      for (const [series, untilTs] of this.seriesSlPauseUntil.entries()) {
+        if (untilTs > nowSec) seriesPauseObj[series] = untilTs;
+      }
+      const seriesStreakObj: Record<string, number> = {};
+      for (const [series, streak] of this.seriesSlStreak.entries()) {
+        if (streak > 0) seriesStreakObj[series] = streak;
+      }
+      const outcomesObj: Record<string, { outcome: "SL" | "WIN_OR_PROTECTED"; ts: number }> = {};
+      for (const [tk, out] of Object.entries(this.lastRoundOutcomeByTicker)) {
+        outcomesObj[tk] = { outcome: out === "SL" ? "SL" : "WIN_OR_PROTECTED", ts: nowSec };
+      }
+      saveBotRuntimeRiskState(this.userId, mode, {
+        close_only: Boolean(this.closeOnly),
+        auto_close_only_day: this.autoCloseOnlyDay || "",
+        auto_close_only_source: this.autoCloseOnlySource || "",
+        daily_loss_hit_day: this.dailyLossHitDay || "",
+        daily_profit_hit_day: this.dailyProfitHitDay || "",
+        daily_spend_hit_day: this.dailySpendHitDay || "",
+        trailing_lock_hit_day: this.trailingLockHitDay || "",
+        peak_today_pnl_by_day: this.peakTodayPnlByDay.dayKey
+          ? { [this.peakTodayPnlByDay.dayKey]: this.peakTodayPnlByDay.peakUsd }
+          : {},
+        global_sl_cooldown_until: this.globalSlCooldownUntil > nowSec ? this.globalSlCooldownUntil : 0,
+        recent_global_sl_timestamps: this.recentGlobalSlTimestamps.filter((ts) => nowSec - ts < 3600),
+        series_sl_pause_until: seriesPauseObj,
+        series_sl_streak: seriesStreakObj,
+        last_round_outcome_by_ticker: outcomesObj,
+      });
+    } catch {
+      // Never throw from best-effort risk persistence
+    }
+  }
+
+  pruneStaleState(nowSec = Date.now() / 1000): void {
+    const nowMs = nowSec * 1000;
+    for (const [tk, ts] of this.pendingBotOrderTickers.entries()) {
+      if (nowMs - ts >= 40_000) this.pendingBotOrderTickers.delete(tk);
+    }
+    for (const [tk, st] of this.iocNoFillState.entries()) {
+      if (nowMs - st.updatedAtMs > 15 * 60_000) this.iocNoFillState.delete(tk);
+    }
+    for (const [cat, until] of this.categorySlCooldownUntil.entries()) {
+      if (until <= nowSec) this.categorySlCooldownUntil.delete(cat);
+    }
+    for (const [series, until] of this.seriesSlPauseUntil.entries()) {
+      if (until <= nowSec) this.seriesSlPauseUntil.delete(series);
+    }
+    for (const [oid, rec] of this.knownTpOrders.entries()) {
+      if (nowMs - rec.placed_at_ms > 2 * 3600_000 && !this.openPositions[rec.ticker]) {
+        this.knownTpOrders.delete(oid);
+      }
+    }
+    for (const [tk, ts] of Object.entries(this.lastCloseTs)) {
+      if (nowSec - ts > 6 * 3600) delete this.lastCloseTs[tk];
+    }
+    for (const [tk, ts] of Object.entries(this.lastPosSync)) {
+      if (nowMs - ts > 6 * 3600_000) delete this.lastPosSync[tk];
+    }
+    for (const [tk, ts] of this.weekendSlBreachedSinceMs.entries()) {
+      if (nowMs - ts > 3600_000) this.weekendSlBreachedSinceMs.delete(tk);
+    }
+    for (const [rid, ts] of this.lastMlLateSampleByRoundMs.entries()) {
+      if (nowMs - ts > 3600_000) this.lastMlLateSampleByRoundMs.delete(rid);
+    }
+    for (const [tk, ts] of this.lastMlInvalidQuoteLogMs.entries()) {
+      if (nowMs - ts > 3600_000) this.lastMlInvalidQuoteLogMs.delete(tk);
+    }
+    if (this.lastMlAnalysisByTicker.size > 60) {
+      let toDrop = this.lastMlAnalysisByTicker.size - 60;
+      for (const k of this.lastMlAnalysisByTicker.keys()) {
+        if (toDrop-- <= 0) break;
+        this.lastMlAnalysisByTicker.delete(k);
+      }
+    }
+    if (this.recentGlobalSlTimestamps.length > 0) {
+      this.recentGlobalSlTimestamps = this.recentGlobalSlTimestamps.filter((ts) => nowSec - ts < 3600);
     }
   }
 
@@ -1603,7 +1738,7 @@ export class TradingBot {
     if (!ticker) return false;
     const ts = this.pendingBotOrderTickers.get(ticker);
     if (ts === undefined) return false;
-    if (nowMs - ts >= 25_000) {
+    if (nowMs - ts >= 40_000) {
       this.pendingBotOrderTickers.delete(ticker);
       return false;
     }
@@ -1648,7 +1783,7 @@ export class TradingBot {
 
   hasInFlightOrders(nowMs = Date.now()): boolean {
     for (const [tk, ts] of this.pendingBotOrderTickers.entries()) {
-      if (nowMs - ts >= 25_000) {
+      if (nowMs - ts >= 40_000) {
         this.pendingBotOrderTickers.delete(tk);
       } else {
         return true;
@@ -1658,7 +1793,11 @@ export class TradingBot {
   }
 
   getClient(cfg: BotConfig): KalshiClient {
-    const sig = `${cfg.api_key_id}::${cfg.private_key_pem}::${cfg.mode}`;
+    const keyHash = crypto
+      .createHash("sha256")
+      .update(String(cfg.private_key_pem || ""))
+      .digest("hex");
+    const sig = `${cfg.api_key_id}::${keyHash}::${cfg.mode}`;
     if (!this.client || this.clientSig !== sig) {
       if (this.client) {
         this.client.close().catch(() => {});
@@ -1913,7 +2052,8 @@ export class TradingBot {
     const fetchPromise = (async (): Promise<any | null> => {
       try {
         const markets = await client.getOpenMarkets(sUp);
-        const fetchNowMs = Date.now();
+        const fetchNowMs =
+          typeof (client as any).getSyncedNowMs === "function" ? (client as any).getSyncedNowMs() : Date.now();
         const cands: Array<[number, any]> = [];
         for (const m of markets || []) {
           const cMs = parseIsoMs(m.close_time || m.expiration_time);
@@ -1933,7 +2073,9 @@ export class TradingBot {
         return market;
       } catch (err) {
         // On transient rate-limit / network error, gracefully fall back to still-valid cached round
-        if (cachedEntry?.market && cachedEntry.closeMs > Date.now()) {
+        const fallbackNowMs =
+          typeof (client as any).getSyncedNowMs === "function" ? (client as any).getSyncedNowMs() : Date.now();
+        if (cachedEntry?.market && cachedEntry.closeMs > fallbackNowMs) {
           return cachedEntry.market;
         }
         throw err;
@@ -2153,6 +2295,7 @@ export class TradingBot {
     const cfg = this.getRuntimeConfig();
     this.openPositions = getOpenPositions(cfg.mode, this.userId);
     this.seedKnownTpOrdersFromOpenPositions();
+    this.hydrateRiskState(cfg.mode);
     this.running = true;
     this.pauseReason = "";
     this.schedulePaused = false;
@@ -2291,6 +2434,7 @@ export class TradingBot {
 
     if (outcome === "WIN_OR_PROTECTED") {
       this.seriesSlStreak.delete(series);
+      this.persistRiskState();
       const existingUntil = this.seriesSlPauseUntil.get(series) || 0;
       return {
         series,
@@ -2351,6 +2495,7 @@ export class TradingBot {
       const pauseMinLbl = Math.round(pauseDurationSec / 60);
       this.seriesSlPauseUntil.set(series, pauseUntil);
       this.seriesSlStreak.delete(series);
+      this.persistRiskState();
       logEvent(
         "WARN",
         `⏸️ Pausa individual de ${pauseMinLbl} min activada en ${series} (${sInfo.shortLabel}) tras ${SERIES_SL_PAUSE_THRESHOLD} Stop Loss seguidos. Los demás mercados siguen operando.`,
@@ -2360,6 +2505,7 @@ export class TradingBot {
     }
 
     this.seriesSlStreak.set(series, nextStreak);
+    this.persistRiskState();
     return {
       series,
       paused: false,
@@ -2415,6 +2561,9 @@ export class TradingBot {
       );
     }
 
+    if (unpaused.length > 0) {
+      this.persistRiskState();
+    }
     return { unpaused, remaining: this.getPausedSeriesList(nowTs) };
   }
 
@@ -3121,8 +3270,12 @@ export class TradingBot {
       storedPeakTodayUsd: this.peakTodayPnlByDay.peakUsd,
       currentPnlOverrideUsd: todayPnl,
     });
+    const prevPeak = this.peakTodayPnlByDay.peakUsd;
     if (snap.peak_pnl_usd > this.peakTodayPnlByDay.peakUsd) {
       this.peakTodayPnlByDay.peakUsd = snap.peak_pnl_usd;
+    }
+    if (this.peakTodayPnlByDay.peakUsd > prevPeak + 0.001) {
+      this.persistRiskState(cfg.mode);
     }
     return snap;
   }
@@ -5038,6 +5191,8 @@ export class TradingBot {
       }
     }
 
+    this.persistRiskState(cfg.mode);
+
     if (this.loopWakeResolver) {
       const wake = this.loopWakeResolver;
       if (this.loopTimer) {
@@ -5511,6 +5666,7 @@ export class TradingBot {
 
     // 1. Evaluate daily limit rollovers AND live limit increases immediately
     const effLocksRollover = this.getEffectiveDailyLocks(cfg);
+    let riskMutatedOnRollover = false;
     if (this.closeOnly && this.autoCloseOnlyDay) {
       if (this.autoCloseOnlyDay !== localDayKey) {
         this.closeOnly = false;
@@ -5518,6 +5674,7 @@ export class TradingBot {
         this.autoCloseOnlySource = "";
         this.dailyProfitHitDay = "";
         this.trailingLockHitDay = "";
+        riskMutatedOnRollover = true;
         logEvent("INFO", "🌅 Nuevo día local: modo Solo Cerrar automático reiniciado.", this.userId);
       } else {
         const mpChk = effLocksRollover.max_daily_profit_usd;
@@ -5529,6 +5686,7 @@ export class TradingBot {
           this.autoCloseOnlySource = "";
           this.dailyProfitHitDay = "";
           this.trailingLockHitDay = "";
+          riskMutatedOnRollover = true;
           logEvent("INFO", "▶️ Meta/Candado diario ajustado o desactivado: modo Solo Cerrar liberado automáticamente.", this.userId);
         }
       }
@@ -5537,9 +5695,11 @@ export class TradingBot {
       const mlChk = effLocksRollover.max_daily_loss_usd;
       if (this.dailyLossHitDay !== localDayKey) {
         this.dailyLossHitDay = "";
+        riskMutatedOnRollover = true;
         logEvent("INFO", "🌅 Nuevo día local: límite de pérdida diaria reiniciado automáticamente.", this.userId);
       } else if (mlChk <= 0 || getTodayRealizedPnl(cfg.mode, this.userId) > -Math.abs(mlChk)) {
         this.dailyLossHitDay = "";
+        riskMutatedOnRollover = true;
         logEvent("INFO", "▶️ Límite de pérdida diaria ampliado: reanudando operación automáticamente.", this.userId);
       }
     }
@@ -5547,11 +5707,16 @@ export class TradingBot {
       const msChk = effLocksRollover.max_daily_spend_usd;
       if (this.dailySpendHitDay !== localDayKey) {
         this.dailySpendHitDay = "";
+        riskMutatedOnRollover = true;
         logEvent("INFO", "🌅 Nuevo día local: límite de gasto diario reiniciado automáticamente.", this.userId);
       } else if (msChk <= 0 || getTodaySpend(cfg.mode, this.userId) < msChk) {
         this.dailySpendHitDay = "";
+        riskMutatedOnRollover = true;
         logEvent("INFO", "▶️ Límite de gasto diario ampliado: reanudando operación automáticamente.", this.userId);
       }
+    }
+    if (riskMutatedOnRollover) {
+      this.persistRiskState(cfg.mode);
     }
 
     // 2. Evaluate trading schedule BEFORE heavy analysis/AI calls so out-of-hours standby never burns AI quota
@@ -5637,7 +5802,18 @@ export class TradingBot {
     ]);
     let balance = initialBalance;
 
-    const nowMs = Date.now();
+    const nowMs =
+      typeof (client as any).getSyncedNowMs === "function" ? (client as any).getSyncedNowMs() : Date.now();
+    const clockOffsetMs =
+      typeof (client as any).getClockOffsetMs === "function" ? Number((client as any).getClockOffsetMs() || 0) : 0;
+    if (Math.abs(clockOffsetMs) > 3_000 && Date.now() - this.lastClockDriftWarnMs > 5 * 60_000) {
+      this.lastClockDriftWarnMs = Date.now();
+      logEvent(
+        "WARN",
+        `⏱️ Desfase de reloj detectado vs Kalshi (${clockOffsetMs > 0 ? "+" : ""}${Math.round(clockOffsetMs)}ms). Compensando automáticamente ventanas 15m y firmas.`,
+        this.userId
+      );
+    }
     const closeMs = market?.ticker
       ? parseIsoMs(market.close_time || market.expiration_time) || (this.activeMarketCache?.closeMs ?? 0)
       : 0;
@@ -6164,6 +6340,7 @@ export class TradingBot {
         logEvent("TRADE", `${trailingSnap.label_es} -> pasando a modo Solo Cerrar por hoy.`, this.userId);
         sendSystemPushAlert("🔒 Candado de Ganancia Diaria Activado", trailingSnap.label_es, this.userId);
       }
+      this.persistRiskState(cfg.mode);
       return;
     }
 
@@ -6187,6 +6364,7 @@ export class TradingBot {
           this.dailyProfitHitDay = localDayKey;
           logEvent("TRADE", `🎯 Meta de ganancia diaria alcanzada (+$${todayPnl.toFixed(2)} >= +$${maxProfit.toFixed(2)}): pausa temporal hasta mañana.`, this.userId);
         }
+        this.persistRiskState(cfg.mode);
         return;
       }
       if (maxLoss > 0 && todayPnl <= -Math.abs(maxLoss)) {
@@ -6195,6 +6373,7 @@ export class TradingBot {
         if (this.dailyLossHitDay !== localDayKey) {
           this.dailyLossHitDay = localDayKey;
           logEvent("WARN", `🛑 Límite de pérdida diaria alcanzado ($${todayPnl.toFixed(2)} <= -$${Math.abs(maxLoss).toFixed(2)}${autoScaleNote}): pausa temporal hasta mañana.`, this.userId);
+          this.persistRiskState(cfg.mode);
         }
         return;
       }
@@ -6206,6 +6385,7 @@ export class TradingBot {
       if (this.dailySpendHitDay !== localDayKey) {
         this.dailySpendHitDay = localDayKey;
         logEvent("WARN", `🛑 Límite de gasto diario alcanzado ($${todaySpend.toFixed(2)}/$${maxSpendCfg.toFixed(2)}): pausa temporal hasta mañana.`, this.userId);
+        this.persistRiskState(cfg.mode);
       }
       return;
     }
@@ -7426,7 +7606,13 @@ export class TradingBot {
       specExitBookFloor > 0 ||
       (isEndgameEntry && (!execObSummary || (!execObSummary.yes_levels?.length && !execObSummary.no_levels?.length)));
     if (needFreshBookPreEntry) {
-      const { summary: freshS } = await client.getLiveOrderbookSummaryFast(execTicker, 3);
+      const { summary: freshS, source: freshObSrc } = await client.getLiveOrderbookSummaryFast(execTicker, 3, {
+        forExecution: true,
+      });
+      if (freshObSrc === "http_error") {
+        logEvent("WARN", `Entrada abortada en ${execTicker}: libro de órdenes fresco no disponible (http_error).`, this.userId);
+        return 0;
+      }
       execObSummary = freshS;
       const liveAsk = decision === "yes" ? freshS.yes_ask : freshS.no_ask;
       const liveBid = decision === "yes" ? freshS.yes_bid : freshS.no_bid;
@@ -7810,7 +7996,22 @@ export class TradingBot {
                 );
               }
               if (remainingAfterSmartMaker > 0 && typeof client.getLiveOrderbookSummaryFast === "function") {
-                const { summary: postMakerOb } = await client.getLiveOrderbookSummaryFast(execTicker, 3);
+                const { summary: postMakerOb, source: postMakerSrc } = await client.getLiveOrderbookSummaryFast(
+                  execTicker,
+                  3,
+                  { forExecution: true }
+                );
+                if (postMakerSrc === "http_error") {
+                  if (smartMakerFilledCount > 0) {
+                    filled = smartMakerFilledCount;
+                    askPrice = smPx;
+                    entryMostlyMaker = true;
+                    remainingAfterSmartMaker = 0;
+                  } else {
+                    logEvent("WARN", `Respaldo IOC tras Smart Maker abortado en ${execTicker}: libro fresco no disponible.`, this.userId);
+                    return 0;
+                  }
+                } else {
                 execObSummary = postMakerOb;
                 const liveA = decision === "yes" ? postMakerOb.yes_ask : postMakerOb.no_ask;
                 const liveB = decision === "yes" ? postMakerOb.yes_bid : postMakerOb.no_bid;
@@ -7838,6 +8039,7 @@ export class TradingBot {
                   }
                 } else {
                   askPrice = postGuard.execAsk;
+                }
                 }
               } else if (remainingAfterSmartMaker === 0) {
                 filled = smartMakerFilledCount;
@@ -9539,6 +9741,15 @@ class BotManager {
       }
       if (!anyInFlight) return;
       await new Promise((r) => setTimeout(r, 50));
+    }
+  }
+
+  pruneAllBots(nowSec = Date.now() / 1000): void {
+    for (const b of this.bots.values()) {
+      b.pruneStaleState(nowSec);
+    }
+    for (const s of this.adminDemoShadowBots.values()) {
+      s.pruneStaleState(nowSec);
     }
   }
 

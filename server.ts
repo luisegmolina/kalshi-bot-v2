@@ -41,12 +41,15 @@ import {
   getUserTotpState,
   getVapidPublicKey,
   initDb,
+  isSessionSigRevoked,
   isSubscriptionActive,
   listCustomPresets,
   listUsers,
   logEvent,
   notifyAdminsCriticalAlert,
+  pruneExpiredRevokedSessions,
   recordAudit,
+  recordRevokedSessionSig,
   recordTelemetryEvent,
   recordMlExecutionEvent,
   recordTrade,
@@ -305,7 +308,7 @@ function checkApiRateLimit(req: Request): boolean {
   }
   const isMutating = req.method === "POST" || req.method === "PUT" || req.method === "PATCH" || req.method === "DELETE";
   const maxPerMin = isMutating ? 90 : 360;
-  const ip = String(req.headers["x-forwarded-for"] || req.ip || "local").split(",")[0].trim();
+  const ip = clientIp(req);
   const sessTag = String(req.cookies?.kalshi_session || "").slice(0, 18);
   const bucketKey = `${isMutating ? "W" : "R"}::${ip}::${sessTag}`;
   const cur = API_RATE_BUCKETS.get(bucketKey);
@@ -641,6 +644,7 @@ function revokeSessionCookie(cookieVal?: string): void {
   }
   REVOKED_SESSION_SIGS.delete(sig);
   REVOKED_SESSION_SIGS.set(sig, expSec);
+  recordRevokedSessionSig(sig, expSec);
 }
 
 function signTotpChallenge(userId: number, pwHash: string, ip: string): string {
@@ -688,7 +692,7 @@ function verifySession(cookieVal?: string): number | null {
   const payload = parts.length === 4 ? `${parts[0]}.${parts[1]}.${parts[2]}` : `${parts[0]}.${parts[1]}`;
   if (!/^\d+$/.test(uidStr) || !/^\d+$/.test(expStr)) return null;
   if (Number(expStr) < Math.trunc(Date.now() / 1000)) return null;
-  if (REVOKED_SESSION_SIGS.has(sig)) return null;
+  if (REVOKED_SESSION_SIGS.has(sig) || isSessionSigRevoked(sig)) return null;
   const u = getUserById(Number(uidStr));
   if (!u) return null;
   const pwTag = String(u.password_hash || "").slice(-12);
@@ -4205,6 +4209,7 @@ app.post("/trades/clear", (req, res) => {
   ) {
     bTr.pauseReason = "";
   }
+  bTr.persistRiskState(cfg.mode);
   res.json({ ok: true });
 });
 
@@ -4275,6 +4280,7 @@ app.post("/api/config/trailing-lock", (req, res) => {
     botInst.autoCloseOnlySource = "";
     botInst.closeOnly = false;
     botInst.pauseReason = "";
+    botInst.persistRiskState();
   } else {
     botInst.reconcileDailyLimits(getConfig(user.id));
   }
@@ -6998,18 +7004,37 @@ app.post("/api/ai/trade", async (req, res) => {
       return;
     }
 
-    // Refresh live orderbook in parallel with balance right after Gemini returns (uses 0ms WS L2 stream when connected)
+    if (botInst.isTickerOrderInFlight(ctx.ticker)) {
+      res.status(409).json({
+        ok: false,
+        executed: false,
+        prediction,
+        error: `Ya hay una orden en vuelo para ${ctx.ticker}. Espera a que finalice antes de enviar otra.`,
+      });
+      return;
+    }
+
+    // Refresh live orderbook in parallel with balance right after Gemini returns (strict execution freshness)
     const [freshObFast, bal] = await Promise.all([
-      client.getLiveOrderbookSummaryFast(ctx.ticker, 3),
+      client.getLiveOrderbookSummaryFast(ctx.ticker, 3, { forExecution: true }),
       botInst.getBalanceFast(client, false),
     ]);
     const freshObAiS = freshObFast.summary;
     const liveAskAi = side === "yes" ? freshObAiS.yes_ask : freshObAiS.no_ask;
     const liveBidAi = side === "yes" ? freshObAiS.yes_bid : freshObAiS.no_bid;
+    if (freshObFast.source === "http_error" || liveAskAi === null || liveBidAi === null) {
+      res.json({
+        ok: false,
+        executed: false,
+        prediction,
+        error: `Libro de órdenes fresco no disponible en ${ctx.ticker} (${freshObFast.source}). Operación IA abortada por seguridad.`,
+      });
+      return;
+    }
     const fairSideAiCents = (side === "yes" ? prediction.fair_prob_yes : 1 - prediction.fair_prob_yes) * 100;
     const aiGuard = evaluateFreshEntryPrice({
       plannedAsk: askPx,
-      liveAsk: liveAskAi ?? askPx,
+      liveAsk: liveAskAi,
       liveBid: liveBidAi,
       minPriceCents: Number(cfg.min_price_cents),
       maxPriceCents: Number(cfg.max_price_cents),
@@ -7080,146 +7105,167 @@ app.post("/api/ai/trade", async (req, res) => {
     const tOrder = Date.now();
     let orderRes: any = { order_id: "", client_order_id: "", filled: 0, avg_price_cents: execAskAi, latency_ms: 0 };
     let filled = 0;
-    if (liqPlanAi.iocContracts > 0) {
-      orderRes = await client.placeOrderFast({
+    let fillPx = execAskAi;
+    let costUsd = 0;
+    let tpPlaced: number | null = null;
+
+    botInst.markTickerOrderInFlight(ctx.ticker);
+    try {
+      if (liqPlanAi.iocContracts > 0) {
+        orderRes = await client.placeOrderFast({
+          ticker: ctx.ticker,
+          side,
+          action: "buy",
+          count: liqPlanAi.iocContracts,
+          priceCents: liqPlanAi.iocPriceCents,
+          orderType: "ioc",
+        });
+        filled = orderRes.filled;
+      }
+      const aiMakerOverflow =
+        liqPlanAi.guardMode === "maker_overflow" && liqPlanAi.wasProtected
+          ? Math.max(0, qty - filled)
+          : liqPlanAi.makerContracts;
+      if (aiMakerOverflow > 0 && liqPlanAi.guardMode === "maker_overflow") {
+        try {
+          let aiMakerPx = liqPlanAi.makerPriceCents;
+          const mRes = await client
+            .placeOrderFast({
+              ticker: ctx.ticker,
+              side,
+              action: "buy",
+              count: aiMakerOverflow,
+              priceCents: aiMakerPx,
+              orderType: "limit",
+              postOnly: true,
+              quietPostOnlyCross: true,
+            })
+            .catch(async (crossErr: any) => {
+              const errTxt = String(crossErr?.message || crossErr || "");
+              if (/post[_\s-]*only|would[_\s-]*cross/i.test(errTxt) && aiMakerPx > 1) {
+                aiMakerPx = Math.max(1, aiMakerPx - 1);
+                return client.placeOrderFast({
+                  ticker: ctx.ticker,
+                  side,
+                  action: "buy",
+                  count: aiMakerOverflow,
+                  priceCents: aiMakerPx,
+                  orderType: "limit",
+                  postOnly: true,
+                  quietPostOnlyCross: true,
+                });
+              }
+              throw crossErr;
+            });
+          let makerFilled = mRes.filled || 0;
+          if (mRes.order_id && makerFilled < aiMakerOverflow) {
+            // Bounded wait + guaranteed cancel so overflow Maker orders are never left orphaned on the book
+            await new Promise((r) => setTimeout(r, 900));
+            await client.cancelOrderFast(mRes.order_id, { marketTicker: ctx.ticker }).catch(() => {});
+            await new Promise((r) => setTimeout(r, 45));
+            const finalMOrd = await client.getOrder(mRes.order_id, ctx.ticker).catch(() => null);
+            const finalMFilled = Math.max(
+              makerFilled,
+              Number(finalMOrd?.fill_count || finalMOrd?.fill_count_fp || finalMOrd?.filled_count || 0)
+            );
+            makerFilled = Math.trunc(finalMFilled);
+          }
+          if (makerFilled > 0) filled += makerFilled;
+          logEvent(
+            "INFO",
+            `IA anti-barrido en ${ctx.ticker}: ${filled}x totales (${makerFilled}/${aiMakerOverflow}x Maker @ ${aiMakerPx}¢; resto cancelado).`,
+            user.id
+          );
+        } catch {
+          // Best-effort overflow maker leg
+        }
+      }
+      if (filled <= 0) {
+        res.json({
+          ok: false,
+          executed: false,
+          prediction,
+          error: `Orden IA IOC no llenada en ${ctx.ticker} @ ${execAskAi}¢ (${orderRes.latency_ms}ms).`,
+        });
+        return;
+      }
+
+      fillPx = orderRes.avg_price_cents || execAskAi;
+      costUsd = Number(((filled * fillPx) / 100).toFixed(2));
+      botInst.lastBalanceTs = 0;
+      COPILOT_CACHE.delete(user.id);
+
+      logEvent(
+        "TRADE",
+        `IA GEMINI ${cfg.mode.toUpperCase()} ${filled}x ${side.toUpperCase()} en ${ctx.ticker} @ ${fillPx}¢ ($${costUsd.toFixed(2)}) · ${orderRes.latency_ms}ms | Conf ${prediction.confidence}% | ${prediction.reasoning}`,
+        user.id
+      );
+      const pmAi = ctx.prob_models;
+      recordTrade({
+        mode: cfg.mode,
         ticker: ctx.ticker,
         side,
-        action: "buy",
-        count: liqPlanAi.iocContracts,
-        priceCents: liqPlanAi.iocPriceCents,
-        orderType: "ioc",
-      });
-      filled = orderRes.filled;
-    }
-    const aiMakerOverflow =
-      liqPlanAi.guardMode === "maker_overflow" && liqPlanAi.wasProtected
-        ? Math.max(0, qty - filled)
-        : liqPlanAi.makerContracts;
-    if (aiMakerOverflow > 0 && liqPlanAi.guardMode === "maker_overflow") {
-      try {
-        let aiMakerPx = liqPlanAi.makerPriceCents;
-        const mRes = await client
-          .placeOrderFast({
-            ticker: ctx.ticker,
-            side,
-            action: "buy",
-            count: aiMakerOverflow,
-            priceCents: aiMakerPx,
-            orderType: "limit",
-            postOnly: true,
-            quietPostOnlyCross: true,
-          })
-          .catch(async (crossErr: any) => {
-            const errTxt = String(crossErr?.message || crossErr || "");
-            if (/post[_\s-]*only|would[_\s-]*cross/i.test(errTxt) && aiMakerPx > 1) {
-              aiMakerPx = Math.max(1, aiMakerPx - 1);
-              return client.placeOrderFast({
-                ticker: ctx.ticker,
-                side,
-                action: "buy",
-                count: aiMakerOverflow,
-                priceCents: aiMakerPx,
-                orderType: "limit",
-                postOnly: true,
-                quietPostOnlyCross: true,
-              });
+        price_cents: fillPx,
+        contracts: filled,
+        cost_usd: costUsd,
+        reason: `IA Gemini (${prediction.confidence}% conf · +${selEdge.toFixed(1)}¢ EV · ${orderRes.latency_ms}ms) | ${prediction.reasoning}`,
+        client_order_id: orderRes.client_order_id || orderRes.order_id || "",
+        order_id: orderRes.order_id || "",
+        pnl_usd: 0,
+        user_id: user.id,
+        predicted_prob_yes: prediction.fair_prob_yes,
+        model_probs: pmAi
+          ? {
+              ensemble: pmAi.ensemble,
+              student_t_jumps: pmAi.student_t_jumps,
+              parkinson_drift: pmAi.parkinson_drift,
+              mean_reversion_ou: pmAi.mean_reversion_ou,
+              gbm_classic: pmAi.gbm_classic,
             }
-            throw crossErr;
-          });
-        if (mRes.filled > 0) filled += mRes.filled;
-        logEvent(
-          "INFO",
-          `IA anti-barrido en ${ctx.ticker}: ${filled}x IOC + ${Math.max(0, aiMakerOverflow - (mRes.filled || 0))}x Limit Maker @ ${aiMakerPx}¢.`,
-          user.id
-        );
-      } catch {
-        // Best-effort overflow maker leg
-      }
-    }
-    if (filled <= 0) {
-      res.json({
-        ok: false,
-        executed: false,
-        prediction,
-        error: `Orden IA IOC no llenada en ${ctx.ticker} @ ${execAskAi}¢ (${orderRes.latency_ms}ms).`,
+          : undefined,
       });
-      return;
-    }
 
-    const fillPx = orderRes.avg_price_cents || askPx;
-    const costUsd = Number(((filled * fillPx) / 100).toFixed(2));
-    botInst.lastBalanceTs = 0;
-    COPILOT_CACHE.delete(user.id);
+      const cur = botInst.openPositions[ctx.ticker];
+      const sameSideAi = Boolean(cur && cur.side === side);
+      if (cur && cur.side === side) {
+        const newCt = cur.contracts + filled;
+        cur.entry_cents = Math.round((cur.contracts * cur.entry_cents + filled * fillPx) / Math.max(1, newCt));
+        cur.contracts = newCt;
+      } else {
+        botInst.openPositions[ctx.ticker] = { side, entry_cents: fillPx, contracts: filled };
+      }
+      const pos = botInst.openPositions[ctx.ticker];
+      savePosition(
+        cfg.mode,
+        ctx.ticker,
+        pos.side,
+        pos.entry_cents,
+        pos.contracts,
+        sameSideAi
+          ? { user_id: user.id }
+          : {
+              user_id: user.id,
+              tp_order_id: "",
+              tp_price: 0,
+              trail_armed: false,
+              be_armed: false,
+              is_external: false,
+              is_endgame: false,
+              runner_100c: false,
+              scale_out_50: false,
+            }
+      );
 
-    logEvent(
-      "TRADE",
-      `IA GEMINI ${cfg.mode.toUpperCase()} ${filled}x ${side.toUpperCase()} en ${ctx.ticker} @ ${fillPx}¢ ($${costUsd.toFixed(2)}) · ${orderRes.latency_ms}ms | Conf ${prediction.confidence}% | ${prediction.reasoning}`,
-      user.id
-    );
-    const pmAi = ctx.prob_models;
-    recordTrade({
-      mode: cfg.mode,
-      ticker: ctx.ticker,
-      side,
-      price_cents: fillPx,
-      contracts: filled,
-      cost_usd: costUsd,
-      reason: `IA Gemini (${prediction.confidence}% conf · +${selEdge.toFixed(1)}¢ EV · ${orderRes.latency_ms}ms) | ${prediction.reasoning}`,
-      client_order_id: orderRes.client_order_id || orderRes.order_id || "",
-      order_id: orderRes.order_id || "",
-      pnl_usd: 0,
-      user_id: user.id,
-      predicted_prob_yes: prediction.fair_prob_yes,
-      model_probs: pmAi
-        ? {
-            ensemble: pmAi.ensemble,
-            student_t_jumps: pmAi.student_t_jumps,
-            parkinson_drift: pmAi.parkinson_drift,
-            mean_reversion_ou: pmAi.mean_reversion_ou,
-            gbm_classic: pmAi.gbm_classic,
-          }
-        : undefined,
-    });
-
-    const cur = botInst.openPositions[ctx.ticker];
-    const sameSideAi = Boolean(cur && cur.side === side);
-    if (cur && cur.side === side) {
-      const newCt = cur.contracts + filled;
-      cur.entry_cents = Math.round((cur.contracts * cur.entry_cents + filled * fillPx) / Math.max(1, newCt));
-      cur.contracts = newCt;
-    } else {
-      botInst.openPositions[ctx.ticker] = { side, entry_cents: fillPx, contracts: filled };
-    }
-    const pos = botInst.openPositions[ctx.ticker];
-    savePosition(
-      cfg.mode,
-      ctx.ticker,
-      pos.side,
-      pos.entry_cents,
-      pos.contracts,
-      sameSideAi
-        ? { user_id: user.id }
-        : {
-            user_id: user.id,
-            tp_order_id: "",
-            tp_price: 0,
-            trail_armed: false,
-            be_armed: false,
-            is_external: false,
-            is_endgame: false,
-            runner_100c: false,
-            scale_out_50: false,
-          }
-    );
-
-    // Place resting TP Maker if TP configured or recommended by Gemini
-    let tpPlaced: number | null = null;
-    const tpCfg = Math.trunc(cfg.tp_cents || prediction.recommended_tp_cents || 0);
-    if (tpCfg > 0) {
-      const tpCap = pos.entry_cents <= 88 ? 95 : 99;
-      const tpPx = Math.min(tpCap, Math.max(pos.entry_cents + 2, pos.entry_cents + tpCfg));
-      const tpRes = await botInst.upsertPositionTp(ctx.ticker, tpPx);
-      if (tpRes.ok) tpPlaced = tpRes.tp_price ?? tpPx;
+      // Place resting TP Maker if TP configured or recommended by Gemini
+      const tpCfg = Math.trunc(cfg.tp_cents || prediction.recommended_tp_cents || 0);
+      if (tpCfg > 0) {
+        const tpCap = pos.entry_cents <= 88 ? 95 : 99;
+        const tpPx = Math.min(tpCap, Math.max(pos.entry_cents + 2, pos.entry_cents + tpCfg));
+        const tpRes = await botInst.upsertPositionTp(ctx.ticker, tpPx);
+        if (tpRes.ok) tpPlaced = tpRes.tp_price ?? tpPx;
+      }
+    } finally {
+      botInst.clearTickerOrderInFlight(ctx.ticker);
     }
 
     recordAudit(
@@ -7585,8 +7631,10 @@ registerHousekeepingHook(() => {
       pruned++;
     }
   }
+  pruned += pruneExpiredRevokedSessions(nowSec);
   pruned += pruneMarketAnalyzerCaches(nowMs);
   pruned += brtiStream.pruneStaleQuotes(nowMs);
+  botManager.pruneAllBots(nowSec);
   return pruned;
 });
 
@@ -7595,9 +7643,20 @@ const server =
   process.env.NODE_ENV !== "test"
     ? app.listen(PORT, "0.0.0.0", () => {
         console.log(`Kalshi Quant Pro server listening on http://0.0.0.0:${PORT}`);
+        const bootPersistDiag = getPersistenceDiagnostics();
+        if (process.env.NODE_ENV === "production" && !bootPersistDiag.is_separate_mount && !bootPersistDiag.env_configured) {
+          console.warn(
+            "[Storage Warning] Running in production without a mounted persistent volume (RENDER_DISK_PATH / DATA_DIR / PERSIST_DB_PATH). State may reset on container restarts."
+          );
+          logEvent(
+            "WARN",
+            "⚠️ Almacenamiento efímero detectado en producción (sin RENDER_DISK_PATH/DATA_DIR montado). Configura un volumen persistente para conservar posiciones y límites tras reinicios.",
+            1
+          );
+        }
         let adminWsDisconnectedSinceMs = 0;
         startRuntimeMonitor({
-          rssWarnThresholdMb: 420,
+          rssWarnThresholdMb: 300,
           lagWarnP95Ms: 250,
           wsDisconnectWarnSec: 60,
           healthProbe: () => {

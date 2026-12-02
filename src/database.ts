@@ -312,6 +312,23 @@ export interface CustomPresetRecord {
   settings: Partial<BotConfig>;
 }
 
+export interface BotRuntimeRiskState {
+  close_only: boolean;
+  auto_close_only_day: string;
+  auto_close_only_source: "" | "daily_loss" | "daily_profit" | "trailing_lock";
+  daily_loss_hit_day: string;
+  daily_profit_hit_day: string;
+  daily_spend_hit_day: string;
+  trailing_lock_hit_day: string;
+  peak_today_pnl_by_day: Record<string, number>;
+  global_sl_cooldown_until: number;
+  recent_global_sl_timestamps: number[];
+  series_sl_pause_until: Record<string, number>;
+  series_sl_streak: Record<string, number>;
+  last_round_outcome_by_ticker: Record<string, { outcome: "SL" | "WIN_OR_PROTECTED"; ts: number }>;
+  updated_at: string;
+}
+
 export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   mode: "demo",
   api_key_id: "",
@@ -438,6 +455,8 @@ let mlHourlyQualityCounts: Map<string, { total: number; invalid: number }> | nul
 // Hydrated (decrypted) BotConfig cache per userId so hot paths (250ms SSE stream, 2.2s /api/live poll)
 // avoid running 3x AES-256-GCM decrypts on every tick. Invalidated on every configsMap mutation.
 const hydratedConfigCache = new Map<number, BotConfig>();
+const botRiskStatesMap = new Map<string, BotRuntimeRiskState>();
+const revokedSessionsMap = new Map<string, number>();
 
 // O(1) ML round index + versioned quality report cache (eliminates 2x O(25k) array scans per snapshot insert)
 interface MlRoundIndexEntry {
@@ -591,6 +610,8 @@ export function resetInMemoryDbForTest(): void {
   mlInvalidPriceErrorLoggedByHour.clear();
   globalMlModel = null;
   geminiQuotaState = { ...DEFAULT_GEMINI_QUOTA_STATE };
+  botRiskStatesMap.clear();
+  revokedSessionsMap.clear();
   nextUserId = 1;
   nextTradeId = 1;
   nextLogId = 1;
@@ -651,6 +672,8 @@ function buildDbSnapshotJson(): string {
     telemetryEvents: telemetryList.slice(-MAX_TELEMETRY_EVENTS),
     globalMlModel,
     geminiQuotaState,
+    botRiskStates: Array.from(botRiskStatesMap.entries()),
+    revokedSessions: Array.from(revokedSessionsMap.entries()),
   });
 }
 
@@ -1216,6 +1239,27 @@ function applyParsedSnapshot(snap: any): void {
       ...DEFAULT_GEMINI_QUOTA_STATE,
       ...snap.geminiQuotaState,
     };
+  }
+  if (Array.isArray(snap.botRiskStates)) {
+    botRiskStatesMap.clear();
+    for (const entry of snap.botRiskStates) {
+      if (Array.isArray(entry) && entry.length === 2 && entry[1] && typeof entry[1] === "object") {
+        botRiskStatesMap.set(String(entry[0]), entry[1] as BotRuntimeRiskState);
+      }
+    }
+  }
+  if (Array.isArray(snap.revokedSessions)) {
+    revokedSessionsMap.clear();
+    const nowSec = Math.floor(Date.now() / 1000);
+    for (const entry of snap.revokedSessions) {
+      if (Array.isArray(entry) && entry.length === 2) {
+        const sig = String(entry[0] || "");
+        const exp = Number(entry[1] || 0);
+        if (sig && Number.isFinite(exp) && exp > nowSec) {
+          revokedSessionsMap.set(sig, exp);
+        }
+      }
+    }
   }
   nextUserId = Math.max(1, Number(snap.nextUserId || 1));
   nextTradeId = Math.max(1, Number(snap.nextTradeId || 1));
@@ -4362,4 +4406,79 @@ export function setGlobalMlModel(model: LocalMlModelArtifact | null): MlPublicMo
 export function getPublicMlModelSummary(): MlPublicModelSummary | null {
   return summarizeLocalMlModel(globalMlModel);
 }
+
+function botRiskStateKey(userId: number, mode: string): string {
+  return `${Number(userId)}:${String(mode || "demo").toLowerCase()}`;
+}
+
+export function getBotRuntimeRiskState(userId: number, mode: string): BotRuntimeRiskState | null {
+  const rec = botRiskStatesMap.get(botRiskStateKey(userId, mode));
+  if (!rec) return null;
+  return {
+    ...rec,
+    peak_today_pnl_by_day: { ...(rec.peak_today_pnl_by_day || {}) },
+    recent_global_sl_timestamps: [...(rec.recent_global_sl_timestamps || [])],
+    series_sl_pause_until: { ...(rec.series_sl_pause_until || {}) },
+    series_sl_streak: { ...(rec.series_sl_streak || {}) },
+    last_round_outcome_by_ticker: { ...(rec.last_round_outcome_by_ticker || {}) },
+  };
+}
+
+export function saveBotRuntimeRiskState(
+  userId: number,
+  mode: string,
+  state: Omit<BotRuntimeRiskState, "updated_at">
+): void {
+  const key = botRiskStateKey(userId, mode);
+  const next: BotRuntimeRiskState = {
+    ...state,
+    peak_today_pnl_by_day: { ...(state.peak_today_pnl_by_day || {}) },
+    recent_global_sl_timestamps: [...(state.recent_global_sl_timestamps || [])].slice(-20),
+    series_sl_pause_until: { ...(state.series_sl_pause_until || {}) },
+    series_sl_streak: { ...(state.series_sl_streak || {}) },
+    last_round_outcome_by_ticker: { ...(state.last_round_outcome_by_ticker || {}) },
+    updated_at: new Date().toISOString(),
+  };
+  botRiskStatesMap.set(key, next);
+  schedulePersist(true);
+}
+
+export function isSessionSigRevoked(sig: string, nowSec = Math.floor(Date.now() / 1000)): boolean {
+  if (!sig) return false;
+  const exp = revokedSessionsMap.get(sig);
+  if (exp === undefined) return false;
+  if (exp <= nowSec) {
+    revokedSessionsMap.delete(sig);
+    return false;
+  }
+  return true;
+}
+
+export function recordRevokedSessionSig(sig: string, expSec: number): void {
+  if (!sig || !Number.isFinite(expSec)) return;
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (expSec <= nowSec) return;
+  revokedSessionsMap.set(sig, Math.floor(expSec));
+  if (revokedSessionsMap.size > 5000) {
+    pruneExpiredRevokedSessions(nowSec);
+    if (revokedSessionsMap.size > 5000) {
+      const oldest = revokedSessionsMap.keys().next().value;
+      if (oldest !== undefined) revokedSessionsMap.delete(oldest);
+    }
+  }
+  schedulePersist(true);
+}
+
+export function pruneExpiredRevokedSessions(nowSec = Math.floor(Date.now() / 1000)): number {
+  let removed = 0;
+  for (const [sig, exp] of revokedSessionsMap.entries()) {
+    if (exp <= nowSec) {
+      revokedSessionsMap.delete(sig);
+      removed++;
+    }
+  }
+  if (removed > 0) schedulePersist(false);
+  return removed;
+}
+
 

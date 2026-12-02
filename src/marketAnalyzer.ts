@@ -923,6 +923,29 @@ export function kalshiMakerFeeCents(priceCents: number | null): number {
   return Number((1.75 * p * (1 - p)).toFixed(2));
 }
 
+/**
+ * Exact Kalshi quadratic fee rounded UP to the next whole cent per order/fill:
+ * `ceil(rate * contracts * P * (1 - P) * 100) / 100`.
+ */
+export function kalshiOrderFeeUsd(priceCents: number | null, contracts: number, isMaker = false): number {
+  const n = Math.max(0, Math.trunc(contracts));
+  if (priceCents === null || priceCents <= 0 || priceCents >= 100 || n <= 0) return 0;
+  const p = Math.max(1, Math.min(99, priceCents)) / 100;
+  const rate = isMaker ? 0.0175 : 0.07;
+  const rawCents = rate * n * p * (1 - p) * 100;
+  const ceilCents = Math.ceil(rawCents - 1e-9);
+  return Number((ceilCents / 100).toFixed(2));
+}
+
+export function kalshiEffectiveFeePerContractCents(
+  priceCents: number | null,
+  contracts = 1,
+  isMaker = false
+): number {
+  const n = Math.max(1, Math.trunc(contracts));
+  return Number(((kalshiOrderFeeUsd(priceCents, n, isMaker) * 100) / n).toFixed(2));
+}
+
 export function computeKellyContracts(
   fairProb: number,
   priceCents: number,
@@ -1213,12 +1236,18 @@ export async function analyzeMarket(params: {
     last.low = Math.min(last.low, compositePrice);
   }
 
+  const isSyntheticOverride = Boolean(candles_override && candles_override.length > 0);
   const lastBarTs = candles.length > 0 ? Number(candles[candles.length - 1]?.ts || 0) : 0;
-  const candleLagSec = lastBarTs > 1_000_000_000 ? Math.max(0, Math.floor(Date.now() / 1000) - lastBarTs) : 0;
-  const hasDelayedExchangeBars = candleLagSec > 240;
+  const candleLagSec =
+    !isSyntheticOverride && lastBarTs > 1_000_000_000
+      ? Math.max(0, Math.floor(Date.now() / 1000) - lastBarTs)
+      : 0;
+  const hasDelayedExchangeBars = !isSyntheticOverride && candleLagSec > 125;
+  const hasFreshSpot = Boolean(compositePrice && compositePrice > 0 && sourcesCount > 0);
+  const dataIntegrityBlocked = !isSyntheticOverride && !hasFreshSpot && candleLagSec > 90;
 
   const closes = candles.map((c) => c.close);
-  const price = compositePrice && compositePrice > 0 ? compositePrice : closes[closes.length - 1];
+  const price = hasFreshSpot ? compositePrice! : closes[closes.length - 1];
 
   const ema5 = ema(closes.slice(-20), 5);
   const ema15 = ema(closes.slice(-30), 15);
@@ -2255,6 +2284,9 @@ export async function analyzeMarket(params: {
       ) {
         decision = "wait";
         reason = `Filtro de impulso corto: bloqueada compra NO contra subida local (3m=${chg3m.toFixed(2)}%, EMA5>EMA15).`;
+      } else if (dataIntegrityBlocked) {
+        decision = "wait";
+        reason = `Protección de integridad de datos: feed spot externo no disponible y velas con ${candleLagSec}s de retraso en ${asset}; entrada bloqueada.`;
       } else if (hasDelayedExchangeBars && chosenAsk !== null) {
         const selEdgeLag = decision === "yes" ? edgeYes : edgeNo;
         if (selEdgeLag < minEdge + 2.5 || chosenAsk < 48) {

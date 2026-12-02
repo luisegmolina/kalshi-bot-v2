@@ -211,6 +211,7 @@ export function createTradingRouter(deps: TradingRoutesDeps): Router {
       b.trailingLockHitDay = "";
     }
     b.pauseReason = b.closeOnly ? "Modo Solo Cerrar activo (manual)." : "";
+    b.persistRiskState();
     recordAudit(user.id, user.email, "CLOSE_ONLY_TOGGLE", "", b.closeOnly ? "Solo Cerrar: ON" : "Solo Cerrar: OFF", clientIp(req));
     res.json({ ok: true, close_only: b.closeOnly });
   });
@@ -360,6 +361,7 @@ export function createTradingRouter(deps: TradingRoutesDeps): Router {
     b.autoCloseOnlyDay = "";
     b.autoCloseOnlySource = "";
     b.pauseReason = "Pánico de emergencia activado: solo cerrar (sin nuevas entradas).";
+    b.persistRiskState(cfg.mode);
 
     let canceled = 0;
     let closed = 0;
@@ -541,6 +543,7 @@ export function createTradingRouter(deps: TradingRoutesDeps): Router {
       b.lastAnalysis = null;
       labelEs = `🤖 Modo Autónomo Blindado activado (${nextStrat} · Mid-Round ≥${cur.midround_min_minutes ?? 5.5}m & ≥${cur.midround_min_strike_atr ?? 0.35}× ATR + Endgame 1:30).`;
     }
+    b.persistRiskState();
     logEvent("INFO", labelEs, user.id);
     const updatedCfg = getConfig(user.id);
     res.json({

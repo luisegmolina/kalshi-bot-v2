@@ -229,6 +229,8 @@ export class KalshiWsStream {
   private reconnectAttempts = 0;
   private cmdId = 1;
   private orderbookSid: number | null = null;
+  private orderbookSubscribePending = false;
+  private queuedOrderbookTickers = new Set<string>();
   private subscribedTickers = new Set<string>();
   private books = new Map<string, TickerOrderbookState>();
   private maxSubscribedTickers: number;
@@ -296,15 +298,20 @@ export class KalshiWsStream {
             market_tickers: newlyAdded,
           },
         });
-      } else {
+      } else if (!this.orderbookSubscribePending) {
+        this.orderbookSubscribePending = true;
         this.sendJson({
           id: this.cmdId++,
           cmd: "subscribe",
           params: {
             channels: ["orderbook_delta"],
-            market_tickers: newlyAdded,
+            market_tickers: Array.from(this.subscribedTickers),
           },
         });
+      } else {
+        for (const tk of newlyAdded) {
+          this.queuedOrderbookTickers.add(tk);
+        }
       }
     }
   }
@@ -450,6 +457,7 @@ export class KalshiWsStream {
       },
     });
     if (tickers.length > 0) {
+      this.orderbookSubscribePending = true;
       this.sendJson({
         id: this.cmdId++,
         cmd: "subscribe",
@@ -598,11 +606,26 @@ export class KalshiWsStream {
         const sidNum = Number(msg?.sid ?? pkt?.sid);
         if (ch === "orderbook_delta" && Number.isFinite(sidNum)) {
           this.orderbookSid = sidNum;
+          this.orderbookSubscribePending = false;
+          if (this.queuedOrderbookTickers.size > 0) {
+            const queued = Array.from(this.queuedOrderbookTickers);
+            this.queuedOrderbookTickers.clear();
+            this.sendJson({
+              id: this.cmdId++,
+              cmd: "update_subscription",
+              params: {
+                sid: this.orderbookSid,
+                action: "add_markets",
+                market_tickers: queued,
+              },
+            });
+          }
         }
       } else if (t === "orderbook_snapshot" || t === "orderbook_delta") {
         const sidNum = Number(pkt?.sid ?? msg?.sid);
         if (this.orderbookSid === null && Number.isFinite(sidNum)) {
           this.orderbookSid = sidNum;
+          this.orderbookSubscribePending = false;
         }
         const tk = String(msg?.market_ticker || msg?.ticker || "").trim();
         if (tk) {
@@ -620,6 +643,8 @@ export class KalshiWsStream {
   private handleDisconnect(): void {
     this.connected = false;
     this.orderbookSid = null;
+    this.orderbookSubscribePending = false;
+    this.queuedOrderbookTickers.clear();
     this.stopPingLoop();
     this.rxBuf = Buffer.alloc(0);
     this.fragBufs = [];
