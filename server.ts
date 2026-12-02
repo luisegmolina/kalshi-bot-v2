@@ -66,6 +66,7 @@ import {
   type BotConfig,
   type User,
 } from "./src/database.js";
+import { buildKalshiReferenceSnapshot } from "./src/kalshiSignalRef.js";
 import {
   blendLocalMlIntoConsensus,
   extractMlFeatureVector,
@@ -6273,12 +6274,16 @@ app.get("/api/candles", async (req, res) => {
     const atrPct = atrPctCalc(candles, 14);
     const spot = compositeSpot && compositeSpot > 0 ? compositeSpot : closes[closes.length - 1];
 
+    const syncedNowMs = hasApiKeys(cfg) ? botInst.getClient(cfg).getSyncedNowMs() : Date.now();
     const ticker = authoritative.ticker || `${series}-PREVIEW`;
     const closeMs = authoritative.close_time ? Date.parse(authoritative.close_time) : NaN;
+    const hasAuthoritativeClose = Number.isFinite(closeMs) && closeMs > 0;
     const minutesLeft =
-      Number.isFinite(closeMs) && closeMs > Date.now()
-        ? Math.max(0.05, (closeMs - Date.now()) / 60_000)
-        : Math.max(0.5, 15 - ((new Date().getMinutes() % 15) + new Date().getSeconds() / 60));
+      hasAuthoritativeClose && closeMs > syncedNowMs
+        ? Math.max(0.02, (closeMs - syncedNowMs) / 60_000)
+        : hasAuthoritativeClose
+          ? 0
+          : Math.max(0.5, 15 - ((new Date(syncedNowMs).getMinutes() % 15) + new Date(syncedNowMs).getSeconds() / 60));
     // Always use Kalshi's exact official floor_strike — NEVER fabricate a mismatched strike from Coinbase/Binance candle open.
     const targetPrice = authoritative.target_price;
 
@@ -6307,11 +6312,27 @@ app.get("/api/candles", async (req, res) => {
       pubSnap?.no_ask ??
       null;
 
-    const prediction = computeRealtimePrediction({
-      spot,
+    const kalshiRef = buildKalshiReferenceSnapshot({
+      series,
+      ticker: authoritative.ticker || null,
+      syncedNowMs,
+      closeTimeIso: authoritative.close_time,
+      minutesLeftFallback: hasAuthoritativeClose ? null : minutesLeft,
       targetPrice,
       yesIsAbove: authoritative.yes_is_above,
-      minutesLeft,
+      fallbackSpotPrice: spot,
+      fallbackSpotSource: spotSource,
+      fallbackSpotSourcesCount: sourcesCount,
+      fallbackSpotAgeMs: Math.max(0, syncedNowMs - spotTsMs),
+      atrPct,
+      book: { yesBid, yesAsk, noBid, noAsk },
+    });
+
+    const prediction = computeRealtimePrediction({
+      spot: kalshiRef.ref_price ?? spot,
+      targetPrice,
+      yesIsAbove: authoritative.yes_is_above,
+      minutesLeft: kalshiRef.close_time_authoritative ? Math.max(0.02, kalshiRef.minutes_left) : minutesLeft,
       atrPct,
       yesBid,
       yesAsk,
@@ -6319,9 +6340,9 @@ app.get("/api/candles", async (req, res) => {
       noAsk,
     });
 
-    // Send genuine 1-second BRTI WS ticks; client aligns pre-WS 1m OHLC onto a uniform 1s 15m timeline (no 60s/1s cliff)
+    // Send genuine 1-second BRTI WS ticks; client aligns pre-WS 1m OHLC onto the exact 15m round timeline
     const ticks1s = brtiStream.getRecentTicks1s(series, 960);
-    const nowSecTick = Math.floor(Date.now() / 1000);
+    const nowSecTick = Math.floor(syncedNowMs / 1000);
     if (spot > 0 && ticks1s.length > 0) {
       const lastPt = ticks1s[ticks1s.length - 1];
       if (lastPt.time < nowSecTick) {
@@ -6367,6 +6388,10 @@ app.get("/api/candles", async (req, res) => {
       target_source: authoritative.target_source,
       yes_is_above: authoritative.yes_is_above,
       close_time: authoritative.close_time,
+      synced_now_ms: kalshiRef.synced_now_ms,
+      round_start_sec: kalshiRef.round_start_sec,
+      round_close_sec: kalshiRef.round_close_sec,
+      kalshi_ref: kalshiRef,
       spot,
       spot_source: spotSource,
       spot_ts_ms: spotTsMs,
@@ -6379,7 +6404,7 @@ app.get("/api/candles", async (req, res) => {
       prediction,
       ticker,
       target_price: targetPrice,
-      minutes_left: Number(minutesLeft.toFixed(2)),
+      minutes_left: Number((kalshiRef.close_time_authoritative ? kalshiRef.minutes_left : minutesLeft).toFixed(2)),
       ticks_1s: ticks1s,
       candles: candles.map((c, idx) => ({
         time: Number(c.ts || 0),
@@ -6403,19 +6428,23 @@ app.get("/api/candles", async (req, res) => {
 function buildLiveTickPayload(uid: number, cfg: BotConfig, series: string, spot: number, sources: number, spotSource: "brti_ws" | "brti_rest", tsMs: number) {
   const botInst = botManager.getBot(uid);
   const sInfo = getKalshi15mSeriesInfo(series);
+  const syncedNowMs = hasApiKeys(cfg) ? botInst.getClient(cfg).getSyncedNowMs() : Date.now();
   const auth = resolveAuthoritativeMarketTarget({
     series,
     fallbackDecimals: sInfo.priceDecimals,
-    nowMs: Date.now(),
+    nowMs: syncedNowMs,
     botCachedEntry: botInst.getCachedActiveMarketEntry(series),
     copilotSnapshot: COPILOT_CACHE.get(uid)?.data || null,
     publicSnapshot: PUBLIC_KALSHI_CACHE.get(series)?.data || null,
   });
   const closeMs = auth.close_time ? Date.parse(auth.close_time) : NaN;
+  const hasAuthoritativeClose = Number.isFinite(closeMs) && closeMs > 0;
   const minutesLeft =
-    Number.isFinite(closeMs) && closeMs > Date.now()
-      ? Math.max(0.02, (closeMs - Date.now()) / 60_000)
-      : Math.max(0.05, 15 - ((new Date().getMinutes() % 15) + new Date().getSeconds() / 60));
+    hasAuthoritativeClose && closeMs > syncedNowMs
+      ? Math.max(0.02, (closeMs - syncedNowMs) / 60_000)
+      : hasAuthoritativeClose
+        ? 0
+        : Math.max(0.05, 15 - ((new Date(syncedNowMs).getMinutes() % 15) + new Date(syncedNowMs).getSeconds() / 60));
 
   const copSnap = COPILOT_CACHE.get(uid)?.data;
   const pubSnap = PUBLIC_KALSHI_CACHE.get(series)?.data || null;
@@ -6453,11 +6482,27 @@ function buildLiveTickPayload(uid: number, cfg: BotConfig, series: string, spot:
       ? Number(lastAn.atr_pct)
       : 0.08 * (sInfo.atrScale || 1.0);
 
-  const prediction = computeRealtimePrediction({
-    spot,
+  const kalshiRef = buildKalshiReferenceSnapshot({
+    series,
+    ticker: auth.ticker,
+    syncedNowMs,
+    closeTimeIso: auth.close_time,
+    minutesLeftFallback: hasAuthoritativeClose ? null : minutesLeft,
     targetPrice: auth.target_price,
     yesIsAbove: auth.yes_is_above,
-    minutesLeft,
+    fallbackSpotPrice: spot,
+    fallbackSpotSource: spotSource,
+    fallbackSpotSourcesCount: sources,
+    fallbackSpotAgeMs: Math.max(0, syncedNowMs - tsMs),
+    atrPct,
+    book: { yesBid, yesAsk, noBid, noAsk },
+  });
+
+  const prediction = computeRealtimePrediction({
+    spot: kalshiRef.ref_price ?? spot,
+    targetPrice: auth.target_price,
+    yesIsAbove: auth.yes_is_above,
+    minutesLeft: kalshiRef.close_time_authoritative ? Math.max(0.02, kalshiRef.minutes_left) : minutesLeft,
     atrPct,
     yesBid,
     yesAsk,
@@ -6468,10 +6513,14 @@ function buildLiveTickPayload(uid: number, cfg: BotConfig, series: string, spot:
   return {
     ok: true,
     series,
-    spot,
+    spot: kalshiRef.ref_price ?? spot,
     sources,
     spot_source: spotSource,
     ts: tsMs,
+    synced_now_ms: kalshiRef.synced_now_ms,
+    round_start_sec: kalshiRef.round_start_sec,
+    round_close_sec: kalshiRef.round_close_sec,
+    kalshi_ref: kalshiRef,
     ticker: auth.ticker,
     target_price: auth.target_price,
     target_decimals: auth.target_decimals,
@@ -6485,6 +6534,42 @@ function buildLiveTickPayload(uid: number, cfg: BotConfig, series: string, spot:
     prediction,
   };
 }
+
+// Unified Kalshi BRTI operational reference endpoint (Truth Layer + 1s BRTI series + 15m round bounds)
+app.get("/api/kalshi/brti", async (req, res) => {
+  const user = getCurrentUser(req);
+  const cfg = getConfig(user.id);
+  const rawSeries = String(req.query.series || cfg.series_ticker || "KXBTC15M").trim().toUpperCase();
+  const series = VALID_15M_SERIES_SET.has(rawSeries) ? rawSeries : cfg.series_ticker || "KXBTC15M";
+  try {
+    const liveWs = brtiStream.getLiveBrtiSpot(series, 4_500);
+    const [spot, sources] = liveWs
+      ? ([liveWs.spot, liveWs.sources] as [number, number])
+      : await fetchCompositeSpotForSeries(series, { forceFresh: true });
+    if (!spot || !(spot > 0)) {
+      res.status(503).json({ ok: false, error: "brti_spot_unavailable" });
+      return;
+    }
+    const tickPayload = buildLiveTickPayload(
+      user.id,
+      cfg,
+      series,
+      spot,
+      sources,
+      liveWs ? "brti_ws" : "brti_rest",
+      liveWs?.tsMs || Date.now()
+    );
+    const ticks1s = brtiStream.getRecentTicks1s(series, 960);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({
+      ...tickPayload,
+      ticks_1s: ticks1s,
+      server_time_ms: tickPayload.synced_now_ms,
+    });
+  } catch (e: any) {
+    res.status(503).json({ ok: false, error: e?.message || String(e) });
+  }
+});
 
 // Ultra-light live spot + prediction tick for the chart (0ms when BRTI WS is live, 250ms REST fallback)
 app.get("/api/spot-tick", async (req, res) => {
@@ -6604,10 +6689,10 @@ app.get("/api/stream/chart", (req, res) => {
       cachedCfg = getConfig(uid);
       cachedCfgMs = nowMs;
     }
-    const effectiveTsMs = Math.max(Number(tsMs) || nowMs, nowMs);
+    const effectiveTsMs = Number(tsMs) > 0 ? Number(tsMs) : nowMs;
     const payload = buildLiveTickPayload(uid, cachedCfg, series, spot, sources, spotSource, effectiveTsMs);
-    const secBucket = Math.floor(nowMs / 1000);
-    const sig = `${payload.spot}|${payload.target_price}|${payload.yes_bid}|${payload.yes_ask}|${payload.no_bid}|${payload.no_ask}|${secBucket}`;
+    const secBucket = Math.floor((payload.synced_now_ms || nowMs) / 1000);
+    const sig = `${payload.spot}|${payload.target_price}|${payload.ticker}|${payload.yes_bid}|${payload.yes_ask}|${payload.no_bid}|${payload.no_ask}|${payload.kalshi_ref?.window_phase}|${payload.kalshi_ref?.chop_zone}|${secBucket}`;
     if (!force && sig === lastSentSig) return;
     lastSentSig = sig;
     lastPushMs = nowMs;

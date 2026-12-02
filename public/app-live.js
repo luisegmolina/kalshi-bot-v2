@@ -1597,19 +1597,56 @@ window.__stratLabel = window.__stratLabel || function (m) {
       };
     }
 
-    function buildLive15mSeriesPayload(rawWsTicks, candles) {
+    function resolveKalshi15mBounds(kalshiRef, latestSec) {
+      if (
+        kalshiRef &&
+        Number.isFinite(Number(kalshiRef.round_start_sec)) &&
+        Number.isFinite(Number(kalshiRef.round_close_sec)) &&
+        Number(kalshiRef.round_close_sec) > Number(kalshiRef.round_start_sec)
+      ) {
+        return {
+          roundStartSec: Math.floor(Number(kalshiRef.round_start_sec)),
+          roundCloseSec: Math.floor(Number(kalshiRef.round_close_sec)),
+          authoritative: Boolean(kalshiRef.close_time_authoritative),
+        };
+      }
+      const refSec = Math.floor(
+        (kalshiRef && Number.isFinite(Number(kalshiRef.synced_now_ms)) ? Number(kalshiRef.synced_now_ms) / 1000 : 0) ||
+        latestSec ||
+        Date.now() / 1000
+      );
+      const roundStartSec = Math.floor(refSec / 900) * 900;
+      return { roundStartSec, roundCloseSec: roundStartSec + 900, authoritative: false };
+    }
+
+    function buildLive15mSeriesPayload(rawWsTicks, candles, kalshiRef = null) {
       const wsTicks = sanitizeTicks1s(rawWsTicks);
       const cArr = Array.isArray(candles) ? candles : [];
-      if (!wsTicks.length && !cArr.length) return { ticks: [], ema5: [], ema15: [], vwap: [], rsi: [], indState: null };
+      if (!wsTicks.length && !cArr.length) {
+        return { ticks: [], ema5: [], ema15: [], vwap: [], rsi: [], indState: null, bounds: null, phaseMarkers: [] };
+      }
 
       const lastWs = wsTicks[wsTicks.length - 1] || null;
       const lastC = cArr[cArr.length - 1] || null;
-      const nowSec = Math.floor(Date.now() / 1000);
-      const endSec = Math.max(lastWs ? lastWs.time : 0, lastC ? Math.min(nowSec, lastC.time + 59) : 0, nowSec);
-      const startSec = endSec - 900;
+      const syncedNowSec =
+        kalshiRef && Number.isFinite(Number(kalshiRef.synced_now_ms))
+          ? Math.floor(Number(kalshiRef.synced_now_ms) / 1000)
+          : Math.floor(Date.now() / 1000);
+      const latestDataSec = Math.max(
+        lastWs ? lastWs.time : 0,
+        lastC ? Math.min(syncedNowSec, lastC.time + 59) : 0,
+        syncedNowSec
+      );
+      const bounds = resolveKalshi15mBounds(kalshiRef, latestDataSec);
+      const startSec = bounds.roundStartSec;
+      const endSec = Math.min(bounds.roundCloseSec, Math.max(startSec + 1, latestDataSec));
+      const twapStartSec = bounds.roundCloseSec - 60;
+
       const firstWsSec = wsTicks.length ? wsTicks[0].time : endSec + 1;
       const wsBySec = new Map();
-      for (const pt of wsTicks) if (pt.time >= startSec && pt.time <= endSec) wsBySec.set(pt.time, pt.value);
+      for (const pt of wsTicks) {
+        if (pt.time >= startSec && pt.time <= endSec) wsBySec.set(pt.time, pt.value);
+      }
       const cByBkt = new Map();
       for (const c of cArr) cByBkt.set(Math.floor(c.time / 60) * 60, c);
 
@@ -1636,31 +1673,64 @@ window.__stratLabel = window.__stratLabel || function (m) {
         }
         if (Number.isFinite(val) && val > 0) ticks.push({ time: t, value: val });
       }
-      if (!ticks.length) return { ticks: [], ema5: [], ema15: [], vwap: [], rsi: [], indState: null };
+      if (!ticks.length) {
+        return { ticks: [], ema5: [], ema15: [], vwap: [], rsi: [], indState: null, bounds, phaseMarkers: [] };
+      }
 
-      let seed = null;
-      for (const c of cArr) { if (c.time <= ticks[0].time) seed = c; else break; }
-      if (!seed) seed = cArr[0] || null;
-      const p0 = ticks[0].value, sRsi = seed && Number.isFinite(seed.rsi) ? Math.max(5, Math.min(95, seed.rsi)) : 50;
-      const sc = Math.max(p0 * 0.00015, 1e-6);
-      let indState = {
-        ema5: seed && Number.isFinite(seed.ema5) ? seed.ema5 : p0,
-        ema15: seed && Number.isFinite(seed.ema15) ? seed.ema15 : p0,
-        vwap: seed && Number.isFinite(seed.vwap) ? seed.vwap : p0,
-        rsi: sRsi, avgGain: sc * (sRsi / 100), avgLoss: sc * ((100 - sRsi) / 100),
-        lastPrice: p0, lastTime: ticks[0].time,
-      };
+      // Context overlays (EMA5, EMA15, VWAP, RSI) stay strictly anchored to the 1m context candles
+      // so visual trend/chop structure matches the backend without synthetic 1s EMA drift.
       const d = chartDecimals(), rnd = (v) => Number(Number(v).toFixed(d));
       const ema5 = [], ema15 = [], vwap = [], rsi = [];
+      let cIdx = 0;
+      const findContextPair = (t) => {
+        while (cIdx + 1 < cArr.length && cArr[cIdx + 1].time <= t) cIdx++;
+        const cur = cArr[cIdx] || null;
+        const nxt = cIdx + 1 < cArr.length ? cArr[cIdx + 1] : null;
+        return [cur, nxt];
+      };
+      const lerpField = (cur, nxt, t, key, fallback) => {
+        const v0 = cur && Number.isFinite(Number(cur[key])) ? Number(cur[key]) : fallback;
+        if (!cur || !nxt || !Number.isFinite(Number(nxt[key])) || nxt.time <= cur.time) return v0;
+        const frac = Math.max(0, Math.min(1, (t - cur.time) / (nxt.time - cur.time)));
+        return v0 + (Number(nxt[key]) - v0) * frac;
+      };
+
       for (let i = 0; i < ticks.length; i++) {
         const pt = ticks[i];
-        if (i > 0) indState = { ...stepLiveIndicators(indState, pt.value, pt.time - indState.lastTime), lastTime: pt.time };
-        ema5.push({ time: pt.time, value: rnd(indState.ema5) });
-        ema15.push({ time: pt.time, value: rnd(indState.ema15) });
-        vwap.push({ time: pt.time, value: rnd(indState.vwap) });
-        rsi.push({ time: pt.time, value: Number(indState.rsi.toFixed(1)) });
+        const [cur, nxt] = findContextPair(pt.time);
+        const e5 = lerpField(cur, nxt, pt.time, "ema5", pt.value);
+        const e15 = lerpField(cur, nxt, pt.time, "ema15", pt.value);
+        const vw = lerpField(cur, nxt, pt.time, "vwap", pt.value);
+        const rs = lerpField(cur, nxt, pt.time, "rsi", 50);
+        ema5.push({ time: pt.time, value: rnd(e5) });
+        ema15.push({ time: pt.time, value: rnd(e15) });
+        vwap.push({ time: pt.time, value: rnd(vw) });
+        rsi.push({ time: pt.time, value: Number(Math.max(1, Math.min(99, rs)).toFixed(1)) });
       }
-      return { ticks, ema5, ema15, vwap, rsi, indState };
+
+      const phaseMarkers = [];
+      const firstInRound = ticks.find((pt) => pt.time >= startSec);
+      if (firstInRound) {
+        phaseMarkers.push({
+          time: firstInRound.time,
+          position: "belowBar",
+          color: "#38BDF8",
+          shape: "circle",
+          text: "OPEN 15m",
+        });
+      }
+      const twapPt = ticks.find((pt) => pt.time >= twapStartSec);
+      if (twapPt) {
+        phaseMarkers.push({
+          time: twapPt.time,
+          position: "aboveBar",
+          color: "#F59E0B",
+          shape: "square",
+          text: "TWAP 60s",
+        });
+      }
+
+      return { ticks, ema5, ema15, vwap, rsi, indState: null, bounds, phaseMarkers };
     }
 
     function resetChartSeriesForSwitch() {
@@ -1668,6 +1738,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
       if (liveStrikeLine && liveBaselineSeries) { try { liveBaselineSeries.removePriceLine(liveStrikeLine); } catch {} liveStrikeLine = null; }
       [candleSeries, liveBaselineSeries, volSeries, ema5Series, ema15Series, vwapSeries, rsiSeries].forEach((s) => { try { s?.setData([]); } catch {} });
       STATE.chartMarkers = []; STATE.liveIndState = null; STATE.liveIndPrevState = null;
+      STATE.kalshiRef = null; STATE.chartStrikeLineSig = ""; STATE.lastRolloverReloadTicker = "";
     }
 
     function applyChartModeVisibility() {
@@ -1728,13 +1799,14 @@ window.__stratLabel = window.__stratLabel || function (m) {
         try { candleSeries.setMarkers([]); } catch {}
         try { volSeries?.setData([]); } catch {}
 
-        const liveData = buildLive15mSeriesPayload(STATE.liveTicks1s || [], candles);
-        STATE.liveIndState = liveData.indState;
-        STATE.liveIndPrevState = liveData.indState ? { ...liveData.indState } : null;
+        const liveData = buildLive15mSeriesPayload(STATE.liveTicks1s || [], candles, STATE.kalshiRef || null);
+        STATE.liveIndState = null;
+        STATE.liveIndPrevState = null;
+        STATE.live15mBounds = liveData.bounds || null;
         STATE.liveRenderedLastSec = liveData.ticks.length ? liveData.ticks[liveData.ticks.length - 1].time : 0;
         if (liveBaselineSeries && liveData.ticks.length) {
           const anchor = STATE.chartStrike && STATE.chartStrike > 0 ? STATE.chartStrike : liveData.ticks[0].value;
-          const yesAbove = STATE.copilot?.yes_is_above ?? true;
+          const yesAbove = STATE.kalshiRef?.yes_is_above ?? STATE.copilot?.yes_is_above ?? true;
           try {
             liveBaselineSeries.applyOptions({
               baseValue: { type: "price", price: anchor },
@@ -1743,6 +1815,14 @@ window.__stratLabel = window.__stratLabel || function (m) {
             });
           } catch {}
           try { liveBaselineSeries.setData(liveData.ticks); } catch {}
+          try {
+            const b = liveData.bounds;
+            const tradeMarkers = (Array.isArray(STATE.chartMarkers) ? STATE.chartMarkers : []).filter(
+              (m) => !b || (m.time >= b.roundStartSec && m.time <= b.roundCloseSec)
+            );
+            const merged = [...(liveData.phaseMarkers || []), ...tradeMarkers].sort((a, c) => a.time - c.time);
+            liveBaselineSeries.setMarkers(merged);
+          } catch {}
         }
         try { ema5Series?.setData(liveData.ema5); } catch {}
         try { ema15Series?.setData(liveData.ema15); } catch {}
@@ -1751,6 +1831,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
       } else {
         // Clear inactive 1s live baseline series so 1s timestamps NEVER stretch or break 1m candles & EMA/VWAP lines!
         try { liveBaselineSeries?.setData([]); } catch {}
+        try { liveBaselineSeries?.setMarkers([]); } catch {}
         STATE.liveIndState = null;
         STATE.liveIndPrevState = null;
         if (candles.length) {
@@ -1766,8 +1847,9 @@ window.__stratLabel = window.__stratLabel || function (m) {
 
       applyChartModeVisibility();
       if (STATE.chartStrike && STATE.chartStrike > 0) {
-        applyAuthoritativeStrike(STATE.chartStrike, { series: STATE.series, forceLine: true });
+        applyAuthoritativeStrike(STATE.chartStrike, { series: STATE.series, forceLine: true, kalshiRef: STATE.kalshiRef });
       }
+      renderKalshiTruthHud(STATE.kalshiRef);
       if (shouldFit) fitChartView();
     }
 
@@ -1862,6 +1944,52 @@ window.__stratLabel = window.__stratLabel || function (m) {
       if (rsiChart && rsiEl && rsiEl.clientWidth > 0) rsiChart.applyOptions({ width: rsiEl.clientWidth });
     }
 
+    function renderKalshiTruthHud(ref) {
+      const deltaEl = document.getElementById("chartTargetDelta");
+      const phaseEl = document.getElementById("chartWindowPhase");
+      if (!ref) return;
+
+      if (deltaEl) {
+        if (ref.signed_dist_usd != null && ref.signed_dist_pct != null) {
+          const sign = ref.signed_dist_usd >= 0 ? "+" : "";
+          const atrTxt =
+            ref.signed_dist_atr != null
+              ? ` (${ref.signed_dist_atr >= 0 ? "+" : ""}${Number(ref.signed_dist_atr).toFixed(2)}x ATR)`
+              : "";
+          deltaEl.textContent = `${sign}${fmtChartPx(ref.signed_dist_usd)} (${sign}${Number(ref.signed_dist_pct).toFixed(2)}%)${atrTxt}`;
+          deltaEl.className = ref.chop_zone
+            ? "text-amber-300"
+            : ref.leading_side === "yes"
+              ? "text-emerald-300"
+              : ref.leading_side === "no"
+                ? "text-rose-300"
+                : "text-slate-300";
+        } else {
+          deltaEl.textContent = "--";
+          deltaEl.className = "text-slate-400";
+        }
+      }
+
+      if (phaseEl) {
+        const labelMap = {
+          EXPIRED: "EXPIRADA",
+          ROLLOVER_LOCK: "ROLLOVER",
+          OPEN_NOISE: "APERTURA",
+          CORE_MID: "15M ACTIVA",
+          PRE_SETTLEMENT: "PRE-CIERRE",
+          TWAP_60S_LOCK: "TWAP 60S",
+        };
+        const lbl = labelMap[ref.window_phase] || ref.window_phase || "15M";
+        const secs = Math.max(0, Math.ceil(Number(ref.secs_left || 0)));
+        const chopTag = ref.chop_zone ? ` · CHOP (${ref.target_crossings_round || 0}x)` : "";
+        phaseEl.textContent = `${lbl} · ${secs}s${chopTag}`;
+        phaseEl.className =
+          ref.chop_zone || ref.rollover_pending || ref.window_phase === "TWAP_60S_LOCK"
+            ? "px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-300 font-semibold"
+            : "px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-semibold";
+      }
+    }
+
     function renderChartLegend(c, idx) {
       if (!STATE.chartPrefs) STATE.chartPrefs = loadChartPrefs();
       const el = document.getElementById("chartLegend");
@@ -1871,9 +1999,21 @@ window.__stratLabel = window.__stratLabel || function (m) {
       const up = chg >= 0;
       const cls = up ? "text-emerald-400" : "text-rose-400";
       const p = STATE.chartPrefs;
-      const strike = STATE.chartStrike;
-      const dStrike = strike ? Number(c.close) - strike : null;
+      const ref = !STATE.chartHover ? STATE.kalshiRef : null;
+      const strike = ref?.target_price ?? STATE.chartStrike;
+      const liveRefPx = ref?.ref_price ?? Number(c.close);
+      const dStrike = ref?.signed_dist_usd != null ? Number(ref.signed_dist_usd) : (strike ? liveRefPx - strike : null);
+      const dCls = ref?.chop_zone ? "text-amber-300" : dStrike != null && dStrike >= 0 ? "text-emerald-400" : "text-rose-400";
+      const truthPrefix = ref
+        ? `<span class="text-emerald-300 font-semibold">BRTI ${fmtChartPx(liveRefPx)}</span> ` +
+          (strike ? `<span class="text-slate-500">vs</span> <span class="text-white font-semibold">Target ${fmtChartPx(strike)}</span> ` : "") +
+          (dStrike != null ? `<span class="${dCls}">Δ ${dStrike >= 0 ? "+" : ""}${fmtChartPx(dStrike)}${ref.signed_dist_pct != null ? ` (${ref.signed_dist_pct >= 0 ? "+" : ""}${Number(ref.signed_dist_pct).toFixed(2)}%)` : ""}</span> ` : "") +
+          `<span class="text-slate-400">Vel30s ${Number(ref.vel_30s_pct || 0) >= 0 ? "+" : ""}${Number(ref.vel_30s_pct || 0).toFixed(3)}%</span> ` +
+          `<span class="text-slate-400">Cruces ${ref.target_crossings_round ?? 0}</span> ` +
+          `<span class="text-slate-600">|</span> `
+        : "";
       el.innerHTML =
+        truthPrefix +
         `<span class="text-slate-500">O</span> <span class="${cls}">${fmtChartPx(c.open)}</span> ` +
         `<span class="text-slate-500">H</span> <span class="${cls}">${fmtChartPx(c.high)}</span> ` +
         `<span class="text-slate-500">L</span> <span class="${cls}">${fmtChartPx(c.low)}</span> ` +
@@ -1884,7 +2024,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
         (p.ema5 ? `<span class="text-sky-400">EMA5 ${fmtChartPx(c.ema5)}</span> ` : "") +
         (p.ema15 ? `<span class="text-amber-400">EMA15 ${fmtChartPx(c.ema15)}</span> ` : "") +
         (p.vwap ? `<span class="text-violet-400">VWAP ${fmtChartPx(c.vwap)}</span> ` : "") +
-        (dStrike != null ? `<span class="${dStrike >= 0 ? "text-emerald-400" : "text-rose-400"}">Δ Strike ${dStrike >= 0 ? "+" : ""}${fmtChartPx(dStrike)}</span>` : "");
+        (dStrike != null && !ref ? `<span class="${dCls}">Δ Target ${dStrike >= 0 ? "+" : ""}${fmtChartPx(dStrike)}</span>` : "");
     }
 
     function initTvChart() {
@@ -2071,7 +2211,19 @@ window.__stratLabel = window.__stratLabel || function (m) {
         try { syncStickySpotStrikeDelta(spotRef, rawNum, yesAbove); } catch {}
       }
 
-      if (candleSeries && (opts.forceLine || !strikeLine && !liveStrikeLine || STATE.chartStrikeLinePrice !== rawNum)) {
+      const kRef = opts.kalshiRef || STATE.kalshiRef || null;
+      const lineColor = kRef?.chop_zone
+        ? "#F59E0B"
+        : kRef?.leading_side === "no"
+          ? "#F43F5E"
+          : "#10B981";
+      const lineTitle =
+        kRef && kRef.signed_dist_usd != null && kRef.signed_dist_pct != null
+          ? `Target ${kRef.signed_dist_usd >= 0 ? "+" : ""}${Number(kRef.signed_dist_pct).toFixed(2)}%${kRef.chop_zone ? " CHOP" : kRef.leading_side ? " " + String(kRef.leading_side).toUpperCase() : ""}`
+          : "Target";
+      const lineSig = `${rawNum}|${lineColor}|${lineTitle}`;
+
+      if (candleSeries && (opts.forceLine || (!strikeLine && !liveStrikeLine) || STATE.chartStrikeLinePrice !== rawNum || STATE.chartStrikeLineSig !== lineSig)) {
         const isLive15m = (STATE.chartMode || "live15m") === "live15m";
         if (strikeLine) {
           try { candleSeries.removePriceLine(strikeLine); } catch {}
@@ -2090,26 +2242,21 @@ window.__stratLabel = window.__stratLabel || function (m) {
             });
           } catch {}
         }
+        const lineOpts = {
+          price: rawNum,
+          color: lineColor,
+          lineWidth: 2,
+          lineStyle: 2,
+          axisLabelVisible: true,
+          title: lineTitle,
+        };
         if (isLive15m && liveBaselineSeries) {
-          liveStrikeLine = liveBaselineSeries.createPriceLine({
-            price: rawNum,
-            color: "#10B981",
-            lineWidth: 1,
-            lineStyle: 2,
-            axisLabelVisible: true,
-            title: "Target",
-          });
+          liveStrikeLine = liveBaselineSeries.createPriceLine(lineOpts);
         } else {
-          strikeLine = candleSeries.createPriceLine({
-            price: rawNum,
-            color: "#10B981",
-            lineWidth: 1,
-            lineStyle: 2,
-            axisLabelVisible: true,
-            title: "Target",
-          });
+          strikeLine = candleSeries.createPriceLine(lineOpts);
         }
         STATE.chartStrikeLinePrice = rawNum;
+        STATE.chartStrikeLineSig = lineSig;
       }
 
       if (prevStrike !== rawNum && !STATE.chartHover && STATE.chartRows?.length) {
@@ -2179,6 +2326,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
           edgeEl.className = "px-1.5 py-0.5 rounded bg-white/[0.05] border border-white/10 text-slate-400 font-semibold";
         }
       }
+      if (frame.kalshi_ref) renderKalshiTruthHud(frame.kalshi_ref);
     }
 
     async function loadChart(limit = 120) {
@@ -2298,7 +2446,10 @@ window.__stratLabel = window.__stratLabel || function (m) {
                 ? Number(STATE.copilot.target_price)
                 : null);
 
-        const fitKey = `${reqSeries}:${STATE.chartMode}:${limit}`;
+        if (j.kalshi_ref) {
+          STATE.kalshiRef = j.kalshi_ref;
+        }
+        const fitKey = `${reqSeries}:${STATE.chartMode}:${limit}:${j.kalshi_ref?.round_close_sec || ""}`;
         const needFit = STATE.chartFitKey !== fitKey || limitChanged;
         if (needFit) STATE.chartFitKey = fitKey;
 
@@ -2310,6 +2461,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
           spot: effectiveSpot,
           yesIsAbove: j.yes_is_above ?? (copMatches ? STATE.copilot?.yes_is_above : null) ?? true,
           isTbd: j.target_source === "kalshi_tbd",
+          kalshiRef: j.kalshi_ref || null,
           forceLine: true,
         });
         renderActiveChartSeries(needFit);
@@ -2331,7 +2483,29 @@ window.__stratLabel = window.__stratLabel || function (m) {
 
     function applyLiveTick(spot, tickTsMs = Date.now(), frame = null) {
       if (!(spot > 0)) return;
-      const tsNum = Math.max(Number(tickTsMs) || Date.now(), Date.now());
+      const prevTicker = STATE.kalshiRef?.ticker || null;
+      if (frame && frame.kalshi_ref) {
+        STATE.kalshiRef = frame.kalshi_ref;
+      }
+
+      // Detect real 15m round rollover and reload clean round bounds/ticks (debounced per ticker)
+      const nextTicker = frame?.kalshi_ref?.ticker || frame?.ticker || null;
+      if (
+        prevTicker &&
+        nextTicker &&
+        prevTicker !== nextTicker &&
+        !String(prevTicker).endsWith("-PREVIEW") &&
+        STATE.lastRolloverReloadTicker !== nextTicker
+      ) {
+        STATE.lastRolloverReloadTicker = nextTicker;
+        STATE.liveTicks1s = [];
+        loadChart(STATE.chartLimit || 120);
+        return;
+      }
+
+      // Prefer server Kalshi-synced timestamp over local browser clock to avoid 15m window drift
+      const serverTs = Number(frame?.synced_now_ms || frame?.kalshi_ref?.synced_now_ms || tickTsMs || Date.now());
+      const tsNum = Number.isFinite(serverTs) && serverTs > 0 ? serverTs : Date.now();
       if (STATE.lastTickSpotTsMs && tsNum < STATE.lastTickSpotTsMs - 1000) return;
       STATE.lastTickSpot = spot;
       STATE.lastTickSpotTsMs = tsNum;
@@ -2340,7 +2514,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
       const d = chartDecimals();
       const rnd = (v) => Number(Number(v).toFixed(d));
 
-      // 1. Update in-memory 1-minute candle row (EMA5/EMA15/VWAP/RSI)
+      // 1. Update in-memory 1-minute context candle row (EMA5/EMA15/VWAP/RSI)
       const rows = STATE.chartRows;
       let latestRow = null;
       const nowSecRaw = Math.floor(tsNum / 1000);
@@ -2381,7 +2555,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
         last1s.value = spot;
       }
 
-      // 3. Push live updates ONLY to the active mode's Lightweight Charts series (zero cross-mode timeScale pollution!)
+      // 3. Push live updates ONLY to the active mode's series, keeping context overlays anchored to 1m indicators
       if (isLive15m) {
         if (liveBaselineSeries) {
           if (STATE.liveTicks1s.length <= 1 && !(STATE.chartStrike > 0)) {
@@ -2390,22 +2564,11 @@ window.__stratLabel = window.__stratLabel || function (m) {
           try { liveBaselineSeries.update({ time: nowSec, value: spot }); } catch {}
         }
         STATE.liveRenderedLastSec = nowSec;
-        if (STATE.liveIndState) {
-          let updated;
-          if (nowSec > STATE.liveIndState.lastTime) {
-            STATE.liveIndPrevState = { ...STATE.liveIndState };
-            const stepped = stepLiveIndicators(STATE.liveIndState, spot, nowSec - STATE.liveIndState.lastTime);
-            updated = { ...stepped, lastTime: nowSec };
-          } else {
-            const base = STATE.liveIndPrevState || STATE.liveIndState;
-            const stepped = stepLiveIndicators(base, spot, Math.max(1, nowSec - base.lastTime));
-            updated = { ...stepped, lastTime: nowSec };
-          }
-          STATE.liveIndState = updated;
-          try { ema5Series?.update({ time: nowSec, value: rnd(updated.ema5) }); } catch {}
-          try { ema15Series?.update({ time: nowSec, value: rnd(updated.ema15) }); } catch {}
-          try { vwapSeries?.update({ time: nowSec, value: rnd(updated.vwap) }); } catch {}
-          try { rsiSeries?.update({ time: nowSec, value: Number(updated.rsi.toFixed(1)) }); } catch {}
+        if (latestRow) {
+          try { ema5Series?.update({ time: nowSec, value: rnd(latestRow.ema5) }); } catch {}
+          try { ema15Series?.update({ time: nowSec, value: rnd(latestRow.ema15) }); } catch {}
+          try { vwapSeries?.update({ time: nowSec, value: rnd(latestRow.vwap) }); } catch {}
+          try { rsiSeries?.update({ time: nowSec, value: Number(Number(latestRow.rsi || 50).toFixed(1)) }); } catch {}
         }
       } else if (latestRow && candleSeries) {
         try { candleSeries.update({ time: latestRow.time, open: latestRow.open, high: latestRow.high, low: latestRow.low, close: latestRow.close }); } catch {}
@@ -2436,6 +2599,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
             decimals: frame.target_decimals,
             spot,
             yesIsAbove: frame.yes_is_above ?? true,
+            kalshiRef: frame.kalshi_ref || null,
           });
         } else if (STATE.chartStrike) {
           try { syncStickySpotStrikeDelta(spot, STATE.chartStrike, frame.yes_is_above ?? STATE.copilot?.yes_is_above ?? true); } catch {}

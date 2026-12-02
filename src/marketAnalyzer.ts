@@ -33,6 +33,12 @@ import {
   predictLocalMlProbYes,
   type LocalMlModelArtifact,
 } from "./localMlModel.js";
+import {
+  buildKalshiReferenceSnapshot,
+  evaluateKalshiTruthGate,
+  type KalshiReferenceSnapshot,
+} from "./kalshiSignalRef.js";
+import type { LiveTick1s } from "./brtiStream.js";
 
 export { normalCdf };
 
@@ -1190,6 +1196,9 @@ export async function analyzeMarket(params: {
   candles_override?: Candle[] | null;
   spot_override?: number | null;
   spot_sources_override?: number | null;
+  close_time?: string | null;
+  synced_now_ms?: number | null;
+  ticks_1s_override?: LiveTick1s[] | null;
 }) {
   const {
     series_ticker,
@@ -1213,6 +1222,9 @@ export async function analyzeMarket(params: {
     candles_override = null,
     spot_override = null,
     spot_sources_override = null,
+    close_time = null,
+    synced_now_ms = null,
+    ticks_1s_override = null,
   } = params;
 
   const seriesInfo = getKalshi15mSeriesInfo(series_ticker);
@@ -1247,7 +1259,7 @@ export async function analyzeMarket(params: {
   const dataIntegrityBlocked = !isSyntheticOverride && !hasFreshSpot && candleLagSec > 90;
 
   const closes = candles.map((c) => c.close);
-  const price = hasFreshSpot ? compositePrice! : closes[closes.length - 1];
+  const rawPrice = hasFreshSpot ? compositePrice! : closes[closes.length - 1];
 
   const ema5 = ema(closes.slice(-20), 5);
   const ema15 = ema(closes.slice(-30), 15);
@@ -1255,6 +1267,28 @@ export async function analyzeMarket(params: {
   const atrPct = atrPctCalc(candles, 14);
   const [, , , bbPos] = bollingerCalc(closes, 20, 2.0);
   const [vwap, volRatio] = vwapAndVolume(candles, 20);
+
+  // Layer 1: Authoritative Kalshi Reference Snapshot (BRTI 1s + Target + 15m Phase + Anti-Chop)
+  const kalshiRef: KalshiReferenceSnapshot = buildKalshiReferenceSnapshot({
+    series: seriesInfo.ticker,
+    ticker: ticker || null,
+    syncedNowMs: synced_now_ms != null && Number.isFinite(synced_now_ms) ? synced_now_ms : Date.now(),
+    closeTimeIso: close_time,
+    minutesLeftFallback: minutes_left,
+    targetPrice: target_price,
+    yesIsAbove: yes_is_above,
+    fallbackSpotPrice: hasFreshSpot ? compositePrice : rawPrice,
+    fallbackSpotSource: hasFreshSpot ? "brti_rest" : isSyntheticOverride ? "synthetic_override" : "exchange_1m_close",
+    fallbackSpotSourcesCount: sourcesCount,
+    fallbackSpotAgeMs: hasFreshSpot || isSyntheticOverride ? 0 : candleLagSec * 1000,
+    isSyntheticOverride,
+    ticksOverride: ticks_1s_override,
+    atrPct,
+    book: { yesBid: yes_bid, yesAsk: yes_ask, noBid: no_bid, noAsk: no_ask },
+  });
+
+  const price = kalshiRef.ref_price != null && kalshiRef.ref_price > 0 ? kalshiRef.ref_price : rawPrice;
+  const effMinutesLeft = kalshiRef.close_time_authoritative ? kalshiRef.minutes_left : minutes_left;
 
   const c3 = closes.length >= 4 ? closes[closes.length - 4] : closes[0];
   const c15 = closes.length >= 16 ? closes[closes.length - 16] : closes[0];
@@ -1468,10 +1502,25 @@ export async function analyzeMarket(params: {
   const minAtr = effMinAtr;
   const maxAtr = effMaxAtr;
 
-  const aboveStrike = price >= target_price;
-  const yesWinningStrike = yes_is_above === false ? !aboveStrike : aboveStrike;
-  const strikeDistPct = target_price > 0 ? Math.abs(((price - target_price) / target_price) * 100) : 0;
-  const strikeDistAtr = atrPct > 0 ? strikeDistPct / atrPct : 99;
+  const aboveStrike = kalshiRef.raw_diff_usd != null ? kalshiRef.raw_diff_usd >= 0 : price >= target_price;
+  const yesWinningStrike =
+    kalshiRef.leading_side !== null
+      ? kalshiRef.leading_side === "yes"
+      : yes_is_above === false
+        ? !aboveStrike
+        : aboveStrike;
+  const strikeDistPct =
+    kalshiRef.abs_dist_pct != null
+      ? kalshiRef.abs_dist_pct
+      : target_price > 0
+        ? Math.abs(((price - target_price) / target_price) * 100)
+        : 0;
+  const strikeDistAtr =
+    kalshiRef.abs_dist_atr != null
+      ? kalshiRef.abs_dist_atr
+      : atrPct > 0
+        ? strikeDistPct / atrPct
+        : 99;
   const isKnifeEdgeMidLate =
     minutes_left < 6.0 &&
     strikeDistAtr < 0.20 &&
@@ -2547,6 +2596,25 @@ export async function analyzeMarket(params: {
     reason = "Ask NO no disponible o inválido.";
   }
 
+  let kalshiTruthSizeMult = 1.0;
+  if (
+    (decision === "yes" || decision === "no") &&
+    strategy !== "manual" &&
+    strategy !== "copilot_manual"
+  ) {
+    const truthGate = evaluateKalshiTruthGate({
+      ref: kalshiRef,
+      proposedSide: decision,
+      isEndgame: isEndgameHarvest,
+    });
+    if (!truthGate.allowed) {
+      decision = "wait";
+      reason = `[VERDAD KALSHI · ${truthGate.vetoCode}] ${truthGate.reasonEs}`;
+    } else if (truthGate.sizeMultiplier > 0 && truthGate.sizeMultiplier < 1) {
+      kalshiTruthSizeMult = truthGate.sizeMultiplier;
+    }
+  }
+
   const baseContracts = Math.trunc(Number(cfg.contracts_per_trade ?? 3));
   const useKelly = Boolean(Number(cfg.use_kelly ?? 1));
   const sizingMode = (cfg.sizing_mode || "pct_balance") as SizingMode;
@@ -2608,7 +2676,7 @@ export async function analyzeMarket(params: {
           priceCents: chosenAsk,
           balanceUsd: balance_usd,
           remainingDailyUsd: remaining_daily_usd,
-          aiContractsMult: isEndgameHarvest && (balance_usd === null || balance_usd <= 0) ? endgameQualityPreview.multApplied : 1.0,
+          aiContractsMult: isEndgameHarvest && (balance_usd === null || balance_usd <= 0) ? endgameQualityPreview.multApplied : kalshiTruthSizeMult,
           profileRiskMult: isEndgameHarvest ? 1.0 : profileRiskMult,
         })
       : previewSizing;
@@ -2638,7 +2706,7 @@ export async function analyzeMarket(params: {
     decision,
     target_price: target_price != null && Number.isFinite(target_price) && target_price > 0 ? target_price : null,
     reason: `${reason}${srcTag}`,
-    minutes_left: roundTo(Math.max(0, Number(minutes_left || 0)), 2),
+    minutes_left: roundTo(Math.max(0, Number(effMinutesLeft || 0)), 2),
     yes_ask,
     no_ask,
     yes_bid,
@@ -2670,6 +2738,7 @@ export async function analyzeMarket(params: {
     is_pre_endgame_discount: isPreEndgameDiscount,
     endgame_cushion_atr: roundTo(endgameCushionAtr, 2),
     yes_is_above,
+    kalshi_ref: kalshiRef,
     orderbook_flow: orderbookFlow,
     prob_models: probModels,
     ml_features: mlFeatures,
