@@ -33,6 +33,7 @@ export interface TrailingProfileStats {
 export interface ProfileSwitchLogEntry {
   id: number;
   ts: string;
+  user_id?: number;
   from_key: string;
   to_key: string;
   /** Régimen (America/Chicago) en el que se intentó/aplicó el cambio. */
@@ -59,9 +60,27 @@ export interface ProfileSwitchLogEntry {
   reason_en: string;
 }
 
-const MAX_ENTRIES = 100;
+const MAX_ENTRIES_PER_USER = 100;
+const MAX_TRACKED_USERS = 200;
 let nextId = 1;
-const entries: ProfileSwitchLogEntry[] = [];
+const entriesByUser = new Map<number, ProfileSwitchLogEntry[]>();
+
+function normalizeUserBucket(userId?: number): number {
+  const n = Number(userId);
+  return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : 0;
+}
+
+function getBucketEntries(userId?: number): ProfileSwitchLogEntry[] {
+  if (userId !== undefined) {
+    return entriesByUser.get(normalizeUserBucket(userId)) || [];
+  }
+  const merged: ProfileSwitchLogEntry[] = [];
+  for (const list of entriesByUser.values()) {
+    for (const item of list) merged.push(item);
+  }
+  merged.sort((a, b) => b.id - a.id);
+  return merged;
+}
 
 export function trailingStatsFromRow(row: RankedRow | null | undefined): TrailingProfileStats | null {
   if (!row) return null;
@@ -81,22 +100,37 @@ export function trailingStatsFromRow(row: RankedRow | null | undefined): Trailin
 export function recordProfileSwitch(
   entry: Omit<ProfileSwitchLogEntry, "id" | "ts">
 ): ProfileSwitchLogEntry {
-  const full: ProfileSwitchLogEntry = { id: nextId++, ts: new Date().toISOString(), ...entry };
-  entries.unshift(full);
-  if (entries.length > MAX_ENTRIES) entries.length = MAX_ENTRIES;
+  const bucket = normalizeUserBucket(entry.user_id);
+  const full: ProfileSwitchLogEntry = {
+    id: nextId++,
+    ts: new Date().toISOString(),
+    ...entry,
+    user_id: bucket,
+  };
+  let list = entriesByUser.get(bucket);
+  if (!list) {
+    if (entriesByUser.size >= MAX_TRACKED_USERS) {
+      const oldestUser = entriesByUser.keys().next().value;
+      if (oldestUser !== undefined) entriesByUser.delete(oldestUser);
+    }
+    list = [];
+    entriesByUser.set(bucket, list);
+  }
+  list.unshift(full);
+  if (list.length > MAX_ENTRIES_PER_USER) list.length = MAX_ENTRIES_PER_USER;
   return full;
 }
 
-export function getProfileSwitchLog(limit = 50): ProfileSwitchLogEntry[] {
-  return entries.slice(0, limit);
+export function getProfileSwitchLog(limit = 50, userId?: number): ProfileSwitchLogEntry[] {
+  return getBucketEntries(userId).slice(0, limit);
 }
 
 /**
  * Discrepancias: entradas donde los tres métodos NO coincidieron en el
  * candidato (o donde hubo veto). Son las que la vista de auditoría destaca.
  */
-export function findSwitchDisagreements(limit = 50): ProfileSwitchLogEntry[] {
-  return entries
+export function findSwitchDisagreements(limit = 50, userId?: number): ProfileSwitchLogEntry[] {
+  return getBucketEntries(userId)
     .filter((e) => {
       const cands = new Set(
         [e.scores.backtest?.candidate, e.scores.rules?.candidate, e.scores.gemini?.candidate].filter(
@@ -108,7 +142,11 @@ export function findSwitchDisagreements(limit = 50): ProfileSwitchLogEntry[] {
     .slice(0, limit);
 }
 
-export function clearProfileSwitchLog(): void {
-  entries.length = 0;
+export function clearProfileSwitchLog(userId?: number): void {
+  if (userId !== undefined) {
+    entriesByUser.delete(normalizeUserBucket(userId));
+    return;
+  }
+  entriesByUser.clear();
   nextId = 1;
 }

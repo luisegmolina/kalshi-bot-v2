@@ -198,6 +198,8 @@ import {
 } from "./src/runtimeMonitor.js";
 import { createMlRouter } from "./src/routes/mlRoutes.js";
 import { createTelemetryRouter } from "./src/routes/telemetryRoutes.js";
+import { createSecurityRouter } from "./src/routes/securityRoutes.js";
+import { createTradingRouter } from "./src/routes/tradingRoutes.js";
 import {
   centsToUsdExact,
   parseConfigNumericField,
@@ -2532,168 +2534,24 @@ app.use(
   })
 );
 
-app.post("/api/admin/kalshi/rebalance-shards", async (req, res) => {
-  const admin = requireAdmin(req);
-  const cfg = getConfig(admin.id);
-  if (!hasApiKeys(cfg)) {
-    res.status(400).json({ ok: false, error: "Configura primero tus claves API de Kalshi en Ajustes." });
-    return;
-  }
-  try {
-    const b = botManager.getBot(admin.id);
-    const client = b.getClient(cfg);
-    await client.getBalance(true);
-    const shards = client.lastBalanceDetails?.shards || [];
-    const s0 = shards.find((s) => s.exchange_index === 0)?.balance_usd ?? 0;
-    const s2 = shards.find((s) => s.exchange_index === 2)?.balance_usd ?? 0;
-    const total = s0 + s2;
-    if (total < 4) {
-      res.status(400).json({ ok: false, error: `Saldo combinado en Shards #0 y #2 insuficiente ($${total.toFixed(2)}).` });
-      return;
-    }
-    const targetEach = total / 2;
-    const sourceIdx = s0 >= s2 ? 0 : 2;
-    const destIdx = sourceIdx === 0 ? 2 : 0;
-    const diffUsd = Number((Math.abs(s0 - targetEach)).toFixed(2));
-    if (diffUsd < 2) {
-      await client.setTargetShardAllocation([
-        { exchange_index: 0, percent: 50 },
-        { exchange_index: 2, percent: 50 },
-      ]);
-      res.json({
-        ok: true,
-        message: `Shards ya equilibrados (Shard #0: $${s0.toFixed(2)} · Shard #2 Cripto: $${s2.toFixed(2)}). Auto-rebalanceo 50/50 activado.`,
-        shards: client.lastBalanceDetails?.shards,
-      });
-      return;
-    }
-    const tx = await client.transferBetweenShards(sourceIdx, destIdx, diffUsd);
-    const alloc = await client.setTargetShardAllocation([
-      { exchange_index: 0, percent: 50 },
-      { exchange_index: 2, percent: 50 },
-    ]);
-    if (tx.ok) {
-      b.lastBalance = client.lastBalanceDetails?.balance_usd ?? b.lastBalance;
-      recordAudit(admin.id, admin.email, "KALSHI_SHARD_REBALANCE", `S#${sourceIdx}->S#${destIdx}`, `$${tx.transferred_usd.toFixed(2)} transferidos`, clientIp(req));
-      const newS0 = client.lastBalanceDetails?.shards?.find((s) => s.exchange_index === 0)?.balance_usd ?? 0;
-      const newS2 = client.lastBalanceDetails?.shards?.find((s) => s.exchange_index === 2)?.balance_usd ?? 0;
-      res.json({
-        ok: true,
-        transferred_usd: tx.transferred_usd,
-        auto_allocation_enabled: alloc.ok,
-        shards: client.lastBalanceDetails?.shards,
-        message: `Transferidos $${tx.transferred_usd.toFixed(2)} de Shard #${sourceIdx} a Shard #${destIdx}. Nuevo reparto: Shard #0 $${newS0.toFixed(2)} · Shard #2 (Cripto) $${newS2.toFixed(2)}.`,
-      });
-      return;
-    }
-    if (alloc.ok) {
-      res.json({
-        ok: true,
-        auto_allocation_enabled: true,
-        message: `Auto-rebalanceo 50/50 activado en Kalshi (Shard #0 y Shard #2 Cripto se igualarán en ~10 segundos).`,
-      });
-      return;
-    }
-    res.status(400).json({
-      ok: false,
-      error: `Tu API Key de Kalshi rechazó la transferencia interna (Shard #0 tiene $${s0.toFixed(2)} y Shard #2 Cripto tiene $${s2.toFixed(2)}). Activa permisos de Transferencia en tu API Key de Kalshi o ejecuta 1 compra mínima de Cripto desde la web/app oficial de Kalshi para mover saldo al Shard #2.`,
-      raw_error: tx.error || alloc.error,
-    });
-  } catch (e: any) {
-    res.status(400).json({ ok: false, error: formatKalshiErrorMessage(e), raw_error: e?.message || String(e) });
-  }
-});
+app.use(
+  createSecurityRouter({
+    getCurrentUser,
+    clientIp,
+  })
+);
 
-app.post("/api/kalshi/rebalance-shards", async (req, res) => {
-  const user = getCurrentUser(req);
-  if (!isSubscriptionActive(user)) {
-    res.status(402).json({ ok: false, error: "Suscripción vencida." });
-    return;
-  }
-  const cfg = getConfig(user.id);
-  if (!hasApiKeys(cfg)) {
-    res.status(400).json({ ok: false, error: "Configura primero tus claves API de Kalshi en Ajustes." });
-    return;
-  }
-  try {
-    let cryptoPct = 45;
-    if (req.body?.crypto_pct !== undefined && req.body?.crypto_pct !== null && String(req.body.crypto_pct).trim() !== "") {
-      const cpParsed = parseStrictFloat(req.body.crypto_pct, { min: 20, max: 80, decimals: 1, label: "% Cripto Shard" });
-      if (!cpParsed.ok) {
-        res.status(400).json({ ok: false, error: cpParsed.error });
-        return;
-      }
-      cryptoPct = Math.round(cpParsed.value);
-    }
-    const macroPct = 100 - cryptoPct;
-    const b = botManager.getBot(user.id);
-    const client = b.getClient(cfg);
-    await client.getBalance(true);
-    const shards = client.lastBalanceDetails?.shards || [];
-    const s0 = shards.find((s) => s.exchange_index === 0)?.balance_usd ?? 0;
-    const s2 = shards.find((s) => s.exchange_index === 2)?.balance_usd ?? 0;
-    const total = s0 + s2;
-    if (total < 4) {
-      res.status(400).json({ ok: false, error: `Saldo combinado en Shards #0 y #2 insuficiente ($${total.toFixed(2)}).` });
-      return;
-    }
-    const targetS0 = (total * macroPct) / 100;
-    const deltaS0 = s0 - targetS0;
-    const diffUsd = Number(Math.abs(deltaS0).toFixed(2));
-    if (diffUsd < 1.5) {
-      await client.setTargetShardAllocation([
-        { exchange_index: 0, percent: macroPct },
-        { exchange_index: 2, percent: cryptoPct },
-      ]);
-      res.json({
-        ok: true,
-        message: `Shards ya equilibrados (${macroPct}% Macro #0: $${s0.toFixed(2)} · ${cryptoPct}% Cripto #2: $${s2.toFixed(2)}).`,
-        shards_summary: b.peekCachedShardsSummary(cfg),
-      });
-      return;
-    }
-    const sourceIdx = deltaS0 > 0 ? 0 : 2;
-    const destIdx = sourceIdx === 0 ? 2 : 0;
-    const tx = await client.transferBetweenShards(sourceIdx, destIdx, diffUsd);
-    const alloc = await client.setTargetShardAllocation([
-      { exchange_index: 0, percent: macroPct },
-      { exchange_index: 2, percent: cryptoPct },
-    ]);
-    if (tx.ok) {
-      b.lastBalance = client.lastBalanceDetails?.balance_usd ?? b.lastBalance;
-      recordAudit(
-        user.id,
-        user.email,
-        "KALSHI_SHARD_REBALANCE",
-        `S#${sourceIdx}->S#${destIdx}`,
-        `$${tx.transferred_usd.toFixed(2)} transferidos (${macroPct}/${cryptoPct})`,
-        clientIp(req)
-      );
-      const summary = b.peekCachedShardsSummary(cfg);
-      res.json({
-        ok: true,
-        transferred_usd: tx.transferred_usd,
-        shards_summary: summary,
-        message: `Shards equilibrados ${macroPct}%/#0 · ${cryptoPct}%/#2: Macro #0 $${(summary?.shard_0_macro_usd ?? s0).toFixed(2)} · Cripto #2 $${(summary?.shard_2_crypto_usd ?? s2).toFixed(2)}.`,
-      });
-      return;
-    }
-    if (alloc.ok) {
-      res.json({
-        ok: true,
-        shards_summary: b.peekCachedShardsSummary(cfg),
-        message: `Auto-rebalanceo ${macroPct}% Macro #0 / ${cryptoPct}% Cripto #2 activado en Kalshi.`,
-      });
-      return;
-    }
-    res.status(400).json({
-      ok: false,
-      error: `Tu API Key rechazó la transferencia interna (Macro #0: $${s0.toFixed(2)} · Cripto #2: $${s2.toFixed(2)}). Verifica permisos de transferencia en Kalshi.`,
-    });
-  } catch (e: any) {
-    res.status(400).json({ ok: false, error: formatKalshiErrorMessage(e) });
-  }
-});
+app.use(
+  createTradingRouter({
+    getCurrentUser,
+    requireAdmin,
+    clientIp,
+    hasApiKeys,
+    sanitizeConfigForClient,
+    clearCopilotCache: (uid: number) => COPILOT_CACHE.delete(uid),
+    validSeriesSet: VALID_15M_SERIES_SET,
+  })
+);
 
 app.get("/api/admin/gemini/quota", (req, res) => {
   requireAdmin(req);
@@ -3080,6 +2938,7 @@ app.post("/api/presets/apply", (req, res) => {
   // con método, puntajes y trailing del saliente/entrante (si hay ranking).
   const ranking = b.lastProfileRanking;
   recordProfileSwitch({
+    user_id: user.id,
     from_key: prevKey,
     to_key: key,
     regime: getRegime(Date.now()),
@@ -3469,6 +3328,7 @@ app.post("/api/presets/auto-select", async (req, res) => {
       if (changed) {
         const ranking = b.lastProfileRanking;
         recordProfileSwitch({
+          user_id: user.id,
           from_key: prevKey || "custom",
           to_key: recommendation.recommended_key,
           regime: getRegime(Date.now()),
@@ -3729,7 +3589,7 @@ app.get("/api/live", async (req, res) => {
     auto_switch_mode: b.getAutoSwitchMode(),
     gemini_advisor_last: getGeminiAdvisorState().last,
     gemini_hit_rate: geminiHitRate(),
-    switch_disagreements: findSwitchDisagreements(5),
+    switch_disagreements: findSwitchDisagreements(5, uid),
     admin_adaptive_mode: user.role === "admin" ? Number(cfg.admin_adaptive_mode || 0) : 0,
     admin_strategy_override: String(cfg.admin_strategy_override || ""),
     admin_demo_worker: user.role === "admin" ? botManager.getAdminDemoShadowStatus(uid) : null,
@@ -4230,45 +4090,6 @@ app.post("/start", (req, res) => {
   res.redirect(303, "/?flash_ok=Bot+iniciado+correctamente");
 });
 
-app.post("/api/bot/close-only", (req, res) => {
-  const user = getCurrentUser(req);
-  const b = botManager.getBot(user.id);
-  b.closeOnly = !Boolean(b.closeOnly);
-  b.autoCloseOnlyDay = "";
-  b.autoCloseOnlySource = "";
-  if (!b.closeOnly) {
-    b.dailyProfitHitDay = "";
-    b.trailingLockHitDay = "";
-  }
-  b.pauseReason = b.closeOnly ? "Modo Solo Cerrar activo (manual)." : "";
-  recordAudit(user.id, user.email, "CLOSE_ONLY_TOGGLE", "", b.closeOnly ? "Solo Cerrar: ON" : "Solo Cerrar: OFF", clientIp(req));
-  res.json({ ok: true, close_only: b.closeOnly });
-});
-
-app.post("/api/bot/unpause-series", (req, res) => {
-  const user = getCurrentUser(req);
-  const b = botManager.getBot(user.id);
-  const rawSeries = String(req.body?.series || "").trim();
-  if (!rawSeries) {
-    res.status(400).json({ ok: false, error: "Debes indicar la serie a reactivar o 'ALL'." });
-    return;
-  }
-  const result = b.unpauseSeries(rawSeries);
-  recordAudit(
-    user.id,
-    user.email,
-    "UNPAUSE_SERIES",
-    rawSeries.toUpperCase(),
-    result.unpaused.length ? `Reactivadas: ${result.unpaused.join(", ")}` : "Sin pausa SL activa",
-    clientIp(req)
-  );
-  res.json({
-    ok: true,
-    unpaused: result.unpaused,
-    paused_series: result.remaining,
-  });
-});
-
 app.post("/api/bot/multi-series", (req, res) => {
   const user = getCurrentUser(req);
   const cfg = getConfig(user.id);
@@ -4339,75 +4160,6 @@ app.post("/api/bot/multi-series", (req, res) => {
   });
 });
 
-app.get("/api/security/2fa/status", (req, res) => {
-  const user = getCurrentUser(req);
-  res.json({ ok: true, enabled: getUserTotpState(user.id).enabled });
-});
-
-app.post("/api/security/2fa/setup", (req, res) => {
-  const user = getCurrentUser(req);
-  const secret = generateTotpSecret();
-  setPendingUserTotpSecret(user.id, secret);
-  const otpauth_uri = buildOtpAuthUri(user.email, secret, "KalshiQuantPro");
-  res.json({ ok: true, secret, otpauth_uri });
-});
-
-app.post("/api/security/2fa/enable", (req, res) => {
-  const user = getCurrentUser(req);
-  const code = String(req.body?.code || "").trim();
-  const state = getUserTotpState(user.id);
-  if (!state.pendingSecret) {
-    res.status(400).json({ ok: false, error: "Primero pulsa 'Generar Clave 2FA' para iniciar la configuración." });
-    return;
-  }
-  if (!verifyTotpCode(state.pendingSecret, code)) {
-    res.status(400).json({ ok: false, error: "Código de 6 dígitos inválido. Verifica la hora de tu teléfono e intenta de nuevo." });
-    return;
-  }
-  enableUserTotp(user.id, state.pendingSecret);
-  recordAudit(user.id, user.email, "2FA_ENABLED", "", "TOTP 6 dígitos activado", clientIp(req));
-  logEvent("INFO", "Seguridad 2FA (Authenticator) ACTIVADA en tu cuenta.", user.id);
-  res.json({ ok: true, enabled: true });
-});
-
-app.post("/api/security/2fa/disable", (req, res) => {
-  const user = getCurrentUser(req);
-  const code = String(req.body?.code || "").trim();
-  const password = String(req.body?.password || "");
-  const state = getUserTotpState(user.id);
-  const validCode = state.secret && verifyTotpCode(state.secret, code);
-  const validPw = password && verifyPassword(password, user.password_hash);
-  if (!validCode && !validPw) {
-    res.status(400).json({ ok: false, error: "Ingresa tu código 2FA actual o tu contraseña de acceso para desactivar 2FA." });
-    return;
-  }
-  disableUserTotp(user.id);
-  recordAudit(user.id, user.email, "2FA_DISABLED", "", "", clientIp(req));
-  logEvent("WARN", "Seguridad 2FA desactivada manualmente.", user.id);
-  res.json({ ok: true, enabled: false });
-});
-
-app.post("/api/series/switch", (req, res) => {
-  const user = getCurrentUser(req);
-  const series = String(req.body?.series_ticker || "").trim().toUpperCase();
-  if (!VALID_15M_SERIES_SET.has(series)) {
-    res.status(400).json({ ok: false, error: "Serie 15m inválida." });
-    return;
-  }
-  const uid = user.id;
-  saveConfig({ series_ticker: series }, uid);
-  COPILOT_CACHE.delete(uid);
-  const b = botManager.getBot(uid);
-  b.lastAnalysis = null;
-  b.lastMarketData = {};
-  b.activeMarketCache = null;
-  b.lastMarketInfo = `Cambiando mercado a ${series}...`;
-  b.lastKalshiImportSync = 0;
-  b.lastIdleSync = 0;
-  recordAudit(uid, user.email, "SERIES_SWITCH", series, `Cambio rápido desde Terminal a ${series}`, clientIp(req));
-  res.json({ ok: true, series_ticker: series });
-});
-
 app.post("/stop", (req, res) => {
   const user = getCurrentUser(req);
   botManager.getBot(user.id).stop();
@@ -4462,228 +4214,6 @@ app.post("/trades/clear", (req, res) => {
   res.json({ ok: true });
 });
 
-app.post("/api/manual/buy", async (req, res) => {
-  const user = getCurrentUser(req);
-  if (!isSubscriptionActive(user)) {
-    res.status(402).json({ ok: false, error: "Suscripción vencida. Renueva tu plan para operar." });
-    return;
-  }
-  const cfgBuy = getConfig(user.id);
-  if (!hasApiKeys(cfgBuy)) {
-    res.status(400).json({ ok: false, error: "Primero configura tu API Key ID y Clave Privada PEM en ⚙️ Ajustes." });
-    return;
-  }
-  if (cfgBuy.mode === "live" && process.env.ALLOW_LIVE_TRADING !== "1") {
-    res.status(403).json({ ok: false, error: "Modo LIVE bloqueado por ALLOW_LIVE_TRADING." });
-    return;
-  }
-  let contractsArg: number | undefined;
-  if (req.body?.contracts !== undefined) {
-    const ctParsed = parseStrictInt(req.body.contracts, {
-      min: 1,
-      max: HARD_MAX_CONTRACTS_PER_ORDER,
-      label: "Contratos",
-    });
-    if (!ctParsed.ok) {
-      res.status(400).json({ ok: false, error: ctParsed.error });
-      return;
-    }
-    contractsArg = ctParsed.value;
-  }
-  const result = await botManager.getBot(user.id).manualBuy(req.body?.side, contractsArg);
-  if (result.ok) {
-    COPILOT_CACHE.delete(user.id);
-    recordAudit(
-      user.id,
-      user.email,
-      "MANUAL_BUY",
-      String(result.ticker || ""),
-      `${result.filled}x ${String(result.side).toUpperCase()} @ ${result.price_cents}¢`,
-      clientIp(req)
-    );
-  }
-  res.status(result.ok ? 200 : 400).json(result);
-});
-
-app.post("/api/position/close", async (req, res) => {
-  const user = getCurrentUser(req);
-  if (!hasApiKeys(getConfig(user.id))) {
-    res.status(400).json({ ok: false, error: "Claves API no configuradas en Ajustes." });
-    return;
-  }
-  const ticker = String(req.body?.ticker || "").trim();
-  if (!ticker) throw new HttpError(400, "Falta ticker");
-  const result = await botManager.getBot(user.id).flattenPosition(ticker);
-  if (result.ok) {
-    COPILOT_CACHE.delete(user.id);
-    botManager.getBot(user.id).lastIdleSync = 0;
-    recordAudit(
-      user.id,
-      user.email,
-      "MANUAL_CLOSE_POS",
-      ticker,
-      `Cerrada ${result.filled}x @ ${result.price_cents}¢ | PnL ${Number(result.pnl_usd || 0) >= 0 ? "+" : ""}${Number(result.pnl_usd || 0).toFixed(2)} USD`,
-      clientIp(req)
-    );
-  }
-  res.status(result.ok ? 200 : 400).json(result);
-});
-
-app.post("/api/positions/close-all", async (req, res) => {
-  const user = getCurrentUser(req);
-  if (!hasApiKeys(getConfig(user.id))) {
-    res.status(400).json({ ok: false, error: "Claves API no configuradas en Ajustes." });
-    return;
-  }
-  const b = botManager.getBot(user.id);
-  const summary = await b.flattenAllPositions();
-  COPILOT_CACHE.delete(user.id);
-  b.lastIdleSync = 0;
-  recordAudit(
-    user.id,
-    user.email,
-    "MANUAL_CLOSE_ALL_POS",
-    "",
-    `Cerradas=${summary.closed}, Fallidas=${summary.failed}, PnL=${summary.total_pnl_usd >= 0 ? "+" : ""}${summary.total_pnl_usd.toFixed(2)} USD`,
-    clientIp(req)
-  );
-  res.status(summary.ok || summary.closed > 0 ? 200 : 400).json(summary);
-});
-
-app.post("/api/bot/emergency-panic", async (req, res) => {
-  const user = getCurrentUser(req);
-  const cfg = getConfig(user.id);
-  const b = botManager.getBot(user.id);
-
-  // Step 1: Always halt new entries immediately (even before network I/O)
-  b.closeOnly = true;
-  b.autoCloseOnlyDay = "";
-  b.autoCloseOnlySource = "";
-  b.pauseReason = "Pánico de emergencia activado: solo cerrar (sin nuevas entradas).";
-
-  let canceled = 0;
-  let closed = 0;
-  let failed = 0;
-  let totalPnlUsd = 0;
-  const warnings: string[] = [];
-
-  if (hasApiKeys(cfg)) {
-    try {
-      const client = b.getClient(cfg);
-      canceled = await client.cancelAllOrders();
-      for (const [tk, p] of Object.entries(b.openPositions)) {
-        if (p.tp_order_id) {
-          delete p.tp_order_id;
-          delete p.tp_price;
-          savePosition(cfg.mode, tk, p.side, p.entry_cents, p.contracts, {
-            user_id: user.id,
-            trail_armed: Boolean(p.trail_armed),
-            be_armed: Boolean(p.be_armed),
-            is_external: Boolean(p.external),
-          });
-        }
-      }
-    } catch (e: any) {
-      warnings.push(`Cancelación de órdenes: ${e?.message || String(e)}`);
-    }
-
-    try {
-      const summary = await b.flattenAllPositions();
-      closed = summary.closed;
-      failed = summary.failed;
-      totalPnlUsd = summary.total_pnl_usd;
-      if (Array.isArray(summary.errors) && summary.errors.length) {
-        warnings.push(...summary.errors);
-      }
-    } catch (e: any) {
-      warnings.push(`Aplanado de posiciones: ${e?.message || String(e)}`);
-    }
-  }
-
-  COPILOT_CACHE.delete(user.id);
-  b.lastIdleSync = 0;
-  const details = `Canceladas=${canceled}, Cerradas=${closed}, Fallidas=${failed}, PnL=${totalPnlUsd >= 0 ? "+" : ""}${totalPnlUsd.toFixed(2)} USD, Modo=CLOSE_ONLY`;
-  recordAudit(user.id, user.email, "EMERGENCY_PANIC_FLATTEN", "", details, clientIp(req));
-  logEvent("WARN", `🚨 PÁNICO EJECUTADO: ${details}`, user.id);
-
-  res.json({
-    ok: true,
-    canceled,
-    closed,
-    failed,
-    total_pnl_usd: totalPnlUsd,
-    close_only: true,
-    warnings,
-    message_es: `Pánico ejecutado: ${canceled} orden(es) cancelada(s), ${closed} posición(es) cerrada(s) y bot en modo Solo Cerrar.`,
-  });
-});
-
-app.post("/api/position/update-tp", async (req, res) => {
-  const user = getCurrentUser(req);
-  if (!hasApiKeys(getConfig(user.id))) {
-    res.status(400).json({ ok: false, error: "Claves API no configuradas en Ajustes." });
-    return;
-  }
-  const ticker = String(req.body?.ticker || "").trim();
-  const tpParsed = parseStrictInt(req.body?.tp_price_cents, { min: 2, max: 99, label: "Precio TP (¢)" });
-  if (!ticker || !tpParsed.ok) {
-    res.status(400).json({ ok: false, error: tpParsed.error || "Ticker o precio TP inválido (2 a 99¢)." });
-    return;
-  }
-  const tpPriceCents = tpParsed.value;
-  const result = await botManager.getBot(user.id).upsertPositionTp(ticker, tpPriceCents);
-  if (result.ok) {
-    COPILOT_CACHE.delete(user.id);
-    recordAudit(
-      user.id,
-      user.email,
-      "POSITION_UPDATE_TP",
-      ticker,
-      `TP Maker -> ${result.tp_price}¢ (${result.amended ? "AMEND" : result.replaced ? "REPLACE" : "NEW"}, ${result.latency_ms}ms)`,
-      clientIp(req)
-    );
-  }
-  res.status(result.ok ? 200 : 400).json(result);
-});
-
-app.post("/api/position/close-partial", async (req, res) => {
-  const user = getCurrentUser(req);
-  if (!hasApiKeys(getConfig(user.id))) {
-    res.status(400).json({ ok: false, error: "Claves API no configuradas en Ajustes." });
-    return;
-  }
-  const ticker = String(req.body?.ticker || "").trim();
-  if (!ticker) throw new HttpError(400, "Falta ticker");
-  let fraction = 0.5;
-  if (req.body?.fraction !== undefined) {
-    const fracParsed = parseStrictFloat(req.body.fraction, {
-      min: 0.05,
-      max: 0.95,
-      decimals: 2,
-      label: "Fracción de cierre parcial",
-    });
-    if (!fracParsed.ok) {
-      res.status(400).json({ ok: false, error: fracParsed.error });
-      return;
-    }
-    fraction = fracParsed.value;
-  }
-  const result = await botManager.getBot(user.id).partialClosePosition(ticker, fraction);
-  if (result.ok) {
-    COPILOT_CACHE.delete(user.id);
-    botManager.getBot(user.id).lastIdleSync = 0;
-    recordAudit(
-      user.id,
-      user.email,
-      "MANUAL_PARTIAL_CLOSE_POS",
-      ticker,
-      `Cerrado parcial ${result.filled}x @ ${result.price_cents}¢ | PnL ${Number(result.pnl_usd || 0) >= 0 ? "+" : ""}${Number(result.pnl_usd || 0).toFixed(2)} USD`,
-      clientIp(req)
-    );
-  }
-  res.status(result.ok ? 200 : 400).json(result);
-});
-
 app.post("/api/config/scale-out-toggle", (req, res) => {
   const user = getCurrentUser(req);
   const cur = getConfig(user.id);
@@ -4698,147 +4228,6 @@ app.post("/api/config/scale-out-toggle", (req, res) => {
     user.id
   );
   res.json({ ok: true, scale_out_50_enabled: nextVal });
-});
-
-app.post("/api/bot/quick-mode", (req, res) => {
-  const user = getCurrentUser(req);
-  const opMode = String(req.body?.op_mode || "").trim().toLowerCase();
-  if (opMode !== "autonomous" && opMode !== "copilot_endgame" && opMode !== "close_only") {
-    res.status(400).json({ ok: false, error: "Modo rápido inválido." });
-    return;
-  }
-  const b = botManager.getBot(user.id);
-  const cur = getConfig(user.id);
-  let labelEs = "";
-  if (opMode === "close_only") {
-    b.closeOnly = true;
-    b.autoCloseOnlyDay = "";
-    b.autoCloseOnlySource = "";
-    b.pauseReason = "Modo Solo Cerrar activo (manual).";
-    labelEs = "⏸ Modo Solo Cerrar activo (sin nuevas entradas; salidas protegidas).";
-  } else if (opMode === "copilot_endgame") {
-    b.closeOnly = false;
-    b.autoCloseOnlyDay = "";
-    b.autoCloseOnlySource = "";
-    b.dailyProfitHitDay = "";
-    b.trailingLockHitDay = "";
-    b.pauseReason = "";
-    saveConfig(
-      {
-        strategy_mode: "copilot_endgame",
-        copilot_endgame_only: 1,
-        auto_endgame_harvest: 1,
-      },
-      user.id
-    );
-    b.lastAnalysis = null;
-    labelEs = "🛡️ Modo Copiloto Manual + Endgame Élite 1:30 activado (0 entradas Mid-Round autónomas).";
-  } else {
-    b.closeOnly = false;
-    b.autoCloseOnlyDay = "";
-    b.autoCloseOnlySource = "";
-    b.dailyProfitHitDay = "";
-    b.trailingLockHitDay = "";
-    b.pauseReason = "";
-    const nextStrat = cur.strategy_mode === "copilot_endgame" || cur.strategy_mode === "copilot_manual" ? "ai_quant_hybrid" : cur.strategy_mode;
-    saveConfig(
-      {
-        strategy_mode: nextStrat,
-        copilot_endgame_only: 0,
-        midround_gamma_shield_enabled: 1,
-      },
-      user.id
-    );
-    b.lastAnalysis = null;
-    labelEs = `🤖 Modo Autónomo Blindado activado (${nextStrat} · Mid-Round ≥${cur.midround_min_minutes ?? 5.5}m & ≥${cur.midround_min_strike_atr ?? 0.35}× ATR + Endgame 1:30).`;
-  }
-  logEvent("INFO", labelEs, user.id);
-  const updatedCfg = getConfig(user.id);
-  res.json({
-    ok: true,
-    quick_op_mode: opMode,
-    close_only: b.closeOnly,
-    message: labelEs,
-    active_preset_key: detectActivePresetKey(updatedCfg),
-    config: sanitizeConfigForClient(updatedCfg),
-  });
-});
-
-app.post("/api/endgame/snipe", async (req, res) => {
-  const user = getCurrentUser(req);
-  if (!isSubscriptionActive(user)) {
-    res.status(402).json({ ok: false, error: "Suscripción vencida. Renueva tu plan para operar." });
-    return;
-  }
-  const cfg = getConfig(user.id);
-  if (!hasApiKeys(cfg)) {
-    res.status(400).json({ ok: false, error: "Primero configura tus claves API en Ajustes." });
-    return;
-  }
-  if (cfg.mode === "live" && process.env.ALLOW_LIVE_TRADING !== "1") {
-    res.status(403).json({ ok: false, error: "Modo LIVE bloqueado por ALLOW_LIVE_TRADING." });
-    return;
-  }
-  const ticker = String(req.body?.ticker || "").trim();
-  let customUsd: number | undefined;
-  if (req.body?.usd !== undefined && req.body?.usd !== null && String(req.body.usd).trim() !== "") {
-    const usdParsed = parseStrictFloat(req.body.usd, {
-      min: 1,
-      max: HARD_MAX_ORDER_USD,
-      decimals: 2,
-      label: "Monto Snipe USD",
-    });
-    if (!usdParsed.ok) {
-      res.status(400).json({ ok: false, error: usdParsed.error });
-      return;
-    }
-    customUsd = usdParsed.value;
-  }
-  const result = await botManager.getBot(user.id).snipeEndgameOpportunity(ticker, customUsd);
-  if (result.ok) {
-    COPILOT_CACHE.delete(user.id);
-    recordAudit(
-      user.id,
-      user.email,
-      "ENDGAME_RADAR_SNIPE",
-      String(result.ticker || ticker),
-      `${result.filled}x ${String(result.side || "").toUpperCase()} @ ${result.price_cents}¢ ($${Number(result.cost_usd || 0).toFixed(2)})`,
-      clientIp(req)
-    );
-  }
-  res.status(result.ok ? 200 : 400).json(result);
-});
-
-app.post("/api/position/reverse", async (req, res) => {
-  const user = getCurrentUser(req);
-  if (!isSubscriptionActive(user)) {
-    res.status(402).json({ ok: false, error: "Suscripción vencida. Renueva tu plan para operar." });
-    return;
-  }
-  const cfg = getConfig(user.id);
-  if (!hasApiKeys(cfg)) {
-    res.status(400).json({ ok: false, error: "Claves API no configuradas en Ajustes." });
-    return;
-  }
-  if (cfg.mode === "live" && process.env.ALLOW_LIVE_TRADING !== "1") {
-    res.status(403).json({ ok: false, error: "Modo LIVE bloqueado por ALLOW_LIVE_TRADING." });
-    return;
-  }
-  const ticker = String(req.body?.ticker || "").trim();
-  if (!ticker) throw new HttpError(400, "Falta ticker");
-  const result = await botManager.getBot(user.id).reversePosition(ticker);
-  if (result.ok) {
-    COPILOT_CACHE.delete(user.id);
-    recordAudit(
-      user.id,
-      user.email,
-      "MANUAL_REVERSE_POS",
-      ticker,
-      `${String(result.closed_side || "").toUpperCase()} -> ${result.opened_filled}x ${String(result.opened_side || "").toUpperCase()} @ ${result.open_price_cents}¢`,
-      clientIp(req)
-    );
-  }
-  res.status(result.ok ? 200 : 400).json(result);
 });
 
 app.post("/api/config/trailing-lock", (req, res) => {
@@ -8036,9 +7425,9 @@ app.get("/api/ai/advisor-state", async (req, res) => {
       weekend: byRegime.weekend,
       note: byRegime.note,
     },
-    // Vista de auditoría (tarea 11): cambios de perfil y discrepancias.
-    switch_log: getProfileSwitchLog(15),
-    switch_disagreements: findSwitchDisagreements(15),
+    // Vista de auditoría (tarea 11): cambios de perfil y discrepancias aislados por usuario.
+    switch_log: getProfileSwitchLog(15, user.id),
+    switch_disagreements: findSwitchDisagreements(15, user.id),
     auto_switch_mode: botManager.getBot(user.id).getAutoSwitchMode(),
   });
 });
@@ -8176,7 +7565,43 @@ const server =
   process.env.NODE_ENV !== "test"
     ? app.listen(PORT, "0.0.0.0", () => {
         console.log(`Kalshi Quant Pro server listening on http://0.0.0.0:${PORT}`);
-        startRuntimeMonitor();
+        let adminWsDisconnectedSinceMs = 0;
+        startRuntimeMonitor({
+          rssWarnThresholdMb: 420,
+          lagWarnP95Ms: 250,
+          wsDisconnectWarnSec: 60,
+          healthProbe: () => {
+            const adminBot = botManager.getBot(1);
+            if (!adminBot.running) {
+              adminWsDisconnectedSinceMs = 0;
+              return null;
+            }
+            if (adminBot.wsConnected) {
+              adminWsDisconnectedSinceMs = 0;
+              return null;
+            }
+            const nowMs = Date.now();
+            if (!adminWsDisconnectedSinceMs) {
+              adminWsDisconnectedSinceMs = nowMs;
+              return null;
+            }
+            return {
+              wsDisconnectedSec: Math.round((nowMs - adminWsDisconnectedSinceMs) / 1000),
+              detail: "Kalshi WS Admin",
+            };
+          },
+          onAlert: (alert) => {
+            logEvent("WARN", `${alert.title}: ${alert.message}`, 1);
+            notifyAdminsCriticalAlert({
+              title: alert.title,
+              body: alert.message,
+              shortBody: alert.message,
+              tags: "warning,rotating_light",
+              priority: "4",
+              url: "/admin",
+            }).catch(() => {});
+          },
+        });
         brtiStream.ensureStarted();
         botManager.startSupervisor(15_000);
       })

@@ -5945,6 +5945,7 @@ export class TradingBot {
           if (shouldLogBlocked) {
             this.lastBlockedProfileSwitchLog = { key: blockDedupKey, tsMs: nowBlockMs };
             recordProfileSwitch({
+              user_id: this.userId,
               from_key: fromAuditKey,
               to_key: switchEval.targetPresetKey,
               regime: getRegime(nowBlockMs),
@@ -6032,6 +6033,7 @@ export class TradingBot {
           // Registro estructurado (tarea 11): método, puntajes de los tres
           // métodos, trailing del saliente y del entrante, veto.
           recordProfileSwitch({
+            user_id: this.userId,
             from_key: currentKey || cfg.strategy_mode || "custom",
             to_key: switchEval.targetPresetKey,
             regime: getRegime(Date.now()),

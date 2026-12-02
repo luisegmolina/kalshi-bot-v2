@@ -11,6 +11,16 @@ import {
 } from "./profileSwitchLog.js";
 import { createMlRouter } from "./routes/mlRoutes.js";
 import { createTelemetryRouter } from "./routes/telemetryRoutes.js";
+import { createSecurityRouter } from "./routes/securityRoutes.js";
+import { createTradingRouter, executeKalshiShardRebalance } from "./routes/tradingRoutes.js";
+import {
+  evaluateRuntimeHealthCheck,
+  getRuntimeHealthMetrics,
+  resetRuntimeMonitorForTest,
+  type RuntimeHealthAlert,
+} from "./runtimeMonitor.js";
+import { botManager } from "./botEngine.js";
+import { DEFAULT_CONFIG, resetInMemoryDbForTest } from "./database.js";
 
 test("Architecture #1: profileSwitchLog enforces 100-entry bound and detects disagreements, vetoes, and blocked switches", () => {
   clearProfileSwitchLog();
@@ -199,4 +209,187 @@ test("Architecture #3: Zero orphan production modules in src/ and src/routes/", 
     if (!imported) orphans.push(rel);
   }
   assert.deepEqual(orphans, [], `Found unreferenced orphan production modules: ${orphans.join(", ")}`);
+});
+
+test("Architecture #4: profileSwitchLog strictly isolates users in multi-user mode", () => {
+  clearProfileSwitchLog();
+  try {
+    recordProfileSwitch({
+      user_id: 10,
+      from_key: "equilibrado",
+      to_key: "ai_hibrido",
+      method: "rules",
+      applied: false,
+      blocked_reason: "veto",
+      scores: { backtest: { candidate: "ganar_ronda", pnl_per_round: 1.0, rank: 1 }, rules: { candidate: "ai_hibrido", score: 88, confidence: 0.88 }, gemini: null },
+      trailing: { outgoing: null, incoming: null },
+      veto: { by: "rules", reason: "Spread" },
+      hysteresis: null,
+      reason_es: "Usuario 10",
+      reason_en: "User 10",
+    });
+    recordProfileSwitch({
+      user_id: 20,
+      from_key: "conservador",
+      to_key: "endgame_safe",
+      method: "manual",
+      applied: true,
+      blocked_reason: null,
+      scores: { backtest: null, rules: null, gemini: null },
+      trailing: { outgoing: null, incoming: null },
+      veto: null,
+      hysteresis: null,
+      reason_es: "Usuario 20",
+      reason_en: "User 20",
+    });
+
+    assert.equal(getProfileSwitchLog(10, 10).length, 1);
+    assert.equal(getProfileSwitchLog(10, 10)[0].to_key, "ai_hibrido");
+    assert.equal(findSwitchDisagreements(10, 10).length, 1);
+
+    assert.equal(getProfileSwitchLog(10, 20).length, 1);
+    assert.equal(getProfileSwitchLog(10, 20)[0].to_key, "endgame_safe");
+    assert.equal(findSwitchDisagreements(10, 20).length, 0, "User 20 must not see User 10's disagreements");
+
+    assert.equal(getProfileSwitchLog(10, 999).length, 0);
+  } finally {
+    clearProfileSwitchLog();
+  }
+});
+
+test("Architecture #5: runtimeMonitor emits throttled RSS, Event-Loop Lag, and WS Disconnect alerts", () => {
+  resetRuntimeMonitorForTest();
+  try {
+    const received: RuntimeHealthAlert[] = [];
+    const t0 = 1_700_000_000_000;
+    const alerts1 = evaluateRuntimeHealthCheck({
+      nowMs: t0,
+      rssMb: 445.2,
+      rssWarnThresholdMb: 420,
+      lagMetrics: { enabled: true, mean_ms: 40, p50_ms: 35, p95_ms: 310, max_ms: 480 },
+      lagWarnP95Ms: 250,
+      wsDisconnectedSec: 95,
+      wsDetail: "Kalshi WS Admin",
+      wsDisconnectWarnSec: 60,
+      alertCooldownMs: 600_000,
+      onAlert: (a) => received.push(a),
+    });
+    assert.equal(alerts1.length, 3);
+    assert.equal(received.length, 3);
+    assert.deepEqual(
+      received.map((a) => a.kind).sort(),
+      ["event_loop_lag", "high_rss", "ws_disconnected"]
+    );
+    assert.equal(getRuntimeHealthMetrics().alerts_emitted, 3);
+
+    // Within cooldown (60s later) -> throttled (0 new alerts)
+    const alerts2 = evaluateRuntimeHealthCheck({
+      nowMs: t0 + 60_000,
+      rssMb: 455,
+      rssWarnThresholdMb: 420,
+      lagMetrics: { enabled: true, mean_ms: 45, p50_ms: 40, p95_ms: 340, max_ms: 500 },
+      lagWarnP95Ms: 250,
+      wsDisconnectedSec: 155,
+      wsDisconnectWarnSec: 60,
+      alertCooldownMs: 600_000,
+      onAlert: (a) => received.push(a),
+    });
+    assert.equal(alerts2.length, 0);
+    assert.equal(received.length, 3);
+  } finally {
+    resetRuntimeMonitorForTest();
+  }
+});
+
+test("Architecture #6: securityRoutes & tradingRoutes register all endpoints and unified shard rebalance works", async () => {
+  const dummyUser: any = { id: 881, email: "trader@test.local", role: "admin", is_active: 1 };
+  const secRouter = createSecurityRouter({
+    getCurrentUser: () => dummyUser,
+    clientIp: () => "127.0.0.1",
+  });
+  const secPaths = (secRouter as any).stack
+    .filter((l: any) => l.route)
+    .map((l: any) => `${Object.keys(l.route.methods)[0].toUpperCase()} ${l.route.path}`);
+  for (const expected of [
+    "GET /api/security/2fa/status",
+    "POST /api/security/2fa/setup",
+    "POST /api/security/2fa/enable",
+    "POST /api/security/2fa/disable",
+  ]) {
+    assert.ok(secPaths.includes(expected), `securityRouter missing ${expected}`);
+  }
+
+  const trRouter = createTradingRouter({
+    getCurrentUser: () => dummyUser,
+    requireAdmin: () => dummyUser,
+    clientIp: () => "127.0.0.1",
+    hasApiKeys: () => true,
+    sanitizeConfigForClient: (c) => c as any,
+    clearCopilotCache: () => {},
+    validSeriesSet: new Set(["KXBTC15M"]),
+  });
+  const trPaths = (trRouter as any).stack
+    .filter((l: any) => l.route)
+    .map((l: any) => `${Object.keys(l.route.methods)[0].toUpperCase()} ${l.route.path}`);
+  for (const expected of [
+    "POST /api/admin/kalshi/rebalance-shards",
+    "POST /api/kalshi/rebalance-shards",
+    "POST /api/bot/close-only",
+    "POST /api/bot/quick-mode",
+    "POST /api/manual/buy",
+    "POST /api/position/close",
+    "POST /api/positions/close-all",
+    "POST /api/bot/emergency-panic",
+    "POST /api/position/update-tp",
+    "POST /api/position/close-partial",
+    "POST /api/endgame/snipe",
+    "POST /api/position/reverse",
+    "POST /api/series/switch",
+  ]) {
+    assert.ok(trPaths.includes(expected), `tradingRouter missing ${expected}`);
+  }
+
+  // Test unified executeKalshiShardRebalance helper directly
+  resetInMemoryDbForTest();
+  botManager.resetForTest();
+  try {
+    const bot = botManager.getBot(881);
+    let transferArgs: any = null;
+    const mockClient: any = {
+      lastBalanceDetails: {
+        balance_usd: 200,
+        shards: [
+          { exchange_index: 0, balance_usd: 180 },
+          { exchange_index: 2, balance_usd: 20 },
+        ],
+      },
+      getBalance: async () => 200,
+      transferBetweenShards: async (src: number, dst: number, amt: number) => {
+        transferArgs = { src, dst, amt };
+        mockClient.lastBalanceDetails.shards = [
+          { exchange_index: 0, balance_usd: 180 - amt },
+          { exchange_index: 2, balance_usd: 20 + amt },
+        ];
+        return { ok: true, transferred_usd: amt };
+      },
+      setTargetShardAllocation: async () => ({ ok: true }),
+    };
+    (bot as any).getClient = () => mockClient;
+
+    const out = await executeKalshiShardRebalance({
+      user: dummyUser,
+      cfg: { user_id: 881, ...DEFAULT_CONFIG },
+      cryptoPct: 50,
+      minDiffUsd: 2,
+      ip: "127.0.0.1",
+      adminFormat: true,
+    });
+    assert.equal(out.status, 200);
+    assert.equal(out.body.ok, true);
+    assert.equal(out.body.transferred_usd, 80);
+    assert.deepEqual(transferArgs, { src: 0, dst: 2, amt: 80 });
+  } finally {
+    botManager.resetForTest();
+    resetInMemoryDbForTest();
+  }
 });

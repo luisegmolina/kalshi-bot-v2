@@ -8,11 +8,27 @@ export interface EventLoopLagMetrics {
   max_ms: number;
 }
 
+export interface RuntimeHealthAlert {
+  kind: "high_rss" | "event_loop_lag" | "ws_disconnected";
+  ts: string;
+  title: string;
+  message: string;
+  value: number;
+  threshold: number;
+}
+
+export interface RuntimeHealthProbeResult {
+  wsDisconnectedSec?: number;
+  detail?: string;
+}
+
 export interface RuntimeHealthMetrics {
   event_loop_lag_ms: EventLoopLagMetrics;
   housekeeping_sweeps: number;
   last_sweep_at: string | null;
   last_sweep_pruned: number;
+  alerts_emitted: number;
+  last_alert: RuntimeHealthAlert | null;
 }
 
 type SweepHook = () => number | void;
@@ -26,6 +42,9 @@ let lastSweepAt: string | null = null;
 let lastSweepPruned = 0;
 let lastLagWarnMs = 0;
 let lastRssWarnMs = 0;
+let lastWsWarnMs = 0;
+let alertsEmitted = 0;
+let lastAlert: RuntimeHealthAlert | null = null;
 
 function nsToMs(ns: number): number {
   if (!Number.isFinite(ns) || ns <= 0) return 0;
@@ -75,13 +94,98 @@ export function getRuntimeHealthMetrics(): RuntimeHealthMetrics {
     housekeeping_sweeps: housekeepingSweeps,
     last_sweep_at: lastSweepAt,
     last_sweep_pruned: lastSweepPruned,
+    alerts_emitted: alertsEmitted,
+    last_alert: lastAlert,
   };
+}
+
+export function evaluateRuntimeHealthCheck(params: {
+  nowMs?: number;
+  rssMb?: number;
+  rssWarnThresholdMb?: number;
+  lagMetrics?: EventLoopLagMetrics;
+  lagWarnP95Ms?: number;
+  wsDisconnectedSec?: number;
+  wsDetail?: string;
+  wsDisconnectWarnSec?: number;
+  alertCooldownMs?: number;
+  onAlert?: (alert: RuntimeHealthAlert) => void;
+}): RuntimeHealthAlert[] {
+  const now = params.nowMs ?? Date.now();
+  const cooldownMs = Math.max(1_000, Math.trunc(params.alertCooldownMs ?? 10 * 60_000));
+  const rssWarnMb = Math.max(128, Number(params.rssWarnThresholdMb ?? 420));
+  const lagWarnMs = Math.max(50, Number(params.lagWarnP95Ms ?? 250));
+  const wsWarnSec = Math.max(15, Number(params.wsDisconnectWarnSec ?? 60));
+  const rssMb = params.rssMb ?? Number((process.memoryUsage().rss / (1024 * 1024)).toFixed(1));
+  const lag = params.lagMetrics ?? getEventLoopLagMetrics();
+  const emitted: RuntimeHealthAlert[] = [];
+
+  const dispatch = (alert: RuntimeHealthAlert) => {
+    alertsEmitted++;
+    lastAlert = alert;
+    emitted.push(alert);
+    if (params.onAlert) {
+      try {
+        params.onAlert(alert);
+      } catch {}
+    }
+  };
+
+  if (lag.enabled && lag.p95_ms > lagWarnMs && now - lastLagWarnMs >= cooldownMs) {
+    lastLagWarnMs = now;
+    const msg = `Event-loop lag elevado: p95=${lag.p95_ms}ms (media=${lag.mean_ms}ms, max=${lag.max_ms}ms · umbral ${lagWarnMs}ms).`;
+    console.warn(`[Runtime Warning] ${msg}`);
+    dispatch({
+      kind: "event_loop_lag",
+      ts: new Date(now).toISOString(),
+      title: "⚠️ Alerta CPU / Event-Loop Lag",
+      message: msg,
+      value: lag.p95_ms,
+      threshold: lagWarnMs,
+    });
+  }
+
+  if (rssMb > rssWarnMb && now - lastRssWarnMs >= cooldownMs) {
+    lastRssWarnMs = now;
+    const msg = `Memoria RSS elevada: ${rssMb.toFixed(1)} MB (umbral ${rssWarnMb} MB / límite 512 MB).`;
+    console.warn(`[Runtime Warning] ${msg}`);
+    dispatch({
+      kind: "high_rss",
+      ts: new Date(now).toISOString(),
+      title: "🚨 Alerta Memoria RSS Alta",
+      message: msg,
+      value: Number(rssMb.toFixed(1)),
+      threshold: rssWarnMb,
+    });
+  }
+
+  const wsSec = Number(params.wsDisconnectedSec ?? 0);
+  if (Number.isFinite(wsSec) && wsSec >= wsWarnSec && now - lastWsWarnMs >= cooldownMs) {
+    lastWsWarnMs = now;
+    const extra = params.wsDetail ? ` (${params.wsDetail})` : "";
+    const msg = `WebSocket desconectado hace ${Math.round(wsSec)}s${extra} (umbral ${wsWarnSec}s).`;
+    console.warn(`[Runtime Warning] ${msg}`);
+    dispatch({
+      kind: "ws_disconnected",
+      ts: new Date(now).toISOString(),
+      title: "📡 Alerta Desconexión WebSocket",
+      message: msg,
+      value: Math.round(wsSec),
+      threshold: wsWarnSec,
+    });
+  }
+
+  return emitted;
 }
 
 export function startRuntimeMonitor(options?: {
   sweepIntervalMs?: number;
   rssWarnThresholdMb?: number;
   lagWarnP95Ms?: number;
+  wsDisconnectWarnSec?: number;
+  alertCooldownMs?: number;
+  healthProbe?: () => RuntimeHealthProbeResult | null;
+  onAlert?: (alert: RuntimeHealthAlert) => void;
   forceInTest?: boolean;
 }): void {
   const isTest = process.env.NODE_ENV === "test";
@@ -98,24 +202,24 @@ export function startRuntimeMonitor(options?: {
 
   if (sweepTimer) return;
   const intervalMs = Math.max(10_000, Math.trunc(options?.sweepIntervalMs ?? 5 * 60_000));
-  const rssWarnMb = Math.max(128, Number(options?.rssWarnThresholdMb ?? 400));
-  const lagWarnMs = Math.max(50, Number(options?.lagWarnP95Ms ?? 250));
 
   sweepTimer = setInterval(() => {
     runHousekeepingSweep();
-    const now = Date.now();
-    const lag = getEventLoopLagMetrics();
-    if (lag.enabled && lag.p95_ms > lagWarnMs && now - lastLagWarnMs > 5 * 60_000) {
-      lastLagWarnMs = now;
-      console.warn(
-        `[Runtime Warning] High event-loop lag p95=${lag.p95_ms}ms mean=${lag.mean_ms}ms max=${lag.max_ms}ms`
-      );
+    let probeRes: RuntimeHealthProbeResult | null = null;
+    if (options?.healthProbe) {
+      try {
+        probeRes = options.healthProbe();
+      } catch {}
     }
-    const rssMb = Number((process.memoryUsage().rss / (1024 * 1024)).toFixed(1));
-    if (rssMb > rssWarnMb && now - lastRssWarnMs > 5 * 60_000) {
-      lastRssWarnMs = now;
-      console.warn(`[Runtime Warning] High process RSS=${rssMb}MB (threshold ${rssWarnMb}MB)`);
-    }
+    evaluateRuntimeHealthCheck({
+      rssWarnThresholdMb: options?.rssWarnThresholdMb,
+      lagWarnP95Ms: options?.lagWarnP95Ms,
+      wsDisconnectWarnSec: options?.wsDisconnectWarnSec,
+      wsDisconnectedSec: probeRes?.wsDisconnectedSec,
+      wsDetail: probeRes?.detail,
+      alertCooldownMs: options?.alertCooldownMs,
+      onAlert: options?.onAlert,
+    });
     // Reset rolling histogram window every sweep so p95 reflects recent behavior, not boot-time spikes
     try {
       loopHistogram?.reset();
@@ -148,4 +252,7 @@ export function resetRuntimeMonitorForTest(): void {
   lastSweepPruned = 0;
   lastLagWarnMs = 0;
   lastRssWarnMs = 0;
+  lastWsWarnMs = 0;
+  alertsEmitted = 0;
+  lastAlert = null;
 }
