@@ -388,7 +388,7 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   midround_min_strike_atr: 0.25,
   copilot_endgame_only: 0,
   auto_scale_daily_locks: 0,
-  pre_endgame_discount_enabled: 1,
+  pre_endgame_discount_enabled: 0,
   winner_endgame_addons_enabled: 1,
   elastic_tp_enabled: 1,
   endgame_maker_snipe_enabled: 1,

@@ -712,6 +712,19 @@ export function matchRecentMakerAttempt(
  *    - Holds through up to `0.22x ATR` micro-noise at the Strike (`cushionAtr >= -0.22` while `minutesLeft > 0.6`)
  *      so 1-second ticks barely touching Target never prematurely stop out winning 15m rounds.
  */
+/**
+ * Computes the minimum Break-Even exit price (in cents) that covers round-trip Kalshi fees
+ * (entry Maker or Taker fee + exit Taker fee) plus at least ~0.5c net profit buffer.
+ * Fixes #1632 (+2c -> -$0.31 net), #1613 (+3c -> -$0.05 net), and #1756 (+2c -> -$0.10 net).
+ */
+export function calcFeeAwareBeFloorCents(entryCents: number, entryIsMaker = false): number {
+  const e = Math.max(1, Math.min(98, Math.trunc(entryCents)));
+  const entryFee = entryIsMaker ? kalshiTakerFeeCents(e) * 0.25 : kalshiTakerFeeCents(e);
+  const exitFee = kalshiTakerFeeCents(Math.min(99, e + 4));
+  const minDelta = Math.max(2, Math.ceil(entryFee + exitFee + 0.5));
+  return Math.min(99, e + minDelta);
+}
+
 export function evaluateStrikeShieldDecision(params: {
   pos: Pick<OpenPosition, "side" | "external" | "is_endgame"> & { entry_cents?: number; sl_cents?: number };
   trigger: "TP" | "TRAIL" | "BE" | "SL" | null;
@@ -773,6 +786,7 @@ export function evaluateStrikeShieldDecision(params: {
   const basisFeedContradictedByBook =
     isBasisProneSpot && (currentBid <= 22 || (isBotManagedTpSl && currentBid <= entryCents - effSlCents));
   const bookCollapseBeyondSl = isBotManagedTpSl && currentBid <= entryCents - (effSlCents + 5);
+  const bookContradictsFreshSpot = isBotManagedTpSl && hasFreshSpot && currentBid <= entryCents - (effSlCents + 4);
   const absurdBasisCushion =
     hasFreshSpot && (cushionAtr > 12 || (isBotManagedTpSl && cushionAtr > 4.0 && currentBid <= entryCents - effSlCents));
   const singleSourceUnreliable = isBotManagedTpSl && hasFreshSpot && spotCtx?.sourceCount === 1;
@@ -780,6 +794,7 @@ export function evaluateStrikeShieldDecision(params: {
   const targetShieldInvalidated =
     basisFeedContradictedByBook ||
     bookCollapseBeyondSl ||
+    bookContradictsFreshSpot ||
     absurdBasisCushion ||
     singleSourceUnreliable ||
     razorThinLeadUnreliable;
@@ -7444,7 +7459,7 @@ export class TradingBot {
       askCents: askPrice,
     });
     const effectiveEndgameMaxCapPct = isPreEndgameEntry
-      ? (isBasisProneSeries ? 5 : 7)
+      ? (isBasisProneSeries ? 3 : 4)
       : endgameQualityPlan.maxCapPct;
     const effectiveEndgameOrderPct = isPreEndgameEntry
       ? Math.min(effectiveEndgameMaxCapPct, Math.max(3, Number((Number(cfg.order_size_pct ?? 4) * 1.25).toFixed(2))))
@@ -9005,11 +9020,14 @@ export class TradingBot {
       return;
     }
 
-    // Hard Break-Even Profit Floor: NEVER allow a non-Runner Break-Even ("BE") exit to sell below entry + 2¢
-    // (fixes #831-#833 where thin-book BE sweeps sold at -4¢, -7¢, -8¢ below entry!).
+    // Hard Fee-Aware Break-Even Profit Floor: NEVER allow a non-Runner Break-Even ("BE") exit to sell in a net fee loss
+    // (fixes #831-#833 thin-book BE sweeps AND #1632/#1613/#1756 where +2c..+3c Taker BEs lost money to 7% fees!).
     // Exception: `runner_100c` already banked +16¢..+18¢ profit on TP1 50%, so exiting at entry-4¢..entry+3¢
     // locks net-positive round PnL instead of letting a gap-down bleed to full -16¢ SL!
-    if (trigger === "BE" && !pos.runner_100c && currentBid < entry + 2) {
+    const beProfitFloorCents = pos.external
+      ? Math.min(99, entry + 2)
+      : calcFeeAwareBeFloorCents(entry, Boolean(pos.entry_is_maker));
+    if (trigger === "BE" && !pos.runner_100c && currentBid < beProfitFloorCents) {
       pos.be_armed = false;
       savePosition(cfg.mode, ticker, side, entry, contracts, {
         user_id: this.userId,
@@ -9021,7 +9039,7 @@ export class TradingBot {
       });
       logEvent(
         "INFO",
-        `Break-Even desarmado en ${ticker} (Bid ${currentBid}¢ cayó bajo piso rentable ${entry + 2}¢); manteniendo protección TP/SL sin malvender en pérdida.`,
+        `Break-Even desarmado en ${ticker} (Bid ${currentBid}¢ cayó bajo piso neto post-fees ${beProfitFloorCents}¢); manteniendo protección TP/SL sin malvender en pérdida.`,
         this.userId
       );
       return;
@@ -9085,11 +9103,11 @@ export class TradingBot {
       effSlip = Math.min(effSlip, Math.max(0, currentBid - 87));
     }
     if (trigger === "BE") {
-      // Strictly clamp non-Runner BE IOC limit price to >= entry + 2¢ so Kalshi can NEVER fill BE in a loss.
+      // Strictly clamp non-Runner BE IOC limit price to >= beProfitFloorCents so Kalshi can NEVER fill BE in a net loss.
       // For `runner_100c` (TP1 50% already banked +16¢..+18¢), allow <=1¢ slip to guarantee clean exit on gap-downs.
       effSlip = pos.runner_100c
         ? Math.min(effSlip, 1)
-        : Math.min(effSlip, Math.max(0, currentBid - (entry + 2)));
+        : Math.min(effSlip, Math.max(0, currentBid - beProfitFloorCents));
     }
 
     this.markTickerOrderInFlight(ticker);

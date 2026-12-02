@@ -3,7 +3,7 @@ import test from "node:test";
 import crypto from "crypto";
 import { KalshiClient } from "./kalshiClient.js";
 import { applyOrderbookWsEventInPlace, summarizeBookState } from "./kalshiWs.js";
-import { TradingBot, botManager } from "./botEngine.js";
+import { TradingBot, botManager, calcFeeAwareBeFloorCents, evaluateStrikeShieldDecision } from "./botEngine.js";
 import { DEFAULT_CONFIG, resetInMemoryDbForTest, saveConfig } from "./database.js";
 
 function makeTestEd25519Pem(): string {
@@ -262,6 +262,73 @@ test("Execution Opt #4: executeCandidateEntry places TP Maker immediately before
     assert.equal(bot.openPositions[tk]?.tp_order_id, "tp-fast-1");
     assert.equal(bot.openPositions[tk]?.tp_price, 67);
     assert.equal(bot.openPositions[tk]?._tp_order_contracts, 2);
+  } finally {
+    botManager.resetForTest();
+    resetInMemoryDbForTest();
+  }
+});
+
+test("Profit Guard #5: Fee-aware Break-Even floor prevents net-negative BE exits (#1632/#1613/#1756), tightens SL cap to SL+4c, and defaults Pre-Endgame 2:30 OFF", async () => {
+  // 1) Pre-Endgame 2:30 unhedged tail risk is OFF by default (#1667 -$98.13)
+  assert.equal(DEFAULT_CONFIG.pre_endgame_discount_enabled, 0);
+
+  // 2) Fee-aware Break-Even floor covers round-trip fees
+  assert.equal(calcFeeAwareBeFloorCents(42, false), 46, "42c Taker requires +4c (46c) to clear 7% round-trip fees");
+  assert.equal(calcFeeAwareBeFloorCents(50, true), 53, "50c Maker entry requires +3c (53c) to clear Maker+Taker fees");
+  assert.equal(calcFeeAwareBeFloorCents(85, false), 88, "85c Taker requires +3c (88c)");
+
+  // 3) Tighter bookCollapseBeyondSl (SL + 4c) prevents Target Shield from letting -16c SL bleed to -35c..-44c
+  const nowMs = Date.now();
+  const slEval = evaluateStrikeShieldDecision({
+    pos: { side: "no", external: false, is_endgame: false, entry_cents: 61, sl_cents: 16 },
+    trigger: "SL",
+    cfg: { manual_pos_sl_mode: "hold_settlement", strike_shield_enabled: 1 },
+    spotCtx: {
+      ticker: "KXBTC15M-26DEC020200-00",
+      spotPrice: 59900,
+      targetPrice: 60000,
+      yesIsAbove: true,
+      atrPct: 0.1,
+      atrScale: 1.0,
+      updatedMs: nowMs,
+      sourceCount: 2,
+    },
+    minutesLeft: 7.0,
+    currentBid: 41, // 61 - 41 = -20c (SL 16c + 4c collapse)
+    ticker: "KXBTC15M-26DEC020200-00",
+    slCents: 16,
+    nowMs,
+  });
+  assert.equal(slEval.overrideTrigger, "SL", "SL must fire when book collapses >= SL+4c even if spot claims winning target");
+  assert.equal(slEval.shielded, false);
+
+  // 4) Bot-managed BE disarms at +2c (#1632: entry 42c, bid 44c) instead of selling in a net fee loss
+  resetInMemoryDbForTest();
+  botManager.resetForTest();
+  try {
+    const bot = new TradingBot(7703);
+    const tk = "KXBTC15M-26DEC020215-15";
+    let sellCalls = 0;
+    const mockClient: any = {
+      sellPosition: async () => {
+        sellCalls++;
+        return { filled: 0, order_id: "", client_order_id: "", response: {} };
+      },
+    };
+    bot.openPositions[tk] = {
+      side: "no",
+      entry_cents: 42,
+      contracts: 20,
+      be_armed: true,
+      external: false,
+      entry_is_maker: false,
+    };
+    await (bot as any).checkTpSl(mockClient, { user_id: 7703, ...DEFAULT_CONFIG, mode: "live", tp_cents: 16, sl_cents: 16 }, tk, 56, 44, {
+      positionsJustSynced: true,
+      spreadCents: 2,
+    });
+    assert.equal(sellCalls, 0, "Bot must not fire a net-negative BE at +2c on 42c Taker entry");
+    assert.equal(bot.openPositions[tk]?.be_armed, false);
   } finally {
     botManager.resetForTest();
     resetInMemoryDbForTest();
