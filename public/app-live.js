@@ -1441,6 +1441,305 @@ window.__stratLabel = window.__stratLabel || function (m) {
       }
     }
 
+    // ================= CONFIG BACKUP / EXPORT / RESTORE (.JSON) =================
+
+    let PENDING_CONFIG_IMPORT = null;
+
+    function setConfigBackupStatus(msg, tone = "info") {
+      const box = document.getElementById("cfgBackupStatus");
+      if (!box) return;
+      if (!msg) {
+        box.classList.add("hidden");
+        box.textContent = "";
+        return;
+      }
+      box.classList.remove("hidden", "bg-emerald-500/15", "border-emerald-500/35", "text-emerald-200", "bg-rose-500/15", "border-rose-500/35", "text-rose-200", "bg-sky-500/15", "border-sky-500/35", "text-sky-200", "border");
+      box.classList.add("border");
+      if (tone === "ok") {
+        box.classList.add("bg-emerald-500/15", "border-emerald-500/35", "text-emerald-200");
+      } else if (tone === "err") {
+        box.classList.add("bg-rose-500/15", "border-rose-500/35", "text-rose-200");
+      } else {
+        box.classList.add("bg-sky-500/15", "border-sky-500/35", "text-sky-200");
+      }
+      box.textContent = String(msg);
+    }
+
+    function triggerJsonBlobDownload(textContent, filename) {
+      const blob = new Blob([textContent], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function applyImportedConfigResponseToUi(j) {
+      if (!j || !j.config) return;
+      STATE.strategyMode = j.config.strategy_mode;
+      STATE.probModel = j.config.prob_model;
+      if (Array.isArray(j.presets)) {
+        STATE.customPresets = j.presets;
+        renderCustomPresets();
+      }
+      if (j.config.series_ticker) {
+        const prevSeries = STATE.series;
+        STATE.series = j.config.series_ticker;
+        updateSeriesButtonsUi(STATE.series);
+        if (prevSeries !== STATE.series) loadChart(STATE.chartLimit);
+      }
+      syncFormFromConfig(j.config);
+      highlightActivePresetCard();
+      renderActiveProfileHud({
+        active_preset_key: j.active_preset_key,
+        config: j.config,
+        custom_preset_name: j.source_label || "",
+      });
+      const activeModelEl = document.getElementById("activeModelLabel");
+      if (activeModelEl) activeModelEl.textContent = j.config.prob_model;
+      pollLive();
+      pollCopilot();
+    }
+
+    async function exportConfigBackupFile() {
+      const btn = document.getElementById("btnExportConfigJson");
+      const includePresets = document.getElementById("cfgExportIncludePresets")?.checked !== false ? "1" : "0";
+      if (btn) btn.disabled = true;
+      try {
+        const r = await fetch(`/api/config/export?download=0&include_presets=${includePresets}`, {
+          method: "GET",
+          headers: { "X-Requested-With": "XMLHttpRequest" },
+        });
+        if (!r.ok) {
+          const errJson = await r.json().catch(() => ({}));
+          const msg = errJson.error || tr("No se pudo exportar la configuración.", "Could not export configuration.");
+          setConfigBackupStatus(msg, "err");
+          showToast(msg, "err");
+          return;
+        }
+        const text = await r.text();
+        const stamp = new Date().toISOString().slice(0, 10);
+        const filename = `kalshi-config-backup-${stamp}.json`;
+        triggerJsonBlobDownload(text, filename);
+        const okMsg = tr(
+          `Respaldo descargado: ${filename} (sin claves API ni modo DEMO/LIVE).`,
+          `Backup downloaded: ${filename} (no API keys or DEMO/LIVE mode).`
+        );
+        setConfigBackupStatus(okMsg, "ok");
+        showToast(okMsg, "ok");
+      } catch {
+        const msg = tr("Error de red exportando configuración.", "Network error exporting configuration.");
+        setConfigBackupStatus(msg, "err");
+        showToast(msg, "err");
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function downloadWinningConfigFile() {
+      const btn = document.getElementById("btnDownloadWinningConfig");
+      if (btn) btn.disabled = true;
+      try {
+        const r = await fetch("/api/config/winning-preset?download=0", {
+          method: "GET",
+          headers: { "X-Requested-With": "XMLHttpRequest" },
+        });
+        if (!r.ok) {
+          const errJson = await r.json().catch(() => ({}));
+          const msg = errJson.error || tr("No se pudo descargar la configuración ganadora.", "Could not download winning configuration.");
+          setConfigBackupStatus(msg, "err");
+          showToast(msg, "err");
+          return;
+        }
+        const text = await r.text();
+        const filename = "kalshi-config-ganadora-btc-eth-24x7.json";
+        triggerJsonBlobDownload(text, filename);
+        const okMsg = tr(
+          `Archivo descargado: ${filename}. Puedes restaurarlo aquí cuando quieras.`,
+          `File downloaded: ${filename}. You can restore it here anytime.`
+        );
+        setConfigBackupStatus(okMsg, "ok");
+        showToast(okMsg, "ok");
+      } catch {
+        const msg = tr("Error de red descargando configuración ganadora.", "Network error downloading winning configuration.");
+        setConfigBackupStatus(msg, "err");
+        showToast(msg, "err");
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function applyWinningConfigNow() {
+      const btn = document.getElementById("btnApplyWinningConfig");
+      if (btn) btn.disabled = true;
+      try {
+        const rPreset = await fetch("/api/config/winning-preset?download=0", {
+          method: "GET",
+          headers: { "X-Requested-With": "XMLHttpRequest" },
+        });
+        const payload = await rPreset.json();
+        if (!rPreset.ok || !payload || typeof payload !== "object") {
+          const msg = payload?.error || tr("No se pudo cargar la configuración ganadora.", "Could not load winning configuration.");
+          setConfigBackupStatus(msg, "err");
+          showToast(msg, "err");
+          return;
+        }
+        const rImport = await fetch("/api/config/import", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Requested-With": "XMLHttpRequest",
+          },
+          body: JSON.stringify({ payload, restore_custom_presets: true }),
+        });
+        const j = await rImport.json();
+        if (!rImport.ok || !j.ok) {
+          const msg = j.error || tr("No se pudo aplicar la configuración ganadora.", "Could not apply winning configuration.");
+          setConfigBackupStatus(msg, "err");
+          showToast(msg, "err");
+          return;
+        }
+        cancelConfigImportPreview();
+        applyImportedConfigResponseToUi(j);
+        const okMsg = tr(
+          `Configuración Ganadora BTC/ETH 24/7 activada (${j.restored_fields_count} parámetros aplicados · TP +18¢ / SL -14¢ · Candado -$12).`,
+          `Winning BTC/ETH 24/7 Configuration applied (${j.restored_fields_count} parameters applied · TP +18¢ / SL -14¢ · -$12 lock).`
+        );
+        setConfigBackupStatus(okMsg, "ok");
+        showToast(okMsg, "ok");
+      } catch {
+        const msg = tr("Error de red aplicando configuración ganadora.", "Network error applying winning configuration.");
+        setConfigBackupStatus(msg, "err");
+        showToast(msg, "err");
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    function triggerConfigImportFilePicker() {
+      const input = document.getElementById("cfgImportFileInput");
+      if (!input) return;
+      input.value = "";
+      input.click();
+    }
+
+    function cancelConfigImportPreview() {
+      PENDING_CONFIG_IMPORT = null;
+      const box = document.getElementById("cfgImportPreviewBox");
+      if (box) box.classList.add("hidden");
+      const input = document.getElementById("cfgImportFileInput");
+      if (input) input.value = "";
+    }
+
+    function handleConfigImportFileSelected(inputEl) {
+      const file = inputEl?.files?.[0];
+      if (!file) return;
+      if (file.size > 120000) {
+        const msg = tr("El archivo JSON supera el límite permitido de 120 KB.", "JSON file exceeds the 120 KB limit.");
+        setConfigBackupStatus(msg, "err");
+        showToast(msg, "err");
+        cancelConfigImportPreview();
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const rawText = String(reader.result || "");
+          const parsed = JSON.parse(rawText);
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            throw new Error(tr("El archivo debe contener un objeto JSON válido.", "File must contain a valid JSON object."));
+          }
+          const cfgObj = parsed.config && typeof parsed.config === "object" && !Array.isArray(parsed.config)
+            ? parsed.config
+            : parsed;
+          const seriesList = Array.isArray(cfgObj.enabled_series) && cfgObj.enabled_series.length
+            ? cfgObj.enabled_series.join(", ")
+            : (cfgObj.series_ticker || "--");
+          const presetsCount = Array.isArray(parsed.custom_presets) ? parsed.custom_presets.length : 0;
+
+          PENDING_CONFIG_IMPORT = { filename: file.name, payload: parsed };
+
+          const nameEl = document.getElementById("cfgImportFileName");
+          const labelEl = document.getElementById("cfgImportSourceLabel");
+          const metricsEl = document.getElementById("cfgImportMetrics");
+          const notesEl = document.getElementById("cfgImportNotes");
+          const box = document.getElementById("cfgImportPreviewBox");
+
+          if (nameEl) nameEl.textContent = String(file.name);
+          if (labelEl) labelEl.textContent = parsed.label ? String(parsed.label) : (parsed.schema ? String(parsed.schema) : "JSON");
+          if (metricsEl) {
+            metricsEl.textContent =
+              `${tr("Estrategia", "Strategy")}: ${cfgObj.strategy_mode ?? "--"} · ` +
+              `${tr("Mercados", "Markets")}: ${seriesList} · ` +
+              `TP/SL: +${cfgObj.tp_cents ?? "--"}¢ / -${cfgObj.sl_cents ?? "--"}¢ · ` +
+              `Edge: ${cfgObj.min_edge_cents ?? "--"}¢ · ` +
+              `${tr("Pérdida máx/día", "Max daily loss")}: $${cfgObj.max_daily_loss_usd ?? "--"}` +
+              (presetsCount > 0 ? ` · +${presetsCount} ${tr("perfiles", "presets")}` : "");
+          }
+          if (notesEl) notesEl.textContent = parsed.notes ? String(parsed.notes) : "";
+          if (box) box.classList.remove("hidden");
+          setConfigBackupStatus("", "info");
+        } catch (err) {
+          const msg = tr("Archivo JSON inválido: ", "Invalid JSON file: ") + (err?.message || "");
+          setConfigBackupStatus(msg, "err");
+          showToast(msg, "err");
+          cancelConfigImportPreview();
+        }
+      };
+      reader.onerror = () => {
+        const msg = tr("No se pudo leer el archivo seleccionado.", "Could not read selected file.");
+        setConfigBackupStatus(msg, "err");
+        showToast(msg, "err");
+        cancelConfigImportPreview();
+      };
+      reader.readAsText(file, "utf-8");
+    }
+
+    async function confirmImportConfigBackup() {
+      if (!PENDING_CONFIG_IMPORT || !PENDING_CONFIG_IMPORT.payload) return;
+      const btn = document.getElementById("btnConfirmConfigImport");
+      const restorePresets = document.getElementById("cfgImportIncludePresets")?.checked !== false;
+      if (btn) btn.disabled = true;
+      try {
+        const r = await fetch("/api/config/import", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Requested-With": "XMLHttpRequest",
+          },
+          body: JSON.stringify({
+            payload: PENDING_CONFIG_IMPORT.payload,
+            restore_custom_presets: restorePresets,
+          }),
+        });
+        const j = await r.json();
+        if (!r.ok || !j.ok) {
+          const msg = j.error || tr("Error restaurando configuración desde archivo.", "Error restoring configuration from file.");
+          setConfigBackupStatus(msg, "err");
+          showToast(msg, "err");
+          return;
+        }
+        const fileName = PENDING_CONFIG_IMPORT.filename;
+        cancelConfigImportPreview();
+        applyImportedConfigResponseToUi(j);
+        const okMsg = tr(
+          `Configuración restaurada desde "${fileName}" (${j.restored_fields_count} parámetros${j.restored_presets_count ? `, ${j.restored_presets_count} perfiles` : ""}). Claves API y modo intactos.`,
+          `Configuration restored from "${fileName}" (${j.restored_fields_count} parameters${j.restored_presets_count ? `, ${j.restored_presets_count} presets` : ""}). API keys & mode untouched.`
+        );
+        setConfigBackupStatus(okMsg, "ok");
+        showToast(okMsg, "ok");
+      } catch {
+        const msg = tr("Error de red restaurando configuración.", "Network error restoring configuration.");
+        setConfigBackupStatus(msg, "err");
+        showToast(msg, "err");
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
     // ================= BACKTEST =================
 
     async function runBacktestNow(scrollFromTop = false) {

@@ -68,6 +68,11 @@ import {
 } from "./src/database.js";
 import { buildKalshiReferenceSnapshot } from "./src/kalshiSignalRef.js";
 import {
+  buildExportableConfigPayload,
+  buildWinningConfigBackupPayload,
+  parseImportedConfigPayload,
+} from "./src/configBackup.js";
+import {
   blendLocalMlIntoConsensus,
   extractMlFeatureVector,
   predictLocalMlProbYes,
@@ -2909,6 +2914,115 @@ app.delete("/api/custom-presets/:id", (req, res) => {
   deleteCustomPreset(preset.id, user.id);
   recordAudit(user.id, user.email, "CUSTOM_PRESET_DELETE", preset.name, `ID #${preset.id}`, clientIp(req));
   res.json({ ok: true, presets: listCustomPresets(user.id) });
+});
+
+app.get("/api/config/export", (req, res) => {
+  const user = getCurrentUser(req);
+  const cfg = getConfig(user.id);
+  const customPresets = listCustomPresets(user.id);
+  const includePresets = String(req.query.include_presets ?? "1") !== "0";
+  const payload = buildExportableConfigPayload(
+    cfg,
+    includePresets ? customPresets : [],
+    {
+      label: `Respaldo ${cfg.series_ticker || "KXBTC15M"} · ${cfg.strategy_mode || "custom"}`,
+    }
+  );
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  const filename = `kalshi-config-backup-${dateStamp}.json`;
+  recordAudit(
+    user.id,
+    user.email,
+    "CONFIG_EXPORT",
+    filename,
+    `${cfg.strategy_mode} · ${cfg.series_ticker} · presets=${payload.custom_presets.length}`,
+    clientIp(req)
+  );
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store");
+  if (String(req.query.download ?? "1") !== "0") {
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+  }
+  res.send(JSON.stringify(payload, null, 2));
+});
+
+app.get("/api/config/winning-preset", (req, res) => {
+  const user = getCurrentUser(req);
+  const payload = buildWinningConfigBackupPayload();
+  const filename = "kalshi-config-ganadora-btc-eth-24x7.json";
+  recordAudit(
+    user.id,
+    user.email,
+    "CONFIG_WINNING_DOWNLOAD",
+    filename,
+    "Ganadora BTC/ETH 24/7 (Calibrada LIVE)",
+    clientIp(req)
+  );
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store");
+  if (String(req.query.download ?? "1") !== "0") {
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+  }
+  res.send(JSON.stringify(payload, null, 2));
+});
+
+app.post("/api/config/import", (req, res) => {
+  const user = getCurrentUser(req);
+  const currentCfg = getConfig(user.id);
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  const rawPayload = body.payload !== undefined ? body.payload : body;
+  const restoreCustomPresets = body.restore_custom_presets !== false;
+
+  const parsed = parseImportedConfigPayload(rawPayload, currentCfg, {
+    isAdmin: user.role === "admin",
+    restoreCustomPresets,
+  });
+  if (!parsed.ok) {
+    const errMsg = "error" in parsed ? parsed.error : "Archivo de configuración inválido.";
+    const statusCode = errMsg.includes("bloqueada por el Admin global") ? 403 : 400;
+    res.status(statusCode).json({ ok: false, error: errMsg });
+    return;
+  }
+
+  saveConfig(parsed.configPatch, user.id);
+
+  let restoredPresetsCount = 0;
+  for (const preset of parsed.customPresets) {
+    saveCustomPreset(user.id, preset.name, preset.description, preset.settings);
+    restoredPresetsCount += 1;
+  }
+
+  COPILOT_CACHE.delete(user.id);
+  const b = botManager.getBot(user.id);
+  b.lastAnalysis = null;
+  const updated = getConfig(user.id);
+  b.reconcileDailyLimits(updated);
+
+  const labelSuffix = parsed.sourceLabel ? ` ("${parsed.sourceLabel}")` : "";
+  logEvent(
+    "INFO",
+    `Configuración restaurada desde archivo JSON${labelSuffix}: ${updated.strategy_mode} · ${updated.prob_model} · ${(updated.enabled_series || [updated.series_ticker]).join(",")} · TP +${updated.tp_cents}¢ / SL -${updated.sl_cents}¢ (${parsed.restoredFieldsCount} parámetros, ${restoredPresetsCount} perfiles guardados; claves API y modo ${updated.mode.toUpperCase()} intactos).`,
+    user.id
+  );
+  recordAudit(
+    user.id,
+    user.email,
+    "CONFIG_IMPORT",
+    parsed.sourceLabel || "json_file",
+    `${updated.strategy_mode} · fields=${parsed.restoredFieldsCount} · presets=${restoredPresetsCount}`,
+    clientIp(req)
+  );
+
+  res.json({
+    ok: true,
+    restored_fields_count: parsed.restoredFieldsCount,
+    restored_presets_count: restoredPresetsCount,
+    source_label: parsed.sourceLabel,
+    active_preset_key: detectActivePresetKey(updated),
+    active_capital_tier: detectActiveCapitalTier(updated),
+    presets: listCustomPresets(user.id),
+    config: sanitizeConfigForClient(updated),
+  });
 });
 
 app.post("/api/presets/apply", (req, res) => {

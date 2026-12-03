@@ -1476,6 +1476,77 @@
             </div>
           </details>
 
+          <section id="configBackupPanel" class="panel overflow-hidden border border-sky-500/20">
+            <div class="px-4 py-3 bg-[#0A101E] border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 class="text-sm font-bold text-white" data-es="Respaldo y Restauración de Configuración (.json)" data-en="Configuration Backup & Restore (.json)">Respaldo y Restauración de Configuración (.json)</h3>
+                <p class="text-[11px] text-slate-400" data-es="Exporta o restaura tu configuración completa en formato JSON. Tus claves API, llaves PEM, tokens de alertas y modo DEMO/LIVE nunca se exportan ni se sobrescriben." data-en="Export or restore your full configuration in JSON format. Your API keys, PEM keys, alert tokens, and DEMO/LIVE mode are never exported or overwritten.">Exporta o restaura tu configuración completa en formato JSON. Tus claves API, llaves PEM, tokens de alertas y modo DEMO/LIVE nunca se exportan ni se sobrescriben.</p>
+              </div>
+              <span class="font-mono text-[10px] text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 px-2 py-0.5 rounded" data-es="SIN CLAVES API · 100% PORTABLE" data-en="NO API KEYS · 100% PORTABLE">SIN CLAVES API · 100% PORTABLE</span>
+            </div>
+            <div class="p-4 grid grid-cols-1 lg:grid-cols-3 gap-3">
+              <div class="rounded-lg bg-[#090D16] border border-white/[0.08] p-3.5 flex flex-col justify-between gap-3">
+                <div class="space-y-1.5">
+                  <div class="text-xs font-bold text-white" data-es="1. Exportar Configuración Actual" data-en="1. Export Active Configuration">1. Exportar Configuración Actual</div>
+                  <p class="text-[11px] text-slate-400" data-es="Descarga un respaldo .json con estrategia, modelo, Edge, TP/SL, tamaño USD, límites diarios y filtros activos." data-en="Download a .json backup with strategy, model, Edge, TP/SL, USD sizing, daily limits, and active filters.">Descarga un respaldo .json con estrategia, modelo, Edge, TP/SL, tamaño USD, límites diarios y filtros activos.</p>
+                  <label class="flex items-center gap-2 pt-1 text-[11px] text-slate-300 cursor-pointer select-none">
+                    <input type="checkbox" id="cfgExportIncludePresets" checked class="accent-sky-400 cursor-pointer" />
+                    <span data-es="Incluir mis perfiles personalizados" data-en="Include my saved custom presets">Incluir mis perfiles personalizados</span>
+                  </label>
+                </div>
+                <button type="button" id="btnExportConfigJson" onclick="exportConfigBackupFile()" class="w-full py-2 px-3 rounded-md bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-bold text-xs cursor-pointer" data-es="Exportar a archivo (.json)" data-en="Export to file (.json)">Exportar a archivo (.json)</button>
+              </div>
+
+              <div class="rounded-lg bg-[#090D16] border border-white/[0.08] p-3.5 flex flex-col justify-between gap-3">
+                <div class="space-y-1.5">
+                  <div class="text-xs font-bold text-white" data-es="2. Restaurar desde Archivo" data-en="2. Restore from File">2. Restaurar desde Archivo</div>
+                  <p class="text-[11px] text-slate-400" data-es="Carga cualquier respaldo .json para previsualizar sus parámetros y restaurarlos con validación automática." data-en="Load any .json backup to preview its parameters and restore them with strict validation.">Carga cualquier respaldo .json para previsualizar sus parámetros y restaurarlos con validación automática.</p>
+                  <label class="flex items-center gap-2 pt-1 text-[11px] text-slate-300 cursor-pointer select-none">
+                    <input type="checkbox" id="cfgImportIncludePresets" checked class="accent-emerald-400 cursor-pointer" />
+                    <span data-es="Restaurar perfiles guardados del archivo" data-en="Restore saved presets from file">Restaurar perfiles guardados del archivo</span>
+                  </label>
+                  <input type="file" id="cfgImportFileInput" accept=".json,application/json" onchange="handleConfigImportFileSelected(this)" class="hidden" />
+                </div>
+                <button type="button" id="btnSelectConfigJson" onclick="triggerConfigImportFilePicker()" class="w-full py-2 px-3 rounded-md bg-white/[0.06] hover:bg-white/[0.11] border border-white/15 text-slate-100 font-bold text-xs cursor-pointer" data-es="Seleccionar archivo (.json)" data-en="Select file (.json)">Seleccionar archivo (.json)</button>
+              </div>
+
+              <div class="rounded-lg bg-[#090D16] border border-emerald-500/30 p-3.5 flex flex-col justify-between gap-3">
+                <div class="space-y-1.5">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-xs font-bold text-emerald-300" data-es="3. Config Ganadora BTC/ETH 24/7" data-en="3. Winning BTC/ETH 24/7 Config">3. Config Ganadora BTC/ETH 24/7</span>
+                    <span class="font-mono text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-200">LIVE</span>
+                  </div>
+                  <p class="text-[11px] text-slate-300" data-es="Calibrada con logs reales: solo BTC y ETH (alta liquidez), TP +18¢ / SL -14¢, IA ≥74%, Edge ≥8¢, Smart Maker, 1 trade/ronda, sin Scale-Out ni Streak, candado -$12." data-en="Calibrated from real logs: BTC & ETH only (liquid books), TP +18¢ / SL -14¢, AI ≥74%, Edge ≥8¢, Smart Maker, 1 trade/round, Scale-Out & Streak OFF, -$12 lock.">Calibrada con logs reales: solo BTC y ETH (alta liquidez), TP +18¢ / SL -14¢, IA ≥74%, Edge ≥8¢, Smart Maker, 1 trade/ronda, sin Scale-Out ni Streak, candado -$12.</p>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                  <button type="button" id="btnDownloadWinningConfig" onclick="downloadWinningConfigFile()" class="py-2 px-2.5 rounded-md bg-white/[0.06] hover:bg-white/[0.11] border border-white/15 text-slate-200 font-semibold text-xs cursor-pointer" data-es="Descargar .json" data-en="Download .json">Descargar .json</button>
+                  <button type="button" id="btnApplyWinningConfig" onclick="applyWinningConfigNow()" class="py-2 px-2.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs cursor-pointer" data-es="Aplicar Ahora" data-en="Apply Now">Aplicar Ahora</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="cfgImportPreviewBox" class="hidden mx-4 mb-4 rounded-lg border border-amber-400/35 bg-amber-500/[0.06] p-3.5 space-y-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="text-xs font-bold text-amber-200">
+                  <span data-es="Archivo listo para restaurar:" data-en="File ready to restore:">Archivo listo para restaurar:</span>
+                  <span id="cfgImportFileName" class="font-mono text-white ml-1"></span>
+                </div>
+                <span id="cfgImportSourceLabel" class="font-mono text-[10px] text-amber-300"></span>
+              </div>
+              <div id="cfgImportMetrics" class="font-mono text-[11px] text-slate-200"></div>
+              <div id="cfgImportNotes" class="text-[11px] text-slate-400"></div>
+              <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/[0.08]">
+                <span class="text-[11px] text-emerald-300" data-es="Tus claves API y tu modo actual (DEMO/LIVE) se mantendrán intactos." data-en="Your API keys and current mode (DEMO/LIVE) will remain untouched.">Tus claves API y tu modo actual (DEMO/LIVE) se mantendrán intactos.</span>
+                <div class="flex items-center gap-2">
+                  <button type="button" onclick="cancelConfigImportPreview()" class="px-3 py-1.5 rounded-md bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-xs text-slate-300 font-semibold cursor-pointer" data-es="Cancelar" data-en="Cancel">Cancelar</button>
+                  <button type="button" id="btnConfirmConfigImport" onclick="confirmImportConfigBackup()" class="px-3.5 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#04140c] text-xs font-bold cursor-pointer" data-es="Confirmar y Restaurar" data-en="Confirm & Restore">Confirmar y Restaurar</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="cfgBackupStatus" class="hidden mx-4 mb-4 rounded-md px-3 py-2 text-xs font-mono"></div>
+          </section>
+
           <details id="backtestDrawer" class="panel overflow-hidden group">
             <summary class="px-4 py-3 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02]">
               <div class="flex items-center gap-2">
