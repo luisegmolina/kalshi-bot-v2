@@ -289,18 +289,48 @@ test("Rebalanced Ensemble prioritizes calibrated mean_reversion_ou over overconf
     res.parkinson_drift > 0.15,
     `Expected tempered parkinson_drift > 0.15, got ${res.parkinson_drift}`
   );
-  // Ensemble matches the empirical Brier-calibrated weights (12% GBM, 15% Parkinson, 33% Student-t, 40% OU)
+  // Ensemble matches the recalibrated TREND_MOMENTUM weights (16% GBM, 18% Parkinson, 38% Student-t, 28% OU)
   const expectedCalibrated =
-    0.12 * res.gbm_classic + 0.15 * res.parkinson_drift + 0.33 * res.student_t_jumps + 0.40 * res.mean_reversion_ou;
+    0.16 * res.gbm_classic + 0.18 * res.parkinson_drift + 0.38 * res.student_t_jumps + 0.28 * res.mean_reversion_ou;
   assert.ok(
     Math.abs(res.ensemble - expectedCalibrated) < 0.01,
     `Expected ensemble (${res.ensemble}) to match calibrated weights (${expectedCalibrated.toFixed(4)})`
   );
-  // Strictly avoids legacy 40%-Parkinson bearish overconfidence (<0.32)
+  // Still avoids legacy 40%-Parkinson bearish overconfidence (<0.32)
   assert.ok(
-    res.ensemble > 0.40,
-    `Expected calibrated ensemble > 0.40 when OU disagrees with short-term drop, got ${res.ensemble}`
+    res.ensemble > 0.35,
+    `Expected calibrated ensemble > 0.35 when OU disagrees with short-term drop, got ${res.ensemble}`
   );
 });
+
+test("Recalibrated liquid crypto shrinkage preserves genuine +5c..+12c trend edges against tight 2c orderbooks", () => {
+  const bullishCandles = makeCandles(65000, 12, 30, 18);
+  const res = computeAllProbModels({
+    price: 65120,
+    targetPrice: 65000,
+    candles: bullishCandles,
+    minutesLeft: 8.0,
+    yesIsAbove: true,
+    ema5: 65100,
+    ema15: 65040,
+    vwap: 65030,
+    rsi: 64,
+    atrPct: 0.08,
+    bbPos: 74,
+    chg3mPct: 0.16,
+    chg15mPct: 0.25,
+    yesBid: 56,
+    yesAsk: 58,
+    noBid: 42,
+    noAsk: 44,
+    activeModel: "ensemble",
+  });
+  const edgeYesCents = res.ensemble * 100 - 58;
+  assert.ok(
+    edgeYesCents >= 5.0 && res.ensemble < 0.85,
+    `Expected liquid 2c book to preserve >= +5c edge without saturating, got ensemble=${res.ensemble.toFixed(4)} (edge=${edgeYesCents.toFixed(1)}c)`
+  );
+});
+
 
 

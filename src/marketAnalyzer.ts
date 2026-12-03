@@ -2077,9 +2077,9 @@ export async function analyzeMarket(params: {
         }
       }
     } else if (mLeft > 9.5) {
-      // Fase 1 · Apertura Confirmada (9.5m..12.5m): exige alineación estricta (EMA5/EMA15 + VWAP + Macro 60m confirmado +
-      // favorito del libro >=50c + libro bid/ask válido) para bloquear trampas de apertura y Macro INDECISO (#1775-#1802).
-      const openMomMin = 0.03 * Math.max(0.25, atrScale);
+      // Fase 1 · Apertura Confirmada (9.5m..12.5m): exige alineación limpia (EMA5/EMA15 + VWAP + Strike + no contra-Macro 60m +
+      // libro bid/ask válido dentro de 44¢–66¢) para evitar la pinza muerta con el escudo anti-strike.
+      const openMomMin = 0.025 * Math.max(0.25, atrScale);
       const aboveTgtA = target_price ? price > target_price : null;
       const yesWinA = yes_is_above !== null && aboveTgtA !== null ? (yes_is_above ? aboveTgtA : !aboveTgtA) : null;
       const validYesBookA = yes_bid !== null && yes_ask !== null && yes_ask >= yes_bid && spreadYes <= maxSpread;
@@ -2089,10 +2089,10 @@ export async function analyzeMarket(params: {
         ema5 > ema15 &&
         price > vwap &&
         yes_ask !== null &&
-        yes_ask >= 50 &&
+        yes_ask >= 44 &&
         yes_ask <= FASE1_MAX_ENTRY_PRICE_CENTS &&
         chg3m >= openMomMin &&
-        ctx60m.bias === "yes" &&
+        ctx60m.bias !== "no" &&
         edgeYes >= minEdge &&
         validYesBookA;
       const openNo =
@@ -2100,10 +2100,10 @@ export async function analyzeMarket(params: {
         ema5 < ema15 &&
         price < vwap &&
         no_ask !== null &&
-        no_ask >= 50 &&
+        no_ask >= 44 &&
         no_ask <= FASE1_MAX_ENTRY_PRICE_CENTS &&
         chg3m <= -openMomMin &&
-        ctx60m.bias === "no" &&
+        ctx60m.bias !== "yes" &&
         edgeNo >= minEdge &&
         validNoBookA;
 
@@ -2120,11 +2120,11 @@ export async function analyzeMarket(params: {
         confluenceScore = 4;
         reason = `AUTÓMATA 15M [FASE 1 · APERTURA DOWN ${mLeft.toFixed(1)}m] -> NO | +EV +${edgeNo.toFixed(1)}¢, 3m ${chg3m.toFixed(2)}%, Macro ${ctx60m.label}`;
       } else {
-        reason = `Autómata 15m [Fase 1 · Apertura ${mLeft.toFixed(1)}m]: esperando tendencia confirmada (EMA+VWAP+Macro 60m+Ask 50–${FASE1_MAX_ENTRY_PRICE_CENTS}¢, YES ${edgeYes >= 0 ? "+" : ""}${edgeYes.toFixed(1)}¢ / NO ${edgeNo >= 0 ? "+" : ""}${edgeNo.toFixed(1)}¢).`;
+        reason = `Autómata 15m [Fase 1 · Apertura ${mLeft.toFixed(1)}m]: esperando tendencia confirmada (EMA+VWAP+Ask 44–${FASE1_MAX_ENTRY_PRICE_CENTS}¢, YES ${edgeYes >= 0 ? "+" : ""}${edgeYes.toFixed(1)}¢ / NO ${edgeNo >= 0 ? "+" : ""}${edgeNo.toFixed(1)}¢).`;
       }
     } else {
-      // Fase 2 · Desarrollo (4.0m..9.5m): continuación tendencial alineada (EMA+VWAP+Strike+favorito libro) o reversión extrema
-      const midMomMin = 0.03 * Math.max(0.25, atrScale);
+      // Fase 2 · Desarrollo (3.8m..9.5m): continuación tendencial alineada (EMA+VWAP+Strike+Ask >=42¢) o reversión extrema
+      const midMomMin = 0.025 * Math.max(0.25, atrScale);
       const aboveTgt2 = target_price ? price > target_price : null;
       const yesWin2 = yes_is_above !== null && aboveTgt2 !== null ? (yes_is_above ? aboveTgt2 : !aboveTgt2) : null;
       const validYesBook2 = yes_bid !== null && yes_ask !== null && yes_ask >= yes_bid && spreadYes <= maxSpread;
@@ -2136,7 +2136,7 @@ export async function analyzeMarket(params: {
         ema5 > ema15 &&
         price > vwap &&
         yes_ask !== null &&
-        yes_ask >= 50 &&
+        yes_ask >= 42 &&
         chg3m >= midMomMin &&
         ctx60m.bias !== "no" &&
         edgeYes >= minEdge &&
@@ -2146,7 +2146,7 @@ export async function analyzeMarket(params: {
         ema5 < ema15 &&
         price < vwap &&
         no_ask !== null &&
-        no_ask >= 50 &&
+        no_ask >= 42 &&
         chg3m <= -midMomMin &&
         ctx60m.bias !== "yes" &&
         edgeNo >= minEdge &&
@@ -3294,11 +3294,12 @@ export function evaluateSpotVsBookBasisGuard(
 
 /**
  * Fase 1 (>9.0m left) Entry Price Cap:
- * Prevents buying expensive 65¢–75¢ contracts early in the 15-minute round where routine
- * 2–3 minute pullbacks trigger Stop Loss before the contract resolves at 100¢.
+ * Prevents buying expensive 67¢–75¢ contracts early in the 15-minute round where routine
+ * 2–3 minute pullbacks trigger Stop Loss before the contract resolves at 100¢, while allowing
+ * clean 44¢–66¢ breakouts past the Strike cushion.
  */
 export const FASE1_MIN_MINUTES_LEFT = 9.0;
-export const FASE1_MAX_ENTRY_PRICE_CENTS = 62;
+export const FASE1_MAX_ENTRY_PRICE_CENTS = 66;
 
 export function evaluateFase1EntryPriceCap(params: {
   minutesLeft: number;

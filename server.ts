@@ -3734,6 +3734,7 @@ app.get("/api/live", async (req, res) => {
     enabled_series: normalizeEnabledSeries(cfg.enabled_series, cfg.series_ticker),
     max_total_open_positions: Math.trunc(Number(cfg.max_total_open_positions ?? 6)),
     multi_scan: b.getLiveMultiScan(),
+    bottleneck_telemetry: b.getBottleneckTelemetry(),
     totp_enabled: getUserTotpState(uid).enabled,
     series_ticker: cfg.series_ticker,
     mode: cfg.mode,

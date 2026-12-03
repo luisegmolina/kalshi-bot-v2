@@ -597,7 +597,9 @@ export function shouldUseScaleOut50(params: {
 
 /**
  * Throttles repetitive clock-drift logs once offset is stably compensated:
- * - Fires WARN immediately on first detection (>3s), on a >1.5s drift shift (after 5m), or if drift >10s.
+ * - Fires WARN immediately on first detection (>3s).
+ * - Fires WARN on severe drift (>10s, every 5m) or on a material shift (>4.0s, at most every 15m)
+ *   so routine ±2–3s NTP/API jitter never spams WARN every 5 minutes.
  * - Downgrades stable compensated reminders to INFO at most once per 60 minutes.
  */
 export function shouldLogClockDriftWarning(params: {
@@ -616,13 +618,160 @@ export function shouldLogClockDriftWarning(params: {
   if (params.lastWarnMs <= 0) {
     return { shouldLog: true, level: "WARN" };
   }
-  if ((absDrift > 10_000 || shiftMs > 1_500) && elapsed >= 5 * 60_000) {
+  if (absDrift > 10_000 && elapsed >= 5 * 60_000) {
+    return { shouldLog: true, level: "WARN" };
+  }
+  if (shiftMs > 4_000 && elapsed >= 15 * 60_000) {
     return { shouldLog: true, level: "WARN" };
   }
   if (elapsed >= 60 * 60_000) {
     return { shouldLog: true, level: "INFO" };
   }
   return { shouldLog: false, level: "INFO" };
+}
+
+export type BottleneckReasonCode =
+  | "paper_only_live"
+  | "low_edge"
+  | "strike_chop"
+  | "price_band"
+  | "spread_or_book"
+  | "time_window"
+  | "ai_veto"
+  | "trend_or_confluence"
+  | "risk_or_cooldown"
+  | "other";
+
+export interface BottleneckReasonStat {
+  code: BottleneckReasonCode;
+  label_es: string;
+  count: number;
+  pct: number;
+}
+
+export interface BottleneckTelemetrySnapshot {
+  window_minutes: number;
+  scans: number;
+  entries: number;
+  total_rejections: number;
+  top_reasons: BottleneckReasonStat[];
+  summary_es: string;
+  updated_at: string;
+}
+
+const BOTTLENECK_LABELS_ES: Record<BottleneckReasonCode, string> = {
+  paper_only_live: "Serie solo Paper/Descartada en LIVE",
+  low_edge: "Edge insuficiente (< mínimo)",
+  strike_chop: "Chop / Strike muy pegado",
+  price_band: "Precio Ask fuera de rango",
+  spread_or_book: "Spread alto o libro vacío",
+  time_window: "Ventana de tiempo / Gamma lock",
+  ai_veto: "Veto / Confianza IA Gemini",
+  trend_or_confluence: "Tendencia / Macro / Confluencia",
+  risk_or_cooldown: "Riesgo / Cooldown / Horario",
+  other: "Otros filtros",
+};
+
+/**
+ * Classifies free-form Spanish/English rejection messages into stable bottleneck buckets
+ * so operators can immediately diagnose why a 15m window had 0 executions.
+ */
+export function classifyBottleneckReason(reason: string): BottleneckReasonCode {
+  const r = String(reason || "").toLowerCase();
+  if (!r) return "other";
+  if (r.includes("paper") || r.includes("descartada") || r.includes("paper_only")) {
+    return "paper_only_live";
+  }
+  if (
+    r.includes("gemini") ||
+    r.includes("confianza ia") ||
+    r.includes("ai_") ||
+    r.includes("veto ia") ||
+    r.includes("ia ") ||
+    r.includes("ai_revalidation")
+  ) {
+    return "ai_veto";
+  }
+  if (
+    r.includes("chop") ||
+    r.includes("lateral") ||
+    r.includes("strike") ||
+    r.includes("cruces") ||
+    r.includes("target") ||
+    r.includes("atr") ||
+    r.includes("ruido")
+  ) {
+    return "strike_chop";
+  }
+  if (
+    r.includes("spread") ||
+    r.includes("orderbook") ||
+    r.includes("profundidad") ||
+    r.includes("liquidez") ||
+    r.includes("cotización") ||
+    r.includes("sin ask")
+  ) {
+    return "spread_or_book";
+  }
+  if (
+    r.includes("precio") ||
+    r.includes("ask ") ||
+    r.includes("rango") ||
+    r.includes("caro") ||
+    r.includes("#2017") ||
+    r.includes("price_band") ||
+    r.includes("min_price") ||
+    r.includes("max_price")
+  ) {
+    return "price_band";
+  }
+  if (
+    r.includes("gamma") ||
+    r.includes("ventana") ||
+    r.includes("minutos") ||
+    r.includes("min rest") ||
+    r.includes("cierre") ||
+    r.includes("temprano") ||
+    r.includes("tarde") ||
+    r.includes("time_window")
+  ) {
+    return "time_window";
+  }
+  if (
+    r.includes("edge") ||
+    r.includes("+ev") ||
+    r.includes("ev ") ||
+    r.includes("low_edge")
+  ) {
+    return "low_edge";
+  }
+  if (
+    r.includes("confluencia") ||
+    r.includes("macro") ||
+    r.includes("tendencia") ||
+    r.includes("momentum") ||
+    r.includes("dirección") ||
+    r.includes("rsi")
+  ) {
+    return "trend_or_confluence";
+  }
+  if (
+    r.includes("cooldown") ||
+    r.includes("pausa") ||
+    r.includes("sl") ||
+    r.includes("límite") ||
+    r.includes("limite") ||
+    r.includes("diario") ||
+    r.includes("balance") ||
+    r.includes("horario") ||
+    r.includes("overnight") ||
+    r.includes("correl") ||
+    r.includes("posiciones") ||
+    r.includes("risk")
+  ) {
+    return "risk_or_cooldown";
+  }
+  return "other";
 }
 
 /**
@@ -1374,6 +1523,8 @@ export interface MultiScanItem {
   sl_paused?: boolean;
   sl_pause_remaining_s?: number;
   sl_streak?: number;
+  live_paper_blocked?: boolean;
+  block_reason?: string;
 }
 
 export interface TickerQuoteSnapshot {
@@ -1421,6 +1572,12 @@ export class TradingBot {
   lastEndgameRadar: EndgameRadarItem[] = [];
   private lastEndgameRadarSweepMs = 0;
   private endgameRadarInFlight: Promise<EndgameRadarItem[]> | null = null;
+  private bottleneckWindowStartMs = Date.now();
+  private bottleneckScanTicks = 0;
+  private bottleneckEntriesInWindow = 0;
+  private bottleneckCounts = new Map<BottleneckReasonCode, number>();
+  private lastBottleneckSummaryLogMs = 0;
+  private lastBottleneckSummaryEs = "";
   wsConnected = false;
   lastMarketInfo = "Esperando inicio del bot...";
   lastAnalysis: any = null;
@@ -2483,12 +2640,86 @@ export class TradingBot {
       const paused = remS > 0;
       return {
         ...item,
-        decision: paused ? "wait" : item.decision,
+        decision: paused || item.live_paper_blocked ? "wait" : item.decision,
         sl_paused: paused,
         sl_pause_remaining_s: remS,
         sl_streak: this.getSeriesSlStreak(item.series),
       };
     });
+  }
+
+  resetBottleneckWindow(nowMs = Date.now()): void {
+    this.bottleneckWindowStartMs = nowMs;
+    this.bottleneckScanTicks = 0;
+    this.bottleneckEntriesInWindow = 0;
+    this.bottleneckCounts.clear();
+  }
+
+  recordBottleneckReason(code: BottleneckReasonCode, weight = 1): void {
+    const prev = this.bottleneckCounts.get(code) || 0;
+    this.bottleneckCounts.set(code, prev + Math.max(1, Math.trunc(weight)));
+  }
+
+  getBottleneckTelemetry(nowMs = Date.now()): BottleneckTelemetrySnapshot {
+    const elapsedMin = Math.max(0, (nowMs - this.bottleneckWindowStartMs) / 60_000);
+    let total = 0;
+    for (const c of this.bottleneckCounts.values()) total += c;
+    const topReasons: BottleneckReasonStat[] = Array.from(this.bottleneckCounts.entries())
+      .filter(([, count]) => count > 0)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([code, count]) => ({
+        code,
+        label_es: BOTTLENECK_LABELS_ES[code] || code,
+        count,
+        pct: total > 0 ? Math.round((count / total) * 100) : 0,
+      }));
+    const topSummary = topReasons
+      .slice(0, 3)
+      .map((r) => `${r.label_es} (${r.pct}%)`)
+      .join(" · ");
+    const summaryEs =
+      this.bottleneckEntriesInWindow > 0
+        ? `${this.bottleneckEntriesInWindow} entrada(s) en últimos ${elapsedMin.toFixed(1)}m${topSummary ? ` | Filtros: ${topSummary}` : ""}`
+        : topSummary
+        ? `0 entradas en ${elapsedMin.toFixed(1)}m (${this.bottleneckScanTicks} scans) — Top frenos: ${topSummary}`
+        : this.lastBottleneckSummaryEs || `Esperando ciclos de escaneo (${elapsedMin.toFixed(1)}m)`;
+    return {
+      window_minutes: Number(elapsedMin.toFixed(1)),
+      scans: this.bottleneckScanTicks,
+      entries: this.bottleneckEntriesInWindow,
+      total_rejections: total,
+      top_reasons: topReasons,
+      summary_es: summaryEs,
+      updated_at: new Date(nowMs).toISOString(),
+    };
+  }
+
+  recordBottleneckScanTick(entriesOpened = 0, nowMs = Date.now(), mode = "demo"): void {
+    this.bottleneckScanTicks += 1;
+    if (entriesOpened > 0) {
+      this.bottleneckEntriesInWindow += entriesOpened;
+    }
+    const elapsedMs = nowMs - this.bottleneckWindowStartMs;
+    if (elapsedMs >= 15 * 60_000) {
+      const snap = this.getBottleneckTelemetry(nowMs);
+      this.lastBottleneckSummaryEs = snap.summary_es;
+      if (
+        this.bottleneckEntriesInWindow === 0 &&
+        this.bottleneckScanTicks >= 5 &&
+        snap.top_reasons.length > 0 &&
+        nowMs - this.lastBottleneckSummaryLogMs >= 14.5 * 60_000
+      ) {
+        this.lastBottleneckSummaryLogMs = nowMs;
+        if (process.env.NODE_ENV !== "test") {
+          this.logBotEvent(
+            "INFO",
+            `📊 [DIAGNÓSTICO 15M ${String(mode || "demo").toUpperCase()}] ${snap.summary_es}`
+          );
+        }
+      }
+      this.resetBottleneckWindow(nowMs);
+    }
   }
 
   recordSeriesOutcome(
@@ -6552,6 +6783,23 @@ export class TradingBot {
       const slPauseRemS = this.getSeriesSlPauseRemainingSec(sCode, nowTs);
       const slPaused = slPauseRemS > 0;
       const slStreak = this.getSeriesSlStreak(sCode);
+      const specStatus = MARKET_SPECIALIZED_PROFILES[sCode]?.status;
+      const isEndgameItem = Boolean(an?.is_endgame_harvest);
+      const livePaperBlocked =
+        status === "open" &&
+        multiScanEnabled &&
+        sCode !== primarySeries &&
+        !isEndgameItem &&
+        (specStatus === "discarded" || (cfg.mode === "live" && specStatus === "paper"));
+      const blockReason = slPaused
+        ? `Pausa post-SL (${slPauseRemS}s)`
+        : livePaperBlocked
+        ? specStatus === "discarded"
+          ? "Descartada (EV negativo)"
+          : "Solo Paper/Demo en LIVE (mid-round bloqueado)"
+        : status === "open" && an?.decision !== "yes" && an?.decision !== "no"
+        ? String(an?.reason || "").slice(0, 120)
+        : undefined;
       return {
         series: sCode,
         asset: sInfo.shortLabel || String(an?.asset || sCode.replace(/^KX|15M$/g, "")),
@@ -6563,7 +6811,10 @@ export class TradingBot {
         yes_ask: yA,
         no_ask: nA,
         spread_cents: spC,
-        decision: !slPaused && status === "open" && (an?.decision === "yes" || an?.decision === "no") ? an.decision : "wait",
+        decision:
+          !slPaused && !livePaperBlocked && status === "open" && (an?.decision === "yes" || an?.decision === "no")
+            ? an.decision
+            : "wait",
         best_side: bestSide,
         best_edge_cents: status === "open" ? Number(Math.max(eY, eN).toFixed(1)) : 0,
         confluence_score: Number(an?.confluence_score ?? 0),
@@ -6573,6 +6824,8 @@ export class TradingBot {
         sl_paused: slPaused,
         sl_pause_remaining_s: slPauseRemS,
         sl_streak: slStreak,
+        live_paper_blocked: livePaperBlocked,
+        block_reason: blockReason || undefined,
       };
     };
 
@@ -6984,6 +7237,10 @@ export class TradingBot {
     }
 
     const copilotEndgameActive = isCopilotEndgameOnlyMode(cfg) || cfg.strategy_mode === "copilot_manual";
+    const rejectCandidate = (code: BottleneckReasonCode): false => {
+      this.recordBottleneckReason(code);
+      return false;
+    };
     // Filter actionable candidates passing all execution & risk gates, sorted by highest net +EV score
     const eligible = candidates
       .filter((c) => {
@@ -6991,7 +7248,9 @@ export class TradingBot {
         const dec = c.analysis?.decision;
         const isEndgameCand = Boolean(c.analysis?.is_endgame_harvest);
         const isPreEndgameCand = Boolean(c.analysis?.is_pre_endgame_discount);
-        if (dec !== "yes" && dec !== "no") return false;
+        if (dec !== "yes" && dec !== "no") {
+          return rejectCandidate(classifyBottleneckReason(String(c.analysis?.reason || "")));
+        }
         if (this.isAdminDemoShadow) {
           const scheduleCfg = resolveMarketSpecializedConfig(cfg, c.series);
           if (
@@ -7003,29 +7262,31 @@ export class TradingBot {
               scheduleCfg.trade_end_hour
             )
           ) {
-            return false;
+            return rejectCandidate("risk_or_cooldown");
           }
         }
         // v2.165 Opción B: In "Copiloto Manual + Endgame Élite 1:30" mode, NEVER open autonomous mid-round trades!
-        if (copilotEndgameActive && !isEndgameCand) return false;
+        if (copilotEndgameActive && !isEndgameCand) return rejectCandidate("risk_or_cooldown");
         // Block secondary Multi-15m mid-round entries on empirically discarded negative-EV markets (e.g. KXZEC15M)
         // AND in LIVE mode also block "paper"-only series (e.g. KXNEAR15M, KXHYPE15M, KXSOL15M, KXINX15M) from draining real funds!
         if (multiScanEnabled && c.series !== primarySeries && !isEndgameCand) {
           const specStatus = MARKET_SPECIALIZED_PROFILES[c.series]?.status;
-          if (specStatus === "discarded") return false;
-          if (cfg.mode === "live" && specStatus === "paper") return false;
+          if (specStatus === "discarded") return rejectCandidate("paper_only_live");
+          if (cfg.mode === "live" && specStatus === "paper") return rejectCandidate("paper_only_live");
         }
         // Global rapid-SL circuit breaker pauses new mid-round entries across ALL series during whipsaw storms
-        if (!isEndgameCand && this.globalSlCooldownUntil > nowTs) return false;
-        if (this.isSeriesSlPaused(c.series, nowTs)) return false;
-        if (this.getIocNoFillCooldownRemainingMs(c.ticker) > 0) return false;
+        if (!isEndgameCand && this.globalSlCooldownUntil > nowTs) return rejectCandidate("risk_or_cooldown");
+        if (this.isSeriesSlPaused(c.series, nowTs)) return rejectCandidate("risk_or_cooldown");
+        if (this.getIocNoFillCooldownRemainingMs(c.ticker) > 0) return rejectCandidate("risk_or_cooldown");
         const sInfoCand = getKalshi15mSeriesInfo(c.series);
-        if ((this.categorySlCooldownUntil.get(sInfoCand.category) || 0) > nowTs) return false;
+        if ((this.categorySlCooldownUntil.get(sInfoCand.category) || 0) > nowTs) return rejectCandidate("risk_or_cooldown");
         // Feature #7: Category-specific Macro News Shield (e.g. EIA Oil/NatGas @ 10:30 ET pauses ONLY commodities)
-        if (isCategoryPausedByMacro(sInfoCand.category, macroSnap).paused) return false;
+        if (isCategoryPausedByMacro(sInfoCand.category, macroSnap).paused) return rejectCandidate("risk_or_cooldown");
         // Feature #8: Per-Series 1-Click Blocked Hours from Profitability Heatmap
         const blockedHoursForSeries = cfg.blocked_hours_by_series?.[c.series];
-        if (Array.isArray(blockedHoursForSeries) && blockedHoursForSeries.includes(curHour)) return false;
+        if (Array.isArray(blockedHoursForSeries) && blockedHoursForSeries.includes(curHour)) {
+          return rejectCandidate("risk_or_cooldown");
+        }
         const cMinL = isEndgameCand ? 0.65 : c.marketCfg ? Number(c.marketCfg.min_minutes_left ?? effMinLeft) : effMinLeft;
         const cMaxL = isEndgameCand
           ? isPreEndgameCand
@@ -7034,10 +7295,12 @@ export class TradingBot {
           : c.marketCfg
           ? Number(c.marketCfg.max_minutes_left ?? effMaxLeft)
           : effMaxLeft;
-        if (c.minutesLeft < cMinL || c.minutesLeft > cMaxL) return false;
+        if (c.minutesLeft < cMinL || c.minutesLeft > cMaxL) return rejectCandidate("time_window");
 
         if (c.adminQuietDemo) {
-          if (cfg.mode !== "demo" || isEndgameCand || Object.keys(this.openPositions).length > 0) return false;
+          if (cfg.mode !== "demo" || isEndgameCand || Object.keys(this.openPositions).length > 0) {
+            return rejectCandidate("risk_or_cooldown");
+          }
           const quietEdge = dec === "yes" ? Number(c.analysis?.edge_yes_cents ?? 0) : Number(c.analysis?.edge_no_cents ?? 0);
           const quietAsk = dec === "yes" ? c.yesAsk : c.noAsk;
           const quietBid = dec === "yes" ? c.yesBid : c.noBid;
@@ -7058,7 +7321,7 @@ export class TradingBot {
             quietAtr < Number(effC.min_atr_pct ?? 0.05) ||
             quietAtr > Number(effC.max_atr_pct ?? 0.28)
           ) {
-            return false;
+            return rejectCandidate("risk_or_cooldown");
           }
         }
 
@@ -7072,33 +7335,37 @@ export class TradingBot {
           cushionAtr: Number(c.analysis?.endgame_cushion_atr ?? 0),
           cfg: effC,
         });
-        if (existingPosOnTicker && !canDoubleDip) return false;
-        if (!canDoubleDip && Object.keys(this.openPositions).length >= maxAllowedPositions) return false;
+        if (existingPosOnTicker && !canDoubleDip) return rejectCandidate("risk_or_cooldown");
+        if (!canDoubleDip && Object.keys(this.openPositions).length >= maxAllowedPositions) {
+          return rejectCandidate("risk_or_cooldown");
+        }
         // Also avoid opening multiple simultaneous contracts on the exact same underlying series
         const alreadyHasSeriesOpen = Object.keys(this.openPositions).some(
           (tkOpen) => tkOpen !== c.ticker && tkOpen.toUpperCase().startsWith(`${c.series}-`)
         );
-        if (alreadyHasSeriesOpen) return false;
+        if (alreadyHasSeriesOpen) return rejectCandidate("risk_or_cooldown");
         if (!existingPosOnTicker && Object.keys(this.openPositions).some((tkOpen) => tkOpen.toUpperCase().startsWith(`${c.series}-`))) {
-          return false;
+          return rejectCandidate("risk_or_cooldown");
         }
         const curTradesInRound = getMarketTradeCount(cfg.mode, c.ticker, this.userId);
         const todayTradesInSeries = getSeriesTodayTradeCount(cfg.mode, c.series, this.userId);
         if (isEndgameCand) {
           // 4 Golden Rules Endgame Gate:
           // 1) Elite zero-contango major benchmarks ONLY (blocks Gold GC=F, commodities, rates, and thin altcoins)
-          if (!isEndgameEliteSeries(c.series)) return false;
-          if (this.lastRoundOutcomeByTicker[c.ticker.toUpperCase()] === "SL") return false;
-          if (curTradesInRound >= (canDoubleDip ? 3 : 2)) return false;
+          if (!isEndgameEliteSeries(c.series)) return rejectCandidate("paper_only_live");
+          if (this.lastRoundOutcomeByTicker[c.ticker.toUpperCase()] === "SL") return rejectCandidate("risk_or_cooldown");
+          if (curTradesInRound >= (canDoubleDip ? 3 : 2)) return rejectCandidate("risk_or_cooldown");
           const maxDailyEndgame = Number(effC.max_daily_trades_per_series ?? cfg.max_daily_trades_per_series ?? 18);
-          if (todayTradesInSeries >= maxDailyEndgame) return false;
+          if (todayTradesInSeries >= maxDailyEndgame) return rejectCandidate("risk_or_cooldown");
           // 2) Orderbook price 89c..94c (or 80c..88c for Pre-Endgame 2:30 >=3.2x ATR) & tight spread <= 4c
           const minEndAsk = isPreEndgameCand ? 80 : 89;
           const maxEndAsk = isPreEndgameCand ? 88 : 94;
           const aPxEnd = dec === "yes" ? c.yesAsk : c.noAsk;
           const bPxEnd = dec === "yes" ? c.yesBid : c.noBid;
-          if (aPxEnd === null || bPxEnd === null || aPxEnd < minEndAsk || aPxEnd > maxEndAsk) return false;
-          if (aPxEnd < bPxEnd || aPxEnd - bPxEnd > 4) return false;
+          if (aPxEnd === null || bPxEnd === null || aPxEnd < minEndAsk || aPxEnd > maxEndAsk) {
+            return rejectCandidate("price_band");
+          }
+          if (aPxEnd < bPxEnd || aPxEnd - bPxEnd > 4) return rejectCandidate("spread_or_book");
           // 3) Pre-screen Top-3 book depth at exact Ask (0c impact) when orderbook snapshot is present
           if (c.obSummary) {
             const preDepth = planLiquidityProtectedOrder({
@@ -7110,7 +7377,7 @@ export class TradingBot {
               maxBookImpactCents: 0,
             });
             if (preDepth.hasOrderbookData && preDepth.availableAtAsk < ENDGAME_MIN_TOP3_BOOK_CONTRACTS) {
-              return false;
+              return rejectCandidate("spread_or_book");
             }
           }
           return true;
@@ -7127,7 +7394,9 @@ export class TradingBot {
           atrPct: Number(c.analysis?.atr_pct ?? 0),
           minStrikeAtr: Number(effC.midround_min_strike_atr ?? cfg.midround_min_strike_atr ?? 0.25),
         });
-        if (!midRoundGammaCheck.allowed) return false;
+        if (!midRoundGammaCheck.allowed) {
+          return rejectCandidate(classifyBottleneckReason(midRoundGammaCheck.reasonEs || "strike_chop"));
+        }
         // Per-market independent 15m round trade budget scaled dynamically by live market volatility + daily cap + post-SL round lock
         const adaptiveCap = computeAdaptiveRoundTradeCap({
           configuredMaxTrades: Number(effC.max_trades_per_market ?? 3),
@@ -7142,28 +7411,32 @@ export class TradingBot {
           configuredCooldownSec: Math.max(0, Math.trunc(Number(effC.reentry_cooldown_sec ?? cooldownS))),
           dynamicByVolatility: (effC.dynamic_trades_by_volatility ?? cfg.dynamic_trades_by_volatility ?? 1) !== 0,
         });
-        if (adaptiveCap.blockedByDailyCap || adaptiveCap.blockedByRoundSl) return false;
-        if (curTradesInRound >= adaptiveCap.effectiveMaxTrades) return false;
+        if (adaptiveCap.blockedByDailyCap || adaptiveCap.blockedByRoundSl) return rejectCandidate("risk_or_cooldown");
+        if (curTradesInRound >= adaptiveCap.effectiveMaxTrades) return rejectCandidate("risk_or_cooldown");
         // Intra-round re-entry discipline: allow Trade #2 after a winning exit while >= 4.5m remain and Ask <= 66c
         if (curTradesInRound >= 1) {
-          if (multiScanEnabled && curTradesInRound >= 2) return false;
-          if (c.minutesLeft < 4.5) return false;
+          if (multiScanEnabled && curTradesInRound >= 2) return rejectCandidate("risk_or_cooldown");
+          if (c.minutesLeft < 4.5) return rejectCandidate("time_window");
           const minReentryWaitSec = Math.max(40, adaptiveCap.effectiveCooldownSec);
-          if (nowTs - (this.lastCloseTs[c.ticker] || 0) < minReentryWaitSec) return false;
+          if (nowTs - (this.lastCloseTs[c.ticker] || 0) < minReentryWaitSec) return rejectCandidate("risk_or_cooldown");
         } else if (adaptiveCap.effectiveCooldownSec > 0 && nowTs - (this.lastCloseTs[c.ticker] || 0) < adaptiveCap.effectiveCooldownSec) {
-          return false;
+          return rejectCandidate("risk_or_cooldown");
         }
         const candEdge =
           dec === "yes" ? Number(c.analysis?.edge_yes_cents ?? 0) : Number(c.analysis?.edge_no_cents ?? 0);
         const effExtraEdge = Math.max(0, adaptiveCap.extraMinEdgeCents - Number(c.btcEdgeDiscount || 0));
         if (effExtraEdge > 0 && candEdge < Number(effC.min_edge_cents ?? 6) + effExtraEdge) {
-          return false;
+          return rejectCandidate("low_edge");
         }
         const aPx = dec === "yes" ? c.yesAsk : c.noAsk;
         const bPx = dec === "yes" ? c.yesBid : c.noBid;
-        if (aPx === null || bPx === null || aPx < effC.min_price_cents || aPx > effC.max_price_cents) return false;
-        if (curTradesInRound >= 1 && aPx > 66) return false;
-        if (aPx < bPx || aPx - bPx > Math.trunc(Number(effC.max_spread_cents ?? 6))) return false;
+        if (aPx === null || bPx === null || aPx < effC.min_price_cents || aPx > effC.max_price_cents) {
+          return rejectCandidate("price_band");
+        }
+        if (curTradesInRound >= 1 && aPx > 66) return rejectCandidate("price_band");
+        if (aPx < bPx || aPx - bPx > Math.trunc(Number(effC.max_spread_cents ?? 6))) {
+          return rejectCandidate("spread_or_book");
+        }
         // 24/7 Overnight Guard (00:00–06:00 America/New_York): pauses pure Momentum, enforces >=15ct L2 depth,
         // tighter spread, and +1.5c extra edge while reserving priority for Parity Arb & Endgame 1:30.
         const overnightCheck = evaluateOvernightEntryGate({
@@ -7181,7 +7454,7 @@ export class TradingBot {
           askCents: aPx,
           orderbook: c.obSummary,
         });
-        if (!overnightCheck.allowed) return false;
+        if (!overnightCheck.allowed) return rejectCandidate("risk_or_cooldown");
         return true;
       })
       .sort((a, b) => b.edgeScore - a.edgeScore);
@@ -7189,7 +7462,10 @@ export class TradingBot {
     const eligibleTickers = new Set(eligible.map((candidate) => candidate.ticker));
     markMlEntryBlocks("downstream_entry_risk_gate", eligibleTickers);
 
-    if (!eligible.length) return;
+    if (!eligible.length) {
+      this.recordBottleneckScanTick(0, Date.now(), cfg.mode);
+      return;
+    }
 
     // Zero-blocking pre-entry balance path: only block if balance was never loaded; otherwise refresh asynchronously in background
     if (balance === null) {
@@ -7331,6 +7607,7 @@ export class TradingBot {
           open_position: null,
         });
         if (aiVerified.decision !== candSide) {
+          this.recordBottleneckReason("ai_veto");
           updateMlDatasetDecision(chosen.ticker, "wait", "ai_revalidation_block");
           continue;
         }
@@ -7352,6 +7629,7 @@ export class TradingBot {
 
       if (spentUsd === -1) {
         // Low balance intercepted cleanly; stop opening further entries this tick
+        this.recordBottleneckReason("risk_or_cooldown");
         markRemainingEligible(eligibleIndex, "low_balance_entry_intercept");
         break;
       }
@@ -7371,6 +7649,7 @@ export class TradingBot {
         }
       }
     }
+    this.recordBottleneckScanTick(enteredCount, Date.now(), cfg.mode);
   }
 
   private pruneExpiredParityArbPositions(nowMs = Date.now()): void {

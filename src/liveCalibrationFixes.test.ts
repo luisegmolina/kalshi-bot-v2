@@ -5,6 +5,7 @@ import {
   ML_LATE_MAX_SAMPLES_PER_ROUND,
   SCALE_OUT_50_MIN_CONTRACTS,
   calcFeeAwareBeFloorCents,
+  classifyBottleneckReason,
   shouldLogClockDriftWarning,
   shouldSkipMlPinnedOrClosedBook,
   shouldUseScaleOut50,
@@ -87,9 +88,9 @@ test("Scale-Out 50% disables on small positions (<10 contracts) and activates on
   assert.equal(shouldUseScaleOut50({ enabled: true, tpCents: 18, contracts: 12, entryCents: 84 }), false);
 });
 
-test("Fase 1 (>9.0m left) entry price cap blocks expensive 63c-75c entries while preserving Fase 2 and Endgame", () => {
+test("Fase 1 (>9.0m left) entry price cap blocks expensive 67c-75c entries while preserving Fase 2 and Endgame", () => {
   assert.equal(FASE1_MIN_MINUTES_LEFT, 9.0);
-  assert.equal(FASE1_MAX_ENTRY_PRICE_CENTS, 62);
+  assert.equal(FASE1_MAX_ENTRY_PRICE_CENTS, 66);
 
   // Reproduces live #2017: 67c entry at 12.0m left is blocked
   const blockedEarly = evaluateFase1EntryPriceCap({
@@ -100,12 +101,12 @@ test("Fase 1 (>9.0m left) entry price cap blocks expensive 63c-75c entries while
     strategy: "ai_quant_hybrid",
   });
   assert.equal(blockedEarly.blocked, true);
-  assert.equal(blockedEarly.effectiveMaxCents, 62);
+  assert.equal(blockedEarly.effectiveMaxCents, 66);
 
-  // 62c in Fase 1 is allowed
+  // 66c in Fase 1 is allowed (removes 62c vs 0.25x ATR dead-zone pinch)
   const okEarly = evaluateFase1EntryPriceCap({
     minutesLeft: 11.5,
-    askCents: 62,
+    askCents: 66,
     maxPriceCents: 70,
     isEndgame: false,
     strategy: "smart_15m_automaton",
@@ -249,12 +250,21 @@ test("Clock-drift warning throttles stable compensated offsets to 1x/hour INFO w
   });
   assert.deepEqual(stable61m, { shouldLog: true, level: "INFO" });
 
-  // 6 minutes later, sudden >1.5s shift (-4200 -> -6100): WARN
-  const shifted = shouldLogClockDriftWarning({
+  // 6 minutes later, routine 1.9s API/NTP jitter (-4200 -> -6100): SILENT (stops 5m WARN spam!)
+  const minorJitter = shouldLogClockDriftWarning({
     clockOffsetMs: -6100,
     lastLoggedOffsetMs: -4200,
     lastWarnMs: t0,
     nowMs: t0 + 6 * 60_000,
+  });
+  assert.equal(minorJitter.shouldLog, false);
+
+  // 16 minutes later, genuine >4.0s clock jump (-4200 -> -8500): WARN
+  const shifted = shouldLogClockDriftWarning({
+    clockOffsetMs: -8500,
+    lastLoggedOffsetMs: -4200,
+    lastWarnMs: t0,
+    nowMs: t0 + 16 * 60_000,
   });
   assert.deepEqual(shifted, { shouldLog: true, level: "WARN" });
 
@@ -266,4 +276,55 @@ test("Clock-drift warning throttles stable compensated offsets to 1x/hour INFO w
     nowMs: t0 + 6 * 60_000,
   });
   assert.deepEqual(severe, { shouldLog: true, level: "WARN" });
+});
+
+test("Bottleneck telemetry classifies rejection reasons and surfaces paper-blocked LIVE series cleanly", () => {
+  assert.equal(classifyBottleneckReason("Autómata 15m [Fase 2]: esperando +EV y confluencia"), "low_edge");
+  assert.equal(classifyBottleneckReason("CHOP / Target muy pegado (0.14x ATR)"), "strike_chop");
+  assert.equal(classifyBottleneckReason("Gemini AI confianza IA 65% < 74%"), "ai_veto");
+  assert.equal(classifyBottleneckReason("Ask 67c > max Fase 1 (#2017)"), "price_band");
+  assert.equal(classifyBottleneckReason("Spread 6c > máximo 4c"), "spread_or_book");
+  assert.equal(classifyBottleneckReason("Solo Paper/Demo en LIVE"), "paper_only_live");
+
+  const bot = new TradingBot(9102);
+  const t0 = 1_700_000_000_000;
+  bot.resetBottleneckWindow(t0);
+  bot.recordBottleneckReason("low_edge", 6);
+  bot.recordBottleneckReason("paper_only_live", 3);
+  bot.recordBottleneckReason("strike_chop", 1);
+  bot.recordBottleneckScanTick(0, t0 + 4 * 60_000, "live");
+
+  const snap = bot.getBottleneckTelemetry(t0 + 5 * 60_000);
+  assert.equal(snap.scans, 1);
+  assert.equal(snap.entries, 0);
+  assert.equal(snap.total_rejections, 10);
+  assert.equal(snap.top_reasons[0]?.code, "low_edge");
+  assert.equal(snap.top_reasons[0]?.pct, 60);
+  assert.equal(snap.top_reasons[1]?.code, "paper_only_live");
+  assert.ok(snap.summary_es.includes("0 entradas"), `Expected 0 entradas summary, got: ${snap.summary_es}`);
+
+  // Paper-blocked LIVE series must surface wait decision and retain explicit block_reason
+  bot.lastMultiScan = [
+    {
+      series: "KXSOL15M",
+      asset: "SOL",
+      status: "open",
+      ticker: "KXSOL15M-26DEC031200-00",
+      minutes_left: 8.5,
+      yes_ask: 56,
+      no_ask: 46,
+      spread_cents: 2,
+      decision: "yes",
+      best_side: "yes",
+      best_edge_cents: 7.4,
+      confluence_score: 5,
+      regime: "TENDENCIA ALCISTA",
+      live_paper_blocked: true,
+      block_reason: "Solo Paper/Demo en LIVE (mid-round bloqueado)",
+    },
+  ];
+  const liveScan = bot.getLiveMultiScan();
+  assert.equal(liveScan[0]?.decision, "wait");
+  assert.equal(liveScan[0]?.live_paper_blocked, true);
+  assert.ok(liveScan[0]?.block_reason?.includes("Solo Paper/Demo"));
 });

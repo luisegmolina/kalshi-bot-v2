@@ -220,7 +220,7 @@ export function computeBrtiVelocityAndChop(params: {
   if (targetPrice && targetPrice > 0) {
     const atrUsd = atrPct > 0 ? (atrPct / 100) * latest : 0;
     const sigma60Usd = sigma60sPct > 0 ? (sigma60sPct / 100) * latest : 0;
-    noiseBandUsd = Number(Math.max(atrUsd * 0.35, sigma60Usd * 0.75, latest * 0.00018).toFixed(6));
+    noiseBandUsd = Number(Math.max(atrUsd * 0.25, sigma60Usd * 0.60, latest * 0.00015).toFixed(6));
     const absDist = Math.abs(latest - targetPrice);
     insideNoiseBand = absDist <= noiseBandUsd;
 
@@ -248,10 +248,10 @@ export function computeBrtiVelocityAndChop(params: {
       if (targetCrossings3m >= 2 && insideNoiseBand) {
         chopZone = true;
         chopReason = `CHOP EN TARGET (${targetCrossings3m} cruces en 3m · |Δ| ${absDist.toFixed(2)} <= banda ${noiseBandUsd.toFixed(2)})`;
-      } else if (targetCrossingsRound >= 4 && absDist < noiseBandUsd * 1.4) {
+      } else if (targetCrossingsRound >= 4 && absDist < noiseBandUsd * 1.25) {
         chopZone = true;
         chopReason = `CHOP DE RONDA (${targetCrossingsRound} cruces del target en 15m)`;
-      } else if (insideNoiseBand && Math.abs(vel60sPct) < Math.max(0.03, sigma60sPct * 0.6)) {
+      } else if (absDist <= noiseBandUsd * 0.75 && Math.abs(vel60sPct) < Math.max(0.025, sigma60sPct * 0.5)) {
         chopZone = true;
         chopReason = `PRECIO PEGADO AL TARGET sin impulso BRTI (|Δ| <= banda de ruido)`;
       }
@@ -574,11 +574,11 @@ export function evaluateKalshiTruthGate(params: {
 
   // Opening noise (0:35 - 2:00 elapsed): require target separation or scale down size
   if (ref.window_phase === "OPEN_NOISE") {
-    if (ref.target_crossings_round >= 2 || (ref.abs_dist_atr !== null && ref.abs_dist_atr < 0.65)) {
+    if (ref.target_crossings_round >= 2 || (ref.abs_dist_atr !== null && ref.abs_dist_atr < 0.45)) {
       return {
         allowed: false,
         vetoCode: "CHOP_AROUND_TARGET",
-        reasonEs: `Apertura ruidosa (${ref.secs_left}s): esperando separación >= 0.65x ATR del target.`,
+        reasonEs: `Apertura ruidosa (${ref.secs_left}s): esperando separación >= 0.45x ATR del target.`,
         sizeMultiplier: 0,
       };
     }

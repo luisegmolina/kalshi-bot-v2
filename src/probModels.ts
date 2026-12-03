@@ -395,12 +395,12 @@ export function computeAllProbModels(inputs: ProbModelInputs): ProbModelResult {
   const isEndgame = inputs.minutesLeft <= 2.5;
 
   // Empirical Brier-calibrated regime weighting for the 15-minute Ensemble:
-  // Live telemetry showed mean_reversion_ou is best calibrated (Brier 0.186, 70.5% acc) while
-  // parkinson_drift was overconfident (Brier 0.276, 54.5% acc), so OU leads mid-round & Parkinson is capped <=15%.
-  let wGbm = 0.12;
-  let wPark = 0.12;
-  let wStu = 0.32;
-  let wOu = 0.44;
+  // OU anchors mean-reversion/chop regimes while Student-t leads trend momentum & endgame tails,
+  // keeping Parkinson drift capped <=18% so genuine +5c..+10c trend mispricings aren't over-damped.
+  let wGbm = 0.14;
+  let wPark = 0.14;
+  let wStu = 0.34;
+  let wOu = 0.38;
   let regimeHint = "BALANCED_CHOP";
 
   if (isEndgame) {
@@ -411,16 +411,16 @@ export function computeAllProbModels(inputs: ProbModelInputs): ProbModelResult {
     wOu = 0.22;
     regimeHint = "ENDGAME_TAIL";
   } else if (isTrend) {
-    wGbm = 0.12;
-    wPark = 0.15;
-    wStu = 0.33;
-    wOu = 0.40;
+    wGbm = 0.16;
+    wPark = 0.18;
+    wStu = 0.38;
+    wOu = 0.28;
     regimeHint = "TREND_MOMENTUM";
   } else {
-    wGbm = 0.12;
-    wPark = 0.10;
-    wStu = 0.30;
-    wOu = 0.48;
+    wGbm = 0.14;
+    wPark = 0.12;
+    wStu = 0.32;
+    wOu = 0.42;
     regimeHint = "MEAN_REVERSION";
   }
 
@@ -443,7 +443,8 @@ export function computeAllProbModels(inputs: ProbModelInputs): ProbModelResult {
   let ouAdj = ouRev;
 
   // Bayesian / linear shrinkage toward Kalshi liquid orderbook mid:
-  // 1) Standard crypto feeds: anchor lightly in log-odds when tight book disagrees >22c.
+  // 1) Standard crypto feeds: light linear anchor (15% on <=2c spreads) preserves real +5c..+10c edges
+  //    while ramping up smoothly if raw CDF divergence exceeds 20c against a tight book.
   // 2) Basis-prone feeds (Commodities GC=F/NG=F/SI=F/HG=F/CL=F, Indices, Rates): front-month futures carry a persistent
   //    contango/backwardation gap vs Kalshi's spot settlement index (+0.3%..+1.5%) that saturates raw CDFs at 0.99 (logit +4.6).
   //    Anchor ALL 5 models in linear probability space to Kalshi's live book mid so static contango never fabricates +15c edge.
@@ -467,12 +468,10 @@ export function computeAllProbModels(inputs: ProbModelInputs): ProbModelResult {
       stuAdj = shrinkTowardBook(stuT, basisBookWeight, true);
       ouAdj = shrinkTowardBook(ouRev, basisBookWeight, true);
     } else if (spread <= 8) {
-      // Empirical Brier calibration: moderate linear shrinkage preserves real +6c..+12c mispricings
-      // while keeping saturated raw CDF tails anchored near tight Kalshi books.
       const rawGap = Math.abs(ensembleRaw - impliedMidYes);
-      let bookWeight = spread <= 2 ? 0.28 : spread <= 4 ? 0.22 : 0.15;
-      if (rawGap > 0.16 && spread <= 5) {
-        bookWeight = Math.min(0.60, bookWeight + (rawGap - 0.16) * 1.15);
+      let bookWeight = spread <= 2 ? 0.15 : spread <= 4 ? 0.12 : 0.08;
+      if (rawGap > 0.20 && spread <= 5) {
+        bookWeight = Math.min(0.58, bookWeight + (rawGap - 0.20) * 2.1);
       }
       ensembleRaw = shrinkTowardBook(ensembleRaw, bookWeight, true);
       if (rawGap > 0.26 && spread <= 5) {
