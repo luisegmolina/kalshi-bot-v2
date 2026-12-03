@@ -251,7 +251,11 @@ export function computeBrtiVelocityAndChop(params: {
       } else if (targetCrossingsRound >= 4 && absDist < noiseBandUsd * 1.25) {
         chopZone = true;
         chopReason = `CHOP DE RONDA (${targetCrossingsRound} cruces del target en 15m)`;
-      } else if (absDist <= noiseBandUsd * 0.75 && Math.abs(vel60sPct) < Math.max(0.025, sigma60sPct * 0.5)) {
+      } else if (
+        absDist <= noiseBandUsd * 0.45 &&
+        Math.abs(vel60sPct) < Math.max(0.015, sigma60sPct * 0.35) &&
+        (targetCrossings3m >= 1 || absDist <= noiseBandUsd * 0.28)
+      ) {
         chopZone = true;
         chopReason = `PRECIO PEGADO AL TARGET sin impulso BRTI (|Δ| <= banda de ruido)`;
       }
@@ -572,13 +576,13 @@ export function evaluateKalshiTruthGate(params: {
     }
   }
 
-  // Opening noise (0:35 - 2:00 elapsed): require target separation or scale down size
+  // Opening noise (0:35 - 2:00 elapsed): require target separation (>=0.25x ATR) or scale down size
   if (ref.window_phase === "OPEN_NOISE") {
-    if (ref.target_crossings_round >= 2 || (ref.abs_dist_atr !== null && ref.abs_dist_atr < 0.45)) {
+    if (ref.target_crossings_round >= 2 || (ref.abs_dist_atr !== null && ref.abs_dist_atr < 0.25)) {
       return {
         allowed: false,
         vetoCode: "CHOP_AROUND_TARGET",
-        reasonEs: `Apertura ruidosa (${ref.secs_left}s): esperando separación >= 0.45x ATR del target.`,
+        reasonEs: `Apertura ruidosa (${ref.secs_left}s): esperando separación >= 0.25x ATR del target.`,
         sizeMultiplier: 0,
       };
     }

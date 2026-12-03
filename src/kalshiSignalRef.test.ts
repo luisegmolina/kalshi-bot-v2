@@ -180,3 +180,42 @@ test("evaluateKalshiTruthGate vetoes adverse BRTI 15s/30s burst even on clean tr
   assert.equal(gate.allowed, false);
   assert.equal(gate.vetoCode, "ADVERSE_BRTI_IMPULSE");
 });
+
+test("evaluateKalshiTruthGate allows calm one-way drift above target with zero crossings instead of false chop_zone", () => {
+  const nowSec = 1_760_000_600;
+  const nowMs = nowSec * 1000;
+  const target = 100_000;
+
+  // Steady calm upward drift staying cleanly above target ($100,012 -> $100,024, 0 crossings)
+  const driftTicks: LiveTick1s[] = [];
+  for (let i = 60; i >= 0; i--) {
+    const px = target + 12 + ((60 - i) / 60) * 12;
+    driftTicks.push({ time: nowSec - i, value: Number(px.toFixed(2)) });
+  }
+
+  const ref = buildKalshiReferenceSnapshot({
+    series: "KXBTC15M",
+    ticker: "KXBTC15M-DRIFT",
+    syncedNowMs: nowMs,
+    closeTimeIso: new Date(nowMs + 500_000).toISOString(),
+    targetPrice: target,
+    yesIsAbove: true,
+    fallbackSpotPrice: 100_024,
+    fallbackSpotSource: "brti_ws",
+    fallbackSpotAgeMs: 100,
+    atrPct: 0.1,
+    book: { yesBid: 54, yesAsk: 55, noBid: 45, noAsk: 46 },
+    isSyntheticOverride: true,
+    ticksOverride: driftTicks,
+  });
+
+  assert.equal(ref.target_crossings_3m, 0);
+  assert.equal(ref.chop_zone, false, "Calm one-way drift with 0 crossings must NOT false-trigger chop_zone");
+  const gate = evaluateKalshiTruthGate({
+    ref,
+    proposedSide: "yes",
+    isEndgame: false,
+  });
+  assert.equal(gate.allowed, true);
+});
+

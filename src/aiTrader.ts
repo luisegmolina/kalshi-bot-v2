@@ -611,9 +611,9 @@ function getGeminiClient(): GoogleGenAI {
 }
 
 const MARKET_TRADER_SYSTEM_INSTRUCTION =
-  "Eres un motor cuantitativo de trading 15m en Kalshi. Devuelve JSON estricto, breve y preciso. " +
-  "Reglas: 1) Sin Target, spread>7c o bajo +EV neto tras fee(~1.7c) => decision='wait'. " +
-  "2) Opera 'yes'/'no' solo con ventaja clara sin perseguir agotamiento extremo. " +
+  "Eres un filtro táctico de veto para un motor cuantitativo 15m en Kalshi. Devuelve JSON estricto, breve y preciso. " +
+  "Reglas: 1) Sin Target, spread>7c o trampa clara (agotamiento extremo/rechazo brusco) => decision='wait'. " +
+  "2) Si hay candidato Quant ya validado con +EV neto, aprueba su lado (confidence 70-85) salvo que detectes una trampa real; ancla fair_prob_yes cerca del Ensemble (±0.06). " +
   "3) Reasoning conciso en español (<160 chars) y 1-2 risk_flags breves.";
 
 export function buildMarketPrompt(ctx: AiMarketContext): string {
@@ -625,8 +625,12 @@ export function buildMarketPrompt(ctx: AiMarketContext): string {
     .join(" ");
 
   const quantLine = ctx.quant_candidate
-    ? `Quant(${ctx.quant_candidate.source}): ${ctx.quant_candidate.side.toUpperCase()} +${ctx.quant_candidate.edge_cents.toFixed(1)}c Conf=${ctx.quant_candidate.confluence_score}/5`
+    ? `QuantStage1_OK(${ctx.quant_candidate.source}): ${ctx.quant_candidate.side.toUpperCase()} +${ctx.quant_candidate.edge_cents.toFixed(1)}c Conf=${ctx.quant_candidate.confluence_score}/5`
     : "";
+
+  const rulesLine = ctx.quant_candidate
+    ? `Reglas Veto Táctico: Stage-1 Quant ya verificó +EV neto y libro. 1) Aprueba "${ctx.quant_candidate.side}" (confidence 70-85) si la estructura/velas apoyan y no hay trampa ni agotamiento extremo. 2) Veta con "wait" SOLO si hay trampa real (vela de rechazo, contra-impulso brusco o spread>7c). 3) Mantén fair_prob_yes anclada al Ensemble (±0.06). Sugiere TP(12-22c), SL(14-20c), 1-2 risk_flags y reasoning breve (<160 chars).`
+    : `Reglas: 1) Sin Target, spread>7c o bajo +EV neto tras fee(~1.7c) => decision="wait". 2) Opera "yes"/"no" solo con ventaja clara y sin comprar agotamiento extremo. 3) Sugiere TP(10-24c o 0) y SL(14-24c o 0), 1-2 risk_flags y reasoning conciso en español (<180 chars).`;
 
   return [
     `Trader Quant 15m Kalshi (${ctx.series_ticker} ${ctx.asset}). YES=$1 si en ${ctx.minutes_left.toFixed(2)}m cierra ${
@@ -638,7 +642,7 @@ export function buildMarketPrompt(ctx: AiMarketContext): string {
     `Modelos P(YES): Ensemble ${(ctx.prob_models.ensemble * 100).toFixed(1)}%(conf ${ctx.prob_models.model_confidence}%) | Parkinson + Drift ${(ctx.prob_models.parkinson_drift * 100).toFixed(1)}% | Student-t ${(ctx.prob_models.student_t_jumps * 100).toFixed(1)}% | Ornstein-Uhlenbeck ${(ctx.prob_models.mean_reversion_ou * 100).toFixed(1)}% | GBM Clásico ${(ctx.prob_models.gbm_classic * 100).toFixed(1)}% | Mid:${ctx.prob_models.implied_mid_yes != null ? (ctx.prob_models.implied_mid_yes * 100).toFixed(1) + "%" : "N/A"}`,
     `Técnicos: ${ctx.regime} | Macro60m:${ctx.macro_60m_label}(${ctx.macro_60m_score}%) | EMA5=${ctx.ema5}/EMA15=${ctx.ema15}/VWAP=${ctx.vwap} | RSI=${ctx.rsi.toFixed(1)} BB=${ctx.bb_pos.toFixed(0)}% ATR=${ctx.atr_pct.toFixed(3)}% Vol=${ctx.vol_ratio.toFixed(2)}x | 3m=${ctx.chg_3m_pct >= 0 ? "+" : ""}${ctx.chg_3m_pct.toFixed(2)}% 15m=${ctx.chg_15m_pct >= 0 ? "+" : ""}${ctx.chg_15m_pct.toFixed(2)}%`,
     candleTape ? `Velas1m: ${candleTape}` : "",
-    `Reglas: 1) Sin Target, spread>7c o bajo +EV neto tras fee(~1.7c) => decision="wait". 2) Opera "yes"/"no" solo con ventaja clara y sin comprar agotamiento extremo. 3) Sugiere TP(10-24c o 0) y SL(14-24c o 0), 1-2 risk_flags y reasoning conciso en español (<180 chars).`,
+    rulesLine,
   ]
     .filter(Boolean)
     .join("\n");

@@ -327,4 +327,114 @@ test("Bottleneck telemetry classifies rejection reasons and surfaces paper-block
   assert.equal(liveScan[0]?.decision, "wait");
   assert.equal(liveScan[0]?.live_paper_blocked, true);
   assert.ok(liveScan[0]?.block_reason?.includes("Solo Paper/Demo"));
+
+  // Regression: Spanish words ending in "-ia " (tendencia / confluencia) MUST NEVER misclassify as ai_veto!
+  assert.equal(
+    classifyBottleneckReason(
+      "Autómata 15m [Fase 2 · 6.9m]: esperando +EV y confluencia (YES -0.8¢ / NO +0.6¢, TENDENCIA BAJISTA)."
+    ),
+    "low_edge"
+  );
+  assert.equal(
+    classifyBottleneckReason(
+      "Autómata 15m [Fase 1 · Apertura 11.4m]: esperando tendencia confirmada (EMA+VWAP+Ask 44–66¢, YES +1.1¢ / NO -2.3¢)."
+    ),
+    "trend_or_confluence"
+  );
+  assert.equal(
+    classifyBottleneckReason(
+      "Autómata 15m [Fase 1 · Apertura 11.4m]: esperando +EV y señal confirmada (Ask 44–66¢, YES +1.1¢ / NO -2.3¢)."
+    ),
+    "low_edge"
+  );
+  assert.equal(
+    classifyBottleneckReason("Autómata 15m: volatilidad baja (ATR=0.032% < 0.040%). Esperando movimiento."),
+    "low_volatility"
+  );
+  assert.equal(
+    classifyBottleneckReason("IA VETÓ señal YES (WAIT 78%): agotamiento en techo."),
+    "ai_veto"
+  );
 });
+
+test("Entry bottleneck fix: smart_15m_automaton Fase 1 enters clean 2/3 breakout when 1 lagging indicator has not flipped yet", async () => {
+  const { analyzeMarket, resolveEffectiveMinAtrPct } = await import("./marketAnalyzer.js");
+  const { DEFAULT_CONFIG } = await import("./database.js");
+
+  // Quiet BTC/ETH ATR floor remains active up to 4c normal spread
+  assert.ok(
+    resolveEffectiveMinAtrPct({ seriesTicker: "KXBTC15M", configuredMinAtrPct: 0.04, atrScale: 1.0, spreadCents: 3 }) <= 0.025
+  );
+  assert.ok(
+    resolveEffectiveMinAtrPct({ seriesTicker: "KXETH15M", configuredMinAtrPct: 0.04, atrScale: 1.0, spreadCents: 4 }) <= 0.026
+  );
+
+  // Reproduces live 20:02:41Z KXBTC15M @ 53c (+EV, 12.2m left): high-volume earlier bars inside the 15m VWAP window
+  // keep 15m VWAP slightly above spot (~60180), while recent bars rally cleanly above Strike 60070 with EMA5 > EMA15
+  // and positive 3m momentum (2/3 structural confirmation -> previously hard-blocked by 3/3 AND!).
+  const startTs = Math.floor(Date.now() / 1000) - 65 * 60;
+  const candles = Array.from({ length: 65 }, (_, i) => {
+    let px = 60120;
+    let vol = 1000;
+    if (i < 50) {
+      px = 60120 + (i % 4 - 1.5) * 10;
+    } else if (i < 54) {
+      // High-volume early 15m bars around 60215 pull 15m VWAP above 60175
+      px = 60215;
+      vol = 9000;
+    } else if (i < 60) {
+      // Brief pullback to 60105
+      px = 60105 + (i - 54) * 3;
+      vol = 900;
+    } else {
+      // Clean recovery above strike 60070 with EMA5 > EMA15 and positive 3m momentum
+      px = 60126 + (i - 60) * 9;
+      vol = 1100;
+    }
+    return {
+      time: startTs + i * 60,
+      open: Number((px - 6).toFixed(2)),
+      high: Number((px + 20).toFixed(2)),
+      low: Number((px - 20).toFixed(2)),
+      close: Number(px.toFixed(2)),
+      volume: vol,
+    };
+  });
+
+  const res = await analyzeMarket({
+    candles_override: candles,
+    spot_override: 60162,
+    spot_sources_override: 3,
+    ticker: "KXBTC15M-26DEC031515-15",
+    series_ticker: "KXBTC15M",
+    target_price: 60070,
+    yes_is_above: true,
+    minutes_left: 12.2,
+    yes_ask: 53,
+    yes_bid: 52,
+    no_ask: 48,
+    no_bid: 47,
+    balance_usd: 150,
+    remaining_daily_usd: 100,
+    skip_ai: true,
+    cfg: {
+      user_id: 1,
+      ...DEFAULT_CONFIG,
+      strategy_mode: "smart_15m_automaton",
+      min_edge_cents: 5,
+      max_spread_cents: 4,
+      min_price_cents: 38,
+      max_price_cents: 70,
+      tp_cents: 18,
+      sl_cents: 18,
+    },
+  });
+
+  assert.ok(res.price < res.vwap, `Test setup expects price (${res.price}) < VWAP (${res.vwap}) to verify 2/3 confirmation`);
+  assert.equal(
+    res.decision,
+    "yes",
+    `smart_15m_automaton Fase 1 must enter clean +EV 2/3 breakout (got ${res.decision}: ${res.reason})`
+  );
+});
+

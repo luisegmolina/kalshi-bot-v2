@@ -633,6 +633,7 @@ export function shouldLogClockDriftWarning(params: {
 export type BottleneckReasonCode =
   | "paper_only_live"
   | "low_edge"
+  | "low_volatility"
   | "strike_chop"
   | "price_band"
   | "spread_or_book"
@@ -662,6 +663,7 @@ export interface BottleneckTelemetrySnapshot {
 const BOTTLENECK_LABELS_ES: Record<BottleneckReasonCode, string> = {
   paper_only_live: "Serie solo Paper/Descartada en LIVE",
   low_edge: "Edge insuficiente (< mínimo)",
+  low_volatility: "Volatilidad / ATR bajo",
   strike_chop: "Chop / Strike muy pegado",
   price_band: "Precio Ask fuera de rango",
   spread_or_book: "Spread alto o libro vacío",
@@ -687,21 +689,23 @@ export function classifyBottleneckReason(reason: string): BottleneckReasonCode {
     r.includes("confianza ia") ||
     r.includes("ai_") ||
     r.includes("veto ia") ||
-    r.includes("ia ") ||
+    r.includes("ia vetó") ||
+    r.includes("ia veto") ||
+    r.includes("ia + quant recalibrado") ||
+    r.includes("ia + quant en espera") ||
+    r.includes("ahorro ia") ||
     r.includes("ai_revalidation")
   ) {
     return "ai_veto";
   }
   if (
-    r.includes("chop") ||
-    r.includes("lateral") ||
-    r.includes("strike") ||
-    r.includes("cruces") ||
-    r.includes("target") ||
-    r.includes("atr") ||
-    r.includes("ruido")
+    r.includes("volatilidad baja") ||
+    r.includes("volatilidad muy baja") ||
+    r.includes("mercado muerto") ||
+    r.includes("mercado muy quieto") ||
+    r.includes("volatilidad extrema")
   ) {
-    return "strike_chop";
+    return "low_volatility";
   }
   if (
     r.includes("spread") ||
@@ -714,16 +718,37 @@ export function classifyBottleneckReason(reason: string): BottleneckReasonCode {
     return "spread_or_book";
   }
   if (
+    r.includes("esperando +ev") ||
+    r.includes("sin ventaja +ev") ||
+    r.includes("+ev insuficiente") ||
+    r.includes("edge estimado") ||
+    r.includes("low_edge")
+  ) {
+    return "low_edge";
+  }
+  if (
     r.includes("precio") ||
-    r.includes("ask ") ||
-    r.includes("rango") ||
+    r.includes("fuera de rango") ||
     r.includes("caro") ||
     r.includes("#2017") ||
     r.includes("price_band") ||
     r.includes("min_price") ||
-    r.includes("max_price")
+    r.includes("max_price") ||
+    (r.includes("ask ") && (r.includes(">") || r.includes("<") || r.includes("supera") || r.includes("tope")))
   ) {
     return "price_band";
+  }
+  if (
+    r.includes("chop") ||
+    r.includes("lateral") ||
+    r.includes("strike") ||
+    r.includes("cruces") ||
+    r.includes("target") ||
+    r.includes("atr") ||
+    r.includes("ruido") ||
+    r.includes("whipsaw")
+  ) {
+    return "strike_chop";
   }
   if (
     r.includes("gamma") ||
@@ -740,8 +765,7 @@ export function classifyBottleneckReason(reason: string): BottleneckReasonCode {
   if (
     r.includes("edge") ||
     r.includes("+ev") ||
-    r.includes("ev ") ||
-    r.includes("low_edge")
+    r.includes("ev ")
   ) {
     return "low_edge";
   }
@@ -751,7 +775,8 @@ export function classifyBottleneckReason(reason: string): BottleneckReasonCode {
     r.includes("tendencia") ||
     r.includes("momentum") ||
     r.includes("dirección") ||
-    r.includes("rsi")
+    r.includes("rsi") ||
+    r.includes("agotamiento")
   ) {
     return "trend_or_confluence";
   }
@@ -2695,7 +2720,7 @@ export class TradingBot {
     };
   }
 
-  recordBottleneckScanTick(entriesOpened = 0, nowMs = Date.now(), mode = "demo"): void {
+  recordBottleneckScanTick(entriesOpened = 0, nowMs = Date.now(), mode = "demo", strategyMode = ""): void {
     this.bottleneckScanTicks += 1;
     if (entriesOpened > 0) {
       this.bottleneckEntriesInWindow += entriesOpened;
@@ -2712,9 +2737,10 @@ export class TradingBot {
       ) {
         this.lastBottleneckSummaryLogMs = nowMs;
         if (process.env.NODE_ENV !== "test") {
+          const stratSuffix = strategyMode ? ` · ${strategyMode}` : "";
           this.logBotEvent(
             "INFO",
-            `📊 [DIAGNÓSTICO 15M ${String(mode || "demo").toUpperCase()}] ${snap.summary_es}`
+            `📊 [DIAGNÓSTICO 15M ${String(mode || "demo").toUpperCase()}${stratSuffix}] ${snap.summary_es}`
           );
         }
       }
@@ -7463,7 +7489,7 @@ export class TradingBot {
     markMlEntryBlocks("downstream_entry_risk_gate", eligibleTickers);
 
     if (!eligible.length) {
-      this.recordBottleneckScanTick(0, Date.now(), cfg.mode);
+      this.recordBottleneckScanTick(0, Date.now(), cfg.mode, stratCur);
       return;
     }
 
@@ -7649,7 +7675,7 @@ export class TradingBot {
         }
       }
     }
-    this.recordBottleneckScanTick(enteredCount, Date.now(), cfg.mode);
+    this.recordBottleneckScanTick(enteredCount, Date.now(), cfg.mode, stratCur);
   }
 
   private pruneExpiredParityArbPositions(nowMs = Date.now()): void {

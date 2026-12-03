@@ -1,0 +1,401 @@
+id,created_at,level,message
+12800,2026-12-03T20:21:24.068Z,INFO,📊 [DIAGNÓSTICO 15M LIVE] 0 entradas en 15.0m (446 scans) — Top frenos: Veto / Confianza IA Gemini (58%) · Chop / Strike muy pegado (42%) · Otros filtros (0%)
+12799,2026-12-03T20:15:50.960Z,INFO,"ML backfill: 2 tickers etiquetados (KXETH15M-26DEC031515-15, KXBTC15M-26DEC031515-15); pendientes restantes 2; sin liquidar aún 2."
+12798,2026-12-03T20:12:34.269Z,INFO,Modelo ML local entrenado (1 Clic): web-691r | Brier OOS 0.1028 vs Libro 0.1064 | Acc 87.5%.
+12797,2026-12-03T20:06:23.539Z,INFO,📊 [DIAGNÓSTICO 15M LIVE] 0 entradas en 15.0m (446 scans) — Top frenos: Veto / Confianza IA Gemini (57%) · Chop / Strike muy pegado (42%) · Otros filtros (0%)
+12793,2026-12-03T20:00:48.199Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC031500-00, KXETH15M-26DEC031500-00, KXSOL15M-26DEC031500-00, KXXRP15M-26DEC031500-00); pendientes restantes 2; sin liquidar aún 2."
+12792,2026-12-03T19:54:33.798Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3500ms). Compensando automáticamente ventanas 15m y firmas.
+12786,2026-12-03T19:51:46.212Z,INFO,Bot INICIADO. Posiciones recuperadas: 0.
+12785,2026-12-03T19:51:44.564Z,WARN,Bot DETENIDO manualmente.
+12784,2026-12-03T19:51:21.962Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+12782,2026-12-03T19:49:33.036Z,INFO,Estrategia aplicada: Autómata 3 Fases 15m (smart_15m_automaton · ensemble · Edge 6¢ · TP 18¢ / SL 18¢) — Capital y límites conservados.
+12781,2026-12-03T19:48:38.143Z,INFO,Candado Ganancias Diarias: OFF.
+12780,2026-12-03T19:48:34.576Z,INFO,📊 [DIAGNÓSTICO 15M LIVE] 0 entradas en 15.0m (315 scans) — Top frenos: Veto / Confianza IA Gemini (72%) · Chop / Strike muy pegado (28%)
+12778,2026-12-03T19:48:31.525Z,INFO,Candado Ganancias Diarias: ON (activa +$50 · protege 70%).
+12777,2026-12-03T19:47:55.822Z,INFO,"Configuración restaurada desde archivo JSON (""Ganadora BTC/ETH 24/7 (Calibrada LIVE)""): ai_quant_hybrid · ensemble · KXBTC15M,KXETH15M · TP +18¢ / SL -14¢ (72 parámetros, 1 perfiles guardados; claves API y modo LIVE intactos)."
+12776,2026-12-03T19:47:41.074Z,INFO,"Configuración restaurada desde archivo JSON (""Ganadora BTC/ETH 24/7 (Calibrada LIVE)""): ai_quant_hybrid · ensemble · KXBTC15M,KXETH15M · TP +18¢ / SL -14¢ (72 parámetros, 1 perfiles guardados; claves API y modo LIVE intactos)."
+12775,2026-12-03T19:46:07.104Z,WARN,🚨 CUOTA GEMINI IA AGOTADA — Kalshi Quant Pro: TOPE DE GASTO MENSUAL EN GOOGLE AI STUDIO (429) · Tu proyecto en Google AI Studio alcanzó su límite de gasto mensual (429). Súbelo en https://ai.studio/spend o usa 'Auto-Seleccionar Mejor Perfil' (0 cuota).
+12774,2026-12-03T19:45:47.589Z,INFO,"ML backfill: 6 tickers etiquetados (KXBTC15M-26DEC031445-45, KXSOL15M-26DEC031445-45, KXETH15M-26DEC031445-45, KXGOLD15M-26DEC031445-45, KXINX15M-26DEC031445-45, KXXRP15M-26DEC031445-45); pendientes restantes 2; sin liquidar aún 2."
+12773,2026-12-03T19:35:41.624Z,INFO,Bot INICIADO. Posiciones recuperadas: 0.
+12772,2026-12-03T19:35:39.679Z,WARN,Bot DETENIDO manualmente.
+12771,2026-12-03T19:35:06.934Z,INFO,"Configuración restaurada desde archivo JSON (""Ganadora BTC/ETH 24/7 (Calibrada LIVE)""): ai_quant_hybrid · ensemble · KXBTC15M,KXETH15M · TP +18¢ / SL -14¢ (72 parámetros, 1 perfiles guardados; claves API y modo LIVE intactos)."
+12769,2026-12-03T19:33:34.185Z,INFO,"ML backfill: 6 tickers etiquetados (KXGOLD15M-26DEC031430-30, KXBTC15M-26DEC031430-30, KXETH15M-26DEC031430-30, KXSOL15M-26DEC031430-30, KXINX15M-26DEC031430-30, KXXRP15M-26DEC031430-30); pendientes restantes 3; sin liquidar aún 1."
+12768,2026-12-03T19:33:33.305Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-10702ms). Compensando automáticamente ventanas 15m y firmas.
+12767,2026-12-03T19:33:33.199Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+12764,2026-12-03T19:30:47.152Z,INFO,"ML backfill: 6 tickers etiquetados (KXGOLD15M-26DEC031430-30, KXBTC15M-26DEC031430-30, KXETH15M-26DEC031430-30, KXSOL15M-26DEC031430-30, KXINX15M-26DEC031430-30, KXXRP15M-26DEC031430-30); pendientes restantes 2; sin liquidar aún 1."
+12763,2026-12-03T19:28:26.065Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-4780ms). Compensando automáticamente ventanas 15m y firmas.
+12757,2026-12-03T19:16:49.277Z,INFO,"ML backfill: 6 tickers etiquetados (KXBTC15M-26DEC031415-15, KXETH15M-26DEC031415-15, KXGOLD15M-26DEC031415-15, KXSOL15M-26DEC031415-15, KXINX15M-26DEC031415-15, KXXRP15M-26DEC031415-15); pendientes restantes 6; sin liquidar aún 6."
+12756,2026-12-03T19:11:14.443Z,WARN,🚨 Alerta Memoria RSS Alta: Memoria RSS elevada: 315.0 MB (umbral 300 MB / límite 512 MB).
+12755,2026-12-03T19:11:14.443Z,WARN,🚨 Alerta Memoria RSS Alta: Memoria RSS elevada: 315.0 MB (umbral 300 MB / límite 512 MB).
+12754,2026-12-03T19:09:26.245Z,INFO,Modelo ML local entrenado (1 Clic): web-687r | Brier OOS 0.1070 vs Libro 0.1087 | Acc 86.8%.
+12753,2026-12-03T19:08:15.424Z,TRADE,BREAK-EVEN +6¢ en KXBTC15M-26DEC031415-15 (6x YES vendido @ 72¢ | PnL neto +0.17 USD)
+12752,2026-12-03T19:08:06.321Z,INFO,Break-Even activado en KXBTC15M-26DEC031415-15 (+12¢): protegiendo piso neto en +6¢ (72¢).
+12751,2026-12-03T19:06:02.248Z,TRADE,"[LIVE] COMPRA REAL 6x YES en KXBTC15M-26DEC031415-15 @ 66¢ ($3.96) · 12ms | AUTÓMATA 15M [FASE 2 · TENDENCIA UP 9.0m] -> YES | +EV +7.0¢, 3m +0.17% · L2 Barrido Agresivo YES (+22%) [Ref 2 fuentes]"
+12750,2026-12-03T19:06:02.247Z,INFO,TP Maker (6x) colocado en libro: YES en KXBTC15M-26DEC031415-15 @ 84¢ (14ms)
+12749,2026-12-03T19:05:15.587Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3089ms). Compensando automáticamente ventanas 15m y firmas.
+12748,2026-12-03T19:00:38.026Z,INFO,"ML backfill: 6 tickers etiquetados (KXBTC15M-26DEC031400-00, KXETH15M-26DEC031400-00, KXSOL15M-26DEC031400-00, KXGOLD15M-26DEC031400-00, KXINX15M-26DEC031400-00, KXXRP15M-26DEC031400-00); pendientes restantes 1; sin liquidar aún 1."
+12747,2026-12-03T18:59:39.042Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-5799ms). Compensando automáticamente ventanas 15m y firmas.
+12746,2026-12-03T18:53:17.784Z,INFO,⏱️ Desfase de reloj detectado vs Kalshi (-3142ms). Compensando automáticamente ventanas 15m y firmas.
+12744,2026-12-03T18:45:47.235Z,INFO,"ML backfill: 6 tickers etiquetados (KXSOL15M-26DEC031345-45, KXBTC15M-26DEC031345-45, KXETH15M-26DEC031345-45, KXXRP15M-26DEC031345-45, KXINX15M-26DEC031345-45, KXGOLD15M-26DEC031345-45); pendientes restantes 3; sin liquidar aún 2."
+12743,2026-12-03T18:30:46.423Z,INFO,"ML backfill: 6 tickers etiquetados (KXETH15M-26DEC031330-30, KXSOL15M-26DEC031330-30, KXINX15M-26DEC031330-30, KXGOLD15M-26DEC031330-30, KXBTC15M-26DEC031330-30, KXXRP15M-26DEC031330-30); pendientes restantes 2; sin liquidar aún 2."
+12742,2026-12-03T18:15:48.784Z,INFO,"ML backfill: 6 tickers etiquetados (KXETH15M-26DEC031315-15, KXGOLD15M-26DEC031315-15, KXBTC15M-26DEC031315-15, KXSOL15M-26DEC031315-15, KXINX15M-26DEC031315-15, KXXRP15M-26DEC031315-15); pendientes restantes 5; sin liquidar aún 5."
+12741,2026-12-03T18:06:26.247Z,INFO,Modelo ML local entrenado (1 Clic): web-680r | Brier OOS 0.1093 vs Libro 0.1108 | Acc 86.2%.
+12740,2026-12-03T18:00:48.672Z,INFO,"ML backfill: 6 tickers etiquetados (KXBTC15M-26DEC031300-00, KXETH15M-26DEC031300-00, KXSOL15M-26DEC031300-00, KXINX15M-26DEC031300-00, KXGOLD15M-26DEC031300-00, KXXRP15M-26DEC031300-00); pendientes restantes 5; sin liquidar aún 3."
+12739,2026-12-03T17:53:02.443Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3565ms). Compensando automáticamente ventanas 15m y firmas.
+12738,2026-12-03T17:48:42.859Z,INFO,▶️ Pausa SL (15m) finalizada en KXXRP15M (XRP): reanudando entradas automáticamente.
+12737,2026-12-03T17:47:17.597Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-5152ms). Compensando automáticamente ventanas 15m y firmas.
+12731,2026-12-03T17:45:48.808Z,INFO,"ML backfill: 6 tickers etiquetados (KXETH15M-26DEC031245-45, KXSOL15M-26DEC031245-45, KXINX15M-26DEC031245-45, KXGOLD15M-26DEC031245-45, KXBTC15M-26DEC031245-45, KXXRP15M-26DEC031245-45); pendientes restantes 5; sin liquidar aún 5."
+12730,2026-12-03T17:35:21.892Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3435ms). Compensando automáticamente ventanas 15m y firmas.
+12729,2026-12-03T17:30:50.641Z,INFO,"ML backfill: 6 tickers etiquetados (KXGOLD15M-26DEC031230-30, KXBTC15M-26DEC031230-30, KXETH15M-26DEC031230-30, KXSOL15M-26DEC031230-30, KXXRP15M-26DEC031230-30, KXINX15M-26DEC031230-30); pendientes restantes 5; sin liquidar aún 5."
+12728,2026-12-03T17:30:03.559Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-5064ms). Compensando automáticamente ventanas 15m y firmas.
+12727,2026-12-03T17:18:41.299Z,WARN,STOP LOSS -20¢ en KXXRP15M-26DEC031230-30 (4x NO vendido @ 38¢ | PnL neto -0.94 USD)
+12726,2026-12-03T17:18:41.299Z,WARN,⏸️ Pausa individual de 30 min activada en KXXRP15M (XRP) tras 2 Stop Loss seguidos. Los demás mercados siguen operando.
+12725,2026-12-03T17:18:36.069Z,INFO,🛡️ KXXRP15M-26DEC031230-30: Spot pegado al Target (-0.14x ATR): Stop Loss retenido hasta confirmar pérdida real de la ronda 15m.
+12724,2026-12-03T17:18:25.783Z,TRADE,"[LIVE] COMPRA REAL 4x NO en KXXRP15M-26DEC031230-30 @ 58¢ ($2.32) · 13ms | [MULTI KXXRP15M] AUTÓMATA 15M [FASE 1 · APERTURA DOWN 11.6m] -> NO | +EV +10.6¢, 3m -0.22%, Macro BAJISTA · L2 Muro Institucional NO (1033 ct @ 57¢) [Ref 2 fuentes]"
+12723,2026-12-03T17:18:25.783Z,INFO,TP Maker (4x) colocado en libro: NO en KXXRP15M-26DEC031230-30 @ 76¢ (10ms)
+12722,2026-12-03T17:17:51.235Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3286ms). Compensando automáticamente ventanas 15m y firmas.
+12721,2026-12-03T17:15:47.382Z,INFO,"ML backfill: 6 tickers etiquetados (KXETH15M-26DEC031215-15, KXSOL15M-26DEC031215-15, KXXRP15M-26DEC031215-15, KXINX15M-26DEC031215-15, KXGOLD15M-26DEC031215-15, KXBTC15M-26DEC031215-15); pendientes restantes 3; sin liquidar aún 3."
+12720,2026-12-03T17:12:44.191Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-6616ms). Compensando automáticamente ventanas 15m y firmas.
+12719,2026-12-03T17:11:14.062Z,INFO,Modelo ML local entrenado (1 Clic): web-669r | Brier OOS 0.1116 vs Libro 0.1125 | Acc 86.1%.
+12718,2026-12-03T17:06:05.029Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3979ms). Compensando automáticamente ventanas 15m y firmas.
+12717,2026-12-03T17:00:50.164Z,INFO,"ML backfill: 4 tickers etiquetados (KXXRP15M-26DEC031200-00, KXETH15M-26DEC031200-00, KXINX15M-26DEC031200-00, KXGOLD15M-26DEC031200-00); pendientes restantes 6; sin liquidar aún 6."
+12716,2026-12-03T17:00:05.266Z,INFO,"ML backfill: 2 tickers etiquetados (KXBTC15M-26DEC031200-00, KXSOL15M-26DEC031200-00); pendientes restantes 12; sin liquidar aún 4."
+12715,2026-12-03T17:00:05.177Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-6329ms). Compensando automáticamente ventanas 15m y firmas.
+12710,2026-12-03T16:50:18.233Z,INFO,"Auto-Perfil seleccionó ""Autómata 3 Fases 15m"" (Tendencia Moderada · 80%): Adapta TP/SL automáticamente en las 3 fases de la ronda de 15m."
+12709,2026-12-03T16:45:50.970Z,INFO,"ML backfill: 6 tickers etiquetados (KXBTC15M-26DEC031145-45, KXETH15M-26DEC031145-45, KXSOL15M-26DEC031145-45, KXXRP15M-26DEC031145-45, KXGOLD15M-26DEC031145-45, KXINX15M-26DEC031145-45); pendientes restantes 4; sin liquidar aún 2."
+12708,2026-12-03T16:38:05.568Z,INFO,⏱️ Desfase de reloj detectado vs Kalshi (-3328ms). Compensando automáticamente ventanas 15m y firmas.
+12707,2026-12-03T16:30:45.800Z,INFO,"ML backfill: 6 tickers etiquetados (KXBTC15M-26DEC031130-30, KXETH15M-26DEC031130-30, KXSOL15M-26DEC031130-30, KXINX15M-26DEC031130-30, KXXRP15M-26DEC031130-30, KXGOLD15M-26DEC031130-30); pendientes restantes 1; sin liquidar aún 1."
+12705,2026-12-03T16:15:51.448Z,INFO,"ML backfill: 8 tickers etiquetados (KXBTC15M-26DEC031115-15, KXXRP15M-26DEC031115-15, KXSOL15M-26DEC031115-15, KXETH15M-26DEC031115-15, KXBNB15M-26DEC031115-15, KXINX15M-26DEC031115-15, KXGOLD15M-26DEC031115-15, KXDOGE15M-26DEC031115-15); pendientes restantes 3; sin liquidar aún 1."
+12704,2026-12-03T16:07:35.638Z,INFO,"Operación Multi-Mercado 15m ACTIVA: 8 mercados (BTC, ETH, SOL, XRP, DOGE, BNB +2) · máx 2 posiciones simultáneas."
+12703,2026-12-03T16:06:40.954Z,INFO,"Configuración restaurada desde archivo JSON (""Ganadora BTC/ETH 24/7 (Calibrada LIVE)""): ai_quant_hybrid · ensemble · KXBTC15M,KXETH15M · TP +18¢ / SL -14¢ (72 parámetros, 1 perfiles guardados; claves API y modo LIVE intactos)."
+12702,2026-12-03T16:06:24.292Z,INFO,Estrategia aplicada: Equilibrado Pro (pro_context · student_t_jumps · Edge 6¢ · TP 16¢ / SL 16¢) — Capital y límites conservados.
+12701,2026-12-03T16:06:18.256Z,INFO,Modelo ML local entrenado (1 Clic): web-661r | Brier OOS 0.1298 vs Libro 0.1349 | Acc 83.3%.
+12700,2026-12-03T16:06:14.235Z,WARN,🚨 Alerta Memoria RSS Alta: Memoria RSS elevada: 309.4 MB (umbral 300 MB / límite 512 MB).
+12699,2026-12-03T16:06:14.235Z,WARN,🚨 Alerta Memoria RSS Alta: Memoria RSS elevada: 309.4 MB (umbral 300 MB / límite 512 MB).
+12698,2026-12-03T16:04:40.361Z,INFO,"Configuración restaurada desde archivo JSON (""Ganadora BTC/ETH 24/7 (Calibrada LIVE)""): ai_quant_hybrid · ensemble · KXBTC15M,KXETH15M · TP +18¢ / SL -14¢ (72 parámetros, 1 perfiles guardados; claves API y modo LIVE intactos)."
+12697,2026-12-03T16:04:37.221Z,INFO,"Configuración restaurada desde archivo JSON (""Ganadora BTC/ETH 24/7 (Calibrada LIVE)""): ai_quant_hybrid · ensemble · KXBTC15M,KXETH15M · TP +18¢ / SL -14¢ (72 parámetros, 1 perfiles guardados; claves API y modo LIVE intactos)."
+12696,2026-12-03T16:03:50.327Z,INFO,"Operación Multi-Mercado 15m ACTIVA: 8 mercados (BTC, ETH, SOL, XRP, DOGE, BNB +2) · máx 2 posiciones simultáneas."
+12695,2026-12-03T16:03:29.754Z,INFO,Estrategia aplicada: Autómata 3 Fases 15m (smart_15m_automaton · ensemble · Edge 6¢ · TP 18¢ / SL 18¢) — Capital y límites conservados.
+12694,2026-12-03T16:00:50.426Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC031100-00, KXETH15M-26DEC031100-00, KXSOL15M-26DEC031100-00, KXXRP15M-26DEC031100-00); pendientes restantes 4; sin liquidar aún 3."
+12693,2026-12-03T15:45:48.242Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC031045-45, KXETH15M-26DEC031045-45, KXSOL15M-26DEC031045-45, KXXRP15M-26DEC031045-45); pendientes restantes 3; sin liquidar aún 3."
+12692,2026-12-03T15:30:50.199Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC031030-30, KXSOL15M-26DEC031030-30, KXETH15M-26DEC031030-30, KXXRP15M-26DEC031030-30); pendientes restantes 2; sin liquidar aún 1."
+12691,2026-12-03T15:22:31.020Z,INFO,⏱️ Desfase de reloj detectado vs Kalshi (-3793ms). Compensando automáticamente ventanas 15m y firmas.
+12690,2026-12-03T15:15:47.796Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC031015-15, KXETH15M-26DEC031015-15, KXXRP15M-26DEC031015-15, KXSOL15M-26DEC031015-15); pendientes restantes 2; sin liquidar aún 2."
+12689,2026-12-03T15:10:04.047Z,INFO,Modelo ML local entrenado (1 Clic): web-658r | Brier OOS 0.1411 vs Libro 0.1387 | Acc 80.8%.
+12688,2026-12-03T15:00:50.838Z,INFO,"ML backfill: 3 tickers etiquetados (KXBTC15M-26DEC031000-00, KXETH15M-26DEC031000-00, KXSOL15M-26DEC031000-00); pendientes restantes 2; sin liquidar aún 1."
+12687,2026-12-03T14:45:49.154Z,INFO,"ML backfill: 4 tickers etiquetados (KXETH15M-26DEC030945-45, KXBTC15M-26DEC030945-45, KXSOL15M-26DEC030945-45, KXXRP15M-26DEC030945-45); pendientes restantes 2; sin liquidar aún 1."
+12686,2026-12-03T14:30:54.438Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC030930-30, KXETH15M-26DEC030930-30, KXSOL15M-26DEC030930-30, KXXRP15M-26DEC030930-30); pendientes restantes 2; sin liquidar aún 2."
+12685,2026-12-03T14:20:18.747Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3461ms). Compensando automáticamente ventanas 15m y firmas.
+12684,2026-12-03T14:15:46.715Z,INFO,"ML backfill: 4 tickers etiquetados (KXETH15M-26DEC030915-15, KXBTC15M-26DEC030915-15, KXSOL15M-26DEC030915-15, KXXRP15M-26DEC030915-15); pendientes restantes 1; sin liquidar aún 1."
+12683,2026-12-03T14:15:06.325Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-5369ms). Compensando automáticamente ventanas 15m y firmas.
+12682,2026-12-03T14:08:14.059Z,INFO,Modelo ML local entrenado (1 Clic): web-653r | Brier OOS 0.1288 vs Libro 0.1300 | Acc 81.0%.
+12681,2026-12-03T14:07:12.638Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3374ms). Compensando automáticamente ventanas 15m y firmas.
+12680,2026-12-03T14:00:49.841Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC030900-00, KXETH15M-26DEC030900-00, KXSOL15M-26DEC030900-00, KXXRP15M-26DEC030900-00); pendientes restantes 2; sin liquidar aún 2."
+12679,2026-12-03T14:00:04.401Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-5617ms). Compensando automáticamente ventanas 15m y firmas.
+12677,2026-12-03T13:45:47.799Z,INFO,"ML backfill: 3 tickers etiquetados (KXBTC15M-26DEC030845-45, KXETH15M-26DEC030845-45, KXXRP15M-26DEC030845-45); pendientes restantes 1; sin liquidar aún 1."
+12676,2026-12-03T13:39:39.594Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3108ms). Compensando automáticamente ventanas 15m y firmas.
+12675,2026-12-03T13:34:02.096Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC030830-30, KXXRP15M-26DEC030830-30, KXETH15M-26DEC030830-30, KXSOL15M-26DEC030830-30); pendientes restantes 2; sin liquidar aún 1."
+12674,2026-12-03T13:26:58.887Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-4696ms). Compensando automáticamente ventanas 15m y firmas.
+12673,2026-12-03T13:15:48.842Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC030815-15, KXETH15M-26DEC030815-15, KXSOL15M-26DEC030815-15, KXXRP15M-26DEC030815-15); pendientes restantes 2; sin liquidar aún 2."
+12672,2026-12-03T13:11:43.762Z,INFO,Modelo ML local entrenado (1 Clic): web-653r | Brier OOS 0.1409 vs Libro 0.1408 | Acc 79.0%.
+12671,2026-12-03T13:06:19.811Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3192ms). Compensando automáticamente ventanas 15m y firmas.
+12669,2026-12-03T13:00:47.385Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC030800-00, KXSOL15M-26DEC030800-00, KXETH15M-26DEC030800-00, KXXRP15M-26DEC030800-00); pendientes restantes 1; sin liquidar aún 1."
+12668,2026-12-03T13:00:07.005Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-5109ms). Compensando automáticamente ventanas 15m y firmas.
+12667,2026-12-03T12:45:49.836Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC030745-45, KXETH15M-26DEC030745-45, KXSOL15M-26DEC030745-45, KXXRP15M-26DEC030745-45); pendientes restantes 3; sin liquidar aún 2."
+12666,2026-12-03T12:40:16.935Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3098ms). Compensando automáticamente ventanas 15m y firmas.
+12656,2026-12-03T12:30:47.658Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC030730-30, KXXRP15M-26DEC030730-30, KXETH15M-26DEC030730-30, KXSOL15M-26DEC030730-30); pendientes restantes 3; sin liquidar aún 3."
+12655,2026-12-03T12:28:51.416Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-4619ms). Compensando automáticamente ventanas 15m y firmas.
+12654,2026-12-03T12:15:50.481Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC030715-15, KXETH15M-26DEC030715-15, KXSOL15M-26DEC030715-15, KXXRP15M-26DEC030715-15); pendientes restantes 3; sin liquidar aún 3."
+12653,2026-12-03T12:04:40.004Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3084ms). Compensando automáticamente ventanas 15m y firmas.
+12652,2026-12-03T12:03:33.841Z,INFO,Modelo ML local entrenado (1 Clic): web-649r | Brier OOS 0.1217 vs Libro 0.1325 | Acc 80.0%.
+12651,2026-12-03T12:00:28.536Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC030700-00, KXETH15M-26DEC030700-00, KXSOL15M-26DEC030700-00, KXXRP15M-26DEC030700-00); pendientes restantes 1; sin liquidar aún 1."
+12650,2026-12-03T11:55:25.672Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-4655ms). Compensando automáticamente ventanas 15m y firmas.
+12646,2026-12-03T11:45:51.570Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC030645-45, KXETH15M-26DEC030645-45, KXSOL15M-26DEC030645-45, KXXRP15M-26DEC030645-45); pendientes restantes 3; sin liquidar aún 3."
+12645,2026-12-03T11:35:30.962Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3060ms). Compensando automáticamente ventanas 15m y firmas.
+12644,2026-12-03T11:30:48.932Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC030630-30, KXETH15M-26DEC030630-30, KXSOL15M-26DEC030630-30, KXXRP15M-26DEC030630-30); pendientes restantes 2; sin liquidar aún 1."
+12643,2026-12-03T11:30:03.523Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-4645ms). Compensando automáticamente ventanas 15m y firmas.
+12642,2026-12-03T11:15:51.765Z,INFO,"ML backfill: 3 tickers etiquetados (KXBTC15M-26DEC030615-15, KXETH15M-26DEC030615-15, KXSOL15M-26DEC030615-15); pendientes restantes 2; sin liquidar aún 1."
+12641,2026-12-03T11:14:25.953Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3058ms). Compensando automáticamente ventanas 15m y firmas.
+12640,2026-12-03T11:07:47.478Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-4673ms). Compensando automáticamente ventanas 15m y firmas.
+12639,2026-12-03T11:04:24.162Z,INFO,Modelo ML local entrenado (1 Clic): web-644r | Brier OOS 0.0323 vs Libro 0.0584 | Acc 100.0%.
+12638,2026-12-03T11:00:49.773Z,INFO,"ML backfill: 3 tickers etiquetados (KXBTC15M-26DEC030600-00, KXETH15M-26DEC030600-00, KXSOL15M-26DEC030600-00); pendientes restantes 1; sin liquidar aún 1."
+12637,2026-12-03T10:58:18.430Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3058ms). Compensando automáticamente ventanas 15m y firmas.
+12636,2026-12-03T10:52:04.931Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-5061ms). Compensando automáticamente ventanas 15m y firmas.
+12635,2026-12-03T10:47:02.672Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3206ms). Compensando automáticamente ventanas 15m y firmas.
+12633,2026-12-03T10:45:47.539Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC030545-45, KXETH15M-26DEC030545-45, KXSOL15M-26DEC030545-45, KXXRP15M-26DEC030545-45); pendientes restantes 1; sin liquidar aún 1."
+12632,2026-12-03T10:39:39.002Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-4720ms). Compensando automáticamente ventanas 15m y firmas.
+12631,2026-12-03T10:30:54.451Z,INFO,⏱️ Desfase de reloj detectado vs Kalshi (-3142ms). Compensando automáticamente ventanas 15m y firmas.
+12630,2026-12-03T10:30:49.477Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC030530-30, KXETH15M-26DEC030530-30, KXXRP15M-26DEC030530-30, KXSOL15M-26DEC030530-30); pendientes restantes 2; sin liquidar aún 2."
+12629,2026-12-03T10:15:52.149Z,INFO,"ML backfill: 4 tickers etiquetados (KXSOL15M-26DEC030515-15, KXXRP15M-26DEC030515-15, KXBTC15M-26DEC030515-15, KXETH15M-26DEC030515-15); pendientes restantes 2; sin liquidar aún 2."
+12628,2026-12-03T10:06:05.166Z,INFO,"ML backfill: 2 tickers etiquetados (KXBTC15M-26DEC030300-00, KXETH15M-26DEC030300-00); pendientes restantes 4; sin liquidar aún 4."
+12627,2026-12-03T09:30:04.997Z,INFO,⏱️ Desfase de reloj detectado vs Kalshi (-4024ms). Compensando automáticamente ventanas 15m y firmas.
+12626,2026-12-03T08:29:35.988Z,INFO,⏱️ Desfase de reloj detectado vs Kalshi (-3739ms). Compensando automáticamente ventanas 15m y firmas.
+12625,2026-12-03T07:45:37.106Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC030245-45, KXXRP15M-26DEC030245-45, KXETH15M-26DEC030245-45, KXSOL15M-26DEC030245-45); pendientes restantes 1; sin liquidar aún 1."
+12624,2026-12-03T07:30:49.866Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC030230-30, KXETH15M-26DEC030230-30, KXSOL15M-26DEC030230-30, KXXRP15M-26DEC030230-30); pendientes restantes 3; sin liquidar aún 2."
+12623,2026-12-03T07:28:23.589Z,INFO,⏱️ Desfase de reloj detectado vs Kalshi (-3679ms). Compensando automáticamente ventanas 15m y firmas.
+12622,2026-12-03T07:15:48.224Z,INFO,"ML backfill: 3 tickers etiquetados (KXBTC15M-26DEC030215-15, KXETH15M-26DEC030215-15, KXSOL15M-26DEC030215-15); pendientes restantes 1; sin liquidar aún 1."
+12621,2026-12-03T07:07:14.713Z,INFO,"Configuración restaurada desde archivo JSON (""Ganadora BTC/ETH 24/7 (Calibrada LIVE)""): ai_quant_hybrid · ensemble · KXBTC15M,KXETH15M · TP +18¢ / SL -14¢ (72 parámetros, 1 perfiles guardados; claves API y modo LIVE intactos)."
+12620,2026-12-03T07:03:28.749Z,INFO,Estrategia aplicada: IA + Quant Tendencia (ai_quant_hybrid · ensemble · Edge 6¢ · TP 18¢ / SL 18¢) — Capital y límites conservados.
+12619,2026-12-03T07:03:05.342Z,INFO,"Auto-Perfil seleccionó ""IA + Quant Tendencia"" (Tendencia Bajista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.18%): validación híbrida filtra trampas en tiempo real."
+12618,2026-12-03T07:00:45.461Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC030200-00, KXXRP15M-26DEC030200-00, KXSOL15M-26DEC030200-00, KXETH15M-26DEC030200-00); pendientes restantes 1; sin liquidar aún 1."
+12617,2026-12-03T06:45:46.962Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC030145-45, KXETH15M-26DEC030145-45, KXXRP15M-26DEC030145-45, KXSOL15M-26DEC030145-45); pendientes restantes 4; sin liquidar aún 3."
+12616,2026-12-03T06:30:26.376Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC030130-30, KXETH15M-26DEC030130-30, KXSOL15M-26DEC030130-30, KXXRP15M-26DEC030130-30); pendientes restantes 1; sin liquidar aún 1."
+12615,2026-12-03T06:27:28.569Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3889ms). Compensando automáticamente ventanas 15m y firmas.
+12614,2026-12-03T06:22:25.635Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-5538ms). Compensando automáticamente ventanas 15m y firmas.
+12613,2026-12-03T06:15:47.743Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC030115-15, KXETH15M-26DEC030115-15, KXSOL15M-26DEC030115-15, KXXRP15M-26DEC030115-15); pendientes restantes 2; sin liquidar aún 2."
+12612,2026-12-03T06:10:34.593Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3222ms). Compensando automáticamente ventanas 15m y firmas.
+12611,2026-12-03T06:05:31.749Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-5670ms). Compensando automáticamente ventanas 15m y firmas.
+12610,2026-12-03T06:04:36.336Z,INFO,Modelo ML local entrenado (1 Clic): web-640r | Brier OOS 0.0547 vs Libro 0.0505 | Acc 91.5%.
+12609,2026-12-03T06:00:46.751Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC030100-00, KXETH15M-26DEC030100-00, KXXRP15M-26DEC030100-00, KXSOL15M-26DEC030100-00); pendientes restantes 1; sin liquidar aún 1."
+12608,2026-12-03T05:57:40.838Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3095ms). Compensando automáticamente ventanas 15m y firmas.
+12607,2026-12-03T05:51:33.477Z,INFO,⏱️ Desfase de reloj detectado vs Kalshi (-4979ms). Compensando automáticamente ventanas 15m y firmas.
+12606,2026-12-03T05:45:46.090Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC030045-45, KXETH15M-26DEC030045-45, KXSOL15M-26DEC030045-45, KXXRP15M-26DEC030045-45); pendientes restantes 1; sin liquidar aún 1."
+12605,2026-12-03T05:30:47.619Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC030030-30, KXETH15M-26DEC030030-30, KXSOL15M-26DEC030030-30, KXXRP15M-26DEC030030-30); pendientes restantes 1; sin liquidar aún 1."
+12604,2026-12-03T05:15:45.676Z,INFO,"ML backfill: 3 tickers etiquetados (KXETH15M-26DEC030015-15, KXSOL15M-26DEC030015-15, KXXRP15M-26DEC030015-15); pendientes restantes 1; sin liquidar aún 1."
+12603,2026-12-03T05:15:21.347Z,TRADE,SETTLE WIN en KXBTC15M-26DEC030015-15: 2x NO | PnL neto +1.03 USD
+12602,2026-12-03T05:15:03.052Z,INFO,Posición expirada/cerrada limpiada: KXBTC15M-26DEC030015-15
+12601,2026-12-03T05:07:24.743Z,INFO,Modelo ML local entrenado (1 Clic): web-637r | Brier OOS 0.0488 vs Libro 0.0461 | Acc 92.8%.
+12599,2026-12-03T05:00:45.863Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC030000-00, KXETH15M-26DEC030000-00, KXSOL15M-26DEC030000-00, KXXRP15M-26DEC030000-00); pendientes restantes 1; sin liquidar aún 1."
+12598,2026-12-03T05:00:32.408Z,INFO,Posición manual detectada en Kalshi: 2x NO en KXBTC15M-26DEC030015-15 @ ~47¢ (monitoreo ultra-rápido activo).
+12597,2026-12-03T04:57:44.549Z,INFO,Modelo ML local entrenado (1 Clic): web-638r | Brier OOS 0.0488 vs Libro 0.0461 | Acc 92.8%.
+12596,2026-12-03T04:54:51.728Z,INFO,Estrategia aplicada: Autómata 3 Fases 15m (smart_15m_automaton · ensemble · Edge 6¢ · TP 18¢ / SL 18¢) — Capital y límites conservados.
+12595,2026-12-03T04:54:10.805Z,WARN,🚨 CUOTA GEMINI IA AGOTADA — Kalshi Quant Pro: TOPE DE GASTO MENSUAL EN GOOGLE AI STUDIO (429) · Tu proyecto en Google AI Studio alcanzó su límite de gasto mensual (429). Súbelo en https://ai.studio/spend o usa 'Auto-Seleccionar Mejor Perfil' (0 cuota).
+12594,2026-12-03T04:54:06.762Z,INFO,"Auto-Perfil continuo ACTIVADO. Perfil activo: ""IA + Quant Tendencia"" (Tendencia Bajista Fuerte 60m)."
+12593,2026-12-03T04:52:50.991Z,INFO,"Perfil personalizado activado: ""Ganadora BTC/ETH 24/7 (LIVE)"" (ai_quant_hybrid · ensemble)."
+12592,2026-12-03T04:52:37.720Z,INFO,"Configuración restaurada desde archivo JSON (""Ganadora BTC/ETH 24/7 (Calibrada LIVE)""): ai_quant_hybrid · ensemble · KXBTC15M,KXETH15M · TP +18¢ / SL -14¢ (72 parámetros, 1 perfiles guardados; claves API y modo LIVE intactos)."
+12591,2026-12-03T04:51:04.457Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-4454ms). Compensando automáticamente ventanas 15m y firmas.
+12590,2026-12-03T04:51:04.356Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+12588,2026-12-03T04:45:46.849Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC022345-45, KXETH15M-26DEC022345-45, KXSOL15M-26DEC022345-45, KXXRP15M-26DEC022345-45); pendientes restantes 2; sin liquidar aún 1."
+12581,2026-12-03T04:30:47.496Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC022330-30, KXETH15M-26DEC022330-30, KXSOL15M-26DEC022330-30, KXXRP15M-26DEC022330-30); pendientes restantes 2; sin liquidar aún 1."
+12580,2026-12-03T04:25:09.608Z,INFO,"Auto-Perfil seleccionó ""IA + Quant Tendencia"" (Tendencia Bajista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.08%): validación híbrida filtra trampas en tiempo real."
+12579,2026-12-03T04:25:05.856Z,INFO,"Auto-Perfil seleccionó ""IA + Quant Tendencia"" (Tendencia Bajista Fuerte 60m · 78%): Gemini IA activa + tendencia limpia (ATR 0.08%): validación híbrida filtra trampas en tiempo real."
+12578,2026-12-03T04:25:04.165Z,INFO,"Auto-Perfil continuo ACTIVADO. Perfil activo: ""IA + Quant Tendencia"" (Tendencia Bajista Fuerte 60m)."
+12577,2026-12-03T04:15:47.377Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC022315-15, KXETH15M-26DEC022315-15, KXSOL15M-26DEC022315-15, KXXRP15M-26DEC022315-15); pendientes restantes 2; sin liquidar aún 1."
+12573,2026-12-03T04:06:28.752Z,INFO,Modelo ML local entrenado (1 Clic): web-633r | Brier OOS 0.0461 vs Libro 0.0450 | Acc 93.2%.
+12569,2026-12-03T04:00:58.005Z,INFO,"ML backfill: 4 tickers etiquetados (KXETH15M-26DEC022300-00, KXSOL15M-26DEC022300-00, KXBTC15M-26DEC022300-00, KXXRP15M-26DEC022300-00); pendientes restantes 3; sin liquidar aún 3."
+12568,2026-12-03T03:54:40.004Z,TRADE,TAKE PROFIT MAKER +18¢ en KXBTC15M-26DEC022300-00 (2x NO vendido @ 49¢ | PnL neto +0.32 USD)
+12567,2026-12-03T03:54:37.776Z,WARN,STOP LOSS -29¢ en KXBTC15M-26DEC022300-00 (15x YES vendido @ 37¢ | PnL neto -4.84 USD)
+12566,2026-12-03T03:54:32.104Z,INFO,Posición actualizada desde Kalshi: 15x YES en KXBTC15M-26DEC022300-00 @ ~66¢.
+12565,2026-12-03T03:53:22.055Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3114ms). Compensando automáticamente ventanas 15m y firmas.
+12564,2026-12-03T03:53:16.455Z,INFO,TP Maker colocado en KXBTC15M-26DEC022300-00: 13x YES @ 84¢ (57ms)
+12563,2026-12-03T03:53:16.389Z,TRADE,IA GEMINI LIVE 13x YES en KXBTC15M-26DEC022300-00 @ 66¢ ($8.58) · 12ms | Conf 78% | Ventaja clara de +10.7c tras fees. Precio spot sobre EMA15 y VWAP con momentum alcista leve. Alta probabilidad estadística de cierre sobre strike.
+12562,2026-12-03T03:50:29.201Z,WARN,STOP LOSS -17¢ en KXBTC15M-26DEC022300-00 (2x NO vendido @ 23¢ | PnL neto -0.41 USD)
+12561,2026-12-03T03:49:31.783Z,INFO,🎯 TP Maker automático (2x) colocado sobre posición manual en KXBTC15M-26DEC022300-00 @ 58¢ (1.75% fee).
+12560,2026-12-03T03:49:31.742Z,INFO,Posición manual detectada en Kalshi: 3x NO en KXBTC15M-26DEC022300-00 @ ~40¢ (monitoreo ultra-rápido activo).
+12559,2026-12-03T03:48:34.713Z,INFO,🎯 TP Maker automático (2x) colocado sobre posición manual en KXBTC15M-26DEC022300-00 @ 49¢ (1.75% fee).
+12558,2026-12-03T03:48:34.678Z,INFO,Posición manual detectada en Kalshi: 3x NO en KXBTC15M-26DEC022300-00 @ ~31¢ (monitoreo ultra-rápido activo).
+12556,2026-12-03T03:45:55.380Z,INFO,"ML backfill: 3 tickers etiquetados (KXBTC15M-26DEC022245-45, KXSOL15M-26DEC022245-45, KXETH15M-26DEC022245-45); pendientes restantes 3; sin liquidar aún 3."
+12553,2026-12-03T03:45:00.746Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-5840ms). Compensando automáticamente ventanas 15m y firmas.
+12552,2026-12-03T03:30:46.072Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC022230-30, KXETH15M-26DEC022230-30, KXSOL15M-26DEC022230-30, KXXRP15M-26DEC022230-30); pendientes restantes 1; sin liquidar aún 1."
+12532,2026-12-03T03:15:34.423Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC022215-15, KXETH15M-26DEC022215-15, KXSOL15M-26DEC022215-15, KXXRP15M-26DEC022215-15); pendientes restantes 1; sin liquidar aún 1."
+12531,2026-12-03T03:06:45.209Z,WARN,STOP LOSS -24¢ en KXXRP15M-26DEC022215-15 (6x NO vendido @ 35¢ | PnL neto -1.65 USD)
+12529,2026-12-03T03:06:26.165Z,INFO,Modelo ML local entrenado (1 Clic): web-626r | Brier OOS 0.0385 vs Libro 0.0365 | Acc 94.4%.
+12528,2026-12-03T03:05:55.007Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3212ms). Compensando automáticamente ventanas 15m y firmas.
+12527,2026-12-03T03:04:49.272Z,TRADE,"[LIVE] COMPRA REAL 6x NO en KXXRP15M-26DEC022215-15 @ 59¢ ($3.54) · 17ms | [MULTI KXXRP15M] AUTÓMATA 15M [FASE 1 · APERTURA DOWN 10.2m] -> NO | +EV +12.0¢, 3m -0.10%, Macro BAJISTA · L2 Muro Institucional NO (5223 ct @ 56¢) [Ref 2 fuentes]"
+12526,2026-12-03T03:04:49.272Z,INFO,TP Maker (6x) colocado en libro: NO en KXXRP15M-26DEC022215-15 @ 77¢ (13ms)
+12525,2026-12-03T03:00:48.449Z,INFO,"ML backfill: 4 tickers etiquetados (KXXRP15M-26DEC022200-00, KXBTC15M-26DEC022200-00, KXETH15M-26DEC022200-00, KXSOL15M-26DEC022200-00); pendientes restantes 4; sin liquidar aún 1."
+12524,2026-12-03T03:00:05.774Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-5345ms). Compensando automáticamente ventanas 15m y firmas.
+12523,2026-12-03T02:57:21.555Z,INFO,Escala de capital aplicada: Estándar (4% saldo con Kelly · Tope $250/orden · Pérdida máx. $150/día). Estrategia intacta.
+12522,2026-12-03T02:55:10.273Z,TRADE,TAKE PROFIT MAKER +18¢ en KXXRP15M-26DEC022200-00 (6x NO vendido @ 85¢ | PnL neto +0.96 USD)
+12521,2026-12-03T02:55:05.690Z,INFO,Trailing Stop activado en KXXRP15M-26DEC022200-00 (+15¢): asegurando piso en +10¢ (77¢).
+12520,2026-12-03T02:55:05.218Z,INFO,Break-Even activado en KXXRP15M-26DEC022200-00 (+14¢): protegiendo piso neto en +6¢ (73¢).
+12519,2026-12-03T02:54:07.653Z,TRADE,"[LIVE] COMPRA REAL 6x NO en KXXRP15M-26DEC022200-00 @ 67¢ ($4.02) · 12ms | [MULTI KXXRP15M] AUTÓMATA 15M [FASE 2 · TENDENCIA DOWN 5.9m] -> NO | +EV +12.5¢, 3m -0.11% · L2 Barrido Agresivo NO (+12%) [Ref 2 fuentes]"
+12518,2026-12-03T02:54:07.653Z,INFO,TP Maker (6x) colocado en libro: NO en KXXRP15M-26DEC022200-00 @ 85¢ (24ms)
+12517,2026-12-03T02:45:48.150Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC022145-45, KXETH15M-26DEC022145-45, KXSOL15M-26DEC022145-45, KXXRP15M-26DEC022145-45); pendientes restantes 3; sin liquidar aún 3."
+12516,2026-12-03T02:36:09.499Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3541ms). Compensando automáticamente ventanas 15m y firmas.
+12515,2026-12-03T02:30:45.784Z,INFO,"ML backfill: 4 tickers etiquetados (KXETH15M-26DEC022130-30, KXSOL15M-26DEC022130-30, KXBTC15M-26DEC022130-30, KXXRP15M-26DEC022130-30); pendientes restantes 1; sin liquidar aún 1."
+12514,2026-12-03T02:30:05.259Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-5385ms). Compensando automáticamente ventanas 15m y firmas.
+12513,2026-12-03T02:15:46.740Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC022115-15, KXETH15M-26DEC022115-15, KXSOL15M-26DEC022115-15, KXXRP15M-26DEC022115-15); pendientes restantes 3; sin liquidar aún 3."
+12511,2026-12-03T02:07:21.226Z,INFO,⏱️ Desfase de reloj detectado vs Kalshi (-3171ms). Compensando automáticamente ventanas 15m y firmas.
+12510,2026-12-03T02:05:30.748Z,INFO,Modelo ML local entrenado (1 Clic): web-615r | Brier OOS 0.0242 vs Libro 0.0263 | Acc 96.5%.
+12509,2026-12-03T02:00:46.446Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC022100-00, KXETH15M-26DEC022100-00, KXSOL15M-26DEC022100-00, KXXRP15M-26DEC022100-00); pendientes restantes 1; sin liquidar aún 1."
+12508,2026-12-03T01:45:45.899Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC022045-45, KXXRP15M-26DEC022045-45, KXSOL15M-26DEC022045-45, KXETH15M-26DEC022045-45); pendientes restantes 1; sin liquidar aún 1."
+12507,2026-12-03T01:30:27.131Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC022030-30, KXSOL15M-26DEC022030-30, KXXRP15M-26DEC022030-30, KXETH15M-26DEC022030-30); pendientes restantes 1; sin liquidar aún 1."
+12506,2026-12-03T01:29:10.159Z,INFO,Modelo ML local entrenado (1 Clic): web-611r | Brier OOS 0.0244 vs Libro 0.0258 | Acc 96.4%.
+12505,2026-12-03T01:16:17.549Z,INFO,"ML backfill: 5 tickers etiquetados (KXUSDJPY15M-26DEC022015-30, KXGBPUSD15M-26DEC022015-30, KXUSDCAD15M-26DEC022015-30, KXAUDUSD15M-26DEC022015-30, KXUSDMXN15M-26DEC022015-30); pendientes restantes 4; sin liquidar aún 4."
+12503,2026-12-03T01:15:47.233Z,INFO,"ML backfill: 16 tickers etiquetados (KXBTC15M-26DEC022015-15, KXETH15M-26DEC022015-15, KXSOL15M-26DEC022015-15, KXXRP15M-26DEC022015-15, KXDOGE15M-26DEC022015-15, KXBNB15M-26DEC022015-15, KXNEAR15M-26DEC022015-15, KXHYPE15M-26DEC022015-15, KXZEC15M-26DEC022015-15, KXSILVER15M-26DEC022015-15, KXGOLD15M-26DEC022015-15, KXWTI15M-26DEC022015-15, KXBRENT15M-26DEC022015-15, KXNATGAS15M-26DEC022015-15, KXCOPPER15M-26DEC022015-15, KXEURUSD15M-26DEC022015-30); pendientes restantes 9; sin liquidar aún 0."
+12502,2026-12-03T01:06:18.788Z,INFO,Modelo ML local entrenado (1 Clic): web-611r | Brier OOS 0.0250 vs Libro 0.0257 | Acc 95.3%.
+12501,2026-12-03T01:06:04.027Z,INFO,Estrategia aplicada: Autómata 3 Fases 15m (smart_15m_automaton · ensemble · Edge 6¢ · TP 18¢ / SL 18¢) — Capital y límites conservados.
+12500,2026-12-03T01:05:41.659Z,INFO,"Operación Multi-Mercado 15m ACTIVA: 8 mercados (BTC, ETH, SOL, XRP, DOGE, BNB +2) · máx 2 posiciones simultáneas."
+12499,2026-12-03T01:05:39.165Z,INFO,Auto-Perfil continuo DESACTIVADO (modo manual).
+12498,2026-12-03T01:05:20.908Z,INFO,"Auto-Perfil seleccionó ""IA + Quant Tendencia"" (Tendencia Alcista Fuerte 60m · 85%): Gemini IA activa + tendencia limpia (ATR 0.05%): validación híbrida filtra trampas en tiempo real."
+12497,2026-12-03T01:05:19.864Z,INFO,"Auto-Perfil continuo ACTIVADO. Perfil activo: ""IA + Quant Tendencia"" (Tendencia Alcista Fuerte 60m)."
+12496,2026-12-03T01:05:10.277Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3577ms). Compensando automáticamente ventanas 15m y firmas.
+12495,2026-12-03T01:04:13.287Z,INFO,"Operación Multi-Mercado 15m ACTIVA: 30 mercados (BTC, ETH, SOL, XRP, DOGE, BNB +24) · máx 2 posiciones simultáneas."
+12494,2026-12-03T01:03:38.309Z,INFO,Estrategia aplicada: Autómata 3 Fases 15m (smart_15m_automaton · ensemble · Edge 6¢ · TP 18¢ / SL 18¢) — Capital y límites conservados.
+12493,2026-12-03T01:03:35.436Z,INFO,Estrategia aplicada: Autómata 3 Fases 15m (smart_15m_automaton · ensemble · Edge 6¢ · TP 18¢ / SL 18¢) — Capital y límites conservados.
+12492,2026-12-03T01:00:46.276Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC022000-00, KXXRP15M-26DEC022000-00, KXSOL15M-26DEC022000-00, KXETH15M-26DEC022000-00); pendientes restantes 1; sin liquidar aún 1."
+12491,2026-12-03T00:56:53.569Z,TRADE,TAKE PROFIT MAKER +16¢ en KXBTC15M-26DEC022000-00 (12x NO vendido @ 86¢ | PnL neto +1.71 USD)
+12490,2026-12-03T00:56:51.261Z,INFO,Trailing Stop activado en KXBTC15M-26DEC022000-00 (+14¢): asegurando piso en +9¢ (79¢).
+12489,2026-12-03T00:56:48.399Z,INFO,Break-Even activado en KXBTC15M-26DEC022000-00 (+11¢): protegiendo piso neto en +5¢ (75¢).
+12488,2026-12-03T00:56:18.163Z,INFO,TP Maker colocado en KXBTC15M-26DEC022000-00: 12x NO @ 86¢ (93ms)
+12487,2026-12-03T00:56:18.058Z,TRADE,IA GEMINI LIVE 12x NO en KXBTC15M-26DEC022000-00 @ 70¢ ($8.40) · 12ms | Conf 72% | El precio spot cotiza bajo el strike con tendencia bajista en 1m y 15m. El modelo indica una probabilidad de YES significativamente menor al precio actual.
+12486,2026-12-03T00:54:23.264Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+12484,2026-12-03T00:51:37.502Z,TRADE,TAKE PROFIT MAKER +18¢ en KXETH15M-26DEC022000-00 (13x YES vendido @ 75¢ | PnL neto +2.06 USD)
+12483,2026-12-03T00:51:36.728Z,INFO,Trailing Stop activado en KXETH15M-26DEC022000-00 (+17¢): asegurando piso en +10¢ (67¢).
+12482,2026-12-03T00:51:31.460Z,INFO,Break-Even activado en KXETH15M-26DEC022000-00 (+13¢): protegiendo piso neto en +6¢ (63¢).
+12481,2026-12-03T00:51:11.961Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3353ms). Compensando automáticamente ventanas 15m y firmas.
+12480,2026-12-03T00:50:43.687Z,TRADE,[LIVE] COMPRA REAL 13x YES en KXETH15M-26DEC022000-00 @ 57¢ ($7.41) · 15ms | [MULTI KXETH15M] IA + QUANT CONFIRMADO (72% · Macro60m ALCISTA · +EV +8.7¢) -> YES | El precio cotiza sobre el strike y VWAP con tendencia alcista en 60m. El modelo ensemble y drift justifican la entrada pese a la cercanía del strike. [Ref Spot]
+12479,2026-12-03T00:50:43.687Z,INFO,TP Maker (13x) colocado en libro: YES en KXETH15M-26DEC022000-00 @ 75¢ (15ms)
+12478,2026-12-03T00:47:29.918Z,WARN,STOP LOSS -22¢ en KXBTC15M-26DEC022000-00 (13x YES vendido @ 36¢ | PnL neto -3.30 USD)
+12477,2026-12-03T00:47:01.704Z,WARN,"SL no llenado (0/13) en KXBTC15M-26DEC022000-00 @ 38¢ (slip 0¢), reintentando."
+12476,2026-12-03T00:46:47.632Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC021945-45, KXETH15M-26DEC021945-45, KXSOL15M-26DEC021945-45, KXXRP15M-26DEC021945-45); pendientes restantes 4; sin liquidar aún 4."
+12475,2026-12-03T00:46:19.350Z,TRADE,[LIVE] COMPRA REAL 13x YES en KXBTC15M-26DEC022000-00 @ 58¢ ($7.54) · 11ms | IA + QUANT CONFIRMADO (72% · Confluencia 4/5 · +EV +7.2¢) -> YES | El precio spot mantiene soporte sobre el strike con confluencia alcista en modelos. EV positivo tras fees. RSI neutral permite margen de subida. · L2 Barrido Agresivo YES (+28%) [Ref 2 fuentes]
+12474,2026-12-03T00:46:19.350Z,INFO,TP Maker (13x) colocado en libro: YES en KXBTC15M-26DEC022000-00 @ 73¢ (12ms)
+12473,2026-12-03T00:43:51.447Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3264ms). Compensando automáticamente ventanas 15m y firmas.
+12472,2026-12-03T00:40:43.159Z,TRADE,TAKE PROFIT MAKER +15¢ en KXBTC15M-26DEC021945-45 (13x YES vendido @ 77¢ | PnL neto +1.68 USD)
+12471,2026-12-03T00:40:41.767Z,INFO,Trailing Stop activado en KXBTC15M-26DEC021945-45 (+13¢): asegurando piso en +9¢ (71¢).
+12470,2026-12-03T00:40:35.598Z,INFO,Break-Even activado en KXBTC15M-26DEC021945-45 (+12¢): protegiendo piso neto en +5¢ (67¢).
+12469,2026-12-03T00:40:26.035Z,TRADE,[LIVE] COMPRA REAL 13x YES en KXBTC15M-26DEC021945-45 @ 62¢ ($8.06) · 38ms | IA + QUANT CONFIRMADO (75% · Confluencia 4/5 · +EV +9.6¢) -> YES | El precio spot mantiene soporte sobre el strike y VWAP. Modelos indican probabilidad de cierre alcista superior al mercado. Spread ajustado y EV positivo. · L2 Muro Institucional NO (6597 ct @ 36¢) [Ref 2 fuentes]
+12468,2026-12-03T00:40:26.035Z,INFO,TP Maker (13x) colocado en libro: YES en KXBTC15M-26DEC021945-45 @ 77¢ (14ms)
+12467,2026-12-03T00:39:19.137Z,TRADE,TAKE PROFIT MAKER +15¢ en KXBTC15M-26DEC021945-45 (15x YES vendido @ 72¢ | PnL neto +1.93 USD)
+12466,2026-12-03T00:39:18.506Z,INFO,Trailing Stop activado en KXBTC15M-26DEC021945-45 (+13¢): asegurando piso en +9¢ (66¢).
+12465,2026-12-03T00:39:12.857Z,INFO,Break-Even activado en KXBTC15M-26DEC021945-45 (+11¢): protegiendo piso neto en +5¢ (62¢).
+12464,2026-12-03T00:37:20.126Z,INFO,Break-Even desarmado en KXBTC15M-26DEC021945-45 (Bid 56¢ cayó bajo piso neto post-fees 61¢); manteniendo protección TP/SL sin malvender en pérdida.
+12463,2026-12-03T00:37:07.212Z,INFO,Break-Even activado en KXBTC15M-26DEC021945-45 (+11¢): protegiendo piso neto en +5¢ (62¢).
+12462,2026-12-03T00:35:40.235Z,INFO,Break-Even desarmado en KXBTC15M-26DEC021945-45 (Bid 58¢ cayó bajo piso neto post-fees 61¢); manteniendo protección TP/SL sin malvender en pérdida.
+12461,2026-12-03T00:35:32.533Z,INFO,Break-Even activado en KXBTC15M-26DEC021945-45 (+10¢): protegiendo piso neto en +5¢ (62¢).
+12457,2026-12-03T00:34:00.993Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3338ms). Compensando automáticamente ventanas 15m y firmas.
+12454,2026-12-03T00:32:19.015Z,TRADE,[LIVE] COMPRA REAL 15x YES en KXBTC15M-26DEC021945-45 @ 57¢ ($8.55) · 16ms | IA + QUANT CONFIRMADO (72% · Macro60m ALCISTA · +EV +10.5¢) -> YES | El precio cotiza sobre el strike y VWAP con tendencia alcista en 15m. El modelo ensemble y la macro apoyan la probabilidad de cierre positivo. · L2 Barrido Agresivo YES (-23%) [Ref 2 fuentes]
+12453,2026-12-03T00:32:19.015Z,INFO,TP Maker (15x) colocado en libro: YES en KXBTC15M-26DEC021945-45 @ 72¢ (13ms)
+12452,2026-12-03T00:30:48.070Z,INFO,"ML backfill: 4 tickers etiquetados (KXETH15M-26DEC021930-30, KXBTC15M-26DEC021930-30, KXSOL15M-26DEC021930-30, KXXRP15M-26DEC021930-30); pendientes restantes 3; sin liquidar aún 2."
+12451,2026-12-03T00:27:38.006Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3132ms). Compensando automáticamente ventanas 15m y firmas.
+12450,2026-12-03T00:24:47.211Z,INFO,Estrategia aplicada: IA + Quant Tendencia (ai_quant_hybrid · ensemble · Edge 6¢ · TP 18¢ / SL 16¢) — Capital y límites conservados.
+12449,2026-12-03T00:22:23.745Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3555ms). Compensando automáticamente ventanas 15m y firmas.
+12448,2026-12-03T00:20:49.064Z,INFO,ML backfill: 1 tickers etiquetados (KXXRP15M-26DEC021915-15); pendientes restantes 4; sin liquidar aún 4.
+12447,2026-12-03T00:16:53.039Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3347ms). Compensando automáticamente ventanas 15m y firmas.
+12446,2026-12-03T00:15:46.843Z,INFO,"ML backfill: 3 tickers etiquetados (KXBTC15M-26DEC021915-15, KXETH15M-26DEC021915-15, KXSOL15M-26DEC021915-15); pendientes restantes 4; sin liquidar aún 3."
+12445,2026-12-03T00:07:00.240Z,ERROR,ML dataset: 14.29% de precios inválidos en 2026-12-02T18:00 (1/7); supera el límite de 5%.
+12444,2026-12-03T00:05:40.031Z,INFO,Modelo ML local entrenado (1 Clic): web-609r | Brier OOS 0.0171 vs Libro 0.0183 | Acc 97.1%.
+12443,2026-12-03T00:02:49.194Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3741ms). Compensando automáticamente ventanas 15m y firmas.
+12442,2026-12-03T00:00:46.245Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC021900-00, KXSOL15M-26DEC021900-00, KXETH15M-26DEC021900-00, KXXRP15M-26DEC021900-00); pendientes restantes 2; sin liquidar aún 1."
+12441,2026-12-02T23:56:35.979Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3110ms). Compensando automáticamente ventanas 15m y firmas.
+12439,2026-12-02T23:50:42.614Z,WARN,STOP LOSS -19¢ en KXBTC15M-26DEC021900-00 (10x NO vendido @ 48¢ | PnL neto -2.24 USD)
+12438,2026-12-02T23:50:04.358Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3088ms). Compensando automáticamente ventanas 15m y firmas.
+12437,2026-12-02T23:48:02.690Z,TRADE,"[LIVE] COMPRA REAL 10x NO en KXBTC15M-26DEC021900-00 @ 67¢ ($6.70) · 12ms | AUTÓMATA 15M [FASE 1 · APERTURA DOWN 12.0m] -> NO | +EV +6.5¢, 3m -0.16%, Macro BAJISTA [Ref 2 fuentes]"
+12436,2026-12-02T23:48:02.690Z,INFO,TP Maker (10x) colocado en libro: NO en KXBTC15M-26DEC021900-00 @ 84¢ (11ms)
+12433,2026-12-02T23:45:47.191Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC021845-45, KXETH15M-26DEC021845-45, KXXRP15M-26DEC021845-45, KXSOL15M-26DEC021845-45); pendientes restantes 1; sin liquidar aún 1."
+12432,2026-12-02T23:44:58.745Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3776ms). Compensando automáticamente ventanas 15m y firmas.
+12431,2026-12-02T23:38:41.194Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3332ms). Compensando automáticamente ventanas 15m y firmas.
+12430,2026-12-02T23:30:47.295Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC021830-30, KXETH15M-26DEC021830-30, KXSOL15M-26DEC021830-30, KXXRP15M-26DEC021830-30); pendientes restantes 3; sin liquidar aún 3."
+12428,2026-12-02T23:24:39.917Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-4799ms). Compensando automáticamente ventanas 15m y firmas.
+12426,2026-12-02T23:16:55.858Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3259ms). Compensando automáticamente ventanas 15m y firmas.
+12425,2026-12-02T23:15:47.276Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC021815-15, KXETH15M-26DEC021815-15, KXSOL15M-26DEC021815-15, KXXRP15M-26DEC021815-15); pendientes restantes 2; sin liquidar aún 2."
+12424,2026-12-02T23:15:46.324Z,ERROR,ML dataset: 12.5% de precios inválidos en 2026-12-02T17:00 (1/8); supera el límite de 5%.
+12423,2026-12-02T23:09:45.988Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3390ms). Compensando automáticamente ventanas 15m y firmas.
+12420,2026-12-02T23:05:17.360Z,INFO,Modelo ML local entrenado (1 Clic): web-608r | Brier OOS 0.0131 vs Libro 0.0143 | Acc 97.9%.
+12414,2026-12-02T23:01:17.354Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC021800-00, KXETH15M-26DEC021800-00, KXSOL15M-26DEC021800-00, KXXRP15M-26DEC021800-00); pendientes restantes 2; sin liquidar aún 2."
+12413,2026-12-02T22:58:27.868Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3053ms). Compensando automáticamente ventanas 15m y firmas.
+12412,2026-12-02T22:45:47.331Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC021745-45, KXETH15M-26DEC021745-45, KXSOL15M-26DEC021745-45, KXXRP15M-26DEC021745-45); pendientes restantes 2; sin liquidar aún 1."
+12410,2026-12-02T22:38:58.433Z,INFO,Modelo ML local entrenado (1 Clic): web-606r | Brier OOS 0.0136 vs Libro 0.0148 | Acc 97.9%.
+12409,2026-12-02T22:37:26.925Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-4123ms). Compensando automáticamente ventanas 15m y firmas.
+12408,2026-12-02T22:31:59.625Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3175ms). Compensando automáticamente ventanas 15m y firmas.
+12407,2026-12-02T22:30:46.811Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC021730-30, KXETH15M-26DEC021730-30, KXXRP15M-26DEC021730-30, KXSOL15M-26DEC021730-30); pendientes restantes 1; sin liquidar aún 1."
+12406,2026-12-02T22:22:54.426Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3204ms). Compensando automáticamente ventanas 15m y firmas.
+12405,2026-12-02T22:17:23.399Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3237ms). Compensando automáticamente ventanas 15m y firmas.
+12404,2026-12-02T22:15:46.531Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC021715-15, KXETH15M-26DEC021715-15, KXSOL15M-26DEC021715-15, KXXRP15M-26DEC021715-15); pendientes restantes 3; sin liquidar aún 1."
+12402,2026-12-02T22:07:00.308Z,ERROR,ML dataset: 16.67% de precios inválidos en 2026-12-02T16:00 (1/6); supera el límite de 5%.
+12401,2026-12-02T22:05:46.854Z,INFO,Modelo ML local entrenado (1 Clic): web-608r | Brier OOS 0.0136 vs Libro 0.0148 | Acc 97.9%.
+12400,2026-12-02T22:02:21.006Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3139ms). Compensando automáticamente ventanas 15m y firmas.
+12398,2026-12-02T22:00:46.279Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC021700-00, KXETH15M-26DEC021700-00, KXXRP15M-26DEC021700-00, KXSOL15M-26DEC021700-00); pendientes restantes 1; sin liquidar aún 1."
+12395,2026-12-02T21:55:55.547Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3273ms). Compensando automáticamente ventanas 15m y firmas.
+12385,2026-12-02T21:52:25.673Z,INFO,"Operación Multi-Mercado 15m ACTIVA: 2 mercados (BTC, ETH) · máx 2 posiciones simultáneas."
+12384,2026-12-02T21:52:24.460Z,INFO,Operación Multi-Mercado DESACTIVADA (operando solo KXBTC15M · 2 mercados guardados en lista).
+12383,2026-12-02T21:50:11.948Z,WARN,STOP LOSS -22¢ en KXXRP15M-26DEC021700-00 (5x NO vendido @ 46¢ | PnL neto -1.27 USD)
+12382,2026-12-02T21:49:11.611Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3023ms). Compensando automáticamente ventanas 15m y firmas.
+12381,2026-12-02T21:47:56.031Z,TRADE,"[LIVE] COMPRA REAL 5x NO en KXXRP15M-26DEC021700-00 @ 68¢ ($3.40) · 13ms | [MULTI KXXRP15M] AUTÓMATA 15M [FASE 1 · APERTURA DOWN 12.1m] -> NO | +EV +11.0¢, 3m -0.30%, Macro BAJISTA [Ref 2 fuentes]"
+12380,2026-12-02T21:47:56.031Z,INFO,TP Maker (5x) colocado en libro: NO en KXXRP15M-26DEC021700-00 @ 86¢ (14ms)
+12379,2026-12-02T21:45:46.327Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC021645-45, KXETH15M-26DEC021645-45, KXXRP15M-26DEC021645-45, KXSOL15M-26DEC021645-45); pendientes restantes 1; sin liquidar aún 1."
+12378,2026-12-02T21:44:01.037Z,ERROR,ML dataset: 5.77% de precios inválidos en 2026-12-02T15:00 (3/52); supera el límite de 5%.
+12377,2026-12-02T21:43:59.844Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3442ms). Compensando automáticamente ventanas 15m y firmas.
+12376,2026-12-02T21:43:59.741Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+12373,2026-12-02T21:31:52.651Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC021630-30, KXETH15M-26DEC021630-30, KXSOL15M-26DEC021630-30, KXXRP15M-26DEC021630-30); pendientes restantes 2; sin liquidar aún 1."
+12372,2026-12-02T21:31:51.676Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3474ms). Compensando automáticamente ventanas 15m y firmas.
+12371,2026-12-02T21:31:51.570Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+12369,2026-12-02T21:26:34.712Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3459ms). Compensando automáticamente ventanas 15m y firmas.
+12362,2026-12-02T21:20:48.772Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3383ms). Compensando automáticamente ventanas 15m y firmas.
+12361,2026-12-02T21:15:47.574Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC021615-15, KXETH15M-26DEC021615-15, KXSOL15M-26DEC021615-15, KXXRP15M-26DEC021615-15); pendientes restantes 3; sin liquidar aún 3."
+12360,2026-12-02T21:15:00.924Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-4675ms). Compensando automáticamente ventanas 15m y firmas.
+12359,2026-12-02T21:14:51.681Z,ERROR,ML dataset: 9.09% de precios inválidos en 2026-12-02T15:00 (1/11); supera el límite de 5%.
+12358,2026-12-02T21:11:25.527Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+12356,2026-12-02T21:07:01.603Z,ERROR,ML dataset: 16.67% de precios inválidos en 2026-12-02T15:00 (1/6); supera el límite de 5%.
+12355,2026-12-02T21:05:52.393Z,INFO,Modelo ML local entrenado (1 Clic): web-607r | Brier OOS 0.0077 vs Libro 0.0102 | Acc 98.9%.
+12354,2026-12-02T21:04:01.823Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-5071ms). Compensando automáticamente ventanas 15m y firmas.
+12353,2026-12-02T21:00:47.514Z,INFO,"ML backfill: 2 tickers etiquetados (KXXRP15M-26DEC021600-00, KXINX15M-26DEC021600-00); pendientes restantes 1; sin liquidar aún 1."
+12351,2026-12-02T20:57:33.394Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3052ms). Compensando automáticamente ventanas 15m y firmas.
+12350,2026-12-02T20:45:47.177Z,INFO,"ML backfill: 2 tickers etiquetados (KXXRP15M-26DEC021545-45, KXSOL15M-26DEC021545-45); pendientes restantes 4; sin liquidar aún 4."
+12348,2026-12-02T20:44:48.257Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3909ms). Compensando automáticamente ventanas 15m y firmas.
+12347,2026-12-02T20:39:00.326Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-4540ms). Compensando automáticamente ventanas 15m y firmas.
+12345,2026-12-02T20:30:46.799Z,INFO,"ML backfill: 5 tickers etiquetados (KXBTC15M-26DEC021530-30, KXETH15M-26DEC021530-30, KXSOL15M-26DEC021530-30, KXXRP15M-26DEC021530-30, KXINX15M-26DEC021530-30); pendientes restantes 2; sin liquidar aún 2."
+12344,2026-12-02T20:27:01.611Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3356ms). Compensando automáticamente ventanas 15m y firmas.
+12342,2026-12-02T20:20:03.019Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3286ms). Compensando automáticamente ventanas 15m y firmas.
+12341,2026-12-02T20:15:45.679Z,INFO,"ML backfill: 5 tickers etiquetados (KXBTC15M-26DEC021515-15, KXETH15M-26DEC021515-15, KXSOL15M-26DEC021515-15, KXXRP15M-26DEC021515-15, KXINX15M-26DEC021515-15); pendientes restantes 1; sin liquidar aún 1."
+12340,2026-12-02T20:10:13.481Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3793ms). Compensando automáticamente ventanas 15m y firmas.
+12339,2026-12-02T20:07:17.386Z,INFO,Toma Escalonada 50% TP Maker + 50% Runner 100¢: DESACTIVADA.
+12338,2026-12-02T20:07:00.375Z,ERROR,ML dataset: 12.5% de precios inválidos en 2026-12-02T14:00 (1/8); supera el límite de 5%.
+12337,2026-12-02T20:05:36.999Z,INFO,Escala de capital aplicada: Estándar (4% saldo con Kelly · Tope $250/orden · Pérdida máx. $150/día). Estrategia intacta.
+12336,2026-12-02T20:05:35.437Z,INFO,Escala de capital aplicada: Micro (2% saldo con Kelly · Tope $25/orden · Pérdida máx. $15/día). Estrategia intacta.
+12335,2026-12-02T20:05:32.631Z,INFO,Escala de capital aplicada: Estándar (4% saldo con Kelly · Tope $250/orden · Pérdida máx. $150/día). Estrategia intacta.
+12334,2026-12-02T20:05:30.421Z,INFO,Escala de capital aplicada: Pro (5% saldo con Kelly · Tope $1500/orden · Pérdida máx. $750/día). Estrategia intacta.
+12333,2026-12-02T20:05:28.906Z,INFO,Escala de capital aplicada: Estándar (4% saldo con Kelly · Tope $250/orden · Pérdida máx. $150/día). Estrategia intacta.
+12332,2026-12-02T20:05:27.276Z,INFO,Escala de capital aplicada: Pro (5% saldo con Kelly · Tope $1500/orden · Pérdida máx. $750/día). Estrategia intacta.
+12331,2026-12-02T20:05:24.343Z,INFO,Escala de capital aplicada: Estándar (4% saldo con Kelly · Tope $250/orden · Pérdida máx. $150/día). Estrategia intacta.
+12330,2026-12-02T20:05:22.848Z,INFO,Escala de capital aplicada: Pro (5% saldo con Kelly · Tope $1500/orden · Pérdida máx. $750/día). Estrategia intacta.
+12329,2026-12-02T20:04:45.540Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-4164ms). Compensando automáticamente ventanas 15m y firmas.
+12328,2026-12-02T20:03:50.702Z,INFO,Escala de capital aplicada: Estándar (4% saldo con Kelly · Tope $250/orden · Pérdida máx. $150/día). Estrategia intacta.
+12327,2026-12-02T20:03:49.393Z,INFO,Escala de capital aplicada: Micro (2% saldo con Kelly · Tope $25/orden · Pérdida máx. $15/día). Estrategia intacta.
+12326,2026-12-02T20:03:15.790Z,INFO,Escala de capital aplicada: Estándar (4% saldo con Kelly · Tope $250/orden · Pérdida máx. $150/día). Estrategia intacta.
+12325,2026-12-02T20:00:46.707Z,INFO,"ML backfill: 5 tickers etiquetados (KXETH15M-26DEC021500-00, KXBTC15M-26DEC021500-00, KXSOL15M-26DEC021500-00, KXXRP15M-26DEC021500-00, KXINX15M-26DEC021500-00); pendientes restantes 1; sin liquidar aún 1."
+12324,2026-12-02T19:59:45.466Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3186ms). Compensando automáticamente ventanas 15m y firmas.
+12323,2026-12-02T19:56:08.799Z,TRADE,BREAK-EVEN +2¢ en KXETH15M-26DEC021500-00 (3x YES vendido @ 54¢ | PnL neto -0.06 USD)
+12322,2026-12-02T19:55:19.437Z,TRADE,🏃 Toma Escalonada 50% completada en KXETH15M-26DEC021500-00: 3x YES pasan a RUNNER GRATIS -> 100¢ (Break-Even activo).
+12321,2026-12-02T19:55:19.437Z,TRADE,TAKE PROFIT MAKER +20¢ en KXETH15M-26DEC021500-00 (4x YES vendido @ 72¢ | PnL neto +0.71 USD)
+12320,2026-12-02T19:55:18.907Z,INFO,Trailing Stop activado en KXETH15M-26DEC021500-00 (+19¢): asegurando piso en +11¢ (63¢).
+12319,2026-12-02T19:55:16.560Z,INFO,Break-Even activado en KXETH15M-26DEC021500-00 (+15¢): protegiendo piso neto en +6¢ (58¢).
+12318,2026-12-02T19:53:13.199Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3214ms). Compensando automáticamente ventanas 15m y firmas.
+12317,2026-12-02T19:51:36.914Z,TRADE,"[LIVE] COMPRA REAL 7x YES en KXETH15M-26DEC021500-00 @ 52¢ ($3.64) · 8ms | [MULTI KXETH15M] AUTÓMATA 15M [FASE 2 · TENDENCIA UP 8.4m] -> YES | +EV +7.5¢, 3m +0.05% [Ref Spot]"
+12316,2026-12-02T19:51:36.914Z,INFO,TP1 Escalonado 50% (4/7x) colocado en libro: YES en KXETH15M-26DEC021500-00 @ 72¢ (11ms)
+12315,2026-12-02T19:50:46.355Z,TRADE,BREAK-EVEN +2¢ en KXBTC15M-26DEC021500-00 (3x YES vendido @ 52¢ | PnL neto -0.06 USD)
+12314,2026-12-02T19:48:54.481Z,TRADE,🏃 Toma Escalonada 50% completada en KXBTC15M-26DEC021500-00: 3x YES pasan a RUNNER GRATIS -> 100¢ (Break-Even activo).
+12313,2026-12-02T19:48:54.481Z,TRADE,TAKE PROFIT MAKER +17¢ en KXBTC15M-26DEC021500-00 (4x YES vendido @ 67¢ | PnL neto +0.59 USD)
+12312,2026-12-02T19:48:53.966Z,INFO,Trailing Stop activado en KXBTC15M-26DEC021500-00 (+17¢): asegurando piso en +10¢ (60¢).
+12311,2026-12-02T19:48:53.743Z,INFO,Break-Even activado en KXBTC15M-26DEC021500-00 (+13¢): protegiendo piso neto en +6¢ (56¢).
+12305,2026-12-02T19:48:27.514Z,TRADE,"[LIVE] COMPRA REAL 7x YES en KXBTC15M-26DEC021500-00 @ 50¢ ($3.50) · 10ms | AUTÓMATA 15M [FASE 1 · APERTURA UP 11.5m] -> YES | +EV +6.9¢, 3m +0.06%, Macro ALCISTA · L2 Muro Institucional YES (5673 ct @ 49¢) [Ref 2 fuentes]"
+12304,2026-12-02T19:48:27.514Z,INFO,TP1 Escalonado 50% (4/7x) colocado en libro: YES en KXBTC15M-26DEC021500-00 @ 67¢ (11ms)
+12302,2026-12-02T19:47:20.811Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3323ms). Compensando automáticamente ventanas 15m y firmas.
+12301,2026-12-02T19:45:45.932Z,INFO,"ML backfill: 5 tickers etiquetados (KXBTC15M-26DEC021445-45, KXETH15M-26DEC021445-45, KXSOL15M-26DEC021445-45, KXXRP15M-26DEC021445-45, KXINX15M-26DEC021445-45); pendientes restantes 2; sin liquidar aún 2."
+12300,2026-12-02T19:42:02.767Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3188ms). Compensando automáticamente ventanas 15m y firmas.
+12299,2026-12-02T19:34:53.973Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3614ms). Compensando automáticamente ventanas 15m y firmas.
+12298,2026-12-02T19:30:47.728Z,INFO,"ML backfill: 9 tickers etiquetados (KXBTC15M-26DEC021430-30, KXETH15M-26DEC021430-30, KXSOL15M-26DEC021430-30, KXXRP15M-26DEC021430-30, KXDOGE15M-26DEC021430-30, KXBNB15M-26DEC021430-30, KXGOLD15M-26DEC021430-30, KXINX15M-26DEC021430-30, KXEURUSD15M-26DEC021430-30); pendientes restantes 1; sin liquidar aún 0."
+12296,2026-12-02T19:28:13.146Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3269ms). Compensando automáticamente ventanas 15m y firmas.
+12295,2026-12-02T19:27:09.721Z,INFO,"Operación Multi-Mercado 15m ACTIVA: 8 mercados (BTC, ETH, SOL, XRP, DOGE, BNB +2) · máx 2 posiciones simultáneas."
+12294,2026-12-02T19:24:05.989Z,INFO,"Operación Multi-Mercado 15m ACTIVA: 8 mercados (BTC, ETH, SOL, XRP, DOGE, BNB +2) · máx 2 posiciones simultáneas."
+12293,2026-12-02T19:17:56.414Z,INFO,Estrategia aplicada: Autómata 3 Fases 15m (smart_15m_automaton · ensemble · Edge 6¢ · TP 17¢ / SL 15¢) — Capital y límites conservados.
+12292,2026-12-02T19:17:50.033Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3279ms). Compensando automáticamente ventanas 15m y firmas.
+12291,2026-12-02T19:15:46.432Z,INFO,"ML backfill: 2 tickers etiquetados (KXETH15M-26DEC021415-15, KXBTC15M-26DEC021415-15); pendientes restantes 1; sin liquidar aún 1."
+12289,2026-12-02T19:14:08.878Z,ERROR,ML dataset: 8.33% de precios inválidos en 2026-12-02T13:00 (1/12); supera el límite de 5%.
+12288,2026-12-02T19:10:27.869Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3234ms). Compensando automáticamente ventanas 15m y firmas.
+12287,2026-12-02T19:06:53.672Z,INFO,Modelo ML local entrenado (1 Clic): web-593r | Brier OOS 0.0094 vs Libro 0.0133 | Acc 98.5%.
+12286,2026-12-02T19:01:55.798Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3629ms). Compensando automáticamente ventanas 15m y firmas.
+12285,2026-12-02T19:00:47.269Z,INFO,ML backfill: 1 tickers etiquetados (KXETH15M-26DEC021400-00); pendientes restantes 2; sin liquidar aún 2.
+12283,2026-12-02T18:48:39.134Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3192ms). Compensando automáticamente ventanas 15m y firmas.
+12282,2026-12-02T18:45:47.756Z,INFO,ML backfill: 1 tickers etiquetados (KXETH15M-26DEC021345-45); pendientes restantes 2; sin liquidar aún 2.
+12280,2026-12-02T18:40:07.001Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3215ms). Compensando automáticamente ventanas 15m y firmas.
+12279,2026-12-02T18:32:21.154Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3539ms). Compensando automáticamente ventanas 15m y firmas.
+12278,2026-12-02T18:30:46.422Z,INFO,"ML backfill: 2 tickers etiquetados (KXBTC15M-26DEC021330-30, KXETH15M-26DEC021330-30); pendientes restantes 1; sin liquidar aún 1."
+12277,2026-12-02T18:26:13.959Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3633ms). Compensando automáticamente ventanas 15m y firmas.
+12276,2026-12-02T18:15:46.968Z,ERROR,ML dataset: 11.11% de precios inválidos en 2026-12-02T12:00 (1/9); supera el límite de 5%.
+12274,2026-12-02T18:11:28.968Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3502ms). Compensando automáticamente ventanas 15m y firmas.
+12273,2026-12-02T18:06:26.490Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3440ms). Compensando automáticamente ventanas 15m y firmas.
+12272,2026-12-02T18:04:56.476Z,INFO,Modelo ML local entrenado (1 Clic): web-591r | Brier OOS 0.0096 vs Libro 0.0115 | Acc 98.4%.
+12270,2026-12-02T17:59:25.019Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3584ms). Compensando automáticamente ventanas 15m y firmas.
+12263,2026-12-02T17:48:35.659Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3321ms). Compensando automáticamente ventanas 15m y firmas.
+12262,2026-12-02T17:45:46.067Z,ERROR,ML dataset: 5.88% de precios inválidos en 2026-12-02T11:00 (3/51); supera el límite de 5%.
+12261,2026-12-02T17:45:46.003Z,INFO,"ML backfill: 2 tickers etiquetados (KXBTC15M-26DEC021245-45, KXETH15M-26DEC021245-45); pendientes restantes 1; sin liquidar aún 1."
+12259,2026-12-02T17:44:15.401Z,INFO,Estrategia aplicada: Autómata 3 Fases 15m (smart_15m_automaton · ensemble · Edge 6¢ · TP 17¢ / SL 15¢) — Capital y límites conservados.
+12258,2026-12-02T17:44:01.204Z,INFO,Modelo ML local entrenado (1 Clic): web-590r | Brier OOS 0.0098 vs Libro 0.0118 | Acc 98.3%.
+12257,2026-12-02T17:41:38.814Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-9611ms). Compensando automáticamente ventanas 15m y firmas.
+12256,2026-12-02T17:41:38.771Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+12254,2026-12-02T17:30:46.005Z,INFO,"ML backfill: 2 tickers etiquetados (KXBTC15M-26DEC021230-30, KXETH15M-26DEC021230-30); pendientes restantes 1; sin liquidar aún 1."
+12253,2026-12-02T17:28:30.060Z,ERROR,ML dataset: 5.56% de precios inválidos en 2026-12-02T11:00 (1/18); supera el límite de 5%.
+12252,2026-12-02T17:15:46.826Z,INFO,ML backfill: 1 tickers etiquetados (KXETH15M-26DEC021215-15); pendientes restantes 1; sin liquidar aún 1.
