@@ -4727,29 +4727,107 @@ app.post("/api/push/unsubscribe", (req, res) => {
   res.json({ ok: true });
 });
 
-const SW_JS = `const CACHE_NAME = 'kalshi-quant-pwa-v1';
+const SW_JS = `const CACHE_NAME = 'kalshi-quant-pwa-v2';
 const STATIC_ASSETS = ['/favicon.svg', '/manifest.json', '/styles.css'];
+const IN_FLIGHT_PUTS = new Map();
+
+function canCacheResponse(reqUrl, resp) {
+  if (!resp || resp.status !== 200) return false;
+  if (resp.type !== 'basic' && resp.type !== 'cors') return false;
+  if (reqUrl.protocol !== 'http:' && reqUrl.protocol !== 'https:') return false;
+  if (reqUrl.origin !== self.location.origin) return false;
+  const vary = (resp.headers && resp.headers.get('vary')) || '';
+  if (vary.trim() === '*') return false;
+  return true;
+}
+
+function safeCachePut(cacheKey, responseClone) {
+  const prev = IN_FLIGHT_PUTS.get(cacheKey) || Promise.resolve();
+  const next = prev
+    .catch(function() {})
+    .then(function() {
+      return caches.open(CACHE_NAME);
+    })
+    .then(function(cache) {
+      return cache.put(cacheKey, responseClone);
+    })
+    .catch(function() {
+      // Silently ignore Chrome CacheStorage race/quota/iframe internal errors
+    })
+    .finally(function() {
+      if (IN_FLIGHT_PUTS.get(cacheKey) === next) {
+        IN_FLIGHT_PUTS.delete(cacheKey);
+      }
+    });
+  IN_FLIGHT_PUTS.set(cacheKey, next);
+  return next;
+}
+
 self.addEventListener('install', function(event) {
   self.skipWaiting();
-  event.waitUntil(caches.open(CACHE_NAME).then(function(c) { return c.addAll(STATIC_ASSETS).catch(function(){}); }));
+  event.waitUntil(
+    Promise.all(
+      STATIC_ASSETS.map(function(assetPath) {
+        return fetch(assetPath, { cache: 'no-cache' })
+          .then(function(resp) {
+            const u = new URL(assetPath, self.location.origin);
+            if (!canCacheResponse(u, resp)) return;
+            return safeCachePut(u.pathname, resp.clone());
+          })
+          .catch(function() {});
+      })
+    ).catch(function() {})
+  );
 });
+
 self.addEventListener('activate', function(event) {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    caches.keys()
+      .then(function(keys) {
+        return Promise.all(
+          keys.map(function(k) {
+            if (k !== CACHE_NAME) return caches.delete(k).catch(function() {});
+            return Promise.resolve();
+          })
+        );
+      })
+      .catch(function() {})
+      .then(function() {
+        return self.clients.claim();
+      })
+  );
 });
+
 self.addEventListener('fetch', function(event) {
   if (event.request.method !== 'GET') return;
-  const u = new URL(event.request.url);
+  let u;
+  try {
+    u = new URL(event.request.url);
+  } catch (_) {
+    return;
+  }
+  if (u.origin !== self.location.origin) return;
   if (u.pathname.startsWith('/api/')) return;
   if (STATIC_ASSETS.includes(u.pathname) || u.pathname.startsWith('/vendor/')) {
+    const cacheKey = u.pathname + u.search;
     event.respondWith(
-      fetch(event.request).then(function(resp) {
-        const clone = resp.clone();
-        caches.open(CACHE_NAME).then(function(c) { c.put(event.request, clone); });
-        return resp;
-      }).catch(function() { return caches.match(event.request); })
+      fetch(event.request)
+        .then(function(resp) {
+          if (canCacheResponse(u, resp)) {
+            const clone = resp.clone();
+            event.waitUntil(safeCachePut(cacheKey, clone));
+          }
+          return resp;
+        })
+        .catch(function() {
+          return caches.match(cacheKey).then(function(hit) {
+            return hit || caches.match(event.request);
+          });
+        })
     );
   }
 });
+
 self.addEventListener('push', function(event) {
   let data = { title: 'Kalshi Quant Pro', body: 'Nueva operación ejecutada', url: '/' };
   try { if (event.data) data = Object.assign(data, event.data.json()); } catch (_) {}
@@ -4761,14 +4839,15 @@ self.addEventListener('push', function(event) {
     data: { url: data.url || '/' }
   }));
 });
+
 self.addEventListener('notificationclick', function(event) {
   event.notification.close();
   event.waitUntil(clients.openWindow((event.notification.data && event.notification.data.url) || '/'));
 });`;
 
 app.get("/sw.js", (_req, res) => {
-  res.setHeader("Content-Type", "application/javascript");
-  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
   res.status(200).send(SW_JS);
 });
 
