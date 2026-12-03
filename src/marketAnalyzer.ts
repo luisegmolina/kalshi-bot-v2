@@ -2090,6 +2090,7 @@ export async function analyzeMarket(params: {
         price > vwap &&
         yes_ask !== null &&
         yes_ask >= 50 &&
+        yes_ask <= FASE1_MAX_ENTRY_PRICE_CENTS &&
         chg3m >= openMomMin &&
         ctx60m.bias === "yes" &&
         edgeYes >= minEdge &&
@@ -2100,6 +2101,7 @@ export async function analyzeMarket(params: {
         price < vwap &&
         no_ask !== null &&
         no_ask >= 50 &&
+        no_ask <= FASE1_MAX_ENTRY_PRICE_CENTS &&
         chg3m <= -openMomMin &&
         ctx60m.bias === "no" &&
         edgeNo >= minEdge &&
@@ -2118,7 +2120,7 @@ export async function analyzeMarket(params: {
         confluenceScore = 4;
         reason = `AUTÓMATA 15M [FASE 1 · APERTURA DOWN ${mLeft.toFixed(1)}m] -> NO | +EV +${edgeNo.toFixed(1)}¢, 3m ${chg3m.toFixed(2)}%, Macro ${ctx60m.label}`;
       } else {
-        reason = `Autómata 15m [Fase 1 · Apertura ${mLeft.toFixed(1)}m]: esperando tendencia confirmada (EMA+VWAP+Macro 60m+Ask≥50¢, YES ${edgeYes >= 0 ? "+" : ""}${edgeYes.toFixed(1)}¢ / NO ${edgeNo >= 0 ? "+" : ""}${edgeNo.toFixed(1)}¢).`;
+        reason = `Autómata 15m [Fase 1 · Apertura ${mLeft.toFixed(1)}m]: esperando tendencia confirmada (EMA+VWAP+Macro 60m+Ask 50–${FASE1_MAX_ENTRY_PRICE_CENTS}¢, YES ${edgeYes >= 0 ? "+" : ""}${edgeYes.toFixed(1)}¢ / NO ${edgeNo >= 0 ? "+" : ""}${edgeNo.toFixed(1)}¢).`;
       }
     } else {
       // Fase 2 · Desarrollo (4.0m..9.5m): continuación tendencial alineada (EMA+VWAP+Strike+favorito libro) o reversión extrema
@@ -2477,9 +2479,19 @@ export async function analyzeMarket(params: {
     if ((decision === "yes" || decision === "no") && strategy !== "manual" && strategy !== "copilot_manual") {
       const cMinP = Math.trunc(Number(cfg.min_price_cents ?? 1));
       const cMaxP = Math.trunc(Number(cfg.max_price_cents ?? 99));
+      const fase1Cap = evaluateFase1EntryPriceCap({
+        minutesLeft: minutes_left,
+        askCents: chosenAsk,
+        maxPriceCents: cMaxP,
+        isEndgame: isEndgameHarvest,
+        strategy,
+      });
       if (chosenAsk < cMinP || chosenAsk > cMaxP) {
         decision = "wait";
         reason = `Señal descartada: Ask ${chosenAsk}¢ fuera de rango (${cMinP}¢–${cMaxP}¢).`;
+      } else if (fase1Cap.blocked) {
+        decision = "wait";
+        reason = fase1Cap.reasonEs;
       }
     }
     if ((decision === "yes" || decision === "no") && strategy !== "manual" && strategy !== "copilot_manual") {
@@ -3279,5 +3291,43 @@ export function evaluateSpotVsBookBasisGuard(
   }
   return { allowed: true, cushionAtr: roundTo(cushionAtr, 2), code: "ok", reasonEs: "" };
 }
+
+/**
+ * Fase 1 (>9.0m left) Entry Price Cap:
+ * Prevents buying expensive 65¢–75¢ contracts early in the 15-minute round where routine
+ * 2–3 minute pullbacks trigger Stop Loss before the contract resolves at 100¢.
+ */
+export const FASE1_MIN_MINUTES_LEFT = 9.0;
+export const FASE1_MAX_ENTRY_PRICE_CENTS = 62;
+
+export function evaluateFase1EntryPriceCap(params: {
+  minutesLeft: number;
+  askCents: number;
+  maxPriceCents: number;
+  isEndgame: boolean;
+  strategy: string;
+}): { blocked: boolean; effectiveMaxCents: number; reasonEs: string } {
+  const cMax = Math.max(1, Math.min(99, Math.trunc(Number(params.maxPriceCents || 99))));
+  if (
+    params.isEndgame ||
+    params.strategy === "manual" ||
+    params.strategy === "copilot_manual" ||
+    params.strategy === "endgame_safe" ||
+    !Number.isFinite(params.minutesLeft) ||
+    params.minutesLeft <= FASE1_MIN_MINUTES_LEFT
+  ) {
+    return { blocked: false, effectiveMaxCents: cMax, reasonEs: "" };
+  }
+  const effectiveMaxCents = Math.min(cMax, FASE1_MAX_ENTRY_PRICE_CENTS);
+  if (params.askCents > effectiveMaxCents) {
+    return {
+      blocked: true,
+      effectiveMaxCents,
+      reasonEs: `Tope Fase 1 (${params.minutesLeft.toFixed(1)}m rest.): Ask ${params.askCents}¢ supera el límite temprano de ${effectiveMaxCents}¢ para evitar stops prematuros.`,
+    };
+  }
+  return { blocked: false, effectiveMaxCents, reasonEs: "" };
+}
+
 
 

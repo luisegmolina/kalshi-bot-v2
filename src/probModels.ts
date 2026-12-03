@@ -233,21 +233,23 @@ export function calcProbParkinsonDrift(inputs: ProbModelInputs): number {
   const closes = candles.map((c) => c.close);
   const sigClose = closeToCloseSigma1m(closes, 20);
   const sigPark = parkinsonSigma1m(candles, 18);
-  const sigma1m = 0.65 * sigPark + 0.35 * sigClose;
+  const sigma1mRaw = 0.55 * sigPark + 0.45 * sigClose;
 
   const tMin = Math.max(minutesLeft, 0.15);
+  // Modest vol-of-vol cushion outside the final 2m prevents sharp 1m runs from saturating CDF tails
+  const sigma1m = tMin > 2.0 ? sigma1mRaw * 1.08 : sigma1mRaw;
   const sigmaT = sigma1m * Math.sqrt(tMin);
 
-  // Short-horizon momentum drift per minute (decaying with sqrt(t) so 10m out doesn't extrapolate linearly)
+  // Short-horizon momentum drift per minute (tempered cap & 3.5m half-life to prevent directional overconfidence)
   const emaSlope = ema15 > 0 ? Math.log(ema5 / ema15) / 10 : 0;
   const mom3m = Math.log(1 + Math.max(-0.08, Math.min(0.08, (chg3mPct || 0) / 100))) / 3;
   const mom15m = Math.log(1 + Math.max(-0.15, Math.min(0.15, (chg15mPct || 0) / 100))) / 15;
-  const rawDriftPerMin = 0.45 * emaSlope + 0.35 * mom3m + 0.2 * mom15m;
-  const maxDriftPerMin = 0.3 * sigma1m;
+  const rawDriftPerMin = 0.40 * emaSlope + 0.35 * mom3m + 0.25 * mom15m;
+  const maxDriftPerMin = 0.18 * sigma1m;
   const boundedDrift = Math.max(-maxDriftPerMin, Math.min(maxDriftPerMin, rawDriftPerMin));
 
-  // Attenuate drift over time using half-life ~ 5 minutes
-  const effectiveTimeDrift = boundedDrift * (5 * (1 - Math.exp(-tMin / 5)));
+  // Attenuate drift over time using half-life ~ 3.5 minutes
+  const effectiveTimeDrift = boundedDrift * (3.5 * (1 - Math.exp(-tMin / 3.5)));
   const expectedLogRatio = Math.log(price / targetPrice) + effectiveTimeDrift - 0.5 * sigma1m * sigma1m * tMin;
   const z = expectedLogRatio / Math.max(sigmaT, 1e-6);
   const probAbove = normalCdf(z);
@@ -392,30 +394,33 @@ export function computeAllProbModels(inputs: ProbModelInputs): ProbModelResult {
   const isTrend = emaGapPct >= 0.08 || Math.abs(inputs.chg15mPct || 0) >= 0.35;
   const isEndgame = inputs.minutesLeft <= 2.5;
 
-  let wGbm = 0.15;
-  let wPark = 0.35;
-  let wStu = 0.30;
-  let wOu = 0.20;
+  // Empirical Brier-calibrated regime weighting for the 15-minute Ensemble:
+  // Live telemetry showed mean_reversion_ou is best calibrated (Brier 0.186, 70.5% acc) while
+  // parkinson_drift was overconfident (Brier 0.276, 54.5% acc), so OU leads mid-round & Parkinson is capped <=15%.
+  let wGbm = 0.12;
+  let wPark = 0.12;
+  let wStu = 0.32;
+  let wOu = 0.44;
   let regimeHint = "BALANCED_CHOP";
 
   if (isEndgame) {
-    // Late block: fat tails & range volatility matter most; mean-reversion has little time
+    // Late block: fat tails & range volatility dominate, with OU moderating short-term overreactions
     wGbm = 0.15;
-    wPark = 0.35;
-    wStu = 0.42;
-    wOu = 0.08;
+    wPark = 0.15;
+    wStu = 0.48;
+    wOu = 0.22;
     regimeHint = "ENDGAME_TAIL";
   } else if (isTrend) {
-    wGbm = 0.10;
-    wPark = 0.40;
-    wStu = 0.32;
-    wOu = 0.18;
+    wGbm = 0.12;
+    wPark = 0.15;
+    wStu = 0.33;
+    wOu = 0.40;
     regimeHint = "TREND_MOMENTUM";
   } else {
-    wGbm = 0.10;
-    wPark = 0.20;
-    wStu = 0.28;
-    wOu = 0.42;
+    wGbm = 0.12;
+    wPark = 0.10;
+    wStu = 0.30;
+    wOu = 0.48;
     regimeHint = "MEAN_REVERSION";
   }
 
@@ -477,13 +482,13 @@ export function computeAllProbModels(inputs: ProbModelInputs): ProbModelResult {
     }
   }
 
-  // Outside the final 2.0 minutes, compress extreme unconfirmed Ensemble tail saturation (>82% / <18%)
-  // to account for 15m crypto/macro volatility-of-volatility bursts and prevent Kelly oversizing.
+  // Outside the final 2.0 minutes, compress extreme unconfirmed Ensemble tail saturation (>80% / <20%)
+  // to account for 15m crypto/macro volatility-of-volatility bursts and bearish/bullish overconfidence.
   if (inputs.minutesLeft > 2.0) {
-    if (ensembleRaw > 0.82 && (impliedMidYes === null || impliedMidYes < 0.78)) {
-      ensembleRaw = 0.82 + (ensembleRaw - 0.82) * 0.55;
-    } else if (ensembleRaw < 0.18 && (impliedMidYes === null || impliedMidYes > 0.22)) {
-      ensembleRaw = 0.18 - (0.18 - ensembleRaw) * 0.55;
+    if (ensembleRaw > 0.80 && (impliedMidYes === null || impliedMidYes < 0.76)) {
+      ensembleRaw = 0.80 + (ensembleRaw - 0.80) * 0.50;
+    } else if (ensembleRaw < 0.20 && (impliedMidYes === null || impliedMidYes > 0.24)) {
+      ensembleRaw = 0.20 - (0.20 - ensembleRaw) * 0.50;
     }
   }
   const ensemble = clampProb(ensembleRaw);

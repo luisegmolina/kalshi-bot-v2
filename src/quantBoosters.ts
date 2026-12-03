@@ -1019,11 +1019,11 @@ export function evaluateRunnerBreakEvenTrigger(params: {
     return { shouldTriggerBe: false, allowBelowPlusTwo: false, reasonEs: "" };
   }
   const diff = Math.trunc(params.diffCents);
-  if (diff >= 0 && diff <= 3) {
+  if (diff >= 0 && diff <= 4) {
     return {
       shouldTriggerBe: true,
       allowBelowPlusTwo: true,
-      reasonEs: `Break-Even Runner 100¢ (+${diff}¢): protegiendo ganancia ya cobrada en TP1 antes de retroceso.`,
+      reasonEs: `Break-Even Runner 100¢ (+${diff}¢): asegurando piso neto post-fees y ganancia de TP1 antes de retroceso.`,
     };
   }
   if (

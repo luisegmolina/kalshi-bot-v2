@@ -262,3 +262,45 @@ test("Ensemble linear orderbook calibration prevents ~88% overconfidence against
   );
 });
 
+test("Rebalanced Ensemble prioritizes calibrated mean_reversion_ou over overconfident parkinson_drift", () => {
+  // Sharp 3m selloff slightly below strike while VWAP/EMA15 remain above strike:
+  // parkinson_drift extrapolates bearish continuation, whereas mean_reversion_ou pulls back toward VWAP/EMA15.
+  const bearishCandles = makeCandles(65300, -14, 38, 28);
+  const res = computeAllProbModels({
+    price: 64940,
+    targetPrice: 65000,
+    candles: bearishCandles,
+    minutesLeft: 8.5,
+    yesIsAbove: true,
+    ema5: 64980,
+    ema15: 65140,
+    vwap: 65180,
+    rsi: 28,
+    atrPct: 0.09,
+    bbPos: 15,
+    chg3mPct: -0.22,
+    chg15mPct: -0.45,
+    activeModel: "ensemble",
+  });
+
+  assert.equal(res.regime_hint, "TREND_MOMENTUM");
+  // Tempered parkinson_drift must not saturate to extreme <15% on a modest -0.09% strike offset
+  assert.ok(
+    res.parkinson_drift > 0.15,
+    `Expected tempered parkinson_drift > 0.15, got ${res.parkinson_drift}`
+  );
+  // Ensemble matches the empirical Brier-calibrated weights (12% GBM, 15% Parkinson, 33% Student-t, 40% OU)
+  const expectedCalibrated =
+    0.12 * res.gbm_classic + 0.15 * res.parkinson_drift + 0.33 * res.student_t_jumps + 0.40 * res.mean_reversion_ou;
+  assert.ok(
+    Math.abs(res.ensemble - expectedCalibrated) < 0.01,
+    `Expected ensemble (${res.ensemble}) to match calibrated weights (${expectedCalibrated.toFixed(4)})`
+  );
+  // Strictly avoids legacy 40%-Parkinson bearish overconfidence (<0.32)
+  assert.ok(
+    res.ensemble > 0.40,
+    `Expected calibrated ensemble > 0.40 when OU disagrees with short-term drop, got ${res.ensemble}`
+  );
+});
+
+

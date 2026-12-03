@@ -1,0 +1,787 @@
+=== KALSHI QUANT PRO · REPORTE LIVE + BITÁCORA (2026-12-03T00:27:08.576Z) ===
+Modo activo: LIVE | Estrategia: ai_quant_hybrid | Modelo: ensemble | Multi-15m: ON (2 series)
+
+--- HISTORIAL DE OPERACIONES LIVE (379 filas) ---
+id,created_at,mode,strategy_mode,ticker,side,contracts,price_cents,cost_usd,pnl_usd,status,reason,client_order_id
+2018,2026-12-02T23:50:42.605Z,live,,KXBTC15M-26DEC021900-00,no (SL),10,48,0,-2.24,placed,STOP LOSS -19¢ | Entrada 67¢ -> Salida 48¢ | Cobro $4.80 | Fees ~$0.34 | PnL neto -2.24 USD,e2e9cad2-3259-47cf-913c-b6c2ae297c20
+2017,2026-12-02T23:48:02.680Z,live,,KXBTC15M-26DEC021900-00,no,10,67,6.7,0,placed,"AUTÓMATA 15M [FASE 1 · APERTURA DOWN 12.0m] -> NO | +EV +6.5¢, 3m -0.16%, Macro BAJISTA [Ref 2 fuentes]",5633b990-8416-4890-b5c2-29657fe0d62c
+2011,2026-12-02T21:50:11.938Z,live,,KXXRP15M-26DEC021700-00,no (SL),5,46,0,-1.27,placed,STOP LOSS -22¢ | Entrada 68¢ -> Salida 46¢ | Cobro $2.30 | Fees ~$0.17 | PnL neto -1.27 USD,3b42fc55-673c-492f-afbf-e38314491ed0
+2010,2026-12-02T21:47:56.019Z,live,,KXXRP15M-26DEC021700-00,no,5,68,3.4,0,placed,"[MULTI KXXRP15M] AUTÓMATA 15M [FASE 1 · APERTURA DOWN 12.1m] -> NO | +EV +11.0¢, 3m -0.30%, Macro BAJISTA [Ref 2 fuentes]",c956e567-b5e7-4cfe-9f1f-1e3b485d8011
+2006,2026-12-02T19:56:08.787Z,live,,KXETH15M-26DEC021500-00,yes (BE),3,54,0,-0.06,placed,BREAK-EVEN +2¢ | Entrada 52¢ -> Salida 54¢ | Cobro $1.62 | Fees ~$0.12 | PnL neto -0.06 USD,556c2aa5-93b8-4a84-9789-918e1893310e
+2005,2026-12-02T19:55:19.428Z,live,,KXETH15M-26DEC021500-00,yes (TP),5,72,0,0.89,placed,TAKE PROFIT 50% MAKER +20¢ | Entrada 52¢ -> Salida 72¢ | Cobro $3.60 | Fees ~$0.11 | PnL neto +0.89 USD,01a2384f-fd40-7bca-a474-98f5c9c38de8
+2004,2026-12-02T19:51:36.906Z,live,,KXETH15M-26DEC021500-00,yes,7,52,3.64,0,placed,"[MULTI KXETH15M] AUTÓMATA 15M [FASE 2 · TENDENCIA UP 8.4m] -> YES | +EV +7.5¢, 3m +0.05% [Ref Spot]",7aeb157b-3d78-4c6a-8282-02260e747ef5
+2003,2026-12-02T19:50:46.346Z,live,,KXBTC15M-26DEC021500-00,yes (BE),3,52,0,-0.06,placed,BREAK-EVEN +2¢ | Entrada 50¢ -> Salida 52¢ | Cobro $1.56 | Fees ~$0.12 | PnL neto -0.06 USD,4b3f0931-244d-49e8-8cc1-7c657c04ff0e
+2002,2026-12-02T19:48:54.472Z,live,,KXBTC15M-26DEC021500-00,yes (TP),4,67,0,0.59,placed,TAKE PROFIT MAKER +17¢ | Entrada 50¢ -> Salida 67¢ | Cobro $2.68 | Fees ~$0.09 | PnL neto +0.59 USD,01a2384d-1af8-7878-94eb-a1f18da3fd06
+1998,2026-12-02T19:48:27.503Z,live,,KXBTC15M-26DEC021500-00,yes,7,50,3.5,0,placed,"AUTÓMATA 15M [FASE 1 · APERTURA UP 11.5m] -> YES | +EV +6.9¢, 3m +0.06%, Macro ALCISTA · L2 Muro Institucional YES (5673 ct @ 49¢) [Ref 2 fuentes]",04654683-684d-4200-a0f4-9aaa6ee64d47
+1986,2026-12-02T13:35:05.446Z,live,,KXETH15M-26DEC020845-45,yes (SL),4,45,0,-0.82,placed,STOP LOSS -17¢ | Entrada 62¢ -> Salida 45¢ | Cobro $1.80 | Fees ~$0.14 | PnL neto -0.82 USD,ea6b92a7-32fe-45ed-897a-11a09c8b3546
+1985,2026-12-02T13:34:15.311Z,live,,KXETH15M-26DEC020845-45,yes,4,62,2.48,0,placed,[MULTI KXETH15M] [Escudo 0.55x] IA + QUANT CONFIRMADO (72% · Confluencia 4/5 · +EV +6.9¢) -> YES | Precio spot sobre strike y EMA15 con momentum alcista reciente. EV neto positivo tras fees. Modelos convergen en probabilidad superior al 70%. [Ref Spot],d277fb57-8061-41e5-96fc-b9dbc76e138c
+1984,2026-12-02T13:23:42.743Z,live,,KXBTC15M-26DEC020830-30,no (SL),5,31,0,-1.21,placed,STOP LOSS -21¢ | Entrada 52¢ -> Salida 31¢ | Cobro $1.55 | Fees ~$0.16 | PnL neto -1.21 USD,d1fcc30c-a214-4b3e-98c6-558793d574c1
+1983,2026-12-02T13:22:54.925Z,live,,KXBTC15M-26DEC020830-30,no,5,52,2.6,0,placed,[Escudo 0.55x] IA + QUANT CONFIRMADO (72% · Macro60m BAJISTA · +EV +9.4¢) -> NO | El precio spot está bajo el strike y la tendencia macro bajista junto con el modelo ensemble sugieren una probabilidad de éxito inferior al 40%. [Ref Spot],ae507390-97a6-4e5c-8124-6ab1ed25327b
+1982,2026-12-02T12:23:47.943Z,live,,KXETH15M-26DEC020730-30,yes (SL),10,35,0,-2.23,placed,STOP LOSS -19¢ | Entrada 54¢ -> Salida 35¢ | Cobro $3.50 | Fees ~$0.33 | PnL neto -2.23 USD,770be808-7f84-4aea-9aa3-b8ce43ce8ae2
+1981,2026-12-02T12:23:25.011Z,live,,KXETH15M-26DEC020730-30,yes,10,54,5.4,0,placed,"[MULTI KXETH15M] IA + QUANT CONFIRMADO (72% · Confluencia 4/5 · +EV +9.9¢) -> YES | Precio sobre VWAP y EMA15 con tendencia alcista en 15m. EV neto positivo tras fees. RSI no sobrecomprado, margen suficiente para mantener el strike. [Ref 2 fuentes]",a4fe34c2-dd4f-43d9-a2c1-6dc2ed980e00
+1980,2026-12-02T10:52:48.222Z,live,,KXBTC15M-26DEC020600-00,yes (SL),4,43,0,-0.93,placed,STOP LOSS -20¢ | Entrada 63¢ -> Salida 43¢ | Cobro $1.72 | Fees ~$0.13 | PnL neto -0.93 USD,0ec0374e-7f42-4d06-8aa9-6babde7c8c84
+1979,2026-12-02T10:51:14.371Z,live,,KXBTC15M-26DEC020600-00,yes,4,63,2.52,0,placed,IA + QUANT CONFIRMADO (72% · Confluencia 3/5 · +EV +12.4¢) -> YES | El precio cotiza sobre el strike con momentum alcista reciente y soporte en VWAP. La ventaja estadística tras fees es positiva y el spread es óptimo. · L2 Muro Institucional YES (8432 ct @ 62¢) [Ref 2 fuentes],03102413-4d9c-4170-9b69-611cf37cc711
+1978,2026-12-02T10:37:28.583Z,live,,KXBTC15M-26DEC020545-45,no (TRAIL),5,63,0,0.28,placed,TRAILING STOP +9¢ | Entrada 54¢ -> Salida 63¢ | Cobro $3.15 | Fees ~$0.17 | PnL neto +0.28 USD,eaa17c6b-2851-4bf8-adf5-6785d7583e98
+1977,2026-12-02T10:33:38.766Z,live,,KXBTC15M-26DEC020545-45,no,5,54,2.7,0,placed,IA + QUANT CONFIRMADO (72% · Macro60m BAJISTA · +EV +10.5¢) -> NO | El precio spot está por debajo del strike y la tendencia macro de 60m es bajista. El modelo ensemble sugiere una probabilidad de YES inferior al precio actual. · L2 Muro Institucional NO (10352 ct @ 53¢) [Ref 2 fuentes],b6605a2d-314f-4e7d-a2ff-e5c268a0edad
+1976,2026-12-02T10:21:16.948Z,live,,KXETH15M-26DEC020530-30,no (TRAIL),4,73,0,0.44,placed,TRAILING STOP +14¢ | Entrada 59¢ -> Salida 73¢ | Cobro $2.92 | Fees ~$0.12 | PnL neto +0.44 USD,6ee64c13-40d4-40e0-9a7d-c5e87c2ee1d6
+1975,2026-12-02T10:20:27.880Z,live,,KXETH15M-26DEC020530-30,no,4,59,2.36,0,placed,[MULTI KXETH15M] IA + QUANT CONFIRMADO (72% · Macro60m BAJISTA · +EV +11.8¢) -> NO | El precio spot está bajo el strike y las medias móviles (EMA15/VWAP). La tendencia macro bajista y el sesgo técnico confirman una alta probabilidad de cierre NO. [Ref 2 fuentes],931f0b12-a797-4729-9c92-fdee4b774213
+1974,2026-12-02T10:11:20.653Z,live,,KXBTC15M-26DEC020515-15,no (BE),1,71,0,-0.02,placed,BREAK-EVEN +1¢ | Entrada 70¢ -> Salida 71¢ | Cobro $0.71 | Fees ~$0.03 | PnL neto -0.02 USD,7b766ff1-fb18-4ccf-8017-d173fb66e82e
+1973,2026-12-02T10:09:14.190Z,live,,KXBTC15M-26DEC020515-15,no (TP),1,85,0,0.13,placed,TAKE PROFIT MAKER +15¢ | Entrada 70¢ -> Salida 85¢ | Cobro $0.85 | Fees ~$0.02 | PnL neto +0.13 USD,01a2363a-38b8-7580-b86d-c5c9c5d8b595
+1971,2026-12-02T10:08:35.356Z,live,,KXBTC15M-26DEC020515-15,no,2,70,1.4,0,placed,[Escudo 0.55x] IA + QUANT CONFIRMADO (72% · Macro60m BAJISTA · +EV +6.5¢) -> NO | El precio spot está bajo el strike y la tendencia macro bajista confirma la probabilidad de cierre inferior. EV positivo tras fees con spread ajustado. · L2 Barrido Agresivo NO (-17%) [Ref 2 fuentes],97105a1a-0e47-4976-9cf7-87c406a275f5
+1965,2026-12-02T06:30:06.178Z,live,,KXBTC15M-26DEC020130-30,no (SETTLE LOSS),5,0,0,-2,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $1.91 | PnL neto -2.00 USD,
+1964,2026-12-02T06:15:26.114Z,live,,KXCOPPER15M-26DEC020115-15,no (SETTLE LOSS),8,0,0,-1,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $0.94 | PnL neto -1.00 USD,
+1963,2026-12-02T06:15:13.079Z,live,,KXBTC15M-26DEC020130-30,no,5,37,1.85,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23564-9168-70df-9c39-358960f72915
+1962,2026-12-02T06:14:14.186Z,live,,KXCOPPER15M-26DEC020115-15,no,7,12,0.84,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23563-aaf0-731c-a707-defbbb3593b3
+1961,2026-12-02T06:11:26.223Z,live,,KXBTC15M-26DEC020115-15,no (SELL),13,63,0,2.03,filled,Sincronizado Kalshi LIVE (Venta · Taker · +19¢: 44¢ -> 63¢ | PnL neto +2.03 USD),01a23561-1ab0-7a60-aae2-06d49695f1b8
+1960,2026-12-02T06:07:24.093Z,live,,KXETH15M-26DEC020115-15,yes (SELL),2,75,0,0.52,filled,Sincronizado Kalshi LIVE (Venta · Maker · +28¢: 47¢ -> 75¢ | PnL neto +0.52 USD),01a2355a-5068-79d6-add3-4dded5a90348
+1959,2026-12-02T06:05:54.731Z,live,,KXBTC15M-26DEC020115-15,no,13,43,5.59,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a2355c-09d0-7a34-9082-24b34b60eff8
+1958,2026-12-02T06:04:15.202Z,live,,KXBTC15M-26DEC020115-15,no,2,52,1.04,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a2355a-8718-7b75-98e8-0bca017bda6b
+1957,2026-12-02T06:03:54.528Z,live,,KXETH15M-26DEC020115-15,yes,2,47,0.94,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a2355a-3510-78a3-b71c-35873f326022
+1956,2026-12-02T06:03:20.542Z,live,,KXBTC15M-26DEC020115-15,no (SELL),40,60,0,3.43,filled,Sincronizado Kalshi LIVE (Venta · Taker · +12¢: 48¢ -> 60¢ | PnL neto +3.43 USD),01a23559-b040-7a24-b10d-b3014afc385e
+1955,2026-12-02T06:02:04.022Z,live,,KXBTC15M-26DEC020115-15,no,40,48,19.2,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23558-8760-755d-a360-e18d433b7570
+1954,2026-12-02T06:01:57.841Z,live,,KXBTC15M-26DEC020115-15,yes (SELL),2,49,0,0.03,filled,Sincronizado Kalshi LIVE (Venta · Taker · +5¢: 44¢ -> 49¢ | PnL neto +0.03 USD),01a23558-6c08-7808-b376-8abca58ded26
+1953,2026-12-02T06:00:52.281Z,live,,KXBTC15M-26DEC020115-15,yes,2,44,0.88,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23557-6e20-78b9-87c7-37aa590b6a96
+1951,2026-12-02T06:00:16.102Z,live,,KXUSDJPY15M-26DEC020100-30,no (SETTLE LOSS),6,0,0,-0.69,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $0.65 | PnL neto -0.69 USD,
+1952,2026-12-02T06:00:16.101Z,live,,KXEURUSD15M-26DEC020100-30,no (SETTLE LOSS),2,0,0,-1.01,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $0.98 | PnL neto -1.01 USD,
+1950,2026-12-02T05:58:23.839Z,live,,KXUSDJPY15M-26DEC020100-30,no,6,11,0.66,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23555-2818-7407-85d9-b71a18356503
+1949,2026-12-02T05:55:12.803Z,live,,KXHYPE15M-26DEC020100-00,no (SELL),2,98,0,-0.01,filled,Sincronizado Kalshi LIVE (Venta · Taker · -1¢: 99¢ -> 98¢ | PnL neto -0.01 USD),01a23552-3e00-7559-8cc6-bb25c9d9c413
+1948,2026-12-02T05:54:22.229Z,live,,KXBTC15M-26DEC020100-00,no (SELL),1,96,0,-0.02,filled,Sincronizado Kalshi LIVE (Venta · Taker · -2¢: 98¢ -> 96¢ | PnL neto -0.02 USD),01a23551-7ab0-7145-bd4c-3e817b34d8f4
+1947,2026-12-02T05:53:39.694Z,live,,KXNATGAS15M-26DEC020100-00,no (SELL),3,78,0,0.04,filled,Sincronizado Kalshi LIVE (Venta · Taker · +4¢: 74¢ -> 78¢ | PnL neto +0.04 USD),01a23550-d2b8-7906-9243-600e64b9dd2e
+1946,2026-12-02T05:52:30.666Z,live,,KXBTC15M-26DEC020100-00,no,1,98,0.98,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a2354f-c530-7d31-9b8c-ceb453125f96
+1945,2026-12-02T05:52:25.709Z,live,,KXBTC15M-26DEC020100-00,no (SELL),30,98,0,9.67,filled,Sincronizado Kalshi LIVE (Venta · Taker · +34¢: 64¢ -> 98¢ | PnL neto +9.67 USD),01a2354f-b1a8-722e-9353-0800e3c015ff
+1944,2026-12-02T05:51:59.841Z,live,,KXSOL15M-26DEC020100-00,no (SELL),1,94,0,0.01,filled,Sincronizado Kalshi LIVE (Venta · Taker · +2¢: 92¢ -> 94¢ | PnL neto +0.01 USD),01a2354f-4c18-7548-a029-476c610b98cc
+1943,2026-12-02T05:51:45.158Z,live,,KXSOL15M-26DEC020100-00,no,1,92,0.92,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a2354f-1568-7812-a273-13d104835d00
+1942,2026-12-02T05:51:33.036Z,live,,KXHYPE15M-26DEC020100-00,no,1,99,0.99,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a2354e-e688-75e4-841c-a9580f68312b
+1941,2026-12-02T05:51:00.911Z,live,,KXEURUSD15M-26DEC020100-30,no,2,62,1.24,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a2354e-65a0-761a-af16-4b4401f4608b
+1940,2026-12-02T05:50:53.603Z,live,,KXDOGE15M-26DEC020100-00,no (SELL),1,92,0,0.04,filled,Sincronizado Kalshi LIVE (Venta · Taker · +5¢: 87¢ -> 92¢ | PnL neto +0.04 USD),01a2354e-4a48-7807-98dd-7138af1b9b9e
+1939,2026-12-02T05:50:45.404Z,live,,KXDOGE15M-26DEC020100-00,no,2,87,1.74,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a2354e-2b08-7e97-9d58-b49daee6de29
+1938,2026-12-02T05:50:36.203Z,live,,KXXRP15M-26DEC020100-00,no (SELL),3,83,0,0.11,filled,Sincronizado Kalshi LIVE (Venta · Taker · +6¢: 77¢ -> 83¢ | PnL neto +0.11 USD),01a2354e-07e0-7a83-82bd-3f65019378de
+1937,2026-12-02T05:50:11.776Z,live,,KXXRP15M-26DEC020100-00,no,3,77,2.31,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a2354d-a638-7167-b655-51d9a752160b
+1936,2026-12-02T05:50:03.099Z,live,,KXCOPPER15M-26DEC020100-00,no (SELL),2,57,0,-0.01,filled,Sincronizado Kalshi LIVE (Venta · Taker · +3¢: 54¢ -> 57¢ | PnL neto -0.01 USD),01a2354d-86f8-76a5-9f14-90c06cc43ca1
+1935,2026-12-02T05:49:20.373Z,live,,KXCOPPER15M-26DEC020100-00,no,2,54,1.08,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a2354c-df00-7d17-b1a4-3ecd47ae8032
+1934,2026-12-02T05:49:10.169Z,live,,KXWTI15M-26DEC020100-00,yes (SELL),2,65,0,0.03,filled,Sincronizado Kalshi LIVE (Venta · Taker · +5¢: 60¢ -> 65¢ | PnL neto +0.03 USD),01a2354c-b7f0-7589-b14f-51b38e695c5c
+1933,2026-12-02T05:48:57.637Z,live,,KXWTI15M-26DEC020100-00,yes,2,60,1.2,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a2354c-8528-7f07-94b2-b348972d1832
+1932,2026-12-02T05:48:47.539Z,live,,KXGOLD15M-26DEC020100-00,no (SELL),18,57,0,0.1,filled,Sincronizado Kalshi LIVE (Venta · Taker · +4¢: 53¢ -> 57¢ | PnL neto +0.10 USD),01a2354c-5e18-710b-b6da-0801458d4c5e
+1931,2026-12-02T05:48:14.977Z,live,,KXGOLD15M-26DEC020100-00,no,18,53,9.54,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a2354b-dd30-744f-9f36-5994a1d67cfc
+1930,2026-12-02T05:47:35.939Z,live,,KXNATGAS15M-26DEC020100-00,no,3,74,2.22,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a2354b-44d8-7408-afeb-78e5db3a9859
+1929,2026-12-02T05:47:22.321Z,live,,KXETH15M-26DEC020100-00,no (SELL),29,73,0,0.89,filled,Sincronizado Kalshi LIVE (Venta · Taker · +6¢: 67¢ -> 73¢ | PnL neto +0.89 USD),01a2354b-1210-750c-a61b-35fce60ad29b
+1928,2026-12-02T05:47:10.101Z,live,,KXETH15M-26DEC020100-00,no,29,67,19.43,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a2354a-e330-789d-89b5-e49cf9fe3813
+1927,2026-12-02T05:45:59.736Z,live,,KXBTC15M-26DEC020100-00,no,30,64,19.2,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23549-cdd8-7911-b352-e74d826a72b6
+1926,2026-12-02T05:39:26.212Z,live,,KXBTC15M-26DEC020045-45,no (SELL),43,98,0,21.99,filled,Sincronizado Kalshi LIVE (Venta · Taker · +53¢: 45¢ -> 98¢ | PnL neto +21.99 USD),01a23543-ceb0-7bd7-8913-a2570479e3a3
+1925,2026-12-02T05:31:15.062Z,live,,KXBTC15M-26DEC020045-45,no,43,45,19.35,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a2353c-50b8-7f60-8093-a855898f716b
+1924,2026-12-02T05:30:21.104Z,live,,KXUSDJPY15M-26DEC020030-30,yes (SETTLE WIN),3,100,0,1.13,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $3.12 | Costo $1.93 | PnL neto +1.13 USD,
+1921,2026-12-02T05:30:06.179Z,live,,KXBTC15M-26DEC020030-30,no (SETTLE LOSS),213,0,0,-196.41,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $196.41 | PnL neto -196.41 USD,
+1922,2026-12-02T05:30:06.109Z,live,,KXETH15M-26DEC020030-30,no (SETTLE LOSS),21,0,0,-9.78,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $9.41 | PnL neto -9.78 USD,
+1923,2026-12-02T05:30:01.105Z,live,,KXDOGE15M-26DEC020030-30,yes (SETTLE WIN),2,100,0,0.73,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $1.73 | Costo $0.97 | PnL neto +0.73 USD,
+1920,2026-12-02T05:26:43.724Z,live,,KXBTC15M-26DEC020030-30,no,213,92,195.32,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23538-2a38-79a2-9c86-32fd00783f52
+1919,2026-12-02T05:26:20.306Z,live,,KXBNB15M-26DEC020030-30,yes (SELL),3,13,0,-0.7,filled,Sincronizado Kalshi LIVE (Venta · Taker · -21¢: 34¢ -> 13¢ | PnL neto -0.70 USD),01a23537-d060-746c-88c3-c5c54888d445
+1918,2026-12-02T05:25:57.094Z,live,,KXWTI15M-26DEC020030-30,no (SELL),3,44,0,0.29,filled,Sincronizado Kalshi LIVE (Venta · Taker · +13¢: 31¢ -> 44¢ | PnL neto +0.29 USD),01a23537-7688-7fd6-80a5-08eb40fef90c
+1917,2026-12-02T05:25:45.423Z,live,,KXNATGAS15M-26DEC020030-30,no (SELL),6,2,0,-1.78,filled,Sincronizado Kalshi LIVE (Venta · Taker · -28¢: 30¢ -> 2¢ | PnL neto -1.78 USD),01a23537-47a8-7777-9949-4422d4e730b9
+1916,2026-12-02T05:25:39.657Z,live,,KXSOL15M-26DEC020030-30,yes (SELL),4,3,0,-0.98,filled,Sincronizado Kalshi LIVE (Venta · Taker · -23¢: 26¢ -> 3¢ | PnL neto -0.98 USD),01a23537-3038-7aa2-a3f7-8ace50266951
+1915,2026-12-02T05:25:30.783Z,live,,KXCOPPER15M-26DEC020030-30,no (SELL),3,8,0,-0.69,filled,Sincronizado Kalshi LIVE (Venta · Taker · -21¢: 29¢ -> 8¢ | PnL neto -0.69 USD),01a23537-0d10-7672-901a-18d90fc54089
+1914,2026-12-02T05:25:23.572Z,live,,KXXRP15M-26DEC020030-30,yes (SELL),3,10,0,-0.82,filled,Sincronizado Kalshi LIVE (Venta · Taker · -25¢: 35¢ -> 10¢ | PnL neto -0.82 USD),01a23536-f1b8-74bc-ae96-6a31639d1e7f
+1913,2026-12-02T05:25:04.678Z,live,,KXUSDJPY15M-26DEC020030-30,yes,3,62,1.86,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23536-a780-7122-bae1-4863e1bf8165
+1912,2026-12-02T05:23:39.229Z,live,,KXBTC15M-26DEC020030-30,no (SELL),28,87,0,4.13,filled,Sincronizado Kalshi LIVE (Venta · Taker · +17¢: 70¢ -> 87¢ | PnL neto +4.13 USD),01a23535-5b78-768e-b927-cf972ff4f204
+1911,2026-12-02T05:23:08.157Z,live,,KXBNB15M-26DEC020030-30,yes,4,34,1.36,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23534-e260-7643-aa20-ba486599a89e
+1910,2026-12-02T05:21:58.678Z,live,,KXDOGE15M-26DEC020030-30,yes,2,56,1.12,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23533-d0f0-7df4-b6a4-210ec25fe6b8
+1909,2026-12-02T05:21:44.692Z,live,,KXXRP15M-26DEC020030-30,yes,3,35,1.05,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23533-9a40-76e3-8806-b79ad7393eff
+1908,2026-12-02T05:21:12.847Z,live,,KXCOPPER15M-26DEC020030-30,no,3,29,0.87,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23533-1d40-7d46-900f-2cc92adc534f
+1907,2026-12-02T05:21:01.713Z,live,,KXSOL15M-26DEC020030-30,yes,4,26,1.04,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23532-f248-7fc6-a479-9ef7aa4e571a
+1906,2026-12-02T05:20:40.141Z,live,,KXWTI15M-26DEC020030-30,no,3,31,0.93,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23532-a040-7b8d-9b5f-b86802e34c35
+1905,2026-12-02T05:20:24.000Z,live,,KXNATGAS15M-26DEC020030-30,no,9,30,2.68,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23532-61c0-7b03-bbd9-5aeeac7600b1
+1904,2026-12-02T05:19:58.782Z,live,,KXETH15M-26DEC020030-30,no,21,44,9.24,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23531-fc30-7f42-9b65-efc3137c583d
+1903,2026-12-02T05:19:40.340Z,live,,KXBTC15M-26DEC020030-30,no,28,70,19.6,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23531-b5e0-7913-a598-850a3b4f267a
+1902,2026-12-02T05:15:26.211Z,live,,KXCOPPER15M-26DEC020015-15,no (SETTLE LOSS),2,0,0,-0.85,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $0.85 | PnL neto -0.85 USD,
+1896,2026-12-02T05:15:16.099Z,live,,KXAUDUSD15M-26DEC020015-30,no (SETTLE LOSS),2,0,0,-1,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $0.97 | PnL neto -1.00 USD,
+1897,2026-12-02T05:15:16.098Z,live,,KXUSDJPY15M-26DEC020015-30,no (SETTLE LOSS),5,0,0,-1,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $0.95 | PnL neto -1.00 USD,
+1898,2026-12-02T05:15:06.181Z,live,,KXBNB15M-26DEC020015-15,no (SETTLE WIN),4,100,0,1.8,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $3.78 | Costo $1.92 | PnL neto +1.80 USD,
+1899,2026-12-02T05:15:06.180Z,live,,KXETH15M-26DEC020015-15,no (SETTLE WIN),4,100,0,1.69,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $3.65 | Costo $1.90 | PnL neto +1.69 USD,
+1900,2026-12-02T05:15:06.175Z,live,,KXBTC15M-26DEC020015-15,no (SETTLE WIN),8,100,0,2.55,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $7.62 | Costo $5.07 | PnL neto +2.55 USD,
+1901,2026-12-02T05:15:06.103Z,live,,KXSOL15M-26DEC020015-15,yes (SETTLE LOSS),2,0,0,-1,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $0.96 | PnL neto -1.00 USD,
+1895,2026-12-02T05:14:13.178Z,live,,KXPLATINUM15M-26DEC020015-15,yes (SELL),2,42,0,-0.09,filled,Sincronizado Kalshi LIVE (Venta · Taker · -1¢: 43¢ -> 42¢ | PnL neto -0.09 USD),01a2352c-b888-7c9d-acbb-f81cc5bab4e2
+1894,2026-12-02T05:13:31.799Z,live,,KXSILVER15M-26DEC020015-15,no (SELL),2,1,0,-0.84,filled,Sincronizado Kalshi LIVE (Venta · Taker · -40¢: 41¢ -> 1¢ | PnL neto -0.84 USD),01a2352c-1478-7f3c-be2e-de329c466f50
+1893,2026-12-02T05:13:14.647Z,live,,KXHYPE15M-26DEC020015-15,no (SELL),2,34,0,-0.57,filled,Sincronizado Kalshi LIVE (Venta · Taker · -25¢: 59¢ -> 34¢ | PnL neto -0.57 USD),01a2352b-d210-7d81-9ac6-5a73b9ac9ed7
+1892,2026-12-02T05:12:35.071Z,live,,KXEURUSD15M-26DEC020015-30,no (SELL),9,75,0,1.61,filled,Sincronizado Kalshi LIVE (Venta · Maker · +20¢: 55¢ -> 75¢ | PnL neto +1.61 USD),01a23520-8388-7854-a195-121c4185a6b8
+1891,2026-12-02T05:12:19.855Z,live,,KXGOLD15M-26DEC020015-15,no (SELL),2,6,0,-0.9,filled,Sincronizado Kalshi LIVE (Venta · Taker · -43¢: 49¢ -> 6¢ | PnL neto -0.90 USD),01a2352a-fb38-7215-9209-77c86138c349
+1890,2026-12-02T05:10:39.053Z,live,,KXXRP15M-26DEC020015-15,yes (SELL),2,91,0,0.83,filled,Sincronizado Kalshi LIVE (Venta · Taker · +44¢: 47¢ -> 91¢ | PnL neto +0.83 USD),01a23529-7498-7210-95ac-a717d436f66e
+1889,2026-12-02T05:09:56.628Z,live,,KXAUDUSD15M-26DEC020015-30,no,3,57,1.71,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23528-cca0-7e2c-90da-d1778d1609f5
+1888,2026-12-02T05:09:12.894Z,live,,KXNATGAS15M-26DEC020015-15,no (SELL),6,66,0,1.92,filled,Sincronizado Kalshi LIVE (Venta · Taker · +35¢: 31¢ -> 66¢ | PnL neto +1.92 USD),01a23528-20c0-7878-897e-8ef1a73fc467
+1887,2026-12-02T05:08:40.078Z,live,,KXCOPPER15M-26DEC020015-15,no,2,62,1.23,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23527-a3c0-79ef-9f51-311eb6fd8b81
+1886,2026-12-02T05:08:24.513Z,live,,KXBTC15M-26DEC020015-15,no,8,63,5.04,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23527-6540-757a-a5cb-1ed9e34d257d
+1885,2026-12-02T05:07:08.376Z,live,,KXXRP15M-26DEC020015-15,yes,2,47,0.94,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23526-3c60-787f-96fc-b90872c76796
+1884,2026-12-02T05:06:57.054Z,live,,KXUSDJPY15M-26DEC020015-30,no,5,21,1.05,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23526-1168-720b-a354-57a0b6516bf9
+1883,2026-12-02T05:06:53.235Z,live,,KXBTC15M-26DEC020015-15,no (SELL),3,75,0,1.08,filled,Sincronizado Kalshi LIVE (Venta · Taker · +39¢: 36¢ -> 75¢ | PnL neto +1.08 USD),01a23526-01c8-7de3-a628-8451db42abc6
+1882,2026-12-02T05:06:39.226Z,live,,KXCOPPER15M-26DEC020015-15,no (SELL),5,66,0,1.74,filled,Sincronizado Kalshi LIVE (Venta · Maker · +45¢: 21¢ -> 66¢ | PnL neto +1.74 USD),01a23522-aa50-751e-9dc2-8fdc3f099f94
+1881,2026-12-02T05:06:10.038Z,live,,KXSOL15M-26DEC020015-15,yes,2,43,0.86,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23525-59d0-7b4b-a2f0-8271af019183
+1880,2026-12-02T05:05:38.265Z,live,,KXSILVER15M-26DEC020015-15,no,2,41,0.82,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23524-dcd0-7a0b-8fbd-b28a87c1d5c6
+1879,2026-12-02T05:05:25.288Z,live,,KXSILVER15M-26DEC020015-15,no (SELL),17,32,0,1.24,filled,Sincronizado Kalshi LIVE (Venta · Taker · +10¢: 22¢ -> 32¢ | PnL neto +1.24 USD),01a23524-aa08-7216-93ce-05e17496ed29
+1878,2026-12-02T05:05:04.347Z,live,,KXSILVER15M-26DEC020015-15,no,17,22,3.74,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23524-5800-7e11-a400-03fc006babe9
+1877,2026-12-02T05:04:53.558Z,live,,KXPLATINUM15M-26DEC020015-15,yes,3,43,1.28,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23524-2d08-7e4f-ab18-e0fa56110f92
+1876,2026-12-02T05:04:38.277Z,live,,KXHYPE15M-26DEC020015-15,no,2,59,1.18,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23523-f270-7402-80e7-723908e19dd9
+1875,2026-12-02T05:04:28.325Z,live,,KXGOLD15M-26DEC020015-15,no,2,49,0.98,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23523-cb60-7faa-9776-4672abcb4de0
+1874,2026-12-02T05:03:59.058Z,live,,KXBNB15M-26DEC020015-15,no,4,51,2.03,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23523-5a18-736c-92fb-d487ce633b72
+1873,2026-12-02T05:03:42.284Z,live,,KXNATGAS15M-26DEC020015-15,no,6,31,1.86,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23523-17b0-7f76-8644-d209b62a8b26
+1872,2026-12-02T05:03:32.511Z,live,,KXETH15M-26DEC020015-15,no,4,52,2.08,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23522-f0a0-74c6-832c-009425cdba0e
+1871,2026-12-02T05:03:05.876Z,live,,KXCOPPER15M-26DEC020015-15,no,4,21,0.84,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23522-8728-7ffc-8cac-8e576ca25157
+1870,2026-12-02T05:02:42.512Z,live,,KXBTC15M-26DEC020015-15,no,3,36,1.08,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23522-2d50-758c-a224-6a6783e886a2
+1868,2026-12-02T05:00:32.083Z,live,,KXEURUSD15M-26DEC020015-30,no,9,55,4.95,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23520-3180-7b45-a67b-2da14acdd859
+1869,2026-12-02T05:00:21.106Z,live,,KXEURUSD15M-26DEC020000-30,yes (SETTLE WIN),6,100,0,0.63,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $5.63 | Costo $4.95 | PnL neto +0.63 USD,
+1867,2026-12-02T04:59:51.992Z,live,,KXEURUSD15M-26DEC020000-30,yes,6,88,5.28,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a2351f-9158-7104-8b14-122ae0a64cc6
+1866,2026-12-02T04:55:14.542Z,live,,KXBTC15M-26DEC020000-00,yes (SELL),11,12,0,-2.43,filled,Sincronizado Kalshi LIVE (Venta · Taker · -22¢: 34¢ -> 12¢ | PnL neto -2.43 USD),01a2351b-5750-7652-b01a-639c993ba040
+1865,2026-12-02T04:49:35.301Z,live,,KXBTC15M-26DEC020000-00,yes,3,27,0.81,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23516-2b18-7b0b-822f-3487bad4a286
+1864,2026-12-02T04:47:16.708Z,live,,KXBTC15M-26DEC020000-00,yes,3,29,0.87,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23514-0c20-770d-9bb5-49d29e653594
+1863,2026-12-02T04:45:16.722Z,live,,KXBTC15M-26DEC020000-00,yes,4,43,1.72,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23512-3760-725d-b3dc-daa17b0a9428
+1862,2026-12-02T04:42:28.904Z,live,,KXBTC15M-26DEC012345-45,yes (SELL),2,97,0,0.82,filled,Sincronizado Kalshi LIVE (Venta · Taker · +43¢: 54¢ -> 97¢ | PnL neto +0.82 USD),01a2350f-a720-7fe8-9b16-6c93540dde61
+1861,2026-12-02T04:31:45.276Z,live,,KXBTC15M-26DEC012345-45,yes,2,54,1.08,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23505-d768-7a8d-9cda-7486dbf17e3a
+1860,2026-12-02T04:30:06.468Z,live,,KXBTC15M-26DEC012330-30,yes (SETTLE WIN),5,100,0,2.08,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $5.00 | Costo $2.92 | PnL neto +2.08 USD,
+1856,2026-12-02T04:20:30.676Z,live,,KXBTC15M-26DEC012330-30,yes (TP),5,72,0,0.65,placed,TAKE PROFIT MAKER +15¢ | Entrada 57¢ -> Salida 72¢ | Cobro $3.60 | Fees ~$0.10 | PnL neto +0.65 USD,01a234fb-2cf0-7d8c-bce9-4a75140e49db
+1855,2026-12-02T04:20:06.845Z,live,,KXBTC15M-26DEC012330-30,yes,10,57,5.7,0,placed,"[Escudo 0.55x] RONDA 15M [CONTINUACIÓN] PRE-SESGO ALCISTA (100%) -> YES | +EV +6.2¢, 30m +0.36%, VWAP60 $59786 | Fair 65¢ vs Ask 57¢ · L2 Barrido Agresivo YES (-7%) [Ref Spot]",feffec3b-3f3a-41ea-99df-8e2ab63ffe76
+1854,2026-12-02T04:19:07.951Z,live,,KXETH15M-26DEC012330-30,yes (BE),10,58,0,0.16,placed,BREAK-EVEN +5¢ | Entrada 53¢ -> Salida 58¢ | Cobro $5.80 | Fees ~$0.34 | PnL neto +0.16 USD,85006763-9420-4ba7-b5fc-4c9cb3b20921
+1853,2026-12-02T04:17:10.733Z,live,,KXETH15M-26DEC012330-30,yes,10,53,5.3,0,placed,"[MULTI KXETH15M] [Escudo 0.55x] RONDA 15M [CONTINUACIÓN] PRE-SESGO ALCISTA (100%) -> YES | +EV +6.4¢, 30m +0.60%, VWAP60 $1665 | Fair 61¢ vs Ask 53¢ [Ref 2 fuentes]",50e3f540-5e17-4166-987c-c707c7eebc73
+1847,2026-12-02T01:51:03.845Z,live,,KXBTC15M-26DEC012100-00,yes (SL),11,33,0,-2.67,placed,STOP LOSS -21¢ | Entrada 54¢ -> Salida 33¢ | Cobro $3.63 | Fees ~$0.36 | PnL neto -2.67 USD,b95f3e01-a764-4556-a3ec-8de1b686859e
+1846,2026-12-02T01:50:35.993Z,live,,KXBTC15M-26DEC012100-00,yes,11,54,5.94,0,placed,"[Escudo 0.55x] RONDA 15M [CONTINUACIÓN] PRE-SESGO ALCISTA (70%) -> YES | +EV +6.5¢, 30m +0.04%, VWAP60 $59706 | Fair 62¢ vs Ask 54¢ [Ref 2 fuentes]",0bb2f183-89a4-414e-9e35-ffdf887c9d4c
+1845,2026-12-02T01:34:11.169Z,live,,KXXRP15M-26DEC012045-45,no (TRAIL),7,65,0,0.68,placed,TRAILING STOP +13¢ | Entrada 52¢ -> Salida 65¢ | Cobro $4.55 | Fees ~$0.23 | PnL neto +0.68 USD,7e49a965-91a2-49ec-b79f-6b31a2d336cc
+1844,2026-12-02T01:32:55.899Z,live,,KXXRP15M-26DEC012045-45,no,7,52,3.64,0,placed,"[MULTI KXXRP15M] [Escudo 0.55x] RONDA 15M [CONTINUACIÓN] PRE-SESGO BAJISTA (100%) -> NO | +EV +11.3¢, 30m -0.32%, VWAP60 $1 | Fair 65¢ vs Ask 52¢ · L2 Barrido Agresivo NO (-8%) [Ref Spot]",9dede50b-e35a-4237-9176-eb81b4dbf24e
+1840,2026-12-02T00:12:53.025Z,live,,KXXRP15M-26DEC011915-15,no (BE),3,45,0,-0.03,placed,BREAK-EVEN +1¢ | Entrada 44¢ -> Salida 45¢ | Cobro $1.35 | Fees ~$0.06 | PnL neto -0.03 USD,74d63184-419d-4cd3-b3d2-e189f85faf0e
+1839,2026-12-02T00:05:24.516Z,live,,KXXRP15M-26DEC011915-15,no (TP),4,62,0,0.69,placed,TAKE PROFIT MAKER +18¢ | Entrada 44¢ -> Salida 62¢ | Cobro $2.48 | Fees ~$0.03 | PnL neto +0.69 USD,01a23411-9fe0-7066-a6d3-88be2f5c4c44
+1838,2026-12-02T00:05:00.399Z,live,,KXXRP15M-26DEC011915-15,no,7,44,3.08,0,placed,"[MULTI KXXRP15M] [Maker 1.75%] [Escudo 0.55x] RONDA 15M [CONTINUACIÓN] PRE-SESGO BAJISTA (100%) -> NO | +EV +11.3¢, 30m -0.24%, VWAP60 $1 | Fair 57¢ vs Ask 45¢ [Ref 2 fuentes]",e391b9d8-55d4-41ed-b362-cb38ff12a0d5
+1837,2026-12-01T23:34:12.345Z,live,,KXBNB15M-26DEC011845-45,no (SL),1,35,0,-0.24,placed,STOP LOSS -21¢ | Entrada 56¢ -> Salida 35¢ | Cobro $0.35 | Fees ~$0.03 | PnL neto -0.24 USD,797c3bb5-3399-46be-af82-f254f9c25c91
+1836,2026-12-01T23:34:10.823Z,live,,KXBNB15M-26DEC011845-45,no (SL),6,36,0,-1.4,placed,STOP LOSS -20¢ | Entrada 56¢ -> Salida 36¢ | Cobro $2.16 | Fees ~$0.20 | PnL neto -1.40 USD,08d4fd9a-61db-4f06-b862-bc62a4591488
+1835,2026-12-01T23:34:09.186Z,live,,KXBNB15M-26DEC011845-45,no (SL),1,37,0,-0.22,placed,STOP LOSS -19¢ | Entrada 56¢ -> Salida 37¢ | Cobro $0.37 | Fees ~$0.03 | PnL neto -0.22 USD,4d6d0c8f-9afd-4661-a7d2-130f7362c604
+1834,2026-12-01T23:31:57.365Z,live,,KXBNB15M-26DEC011845-45,no,8,56,4.48,0,placed,"[MULTI KXBNB15M] [Escudo 0.55x] RONDA 15M [CONTINUACIÓN] PRE-SESGO BAJISTA (100%) -> NO | +EV +16.2¢, 30m -0.26%, VWAP60 $565 | Fair 74¢ vs Ask 56¢ [Ref Spot]",00ac7a4e-2a54-4c64-9097-bb064406b1a6
+1830,2026-12-01T23:05:23.845Z,live,,KXBNB15M-26DEC011815-15,yes (BE),7,74,0,0.22,placed,BREAK-EVEN +6¢ | Entrada 68¢ -> Salida 74¢ | Cobro $5.18 | Fees ~$0.20 | PnL neto +0.22 USD,733523d1-fd3b-4d65-84ce-e70f95902ea3
+1829,2026-12-01T23:04:17.256Z,live,,KXBNB15M-26DEC011815-15,yes,7,68,4.76,0,placed,"[MULTI KXBNB15M] [Escudo 0.55x] RONDA 15M [RUPTURA 15M] TENDENCIA ALCISTA -> YES | +EV +11.2¢, 30m -0.44%, VWAP60 $566 | Fair 81¢ vs Ask 68¢ · L2 Muro Institucional YES (2368 ct @ 65¢) [Ref Spot]",658b80cf-8ef3-43ad-ab61-1ac505b7809d
+1826,2026-12-01T22:54:31.508Z,live,,KXXRP15M-26DEC011800-00,no (SL),8,20,0,-2.31,placed,STOP LOSS -26¢ | Entrada 46¢ -> Salida 20¢ | Cobro $1.60 | Fees ~$0.23 | PnL neto -2.31 USD,d17b198f-b29b-4797-9fed-7a8b7c828aa8
+1825,2026-12-01T22:54:04.335Z,live,,KXXRP15M-26DEC011800-00,no,8,46,3.68,0,placed,"[MULTI KXXRP15M] [Escudo 0.55x] RONDA 15M [CONFIRMACIÓN] PRE-SESGO BAJISTA (100%) -> NO | +EV +12.3¢, 30m -0.94%, VWAP60 $1 | Fair 60¢ vs Ask 46¢ · L2 Muro Institucional NO (5304 ct @ 44¢) [Ref 2 fuentes]",3f573fa2-e36d-4632-9c91-92f91d50dc1d
+1824,2026-12-01T22:35:44.251Z,live,,KXBTC15M-26DEC011745-45,no (TRAIL),11,69,0,0.64,placed,TRAILING STOP +9¢ | Entrada 60¢ -> Salida 69¢ | Cobro $7.59 | Fees ~$0.35 | PnL neto +0.64 USD,c31e8017-8c72-4836-8b1d-ba57b494ada2
+1823,2026-12-01T22:34:10.722Z,live,,KXBTC15M-26DEC011745-45,no,11,60,6.6,0,placed,"[Escudo 0.55x] RONDA 15M [CONTINUACIÓN] PRE-SESGO BAJISTA (100%) -> NO | +EV +6.1¢, 30m -0.10%, VWAP60 $60250 | Fair 68¢ vs Ask 60¢ [Ref 2 fuentes]",1dbf710c-e2d2-4abf-8b2c-45bd597a5363
+1820,2026-12-01T22:20:12.300Z,live,,KXBTC15M-26DEC011730-30,no (TRAIL),11,64,0,0.62,placed,TRAILING STOP +9¢ | Entrada 55¢ -> Salida 64¢ | Cobro $7.04 | Fees ~$0.37 | PnL neto +0.62 USD,b80cbc13-b2f0-4454-8dff-8cf5cfc70c0b
+1818,2026-12-01T22:16:20.911Z,live,,KXBTC15M-26DEC011730-30,no,11,55,6.05,0,placed,"[Escudo 0.55x] RONDA 15M [CONTINUACIÓN] PRE-SESGO BAJISTA (100%) -> NO | +EV +6.5¢, 30m -0.17%, VWAP60 $60265 | Fair 63¢ vs Ask 55¢ · L2 Muro Institucional NO (14229 ct @ 54¢) [Ref 2 fuentes]",7843bf7f-5131-4013-8ec0-8e0612098b8a
+1817,2026-12-01T21:52:06.762Z,live,,KXXRP15M-26DEC011700-00,no (BE),9,47,0,0.23,placed,BREAK-EVEN +6¢ | Entrada 41¢ -> Salida 47¢ | Cobro $4.23 | Fees ~$0.31 | PnL neto +0.23 USD,7d31dd1d-305a-4eb6-b545-a3a6e9f9b31d
+1816,2026-12-01T21:51:45.822Z,live,,KXXRP15M-26DEC011700-00,no,9,41,3.69,0,placed,"[MULTI KXXRP15M] [Escudo 0.55x] RONDA 15M [CONTINUACIÓN] PRE-SESGO BAJISTA (70%) -> NO | +EV +14.9¢, 30m -0.02%, VWAP60 $1 | Fair 58¢ vs Ask 41¢ · L2 Muro Institucional NO (5503 ct @ 38¢) [Ref 2 fuentes]",0eb4ed93-434d-4f84-a689-f5c93c0c4573
+1812,2026-12-01T21:33:43.409Z,live,,KXBTC15M-26DEC011645-45,no (SL),12,41,0,-2.8,placed,STOP LOSS -20¢ | Entrada 61¢ -> Salida 41¢ | Cobro $4.92 | Fees ~$0.40 | PnL neto -2.80 USD,c1ca0ced-5b60-4071-9e0c-6dcf47876344
+1811,2026-12-01T21:32:03.992Z,live,,KXBTC15M-26DEC011645-45,no,12,61,7.32,0,placed,"[Escudo 0.55x] RONDA 15M [CONTINUACIÓN] PRE-SESGO BAJISTA (100%) -> NO | +EV +6.7¢, 30m -0.25%, VWAP60 $60334 | Fair 69¢ vs Ask 61¢ [Ref 2 fuentes]",3a066292-1d0b-4171-b7c6-97e9537669d8
+1810,2026-12-01T21:25:43.777Z,live,,KXBNB15M-26DEC011630-30,no (SL),9,33,0,-2.1,placed,STOP LOSS -20¢ | Entrada 53¢ -> Salida 33¢ | Cobro $2.97 | Fees ~$0.30 | PnL neto -2.10 USD,aa521f74-1981-45f3-b25e-b1535171b9b0
+1809,2026-12-01T21:23:27.218Z,live,,KXBNB15M-26DEC011630-30,no,9,53,4.77,0,placed,"[MULTI KXBNB15M] [Escudo 0.55x] RONDA 15M [CONTINUACIÓN] PRE-SESGO BAJISTA (100%) -> NO | +EV +10.7¢, 30m -0.64%, VWAP60 $570 | Fair 65¢ vs Ask 53¢ [Ref Spot]",c5b3b5ee-e997-41d0-bce2-5374f895fc4f
+1808,2026-12-01T21:21:03.186Z,live,,KXXRP15M-26DEC011630-30,no (SL),6,43,0,-1.64,placed,STOP LOSS -24¢ | Entrada 67¢ -> Salida 43¢ | Cobro $2.58 | Fees ~$0.20 | PnL neto -1.64 USD,b1e04ad1-9b56-430f-813d-76df93628f89
+1807,2026-12-01T21:17:50.644Z,live,,KXXRP15M-26DEC011630-30,no,6,67,4.02,0,placed,"[MULTI KXXRP15M] [Escudo 0.55x] AUTÓMATA 15M [FASE 1 · APERTURA DOWN 12.2m] -> NO | +EV +10.5¢, 3m -0.08%, Macro BAJISTA · L2 Muro Institucional NO (5800 ct @ 65¢) [Ref 2 fuentes]",1146da40-69fb-4597-aff9-809f7b4540e6
+1802,2026-12-01T20:51:48.178Z,live,,KXBRENT15M-26DEC011600-00,no (SL),9,42,0,-2.19,placed,STOP LOSS -21¢ | Entrada 63¢ -> Salida 42¢ | Cobro $3.78 | Fees ~$0.30 | PnL neto -2.19 USD,0f905588-bb77-48e5-a77f-6e0e5f3f2a7c
+1801,2026-12-01T20:51:35.853Z,live,,KXINX15M-26DEC011600-00,yes (SL),7,24,0,-1.75,placed,STOP LOSS -22¢ | Entrada 46¢ -> Salida 24¢ | Cobro $1.68 | Fees ~$0.21 | PnL neto -1.75 USD,2f63935a-e1d5-4f8b-9e77-d6f357c6cd66
+1800,2026-12-01T20:50:11.235Z,live,,KXINX15M-26DEC011600-00,yes,7,46,3.22,0,placed,"[MULTI KXINX15M] [Escudo 0.55x] AUTÓMATA 15M [FASE 1 · APERTURA UP 9.8m] -> YES | +EV +7.2¢, 3m +0.04%, Macro ALCISTA [Ref Live]",1652c119-81b5-4134-8a58-9c14e8c22cc0
+1799,2026-12-01T20:49:40.278Z,live,,KXDOGE15M-26DEC011600-00,no (SL),6,40,0,-1.64,placed,STOP LOSS -24¢ | Entrada 64¢ -> Salida 40¢ | Cobro $2.40 | Fees ~$0.20 | PnL neto -1.64 USD,2b31e922-2996-4d1f-97dc-e9058edd9081
+1798,2026-12-01T20:49:36.345Z,live,,KXBRENT15M-26DEC011600-00,no,9,63,5.67,0,placed,"[MULTI KXBRENT15M] [Escudo 0.55x] AUTÓMATA 15M [FASE 1 · APERTURA DOWN 10.4m] -> NO | +EV +10.8¢, 3m -0.02%, Macro BAJISTA · L2 Barrido Agresivo NO (-11%) [Ref Live]",c5b31a27-e002-45ad-bdd1-45f100e61d6c
+1797,2026-12-01T20:49:32.124Z,live,,KXDOGE15M-26DEC011600-00,no,6,64,3.84,0,placed,"[MULTI KXDOGE15M] [Escudo 0.55x] AUTÓMATA 15M [FASE 1 · APERTURA DOWN 10.5m] -> NO | +EV +25.6¢, 3m -0.14%, Macro INDECISO · L2 Muro Institucional NO (1004 ct @ 63¢) [Ref 2 fuentes]",085dd8a5-ae4b-4eb5-a609-e8f0ff169543
+1794,2026-12-01T20:42:14.308Z,live,,KXUSDMXN15M-26DEC011545-30,yes (SELL),12,94,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a23357-fc70-7557-b00b-61de808e9d52
+1793,2026-12-01T20:34:02.717Z,live,,KXETH15M-26DEC011545-45,yes (SL),11,40,0,-2.57,placed,STOP LOSS -20¢ | Entrada 60¢ -> Salida 40¢ | Cobro $4.40 | Fees ~$0.37 | PnL neto -2.57 USD,2271fb3a-2491-4aa5-8c79-5d6125e8f6e7
+1792,2026-12-01T20:33:52.081Z,live,,KXUSDMXN15M-26DEC011545-30,no (SELL),12,38,0,-0.25,filled,Sincronizado Kalshi LIVE (Venta · Maker · +0¢: 38¢ -> 38¢ | PnL neto -0.25 USD),01a23350-2c70-71a5-a3cd-7e2ce4d1df4d
+1790,2026-12-01T20:32:15.317Z,live,,KXETH15M-26DEC011545-45,yes,11,60,6.6,0,placed,"[MULTI KXETH15M] [Escudo 0.55x] AUTÓMATA 15M [FASE 1 · APERTURA UP 12.7m] -> YES | +EV +7.0¢, 3m +0.06%, Macro INDECISO · L2 Muro Institucional YES (1597 ct @ 58¢) [Ref 2 fuentes]",245359ea-e864-47c0-b427-dff42a2de575
+1788,2026-12-01T20:26:34.507Z,live,,KXWTI15M-26DEC011530-30,no (SL),10,21,0,-3.16,placed,STOP LOSS -30¢ | Entrada 51¢ -> Salida 21¢ | Cobro $2.10 | Fees ~$0.16 | PnL neto -3.16 USD,4b31bfa7-66ac-43cf-98e7-6ac10e372c84
+1787,2026-12-01T20:26:28.736Z,live,,KXBRENT15M-26DEC011530-30,no (SL),1,22,0,-0.38,placed,STOP LOSS -36¢ | Entrada 58¢ -> Salida 22¢ | Cobro $0.22 | Fees ~$0.02 | PnL neto -0.38 USD,eb585f5d-923d-4823-b4c6-04287444edf2
+1786,2026-12-01T20:25:44.765Z,live,,KXWTI15M-26DEC011530-30,no,10,51,5.1,0,placed,"[MULTI KXWTI15M] [Maker 1.75%] [Escudo 0.55x] AUTÓMATA 15M [FASE 2 · TENDENCIA DOWN 4.3m] -> NO | +EV +10.5¢, 3m -0.09% · L2 Muro Institucional NO (2395 ct @ 48¢) [Ref Live]",b5bf5a56-40bb-49bb-860b-13a06090744b
+1785,2026-12-01T20:21:52.693Z,live,,KXBTC15M-26DEC011530-30,yes (BE),14,62,0,0.37,placed,BREAK-EVEN +6¢ | Entrada 56¢ -> Salida 62¢ | Cobro $8.68 | Fees ~$0.47 | PnL neto +0.37 USD,08160252-e858-4de6-8eb6-9e1913e23421
+1784,2026-12-01T20:21:07.124Z,live,,KXBTC15M-26DEC011530-30,yes,14,56,7.84,0,placed,"[Escudo 0.55x] AUTÓMATA 15M [FASE 2 · REVERSIÓN UP 8.9m] -> YES | +EV +8.4¢, RSI 36.0, BB 14% · L2 Muro Institucional YES (10622 ct @ 55¢) [Ref 2 fuentes]",820a0bbc-8e2d-46b6-be62-832a0f5fae6f
+1783,2026-12-01T20:18:40.397Z,live,,KXBNB15M-26DEC011530-30,no (SL),8,26,0,-3.04,placed,STOP LOSS -35¢ | Entrada 61¢ -> Salida 26¢ | Cobro $2.08 | Fees ~$0.24 | PnL neto -3.04 USD,83e1c0b6-ecfc-4b07-b158-b914d4984560
+1782,2026-12-01T20:16:25.496Z,live,,KXBNB15M-26DEC011530-30,no,8,61,4.88,0,placed,"[MULTI KXBNB15M] [Escudo 0.55x] AUTÓMATA 15M [FASE 1 · APERTURA DOWN 13.6m] -> NO | +EV +14.4¢, 3m -0.08%, Macro BAJISTA [Ref Spot]",131bc9d8-b8cb-4885-b517-090f8a40605c
+1781,2026-12-01T20:16:23.669Z,live,,KXBRENT15M-26DEC011530-30,no,1,58,0.58,0,placed,"[MULTI KXBRENT15M] [Maker 1.75%] [Escudo 0.55x] AUTÓMATA 15M [FASE 1 · APERTURA DOWN 13.8m] -> NO | +EV +13.2¢, 3m -0.07%, Macro INDECISO · L2 Muro Institucional NO (6127 ct @ 54¢) [Ref Live]",0a7b53f1-10b9-49f9-9ab7-68db9e0d62f3
+1780,2026-12-01T20:09:23.374Z,live,,KXBRENT15M-26DEC011515-15,no (BE),3,72,0,0.07,placed,BREAK-EVEN +4¢ | Entrada 68¢ -> Salida 72¢ | Cobro $2.16 | Fees ~$0.05 | PnL neto +0.07 USD,d28a481d-4372-4ce5-a8ac-4bf686cee466
+1779,2026-12-01T20:09:00.358Z,live,,KXNEAR15M-26DEC011515-15,no (SL),5,33,0,-1.45,placed,STOP LOSS -27¢ | Entrada 60¢ -> Salida 33¢ | Cobro $1.65 | Fees ~$0.10 | PnL neto -1.45 USD,effafaa3-a4cc-4e2e-9c09-8bbfd7860f56
+1778,2026-12-01T20:08:09.280Z,live,,KXBRENT15M-26DEC011515-15,no,3,68,2.04,0,placed,"[MULTI KXBRENT15M] [Maker 1.75%] [Escudo 0.55x] AUTÓMATA 15M [FASE 2 · TENDENCIA DOWN 7.0m] -> NO | +EV +12.6¢, 3m -0.04% [Ref Live]",a4794f52-68d8-47b9-8506-e896e5d741a8
+1777,2026-12-01T20:06:27.130Z,live,,KX5YRRATE15M-26DEC011515-15,yes (SELL),14,48,0,-0.03,filled,Sincronizado Kalshi LIVE (Venta · Taker · +2¢: 46¢ -> 48¢ | PnL neto -0.03 USD),01a23337-39b8-7ef8-ba6a-bd028376d4d9
+1776,2026-12-01T20:05:00.571Z,live,,KX5YRRATE15M-26DEC011515-15,yes,14,46,6.44,0,filled,Sincronizado Kalshi LIVE (Compra · Maker),01a23335-c2b8-7e31-80a6-f65d83f5e927
+1775,2026-12-01T20:03:51.444Z,live,,KXNEAR15M-26DEC011515-15,no,5,60,3,0,placed,"[MULTI KXNEAR15M] [Maker 1.75%] [Escudo 0.55x] AUTÓMATA 15M [FASE 1 · APERTURA DOWN 11.2m] -> NO | +EV +31.2¢, 3m -0.22%, Macro BAJISTA [Ref Spot]",8bd2a76f-8efe-4a3e-a24b-88b22f271a32
+1773,2026-12-01T20:00:25.869Z,live,,KXBRENT15M-26DEC011500-00,no (SETTLE WIN),4,100,0,1.43,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $4.00 | Costo $2.57 | PnL neto +1.43 USD,
+1774,2026-12-01T20:00:05.917Z,live,,KXBTC15M-26DEC011500-00,no (SETTLE WIN),5,100,0,1.34,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $5.00 | Costo $3.66 | PnL neto +1.34 USD,
+1772,2026-12-01T19:57:06.817Z,live,,KXBRENT15M-26DEC011500-00,no (TP),4,82,0,0.65,placed,TAKE PROFIT MAKER +17¢ | Entrada 65¢ -> Salida 82¢ | Cobro $3.28 | Fees ~$0.03 | PnL neto +0.65 USD,01a2332c-6060-7ee1-8d8d-13f1e043beb5
+1771,2026-12-01T19:54:36.269Z,live,,KXBRENT15M-26DEC011500-00,no,8,65,5.2,0,placed,"[MULTI KXBRENT15M] [Maker 1.75%] [Escudo 0.55x] AUTÓMATA 15M [FASE 2 · TENDENCIA DOWN 5.4m] -> NO | +EV +13.0¢, 3m -0.17% · L2 Barrido Agresivo NO (-19%) [Ref Live]",0e29bc65-3b91-426f-9341-e71805a5531b
+1770,2026-12-01T19:50:34.162Z,live,,KXBTC15M-26DEC011500-00,no (TP),6,87,0,0.8,placed,TAKE PROFIT MAKER +15¢ | Entrada 72¢ -> Salida 87¢ | Cobro $5.22 | Fees ~$0.10 | PnL neto +0.80 USD,01a23326-9fb8-707d-9665-02c05c9129bf
+1769,2026-12-01T19:48:19.601Z,live,,KXBTC15M-26DEC011500-00,no,11,72,7.92,0,placed,"[MULTI KXBTC15M] [Escudo 0.55x] AUTÓMATA 15M [FASE 1 · APERTURA DOWN 11.7m] -> NO | +EV +6.7¢, 3m -0.06%, Macro BAJISTA [Ref 2 fuentes]",5fab0643-85ad-49da-bd08-249fd72c889e
+1768,2026-12-01T19:41:26.843Z,live,,KXNEAR15M-26DEC011445-45,no (SL),7,25,0,-2.03,placed,STOP LOSS -26¢ | Entrada 51¢ -> Salida 25¢ | Cobro $1.75 | Fees ~$0.21 | PnL neto -2.03 USD,c0cd4e4c-b41a-4007-b552-917a2feaa61d
+1767,2026-12-01T19:39:14.562Z,live,,KXNEAR15M-26DEC011445-45,no,7,51,3.57,0,placed,"[MULTI KXNEAR15M] [Escudo 0.55x] AUTÓMATA 15M [FASE 2 · TENDENCIA DOWN 5.8m] -> NO | +EV +16.0¢, 3m -0.04% [Ref Spot]",a5d4a7a0-f2a1-48ee-9a7e-c11b8a856be7
+1766,2026-12-01T19:21:34.121Z,live,,KX30YRRATE15M-26DEC011430-30,yes (TRAIL),13,63,0,1.29,placed,TRAILING STOP +12¢ | Entrada 51¢ -> Salida 63¢ | Cobro $8.19 | Fees ~$0.27 | PnL neto +1.29 USD,d7db9e9f-1cfa-4e41-985d-799b90819d0c
+1765,2026-12-01T19:21:25.553Z,live,,KX30YRRATE15M-26DEC011430-30,yes,13,51,6.63,0,placed,"[MULTI KX30YRRATE15M] [Maker 1.75%] [Escudo 0.55x] AUTÓMATA 15M [FASE 2 · TENDENCIA UP 8.6m] -> YES | +EV +10.5¢, 3m +0.04% [Ref Live]",3747515d-69be-4d4a-abbf-5cc4efa97560
+1764,2026-12-01T19:20:09.942Z,live,,KXHYPE15M-26DEC011430-30,yes (TRAIL),7,70,0,0.85,placed,TRAILING STOP +14¢ | Entrada 56¢ -> Salida 70¢ | Cobro $4.90 | Fees ~$0.13 | PnL neto +0.85 USD,7d0edde5-bad1-43e3-8f2b-d7a828325d62
+1763,2026-12-01T19:18:16.693Z,live,,KXHYPE15M-26DEC011430-30,yes,7,56,3.92,0,placed,"[MULTI KXHYPE15M] [Maker 1.75%] [Escudo 0.55x] AUTÓMATA 15M [FASE 1 · APERTURA UP 11.8m] -> YES | +EV +15.7¢, 3m +0.15%, Macro ALCISTA [Ref Spot]",4c032f9a-1fac-4fce-8eb0-4c643c529365
+1762,2026-12-01T19:10:00.163Z,live,,KXGOLD15M-26DEC011415-15,yes (TP),25,82,0,3.54,placed,TAKE PROFIT MAKER +16¢ | Entrada 66¢ -> Salida 82¢ | Cobro $20.50 | Fees ~$0.46 | PnL neto +3.54 USD,01a23302-6e18-74ac-9aff-415333107e5f
+1761,2026-12-01T19:08:47.978Z,live,,KXGOLD15M-26DEC011415-15,yes,25,66,16.5,0,placed,IA Gemini (75% conf · +7.7¢ EV · 13ms) | El precio spot mantiene una ventaja clara sobre el strike con indicadores técnicos alcistas y modelos de probabilidad convergentes en 75%. Spread ajustado permite entrada favorable.,548f7cfd-edbf-42f3-b538-fed33e25eb53
+1757,2026-12-01T19:00:15.901Z,live,,KX10YRRATE15M-26DEC011400-00,no (SETTLE LOSS),3,0,0,-1.36,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $1.36 | PnL neto -1.36 USD,
+1756,2026-12-01T18:52:18.338Z,live,,KX10YRRATE15M-26DEC011400-00,yes (BE),8,65,0,-0.1,placed,BREAK-EVEN +2¢ | Entrada 63¢ -> Salida 65¢ | Cobro $5.20 | Fees ~$0.26 | PnL neto -0.10 USD,5fd08a91-7030-4175-976c-600a9314c0ab
+1755,2026-12-01T18:51:22.019Z,live,,KX10YRRATE15M-26DEC011400-00,yes (TP),7,83,0,1.27,placed,TAKE PROFIT 50% MAKER +20¢ | Entrada 63¢ -> Salida 83¢ | Cobro $5.81 | Fees ~$0.13 | PnL neto +1.27 USD,01a232f0-5d18-7b55-ac8f-a16c7f92544b
+1754,2026-12-01T18:50:09.839Z,live,,KXETH15M-26DEC011400-00,yes (TP),13,69,0,1.16,placed,TAKE PROFIT MAKER +11¢ | Entrada 58¢ -> Salida 69¢ | Cobro $8.97 | Fees ~$0.27 | PnL neto +1.16 USD,01a232ee-e230-796d-b35a-309529abc49d
+1753,2026-12-01T18:49:03.301Z,live,,KX10YRRATE15M-26DEC011400-00,yes,11,63,6.93,0,placed,"[MULTI KX10YRRATE15M] [Escudo 0.55x] AUTÓMATA 15M [FASE 1 · APERTURA UP 11.0m] -> YES | +EV +10.6¢, 3m +0.04%, Macro ALCISTA [Ref Live]",b2965b9d-7cd1-44fd-943e-a601d2c0e9b5
+1750,2026-12-01T18:47:26.362Z,live,,KXETH15M-26DEC011400-00,yes,13,58,7.54,0,placed,"[MULTI KXETH15M] [Escudo 0.55x] AUTÓMATA 15M [FASE 1 · APERTURA UP 12.6m] -> YES | +EV +7.3¢, 3m +0.03%, Macro ALCISTA · L2 Muro Institucional YES (2299 ct @ 56¢) [Ref 2 fuentes]",b3e0d370-3ba3-4e19-8acd-82d581cc527f
+1748,2026-12-01T18:30:15.920Z,live,,KXAUDUSD15M-26DEC011330-30,yes (SETTLE LOSS),53,0,0,-50.03,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $49.82 | PnL neto -50.03 USD,
+1747,2026-12-01T18:28:38.989Z,live,,KXAUDUSD15M-26DEC011330-30,yes,53,94,49.82,0,placed,[MULTI KXAUDUSD15M] CIERRE SEGURO BLOQUE 15M [81s] -> YES @ 94¢ -> Cobro 100¢ (+5.6¢ netos · $0 fee salida) | Ventaja +5.2x ATR sobre Target [Ref Live],237bd60f-68c0-4120-9524-afb453696184
+1746,2026-12-01T18:26:44.769Z,live,,KXSOL15M-26DEC011330-30,no (SL),6,24,0,-2.81,placed,STOP LOSS -44¢ | Entrada 68¢ -> Salida 24¢ | Cobro $1.44 | Fees ~$0.17 | PnL neto -2.81 USD,05da5295-f948-4e84-9c28-166ab67bf33f
+1745,2026-12-01T18:24:33.064Z,live,,KXEURUSD15M-26DEC011330-30,yes (TRAIL),12,57,0,0.91,placed,TRAILING STOP +11¢ | Entrada 46¢ -> Salida 57¢ | Cobro $6.84 | Fees ~$0.41 | PnL neto +0.91 USD,5f81bd27-a9c0-47f9-a000-0031dbccc40f
+1744,2026-12-01T18:24:01.983Z,live,,KXEURUSD15M-26DEC011330-30,yes,12,46,5.52,0,placed,"[MULTI KXEURUSD15M] [Escudo 0.55x] AUTÓMATA 15M [FASE 2 · TENDENCIA UP 6.0m] -> YES | +EV +8.0¢, 3m +0.01% [Ref Live]",90302360-c809-4abb-a210-45395fd6dca6
+1743,2026-12-01T18:23:44.995Z,live,,KX5YRRATE15M-26DEC011330-30,no (SL),16,31,0,-3.4,placed,STOP LOSS -18¢ | Entrada 49¢ -> Salida 31¢ | Cobro $4.96 | Fees ~$0.52 | PnL neto -3.40 USD,162a77ad-83fa-4d31-8590-a9209863a54c
+1742,2026-12-01T18:23:11.317Z,live,,KXSOL15M-26DEC011330-30,no,6,68,4.08,0,placed,"[MULTI KXSOL15M] [Escudo 0.55x] AUTÓMATA 15M [FASE 2 · TENDENCIA DOWN 6.8m] -> NO | +EV +12.7¢, 3m -0.27% [Ref 2 fuentes]",43d56ad8-1bf6-4bd7-a913-bad2f5c96951
+1741,2026-12-01T18:21:38.856Z,live,,KXXRP15M-26DEC011330-30,no (TRAIL),7,72,0,0.62,placed,TRAILING STOP +12¢ | Entrada 60¢ -> Salida 72¢ | Cobro $5.04 | Fees ~$0.22 | PnL neto +0.62 USD,0d27dfda-9e38-4227-91da-6258ed268d66
+1740,2026-12-01T18:20:21.330Z,live,,KXXRP15M-26DEC011330-30,no,7,60,4.2,0,placed,"[MULTI KXXRP15M] [Escudo 0.55x] AUTÓMATA 15M [FASE 1 · APERTURA DOWN 9.6m] -> NO | +EV +12.0¢, 3m -0.08%, Macro BAJISTA [Ref 2 fuentes]",2ec15c67-1edd-4a2e-b446-b43557c9e20f
+1739,2026-12-01T18:20:18.143Z,live,,KX5YRRATE15M-26DEC011330-30,no,16,49,7.84,0,placed,"[MULTI KX5YRRATE15M] [Escudo 0.55x] AUTÓMATA 15M [FASE 1 · APERTURA DOWN 9.8m] -> NO | +EV +10.6¢, 3m -0.04%, Macro INDECISO [Ref Live]",26c2b3a1-d047-4c0f-8c34-935049b03539
+1738,2026-12-01T18:08:33.562Z,live,,KXNEAR15M-26DEC011315-15,no (SL),9,23,0,-2.34,placed,STOP LOSS -23¢ | Entrada 46¢ -> Salida 23¢ | Cobro $2.07 | Fees ~$0.27 | PnL neto -2.34 USD,c83ffe0d-44d5-48ef-8dad-81a1c58991da
+1737,2026-12-01T18:08:05.972Z,live,,KXNEAR15M-26DEC011315-15,no,9,46,4.14,0,placed,"[MULTI KXNEAR15M] [Escudo 0.55x] AUTÓMATA 15M [FASE 2 · TENDENCIA DOWN 6.9m] -> NO | +EV +21.9¢, 3m -0.43% [Ref Spot]",34bca7bd-9eb9-4536-a75b-d8bdc1c2c940
+1736,2026-12-01T17:38:39.293Z,live,,KXEURUSD15M-26DEC011245-30,no (SELL),1,78,0,0,filled,Sincronizado Kalshi LIVE (Venta · Taker),01a232af-e918-793d-bba4-75d41ea604f6
+1735,2026-12-01T17:37:00.042Z,live,,KXBRENT15M-26DEC011245-45,no (SL),9,22,0,-3.77,placed,STOP LOSS -39¢ | Entrada 61¢ -> Salida 22¢ | Cobro $1.98 | Fees ~$0.26 | PnL neto -3.77 USD,073bebdd-168a-489a-87ba-a5314f17caf6
+1734,2026-12-01T17:36:58.390Z,live,,KXBRENT15M-26DEC011245-45,no (SL),2,22,0,-0.84,placed,STOP LOSS -39¢ | Entrada 61¢ -> Salida 22¢ | Cobro $0.44 | Fees ~$0.06 | PnL neto -0.84 USD,478ba48f-5fc6-4865-ae95-9d6ab25ec762
+1733,2026-12-01T17:35:57.538Z,live,,KXXRP15M-26DEC011245-45,no (SL),10,20,0,-2.38,placed,STOP LOSS -21¢ | Entrada 41¢ -> Salida 20¢ | Cobro $2.00 | Fees ~$0.28 | PnL neto -2.38 USD,1365cee8-963f-4847-832f-c2e5781ecba8
+1732,2026-12-01T17:35:17.685Z,live,,KXEURUSD15M-26DEC011245-30,yes (TRAIL),8,47,0,0.45,placed,TRAILING STOP +9¢ | Entrada 38¢ -> Salida 47¢ | Cobro $3.76 | Fees ~$0.27 | PnL neto +0.45 USD,c4e63cdf-a8fb-4644-b6be-a059dc4dfc35
+1731,2026-12-01T17:35:16.998Z,live,,KXEURUSD15M-26DEC011245-30,yes (TRAIL),8,48,0,0.53,placed,TRAILING STOP +10¢ | Entrada 38¢ -> Salida 48¢ | Cobro $3.84 | Fees ~$0.27 | PnL neto +0.53 USD,a2d775b8-d231-4886-af7e-6aba13a049be
+1730,2026-12-01T17:33:18.092Z,live,,KXXRP15M-26DEC011245-45,no,10,41,4.1,0,placed,"[MULTI KXXRP15M] [Escudo 0.55x] AUTÓMATA 15M [FASE 1 · APERTURA DOWN 11.7m] -> NO | +EV +11.0¢, 3m -0.05%, Macro INDECISO · L2 Muro Institucional NO (5785 ct @ 38¢) [Ref Spot]",a52db7d0-3b46-4058-8d26-994f731cf11d
+1729,2026-12-01T17:31:36.562Z,live,,KXBRENT15M-26DEC011245-45,no,11,61,6.71,0,placed,"[MULTI KXBRENT15M] [Escudo 0.55x] AUTÓMATA 15M [FASE 1 · APERTURA DOWN 13.4m] -> NO | +EV +10.7¢, 3m -0.07%, Macro BAJISTA · L2 Muro Institucional NO (6129 ct @ 55¢) [Ref Live]",7a0f6899-2925-45d2-af95-e65c017c6d0b
+1728,2026-12-01T17:31:19.711Z,live,,KXEURUSD15M-26DEC011245-30,yes,16,38,6.08,0,placed,"[MULTI KXEURUSD15M] [Escudo 0.55x] AUTÓMATA 15M [FASE 1 · APERTURA UP 13.7m] -> YES | +EV +8.1¢, 3m +0.02%, Macro INDECISO [Ref Live]",78191f21-30af-4379-b206-f598fd5a6c0e
+1726,2026-12-01T17:24:51.576Z,live,,KXXRP15M-26DEC011230-30,no (BE),4,47,0,-0.02,placed,BREAK-EVEN +3¢ | Entrada 44¢ -> Salida 47¢ | Cobro $1.88 | Fees ~$0.14 | PnL neto -0.02 USD,bf7b9ddf-dc61-4eb6-aaf5-08f70d214baa
+1724,2026-12-01T17:20:03.584Z,live,,KXXRP15M-26DEC011230-30,no (TP),5,62,0,0.79,placed,TAKE PROFIT MAKER +18¢ | Entrada 44¢ -> Salida 62¢ | Cobro $3.10 | Fees ~$0.11 | PnL neto +0.79 USD,01a2329d-0140-77ab-8ac0-234603c64d06
+1722,2026-12-01T17:18:00.446Z,live,,KXXRP15M-26DEC011230-30,no,9,44,3.96,0,placed,"[MULTI KXXRP15M] [Escudo 0.55x] AUTÓMATA 15M [FASE 1 · APERTURA DOWN 12.0m] -> NO | +EV +10.0¢, 3m -0.13%, Macro BAJISTA · L2 Barrido Agresivo NO (+6%) [Ref 2 fuentes]",5bcaa707-64bb-419b-8f75-7807960657a0
+1721,2026-12-01T17:04:05.173Z,live,,KXBTC15M-26DEC011215-15,no (SL),3,41,0,-0.64,placed,STOP LOSS -18¢ | Entrada 59¢ -> Salida 41¢ | Cobro $1.23 | Fees ~$0.10 | PnL neto -0.64 USD,9f796684-7f2a-4242-ac8a-c99bdd1f5606
+1720,2026-12-01T17:01:49.021Z,live,,KXBTC15M-26DEC011215-15,no,3,59,1.77,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a2328e-3048-7056-bf48-f51702bc1992
+1719,2026-12-01T15:40:10.732Z,live,,KXHYPE15M-26DEC011045-45,yes (SL),4,37,0,-1.01,placed,STOP LOSS -22¢ | Entrada 59¢ -> Salida 37¢ | Cobro $1.48 | Fees ~$0.13 | PnL neto -1.01 USD,417b9563-fad4-4b4d-8d7c-278e66f8ca58
+1718,2026-12-01T15:38:18.877Z,live,,KXHYPE15M-26DEC011045-45,yes,4,59,2.36,0,placed,"[MULTI KXHYPE15M] [Escudo 0.55x] IA + QUANT CONFIRMADO (75% · Confluencia 4/5 · +EV +16.6¢) -> YES | El precio cotiza sobre VWAP y EMA15 con tendencia alcista. La probabilidad del modelo ensemble (68.5%) supera el precio de mercado (56c), ofreciendo un EV positivo claro. [Ref Spot]",15edbd1b-0bb8-4b4f-834a-6e836a253abc
+1717,2026-12-01T15:23:10.350Z,live,,KXDOGE15M-26DEC011030-30,no (SL),9,39,0,-2.37,placed,STOP LOSS -23¢ | Entrada 62¢ -> Salida 39¢ | Cobro $3.51 | Fees ~$0.30 | PnL neto -2.37 USD,6140dc82-784c-42fc-84cb-01420be0e709
+1716,2026-12-01T15:22:19.060Z,live,,KXDOGE15M-26DEC011030-30,no,9,62,5.58,0,placed,[MULTI KXDOGE15M] [Escudo 0.55x] IA + QUANT CONFIRMADO (85% · Macro60m BAJISTA · +EV +17.2¢) -> NO | Tendencia bajista confirmada por EMA y VWAP. El precio spot está por debajo del strike y los modelos técnicos sugieren una alta probabilidad de cierre bajista. Ventaja clara en el lado NO. [Ref Spot],9544fb81-0f90-48a0-953a-85d1f0547257
+1715,2026-12-01T14:47:58.223Z,live,,KXBNB15M-26DEC011000-00,yes (TP),1,83,0,0.13,placed,TAKE PROFIT MAKER +15¢ | Entrada 68¢ -> Salida 83¢ | Cobro $0.83 | Fees ~$0.02 | PnL neto +0.13 USD,01a23212-1aa8-71f0-b470-17b1c007501f
+1714,2026-12-01T14:46:17.744Z,live,,KXBNB15M-26DEC011000-00,yes,1,68,0.68,0,placed,[MULTI KXBNB15M] [Escudo 0.55x] IA + QUANT CONFIRMADO (85% · Confluencia 4/5 · +EV +19.1¢) -> YES | BNB muestra impulso alcista claro superando el strike con margen. Modelos estadísticos sugieren alta probabilidad de cierre sobre 560.34. Spread ajustado y tendencia favorable. [Ref Spot],fbb6e29a-531d-4790-ab58-544342746b86
+1713,2026-12-01T14:23:50.079Z,live,,KXDOGE15M-26DEC010930-30,no (SL),17,36,0,-4.3,placed,STOP LOSS -22¢ | Entrada 58¢ -> Salida 36¢ | Cobro $6.12 | Fees ~$0.56 | PnL neto -4.30 USD,2baee919-422c-433f-a7bc-b33afa39b8eb
+1712,2026-12-01T14:23:48.414Z,live,,KXDOGE15M-26DEC010930-30,no (SL),2,34,0,-0.55,placed,STOP LOSS -24¢ | Entrada 58¢ -> Salida 34¢ | Cobro $0.68 | Fees ~$0.07 | PnL neto -0.55 USD,36bf83e3-75df-41d6-9a9d-8dfa65096f2c
+1711,2026-12-01T14:22:45.208Z,live,,KXDOGE15M-26DEC010930-30,no,19,58,11.02,0,placed,"[MULTI KXDOGE15M] IA + QUANT CONFIRMADO (85% · Macro60m BAJISTA · +EV +23.5¢) -> NO | Tendencia bajista clara, precio bajo VWAP y EMA15. Modelos cuantitativos sugieren probabilidad de YES inferior al 30%. El mercado sobrevalora el YES frente a la presión vendedora actual. [Ref 2 fuentes]",f6ed7e57-42fe-4322-889f-a9d72a6e1e8c
+1710,2026-12-01T06:11:29.396Z,live,,KXGOLD15M-26DEC010115-15,yes (BE),2,31,0,0.06,placed,BREAK-EVEN +6¢ | Entrada 25¢ -> Salida 31¢ | Cobro $0.62 | Fees ~$0.06 | PnL neto +0.06 USD,edc4675d-3f96-4101-8435-a953d6d30415
+1709,2026-12-01T06:11:07.603Z,live,,KXGOLD15M-26DEC010115-15,yes (SELL),2,25,0,0,filled,Sincronizado Kalshi LIVE (Venta · Maker),01a23039-3bf8-7844-961f-3af827228d6d
+1708,2026-12-01T06:10:48.979Z,live,,KXGOLD15M-26DEC010115-15,no (SL),31,46,0,-6.01,placed,STOP LOSS -16¢ | Entrada 62¢ -> Salida 46¢ | Cobro $14.26 | Fees ~$1.05 | PnL neto -6.01 USD,d51deefd-3610-4e3b-ad23-0ed7e14a0060
+1707,2026-12-01T06:10:31.005Z,live,,KXGOLD15M-26DEC010115-15,no,31,62,19.22,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23039-e7d8-7b7d-a0f8-d9e836516cd2
+1706,2026-12-01T06:10:07.381Z,live,,KXGOLD15M-26DEC010115-15,no (BE),2,54,0,0.05,placed,BREAK-EVEN +6¢ | Entrada 48¢ -> Salida 54¢ | Cobro $1.08 | Fees ~$0.07 | PnL neto +0.05 USD,cbb2e366-97e7-40e0-8081-bc95e9b14f1e
+1705,2026-12-01T06:09:39.459Z,live,,KXGOLD15M-26DEC010115-15,no,2,48,0.96,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a23039-1cb8-7f4f-a06f-0701412ce2f7
+1704,2026-12-01T06:03:44.181Z,live,,KXHYPE15M-26DEC010115-15,yes (SL),5,39,0,-1.41,placed,STOP LOSS -25¢ | Entrada 64¢ -> Salida 39¢ | Cobro $1.95 | Fees ~$0.16 | PnL neto -1.41 USD,911cab46-2d40-4d79-a612-faeac97eac17
+1703,2026-12-01T06:03:42.814Z,live,,KXHYPE15M-26DEC010115-15,yes (SL),15,39,0,-4.24,placed,STOP LOSS -25¢ | Entrada 64¢ -> Salida 39¢ | Cobro $5.85 | Fees ~$0.49 | PnL neto -4.24 USD,de4c7169-b639-4ade-b897-7595a6450300
+1702,2026-12-01T06:03:14.470Z,live,,KXHYPE15M-26DEC010115-15,yes,20,64,12.8,0,placed,[MULTI KXHYPE15M] IA + QUANT CONFIRMADO (75% · Macro60m ALCISTA · +EV +9.2¢) -> YES | El precio cotiza sobre el strike y VWAP con tendencia alcista clara. Los modelos promedian 75% de probabilidad de éxito. Spread ajustado y momentum positivo respaldan la entrada. [Ref Spot],cd6e6ae4-d1b2-4ce3-8dc7-8dd3946ca179
+1701,2026-12-01T05:41:30.735Z,live,,KXETH15M-26DEC010045-45,no (SL),1,31,0,-0.52,placed,STOP LOSS -49¢ | Entrada 80¢ -> Salida 31¢ | Cobro $0.31 | Fees ~$0.03 | PnL neto -0.52 USD,30acd524-1418-4b12-84ed-7dbd4a3a354e
+1700,2026-12-01T05:39:47.148Z,live,,KXBTC15M-26DEC010045-45,no (SELL),1,87,0,0.02,filled,Sincronizado Kalshi LIVE (Venta · Taker · +4¢: 83¢ -> 87¢ | PnL neto +0.02 USD),01a2301d-c4b8-790e-bda5-af346962e53f
+1699,2026-12-01T05:38:25.763Z,live,,KXBTC15M-26DEC010045-45,no,1,83,0.83,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a2301c-8468-753b-ab2e-4cd370e1e163
+1698,2026-12-01T05:38:12.118Z,live,,KXETH15M-26DEC010045-45,no,1,80,0.8,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a2301c-51a0-7422-8b1a-2c6b40e3971d
+1696,2026-12-01T04:43:38.371Z,live,,KXBTC15M-26NOV302345-45,yes (THETA),3,25,0,-0.26,placed,THETA STOP 3M -6¢ | Entrada 31¢ -> Salida 25¢ | Cobro $0.75 | Fees ~$0.08 | PnL neto -0.26 USD,47aaa65d-91c2-408e-909d-d34073c517a7
+1697,2026-12-01T04:43:29.055Z,live,,KXBTC15M-26NOV302345-45,yes,3,31,0.93,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a22fea-3968-7b93-9f10-44f0a63d8fef
+1690,2026-12-01T04:03:32.986Z,live,,KXBTC15M-26NOV302315-15,yes (SL),2,29,0,-0.38,placed,STOP LOSS -16¢ | Entrada 45¢ -> Salida 29¢ | Cobro $0.58 | Fees ~$0.06 | PnL neto -0.38 USD,bebdaab3-0c6b-4e02-a3a9-8aad09ecf56a
+1689,2026-12-01T04:01:53.480Z,live,,KXBTC15M-26NOV302315-15,yes,2,45,0.9,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a22fc4-2368-71e8-a71f-22d35fdfd1ee
+1688,2026-12-01T04:00:05.995Z,live,,KXHYPE15M-26NOV302300-00,yes (SETTLE WIN),1,100,0,0.2,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $0.02 | Costo $0.00 | PnL neto +0.20 USD,
+1686,2026-12-01T03:57:27.717Z,live,,KXBTC15M-26NOV302300-00,yes (BE),1,27,0,-0.04,placed,BREAK-EVEN -1¢ | Entrada 28¢ -> Salida 27¢ | Cobro $0.27 | Fees ~$0.03 | PnL neto -0.04 USD,c325e9d2-f8ed-4e76-a3e3-c66c30633386
+1685,2026-12-01T03:57:20.338Z,live,,KXBTC15M-26NOV302300-00,yes (TP),2,46,0,0.32,placed,TAKE PROFIT MAKER +18¢ | Entrada 28¢ -> Salida 46¢ | Cobro $0.92 | Fees ~$0.04 | PnL neto +0.32 USD,01a22fbf-f518-702d-be36-2092410daf0f
+1687,2026-12-01T03:57:15.244Z,live,,KXBTC15M-26NOV302300-00,yes,3,28,0.84,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a22fbf-e578-77f4-bd32-c8e5795de53c
+1684,2026-12-01T03:54:27.558Z,live,,KXHYPE15M-26NOV302300-00,yes (TRAIL),18,75,0,2.16,placed,TRAILING STOP +15¢ | Entrada 60¢ -> Salida 75¢ | Cobro $13.50 | Fees ~$0.54 | PnL neto +2.16 USD,ecb5bb58-2cd3-439b-8b2f-bb2e55f33f8a
+1683,2026-12-01T03:53:06.444Z,live,,KXHYPE15M-26NOV302300-00,yes,11,60,6.6,0,placed,"[MULTI KXHYPE15M] [Escudo 0.55x] IA + QUANT CONFIRMADO (75% · Confluencia 4/5 · +EV +10.2¢) -> YES | El precio cotiza sobre el strike y VWAP con momentum alcista en 15m. La probabilidad implícita es menor a la estimada por modelos, ofreciendo un buen margen de entrada. [Ref Spot]",40346021-2e26-4e22-a490-c09d77792292
+1682,2026-12-01T03:37:49.402Z,live,,KXDOGE15M-26NOV302245-45,no (SL),11,35,0,-2.53,placed,STOP LOSS -21¢ | Entrada 56¢ -> Salida 35¢ | Cobro $3.85 | Fees ~$0.22 | PnL neto -2.53 USD,93d2f3f5-54ca-4a11-8042-dd48d01af538
+1681,2026-12-01T03:34:28.268Z,live,,KXDOGE15M-26NOV302245-45,no,11,56,6.16,0,placed,"[MULTI KXDOGE15M] [Maker 1.75%] [Escudo 0.55x] IA + QUANT CONFIRMADO (85% · Macro60m BAJISTA · +EV +11.1¢) -> NO | El precio spot está por debajo del strike y la tendencia macro es bajista. Los modelos de probabilidad sitúan el YES por debajo del 40%, favoreciendo la posición NO con margen de beneficio. [Ref Spot]",fcbe1513-9a42-465f-849d-ad612e3fed40
+1680,2026-12-01T02:53:23.399Z,live,,KXHYPE15M-26NOV302200-00,yes (BE),5,61,0,-0.17,placed,BREAK-EVEN +0¢ | Entrada 61¢ -> Salida 61¢ | Cobro $3.05 | Fees ~$0.17 | PnL neto -0.17 USD,cdd3fcb7-e4d2-4c13-a762-03a6e0349e5c
+1679,2026-12-01T02:50:17.356Z,live,,KXHYPE15M-26NOV302200-00,yes (TP),6,89,0,1.57,placed,TAKE PROFIT MAKER +28¢ | Entrada 61¢ -> Salida 89¢ | Cobro $5.34 | Fees ~$0.11 | PnL neto +1.57 USD,01a22f81-07b8-72f2-a557-6ea2974007a0
+1678,2026-12-01T02:48:35.037Z,live,,KXHYPE15M-26NOV302200-00,yes,11,61,6.71,0,placed,"[MULTI KXHYPE15M] [Escudo 0.55x] IA + QUANT CONFIRMADO (75% · Confluencia 3/5 · +EV +8.9¢) -> YES | Tendencia alcista sólida con precio sobre VWAP y EMAs. Modelos sugieren probabilidad >65%. Margen positivo tras fees, entrada técnica favorable. [Ref Spot]",16d773e7-26b5-4ed4-9c28-7c1afd479f02
+1677,2026-12-01T01:38:47.626Z,live,,KXDOGE15M-26NOV302045-45,no (SL),13,27,0,-3.27,placed,STOP LOSS -22¢ | Entrada 49¢ -> Salida 27¢ | Cobro $3.51 | Fees ~$0.41 | PnL neto -3.27 USD,22f77977-ce2a-4a00-8170-fc84b2d64953
+1676,2026-12-01T01:36:19.133Z,live,,KXDOGE15M-26NOV302045-45,no,13,49,6.37,0,placed,[MULTI KXDOGE15M] [Escudo 0.55x] IA + QUANT CONFIRMADO (85% · Macro60m BAJISTA · +EV +14.2¢) -> NO | Tendencia bajista clara con precio bajo VWAP y EMA. El modelo ensemble y técnico confirman presión vendedora. El spread es aceptable para entrar en NO. [Ref Spot],e75c96bf-37ea-4ede-82ba-3ad6ded4da27
+1675,2026-12-01T01:14:15.467Z,live,,KXAUDUSD15M-26NOV302015-30,yes (SELL),58,98,0,2.56,filled,Sincronizado Kalshi LIVE (Venta · Taker · +5¢: 93¢ -> 98¢ | PnL neto +2.56 USD),01a22f2a-aa58-7311-b4de-157b74915d0d
+1674,2026-12-01T01:13:48.693Z,live,,KXAUDUSD15M-26NOV302015-30,yes,58,93,53.94,0,placed,RADAR CIERRE SEGURO 1:30 [1-CLIC] -> YES @ 93¢ -> Cobro 100¢ (+6.5¢ netos · $0 fee salida) | Ventaja +6.1x ATR,4a946f34-354e-4aab-ad8c-12dfcc4de4c7
+1673,2026-11-30T23:04:29.565Z,live,,KXETH15M-26NOV301815-15,yes (TRAIL),15,79,0,2.13,placed,TRAILING STOP +17¢ | Entrada 62¢ -> Salida 79¢ | Cobro $11.85 | Fees ~$0.42 | PnL neto +2.13 USD,2b7e32de-1a8b-411a-87bf-3eefe7ab83d9
+1672,2026-11-30T23:03:25.676Z,live,,KXETH15M-26NOV301815-15,yes,15,62,9.3,0,placed,[MULTI KXETH15M] [Escudo 0.55x] IA + QUANT CONFIRMADO (75% · Macro60m ALCISTA · +EV +8.4¢) -> YES | El precio cotiza sobre el strike con tendencia alcista confirmada por EMA y VWAP. Modelos estadísticos muestran ventaja clara en el lado YES pese a la volatilidad reciente. [Ref Spot],441b940a-ad8a-491c-8125-3a3b5f4dcfb2
+1671,2026-11-30T20:56:35.880Z,live,,KXHYPE15M-26NOV301600-00,yes (SL),5,29,0,-1.61,placed,STOP LOSS -29¢ | Entrada 58¢ -> Salida 29¢ | Cobro $1.45 | Fees ~$0.16 | PnL neto -1.61 USD,18f77326-3e40-4df6-bba0-56a65ec0f8cb
+1670,2026-11-30T20:53:54.775Z,live,,KXHYPE15M-26NOV301600-00,yes,5,58,2.9,0,placed,"[MULTI KXHYPE15M] [Escudo 0.55x] CONFLUENCIA 5/5 (TENDENCIA ALCISTA) -> YES | +EV +10.4¢, Sobre VWAP/EMA, RSI 63.8/BB 69%, Macro60m ALCISTA | Fair 69¢ vs Ask 58¢ · L2 Muro Institucional YES (300 ct @ 56¢) [Ref Spot]",2bbabd3c-63e1-4bb4-b228-4f22de5877ad
+1669,2026-11-30T20:53:40.720Z,live,,KXBTC15M-26NOV301600-00,yes (TP),2,87,0,0.31,placed,TAKE PROFIT MAKER +17¢ | Entrada 70¢ -> Salida 87¢ | Cobro $1.74 | Fees ~$0.03 | PnL neto +0.31 USD,01a22e37-9f98-77d9-a54c-f8a6eacbce7f
+1668,2026-11-30T20:48:47.663Z,live,,KXBTC15M-26NOV301600-00,yes,2,70,1.4,0,placed,Terminal Manual (LIMIT · 9ms),fdad78cf-6de7-463e-b350-a2c490ada701
+1667,2026-11-30T19:30:20.901Z,live,,KXEURUSD15M-26NOV301430-30,yes (SETTLE LOSS),113,0,0,-98.13,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $97.18 | PnL neto -98.13 USD,
+1666,2026-11-30T19:30:05.919Z,live,,KXHYPE15M-26NOV301430-30,no (SETTLE WIN),5,100,0,1.58,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $5.00 | Costo $3.42 | PnL neto +1.58 USD,
+1665,2026-11-30T19:27:55.293Z,live,,KXEURUSD15M-26NOV301430-30,yes,113,86,97.18,0,placed,[MULTI KXEURUSD15M] PRE-ENDGAME GANGA 2:30 [125s] -> YES @ 86¢ -> Cobro 100¢ (+13.2¢ netos · $0 fee salida) | Ruptura +9.4x ATR [Ref Live],8cc6d6f2-775d-487c-be7b-e13b93438908
+1664,2026-11-30T19:25:04.846Z,live,,KXHYPE15M-26NOV301430-30,no (TP),6,87,0,1.05,placed,TAKE PROFIT MAKER +18¢ | Entrada 69¢ -> Salida 87¢ | Cobro $5.22 | Fees ~$0.03 | PnL neto +1.05 USD,01a22de9-3178-78d8-8ee5-dc447470d352
+1663,2026-11-30T19:23:07.573Z,live,,KXHYPE15M-26NOV301430-30,no,11,69,7.59,0,placed,[MULTI KXHYPE15M] [Maker 1.75%] IA + QUANT CONFIRMADO (85% · Macro60m BAJISTA · +EV +11.4¢) -> NO | Tendencia bajista clara en 60m y spot bajo strike. Modelos sugieren probabilidad de éxito <20%. El precio actual de NO ofrece valor esperado positivo frente al mercado. [Ref Spot],843382ac-b18e-4a74-87f9-03478c65036a
+1662,2026-11-30T19:10:01.614Z,live,,KXHYPE15M-26NOV301415-15,no (BE),14,62,0,0.09,placed,BREAK-EVEN +4¢ | Entrada 58¢ -> Salida 62¢ | Cobro $8.68 | Fees ~$0.47 | PnL neto +0.09 USD,4f5f3814-0ed2-4980-9074-c77ed70a3256
+1660,2026-11-30T19:05:35.969Z,live,,KXHYPE15M-26NOV301415-15,no,14,58,8.12,0,placed,[MULTI KXHYPE15M] IA + QUANT CONFIRMADO (75% · Confluencia 4/5 · +EV +14.5¢) -> NO | El precio cotiza bajo VWAP y EMA15. La tendencia bajista y el RSI en 39.9 favorecen la continuación a la baja. El modelo ensemble sugiere una probabilidad de éxito para YES inferior al 30%. [Ref Spot],47d26a82-2feb-4d18-9d56-ad1f92ad5346
+1661,2026-11-30T19:05:35.502Z,live,,KXHYPE15M-26NOV301415-15,no (SELL),4,57,0,-0.13,filled,Sincronizado Kalshi LIVE (Venta · Maker · -1¢: 58¢ -> 57¢ | PnL neto -0.13 USD),01a22dd9-2030-723d-9fa7-6b0ccf7edbe6
+1659,2026-11-30T18:18:30.705Z,live,,KXXRP15M-26NOV301330-30,no (SL),25,28,0,-5.29,placed,STOP LOSS -18¢ | Entrada 46¢ -> Salida 28¢ | Cobro $7.00 | Fees ~$0.79 | PnL neto -5.29 USD,ea85a9a9-cb4f-42b8-ad84-de18cb615725
+1658,2026-11-30T18:18:16.848Z,live,,KXXRP15M-26NOV301330-30,no,25,46,11.5,0,placed,"[MULTI KXXRP15M] RONDA 15M [CONTINUACIÓN] PRE-SESGO BAJISTA (100%) -> NO | +EV +11.7¢, 30m -0.27%, VWAP60 $1 | Fair 59¢ vs Ask 46¢ · L2 Muro Institucional NO (6133 ct @ 44¢) [Ref 2 fuentes]",07540bb2-2fc5-4328-9121-d6c06456e13b
+1657,2026-11-30T18:15:20.851Z,live,,KXEURUSD15M-26NOV301315-30,yes (SETTLE WIN),111,100,0,13.55,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $111.00 | Costo $96.57 | PnL neto +13.55 USD,
+1656,2026-11-30T18:12:24.467Z,live,,KXEURUSD15M-26NOV301315-30,yes,111,87,96.57,0,placed,[MULTI KXEURUSD15M] PRE-ENDGAME GANGA 2:30 [157s] -> YES @ 87¢ -> Cobro 100¢ (+12.2¢ netos · $0 fee salida) | Ruptura +8.5x ATR [Ref Live],92e6a026-7e2e-4ae0-b27e-67090f8a969c
+1655,2026-11-30T17:54:55.057Z,live,,KXXRP15M-26NOV301300-00,no (BE),8,71,0,0.08,placed,BREAK-EVEN +4¢ | Entrada 67¢ -> Salida 71¢ | Cobro $5.68 | Fees ~$0.24 | PnL neto +0.08 USD,6733a078-6da4-4646-8c64-44641b01304b
+1654,2026-11-30T17:52:11.656Z,live,,KXXRP15M-26NOV301300-00,no (TP),8,85,0,1.3,placed,TAKE PROFIT MAKER +18¢ | Entrada 67¢ -> Salida 85¢ | Cobro $6.80 | Fees ~$0.14 | PnL neto +1.30 USD,01a22d95-6840-75bc-a361-4edb6b150648
+1653,2026-11-30T17:51:36.736Z,live,,KXXRP15M-26NOV301300-00,no,16,67,10.72,0,placed,"[MULTI KXXRP15M] RONDA 15M [CONTINUACIÓN] PRE-SESGO BAJISTA (100%) -> NO | +EV +11.0¢, 30m -0.38%, VWAP60 $1 | Fair 80¢ vs Ask 67¢ · L2 Muro Institucional NO (5653 ct @ 64¢) [Ref Spot]",da8f740e-f9bd-4751-bcbb-bc8be9b96e2b
+1652,2026-11-30T17:45:20.900Z,live,,KXAUDUSD15M-26NOV301245-30,yes (SETTLE WIN),107,100,0,12.05,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $107.00 | Costo $94.16 | PnL neto +12.05 USD,
+1651,2026-11-30T17:42:33.481Z,live,,KXAUDUSD15M-26NOV301245-30,yes,107,88,94.16,0,placed,[MULTI KXAUDUSD15M] PRE-ENDGAME GANGA 2:30 [147s] -> YES @ 88¢ -> Cobro 100¢ (+11.3¢ netos · $0 fee salida) | Ruptura +6.6x ATR [Ref Live],5547768c-f524-4235-bb34-a73fbc48a27a
+1650,2026-11-30T17:36:28.576Z,live,,KXDOGE15M-26NOV301245-45,no (SL),11,32,0,-3.54,placed,STOP LOSS -29¢ | Entrada 61¢ -> Salida 32¢ | Cobro $3.52 | Fees ~$0.35 | PnL neto -3.54 USD,92aeb1b3-2089-4104-af1a-a8db9272cca7
+1649,2026-11-30T17:34:20.670Z,live,,KXDOGE15M-26NOV301245-45,no,11,61,6.71,0,placed,"[MULTI KXDOGE15M] CONFLUENCIA 3/5 (TENDENCIA BAJISTA) -> NO | +EV +10.9¢, Bajo VWAP/EMA | Fair 74¢ vs Ask 61¢ [Ref Spot]",6e953687-4de4-4cca-ba96-a4c302f85f19
+1648,2026-11-30T17:09:34.214Z,live,,KXHYPE15M-26NOV301215-15,yes (TP),2,65,0,0.32,placed,TAKE PROFIT MAKER +18¢ | Entrada 47¢ -> Salida 65¢ | Cobro $1.30 | Fees ~$0.04 | PnL neto +0.32 USD,01a22d6d-5a58-7412-b7c9-d08c4e4a7d42
+1647,2026-11-30T17:07:51.826Z,live,,KXHYPE15M-26NOV301215-15,yes,3,47,1.41,0,placed,"[MULTI KXHYPE15M] CONFLUENCIA 4/5 (RANGO LATERAL) -> YES | +EV +13.8¢, Sobre VWAP/EMA, Macro60m ALCISTA | Fair 63¢ vs Ask 47¢ · L2 Barrido Agresivo YES (+32%) [Ref Spot]",adbb2f77-b4ed-41bd-9a47-1b6a5ae6af33
+1636,2026-11-30T15:30:20.851Z,live,,KXEURUSD15M-26NOV301030-30,yes (SETTLE WIN),81,100,0,5.3,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $81.00 | Costo $75.33 | PnL neto +5.30 USD,
+1635,2026-11-30T15:29:16.126Z,live,,KXEURUSD15M-26NOV301030-30,yes,81,93,75.33,0,placed,[MULTI KXEURUSD15M] CIERRE SEGURO BLOQUE 15M [44s] -> YES @ 92¢ -> Cobro 100¢ (+7.5¢ netos · $0 fee salida) | Ventaja +5.6x ATR sobre Target [Ref Live],2ecad577-b017-484d-82ea-4c24125a46c5
+1634,2026-11-30T14:15:20.901Z,live,,KXEURUSD15M-26NOV300915-30,yes (SETTLE WIN),112,100,0,21.15,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $112.00 | Costo $89.60 | PnL neto +21.15 USD,
+1633,2026-11-30T14:12:26.034Z,live,,KXEURUSD15M-26NOV300915-30,yes,112,80,89.6,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a22ccc-c110-72d2-b39a-612c28c952f7
+1632,2026-11-30T12:24:15.012Z,live,,KXBTC15M-26NOV300730-30,no (BE),22,44,0,-0.31,placed,BREAK-EVEN +2¢ | Entrada 42¢ -> Salida 44¢ | Cobro $9.68 | Fees ~$0.75 | PnL neto -0.31 USD,df6fe64c-84ce-4f51-9f65-2c6f4d27d175
+1631,2026-11-30T12:20:05.192Z,live,,KXBTC15M-26NOV300730-30,no (TP),24,57,0,3.09,placed,TAKE PROFIT 50% MAKER +15¢ | Entrada 42¢ -> Salida 57¢ | Cobro $13.68 | Fees ~$0.51 | PnL neto +3.09 USD,01a22c64-a4b8-7dcd-826d-b0445c53a81e
+1630,2026-11-30T12:18:43.044Z,live,,KXBTC15M-26NOV300730-30,no,44,42,18.48,0,placed,"IA + QUANT CONFIRMADO (75% · Macro60m BAJISTA · +EV +9.4¢) -> NO | El precio spot está por debajo del strike y la tendencia macro de 60m es bajista. Los modelos de probabilidad sitúan el YES por debajo del precio actual del mercado, favoreciendo el NO. [Ref 2 fuentes]",67d7706d-0f7f-412c-9d0f-3aebafce2ee2
+1626,2026-11-30T08:01:42.394Z,live,,KXBTC15M-26NOV300315-15,yes (SELL),2,66,0,0.09,filled,Sincronizado Kalshi LIVE (Venta · Taker · +8¢: 58¢ -> 66¢ | PnL neto +0.09 USD),01a22b79-5670-728b-966b-9c7608f6e97c
+1625,2026-11-30T08:01:18.165Z,live,,KXBTC15M-26NOV300315-15,yes,2,58,1.16,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a22b78-f8b0-7d77-a0f7-961da94a6071
+1621,2026-11-30T06:44:48.942Z,live,,KXBTC15M-26NOV300145-45,yes (SELL),11,98,0,0.9,filled,Sincronizado Kalshi LIVE (Venta · Taker · +9¢: 89¢ -> 98¢ | PnL neto +0.90 USD),01a22b32-ef00-7ee2-b70e-d664b475674b
+1620,2026-11-30T06:44:39.078Z,live,,KXBTC15M-26NOV300145-45,yes,11,89,9.79,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a22b32-cbd8-7944-8aee-2ff6165699ed
+1619,2026-11-30T06:44:28.978Z,live,,KXBTC15M-26NOV300145-45,no (SELL),2,15,0,-0.79,filled,Sincronizado Kalshi LIVE (Venta · Taker · -37¢: 52¢ -> 15¢ | PnL neto -0.79 USD),01a22b32-a0e0-7329-a76d-8717250c5c8b
+1618,2026-11-30T06:44:18.767Z,live,,KXBTC15M-26NOV300145-45,no,2,52,1.04,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a22b32-79d0-7911-93f5-0bb6f44e233c
+1613,2026-11-30T06:38:19.607Z,live,,KXBTC15M-26NOV300145-45,no (BE),20,65,0,-0.05,placed,BREAK-EVEN +3¢ | Entrada 62¢ -> Salida 65¢ | Cobro $13.00 | Fees ~$0.65 | PnL neto -0.05 USD,f2d70178-88ed-449b-bbe9-4b8a1e8d442e
+1612,2026-11-30T06:37:31.349Z,live,,KXBTC15M-26NOV300145-45,no,20,62,12.4,0,placed,"CONFLUENCIA 4/5 (RANGO LATERAL) -> NO | +EV +11.6¢, Bajo VWAP/EMA, Vol 2.4x | Fair 74¢ vs Ask 61¢ · L2 Muro Institucional NO (9095 ct @ 60¢) [Ref Spot]",f9b025b3-293a-4d95-a156-79a78d7134a3
+1611,2026-11-30T06:20:10.360Z,live,,KXBTC15M-26NOV300130-30,no (SL),20,41,0,-4.67,placed,STOP LOSS -20¢ | Entrada 61¢ -> Salida 41¢ | Cobro $8.20 | Fees ~$0.67 | PnL neto -4.67 USD,5561a763-47e1-4259-9c9d-a2d5a0d226bb
+1610,2026-11-30T06:18:37.772Z,live,,KXBTC15M-26NOV300130-30,no,20,61,12.2,0,placed,"CONFLUENCIA 4/5 (RANGO LATERAL) -> NO | +EV +11.5¢, Bajo VWAP/EMA, Macro60m BAJISTA | Fair 74¢ vs Ask 61¢ · L2 Muro Institucional NO (12334 ct @ 60¢) [Ref Spot]",9766fb07-ac15-45f4-8b62-9ca9c0195997
+1609,2026-11-30T05:30:20.898Z,live,,KXEURUSD15M-26NOV300030-30,yes (SETTLE LOSS),1,0,0,-0.99,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $0.98 | PnL neto -0.99 USD,
+1608,2026-11-30T05:26:42.305Z,live,,KXEURUSD15M-26NOV300030-30,yes,1,77,0.77,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a22aeb-6e50-7e04-ae21-b5c840069747
+1607,2026-11-30T03:07:57.227Z,live,,KXETH15M-26NOV292215-15,yes (TRAIL),16,80,0,1.97,placed,TRAILING STOP +15¢ | Entrada 65¢ -> Salida 80¢ | Cobro $12.80 | Fees ~$0.43 | PnL neto +1.97 USD,51e18cbe-c5db-437b-abe4-5a3cd6e52e5b
+1606,2026-11-30T03:02:49.995Z,live,,KXETH15M-26NOV292215-15,yes,16,65,10.4,0,placed,"[MULTI KXETH15M] [Escudo 0.55x] IA + QUANT CONFIRMADO (78% · Macro60m ALCISTA · +EV +9.9¢) -> YES | El precio cotiza sobre el strike con momentum alcista en 15m y soporte en EMA15. Modelos estadísticos sugieren una probabilidad de éxito superior al 75%, justificando la entrada a pesar del spread. [Ref 2 fuentes]",17f934b3-2d7c-43bc-8638-5c089b436b48
+1604,2026-11-29T17:09:20.385Z,live,,KXBTC15M-26NOV291215-15,yes (SELL),35,14,0,-15.25,filled,Sincronizado Kalshi LIVE (Venta · Taker · -41¢: 55¢ -> 14¢ | PnL neto -15.25 USD),01a22848-5a00-7091-89ec-2bc8fb223aee
+1603,2026-11-29T17:03:19.042Z,live,,KXBTC15M-26NOV291215-15,yes,35,55,19.25,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a22842-d7d8-70bd-9be5-d43950b10a56
+1602,2026-11-29T16:51:55.741Z,live,,KXBTC15M-26NOV291200-00,yes (SELL),26,82,0,1.46,filled,Sincronizado Kalshi LIVE (Venta · Taker · +8¢: 74¢ -> 82¢ | PnL neto +1.46 USD),01a22838-67f8-733f-b7e6-b4efe612873f
+1601,2026-11-29T16:51:32.675Z,live,,KXBTC15M-26NOV291200-00,yes,26,74,19.24,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a22838-0e20-7cc7-ab89-d08397ba30c1
+1600,2026-11-29T16:23:28.140Z,live,,KXBTC15M-26NOV291130-30,yes (TP),22,95,0,1.57,filled,TAKE PROFIT MAKER +8¢ | Entrada 87¢ -> Salida 95¢ | Cobro $20.90 | Fees ~$0.19 | PnL neto +1.57 USD,01a2281d-0c10-7031-b99b-20d5afefb83b
+1599,2026-11-29T16:22:02.936Z,live,,KXBTC15M-26NOV291130-30,yes,22,87,19.14,0,placed,Terminal Manual (IOC · 10ms),0656342a-ad96-48e1-ab82-96447bc3ac4a
+1598,2026-11-29T14:32:51.036Z,live,,KXBTC15M-26NOV290945-45,yes (TP),34,74,0,4.75,filled,TAKE PROFIT MAKER +16¢ | Entrada 58¢ -> Salida 74¢ | Cobro $25.16 | Fees ~$0.69 | PnL neto +4.75 USD,01a227b8-cfe8-72f7-9a1e-5e7206276784
+1597,2026-11-29T14:32:33.413Z,live,,KXBTC15M-26NOV290945-45,yes,34,58,19.72,0,placed,Terminal Manual (IOC · 12ms),59b1e67f-ce91-4d85-bdae-043bb794f000
+1596,2026-11-29T10:17:17.268Z,live,,KXBTC15M-26NOV290530-30,no (SELL),610,71,0,24.07,filled,Sincronizado Kalshi LIVE (Venta · Taker · +7¢: 64¢ -> 71¢ | PnL neto +24.07 USD),01a226cf-1bc8-7183-a96b-bb9ac1a6d257
+1595,2026-11-29T10:16:13.833Z,live,,KXBTC15M-26NOV290530-30,no,611,64,391.04,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a226ce-21c8-76fd-a281-d435f3d2d161
+1594,2026-11-29T10:15:05.887Z,live,,KXBTC15M-26NOV290515-15,yes (SETTLE LOSS),541,0,0,-290.57,placed,LIQUIDACIÓN KALSHI (PERDIDA) | Cobro $0.00 | Costo $281.13 | PnL neto -290.57 USD,
+1593,2026-11-29T10:01:27.157Z,live,,KXBTC15M-26NOV290515-15,yes,2,49,0.98,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a226c0-9cd8-775c-bbba-b4bebfc41fcc
+1592,2026-11-29T10:01:08.370Z,live,,KXBTC15M-26NOV290515-15,yes,539,52,280.28,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a226c0-52a0-73b9-8f5e-bb2abd02f807
+1591,2026-11-29T09:59:09.421Z,live,,KXBTC15M-26NOV290500-00,no (SELL),131,4,0,-96.34,filled,Sincronizado Kalshi LIVE (Venta · Taker · -72¢: 76¢ -> 4¢ | PnL neto -96.34 USD),01a226be-81c8-721c-a9d2-502a99350632
+1590,2026-11-29T09:47:21.123Z,live,,KXBTC15M-26NOV290500-00,no,132,76,100.32,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a226b3-b428-73e3-82e4-be36d35396d4
+1589,2026-11-29T09:46:03.964Z,live,,KXBTC15M-26NOV290500-00,no (SELL),388,80,0,6.22,filled,Sincronizado Kalshi LIVE (Venta · Taker · +4¢: 76¢ -> 80¢ | PnL neto +6.22 USD),01a226b2-8378-7cce-ae5f-c26de5889e24
+1588,2026-11-29T09:45:32.956Z,live,,KXBTC15M-26NOV290500-00,no,388,76,294.88,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a226b2-0a60-7345-843a-8c238131f58d
+1587,2026-11-29T09:37:20.667Z,live,,KXBTC15M-26NOV290445-45,yes (SL),15,15,0,-1.68,placed,STOP LOSS -10¢ | Entrada 25¢ -> Salida 15¢ | Cobro $2.25 | Fees ~$0.18 | PnL neto -1.68 USD,b821c356-eff1-4f8e-8495-45f2f8475017
+1586,2026-11-29T09:37:19.056Z,live,,KXBTC15M-26NOV290445-45,yes (SL),45,16,0,-4.62,placed,STOP LOSS -9¢ | Entrada 25¢ -> Salida 16¢ | Cobro $7.20 | Fees ~$0.57 | PnL neto -4.62 USD,af4f62e1-8274-48f7-9a6a-af9e335e260c
+1585,2026-11-29T09:35:55.011Z,live,weekend_overreaction,KXBTC15M-26NOV290445-45,yes,60,25,15,0,FILLED,"[weekend_overreaction] Sobre-reacción YES (-28.0¢ desde P_open, spot 2m 0.095%) → Maker post_only @ 25¢ (60 ct · SL -8¢).",
+1584,2026-11-29T09:35:34.774Z,live,,KXBTC15M-26NOV290445-45,no (SELL),29,77,0,2.37,filled,Sincronizado Kalshi LIVE (Venta · Taker · +11¢: 66¢ -> 77¢ | PnL neto +2.37 USD),01a226a8-ea70-7c83-88aa-8608da243907
+1583,2026-11-29T09:32:47.240Z,live,,KXBTC15M-26NOV290445-45,no,13,74,9.62,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a226a6-5e18-7e09-8b08-4dd34bf9dd48
+1582,2026-11-29T09:32:46.735Z,live,,KXETH15M-26NOV290445-45,yes (SL),44,25,0,-4.27,placed,STOP LOSS -8¢ | Entrada 33¢ -> Salida 25¢ | Cobro $11.00 | Fees ~$0.75 | PnL neto -4.27 USD,a7916b80-6d0d-4cf8-bb5f-4f7e33be9524
+1581,2026-11-29T09:32:26.076Z,live,weekend_overreaction,KXETH15M-26NOV290445-45,yes,44,33,14.52,0,FILLED,"[weekend_overreaction] Sobre-reacción YES (-22.0¢ desde P_open, spot 2m 0.099%) → Maker post_only @ 33¢ (44 ct · SL -8¢).",
+1580,2026-11-29T09:32:03.106Z,live,,KXBTC15M-26NOV290445-45,no,16,59,9.44,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a226a5-b238-73c3-8238-38a3ef3640b9
+1579,2026-11-29T09:31:35.628Z,live,,KXBTC15M-26NOV290445-45,no (SELL),19,40,0,-2.74,filled,Sincronizado Kalshi LIVE (Venta · Taker · -11¢: 51¢ -> 40¢ | PnL neto -2.74 USD),01a226a5-44d8-79ec-a012-ac950ae98b9f
+1578,2026-11-29T09:31:04.384Z,live,,KXBTC15M-26NOV290445-45,no,19,51,9.69,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a226a4-cbc0-7c1c-a0d6-2481554586ab
+1577,2026-11-29T09:29:03.482Z,live,,KXBTC15M-26NOV290430-30,no (SELL),306,99,0,2.43,filled,Sincronizado Kalshi LIVE (Venta · Taker · +1¢: 98¢ -> 99¢ | PnL neto +2.43 USD),01a226a2-f318-7a54-84f8-254652889448
+1576,2026-11-29T09:28:56.470Z,live,,KXBTC15M-26NOV290430-30,no,308,98,300.91,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a226a2-d7c0-73d7-8707-dde195c3e7a0
+1575,2026-11-29T09:26:38.558Z,live,,KXBTC15M-26NOV290430-30,no (SELL),27,64,0,6.69,filled,Sincronizado Kalshi LIVE (Venta · Taker · +28¢: 36¢ -> 64¢ | PnL neto +6.69 USD),01a226a0-bcb0-7b26-8b79-1b220d031ed8
+1574,2026-11-29T09:25:38.614Z,live,,KXBTC15M-26NOV290430-30,no,27,36,9.72,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a2269f-d250-72b5-be5b-e10069f75cff
+1573,2026-11-29T09:25:18.360Z,live,,KXBTC15M-26NOV290430-30,yes (SELL),244,85,0,4.95,filled,Sincronizado Kalshi LIVE (Venta · Taker · +4¢: 81¢ -> 85¢ | PnL neto +4.95 USD),01a2269f-8430-71fd-bbf4-654300ea3897
+1572,2026-11-29T09:23:59.890Z,live,,KXBTC15M-26NOV290430-30,yes,245,81,198.45,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a2269e-4f98-7a9c-80dd-5218561fce37
+1571,2026-11-29T09:23:43.664Z,live,,KXBTC15M-26NOV290430-30,no (SELL),40,28,0,-9.26,filled,Sincronizado Kalshi LIVE (Venta · Taker · -20¢: 48¢ -> 28¢ | PnL neto -9.26 USD),01a2269e-1118-7685-be2c-b2ea5cbce901
+1570,2026-11-29T09:22:41.598Z,live,,KXBTC15M-26NOV290430-30,no,40,48,19.2,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a2269d-1ee8-7dd2-a748-a6a67b19151e
+1569,2026-11-29T09:22:01.088Z,live,,KXBTC15M-26NOV290430-30,no (SELL),37,33,0,1.52,filled,Sincronizado Kalshi LIVE (Venta · Taker · +7¢: 26¢ -> 33¢ | PnL neto +1.52 USD),01a2269c-82a8-7ffd-a9f1-773f113cfa76
+1568,2026-11-29T09:19:36.795Z,live,,KXBTC15M-26NOV290430-30,no,37,26,9.62,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a2269a-4c40-719b-9798-d71eda975087
+1567,2026-11-29T09:17:04.106Z,live,,KXBTC15M-26NOV290430-30,yes (SELL),31,83,0,5.39,filled,Sincronizado Kalshi LIVE (Venta · Taker · +20¢: 63¢ -> 83¢ | PnL neto +5.39 USD),01a22697-fa80-7e9b-a02d-e3effc4f8620
+1566,2026-11-29T09:15:45.843Z,live,,KXBTC15M-26NOV290430-30,yes,31,63,19.53,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a22696-c5e8-7df9-9a72-57f8d58ead1d
+1565,2026-11-29T09:15:05.891Z,live,,KXBTC15M-26NOV290415-15,yes (SETTLE WIN),247,100,0,49.38,placed,LIQUIDACIÓN KALSHI (GANADA) | Cobro $247.46 | Costo $198.08 | PnL neto +49.38 USD,
+1564,2026-11-29T09:11:22.819Z,live,,KXBTC15M-26NOV290415-15,yes,248,79,195.92,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a22692-c290-7886-9d7a-8b3ffd1738c3
+1563,2026-11-29T09:10:37.254Z,live,,KXBTC15M-26NOV290415-15,no (SELL),16,39,0,-4.21,filled,Sincronizado Kalshi LIVE (Venta · Taker · -23¢: 62¢ -> 39¢ | PnL neto -4.21 USD),01a22692-12c8-71d5-b9c4-9f0f8a342d72
+1562,2026-11-29T09:09:46.079Z,live,,KXBTC15M-26NOV290415-15,no,16,58,9.28,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a22691-4b90-7a3a-ae8a-13beec3527be
+1561,2026-11-29T09:08:37.362Z,live,,KXBTC15M-26NOV290415-15,no (TP),32,76,0,4.16,placed,TAKE PROFIT MAKER +15¢ | Entrada 61¢ -> Salida 76¢ | Cobro $24.32 | Fees ~$0.64 | PnL neto +4.16 USD,01a2268d-5008-7ca2-ad94-63a46530ce89
+1560,2026-11-29T09:05:18.680Z,live,,KXBTC15M-26NOV290415-15,no,32,61,19.52,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a2268d-34b0-7a2b-96b1-ffb5998ba956
+1559,2026-11-29T09:04:33.604Z,live,,KXBTC15M-26NOV290415-15,yes (SELL),9,47,0,1.07,filled,Sincronizado Kalshi LIVE (Venta · Taker · +14¢: 33¢ -> 47¢ | PnL neto +1.07 USD),01a2268c-84e8-7e5f-9331-54f763cfa623
+1558,2026-11-29T09:04:11.180Z,live,,KXBTC15M-26NOV290415-15,no,29,67,19.43,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a2268c-2ef8-70e3-878f-d60a37c89106
+1557,2026-11-29T09:04:10.886Z,live,weekend_overreaction,KXBTC15M-26NOV290415-15,yes,38,33,12.54,0,FILLED,"[weekend_overreaction] Sobre-reacción YES (-26.0¢ desde P_open, spot 2m 0.039%) → Maker post_only @ 33¢ (38 ct · SL -8¢).",
+1556,2026-11-29T09:03:56.840Z,live,,KXBTC15M-26NOV290415-15,no (TP),37,68,0,4.76,placed,TAKE PROFIT MAKER +15¢ | Entrada 53¢ -> Salida 68¢ | Cobro $25.16 | Fees ~$0.79 | PnL neto +4.76 USD,01a2268b-e4c0-742d-8ec3-f99044a4a18f
+1555,2026-11-29T09:02:55.940Z,live,,KXBTC15M-26NOV290415-15,no,37,53,19.61,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a2268b-0618-73b8-b7fd-8bf59594c0e2
+1554,2026-11-29T09:02:22.723Z,live,,KXBTC15M-26NOV290415-15,yes (SELL),16,55,0,-1.66,filled,Sincronizado Kalshi LIVE (Venta · Taker · -7¢: 62¢ -> 55¢ | PnL neto -1.66 USD),01a2268a-8530-7a6c-ae31-28a32b0a0999
+1553,2026-11-29T09:01:29.920Z,live,,KXBTC15M-26NOV290415-15,yes,16,62,9.92,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a22689-b628-7683-975b-8893c2086e1b
+1552,2026-11-29T09:01:13.345Z,live,,KXBTC15M-26NOV290415-15,yes (SELL),4,58,0,0.22,filled,Sincronizado Kalshi LIVE (Venta · Taker · +9¢: 49¢ -> 58¢ | PnL neto +0.22 USD),01a22689-77a8-7578-be77-a382a962a9bc
+1551,2026-11-29T09:00:37.699Z,live,,KXBTC15M-26NOV290415-15,yes,4,49,1.96,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a22688-eb08-7308-81b8-48198f9fd5d7
+1550,2026-11-29T08:58:27.905Z,live,,KXBTC15M-26NOV290400-00,no (SELL),111,98,0,7.96,filled,Sincronizado Kalshi LIVE (Venta · Taker · +8¢: 90¢ -> 98¢ | PnL neto +7.96 USD),01a22686-ef38-7460-8c1e-ec97772dd3ca
+1549,2026-11-29T08:57:51.860Z,live,,KXBTC15M-26NOV290400-00,no,110,90,99,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a22686-6298-744c-8760-39d16b7727e4
+1548,2026-11-29T08:57:14.946Z,live,,KXBTC15M-26NOV290400-00,no (SELL),157,80,0,20.7,filled,Sincronizado Kalshi LIVE (Venta · Taker · +16¢: 64¢ -> 80¢ | PnL neto +20.70 USD),01a22685-d210-76e7-98b6-a77aa5b687cf
+1547,2026-11-29T08:55:37.652Z,live,,KXBTC15M-26NOV290400-00,no,156,64,99.84,0,filled,Sincronizado Kalshi LIVE (Compra · Taker),01a22684-5728-7565-a392-b326897c32c8
+
+--- BITÁCORA DE EJECUCIÓN (400 filas) ---
+id,created_at,level,message
+12450,2026-12-03T00:24:47.211Z,INFO,Estrategia aplicada: IA + Quant Tendencia (ai_quant_hybrid · ensemble · Edge 6¢ · TP 18¢ / SL 16¢) — Capital y límites conservados.
+12449,2026-12-03T00:22:23.745Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3555ms). Compensando automáticamente ventanas 15m y firmas.
+12448,2026-12-03T00:20:49.064Z,INFO,ML backfill: 1 tickers etiquetados (KXXRP15M-26DEC021915-15); pendientes restantes 4; sin liquidar aún 4.
+12447,2026-12-03T00:16:53.039Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3347ms). Compensando automáticamente ventanas 15m y firmas.
+12446,2026-12-03T00:15:46.843Z,INFO,"ML backfill: 3 tickers etiquetados (KXBTC15M-26DEC021915-15, KXETH15M-26DEC021915-15, KXSOL15M-26DEC021915-15); pendientes restantes 4; sin liquidar aún 3."
+12445,2026-12-03T00:07:00.240Z,ERROR,ML dataset: 14.29% de precios inválidos en 2026-12-02T18:00 (1/7); supera el límite de 5%.
+12444,2026-12-03T00:05:40.031Z,INFO,Modelo ML local entrenado (1 Clic): web-609r | Brier OOS 0.0171 vs Libro 0.0183 | Acc 97.1%.
+12443,2026-12-03T00:02:49.194Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3741ms). Compensando automáticamente ventanas 15m y firmas.
+12442,2026-12-03T00:00:46.245Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC021900-00, KXSOL15M-26DEC021900-00, KXETH15M-26DEC021900-00, KXXRP15M-26DEC021900-00); pendientes restantes 2; sin liquidar aún 1."
+12441,2026-12-02T23:56:35.979Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3110ms). Compensando automáticamente ventanas 15m y firmas.
+12439,2026-12-02T23:50:42.614Z,WARN,STOP LOSS -19¢ en KXBTC15M-26DEC021900-00 (10x NO vendido @ 48¢ | PnL neto -2.24 USD)
+12438,2026-12-02T23:50:04.358Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3088ms). Compensando automáticamente ventanas 15m y firmas.
+12437,2026-12-02T23:48:02.690Z,TRADE,"[LIVE] COMPRA REAL 10x NO en KXBTC15M-26DEC021900-00 @ 67¢ ($6.70) · 12ms | AUTÓMATA 15M [FASE 1 · APERTURA DOWN 12.0m] -> NO | +EV +6.5¢, 3m -0.16%, Macro BAJISTA [Ref 2 fuentes]"
+12436,2026-12-02T23:48:02.690Z,INFO,TP Maker (10x) colocado en libro: NO en KXBTC15M-26DEC021900-00 @ 84¢ (11ms)
+12433,2026-12-02T23:45:47.191Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC021845-45, KXETH15M-26DEC021845-45, KXXRP15M-26DEC021845-45, KXSOL15M-26DEC021845-45); pendientes restantes 1; sin liquidar aún 1."
+12432,2026-12-02T23:44:58.745Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3776ms). Compensando automáticamente ventanas 15m y firmas.
+12431,2026-12-02T23:38:41.194Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3332ms). Compensando automáticamente ventanas 15m y firmas.
+12430,2026-12-02T23:30:47.295Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC021830-30, KXETH15M-26DEC021830-30, KXSOL15M-26DEC021830-30, KXXRP15M-26DEC021830-30); pendientes restantes 3; sin liquidar aún 3."
+12428,2026-12-02T23:24:39.917Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-4799ms). Compensando automáticamente ventanas 15m y firmas.
+12426,2026-12-02T23:16:55.858Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3259ms). Compensando automáticamente ventanas 15m y firmas.
+12425,2026-12-02T23:15:47.276Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC021815-15, KXETH15M-26DEC021815-15, KXSOL15M-26DEC021815-15, KXXRP15M-26DEC021815-15); pendientes restantes 2; sin liquidar aún 2."
+12424,2026-12-02T23:15:46.324Z,ERROR,ML dataset: 12.5% de precios inválidos en 2026-12-02T17:00 (1/8); supera el límite de 5%.
+12423,2026-12-02T23:09:45.988Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3390ms). Compensando automáticamente ventanas 15m y firmas.
+12420,2026-12-02T23:05:17.360Z,INFO,Modelo ML local entrenado (1 Clic): web-608r | Brier OOS 0.0131 vs Libro 0.0143 | Acc 97.9%.
+12414,2026-12-02T23:01:17.354Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC021800-00, KXETH15M-26DEC021800-00, KXSOL15M-26DEC021800-00, KXXRP15M-26DEC021800-00); pendientes restantes 2; sin liquidar aún 2."
+12413,2026-12-02T22:58:27.868Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3053ms). Compensando automáticamente ventanas 15m y firmas.
+12412,2026-12-02T22:45:47.331Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC021745-45, KXETH15M-26DEC021745-45, KXSOL15M-26DEC021745-45, KXXRP15M-26DEC021745-45); pendientes restantes 2; sin liquidar aún 1."
+12410,2026-12-02T22:38:58.433Z,INFO,Modelo ML local entrenado (1 Clic): web-606r | Brier OOS 0.0136 vs Libro 0.0148 | Acc 97.9%.
+12409,2026-12-02T22:37:26.925Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-4123ms). Compensando automáticamente ventanas 15m y firmas.
+12408,2026-12-02T22:31:59.625Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3175ms). Compensando automáticamente ventanas 15m y firmas.
+12407,2026-12-02T22:30:46.811Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC021730-30, KXETH15M-26DEC021730-30, KXXRP15M-26DEC021730-30, KXSOL15M-26DEC021730-30); pendientes restantes 1; sin liquidar aún 1."
+12406,2026-12-02T22:22:54.426Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3204ms). Compensando automáticamente ventanas 15m y firmas.
+12405,2026-12-02T22:17:23.399Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3237ms). Compensando automáticamente ventanas 15m y firmas.
+12404,2026-12-02T22:15:46.531Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC021715-15, KXETH15M-26DEC021715-15, KXSOL15M-26DEC021715-15, KXXRP15M-26DEC021715-15); pendientes restantes 3; sin liquidar aún 1."
+12402,2026-12-02T22:07:00.308Z,ERROR,ML dataset: 16.67% de precios inválidos en 2026-12-02T16:00 (1/6); supera el límite de 5%.
+12401,2026-12-02T22:05:46.854Z,INFO,Modelo ML local entrenado (1 Clic): web-608r | Brier OOS 0.0136 vs Libro 0.0148 | Acc 97.9%.
+12400,2026-12-02T22:02:21.006Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3139ms). Compensando automáticamente ventanas 15m y firmas.
+12398,2026-12-02T22:00:46.279Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC021700-00, KXETH15M-26DEC021700-00, KXXRP15M-26DEC021700-00, KXSOL15M-26DEC021700-00); pendientes restantes 1; sin liquidar aún 1."
+12395,2026-12-02T21:55:55.547Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3273ms). Compensando automáticamente ventanas 15m y firmas.
+12385,2026-12-02T21:52:25.673Z,INFO,"Operación Multi-Mercado 15m ACTIVA: 2 mercados (BTC, ETH) · máx 2 posiciones simultáneas."
+12384,2026-12-02T21:52:24.460Z,INFO,Operación Multi-Mercado DESACTIVADA (operando solo KXBTC15M · 2 mercados guardados en lista).
+12383,2026-12-02T21:50:11.948Z,WARN,STOP LOSS -22¢ en KXXRP15M-26DEC021700-00 (5x NO vendido @ 46¢ | PnL neto -1.27 USD)
+12382,2026-12-02T21:49:11.611Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3023ms). Compensando automáticamente ventanas 15m y firmas.
+12381,2026-12-02T21:47:56.031Z,TRADE,"[LIVE] COMPRA REAL 5x NO en KXXRP15M-26DEC021700-00 @ 68¢ ($3.40) · 13ms | [MULTI KXXRP15M] AUTÓMATA 15M [FASE 1 · APERTURA DOWN 12.1m] -> NO | +EV +11.0¢, 3m -0.30%, Macro BAJISTA [Ref 2 fuentes]"
+12380,2026-12-02T21:47:56.031Z,INFO,TP Maker (5x) colocado en libro: NO en KXXRP15M-26DEC021700-00 @ 86¢ (14ms)
+12379,2026-12-02T21:45:46.327Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC021645-45, KXETH15M-26DEC021645-45, KXXRP15M-26DEC021645-45, KXSOL15M-26DEC021645-45); pendientes restantes 1; sin liquidar aún 1."
+12378,2026-12-02T21:44:01.037Z,ERROR,ML dataset: 5.77% de precios inválidos en 2026-12-02T15:00 (3/52); supera el límite de 5%.
+12377,2026-12-02T21:43:59.844Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3442ms). Compensando automáticamente ventanas 15m y firmas.
+12376,2026-12-02T21:43:59.741Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+12373,2026-12-02T21:31:52.651Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC021630-30, KXETH15M-26DEC021630-30, KXSOL15M-26DEC021630-30, KXXRP15M-26DEC021630-30); pendientes restantes 2; sin liquidar aún 1."
+12372,2026-12-02T21:31:51.676Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3474ms). Compensando automáticamente ventanas 15m y firmas.
+12371,2026-12-02T21:31:51.570Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+12369,2026-12-02T21:26:34.712Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3459ms). Compensando automáticamente ventanas 15m y firmas.
+12362,2026-12-02T21:20:48.772Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3383ms). Compensando automáticamente ventanas 15m y firmas.
+12361,2026-12-02T21:15:47.574Z,INFO,"ML backfill: 4 tickers etiquetados (KXBTC15M-26DEC021615-15, KXETH15M-26DEC021615-15, KXSOL15M-26DEC021615-15, KXXRP15M-26DEC021615-15); pendientes restantes 3; sin liquidar aún 3."
+12360,2026-12-02T21:15:00.924Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-4675ms). Compensando automáticamente ventanas 15m y firmas.
+12359,2026-12-02T21:14:51.681Z,ERROR,ML dataset: 9.09% de precios inválidos en 2026-12-02T15:00 (1/11); supera el límite de 5%.
+12358,2026-12-02T21:11:25.527Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+12356,2026-12-02T21:07:01.603Z,ERROR,ML dataset: 16.67% de precios inválidos en 2026-12-02T15:00 (1/6); supera el límite de 5%.
+12355,2026-12-02T21:05:52.393Z,INFO,Modelo ML local entrenado (1 Clic): web-607r | Brier OOS 0.0077 vs Libro 0.0102 | Acc 98.9%.
+12354,2026-12-02T21:04:01.823Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-5071ms). Compensando automáticamente ventanas 15m y firmas.
+12353,2026-12-02T21:00:47.514Z,INFO,"ML backfill: 2 tickers etiquetados (KXXRP15M-26DEC021600-00, KXINX15M-26DEC021600-00); pendientes restantes 1; sin liquidar aún 1."
+12351,2026-12-02T20:57:33.394Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3052ms). Compensando automáticamente ventanas 15m y firmas.
+12350,2026-12-02T20:45:47.177Z,INFO,"ML backfill: 2 tickers etiquetados (KXXRP15M-26DEC021545-45, KXSOL15M-26DEC021545-45); pendientes restantes 4; sin liquidar aún 4."
+12348,2026-12-02T20:44:48.257Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3909ms). Compensando automáticamente ventanas 15m y firmas.
+12347,2026-12-02T20:39:00.326Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-4540ms). Compensando automáticamente ventanas 15m y firmas.
+12345,2026-12-02T20:30:46.799Z,INFO,"ML backfill: 5 tickers etiquetados (KXBTC15M-26DEC021530-30, KXETH15M-26DEC021530-30, KXSOL15M-26DEC021530-30, KXXRP15M-26DEC021530-30, KXINX15M-26DEC021530-30); pendientes restantes 2; sin liquidar aún 2."
+12344,2026-12-02T20:27:01.611Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3356ms). Compensando automáticamente ventanas 15m y firmas.
+12342,2026-12-02T20:20:03.019Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3286ms). Compensando automáticamente ventanas 15m y firmas.
+12341,2026-12-02T20:15:45.679Z,INFO,"ML backfill: 5 tickers etiquetados (KXBTC15M-26DEC021515-15, KXETH15M-26DEC021515-15, KXSOL15M-26DEC021515-15, KXXRP15M-26DEC021515-15, KXINX15M-26DEC021515-15); pendientes restantes 1; sin liquidar aún 1."
+12340,2026-12-02T20:10:13.481Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3793ms). Compensando automáticamente ventanas 15m y firmas.
+12339,2026-12-02T20:07:17.386Z,INFO,Toma Escalonada 50% TP Maker + 50% Runner 100¢: DESACTIVADA.
+12338,2026-12-02T20:07:00.375Z,ERROR,ML dataset: 12.5% de precios inválidos en 2026-12-02T14:00 (1/8); supera el límite de 5%.
+12337,2026-12-02T20:05:36.999Z,INFO,Escala de capital aplicada: Estándar (4% saldo con Kelly · Tope $250/orden · Pérdida máx. $150/día). Estrategia intacta.
+12336,2026-12-02T20:05:35.437Z,INFO,Escala de capital aplicada: Micro (2% saldo con Kelly · Tope $25/orden · Pérdida máx. $15/día). Estrategia intacta.
+12335,2026-12-02T20:05:32.631Z,INFO,Escala de capital aplicada: Estándar (4% saldo con Kelly · Tope $250/orden · Pérdida máx. $150/día). Estrategia intacta.
+12334,2026-12-02T20:05:30.421Z,INFO,Escala de capital aplicada: Pro (5% saldo con Kelly · Tope $1500/orden · Pérdida máx. $750/día). Estrategia intacta.
+12333,2026-12-02T20:05:28.906Z,INFO,Escala de capital aplicada: Estándar (4% saldo con Kelly · Tope $250/orden · Pérdida máx. $150/día). Estrategia intacta.
+12332,2026-12-02T20:05:27.276Z,INFO,Escala de capital aplicada: Pro (5% saldo con Kelly · Tope $1500/orden · Pérdida máx. $750/día). Estrategia intacta.
+12331,2026-12-02T20:05:24.343Z,INFO,Escala de capital aplicada: Estándar (4% saldo con Kelly · Tope $250/orden · Pérdida máx. $150/día). Estrategia intacta.
+12330,2026-12-02T20:05:22.848Z,INFO,Escala de capital aplicada: Pro (5% saldo con Kelly · Tope $1500/orden · Pérdida máx. $750/día). Estrategia intacta.
+12329,2026-12-02T20:04:45.540Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-4164ms). Compensando automáticamente ventanas 15m y firmas.
+12328,2026-12-02T20:03:50.702Z,INFO,Escala de capital aplicada: Estándar (4% saldo con Kelly · Tope $250/orden · Pérdida máx. $150/día). Estrategia intacta.
+12327,2026-12-02T20:03:49.393Z,INFO,Escala de capital aplicada: Micro (2% saldo con Kelly · Tope $25/orden · Pérdida máx. $15/día). Estrategia intacta.
+12326,2026-12-02T20:03:15.790Z,INFO,Escala de capital aplicada: Estándar (4% saldo con Kelly · Tope $250/orden · Pérdida máx. $150/día). Estrategia intacta.
+12325,2026-12-02T20:00:46.707Z,INFO,"ML backfill: 5 tickers etiquetados (KXETH15M-26DEC021500-00, KXBTC15M-26DEC021500-00, KXSOL15M-26DEC021500-00, KXXRP15M-26DEC021500-00, KXINX15M-26DEC021500-00); pendientes restantes 1; sin liquidar aún 1."
+12324,2026-12-02T19:59:45.466Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3186ms). Compensando automáticamente ventanas 15m y firmas.
+12323,2026-12-02T19:56:08.799Z,TRADE,BREAK-EVEN +2¢ en KXETH15M-26DEC021500-00 (3x YES vendido @ 54¢ | PnL neto -0.06 USD)
+12322,2026-12-02T19:55:19.437Z,TRADE,🏃 Toma Escalonada 50% completada en KXETH15M-26DEC021500-00: 3x YES pasan a RUNNER GRATIS -> 100¢ (Break-Even activo).
+12321,2026-12-02T19:55:19.437Z,TRADE,TAKE PROFIT MAKER +20¢ en KXETH15M-26DEC021500-00 (4x YES vendido @ 72¢ | PnL neto +0.71 USD)
+12320,2026-12-02T19:55:18.907Z,INFO,Trailing Stop activado en KXETH15M-26DEC021500-00 (+19¢): asegurando piso en +11¢ (63¢).
+12319,2026-12-02T19:55:16.560Z,INFO,Break-Even activado en KXETH15M-26DEC021500-00 (+15¢): protegiendo piso neto en +6¢ (58¢).
+12318,2026-12-02T19:53:13.199Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3214ms). Compensando automáticamente ventanas 15m y firmas.
+12317,2026-12-02T19:51:36.914Z,TRADE,"[LIVE] COMPRA REAL 7x YES en KXETH15M-26DEC021500-00 @ 52¢ ($3.64) · 8ms | [MULTI KXETH15M] AUTÓMATA 15M [FASE 2 · TENDENCIA UP 8.4m] -> YES | +EV +7.5¢, 3m +0.05% [Ref Spot]"
+12316,2026-12-02T19:51:36.914Z,INFO,TP1 Escalonado 50% (4/7x) colocado en libro: YES en KXETH15M-26DEC021500-00 @ 72¢ (11ms)
+12315,2026-12-02T19:50:46.355Z,TRADE,BREAK-EVEN +2¢ en KXBTC15M-26DEC021500-00 (3x YES vendido @ 52¢ | PnL neto -0.06 USD)
+12314,2026-12-02T19:48:54.481Z,TRADE,🏃 Toma Escalonada 50% completada en KXBTC15M-26DEC021500-00: 3x YES pasan a RUNNER GRATIS -> 100¢ (Break-Even activo).
+12313,2026-12-02T19:48:54.481Z,TRADE,TAKE PROFIT MAKER +17¢ en KXBTC15M-26DEC021500-00 (4x YES vendido @ 67¢ | PnL neto +0.59 USD)
+12312,2026-12-02T19:48:53.966Z,INFO,Trailing Stop activado en KXBTC15M-26DEC021500-00 (+17¢): asegurando piso en +10¢ (60¢).
+12311,2026-12-02T19:48:53.743Z,INFO,Break-Even activado en KXBTC15M-26DEC021500-00 (+13¢): protegiendo piso neto en +6¢ (56¢).
+12305,2026-12-02T19:48:27.514Z,TRADE,"[LIVE] COMPRA REAL 7x YES en KXBTC15M-26DEC021500-00 @ 50¢ ($3.50) · 10ms | AUTÓMATA 15M [FASE 1 · APERTURA UP 11.5m] -> YES | +EV +6.9¢, 3m +0.06%, Macro ALCISTA · L2 Muro Institucional YES (5673 ct @ 49¢) [Ref 2 fuentes]"
+12304,2026-12-02T19:48:27.514Z,INFO,TP1 Escalonado 50% (4/7x) colocado en libro: YES en KXBTC15M-26DEC021500-00 @ 67¢ (11ms)
+12302,2026-12-02T19:47:20.811Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3323ms). Compensando automáticamente ventanas 15m y firmas.
+12301,2026-12-02T19:45:45.932Z,INFO,"ML backfill: 5 tickers etiquetados (KXBTC15M-26DEC021445-45, KXETH15M-26DEC021445-45, KXSOL15M-26DEC021445-45, KXXRP15M-26DEC021445-45, KXINX15M-26DEC021445-45); pendientes restantes 2; sin liquidar aún 2."
+12300,2026-12-02T19:42:02.767Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3188ms). Compensando automáticamente ventanas 15m y firmas.
+12299,2026-12-02T19:34:53.973Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3614ms). Compensando automáticamente ventanas 15m y firmas.
+12298,2026-12-02T19:30:47.728Z,INFO,"ML backfill: 9 tickers etiquetados (KXBTC15M-26DEC021430-30, KXETH15M-26DEC021430-30, KXSOL15M-26DEC021430-30, KXXRP15M-26DEC021430-30, KXDOGE15M-26DEC021430-30, KXBNB15M-26DEC021430-30, KXGOLD15M-26DEC021430-30, KXINX15M-26DEC021430-30, KXEURUSD15M-26DEC021430-30); pendientes restantes 1; sin liquidar aún 0."
+12296,2026-12-02T19:28:13.146Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3269ms). Compensando automáticamente ventanas 15m y firmas.
+12295,2026-12-02T19:27:09.721Z,INFO,"Operación Multi-Mercado 15m ACTIVA: 8 mercados (BTC, ETH, SOL, XRP, DOGE, BNB +2) · máx 2 posiciones simultáneas."
+12294,2026-12-02T19:24:05.989Z,INFO,"Operación Multi-Mercado 15m ACTIVA: 8 mercados (BTC, ETH, SOL, XRP, DOGE, BNB +2) · máx 2 posiciones simultáneas."
+12293,2026-12-02T19:17:56.414Z,INFO,Estrategia aplicada: Autómata 3 Fases 15m (smart_15m_automaton · ensemble · Edge 6¢ · TP 17¢ / SL 15¢) — Capital y límites conservados.
+12292,2026-12-02T19:17:50.033Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3279ms). Compensando automáticamente ventanas 15m y firmas.
+12291,2026-12-02T19:15:46.432Z,INFO,"ML backfill: 2 tickers etiquetados (KXETH15M-26DEC021415-15, KXBTC15M-26DEC021415-15); pendientes restantes 1; sin liquidar aún 1."
+12289,2026-12-02T19:14:08.878Z,ERROR,ML dataset: 8.33% de precios inválidos en 2026-12-02T13:00 (1/12); supera el límite de 5%.
+12288,2026-12-02T19:10:27.869Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3234ms). Compensando automáticamente ventanas 15m y firmas.
+12287,2026-12-02T19:06:53.672Z,INFO,Modelo ML local entrenado (1 Clic): web-593r | Brier OOS 0.0094 vs Libro 0.0133 | Acc 98.5%.
+12286,2026-12-02T19:01:55.798Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3629ms). Compensando automáticamente ventanas 15m y firmas.
+12285,2026-12-02T19:00:47.269Z,INFO,ML backfill: 1 tickers etiquetados (KXETH15M-26DEC021400-00); pendientes restantes 2; sin liquidar aún 2.
+12283,2026-12-02T18:48:39.134Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3192ms). Compensando automáticamente ventanas 15m y firmas.
+12282,2026-12-02T18:45:47.756Z,INFO,ML backfill: 1 tickers etiquetados (KXETH15M-26DEC021345-45); pendientes restantes 2; sin liquidar aún 2.
+12280,2026-12-02T18:40:07.001Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3215ms). Compensando automáticamente ventanas 15m y firmas.
+12279,2026-12-02T18:32:21.154Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3539ms). Compensando automáticamente ventanas 15m y firmas.
+12278,2026-12-02T18:30:46.422Z,INFO,"ML backfill: 2 tickers etiquetados (KXBTC15M-26DEC021330-30, KXETH15M-26DEC021330-30); pendientes restantes 1; sin liquidar aún 1."
+12277,2026-12-02T18:26:13.959Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3633ms). Compensando automáticamente ventanas 15m y firmas.
+12276,2026-12-02T18:15:46.968Z,ERROR,ML dataset: 11.11% de precios inválidos en 2026-12-02T12:00 (1/9); supera el límite de 5%.
+12274,2026-12-02T18:11:28.968Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3502ms). Compensando automáticamente ventanas 15m y firmas.
+12273,2026-12-02T18:06:26.490Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3440ms). Compensando automáticamente ventanas 15m y firmas.
+12272,2026-12-02T18:04:56.476Z,INFO,Modelo ML local entrenado (1 Clic): web-591r | Brier OOS 0.0096 vs Libro 0.0115 | Acc 98.4%.
+12270,2026-12-02T17:59:25.019Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3584ms). Compensando automáticamente ventanas 15m y firmas.
+12263,2026-12-02T17:48:35.659Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-3321ms). Compensando automáticamente ventanas 15m y firmas.
+12262,2026-12-02T17:45:46.067Z,ERROR,ML dataset: 5.88% de precios inválidos en 2026-12-02T11:00 (3/51); supera el límite de 5%.
+12261,2026-12-02T17:45:46.003Z,INFO,"ML backfill: 2 tickers etiquetados (KXBTC15M-26DEC021245-45, KXETH15M-26DEC021245-45); pendientes restantes 1; sin liquidar aún 1."
+12259,2026-12-02T17:44:15.401Z,INFO,Estrategia aplicada: Autómata 3 Fases 15m (smart_15m_automaton · ensemble · Edge 6¢ · TP 17¢ / SL 15¢) — Capital y límites conservados.
+12258,2026-12-02T17:44:01.204Z,INFO,Modelo ML local entrenado (1 Clic): web-590r | Brier OOS 0.0098 vs Libro 0.0118 | Acc 98.3%.
+12257,2026-12-02T17:41:38.814Z,WARN,⏱️ Desfase de reloj detectado vs Kalshi (-9611ms). Compensando automáticamente ventanas 15m y firmas.
+12256,2026-12-02T17:41:38.771Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+12254,2026-12-02T17:30:46.005Z,INFO,"ML backfill: 2 tickers etiquetados (KXBTC15M-26DEC021230-30, KXETH15M-26DEC021230-30); pendientes restantes 1; sin liquidar aún 1."
+12253,2026-12-02T17:28:30.060Z,ERROR,ML dataset: 5.56% de precios inválidos en 2026-12-02T11:00 (1/18); supera el límite de 5%.
+12252,2026-12-02T17:15:46.826Z,INFO,ML backfill: 1 tickers etiquetados (KXETH15M-26DEC021215-15); pendientes restantes 1; sin liquidar aún 1.
+12249,2026-12-02T17:05:45.349Z,INFO,Modelo ML local entrenado (1 Clic): web-593r | Brier OOS 0.0100 vs Libro 0.0120 | Acc 98.3%.
+12247,2026-12-02T16:45:45.668Z,INFO,"ML backfill: 2 tickers etiquetados (KXBTC15M-26DEC021145-45, KXETH15M-26DEC021145-45); pendientes restantes 1; sin liquidar aún 1."
+12238,2026-12-02T16:15:46.352Z,INFO,"ML backfill: 2 tickers etiquetados (KXBTC15M-26DEC021115-15, KXETH15M-26DEC021115-15); pendientes restantes 1; sin liquidar aún 1."
+12237,2026-12-02T16:10:19.657Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+12235,2026-12-02T16:05:36.260Z,INFO,Modelo ML local entrenado (1 Clic): web-592r | Brier OOS 0.0103 vs Libro 0.0126 | Acc 98.2%.
+12234,2026-12-02T16:00:45.440Z,INFO,"ML backfill: 2 tickers etiquetados (KXBTC15M-26DEC021100-00, KXETH15M-26DEC021100-00); pendientes restantes 1; sin liquidar aún 1."
+12226,2026-12-02T15:30:46.958Z,INFO,"ML backfill: 2 tickers etiquetados (KXBTC15M-26DEC021030-30, KXETH15M-26DEC021030-30); pendientes restantes 1; sin liquidar aún 1."
+12222,2026-12-02T15:15:28.603Z,INFO,"ML backfill: 2 tickers etiquetados (KXBTC15M-26DEC021015-15, KXETH15M-26DEC021015-15); pendientes restantes 1; sin liquidar aún 1."
+12221,2026-12-02T15:14:05.098Z,ERROR,ML dataset: 9.09% de precios inválidos en 2026-12-02T09:00 (1/11); supera el límite de 5%.
+12220,2026-12-02T15:13:18.557Z,INFO,Auto Admin desactivado; el worker Demo paralelo se detiene y el bot principal conserva su modo y gestiona sus posiciones.
+12219,2026-12-02T15:12:17.551Z,INFO,Modelo ML local entrenado (1 Clic): web-590r | Brier OOS 0.0107 vs Libro 0.0130 | Acc 98.2%.
+12216,2026-12-02T14:45:45.810Z,INFO,"ML backfill: 2 tickers etiquetados (KXBTC15M-26DEC020945-45, KXETH15M-26DEC020945-45); pendientes restantes 1; sin liquidar aún 1."
+12214,2026-12-02T14:30:46.659Z,INFO,"ML backfill: 2 tickers etiquetados (KXBTC15M-26DEC020930-30, KXETH15M-26DEC020930-30); pendientes restantes 2; sin liquidar aún 1."
+12212,2026-12-02T14:15:46.690Z,INFO,"ML backfill: 2 tickers etiquetados (KXBTC15M-26DEC020915-15, KXETH15M-26DEC020915-15); pendientes restantes 1; sin liquidar aún 1."
+12210,2026-12-02T14:14:15.131Z,ERROR,ML dataset: 20% de precios inválidos en 2026-12-02T08:00 (1/5); supera el límite de 5%.
+12209,2026-12-02T14:04:42.764Z,INFO,Modelo ML local entrenado (1 Clic): web-590r | Brier OOS 0.0097 vs Libro 0.0107 | Acc 98.0%.
+12207,2026-12-02T14:00:46.728Z,INFO,"ML backfill: 2 tickers etiquetados (KXBTC15M-26DEC020900-00, KXETH15M-26DEC020900-00); pendientes restantes 1; sin liquidar aún 1."
+12206,2026-12-02T13:50:05.967Z,INFO,▶️ Pausa SL (15m) finalizada en KXETH15M (ETH): reanudando entradas automáticamente.
+12205,2026-12-02T13:45:45.929Z,INFO,"ML backfill: 2 tickers etiquetados (KXBTC15M-26DEC020845-45, KXETH15M-26DEC020845-45); pendientes restantes 1; sin liquidar aún 1."
+12204,2026-12-02T13:38:43.254Z,INFO,▶️ Pausa SL (15m) finalizada en KXBTC15M (BTC): reanudando entradas automáticamente.
+12203,2026-12-02T13:35:05.455Z,WARN,STOP LOSS -17¢ en KXETH15M-26DEC020845-45 (4x YES vendido @ 45¢ | PnL neto -0.82 USD)
+12202,2026-12-02T13:35:05.455Z,WARN,⏸️ Pausa individual de 15 min activada en KXETH15M (ETH) tras 2 Stop Loss seguidos. Los demás mercados siguen operando.
+12201,2026-12-02T13:35:01.161Z,INFO,🛡️ KXETH15M-26DEC020845-45: Spot pegado al Target (-0.15x ATR): Stop Loss retenido hasta confirmar pérdida real de la ronda 15m.
+12200,2026-12-02T13:34:15.321Z,TRADE,[LIVE] COMPRA REAL 4x YES en KXETH15M-26DEC020845-45 @ 62¢ ($2.48) · 12ms | [MULTI KXETH15M] IA + QUANT CONFIRMADO (72% · Confluencia 4/5 · +EV +6.9¢) -> YES | Precio spot sobre strike y EMA15 con momentum alcista reciente. EV neto positivo tras fees. Modelos convergen en probabilidad superior al 70%. [Ref Spot]
+12199,2026-12-02T13:34:15.321Z,INFO,TP1 Escalonado 50% (2/4x) colocado en libro: YES en KXETH15M-26DEC020845-45 @ 80¢ (13ms)
+12198,2026-12-02T13:30:46.083Z,INFO,"ML backfill: 2 tickers etiquetados (KXBTC15M-26DEC020830-30, KXETH15M-26DEC020830-30); pendientes restantes 1; sin liquidar aún 1."
+12197,2026-12-02T13:23:42.751Z,WARN,STOP LOSS -21¢ en KXBTC15M-26DEC020830-30 (5x NO vendido @ 31¢ | PnL neto -1.21 USD)
+12196,2026-12-02T13:23:42.751Z,WARN,⏸️ Pausa individual de 15 min activada en KXBTC15M (BTC) tras 2 Stop Loss seguidos. Los demás mercados siguen operando.
+12195,2026-12-02T13:22:54.936Z,TRADE,[LIVE] COMPRA REAL 5x NO en KXBTC15M-26DEC020830-30 @ 52¢ ($2.60) · 16ms | IA + QUANT CONFIRMADO (72% · Macro60m BAJISTA · +EV +9.4¢) -> NO | El precio spot está bajo el strike y la tendencia macro bajista junto con el modelo ensemble sugieren una probabilidad de éxito inferior al 40%. [Ref Spot]
+12194,2026-12-02T13:22:54.936Z,INFO,TP1 Escalonado 50% (3/5x) colocado en libro: NO en KXBTC15M-26DEC020830-30 @ 67¢ (10ms)
+12193,2026-12-02T13:15:46.483Z,INFO,ML backfill: 1 tickers etiquetados (KXETH15M-26DEC020815-15); pendientes restantes 1; sin liquidar aún 1.
+12191,2026-12-02T13:06:31.356Z,INFO,Modelo ML local entrenado (1 Clic): web-586r | Brier OOS 0.0027 vs Libro 0.0044 | Acc 100.0%.
+12190,2026-12-02T13:00:45.497Z,INFO,"ML backfill: 2 tickers etiquetados (KXBTC15M-26DEC020800-00, KXETH15M-26DEC020800-00); pendientes restantes 1; sin liquidar aún 0."
+12187,2026-12-02T12:45:45.934Z,INFO,"ML backfill: 2 tickers etiquetados (KXBTC15M-26DEC020745-45, KXETH15M-26DEC020745-45); pendientes restantes 1; sin liquidar aún 1."
+12186,2026-12-02T12:30:47.210Z,INFO,ML backfill: 1 tickers etiquetados (KXETH15M-26DEC020730-30); pendientes restantes 2; sin liquidar aún 2.
+12184,2026-12-02T12:23:47.950Z,WARN,STOP LOSS -19¢ en KXETH15M-26DEC020730-30 (10x YES vendido @ 35¢ | PnL neto -2.23 USD)
+12183,2026-12-02T12:23:25.020Z,TRADE,"[LIVE] COMPRA REAL 10x YES en KXETH15M-26DEC020730-30 @ 54¢ ($5.40) · 13ms | [MULTI KXETH15M] IA + QUANT CONFIRMADO (72% · Confluencia 4/5 · +EV +9.9¢) -> YES | Precio sobre VWAP y EMA15 con tendencia alcista en 15m. EV neto positivo tras fees. RSI no sobrecomprado, margen suficiente para mantener el strike. [Ref 2 fuentes]"
+12182,2026-12-02T12:23:25.020Z,INFO,TP1 Escalonado 50% (5/10x) colocado en libro: YES en KXETH15M-26DEC020730-30 @ 72¢ (12ms)
+12181,2026-12-02T12:18:08.527Z,INFO,Protección anti-slippage en KXETH15M-26DEC020730-30 (YES): Precio se encareció +2¢ (69¢ → 71¢) durante análisis; entrada cancelada para no pagar de más.
+12180,2026-12-02T12:15:47.114Z,INFO,ML backfill: 1 tickers etiquetados (KXETH15M-26DEC020715-15); pendientes restantes 1; sin liquidar aún 1.
+12178,2026-12-02T12:03:42.159Z,INFO,Modelo ML local entrenado (1 Clic): web-581r | Brier OOS 0.0024 vs Libro 0.0043 | Acc 100.0%.
+12177,2026-12-02T12:00:45.982Z,INFO,"ML backfill: 2 tickers etiquetados (KXBTC15M-26DEC020700-00, KXETH15M-26DEC020700-00); pendientes restantes 1; sin liquidar aún 1."
+12176,2026-12-02T11:45:47.105Z,INFO,ML backfill: 1 tickers etiquetados (KXETH15M-26DEC020645-45); pendientes restantes 1; sin liquidar aún 1.
+12174,2026-12-02T11:31:16.727Z,INFO,ML backfill: 1 tickers etiquetados (KXETH15M-26DEC020630-30); pendientes restantes 2; sin liquidar aún 2.
+12173,2026-12-02T11:30:46.489Z,INFO,ML backfill: 1 tickers etiquetados (KXBTC15M-26DEC020630-30); pendientes restantes 6; sin liquidar aún 1.
+12171,2026-12-02T11:15:47.550Z,ERROR,ML dataset: 7.69% de precios inválidos en 2026-12-02T05:00 (1/13); supera el límite de 5%.
+12170,2026-12-02T11:15:45.738Z,INFO,"ML backfill: 2 tickers etiquetados (KXBTC15M-26DEC020615-15, KXETH15M-26DEC020615-15); pendientes restantes 1; sin liquidar aún 1."
+12169,2026-12-02T11:04:12.158Z,INFO,Modelo ML local entrenado (1 Clic): web-580r | Brier OOS 0.0024 vs Libro 0.0045 | Acc 100.0%.
+12168,2026-12-02T11:00:46.305Z,INFO,ML backfill: 1 tickers etiquetados (KXETH15M-26DEC020600-00); pendientes restantes 1; sin liquidar aún 1.
+12166,2026-12-02T10:52:48.230Z,WARN,STOP LOSS -20¢ en KXBTC15M-26DEC020600-00 (4x YES vendido @ 43¢ | PnL neto -0.93 USD)
+12165,2026-12-02T10:52:00.545Z,INFO,🛡️ KXBTC15M-26DEC020600-00: Ganando el Target (Spot a favor +1.31x ATR sobre Strike): Stop Loss bloqueado.
+12164,2026-12-02T10:51:14.380Z,TRADE,[LIVE] COMPRA REAL 4x YES en KXBTC15M-26DEC020600-00 @ 63¢ ($2.52) · 9ms | IA + QUANT CONFIRMADO (72% · Confluencia 3/5 · +EV +12.4¢) -> YES | El precio cotiza sobre el strike con momentum alcista reciente y soporte en VWAP. La ventaja estadística tras fees es positiva y el spread es óptimo. · L2 Muro Institucional YES (8432 ct @ 62¢) [Ref 2 fuentes]
+12163,2026-12-02T10:51:14.380Z,INFO,TP1 Escalonado 50% (2/4x) colocado en libro: YES en KXBTC15M-26DEC020600-00 @ 78¢ (9ms)
+12161,2026-12-02T10:37:28.592Z,TRADE,TRAILING STOP +9¢ en KXBTC15M-26DEC020545-45 (5x NO vendido @ 63¢ | PnL neto +0.28 USD)
+12160,2026-12-02T10:37:27.153Z,INFO,Trailing Stop activado en KXBTC15M-26DEC020545-45 (+13¢): asegurando piso en +9¢ (63¢).
+12159,2026-12-02T10:37:26.632Z,INFO,Break-Even activado en KXBTC15M-26DEC020545-45 (+10¢): protegiendo piso neto en +5¢ (59¢).
+12158,2026-12-02T10:33:38.776Z,TRADE,[LIVE] COMPRA REAL 5x NO en KXBTC15M-26DEC020545-45 @ 54¢ ($2.70) · 16ms | IA + QUANT CONFIRMADO (72% · Macro60m BAJISTA · +EV +10.5¢) -> NO | El precio spot está por debajo del strike y la tendencia macro de 60m es bajista. El modelo ensemble sugiere una probabilidad de YES inferior al precio actual. · L2 Muro Institucional NO (10352 ct @ 53¢) [Ref 2 fuentes]
+12157,2026-12-02T10:33:38.776Z,INFO,TP1 Escalonado 50% (3/5x) colocado en libro: NO en KXBTC15M-26DEC020545-45 @ 69¢ (10ms)
+12156,2026-12-02T10:30:45.985Z,INFO,ML backfill: 1 tickers etiquetados (KXETH15M-26DEC020530-30); pendientes restantes 2; sin liquidar aún 2.
+12155,2026-12-02T10:30:45.857Z,ERROR,ML dataset: 5.45% de precios inválidos en 2026-12-02T04:00 (3/55); supera el límite de 5%.
+12152,2026-12-02T10:21:16.955Z,TRADE,TRAILING STOP +14¢ en KXETH15M-26DEC020530-30 (4x NO vendido @ 73¢ | PnL neto +0.44 USD)
+12151,2026-12-02T10:21:15.512Z,TRADE,KXETH15M-26DEC020530-30: 🚀 TP1 Elástico en ruptura fuerte (+1.67× ATR · 8.7m): ampliado TP Maker 77¢ → 85¢ (+26¢) y piso Trailing activado.
+12150,2026-12-02T10:21:14.084Z,INFO,Trailing Stop activado en KXETH15M-26DEC020530-30 (+15¢): asegurando piso en +10¢ (69¢).
+12149,2026-12-02T10:21:05.925Z,INFO,Break-Even activado en KXETH15M-26DEC020530-30 (+14¢): protegiendo piso neto en +6¢ (65¢).
+12148,2026-12-02T10:20:27.890Z,TRADE,[LIVE] COMPRA REAL 4x NO en KXETH15M-26DEC020530-30 @ 59¢ ($2.36) · 10ms | [MULTI KXETH15M] IA + QUANT CONFIRMADO (72% · Macro60m BAJISTA · +EV +11.8¢) -> NO | El precio spot está bajo el strike y las medias móviles (EMA15/VWAP). La tendencia macro bajista y el sesgo técnico confirman una alta probabilidad de cierre NO. [Ref 2 fuentes]
+12147,2026-12-02T10:20:27.890Z,INFO,TP1 Escalonado 50% (2/4x) colocado en libro: NO en KXETH15M-26DEC020530-30 @ 77¢ (14ms)
+12146,2026-12-02T10:15:47.603Z,INFO,"ML backfill: 2 tickers etiquetados (KXBTC15M-26DEC020515-15, KXETH15M-26DEC020515-15); pendientes restantes 2; sin liquidar aún 2."
+12144,2026-12-02T10:11:20.662Z,TRADE,BREAK-EVEN +1¢ en KXBTC15M-26DEC020515-15 (1x NO vendido @ 71¢ | PnL neto -0.02 USD)
+12143,2026-12-02T10:09:14.198Z,TRADE,🏃 Toma Escalonada 50% completada en KXBTC15M-26DEC020515-15: 1x NO pasan a RUNNER GRATIS -> 100¢ (Break-Even activo).
+12142,2026-12-02T10:09:14.198Z,TRADE,TAKE PROFIT MAKER +15¢ en KXBTC15M-26DEC020515-15 (1x NO vendido @ 85¢ | PnL neto +0.13 USD)
+12138,2026-12-02T10:09:06.460Z,INFO,Trailing Stop activado en KXBTC15M-26DEC020515-15 (+13¢): asegurando piso en +9¢ (79¢).
+12137,2026-12-02T10:09:04.588Z,INFO,Break-Even activado en KXBTC15M-26DEC020515-15 (+10¢): protegiendo piso neto en +5¢ (75¢).
+12136,2026-12-02T10:08:35.367Z,TRADE,[LIVE] COMPRA REAL 2x NO en KXBTC15M-26DEC020515-15 @ 70¢ ($1.40) · 11ms | IA + QUANT CONFIRMADO (72% · Macro60m BAJISTA · +EV +6.5¢) -> NO | El precio spot está bajo el strike y la tendencia macro bajista confirma la probabilidad de cierre inferior. EV positivo tras fees con spread ajustado. · L2 Barrido Agresivo NO (-17%) [Ref 2 fuentes]
+12135,2026-12-02T10:08:35.367Z,INFO,TP1 Escalonado 50% (1/2x) colocado en libro: NO en KXBTC15M-26DEC020515-15 @ 85¢ (11ms)
+12132,2026-12-02T10:04:25.059Z,INFO,Modelo ML local entrenado (1 Clic): web-580r | Brier OOS 0.0025 vs Libro 0.0049 | Acc 100.0%.
+12130,2026-12-02T09:59:07.956Z,ERROR,ML dataset: 5.33% de precios inválidos en 2026-12-02T03:00 (4/75); supera el límite de 5%.
+12127,2026-12-02T09:15:47.738Z,INFO,ML backfill: 1 tickers etiquetados (KXETH15M-26DEC020415-15); pendientes restantes 2; sin liquidar aún 2.
+12125,2026-12-02T09:06:52.662Z,INFO,Modelo ML local entrenado (1 Clic): web-577r | Brier OOS 0.0023 vs Libro 0.0054 | Acc 100.0%.
+12123,2026-12-02T08:45:46.294Z,INFO,"ML backfill: 2 tickers etiquetados (KXBTC15M-26DEC020345-45, KXETH15M-26DEC020345-45); pendientes restantes 2; sin liquidar aún 1."
+12121,2026-12-02T08:30:46.912Z,INFO,ML backfill: 1 tickers etiquetados (KXETH15M-26DEC020330-30); pendientes restantes 2; sin liquidar aún 2.
+12119,2026-12-02T08:17:39.794Z,INFO,👑 Auto Admin ACTIVADO (LIVE): Configuración Ganadora aplicada (KXBTC15M + KXETH15M · máx 2 pos · 2.5% Kelly 0.25x · SL manual target_break · Pre-Endgame 2:30 OFF · ML local OFF · Smart Maker + Scale-Out 50% + Endgame 1:30 ON).
+12117,2026-12-02T08:17:10.178Z,INFO,"ML backfill: 9 tickers etiquetados (KXBTC15M-26DEC020315-15, KXETH15M-26DEC020315-15, KXBNB15M-26DEC020315-15, KXGOLD15M-26DEC020315-15, KXNEAR15M-26DEC020315-15, KXSOL15M-26DEC020315-15, KXXRP15M-26DEC020315-15, KXZEC15M-26DEC020315-15, KXDOGE15M-26DEC020315-15); pendientes restantes 2; sin liquidar aún 1."
+12116,2026-12-02T08:17:09.370Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+12114,2026-12-02T08:16:16.534Z,INFO,"ML backfill: 2 tickers etiquetados (KXETH15M-26DEC020315-15, KXSOL15M-26DEC020315-15); pendientes restantes 2; sin liquidar aún 2."
+12113,2026-12-02T08:15:46.913Z,INFO,"ML backfill: 7 tickers etiquetados (KXBTC15M-26DEC020315-15, KXBNB15M-26DEC020315-15, KXGOLD15M-26DEC020315-15, KXNEAR15M-26DEC020315-15, KXXRP15M-26DEC020315-15, KXZEC15M-26DEC020315-15, KXDOGE15M-26DEC020315-15); pendientes restantes 19; sin liquidar aún 3."
+12109,2026-12-02T08:06:14.300Z,INFO,Auto Admin desactivado; el worker Demo paralelo se detiene y el bot principal conserva su modo y gestiona sus posiciones.
+12106,2026-12-02T08:00:57.381Z,ERROR,ML dataset: 20% de precios inválidos en 2026-12-02T02:00 (1/5); supera el límite de 5%.
+12105,2026-12-02T08:00:46.328Z,INFO,"ML backfill: 8 tickers etiquetados (KXBTC15M-26DEC020300-00, KXBNB15M-26DEC020300-00, KXNEAR15M-26DEC020300-00, KXGOLD15M-26DEC020300-00, KXETH15M-26DEC020300-00, KXXRP15M-26DEC020300-00, KXSOL15M-26DEC020300-00, KXZEC15M-26DEC020300-00); pendientes restantes 1; sin liquidar aún 1."
+12102,2026-12-02T07:54:34.872Z,INFO,Bot INICIADO. Posiciones recuperadas: 0.
+12101,2026-12-02T07:51:38.798Z,ERROR,ML dataset: 21.57% de precios inválidos en 2026-12-02T01:00 (33/153); supera el límite de 5%.
+12095,2026-12-02T07:37:23.219Z,WARN,Bot DETENIDO manualmente.
+12094,2026-12-02T07:37:00.684Z,ERROR,ML dataset: 25.69% de precios inválidos en 2026-12-02T01:00 (28/109); supera el límite de 5%.
+12093,2026-12-02T07:33:55.846Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+12091,2026-12-02T07:31:26.888Z,INFO,ML backfill: 1 tickers etiquetados (KXXRP15M-26DEC020230-30); pendientes restantes 5; sin liquidar aún 5.
+12090,2026-12-02T07:31:26.814Z,INFO,Bot INICIADO. Posiciones recuperadas: 0.
+12088,2026-12-02T07:29:35.594Z,INFO,Mapa de Calor 24h: hora 00:00 en KXSILVER15M BLOQUEADA.
+12087,2026-12-02T07:29:33.170Z,INFO,Mapa de Calor 24h: hora 00:00 en KXNATGAS15M BLOQUEADA.
+12086,2026-12-02T07:29:32.652Z,INFO,Mapa de Calor 24h: hora 00:00 en KXUSDJPY15M BLOQUEADA.
+12085,2026-12-02T07:29:31.856Z,INFO,Mapa de Calor 24h: hora 00:00 en KXCOPPER15M BLOQUEADA.
+12084,2026-12-02T07:27:50.545Z,WARN,Bot DETENIDO manualmente.
+12082,2026-12-02T07:15:46.183Z,INFO,"ML backfill: 9 tickers etiquetados (KXBTC15M-26DEC020215-15, KXSOL15M-26DEC020215-15, KXETH15M-26DEC020215-15, KXXRP15M-26DEC020215-15, KXEURUSD15M-26DEC020215-30, KXGOLD15M-26DEC020215-15, KXBNB15M-26DEC020215-15, KXZEC15M-26DEC020215-15, KXNEAR15M-26DEC020215-15); pendientes restantes 1; sin liquidar aún 1."
+12081,2026-12-02T07:14:59.845Z,INFO,Estrategia aplicada: Tendencia Macro 60m (round_winner · ensemble · Edge 6¢ · TP 18¢ / SL 16¢) — Capital y límites conservados.
+12080,2026-12-02T07:14:24.195Z,INFO,"Auto-Perfil seleccionó ""IA + Quant Tendencia"" (Tendencia Bajista Fuerte 60m · 85%): Gemini IA activa + tendencia limpia (ATR 0.05%): validación híbrida filtra trampas en tiempo real."
+12078,2026-12-02T07:12:10.352Z,INFO,Modelo ML local entrenado (1 Clic): web-581r | Brier OOS 0.0026 vs Libro 0.0064 | Acc 100.0%.
+12077,2026-12-02T07:09:22.154Z,INFO,Modelo ML local entrenado (1 Clic): web-581r | Brier OOS 0.0026 vs Libro 0.0064 | Acc 100.0%.
+12071,2026-12-02T07:02:17.854Z,ERROR,ML dataset: 14.29% de precios inválidos en 2026-12-02T01:00 (1/7); supera el límite de 5%.
+12069,2026-12-02T07:02:09.458Z,INFO,"ML backfill: 9 tickers etiquetados (KXBTC15M-26DEC020200-00, KXNEAR15M-26DEC020200-00, KXZEC15M-26DEC020200-00, KXGOLD15M-26DEC020200-00, KXETH15M-26DEC020200-00, KXSOL15M-26DEC020200-00, KXXRP15M-26DEC020200-00, KXEURUSD15M-26DEC020200-30, KXBNB15M-26DEC020200-00); pendientes restantes 4; sin liquidar aún 1."
+12068,2026-12-02T07:02:08.346Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+12066,2026-12-02T07:01:32.374Z,ERROR,ML dataset: 14.29% de precios inválidos en 2026-12-02T01:00 (1/7); supera el límite de 5%.
+12065,2026-12-02T07:00:46.437Z,INFO,"ML backfill: 9 tickers etiquetados (KXBTC15M-26DEC020200-00, KXNEAR15M-26DEC020200-00, KXZEC15M-26DEC020200-00, KXGOLD15M-26DEC020200-00, KXETH15M-26DEC020200-00, KXSOL15M-26DEC020200-00, KXXRP15M-26DEC020200-00, KXEURUSD15M-26DEC020200-30, KXBNB15M-26DEC020200-00); pendientes restantes 1; sin liquidar aún 1."
+12064,2026-12-02T06:45:45.662Z,INFO,"ML backfill: 9 tickers etiquetados (KXBTC15M-26DEC020145-45, KXETH15M-26DEC020145-45, KXXRP15M-26DEC020145-45, KXSOL15M-26DEC020145-45, KXGOLD15M-26DEC020145-45, KXEURUSD15M-26DEC020145-30, KXNEAR15M-26DEC020145-45, KXBNB15M-26DEC020145-45, KXZEC15M-26DEC020145-45); pendientes restantes 1; sin liquidar aún 1."
+12063,2026-12-02T06:45:45.557Z,WARN,"ML snapshot inválido KXBTC15M-26DEC020200-00 (early, fuente orderbook): yes_quote_missing;yes_bid_missing;no_quote_missing;no_ask_missing"
+12062,2026-12-02T06:44:02.976Z,ERROR,ML dataset: 5.11% de precios inválidos en 2026-12-02T00:00 (9/176); supera el límite de 5%.
+12061,2026-12-02T06:43:48.824Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+12059,2026-12-02T06:35:09.750Z,INFO,♻️ Bot restaurado automáticamente tras reinicio del servidor (modo continuo 24/7).
+12056,2026-12-02T06:30:27.345Z,INFO,"ML backfill: 7 tickers etiquetados (KXETH15M-26DEC020130-30, KXXRP15M-26DEC020130-30, KXSOL15M-26DEC020130-30, KXEURUSD15M-26DEC020130-30, KXZEC15M-26DEC020130-30, KXNEAR15M-26DEC020130-30, KXBNB15M-26DEC020130-30); pendientes restantes 3; sin liquidar aún 2."
+12055,2026-12-02T06:30:15.227Z,TRADE,SETTLE LOSS en KXBTC15M-26DEC020130-30: 5x NO | PnL neto -2.00 USD
+12054,2026-12-02T06:30:03.098Z,INFO,Posición expirada/cerrada limpiada: KXBTC15M-26DEC020130-30
+12053,2026-12-02T06:15:45.696Z,INFO,"ML backfill: 9 tickers etiquetados (KXBTC15M-26DEC020115-15, KXETH15M-26DEC020115-15, KXXRP15M-26DEC020115-15, KXSOL15M-26DEC020115-15, KXGOLD15M-26DEC020115-15, KXEURUSD15M-26DEC020115-30, KXZEC15M-26DEC020115-15, KXNEAR15M-26DEC020115-15, KXBNB15M-26DEC020115-15); pendientes restantes 2; sin liquidar aún 1."
+12052,2026-12-02T06:15:32.247Z,TRADE,SETTLE LOSS en KXCOPPER15M-26DEC020115-15: 8x NO | PnL neto -1.00 USD
+12051,2026-12-02T06:15:17.143Z,INFO,Posición manual detectada en Kalshi: 6x NO en KXBTC15M-26DEC020130-30 @ ~37¢ (monitoreo ultra-rápido activo).
+12050,2026-12-02T06:15:03.493Z,INFO,Posición expirada/cerrada limpiada: KXCOPPER15M-26DEC020115-15
+12049,2026-12-02T06:14:18.243Z,INFO,Posición manual detectada en Kalshi: 8x NO en KXCOPPER15M-26DEC020115-15 @ ~12¢ (monitoreo ultra-rápido activo).
+12048,2026-12-02T06:05:55.210Z,INFO,Posición actualizada desde Kalshi: 14x NO en KXBTC15M-26DEC020115-15 @ ~44¢.
+12047,2026-12-02T06:04:15.699Z,INFO,Posición manual detectada en Kalshi: 2x NO en KXBTC15M-26DEC020115-15 @ ~52¢ (monitoreo ultra-rápido activo).
+12046,2026-12-02T06:03:58.589Z,INFO,Posición manual detectada en Kalshi: 3x YES en KXETH15M-26DEC020115-15 @ ~47¢ (monitoreo ultra-rápido activo).
+12045,2026-12-02T06:02:08.125Z,INFO,Posición manual detectada en Kalshi: 41x NO en KXBTC15M-26DEC020115-15 @ ~48¢ (monitoreo ultra-rápido activo).
+12044,2026-12-02T06:01:24.567Z,ERROR,ML dataset: 14.29% de precios inválidos en 2026-12-02T00:00 (1/7); supera el límite de 5%.
+12043,2026-12-02T06:00:56.338Z,INFO,Posición manual detectada en Kalshi: 3x YES en KXBTC15M-26DEC020115-15 @ ~44¢ (monitoreo ultra-rápido activo).
+12042,2026-12-02T06:00:45.553Z,INFO,"ML backfill: 10 tickers etiquetados (KXXRP15M-26DEC020030-30, KXBNB15M-26DEC020030-30, KXBTC15M-26DEC020100-00, KXXRP15M-26DEC020100-00, KXZEC15M-26DEC020100-00, KXGOLD15M-26DEC020100-00, KXNEAR15M-26DEC020100-00, KXSOL15M-26DEC020100-00, KXBNB15M-26DEC020100-00, KXETH15M-26DEC020100-00); pendientes restantes 2; sin liquidar aún 1."
+12041,2026-12-02T06:00:21.140Z,TRADE,SETTLE LOSS en KXEURUSD15M-26DEC020100-30: 2x NO | PnL neto -1.01 USD
+12040,2026-12-02T06:00:21.137Z,TRADE,SETTLE LOSS en KXUSDJPY15M-26DEC020100-30: 6x NO | PnL neto -0.69 USD
+12039,2026-12-02T06:00:08.991Z,INFO,Posición expirada/cerrada limpiada: KXUSDJPY15M-26DEC020100-30
+12038,2026-12-02T06:00:08.036Z,INFO,Posición expirada/cerrada limpiada: KXEURUSD15M-26DEC020100-30
+12037,2026-12-02T06:00:00.180Z,INFO,🌅 Nuevo día local: límite de pérdida diaria reiniciado automáticamente.
+12036,2026-12-02T05:58:24.317Z,INFO,Posición manual detectada en Kalshi: 6x NO en KXUSDJPY15M-26DEC020100-30 @ ~11¢ (monitoreo ultra-rápido activo).
+12035,2026-12-02T05:52:31.206Z,INFO,Posición manual detectada en Kalshi: 1x NO en KXBTC15M-26DEC020100-00 @ ~98¢ (monitoreo ultra-rápido activo).
+12034,2026-12-02T05:51:45.665Z,INFO,Posición manual detectada en Kalshi: 2x NO en KXSOL15M-26DEC020100-00 @ ~92¢ (monitoreo ultra-rápido activo).
+12033,2026-12-02T05:51:33.525Z,INFO,Posición manual detectada en Kalshi: 1x NO en KXHYPE15M-26DEC020100-00 @ ~99¢ (monitoreo ultra-rápido activo).
+12032,2026-12-02T05:51:01.405Z,INFO,Posición manual detectada en Kalshi: 2x NO en KXEURUSD15M-26DEC020100-30 @ ~62¢ (monitoreo ultra-rápido activo).
+12031,2026-12-02T05:50:45.883Z,INFO,Posición manual detectada en Kalshi: 2x NO en KXDOGE15M-26DEC020100-00 @ ~87¢ (monitoreo ultra-rápido activo).
+12030,2026-12-02T05:50:12.256Z,INFO,Posición manual detectada en Kalshi: 3x NO en KXXRP15M-26DEC020100-00 @ ~77¢ (monitoreo ultra-rápido activo).
+12029,2026-12-02T05:49:20.868Z,INFO,Posición manual detectada en Kalshi: 2x NO en KXCOPPER15M-26DEC020100-00 @ ~54¢ (monitoreo ultra-rápido activo).
+12028,2026-12-02T05:48:58.144Z,INFO,Posición manual detectada en Kalshi: 2x YES en KXWTI15M-26DEC020100-00 @ ~60¢ (monitoreo ultra-rápido activo).
+12027,2026-12-02T05:48:15.467Z,INFO,Posición manual detectada en Kalshi: 19x NO en KXGOLD15M-26DEC020100-00 @ ~53¢ (monitoreo ultra-rápido activo).
+12026,2026-12-02T05:47:36.434Z,INFO,Posición manual detectada en Kalshi: 3x NO en KXNATGAS15M-26DEC020100-00 @ ~74¢ (monitoreo ultra-rápido activo).
+12025,2026-12-02T05:47:10.596Z,INFO,Posición manual detectada en Kalshi: 29x NO en KXETH15M-26DEC020100-00 @ ~67¢ (monitoreo ultra-rápido activo).
+12024,2026-12-02T05:46:27.300Z,INFO,Canceladas 0 órdenes pendientes (151ms)
+12023,2026-12-02T05:46:09.999Z,INFO,TP Maker colocado en KXBTC15M-26DEC020100-00: 31x NO @ 79¢ (11ms)
+12022,2026-12-02T05:46:03.807Z,INFO,Posición manual detectada en Kalshi: 31x NO en KXBTC15M-26DEC020100-00 @ ~64¢ (monitoreo ultra-rápido activo).
+12020,2026-12-02T05:31:19.135Z,INFO,Posición manual detectada en Kalshi: 43x NO en KXBTC15M-26DEC020045-45 @ ~45¢ (monitoreo ultra-rápido activo).
+12018,2026-12-02T05:30:33.487Z,TRADE,SETTLE WIN en KXUSDJPY15M-26DEC020030-30: 3x YES | PnL neto +1.13 USD
+12017,2026-12-02T05:30:19.351Z,WARN,🛑 Límite de pérdida diaria alcanzado ($-295.98 <= -$250.00): pausa temporal hasta mañana.
+12016,2026-12-02T05:30:17.363Z,TRADE,SETTLE WIN en KXDOGE15M-26DEC020030-30: 2x YES | PnL neto +0.73 USD
+12015,2026-12-02T05:30:17.359Z,TRADE,SETTLE LOSS en KXETH15M-26DEC020030-30: 21x NO | PnL neto -9.78 USD
+12014,2026-12-02T05:30:17.354Z,TRADE,SETTLE LOSS en KXBTC15M-26DEC020030-30: 213x NO | PnL neto -196.41 USD
+12013,2026-12-02T05:30:03.199Z,INFO,Posición expirada/cerrada limpiada: KXBTC15M-26DEC020030-30
+12012,2026-12-02T05:30:02.713Z,INFO,Posición expirada/cerrada limpiada: KXDOGE15M-26DEC020030-30
+12011,2026-12-02T05:30:02.711Z,INFO,Posición expirada/cerrada limpiada: KXETH15M-26DEC020030-30
+12010,2026-12-02T05:30:00.227Z,INFO,Posición expirada/cerrada limpiada: KXUSDJPY15M-26DEC020030-30
+12009,2026-12-02T05:26:44.216Z,INFO,Posición manual detectada en Kalshi: 213x NO en KXBTC15M-26DEC020030-30 @ ~92¢ (monitoreo ultra-rápido activo).
+12008,2026-12-02T05:25:05.172Z,INFO,Posición manual detectada en Kalshi: 4x YES en KXUSDJPY15M-26DEC020030-30 @ ~62¢ (monitoreo ultra-rápido activo).
+12007,2026-12-02T05:23:08.648Z,INFO,Posición manual detectada en Kalshi: 3x YES en KXBNB15M-26DEC020030-30 @ ~34¢ (monitoreo ultra-rápido activo).
+12006,2026-12-02T05:21:59.353Z,INFO,Posición manual detectada en Kalshi: 2x YES en KXDOGE15M-26DEC020030-30 @ ~56¢ (monitoreo ultra-rápido activo).
+12005,2026-12-02T05:21:45.188Z,INFO,Posición manual detectada en Kalshi: 3x YES en KXXRP15M-26DEC020030-30 @ ~35¢ (monitoreo ultra-rápido activo).
+12004,2026-12-02T05:21:13.336Z,INFO,Posición manual detectada en Kalshi: 4x NO en KXCOPPER15M-26DEC020030-30 @ ~29¢ (monitoreo ultra-rápido activo).
+12003,2026-12-02T05:21:02.203Z,INFO,Posición manual detectada en Kalshi: 4x YES en KXSOL15M-26DEC020030-30 @ ~26¢ (monitoreo ultra-rápido activo).
+12002,2026-12-02T05:20:40.641Z,INFO,Posición manual detectada en Kalshi: 3x NO en KXWTI15M-26DEC020030-30 @ ~31¢ (monitoreo ultra-rápido activo).
+12001,2026-12-02T05:20:24.477Z,INFO,Posición manual detectada en Kalshi: 7x NO en KXNATGAS15M-26DEC020030-30 @ ~30¢ (monitoreo ultra-rápido activo).
+12000,2026-12-02T05:19:59.271Z,INFO,Posición manual detectada en Kalshi: 22x NO en KXETH15M-26DEC020030-30 @ ~44¢ (monitoreo ultra-rápido activo).
+11999,2026-12-02T05:19:44.416Z,INFO,Posición manual detectada en Kalshi: 28x NO en KXBTC15M-26DEC020030-30 @ ~70¢ (monitoreo ultra-rápido activo).
+11998,2026-12-02T05:16:17.656Z,INFO,ML backfill: 1 tickers etiquetados (KXXRP15M-26DEC020015-15); pendientes restantes 8; sin liquidar aún 8.
+11997,2026-12-02T05:15:46.910Z,INFO,"ML backfill: 4 tickers etiquetados (KXEURUSD15M-26DEC020015-30, KXGOLD15M-26DEC020015-15, KXZEC15M-26DEC020015-15, KXNEAR15M-26DEC020015-15); pendientes restantes 12; sin liquidar aún 2."
+11995,2026-12-02T05:15:34.701Z,TRADE,SETTLE LOSS en KXCOPPER15M-26DEC020015-15: 2x NO | PnL neto -0.85 USD
+11994,2026-12-02T05:15:18.691Z,TRADE,SETTLE LOSS en KXSOL15M-26DEC020015-15: 2x YES | PnL neto -1.00 USD
+11993,2026-12-02T05:15:18.687Z,TRADE,SETTLE WIN en KXBTC15M-26DEC020015-15: 8x NO | PnL neto +2.55 USD
+11992,2026-12-02T05:15:18.683Z,TRADE,SETTLE WIN en KXETH15M-26DEC020015-15: 4x NO | PnL neto +1.69 USD
+11991,2026-12-02T05:15:18.612Z,TRADE,SETTLE WIN en KXBNB15M-26DEC020015-15: 4x NO | PnL neto +1.80 USD
+11990,2026-12-02T05:15:18.604Z,TRADE,SETTLE LOSS en KXUSDJPY15M-26DEC020015-30: 5x NO | PnL neto -1.00 USD
+11989,2026-12-02T05:15:18.596Z,TRADE,SETTLE LOSS en KXAUDUSD15M-26DEC020015-30: 2x NO | PnL neto -1.00 USD
+11988,2026-12-02T05:15:04.440Z,INFO,Posición expirada/cerrada limpiada: KXSOL15M-26DEC020015-15
+11987,2026-12-02T05:15:04.438Z,INFO,Posición expirada/cerrada limpiada: KXETH15M-26DEC020015-15
+11986,2026-12-02T05:15:02.975Z,INFO,Posición expirada/cerrada limpiada: KXBTC15M-26DEC020015-15
+11985,2026-12-02T05:15:01.499Z,INFO,Posición expirada/cerrada limpiada: KXBNB15M-26DEC020015-15
+11984,2026-12-02T05:15:00.441Z,INFO,Posición expirada/cerrada limpiada: KXCOPPER15M-26DEC020015-15
+11983,2026-12-02T05:15:00.438Z,INFO,Posición expirada/cerrada limpiada: KXAUDUSD15M-26DEC020015-30
+11982,2026-12-02T05:15:00.402Z,INFO,Posición expirada/cerrada limpiada: KXUSDJPY15M-26DEC020015-30
+11981,2026-12-02T05:09:57.262Z,INFO,Posición manual detectada en Kalshi: 2x NO en KXAUDUSD15M-26DEC020015-30 @ ~57¢ (monitoreo ultra-rápido activo).
+11980,2026-12-02T05:08:40.568Z,INFO,Posición manual detectada en Kalshi: 2x NO en KXCOPPER15M-26DEC020015-15 @ ~61¢ (monitoreo ultra-rápido activo).
+11979,2026-12-02T05:08:25.007Z,INFO,Posición manual detectada en Kalshi: 8x NO en KXBTC15M-26DEC020015-15 @ ~63¢ (monitoreo ultra-rápido activo).
+11978,2026-12-02T05:07:08.891Z,INFO,Posición manual detectada en Kalshi: 2x YES en KXXRP15M-26DEC020015-15 @ ~47¢ (monitoreo ultra-rápido activo).
+11977,2026-12-02T05:06:57.559Z,INFO,Posición manual detectada en Kalshi: 5x NO en KXUSDJPY15M-26DEC020015-30 @ ~21¢ (monitoreo ultra-rápido activo).
+11976,2026-12-02T05:06:10.530Z,INFO,Posición manual detectada en Kalshi: 3x YES en KXSOL15M-26DEC020015-15 @ ~43¢ (monitoreo ultra-rápido activo).
+11975,2026-12-02T05:05:38.773Z,INFO,Posición manual detectada en Kalshi: 3x NO en KXSILVER15M-26DEC020015-15 @ ~41¢ (monitoreo ultra-rápido activo).
+11974,2026-12-02T05:05:04.844Z,INFO,Posición manual detectada en Kalshi: 18x NO en KXSILVER15M-26DEC020015-15 @ ~22¢ (monitoreo ultra-rápido activo).
+11973,2026-12-02T05:04:38.777Z,INFO,Posición manual detectada en Kalshi: 2x NO en KXHYPE15M-26DEC020015-15 @ ~59¢ (monitoreo ultra-rápido activo).
+11972,2026-12-02T05:04:28.819Z,INFO,Posición manual detectada en Kalshi: 2x NO en KXGOLD15M-26DEC020015-15 @ ~49¢ (monitoreo ultra-rápido activo).
+11971,2026-12-02T05:03:59.546Z,INFO,Posición manual detectada en Kalshi: 4x NO en KXBNB15M-26DEC020015-15 @ ~51¢ (monitoreo ultra-rápido activo).
+11970,2026-12-02T05:03:42.775Z,INFO,Posición manual detectada en Kalshi: 7x NO en KXNATGAS15M-26DEC020015-15 @ ~31¢ (monitoreo ultra-rápido activo).
+11969,2026-12-02T05:03:33.009Z,INFO,Posición manual detectada en Kalshi: 4x NO en KXETH15M-26DEC020015-15 @ ~52¢ (monitoreo ultra-rápido activo).
+11968,2026-12-02T05:03:06.369Z,INFO,Posición manual detectada en Kalshi: 5x NO en KXCOPPER15M-26DEC020015-15 @ ~21¢ (monitoreo ultra-rápido activo).
+11967,2026-12-02T05:02:43.012Z,INFO,Posición manual detectada en Kalshi: 3x NO en KXBTC15M-26DEC020015-15 @ ~36¢ (monitoreo ultra-rápido activo).
+11966,2026-12-02T05:00:52.472Z,ERROR,ML dataset: 14.29% de precios inválidos en 2026-12-01T23:00 (1/7); supera el límite de 5%.
+11965,2026-12-02T05:00:45.825Z,INFO,"ML backfill: 9 tickers etiquetados (KXBTC15M-26DEC020000-00, KXETH15M-26DEC020000-00, KXXRP15M-26DEC020000-00, KXSOL15M-26DEC020000-00, KXGOLD15M-26DEC020000-00, KXNEAR15M-26DEC020000-00, KXZEC15M-26DEC020000-00, KXBNB15M-26DEC020000-00, KXUSDMXN15M-26DEC020000-30); pendientes restantes 4; sin liquidar aún 2."
+11964,2026-12-02T05:00:36.285Z,TRADE,SETTLE WIN en KXEURUSD15M-26DEC020000-30: 6x YES | PnL neto +0.63 USD
+11963,2026-12-02T05:00:36.142Z,INFO,Posición manual detectada en Kalshi: 9x NO en KXEURUSD15M-26DEC020015-30 @ ~55¢ (monitoreo ultra-rápido activo).
+11962,2026-12-02T05:00:04.775Z,INFO,Posición expirada/cerrada limpiada: KXEURUSD15M-26DEC020000-30
+11961,2026-12-02T04:59:56.050Z,INFO,Posición manual detectada en Kalshi: 6x YES en KXEURUSD15M-26DEC020000-30 @ ~88¢ (monitoreo ultra-rápido activo).
+11960,2026-12-02T04:49:35.790Z,INFO,Posición actualizada desde Kalshi: 12x YES en KXBTC15M-26DEC020000-00 @ ~34¢.
+11959,2026-12-02T04:47:17.200Z,INFO,Posición actualizada desde Kalshi: 8x YES en KXBTC15M-26DEC020000-00 @ ~37¢.
+11958,2026-12-02T04:45:47.195Z,INFO,"ML backfill: 11 tickers etiquetados (KXBTC15M-26DEC012345-45, KXETH15M-26DEC012345-45, KXXRP15M-26DEC012345-45, KXSOL15M-26DEC012345-45, KXGOLD15M-26DEC012345-45, KXEURUSD15M-26DEC012345-30, KXBRENT15M-26DEC012345-45, KXNEAR15M-26DEC012345-45, KXBNB15M-26DEC012345-45, KXZEC15M-26DEC012345-45, KXAUDUSD15M-26DEC012345-30); pendientes restantes 2; sin liquidar aún 1."
+11957,2026-12-02T04:45:20.789Z,INFO,Posición manual detectada en Kalshi: 5x YES en KXBTC15M-26DEC020000-00 @ ~43¢ (monitoreo ultra-rápido activo).
+11956,2026-12-02T04:31:49.346Z,INFO,Posición manual detectada en Kalshi: 2x YES en KXBTC15M-26DEC012345-45 @ ~54¢ (monitoreo ultra-rápido activo).
+11955,2026-12-02T04:30:47.180Z,INFO,"ML backfill: 8 tickers etiquetados (KXETH15M-26DEC012330-30, KXXRP15M-26DEC012330-30, KXSOL15M-26DEC012330-30, KXEURUSD15M-26DEC012330-30, KXGOLD15M-26DEC012330-30, KXBNB15M-26DEC012330-30, KXZEC15M-26DEC012330-30, KXNEAR15M-26DEC012330-30); pendientes restantes 2; sin liquidar aún 1."
+11954,2026-12-02T04:30:24.788Z,TRADE,SETTLE WIN en KXBTC15M-26DEC012330-30: 5x YES | PnL neto +2.08 USD
+11953,2026-12-02T04:30:00.362Z,INFO,Posición expirada/cerrada limpiada: KXBTC15M-26DEC012330-30
+11947,2026-12-02T04:20:30.684Z,TRADE,🏃 Toma Escalonada 50% completada en KXBTC15M-26DEC012330-30: 5x YES pasan a RUNNER GRATIS -> 100¢ (Break-Even activo).
+11946,2026-12-02T04:20:30.684Z,TRADE,TAKE PROFIT MAKER +15¢ en KXBTC15M-26DEC012330-30 (5x YES vendido @ 72¢ | PnL neto +0.65 USD)
+11945,2026-12-02T04:20:30.171Z,INFO,Trailing Stop activado en KXBTC15M-26DEC012330-30 (+14¢): asegurando piso en +9¢ (66¢).
+11944,2026-12-02T04:20:23.924Z,INFO,Break-Even activado en KXBTC15M-26DEC012330-30 (+10¢): protegiendo piso neto en +5¢ (62¢).
+11943,2026-12-02T04:20:06.890Z,TRADE,"[LIVE] COMPRA REAL 10x YES en KXBTC15M-26DEC012330-30 @ 57¢ ($5.70) · 11ms | RONDA 15M [CONTINUACIÓN] PRE-SESGO ALCISTA (100%) -> YES | +EV +6.2¢, 30m +0.36%, VWAP60 $59786 | Fair 65¢ vs Ask 57¢ · L2 Barrido Agresivo YES (-7%) [Ref Spot]"
+11942,2026-12-02T04:20:06.890Z,INFO,TP1 Escalonado 50% (5/10x) colocado en libro: YES en KXBTC15M-26DEC012330-30 @ 72¢ (33ms)
+11941,2026-12-02T04:19:07.959Z,TRADE,BREAK-EVEN +5¢ en KXETH15M-26DEC012330-30 (10x YES vendido @ 58¢ | PnL neto +0.16 USD)
+11940,2026-12-02T04:18:56.369Z,INFO,Break-Even activado en KXETH15M-26DEC012330-30 (+14¢): protegiendo piso neto en +6¢ (59¢).
+11939,2026-12-02T04:17:10.786Z,TRADE,"[LIVE] COMPRA REAL 10x YES en KXETH15M-26DEC012330-30 @ 53¢ ($5.30) · 15ms | [MULTI KXETH15M] RONDA 15M [CONTINUACIÓN] PRE-SESGO ALCISTA (100%) -> YES | +EV +6.4¢, 30m +0.60%, VWAP60 $1665 | Fair 61¢ vs Ask 53¢ [Ref 2 fuentes]"
+11938,2026-12-02T04:17:10.786Z,INFO,TP1 Escalonado 50% (5/10x) colocado en libro: YES en KXETH15M-26DEC012330-30 @ 73¢ (43ms)
+11937,2026-12-02T04:15:47.064Z,INFO,"ML backfill: 9 tickers etiquetados (KXBTC15M-26DEC012315-15, KXBNB15M-26DEC012315-15, KXNEAR15M-26DEC012315-15, KXGOLD15M-26DEC012315-15, KXETH15M-26DEC012315-15, KXSOL15M-26DEC012315-15, KXXRP15M-26DEC012315-15, KXEURUSD15M-26DEC012315-30, KXZEC15M-26DEC012315-15); pendientes restantes 2; sin liquidar aún 1."
+11936,2026-12-02T04:08:16.592Z,INFO,Modelo ML local entrenado (1 Clic): web-561r | Brier OOS 0.0425 vs Libro 0.0322 | Acc 94.4%.
+11935,2026-12-02T04:03:20.060Z,INFO,Mapa de Calor 24h: hora 00:00 en KXWTI15M BLOQUEADA.
+11934,2026-12-02T04:03:19.349Z,INFO,Mapa de Calor 24h: hora 00:00 en KXINX15M BLOQUEADA.
+11933,2026-12-02T04:03:18.157Z,INFO,Mapa de Calor 24h: hora 00:00 en KX30YRRATE15M BLOQUEADA.
+11932,2026-12-02T04:03:17.499Z,INFO,Mapa de Calor 24h: hora 00:00 en KXUSDMXN15M BLOQUEADA.
+11931,2026-12-02T04:03:16.241Z,INFO,Mapa de Calor 24h: hora 00:00 en KX10YRRATE15M BLOQUEADA.
+11930,2026-12-02T04:00:48.146Z,INFO,ML backfill: 1 tickers etiquetados (KXSOL15M-26DEC012300-00); pendientes restantes 7; sin liquidar aún 7.
+11928,2026-12-02T04:00:46.583Z,ERROR,ML dataset: 80% de precios inválidos en 2026-12-01T22:00 (4/5); supera el límite de 5%.
+11923,2026-12-02T03:45:47.595Z,INFO,"ML backfill: 9 tickers etiquetados (KXGOLD15M-26DEC012245-45, KXBTC15M-26DEC012245-45, KXETH15M-26DEC012245-45, KXSOL15M-26DEC012245-45, KXXRP15M-26DEC012245-45, KXEURUSD15M-26DEC012245-30, KXBNB15M-26DEC012245-45, KXZEC15M-26DEC012245-45, KXNEAR15M-26DEC012245-45); pendientes restantes 8; sin liquidar aún 6."
+11921,2026-12-02T03:31:17.369Z,INFO,ML backfill: 1 tickers etiquetados (KXETH15M-26DEC012230-30); pendientes restantes 6; sin liquidar aún 6.
+11920,2026-12-02T03:30:46.905Z,INFO,"ML backfill: 8 tickers etiquetados (KXBTC15M-26DEC012230-30, KXBNB15M-26DEC012230-30, KXGOLD15M-26DEC012230-30, KXSOL15M-26DEC012230-30, KXXRP15M-26DEC012230-30, KXEURUSD15M-26DEC012230-30, KXZEC15M-26DEC012230-30, KXNEAR15M-26DEC012230-30); pendientes restantes 10; sin liquidar aún 3."
+11917,2026-12-02T03:17:04.762Z,INFO,Protección anti-slippage en KXETH15M-26DEC012230-30 (NO): Edge fresco (+5.5¢ @ 72¢) cayó debajo del mínimo (+6¢).
+11916,2026-12-02T03:15:47.560Z,INFO,"ML backfill: 2 tickers etiquetados (KXXRP15M-26DEC012215-15, KXSOL15M-26DEC012215-15); pendientes restantes 6; sin liquidar aún 6."
+11914,2026-12-02T03:09:21.412Z,INFO,Modelo ML local entrenado (1 Clic): web-553r | Brier OOS 0.0420 vs Libro 0.0316 | Acc 94.6%.
+11913,2026-12-02T03:00:47.762Z,ERROR,ML dataset: 25% de precios inválidos en 2026-12-01T21:00 (2/8); supera el límite de 5%.
+11912,2026-12-02T03:00:47.306Z,INFO,"ML backfill: 9 tickers etiquetados (KXBTC15M-26DEC012200-00, KXBNB15M-26DEC012200-00, KXGOLD15M-26DEC012200-00, KXETH15M-26DEC012200-00, KXSOL15M-26DEC012200-00, KXXRP15M-26DEC012200-00, KXEURUSD15M-26DEC012200-30, KXNEAR15M-26DEC012200-00, KXZEC15M-26DEC012200-00); pendientes restantes 4; sin liquidar aún 2."
+11911,2026-12-02T02:45:45.980Z,INFO,"ML backfill: 10 tickers etiquetados (KXBTC15M-26DEC012145-45, KXNEAR15M-26DEC012145-45, KXZEC15M-26DEC012145-45, KXGOLD15M-26DEC012145-45, KXSOL15M-26DEC012145-45, KXXRP15M-26DEC012145-45, KXEURUSD15M-26DEC012145-30, KXBNB15M-26DEC012145-45, KXETH15M-26DEC012145-45, KXAUDUSD15M-26DEC012145-30); pendientes restantes 1; sin liquidar aún 1."
+11907,2026-12-02T02:15:47.583Z,INFO,"ML backfill: 10 tickers etiquetados (KXBTC15M-26DEC012115-15, KXBNB15M-26DEC012115-15, KXGOLD15M-26DEC012115-15, KXETH15M-26DEC012115-15, KXSOL15M-26DEC012115-15, KXXRP15M-26DEC012115-15, KXEURUSD15M-26DEC012115-30, KXZEC15M-26DEC012115-15, KXNEAR15M-26DEC012115-15, KXBRENT15M-26DEC012115-15); pendientes restantes 4; sin liquidar aún 1."
+11905,2026-12-02T02:08:02.697Z,INFO,Modelo ML local entrenado (1 Clic): web-548r | Brier OOS 0.0399 vs Libro 0.0314 | Acc 94.9%.
+11904,2026-12-02T02:01:16.973Z,ERROR,ML dataset: 25% de precios inválidos en 2026-12-01T20:00 (2/8); supera el límite de 5%.
+11903,2026-12-02T02:00:46.297Z,INFO,"ML backfill: 9 tickers etiquetados (KXBTC15M-26DEC012100-00, KXETH15M-26DEC012100-00, KXXRP15M-26DEC012100-00, KXSOL15M-26DEC012100-00, KXEURUSD15M-26DEC012100-30, KXGOLD15M-26DEC012100-00, KXNEAR15M-26DEC012100-00, KXBNB15M-26DEC012100-00, KXZEC15M-26DEC012100-00); pendientes restantes 1; sin liquidar aún 1."
+11897,2026-12-02T01:51:03.852Z,WARN,STOP LOSS -21¢ en KXBTC15M-26DEC012100-00 (11x YES vendido @ 33¢ | PnL neto -2.67 USD)
+11896,2026-12-02T01:50:36.019Z,TRADE,"[LIVE] COMPRA REAL 11x YES en KXBTC15M-26DEC012100-00 @ 54¢ ($5.94) · 15ms | RONDA 15M [CONTINUACIÓN] PRE-SESGO ALCISTA (70%) -> YES | +EV +6.5¢, 30m +0.04%, VWAP60 $59706 | Fair 62¢ vs Ask 54¢ [Ref 2 fuentes]"
+11895,2026-12-02T01:50:36.019Z,INFO,TP1 Escalonado 50% (6/11x) colocado en libro: YES en KXBTC15M-26DEC012100-00 @ 69¢ (16ms)
+11894,2026-12-02T01:45:45.865Z,INFO,"ML backfill: 9 tickers etiquetados (KXBTC15M-26DEC012045-45, KXETH15M-26DEC012045-45, KXXRP15M-26DEC012045-45, KXSOL15M-26DEC012045-45, KXGOLD15M-26DEC012045-45, KXEURUSD15M-26DEC012045-30, KXNEAR15M-26DEC012045-45, KXZEC15M-26DEC012045-45, KXBNB15M-26DEC012045-45); pendientes restantes 1; sin liquidar aún 1."
+11892,2026-12-02T01:34:11.177Z,TRADE,TRAILING STOP +13¢ en KXXRP15M-26DEC012045-45 (7x NO vendido @ 65¢ | PnL neto +0.68 USD)
+11891,2026-12-02T01:34:10.661Z,TRADE,KXXRP15M-26DEC012045-45: 🚀 TP1 Elástico en ruptura fuerte (+1.80× ATR · 10.8m): ampliado TP Maker 70¢ → 78¢ (+26¢) y piso Trailing activado.
+11890,2026-12-02T01:34:09.684Z,INFO,Break-Even activado en KXXRP15M-26DEC012045-45 (+12¢): protegiendo piso neto en +6¢ (58¢).
+11889,2026-12-02T01:32:55.939Z,TRADE,"[LIVE] COMPRA REAL 7x NO en KXXRP15M-26DEC012045-45 @ 52¢ ($3.64) · 14ms | [MULTI KXXRP15M] RONDA 15M [CONTINUACIÓN] PRE-SESGO BAJISTA (100%) -> NO | +EV +11.3¢, 30m -0.32%, VWAP60 $1 | Fair 65¢ vs Ask 52¢ · L2 Barrido Agresivo NO (-8%) [Ref Spot]"
+11888,2026-12-02T01:32:55.939Z,INFO,TP1 Escalonado 50% (4/7x) colocado en libro: NO en KXXRP15M-26DEC012045-45 @ 70¢ (26ms)
+11887,2026-12-02T01:30:45.377Z,INFO,"ML backfill: 9 tickers etiquetados (KXBTC15M-26DEC012030-30, KXBNB15M-26DEC012030-30, KXZEC15M-26DEC012030-30, KXGOLD15M-26DEC012030-30, KXETH15M-26DEC012030-30, KXSOL15M-26DEC012030-30, KXXRP15M-26DEC012030-30, KXEURUSD15M-26DEC012030-30, KXNEAR15M-26DEC012030-30); pendientes restantes 1; sin liquidar aún 1."
+11880,2026-12-02T01:15:46.039Z,INFO,"ML backfill: 6 tickers etiquetados (KXBTC15M-26DEC012015-15, KXETH15M-26DEC012015-15, KXSOL15M-26DEC012015-15, KXXRP15M-26DEC012015-15, KXGOLD15M-26DEC012015-15, KXEURUSD15M-26DEC012015-30); pendientes restantes 1; sin liquidar aún 1."
+11879,2026-12-02T01:13:30.118Z,ERROR,ML dataset: 6.67% de precios inválidos en 2026-12-01T19:00 (1/15); supera el límite de 5%.
+11878,2026-12-02T01:09:04.008Z,INFO,Modelo ML local entrenado (1 Clic): web-543r | Brier OOS 0.0363 vs Libro 0.0307 | Acc 95.7%.

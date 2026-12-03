@@ -1,0 +1,269 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  TradingBot,
+  ML_LATE_MAX_SAMPLES_PER_ROUND,
+  SCALE_OUT_50_MIN_CONTRACTS,
+  calcFeeAwareBeFloorCents,
+  shouldLogClockDriftWarning,
+  shouldSkipMlPinnedOrClosedBook,
+  shouldUseScaleOut50,
+} from "./botEngine.js";
+import {
+  FASE1_MAX_ENTRY_PRICE_CENTS,
+  FASE1_MIN_MINUTES_LEFT,
+  evaluateFase1EntryPriceCap,
+  kalshiMakerFeeCents,
+  kalshiTakerFeeCents,
+} from "./marketAnalyzer.js";
+import { evaluateRunnerBreakEvenTrigger } from "./quantBoosters.js";
+import { PRESETS_CFG } from "./presets.js";
+import { getMlDatasetRecords, resetInMemoryDbForTest } from "./database.js";
+
+test("Fee-aware Break-Even floor guarantees strictly net-positive exits across entry prices and Runner +4c trigger", () => {
+  for (const entry of [20, 35, 50, 65, 78, 88]) {
+    const takerBe = calcFeeAwareBeFloorCents(entry, false);
+    const makerBe = calcFeeAwareBeFloorCents(entry, true);
+
+    assert.ok(takerBe - entry >= 4, `Taker BE at ${entry}c must be >= +4c (got ${takerBe}c)`);
+    assert.ok(makerBe - entry >= 3, `Maker BE at ${entry}c must be >= +3c (got ${makerBe}c)`);
+
+    const takerNet = takerBe - entry - kalshiTakerFeeCents(entry) - kalshiTakerFeeCents(takerBe);
+    const makerNet = makerBe - entry - kalshiMakerFeeCents(entry) - kalshiTakerFeeCents(makerBe);
+    assert.ok(takerNet > 0.5, `Taker BE net profit at ${entry}c must be >0.5c (got ${takerNet.toFixed(2)}c)`);
+    assert.ok(makerNet > 0.5, `Maker BE net profit at ${entry}c must be >0.5c (got ${makerNet.toFixed(2)}c)`);
+  }
+
+  // Runner 100c fires BE at +4c (locking fee-positive exit before dipping to +1c/+2c)
+  const runnerPlus4 = evaluateRunnerBreakEvenTrigger({
+    isRunner100c: true,
+    beArmed: true,
+    hasExistingTrigger: false,
+    diffCents: 4,
+  });
+  assert.equal(runnerPlus4.shouldTriggerBe, true);
+
+  const runnerPlus5 = evaluateRunnerBreakEvenTrigger({
+    isRunner100c: true,
+    beArmed: true,
+    hasExistingTrigger: false,
+    diffCents: 5,
+  });
+  assert.equal(runnerPlus5.shouldTriggerBe, false);
+});
+
+test("Scale-Out 50% disables on small positions (<10 contracts) and activates on >=10 contracts", () => {
+  assert.equal(SCALE_OUT_50_MIN_CONTRACTS, 10);
+
+  for (const smallQty of [2, 3, 5, 8, 9]) {
+    assert.equal(
+      shouldUseScaleOut50({
+        enabled: true,
+        isEndgame: false,
+        tpCents: 18,
+        contracts: smallQty,
+        entryCents: 55,
+      }),
+      false,
+      `Small position (${smallQty}ct) must collect 100% TP instead of splitting 50%`
+    );
+  }
+
+  assert.equal(
+    shouldUseScaleOut50({
+      enabled: true,
+      isEndgame: false,
+      tpCents: 18,
+      contracts: 10,
+      entryCents: 55,
+    }),
+    true
+  );
+
+  // Disabled when Endgame, tp=0, config off, or entry > 82c
+  assert.equal(shouldUseScaleOut50({ enabled: false, tpCents: 18, contracts: 12, entryCents: 55 }), false);
+  assert.equal(shouldUseScaleOut50({ enabled: true, isEndgame: true, tpCents: 18, contracts: 12, entryCents: 55 }), false);
+  assert.equal(shouldUseScaleOut50({ enabled: true, tpCents: 0, contracts: 12, entryCents: 55 }), false);
+  assert.equal(shouldUseScaleOut50({ enabled: true, tpCents: 18, contracts: 12, entryCents: 84 }), false);
+});
+
+test("Fase 1 (>9.0m left) entry price cap blocks expensive 63c-75c entries while preserving Fase 2 and Endgame", () => {
+  assert.equal(FASE1_MIN_MINUTES_LEFT, 9.0);
+  assert.equal(FASE1_MAX_ENTRY_PRICE_CENTS, 62);
+
+  // Reproduces live #2017: 67c entry at 12.0m left is blocked
+  const blockedEarly = evaluateFase1EntryPriceCap({
+    minutesLeft: 12.0,
+    askCents: 67,
+    maxPriceCents: 72,
+    isEndgame: false,
+    strategy: "ai_quant_hybrid",
+  });
+  assert.equal(blockedEarly.blocked, true);
+  assert.equal(blockedEarly.effectiveMaxCents, 62);
+
+  // 62c in Fase 1 is allowed
+  const okEarly = evaluateFase1EntryPriceCap({
+    minutesLeft: 11.5,
+    askCents: 62,
+    maxPriceCents: 70,
+    isEndgame: false,
+    strategy: "smart_15m_automaton",
+  });
+  assert.equal(okEarly.blocked, false);
+
+  // Fase 2 (<=9.0m left) allows up to configured max_price_cents (e.g. 68c <= 70c)
+  const okMid = evaluateFase1EntryPriceCap({
+    minutesLeft: 8.5,
+    askCents: 68,
+    maxPriceCents: 70,
+    isEndgame: false,
+    strategy: "ai_quant_hybrid",
+  });
+  assert.equal(okMid.blocked, false);
+
+  // Endgame and manual orders are never blocked by Fase 1 cap
+  assert.equal(
+    evaluateFase1EntryPriceCap({
+      minutesLeft: 12.0,
+      askCents: 91,
+      maxPriceCents: 95,
+      isEndgame: true,
+      strategy: "endgame_safe",
+    }).blocked,
+    false
+  );
+
+  // Core active presets enforce symmetric TP18/SL18, Strike Shield ON, and Smart Maker ON
+  for (const key of ["ai_hibrido", "automata_15m"] as const) {
+    const p = PRESETS_CFG[key];
+    assert.equal(p.tp_cents, 18, `${key} tp_cents should be 18`);
+    assert.equal(p.sl_cents, 18, `${key} sl_cents should be 18`);
+    assert.equal(p.max_price_cents, 70, `${key} max_price_cents should be 70`);
+    assert.equal(p.strike_shield_enabled, 1, `${key} strike_shield_enabled should be 1`);
+    assert.equal(p.smart_maker_first_enabled, 1, `${key} smart_maker_first_enabled should be 1`);
+  }
+});
+
+test("ML snapshot collector skips http_error / empty / illiquid one-sided books and caps late oversampling per round", () => {
+  // 1) Pure filter checks
+  assert.equal(
+    shouldSkipMlPinnedOrClosedBook("mid", { yes_bid: null, yes_ask: null, no_bid: null, no_ask: null }, "http_error"),
+    true
+  );
+  assert.equal(
+    shouldSkipMlPinnedOrClosedBook("early", { yes_bid: null, yes_ask: null, no_bid: null, no_ask: null }, "orderbook"),
+    true
+  );
+  // Illiquid off-session one-sided book (e.g. NATGAS/AUDUSD with only no_bid=40, no valid last_price) -> skipped
+  assert.equal(
+    shouldSkipMlPinnedOrClosedBook("mid", { yes_bid: null, yes_ask: 60, no_bid: 40, no_ask: null }, "complement", null),
+    true
+  );
+  // Valid two-sided liquid BTC book -> kept
+  assert.equal(
+    shouldSkipMlPinnedOrClosedBook("mid", { yes_bid: 52, yes_ask: 54, no_bid: 46, no_ask: 48 }, "orderbook", 53),
+    false
+  );
+  // Tight >=85c one-sided book -> valid & kept
+  assert.equal(
+    shouldSkipMlPinnedOrClosedBook("late", { yes_bid: 92, yes_ask: null, no_bid: null, no_ask: 8 }, "orderbook", 93),
+    false
+  );
+
+  // 2) Per-round late cap (<= ML_LATE_MAX_SAMPLES_PER_ROUND)
+  resetInMemoryDbForTest();
+  try {
+    const bot = new TradingBot(9101);
+    const tk = "KXBTC15M-26DEC022200-00";
+    const closeIso = new Date(Date.now() + 60_000).toISOString();
+    const baseAnalysis = {
+      price: 65200,
+      decision: "wait",
+      fair_yes_cents: 60,
+      fair_no_cents: 40,
+      spread_cents: 2,
+      ml_features: Array(14).fill(0.5),
+      prob_models: {
+        ensemble: 0.6,
+        gbm_classic: 0.58,
+        parkinson_drift: 0.61,
+        student_t_jumps: 0.59,
+        mean_reversion_ou: 0.6,
+      },
+    };
+    const ob = { yes_bid: 58, yes_ask: 60, no_bid: 40, no_ask: 42, yes_levels: [[58, 50]], no_levels: [[40, 50]] };
+    const cfg = {
+      min_edge_cents: 6,
+      max_spread_cents: 4,
+      min_price_cents: 38,
+      max_price_cents: 70,
+      sl_cents: 18,
+      tp_cents: 18,
+      strike_shield_enabled: 1,
+    };
+
+    // Call 10 times with advancing timestamps spaced > 5s apart via private map inspection
+    for (let i = 0; i < 10; i++) {
+      (bot as any).captureMlSnapshotFromAnalysis("KXBTC15M", tk, closeIso, 65100, true, 0.8, baseAnalysis, cfg, ob, {
+        lastPriceCents: 59,
+        obSource: "ws",
+      });
+    }
+    const lateCountRecorded = (bot as any).lateMlSampleCountByRound.get(tk);
+    assert.equal(lateCountRecorded, ML_LATE_MAX_SAMPLES_PER_ROUND);
+    assert.ok(getMlDatasetRecords().filter((r) => r.ticker === tk).length <= ML_LATE_MAX_SAMPLES_PER_ROUND);
+  } finally {
+    resetInMemoryDbForTest();
+  }
+});
+
+test("Clock-drift warning throttles stable compensated offsets to 1x/hour INFO while firing WARN on shifts or >10s", () => {
+  const t0 = 1_700_000_000_000;
+
+  // <= 3s drift: silent
+  assert.equal(
+    shouldLogClockDriftWarning({ clockOffsetMs: -2500, lastLoggedOffsetMs: 0, lastWarnMs: 0, nowMs: t0 }).shouldLog,
+    false
+  );
+
+  // First detection >3s: WARN
+  const first = shouldLogClockDriftWarning({ clockOffsetMs: -4200, lastLoggedOffsetMs: 0, lastWarnMs: 0, nowMs: t0 });
+  assert.deepEqual(first, { shouldLog: true, level: "WARN" });
+
+  // 10 minutes later, stable offset (-4500ms, delta 300ms): silent (no 5m WARN spam!)
+  const stable10m = shouldLogClockDriftWarning({
+    clockOffsetMs: -4500,
+    lastLoggedOffsetMs: -4200,
+    lastWarnMs: t0,
+    nowMs: t0 + 10 * 60_000,
+  });
+  assert.equal(stable10m.shouldLog, false);
+
+  // 61 minutes later, stable offset: INFO reminder
+  const stable61m = shouldLogClockDriftWarning({
+    clockOffsetMs: -4300,
+    lastLoggedOffsetMs: -4200,
+    lastWarnMs: t0,
+    nowMs: t0 + 61 * 60_000,
+  });
+  assert.deepEqual(stable61m, { shouldLog: true, level: "INFO" });
+
+  // 6 minutes later, sudden >1.5s shift (-4200 -> -6100): WARN
+  const shifted = shouldLogClockDriftWarning({
+    clockOffsetMs: -6100,
+    lastLoggedOffsetMs: -4200,
+    lastWarnMs: t0,
+    nowMs: t0 + 6 * 60_000,
+  });
+  assert.deepEqual(shifted, { shouldLog: true, level: "WARN" });
+
+  // 6 minutes later, severe >10s drift: WARN
+  const severe = shouldLogClockDriftWarning({
+    clockOffsetMs: -11_200,
+    lastLoggedOffsetMs: -11_000,
+    lastWarnMs: t0,
+    nowMs: t0 + 6 * 60_000,
+  });
+  assert.deepEqual(severe, { shouldLog: true, level: "WARN" });
+});

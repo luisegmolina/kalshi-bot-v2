@@ -66,7 +66,7 @@ import {
   kalshiOrderFeeUsd,
   kalshiTakerFeeCents,
 } from "./marketAnalyzer.js";
-import { classifyMlBlockingFilter, resolveMlSnapshotQuotes } from "./mlDataset.js";
+import { classifyMlBlockingFilter, resolveMlSnapshotQuotes, validateMlQuotes } from "./mlDataset.js";
 import { ML_BACKFILL_DEFAULTS, runMlOutcomeBackfillForClient } from "./mlBackfill.js";
 import {
   calcExitProtectionLevels,
@@ -569,20 +569,95 @@ export function reconcileLiveAndMarketQuotes(
   return { yes_bid: yesBid, no_bid: noBid, yes_ask: yesAsk, no_ask: noAsk };
 }
 
+export const ML_LATE_MAX_SAMPLES_PER_ROUND = 4;
+export const ML_LATE_MIN_SPACING_MS = 20_000;
+export const SCALE_OUT_50_MIN_CONTRACTS = 10;
+
 /**
- * Returns true when an ML snapshot comes from an empty/off-session book or a late/mid book
- * already pinned at 99c/1c (effectively decided/settled), which otherwise floods invalid-quote warnings.
+ * Only enables 50% Scale-Out + Runner 100¢ when position size is large enough (>= 10 contracts)
+ * so small positions collect 100% of full TP instead of splitting half into a low-edge BE leg.
+ */
+export function shouldUseScaleOut50(params: {
+  enabled: boolean;
+  isEndgame?: boolean;
+  tpCents: number;
+  contracts: number;
+  entryCents: number;
+  minContracts?: number;
+}): boolean {
+  const minCt = Math.max(2, Math.trunc(params.minContracts ?? SCALE_OUT_50_MIN_CONTRACTS));
+  return (
+    Boolean(params.enabled) &&
+    !params.isEndgame &&
+    Math.trunc(params.tpCents || 0) > 0 &&
+    Math.trunc(params.contracts || 0) >= minCt &&
+    Number(params.entryCents || 0) <= 82
+  );
+}
+
+/**
+ * Throttles repetitive clock-drift logs once offset is stably compensated:
+ * - Fires WARN immediately on first detection (>3s), on a >1.5s drift shift (after 5m), or if drift >10s.
+ * - Downgrades stable compensated reminders to INFO at most once per 60 minutes.
+ */
+export function shouldLogClockDriftWarning(params: {
+  clockOffsetMs: number;
+  lastLoggedOffsetMs: number;
+  lastWarnMs: number;
+  nowMs?: number;
+}): { shouldLog: boolean; level: "WARN" | "INFO" } {
+  const nowMs = params.nowMs ?? Date.now();
+  const absDrift = Math.abs(params.clockOffsetMs || 0);
+  if (absDrift <= 3_000) {
+    return { shouldLog: false, level: "INFO" };
+  }
+  const elapsed = params.lastWarnMs > 0 ? nowMs - params.lastWarnMs : Infinity;
+  const shiftMs = Math.abs((params.clockOffsetMs || 0) - (params.lastLoggedOffsetMs || 0));
+  if (params.lastWarnMs <= 0) {
+    return { shouldLog: true, level: "WARN" };
+  }
+  if ((absDrift > 10_000 || shiftMs > 1_500) && elapsed >= 5 * 60_000) {
+    return { shouldLog: true, level: "WARN" };
+  }
+  if (elapsed >= 60 * 60_000) {
+    return { shouldLog: true, level: "INFO" };
+  }
+  return { shouldLog: false, level: "INFO" };
+}
+
+/**
+ * Returns true when an ML snapshot comes from an empty/off-session/http_error book,
+ * an unquoted illiquid one-sided book (e.g., closed Forex/Commodities/Rates), or a late/mid book
+ * already pinned at 99c/1c (effectively decided/settled), which otherwise floods invalid-quote warnings
+ * and breaks /api/admin/ml/dataset/quality with HTTP 422.
  */
 export function shouldSkipMlPinnedOrClosedBook(
   phase: "early" | "mid" | "late",
   quotes: { yes_bid: number | null; yes_ask: number | null; no_bid: number | null; no_ask: number | null },
-  quoteSource: string
+  quoteSource: string,
+  lastPriceCents?: number | null
 ): boolean {
-  if (quoteSource === "empty") return true;
+  if (quoteSource === "empty" || quoteSource === "http_error") return true;
+  if (
+    quotes.yes_bid === null &&
+    quotes.yes_ask === null &&
+    quotes.no_bid === null &&
+    quotes.no_ask === null
+  ) {
+    return true;
+  }
   if (phase === "late" || phase === "mid") {
     const pinnedYes = quotes.yes_bid !== null && quotes.yes_bid >= 99 && (quotes.yes_ask === null || quotes.yes_ask >= 99);
     const pinnedNo = quotes.no_bid !== null && quotes.no_bid >= 99 && (quotes.no_ask === null || quotes.no_ask >= 99);
     if (pinnedYes || pinnedNo) return true;
+  }
+  const quoteEval = validateMlQuotes({
+    ...quotes,
+    last_price_cents: lastPriceCents ?? null,
+    quote_source: quoteSource,
+  });
+  if (!quoteEval.price_valid && (quoteEval.book_state === "empty" || quoteEval.book_state === "one_sided")) {
+    return true;
   }
   return false;
 }
@@ -722,7 +797,8 @@ export function calcFeeAwareBeFloorCents(entryCents: number, entryIsMaker = fals
   const e = Math.max(1, Math.min(98, Math.trunc(entryCents)));
   const entryFee = entryIsMaker ? kalshiTakerFeeCents(e) * 0.25 : kalshiTakerFeeCents(e);
   const exitFee = kalshiTakerFeeCents(Math.min(99, e + 4));
-  const minDelta = Math.max(2, Math.ceil(entryFee + exitFee + 0.5));
+  const minFloorDelta = entryIsMaker ? 3 : 4;
+  const minDelta = Math.max(minFloorDelta, Math.ceil(entryFee + exitFee + 1.0));
   return Math.min(99, e + minDelta);
 }
 
@@ -1518,6 +1594,8 @@ export class TradingBot {
   pauseReason = "";
   schedulePaused = false;
   private lastClockDriftWarnMs = 0;
+  private lastClockDriftOffsetMs = 0;
+  private lateMlSampleCountByRound = new Map<string, number>();
 
   constructor(userId = 1, options: { adminDemoShadow?: boolean } = {}) {
     this.userId = Math.trunc(userId);
@@ -3143,7 +3221,12 @@ export class TradingBot {
       const costUsd = Number(((execPx * buyRes.filled) / 100).toFixed(2));
       const tpCfg = Math.max(0, Math.trunc(cfg.tp_cents || 0));
       const slCfg = Math.max(0, Math.trunc(cfg.sl_cents || 0));
-      const useScale50 = tpCfg > 0 && Number(cfg.scale_out_50_enabled ?? 1) !== 0 && buyRes.filled >= 2 && execPx <= 82;
+      const useScale50 = shouldUseScaleOut50({
+        enabled: Number(cfg.scale_out_50_enabled ?? 1) !== 0,
+        tpCents: tpCfg,
+        contracts: buyRes.filled,
+        entryCents: execPx,
+      });
 
       this.clearTickerRecentlyExited(ticker);
       this.openPositions[ticker] = {
@@ -4479,8 +4562,19 @@ export class TradingBot {
       resolvedQuoteSource === "empty" && extra?.obSource === "http_error"
         ? "http_error"
         : resolvedQuoteSource;
-    if (shouldSkipMlPinnedOrClosedBook(phase, quotes, quoteSource)) {
+    if (shouldSkipMlPinnedOrClosedBook(phase, quotes, quoteSource, extra?.lastPriceCents ?? null)) {
       return;
+    }
+    if (phase === "late") {
+      const prevLateCount = this.lateMlSampleCountByRound.get(ticker) || 0;
+      if (prevLateCount >= ML_LATE_MAX_SAMPLES_PER_ROUND) {
+        return;
+      }
+      this.lateMlSampleCountByRound.set(ticker, prevLateCount + 1);
+      if (this.lateMlSampleCountByRound.size > 500) {
+        const oldestTk = this.lateMlSampleCountByRound.keys().next().value;
+        if (oldestTk !== undefined) this.lateMlSampleCountByRound.delete(oldestTk);
+      }
     }
     // Cache only the lightweight analysis + numeric risk fields needed by the late
     // sampler (strips candles_tail and never retains credentials/PEMs in memory).
@@ -4741,12 +4835,14 @@ export class TradingBot {
         if (!(secondsLeft > 0 && secondsLeft <= 90)) continue;
         const tk = String(mkt.ticker);
         const lastSample = this.lastMlLateSampleByRoundMs.get(tk) || 0;
-        if (nowMs - lastSample < 5_000) continue;
+        if (nowMs - lastSample < ML_LATE_MIN_SPACING_MS) continue;
+        if ((this.lateMlSampleCountByRound.get(tk) || 0) >= ML_LATE_MAX_SAMPLES_PER_ROUND) continue;
         const cached = this.lastMlAnalysisByTicker.get(tk);
         if (!cached) continue;
         client.ensureWsStream([tk], () => this.triggerWsFillSync());
         const { summary: obS, source: obSource } = await client.getLiveOrderbookSummaryFast(tk, 3);
         this.lastMlLateSampleByRoundMs.set(tk, Date.now());
+        if (obSource === "http_error") continue;
         // Strip stale early/mid quotes from cached.analysis so late snapshots
         // never mix a live late bid with a minutes-old opposite leg (which can
         // silently pass validation as a synthetic wide spread when uncrossed).
@@ -5055,7 +5151,12 @@ export class TradingBot {
           });
         } else if (tpCfgExt > 0 && entryExt >= 5 && entryExt <= 85 && totalIntExt >= 1) {
           const tpTargetExt = Math.min(95, Math.max(entryExt + tpCfgExt, (sideBidExt ?? entryExt) + 2));
-          const useScale50Ext = Number(cfg.scale_out_50_enabled ?? 1) !== 0 && totalIntExt >= 2 && entryExt <= 82;
+          const useScale50Ext = shouldUseScaleOut50({
+            enabled: Number(cfg.scale_out_50_enabled ?? 1) !== 0,
+            tpCents: tpCfgExt,
+            contracts: totalIntExt,
+            entryCents: entryExt,
+          });
           const tpQtyExt = useScale50Ext ? Math.max(1, Math.ceil(totalIntExt * 0.5)) : totalIntExt;
           try {
             const tpResExt = await client.placeRestingSellOrder(positionTicker, extPos.side, tpQtyExt, tpTargetExt);
@@ -5806,10 +5907,17 @@ export class TradingBot {
       typeof (client as any).getSyncedNowMs === "function" ? (client as any).getSyncedNowMs() : Date.now();
     const clockOffsetMs =
       typeof (client as any).getClockOffsetMs === "function" ? Number((client as any).getClockOffsetMs() || 0) : 0;
-    if (Math.abs(clockOffsetMs) > 3_000 && Date.now() - this.lastClockDriftWarnMs > 5 * 60_000) {
+    const driftLog = shouldLogClockDriftWarning({
+      clockOffsetMs,
+      lastLoggedOffsetMs: this.lastClockDriftOffsetMs,
+      lastWarnMs: this.lastClockDriftWarnMs,
+      nowMs: Date.now(),
+    });
+    if (driftLog.shouldLog) {
       this.lastClockDriftWarnMs = Date.now();
+      this.lastClockDriftOffsetMs = clockOffsetMs;
       logEvent(
-        "WARN",
+        driftLog.level,
         `⏱️ Desfase de reloj detectado vs Kalshi (${clockOffsetMs > 0 ? "+" : ""}${Math.round(clockOffsetMs)}ms). Compensando automáticamente ventanas 15m y firmas.`,
         this.userId
       );
@@ -8300,12 +8408,13 @@ export class TradingBot {
           slCfg = Math.min(26, Math.max(slCfg, Math.round((slCfg + aiPred.recommended_sl_cents) / 2)));
         }
       }
-      const useScaleOut50 =
-        !isEndgameEntry &&
-        tpCfg > 0 &&
-        Number(cfg.scale_out_50_enabled ?? 1) !== 0 &&
-        filled >= 2 &&
-        avgPriceCents <= 82;
+      const useScaleOut50 = shouldUseScaleOut50({
+        enabled: Number(cfg.scale_out_50_enabled ?? 1) !== 0,
+        isEndgame: isEndgameEntry,
+        tpCents: tpCfg,
+        contracts: filled,
+        entryCents: avgPriceCents,
+      });
       const tpOrderQty = useScaleOut50 ? Math.max(1, Math.ceil(filled * 0.5)) : filled;
 
       const existingRunnerPos = this.openPositions[execTicker];

@@ -261,7 +261,8 @@ test("Execution Opt #4: executeCandidateEntry places TP Maker immediately before
     assert.deepEqual(events, ["buy_ioc", "tp_maker"]);
     assert.equal(bot.openPositions[tk]?.tp_order_id, "tp-fast-1");
     assert.equal(bot.openPositions[tk]?.tp_price, 67);
-    assert.equal(bot.openPositions[tk]?._tp_order_contracts, 2);
+    assert.equal(bot.openPositions[tk]?.scale_out_50, false);
+    assert.equal(bot.openPositions[tk]?._tp_order_contracts, 4);
   } finally {
     botManager.resetForTest();
     resetInMemoryDbForTest();
@@ -272,10 +273,10 @@ test("Profit Guard #5: Fee-aware Break-Even floor prevents net-negative BE exits
   // 1) Pre-Endgame 2:30 unhedged tail risk is OFF by default (#1667 -$98.13)
   assert.equal(DEFAULT_CONFIG.pre_endgame_discount_enabled, 0);
 
-  // 2) Fee-aware Break-Even floor covers round-trip fees
-  assert.equal(calcFeeAwareBeFloorCents(42, false), 46, "42c Taker requires +4c (46c) to clear 7% round-trip fees");
-  assert.equal(calcFeeAwareBeFloorCents(50, true), 53, "50c Maker entry requires +3c (53c) to clear Maker+Taker fees");
-  assert.equal(calcFeeAwareBeFloorCents(85, false), 88, "85c Taker requires +3c (88c)");
+  // 2) Fee-aware Break-Even floor covers round-trip fees + 1c slip buffer (strictly net-positive)
+  assert.equal(calcFeeAwareBeFloorCents(42, false), 47, "42c Taker requires +5c (47c) to clear round-trip taker fees + slip");
+  assert.equal(calcFeeAwareBeFloorCents(50, true), 54, "50c Maker entry requires +4c (54c) to clear Maker+Taker fees + slip");
+  assert.equal(calcFeeAwareBeFloorCents(85, false), 89, "85c Taker requires +4c floor (89c)");
 
   // 3) Tighter bookCollapseBeyondSl (SL + 4c) prevents Target Shield from letting -16c SL bleed to -35c..-44c
   const nowMs = Date.now();
