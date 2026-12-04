@@ -100,6 +100,7 @@ export function computeRealtimePrediction(params: {
   yesAsk?: number | null;
   noBid?: number | null;
   noAsk?: number | null;
+  basisProneFeed?: boolean;
 }): RealtimePredictionSnapshot {
   const minLeft = Math.max(0.02, Number(params.minutesLeft || 0.02));
   const validC = (v: any): number | null => {
@@ -168,8 +169,45 @@ export function computeRealtimePrediction(params: {
   const sigmaT = Math.max(1e-6, sigma1m * Math.sqrt(minLeft));
   const z = (Math.log(spot / target) - 0.5 * sigma1m * sigma1m * minLeft) / sigmaT;
   const probAbove = normalCdf(z);
-  const rawYesProb = yesIsAbove ? probAbove : 1 - probAbove;
-  const modelYesPct = Number(Math.max(0.1, Math.min(99.9, rawYesProb * 100)).toFixed(1));
+  let adjYesProb = Math.max(0.001, Math.min(0.999, yesIsAbove ? probAbove : 1 - probAbove));
+
+  // Calibrate against liquid two-sided Kalshi book (mirrors probModels.ts defense-in-depth)
+  const effYesBid = yBid ?? (nAsk !== null && nAsk >= 1 && nAsk <= 99 ? 100 - nAsk : null);
+  const effYesAsk = yAsk ?? (nBid !== null && nBid >= 1 && nBid <= 99 ? 100 - nBid : null);
+  const hasLiquidBook =
+    kalshiYesPct !== null &&
+    effYesBid !== null &&
+    effYesAsk !== null &&
+    effYesAsk >= effYesBid &&
+    effYesBid >= 2 &&
+    effYesAsk <= 98;
+  const bookProb = hasLiquidBook ? Math.max(0.01, Math.min(0.99, kalshiYesPct! / 100)) : null;
+
+  if (hasLiquidBook && bookProb !== null) {
+    const spread = Math.max(0, effYesAsk! - effYesBid!);
+    const rawGap = Math.abs(adjYesProb - bookProb);
+    if (params.basisProneFeed && spread <= 12) {
+      let basisBookWeight = spread <= 3 ? 0.56 : spread <= 6 ? 0.48 : 0.40;
+      if (rawGap > 0.16) {
+        basisBookWeight = Math.min(0.84, basisBookWeight + (rawGap - 0.16) * 0.90);
+      }
+      adjYesProb = (1 - basisBookWeight) * adjYesProb + basisBookWeight * bookProb;
+    } else if (spread <= 6 && rawGap > 0.22) {
+      const guardWeight = Math.min(0.55, 0.14 + (rawGap - 0.22) * 1.6);
+      adjYesProb = (1 - guardWeight) * adjYesProb + guardWeight * bookProb;
+    }
+  }
+
+  // Outside the final 2.0 minutes, damp unconfirmed tail saturation (>82% / <18%)
+  if (minLeft > 2.0) {
+    if (adjYesProb > 0.82 && (bookProb === null || bookProb < 0.76)) {
+      adjYesProb = 0.82 + (adjYesProb - 0.82) * 0.50;
+    } else if (adjYesProb < 0.18 && (bookProb === null || bookProb > 0.24)) {
+      adjYesProb = 0.18 - (0.18 - adjYesProb) * 0.50;
+    }
+  }
+
+  const modelYesPct = Number(Math.max(0.1, Math.min(99.9, adjYesProb * 100)).toFixed(1));
 
   const edgeYes = yAsk !== null && yAsk >= 1 && yAsk <= 99 ? Number((modelYesPct - yAsk).toFixed(1)) : null;
   const edgeNo = nAsk !== null && nAsk >= 1 && nAsk <= 99 ? Number((100 - modelYesPct - nAsk).toFixed(1)) : null;

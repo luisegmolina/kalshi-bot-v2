@@ -572,7 +572,7 @@
                 </div>
                 <div class="flex flex-wrap items-center gap-1.5">
                   <div class="flex items-center gap-1" role="group" aria-label="Rango de tiempo">
-                    <button type="button" onclick="setChartMode('live15m')" data-lim="live15m" title="Línea en vivo 1s sincronizada con Kalshi (BRTI)" class="chart-lim-btn px-2 py-1 rounded text-[11px] font-mono text-emerald-300 bg-emerald-500/15 border border-emerald-500/40 cursor-pointer">15m Vivo</button>
+                    <button type="button" onclick="setChartMode('live15m')" data-lim="live15m" title="Línea en vivo 1s sincronizada con Kalshi 15m" class="chart-lim-btn px-2 py-1 rounded text-[11px] font-mono text-emerald-300 bg-emerald-500/15 border border-emerald-500/40 cursor-pointer">15m Vivo</button>
                     <button type="button" onclick="setChartMode(60)" data-lim="60" title="Últimos 60 minutos" class="chart-lim-btn px-2 py-1 rounded text-[11px] font-mono text-slate-400 hover:text-white bg-white/[0.04] cursor-pointer border border-transparent">1h</button>
                     <button type="button" onclick="setChartMode(120)" data-lim="120" title="Últimas 2 horas" class="chart-lim-btn px-2 py-1 rounded text-[11px] font-mono text-slate-400 hover:text-white bg-white/[0.04] cursor-pointer border border-transparent">2h</button>
                     <button type="button" onclick="setChartMode(180)" data-lim="180" title="Últimas 3 horas" class="chart-lim-btn px-2 py-1 rounded text-[11px] font-mono text-slate-400 hover:text-white bg-white/[0.04] cursor-pointer border border-transparent">3h</button>
@@ -597,7 +597,7 @@
                   <div class="flex flex-wrap items-center gap-2.5">
                     <span id="chartFeedStatus" class="inline-flex items-center gap-1.5 text-emerald-300 font-semibold">
                       <span id="chartFeedDot" class="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-                      <span id="chartFeedTxt">BRTI En vivo</span>
+                      <span id="chartFeedTxt">Feed En vivo</span>
                     </span>
                     <span class="text-slate-600">|</span>
                     <span class="text-slate-400">Kalshi <strong id="chartKalshiProb" class="text-white">--</strong></span>
@@ -613,13 +613,13 @@
                 </div>
                 <div id="chartLegend" class="px-3 py-1.5 min-h-[40px] border-b border-white/[0.05] font-mono text-[11px] leading-snug tabular-nums text-slate-300 overflow-x-auto whitespace-nowrap"></div>
                 <div id="tvChartContainer" class="w-full h-[340px] 2xl:h-[410px]"></div>
-                <div id="tvRsiContainer" class="w-full h-[92px] border-t border-white/[0.06]"></div>
+                <div id="tvRsiContainer" class="w-full h-[96px] border-t border-white/[0.06]"></div>
                 <div class="px-4 py-1.5 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
                   <div class="flex flex-wrap items-center gap-3">
                     <span><span class="inline-block w-2 h-0.5 bg-sky-400 align-middle mr-1"></span>EMA5</span>
                     <span><span class="inline-block w-2 h-0.5 bg-amber-400 align-middle mr-1"></span>EMA15</span>
                     <span><span class="inline-block w-2 h-0.5 bg-violet-400 align-middle mr-1"></span>VWAP</span>
-                    <span><span class="inline-block w-2 h-0.5 bg-emerald-400 align-middle mr-1"></span>Target Kalshi (línea punteada)</span>
+                    <span><span class="inline-block w-2 h-0.5 bg-emerald-400 align-middle mr-1"></span>Target Kalshi</span>
                     <span class="text-[10px] text-slate-500">▲/▼ Entradas · ★ TP/Win · ■ SL</span>
                   </div>
                   <div id="chartRsiReadout" class="tabular-nums">RSI(14): --</div>

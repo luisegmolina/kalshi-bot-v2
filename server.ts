@@ -199,6 +199,11 @@ import {
   resolveAuthoritativeMarketTarget,
 } from "./src/botEngine.js";
 import { brtiStream, computeRealtimePrediction } from "./src/brtiStream.js";
+import {
+  applyChartBasisToSeries,
+  bridgeTrailingCandleGap,
+  estimateChartBasisCalibration,
+} from "./src/chartCalibration.js";
 import { createGzipCompressionMiddleware } from "./src/httpCompression.js";
 import {
   getRuntimeHealthMetrics,
@@ -6440,13 +6445,6 @@ app.get("/api/candles", async (req, res) => {
     const spotSource: "brti_ws" | "brti_rest" = liveWsQuote && liveWsQuote.spot > 0 ? "brti_ws" : "brti_rest";
     const spotTsMs = liveWsQuote?.tsMs || Date.now();
 
-    if (compositeSpot && compositeSpot > 0 && candles.length > 0) {
-      const last = candles[candles.length - 1];
-      last.close = compositeSpot;
-      last.high = Math.max(last.high, compositeSpot);
-      last.low = Math.min(last.low, compositeSpot);
-    }
-
     const authoritative = needKalshiMarketFetch
       ? resolveAuthoritativeMarketTarget({
           series,
@@ -6460,13 +6458,13 @@ app.get("/api/candles", async (req, res) => {
       : warmResolved;
 
     const priceDecimals = Math.max(baseDecimals, authoritative.target_decimals);
-    const closes = candles.map((c) => c.close);
-    const ema5Arr = emaSeries(closes, 5);
-    const ema15Arr = emaSeries(closes, 15);
-    const vwapArr = vwapSeries(candles, 20);
-    const rsiArr = rsiSeries(closes, 14);
-    const atrPct = atrPctCalc(candles, 14);
-    const spot = compositeSpot && compositeSpot > 0 ? compositeSpot : closes[closes.length - 1];
+    const rawSpot =
+      compositeSpot && compositeSpot > 0
+        ? compositeSpot
+        : candles.length > 0
+          ? candles[candles.length - 1].close
+          : 0;
+    const rawAtrPct = candles.length >= 2 ? atrPctCalc(candles, 14) : 0.08 * (sInfo.atrScale || 1.0);
 
     const syncedNowMs = hasApiKeys(cfg) ? botInst.getClient(cfg).getSyncedNowMs() : Date.now();
     const ticker = authoritative.ticker || `${series}-PREVIEW`;
@@ -6478,10 +6476,13 @@ app.get("/api/candles", async (req, res) => {
         : hasAuthoritativeClose
           ? 0
           : Math.max(0.5, 15 - ((new Date(syncedNowMs).getMinutes() % 15) + new Date(syncedNowMs).getSeconds() / 60));
+    const roundStartSecEst = hasAuthoritativeClose
+      ? Math.floor(closeMs / 1000) - 900
+      : Math.floor(syncedNowMs / 1000 / 900) * 900;
     // Always use Kalshi's exact official floor_strike — NEVER fabricate a mismatched strike from Coinbase/Binance candle open.
     const targetPrice = authoritative.target_price;
 
-    // Extract latest Kalshi quotes for live prediction parity (0ms from cache/WS)
+    // Extract latest Kalshi quotes for live prediction parity & basis calibration (0ms from cache/WS)
     const copSnap = COPILOT_CACHE.get(user.id)?.data;
     const pubSnap = liveKalshiFetch.publicSnapshot || PUBLIC_KALSHI_CACHE.get(series)?.data || null;
     const qFromTicker = authoritative.ticker ? botInst.quotesByTicker?.[authoritative.ticker] : null;
@@ -6506,6 +6507,51 @@ app.get("/api/candles", async (req, res) => {
       pubSnap?.no_ask ??
       null;
 
+    // Calibrate basis-prone futures/yield feeds (e.g. Gold GC=F contango vs Kalshi Spot) before indicators & rendering.
+    // Crypto direct USD spot / BRTI feeds are never shifted.
+    const basisProne = isBasisProneCategory(sInfo.category);
+    const basisCal = estimateChartBasisCalibration({
+      series,
+      ticker: authoritative.ticker || null,
+      category: sInfo.category,
+      rawSpot,
+      targetPrice,
+      yesIsAbove: authoritative.yes_is_above,
+      minutesLeft,
+      atrPct: rawAtrPct,
+      roundStartSec: roundStartSecEst,
+      candles,
+      yesBid,
+      yesAsk,
+      noBid,
+      noAsk,
+      nowMs: syncedNowMs,
+    });
+
+    const rawTicks1s = brtiStream.getRecentTicks1s(series, 960);
+    const shifted = applyChartBasisToSeries(candles, rawTicks1s, basisCal.unitScale, basisCal.basisOffset);
+    const spot = basisCal.calibratedSpot && basisCal.calibratedSpot > 0 ? basisCal.calibratedSpot : rawSpot;
+
+    // Bridge trailing Yahoo/REST 1m candle lag cleanly without corrupting stale historical candles
+    const chartCandles = bridgeTrailingCandleGap(shifted.candles, spot, syncedNowMs, shifted.ticks1s);
+    const closes = chartCandles.map((c) => c.close);
+    const ema5Arr = emaSeries(closes, 5);
+    const ema15Arr = emaSeries(closes, 15);
+    const vwapArr = vwapSeries(chartCandles, 20);
+    const rsiArr = rsiSeries(closes, 14);
+    const atrPct = chartCandles.length >= 2 ? atrPctCalc(chartCandles, 14) : rawAtrPct;
+
+    const ticks1s = shifted.ticks1s;
+    const nowSecTick = Math.floor(syncedNowMs / 1000);
+    if (spot > 0 && ticks1s.length > 0) {
+      const lastPt = ticks1s[ticks1s.length - 1];
+      if (lastPt.time < nowSecTick) {
+        ticks1s.push({ time: nowSecTick, value: spot });
+      } else if (lastPt.time === nowSecTick) {
+        lastPt.value = spot;
+      }
+    }
+
     const kalshiRef = buildKalshiReferenceSnapshot({
       series,
       ticker: authoritative.ticker || null,
@@ -6515,9 +6561,10 @@ app.get("/api/candles", async (req, res) => {
       targetPrice,
       yesIsAbove: authoritative.yes_is_above,
       fallbackSpotPrice: spot,
-      fallbackSpotSource: spotSource,
+      fallbackSpotSource: basisCal.calibrated ? `${spotSource}_calibrated` : spotSource,
       fallbackSpotSourcesCount: sourcesCount,
       fallbackSpotAgeMs: Math.max(0, syncedNowMs - spotTsMs),
+      ticksOverride: basisCal.calibrated ? ticks1s : null,
       atrPct,
       book: { yesBid, yesAsk, noBid, noAsk },
     });
@@ -6532,21 +6579,10 @@ app.get("/api/candles", async (req, res) => {
       yesAsk,
       noBid,
       noAsk,
+      basisProneFeed: basisProne,
     });
 
-    // Send genuine 1-second BRTI WS ticks; client aligns pre-WS 1m OHLC onto the exact 15m round timeline
-    const ticks1s = brtiStream.getRecentTicks1s(series, 960);
-    const nowSecTick = Math.floor(syncedNowMs / 1000);
-    if (spot > 0 && ticks1s.length > 0) {
-      const lastPt = ticks1s[ticks1s.length - 1];
-      if (lastPt.time < nowSecTick) {
-        ticks1s.push({ time: nowSecTick, value: spot });
-      } else if (lastPt.time === nowSecTick) {
-        lastPt.value = spot;
-      }
-    }
-
-    const firstTs = candles[0]?.ts || 0;
+    const firstTs = chartCandles[0]?.ts || 0;
     const seenMarkerKeys = new Set<string>();
     const recentTrades = getRecentTrades(40, user.id, cfg.mode)
       .filter((t) => String(t.ticker || "").toUpperCase().startsWith(series) && Number(t.price_cents || 0) >= 1)
@@ -6587,6 +6623,10 @@ app.get("/api/candles", async (req, res) => {
       round_close_sec: kalshiRef.round_close_sec,
       kalshi_ref: kalshiRef,
       spot,
+      raw_spot: rawSpot,
+      basis_calibrated: basisCal.calibrated,
+      basis_offset: basisCal.basisOffset,
+      basis_method: basisCal.method,
       spot_source: spotSource,
       spot_ts_ms: spotTsMs,
       sources_count: sourcesCount,
@@ -6600,7 +6640,7 @@ app.get("/api/candles", async (req, res) => {
       target_price: targetPrice,
       minutes_left: Number((kalshiRef.close_time_authoritative ? kalshiRef.minutes_left : minutesLeft).toFixed(2)),
       ticks_1s: ticks1s,
-      candles: candles.map((c, idx) => ({
+      candles: chartCandles.map((c, idx) => ({
         time: Number(c.ts || 0),
         open: c.open,
         high: c.high,
@@ -6619,7 +6659,7 @@ app.get("/api/candles", async (req, res) => {
   }
 });
 
-function buildLiveTickPayload(uid: number, cfg: BotConfig, series: string, spot: number, sources: number, spotSource: "brti_ws" | "brti_rest", tsMs: number) {
+function buildLiveTickPayload(uid: number, cfg: BotConfig, series: string, rawSpot: number, sources: number, spotSource: "brti_ws" | "brti_rest", tsMs: number) {
   const botInst = botManager.getBot(uid);
   const sInfo = getKalshi15mSeriesInfo(series);
   const syncedNowMs = hasApiKeys(cfg) ? botInst.getClient(cfg).getSyncedNowMs() : Date.now();
@@ -6676,6 +6716,27 @@ function buildLiveTickPayload(uid: number, cfg: BotConfig, series: string, spot:
       ? Number(lastAn.atr_pct)
       : 0.08 * (sInfo.atrScale || 1.0);
 
+  const basisProne = isBasisProneCategory(sInfo.category);
+  const basisCal = estimateChartBasisCalibration({
+    series,
+    ticker: auth.ticker,
+    category: sInfo.category,
+    rawSpot,
+    targetPrice: auth.target_price,
+    yesIsAbove: auth.yes_is_above,
+    minutesLeft,
+    atrPct,
+    yesBid,
+    yesAsk,
+    noBid,
+    noAsk,
+    nowMs: syncedNowMs,
+  });
+  const spot = basisCal.calibratedSpot && basisCal.calibratedSpot > 0 ? basisCal.calibratedSpot : rawSpot;
+  const shiftedTicks = basisCal.calibrated
+    ? applyChartBasisToSeries([], brtiStream.getRecentTicks1s(series, 960), basisCal.unitScale, basisCal.basisOffset).ticks1s
+    : null;
+
   const kalshiRef = buildKalshiReferenceSnapshot({
     series,
     ticker: auth.ticker,
@@ -6685,9 +6746,10 @@ function buildLiveTickPayload(uid: number, cfg: BotConfig, series: string, spot:
     targetPrice: auth.target_price,
     yesIsAbove: auth.yes_is_above,
     fallbackSpotPrice: spot,
-    fallbackSpotSource: spotSource,
+    fallbackSpotSource: basisCal.calibrated ? `${spotSource}_calibrated` : spotSource,
     fallbackSpotSourcesCount: sources,
     fallbackSpotAgeMs: Math.max(0, syncedNowMs - tsMs),
+    ticksOverride: shiftedTicks,
     atrPct,
     book: { yesBid, yesAsk, noBid, noAsk },
   });
@@ -6702,12 +6764,21 @@ function buildLiveTickPayload(uid: number, cfg: BotConfig, series: string, spot:
     yesAsk,
     noBid,
     noAsk,
+    basisProneFeed: basisProne,
   });
 
   return {
     ok: true,
     series,
+    asset: sInfo.asset,
+    label: sInfo.label,
+    category: sInfo.category,
     spot: kalshiRef.ref_price ?? spot,
+    raw_spot: rawSpot,
+    basis_calibrated: basisCal.calibrated,
+    basis_offset: basisCal.basisOffset,
+    basis_unit_scale: basisCal.unitScale,
+    basis_method: basisCal.method,
     sources,
     spot_source: spotSource,
     ts: tsMs,
@@ -6753,7 +6824,10 @@ app.get("/api/kalshi/brti", async (req, res) => {
       liveWs ? "brti_ws" : "brti_rest",
       liveWs?.tsMs || Date.now()
     );
-    const ticks1s = brtiStream.getRecentTicks1s(series, 960);
+    const rawTicks1s = brtiStream.getRecentTicks1s(series, 960);
+    const ticks1s = tickPayload.basis_calibrated
+      ? applyChartBasisToSeries([], rawTicks1s, tickPayload.basis_unit_scale || 1, tickPayload.basis_offset || 0).ticks1s
+      : rawTicks1s;
     res.setHeader("Cache-Control", "no-store");
     res.json({
       ...tickPayload,
