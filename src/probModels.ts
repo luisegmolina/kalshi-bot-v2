@@ -42,6 +42,8 @@ export interface ProbModelInputs {
   activeModel?: string;
   /** True when spot comes from front-month futures / proxy feed (e.g. Yahoo GC=F, NG=F, SI=F, NQ=F) that carries contango/backwardation basis vs Kalshi spot strike */
   basisProneFeed?: boolean;
+  /** Live L2 orderbook imbalance [-1, +1] (+1 = strong YES bid pressure, -1 = strong NO bid pressure) */
+  obiImbalance?: number;
 }
 
 export interface ProbModelResult {
@@ -240,16 +242,16 @@ export function calcProbParkinsonDrift(inputs: ProbModelInputs): number {
   const sigma1m = tMin > 2.0 ? sigma1mRaw * 1.08 : sigma1mRaw;
   const sigmaT = sigma1m * Math.sqrt(tMin);
 
-  // Short-horizon momentum drift per minute (tempered cap & 3.5m half-life to prevent directional overconfidence)
+  // Short-horizon momentum drift per minute (empirically 15m crypto exhibits positive 1m-5m autocorrelation)
   const emaSlope = ema15 > 0 ? Math.log(ema5 / ema15) / 10 : 0;
   const mom3m = Math.log(1 + Math.max(-0.08, Math.min(0.08, (chg3mPct || 0) / 100))) / 3;
   const mom15m = Math.log(1 + Math.max(-0.15, Math.min(0.15, (chg15mPct || 0) / 100))) / 15;
-  const rawDriftPerMin = 0.40 * emaSlope + 0.35 * mom3m + 0.25 * mom15m;
-  const maxDriftPerMin = 0.18 * sigma1m;
+  const rawDriftPerMin = 0.35 * emaSlope + 0.42 * mom3m + 0.23 * mom15m;
+  const maxDriftPerMin = 0.26 * sigma1m;
   const boundedDrift = Math.max(-maxDriftPerMin, Math.min(maxDriftPerMin, rawDriftPerMin));
 
-  // Attenuate drift over time using half-life ~ 3.5 minutes
-  const effectiveTimeDrift = boundedDrift * (3.5 * (1 - Math.exp(-tMin / 3.5)));
+  // Attenuate drift over time using half-life ~ 4.0 minutes
+  const effectiveTimeDrift = boundedDrift * (4.0 * (1 - Math.exp(-tMin / 4.0)));
   const expectedLogRatio = Math.log(price / targetPrice) + effectiveTimeDrift - 0.5 * sigma1m * sigma1m * tMin;
   const z = expectedLogRatio / Math.max(sigmaT, 1e-6);
   const probAbove = normalCdf(z);
@@ -389,42 +391,55 @@ export function computeAllProbModels(inputs: ProbModelInputs): ProbModelResult {
   const stuT = calcProbStudentTJumps(inputs);
   const ouRev = calcProbOrnsteinUhlenbeck(inputs);
 
-  // Regime-adaptive weighting for the 15-minute Ensemble
+  // Regime-adaptive weighting for the 15-minute Ensemble (Quant Pro v3):
+  // Empirically, 15m crypto exhibits positive short-horizon momentum persistence; heavy OU mean-reversion (50%)
+  // systematically underprices breakouts and suppresses profitable edge. Student-t + Parkinson-Drift now lead,
+  // while OU acts as a light 10%–18% stabilizer.
   const emaGapPct = inputs.ema15 > 0 ? Math.abs((inputs.ema5 - inputs.ema15) / inputs.ema15) * 100 : 0;
-  const isTrend = emaGapPct >= 0.08 || Math.abs(inputs.chg15mPct || 0) >= 0.35;
+  const isTrend =
+    emaGapPct >= 0.06 || Math.abs(inputs.chg15mPct || 0) >= 0.28 || Math.abs(inputs.chg3mPct || 0) >= 0.14;
   const isEndgame = inputs.minutesLeft <= 2.5;
 
-  // Empirical Brier-calibrated regime weighting for the 15-minute Ensemble:
-  // OU anchors mean-reversion/chop regimes while Student-t leads trend momentum & endgame tails,
-  // keeping Parkinson drift capped <=18% so genuine +5c..+10c trend mispricings aren't over-damped.
-  let wGbm = 0.14;
-  let wPark = 0.14;
-  let wStu = 0.34;
-  let wOu = 0.38;
+  let wGbm = 0.16;
+  let wPark = 0.24;
+  let wStu = 0.42;
+  let wOu = 0.18;
   let regimeHint = "BALANCED_CHOP";
 
   if (isEndgame) {
-    // Late block: fat tails & range volatility dominate, with OU moderating short-term overreactions
-    wGbm = 0.15;
-    wPark = 0.15;
-    wStu = 0.48;
-    wOu = 0.22;
+    // Late block: fat tails & range volatility dominate, with minimal OU drag
+    wGbm = 0.16;
+    wPark = 0.20;
+    wStu = 0.54;
+    wOu = 0.10;
     regimeHint = "ENDGAME_TAIL";
   } else if (isTrend) {
-    wGbm = 0.16;
-    wPark = 0.18;
-    wStu = 0.38;
-    wOu = 0.28;
+    wGbm = 0.14;
+    wPark = 0.30;
+    wStu = 0.44;
+    wOu = 0.12;
     regimeHint = "TREND_MOMENTUM";
   } else {
-    wGbm = 0.12;
-    wPark = 0.08;
-    wStu = 0.30;
-    wOu = 0.50;
-    regimeHint = "MEAN_REVERSION";
+    wGbm = 0.16;
+    wPark = 0.24;
+    wStu = 0.42;
+    wOu = 0.18;
+    regimeHint = "BALANCED_CHOP";
   }
 
   let ensembleRaw = wGbm * gbm + wPark * parkDrift + wStu * stuT + wOu * ouRev;
+
+  // Bounded L2 Order Book Imbalance (OBI) micro-drift boost (max ±2.5% prob shift when |OBI| >= 0.18)
+  if (
+    !inputs.basisProneFeed &&
+    inputs.minutesLeft > 1.5 &&
+    typeof inputs.obiImbalance === "number" &&
+    Number.isFinite(inputs.obiImbalance) &&
+    Math.abs(inputs.obiImbalance) >= 0.18
+  ) {
+    const obiTilt = Math.max(-0.025, Math.min(0.025, inputs.obiImbalance * 0.035));
+    ensembleRaw = clampProb(ensembleRaw + obiTilt);
+  }
 
   const shrinkTowardBook = (rawProb: number, baseWeight: number, linearSpace = false): number => {
     const pClamped = clampProb(rawProb);
@@ -482,13 +497,13 @@ export function computeAllProbModels(inputs: ProbModelInputs): ProbModelResult {
     }
   }
 
-  // Outside the final 2.0 minutes, compress extreme unconfirmed Ensemble tail saturation (>80% / <20%)
-  // to account for 15m crypto/macro volatility-of-volatility bursts and bearish/bullish overconfidence.
+  // Outside the final 2.0 minutes, gently temper extreme unconfirmed Ensemble tail saturation (>86% / <14%)
+  // without crushing genuine 78%–86% directional breakouts into artificial negative edge.
   if (inputs.minutesLeft > 2.0) {
-    if (ensembleRaw > 0.80 && (impliedMidYes === null || impliedMidYes < 0.76)) {
-      ensembleRaw = 0.80 + (ensembleRaw - 0.80) * 0.50;
-    } else if (ensembleRaw < 0.20 && (impliedMidYes === null || impliedMidYes > 0.24)) {
-      ensembleRaw = 0.20 - (0.20 - ensembleRaw) * 0.50;
+    if (ensembleRaw > 0.86 && (impliedMidYes === null || impliedMidYes < 0.80)) {
+      ensembleRaw = 0.86 + (ensembleRaw - 0.86) * 0.65;
+    } else if (ensembleRaw < 0.14 && (impliedMidYes === null || impliedMidYes > 0.20)) {
+      ensembleRaw = 0.14 - (0.14 - ensembleRaw) * 0.65;
     }
   }
   const ensemble = clampProb(ensembleRaw);

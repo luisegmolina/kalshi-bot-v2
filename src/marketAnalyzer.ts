@@ -1315,6 +1315,19 @@ export async function analyzeMarket(params: {
 
   const isBasisProneFeed = isBasisProneCategory(seriesInfo.category);
 
+  const spreadYes = yes_ask !== null && yes_bid !== null ? Math.max(0, yes_ask - yes_bid) : 0;
+  const spreadNo = no_ask !== null && no_bid !== null ? Math.max(0, no_ask - no_bid) : 0;
+  const spreadCents = yes_bid !== null && no_bid !== null ? Math.max(0, spreadYes, spreadNo) : 0;
+
+  const atrScale = seriesInfo.atrScale || 1.0;
+  const orderbookFlow: OrderbookFlowMetrics = computeOrderbookImbalance({
+    ticker: ticker || seriesInfo.ticker,
+    yesLevels: ob_summary?.yes_levels ?? null,
+    noLevels: ob_summary?.no_levels ?? null,
+    yesBid: yes_bid,
+    noBid: no_bid,
+  });
+
   const probModels = computeAllProbModels({
     price,
     targetPrice: target_price,
@@ -1335,19 +1348,7 @@ export async function analyzeMarket(params: {
     noBid: no_bid,
     activeModel: cfg.prob_model || "ensemble",
     basisProneFeed: isBasisProneFeed,
-  });
-
-  const spreadYes = yes_ask !== null && yes_bid !== null ? Math.max(0, yes_ask - yes_bid) : 0;
-  const spreadNo = no_ask !== null && no_bid !== null ? Math.max(0, no_ask - no_bid) : 0;
-  const spreadCents = yes_bid !== null && no_bid !== null ? Math.max(0, spreadYes, spreadNo) : 0;
-
-  const atrScale = seriesInfo.atrScale || 1.0;
-  const orderbookFlow: OrderbookFlowMetrics = computeOrderbookImbalance({
-    ticker: ticker || seriesInfo.ticker,
-    yesLevels: ob_summary?.yes_levels ?? null,
-    noLevels: ob_summary?.no_levels ?? null,
-    yesBid: yes_bid,
-    noBid: no_bid,
+    obiImbalance: orderbookFlow.obi,
   });
 
   const ctx60m = preRoundContext(candles, closes, atrScale);
@@ -2061,12 +2062,14 @@ export async function analyzeMarket(params: {
     const mLeft = Number(minutes_left || 0);
     if (atrPct < minAtr) {
       reason = `Autómata 15m: volatilidad baja (ATR=${atrPct.toFixed(3)}% < ${minAtr.toFixed(3)}%). Esperando movimiento.`;
-    } else if (mLeft > 12.5) {
-      reason = `Autómata 15m [Fase 1 · Apertura ${mLeft.toFixed(1)}m]: esperando consolidación inicial (≤12.5m) para evitar ruido de apertura.`;
-    } else if (mLeft <= 2.5) {
+    } else if (mLeft > 13.85) {
+      reason = `Autómata 15m [Fase 1 · Apertura ${mLeft.toFixed(1)}m]: esperando cierre de la 1.ª vela de 1m (≤13.8m) y asentamiento del libro.`;
+    } else if (mLeft <= 2.6) {
+      // Fase 3 (<=2.6m): delegated to Pre-Endgame Convergence (1.93m..3.55m) & Endgame 1:30 Harvester (0.65m..1.92m)
+      // or aligned 60m Macro continuation if book still offers clean +EV outside Endgame.
       const preBias = ctx60m.bias;
       if (preBias === "wait") {
-        reason = `Autómata 15m [Fase 3 · Cierre ${mLeft.toFixed(1)}m]: pre-sesgo 60m indeciso (30m=${ctx60m.chg_30m >= 0 ? "+" : ""}${ctx60m.chg_30m.toFixed(2)}%).`;
+        reason = `Autómata 15m [Fase 3 · Cierre ${mLeft.toFixed(1)}m]: delegando a Pre-Endgame / Endgame 1:30 (Macro 60m indeciso).`;
       } else {
         const sideEdge = preBias === "yes" ? edgeYes : edgeNo;
         const sideAsk = preBias === "yes" ? yes_ask : no_ask;
@@ -2078,51 +2081,55 @@ export async function analyzeMarket(params: {
         } else if (sideSpread > maxSpread && sideSpread > 0) {
           reason = `Autómata 15m [Fase 3 · Cierre ${mLeft.toFixed(1)}m]: spread alto (${sideSpread}¢ > ${maxSpread}¢).`;
         } else if (sideEdge < minEdge) {
-          reason = `Autómata 15m [Fase 3 · Cierre ${mLeft.toFixed(1)}m]: +EV insuficiente (${sideEdge >= 0 ? "+" : ""}${sideEdge.toFixed(1)}¢ < +${minEdge.toFixed(0)}¢).`;
+          reason = `Autómata 15m [Fase 3 · Cierre ${mLeft.toFixed(1)}m]: +EV insuficiente (${sideEdge >= 0 ? "+" : ""}${sideEdge.toFixed(1)}¢ < +${minEdge.toFixed(1)}¢).`;
         } else {
           decision = preBias;
           chosenProb = sideProb;
           chosenAsk = sideAsk;
           confluenceScore = 4;
-          reason = `AUTÓMATA 15M [FASE 3 · CIERRE ${mLeft.toFixed(1)}m -> GANAR RONDA ${ctx60m.label}] -> ${preBias.toUpperCase()} | +EV +${sideEdge.toFixed(1)}¢, 30m ${ctx60m.chg_30m >= 0 ? "+" : ""}${ctx60m.chg_30m.toFixed(2)}%, VWAP60 $${ctx60m.vwap_60.toFixed(0)} | Fair ${(preBias === "yes" ? fairYesCents : fairNoCents).toFixed(0)}¢ vs Ask ${sideAsk}¢`;
+          reason = `AUTÓMATA 15M [FASE 3 · CIERRE ${mLeft.toFixed(1)}m -> ${ctx60m.label}] -> ${preBias.toUpperCase()} | +EV +${sideEdge.toFixed(1)}¢ | Fair ${(preBias === "yes" ? fairYesCents : fairNoCents).toFixed(0)}¢ vs Ask ${sideAsk}¢`;
         }
       }
     } else if (mLeft > 9.5) {
-      // Fase 1 · Apertura Confirmada (9.5m..12.5m): exige lado ganador del Strike + libro válido (44¢–66¢) + +EV +
-      // confirmación estructural (>=2 de 3 entre EMA5/15, VWAP y momento 3m; o >=1 de 3 si Macro 60m ya apoya).
-      const openMomMin = 0.015 * Math.max(0.25, atrScale);
-      const maxAdverseMom = 0.015 * Math.max(0.25, atrScale);
+      // Fase 1 · Apertura Confirmada (9.5m..13.85m): Momentum-First breakout en lado ganador del Strike
+      // con confirmación 4 factores (EMA5/15, VWAP, momento 3m, presión L2 OBI) y techo dinámico Fase 1.
+      const openMomMin = 0.012 * Math.max(0.25, atrScale);
+      const maxAdverseMom = 0.02 * Math.max(0.25, atrScale);
       const aboveTgtA = target_price ? price > target_price : null;
       const yesWinA = yes_is_above !== null && aboveTgtA !== null ? (yes_is_above ? aboveTgtA : !aboveTgtA) : null;
       const validYesBookA = yes_bid !== null && yes_ask !== null && yes_ask >= yes_bid && spreadYes <= maxSpread;
       const validNoBookA = no_bid !== null && no_ask !== null && no_ask >= no_bid && spreadNo <= maxSpread;
+      const obiYesHit = orderbookFlow.has_depth && orderbookFlow.obi >= 0.16;
+      const obiNoHit = orderbookFlow.has_depth && orderbookFlow.obi <= -0.16;
 
-      const yesConf1 = (ema5 > ema15 ? 1 : 0) + (price >= vwap ? 1 : 0) + (chg3m >= openMomMin ? 1 : 0);
-      const noConf1 = (ema5 < ema15 ? 1 : 0) + (price <= vwap ? 1 : 0) + (chg3m <= -openMomMin ? 1 : 0);
+      const yesConf1 =
+        (ema5 > ema15 ? 1 : 0) + (price >= vwap ? 1 : 0) + (chg3m >= openMomMin ? 1 : 0) + (obiYesHit ? 1 : 0);
+      const noConf1 =
+        (ema5 < ema15 ? 1 : 0) + (price <= vwap ? 1 : 0) + (chg3m <= -openMomMin ? 1 : 0) + (obiNoHit ? 1 : 0);
       const yesMacroOk1 =
         ctx60m.bias === "yes"
           ? yesConf1 >= 1 && chg3m >= -maxAdverseMom && edgeYes >= minEdge
           : ctx60m.bias === "wait"
           ? yesConf1 >= 2 && chg3m >= -maxAdverseMom && edgeYes >= minEdge
-          : yesConf1 >= 3 && edgeYes >= minEdge + 2.5;
+          : yesConf1 >= 3 && chg3m >= openMomMin && edgeYes >= minEdge + 1.5;
       const noMacroOk1 =
         ctx60m.bias === "no"
           ? noConf1 >= 1 && chg3m <= maxAdverseMom && edgeNo >= minEdge
           : ctx60m.bias === "wait"
           ? noConf1 >= 2 && chg3m <= maxAdverseMom && edgeNo >= minEdge
-          : noConf1 >= 3 && edgeNo >= minEdge + 2.5;
+          : noConf1 >= 3 && chg3m <= -openMomMin && edgeNo >= minEdge + 1.5;
 
       const openYes =
         (yesWinA === null || yesWinA) &&
         yes_ask !== null &&
-        yes_ask >= 44 &&
+        yes_ask >= 34 &&
         yes_ask <= FASE1_MAX_ENTRY_PRICE_CENTS &&
         yesMacroOk1 &&
         validYesBookA;
       const openNo =
         (yesWinA === null || !yesWinA) &&
         no_ask !== null &&
-        no_ask >= 44 &&
+        no_ask >= 34 &&
         no_ask <= FASE1_MAX_ENTRY_PRICE_CENTS &&
         noMacroOk1 &&
         validNoBookA;
@@ -2131,83 +2138,93 @@ export async function analyzeMarket(params: {
         decision = "yes";
         chosenProb = fairProbYes;
         chosenAsk = yes_ask;
-        confluenceScore = Math.max(3, Math.min(5, yesConf1 + (ctx60m.bias === "yes" ? 2 : 1)));
-        reason = `AUTÓMATA 15M [FASE 1 · APERTURA UP ${mLeft.toFixed(1)}m] -> YES | +EV +${edgeYes.toFixed(1)}¢ (${yesConf1}/3), 3m ${chg3m >= 0 ? "+" : ""}${chg3m.toFixed(2)}%, Macro ${ctx60m.label}`;
+        confluenceScore = Math.max(3, Math.min(6, yesConf1 + (ctx60m.bias === "yes" ? 2 : 1)));
+        reason = `AUTÓMATA PRO [FASE 1 · RUPTURA UP ${mLeft.toFixed(1)}m] -> YES | +EV +${edgeYes.toFixed(1)}¢ (${yesConf1}/4), 3m ${chg3m >= 0 ? "+" : ""}${chg3m.toFixed(2)}%, Macro ${ctx60m.label}`;
       } else if (openNo && edgeNo > edgeYes) {
         decision = "no";
         chosenProb = 1 - fairProbYes;
         chosenAsk = no_ask;
-        confluenceScore = Math.max(3, Math.min(5, noConf1 + (ctx60m.bias === "no" ? 2 : 1)));
-        reason = `AUTÓMATA 15M [FASE 1 · APERTURA DOWN ${mLeft.toFixed(1)}m] -> NO | +EV +${edgeNo.toFixed(1)}¢ (${noConf1}/3), 3m ${chg3m >= 0 ? "+" : ""}${chg3m.toFixed(2)}%, Macro ${ctx60m.label}`;
+        confluenceScore = Math.max(3, Math.min(6, noConf1 + (ctx60m.bias === "no" ? 2 : 1)));
+        reason = `AUTÓMATA PRO [FASE 1 · RUPTURA DOWN ${mLeft.toFixed(1)}m] -> NO | +EV +${edgeNo.toFixed(1)}¢ (${noConf1}/4), 3m ${chg3m >= 0 ? "+" : ""}${chg3m.toFixed(2)}%, Macro ${ctx60m.label}`;
       } else {
-        reason = `Autómata 15m [Fase 1 · Apertura ${mLeft.toFixed(1)}m]: esperando +EV y señal confirmada (Ask 44–${FASE1_MAX_ENTRY_PRICE_CENTS}¢, YES ${edgeYes >= 0 ? "+" : ""}${edgeYes.toFixed(1)}¢ / NO ${edgeNo >= 0 ? "+" : ""}${edgeNo.toFixed(1)}¢).`;
+        reason = `Autómata Pro [Fase 1 · Apertura ${mLeft.toFixed(1)}m]: esperando +EV y ruptura confirmada (Ask 34–${FASE1_MAX_ENTRY_PRICE_CENTS}¢, YES ${edgeYes >= 0 ? "+" : ""}${edgeYes.toFixed(1)}¢ / NO ${edgeNo >= 0 ? "+" : ""}${edgeNo.toFixed(1)}¢).`;
       }
     } else {
-      // Fase 2 · Desarrollo (3.8m..9.5m): continuación tendencial con confirmación >=2/3 (o >=1/3 a favor de Macro 60m)
-      // en lado ganador del Strike (Ask >=42¢) o reversión extrema (+EV)
-      const midMomMin = 0.015 * Math.max(0.25, atrScale);
-      const maxAdverseMom2 = 0.015 * Math.max(0.25, atrScale);
+      // Fase 2 · Desarrollo Momentum-First (2.6m..9.5m):
+      // Prioridad 1: Continuación direccional / ruptura en lado ganador del Strike (Ask >=34¢) respaldada por +EV y 4 factores.
+      // Prioridad 2 (solo RANGO LATERAL): Reversión en extremos RSI/BB únicamente en rango lateral sin tendencia activa.
+      const midMomMin = 0.012 * Math.max(0.25, atrScale);
+      const maxAdverseMom2 = 0.02 * Math.max(0.25, atrScale);
       const aboveTgt2 = target_price ? price > target_price : null;
       const yesWin2 = yes_is_above !== null && aboveTgt2 !== null ? (yes_is_above ? aboveTgt2 : !aboveTgt2) : null;
       const validYesBook2 = yes_bid !== null && yes_ask !== null && yes_ask >= yes_bid && spreadYes <= maxSpread;
       const validNoBook2 = no_bid !== null && no_ask !== null && no_ask >= no_bid && spreadNo <= maxSpread;
-      const revYes = (rsi <= rsiOs || bbPos <= 18) && edgeYes >= minEdge && validYesBook2;
-      const revNo = (rsi >= rsiOb || bbPos >= 82) && edgeNo >= minEdge && validNoBook2;
+      const obiYesHit2 = orderbookFlow.has_depth && orderbookFlow.obi >= 0.16;
+      const obiNoHit2 = orderbookFlow.has_depth && orderbookFlow.obi <= -0.16;
 
-      const yesConf2 = (ema5 > ema15 ? 1 : 0) + (price >= vwap ? 1 : 0) + (chg3m >= midMomMin ? 1 : 0);
-      const noConf2 = (ema5 < ema15 ? 1 : 0) + (price <= vwap ? 1 : 0) + (chg3m <= -midMomMin ? 1 : 0);
+      const yesConf2 =
+        (ema5 > ema15 ? 1 : 0) + (price >= vwap ? 1 : 0) + (chg3m >= midMomMin ? 1 : 0) + (obiYesHit2 ? 1 : 0);
+      const noConf2 =
+        (ema5 < ema15 ? 1 : 0) + (price <= vwap ? 1 : 0) + (chg3m <= -midMomMin ? 1 : 0) + (obiNoHit2 ? 1 : 0);
       const yesMacroOk2 =
         ctx60m.bias === "yes"
           ? yesConf2 >= 1 && chg3m >= -maxAdverseMom2 && edgeYes >= minEdge
           : ctx60m.bias === "wait"
           ? yesConf2 >= 2 && chg3m >= -maxAdverseMom2 && edgeYes >= minEdge
-          : yesConf2 >= 3 && edgeYes >= minEdge + 2.5;
+          : yesConf2 >= 3 && chg3m >= midMomMin && edgeYes >= minEdge + 1.5;
       const noMacroOk2 =
         ctx60m.bias === "no"
           ? noConf2 >= 1 && chg3m <= maxAdverseMom2 && edgeNo >= minEdge
           : ctx60m.bias === "wait"
           ? noConf2 >= 2 && chg3m <= maxAdverseMom2 && edgeNo >= minEdge
-          : noConf2 >= 3 && edgeNo >= minEdge + 2.5;
+          : noConf2 >= 3 && chg3m <= -midMomMin && edgeNo >= minEdge + 1.5;
 
       const trendYes =
         (yesWin2 === null || yesWin2) &&
         yes_ask !== null &&
-        yes_ask >= 42 &&
+        yes_ask >= 34 &&
         yesMacroOk2 &&
         validYesBook2;
       const trendNo =
         (yesWin2 === null || !yesWin2) &&
         no_ask !== null &&
-        no_ask >= 42 &&
+        no_ask >= 34 &&
         noMacroOk2 &&
         validNoBook2;
 
-      if (revYes && edgeYes >= edgeNo) {
+      // Mean-reversion strictly demoted to confirmed sideways chop (never fade active 15m crypto breakouts)
+      const isChopRegime = regime === "RANGO LATERAL";
+      const revYes =
+        isChopRegime && (rsi <= rsiOs || bbPos <= 16) && edgeYes >= minEdge + 1.5 && validYesBook2;
+      const revNo =
+        isChopRegime && (rsi >= rsiOb || bbPos >= 84) && edgeNo >= minEdge + 1.5 && validNoBook2;
+
+      if (trendYes && edgeYes >= edgeNo) {
+        decision = "yes";
+        chosenProb = fairProbYes;
+        chosenAsk = yes_ask;
+        confluenceScore = Math.max(3, Math.min(6, yesConf2 + (ctx60m.bias === "yes" ? 2 : 1)));
+        reason = `AUTÓMATA PRO [FASE 2 · IMPULSO UP ${mLeft.toFixed(1)}m] -> YES | +EV +${edgeYes.toFixed(1)}¢ (${yesConf2}/4), 3m ${chg3m >= 0 ? "+" : ""}${chg3m.toFixed(2)}%`;
+      } else if (trendNo && edgeNo > edgeYes) {
+        decision = "no";
+        chosenProb = 1 - fairProbYes;
+        chosenAsk = no_ask;
+        confluenceScore = Math.max(3, Math.min(6, noConf2 + (ctx60m.bias === "no" ? 2 : 1)));
+        reason = `AUTÓMATA PRO [FASE 2 · IMPULSO DOWN ${mLeft.toFixed(1)}m] -> NO | +EV +${edgeNo.toFixed(1)}¢ (${noConf2}/4), 3m ${chg3m >= 0 ? "+" : ""}${chg3m.toFixed(2)}%`;
+      } else if (revYes && edgeYes >= edgeNo) {
         decision = "yes";
         chosenProb = fairProbYes;
         chosenAsk = yes_ask;
         confluenceScore = 4;
-        reason = `AUTÓMATA 15M [FASE 2 · REVERSIÓN UP ${mLeft.toFixed(1)}m] -> YES | +EV +${edgeYes.toFixed(1)}¢, RSI ${rsi.toFixed(1)}, BB ${bbPos.toFixed(0)}%`;
+        reason = `AUTÓMATA PRO [FASE 2 · REVERSIÓN RANGO UP ${mLeft.toFixed(1)}m] -> YES | +EV +${edgeYes.toFixed(1)}¢, RSI ${rsi.toFixed(1)}, BB ${bbPos.toFixed(0)}%`;
       } else if (revNo && edgeNo > edgeYes) {
         decision = "no";
         chosenProb = 1 - fairProbYes;
         chosenAsk = no_ask;
         confluenceScore = 4;
-        reason = `AUTÓMATA 15M [FASE 2 · REVERSIÓN DOWN ${mLeft.toFixed(1)}m] -> NO | +EV +${edgeNo.toFixed(1)}¢, RSI ${rsi.toFixed(1)}, BB ${bbPos.toFixed(0)}%`;
-      } else if (trendYes && edgeYes >= edgeNo) {
-        decision = "yes";
-        chosenProb = fairProbYes;
-        chosenAsk = yes_ask;
-        confluenceScore = Math.max(3, Math.min(5, yesConf2 + (ctx60m.bias === "yes" ? 2 : 1)));
-        reason = `AUTÓMATA 15M [FASE 2 · TENDENCIA UP ${mLeft.toFixed(1)}m] -> YES | +EV +${edgeYes.toFixed(1)}¢ (${yesConf2}/3), 3m ${chg3m >= 0 ? "+" : ""}${chg3m.toFixed(2)}%`;
-      } else if (trendNo && edgeNo > edgeYes) {
-        decision = "no";
-        chosenProb = 1 - fairProbYes;
-        chosenAsk = no_ask;
-        confluenceScore = Math.max(3, Math.min(5, noConf2 + (ctx60m.bias === "no" ? 2 : 1)));
-        reason = `AUTÓMATA 15M [FASE 2 · TENDENCIA DOWN ${mLeft.toFixed(1)}m] -> NO | +EV +${edgeNo.toFixed(1)}¢ (${noConf2}/3), 3m ${chg3m >= 0 ? "+" : ""}${chg3m.toFixed(2)}%`;
+        reason = `AUTÓMATA PRO [FASE 2 · REVERSIÓN RANGO DOWN ${mLeft.toFixed(1)}m] -> NO | +EV +${edgeNo.toFixed(1)}¢, RSI ${rsi.toFixed(1)}, BB ${bbPos.toFixed(0)}%`;
       } else {
-        reason = `Autómata 15m [Fase 2 · ${mLeft.toFixed(1)}m]: esperando +EV y confluencia (YES ${edgeYes >= 0 ? "+" : ""}${edgeYes.toFixed(1)}¢ / NO ${edgeNo >= 0 ? "+" : ""}${edgeNo.toFixed(1)}¢, ${regime}).`;
+        reason = `Autómata Pro [Fase 2 · ${mLeft.toFixed(1)}m]: esperando +EV y confluencia (YES ${edgeYes >= 0 ? "+" : ""}${edgeYes.toFixed(1)}¢ / NO ${edgeNo >= 0 ? "+" : ""}${edgeNo.toFixed(1)}¢, ${regime}).`;
       }
     }
   } else if (strategy === "endgame_safe") {
@@ -2378,13 +2395,13 @@ export async function analyzeMarket(params: {
     }
 
     // 1b. Asymmetric Risk/Reward Ceiling Guard:
-    //     Never pay >72c (e.g. 80c-84c -> TP 99c) on TP/SL strategies where SL (-20c + fees) exceeds realistic upside to 95c!
+    //     Never pay >76c on TP/SL strategies where SL exceeds realistic upside to 95c!
     if ((decision === "yes" || decision === "no") && chosenAsk !== null) {
       const cfgTp = Math.trunc(Number(cfg.tp_cents ?? 0));
       const cfgSl = Math.trunc(Number(cfg.sl_cents ?? 0));
-      if ((cfgTp > 0 || cfgSl > 0) && chosenAsk > 74) {
+      if ((cfgTp > 0 || cfgSl > 0) && chosenAsk > 76) {
         decision = "wait";
-        reason = `Protección R:R asimétrico: bloqueada compra cara @ ${chosenAsk}¢ (techo 74¢ fuera de Endgame para evitar arriesgar -${cfgSl || 20}¢ por poco margen).`;
+        reason = `Protección R:R asimétrico: bloqueada compra cara @ ${chosenAsk}¢ (techo 76¢ fuera de Endgame para evitar arriesgar -${cfgSl || 14}¢ por poco margen).`;
       } else if (cfgSl >= 14 && chosenAsk > 95 - Math.round(cfgSl * 0.9)) {
         const rrCap = 95 - Math.round(cfgSl * 0.9);
         decision = "wait";
@@ -2394,12 +2411,12 @@ export async function analyzeMarket(params: {
 
     // 2. Late-Round Strike Consolidation & Terminal Gamma Whip-Saw Guard:
     //    a) Never buy the losing side of the strike in the final 6 minutes.
-    //    b) On TP/SL strategies (sl_cents > 0), block fresh 36c-72c entries inside the final 3.3m-3.8m gamma zone
-    //       (fixes #841/#842 KXDOGE15M @ 3.04m where 20s spot noise swings binary delta +-22c into instant SL!).
+    //    b) On TP/SL strategies (sl_cents > 0), keep deep BTC/ETH operable down to 2.8m (seamless handoff to Pre-Endgame <=3.55m),
+    //       while keeping US Indices at 3.8m and thin altcoins/commodities at 4.5m.
     const sUpGamma = String(series_ticker || "").trim().toUpperCase();
-    const isMajorBenchmark =
-      sUpGamma === "KXBTC15M" || sUpGamma === "KXETH15M" || sUpGamma === "KXNDQ15M" || sUpGamma === "KXINX15M";
-    const minGammaSafeMinutes = isMajorBenchmark ? 3.8 : 4.5;
+    const isDeepCryptoBenchmark = sUpGamma === "KXBTC15M" || sUpGamma === "KXETH15M";
+    const isMajorIndexBenchmark = sUpGamma === "KXNDQ15M" || sUpGamma === "KXINX15M";
+    const minGammaSafeMinutes = isDeepCryptoBenchmark ? 2.8 : isMajorIndexBenchmark ? 3.8 : 4.5;
     if ((decision === "yes" || decision === "no") && Number(cfg.sl_cents ?? 0) > 0 && minutes_left < minGammaSafeMinutes) {
       decision = "wait";
       reason = `Protección anti-gamma final (quedan ${minutes_left.toFixed(1)}m < ${minGammaSafeMinutes.toFixed(1)}m): bloqueada entrada TP/SL tardía para evitar barridos bruscos pre-liquidación.`;
@@ -3253,11 +3270,13 @@ export function evaluateSingleSourceAndMacroGuard(
       reasonEs: `Filtro [Ref Spot]: bloqueada entrada underdog (${params.askCents}¢ < 52¢) con 1 sola fuente en ${params.shortLabel}.`,
     };
   }
-  if (params.macroBias === "wait" && params.askCents < 52 && !params.isReversion) {
+  const isMultiSourceCrypto = params.category === "crypto" && Number(params.sourcesCount || 0) >= 2;
+  const macroIndecisoMinAsk = isMultiSourceCrypto ? 42 : 52;
+  if (params.macroBias === "wait" && params.askCents < macroIndecisoMinAsk && !params.isReversion) {
     return {
       allowed: false,
       code: "macro_indeciso_underdog",
-      reasonEs: `Filtro Macro INDECISO: bloqueada compra underdog (${params.askCents}¢ < 52¢) sin tendencia 60m confirmada.`,
+      reasonEs: `Filtro Macro INDECISO: bloqueada compra underdog (${params.askCents}¢ < ${macroIndecisoMinAsk}¢) sin tendencia 60m confirmada.`,
     };
   }
   return { allowed: true, code: "ok", reasonEs: "" };
@@ -3329,7 +3348,7 @@ export function evaluateSpotVsBookBasisGuard(
  * clean 44¢–66¢ breakouts past the Strike cushion.
  */
 export const FASE1_MIN_MINUTES_LEFT = 9.0;
-export const FASE1_MAX_ENTRY_PRICE_CENTS = 66;
+export const FASE1_MAX_ENTRY_PRICE_CENTS = 72;
 
 export function evaluateFase1EntryPriceCap(params: {
   minutesLeft: number;

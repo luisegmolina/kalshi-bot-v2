@@ -35,7 +35,7 @@ export function planSmartMakerFirstEntry(params: {
     };
   }
   const spread = askCents - bidCents;
-  if (minutesLeft < 3.2 || bidCents < 1 || askCents < 18 || askCents > 82 || spread < 1 || spread > 6) {
+  if (minutesLeft < 2.6 || bidCents < 1 || askCents < 18 || askCents > 84 || spread < 1 || spread > 6) {
     return {
       shouldTryMakerFirst: false,
       makerPriceCents: askCents,
@@ -87,6 +87,7 @@ export function computeRoundTripNetEdgeCents(params: {
   spreadCents: number;
   tpCents?: number;
   exitIsMaker?: boolean;
+  exitAtSettlement?: boolean;
   minNetEdgeCents?: number;
 }): RoundTripNetEdgeEvaluation {
   const clampedProb = Math.max(0.01, Math.min(0.99, Number.isFinite(params.fairProbSide) ? params.fairProbSide : 0.5));
@@ -96,10 +97,13 @@ export function computeRoundTripNetEdgeCents(params: {
   const tp = Math.max(0, Math.trunc(params.tpCents ?? 16));
   const plannedExitCents = tp > 0 ? Math.min(99, ask + tp) : Math.min(99, Math.max(1, Math.round(fairCents)));
   const entryFeeCents = kalshiTakerFeeCents(ask);
-  const exitFeeCents = params.exitIsMaker
-    ? kalshiMakerFeeCents(plannedExitCents)
-    : kalshiTakerFeeCents(plannedExitCents);
-  const halfSpreadCents = Number((spread / 2).toFixed(2));
+  // Hold-to-Settlement on Kalshi incurs $0.00 exit fee and zero exit spread crossing
+  const exitFeeCents = params.exitAtSettlement
+    ? 0
+    : params.exitIsMaker
+      ? kalshiMakerFeeCents(plannedExitCents)
+      : kalshiTakerFeeCents(plannedExitCents);
+  const halfSpreadCents = params.exitAtSettlement ? 0 : Number((spread / 2).toFixed(2));
   const roundTripCostCents = Number((entryFeeCents + exitFeeCents + halfSpreadCents).toFixed(2));
   const netEdgeCents = Number((fairCents - ask - roundTripCostCents).toFixed(2));
   const minReq = params.minNetEdgeCents ?? 5.5;
@@ -518,8 +522,8 @@ export function evaluateMidRoundGammaStrikeGate(params: {
   minStrikeAtr?: number;
 }): MidRoundGammaStrikeGateEval {
   const strat = String(params.strategyMode || "").trim();
-  const minMinutes = Math.max(2.0, Math.min(12.0, Number(params.minMidRoundMinutes ?? 4.0)));
-  const minAtrDist = Math.max(0.05, Math.min(2.5, Number(params.minStrikeAtr ?? 0.25)));
+  const minMinutes = Math.max(2.0, Math.min(12.0, Number(params.minMidRoundMinutes ?? 2.8)));
+  const minAtrDist = Math.max(0.05, Math.min(2.5, Number(params.minStrikeAtr ?? 0.15)));
 
   let strikeDistAtr: number | null = null;
   if (
@@ -697,22 +701,24 @@ export function computeSmartMakerEdgeCreditCents(params: {
     params.isEndgame ||
     params.askCents === null ||
     params.bidCents === null ||
-    params.minutesLeft < 3.2
+    params.minutesLeft < 2.6
   ) {
     return 0;
   }
   const ask = Math.trunc(params.askCents);
   const bid = Math.trunc(params.bidCents);
   const spread = ask - bid;
-  if (spread < 2 || spread > 4 || ask < 18 || ask > 82 || bid < 1) {
+  if (spread < 1 || spread > 5 || ask < 18 || ask > 84 || bid < 1) {
     return 0;
   }
-  const makerPx = Math.min(ask - 1, bid + 1);
+  // Matches planSmartMakerFirstEntry: posts at best_bid on 1¢ spread (85% of BTC/ETH books) or bid+1¢ on 2–5¢ spreads
+  const makerPx = spread >= 2 ? Math.min(ask - 1, bid + 1) : bid;
   const priceImp = Math.max(1, ask - makerPx);
   const pAsk = ask / 100;
   const pMaker = makerPx / 100;
   const feeDiff = Math.max(0, 7 * pAsk * (1 - pAsk) - 1.75 * pMaker * (1 - pMaker));
-  return Math.min(1.8, Number((0.42 * (priceImp + feeDiff)).toFixed(1)));
+  const cap = spread === 1 ? 1.4 : 1.8;
+  return Math.min(cap, Number((0.42 * (priceImp + feeDiff)).toFixed(1)));
 }
 
 export interface EndgameQualitySizingPlan {
@@ -898,7 +904,7 @@ export function evaluatePreEndgameDiscountHarvest(params: {
     return empty;
   }
   const mLeft = Number(params.minutesLeft || 0);
-  if (mLeft < 1.93 || mLeft > 2.65) {
+  if (mLeft < 1.93 || mLeft > 3.55) {
     return empty;
   }
   const scale = Math.max(0.05, Number(params.atrScale || 1.0));
@@ -907,7 +913,8 @@ export function evaluatePreEndgameDiscountHarvest(params: {
   const atrUsd = (effAtrPct / 100) * params.price;
   const distUsd = Math.abs(params.price - params.targetPrice);
   const cushionAtr = atrUsd > 0 ? Number((distUsd / atrUsd).toFixed(2)) : 0;
-  const reqCushionAtr = params.isBasisProneFeed ? 3.5 : 3.2;
+  // Require stronger cushion further out (2.6x ATR above 2.75m, 2.2x ATR inside 1.93m..2.75m; 3.5x on basis-prone feeds)
+  const reqCushionAtr = params.isBasisProneFeed ? 3.5 : mLeft > 2.75 ? 2.6 : 2.2;
   if (cushionAtr < reqCushionAtr) {
     return empty;
   }
@@ -929,7 +936,7 @@ export function evaluatePreEndgameDiscountHarvest(params: {
   const winAsk = winSide === "yes" ? params.yesAsk : params.noAsk;
   const winSpread = winSide === "yes" ? params.spreadYes : params.spreadNo;
   const effMaxSp = Math.min(4, Math.max(2, Math.trunc(Number(params.maxSpread ?? 4))));
-  if (winAsk === null || winAsk < 80 || winAsk > 88) {
+  if (winAsk === null || winAsk < 76 || winAsk > 92) {
     return empty;
   }
   if (winSpread > effMaxSp && winSpread > 0) {
@@ -939,13 +946,13 @@ export function evaluatePreEndgameDiscountHarvest(params: {
   const pAsk = winAsk / 100;
   const takerFeeCents = Number((7 * pAsk * (1 - pAsk)).toFixed(2));
   const netYieldCents = Number((100 - winAsk - takerFeeCents).toFixed(2));
-  if (netYieldCents < 10.5) {
+  if (netYieldCents < 6.5) {
     return empty;
   }
 
   const rawSideProb = winSide === "yes" ? params.fairProbYes : 1 - params.fairProbYes;
   const breakevenProb = (winAsk + takerFeeCents) / 100;
-  const minModelEv = params.isBasisProneFeed ? 0.03 : 0.015;
+  const minModelEv = params.isBasisProneFeed ? 0.03 : 0.012;
   if (!Number.isFinite(rawSideProb) || rawSideProb < breakevenProb + minModelEv) {
     return empty;
   }
@@ -959,7 +966,7 @@ export function evaluatePreEndgameDiscountHarvest(params: {
     netYieldCents,
     cushionAtr,
     isPreEndgameDiscount: true,
-    reason: `PRE-ENDGAME GANGA 2:30 [${secsLeft}s] -> ${winSide.toUpperCase()} @ ${winAsk}¢ -> Cobro 100¢ (+${netYieldCents.toFixed(1)}¢ netos · $0 fee salida) | Ruptura +${cushionAtr.toFixed(1)}x ATR`,
+    reason: `PRE-ENDGAME CONVERGENCIA [${secsLeft}s] -> ${winSide.toUpperCase()} @ ${winAsk}¢ -> Cobro 100¢ (+${netYieldCents.toFixed(1)}¢ netos · $0 fee salida) | Colchón +${cushionAtr.toFixed(1)}x ATR`,
   };
 }
 

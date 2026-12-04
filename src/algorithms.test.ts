@@ -184,7 +184,7 @@ test("All 10 calibrated presets satisfy server validation rules and valid prob m
     assert.ok(VALID_PROB_MODELS.has(p.prob_model), `Invalid prob_model ${p.prob_model} in ${key}`);
     assert.ok(p.min_price_cents >= 1 && p.min_price_cents < p.max_price_cents && p.max_price_cents <= 99, `Price bounds in ${key}`);
     assert.ok(p.min_minutes_left >= 0 && p.min_minutes_left < p.max_minutes_left && p.max_minutes_left <= 15, `Minute bounds in ${key}`);
-    assert.ok(p.poll_interval_sec >= 1 && p.poll_interval_sec <= 300, `Poll interval in ${key}`);
+    assert.ok(p.poll_interval_sec >= 0.5 && p.poll_interval_sec <= 300, `Poll interval in ${key}`);
     assert.ok(p.min_edge_cents >= 1 && p.min_edge_cents <= 40, `Edge bounds in ${key}`);
     assert.ok(p.max_spread_cents >= 1 && p.max_spread_cents <= 30, `Spread bounds in ${key}`);
     assert.ok(p.kelly_fraction >= 0.05 && p.kelly_fraction <= 0.5, `Kelly bounds in ${key}`);

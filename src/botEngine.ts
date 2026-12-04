@@ -8204,9 +8204,9 @@ export class TradingBot {
     const aiPred = execAnalysis.ai_prediction;
     const isEndgameEntry = Boolean(execAnalysis?.is_endgame_harvest) || stratCur === "endgame_safe";
     const isPreEndgameEntry = Boolean(execAnalysis?.is_pre_endgame_discount);
-    const endgameMinAskGuard = isPreEndgameEntry ? 80 : 89;
-    const endgameMaxAskGuard = isPreEndgameEntry ? 88 : 94;
-    const endgameMinEdgeGuard = isPreEndgameEntry ? 10.5 : 5.3;
+    const endgameMinAskGuard = isPreEndgameEntry ? 76 : 89;
+    const endgameMaxAskGuard = isPreEndgameEntry ? 92 : 94;
+    const endgameMinEdgeGuard = isPreEndgameEntry ? 6.5 : 5.3;
     const endgameMult = Math.max(0.5, Math.min(4.0, Number(cfg.endgame_size_mult ?? 1.5)));
     const aiMult = isEndgameEntry
       ? endgameMult
@@ -8686,14 +8686,17 @@ export class TradingBot {
                 } else {
                   const liveSpreadAfterMaker =
                     liveA !== null && liveB !== null ? Math.max(0, liveA - liveB) : 2;
+                  const plannedTpForRt = Math.max(0, Math.trunc(Number(mktCfg.tp_cents ?? cfg.tp_cents ?? 0)));
                   const rtEdgeEval = !isEndgameEntry
                     ? computeRoundTripNetEdgeCents({
                         fairProbSide: fairSideProb,
                         entryAskCents: postGuard.execAsk,
                         spreadCents: liveSpreadAfterMaker,
-                        tpCents: Math.max(0, Math.trunc(Number(mktCfg.tp_cents ?? cfg.tp_cents ?? 16))),
-                        exitIsMaker: false,
-                        minNetEdgeCents: 5.5,
+                        tpCents: plannedTpForRt,
+                        // Hold-to-Settlement (tp=0) has $0 exit fee; resting TP Limit orders execute as Maker (1.75% fee)
+                        exitAtSettlement: plannedTpForRt === 0,
+                        exitIsMaker: plannedTpForRt > 0,
+                        minNetEdgeCents: 2.0,
                       })
                     : null;
                   if (rtEdgeEval && !rtEdgeEval.allowsTakerConversion) {
@@ -8706,7 +8709,7 @@ export class TradingBot {
                       this.recordSmartMakerUnfilledCooldown(execTicker);
                       logEvent(
                         "INFO",
-                        `Smart Maker 2.5s expiró en ${execTicker}: conversión Taker IOC omitida por Edge Neto ida/vuelta insuficiente (+${rtEdgeEval.netEdgeCents.toFixed(2)}¢ < +5.50¢ tras costos ${rtEdgeEval.roundTripCostCents.toFixed(2)}¢).`,
+                        `Smart Maker 2.5s expiró en ${execTicker}: conversión Taker IOC omitida por Edge Neto ida/vuelta insuficiente (+${rtEdgeEval.netEdgeCents.toFixed(2)}¢ < +2.00¢ tras costos ${rtEdgeEval.roundTripCostCents.toFixed(2)}¢).`,
                         this.userId
                       );
                       return 0;

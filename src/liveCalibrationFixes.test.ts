@@ -88,36 +88,36 @@ test("Scale-Out 50% disables on small positions (<10 contracts) and activates on
   assert.equal(shouldUseScaleOut50({ enabled: true, tpCents: 18, contracts: 12, entryCents: 84 }), false);
 });
 
-test("Fase 1 (>9.0m left) entry price cap blocks expensive 67c-75c entries while preserving Fase 2 and Endgame", () => {
+test("Fase 1 (>9.0m left) entry price cap blocks expensive >72c entries while preserving Fase 2 and Endgame", () => {
   assert.equal(FASE1_MIN_MINUTES_LEFT, 9.0);
-  assert.equal(FASE1_MAX_ENTRY_PRICE_CENTS, 66);
+  assert.equal(FASE1_MAX_ENTRY_PRICE_CENTS, 72);
 
-  // Reproduces live #2017: 67c entry at 12.0m left is blocked
+  // Overpriced 73c+ entry in Fase 1 (>9.0m left) is blocked
   const blockedEarly = evaluateFase1EntryPriceCap({
     minutesLeft: 12.0,
-    askCents: 67,
-    maxPriceCents: 72,
+    askCents: 73,
+    maxPriceCents: 76,
     isEndgame: false,
     strategy: "ai_quant_hybrid",
   });
   assert.equal(blockedEarly.blocked, true);
-  assert.equal(blockedEarly.effectiveMaxCents, 66);
+  assert.equal(blockedEarly.effectiveMaxCents, 72);
 
-  // 66c in Fase 1 is allowed (removes 62c vs 0.25x ATR dead-zone pinch)
+  // 72c in Fase 1 is allowed (captures strong early breakout while blocking >72c overpaying)
   const okEarly = evaluateFase1EntryPriceCap({
     minutesLeft: 11.5,
-    askCents: 66,
-    maxPriceCents: 70,
+    askCents: 72,
+    maxPriceCents: 76,
     isEndgame: false,
     strategy: "smart_15m_automaton",
   });
   assert.equal(okEarly.blocked, false);
 
-  // Fase 2 (<=9.0m left) allows up to configured max_price_cents (e.g. 68c <= 70c)
+  // Fase 2 (<=9.0m left) allows up to configured max_price_cents (e.g. 74c <= 76c)
   const okMid = evaluateFase1EntryPriceCap({
     minutesLeft: 8.5,
-    askCents: 68,
-    maxPriceCents: 70,
+    askCents: 74,
+    maxPriceCents: 76,
     isEndgame: false,
     strategy: "ai_quant_hybrid",
   });
@@ -135,13 +135,17 @@ test("Fase 1 (>9.0m left) entry price cap blocks expensive 67c-75c entries while
     false
   );
 
-  // Core active presets enforce symmetric TP18/SL18, Strike Shield ON, and Smart Maker ON
+  // Core active presets enforce Hard SL18 and Smart Maker ON
+  assert.equal(PRESETS_CFG.ai_hibrido.tp_cents, 18);
+  assert.equal(PRESETS_CFG.ai_hibrido.sl_cents, 18);
+  assert.equal(PRESETS_CFG.ai_hibrido.max_price_cents, 70);
+  assert.equal(PRESETS_CFG.ai_hibrido.strike_shield_enabled, 1, "ai_hibrido strike_shield_enabled should be 1");
+  assert.equal(PRESETS_CFG.automata_15m.tp_cents, 0, "automata_15m uses Hold-to-$1.00 Settlement ($0 exit fee)");
+  assert.equal(PRESETS_CFG.automata_15m.sl_cents, 18, "automata_15m enforces Hard SL 18c");
+  assert.equal(PRESETS_CFG.automata_15m.max_price_cents, 76);
+  assert.equal(PRESETS_CFG.automata_15m.strike_shield_enabled, 0, "automata_15m keeps Hard SL -18c inviolable (strike_shield=0)");
   for (const key of ["ai_hibrido", "automata_15m"] as const) {
     const p = PRESETS_CFG[key];
-    assert.equal(p.tp_cents, 18, `${key} tp_cents should be 18`);
-    assert.equal(p.sl_cents, 18, `${key} sl_cents should be 18`);
-    assert.equal(p.max_price_cents, 70, `${key} max_price_cents should be 70`);
-    assert.equal(p.strike_shield_enabled, 1, `${key} strike_shield_enabled should be 1`);
     assert.equal(p.smart_maker_first_enabled, 1, `${key} smart_maker_first_enabled should be 1`);
   }
 });

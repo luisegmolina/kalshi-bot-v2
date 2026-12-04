@@ -269,9 +269,9 @@ test("Execution Opt #4: executeCandidateEntry places TP Maker immediately before
   }
 });
 
-test("Profit Guard #5: Fee-aware Break-Even floor prevents net-negative BE exits (#1632/#1613/#1756), tightens SL cap to SL+4c, and defaults Pre-Endgame 2:30 OFF", async () => {
-  // 1) Pre-Endgame 2:30 unhedged tail risk is OFF by default (#1667 -$98.13)
-  assert.equal(DEFAULT_CONFIG.pre_endgame_discount_enabled, 0);
+test("Profit Guard #5: Fee-aware Break-Even floor prevents net-negative BE exits (#1632/#1613/#1756), tightens SL cap to SL+4c, and enables calibrated Pre-Endgame 2:30", async () => {
+  // 1) Pre-Endgame convergence harvester is ON by default with strict ATR cushion (2.2x-2.6x)
+  assert.equal(DEFAULT_CONFIG.pre_endgame_discount_enabled, 1);
 
   // 2) Fee-aware Break-Even floor covers round-trip fees + 1c slip buffer (strictly net-positive)
   assert.equal(calcFeeAwareBeFloorCents(42, false), 47, "42c Taker requires +5c (47c) to clear round-trip taker fees + slip");
@@ -336,7 +336,7 @@ test("Profit Guard #5: Fee-aware Break-Even floor prevents net-negative BE exits
   }
 });
 
-test("Auto Admin Winner Config #6: 1-click Auto Admin enforces BTC/ETH-only, 2 max pos, 2.5% Kelly, manual SL target_break, Pre-Endgame OFF, and passes validation", async () => {
+test("Auto Admin Winner Config #6: 1-click Auto Admin enforces BTC/ETH-only, 2 max pos, 2.5% Kelly, Hold-to-Settlement TP=0 / SL=18, Pre-Endgame ON, and passes validation", async () => {
   const { ADMIN_AUTO_WINNER_CONFIG_PATCH, ADMIN_AUTO_WINNER_SERIES } = await import("./presets.js");
   const { validateBotConfigInput } = await import("./configValidation.js");
   const fs = await import("fs");
@@ -346,18 +346,18 @@ test("Auto Admin Winner Config #6: 1-click Auto Admin enforces BTC/ETH-only, 2 m
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.strategy_mode, "smart_15m_automaton");
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.prob_model, "ensemble");
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.ml_model_enabled, 1);
-  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.tp_cents, 16);
-  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.sl_cents, 14);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.tp_cents, 0);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.sl_cents, 18);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.min_edge_cents, 6);
-  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.min_price_cents, 38);
-  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.max_price_cents, 68);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.min_price_cents, 36);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.max_price_cents, 76);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.poll_interval_sec, 0.5);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.maker_timeout_sec, 2.5);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.max_total_open_positions, 2);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.order_size_pct, 2.5);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.kelly_fraction, 0.25);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.manual_pos_sl_mode, "target_break");
-  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.pre_endgame_discount_enabled, 0);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.pre_endgame_discount_enabled, 1);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.smart_maker_first_enabled, 1);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.scale_out_50_enabled, 1);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.elastic_tp_enabled, 0);

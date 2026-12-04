@@ -6,6 +6,10 @@ import {
   bollingerCalc,
   computeKellyContracts,
   ema,
+  evaluateEndgameBlockHarvest,
+  FASE1_MAX_ENTRY_PRICE_CENTS,
+  isBasisProneCategory,
+  isEndgameEliteSeries,
   kalshiMakerFeeCents,
   kalshiTakerFeeCents,
   normalCdf,
@@ -16,6 +20,10 @@ import {
   type Candle,
 } from "./marketAnalyzer.js";
 import { computeAllProbModels } from "./probModels.js";
+import {
+  computeSmartMakerEdgeCreditCents,
+  evaluatePreEndgameDiscountHarvest,
+} from "./quantBoosters.js";
 import { PRESETS_CFG, calcExitProtectionLevels } from "./presets.js";
 import { extractAdaptivePresetPatch, getActiveProfileRiskMult } from "./autoProfileSelector.js";
 import {
@@ -325,13 +333,30 @@ function evaluateSignalSync(
   const spreadYes = Math.max(0, yesAsk - yesBid);
   const spreadNo = Math.max(0, noAsk - noBid);
   const useMakerEdge = Boolean(Number(cfg.maker_entry ?? 0));
+  const smartMakerOn = Number(cfg.smart_maker_first_enabled ?? 1) !== 0;
   const effYesPx = useMakerEdge && spreadYes >= 2 ? Math.min(yesAsk - 1, yesBid + 1) : yesAsk;
   const effNoPx = useMakerEdge && spreadNo >= 2 ? Math.min(noAsk - 1, noBid + 1) : noAsk;
+  const smCredYes = computeSmartMakerEdgeCreditCents({
+    enabled: smartMakerOn,
+    legacyMakerEntry: useMakerEdge,
+    isEndgame: cfg.strategy_mode === "endgame_safe",
+    askCents: yesAsk,
+    bidCents: yesBid,
+    minutesLeft,
+  });
+  const smCredNo = computeSmartMakerEdgeCreditCents({
+    enabled: smartMakerOn,
+    legacyMakerEntry: useMakerEdge,
+    isEndgame: cfg.strategy_mode === "endgame_safe",
+    askCents: noAsk,
+    bidCents: noBid,
+    minutesLeft,
+  });
   const edgeYes = Number(
-    (fairYesC - effYesPx - (useMakerEdge && spreadYes >= 2 ? kalshiMakerFeeCents(effYesPx) : kalshiTakerFeeCents(effYesPx))).toFixed(1)
+    (fairYesC - effYesPx - (useMakerEdge && spreadYes >= 2 ? kalshiMakerFeeCents(effYesPx) : kalshiTakerFeeCents(effYesPx)) + smCredYes).toFixed(1)
   );
   const edgeNo = Number(
-    (fairNoC - effNoPx - (useMakerEdge && spreadNo >= 2 ? kalshiMakerFeeCents(effNoPx) : kalshiTakerFeeCents(effNoPx))).toFixed(1)
+    (fairNoC - effNoPx - (useMakerEdge && spreadNo >= 2 ? kalshiMakerFeeCents(effNoPx) : kalshiTakerFeeCents(effNoPx)) + smCredNo).toFixed(1)
   );
 
   const seriesInfo = getKalshi15mSeriesInfo(cfg.series_ticker || "KXBTC15M");
@@ -389,34 +414,45 @@ function evaluateSignalSync(
       }
     }
   } else if (strategy === "smart_15m_automaton") {
-    if (atrPct >= minAtr && minutesLeft <= 11.5) {
-      if (minutesLeft <= 2.5) {
-        const preBias = ctx60m.bias;
-        if (preBias === "yes" || preBias === "no") {
-          const sEdge = preBias === "yes" ? edgeYes : edgeNo;
-          const sAsk = preBias === "yes" ? yesAsk : noAsk;
-          const sSp = preBias === "yes" ? spreadYes : spreadNo;
-          const exhausted = (preBias === "yes" && rsi >= 78) || (preBias === "no" && rsi <= 22);
-          if (!exhausted && sSp <= maxSpread && sEdge >= minEdge) {
-            decision = preBias;
-            chosenProb = preBias === "yes" ? fairProbYes : 1 - fairProbYes;
-            chosenAsk = sAsk;
-          }
-        }
-      } else {
-        const revYes = (rsi <= rsiOs || bbPos <= 18) && edgeYes >= minEdge && spreadYes <= maxSpread;
-        const revNo = (rsi >= rsiOb || bbPos >= 82) && edgeNo >= minEdge && spreadNo <= maxSpread;
-        const trendYes = ema5 > ema15 && price > vwap && chg3m >= 0.05 && ctx60m.bias !== "no" && edgeYes >= minEdge && spreadYes <= maxSpread;
-        const trendNo = ema5 < ema15 && price < vwap && chg3m <= -0.05 && ctx60m.bias !== "yes" && edgeNo >= minEdge && spreadNo <= maxSpread;
-        if (revYes && edgeYes >= edgeNo) {
-          decision = "yes"; chosenProb = fairProbYes; chosenAsk = yesAsk;
-        } else if (revNo && edgeNo > edgeYes) {
-          decision = "no"; chosenProb = 1 - fairProbYes; chosenAsk = noAsk;
-        } else if (trendYes && edgeYes >= edgeNo) {
-          decision = "yes"; chosenProb = fairProbYes; chosenAsk = yesAsk;
-        } else if (trendNo && edgeNo > edgeYes) {
-          decision = "no"; chosenProb = 1 - fairProbYes; chosenAsk = noAsk;
-        }
+    const minMidM = Math.max(2.6, Number(cfg.midround_min_minutes ?? 2.8));
+    const minStrikeAtrCfg = Number(cfg.midround_min_strike_atr ?? 0.15);
+    const effMinAtrDist = minutesLeft <= 8.5 ? minStrikeAtrCfg : Math.min(minStrikeAtrCfg, 0.10);
+    const distAtrNow = atrPct > 0 && targetPrice > 0 ? Math.abs(((price - targetPrice) / targetPrice) * 100) / atrPct : 99;
+    const yesWinNow = price > targetPrice;
+    const momMin = 0.012 * Math.max(0.25, atrScale);
+    const maxAdvMom = 0.02 * Math.max(0.25, atrScale);
+
+    if (atrPct >= minAtr && minutesLeft <= 13.85 && minutesLeft >= minMidM && distAtrNow >= effMinAtrDist) {
+      const yesConf = (ema5 > ema15 ? 1 : 0) + (price >= vwap ? 1 : 0) + (chg3m >= momMin ? 1 : 0);
+      const noConf = (ema5 < ema15 ? 1 : 0) + (price <= vwap ? 1 : 0) + (chg3m <= -momMin ? 1 : 0);
+      const yesMacroOk =
+        ctx60m.bias === "yes"
+          ? yesConf >= 1 && chg3m >= -maxAdvMom && edgeYes >= minEdge
+          : ctx60m.bias === "wait"
+          ? yesConf >= 2 && chg3m >= -maxAdvMom && edgeYes >= minEdge
+          : yesConf >= 3 && chg3m >= momMin && edgeYes >= minEdge + 1.5;
+      const noMacroOk =
+        ctx60m.bias === "no"
+          ? noConf >= 1 && chg3m <= maxAdvMom && edgeNo >= minEdge
+          : ctx60m.bias === "wait"
+          ? noConf >= 2 && chg3m <= maxAdvMom && edgeNo >= minEdge
+          : noConf >= 3 && chg3m <= -momMin && edgeNo >= minEdge + 1.5;
+
+      const phaseMaxAsk = minutesLeft > 9.5 ? FASE1_MAX_ENTRY_PRICE_CENTS : 76;
+      const trendYes = yesWinNow && yesAsk >= 34 && yesAsk <= phaseMaxAsk && yesMacroOk && spreadYes <= maxSpread;
+      const trendNo = !yesWinNow && noAsk >= 34 && noAsk <= phaseMaxAsk && noMacroOk && spreadNo <= maxSpread;
+      const isChop = regime === "RANGO LATERAL" && minutesLeft <= 9.5;
+      const revYes = isChop && (rsi <= rsiOs || bbPos <= 16) && edgeYes >= minEdge + 1.5 && spreadYes <= maxSpread;
+      const revNo = isChop && (rsi >= rsiOb || bbPos >= 84) && edgeNo >= minEdge + 1.5 && spreadNo <= maxSpread;
+
+      if (trendYes && edgeYes >= edgeNo) {
+        decision = "yes"; chosenProb = fairProbYes; chosenAsk = yesAsk;
+      } else if (trendNo && edgeNo > edgeYes) {
+        decision = "no"; chosenProb = 1 - fairProbYes; chosenAsk = noAsk;
+      } else if (revYes && edgeYes >= edgeNo) {
+        decision = "yes"; chosenProb = fairProbYes; chosenAsk = yesAsk;
+      } else if (revNo && edgeNo > edgeYes) {
+        decision = "no"; chosenProb = 1 - fairProbYes; chosenAsk = noAsk;
       }
     }
   } else if (strategy === "chop_reversion") {
@@ -496,7 +532,68 @@ function evaluateSignalSync(
     }
   }
 
-  if ((decision === "yes" || decision === "no") && strategy !== "endgame_safe") {
+  let isAutoEndgame = false;
+  if (decision === "wait" && strategy !== "endgame_safe" && Number(cfg.auto_endgame_harvest ?? 1) !== 0) {
+    const prevBarClose = candles60.length >= 2 ? candles60[candles60.length - 2].close : null;
+    const isBasisProne = isBasisProneCategory(seriesInfo.category);
+    const eg = evaluateEndgameBlockHarvest({
+      seriesTicker: seriesInfo.ticker,
+      price,
+      targetPrice,
+      yesIsAbove: true,
+      minutesLeft,
+      atrPct,
+      atrScale,
+      chg3mPct: chg3m,
+      yesAsk,
+      noAsk,
+      spreadYes,
+      spreadNo,
+      maxSpread,
+      fairProbYes,
+      isBasisProneFeed: isBasisProne,
+      hasDelayedBars: false,
+      spotSourcesCount: 2,
+      strictGoldenRules: true,
+      prevCandleClose: prevBarClose,
+      minMinutesLeft: 0.65,
+      maxMinutesLeft: 1.92,
+      minPriceCents: 89,
+      maxPriceCents: 94,
+    });
+    const preEg =
+      !eg.side && Number(cfg.pre_endgame_discount_enabled ?? 0) !== 0
+        ? evaluatePreEndgameDiscountHarvest({
+            enabled: true,
+            isEliteSeries: isEndgameEliteSeries(seriesInfo.ticker),
+            isBasisProneFeed: isBasisProne,
+            hasDelayedBars: false,
+            price,
+            targetPrice,
+            yesIsAbove: true,
+            minutesLeft,
+            atrPct,
+            atrScale,
+            chg3mPct: chg3m,
+            prevCandleClose: prevBarClose,
+            yesAsk,
+            noAsk,
+            spreadYes,
+            spreadNo,
+            maxSpread,
+            fairProbYes,
+          })
+        : null;
+    const chosenEg = eg.side && eg.ask !== null ? eg : preEg && preEg.side && preEg.ask !== null ? preEg : null;
+    if (chosenEg && chosenEg.side && chosenEg.ask !== null) {
+      decision = chosenEg.side;
+      chosenProb = chosenEg.prob;
+      chosenAsk = chosenEg.ask;
+      isAutoEndgame = true;
+    }
+  }
+
+  if ((decision === "yes" || decision === "no") && strategy !== "endgame_safe" && !isAutoEndgame) {
     if (strategy !== "chop_reversion" && strategy !== "auto_reversion") {
       if (decision === "yes" && ((bbPos >= 93 && rsi >= 64) || rsi >= 76)) {
         decision = "wait";
@@ -511,10 +608,10 @@ function evaluateSignalSync(
       }
     }
   }
-  if ((decision === "yes" || decision === "no") && maxAtr > 0 && atrPct > maxAtr) {
+  if ((decision === "yes" || decision === "no") && !isAutoEndgame && maxAtr > 0 && atrPct > maxAtr) {
     decision = "wait";
   }
-  if ((decision === "yes" || decision === "no") && chosenAsk !== null) {
+  if ((decision === "yes" || decision === "no") && chosenAsk !== null && !isAutoEndgame) {
     const selEdge = decision === "yes" ? edgeYes : edgeNo;
     const selSp = decision === "yes" ? spreadYes : spreadNo;
     const cMinP = Math.trunc(Number(cfg.min_price_cents ?? 1));
@@ -561,8 +658,9 @@ function evaluateSignalSync(
       : baseCt;
   }
 
-  const [tpEff, slEff] =
-    strategy === "smart_15m_automaton"
+  const [tpEff, slEff] = isAutoEndgame
+    ? [0, 0]
+    : strategy === "smart_15m_automaton"
       ? phaseTpSl(cfg, minutesLeft)
       : [Math.trunc(Number(cfg.tp_cents ?? 0)), Math.trunc(Number(cfg.sl_cents ?? 0))];
 
@@ -710,13 +808,14 @@ export function simulatePreset(
     } | null = null;
 
     const evalSteps: Array<[number, number, boolean]> = [];
+    const probeEndgame = strat === "endgame_safe" || Number(simCfg.auto_endgame_harvest ?? 1) !== 0;
     idxs.forEach((idx, kPos) => {
       const c = candles[idx];
       const mLeft = Math.max(0, (blockEndTs - (c.ts + 60)) / 60);
-      if (strat === "endgame_safe" && kPos === idxs.length - 2) {
+      if (probeEndgame && kPos === idxs.length - 2) {
         evalSteps.push([idx, 1.25, true]);
       }
-      if (strat === "endgame_safe" && kPos === idxs.length - 1) {
+      if (probeEndgame && kPos === idxs.length - 1) {
         evalSteps.push([idx, 0.75, true]);
       }
       evalSteps.push([idx, mLeft, false]);

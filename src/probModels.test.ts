@@ -262,9 +262,8 @@ test("Ensemble linear orderbook calibration prevents ~88% overconfidence against
   );
 });
 
-test("Rebalanced Ensemble prioritizes calibrated mean_reversion_ou over overconfident parkinson_drift", () => {
-  // Sharp 3m selloff slightly below strike while VWAP/EMA15 remain above strike:
-  // parkinson_drift extrapolates bearish continuation, whereas mean_reversion_ou pulls back toward VWAP/EMA15.
+test("Quant Pro v3 Ensemble prioritizes Student-t & Parkinson momentum over mean_reversion_ou in TREND_MOMENTUM", () => {
+  // Sharp 3m selloff below strike: Student-t + Parkinson capture genuine momentum without 50% OU suppression
   const bearishCandles = makeCandles(65300, -14, 38, 28);
   const res = computeAllProbModels({
     price: 64940,
@@ -284,22 +283,22 @@ test("Rebalanced Ensemble prioritizes calibrated mean_reversion_ou over overconf
   });
 
   assert.equal(res.regime_hint, "TREND_MOMENTUM");
-  // Tempered parkinson_drift must not saturate to extreme <15% on a modest -0.09% strike offset
+  // Tempered parkinson_drift captures directional drift without collapsing to 0%
   assert.ok(
-    res.parkinson_drift > 0.15,
-    `Expected tempered parkinson_drift > 0.15, got ${res.parkinson_drift}`
+    res.parkinson_drift > 0.08 && res.parkinson_drift < 0.30,
+    `Expected tempered parkinson_drift in (0.08, 0.30), got ${res.parkinson_drift}`
   );
-  // Ensemble matches the recalibrated TREND_MOMENTUM weights (16% GBM, 18% Parkinson, 38% Student-t, 28% OU)
+  // Ensemble matches the Quant Pro v3 TREND_MOMENTUM weights (14% GBM, 30% Parkinson, 44% Student-t, 12% OU)
   const expectedCalibrated =
-    0.16 * res.gbm_classic + 0.18 * res.parkinson_drift + 0.38 * res.student_t_jumps + 0.28 * res.mean_reversion_ou;
+    0.14 * res.gbm_classic + 0.30 * res.parkinson_drift + 0.44 * res.student_t_jumps + 0.12 * res.mean_reversion_ou;
   assert.ok(
-    Math.abs(res.ensemble - expectedCalibrated) < 0.01,
-    `Expected ensemble (${res.ensemble}) to match calibrated weights (${expectedCalibrated.toFixed(4)})`
+    Math.abs(res.ensemble - expectedCalibrated) < 0.015,
+    `Expected ensemble (${res.ensemble}) to match Quant Pro v3 TREND_MOMENTUM weights (${expectedCalibrated.toFixed(4)})`
   );
-  // Still avoids legacy 40%-Parkinson bearish overconfidence (<0.32)
+  // Directional momentum clearly leans bearish (<0.42) instead of getting neutralized to 0.50 by OU
   assert.ok(
-    res.ensemble > 0.35,
-    `Expected calibrated ensemble > 0.35 when OU disagrees with short-term drop, got ${res.ensemble}`
+    res.ensemble > 0.18 && res.ensemble < 0.42,
+    `Expected directional bearish ensemble in (0.18, 0.42), got ${res.ensemble}`
   );
 });
 

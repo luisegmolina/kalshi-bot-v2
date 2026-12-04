@@ -401,8 +401,8 @@ describe("Weekend Overreaction Mean-Reversion (Reversión Fin de Semana)", () =>
 
     // 4. Mid-Round recalibrated defaults & KXGOLD15M tightening
     assert.equal(DEFAULT_CONFIG.ai_min_confidence, 68);
-    assert.equal(DEFAULT_CONFIG.midround_min_minutes, 4.0);
-    assert.equal(DEFAULT_CONFIG.midround_min_strike_atr, 0.25);
+    assert.equal(DEFAULT_CONFIG.midround_min_minutes, 2.8);
+    assert.equal(DEFAULT_CONFIG.midround_min_strike_atr, 0.15);
     assert.equal(MARKET_SPECIALIZED_PROFILES.KXGOLD15M.min_edge_cents, 10);
     assert.equal(MARKET_SPECIALIZED_PROFILES.KXGOLD15M.max_trades_per_market, 1);
     assert.equal(MARKET_SPECIALIZED_PROFILES.KXNEAR15M.status, "paper");
