@@ -12,10 +12,12 @@ import {
 } from "./marketAnalyzer.js";
 import {
   evaluateGlobalSlCircuitBreaker,
+  evaluateProfitProtectionGuard,
   evaluateStrikeShieldDecision,
   matchRecentMakerAttempt,
   type RecentMakerAttemptRecord,
 } from "./botEngine.js";
+import { blendLocalMlIntoConsensus, isLocalMlModelPhaseCompatible } from "./localMlModel.js";
 import { DEFAULT_CONFIG } from "./database.js";
 
 test("Mitigation #1: Endgame 1:30 strictly excludes Yahoo Forex (repro #11372 KXAUDUSD15M -$50.03) and single-source crypto", () => {
@@ -567,4 +569,176 @@ test("UI/HUD: Fixed top bar renders always-visible real-time active profile indi
   assert.ok(appPro.includes("function inferClientPresetKey("), "app-pro.js must define inferClientPresetKey");
   assert.ok(appLive.includes("renderActiveProfileHud("), "app-live.js must invoke renderActiveProfileHud in live updates");
 });
+
+test("Asymmetry Fix #1 (repro #2077/#2059): Bot-managed SL NEVER holds on negative Strike cushion (-0.03x/-0.17x ATR) and caps positive-lead drift at SL+3c", () => {
+  const nowMs = Date.now();
+
+  // Exact repro of #2077 (KXBTC15M 8x YES @ 65c, sl=14c -> bid hits 51c while Spot is -0.03x ATR below Strike)
+  const negCushion003 = evaluateStrikeShieldDecision({
+    pos: { side: "yes", external: false, entry_cents: 65, sl_cents: 14 },
+    trigger: "SL",
+    cfg: { manual_pos_sl_mode: "hold_settlement", strike_shield_enabled: 1 },
+    spotCtx: {
+      ticker: "KXBTC15M-26DEC031715-15",
+      spotPrice: 91_297,
+      targetPrice: 91_300,
+      yesIsAbove: true,
+      atrPct: 0.11,
+      atrScale: 1.0,
+      sourceCount: 3,
+      updatedMs: nowMs,
+    },
+    minutesLeft: 9.8,
+    currentBid: 51, // exactly -14c configured SL
+    ticker: "KXBTC15M-26DEC031715-15",
+    slCents: 14,
+    requireVerifiedTargetLoss: true,
+    nowMs,
+  });
+  assert.equal(negCushion003.overrideTrigger, "SL", "Negative cushion must fire SL immediately at -14c");
+  assert.equal(negCushion003.shielded, false);
+
+  // Even with a genuine positive multi-source lead (+1.5x ATR), collapsing SL+3c (48c = -17c on 14c SL) fires SL!
+  const posLeadSlPlus3 = evaluateStrikeShieldDecision({
+    pos: { side: "yes", external: false, entry_cents: 65, sl_cents: 14 },
+    trigger: "SL",
+    cfg: { manual_pos_sl_mode: "hold_settlement", strike_shield_enabled: 1 },
+    spotCtx: {
+      ticker: "KXBTC15M-26DEC031715-15",
+      spotPrice: 91_450,
+      targetPrice: 91_300,
+      yesIsAbove: true,
+      atrPct: 0.1,
+      atrScale: 1.0,
+      sourceCount: 3,
+      updatedMs: nowMs,
+    },
+    minutesLeft: 9.5,
+    currentBid: 48, // -17c === -(14 + 3)
+    ticker: "KXBTC15M-26DEC031715-15",
+    slCents: 14,
+    requireVerifiedTargetLoss: true,
+    nowMs,
+  });
+  assert.equal(posLeadSlPlus3.overrideTrigger, "SL", "Book collapse to SL+3c must override Strike Shield");
+  assert.equal(posLeadSlPlus3.shielded, false);
+});
+
+test("Asymmetry Fix #2 (repro #2073/#2061): Winner BE/TRAIL guard prevents 1-tick Taker chops while Spot dominates Strike and Maker TP rests", () => {
+  const t0 = 1_765_000_000_000;
+
+  // Repro #2073 (7x NO @ 67c, Maker TP resting @ 82c): 1-tick pullback to 76c (+9c) while Spot leads +0.75x ATR -> HOLD tick 1
+  const tick1 = evaluateProfitProtectionGuard({
+    trigger: "TRAIL",
+    isExternal: false,
+    isEndgame: false,
+    isRunner100c: false,
+    hasRestingTpOrder: true,
+    entryCents: 67,
+    currentBid: 76,
+    entryIsMaker: false,
+    minutesLeft: 6.5,
+    hasFreshSpot: true,
+    cushionAtr: 0.75,
+    prevPullbackTicks: 0,
+    firstPullbackMs: 0,
+    nowMs: t0,
+  });
+  assert.equal(tick1.hold, true, "First tick of TRAIL pullback with strong Strike lead must not cancel Maker TP");
+  assert.equal(tick1.nextTicks, 1);
+
+  // Sustained pullback >= 4.0s later (tick 2) -> ALLOW exit to protect profits
+  const tick2 = evaluateProfitProtectionGuard({
+    trigger: "TRAIL",
+    isExternal: false,
+    isEndgame: false,
+    isRunner100c: false,
+    hasRestingTpOrder: true,
+    entryCents: 67,
+    currentBid: 76,
+    entryIsMaker: false,
+    minutesLeft: 6.4,
+    hasFreshSpot: true,
+    cushionAtr: 0.70,
+    prevPullbackTicks: tick1.nextTicks,
+    firstPullbackMs: tick1.nextFirstMs,
+    nowMs: t0 + 4_200,
+  });
+  assert.equal(tick2.hold, false, "Sustained >= 4s TRAIL pullback must execute to lock gains");
+
+  // Repro #2061 (6x YES @ 66c): BE at 72c (+6c -> +2.8c net) while Spot dominates +1.10x ATR -> HOLD for Maker TP!
+  const beStrongWinner = evaluateProfitProtectionGuard({
+    trigger: "BE",
+    isExternal: false,
+    isEndgame: false,
+    isRunner100c: false,
+    hasRestingTpOrder: true,
+    entryCents: 66,
+    currentBid: 72,
+    entryIsMaker: false,
+    minutesLeft: 7.0,
+    hasFreshSpot: true,
+    cushionAtr: 1.1,
+    nowMs: t0,
+  });
+  assert.equal(beStrongWinner.hold, true, "Strong Strike winner (+1.10x ATR) must not panic-sell Taker BE for +2.8c net");
+
+  // When Spot loses momentum (cushionAtr = +0.15x ATR), BE fires immediately with zero delay
+  const beWeakLead = evaluateProfitProtectionGuard({
+    trigger: "BE",
+    isExternal: false,
+    isEndgame: false,
+    isRunner100c: false,
+    hasRestingTpOrder: true,
+    entryCents: 66,
+    currentBid: 72,
+    entryIsMaker: false,
+    minutesLeft: 7.0,
+    hasFreshSpot: true,
+    cushionAtr: 0.15,
+    nowMs: t0,
+  });
+  assert.equal(beWeakLead.hold, false, "Weak Strike lead (+0.15x ATR) must fire BE immediately");
+});
+
+test("Asymmetry Fix #3 (repro #2075): Late-only Local ML model NEVER inflates early/mid-round consensus probabilities", () => {
+  const lateModel = {
+    kind: "logistic_v1" as const,
+    notes: "L2 Logistic; late, una ronda por muestra, holdout Chicago por día (84 rondas)",
+    means: [0.1, 0.72, 0.52, 2.0, 0, 0, 0, 0, 0.1, 0, 0, 0, 0, 0],
+    stds: [1.0, 0.35, 0.2, 1.5, 0.4, 0.4, 0.1, 0.1, 0.05, 0.4, 0.2, 0.3, 0.3, 0.5],
+  };
+
+  assert.equal(isLocalMlModelPhaseCompatible(lateModel, 12.0), false, "Late-only ML must be incompatible at 12.0m left");
+  assert.equal(isLocalMlModelPhaseCompatible(lateModel, 5.5), false, "Late-only ML must be incompatible at 5.5m left");
+  assert.equal(isLocalMlModelPhaseCompatible(lateModel, 1.2), true, "Late-only ML remains compatible at 1.2m left");
+
+  // Early round (12.0m left): out-of-distribution mlProbYes=0.8596 must NOT inflate base ensemble 0.7020!
+  const earlyRes = blendLocalMlIntoConsensus({
+    baseFairProbYes: 0.702,
+    baseEnsemble: 0.702,
+    mlProbYes: 0.8596,
+    mlEnabled: true,
+    blendWeight: 0.2,
+    model: lateModel,
+    minutesLeft: 12.0,
+  });
+  assert.equal(earlyRes.blendApplied, false);
+  assert.equal(earlyRes.blendedFairProbYes, 0.702);
+  assert.equal(earlyRes.blendedEnsemble, 0.702);
+
+  // Late round (1.2m left): valid in-distribution blend still works normally
+  const lateRes = blendLocalMlIntoConsensus({
+    baseFairProbYes: 0.70,
+    baseEnsemble: 0.70,
+    mlProbYes: 0.80,
+    mlEnabled: true,
+    blendWeight: 0.2,
+    model: lateModel,
+    minutesLeft: 1.2,
+  });
+  assert.equal(lateRes.blendApplied, true);
+  assert.equal(lateRes.blendedFairProbYes, 0.72);
+});
+
 

@@ -1037,7 +1037,7 @@ export function evaluateStrikeShieldDecision(params: {
   const basisFeedContradictedByBook =
     isBasisProneSpot && (currentBid <= 22 || (isBotManagedTpSl && currentBid <= entryCents - effSlCents));
   const bookCollapseBeyondSl = isBotManagedTpSl && currentBid <= entryCents - (effSlCents + 5);
-  const bookContradictsFreshSpot = isBotManagedTpSl && hasFreshSpot && currentBid <= entryCents - (effSlCents + 4);
+  const bookContradictsFreshSpot = isBotManagedTpSl && hasFreshSpot && currentBid <= entryCents - (effSlCents + 3);
   const absurdBasisCushion =
     hasFreshSpot && (cushionAtr > 12 || (isBotManagedTpSl && cushionAtr > 4.0 && currentBid <= entryCents - effSlCents));
   const singleSourceUnreliable = isBotManagedTpSl && hasFreshSpot && spotCtx?.sourceCount === 1;
@@ -1146,12 +1146,14 @@ export function evaluateStrikeShieldDecision(params: {
     return { overrideTrigger: trigger, shielded: false, cushionAtr, hasFreshSpot };
   }
 
-  // 3. Bot positions: also guard against 1-tick micro-noise negative touches at the Strike (`-0.22 <= cushionAtr < 0`),
-  // UNLESS the target shield was invalidated (collapse >= SL+5c, basis-prone SL breach, single-source, absurd basis, or razor-thin lead)!
+  // 3. Non-TP/SL positions only: guard against 1-tick micro-noise negative touches at the Strike (`-0.22 <= cushionAtr < 0`).
+  // Bot-managed TP/SL positions (`isBotManagedTpSl`) MUST NOT hold an already-breached Stop Loss once Spot has crossed
+  // to the LOSING side of the Strike (`cushionAtr < 0`), preventing -14c SLs from bleeding to -25c (#2077, #2059)!
   const catastrophicLossBeyondSl =
     hasValidEntry && effSlCents > 0 && currentBid <= entryCents - (effSlCents + 5);
   if (
     trigger === "SL" &&
+    !isBotManagedTpSl &&
     Number(cfg.strike_shield_enabled ?? 1) !== 0 &&
     hasFreshSpot &&
     !targetShieldInvalidated &&
@@ -1286,6 +1288,95 @@ export function evaluateExitProtectionState(params: {
     prot,
     trigger,
   };
+}
+
+/**
+ * Prevents premature 1-tick Taker BE/TRAIL exits from canceling a resting Maker TP while Spot is
+ * still firmly winning the 15m Strike (fixes #2073 +$0.43 vs +$0.98 Maker TP and #2061 +$0.17 vs +$0.96).
+ * - Holds BE while Spot commands >= +0.85x ATR lead with > 2.8m left and a resting Maker TP.
+ * - Requires 2 consecutive ticks (>= 4.0s) of sustained pullback before canceling a resting Maker TP
+ *   for BE/TRAIL while Spot still leads the Strike by >= +0.45x ATR (> 2.0m left).
+ * - Preserves immediate Taker protection whenever Spot loses momentum (< +0.45x ATR) or approaches expiry (<= 2.0m).
+ */
+export function evaluateProfitProtectionGuard(params: {
+  trigger: "BE" | "TRAIL";
+  isExternal: boolean;
+  isEndgame: boolean;
+  isRunner100c: boolean;
+  hasRestingTpOrder: boolean;
+  entryCents: number;
+  currentBid: number;
+  entryIsMaker: boolean;
+  minutesLeft: number;
+  hasFreshSpot: boolean;
+  cushionAtr: number;
+  prevPullbackTicks?: number;
+  firstPullbackMs?: number;
+  nowMs?: number;
+}): {
+  hold: boolean;
+  nextTicks: number;
+  nextFirstMs: number;
+  reason?: string;
+} {
+  const nowMs = params.nowMs ?? Date.now();
+  if (params.isExternal || params.isEndgame || params.isRunner100c) {
+    return { hold: false, nextTicks: 0, nextFirstMs: 0 };
+  }
+  const hasWinnerLead = params.hasFreshSpot && Number.isFinite(params.cushionAtr);
+
+  // 1) Strong-winner BE shield: do not panic-sell Taker for +2..+3c net while Spot still dominates Strike >= +0.85x ATR
+  if (
+    params.trigger === "BE" &&
+    params.hasRestingTpOrder &&
+    params.minutesLeft > 2.8 &&
+    hasWinnerLead &&
+    params.cushionAtr >= 0.85
+  ) {
+    return {
+      hold: true,
+      nextTicks: 0,
+      nextFirstMs: 0,
+      reason: `Escudo Ganador BE: Spot domina el Target (+${params.cushionAtr.toFixed(2)}x ATR); manteniendo TP Maker en reposo.`,
+    };
+  }
+
+  // 2) 2-tick / 4.0s sustained pullback confirmation while Spot still leads Strike (>= +0.45x ATR) & resting TP exists
+  if (
+    params.hasRestingTpOrder &&
+    params.minutesLeft > 2.0 &&
+    hasWinnerLead &&
+    params.cushionAtr >= 0.45
+  ) {
+    const prevTicks = Math.max(0, Math.trunc(params.prevPullbackTicks || 0));
+    const firstMs = params.firstPullbackMs && params.firstPullbackMs > 0 ? params.firstPullbackMs : nowMs;
+    const nextTicks = prevTicks + 1;
+    const elapsedMs = Math.max(0, nowMs - firstMs);
+    if (nextTicks < 2 || elapsedMs < 4_000) {
+      return {
+        hold: true,
+        nextTicks,
+        nextFirstMs: firstMs,
+        reason: `Confirmando retroceso ${params.trigger} (${nextTicks}/2 · +${params.cushionAtr.toFixed(2)}x ATR) antes de cancelar TP Maker.`,
+      };
+    }
+    return { hold: false, nextTicks, nextFirstMs: firstMs };
+  }
+
+  // 3) Net-profit floor on TRAIL when Spot is still above Strike (> 0 ATR): avoid selling Taker below fee-aware BE + 3c
+  if (params.trigger === "TRAIL" && hasWinnerLead && params.cushionAtr > 0 && params.minutesLeft > 1.5) {
+    const minTrailBid = Math.min(99, calcFeeAwareBeFloorCents(params.entryCents, params.entryIsMaker) + 3);
+    if (params.currentBid < minTrailBid && params.hasRestingTpOrder) {
+      return {
+        hold: true,
+        nextTicks: 0,
+        nextFirstMs: 0,
+        reason: `Trailing retenido (Bid ${params.currentBid}¢ < piso neto ${minTrailBid}¢ con Spot a favor +${params.cushionAtr.toFixed(2)}x ATR).`,
+      };
+    }
+  }
+
+  return { hold: false, nextTicks: 0, nextFirstMs: 0 };
 }
 
 /**
@@ -9411,6 +9502,8 @@ export class TradingBot {
       diff >= -4;
     if (
       (protEval.trigger === "SL" ||
+        protEval.trigger === "BE" ||
+        protEval.trigger === "TRAIL" ||
         pos.is_endgame ||
         mayTriggerTheta ||
         mayTriggerRunnerHarvest ||
@@ -9635,17 +9728,50 @@ export class TradingBot {
         delete pos._sl_target_loss_ticks;
         delete pos._sl_target_loss_ms;
       }
+      if (trigger !== "BE" && trigger !== "TRAIL") {
+        delete pos._prot_pullback_ticks;
+        delete pos._prot_pullback_ms;
+      }
       return;
     }
 
-    // 2-Tick Sustained Round-Loss Confirmation on shallow marginal Target crosses (-0.65 < cushionAtr < -0.22):
-    // Prevents 1-second spot wicks across Target (#2416 KXBTC15M, #2442 KXDOGE15M) from stopping out winning rounds,
-    // while allowing deep decisive round losses (cushionAtr <= -0.65) to exit immediately!
+    // Winner-preserving BE/TRAIL guard: prevents single-tick 4c noise from canceling a resting Maker TP
+    // while Spot is still firmly winning the 15m Strike (#2073, #2061).
+    if (trigger === "BE" || trigger === "TRAIL") {
+      const protGuard = evaluateProfitProtectionGuard({
+        trigger,
+        isExternal: Boolean(pos.external),
+        isEndgame: Boolean(pos.is_endgame),
+        isRunner100c: Boolean(pos.runner_100c),
+        hasRestingTpOrder: Boolean(pos.tp_order_id && pos.tp_price),
+        entryCents: entry,
+        currentBid,
+        entryIsMaker: Boolean(pos.entry_is_maker),
+        minutesLeft: mLeftCur,
+        hasFreshSpot: Boolean(shieldEval.hasFreshSpot),
+        cushionAtr: shieldEval.cushionAtr ?? 0,
+        prevPullbackTicks: pos._prot_pullback_ticks,
+        firstPullbackMs: pos._prot_pullback_ms,
+      });
+      pos._prot_pullback_ticks = protGuard.nextTicks;
+      pos._prot_pullback_ms = protGuard.nextFirstMs;
+      if (protGuard.hold) {
+        return;
+      }
+    } else {
+      delete pos._prot_pullback_ticks;
+      delete pos._prot_pullback_ms;
+    }
+
+    // Tight 2-Tick SL Confirmation ONLY for exact-SL borderline Strike touches (`-0.12 < cushionAtr` AND loss <= sl+1c):
+    // Once Spot breaks <= -0.12x ATR OR Bid drops below `entry - (sl + 1)`, fire SL IMMEDIATELY on tick 1
+    // so -14c SLs never sit an extra 3s poll cycle and bleed to -25c (#2077, #2059)!
     if (
       trigger === "SL" &&
       shieldEval.hasFreshSpot &&
       shieldEval.cushionAtr !== undefined &&
-      shieldEval.cushionAtr > -0.65 &&
+      shieldEval.cushionAtr > -0.12 &&
+      (sl <= 0 || currentBid >= entry - (sl + 1)) &&
       mLeftCur > 1.2
     ) {
       const nowConfMs = Date.now();

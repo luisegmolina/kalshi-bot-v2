@@ -1382,6 +1382,8 @@ export async function analyzeMarket(params: {
     mlProbYes: mlRawProbYes,
     mlEnabled: isMlUserEnabled && Boolean(activeMlModel),
     blendWeight: activeMlModel?.blend_weight ?? 0.2,
+    model: activeMlModel,
+    minutesLeft: minutes_left,
     skipBlend:
       rawStrategyMode === "endgame_safe" ||
       rawStrategyMode === "manual" ||

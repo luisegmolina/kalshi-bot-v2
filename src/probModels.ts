@@ -417,10 +417,10 @@ export function computeAllProbModels(inputs: ProbModelInputs): ProbModelResult {
     wOu = 0.28;
     regimeHint = "TREND_MOMENTUM";
   } else {
-    wGbm = 0.14;
-    wPark = 0.12;
-    wStu = 0.32;
-    wOu = 0.42;
+    wGbm = 0.12;
+    wPark = 0.08;
+    wStu = 0.30;
+    wOu = 0.50;
     regimeHint = "MEAN_REVERSION";
   }
 
@@ -469,7 +469,8 @@ export function computeAllProbModels(inputs: ProbModelInputs): ProbModelResult {
       ouAdj = shrinkTowardBook(ouRev, basisBookWeight, true);
     } else if (spread <= 8) {
       const rawGap = Math.abs(ensembleRaw - impliedMidYes);
-      let bookWeight = spread <= 2 ? 0.15 : spread <= 4 ? 0.12 : 0.08;
+      let bookWeight =
+        spread <= 1 && inputs.minutesLeft > 3.0 ? 0.24 : spread <= 2 ? 0.15 : spread <= 4 ? 0.12 : 0.08;
       if (rawGap > 0.20 && spread <= 5) {
         bookWeight = Math.min(0.58, bookWeight + (rawGap - 0.20) * 2.1);
       }

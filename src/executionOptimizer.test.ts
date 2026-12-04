@@ -1090,11 +1090,12 @@ test("NEVER trigger Stop Loss when winning the Target (any margin, YES/NO, bot/m
     };
     bot.spotContextByTicker.set(ticker, {
       ticker,
-      spotPrice: 65108, // winning target (+$8 above $65,100)
+      spotPrice: 65160, // genuinely winning target (+$60 / +1.15x ATR above $65,100)
       targetPrice: 65100,
       yesIsAbove: true,
       atrPct: 0.08,
       atrScale: 1.0,
+      sourceCount: 3,
       updatedMs: Date.now(),
     });
 
@@ -1112,13 +1113,13 @@ test("NEVER trigger Stop Loss when winning the Target (any margin, YES/NO, bot/m
       cancelOrderFast: async () => ({ ok: true, latency_ms: 5 }),
     };
 
-    // Bid dropped -20c (50c vs 70c entry), normally SL (-15c), BUT Spot is winning Target -> MUST NOT SELL!
-    await (bot as any).checkTpSl(fakeClient, cfg, ticker, 50, 50, {
+    // Bid hit exact SL -15c (55c vs 70c entry), BUT Spot commands genuine +1.15x ATR lead -> Strike Shield holds!
+    await (bot as any).checkTpSl(fakeClient, cfg, ticker, 55, 45, {
       positionsJustSynced: true,
       spreadCents: 2,
     });
     assert.equal(sellCalls, 0);
-    assert.ok(bot.openPositions[ticker], "Position must remain open while winning Target");
+    assert.ok(bot.openPositions[ticker], "Position must remain open while genuinely winning Target");
 
     // Now Spot genuinely crosses BELOW Target ($65,040 < $65,100) while Bid is 50c -> SL MUST execute!
     bot.spotContextByTicker.set(ticker, {

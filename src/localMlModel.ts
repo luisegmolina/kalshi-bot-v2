@@ -942,8 +942,38 @@ export interface MlConsensusEvaluation {
 }
 
 /**
+ * Verifies whether a published Local ML model was trained on a phase compatible with `minutesLeft`.
+ * Models trained strictly on `late` snapshots (`<= 1.5m`) extrapolate wildly at `minutes_left = 10..13`
+ * (`zFeat = +8` out-of-distribution) and must NEVER inflate early/mid-round consensus probabilities.
+ */
+export function isLocalMlModelPhaseCompatible(
+  model: Pick<LocalMlModelArtifact, "kind" | "notes" | "means" | "stds"> | null | undefined,
+  minutesLeft?: number | null
+): boolean {
+  if (!model || minutesLeft === undefined || minutesLeft === null || !Number.isFinite(minutesLeft)) {
+    return true;
+  }
+  const notesLower = String(model.notes || "").toLowerCase();
+  const isNotesLateOnly = /\blate\b/.test(notesLower) && !/\ball[-_\s]?phases?\b/.test(notesLower);
+  const isLogisticLateDistribution =
+    model.kind === "logistic_v1" &&
+    Array.isArray(model.means) &&
+    Array.isArray(model.stds) &&
+    model.means.length >= 2 &&
+    model.stds.length >= 2 &&
+    Number(model.means[1]) <= 2.2 &&
+    Number(model.stds[1]) <= 1.0;
+
+  if (isNotesLateOnly || isLogisticLateDistribution) {
+    return minutesLeft <= 3.0;
+  }
+  return true;
+}
+
+/**
  * Integrates `ml_local` as the 6th probabilistic model into the consensus probability.
- * When `mlEnabled` is false or no model is published, preserves the original probability 100% untouched.
+ * When `mlEnabled` is false, phase-incompatible (`late`-only model in early/mid rounds), or no model is published,
+ * preserves the original probability 100% untouched.
  */
 export function blendLocalMlIntoConsensus(params: {
   baseFairProbYes: number;
@@ -952,9 +982,21 @@ export function blendLocalMlIntoConsensus(params: {
   mlEnabled: boolean;
   blendWeight: number;
   skipBlend?: boolean;
+  model?: Pick<LocalMlModelArtifact, "kind" | "notes" | "means" | "stds"> | null;
+  minutesLeft?: number | null;
 }): MlConsensusEvaluation {
-  const { baseFairProbYes, baseEnsemble, mlProbYes, mlEnabled, blendWeight, skipBlend = false } = params;
-  if (!mlEnabled || skipBlend || mlProbYes === null || !Number.isFinite(mlProbYes)) {
+  const {
+    baseFairProbYes,
+    baseEnsemble,
+    mlProbYes,
+    mlEnabled,
+    blendWeight,
+    skipBlend = false,
+    model,
+    minutesLeft,
+  } = params;
+  const phaseCompatible = isLocalMlModelPhaseCompatible(model, minutesLeft);
+  if (!mlEnabled || skipBlend || !phaseCompatible || mlProbYes === null || !Number.isFinite(mlProbYes)) {
     return {
       mlProbYes,
       blendedFairProbYes: roundNum(clampProb(baseFairProbYes), 4),
