@@ -9,10 +9,10 @@ export interface SmartMakerPlan {
 }
 
 /**
- * Idea #1: Entrada "Smart Maker-First 1.5s"
- * En spreads de 2¢ a 4¢ (mitad de ronda, >= 3.2m restantes y precio 18¢..82¢), coloca primero
- * una orden Post-Only Limit Maker a `Bid + 1¢` durante 1.5 segundos para ahorrar ~75% de comisión
- * (1.75% vs 7.0% Taker) + 1¢..3¢ de precio antes de caer en respaldo IOC si el rompimiento sigue válido.
+ * Idea #1: Entrada "Smart Maker-First 2.5s"
+ * Coloca órdenes límite Post-Only (`best_bid` si spread === 1¢, o `best_bid + 1¢` si spread >= 2¢)
+ * durante un timeout ultra-corto de 2.5 segundos para capturar rebaja de comisión Maker (1.75% vs 7.0% Taker)
+ * + mejora de spread antes de evaluar conversión a Taker IOC (solo si Edge Neto ida y vuelta >= 5.5¢).
  */
 export function planSmartMakerFirstEntry(params: {
   enabled: boolean;
@@ -24,7 +24,7 @@ export function planSmartMakerFirstEntry(params: {
   waitMsOverride?: number;
 }): SmartMakerPlan {
   const { enabled, legacyMakerEntry, isEndgame, askCents, bidCents, minutesLeft } = params;
-  const waitMs = Math.max(50, Math.min(3_000, Math.trunc(params.waitMsOverride ?? 1_500)));
+  const waitMs = Math.max(50, Math.min(5_000, Math.trunc(params.waitMsOverride ?? 2_500)));
   if (!enabled || legacyMakerEntry || isEndgame) {
     return {
       shouldTryMakerFirst: false,
@@ -35,7 +35,7 @@ export function planSmartMakerFirstEntry(params: {
     };
   }
   const spread = askCents - bidCents;
-  if (minutesLeft < 3.2 || bidCents < 1 || askCents < 18 || askCents > 82 || spread < 2 || spread > 4) {
+  if (minutesLeft < 3.2 || bidCents < 1 || askCents < 18 || askCents > 82 || spread < 1 || spread > 6) {
     return {
       shouldTryMakerFirst: false,
       makerPriceCents: askCents,
@@ -44,7 +44,7 @@ export function planSmartMakerFirstEntry(params: {
       reasonEs: "",
     };
   }
-  const makerPriceCents = Math.min(askCents - 1, bidCents + 1);
+  const makerPriceCents = spread >= 2 ? Math.min(askCents - 1, bidCents + 1) : bidCents;
   if (makerPriceCents < 1 || makerPriceCents >= askCents) {
     return {
       shouldTryMakerFirst: false,
@@ -62,7 +62,55 @@ export function planSmartMakerFirstEntry(params: {
     makerPriceCents,
     waitMs,
     feeSavingsPerContractCents,
-    reasonEs: `Smart Maker 1.5s @ ${makerPriceCents}¢ (spread ${spread}¢, ahorro ~+${feeSavingsPerContractCents.toFixed(1)}¢/ct vs Ask ${askCents}¢)`,
+    reasonEs: `Smart Maker 2.5s @ ${makerPriceCents}¢ (spread ${spread}¢, ahorro ~+${feeSavingsPerContractCents.toFixed(1)}¢/ct vs Ask ${askCents}¢)`,
+  };
+}
+
+export interface RoundTripNetEdgeEvaluation {
+  fairCents: number;
+  entryFeeCents: number;
+  exitFeeCents: number;
+  halfSpreadCents: number;
+  roundTripCostCents: number;
+  netEdgeCents: number;
+  allowsTakerConversion: boolean;
+}
+
+/**
+ * Computes dynamic Kalshi round-trip Net Edge discounting entry fee + exit fee + half-spread:
+ *   netEdge = fairCents - entryAskCents - (fee_entrada + fee_salida + spread / 2)
+ * Only converts an unfilled Smart Maker order to Taker IOC when `netEdgeCents >= minNetEdgeCents` (default 5.5¢).
+ */
+export function computeRoundTripNetEdgeCents(params: {
+  fairProbSide: number;
+  entryAskCents: number;
+  spreadCents: number;
+  tpCents?: number;
+  exitIsMaker?: boolean;
+  minNetEdgeCents?: number;
+}): RoundTripNetEdgeEvaluation {
+  const clampedProb = Math.max(0.01, Math.min(0.99, Number.isFinite(params.fairProbSide) ? params.fairProbSide : 0.5));
+  const fairCents = Number((clampedProb * 100).toFixed(2));
+  const ask = Math.max(1, Math.min(99, Math.trunc(params.entryAskCents)));
+  const spread = Math.max(0, Number.isFinite(params.spreadCents) ? params.spreadCents : 0);
+  const tp = Math.max(0, Math.trunc(params.tpCents ?? 16));
+  const plannedExitCents = tp > 0 ? Math.min(99, ask + tp) : Math.min(99, Math.max(1, Math.round(fairCents)));
+  const entryFeeCents = kalshiTakerFeeCents(ask);
+  const exitFeeCents = params.exitIsMaker
+    ? kalshiMakerFeeCents(plannedExitCents)
+    : kalshiTakerFeeCents(plannedExitCents);
+  const halfSpreadCents = Number((spread / 2).toFixed(2));
+  const roundTripCostCents = Number((entryFeeCents + exitFeeCents + halfSpreadCents).toFixed(2));
+  const netEdgeCents = Number((fairCents - ask - roundTripCostCents).toFixed(2));
+  const minReq = params.minNetEdgeCents ?? 5.5;
+  return {
+    fairCents,
+    entryFeeCents,
+    exitFeeCents,
+    halfSpreadCents,
+    roundTripCostCents,
+    netEdgeCents,
+    allowsTakerConversion: netEdgeCents >= minReq,
   };
 }
 

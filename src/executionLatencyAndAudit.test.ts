@@ -343,12 +343,21 @@ test("Auto Admin Winner Config #6: 1-click Auto Admin enforces BTC/ETH-only, 2 m
 
   assert.deepEqual(ADMIN_AUTO_WINNER_SERIES, ["KXBTC15M", "KXETH15M"]);
   assert.deepEqual(ADMIN_AUTO_WINNER_CONFIG_PATCH.enabled_series, ["KXBTC15M", "KXETH15M"]);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.strategy_mode, "smart_15m_automaton");
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.prob_model, "ensemble");
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.ml_model_enabled, 1);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.tp_cents, 16);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.sl_cents, 14);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.min_edge_cents, 6);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.min_price_cents, 38);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.max_price_cents, 68);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.poll_interval_sec, 0.5);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.maker_timeout_sec, 2.5);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.max_total_open_positions, 2);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.order_size_pct, 2.5);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.kelly_fraction, 0.25);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.manual_pos_sl_mode, "target_break");
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.pre_endgame_discount_enabled, 0);
-  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.ml_model_enabled, 0);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.smart_maker_first_enabled, 1);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.scale_out_50_enabled, 1);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.elastic_tp_enabled, 1);

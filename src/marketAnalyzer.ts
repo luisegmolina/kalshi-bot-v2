@@ -14,7 +14,12 @@ import {
 } from "./orderbookFlow.js";
 import { getActiveProfileRiskMult } from "./autoProfileSelector.js";
 import { calcProbGbmClassic, computeAllProbModels, normalCdf } from "./probModels.js";
-import { classifyGeminiHttpStatus, runGeminiMarketPrediction, type AiPrediction } from "./aiTrader.js";
+import {
+  classifyGeminiHttpStatus,
+  peekOrRefreshBackgroundAiMacroBias,
+  runGeminiMarketPrediction,
+  type AiPrediction,
+} from "./aiTrader.js";
 import {
   applyEndgameSizeMultiplier,
   computeEndgameQualityBankrollPct,
@@ -1767,9 +1772,10 @@ export async function analyzeMarket(params: {
         confluenceScore = Math.min(6, Math.max(liveConfluence, candScore));
         reason = `QUANT +EV CONFIRMADO (${candSource} · +EV +${candEdge.toFixed(1)}¢ · sin GEMINI_API_KEY) -> ${candSide.toUpperCase()}`;
       } else {
-        // Stage 2: Real-time Gemini AI tactical confirmation & veto filter
-        try {
-          aiPrediction = await runGeminiMarketPrediction({
+        // Stage 2 (Zero-Blocking <1ms): Read warm 60s background AI macro bias if available and trigger async refresh in background.
+        // NEVER block the critical order path waiting 2,000-2,700ms on synchronous Gemini HTTP calls!
+        const cachedMacroAi = peekOrRefreshBackgroundAiMacroBias(
+          {
             ticker,
             series_ticker,
             asset,
@@ -1803,14 +1809,23 @@ export async function analyzeMarket(params: {
             },
             recent_candles: candles.slice(-6),
             open_position,
-          });
+          },
+          60_000
+        );
 
+        if (!cachedMacroAi) {
+          // Execute verified deterministic Quant + Ensemble + ML setup immediately (<15ms) while background AI warms
+          decision = candSide;
+          chosenProb = candSide === "yes" ? fairProbYes : 1 - fairProbYes;
+          chosenAsk = candAsk;
+          confluenceScore = Math.min(6, Math.max(liveConfluence, candScore));
+          reason = `QUANT +EV ULTRARRÁPIDO (${candSource} · +EV +${candEdge.toFixed(1)}¢ · IA macro 60s async) -> ${candSide.toUpperCase()}`;
+        } else {
+          aiPrediction = cachedMacroAi;
           confluenceScore = Math.min(6, Math.max(liveConfluence, candScore, Math.round(aiPrediction.confidence / 17)));
           const quantProb = candSide === "yes" ? fairProbYes : 1 - fairProbYes;
           const aiProb = candSide === "yes" ? aiPrediction.fair_prob_yes : 1 - aiPrediction.fair_prob_yes;
-          // Preserve calibrated 4-model Quant ensemble authority (72%) while blending Gemini context (28%)
-          // so fallback lite models do not erase valid +EV by re-anchoring to Kalshi book mid.
-          const blendedProb = Number((0.72 * quantProb + 0.28 * aiProb).toFixed(4));
+          const blendedProb = Number((0.78 * quantProb + 0.22 * aiProb).toFixed(4));
           const blendedFee = kalshiTakerFeeCents(candAsk);
           const blendedSmCredit = candSide === "yes" ? smCreditYes : smCreditNo;
           const blendedNetEdge = blendedProb * 100 - candAsk - blendedFee + blendedSmCredit;
@@ -1819,47 +1834,21 @@ export async function analyzeMarket(params: {
           const hasCriticalAiTrapFlag = /trampa|trap|agotamiento|exhaust|whipsaw|latigazo|reversi[oó]n|contra|desfase|stale|spread/i.test(
             riskFlagsLower
           );
-          const effMinAiConf =
-            candEdge >= minEdge + 2.0 && candScore >= 3 ? Math.max(58, minAiConf - 6) : minAiConf;
-          const aiAgreed = aiPrediction.decision === candSide && aiPrediction.confidence >= effMinAiConf;
-          const aiSoftUncertainPass =
-            aiPrediction.decision === "wait" &&
-            aiPrediction.confidence <= 62 &&
-            !hasCriticalAiTrapFlag &&
-            candEdge >= minEdge + 2.5 &&
-            candScore >= 4;
+          const hardOppositeVeto =
+            aiPrediction.decision !== "wait" &&
+            aiPrediction.decision !== candSide &&
+            aiPrediction.confidence >= Math.max(70, minAiConf);
+          const hardTrapVeto = aiPrediction.decision === "wait" && hasCriticalAiTrapFlag && aiPrediction.confidence >= 72;
 
-          if (aiAgreed || aiSoftUncertainPass) {
-            if (blendedNetEdge < minBlendedEdge) {
-              reason = `IA + QUANT RECALIBRADO: prob. combinada (${(blendedProb * 100).toFixed(0)}¢) deja solo +${blendedNetEdge.toFixed(1)}¢ neto (< +${minBlendedEdge.toFixed(1)}¢ req) frente a Ask ${candAsk}¢.`;
-            } else {
-              decision = candSide;
-              chosenProb = blendedProb;
-              chosenAsk = candAsk;
-              const aiTag = aiAgreed
-                ? `${aiPrediction.confidence}%`
-                : `sin veto duro (${aiPrediction.confidence}%)`;
-              reason = `IA + QUANT CONFIRMADO (${aiTag} · ${candSource} · +EV +${blendedNetEdge.toFixed(1)}¢) -> ${candSide.toUpperCase()} | ${aiPrediction.reasoning}`;
-            }
+          if (hardOppositeVeto || hardTrapVeto) {
+            reason = `IA MACRO 60s VETÓ señal ${candSide.toUpperCase()} (${aiPrediction.decision.toUpperCase()} ${aiPrediction.confidence}%): ${aiPrediction.reasoning}`;
+          } else if (blendedNetEdge < minBlendedEdge) {
+            reason = `IA + QUANT RECALIBRADO: prob. combinada (${(blendedProb * 100).toFixed(0)}¢) deja solo +${blendedNetEdge.toFixed(1)}¢ neto (< +${minBlendedEdge.toFixed(1)}¢ req) frente a Ask ${candAsk}¢.`;
           } else {
-            reason = `IA VETÓ señal ${candSide.toUpperCase()} (${aiPrediction.decision.toUpperCase()} ${aiPrediction.confidence}%): ${aiPrediction.reasoning}`;
-          }
-        } catch (aiErr: any) {
-          const geminiStatus = classifyGeminiHttpStatus(aiErr);
-          const isTransientAiError =
-            geminiStatus === 429 ||
-            geminiStatus === 503 ||
-            geminiStatus === 500 ||
-            /timeout|aborted|fetch failed/i.test(String(aiErr?.message || aiErr));
-          if (isTransientAiError && candScore >= 3) {
-            // Do not stall verified Stage-1 Quant +EV signals when Gemini quota/overload/timeout occurs
             decision = candSide;
-            chosenProb = candSide === "yes" ? fairProbYes : 1 - fairProbYes;
+            chosenProb = blendedProb;
             chosenAsk = candAsk;
-            confluenceScore = Math.min(6, Math.max(liveConfluence, candScore));
-            reason = `QUANT +EV CONFIRMADO (${candSource} · +EV +${candEdge.toFixed(1)}¢ · respaldo autónomo por Gemini ${geminiStatus || "timeout"}) -> ${candSide.toUpperCase()}`;
-          } else {
-            reason = `IA + Quant en espera (Gemini no disponible para confirmar ${candSide.toUpperCase()}): ${aiErr?.message || aiErr}`;
+            reason = `IA MACRO 60s + QUANT (${aiPrediction.confidence}% · ${candSource} · +EV +${blendedNetEdge.toFixed(1)}¢) -> ${candSide.toUpperCase()} | ${aiPrediction.reasoning}`;
           }
         }
       }

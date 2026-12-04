@@ -273,22 +273,30 @@ test("Strike Shield bypasses losing-target micro-noise hold on catastrophic coll
   assert.equal(collapse.shielded, false);
 });
 
-test("Gemini 4 requests omit deprecated temperature parameter while flash-lite keeps temperature", async () => {
+test("Gemini 4 requests omit deprecated temperature parameter while flash-lite primary keeps temperature", async () => {
+  assert.equal(AI_MODEL_NAME, "gemini-3.1-flash-lite", "Primary model must default directly to gemini-3.1-flash-lite");
+  const prevEnvModel = process.env.GEMINI_MODEL;
+  process.env.GEMINI_MODEL = "gemini-4-hydrogen";
   resetAiModelHealth();
-  const seenConfigs: Array<{ model: string; hasTemp: boolean }> = [];
-  await generateStructuredJsonWithRetry(null, "ping", {}, {
-    sleep: async () => {},
-    invoker: async ({ model, config }) => {
-      seenConfigs.push({ model, hasTemp: Object.prototype.hasOwnProperty.call(config, "temperature") });
-      if (model === AI_MODEL_NAME) {
-        throw new Error("503 temporary");
-      }
-      return { text: '{"ok":true}' };
-    },
-  });
-  assert.equal(seenConfigs[0].model, AI_MODEL_NAME);
-  assert.equal(seenConfigs[0].hasTemp, false, "gemini-4-* must NOT pass deprecated temperature param");
-  assert.equal(seenConfigs[1].model, AI_FALLBACK_MODEL_NAME);
-  assert.equal(seenConfigs[1].hasTemp, true, "gemini-3.1-flash-lite may pass temperature");
-  resetAiModelHealth();
+  try {
+    const seenConfigs: Array<{ model: string; hasTemp: boolean }> = [];
+    await generateStructuredJsonWithRetry(null, "ping", {}, {
+      sleep: async () => {},
+      invoker: async ({ model, config }) => {
+        seenConfigs.push({ model, hasTemp: Object.prototype.hasOwnProperty.call(config, "temperature") });
+        if (model === "gemini-4-hydrogen") {
+          throw new Error("503 temporary");
+        }
+        return { text: '{"ok":true}' };
+      },
+    });
+    assert.equal(seenConfigs[0].model, "gemini-4-hydrogen");
+    assert.equal(seenConfigs[0].hasTemp, false, "gemini-4-* must NOT pass deprecated temperature param");
+    assert.equal(seenConfigs[1].model, AI_FALLBACK_MODEL_NAME);
+    assert.equal(seenConfigs[1].hasTemp, true, "non-gemini-4 models may pass temperature");
+  } finally {
+    if (prevEnvModel === undefined) delete process.env.GEMINI_MODEL;
+    else process.env.GEMINI_MODEL = prevEnvModel;
+    resetAiModelHealth();
+  }
 });

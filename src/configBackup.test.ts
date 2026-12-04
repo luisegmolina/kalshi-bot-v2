@@ -262,19 +262,20 @@ test("Winning BTC/ETH 24/7 preset and standalone JSON file pass full validation"
   const merged: BotConfig = { ...current, ...parsedProgrammatic.configPatch };
   assert.equal(validateBotConfigInput(merged), null);
   assert.deepEqual(merged.enabled_series, ["KXBTC15M", "KXETH15M"]);
-  assert.equal(merged.tp_cents, 18);
+  assert.equal(merged.strategy_mode, "smart_15m_automaton");
+  assert.equal(merged.prob_model, "ensemble");
+  assert.equal(merged.ml_model_enabled, 1);
+  assert.equal(merged.tp_cents, 16);
   assert.equal(merged.sl_cents, 14);
-  assert.equal(merged.ai_min_confidence, 65);
-  assert.equal(merged.min_edge_cents, 5);
-  assert.equal(merged.max_price_cents, 70);
-  assert.equal(merged.pre_endgame_discount_enabled, 1);
+  assert.equal(merged.min_edge_cents, 6);
+  assert.equal(merged.min_price_cents, 38);
+  assert.equal(merged.max_price_cents, 68);
+  assert.equal(merged.poll_interval_sec, 0.5);
+  assert.equal(merged.maker_timeout_sec, 2.5);
+  assert.equal(merged.pre_endgame_discount_enabled, 0);
   assert.equal(merged.max_trades_per_market, 1);
-  assert.equal(merged.scale_out_50_enabled, 0);
-  assert.equal(merged.elastic_tp_enabled, 0);
-  assert.equal(merged.streak_accelerator_enabled, 0);
-  assert.equal(merged.manual_pos_sl_mode, "hold_settlement");
-  assert.equal(merged.max_daily_loss_usd, 12);
-  assert.equal(WINNING_BTC_ETH_CONFIG_SETTINGS.tp_cents, 18);
+  assert.equal(merged.manual_pos_sl_mode, "target_break");
+  assert.equal(WINNING_BTC_ETH_CONFIG_SETTINGS.tp_cents, 16);
 
   // Validate standalone downloadable file in public/
   const filePath = path.join(process.cwd(), "public", "kalshi-config-ganadora-btc-eth-24x7.json");

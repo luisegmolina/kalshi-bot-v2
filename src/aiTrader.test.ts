@@ -161,11 +161,11 @@ test("generateStructuredJsonWithRetry fails over immediately on 503 and puts ove
     },
   });
 
-  // Attempt 1 hit primary (LOW), immediately failed over with 0ms delay to flash-lite (MINIMAL)
+  // Attempt 1 hit primary gemini-3.1-flash-lite (MINIMAL), immediately failed over with 0ms delay to fallback (MINIMAL)
   assert.equal(res.modelUsed, AI_FALLBACK_MODEL_NAME);
   assert.equal(calls.length, 2);
   assert.equal(calls[0].model, AI_MODEL_NAME);
-  assert.equal(calls[0].thinkingLevel, ThinkingLevel.LOW);
+  assert.equal(calls[0].thinkingLevel, ThinkingLevel.MINIMAL);
   assert.equal(calls[1].model, AI_FALLBACK_MODEL_NAME);
   assert.equal(calls[1].thinkingLevel, ThinkingLevel.MINIMAL);
   assert.deepEqual(delays, []);

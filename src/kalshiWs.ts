@@ -236,6 +236,7 @@ export class KalshiWsStream {
   private maxSubscribedTickers: number;
   lastMessageAtMs = 0;
   onFillCallback: ((fillMsg: any) => void) | null = null;
+  onOrderbookTickCallback: ((ticker: string) => void) | null = null;
 
   constructor(
     mode: string,
@@ -631,6 +632,9 @@ export class KalshiWsStream {
         if (tk) {
           const prev = this.books.get(tk);
           this.books.set(tk, applyOrderbookWsEventInPlace(prev, t, msg, this.lastMessageAtMs));
+          if (this.onOrderbookTickCallback) {
+            this.onOrderbookTickCallback(tk);
+          }
         }
       } else if (t === "fill") {
         if (this.onFillCallback) {

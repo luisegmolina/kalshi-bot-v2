@@ -253,7 +253,7 @@ export interface MlFeatureExtractionInput {
 
 export const ML_MIN_SAMPLES_TO_TRAIN = 40;
 export const ML_RECOMMENDED_SAMPLES = 200;
-export const ML_MAX_DATASET_RECORDS = 25_000;
+export const ML_MAX_DATASET_RECORDS = 5_000;
 export const ML_LATE_SNAPSHOT_INTERVAL_MS = 5_000;
 export const ML_MAX_ARTIFACT_BYTES = 512_000;
 export const ML_DEFAULT_BLEND_WEIGHT = 0.2;

@@ -47,8 +47,26 @@ test("AI Speed #1: Speculative hedging fires flash-lite when primary stalls, omi
   });
   assert.equal(fastRes.modelUsed, AI_MODEL_NAME);
   assert.equal(seenConfigs.length, 1, "Fast primary must not trigger speculative hedge");
-  assert.equal(seenConfigs[0].hasMaxOutputTokens, false, "Gemini 4 must omit maxOutputTokens so thinking tokens never truncate JSON");
+  assert.equal(seenConfigs[0].hasMaxOutputTokens, true, "gemini-3.1-flash-lite primary sets bounded maxOutputTokens");
   assert.equal(seenConfigs[0].systemInstruction, "Sys fast");
+
+  // Verify Gemini 4 override still omits maxOutputTokens so thinking tokens never truncate JSON
+  const prevModelEnv = process.env.GEMINI_MODEL;
+  process.env.GEMINI_MODEL = "gemini-4-hydrogen";
+  try {
+    let gem4HasMaxTokens = true;
+    await generateStructuredJsonWithRetry(null, "gem4 prompt", {}, {
+      invoker: async ({ config }) => {
+        gem4HasMaxTokens = "maxOutputTokens" in config;
+        return { text: '{"decision":"yes"}' };
+      },
+    });
+    assert.equal(gem4HasMaxTokens, false, "Gemini 4 must omit maxOutputTokens so thinking tokens never truncate JSON");
+  } finally {
+    if (prevModelEnv === undefined) delete process.env.GEMINI_MODEL;
+    else process.env.GEMINI_MODEL = prevModelEnv;
+    resetAiModelHealth();
+  }
 
   // Scenario B: Primary stalls (> hedgeDelayMs) -> flash-lite hedge wins immediately in ~35ms!
   // Losing 2 consecutive hedge races routes primary into a 60s slow-lane cooldown automatically.

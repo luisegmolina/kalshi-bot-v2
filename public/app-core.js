@@ -55,8 +55,8 @@
 
     const CLIENT_CONFIG_NUMERIC_SPECS = {
       ai_min_confidence: { kind: "float", min: 40, max: 95, decimals: 1, es: "Confianza mínima IA (%)", en: "Min AI confidence (%)" },
-      poll_interval_sec: { kind: "int", min: 1, max: 300, decimals: 0, es: "Escaneo rápido (seg)", en: "Fast scan interval (s)" },
-      maker_timeout_sec: { kind: "int", min: 4, max: 30, decimals: 0, es: "Timeout Maker (seg)", en: "Maker timeout (s)" },
+      poll_interval_sec: { kind: "float", min: 0.5, max: 300, decimals: 1, es: "Escaneo rápido (seg)", en: "Fast scan interval (s)" },
+      maker_timeout_sec: { kind: "float", min: 2, max: 30, decimals: 1, es: "Timeout Maker (seg)", en: "Maker timeout (s)" },
       reentry_cooldown_sec: { kind: "int", min: 0, max: 900, decimals: 0, es: "Cooldown re-entrada (seg)", en: "Re-entry cooldown (s)" },
       max_total_open_positions: { kind: "int", min: 1, max: 30, decimals: 0, es: "Máx posiciones simultáneas", en: "Max simultaneous positions" },
       min_edge_cents: { kind: "float", min: 1, max: 40, decimals: 2, es: "Edge mínimo (¢)", en: "Min edge (¢)" },

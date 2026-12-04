@@ -153,6 +153,7 @@ import {
   applyEndgameSizeMultiplier,
   computeDailyStreakRiskMultiplier,
   computeEndgameQualityBankrollPct,
+  computeRoundTripNetEdgeCents,
   computeTwap60sSettlementStatus,
   evaluateBtcLeadLagSignal,
   evaluateElasticTpExpansion,
@@ -967,6 +968,37 @@ export function matchRecentMakerAttempt(
  * (entry Maker or Taker fee + exit Taker fee) plus at least ~0.5c net profit buffer.
  * Fixes #1632 (+2c -> -$0.31 net), #1613 (+3c -> -$0.05 net), and #1756 (+2c -> -$0.10 net).
  */
+export const ML_LIQUID_CAPTURE_SERIES: ReadonlySet<string> = new Set(["KXBTC15M", "KXETH15M"]);
+
+/**
+ * Filters ML dataset collection strictly to active deep-liquidity crypto benchmarks (`KXBTC15M`, `KXETH15M`)
+ * with valid two-sided executable quotes, preventing empty/one-sided illiquid series from polluting RAM and disk.
+ */
+export function shouldCaptureMlLiquidSnapshot(
+  seriesTicker: string,
+  quotes: { yes_bid: number | null; yes_ask: number | null; no_bid: number | null; no_ask: number | null },
+  quoteSource: string
+): boolean {
+  const sUp = String(seriesTicker || "").trim().toUpperCase();
+  if (!ML_LIQUID_CAPTURE_SERIES.has(sUp)) return false;
+  if (!quoteSource || quoteSource === "empty" || quoteSource === "http_error" || quoteSource === "one_sided") {
+    return false;
+  }
+  if (
+    quotes.yes_bid === null ||
+    quotes.yes_ask === null ||
+    quotes.no_bid === null ||
+    quotes.no_ask === null ||
+    quotes.yes_bid < 1 ||
+    quotes.yes_ask > 99 ||
+    quotes.no_bid < 1 ||
+    quotes.no_ask > 99
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function calcFeeAwareBeFloorCents(entryCents: number, entryIsMaker = false): number {
   const e = Math.max(1, Math.min(98, Math.trunc(entryCents)));
   const entryFee = entryIsMaker ? kalshiTakerFeeCents(e) * 0.25 : kalshiTakerFeeCents(e);
@@ -1034,15 +1066,19 @@ export function evaluateStrikeShieldDecision(params: {
   // Guard against delayed/contangoed feeds AND thin-altcoin single-source lag falsely claiming "winning target"
   // while Kalshi's live institutional book already collapsed past our Stop Loss (fixes #11253/#11679 BRENT +70x ATR -> -36c,
   // #11683 WTI +0.71x ATR -> -30c, #11647 BNB +2.69x ATR -> -35c, #11324 SOL +0.13x ATR -> -44c, #11548 NEAR -> -27c)!
+  const hardSlDropExceeded = hasValidEntry && effSlCents > 0 && currentBid <= entryCents - (effSlCents + 2);
+  const inTerminalGammaZone = minutesLeft < 4.0;
   const basisFeedContradictedByBook =
     isBasisProneSpot && (currentBid <= 22 || (isBotManagedTpSl && currentBid <= entryCents - effSlCents));
-  const bookCollapseBeyondSl = isBotManagedTpSl && currentBid <= entryCents - (effSlCents + 5);
-  const bookContradictsFreshSpot = isBotManagedTpSl && hasFreshSpot && currentBid <= entryCents - (effSlCents + 3);
+  const bookCollapseBeyondSl = isBotManagedTpSl && currentBid <= entryCents - (effSlCents + 2);
+  const bookContradictsFreshSpot =
+    isBotManagedTpSl && (currentBid <= entryCents - (effSlCents + 2) || inTerminalGammaZone);
   const absurdBasisCushion =
     hasFreshSpot && (cushionAtr > 12 || (isBotManagedTpSl && cushionAtr > 4.0 && currentBid <= entryCents - effSlCents));
   const singleSourceUnreliable = isBotManagedTpSl && hasFreshSpot && spotCtx?.sourceCount === 1;
   const razorThinLeadUnreliable = isBotManagedTpSl && hasFreshSpot && cushionAtr >= 0 && cushionAtr < 0.65;
   const targetShieldInvalidated =
+    hardSlDropExceeded ||
     basisFeedContradictedByBook ||
     bookCollapseBeyondSl ||
     bookContradictsFreshSpot ||
@@ -1052,7 +1088,8 @@ export function evaluateStrikeShieldDecision(params: {
   const isWinningTarget =
     hasFreshSpot && signedWinDistUsd !== null && signedWinDistUsd >= 0 && !targetShieldInvalidated;
 
-  // 0. UNIVERSAL HARD RULES: NEVER activate Stop Loss unless SL price condition is met AND losing the 15m round!
+  // 0. UNIVERSAL HARD RULES: NEVER activate Stop Loss unless SL price condition is met AND losing the 15m round,
+  //    AND NEVER retain a breached Hard Stop Loss (`effSlCents > 0`) when <4.0m left or drop >= `sl_cents + 2¢`!
   if (trigger === "SL" && isWinningPosition) {
     return {
       overrideTrigger: null,
@@ -1071,6 +1108,17 @@ export function evaluateStrikeShieldDecision(params: {
       hasFreshSpot,
     };
   }
+  if (trigger === "SL" && effSlCents > 0 && !pos.is_endgame && (hardSlDropExceeded || inTerminalGammaZone)) {
+    return {
+      overrideTrigger: "SL",
+      shielded: false,
+      shieldReason: inTerminalGammaZone
+        ? `Hard Stop Loss inviolable (<4.0m restantes: ${minutesLeft.toFixed(2)}m): prohibido retener SL en zona gamma.`
+        : `Hard Stop Loss inviolable (caída >= SL+2¢: Bid ${currentBid}¢ vs entrada ${Math.trunc(entryCents)}¢).`,
+      cushionAtr,
+      hasFreshSpot,
+    };
+  }
   if (trigger === "SL" && isWinningTarget) {
     return {
       overrideTrigger: null,
@@ -1080,7 +1128,15 @@ export function evaluateStrikeShieldDecision(params: {
       hasFreshSpot,
     };
   }
-  if (trigger === "SL" && params.requireVerifiedTargetLoss && !hasFreshSpot && !bookCollapseBeyondSl && currentBid > 8) {
+  if (
+    trigger === "SL" &&
+    params.requireVerifiedTargetLoss &&
+    !hasFreshSpot &&
+    !bookCollapseBeyondSl &&
+    !hardSlDropExceeded &&
+    !(effSlCents > 0 && inTerminalGammaZone) &&
+    currentBid > 8
+  ) {
     return {
       overrideTrigger: null,
       shielded: true,
@@ -1133,7 +1189,14 @@ export function evaluateStrikeShieldDecision(params: {
       return { overrideTrigger: trigger, shielded: false, cushionAtr, hasFreshSpot };
     }
     if (manualMode === "target_break" && trigger === "SL") {
-      if (hasFreshSpot && !basisFeedContradictedByBook && cushionAtr >= -0.22 && minutesLeft > 0.4) {
+      const minLeftForManualShield = effSlCents > 0 ? 4.0 : 0.4;
+      if (
+        hasFreshSpot &&
+        !basisFeedContradictedByBook &&
+        !hardSlDropExceeded &&
+        cushionAtr >= -0.22 &&
+        minutesLeft >= minLeftForManualShield
+      ) {
         return {
           overrideTrigger: null,
           shielded: true,
@@ -1146,21 +1209,18 @@ export function evaluateStrikeShieldDecision(params: {
     return { overrideTrigger: trigger, shielded: false, cushionAtr, hasFreshSpot };
   }
 
-  // 3. Non-TP/SL positions only: guard against 1-tick micro-noise negative touches at the Strike (`-0.22 <= cushionAtr < 0`).
-  // Bot-managed TP/SL positions (`isBotManagedTpSl`) MUST NOT hold an already-breached Stop Loss once Spot has crossed
-  // to the LOSING side of the Strike (`cushionAtr < 0`), preventing -14c SLs from bleeding to -25c (#2077, #2059)!
-  const catastrophicLossBeyondSl =
-    hasValidEntry && effSlCents > 0 && currentBid <= entryCents - (effSlCents + 5);
+  // 3. Non-TP/SL positions only (effSlCents === 0) outside final 4m gamma zone:
+  // Hard Stop Loss (`effSlCents > 0`) NEVER retains SL once breached on the losing side, <4m left, or beyond SL+2c!
   if (
     trigger === "SL" &&
     !isBotManagedTpSl &&
     Number(cfg.strike_shield_enabled ?? 1) !== 0 &&
     hasFreshSpot &&
     !targetShieldInvalidated &&
-    !catastrophicLossBeyondSl &&
+    !hardSlDropExceeded &&
     cushionAtr < 0 &&
     cushionAtr >= -0.22 &&
-    minutesLeft > 0.6
+    minutesLeft >= 4.0
   ) {
     return {
       overrideTrigger: null,
@@ -1216,7 +1276,8 @@ export function shouldHoldStopLossForWickConfirmation(params: {
   const nowMs = params.nowMs ?? Date.now();
   const spread = params.spreadCents !== null && Number.isFinite(params.spreadCents) ? Math.max(0, params.spreadCents) : 0;
   const ageMs = params.pos.opened_at_ms ? Math.max(0, nowMs - params.pos.opened_at_ms) : 60_000;
-  const needsTwoTickConfirm = params.minutesLeft > 1.5 && (spread >= 12 || ageMs < 4_000);
+  // Never delay a Hard Stop Loss inside the final 4.0 minutes of a 15m round (terminal gamma acceleration)
+  const needsTwoTickConfirm = params.minutesLeft >= 4.0 && (spread >= 12 || ageMs < 4_000);
   if (!needsTwoTickConfirm) {
     return { hold: false, nextConfirmTicks: 0, nextFirstSeenMs: 0 };
   }
@@ -2191,6 +2252,23 @@ export class TradingBot {
       return;
     }
     this.wakeLoopNow();
+  }
+
+  private lastWsBookWakeMs = 0;
+
+  private triggerWsBookWake(): void {
+    if (!this.running || this.pendingBotOrderTickers.size > 0) return;
+    const now = Date.now();
+    // Throttle event-driven WS L2 wakeups to <= 5x/sec (200ms) so live book ticks wake 0.5s scan immediately without CPU spin
+    if (now - this.lastWsBookWakeMs < 200) return;
+    this.lastWsBookWakeMs = now;
+    if (this.loopTimer && this.loopWakeResolver) {
+      clearTimeout(this.loopTimer);
+      this.loopTimer = null;
+      const wake = this.loopWakeResolver;
+      this.loopWakeResolver = null;
+      wake();
+    }
   }
 
   recordTickerQuote(
@@ -4887,6 +4965,7 @@ export class TradingBot {
   ): void {
     // Never let the parallel Admin Demo Shadow worker write Kalshi Demo orderbooks into the LIVE ML dataset
     if (this.isAdminDemoShadow) return;
+    if (!ML_LIQUID_CAPTURE_SERIES.has(String(seriesTicker || "").trim().toUpperCase())) return;
     const capturedAtMs = Date.now();
     const closeMs = closeIso ? parseIsoMs(closeIso) : null;
     const secondsLeft = closeMs !== null ? (closeMs - capturedAtMs) / 1000 : minutesLeft * 60;
@@ -4910,7 +4989,10 @@ export class TradingBot {
       resolvedQuoteSource === "empty" && extra?.obSource === "http_error"
         ? "http_error"
         : resolvedQuoteSource;
-    if (shouldSkipMlPinnedOrClosedBook(phase, quotes, quoteSource, extra?.lastPriceCents ?? null)) {
+    if (
+      !shouldCaptureMlLiquidSnapshot(seriesTicker, quotes, quoteSource) ||
+      shouldSkipMlPinnedOrClosedBook(phase, quotes, quoteSource, extra?.lastPriceCents ?? null)
+    ) {
       return;
     }
     if (phase === "late") {
@@ -5324,8 +5406,9 @@ export class TradingBot {
       }
 
       const cfg = this.getRuntimeConfig();
-      const interval = Math.max(1, Math.trunc(Number(cfg.poll_interval_sec || 2)));
-      let waitMs = interval * 1000;
+      const rawIntervalSec = Number(cfg.poll_interval_sec ?? 0.5);
+      const intervalSec = Number.isFinite(rawIntervalSec) && rawIntervalSec > 0 ? Math.max(0.5, rawIntervalSec) : 0.5;
+      let waitMs = Math.round(intervalSec * 1000);
 
       try {
         const wasInErrorPause = errors >= 5;
@@ -6303,9 +6386,17 @@ export class TradingBot {
     let noBid = primaryIsOpen ? centsFromMarket(market, "no_bid", "no_bid_dollars") : null;
 
     if (primaryIsOpen) {
-      client.ensureWsStream([ticker, ...Object.keys(this.openPositions)], () => this.triggerWsFillSync());
+      client.ensureWsStream(
+        [ticker, ...Object.keys(this.openPositions)],
+        () => this.triggerWsFillSync(),
+        () => this.triggerWsBookWake()
+      );
     } else if (Object.keys(this.openPositions).length > 0) {
-      client.ensureWsStream(Object.keys(this.openPositions), () => this.triggerWsFillSync());
+      client.ensureWsStream(
+        Object.keys(this.openPositions),
+        () => this.triggerWsFillSync(),
+        () => this.triggerWsBookWake()
+      );
     }
     this.wsConnected = client.isWsConnected();
 
@@ -8424,7 +8515,12 @@ export class TradingBot {
                 askCents: askPrice,
                 bidCents: freshBid,
                 minutesLeft: chosen.minutesLeft,
-                waitMsOverride: process.env.NODE_ENV === "test" ? 80 : 2_200,
+                waitMsOverride:
+                  process.env.NODE_ENV === "test"
+                    ? 80
+                    : Number(cfg.maker_timeout_sec) > 0 && Number(cfg.maker_timeout_sec) <= 5
+                    ? Math.round(Number(cfg.maker_timeout_sec) * 1000)
+                    : 2_500,
               });
           let remainingAfterSmartMaker = contracts;
           if (smartMakerPlan.shouldTryMakerFirst) {
@@ -8546,7 +8642,35 @@ export class TradingBot {
                     return 0;
                   }
                 } else {
-                  askPrice = postGuard.execAsk;
+                  const liveSpreadAfterMaker =
+                    liveA !== null && liveB !== null ? Math.max(0, liveA - liveB) : 2;
+                  const rtEdgeEval = !isEndgameEntry
+                    ? computeRoundTripNetEdgeCents({
+                        fairProbSide: fairSideProb,
+                        entryAskCents: postGuard.execAsk,
+                        spreadCents: liveSpreadAfterMaker,
+                        tpCents: Math.max(0, Math.trunc(Number(mktCfg.tp_cents ?? cfg.tp_cents ?? 16))),
+                        exitIsMaker: false,
+                        minNetEdgeCents: 5.5,
+                      })
+                    : null;
+                  if (rtEdgeEval && !rtEdgeEval.allowsTakerConversion) {
+                    if (smartMakerFilledCount > 0) {
+                      filled = smartMakerFilledCount;
+                      askPrice = smPx;
+                      entryMostlyMaker = true;
+                      remainingAfterSmartMaker = 0;
+                    } else {
+                      logEvent(
+                        "INFO",
+                        `Smart Maker 2.5s expiró en ${execTicker}: conversión Taker IOC omitida por Edge Neto ida/vuelta insuficiente (+${rtEdgeEval.netEdgeCents.toFixed(2)}¢ < +5.50¢ tras costos ${rtEdgeEval.roundTripCostCents.toFixed(2)}¢).`,
+                        this.userId
+                      );
+                      return 0;
+                    }
+                  } else {
+                    askPrice = postGuard.execAsk;
+                  }
                 }
                 }
               } else if (remainingAfterSmartMaker === 0) {

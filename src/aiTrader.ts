@@ -4,8 +4,8 @@ import { PRESETS_CFG } from "./presets.js";
 import { getPersistedGeminiQuotaState, savePersistedGeminiQuotaState } from "./database.js";
 import { getRegime, type Regime } from "./regime.js";
 
-export const AI_MODEL_NAME = "gemini-4-hydrogen";
-export const AI_FALLBACK_MODEL_NAME = "gemini-3.1-flash-lite";
+export const AI_MODEL_NAME = "gemini-3.1-flash-lite";
+export const AI_FALLBACK_MODEL_NAME = "gemini-2.5-flash";
 
 export interface AiMarketContext {
   ticker: string;
@@ -106,6 +106,8 @@ export interface AiStrategyRecommendation {
 
 const aiCache = new Map<string, { ts: number; prediction: AiPrediction }>();
 const aiInFlight = new Map<string, Promise<AiPrediction>>();
+const bgMacroBiasCache = new Map<string, { ts: number; prediction: AiPrediction }>();
+const bgMacroBiasInFlight = new Map<string, Promise<void>>();
 const advisorCache = new Map<string, { ts: number; recommendation: AiStrategyRecommendation }>();
 const advisorInFlight = new Map<string, Promise<AiStrategyRecommendation>>();
 
@@ -716,11 +718,51 @@ export function validateAiDecision(rawJson: any, ctx: AiMarketContext): Omit<AiP
 export function clearAiCache(tickerPrefix?: string): void {
   if (!tickerPrefix) {
     aiCache.clear();
+    bgMacroBiasCache.clear();
     return;
   }
   for (const key of aiCache.keys()) {
     if (key.includes(tickerPrefix)) aiCache.delete(key);
   }
+  for (const key of bgMacroBiasCache.keys()) {
+    if (key.includes(tickerPrefix)) bgMacroBiasCache.delete(key);
+  }
+}
+
+/**
+ * Non-blocking 0ms macro bias reader & background refresher (60s cadence per series).
+ * NEVER awaits external Gemini HTTP calls on the hot order execution path:
+ * - Returns warm cached `AiPrediction` immediately (`<0.1ms`) if updated within `ttlMs` (default 60s).
+ * - Triggers an asynchronous fire-and-forget background refresh at most once every `ttlMs` per series.
+ */
+export function peekOrRefreshBackgroundAiMacroBias(
+  ctx: AiMarketContext,
+  ttlMs = 60_000,
+  nowMs = Date.now()
+): AiPrediction | null {
+  const seriesKey = String(ctx.series_ticker || ctx.ticker || "KXBTC15M").trim().toUpperCase();
+  const cached = bgMacroBiasCache.get(seriesKey);
+  const isFresh = Boolean(cached && nowMs - cached.ts <= ttlMs);
+
+  if (!isFresh && !bgMacroBiasInFlight.has(seriesKey) && Boolean((process.env.GEMINI_API_KEY || "").trim())) {
+    const job = (async () => {
+      try {
+        const pred = await runGeminiMarketPrediction(ctx);
+        bgMacroBiasCache.set(seriesKey, { ts: Date.now(), prediction: pred });
+        if (bgMacroBiasCache.size > 40) {
+          const oldest = bgMacroBiasCache.keys().next().value;
+          if (oldest !== undefined) bgMacroBiasCache.delete(oldest);
+        }
+      } catch {
+        // Silent background fail-safe: deterministic Quant + Ensemble + ML engine continues with 0ms latency
+      } finally {
+        bgMacroBiasInFlight.delete(seriesKey);
+      }
+    })();
+    bgMacroBiasInFlight.set(seriesKey, job);
+  }
+
+  return cached && nowMs - cached.ts <= Math.max(ttlMs, 90_000) ? cached.prediction : null;
 }
 
 export function classifyGeminiHttpStatus(err: unknown): number {

@@ -538,18 +538,45 @@ export class KalshiClient {
     }
   }
 
-  private updateClockOffsetFromResponse(res: Response): void {
+  private updateClockOffsetFromResponse(res: Response, t0Ms?: number, t1Ms?: number, parsedBody?: any): void {
+    const nowT1 = Number.isFinite(t1Ms) ? (t1Ms as number) : Date.now();
+    const startT0 = Number.isFinite(t0Ms) ? (t0Ms as number) : nowT1;
+    const rttMs = Math.max(0, nowT1 - startT0);
+    const midClientMs = Math.round(startT0 + rttMs / 2);
+
     const dateHdr = res.headers?.get?.("date");
-    if (!dateHdr) return;
-    const serverMs = Date.parse(dateHdr);
-    if (!Number.isFinite(serverMs)) return;
-    const sampleOffset = serverMs - Date.now();
+    const hdrMs = dateHdr ? Date.parse(dateHdr) : Number.NaN;
+
+    // Prefer sub-millisecond server timestamp from JSON body when present and coherent,
+    // otherwise use Cristian's NTP midpoint with +500ms unbiased RFC-7231 Date second midpoint.
+    let serverMs = Number.NaN;
+    const rawBodyTs = parsedBody?.updated_ts ?? parsedBody?.server_ts ?? parsedBody?.ts ?? null;
+    if (rawBodyTs !== null && rawBodyTs !== undefined) {
+      const numTs = Number(rawBodyTs);
+      if (Number.isFinite(numTs) && numTs > 1_600_000_000) {
+        const candMs =
+          numTs > 1e14 ? Math.round(numTs / 1000) : numTs > 1e11 ? Math.round(numTs) : Math.round(numTs * 1000);
+        if (!Number.isFinite(hdrMs) || Math.abs(candMs - hdrMs) <= 2_500) {
+          serverMs = candMs;
+        }
+      }
+    }
+    if (!Number.isFinite(serverMs)) {
+      if (!Number.isFinite(hdrMs)) return;
+      serverMs = hdrMs + 500;
+    }
+
+    const sampleOffset = serverMs - midClientMs;
     // Ignore extreme >10m outliers from malformed proxy headers
     if (Math.abs(sampleOffset) > 600_000) return;
-    this.serverClockOffsetMs =
-      this.clockOffsetSamples === 0
-        ? sampleOffset
-        : Math.round(this.serverClockOffsetMs * 0.8 + sampleOffset * 0.2);
+
+    if (this.clockOffsetSamples === 0 || Math.abs(sampleOffset - this.serverClockOffsetMs) >= 250) {
+      // Immediate step-lock on first sample or >=250ms drift jump so clock stays within <50ms of Kalshi
+      this.serverClockOffsetMs = sampleOffset;
+    } else {
+      const alpha = rttMs <= 180 ? 0.35 : 0.15;
+      this.serverClockOffsetMs = Math.round(this.serverClockOffsetMs * (1 - alpha) + sampleOffset * alpha);
+    }
     this.clockOffsetSamples++;
   }
 
@@ -604,7 +631,11 @@ export class KalshiClient {
     }
   }
 
-  ensureWsStream(tickers: string[], onFill?: (fillMsg: any) => void): void {
+  ensureWsStream(
+    tickers: string[],
+    onFill?: (fillMsg: any) => void,
+    onBookTick?: (ticker: string) => void
+  ): void {
     if (!this.apiKeyId || !this.privateKey || !this.keyType || process.env.NODE_ENV === "test") return;
     if (!this.wsStream) {
       // 80-ticker capacity comfortably holds 21+ 15m series across overlapping rollovers + open positions.
@@ -612,6 +643,9 @@ export class KalshiClient {
     }
     if (onFill) {
       this.wsStream.onFillCallback = onFill;
+    }
+    if (onBookTick) {
+      this.wsStream.onOrderbookTickCallback = onBookTick;
     }
     this.wsStream.ensureSubscribed(tickers);
   }
@@ -878,8 +912,15 @@ export class KalshiClient {
       } finally {
         clearTimeout(timer);
       }
-      this.lastLatencyMs = Date.now() - t0;
-      this.updateClockOffsetFromResponse(resp);
+      const t1 = Date.now();
+      this.lastLatencyMs = t1 - t0;
+      let parsedForClock: any = null;
+      if (resp.status < 400 && txt && txt.charCodeAt(0) === 123) {
+        try {
+          parsedForClock = JSON.parse(txt);
+        } catch {}
+      }
+      this.updateClockOffsetFromResponse(resp, t0, t1, parsedForClock);
 
       if (resp.status === 429) {
         if (isMarketsDiscovery) {
@@ -964,7 +1005,7 @@ export class KalshiClient {
           });
         } catch {}
       }
-      return txt ? JSON.parse(txt) : {};
+      return parsedForClock !== null ? parsedForClock : txt ? JSON.parse(txt) : {};
     }
     throw new Error("Kalshi HTTP 429: too many requests");
   }

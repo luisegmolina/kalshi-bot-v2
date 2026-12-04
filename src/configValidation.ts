@@ -198,8 +198,8 @@ export interface FieldValidationSpec {
  */
 export const CONFIG_NUMERIC_FIELD_SPECS: Record<string, FieldValidationSpec> = {
   ai_min_confidence: { kind: "float", min: 40, max: 95, decimals: 1, labelEs: "Confianza mínima IA (%)", labelEn: "Min AI confidence (%)" },
-  poll_interval_sec: { kind: "int", min: 1, max: 300, decimals: 0, labelEs: "Escaneo rápido (seg)", labelEn: "Fast scan interval (s)" },
-  maker_timeout_sec: { kind: "int", min: 4, max: 30, decimals: 0, labelEs: "Timeout Maker (seg)", labelEn: "Maker timeout (s)" },
+  poll_interval_sec: { kind: "float", min: 0.5, max: 300, decimals: 1, labelEs: "Escaneo rápido (seg)", labelEn: "Fast scan interval (s)" },
+  maker_timeout_sec: { kind: "float", min: 2, max: 30, decimals: 1, labelEs: "Timeout Maker (seg)", labelEn: "Maker timeout (s)" },
   reentry_cooldown_sec: { kind: "int", min: 0, max: 900, decimals: 0, labelEs: "Cooldown re-entrada (seg)", labelEn: "Re-entry cooldown (s)" },
   max_total_open_positions: { kind: "int", min: 1, max: HARD_MAX_SIMULTANEOUS_POSITIONS, decimals: 0, labelEs: "Máx posiciones simultáneas", labelEn: "Max simultaneous positions" },
   min_edge_cents: { kind: "float", min: 1, max: 40, decimals: 2, labelEs: "Edge mínimo (¢)", labelEn: "Min edge (¢)" },
@@ -337,8 +337,8 @@ export function validateBotConfigInput(v: ConfigValidationInput): string | null 
   if (!Number.isInteger(v.contracts_per_trade) || !(1 <= v.contracts_per_trade && v.contracts_per_trade <= HARD_MAX_CONTRACTS_PER_ORDER)) {
     return `Contratos base fuera de rango (1 a ${HARD_MAX_CONTRACTS_PER_ORDER.toLocaleString("en-US")}).`;
   }
-  if (!Number.isInteger(v.poll_interval_sec) || v.poll_interval_sec < 1 || v.poll_interval_sec > 300) {
-    return "Intervalo de escaneo inválido (1 a 300s).";
+  if (!Number.isFinite(v.poll_interval_sec) || v.poll_interval_sec < 0.5 || v.poll_interval_sec > 300) {
+    return "Intervalo de escaneo inválido (0.5 a 300s).";
   }
   if (
     !Number.isFinite(v.max_daily_spend_usd) ||
@@ -402,11 +402,11 @@ export function validateBotConfigInput(v: ConfigValidationInput): string | null 
     return "ATR mínimo no puede ser mayor que ATR máximo.";
   }
   if (
-    !Number.isInteger(v.maker_timeout_sec) ||
+    !Number.isFinite(v.maker_timeout_sec) ||
     !Number.isInteger(v.reentry_cooldown_sec) ||
-    !(4 <= v.maker_timeout_sec && v.maker_timeout_sec <= 30 && 0 <= v.reentry_cooldown_sec && v.reentry_cooldown_sec <= 900)
+    !(2 <= v.maker_timeout_sec && v.maker_timeout_sec <= 30 && 0 <= v.reentry_cooldown_sec && v.reentry_cooldown_sec <= 900)
   ) {
-    return "Timeout Maker (4–30s) o Cooldown (0–900s) inválido.";
+    return "Timeout Maker (2–30s) o Cooldown (0–900s) inválido.";
   }
   if (
     !Number.isFinite(v.max_daily_loss_usd) ||
@@ -558,7 +558,11 @@ export function sanitizeCustomPresetSettings(
     clamp(num("max_daily_trades_per_series", currentCfg.max_daily_trades_per_series ?? 18), 1, 200)
   );
   merged.dynamic_trades_by_volatility = flag("dynamic_trades_by_volatility", currentCfg.dynamic_trades_by_volatility ?? 1);
-  merged.poll_interval_sec = Math.trunc(clamp(num("poll_interval_sec", currentCfg.poll_interval_sec), 1, 300));
+  const rawPollSec = num("poll_interval_sec", currentCfg.poll_interval_sec);
+  merged.poll_interval_sec =
+    rawPollSec > 0 && rawPollSec < 1
+      ? roundCleanFloat(clamp(rawPollSec, 0.5, 300), 1)
+      : roundCleanFloat(clamp(rawPollSec, 1, 300), 1);
   merged.tp_cents = Math.trunc(clamp(num("tp_cents", currentCfg.tp_cents), 0, 90));
   merged.sl_cents = Math.trunc(clamp(num("sl_cents", currentCfg.sl_cents), 0, 90));
   merged.min_edge_cents = roundCleanFloat(clamp(num("min_edge_cents", currentCfg.min_edge_cents), 1, 40), 2);
@@ -571,7 +575,7 @@ export function sanitizeCustomPresetSettings(
   merged.max_daily_profit_usd = roundCleanFloat(clamp(num("max_daily_profit_usd", currentCfg.max_daily_profit_usd), 0, 1_000_000), 2);
   merged.reentry_cooldown_sec = Math.trunc(clamp(num("reentry_cooldown_sec", currentCfg.reentry_cooldown_sec), 0, 900));
   merged.maker_entry = flag("maker_entry", currentCfg.maker_entry);
-  merged.maker_timeout_sec = Math.trunc(clamp(num("maker_timeout_sec", currentCfg.maker_timeout_sec), 4, 30));
+  merged.maker_timeout_sec = roundCleanFloat(clamp(num("maker_timeout_sec", currentCfg.maker_timeout_sec), 2, 30), 1);
   merged.trade_start_hour = Math.trunc(clamp(num("trade_start_hour", currentCfg.trade_start_hour), 0, 23));
   merged.trade_end_hour = Math.trunc(clamp(num("trade_end_hour", currentCfg.trade_end_hour), 0, 23));
   merged.auto_schedule_start = flag("auto_schedule_start", currentCfg.auto_schedule_start ?? 1);

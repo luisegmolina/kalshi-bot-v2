@@ -6528,6 +6528,8 @@ app.get("/api/candles", async (req, res) => {
       nowMs: syncedNowMs,
     });
 
+    // Yield the event loop before computing 960-tick basis + indicator arrays so UI chart rendering never stalls the 0.5s trading loop
+    await new Promise<void>((r) => setImmediate(r));
     const rawTicks1s = brtiStream.getRecentTicks1s(series, 960);
     const shifted = applyChartBasisToSeries(candles, rawTicks1s, basisCal.unitScale, basisCal.basisOffset);
     const spot = basisCal.calibratedSpot && basisCal.calibratedSpot > 0 ? basisCal.calibratedSpot : rawSpot;
@@ -6824,6 +6826,8 @@ app.get("/api/kalshi/brti", async (req, res) => {
       liveWs ? "brti_ws" : "brti_rest",
       liveWs?.tsMs || Date.now()
     );
+    // Yield the event loop before computing 960-tick basis + indicator arrays so UI chart rendering never stalls the 0.5s trading loop
+    await new Promise<void>((r) => setImmediate(r));
     const rawTicks1s = brtiStream.getRecentTicks1s(series, 960);
     const ticks1s = tickPayload.basis_calibrated
       ? applyChartBasisToSeries([], rawTicks1s, tickPayload.basis_unit_scale || 1, tickPayload.basis_offset || 0).ticks1s

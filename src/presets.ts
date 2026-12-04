@@ -1762,11 +1762,19 @@ export function calcExitProtectionLevels(tpCents: number): {
   if (tp < 10) {
     return { enabled: false, beArm: 0, beFloor: 0, trailEnabled: false, trailArm: 0, trailFloor: 0 };
   }
-  const beArm = Math.max(9, Math.min(tp - 3, Math.round(tp * 0.68)));
-  const beFloor = Math.max(5, Math.round(tp * 0.32));
+  // Activate Break-Even only from >= +10c on active 15m TPs (tp >= 14c) and lock +8c gross (~+6c net after round-trip fees)
+  // so winning trends are not choked prematurely at +5c..+7c while strictly maintaining 0 < beFloor < trailFloor < beArm < trailArm < tp.
+  const beArm =
+    tp >= 14
+      ? Math.max(10, Math.min(tp - 3, Math.round(tp * 0.68)))
+      : Math.max(8, Math.min(tp - 3, Math.round(tp * 0.68)));
+  const beFloor =
+    tp >= 14
+      ? Math.max(8, Math.min(beArm - 2, Math.round(tp * 0.5)))
+      : Math.max(5, Math.round(tp * 0.38));
   const trailEnabled = tp >= 15;
-  const trailArm = trailEnabled ? Math.max(beArm + 3, Math.min(tp - 2, Math.round(tp * 0.85))) : 0;
-  const trailFloor = trailEnabled ? Math.max(beFloor + 4, Math.round(tp * 0.55)) : 0;
+  const trailArm = trailEnabled ? Math.max(beArm + 2, Math.min(tp - 1, Math.round(tp * 0.85))) : 0;
+  const trailFloor = trailEnabled ? Math.min(beArm - 1, Math.max(beFloor + 1, Math.round(tp * 0.62))) : 0;
   return { enabled: true, beArm, beFloor, trailEnabled, trailArm, trailFloor };
 }
 
@@ -1893,27 +1901,27 @@ export const ADMIN_AUTO_WINNER_SERIES: ReadonlyArray<string> = ["KXBTC15M", "KXE
 
 export const ADMIN_AUTO_WINNER_CONFIG_PATCH: Partial<BotConfig> = {
   series_ticker: "KXBTC15M",
-  strategy_mode: "ai_quant_hybrid",
+  strategy_mode: "smart_15m_automaton",
   prob_model: "ensemble",
   ai_min_confidence: 68,
-  auto_select_profile: 1,
+  auto_select_profile: 0,
   admin_adaptive_mode: 1,
   auto_schedule_start: 1,
   multi_series_scan: 1,
   enabled_series: [...ADMIN_AUTO_WINNER_SERIES],
   max_total_open_positions: 2,
-  min_minutes_left: 2.5,
-  max_minutes_left: 13.8,
+  min_minutes_left: 4.0,
+  max_minutes_left: 13.5,
   min_edge_cents: 6,
   max_spread_cents: 4,
   min_price_cents: 38,
-  max_price_cents: 72,
-  tp_cents: 17,
-  sl_cents: 16,
+  max_price_cents: 68,
+  tp_cents: 16,
+  sl_cents: 14,
   scale_out_50_enabled: 1,
   auto_endgame_harvest: 1,
   endgame_size_mult: 1.2,
-  strike_shield_enabled: 1,
+  strike_shield_enabled: 0,
   manual_pos_sl_mode: "target_break",
   sizing_mode: "pct_balance",
   order_size_pct: 2.5,
@@ -1922,23 +1930,23 @@ export const ADMIN_AUTO_WINNER_CONFIG_PATCH: Partial<BotConfig> = {
   max_order_usd: 100,
   order_size_usd: 20,
   contracts_per_trade: 3,
-  liquidity_guard_mode: "maker_overflow",
+  liquidity_guard_mode: "cap_to_book",
   max_book_impact_cents: 1,
   maker_entry: 0,
-  maker_timeout_sec: 10,
-  reentry_cooldown_sec: 45,
-  poll_interval_sec: 2,
+  maker_timeout_sec: 2.5,
+  reentry_cooldown_sec: 60,
+  poll_interval_sec: 0.5,
   min_atr_pct: 0.04,
   max_atr_pct: 0.36,
-  max_trades_per_market: 2,
-  max_daily_trades_per_series: 14,
-  dynamic_trades_by_volatility: 1,
+  max_trades_per_market: 1,
+  max_daily_trades_per_series: 12,
+  dynamic_trades_by_volatility: 0,
   trade_start_hour: 0,
   trade_end_hour: 23,
   smart_maker_first_enabled: 1,
   btc_lead_lag_enabled: 1,
   theta_cliff_stop_enabled: 1,
-  streak_accelerator_enabled: 1,
+  streak_accelerator_enabled: 0,
   runner_smart_harvest_enabled: 1,
   midround_gamma_shield_enabled: 1,
   midround_min_minutes: 4.0,
@@ -1946,15 +1954,15 @@ export const ADMIN_AUTO_WINNER_CONFIG_PATCH: Partial<BotConfig> = {
   copilot_endgame_only: 0,
   auto_scale_daily_locks: 1,
   pre_endgame_discount_enabled: 0,
-  winner_endgame_addons_enabled: 1,
+  winner_endgame_addons_enabled: 0,
   elastic_tp_enabled: 1,
   endgame_maker_snipe_enabled: 1,
-  ml_model_enabled: 0,
+  ml_model_enabled: 1,
   max_daily_loss_usd: 50,
   max_daily_spend_usd: 500,
   trailing_equity_lock_enabled: 1,
   trailing_lock_activate_usd: 40,
-  trailing_lock_keep_pct: 65,
+  trailing_lock_keep_pct: 70,
   max_daily_profit_usd: 0,
   macro_news_pause_enabled: 1,
   overnight_guard_enabled: 1,
