@@ -470,9 +470,9 @@ export function computeAllProbModels(inputs: ProbModelInputs): ProbModelResult {
     } else if (spread <= 8) {
       const rawGap = Math.abs(ensembleRaw - impliedMidYes);
       let bookWeight =
-        spread <= 1 && inputs.minutesLeft > 3.0 ? 0.24 : spread <= 2 ? 0.15 : spread <= 4 ? 0.12 : 0.08;
+        spread <= 1 && inputs.minutesLeft > 3.0 ? 0.11 : spread <= 2 ? 0.09 : spread <= 4 ? 0.07 : 0.05;
       if (rawGap > 0.20 && spread <= 5) {
-        bookWeight = Math.min(0.58, bookWeight + (rawGap - 0.20) * 2.1);
+        bookWeight = Math.min(0.55, bookWeight + (rawGap - 0.20) * 2.1);
       }
       ensembleRaw = shrinkTowardBook(ensembleRaw, bookWeight, true);
       if (rawGap > 0.26 && spread <= 5) {

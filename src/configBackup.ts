@@ -478,7 +478,7 @@ export const WINNING_BTC_ETH_CONFIG_SETTINGS: Partial<BotConfig> = {
   max_book_impact_cents: 1,
   liquidity_guard_mode: "cap_to_book",
   scale_out_50_enabled: 1,
-  elastic_tp_enabled: 1,
+  elastic_tp_enabled: 0,
   strike_shield_enabled: 0,
   theta_cliff_stop_enabled: 1,
   runner_smart_harvest_enabled: 1,

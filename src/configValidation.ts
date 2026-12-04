@@ -622,7 +622,7 @@ export function sanitizeCustomPresetSettings(
   merged.auto_scale_daily_locks = flag("auto_scale_daily_locks", currentCfg.auto_scale_daily_locks ?? 0);
   merged.pre_endgame_discount_enabled = flag("pre_endgame_discount_enabled", currentCfg.pre_endgame_discount_enabled ?? 1);
   merged.winner_endgame_addons_enabled = flag("winner_endgame_addons_enabled", currentCfg.winner_endgame_addons_enabled ?? 1);
-  merged.elastic_tp_enabled = flag("elastic_tp_enabled", currentCfg.elastic_tp_enabled ?? 1);
+  merged.elastic_tp_enabled = flag("elastic_tp_enabled", currentCfg.elastic_tp_enabled ?? 0);
   merged.endgame_maker_snipe_enabled = flag("endgame_maker_snipe_enabled", currentCfg.endgame_maker_snipe_enabled ?? 1);
   merged.ml_model_enabled = flag("ml_model_enabled", currentCfg.ml_model_enabled ?? 0);
   merged.parity_arb_enabled = flag("parity_arb_enabled", currentCfg.parity_arb_enabled ?? 1);

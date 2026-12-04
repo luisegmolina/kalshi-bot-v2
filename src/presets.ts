@@ -1877,7 +1877,7 @@ export const ADMIN_PERSONAL_CONFIG_PRESET: Partial<BotConfig> & {
   auto_scale_daily_locks: 0,
   pre_endgame_discount_enabled: 1,
   winner_endgame_addons_enabled: 1,
-  elastic_tp_enabled: 1,
+  elastic_tp_enabled: 0,
   endgame_maker_snipe_enabled: 1,
   // 3 Candados Diarios Obligatorios + Escudo Macro (max_daily_spend_usd=2500 permite rotación normal de banca $5.5k bajo Stop Día -$250)
   max_daily_loss_usd: 250,
@@ -1955,7 +1955,7 @@ export const ADMIN_AUTO_WINNER_CONFIG_PATCH: Partial<BotConfig> = {
   auto_scale_daily_locks: 1,
   pre_endgame_discount_enabled: 0,
   winner_endgame_addons_enabled: 0,
-  elastic_tp_enabled: 1,
+  elastic_tp_enabled: 0,
   endgame_maker_snipe_enabled: 1,
   ml_model_enabled: 1,
   max_daily_loss_usd: 50,

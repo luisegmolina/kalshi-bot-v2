@@ -360,7 +360,7 @@ test("Auto Admin Winner Config #6: 1-click Auto Admin enforces BTC/ETH-only, 2 m
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.pre_endgame_discount_enabled, 0);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.smart_maker_first_enabled, 1);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.scale_out_50_enabled, 1);
-  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.elastic_tp_enabled, 1);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.elastic_tp_enabled, 0);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.auto_endgame_harvest, 1);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.midround_gamma_shield_enabled, 1);
 

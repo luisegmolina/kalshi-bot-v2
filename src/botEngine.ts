@@ -599,8 +599,8 @@ export function shouldUseScaleOut50(params: {
 /**
  * Throttles repetitive clock-drift logs once offset is stably compensated:
  * - Fires WARN immediately on first detection (>3s).
- * - Fires WARN on severe drift (>10s, every 5m) or on a material shift (>4.0s, at most every 15m)
- *   so routine ±2–3s NTP/API jitter never spams WARN every 5 minutes.
+ * - Fires WARN on a genuine clock jump (>4.0s shift, at most every 15m) or extreme drift (>30s, every 30m),
+ *   so steady compensated offsets (e.g. -10s..-14s) never spam WARN every 5 minutes.
  * - Downgrades stable compensated reminders to INFO at most once per 60 minutes.
  */
 export function shouldLogClockDriftWarning(params: {
@@ -619,7 +619,7 @@ export function shouldLogClockDriftWarning(params: {
   if (params.lastWarnMs <= 0) {
     return { shouldLog: true, level: "WARN" };
   }
-  if (absDrift > 10_000 && elapsed >= 5 * 60_000) {
+  if (absDrift > 30_000 && elapsed >= 30 * 60_000) {
     return { shouldLog: true, level: "WARN" };
   }
   if (shiftMs > 4_000 && elapsed >= 15 * 60_000) {
@@ -630,6 +630,8 @@ export function shouldLogClockDriftWarning(params: {
   }
   return { shouldLog: false, level: "INFO" };
 }
+
+export const SMART_MAKER_UNFILLED_COOLDOWN_MS = 25_000;
 
 export type BottleneckReasonCode =
   | "paper_only_live"
@@ -1755,6 +1757,8 @@ export class TradingBot {
   private bottleneckCounts = new Map<BottleneckReasonCode, number>();
   private lastBottleneckSummaryLogMs = 0;
   private lastBottleneckSummaryEs = "";
+  private lastIdleWakeMs = 0;
+  private smartMakerUnfilledCooldownUntil = new Map<string, number>();
   wsConnected = false;
   lastMarketInfo = "Esperando inicio del bot...";
   lastAnalysis: any = null;
@@ -2226,6 +2230,14 @@ export class TradingBot {
   }
 
   private wakeLoopNow(): void {
+    const nowMs = Date.now();
+    const hasOpenPos = Object.keys(this.openPositions).length > 0;
+    if (!hasOpenPos && nowMs - this.lastIdleWakeMs < 750) {
+      return;
+    }
+    if (!hasOpenPos) {
+      this.lastIdleWakeMs = nowMs;
+    }
     this.lastKalshiImportSync = 0;
     this.lastFastPosSync = 0;
     this.lastBotPosPollMs = 0;
@@ -2237,6 +2249,28 @@ export class TradingBot {
       this.loopWakeResolver = null;
       wake();
     }
+  }
+
+  recordSmartMakerUnfilledCooldown(ticker: string, nowMs = Date.now(), cooldownMs = SMART_MAKER_UNFILLED_COOLDOWN_MS): void {
+    const tk = String(ticker || "").trim();
+    if (!tk) return;
+    this.smartMakerUnfilledCooldownUntil.set(tk, nowMs + Math.max(1_000, cooldownMs));
+    if (this.smartMakerUnfilledCooldownUntil.size > 120) {
+      for (const [key, until] of this.smartMakerUnfilledCooldownUntil.entries()) {
+        if (until <= nowMs) this.smartMakerUnfilledCooldownUntil.delete(key);
+      }
+    }
+  }
+
+  getSmartMakerCooldownRemainingMs(ticker: string, nowMs = Date.now()): number {
+    const tk = String(ticker || "").trim();
+    if (!tk) return 0;
+    const until = this.smartMakerUnfilledCooldownUntil.get(tk) || 0;
+    if (until <= nowMs) {
+      if (until > 0) this.smartMakerUnfilledCooldownUntil.delete(tk);
+      return 0;
+    }
+    return until - nowMs;
   }
 
   private triggerWsFillSync(): void {
@@ -5440,12 +5474,15 @@ export class TradingBot {
 
       if (!this.running || token !== this.runToken) break;
       const hasOpenPos = Object.keys(this.openPositions).length > 0;
-      // When any position is open (bot or manual Kalshi), tighten protection cycle to <=450ms to capture exact prices
+      // When any position is open (bot or manual Kalshi), tighten protection cycle to <=450ms to capture exact prices;
+      // when idle with no open positions, enforce at least 1s cadence so scans never spin uncontrolled.
       if (errors === 0 && hasOpenPos) {
         waitMs = Math.min(waitMs, 450);
       } else if (errors === 0 && this.schedulePaused && !hasOpenPos) {
         // Gentle standby cadence outside schedule hours while no positions are open
         waitMs = Math.min(Math.max(waitMs, 5_000), 10_000);
+      } else if (errors === 0 && !hasOpenPos) {
+        waitMs = Math.max(1_000, waitMs);
       }
       await new Promise<void>((resolve) => {
         this.loopWakeResolver = resolve;
@@ -8498,6 +8535,9 @@ export class TradingBot {
                 waitMsOverride: process.env.NODE_ENV === "test" ? 60 : 1_200,
               })
             : null;
+          if (this.getSmartMakerCooldownRemainingMs(execTicker) > 0) {
+            return 0;
+          }
           const smartMakerPlan = endgameMakerSnipePlan?.shouldTryMakerSnipe
             ? {
                 shouldTryMakerFirst: true,
@@ -8612,6 +8652,7 @@ export class TradingBot {
                     entryMostlyMaker = true;
                     remainingAfterSmartMaker = 0;
                   } else {
+                    this.recordSmartMakerUnfilledCooldown(execTicker);
                     logEvent("WARN", `Respaldo IOC tras Smart Maker abortado en ${execTicker}: libro fresco no disponible.`, this.userId);
                     return 0;
                   }
@@ -8638,6 +8679,7 @@ export class TradingBot {
                     entryMostlyMaker = true;
                     remainingAfterSmartMaker = 0;
                   } else {
+                    this.recordSmartMakerUnfilledCooldown(execTicker);
                     logEvent("INFO", `Respaldo IOC tras Smart Maker cancelado en ${execTicker}: ${postGuard.reason}`, this.userId);
                     return 0;
                   }
@@ -8661,6 +8703,7 @@ export class TradingBot {
                       entryMostlyMaker = true;
                       remainingAfterSmartMaker = 0;
                     } else {
+                      this.recordSmartMakerUnfilledCooldown(execTicker);
                       logEvent(
                         "INFO",
                         `Smart Maker 2.5s expiró en ${execTicker}: conversión Taker IOC omitida por Edge Neto ida/vuelta insuficiente (+${rtEdgeEval.netEdgeCents.toFixed(2)}¢ < +5.50¢ tras costos ${rtEdgeEval.roundTripCostCents.toFixed(2)}¢).`,
@@ -8674,6 +8717,10 @@ export class TradingBot {
                 }
                 }
               } else if (remainingAfterSmartMaker === 0) {
+                if (smartMakerFilledCount === 0) {
+                  this.recordSmartMakerUnfilledCooldown(execTicker);
+                  return 0;
+                }
                 filled = smartMakerFilledCount;
                 askPrice = smPx;
                 entryMostlyMaker = true;
@@ -9377,8 +9424,8 @@ export class TradingBot {
         tp = baseTp > 0 ? Math.min(baseTp, 12) : 0;
         sl = baseSl > 0 ? Math.min(baseSl, 10) : 0;
       } else {
-        tp = baseTp > 0 ? Math.max(baseTp, 18) : 0;
-        sl = baseSl > 0 ? Math.max(baseSl, 16) : 0;
+        tp = baseTp > 0 ? baseTp : 0;
+        sl = baseSl > 0 ? baseSl : 0;
       }
     }
 
@@ -9605,7 +9652,7 @@ export class TradingBot {
       !isProtectedManual &&
       !pos._elastic_tp_expanded &&
       Boolean(pos.tp_order_id && pos.tp_price) &&
-      Number(cfg.elastic_tp_enabled ?? 1) !== 0 &&
+      Number(cfg.elastic_tp_enabled ?? 0) === 1 &&
       mLeftCur >= 4.0 &&
       pos.tp_price! - currentBid >= 1 &&
       pos.tp_price! - currentBid <= 5;

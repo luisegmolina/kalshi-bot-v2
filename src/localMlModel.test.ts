@@ -1012,9 +1012,10 @@ describe("Free Local ML Engine — HTTP RBAC & Multi-User Isolation", () => {
     const qualityRes = await fetch(`${baseUrl}/api/admin/ml/dataset/quality`, {
       headers: { Cookie: adminCookie },
     });
-    assert.equal(qualityRes.status, 422);
+    assert.equal(qualityRes.status, 200);
     const qualityJson = (await qualityRes.json()) as any;
     assert.equal(qualityJson.ok, false);
+    assert.equal(qualityJson.pass, false);
     assert.equal(qualityJson.quality.invalid_prices, 1);
     assert.equal(Object.values(qualityJson.quality.invalid_prices_by_hour).some((hour: any) => hour.invalid_pct > 5), true);
 

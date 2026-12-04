@@ -795,6 +795,9 @@ export interface MlQualityReport {
     invalid_price_rate_ok: boolean;
     hourly_invalid_price_rate_ok: boolean;
     recent_hour_invalid_price_rate_ok: boolean;
+    recent_24h_invalid_price_rate_ok?: boolean;
+    recent_24h_closed_rounds_have_late?: boolean;
+    recent_24h_pass?: boolean;
     weekend_timezone_consistent: boolean;
     pass: boolean;
   };
@@ -872,6 +875,13 @@ export function buildMlQualityReport(records: ReadonlyArray<MlQualityRecord>, no
   const resolutionLatencies: number[] = [];
   const lateSnapshotsByRound = new Map<string, number[]>();
   const rounds = new Map<string, { closed: boolean; hasLate: boolean }>();
+  const recent24hCutoffMs = nowMs - 24 * 60 * 60_000;
+  const recent24hHourlyCounts: Record<string, MlInvalidBreakdownEntry> = {};
+  const recent24hRounds = new Map<string, { closed: boolean; hasLate: boolean }>();
+  let recent24hTotal = 0;
+  let recent24hInvalid = 0;
+  let recent24hLateSnapshots = 0;
+  let recent24hWeekendMismatches = 0;
   let invalidPrices = 0;
   let imputedSnapshots = 0;
   const invalidReasons: Record<string, number> = {};
@@ -886,11 +896,18 @@ export function buildMlQualityReport(records: ReadonlyArray<MlQualityRecord>, no
     phaseCounts[record.phase_bucket] = (phaseCounts[record.phase_bucket] || 0) + 1;
     seriesCounts[record.series_ticker] = (seriesCounts[record.series_ticker] || 0) + 1;
     const capturedMs = Date.parse(record.captured_at);
+    const isRecent24h = Number.isFinite(capturedMs) && capturedMs >= recent24hCutoffMs;
     const calendar = getMlChicagoCalendar(capturedMs);
     dayCounts[calendar.day_key] = (dayCounts[calendar.day_key] || 0) + 1;
     const hourKey = `${calendar.day_key}T${String(calendar.hour).padStart(2, "0")}:00`;
     const hourCount = (hourlyCounts[hourKey] ||= { total: 0, invalid: 0, invalid_pct: 0 });
     hourCount.total++;
+    let recentHourBucket: MlInvalidBreakdownEntry | null = null;
+    if (isRecent24h) {
+      recent24hTotal++;
+      recentHourBucket = (recent24hHourlyCounts[hourKey] ||= { total: 0, invalid: 0, invalid_pct: 0 });
+      recentHourBucket.total++;
+    }
     const dailyPhases = (dayPhaseCounts[calendar.day_key] ||= {});
     dailyPhases[record.phase_bucket] = (dailyPhases[record.phase_bucket] || 0) + 1;
 
@@ -947,14 +964,24 @@ export function buildMlQualityReport(records: ReadonlyArray<MlQualityRecord>, no
     if (isLateSnapshot) {
       lateSnapshots++;
       round.hasLate = true;
+      if (isRecent24h) recent24hLateSnapshots++;
       const roundGaps = lateSnapshotsByRound.get(roundId) || [];
       roundGaps.push(capturedMs);
       lateSnapshotsByRound.set(roundId, roundGaps);
     }
     rounds.set(roundId, round);
+    if (isRecent24h) {
+      const r24 = recent24hRounds.get(roundId) || { closed: false, hasLate: false };
+      if (round.closed) r24.closed = true;
+      if (isLateSnapshot) r24.hasLate = true;
+      recent24hRounds.set(roundId, r24);
+    }
     if (record.is_weekend === undefined ? calendar.is_weekend : record.is_weekend) weekend++;
     else weekday++;
-    if (record.is_weekend !== undefined && record.is_weekend !== calendar.is_weekend) weekendMismatches++;
+    if (record.is_weekend !== undefined && record.is_weekend !== calendar.is_weekend) {
+      weekendMismatches++;
+      if (isRecent24h) recent24hWeekendMismatches++;
+    }
     // Explicitly-marked unknown round starts are not "missing": the collector
     // already proved no source can reconstruct them; only silent nulls count.
     if (!record.round_started_at && !record.round_start_unknown) missingRoundStart++;
@@ -983,6 +1010,10 @@ export function buildMlQualityReport(records: ReadonlyArray<MlQualityRecord>, no
     } else {
       invalidPrices++;
       hourCount.invalid++;
+      if (isRecent24h) {
+        recent24hInvalid++;
+        if (recentHourBucket) recentHourBucket.invalid++;
+      }
       phaseEntry.invalid++;
       sourceEntry.invalid++;
       seriesEntry.invalid++;
@@ -1053,19 +1084,38 @@ export function buildMlQualityReport(records: ReadonlyArray<MlQualityRecord>, no
       return [key, { count, pct_of_pending: pending ? Number(((count / pending) * 100).toFixed(2)) : 0 }];
     })
   );
+  finalizeBreakdown(recent24hHourlyCounts);
+  const recent24hInvalidPct = recent24hTotal ? (recent24hInvalid / recent24hTotal) * 100 : 0;
+  const recent24hHourlyInvalidOk = Object.values(recent24hHourlyCounts).every((counts) => counts.invalid_pct <= 5);
+  const recent24hClosedRoundsWithoutLate = Array.from(recent24hRounds.values()).filter((round) => round.closed && !round.hasLate).length;
+  const recent24hInvalidOk = recent24hInvalidPct <= 5 && recent24hHourlyInvalidOk;
+  const recent24hClosedRoundsHaveLate = recent24hClosedRoundsWithoutLate === 0;
+  const recent24hPass =
+    recent24hTotal > 0 &&
+    recent24hLateSnapshots > 0 &&
+    recent24hClosedRoundsHaveLate &&
+    recent24hInvalidOk &&
+    recent24hWeekendMismatches === 0;
+  const fullPass =
+    lateSnapshots > 0 &&
+    closedRoundsWithoutLate === 0 &&
+    invalidPricePct <= 5 &&
+    hourlyInvalidOk &&
+    weekendMismatches === 0;
+  // When historical >24h rows coexist with a clean rolling 24h window, do not let
+  // expired legacy rows permanently fail live dataset readiness.
+  const hasLegacyAndRecentSplit = recent24hTotal > 0 && total > recent24hTotal;
   const checks = {
     has_late_snapshots: lateSnapshots > 0,
     closed_rounds_have_late: closedRoundsWithoutLate === 0,
     invalid_price_rate_ok: invalidPricePct <= 5,
     hourly_invalid_price_rate_ok: hourlyInvalidOk,
     recent_hour_invalid_price_rate_ok: recentHourInvalidOk,
+    recent_24h_invalid_price_rate_ok: recent24hInvalidOk,
+    recent_24h_closed_rounds_have_late: recent24hClosedRoundsHaveLate,
+    recent_24h_pass: recent24hPass,
     weekend_timezone_consistent: weekendMismatches === 0,
-    pass:
-      lateSnapshots > 0 &&
-      closedRoundsWithoutLate === 0 &&
-      invalidPricePct <= 5 &&
-      hourlyInvalidOk &&
-      weekendMismatches === 0,
+    pass: hasLegacyAndRecentSplit ? recent24hPass : fullPass,
   };
   return {
     generated_at: new Date(nowMs).toISOString(),

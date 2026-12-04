@@ -232,7 +232,7 @@ export function createMlRouter(deps: MlRoutesDeps): Router {
   router.get("/api/admin/ml/dataset/quality", (req, res) => {
     requireAdmin(req);
     const quality = getMlDatasetQualityReport();
-    res.status(quality.checks.pass ? 200 : 422).json({ ok: quality.checks.pass, quality });
+    res.status(200).json({ ok: quality.checks.pass, pass: quality.checks.pass, quality });
   });
 
   router.post("/api/admin/ml/dataset/backfill", async (req, res) => {

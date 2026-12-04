@@ -3794,7 +3794,7 @@ app.get("/api/live", async (req, res) => {
       auto_scale_daily_locks: Number(cfg.auto_scale_daily_locks ?? 0) ? 1 : 0,
       pre_endgame_discount_enabled: Number(cfg.pre_endgame_discount_enabled ?? 1) ? 1 : 0,
       winner_endgame_addons_enabled: Number(cfg.winner_endgame_addons_enabled ?? 1) ? 1 : 0,
-      elastic_tp_enabled: Number(cfg.elastic_tp_enabled ?? 1) ? 1 : 0,
+      elastic_tp_enabled: Number(cfg.elastic_tp_enabled ?? 0) ? 1 : 0,
       endgame_maker_snipe_enabled: Number(cfg.endgame_maker_snipe_enabled ?? 1) ? 1 : 0,
       ml_model_enabled: Number(cfg.ml_model_enabled ?? 0) ? 1 : 0,
       parity_arb_enabled: Number(cfg.parity_arb_enabled ?? 1) ? 1 : 0,
@@ -4119,7 +4119,7 @@ app.post("/config", (req, res) => {
       auto_scale_daily_locks: reqFlag("auto_scale_daily_locks", current.auto_scale_daily_locks ?? 0),
       pre_endgame_discount_enabled: reqFlag("pre_endgame_discount_enabled", current.pre_endgame_discount_enabled ?? 1),
       winner_endgame_addons_enabled: reqFlag("winner_endgame_addons_enabled", current.winner_endgame_addons_enabled ?? 1),
-      elastic_tp_enabled: reqFlag("elastic_tp_enabled", current.elastic_tp_enabled ?? 1),
+      elastic_tp_enabled: reqFlag("elastic_tp_enabled", current.elastic_tp_enabled ?? 0),
       endgame_maker_snipe_enabled: reqFlag("endgame_maker_snipe_enabled", current.endgame_maker_snipe_enabled ?? 1),
       ml_model_enabled: reqFlag("ml_model_enabled", current.ml_model_enabled ?? 0),
       parity_arb_enabled,
@@ -8013,7 +8013,7 @@ const server =
         }
         let adminWsDisconnectedSinceMs = 0;
         startRuntimeMonitor({
-          rssWarnThresholdMb: 300,
+          rssWarnThresholdMb: 380,
           lagWarnP95Ms: 250,
           wsDisconnectWarnSec: 60,
           healthProbe: () => {
@@ -8037,7 +8037,7 @@ const server =
             };
           },
           onAlert: (alert) => {
-            logEvent("WARN", `${alert.title}: ${alert.message}`, 1);
+            // notifyAdminsCriticalAlert already writes one WARN logEvent per active admin + push/ntfy
             notifyAdminsCriticalAlert({
               title: alert.title,
               body: alert.message,

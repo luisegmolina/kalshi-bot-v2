@@ -268,12 +268,21 @@ test("Clock-drift warning throttles stable compensated offsets to 1x/hour INFO w
   });
   assert.deepEqual(shifted, { shouldLog: true, level: "WARN" });
 
-  // 6 minutes later, severe >10s drift: WARN
-  const severe = shouldLogClockDriftWarning({
+  // 6 minutes later, stably compensated -11.2s drift (delta 200ms): SILENT (no 5m WARN spam!)
+  const steadyCompensated = shouldLogClockDriftWarning({
     clockOffsetMs: -11_200,
     lastLoggedOffsetMs: -11_000,
     lastWarnMs: t0,
     nowMs: t0 + 6 * 60_000,
+  });
+  assert.equal(steadyCompensated.shouldLog, false);
+
+  // 31 minutes later, extreme >30s drift: WARN
+  const severe = shouldLogClockDriftWarning({
+    clockOffsetMs: -32_000,
+    lastLoggedOffsetMs: -31_800,
+    lastWarnMs: t0,
+    nowMs: t0 + 31 * 60_000,
   });
   assert.deepEqual(severe, { shouldLog: true, level: "WARN" });
 });

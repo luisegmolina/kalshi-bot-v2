@@ -539,6 +539,14 @@ export class KalshiClient {
   }
 
   private updateClockOffsetFromResponse(res: Response, t0Ms?: number, t1Ms?: number, parsedBody?: any): void {
+    // Ignore CDN/edge cached responses whose Date header reflects stale cache origin time
+    const ageRaw = res.headers?.get?.("age");
+    if (ageRaw !== null && ageRaw !== undefined && Number(ageRaw) > 0) return;
+    const xCache = String(res.headers?.get?.("x-cache") || "");
+    if (/(^|\W)hit(\W|$)/i.test(xCache)) return;
+    const cfCache = String(res.headers?.get?.("cf-cache-status") || "");
+    if (/^hit$/i.test(cfCache.trim())) return;
+
     const nowT1 = Number.isFinite(t1Ms) ? (t1Ms as number) : Date.now();
     const startT0 = Number.isFinite(t0Ms) ? (t0Ms as number) : nowT1;
     const rttMs = Math.max(0, nowT1 - startT0);
