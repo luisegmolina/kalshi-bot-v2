@@ -170,6 +170,10 @@ import {
   type StreakSizerSnapshot,
   type Twap60sSettlementSnapshot,
 } from "./quantBoosters.js";
+import {
+  evaluateEvOptimalProfitHarvest,
+  evaluateQuantDecisionIntelligence,
+} from "./quantDecisionIntelligence.js";
 
 export function calcNetClosePnlUsd(
   entryCents: number,
@@ -1896,6 +1900,7 @@ export class TradingBot {
         day_volatility_pct: number | null;
         day_volatility_sample_minutes: number | null;
         regime: string | null;
+        qdi_vol_burst_ratio?: number | null;
         yes_bid: null;
         yes_ask: null;
         no_bid: null;
@@ -1916,6 +1921,7 @@ export class TradingBot {
   private lastMlLateSampleMs = 0;
   private lastMlLateSampleByRoundMs = new Map<string, number>();
   private lastMlInvalidQuoteLogMs = new Map<string, number>();
+  private lastQdiRejectLogMs = new Map<string, number>();
   private weekendPendingPartialExit = new Set<string>();
   private weekendConsecutiveSl = 0;
   private weekendCircuitBreakerDay = "";
@@ -5111,6 +5117,9 @@ export class TradingBot {
           ? Number(analysis.day_volatility_sample_minutes)
           : null,
         regime: typeof analysis?.regime === "string" ? analysis.regime : null,
+        qdi_vol_burst_ratio: Number.isFinite(analysis?.quant_decision?.ivRv?.volBurstRatio)
+          ? Number(analysis.quant_decision.ivRv.volBurstRatio)
+          : null,
         yes_bid: null,
         yes_ask: null,
         no_bid: null,
@@ -8415,6 +8424,46 @@ export class TradingBot {
       : configuredMaxOrderUsd;
     const overnightSizingWin = evaluateOvernightWindow(Number(cfg.overnight_guard_enabled ?? 1) !== 0);
     const overnightSizeMult = isEndgameEntry ? 1.0 : overnightSizingWin.sizeMult;
+
+    // Quant Decision Intelligence (5-layer institutional gate & dynamic sizing):
+    // IV/RV volatility surface + Spot micro-orderflow + Chicago session profile + Meta-Labeling tier.
+    const liveSideEdgeCents = Number(
+      (fairSideProb * 100 - askPrice - kalshiTakerFeeCents(askPrice)).toFixed(2)
+    );
+    const qdiEval = evaluateQuantDecisionIntelligence({
+      enabled: true,
+      isEndgame: isEndgameEntry,
+      isWeekendOverreaction: stratCur === "weekend_overreaction",
+      side: decision,
+      spotPrice: Number(execAnalysis?.price ?? 0) || null,
+      targetPrice: Number(execAnalysis?.target_price ?? 0) || null,
+      yesIsAbove: execAnalysis?.yes_is_above ?? null,
+      minutesLeft: chosen.minutesLeft,
+      yesBid: decision === "yes" ? freshBid : chosen.yesBid,
+      yesAsk: decision === "yes" ? askPrice : chosen.yesAsk,
+      noBid: decision === "no" ? freshBid : chosen.noBid,
+      noAsk: decision === "no" ? askPrice : chosen.noAsk,
+      fairSideProb,
+      edgeCents: liveSideEdgeCents,
+      minEdgeCents: Number(mktCfg.min_edge_cents ?? cfg.min_edge_cents ?? 5),
+      candles: Array.isArray(execAnalysis?.candles_tail) ? execAnalysis.candles_tail : null,
+      atrPct: Number.isFinite(execAnalysis?.atr_pct) ? Number(execAnalysis.atr_pct) : null,
+      obiImbalance: Number.isFinite(execAnalysis?.orderbook_flow?.obi)
+        ? Number(execAnalysis.orderbook_flow.obi)
+        : null,
+      overnightGuardAlreadyApplied: overnightSizingWin.active,
+    });
+    if (qdiEval.applied && !qdiEval.allowed) {
+      const nowQdiMs = Date.now();
+      const lastLog = this.lastQdiRejectLogMs.get(execTicker) || 0;
+      if (nowQdiMs - lastLog >= 30_000) {
+        this.lastQdiRejectLogMs.set(execTicker, nowQdiMs);
+        logEvent("INFO", `🧠 ${execTicker} (${decision.toUpperCase()}): ${qdiEval.reasonEs}`, this.userId);
+      }
+      return 0;
+    }
+    const qdiSizeMult = !isEndgameEntry && qdiEval.applied ? qdiEval.sizeMultiplier : 1.0;
+
     const sizingBase = computeDynamicPositionSize({
       sizingMode: isEndgameEntry && hasPositiveBalance ? "pct_balance" : ((cfg.sizing_mode || "pct_balance") as SizingMode),
       orderSizePct: isEndgameEntry && hasPositiveBalance ? effectiveEndgameOrderPct : Number(cfg.order_size_pct ?? 4),
@@ -8430,7 +8479,7 @@ export class TradingBot {
       aiContractsMult: isEndgameEntry ? (hasPositiveBalance ? 1.0 : scaledEndgamePlan.multApplied) : aiMult,
       profileRiskMult: isEndgameEntry
         ? 1.0
-        : Number((baseProfileSeriesMult * (streakSnap?.risk_mult ?? 1.0) * overnightSizeMult).toFixed(2)),
+        : Number((baseProfileSeriesMult * (streakSnap?.risk_mult ?? 1.0) * overnightSizeMult * qdiSizeMult).toFixed(2)),
     });
     // Idea #4 House-Money Guard: when Streak Accelerator is in 1.25x boost mode, cap any extra contracts
     // strictly to <= 30% of today's realized profit so base principal is NEVER increased!
@@ -8449,7 +8498,7 @@ export class TradingBot {
         balanceUsd: availableBalanceUsd,
         remainingDailyUsd,
         aiContractsMult: aiMult,
-        profileRiskMult: baseProfileSeriesMult,
+        profileRiskMult: Number((baseProfileSeriesMult * overnightSizeMult * qdiSizeMult).toFixed(2)),
       });
       const extraHouseContractsCap = Math.max(
         0,
@@ -9103,6 +9152,7 @@ export class TradingBot {
       const makerTag = entryMostlyMaker ? "[Maker 1.75%] " : "";
       const streakTag =
         streakSnap && streakSnap.mode !== "normal" ? `[${streakSnap.mode === "boost" ? "Impulso 1.25x" : "Escudo 0.55x"}] ` : "";
+      const qdiTag = qdiEval.applied ? `[${qdiEval.summaryTag}] ` : "";
       const multiTag = multiScanEnabled && chosen.series !== primarySeries ? `[MULTI ${chosen.series}] ` : "";
       trackEntryOrderRef(res);
       this.clearTickerRecentlyExited(execTicker);
@@ -9229,7 +9279,7 @@ export class TradingBot {
         client_order_id: res.client_order_id || "",
         order_id: res.order_id || "",
         ...(entryAuxiliaryOrderRefs.size > 0 ? { fill_ids: Array.from(entryAuxiliaryOrderRefs) } : {}),
-        reason: `${multiTag}${makerTag}${streakTag}${execAnalysis.reason || ""}`,
+        reason: `${multiTag}${makerTag}${streakTag}${qdiTag}${execAnalysis.reason || ""}`,
         user_id: this.userId,
         predicted_prob_yes: predProbYes,
         model_probs: modelProbs,
@@ -9297,7 +9347,7 @@ export class TradingBot {
           logEvent("WARN", `No se pudo colocar TP Maker en ${execTicker}: ${tpPlacementError}`, this.userId);
         }
       }
-      logEvent("TRADE", `[${cfg.mode.toUpperCase()}] COMPRA REAL ${filled}x ${decision.toUpperCase()} en ${execTicker} @ ${avgPriceCents}¢ ($${realCost.toFixed(2)}) · ${res.latency_ms}ms | ${multiTag}${execAnalysis.reason || ""}`, this.userId);
+      logEvent("TRADE", `[${cfg.mode.toUpperCase()}] COMPRA REAL ${filled}x ${decision.toUpperCase()} en ${execTicker} @ ${avgPriceCents}¢ ($${realCost.toFixed(2)}) · ${res.latency_ms}ms | ${multiTag}${qdiTag}${execAnalysis.reason || ""}`, this.userId);
       return realCost;
     } finally {
       this.clearTickerOrderInFlight(execTicker);
@@ -9824,6 +9874,15 @@ export class TradingBot {
       Boolean(pos.be_armed) &&
       diff < 0 &&
       diff >= -4;
+    const mayTriggerEvProfitHarvest =
+      !protEval.trigger &&
+      !pos.is_endgame &&
+      !pos.runner_100c &&
+      !isProtectedManual &&
+      tp <= 0 &&
+      mLeftCur >= 2.5 &&
+      currentBid >= 88 &&
+      diff >= 20;
     if (
       (protEval.trigger === "SL" ||
         protEval.trigger === "BE" ||
@@ -9833,7 +9892,8 @@ export class TradingBot {
         mayTriggerRunnerHarvest ||
         mayTriggerElasticTp ||
         mayTriggerLateProfitLock ||
-        mayTriggerRunnerGapBe) &&
+        mayTriggerRunnerGapBe ||
+        mayTriggerEvProfitHarvest) &&
       (!spotCtxForShield ||
         (spotCtxForShield.ticker && spotCtxForShield.ticker !== ticker) ||
         Date.now() - spotCtxForShield.updatedMs > 1_800)
@@ -10036,6 +10096,42 @@ export class TradingBot {
         if (lateLockEval.triggerLock) {
           trigger = "TRAIL";
           logEvent("INFO", `🔒 ${ticker}: ${lateLockEval.reasonEs}`, this.userId);
+        } else if (tp <= 0 && mLeftCur >= 2.5 && currentBid >= 88 && diff >= 20) {
+          // Layer 5: EV-Optimal Mid-Round Profit Harvest (Hold EV vs Exit EV)
+          // For Hold-to-Settlement positions sitting on >= +20c profit at Bid >= 88c with >= 2.5m left
+          const cachedTickerAn = this.lastMlAnalysisByTicker.get(ticker)?.analysis;
+          const liveAn = ticker === this.lastMarketData?.ticker ? this.lastAnalysis : null;
+          const ensembleYes =
+            liveAn?.prob_models?.ensemble != null && Number.isFinite(Number(liveAn.prob_models.ensemble))
+              ? Number(liveAn.prob_models.ensemble)
+              : cachedTickerAn?.prob_models?.ensemble != null && Number.isFinite(Number(cachedTickerAn.prob_models.ensemble))
+              ? Number(cachedTickerAn.prob_models.ensemble)
+              : null;
+          const liveFairSideProb =
+            ensembleYes !== null ? (side === "yes" ? ensembleYes : 1 - ensembleYes) : null;
+          const liveVolBurst =
+            liveAn?.quant_decision?.ivRv?.volBurstRatio != null &&
+            Number.isFinite(Number(liveAn.quant_decision.ivRv.volBurstRatio))
+              ? Number(liveAn.quant_decision.ivRv.volBurstRatio)
+              : cachedTickerAn?.qdi_vol_burst_ratio != null && Number.isFinite(Number(cachedTickerAn.qdi_vol_burst_ratio))
+              ? Number(cachedTickerAn.qdi_vol_burst_ratio)
+              : 1.0;
+          const evHarvest = evaluateEvOptimalProfitHarvest({
+            enabled: true,
+            isEndgame: Boolean(pos.is_endgame),
+            isRunner100c: false,
+            isProtectedManual,
+            tpCents: tp,
+            minutesLeft: mLeftCur,
+            entryCents: entry,
+            currentBidCents: currentBid,
+            fairSideProb: liveFairSideProb,
+            volBurstRatio: liveVolBurst,
+          });
+          if (evHarvest.shouldHarvest) {
+            trigger = "HARVEST";
+            logEvent("INFO", `🎯 ${ticker}: ${evHarvest.reasonEs}`, this.userId);
+          }
         }
       }
     } else if (trigger) {

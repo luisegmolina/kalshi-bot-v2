@@ -31,6 +31,7 @@ import {
 import { brtiStream } from "./brtiStream.js";
 import { getGlobalMlModel } from "./database.js";
 import { getMlChicagoCalendar } from "./mlDataset.js";
+import { evaluateQuantDecisionIntelligence } from "./quantDecisionIntelligence.js";
 import {
   blendLocalMlIntoConsensus,
   evaluateLocalMlEvFilter,
@@ -2754,6 +2755,37 @@ export async function analyzeMarket(params: {
       : "";
   const pDec = pDecSeries;
 
+  const qdiSide: "yes" | "no" =
+    decision === "yes" || decision === "no"
+      ? decision
+      : edgeYes >= edgeNo
+      ? "yes"
+      : "no";
+  const qdiFairSideProb =
+    qdiSide === "yes"
+      ? Number(fairYesCents ?? 50) / 100
+      : Number(fairNoCents ?? 50) / 100;
+  const qdiEdgeCents = qdiSide === "yes" ? Number(edgeYes ?? 0) : Number(edgeNo ?? 0);
+  const quantDecision = evaluateQuantDecisionIntelligence({
+    side: qdiSide,
+    spotPrice: price,
+    targetPrice: target_price,
+    yesIsAbove: yes_is_above,
+    minutesLeft: Number(effMinutesLeft || 0),
+    yesBid: yes_bid,
+    yesAsk: yes_ask,
+    noBid: no_bid,
+    noAsk: no_ask,
+    fairSideProb: qdiFairSideProb,
+    edgeCents: qdiEdgeCents,
+    minEdgeCents: Number(cfg.min_edge_cents ?? 5),
+    candles,
+    atrPct,
+    obiImbalance: orderbookFlow?.obi ?? null,
+    isEndgame: isEndgameHarvest,
+    isWeekendOverreaction: strategy === "weekend_overreaction",
+  });
+
   return {
     asset,
     price: roundTo(price, pDec),
@@ -2805,6 +2837,7 @@ export async function analyzeMarket(params: {
     ml_model_active: mlConsensus.blendApplied,
     ml_filter_blocked: mlFilterBlocked,
     ml_filter_reason: mlFilterReason,
+    quant_decision: quantDecision,
     ai_prediction: aiPrediction,
     candles_tail: candles.slice(-12),
   };
