@@ -389,7 +389,8 @@
 
 <!-- Modal: Confirmación Escrita + Reautenticación para Modo LIVE Coinbase -->
 <div id="cbLiveConfirmModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onclick="if(event.target===this && window.CryptoPortfolioUI) window.CryptoPortfolioUI.closeModeModal()">
-  <div class="w-full max-w-md rounded-xl bg-[#0D1526] border border-amber-400/40 shadow-2xl overflow-hidden">
+  <form id="cbLiveConfirmForm" onsubmit="event.preventDefault(); window.CryptoPortfolioUI && window.CryptoPortfolioUI.submitLiveModeActivation();" class="w-full max-w-md rounded-xl bg-[#0D1526] border border-amber-400/40 shadow-2xl overflow-hidden">
+    <input type="text" name="username" value="{{ user.email }}" autocomplete="username" class="hidden" aria-hidden="true" tabindex="-1" />
     <div class="px-4 py-3 border-b border-white/[0.09] flex items-center justify-between">
       <h3 class="text-sm font-extrabold text-amber-200">⚠️ Activar Dinero Real (LIVE) en Coinbase CFM</h3>
       <button type="button" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.closeModeModal()" class="text-slate-400 hover:text-white text-xs font-bold cursor-pointer">✕</button>
@@ -399,27 +400,27 @@
         Durante los primeros <strong>7 días</strong> el motor limita automáticamente el tamaño de S1 y S2 al <strong>25%</strong> de su asignación y reconcilia posiciones al arrancar.
       </p>
       <div>
-        <label class="block text-[11px] text-slate-400 mb-1">Tu contraseña actual (reautenticación obligatoria)</label>
-        <input type="password" id="cbLivePassInput" autocomplete="current-password" class="field font-mono" />
+        <label for="cbLivePassInput" class="block text-[11px] text-slate-400 mb-1">Tu contraseña actual (reautenticación obligatoria)</label>
+        <input type="password" id="cbLivePassInput" name="password" autocomplete="current-password" class="field font-mono" />
       </div>
       <div>
-        <label class="block text-[11px] text-slate-400 mb-1">Código 2FA (si tienes 2FA activo)</label>
-        <input type="text" id="cbLiveTotpInput" maxlength="6" placeholder="000000" class="field font-mono" />
+        <label for="cbLiveTotpInput" class="block text-[11px] text-slate-400 mb-1">Código 2FA (si tienes 2FA activo)</label>
+        <input type="text" id="cbLiveTotpInput" name="totp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" class="field font-mono" />
       </div>
       <div>
-        <label class="block text-[11px] text-slate-400 mb-1">Escribe exactamente: <code class="text-amber-300">CONFIRMO OPERAR DINERO REAL EN COINBASE</code></label>
+        <label for="cbLivePhraseInput" class="block text-[11px] text-slate-400 mb-1">Escribe exactamente: <code class="text-amber-300">CONFIRMO OPERAR DINERO REAL EN COINBASE</code></label>
         <input type="text" id="cbLivePhraseInput" autocomplete="off" class="field font-mono text-[11px]" />
       </div>
       <div id="cbUnvalidatedConfirmBlock" class="rounded-lg bg-rose-500/15 border border-rose-500/40 p-2.5 space-y-1.5">
-        <div class="text-[11px] text-rose-200 font-semibold">⚠️ Sistema etiquetado "NO VALIDADO" en OOS: escribe además <code class="text-white">ACEPTO RIESGO LIVE NO VALIDADO</code></div>
+        <label for="cbLiveUnvalPhraseInput" class="block text-[11px] text-rose-200 font-semibold">⚠️ Sistema etiquetado "NO VALIDADO" en OOS: escribe además <code class="text-white">ACEPTO RIESGO LIVE NO VALIDADO</code></label>
         <input type="text" id="cbLiveUnvalPhraseInput" autocomplete="off" class="field font-mono text-[11px]" />
       </div>
     </div>
     <div class="px-4 py-3 bg-[#090F1C] border-t border-white/[0.08] flex justify-end gap-2">
       <button type="button" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.switchToPaperMode()" class="px-3 py-1.5 rounded-lg bg-sky-500/20 border border-sky-400/40 text-sky-200 text-xs font-bold cursor-pointer">Usar PAPER</button>
-      <button type="button" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.submitLiveModeActivation()" class="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#04101d] text-xs font-extrabold cursor-pointer">Confirmar LIVE</button>
+      <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#04101d] text-xs font-extrabold cursor-pointer">Confirmar LIVE</button>
     </div>
-  </div>
+  </form>
 </div>
 
 <!-- Modal: Kill Switch Manual Cerrar Posiciones Coinbase -->

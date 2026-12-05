@@ -28,6 +28,23 @@ if (!html.trimEnd().endsWith("</html>")) {
   throw new Error("[verify-build] FATAL: templates/index.html does not end with </html> (truncated file)!");
 }
 
+// Verify every <input type="password"> across templates is enclosed inside a <form>
+for (const rel of ["templates/index.html", "templates/partials/crypto-portfolio.html"]) {
+  const tpl = fs.readFileSync(path.join(ROOT, rel), "utf8");
+  const pwRegex = /<input\b[^>]*\btype=["']password["'][^>]*>/gi;
+  let match;
+  while ((match = pwRegex.exec(tpl)) !== null) {
+    const prefix = tpl.slice(0, match.index);
+    const openForms = (prefix.match(/<form\b/gi) || []).length;
+    const closeForms = (prefix.match(/<\/form\s*>/gi) || []).length;
+    if (openForms <= closeForms) {
+      throw new Error(
+        `[verify-build] FATAL: Password input is not contained in a <form> in ${rel}: ${match[0]}`
+      );
+    }
+  }
+}
+
 const appCore = fs.readFileSync(path.join(ROOT, "public/app-core.js"), "utf8");
 const appLive = fs.readFileSync(path.join(ROOT, "public/app-live.js"), "utf8");
 const appPro = fs.readFileSync(path.join(ROOT, "public/app-pro.js"), "utf8");

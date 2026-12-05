@@ -49,6 +49,7 @@ class CdpSession {
     this.nextId = 1;
     this.pending = new Map();
     this.consoleErrors = [];
+    this.domWarnings = [];
     this.pageExceptions = [];
     this.networkFailures = [];
     this.requestsById = new Map();
@@ -76,6 +77,14 @@ class CdpSession {
           const text = (msg.params?.args || []).map((a) => a.value ?? a.description ?? "").join(" ");
           this.consoleErrors.push(text);
         }
+      } else if (msg.method === "Log.entryAdded") {
+        const entry = msg.params?.entry || {};
+        const text = String(entry.text || "");
+        if (entry.source === "recommendation" || text.includes("[DOM]")) {
+          this.domWarnings.push(text);
+        } else if (entry.level === "error" && String(entry.url || "").startsWith(BASE_URL)) {
+          this.consoleErrors.push(text);
+        }
       } else if (msg.method === "Runtime.exceptionThrown") {
         const desc = msg.params?.exceptionDetails?.exception?.description || msg.params?.exceptionDetails?.text || "exception";
         this.pageExceptions.push(desc);
@@ -99,6 +108,7 @@ class CdpSession {
     });
 
     await this.send("Page.enable");
+    await this.send("Log.enable");
     await this.send("Runtime.enable");
     await this.send("Network.enable");
   }
@@ -212,10 +222,18 @@ async function main() {
       commandVisible: !document.getElementById("view-command").classList.contains("hidden"),
       portfolioHiddenInitially: document.getElementById("view-portfolio").classList.contains("hidden"),
       cryptoScriptLoadedBeforeClick: Boolean(window.CryptoPortfolioUI),
+      orphanPasswordInputs: Array.from(document.querySelectorAll('input[type="password"]'))
+        .filter((el) => !el.closest("form"))
+        .map((el) => el.id || el.name || "unnamed"),
     })`);
     console.log(`[Browser E2E] 1) Kalshi Command View verified:`, JSON.stringify(kalshiViewCheck));
-    if (!kalshiViewCheck.commandVisible || !kalshiViewCheck.portfolioHiddenInitially || kalshiViewCheck.cryptoScriptLoadedBeforeClick) {
-      throw new Error("Kalshi initial view or lazy-load invariant violated: " + JSON.stringify(kalshiViewCheck));
+    if (
+      !kalshiViewCheck.commandVisible ||
+      !kalshiViewCheck.portfolioHiddenInitially ||
+      kalshiViewCheck.cryptoScriptLoadedBeforeClick ||
+      kalshiViewCheck.orphanPasswordInputs.length > 0
+    ) {
+      throw new Error("Kalshi initial view / lazy-load / password-form invariant violated: " + JSON.stringify(kalshiViewCheck));
     }
 
     // 2. Click "Portafolio Multi-Bot ($7K)" tab -> lazy-loads `/app-crypto-portfolio.js` & hydrates `$7,000.00`
@@ -280,9 +298,14 @@ async function main() {
     const healthAfter = await (await fetch(`${BASE_URL}/healthz`)).json();
     console.log(`[Browser E2E] /healthz AFTER 120d Worker Backtest:`, JSON.stringify(healthAfter));
 
-    if (cdp.consoleErrors.length > 0 || cdp.pageExceptions.length > 0 || cdp.networkFailures.length > 0) {
+    if (
+      cdp.consoleErrors.length > 0 ||
+      cdp.domWarnings.length > 0 ||
+      cdp.pageExceptions.length > 0 ||
+      cdp.networkFailures.length > 0
+    ) {
       throw new Error(
-        `Browser telemetry errors detected! consoleErrors=${JSON.stringify(cdp.consoleErrors)} pageExceptions=${JSON.stringify(cdp.pageExceptions)} networkFailures=${JSON.stringify(cdp.networkFailures)}`
+        `Browser telemetry errors detected! consoleErrors=${JSON.stringify(cdp.consoleErrors)} domWarnings=${JSON.stringify(cdp.domWarnings)} pageExceptions=${JSON.stringify(cdp.pageExceptions)} networkFailures=${JSON.stringify(cdp.networkFailures)}`
       );
     }
 
