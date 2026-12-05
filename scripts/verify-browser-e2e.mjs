@@ -135,8 +135,8 @@ async function main() {
   const chromeProfileDir = path.join(tmpDir, "chrome-profile");
   fs.mkdirSync(chromeProfileDir, { recursive: true });
 
-  console.log(`[Browser E2E] Starting production server via 'npm start' on port ${PORT}...`);
-  const serverProc = spawn("npm", ["start"], {
+  console.log(`[Browser E2E] Starting production server ('node --max-old-space-size=320 dist/server.js' = npm start) on port ${PORT}...`);
+  const serverProc = spawn(process.execPath, ["--max-old-space-size=320", "dist/server.js"], {
     cwd: process.cwd(),
     env: {
       ...process.env,
@@ -296,6 +296,7 @@ async function main() {
     await sleep(400);
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+  process.exit(0);
 }
 
 main().catch((err) => {
