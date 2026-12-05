@@ -1,0 +1,611 @@
+import express, { type Request, type Response, type Router } from "express";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  clearCoinbaseCredentials,
+  getCoinbaseConfig,
+  getCoinbaseConfigForClient,
+  getCoinbaseEquitySnapshots,
+  getCoinbaseOpenPositions,
+  getCoinbaseTrades,
+  getUserById,
+  getUserTotpState,
+  isSubscriptionActive,
+  logEvent,
+  recordAudit,
+  saveCoinbaseConfig,
+  verifyPassword,
+  type User,
+} from "../database.js";
+import { verifyTotpCode } from "../totp.js";
+import {
+  CoinbaseClient,
+  maskCdpKeyName,
+  parseAndValidateCdpEcdsaKey,
+} from "../coinbaseClient.js";
+import { coinbaseBotManager } from "../coinbaseBotEngine.js";
+import { portfolioRiskSupervisor } from "../portfolioRiskSupervisor.js";
+import { coinbaseBacktestJobManager } from "../coinbaseBacktestWorker.js";
+import type { AssetBacktestInputData } from "../coinbaseBacktester.js";
+import type { CryptoAssetSymbol } from "../coinbaseBreakoutStrategy.js";
+
+export const LIVE_CONFIRMATION_PHRASE = "CONFIRMO OPERAR DINERO REAL EN COINBASE";
+export const UNVALIDATED_OOS_CONFIRMATION_PHRASE = "ACEPTO RIESGO LIVE NO VALIDADO";
+
+export interface CoinbaseRoutesDeps {
+  getCurrentUser: (req: Request) => User;
+  requireAdmin: (req: Request) => User;
+  clientIp: (req: Request) => string;
+  /** Optional override for deterministic route unit tests without external network calls. */
+  clientFactoryForVerify?: (keyName: string, privateKeyPem: string, userId: number) => CoinbaseClient;
+}
+
+function loadEmpiricalBacktestSummaryCached(): Record<string, any> | null {
+  try {
+    const p = path.resolve(process.cwd(), "docs/coinbase-multibot/EMPIRICAL_BACKTEST.json");
+    if (!fs.existsSync(p)) return null;
+    return JSON.parse(fs.readFileSync(p, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
+  const router = express.Router();
+  const { getCurrentUser, requireAdmin, clientIp } = deps;
+
+  // Dedicated per-user/IP rate limiter for Coinbase & Portfolio mutation endpoints (max 45 writes / min)
+  const writeRateBuckets = new Map<string, { count: number; resetAtMs: number }>();
+  const enforceWriteRateLimit = (req: Request, res: Response, keySuffix: string, maxPerMin = 45): boolean => {
+    const now = Date.now();
+    const bucketKey = `${clientIp(req)}:${keySuffix}`;
+    let b = writeRateBuckets.get(bucketKey);
+    if (!b || now >= b.resetAtMs) {
+      b = { count: 0, resetAtMs: now + 60_000 };
+      writeRateBuckets.set(bucketKey, b);
+      if (writeRateBuckets.size > 2000) {
+        for (const [k, v] of writeRateBuckets.entries()) {
+          if (now >= v.resetAtMs) writeRateBuckets.delete(k);
+        }
+      }
+    }
+    b.count++;
+    if (b.count > maxPerMin) {
+      res.status(429).json({
+        ok: false,
+        error: "Demasiadas solicitudes en endpoints de Portafolio/Coinbase. Espera unos segundos.",
+      });
+      return false;
+    }
+    return true;
+  };
+
+  // ==========================================================================
+  // 1. MASTER PORTFOLIO OVERVIEW, CONFIG & KILL SWITCHES
+  // ==========================================================================
+
+  router.get("/api/portfolio/overview", (req, res) => {
+    const user = getCurrentUser(req);
+    const bot = coinbaseBotManager.getBot(user.id);
+    const telemetry = bot.buildLiveSupervisorTelemetry();
+    const overview = portfolioRiskSupervisor.evaluatePortfolio(user.id, telemetry);
+    const coinbaseCfg = getCoinbaseConfigForClient(user.id);
+    const botStatus = bot.getStatus();
+    const empirical = loadEmpiricalBacktestSummaryCached();
+
+    const s1GateLabel =
+      coinbaseCfg.s1_live_validated
+        ? "VALIDADO"
+        : String(empirical?.systems?.S1?.validationGate?.statusLabel || "NO VALIDADO");
+    const s2GateLabel =
+      coinbaseCfg.s2_live_validated
+        ? "VALIDADO"
+        : String(empirical?.systems?.S2?.validationGate?.statusLabel || "NO VALIDADO");
+
+    res.json({
+      ok: true,
+      overview,
+      coinbase_config: coinbaseCfg,
+      coinbase_status: botStatus,
+      validation_badges: {
+        S1: s1GateLabel,
+        S2: s2GateLabel,
+      },
+      empirical_backtest_summary: empirical,
+    });
+  });
+
+  router.post("/api/portfolio/config", (req, res) => {
+    const user = getCurrentUser(req);
+    if (!enforceWriteRateLimit(req, res, `pconf:${user.id}`, 30)) return;
+
+    const body = req.body || {};
+    const budgetRes = portfolioRiskSupervisor.updateBudgetConfig(user.id, {
+      totalCapitalUsd: body.totalCapitalUsd !== undefined ? Number(body.totalCapitalUsd) : undefined,
+      s1Pct: body.s1Pct !== undefined ? Number(body.s1Pct) : undefined,
+      s2Pct: body.s2Pct !== undefined ? Number(body.s2Pct) : undefined,
+      s3Pct: body.s3Pct !== undefined ? Number(body.s3Pct) : undefined,
+      dailyLossLimitPct: body.dailyLossLimitPct !== undefined ? Number(body.dailyLossLimitPct) : undefined,
+      weeklyLossLimitPct: body.weeklyLossLimitPct !== undefined ? Number(body.weeklyLossLimitPct) : undefined,
+      maxDirectionalExposurePct:
+        body.maxDirectionalExposurePct !== undefined ? Number(body.maxDirectionalExposurePct) : undefined,
+      maxCryptoLeverage: body.maxCryptoLeverage !== undefined ? Number(body.maxCryptoLeverage) : undefined,
+      maxMarginUtilizationPct:
+        body.maxMarginUtilizationPct !== undefined ? Number(body.maxMarginUtilizationPct) : undefined,
+    });
+
+    if (!budgetRes.ok) {
+      res.status(400).json({ ok: false, error: budgetRes.error });
+      return;
+    }
+
+    const cbPatch: Record<string, any> = {};
+    if (typeof body.s1_enabled === "boolean") cbPatch.s1_enabled = body.s1_enabled;
+    if (typeof body.s2_enabled === "boolean") cbPatch.s2_enabled = body.s2_enabled;
+    if (typeof body.s2_allow_short === "boolean") cbPatch.s2_allow_short = body.s2_allow_short;
+    if (typeof body.spot_post_only_enabled === "boolean") {
+      cbPatch.spot_post_only_enabled = body.spot_post_only_enabled;
+    }
+    if (body.min_paper_days_before_live !== undefined) {
+      const days = Number(body.min_paper_days_before_live);
+      if (Number.isFinite(days) && days >= 0 && days <= 90) {
+        cbPatch.min_paper_days_before_live = days;
+      }
+    }
+    if (body.max_order_notional_usd !== undefined) {
+      const cap = Number(body.max_order_notional_usd);
+      if (Number.isFinite(cap) && cap >= 50 && cap <= 100_000) {
+        cbPatch.max_order_notional_usd = cap;
+      }
+    }
+    if (Object.keys(cbPatch).length > 0) {
+      saveCoinbaseConfig(user.id, cbPatch);
+    }
+
+    recordAudit(
+      user.id,
+      user.email,
+      "PORTFOLIO_CONFIG_UPDATE",
+      `$${budgetRes.budget.totalCapitalUsd}`,
+      `S1=${budgetRes.budget.s1Pct}% / S2=${budgetRes.budget.s2Pct}% / S3=${budgetRes.budget.s3Pct}%`,
+      clientIp(req)
+    );
+
+    res.json({
+      ok: true,
+      budget: budgetRes.budget,
+      coinbase_config: getCoinbaseConfigForClient(user.id),
+    });
+  });
+
+  router.post("/api/portfolio/kill-switch", async (req, res) => {
+    const user = getCurrentUser(req);
+    if (!enforceWriteRateLimit(req, res, `pkill:${user.id}`, 20)) return;
+
+    const action = String(req.body?.action || "").trim().toLowerCase();
+    const bot = coinbaseBotManager.getBot(user.id);
+
+    if (action === "admin_master_pause" || action === "admin_master_resume") {
+      const admin = requireAdmin(req);
+      const pause = action === "admin_master_pause";
+      portfolioRiskSupervisor.setAdminMasterSwitch(
+        pause,
+        pause ? `Master Kill Switch activado por Admin (${admin.email})` : ""
+      );
+      recordAudit(admin.id, admin.email, "ADMIN_MASTER_KILL_SWITCH", pause ? "PAUSED" : "RESUMED", "", clientIp(req));
+      res.json({ ok: true, admin_master: portfolioRiskSupervisor.getAdminMasterSwitch() });
+      return;
+    }
+
+    if (action === "pause_all") {
+      const st = portfolioRiskSupervisor.setManualPauseAll(
+        user.id,
+        true,
+        String(req.body?.reason || "Pausa Global Manual activada desde la terminal")
+      );
+      recordAudit(user.id, user.email, "PORTFOLIO_PAUSE_ALL", "ALL", st.manualPauseReason, clientIp(req));
+      res.json({ ok: true, state: st });
+      return;
+    }
+
+    if (action === "resume_all") {
+      const snap = portfolioRiskSupervisor.evaluatePortfolio(
+        user.id,
+        bot.buildLiveSupervisorTelemetry()
+      );
+      const st = portfolioRiskSupervisor.resumeGlobalTrading(
+        user.id,
+        snap.pnl.consolidatedWeekUsd
+      );
+      bot.clearReconciliationHalt();
+      recordAudit(user.id, user.email, "PORTFOLIO_RESUME_ALL", "ALL", "Reactivación manual", clientIp(req));
+      res.json({ ok: true, state: st });
+      return;
+    }
+
+    if (action === "close_coinbase") {
+      const closeKalshi = req.body?.closeKalshiPositions === true;
+      const flattenRes = await bot.emergencyFlattenAll({ closeKalshiPositions: closeKalshi });
+      recordAudit(
+        user.id,
+        user.email,
+        "COINBASE_EMERGENCY_CLOSE_ALL",
+        "COINBASE",
+        `verifiedFlat=${flattenRes.verifiedFlat}, closed=${flattenRes.closeOrdersSent}`,
+        clientIp(req)
+      );
+      res.status(flattenRes.ok ? 200 : 500).json(flattenRes);
+      return;
+    }
+
+    res.status(400).json({ ok: false, error: `Acción de Kill Switch desconocida: ${action}` });
+  });
+
+  // ==========================================================================
+  // 2. WRITE-ONLY CDP CREDENTIALS & LIVE MODE GATING
+  // ==========================================================================
+
+  router.post("/api/coinbase/credentials", async (req, res) => {
+    const user = getCurrentUser(req);
+    if (!enforceWriteRateLimit(req, res, `cbcred:${user.id}`, 10)) return;
+
+    const keyName = String(req.body?.keyName || "").trim();
+    const privateKeyPem = String(req.body?.privateKeyPem || "").trim();
+
+    if (!keyName || !privateKeyPem) {
+      res.status(400).json({ ok: false, error: "Debes proporcionar keyName y privateKeyPem ECDSA de Coinbase CDP." });
+      return;
+    }
+
+    try {
+      parseAndValidateCdpEcdsaKey(privateKeyPem);
+    } catch (err: any) {
+      res.status(400).json({ ok: false, error: err?.message || "Llave privada CDP inválida." });
+      return;
+    }
+
+    const client = deps.clientFactoryForVerify
+      ? deps.clientFactoryForVerify(keyName, privateKeyPem, user.id)
+      : new CoinbaseClient({ credentials: { keyName, privateKeyPem }, userId: user.id });
+
+    try {
+      const permCheck = await client.verifyKeyPermissionsForLive();
+      if (!permCheck.ok) {
+        recordAudit(
+          user.id,
+          user.email,
+          "COINBASE_KEY_REJECTED",
+          maskCdpKeyName(keyName),
+          permCheck.error || "invalid_permissions",
+          clientIp(req)
+        );
+        res.status(400).json({
+          ok: false,
+          error: permCheck.error,
+          can_transfer_blocked: permCheck.permissions.canTransfer,
+        });
+        return;
+      }
+
+      saveCoinbaseConfig(
+        user.id,
+        {
+          cdp_key_name: keyName,
+          cdp_private_key_pem: privateKeyPem,
+          cdp_permissions_verified: true,
+          cdp_can_transfer_blocked: false,
+        },
+        { durableSync: true }
+      );
+
+      recordAudit(
+        user.id,
+        user.email,
+        "COINBASE_KEY_SAVED",
+        maskCdpKeyName(keyName),
+        "Permisos verificados (View+Trade, sin Transfer)",
+        clientIp(req)
+      );
+
+      // Write-only guarantee: response NEVER includes `keyName` or `privateKeyPem`!
+      res.json({
+        ok: true,
+        has_credentials: true,
+        masked_key_name: maskCdpKeyName(keyName),
+        permissions: {
+          canView: permCheck.permissions.canView,
+          canTrade: permCheck.permissions.canTrade,
+          canTransfer: permCheck.permissions.canTransfer,
+        },
+      });
+    } catch (err: any) {
+      res.status(400).json({
+        ok: false,
+        error: `No se pudieron verificar los permisos de la API Key en Coinbase: ${err?.message || "error_red"}`,
+      });
+    }
+  });
+
+  router.delete("/api/coinbase/credentials", (req, res) => {
+    const user = getCurrentUser(req);
+    if (!enforceWriteRateLimit(req, res, `cbcred:${user.id}`, 10)) return;
+    coinbaseBotManager.getBot(user.id).stop("Credenciales CDP eliminadas");
+    clearCoinbaseCredentials(user.id);
+    recordAudit(user.id, user.email, "COINBASE_KEY_DELETED", "CDP", "Credenciales borradas", clientIp(req));
+    res.json({ ok: true, coinbase_config: getCoinbaseConfigForClient(user.id) });
+  });
+
+  router.post("/api/coinbase/mode", async (req, res) => {
+    const user = getCurrentUser(req);
+    if (!enforceWriteRateLimit(req, res, `cbmode:${user.id}`, 12)) return;
+
+    const targetMode = String(req.body?.mode || "").trim().toLowerCase();
+    if (targetMode !== "paper" && targetMode !== "live") {
+      res.status(400).json({ ok: false, error: "Modo inválido (usa 'paper' o 'live')." });
+      return;
+    }
+
+    const bot = coinbaseBotManager.getBot(user.id);
+    if (targetMode === "paper") {
+      bot.stop("Cambio a modo PAPER");
+      saveCoinbaseConfig(user.id, { mode: "paper" }, { durableSync: true });
+      res.json({ ok: true, coinbase_config: getCoinbaseConfigForClient(user.id) });
+      return;
+    }
+
+    // Switching to LIVE requires:
+    // 1) Password + 2FA (if enabled) re-authentication
+    const fullUser = getUserById(user.id);
+    const password = String(req.body?.password || "");
+    if (!fullUser || !password || !verifyPassword(password, fullUser.password_hash)) {
+      res.status(401).json({
+        ok: false,
+        error: "Reautenticación fallida: ingresa tu contraseña actual para habilitar dinero real (LIVE).",
+      });
+      return;
+    }
+    const totpState = getUserTotpState(user.id);
+    if (totpState.enabled && totpState.secret) {
+      const code = String(req.body?.totpCode || "").trim();
+      if (!verifyTotpCode(totpState.secret, code)) {
+        res.status(401).json({
+          ok: false,
+          error: "Código 2FA (Authenticator) requerido o inválido para pasar a modo LIVE.",
+        });
+        return;
+      }
+    }
+
+    // 2) Explicit written confirmation phrase
+    const confirmText = String(req.body?.confirmationText || "").trim();
+    if (confirmText !== LIVE_CONFIRMATION_PHRASE) {
+      res.status(400).json({
+        ok: false,
+        error: `Confirmación escrita inválida. Debes escribir exactamente: "${LIVE_CONFIRMATION_PHRASE}"`,
+      });
+      return;
+    }
+
+    // 3) Check Validation Gate ("NO VALIDADO" requires explicit extra written confirmation!)
+    const rawCfg = getCoinbaseConfig(user.id);
+    const pubCfg = getCoinbaseConfigForClient(user.id);
+    const empirical = loadEmpiricalBacktestSummaryCached();
+    const s1Unvalidated =
+      rawCfg.s1_enabled &&
+      !rawCfg.s1_live_validated &&
+      empirical?.systems?.S1?.validationGate?.passed !== true;
+    const s2Unvalidated =
+      rawCfg.s2_enabled &&
+      !rawCfg.s2_live_validated &&
+      empirical?.systems?.S2?.validationGate?.passed !== true;
+
+    if (s1Unvalidated || s2Unvalidated) {
+      const unvalConfirm = String(req.body?.unvalidatedConfirmationText || "").trim();
+      if (unvalConfirm !== UNVALIDATED_OOS_CONFIRMATION_PHRASE) {
+        res.status(400).json({
+          ok: false,
+          code: "UNVALIDATED_SYSTEM_CONFIRMATION_REQUIRED",
+          error: `Al menos un sistema activo está etiquetado "NO VALIDADO" en OOS. Si aún deseas operar bajo tu responsabilidad, escribe adicionalmente: "${UNVALIDATED_OOS_CONFIRMATION_PHRASE}"`,
+        });
+        return;
+      }
+    }
+
+    // 4) N-day paper gate + verified CDP keys without `can_transfer`
+    if (!rawCfg.cdp_key_name || !rawCfg.cdp_private_key_pem || !rawCfg.cdp_permissions_verified || rawCfg.cdp_can_transfer_blocked) {
+      res.status(400).json({
+        ok: false,
+        error: "Configura y verifica primero una API Key CDP ECDSA válida (View + Trade, sin Transfer).",
+      });
+      return;
+    }
+
+    if (pubCfg.paper_days_completed < rawCfg.min_paper_days_before_live) {
+      res.status(400).json({
+        ok: false,
+        error: `Debes completar al menos ${rawCfg.min_paper_days_before_live} días en modo PAPER antes de activar LIVE (actual: ${pubCfg.paper_days_completed} días).`,
+      });
+      return;
+    }
+
+    bot.stop("Cambio a modo LIVE");
+    saveCoinbaseConfig(
+      user.id,
+      {
+        mode: "live",
+        live_activated_at: rawCfg.live_activated_at || new Date().toISOString(),
+      },
+      { durableSync: true }
+    );
+    recordAudit(user.id, user.email, "COINBASE_LIVE_ENABLED", "LIVE", `Tamaño inicial protegido ${rawCfg.initial_live_size_cap_pct}%`, clientIp(req));
+    logEvent("WARN", `⚠️ Modo LIVE de Coinbase habilitado con tamaño inicial protegido al ${rawCfg.initial_live_size_cap_pct}% durante ${rawCfg.initial_live_ramp_days} días.`, user.id);
+
+    res.json({ ok: true, coinbase_config: getCoinbaseConfigForClient(user.id) });
+  });
+
+  // ==========================================================================
+  // 3. BOT LIFECYCLE, POSITIONS, TRADES & ASYNC WORKER BACKTESTER
+  // ==========================================================================
+
+  router.post("/api/coinbase/start", async (req, res) => {
+    const user = getCurrentUser(req);
+    if (!enforceWriteRateLimit(req, res, `cbstart:${user.id}`, 15)) return;
+    if (!isSubscriptionActive(user)) {
+      res.status(403).json({ ok: false, error: "Suscripción inactiva." });
+      return;
+    }
+
+    const bot = coinbaseBotManager.getBot(user.id);
+    const startRes = await bot.start();
+    if (!startRes.ok) {
+      res.status(400).json({ ok: false, error: startRes.error, status: bot.getStatus() });
+      return;
+    }
+    res.json({ ok: true, status: bot.getStatus() });
+  });
+
+  router.post("/api/coinbase/stop", (req, res) => {
+    const user = getCurrentUser(req);
+    if (!enforceWriteRateLimit(req, res, `cbstop:${user.id}`, 20)) return;
+    const bot = coinbaseBotManager.getBot(user.id);
+    bot.stop("Detenido desde panel web");
+    res.json({ ok: true, status: bot.getStatus() });
+  });
+
+  router.post("/api/coinbase/close-all", async (req, res) => {
+    const user = getCurrentUser(req);
+    if (!enforceWriteRateLimit(req, res, `cbclose:${user.id}`, 15)) return;
+    const bot = coinbaseBotManager.getBot(user.id);
+    const r = await bot.emergencyFlattenAll({ closeKalshiPositions: false });
+    res.status(r.ok ? 200 : 500).json(r);
+  });
+
+  router.get("/api/coinbase/positions", (req, res) => {
+    const user = getCurrentUser(req);
+    const cfg = getCoinbaseConfigForClient(user.id);
+    res.json({
+      ok: true,
+      mode: cfg.mode,
+      positions: getCoinbaseOpenPositions(user.id, cfg.mode),
+      status: coinbaseBotManager.getBot(user.id).getStatus(),
+    });
+  });
+
+  router.get("/api/coinbase/trades", (req, res) => {
+    const user = getCurrentUser(req);
+    const cfg = getCoinbaseConfigForClient(user.id);
+    const limit = Math.max(1, Math.min(500, Number(req.query.limit || 100)));
+    res.json({
+      ok: true,
+      mode: cfg.mode,
+      trades: getCoinbaseTrades(user.id, undefined, limit),
+      equity_snapshots: getCoinbaseEquitySnapshots(user.id),
+    });
+  });
+
+  router.post("/api/coinbase/backtest", async (req, res) => {
+    const user = getCurrentUser(req);
+    if (!enforceWriteRateLimit(req, res, `cbbt:${user.id}`, 6)) return;
+
+    const days = Math.max(90, Math.min(180, Number(req.body?.days || 120)));
+    const rawAssets: string[] = Array.isArray(req.body?.assets) ? req.body.assets : ["BTC", "ETH", "SOL"];
+    const selectedAssets = rawAssets.filter(
+      (a): a is CryptoAssetSymbol => a === "BTC" || a === "ETH" || a === "SOL"
+    );
+    if (selectedAssets.length === 0) {
+      res.status(400).json({ ok: false, error: "Selecciona al menos un activo válido (BTC, ETH, SOL)." });
+      return;
+    }
+
+    try {
+      const cacheDir = path.resolve(process.cwd(), "data/coinbase-candle-cache");
+      const pubClient = new CoinbaseClient({
+        publicRatePerSec: 8,
+        diskCacheDir: cacheDir,
+        maxDiskCacheBytes: 25 * 1024 * 1024,
+      });
+
+      const specs = await pubClient.resolveCfmNanoPerpProducts();
+      const endSec = Math.floor(Date.now() / 3600_000) * 3600;
+      const startSec = endSec - days * 86_400;
+
+      const assetsInput: AssetBacktestInputData[] = [];
+      for (const asset of selectedAssets) {
+        const spec = specs[asset];
+        const ds15 = await pubClient.fetchAssetCandlesWithMetadata({
+          asset,
+          granularity: "FIFTEEN_MINUTE",
+          startSec,
+          endSec,
+          productSpec: spec,
+          useCache: true,
+        });
+        const ds1h = await pubClient.fetchAssetCandlesWithMetadata({
+          asset,
+          granularity: "ONE_HOUR",
+          startSec,
+          endSec,
+          productSpec: spec,
+          useCache: true,
+        });
+        assetsInput.push({
+          asset,
+          product: spec,
+          dataSource: ds15.dataSource,
+          basisOverlap: ds15.basisOverlap,
+          candles15m: ds15.candles,
+          candles1h: ds1h.candles,
+        });
+      }
+
+      const supState = portfolioRiskSupervisor.getUserState(user.id);
+      const enq = coinbaseBacktestJobManager.enqueueJob({
+        userId: user.id,
+        assetsInput,
+        config: {
+          totalPortfolioCapitalUsd: Number(req.body?.totalCapitalUsd || supState.budget.totalCapitalUsd || 7_000),
+          s1AllocationPct: Number(req.body?.s1Pct || supState.budget.s1Pct || 45),
+          s2AllocationPct: Number(req.body?.s2Pct || supState.budget.s2Pct || 30),
+        },
+      });
+
+      if (!enq.accepted) {
+        res.status(429).json({ ok: false, error: enq.reason });
+        return;
+      }
+
+      res.status(202).json({
+        ok: true,
+        jobId: enq.jobId,
+        status: enq.job?.status,
+      });
+    } catch (err: any) {
+      res.status(500).json({
+        ok: false,
+        error: `Error al preparar el backtest de Coinbase: ${err?.message || "unknown_error"}`,
+      });
+    }
+  });
+
+  router.get("/api/coinbase/backtest/:jobId", (req, res) => {
+    const user = getCurrentUser(req);
+    const job = coinbaseBacktestJobManager.getJob(String(req.params.jobId || ""), user.id);
+    if (!job) {
+      res.status(404).json({ ok: false, error: "Job de backtest no encontrado." });
+      return;
+    }
+    res.json({ ok: true, job });
+  });
+
+  router.post("/api/coinbase/backtest/:jobId/cancel", async (req, res) => {
+    const user = getCurrentUser(req);
+    const c = await coinbaseBacktestJobManager.cancelJob(String(req.params.jobId || ""), user.id);
+    if (!c.cancelled) {
+      res.status(404).json({ ok: false, error: "Job no activo o no encontrado." });
+      return;
+    }
+    res.json({ ok: true, status: c.status });
+  });
+
+  return router;
+}

@@ -2,6 +2,7 @@ export type TelemetrySource =
   | "web_ui"
   | "api_http"
   | "kalshi_api"
+  | "coinbase_api"
   | "gemini_ai"
   | "bot_engine"
   | "system";
@@ -37,15 +38,23 @@ export interface TelemetryQueryFilter {
 }
 
 const SENSITIVE_KEY_RE =
-  /(password|pass_hash|private_key|api_key|secret|totp|cookie|authorization|signature|session|token_jwk|vapid_private|bot_token|telegram_bot_token|access_token|auth_token)/i;
+  /(password|pass_hash|private_key|privateKeyPem|cdp_private_key|key_pem|api_key|secret|totp|cookie|authorization|signature|session|token_jwk|vapid_private|bot_token|telegram_bot_token|access_token|auth_token|jwt|bearer)/i;
 const PEM_BLOCK_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/gi;
+const PEM_ESCAPED_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[^\s"']*-----END [A-Z0-9 ]*PRIVATE KEY-----/gi;
+const JWT_TOKEN_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
+const BEARER_HEADER_RE = /\b(Authorization\s*[:=]\s*Bearer|Bearer)\s+[A-Za-z0-9._~+/=-]{12,}/gi;
+const LONG_BASE64_BLOB_RE = /(?<![A-Za-z0-9/_.-])[A-Za-z0-9+/_-]{72,}={0,2}(?![A-Za-z0-9/_.-])/g;
 const TELEGRAM_TOKEN_VALUE_RE = /(?:bot)?\d{6,15}:[A-Za-z0-9_-]{25,}/g;
 
 export function sanitizeTelemetryString(val: string, maxLen = 1800): string {
   if (!val) return "";
   let cleaned = String(val)
     .replace(PEM_BLOCK_RE, "[REDACTED_PEM_KEY]")
-    .replace(TELEGRAM_TOKEN_VALUE_RE, "[REDACTED_TELEGRAM_TOKEN]");
+    .replace(PEM_ESCAPED_RE, "[REDACTED_PEM_KEY]")
+    .replace(JWT_TOKEN_RE, "[REDACTED_JWT]")
+    .replace(BEARER_HEADER_RE, "$1 [REDACTED_TOKEN]")
+    .replace(TELEGRAM_TOKEN_VALUE_RE, "[REDACTED_TELEGRAM_TOKEN]")
+    .replace(LONG_BASE64_BLOB_RE, "[REDACTED_B64_SECRET]");
   if (cleaned.length > maxLen) {
     cleaned = `${cleaned.slice(0, maxLen)}… [truncated ${cleaned.length - maxLen} chars]`;
   }

@@ -43,6 +43,13 @@ import {
   type MlQualityReport,
   type MlQuoteSnapshot,
 } from "./mlDataset.js";
+import { maskCdpKeyName, type CoinbaseOrderIntentRecord } from "./coinbaseClient.js";
+import {
+  portfolioRiskSupervisor,
+  type CoinbaseSubSystemOwner,
+  type PersistedSupervisorUserState,
+} from "./portfolioRiskSupervisor.js";
+import type { CryptoAssetSymbol, PositionDirection } from "./coinbaseBreakoutStrategy.js";
 
 export interface User {
   id: number;
@@ -462,6 +469,130 @@ const hydratedConfigCache = new Map<number, BotConfig>();
 const botRiskStatesMap = new Map<string, BotRuntimeRiskState>();
 const revokedSessionsMap = new Map<string, number>();
 
+// ================= COINBASE MULTI-BOT & SUPERVISOR PERSISTENCE =================
+export interface CoinbaseUserConfig {
+  user_id: number;
+  mode: "paper" | "live";
+  cdp_key_name: string;
+  cdp_private_key_pem: string;
+  cdp_permissions_verified: boolean;
+  cdp_can_transfer_blocked: boolean;
+  s1_enabled: boolean;
+  s2_enabled: boolean;
+  s2_allow_short: boolean;
+  spot_post_only_enabled: boolean;
+  s1_live_validated: boolean;
+  s2_live_validated: boolean;
+  auto_running: boolean;
+  paper_started_at: string | null;
+  paper_accumulated_sec: number;
+  min_paper_days_before_live: number;
+  live_activated_at: string | null;
+  initial_live_size_cap_pct: number;
+  initial_live_ramp_days: number;
+  max_order_notional_usd: number;
+  max_orders_per_minute: number;
+  mark_price_sanity_band_bps: number;
+  updated_at: string;
+}
+
+export const DEFAULT_COINBASE_USER_CONFIG: Omit<CoinbaseUserConfig, "user_id"> = {
+  mode: "paper",
+  cdp_key_name: "",
+  cdp_private_key_pem: "",
+  cdp_permissions_verified: false,
+  cdp_can_transfer_blocked: false,
+  s1_enabled: true,
+  s2_enabled: true,
+  s2_allow_short: false,
+  spot_post_only_enabled: false,
+  s1_live_validated: false,
+  s2_live_validated: false,
+  auto_running: false,
+  paper_started_at: null,
+  paper_accumulated_sec: 0,
+  min_paper_days_before_live: 7,
+  live_activated_at: null,
+  initial_live_size_cap_pct: 25,
+  initial_live_ramp_days: 7,
+  max_order_notional_usd: 3_500,
+  max_orders_per_minute: 10,
+  mark_price_sanity_band_bps: 80,
+  updated_at: "",
+};
+
+export interface CoinbasePersistedPosition {
+  user_id: number;
+  mode: "paper" | "live";
+  asset: CryptoAssetSymbol;
+  product_id: string;
+  owner: CoinbaseSubSystemOwner;
+  side: PositionDirection;
+  contracts: number;
+  avg_entry_price: number;
+  initial_stop_price: number;
+  active_stop_price: number;
+  tp_limit_price: number | null;
+  initial_r_price: number;
+  initial_risk_usd: number;
+  partial_taken: boolean;
+  be_armed: boolean;
+  trailing_armed: boolean;
+  highest_since_entry: number;
+  lowest_since_entry: number;
+  bars_held_15m: number;
+  filled_layers: number;
+  entry_fees_paid_usd: number;
+  accrued_funding_cost_usd: number;
+  exchange_stop_order_id: string | null;
+  exchange_tp_order_id: string | null;
+  opened_at: string;
+  updated_at: string;
+}
+
+export interface CoinbaseTradeRecord {
+  id: number;
+  user_id: number;
+  created_at: string;
+  mode: "paper" | "live";
+  system: CoinbaseSubSystemOwner;
+  asset: CryptoAssetSymbol;
+  product_id: string;
+  side: PositionDirection;
+  contracts: number;
+  entry_price: number;
+  exit_price: number;
+  notional_usd: number;
+  fee_usd: number;
+  funding_usd: number;
+  pnl_usd: number;
+  realized_r: number;
+  exit_reason: string;
+  client_order_id: string;
+}
+
+export interface CoinbaseEquitySnapshot {
+  ts_iso: string;
+  mode: "paper" | "live";
+  equity_usd: number;
+  realized_pnl_usd: number;
+  unrealized_pnl_usd: number;
+}
+
+const MAX_COINBASE_TRADES = 2500;
+const MAX_COINBASE_EQUITY_SNAPSHOTS_PER_USER = 720;
+const MAX_COINBASE_ORDER_INTENTS = 1000;
+
+const coinbaseConfigsMap = new Map<number, CoinbaseUserConfig>();
+const hydratedCoinbaseConfigCache = new Map<number, CoinbaseUserConfig>();
+const coinbasePositionsMap = new Map<string, CoinbasePersistedPosition>();
+const coinbaseTradesList: CoinbaseTradeRecord[] = [];
+const coinbaseEquitySnapshotsMap = new Map<number, CoinbaseEquitySnapshot[]>();
+const coinbaseOrderIntentsMap = new Map<string, CoinbaseOrderIntentRecord>();
+const portfolioSupervisorStatesMap = new Map<number, PersistedSupervisorUserState>();
+let portfolioAdminMasterSwitch: { paused: boolean; reason: string } = { paused: false, reason: "" };
+let nextCoinbaseTradeId = 1;
+
 // O(1) ML round index + versioned quality report cache (eliminates 2x O(25k) array scans per snapshot insert)
 interface MlRoundIndexEntry {
   earlyIdx: number;
@@ -617,6 +748,15 @@ export function resetInMemoryDbForTest(): void {
   geminiQuotaState = { ...DEFAULT_GEMINI_QUOTA_STATE };
   botRiskStatesMap.clear();
   revokedSessionsMap.clear();
+  coinbaseConfigsMap.clear();
+  hydratedCoinbaseConfigCache.clear();
+  coinbasePositionsMap.clear();
+  coinbaseTradesList.length = 0;
+  coinbaseEquitySnapshotsMap.clear();
+  coinbaseOrderIntentsMap.clear();
+  portfolioSupervisorStatesMap.clear();
+  portfolioAdminMasterSwitch = { paused: false, reason: "" };
+  nextCoinbaseTradeId = 1;
   nextUserId = 1;
   nextTradeId = 1;
   nextLogId = 1;
@@ -658,9 +798,10 @@ function buildDbSnapshotJson(): string {
   // still reads legacy kalshi-ml-dataset.json or embedded snap.mlDataset on
   // migration boot.
   return JSON.stringify({
-    version: 1,
+    version: 2,
     nextUserId,
     nextTradeId,
+    nextCoinbaseTradeId,
     nextLogId,
     nextAuditId,
     nextCustomPresetId,
@@ -680,6 +821,13 @@ function buildDbSnapshotJson(): string {
     geminiQuotaState,
     botRiskStates: Array.from(botRiskStatesMap.entries()),
     revokedSessions: Array.from(revokedSessionsMap.entries()),
+    coinbaseConfigs: Array.from(coinbaseConfigsMap.values()),
+    coinbasePositions: Array.from(coinbasePositionsMap.entries()),
+    coinbaseTrades: coinbaseTradesList.slice(-MAX_COINBASE_TRADES),
+    coinbaseEquitySnapshots: Array.from(coinbaseEquitySnapshotsMap.entries()),
+    coinbaseOrderIntents: Array.from(coinbaseOrderIntentsMap.values()).slice(-MAX_COINBASE_ORDER_INTENTS),
+    portfolioSupervisorStates: Array.from(portfolioSupervisorStatesMap.entries()),
+    portfolioAdminMasterSwitch,
   });
 }
 
@@ -1270,11 +1418,74 @@ function applyParsedSnapshot(snap: any): void {
   }
   nextUserId = Math.max(1, Number(snap.nextUserId || 1));
   nextTradeId = Math.max(1, Number(snap.nextTradeId || 1));
+  nextCoinbaseTradeId = Math.max(1, Number(snap.nextCoinbaseTradeId || 1));
   nextLogId = Math.max(1, Number(snap.nextLogId || 1));
   nextAuditId = Math.max(1, Number(snap.nextAuditId || 1));
   nextCustomPresetId = Math.max(1, Number(snap.nextCustomPresetId || 1));
   nextTelemetryId = Math.max(1, Number(snap.nextTelemetryId || (telemetryList.length ? telemetryList[telemetryList.length - 1].id + 1 : 1)));
   nextMlSnapshotId = Math.max(1, Number(snap.nextMlSnapshotId || (mlDatasetList.length ? mlDatasetList[mlDatasetList.length - 1].id + 1 : 1)));
+
+  // Versioned backward-compatible Coinbase & Portfolio Supervisor hydration (v1 -> v2 defaults)
+  coinbaseConfigsMap.clear();
+  hydratedCoinbaseConfigCache.clear();
+  if (Array.isArray(snap.coinbaseConfigs)) {
+    for (const cc of snap.coinbaseConfigs) {
+      if (cc && Number.isFinite(Number(cc.user_id))) {
+        coinbaseConfigsMap.set(Number(cc.user_id), {
+          ...DEFAULT_COINBASE_USER_CONFIG,
+          ...cc,
+          user_id: Number(cc.user_id),
+        });
+      }
+    }
+  }
+  coinbasePositionsMap.clear();
+  if (Array.isArray(snap.coinbasePositions)) {
+    for (const entry of snap.coinbasePositions) {
+      if (Array.isArray(entry) && entry.length === 2 && entry[1]) {
+        coinbasePositionsMap.set(String(entry[0]), entry[1] as CoinbasePersistedPosition);
+      }
+    }
+  }
+  coinbaseTradesList.length = 0;
+  if (Array.isArray(snap.coinbaseTrades)) {
+    coinbaseTradesList.push(...snap.coinbaseTrades.slice(-MAX_COINBASE_TRADES));
+  }
+  coinbaseEquitySnapshotsMap.clear();
+  if (Array.isArray(snap.coinbaseEquitySnapshots)) {
+    for (const entry of snap.coinbaseEquitySnapshots) {
+      if (Array.isArray(entry) && entry.length === 2 && Array.isArray(entry[1])) {
+        coinbaseEquitySnapshotsMap.set(
+          Number(entry[0]),
+          entry[1].slice(-MAX_COINBASE_EQUITY_SNAPSHOTS_PER_USER)
+        );
+      }
+    }
+  }
+  coinbaseOrderIntentsMap.clear();
+  if (Array.isArray(snap.coinbaseOrderIntents)) {
+    for (const it of snap.coinbaseOrderIntents.slice(-MAX_COINBASE_ORDER_INTENTS)) {
+      if (it?.clientOrderId) {
+        coinbaseOrderIntentsMap.set(String(it.clientOrderId), it as CoinbaseOrderIntentRecord);
+      }
+    }
+  }
+  portfolioSupervisorStatesMap.clear();
+  if (Array.isArray(snap.portfolioSupervisorStates)) {
+    for (const entry of snap.portfolioSupervisorStates) {
+      if (Array.isArray(entry) && entry.length === 2 && entry[1]) {
+        portfolioSupervisorStatesMap.set(Number(entry[0]), entry[1] as PersistedSupervisorUserState);
+      }
+    }
+  }
+  if (snap.portfolioAdminMasterSwitch && typeof snap.portfolioAdminMasterSwitch === "object") {
+    portfolioAdminMasterSwitch = {
+      paused: Boolean(snap.portfolioAdminMasterSwitch.paused),
+      reason: String(snap.portfolioAdminMasterSwitch.reason || ""),
+    };
+  } else {
+    portfolioAdminMasterSwitch = { paused: false, reason: "" };
+  }
   // Self-heal any historical duplicate Kalshi fill sync rows on load
   const { trades: deduped, removed } = deduplicateTradeRecords(tradesList);
   if (removed > 0) {
@@ -1306,6 +1517,18 @@ function loadDbFromDisk(): { loaded: boolean; recoveredFromBackup: boolean; file
 
   const primary = tryReadSnapshotFile(filePath);
   if (primary.ok && primary.snap) {
+    // Invariant #9: Create pre-migration backup automatically when upgrading a legacy v1 snapshot to v2!
+    const snapVer = Number(primary.snap.version || 1);
+    if (snapVer < 2) {
+      try {
+        const preMigBackup = `${filePath}.pre-v2.bak`;
+        if (!fs.existsSync(preMigBackup)) {
+          fs.copyFileSync(filePath, preMigBackup);
+        }
+      } catch {
+        // best-effort pre-migration backup
+      }
+    }
     applyParsedSnapshot(primary.snap);
     loadMlDatasetFromDisk();
     return { loaded: true, recoveredFromBackup: false, fileExisted: true };
@@ -1606,6 +1829,21 @@ export function getAdminCredentials(): { adminUser: string; adminPass: string; i
 }
 
 export function initDb(): void {
+  portfolioRiskSupervisor.setStorageAdapter({
+    loadUserState: (uid) => {
+      const st = portfolioSupervisorStatesMap.get(Math.trunc(uid));
+      return st ? JSON.parse(JSON.stringify(st)) : null;
+    },
+    saveUserState: (uid, st) => {
+      portfolioSupervisorStatesMap.set(Math.trunc(uid), JSON.parse(JSON.stringify(st)));
+      schedulePersist(true);
+    },
+    loadAdminMasterSwitch: () => ({ ...portfolioAdminMasterSwitch }),
+    saveAdminMasterSwitch: (st) => {
+      portfolioAdminMasterSwitch = { paused: Boolean(st.paused), reason: String(st.reason || "") };
+      schedulePersist(true);
+    },
+  });
   const loadInfo = loadDbFromDisk();
   let mutated = false;
   const { adminUser, adminPass, isGeneratedFallback } = getAdminCredentials();
@@ -2237,10 +2475,11 @@ function isSameLocalDay(isoTs: string, targetDayKey: string): boolean {
 
 // ================= LOGS, TRADES & POSITIONS =================
 
-export function logEvent(level: string, message: string, userId = 1): void {
+export function logEvent(level: string, rawMessage: string, userId = 1): void {
   const uid = Number(userId);
   const lvlUp = level.toUpperCase();
   const createdAt = new Date().toISOString();
+  const message = sanitizeTelemetryString(rawMessage, 1800);
   logsList.push({
     id: nextLogId++,
     user_id: uid,
@@ -3618,6 +3857,16 @@ export function deleteUserCompletely(userId: number): boolean {
   }
   configsMap.delete(uid);
   hydratedConfigCache.delete(uid);
+  coinbaseConfigsMap.delete(uid);
+  hydratedCoinbaseConfigCache.delete(uid);
+  portfolioSupervisorStatesMap.delete(uid);
+  coinbaseEquitySnapshotsMap.delete(uid);
+  for (const [k, p] of coinbasePositionsMap.entries()) {
+    if (p.user_id === uid) coinbasePositionsMap.delete(k);
+  }
+  for (let i = coinbaseTradesList.length - 1; i >= 0; i--) {
+    if (coinbaseTradesList[i].user_id === uid) coinbaseTradesList.splice(i, 1);
+  }
   usersMap.delete(uid);
   schedulePersist(true, true);
   return true;
@@ -4648,5 +4897,258 @@ export function pruneExpiredRevokedSessions(nowSec = Math.floor(Date.now() / 100
   if (removed > 0) schedulePersist(false);
   return removed;
 }
+
+// ============================================================================
+// COINBASE MULTI-BOT ENCRYPTED CONFIG, TRADES, SNAPSHOTS & ORDER INTENTS CRUD
+// ============================================================================
+
+export function getCoinbaseConfig(userId: number): CoinbaseUserConfig {
+  const uid = Math.trunc(Number(userId));
+  const cached = hydratedCoinbaseConfigCache.get(uid);
+  if (cached) return { ...cached };
+
+  let stored = coinbaseConfigsMap.get(uid);
+  if (!stored) {
+    stored = {
+      user_id: uid,
+      ...DEFAULT_COINBASE_USER_CONFIG,
+      paper_started_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    coinbaseConfigsMap.set(uid, stored);
+  }
+
+  const hydrated: CoinbaseUserConfig = {
+    ...DEFAULT_COINBASE_USER_CONFIG,
+    ...stored,
+    user_id: uid,
+    cdp_key_name: decryptSecret(stored.cdp_key_name || ""),
+    cdp_private_key_pem: decryptSecret(stored.cdp_private_key_pem || ""),
+  };
+  hydratedCoinbaseConfigCache.set(uid, hydrated);
+  return { ...hydrated };
+}
+
+/**
+ * Write-only HTTP sanitizer: NEVER returns `cdp_key_name` or `cdp_private_key_pem`!
+ * Exposes only `has_credentials` and `masked_key_name`.
+ */
+export function getCoinbaseConfigForClient(userId: number): Omit<
+  CoinbaseUserConfig,
+  "cdp_key_name" | "cdp_private_key_pem"
+> & {
+  has_credentials: boolean;
+  masked_key_name: string;
+  paper_days_completed: number;
+} {
+  const cfg = getCoinbaseConfig(userId);
+  const hasCreds = Boolean(cfg.cdp_key_name.trim() && cfg.cdp_private_key_pem.trim());
+  const masked = hasCreds ? maskCdpKeyName(cfg.cdp_key_name) : "";
+  const extraSec =
+    cfg.paper_started_at && cfg.mode === "paper"
+      ? Math.max(0, (Date.now() - Date.parse(cfg.paper_started_at)) / 1000)
+      : 0;
+  const totalPaperDays = Number(((cfg.paper_accumulated_sec + extraSec) / 86_400).toFixed(2));
+
+  const { cdp_key_name: _k, cdp_private_key_pem: _p, ...publicRest } = cfg;
+  void _k;
+  void _p;
+
+  return {
+    ...publicRest,
+    has_credentials: hasCreds,
+    masked_key_name: masked,
+    paper_days_completed: totalPaperDays,
+  };
+}
+
+export function saveCoinbaseConfig(
+  userId: number,
+  patch: Partial<Omit<CoinbaseUserConfig, "user_id">>,
+  options?: { durableSync?: boolean }
+): CoinbaseUserConfig {
+  const uid = Math.trunc(Number(userId));
+  const current = getCoinbaseConfig(uid);
+  const mergedPlain: CoinbaseUserConfig = {
+    ...current,
+    ...patch,
+    user_id: uid,
+    updated_at: new Date().toISOString(),
+  };
+
+  const encryptedRecord: CoinbaseUserConfig = {
+    ...mergedPlain,
+    cdp_key_name: mergedPlain.cdp_key_name ? encryptSecret(mergedPlain.cdp_key_name.trim()) : "",
+    cdp_private_key_pem: mergedPlain.cdp_private_key_pem
+      ? encryptSecret(mergedPlain.cdp_private_key_pem.trim())
+      : "",
+  };
+
+  coinbaseConfigsMap.set(uid, encryptedRecord);
+  hydratedCoinbaseConfigCache.set(uid, mergedPlain);
+  schedulePersist(true, Boolean(options?.durableSync));
+  return { ...mergedPlain };
+}
+
+export function clearCoinbaseCredentials(userId: number): void {
+  saveCoinbaseConfig(
+    userId,
+    {
+      mode: "paper",
+      cdp_key_name: "",
+      cdp_private_key_pem: "",
+      cdp_permissions_verified: false,
+      cdp_can_transfer_blocked: false,
+    },
+    { durableSync: true }
+  );
+}
+
+function coinbasePosKey(userId: number, mode: "paper" | "live", productId: string): string {
+  return `${Math.trunc(userId)}:${mode}:${productId}`;
+}
+
+export function getCoinbaseOpenPositions(
+  userId: number,
+  mode?: "paper" | "live"
+): CoinbasePersistedPosition[] {
+  const uid = Math.trunc(userId);
+  const out: CoinbasePersistedPosition[] = [];
+  for (const pos of coinbasePositionsMap.values()) {
+    if (pos.user_id !== uid) continue;
+    if (mode && pos.mode !== mode) continue;
+    if (pos.contracts > 0) out.push({ ...pos });
+  }
+  return out;
+}
+
+export function saveCoinbasePosition(pos: CoinbasePersistedPosition): void {
+  const key = coinbasePosKey(pos.user_id, pos.mode, pos.product_id);
+  coinbasePositionsMap.set(key, {
+    ...pos,
+    updated_at: new Date().toISOString(),
+  });
+  schedulePersist(true);
+}
+
+export function deleteCoinbasePosition(userId: number, mode: "paper" | "live", productId: string): void {
+  const key = coinbasePosKey(userId, mode, productId);
+  if (coinbasePositionsMap.delete(key)) {
+    schedulePersist(true);
+  }
+}
+
+export function recordCoinbaseTradesBatch(
+  trades: ReadonlyArray<Omit<CoinbaseTradeRecord, "id">>
+): CoinbaseTradeRecord[] {
+  if (!trades || trades.length === 0) return [];
+  const inserted: CoinbaseTradeRecord[] = [];
+  for (const tr of trades) {
+    const rec: CoinbaseTradeRecord = {
+      ...tr,
+      id: nextCoinbaseTradeId++,
+    };
+    coinbaseTradesList.push(rec);
+    inserted.push(rec);
+  }
+  if (coinbaseTradesList.length > MAX_COINBASE_TRADES) {
+    coinbaseTradesList.splice(0, coinbaseTradesList.length - MAX_COINBASE_TRADES);
+  }
+  schedulePersist(false);
+  return inserted;
+}
+
+export function getCoinbaseTrades(
+  userId: number,
+  mode?: "paper" | "live",
+  limit = 100
+): CoinbaseTradeRecord[] {
+  const uid = Math.trunc(userId);
+  const maxItems = Math.max(1, Math.min(1000, Math.trunc(limit)));
+  const out: CoinbaseTradeRecord[] = [];
+  for (let i = coinbaseTradesList.length - 1; i >= 0; i--) {
+    const tr = coinbaseTradesList[i];
+    if (tr.user_id !== uid) continue;
+    if (mode && tr.mode !== mode) continue;
+    out.push({ ...tr });
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+export function getCoinbaseRealizedPnlSince(
+  userId: number,
+  mode: "paper" | "live",
+  sinceEpochMs: number,
+  system?: CoinbaseSubSystemOwner
+): number {
+  const uid = Math.trunc(userId);
+  let sum = 0;
+  for (let i = coinbaseTradesList.length - 1; i >= 0; i--) {
+    const tr = coinbaseTradesList[i];
+    if (tr.user_id !== uid || tr.mode !== mode) continue;
+    if (system && tr.system !== system) continue;
+    const ms = Date.parse(tr.created_at);
+    if (Number.isFinite(ms) && ms >= sinceEpochMs) {
+      sum += Number(tr.pnl_usd) || 0;
+    }
+  }
+  return Number(sum.toFixed(2));
+}
+
+/**
+ * Batched equity snapshot persistence with automatic 2x downsampling of the older half
+ * so history stays bounded (`<= 720` points per user) across multi-month 24/7 runs.
+ */
+export function appendCoinbaseEquitySnapshotsBatch(
+  userId: number,
+  snapshots: ReadonlyArray<CoinbaseEquitySnapshot>
+): void {
+  if (!snapshots || snapshots.length === 0) return;
+  const uid = Math.trunc(userId);
+  let arr = coinbaseEquitySnapshotsMap.get(uid);
+  if (!arr) {
+    arr = [];
+    coinbaseEquitySnapshotsMap.set(uid, arr);
+  }
+  for (const s of snapshots) {
+    arr.push({ ...s });
+  }
+  if (arr.length > MAX_COINBASE_EQUITY_SNAPSHOTS_PER_USER) {
+    const half = Math.floor(arr.length / 2);
+    const downsampledOlder = arr.slice(0, half).filter((_, idx) => idx % 2 === 0);
+    const recentHalf = arr.slice(half);
+    const combined = [...downsampledOlder, ...recentHalf];
+    coinbaseEquitySnapshotsMap.set(
+      uid,
+      combined.slice(-MAX_COINBASE_EQUITY_SNAPSHOTS_PER_USER)
+    );
+  }
+  schedulePersistSlow();
+}
+
+export function getCoinbaseEquitySnapshots(userId: number): CoinbaseEquitySnapshot[] {
+  const arr = coinbaseEquitySnapshotsMap.get(Math.trunc(userId)) || [];
+  return arr.map((s) => ({ ...s }));
+}
+
+export function saveCoinbaseOrderIntent(intent: CoinbaseOrderIntentRecord): void {
+  if (!intent?.clientOrderId) return;
+  if (
+    coinbaseOrderIntentsMap.size >= MAX_COINBASE_ORDER_INTENTS &&
+    !coinbaseOrderIntentsMap.has(intent.clientOrderId)
+  ) {
+    const oldest = coinbaseOrderIntentsMap.keys().next().value;
+    if (oldest) coinbaseOrderIntentsMap.delete(oldest);
+  }
+  coinbaseOrderIntentsMap.set(intent.clientOrderId, { ...intent });
+  schedulePersist(true);
+}
+
+export function getCoinbaseOrderIntent(clientOrderId: string): CoinbaseOrderIntentRecord | null {
+  const rec = coinbaseOrderIntentsMap.get(String(clientOrderId || ""));
+  return rec ? { ...rec } : null;
+}
+
 
 

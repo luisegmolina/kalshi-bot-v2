@@ -217,6 +217,9 @@ import { createMlRouter } from "./src/routes/mlRoutes.js";
 import { createTelemetryRouter } from "./src/routes/telemetryRoutes.js";
 import { createSecurityRouter } from "./src/routes/securityRoutes.js";
 import { createTradingRouter } from "./src/routes/tradingRoutes.js";
+import { createCoinbaseRouter } from "./src/routes/coinbaseRoutes.js";
+import { coinbaseBotManager } from "./src/coinbaseBotEngine.js";
+import { coinbaseBacktestJobManager } from "./src/coinbaseBacktestWorker.js";
 import {
   centsToUsdExact,
   parseConfigNumericField,
@@ -2585,6 +2588,14 @@ app.use(
     sanitizeConfigForClient,
     clearCopilotCache: (uid: number) => COPILOT_CACHE.delete(uid),
     validSeriesSet: VALID_15M_SERIES_SET,
+  })
+);
+
+app.use(
+  createCoinbaseRouter({
+    getCurrentUser,
+    requireAdmin,
+    clientIp,
   })
 );
 
@@ -8139,6 +8150,8 @@ async function gracefulShutdown(signal: string, exitCode = 0, emergency = false)
     } catch {}
   }
   brtiStream.stop();
+  coinbaseBotManager.shutdownAll(`Servidor reiniciando (${signal}).`);
+  await coinbaseBacktestJobManager.shutdown().catch(() => {});
   botManager.stopSupervisor();
   botManager.stopAllShadowBots(`Servidor reiniciando (${signal}).`);
   if (emergency) {
