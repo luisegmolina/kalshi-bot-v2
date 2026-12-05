@@ -40,6 +40,8 @@ export const WEEKEND_MAX_ADVERSE_TARGET_DIST_PCT: Record<string, number> = {
   KXETH15M: 0.36,
 };
 export const WEEKEND_MIN_ENTRY_PRICE_CENTS = 25;
+export const WEEKEND_MAX_ATR_PCT = 0.25;
+export const WEEKEND_MAX_MACRO_60M_ABS_SCORE = 60;
 
 export const WEEKEND_MAKER_ENTRY_TIMEOUT_SEC = 12; // 10-15s strict expiry
 export const WEEKEND_TP_OFFSET_CENTS = 18;
@@ -100,6 +102,8 @@ export interface WeekendEntryInput {
   noTopDepthUsd: number;
   spotMove2mPct: number | null;
   spotMove6mPct?: number | null;
+  atrPct?: number | null;
+  macro60mScore?: number | null;
   spotPrice?: number | null;
   targetPrice?: number | null;
   yesIsAbove?: boolean | null;
@@ -302,6 +306,25 @@ export function evaluateWeekendOverreactionEntry(input: WeekendEntryInput): Week
     return {
       ok: false,
       reason: `Tendencia spot real en 6m (${input.spotMove6mPct.toFixed(3)}% > ${maxSpot6mPct}%): evitando atrapar cuchillo cayendo.`,
+    };
+  }
+
+  // Volatility (1m ATR) & Macro 60m directional bias guards:
+  // Mean-reversion with tight -8c SL bleeds out during high-volatility (>0.25% ATR) or strong 60m trends (|Macro| >= 60%).
+  if (input.atrPct != null && Number.isFinite(input.atrPct) && input.atrPct > WEEKEND_MAX_ATR_PCT) {
+    return {
+      ok: false,
+      reason: `Volatilidad ATR 1m demasiado alta para reversión (${input.atrPct.toFixed(3)}% > ${WEEKEND_MAX_ATR_PCT}%): evitando barridas de SL -8¢.`,
+    };
+  }
+  if (
+    input.macro60mScore != null &&
+    Number.isFinite(input.macro60mScore) &&
+    Math.abs(input.macro60mScore) >= WEEKEND_MAX_MACRO_60M_ABS_SCORE
+  ) {
+    return {
+      ok: false,
+      reason: `Tendencia Macro 60m demasiado fuerte (${input.macro60mScore > 0 ? "+" : ""}${Math.round(input.macro60mScore)}% · límite ±${WEEKEND_MAX_MACRO_60M_ABS_SCORE}%): bloqueando reversión contra tendencia.`,
     };
   }
 

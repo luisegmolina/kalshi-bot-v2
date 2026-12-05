@@ -355,6 +355,74 @@ describe("Weekend Overreaction Mean-Reversion (Reversión Fin de Semana)", () =>
     assert.equal(adverseTargetRes.ok, false);
     assert.match(adverseTargetRes.reason, /en contra del Target/);
 
+    // 3b. Rejects high 1m ATR (>0.25%, reproducing Friday night 0.558% chainsaw)
+    const highAtrRes = evaluateWeekendOverreactionEntry({
+      seriesTicker: "KXBTC15M",
+      ticker: "KXBTC15M-DRIFT",
+      secondsToExpiry: 550,
+      yesBid: 26,
+      yesAsk: 28,
+      noBid: 72,
+      noAsk: 74,
+      yesTopDepthUsd: 500,
+      noTopDepthUsd: 500,
+      spotMove2mPct: 0.04,
+      spotMove6mPct: 0.1,
+      atrPct: 0.558,
+      macro60mScore: 0,
+      blockState: block,
+      consecutiveStopLosses: 0,
+      todayNetPnlUsd: 0,
+      accountBalanceUsd: 500,
+    });
+    assert.equal(highAtrRes.ok, false);
+    assert.match(highAtrRes.reason, /Volatilidad ATR 1m demasiado alta/);
+
+    // 3c. Rejects strong Macro 60m trend (|score| >= 60%, reproducing -100% bearish trend)
+    const strongMacroRes = evaluateWeekendOverreactionEntry({
+      seriesTicker: "KXETH15M",
+      ticker: "KXETH15M-DRIFT",
+      secondsToExpiry: 550,
+      yesBid: 26,
+      yesAsk: 28,
+      noBid: 72,
+      noAsk: 74,
+      yesTopDepthUsd: 500,
+      noTopDepthUsd: 500,
+      spotMove2mPct: 0.05,
+      spotMove6mPct: 0.12,
+      atrPct: 0.14,
+      macro60mScore: -100,
+      blockState: block,
+      consecutiveStopLosses: 0,
+      todayNetPnlUsd: 0,
+      accountBalanceUsd: 500,
+    });
+    assert.equal(strongMacroRes.ok, false);
+    assert.match(strongMacroRes.reason, /Tendencia Macro 60m demasiado fuerte/);
+
+    // 3d. Still allows calm weekend range (ATR 0.14% <= 0.25% and |Macro 60m| 20% < 60%)
+    const calmWeekendOk = evaluateWeekendOverreactionEntry({
+      seriesTicker: "KXBTC15M",
+      ticker: "KXBTC15M-DRIFT",
+      secondsToExpiry: 550,
+      yesBid: 26,
+      yesAsk: 28,
+      noBid: 72,
+      noAsk: 74,
+      yesTopDepthUsd: 500,
+      noTopDepthUsd: 500,
+      spotMove2mPct: 0.04,
+      spotMove6mPct: 0.1,
+      atrPct: 0.14,
+      macro60mScore: -20,
+      blockState: block,
+      consecutiveStopLosses: 0,
+      todayNetPnlUsd: 0,
+      accountBalanceUsd: 500,
+    });
+    assert.equal(calmWeekendOk.ok, true);
+
     // 4. Exit NEVER fires SL while winningTarget=true (even if bid is momentarily below entry - 8c)
     const shieldWin = evaluateWeekendOverreactionExit({
       entryPriceCents: 35,

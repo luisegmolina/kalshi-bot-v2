@@ -87,6 +87,11 @@ const ADAPTIVE_STRATEGY_KEYS: Array<keyof BotConfig> = [
   "midround_gamma_shield_enabled",
   "midround_min_minutes",
   "midround_min_strike_atr",
+  "strike_shield_enabled",
+  "smart_maker_first_enabled",
+  "pre_endgame_discount_enabled",
+  "elastic_tp_enabled",
+  "weekend_auto_schedule",
 ];
 
 /**
@@ -108,7 +113,8 @@ export function extractAdaptivePresetPatch(presetKey: string): Partial<BotConfig
     patch.prob_model = "ensemble";
   }
   if (patch.poll_interval_sec !== undefined) {
-    patch.poll_interval_sec = Math.max(1, Math.trunc(Number(patch.poll_interval_sec || 2)));
+    const rawPoll = Number(patch.poll_interval_sec || 2);
+    patch.poll_interval_sec = Number.isFinite(rawPoll) ? Math.max(0.5, Math.round(rawPoll * 10) / 10) : 2;
   }
   if (patch.ai_min_confidence === undefined) {
     patch.ai_min_confidence = 72;
@@ -315,13 +321,21 @@ export function selectBestProfileForMarket(
     },
   };
 
-  // 0. Weekend BTC/ETH overreaction boost when weekend flag is active
+  // 0. Weekend BTC/ETH overreaction boost when weekend flag is active AND volatility/macro stay calm (ATR <= 0.25%, |Macro| < 60%)
   const seriesUpper = String(snapshot.series_ticker || "").trim().toUpperCase();
   const isBtcEth = seriesUpper === "KXBTC15M" || seriesUpper === "KXETH15M";
-  if (snapshot.is_weekend && isBtcEth && (isRange || rsiExtreme || bbExtreme) && !isIlliquidSpread && minutesLeft >= 4.0) {
+  if (
+    snapshot.is_weekend &&
+    isBtcEth &&
+    (isRange || rsiExtreme || bbExtreme) &&
+    !isIlliquidSpread &&
+    minutesLeft >= 4.0 &&
+    atrPct <= 0.25 &&
+    !strongMacro
+  ) {
     scores.reversion_finde.score += 56;
-    scores.reversion_finde.fit_es = `Fin de semana en ${seriesUpper} con sobre-reacción (RSI ${rsi.toFixed(0)}): Maker Post-Only con SL duro -8¢ y Time-Stop 2m.`;
-    scores.reversion_finde.fit_en = `Weekend ${seriesUpper} overreaction (RSI ${rsi.toFixed(0)}): Post-Only Maker with hard -8¢ SL and 2m Time-Stop.`;
+    scores.reversion_finde.fit_es = `Fin de semana en ${seriesUpper} con sobre-reacción (RSI ${rsi.toFixed(0)} · ATR ${atrPct.toFixed(2)}%): Maker Post-Only con SL duro -8¢ y Time-Stop 2m.`;
+    scores.reversion_finde.fit_en = `Weekend ${seriesUpper} overreaction (RSI ${rsi.toFixed(0)} · ATR ${atrPct.toFixed(2)}%): Post-Only Maker with hard -8¢ SL and 2m Time-Stop.`;
   }
 
   // 1. Small account safeguard (<$20) & High-Capital ($2,500+) fee/liquidity awareness
@@ -405,6 +419,11 @@ export function selectBestProfileForMarket(
     scores.caza_latigazos.score -= 14;
     scores.ganar_ronda.fit_es = `Tendencia 60m marcada (Macro ${macroScore > 0 ? "+" : ""}${macroScore}%): operar a favor del flujo horario maximiza tasa de acierto.`;
     scores.ganar_ronda.fit_en = `Strong 60m trend (Macro ${macroScore > 0 ? "+" : ""}${macroScore}%): trading with hourly flow maximizes win rate.`;
+    if (isBtcEth && isTightSpread && atrPct <= 0.65) {
+      scores.automata_15m.score += 24;
+      scores.automata_15m.fit_es = `Quant Pro v3 en ${seriesUpper} con tendencia 60m (${macroScore > 0 ? "+" : ""}${macroScore}%) y ATR ${atrPct.toFixed(2)}% (≤0.65%): cobro a liquidación $1.00 ($0 fee) + Hard SL -18¢.`;
+      scores.automata_15m.fit_en = `Quant Pro v3 on ${seriesUpper} with 60m trend (${macroScore > 0 ? "+" : ""}${macroScore}%) & ${atrPct.toFixed(2)}% ATR (≤0.65%): $1.00 settlement ($0 fee) + Hard SL -18¢.`;
+    }
   } else if (modMacro && isTrend) {
     scores.ai_hibrido.score += 14;
     scores.ganar_ronda.score += 14;

@@ -65,6 +65,7 @@ import {
   isEndgameEliteSeries,
   kalshiOrderFeeUsd,
   kalshiTakerFeeCents,
+  preRoundContext,
 } from "./marketAnalyzer.js";
 import { classifyMlBlockingFilter, resolveMlSnapshotQuotes, validateMlQuotes } from "./mlDataset.js";
 import { ML_BACKFILL_DEFAULTS, runMlOutcomeBackfillForClient } from "./mlBackfill.js";
@@ -6015,19 +6016,35 @@ export class TradingBot {
       blockState = maybeRecordWeekendBlockOpen(blockState, secondsToExpiry, yesBid, yesAsk);
       this.weekendBlockStates.set(ticker, blockState);
 
-      // 3. Evaluate overreaction entry with 2m + 6m spot quiet & Target distance confirmation
+      // 3. Evaluate overreaction entry with 2m + 6m spot quiet, 1m ATR, Macro 60m bias & Target distance confirmation
       let spotMove2mPct: number | null = null;
       let spotMove6mPct: number | null = null;
       let spotPrice: number | null = null;
+      let atrPct: number | null = null;
+      let macro60mScore: number | null = null;
       try {
-        const [, candles] = await fetchCandles1m(s, 10);
+        const [, candles] = await fetchCandles1m(s, 60);
         spotMove2mPct = computeSpot2mMovePct(candles);
         spotMove6mPct = computeSpotWindowMovePct(candles, 6);
         const lastClose = Number(candles?.[candles.length - 1]?.close);
         if (Number.isFinite(lastClose) && lastClose > 0) spotPrice = lastClose;
+        if (Array.isArray(candles) && candles.length >= 15) {
+          const computedAtr = atrPctCalc(candles, 14);
+          if (Number.isFinite(computedAtr) && computedAtr > 0) atrPct = computedAtr;
+        }
+        if (Array.isArray(candles) && candles.length >= 30) {
+          const closes = candles.map((c) => Number(c.close)).filter((n) => Number.isFinite(n) && n > 0);
+          if (closes.length >= 30) {
+            const ctx60m = preRoundContext(candles, closes, 1.0);
+            macro60mScore =
+              ctx60m.bias === "no" ? -ctx60m.score : ctx60m.bias === "yes" ? ctx60m.score : 0;
+          }
+        }
       } catch {
         spotMove2mPct = null;
         spotMove6mPct = null;
+        atrPct = null;
+        macro60mScore = null;
       }
 
       const entryDec = evaluateWeekendOverreactionEntry({
@@ -6042,6 +6059,8 @@ export class TradingBot {
         noTopDepthUsd,
         spotMove2mPct,
         spotMove6mPct,
+        atrPct,
+        macro60mScore,
         spotPrice,
         targetPrice,
         yesIsAbove,
@@ -8566,6 +8585,11 @@ export class TradingBot {
           if (smartMakerPlan.shouldTryMakerFirst) {
             try {
               const smPx = smartMakerPlan.makerPriceCents;
+              const preSmOpenPos = this.openPositions[execTicker];
+              const preSmartMakerPosContracts =
+                preSmOpenPos && preSmOpenPos.side === decision
+                  ? Math.max(0, roundKalshiFillCount(preSmOpenPos.contracts || 0))
+                  : 0;
               const smRes = await client.placeOrderFast({
                 ticker: execTicker,
                 side: decision,
@@ -8577,6 +8601,7 @@ export class TradingBot {
                 quietPostOnlyCross: true,
               });
               let smFilled = Math.max(0, roundKalshiFillCount(smRes.filled || 0));
+              let blockIocFallbackAfterSm = false;
               const smOid = smRes.order_id;
               trackEntryOrderRef(smRes);
               if (smOid && smFilled < contracts) {
@@ -8589,18 +8614,29 @@ export class TradingBot {
                     const rawSmF = smOrd?.fill_count_fp ?? smOrd?.fill_count ?? smOrd?.filled_count ?? smFilled;
                     smFilled = Math.max(smFilled, roundKalshiFillCount(rawSmF));
                     const stSm = String(smOrd?.status || "").toLowerCase();
-                    if (smFilled >= contracts || stSm === "executed" || stSm === "canceled") break;
+                    if (smFilled >= contracts || stSm === "executed" || stSm === "canceled" || stSm === "cancelled") break;
                   } catch {
                     break;
                   }
                 }
                 if (smFilled < contracts) {
                   let smCancelledOk = false;
+                  let smCancelNotFound = false;
                   for (let cTry = 1; cTry <= 2; cTry++) {
                     try {
                       const cRes = await client.cancelOrderFast(smOid, { marketTicker: execTicker });
-                      if (cRes?.ok || cRes?.notFound) {
+                      if (cRes?.ok) {
                         smCancelledOk = true;
+                        if (cRes.reducedBy !== undefined && Number.isFinite(cRes.reducedBy)) {
+                          const inferredFilled = Math.max(0, contracts - roundKalshiFillCount(cRes.reducedBy));
+                          smFilled = Math.max(smFilled, inferredFilled);
+                        }
+                        break;
+                      }
+                      if (cRes?.notFound) {
+                        // On Kalshi v2, HTTP 404 on DELETE commonly means the Maker order JUST filled completely
+                        // milliseconds before DELETE arrived. Never assume 0 fills — require authoritative getOrder confirmation.
+                        smCancelNotFound = true;
                         break;
                       }
                       logEvent("WARN", `⚠️ Smart Maker cancel no confirmado (${cTry}/2) en ${execTicker} (${smOid}): ${cRes?.error || "error temporal"}`, this.userId);
@@ -8612,17 +8648,42 @@ export class TradingBot {
                   if (process.env.NODE_ENV !== "test") {
                     await new Promise((r) => setTimeout(r, 45));
                   }
-                  try {
-                    const finalOrd = await client.getOrder(smOid, execTicker);
-                    const rawFinalF = finalOrd?.fill_count_fp ?? finalOrd?.fill_count ?? finalOrd?.filled_count ?? smFilled;
-                    smFilled = Math.max(smFilled, roundKalshiFillCount(rawFinalF));
-                    const finalSt = String(finalOrd?.status || "").toLowerCase();
-                    if (finalSt === "canceled" || finalSt === "cancelled" || finalSt === "executed") {
-                      smCancelledOk = true;
+                  const verifyAttempts = smCancelNotFound ? 2 : 1;
+                  for (let vTry = 1; vTry <= verifyAttempts; vTry++) {
+                    try {
+                      const finalOrd = await client.getOrder(smOid, execTicker);
+                      if (finalOrd) {
+                        const rawFinalF = finalOrd?.fill_count_fp ?? finalOrd?.fill_count ?? finalOrd?.filled_count ?? smFilled;
+                        smFilled = Math.max(smFilled, roundKalshiFillCount(rawFinalF));
+                        const finalSt = String(finalOrd?.status || "").toLowerCase();
+                        if (finalSt === "canceled" || finalSt === "cancelled" || finalSt === "executed") {
+                          smCancelledOk = true;
+                          break;
+                        }
+                      }
+                    } catch {}
+                    if (vTry < verifyAttempts && process.env.NODE_ENV !== "test") {
+                      await new Promise((r) => setTimeout(r, 60));
                     }
-                  } catch {}
-                  if (!smCancelledOk) {
-                    logEvent("WARN", `🛡️ Smart Maker no confirmó cancelación de ${smOid} en ${execTicker}: se bloquea fallback IOC para evitar doble exposición.`, this.userId);
+                  }
+                  // Reconcile against live WebSocket position updates credited while Smart Maker rested
+                  const postSmOpenPos = this.openPositions[execTicker];
+                  if (postSmOpenPos && postSmOpenPos.side === decision) {
+                    const wsPosDelta = Math.max(
+                      0,
+                      roundKalshiFillCount(postSmOpenPos.contracts || 0) - preSmartMakerPosContracts
+                    );
+                    if (wsPosDelta > smFilled) {
+                      smFilled = Math.min(contracts, wsPosDelta);
+                    }
+                  }
+                  if (!smCancelledOk && smFilled < contracts) {
+                    logEvent(
+                      "WARN",
+                      `🛡️ Smart Maker ${smCancelNotFound ? "recibió 404 en DELETE sin confirmación terminal de getOrder" : "no confirmó cancelación"} (${smOid}) en ${execTicker}: se bloquea fallback IOC para evitar doble exposición.`,
+                      this.userId
+                    );
+                    blockIocFallbackAfterSm = true;
                     remainingAfterSmartMaker = 0;
                   }
                 }
@@ -8630,7 +8691,7 @@ export class TradingBot {
               if (smFilled > 0) {
                 smartMakerFilledCount = Math.min(contracts, smFilled);
                 smartMakerWeightedSumCents = smartMakerFilledCount * smPx;
-                remainingAfterSmartMaker = Math.max(0, contracts - smartMakerFilledCount);
+                remainingAfterSmartMaker = blockIocFallbackAfterSm ? 0 : Math.max(0, contracts - smartMakerFilledCount);
                 res = smRes;
                 orderObj = smRes.response?.order || smRes.response || {};
                 logEvent(

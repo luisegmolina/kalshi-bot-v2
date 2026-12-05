@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { computeAllProbModels, type ProbCandle } from "./probModels.js";
@@ -18,6 +19,8 @@ import { WINNING_BTC_ETH_CONFIG_SETTINGS } from "./configBackup.js";
 import { DEFAULT_CONFIG } from "./database.js";
 import { validateBotConfigInput } from "./configValidation.js";
 import { simulatePreset, type HistCandleLike } from "./backtester.js";
+import { KalshiClient } from "./kalshiClient.js";
+import { extractAdaptivePresetPatch, selectBestProfileForMarket } from "./autoProfileSelector.js";
 
 function makeTrendCandles(startPrice: number, stepPerMin: number, count = 40, spread = 18): ProbCandle[] {
   const out: ProbCandle[] = [];
@@ -276,6 +279,8 @@ test("Quant Pro v3 #4: All winning BTC/ETH configs (automata_15m, ADMIN_AUTO_WIN
     assert.equal(src.cfg.auto_endgame_harvest, 1, `${src.name} auto_endgame_harvest`);
     assert.equal(src.cfg.elastic_tp_enabled, 0, `${src.name} elastic_tp_enabled`);
     assert.equal(src.cfg.max_trades_per_market, 2, `${src.name} max_trades_per_market`);
+    assert.equal(src.cfg.max_atr_pct, 0.65, `${src.name} max_atr_pct must be 0.65`);
+    assert.equal(src.cfg.weekend_auto_schedule, 0, `${src.name} weekend_auto_schedule must be 0`);
 
     const err = validateBotConfigInput({ ...DEFAULT_CONFIG, ...src.cfg } as any);
     assert.equal(err, null, `${src.name} must pass full server validation (got: ${err})`);
@@ -323,5 +328,91 @@ test("Quant Pro v3 #5: Deterministic multi-regime BTC 15m backtest confirms Hold
   assert.ok(
     simV3.net_pnl > simLegacy.net_pnl,
     `Quant Pro v3 ($${simV3.net_pnl}) must outperform legacy TP16/SL14 ($${simLegacy.net_pnl})`
+  );
+});
+
+test("Quant Pro v3 #6: cancelOrderFast parses reduced_by / reduced_by_fp and flags 404 notFound without assuming zero fills", async () => {
+  const { privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  const client = new KalshiClient("demo-key", pem, "demo");
+
+  // 1. Standard DELETE with reduced_by: 0 (means all 6 Maker contracts filled before cancel arrived!)
+  (client as any).request = async () => ({ order_id: "ord-1", reduced_by: 0 });
+  const r0 = await client.cancelOrderFast("ord-1", { marketTicker: "KXBTC15M-TEST" });
+  assert.equal(r0.ok, true);
+  assert.equal(r0.notFound, false);
+  assert.equal(r0.reducedBy, 0);
+
+  // 2. Partial cancel with reduced_by_fp: "4.00" (2 of 6 filled)
+  (client as any).request = async () => ({ order_id: "ord-2", reduced_by_fp: "4.00" });
+  const rPartial = await client.cancelOrderFast("ord-2", { marketTicker: "KXBTC15M-TEST" });
+  assert.equal(rPartial.ok, true);
+  assert.equal(rPartial.reducedBy, 4);
+
+  // 3. HTTP 404 on DELETE returns ok: false, notFound: true (so Smart Maker requires getOrder terminal check before IOC fallback)
+  (client as any).request = async () => {
+    throw new Error("Kalshi HTTP 404 not_found");
+  };
+  const r404 = await client.cancelOrderFast("ord-3", { marketTicker: "KXBTC15M-TEST" });
+  assert.equal(r404.ok, false);
+  assert.equal(r404.notFound, true);
+  assert.equal(r404.reducedBy, undefined);
+});
+
+test("Quant Pro v3 #7: Auto-Profile Selector preserves 0.5s poll & selects automata_15m on high-ATR BTC/ETH trends while blocking high-vol weekend reversion", () => {
+  const patch = extractAdaptivePresetPatch("automata_15m");
+  assert.equal(patch.poll_interval_sec, 0.5, "extractAdaptivePresetPatch must preserve 0.5s poll_interval_sec");
+  assert.equal(patch.max_atr_pct, 0.65);
+  assert.equal(patch.weekend_auto_schedule, 0);
+  assert.equal(patch.pre_endgame_discount_enabled, 1);
+  assert.equal(patch.smart_maker_first_enabled, 1);
+
+  // Reproduces live screenshot: BTC TENDENCIA ALCISTA, Macro60m +100%, ATR 0.606%, Spread 0c, Gemini AI ON
+  const selTrend = selectBestProfileForMarket(
+    {
+      series_ticker: "KXBTC15M",
+      regime: "TENDENCIA ALCISTA",
+      macro_60m_score: 100,
+      macro_60m_label: "ALCISTA",
+      atr_pct: 0.606,
+      spread_cents: 0,
+      rsi: 51.3,
+      bb_pos: 55,
+      vol_ratio: 1.1,
+      minutes_left: 6.54,
+      ai_available: true,
+      balance_usd: 150,
+    },
+    { excludeDiscarded: true }
+  );
+  assert.equal(
+    selTrend.recommended_key,
+    "automata_15m",
+    `Expected Quant Pro v3 automata_15m on trending liquid BTC @ 0.606% ATR, got ${selTrend.recommended_key}`
+  );
+
+  // Reproduces Friday night crash: is_weekend=true, ATR 0.558%, Macro60m -100% -> must NEVER pick reversion_finde
+  const selWeekendCrash = selectBestProfileForMarket(
+    {
+      series_ticker: "KXBTC15M",
+      is_weekend: true,
+      regime: "RANGO",
+      macro_60m_score: -100,
+      macro_60m_label: "BAJISTA",
+      atr_pct: 0.558,
+      spread_cents: 1,
+      rsi: 28,
+      bb_pos: 10,
+      vol_ratio: 1.5,
+      minutes_left: 8.0,
+      ai_available: true,
+      balance_usd: 150,
+    },
+    { excludeDiscarded: true }
+  );
+  assert.notEqual(
+    selWeekendCrash.recommended_key,
+    "reversion_finde",
+    "Must never recommend reversion_finde during high-ATR / strong-macro weekend session"
   );
 });

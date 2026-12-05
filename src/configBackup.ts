@@ -486,7 +486,7 @@ export const WINNING_BTC_ETH_CONFIG_SETTINGS: Partial<BotConfig> = {
   midround_min_minutes: 2.8,
   midround_min_strike_atr: 0.15,
   min_atr_pct: 0.04,
-  max_atr_pct: 0.36,
+  max_atr_pct: 0.65,
   rsi_oversold: 30,
   rsi_overbought: 70,
   sizing_mode: "pct_balance",
@@ -511,7 +511,7 @@ export const WINNING_BTC_ETH_CONFIG_SETTINGS: Partial<BotConfig> = {
   trade_start_hour: 0,
   trade_end_hour: 23,
   auto_schedule_start: 1,
-  weekend_auto_schedule: 1,
+  weekend_auto_schedule: 0,
   auto_endgame_harvest: 1,
   endgame_size_mult: 1.2,
   endgame_maker_snipe_enabled: 1,
@@ -537,7 +537,7 @@ export function buildWinningConfigBackupPayload(exportedAt?: string): ConfigBack
     app_version: CONFIG_BACKUP_APP_VERSION,
     label: "Ganadora Pro v3 BTC/ETH 24/7 (Calibrada 7D)",
     notes:
-      "Quant Pro v3 (calibrada en 7 días / 20,400 velas reales BTC+ETH, PF 1.97–2.21): Momentum-First + OBI, cobro a liquidación $1.00 ($0 fee salida · TP=0) con Hard SL -18¢ inviolable, Ask 36–76¢, ventana continua 13.8–2.8m + Pre-Endgame Convergencia ON (76–92¢) + Endgame 1:30 ON, Smart Maker 2.5s con crédito 1¢ y conversión IOC ≥+2.0¢ netos.",
+      "Quant Pro v3 (calibrada en 7 días / 20,400 velas reales BTC+ETH, PF 1.97–2.21): Momentum-First + OBI, cobro a liquidación $1.00 ($0 fee salida · TP=0) con Hard SL -18¢ inviolable, Ask 36–76¢, ATR máx 0.65%, ventana continua 13.8–2.8m + Pre-Endgame Convergencia ON (76–92¢) + Endgame 1:30 ON, Smart Maker 2.5s anti doble-fill y Reversión Finde Auto OFF.",
     config: safeConfig,
     custom_presets: [
       {

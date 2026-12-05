@@ -1,0 +1,5121 @@
+# REPORTE FORENSE DE TELEMETRÍA WEB & API — KALSHI QUANT PRO (2.173)
+Generado: 2026-12-05T02:16:45.673Z | Modo reporte: full_panorama | Eventos analizados: 90 (de 205 en memoria)
+
+## 1. ESTADO ACTUAL DEL SISTEMA, SALDO KALSHI Y SALUD DE APIS
+```json
+{
+  "app_version": "2.173",
+  "uptime_sec": 30860,
+  "bot_timezone": "America/Chicago",
+  "allow_live_trading": true,
+  "users_total": 3,
+  "running_bots": [
+    5,
+    1
+  ],
+  "memory": {
+    "rss_mb": 322.1,
+    "heap_used_mb": 66.6,
+    "heap_total_mb": 79.6,
+    "external_mb": 11,
+    "array_buffers_mb": 5.3,
+    "collections": {
+      "users": 3,
+      "configs_cached": 3,
+      "trades": 627,
+      "positions": 0,
+      "logs": 498,
+      "audit_logs": 1748,
+      "telemetry_events": 205,
+      "ml_dataset_records": 5000,
+      "ml_round_index_entries": 1084
+    }
+  },
+  "runtime": {
+    "event_loop_lag_ms": {
+      "enabled": true,
+      "mean_ms": 20.56,
+      "p50_ms": 20.09,
+      "p95_ms": 20.91,
+      "max_ms": 136.45
+    },
+    "housekeeping_sweeps": 102,
+    "last_sweep_at": "2026-12-05T02:12:27.050Z",
+    "last_sweep_pruned": 5,
+    "alerts_emitted": 1,
+    "last_alert": {
+      "kind": "high_rss",
+      "ts": "2026-12-04T19:37:26.940Z",
+      "title": "🚨 Alerta Memoria RSS Alta",
+      "message": "Memoria RSS elevada: 393.7 MB (umbral 380 MB / límite 512 MB).",
+      "value": 393.7,
+      "threshold": 380
+    }
+  },
+  "gemini_health": {
+    "api_key_configured": true,
+    "primary_model": "gemini-3.1-flash-lite",
+    "fallback_model": "gemini-2.5-flash",
+    "cooldowns_remaining_sec": {},
+    "latency_ewma_ms": {
+      "gemini-3.1-flash-lite": 1285
+    },
+    "cache_entries": 60,
+    "advisor_cache_entries": 1,
+    "quota": {
+      "status": "ok",
+      "status_label_es": "CUOTA ACTIVA · DISPONIBLE",
+      "exhausted": false,
+      "exhaustion_kind": null,
+      "requests_last_minute": 0,
+      "rpm_limit": 15,
+      "rpm_used_pct": 0,
+      "requests_today": 38,
+      "daily_req_limit": 1500,
+      "remaining_daily_requests": 1462,
+      "remaining_daily_pct": 97,
+      "requests_month": 257,
+      "cache_hits_today": 2,
+      "tokens_today": 35123,
+      "tokens_month": 222468,
+      "estimated_cost_today_usd": 0.0077,
+      "estimated_cost_month_usd": 0.0506,
+      "monthly_budget_usd": 20,
+      "remaining_budget_usd": 19.95,
+      "remaining_budget_pct": 100,
+      "last_ok_at": "2026-12-05T01:50:52.088Z",
+      "last_429_at": "2026-12-03T19:46:28.833Z",
+      "last_429_message": "Tu proyecto en Google AI Studio alcanzó su límite de gasto mensual (429). Súbelo en https://ai.studio/spend o usa 'Auto-Seleccionar Mejor Perfil' (0 cuota).",
+      "last_admin_alert_at": "2026-12-03T19:46:07.104Z"
+    }
+  },
+  "storage": {
+    "writable": true,
+    "persistent_disk_mounted": true,
+    "users_count": 3,
+    "warning": null
+  },
+  "admin_account_state": {
+    "mode": "live",
+    "credentials": {
+      "active_mode": "live",
+      "active_configured": true,
+      "demo_configured": true,
+      "live_configured": true,
+      "demo_api_key_id": "[REDACTED]",
+      "live_api_key_id": "[REDACTED]",
+      "demo_key_masked": "9de513••••d8c8",
+      "live_key_masked": "a1097a••••75fa"
+    },
+    "running": true,
+    "close_only": false,
+    "schedule_paused": false,
+    "pause_reason": "",
+    "ws_connected": true,
+    "series_ticker": "KXBTC15M",
+    "multi_series_scan": 1,
+    "enabled_series_count": 2,
+    "max_total_open_positions": 2,
+    "strategy_mode": "ai_quant_hybrid",
+    "prob_model": "ensemble",
+    "sizing": {
+      "sizing_mode": "pct_balance",
+      "order_size_pct": 2.5,
+      "order_size_usd": 12,
+      "max_order_usd": 20,
+      "contracts_per_trade": 3,
+      "max_daily_spend_usd": 100,
+      "liquidity_guard_mode": "cap_to_book"
+    },
+    "balance_cached_usd": 169.58,
+    "kalshi_balance_details": {
+      "balance_usd": 169.58,
+      "balance_cents": 16958,
+      "portfolio_value_usd": 0,
+      "balance_breakdown": [
+        {
+          "balance": "95.8700",
+          "exchange_index": 0
+        },
+        {
+          "balance": "0.0000",
+          "exchange_index": 1
+        },
+        {
+          "balance": "73.7111",
+          "exchange_index": 2
+        },
+        {
+          "balance": "0.0000",
+          "exchange_index": 3
+        }
+      ],
+      "shards": [
+        {
+          "exchange_index": 0,
+          "balance_usd": 95.87
+        },
+        {
+          "exchange_index": 1,
+          "balance_usd": 0
+        },
+        {
+          "exchange_index": 2,
+          "balance_usd": 73.7111
+        },
+        {
+          "exchange_index": 3,
+          "balance_usd": 0
+        }
+      ],
+      "updated_ts": 1796437000,
+      "fetched_at": "2026-12-05T02:16:40.564Z"
+    },
+    "today_spend_usd": 8.27,
+    "sl_paused_series": [],
+    "open_positions": [],
+    "last_market_data": {
+      "ticker": "KXBTC15M-26DEC042130-30",
+      "yes_bid": 39,
+      "yes_ask": 40,
+      "no_bid": 60,
+      "no_ask": 61,
+      "minutes_left": 13.24
+    }
+  }
+}
+```
+
+## 3. ÚLTIMOS ERRORES REGISTRADOS (10 total · 10 en sesión actual tras último reinicio)
+- **[SESIÓN ACTUAL] [#20898 2026-12-04T21:06:26.064Z] [api_http] `GET /api/admin/ml/dataset/quality` (-)** → HTTP 200: GET /api/admin/ml/dataset/quality → FALLÓ (200 · 46ms): 
+- **[SESIÓN ACTUAL] [#20928 2026-12-04T21:41:07.514Z] [kalshi_api] `[DEMO] KALSHI GET /trade-api/v2/markets/KXEURUSD15M-26DEC041645-30/orderbook` (KXEURUSD15M-26DEC041645-30)** → HTTP 503: [DEMO] Pasarela Kalshi 503 transitoria tras 2 reintentos; respaldado por caché L2/WS (6ms) | Raw: `Kalshi HTTP 503: CloudFront/Gateway HTTP 503 Service Unavailable (HTML omitido)`
+- **[SESIÓN ACTUAL] [#20929 2026-12-04T21:41:07.516Z] [kalshi_api] `[DEMO] KALSHI GET /trade-api/v2/markets/KXUSDJPY15M-26DEC041645-30/orderbook` (KXUSDJPY15M-26DEC041645-30)** → HTTP 503: [DEMO] Pasarela Kalshi 503 transitoria tras 2 reintentos; respaldado por caché L2/WS (6ms) | Raw: `Kalshi HTTP 503: CloudFront/Gateway HTTP 503 Service Unavailable (HTML omitido)`
+- **[SESIÓN ACTUAL] [#20962 2026-12-04T22:03:38.639Z] [api_http] `GET /api/admin/ml/dataset/quality` (-)** → HTTP 200: GET /api/admin/ml/dataset/quality → FALLÓ (200 · 107ms): 
+- **[SESIÓN ACTUAL] [#20963 2026-12-04T22:05:06.754Z] [kalshi_api] `[DEMO] KALSHI GET /trade-api/v2/markets/KXWTI15M-26DEC041715-15/orderbook` (KXWTI15M-26DEC041715-15)** → HTTP 503: [DEMO] Pasarela Kalshi 503 transitoria tras 2 reintentos; respaldado por caché L2/WS (7ms) | Raw: `Kalshi HTTP 503: CloudFront/Gateway HTTP 503 Service Unavailable (HTML omitido)`
+- **[SESIÓN ACTUAL] [#20979 2026-12-04T23:05:03.037Z] [api_http] `GET /api/admin/ml/dataset/quality` (-)** → HTTP 200: GET /api/admin/ml/dataset/quality → FALLÓ (200 · 82ms): 
+- **[SESIÓN ACTUAL] [#20997 2026-12-05T00:04:20.118Z] [api_http] `GET /api/admin/ml/dataset/quality` (-)** → HTTP 200: GET /api/admin/ml/dataset/quality → FALLÓ (200 · 32ms): 
+- **[SESIÓN ACTUAL] [#21014 2026-12-05T01:04:26.392Z] [api_http] `GET /api/admin/ml/dataset/quality` (-)** → HTTP 200: GET /api/admin/ml/dataset/quality → FALLÓ (200 · 33ms): 
+- **[SESIÓN ACTUAL] [#21024 2026-12-05T01:20:20.121Z] [kalshi_api] `[DEMO] KALSHI GET /trade-api/v2/markets/KXSOL15M-26DEC042030-30/orderbook` (KXSOL15M-26DEC042030-30)** → HTTP 503: [DEMO] Pasarela Kalshi 503 transitoria tras 2 reintentos; respaldado por caché L2/WS (6ms) | Raw: `Kalshi HTTP 503: CloudFront/Gateway HTTP 503 Service Unavailable (HTML omitido)`
+- **[SESIÓN ACTUAL] [#21077 2026-12-05T02:04:32.176Z] [api_http] `GET /api/admin/ml/dataset/quality` (-)** → HTTP 200: GET /api/admin/ml/dataset/quality → FALLÓ (200 · 36ms): 
+
+## 4. SECUENCIA CRONOLÓGICA COMPLETA (ACCIÓN -> INPUT -> RESULTADO)
+```json
+[
+  {
+    "id": 20997,
+    "ts": "2026-12-05T00:04:20.118Z",
+    "src": "api_http",
+    "lvl": "ERROR",
+    "ok": false,
+    "http": 200,
+    "ms": 32,
+    "action": "GET /api/admin/ml/dataset/quality",
+    "target": "",
+    "summary": "GET /api/admin/ml/dataset/quality → FALLÓ (200 · 32ms): ",
+    "input": {},
+    "result": {
+      "ok": false,
+      "pass": false,
+      "quality": {
+        "generated_at": "2026-12-05T00:04:20.086Z",
+        "timezone": "America/Chicago",
+        "total_snapshots": 5000,
+        "phase_counts": {
+          "late": 2993,
+          "early": 1029,
+          "mid": 978
+        },
+        "series_counts": {
+          "KXETH15M": 1237,
+          "KXBNB15M": 96,
+          "KXEURUSD15M": 318,
+          "KXBTC15M": 1669,
+          "KXSOL15M": 522,
+          "KXXRP15M": 483,
+          "KXGOLD15M": 236,
+          "KXNEAR15M": 102,
+          "KXZEC15M": 133,
+          "KXBRENT15M": 21,
+          "KXAUDUSD15M": 36,
+          "KXUSDMXN15M": 5,
+          "KXDOGE15M": 7,
+          "KXINX15M": 94,
+          "KXHYPE15M": 4,
+          "KXSILVER15M": 4,
+          "KXWTI15M": 4,
+          "KXNATGAS15M": 4,
+          "KXCOPPER15M": 4,
+          "KXUSDJPY15M": 4,
+          "KXGBPUSD15M": 4,
+          "KXUSDCAD15M": 4,
+          "KX10YRRATE15M": 3,
+          "KX30YRRATE15M": 3,
+          "KX5YRRATE15M": 3
+        },
+        "day_counts": {
+          "2026-12-01": 1475,
+          "2026-12-02": 2212,
+          "2026-12-03": 963,
+          "2026-12-04": 350
+        },
+        "day_phase_counts": {
+          "2026-12-01": {
+            "late": 1071,
+            "early": 217,
+            "mid": 187
+          },
+          "2026-12-02": {
+            "early": 355,
+            "mid": 322,
+            "late": 1535
+          },
+          "2026-12-03": {
+            "early": 314,
+            "mid": 329,
+            "late": 320
+          },
+          "2026-12-04": {
+            "early": 143,
+            "mid": 140,
+            "late": 67
+          }
+        },
+        "book_state_counts": {
+          "locked": 572,
+          "two_sided": 2850,
+          "one_sided": 1575,
+          "empty": 1,
+          "invalid": 2
+        },
+        "imputed_snapshots": 1065,
+        "imputed_snapshot_pct": 21.3,
+        "invalid_prices_by_hour": {
+          "2026-12-01T17:00": {
+            "total": 56,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-01T18:00": {
+            "total": 191,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-01T19:00": {
+            "total": 233,
+            "invalid": 56,
+            "invalid_pct": 24.03
+          },
+          "2026-12-01T20:00": {
+            "total": 267,
+            "invalid": 80,
+            "invalid_pct": 29.96
+          },
+          "2026-12-01T21:00": {
+            "total": 271,
+            "invalid": 86,
+            "invalid_pct": 31.73
+          },
+          "2026-12-01T22:00": {
+            "total": 239,
+            "invalid": 90,
+            "invalid_pct": 37.66
+          },
+          "2026-12-01T23:00": {
+            "total": 218,
+            "invalid": 40,
+            "invalid_pct": 18.35
+          },
+          "2026-12-02T00:00": {
+            "total": 221,
+            "invalid": 19,
+            "invalid_pct": 8.6
+          },
+          "2026-12-02T01:00": {
+            "total": 178,
+            "invalid": 50,
+            "invalid_pct": 28.09
+          },
+          "2026-12-02T02:00": {
+            "total": 85,
+            "invalid": 1,
+            "invalid_pct": 1.18
+          },
+          "2026-12-02T03:00": {
+            "total": 83,
+            "invalid": 8,
+            "invalid_pct": 9.64
+          },
+          "2026-12-02T04:00": {
+            "total": 102,
+            "invalid": 2,
+            "invalid_pct": 1.96
+          },
+          "2026-12-02T05:00": {
+            "total": 70,
+            "invalid": 4,
+            "invalid_pct": 5.71
+          },
+          "2026-12-02T06:00": {
+            "total": 72,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-02T07:00": {
+            "total": 108,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-02T08:00": {
+            "total": 68,
+            "invalid": 14,
+            "invalid_pct": 20.59
+          },
+          "2026-12-02T09:00": {
+            "total": 56,
+            "invalid": 2,
+            "invalid_pct": 3.57
+          },
+          "2026-12-02T10:00": {
+            "total": 60,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-02T11:00": {
+            "total": 61,
+            "invalid": 2,
+            "invalid_pct": 3.28
+          },
+          "2026-12-02T12:00": {
+            "total": 53,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-02T13:00": {
+            "total": 148,
+            "invalid": 1,
+            "invalid_pct": 0.68
+          },
+          "2026-12-02T14:00": {
+            "total": 153,
+            "invalid": 1,
+            "invalid_pct": 0.65
+          },
+          "2026-12-02T15:00": {
+            "total": 118,
+            "invalid": 24,
+            "invalid_pct": 20.34
+          },
+          "2026-12-02T16:00": {
+            "total": 111,
+            "invalid": 12,
+            "invalid_pct": 10.81
+          },
+          "2026-12-02T17:00": {
+            "total": 141,
+            "invalid": 19,
+            "invalid_pct": 13.48
+          },
+          "2026-12-02T18:00": {
+            "total": 85,
+            "invalid": 2,
+            "invalid_pct": 2.35
+          },
+          "2026-12-02T19:00": {
+            "total": 58,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-02T20:00": {
+            "total": 51,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-02T21:00": {
+            "total": 47,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-02T22:00": {
+            "total": 45,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-02T23:00": {
+            "total": 38,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T00:00": {
+            "total": 35,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T01:00": {
+            "total": 45,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T04:00": {
+            "total": 39,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T05:00": {
+            "total": 47,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T06:00": {
+            "total": 46,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T07:00": {
+            "total": 41,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T08:00": {
+            "total": 49,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T09:00": {
+            "total": 49,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T10:00": {
+            "total": 88,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T11:00": {
+            "total": 69,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T12:00": {
+            "total": 71,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T13:00": {
+            "total": 56,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T14:00": {
+            "total": 96,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T15:00": {
+            "total": 24,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "__truncated_keys": 27
+        },
+        "invalid_by_phase": {
+          "late": {
+            "total": 2993,
+            "invalid": 413,
+            "invalid_pct": 13.8
+          },
+          "early": {
+            "total": 1029,
+            "invalid": 70,
+            "invalid_pct": 6.8
+          },
+          "mid": {
+            "total": 978,
+            "invalid": 30,
+            "invalid_pct": 3.07
+          }
+        },
+        "invalid_by_source": {
+          "orderbook": {
+            "total": 4713,
+            "invalid": 495,
+            "invalid_pct": 10.5
+          },
+          "mixed": {
+            "total": 160,
+            "invalid": 2,
+            "invalid_pct": 1.25
+          },
+          "analysis": {
+            "total": 126,
+            "invalid": 15,
+            "invalid_pct": 11.9
+          },
+          "http_error": {
+            "total": 1,
+            "invalid": 1,
+            "invalid_pct": 100
+          }
+        },
+        "invalid_by_series": {
+          "KXETH15M": {
+            "total": 1237,
+            "invalid": 45,
+            "invalid_pct": 3.64,
+            "empty": 0,
+            "one_sided": 365
+          },
+          "KXBNB15M": {
+            "total": 96,
+            "invalid": 60,
+            "invalid_pct": 62.5,
+            "empty": 0,
+            "one_sided": 79
+          },
+          "KXEURUSD15M": {
+            "total": 318,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 23
+          },
+          "KXBTC15M": {
+            "total": 1669,
+            "invalid": 49,
+            "invalid_pct": 2.94,
+            "empty": 0,
+            "one_sided": 414
+          },
+          "KXSOL15M": {
+            "total": 522,
+            "invalid": 50,
+            "invalid_pct": 9.58,
+            "empty": 0,
+            "one_sided": 210
+          },
+          "KXXRP15M": {
+            "total": 483,
+            "invalid": 80,
+            "invalid_pct": 16.56,
+            "empty": 0,
+            "one_sided": 190
+          },
+          "KXGOLD15M": {
+            "total": 236,
+            "invalid": 14,
+            "invalid_pct": 5.93,
+            "empty": 0,
+            "one_sided": 16
+          },
+          "KXNEAR15M": {
+            "total": 102,
+            "invalid": 87,
+            "invalid_pct": 85.29,
+            "empty": 0,
+            "one_sided": 97
+          },
+          "KXZEC15M": {
+            "total": 133,
+            "invalid": 94,
+            "invalid_pct": 70.68,
+            "empty": 0,
+            "one_sided": 124
+          },
+          "KXBRENT15M": {
+            "total": 21,
+            "invalid": 17,
+            "invalid_pct": 80.95,
+            "empty": 0,
+            "one_sided": 17
+          },
+          "KXAUDUSD15M": {
+            "total": 36,
+            "invalid": 16,
+            "invalid_pct": 44.44,
+            "empty": 0,
+            "one_sided": 32
+          },
+          "KXUSDMXN15M": {
+            "total": 5,
+            "invalid": 1,
+            "invalid_pct": 20,
+            "empty": 1,
+            "one_sided": 0
+          },
+          "KXDOGE15M": {
+            "total": 7,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 1
+          },
+          "KXINX15M": {
+            "total": 94,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 7
+          },
+          "KXHYPE15M": {
+            "total": 4,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KXSILVER15M": {
+            "total": 4,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KXWTI15M": {
+            "total": 4,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KXNATGAS15M": {
+            "total": 4,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KXCOPPER15M": {
+            "total": 4,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KXUSDJPY15M": {
+            "total": 4,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KXGBPUSD15M": {
+            "total": 4,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KXUSDCAD15M": {
+            "total": 4,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KX10YRRATE15M": {
+            "total": 3,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KX30YRRATE15M": {
+            "total": 3,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KX5YRRATE15M": {
+            "total": 3,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          }
+        },
+        "recent_hour_key": "2026-12-04T18:00",
+        "recent_hour_invalid_reasons": {},
+        "recent_hour_invalid_by_phase": {
+          "early": {
+            "total": 2,
+            "invalid": 0,
+            "invalid_pct": 0
+          }
+        },
+        "recent_hour_invalid_by_source": {
+          "orderbook": {
+            "total": 2,
+            "invalid": 0,
+            "invalid_pct": 0
+          }
+        },
+        "late_snapshots": 2993,
+        "observed_rounds": 1078,
+        "closed_rounds": 1076,
+        "closed_rounds_without_late": 481,
+        "late_round_coverage_pct": 55.3,
+        "late_sampling_gaps_seconds": {
+          "count": 2398,
+          "median": 6.19,
+          "p90": 7.29,
+          "max": 82.49,
+          "over_10s": 105
+        },
+        "minutes_left_histogram": {
+          "late_<=1.5m": 2993,
+          "1.5-3.5m": 11,
+          "3.5-8m": 967,
+          "8-13.5m": 135,
+          ">13.5m": 894,
+          "unknown": 0
+        },
+        "yes_mid_prob_distribution": {
+          "count": 4487,
+          "min": 0.01,
+          "p10": 0.02,
+          "q1": 0.15,
+          "median": 0.49,
+          "q3": 0.805,
+          "p90": 0.97,
+          "max": 0.99,
+          "below_0_05": 704,
+          "bins": {
+            "under_0_05": 704,
+            "0_05_to_0_20": 562,
+            "0_20_to_0_50": 1033,
+            "0_50_to_0_80": 1045,
+            "0_80_to_0_95": 477,
+            "0_95_and_over": 666
+          }
+        },
+        "spread_distribution": {
+          "count": 4487,
+          "min_cents": 0,
+          "p10_cents": 0,
+          "q1_cents": 0,
+          "median_cents": 1,
+          "q3_cents": 1,
+          "p90_cents": 3,
+          "max_cents": 98,
+          "zero": 1635,
+          "bins": {
+            "zero": 1635,
+            "1_to_2c": 2309,
+            "3_to_5c": 280,
+            "6_to_10c": 94,
+            "over_10c": 169
+          }
+        },
+        "invalid_prices": 513,
+        "invalid_price_pct": 10.26,
+        "invalid_reasons": {
+          "yes_quote_missing": 511,
+          "yes_bid_missing": 293,
+          "no_quote_missing": 513,
+          "no_ask_missing": 293,
+          "yes_ask_missing": 219,
+          "no_bid_missing": 221
+        },
+        "pending_outcomes": 2,
+        "pending_outcome_pct": 0.04,
+        "pending_age_minutes": {
+          "median": 0,
+          "p90": 0,
+          "over_15m": 0,
+          "over_60m": 0,
+          "over_15m_pct": 0,
+          "over_60m_pct": 0
+        },
+        "pending_age_buckets": {
+          "under_15m": {
+            "count": 2,
+            "pct_of_pending": 100
+          },
+          "15m_to_1h": {
+            "count": 0,
+            "pct_of_pending": 0
+          },
+          "1h_to_6h": {
+            "count": 0,
+            "pct_of_pending": 0
+          },
+          "over_6h": {
+            "count": 0,
+            "pct_of_pending": 0
+          }
+        },
+        "resolution_latency_minutes": {
+          "count": 4998,
+          "median": 0.78,
+          "p90": 0.84
+        },
+        "weekend_counts": {
+          "weekend": 0,
+          "weekday": 5000
+        },
+        "weekend_mismatches": 0,
+        "missing_round_start": 0,
+        "checks": {
+          "has_late_snapshots": true,
+          "closed_rounds_have_late": false,
+          "invalid_price_rate_ok": false,
+          "hourly_invalid_price_rate_ok": false,
+          "recent_hour_invalid_price_rate_ok": true,
+          "recent_24h_invalid_price_rate_ok": true,
+          "recent_24h_closed_rounds_have_late": false,
+          "recent_24h_pass": false,
+          "weekend_timezone_consistent": true,
+          "pass": false
+        }
+      }
+    },
+    "context": {
+      "mode": "live",
+      "credentials": {
+        "active_mode": "live",
+        "active_configured": true,
+        "demo_configured": true,
+        "live_configured": true,
+        "demo_api_key_id": "[REDACTED]",
+        "live_api_key_id": "[REDACTED]",
+        "demo_key_masked": "9de513••••d8c8",
+        "live_key_masked": "a1097a••••75fa"
+      },
+      "running": true,
+      "close_only": false,
+      "schedule_paused": false,
+      "pause_reason": "",
+      "ws_connected": true,
+      "series_ticker": "KXBTC15M",
+      "multi_series_scan": 1,
+      "enabled_series_count": 2,
+      "max_total_open_positions": 2,
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "sizing": {
+        "sizing_mode": "pct_balance",
+        "order_size_pct": 2.5,
+        "order_size_usd": 12,
+        "max_order_usd": 20,
+        "contracts_per_trade": 3,
+        "max_daily_spend_usd": 100,
+        "liquidity_guard_mode": "cap_to_book"
+      },
+      "balance_cached_usd": 174.49,
+      "kalshi_balance_details": {
+        "balance_usd": 174.49,
+        "balance_cents": 17449,
+        "portfolio_value_usd": 0,
+        "balance_breakdown": [
+          {
+            "balance": "99.3289",
+            "exchange_index": 0
+          },
+          {
+            "balance": "0.0000",
+            "exchange_index": 1
+          },
+          {
+            "balance": "75.1626",
+            "exchange_index": 2
+          },
+          {
+            "balance": "0.0000",
+            "exchange_index": 3
+          }
+        ],
+        "shards": [
+          {
+            "exchange_index": 0,
+            "balance_usd": 99.3289
+          },
+          {
+            "exchange_index": 1,
+            "balance_usd": 0
+          },
+          {
+            "exchange_index": 2,
+            "balance_usd": 75.1626
+          },
+          {
+            "exchange_index": 3,
+            "balance_usd": 0
+          }
+        ],
+        "updated_ts": 1796429058,
+        "fetched_at": "2026-12-05T00:04:18.811Z"
+      },
+      "today_spend_usd": 3.06,
+      "sl_paused_series": [],
+      "open_positions": [],
+      "last_market_data": {
+        "ticker": "KXBTC15M-26DEC041915-15",
+        "yes_bid": 48,
+        "yes_ask": 49,
+        "no_bid": 51,
+        "no_ask": 52,
+        "minutes_left": 10.66
+      }
+    }
+  },
+  {
+    "id": 20998,
+    "ts": "2026-12-05T00:08:09.065Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK switchView",
+    "target": "KXBTC15M-26DEC041915-15",
+    "summary": "Clic en \"Profiles & AI 6\"",
+    "input": {
+      "view": "command",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC041915-15",
+      "displayed_balance": "$174.49",
+      "displayed_today_spend": "$3.06 / $100",
+      "yes_bid": 46,
+      "yes_ask": 47,
+      "no_bid": 53,
+      "no_ask": 54,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 20999,
+    "ts": "2026-12-05T00:08:26.992Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK switchView",
+    "target": "KXBTC15M-26DEC041915-15",
+    "summary": "Clic en \"Settings & API\"",
+    "input": {
+      "view": "strategies",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC041915-15",
+      "displayed_balance": "$174.49",
+      "displayed_today_spend": "$3.06 / $100",
+      "yes_bid": 4,
+      "yes_ask": 4,
+      "no_bid": 96,
+      "no_ask": 96,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21000,
+    "ts": "2026-12-05T00:08:53.724Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK switchView",
+    "target": "KXBTC15M-26DEC041915-15",
+    "summary": "Clic en \"15m Markets 2/30\"",
+    "input": {
+      "view": "config",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC041915-15",
+      "displayed_balance": "$174.49",
+      "displayed_today_spend": "$3.06 / $100",
+      "yes_bid": 2,
+      "yes_ask": 2,
+      "no_bid": 98,
+      "no_ask": 98,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21001,
+    "ts": "2026-12-05T00:30:42.668Z",
+    "src": "api_http",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 303,
+    "ms": 19,
+    "action": "POST /login",
+    "target": "",
+    "summary": "POST /login → OK (303 · 19ms)",
+    "input": {
+      "body": {
+        "email": "admin",
+        "password": "[REDACTED]"
+      }
+    }
+  },
+  {
+    "id": 21002,
+    "ts": "2026-12-05T00:45:10.401Z",
+    "src": "bot_engine",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_TRADE",
+    "target": "KXBTC15M-26DEC041945-45",
+    "summary": "SETTLE WIN en KXBTC15M-26DEC041945-45: 1x NO | PnL neto +0.18 USD"
+  },
+  {
+    "id": 21003,
+    "ts": "2026-12-05T00:50:00.200Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 12,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXBTC15M-26DEC042000-00",
+    "summary": "Kalshi POST OK (201 · 12ms)",
+    "input": {
+      "ticker": "KXBTC15M-26DEC042000-00",
+      "side": "bid",
+      "count": "3.00",
+      "price": "0.8100",
+      "time_in_force": "immediate_or_cancel",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "fc11d9e6-38c8-42de-ad64-0996fa9b1471",
+      "reduce_only": true
+    },
+    "result": "{\"average_fee_paid\":\"0.0112\",\"average_fill_price\":\"0.8000\",\"client_order_id\":\"fc11d9e6-38c8-42de-ad64-0996fa9b1471\",\"fill_count\":\"2.39\",\"order_id\":\"01a243ad-e6c0-7c36-9a29-dc27b719884c\",\"remaining_count\":\"0.00\",\"ts_ms\":1796431800197}"
+  },
+  {
+    "id": 21004,
+    "ts": "2026-12-05T00:50:00.206Z",
+    "src": "bot_engine",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_WARN",
+    "target": "KXBTC15M-26DEC042000-00",
+    "summary": "STOP LOSS -17¢ en KXBTC15M-26DEC042000-00 (2x NO vendido @ 20¢ | PnL neto -0.41 USD)"
+  },
+  {
+    "id": 21005,
+    "ts": "2026-12-05T00:50:01.505Z",
+    "src": "web_ui",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_TOAST_WARN",
+    "target": "KXBTC15M-26DEC042000-00",
+    "summary": "Venta/Cierre NO (SL) · KXBTC15M-26DEC042000-00 — 2× @ 20¢ · PnL $-0.41 · STOP LOSS -17¢ | Entrada 37¢ -> Salida 20¢ | Cobro $0.40 | Fees ~$0.07 | PnL neto -0.41 USD",
+    "error_raw": "Venta/Cierre NO (SL) · KXBTC15M-26DEC042000-00 — 2× @ 20¢ · PnL $-0.41 · STOP LOSS -17¢ | Entrada 37¢ -> Salida 20¢ | Cobro $0.40 | Fees ~$0.07 | PnL neto -0.41 USD",
+    "input": {
+      "view": "command",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042000-00",
+      "displayed_balance": "$174.01",
+      "displayed_today_spend": "$3.07 / $100",
+      "yes_bid": 79,
+      "yes_ask": 80,
+      "no_bid": 20,
+      "no_ask": 21,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21006,
+    "ts": "2026-12-05T00:50:32.170Z",
+    "src": "bot_engine",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_WARN",
+    "target": "KXBTC15M",
+    "summary": "Bot DETENIDO manualmente."
+  },
+  {
+    "id": 21007,
+    "ts": "2026-12-05T00:50:32.172Z",
+    "src": "api_http",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 303,
+    "ms": 12,
+    "action": "POST /stop",
+    "target": "",
+    "summary": "POST /stop → OK (303 · 12ms)",
+    "input": {}
+  },
+  {
+    "id": 21008,
+    "ts": "2026-12-05T00:51:46.405Z",
+    "src": "web_ui",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_TOAST_WARN",
+    "target": "KXBTC15M-26DEC042000-00",
+    "summary": "Venta/Cierre NO (SELL) · KXBTC15M-26DEC042000-00 — 3× @ 25¢ · PnL $-0.48 · Sincronizado Kalshi LIVE (Venta · Taker · -13¢: 38¢ -> 25¢ | PnL neto -0.48 USD)",
+    "error_raw": "Venta/Cierre NO (SELL) · KXBTC15M-26DEC042000-00 — 3× @ 25¢ · PnL $-0.48 · Sincronizado Kalshi LIVE (Venta · Taker · -13¢: 38¢ -> 25¢ | PnL neto -0.48 USD)",
+    "input": {
+      "view": "command",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042000-00",
+      "displayed_balance": "$174.31",
+      "displayed_today_spend": "$3.30 / $100",
+      "yes_bid": 60,
+      "yes_ask": 61,
+      "no_bid": 39,
+      "no_ask": 40,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21009,
+    "ts": "2026-12-05T01:02:44.224Z",
+    "src": "api_http",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 2,
+    "action": "POST /api/analytics/what-if",
+    "target": "",
+    "summary": "POST /api/analytics/what-if → OK (200 · 2ms)",
+    "input": {
+      "body": {
+        "origin_filter": "all",
+        "series_filter": "ALL",
+        "sim_sl_cap_cents": 0,
+        "sim_maker_fees": false,
+        "exclude_losing_series": false,
+        "exclude_losing_hours": false
+      }
+    },
+    "result": {
+      "ok": true,
+      "mode": "live",
+      "options": {
+        "origin_filter": "all",
+        "series_filter": "ALL",
+        "exclude_losing_series": false,
+        "exclude_losing_hours": false,
+        "sim_sl_cap_cents": 0,
+        "sim_maker_fees": false
+      },
+      "actual": {
+        "trades": 45,
+        "wins": 13,
+        "losses": 14,
+        "win_rate": 48.1,
+        "profit_factor": 0.52,
+        "total_pnl_usd": -9.67,
+        "expectancy_usd": -0.21,
+        "max_drawdown_usd": 10.53
+      },
+      "simulated": {
+        "trades": 45,
+        "wins": 13,
+        "losses": 14,
+        "win_rate": 48.1,
+        "profit_factor": 0.52,
+        "total_pnl_usd": -9.67,
+        "expectancy_usd": -0.21,
+        "max_drawdown_usd": 10.53
+      },
+      "delta_pnl_usd": 0,
+      "delta_win_rate": 0,
+      "delta_drawdown_usd": 0,
+      "fee_savings_usd": 0,
+      "sl_savings_usd": 0,
+      "filtered_out_trades": 0,
+      "excluded_series": [],
+      "excluded_hours": [],
+      "available_series": [
+        "KXBNB15M",
+        "KXBTC15M",
+        "KXDOGE15M",
+        "KXETH15M",
+        "KXGOLD15M",
+        "KXINX15M"
+      ],
+      "summary_es": "Sin impacto material en el PnL neto con los filtros seleccionados (45 trades evaluados)."
+    }
+  },
+  {
+    "id": 21010,
+    "ts": "2026-12-05T01:02:45.028Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK switchView",
+    "target": "KXBTC15M-26DEC042015-15",
+    "summary": "Clic en \"Trades & History\"",
+    "input": {
+      "view": "command",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042015-15",
+      "displayed_balance": "$174.31",
+      "displayed_today_spend": "$3.30 / $100",
+      "yes_bid": 36,
+      "yes_ask": 37,
+      "no_bid": 63,
+      "no_ask": 64,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21011,
+    "ts": "2026-12-05T01:03:01.143Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK switchView",
+    "target": "KXBTC15M-26DEC042015-15",
+    "summary": "Clic en \"Execution Logs\"",
+    "input": {
+      "view": "analytics",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042015-15",
+      "displayed_balance": "$174.31",
+      "displayed_today_spend": "$3.30 / $100",
+      "yes_bid": 28,
+      "yes_ask": 29,
+      "no_bid": 71,
+      "no_ask": 72,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21012,
+    "ts": "2026-12-05T01:03:31.989Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK switchView",
+    "target": "KXBTC15M-26DEC042015-15",
+    "summary": "Clic en \"Profiles & AI 6\"",
+    "input": {
+      "view": "logs",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042015-15",
+      "displayed_balance": "$174.31",
+      "displayed_today_spend": "$3.30 / $100",
+      "yes_bid": 31,
+      "yes_ask": 32,
+      "no_bid": 68,
+      "no_ask": 69,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21013,
+    "ts": "2026-12-05T01:03:46.056Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK switchView",
+    "target": "KXBTC15M-26DEC042015-15",
+    "summary": "Clic en \"Settings & API\"",
+    "input": {
+      "view": "strategies",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042015-15",
+      "displayed_balance": "$174.31",
+      "displayed_today_spend": "$3.30 / $100",
+      "yes_bid": 33,
+      "yes_ask": 34,
+      "no_bid": 66,
+      "no_ask": 67,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21014,
+    "ts": "2026-12-05T01:04:26.392Z",
+    "src": "api_http",
+    "lvl": "ERROR",
+    "ok": false,
+    "http": 200,
+    "ms": 33,
+    "action": "GET /api/admin/ml/dataset/quality",
+    "target": "",
+    "summary": "GET /api/admin/ml/dataset/quality → FALLÓ (200 · 33ms): ",
+    "input": {},
+    "result": {
+      "ok": false,
+      "pass": false,
+      "quality": {
+        "generated_at": "2026-12-05T01:04:26.359Z",
+        "timezone": "America/Chicago",
+        "total_snapshots": 5000,
+        "phase_counts": {
+          "early": 1036,
+          "mid": 985,
+          "late": 2979
+        },
+        "series_counts": {
+          "KXBTC15M": 1679,
+          "KXETH15M": 1242,
+          "KXSOL15M": 522,
+          "KXXRP15M": 483,
+          "KXBNB15M": 90,
+          "KXGOLD15M": 236,
+          "KXEURUSD15M": 309,
+          "KXNEAR15M": 102,
+          "KXZEC15M": 133,
+          "KXBRENT15M": 21,
+          "KXAUDUSD15M": 36,
+          "KXUSDMXN15M": 5,
+          "KXDOGE15M": 7,
+          "KXINX15M": 94,
+          "KXHYPE15M": 4,
+          "KXSILVER15M": 4,
+          "KXWTI15M": 4,
+          "KXNATGAS15M": 4,
+          "KXCOPPER15M": 4,
+          "KXUSDJPY15M": 4,
+          "KXGBPUSD15M": 4,
+          "KXUSDCAD15M": 4,
+          "KX10YRRATE15M": 3,
+          "KX30YRRATE15M": 3,
+          "KX5YRRATE15M": 3
+        },
+        "day_counts": {
+          "2026-12-01": 1458,
+          "2026-12-02": 2212,
+          "2026-12-03": 963,
+          "2026-12-04": 367
+        },
+        "day_phase_counts": {
+          "2026-12-01": {
+            "early": 217,
+            "mid": 187,
+            "late": 1054
+          },
+          "2026-12-02": {
+            "early": 355,
+            "mid": 322,
+            "late": 1535
+          },
+          "2026-12-03": {
+            "early": 314,
+            "mid": 329,
+            "late": 320
+          },
+          "2026-12-04": {
+            "early": 150,
+            "mid": 147,
+            "late": 70
+          }
+        },
+        "book_state_counts": {
+          "two_sided": 2848,
+          "locked": 575,
+          "one_sided": 1574,
+          "empty": 1,
+          "invalid": 2
+        },
+        "imputed_snapshots": 1064,
+        "imputed_snapshot_pct": 21.28,
+        "invalid_prices_by_hour": {
+          "2026-12-01T17:00": {
+            "total": 39,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-01T18:00": {
+            "total": 191,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-01T19:00": {
+            "total": 233,
+            "invalid": 56,
+            "invalid_pct": 24.03
+          },
+          "2026-12-01T20:00": {
+            "total": 267,
+            "invalid": 80,
+            "invalid_pct": 29.96
+          },
+          "2026-12-01T21:00": {
+            "total": 271,
+            "invalid": 86,
+            "invalid_pct": 31.73
+          },
+          "2026-12-01T22:00": {
+            "total": 239,
+            "invalid": 90,
+            "invalid_pct": 37.66
+          },
+          "2026-12-01T23:00": {
+            "total": 218,
+            "invalid": 40,
+            "invalid_pct": 18.35
+          },
+          "2026-12-02T00:00": {
+            "total": 221,
+            "invalid": 19,
+            "invalid_pct": 8.6
+          },
+          "2026-12-02T01:00": {
+            "total": 178,
+            "invalid": 50,
+            "invalid_pct": 28.09
+          },
+          "2026-12-02T02:00": {
+            "total": 85,
+            "invalid": 1,
+            "invalid_pct": 1.18
+          },
+          "2026-12-02T03:00": {
+            "total": 83,
+            "invalid": 8,
+            "invalid_pct": 9.64
+          },
+          "2026-12-02T04:00": {
+            "total": 102,
+            "invalid": 2,
+            "invalid_pct": 1.96
+          },
+          "2026-12-02T05:00": {
+            "total": 70,
+            "invalid": 4,
+            "invalid_pct": 5.71
+          },
+          "2026-12-02T06:00": {
+            "total": 72,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-02T07:00": {
+            "total": 108,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-02T08:00": {
+            "total": 68,
+            "invalid": 14,
+            "invalid_pct": 20.59
+          },
+          "2026-12-02T09:00": {
+            "total": 56,
+            "invalid": 2,
+            "invalid_pct": 3.57
+          },
+          "2026-12-02T10:00": {
+            "total": 60,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-02T11:00": {
+            "total": 61,
+            "invalid": 2,
+            "invalid_pct": 3.28
+          },
+          "2026-12-02T12:00": {
+            "total": 53,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-02T13:00": {
+            "total": 148,
+            "invalid": 1,
+            "invalid_pct": 0.68
+          },
+          "2026-12-02T14:00": {
+            "total": 153,
+            "invalid": 1,
+            "invalid_pct": 0.65
+          },
+          "2026-12-02T15:00": {
+            "total": 118,
+            "invalid": 24,
+            "invalid_pct": 20.34
+          },
+          "2026-12-02T16:00": {
+            "total": 111,
+            "invalid": 12,
+            "invalid_pct": 10.81
+          },
+          "2026-12-02T17:00": {
+            "total": 141,
+            "invalid": 19,
+            "invalid_pct": 13.48
+          },
+          "2026-12-02T18:00": {
+            "total": 85,
+            "invalid": 2,
+            "invalid_pct": 2.35
+          },
+          "2026-12-02T19:00": {
+            "total": 58,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-02T20:00": {
+            "total": 51,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-02T21:00": {
+            "total": 47,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-02T22:00": {
+            "total": 45,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-02T23:00": {
+            "total": 38,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T00:00": {
+            "total": 35,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T01:00": {
+            "total": 45,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T04:00": {
+            "total": 39,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T05:00": {
+            "total": 47,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T06:00": {
+            "total": 46,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T07:00": {
+            "total": 41,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T08:00": {
+            "total": 49,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T09:00": {
+            "total": 49,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T10:00": {
+            "total": 88,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T11:00": {
+            "total": 69,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T12:00": {
+            "total": 71,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T13:00": {
+            "total": 56,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T14:00": {
+            "total": 96,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T15:00": {
+            "total": 24,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "__truncated_keys": 28
+        },
+        "invalid_by_phase": {
+          "early": {
+            "total": 1036,
+            "invalid": 70,
+            "invalid_pct": 6.76
+          },
+          "mid": {
+            "total": 985,
+            "invalid": 30,
+            "invalid_pct": 3.05
+          },
+          "late": {
+            "total": 2979,
+            "invalid": 413,
+            "invalid_pct": 13.86
+          }
+        },
+        "invalid_by_source": {
+          "orderbook": {
+            "total": 4711,
+            "invalid": 495,
+            "invalid_pct": 10.51
+          },
+          "mixed": {
+            "total": 162,
+            "invalid": 2,
+            "invalid_pct": 1.23
+          },
+          "analysis": {
+            "total": 126,
+            "invalid": 15,
+            "invalid_pct": 11.9
+          },
+          "http_error": {
+            "total": 1,
+            "invalid": 1,
+            "invalid_pct": 100
+          }
+        },
+        "invalid_by_series": {
+          "KXBTC15M": {
+            "total": 1679,
+            "invalid": 49,
+            "invalid_pct": 2.92,
+            "empty": 0,
+            "one_sided": 414
+          },
+          "KXETH15M": {
+            "total": 1242,
+            "invalid": 45,
+            "invalid_pct": 3.62,
+            "empty": 0,
+            "one_sided": 365
+          },
+          "KXSOL15M": {
+            "total": 522,
+            "invalid": 50,
+            "invalid_pct": 9.58,
+            "empty": 0,
+            "one_sided": 210
+          },
+          "KXXRP15M": {
+            "total": 483,
+            "invalid": 80,
+            "invalid_pct": 16.56,
+            "empty": 0,
+            "one_sided": 190
+          },
+          "KXBNB15M": {
+            "total": 90,
+            "invalid": 60,
+            "invalid_pct": 66.67,
+            "empty": 0,
+            "one_sided": 79
+          },
+          "KXGOLD15M": {
+            "total": 236,
+            "invalid": 14,
+            "invalid_pct": 5.93,
+            "empty": 0,
+            "one_sided": 16
+          },
+          "KXEURUSD15M": {
+            "total": 309,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 22
+          },
+          "KXNEAR15M": {
+            "total": 102,
+            "invalid": 87,
+            "invalid_pct": 85.29,
+            "empty": 0,
+            "one_sided": 97
+          },
+          "KXZEC15M": {
+            "total": 133,
+            "invalid": 94,
+            "invalid_pct": 70.68,
+            "empty": 0,
+            "one_sided": 124
+          },
+          "KXBRENT15M": {
+            "total": 21,
+            "invalid": 17,
+            "invalid_pct": 80.95,
+            "empty": 0,
+            "one_sided": 17
+          },
+          "KXAUDUSD15M": {
+            "total": 36,
+            "invalid": 16,
+            "invalid_pct": 44.44,
+            "empty": 0,
+            "one_sided": 32
+          },
+          "KXUSDMXN15M": {
+            "total": 5,
+            "invalid": 1,
+            "invalid_pct": 20,
+            "empty": 1,
+            "one_sided": 0
+          },
+          "KXDOGE15M": {
+            "total": 7,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 1
+          },
+          "KXINX15M": {
+            "total": 94,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 7
+          },
+          "KXHYPE15M": {
+            "total": 4,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KXSILVER15M": {
+            "total": 4,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KXWTI15M": {
+            "total": 4,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KXNATGAS15M": {
+            "total": 4,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KXCOPPER15M": {
+            "total": 4,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KXUSDJPY15M": {
+            "total": 4,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KXGBPUSD15M": {
+            "total": 4,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KXUSDCAD15M": {
+            "total": 4,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KX10YRRATE15M": {
+            "total": 3,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KX30YRRATE15M": {
+            "total": 3,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KX5YRRATE15M": {
+            "total": 3,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          }
+        },
+        "recent_hour_key": "2026-12-04T19:00",
+        "recent_hour_invalid_reasons": {},
+        "recent_hour_invalid_by_phase": {
+          "early": {
+            "total": 1,
+            "invalid": 0,
+            "invalid_pct": 0
+          }
+        },
+        "recent_hour_invalid_by_source": {
+          "orderbook": {
+            "total": 1,
+            "invalid": 0,
+            "invalid_pct": 0
+          }
+        },
+        "late_snapshots": 2979,
+        "observed_rounds": 1082,
+        "closed_rounds": 1081,
+        "closed_rounds_without_late": 486,
+        "late_round_coverage_pct": 55.04,
+        "late_sampling_gaps_seconds": {
+          "count": 2384,
+          "median": 6.2,
+          "p90": 7.29,
+          "max": 82.49,
+          "over_10s": 104
+        },
+        "minutes_left_histogram": {
+          "late_<=1.5m": 2979,
+          "1.5-3.5m": 11,
+          "3.5-8m": 974,
+          "8-13.5m": 135,
+          ">13.5m": 901,
+          "unknown": 0
+        },
+        "yes_mid_prob_distribution": {
+          "count": 4487,
+          "min": 0.01,
+          "p10": 0.02,
+          "q1": 0.15,
+          "median": 0.485,
+          "q3": 0.805,
+          "p90": 0.97,
+          "max": 0.99,
+          "below_0_05": 703,
+          "bins": {
+            "under_0_05": 703,
+            "0_05_to_0_20": 564,
+            "0_20_to_0_50": 1036,
+            "0_50_to_0_80": 1042,
+            "0_80_to_0_95": 478,
+            "0_95_and_over": 664
+          }
+        },
+        "spread_distribution": {
+          "count": 4487,
+          "min_cents": 0,
+          "p10_cents": 0,
+          "q1_cents": 0,
+          "median_cents": 1,
+          "q3_cents": 1,
+          "p90_cents": 3,
+          "max_cents": 98,
+          "zero": 1637,
+          "bins": {
+            "zero": 1637,
+            "1_to_2c": 2305,
+            "3_to_5c": 281,
+            "6_to_10c": 95,
+            "over_10c": 169
+          }
+        },
+        "invalid_prices": 513,
+        "invalid_price_pct": 10.26,
+        "invalid_reasons": {
+          "yes_quote_missing": 511,
+          "yes_bid_missing": 293,
+          "no_quote_missing": 513,
+          "no_ask_missing": 293,
+          "yes_ask_missing": 219,
+          "no_bid_missing": 221
+        },
+        "pending_outcomes": 1,
+        "pending_outcome_pct": 0.02,
+        "pending_age_minutes": {
+          "median": 0,
+          "p90": 0,
+          "over_15m": 0,
+          "over_60m": 0,
+          "over_15m_pct": 0,
+          "over_60m_pct": 0
+        },
+        "pending_age_buckets": {
+          "under_15m": {
+            "count": 1,
+            "pct_of_pending": 100
+          },
+          "15m_to_1h": {
+            "count": 0,
+            "pct_of_pending": 0
+          },
+          "1h_to_6h": {
+            "count": 0,
+            "pct_of_pending": 0
+          },
+          "over_6h": {
+            "count": 0,
+            "pct_of_pending": 0
+          }
+        },
+        "resolution_latency_minutes": {
+          "count": 4999,
+          "median": 0.78,
+          "p90": 0.84
+        },
+        "weekend_counts": {
+          "weekend": 0,
+          "weekday": 5000
+        },
+        "weekend_mismatches": 0,
+        "missing_round_start": 0,
+        "checks": {
+          "has_late_snapshots": true,
+          "closed_rounds_have_late": false,
+          "invalid_price_rate_ok": false,
+          "hourly_invalid_price_rate_ok": false,
+          "recent_hour_invalid_price_rate_ok": true,
+          "recent_24h_invalid_price_rate_ok": true,
+          "recent_24h_closed_rounds_have_late": false,
+          "recent_24h_pass": false,
+          "weekend_timezone_consistent": true,
+          "pass": false
+        }
+      }
+    },
+    "context": {
+      "mode": "live",
+      "credentials": {
+        "active_mode": "live",
+        "active_configured": true,
+        "demo_configured": true,
+        "live_configured": true,
+        "demo_api_key_id": "[REDACTED]",
+        "live_api_key_id": "[REDACTED]",
+        "demo_key_masked": "9de513••••d8c8",
+        "live_key_masked": "a1097a••••75fa"
+      },
+      "running": false,
+      "close_only": false,
+      "schedule_paused": false,
+      "pause_reason": "",
+      "ws_connected": true,
+      "series_ticker": "KXBTC15M",
+      "multi_series_scan": 1,
+      "enabled_series_count": 2,
+      "max_total_open_positions": 2,
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "sizing": {
+        "sizing_mode": "pct_balance",
+        "order_size_pct": 2.5,
+        "order_size_usd": 12,
+        "max_order_usd": 20,
+        "contracts_per_trade": 3,
+        "max_daily_spend_usd": 100,
+        "liquidity_guard_mode": "cap_to_book"
+      },
+      "balance_cached_usd": 174.31,
+      "kalshi_balance_details": {
+        "balance_usd": 174.31,
+        "balance_cents": 17431,
+        "portfolio_value_usd": 0,
+        "balance_breakdown": [
+          {
+            "balance": "0.0000",
+            "exchange_index": 0
+          },
+          {
+            "balance": "0.0000",
+            "exchange_index": 1
+          },
+          {
+            "balance": "174.3145",
+            "exchange_index": 2
+          },
+          {
+            "balance": "0.0000",
+            "exchange_index": 3
+          }
+        ],
+        "shards": [
+          {
+            "exchange_index": 0,
+            "balance_usd": 0
+          },
+          {
+            "exchange_index": 1,
+            "balance_usd": 0
+          },
+          {
+            "exchange_index": 2,
+            "balance_usd": 174.3145
+          },
+          {
+            "exchange_index": 3,
+            "balance_usd": 0
+          }
+        ],
+        "updated_ts": 1796432665,
+        "fetched_at": "2026-12-05T01:04:25.549Z"
+      },
+      "today_spend_usd": 3.3,
+      "sl_paused_series": [],
+      "open_positions": [],
+      "last_market_data": {
+        "ticker": "KXBTC15M-26DEC042015-15",
+        "yes_bid": 33,
+        "yes_ask": 34,
+        "no_bid": 66,
+        "no_ask": 67,
+        "minutes_left": 9.47
+      }
+    }
+  },
+  {
+    "id": 21015,
+    "ts": "2026-12-05T01:04:41.546Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK switchView",
+    "target": "KXBTC15M-26DEC042015-15",
+    "summary": "Clic en \"Command Center 0\"",
+    "input": {
+      "view": "config",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042015-15",
+      "displayed_balance": "$174.31",
+      "displayed_today_spend": "$3.30 / $100",
+      "yes_bid": 32,
+      "yes_ask": 33,
+      "no_bid": 67,
+      "no_ask": 68,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21016,
+    "ts": "2026-12-05T01:06:09.855Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK switchView",
+    "target": "KXBTC15M-26DEC042015-15",
+    "summary": "Clic en \"Execution Logs\"",
+    "input": {
+      "view": "command",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042015-15",
+      "displayed_balance": "$174.31",
+      "displayed_today_spend": "$3.30 / $100",
+      "yes_bid": 60,
+      "yes_ask": 61,
+      "no_bid": 39,
+      "no_ask": 40,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21017,
+    "ts": "2026-12-05T01:06:52.758Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK setLogLevelFilter",
+    "target": "KXBTC15M-26DEC042015-15",
+    "summary": "Clic en \"WARN 5\"",
+    "input": {
+      "view": "logs",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042015-15",
+      "displayed_balance": "$174.31",
+      "displayed_today_spend": "$3.30 / $100",
+      "yes_bid": 35,
+      "yes_ask": 36,
+      "no_bid": 64,
+      "no_ask": 65,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21018,
+    "ts": "2026-12-05T01:07:03.257Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK switchView",
+    "target": "KXBTC15M-26DEC042015-15",
+    "summary": "Clic en \"15m Markets 2/30\"",
+    "input": {
+      "view": "logs",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042015-15",
+      "displayed_balance": "$174.31",
+      "displayed_today_spend": "$3.30 / $100",
+      "yes_bid": 33,
+      "yes_ask": 34,
+      "no_bid": 66,
+      "no_ask": 67,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21019,
+    "ts": "2026-12-05T01:11:29.700Z",
+    "src": "api_http",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 303,
+    "ms": 13,
+    "action": "POST /start",
+    "target": "",
+    "summary": "POST /start → OK (303 · 13ms)",
+    "input": {}
+  },
+  {
+    "id": 21020,
+    "ts": "2026-12-05T01:19:04.530Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 15,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXETH15M-26DEC042030-30",
+    "summary": "Kalshi POST OK (201 · 15ms)",
+    "input": {
+      "ticker": "KXETH15M-26DEC042030-30",
+      "side": "ask",
+      "count": "14.00",
+      "price": "0.7000",
+      "time_in_force": "good_till_canceled",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "3f899486-addc-46ef-86cf-7c54be55e79d",
+      "post_only": true
+    },
+    "result": "{\"client_order_id\":\"3f899486-addc-46ef-86cf-7c54be55e79d\",\"fill_count\":\"0.00\",\"order_id\":\"01a243c8-8340-784b-ae25-1efbba915c88\",\"remaining_count\":\"14.00\",\"ts_ms\":1796433544526}"
+  },
+  {
+    "id": 21021,
+    "ts": "2026-12-05T01:19:14.815Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 11,
+    "action": "KALSHI DELETE /trade-api/v2/portfolio/events/orders/01a243c8-8340-784b-ae25-1efbba915c88",
+    "target": "/trade-api/v2/portfolio/events/orders/01a243c8-8340-784b-ae25-1efbba915c88?market_ticker=KXETH15M-26DEC042030-30&exchange_index=-1",
+    "summary": "Kalshi DELETE OK (200 · 11ms)",
+    "input": {
+      "query": "market_ticker=KXETH15M-26DEC042030-30&exchange_index=-1",
+      "retry_count": 0
+    },
+    "result": "{\"order_id\":\"01a243c8-8340-784b-ae25-1efbba915c88\",\"reduced_by\":\"14.00\",\"ts_ms\":1796433554812}"
+  },
+  {
+    "id": 21022,
+    "ts": "2026-12-05T01:19:41.556Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 13,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXETH15M-26DEC042030-30",
+    "summary": "Kalshi POST OK (201 · 13ms)",
+    "input": {
+      "ticker": "KXETH15M-26DEC042030-30",
+      "side": "ask",
+      "count": "14.00",
+      "price": "0.7000",
+      "time_in_force": "good_till_canceled",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "769135f7-cb58-4d84-b822-2b37b8bb4737",
+      "post_only": true
+    },
+    "result": "{\"client_order_id\":\"769135f7-cb58-4d84-b822-2b37b8bb4737\",\"fill_count\":\"0.00\",\"order_id\":\"01a243c9-13c8-7321-a3d1-92587ab02955\",\"remaining_count\":\"14.00\",\"ts_ms\":1796433581553}"
+  },
+  {
+    "id": 21023,
+    "ts": "2026-12-05T01:19:44.625Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 12,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXETH15M-26DEC042030-30",
+    "summary": "Kalshi POST OK (201 · 12ms)",
+    "input": {
+      "ticker": "KXETH15M-26DEC042030-30",
+      "side": "bid",
+      "count": "14.00",
+      "price": "0.5200",
+      "time_in_force": "good_till_canceled",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "95740370-1c54-4aec-a20e-21120aaae6f6"
+    },
+    "result": "{\"client_order_id\":\"95740370-1c54-4aec-a20e-21120aaae6f6\",\"fill_count\":\"0.00\",\"order_id\":\"01a243c9-1f80-7ac2-9ce6-d7cbdff05a40\",\"remaining_count\":\"14.00\",\"ts_ms\":1796433584623}"
+  },
+  {
+    "id": 21024,
+    "ts": "2026-12-05T01:20:20.121Z",
+    "src": "kalshi_api",
+    "lvl": "WARN",
+    "ok": false,
+    "http": 503,
+    "ms": 6,
+    "action": "[DEMO] KALSHI GET /trade-api/v2/markets/KXSOL15M-26DEC042030-30/orderbook",
+    "target": "KXSOL15M-26DEC042030-30",
+    "summary": "[DEMO] Pasarela Kalshi 503 transitoria tras 2 reintentos; respaldado por caché L2/WS (6ms)",
+    "error_raw": "Kalshi HTTP 503: CloudFront/Gateway HTTP 503 Service Unavailable (HTML omitido)",
+    "input": {
+      "query": "depth=3",
+      "retry_count": 2
+    },
+    "result": "CloudFront/Gateway HTTP 503 Service Unavailable (HTML omitido)",
+    "context": {
+      "mode": "demo",
+      "degraded_fallback": true,
+      "retry_count": 2,
+      "kalshi_balance_details": {
+        "balance_usd": 119.36,
+        "balance_cents": 11936,
+        "portfolio_value_usd": 0,
+        "balance_breakdown": [
+          {
+            "balance": "60.3900",
+            "exchange_index": 0
+          },
+          {
+            "balance": "0.0000",
+            "exchange_index": 1
+          },
+          {
+            "balance": "58.9721",
+            "exchange_index": 2
+          },
+          {
+            "balance": "0.0000",
+            "exchange_index": 3
+          }
+        ],
+        "shards": [
+          {
+            "exchange_index": 0,
+            "balance_usd": 60.39
+          },
+          {
+            "exchange_index": 1,
+            "balance_usd": 0
+          },
+          {
+            "exchange_index": 2,
+            "balance_usd": 58.9721
+          },
+          {
+            "exchange_index": 3,
+            "balance_usd": 0
+          }
+        ],
+        "updated_ts": 1796433614,
+        "fetched_at": "2026-12-05T01:20:14.888Z"
+      }
+    }
+  },
+  {
+    "id": 21025,
+    "ts": "2026-12-05T01:21:49.289Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 13,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXBTC15M-26DEC042030-30",
+    "summary": "Kalshi POST OK (201 · 13ms)",
+    "input": {
+      "ticker": "KXBTC15M-26DEC042030-30",
+      "side": "ask",
+      "count": "11.00",
+      "price": "0.6400",
+      "time_in_force": "good_till_canceled",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "c1329401-18d6-4b1f-a2c1-76bb7780b621",
+      "post_only": true
+    },
+    "result": "{\"client_order_id\":\"c1329401-18d6-4b1f-a2c1-76bb7780b621\",\"fill_count\":\"0.00\",\"order_id\":\"01a243cb-07c8-73bb-ba97-90e3059afbaf\",\"remaining_count\":\"11.00\",\"ts_ms\":1796433709285}"
+  },
+  {
+    "id": 21026,
+    "ts": "2026-12-05T01:21:50.322Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 14,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXBTC15M-26DEC042030-30",
+    "summary": "Kalshi POST OK (201 · 14ms)",
+    "input": {
+      "ticker": "KXBTC15M-26DEC042030-30",
+      "side": "bid",
+      "count": "11.00",
+      "price": "0.4600",
+      "time_in_force": "good_till_canceled",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "aea62d94-7d13-40a8-898c-2d6f63fce51f"
+    },
+    "result": "{\"client_order_id\":\"aea62d94-7d13-40a8-898c-2d6f63fce51f\",\"fill_count\":\"0.00\",\"order_id\":\"01a243cb-0bb0-76bb-a25c-832fbedaf0eb\",\"remaining_count\":\"11.00\",\"ts_ms\":1796433710319}"
+  },
+  {
+    "id": 21027,
+    "ts": "2026-12-05T01:22:00.677Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 12,
+    "action": "KALSHI DELETE /trade-api/v2/portfolio/events/orders/01a243cb-0bb0-76bb-a25c-832fbedaf0eb",
+    "target": "/trade-api/v2/portfolio/events/orders/01a243cb-0bb0-76bb-a25c-832fbedaf0eb?market_ticker=KXBTC15M-26DEC042030-30&exchange_index=-1",
+    "summary": "Kalshi DELETE OK (200 · 12ms)",
+    "input": {
+      "query": "market_ticker=KXBTC15M-26DEC042030-30&exchange_index=-1",
+      "retry_count": 0
+    },
+    "result": "{\"order_id\":\"01a243cb-0bb0-76bb-a25c-832fbedaf0eb\",\"reduced_by\":\"11.00\",\"ts_ms\":1796433720674}"
+  },
+  {
+    "id": 21028,
+    "ts": "2026-12-05T01:22:00.691Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 13,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXBTC15M-26DEC042030-30",
+    "summary": "Kalshi POST OK (201 · 13ms)",
+    "input": {
+      "ticker": "KXBTC15M-26DEC042030-30",
+      "side": "bid",
+      "count": "11.00",
+      "price": "0.7200",
+      "time_in_force": "immediate_or_cancel",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "f1b8da5c-6398-450d-a27d-87eb6b24505d",
+      "reduce_only": true
+    },
+    "result": "{\"average_fee_paid\":\"0.0141\",\"average_fill_price\":\"0.7200\",\"client_order_id\":\"f1b8da5c-6398-450d-a27d-87eb6b24505d\",\"fill_count\":\"11.00\",\"order_id\":\"01a243cb-32c0-789d-821b-e9149b4a7b23\",\"remaining_count\":\"0.00\",\"ts_ms\":1796433720687}"
+  },
+  {
+    "id": 21029,
+    "ts": "2026-12-05T01:22:00.695Z",
+    "src": "bot_engine",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_WARN",
+    "target": "KXBTC15M",
+    "summary": "⏸️ Pausa individual de 15 min activada en KXBTC15M (BTC) tras 2 Stop Loss seguidos. Los demás mercados siguen operando."
+  },
+  {
+    "id": 21030,
+    "ts": "2026-12-05T01:22:00.695Z",
+    "src": "bot_engine",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_WARN",
+    "target": "KXBTC15M-26DEC042030-30",
+    "summary": "STOP LOSS -8¢ en KXBTC15M-26DEC042030-30 (11x NO vendido @ 28¢ | PnL neto -1.09 USD)"
+  },
+  {
+    "id": 21031,
+    "ts": "2026-12-05T01:22:03.825Z",
+    "src": "web_ui",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_TOAST_WARN",
+    "target": "KXBTC15M-26DEC042030-30",
+    "summary": "Venta/Cierre NO (SL) · KXBTC15M-26DEC042030-30 — 11× @ 28¢ · PnL $-1.09 · STOP LOSS -8¢ | Entrada 36¢ -> Salida 28¢ | Cobro $3.08 | Fees ~$0.21 | PnL neto -1.09 USD",
+    "error_raw": "Venta/Cierre NO (SL) · KXBTC15M-26DEC042030-30 — 11× @ 28¢ · PnL $-1.09 · STOP LOSS -8¢ | Entrada 36¢ -> Salida 28¢ | Cobro $3.08 | Fees ~$0.21 | PnL neto -1.09 USD",
+    "input": {
+      "view": "command",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042030-30",
+      "displayed_balance": "$169.07",
+      "displayed_today_spend": "$4.39 / $100",
+      "yes_bid": 71,
+      "yes_ask": 72,
+      "no_bid": 28,
+      "no_ask": 29,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21032,
+    "ts": "2026-12-05T01:22:33.301Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 11,
+    "action": "KALSHI DELETE /trade-api/v2/portfolio/events/orders/01a243c9-1f80-7ac2-9ce6-d7cbdff05a40",
+    "target": "/trade-api/v2/portfolio/events/orders/01a243c9-1f80-7ac2-9ce6-d7cbdff05a40?market_ticker=KXETH15M-26DEC042030-30&exchange_index=-1",
+    "summary": "Kalshi DELETE OK (200 · 11ms)",
+    "input": {
+      "query": "market_ticker=KXETH15M-26DEC042030-30&exchange_index=-1",
+      "retry_count": 0
+    },
+    "result": "{\"order_id\":\"01a243c9-1f80-7ac2-9ce6-d7cbdff05a40\",\"reduced_by\":\"14.00\",\"ts_ms\":1796433753298}"
+  },
+  {
+    "id": 21033,
+    "ts": "2026-12-05T01:22:33.317Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 16,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXETH15M-26DEC042030-30",
+    "summary": "Kalshi POST OK (201 · 16ms)",
+    "input": {
+      "ticker": "KXETH15M-26DEC042030-30",
+      "side": "bid",
+      "count": "14.00",
+      "price": "0.7800",
+      "time_in_force": "immediate_or_cancel",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "e1b394f1-9961-4047-95a9-05247e2f4886",
+      "reduce_only": true
+    },
+    "result": "{\"average_fee_paid\":\"0.0120\",\"average_fill_price\":\"0.7800\",\"client_order_id\":\"e1b394f1-9961-4047-95a9-05247e2f4886\",\"fill_count\":\"14.00\",\"order_id\":\"01a243cb-b3a8-7610-901d-a1924e1be676\",\"remaining_count\":\"0.00\",\"ts_ms\":1796433753314}"
+  },
+  {
+    "id": 21034,
+    "ts": "2026-12-05T01:22:33.321Z",
+    "src": "bot_engine",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_WARN",
+    "target": "KXBTC15M",
+    "summary": "🛡️ Freno Anti-Racha Global (5 min): 2 Stop Loss en 10m. Nuevas entradas Mid-Round pausadas; posiciones abiertas siguen protegidas."
+  },
+  {
+    "id": 21035,
+    "ts": "2026-12-05T01:22:33.321Z",
+    "src": "bot_engine",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_WARN",
+    "target": "KXETH15M-26DEC042030-30",
+    "summary": "STOP LOSS -8¢ en KXETH15M-26DEC042030-30 (14x NO vendido @ 22¢ | PnL neto -1.35 USD)"
+  },
+  {
+    "id": 21036,
+    "ts": "2026-12-05T01:22:34.431Z",
+    "src": "web_ui",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_TOAST_WARN",
+    "target": "KXBTC15M-26DEC042030-30",
+    "summary": "Venta/Cierre NO (SL) · KXETH15M-26DEC042030-30 — 14× @ 22¢ · PnL $-1.35 · STOP LOSS -8¢ | Entrada 30¢ -> Salida 22¢ | Cobro $3.08 | Fees ~$0.23 | PnL neto -1.35 USD",
+    "error_raw": "Venta/Cierre NO (SL) · KXETH15M-26DEC042030-30 — 14× @ 22¢ · PnL $-1.35 · STOP LOSS -8¢ | Entrada 30¢ -> Salida 22¢ | Cobro $3.08 | Fees ~$0.23 | PnL neto -1.35 USD",
+    "input": {
+      "view": "command",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042030-30",
+      "displayed_balance": "$169.07",
+      "displayed_today_spend": "$5.74 / $100",
+      "yes_bid": 71,
+      "yes_ask": 72,
+      "no_bid": 28,
+      "no_ask": 29,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21037,
+    "ts": "2026-12-05T01:22:38.798Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK switchView",
+    "target": "KXBTC15M-26DEC042030-30",
+    "summary": "Clic en \"Mercados 15m 2/30\"",
+    "input": {
+      "view": "command",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042030-30",
+      "displayed_balance": "$171.99",
+      "displayed_today_spend": "$5.74 / $100",
+      "yes_bid": 73,
+      "yes_ask": 74,
+      "no_bid": 26,
+      "no_ask": 27,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21038,
+    "ts": "2026-12-05T01:22:40.102Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK switchView",
+    "target": "KXBTC15M-26DEC042030-30",
+    "summary": "Clic en \"Perfiles & IA 6\"",
+    "input": {
+      "view": "markets",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042030-30",
+      "displayed_balance": "$171.99",
+      "displayed_today_spend": "$5.74 / $100",
+      "yes_bid": 73,
+      "yes_ask": 74,
+      "no_bid": 26,
+      "no_ask": 27,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21039,
+    "ts": "2026-12-05T01:22:43.375Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK switchView",
+    "target": "KXBTC15M-26DEC042030-30",
+    "summary": "Clic en \"Centro de Mando 0\"",
+    "input": {
+      "view": "strategies",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042030-30",
+      "displayed_balance": "$171.99",
+      "displayed_today_spend": "$5.74 / $100",
+      "yes_bid": 71,
+      "yes_ask": 72,
+      "no_bid": 28,
+      "no_ask": 29,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21040,
+    "ts": "2026-12-05T01:22:46.987Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK runAiPredict",
+    "target": "KXBTC15M-26DEC042030-30",
+    "summary": "Clic en \"Analizar IA\"",
+    "input": {
+      "view": "command",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042030-30",
+      "displayed_balance": "$171.99",
+      "displayed_today_spend": "$5.74 / $100",
+      "yes_bid": 73,
+      "yes_ask": 74,
+      "no_bid": 26,
+      "no_ask": 27,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21041,
+    "ts": "2026-12-05T01:22:47.526Z",
+    "src": "gemini_ai",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 1450,
+    "action": "GEMINI generateContent",
+    "target": "gemini-3.1-flash-lite",
+    "summary": "Gemini OK (gemini-3.1-flash-lite · 1450ms · 908 tok)",
+    "input": {
+      "attempted_models": [
+        "gemini-3.1-flash-lite",
+        "gemini-2.5-flash"
+      ]
+    },
+    "result": {
+      "model_used": "gemini-3.1-flash-lite",
+      "latency_ms": 1450,
+      "tokens_used": 908
+    }
+  },
+  {
+    "id": 21042,
+    "ts": "2026-12-05T01:22:47.527Z",
+    "src": "api_http",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 1452,
+    "action": "POST /api/ai/predict",
+    "target": "",
+    "summary": "POST /api/ai/predict → OK (200 · 1452ms)",
+    "input": {
+      "body": {
+        "force": true
+      }
+    },
+    "result": {
+      "ok": true,
+      "market_source": "kalshi_live",
+      "prediction": {
+        "ok": true,
+        "model": "gemini-3.1-flash-lite",
+        "ticker": "KXBTC15M-26DEC042030-30",
+        "decision": "yes",
+        "confidence": 78,
+        "fair_prob_yes": 0.69,
+        "suggested_contracts_mult": 1.2,
+        "recommended_tp_cents": 15,
+        "recommended_sl_cents": 18,
+        "risk_flags": [
+          "Volatilidad moderada",
+          "RSI neutral"
+        ],
+        "reasoning": "Tendencia alcista clara con precio sobre VWAP y EMA15. El spread es óptimo y el modelo Ensemble respalda la probabilidad de cierre sobre el strike.",
+        "edge_yes_cents": -6.3,
+        "edge_no_cents": 2.6,
+        "latency_ms": 1450,
+        "generated_at": "2026-12-05T01:22:47.526Z",
+        "cached": false
+      },
+      "context": {
+        "ticker": "KXBTC15M-26DEC042030-30",
+        "series_ticker": "KXBTC15M",
+        "asset": "BTC",
+        "spot_price": 44602.4625,
+        "target_price": 44433.53,
+        "minutes_left": 7.23,
+        "yes_ask": 74,
+        "no_ask": 27,
+        "yes_bid": 73,
+        "no_bid": 26,
+        "spread_cents": 1,
+        "regime": "TENDENCIA ALCISTA",
+        "macro_60m_label": "INDECISO",
+        "macro_60m_score": 35,
+        "rsi": 55.9,
+        "atr_pct": 0.486,
+        "prob_models": {
+          "active_model": "ensemble",
+          "fair_prob_yes": 0.6926,
+          "gbm_classic": 0.6803,
+          "parkinson_drift": 0.7103,
+          "student_t_jumps": 0.6823,
+          "mean_reversion_ou": 0.6565,
+          "ensemble": 0.6926,
+          "sigma_1m_close": 0.003012,
+          "sigma_1m_parkinson": 0.003543,
+          "implied_mid_yes": 0.735,
+          "model_confidence": 66,
+          "regime_hint": "TREND_MOMENTUM"
+        }
+      }
+    }
+  },
+  {
+    "id": 21043,
+    "ts": "2026-12-05T01:22:51.087Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK runAiTrade",
+    "target": "KXBTC15M-26DEC042030-30",
+    "summary": "Clic en \"Ejecutar IA\"",
+    "input": {
+      "view": "command",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042030-30",
+      "displayed_balance": "$171.99",
+      "displayed_today_spend": "$5.74 / $100",
+      "yes_bid": 71,
+      "yes_ask": 72,
+      "no_bid": 28,
+      "no_ask": 29,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21044,
+    "ts": "2026-12-05T01:22:51.448Z",
+    "src": "gemini_ai",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 1344,
+    "action": "GEMINI generateContent",
+    "target": "gemini-3.1-flash-lite",
+    "summary": "Gemini OK (gemini-3.1-flash-lite · 1344ms · 986 tok)",
+    "input": {
+      "attempted_models": [
+        "gemini-3.1-flash-lite",
+        "gemini-2.5-flash"
+      ]
+    },
+    "result": {
+      "model_used": "gemini-3.1-flash-lite",
+      "latency_ms": 1344,
+      "tokens_used": 986
+    }
+  },
+  {
+    "id": 21045,
+    "ts": "2026-12-05T01:22:51.449Z",
+    "src": "api_http",
+    "lvl": "INFO",
+    "ok": true,
+    "http": 200,
+    "ms": 1345,
+    "action": "POST /api/ai/trade",
+    "target": "",
+    "summary": "POST /api/ai/trade → FILTRO IA PREVENTIVO (200 · 1345ms): Ventaja IA (-5.5¢) menor que Edge mínimo (6¢).",
+    "input": {},
+    "result": {
+      "ok": false,
+      "executed": false,
+      "prediction": {
+        "ok": true,
+        "model": "gemini-3.1-flash-lite",
+        "ticker": "KXBTC15M-26DEC042030-30",
+        "decision": "yes",
+        "confidence": 78,
+        "fair_prob_yes": 0.66,
+        "suggested_contracts_mult": 1.2,
+        "recommended_tp_cents": 15,
+        "recommended_sl_cents": 18,
+        "risk_flags": [
+          "Volatilidad moderada",
+          "RSI neutral"
+        ],
+        "reasoning": "Tendencia alcista confirmada por EMA y VWAP. Precio spot sobre strike con momentum positivo. Sin señales de agotamiento o rechazo en velas recientes.",
+        "edge_yes_cents": -5.5,
+        "edge_no_cents": 1.5,
+        "latency_ms": 1344,
+        "generated_at": "2026-12-05T01:22:51.448Z",
+        "cached": false
+      },
+      "error": "Ventaja IA (-5.5¢) menor que Edge mínimo (6¢)."
+    }
+  },
+  {
+    "id": 21046,
+    "ts": "2026-12-05T01:40:06.657Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 14,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXETH15M-26DEC042045-45",
+    "summary": "Kalshi POST OK (201 · 14ms)",
+    "input": {
+      "ticker": "KXETH15M-26DEC042045-45",
+      "side": "bid",
+      "count": "14.00",
+      "price": "0.3000",
+      "time_in_force": "good_till_canceled",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "55ba454b-7fb6-4ff0-ae4b-c42d377279b9",
+      "post_only": true
+    },
+    "result": "{\"client_order_id\":\"55ba454b-7fb6-4ff0-ae4b-c42d377279b9\",\"fill_count\":\"0.00\",\"order_id\":\"01a243db-c4f0-7313-9aa0-ee92d67f147c\",\"remaining_count\":\"14.00\",\"ts_ms\":1796434806654}"
+  },
+  {
+    "id": 21047,
+    "ts": "2026-12-05T01:40:08.714Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 18,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXETH15M-26DEC042045-45",
+    "summary": "Kalshi POST OK (201 · 18ms)",
+    "input": {
+      "ticker": "KXETH15M-26DEC042045-45",
+      "side": "ask",
+      "count": "14.00",
+      "price": "0.4800",
+      "time_in_force": "good_till_canceled",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "c4e3a24b-55db-430c-9210-4ddababf637e"
+    },
+    "result": "{\"client_order_id\":\"c4e3a24b-55db-430c-9210-4ddababf637e\",\"fill_count\":\"0.00\",\"order_id\":\"01a243db-ccc0-7f88-9441-35cc7dc9d1e4\",\"remaining_count\":\"14.00\",\"ts_ms\":1796434808711}"
+  },
+  {
+    "id": 21048,
+    "ts": "2026-12-05T01:40:19.797Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 13,
+    "action": "KALSHI DELETE /trade-api/v2/portfolio/events/orders/01a243db-ccc0-7f88-9441-35cc7dc9d1e4",
+    "target": "/trade-api/v2/portfolio/events/orders/01a243db-ccc0-7f88-9441-35cc7dc9d1e4?market_ticker=KXETH15M-26DEC042045-45&exchange_index=-1",
+    "summary": "Kalshi DELETE OK (200 · 13ms)",
+    "input": {
+      "query": "market_ticker=KXETH15M-26DEC042045-45&exchange_index=-1",
+      "retry_count": 0
+    },
+    "result": "{\"order_id\":\"01a243db-ccc0-7f88-9441-35cc7dc9d1e4\",\"reduced_by\":\"14.00\",\"ts_ms\":1796434819794}"
+  },
+  {
+    "id": 21049,
+    "ts": "2026-12-05T01:40:19.812Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 15,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXETH15M-26DEC042045-45",
+    "summary": "Kalshi POST OK (201 · 15ms)",
+    "input": {
+      "ticker": "KXETH15M-26DEC042045-45",
+      "side": "ask",
+      "count": "14.00",
+      "price": "0.2200",
+      "time_in_force": "immediate_or_cancel",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "7d3b42a2-67ae-4180-bdf5-33aa5101c155",
+      "reduce_only": true
+    },
+    "result": "{\"average_fee_paid\":\"0.0120\",\"average_fill_price\":\"0.2200\",\"client_order_id\":\"7d3b42a2-67ae-4180-bdf5-33aa5101c155\",\"fill_count\":\"14.00\",\"order_id\":\"01a243db-f7b8-76fa-be7f-307859f0bdcc\",\"remaining_count\":\"0.00\",\"ts_ms\":1796434819809}"
+  },
+  {
+    "id": 21050,
+    "ts": "2026-12-05T01:40:19.816Z",
+    "src": "bot_engine",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_WARN",
+    "target": "KXBTC15M",
+    "summary": "🛡️ Freno Anti-Racha Global (15 min): 3 Stop Loss en 20m. Nuevas entradas Mid-Round pausadas; posiciones abiertas siguen protegidas."
+  },
+  {
+    "id": 21051,
+    "ts": "2026-12-05T01:40:19.816Z",
+    "src": "bot_engine",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_WARN",
+    "target": "KXETH15M",
+    "summary": "⏸️ Pausa individual de 15 min activada en KXETH15M (ETH) tras 2 Stop Loss seguidos. Los demás mercados siguen operando."
+  },
+  {
+    "id": 21052,
+    "ts": "2026-12-05T01:40:19.816Z",
+    "src": "bot_engine",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_WARN",
+    "target": "KXETH15M-26DEC042045-45",
+    "summary": "STOP LOSS -8¢ en KXETH15M-26DEC042045-45 (14x YES vendido @ 22¢ | PnL neto -1.35 USD)"
+  },
+  {
+    "id": 21053,
+    "ts": "2026-12-05T01:40:21.435Z",
+    "src": "web_ui",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_TOAST_WARN",
+    "target": "KXBTC15M-26DEC042045-45",
+    "summary": "Venta/Cierre YES (SL) · KXETH15M-26DEC042045-45 — 14× @ 22¢ · PnL $-1.35 · STOP LOSS -8¢ | Entrada 30¢ -> Salida 22¢ | Cobro $3.08 | Fees ~$0.23 | PnL neto -1.35 USD",
+    "error_raw": "Venta/Cierre YES (SL) · KXETH15M-26DEC042045-45 — 14× @ 22¢ · PnL $-1.35 · STOP LOSS -8¢ | Entrada 30¢ -> Salida 22¢ | Cobro $3.08 | Fees ~$0.23 | PnL neto -1.35 USD",
+    "input": {
+      "view": "command",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042045-45",
+      "displayed_balance": "$170.70",
+      "displayed_today_spend": "$7.09 / $100",
+      "yes_bid": 16,
+      "yes_ask": 17,
+      "no_bid": 83,
+      "no_ask": 84,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21054,
+    "ts": "2026-12-05T01:50:19.239Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK switchView",
+    "target": "KXBTC15M-26DEC042100-00",
+    "summary": "Clic en \"Bitácora / Logs\"",
+    "input": {
+      "view": "command",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042100-00",
+      "displayed_balance": "$170.70",
+      "displayed_today_spend": "$7.09 / $100",
+      "yes_bid": 64,
+      "yes_ask": 65,
+      "no_bid": 35,
+      "no_ask": 36,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21055,
+    "ts": "2026-12-05T01:50:26.840Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK switchView",
+    "target": "KXBTC15M-26DEC042100-00",
+    "summary": "Clic en \"Centro de Mando 0\"",
+    "input": {
+      "view": "logs",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042100-00",
+      "displayed_balance": "$170.70",
+      "displayed_today_spend": "$7.09 / $100",
+      "yes_bid": 55,
+      "yes_ask": 56,
+      "no_bid": 44,
+      "no_ask": 45,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21056,
+    "ts": "2026-12-05T01:50:28.040Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK switchView",
+    "target": "KXBTC15M-26DEC042100-00",
+    "summary": "Clic en \"Centro de Mando 0\"",
+    "input": {
+      "view": "command",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042100-00",
+      "displayed_balance": "$170.70",
+      "displayed_today_spend": "$7.09 / $100",
+      "yes_bid": 55,
+      "yes_ask": 56,
+      "no_bid": 44,
+      "no_ask": 45,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21057,
+    "ts": "2026-12-05T01:50:29.763Z",
+    "src": "api_http",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 303,
+    "ms": 1,
+    "action": "POST /logout",
+    "target": "",
+    "summary": "POST /logout → OK (303 · 1ms)",
+    "input": {}
+  },
+  {
+    "id": 21058,
+    "ts": "2026-12-05T01:50:32.067Z",
+    "src": "api_http",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 303,
+    "ms": 20,
+    "action": "POST /login",
+    "target": "",
+    "summary": "POST /login → OK (303 · 20ms)",
+    "input": {
+      "body": {
+        "email": "luis",
+        "password": "[REDACTED]"
+      }
+    }
+  },
+  {
+    "id": 21059,
+    "ts": "2026-12-05T01:50:36.246Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK switchView",
+    "target": "KXBTC15M-26DEC042100-00",
+    "summary": "Clic en \"Bitácora / Logs\"",
+    "input": {
+      "view": "command",
+      "mode": "demo",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042100-00",
+      "displayed_balance": "$119.36",
+      "displayed_today_spend": "$0.09 / $78",
+      "yes_bid": 57,
+      "yes_ask": 59,
+      "no_bid": 41,
+      "no_ask": 43,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "ai_quant_hybrid",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 30
+    }
+  },
+  {
+    "id": 21060,
+    "ts": "2026-12-05T01:50:42.734Z",
+    "src": "api_http",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 303,
+    "ms": 0,
+    "action": "POST /logout",
+    "target": "",
+    "summary": "POST /logout → OK (303 · 0ms)",
+    "input": {}
+  },
+  {
+    "id": 21061,
+    "ts": "2026-12-05T01:50:45.448Z",
+    "src": "api_http",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 303,
+    "ms": 17,
+    "action": "POST /login",
+    "target": "",
+    "summary": "POST /login → OK (303 · 17ms)",
+    "input": {
+      "body": {
+        "email": "admin",
+        "password": "[REDACTED]"
+      }
+    }
+  },
+  {
+    "id": 21062,
+    "ts": "2026-12-05T01:50:49.401Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK switchView",
+    "target": "KXBTC15M-26DEC042100-00",
+    "summary": "Clic en \"Perfiles & IA 6\"",
+    "input": {
+      "view": "command",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042100-00",
+      "displayed_balance": "$170.70",
+      "displayed_today_spend": "$7.09 / $100",
+      "yes_bid": 65,
+      "yes_ask": 66,
+      "no_bid": 34,
+      "no_ask": 35,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21063,
+    "ts": "2026-12-05T01:50:49.752Z",
+    "src": "api_http",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 13,
+    "action": "POST /api/presets/auto-select",
+    "target": "",
+    "summary": "POST /api/presets/auto-select → OK (200 · 13ms)",
+    "input": {
+      "body": {
+        "apply": true
+      }
+    },
+    "result": {
+      "ok": true,
+      "applied": true,
+      "changed": true,
+      "active_preset_key": "ai_hibrido",
+      "recommendation": {
+        "recommended_key": "ai_hibrido",
+        "label": "IA + Quant Tendencia",
+        "label_en": "AI + Quant Trend",
+        "short_label": "IA + Quant",
+        "short_label_en": "AI + Quant",
+        "badge": "Gemini AI · SL -16¢ [10–22¢] · +EV ≥6¢",
+        "confidence": 85,
+        "score_lead": 8,
+        "market_condition_es": "Volatilidad Extrema (ATR Alto)",
+        "market_condition_en": "Extreme Volatility (High ATR)",
+        "reason_es": "Combina consenso cuantitativo +EV con filtro contextual Gemini IA.",
+        "reason_en": "Combines +EV quant consensus with real-time Gemini AI filtering.",
+        "metrics": {
+          "regime": "TENDENCIA BAJISTA",
+          "macro_60m_score": -100,
+          "atr_pct": 0.558,
+          "spread_cents": 1,
+          "rsi": 43.3,
+          "bb_pos": 35,
+          "vol_ratio": 0.92,
+          "minutes_left": 9.17,
+          "ai_available": true
+        },
+        "top_candidates": [
+          {
+            "key": "ai_hibrido",
+            "label": "IA + Quant Tendencia",
+            "label_en": "AI + Quant Trend",
+            "badge": "Gemini AI · SL -16¢ [10–22¢] · +EV ≥6¢",
+            "score": 92,
+            "fit_es": "Combina consenso cuantitativo +EV con filtro contextual Gemini IA.",
+            "fit_en": "Combines +EV quant consensus with real-time Gemini AI filtering."
+          },
+          {
+            "key": "conservador",
+            "label": "Defensivo / Preservación",
+            "label_en": "Defensive / Preservation",
+            "badge": "Escala 0.65× · SL -14¢ [8–18¢] · +7¢ EV",
+            "score": 84,
+            "fit_es": "Volatilidad extrema (ATR 0.56%): reduce Kelly y exige mayor filtro para evitar barridas.",
+            "fit_en": "Extreme volatility (ATR 0.56%): cuts Kelly exposure and enforces strict filtering."
+          },
+          {
+            "key": "ganar_ronda",
+            "label": "Tendencia Macro 60m",
+            "label_en": "60m Macro Trend",
+            "badge": "Sin IA · SL -16¢ [10–22¢] · Flujo 60m",
+            "score": 82,
+            "fit_es": "Tendencia 60m marcada (Macro -100%): operar a favor del flujo horario maximiza tasa de acierto.",
+            "fit_en": "Strong 60m trend (Macro -100%): trading with hourly flow maximizes win rate."
+          }
+        ],
+        "evaluated_at": "2026-12-05T01:50:49.739Z"
+      },
+      "config": {
+        "mode": "live",
+        "api_key_id": "",
+        "private_key_pem": "[REDACTED]",
+        "demo_api_key_id": "",
+        "demo_private_key_pem": "[REDACTED]",
+        "live_api_key_id": "",
+        "live_private_key_pem": "[REDACTED]",
+        "series_ticker": "KXBTC15M",
+        "strategy_mode": "ai_quant_hybrid",
+        "side": "yes",
+        "rsi_overbought": 74,
+        "rsi_oversold": 26,
+        "min_price_cents": 38,
+        "max_price_cents": 70,
+        "min_minutes_left": 2.5,
+        "max_minutes_left": 13.8,
+        "contracts_per_trade": 3,
+        "max_daily_spend_usd": 100,
+        "max_trades_per_market": 2,
+        "max_daily_trades_per_series": 14,
+        "dynamic_trades_by_volatility": 1,
+        "poll_interval_sec": 2,
+        "tp_cents": 18,
+        "sl_cents": 18,
+        "min_edge_cents": 6,
+        "max_spread_cents": 4,
+        "use_kelly": 1,
+        "kelly_fraction": 0.22,
+        "min_atr_pct": 0.04,
+        "max_atr_pct": 0.36,
+        "max_daily_loss_usd": 15,
+        "max_daily_profit_usd": 400,
+        "reentry_cooldown_sec": 45,
+        "maker_entry": 0,
+        "maker_timeout_sec": 10,
+        "trade_start_hour": 0,
+        "trade_end_hour": 23,
+        "auto_running": 1,
+        "stopped_by_user": 0,
+        "auto_schedule_start": 1,
+        "settlements_since_ts": "2026-12-03T20:37:56.562Z",
+        "prob_model": "ensemble",
+        "ai_min_confidence": 68,
+        "ntfy_topic": "luis_alert",
+        "auto_select_profile": 0,
+        "__truncated_keys": 44
+      }
+    }
+  },
+  {
+    "id": 21064,
+    "ts": "2026-12-05T01:50:50.642Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK runAutoSelectProfile",
+    "target": "KXBTC15M-26DEC042100-00",
+    "summary": "Clic en \"Aplicar Perfil Recomendado\"",
+    "input": {
+      "view": "strategies",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042100-00",
+      "displayed_balance": "$170.70",
+      "displayed_today_spend": "$7.09 / $100",
+      "yes_bid": 64,
+      "yes_ask": 65,
+      "no_bid": 35,
+      "no_ask": 36,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "smart_15m_automaton",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21065,
+    "ts": "2026-12-05T01:50:51.697Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK runStrategyAdvisor",
+    "target": "KXBTC15M-26DEC042100-00",
+    "summary": "Clic en \"Recomendar Estrategia IA\"",
+    "input": {
+      "view": "strategies",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042100-00",
+      "displayed_balance": "$170.70",
+      "displayed_today_spend": "$7.09 / $100",
+      "yes_bid": 63,
+      "yes_ask": 64,
+      "no_bid": 36,
+      "no_ask": 37,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "ai_quant_hybrid",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21066,
+    "ts": "2026-12-05T01:50:52.089Z",
+    "src": "gemini_ai",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 1286,
+    "action": "GEMINI generateContent",
+    "target": "gemini-3.1-flash-lite",
+    "summary": "Gemini OK (gemini-3.1-flash-lite · 1286ms · 1713 tok)",
+    "input": {
+      "attempted_models": [
+        "gemini-3.1-flash-lite",
+        "gemini-2.5-flash"
+      ]
+    },
+    "result": {
+      "model_used": "gemini-3.1-flash-lite",
+      "latency_ms": 1286,
+      "tokens_used": 1713
+    }
+  },
+  {
+    "id": 21067,
+    "ts": "2026-12-05T01:50:52.090Z",
+    "src": "api_http",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 1288,
+    "action": "POST /api/ai/optimize-profile",
+    "target": "",
+    "summary": "POST /api/ai/optimize-profile → OK (200 · 1288ms)",
+    "input": {},
+    "result": {
+      "ok": true,
+      "market_source": "kalshi_live",
+      "recommendation": {
+        "ok": true,
+        "model": "gemini-3.1-flash-lite",
+        "recommended_preset": "automata_15m",
+        "preset_label": "Autómata Pro 15m (Quant v3)",
+        "confidence": 92,
+        "market_regime_note": "Tendencia bajista confirmada en 60m, alta volatilidad (ATR 0.558%)",
+        "reasoning": "automata_15m es el único perfil con rentabilidad consistente y alta muestra (133 trades) bajo condiciones de semana, superando significativamente al resto en PnL neto y factor de beneficio (PF 1.75) en este régimen específico.",
+        "suggested_tweaks": {
+          "min_edge_cents": 6,
+          "tp_cents": 0,
+          "sl_cents": 18,
+          "maker_entry": 0
+        },
+        "generated_at": "2026-12-05T01:50:52.089Z",
+        "numbers_used": [
+          "automata_15m: trades=133, WR=57.1%, PF=1.75, PnL=+$79.81"
+        ],
+        "backtest_window": {
+          "hours": 168,
+          "usd_per_trade": -1,
+          "window_start": "2026-11-27T16:41:00.000Z",
+          "window_end": "2026-12-04T18:40:00.000Z"
+        },
+        "regime": "weekday"
+      },
+      "confidence_label": "92 (puntaje sin calibrar — NO es una probabilidad; n=0/20)",
+      "confidence_calibrated": false,
+      "gemini_hit_rate": {
+        "evaluated": 0,
+        "hits": 0,
+        "rate": null,
+        "measured": false
+      },
+      "gemini_changed_recommendation": false,
+      "gemini_previous_preset": null,
+      "context": {
+        "ticker": "KXBTC15M-26DEC042100-00",
+        "series_ticker": "KXBTC15M",
+        "asset": "BTC",
+        "spot_price": 43696.8475,
+        "target_price": 43547.6,
+        "minutes_left": 9.15,
+        "yes_ask": 64,
+        "no_ask": 37,
+        "yes_bid": 63,
+        "no_bid": 36,
+        "spread_cents": 1,
+        "regime": "TENDENCIA BAJISTA",
+        "macro_60m_label": "BAJISTA",
+        "macro_60m_score": 100,
+        "rsi": 43,
+        "atr_pct": 0.558,
+        "prob_models": {
+          "active_model": "ensemble",
+          "fair_prob_yes": 0.6543,
+          "gbm_classic": 0.6451,
+          "parkinson_drift": 0.6665,
+          "student_t_jumps": 0.6474,
+          "mean_reversion_ou": 0.679,
+          "ensemble": 0.6543,
+          "sigma_1m_close": 0.003039,
+          "sigma_1m_parkinson": 0.003674,
+          "implied_mid_yes": 0.635,
+          "model_confidence": 64,
+          "regime_hint": "TREND_MOMENTUM"
+        }
+      }
+    }
+  },
+  {
+    "id": 21068,
+    "ts": "2026-12-05T01:50:55.100Z",
+    "src": "api_http",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 1,
+    "action": "POST /api/presets/apply",
+    "target": "ai_hibrido",
+    "summary": "POST /api/presets/apply → OK (200 · 1ms)",
+    "input": {
+      "body": {
+        "preset_key": "ai_hibrido"
+      }
+    },
+    "result": {
+      "ok": true,
+      "preset_key": "ai_hibrido",
+      "active_preset_key": "ai_hibrido",
+      "label": "IA + Quant Tendencia",
+      "config": {
+        "mode": "live",
+        "api_key_id": "",
+        "private_key_pem": "[REDACTED]",
+        "demo_api_key_id": "",
+        "demo_private_key_pem": "[REDACTED]",
+        "live_api_key_id": "",
+        "live_private_key_pem": "[REDACTED]",
+        "series_ticker": "KXBTC15M",
+        "strategy_mode": "ai_quant_hybrid",
+        "side": "yes",
+        "rsi_overbought": 74,
+        "rsi_oversold": 26,
+        "min_price_cents": 38,
+        "max_price_cents": 70,
+        "min_minutes_left": 2.5,
+        "max_minutes_left": 13.8,
+        "contracts_per_trade": 3,
+        "max_daily_spend_usd": 100,
+        "max_trades_per_market": 2,
+        "max_daily_trades_per_series": 14,
+        "dynamic_trades_by_volatility": 1,
+        "poll_interval_sec": 2,
+        "tp_cents": 18,
+        "sl_cents": 18,
+        "min_edge_cents": 6,
+        "max_spread_cents": 4,
+        "use_kelly": 1,
+        "kelly_fraction": 0.22,
+        "min_atr_pct": 0.04,
+        "max_atr_pct": 0.36,
+        "max_daily_loss_usd": 15,
+        "max_daily_profit_usd": 400,
+        "reentry_cooldown_sec": 45,
+        "maker_entry": 0,
+        "maker_timeout_sec": 10,
+        "trade_start_hour": 0,
+        "trade_end_hour": 23,
+        "auto_running": 1,
+        "stopped_by_user": 0,
+        "auto_schedule_start": 1,
+        "settlements_since_ts": "2026-12-03T20:37:56.562Z",
+        "prob_model": "ensemble",
+        "ai_min_confidence": 68,
+        "ntfy_topic": "luis_alert",
+        "auto_select_profile": 0,
+        "__truncated_keys": 44
+      }
+    }
+  },
+  {
+    "id": 21069,
+    "ts": "2026-12-05T01:50:56.011Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK",
+    "target": "KXBTC15M-26DEC042100-00",
+    "summary": "Clic en \"Aplicar Ahora\"",
+    "input": {
+      "view": "strategies",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042100-00",
+      "displayed_balance": "$170.70",
+      "displayed_today_spend": "$7.09 / $100",
+      "yes_bid": 58,
+      "yes_ask": 59,
+      "no_bid": 41,
+      "no_ask": 42,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "ai_quant_hybrid",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21070,
+    "ts": "2026-12-05T01:50:58.564Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK switchView",
+    "target": "KXBTC15M-26DEC042100-00",
+    "summary": "Clic en \"Centro de Mando 0\"",
+    "input": {
+      "view": "strategies",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042100-00",
+      "displayed_balance": "$170.70",
+      "displayed_today_spend": "$7.09 / $100",
+      "yes_bid": 58,
+      "yes_ask": 59,
+      "no_bid": 41,
+      "no_ask": 42,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "ai_quant_hybrid",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21071,
+    "ts": "2026-12-05T02:03:27.811Z",
+    "src": "api_http",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 2,
+    "action": "POST /api/analytics/what-if",
+    "target": "",
+    "summary": "POST /api/analytics/what-if → OK (200 · 2ms)",
+    "input": {
+      "body": {
+        "origin_filter": "all",
+        "series_filter": "ALL",
+        "sim_sl_cap_cents": 0,
+        "sim_maker_fees": false,
+        "exclude_losing_series": false,
+        "exclude_losing_hours": false
+      }
+    },
+    "result": {
+      "ok": true,
+      "mode": "live",
+      "options": {
+        "origin_filter": "all",
+        "series_filter": "ALL",
+        "exclude_losing_series": false,
+        "exclude_losing_hours": false,
+        "sim_sl_cap_cents": 0,
+        "sim_maker_fees": false
+      },
+      "actual": {
+        "trades": 48,
+        "wins": 13,
+        "losses": 17,
+        "win_rate": 43.3,
+        "profit_factor": 0.43,
+        "total_pnl_usd": -13.46,
+        "expectancy_usd": -0.28,
+        "max_drawdown_usd": 14.32
+      },
+      "simulated": {
+        "trades": 48,
+        "wins": 13,
+        "losses": 17,
+        "win_rate": 43.3,
+        "profit_factor": 0.43,
+        "total_pnl_usd": -13.46,
+        "expectancy_usd": -0.28,
+        "max_drawdown_usd": 14.32
+      },
+      "delta_pnl_usd": 0,
+      "delta_win_rate": 0,
+      "delta_drawdown_usd": 0,
+      "fee_savings_usd": 0,
+      "sl_savings_usd": 0,
+      "filtered_out_trades": 0,
+      "excluded_series": [],
+      "excluded_hours": [],
+      "available_series": [
+        "KXBNB15M",
+        "KXBTC15M",
+        "KXDOGE15M",
+        "KXETH15M",
+        "KXGOLD15M",
+        "KXINX15M"
+      ],
+      "summary_es": "Sin impacto material en el PnL neto con los filtros seleccionados (48 trades evaluados)."
+    }
+  },
+  {
+    "id": 21072,
+    "ts": "2026-12-05T02:03:28.588Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK switchView",
+    "target": "KXBTC15M-26DEC042115-15",
+    "summary": "Clic en \"Trades & History\"",
+    "input": {
+      "view": "command",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042115-15",
+      "displayed_balance": "$170.70",
+      "displayed_today_spend": "$7.09 / $100",
+      "yes_bid": 30,
+      "yes_ask": 31,
+      "no_bid": 69,
+      "no_ask": 70,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "ai_quant_hybrid",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21073,
+    "ts": "2026-12-05T02:03:35.295Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK switchView",
+    "target": "KXBTC15M-26DEC042115-15",
+    "summary": "Clic en \"Command Center 0\"",
+    "input": {
+      "view": "analytics",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042115-15",
+      "displayed_balance": "$170.70",
+      "displayed_today_spend": "$7.09 / $100",
+      "yes_bid": 32,
+      "yes_ask": 33,
+      "no_bid": 67,
+      "no_ask": 68,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "ai_quant_hybrid",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21074,
+    "ts": "2026-12-05T02:04:00.556Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK switchView",
+    "target": "KXBTC15M-26DEC042115-15",
+    "summary": "Clic en \"Settings & API\"",
+    "input": {
+      "view": "command",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042115-15",
+      "displayed_balance": "$170.70",
+      "displayed_today_spend": "$7.09 / $100",
+      "yes_bid": 48,
+      "yes_ask": 49,
+      "no_bid": 51,
+      "no_ask": 52,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "ai_quant_hybrid",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21075,
+    "ts": "2026-12-05T02:04:10.636Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK switchView",
+    "target": "KXBTC15M-26DEC042115-15",
+    "summary": "Clic en \"Profiles & AI 6\"",
+    "input": {
+      "view": "config",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042115-15",
+      "displayed_balance": "$170.70",
+      "displayed_today_spend": "$7.09 / $100",
+      "yes_bid": 49,
+      "yes_ask": 50,
+      "no_bid": 50,
+      "no_ask": 51,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "ai_quant_hybrid",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21076,
+    "ts": "2026-12-05T02:04:23.073Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK switchView",
+    "target": "KXBTC15M-26DEC042115-15",
+    "summary": "Clic en \"Execution Logs\"",
+    "input": {
+      "view": "strategies",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042115-15",
+      "displayed_balance": "$170.70",
+      "displayed_today_spend": "$7.09 / $100",
+      "yes_bid": 51,
+      "yes_ask": 52,
+      "no_bid": 48,
+      "no_ask": 49,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "ai_quant_hybrid",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21077,
+    "ts": "2026-12-05T02:04:32.176Z",
+    "src": "api_http",
+    "lvl": "ERROR",
+    "ok": false,
+    "http": 200,
+    "ms": 36,
+    "action": "GET /api/admin/ml/dataset/quality",
+    "target": "",
+    "summary": "GET /api/admin/ml/dataset/quality → FALLÓ (200 · 36ms): ",
+    "input": {},
+    "result": {
+      "ok": false,
+      "pass": false,
+      "quality": {
+        "generated_at": "2026-12-05T02:04:32.140Z",
+        "timezone": "America/Chicago",
+        "total_snapshots": 5000,
+        "phase_counts": {
+          "mid": 986,
+          "late": 2983,
+          "early": 1031
+        },
+        "series_counts": {
+          "KXBTC15M": 1686,
+          "KXETH15M": 1249,
+          "KXSOL15M": 519,
+          "KXXRP15M": 480,
+          "KXGOLD15M": 233,
+          "KXEURUSD15M": 306,
+          "KXBNB15M": 88,
+          "KXNEAR15M": 102,
+          "KXZEC15M": 133,
+          "KXBRENT15M": 21,
+          "KXAUDUSD15M": 36,
+          "KXUSDMXN15M": 5,
+          "KXDOGE15M": 7,
+          "KXINX15M": 94,
+          "KXHYPE15M": 4,
+          "KXSILVER15M": 4,
+          "KXWTI15M": 4,
+          "KXNATGAS15M": 4,
+          "KXCOPPER15M": 4,
+          "KXUSDJPY15M": 4,
+          "KXGBPUSD15M": 4,
+          "KXUSDCAD15M": 4,
+          "KX10YRRATE15M": 3,
+          "KX30YRRATE15M": 3,
+          "KX5YRRATE15M": 3
+        },
+        "day_counts": {
+          "2026-12-01": 1438,
+          "2026-12-02": 2212,
+          "2026-12-03": 963,
+          "2026-12-04": 387
+        },
+        "day_phase_counts": {
+          "2026-12-01": {
+            "mid": 180,
+            "late": 1054,
+            "early": 204
+          },
+          "2026-12-02": {
+            "early": 355,
+            "mid": 322,
+            "late": 1535
+          },
+          "2026-12-03": {
+            "early": 314,
+            "mid": 329,
+            "late": 320
+          },
+          "2026-12-04": {
+            "early": 158,
+            "mid": 155,
+            "late": 74
+          }
+        },
+        "book_state_counts": {
+          "two_sided": 2847,
+          "locked": 576,
+          "one_sided": 1574,
+          "empty": 1,
+          "invalid": 2
+        },
+        "imputed_snapshots": 1064,
+        "imputed_snapshot_pct": 21.28,
+        "invalid_prices_by_hour": {
+          "2026-12-01T17:00": {
+            "total": 19,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-01T18:00": {
+            "total": 191,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-01T19:00": {
+            "total": 233,
+            "invalid": 56,
+            "invalid_pct": 24.03
+          },
+          "2026-12-01T20:00": {
+            "total": 267,
+            "invalid": 80,
+            "invalid_pct": 29.96
+          },
+          "2026-12-01T21:00": {
+            "total": 271,
+            "invalid": 86,
+            "invalid_pct": 31.73
+          },
+          "2026-12-01T22:00": {
+            "total": 239,
+            "invalid": 90,
+            "invalid_pct": 37.66
+          },
+          "2026-12-01T23:00": {
+            "total": 218,
+            "invalid": 40,
+            "invalid_pct": 18.35
+          },
+          "2026-12-02T00:00": {
+            "total": 221,
+            "invalid": 19,
+            "invalid_pct": 8.6
+          },
+          "2026-12-02T01:00": {
+            "total": 178,
+            "invalid": 50,
+            "invalid_pct": 28.09
+          },
+          "2026-12-02T02:00": {
+            "total": 85,
+            "invalid": 1,
+            "invalid_pct": 1.18
+          },
+          "2026-12-02T03:00": {
+            "total": 83,
+            "invalid": 8,
+            "invalid_pct": 9.64
+          },
+          "2026-12-02T04:00": {
+            "total": 102,
+            "invalid": 2,
+            "invalid_pct": 1.96
+          },
+          "2026-12-02T05:00": {
+            "total": 70,
+            "invalid": 4,
+            "invalid_pct": 5.71
+          },
+          "2026-12-02T06:00": {
+            "total": 72,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-02T07:00": {
+            "total": 108,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-02T08:00": {
+            "total": 68,
+            "invalid": 14,
+            "invalid_pct": 20.59
+          },
+          "2026-12-02T09:00": {
+            "total": 56,
+            "invalid": 2,
+            "invalid_pct": 3.57
+          },
+          "2026-12-02T10:00": {
+            "total": 60,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-02T11:00": {
+            "total": 61,
+            "invalid": 2,
+            "invalid_pct": 3.28
+          },
+          "2026-12-02T12:00": {
+            "total": 53,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-02T13:00": {
+            "total": 148,
+            "invalid": 1,
+            "invalid_pct": 0.68
+          },
+          "2026-12-02T14:00": {
+            "total": 153,
+            "invalid": 1,
+            "invalid_pct": 0.65
+          },
+          "2026-12-02T15:00": {
+            "total": 118,
+            "invalid": 24,
+            "invalid_pct": 20.34
+          },
+          "2026-12-02T16:00": {
+            "total": 111,
+            "invalid": 12,
+            "invalid_pct": 10.81
+          },
+          "2026-12-02T17:00": {
+            "total": 141,
+            "invalid": 19,
+            "invalid_pct": 13.48
+          },
+          "2026-12-02T18:00": {
+            "total": 85,
+            "invalid": 2,
+            "invalid_pct": 2.35
+          },
+          "2026-12-02T19:00": {
+            "total": 58,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-02T20:00": {
+            "total": 51,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-02T21:00": {
+            "total": 47,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-02T22:00": {
+            "total": 45,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-02T23:00": {
+            "total": 38,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T00:00": {
+            "total": 35,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T01:00": {
+            "total": 45,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T04:00": {
+            "total": 39,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T05:00": {
+            "total": 47,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T06:00": {
+            "total": 46,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T07:00": {
+            "total": 41,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T08:00": {
+            "total": 49,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T09:00": {
+            "total": 49,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T10:00": {
+            "total": 88,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T11:00": {
+            "total": 69,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T12:00": {
+            "total": 71,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T13:00": {
+            "total": 56,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T14:00": {
+            "total": 96,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "2026-12-03T15:00": {
+            "total": 24,
+            "invalid": 0,
+            "invalid_pct": 0
+          },
+          "__truncated_keys": 29
+        },
+        "invalid_by_phase": {
+          "mid": {
+            "total": 986,
+            "invalid": 30,
+            "invalid_pct": 3.04
+          },
+          "late": {
+            "total": 2983,
+            "invalid": 413,
+            "invalid_pct": 13.85
+          },
+          "early": {
+            "total": 1031,
+            "invalid": 70,
+            "invalid_pct": 6.79
+          }
+        },
+        "invalid_by_source": {
+          "orderbook": {
+            "total": 4710,
+            "invalid": 495,
+            "invalid_pct": 10.51
+          },
+          "mixed": {
+            "total": 163,
+            "invalid": 2,
+            "invalid_pct": 1.23
+          },
+          "analysis": {
+            "total": 126,
+            "invalid": 15,
+            "invalid_pct": 11.9
+          },
+          "http_error": {
+            "total": 1,
+            "invalid": 1,
+            "invalid_pct": 100
+          }
+        },
+        "invalid_by_series": {
+          "KXBTC15M": {
+            "total": 1686,
+            "invalid": 49,
+            "invalid_pct": 2.91,
+            "empty": 0,
+            "one_sided": 414
+          },
+          "KXETH15M": {
+            "total": 1249,
+            "invalid": 45,
+            "invalid_pct": 3.6,
+            "empty": 0,
+            "one_sided": 365
+          },
+          "KXSOL15M": {
+            "total": 519,
+            "invalid": 50,
+            "invalid_pct": 9.63,
+            "empty": 0,
+            "one_sided": 210
+          },
+          "KXXRP15M": {
+            "total": 480,
+            "invalid": 80,
+            "invalid_pct": 16.67,
+            "empty": 0,
+            "one_sided": 190
+          },
+          "KXGOLD15M": {
+            "total": 233,
+            "invalid": 14,
+            "invalid_pct": 6.01,
+            "empty": 0,
+            "one_sided": 16
+          },
+          "KXEURUSD15M": {
+            "total": 306,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 22
+          },
+          "KXBNB15M": {
+            "total": 88,
+            "invalid": 60,
+            "invalid_pct": 68.18,
+            "empty": 0,
+            "one_sided": 79
+          },
+          "KXNEAR15M": {
+            "total": 102,
+            "invalid": 87,
+            "invalid_pct": 85.29,
+            "empty": 0,
+            "one_sided": 97
+          },
+          "KXZEC15M": {
+            "total": 133,
+            "invalid": 94,
+            "invalid_pct": 70.68,
+            "empty": 0,
+            "one_sided": 124
+          },
+          "KXBRENT15M": {
+            "total": 21,
+            "invalid": 17,
+            "invalid_pct": 80.95,
+            "empty": 0,
+            "one_sided": 17
+          },
+          "KXAUDUSD15M": {
+            "total": 36,
+            "invalid": 16,
+            "invalid_pct": 44.44,
+            "empty": 0,
+            "one_sided": 32
+          },
+          "KXUSDMXN15M": {
+            "total": 5,
+            "invalid": 1,
+            "invalid_pct": 20,
+            "empty": 1,
+            "one_sided": 0
+          },
+          "KXDOGE15M": {
+            "total": 7,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 1
+          },
+          "KXINX15M": {
+            "total": 94,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 7
+          },
+          "KXHYPE15M": {
+            "total": 4,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KXSILVER15M": {
+            "total": 4,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KXWTI15M": {
+            "total": 4,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KXNATGAS15M": {
+            "total": 4,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KXCOPPER15M": {
+            "total": 4,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KXUSDJPY15M": {
+            "total": 4,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KXGBPUSD15M": {
+            "total": 4,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KXUSDCAD15M": {
+            "total": 4,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KX10YRRATE15M": {
+            "total": 3,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KX30YRRATE15M": {
+            "total": 3,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          },
+          "KX5YRRATE15M": {
+            "total": 3,
+            "invalid": 0,
+            "invalid_pct": 0,
+            "empty": 0,
+            "one_sided": 0
+          }
+        },
+        "recent_hour_key": "2026-12-04T20:00",
+        "recent_hour_invalid_reasons": {},
+        "recent_hour_invalid_by_phase": {
+          "early": {
+            "total": 2,
+            "invalid": 0,
+            "invalid_pct": 0
+          }
+        },
+        "recent_hour_invalid_by_source": {
+          "orderbook": {
+            "total": 2,
+            "invalid": 0,
+            "invalid_pct": 0
+          }
+        },
+        "late_snapshots": 2983,
+        "observed_rounds": 1084,
+        "closed_rounds": 1082,
+        "closed_rounds_without_late": 484,
+        "late_round_coverage_pct": 55.27,
+        "late_sampling_gaps_seconds": {
+          "count": 2385,
+          "median": 6.2,
+          "p90": 7.29,
+          "max": 82.49,
+          "over_10s": 105
+        },
+        "minutes_left_histogram": {
+          "late_<=1.5m": 2983,
+          "1.5-3.5m": 11,
+          "3.5-8m": 975,
+          "8-13.5m": 135,
+          ">13.5m": 896,
+          "unknown": 0
+        },
+        "yes_mid_prob_distribution": {
+          "count": 4487,
+          "min": 0.01,
+          "p10": 0.02,
+          "q1": 0.145,
+          "median": 0.485,
+          "q3": 0.805,
+          "p90": 0.97,
+          "max": 0.99,
+          "below_0_05": 706,
+          "bins": {
+            "under_0_05": 706,
+            "0_05_to_0_20": 564,
+            "0_20_to_0_50": 1031,
+            "0_50_to_0_80": 1044,
+            "0_80_to_0_95": 478,
+            "0_95_and_over": 664
+          }
+        },
+        "spread_distribution": {
+          "count": 4487,
+          "min_cents": 0,
+          "p10_cents": 0,
+          "q1_cents": 0,
+          "median_cents": 1,
+          "q3_cents": 1,
+          "p90_cents": 3,
+          "max_cents": 98,
+          "zero": 1638,
+          "bins": {
+            "zero": 1638,
+            "1_to_2c": 2304,
+            "3_to_5c": 281,
+            "6_to_10c": 95,
+            "over_10c": 169
+          }
+        },
+        "invalid_prices": 513,
+        "invalid_price_pct": 10.26,
+        "invalid_reasons": {
+          "yes_quote_missing": 511,
+          "yes_bid_missing": 293,
+          "no_quote_missing": 513,
+          "no_ask_missing": 293,
+          "yes_ask_missing": 219,
+          "no_bid_missing": 221
+        },
+        "pending_outcomes": 2,
+        "pending_outcome_pct": 0.04,
+        "pending_age_minutes": {
+          "median": 0,
+          "p90": 0,
+          "over_15m": 0,
+          "over_60m": 0,
+          "over_15m_pct": 0,
+          "over_60m_pct": 0
+        },
+        "pending_age_buckets": {
+          "under_15m": {
+            "count": 2,
+            "pct_of_pending": 100
+          },
+          "15m_to_1h": {
+            "count": 0,
+            "pct_of_pending": 0
+          },
+          "1h_to_6h": {
+            "count": 0,
+            "pct_of_pending": 0
+          },
+          "over_6h": {
+            "count": 0,
+            "pct_of_pending": 0
+          }
+        },
+        "resolution_latency_minutes": {
+          "count": 4998,
+          "median": 0.78,
+          "p90": 0.84
+        },
+        "weekend_counts": {
+          "weekend": 0,
+          "weekday": 5000
+        },
+        "weekend_mismatches": 0,
+        "missing_round_start": 0,
+        "checks": {
+          "has_late_snapshots": true,
+          "closed_rounds_have_late": false,
+          "invalid_price_rate_ok": false,
+          "hourly_invalid_price_rate_ok": false,
+          "recent_hour_invalid_price_rate_ok": true,
+          "recent_24h_invalid_price_rate_ok": true,
+          "recent_24h_closed_rounds_have_late": false,
+          "recent_24h_pass": false,
+          "weekend_timezone_consistent": true,
+          "pass": false
+        }
+      }
+    },
+    "context": {
+      "mode": "live",
+      "credentials": {
+        "active_mode": "live",
+        "active_configured": true,
+        "demo_configured": true,
+        "live_configured": true,
+        "demo_api_key_id": "[REDACTED]",
+        "live_api_key_id": "[REDACTED]",
+        "demo_key_masked": "9de513••••d8c8",
+        "live_key_masked": "a1097a••••75fa"
+      },
+      "running": true,
+      "close_only": false,
+      "schedule_paused": false,
+      "pause_reason": "",
+      "ws_connected": true,
+      "series_ticker": "KXBTC15M",
+      "multi_series_scan": 1,
+      "enabled_series_count": 2,
+      "max_total_open_positions": 2,
+      "strategy_mode": "ai_quant_hybrid",
+      "prob_model": "ensemble",
+      "sizing": {
+        "sizing_mode": "pct_balance",
+        "order_size_pct": 2.5,
+        "order_size_usd": 12,
+        "max_order_usd": 20,
+        "contracts_per_trade": 3,
+        "max_daily_spend_usd": 100,
+        "liquidity_guard_mode": "cap_to_book"
+      },
+      "balance_cached_usd": 170.7,
+      "kalshi_balance_details": {
+        "balance_usd": 170.7,
+        "balance_cents": 17070,
+        "portfolio_value_usd": 0,
+        "balance_breakdown": [
+          {
+            "balance": "95.8700",
+            "exchange_index": 0
+          },
+          {
+            "balance": "0.0000",
+            "exchange_index": 1
+          },
+          {
+            "balance": "74.8328",
+            "exchange_index": 2
+          },
+          {
+            "balance": "0.0000",
+            "exchange_index": 3
+          }
+        ],
+        "shards": [
+          {
+            "exchange_index": 0,
+            "balance_usd": 95.87
+          },
+          {
+            "exchange_index": 1,
+            "balance_usd": 0
+          },
+          {
+            "exchange_index": 2,
+            "balance_usd": 74.8328
+          },
+          {
+            "exchange_index": 3,
+            "balance_usd": 0
+          }
+        ],
+        "updated_ts": 1796436267,
+        "fetched_at": "2026-12-05T02:04:27.295Z"
+      },
+      "today_spend_usd": 7.09,
+      "sl_paused_series": [],
+      "open_positions": [],
+      "last_market_data": {
+        "ticker": "KXBTC15M-26DEC042115-15",
+        "yes_bid": 58,
+        "yes_ask": 59,
+        "no_bid": 41,
+        "no_ask": 42,
+        "minutes_left": 10.47
+      }
+    }
+  },
+  {
+    "id": 21078,
+    "ts": "2026-12-05T02:05:07.258Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 13,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXBTC15M-26DEC042115-15",
+    "summary": "Kalshi POST OK (201 · 13ms)",
+    "input": {
+      "ticker": "KXBTC15M-26DEC042115-15",
+      "side": "ask",
+      "count": "12.00",
+      "price": "0.6600",
+      "time_in_force": "good_till_canceled",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "e8e21c97-a0c6-421e-b323-9df3132610fe",
+      "post_only": true
+    },
+    "result": "{\"client_order_id\":\"e8e21c97-a0c6-421e-b323-9df3132610fe\",\"fill_count\":\"0.00\",\"order_id\":\"01a243f2-ac38-7075-8398-1c5345db51e8\",\"remaining_count\":\"12.00\",\"ts_ms\":1796436307254}"
+  },
+  {
+    "id": 21079,
+    "ts": "2026-12-05T02:05:09.311Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 13,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXBTC15M-26DEC042115-15",
+    "summary": "Kalshi POST OK (201 · 13ms)",
+    "input": {
+      "ticker": "KXBTC15M-26DEC042115-15",
+      "side": "bid",
+      "count": "12.00",
+      "price": "0.4800",
+      "time_in_force": "good_till_canceled",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "f1a7725f-79df-4ba5-af2c-2eb55eacd77d"
+    },
+    "result": "{\"client_order_id\":\"f1a7725f-79df-4ba5-af2c-2eb55eacd77d\",\"fill_count\":\"0.00\",\"order_id\":\"01a243f2-b408-7529-bd9e-0e80327c34d3\",\"remaining_count\":\"12.00\",\"ts_ms\":1796436309308}"
+  },
+  {
+    "id": 21080,
+    "ts": "2026-12-05T02:05:31.875Z",
+    "src": "api_http",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 3,
+    "action": "POST /api/analytics/what-if",
+    "target": "",
+    "summary": "POST /api/analytics/what-if → OK (200 · 3ms)",
+    "input": {
+      "body": {
+        "origin_filter": "all",
+        "series_filter": "ALL",
+        "sim_sl_cap_cents": 0,
+        "sim_maker_fees": false,
+        "exclude_losing_series": false,
+        "exclude_losing_hours": false
+      }
+    },
+    "result": {
+      "ok": true,
+      "mode": "live",
+      "options": {
+        "origin_filter": "all",
+        "series_filter": "ALL",
+        "exclude_losing_series": false,
+        "exclude_losing_hours": false,
+        "sim_sl_cap_cents": 0,
+        "sim_maker_fees": false
+      },
+      "actual": {
+        "trades": 48,
+        "wins": 13,
+        "losses": 17,
+        "win_rate": 43.3,
+        "profit_factor": 0.43,
+        "total_pnl_usd": -13.46,
+        "expectancy_usd": -0.28,
+        "max_drawdown_usd": 14.32
+      },
+      "simulated": {
+        "trades": 48,
+        "wins": 13,
+        "losses": 17,
+        "win_rate": 43.3,
+        "profit_factor": 0.43,
+        "total_pnl_usd": -13.46,
+        "expectancy_usd": -0.28,
+        "max_drawdown_usd": 14.32
+      },
+      "delta_pnl_usd": 0,
+      "delta_win_rate": 0,
+      "delta_drawdown_usd": 0,
+      "fee_savings_usd": 0,
+      "sl_savings_usd": 0,
+      "filtered_out_trades": 0,
+      "excluded_series": [],
+      "excluded_hours": [],
+      "available_series": [
+        "KXBNB15M",
+        "KXBTC15M",
+        "KXDOGE15M",
+        "KXETH15M",
+        "KXGOLD15M",
+        "KXINX15M"
+      ],
+      "summary_es": "Sin impacto material en el PnL neto con los filtros seleccionados (48 trades evaluados)."
+    }
+  },
+  {
+    "id": 21081,
+    "ts": "2026-12-05T02:05:32.661Z",
+    "src": "web_ui",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_CLICK switchView",
+    "target": "KXBTC15M-26DEC042115-15",
+    "summary": "Clic en \"Trades & History\"",
+    "input": {
+      "view": "command",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042115-15",
+      "displayed_balance": "$166.62",
+      "displayed_today_spend": "$7.09 / $100",
+      "yes_bid": 62,
+      "yes_ask": 63,
+      "no_bid": 37,
+      "no_ask": 38,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "ai_quant_hybrid",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21082,
+    "ts": "2026-12-05T02:05:49.472Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 200,
+    "ms": 13,
+    "action": "KALSHI DELETE /trade-api/v2/portfolio/events/orders/01a243f2-b408-7529-bd9e-0e80327c34d3",
+    "target": "/trade-api/v2/portfolio/events/orders/01a243f2-b408-7529-bd9e-0e80327c34d3?market_ticker=KXBTC15M-26DEC042115-15&exchange_index=-1",
+    "summary": "Kalshi DELETE OK (200 · 13ms)",
+    "input": {
+      "query": "market_ticker=KXBTC15M-26DEC042115-15&exchange_index=-1",
+      "retry_count": 0
+    },
+    "result": "{\"order_id\":\"01a243f2-b408-7529-bd9e-0e80327c34d3\",\"reduced_by\":\"12.00\",\"ts_ms\":1796436349469}"
+  },
+  {
+    "id": 21083,
+    "ts": "2026-12-05T02:05:49.488Z",
+    "src": "kalshi_api",
+    "lvl": "ACTION",
+    "ok": true,
+    "http": 201,
+    "ms": 16,
+    "action": "KALSHI POST /trade-api/v2/portfolio/events/orders",
+    "target": "KXBTC15M-26DEC042115-15",
+    "summary": "Kalshi POST OK (201 · 16ms)",
+    "input": {
+      "ticker": "KXBTC15M-26DEC042115-15",
+      "side": "bid",
+      "count": "12.00",
+      "price": "0.7400",
+      "time_in_force": "immediate_or_cancel",
+      "self_trade_prevention_type": "taker_at_cross",
+      "client_order_id": "6135b10f-4ae0-4a0e-8099-2e98b8138ebc",
+      "reduce_only": true
+    },
+    "result": "{\"average_fee_paid\":\"0.0134\",\"average_fill_price\":\"0.7400\",\"client_order_id\":\"6135b10f-4ae0-4a0e-8099-2e98b8138ebc\",\"fill_count\":\"12.00\",\"order_id\":\"01a243f3-5048-7bfb-82c8-e64e658b6184\",\"remaining_count\":\"0.00\",\"ts_ms\":1796436349484}"
+  },
+  {
+    "id": 21084,
+    "ts": "2026-12-05T02:05:49.494Z",
+    "src": "bot_engine",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "BOT_WARN",
+    "target": "KXBTC15M-26DEC042115-15",
+    "summary": "STOP LOSS -8¢ en KXBTC15M-26DEC042115-15 (12x NO vendido @ 26¢ | PnL neto -1.18 USD)"
+  },
+  {
+    "id": 21085,
+    "ts": "2026-12-05T02:05:51.263Z",
+    "src": "web_ui",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_TOAST_WARN",
+    "target": "KXBTC15M-26DEC042115-15",
+    "summary": "Sell/Close NO (SL) · KXBTC15M-26DEC042115-15 — 12× @ 26¢ · PnL $-1.18 · STOP LOSS -8¢ | Entrada 34¢ -> Salida 26¢ | Cobro $3.12 | Fees ~$0.22 | PnL neto -1.18 USD",
+    "error_raw": "Sell/Close NO (SL) · KXBTC15M-26DEC042115-15 — 12× @ 26¢ · PnL $-1.18 · STOP LOSS -8¢ | Entrada 34¢ -> Salida 26¢ | Cobro $3.12 | Fees ~$0.22 | PnL neto -1.18 USD",
+    "input": {
+      "view": "analytics",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042115-15",
+      "displayed_balance": "$166.62",
+      "displayed_today_spend": "$8.27 / $100",
+      "yes_bid": 73,
+      "yes_ask": 74,
+      "no_bid": 26,
+      "no_ask": 27,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "ai_quant_hybrid",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  },
+  {
+    "id": 21086,
+    "ts": "2026-12-05T02:05:51.442Z",
+    "src": "web_ui",
+    "lvl": "WARN",
+    "ok": true,
+    "http": null,
+    "ms": null,
+    "action": "UI_TOAST_WARN",
+    "target": "KXBTC15M-26DEC042115-15",
+    "summary": "Venta/Cierre NO (SL) · KXBTC15M-26DEC042115-15 — 12× @ 26¢ · PnL $-1.18 · STOP LOSS -8¢ | Entrada 34¢ -> Salida 26¢ | Cobro $3.12 | Fees ~$0.22 | PnL neto -1.18 USD",
+    "error_raw": "Venta/Cierre NO (SL) · KXBTC15M-26DEC042115-15 — 12× @ 26¢ · PnL $-1.18 · STOP LOSS -8¢ | Entrada 34¢ -> Salida 26¢ | Cobro $3.12 | Fees ~$0.22 | PnL neto -1.18 USD",
+    "input": {
+      "view": "command",
+      "mode": "live",
+      "series": "KXBTC15M",
+      "ticker": "KXBTC15M-26DEC042115-15",
+      "displayed_balance": "$166.62",
+      "displayed_today_spend": "$8.27 / $100",
+      "yes_bid": 73,
+      "yes_ask": 74,
+      "no_bid": 26,
+      "no_ask": 27,
+      "order_action": "buy",
+      "order_unit": "usd",
+      "order_type": "ioc",
+      "order_size_input": "12",
+      "order_price_input": "",
+      "strategy_mode": "ai_quant_hybrid",
+      "prob_model": "ensemble",
+      "multi_15m": true,
+      "enabled_series_count": 2
+    }
+  }
+]
+```

@@ -2004,7 +2004,7 @@ export class KalshiClient {
   async cancelOrderFast(
     orderId: string,
     opts: { marketTicker?: string; exchangeIndex?: number | null } = {}
-  ): Promise<{ ok: boolean; notFound?: boolean; latency_ms: number; error?: string }> {
+  ): Promise<{ ok: boolean; notFound?: boolean; reducedBy?: number; latency_ms: number; error?: string }> {
     if (!orderId) return { ok: false, latency_ms: 0, error: "missing_order_id" };
     const qsParams = new URLSearchParams();
     if (opts.marketTicker) qsParams.set("market_ticker", opts.marketTicker);
@@ -2027,9 +2027,18 @@ export class KalshiClient {
     const path = `/trade-api/v2/portfolio/events/orders/${encodeURIComponent(orderId)}?${qsParams.toString()}`;
     const t0 = Date.now();
     try {
-      await this.request("DELETE", path, undefined, { quiet404: true });
+      const delBody = await this.request("DELETE", path, undefined, { quiet404: true });
       this.invalidateOrderStateCaches();
-      return { ok: true, notFound: false, latency_ms: Date.now() - t0 };
+      const rawReduced =
+        delBody?.reduced_by_fp ?? delBody?.reduced_by ?? delBody?.order?.reduced_by_fp ?? delBody?.order?.reduced_by;
+      const parsedReduced =
+        rawReduced !== undefined && rawReduced !== null && rawReduced !== "" ? Number(rawReduced) : NaN;
+      return {
+        ok: true,
+        notFound: false,
+        reducedBy: Number.isFinite(parsedReduced) && parsedReduced >= 0 ? roundKalshiFillCount(parsedReduced) : undefined,
+        latency_ms: Date.now() - t0,
+      };
     } catch (e: any) {
       const msg = String(e?.message || e || "");
       const is404 = msg.includes("HTTP 404") || /not_found|not found/i.test(msg);
