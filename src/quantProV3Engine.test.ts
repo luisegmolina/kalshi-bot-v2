@@ -367,7 +367,7 @@ test("Quant Pro v3 #7: Auto-Profile Selector preserves 0.5s poll & selects autom
   assert.equal(patch.pre_endgame_discount_enabled, 1);
   assert.equal(patch.smart_maker_first_enabled, 1);
 
-  // Reproduces live screenshot: BTC TENDENCIA ALCISTA, Macro60m +100%, ATR 0.606%, Spread 0c, Gemini AI ON
+  // Reproduces live screenshot #1: BTC TENDENCIA ALCISTA, Macro60m +100%, ATR 0.606%, Spread 0c, Gemini AI ON
   const selTrend = selectBestProfileForMarket(
     {
       series_ticker: "KXBTC15M",
@@ -390,6 +390,58 @@ test("Quant Pro v3 #7: Auto-Profile Selector preserves 0.5s poll & selects autom
     "automata_15m",
     `Expected Quant Pro v3 automata_15m on trending liquid BTC @ 0.606% ATR, got ${selTrend.recommended_key}`
   );
+  assert.ok((selTrend.score_lead ?? 0) >= 4, `Expected decisive score_lead >= 4, got ${selTrend.score_lead}`);
+  assert.ok(selTrend.confidence >= 80, `Expected confidence >= 80, got ${selTrend.confidence}`);
+  assert.equal(selTrend.market_condition_es, "Tendencia Alcista Fuerte 60m");
+
+  // Reproduces live screenshot #2: BTC TENDENCIA BAJISTA, Macro60m -100%, ATR 0.45% (<=0.65%)
+  const selBear45 = selectBestProfileForMarket(
+    {
+      series_ticker: "KXBTC15M",
+      regime: "TENDENCIA BAJISTA",
+      macro_60m_score: -100,
+      macro_60m_label: "BAJISTA",
+      atr_pct: 0.45,
+      spread_cents: 1,
+      rsi: 44,
+      bb_pos: 38,
+      vol_ratio: 1.2,
+      minutes_left: 7.5,
+      ai_available: true,
+      balance_usd: 150,
+    },
+    { excludeDiscarded: true }
+  );
+  assert.equal(selBear45.recommended_key, "automata_15m");
+  assert.equal(selBear45.market_condition_es, "Tendencia Bajista Fuerte 60m");
+  assert.ok((selBear45.score_lead ?? 0) >= 6, `Expected clear lead >= 6 pts on BTC 0.45% trend, got ${selBear45.score_lead}`);
+
+  // True BTC flash-crash (>0.65% ATR, e.g. 0.82%): MUST switch defensively to conservador
+  const selFlashCrash = selectBestProfileForMarket(
+    {
+      series_ticker: "KXBTC15M",
+      regime: "TENDENCIA BAJISTA",
+      macro_60m_score: -100,
+      macro_60m_label: "BAJISTA",
+      atr_pct: 0.82,
+      spread_cents: 2,
+      rsi: 32,
+      bb_pos: 18,
+      vol_ratio: 2.5,
+      minutes_left: 8.0,
+      ai_available: true,
+      balance_usd: 150,
+    },
+    { excludeDiscarded: true }
+  );
+  assert.equal(selFlashCrash.recommended_key, "conservador");
+  assert.equal(selFlashCrash.market_condition_es, "Volatilidad Extrema (ATR Alto)");
+
+  // Switching back to conservador resets automata_15m-only flags cleanly (no stale flag leak)
+  const defPatch = extractAdaptivePresetPatch("conservador");
+  assert.equal(defPatch.pre_endgame_discount_enabled, 0);
+  assert.equal(defPatch.strike_shield_enabled, 1);
+  assert.equal(defPatch.weekend_auto_schedule, 0);
 
   // Reproduces Friday night crash: is_weekend=true, ATR 0.558%, Macro60m -100% -> must NEVER pick reversion_finde
   const selWeekendCrash = selectBestProfileForMarket(

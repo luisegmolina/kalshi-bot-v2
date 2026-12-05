@@ -216,3 +216,37 @@ test("jerarquía por régimen: el veto de fin de semana sigue aplicando aunque e
   assert.equal(d.allowed, false);
   assert.ok(d.veto && d.veto.by === "rules");
 });
+
+test("emergencia defensiva por flash-crash ATR (>0.65% en BTC) y veto a reversión en finde volátil", () => {
+  const emergencyAtr = decideProfileSwitch(baseInput({
+    elapsedSinceLastSwitchMs: 15 * 60_000,
+    candidateKey: "conservador",
+    currentKey: "automata_15m",
+    ranking: null,
+    rules: { recommended_key: "conservador", confidence: 90, score_lead: 15 },
+    regime: {
+      regime: "TENDENCIA BAJISTA",
+      macro_60m_score: -100,
+      minutes_left: 8,
+      is_weekend: false,
+      spread_cents: 2,
+      atr_pct: 0.82,
+      series_ticker: "KXBTC15M",
+    },
+  }));
+  assert.equal(emergencyAtr.allowed, true);
+  assert.equal(emergencyAtr.method, "emergency_rules");
+  assert.equal(emergencyAtr.targetKey, "conservador");
+
+  const vetoHighAtrWeekend = rulesVetoForCandidate("reversion_finde", {
+    regime: "RANGO",
+    macro_60m_score: 0,
+    minutes_left: 8,
+    is_weekend: true,
+    spread_cents: 1,
+    atr_pct: 0.52,
+    series_ticker: "KXBTC15M",
+  });
+  assert.equal(vetoHighAtrWeekend.vetoed, true);
+  assert.match(vetoHighAtrWeekend.reason || "", /ATR/);
+});

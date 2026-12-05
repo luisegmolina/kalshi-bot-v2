@@ -6692,9 +6692,12 @@ export class TradingBot {
         this.pendingAutoProfileTicks = 0;
       }
 
+      const autoSelectEnabled =
+        !this.isAdminDemoShadow && Number(cfg.auto_select_profile || 0) === 1 && !isCopilotEndgameOnlyMode(cfg);
+      const openPositionsCount = Object.keys(this.openPositions).length;
       const switchEval = evaluateAutoProfileRuntimeSwitch({
-        autoSelectEnabled: !this.isAdminDemoShadow && Number(cfg.auto_select_profile || 0) === 1 && !isCopilotEndgameOnlyMode(cfg),
-        openPositionsCount: Object.keys(this.openPositions).length,
+        autoSelectEnabled,
+        openPositionsCount,
         currentStrategyMode: cfg.strategy_mode || "ai_quant_hybrid",
         currentPresetKey: currentKey,
         autoDecision,
@@ -6704,22 +6707,55 @@ export class TradingBot {
         adminOverridePreset: cfg.admin_strategy_override || "",
         consecutiveTicks: this.pendingAutoProfileTicks,
       });
+
       // Parte 1, tareas 6/7: la jerarquía es la autoridad final del cambio.
-      // El guardado de bajo nivel ya pasó (cooldown 15m, lead, ticks); aquí
-      // se exige además: backtest 7d que proponga, reglas sin veto, margen
-      // 20% en PnL/ronda y 4h mínimo en el perfil. El rollover mecánico
-      // endgame→nueva ronda no es una selección y no pasa por la jerarquía.
-      // Gemini solo asesora: nunca autoriza ni bloquea por sí sola.
+      // En modo `hierarchy`, además del candidato de reglas y emergencias defensivas
+      // (spread >= 8c o flash-crash ATR), evaluamos al ganador del backtest 7d cuando
+      // difiere del perfil activo — evitando el deadlock donde reglas != backtest.
+      const autoSwitchMode = this.getAutoSwitchMode();
+      const maxSafeAtrForSeries =
+        primarySeries === "KXBTC15M" || primarySeries === "KXETH15M" ? 0.65 : 0.42;
+      const isEmergencyDefenseNeeded =
+        autoSelectEnabled &&
+        openPositionsCount === 0 &&
+        currentKey !== "conservador" &&
+        autoDecision.recommended_key === "conservador" &&
+        ((spreadCents !== null && spreadCents >= 8) || atrPctVal > maxSafeAtrForSeries);
+      const backtestProposalKey =
+        autoSwitchMode === "hierarchy" &&
+        autoSelectEnabled &&
+        openPositionsCount === 0 &&
+        this.lastProfileRanking?.verdict === "WINNER" &&
+        this.lastProfileRanking.winner_key &&
+        this.lastProfileRanking.winner_key !== currentKey
+          ? this.lastProfileRanking.winner_key
+          : null;
+
+      let effectiveTargetKey = switchEval.targetPresetKey;
+      let shouldRunHierarchy = switchEval.shouldSwitch && switchEval.reason !== "endgame_rollover";
+      if (!shouldRunHierarchy && switchEval.reason !== "endgame_rollover") {
+        if (isEmergencyDefenseNeeded) {
+          effectiveTargetKey = "conservador";
+          shouldRunHierarchy = true;
+        } else if (backtestProposalKey) {
+          effectiveTargetKey = backtestProposalKey;
+          shouldRunHierarchy = true;
+        }
+      } else if (shouldRunHierarchy && autoSwitchMode === "hierarchy" && backtestProposalKey && !isEmergencyDefenseNeeded) {
+        // In hierarchy mode, the 7d backtest is the authoritative proposer (rules veto, never propose solo).
+        effectiveTargetKey = backtestProposalKey;
+      }
+
       let hierarchyDecision: ReturnType<typeof decideProfileSwitch> | null = null;
-      let hierarchyAllows = switchEval.shouldSwitch;
-      if (switchEval.shouldSwitch && switchEval.reason !== "endgame_rollover") {
+      let hierarchyAllows = switchEval.shouldSwitch && switchEval.reason === "endgame_rollover";
+      if (shouldRunHierarchy) {
         hierarchyDecision = decideProfileSwitch({
-          mode: this.getAutoSwitchMode(),
-          autoSelectEnabled: !this.isAdminDemoShadow && Number(cfg.auto_select_profile || 0) === 1 && !isCopilotEndgameOnlyMode(cfg),
-          openPositionsCount: Object.keys(this.openPositions).length,
+          mode: autoSwitchMode,
+          autoSelectEnabled,
+          openPositionsCount,
           adminOverridePreset: cfg.admin_strategy_override || "",
           currentKey,
-          candidateKey: switchEval.targetPresetKey,
+          candidateKey: effectiveTargetKey,
           ranking: this.lastProfileRanking,
           rules: {
             recommended_key: autoDecision.recommended_key,
@@ -6738,19 +6774,24 @@ export class TradingBot {
             minutes_left: minutesLeft,
             is_weekend: weekendOverlayActive,
             spread_cents: spreadCents,
+            atr_pct: atrPctVal > 0 ? atrPctVal : null,
+            series_ticker: primarySeries,
           },
           elapsedSinceLastSwitchMs: Date.now() - this.lastAutoProfileSwitchTs,
           consecutiveTicks: this.pendingAutoProfileTicks,
           isEndgameRollover: false,
         });
         hierarchyAllows = hierarchyDecision.allowed;
+        if (hierarchyAllows && hierarchyDecision.targetKey) {
+          effectiveTargetKey = hierarchyDecision.targetKey;
+        }
         if (!hierarchyAllows) {
           // Reset tick counter and deduplicate identical blocked audit entries (30m cooldown)
           // so the 100-entry profile audit log is never flooded every 1s tick.
           this.pendingAutoProfileTicks = 0;
           const nowBlockMs = Date.now();
           const fromAuditKey = currentKey || cfg.strategy_mode || "custom";
-          const blockDedupKey = `${fromAuditKey}|${switchEval.targetPresetKey}|${hierarchyDecision.reason}`;
+          const blockDedupKey = `${fromAuditKey}|${effectiveTargetKey}|${hierarchyDecision.reason}`;
           const shouldLogBlocked =
             !this.isAdminDemoShadow &&
             (this.lastBlockedProfileSwitchLog.key !== blockDedupKey ||
@@ -6760,7 +6801,7 @@ export class TradingBot {
             recordProfileSwitch({
               user_id: this.userId,
               from_key: fromAuditKey,
-              to_key: switchEval.targetPresetKey,
+              to_key: effectiveTargetKey,
               regime: getRegime(nowBlockMs),
               method: "backtest",
               applied: false,
@@ -6789,7 +6830,7 @@ export class TradingBot {
               },
               trailing: {
                 outgoing: trailingStatsFromRow(this.lastProfileRanking?.rows.find((r) => r.key === currentKey)),
-                incoming: trailingStatsFromRow(this.lastProfileRanking?.rows.find((r) => r.key === switchEval.targetPresetKey)),
+                incoming: trailingStatsFromRow(this.lastProfileRanking?.rows.find((r) => r.key === effectiveTargetKey)),
               },
               veto: hierarchyDecision.veto,
               hysteresis: {
@@ -6803,25 +6844,26 @@ export class TradingBot {
           }
         }
       }
-      if (switchEval.shouldSwitch && hierarchyAllows && !this.isAdminDemoShadow) {
-        const patch = extractAdaptivePresetPatch(switchEval.targetPresetKey);
+      if (hierarchyAllows && effectiveTargetKey && !this.isAdminDemoShadow) {
+        const patch = extractAdaptivePresetPatch(effectiveTargetKey);
         if (Object.keys(patch).length > 0) {
+          const elapsedBeforeSwitchMs = Date.now() - this.lastAutoProfileSwitchTs;
           if (!this.isAdminDemoShadow) saveConfig(patch, this.userId);
           Object.assign(cfg, patch);
           this.lastAutoProfileSwitchTs = Date.now();
           this.pendingAutoProfileKey = "";
           this.pendingAutoProfileTicks = 0;
           const switchedLabelEs =
-            switchEval.targetPresetKey === autoDecision.recommended_key
+            effectiveTargetKey === autoDecision.recommended_key
               ? autoDecision.label
-              : switchEval.targetPresetKey;
+              : effectiveTargetKey;
           const switchedLabelEn =
-            switchEval.targetPresetKey === autoDecision.recommended_key
+            effectiveTargetKey === autoDecision.recommended_key
               ? (autoDecision.label_en || autoDecision.label)
-              : switchEval.targetPresetKey;
+              : effectiveTargetKey;
           this.recordStrategySwitch({
             from_key: currentKey || cfg.strategy_mode || "custom",
-            to_key: switchEval.targetPresetKey,
+            to_key: effectiveTargetKey,
             to_label_es: switchedLabelEs,
             to_label_en: switchedLabelEn,
             trigger: switchEval.reason === "endgame_rollover" ? "endgame_rollover" : "auto_regime",
@@ -6848,7 +6890,7 @@ export class TradingBot {
           recordProfileSwitch({
             user_id: this.userId,
             from_key: currentKey || cfg.strategy_mode || "custom",
-            to_key: switchEval.targetPresetKey,
+            to_key: effectiveTargetKey,
             regime: getRegime(Date.now()),
             method:
               hierarchyDecision?.method === "backtest"
@@ -6882,11 +6924,11 @@ export class TradingBot {
             },
             trailing: {
               outgoing: trailingStatsFromRow(this.lastProfileRanking?.rows.find((r) => r.key === currentKey)),
-              incoming: trailingStatsFromRow(this.lastProfileRanking?.rows.find((r) => r.key === switchEval.targetPresetKey)),
+              incoming: trailingStatsFromRow(this.lastProfileRanking?.rows.find((r) => r.key === effectiveTargetKey)),
             },
             veto: hierarchyDecision?.veto ?? null,
             hysteresis: {
-              elapsed_since_last_switch_ms: Date.now() - this.lastAutoProfileSwitchTs,
+              elapsed_since_last_switch_ms: elapsedBeforeSwitchMs,
               min_time_ms: 4 * 3600_000,
               margin_pct: hierarchyDecision?.margin_pct ?? null,
             },
@@ -6895,7 +6937,7 @@ export class TradingBot {
           });
           logEvent(
             "INFO",
-            `Auto-Perfil adaptó estrategia a "${switchedLabelEs}" (${autoDecision.market_condition_es} · ${autoDecision.confidence}% · +${Number(autoDecision.score_lead ?? 0)}pts): ${autoDecision.reason_es}`,
+            `Auto-Perfil adaptó estrategia a "${switchedLabelEs}" (${autoDecision.market_condition_es} · ${autoDecision.confidence}% · +${Number(autoDecision.score_lead ?? 0)}pts): ${hierarchyDecision?.reason || autoDecision.reason_es}`,
             this.userId
           );
         }

@@ -119,6 +119,23 @@ export function extractAdaptivePresetPatch(presetKey: string): Partial<BotConfig
   if (patch.ai_min_confidence === undefined) {
     patch.ai_min_confidence = 72;
   }
+  const isAutomaton = patch.strategy_mode === "smart_15m_automaton";
+  const isWeekendMode = patch.strategy_mode === "weekend_overreaction";
+  if (patch.strike_shield_enabled === undefined) {
+    patch.strike_shield_enabled = isAutomaton ? 0 : 1;
+  }
+  if (patch.smart_maker_first_enabled === undefined) {
+    patch.smart_maker_first_enabled = Number(patch.maker_entry || 0) === 1 ? 0 : 1;
+  }
+  if (patch.pre_endgame_discount_enabled === undefined) {
+    patch.pre_endgame_discount_enabled = isAutomaton ? 1 : 0;
+  }
+  if (patch.elastic_tp_enabled === undefined) {
+    patch.elastic_tp_enabled = 0;
+  }
+  if (patch.weekend_auto_schedule === undefined) {
+    patch.weekend_auto_schedule = isWeekendMode ? 1 : 0;
+  }
   patch.auto_endgame_harvest = 1;
   patch.copilot_endgame_only = patch.strategy_mode === "copilot_endgame" ? 1 : 0;
   return patch;
@@ -221,13 +238,16 @@ export function selectBestProfileForMarket(
   const aiAvailable = Boolean(snapshot.ai_available);
   const balanceUsd = snapshot.balance_usd != null && Number.isFinite(Number(snapshot.balance_usd)) ? Number(snapshot.balance_usd) : null;
 
+  const seriesUpper = String(snapshot.series_ticker || "").trim().toUpperCase();
+  const isBtcEth = seriesUpper === "KXBTC15M" || seriesUpper === "KXETH15M";
   const rsiExtreme = rsi <= 29 || rsi >= 71;
   // Require genuine RSI confirmation alongside Bollinger touch so mild trends (RSI ~57, BB ~90%) never flip into chop_reversion
   const bbExtreme = (bbPos <= 12 && rsi <= 36) || (bbPos >= 88 && rsi >= 64);
   const isEndgameWindow = minutesLeft >= 0.35 && minutesLeft <= 2.1;
   const hasEndgameSetup = isEndgameWindow && (favAsk === null || (favAsk >= 80 && favAsk <= 97)) && (distAtr === null || distAtr >= 1.6);
-  const isExtremeVol = atrPct >= 0.42;
-  const isElevatedVol = atrPct >= 0.28 && atrPct < 0.42;
+  // Quant Pro v3 BTC/ETH is calibrated up to 0.65% 1m ATR; reserve "Extreme Volatility" on BTC/ETH for true flash-crash tape (>0.65%).
+  const isExtremeVol = isBtcEth ? atrPct > 0.65 : atrPct >= 0.42;
+  const isElevatedVol = isBtcEth ? atrPct >= 0.35 && atrPct <= 0.65 : atrPct >= 0.28 && atrPct < 0.42;
   const isDeadVol = atrPct > 0 && atrPct < 0.045;
   const isWideSpread = spread !== null && spread >= 4 && spread <= 7;
   const isIlliquidSpread = spread !== null && spread >= 8;
@@ -254,6 +274,9 @@ export function selectBestProfileForMarket(
   } else if (strongMacro && isTrend) {
     condEs = macroScore > 0 ? "Tendencia Alcista Fuerte 60m" : "Tendencia Bajista Fuerte 60m";
     condEn = macroScore > 0 ? "Strong 60m Uptrend" : "Strong 60m Downtrend";
+  } else if (isElevatedVol && isBtcEth) {
+    condEs = `Alta Volatilidad Activa (ATR ${atrPct.toFixed(2)}%)`;
+    condEn = `Active High Volatility (ATR ${atrPct.toFixed(2)}%)`;
   } else if (isDeadVol) {
     condEs = "Volatilidad Muy Baja (Calma)";
     condEn = "Ultra-Low Volatility (Calm)";
@@ -322,8 +345,6 @@ export function selectBestProfileForMarket(
   };
 
   // 0. Weekend BTC/ETH overreaction boost when weekend flag is active AND volatility/macro stay calm (ATR <= 0.25%, |Macro| < 60%)
-  const seriesUpper = String(snapshot.series_ticker || "").trim().toUpperCase();
-  const isBtcEth = seriesUpper === "KXBTC15M" || seriesUpper === "KXETH15M";
   if (
     snapshot.is_weekend &&
     isBtcEth &&
@@ -388,19 +409,20 @@ export function selectBestProfileForMarket(
 
   // 4. Volatility (ATR)
   if (isExtremeVol) {
-    scores.conservador.score += 34;
+    scores.conservador.score += isBtcEth ? 46 : 34;
     scores.caza_latigazos.score += 16;
     scores.ganar_ronda.score -= 10;
-    scores.ai_hibrido.score -= 6;
-    scores.conservador.fit_es = `Volatilidad extrema (ATR ${atrPct.toFixed(2)}%): reduce Kelly y exige mayor filtro para evitar barridas.`;
-    scores.conservador.fit_en = `Extreme volatility (ATR ${atrPct.toFixed(2)}%): cuts Kelly exposure and enforces strict filtering.`;
+    scores.ai_hibrido.score -= isBtcEth ? 14 : 6;
+    if (isBtcEth) scores.automata_15m.score -= 12;
+    scores.conservador.fit_es = `Volatilidad extrema (ATR ${atrPct.toFixed(2)}%): reduce Kelly y pausa entradas agresivas para evitar barridas.`;
+    scores.conservador.fit_en = `Extreme volatility (ATR ${atrPct.toFixed(2)}%): cuts Kelly exposure and pauses aggressive entries.`;
   } else if (isDeadVol) {
     scores.conservador.score += 24;
     scores.automata_15m.score -= 6;
     scores.caza_latigazos.score -= 14;
     scores.conservador.fit_es = `Volatilidad muy baja (ATR ${atrPct.toFixed(3)}%): preserva capital evitando falsos rompimientos.`;
     scores.conservador.fit_en = `Ultra-low volatility (ATR ${atrPct.toFixed(3)}%): preserves capital by filtering noise.`;
-  } else if (atrPct >= 0.06 && atrPct <= 0.28) {
+  } else if (atrPct >= 0.06 && atrPct <= (isBtcEth ? 0.35 : 0.28)) {
     scores.equilibrado.score += 12;
     scores.ai_hibrido.score += 10;
     scores.ganar_ronda.score += 10;
@@ -408,7 +430,16 @@ export function selectBestProfileForMarket(
   } else if (isElevatedVol) {
     scores.caza_latigazos.score += 14;
     scores.equilibrado.score += 6;
-    scores.conservador.score += 8;
+    if (isBtcEth) {
+      // Elevated BTC/ETH tape (0.35%–0.65% ATR): Quant Pro v3 handles it cleanly up to 0.65%, while legacy 0.36% ATR profiles stay blind
+      scores.automata_15m.score += 16;
+      scores.ai_hibrido.score -= 6;
+      scores.ganar_ronda.score -= 6;
+      scores.automata_15m.fit_es = `Alta volatilidad activa en ${seriesUpper} (ATR ${atrPct.toFixed(2)}% ≤ 0.65%): Quant Pro v3 opera con cobro $1.00 ($0 fee) + Hard SL -18¢.`;
+      scores.automata_15m.fit_en = `Active high-vol tape on ${seriesUpper} (ATR ${atrPct.toFixed(2)}% ≤ 0.65%): Quant Pro v3 runs $1.00 settlement ($0 fee) + Hard SL -18¢.`;
+    } else {
+      scores.conservador.score += 8;
+    }
   }
 
   // 5. Trend vs Range + Macro 60m (-100..+100%)
@@ -419,8 +450,8 @@ export function selectBestProfileForMarket(
     scores.caza_latigazos.score -= 14;
     scores.ganar_ronda.fit_es = `Tendencia 60m marcada (Macro ${macroScore > 0 ? "+" : ""}${macroScore}%): operar a favor del flujo horario maximiza tasa de acierto.`;
     scores.ganar_ronda.fit_en = `Strong 60m trend (Macro ${macroScore > 0 ? "+" : ""}${macroScore}%): trading with hourly flow maximizes win rate.`;
-    if (isBtcEth && isTightSpread && atrPct <= 0.65) {
-      scores.automata_15m.score += 24;
+    if (isBtcEth && isTightSpread && !isExtremeVol) {
+      scores.automata_15m.score += 28;
       scores.automata_15m.fit_es = `Quant Pro v3 en ${seriesUpper} con tendencia 60m (${macroScore > 0 ? "+" : ""}${macroScore}%) y ATR ${atrPct.toFixed(2)}% (≤0.65%): cobro a liquidación $1.00 ($0 fee) + Hard SL -18¢.`;
       scores.automata_15m.fit_en = `Quant Pro v3 on ${seriesUpper} with 60m trend (${macroScore > 0 ? "+" : ""}${macroScore}%) & ${atrPct.toFixed(2)}% ATR (≤0.65%): $1.00 settlement ($0 fee) + Hard SL -18¢.`;
     }

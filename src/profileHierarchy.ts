@@ -66,6 +66,8 @@ export interface RegimeSnapshotForVeto {
   minutes_left: number;
   is_weekend: boolean;
   spread_cents: number | null;
+  atr_pct?: number | null;
+  series_ticker?: string | null;
 }
 
 export interface RulesVeto {
@@ -99,13 +101,37 @@ export function rulesVetoForCandidate(
       abrupt_regime_change: false,
     };
   }
-  // Reversión de fin de semana fuera de fin de semana = veto.
-  if (REVERSION_PROFILE_KEYS.has(candidateKey) && !snap.is_weekend) {
-    return {
-      vetoed: true,
-      reason: `Veto de reglas: ${PRESETS_CFG[candidateKey]?.label || candidateKey} es de fin de semana y hoy no es fin de semana`,
-      abrupt_regime_change: false,
-    };
+  // Reversión de fin de semana fuera de fin de semana, con ATR > 0.25% o tendencia Macro 60m fuerte = veto.
+  const atrPct =
+    snap.atr_pct !== undefined && snap.atr_pct !== null && Number.isFinite(Number(snap.atr_pct))
+      ? Math.max(0, Number(snap.atr_pct))
+      : null;
+  const seriesUpper = String(snap.series_ticker || "").trim().toUpperCase();
+  const isBtcEth = seriesUpper === "KXBTC15M" || seriesUpper === "KXETH15M";
+  const maxSafeAtr = isBtcEth ? 0.65 : 0.42;
+
+  if (REVERSION_PROFILE_KEYS.has(candidateKey)) {
+    if (!snap.is_weekend) {
+      return {
+        vetoed: true,
+        reason: `Veto de reglas: ${PRESETS_CFG[candidateKey]?.label || candidateKey} es de fin de semana y hoy no es fin de semana`,
+        abrupt_regime_change: false,
+      };
+    }
+    if (atrPct !== null && atrPct > 0.25) {
+      return {
+        vetoed: true,
+        reason: `Veto de reglas: volatilidad ATR 1m (${atrPct.toFixed(2)}% > 0.25%) demasiado alta para reversión con SL -8¢`,
+        abrupt_regime_change: false,
+      };
+    }
+    if (Math.abs(Number(snap.macro_60m_score || 0)) >= 60) {
+      return {
+        vetoed: true,
+        reason: `Veto de reglas: tendencia Macro 60m fuerte (${snap.macro_60m_score}%) bloquea reversión contra tendencia`,
+        abrupt_regime_change: false,
+      };
+    }
   }
   // Endgame fuera de su ventana = veto.
   if (candidateKey === "endgame_safe" && (snap.minutes_left < 0.35 || snap.minutes_left > 2.1)) {
@@ -115,7 +141,8 @@ export function rulesVetoForCandidate(
       abrupt_regime_change: false,
     };
   }
-  // Libro ilíquido: ningún perfil agresivo.
+  // Libro ilíquido o volatilidad flash-crash: ningún perfil agresivo.
+  const isExtremeVolCrash = atrPct !== null && atrPct > maxSafeAtr;
   if (spread !== null && spread >= 8 && TREND_PROFILE_KEYS.has(candidateKey)) {
     return {
       vetoed: true,
@@ -123,9 +150,18 @@ export function rulesVetoForCandidate(
       abrupt_regime_change: true,
     };
   }
-  // Cambio brusco de régimen (de tendencia fuerte a rango muerto o viceversa)
-  // habilita la excepción de emergencia del enfriamiento; no veta por sí solo.
-  const abrupt = isTrend && Math.abs(Number(snap.macro_60m_score || 0)) >= 60 && spread !== null && spread >= 8;
+  if (isExtremeVolCrash && TREND_PROFILE_KEYS.has(candidateKey)) {
+    return {
+      vetoed: true,
+      reason: `Veto de reglas: volatilidad extrema (ATR ${atrPct!.toFixed(2)}% > ${maxSafeAtr}%); perfil agresivo bloqueado`,
+      abrupt_regime_change: true,
+    };
+  }
+  // Cambio brusco de régimen (spread ilíquido >=8¢ o flash-crash ATR > maxSafeAtr)
+  // habilita la excepción de emergencia del enfriamiento hacia el perfil defensivo.
+  const abrupt =
+    (spread !== null && spread >= 8 && (isTrend || isRange)) ||
+    isExtremeVolCrash;
   return { vetoed: false, reason: null, abrupt_regime_change: abrupt };
 }
 

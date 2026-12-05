@@ -134,6 +134,7 @@ import {
   selectBestProfileForMarket,
   type AutoProfileSelectionResult,
 } from "./src/autoProfileSelector.js";
+import { isInWeekendOverreactionWindow } from "./src/weekendOverreaction.js";
 import { VALID_PROB_MODELS, computeAllProbModels, type ProbModelKey } from "./src/probModels.js";
 import {
   classifyGeminiHttpStatus,
@@ -3333,14 +3334,14 @@ app.post("/api/admin/adaptive-profile", (req, res) => {
   bot.activeMarketCache = null;
   if (!bot.running && process.env.NODE_ENV !== "test") {
     botManager.stopDuplicateKeyBots(admin.id, current.mode, current.api_key_id);
-    bot.start(true, "👑 Auto Admin iniciado (Config Ganadora BTC/ETH · 2 pos máx · 2.5% Kelly · SL manual activo · Pre-Endgame 2:30 OFF).");
+    bot.start(true, "👑 Auto Admin iniciado (Quant Pro v3 BTC/ETH · Cobro $1 + Hard SL -18¢ · ATR ≤0.65% · Pre-Endgame + Endgame 1:30 ON · Auto-Cambio ON).");
   }
   botManager.syncAdminDemoShadow(admin.id);
 
   const updated = getConfig(admin.id);
   logEvent(
     "INFO",
-    `👑 Auto Admin ACTIVADO (${updated.mode.toUpperCase()}): Configuración Ganadora aplicada (KXBTC15M + KXETH15M · máx 2 pos · 2.5% Kelly 0.25x · SL manual target_break · Pre-Endgame 2:30 OFF · ML local OFF · Smart Maker + Scale-Out 50% + Endgame 1:30 ON).`,
+    `👑 Auto Admin ACTIVADO (${updated.mode.toUpperCase()}): Quant Pro v3 aplicada (KXBTC15M + KXETH15M · máx 2 pos · 2.5% Kelly 0.25x · ATR ≤0.65% · SL manual target_break · Smart Maker + Pre-Endgame + Endgame 1:30 ON · Finde Auto OFF · Auto-Cambio ON).`,
     admin.id
   );
   recordAudit(
@@ -3364,7 +3365,8 @@ app.post("/api/admin/adaptive-profile", (req, res) => {
 
 function buildAutoProfileDecisionFromAnalysis(
   analysis: any,
-  balanceUsd: number | null
+  balanceUsd: number | null,
+  cfg?: Partial<BotConfig> | null
 ): AutoProfileSelectionResult {
   const yesAsk = analysis?.yes_ask != null ? Number(analysis.yes_ask) : null;
   const noAsk = analysis?.no_ask != null ? Number(analysis.no_ask) : null;
@@ -3382,6 +3384,10 @@ function buildAutoProfileDecisionFromAnalysis(
     targetPx && spotPx > 0 && atrPct > 0
       ? Math.abs(((spotPx - targetPx) / targetPx) * 100) / atrPct
       : null;
+  const seriesTicker = String(analysis?.series_ticker || cfg?.series_ticker || "").trim().toUpperCase() || null;
+  const isWeekendActive =
+    Boolean(Number(cfg?.weekend_auto_schedule || 0) === 1 || cfg?.strategy_mode === "weekend_overreaction") &&
+    isInWeekendOverreactionWindow();
 
   return selectBestProfileForMarket(
     {
@@ -3399,6 +3405,8 @@ function buildAutoProfileDecisionFromAnalysis(
       dist_atr_ratio: distAtrRatio,
       ai_available: Boolean((process.env.GEMINI_API_KEY || "").trim()),
       balance_usd: balanceUsd,
+      series_ticker: seriesTicker,
+      is_weekend: isWeekendActive,
     },
     { excludeDiscarded: true }
   );
@@ -3413,7 +3421,7 @@ app.post("/api/presets/auto-select", async (req, res) => {
     throw new HttpError(403, `Estrategia bloqueada por el Admin global (${cfg.admin_strategy_override}).`);
   }
   const liveAnalysis = await getLiveAnalysisSnapshot(user.id, cfg, b);
-  const recommendation = buildAutoProfileDecisionFromAnalysis(liveAnalysis, b.lastBalance);
+  const recommendation = buildAutoProfileDecisionFromAnalysis(liveAnalysis, b.lastBalance, cfg);
   b.lastAutoProfileDecision = recommendation;
 
   const prevKey = detectActivePresetKey(cfg);
@@ -3499,8 +3507,9 @@ app.post("/api/bot/auto-profile", async (req, res) => {
   let recommendation: AutoProfileSelectionResult | null = b.lastAutoProfileDecision;
 
   if (nextVal === 1 && req.body?.apply_now !== false && Object.keys(b.openPositions).length === 0) {
-    const liveAnalysis = await getLiveAnalysisSnapshot(user.id, getConfig(user.id), b);
-    recommendation = buildAutoProfileDecisionFromAnalysis(liveAnalysis, b.lastBalance);
+    const freshCfg = getConfig(user.id);
+    const liveAnalysis = await getLiveAnalysisSnapshot(user.id, freshCfg, b);
+    recommendation = buildAutoProfileDecisionFromAnalysis(liveAnalysis, b.lastBalance, freshCfg);
     b.lastAutoProfileDecision = recommendation;
     const patch = extractAdaptivePresetPatch(recommendation.recommended_key);
     if (Object.keys(patch).length > 0) {
