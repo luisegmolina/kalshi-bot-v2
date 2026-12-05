@@ -4143,6 +4143,48 @@
       }
     }
 
+    async function bootstrapHistoricalMlModel() {
+      const btn = document.getElementById("btnMlBootstrapHistorical");
+      const btnTrain = document.getElementById("btnMlTrainNow");
+      if (btn) btn.disabled = true;
+      if (btnTrain) btnTrain.disabled = true;
+      setMlFeedback(
+        tr(
+          "Descargando 10 días reales de Kalshi + Spot (BTC/ETH 15m) y entrenando GBDT multi-fase (~20s)...",
+          "Downloading 10 real days of Kalshi + Spot (BTC/ETH 15m) and training all-phase GBDT (~20s)..."
+        ),
+        false
+      );
+      try {
+        const r = await fetch("/api/admin/ml/bootstrap-historical", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ days: 10, blend_weight: 0.18 }),
+        });
+        const j = await r.json();
+        if (!r.ok || !j.ok) {
+          setMlFeedback(j.error || tr("Error descargando/entrenando dataset histórico.", "Error downloading/training historical dataset."), true);
+          showToast(j.error || tr("No se pudo entrenar con datos históricos.", "Historical ML training failed."), "err");
+          return;
+        }
+        renderLocalMlPanel({ ...(LOCAL_ML_CACHE || {}), model: j.model, stats: j.stats });
+        const f = j.fetched || {};
+        setMlFeedback(
+          tr(
+            `Modelo GBDT publicado (${j.model.version}) · ${f.rounds_with_books || 0} rondas reales BTC/ETH · Brier OOS ${Number(j.model.val_brier).toFixed(5)} vs Libro ${Number(j.model.baseline_brier).toFixed(5)} (+${Number(j.model.brier_skill_pct || 0).toFixed(2)}% skill).`,
+            `GBDT model published (${j.model.version}) · ${f.rounds_with_books || 0} real BTC/ETH rounds · OOS Brier ${Number(j.model.val_brier).toFixed(5)} vs Book ${Number(j.model.baseline_brier).toFixed(5)} (+${Number(j.model.brier_skill_pct || 0).toFixed(2)}% skill).`
+          ),
+          false
+        );
+        showToast(tr("Dataset 10D descargado y modelo GBDT publicado.", "10D dataset downloaded and GBDT model published."), "ok");
+      } catch {
+        setMlFeedback(tr("Error de red descargando datos históricos ML.", "Network error downloading historical ML data."), true);
+      } finally {
+        if (btn) btn.disabled = false;
+        if (btnTrain) btnTrain.disabled = false;
+      }
+    }
+
     async function uploadLocalMlModelFile(input) {
       const file = input && input.files ? input.files[0] : null;
       if (!file) return;

@@ -436,6 +436,7 @@ const MAX_TELEMETRY_EVENTS = 1200;
 const mlDatasetList: MlDatasetRecord[] = [];
 const mlInvalidPriceErrorLoggedByHour = new Set<string>();
 let globalMlModel: LocalMlModelArtifact | null = null;
+let globalMlModelDisabledByAdmin = false;
 let geminiQuotaState: GeminiQuotaPersistentState = { ...DEFAULT_GEMINI_QUOTA_STATE };
 
 // Atomic file-backed persistence (skipped automatically during unit tests)
@@ -611,6 +612,7 @@ export function resetInMemoryDbForTest(): void {
   mlDatasetVersion = 0;
   mlInvalidPriceErrorLoggedByHour.clear();
   globalMlModel = null;
+  globalMlModelDisabledByAdmin = false;
   geminiQuotaState = { ...DEFAULT_GEMINI_QUOTA_STATE };
   botRiskStatesMap.clear();
   revokedSessionsMap.clear();
@@ -673,6 +675,7 @@ function buildDbSnapshotJson(): string {
     customPresets: customPresetsList.slice(-500),
     telemetryEvents: telemetryList.slice(-MAX_TELEMETRY_EVENTS),
     globalMlModel,
+    globalMlModelDisabledByAdmin,
     geminiQuotaState,
     botRiskStates: Array.from(botRiskStatesMap.entries()),
     revokedSessions: Array.from(revokedSessionsMap.entries()),
@@ -1230,6 +1233,7 @@ function applyParsedSnapshot(snap: any): void {
     mlHourlyQualityCounts = null;
     markMlDatasetMutated(true);
   }
+  globalMlModelDisabledByAdmin = Boolean(snap.globalMlModelDisabledByAdmin);
   if (snap.globalMlModel && typeof snap.globalMlModel === "object") {
     const validated = validateLocalMlModelArtifact(snap.globalMlModel);
     globalMlModel = validated.ok && validated.artifact ? validated.artifact : null;
@@ -1644,6 +1648,11 @@ export function initDb(): void {
       (c.max_minutes_left === 12.5 || c.max_minutes_left === 13.0)
     ) {
       c.max_minutes_left = 13.8;
+      mutated = true;
+    }
+  }
+  if (!isTestRuntime() && !globalMlModel && !globalMlModelDisabledByAdmin) {
+    if (loadBundledGlobalMlModelIfMissing()) {
       mutated = true;
     }
   }
@@ -4395,12 +4404,69 @@ export function clearMlDataset(): number {
   return removed;
 }
 
+export function loadBundledGlobalMlModelIfMissing(): boolean {
+  if (globalMlModel || globalMlModelDisabledByAdmin) return false;
+  try {
+    const candidatePath = path.join(process.cwd(), "public", "kalshi-ml-model-btc-eth-15m.json");
+    if (!fs.existsSync(candidatePath)) return false;
+    const parsed = JSON.parse(fs.readFileSync(candidatePath, "utf8"));
+    const validated = validateLocalMlModelArtifact(parsed);
+    if (!validated.ok || !validated.artifact) return false;
+    globalMlModel = validated.artifact;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function mergeHistoricalMlRecords(
+  incoming: ReadonlyArray<MlDatasetRecord>
+): { inserted: number; skipped: number; total: number } {
+  if (!Array.isArray(incoming) || incoming.length === 0) {
+    return { inserted: 0, skipped: 0, total: mlDatasetList.length };
+  }
+  const existingKeys = new Set<string>();
+  for (let i = 0; i < mlDatasetList.length; i++) {
+    const r = mlDatasetList[i];
+    existingKeys.add(`${String(r.round_id || r.ticker).toUpperCase()}:${r.phase_bucket}`);
+  }
+  let inserted = 0;
+  let skipped = 0;
+  for (let i = 0; i < incoming.length; i++) {
+    const rec = incoming[i];
+    const key = `${String(rec.round_id || rec.ticker).toUpperCase()}:${rec.phase_bucket}`;
+    if (existingKeys.has(key)) {
+      skipped++;
+      continue;
+    }
+    existingKeys.add(key);
+    mlDatasetList.push({
+      ...rec,
+      id: nextMlSnapshotId++,
+      features: [...rec.features],
+      model_probs: { ...rec.model_probs },
+    });
+    inserted++;
+  }
+  if (inserted > 0) {
+    mlDatasetList.sort((a, b) => Date.parse(a.captured_at) - Date.parse(b.captured_at));
+    if (mlDatasetList.length > ML_MAX_DATASET_RECORDS) {
+      mlDatasetList.splice(0, mlDatasetList.length - ML_MAX_DATASET_RECORDS);
+    }
+    mlHourlyQualityCounts = null;
+    markMlDatasetMutated(true);
+    scheduleMlDatasetPersist();
+  }
+  return { inserted, skipped, total: mlDatasetList.length };
+}
+
 export function getGlobalMlModel(): LocalMlModelArtifact | null {
   return globalMlModel;
 }
 
 export function setGlobalMlModel(model: LocalMlModelArtifact | null): MlPublicModelSummary | null {
   globalMlModel = model;
+  globalMlModelDisabledByAdmin = model === null;
   schedulePersist(true);
   return summarizeLocalMlModel(globalMlModel);
 }

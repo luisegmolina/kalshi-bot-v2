@@ -1,9 +1,9 @@
 {
   "schema": "kalshi-quant-config-v1",
-  "exported_at": "2026-12-04T12:00:00.000Z",
-  "app_version": "2.173.0",
-  "label": "Ganadora Pro v3 BTC/ETH 24/7 (Calibrada 7D)",
-  "notes": "Quant Pro v3 (calibrada en 7 días / 20,400 velas reales BTC+ETH, PF 1.97–2.21): Momentum-First + OBI, cobro a liquidación $1.00 ($0 fee salida · TP=0) con Hard SL -18¢ inviolable, Ask 36–76¢, ATR máx 0.65%, ventana continua 13.8–2.8m + Pre-Endgame Convergencia ON (76–92¢) + Endgame 1:30 ON, Smart Maker 2.5s anti doble-fill y Reversión Finde Auto OFF.",
+  "exported_at": "2026-12-05T04:20:00.000Z",
+  "app_version": "2.174.0",
+  "label": "Ganadora Pro v3 BTC/ETH 24/7 (Calibrada 10D + ML GBDT)",
+  "notes": "Quant Pro v3 (calibrada en BTC+ETH 24/7 + 6.º Modelo ML GBDT multi-fase pre-entrenado con 1,700 rondas reales / 4,100 snapshots de 10 días Kalshi+Spot, Brier OOS 0.14550 vs Libro 0.14585 · +0.57% skill en mid-round, auto-cargado al iniciar): Momentum-First + OBI, cobro a liquidación $1.00 ($0 fee salida · TP=0) con Hard SL -18¢ + Anti-Mecha 2.5s, Ask 36–76¢, ATR máx 0.65%, ventana 13.8–2.8m + Pre-Endgame + Endgame 1:30 ON, Smart Maker 2.5s anti doble-fill y Reversión Finde Auto OFF.",
   "config": {
     "series_ticker": "KXBTC15M",
     "strategy_mode": "smart_15m_automaton",

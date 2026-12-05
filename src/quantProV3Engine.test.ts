@@ -22,6 +22,12 @@ import { simulatePreset, type HistCandleLike } from "./backtester.js";
 import { KalshiClient } from "./kalshiClient.js";
 import { extractAdaptivePresetPatch, selectBestProfileForMarket } from "./autoProfileSelector.js";
 import { shouldHoldStopLossForWickConfirmation } from "./botEngine.js";
+import {
+  extractMlFeatureVector,
+  isLocalMlModelPhaseCompatible,
+  predictLocalMlProbYes,
+  validateLocalMlModelArtifact,
+} from "./localMlModel.js";
 
 function makeTrendCandles(startPrice: number, stepPerMin: number, count = 40, spread = 18): ProbCandle[] {
   const out: ProbCandle[] = [];
@@ -561,4 +567,54 @@ test("Quant Pro v3 #10: Auto-Selector raw-score tie break & SL flash-drop anti-w
   });
   assert.equal(lateFlashSl.hold, false, "Never delay SL inside final 4.0m of a 15m round");
 });
+
+test("Quant Pro v3 #11: Bundled 10D BTC/ETH GBDT ML model is valid, beats Kalshi book OOS, and supports all round phases", () => {
+  const modelPath = path.join(process.cwd(), "public", "kalshi-ml-model-btc-eth-15m.json");
+  assert.ok(fs.existsSync(modelPath), "Bundled 10D GBDT ML model JSON must exist");
+  const raw = JSON.parse(fs.readFileSync(modelPath, "utf8"));
+  const validated = validateLocalMlModelArtifact(raw);
+  assert.equal(validated.ok, true, validated.error || "Bundled model failed validation");
+  const art = validated.artifact!;
+  assert.equal(art.kind, "gbdt_v1");
+  assert.ok(art.train_samples + art.val_samples >= 3000, `Expected >= 3000 real snapshots, got ${art.train_samples + art.val_samples}`);
+  assert.ok(art.val_brier < art.baseline_brier, `Bundled model must strictly beat book OOS (${art.val_brier} vs ${art.baseline_brier})`);
+
+  // Must be compatible across early (12m), mid (6m), and late (1m) phases
+  assert.equal(isLocalMlModelPhaseCompatible(art, 12.0), true);
+  assert.equal(isLocalMlModelPhaseCompatible(art, 6.0), true);
+  assert.equal(isLocalMlModelPhaseCompatible(art, 1.0), true);
+
+  // Monotonic calibrated probability check across 20c, 50c, 80c books
+  const mkFeat = (ask: number) =>
+    extractMlFeatureVector({
+      price: 50_000,
+      targetPrice: 50_000,
+      yesIsAbove: true,
+      minutesLeft: 6.0,
+      yesAsk: ask,
+      yesBid: Math.max(1, ask - 1),
+      noAsk: 101 - ask,
+      noBid: Math.max(1, 100 - ask),
+      spreadCents: 1,
+      obiImbalance: 0,
+      rsi: 52,
+      ema5: 50_010,
+      ema15: 50_000,
+      vwap: 50_000,
+      atrPct: 0.14,
+      bbPos: 55,
+      chg3mPct: 0.02,
+      chg15mPct: 0.05,
+      macro60mScore: 20,
+      nowMs: Date.UTC(2026, 11, 4, 15, 0, 0),
+    });
+  const p20 = predictLocalMlProbYes(art, mkFeat(20))!;
+  const p50 = predictLocalMlProbYes(art, mkFeat(50))!;
+  const p80 = predictLocalMlProbYes(art, mkFeat(80))!;
+  assert.ok(p20 < 0.30 && p20 > 0.08, `Expected calibrated p20 ~0.18, got ${p20}`);
+  assert.ok(p50 > 0.42 && p50 < 0.58, `Expected calibrated p50 ~0.50, got ${p50}`);
+  assert.ok(p80 > 0.72 && p80 < 0.92, `Expected calibrated p80 ~0.82, got ${p80}`);
+  assert.ok(p20 < p50 && p50 < p80, "Predicted probabilities must be strictly monotonic in market book price");
+});
+
 
