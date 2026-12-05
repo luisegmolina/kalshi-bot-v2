@@ -324,6 +324,36 @@ export interface RangeMakerQuoteDecision {
   } | null;
 }
 
+export interface S2PrecomputedSeries {
+  vwapUtc: number[];
+  ema20: number[];
+  bbMiddle: number[];
+  bbStdPop: number[];
+  rsi14: number[];
+  atr15m: number[];
+}
+
+export function buildS2PrecomputedSeries(
+  candles15m: ReadonlyArray<CryptoCandle>,
+  rawCfg?: Partial<CoinbaseRangeMakerConfig>
+): S2PrecomputedSeries {
+  const cfg: CoinbaseRangeMakerConfig = { ...DEFAULT_COINBASE_RANGE_MAKER_CONFIG, ...(rawCfg || {}) };
+  const closes = candles15m.map((c) => c.close);
+  const vwapUtc = computeUtcSessionVwapSeries(candles15m);
+  const ema20 = computeEmaSeries(closes, cfg.emaPeriod);
+  const bb = computeBollingerBandsSeries(closes, cfg.bbPeriod, cfg.layer1StdMult);
+  const rsi14 = computeWilderRsiSeries(closes, cfg.rsiPeriod);
+  const atrObj = computeWilderAtrSeries(candles15m, cfg.atrPeriod);
+  return {
+    vwapUtc,
+    ema20,
+    bbMiddle: bb.middle,
+    bbStdPop: bb.stdPop,
+    rsi14,
+    atr15m: atrObj.atr,
+  };
+}
+
 export interface EvaluateRangeMakerInput {
   candles15m: ReadonlyArray<CryptoCandle>;
   /** Index `i` of closed 15m bar (defaults to `candles15m.length - 1`). Strictly causal (`0..evalIndex`). */
@@ -341,6 +371,8 @@ export interface EvaluateRangeMakerInput {
   product: CfmProductSpec;
   feeModel?: CoinbaseFeeModel;
   config?: Partial<CoinbaseRangeMakerConfig>;
+  /** Optional O(N) causal indicator arrays precomputed over `candles15m` to avoid O(N^2) allocations in 180d backtests. */
+  precomputed?: S2PrecomputedSeries;
 }
 
 export function evaluateRangeMakerQuotes(input: EvaluateRangeMakerInput): RangeMakerQuoteDecision {
@@ -370,8 +402,8 @@ export function evaluateRangeMakerQuotes(input: EvaluateRangeMakerInput): RangeM
     return disarm("empty_candles", true);
   }
 
-  const causalCandles = input.candles15m.slice(0, idx + 1);
-  const bar = causalCandles[idx];
+  const bar = input.candles15m[idx];
+  const causalLen = idx + 1;
 
   // 1. Strict `RANGE_CALM` gate — immediately cancels pending maker orders when leaving `RANGE_CALM`!
   if (!input.regimeDecision.s2Allowed || input.regimeDecision.regime !== "RANGE_CALM") {
@@ -379,8 +411,8 @@ export function evaluateRangeMakerQuotes(input: EvaluateRangeMakerInput): RangeM
   }
 
   const minBars = Math.max(cfg.bbPeriod + 2, cfg.rsiPeriod + 2, cfg.atrPeriod + 2, cfg.emaPeriod + 2);
-  if (causalCandles.length < minBars) {
-    return disarm(`insufficient_warmup(${causalCandles.length}/${minBars})`, false, bar.ts);
+  if (causalLen < minBars) {
+    return disarm(`insufficient_warmup(${causalLen}/${minBars})`, false, bar.ts);
   }
 
   if (
@@ -398,19 +430,13 @@ export function evaluateRangeMakerQuotes(input: EvaluateRangeMakerInput): RangeM
     return disarm(`spread_exceeded(${spreadBps.toFixed(1)}bps>${cfg.maxSpreadBps}bps)`, true, bar.ts);
   }
 
-  const closes = causalCandles.map((c) => c.close);
-  const vwapArr = computeUtcSessionVwapSeries(causalCandles);
-  const emaArr = computeEmaSeries(closes, cfg.emaPeriod);
-  const bb20 = computeBollingerBandsSeries(closes, cfg.bbPeriod, cfg.layer1StdMult);
-  const rsiArr = computeWilderRsiSeries(closes, cfg.rsiPeriod);
-  const atrObj = computeWilderAtrSeries(causalCandles, cfg.atrPeriod);
-
-  const vwapUtc = vwapArr[idx];
-  const ema20 = emaArr[idx];
-  const bbMiddle = bb20.middle[idx];
-  const bbStdPop = bb20.stdPop[idx];
-  const rsi14 = rsiArr[idx];
-  const atr15m = atrObj.atr[idx];
+  const series = input.precomputed || buildS2PrecomputedSeries(input.candles15m.slice(0, idx + 1), cfg);
+  const vwapUtc = series.vwapUtc[idx];
+  const ema20 = series.ema20[idx];
+  const bbMiddle = series.bbMiddle[idx];
+  const bbStdPop = series.bbStdPop[idx];
+  const rsi14 = series.rsi14[idx];
+  const atr15m = series.atr15m[idx];
 
   if (
     !Number.isFinite(vwapUtc) ||

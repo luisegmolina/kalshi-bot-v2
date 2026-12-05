@@ -490,6 +490,35 @@ export interface BreakoutEntrySignal {
   sizing: S1PositionSizingResult | null;
 }
 
+export interface S1PrecomputedSeries {
+  priorUpper: number[];
+  priorLower: number[];
+  bbPctile: number[];
+  volSma: number[];
+  atr: number[];
+}
+
+export function buildS1PrecomputedSeries(
+  candles15m: ReadonlyArray<CryptoCandle>,
+  rawCfg?: Partial<CoinbaseBreakoutConfig>
+): S1PrecomputedSeries {
+  const cfg: CoinbaseBreakoutConfig = { ...DEFAULT_COINBASE_BREAKOUT_CONFIG, ...(rawCfg || {}) };
+  const closes = candles15m.map((c) => c.close);
+  const volumes = candles15m.map((c) => c.volume);
+  const donchian = computePriorDonchianChannels(candles15m, cfg.donchianPeriod);
+  const bb = computeBollingerBandsSeries(closes, cfg.bbPeriod, 2.0);
+  const bbPctile = computeRollingPercentileRankSeries(bb.bandwidthPct, cfg.bbPercentileLookback);
+  const volSma = computeSmaSeries(volumes, cfg.volumeSmaPeriod);
+  const atrSeries = computeWilderAtrSeries(candles15m, cfg.atrPeriod);
+  return {
+    priorUpper: donchian.priorUpper,
+    priorLower: donchian.priorLower,
+    bbPctile,
+    volSma,
+    atr: atrSeries.atr,
+  };
+}
+
 export interface EvaluateBreakoutEntryInput {
   candles15m: ReadonlyArray<CryptoCandle>;
   /** Index `i` of the closed bar being evaluated (defaults to `candles15m.length - 1`). Never reads `> evalIndex`! */
@@ -502,6 +531,8 @@ export interface EvaluateBreakoutEntryInput {
   lastSlExitBarTs?: number | null;
   feeModel?: CoinbaseFeeModel;
   config?: Partial<CoinbaseBreakoutConfig>;
+  /** Optional O(N) causal indicator arrays precomputed over `candles15m` to avoid O(N^2) allocations in 180d backtests. */
+  precomputed?: S1PrecomputedSeries;
 }
 
 export function evaluateBreakoutEntryAtBarClose(input: EvaluateBreakoutEntryInput): BreakoutEntrySignal {
@@ -529,9 +560,8 @@ export function evaluateBreakoutEntryAtBarClose(input: EvaluateBreakoutEntryInpu
     return skip("empty_candles");
   }
 
-  // Strictly slice causal history `0..idx` so future bars `> idx` are unreachable
-  const causalCandles = input.candles15m.slice(0, idx + 1);
-  const bar = causalCandles[idx];
+  const bar = input.candles15m[idx];
+  const causalLen = idx + 1;
 
   const minBarsNeeded = Math.max(
     cfg.donchianPeriod + 2,
@@ -539,8 +569,8 @@ export function evaluateBreakoutEntryAtBarClose(input: EvaluateBreakoutEntryInpu
     cfg.bbPeriod + cfg.compressionLookbackBars + 5,
     cfg.atrPeriod + 2
   );
-  if (causalCandles.length < minBarsNeeded) {
-    return skip(`insufficient_warmup(${causalCandles.length}/${minBarsNeeded})`, bar.ts);
+  if (causalLen < minBarsNeeded) {
+    return skip(`insufficient_warmup(${causalLen}/${minBarsNeeded})`, bar.ts);
   }
 
   // 1. Regime & 4h slope alignment check
@@ -574,19 +604,13 @@ export function evaluateBreakoutEntryAtBarClose(input: EvaluateBreakoutEntryInpu
     return skip(`spread_exceeded(${input.spreadBps}bps>${cfg.maxSpreadBps}bps)`, bar.ts);
   }
 
-  // 4. Compute causal indicators on `0..idx`
-  const closes = causalCandles.map((c) => c.close);
-  const volumes = causalCandles.map((c) => c.volume);
-  const donchian = computePriorDonchianChannels(causalCandles, cfg.donchianPeriod);
-  const bb = computeBollingerBandsSeries(closes, cfg.bbPeriod, 2.0);
-  const bbPctile = computeRollingPercentileRankSeries(bb.bandwidthPct, cfg.bbPercentileLookback);
-  const volSma = computeSmaSeries(volumes, cfg.volumeSmaPeriod);
-  const atrSeries = computeWilderAtrSeries(causalCandles, cfg.atrPeriod);
-
-  const priorUpper = donchian.priorUpper[idx];
-  const priorLower = donchian.priorLower[idx];
-  const atr15m = atrSeries.atr[idx];
-  const avgVol = volSma[idx];
+  // 4. Compute or read strictly causal indicators at `idx` (`0..idx` ONLY — never reads `> idx`!)
+  const series = input.precomputed || buildS1PrecomputedSeries(input.candles15m.slice(0, idx + 1), cfg);
+  const priorUpper = series.priorUpper[idx];
+  const priorLower = series.priorLower[idx];
+  const atr15m = series.atr[idx];
+  const avgVol = series.volSma[idx];
+  const bbPctile = series.bbPctile;
 
   if (!Number.isFinite(priorUpper) || !Number.isFinite(priorLower) || !Number.isFinite(atr15m) || atr15m <= 0) {
     return skip("indicator_nan", bar.ts);

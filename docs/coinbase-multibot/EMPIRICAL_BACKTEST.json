@@ -1,0 +1,569 @@
+{
+  "executedAtIso": "2026-12-05T22:52:19.146Z",
+  "durationMs": 2783,
+  "mainThreadEventLoopLagMs": {
+    "p50Ms": 0.125,
+    "p95Ms": 0.519,
+    "p99Ms": 0.912,
+    "maxMs": 2.427
+  },
+  "rangeStartIso": "2026-08-07T22:00:00.000Z",
+  "rangeEndIso": "2026-12-05T22:00:00.000Z",
+  "daysCovered": 120,
+  "splitBoundaryIso": "2026-10-31T01:45:00.000Z",
+  "parameterCombinationsTested": 1,
+  "fundingSource": "assumed_conservative",
+  "assumedHourlyFundingRate": 0.00001,
+  "assetsMetadata": {
+    "BTC": {
+      "productId": "BIP-20DEC30-CDE",
+      "dataSource": "perp",
+      "bars15m": 11399,
+      "bars1h": 2853,
+      "bars4h": 698,
+      "basisOverlap": null
+    },
+    "ETH": {
+      "productId": "ETP-20DEC30-CDE",
+      "dataSource": "perp",
+      "bars15m": 11382,
+      "bars1h": 2853,
+      "bars4h": 698,
+      "basisOverlap": null
+    },
+    "SOL": {
+      "productId": "SLP-20DEC30-CDE",
+      "dataSource": "perp",
+      "bars15m": 11221,
+      "bars1h": 2853,
+      "bars4h": 698,
+      "basisOverlap": null
+    }
+  },
+  "benchmarks": {
+    "buyAndHoldBasket": {
+      "name": "Buy & Hold Equiponderado (BTC/ETH/SOL)",
+      "initialCapitalUsd": 5250,
+      "netPnlUsd": -2187.85,
+      "netPnlPct": -41.67,
+      "maxDrawdownPct": 47.15,
+      "sharpeAnnualized": -7.781,
+      "tradesCount": 3,
+      "profitFactor": 0,
+      "expectancyR": 0
+    },
+    "randomEntrySameExits": {
+      "name": "Entradas Aleatorias + Salidas Idénticas (Monte Carlo Seed)",
+      "initialCapitalUsd": 5250,
+      "netPnlUsd": -750.43,
+      "netPnlPct": -14.29,
+      "maxDrawdownPct": 16.35,
+      "sharpeAnnualized": -5.908,
+      "tradesCount": 46,
+      "profitFactor": 0.47,
+      "expectancyR": -0.3073
+    }
+  },
+  "systems": {
+    "S1": {
+      "allocatedCapitalUsd": 3150,
+      "validationGate": {
+        "passed": false,
+        "statusLabel": "NO VALIDADO",
+        "failedReasons": [
+          "Profit Factor OOS bajo (0.93 < 1.20)",
+          "Expectativa OOS baja (-0.037R < +0.10R)",
+          "Max Drawdown OOS excedido (10.68% > 10.00%)"
+        ],
+        "thresholds": {
+          "minProfitFactor": 1.2,
+          "minExpectancyR": 0.1,
+          "minOosTrades": 50,
+          "maxDrawdownPct": 10
+        }
+      },
+      "fullWindow": {
+        "initialCapitalUsd": 3150,
+        "finalEquityUsd": 2692.58,
+        "netPnlUsd": -457.42,
+        "netPnlPct": -14.52,
+        "grossProfitUsd": 2203.95,
+        "grossLossUsd": 2661.36,
+        "profitFactor": 0.828,
+        "profitFactorCapped": false,
+        "tradesCount": 152,
+        "winsCount": 52,
+        "lossesCount": 100,
+        "winRatePct": 34.21,
+        "expectancyR": -0.0972,
+        "expectancyRBootstrap95Ci": [
+          -0.2927,
+          0.0994
+        ],
+        "sharpeAnnualized": -1.135,
+        "sortinoAnnualized": -1.81,
+        "maxDrawdownUsd": 1240.58,
+        "maxDrawdownPct": 33.93,
+        "totalFeesUsd": 673.38,
+        "totalFundingCostUsd": -1.81,
+        "totalSlippageUsd": 464.2,
+        "byAsset": {
+          "BTC": {
+            "tradesCount": 50,
+            "netPnlUsd": -39.83,
+            "winRatePct": 36,
+            "profitFactor": 0.953,
+            "expectancyR": -0.0261
+          },
+          "ETH": {
+            "tradesCount": 52,
+            "netPnlUsd": -317.1,
+            "winRatePct": 28.85,
+            "profitFactor": 0.656,
+            "expectancyR": -0.1884
+          },
+          "SOL": {
+            "tradesCount": 50,
+            "netPnlUsd": -100.49,
+            "winRatePct": 38,
+            "profitFactor": 0.887,
+            "expectancyR": -0.0734
+          }
+        }
+      },
+      "inSample": {
+        "initialCapitalUsd": 3150,
+        "finalEquityUsd": 2752.39,
+        "netPnlUsd": -397.61,
+        "netPnlPct": -12.62,
+        "grossProfitUsd": 1385.81,
+        "grossLossUsd": 1783.42,
+        "profitFactor": 0.777,
+        "profitFactorCapped": false,
+        "tradesCount": 96,
+        "winsCount": 32,
+        "lossesCount": 64,
+        "winRatePct": 33.33,
+        "expectancyR": -0.1326,
+        "expectancyRBootstrap95Ci": [
+          -0.3801,
+          0.1322
+        ],
+        "sharpeAnnualized": -1.539,
+        "sortinoAnnualized": -2.219,
+        "maxDrawdownUsd": 977.8,
+        "maxDrawdownPct": 26.74,
+        "totalFeesUsd": 444.19,
+        "totalFundingCostUsd": 0.62,
+        "totalSlippageUsd": 314.95,
+        "byAsset": {
+          "BTC": {
+            "tradesCount": 33,
+            "netPnlUsd": -27.32,
+            "winRatePct": 36.36,
+            "profitFactor": 0.95,
+            "expectancyR": -0.03
+          },
+          "ETH": {
+            "tradesCount": 31,
+            "netPnlUsd": -308.72,
+            "winRatePct": 25.81,
+            "profitFactor": 0.532,
+            "expectancyR": -0.3055
+          },
+          "SOL": {
+            "tradesCount": 32,
+            "netPnlUsd": -61.56,
+            "winRatePct": 37.5,
+            "profitFactor": 0.894,
+            "expectancyR": -0.0708
+          }
+        }
+      },
+      "outOfSample": {
+        "initialCapitalUsd": 3150,
+        "finalEquityUsd": 3090.19,
+        "netPnlUsd": -59.81,
+        "netPnlPct": -1.9,
+        "grossProfitUsd": 818.13,
+        "grossLossUsd": 877.95,
+        "profitFactor": 0.932,
+        "profitFactorCapped": false,
+        "tradesCount": 56,
+        "winsCount": 20,
+        "lossesCount": 36,
+        "winRatePct": 35.71,
+        "expectancyR": -0.0366,
+        "expectancyRBootstrap95Ci": [
+          -0.3359,
+          0.293
+        ],
+        "sharpeAnnualized": -0.374,
+        "sortinoAnnualized": -0.74,
+        "maxDrawdownUsd": 336.5,
+        "maxDrawdownPct": 10.68,
+        "totalFeesUsd": 229.19,
+        "totalFundingCostUsd": -2.43,
+        "totalSlippageUsd": 149.25,
+        "byAsset": {
+          "BTC": {
+            "tradesCount": 17,
+            "netPnlUsd": -12.51,
+            "winRatePct": 35.29,
+            "profitFactor": 0.959,
+            "expectancyR": -0.0186
+          },
+          "ETH": {
+            "tradesCount": 21,
+            "netPnlUsd": -8.38,
+            "winRatePct": 33.33,
+            "profitFactor": 0.968,
+            "expectancyR": -0.0157
+          },
+          "SOL": {
+            "tradesCount": 18,
+            "netPnlUsd": -38.92,
+            "winRatePct": 38.89,
+            "profitFactor": 0.875,
+            "expectancyR": -0.0779
+          }
+        }
+      }
+    },
+    "S2": {
+      "allocatedCapitalUsd": 2100,
+      "validationGate": {
+        "passed": false,
+        "statusLabel": "NO VALIDADO",
+        "failedReasons": [
+          "Muestra OOS insuficiente (11 < 50 trades)",
+          "Profit Factor OOS bajo (0.34 < 1.20)",
+          "Expectativa OOS baja (-0.411R < +0.10R)"
+        ],
+        "thresholds": {
+          "minProfitFactor": 1.2,
+          "minExpectancyR": 0.1,
+          "minOosTrades": 50,
+          "maxDrawdownPct": 10
+        }
+      },
+      "fullWindow": {
+        "initialCapitalUsd": 2100,
+        "finalEquityUsd": 1986.51,
+        "netPnlUsd": -113.49,
+        "netPnlPct": -5.4,
+        "grossProfitUsd": 139.71,
+        "grossLossUsd": 253.2,
+        "profitFactor": 0.552,
+        "profitFactorCapped": false,
+        "tradesCount": 29,
+        "winsCount": 11,
+        "lossesCount": 18,
+        "winRatePct": 37.93,
+        "expectancyR": -0.2416,
+        "expectancyRBootstrap95Ci": [
+          -0.6131,
+          0.155
+        ],
+        "sharpeAnnualized": -2.518,
+        "sortinoAnnualized": -3.036,
+        "maxDrawdownUsd": 152.55,
+        "maxDrawdownPct": 7.15,
+        "totalFeesUsd": 57.5,
+        "totalFundingCostUsd": 1.26,
+        "totalSlippageUsd": 33.48,
+        "byAsset": {
+          "BTC": {
+            "tradesCount": 9,
+            "netPnlUsd": -29.17,
+            "winRatePct": 44.44,
+            "profitFactor": 0.573,
+            "expectancyR": -0.1127
+          },
+          "ETH": {
+            "tradesCount": 7,
+            "netPnlUsd": 14.47,
+            "winRatePct": 57.14,
+            "profitFactor": 1.435,
+            "expectancyR": 0.1702
+          },
+          "SOL": {
+            "tradesCount": 13,
+            "netPnlUsd": -98.79,
+            "winRatePct": 23.08,
+            "profitFactor": 0.348,
+            "expectancyR": -0.5525
+          }
+        }
+      },
+      "inSample": {
+        "initialCapitalUsd": 2100,
+        "finalEquityUsd": 2059.8,
+        "netPnlUsd": -40.2,
+        "netPnlPct": -1.91,
+        "grossProfitUsd": 101.31,
+        "grossLossUsd": 141.51,
+        "profitFactor": 0.716,
+        "profitFactorCapped": false,
+        "tradesCount": 18,
+        "winsCount": 8,
+        "lossesCount": 10,
+        "winRatePct": 44.44,
+        "expectancyR": -0.1381,
+        "expectancyRBootstrap95Ci": [
+          -0.6024,
+          0.3433
+        ],
+        "sharpeAnnualized": -1.481,
+        "sortinoAnnualized": -1.842,
+        "maxDrawdownUsd": 105.93,
+        "maxDrawdownPct": 4.97,
+        "totalFeesUsd": 32.7,
+        "totalFundingCostUsd": 0.85,
+        "totalSlippageUsd": 21.5,
+        "byAsset": {
+          "BTC": {
+            "tradesCount": 5,
+            "netPnlUsd": 23.52,
+            "winRatePct": 80,
+            "profitFactor": 2.5,
+            "expectancyR": 0.4694
+          },
+          "ETH": {
+            "tradesCount": 4,
+            "netPnlUsd": -0.35,
+            "winRatePct": 50,
+            "profitFactor": 0.985,
+            "expectancyR": 0.1384
+          },
+          "SOL": {
+            "tradesCount": 9,
+            "netPnlUsd": -63.37,
+            "winRatePct": 22.22,
+            "profitFactor": 0.383,
+            "expectancyR": -0.5985
+          }
+        }
+      },
+      "outOfSample": {
+        "initialCapitalUsd": 2100,
+        "finalEquityUsd": 2026.71,
+        "netPnlUsd": -73.29,
+        "netPnlPct": -3.49,
+        "grossProfitUsd": 38.4,
+        "grossLossUsd": 111.69,
+        "profitFactor": 0.344,
+        "profitFactorCapped": false,
+        "tradesCount": 11,
+        "winsCount": 3,
+        "lossesCount": 8,
+        "winRatePct": 27.27,
+        "expectancyR": -0.4109,
+        "expectancyRBootstrap95Ci": [
+          -0.9362,
+          0.226
+        ],
+        "sharpeAnnualized": -4.26,
+        "sortinoAnnualized": -4.944,
+        "maxDrawdownUsd": 86.33,
+        "maxDrawdownPct": 4.1,
+        "totalFeesUsd": 24.8,
+        "totalFundingCostUsd": 0.41,
+        "totalSlippageUsd": 11.98,
+        "byAsset": {
+          "BTC": {
+            "tradesCount": 4,
+            "netPnlUsd": -52.7,
+            "winRatePct": 0,
+            "profitFactor": 0,
+            "expectancyR": -0.8404
+          },
+          "ETH": {
+            "tradesCount": 3,
+            "netPnlUsd": 14.82,
+            "winRatePct": 66.67,
+            "profitFactor": 2.445,
+            "expectancyR": 0.2124
+          },
+          "SOL": {
+            "tradesCount": 4,
+            "netPnlUsd": -35.41,
+            "winRatePct": 25,
+            "profitFactor": 0.273,
+            "expectancyR": -0.4489
+          }
+        }
+      }
+    },
+    "COMBINED": {
+      "allocatedCapitalUsd": 5250,
+      "validationGate": {
+        "passed": false,
+        "statusLabel": "NO VALIDADO",
+        "failedReasons": [
+          "Muestra OOS insuficiente (45 < 50 trades)",
+          "Profit Factor OOS bajo (0.84 < 1.20)",
+          "Expectativa OOS baja (-0.121R < +0.10R)"
+        ],
+        "thresholds": {
+          "minProfitFactor": 1.2,
+          "minExpectancyR": 0.1,
+          "minOosTrades": 50,
+          "maxDrawdownPct": 10
+        }
+      },
+      "fullWindow": {
+        "initialCapitalUsd": 5250,
+        "finalEquityUsd": 5199.89,
+        "netPnlUsd": -50.11,
+        "netPnlPct": -0.95,
+        "grossProfitUsd": 1396.63,
+        "grossLossUsd": 1446.75,
+        "profitFactor": 0.965,
+        "profitFactorCapped": false,
+        "tradesCount": 100,
+        "winsCount": 37,
+        "lossesCount": 63,
+        "winRatePct": 37,
+        "expectancyR": -0.0435,
+        "expectancyRBootstrap95Ci": [
+          -0.2829,
+          0.1962
+        ],
+        "sharpeAnnualized": -0.161,
+        "sortinoAnnualized": -0.275,
+        "maxDrawdownUsd": 554.36,
+        "maxDrawdownPct": 9.78,
+        "totalFeesUsd": 327.67,
+        "totalFundingCostUsd": 0.14,
+        "totalSlippageUsd": 220.71,
+        "byAsset": {
+          "BTC": {
+            "tradesCount": 25,
+            "netPnlUsd": 27.42,
+            "winRatePct": 40,
+            "profitFactor": 1.078,
+            "expectancyR": 0.0413
+          },
+          "ETH": {
+            "tradesCount": 33,
+            "netPnlUsd": -85.86,
+            "winRatePct": 36.36,
+            "profitFactor": 0.823,
+            "expectancyR": -0.0385
+          },
+          "SOL": {
+            "tradesCount": 42,
+            "netPnlUsd": 8.33,
+            "winRatePct": 35.71,
+            "profitFactor": 1.014,
+            "expectancyR": -0.098
+          }
+        }
+      },
+      "inSample": {
+        "initialCapitalUsd": 5250,
+        "finalEquityUsd": 5302.3,
+        "netPnlUsd": 52.3,
+        "netPnlPct": 1,
+        "grossProfitUsd": 853.85,
+        "grossLossUsd": 801.55,
+        "profitFactor": 1.065,
+        "profitFactorCapped": false,
+        "tradesCount": 55,
+        "winsCount": 23,
+        "lossesCount": 32,
+        "winRatePct": 41.82,
+        "expectancyR": 0.0198,
+        "expectancyRBootstrap95Ci": [
+          -0.3166,
+          0.3563
+        ],
+        "sharpeAnnualized": 0.396,
+        "sortinoAnnualized": 0.723,
+        "maxDrawdownUsd": 404.16,
+        "maxDrawdownPct": 7.13,
+        "totalFeesUsd": 176.21,
+        "totalFundingCostUsd": 1.22,
+        "totalSlippageUsd": 125.37,
+        "byAsset": {
+          "BTC": {
+            "tradesCount": 11,
+            "netPnlUsd": 25.75,
+            "winRatePct": 54.55,
+            "profitFactor": 1.183,
+            "expectancyR": 0.232
+          },
+          "ETH": {
+            "tradesCount": 18,
+            "netPnlUsd": -145.14,
+            "winRatePct": 33.33,
+            "profitFactor": 0.584,
+            "expectancyR": -0.1805
+          },
+          "SOL": {
+            "tradesCount": 26,
+            "netPnlUsd": 171.7,
+            "winRatePct": 42.31,
+            "profitFactor": 1.551,
+            "expectancyR": 0.0688
+          }
+        }
+      },
+      "outOfSample": {
+        "initialCapitalUsd": 5250,
+        "finalEquityUsd": 5147.58,
+        "netPnlUsd": -102.42,
+        "netPnlPct": -1.95,
+        "grossProfitUsd": 542.78,
+        "grossLossUsd": 645.2,
+        "profitFactor": 0.841,
+        "profitFactorCapped": false,
+        "tradesCount": 45,
+        "winsCount": 14,
+        "lossesCount": 31,
+        "winRatePct": 31.11,
+        "expectancyR": -0.121,
+        "expectancyRBootstrap95Ci": [
+          -0.4146,
+          0.2377
+        ],
+        "sharpeAnnualized": -1.424,
+        "sortinoAnnualized": -2.161,
+        "maxDrawdownUsd": 237.43,
+        "maxDrawdownPct": 4.44,
+        "totalFeesUsd": 151.46,
+        "totalFundingCostUsd": -1.08,
+        "totalSlippageUsd": 95.33,
+        "byAsset": {
+          "BTC": {
+            "tradesCount": 14,
+            "netPnlUsd": 1.67,
+            "winRatePct": 28.57,
+            "profitFactor": 1.008,
+            "expectancyR": -0.1085
+          },
+          "ETH": {
+            "tradesCount": 15,
+            "netPnlUsd": 59.28,
+            "winRatePct": 40,
+            "profitFactor": 1.435,
+            "expectancyR": 0.132
+          },
+          "SOL": {
+            "tradesCount": 16,
+            "netPnlUsd": -163.37,
+            "winRatePct": 25,
+            "profitFactor": 0.456,
+            "expectancyR": -0.3691
+          }
+        }
+      }
+    }
+  },
+  "limitationsNotes": [
+    "Fills maker (post_only) simulados únicamente cuando el mínimo/máximo de la barra 15m atraviesa el precio límite más 1 tick(s) de cola, descontando 1.5 bps de selección adversa.",
+    "Peor caso intrabarra aplicado estrictamente: si Hard SL y TP se alcanzan en la misma vela 15m, siempre se ejecuta primero el Stop Loss.",
+    "Coinbase no publica historial público no autenticado de funding_rate para CDE perps; se aplicó una tasa horaria conservadora supuesta de 0.0010%/hora (el largo paga cuando es positiva)."
+  ]
+}
