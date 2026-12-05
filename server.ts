@@ -237,7 +237,7 @@ import { extractTradePnlUsd, isClosedTradeSide } from "./src/analytics.js";
 let assetVerCache: { sig: string; v: string } | null = null;
 function getAssetVersion(): string {
   try {
-    const files = ["app-core.js", "app-live.js", "app-pro.js", "styles.css"].map((f) => fs.statSync(path.join(process.cwd(), "public", f)));
+    const files = ["app-core.js", "app-live.js", "app-pro.js", "app-crypto-portfolio.js", "styles.css"].map((f) => fs.statSync(path.join(process.cwd(), "public", f)));
     const sig = files.map((st) => `${st.size}:${Math.floor(st.mtimeMs)}`).join("|");
     if (assetVerCache && assetVerCache.sig === sig) return assetVerCache.v;
     const v = crypto.createHash("sha1").update(sig).digest("hex").slice(0, 8);
@@ -487,7 +487,7 @@ app.get("/styles.css", (_req, res) => {
   res.sendFile(cssPath);
 });
 
-app.get(["/app-core.js", "/app-live.js", "/app-profile-ranking.js", "/app-pro.js"], (req, res) => {
+app.get(["/app-core.js", "/app-live.js", "/app-profile-ranking.js", "/app-pro.js", "/app-crypto-portfolio.js"], (req, res) => {
   const jsFile =
     req.path === "/app-core.js"
       ? "app-core.js"
@@ -495,7 +495,9 @@ app.get(["/app-core.js", "/app-live.js", "/app-profile-ranking.js", "/app-pro.js
         ? "app-profile-ranking.js"
         : req.path === "/app-pro.js"
           ? "app-pro.js"
-          : "app-live.js";
+          : req.path === "/app-crypto-portfolio.js"
+            ? "app-crypto-portfolio.js"
+            : "app-live.js";
   const jsPath = path.join(process.cwd(), "public", jsFile);
   if (!fs.existsSync(jsPath)) {
     res.status(404).type("application/javascript").send(`/* ${jsFile} not found */`);

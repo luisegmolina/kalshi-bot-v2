@@ -1,9 +1,9 @@
 # Backtest Empírico Real (120 días) — Coinbase CFM Nano Perps (BTC, ETH, SOL)
 
-- **Rango evaluado:** `2026-08-07T22:00:00.000Z` → `2026-12-05T22:00:00.000Z` (`120` días)
-- **Frontera Walk-Forward (70% IS / 30% OOS congelado):** `2026-10-31T01:45:00.000Z` (`parameterCombinationsTested = 1`)
+- **Rango evaluado:** `2026-08-07T23:00:00.000Z` → `2026-12-05T23:00:00.000Z` (`120` días)
+- **Frontera Walk-Forward (70% IS / 30% OOS congelado):** `2026-10-31T02:45:00.000Z` (`parameterCombinationsTested = 1`)
 - **Fuente de Funding:** `assumed_conservative` (`0.0010%/hora`)
-- **Duración en `worker_threads`:** `2783 ms` · **Event-Loop Lag Hilo Principal:** `p50=0.125ms, p95=0.519ms, p99=0.912ms, max=2.427ms`
+- **Duración en `worker_threads`:** `2915 ms` · **Event-Loop Lag Hilo Principal:** `p50=0.142ms, p95=0.535ms, p99=1.215ms, max=8.711ms`
 
 ## 1. Fuentes de Datos Reales por Activo
 | Activo | Producto Usado | `dataSource` | Velas 15m | Velas 1h | Velas 4h UTC | Basis Overlap |
@@ -20,8 +20,8 @@
 | **Combinado (S1+S2)** | $5250 | $-50.11 (-0.95%) | 100 | $-102.42 (-1.95%) | 45 | 0.84 | -0.121R [-0.41R, 0.24R] | 4.44% | -1.42 | **NO VALIDADO** |
 
 ## 3. Benchmarks en Ventana Out-of-Sample (OOS)
-- **Buy & Hold Equiponderado (BTC/ETH/SOL):** PnL Neto `$-2187.85` (`-41.67%`), Max DD `47.15%`, Sharpe `-7.78`
-- **Entradas Aleatorias + Salidas Idénticas (Monte Carlo Seed):** PnL Neto `$-750.43` (`-14.29%`), Trades `46`, PF `0.47`, Expectativa `-0.307R`
+- **Buy & Hold Equiponderado (BTC/ETH/SOL):** PnL Neto `$-2241.38` (`-42.69%`), Max DD `47.15%`, Sharpe `-7.93`
+- **Entradas Aleatorias + Salidas Idénticas (Monte Carlo Seed):** PnL Neto `$-937.86` (`-17.86%`), Trades `46`, PF `0.36`, Expectativa `-0.396R`
 
 ## 4. Motivos del Gate de Validación y Limitaciones
 - **S1:** Profit Factor OOS bajo (0.93 < 1.20); Expectativa OOS baja (-0.037R < +0.10R); Max Drawdown OOS excedido (10.68% > 10.00%)

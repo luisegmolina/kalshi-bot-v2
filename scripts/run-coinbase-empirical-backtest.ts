@@ -134,9 +134,9 @@ async function main() {
         COMBINED: {
           allocatedCapitalUsd: res.systems.COMBINED.allocatedCapitalUsd,
           validationGate: res.systems.COMBINED.validationGate,
-          fullWindow: { ...res.systems.COMBINED.fullWindow, dailyEquityCurve: undefined },
+          fullWindow: res.systems.COMBINED.fullWindow,
           inSample: { ...res.systems.COMBINED.inSample, dailyEquityCurve: undefined },
-          outOfSample: { ...res.systems.COMBINED.outOfSample, dailyEquityCurve: undefined },
+          outOfSample: res.systems.COMBINED.outOfSample,
         },
       },
       limitationsNotes: res.limitationsNotes,

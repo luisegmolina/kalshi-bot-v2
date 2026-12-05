@@ -1,16 +1,16 @@
 {
-  "executedAtIso": "2026-12-05T22:52:19.146Z",
-  "durationMs": 2783,
+  "executedAtIso": "2026-12-05T23:09:59.197Z",
+  "durationMs": 2915,
   "mainThreadEventLoopLagMs": {
-    "p50Ms": 0.125,
-    "p95Ms": 0.519,
-    "p99Ms": 0.912,
-    "maxMs": 2.427
+    "p50Ms": 0.142,
+    "p95Ms": 0.535,
+    "p99Ms": 1.215,
+    "maxMs": 8.711
   },
-  "rangeStartIso": "2026-08-07T22:00:00.000Z",
-  "rangeEndIso": "2026-12-05T22:00:00.000Z",
+  "rangeStartIso": "2026-08-07T23:00:00.000Z",
+  "rangeEndIso": "2026-12-05T23:00:00.000Z",
   "daysCovered": 120,
-  "splitBoundaryIso": "2026-10-31T01:45:00.000Z",
+  "splitBoundaryIso": "2026-10-31T02:45:00.000Z",
   "parameterCombinationsTested": 1,
   "fundingSource": "assumed_conservative",
   "assumedHourlyFundingRate": 0.00001,
@@ -44,10 +44,10 @@
     "buyAndHoldBasket": {
       "name": "Buy & Hold Equiponderado (BTC/ETH/SOL)",
       "initialCapitalUsd": 5250,
-      "netPnlUsd": -2187.85,
-      "netPnlPct": -41.67,
+      "netPnlUsd": -2241.38,
+      "netPnlPct": -42.69,
       "maxDrawdownPct": 47.15,
-      "sharpeAnnualized": -7.781,
+      "sharpeAnnualized": -7.931,
       "tradesCount": 3,
       "profitFactor": 0,
       "expectancyR": 0
@@ -55,13 +55,13 @@
     "randomEntrySameExits": {
       "name": "Entradas Aleatorias + Salidas Idénticas (Monte Carlo Seed)",
       "initialCapitalUsd": 5250,
-      "netPnlUsd": -750.43,
-      "netPnlPct": -14.29,
-      "maxDrawdownPct": 16.35,
-      "sharpeAnnualized": -5.908,
+      "netPnlUsd": -937.86,
+      "netPnlPct": -17.86,
+      "maxDrawdownPct": 18.99,
+      "sharpeAnnualized": -8.521,
       "tradesCount": 46,
-      "profitFactor": 0.47,
-      "expectancyR": -0.3073
+      "profitFactor": 0.359,
+      "expectancyR": -0.3962
     }
   },
   "systems": {
@@ -437,6 +437,855 @@
         "totalFeesUsd": 327.67,
         "totalFundingCostUsd": 0.14,
         "totalSlippageUsd": 220.71,
+        "dailyEquityCurve": [
+          {
+            "dayUtc": "2026-08-07",
+            "tsSec": 1786146300,
+            "equityUsd": 5250,
+            "drawdownUsd": 0,
+            "drawdownPct": 0
+          },
+          {
+            "dayUtc": "2026-08-08",
+            "tsSec": 1786232700,
+            "equityUsd": 5250,
+            "drawdownUsd": 0,
+            "drawdownPct": 0
+          },
+          {
+            "dayUtc": "2026-08-09",
+            "tsSec": 1786319100,
+            "equityUsd": 5250,
+            "drawdownUsd": 0,
+            "drawdownPct": 0
+          },
+          {
+            "dayUtc": "2026-08-10",
+            "tsSec": 1786405500,
+            "equityUsd": 5250,
+            "drawdownUsd": 0,
+            "drawdownPct": 0
+          },
+          {
+            "dayUtc": "2026-08-11",
+            "tsSec": 1786491900,
+            "equityUsd": 5250,
+            "drawdownUsd": 0,
+            "drawdownPct": 0
+          },
+          {
+            "dayUtc": "2026-08-12",
+            "tsSec": 1786578300,
+            "equityUsd": 5250,
+            "drawdownUsd": 0,
+            "drawdownPct": 0
+          },
+          {
+            "dayUtc": "2026-08-13",
+            "tsSec": 1786664700,
+            "equityUsd": 5250,
+            "drawdownUsd": 0,
+            "drawdownPct": 0
+          },
+          {
+            "dayUtc": "2026-08-14",
+            "tsSec": 1786751100,
+            "equityUsd": 5250,
+            "drawdownUsd": 0,
+            "drawdownPct": 0
+          },
+          {
+            "dayUtc": "2026-08-15",
+            "tsSec": 1786837500,
+            "equityUsd": 5250,
+            "drawdownUsd": 0,
+            "drawdownPct": 0
+          },
+          {
+            "dayUtc": "2026-08-16",
+            "tsSec": 1786923900,
+            "equityUsd": 5250,
+            "drawdownUsd": 0,
+            "drawdownPct": 0
+          },
+          {
+            "dayUtc": "2026-08-17",
+            "tsSec": 1787010300,
+            "equityUsd": 5250,
+            "drawdownUsd": 0,
+            "drawdownPct": 0
+          },
+          {
+            "dayUtc": "2026-08-18",
+            "tsSec": 1787096700,
+            "equityUsd": 5250,
+            "drawdownUsd": 0,
+            "drawdownPct": 0
+          },
+          {
+            "dayUtc": "2026-08-19",
+            "tsSec": 1787183100,
+            "equityUsd": 5250,
+            "drawdownUsd": 0,
+            "drawdownPct": 0
+          },
+          {
+            "dayUtc": "2026-08-20",
+            "tsSec": 1787269500,
+            "equityUsd": 5256.84,
+            "drawdownUsd": 58,
+            "drawdownPct": 1.09
+          },
+          {
+            "dayUtc": "2026-08-21",
+            "tsSec": 1787355900,
+            "equityUsd": 5471.33,
+            "drawdownUsd": 32.33,
+            "drawdownPct": 0.59
+          },
+          {
+            "dayUtc": "2026-08-22",
+            "tsSec": 1787442300,
+            "equityUsd": 5566.56,
+            "drawdownUsd": 0,
+            "drawdownPct": 0
+          },
+          {
+            "dayUtc": "2026-08-23",
+            "tsSec": 1787528700,
+            "equityUsd": 5566.56,
+            "drawdownUsd": 0,
+            "drawdownPct": 0
+          },
+          {
+            "dayUtc": "2026-08-24",
+            "tsSec": 1787615100,
+            "equityUsd": 5566.56,
+            "drawdownUsd": 0,
+            "drawdownPct": 0
+          },
+          {
+            "dayUtc": "2026-08-25",
+            "tsSec": 1787701500,
+            "equityUsd": 5604.59,
+            "drawdownUsd": 10.81,
+            "drawdownPct": 0.19
+          },
+          {
+            "dayUtc": "2026-08-26",
+            "tsSec": 1787787900,
+            "equityUsd": 5636.96,
+            "drawdownUsd": 2.4,
+            "drawdownPct": 0.04
+          },
+          {
+            "dayUtc": "2026-08-27",
+            "tsSec": 1787874300,
+            "equityUsd": 5641.6,
+            "drawdownUsd": 26.01,
+            "drawdownPct": 0.46
+          },
+          {
+            "dayUtc": "2026-08-28",
+            "tsSec": 1787960700,
+            "equityUsd": 5625.91,
+            "drawdownUsd": 41.69,
+            "drawdownPct": 0.74
+          },
+          {
+            "dayUtc": "2026-08-29",
+            "tsSec": 1788047100,
+            "equityUsd": 5625.91,
+            "drawdownUsd": 41.69,
+            "drawdownPct": 0.74
+          },
+          {
+            "dayUtc": "2026-08-30",
+            "tsSec": 1788133500,
+            "equityUsd": 5625.91,
+            "drawdownUsd": 41.69,
+            "drawdownPct": 0.74
+          },
+          {
+            "dayUtc": "2026-08-31",
+            "tsSec": 1788219900,
+            "equityUsd": 5625.91,
+            "drawdownUsd": 41.69,
+            "drawdownPct": 0.74
+          },
+          {
+            "dayUtc": "2026-09-01",
+            "tsSec": 1788306300,
+            "equityUsd": 5616.89,
+            "drawdownUsd": 50.71,
+            "drawdownPct": 0.89
+          },
+          {
+            "dayUtc": "2026-09-02",
+            "tsSec": 1788392700,
+            "equityUsd": 5616.89,
+            "drawdownUsd": 50.71,
+            "drawdownPct": 0.89
+          },
+          {
+            "dayUtc": "2026-09-03",
+            "tsSec": 1788479100,
+            "equityUsd": 5616.89,
+            "drawdownUsd": 50.71,
+            "drawdownPct": 0.89
+          },
+          {
+            "dayUtc": "2026-09-04",
+            "tsSec": 1788565500,
+            "equityUsd": 5585.39,
+            "drawdownUsd": 82.21,
+            "drawdownPct": 1.45
+          },
+          {
+            "dayUtc": "2026-09-05",
+            "tsSec": 1788651900,
+            "equityUsd": 5585.39,
+            "drawdownUsd": 82.21,
+            "drawdownPct": 1.45
+          },
+          {
+            "dayUtc": "2026-09-06",
+            "tsSec": 1788738300,
+            "equityUsd": 5585.39,
+            "drawdownUsd": 82.21,
+            "drawdownPct": 1.45
+          },
+          {
+            "dayUtc": "2026-09-07",
+            "tsSec": 1788824700,
+            "equityUsd": 5523.2,
+            "drawdownUsd": 144.41,
+            "drawdownPct": 2.55
+          },
+          {
+            "dayUtc": "2026-09-08",
+            "tsSec": 1788911100,
+            "equityUsd": 5505.75,
+            "drawdownUsd": 161.85,
+            "drawdownPct": 2.86
+          },
+          {
+            "dayUtc": "2026-09-09",
+            "tsSec": 1788997500,
+            "equityUsd": 5490.02,
+            "drawdownUsd": 177.58,
+            "drawdownPct": 3.13
+          },
+          {
+            "dayUtc": "2026-09-10",
+            "tsSec": 1789083900,
+            "equityUsd": 5468.45,
+            "drawdownUsd": 204.55,
+            "drawdownPct": 3.61
+          },
+          {
+            "dayUtc": "2026-09-11",
+            "tsSec": 1789170300,
+            "equityUsd": 5458.61,
+            "drawdownUsd": 208.99,
+            "drawdownPct": 3.69
+          },
+          {
+            "dayUtc": "2026-09-12",
+            "tsSec": 1789256700,
+            "equityUsd": 5458.61,
+            "drawdownUsd": 208.99,
+            "drawdownPct": 3.69
+          },
+          {
+            "dayUtc": "2026-09-13",
+            "tsSec": 1789343100,
+            "equityUsd": 5458.61,
+            "drawdownUsd": 208.99,
+            "drawdownPct": 3.69
+          },
+          {
+            "dayUtc": "2026-09-14",
+            "tsSec": 1789429500,
+            "equityUsd": 5458.61,
+            "drawdownUsd": 208.99,
+            "drawdownPct": 3.69
+          },
+          {
+            "dayUtc": "2026-09-15",
+            "tsSec": 1789515900,
+            "equityUsd": 5458.61,
+            "drawdownUsd": 208.99,
+            "drawdownPct": 3.69
+          },
+          {
+            "dayUtc": "2026-09-16",
+            "tsSec": 1789602300,
+            "equityUsd": 5428.21,
+            "drawdownUsd": 239.39,
+            "drawdownPct": 4.22
+          },
+          {
+            "dayUtc": "2026-09-17",
+            "tsSec": 1789688700,
+            "equityUsd": 5431.59,
+            "drawdownUsd": 237.21,
+            "drawdownPct": 4.19
+          },
+          {
+            "dayUtc": "2026-09-18",
+            "tsSec": 1789775100,
+            "equityUsd": 5433.74,
+            "drawdownUsd": 233.86,
+            "drawdownPct": 4.13
+          },
+          {
+            "dayUtc": "2026-09-19",
+            "tsSec": 1789861500,
+            "equityUsd": 5433.74,
+            "drawdownUsd": 233.86,
+            "drawdownPct": 4.13
+          },
+          {
+            "dayUtc": "2026-09-20",
+            "tsSec": 1789947900,
+            "equityUsd": 5433.74,
+            "drawdownUsd": 233.86,
+            "drawdownPct": 4.13
+          },
+          {
+            "dayUtc": "2026-09-21",
+            "tsSec": 1790034300,
+            "equityUsd": 5504.9,
+            "drawdownUsd": 162.7,
+            "drawdownPct": 2.87
+          },
+          {
+            "dayUtc": "2026-09-22",
+            "tsSec": 1790120700,
+            "equityUsd": 5380.09,
+            "drawdownUsd": 287.51,
+            "drawdownPct": 5.07
+          },
+          {
+            "dayUtc": "2026-09-23",
+            "tsSec": 1790207100,
+            "equityUsd": 5349.28,
+            "drawdownUsd": 318.33,
+            "drawdownPct": 5.62
+          },
+          {
+            "dayUtc": "2026-09-24",
+            "tsSec": 1790293500,
+            "equityUsd": 5349.28,
+            "drawdownUsd": 318.33,
+            "drawdownPct": 5.62
+          },
+          {
+            "dayUtc": "2026-09-25",
+            "tsSec": 1790379900,
+            "equityUsd": 5447.2,
+            "drawdownUsd": 220.4,
+            "drawdownPct": 3.89
+          },
+          {
+            "dayUtc": "2026-09-26",
+            "tsSec": 1790466300,
+            "equityUsd": 5447.2,
+            "drawdownUsd": 220.4,
+            "drawdownPct": 3.89
+          },
+          {
+            "dayUtc": "2026-09-27",
+            "tsSec": 1790552700,
+            "equityUsd": 5447.2,
+            "drawdownUsd": 220.4,
+            "drawdownPct": 3.89
+          },
+          {
+            "dayUtc": "2026-09-28",
+            "tsSec": 1790639100,
+            "equityUsd": 5439.5,
+            "drawdownUsd": 228.1,
+            "drawdownPct": 4.02
+          },
+          {
+            "dayUtc": "2026-09-29",
+            "tsSec": 1790725500,
+            "equityUsd": 5449.9,
+            "drawdownUsd": 217.71,
+            "drawdownPct": 3.84
+          },
+          {
+            "dayUtc": "2026-09-30",
+            "tsSec": 1790811900,
+            "equityUsd": 5459.48,
+            "drawdownUsd": 208.13,
+            "drawdownPct": 3.67
+          },
+          {
+            "dayUtc": "2026-10-01",
+            "tsSec": 1790898300,
+            "equityUsd": 5483.52,
+            "drawdownUsd": 184.08,
+            "drawdownPct": 3.25
+          },
+          {
+            "dayUtc": "2026-10-02",
+            "tsSec": 1790984700,
+            "equityUsd": 5483.52,
+            "drawdownUsd": 184.08,
+            "drawdownPct": 3.25
+          },
+          {
+            "dayUtc": "2026-10-03",
+            "tsSec": 1791071100,
+            "equityUsd": 5483.52,
+            "drawdownUsd": 184.08,
+            "drawdownPct": 3.25
+          },
+          {
+            "dayUtc": "2026-10-04",
+            "tsSec": 1791157500,
+            "equityUsd": 5483.52,
+            "drawdownUsd": 184.08,
+            "drawdownPct": 3.25
+          },
+          {
+            "dayUtc": "2026-10-05",
+            "tsSec": 1791243900,
+            "equityUsd": 5495.82,
+            "drawdownUsd": 171.79,
+            "drawdownPct": 3.03
+          },
+          {
+            "dayUtc": "2026-10-06",
+            "tsSec": 1791330300,
+            "equityUsd": 5489.57,
+            "drawdownUsd": 178.04,
+            "drawdownPct": 3.14
+          },
+          {
+            "dayUtc": "2026-10-07",
+            "tsSec": 1791416700,
+            "equityUsd": 5443.66,
+            "drawdownUsd": 223.95,
+            "drawdownPct": 3.95
+          },
+          {
+            "dayUtc": "2026-10-08",
+            "tsSec": 1791503100,
+            "equityUsd": 5471.05,
+            "drawdownUsd": 196.55,
+            "drawdownPct": 3.47
+          },
+          {
+            "dayUtc": "2026-10-09",
+            "tsSec": 1791589500,
+            "equityUsd": 5439.58,
+            "drawdownUsd": 228.02,
+            "drawdownPct": 4.02
+          },
+          {
+            "dayUtc": "2026-10-10",
+            "tsSec": 1791675900,
+            "equityUsd": 5439.58,
+            "drawdownUsd": 228.02,
+            "drawdownPct": 4.02
+          },
+          {
+            "dayUtc": "2026-10-11",
+            "tsSec": 1791762300,
+            "equityUsd": 5439.58,
+            "drawdownUsd": 228.02,
+            "drawdownPct": 4.02
+          },
+          {
+            "dayUtc": "2026-10-12",
+            "tsSec": 1791848700,
+            "equityUsd": 5439.58,
+            "drawdownUsd": 228.02,
+            "drawdownPct": 4.02
+          },
+          {
+            "dayUtc": "2026-10-13",
+            "tsSec": 1791935100,
+            "equityUsd": 5407.32,
+            "drawdownUsd": 260.28,
+            "drawdownPct": 4.59
+          },
+          {
+            "dayUtc": "2026-10-14",
+            "tsSec": 1792021500,
+            "equityUsd": 5407.32,
+            "drawdownUsd": 260.28,
+            "drawdownPct": 4.59
+          },
+          {
+            "dayUtc": "2026-10-15",
+            "tsSec": 1792107900,
+            "equityUsd": 5376.52,
+            "drawdownUsd": 291.08,
+            "drawdownPct": 5.14
+          },
+          {
+            "dayUtc": "2026-10-16",
+            "tsSec": 1792194300,
+            "equityUsd": 5376.52,
+            "drawdownUsd": 291.08,
+            "drawdownPct": 5.14
+          },
+          {
+            "dayUtc": "2026-10-17",
+            "tsSec": 1792280700,
+            "equityUsd": 5376.08,
+            "drawdownUsd": 291.53,
+            "drawdownPct": 5.14
+          },
+          {
+            "dayUtc": "2026-10-18",
+            "tsSec": 1792367100,
+            "equityUsd": 5344.09,
+            "drawdownUsd": 323.52,
+            "drawdownPct": 5.71
+          },
+          {
+            "dayUtc": "2026-10-19",
+            "tsSec": 1792453500,
+            "equityUsd": 5344.09,
+            "drawdownUsd": 323.52,
+            "drawdownPct": 5.71
+          },
+          {
+            "dayUtc": "2026-10-20",
+            "tsSec": 1792539900,
+            "equityUsd": 5344.09,
+            "drawdownUsd": 323.52,
+            "drawdownPct": 5.71
+          },
+          {
+            "dayUtc": "2026-10-21",
+            "tsSec": 1792626300,
+            "equityUsd": 5344.09,
+            "drawdownUsd": 323.52,
+            "drawdownPct": 5.71
+          },
+          {
+            "dayUtc": "2026-10-22",
+            "tsSec": 1792712700,
+            "equityUsd": 5362.14,
+            "drawdownUsd": 305.46,
+            "drawdownPct": 5.39
+          },
+          {
+            "dayUtc": "2026-10-23",
+            "tsSec": 1792799100,
+            "equityUsd": 5362.14,
+            "drawdownUsd": 305.46,
+            "drawdownPct": 5.39
+          },
+          {
+            "dayUtc": "2026-10-24",
+            "tsSec": 1792885500,
+            "equityUsd": 5362.14,
+            "drawdownUsd": 305.46,
+            "drawdownPct": 5.39
+          },
+          {
+            "dayUtc": "2026-10-25",
+            "tsSec": 1792971900,
+            "equityUsd": 5362.14,
+            "drawdownUsd": 305.46,
+            "drawdownPct": 5.39
+          },
+          {
+            "dayUtc": "2026-10-26",
+            "tsSec": 1793058300,
+            "equityUsd": 5300.04,
+            "drawdownUsd": 367.57,
+            "drawdownPct": 6.49
+          },
+          {
+            "dayUtc": "2026-10-27",
+            "tsSec": 1793144700,
+            "equityUsd": 5300.04,
+            "drawdownUsd": 367.57,
+            "drawdownPct": 6.49
+          },
+          {
+            "dayUtc": "2026-10-28",
+            "tsSec": 1793231100,
+            "equityUsd": 5300.04,
+            "drawdownUsd": 367.57,
+            "drawdownPct": 6.49
+          },
+          {
+            "dayUtc": "2026-10-29",
+            "tsSec": 1793317500,
+            "equityUsd": 5300.04,
+            "drawdownUsd": 367.57,
+            "drawdownPct": 6.49
+          },
+          {
+            "dayUtc": "2026-10-30",
+            "tsSec": 1793403900,
+            "equityUsd": 5302.3,
+            "drawdownUsd": 365.3,
+            "drawdownPct": 6.45
+          },
+          {
+            "dayUtc": "2026-10-31",
+            "tsSec": 1793490300,
+            "equityUsd": 5302.3,
+            "drawdownUsd": 365.3,
+            "drawdownPct": 6.45
+          },
+          {
+            "dayUtc": "2026-11-01",
+            "tsSec": 1793576700,
+            "equityUsd": 5302.3,
+            "drawdownUsd": 365.3,
+            "drawdownPct": 6.45
+          },
+          {
+            "dayUtc": "2026-11-02",
+            "tsSec": 1793663100,
+            "equityUsd": 5301.27,
+            "drawdownUsd": 366.33,
+            "drawdownPct": 6.46
+          },
+          {
+            "dayUtc": "2026-11-03",
+            "tsSec": 1793749500,
+            "equityUsd": 5271.96,
+            "drawdownUsd": 395.65,
+            "drawdownPct": 6.98
+          },
+          {
+            "dayUtc": "2026-11-04",
+            "tsSec": 1793835900,
+            "equityUsd": 5271.96,
+            "drawdownUsd": 395.65,
+            "drawdownPct": 6.98
+          },
+          {
+            "dayUtc": "2026-11-05",
+            "tsSec": 1793922300,
+            "equityUsd": 5239.18,
+            "drawdownUsd": 428.42,
+            "drawdownPct": 7.56
+          },
+          {
+            "dayUtc": "2026-11-06",
+            "tsSec": 1794008700,
+            "equityUsd": 5208.73,
+            "drawdownUsd": 458.87,
+            "drawdownPct": 8.1
+          },
+          {
+            "dayUtc": "2026-11-07",
+            "tsSec": 1794095100,
+            "equityUsd": 5208.73,
+            "drawdownUsd": 458.87,
+            "drawdownPct": 8.1
+          },
+          {
+            "dayUtc": "2026-11-08",
+            "tsSec": 1794181500,
+            "equityUsd": 5208.73,
+            "drawdownUsd": 458.87,
+            "drawdownPct": 8.1
+          },
+          {
+            "dayUtc": "2026-11-09",
+            "tsSec": 1794267900,
+            "equityUsd": 5208.73,
+            "drawdownUsd": 458.87,
+            "drawdownPct": 8.1
+          },
+          {
+            "dayUtc": "2026-11-10",
+            "tsSec": 1794354300,
+            "equityUsd": 5189.25,
+            "drawdownUsd": 478.35,
+            "drawdownPct": 8.44
+          },
+          {
+            "dayUtc": "2026-11-11",
+            "tsSec": 1794440700,
+            "equityUsd": 5127.06,
+            "drawdownUsd": 540.55,
+            "drawdownPct": 9.54
+          },
+          {
+            "dayUtc": "2026-11-12",
+            "tsSec": 1794527100,
+            "equityUsd": 5161.27,
+            "drawdownUsd": 506.33,
+            "drawdownPct": 8.93
+          },
+          {
+            "dayUtc": "2026-11-13",
+            "tsSec": 1794613500,
+            "equityUsd": 5254.65,
+            "drawdownUsd": 416.25,
+            "drawdownPct": 7.34
+          },
+          {
+            "dayUtc": "2026-11-14",
+            "tsSec": 1794699900,
+            "equityUsd": 5349.23,
+            "drawdownUsd": 318.37,
+            "drawdownPct": 5.62
+          },
+          {
+            "dayUtc": "2026-11-15",
+            "tsSec": 1794786300,
+            "equityUsd": 5316.02,
+            "drawdownUsd": 351.59,
+            "drawdownPct": 6.2
+          },
+          {
+            "dayUtc": "2026-11-16",
+            "tsSec": 1794872700,
+            "equityUsd": 5316.02,
+            "drawdownUsd": 351.59,
+            "drawdownPct": 6.2
+          },
+          {
+            "dayUtc": "2026-11-17",
+            "tsSec": 1794959100,
+            "equityUsd": 5316.02,
+            "drawdownUsd": 351.59,
+            "drawdownPct": 6.2
+          },
+          {
+            "dayUtc": "2026-11-18",
+            "tsSec": 1795045500,
+            "equityUsd": 5290.42,
+            "drawdownUsd": 377.18,
+            "drawdownPct": 6.66
+          },
+          {
+            "dayUtc": "2026-11-19",
+            "tsSec": 1795131900,
+            "equityUsd": 5281.01,
+            "drawdownUsd": 386.6,
+            "drawdownPct": 6.82
+          },
+          {
+            "dayUtc": "2026-11-20",
+            "tsSec": 1795218300,
+            "equityUsd": 5353.07,
+            "drawdownUsd": 314.53,
+            "drawdownPct": 5.55
+          },
+          {
+            "dayUtc": "2026-11-21",
+            "tsSec": 1795304700,
+            "equityUsd": 5351.91,
+            "drawdownUsd": 315.7,
+            "drawdownPct": 5.57
+          },
+          {
+            "dayUtc": "2026-11-22",
+            "tsSec": 1795391100,
+            "equityUsd": 5351.91,
+            "drawdownUsd": 315.7,
+            "drawdownPct": 5.57
+          },
+          {
+            "dayUtc": "2026-11-23",
+            "tsSec": 1795477500,
+            "equityUsd": 5351.91,
+            "drawdownUsd": 315.7,
+            "drawdownPct": 5.57
+          },
+          {
+            "dayUtc": "2026-11-24",
+            "tsSec": 1795563900,
+            "equityUsd": 5303.2,
+            "drawdownUsd": 364.41,
+            "drawdownPct": 6.43
+          },
+          {
+            "dayUtc": "2026-11-25",
+            "tsSec": 1795650300,
+            "equityUsd": 5221.91,
+            "drawdownUsd": 445.7,
+            "drawdownPct": 7.86
+          },
+          {
+            "dayUtc": "2026-11-26",
+            "tsSec": 1795736700,
+            "equityUsd": 5218.46,
+            "drawdownUsd": 451.7,
+            "drawdownPct": 7.97
+          },
+          {
+            "dayUtc": "2026-11-27",
+            "tsSec": 1795823100,
+            "equityUsd": 5238.4,
+            "drawdownUsd": 429.2,
+            "drawdownPct": 7.57
+          },
+          {
+            "dayUtc": "2026-11-28",
+            "tsSec": 1795909500,
+            "equityUsd": 5207.24,
+            "drawdownUsd": 460.36,
+            "drawdownPct": 8.12
+          },
+          {
+            "dayUtc": "2026-11-29",
+            "tsSec": 1795995900,
+            "equityUsd": 5207.24,
+            "drawdownUsd": 460.36,
+            "drawdownPct": 8.12
+          },
+          {
+            "dayUtc": "2026-11-30",
+            "tsSec": 1796082300,
+            "equityUsd": 5229.15,
+            "drawdownUsd": 438.45,
+            "drawdownPct": 7.74
+          },
+          {
+            "dayUtc": "2026-12-01",
+            "tsSec": 1796168700,
+            "equityUsd": 5229.15,
+            "drawdownUsd": 438.45,
+            "drawdownPct": 7.74
+          },
+          {
+            "dayUtc": "2026-12-02",
+            "tsSec": 1796255100,
+            "equityUsd": 5211.38,
+            "drawdownUsd": 456.22,
+            "drawdownPct": 8.05
+          },
+          {
+            "dayUtc": "2026-12-03",
+            "tsSec": 1796341500,
+            "equityUsd": 5190.86,
+            "drawdownUsd": 476.75,
+            "drawdownPct": 8.41
+          },
+          {
+            "dayUtc": "2026-12-04",
+            "tsSec": 1796427900,
+            "equityUsd": 5235.9,
+            "drawdownUsd": 431.7,
+            "drawdownPct": 7.62
+          },
+          {
+            "dayUtc": "2026-12-05",
+            "tsSec": 1796511600,
+            "equityUsd": 5199.89,
+            "drawdownUsd": 467.72,
+            "drawdownPct": 8.25
+          }
+        ],
         "byAsset": {
           "BTC": {
             "tradesCount": 25,
@@ -535,6 +1384,260 @@
         "totalFeesUsd": 151.46,
         "totalFundingCostUsd": -1.08,
         "totalSlippageUsd": 95.33,
+        "dailyEquityCurve": [
+          {
+            "dayUtc": "2026-10-31",
+            "tsSec": 1793490300,
+            "equityUsd": 5250,
+            "drawdownUsd": 0,
+            "drawdownPct": 0
+          },
+          {
+            "dayUtc": "2026-11-01",
+            "tsSec": 1793576700,
+            "equityUsd": 5250,
+            "drawdownUsd": 0,
+            "drawdownPct": 0
+          },
+          {
+            "dayUtc": "2026-11-02",
+            "tsSec": 1793663100,
+            "equityUsd": 5248.97,
+            "drawdownUsd": 7.11,
+            "drawdownPct": 0.14
+          },
+          {
+            "dayUtc": "2026-11-03",
+            "tsSec": 1793749500,
+            "equityUsd": 5219.66,
+            "drawdownUsd": 36.43,
+            "drawdownPct": 0.69
+          },
+          {
+            "dayUtc": "2026-11-04",
+            "tsSec": 1793835900,
+            "equityUsd": 5219.66,
+            "drawdownUsd": 36.43,
+            "drawdownPct": 0.69
+          },
+          {
+            "dayUtc": "2026-11-05",
+            "tsSec": 1793922300,
+            "equityUsd": 5186.88,
+            "drawdownUsd": 69.21,
+            "drawdownPct": 1.32
+          },
+          {
+            "dayUtc": "2026-11-06",
+            "tsSec": 1794008700,
+            "equityUsd": 5156.43,
+            "drawdownUsd": 99.66,
+            "drawdownPct": 1.9
+          },
+          {
+            "dayUtc": "2026-11-07",
+            "tsSec": 1794095100,
+            "equityUsd": 5156.43,
+            "drawdownUsd": 99.66,
+            "drawdownPct": 1.9
+          },
+          {
+            "dayUtc": "2026-11-08",
+            "tsSec": 1794181500,
+            "equityUsd": 5156.43,
+            "drawdownUsd": 99.66,
+            "drawdownPct": 1.9
+          },
+          {
+            "dayUtc": "2026-11-09",
+            "tsSec": 1794267900,
+            "equityUsd": 5156.43,
+            "drawdownUsd": 99.66,
+            "drawdownPct": 1.9
+          },
+          {
+            "dayUtc": "2026-11-10",
+            "tsSec": 1794354300,
+            "equityUsd": 5136.95,
+            "drawdownUsd": 119.14,
+            "drawdownPct": 2.27
+          },
+          {
+            "dayUtc": "2026-11-11",
+            "tsSec": 1794440700,
+            "equityUsd": 5074.75,
+            "drawdownUsd": 181.33,
+            "drawdownPct": 3.45
+          },
+          {
+            "dayUtc": "2026-11-12",
+            "tsSec": 1794527100,
+            "equityUsd": 5108.97,
+            "drawdownUsd": 147.12,
+            "drawdownPct": 2.8
+          },
+          {
+            "dayUtc": "2026-11-13",
+            "tsSec": 1794613500,
+            "equityUsd": 5202.35,
+            "drawdownUsd": 57.03,
+            "drawdownPct": 1.09
+          },
+          {
+            "dayUtc": "2026-11-14",
+            "tsSec": 1794699900,
+            "equityUsd": 5296.93,
+            "drawdownUsd": 39.35,
+            "drawdownPct": 0.74
+          },
+          {
+            "dayUtc": "2026-11-15",
+            "tsSec": 1794786300,
+            "equityUsd": 5263.72,
+            "drawdownUsd": 72.57,
+            "drawdownPct": 1.36
+          },
+          {
+            "dayUtc": "2026-11-16",
+            "tsSec": 1794872700,
+            "equityUsd": 5263.72,
+            "drawdownUsd": 72.57,
+            "drawdownPct": 1.36
+          },
+          {
+            "dayUtc": "2026-11-17",
+            "tsSec": 1794959100,
+            "equityUsd": 5263.72,
+            "drawdownUsd": 72.57,
+            "drawdownPct": 1.36
+          },
+          {
+            "dayUtc": "2026-11-18",
+            "tsSec": 1795045500,
+            "equityUsd": 5238.12,
+            "drawdownUsd": 98.16,
+            "drawdownPct": 1.84
+          },
+          {
+            "dayUtc": "2026-11-19",
+            "tsSec": 1795131900,
+            "equityUsd": 5228.71,
+            "drawdownUsd": 107.58,
+            "drawdownPct": 2.02
+          },
+          {
+            "dayUtc": "2026-11-20",
+            "tsSec": 1795218300,
+            "equityUsd": 5300.77,
+            "drawdownUsd": 35.51,
+            "drawdownPct": 0.67
+          },
+          {
+            "dayUtc": "2026-11-21",
+            "tsSec": 1795304700,
+            "equityUsd": 5299.6,
+            "drawdownUsd": 50.6,
+            "drawdownPct": 0.95
+          },
+          {
+            "dayUtc": "2026-11-22",
+            "tsSec": 1795391100,
+            "equityUsd": 5299.6,
+            "drawdownUsd": 50.6,
+            "drawdownPct": 0.95
+          },
+          {
+            "dayUtc": "2026-11-23",
+            "tsSec": 1795477500,
+            "equityUsd": 5299.6,
+            "drawdownUsd": 50.6,
+            "drawdownPct": 0.95
+          },
+          {
+            "dayUtc": "2026-11-24",
+            "tsSec": 1795563900,
+            "equityUsd": 5250.9,
+            "drawdownUsd": 99.31,
+            "drawdownPct": 1.86
+          },
+          {
+            "dayUtc": "2026-11-25",
+            "tsSec": 1795650300,
+            "equityUsd": 5169.61,
+            "drawdownUsd": 180.6,
+            "drawdownPct": 3.38
+          },
+          {
+            "dayUtc": "2026-11-26",
+            "tsSec": 1795736700,
+            "equityUsd": 5166.16,
+            "drawdownUsd": 186.6,
+            "drawdownPct": 3.49
+          },
+          {
+            "dayUtc": "2026-11-27",
+            "tsSec": 1795823100,
+            "equityUsd": 5186.1,
+            "drawdownUsd": 164.11,
+            "drawdownPct": 3.07
+          },
+          {
+            "dayUtc": "2026-11-28",
+            "tsSec": 1795909500,
+            "equityUsd": 5154.94,
+            "drawdownUsd": 195.27,
+            "drawdownPct": 3.65
+          },
+          {
+            "dayUtc": "2026-11-29",
+            "tsSec": 1795995900,
+            "equityUsd": 5154.94,
+            "drawdownUsd": 195.27,
+            "drawdownPct": 3.65
+          },
+          {
+            "dayUtc": "2026-11-30",
+            "tsSec": 1796082300,
+            "equityUsd": 5176.85,
+            "drawdownUsd": 173.36,
+            "drawdownPct": 3.24
+          },
+          {
+            "dayUtc": "2026-12-01",
+            "tsSec": 1796168700,
+            "equityUsd": 5176.85,
+            "drawdownUsd": 173.36,
+            "drawdownPct": 3.24
+          },
+          {
+            "dayUtc": "2026-12-02",
+            "tsSec": 1796255100,
+            "equityUsd": 5159.08,
+            "drawdownUsd": 191.13,
+            "drawdownPct": 3.57
+          },
+          {
+            "dayUtc": "2026-12-03",
+            "tsSec": 1796341500,
+            "equityUsd": 5138.55,
+            "drawdownUsd": 211.65,
+            "drawdownPct": 3.96
+          },
+          {
+            "dayUtc": "2026-12-04",
+            "tsSec": 1796427900,
+            "equityUsd": 5183.6,
+            "drawdownUsd": 166.61,
+            "drawdownPct": 3.11
+          },
+          {
+            "dayUtc": "2026-12-05",
+            "tsSec": 1796511600,
+            "equityUsd": 5147.58,
+            "drawdownUsd": 202.62,
+            "drawdownPct": 3.79
+          }
+        ],
         "byAsset": {
           "BTC": {
             "tradesCount": 14,

@@ -2687,7 +2687,7 @@
       });
 
       const apiBanner = document.getElementById("apiBanner");
-      if (apiBanner) apiBanner.classList.toggle("hidden", domSection === "config" || Boolean(STATE.hasApiKeys));
+      if (apiBanner) apiBanner.classList.toggle("hidden", domSection === "config" || domSection === "portfolio" || domSection === "coinbase" || Boolean(STATE.hasApiKeys));
 
       if (domSection === "command") {
         if (typeof connectChartStream === "function") connectChartStream(STATE.series);
@@ -2725,10 +2725,36 @@
           renderCustomPresets();
           loadLocalMlStatus();
           window.scrollTo({ top: 0, behavior: "smooth" });
+        } else if (domSection === "portfolio" || domSection === "coinbase") {
+          ensureCryptoPortfolioBundleLoaded();
+          window.scrollTo({ top: 0, behavior: "smooth" });
         } else {
           window.scrollTo({ top: 0, behavior: "smooth" });
         }
       }
+    }
+
+    let cryptoBundleLoading = false;
+    function ensureCryptoPortfolioBundleLoaded() {
+      if (window.CryptoPortfolioUI && typeof window.CryptoPortfolioUI.onTabActivated === "function") {
+        window.CryptoPortfolioUI.onTabActivated();
+        return;
+      }
+      if (cryptoBundleLoading) return;
+      cryptoBundleLoading = true;
+      const sc = document.createElement("script");
+      sc.src = "/app-crypto-portfolio.js";
+      sc.async = true;
+      sc.onload = function () {
+        cryptoBundleLoading = false;
+        if (window.CryptoPortfolioUI && typeof window.CryptoPortfolioUI.onTabActivated === "function") {
+          window.CryptoPortfolioUI.onTabActivated();
+        }
+      };
+      sc.onerror = function () {
+        cryptoBundleLoading = false;
+      };
+      document.body.appendChild(sc);
     }
 
     function highlightActivePresetCard() {
