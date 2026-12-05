@@ -39,6 +39,11 @@ import {
 } from "./database.js";
 import { resolveMlPhaseBucket } from "./localMlModel.js";
 import {
+  NOOP_GLOBAL_RISK_GATE,
+  type GlobalRiskGate,
+  type GlobalRiskGateDecision,
+} from "./portfolioRiskSupervisor.js";
+import {
   KalshiClient,
   formatKalshiErrorMessage,
   isInsufficientBalanceOrShardError,
@@ -1792,6 +1797,15 @@ export class TradingBot {
   lastProfileRanking: ProfileRanking | null = null;
   lastGeminiRecommendation: AiStrategyRecommendation | null = null;
   private autoSwitchModeOverride: AutoSwitchMode | null = null;
+  private globalRiskGate: GlobalRiskGate = NOOP_GLOBAL_RISK_GATE;
+
+  setGlobalRiskGate(gate: GlobalRiskGate | null): void {
+    this.globalRiskGate = gate || NOOP_GLOBAL_RISK_GATE;
+  }
+
+  getGlobalRiskGate(): GlobalRiskGate {
+    return this.globalRiskGate;
+  }
 
   setProfileRanking(ranking: ProfileRanking | null): void {
     this.lastProfileRanking = ranking;
@@ -8576,6 +8590,34 @@ export class TradingBot {
       }
     }
 
+    // Optional Global Portfolio Risk Gate (no-op by default; NEVER blocks Endgame 1:30, exits, Hard SL, or Target Shield; fail-open on error).
+    if (!isEndgameEntry && this.globalRiskGate !== NOOP_GLOBAL_RISK_GATE) {
+      let gateDecision: GlobalRiskGateDecision = { allowed: true, code: "OK" };
+      try {
+        gateDecision = await this.globalRiskGate.canOpenKalshiEntry({
+          userId: this.userId,
+          mode: cfg.mode,
+          seriesTicker: chosen.series,
+          marketTicker: execTicker,
+          side: decision,
+          yesIsAbove: execAnalysis?.yes_is_above ?? true,
+          contracts,
+          priceCents: askPrice,
+          maxLossUsd: Number(((contracts * (askPrice + kalshiTakerFeeCents(askPrice))) / 100).toFixed(2)),
+        });
+      } catch {
+        gateDecision = { allowed: true, code: "OK" };
+      }
+      if (!gateDecision.allowed) {
+        logEvent(
+          "INFO",
+          `🛡️ Supervisor Global bloqueó entrada nueva en ${execTicker}: ${gateDecision.reason || gateDecision.code}`,
+          this.userId
+        );
+        return 0;
+      }
+    }
+
     const handleInsufficientBalance = async (err: any): Promise<boolean> => {
       if (!isInsufficientBalanceOrShardError(err)) {
         return false;
@@ -10527,12 +10569,23 @@ class BotManager {
   private adminDemoShadowBots = new Map<number, TradingBot>();
   private adminDemoShadowBlockReasons = new Map<number, string>();
   private supervisorTimer: NodeJS.Timeout | null = null;
+  private globalRiskGateFactory: ((userId: number) => GlobalRiskGate) | null = null;
+
+  setGlobalRiskGateFactory(factory: ((userId: number) => GlobalRiskGate) | null): void {
+    this.globalRiskGateFactory = factory;
+    for (const [uid, b] of this.bots.entries()) {
+      b.setGlobalRiskGate(factory ? factory(uid) : null);
+    }
+  }
 
   getBot(userId: number): TradingBot {
     const uid = Math.trunc(userId);
     let b = this.bots.get(uid);
     if (!b) {
       b = new TradingBot(uid);
+      if (this.globalRiskGateFactory) {
+        b.setGlobalRiskGate(this.globalRiskGateFactory(uid));
+      }
       b.setLifecycleCallback(() => this.syncAdminDemoShadow(uid));
       this.bots.set(uid, b);
     }
