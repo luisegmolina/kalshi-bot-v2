@@ -21,6 +21,7 @@ import { validateBotConfigInput } from "./configValidation.js";
 import { simulatePreset, type HistCandleLike } from "./backtester.js";
 import { KalshiClient } from "./kalshiClient.js";
 import { extractAdaptivePresetPatch, selectBestProfileForMarket } from "./autoProfileSelector.js";
+import { shouldHoldStopLossForWickConfirmation } from "./botEngine.js";
 
 function makeTrendCandles(startPrice: number, stepPerMin: number, count = 40, spread = 18): ProbCandle[] {
   const out: ProbCandle[] = [];
@@ -468,3 +469,96 @@ test("Quant Pro v3 #7: Auto-Profile Selector preserves 0.5s poll & selects autom
     "Must never recommend reversion_finde during high-ATR / strong-macro weekend session"
   );
 });
+
+test("Quant Pro v3 #10: Auto-Selector raw-score tie break & SL flash-drop anti-wick guard (live trade #2280 regression)", () => {
+  // 1. Exact live #21173 BTC snapshot (ATR 0.336%, Macro60m +100%, Spread 0c, AI ON):
+  // Previously both automata_15m (raw 109) and ai_hibrido (raw 108) clamped to 100/100 before sorting, flipping user into ai_hibrido!
+  const selLiveBtc = selectBestProfileForMarket(
+    {
+      series_ticker: "KXBTC15M",
+      regime: "TENDENCIA ALCISTA",
+      macro_60m_score: 100,
+      macro_60m_label: "ALCISTA",
+      atr_pct: 0.336,
+      spread_cents: 0,
+      rsi: 60.5,
+      bb_pos: 75,
+      vol_ratio: 1.1,
+      minutes_left: 9.0,
+      ai_available: true,
+      balance_usd: 150,
+    },
+    { excludeDiscarded: true }
+  );
+  assert.equal(selLiveBtc.recommended_key, "automata_15m", "Must rank by raw score so automata_15m wins cleanly over ai_hibrido");
+  assert.ok((selLiveBtc.score_lead ?? 0) >= 4, `Expected raw score lead >= 4 pts (not 0 from 100-cap), got ${selLiveBtc.score_lead}`);
+
+  // 2. Exact live trade #2280 flash-drop SL wick (entry 67c -> bid 37c on -18c SL, 8.4m left, tight spread):
+  // Tick 1 MUST hold to confirm the flash wick doesn't snap right back
+  const t0 = 1_750_000_300_000;
+  const pos: any = { opened_at_ms: t0 - 240_000 };
+  const tick1 = shouldHoldStopLossForWickConfirmation({
+    pos,
+    spreadCents: 1,
+    minutesLeft: 8.4,
+    nowMs: t0,
+    currentBidCents: 37,
+    entryCents: 67,
+    slCents: 18,
+  });
+  assert.equal(tick1.hold, true, "Sudden 30c flash-drop through -18c SL with 8.4m left must hold tick 1 for 2.5s confirmation");
+  assert.equal(tick1.nextConfirmTicks, 1);
+
+  // Tick 2 after only 1.5s still holds
+  pos._sl_confirm_ticks = tick1.nextConfirmTicks;
+  pos._sl_first_seen_ms = tick1.nextFirstSeenMs;
+  const tick2Early = shouldHoldStopLossForWickConfirmation({
+    pos,
+    spreadCents: 1,
+    minutesLeft: 8.37,
+    nowMs: t0 + 1_500,
+    currentBidCents: 37,
+    entryCents: 67,
+    slCents: 18,
+  });
+  assert.equal(tick2Early.hold, true, "Must still wait until 2.5s elapse on flash-drop wick");
+
+  // Tick 3 after 2.6s confirms genuine breakdown and releases SL immediately
+  pos._sl_confirm_ticks = tick2Early.nextConfirmTicks;
+  pos._sl_first_seen_ms = tick2Early.nextFirstSeenMs;
+  const tick3Confirmed = shouldHoldStopLossForWickConfirmation({
+    pos,
+    spreadCents: 1,
+    minutesLeft: 8.35,
+    nowMs: t0 + 2_600,
+    currentBidCents: 37,
+    entryCents: 67,
+    slCents: 18,
+  });
+  assert.equal(tick3Confirmed.hold, false, "Must execute SL after 2.5s confirmation if flash-drop persists");
+
+  // 3. Normal gradual SL touch (entry 67c -> bid 48c = -19c vs -18c SL, no 6c flash gap) fires immediately
+  const normalSl = shouldHoldStopLossForWickConfirmation({
+    pos: { opened_at_ms: t0 - 240_000 },
+    spreadCents: 1,
+    minutesLeft: 8.4,
+    nowMs: t0,
+    currentBidCents: 48,
+    entryCents: 67,
+    slCents: 18,
+  });
+  assert.equal(normalSl.hold, false, "Normal tight-spread SL touch without flash gap must execute immediately");
+
+  // 4. Inside final 4.0m (terminal gamma), even a flash-drop fires SL immediately with zero delay
+  const lateFlashSl = shouldHoldStopLossForWickConfirmation({
+    pos: { opened_at_ms: t0 - 240_000 },
+    spreadCents: 1,
+    minutesLeft: 3.5,
+    nowMs: t0,
+    currentBidCents: 37,
+    entryCents: 67,
+    slCents: 18,
+  });
+  assert.equal(lateFlashSl.hold, false, "Never delay SL inside final 4.0m of a 15m round");
+});
+

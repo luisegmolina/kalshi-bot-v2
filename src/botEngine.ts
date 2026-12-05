@@ -1275,12 +1275,25 @@ export function shouldHoldStopLossForWickConfirmation(params: {
   spreadCents: number | null;
   minutesLeft: number;
   nowMs?: number;
+  currentBidCents?: number | null;
+  entryCents?: number | null;
+  slCents?: number | null;
 }): { hold: boolean; nextConfirmTicks: number; nextFirstSeenMs: number } {
   const nowMs = params.nowMs ?? Date.now();
   const spread = params.spreadCents !== null && Number.isFinite(params.spreadCents) ? Math.max(0, params.spreadCents) : 0;
   const ageMs = params.pos.opened_at_ms ? Math.max(0, nowMs - params.pos.opened_at_ms) : 60_000;
+  // Detect violent 1-tick flash-drop stop-hunts that gap >= 6c straight through SL (e.g. 67c -> 37c on -18c SL)
+  const flashGapPastSl =
+    params.currentBidCents !== undefined &&
+    params.currentBidCents !== null &&
+    params.entryCents !== undefined &&
+    params.entryCents !== null &&
+    params.slCents !== undefined &&
+    params.slCents !== null &&
+    params.slCents > 0 &&
+    params.entryCents - params.currentBidCents >= params.slCents + 6;
   // Never delay a Hard Stop Loss inside the final 4.0 minutes of a 15m round (terminal gamma acceleration)
-  const needsTwoTickConfirm = params.minutesLeft >= 4.0 && (spread >= 12 || ageMs < 4_000);
+  const needsTwoTickConfirm = params.minutesLeft >= 4.0 && (spread >= 12 || ageMs < 4_000 || flashGapPastSl);
   if (!needsTwoTickConfirm) {
     return { hold: false, nextConfirmTicks: 0, nextFirstSeenMs: 0 };
   }
@@ -1288,7 +1301,8 @@ export function shouldHoldStopLossForWickConfirmation(params: {
   const firstSeen = params.pos._sl_first_seen_ms && params.pos._sl_first_seen_ms > 0 ? params.pos._sl_first_seen_ms : nowMs;
   const nextTicks = prevTicks + 1;
   const elapsedMs = Math.max(0, nowMs - firstSeen);
-  if (nextTicks >= 2 && elapsedMs >= 1_800) {
+  const minConfirmElapsedMs = flashGapPastSl && spread < 12 && ageMs >= 4_000 ? 2_500 : 1_800;
+  if (nextTicks >= 2 && elapsedMs >= minConfirmElapsedMs) {
     return { hold: false, nextConfirmTicks: nextTicks, nextFirstSeenMs: firstSeen };
   }
   return { hold: true, nextConfirmTicks: nextTicks, nextFirstSeenMs: firstSeen };
@@ -4413,6 +4427,29 @@ export class TradingBot {
           scale_out_50: adoptedScaleOut,
           entry_is_maker: true,
         });
+        if (
+          !hasMatchingPrimaryTradeNearby({
+            mode: cfg.mode,
+            ticker: ep.ticker,
+            side: ep.side,
+            isSell: false,
+            priceCents: adoptedEntry,
+            createdMs: checkNow,
+            userId: this.userId,
+          })
+        ) {
+          recordTrade({
+            mode: cfg.mode,
+            ticker: ep.ticker,
+            side: ep.side,
+            contracts: ep.contracts,
+            price_cents: adoptedEntry,
+            cost_usd: Number(((ep.contracts * adoptedEntry) / 100).toFixed(2)),
+            reason: `Orden Smart Maker llenada en vuelo y adoptada por el bot (TP +${matchedMaker.tp_cents}¢ / SL -${matchedMaker.sl_cents}¢)`,
+            status: "executed",
+            user_id: this.userId,
+          });
+        }
         logEvent(
           "INFO",
           `🔄 Orden Maker llenada en vuelo adoptada por el bot: ${ep.contracts}x ${ep.side.toUpperCase()} en ${ep.ticker} @ ${adoptedEntry}¢ (TP +${matchedMaker.tp_cents}¢ / SL -${matchedMaker.sl_cents}¢ activos).`,
@@ -8720,6 +8757,16 @@ export class TradingBot {
                     }
                   }
                   if (!smCancelledOk && smFilled < contracts) {
+                    const plannedSmTp = Math.max(0, Math.trunc(Number(execAnalysis?.phase_tp_cents ?? mktCfg.tp_cents ?? cfg.tp_cents ?? 15)));
+                    const plannedSmSl = Math.max(0, Math.trunc(Number(execAnalysis?.phase_sl_cents ?? mktCfg.sl_cents ?? cfg.sl_cents ?? 15)));
+                    this.recentlyAttemptedMakerEntries.set(execTicker, {
+                      ticker: execTicker,
+                      side: decision,
+                      entry_cents: smPx,
+                      tp_cents: plannedSmTp,
+                      sl_cents: plannedSmSl,
+                      tsMs: Date.now(),
+                    });
                     logEvent(
                       "WARN",
                       `🛡️ Smart Maker ${smCancelNotFound ? "recibió 404 en DELETE sin confirmación terminal de getOrder" : "no confirmó cancelación"} (${smOid}) en ${execTicker}: se bloquea fallback IOC para evitar doble exposición.`,
@@ -10110,10 +10157,20 @@ export class TradingBot {
         pos,
         spreadCents: effSpread,
         minutesLeft: mLeftCur,
+        currentBidCents: currentBid,
+        entryCents: entry,
+        slCents: sl,
       });
       pos._sl_confirm_ticks = wickGuard.nextConfirmTicks;
       pos._sl_first_seen_ms = wickGuard.nextFirstSeenMs;
       if (wickGuard.hold) {
+        if (wickGuard.nextConfirmTicks === 1 && sl > 0 && entry - currentBid >= sl + 6) {
+          logEvent(
+            "INFO",
+            `🛡️ Anti-Mecha SL en ${ticker}: caída súbita ${entry}¢→${currentBid}¢ (-${entry - currentBid}¢ vs SL -${sl}¢, ${mLeftCur.toFixed(1)}m restantes) — confirmando 2.5s antes de liquidar.`,
+            this.userId
+          );
+        }
         return;
       }
     } else {

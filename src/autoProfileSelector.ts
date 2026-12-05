@@ -451,7 +451,7 @@ export function selectBestProfileForMarket(
     scores.ganar_ronda.fit_es = `Tendencia 60m marcada (Macro ${macroScore > 0 ? "+" : ""}${macroScore}%): operar a favor del flujo horario maximiza tasa de acierto.`;
     scores.ganar_ronda.fit_en = `Strong 60m trend (Macro ${macroScore > 0 ? "+" : ""}${macroScore}%): trading with hourly flow maximizes win rate.`;
     if (isBtcEth && isTightSpread && !isExtremeVol) {
-      scores.automata_15m.score += 28;
+      scores.automata_15m.score += 32;
       scores.automata_15m.fit_es = `Quant Pro v3 en ${seriesUpper} con tendencia 60m (${macroScore > 0 ? "+" : ""}${macroScore}%) y ATR ${atrPct.toFixed(2)}% (≤0.65%): cobro a liquidación $1.00 ($0 fee) + Hard SL -18¢.`;
       scores.automata_15m.fit_en = `Quant Pro v3 on ${seriesUpper} with 60m trend (${macroScore > 0 ? "+" : ""}${macroScore}%) & ${atrPct.toFixed(2)}% ATR (≤0.65%): $1.00 settlement ($0 fee) + Hard SL -18¢.`;
     }
@@ -509,8 +509,8 @@ export function selectBestProfileForMarket(
     scores.ai_hibrido.score -= 28;
   }
 
-  // Rank candidates (in production excludeDiscarded mode, only evaluate the 6 canonical active profiles)
-  const rankedAll: ProfileScoreItem[] = Object.entries(scores)
+  // Rank candidates by RAW unclamped score first so two profiles both >=100 never falsely tie at 100/100
+  const rankedRaw = Object.entries(scores)
     .filter(([key]) => {
       if (!opts.excludeDiscarded) return true;
       const def = PRESETS_CFG[key];
@@ -518,33 +518,38 @@ export function selectBestProfileForMarket(
     })
     .map(([key, info]) => {
       const def: PresetDefinition | undefined = PRESETS_CFG[key];
+      const rawScore = Number.isFinite(info.score) ? info.score : 50;
       return {
         key,
         label: def?.label || key,
         label_en: def?.label_en || def?.label || key,
         badge: def?.badge || "",
-        score: Math.round(clamp(info.score, 10, 100)),
+        rawScore,
+        score: Math.round(clamp(rawScore, 10, 100)),
         fit_es: info.fit_es,
         fit_en: info.fit_en,
       };
     })
-    .sort((a, b) => b.score - a.score);
+    .sort((a, b) => b.rawScore - a.rawScore);
   const fallbackKey = opts.excludeDiscarded ? "conservador" : "equilibrado";
-  const ranked = rankedAll.length > 0 ? rankedAll : [
+  const rankedWithRaw = rankedRaw.length > 0 ? rankedRaw : [
     {
       key: fallbackKey,
       label: PRESETS_CFG[fallbackKey].label,
       label_en: PRESETS_CFG[fallbackKey].label_en || PRESETS_CFG[fallbackKey].label,
       badge: PRESETS_CFG[fallbackKey].badge,
+      rawScore: 60,
       score: 60,
       fit_es: scores[fallbackKey].fit_es,
       fit_en: scores[fallbackKey].fit_en,
     },
   ];
+  const ranked: ProfileScoreItem[] = rankedWithRaw.map(({ rawScore: _raw, ...item }) => item);
 
+  const bestRaw = rankedWithRaw[0];
+  const secondRaw = rankedWithRaw[1];
   const best = ranked[0];
-  const second = ranked[1];
-  const gap = Math.max(0, best.score - (second?.score ?? 50));
+  const gap = Math.max(0, Math.round(bestRaw.rawScore - (secondRaw?.rawScore ?? 50)));
   const confidence = Math.round(clamp(62 + gap * 1.4 + Math.max(0, best.score - 65) * 0.45, 58, 96));
   const bestDef = PRESETS_CFG[best.key];
 

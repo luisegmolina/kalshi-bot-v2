@@ -3429,24 +3429,38 @@ app.post("/api/presets/auto-select", async (req, res) => {
   let changed = false;
 
   if (shouldApply) {
-    const patch = extractAdaptivePresetPatch(recommendation.recommended_key);
+    const forceSwitch = req.body?.force === true;
+    const isExactTieWithCurrent =
+      !forceSwitch &&
+      Boolean(prevKey) &&
+      prevKey !== recommendation.recommended_key &&
+      Number(recommendation.score_lead ?? 0) === 0 &&
+      (recommendation.top_candidates || []).some((c) => c.key === prevKey);
+    const targetKey = isExactTieWithCurrent ? prevKey! : recommendation.recommended_key;
+    const patch = extractAdaptivePresetPatch(targetKey);
     if (Object.keys(patch).length > 0) {
-      changed = prevKey !== recommendation.recommended_key;
-      saveConfig(patch, user.id);
-      COPILOT_CACHE.delete(user.id);
-      b.lastAnalysis = null;
+      changed = prevKey !== targetKey;
+      if (changed) {
+        saveConfig(patch, user.id);
+        COPILOT_CACHE.delete(user.id);
+        b.lastAnalysis = null;
+      }
       applied = true;
       logEvent(
         "INFO",
-        `Auto-Perfil seleccionó "${recommendation.label}" (${recommendation.market_condition_es} · ${recommendation.confidence}%): ${recommendation.reason_es}`,
+        isExactTieWithCurrent
+          ? `Auto-Perfil mantuvo "${prevKey}" por empate exacto (ventaja 0 pts vs "${recommendation.label}").`
+          : `Auto-Perfil seleccionó "${recommendation.label}" (${recommendation.market_condition_es} · ${recommendation.confidence}%): ${recommendation.reason_es}`,
         user.id
       );
       recordAudit(
         user.id,
         user.email,
         "AUTO_PROFILE_SELECT",
-        recommendation.recommended_key,
-        `${recommendation.label} (${recommendation.market_condition_es} · ${recommendation.confidence}%)`,
+        targetKey,
+        isExactTieWithCurrent
+          ? `Mantuvo ${targetKey} por empate exacto (0 pts vs ${recommendation.label})`
+          : `${recommendation.label} (${recommendation.market_condition_es} · ${recommendation.confidence}%)`,
         clientIp(req)
       );
       // Parte 1, tarea 11: el cambio manual por reglas queda registrado con
@@ -7237,8 +7251,18 @@ app.post("/api/ai/trade", async (req, res) => {
       return;
     }
 
-    // Pre-AI fast gate: never spend Gemini quota or 1.2s–3.6s latency when spread, daily limits, or BOTH side prices already block execution!
+    // Pre-AI fast gate: never spend Gemini quota or 1.2s–3.6s latency when a position is already open, spread, daily limits, or BOTH side prices already block execution!
+    const allowStack = req.body?.allow_stack === true;
     const prevPosPre = botInst.openPositions[ctx.ticker];
+    if (prevPosPre && Number(prevPosPre.contracts || 0) > 0 && !allowStack) {
+      res.json({
+        ok: false,
+        executed: false,
+        prediction: null,
+        error: `Ya tienes una posición abierta en ${ctx.ticker} (${prevPosPre.contracts}x ${prevPosPre.side.toUpperCase()} @ ${prevPosPre.entry_cents}¢). Ciérrala antes de ejecutar otra orden IA para evitar duplicar riesgo.`,
+      });
+      return;
+    }
     const minPxCfg = Number(cfg.min_price_cents ?? 22);
     const maxPxCfg = Number(cfg.max_price_cents ?? 78);
     const yesTradablePre =
@@ -7329,6 +7353,15 @@ app.post("/api/ai/trade", async (req, res) => {
 
     const side = prediction.decision;
     const prevPos = botInst.openPositions[ctx.ticker];
+    if (prevPos && Number(prevPos.contracts || 0) > 0 && !allowStack) {
+      res.json({
+        ok: false,
+        executed: false,
+        prediction,
+        error: `Ya existe una posición abierta en ${ctx.ticker} (${prevPos.contracts}x ${prevPos.side.toUpperCase()} @ ${prevPos.entry_cents}¢). Orden IA cancelada para evitar duplicar riesgo.`,
+      });
+      return;
+    }
     if (prevPos && prevPos.side !== side) {
       res.json({
         ok: false,
