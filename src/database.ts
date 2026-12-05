@@ -198,6 +198,7 @@ export interface OpenPosition {
   entry_cents: number;
   contracts: number;
   opened_at_ms?: number;
+  close_time?: string;
   tp_order_id?: string;
   tp_price?: number;
   tp_cents?: number;
@@ -3063,6 +3064,7 @@ export function getOpenPositions(mode: string, userId = 1): Record<string, OpenP
         entry_is_maker: Boolean(p.entry_is_maker),
       };
       if (p.tp_order_id) item.tp_order_id = p.tp_order_id;
+      if (p.close_time) item.close_time = p.close_time;
       if (p.tp_price && p.tp_price > 0) item.tp_price = p.tp_price;
       if (p.tp_cents !== undefined) item.tp_cents = p.tp_cents;
       if (p.sl_cents !== undefined) item.sl_cents = p.sl_cents;
@@ -3087,6 +3089,7 @@ export function savePosition(
   contracts: number,
   opts: {
     user_id?: number;
+    close_time?: string;
     tp_order_id?: string;
     tp_price?: number;
     tp_cents?: number;
@@ -3118,6 +3121,7 @@ export function savePosition(
     entry_cents: Math.trunc(entryCents),
     contracts: Math.trunc(contracts),
     updated_at: prev?.updated_at || new Date().toISOString(),
+    ...(opts.close_time ? { close_time: opts.close_time } : prev?.close_time ? { close_time: prev.close_time } : {}),
     tp_order_id: nextTpOrderId,
     tp_price: nextTpPrice,
     tp_cents: opts.tp_cents !== undefined ? Math.trunc(opts.tp_cents) : prev?.tp_cents,

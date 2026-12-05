@@ -601,16 +601,26 @@ export function evaluateQuantDecisionIntelligence(params: QuantDecisionParams): 
     ? Math.max(0, session.extraMinEdgeCents - 1.5)
     : session.extraMinEdgeCents;
 
+  // Differentiate stale-book adverse selection vs genuine Spot lead-lag alpha when Book & Spot diverge across Strike
+  const rawSpotMinusStrike = Number(params.spotPrice) - Number(params.targetPrice);
+  const yesWinningOnSpot = (params.yesIsAbove === false ? -rawSpotMinusStrike : rawSpotMinusStrike) > 0;
+  const spotAlignedWithSide = params.side === "yes" ? yesWinningOnSpot : !yesWinningOnSpot;
+  const adverseBookSpotDivergence = ivRv.bookSpotDivergence && !spotAlignedWithSide;
+  const favorableBookSpotDivergence = ivRv.bookSpotDivergence && spotAlignedWithSide;
+
   let extraEdge = sessionExtraEdge;
   if (ivRv.regime === "ADVERSE_HIGH_IV") {
     extraEdge += ivRv.ivRvRatio !== null && ivRv.ivRvRatio >= 1.5 ? 2.5 : 1.5;
   } else if (ivRv.regime === "VOL_BURST_SHOCK") {
     extraEdge += 1.5;
   }
+  if (adverseBookSpotDivergence) {
+    extraEdge += 2.5;
+  }
   if (flow.isFadingWickTrap) {
     extraEdge += 2.0;
   }
-  if (ivRv.regime === "CALIBRATED_FAVORABLE" && flow.flowScore >= 0.2) {
+  if ((ivRv.regime === "CALIBRATED_FAVORABLE" && flow.flowScore >= 0.2) || (favorableBookSpotDivergence && flow.flowScore >= 0.15)) {
     extraEdge = Math.max(0, extraEdge - 0.5);
   }
   extraEdge = roundTo(Math.max(0, extraEdge), 2);
@@ -630,6 +640,11 @@ export function evaluateQuantDecisionIntelligence(params: QuantDecisionParams): 
   } else if (ivRv.regime === "VOL_BURST_SHOCK") {
     score -= 12;
   }
+  if (adverseBookSpotDivergence) {
+    score -= 18;
+  } else if (favorableBookSpotDivergence) {
+    score += 6;
+  }
 
   score += Math.round(flow.flowScore * 16);
   if (flow.isFadingWickTrap) score -= 12;
@@ -641,6 +656,23 @@ export function evaluateQuantDecisionIntelligence(params: QuantDecisionParams): 
   const ivLabel = ivRv.ivRvRatio !== null ? `IV/RV ${ivRv.ivRvRatio.toFixed(2)}x` : `Burst ${ivRv.volBurstRatio.toFixed(2)}x`;
 
   // Hard Rejection Gates
+  if (adverseBookSpotDivergence && (flow.flowScore < 0 || params.minutesLeft < 5.0 || flow.isFadingWickTrap)) {
+    return {
+      applied: true,
+      allowed: false,
+      tier: "REJECT",
+      metaQualityScore,
+      effectiveExtraMinEdgeCents: extraEdge,
+      requiredMinEdgeCents,
+      sizeMultiplier: 0,
+      ivRv,
+      flow,
+      session,
+      summaryTag: `QDI: REJECT (${metaQualityScore}/100 · DivBookSpot · ${session.sessionTag})`,
+      reasonEs: `Filtro QDI bloqueó divergencia adversa Libro-Spot (libro Kalshi rezagado mientras Spot ya perdió el Strike, flujo ${flow.flowScore.toFixed(2)}, ${params.minutesLeft.toFixed(1)}m rest.).`,
+    };
+  }
+
   if (ivRv.regime === "ADVERSE_HIGH_IV" && isLowQualitySession && (flow.isFadingWickTrap || flow.flowScore < -0.15)) {
     return {
       applied: true,
@@ -715,13 +747,13 @@ export function evaluateQuantDecisionIntelligence(params: QuantDecisionParams): 
 
   let tier: MetaQualityTier;
   let rawMult: number;
-  if (metaQualityScore >= 78 && ivRv.regime !== "ADVERSE_HIGH_IV" && !flow.isFadingWickTrap) {
+  if (metaQualityScore >= 78 && ivRv.regime !== "ADVERSE_HIGH_IV" && !adverseBookSpotDivergence && !flow.isFadingWickTrap) {
     tier = "A+";
     rawMult = sessionMultForSizing * 1.08;
-  } else if (metaQualityScore >= 62 && ivRv.regime !== "ADVERSE_HIGH_IV" && ivRv.regime !== "VOL_BURST_SHOCK") {
+  } else if (metaQualityScore >= 62 && ivRv.regime !== "ADVERSE_HIGH_IV" && ivRv.regime !== "VOL_BURST_SHOCK" && !adverseBookSpotDivergence) {
     tier = "A";
     rawMult = sessionMultForSizing;
-  } else if (metaQualityScore >= 48 && ivRv.regime !== "ADVERSE_HIGH_IV" && ivRv.regime !== "VOL_BURST_SHOCK") {
+  } else if (metaQualityScore >= 48 && ivRv.regime !== "ADVERSE_HIGH_IV" && ivRv.regime !== "VOL_BURST_SHOCK" && !adverseBookSpotDivergence) {
     tier = "B";
     rawMult = sessionMultForSizing * 0.9;
   } else {

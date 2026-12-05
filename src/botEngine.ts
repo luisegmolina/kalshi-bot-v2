@@ -67,7 +67,7 @@ import {
   kalshiTakerFeeCents,
   preRoundContext,
 } from "./marketAnalyzer.js";
-import { classifyMlBlockingFilter, resolveMlSnapshotQuotes, validateMlQuotes } from "./mlDataset.js";
+import { classifyMlBlockingFilter, resolveMlRoundStart, resolveMlSnapshotQuotes, validateMlQuotes } from "./mlDataset.js";
 import { ML_BACKFILL_DEFAULTS, runMlOutcomeBackfillForClient } from "./mlBackfill.js";
 import {
   calcExitProtectionLevels,
@@ -1781,6 +1781,7 @@ export class TradingBot {
   wsConnected = false;
   lastMarketInfo = "Esperando inicio del bot...";
   lastAnalysis: any = null;
+  private lastAnalysisUpdatedAtMs = 0;
   lastAutoProfileDecision: AutoProfileSelectionResult | null = null;
   // Parte 1, tareas 6/7/11 — jerarquía de selección de perfil.
   // Ranking vigente del backtest (7 días) y última recomendación de Gemini:
@@ -1876,6 +1877,7 @@ export class TradingBot {
       closeIso: string | null;
       targetPrice: number | null;
       yesIsAbove: boolean | null;
+      capturedAtMs: number;
       analysis: {
         ml_features: number[];
         prob_models: {
@@ -2824,6 +2826,7 @@ export class TradingBot {
     this.pauseReason = "";
     this.schedulePaused = false;
     this.lastAnalysis = null;
+    this.lastAnalysisUpdatedAtMs = 0;
     logEvent("WARN", reason, this.userId);
     if (!this.isAdminDemoShadow) this.lifecycleCallback?.();
   }
@@ -5091,6 +5094,7 @@ export class TradingBot {
       closeIso,
       targetPrice,
       yesIsAbove,
+      capturedAtMs: Date.now(),
       analysis: {
         ml_features: [...feats],
         prob_models: {
@@ -6692,6 +6696,7 @@ export class TradingBot {
         yes_bid: yesBid,
         no_bid: noBid,
       };
+      this.lastAnalysisUpdatedAtMs = Date.now();
 
       // Evaluate optimal strategy profile with 15m hysteresis so Auto-Perfil never thrashes every 3 minutes
       const spreadCents =
@@ -9221,11 +9226,23 @@ export class TradingBot {
           _endgame_addon_done: true,
         };
       } else {
+        const activeEntryForClose = this.activeMarketsBySeries.get(chosen.series);
+        const resolvedEntryCloseIso =
+          activeEntryForClose &&
+          (!activeEntryForClose.market?.ticker || activeEntryForClose.market.ticker === execTicker) &&
+          Number.isFinite(activeEntryForClose.closeMs)
+            ? new Date(activeEntryForClose.closeMs).toISOString()
+            : resolveMlRoundStart({
+                ticker: execTicker,
+                captured_at: new Date().toISOString(),
+                seconds_left: Math.round(chosen.minutesLeft * 60),
+              }).close_time || undefined;
         this.openPositions[execTicker] = {
           side: decision,
           entry_cents: avgPriceCents,
           contracts: filled,
           opened_at_ms: Date.now(),
+          ...(resolvedEntryCloseIso ? { close_time: resolvedEntryCloseIso } : {}),
           tp_cents: tpCfg,
           sl_cents: slCfg,
           is_endgame: isEndgameEntry,
@@ -9319,6 +9336,7 @@ export class TradingBot {
       } else {
         savePosition(cfg.mode, execTicker, decision, avgPriceCents, filled, {
           user_id: this.userId,
+          close_time: this.openPositions[execTicker]?.close_time,
           ...(placedTpOrderId
             ? {
                 tp_order_id: placedTpOrderId,
@@ -9762,14 +9780,31 @@ export class TradingBot {
     const currentBid = Math.trunc(rawBid);
     const diff = currentBid - entry;
 
-    const mLeftCur =
-      ticker === this.lastMarketData?.ticker && this.lastMarketData?.minutes_left != null
-        ? Number(this.lastMarketData.minutes_left)
-        : (() => {
-            const sKeyM = seriesFromMarketTicker(ticker);
-            const cEntry = sKeyM ? this.activeMarketsBySeries.get(sKeyM) : undefined;
-            return cEntry && cEntry.closeMs > Date.now() ? (cEntry.closeMs - Date.now()) / 60_000 : 5.0;
-          })();
+    const syncedNowForExitMs =
+      typeof (client as any).getSyncedNowMs === "function" ? (client as any).getSyncedNowMs() : Date.now();
+    const posCloseMs = pos.close_time ? Date.parse(pos.close_time) : NaN;
+    const mLeftCur = Number.isFinite(posCloseMs)
+      ? Math.max(0, (posCloseMs - syncedNowForExitMs) / 60_000)
+      : ticker === this.lastMarketData?.ticker && this.lastMarketData?.minutes_left != null
+      ? Number(this.lastMarketData.minutes_left)
+      : (() => {
+          const sKeyM = seriesFromMarketTicker(ticker);
+          const cEntry = sKeyM ? this.activeMarketsBySeries.get(sKeyM) : undefined;
+          const entryMatchesTicker = !cEntry?.market?.ticker || cEntry.market.ticker === ticker;
+          if (cEntry && entryMatchesTicker && cEntry.closeMs > syncedNowForExitMs) {
+            return (cEntry.closeMs - syncedNowForExitMs) / 60_000;
+          }
+          const tickerResolved = resolveMlRoundStart({
+            ticker,
+            captured_at: new Date(syncedNowForExitMs).toISOString(),
+          });
+          const tickerCloseMs = tickerResolved.close_time ? Date.parse(tickerResolved.close_time) : NaN;
+          if (Number.isFinite(tickerCloseMs)) {
+            pos.close_time = tickerResolved.close_time!;
+            return Math.max(0, (tickerCloseMs - syncedNowForExitMs) / 60_000);
+          }
+          return 5.0;
+        })();
 
     const isProtectedManual = Boolean(pos.external) && (cfg.manual_pos_sl_mode || "hold_settlement") === "hold_settlement";
     const effTpForProt = pos.runner_100c ? 0 : tp;
@@ -10098,11 +10133,31 @@ export class TradingBot {
           logEvent("INFO", `🔒 ${ticker}: ${lateLockEval.reasonEs}`, this.userId);
         } else if (tp <= 0 && mLeftCur >= 2.5 && currentBid >= 88 && diff >= 20) {
           // Layer 5: EV-Optimal Mid-Round Profit Harvest (Hold EV vs Exit EV)
-          // For Hold-to-Settlement positions sitting on >= +20c profit at Bid >= 88c with >= 2.5m left
-          const cachedTickerAn = this.lastMlAnalysisByTicker.get(ticker)?.analysis;
-          const liveAn = ticker === this.lastMarketData?.ticker ? this.lastAnalysis : null;
+          // For Hold-to-Settlement positions sitting on >= +20c profit at Bid >= 88c with >= 2.5m left.
+          // Strictly require <= 15s fresh analysis so multi-series rotation never uses stale probabilities!
+          const nowEvMs = Date.now();
+          const maxEvAnalysisAgeMs = 15_000;
+          const cachedEntry = this.lastMlAnalysisByTicker.get(ticker);
+          const cachedTickerAn =
+            cachedEntry && nowEvMs - cachedEntry.capturedAtMs <= maxEvAnalysisAgeMs
+              ? cachedEntry.analysis
+              : null;
+          const liveAn =
+            ticker === this.lastMarketData?.ticker &&
+            this.lastAnalysis &&
+            nowEvMs - this.lastAnalysisUpdatedAtMs <= maxEvAnalysisAgeMs
+              ? this.lastAnalysis
+              : null;
+          const calibratedFairYes =
+            liveAn?.fair_yes_cents != null && Number.isFinite(Number(liveAn.fair_yes_cents))
+              ? Number(liveAn.fair_yes_cents) / 100
+              : cachedTickerAn?.fair_yes_cents != null && Number.isFinite(Number(cachedTickerAn.fair_yes_cents))
+              ? Number(cachedTickerAn.fair_yes_cents) / 100
+              : null;
           const ensembleYes =
-            liveAn?.prob_models?.ensemble != null && Number.isFinite(Number(liveAn.prob_models.ensemble))
+            calibratedFairYes !== null && calibratedFairYes >= 0.01 && calibratedFairYes <= 0.995
+              ? calibratedFairYes
+              : liveAn?.prob_models?.ensemble != null && Number.isFinite(Number(liveAn.prob_models.ensemble))
               ? Number(liveAn.prob_models.ensemble)
               : cachedTickerAn?.prob_models?.ensemble != null && Number.isFinite(Number(cachedTickerAn.prob_models.ensemble))
               ? Number(cachedTickerAn.prob_models.ensemble)
@@ -10183,16 +10238,15 @@ export class TradingBot {
       delete pos._prot_pullback_ms;
     }
 
-    // Tight 2-Tick SL Confirmation ONLY for exact-SL borderline Strike touches (`-0.12 < cushionAtr` AND loss <= sl+1c):
-    // Once Spot breaks <= -0.12x ATR OR Bid drops below `entry - (sl + 1)`, fire SL IMMEDIATELY on tick 1
-    // so -14c SLs never sit an extra 3s poll cycle and bleed to -25c (#2077, #2059)!
+    // Tight 2-Tick SL Confirmation ONLY for exact-SL borderline Strike touches (`-0.12 < cushionAtr`, loss <= sl+1c, AND >= 4.0m left):
+    // Inside the final 4.0 minutes (`mLeftCur < 4.0`) or once Spot breaks <= -0.12x ATR or loss > sl+1c, fire Hard SL IMMEDIATELY!
     if (
       trigger === "SL" &&
       shieldEval.hasFreshSpot &&
       shieldEval.cushionAtr !== undefined &&
       shieldEval.cushionAtr > -0.12 &&
       (sl <= 0 || currentBid >= entry - (sl + 1)) &&
-      mLeftCur > 1.2
+      mLeftCur >= 4.0
     ) {
       const nowConfMs = Date.now();
       const prevLossTicks = Math.max(0, Math.trunc(pos._sl_target_loss_ticks || 0));

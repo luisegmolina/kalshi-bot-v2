@@ -83,8 +83,12 @@
       max_atr_pct: { kind: "float", min: 0, max: 5.0, decimals: 4, es: "ATR máx (%)", en: "Max ATR (%)" },
       trade_start_hour: { kind: "int", min: 0, max: 23, decimals: 0, es: "Hora inicio", en: "Start hour" },
       trade_end_hour: { kind: "int", min: 0, max: 23, decimals: 0, es: "Hora fin", en: "End hour" },
+      rsi_oversold: { kind: "float", min: 5, max: 49, decimals: 2, es: "RSI sobreventa", en: "RSI oversold" },
+      rsi_overbought: { kind: "float", min: 51, max: 95, decimals: 2, es: "RSI sobrecompra", en: "RSI overbought" },
       midround_min_minutes: { kind: "float", min: 2.0, max: 12.0, decimals: 2, es: "Corte mín Mid-Round (min)", en: "Mid-Round cutoff (min)" },
       midround_min_strike_atr: { kind: "float", min: 0.05, max: 2.5, decimals: 3, es: "Colchón Strike Mid-Round (×ATR)", en: "Mid-Round Strike cushion (×ATR)" },
+      trailing_lock_activate_usd: { kind: "float", min: 0, max: 50000, decimals: 2, es: "Activación Candado Ganancias ($)", en: "Trailing Lock activation ($)" },
+      trailing_lock_keep_pct: { kind: "float", min: 20, max: 95, decimals: 1, es: "Porcentaje guardado Candado (%)", en: "Trailing Lock keep (%)" },
       parity_arb_max_combined_cents: { kind: "int", min: 85, max: 98, decimals: 0, es: "Tope Paridad YES+NO (¢)", en: "Parity YES+NO cap (¢)" },
       parity_arb_allocation_pct: { kind: "float", min: 5, max: 40, decimals: 1, es: "Bolsa Arbitraje Paridad (%)", en: "Parity Arb Allocation (%)" },
     };

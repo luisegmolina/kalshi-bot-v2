@@ -9,4 +9,5 @@ __pycache__/
 *.zip
 *.key
 *.pem
+public/assets/aistudio/
 

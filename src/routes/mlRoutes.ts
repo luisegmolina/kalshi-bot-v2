@@ -26,6 +26,7 @@ import {
   trainAllPhaseGbdtLocalMlModel,
 } from "../mlHistoricalBootstrap.js";
 import { runMlOutcomeBackfillForClient, runMlRoundStartRepair } from "../mlBackfill.js";
+import { VALID_15M_SERIES_SET } from "../kalshiSeries.js";
 import { botManager } from "../botEngine.js";
 
 export interface MlRoutesDeps {
@@ -38,6 +39,7 @@ export interface MlRoutesDeps {
 export function createMlRouter(deps: MlRoutesDeps): Router {
   const router = express.Router();
   const { getCurrentUser, requireAdmin, clientIp, hasApiKeys } = deps;
+  let activeMlAdminJob: string | null = null;
 
   router.get("/api/ml/status", (req, res) => {
     const user = getCurrentUser(req);
@@ -90,95 +92,121 @@ export function createMlRouter(deps: MlRoutesDeps): Router {
 
   router.post("/api/admin/ml/train", (req, res) => {
     const admin = requireAdmin(req);
-    const rawWeight = req.body?.blend_weight;
-    const blendWeight =
-      rawWeight !== undefined && Number.isFinite(Number(rawWeight))
-        ? Math.max(0.05, Math.min(0.5, Number(rawWeight)))
-        : 0.18;
-    const records = getMlDatasetRecordsReadonly();
-
-    // Prefer All-Phase Residual GBDT when >= 120 multi-phase executable snapshots exist and strictly beat the Kalshi book OOS
-    if (req.body?.mode !== "late_logistic") {
-      const gbdt = trainAllPhaseGbdtLocalMlModel(records, {
-        blendWeight,
-        maxDepth: 2,
-        regLambda: 60,
-        learningRate: 0.035,
-        maxTrees: 80,
+    if (activeMlAdminJob) {
+      res.status(409).json({
+        ok: false,
+        error: `Ya hay una tarea ML ejecutándose (${activeMlAdminJob}). Espera unos segundos e intenta de nuevo.`,
       });
-      if (gbdt.ok && gbdt.artifact && gbdt.beats_book_oos) {
-        const summary = setGlobalMlModel(gbdt.artifact);
-        recordAudit(
-          admin.id,
-          admin.email,
-          "ADMIN_ML_TRAIN",
-          gbdt.artifact.version,
-          `gbdt all-phase train=${gbdt.artifact.train_samples} val=${gbdt.artifact.val_samples} brier=${gbdt.artifact.val_brier} base=${gbdt.artifact.baseline_brier}`,
-          clientIp(req)
-        );
-        logEvent(
-          "INFO",
-          `Modelo ML GBDT multi-fase entrenado (1 Clic): ${gbdt.artifact.version} | Brier OOS ${gbdt.artifact.val_brier.toFixed(5)} vs Libro ${gbdt.artifact.baseline_brier.toFixed(5)} | Acc ${(gbdt.artifact.val_accuracy * 100).toFixed(1)}%.`,
-          admin.id
-        );
-        res.json({
-          ok: true,
-          model: summary,
+      return;
+    }
+    activeMlAdminJob = "train";
+    try {
+      const rawWeight = req.body?.blend_weight;
+      const blendWeight =
+        rawWeight !== undefined && Number.isFinite(Number(rawWeight))
+          ? Math.max(0.05, Math.min(0.5, Number(rawWeight)))
+          : 0.18;
+      const records = getMlDatasetRecordsReadonly();
+
+      // Prefer All-Phase Residual GBDT when >= 120 multi-phase executable snapshots exist and strictly beat the Kalshi book OOS
+      if (req.body?.mode !== "late_logistic") {
+        const gbdt = trainAllPhaseGbdtLocalMlModel(records, {
+          blendWeight,
+          maxDepth: 2,
+          regLambda: 60,
+          learningRate: 0.035,
+          maxTrees: 80,
+        });
+        if (gbdt.ok && gbdt.artifact && gbdt.beats_book_oos) {
+          const summary = setGlobalMlModel(gbdt.artifact);
+          recordAudit(
+            admin.id,
+            admin.email,
+            "ADMIN_ML_TRAIN",
+            gbdt.artifact.version,
+            `gbdt all-phase train=${gbdt.artifact.train_samples} val=${gbdt.artifact.val_samples} brier=${gbdt.artifact.val_brier} base=${gbdt.artifact.baseline_brier}`,
+            clientIp(req)
+          );
+          logEvent(
+            "INFO",
+            `Modelo ML GBDT multi-fase entrenado (1 Clic): ${gbdt.artifact.version} | Brier OOS ${gbdt.artifact.val_brier.toFixed(5)} vs Libro ${gbdt.artifact.baseline_brier.toFixed(5)} | Acc ${(gbdt.artifact.val_accuracy * 100).toFixed(1)}%.`,
+            admin.id
+          );
+          res.json({
+            ok: true,
+            model: summary,
+            stats: getMlDatasetStats(),
+            validation_split: gbdt.validation_split,
+            phase_metrics: gbdt.phase_metrics,
+            quality: getMlDatasetQualityReport(),
+          });
+          return;
+        }
+      }
+
+      const trained = trainLogisticLocalMlModel(records, { blendWeight });
+      if (!trained.ok || !trained.artifact) {
+        res.status(400).json({
+          ok: false,
+          error: trained.error || "No se pudo entrenar el modelo ML local.",
           stats: getMlDatasetStats(),
-          validation_split: gbdt.validation_split,
-          phase_metrics: gbdt.phase_metrics,
           quality: getMlDatasetQualityReport(),
         });
         return;
       }
-    }
-
-    const trained = trainLogisticLocalMlModel(records, { blendWeight });
-    if (!trained.ok || !trained.artifact) {
-      res.status(400).json({
-        ok: false,
-        error: trained.error || "No se pudo entrenar el modelo ML local.",
+      const summary = setGlobalMlModel(trained.artifact);
+      recordAudit(
+        admin.id,
+        admin.email,
+        "ADMIN_ML_TRAIN",
+        trained.artifact.version,
+        `train=${trained.artifact.train_samples} val=${trained.artifact.val_samples} brier=${trained.artifact.val_brier} base=${trained.artifact.baseline_brier}`,
+        clientIp(req)
+      );
+      logEvent(
+        "INFO",
+        `Modelo ML local entrenado (1 Clic): ${trained.artifact.version} | Brier OOS ${trained.artifact.val_brier.toFixed(4)} vs Libro ${trained.artifact.baseline_brier.toFixed(4)} | Acc ${(trained.artifact.val_accuracy * 100).toFixed(1)}%.`,
+        admin.id
+      );
+      res.json({
+        ok: true,
+        model: summary,
         stats: getMlDatasetStats(),
+        validation_split: trained.validation_split,
         quality: getMlDatasetQualityReport(),
       });
-      return;
+    } finally {
+      activeMlAdminJob = null;
     }
-    const summary = setGlobalMlModel(trained.artifact);
-    recordAudit(
-      admin.id,
-      admin.email,
-      "ADMIN_ML_TRAIN",
-      trained.artifact.version,
-      `train=${trained.artifact.train_samples} val=${trained.artifact.val_samples} brier=${trained.artifact.val_brier} base=${trained.artifact.baseline_brier}`,
-      clientIp(req)
-    );
-    logEvent(
-      "INFO",
-      `Modelo ML local entrenado (1 Clic): ${trained.artifact.version} | Brier OOS ${trained.artifact.val_brier.toFixed(4)} vs Libro ${trained.artifact.baseline_brier.toFixed(4)} | Acc ${(trained.artifact.val_accuracy * 100).toFixed(1)}%.`,
-      admin.id
-    );
-    res.json({
-      ok: true,
-      model: summary,
-      stats: getMlDatasetStats(),
-      validation_split: trained.validation_split,
-      quality: getMlDatasetQualityReport(),
-    });
   });
 
   router.post("/api/admin/ml/bootstrap-historical", async (req, res) => {
     const admin = requireAdmin(req);
+    if (activeMlAdminJob) {
+      res.status(409).json({
+        ok: false,
+        error: `Ya hay una tarea ML ejecutándose (${activeMlAdminJob}). Espera a que finalice antes de lanzar otra descarga histórica.`,
+      });
+      return;
+    }
     const days = Math.max(3, Math.min(10, Math.trunc(Number(req.body?.days ?? 10) || 10)));
     const maxRoundsPerSeries = Math.max(
       120,
       Math.min(900, Math.trunc(Number(req.body?.max_rounds_per_series ?? days * 90) || 900))
     );
-    const seriesTickers =
-      Array.isArray(req.body?.series_tickers) && req.body.series_tickers.length > 0
-        ? req.body.series_tickers.map((s: unknown) => String(s).trim().toUpperCase())
-        : ["KXBTC15M", "KXETH15M"];
+    const cleanedSeries: string[] = Array.isArray(req.body?.series_tickers)
+      ? Array.from(
+          new Set(
+            (req.body.series_tickers as unknown[])
+              .map((s): string => String(s || "").trim().toUpperCase())
+              .filter((s) => VALID_15M_SERIES_SET.has(s))
+          )
+        ).slice(0, 8)
+      : [];
+    const seriesTickers = cleanedSeries.length > 0 ? cleanedSeries : ["KXBTC15M", "KXETH15M"];
     const blendWeight = Math.max(0.05, Math.min(0.5, Number(req.body?.blend_weight ?? 0.18) || 0.18));
 
+    activeMlAdminJob = "bootstrap-historical";
     try {
       const fetched = await buildRealHistoricalMlRecords({
         seriesTickers,
@@ -293,6 +321,8 @@ export function createMlRouter(deps: MlRoutesDeps): Router {
         ok: false,
         error: `Error descargando datos históricos ML: ${String(err?.message || err)}`,
       });
+    } finally {
+      activeMlAdminJob = null;
     }
   });
 
@@ -409,11 +439,19 @@ export function createMlRouter(deps: MlRoutesDeps): Router {
 
   router.post("/api/admin/ml/dataset/backfill", async (req, res) => {
     const admin = requireAdmin(req);
+    if (activeMlAdminJob) {
+      res.status(409).json({
+        ok: false,
+        error: `Ya hay una tarea ML ejecutándose (${activeMlAdminJob}). Espera unos segundos e intenta de nuevo.`,
+      });
+      return;
+    }
     const cfg = getConfig(admin.id);
     if (!hasApiKeys(cfg)) {
       res.status(400).json({ ok: false, error: "Configura primero tus claves API de Kalshi en Ajustes." });
       return;
     }
+    activeMlAdminJob = "backfill";
     try {
       const client = botManager.getBot(admin.id).getClient(cfg);
       const outcomes = await runMlOutcomeBackfillForClient(client);
@@ -430,6 +468,8 @@ export function createMlRouter(deps: MlRoutesDeps): Router {
       res.json({ ok: true, outcomes, roundStarts, quality });
     } catch (err: any) {
       res.status(500).json({ ok: false, error: String(err?.message || err) });
+    } finally {
+      activeMlAdminJob = null;
     }
   });
 

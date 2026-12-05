@@ -36,6 +36,7 @@ export interface HistoricalKalshiMarket {
   ticker: string;
   series_ticker: string;
   floor_strike: number;
+  yes_is_above?: boolean;
   open_time: string;
   close_time: string;
   open_ms: number;
@@ -168,7 +169,10 @@ export async function fetchHistoricalKalshiSettledMarkets(
       if (!ticker || seen.has(ticker)) continue;
       const result = String(m?.result || "").toLowerCase();
       if (result !== "yes" && result !== "no") continue;
-      const strike = Number(m?.floor_strike ?? m?.cap_strike ?? 0);
+      const hasFloorStrike = m?.floor_strike !== undefined && m?.floor_strike !== null && Number(m.floor_strike) > 0;
+      const hasCapStrike = !hasFloorStrike && m?.cap_strike !== undefined && m?.cap_strike !== null && Number(m.cap_strike) > 0;
+      const strike = hasFloorStrike ? Number(m.floor_strike) : hasCapStrike ? Number(m.cap_strike) : 0;
+      const yesIsAbove = hasCapStrike ? false : true;
       const openMs = Date.parse(String(m?.open_time || ""));
       const closeMs = Date.parse(String(m?.close_time || ""));
       if (!Number.isFinite(strike) || strike <= 0 || !Number.isFinite(openMs) || !Number.isFinite(closeMs)) {
@@ -183,6 +187,7 @@ export async function fetchHistoricalKalshiSettledMarkets(
         ticker,
         series_ticker: series,
         floor_strike: strike,
+        yes_is_above: yesIsAbove,
         open_time: new Date(openMs).toISOString(),
         close_time: new Date(closeMs).toISOString(),
         open_ms: openMs,
@@ -586,10 +591,11 @@ export async function buildRealHistoricalMlRecords(
         const spreadDenom = Math.max(1, yesAsk - yesBid);
         const obiProxy = clamp(((lastPx - (yesBid + yesAsk) / 2) / spreadDenom) * 0.5, -1, 1);
 
+        const yesIsAbove = m.yes_is_above !== false;
         const features = extractMlFeatureVector({
           price: spotPrice,
           targetPrice: m.floor_strike,
-          yesIsAbove: true,
+          yesIsAbove,
           minutesLeft: actualMinLeft,
           yesAsk,
           yesBid,
@@ -614,7 +620,7 @@ export async function buildRealHistoricalMlRecords(
           targetPrice: m.floor_strike,
           candles: ind.probCandles,
           minutesLeft: actualMinLeft,
-          yesIsAbove: true,
+          yesIsAbove,
           ema5: ind.ema5,
           ema15: ind.ema15,
           vwap: ind.vwap,
@@ -626,10 +632,12 @@ export async function buildRealHistoricalMlRecords(
           yesAsk,
           yesBid,
           noAsk,
+          noBid,
         });
 
         const chicago = getMlChicagoCalendar(capturedMs);
         const outcomeYes: 0 | 1 = m.result === "yes" ? 1 : 0;
+        const rawSpotStrikePct = ((spotPrice - m.floor_strike) / m.floor_strike) * 100;
 
         allRecords.push({
           id: nextId++,
@@ -643,7 +651,7 @@ export async function buildRealHistoricalMlRecords(
           close_time: m.close_time,
           phase_bucket: phase,
           target_price: m.floor_strike,
-          yes_is_above: true,
+          yes_is_above: yesIsAbove,
           spot_price: spotPrice,
           features,
           model_probs: {
@@ -655,7 +663,7 @@ export async function buildRealHistoricalMlRecords(
           },
           bot_decision: "WAIT",
           seconds_left: actualSecLeft,
-          spot_strike_distance: roundNum(((spotPrice - m.floor_strike) / m.floor_strike) * 100, 5),
+          spot_strike_distance: roundNum(yesIsAbove ? rawSpotStrikePct : -rawSpotStrikePct, 5),
           yes_bid: yesBid,
           yes_ask: yesAsk,
           no_bid: noBid,

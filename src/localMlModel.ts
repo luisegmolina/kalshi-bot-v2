@@ -1,4 +1,5 @@
 import {
+  getMlChicagoCalendar,
   selectLatestValidLateSnapshotPerRound,
   splitMlRecordsByRoundAndDay,
   type MlBookState,
@@ -357,9 +358,8 @@ export function extractMlFeatureVector(input: MlFeatureExtractionInput): number[
   const chg15mPct = clamp(Number(input.chg15mPct || 0), -6, 6);
   const macroScoreNorm = clamp(Number(input.macro60mScore || 0) / 100, -1, 1);
 
-  const d = new Date(input.nowMs ?? Date.now());
-  const utcDay = d.getUTCDay();
-  const isWeekend = utcDay === 0 || utcDay === 6 ? 1 : 0;
+  const nowVal = input.nowMs ?? Date.now();
+  const isWeekend = getMlChicagoCalendar(Number.isFinite(nowVal) ? nowVal : Date.now()).is_weekend ? 1 : 0;
 
   return [
     roundNum(strikeDistAtr, 4),
@@ -758,6 +758,7 @@ export function trainLogisticLocalMlModel(
 
   const d = ML_FEATURE_NAMES.length;
   const means = new Array<number>(d).fill(0);
+  const sumSq = new Array<number>(d).fill(0);
   const stds = new Array<number>(d).fill(1);
 
   for (let i = 0; i < nTrain; i++) {
@@ -770,11 +771,11 @@ export function trainLogisticLocalMlModel(
     const f = trainSet[i].features;
     for (let j = 0; j < d; j++) {
       const diff = f[j] - means[j];
-      stds[j] += diff * diff;
+      sumSq[j] += diff * diff;
     }
   }
   for (let j = 0; j < d; j++) {
-    const variance = Math.max(0, (stds[j] - 1) / Math.max(1, nTrain - 1));
+    const variance = Math.max(0, sumSq[j] / Math.max(1, nTrain - 1));
     const sd = Math.sqrt(variance);
     stds[j] = sd > 1e-6 ? sd : 1;
   }

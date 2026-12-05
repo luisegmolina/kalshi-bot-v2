@@ -467,6 +467,11 @@ app.get(["/healthz", "/api/healthz"], (_req, res) => {
   });
 });
 
+// Defense-in-depth: never expose internal debug paste / screenshot directories over HTTP
+app.use("/assets/aistudio", (_req, res) => {
+  res.status(404).end();
+});
+
 app.get("/styles.css", (_req, res) => {
   const cssPath = path.join(process.cwd(), "public", "styles.css");
   if (!fs.existsSync(cssPath)) {

@@ -1671,9 +1671,15 @@ export class KalshiClient {
         orderType: "limit",
       });
     } catch (err: any) {
-      // If a whole-contract-only market rejects fractional `count` (e.g. "10.12"), fall back to `Math.floor(exactCountFp)` ("10.00")
-      // so we NEVER over-sell above our real holdings or flip short into opposite contracts!
-      if (useExact !== undefined && useExact % 1 !== 0 && Math.floor(useExact) >= 1) {
+      // Fall back to whole-integer `Math.floor(useExact)` ONLY on explicit HTTP 400/422 validation rejection
+      // (never on network timeouts or 5xx errors where the initial non-reduce_only GTC sell may have landed!).
+      const status = Number(err?.status ?? err?.statusCode ?? 0);
+      const msg = String(err?.message || "");
+      const isExplicitValidationRejection =
+        status === 400 ||
+        status === 422 ||
+        (/\bHTTP (?:400|422)\b/i.test(msg) && !/timeout|abort|network|econn|socket/i.test(msg));
+      if (isExplicitValidationRejection && useExact !== undefined && useExact % 1 !== 0 && Math.floor(useExact) >= 1) {
         return this.placeOrderFast({
           ticker,
           side: cleanSide,
