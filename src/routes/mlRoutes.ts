@@ -193,10 +193,11 @@ export function createMlRouter(deps: MlRoutesDeps): Router {
         return;
       }
 
-      const mergeStats = mergeHistoricalMlRecords(fetched.records);
-      const allRecords = getMlDatasetRecordsReadonly();
+      const mergeStats = mergeHistoricalMlRecords(fetched.records, { prioritizeIncoming: true });
+      // Train strictly on the clean, verified downloaded historical BTC/ETH dataset (never polluted or evicted by legacy live rows)
+      const trainingRecords = fetched.records;
       const candidates = [
-        trainAllPhaseGbdtLocalMlModel(allRecords, {
+        trainAllPhaseGbdtLocalMlModel(trainingRecords, {
           blendWeight,
           maxDepth: 2,
           regLambda: 60,
@@ -204,13 +205,29 @@ export function createMlRouter(deps: MlRoutesDeps): Router {
           maxTrees: 80,
           version: `gbdt-btc-eth-${days}d-v3`,
         }),
-        trainAllPhaseGbdtLocalMlModel(allRecords, {
+        trainAllPhaseGbdtLocalMlModel(trainingRecords, {
+          blendWeight,
+          maxDepth: 2,
+          regLambda: 100,
+          learningRate: 0.03,
+          maxTrees: 50,
+          version: `gbdt-btc-eth-${days}d-v3`,
+        }),
+        trainAllPhaseGbdtLocalMlModel(trainingRecords, {
           blendWeight,
           maxDepth: 2,
           regLambda: 35,
           learningRate: 0.04,
           maxTrees: 60,
           version: `gbdt-btc-eth-${days}d-v3`,
+        }),
+        trainAllPhaseGbdtLocalMlModel(trainingRecords, {
+          blendWeight,
+          maxDepth: 2,
+          regLambda: 60,
+          learningRate: 0.035,
+          maxTrees: 0,
+          version: `gbdt-btc-eth-${days}d-cal-v3`,
         }),
       ].filter((r) => r.ok && r.artifact);
 

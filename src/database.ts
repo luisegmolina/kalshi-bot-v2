@@ -4420,21 +4420,59 @@ export function loadBundledGlobalMlModelIfMissing(): boolean {
 }
 
 export function mergeHistoricalMlRecords(
-  incoming: ReadonlyArray<MlDatasetRecord>
+  incoming: ReadonlyArray<MlDatasetRecord>,
+  opts: { prioritizeIncoming?: boolean } = {}
 ): { inserted: number; skipped: number; total: number } {
   if (!Array.isArray(incoming) || incoming.length === 0) {
     return { inserted: 0, skipped: 0, total: mlDatasetList.length };
   }
+  const keyOf = (r: MlDatasetRecord): string =>
+    `${String(r.round_id || r.ticker).toUpperCase()}:${r.phase_bucket}`;
+
+  if (opts.prioritizeIncoming) {
+    // Keep ALL freshly downloaded clean historical records + newest non-overlapping live records up to ML_MAX_DATASET_RECORDS
+    const incomingClean = incoming.slice(-ML_MAX_DATASET_RECORDS);
+    const incomingKeys = new Set<string>(incomingClean.map(keyOf));
+    const roomForExisting = Math.max(0, ML_MAX_DATASET_RECORDS - incomingClean.length);
+    const preservedExisting: MlDatasetRecord[] = [];
+    if (roomForExisting > 0) {
+      for (let i = mlDatasetList.length - 1; i >= 0 && preservedExisting.length < roomForExisting; i--) {
+        const ex = mlDatasetList[i];
+        const k = keyOf(ex);
+        if (!incomingKeys.has(k)) {
+          incomingKeys.add(k);
+          preservedExisting.push(ex);
+        }
+      }
+      preservedExisting.reverse();
+    }
+    const merged: MlDatasetRecord[] = [
+      ...preservedExisting,
+      ...incomingClean.map((rec) => ({
+        ...rec,
+        id: nextMlSnapshotId++,
+        features: [...rec.features],
+        model_probs: { ...rec.model_probs },
+      })),
+    ];
+    merged.sort((a, b) => Date.parse(a.captured_at) - Date.parse(b.captured_at));
+    mlDatasetList.length = 0;
+    mlDatasetList.push(...merged.slice(-ML_MAX_DATASET_RECORDS));
+    mlHourlyQualityCounts = null;
+    markMlDatasetMutated(true);
+    scheduleMlDatasetPersist();
+    return { inserted: incomingClean.length, skipped: 0, total: mlDatasetList.length };
+  }
+
   const existingKeys = new Set<string>();
   for (let i = 0; i < mlDatasetList.length; i++) {
-    const r = mlDatasetList[i];
-    existingKeys.add(`${String(r.round_id || r.ticker).toUpperCase()}:${r.phase_bucket}`);
+    existingKeys.add(keyOf(mlDatasetList[i]));
   }
   let inserted = 0;
   let skipped = 0;
   for (let i = 0; i < incoming.length; i++) {
     const rec = incoming[i];
-    const key = `${String(rec.round_id || rec.ticker).toUpperCase()}:${rec.phase_bucket}`;
+    const key = keyOf(rec);
     if (existingKeys.has(key)) {
       skipped++;
       continue;

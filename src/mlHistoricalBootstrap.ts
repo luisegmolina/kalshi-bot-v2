@@ -1002,7 +1002,7 @@ export function trainAllPhaseGbdtLocalMlModel(
   const baseScore = 0;
 
   const stepLr = clamp(opts.learningRate ?? 0.035, 0.01, 0.2);
-  const maxTrees = Math.max(10, Math.min(120, Math.trunc(opts.maxTrees ?? 60)));
+  const maxTrees = Math.max(0, Math.min(120, Math.trunc(opts.maxTrees ?? 60)));
   const maxDepth = Math.max(2, Math.min(4, Math.trunc(opts.maxDepth ?? 2)));
   const regLambda = clamp(opts.regLambda ?? 45, 2, 250);
   const minLeafSamples = Math.max(25, Math.min(140, Math.trunc(opts.minLeafSamples ?? Math.max(30, Math.floor(nFit * 0.035)))));
