@@ -1652,6 +1652,13 @@ export function initDb(): void {
       mutated = true;
     }
   }
+  let mlPrunedOnBoot = false;
+  if (!isTestRuntime() && mlDatasetList.length > 0) {
+    if (pruneLegacyInvalidMlRecords() > 0) {
+      mutated = true;
+      mlPrunedOnBoot = true;
+    }
+  }
   if (!isTestRuntime() && !globalMlModel && !globalMlModelDisabledByAdmin) {
     if (loadBundledGlobalMlModelIfMissing()) {
       mutated = true;
@@ -1659,7 +1666,7 @@ export function initDb(): void {
   }
   hydratedConfigCache.clear();
   if (!persistBlockedByCorruption && (!loadInfo.fileExisted || loadInfo.recoveredFromBackup || mutated)) {
-    flushDbToDisk();
+    flushDbToDisk({ includeMlDataset: mlPrunedOnBoot });
   }
   if (!isTestRuntime()) {
     const diag = getPersistenceDiagnostics();
@@ -4423,6 +4430,52 @@ export function loadBundledGlobalMlModelIfMissing(): boolean {
   }
 }
 
+export function pruneLegacyInvalidMlRecords(): number {
+  if (mlDatasetList.length === 0) return 0;
+  const allowedSeries = new Set(["KXBTC15M", "KXETH15M"]);
+  const seenHistoricalPhaseKeys = new Set<string>();
+  const kept: MlDatasetRecord[] = [];
+  let changed = 0;
+
+  for (let i = 0; i < mlDatasetList.length; i++) {
+    const r = mlDatasetList[i];
+    const sUp = String(r.series_ticker || "").trim().toUpperCase();
+    if (!allowedSeries.has(sUp)) {
+      changed++;
+      continue;
+    }
+    if (r.price_valid === false || r.quotes_imputed === true || r.book_state === "one_sided" || r.book_state === "empty") {
+      changed++;
+      continue;
+    }
+    const isHist =
+      r.quote_source === "historical_bootstrap" ||
+      (r.bot_decision === "WAIT" && Boolean(r.resolved_at) && r.resolved_at === r.close_time);
+    if (isHist) {
+      const pk = `${String(r.round_id || r.ticker).toUpperCase()}:${r.phase_bucket}`;
+      if (seenHistoricalPhaseKeys.has(pk)) {
+        changed++;
+        continue;
+      }
+      seenHistoricalPhaseKeys.add(pk);
+      if (r.quote_source !== "historical_bootstrap") {
+        r.quote_source = "historical_bootstrap";
+        changed++;
+      }
+    }
+    kept.push(r);
+  }
+
+  if (changed > 0) {
+    mlDatasetList.length = 0;
+    mlDatasetList.push(...kept);
+    mlHourlyQualityCounts = null;
+    markMlDatasetMutated(true);
+    scheduleMlDatasetPersist();
+  }
+  return changed;
+}
+
 export function mergeHistoricalMlRecords(
   incoming: ReadonlyArray<MlDatasetRecord>,
   opts: { prioritizeIncoming?: boolean } = {}
@@ -4434,7 +4487,7 @@ export function mergeHistoricalMlRecords(
     `${String(r.round_id || r.ticker).toUpperCase()}:${r.phase_bucket}`;
 
   if (opts.prioritizeIncoming) {
-    // Keep ALL freshly downloaded clean historical records + newest non-overlapping live records up to ML_MAX_DATASET_RECORDS
+    // Keep ALL freshly downloaded clean historical records + newest clean non-overlapping live BTC/ETH records up to ML_MAX_DATASET_RECORDS
     const incomingClean = incoming.slice(-ML_MAX_DATASET_RECORDS);
     const incomingKeys = new Set<string>(incomingClean.map(keyOf));
     const roomForExisting = Math.max(0, ML_MAX_DATASET_RECORDS - incomingClean.length);
@@ -4442,6 +4495,11 @@ export function mergeHistoricalMlRecords(
     if (roomForExisting > 0) {
       for (let i = mlDatasetList.length - 1; i >= 0 && preservedExisting.length < roomForExisting; i--) {
         const ex = mlDatasetList[i];
+        const sUp = String(ex.series_ticker || "").trim().toUpperCase();
+        if (sUp !== "KXBTC15M" && sUp !== "KXETH15M") continue;
+        if (ex.price_valid === false || ex.quotes_imputed === true || ex.book_state === "one_sided" || ex.book_state === "empty") {
+          continue;
+        }
         const k = keyOf(ex);
         if (!incomingKeys.has(k)) {
           incomingKeys.add(k);

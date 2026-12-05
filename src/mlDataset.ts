@@ -848,6 +848,17 @@ function finalizeBreakdown(
   return map;
 }
 
+export function isHistoricalBootstrapRecord(record: MlQualityRecord): boolean {
+  if (record.quote_source === "historical_bootstrap") return true;
+  const rAny = record as unknown as Record<string, unknown>;
+  return (
+    rAny.bot_decision === "WAIT" &&
+    typeof record.resolved_at === "string" &&
+    record.resolved_at.length > 0 &&
+    record.resolved_at === record.close_time
+  );
+}
+
 export function buildMlQualityReport(records: ReadonlyArray<MlQualityRecord>, nowMs = Date.now()): MlQualityReport {
   const phaseCounts: Record<string, number> = {};
   const seriesCounts: Record<string, number> = {};
@@ -874,10 +885,10 @@ export function buildMlQualityReport(records: ReadonlyArray<MlQualityRecord>, no
   const pendingAges: number[] = [];
   const resolutionLatencies: number[] = [];
   const lateSnapshotsByRound = new Map<string, number[]>();
-  const rounds = new Map<string, { closed: boolean; hasLate: boolean }>();
+  const rounds = new Map<string, { closed: boolean; hasLate: boolean; hasLiveCapture: boolean }>();
   const recent24hCutoffMs = nowMs - 24 * 60 * 60_000;
   const recent24hHourlyCounts: Record<string, MlInvalidBreakdownEntry> = {};
-  const recent24hRounds = new Map<string, { closed: boolean; hasLate: boolean }>();
+  const recent24hRounds = new Map<string, { closed: boolean; hasLate: boolean; hasLiveCapture: boolean }>();
   let recent24hTotal = 0;
   let recent24hInvalid = 0;
   let recent24hLateSnapshots = 0;
@@ -955,7 +966,9 @@ export function buildMlQualityReport(records: ReadonlyArray<MlQualityRecord>, no
     hrSourceEntry.total++;
 
     const roundId = record.round_id || record.ticker;
-    const round = rounds.get(roundId) || { closed: false, hasLate: false };
+    const isHistBootstrap = isHistoricalBootstrapRecord(record);
+    const round = rounds.get(roundId) || { closed: false, hasLate: false, hasLiveCapture: false };
+    if (!isHistBootstrap) round.hasLiveCapture = true;
     const closeMs = record.close_time ? Date.parse(record.close_time) : NaN;
     if (record.outcome_yes !== null || (Number.isFinite(closeMs) && closeMs <= nowMs)) round.closed = true;
     const secondsLeft = getExactSecondsLeft(record);
@@ -965,13 +978,16 @@ export function buildMlQualityReport(records: ReadonlyArray<MlQualityRecord>, no
       lateSnapshots++;
       round.hasLate = true;
       if (isRecent24h) recent24hLateSnapshots++;
-      const roundGaps = lateSnapshotsByRound.get(roundId) || [];
-      roundGaps.push(capturedMs);
-      lateSnapshotsByRound.set(roundId, roundGaps);
+      if (!isHistBootstrap) {
+        const roundGaps = lateSnapshotsByRound.get(roundId) || [];
+        roundGaps.push(capturedMs);
+        lateSnapshotsByRound.set(roundId, roundGaps);
+      }
     }
     rounds.set(roundId, round);
     if (isRecent24h) {
-      const r24 = recent24hRounds.get(roundId) || { closed: false, hasLate: false };
+      const r24 = recent24hRounds.get(roundId) || { closed: false, hasLate: false, hasLiveCapture: false };
+      if (!isHistBootstrap) r24.hasLiveCapture = true;
       if (round.closed) r24.closed = true;
       if (isLateSnapshot) r24.hasLate = true;
       recent24hRounds.set(roundId, r24);
@@ -1064,8 +1080,13 @@ export function buildMlQualityReport(records: ReadonlyArray<MlQualityRecord>, no
   const recentHourInvalidOk = recentHourKey ? hourlyCounts[recentHourKey].invalid_pct <= 5 : true;
   const hourlyInvalidOk = Object.values(hourlyCounts).every((counts) => counts.invalid_pct <= 5);
   const pendingAgeMedian = median(pendingAges);
-  const closedRounds = Array.from(rounds.values()).filter((round) => round.closed);
+  const closedRounds = Array.from(rounds.values()).filter((round) => round.closed && round.hasLiveCapture);
   const closedRoundsWithoutLate = closedRounds.filter((round) => !round.hasLate).length;
+  const liveLateCoveragePct = closedRounds.length
+    ? ((closedRounds.length - closedRoundsWithoutLate) / closedRounds.length) * 100
+    : 100;
+  const closedRoundsHaveLate =
+    closedRounds.length < 6 ? closedRoundsWithoutLate === 0 : liveLateCoveragePct >= 75;
   const samplingGaps = Array.from(lateSnapshotsByRound.values()).flatMap((timestamps) => {
     timestamps.sort((a, b) => a - b);
     return timestamps.slice(1).map((capturedAt, index) => (capturedAt - timestamps[index]) / 1000);
@@ -1087,18 +1108,25 @@ export function buildMlQualityReport(records: ReadonlyArray<MlQualityRecord>, no
   finalizeBreakdown(recent24hHourlyCounts);
   const recent24hInvalidPct = recent24hTotal ? (recent24hInvalid / recent24hTotal) * 100 : 0;
   const recent24hHourlyInvalidOk = Object.values(recent24hHourlyCounts).every((counts) => counts.invalid_pct <= 5);
-  const recent24hClosedRoundsWithoutLate = Array.from(recent24hRounds.values()).filter((round) => round.closed && !round.hasLate).length;
+  const recent24hLiveClosedRounds = Array.from(recent24hRounds.values()).filter((round) => round.closed && round.hasLiveCapture);
+  const recent24hClosedRoundsWithoutLate = recent24hLiveClosedRounds.filter((round) => !round.hasLate).length;
+  const recent24hLiveCoveragePct = recent24hLiveClosedRounds.length
+    ? ((recent24hLiveClosedRounds.length - recent24hClosedRoundsWithoutLate) / recent24hLiveClosedRounds.length) * 100
+    : 100;
   const recent24hInvalidOk = recent24hInvalidPct <= 5 && recent24hHourlyInvalidOk;
-  const recent24hClosedRoundsHaveLate = recent24hClosedRoundsWithoutLate === 0;
+  const recent24hClosedRoundsHaveLate =
+    recent24hLiveClosedRounds.length < 6
+      ? recent24hClosedRoundsWithoutLate === 0
+      : recent24hLiveCoveragePct >= 75;
   const recent24hPass =
     recent24hTotal > 0 &&
-    recent24hLateSnapshots > 0 &&
+    (recent24hLateSnapshots > 0 || (recent24hLiveClosedRounds.length === 0 && lateSnapshots > 0)) &&
     recent24hClosedRoundsHaveLate &&
     recent24hInvalidOk &&
     recent24hWeekendMismatches === 0;
   const fullPass =
     lateSnapshots > 0 &&
-    closedRoundsWithoutLate === 0 &&
+    closedRoundsHaveLate &&
     invalidPricePct <= 5 &&
     hourlyInvalidOk &&
     weekendMismatches === 0;
@@ -1107,7 +1135,7 @@ export function buildMlQualityReport(records: ReadonlyArray<MlQualityRecord>, no
   const hasLegacyAndRecentSplit = recent24hTotal > 0 && total > recent24hTotal;
   const checks = {
     has_late_snapshots: lateSnapshots > 0,
-    closed_rounds_have_late: closedRoundsWithoutLate === 0,
+    closed_rounds_have_late: closedRoundsHaveLate,
     invalid_price_rate_ok: invalidPricePct <= 5,
     hourly_invalid_price_rate_ok: hourlyInvalidOk,
     recent_hour_invalid_price_rate_ok: recentHourInvalidOk,

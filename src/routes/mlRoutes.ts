@@ -8,6 +8,7 @@ import {
   getPublicMlModelSummary,
   logEvent,
   mergeHistoricalMlRecords,
+  pruneLegacyInvalidMlRecords,
   recordAudit,
   saveConfig,
   setGlobalMlModel,
@@ -252,6 +253,15 @@ export function createMlRouter(deps: MlRoutesDeps): Router {
         trainAllPhaseGbdtLocalMlModel(trainingRecords, {
           blendWeight,
           maxDepth: 2,
+          regLambda: 80,
+          learningRate: 0.025,
+          maxTrees: 60,
+          forceUnitCalibration: true,
+          version: `gbdt-btc-eth-${days}d-unit-v3`,
+        }),
+        trainAllPhaseGbdtLocalMlModel(trainingRecords, {
+          blendWeight,
+          maxDepth: 2,
           regLambda: 60,
           learningRate: 0.035,
           maxTrees: 0,
@@ -453,6 +463,7 @@ export function createMlRouter(deps: MlRoutesDeps): Router {
     }
     activeMlAdminJob = "backfill";
     try {
+      const prunedLegacy = pruneLegacyInvalidMlRecords();
       const client = botManager.getBot(admin.id).getClient(cfg);
       const outcomes = await runMlOutcomeBackfillForClient(client);
       const roundStarts = runMlRoundStartRepair();
@@ -462,10 +473,10 @@ export function createMlRouter(deps: MlRoutesDeps): Router {
         admin.email,
         "ADMIN_ML_DATASET_BACKFILL",
         "ml_dataset",
-        `Backfill ML: ${outcomes.resolved} resueltos, ${roundStarts.repaired} round_start reparados`,
+        `Backfill ML: ${outcomes.resolved} resueltos, ${roundStarts.repaired} round_start reparados, ${prunedLegacy} obsoletos limpiados`,
         clientIp(req)
       );
-      res.json({ ok: true, outcomes, roundStarts, quality });
+      res.json({ ok: true, outcomes, roundStarts, pruned_legacy: prunedLegacy, quality });
     } catch (err: any) {
       res.status(500).json({ ok: false, error: String(err?.message || err) });
     } finally {

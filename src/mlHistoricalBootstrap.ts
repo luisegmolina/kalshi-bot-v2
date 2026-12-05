@@ -97,8 +97,9 @@ function parseDollarsToCents(raw: unknown): number | null {
   return cents >= 1 && cents <= 99 ? cents : null;
 }
 
-async function fetchJsonWithTimeout(url: string, timeoutMs = 12_000, maxRetries = 4): Promise<any> {
+async function fetchJsonWithTimeout(url: string, timeoutMs = 12_000, maxRetries = 6): Promise<any> {
   let lastErr: Error | null = null;
+  const isTest = process.env.NODE_ENV === "test";
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), timeoutMs);
@@ -109,7 +110,10 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 12_000, maxRetries 
       });
       if (res.status === 429 || res.status >= 500) {
         const retryAfter = Number(res.headers.get("retry-after") || 0);
-        const waitMs = retryAfter > 0 ? Math.min(4_000, retryAfter * 1000) : Math.min(3_000, 350 * (attempt + 1));
+        const expBackoffMs = isTest
+          ? 25 * (attempt + 1)
+          : Math.min(14_000, Math.round(1_100 * Math.pow(1.75, attempt)) + Math.floor(Math.random() * 250));
+        const waitMs = retryAfter > 0 && !isTest ? Math.min(15_000, retryAfter * 1000) : expBackoffMs;
         lastErr = new Error(`HTTP ${res.status} on ${url.split("?")[0]}`);
         if (attempt < maxRetries) {
           await new Promise((r) => setTimeout(r, waitMs));
@@ -124,7 +128,8 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 12_000, maxRetries 
     } catch (err: any) {
       lastErr = err instanceof Error ? err : new Error(String(err));
       if (attempt < maxRetries && /429|50\d|abort|fetch/i.test(lastErr.message)) {
-        await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+        const retryWaitMs = isTest ? 25 * (attempt + 1) : Math.min(10_000, 900 * (attempt + 1));
+        await new Promise((r) => setTimeout(r, retryWaitMs));
         continue;
       }
       throw lastErr;
@@ -151,7 +156,7 @@ export async function fetchHistoricalKalshiSettledMarkets(
   let pages = 0;
 
   while (out.length < maxRounds && pages < 18) {
-    if (pages > 0) await new Promise((r) => setTimeout(r, 140));
+    if (pages > 0 && process.env.NODE_ENV !== "test") await new Promise((r) => setTimeout(r, 250));
     pages++;
     const qs = new URLSearchParams({
       series_ticker: series,
@@ -504,7 +509,7 @@ export async function buildRealHistoricalMlRecords(
     const latestCloseMs = Math.max(...markets.map((m) => m.close_ms));
 
     const [kalshiCandlesMap, spotCandles] = await Promise.all([
-      fetchKalshiBatchCandlesticks(markets, { batchSize: 25, concurrency: 3, timeoutMs }),
+      fetchKalshiBatchCandlesticks(markets, { batchSize: 25, concurrency: 2, timeoutMs }),
       fetchHistoricalSpot1mCandles(series, earliestOpenMs - 90 * 60_000, latestCloseMs + 120_000, timeoutMs),
     ]);
 
@@ -531,15 +536,19 @@ export async function buildRealHistoricalMlRecords(
       const kCandles = kalshiCandlesMap.get(m.ticker);
       if (!kCandles || kCandles.length === 0) continue;
       let roundUsed = false;
+      const usedPhases = new Set<MlPhaseBucket>();
 
       for (const wantMinLeft of targetMinutesLeft) {
-        const targetEndTs = Math.floor(m.close_ms / 1000 - wantMinLeft * 60);
+        const closeSec = Math.floor(m.close_ms / 1000);
+        const targetEndTs = Math.floor(closeSec - wantMinLeft * 60);
         // Find closest Kalshi 1m candle within ±90s that has a clean two-sided executable book
+        // (for late `wantMinLeft <= 1.5`, strictly stay inside the final 89s so we never emit duplicate mid rows)
         let bestCandle: HistoricalKalshiCandle | null = null;
         let bestDist = Infinity;
         for (const kc of kCandles) {
-          if (kc.end_period_ts > Math.floor(m.close_ms / 1000)) continue;
+          if (kc.end_period_ts > closeSec) continue;
           if (kc.end_period_ts < Math.floor(m.open_ms / 1000) + 60) continue;
+          if (wantMinLeft <= 1.5 && closeSec - kc.end_period_ts >= 90) continue;
           const dist = Math.abs(kc.end_period_ts - targetEndTs);
           if (dist > 95) continue;
           if (
@@ -556,10 +565,10 @@ export async function buildRealHistoricalMlRecords(
         }
         if (!bestCandle) continue;
 
-        const actualSecLeft = Math.max(5, Math.floor(m.close_ms / 1000) - bestCandle.end_period_ts);
+        const actualSecLeft = Math.max(5, closeSec - bestCandle.end_period_ts);
         const actualMinLeft = actualSecLeft / 60;
         const phase = resolveMlPhaseBucket(actualMinLeft);
-        if (!phase) continue;
+        if (!phase || usedPhases.has(phase)) continue;
 
         // Align spot candle strictly <= bestCandle.end_period_ts - 60 (closed bar, ZERO lookahead!)
         const spotIdx = findSpotEndIdx(bestCandle.end_period_ts - 60);
@@ -688,12 +697,13 @@ export async function buildRealHistoricalMlRecords(
           imputation_source: null,
           price_valid: true,
           invalid_reason: null,
-          quote_source: "orderbook",
+          quote_source: "historical_bootstrap",
           outcome_yes: outcomeYes,
           resolved_at: m.close_time,
           resolution_source: "kalshi_settlement",
         });
 
+        usedPhases.add(phase);
         seriesCounts[series] = (seriesCounts[series] || 0) + 1;
         phaseCounts[phase]++;
         roundUsed = true;
@@ -843,13 +853,13 @@ function serializeTree(root: InternalTreeNode, leafScale = 1): GbdtTree {
 }
 
 /**
- * Builds a balanced binary-search tree encoding calibrated `alpha * logit(yes_mid_prob) + shift` at 1-cent resolution (1¢..99¢).
- * Captures the empirical Kalshi Favorite-Longshot calibration curve learned strictly on the training fold,
- * allowing subsequent GBDT trees to learn pure, L2-regularized spot-lag & microstructure residuals.
+ * Builds a balanced binary-search tree encoding calibrated `alpha * logit(yes_mid_prob) + shift` at 0.5-cent resolution (`0.5¢..99.5¢`).
+ * Eliminates the -0.5c quantization bias on 1c-spread Kalshi books (`(61+62)/200 = 0.615`), so Tree #0 matches the live Kalshi mid
+ * to 5 decimal places before fitting L2-regularized Spot-vs-Book residual trees.
  */
 function buildExactLogitBookBaseTree(yesMidFeatureIdx: number, alpha = 1.0, shift = 0.0): GbdtTree {
   const probs: number[] = [];
-  for (let c = 1; c <= 99; c++) probs.push(c / 100);
+  for (let halfC = 1; halfC <= 199; halfC++) probs.push(halfC / 200);
 
   const buildNode = (lo: number, hi: number): InternalTreeNode => {
     if (lo === hi) {
@@ -872,7 +882,8 @@ function buildExactLogitBookBaseTree(yesMidFeatureIdx: number, alpha = 1.0, shif
 }
 
 /**
- * Fits L2-regularized Platt/Favorite-Longshot calibration (`alpha * logit(p) + shift`) strictly on the training fold.
+ * Fits symmetric L2-regularized Favorite-Longshot slope `alpha * logit(p)` (`shift = 0`) strictly on the training fold.
+ * Fixing `shift = 0` preserves exact YES/NO 50% contract symmetry and prevents multi-day bull/bear drift overfitting!
  */
 function fitLogitBookCalibration(
   X: ReadonlyArray<ReadonlyArray<number>>,
@@ -882,29 +893,22 @@ function fitLogitBookCalibration(
   const n = X.length;
   if (n < 30) return { alpha: 1.0, shift: 0.0 };
   let alpha = 1.0;
-  let shift = 0.0;
-  const regAlpha = 8.0; // shrink gently toward 1.0 to avoid overfitting
-  const regShift = 12.0; // shrink gently toward 0.0
-  for (let iter = 0; iter < 35; iter++) {
+  const regAlpha = 100.0; // strong shrinkage toward exact 1.0 Kalshi book slope
+  for (let iter = 0; iter < 30; iter++) {
     let gA = regAlpha * (alpha - 1.0);
-    let gS = regShift * shift;
     let hA = regAlpha;
-    let hS = regShift;
     for (let i = 0; i < n; i++) {
       const pBook = clampProb(X[i][yesMidIdx]);
       const lp = Math.log(pBook / (1 - pBook));
-      const p = sigmoid(alpha * lp + shift);
+      const p = sigmoid(alpha * lp);
       const err = p - y[i];
       const w = Math.max(1e-4, p * (1 - p));
       gA += err * lp;
-      gS += err;
       hA += w * lp * lp;
-      hS += w;
     }
-    alpha = clamp(alpha - gA / hA, 0.85, 1.35);
-    shift = clamp(shift - gS / hS, -0.35, 0.35);
+    alpha = clamp(alpha - gA / hA, 0.92, 1.25);
   }
-  return { alpha: roundNum(alpha, 4), shift: roundNum(shift, 4) };
+  return { alpha: roundNum(alpha, 4), shift: 0 };
 }
 
 function evalTree(tree: GbdtTree, x: ReadonlyArray<number>): number {
@@ -926,6 +930,7 @@ export interface AllPhaseTrainingOptions {
   learningRate?: number;
   regLambda?: number;
   minLeafSamples?: number;
+  forceUnitCalibration?: boolean;
   version?: string;
 }
 
@@ -1005,8 +1010,23 @@ export function trainAllPhaseGbdtLocalMlModel(
   const nFit = fitSet.length;
   const nEs = esSet.length;
   const yesMidIdx = ML_FEATURE_NAMES.indexOf("yes_mid_prob");
-  const cal = fitLogitBookCalibration(XFit, yFit, yesMidIdx);
-  const baseTree = buildExactLogitBookBaseTree(yesMidIdx, cal.alpha, cal.shift);
+  const fittedCal = opts.forceUnitCalibration
+    ? { alpha: 1.0, shift: 0.0 }
+    : fitLogitBookCalibration(XFit, yFit, yesMidIdx);
+  const candidateBaseTree = buildExactLogitBookBaseTree(yesMidIdx, fittedCal.alpha, fittedCal.shift);
+  const unitBaseTree = buildExactLogitBookBaseTree(yesMidIdx, 1.0, 0.0);
+
+  let candEsBrier = 0;
+  let unitEsBrier = 0;
+  for (let i = 0; i < nEs; i++) {
+    const pC = clampProb(sigmoid(evalTree(candidateBaseTree, XEs[i])));
+    const pU = clampProb(sigmoid(evalTree(unitBaseTree, XEs[i])));
+    candEsBrier += (pC - yEs[i]) ** 2;
+    unitEsBrier += (pU - yEs[i]) ** 2;
+  }
+  const useUnitBase = opts.forceUnitCalibration || unitEsBrier <= candEsBrier + 1e-6;
+  const cal = useUnitBase ? { alpha: 1.0, shift: 0.0 } : fittedCal;
+  const baseTree = useUnitBase ? unitBaseTree : candidateBaseTree;
   const baseScore = 0;
 
   const stepLr = clamp(opts.learningRate ?? 0.035, 0.01, 0.2);

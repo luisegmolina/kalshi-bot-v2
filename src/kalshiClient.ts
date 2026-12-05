@@ -2170,3 +2170,65 @@ export class KalshiClient {
     return cancelled;
   }
 }
+
+/**
+ * Reconciles live Kalshi unified orderbook quotes (`obSummary`) with fallback market quotes without ever creating
+ * crossed/inverted quotes (fixes telemetry #21460 `yes_bid: 5, yes_ask: 1, no_bid: 99, no_ask: 95`).
+ * - When `obSummary` has at least one resting side (even one-sided deep ITM/OTM), `obSummary` is authoritative and missing sides remain `null`.
+ * - When `obSummary` is completely empty, fallback quotes are sanitized so `yes_bid <= yes_ask`, `no_bid <= no_ask`, and `yes_bid + no_bid <= 100`.
+ */
+export function reconcileCoherentCopilotQuotes(params: {
+  obSummary: {
+    yes_bid: number | null;
+    yes_ask: number | null;
+    no_bid: number | null;
+    no_ask: number | null;
+  } | null;
+  fallbackQuotes?: {
+    yes_bid?: number | null;
+    yes_ask?: number | null;
+    no_bid?: number | null;
+    no_ask?: number | null;
+  } | null;
+}): {
+  yes_bid: number | null;
+  yes_ask: number | null;
+  no_bid: number | null;
+  no_ask: number | null;
+} {
+  const validC = (v: unknown): number | null => {
+    if (v === null || v === undefined) return null;
+    const iv = Math.round(Number(v));
+    return Number.isFinite(iv) && iv >= 1 && iv <= 99 ? iv : null;
+  };
+
+  const ob = params.obSummary;
+  const obYb = validC(ob?.yes_bid);
+  const obYa = validC(ob?.yes_ask);
+  const obNb = validC(ob?.no_bid);
+  const obNa = validC(ob?.no_ask);
+  const hasLiveOb = obYb !== null || obYa !== null || obNb !== null || obNa !== null;
+
+  if (hasLiveOb) {
+    return {
+      yes_bid: obYb,
+      yes_ask: obYa,
+      no_bid: obNb,
+      no_ask: obNa,
+    };
+  }
+
+  let yb = validC(params.fallbackQuotes?.yes_bid);
+  let ya = validC(params.fallbackQuotes?.yes_ask);
+  let nb = validC(params.fallbackQuotes?.no_bid);
+  let na = validC(params.fallbackQuotes?.no_ask);
+
+  if (yb !== null && ya !== null && yb > ya) yb = null;
+  if (nb !== null && na !== null && nb > na) nb = null;
+  if (yb !== null && nb !== null && yb + nb > 100) {
+    yb = null;
+    nb = null;
+  }
+
+  return { yes_bid: yb, yes_ask: ya, no_bid: nb, no_ask: na };
+}

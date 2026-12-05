@@ -11,10 +11,14 @@ import { CONFIG_NUMERIC_FIELD_SPECS } from "./configValidation.js";
 import {
   createUser,
   getConfig,
+  mergeHistoricalMlRecords,
+  pruneLegacyInvalidMlRecords,
+  queryTelemetryEvents,
+  recordMlDatasetSnapshot,
   resetInMemoryDbForTest,
   savePosition,
 } from "./database.js";
-import { KalshiClient } from "./kalshiClient.js";
+import { KalshiClient, reconcileCoherentCopilotQuotes } from "./kalshiClient.js";
 import {
   extractMlFeatureVector,
   ML_FEATURE_NAMES,
@@ -22,7 +26,10 @@ import {
   type MlDatasetRecord,
 } from "./localMlModel.js";
 import { getMlChicagoCalendar } from "./mlDataset.js";
-import { buildRealHistoricalMlRecords } from "./mlHistoricalBootstrap.js";
+import {
+  buildRealHistoricalMlRecords,
+  trainAllPhaseGbdtLocalMlModel,
+} from "./mlHistoricalBootstrap.js";
 import {
   evaluateQuantDecisionIntelligence,
   type QdiCandle,
@@ -678,6 +685,263 @@ describe("Full Production & Algorithmic Logic Hardening Suite", () => {
       missingInCollect,
       [],
       `All fields in syncFormFromConfig must be serialized in collectConfigParamsFromForm, missing: ${missingInCollect.join(", ")}`
+    );
+  });
+
+  it("Forensic Telemetry Regressions (#21460 crossed quotes, #21491 ML quality & INFO telemetry, #21319 429 retry, #21396 0.5c GBDT OOS)", async () => {
+    resetInMemoryDbForTest();
+    const adminPass = process.env.ADMIN_PASS || "AdminPass#2026";
+    const admin = createUser("admin_forensic@kalshi.local", adminPass, "admin", "lifetime", 3650)!;
+    assert.ok(admin);
+    const adminCookie = await loginAndGetCookie("admin_forensic@kalshi.local", adminPass);
+
+    // 1. Regression #21460: One-sided deep ITM orderbook (NO Bid 99c -> YES Ask 1c) must NEVER mix with stale /markets quotes (yes_bid 5c, no_ask 95c)
+    const oneSidedLive = reconcileCoherentCopilotQuotes({
+      obSummary: { yes_bid: null, yes_ask: 1, no_bid: 99, no_ask: null },
+      fallbackQuotes: { yes_bid: 5, yes_ask: 1, no_bid: 99, no_ask: 95 },
+    });
+    assert.deepEqual(oneSidedLive, { yes_bid: null, yes_ask: 1, no_bid: 99, no_ask: null });
+
+    const crossedFallbackOnly = reconcileCoherentCopilotQuotes({
+      obSummary: { yes_bid: null, yes_ask: null, no_bid: null, no_ask: null },
+      fallbackQuotes: { yes_bid: 5, yes_ask: 1, no_bid: 99, no_ask: 95 },
+    });
+    assert.equal(crossedFallbackOnly.yes_bid, null, "Crossed yes_bid > yes_ask fallback must be scrubbed");
+    assert.equal(crossedFallbackOnly.no_bid, null, "Crossed no_bid > no_ask fallback must be scrubbed");
+
+    // 2. Regression #21491: Historical bootstrap rounds without 100% late 2-sided books + legacy KXXRP15M invalid rows
+    const nowMs = Date.now();
+    const histRows: MlDatasetRecord[] = [];
+    for (let i = 0; i < 12; i++) {
+      const roundCloseMs = nowMs - (i + 1) * 900_000;
+      const roundOpenMs = roundCloseMs - 900_000;
+      const tk = `KXBTC15M-HIST-${i}`;
+      const baseRow: MlDatasetRecord = {
+        id: i * 3 + 1,
+        ticker: tk,
+        series_ticker: "KXBTC15M",
+        round_id: tk,
+        round_started_at: new Date(roundOpenMs).toISOString(),
+        captured_at: new Date(roundCloseMs - 660_000).toISOString(),
+        close_time: new Date(roundCloseMs).toISOString(),
+        phase_bucket: "early",
+        seconds_left: 660,
+        target_price: 90_000,
+        yes_is_above: true,
+        spot_price: 90_100,
+        features: [0.5, 11, 0.615, 1, 0, 0.1, 0.05, 0.05, 0.12, 0.2, 0.08, 0.15, 0.2, 0],
+        model_probs: { ensemble: 0.62, gbm_classic: 0.62, parkinson_drift: 0.62, student_t_jumps: 0.62, mean_reversion_ou: 0.62 },
+        bot_decision: "WAIT", // Legacy pre-tag historical signature (`bot_decision === "WAIT" && resolved_at === close_time`)
+        yes_bid: 61,
+        yes_ask: 62,
+        no_bid: 38,
+        no_ask: 39,
+        yes_mid_prob: 0.615,
+        spread_cents: 1,
+        book_state: "two_sided",
+        quotes_imputed: false,
+        price_valid: true,
+        quote_source: "orderbook",
+        outcome_yes: 1,
+        resolved_at: new Date(roundCloseMs).toISOString(),
+        resolution_source: "kalshi_settlement",
+      };
+      histRows.push(baseRow);
+      // Only 4 of 12 historical rounds have a 2-sided `late` bar (the other 8 were already 99c/1c settled at 1:00 left)
+      if (i < 4) {
+        histRows.push({
+          ...baseRow,
+          id: i * 3 + 2,
+          phase_bucket: "late",
+          seconds_left: 60,
+          captured_at: new Date(roundCloseMs - 60_000).toISOString(),
+        });
+      }
+    }
+    // Also inject legacy dirty KXXRP15M invalid/one-sided rows like telemetry #21491
+    histRows.push({
+      ...histRows[0],
+      id: 999,
+      ticker: "KXXRP15M-LEGACY-DIRTY",
+      series_ticker: "KXXRP15M",
+      round_id: "KXXRP15M-LEGACY-DIRTY",
+      yes_bid: null,
+      yes_ask: null,
+      no_bid: null,
+      no_ask: null,
+      yes_mid_prob: null,
+      book_state: "one_sided",
+      quotes_imputed: true,
+      price_valid: false,
+    });
+
+    mergeHistoricalMlRecords(histRows);
+    const pruned = pruneLegacyInvalidMlRecords();
+    assert.ok(pruned >= 1, "pruneLegacyInvalidMlRecords must remove legacy KXXRP15M invalid/imputed rows and retag historical rows");
+
+    const qResOk = await origFetch(`${baseUrl}/api/admin/ml/dataset/quality`, {
+      headers: { Cookie: adminCookie },
+    });
+    assert.equal(qResOk.status, 200);
+    const qJsonOk: any = await qResOk.json();
+    assert.equal(qJsonOk.ok, true, "Cleaned historical dataset with natural <100% late 1m bars must pass quality");
+    assert.equal(qJsonOk.pass, true);
+    assert.equal(qJsonOk.quality.invalid_prices, 0);
+
+    // Even when a brand-new live invalid snapshot forces `pass=false`, telemetry MUST log INFO, NEVER ERROR!
+    recordMlDatasetSnapshot({
+      ticker: "KXBTC15M-LIVE-INVALID",
+      series_ticker: "KXBTC15M",
+      round_id: "KXBTC15M-LIVE-INVALID",
+      phase_bucket: "early",
+      close_time: new Date(nowMs + 600_000).toISOString(),
+      captured_at: new Date(nowMs).toISOString(),
+      target_price: 90_000,
+      yes_is_above: true,
+      spot_price: 90_000,
+      features: new Array(14).fill(0),
+      model_probs: { ensemble: 0.5, gbm_classic: 0.5, parkinson_drift: 0.5, student_t_jumps: 0.5, mean_reversion_ou: 0.5 },
+    });
+    const qResFail = await origFetch(`${baseUrl}/api/admin/ml/dataset/quality`, {
+      headers: { Cookie: adminCookie },
+    });
+    const qJsonFail: any = await qResFail.json();
+    assert.equal(qJsonFail.ok, false);
+    assert.equal(qJsonFail.pass, false);
+    const teleErrors = queryTelemetryEvents({ level: "ERROR", q: "/api/admin/ml/dataset/quality", limit: 20 });
+    assert.equal(teleErrors.length, 0, "GET /api/admin/ml/dataset/quality must NEVER record an API_HTTP ERROR event");
+
+    // 3. Regression #21319/#21388/#21393: Automatic exponential backoff recovery on Kalshi HTTP 429
+    let kalshiMarkets429Count = 0;
+    const closeSec = Math.floor((Date.now() - 3600_000) / 900) * 900;
+    const openSec = closeSec - 900;
+    const klines429: any[] = [];
+    for (let ts = openSec - 80 * 60; ts <= closeSec + 60; ts += 60) {
+      klines429.push([ts * 1000, "90100", "90120", "90080", "90110", "12.0"]);
+    }
+    globalThis.fetch = (async (urlInput: any) => {
+      const u = String(urlInput);
+      if (u.includes("/markets?")) {
+        if (kalshiMarkets429Count < 2) {
+          kalshiMarkets429Count++;
+          return new Response("Too Many Requests", { status: 429, headers: { "Retry-After": "1" } });
+        }
+        return new Response(
+          JSON.stringify({
+            markets: [
+              {
+                ticker: "KXBTC15M-RETRY429",
+                floor_strike: 90_000,
+                open_time: new Date(openSec * 1000).toISOString(),
+                close_time: new Date(closeSec * 1000).toISOString(),
+                result: "yes",
+              },
+            ],
+            cursor: "",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (u.includes("/markets/candlesticks?")) {
+        const bars = [];
+        for (let endTs = openSec + 60; endTs <= closeSec; endTs += 60) {
+          // Make the final 60s bar one-sided (yes_ask: null) to verify wantMinLeft=1.0 does NOT emit a duplicate `mid` bar!
+          const isFinalMin = closeSec - endTs < 90;
+          bars.push({
+            end_period_ts: endTs,
+            yes_bid: { close: isFinalMin ? 99 : 61 },
+            yes_ask: { close: isFinalMin ? null : 62 },
+            price: { close: isFinalMin ? 99 : 62 },
+            volume: 40,
+          });
+        }
+        return new Response(
+          JSON.stringify({ markets: [{ market_ticker: "KXBTC15M-RETRY429", candlesticks: bars }] }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (u.includes("api.binance.us")) {
+        return new Response(JSON.stringify(klines429), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response("{}", { status: 404 });
+    }) as any;
+
+    try {
+      const retried = await buildRealHistoricalMlRecords({
+        seriesTickers: ["KXBTC15M"],
+        days: 3,
+        maxRoundsPerSeries: 40,
+      });
+      assert.equal(kalshiMarkets429Count, 2);
+      assert.equal(retried.records.length, 2, "Should emit exactly 1 early + 1 mid (0 duplicate mid when final bar is 1-sided)");
+      assert.equal(retried.records.every((r) => r.quote_source === "historical_bootstrap"), true);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // 4. Regression #21396: 0.5c half-cent Base Tree + zero-shift calibration beats Kalshi book OOS even across bull->bear regime shift!
+    const regimeShiftRecords: MlDatasetRecord[] = [];
+    const startDayMs = Date.UTC(2026, 10, 20, 15, 0, 0);
+    for (let day = 0; day < 8; day++) {
+      const isValDay = day >= 6; // Train days 0..5 (bull bias), OOS Validation days 6..7 (bear flip!)
+      for (let rIdx = 0; rIdx < 32; rIdx++) {
+        const roundOpen = startDayMs + day * 86_400_000 + rIdx * 900_000;
+        // Half-cent 1c-spread books (e.g. 38.5c, 50.5c, 61.5c) where Spot lead (`strike_dist_atr`) carries real residual alpha
+        const bookHalfCents = isValDay ? (rIdx % 3 === 0 ? 61.5 : 38.5) : (rIdx % 3 === 0 ? 38.5 : 61.5);
+        const yesMid = bookHalfCents / 100;
+        const spotLead = ((rIdx % 5) - 2) * 0.9; // -1.8 .. +1.8 ATR lead
+        const trueLogit = Math.log(yesMid / (1 - yesMid)) + 0.42 * spotLead;
+        const trueProb = 1 / (1 + Math.exp(-trueLogit));
+        // Deterministic quasi-random uniform in (0,1)
+        const u = ((day * 37 + rIdx * 53 + 17) % 97) / 97;
+        const outcomeYes: 0 | 1 = u < trueProb ? 1 : 0;
+        const yesBid = Math.floor(bookHalfCents);
+        const yesAsk = yesBid + 1;
+
+        regimeShiftRecords.push({
+          id: day * 100 + rIdx + 1,
+          ticker: `KXBTC15M-SHIFT-D${day}-R${rIdx}`,
+          series_ticker: "KXBTC15M",
+          round_id: `KXBTC15M-SHIFT-D${day}-R${rIdx}`,
+          captured_at: new Date(roundOpen + 540_000).toISOString(),
+          close_time: new Date(roundOpen + 900_000).toISOString(),
+          phase_bucket: "mid",
+          seconds_left: 360,
+          target_price: 90_000,
+          yes_is_above: true,
+          spot_price: 90_000 + spotLead * 100,
+          features: [spotLead, 6.0, yesMid, 1, spotLead * 0.15, 0, 0, 0, 0.12, 0, spotLead * 0.05, 0, 0, 0],
+          model_probs: { ensemble: yesMid, gbm_classic: yesMid, parkinson_drift: yesMid, student_t_jumps: yesMid, mean_reversion_ou: yesMid },
+          bot_decision: "WAIT",
+          yes_bid: yesBid,
+          yes_ask: yesAsk,
+          no_bid: 100 - yesAsk,
+          no_ask: 100 - yesBid,
+          yes_mid_prob: yesMid,
+          spread_cents: 1,
+          book_state: "two_sided",
+          quotes_imputed: false,
+          price_valid: true,
+          quote_source: "historical_bootstrap",
+          outcome_yes: outcomeYes,
+          resolved_at: new Date(roundOpen + 900_000).toISOString(),
+          resolution_source: "kalshi_settlement",
+        });
+      }
+    }
+
+    const gbdtShift = trainAllPhaseGbdtLocalMlModel(regimeShiftRecords, {
+      blendWeight: 0.18,
+      maxDepth: 2,
+      regLambda: 60,
+      learningRate: 0.035,
+      maxTrees: 60,
+    });
+    assert.equal(gbdtShift.ok, true, gbdtShift.error || "GBDT training must succeed");
+    assert.equal(
+      gbdtShift.beats_book_oos,
+      true,
+      `0.5c zero-shift GBDT must beat 1c-spread book OOS across bull->bear regime shift (${gbdtShift.artifact?.val_brier} vs ${gbdtShift.artifact?.baseline_brier})`
     );
   });
 });

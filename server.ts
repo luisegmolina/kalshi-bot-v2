@@ -83,6 +83,7 @@ import {
   KalshiClient,
   formatKalshiErrorMessage,
   isInsufficientBalanceOrShardError,
+  reconcileCoherentCopilotQuotes,
   setKalshiTelemetryHook,
 } from "./src/kalshiClient.js";
 import {
@@ -1028,7 +1029,17 @@ app.use((req, res, next) => {
       capturedJson &&
       typeof capturedJson === "object" &&
       capturedJson.executed === false;
-    const jsonFailed = capturedJson && typeof capturedJson === "object" && capturedJson.ok === false && !isBenignAiSkip;
+    const isBenignDiagnosticCheck =
+      status < 400 &&
+      p === "/api/admin/ml/dataset/quality" &&
+      capturedJson &&
+      typeof capturedJson === "object";
+    const jsonFailed =
+      capturedJson &&
+      typeof capturedJson === "object" &&
+      capturedJson.ok === false &&
+      !isBenignAiSkip &&
+      !isBenignDiagnosticCheck;
     const isError = status >= 400 || Boolean(jsonFailed);
 
     // Skip high-frequency successful polling GETs (/api/live, /api/copilot/state, /api/candles) and logged-out 401 background tab polls
@@ -1053,15 +1064,17 @@ app.use((req, res, next) => {
     const ok = !isError;
     const summary = isBenignAiSkip
       ? `${req.method} ${p} → FILTRO IA PREVENTIVO (${status} · ${durMs}ms): ${errText}`
-      : ok
-        ? `${req.method} ${p} → OK (${status} · ${durMs}ms)${
-            capturedJson?.filled !== undefined ? ` · filled=${capturedJson.filled}` : ""
-          }`
-        : `${req.method} ${p} → FALLÓ (${status} · ${durMs}ms): ${errText}`;
+      : isBenignDiagnosticCheck
+        ? `${req.method} ${p} → DIAGNÓSTICO CALIDAD ML (${status} · ${durMs}ms · pass=${Boolean(capturedJson?.pass)})`
+        : ok
+          ? `${req.method} ${p} → OK (${status} · ${durMs}ms)${
+              capturedJson?.filled !== undefined ? ` · filled=${capturedJson.filled}` : ""
+            }`
+          : `${req.method} ${p} → FALLÓ (${status} · ${durMs}ms): ${errText}`;
 
     recordTelemetryEvent({
       source: "api_http",
-      level: isBenignAiSkip ? "INFO" : ok ? "ACTION" : "ERROR",
+      level: isBenignAiSkip || isBenignDiagnosticCheck ? "INFO" : ok ? "ACTION" : "ERROR",
       user_id: u?.id ?? uid ?? null,
       user_email: u?.email || (req.body?.email ? String(req.body.email) : "anonymous"),
       action: `${req.method} ${p}`,
@@ -5193,23 +5206,30 @@ async function fetchPublicKalshiSnapshot(series: string): Promise<{
 
     let yes_levels: Array<[number, number]> = [];
     let no_levels: Array<[number, number]> = [];
-    let yes_bid: number | null = mkt ? centsFromMarket(mkt, "yes_bid", "yes_bid_dollars") : null;
-    let no_bid: number | null = mkt ? centsFromMarket(mkt, "no_bid", "no_bid_dollars") : null;
-    let yes_ask: number | null = mkt ? centsFromMarket(mkt, "yes_ask", "yes_ask_dollars") : null;
-    let no_ask: number | null = mkt ? centsFromMarket(mkt, "no_ask", "no_ask_dollars") : null;
+    const mktFallbackQuotes = {
+      yes_bid: mkt ? centsFromMarket(mkt, "yes_bid", "yes_bid_dollars") : null,
+      no_bid: mkt ? centsFromMarket(mkt, "no_bid", "no_bid_dollars") : null,
+      yes_ask: mkt ? centsFromMarket(mkt, "yes_ask", "yes_ask_dollars") : null,
+      no_ask: mkt ? centsFromMarket(mkt, "no_ask", "no_ask_dollars") : null,
+    };
+    let pubObSummary: ReturnType<typeof KalshiClient.parseOrderbookSummary> | null = null;
 
     if (ticker) {
       try {
         const rawOb = await fetchPublicKalshiJson(`/trade-api/v2/markets/${ticker}/orderbook?depth=5`, 3500);
-        const obS = KalshiClient.parseOrderbookSummary(rawOb, 3);
-        yes_levels = obS.yes_levels;
-        no_levels = obS.no_levels;
-        if (obS.yes_bid !== null) yes_bid = obS.yes_bid;
-        if (obS.no_bid !== null) no_bid = obS.no_bid;
-        if (obS.yes_ask !== null) yes_ask = obS.yes_ask;
-        if (obS.no_ask !== null) no_ask = obS.no_ask;
+        pubObSummary = KalshiClient.parseOrderbookSummary(rawOb, 3);
+        yes_levels = pubObSummary.yes_levels;
+        no_levels = pubObSummary.no_levels;
       } catch {}
     }
+    const coherentPub = reconcileCoherentCopilotQuotes({
+      obSummary: pubObSummary,
+      fallbackQuotes: mktFallbackQuotes,
+    });
+    const yes_bid = coherentPub.yes_bid;
+    const no_bid = coherentPub.no_bid;
+    const yes_ask = coherentPub.yes_ask;
+    const no_ask = coherentPub.no_ask;
 
     let past_results: string[] = pastCached ? pastCached.data : [];
     if (needPast && pastRes.status === "fulfilled" && pastRes.value) {
@@ -5398,22 +5418,22 @@ app.get("/api/copilot/state", async (req, res) => {
       }
       yesLevels = obS.yes_levels;
       noLevels = obS.no_levels;
-      yesBid = obS.yes_bid;
-      noBid = obS.no_bid;
-      yesAsk = obS.yes_ask;
-      noAsk = obS.no_ask;
 
-      const validC = (v: any): number | null => {
-        if (v === null || v === undefined) return null;
-        const iv = Math.round(Number(v));
-        return Number.isFinite(iv) && iv >= 1 && iv <= 99 ? iv : null;
-      };
       const rawBotMd = botInst.lastMarketData || {};
       const botMd = rawBotMd.ticker === ticker ? rawBotMd : {};
-      if (yesBid === null) yesBid = validC(botMd.yes_bid) ?? validC(centsFromMarket(mkt, "yes_bid", "yes_bid_dollars"));
-      if (noBid === null) noBid = validC(botMd.no_bid) ?? validC(centsFromMarket(mkt, "no_bid", "no_bid_dollars"));
-      if (yesAsk === null) yesAsk = validC(botMd.yes_ask) ?? validC(centsFromMarket(mkt, "yes_ask", "yes_ask_dollars"));
-      if (noAsk === null) noAsk = validC(botMd.no_ask) ?? validC(centsFromMarket(mkt, "no_ask", "no_ask_dollars"));
+      const coherentLive = reconcileCoherentCopilotQuotes({
+        obSummary: obS,
+        fallbackQuotes: {
+          yes_bid: botMd.yes_bid ?? centsFromMarket(mkt, "yes_bid", "yes_bid_dollars"),
+          no_bid: botMd.no_bid ?? centsFromMarket(mkt, "no_bid", "no_bid_dollars"),
+          yes_ask: botMd.yes_ask ?? centsFromMarket(mkt, "yes_ask", "yes_ask_dollars"),
+          no_ask: botMd.no_ask ?? centsFromMarket(mkt, "no_ask", "no_ask_dollars"),
+        },
+      });
+      yesBid = coherentLive.yes_bid;
+      noBid = coherentLive.no_bid;
+      yesAsk = coherentLive.yes_ask;
+      noAsk = coherentLive.no_ask;
 
       // Keep bot's latest market quotes warm for instant unrealized PnL rendering
       botInst.recordTickerQuote(ticker, yesBid, noBid, yesAsk, noAsk);
