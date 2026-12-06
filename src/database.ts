@@ -43,6 +43,12 @@ import {
   type MlQualityReport,
   type MlQuoteSnapshot,
 } from "./mlDataset.js";
+import {
+  cloneCoinbaseStrategyRules,
+  DEFAULT_COINBASE_STRATEGY_RULES,
+  sanitizeCoinbaseStrategyRules,
+  type CoinbaseStrategyRulesConfig,
+} from "./coinbaseRulesConfig.js";
 import { maskCdpKeyName, type CoinbaseOrderIntentRecord } from "./coinbaseClient.js";
 import {
   portfolioRiskSupervisor,
@@ -493,6 +499,7 @@ export interface CoinbaseUserConfig {
   max_order_notional_usd: number;
   max_orders_per_minute: number;
   mark_price_sanity_band_bps: number;
+  strategy_rules: CoinbaseStrategyRulesConfig;
   updated_at: string;
 }
 
@@ -518,6 +525,7 @@ export const DEFAULT_COINBASE_USER_CONFIG: Omit<CoinbaseUserConfig, "user_id"> =
   max_order_notional_usd: 3_500,
   max_orders_per_minute: 10,
   mark_price_sanity_band_bps: 80,
+  strategy_rules: cloneCoinbaseStrategyRules(DEFAULT_COINBASE_STRATEGY_RULES),
   updated_at: "",
 };
 
@@ -4905,28 +4913,47 @@ export function pruneExpiredRevokedSessions(nowSec = Math.floor(Date.now() / 100
 export function getCoinbaseConfig(userId: number): CoinbaseUserConfig {
   const uid = Math.trunc(Number(userId));
   const cached = hydratedCoinbaseConfigCache.get(uid);
-  if (cached) return { ...cached };
+  if (cached) {
+    return {
+      ...cached,
+      strategy_rules: cloneCoinbaseStrategyRules(cached.strategy_rules),
+    };
+  }
 
   let stored = coinbaseConfigsMap.get(uid);
   if (!stored) {
     stored = {
       user_id: uid,
       ...DEFAULT_COINBASE_USER_CONFIG,
+      strategy_rules: cloneCoinbaseStrategyRules(DEFAULT_COINBASE_STRATEGY_RULES),
       paper_started_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     };
     coinbaseConfigsMap.set(uid, stored);
   }
 
+  const hydratedRules = sanitizeCoinbaseStrategyRules(
+    stored.strategy_rules,
+    DEFAULT_COINBASE_STRATEGY_RULES
+  );
+  if (typeof stored.s2_allow_short === "boolean") {
+    hydratedRules.s2.allowShort = stored.s2_allow_short;
+  }
+
   const hydrated: CoinbaseUserConfig = {
     ...DEFAULT_COINBASE_USER_CONFIG,
     ...stored,
     user_id: uid,
+    strategy_rules: hydratedRules,
+    s2_allow_short: hydratedRules.s2.allowShort,
     cdp_key_name: decryptSecret(stored.cdp_key_name || ""),
     cdp_private_key_pem: decryptSecret(stored.cdp_private_key_pem || ""),
   };
   hydratedCoinbaseConfigCache.set(uid, hydrated);
-  return { ...hydrated };
+  return {
+    ...hydrated,
+    strategy_rules: cloneCoinbaseStrategyRules(hydrated.strategy_rules),
+  };
 }
 
 /**
@@ -4969,15 +4996,26 @@ export function saveCoinbaseConfig(
 ): CoinbaseUserConfig {
   const uid = Math.trunc(Number(userId));
   const current = getCoinbaseConfig(uid);
+  const nextRules = patch.strategy_rules
+    ? sanitizeCoinbaseStrategyRules(patch.strategy_rules, current.strategy_rules)
+    : cloneCoinbaseStrategyRules(current.strategy_rules);
+
+  if (typeof patch.s2_allow_short === "boolean" && !patch.strategy_rules) {
+    nextRules.s2.allowShort = patch.s2_allow_short;
+  }
+
   const mergedPlain: CoinbaseUserConfig = {
     ...current,
     ...patch,
     user_id: uid,
+    strategy_rules: nextRules,
+    s2_allow_short: nextRules.s2.allowShort,
     updated_at: new Date().toISOString(),
   };
 
   const encryptedRecord: CoinbaseUserConfig = {
     ...mergedPlain,
+    strategy_rules: cloneCoinbaseStrategyRules(nextRules),
     cdp_key_name: mergedPlain.cdp_key_name ? encryptSecret(mergedPlain.cdp_key_name.trim()) : "",
     cdp_private_key_pem: mergedPlain.cdp_private_key_pem
       ? encryptSecret(mergedPlain.cdp_private_key_pem.trim())
@@ -4987,7 +5025,10 @@ export function saveCoinbaseConfig(
   coinbaseConfigsMap.set(uid, encryptedRecord);
   hydratedCoinbaseConfigCache.set(uid, mergedPlain);
   schedulePersist(true, Boolean(options?.durableSync));
-  return { ...mergedPlain };
+  return {
+    ...mergedPlain,
+    strategy_rules: cloneCoinbaseStrategyRules(nextRules),
+  };
 }
 
 export function clearCoinbaseCredentials(userId: number): void {

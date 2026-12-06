@@ -28,6 +28,14 @@ import { portfolioRiskSupervisor } from "../portfolioRiskSupervisor.js";
 import { coinbaseBacktestJobManager } from "../coinbaseBacktestWorker.js";
 import type { AssetBacktestInputData } from "../coinbaseBacktester.js";
 import type { CryptoAssetSymbol } from "../coinbaseBreakoutStrategy.js";
+import {
+  buildStrategyConfigsFromRules,
+  cloneCoinbaseStrategyRules,
+  COINBASE_RULE_PRESETS,
+  DEFAULT_COINBASE_STRATEGY_RULES,
+  getPresetRulesById,
+  sanitizeCoinbaseStrategyRules,
+} from "../coinbaseRulesConfig.js";
 
 export const LIVE_CONFIRMATION_PHRASE = "CONFIRMO OPERAR DINERO REAL EN COINBASE";
 export const UNVALIDATED_OOS_CONFIRMATION_PHRASE = "ACEPTO RIESGO LIVE NO VALIDADO";
@@ -117,6 +125,7 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
         S1: s1GateLabel,
         S2: s2GateLabel,
       },
+      rule_presets: COINBASE_RULE_PRESETS,
       empirical_backtest_summary: empirical,
     });
   });
@@ -164,6 +173,13 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
         cbPatch.max_order_notional_usd = cap;
       }
     }
+    if (body.strategy_rules && typeof body.strategy_rules === "object") {
+      const currentCfg = getCoinbaseConfig(user.id);
+      cbPatch.strategy_rules = sanitizeCoinbaseStrategyRules(
+        body.strategy_rules,
+        currentCfg.strategy_rules
+      );
+    }
     if (Object.keys(cbPatch).length > 0) {
       saveCoinbaseConfig(user.id, cbPatch);
     }
@@ -180,6 +196,53 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
     res.json({
       ok: true,
       budget: budgetRes.budget,
+      coinbase_config: getCoinbaseConfigForClient(user.id),
+    });
+  });
+
+  router.post("/api/coinbase/rules", (req, res) => {
+    const user = getCurrentUser(req);
+    if (!enforceWriteRateLimit(req, res, `cbrules:${user.id}`, 30)) return;
+
+    const body = req.body || {};
+    const currentCfg = getCoinbaseConfig(user.id);
+
+    let nextRules = cloneCoinbaseStrategyRules(currentCfg.strategy_rules);
+    if (body.reset === true) {
+      nextRules = cloneCoinbaseStrategyRules(DEFAULT_COINBASE_STRATEGY_RULES);
+    } else if (typeof body.presetId === "string" && !body.rules) {
+      const preset = getPresetRulesById(body.presetId);
+      if (!preset) {
+        res.status(400).json({ ok: false, error: `Preset de reglas desconocido: ${body.presetId}` });
+        return;
+      }
+      nextRules = preset;
+    } else {
+      const candidate = body.rules && typeof body.rules === "object" ? body.rules : body;
+      nextRules = sanitizeCoinbaseStrategyRules(candidate, currentCfg.strategy_rules);
+    }
+
+    saveCoinbaseConfig(
+      user.id,
+      {
+        strategy_rules: nextRules,
+        s2_allow_short: nextRules.s2.allowShort,
+      },
+      { durableSync: true }
+    );
+
+    recordAudit(
+      user.id,
+      user.email,
+      "COINBASE_RULES_UPDATE",
+      nextRules.presetId,
+      `session=${nextRules.sessionFilter.enabled ? "ON" : "24/7"}, adx1h>=${nextRules.regime.trendMinAdx1h}, donchian=${nextRules.s1.donchianPeriod}, s2Risk=${(nextRules.s2.maxTotalRiskPct * 100).toFixed(2)}%`,
+      clientIp(req)
+    );
+
+    res.json({
+      ok: true,
+      strategy_rules: nextRules,
       coinbase_config: getCoinbaseConfigForClient(user.id),
     });
   });
@@ -511,9 +574,9 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
 
   router.post("/api/coinbase/backtest", async (req, res) => {
     const user = getCurrentUser(req);
-    if (!enforceWriteRateLimit(req, res, `cbbt:${user.id}`, 6)) return;
+    if (!enforceWriteRateLimit(req, res, `cbbt:${user.id}`, 10)) return;
 
-    const days = Math.max(90, Math.min(180, Number(req.body?.days || 120)));
+    const days = Math.max(30, Math.min(180, Number(req.body?.days || 120)));
     const rawAssets: string[] = Array.isArray(req.body?.assets) ? req.body.assets : ["BTC", "ETH", "SOL"];
     const selectedAssets = rawAssets.filter(
       (a): a is CryptoAssetSymbol => a === "BTC" || a === "ETH" || a === "SOL"
@@ -522,6 +585,13 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
       res.status(400).json({ ok: false, error: "Selecciona al menos un activo válido (BTC, ETH, SOL)." });
       return;
     }
+
+    const savedCfg = getCoinbaseConfig(user.id);
+    const effectiveRules =
+      req.body?.strategyRules && typeof req.body.strategyRules === "object"
+        ? sanitizeCoinbaseStrategyRules(req.body.strategyRules, savedCfg.strategy_rules)
+        : savedCfg.strategy_rules;
+    const ruleBundle = buildStrategyConfigsFromRules(effectiveRules);
 
     try {
       const cacheDir = path.resolve(process.cwd(), "data/coinbase-candle-cache");
@@ -569,6 +639,7 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
         userId: user.id,
         assetsInput,
         config: {
+          ...ruleBundle.backtestOverrides,
           totalPortfolioCapitalUsd: Number(req.body?.totalCapitalUsd || supState.budget.totalCapitalUsd || 7_000),
           s1AllocationPct: Number(req.body?.s1Pct || supState.budget.s1Pct || 45),
           s2AllocationPct: Number(req.body?.s2Pct || supState.budget.s2Pct || 30),
@@ -584,6 +655,7 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
         ok: true,
         jobId: enq.jobId,
         status: enq.job?.status,
+        applied_rules: effectiveRules,
       });
     } catch (err: any) {
       res.status(500).json({

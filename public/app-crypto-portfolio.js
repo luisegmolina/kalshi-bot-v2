@@ -63,11 +63,16 @@
   }
 
   let latestOverviewPayload = null;
+  let latestRulePresets = [];
+  let rulesFormHydrated = false;
+  let rulesFormDirty = false;
+  let activeRulesPresetId = "institutional_default";
   let activeBacktestJobId = null;
   let backtestPollTimer = null;
   let autoPollTimer = null;
   let lwEquityChart = null;
   let lwEquitySeries = null;
+  let hasCustomBacktestResult = false;
 
   async function apiJson(url, opts) {
     const res = await fetch(url, {
@@ -105,6 +110,265 @@
     el.className = isVal
       ? "px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 font-mono text-[10px] font-extrabold text-emerald-200"
       : "px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 font-mono text-[10px] font-extrabold text-amber-200";
+  }
+
+  function formatPresetLabel(presetId) {
+    const found = latestRulePresets.find((p) => p.id === presetId);
+    if (found) return found.name;
+    if (presetId === "balanced_active") return "Balanceado (+Operativo)";
+    if (presetId === "active_24x7") return "Activo 24/7 (Alta Frecuencia)";
+    if (presetId === "institutional_default") return "Institucional (Default)";
+    return "Personalizado";
+  }
+
+  function setVal(id, val) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (el.type === "checkbox") {
+      el.checked = Boolean(val);
+    } else {
+      el.value = String(val);
+    }
+  }
+
+  function getNum(id, fallback) {
+    const el = document.getElementById(id);
+    if (!el) return fallback;
+    const n = Number(el.value);
+    return Number.isFinite(n) ? n : fallback;
+  }
+
+  function getBool(id, fallback) {
+    const el = document.getElementById(id);
+    if (!el) return fallback;
+    return Boolean(el.checked);
+  }
+
+  function renderDynamicStrategySummaries(rules) {
+    if (!rules || !rules.s1 || !rules.s2 || !rules.regime || !rules.sessionFilter) return;
+    const sf = rules.sessionFilter;
+    const rg = rules.regime;
+    const s1 = rules.s1;
+    const s2 = rules.s2;
+    const sim = rules.simulation || { inSampleFraction: 0.7 };
+
+    const sessionTxt = !sf.enabled
+      ? "24/7 sin bloqueo horario"
+      : `${sf.blockWeekendsUtc ? "Lun–Vie" : "Todos los días"} ${String(sf.activeUtcStartHour).padStart(2, "0")}:00–${String(sf.activeUtcEndHour).padStart(2, "0")}:00 UTC`;
+
+    const s1List = document.getElementById("cbS1RulesSummaryList");
+    if (s1List) {
+      s1List.innerHTML = [
+        `<li>• Régimen ADX 1h &gt;= ${rg.trendMinAdx1h} · Pend. 4h &gt;= ${rg.trendMin4hSlopePct}% · Conf. ${rg.confirmBars}v</li>`,
+        `<li>• Donchian ${s1.donchianPeriod} · BB &lt;= P${s1.maxPriorBbWidthPercentile} · ${sessionTxt}</li>`,
+        `<li>• Vol &gt;= ${s1.minRelativeVolume}x · Cuerpo &gt;= ${Math.round(s1.minBodyToRangeRatio * 100)}% · Mecha &lt;= ${Math.round(s1.maxAdverseWickRatio * 100)}%</li>`,
+        `<li>• Riesgo ${(s1.riskPerTradePct * 100).toFixed(2)}% · Redondeo &lt;= ${s1.maxRoundingRiskOvershoot}x · Lev &lt;= ${s1.maxEffectiveLeverage}x</li>`,
+        `<li>• SL ${s1.initialStopAtrMult}x ATR · TP ${s1.maxProfitCapR > 0 ? s1.maxProfitCapR + "R" : "Trailing"} · BE +${s1.netBreakEvenTriggerR}R · Cooldown ${s1.cooldownBarsAfterSl}v</li>`,
+      ].join("");
+    }
+
+    const s2List = document.getElementById("cbS2RulesSummaryList");
+    if (s2List) {
+      s2List.innerHTML = [
+        `<li>• RANGE_CALM: ADX 1h &lt;= ${rg.rangeMaxAdx1h} · ATR 1h &lt;= ${rg.rangeMaxAtrPct1h}% · ${sessionTxt}</li>`,
+        `<li>• BB ${s2.layer1StdMult}σ${s2.maxLayers === 2 ? "/" + s2.layer2StdMult + "σ" : ""} · RSI Long &lt;= ${s2.rsiLongTriggerMax}${s2.allowShort ? " · Short >= " + s2.rsiShortTriggerMin : " (Solo Long)"}</li>`,
+        `<li>• Post-Only ${s2.maxLayers} capa(s) · Riesgo ${(s2.maxTotalRiskPct * 100).toFixed(2)}% · R:R &gt;= ${s2.minEffectiveRr}</li>`,
+        `<li>• Hard SL ${s2.hardStopAtrMult}x ATR · Time-Stop ${s2.timeStopBars15m} velas (${((s2.timeStopBars15m * 15) / 60).toFixed(1)}h)</li>`,
+      ].join("");
+    }
+
+    const isPct = Math.round((sim.inSampleFraction || 0.7) * 100);
+    const oosPct = 100 - isPct;
+    const oosTh = document.getElementById("cbBtOosPnlTh");
+    if (oosTh) oosTh.textContent = `PnL OOS (${oosPct}%)`;
+    const btSub = document.getElementById("cbBtConfigSubtitle");
+    if (btSub) {
+      btSub.textContent = `${isPct}% In-Sample / ${oosPct}% Out-of-Sample · Perfil: ${formatPresetLabel(rules.presetId)} · ${sessionTxt} · Comisiones CFM ($0.15 floor) + Slippage + Funding.`;
+    }
+  }
+
+  function hydrateRulesForm(rules, opts) {
+    if (!rules || !rules.sessionFilter || !rules.regime || !rules.s1 || !rules.s2 || !rules.simulation) return;
+    const force = Boolean(opts && opts.force);
+    if (rulesFormDirty && !force) return;
+
+    activeRulesPresetId = rules.presetId || "custom";
+
+    setVal("cbRuleSessionEnabled", rules.sessionFilter.enabled);
+    setVal("cbRuleBlockWeekends", rules.sessionFilter.blockWeekendsUtc);
+    setVal("cbRuleUtcStart", rules.sessionFilter.activeUtcStartHour);
+    setVal("cbRuleUtcEnd", rules.sessionFilter.activeUtcEndHour);
+
+    setVal("cbRuleTrendMinAdx1h", rules.regime.trendMinAdx1h);
+    setVal("cbRuleTrendMin4hSlope", rules.regime.trendMin4hSlopePct);
+    setVal("cbRuleRangeMaxAdx1h", rules.regime.rangeMaxAdx1h);
+    setVal("cbRuleRangeMaxAdx15m", rules.regime.rangeMaxAdx15m);
+    setVal("cbRuleRangeMaxAtr1h", rules.regime.rangeMaxAtrPct1h);
+    setVal("cbRuleRangeMaxSlope4h", rules.regime.rangeMaxAbsSlope4hPct);
+    setVal("cbRuleRangeMaxSlowSlope4h", rules.regime.rangeMaxAbsSlopeSlow4hPct);
+    setVal("cbRuleRangeMaxMacroSlope1h", rules.regime.rangeMaxAbsMacroSlope1hPct);
+    setVal("cbRuleRangeMaxMacroDist1h", rules.regime.rangeMaxAbsMacroDist1hPct);
+    setVal("cbRuleRangeMaxBbPctile", rules.regime.rangeMaxBbWidthPctile);
+    setVal("cbRuleRangeMaxVolBurst", rules.regime.rangeMaxVolBurst);
+    setVal("cbRuleVolShockBurst", rules.regime.volShockBurstRatio);
+    setVal("cbRuleVolShockAtr1h", rules.regime.volShockAtrPct1h);
+    setVal("cbRuleConfirmBars", rules.regime.confirmBars);
+    setVal("cbRuleVolShockImmediate", rules.regime.volShockImmediateEntry);
+
+    setVal("cbRuleS1Donchian", rules.s1.donchianPeriod);
+    setVal("cbRuleS1CompLookback", rules.s1.compressionLookbackBars);
+    setVal("cbRuleS1MaxBbPctile", rules.s1.maxPriorBbWidthPercentile);
+    setVal("cbRuleS1BreakoutBuffer", rules.s1.breakoutMinBufferAtr);
+    setVal("cbRuleS1MinRelVol", rules.s1.minRelativeVolume);
+    setVal("cbRuleS1MinBodyPct", Math.round(rules.s1.minBodyToRangeRatio * 100));
+    setVal("cbRuleS1MaxWickPct", Math.round(rules.s1.maxAdverseWickRatio * 100));
+    setVal("cbRuleS1MaxBarAtr", rules.s1.maxBreakoutBarAtrMult);
+    setVal("cbRuleS1MaxExtEma", rules.s1.maxExtensionFromEmaAtr);
+    setVal("cbRuleS1MaxSpread", rules.s1.maxSpreadBps);
+    setVal("cbRuleS1RiskPct", Number((rules.s1.riskPerTradePct * 100).toFixed(2)));
+    setVal("cbRuleS1RoundingOvershoot", rules.s1.maxRoundingRiskOvershoot);
+    setVal("cbRuleS1MaxLev", rules.s1.maxEffectiveLeverage);
+    setVal("cbRuleS1StopAtr", rules.s1.initialStopAtrMult);
+    setVal("cbRuleS1MinStopPct", Number((rules.s1.minStructuralStopPct * 100).toFixed(2)));
+    setVal("cbRuleS1TpCapR", rules.s1.maxProfitCapR);
+    setVal("cbRuleS1BeTriggerR", rules.s1.netBreakEvenTriggerR);
+    setVal("cbRuleS1TrailActR", rules.s1.trailActivationR);
+    setVal("cbRuleS1TrailAtr", rules.s1.trailAtrMult);
+    setVal("cbRuleS1CooldownBars", rules.s1.cooldownBarsAfterSl);
+    setVal("cbRuleS1EnablePartial", rules.s1.enablePartialTp);
+    setVal("cbRuleS1PartialTriggerR", rules.s1.partialTpTriggerR);
+    setVal("cbRuleS1PartialFracPct", Math.round(rules.s1.partialTpFraction * 100));
+
+    setVal("cbRuleS2AllowShort", rules.s2.allowShort);
+    setVal("cbRuleS2MaxLayers", rules.s2.maxLayers);
+    setVal("cbRuleS2Layer1Std", rules.s2.layer1StdMult);
+    setVal("cbRuleS2Layer2Std", rules.s2.layer2StdMult);
+    setVal("cbRuleS2RsiLongMax", rules.s2.rsiLongTriggerMax);
+    setVal("cbRuleS2RsiShortMin", rules.s2.rsiShortTriggerMin);
+    setVal("cbRuleS2MaxSignalBarAtr", rules.s2.maxSignalBarAtrMult);
+    setVal("cbRuleS2MaxSpread", rules.s2.maxSpreadBps);
+    setVal("cbRuleS2RiskPct", Number((rules.s2.maxTotalRiskPct * 100).toFixed(2)));
+    setVal("cbRuleS2Layer1SharePct", Math.round(rules.s2.layer1RiskShare * 100));
+    setVal("cbRuleS2MaxLev", rules.s2.maxEffectiveLeverage);
+    setVal("cbRuleS2MinRr", rules.s2.minEffectiveRr);
+    setVal("cbRuleS2HardStopMode", rules.s2.hardStopMode);
+    setVal("cbRuleS2HardStopAtr", rules.s2.hardStopAtrMult);
+    setVal("cbRuleS2HardStopStd", rules.s2.hardStopStdMult);
+    setVal("cbRuleS2MinHardStopPct", Number((rules.s2.minHardStopPct * 100).toFixed(2)));
+    setVal("cbRuleS2TimeStopBars", rules.s2.timeStopBars15m);
+    setVal("cbRuleS2AdversePolicy", rules.s2.adverseRegimePolicy);
+
+    setVal("cbRuleSimIsPct", Math.round(rules.simulation.inSampleFraction * 100));
+    setVal("cbRuleSimMarketSlip", rules.simulation.marketSlippageBps);
+    setVal("cbRuleSimStopSlip", rules.simulation.stopSlippageBps);
+    setVal("cbRuleSimSpread", rules.simulation.simulatedBookSpreadBps);
+    setVal("cbRuleSimMakerQueue", rules.simulation.makerQueuePenetrationTicks);
+    setVal("cbRuleSimMakerAdv", rules.simulation.makerAdverseSelectionBps);
+    setVal("cbRuleSimFundingBps", Number((rules.simulation.assumedHourlyFundingRate * 10000).toFixed(2)));
+    setVal("cbRuleGateMinTrades", rules.simulation.minOosTrades);
+    setVal("cbRuleGateMinPf", rules.simulation.minProfitFactor);
+    setVal("cbRuleGateMinExpR", rules.simulation.minExpectancyR);
+    setVal("cbRuleGateMaxDdPct", rules.simulation.maxDrawdownPct);
+
+    const badge = document.getElementById("cbRulesPresetBadge");
+    if (badge) badge.textContent = formatPresetLabel(activeRulesPresetId);
+
+    const hint = document.getElementById("cbRulesDirtyHint");
+    if (hint && (!opts || opts.keepDirty !== true)) {
+      rulesFormDirty = false;
+      hint.textContent = "Reglas sincronizadas con el motor y el backtester.";
+      hint.className = "text-[11px] font-mono text-slate-400";
+    }
+
+    rulesFormHydrated = true;
+    renderDynamicStrategySummaries(rules);
+  }
+
+  function readRulesFromForm() {
+    return {
+      presetId: activeRulesPresetId || "custom",
+      sessionFilter: {
+        enabled: getBool("cbRuleSessionEnabled", true),
+        blockWeekendsUtc: getBool("cbRuleBlockWeekends", true),
+        activeUtcStartHour: getNum("cbRuleUtcStart", 7),
+        activeUtcEndHour: getNum("cbRuleUtcEnd", 22),
+      },
+      regime: {
+        trendMinAdx1h: getNum("cbRuleTrendMinAdx1h", 23),
+        trendMin4hSlopePct: getNum("cbRuleTrendMin4hSlope", 0.16),
+        rangeMaxAdx1h: getNum("cbRuleRangeMaxAdx1h", 19),
+        rangeMaxAdx15m: getNum("cbRuleRangeMaxAdx15m", 28),
+        rangeMaxAtrPct1h: getNum("cbRuleRangeMaxAtr1h", 1.25),
+        rangeMaxAbsSlope4hPct: getNum("cbRuleRangeMaxSlope4h", 0.25),
+        rangeMaxAbsSlopeSlow4hPct: getNum("cbRuleRangeMaxSlowSlope4h", 0.2),
+        rangeMaxAbsMacroSlope1hPct: getNum("cbRuleRangeMaxMacroSlope1h", 0.22),
+        rangeMaxAbsMacroDist1hPct: getNum("cbRuleRangeMaxMacroDist1h", 3.0),
+        rangeMaxBbWidthPctile: getNum("cbRuleRangeMaxBbPctile", 66),
+        rangeMaxVolBurst: getNum("cbRuleRangeMaxVolBurst", 1.2),
+        volShockBurstRatio: getNum("cbRuleVolShockBurst", 1.8),
+        volShockAtrPct1h: getNum("cbRuleVolShockAtr1h", 3.0),
+        confirmBars: getNum("cbRuleConfirmBars", 2),
+        volShockImmediateEntry: getBool("cbRuleVolShockImmediate", true),
+      },
+      s1: {
+        donchianPeriod: getNum("cbRuleS1Donchian", 20),
+        compressionLookbackBars: getNum("cbRuleS1CompLookback", 8),
+        maxPriorBbWidthPercentile: getNum("cbRuleS1MaxBbPctile", 58),
+        breakoutMinBufferAtr: getNum("cbRuleS1BreakoutBuffer", 0.05),
+        minRelativeVolume: getNum("cbRuleS1MinRelVol", 1.55),
+        minBodyToRangeRatio: getNum("cbRuleS1MinBodyPct", 42) / 100,
+        maxAdverseWickRatio: getNum("cbRuleS1MaxWickPct", 35) / 100,
+        maxBreakoutBarAtrMult: getNum("cbRuleS1MaxBarAtr", 1.9),
+        maxExtensionFromEmaAtr: getNum("cbRuleS1MaxExtEma", 2.8),
+        maxSpreadBps: getNum("cbRuleS1MaxSpread", 8),
+        riskPerTradePct: getNum("cbRuleS1RiskPct", 1.0) / 100,
+        maxRoundingRiskOvershoot: getNum("cbRuleS1RoundingOvershoot", 1.25),
+        maxEffectiveLeverage: getNum("cbRuleS1MaxLev", 2.0),
+        initialStopAtrMult: getNum("cbRuleS1StopAtr", 1.8),
+        minStructuralStopPct: getNum("cbRuleS1MinStopPct", 0.45) / 100,
+        maxProfitCapR: getNum("cbRuleS1TpCapR", 2.05),
+        netBreakEvenTriggerR: getNum("cbRuleS1BeTriggerR", 1.55),
+        trailActivationR: getNum("cbRuleS1TrailActR", 1.8),
+        trailAtrMult: getNum("cbRuleS1TrailAtr", 2.0),
+        cooldownBarsAfterSl: getNum("cbRuleS1CooldownBars", 8),
+        enablePartialTp: getBool("cbRuleS1EnablePartial", false),
+        partialTpTriggerR: getNum("cbRuleS1PartialTriggerR", 1.5),
+        partialTpFraction: getNum("cbRuleS1PartialFracPct", 40) / 100,
+      },
+      s2: {
+        allowShort: getBool("cbRuleS2AllowShort", false),
+        maxLayers: getNum("cbRuleS2MaxLayers", 1) === 2 ? 2 : 1,
+        layer1StdMult: getNum("cbRuleS2Layer1Std", 2.0),
+        layer2StdMult: getNum("cbRuleS2Layer2Std", 2.6),
+        rsiLongTriggerMax: getNum("cbRuleS2RsiLongMax", 42),
+        rsiShortTriggerMin: getNum("cbRuleS2RsiShortMin", 58),
+        maxSignalBarAtrMult: getNum("cbRuleS2MaxSignalBarAtr", 2.2),
+        maxSpreadBps: getNum("cbRuleS2MaxSpread", 10),
+        maxTotalRiskPct: getNum("cbRuleS2RiskPct", 0.5) / 100,
+        layer1RiskShare: getNum("cbRuleS2Layer1SharePct", 50) / 100,
+        maxEffectiveLeverage: getNum("cbRuleS2MaxLev", 1.5),
+        minEffectiveRr: getNum("cbRuleS2MinRr", 0.45),
+        hardStopMode: document.getElementById("cbRuleS2HardStopMode")?.value || "atr_primary",
+        hardStopAtrMult: getNum("cbRuleS2HardStopAtr", 2.0),
+        hardStopStdMult: getNum("cbRuleS2HardStopStd", 3.2),
+        minHardStopPct: getNum("cbRuleS2MinHardStopPct", 0.55) / 100,
+        timeStopBars15m: getNum("cbRuleS2TimeStopBars", 16),
+        adverseRegimePolicy: document.getElementById("cbRuleS2AdversePolicy")?.value || "flatten_or_be",
+      },
+      simulation: {
+        inSampleFraction: getNum("cbRuleSimIsPct", 70) / 100,
+        marketSlippageBps: getNum("cbRuleSimMarketSlip", 3.0),
+        stopSlippageBps: getNum("cbRuleSimStopSlip", 4.0),
+        simulatedBookSpreadBps: getNum("cbRuleSimSpread", 3.5),
+        makerQueuePenetrationTicks: getNum("cbRuleSimMakerQueue", 1),
+        makerAdverseSelectionBps: getNum("cbRuleSimMakerAdv", 1.5),
+        assumedHourlyFundingRate: getNum("cbRuleSimFundingBps", 0.1) / 10000,
+        minOosTrades: getNum("cbRuleGateMinTrades", 20),
+        minProfitFactor: getNum("cbRuleGateMinPf", 1.2),
+        minExpectancyR: getNum("cbRuleGateMinExpR", 0.1),
+        maxDrawdownPct: getNum("cbRuleGateMaxDdPct", 10),
+      },
+    };
   }
 
   function renderOverviewUi(payload) {
@@ -282,7 +546,15 @@
       keyStat.className = cfg.has_credentials ? "font-mono text-[10px] text-emerald-300 font-bold" : "font-mono text-[10px] text-slate-400";
     }
 
-    if (payload.empirical_backtest_summary && !activeBacktestJobId) {
+    if (Array.isArray(payload.rule_presets)) {
+      latestRulePresets = payload.rule_presets;
+    }
+
+    if (cfg.strategy_rules && (!rulesFormHydrated || !rulesFormDirty)) {
+      hydrateRulesForm(cfg.strategy_rules);
+    }
+
+    if (payload.empirical_backtest_summary && !activeBacktestJobId && !hasCustomBacktestResult) {
       renderBacktestSummaryUi(payload.empirical_backtest_summary);
     }
   }
@@ -444,6 +716,7 @@
         return `<tr>
           <td class="py-2 pr-3 font-bold text-white">${title}</td>
           <td class="py-2 px-2 ${fw.netPnlUsd >= 0 ? "text-emerald-300" : "text-rose-300"}">${fmtUsd(fw.netPnlUsd)} (${fw.netPnlPct}%)</td>
+          <td class="py-2 px-2 font-bold text-sky-200">${fw.tradesCount}</td>
           <td class="py-2 px-2 ${oos.netPnlUsd >= 0 ? "text-emerald-300" : "text-rose-300"}">${fmtUsd(oos.netPnlUsd)} (${oos.netPnlPct}%)</td>
           <td class="py-2 px-2">${oos.tradesCount}</td>
           <td class="py-2 px-2">${Number(oos.profitFactor).toFixed(2)}</td>
@@ -465,6 +738,7 @@
         rows.push(`<tr class="text-slate-400">
           <td class="py-2 pr-3">Benchmark: Buy &amp; Hold Basket</td>
           <td class="py-2 px-2">--</td>
+          <td class="py-2 px-2">--</td>
           <td class="py-2 px-2 ${bh.netPnlUsd >= 0 ? "text-emerald-300" : "text-rose-300"}">${fmtUsd(bh.netPnlUsd)} (${bh.netPnlPct}%)</td>
           <td class="py-2 px-2">${bh.tradesCount}</td>
           <td class="py-2 px-2">--</td>
@@ -478,6 +752,7 @@
         const rnd = bt.benchmarks.randomEntrySameExits;
         rows.push(`<tr class="text-slate-400">
           <td class="py-2 pr-3">Benchmark: Entradas Aleatorias</td>
+          <td class="py-2 px-2">--</td>
           <td class="py-2 px-2">--</td>
           <td class="py-2 px-2 ${rnd.netPnlUsd >= 0 ? "text-emerald-300" : "text-rose-300"}">${fmtUsd(rnd.netPnlUsd)} (${rnd.netPnlPct}%)</td>
           <td class="py-2 px-2">${rnd.tradesCount}</td>
@@ -689,16 +964,115 @@
       }
     },
 
+    selectRulesTab(tabKey) {
+      const tabs = ["session", "s1", "s2", "sim"];
+      for (const k of tabs) {
+        const btn = document.getElementById("cbRuleTabBtn-" + k);
+        const panel = document.getElementById("cbRuleTabPanel-" + k);
+        const active = k === tabKey;
+        if (panel) panel.classList.toggle("hidden", !active);
+        if (btn) {
+          btn.setAttribute("aria-selected", active ? "true" : "false");
+          btn.className = active
+            ? "cb-rule-tab-btn px-3 py-1.5 rounded-lg text-xs font-mono font-bold bg-indigo-500/25 border border-indigo-400/50 text-indigo-100 cursor-pointer"
+            : "cb-rule-tab-btn px-3 py-1.5 rounded-lg text-xs font-mono font-semibold bg-white/[0.04] border border-white/10 text-slate-300 hover:bg-white/[0.08] cursor-pointer";
+        }
+      }
+    },
+
+    focusRulesTab(tabKey) {
+      this.selectRulesTab(tabKey);
+      document.getElementById("cbRulesAdminPanel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    },
+
+    markRulesDirty() {
+      rulesFormDirty = true;
+      activeRulesPresetId = "custom";
+      const badge = document.getElementById("cbRulesPresetBadge");
+      if (badge) badge.textContent = "Personalizado (sin guardar)";
+      const hint = document.getElementById("cbRulesDirtyHint");
+      if (hint) {
+        hint.textContent = "Tienes cambios sin guardar: puedes probarlos directo en Backtest o guardarlos en el motor.";
+        hint.className = "text-[11px] font-mono text-amber-300";
+      }
+      renderDynamicStrategySummaries(readRulesFromForm());
+    },
+
+    applyRulePreset(presetId) {
+      const preset = latestRulePresets.find((p) => p.id === presetId);
+      if (!preset || !preset.rules) {
+        notifyToast("Preset no disponible todavía.", "error");
+        return;
+      }
+      hydrateRulesForm(preset.rules, { force: true, keepDirty: true });
+      activeRulesPresetId = preset.id;
+      rulesFormDirty = true;
+      const badge = document.getElementById("cbRulesPresetBadge");
+      if (badge) badge.textContent = preset.name + " (sin guardar)";
+      const hint = document.getElementById("cbRulesDirtyHint");
+      if (hint) {
+        hint.textContent = `Preset "${preset.name}" cargado: pulsa "Probar en Backtest" o "Guardar Reglas en Motor".`;
+        hint.className = "text-[11px] font-mono text-emerald-300";
+      }
+      notifyToast(`Preset "${preset.name}" cargado en el formulario.`, "info");
+    },
+
+    async saveStrategyRules() {
+      try {
+        const rules = readRulesFromForm();
+        const res = await apiJson("/api/coinbase/rules", {
+          method: "POST",
+          body: JSON.stringify({ rules }),
+        });
+        rulesFormDirty = false;
+        if (res.strategy_rules) {
+          hydrateRulesForm(res.strategy_rules, { force: true });
+        }
+        notifyToast("Reglas guardadas y aplicadas al motor y al backtester.", "success");
+        await this.refreshAll();
+      } catch (err) {
+        notifyToast(err.message || "Error al guardar reglas", "error");
+      }
+    },
+
+    async resetStrategyRules() {
+      try {
+        const res = await apiJson("/api/coinbase/rules", {
+          method: "POST",
+          body: JSON.stringify({ reset: true }),
+        });
+        rulesFormDirty = false;
+        if (res.strategy_rules) {
+          hydrateRulesForm(res.strategy_rules, { force: true });
+        }
+        notifyToast("Reglas restauradas a valores institucionales por defecto.", "info");
+        await this.refreshAll();
+      } catch (err) {
+        notifyToast(err.message || "Error al restaurar reglas", "error");
+      }
+    },
+
     async startAsyncBacktest() {
       try {
         const days = Number(document.getElementById("cbBtDaysSelect")?.value || 120);
+        const assets = [];
+        if (document.getElementById("cbBtAssetBTC")?.checked !== false) assets.push("BTC");
+        if (document.getElementById("cbBtAssetETH")?.checked !== false) assets.push("ETH");
+        if (document.getElementById("cbBtAssetSOL")?.checked !== false) assets.push("SOL");
+        if (assets.length === 0) {
+          notifyToast("Selecciona al menos un activo (BTC, ETH o SOL).", "error");
+          return;
+        }
+        const strategyRules = rulesFormHydrated ? readRulesFromForm() : undefined;
+
         document.getElementById("cbBtProgressBox")?.classList.remove("hidden");
         document.getElementById("btnCbCancelBacktest")?.classList.remove("hidden");
         document.getElementById("btnCbRunBacktest")?.setAttribute("disabled", "disabled");
+        document.getElementById("btnCbTestRulesBacktest")?.setAttribute("disabled", "disabled");
 
         const sub = await apiJson("/api/coinbase/backtest", {
           method: "POST",
-          body: JSON.stringify({ days, assets: ["BTC", "ETH", "SOL"] }),
+          body: JSON.stringify({ days, assets, strategyRules }),
         });
         activeBacktestJobId = sub.jobId;
         this.pollBacktestJob(sub.jobId);
@@ -706,6 +1080,7 @@
         document.getElementById("cbBtProgressBox")?.classList.add("hidden");
         document.getElementById("btnCbCancelBacktest")?.classList.add("hidden");
         document.getElementById("btnCbRunBacktest")?.removeAttribute("disabled");
+        document.getElementById("btnCbTestRulesBacktest")?.removeAttribute("disabled");
         notifyToast(err.message, "error");
       }
     },
@@ -730,10 +1105,12 @@
             document.getElementById("cbBtProgressBox")?.classList.add("hidden");
             document.getElementById("btnCbCancelBacktest")?.classList.add("hidden");
             document.getElementById("btnCbRunBacktest")?.removeAttribute("disabled");
+            document.getElementById("btnCbTestRulesBacktest")?.removeAttribute("disabled");
 
             if (job.status === "COMPLETED" && job.result) {
+              hasCustomBacktestResult = true;
               renderBacktestSummaryUi(job.result, job.eventLoopLagDuringRun);
-              notifyToast("Backtest Walk-Forward completado en worker_threads.", "success");
+              notifyToast("Backtest Walk-Forward completado con tus reglas.", "success");
             } else if (job.status !== "CANCELLED") {
               notifyToast(job.error || "Backtest falló (" + job.status + ")", "error");
             }
@@ -741,6 +1118,8 @@
         } catch {
           clearInterval(backtestPollTimer);
           backtestPollTimer = null;
+          document.getElementById("btnCbRunBacktest")?.removeAttribute("disabled");
+          document.getElementById("btnCbTestRulesBacktest")?.removeAttribute("disabled");
         }
       }, 600);
     },

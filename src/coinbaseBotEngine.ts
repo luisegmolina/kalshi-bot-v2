@@ -48,6 +48,7 @@ import {
   type CryptoAssetSymbol,
   type PositionDirection,
 } from "./coinbaseBreakoutStrategy.js";
+import { buildStrategyConfigsFromRules } from "./coinbaseRulesConfig.js";
 import {
   evaluateRangeMakerOpenPositionStep,
   evaluateRangeMakerQuotes,
@@ -612,6 +613,7 @@ export class CoinbaseUserBot {
 
     try {
       const cfg = getCoinbaseConfig(this.userId);
+      const activeRules = buildStrategyConfigsFromRules(cfg.strategy_rules);
       const nowSec = nowSecOverride ?? Math.floor(Date.now() / 1000);
       const latestClosed15mEndSec = Math.floor(nowSec / 900) * 900;
       const start15mSec = latestClosed15mEndSec - 240 * 900; // 60 hours of 15m bars (>= 200 for EMA200, < 300 single REST page)
@@ -672,6 +674,7 @@ export class CoinbaseUserBot {
           candles1h: c1h.candles,
           evalCloseTs: latestClosed15mEndSec,
           prevState: isNew15mBar ? prevHyst : prevHyst,
+          config: activeRules.regimeConfig,
         });
         if (isNew15mBar) {
           this.regimeStateByAsset.set(asset, regimeDec.hysteresisState);
@@ -751,6 +754,7 @@ export class CoinbaseUserBot {
                 atr15m: regimeDec.metrics?.atr15m ?? activePos.initial_r_price,
                 regimeDecision: regimeDec,
                 product: spec,
+                config: activeRules.s1Config,
               });
 
               if (step.action === "FULL_EXIT" && step.exitPrice !== null) {
@@ -791,6 +795,7 @@ export class CoinbaseUserBot {
                 bar: lastBar,
                 regimeDecision: regimeDec,
                 product: spec,
+                config: activeRules.s2Config,
               });
               if (step2.cancelPendingEntries) {
                 this.restingPaperS2Orders.delete(asset);
@@ -818,7 +823,10 @@ export class CoinbaseUserBot {
         // Flat on `asset`: evaluate new S1 / S2 signals on closed 15m bar
         if (!isNew15mBar) continue;
 
-        if (regimeDec.regime !== "RANGE_CALM" || !evaluateCryptoLiquiditySession(latestClosed15mEndSec).allowed) {
+        if (
+          regimeDec.regime !== "RANGE_CALM" ||
+          !evaluateCryptoLiquiditySession(latestClosed15mEndSec, activeRules.sessionFilter).allowed
+        ) {
           this.restingPaperS2Orders.delete(asset);
         }
 
@@ -830,6 +838,7 @@ export class CoinbaseUserBot {
             s1CapitalUsd: s1EffectiveCap,
             product: spec,
             lastSlExitBarTs: this.lastSlBarTsS1.get(asset) ?? null,
+            config: activeRules.s1Config,
           });
           if (sig.action === "ENTER" && sig.side && sig.diagnostics) {
             if (cfg.mode === "paper") {
@@ -864,7 +873,10 @@ export class CoinbaseUserBot {
             bestAsk: bookSummary.bestAsk,
             s2CapitalUsd: s2EffectiveCap,
             product: spec,
-            config: { allowShort: cfg.s2_allow_short },
+            config: {
+              ...activeRules.s2Config,
+              allowShort: cfg.s2_allow_short,
+            },
           });
           if (q2.cancelPendingEntries) {
             this.restingPaperS2Orders.delete(asset);
@@ -922,12 +934,14 @@ export class CoinbaseUserBot {
     if (devBps > cfg.mark_price_sanity_band_bps) return false;
     if (!this.checkOrderRateLimit(nowSec * 1000)) return false;
 
+    const activeRules = buildStrategyConfigsFromRules(cfg.strategy_rules);
     const sizing = sizeBreakoutPosition({
       side,
       entryPrice: execPrice,
       atrPrice: atr15m,
       s1CapitalUsd,
       product: spec,
+      config: activeRules.s1Config,
     });
     if (!sizing.ok || sizing.notionalUsd > cfg.max_order_notional_usd) return false;
 
