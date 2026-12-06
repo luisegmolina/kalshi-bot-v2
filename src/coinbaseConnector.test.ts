@@ -5,6 +5,7 @@ import http from "node:http";
 import {
   buildCoinbaseCdpJwt,
   CoinbaseClient,
+  computeRealUsdBalanceSummary,
   maskCdpKeyName,
   parseAndValidateCdpEcdsaKey,
   type CoinbaseOrderIntentRecord,
@@ -297,6 +298,87 @@ test("F4 — Coinbase Connector: CDP ES256 P1363 JWT, Public/Auth REST Mock, Ide
         return;
       }
 
+      if (pathname === "/api/v3/brokerage/accounts") {
+        const cursor = urlObj.searchParams.get("cursor");
+        if (!cursor) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              has_next: true,
+              cursor: "page-2",
+              accounts: [
+                {
+                  uuid: "acc-usd-principal",
+                  name: "Cash (USD)",
+                  currency: "USD",
+                  available_balance: { value: "162.45", currency: "USD" },
+                  hold: { value: "35.00", currency: "USD" },
+                  retail_portfolio_id: "port-123",
+                  type: "ACCOUNT_TYPE_FIAT",
+                  default: true,
+                  ready: true,
+                },
+                {
+                  uuid: "acc-usdc-ignore",
+                  name: "USDC",
+                  currency: "USDC",
+                  available_balance: { value: "500.00", currency: "USDC" },
+                  hold: { value: "0", currency: "USDC" },
+                  retail_portfolio_id: "port-123",
+                  type: "ACCOUNT_TYPE_CRYPTO",
+                  ready: true,
+                },
+                {
+                  uuid: "acc-usd-other-portfolio",
+                  name: "Secondary Portfolio USD",
+                  currency: "USD",
+                  available_balance: { value: "9999.00", currency: "USD" },
+                  hold: { value: "0", currency: "USD" },
+                  retail_portfolio_id: "port-other-999",
+                  type: "ACCOUNT_TYPE_FIAT",
+                  ready: true,
+                },
+              ],
+            })
+          );
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            has_next: false,
+            cursor: "",
+            accounts: [
+              {
+                uuid: "acc-btc-ignore",
+                name: "BTC",
+                currency: "BTC",
+                available_balance: { value: "0.25", currency: "BTC" },
+                hold: { value: "0", currency: "BTC" },
+                retail_portfolio_id: "port-123",
+                type: "ACCOUNT_TYPE_CRYPTO",
+                ready: true,
+              },
+            ],
+          })
+        );
+        return;
+      }
+
+      if (pathname === "/api/v3/brokerage/cfm/balance_summary") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            balance_summary: {
+              total_usd_balance: { value: "180.00" },
+              available_margin: { value: "110.00" },
+              initial_margin: { value: "70.00" },
+            },
+          })
+        );
+        return;
+      }
+
       if (pathname === "/api/v3/brokerage/orders/historical/batch") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ orders: Array.from(serverOrdersByClientOid.values()) }));
@@ -437,6 +519,38 @@ test("F4 — Coinbase Connector: CDP ES256 P1363 JWT, Public/Auth REST Mock, Ide
       });
       assert.equal(retryRes.success, true);
       assert.equal(totalOrderPostsReceived, 1);
+
+      // 6. Real Principal USD available_balance excludes holds, non-USD (USDC/BTC), and non-Principal portfolios
+      const bal = await client.getRealUsdBalanceSummary();
+      assert.equal(bal.accountsAvailableUsd, 162.45);
+      assert.equal(bal.accountsHoldUsd, 35);
+      assert.equal(bal.cfmAvailableMarginUsd, 110);
+      assert.equal(bal.cfmTotalUsdBalance, 180);
+      assert.equal(bal.effectiveAvailableUsd, 162.45);
+      assert.equal(bal.portfolioUuid, "port-123");
+      assert.equal(bal.source, "accounts_available");
+
+      // Pure helper check: when spot USD is $0 and user moved collateral to CFM futures margin ($140), uses CFM margin
+      const cfmOnly = computeRealUsdBalanceSummary({
+        accounts: [
+          {
+            uuid: "u1",
+            name: "USD",
+            currency: "USD",
+            availableBalance: 0,
+            holdBalance: 20,
+            retailPortfolioId: "port-123",
+            type: "ACCOUNT_TYPE_FIAT",
+            isDefault: true,
+            ready: true,
+          },
+        ],
+        keyPermissions: { portfolioUuid: "port-123", portfolioType: "DEFAULT" },
+        cfmSummary: { availableMarginUsd: 140, totalUsdBalance: 200 },
+      });
+      assert.equal(cfmOnly.accountsAvailableUsd, 0);
+      assert.equal(cfmOnly.effectiveAvailableUsd, 140);
+      assert.equal(cfmOnly.source, "cfm_margin");
     } finally {
       await new Promise<void>((resolve) => mockServer.close(() => resolve()));
     }

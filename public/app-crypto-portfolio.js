@@ -462,6 +462,115 @@
     syncInput("pfInputWeeklyLossPct", Number((ov.budget.weeklyLossLimitPct * 100).toFixed(2)));
     syncInput("pfInputCorrCapPct", Number((ov.budget.maxDirectionalExposurePct * 100).toFixed(0)));
 
+    // Real Coinbase Balance & Capital Governance UI
+    const cbBal = payload.coinbase_balance || { configured: false, availableUsd: null };
+    const gov = payload.capital_governance || { mode: cfg.mode, has_credentials: cfg.has_credentials };
+    const balValEl = document.getElementById("pfCoinbaseRealBalanceVal");
+    const balMetaEl = document.getElementById("pfCoinbaseBalanceMeta");
+    const modeHintEl = document.getElementById("pfTotalCapitalModeHint");
+    const totalLabelEl = document.getElementById("pfTotalUsdLabel");
+    const totalHelperEl = document.getElementById("pfTotalUsdHelper");
+    const totalInpEl = document.getElementById("pfInputTotalUsd");
+    const useFullBtn = document.getElementById("btnPfUseFullBalance");
+    const isLive = cfg.mode === "live";
+
+    if (!cbBal.configured) {
+      if (balValEl) {
+        balValEl.textContent = "Sin llave CDP configurada";
+        balValEl.className = "text-slate-300";
+      }
+      if (balMetaEl) {
+        balMetaEl.textContent = "Sin llave CDP el campo Capital Total vuelve a ser manual.";
+      }
+      if (useFullBtn) useFullBtn.classList.add("hidden");
+      if (totalLabelEl) totalLabelEl.textContent = "Capital Total (USD)";
+      if (totalInpEl) {
+        totalInpEl.min = "1";
+        totalInpEl.max = "10000000";
+      }
+      if (totalHelperEl) {
+        totalHelperEl.textContent = "Modo manual (sin llave CDP configurada).";
+        totalHelperEl.className = "text-[10px] font-mono text-slate-400 mt-1";
+      }
+      if (modeHintEl) {
+        modeHintEl.textContent = isLive ? "LIVE · Sin llave CDP" : "PAPER · Capital virtual manual";
+      }
+    } else {
+      const hasAvail = cbBal.availableUsd !== null && cbBal.availableUsd !== undefined;
+      if (balValEl) {
+        if (hasAvail) {
+          balValEl.textContent = fmtAbsUsd(cbBal.availableUsd) + " USD";
+          balValEl.className = cbBal.availableUsd >= 1 ? "text-emerald-300" : "text-amber-300";
+        } else {
+          balValEl.textContent = "No disponible";
+          balValEl.className = "text-rose-300";
+        }
+      }
+      if (balMetaEl) {
+        if (hasAvail) {
+          const parts = ["Principal USD disponible: " + fmtAbsUsd(cbBal.accountsAvailableUsd || 0)];
+          if (Number(cbBal.accountsHoldUsd) > 0) {
+            parts.push("En hold: " + fmtAbsUsd(cbBal.accountsHoldUsd));
+          }
+          if (cbBal.cfmAvailableMarginUsd !== null && cbBal.cfmAvailableMarginUsd !== undefined) {
+            parts.push("Margen disponible CFM: " + fmtAbsUsd(cbBal.cfmAvailableMarginUsd));
+          }
+          balMetaEl.textContent = parts.join(" · ");
+        } else {
+          balMetaEl.textContent = cbBal.error || "No se pudo consultar el saldo USD en Coinbase.";
+        }
+      }
+      if (useFullBtn) {
+        if (hasAvail && cbBal.availableUsd >= 1) {
+          useFullBtn.textContent = isLive
+            ? "Asignar 100% (" + fmtAbsUsd(cbBal.availableUsd) + ")"
+            : "Copiar saldo real (" + fmtAbsUsd(cbBal.availableUsd) + ")";
+          useFullBtn.classList.remove("hidden");
+        } else {
+          useFullBtn.classList.add("hidden");
+        }
+      }
+      if (isLive) {
+        if (totalLabelEl) totalLabelEl.textContent = "Capital asignado (máx. saldo)";
+        if (totalInpEl) {
+          totalInpEl.min = "1";
+          totalInpEl.max = hasAvail ? String(Math.max(1, cbBal.availableUsd)) : "10000000";
+        }
+        if (totalHelperEl) {
+          if (hasAvail) {
+            const isCapped = ov.budget.totalCapitalUsd < cbBal.availableUsd - 0.009;
+            totalHelperEl.textContent = isCapped
+              ? "Tope manual activo debajo de tu saldo real (" + fmtAbsUsd(cbBal.availableUsd) + ")."
+              : "Auto-rellenado desde tu saldo real (puedes asignar menos, nunca más).";
+            totalHelperEl.className = "text-[10px] font-mono text-emerald-300/90 mt-1";
+          } else {
+            totalHelperEl.textContent = "Esperando lectura de saldo real en Coinbase.";
+            totalHelperEl.className = "text-[10px] font-mono text-amber-300 mt-1";
+          }
+        }
+        if (modeHintEl) {
+          modeHintEl.textContent = gov.live_manual_cap_usd
+            ? "LIVE · Tope manual ≤ saldo real (" + (hasAvail ? fmtAbsUsd(cbBal.availableUsd) : "--") + ")"
+            : "LIVE · Auto desde saldo real Coinbase";
+        }
+      } else {
+        if (totalLabelEl) totalLabelEl.textContent = "Capital Virtual Paper (USD)";
+        if (totalInpEl) {
+          totalInpEl.min = "1";
+          totalInpEl.max = "10000000";
+        }
+        if (totalHelperEl) {
+          totalHelperEl.textContent = "En PAPER el capital es virtual y manual (no consume saldo real).";
+          totalHelperEl.className = "text-[10px] font-mono text-sky-300/90 mt-1";
+        }
+        if (modeHintEl) {
+          modeHintEl.textContent = "PAPER · Capital virtual manual";
+        }
+      }
+    }
+
+    this.validateCapitalInputLive();
+
     // Symbol Owners List
     const ownersBox = document.getElementById("pfSymbolOwnersList");
     if (ownersBox) {
@@ -783,20 +892,114 @@
   }
 
   const CryptoPortfolioUI = {
-    async refreshAll() {
+    async refreshAll(opts) {
       try {
-        const data = await apiJson("/api/portfolio/overview");
-        renderOverviewUi(data);
+        const refreshBal = opts && opts.refreshBalance ? "?refresh_balance=1" : "";
+        const data = await apiJson("/api/portfolio/overview" + refreshBal);
+        renderOverviewUi.call(this, data);
         await refreshPositionsAndTrades();
       } catch (err) {
         notifyToast(err.message || "Error al consultar Portafolio", "error");
       }
     },
 
-    async savePortfolioConfig() {
+    validateCapitalInputLive() {
+      const warnBox = document.getElementById("pfCapitalCapWarning");
+      const inp = document.getElementById("pfInputTotalUsd");
+      const gov = latestOverviewPayload && latestOverviewPayload.capital_governance;
+      const cbBal = latestOverviewPayload && latestOverviewPayload.coinbase_balance;
+      const cfg = latestOverviewPayload && latestOverviewPayload.coinbase_config;
+      if (!warnBox || !inp) return true;
+
+      const isLive = cfg && cfg.mode === "live" && cbBal && cbBal.configured;
+      const val = Number(inp.value);
+
+      if (isLive) {
+        if (cbBal.availableUsd === null || cbBal.availableUsd === undefined) {
+          warnBox.textContent =
+            "⚠️ " +
+            (gov && gov.warning
+              ? gov.warning
+              : cbBal.error || "No se pudo confirmar tu saldo real en Coinbase para validar el límite LIVE.");
+          warnBox.classList.remove("hidden");
+          return false;
+        }
+        if (cbBal.availableUsd < 1) {
+          warnBox.textContent =
+            "⚠️ Tu saldo real disponible en Coinbase USD es " +
+            fmtAbsUsd(cbBal.availableUsd) +
+            ". Necesitas al menos $1.00 USD disponibles para operar en LIVE.";
+          warnBox.classList.remove("hidden");
+          return false;
+        }
+        if (Number.isFinite(val) && val > cbBal.availableUsd + 0.009) {
+          warnBox.textContent =
+            "⚠️ El capital asignado (" +
+            fmtAbsUsd(val) +
+            ") supera tu saldo real disponible en Coinbase (" +
+            fmtAbsUsd(cbBal.availableUsd) +
+            "). Reduce el tope a ≤ " +
+            fmtAbsUsd(cbBal.availableUsd) +
+            ".";
+          warnBox.classList.remove("hidden");
+          return false;
+        }
+      }
+
+      if (gov && gov.warning) {
+        warnBox.textContent = "⚠️ " + gov.warning;
+        warnBox.classList.remove("hidden");
+        return true;
+      }
+
+      warnBox.classList.add("hidden");
+      warnBox.textContent = "";
+      return true;
+    },
+
+    async applyRealBalanceToInput() {
+      const cbBal = latestOverviewPayload && latestOverviewPayload.coinbase_balance;
+      const cfg = latestOverviewPayload && latestOverviewPayload.coinbase_config;
+      const inp = document.getElementById("pfInputTotalUsd");
+      if (!cbBal || cbBal.availableUsd === null || cbBal.availableUsd < 1) {
+        notifyToast("No hay saldo real USD disponible para asignar.", "error");
+        return;
+      }
+      if (inp) inp.value = String(Number(cbBal.availableUsd.toFixed(2)));
+      this.validateCapitalInputLive();
+      if (cfg && cfg.mode === "live") {
+        await this.savePortfolioConfig({ useFullCoinbaseBalance: true });
+      } else {
+        notifyToast(
+          "Campo rellenado con tu saldo real (" + fmtAbsUsd(cbBal.availableUsd) + "). Pulsa Guardar Presupuesto si deseas aplicarlo a Paper.",
+          "info"
+        );
+      }
+    },
+
+    async savePortfolioConfig(extraOpts) {
       try {
+        const cbBal = latestOverviewPayload && latestOverviewPayload.coinbase_balance;
+        const cfg = latestOverviewPayload && latestOverviewPayload.coinbase_config;
+        const totalVal = Number(document.getElementById("pfInputTotalUsd").value);
+        const useFull = Boolean(
+          (extraOpts && extraOpts.useFullCoinbaseBalance) ||
+            (cfg &&
+              cfg.mode === "live" &&
+              cbBal &&
+              cbBal.configured &&
+              cbBal.availableUsd !== null &&
+              Math.abs(totalVal - cbBal.availableUsd) < 0.009)
+        );
+
+        if (cfg && cfg.mode === "live" && cbBal && cbBal.configured && !this.validateCapitalInputLive() && !useFull) {
+          notifyToast("El capital asignado en LIVE no puede superar tu saldo real disponible en Coinbase.", "error");
+          return;
+        }
+
         const body = {
-          totalCapitalUsd: Number(document.getElementById("pfInputTotalUsd").value),
+          totalCapitalUsd: totalVal,
+          useFullCoinbaseBalance: useFull,
           s1Pct: Number(document.getElementById("pfInputS1Pct").value),
           s2Pct: Number(document.getElementById("pfInputS2Pct").value),
           s3Pct: Number(document.getElementById("pfInputS3Pct").value),
@@ -809,6 +1012,7 @@
         await this.refreshAll();
       } catch (err) {
         notifyToast(err.message, "error");
+        await this.refreshAll();
       }
     },
 

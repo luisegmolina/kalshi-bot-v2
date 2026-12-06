@@ -159,6 +159,8 @@ export class CoinbaseUserBot {
 
   private reconciliationHalted = false;
   private reconciliationMessage = "";
+  private cachedLiveCollateralUsd: number | null = null;
+  private lastLiveBalanceSyncMs = 0;
   private lastCycleAtIso: string | null = null;
   private lastError: string | null = null;
   private readonly deps: CoinbaseUserBotInjectedDeps;
@@ -170,6 +172,11 @@ export class CoinbaseUserBot {
     portfolioRiskSupervisor.registerUserTelemetryProvider(this.userId, () =>
       this.buildLiveSupervisorTelemetry()
     );
+  }
+
+  setLiveCollateralHintUsd(usd: number | null): void {
+    this.cachedLiveCollateralUsd =
+      usd !== null && Number.isFinite(usd) && usd >= 0 ? Number(usd.toFixed(2)) : null;
   }
 
   private getEffectiveLiveSizeScale(nowMs = Date.now()): number {
@@ -260,6 +267,10 @@ export class CoinbaseUserBot {
       s2WeekPnlUsd: Number((s2WeekReal + s2Unrealized).toFixed(2)),
       kalshiWeekPnlUsd,
       coinbasePositions: exposureItems,
+      coinbaseCollateralUsd:
+        cbCfg.mode === "live" && this.cachedLiveCollateralUsd !== null && this.cachedLiveCollateralUsd > 0
+          ? this.cachedLiveCollateralUsd
+          : undefined,
       kalshiOpenPositions,
       kalshiBalanceUsd: kalshiBot.lastBalance,
       coinbaseStateHealthy: !this.reconciliationHalted && !anyStale,
@@ -388,6 +399,23 @@ export class CoinbaseUserBot {
           const recon = await this.reconcileLiveStateOnStart(client);
           if (!recon.ok) {
             return recon;
+          }
+          if (typeof (client as any).getRealUsdBalanceSummary === "function") {
+            const bal = await client.getRealUsdBalanceSummary();
+            this.cachedLiveCollateralUsd = bal.effectiveAvailableUsd;
+            this.lastLiveBalanceSyncMs = Date.now();
+            const syncRes = portfolioRiskSupervisor.syncCapitalWithCoinbaseLiveBalance(
+              this.userId,
+              bal.effectiveAvailableUsd
+            );
+            if (bal.effectiveAvailableUsd < 1) {
+              return {
+                ok: false,
+                error:
+                  syncRes.warning ||
+                  "Saldo real disponible en Coinbase USD insuficiente (< $1.00) para iniciar LIVE.",
+              };
+            }
           }
         }
 
@@ -618,6 +646,25 @@ export class CoinbaseUserBot {
       const latestClosed15mEndSec = Math.floor(nowSec / 900) * 900;
       const start15mSec = latestClosed15mEndSec - 240 * 900; // 60 hours of 15m bars (>= 200 for EMA200, < 300 single REST page)
       const start1hSec = latestClosed15mEndSec - 520 * 3600; // ~21.6 days of 1h bars (>= 200 1h EMA200 & >= 125 4h bars for 20d Macro EMA)
+
+      if (
+        cfg.mode === "live" &&
+        typeof (client as any).getRealUsdBalanceSummary === "function" &&
+        Date.now() - this.lastLiveBalanceSyncMs >= 30_000
+      ) {
+        try {
+          const realBal = await client.getRealUsdBalanceSummary();
+          this.cachedLiveCollateralUsd = realBal.effectiveAvailableUsd;
+          this.lastLiveBalanceSyncMs = Date.now();
+          portfolioRiskSupervisor.syncCapitalWithCoinbaseLiveBalance(
+            this.userId,
+            realBal.effectiveAvailableUsd,
+            nowSec * 1000
+          );
+        } catch {
+          // Keep last cached live collateral on transient network blip
+        }
+      }
 
       const snapOverview = portfolioRiskSupervisor.evaluatePortfolio(
         this.userId,

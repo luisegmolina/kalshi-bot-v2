@@ -20,7 +20,7 @@
         <button type="button" id="btnPfEmergencyClose" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.openKillSwitchModal()" class="px-3.5 py-2 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/45 text-rose-200 text-xs font-extrabold cursor-pointer transition-colors">
           🚨 Cerrar Posiciones Coinbase
         </button>
-        <button type="button" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.refreshAll()" class="px-2.5 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-slate-200 text-xs font-mono cursor-pointer">
+        <button type="button" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.refreshAll({ refreshBalance: true })" class="px-2.5 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-slate-200 text-xs font-mono cursor-pointer">
           ↻ Actualizar
         </button>
       </div>
@@ -35,6 +35,7 @@
       <div class="text-[11px] font-mono uppercase text-slate-400">Capital Total Gobernado</div>
       <div id="pfTotalCapitalVal" class="text-xl font-extrabold font-mono text-white tabular-nums">$7,000.00</div>
       <div id="pfSplitSub" class="text-[11px] font-mono text-slate-400">S1 $3,150 · S2 $2,100 · S3 $1,750</div>
+      <div id="pfTotalCapitalModeHint" class="text-[10px] font-mono text-slate-400">Manual (sin llave CDP)</div>
     </div>
 
     <div class="panel p-3.5 space-y-1">
@@ -81,10 +82,32 @@
         <span class="text-[11px] font-mono text-slate-400">S1 + S2 + S3 = 100% obligatorio</span>
       </div>
 
+      <div id="pfCoinbaseBalanceStrip" class="rounded-lg bg-white/[0.03] border border-white/[0.08] px-3 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div class="space-y-0.5">
+          <div class="text-xs font-mono text-slate-200">
+            Saldo real en Coinbase: <strong id="pfCoinbaseRealBalanceVal" class="text-emerald-300">Sin llave CDP (manual)</strong>
+          </div>
+          <div id="pfCoinbaseBalanceMeta" class="text-[11px] font-mono text-slate-400">
+            Configura una llave CDP (View) en Coinbase Futuros para leer automáticamente tu saldo USD disponible.
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <button type="button" id="btnPfUseFullBalance" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.applyRealBalanceToInput()" class="hidden px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 text-[11px] font-mono font-bold cursor-pointer">
+            Usar saldo real
+          </button>
+          <button type="button" id="btnPfRefreshCoinbaseBalance" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.refreshAll({ refreshBalance: true })" class="px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-slate-200 text-[11px] font-mono cursor-pointer">
+            ↻ Leer saldo
+          </button>
+        </div>
+      </div>
+
+      <div id="pfCapitalCapWarning" class="hidden rounded-lg bg-rose-500/15 border border-rose-500/40 px-3 py-2 text-[11px] font-mono text-rose-200"></div>
+
       <form id="pfBudgetForm" onsubmit="event.preventDefault(); window.CryptoPortfolioUI && window.CryptoPortfolioUI.savePortfolioConfig();" class="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div>
-          <label class="block text-[11px] text-slate-400 mb-1">Capital Total (USD)</label>
-          <input type="number" id="pfInputTotalUsd" step="50" min="100" max="10000000" value="7000" class="field font-mono" />
+          <label id="pfTotalUsdLabel" for="pfInputTotalUsd" class="block text-[11px] text-slate-400 mb-1">Capital Total (USD)</label>
+          <input type="number" id="pfInputTotalUsd" step="any" min="1" max="10000000" value="7000" oninput="window.CryptoPortfolioUI && window.CryptoPortfolioUI.validateCapitalInputLive()" class="field font-mono" />
+          <div id="pfTotalUsdHelper" class="text-[10px] font-mono text-slate-400 mt-1">Modo manual (sin llave CDP).</div>
         </div>
         <div>
           <label class="block text-[11px] text-slate-400 mb-1">S1 Breakout (%)</label>
@@ -112,7 +135,7 @@
           <input type="number" id="pfInputCorrCapPct" step="1" min="15" max="100" value="65" class="field font-mono" />
         </div>
         <div class="flex items-end">
-          <button type="submit" class="w-full py-2 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs cursor-pointer transition-colors">
+          <button type="submit" id="btnPfSaveBudget" class="w-full py-2 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs cursor-pointer transition-colors">
             Guardar Presupuesto
           </button>
         </div>

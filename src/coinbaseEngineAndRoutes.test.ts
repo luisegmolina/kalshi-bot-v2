@@ -418,4 +418,149 @@ test("F6 — Telemetry JWT/PEM Redaction, Legacy v1->v2 DB Migration, Paper/Live
       await new Promise<void>((r) => server.close(() => r()));
     }
   });
+
+  await t.test("coinbaseRoutes syncs Capital Total from real Coinbase USD balance in LIVE, enforces cap <= real balance, and keeps PAPER/manual fallback", async () => {
+    resetInMemoryDbForTest();
+    initDb();
+    const trader = createUser("balance-trader@kalshi.local", "StrongPass#2026", "user", "lifetime");
+
+    let mockRealAvailableUsd = 162.45;
+    const app = express();
+    app.use(express.json());
+    app.use(
+      createCoinbaseRouter({
+        getCurrentUser: () => trader as User,
+        requireAdmin: () => {
+          throw new Error("not_admin");
+        },
+        clientIp: () => "127.0.0.1",
+        empiricalSummaryOverride: null,
+        clientFactoryForVerify: () =>
+          ({
+            verifyKeyPermissionsForLive: async () => ({
+              ok: true,
+              permissions: {
+                canView: true,
+                canTrade: true,
+                canTransfer: false,
+                portfolioUuid: "port-principal",
+                portfolioType: "DEFAULT",
+              },
+            }),
+            getRealUsdBalanceSummary: async () => ({
+              accountsAvailableUsd: mockRealAvailableUsd,
+              accountsHoldUsd: 25,
+              cfmAvailableMarginUsd: mockRealAvailableUsd,
+              cfmTotalUsdBalance: mockRealAvailableUsd + 25,
+              effectiveAvailableUsd: mockRealAvailableUsd,
+              portfolioUuid: "port-principal",
+              portfolioType: "DEFAULT",
+              matchedAccountCount: 1,
+              source: "accounts_available" as const,
+              fetchedAtIso: new Date().toISOString(),
+            }),
+          }) as unknown as CoinbaseClient,
+      })
+    );
+
+    const server = http.createServer(app);
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    const port = (server.address() as { port: number }).port;
+    const url = `http://127.0.0.1:${port}`;
+
+    try {
+      // 1. Without CDP credentials: field is manual and accepts $50 (not blocked at $100!)
+      const noKeyOv: any = await (await fetch(`${url}/api/portfolio/overview`)).json();
+      assert.equal(noKeyOv.coinbase_balance.configured, false);
+      assert.equal(noKeyOv.capital_governance.source, "manual_virtual");
+
+      const manualFiftyRes = await fetch(`${url}/api/portfolio/config`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ totalCapitalUsd: 50 }),
+      });
+      assert.equal(manualFiftyRes.status, 200);
+      const manualFiftyJson: any = await manualFiftyRes.json();
+      assert.equal(manualFiftyJson.budget.totalCapitalUsd, 50);
+
+      // Reset Paper virtual capital to $7,000 before connecting CDP key
+      await fetch(`${url}/api/portfolio/config`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ totalCapitalUsd: 7_000 }),
+      });
+
+      // 2. Save CDP key: overview in PAPER shows real Coinbase balance ($162.45) while Paper capital stays manual ($7,000)
+      const saveCredRes = await fetch(`${url}/api/coinbase/credentials`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ keyName: cdp.keyName, privateKeyPem: cdp.privateKeyPem }),
+      });
+      assert.equal(saveCredRes.status, 200);
+      const saveCredJson: any = await saveCredRes.json();
+      assert.equal(saveCredJson.coinbase_balance.availableUsd, 162.45);
+
+      const paperWithKeyOv: any = await (await fetch(`${url}/api/portfolio/overview`)).json();
+      assert.equal(paperWithKeyOv.coinbase_balance.configured, true);
+      assert.equal(paperWithKeyOv.coinbase_balance.availableUsd, 162.45);
+      assert.equal(paperWithKeyOv.overview.budget.totalCapitalUsd, 7_000);
+
+      // 3. Switch to LIVE -> Capital Total auto-fills to $162.45 from real Coinbase balance!
+      saveCoinbaseConfig(trader.id, { paper_accumulated_sec: 8 * 86_400 });
+      const liveSwitchRes = await fetch(`${url}/api/coinbase/mode`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "live",
+          password: "StrongPass#2026",
+          confirmationText: LIVE_CONFIRMATION_PHRASE,
+          unvalidatedConfirmationText: UNVALIDATED_OOS_CONFIRMATION_PHRASE,
+        }),
+      });
+      assert.equal(liveSwitchRes.status, 200);
+
+      const liveOv: any = await (await fetch(`${url}/api/portfolio/overview`)).json();
+      assert.equal(liveOv.overview.budget.totalCapitalUsd, 162.45);
+      assert.equal(liveOv.capital_governance.source, "coinbase_live_synced");
+
+      // 4. Attempting to set $7,000 or $200 (> $162.45) in LIVE MUST be rejected!
+      const overCapRes = await fetch(`${url}/api/portfolio/config`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ totalCapitalUsd: 200 }),
+      });
+      assert.equal(overCapRes.status, 400);
+      const overCapJson: any = await overCapRes.json();
+      assert.match(overCapJson.error || "", /Saldo real insuficiente/i);
+
+      // 5. Setting a lower manual cap ($50 <= $162.45) succeeds!
+      const lowerCapRes = await fetch(`${url}/api/portfolio/config`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ totalCapitalUsd: 50 }),
+      });
+      assert.equal(lowerCapRes.status, 200);
+      const lowerCapJson: any = await lowerCapRes.json();
+      assert.equal(lowerCapJson.budget.totalCapitalUsd, 50);
+
+      // 6. If real balance drops to $35 below the $50 cap, overview clamps active capital to $35 and warns!
+      mockRealAvailableUsd = 35;
+      const droppedOv: any = await (await fetch(`${url}/api/portfolio/overview?refresh_balance=1`)).json();
+      assert.equal(droppedOv.overview.budget.totalCapitalUsd, 35);
+      assert.match(droppedOv.capital_governance.warning || "", /\$35\.00/);
+
+      // 7. Switching back to PAPER restores Paper virtual capital ($7,000) cleanly!
+      const backPaperRes = await fetch(`${url}/api/coinbase/mode`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "paper" }),
+      });
+      assert.equal(backPaperRes.status, 200);
+      const restoredPaperOv: any = await (await fetch(`${url}/api/portfolio/overview`)).json();
+      assert.equal(restoredPaperOv.overview.budget.totalCapitalUsd, 7_000);
+    } finally {
+      coinbaseBotManager.resetForTest();
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  });
 });

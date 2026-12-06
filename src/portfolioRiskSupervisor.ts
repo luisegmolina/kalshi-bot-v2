@@ -166,12 +166,18 @@ export interface ValidatedPortfolioBudget extends PortfolioBudgetConfig {
 export function validatePortfolioBudgetConfig(
   raw: Partial<PortfolioBudgetConfig> | null | undefined
 ): { ok: boolean; error?: string; budget: ValidatedPortfolioBudget } {
+  const cleanRaw: Partial<PortfolioBudgetConfig> = {};
+  if (raw && typeof raw === "object") {
+    for (const [k, v] of Object.entries(raw)) {
+      if (v !== undefined) (cleanRaw as any)[k] = v;
+    }
+  }
   const merged: PortfolioBudgetConfig = {
     ...DEFAULT_PORTFOLIO_BUDGET_CONFIG,
-    ...(raw || {}),
+    ...cleanRaw,
     betaWeights: {
       ...DEFAULT_PORTFOLIO_BUDGET_CONFIG.betaWeights,
-      ...(raw?.betaWeights || {}),
+      ...(cleanRaw.betaWeights || {}),
     },
   };
 
@@ -191,10 +197,10 @@ export function validatePortfolioBudgetConfig(
     };
   };
 
-  if (!Number.isFinite(merged.totalCapitalUsd) || merged.totalCapitalUsd < 100 || merged.totalCapitalUsd > 10_000_000) {
+  if (!Number.isFinite(merged.totalCapitalUsd) || merged.totalCapitalUsd < 1 || merged.totalCapitalUsd > 10_000_000) {
     return {
       ok: false,
-      error: "El capital total del portafolio debe estar entre $100 y $10,000,000.",
+      error: "El capital total del portafolio debe estar entre $1 y $10,000,000.",
       budget: buildValidated(DEFAULT_PORTFOLIO_BUDGET_CONFIG),
     };
   }
@@ -250,6 +256,75 @@ export function validatePortfolioBudgetConfig(
   }
 
   return { ok: true, budget: buildValidated(merged) };
+}
+
+export interface LiveCapitalCapValidationResult {
+  ok: boolean;
+  effectiveCapitalUsd: number;
+  isCustomLowerCap: boolean;
+  error?: string;
+}
+
+/**
+ * Validates a LIVE capital allocation against the real available USD balance read from Coinbase CDP.
+ * Enforces: `1 <= requestedCapitalUsd <= realAvailableUsd`, failing closed when real balance is unknown.
+ */
+export function validateLiveCapitalAssignment(params: {
+  requestedCapitalUsd: number;
+  realAvailableUsd: number | null;
+  balanceError?: string | null;
+}): LiveCapitalCapValidationResult {
+  const req = Number(params.requestedCapitalUsd);
+  const avail =
+    params.realAvailableUsd !== null && params.realAvailableUsd !== undefined
+      ? Number(params.realAvailableUsd)
+      : null;
+
+  if (avail === null || !Number.isFinite(avail)) {
+    return {
+      ok: false,
+      effectiveCapitalUsd: 0,
+      isCustomLowerCap: false,
+      error: params.balanceError
+        ? `No se pudo confirmar tu saldo real en Coinbase (${params.balanceError}). No se guardó el capital en modo LIVE.`
+        : "No se pudo confirmar tu saldo real en Coinbase para validar el tope en modo LIVE. Intenta actualizar el saldo.",
+    };
+  }
+
+  const roundedAvail = Number(Math.max(0, avail).toFixed(2));
+  if (roundedAvail < 1) {
+    return {
+      ok: false,
+      effectiveCapitalUsd: roundedAvail,
+      isCustomLowerCap: false,
+      error: `Tu saldo real disponible en Coinbase USD es $${roundedAvail.toFixed(2)}. Necesitas al menos $1.00 USD disponible para asignar capital en modo LIVE.`,
+    };
+  }
+
+  if (!Number.isFinite(req) || req < 1) {
+    return {
+      ok: false,
+      effectiveCapitalUsd: roundedAvail,
+      isCustomLowerCap: false,
+      error: "El capital asignado al bot debe ser al menos $1.00 USD.",
+    };
+  }
+
+  if (req > roundedAvail + 0.009) {
+    return {
+      ok: false,
+      effectiveCapitalUsd: roundedAvail,
+      isCustomLowerCap: false,
+      error: `Saldo real insuficiente en Coinbase ($${roundedAvail.toFixed(2)} USD disponibles). El capital asignado ($${req.toFixed(2)}) no puede superar tu saldo real.`,
+    };
+  }
+
+  const effectiveCapitalUsd = Number(req.toFixed(2));
+  return {
+    ok: true,
+    effectiveCapitalUsd,
+    isCustomLowerCap: effectiveCapitalUsd < roundedAvail - 0.009,
+  };
 }
 
 // ============================================================================
@@ -342,6 +417,10 @@ export interface PersistedSupervisorUserState {
   symbolOwners: Partial<Record<CryptoAssetSymbol, CoinbaseSubSystemOwner>>;
   /** Virtual sub-ledger of active `client_order_id`s (`s1-...`, `s2-...`). */
   activeClientOrderIds: Record<CoinbaseSubSystemOwner, string[]>;
+  /** Virtual Paper budget preserved separately from LIVE Coinbase balance sync. */
+  paperCapitalUsd?: number | null;
+  /** Optional lower cap chosen by user in LIVE mode (`null` = auto-use 100% of real available USD balance). */
+  liveCapitalCapUsd?: number | null;
   updatedAtIso: string;
 }
 
@@ -587,12 +666,16 @@ export class PortfolioRiskSupervisor {
     nowMs = Date.now()
   ): { ok: boolean; error?: string; budget: ValidatedPortfolioBudget } {
     const state = this.getUserState(userId, nowMs);
+    const cleanPatch: Partial<PortfolioBudgetConfig> = {};
+    for (const [k, v] of Object.entries(patch || {})) {
+      if (v !== undefined) (cleanPatch as any)[k] = v;
+    }
     const candidate: Partial<PortfolioBudgetConfig> = {
       ...state.budget,
-      ...patch,
+      ...cleanPatch,
       betaWeights: {
         ...state.budget.betaWeights,
-        ...(patch.betaWeights || {}),
+        ...(cleanPatch.betaWeights || {}),
       },
     };
     const res = validatePortfolioBudgetConfig(candidate);
@@ -613,6 +696,128 @@ export class PortfolioRiskSupervisor {
     state.updatedAtIso = new Date(nowMs).toISOString();
     this.storage.saveUserState(Math.trunc(userId), state);
     return res;
+  }
+
+  recordPaperCapitalUsd(userId: number, capitalUsd: number, nowMs = Date.now()): void {
+    if (!Number.isFinite(capitalUsd) || capitalUsd < 1) return;
+    const state = this.getUserState(userId, nowMs);
+    state.paperCapitalUsd = Number(capitalUsd.toFixed(2));
+    state.updatedAtIso = new Date(nowMs).toISOString();
+    this.storage.saveUserState(Math.trunc(userId), state);
+  }
+
+  restorePaperCapitalOnModeSwitch(userId: number, nowMs = Date.now()): number {
+    const state = this.getUserState(userId, nowMs);
+    const target =
+      state.paperCapitalUsd !== null &&
+      state.paperCapitalUsd !== undefined &&
+      Number.isFinite(state.paperCapitalUsd) &&
+      state.paperCapitalUsd >= 1
+        ? Number(state.paperCapitalUsd.toFixed(2))
+        : DEFAULT_PORTFOLIO_BUDGET_CONFIG.totalCapitalUsd;
+    if (Math.abs(state.budget.totalCapitalUsd - target) > 0.009) {
+      state.budget.totalCapitalUsd = target;
+      state.updatedAtIso = new Date(nowMs).toISOString();
+      this.storage.saveUserState(Math.trunc(userId), state);
+    }
+    return state.budget.totalCapitalUsd;
+  }
+
+  setLiveCapitalCap(
+    userId: number,
+    capUsd: number | null,
+    realAvailableUsd: number,
+    nowMs = Date.now()
+  ): ValidatedPortfolioBudget {
+    const state = this.getUserState(userId, nowMs);
+    if (state.paperCapitalUsd === undefined || state.paperCapitalUsd === null) {
+      state.paperCapitalUsd = state.budget.totalCapitalUsd;
+    }
+    const avail = Number(Math.max(0, realAvailableUsd).toFixed(2));
+    if (capUsd === null) {
+      state.liveCapitalCapUsd = null;
+      if (avail >= 1) {
+        state.budget.totalCapitalUsd = avail;
+      }
+    } else {
+      const clamped = Number(Math.min(avail, Math.max(1, capUsd)).toFixed(2));
+      state.liveCapitalCapUsd = clamped < avail - 0.009 ? clamped : null;
+      state.budget.totalCapitalUsd = clamped;
+    }
+    state.updatedAtIso = new Date(nowMs).toISOString();
+    this.storage.saveUserState(Math.trunc(userId), state);
+    return validatePortfolioBudgetConfig(state.budget).budget;
+  }
+
+  /**
+   * Synchronizes LIVE portfolio capital with real Coinbase available USD balance:
+   * - Never allows LIVE `totalCapitalUsd` to exceed `realAvailableUsd` (auto-clamps invented defaults like $7,000!).
+   * - When `liveCapitalCapUsd` is unset (`null`), auto-fills `totalCapitalUsd` directly from `realAvailableUsd`.
+   */
+  syncCapitalWithCoinbaseLiveBalance(
+    userId: number,
+    realAvailableUsd: number,
+    nowMs = Date.now()
+  ): {
+    effectiveCapitalUsd: number;
+    cappedByUser: boolean;
+    clampedFromHigherCap: boolean;
+    warning: string | null;
+  } {
+    const state = this.getUserState(userId, nowMs);
+    let mutated = false;
+    if (state.paperCapitalUsd === undefined || state.paperCapitalUsd === null) {
+      state.paperCapitalUsd = state.budget.totalCapitalUsd;
+      mutated = true;
+    }
+
+    const avail = Number(Math.max(0, realAvailableUsd).toFixed(2));
+    if (avail < 1) {
+      if (mutated) {
+        state.updatedAtIso = new Date(nowMs).toISOString();
+        this.storage.saveUserState(Math.trunc(userId), state);
+      }
+      return {
+        effectiveCapitalUsd: avail,
+        cappedByUser: false,
+        clampedFromHigherCap: state.budget.totalCapitalUsd > avail,
+        warning: `Tu saldo real disponible en Coinbase USD es $${avail.toFixed(2)} (< $1.00). Deposita USD o libera órdenes en hold para operar en LIVE.`,
+      };
+    }
+
+    const prevCap = state.liveCapitalCapUsd;
+    let nextCapital = avail;
+    let cappedByUser = false;
+    let clampedFromHigherCap = false;
+    let warning: string | null = null;
+
+    if (prevCap !== undefined && prevCap !== null && Number.isFinite(prevCap) && prevCap >= 1) {
+      if (prevCap > avail + 0.009) {
+        nextCapital = avail;
+        clampedFromHigherCap = true;
+        warning = `Tu tope asignado ($${prevCap.toFixed(2)}) supera tu saldo real disponible en Coinbase ($${avail.toFixed(2)}); capital activo limitado a $${avail.toFixed(2)}.`;
+      } else if (prevCap < avail - 0.009) {
+        nextCapital = Number(prevCap.toFixed(2));
+        cappedByUser = true;
+      }
+    }
+
+    if (Math.abs(state.budget.totalCapitalUsd - nextCapital) > 0.009) {
+      state.budget.totalCapitalUsd = nextCapital;
+      mutated = true;
+    }
+
+    if (mutated) {
+      state.updatedAtIso = new Date(nowMs).toISOString();
+      this.storage.saveUserState(Math.trunc(userId), state);
+    }
+
+    return {
+      effectiveCapitalUsd: nextCapital,
+      cappedByUser,
+      clampedFromHigherCap,
+      warning,
+    };
   }
 
   setManualPauseAll(userId: number, paused: boolean, reason = "Pausa manual activada por el usuario", nowMs = Date.now()): PersistedSupervisorUserState {

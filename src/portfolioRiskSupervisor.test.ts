@@ -8,6 +8,7 @@ import {
   NOOP_GLOBAL_RISK_GATE,
   parseCoinbaseClientOrderIdOwner,
   PortfolioRiskSupervisor,
+  validateLiveCapitalAssignment,
   validatePortfolioBudgetConfig,
   type PersistedSupervisorUserState,
   type PortfolioSupervisorStorage,
@@ -51,6 +52,46 @@ test("F3 — Global Portfolio Risk Supervisor, DST Calendar, Anti-Correlation, N
     const bad = validatePortfolioBudgetConfig({ s1Pct: 50, s2Pct: 30, s3Pct: 25 });
     assert.equal(bad.ok, false);
     assert.match(bad.error || "", /100%/);
+
+    // Small account budgets (< $100, e.g. $50) must be accepted down to $1
+    const smallOk = validatePortfolioBudgetConfig({ totalCapitalUsd: 50 });
+    assert.equal(smallOk.ok, true);
+    assert.equal(smallOk.budget.totalCapitalUsd, 50);
+
+    const zeroBad = validatePortfolioBudgetConfig({ totalCapitalUsd: 0 });
+    assert.equal(zeroBad.ok, false);
+
+    // LIVE capital assignment validation against real Coinbase available USD balance
+    assert.equal(
+      validateLiveCapitalAssignment({ requestedCapitalUsd: 100, realAvailableUsd: null }).ok,
+      false
+    );
+    assert.equal(
+      validateLiveCapitalAssignment({ requestedCapitalUsd: 200, realAvailableUsd: 162 }).ok,
+      false
+    );
+    const lowerCap = validateLiveCapitalAssignment({ requestedCapitalUsd: 50, realAvailableUsd: 162 });
+    assert.equal(lowerCap.ok, true);
+    assert.equal(lowerCap.effectiveCapitalUsd, 50);
+    assert.equal(lowerCap.isCustomLowerCap, true);
+
+    // LIVE sync auto-fills from real balance, preserves user lower cap, clamps if balance drops, and restores Paper capital
+    const supSync = new PortfolioRiskSupervisor();
+    supSync.recordPaperCapitalUsd(88, 7_000);
+    const firstLive = supSync.syncCapitalWithCoinbaseLiveBalance(88, 162);
+    assert.equal(firstLive.effectiveCapitalUsd, 162);
+    assert.equal(supSync.getUserState(88).budget.totalCapitalUsd, 162);
+
+    supSync.setLiveCapitalCap(88, 100, 162);
+    assert.equal(supSync.getUserState(88).budget.totalCapitalUsd, 100);
+
+    const dropClamp = supSync.syncCapitalWithCoinbaseLiveBalance(88, 75);
+    assert.equal(dropClamp.effectiveCapitalUsd, 75);
+    assert.equal(dropClamp.clampedFromHigherCap, true);
+    assert.match(dropClamp.warning || "", /\$75\.00/);
+
+    const restoredPaper = supSync.restorePaperCapitalOnModeSwitch(88);
+    assert.equal(restoredPaper, 7_000);
   });
 
   await t.test("computes exact Monday 00:00 America/Chicago week boundaries across Spring-Forward and Fall-Back DST", () => {

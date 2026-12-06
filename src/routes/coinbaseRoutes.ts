@@ -22,9 +22,13 @@ import {
   CoinbaseClient,
   maskCdpKeyName,
   parseAndValidateCdpEcdsaKey,
+  type CoinbaseRealUsdBalanceSummary,
 } from "../coinbaseClient.js";
 import { coinbaseBotManager } from "../coinbaseBotEngine.js";
-import { portfolioRiskSupervisor } from "../portfolioRiskSupervisor.js";
+import {
+  portfolioRiskSupervisor,
+  validateLiveCapitalAssignment,
+} from "../portfolioRiskSupervisor.js";
 import { coinbaseBacktestJobManager } from "../coinbaseBacktestWorker.js";
 import type { AssetBacktestInputData } from "../coinbaseBacktester.js";
 import type { CryptoAssetSymbol } from "../coinbaseBreakoutStrategy.js";
@@ -94,15 +98,156 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
     return true;
   };
 
+  const BALANCE_CACHE_TTL_MS = 20_000;
+  const balanceCacheByUser = new Map<
+    number,
+    { fetchedAtMs: number; summary: CoinbaseRealUsdBalanceSummary | null; error: string | null }
+  >();
+
+  interface CoinbaseBalanceView {
+    configured: boolean;
+    availableUsd: number | null;
+    accountsAvailableUsd: number | null;
+    accountsHoldUsd: number | null;
+    cfmAvailableMarginUsd: number | null;
+    cfmTotalUsdBalance: number | null;
+    portfolioUuid: string | null;
+    portfolioType: string | null;
+    source: "accounts_available" | "cfm_margin" | "none" | "unavailable";
+    fetchedAtIso: string | null;
+    error: string | null;
+  }
+
+  const readUserCoinbaseBalanceSnapshot = async (
+    userId: number,
+    options?: { forceRefresh?: boolean }
+  ): Promise<CoinbaseBalanceView> => {
+    const uid = Math.trunc(userId);
+    const cfg = getCoinbaseConfig(uid);
+    const hasCreds = Boolean(cfg.cdp_key_name.trim() && cfg.cdp_private_key_pem.trim());
+    if (!hasCreds) {
+      balanceCacheByUser.delete(uid);
+      return {
+        configured: false,
+        availableUsd: null,
+        accountsAvailableUsd: null,
+        accountsHoldUsd: null,
+        cfmAvailableMarginUsd: null,
+        cfmTotalUsdBalance: null,
+        portfolioUuid: null,
+        portfolioType: null,
+        source: "none",
+        fetchedAtIso: null,
+        error: null,
+      };
+    }
+
+    const cached = balanceCacheByUser.get(uid);
+    if (!options?.forceRefresh && cached && Date.now() - cached.fetchedAtMs < BALANCE_CACHE_TTL_MS && cached.summary) {
+      const s = cached.summary;
+      return {
+        configured: true,
+        availableUsd: s.effectiveAvailableUsd,
+        accountsAvailableUsd: s.accountsAvailableUsd,
+        accountsHoldUsd: s.accountsHoldUsd,
+        cfmAvailableMarginUsd: s.cfmAvailableMarginUsd,
+        cfmTotalUsdBalance: s.cfmTotalUsdBalance,
+        portfolioUuid: s.portfolioUuid,
+        portfolioType: s.portfolioType,
+        source: s.source,
+        fetchedAtIso: s.fetchedAtIso,
+        error: null,
+      };
+    }
+
+    const client = deps.clientFactoryForVerify
+      ? deps.clientFactoryForVerify(cfg.cdp_key_name, cfg.cdp_private_key_pem, uid)
+      : new CoinbaseClient({
+          credentials: { keyName: cfg.cdp_key_name, privateKeyPem: cfg.cdp_private_key_pem },
+          userId: uid,
+        });
+
+    if (typeof (client as any).getRealUsdBalanceSummary !== "function") {
+      return {
+        configured: true,
+        availableUsd: null,
+        accountsAvailableUsd: null,
+        accountsHoldUsd: null,
+        cfmAvailableMarginUsd: null,
+        cfmTotalUsdBalance: null,
+        portfolioUuid: null,
+        portfolioType: null,
+        source: "unavailable",
+        fetchedAtIso: null,
+        error: null,
+      };
+    }
+
+    try {
+      const s = await client.getRealUsdBalanceSummary();
+      balanceCacheByUser.set(uid, { fetchedAtMs: Date.now(), summary: s, error: null });
+      coinbaseBotManager.getBot(uid).setLiveCollateralHintUsd(s.effectiveAvailableUsd);
+      return {
+        configured: true,
+        availableUsd: s.effectiveAvailableUsd,
+        accountsAvailableUsd: s.accountsAvailableUsd,
+        accountsHoldUsd: s.accountsHoldUsd,
+        cfmAvailableMarginUsd: s.cfmAvailableMarginUsd,
+        cfmTotalUsdBalance: s.cfmTotalUsdBalance,
+        portfolioUuid: s.portfolioUuid,
+        portfolioType: s.portfolioType,
+        source: s.source,
+        fetchedAtIso: s.fetchedAtIso,
+        error: null,
+      };
+    } catch (err: any) {
+      const msg = String(err?.message || "No se pudo consultar el saldo en Coinbase");
+      const prevSummary = cached?.summary || null;
+      return {
+        configured: true,
+        availableUsd: prevSummary ? prevSummary.effectiveAvailableUsd : null,
+        accountsAvailableUsd: prevSummary ? prevSummary.accountsAvailableUsd : null,
+        accountsHoldUsd: prevSummary ? prevSummary.accountsHoldUsd : null,
+        cfmAvailableMarginUsd: prevSummary ? prevSummary.cfmAvailableMarginUsd : null,
+        cfmTotalUsdBalance: prevSummary ? prevSummary.cfmTotalUsdBalance : null,
+        portfolioUuid: prevSummary ? prevSummary.portfolioUuid : null,
+        portfolioType: prevSummary ? prevSummary.portfolioType : null,
+        source: prevSummary ? prevSummary.source : "unavailable",
+        fetchedAtIso: prevSummary ? prevSummary.fetchedAtIso : null,
+        error: msg,
+      };
+    }
+  };
+
   // ==========================================================================
   // 1. MASTER PORTFOLIO OVERVIEW, CONFIG & KILL SWITCHES
   // ==========================================================================
 
-  router.get("/api/portfolio/overview", (req, res) => {
+  router.get("/api/portfolio/overview", async (req, res) => {
     const user = getCurrentUser(req);
     const bot = coinbaseBotManager.getBot(user.id);
+    const forceRefresh =
+      req.query.refresh_balance === "1" || req.query.refresh_balance === "true";
+
+    const coinbaseBalance = await readUserCoinbaseBalanceSnapshot(user.id, { forceRefresh });
+    const rawCfg = getCoinbaseConfig(user.id);
+
+    let liveBalanceWarning: string | null = null;
+    if (rawCfg.mode === "live" && coinbaseBalance.configured) {
+      if (coinbaseBalance.availableUsd !== null) {
+        const syncRes = portfolioRiskSupervisor.syncCapitalWithCoinbaseLiveBalance(
+          user.id,
+          coinbaseBalance.availableUsd
+        );
+        liveBalanceWarning = syncRes.warning;
+      } else if (coinbaseBalance.error) {
+        liveBalanceWarning = `No se pudo actualizar el saldo real de Coinbase: ${coinbaseBalance.error}`;
+      }
+    }
+
     const telemetry = bot.buildLiveSupervisorTelemetry();
     const overview = portfolioRiskSupervisor.evaluatePortfolio(user.id, telemetry);
+    const supState = portfolioRiskSupervisor.getUserState(user.id);
     const coinbaseCfg = getCoinbaseConfigForClient(user.id);
     const botStatus = bot.getStatus();
     const empirical = getEmpiricalSummary();
@@ -121,6 +266,20 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
       overview,
       coinbase_config: coinbaseCfg,
       coinbase_status: botStatus,
+      coinbase_balance: coinbaseBalance,
+      capital_governance: {
+        mode: rawCfg.mode,
+        has_credentials: coinbaseCfg.has_credentials,
+        source:
+          rawCfg.mode === "live" && coinbaseCfg.has_credentials
+            ? coinbaseBalance.availableUsd !== null
+              ? "coinbase_live_synced"
+              : "coinbase_live_unverified"
+            : "manual_virtual",
+        live_manual_cap_usd: supState.liveCapitalCapUsd ?? null,
+        paper_capital_usd: supState.paperCapitalUsd ?? overview.budget.totalCapitalUsd,
+        warning: liveBalanceWarning,
+      },
       validation_badges: {
         S1: s1GateLabel,
         S2: s2GateLabel,
@@ -130,13 +289,55 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
     });
   });
 
-  router.post("/api/portfolio/config", (req, res) => {
+  router.post("/api/portfolio/config", async (req, res) => {
     const user = getCurrentUser(req);
     if (!enforceWriteRateLimit(req, res, `pconf:${user.id}`, 30)) return;
 
     const body = req.body || {};
+    const rawCfg = getCoinbaseConfig(user.id);
+    const hasCreds = Boolean(rawCfg.cdp_key_name.trim() && rawCfg.cdp_private_key_pem.trim());
+    const useFullBalance = body.useFullCoinbaseBalance === true;
+
+    let resolvedTotalCapitalUsd: number | undefined =
+      body.totalCapitalUsd !== undefined ? Number(body.totalCapitalUsd) : undefined;
+    let liveCapCheck: { applyCap: boolean; capUsd: number | null; realAvailUsd: number } | null = null;
+    let coinbaseBalance: CoinbaseBalanceView | null = null;
+
+    if (rawCfg.mode === "live" && hasCreds && (resolvedTotalCapitalUsd !== undefined || useFullBalance)) {
+      coinbaseBalance = await readUserCoinbaseBalanceSnapshot(user.id, { forceRefresh: true });
+      if (useFullBalance) {
+        const check = validateLiveCapitalAssignment({
+          requestedCapitalUsd: coinbaseBalance.availableUsd ?? 0,
+          realAvailableUsd: coinbaseBalance.availableUsd,
+          balanceError: coinbaseBalance.error,
+        });
+        if (!check.ok) {
+          res.status(400).json({ ok: false, error: check.error, coinbase_balance: coinbaseBalance });
+          return;
+        }
+        resolvedTotalCapitalUsd = check.effectiveCapitalUsd;
+        liveCapCheck = { applyCap: true, capUsd: null, realAvailUsd: coinbaseBalance.availableUsd! };
+      } else if (resolvedTotalCapitalUsd !== undefined) {
+        const check = validateLiveCapitalAssignment({
+          requestedCapitalUsd: resolvedTotalCapitalUsd,
+          realAvailableUsd: coinbaseBalance.availableUsd,
+          balanceError: coinbaseBalance.error,
+        });
+        if (!check.ok) {
+          res.status(400).json({ ok: false, error: check.error, coinbase_balance: coinbaseBalance });
+          return;
+        }
+        resolvedTotalCapitalUsd = check.effectiveCapitalUsd;
+        liveCapCheck = {
+          applyCap: true,
+          capUsd: check.isCustomLowerCap ? check.effectiveCapitalUsd : null,
+          realAvailUsd: coinbaseBalance.availableUsd!,
+        };
+      }
+    }
+
     const budgetRes = portfolioRiskSupervisor.updateBudgetConfig(user.id, {
-      totalCapitalUsd: body.totalCapitalUsd !== undefined ? Number(body.totalCapitalUsd) : undefined,
+      totalCapitalUsd: resolvedTotalCapitalUsd,
       s1Pct: body.s1Pct !== undefined ? Number(body.s1Pct) : undefined,
       s2Pct: body.s2Pct !== undefined ? Number(body.s2Pct) : undefined,
       s3Pct: body.s3Pct !== undefined ? Number(body.s3Pct) : undefined,
@@ -152,6 +353,17 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
     if (!budgetRes.ok) {
       res.status(400).json({ ok: false, error: budgetRes.error });
       return;
+    }
+
+    let finalBudget = budgetRes.budget;
+    if (liveCapCheck?.applyCap) {
+      finalBudget = portfolioRiskSupervisor.setLiveCapitalCap(
+        user.id,
+        liveCapCheck.capUsd,
+        liveCapCheck.realAvailUsd
+      );
+    } else if (rawCfg.mode === "paper" && resolvedTotalCapitalUsd !== undefined) {
+      portfolioRiskSupervisor.recordPaperCapitalUsd(user.id, finalBudget.totalCapitalUsd);
     }
 
     const cbPatch: Record<string, any> = {};
@@ -188,15 +400,16 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
       user.id,
       user.email,
       "PORTFOLIO_CONFIG_UPDATE",
-      `$${budgetRes.budget.totalCapitalUsd}`,
-      `S1=${budgetRes.budget.s1Pct}% / S2=${budgetRes.budget.s2Pct}% / S3=${budgetRes.budget.s3Pct}%`,
+      `$${finalBudget.totalCapitalUsd}`,
+      `S1=${finalBudget.s1Pct}% / S2=${finalBudget.s2Pct}% / S3=${finalBudget.s3Pct}%`,
       clientIp(req)
     );
 
     res.json({
       ok: true,
-      budget: budgetRes.budget,
+      budget: finalBudget,
       coinbase_config: getCoinbaseConfigForClient(user.id),
+      ...(coinbaseBalance ? { coinbase_balance: coinbaseBalance } : {}),
     });
   });
 
@@ -376,6 +589,8 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
         clientIp(req)
       );
 
+      const freshBalance = await readUserCoinbaseBalanceSnapshot(user.id, { forceRefresh: true });
+
       // Write-only guarantee: response NEVER includes `keyName` or `privateKeyPem`!
       res.json({
         ok: true,
@@ -386,6 +601,7 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
           canTrade: permCheck.permissions.canTrade,
           canTransfer: permCheck.permissions.canTransfer,
         },
+        coinbase_balance: freshBalance,
       });
     } catch (err: any) {
       res.status(400).json({
@@ -398,8 +614,12 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
   router.delete("/api/coinbase/credentials", (req, res) => {
     const user = getCurrentUser(req);
     if (!enforceWriteRateLimit(req, res, `cbcred:${user.id}`, 10)) return;
-    coinbaseBotManager.getBot(user.id).stop("Credenciales CDP eliminadas");
+    const bot = coinbaseBotManager.getBot(user.id);
+    bot.stop("Credenciales CDP eliminadas");
+    bot.setLiveCollateralHintUsd(null);
+    balanceCacheByUser.delete(user.id);
     clearCoinbaseCredentials(user.id);
+    portfolioRiskSupervisor.restorePaperCapitalOnModeSwitch(user.id);
     recordAudit(user.id, user.email, "COINBASE_KEY_DELETED", "CDP", "Credenciales borradas", clientIp(req));
     res.json({ ok: true, coinbase_config: getCoinbaseConfigForClient(user.id) });
   });
@@ -418,6 +638,7 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
     if (targetMode === "paper") {
       bot.stop("Cambio a modo PAPER");
       saveCoinbaseConfig(user.id, { mode: "paper" }, { durableSync: true });
+      portfolioRiskSupervisor.restorePaperCapitalOnModeSwitch(user.id);
       res.json({ ok: true, coinbase_config: getCoinbaseConfigForClient(user.id) });
       return;
     }
@@ -506,10 +727,26 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
       },
       { durableSync: true }
     );
+
+    const liveBalance = await readUserCoinbaseBalanceSnapshot(user.id, { forceRefresh: true });
+    let balanceWarning: string | null = null;
+    if (liveBalance.availableUsd !== null) {
+      const syncRes = portfolioRiskSupervisor.syncCapitalWithCoinbaseLiveBalance(
+        user.id,
+        liveBalance.availableUsd
+      );
+      balanceWarning = syncRes.warning;
+    }
+
     recordAudit(user.id, user.email, "COINBASE_LIVE_ENABLED", "LIVE", `Tamaño inicial protegido ${rawCfg.initial_live_size_cap_pct}%`, clientIp(req));
     logEvent("WARN", `⚠️ Modo LIVE de Coinbase habilitado con tamaño inicial protegido al ${rawCfg.initial_live_size_cap_pct}% durante ${rawCfg.initial_live_ramp_days} días.`, user.id);
 
-    res.json({ ok: true, coinbase_config: getCoinbaseConfigForClient(user.id) });
+    res.json({
+      ok: true,
+      coinbase_config: getCoinbaseConfigForClient(user.id),
+      coinbase_balance: liveBalance,
+      balance_warning: balanceWarning,
+    });
   });
 
   // ==========================================================================

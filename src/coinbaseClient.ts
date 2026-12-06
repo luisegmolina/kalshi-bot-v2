@@ -308,6 +308,106 @@ export interface CoinbaseCfmBalanceSummary {
   liquidationBufferPct: number;
 }
 
+export interface CoinbaseAccountDetail {
+  uuid: string;
+  name: string;
+  currency: string;
+  availableBalance: number;
+  holdBalance: number;
+  retailPortfolioId: string;
+  type: string;
+  isDefault: boolean;
+  ready: boolean;
+}
+
+export interface CoinbaseRealUsdBalanceSummary {
+  /** Available USD (`available_balance.value`) from Principal portfolio (`GET /api/v3/brokerage/accounts`), USD only. */
+  accountsAvailableUsd: number;
+  /** Held/locked USD (`hold.value`) on matched USD accounts (informational only; NOT spendable). */
+  accountsHoldUsd: number;
+  /** Available margin USD from `GET /api/v3/brokerage/cfm/balance_summary` (`available_margin`), or null if unavailable. */
+  cfmAvailableMarginUsd: number | null;
+  /** Total USD balance from `GET /api/v3/brokerage/cfm/balance_summary` (`total_usd_balance`), or null if unavailable. */
+  cfmTotalUsdBalance: number | null;
+  /** Effective available USD balance for LIVE cap & auto-fill (`max(accountsAvailableUsd, cfmAvailableMarginUsd ?? 0)` without double counting). */
+  effectiveAvailableUsd: number;
+  portfolioUuid: string | null;
+  portfolioType: string | null;
+  matchedAccountCount: number;
+  source: "accounts_available" | "cfm_margin" | "none";
+  fetchedAtIso: string;
+}
+
+/**
+ * Computes real available USD balance strictly from `available_balance` (never `hold`/total)
+ * and strictly for `USD` currency on the Principal portfolio linked to the CDP key.
+ */
+export function computeRealUsdBalanceSummary(params: {
+  accounts: ReadonlyArray<CoinbaseAccountDetail>;
+  keyPermissions?: Pick<CoinbaseKeyPermissions, "portfolioUuid" | "portfolioType"> | null;
+  cfmSummary?: Pick<CoinbaseCfmBalanceSummary, "availableMarginUsd" | "totalUsdBalance"> | null;
+  fetchedAtIso?: string;
+}): CoinbaseRealUsdBalanceSummary {
+  const portfolioUuid = String(params.keyPermissions?.portfolioUuid || "").trim() || null;
+  const portfolioType = String(params.keyPermissions?.portfolioType || "").trim() || null;
+
+  const eligibleUsd = (params.accounts || []).filter((a) => {
+    if (String(a.currency || "").trim().toUpperCase() !== "USD") return false;
+    if (String(a.type || "").trim().toUpperCase() === "ACCOUNT_TYPE_VAULT") return false;
+    if (a.ready === false) return false;
+    return true;
+  });
+
+  const anyHasPortfolioId = eligibleUsd.some((a) => Boolean(String(a.retailPortfolioId || "").trim()));
+  const matched =
+    portfolioUuid && anyHasPortfolioId
+      ? eligibleUsd.filter((a) => String(a.retailPortfolioId || "").trim() === portfolioUuid)
+      : eligibleUsd;
+
+  let rawAvail = 0;
+  let rawHold = 0;
+  for (const a of matched) {
+    const av = Number(a.availableBalance);
+    const hd = Number(a.holdBalance);
+    if (Number.isFinite(av) && av > 0) rawAvail += av;
+    if (Number.isFinite(hd) && hd > 0) rawHold += hd;
+  }
+
+  const accountsAvailableUsd = Number(rawAvail.toFixed(2));
+  const accountsHoldUsd = Number(rawHold.toFixed(2));
+
+  const cfmAvailableMarginUsd =
+    params.cfmSummary && Number.isFinite(params.cfmSummary.availableMarginUsd)
+      ? Number(Math.max(0, params.cfmSummary.availableMarginUsd).toFixed(2))
+      : null;
+  const cfmTotalUsdBalance =
+    params.cfmSummary && Number.isFinite(params.cfmSummary.totalUsdBalance)
+      ? Number(Math.max(0, params.cfmSummary.totalUsdBalance).toFixed(2))
+      : null;
+
+  const cfmAvail = cfmAvailableMarginUsd ?? 0;
+  const effectiveAvailableUsd = Number(Math.max(accountsAvailableUsd, cfmAvail).toFixed(2));
+  const source: CoinbaseRealUsdBalanceSummary["source"] =
+    effectiveAvailableUsd <= 0
+      ? "none"
+      : cfmAvail > accountsAvailableUsd
+        ? "cfm_margin"
+        : "accounts_available";
+
+  return {
+    accountsAvailableUsd,
+    accountsHoldUsd,
+    cfmAvailableMarginUsd,
+    cfmTotalUsdBalance,
+    effectiveAvailableUsd,
+    portfolioUuid,
+    portfolioType,
+    matchedAccountCount: matched.length,
+    source,
+    fetchedAtIso: params.fetchedAtIso || new Date().toISOString(),
+  };
+}
+
 export interface CoinbaseCfmRemotePosition {
   productId: string;
   side: "LONG" | "SHORT";
@@ -1020,16 +1120,63 @@ export class CoinbaseClient {
     return out;
   }
 
-  async getAccounts(): Promise<Array<{ uuid: string; currency: string; availableBalance: number }>> {
-    const data = await this.requestJson("GET", `${COINBASE_BROKERAGE_PREFIX}/accounts?limit=100`, {
-      auth: true,
+  async getAccounts(): Promise<CoinbaseAccountDetail[]> {
+    const out: CoinbaseAccountDetail[] = [];
+    let cursor: string | null = null;
+
+    for (let page = 0; page < 5; page++) {
+      const q = new URLSearchParams({ limit: "250" });
+      if (cursor) q.set("cursor", cursor);
+      const data = await this.requestJson(
+        "GET",
+        `${COINBASE_BROKERAGE_PREFIX}/accounts?${q.toString()}`,
+        { auth: true }
+      );
+      const accs: any[] = Array.isArray(data?.accounts) ? data.accounts : [];
+      for (const a of accs) {
+        out.push({
+          uuid: String(a?.uuid || ""),
+          name: String(a?.name || ""),
+          currency: String(a?.currency || ""),
+          availableBalance: Number(a?.available_balance?.value || 0),
+          holdBalance: Number(a?.hold?.value || 0),
+          retailPortfolioId: String(a?.retail_portfolio_id || ""),
+          type: String(a?.type || ""),
+          isDefault: Boolean(a?.default),
+          ready: a?.ready !== false,
+        });
+      }
+      const hasNext = Boolean(data?.has_next);
+      const nextCursor = String(data?.cursor || "").trim();
+      if (!hasNext || !nextCursor || accs.length === 0) break;
+      cursor = nextCursor;
+    }
+
+    return out;
+  }
+
+  /**
+   * Reads the user's real USD balance tied to the CDP key's Principal portfolio:
+   * - `GET /api/v3/brokerage/accounts` (`available_balance` in `USD` only, excluding holds & non-USD assets)
+   * - `GET /api/v3/brokerage/key_permissions` (Principal `portfolio_uuid`)
+   * - `GET /api/v3/brokerage/cfm/balance_summary` (futures `available_margin`, non-fatal if CFM not active)
+   */
+  async getRealUsdBalanceSummary(): Promise<CoinbaseRealUsdBalanceSummary> {
+    const [permRes, accountsRes, cfmRes] = await Promise.allSettled([
+      this.getKeyPermissions(),
+      this.getAccounts(),
+      this.getCfmBalanceSummary(),
+    ]);
+
+    if (accountsRes.status === "rejected") {
+      throw accountsRes.reason;
+    }
+
+    return computeRealUsdBalanceSummary({
+      accounts: accountsRes.value,
+      keyPermissions: permRes.status === "fulfilled" ? permRes.value : null,
+      cfmSummary: cfmRes.status === "fulfilled" ? cfmRes.value : null,
     });
-    const accs: any[] = Array.isArray(data?.accounts) ? data.accounts : [];
-    return accs.map((a) => ({
-      uuid: String(a?.uuid || ""),
-      currency: String(a?.currency || ""),
-      availableBalance: Number(a?.available_balance?.value || 0),
-    }));
   }
 
   async listRecentOrders(params?: {
