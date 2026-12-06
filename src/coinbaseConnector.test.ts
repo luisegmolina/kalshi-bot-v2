@@ -551,6 +551,43 @@ test("F4 — Coinbase Connector: CDP ES256 P1363 JWT, Public/Auth REST Mock, Ide
       assert.equal(cfmOnly.accountsAvailableUsd, 0);
       assert.equal(cfmOnly.effectiveAvailableUsd, 140);
       assert.equal(cfmOnly.source, "cfm_margin");
+
+      assert.equal(bal.usdcAvailableUsd, 500);
+      assert.equal(bal.matchedPortfolioFallback, false);
+
+      // Portfolio UUID mismatch fallback when CDP key reports a different UUID than account.retail_portfolio_id
+      const mismatchFallback = computeRealUsdBalanceSummary({
+        accounts: [
+          {
+            uuid: "acc-usd-1",
+            name: "Cash (USD)",
+            currency: "USD",
+            availableBalance: 162.45,
+            holdBalance: 0,
+            retailPortfolioId: "port-legacy-abc",
+            type: "ACCOUNT_TYPE_FIAT",
+            isDefault: true,
+            ready: true,
+          },
+        ],
+        keyPermissions: { portfolioUuid: "port-new-xyz", portfolioType: "DEFAULT", canView: true },
+        cfmSummary: null,
+      });
+      assert.equal(mismatchFallback.matchedPortfolioFallback, true);
+      assert.equal(mismatchFallback.effectiveAvailableUsd, 162.45);
+      assert.equal(mismatchFallback.source, "accounts_available");
+
+      // Portfolio breakdown spot USD fallback when /accounts returns 0 USD
+      const pfSpotFallback = computeRealUsdBalanceSummary({
+        accounts: [],
+        keyPermissions: { portfolioUuid: "port-123", portfolioType: "DEFAULT", canView: true },
+        cfmSummary: null,
+        portfolioSpotUsdAvailable: 162.45,
+      });
+      assert.equal(pfSpotFallback.accountsAvailableUsd, 0);
+      assert.equal(pfSpotFallback.portfolioSpotUsdAvailable, 162.45);
+      assert.equal(pfSpotFallback.effectiveAvailableUsd, 162.45);
+      assert.equal(pfSpotFallback.source, "portfolio_spot");
     } finally {
       await new Promise<void>((resolve) => mockServer.close(() => resolve()));
     }

@@ -74,9 +74,12 @@
   let lwEquitySeries = null;
   let hasCustomBacktestResult = false;
 
+  let refreshBalanceInFlight = false;
+
   async function apiJson(url, opts) {
     const res = await fetch(url, {
       credentials: "same-origin",
+      cache: "no-store",
       headers: {
         Accept: "application/json",
         ...(opts && opts.body ? { "Content-Type": "application/json" } : {}),
@@ -512,8 +515,23 @@
           if (Number(cbBal.accountsHoldUsd) > 0) {
             parts.push("En hold: " + fmtAbsUsd(cbBal.accountsHoldUsd));
           }
+          if (Number(cbBal.portfolioUsdAvailable) > 0 && Number(cbBal.portfolioUsdAvailable) > Number(cbBal.accountsAvailableUsd || 0)) {
+            parts.push("Portafolio Spot USD: " + fmtAbsUsd(cbBal.portfolioUsdAvailable));
+          }
           if (cbBal.cfmAvailableMarginUsd !== null && cbBal.cfmAvailableMarginUsd !== undefined) {
             parts.push("Margen disponible CFM: " + fmtAbsUsd(cbBal.cfmAvailableMarginUsd));
+          }
+          if (Number(cbBal.cbiUsdBalance) > 0 && Number(cbBal.availableUsd || 0) === 0) {
+            parts.push("CBI Spot USD: " + fmtAbsUsd(cbBal.cbiUsdBalance));
+          }
+          if (Number(cbBal.usdcAvailableUsd) > 0 && Number(cbBal.availableUsd || 0) === 0) {
+            parts.push("USDC disponible: " + fmtAbsUsd(cbBal.usdcAvailableUsd) + " (solo se suma USD)");
+          }
+          if (cbBal.canView === false) {
+            parts.push("⚠️ La llave CDP no tiene permiso View");
+          }
+          if (cbBal.error) {
+            parts.push("⚠️ Último aviso: " + cbBal.error);
           }
           balMetaEl.textContent = parts.join(" · ");
         } else {
@@ -892,14 +910,76 @@
   }
 
   const CryptoPortfolioUI = {
+    async refreshCoinbaseBalance(triggerBtn) {
+      return this.refreshAll({
+        refreshBalance: true,
+        notifyBalance: true,
+        triggerBtn: triggerBtn || document.getElementById("btnPfRefreshCoinbaseBalance"),
+      });
+    },
+
     async refreshAll(opts) {
+      const wantFreshBalance = Boolean(opts && opts.refreshBalance);
+      const wantToast = Boolean(opts && opts.notifyBalance);
+      const btn = (opts && opts.triggerBtn) || (wantFreshBalance ? document.getElementById("btnPfRefreshCoinbaseBalance") : null);
+
+      if (wantFreshBalance && refreshBalanceInFlight) {
+        return null;
+      }
+
+      const prevBtnText = btn ? btn.textContent : "";
+      if (wantFreshBalance) {
+        refreshBalanceInFlight = true;
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = "⏳ Leyendo...";
+        }
+      }
+
       try {
-        const refreshBal = opts && opts.refreshBalance ? "?refresh_balance=1" : "";
-        const data = await apiJson("/api/portfolio/overview" + refreshBal);
+        const refreshQs = wantFreshBalance ? "?refresh_balance=1&_ts=" + Date.now() : "";
+        const data = await apiJson("/api/portfolio/overview" + refreshQs);
         renderOverviewUi.call(this, data);
         await refreshPositionsAndTrades();
+
+        if (wantToast) {
+          const cbBal = data && data.coinbase_balance ? data.coinbase_balance : null;
+          if (!cbBal || !cbBal.configured) {
+            notifyToast("Sin llave CDP configurada. Agrega tu llave View + Trade en Coinbase Futuros.", "info");
+          } else if (cbBal.error) {
+            notifyToast("Error leyendo saldo Coinbase: " + cbBal.error, "error");
+          } else if (cbBal.canView === false) {
+            notifyToast("La llave CDP no tiene permiso View habilitado en Coinbase.", "error");
+          } else if (cbBal.availableUsd !== null && cbBal.availableUsd !== undefined) {
+            if (cbBal.availableUsd > 0) {
+              notifyToast("Saldo real Coinbase leído: " + fmtAbsUsd(cbBal.availableUsd) + " USD.", "success");
+            } else if (Number(cbBal.usdcAvailableUsd) > 0) {
+              notifyToast(
+                "Saldo USD disponible: $0.00 (tienes " + fmtAbsUsd(cbBal.usdcAvailableUsd) + " en USDC; solo se suma USD).",
+                "info"
+              );
+            } else if (Number(cbBal.accountsHoldUsd) > 0) {
+              notifyToast(
+                "Saldo USD disponible: $0.00 (tienes " + fmtAbsUsd(cbBal.accountsHoldUsd) + " USD en hold).",
+                "info"
+              );
+            } else {
+              notifyToast("Saldo real Coinbase leído: $0.00 USD disponibles en tu portafolio Principal.", "info");
+            }
+          }
+        }
+        return data;
       } catch (err) {
         notifyToast(err.message || "Error al consultar Portafolio", "error");
+        return null;
+      } finally {
+        if (wantFreshBalance) {
+          refreshBalanceInFlight = false;
+          if (btn) {
+            btn.disabled = false;
+            btn.textContent = prevBtnText && prevBtnText.trim() ? prevBtnText.trim() : "↻ Leer saldo";
+          }
+        }
       }
     },
 

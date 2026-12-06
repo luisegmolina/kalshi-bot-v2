@@ -20,7 +20,7 @@
         <button type="button" id="btnPfEmergencyClose" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.openKillSwitchModal()" class="px-3.5 py-2 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/45 text-rose-200 text-xs font-extrabold cursor-pointer transition-colors">
           🚨 Cerrar Posiciones Coinbase
         </button>
-        <button type="button" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.refreshAll({ refreshBalance: true })" class="px-2.5 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-slate-200 text-xs font-mono cursor-pointer">
+        <button type="button" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.refreshAll({ refreshBalance: true, notifyBalance: true, triggerBtn: this })" class="px-2.5 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-slate-200 text-xs font-mono cursor-pointer transition-colors">
           ↻ Actualizar
         </button>
       </div>
@@ -95,7 +95,7 @@
           <button type="button" id="btnPfUseFullBalance" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.applyRealBalanceToInput()" class="hidden px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 text-[11px] font-mono font-bold cursor-pointer">
             Usar saldo real
           </button>
-          <button type="button" id="btnPfRefreshCoinbaseBalance" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.refreshAll({ refreshBalance: true })" class="px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-slate-200 text-[11px] font-mono cursor-pointer">
+          <button type="button" id="btnPfRefreshCoinbaseBalance" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.refreshCoinbaseBalance(this)" class="px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] active:scale-[0.98] disabled:opacity-60 disabled:cursor-wait border border-white/10 text-slate-200 text-[11px] font-mono cursor-pointer transition-all">
             ↻ Leer saldo
           </button>
         </div>

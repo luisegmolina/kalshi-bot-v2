@@ -109,11 +109,16 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
     availableUsd: number | null;
     accountsAvailableUsd: number | null;
     accountsHoldUsd: number | null;
+    portfolioUsdAvailable: number | null;
     cfmAvailableMarginUsd: number | null;
     cfmTotalUsdBalance: number | null;
+    cbiUsdBalance: number | null;
+    futuresBuyingPowerUsd: number | null;
+    usdcAvailableUsd: number;
     portfolioUuid: string | null;
     portfolioType: string | null;
-    source: "accounts_available" | "cfm_margin" | "none" | "unavailable";
+    canView: boolean | null;
+    source: "accounts_available" | "portfolio_spot" | "cfm_margin" | "none" | "unavailable";
     fetchedAtIso: string | null;
     error: string | null;
   }
@@ -132,10 +137,15 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
         availableUsd: null,
         accountsAvailableUsd: null,
         accountsHoldUsd: null,
+        portfolioUsdAvailable: null,
         cfmAvailableMarginUsd: null,
         cfmTotalUsdBalance: null,
+        cbiUsdBalance: null,
+        futuresBuyingPowerUsd: null,
+        usdcAvailableUsd: 0,
         portfolioUuid: null,
         portfolioType: null,
+        canView: null,
         source: "none",
         fetchedAtIso: null,
         error: null,
@@ -150,10 +160,15 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
         availableUsd: s.effectiveAvailableUsd,
         accountsAvailableUsd: s.accountsAvailableUsd,
         accountsHoldUsd: s.accountsHoldUsd,
+        portfolioUsdAvailable: s.portfolioSpotUsdAvailable ?? null,
         cfmAvailableMarginUsd: s.cfmAvailableMarginUsd,
         cfmTotalUsdBalance: s.cfmTotalUsdBalance,
+        cbiUsdBalance: s.cbiUsdBalance ?? null,
+        futuresBuyingPowerUsd: s.futuresBuyingPowerUsd ?? null,
+        usdcAvailableUsd: s.usdcAvailableUsd ?? 0,
         portfolioUuid: s.portfolioUuid,
         portfolioType: s.portfolioType,
+        canView: s.canView ?? null,
         source: s.source,
         fetchedAtIso: s.fetchedAtIso,
         error: null,
@@ -173,10 +188,15 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
         availableUsd: null,
         accountsAvailableUsd: null,
         accountsHoldUsd: null,
+        portfolioUsdAvailable: null,
         cfmAvailableMarginUsd: null,
         cfmTotalUsdBalance: null,
+        cbiUsdBalance: null,
+        futuresBuyingPowerUsd: null,
+        usdcAvailableUsd: 0,
         portfolioUuid: null,
         portfolioType: null,
+        canView: null,
         source: "unavailable",
         fetchedAtIso: null,
         error: null,
@@ -192,10 +212,15 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
         availableUsd: s.effectiveAvailableUsd,
         accountsAvailableUsd: s.accountsAvailableUsd,
         accountsHoldUsd: s.accountsHoldUsd,
+        portfolioUsdAvailable: s.portfolioSpotUsdAvailable ?? null,
         cfmAvailableMarginUsd: s.cfmAvailableMarginUsd,
         cfmTotalUsdBalance: s.cfmTotalUsdBalance,
+        cbiUsdBalance: s.cbiUsdBalance ?? null,
+        futuresBuyingPowerUsd: s.futuresBuyingPowerUsd ?? null,
+        usdcAvailableUsd: s.usdcAvailableUsd ?? 0,
         portfolioUuid: s.portfolioUuid,
         portfolioType: s.portfolioType,
+        canView: s.canView ?? null,
         source: s.source,
         fetchedAtIso: s.fetchedAtIso,
         error: null,
@@ -208,10 +233,15 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
         availableUsd: prevSummary ? prevSummary.effectiveAvailableUsd : null,
         accountsAvailableUsd: prevSummary ? prevSummary.accountsAvailableUsd : null,
         accountsHoldUsd: prevSummary ? prevSummary.accountsHoldUsd : null,
+        portfolioUsdAvailable: prevSummary ? (prevSummary.portfolioSpotUsdAvailable ?? null) : null,
         cfmAvailableMarginUsd: prevSummary ? prevSummary.cfmAvailableMarginUsd : null,
         cfmTotalUsdBalance: prevSummary ? prevSummary.cfmTotalUsdBalance : null,
+        cbiUsdBalance: prevSummary ? (prevSummary.cbiUsdBalance ?? null) : null,
+        futuresBuyingPowerUsd: prevSummary ? (prevSummary.futuresBuyingPowerUsd ?? null) : null,
+        usdcAvailableUsd: prevSummary ? (prevSummary.usdcAvailableUsd ?? 0) : 0,
         portfolioUuid: prevSummary ? prevSummary.portfolioUuid : null,
         portfolioType: prevSummary ? prevSummary.portfolioType : null,
+        canView: prevSummary ? (prevSummary.canView ?? null) : null,
         source: prevSummary ? prevSummary.source : "unavailable",
         fetchedAtIso: prevSummary ? prevSummary.fetchedAtIso : null,
         error: msg,
