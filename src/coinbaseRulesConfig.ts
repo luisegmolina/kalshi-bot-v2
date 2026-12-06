@@ -21,6 +21,7 @@ import {
 
 export type CoinbaseRulePresetId =
   | "institutional_default"
+  | "pro_profitable"
   | "balanced_active"
   | "active_24x7"
   | "custom";
@@ -233,6 +234,52 @@ export const COINBASE_RULE_PRESETS: ReadonlyArray<CoinbaseRulePresetSummary> = [
     rules: cloneCoinbaseStrategyRules(DEFAULT_COINBASE_STRATEGY_RULES),
   },
   {
+    id: "pro_profitable",
+    name: "Rentable 24/7 Pro (Validado OOS)",
+    tagline: "Calibrado Walk-Forward 90d/120d/180d (+13.1% · PF 2.11 · Max DD 2.45% · 24/7 sin bloqueos).",
+    rules: {
+      presetId: "pro_profitable",
+      sessionFilter: {
+        enabled: false,
+        blockWeekendsUtc: false,
+        activeUtcStartHour: 0,
+        activeUtcEndHour: 24,
+      },
+      regime: {
+        ...DEFAULT_COINBASE_STRATEGY_RULES.regime,
+        confirmBars: 1,
+        trendMinAdx1h: 22,
+        trendMin4hSlopePct: 0.08,
+      },
+      s1: {
+        ...DEFAULT_COINBASE_STRATEGY_RULES.s1,
+        donchianPeriod: 18,
+        compressionLookbackBars: 12,
+        maxPriorBbWidthPercentile: 64,
+        minRelativeVolume: 1.45,
+        minBodyToRangeRatio: 0.42,
+        maxAdverseWickRatio: 0.36,
+        maxSpreadBps: 15,
+        riskPerTradePct: 0.0125,
+        maxRoundingRiskOvershoot: 1.5,
+        maxProfitCapR: 2.6,
+        netBreakEvenTriggerR: 1.25,
+        trailActivationR: 1.55,
+        cooldownBarsAfterSl: 6,
+      },
+      s2: {
+        ...DEFAULT_COINBASE_STRATEGY_RULES.s2,
+        allowShort: false,
+        maxLayers: 1,
+        layer1StdMult: 2.0,
+        maxSpreadBps: 15,
+        minEffectiveRr: 0.65,
+        adverseRegimePolicy: "flatten_all",
+      },
+      simulation: { ...DEFAULT_COINBASE_STRATEGY_RULES.simulation },
+    },
+  },
+  {
     id: "balanced_active",
     name: "Balanceado (+Operativo)",
     tagline: "Opera 24/7 con filtros relajados y S2 Long/Short · ~40–90 trades/180d.",
@@ -394,6 +441,7 @@ export function sanitizeCoinbaseStrategyRules(
   const presetCandidate = String(src.presetId || b.presetId);
   const presetId: CoinbaseRulePresetId =
     presetCandidate === "institutional_default" ||
+    presetCandidate === "pro_profitable" ||
     presetCandidate === "balanced_active" ||
     presetCandidate === "active_24x7" ||
     presetCandidate === "custom"
@@ -606,5 +654,254 @@ export function buildStrategyConfigsFromRules(rules: CoinbaseStrategyRulesConfig
     s2Config,
     validationThresholds,
     backtestOverrides,
+  };
+}
+
+export const COINBASE_EXPORT_SCHEMA = "coinbase-quant-config-v1" as const;
+
+export interface CoinbaseExportPortfolioAllocation {
+  s1Pct: number;
+  s2Pct: number;
+  s3Pct: number;
+  dailyLossLimitPct?: number;
+  weeklyLossLimitPct?: number;
+  maxDirectionalExposurePct?: number;
+  maxCryptoLeverage?: number;
+  maxMarginUtilizationPct?: number;
+}
+
+export interface CoinbaseExportSystemToggles {
+  s1_enabled: boolean;
+  s2_enabled: boolean;
+  s2_allow_short: boolean;
+  spot_post_only_enabled?: boolean;
+  max_order_notional_usd?: number;
+}
+
+export interface CoinbaseExportBundle {
+  schema: typeof COINBASE_EXPORT_SCHEMA;
+  exportedAtIso: string;
+  name?: string;
+  note?: string;
+  strategy_rules: CoinbaseStrategyRulesConfig;
+  portfolio_allocation?: CoinbaseExportPortfolioAllocation;
+  system_toggles?: CoinbaseExportSystemToggles;
+}
+
+export interface CoinbaseImportValidationResult {
+  ok: boolean;
+  error?: string;
+  bundle?: {
+    name?: string;
+    note?: string;
+    strategy_rules: CoinbaseStrategyRulesConfig;
+    portfolio_allocation?: CoinbaseExportPortfolioAllocation;
+    system_toggles?: CoinbaseExportSystemToggles;
+  };
+}
+
+const SECRET_OR_FORBIDDEN_CONFIG_KEYS = new Set([
+  "cdp_key_name",
+  "cdp_private_key_pem",
+  "cdp_permissions_verified",
+  "cdp_can_transfer_blocked",
+  "keyName",
+  "privateKeyPem",
+  "apiKey",
+  "apiSecret",
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+
+function stripDangerousAndSecretKeys(val: unknown, depth = 0): unknown {
+  if (!val || typeof val !== "object" || depth > 8) return val;
+  if (Array.isArray(val)) return val.map((item) => stripDangerousAndSecretKeys(item, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(val as Record<string, unknown>)) {
+    if (SECRET_OR_FORBIDDEN_CONFIG_KEYS.has(k)) continue;
+    out[k] = stripDangerousAndSecretKeys((val as Record<string, unknown>)[k], depth + 1);
+  }
+  return out;
+}
+
+export function buildCoinbaseConfigExportPayload(params: {
+  rules: CoinbaseStrategyRulesConfig;
+  coinbaseConfig?: {
+    s1_enabled?: boolean;
+    s2_enabled?: boolean;
+    s2_allow_short?: boolean;
+    spot_post_only_enabled?: boolean;
+    max_order_notional_usd?: number;
+  };
+  budget?: {
+    s1Pct?: number;
+    s2Pct?: number;
+    s3Pct?: number;
+    dailyLossLimitPct?: number;
+    weeklyLossLimitPct?: number;
+    maxDirectionalExposurePct?: number;
+    maxCryptoLeverage?: number;
+    maxMarginUtilizationPct?: number;
+  };
+  name?: string;
+  note?: string;
+}): CoinbaseExportBundle {
+  const cleanRules = sanitizeCoinbaseStrategyRules(params.rules);
+  const bundle: CoinbaseExportBundle = {
+    schema: COINBASE_EXPORT_SCHEMA,
+    exportedAtIso: new Date().toISOString(),
+    ...(params.name ? { name: String(params.name).slice(0, 120) } : {}),
+    ...(params.note ? { note: String(params.note).slice(0, 400) } : {}),
+    strategy_rules: cleanRules,
+  };
+
+  if (params.budget) {
+    const s1 = clampInt(params.budget.s1Pct, 45, 0, 100);
+    const s2 = clampInt(params.budget.s2Pct, 30, 0, 100);
+    const s3 = clampInt(params.budget.s3Pct, 25, 0, 100);
+    if (s1 + s2 + s3 === 100) {
+      bundle.portfolio_allocation = {
+        s1Pct: s1,
+        s2Pct: s2,
+        s3Pct: s3,
+        dailyLossLimitPct: clampNum(params.budget.dailyLossLimitPct, 3, 0.5, 20, 2),
+        weeklyLossLimitPct: clampNum(params.budget.weeklyLossLimitPct, 7, 1, 35, 2),
+        maxDirectionalExposurePct: clampNum(params.budget.maxDirectionalExposurePct, 65, 15, 100, 1),
+        maxCryptoLeverage: clampNum(params.budget.maxCryptoLeverage, 2.0, 1, 5, 2),
+        maxMarginUtilizationPct: clampNum(params.budget.maxMarginUtilizationPct, 80, 20, 95, 1),
+      };
+    }
+  }
+
+  if (params.coinbaseConfig) {
+    bundle.system_toggles = {
+      s1_enabled: params.coinbaseConfig.s1_enabled !== false,
+      s2_enabled: params.coinbaseConfig.s2_enabled !== false,
+      s2_allow_short: Boolean(params.coinbaseConfig.s2_allow_short),
+      spot_post_only_enabled: Boolean(params.coinbaseConfig.spot_post_only_enabled),
+      max_order_notional_usd: clampNum(params.coinbaseConfig.max_order_notional_usd, 3500, 50, 100_000, 0),
+    };
+  }
+
+  return bundle;
+}
+
+export function parseCoinbaseConfigImportPayload(
+  rawInput: unknown,
+  fallbackRules: CoinbaseStrategyRulesConfig = DEFAULT_COINBASE_STRATEGY_RULES
+): CoinbaseImportValidationResult {
+  let parsedObj: any = rawInput;
+  if (typeof rawInput === "string") {
+    if (rawInput.length > 120_000) {
+      return { ok: false, error: "El archivo JSON excede el límite permitido (120 KB)." };
+    }
+    try {
+      parsedObj = JSON.parse(rawInput);
+    } catch {
+      return { ok: false, error: "JSON malformado o inválido." };
+    }
+  }
+
+  if (!parsedObj || typeof parsedObj !== "object" || Array.isArray(parsedObj)) {
+    return { ok: false, error: "El payload importado debe ser un objeto JSON válido." };
+  }
+
+  const serializedLen = JSON.stringify(parsedObj).length;
+  if (serializedLen > 120_000) {
+    return { ok: false, error: "El objeto JSON excede el tamaño máximo de 120 KB." };
+  }
+
+  const cleanObj = stripDangerousAndSecretKeys(parsedObj) as Record<string, any>;
+
+  if (cleanObj.schema !== undefined && cleanObj.schema !== COINBASE_EXPORT_SCHEMA) {
+    return {
+      ok: false,
+      error: `Esquema no compatible (${String(cleanObj.schema)}). Se esperaba "${COINBASE_EXPORT_SCHEMA}".`,
+    };
+  }
+
+  let rulesCandidate: unknown = null;
+  if (cleanObj.strategy_rules && typeof cleanObj.strategy_rules === "object") {
+    rulesCandidate = cleanObj.strategy_rules;
+  } else if (cleanObj.rules && typeof cleanObj.rules === "object") {
+    rulesCandidate = cleanObj.rules;
+  } else if (cleanObj.s1 && cleanObj.s2 && typeof cleanObj.s1 === "object" && typeof cleanObj.s2 === "object") {
+    rulesCandidate = cleanObj;
+  }
+
+  if (!rulesCandidate || typeof rulesCandidate !== "object") {
+    return {
+      ok: false,
+      error: "No se encontró el bloque 'strategy_rules' (ni 's1'/'s2') en el archivo importado.",
+    };
+  }
+
+  const presetCandidate = String((rulesCandidate as Record<string, any>).presetId || "");
+  const baseForImport =
+    (presetCandidate && getPresetRulesById(presetCandidate)) || fallbackRules;
+  const sanitizedRules = sanitizeCoinbaseStrategyRules(rulesCandidate, baseForImport);
+
+  let portfolioAllocation: CoinbaseExportPortfolioAllocation | undefined;
+  if (cleanObj.portfolio_allocation && typeof cleanObj.portfolio_allocation === "object") {
+    const pa = cleanObj.portfolio_allocation as Record<string, any>;
+    const s1Pct = clampInt(pa.s1Pct, -1, 0, 100);
+    const s2Pct = clampInt(pa.s2Pct, -1, 0, 100);
+    const s3Pct = clampInt(pa.s3Pct, -1, 0, 100);
+    if (s1Pct < 0 || s2Pct < 0 || s3Pct < 0 || s1Pct + s2Pct + s3Pct !== 100) {
+      return {
+        ok: false,
+        error: "La asignación 'portfolio_allocation' (s1Pct + s2Pct + s3Pct) debe sumar exactamente 100%.",
+      };
+    }
+    portfolioAllocation = {
+      s1Pct,
+      s2Pct,
+      s3Pct,
+      ...(pa.dailyLossLimitPct !== undefined
+        ? { dailyLossLimitPct: clampNum(pa.dailyLossLimitPct, 3, 0.5, 20, 2) }
+        : {}),
+      ...(pa.weeklyLossLimitPct !== undefined
+        ? { weeklyLossLimitPct: clampNum(pa.weeklyLossLimitPct, 7, 1, 35, 2) }
+        : {}),
+      ...(pa.maxDirectionalExposurePct !== undefined
+        ? { maxDirectionalExposurePct: clampNum(pa.maxDirectionalExposurePct, 65, 15, 100, 1) }
+        : {}),
+      ...(pa.maxCryptoLeverage !== undefined
+        ? { maxCryptoLeverage: clampNum(pa.maxCryptoLeverage, 2.0, 1, 5, 2) }
+        : {}),
+      ...(pa.maxMarginUtilizationPct !== undefined
+        ? { maxMarginUtilizationPct: clampNum(pa.maxMarginUtilizationPct, 80, 20, 95, 1) }
+        : {}),
+    };
+  }
+
+  let systemToggles: CoinbaseExportSystemToggles | undefined;
+  if (cleanObj.system_toggles && typeof cleanObj.system_toggles === "object") {
+    const st = cleanObj.system_toggles as Record<string, any>;
+    systemToggles = {
+      s1_enabled: typeof st.s1_enabled === "boolean" ? st.s1_enabled : true,
+      s2_enabled: typeof st.s2_enabled === "boolean" ? st.s2_enabled : true,
+      s2_allow_short:
+        typeof st.s2_allow_short === "boolean" ? st.s2_allow_short : sanitizedRules.s2.allowShort,
+      ...(typeof st.spot_post_only_enabled === "boolean"
+        ? { spot_post_only_enabled: st.spot_post_only_enabled }
+        : {}),
+      ...(st.max_order_notional_usd !== undefined
+        ? { max_order_notional_usd: clampNum(st.max_order_notional_usd, 3500, 50, 100_000, 0) }
+        : {}),
+    };
+    sanitizedRules.s2.allowShort = systemToggles.s2_allow_short;
+  }
+
+  return {
+    ok: true,
+    bundle: {
+      ...(typeof cleanObj.name === "string" ? { name: cleanObj.name.slice(0, 120) } : {}),
+      ...(typeof cleanObj.note === "string" ? { note: cleanObj.note.slice(0, 400) } : {}),
+      strategy_rules: sanitizedRules,
+      ...(portfolioAllocation ? { portfolio_allocation: portfolioAllocation } : {}),
+      ...(systemToggles ? { system_toggles: systemToggles } : {}),
+    },
   };
 }

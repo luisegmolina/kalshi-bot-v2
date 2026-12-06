@@ -118,6 +118,7 @@
   function formatPresetLabel(presetId) {
     const found = latestRulePresets.find((p) => p.id === presetId);
     if (found) return found.name;
+    if (presetId === "pro_profitable") return "Rentable 24/7 Pro (Validado OOS)";
     if (presetId === "balanced_active") return "Balanceado (+Operativo)";
     if (presetId === "active_24x7") return "Activo 24/7 (Alta Frecuencia)";
     if (presetId === "institutional_default") return "Institucional (Default)";
@@ -650,8 +651,9 @@
         "cbSpread" + asset,
         rInfo.lastPrice > 0 ? "Spread: " + rInfo.spreadBps.toFixed(1) + " bps" + (rInfo.stale ? " · STALE" : "") : "Spread: -- bps"
       );
-      if (rInfo.reason && rInfo.reason !== "sin_evaluar") {
-        setTxt("cbReason" + asset, rInfo.reason);
+      const blockerText = rInfo.primaryBlocker || (rInfo.reason && rInfo.reason !== "sin_evaluar" ? rInfo.reason : "");
+      if (blockerText) {
+        setTxt("cbReason" + asset, blockerText);
       }
     }
 
@@ -1312,10 +1314,188 @@
         if (res.strategy_rules) {
           hydrateRulesForm(res.strategy_rules, { force: true });
         }
+        if (window.CoinbaseProChartsUI && typeof window.CoinbaseProChartsUI.invalidate === "function") {
+          window.CoinbaseProChartsUI.invalidate();
+        }
         notifyToast("Reglas guardadas y aplicadas al motor y al backtester.", "success");
         await this.refreshAll();
       } catch (err) {
         notifyToast(err.message || "Error al guardar reglas", "error");
+      }
+    },
+
+    async exportStrategyConfig() {
+      try {
+        const res = await apiJson("/api/coinbase/config/export");
+        const bundle = res.bundle;
+        if (!bundle) throw new Error("No se pudo generar la exportación.");
+        const filename = res.filename || "coinbase-quant-config.json";
+        const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        notifyToast("Configuración exportada en " + filename + " (sin llaves CDP).", "success");
+      } catch (err) {
+        notifyToast(err.message || "Error al exportar configuración", "error");
+      }
+    },
+
+    async downloadProfitableConfig() {
+      try {
+        const res = await apiJson("/api/coinbase/config/export?preset=pro_profitable");
+        const bundle = res.bundle;
+        const filename = "coinbase-pro-profitable-config.json";
+        const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        notifyToast("Archivo coinbase-pro-profitable-config.json descargado.", "success");
+      } catch (err) {
+        notifyToast(err.message || "Error al descargar archivo rentable", "error");
+      }
+    },
+
+    async applyProfitableConfigOneClick() {
+      try {
+        const cfgRes = await fetch("/coinbase-pro-profitable-config.json", { cache: "no-store" });
+        if (!cfgRes.ok) throw new Error("No se encontró el archivo recomendado.");
+        const bundle = await cfgRes.json();
+        const res = await apiJson("/api/coinbase/config/import", {
+          method: "POST",
+          body: JSON.stringify({ bundle, applyAllocation: true }),
+        });
+        rulesFormDirty = false;
+        if (res.strategy_rules) {
+          hydrateRulesForm(res.strategy_rules, { force: true });
+        }
+        if (window.CoinbaseProChartsUI && typeof window.CoinbaseProChartsUI.invalidate === "function") {
+          window.CoinbaseProChartsUI.invalidate();
+        }
+        notifyToast("Bot desbloqueado 24/7 con Config Rentable Pro (spread ≤ 15 bps, S1+S2 listos).", "success");
+        await this.refreshAll();
+      } catch (err) {
+        notifyToast(err.message || "Error aplicando Config Rentable Pro", "error");
+      }
+    },
+
+    openImportConfigModal() {
+      const modal = document.getElementById("cbImportConfigModal");
+      if (!modal) return;
+      modal.classList.remove("hidden");
+      this.updateImportPreview();
+    },
+
+    closeImportConfigModal() {
+      document.getElementById("cbImportConfigModal")?.classList.add("hidden");
+    },
+
+    async loadRecommendedIntoImportModal() {
+      try {
+        const res = await fetch("/coinbase-pro-profitable-config.json", { cache: "no-store" });
+        if (!res.ok) throw new Error("No se pudo cargar /coinbase-pro-profitable-config.json");
+        const txt = await res.text();
+        const ta = document.getElementById("cbImportJsonTextarea");
+        if (ta) ta.value = txt;
+        this.updateImportPreview();
+        notifyToast("Configuración Rentable 24/7 Pro cargada en previsualización.", "info");
+      } catch (err) {
+        notifyToast(err.message || "Error al cargar configuración recomendada", "error");
+      }
+    },
+
+    handleImportFileChange(input) {
+      const file = input && input.files && input.files[0];
+      if (!file) return;
+      if (file.size > 120 * 1024) {
+        notifyToast("Archivo demasiado grande (máximo 120 KB).", "error");
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const ta = document.getElementById("cbImportJsonTextarea");
+        if (ta) ta.value = String(reader.result || "");
+        this.updateImportPreview();
+      };
+      reader.readAsText(file);
+    },
+
+    updateImportPreview() {
+      const ta = document.getElementById("cbImportJsonTextarea");
+      const box = document.getElementById("cbImportPreviewBox");
+      if (!box) return;
+      const raw = ta ? ta.value.trim() : "";
+      if (!raw) {
+        box.innerHTML = '<div class="text-slate-400">Selecciona un archivo o carga la configuración recomendada para previsualizar sus parámetros.</div>';
+        return;
+      }
+      try {
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object" || parsed.schema !== "coinbase-quant-config-v1" || !parsed.strategy_rules) {
+          box.innerHTML = '<div class="text-rose-300 font-bold">Schema inválido: debe ser "coinbase-quant-config-v1" con strategy_rules.</div>';
+          return;
+        }
+        const sr = parsed.strategy_rules;
+        const sessTxt = sr.sessionFilter?.enabled
+          ? `UTC ${sr.sessionFilter.activeUtcStartHour}-${sr.sessionFilter.activeUtcEndHour}${sr.sessionFilter.blockWeekendsUtc ? " (Lun-Vie)" : ""}`
+          : "24/7 Sin bloqueo horario";
+        const alloc = parsed.portfolio_allocation;
+        const allocTxt = alloc ? `S1 ${alloc.s1Pct}% · S2 ${alloc.s2Pct}% · S3 ${alloc.s3Pct}%` : "Conserva asignación actual";
+        box.innerHTML = [
+          `<div class="text-emerald-300 font-bold">${parsed.name || "Configuración válida"} · Perfil: ${sr.presetId || "custom"}</div>`,
+          parsed.note ? `<div class="text-slate-300">${parsed.note}</div>` : "",
+          `<div>• Horario: <strong>${sessTxt}</strong> · Confirmación: ${sr.regime?.confirmBars ?? "--"} velas · ADX ≥ ${sr.regime?.trendMinAdx1h ?? "--"}</div>`,
+          `<div>• S1: Donchian ${sr.s1?.donchianPeriod ?? "--"} · Spread ≤ ${sr.s1?.maxSpreadBps ?? "--"} bps · Riesgo ${((sr.s1?.riskPerTradePct || 0) * 100).toFixed(2)}% · Cap ${sr.s1?.maxProfitCapR ?? "--"}R</div>`,
+          `<div>• S2: ${sr.s2?.maxLayers ?? 1} capa · RSI Long ≤ ${sr.s2?.rsiLongTriggerMax ?? "--"} · Spread ≤ ${sr.s2?.maxSpreadBps ?? "--"} bps · Asignación: ${allocTxt}</div>`,
+        ]
+          .filter(Boolean)
+          .join("");
+      } catch (e) {
+        box.innerHTML = '<div class="text-rose-300 font-bold">JSON mal formado: ' + (e && e.message ? e.message : "error de sintaxis") + "</div>";
+      }
+    },
+
+    async confirmImportConfig() {
+      const ta = document.getElementById("cbImportJsonTextarea");
+      const raw = ta ? ta.value.trim() : "";
+      if (!raw) {
+        notifyToast("Pega o selecciona un archivo JSON primero.", "error");
+        return;
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        notifyToast("El JSON ingresado tiene errores de sintaxis.", "error");
+        return;
+      }
+      const applyAllocation = document.getElementById("cbImportApplyAllocChk")?.checked !== false;
+      try {
+        const res = await apiJson("/api/coinbase/config/import", {
+          method: "POST",
+          body: JSON.stringify({ bundle: parsed, applyAllocation }),
+        });
+        rulesFormDirty = false;
+        if (res.strategy_rules) {
+          hydrateRulesForm(res.strategy_rules, { force: true });
+        }
+        if (window.CoinbaseProChartsUI && typeof window.CoinbaseProChartsUI.invalidate === "function") {
+          window.CoinbaseProChartsUI.invalidate();
+        }
+        this.closeImportConfigModal();
+        notifyToast("Configuración JSON importada y aplicada al motor.", "success");
+        await this.refreshAll();
+      } catch (err) {
+        notifyToast(err.message || "Error al importar JSON", "error");
       }
     },
 

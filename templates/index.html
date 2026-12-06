@@ -154,22 +154,32 @@
 
   <div id="toastBar" class="hidden msg-toast msg-tone-info"></div>
 
+  <div id="sidebarBackdrop" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-xs lg:hidden" onclick="closeSidebar()"></div>
+
   <div class="min-h-screen flex flex-col lg:flex-row">
-    <aside class="hidden lg:flex lg:flex-col lg:w-[244px] shrink-0 bg-[#0C1220] border-r border-white/[0.08] lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 select-none">
-      <div class="h-14 px-4 flex items-center justify-between border-b border-white/[0.08]">
-        <div class="flex items-center gap-2.5 min-w-0">
+    <aside id="appSidebar" data-side="left" data-open="false" aria-label="Menú lateral" class="app-sidebar flex flex-col w-[268px] lg:w-[244px] shrink-0 bg-[#0C1220] fixed inset-y-0 left-0 z-60 lg:z-40 select-none shadow-2xl shadow-black/70">
+      <div class="h-13 px-3.5 shrink-0 flex items-center justify-between gap-2 border-b border-white/[0.08]">
+        <div class="flex items-center gap-2 min-w-0">
           <img src="/favicon.svg" alt="Kalshi Quant Pro" class="h-7 w-7 shrink-0 rounded-md" />
           <div class="min-w-0">
             <div class="text-sm font-bold tracking-tight text-white truncate">Kalshi Quant Pro</div>
             <div id="sidebarVersionMode" class="text-[10px] font-mono text-slate-400 uppercase tracking-wider">v{{ app_version }} · {{ cfg.mode | upper }}</div>
           </div>
         </div>
+        <div class="flex items-center gap-1 shrink-0">
+          <button type="button" id="btnFlipSidebarSide" onclick="toggleSidebarSide()" title="Alternar barra lateral izquierda / derecha" class="px-2 py-1.5 min-h-[34px] rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[10px] font-mono font-bold text-sky-300 cursor-pointer transition-colors">
+            ⇆ Der
+          </button>
+          <button type="button" id="btnCloseSidebarMobile" onclick="closeSidebar()" aria-label="Cerrar menú" class="lg:hidden h-9 w-9 flex items-center justify-center rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-slate-200 text-xs font-bold cursor-pointer">
+            ✕
+          </button>
+        </div>
       </div>
 
-      <nav class="p-3 space-y-1 flex-1 overflow-y-auto" aria-label="Navegación principal">
-        <div class="px-2.5 pt-1 pb-1.5 text-[10px] font-mono uppercase tracking-wider text-slate-500">Operación</div>
+      <nav class="p-2.5 space-y-0.5 flex-1 min-h-0 overflow-y-auto" aria-label="Navegación principal">
+        <div class="px-2.5 pt-0.5 pb-1 text-[10px] font-mono uppercase tracking-wider text-slate-500">Operación</div>
 
-        <button type="button" id="nav-command" onclick="switchView('command')" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer bg-white/[0.08] text-white border border-white/10">
+        <button type="button" id="nav-command" onclick="switchView('command')" class="nav-btn w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer bg-white/[0.08] text-white border border-white/10">
           <span class="flex items-center gap-2.5">
             <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M3 17l6-6 4 4 8-8M14 7h7v7"/></svg>
             <span>Centro de Mando</span>
@@ -214,45 +224,59 @@
           </span>
         </button>
 
-        <div class="pt-3 mt-3 border-t border-white/[0.08] space-y-1">
+        <div class="pt-2.5 mt-2 border-t border-white/[0.08] space-y-0.5">
           <div class="px-2.5 pb-1 text-[10px] font-mono uppercase tracking-wider text-emerald-400/90">Multi-Bot Cripto</div>
 
-          <button type="button" id="nav-portfolio" onclick="switchView('portfolio')" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
+          <button type="button" id="nav-portfolio" onclick="switchView('portfolio')" class="nav-btn w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
             <span class="flex items-center gap-2.5">
               <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625zM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V4.125z"/></svg>
               <span>Portafolio Multi-Bot ($7K)</span>
             </span>
           </button>
 
-          <button type="button" id="nav-coinbase" onclick="switchView('coinbase')" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
+          <button type="button" id="nav-coinbase" onclick="switchView('coinbase')" class="nav-btn w-full flex items-center justify-between px-3 py-2 lg:py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
             <span class="flex items-center gap-2.5">
               <svg class="w-4 h-4 text-sky-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v12m-3-2.818l.879.659c1.171.879 3.07.879 4.242 0 1.172-.879 1.172-2.303 0-3.182C13.536 12.219 12.768 12 12 12c-.725 0-1.45-.22-2.003-.659-1.106-.879-1.106-2.303 0-3.182s2.9-.879 4.006 0l.415.33M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
               <span>Coinbase Futuros (S1 &amp; S2)</span>
             </span>
           </button>
+
+          <button type="button" id="nav-coinbase-charts" onclick="switchView('coinbase-charts')" class="nav-btn w-full flex items-center justify-between px-3 py-2 lg:py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
+            <span class="flex items-center gap-2.5">
+              <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M3 17l5-5 4 4 9-9M15 7h6v6"/></svg>
+              <span>Gráficas &amp; Radar Vivo</span>
+            </span>
+          </button>
+
+          <button type="button" id="nav-coinbase-analytics" onclick="switchView('coinbase-analytics')" class="nav-btn w-full flex items-center justify-between px-3 py-2 lg:py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
+            <span class="flex items-center gap-2.5">
+              <svg class="w-4 h-4 text-indigo-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3v18h18M7 14l4-4 4 3 5-6"/></svg>
+              <span>Analítica Pro Coinbase</span>
+            </span>
+          </button>
         </div>
 
-        <div class="pt-4 mt-4 border-t border-white/[0.08] px-1 space-y-2">
+        <div class="pt-2.5 mt-2 border-t border-white/[0.08] px-1 space-y-1.5">
           <div class="px-1 flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-500">
             <span>Mercado 15 Min</span>
             <span id="sidebarSeriesCountLabel" class="text-sky-400">{% if cfg.multi_series_scan %}{{ (cfg.enabled_series | length) if cfg.enabled_series else 8 }}/{{ kalshi_15m_catalog | length }} activas{% else %}{{ kalshi_15m_catalog | length }} series{% endif %}</span>
           </div>
-          <div class="grid grid-cols-3 gap-1.5" id="seriesSwitcher">
-            <button type="button" data-series="KXBTC15M" onclick="switchSeries('KXBTC15M')" class="series-btn py-1.5 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXBTC15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-white{% endif %}">BTC</button>
-            <button type="button" data-series="KXETH15M" onclick="switchSeries('KXETH15M')" class="series-btn py-1.5 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXETH15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-white{% endif %}">ETH</button>
-            <button type="button" data-series="KXSOL15M" onclick="switchSeries('KXSOL15M')" class="series-btn py-1.5 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXSOL15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-white{% endif %}">SOL</button>
-            <button type="button" data-series="KXXRP15M" onclick="switchSeries('KXXRP15M')" class="series-btn py-1.5 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXXRP15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-white{% endif %}">XRP</button>
-            <button type="button" data-series="KXGOLD15M" onclick="switchSeries('KXGOLD15M')" class="series-btn py-1.5 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXGOLD15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-white{% endif %}">GOLD</button>
-            <button type="button" data-series="KXINX15M" onclick="switchSeries('KXINX15M')" class="series-btn py-1.5 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXINX15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-white{% endif %}">S&amp;P</button>
+          <div class="grid grid-cols-3 gap-1" id="seriesSwitcher">
+            <button type="button" data-series="KXBTC15M" onclick="switchSeries('KXBTC15M')" class="series-btn py-1 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXBTC15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-white{% endif %}">BTC</button>
+            <button type="button" data-series="KXETH15M" onclick="switchSeries('KXETH15M')" class="series-btn py-1 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXETH15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-white{% endif %}">ETH</button>
+            <button type="button" data-series="KXSOL15M" onclick="switchSeries('KXSOL15M')" class="series-btn py-1 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXSOL15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-white{% endif %}">SOL</button>
+            <button type="button" data-series="KXXRP15M" onclick="switchSeries('KXXRP15M')" class="series-btn py-1 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXXRP15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-white{% endif %}">XRP</button>
+            <button type="button" data-series="KXGOLD15M" onclick="switchSeries('KXGOLD15M')" class="series-btn py-1 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXGOLD15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-white{% endif %}">GOLD</button>
+            <button type="button" data-series="KXINX15M" onclick="switchSeries('KXINX15M')" class="series-btn py-1 rounded-md font-mono text-[11px] font-semibold border transition-colors cursor-pointer {% if cfg.series_ticker == 'KXINX15M' %}bg-sky-500/15 text-sky-300 border-sky-500/35{% else %}bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-white{% endif %}">S&amp;P</button>
           </div>
-          <select id="sidebarSeriesSelect" onchange="switchSeries(this.value)" class="field font-mono text-[11px] py-1.5" aria-label="Todos los mercados de 15 minutos">
+          <select id="sidebarSeriesSelect" onchange="switchSeries(this.value)" class="field font-mono text-[11px] py-1" aria-label="Todos los mercados de 15 minutos">
             {% for item in kalshi_15m_catalog %}
             <option value="{{ item.ticker }}" {% if cfg.series_ticker == item.ticker %}selected{% endif %}>{{ item.shortLabel }} · {{ item.categoryLabelEs }}</option>
             {% endfor %}
           </select>
         </div>
 
-        <div class="pt-4 mt-4 border-t border-white/[0.08] px-1 space-y-2">
+        <div class="pt-2.5 mt-2 border-t border-white/[0.08] px-1 space-y-1.5">
           <div class="px-1 flex items-center justify-between">
             <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500">Bot Autónomo</span>
             <span id="sidebarStateText" class="text-[10px] font-mono font-semibold {% if running %}text-emerald-400{% else %}text-slate-400{% endif %}">{% if running %}ACTIVO{% else %}DETENIDO{% endif %}</span>
@@ -282,7 +306,7 @@
         </div>
       </nav>
 
-      <div class="p-3 border-t border-white/[0.08] text-xs space-y-2">
+      <div class="p-2.5 shrink-0 border-t border-white/[0.08] text-xs space-y-1.5">
         <div class="grid grid-cols-2 gap-1.5">
           <button type="button" id="btnInstallPwa" onclick="promptInstallPwa()" class="py-1 px-2 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-[10px] font-mono font-semibold text-sky-200 transition-colors cursor-pointer truncate" data-es="Instalar App" data-en="Install App" title="Instalar Kalshi Quant Pro como App nativa (PC / iOS / Android)">
             Instalar App
@@ -304,13 +328,22 @@
       </div>
     </aside>
 
-    <div class="flex-1 min-w-0 flex flex-col lg:pl-[244px]">
-      <header id="stickyTelemetryHud" class="fixed top-0 left-0 right-0 lg:left-[244px] z-40 bg-[#080C15]/98 backdrop-blur-md border-b border-white/[0.09] shadow-lg shadow-black/40">
-        <div class="min-h-[50px] px-2 sm:px-4 lg:px-6 py-1.5 flex items-center justify-between gap-2 overflow-x-auto">
+    <div id="mainContentWrapper" class="app-main-wrapper flex-1 min-w-0 flex flex-col">
+      <header id="stickyTelemetryHud" class="app-sticky-hud fixed top-0 z-40 bg-[#080C15]/98 backdrop-blur-md border-b border-white/[0.09] shadow-lg shadow-black/40">
+        <div class="hud-top-row min-h-[46px] px-2 sm:px-4 lg:px-6 py-1 flex items-center justify-between gap-1.5 sm:gap-2 overflow-x-auto">
           <div class="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-            <div class="hidden sm:flex lg:hidden items-center shrink-0">
-              <img src="/favicon.svg" alt="Kalshi Quant Pro" class="h-6 w-6 rounded-md" />
-            </div>
+            <button
+              type="button"
+              id="btnToggleSidebar"
+              onclick="toggleSidebar()"
+              aria-label="Abrir o cerrar menú lateral"
+              aria-expanded="false"
+              aria-controls="appSidebar"
+              class="inline-flex items-center justify-center gap-1.5 min-h-[40px] min-w-[40px] sm:min-h-[34px] sm:min-w-0 px-2 sm:px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-slate-100 font-mono text-[11px] font-bold cursor-pointer shrink-0 transition-colors"
+            >
+              <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5"/></svg>
+              <span class="hidden sm:inline">Menú</span>
+            </button>
 
             <div id="hdrCountdownBox" class="relative overflow-hidden rounded-lg bg-[#0D1526] border border-sky-500/35 px-2 sm:px-2.5 py-1 flex items-center gap-1.5 shrink-0" title="Cuenta regresiva en vivo del bloque actual de 15 minutos">
               <span class="text-[9px] font-mono uppercase tracking-wider text-slate-400 hidden sm:inline">15m</span>
@@ -326,7 +359,7 @@
               type="button"
               id="hdrActiveProfileBtn"
               onclick="switchView('strategies')"
-              class="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border font-mono text-[10px] sm:text-[11px] font-bold bg-sky-500/12 hover:bg-sky-500/20 border-sky-400/40 text-sky-200 transition-all cursor-pointer shrink-0 whitespace-nowrap"
+              class="hidden sm:inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border font-mono text-[10px] sm:text-[11px] font-bold bg-sky-500/12 hover:bg-sky-500/20 border-sky-400/40 text-sky-200 transition-all cursor-pointer shrink-0 whitespace-nowrap"
               title="Perfil de estrategia activo en tiempo real (clic para cambiar)"
             >
               <span id="hdrActiveProfileDot" class="h-1.5 w-1.5 rounded-full bg-sky-400 shrink-0"></span>
@@ -364,12 +397,12 @@
               <span id="btnPhoneAlertsText" class="hidden xl:inline">Alertas</span>
             </button>
 
-            <button type="button" id="btnLangToggle" onclick="toggleAppLang()" class="px-2 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.12] font-mono text-[10px] sm:text-[11px] font-bold text-sky-300 transition-colors cursor-pointer shrink-0" title="Cambiar idioma / Switch language">EN</button>
+            <button type="button" id="btnLangToggle" onclick="toggleAppLang()" class="hidden sm:inline-flex px-2 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.12] font-mono text-[10px] sm:text-[11px] font-bold text-sky-300 transition-colors cursor-pointer shrink-0" title="Cambiar idioma / Switch language">EN</button>
 
             <div class="text-right border-l border-white/[0.08] pl-2 sm:pl-3 shrink-0">
               <div class="flex items-center justify-end gap-1.5 leading-none">
                 <span class="text-[9px] sm:text-[10px] font-mono uppercase tracking-wider text-slate-500">Saldo</span>
-                <button type="button" id="btnQuickRebalanceShards" onclick="rebalanceShardsQuick(this)" class="px-1.5 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/40 font-mono text-[9px] font-bold text-amber-200 cursor-pointer transition-colors" title="Equilibrar Shards Kalshi en 1 clic (45% Cripto #2 / 55% Macro #0)">45/55</button>
+                <button type="button" id="btnQuickRebalanceShards" onclick="rebalanceShardsQuick(this)" class="hidden sm:inline-flex px-1.5 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/40 font-mono text-[9px] font-bold text-amber-200 cursor-pointer transition-colors" title="Equilibrar Shards Kalshi en 1 clic (45% Cripto #2 / 55% Macro #0)">45/55</button>
               </div>
               <div id="hdrBalance" class="font-mono text-xs sm:text-sm font-extrabold text-white tabular-nums leading-tight mt-0.5 whitespace-nowrap">
                 {% if balance != none %}${{ "%.2f" | format(balance) }}{% else %}--{% endif %}
@@ -385,7 +418,7 @@
             <span class="text-slate-400">Target <strong id="hdrStrike" class="text-emerald-300">--</strong></span>
             <span id="hdrStrikeDelta" class="hidden text-[10px] font-bold px-1.5 py-0.5 rounded border"></span>
             <span id="hdrTwap60sPill" class="hidden text-[10px] font-extrabold px-2 py-0.5 rounded border whitespace-nowrap"></span>
-            <button type="button" id="hdrOpenPosPill" onclick="jumpToOpenPositions()" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded border bg-white/[0.03] hover:bg-white/[0.07] border-white/[0.09] cursor-pointer transition-colors" title="Posiciones abiertas y PnL flotante en tiempo real">
+            <button type="button" id="hdrOpenPosPill" onclick="jumpToOpenPositions()" class="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded border bg-white/[0.03] hover:bg-white/[0.07] border-white/[0.09] cursor-pointer transition-colors" title="Posiciones abiertas y PnL flotante en tiempo real">
               <span class="text-slate-400">Pos:</span>
               <strong id="hdrStickyPosCount" class="text-white">{{ open_positions | length }}</strong>
               <span class="text-slate-600">·</span>
@@ -393,7 +426,7 @@
             </button>
           </div>
 
-          <div class="flex items-center gap-2 shrink-0 text-slate-400">
+          <div class="hidden sm:flex items-center gap-2 shrink-0 text-slate-400">
             <div id="hdrQuickModeGroup" class="inline-flex items-center rounded-md bg-[#0B1120] border border-white/10 p-0.5 text-[10px] font-bold">
               <button type="button" data-qmode="autonomous" onclick="setQuickOpMode('autonomous', this)" class="qmode-btn px-2 py-0.5 rounded cursor-pointer transition-colors text-slate-400 hover:text-white" title="Opción A: Bot Autónomo Blindado (Mid-Round ≥6.0m & ≥0.45× ATR + Endgame 1:30)">Auto A</button>
               <button type="button" data-qmode="copilot_endgame" onclick="setQuickOpMode('copilot_endgame', this)" class="qmode-btn px-2 py-0.5 rounded cursor-pointer transition-colors text-slate-400 hover:text-white" title="Opción B: Cero Mid-Round autónomos — solo Copiloto Manual + caza automática Endgame Élite 1:30">Copiloto+1:30</button>
@@ -467,7 +500,7 @@
         </div>
       </div>
 
-      <main class="flex-1 p-4 pb-24 lg:p-6 lg:pb-6 max-w-[1920px] w-full mx-auto">
+      <main class="flex-1 p-3 pb-10 sm:p-4 lg:p-6 max-w-[1920px] w-full mx-auto">
 
         <section id="view-command" class="view-section space-y-5">
           <div id="endgameRadarPanel" class="rounded-xl bg-[#0A101E] border border-amber-500/30 px-4 py-2.5 space-y-2 transition-all">
@@ -2621,48 +2654,8 @@
           </details>
         </section>
 
-        {% include "partials/crypto-portfolio.html" %}
+      {% include "partials/crypto-portfolio.html" %}
       </main>
-
-      <style>
-        @media (max-width: 1023px) {
-          .msg-toast { bottom: 4.75rem !important; }
-        }
-      </style>
-      <nav id="mobileBottomNav" aria-label="Navegación móvil" class="fixed bottom-0 inset-x-0 z-40 lg:hidden bg-[#080C15]/98 backdrop-blur-md border-t border-white/[0.11] grid grid-cols-8 pb-[env(safe-area-inset-bottom)] shadow-2xl shadow-black">
-        <button type="button" onclick="switchView('command')" data-view="command" class="mob-nav-btn min-h-[56px] flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[10px] font-semibold text-white bg-white/[0.08] cursor-pointer transition-colors">
-          <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 17l6-6 4 4 8-8M14 7h7v7"/></svg>
-          <span class="truncate max-w-full">Mando</span>
-        </button>
-        <button type="button" onclick="switchView('markets')" data-view="markets" class="mob-nav-btn min-h-[56px] flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[10px] font-semibold text-slate-400 cursor-pointer transition-colors">
-          <svg class="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z"/></svg>
-          <span class="truncate max-w-full">Mercados</span>
-        </button>
-        <button type="button" onclick="switchView('strategies')" data-view="strategies" class="mob-nav-btn min-h-[56px] flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[10px] font-semibold text-slate-400 cursor-pointer transition-colors">
-          <svg class="w-4 h-4 text-sky-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9.75 3.104v5.714a2.25 2.25 0 01-.659 1.591L5 14.5M9.75 3.104a24.301 24.301 0 014.5 0m0 0v5.714c0 .597.237 1.17.659 1.591L19.8 15.3"/></svg>
-          <span class="truncate max-w-full">Perfiles</span>
-        </button>
-        <button type="button" onclick="switchView('analytics')" data-view="analytics" class="mob-nav-btn min-h-[56px] flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[10px] font-semibold text-slate-400 cursor-pointer transition-colors">
-          <svg class="w-4 h-4 text-indigo-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 19h16M7 16V9m5 7V5m5 11v-4"/></svg>
-          <span class="truncate max-w-full">Historial</span>
-        </button>
-        <button type="button" onclick="switchView('logs')" data-view="logs" class="mob-nav-btn min-h-[56px] flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[10px] font-semibold text-slate-400 cursor-pointer transition-colors">
-          <svg class="w-4 h-4 text-violet-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M8.25 6.75h12M8.25 12h12m-12 5.25h12M3.75 6.75h.008M3.75 12h.008m-.008 5.25h.008"/></svg>
-          <span class="truncate max-w-full">Logs</span>
-        </button>
-        <button type="button" onclick="switchView('config')" data-view="config" class="mob-nav-btn min-h-[56px] flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[10px] font-semibold text-slate-400 cursor-pointer transition-colors">
-          <svg class="w-4 h-4 text-amber-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10.5 6h9.75M10.5 6a1.5 1.5 0 11-3 0m3 0a1.5 1.5 0 10-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m-9.75 0h9.75"/></svg>
-          <span class="truncate max-w-full">Ajustes</span>
-        </button>
-        <button type="button" onclick="switchView('portfolio')" data-view="portfolio" class="mob-nav-btn min-h-[56px] flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[10px] font-semibold text-slate-400 cursor-pointer transition-colors">
-          <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 13h4v8H3zm7-5h4v13h-4zm7-5h4v18h-4z"/></svg>
-          <span class="truncate max-w-full">$7K Port</span>
-        </button>
-        <button type="button" onclick="switchView('coinbase')" data-view="coinbase" class="mob-nav-btn min-h-[56px] flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[10px] font-semibold text-slate-400 cursor-pointer transition-colors">
-          <svg class="w-4 h-4 text-sky-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v12m-3-2.818l.879.659c1.171.879 3.07.879 4.242 0 1.172-.879 1.172-2.303 0-3.182"/></svg>
-          <span class="truncate max-w-full">Coinbase</span>
-        </button>
-      </nav>
     </div>
   </div>
 

@@ -28,18 +28,30 @@ import { coinbaseBotManager } from "../coinbaseBotEngine.js";
 import {
   portfolioRiskSupervisor,
   validateLiveCapitalAssignment,
+  validatePortfolioBudgetConfig,
 } from "../portfolioRiskSupervisor.js";
 import { coinbaseBacktestJobManager } from "../coinbaseBacktestWorker.js";
 import type { AssetBacktestInputData } from "../coinbaseBacktester.js";
 import type { CryptoAssetSymbol } from "../coinbaseBreakoutStrategy.js";
 import {
+  buildCoinbaseConfigExportPayload,
   buildStrategyConfigsFromRules,
   cloneCoinbaseStrategyRules,
   COINBASE_RULE_PRESETS,
   DEFAULT_COINBASE_STRATEGY_RULES,
   getPresetRulesById,
+  parseCoinbaseConfigImportPayload,
   sanitizeCoinbaseStrategyRules,
 } from "../coinbaseRulesConfig.js";
+import {
+  buildCoinbaseAnalyticsReport,
+  buildCoinbaseMarketChartsData,
+  evaluateAssetLiveGates,
+} from "../coinbaseMarketAnalytics.js";
+import { evaluateCryptoRegime } from "../cryptoRegimeEngine.js";
+import type { CryptoCandle } from "../cryptoIndicators.js";
+import type { CoinbaseL2BookSummary } from "../coinbaseClient.js";
+import { DEFAULT_CFM_PRODUCT_SPECS, type CfmProductSpec } from "../coinbaseBreakoutStrategy.js";
 
 export const LIVE_CONFIRMATION_PHRASE = "CONFIRMO OPERAR DINERO REAL EN COINBASE";
 export const UNVALIDATED_OOS_CONFIRMATION_PHRASE = "ACEPTO RIESGO LIVE NO VALIDADO";
@@ -52,6 +64,13 @@ export interface CoinbaseRoutesDeps {
   clientFactoryForVerify?: (keyName: string, privateKeyPem: string, userId: number) => CoinbaseClient;
   /** Optional override for empirical backtest JSON in isolated route unit tests. */
   empiricalSummaryOverride?: Record<string, any> | null;
+  /** Optional deterministic market data provider for chart route tests. */
+  publicMarketChartsProvider?: (asset: CryptoAssetSymbol) => Promise<{
+    product: CfmProductSpec;
+    candles15m: CryptoCandle[];
+    candles1h: CryptoCandle[];
+    book: CoinbaseL2BookSummary;
+  }>;
 }
 
 function loadEmpiricalBacktestSummaryCached(): Record<string, any> | null {
@@ -490,6 +509,150 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
     });
   });
 
+  router.get("/api/coinbase/config/export", (req, res) => {
+    const user = getCurrentUser(req);
+    const presetParam = String(req.query.preset || "").trim();
+    const rawCfg = getCoinbaseConfig(user.id);
+    const supState = portfolioRiskSupervisor.getUserState(user.id);
+
+    let bundle;
+    let filename = "coinbase-quant-config.json";
+    if (presetParam) {
+      const presetRules = getPresetRulesById(presetParam);
+      if (!presetRules) {
+        res.status(400).json({ ok: false, error: `Preset desconocido: ${presetParam}` });
+        return;
+      }
+      const presetMeta = COINBASE_RULE_PRESETS.find((p) => p.id === presetParam);
+      bundle = buildCoinbaseConfigExportPayload({
+        rules: presetRules,
+        name: presetMeta?.name || presetParam,
+        note: presetMeta?.tagline || "Preset exportado desde Coinbase Futuros",
+        budget: {
+          s1Pct: 45,
+          s2Pct: 30,
+          s3Pct: 25,
+          dailyLossLimitPct: supState.budget.dailyLossLimitPct,
+          weeklyLossLimitPct: supState.budget.weeklyLossLimitPct,
+          maxDirectionalExposurePct: supState.budget.maxDirectionalExposurePct,
+          maxCryptoLeverage: supState.budget.maxCryptoLeverage,
+          maxMarginUtilizationPct: supState.budget.maxMarginUtilizationPct,
+        },
+        coinbaseConfig: {
+          s1_enabled: true,
+          s2_enabled: true,
+          s2_allow_short: presetRules.s2.allowShort,
+          spot_post_only_enabled: rawCfg.spot_post_only_enabled,
+          max_order_notional_usd: Math.max(4500, rawCfg.max_order_notional_usd),
+        },
+      });
+      filename =
+        presetParam === "pro_profitable"
+          ? "coinbase-pro-profitable-config.json"
+          : `coinbase-${presetParam}-config.json`;
+    } else {
+      bundle = buildCoinbaseConfigExportPayload({
+        rules: rawCfg.strategy_rules,
+        name: `Config Coinbase (${rawCfg.strategy_rules.presetId})`,
+        note: "Exportación segura sin credenciales API CDP.",
+        budget: supState.budget,
+        coinbaseConfig: {
+          s1_enabled: rawCfg.s1_enabled,
+          s2_enabled: rawCfg.s2_enabled,
+          s2_allow_short: rawCfg.s2_allow_short,
+          spot_post_only_enabled: rawCfg.spot_post_only_enabled,
+          max_order_notional_usd: rawCfg.max_order_notional_usd,
+        },
+      });
+    }
+
+    recordAudit(
+      user.id,
+      user.email,
+      "COINBASE_CONFIG_EXPORT",
+      filename,
+      `preset=${bundle.strategy_rules.presetId}`,
+      clientIp(req)
+    );
+
+    if (String(req.query.download || "") === "1" || String(req.query.download || "") === "true") {
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+      res.setHeader("Cache-Control", "no-store");
+      res.send(JSON.stringify(bundle, null, 2));
+      return;
+    }
+
+    res.json({ ok: true, filename, bundle });
+  });
+
+  router.post("/api/coinbase/config/import", (req, res) => {
+    const user = getCurrentUser(req);
+    if (!enforceWriteRateLimit(req, res, `cbimp:${user.id}`, 20)) return;
+
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const rawCandidate =
+      body.bundle !== undefined
+        ? body.bundle
+        : body.payload !== undefined
+          ? body.payload
+          : body.rawJson !== undefined
+            ? body.rawJson
+            : body;
+
+    const currentCfg = getCoinbaseConfig(user.id);
+    const parsed = parseCoinbaseConfigImportPayload(rawCandidate, currentCfg.strategy_rules);
+    if (!parsed.ok || !parsed.bundle) {
+      res.status(400).json({ ok: false, error: parsed.error || "Configuración JSON inválida." });
+      return;
+    }
+
+    const { bundle } = parsed;
+    const cbPatch: Record<string, any> = {
+      strategy_rules: bundle.strategy_rules,
+      s2_allow_short: bundle.strategy_rules.s2.allowShort,
+    };
+    if (bundle.system_toggles) {
+      cbPatch.s1_enabled = bundle.system_toggles.s1_enabled;
+      cbPatch.s2_enabled = bundle.system_toggles.s2_enabled;
+      cbPatch.s2_allow_short = bundle.system_toggles.s2_allow_short;
+      if (bundle.system_toggles.spot_post_only_enabled !== undefined) {
+        cbPatch.spot_post_only_enabled = bundle.system_toggles.spot_post_only_enabled;
+      }
+      if (bundle.system_toggles.max_order_notional_usd !== undefined) {
+        cbPatch.max_order_notional_usd = bundle.system_toggles.max_order_notional_usd;
+      }
+    }
+
+    saveCoinbaseConfig(user.id, cbPatch, { durableSync: true });
+
+    let updatedBudget = portfolioRiskSupervisor.getUserState(user.id).budget;
+    if (bundle.portfolio_allocation && body.applyAllocation !== false) {
+      const allocRes = portfolioRiskSupervisor.updateBudgetConfig(user.id, bundle.portfolio_allocation);
+      if (allocRes.ok) {
+        updatedBudget = allocRes.budget;
+      }
+    }
+
+    recordAudit(
+      user.id,
+      user.email,
+      "COINBASE_CONFIG_IMPORT",
+      bundle.strategy_rules.presetId,
+      `session=${bundle.strategy_rules.sessionFilter.enabled ? "FILTERED" : "24/7"}, S1=${cbPatch.s1_enabled ?? currentCfg.s1_enabled}, S2=${cbPatch.s2_enabled ?? currentCfg.s2_enabled}`,
+      clientIp(req)
+    );
+
+    res.json({
+      ok: true,
+      name: bundle.name || null,
+      note: bundle.note || null,
+      strategy_rules: bundle.strategy_rules,
+      coinbase_config: getCoinbaseConfigForClient(user.id),
+      budget: updatedBudget,
+    });
+  });
+
   router.post("/api/portfolio/kill-switch", async (req, res) => {
     const user = getCurrentUser(req);
     if (!enforceWriteRateLimit(req, res, `pkill:${user.id}`, 20)) return;
@@ -836,6 +999,164 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
       mode: cfg.mode,
       trades: getCoinbaseTrades(user.id, undefined, limit),
       equity_snapshots: getCoinbaseEquitySnapshots(user.id),
+    });
+  });
+
+  router.get("/api/coinbase/market-charts", async (req, res) => {
+    const user = getCurrentUser(req);
+    const rawAsset = String(req.query.asset || "BTC").toUpperCase();
+    const asset: CryptoAssetSymbol =
+      rawAsset === "ETH" || rawAsset === "SOL" ? rawAsset : "BTC";
+    const rawTf = String(req.query.timeframe || "15m").toLowerCase();
+    const timeframe: "15m" | "1h" = rawTf === "1h" ? "1h" : "15m";
+
+    const cfg = getCoinbaseConfig(user.id);
+    const bot = coinbaseBotManager.getBot(user.id);
+    const supState = portfolioRiskSupervisor.getUserState(user.id);
+    const valBudget = validatePortfolioBudgetConfig(supState.budget).budget;
+    const s1Cap = valBudget.s1CapitalUsd;
+    const s2Cap = valBudget.s2CapitalUsd;
+    const ruleBundle = buildStrategyConfigsFromRules(cfg.strategy_rules);
+
+    try {
+      const cached = bot.getCachedMarketData(asset);
+      const cacheFresh =
+        cached.candles15m.length >= 40 &&
+        cached.candles1h.length >= 40 &&
+        cached.book !== null &&
+        Date.now() - cached.updatedAtMs <= 120_000;
+
+      let product = cached.product || DEFAULT_CFM_PRODUCT_SPECS[asset];
+      let candles15m = cached.candles15m;
+      let candles1h = cached.candles1h;
+      let book = cached.book;
+      let regimeDecision = cached.regimeDecision;
+
+      if (!cacheFresh) {
+        if (deps.publicMarketChartsProvider) {
+          const supplied = await deps.publicMarketChartsProvider(asset);
+          product = supplied.product;
+          candles15m = supplied.candles15m;
+          candles1h = supplied.candles1h;
+          book = supplied.book;
+        } else {
+          const cacheDir = path.resolve(process.cwd(), "data/coinbase-candle-cache");
+          const pubClient = new CoinbaseClient({
+            publicRatePerSec: 8,
+            diskCacheDir: cacheDir,
+            maxDiskCacheBytes: 25 * 1024 * 1024,
+          });
+          const specs = await pubClient.resolveCfmNanoPerpProducts();
+          product = specs[asset];
+          const nowSec = Math.floor(Date.now() / 1000);
+          const endSec = Math.floor(nowSec / 900) * 900;
+          const ds15 = await pubClient.fetchAssetCandlesWithMetadata({
+            asset,
+            granularity: "FIFTEEN_MINUTE",
+            startSec: endSec - 260 * 900,
+            endSec,
+            productSpec: product,
+            useCache: true,
+          });
+          const ds1h = await pubClient.fetchAssetCandlesWithMetadata({
+            asset,
+            granularity: "ONE_HOUR",
+            startSec: endSec - 520 * 3600,
+            endSec,
+            productSpec: product,
+            useCache: true,
+          });
+          candles15m = ds15.candles;
+          candles1h = ds1h.candles;
+          book = await pubClient.getPublicProductBook(product.productId);
+        }
+
+        if (candles15m.length >= 40 && candles1h.length >= 40) {
+          const lastBar = candles15m[candles15m.length - 1];
+          regimeDecision = evaluateCryptoRegime({
+            candles15m,
+            candles1h,
+            evalCloseTs: lastBar.ts + 900,
+            prevState: null,
+            config: ruleBundle.regimeConfig,
+          });
+        }
+      } else {
+        // Recompute regime dynamically using latest saved rules so immediate admin tweaks show up right away
+        const lastBar = candles15m[candles15m.length - 1];
+        regimeDecision = evaluateCryptoRegime({
+          candles15m,
+          candles1h,
+          evalCloseTs: lastBar.ts + 900,
+          prevState: null,
+          config: ruleBundle.regimeConfig,
+        });
+      }
+
+      const gates = evaluateAssetLiveGates({
+        asset,
+        candles15m,
+        candles1h,
+        book,
+        regimeDecision,
+        rules: cfg.strategy_rules,
+        s1CapitalUsd: s1Cap,
+        s2CapitalUsd: s2Cap,
+        product,
+        s1Enabled: cfg.s1_enabled,
+        s2Enabled: cfg.s2_enabled,
+        lastSlExitBarTs: cached.lastSlBarTsS1,
+      });
+
+      const chartData = buildCoinbaseMarketChartsData({
+        asset,
+        timeframe,
+        candles15m,
+        candles1h,
+        book,
+        regimeDecision,
+        gates,
+        rules: cfg.strategy_rules,
+        product,
+      });
+
+      res.json({ ok: true, ...chartData });
+    } catch (err: any) {
+      res.status(500).json({
+        ok: false,
+        error: `No se pudieron cargar las gráficas en vivo de ${asset}: ${err?.message || "network_error"}`,
+      });
+    }
+  });
+
+  router.get("/api/coinbase/analytics", (req, res) => {
+    const user = getCurrentUser(req);
+    const rawMode = String(req.query.mode || "all").toLowerCase();
+    const modeFilter: "all" | "paper" | "live" =
+      rawMode === "paper" || rawMode === "live" ? rawMode : "all";
+    const rawAsset = String(req.query.asset || "ALL").toUpperCase();
+    const assetFilter: "ALL" | CryptoAssetSymbol =
+      rawAsset === "BTC" || rawAsset === "ETH" || rawAsset === "SOL" ? rawAsset : "ALL";
+
+    const trades = getCoinbaseTrades(user.id, undefined, 1000);
+    const snapshots = getCoinbaseEquitySnapshots(user.id);
+    const supState = portfolioRiskSupervisor.getUserState(user.id);
+    const valBudget = validatePortfolioBudgetConfig(supState.budget).budget;
+    const liveReport = buildCoinbaseAnalyticsReport({
+      trades,
+      snapshots,
+      initialCapitalUsd: valBudget.cryptoCapitalUsd || 5250,
+      modeFilter,
+      assetFilter,
+    });
+
+    res.json({
+      ok: true,
+      mode_filter: modeFilter,
+      asset_filter: assetFilter,
+      budget: valBudget,
+      live: liveReport,
+      empirical_backtest: getEmpiricalSummary(),
     });
   });
 

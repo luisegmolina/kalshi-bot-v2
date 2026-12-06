@@ -229,10 +229,10 @@ test("F2 — S1 Breakout Strategy: filters, sizing, 2x leverage cap, 1.25x round
     assert.equal(blockedVol.action, "SKIP");
     assert.match(blockedVol.reason, /low_relative_volume/);
 
-    // Blocked by adverse upper rejection wick (> 45% of bar range)
+    // Blocked by adverse upper rejection wick (> 35% of bar range)
     const bigWickCandles = upCandles.map((c, idx) =>
       idx === upCandles.length - 1
-        ? { ...c, open: 70_040, low: 70_020, close: 70_260, high: 70_620 } // range 600, upper wick 360 = 60% > 45%
+        ? { ...c, open: 70_040, low: 70_020, close: 70_260, high: 70_620 } // range 600, upper wick 360 = 60% > 35%
         : c
     );
     const blockedWick = evaluateBreakoutEntryAtBarClose({
@@ -241,6 +241,7 @@ test("F2 — S1 Breakout Strategy: filters, sizing, 2x leverage cap, 1.25x round
       spreadBps: 3.5,
       s1CapitalUsd: 3_150,
       product: btcSpec,
+      config: { minBodyToRangeRatio: 0.3 },
     });
     assert.equal(blockedWick.action, "SKIP");
     assert.match(blockedWick.reason, /adverse_wick_too_large/);
@@ -339,12 +340,23 @@ test("F2 — S1 Breakout Strategy: filters, sizing, 2x leverage cap, 1.25x round
     assert.ok(netBe >= 2_004.5, `Expected net BE >= 2004.5, got ${netBe}`);
     assert.equal(netBe % ethSpec.priceIncrement, 0);
 
+    const mgrConfig = {
+      netBreakEvenTriggerR: 1.2,
+      enablePartialTp: true,
+      partialTpTriggerR: 1.5,
+      partialTpFraction: 0.4,
+      trailActivationR: 1.5,
+      trailAtrMult: 2.0,
+      maxProfitCapR: 5.0,
+    };
+
     // Step 1: Bar reaches +1.25R ($2,037.50 < +1.5R $2,045) -> arms Net Break-Even without partial exit yet
     const stepBe = evaluateBreakoutOpenPositionStep({
       position: basePos,
       bar: { ts: 1_000_900, open: 2_002, high: 2_038, low: 2_001, close: 2_032, volume: 100 },
       atr15m: 20,
       product: ethSpec,
+      config: mgrConfig,
     });
     assert.equal(stepBe.action, "UPDATE_STOP");
     assert.equal(stepBe.updatedPosition.beArmed, true);
@@ -356,6 +368,7 @@ test("F2 — S1 Breakout Strategy: filters, sizing, 2x leverage cap, 1.25x round
       bar: { ts: 1_001_800, open: 2_032, high: 2_065, low: 2_030, close: 2_058, volume: 150 },
       atr15m: 20,
       product: ethSpec,
+      config: mgrConfig,
     });
     assert.equal(stepPartial.action, "PARTIAL_EXIT");
     assert.equal(stepPartial.exitReason, "PARTIAL_TP_1_5R");
@@ -370,6 +383,7 @@ test("F2 — S1 Breakout Strategy: filters, sizing, 2x leverage cap, 1.25x round
       bar: { ts: 1_002_700, open: 2_055, high: 2_160, low: 2_020, close: 2_140, volume: 300 },
       atr15m: 20,
       product: ethSpec,
+      config: mgrConfig,
     });
     assert.equal(stepWorstCase.action, "FULL_EXIT");
     assert.equal(stepWorstCase.exitReason, "TRAIL_STOP");
@@ -423,8 +437,19 @@ test("F2 — S2 Range Maker Strategy: RANGE_CALM gate, post_only repricing, 2 la
     assert.equal(shortAllowed.side, "SHORT");
   });
 
-  await t.test("arms up to 2 staggered post_only layers in RANGE_CALM with total risk <= 1.0% of S2 capital and reports R:R", () => {
+  await t.test("arms 1 layer by default and up to 2 staggered post_only layers in RANGE_CALM with total risk <= 1.0% of S2 capital and reports R:R", () => {
     const oversoldCandles = buildRangeExtremityCandles("OVERSOLD");
+    const defaultQuote = evaluateRangeMakerQuotes({
+      candles15m: oversoldCandles,
+      regimeDecision: makeRegimeDecision("RANGE_CALM", 0.01),
+      bestBid: 1966.5,
+      bestAsk: 1967.5,
+      s2CapitalUsd: 2_100,
+      product: ethSpec,
+    });
+    assert.equal(defaultQuote.armed, true);
+    assert.equal(defaultQuote.layers.length, 1);
+
     const quote = evaluateRangeMakerQuotes({
       candles15m: oversoldCandles,
       regimeDecision: makeRegimeDecision("RANGE_CALM", 0.01),
@@ -432,6 +457,7 @@ test("F2 — S2 Range Maker Strategy: RANGE_CALM gate, post_only repricing, 2 la
       bestAsk: 1967.5,
       s2CapitalUsd: 2_100, // 1.0% budget = $21.00
       product: ethSpec,
+      config: { maxLayers: 2, maxTotalRiskPct: 0.01, minEffectiveRr: 0.65 },
     });
 
     assert.equal(quote.armed, true);
@@ -500,6 +526,7 @@ test("F2 — S2 Range Maker Strategy: RANGE_CALM gate, post_only repricing, 2 la
   });
 
   await t.test("Hard SL chooses closer of 3.2 sigma vs 1.8x ATR floored by minHardStopPct, and open S2 enforces Time-Stop & regime exit", () => {
+    const closerCfg = { hardStopMode: "closer_of_sigma_atr" as const, hardStopAtrMult: 1.8, minHardStopPct: 0.0045 };
     // Case A: 3.2 sigma is closer ($12) than 1.8x ATR ($25), both > minFloor ($9) -> 3.2_sigma wins
     const slSigma = computeS2HardStopPrice({
       entryPrice: 2000, // 2.0 sigma = 2000 when middle = 2020, std = 10 -> 3.2 sigma = 1988 ($12 dist)
@@ -508,6 +535,7 @@ test("F2 — S2 Range Maker Strategy: RANGE_CALM gate, post_only repricing, 2 la
       bbStdPop: 10,
       atr15m: 14, // 1.8x ATR = $25.20
       product: ethSpec,
+      config: closerCfg,
     });
     assert.equal(slSigma.governingRule, "3.2_sigma");
     assert.equal(slSigma.hardStopPrice, 1988);
@@ -520,6 +548,7 @@ test("F2 — S2 Range Maker Strategy: RANGE_CALM gate, post_only repricing, 2 la
       bbStdPop: 20, // 3.2 sigma = 1976 ($24 dist)
       atr15m: 6, // 1.8x ATR = $10.80
       product: ethSpec,
+      config: closerCfg,
     });
     assert.equal(slAtr.governingRule, "1.8_atr");
     assert.equal(slAtr.hardStopPrice, 1989);
@@ -532,6 +561,7 @@ test("F2 — S2 Range Maker Strategy: RANGE_CALM gate, post_only repricing, 2 la
       bbStdPop: 2,
       atr15m: 2,
       product: ethSpec,
+      config: closerCfg,
     });
     assert.equal(slFloor.governingRule, "min_floor");
     assert.equal(slFloor.hardStopPrice, 1991);

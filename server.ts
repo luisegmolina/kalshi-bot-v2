@@ -237,7 +237,7 @@ import { extractTradePnlUsd, isClosedTradeSide } from "./src/analytics.js";
 let assetVerCache: { sig: string; v: string } | null = null;
 function getAssetVersion(): string {
   try {
-    const files = ["app-core.js", "app-live.js", "app-pro.js", "app-crypto-portfolio.js", "styles.css"].map((f) => fs.statSync(path.join(process.cwd(), "public", f)));
+    const files = ["app-core.js", "app-live.js", "app-pro.js", "app-crypto-portfolio.js", "app-coinbase-pro-charts.js", "styles.css"].map((f) => fs.statSync(path.join(process.cwd(), "public", f)));
     const sig = files.map((st) => `${st.size}:${Math.floor(st.mtimeMs)}`).join("|");
     if (assetVerCache && assetVerCache.sig === sig) return assetVerCache.v;
     const v = crypto.createHash("sha1").update(sig).digest("hex").slice(0, 8);
@@ -487,7 +487,7 @@ app.get("/styles.css", (_req, res) => {
   res.sendFile(cssPath);
 });
 
-app.get(["/app-core.js", "/app-live.js", "/app-profile-ranking.js", "/app-pro.js", "/app-crypto-portfolio.js"], (req, res) => {
+app.get(["/app-core.js", "/app-live.js", "/app-profile-ranking.js", "/app-pro.js", "/app-crypto-portfolio.js", "/app-coinbase-pro-charts.js"], (req, res) => {
   const jsFile =
     req.path === "/app-core.js"
       ? "app-core.js"
@@ -497,7 +497,9 @@ app.get(["/app-core.js", "/app-live.js", "/app-profile-ranking.js", "/app-pro.js
           ? "app-pro.js"
           : req.path === "/app-crypto-portfolio.js"
             ? "app-crypto-portfolio.js"
-            : "app-live.js";
+            : req.path === "/app-coinbase-pro-charts.js"
+              ? "app-coinbase-pro-charts.js"
+              : "app-live.js";
   const jsPath = path.join(process.cwd(), "public", jsFile);
   if (!fs.existsSync(jsPath)) {
     res.status(404).type("application/javascript").send(`/* ${jsFile} not found */`);
@@ -528,6 +530,18 @@ app.get("/manifest.json", (_req, res) => {
   res.setHeader("Content-Type", "application/manifest+json; charset=utf-8");
   res.setHeader("Cache-Control", "public, max-age=3600");
   res.sendFile(manifestPath);
+});
+
+app.get("/coinbase-pro-profitable-config.json", (_req, res) => {
+  const cfgPath = path.join(process.cwd(), "public", "coinbase-pro-profitable-config.json");
+  if (!fs.existsSync(cfgPath)) {
+    res.status(404).json({ ok: false, error: "Config file not found" });
+    return;
+  }
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("Content-Disposition", 'attachment; filename="coinbase-pro-profitable-config.json"');
+  res.setHeader("Cache-Control", "no-store");
+  res.sendFile(cfgPath);
 });
 
 app.get("/vendor/d3.min.js", (_req, res) => {

@@ -9,6 +9,7 @@ const CRITICAL_FILES = [
   "public/app-core.js",
   "public/app-live.js",
   "public/app-crypto-portfolio.js",
+  "public/app-coinbase-pro-charts.js",
   "server.ts",
 ];
 
@@ -49,12 +50,14 @@ const appCore = fs.readFileSync(path.join(ROOT, "public/app-core.js"), "utf8");
 const appLive = fs.readFileSync(path.join(ROOT, "public/app-live.js"), "utf8");
 const appPro = fs.readFileSync(path.join(ROOT, "public/app-pro.js"), "utf8");
 const appCrypto = fs.readFileSync(path.join(ROOT, "public/app-crypto-portfolio.js"), "utf8");
+const appCbProCharts = fs.readFileSync(path.join(ROOT, "public/app-coinbase-pro-charts.js"), "utf8");
 
 new vm.Script(appCore, { filename: "public/app-core.js" });
 new vm.Script(appLive, { filename: "public/app-live.js" });
 new vm.Script(appPro, { filename: "public/app-pro.js" });
 new vm.Script(appCrypto, { filename: "public/app-crypto-portfolio.js" });
-new vm.Script(`${appCore}\n${appLive}\n${appPro}\n${appCrypto}`, { filename: "combined-client-bundle.js" });
+new vm.Script(appCbProCharts, { filename: "public/app-coinbase-pro-charts.js" });
+new vm.Script(`${appCore}\n${appLive}\n${appPro}\n${appCrypto}\n${appCbProCharts}`, { filename: "combined-client-bundle.js" });
 
 for (const fnName of [
   "function canRunBackgroundNetPoll(",

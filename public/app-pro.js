@@ -550,7 +550,7 @@ function renderActiveProfileHud(payload) {
   if (prefixEl) prefixEl.textContent = tr("Perfil", "Profile");
   nameEl.textContent = shortName;
 
-  btn.className = `inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border font-mono text-[10px] sm:text-[11px] font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap ${st.btn}${changedLive ? " ring-1 ring-white/70" : ""}`;
+  btn.className = `hidden sm:inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border font-mono text-[10px] sm:text-[11px] font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap ${st.btn}${changedLive ? " ring-1 ring-white/70" : ""}`;
   if (changedLive) {
     setTimeout(() => {
       btn.classList.remove("ring-1", "ring-white/70");

@@ -2,11 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import express from "express";
+import fs from "node:fs";
+import path from "node:path";
 import {
+  buildCoinbaseConfigExportPayload,
   buildStrategyConfigsFromRules,
+  COINBASE_EXPORT_SCHEMA,
   COINBASE_RULE_PRESETS,
   DEFAULT_COINBASE_STRATEGY_RULES,
   getPresetRulesById,
+  parseCoinbaseConfigImportPayload,
   sanitizeCoinbaseStrategyRules,
 } from "./coinbaseRulesConfig.js";
 import {
@@ -84,17 +89,24 @@ test("Coinbase Strategy Rules — Sanitization, Presets, DB Persistence & Routes
   });
 
   await t.test("presets unlock 24/7 crypto sessions and map cleanly into engine/backtest configs", () => {
-    assert.equal(COINBASE_RULE_PRESETS.length, 3);
+    assert.equal(COINBASE_RULE_PRESETS.length, 4);
     const inst = getPresetRulesById("institutional_default");
+    const pro = getPresetRulesById("pro_profitable");
     const bal = getPresetRulesById("balanced_active");
     const act = getPresetRulesById("active_24x7");
-    assert.ok(inst && bal && act);
+    assert.ok(inst && pro && bal && act);
 
-    // Saturday 03:00 UTC is blocked under Institutional default, allowed under Balanced / Active 24/7
+    assert.equal(pro.sessionFilter.enabled, false);
+    assert.equal(pro.s1.maxSpreadBps, 15);
+    assert.equal(pro.s2.maxSpreadBps, 15);
+
+    // Saturday 03:00 UTC is blocked under Institutional default, allowed under Pro Profitable / Balanced / Active 24/7
     const sat03UtcSec = Math.floor(Date.parse("2026-10-17T03:00:00Z") / 1000);
     const instSess = evaluateCryptoLiquiditySession(sat03UtcSec, inst.sessionFilter);
+    const proSess = evaluateCryptoLiquiditySession(sat03UtcSec, pro.sessionFilter);
     const balSess = evaluateCryptoLiquiditySession(sat03UtcSec, bal.sessionFilter);
     assert.equal(instSess.allowed, false);
+    assert.equal(proSess.allowed, true);
     assert.equal(balSess.allowed, true);
 
     const bundle = buildStrategyConfigsFromRules(act);
@@ -104,6 +116,45 @@ test("Coinbase Strategy Rules — Sanitization, Presets, DB Persistence & Routes
     assert.equal(bundle.s2Config.maxLayers, 2);
     assert.equal(bundle.regimeConfig.trendMinAdx1h, 14);
     assert.equal(bundle.backtestOverrides.inSampleFraction, 0.7);
+  });
+
+  await t.test("export/import payload sanitizes rules, strips secret keys, and validates public coinbase-pro-profitable-config.json", () => {
+    const pro = getPresetRulesById("pro_profitable")!;
+    const exported = buildCoinbaseConfigExportPayload({
+      rules: pro,
+      coinbaseConfig: { s1_enabled: true, s2_enabled: true, s2_allow_short: false, max_order_notional_usd: 4500 },
+      budget: { s1Pct: 45, s2Pct: 30, s3Pct: 25 },
+      name: "Test Export",
+    });
+    assert.equal(exported.schema, COINBASE_EXPORT_SCHEMA);
+    assert.equal((exported as any).cdp_key_name, undefined);
+
+    const polluted = {
+      ...exported,
+      cdp_key_name: "organizations/bad/apiKeys/bad",
+      cdp_private_key_pem: "SECRET_PEM",
+      keyName: "bad",
+      privateKeyPem: "bad",
+    };
+    const parsed = parseCoinbaseConfigImportPayload(polluted);
+    assert.equal(parsed.ok, true);
+    assert.equal((parsed.bundle as any).cdp_key_name, undefined);
+    assert.equal((parsed.bundle as any).privateKeyPem, undefined);
+    assert.equal(parsed.bundle?.strategy_rules.presetId, "pro_profitable");
+
+    const badAlloc = parseCoinbaseConfigImportPayload({
+      schema: COINBASE_EXPORT_SCHEMA,
+      strategy_rules: pro,
+      portfolio_allocation: { s1Pct: 50, s2Pct: 50, s3Pct: 50 },
+    });
+    assert.equal(badAlloc.ok, false);
+
+    const diskFile = fs.readFileSync(path.resolve(process.cwd(), "public/coinbase-pro-profitable-config.json"), "utf8");
+    const parsedDisk = parseCoinbaseConfigImportPayload(diskFile);
+    assert.equal(parsedDisk.ok, true);
+    assert.equal(parsedDisk.bundle?.strategy_rules.sessionFilter.enabled, false);
+    assert.equal(parsedDisk.bundle?.strategy_rules.s1.maxSpreadBps, 15);
+    assert.equal(parsedDisk.bundle?.portfolio_allocation?.s1Pct, 45);
   });
 
   await t.test("database persists strategy_rules and syncs s2_allow_short bidirectionally", () => {
@@ -160,7 +211,7 @@ test("Coinbase Strategy Rules — Sanitization, Presets, DB Persistence & Routes
       const ovJson: any = await ovRes.json();
       assert.equal(ovJson.ok, true);
       assert.equal(Array.isArray(ovJson.rule_presets), true);
-      assert.equal(ovJson.rule_presets.length, 3);
+      assert.equal(ovJson.rule_presets.length, 4);
       assert.equal(ovJson.coinbase_config.strategy_rules.s1.donchianPeriod, 20);
 
       // 2. Apply preset by ID

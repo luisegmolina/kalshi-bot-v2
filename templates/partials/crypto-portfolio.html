@@ -363,17 +363,42 @@
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
-        <button type="button" id="btnCbPresetInstitutional" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.applyRulePreset('institutional_default')" class="px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-slate-200 text-[11px] font-mono font-semibold cursor-pointer transition-colors">
+        <button type="button" id="btnCbPresetProProfitable" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.applyRulePreset('pro_profitable')" class="px-2.5 py-2 sm:py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-200 text-[11px] font-mono font-extrabold cursor-pointer transition-colors whitespace-nowrap shrink-0">
+          Rentable 24/7 Pro
+        </button>
+        <button type="button" id="btnCbPresetBalanced" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.applyRulePreset('balanced_active')" class="px-2.5 py-2 sm:py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-emerald-200 text-[11px] font-mono font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0">
+          Balanceado (+Trades)
+        </button>
+        <button type="button" id="btnCbPresetActive247" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.applyRulePreset('active_24x7')" class="px-2.5 py-2 sm:py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/40 text-cyan-200 text-[11px] font-mono font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0">
+          Activo 24/7
+        </button>
+        <button type="button" id="btnCbPresetInstitutional" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.applyRulePreset('institutional_default')" class="px-2.5 py-2 sm:py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-slate-200 text-[11px] font-mono font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0">
           Institucional
         </button>
-        <button type="button" id="btnCbPresetBalanced" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.applyRulePreset('balanced_active')" class="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 text-[11px] font-mono font-bold cursor-pointer transition-colors">
-          ⚡ Balanceado (+Trades)
+        <button type="button" id="btnCbRulesReset" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.resetStrategyRules()" class="px-2.5 py-2 sm:py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-200 text-[11px] font-mono font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0">
+          Restaurar Defaults
         </button>
-        <button type="button" id="btnCbPresetActive247" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.applyRulePreset('active_24x7')" class="px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/40 text-cyan-200 text-[11px] font-mono font-bold cursor-pointer transition-colors">
-          🔥 Activo 24/7
+      </div>
+    </div>
+
+    <!-- Config Portable Export / Import & Recommended Config Bar -->
+    <div class="rounded-lg bg-[#0B111E] border border-white/[0.08] p-3 flex flex-col md:flex-row md:items-center md:justify-between gap-2.5">
+      <div class="space-y-0.5 min-w-0">
+        <div class="text-xs font-bold text-slate-100">Configuración Portable (.json) y Desbloqueo Rentable 24/7</div>
+        <div class="text-[11px] text-slate-400">Exporta o importa tus reglas sin tocar llaves CDP ni modo Paper/LIVE. Activa la configuración OOS validada para operar 24/7 sin bloqueos.</div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 shrink-0">
+        <button type="button" id="btnCbExportConfig" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.exportStrategyConfig()" class="px-3 py-2 sm:py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-200 text-[11px] font-mono font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0">
+          Exportar JSON
         </button>
-        <button type="button" id="btnCbRulesReset" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.resetStrategyRules()" class="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-200 text-[11px] font-mono font-semibold cursor-pointer transition-colors">
-          ↺ Restaurar Defaults
+        <button type="button" id="btnCbOpenImportModal" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.openImportConfigModal()" class="px-3 py-2 sm:py-1.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/45 text-indigo-100 text-[11px] font-mono font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0">
+          Importar JSON
+        </button>
+        <button type="button" id="btnCbDownloadProfitable" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.downloadProfitableConfig()" class="px-3 py-2 sm:py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-slate-200 text-[11px] font-mono font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0">
+          Descargar Rentable (.json)
+        </button>
+        <button type="button" id="btnCbLoadProfitableOneClick" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.applyProfitableConfigOneClick()" class="px-3 py-2 sm:py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04140c] text-[11px] font-mono font-extrabold cursor-pointer transition-colors whitespace-nowrap shrink-0">
+          Activar Rentable 24/7 Pro
         </button>
       </div>
     </div>
@@ -916,3 +941,306 @@
     </div>
   </div>
 </div>
+
+<!-- ==========================================================================
+     MODAL: IMPORTAR CONFIGURACIÓN JSON COINBASE (SIN LLAVES CDP)
+     ========================================================================== -->
+<div id="cbImportConfigModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4" onclick="if(event.target===this && window.CryptoPortfolioUI) window.CryptoPortfolioUI.closeImportConfigModal()">
+  <div class="w-full max-w-2xl max-h-[92vh] flex flex-col rounded-xl bg-[#0D1526] border border-indigo-400/40 shadow-2xl overflow-hidden">
+    <div class="px-4 py-3 border-b border-white/[0.09] flex items-center justify-between gap-2 shrink-0">
+      <h3 class="text-sm font-extrabold text-white">Importar Configuración Estrategia Coinbase (.json)</h3>
+      <button type="button" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.closeImportConfigModal()" aria-label="Cerrar modal de importación" class="h-8 w-8 rounded-md bg-white/[0.06] hover:bg-white/[0.12] text-slate-300 hover:text-white text-xs font-bold cursor-pointer">✕</button>
+    </div>
+    <div class="p-4 space-y-3 overflow-y-auto text-xs">
+      <p class="text-slate-300 leading-relaxed">
+        Sube un archivo <code class="font-mono text-sky-300">.json</code> exportado o pega su contenido abajo. Tus llaves CDP y el modo actual (Paper / LIVE) nunca se modifican.
+      </p>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <label for="cbImportFileInput" class="inline-flex items-center px-3 py-2 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-100 font-mono text-[11px] font-bold cursor-pointer whitespace-nowrap">
+          Seleccionar archivo .json
+          <input type="file" id="cbImportFileInput" accept=".json,application/json" onchange="window.CryptoPortfolioUI && window.CryptoPortfolioUI.handleImportFileChange(this)" class="hidden" />
+        </label>
+        <button type="button" id="btnCbImportLoadRecommended" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.loadRecommendedIntoImportModal()" class="px-3 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/45 text-emerald-200 font-mono text-[11px] font-bold cursor-pointer whitespace-nowrap">
+          Cargar /coinbase-pro-profitable-config.json
+        </button>
+      </div>
+
+      <div>
+        <label for="cbImportJsonTextarea" class="block text-[11px] font-mono text-slate-400 mb-1">Contenido JSON (schema: coinbase-quant-config-v1)</label>
+        <textarea id="cbImportJsonTextarea" rows="7" oninput="window.CryptoPortfolioUI && window.CryptoPortfolioUI.updateImportPreview()" placeholder='{"schema":"coinbase-quant-config-v1","strategy_rules":{...}}' class="field font-mono text-[11px] leading-relaxed"></textarea>
+      </div>
+
+      <div id="cbImportPreviewBox" class="rounded-lg bg-[#090D16] border border-white/[0.08] p-3 font-mono text-[11px] text-slate-300 space-y-1">
+        <div class="text-slate-400">Selecciona un archivo o carga la configuración recomendada para previsualizar sus parámetros.</div>
+      </div>
+
+      <label for="cbImportApplyAllocChk" class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer pt-1">
+        <input type="checkbox" id="cbImportApplyAllocChk" checked class="accent-emerald-400 h-4 w-4" />
+        <span>Aplicar también asignación S1 / S2 / S3 y límites del Supervisor si vienen en el archivo</span>
+      </label>
+    </div>
+    <div class="px-4 py-3 bg-[#090F1C] border-t border-white/[0.08] flex flex-wrap items-center justify-end gap-2 shrink-0">
+      <button type="button" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.closeImportConfigModal()" class="px-3.5 py-2 rounded-lg bg-white/[0.06] border border-white/10 text-slate-300 text-xs font-semibold cursor-pointer">Cancelar</button>
+      <button type="button" id="btnCbConfirmImport" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.confirmImportConfig()" class="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04140c] text-xs font-extrabold cursor-pointer">Importar y Aplicar Reglas</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==========================================================================
+     VISTA PRO 1: GRÁFICAS EN VIVO & RADAR DE DIAGNÓSTICO COINBASE
+     ========================================================================== -->
+<section id="view-coinbase-charts" class="view-section hidden space-y-4">
+  <div class="panel p-4 sm:p-5 bg-[#0F1624] border border-white/[0.08]">
+    <div class="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
+      <div class="space-y-1">
+        <div class="text-[11px] font-mono uppercase tracking-wider text-emerald-400">Mercado Derivados CFM · Datos Públicos en Vivo</div>
+        <h2 class="text-base sm:text-lg font-extrabold text-white">Gráficas &amp; Radar de Entrada S1 / S2</h2>
+        <p class="text-xs text-slate-400">Velas en vivo con indicadores reales y diagnóstico gate-a-gate de por qué cada activo espera o dispara operación.</p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <div role="group" aria-label="Activo Coinbase" class="inline-flex items-center p-1 rounded-lg bg-[#090D16] border border-white/[0.08] gap-1">
+          <button type="button" id="cbChAssetBtn-BTC" onclick="window.CoinbaseProChartsUI && window.CoinbaseProChartsUI.selectAsset('BTC')" class="px-3 py-1.5 min-h-[38px] rounded-md font-mono text-xs font-bold bg-sky-500/20 text-sky-200 border border-sky-400/40 cursor-pointer whitespace-nowrap">BTC</button>
+          <button type="button" id="cbChAssetBtn-ETH" onclick="window.CoinbaseProChartsUI && window.CoinbaseProChartsUI.selectAsset('ETH')" class="px-3 py-1.5 min-h-[38px] rounded-md font-mono text-xs font-semibold text-slate-400 hover:text-white border border-transparent cursor-pointer whitespace-nowrap">ETH</button>
+          <button type="button" id="cbChAssetBtn-SOL" onclick="window.CoinbaseProChartsUI && window.CoinbaseProChartsUI.selectAsset('SOL')" class="px-3 py-1.5 min-h-[38px] rounded-md font-mono text-xs font-semibold text-slate-400 hover:text-white border border-transparent cursor-pointer whitespace-nowrap">SOL</button>
+        </div>
+
+        <div role="group" aria-label="Temporalidad de gráfica" class="inline-flex items-center p-1 rounded-lg bg-[#090D16] border border-white/[0.08] gap-1">
+          <button type="button" id="cbChTfBtn-15m" onclick="window.CoinbaseProChartsUI && window.CoinbaseProChartsUI.selectTimeframe('15m')" class="px-3 py-1.5 min-h-[38px] rounded-md font-mono text-xs font-bold bg-emerald-500/20 text-emerald-200 border border-emerald-400/40 cursor-pointer whitespace-nowrap">15m</button>
+          <button type="button" id="cbChTfBtn-1h" onclick="window.CoinbaseProChartsUI && window.CoinbaseProChartsUI.selectTimeframe('1h')" class="px-3 py-1.5 min-h-[38px] rounded-md font-mono text-xs font-semibold text-slate-400 hover:text-white border border-transparent cursor-pointer whitespace-nowrap">1h</button>
+        </div>
+
+        <button type="button" id="btnCbChRefresh" onclick="window.CoinbaseProChartsUI && window.CoinbaseProChartsUI.refreshCharts(true)" class="px-3 py-1.5 min-h-[40px] rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-slate-200 font-mono text-xs font-semibold cursor-pointer whitespace-nowrap">
+          ↻ Actualizar
+        </button>
+      </div>
+    </div>
+
+    <!-- Overlays toggle strip -->
+    <div class="mt-3 pt-3 border-t border-white/[0.07] flex flex-wrap items-center gap-2 text-[11px] font-mono">
+      <span class="text-slate-400 mr-1">Capas técnicas:</span>
+      <button type="button" id="cbChOvBtn-ema" onclick="window.CoinbaseProChartsUI && window.CoinbaseProChartsUI.toggleOverlay('ema')" class="px-2.5 py-1.5 min-h-[36px] rounded-md bg-sky-500/20 border border-sky-400/40 text-sky-200 font-semibold cursor-pointer whitespace-nowrap">EMA 20 / 50 / 200</button>
+      <button type="button" id="cbChOvBtn-bb" onclick="window.CoinbaseProChartsUI && window.CoinbaseProChartsUI.toggleOverlay('bb')" class="px-2.5 py-1.5 min-h-[36px] rounded-md bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 font-semibold cursor-pointer whitespace-nowrap">Bollinger (2.0σ)</button>
+      <button type="button" id="cbChOvBtn-donchian" onclick="window.CoinbaseProChartsUI && window.CoinbaseProChartsUI.toggleOverlay('donchian')" class="px-2.5 py-1.5 min-h-[36px] rounded-md bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 font-semibold cursor-pointer whitespace-nowrap">Canal Donchian</button>
+      <button type="button" id="cbChOvBtn-vwap" onclick="window.CoinbaseProChartsUI && window.CoinbaseProChartsUI.toggleOverlay('vwap')" class="px-2.5 py-1.5 min-h-[36px] rounded-md bg-amber-500/20 border border-amber-400/40 text-amber-200 font-semibold cursor-pointer whitespace-nowrap">VWAP UTC</button>
+    </div>
+  </div>
+
+  <!-- Key Market Telemetry Strip -->
+  <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+    <div class="panel p-3 space-y-0.5">
+      <div class="text-[10px] font-mono uppercase text-slate-400">Último Precio</div>
+      <div id="cbChStatPrice" class="text-base sm:text-lg font-extrabold font-mono text-white tabular-nums">--</div>
+      <div id="cbChStatProduct" class="text-[10px] font-mono text-slate-400 truncate">--</div>
+    </div>
+    <div class="panel p-3 space-y-0.5">
+      <div class="text-[10px] font-mono uppercase text-slate-400">Variación Ventana</div>
+      <div id="cbChStatChange" class="text-base sm:text-lg font-extrabold font-mono text-slate-200 tabular-nums">--</div>
+      <div id="cbChStatBars" class="text-[10px] font-mono text-slate-400">-- velas</div>
+    </div>
+    <div class="panel p-3 space-y-0.5">
+      <div class="text-[10px] font-mono uppercase text-slate-400">Spread L2</div>
+      <div id="cbChStatSpread" class="text-base sm:text-lg font-extrabold font-mono text-sky-300 tabular-nums">-- bps</div>
+      <div id="cbChStatBidAsk" class="text-[10px] font-mono text-slate-400 truncate">-- / --</div>
+    </div>
+    <div class="panel p-3 space-y-0.5">
+      <div class="text-[10px] font-mono uppercase text-slate-400">Régimen Motor</div>
+      <div id="cbChStatRegime" class="text-sm sm:text-base font-extrabold font-mono text-slate-200">NEUTRAL</div>
+      <div id="cbChStatAdx" class="text-[10px] font-mono text-slate-400 tabular-nums">ADX 1h: --</div>
+    </div>
+    <div class="panel p-3 space-y-0.5">
+      <div class="text-[10px] font-mono uppercase text-slate-400">RSI (14)</div>
+      <div id="cbChStatRsi" class="text-base sm:text-lg font-extrabold font-mono text-slate-200 tabular-nums">--</div>
+      <div id="cbChStatBbPct" class="text-[10px] font-mono text-slate-400 tabular-nums">BB %ile: --</div>
+    </div>
+    <div class="panel p-3 space-y-0.5">
+      <div class="text-[10px] font-mono uppercase text-slate-400">ATR Activo</div>
+      <div id="cbChStatAtr" class="text-base sm:text-lg font-extrabold font-mono text-slate-200 tabular-nums">--</div>
+      <div id="cbChStatAtrPct" class="text-[10px] font-mono text-slate-400 tabular-nums">Volatilidad: --%</div>
+    </div>
+  </div>
+
+  <!-- Interactive Candlestick + Volume Chart -->
+  <div class="panel p-3 sm:p-4 space-y-2.5">
+    <div id="cbChartsPrimaryBlockerBanner" class="rounded-lg bg-[#090D16] border border-white/[0.08] px-3 py-2 text-xs font-mono text-slate-200 flex flex-wrap items-center justify-between gap-2">
+      <span id="cbChBlockerText">Analizando libro y velas en vivo…</span>
+      <span id="cbChSessionTag" class="text-[11px] text-slate-400">Sesión: --</span>
+    </div>
+    <div id="cbLiveMarketChart" data-testid="cb-live-chart" class="w-full h-[340px] sm:h-[430px] rounded-lg bg-[#090D16] border border-white/[0.08] overflow-hidden flex items-center justify-center text-xs font-mono text-slate-400">
+      Cargando velas reales de Coinbase…
+    </div>
+  </div>
+
+  <!-- Live Gate Diagnostics S1 & S2 -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <div class="panel p-4 space-y-3">
+      <div class="flex items-center justify-between border-b border-white/[0.08] pb-2">
+        <div>
+          <h3 class="text-xs font-mono font-extrabold uppercase text-emerald-300">Radar S1 · Tendencia &amp; Ruptura Donchian</h3>
+          <div id="cbChS1Sub" class="text-[11px] font-mono text-slate-400 mt-0.5">Estado de filtros de entrada</div>
+        </div>
+        <span id="cbChS1ReadyBadge" class="font-mono text-[11px] font-bold text-slate-300">ESPERANDO</span>
+      </div>
+      <div id="cbChartsGatesS1" class="space-y-1.5 text-xs font-mono">
+        <div class="text-slate-400 py-2">Cargando gates S1…</div>
+      </div>
+    </div>
+
+    <div class="panel p-4 space-y-3">
+      <div class="flex items-center justify-between border-b border-white/[0.08] pb-2">
+        <div>
+          <h3 class="text-xs font-mono font-extrabold uppercase text-cyan-300">Radar S2 · Maker Reversión en Rango</h3>
+          <div id="cbChS2Sub" class="text-[11px] font-mono text-slate-400 mt-0.5">Estado de filtros post_only</div>
+        </div>
+        <span id="cbChS2ReadyBadge" class="font-mono text-[11px] font-bold text-slate-300">ESPERANDO</span>
+      </div>
+      <div id="cbChartsGatesS2" class="space-y-1.5 text-xs font-mono">
+        <div class="text-slate-400 py-2">Cargando gates S2…</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ==========================================================================
+     VISTA PRO 2: ANALÍTICA PRO COINBASE (LIVE/PAPER + BACKTEST OOS)
+     ========================================================================== -->
+<section id="view-coinbase-analytics" class="view-section hidden space-y-4">
+  <div class="panel p-4 sm:p-5 bg-[#0F1624] border border-white/[0.08]">
+    <div class="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
+      <div class="space-y-1">
+        <div class="text-[11px] font-mono uppercase tracking-wider text-indigo-300">Rendimiento, Atribución y Drawdown</div>
+        <h2 class="text-base sm:text-lg font-extrabold text-white">Analítica Pro Coinbase (S1 + S2)</h2>
+        <p class="text-xs text-slate-400">Compara tus operaciones reales (Paper/LIVE) frente a la auditoría Walk-Forward Out-of-Sample.</p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2 xl:shrink-0">
+        <div role="group" aria-label="Fuente de analítica" class="inline-flex items-center p-1 rounded-lg bg-[#090D16] border border-white/[0.08] gap-1 shrink-0">
+          <button type="button" id="cbAnSrcBtn-live" onclick="window.CoinbaseProChartsUI && window.CoinbaseProChartsUI.selectAnalyticsSource('live')" class="px-3 py-1.5 min-h-[38px] rounded-md font-mono text-xs font-bold bg-sky-500/20 text-sky-200 border border-sky-400/40 cursor-pointer whitespace-nowrap">Live / Paper Real</button>
+          <button type="button" id="cbAnSrcBtn-backtest" onclick="window.CoinbaseProChartsUI && window.CoinbaseProChartsUI.selectAnalyticsSource('backtest')" class="px-3 py-1.5 min-h-[38px] rounded-md font-mono text-xs font-semibold text-slate-400 hover:text-white border border-transparent cursor-pointer whitespace-nowrap">Backtest OOS Validado</button>
+        </div>
+
+        <select id="cbAnModeFilter" aria-label="Filtrar modo Paper o Live" onchange="window.CoinbaseProChartsUI && window.CoinbaseProChartsUI.setAnalyticsMode(this.value)" class="field !w-auto min-h-[40px] font-mono text-xs shrink-0">
+          <option value="all">Modo: Todos</option>
+          <option value="paper">Modo: Paper</option>
+          <option value="live">Modo: LIVE</option>
+        </select>
+
+        <select id="cbAnAssetFilter" aria-label="Filtrar por activo" onchange="window.CoinbaseProChartsUI && window.CoinbaseProChartsUI.setAnalyticsAsset(this.value)" class="field !w-auto min-h-[40px] font-mono text-xs shrink-0">
+          <option value="ALL">Activo: Todos</option>
+          <option value="BTC">BTC</option>
+          <option value="ETH">ETH</option>
+          <option value="SOL">SOL</option>
+        </select>
+
+        <button type="button" onclick="window.CoinbaseProChartsUI && window.CoinbaseProChartsUI.refreshAnalytics()" class="px-3 py-1.5 min-h-[40px] rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-slate-200 font-mono text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0">
+          ↻ Actualizar
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- KPI Summary Cards -->
+  <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+    <div class="panel p-3.5 space-y-1">
+      <div class="text-[10px] font-mono uppercase text-slate-400">PnL Neto</div>
+      <div id="cbAnKpiPnl" class="text-lg sm:text-xl font-extrabold font-mono text-white tabular-nums">$0.00</div>
+      <div id="cbAnKpiEquity" class="text-[11px] font-mono text-slate-400 tabular-nums">Equity: --</div>
+    </div>
+    <div class="panel p-3.5 space-y-1">
+      <div class="text-[10px] font-mono uppercase text-slate-400">Win Rate / Trades</div>
+      <div id="cbAnKpiWinRate" class="text-lg sm:text-xl font-extrabold font-mono text-sky-300 tabular-nums">0.0%</div>
+      <div id="cbAnKpiTradesSub" class="text-[11px] font-mono text-slate-400 tabular-nums">0 trades (0W / 0L)</div>
+    </div>
+    <div class="panel p-3.5 space-y-1">
+      <div class="text-[10px] font-mono uppercase text-slate-400">Profit Factor</div>
+      <div id="cbAnKpiPf" class="text-lg sm:text-xl font-extrabold font-mono text-emerald-300 tabular-nums">0.00</div>
+      <div id="cbAnKpiAvgWl" class="text-[11px] font-mono text-slate-400 tabular-nums">Avg W/L: --</div>
+    </div>
+    <div class="panel p-3.5 space-y-1">
+      <div class="text-[10px] font-mono uppercase text-slate-400">Expectativa (R)</div>
+      <div id="cbAnKpiExpR" class="text-lg sm:text-xl font-extrabold font-mono text-indigo-300 tabular-nums">0.000R</div>
+      <div id="cbAnKpiFees" class="text-[11px] font-mono text-slate-400 tabular-nums">Fees + Fund: $0.00</div>
+    </div>
+    <div class="panel p-3.5 space-y-1 col-span-2 sm:col-span-1">
+      <div class="text-[10px] font-mono uppercase text-slate-400">Max Drawdown</div>
+      <div id="cbAnKpiMaxDd" class="text-lg sm:text-xl font-extrabold font-mono text-rose-300 tabular-nums">0.00%</div>
+      <div id="cbAnKpiSourceNote" class="text-[11px] font-mono text-slate-400 truncate">Live / Paper</div>
+    </div>
+  </div>
+
+  <!-- Equity & Drawdown Charts -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <div class="panel p-4 space-y-2">
+      <div class="flex items-center justify-between text-xs font-mono">
+        <span class="font-bold text-slate-200">Curva de Equity Coinbase</span>
+        <span id="cbAnEquityMeta" class="text-[11px] text-slate-400">--</span>
+      </div>
+      <div id="cbAnalyticsEquityChart" data-testid="cb-analytics-equity" class="w-full h-[240px] rounded-lg bg-[#090D16] border border-white/[0.08] overflow-hidden flex items-center justify-center text-xs font-mono text-slate-400">
+        Sin suficientes puntos de equity aún.
+      </div>
+    </div>
+
+    <div class="panel p-4 space-y-2">
+      <div class="flex items-center justify-between text-xs font-mono">
+        <span class="font-bold text-slate-200">Drawdown Histórico (%)</span>
+        <span id="cbAnDdMeta" class="text-[11px] text-slate-400">Underwater %</span>
+      </div>
+      <div id="cbAnalyticsDrawdownChart" data-testid="cb-analytics-dd" class="w-full h-[240px] rounded-lg bg-[#090D16] border border-white/[0.08] overflow-hidden flex items-center justify-center text-xs font-mono text-slate-400">
+        Sin datos de drawdown aún.
+      </div>
+    </div>
+  </div>
+
+  <!-- Attribution & R-Multiple Distribution -->
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+    <div class="panel p-4 space-y-2.5">
+      <h3 class="text-xs font-mono font-bold uppercase text-slate-200 border-b border-white/[0.08] pb-2">Atribución por Sistema (S1 vs S2)</h3>
+      <div id="cbAnalyticsBySystem" class="space-y-2 text-xs font-mono text-slate-300"></div>
+    </div>
+
+    <div class="panel p-4 space-y-2.5">
+      <h3 class="text-xs font-mono font-bold uppercase text-slate-200 border-b border-white/[0.08] pb-2">Atribución por Activo (BTC · ETH · SOL)</h3>
+      <div id="cbAnalyticsByAsset" class="space-y-2 text-xs font-mono text-slate-300"></div>
+    </div>
+
+    <div class="panel p-4 space-y-2.5">
+      <h3 class="text-xs font-mono font-bold uppercase text-slate-200 border-b border-white/[0.08] pb-2">Distribución R-Múltiples &amp; Salidas</h3>
+      <div id="cbAnalyticsRHist" class="w-full h-[136px] rounded-lg bg-[#090D16] border border-white/[0.06] p-1"></div>
+      <div id="cbAnalyticsExitReasons" class="space-y-1 text-[11px] font-mono text-slate-400 pt-1"></div>
+    </div>
+  </div>
+
+  <!-- Trade Log (Desktop Table + Mobile Cards) -->
+  <div class="panel p-4 space-y-3">
+    <div class="flex items-center justify-between border-b border-white/[0.08] pb-2">
+      <h3 class="text-xs font-mono font-bold uppercase text-slate-200">Registro Detallado de Operaciones Coinbase</h3>
+      <span id="cbAnTradesBadge" class="text-[11px] font-mono text-slate-400 tabular-nums">0 trades</span>
+    </div>
+
+    <div id="cbAnalyticsTradesDesktop" class="hidden md:block overflow-x-auto">
+      <table class="w-full text-left border-collapse font-mono text-xs tabular-nums">
+        <thead>
+          <tr class="border-b border-white/[0.09] text-[10px] uppercase text-slate-400">
+            <th class="py-2 pr-3">Fecha UTC</th>
+            <th class="py-2 px-2">Sistema</th>
+            <th class="py-2 px-2">Activo</th>
+            <th class="py-2 px-2">Lado</th>
+            <th class="py-2 px-2 text-right">Entrada → Salida</th>
+            <th class="py-2 px-2">Motivo</th>
+            <th class="py-2 px-2 text-right">R Real</th>
+            <th class="py-2 pl-2 text-right">PnL Neto</th>
+          </tr>
+        </thead>
+        <tbody id="cbAnalyticsTradesBody" class="divide-y divide-white/[0.06] text-slate-200">
+          <tr><td colspan="8" class="py-4 text-center text-slate-400">Sin operaciones cerradas registradas.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div id="cbAnalyticsTradesMobile" class="md:hidden space-y-2 text-xs font-mono">
+      <div class="py-3 text-center text-slate-400">Sin operaciones cerradas registradas.</div>
+    </div>
+  </div>
+</section>
+

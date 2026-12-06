@@ -48,7 +48,9 @@ import {
   type CryptoAssetSymbol,
   type PositionDirection,
 } from "./coinbaseBreakoutStrategy.js";
+import type { CryptoCandle } from "./cryptoIndicators.js";
 import { buildStrategyConfigsFromRules } from "./coinbaseRulesConfig.js";
+import { evaluateAssetLiveGates } from "./coinbaseMarketAnalytics.js";
 import {
   evaluateRangeMakerOpenPositionStep,
   evaluateRangeMakerQuotes,
@@ -106,6 +108,7 @@ export interface CoinbaseUserBotStatus {
       lastPrice: number;
       spreadBps: number;
       stale: boolean;
+      primaryBlocker?: string;
     }
   >;
   openPositionsCount: number;
@@ -142,6 +145,9 @@ export class CoinbaseUserBot {
   };
   private regimeStateByAsset = new Map<CryptoAssetSymbol, CryptoRegimeHysteresisState>();
   private latestRegimeDecision = new Map<CryptoAssetSymbol, CryptoRegimeDecision>();
+  private latestPrimaryBlocker = new Map<CryptoAssetSymbol, string>();
+  private latestCandles15m = new Map<CryptoAssetSymbol, { candles: CryptoCandle[]; updatedAtMs: number }>();
+  private latestCandles1h = new Map<CryptoAssetSymbol, { candles: CryptoCandle[]; updatedAtMs: number }>();
   private latestBooks = new Map<CryptoAssetSymbol, { summary: CoinbaseL2BookSummary; updatedAtMs: number }>();
   private lastEvaluated15mBarTs = new Map<CryptoAssetSymbol, number>();
   private lastFundingHourSec = new Map<CryptoAssetSymbol, number>();
@@ -712,6 +718,9 @@ export class CoinbaseUserBot {
 
         if (c15.candles.length === 0 || c1h.candles.length === 0) continue;
 
+        this.latestCandles15m.set(asset, { candles: c15.candles, updatedAtMs: nowSec * 1000 });
+        this.latestCandles1h.set(asset, { candles: c1h.candles, updatedAtMs: nowSec * 1000 });
+
         const prevHyst = this.regimeStateByAsset.get(asset) || null;
         const lastBar = c15.candles[c15.candles.length - 1];
         const isNew15mBar = this.lastEvaluated15mBarTs.get(asset) !== lastBar.ts;
@@ -728,6 +737,21 @@ export class CoinbaseUserBot {
           this.lastEvaluated15mBarTs.set(asset, lastBar.ts);
         }
         this.latestRegimeDecision.set(asset, regimeDec);
+        const liveGates = evaluateAssetLiveGates({
+          asset,
+          candles15m: c15.candles,
+          candles1h: c1h.candles,
+          book: bookSummary,
+          regimeDecision: regimeDec,
+          rules: cfg.strategy_rules,
+          s1CapitalUsd: s1EffectiveCap,
+          s2CapitalUsd: s2EffectiveCap,
+          product: spec,
+          s1Enabled: cfg.s1_enabled,
+          s2Enabled: cfg.s2_enabled,
+          lastSlExitBarTs: this.lastSlBarTsS1.get(asset) ?? null,
+        });
+        this.latestPrimaryBlocker.set(asset, liveGates.primaryBlocker);
 
         // Hourly funding accrual on open positions
         const currentHourSec = Math.floor(nowSec / 3600) * 3600;
@@ -1282,6 +1306,29 @@ export class CoinbaseUserBot {
     return res;
   }
 
+  getCachedMarketData(asset: CryptoAssetSymbol): {
+    product: CfmProductSpec;
+    candles15m: CryptoCandle[];
+    candles1h: CryptoCandle[];
+    book: CoinbaseL2BookSummary | null;
+    regimeDecision: CryptoRegimeDecision | null;
+    lastSlBarTsS1: number | null;
+    updatedAtMs: number;
+  } {
+    const c15 = this.latestCandles15m.get(asset);
+    const c1h = this.latestCandles1h.get(asset);
+    const b = this.latestBooks.get(asset);
+    return {
+      product: this.productSpecs[asset] || DEFAULT_CFM_PRODUCT_SPECS[asset],
+      candles15m: c15 ? c15.candles : [],
+      candles1h: c1h ? c1h.candles : [],
+      book: b ? b.summary : null,
+      regimeDecision: this.latestRegimeDecision.get(asset) || null,
+      lastSlBarTsS1: this.lastSlBarTsS1.get(asset) ?? null,
+      updatedAtMs: Math.min(c15?.updatedAtMs || 0, c1h?.updatedAtMs || 0, b?.updatedAtMs || 0),
+    };
+  }
+
   getStatus(): CoinbaseUserBotStatus {
     const pubCfg = getCoinbaseConfigForClient(this.userId);
     const openPos = getCoinbaseOpenPositions(this.userId, pubCfg.mode);
@@ -1304,6 +1351,7 @@ export class CoinbaseUserBot {
         lastPrice: b?.summary.midPrice || 0,
         spreadBps: b?.summary.spreadBps || 0,
         stale,
+        primaryBlocker: this.latestPrimaryBlocker.get(a) || undefined,
       };
     }
 

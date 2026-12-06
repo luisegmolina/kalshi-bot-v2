@@ -2662,6 +2662,119 @@
       }
     }
 
+    function getSidebarIsMobile() {
+      return typeof window !== "undefined" && window.innerWidth < 1024;
+    }
+
+    function applySidebarLayout() {
+      const aside = document.getElementById("appSidebar");
+      const backdrop = document.getElementById("sidebarBackdrop");
+      const btnToggle = document.getElementById("btnToggleSidebar");
+      const btnFlip = document.getElementById("btnFlipSidebarSide");
+      const side = STATE.sidebarSide === "right" ? "right" : "left";
+      const open = Boolean(STATE.sidebarOpen);
+      const isMob = getSidebarIsMobile();
+
+      document.body.dataset.sidebarSide = side;
+      document.body.dataset.sidebarOpen = open ? "true" : "false";
+
+      if (aside) {
+        aside.setAttribute("data-side", side);
+        aside.setAttribute("data-open", open ? "true" : "false");
+      }
+      if (backdrop) {
+        backdrop.classList.toggle("hidden", !(isMob && open));
+      }
+      if (btnToggle) {
+        btnToggle.setAttribute("aria-expanded", open ? "true" : "false");
+      }
+      if (btnFlip) {
+        btnFlip.textContent = side === "left" ? "⇆ Der" : "⇆ Izq";
+      }
+
+      if (typeof syncFixedHudSpacer === "function") {
+        setTimeout(() => syncFixedHudSpacer(), 240);
+      }
+      if (window.CoinbaseProChartsUI && typeof window.CoinbaseProChartsUI.handleResize === "function") {
+        setTimeout(() => window.CoinbaseProChartsUI.handleResize(), 240);
+      }
+    }
+
+    function toggleSidebar() {
+      STATE.sidebarOpen = !STATE.sidebarOpen;
+      if (!getSidebarIsMobile()) {
+        try {
+          localStorage.setItem("kalshi_sidebar_open", STATE.sidebarOpen ? "1" : "0");
+        } catch {}
+      }
+      applySidebarLayout();
+    }
+
+    function openSidebar() {
+      STATE.sidebarOpen = true;
+      if (!getSidebarIsMobile()) {
+        try {
+          localStorage.setItem("kalshi_sidebar_open", "1");
+        } catch {}
+      }
+      applySidebarLayout();
+    }
+
+    function closeSidebar() {
+      STATE.sidebarOpen = false;
+      if (!getSidebarIsMobile()) {
+        try {
+          localStorage.setItem("kalshi_sidebar_open", "0");
+        } catch {}
+      }
+      applySidebarLayout();
+    }
+
+    function toggleSidebarSide() {
+      STATE.sidebarSide = STATE.sidebarSide === "right" ? "left" : "right";
+      try {
+        localStorage.setItem("kalshi_sidebar_side", STATE.sidebarSide);
+      } catch {}
+      applySidebarLayout();
+    }
+
+    function initSidebarDrawer() {
+      try {
+        const savedSide = localStorage.getItem("kalshi_sidebar_side");
+        STATE.sidebarSide = savedSide === "right" ? "right" : "left";
+        const savedOpen = localStorage.getItem("kalshi_sidebar_open");
+        STATE.sidebarOpen = getSidebarIsMobile() ? false : savedOpen !== "0";
+      } catch {
+        STATE.sidebarSide = "left";
+        STATE.sidebarOpen = !getSidebarIsMobile();
+      }
+      applySidebarLayout();
+
+      let wasMobile = getSidebarIsMobile();
+      window.addEventListener("resize", () => {
+        const nowMob = getSidebarIsMobile();
+        if (nowMob !== wasMobile) {
+          wasMobile = nowMob;
+          if (nowMob) {
+            STATE.sidebarOpen = false;
+          } else {
+            try {
+              STATE.sidebarOpen = localStorage.getItem("kalshi_sidebar_open") !== "0";
+            } catch {
+              STATE.sidebarOpen = true;
+            }
+          }
+          applySidebarLayout();
+        }
+      });
+
+      document.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape" && STATE.sidebarOpen && getSidebarIsMobile()) {
+          closeSidebar();
+        }
+      });
+    }
+
     function switchView(name) {
       STATE.view = name;
       const domSection = name === "markets" ? "command" : name === "logs" ? "analytics" : name;
@@ -2679,15 +2792,20 @@
         activeNav.classList.remove("text-slate-400", "border-transparent");
       }
 
-      document.querySelectorAll(".mob-nav-btn").forEach((b) => {
-        const isAct = b.dataset.view === name;
-        b.classList.toggle("bg-white/[0.08]", isAct);
-        b.classList.toggle("text-white", isAct);
-        b.classList.toggle("text-slate-400", !isAct);
-      });
+      if (getSidebarIsMobile() && STATE.sidebarOpen) {
+        closeSidebar();
+      }
 
       const apiBanner = document.getElementById("apiBanner");
-      if (apiBanner) apiBanner.classList.toggle("hidden", domSection === "config" || domSection === "portfolio" || domSection === "coinbase" || Boolean(STATE.hasApiKeys));
+      if (apiBanner) {
+        const isCryptoOrConfig =
+          domSection === "config" ||
+          domSection === "portfolio" ||
+          domSection === "coinbase" ||
+          domSection === "coinbase-charts" ||
+          domSection === "coinbase-analytics";
+        apiBanner.classList.toggle("hidden", isCryptoOrConfig || Boolean(STATE.hasApiKeys));
+      }
 
       if (domSection === "command") {
         if (typeof connectChartStream === "function") connectChartStream(STATE.series);
@@ -2725,8 +2843,13 @@
           renderCustomPresets();
           loadLocalMlStatus();
           window.scrollTo({ top: 0, behavior: "smooth" });
-        } else if (domSection === "portfolio" || domSection === "coinbase") {
-          ensureCryptoPortfolioBundleLoaded();
+        } else if (
+          domSection === "portfolio" ||
+          domSection === "coinbase" ||
+          domSection === "coinbase-charts" ||
+          domSection === "coinbase-analytics"
+        ) {
+          ensureCryptoPortfolioBundleLoaded(name);
           window.scrollTo({ top: 0, behavior: "smooth" });
         } else {
           window.scrollTo({ top: 0, behavior: "smooth" });
@@ -2735,26 +2858,46 @@
     }
 
     let cryptoBundleLoading = false;
-    function ensureCryptoPortfolioBundleLoaded() {
+    let cryptoChartsBundleLoading = false;
+    function ensureCryptoPortfolioBundleLoaded(activeViewName) {
+      const targetView = activeViewName || STATE.view;
       if (window.CryptoPortfolioUI && typeof window.CryptoPortfolioUI.onTabActivated === "function") {
         window.CryptoPortfolioUI.onTabActivated();
-        return;
+      } else if (!cryptoBundleLoading) {
+        cryptoBundleLoading = true;
+        const sc = document.createElement("script");
+        sc.src = "/app-crypto-portfolio.js";
+        sc.async = true;
+        sc.onload = function () {
+          cryptoBundleLoading = false;
+          if (window.CryptoPortfolioUI && typeof window.CryptoPortfolioUI.onTabActivated === "function") {
+            window.CryptoPortfolioUI.onTabActivated();
+          }
+        };
+        sc.onerror = function () {
+          cryptoBundleLoading = false;
+        };
+        document.body.appendChild(sc);
       }
-      if (cryptoBundleLoading) return;
-      cryptoBundleLoading = true;
-      const sc = document.createElement("script");
-      sc.src = "/app-crypto-portfolio.js";
-      sc.async = true;
-      sc.onload = function () {
-        cryptoBundleLoading = false;
-        if (window.CryptoPortfolioUI && typeof window.CryptoPortfolioUI.onTabActivated === "function") {
-          window.CryptoPortfolioUI.onTabActivated();
-        }
-      };
-      sc.onerror = function () {
-        cryptoBundleLoading = false;
-      };
-      document.body.appendChild(sc);
+
+      if (window.CoinbaseProChartsUI && typeof window.CoinbaseProChartsUI.onTabActivated === "function") {
+        window.CoinbaseProChartsUI.onTabActivated(targetView);
+      } else if (!cryptoChartsBundleLoading) {
+        cryptoChartsBundleLoading = true;
+        const sc2 = document.createElement("script");
+        sc2.src = "/app-coinbase-pro-charts.js";
+        sc2.async = true;
+        sc2.onload = function () {
+          cryptoChartsBundleLoading = false;
+          if (window.CoinbaseProChartsUI && typeof window.CoinbaseProChartsUI.onTabActivated === "function") {
+            window.CoinbaseProChartsUI.onTabActivated(STATE.view);
+          }
+        };
+        sc2.onerror = function () {
+          cryptoChartsBundleLoading = false;
+        };
+        document.body.appendChild(sc2);
+      }
     }
 
     function highlightActivePresetCard() {
@@ -4274,6 +4417,7 @@
     }
 
     document.addEventListener("DOMContentLoaded", () => {
+      initSidebarDrawer();
       updateSlBoundsHint();
       renderAutoSwitchHistory([], STATE.adminStrategyOverride);
       loadLocalMlStatus();
