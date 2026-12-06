@@ -6,7 +6,11 @@ import {
   computeWilderRsiSeries,
   type CryptoCandle,
 } from "./cryptoIndicators.js";
-import type { CryptoRegimeDecision } from "./cryptoRegimeEngine.js";
+import {
+  evaluateCryptoLiquiditySession,
+  type CryptoRegimeDecision,
+  type CryptoSessionFilterConfig,
+} from "./cryptoRegimeEngine.js";
 import {
   computeCoinbaseOrderFeeUsd,
   computeEffectiveMarginRate,
@@ -32,11 +36,13 @@ export interface CoinbaseRangeMakerConfig {
   layer1StdMult: number;
   /** Bollinger std multiplier for Layer 2 maker entry (default: 2.6). */
   layer2StdMult: number;
-  /** Bollinger std multiplier candidate for Hard SL (default: 3.2). */
+  /** Bollinger std multiplier candidate for Hard SL when `hardStopMode === "closer_of_sigma_atr"` (default: 3.2). */
   hardStopStdMult: number;
-  /** Wilder ATR multiplier candidate for Hard SL (default: 1.8). */
+  /** Wilder ATR multiplier for Hard SL (default: 2.0 — widened to survive 15m post_only liquidity sweeps). */
   hardStopAtrMult: number;
-  /** Minimum Hard SL distance as fraction of entry price — Hard SL is NEVER closer than this floor (default: 0.0045 = 0.45%). */
+  /** Hard SL distance mode: `"atr_primary"` (default, uses `hardStopAtrMult * ATR` floored by `minHardStopPct`) or `"closer_of_sigma_atr"`. */
+  hardStopMode: "atr_primary" | "closer_of_sigma_atr";
+  /** Minimum Hard SL distance as fraction of entry price — Hard SL is NEVER closer than this floor (default: 0.0055 = 0.55%). */
   minHardStopPct: number;
   /** Wilder RSI period on 15m closes (default: 14). */
   rsiPeriod: number;
@@ -44,15 +50,17 @@ export interface CoinbaseRangeMakerConfig {
   atrPeriod: number;
   /** EMA period used alongside 00:00 UTC VWAP for mean-reversion TP target (default: 20). */
   emaPeriod: number;
-  /** Maximum RSI(14) to arm LONG maker quotes at lower Bollinger bands (default: 36). */
+  /** Maximum RSI(14) to arm LONG maker quotes at lower Bollinger bands (default: 33). */
   rsiLongTriggerMax: number;
-  /** Minimum RSI(14) to arm SHORT maker quotes at upper Bollinger bands when `allowShort` is true (default: 64). */
+  /** Minimum RSI(14) to arm SHORT maker quotes at upper Bollinger bands when `allowShort` is true (default: 67). */
   rsiShortTriggerMin: number;
+  /** Maximum signal candle range in ATR multiples (`(high - low) / atr15m`) to avoid quoting into momentum crash candles (default: 2.2). */
+  maxSignalBarAtrMult: number;
   /** Allow SHORT range entries (default: false — LONG-only by default unless enabled). */
   allowShort: boolean;
   /** Maximum number of staggered `post_only` entry layers (default: 2). */
   maxLayers: 1 | 2;
-  /** Maximum combined risk across ALL S2 layers as fraction of S2 capital (default: 0.01 = 1.0%, ~$21 on $2,100). */
+  /** Maximum combined risk across ALL S2 layers as fraction of S2 capital (default: 0.0055 = 0.55%, ~$11.55 on $2,100). */
   maxTotalRiskPct: number;
   /** Fraction of `maxTotalRiskPct` budgeted to Layer 1 when 2 layers are armed (default: 0.50). */
   layer1RiskShare: number;
@@ -64,12 +72,14 @@ export interface CoinbaseRangeMakerConfig {
   maxPostOnlyRetries: number;
   /** Maximum live orderbook spread in bps to quote in range (default: 10.0). */
   maxSpreadBps: number;
-  /** Minimum net effective Reward:Risk ratio required per layer after maker/taker fees (default: 0.65). */
+  /** Minimum net effective Reward:Risk ratio required per layer after maker/taker fees (default: 0.45). */
   minEffectiveRr: number;
   /** Assumed taker stop slippage in bps (default: 3.0). */
   assumedStopSlippageBps: number;
   /** Time-Stop in `15m` bars (`default: 16` bars = `4 hours`). */
   timeStopBars15m: number;
+  /** Operational liquidity session filter configuration (blocks weekends & dead Asian hours). */
+  sessionFilter?: Partial<CryptoSessionFilterConfig>;
   /**
    * Policy when an open S2 position experiences a transition out of `RANGE_CALM` into `VOL_SHOCK` or an opposing trend:
    * - `"flatten_or_be"` (default): immediately exits at market if below net Break-Even or in `VOL_SHOCK`; otherwise locks Hard SL at net Break-Even.
@@ -83,22 +93,24 @@ export const DEFAULT_COINBASE_RANGE_MAKER_CONFIG: Readonly<CoinbaseRangeMakerCon
   layer1StdMult: 2.0,
   layer2StdMult: 2.6,
   hardStopStdMult: 3.2,
-  hardStopAtrMult: 1.8,
-  minHardStopPct: 0.0045,
+  hardStopAtrMult: 2.0,
+  hardStopMode: "atr_primary",
+  minHardStopPct: 0.0055,
   rsiPeriod: 14,
   atrPeriod: 14,
   emaPeriod: 20,
-  rsiLongTriggerMax: 36,
-  rsiShortTriggerMin: 64,
+  rsiLongTriggerMax: 42,
+  rsiShortTriggerMin: 58,
+  maxSignalBarAtrMult: 2.2,
   allowShort: false,
-  maxLayers: 2,
-  maxTotalRiskPct: 0.01,
+  maxLayers: 1,
+  maxTotalRiskPct: 0.005,
   layer1RiskShare: 0.5,
   maxEffectiveLeverage: 1.5,
   respectOvernightMargin: true,
   maxPostOnlyRetries: 3,
   maxSpreadBps: 10.0,
-  minEffectiveRr: 0.65,
+  minEffectiveRr: 0.45,
   assumedStopSlippageBps: 3.0,
   timeStopBars15m: 16,
   adverseRegimePolicy: "flatten_or_be",
@@ -229,7 +241,8 @@ export function repriceRejectedPostOnlyOrder(params: {
 
 /**
  * Computes S2 Hard SL:
- * "Hard SL a 3.2σ o 1.8x ATR, el más cercano a la entrada pero nunca menor que un mínimo configurable."
+ * - Default (`hardStopMode === "atr_primary"`): ATR-based stop (`hardStopAtrMult * ATR`, default `2.0x ATR`) floored by `minHardStopPct` to prevent same-bar 15m liquidity-sweep stop-outs on `post_only` fills.
+ * - Optional (`hardStopMode === "closer_of_sigma_atr"`): closer of `hardStopStdMult` sigma vs `hardStopAtrMult * ATR`, floored by `minHardStopPct`.
  */
 export function computeS2HardStopPrice(params: {
   entryPrice: number;
@@ -239,39 +252,44 @@ export function computeS2HardStopPrice(params: {
   atr15m: number;
   product: CfmProductSpec;
   config?: Partial<CoinbaseRangeMakerConfig>;
-}): { hardStopPrice: number; stopDistPrice: number; governingRule: "3.2_sigma" | "1.8_atr" | "min_floor" } {
+}): { hardStopPrice: number; stopDistPrice: number; governingRule: "atr_stop" | "3.2_sigma" | "1.8_atr" | "min_floor" } {
   const cfg: CoinbaseRangeMakerConfig = { ...DEFAULT_COINBASE_RANGE_MAKER_CONFIG, ...(params.config || {}) };
   const { entryPrice, side, bbMiddle, bbStdPop, atr15m, product } = params;
   const tick = product.priceIncrement;
 
-  const band32 =
-    side === "LONG"
-      ? bbMiddle - cfg.hardStopStdMult * bbStdPop
-      : bbMiddle + cfg.hardStopStdMult * bbStdPop;
-  const dist32Sigma = side === "LONG" ? entryPrice - band32 : band32 - entryPrice;
-  const dist18Atr = cfg.hardStopAtrMult * atr15m;
+  const distAtr = cfg.hardStopAtrMult * atr15m;
   const minFloorDist = cfg.minHardStopPct * entryPrice;
 
-  let closerCandidate: number;
-  let rule: "3.2_sigma" | "1.8_atr" | "min_floor";
+  let chosenDist: number;
+  let rule: "atr_stop" | "3.2_sigma" | "1.8_atr" | "min_floor";
 
-  if (dist32Sigma > 0 && dist32Sigma <= dist18Atr) {
-    closerCandidate = dist32Sigma;
-    rule = "3.2_sigma";
+  if (cfg.hardStopMode === "closer_of_sigma_atr") {
+    const bandSigma =
+      side === "LONG"
+        ? bbMiddle - cfg.hardStopStdMult * bbStdPop
+        : bbMiddle + cfg.hardStopStdMult * bbStdPop;
+    const distSigma = side === "LONG" ? entryPrice - bandSigma : bandSigma - entryPrice;
+    if (distSigma > 0 && distSigma <= distAtr) {
+      chosenDist = distSigma;
+      rule = "3.2_sigma";
+    } else {
+      chosenDist = distAtr;
+      rule = "1.8_atr";
+    }
   } else {
-    closerCandidate = dist18Atr;
-    rule = "1.8_atr";
+    chosenDist = distAtr;
+    rule = "atr_stop";
   }
 
-  if (closerCandidate < minFloorDist) {
-    closerCandidate = minFloorDist;
+  if (chosenDist < minFloorDist) {
+    chosenDist = minFloorDist;
     rule = "min_floor";
   }
 
   const hardStopPrice =
     side === "LONG"
-      ? Math.min(roundPriceDownToTick(entryPrice - tick, tick), roundPriceDownToTick(entryPrice - closerCandidate, tick))
-      : Math.max(roundPriceUpToTick(entryPrice + tick, tick), roundPriceUpToTick(entryPrice + closerCandidate, tick));
+      ? Math.min(roundPriceDownToTick(entryPrice - tick, tick), roundPriceDownToTick(entryPrice - chosenDist, tick))
+      : Math.max(roundPriceUpToTick(entryPrice + tick, tick), roundPriceUpToTick(entryPrice + chosenDist, tick));
 
   return {
     hardStopPrice,
@@ -292,7 +310,7 @@ export interface S2LayerOrderPlan {
   tpLimitPrice: number;
   tpTargetSource: "VWAP" | "EMA20";
   hardStopPrice: number;
-  hardStopRule: "3.2_sigma" | "1.8_atr" | "min_floor";
+  hardStopRule: "atr_stop" | "3.2_sigma" | "1.8_atr" | "min_floor";
   timeStopBars15m: number;
   actualRiskUsd: number;
   netExpectedRewardUsd: number;
@@ -405,7 +423,13 @@ export function evaluateRangeMakerQuotes(input: EvaluateRangeMakerInput): RangeM
   const bar = input.candles15m[idx];
   const causalLen = idx + 1;
 
-  // 1. Strict `RANGE_CALM` gate — immediately cancels pending maker orders when leaving `RANGE_CALM`!
+  // 1. Operational Liquidity Session Filter — cancels pending resting maker orders into weekends / Asian dead zone!
+  const sessionDec = evaluateCryptoLiquiditySession(bar.ts + 900, cfg.sessionFilter);
+  if (!sessionDec.allowed) {
+    return disarm(`session_blocked:${sessionDec.reason}`, true, bar.ts);
+  }
+
+  // 2. Strict `RANGE_CALM` gate — immediately cancels pending maker orders when leaving `RANGE_CALM`!
   if (!input.regimeDecision.s2Allowed || input.regimeDecision.regime !== "RANGE_CALM") {
     return disarm(`regime_not_range_calm:${input.regimeDecision.regime}`, true, bar.ts);
   }
@@ -470,11 +494,13 @@ export function evaluateRangeMakerQuotes(input: EvaluateRangeMakerInput): RangeM
     spreadBps,
   };
 
-  // Determine active mean-reversion side
+  // Determine active mean-reversion side: rest passive maker limit at 2.0σ BEFORE price closes outside the band!
+  const lowerArmZone = bbMiddle - 0.5 * bbStdPop;
+  const upperArmZone = bbMiddle + 0.5 * bbStdPop;
   let side: PositionDirection | null = null;
-  if (bar.close <= bbLower2_0 * 1.0015 && rsi14 <= cfg.rsiLongTriggerMax) {
+  if (bar.close <= lowerArmZone && rsi14 <= cfg.rsiLongTriggerMax) {
     side = "LONG";
-  } else if (bar.close >= bbUpper2_0 * 0.9985 && rsi14 >= cfg.rsiShortTriggerMin) {
+  } else if (bar.close >= upperArmZone && rsi14 >= cfg.rsiShortTriggerMin) {
     if (!cfg.allowShort) {
       return disarm("short_disabled_in_s2", false, bar.ts, diagnostics);
     }
@@ -483,6 +509,29 @@ export function evaluateRangeMakerQuotes(input: EvaluateRangeMakerInput): RangeM
 
   if (!side) {
     return disarm("no_band_rsi_extremity", false, bar.ts, diagnostics);
+  }
+
+  // Anti-falling-knife guard: block mean-reversion entries on expanding momentum crash candles or adverse HTF drift
+  const barRange = bar.high - bar.low;
+  if (barRange > cfg.maxSignalBarAtrMult * atr15m) {
+    return disarm("impulse_crash_candle_knife_guard", true, bar.ts, diagnostics);
+  }
+  const m = input.regimeDecision.metrics;
+  if (m) {
+    if (
+      side === "LONG" &&
+      ((m.macroSlope1hPct !== undefined && Number.isFinite(m.macroSlope1hPct) && m.macroSlope1hPct < -0.08) ||
+        m.slope4hPct < -0.12)
+    ) {
+      return disarm("macro_downtrend_knife_guard", true, bar.ts, diagnostics);
+    }
+    if (
+      side === "SHORT" &&
+      ((m.macroSlope1hPct !== undefined && Number.isFinite(m.macroSlope1hPct) && m.macroSlope1hPct > 0.08) ||
+        m.slope4hPct > 0.12)
+    ) {
+      return disarm("macro_uptrend_knife_guard", true, bar.ts, diagnostics);
+    }
   }
 
   const alreadyFilled = Math.max(0, Math.trunc(input.alreadyFilledLayers ?? 0));

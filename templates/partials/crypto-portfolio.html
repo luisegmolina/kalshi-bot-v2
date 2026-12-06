@@ -229,11 +229,11 @@
         <span id="cbGateBadgeS1" class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 font-mono text-[10px] font-extrabold text-amber-200">NO VALIDADO</span>
       </div>
       <ul class="text-[11px] text-slate-300 space-y-1 font-mono">
-        <li>• Régimen 4h alineado (TREND_UP / TREND_DOWN)</li>
-        <li>• Compresión BB + Ruptura Donchian 20 velas</li>
-        <li>• Vol &gt;= 1.35x · Mecha &lt;= 45% · Spread &lt;= 8 bps</li>
+        <li>• Macro 4h EMA120 + 1h EMA200 + ADX &gt;= 23 (sin look-ahead)</li>
+        <li>• Compresión BB + Donchian 20 · Lun–Vie 07:00–22:00 UTC</li>
+        <li>• Vol &gt;= 1.55x SMA20 · Mecha &lt;= 35% · Spread &lt;= 8 bps</li>
         <li>• Riesgo 1.0% (~$31.50) · Omite si redondeo &gt; 1.25x</li>
-        <li>• SL 1.5x ATR · BE neto +1.2R · Parcial +1.5R · Trail 2.0x</li>
+        <li>• SL 1.8x ATR · TP Limit 2.05R (1:2) · BE neto +1.55R</li>
       </ul>
       <label class="flex items-center justify-between pt-2 border-t border-white/[0.06] text-xs font-semibold text-slate-200 cursor-pointer">
         <span>Habilitar S1 en Motor</span>
@@ -251,10 +251,10 @@
         <span id="cbGateBadgeS2" class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 font-mono text-[10px] font-extrabold text-amber-200">NO VALIDADO</span>
       </div>
       <ul class="text-[11px] text-slate-300 space-y-1 font-mono">
-        <li>• Armado estricto en RANGE_CALM (cancela al salir)</li>
-        <li>• VWAP 00:00 UTC + Bollinger Pob. 2.0σ / 2.6σ + RSI(14)</li>
-        <li>• Hasta 2 capas post_only · Riesgo total &lt;= 1.0% (~$21)</li>
-        <li>• Hard SL min(3.2σ, 1.8x ATR) · Time-Stop 16 velas (4h)</li>
+        <li>• Solo RANGE_CALM (bajo ADX + EMA macro plana, 0 cuchillos)</li>
+        <li>• VWAP 00:00 UTC + Bollinger Pob. 2.0σ + RSI(14)</li>
+        <li>• Orden post_only pasiva · Riesgo reducido 0.50% (~$10.50)</li>
+        <li>• Hard SL 2.0x ATR (anti-barrido) · Time-Stop 16 velas (4h)</li>
       </ul>
       <div class="pt-2 border-t border-white/[0.06] space-y-2 text-xs">
         <label class="flex items-center justify-between font-semibold text-slate-200 cursor-pointer">

@@ -38,6 +38,8 @@ export interface CoinbaseRoutesDeps {
   clientIp: (req: Request) => string;
   /** Optional override for deterministic route unit tests without external network calls. */
   clientFactoryForVerify?: (keyName: string, privateKeyPem: string, userId: number) => CoinbaseClient;
+  /** Optional override for empirical backtest JSON in isolated route unit tests. */
+  empiricalSummaryOverride?: Record<string, any> | null;
 }
 
 function loadEmpiricalBacktestSummaryCached(): Record<string, any> | null {
@@ -53,6 +55,10 @@ function loadEmpiricalBacktestSummaryCached(): Record<string, any> | null {
 export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
   const router = express.Router();
   const { getCurrentUser, requireAdmin, clientIp } = deps;
+  const getEmpiricalSummary = (): Record<string, any> | null =>
+    deps.empiricalSummaryOverride !== undefined
+      ? deps.empiricalSummaryOverride
+      : loadEmpiricalBacktestSummaryCached();
 
   // Dedicated per-user/IP rate limiter for Coinbase & Portfolio mutation endpoints (max 45 writes / min)
   const writeRateBuckets = new Map<string, { count: number; resetAtMs: number }>();
@@ -91,7 +97,7 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
     const overview = portfolioRiskSupervisor.evaluatePortfolio(user.id, telemetry);
     const coinbaseCfg = getCoinbaseConfigForClient(user.id);
     const botStatus = bot.getStatus();
-    const empirical = loadEmpiricalBacktestSummaryCached();
+    const empirical = getEmpiricalSummary();
 
     const s1GateLabel =
       coinbaseCfg.s1_live_validated
@@ -389,7 +395,7 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
     // 3) Check Validation Gate ("NO VALIDADO" requires explicit extra written confirmation!)
     const rawCfg = getCoinbaseConfig(user.id);
     const pubCfg = getCoinbaseConfigForClient(user.id);
-    const empirical = loadEmpiricalBacktestSummaryCached();
+    const empirical = getEmpiricalSummary();
     const s1Unvalidated =
       rawCfg.s1_enabled &&
       !rawCfg.s1_live_validated &&

@@ -308,6 +308,7 @@ test("F6 — Telemetry JWT/PEM Redaction, Legacy v1->v2 DB Migration, Paper/Live
           throw new Error("not_admin");
         },
         clientIp: () => "127.0.0.1",
+        empiricalSummaryOverride: null,
         clientFactoryForVerify: () =>
           ({
             verifyKeyPermissionsForLive: async () => ({

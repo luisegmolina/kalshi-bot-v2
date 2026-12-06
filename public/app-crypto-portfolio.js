@@ -415,6 +415,13 @@
   function renderBacktestSummaryUi(bt, lagInfo) {
     if (!bt || !bt.systems) return;
 
+    if (bt.systems.S1?.validationGate?.statusLabel) {
+      renderValidationBadge(document.getElementById("cbGateBadgeS1"), bt.systems.S1.validationGate.statusLabel);
+    }
+    if (bt.systems.S2?.validationGate?.statusLabel) {
+      renderValidationBadge(document.getElementById("cbGateBadgeS2"), bt.systems.S2.validationGate.statusLabel);
+    }
+
     const lagEl = document.getElementById("cbBtLagMeta");
     const lag = lagInfo || bt.mainThreadEventLoopLagMs;
     if (lagEl && lag) {

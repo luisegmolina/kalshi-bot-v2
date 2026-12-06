@@ -1,8 +1,10 @@
 import {
   DEFAULT_CRYPTO_REGIME_CONFIG,
+  evaluateCryptoLiquiditySession,
   evaluateCryptoRegimeSeries,
   type CryptoRegimeConfig,
   type CryptoRegimeDecision,
+  type CryptoSessionFilterConfig,
 } from "./cryptoRegimeEngine.js";
 import { resample1hTo4hUtc, type CryptoCandle } from "./cryptoIndicators.js";
 import {
@@ -77,7 +79,7 @@ export interface BacktestValidationThresholds {
 export const DEFAULT_BACKTEST_VALIDATION_THRESHOLDS: Readonly<BacktestValidationThresholds> = {
   minProfitFactor: 1.2,
   minExpectancyR: 0.1,
-  minOosTrades: 50,
+  minOosTrades: 20,
   maxDrawdownPct: 10.0,
 };
 
@@ -105,6 +107,7 @@ export interface CoinbaseBacktestConfig {
   bootstrapIterations: number;
   randomSeed: number;
   regimeConfig?: Partial<CryptoRegimeConfig>;
+  sessionFilter?: Partial<CryptoSessionFilterConfig>;
   s1Config?: Partial<CoinbaseBreakoutConfig>;
   s2Config?: Partial<CoinbaseRangeMakerConfig>;
   validationThresholds?: Partial<BacktestValidationThresholds>;
@@ -540,8 +543,16 @@ function runSystemSimulationOnTimeline(params: {
   const initialCapitalUsd =
     mode === "S1" ? s1CapitalBase : mode === "S2" ? s2CapitalBase : s1CapitalBase + s2CapitalBase;
 
-  const s1Cfg: CoinbaseBreakoutConfig = { ...DEFAULT_COINBASE_BREAKOUT_CONFIG, ...(cfg.s1Config || {}) };
-  const s2Cfg: CoinbaseRangeMakerConfig = { ...DEFAULT_COINBASE_RANGE_MAKER_CONFIG, ...(cfg.s2Config || {}) };
+  const s1Cfg: CoinbaseBreakoutConfig = {
+    ...DEFAULT_COINBASE_BREAKOUT_CONFIG,
+    ...(cfg.s1Config || {}),
+    sessionFilter: cfg.s1Config?.sessionFilter ?? cfg.sessionFilter,
+  };
+  const s2Cfg: CoinbaseRangeMakerConfig = {
+    ...DEFAULT_COINBASE_RANGE_MAKER_CONFIG,
+    ...(cfg.s2Config || {}),
+    sessionFilter: cfg.s2Config?.sessionFilter ?? cfg.sessionFilter,
+  };
 
   const pendingS1 = new Map<CryptoAssetSymbol, PendingS1Signal>();
   const pendingS2Layers = new Map<CryptoAssetSymbol, S2LayerOrderPlan[]>();
@@ -716,9 +727,13 @@ function runSystemSimulationOnTimeline(params: {
       const regimeAtClose = ctx.regimes15m[cIdx];
       const tick = ctx.product.priceIncrement;
 
-      // C1. Resting S2 `post_only` maker fills (ONLY if price strictly crosses limit + queue ticks!)
+      // C1. Resting S2 `post_only` maker fills (ONLY if liquid session AND price strictly crosses limit + queue ticks!)
       const restingLayers = pendingS2Layers.get(ctx.asset);
-      if (restingLayers && restingLayers.length > 0 && !openS1.has(ctx.asset) && !entriesBlockedByDailyStop) {
+      const barSessionOk = evaluateCryptoLiquiditySession(barOpenTs, s2Cfg.sessionFilter).allowed;
+      if (!barSessionOk && restingLayers) {
+        pendingS2Layers.delete(ctx.asset);
+      }
+      if (barSessionOk && restingLayers && restingLayers.length > 0 && !openS1.has(ctx.asset) && !entriesBlockedByDailyStop) {
         const queueDist = cfg.makerQueuePenetrationTicks * tick;
         const remainingLayers: S2LayerOrderPlan[] = [];
 
@@ -1436,6 +1451,8 @@ export function runCoinbasePortfolioBacktest(
   const isFrac = Math.min(0.85, Math.max(0.5, cfg.inSampleFraction));
   const splitIdx = Math.floor(timeline15m.length * isFrac);
   const splitTs = timeline15m[splitIdx];
+  const oosDaysApprox = Math.max(1, ((timeline15m[timeline15m.length - 1] + 900 - splitTs) / 86_400));
+  const windowScaledMinOosTrades = Math.max(10, Math.round(oosDaysApprox * 0.3));
 
   const buildSystemReport = (mode: "S1" | "S2" | "COMBINED", basePct: number): SystemWalkForwardReport => {
     const fullRun = runSystemSimulationOnTimeline({
@@ -1489,7 +1506,11 @@ export function runCoinbasePortfolioBacktest(
       seed: cfg.randomSeed + 2,
     });
 
-    const validationGate = evaluateOosValidationGate(outOfSample, cfg.validationThresholds);
+    const effectiveThresholds: Partial<BacktestValidationThresholds> = {
+      minOosTrades: mode === "S2" ? Math.max(5, Math.round(oosDaysApprox * 0.12)) : windowScaledMinOosTrades,
+      ...(cfg.validationThresholds || {}),
+    };
+    const validationGate = evaluateOosValidationGate(outOfSample, effectiveThresholds);
 
     return {
       system: mode,

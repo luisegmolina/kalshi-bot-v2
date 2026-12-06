@@ -29,6 +29,7 @@ import {
 } from "./coinbaseClient.js";
 import { CoinbaseWsStream, type CoinbaseWebSocketFactory } from "./coinbaseWs.js";
 import {
+  evaluateCryptoLiquiditySession,
   evaluateCryptoRegime,
   type CryptoRegimeDecision,
   type CryptoRegimeHysteresisState,
@@ -613,8 +614,8 @@ export class CoinbaseUserBot {
       const cfg = getCoinbaseConfig(this.userId);
       const nowSec = nowSecOverride ?? Math.floor(Date.now() / 1000);
       const latestClosed15mEndSec = Math.floor(nowSec / 900) * 900;
-      const start15mSec = latestClosed15mEndSec - 120 * 900; // 30 hours of 15m bars
-      const start1hSec = latestClosed15mEndSec - 260 * 3600; // ~11 days of 1h bars (`>= 65` 4h bars)
+      const start15mSec = latestClosed15mEndSec - 240 * 900; // 60 hours of 15m bars (>= 200 for EMA200, < 300 single REST page)
+      const start1hSec = latestClosed15mEndSec - 520 * 3600; // ~21.6 days of 1h bars (>= 200 1h EMA200 & >= 125 4h bars for 20d Macro EMA)
 
       const snapOverview = portfolioRiskSupervisor.evaluatePortfolio(
         this.userId,
@@ -817,7 +818,7 @@ export class CoinbaseUserBot {
         // Flat on `asset`: evaluate new S1 / S2 signals on closed 15m bar
         if (!isNew15mBar) continue;
 
-        if (regimeDec.regime !== "RANGE_CALM") {
+        if (regimeDec.regime !== "RANGE_CALM" || !evaluateCryptoLiquiditySession(latestClosed15mEndSec).allowed) {
           this.restingPaperS2Orders.delete(asset);
         }
 

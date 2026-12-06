@@ -1,12 +1,17 @@
 import {
   computeBollingerBandsSeries,
+  computeEmaSeries,
   computePriorDonchianChannels,
   computeRollingPercentileRankSeries,
   computeSmaSeries,
   computeWilderAtrSeries,
   type CryptoCandle,
 } from "./cryptoIndicators.js";
-import type { CryptoRegimeDecision } from "./cryptoRegimeEngine.js";
+import {
+  evaluateCryptoLiquiditySession,
+  type CryptoRegimeDecision,
+  type CryptoSessionFilterConfig,
+} from "./cryptoRegimeEngine.js";
 
 export type CryptoAssetSymbol = "BTC" | "ETH" | "SOL";
 export type PositionDirection = "LONG" | "SHORT";
@@ -211,15 +216,25 @@ export interface CoinbaseBreakoutConfig {
   bbPeriod: number;
   /** Rolling percentile lookback for Bollinger bandwidth (default: 80). */
   bbPercentileLookback: number;
-  /** Trailing bars prior to breakout checked for volatility compression (default: 6). */
+  /** Trailing bars prior to breakout checked for volatility compression (default: 8). */
   compressionLookbackBars: number;
-  /** Maximum prior Bollinger bandwidth percentile required to qualify as compressed (default: 58). */
+  /** Maximum prior Bollinger bandwidth percentile required to qualify as compressed (default: 55). */
   maxPriorBbWidthPercentile: number;
+  /** Causal 15m Macro EMA period for trend confirmation when history >= period (default: 200). */
+  emaMacro15mPeriod: number;
+  /** Minimum Donchian breakout clearance in ATR multiples to reject 1-tick fakeout pokes (default: 0.05). */
+  breakoutMinBufferAtr: number;
+  /** Minimum directional candle body fraction `|close - open| / (high - low)` (default: 0.40). */
+  minBodyToRangeRatio: number;
+  /** Maximum breakout candle total range in ATR multiples `(high - low) / atr15m` to avoid buying exhaustion spikes (default: 1.9). */
+  maxBreakoutBarAtrMult: number;
+  /** Maximum extension from 15m EMA20 in ATR multiples to avoid chasing exhausted spikes (default: 2.8). */
+  maxExtensionFromEmaAtr: number;
   /** Volume SMA period for relative volume check (default: 20). */
   volumeSmaPeriod: number;
-  /** Minimum relative volume `vol[i] / SMA(vol)` required on breakout bar (default: 1.35). */
+  /** Minimum relative volume `vol[i] / SMA(vol)` required on breakout bar (default: 1.55, >1.5x). */
   minRelativeVolume: number;
-  /** Maximum adverse rejection wick as fraction of bar range `high - low` (default: 0.45). */
+  /** Maximum adverse rejection wick as fraction of bar range `high - low` (default: 0.38). */
   maxAdverseWickRatio: number;
   /** Maximum live orderbook spread in basis points (default: 8.0). */
   maxSpreadBps: number;
@@ -233,28 +248,32 @@ export interface CoinbaseBreakoutConfig {
   respectOvernightMargin: boolean;
   /** Wilder ATR period (default: 14). */
   atrPeriod: number;
-  /** Mandatory initial Hard Stop distance in ATR multiples (default: 1.5). */
+  /** Mandatory initial Hard Stop distance in ATR multiples (default: 1.8). */
   initialStopAtrMult: number;
-  /** Structural minimum stop distance as fraction of entry price (default: 0.004 = 0.40%). */
+  /** Structural minimum stop distance as fraction of entry price (default: 0.0045 = 0.45%). */
   minStructuralStopPct: number;
   /** Assumed market/stop slippage per leg in bps for risk & simulation sizing (default: 3.0). */
   assumedSlippageBps: number;
-  /** Additional slippage buffer included in Net Break-Even offset in bps (default: 2.0). */
+  /** Additional slippage buffer included in Net Break-Even offset in bps (default: 5.0). */
   beSlippageBufferBps: number;
-  /** Enable partial profit harvest at `+partialTpTriggerR` (default: true). */
+  /** Enable partial profit harvest at `+partialTpTriggerR` (default: false — ride full size to >=2R target). */
   enablePartialTp: boolean;
-  /** R-multiple triggering partial profit take (default: 1.5). */
+  /** R-multiple triggering partial profit take when enabled (default: 1.5). */
   partialTpTriggerR: number;
   /** Fraction of position closed on partial TP (default: 0.40, i.e., 35–40%). */
   partialTpFraction: number;
-  /** R-multiple triggering Net Break-Even stop ratchet (default: 1.2). */
+  /** R-multiple triggering Net Break-Even stop ratchet (default: 1.35). */
   netBreakEvenTriggerR: number;
-  /** ATR trailing stop multiplier for runner after `+netBreakEvenTriggerR` (default: 2.0). */
+  /** R-multiple triggering ATR trailing stop ratchet (default: 1.65). */
+  trailActivationR: number;
+  /** ATR trailing stop multiplier for runner after `+trailActivationR` (default: 2.0). */
   trailAtrMult: number;
-  /** Optional ceiling TP in R-multiples (`0` disables, default: 5.0). */
+  /** Primary Maker Limit Take Profit target in R-multiples (`0` disables, default: 2.1 = 1:2.1 R:R). */
   maxProfitCapR: number;
-  /** Anti-whipsaw cooldown bars after a Stop Loss exit on the same symbol (default: 6 bars = 90m). */
+  /** Anti-whipsaw cooldown bars after a Stop Loss exit on the same symbol (default: 8 bars = 2h). */
   cooldownBarsAfterSl: number;
+  /** Operational liquidity session filter configuration (blocks weekends & dead Asian hours). */
+  sessionFilter?: Partial<CryptoSessionFilterConfig>;
   /** Signal bar duration in seconds (default: 900 = 15m). */
   barIntervalSec: number;
 }
@@ -263,28 +282,34 @@ export const DEFAULT_COINBASE_BREAKOUT_CONFIG: Readonly<CoinbaseBreakoutConfig> 
   donchianPeriod: 20,
   bbPeriod: 20,
   bbPercentileLookback: 80,
-  compressionLookbackBars: 6,
+  compressionLookbackBars: 8,
   maxPriorBbWidthPercentile: 58,
+  emaMacro15mPeriod: 200,
+  breakoutMinBufferAtr: 0.05,
+  minBodyToRangeRatio: 0.42,
+  maxBreakoutBarAtrMult: 1.9,
+  maxExtensionFromEmaAtr: 2.8,
   volumeSmaPeriod: 20,
-  minRelativeVolume: 1.35,
-  maxAdverseWickRatio: 0.45,
+  minRelativeVolume: 1.55,
+  maxAdverseWickRatio: 0.35,
   maxSpreadBps: 8.0,
   riskPerTradePct: 0.01,
   maxRoundingRiskOvershoot: 1.25,
   maxEffectiveLeverage: 2.0,
   respectOvernightMargin: true,
   atrPeriod: 14,
-  initialStopAtrMult: 1.5,
-  minStructuralStopPct: 0.004,
+  initialStopAtrMult: 1.8,
+  minStructuralStopPct: 0.0045,
   assumedSlippageBps: 3.0,
-  beSlippageBufferBps: 2.0,
-  enablePartialTp: true,
+  beSlippageBufferBps: 8.0,
+  enablePartialTp: false,
   partialTpTriggerR: 1.5,
   partialTpFraction: 0.4,
-  netBreakEvenTriggerR: 1.2,
+  netBreakEvenTriggerR: 1.55,
+  trailActivationR: 1.8,
   trailAtrMult: 2.0,
-  maxProfitCapR: 5.0,
-  cooldownBarsAfterSl: 6,
+  maxProfitCapR: 2.05,
+  cooldownBarsAfterSl: 8,
   barIntervalSec: 900,
 };
 
@@ -496,6 +521,8 @@ export interface S1PrecomputedSeries {
   bbPctile: number[];
   volSma: number[];
   atr: number[];
+  emaFast15m: number[];
+  emaMacro15m: number[];
 }
 
 export function buildS1PrecomputedSeries(
@@ -510,12 +537,16 @@ export function buildS1PrecomputedSeries(
   const bbPctile = computeRollingPercentileRankSeries(bb.bandwidthPct, cfg.bbPercentileLookback);
   const volSma = computeSmaSeries(volumes, cfg.volumeSmaPeriod);
   const atrSeries = computeWilderAtrSeries(candles15m, cfg.atrPeriod);
+  const emaFast15m = computeEmaSeries(closes, 20);
+  const emaMacro15m = computeEmaSeries(closes, cfg.emaMacro15mPeriod);
   return {
     priorUpper: donchian.priorUpper,
     priorLower: donchian.priorLower,
     bbPctile,
     volSma,
     atr: atrSeries.atr,
+    emaFast15m,
+    emaMacro15m,
   };
 }
 
@@ -573,17 +604,36 @@ export function evaluateBreakoutEntryAtBarClose(input: EvaluateBreakoutEntryInpu
     return skip(`insufficient_warmup(${causalLen}/${minBarsNeeded})`, bar.ts);
   }
 
-  // 1. Regime & 4h slope alignment check
+  // 1. Operational Liquidity Session Filter (blocks weekends & dead Asian hours on next-bar execution open)
+  const expectedExecOpenTs = bar.ts + cfg.barIntervalSec;
+  const sessionDec = evaluateCryptoLiquiditySession(expectedExecOpenTs, cfg.sessionFilter);
+  if (!sessionDec.allowed) {
+    return skip(`session_blocked:${sessionDec.reason}`, bar.ts);
+  }
+
+  // 2. Regime & Higher-Timeframe (4h + 1h EMA200) macro alignment check (zero look-ahead)
   const { regime, s1Allowed, s1Direction, metrics } = input.regimeDecision;
   if (!s1Allowed || !s1Direction || (regime !== "TREND_UP" && regime !== "TREND_DOWN")) {
     return skip(`regime_blocked:${regime}`, bar.ts);
   }
   if (metrics) {
-    if (s1Direction === "LONG" && metrics.slope4hPct <= 0) {
-      return skip("slope_4h_not_positive", bar.ts);
+    if (s1Direction === "LONG") {
+      if (metrics.slope4hPct <= 0) return skip("slope_4h_not_positive", bar.ts);
+      if (metrics.macroDist1hPct !== undefined && Number.isFinite(metrics.macroDist1hPct) && metrics.macroDist1hPct <= 0) {
+        return skip("below_htf_1h_ema200", bar.ts);
+      }
+      if (metrics.macroDist4hPct !== undefined && Number.isFinite(metrics.macroDist4hPct) && metrics.macroDist4hPct <= 0) {
+        return skip("below_htf_4h_macro_ema", bar.ts);
+      }
     }
-    if (s1Direction === "SHORT" && metrics.slope4hPct >= 0) {
-      return skip("slope_4h_not_negative", bar.ts);
+    if (s1Direction === "SHORT") {
+      if (metrics.slope4hPct >= 0) return skip("slope_4h_not_negative", bar.ts);
+      if (metrics.macroDist1hPct !== undefined && Number.isFinite(metrics.macroDist1hPct) && metrics.macroDist1hPct >= 0) {
+        return skip("above_htf_1h_ema200", bar.ts);
+      }
+      if (metrics.macroDist4hPct !== undefined && Number.isFinite(metrics.macroDist4hPct) && metrics.macroDist4hPct >= 0) {
+        return skip("above_htf_4h_macro_ema", bar.ts);
+      }
     }
   }
 
@@ -611,9 +661,24 @@ export function evaluateBreakoutEntryAtBarClose(input: EvaluateBreakoutEntryInpu
   const atr15m = series.atr[idx];
   const avgVol = series.volSma[idx];
   const bbPctile = series.bbPctile;
+  const emaFast15m = series.emaFast15m[idx];
+  const emaMacro15m = series.emaMacro15m[idx];
 
   if (!Number.isFinite(priorUpper) || !Number.isFinite(priorLower) || !Number.isFinite(atr15m) || atr15m <= 0) {
     return skip("indicator_nan", bar.ts);
+  }
+
+  // Causal 15m EMA200 Macro Trend alignment (enforced whenever >= emaMacro15mPeriod bars exist) & anti-exhaustion check
+  if (Number.isFinite(emaMacro15m)) {
+    if (s1Direction === "LONG" && (bar.close <= emaMacro15m || (Number.isFinite(emaFast15m) && emaFast15m < emaMacro15m))) {
+      return skip("macro_15m_ema200_misaligned_long", bar.ts);
+    }
+    if (s1Direction === "SHORT" && (bar.close >= emaMacro15m || (Number.isFinite(emaFast15m) && emaFast15m > emaMacro15m))) {
+      return skip("macro_15m_ema200_misaligned_short", bar.ts);
+    }
+  }
+  if (Number.isFinite(emaFast15m) && Math.abs(bar.close - emaFast15m) > cfg.maxExtensionFromEmaAtr * atr15m) {
+    return skip("overextended_from_ema20", bar.ts);
   }
 
   let minPriorBbPct = Infinity;
@@ -658,13 +723,15 @@ export function evaluateBreakoutEntryAtBarClose(input: EvaluateBreakoutEntryInpu
     );
   }
 
-  // 6. Donchian N-bar breakout + directional candle body check
+  // 6. Donchian N-bar breakout + anti-poke ATR buffer + directional candle body check
+  const bodyRatio = Math.abs(bar.close - bar.open) / barRange;
+  const minBuf = cfg.breakoutMinBufferAtr * atr15m;
   if (s1Direction === "LONG") {
-    if (bar.close <= priorUpper || bar.close <= bar.open) {
+    if (bar.close <= priorUpper + minBuf || bar.close <= bar.open || bodyRatio < cfg.minBodyToRangeRatio) {
       return skip("no_bullish_donchian_breakout", bar.ts, diagnostics);
     }
   } else {
-    if (bar.close >= priorLower || bar.close >= bar.open) {
+    if (bar.close >= priorLower - minBuf || bar.close >= bar.open || bodyRatio < cfg.minBodyToRangeRatio) {
       return skip("no_bearish_donchian_breakout", bar.ts, diagnostics);
     }
   }
@@ -678,13 +745,17 @@ export function evaluateBreakoutEntryAtBarClose(input: EvaluateBreakoutEntryInpu
     );
   }
 
-  // 8. Adverse rejection wick <= 45%
+  // 8. Adverse rejection wick <= 35% (checked before exhaustion spike so wick rejections report cleanly)
   if (adverseWickRatio > cfg.maxAdverseWickRatio) {
     return skip(
       `adverse_wick_too_large(${(adverseWickRatio * 100).toFixed(1)}%>${(cfg.maxAdverseWickRatio * 100).toFixed(0)}%)`,
       bar.ts,
       diagnostics
     );
+  }
+
+  if (barRange > cfg.maxBreakoutBarAtrMult * atr15m) {
+    return skip("breakout_bar_exhaustion_spike", bar.ts, diagnostics);
   }
 
   // 9. Risk-first contract sizing, 2.0x leverage cap, and 1.25x rounding guard
@@ -834,13 +905,13 @@ export function evaluateBreakoutOpenPositionStep(params: {
     };
   }
 
-  // 2. Optional +5R ceiling Take Profit
+  // 2. Primary Maker Limit Take Profit (`maxProfitCapR`, default 2.1R — requires strict price cross after SL check!)
   if (cfg.maxProfitCapR > 0) {
     const capPrice =
       pos.side === "LONG"
         ? roundPriceUpToTick(pos.entryPrice + cfg.maxProfitCapR * pos.initialRPrice, tick)
         : roundPriceDownToTick(pos.entryPrice - cfg.maxProfitCapR * pos.initialRPrice, tick);
-    const capHit = pos.side === "LONG" ? bar.high >= capPrice : bar.low <= capPrice;
+    const capHit = pos.side === "LONG" ? bar.high > capPrice : bar.low < capPrice;
     if (capHit) {
       return {
         action: "FULL_EXIT",
@@ -908,19 +979,24 @@ export function evaluateBreakoutOpenPositionStep(params: {
     pos.beArmed = true;
     nextStop = pos.side === "LONG" ? Math.max(nextStop, netBeStop) : Math.min(nextStop, netBeStop);
 
-    // Trail remainder by `2.0x ATR` (tightened if VOL_SHOCK)
-    const trailDist = cfg.trailAtrMult * tightenMult * atr;
-    const rawTrailStop =
-      pos.side === "LONG"
-        ? roundPriceDownToTick(pos.highestPriceSinceEntry - trailDist, tick)
-        : roundPriceUpToTick(pos.lowestPriceSinceEntry + trailDist, tick);
+    // Arm ATR trailing once excursion reaches `trailActivationR` (or immediately if partial TP was harvested)
+    const effectiveTrailTriggerR = pos.partialTaken
+      ? cfg.netBreakEvenTriggerR
+      : Math.max(cfg.netBreakEvenTriggerR, cfg.trailActivationR);
+    if (favorableR >= effectiveTrailTriggerR || pos.trailingArmed) {
+      const trailDist = cfg.trailAtrMult * tightenMult * atr;
+      const rawTrailStop =
+        pos.side === "LONG"
+          ? roundPriceDownToTick(pos.highestPriceSinceEntry - trailDist, tick)
+          : roundPriceUpToTick(pos.lowestPriceSinceEntry + trailDist, tick);
 
-    if (
-      (pos.side === "LONG" && rawTrailStop > nextStop) ||
-      (pos.side === "SHORT" && rawTrailStop < nextStop)
-    ) {
-      nextStop = rawTrailStop;
-      pos.trailingArmed = true;
+      if (
+        (pos.side === "LONG" && rawTrailStop > nextStop) ||
+        (pos.side === "SHORT" && rawTrailStop < nextStop)
+      ) {
+        nextStop = rawTrailStop;
+        pos.trailingArmed = true;
+      }
     }
   } else if (params.regimeDecision?.regime === "VOL_SHOCK" && tightenMult < 1.0) {
     // Risk-first VOL_SHOCK protection even before +1.2R: tighten initial stop distance monotonically
