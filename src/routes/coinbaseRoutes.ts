@@ -342,6 +342,7 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
     const user = getCurrentUser(req);
     if (!enforceWriteRateLimit(req, res, `pconf:${user.id}`, 30)) return;
 
+    const bot = coinbaseBotManager.getBot(user.id);
     const body = req.body || {};
     const rawCfg = getCoinbaseConfig(user.id);
     const hasCreds = Boolean(rawCfg.cdp_key_name.trim() && rawCfg.cdp_private_key_pem.trim());
@@ -457,6 +458,7 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
     res.json({
       ok: true,
       budget: finalBudget,
+      overview: portfolioRiskSupervisor.evaluatePortfolio(user.id, bot.buildLiveSupervisorTelemetry()),
       coinbase_config: getCoinbaseConfigForClient(user.id),
       ...(coinbaseBalance ? { coinbase_balance: coinbaseBalance } : {}),
     });
@@ -683,18 +685,24 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
       return;
     }
 
-    if (action === "resume_all") {
+    if (action === "resume_all" || action === "reset_daily_kill_switch") {
       const snap = portfolioRiskSupervisor.evaluatePortfolio(
         user.id,
         bot.buildLiveSupervisorTelemetry()
       );
       const st = portfolioRiskSupervisor.resumeGlobalTrading(
         user.id,
-        snap.pnl.consolidatedWeekUsd
+        snap.pnl.consolidatedWeekUsd,
+        Date.now(),
+        snap.pnl.consolidatedTodayUsd
       );
       bot.clearReconciliationHalt();
-      recordAudit(user.id, user.email, "PORTFOLIO_RESUME_ALL", "ALL", "Reactivación manual", clientIp(req));
-      res.json({ ok: true, state: st });
+      const updatedOverview = portfolioRiskSupervisor.evaluatePortfolio(
+        user.id,
+        bot.buildLiveSupervisorTelemetry()
+      );
+      recordAudit(user.id, user.email, "PORTFOLIO_RESUME_ALL", "ALL", "Reactivación manual / Reset Kill Switch", clientIp(req));
+      res.json({ ok: true, state: st, overview: updatedOverview });
       return;
     }
 

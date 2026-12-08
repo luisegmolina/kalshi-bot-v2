@@ -66,6 +66,7 @@
   let latestRulePresets = [];
   let rulesFormHydrated = false;
   let rulesFormDirty = false;
+  let budgetFormDirty = false;
   let activeRulesPresetId = "institutional_default";
   let activeBacktestJobId = null;
   let backtestPollTimer = null;
@@ -393,16 +394,21 @@
 
     const pauseBtn = document.getElementById("btnPfPauseAll");
     if (pauseBtn) {
-      const isPaused = ov.manualPauseAll || ov.weeklyKillSwitchActive;
+      const isPaused = ov.manualPauseAll || ov.weeklyKillSwitchActive || ov.dailyKillSwitchActive;
       pauseBtn.textContent = isPaused ? tKey("resume_all_btn") : tKey("pause_all_btn");
     }
 
     const alertBanner = document.getElementById("pfBlockAlertBanner");
+    const alertText = document.getElementById("pfBlockAlertText");
+    const clearKillBtn = document.getElementById("btnPfClearKillSwitch");
     if (alertBanner) {
       if (ov.entriesBlockedAllSystems && ov.activeBlockReason) {
-        alertBanner.textContent = "🛡️ " + ov.activeBlockReason;
+        if (alertText) alertText.textContent = "🛡️ " + ov.activeBlockReason;
+        else alertBanner.textContent = "🛡️ " + ov.activeBlockReason;
+        if (clearKillBtn) clearKillBtn.classList.toggle("hidden", Boolean(ov.adminMasterPaused));
         alertBanner.classList.remove("hidden");
       } else {
+        if (clearKillBtn) clearKillBtn.classList.add("hidden");
         alertBanner.classList.add("hidden");
       }
     }
@@ -411,6 +417,31 @@
       const el = document.getElementById(id);
       if (el) el.textContent = val;
     };
+
+    setTxt(
+      "pfHeaderAllocSubtitle",
+      "Supervisión unificada de riesgo sobre S1 Tendencia Coinbase (" +
+        ov.budget.s1Pct +
+        "%), S2 Maker Rango Coinbase (" +
+        ov.budget.s2Pct +
+        "%) y S3 Kalshi 15m (" +
+        ov.budget.s3Pct +
+        "%) sin degradar Kalshi."
+    );
+    setTxt(
+      "cbS1CapitalSubtitle",
+      ov.budget.s1Pct +
+        "% Capital ($" +
+        ov.budget.s1CapitalUsd.toLocaleString("en-US", { maximumFractionDigits: 2 }) +
+        ") · Long/Short 1x–2x"
+    );
+    setTxt(
+      "cbS2CapitalSubtitle",
+      ov.budget.s2Pct +
+        "% Capital ($" +
+        ov.budget.s2CapitalUsd.toLocaleString("en-US", { maximumFractionDigits: 2 }) +
+        ") · Solo post_only"
+    );
 
     setTxt("pfTotalCapitalVal", fmtAbsUsd(ov.budget.totalCapitalUsd));
     setTxt(
@@ -429,6 +460,8 @@
       "pfTodayBreakdown",
       "S1 " + fmtUsd(ov.pnl.s1TodayUsd) + " · S2 " + fmtUsd(ov.pnl.s2TodayUsd) + " · Kalshi " + fmtUsd(ov.pnl.kalshiTodayUsd)
     );
+    setTxt("pfDailyLimitBadge", "Límite -" + (ov.budget.dailyLossLimitPct * 100).toFixed(1) + "%");
+    setTxt("pfDailyLimitUsdSub", "Tope diario: -$" + ov.budget.dailyLossLimitUsd.toFixed(2));
 
     const weekEl = document.getElementById("pfWeekPnlVal");
     if (weekEl) {
@@ -438,11 +471,15 @@
         (ov.pnl.consolidatedWeekUsd > 0 ? "text-emerald-300" : ov.pnl.consolidatedWeekUsd < 0 ? "text-rose-300" : "text-slate-200");
     }
     setTxt("pfWeekKeySub", "Lunes Chicago: " + ov.chicagoMondayWeekKey);
+    setTxt("pfWeeklyLimitBadge", "Pausa -" + (ov.budget.weeklyLossLimitPct * 100).toFixed(1) + "%");
+    setTxt("pfWeeklyLimitUsdSub", "Tope semanal: -$" + ov.budget.weeklyLossLimitUsd.toFixed(2));
 
     setTxt(
       "pfNetCryptoExpVal",
       fmtUsd(ov.exposure.netSignedCryptoUsd) + " (" + ov.exposure.netSignedCryptoPctOfTotal.toFixed(1) + "%)"
     );
+    setTxt("pfCorrLimitBadge", "Tope " + Math.round(ov.budget.maxDirectionalExposurePct * 100) + "%");
+    setTxt("pfCorrLimitUsdSub", "Tope neto: ±$" + ov.budget.maxDirectionalExposureUsd.toLocaleString("en-US", { maximumFractionDigits: 2 }));
     const expBar = document.getElementById("pfExposureBar");
     if (expBar) {
       const ratio = Math.min(100, (ov.exposure.netSignedCryptoPctOfTotal / Math.max(1, ov.budget.maxDirectionalExposurePct * 100)) * 100);
@@ -453,8 +490,9 @@
     setTxt("pfLeverageVal", ov.exposure.effectiveCryptoLeverage.toFixed(2) + "x");
     setTxt("pfMarginUtilSub", "Uso margen: " + ov.exposure.coinbaseMarginUtilizationPct.toFixed(1) + "% (máx " + (ov.budget.maxMarginUtilizationPct * 100).toFixed(0) + "%)");
 
-    // Budget inputs (only sync when not focused)
+    // Budget inputs (only sync when user isn't editing unsaved values)
     const syncInput = (id, val) => {
+      if (budgetFormDirty) return;
       const inp = document.getElementById(id);
       if (inp && document.activeElement !== inp) inp.value = String(val);
     };
@@ -1059,6 +1097,10 @@
       }
     },
 
+    markBudgetDirty() {
+      budgetFormDirty = true;
+    },
+
     async savePortfolioConfig(extraOpts) {
       try {
         const cbBal = latestOverviewPayload && latestOverviewPayload.coinbase_balance;
@@ -1090,6 +1132,7 @@
           maxDirectionalExposurePct: Number(document.getElementById("pfInputCorrCapPct").value) / 100,
         };
         await apiJson("/api/portfolio/config", { method: "POST", body: JSON.stringify(body) });
+        budgetFormDirty = false;
         notifyToast(tKey("saved_ok"), "success");
         await this.refreshAll();
       } catch (err) {
@@ -1115,12 +1158,12 @@
     async togglePauseAll() {
       try {
         const ov = latestOverviewPayload && latestOverviewPayload.overview;
-        const isPaused = ov && (ov.manualPauseAll || ov.weeklyKillSwitchActive);
+        const isPaused = ov && (ov.manualPauseAll || ov.weeklyKillSwitchActive || ov.dailyKillSwitchActive);
         await apiJson("/api/portfolio/kill-switch", {
           method: "POST",
           body: JSON.stringify({ action: isPaused ? "resume_all" : "pause_all" }),
         });
-        notifyToast(isPaused ? "Supervisor global reactivado." : "Pausa global activada en S1, S2 y S3.", "info");
+        notifyToast(isPaused ? "Supervisor global reactivado y Kill Switch desactivado." : "Pausa global activada en S1, S2 y S3.", "info");
         await this.refreshAll();
       } catch (err) {
         notifyToast(err.message, "error");

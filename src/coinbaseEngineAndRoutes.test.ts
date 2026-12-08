@@ -563,4 +563,80 @@ test("F6 — Telemetry JWT/PEM Redaction, Legacy v1->v2 DB Migration, Paper/Live
       await new Promise<void>((r) => server.close(() => r()));
     }
   });
+
+  await t.test("POST /api/portfolio/config and POST /api/portfolio/kill-switch clear daily kill switch and return updated overview", async () => {
+    resetInMemoryDbForTest();
+    initDb();
+    coinbaseBotManager.resetForTest();
+    const trader = createUser("killswitch-trader@kalshi.local", "StrongPass#2026", "user", "lifetime");
+
+    const { portfolioRiskSupervisor } = await import("./portfolioRiskSupervisor.js");
+    // Ensure a fresh bot instance exists and evaluate a small -$50 budget daily kill switch trip
+    const bot = coinbaseBotManager.getBot(trader.id);
+    portfolioRiskSupervisor.updateBudgetConfig(trader.id, { totalCapitalUsd: 50, dailyLossLimitPct: 0.03 });
+    const preTrip = portfolioRiskSupervisor.evaluatePortfolio(trader.id, {
+      ...bot.buildLiveSupervisorTelemetry(),
+      kalshiTodayPnlUsd: -6.08,
+      kalshiWeekPnlUsd: -6.08,
+    });
+    assert.equal(preTrip.dailyKillSwitchActive, true);
+
+    const app = express();
+    app.use(express.json());
+    app.use(
+      createCoinbaseRouter({
+        getCurrentUser: () => trader as User,
+        requireAdmin: () => {
+          throw new Error("not_admin");
+        },
+        clientIp: () => "127.0.0.1",
+        empiricalSummaryOverride: null,
+      })
+    );
+
+    const server = http.createServer(app);
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    const port = (server.address() as { port: number }).port;
+    const url = `http://127.0.0.1:${port}`;
+
+    try {
+      // 1. Widening budget via POST /api/portfolio/config returns unblocked overview
+      const cfgRes = await fetch(`${url}/api/portfolio/config`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          totalCapitalUsd: 7_000,
+          dailyLossLimitPct: 0.04,
+          maxDirectionalExposurePct: 0.5,
+        }),
+      });
+      assert.equal(cfgRes.status, 200);
+      const cfgJson: any = await cfgRes.json();
+      assert.equal(cfgJson.overview.dailyKillSwitchActive, false);
+      assert.equal(cfgJson.overview.budget.dailyLossLimitPct, 0.04);
+      assert.equal(cfgJson.overview.budget.maxDirectionalExposurePct, 0.5);
+
+      // 2. Trip at current budget (-$280 limit) then clear via POST /api/portfolio/kill-switch { action: "resume_all" }
+      const trippedAgain = portfolioRiskSupervisor.evaluatePortfolio(trader.id, {
+        ...bot.buildLiveSupervisorTelemetry(),
+        s1TodayPnlUsd: -300,
+        s1WeekPnlUsd: -300,
+      });
+      assert.equal(trippedAgain.dailyKillSwitchActive, true);
+
+      const resumeRes = await fetch(`${url}/api/portfolio/kill-switch`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "resume_all" }),
+      });
+      assert.equal(resumeRes.status, 200);
+      const resumeJson: any = await resumeRes.json();
+      assert.equal(resumeJson.overview.dailyKillSwitchActive, false);
+      assert.equal(resumeJson.overview.entriesBlockedAllSystems, false);
+    } finally {
+      coinbaseBotManager.resetForTest();
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  });
 });
+

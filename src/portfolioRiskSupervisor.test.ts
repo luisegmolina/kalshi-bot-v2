@@ -555,4 +555,152 @@ test("F3 — Global Portfolio Risk Supervisor, DST Calendar, Anti-Correlation, N
     assert.equal(throwingGateRun.placedOrders.length, 1);
     assert.equal(throwingGateRun.spent, defaultRun.spent);
   });
+
+  await t.test("clears/updates stale daily kill switch on budget widening, Paper restore, legacy state load, and manual reactivation baseline", () => {
+    const store = createJsonDiskLikeStorage();
+    const sup = new PortfolioRiskSupervisor(store.adapter);
+    const uid = 77;
+    const wedMs = Date.UTC(2026, 5, 3, 19, 0, 0);
+
+    // 1. Simulate LIVE balance $48.78 -> 3% daily limit = -$1.46, 7% weekly limit = -$3.41
+    sup.recordPaperCapitalUsd(uid, 7_000);
+    sup.syncCapitalWithCoinbaseLiveBalance(uid, 48.78, wedMs);
+    const telDailyOnly = {
+      nowMs: wedMs,
+      s1TodayPnlUsd: 0,
+      s2TodayPnlUsd: 0,
+      kalshiTodayPnlUsd: -2.5,
+      s1WeekPnlUsd: 0,
+      s2WeekPnlUsd: 0,
+      kalshiWeekPnlUsd: -2.5,
+      coinbasePositions: [],
+      coinbaseStateHealthy: true,
+    };
+    const telSmall = {
+      nowMs: wedMs,
+      s1TodayPnlUsd: 0,
+      s2TodayPnlUsd: 0,
+      kalshiTodayPnlUsd: -6.08,
+      s1WeekPnlUsd: 0,
+      s2WeekPnlUsd: 0,
+      kalshiWeekPnlUsd: -10.56,
+      coinbasePositions: [],
+      coinbaseStateHealthy: true,
+    };
+    sup.registerUserTelemetryProvider(uid, () => telSmall);
+
+    const trippedDailyOnly = sup.evaluatePortfolio(uid, telDailyOnly);
+    assert.equal(trippedDailyOnly.dailyKillSwitchActive, true);
+    assert.equal(trippedDailyOnly.weeklyKillSwitchActive, false);
+    assert.match(trippedDailyOnly.activeBlockReason, /<=\s*-\$1\.46/);
+
+    const tripped = sup.evaluatePortfolio(uid, telSmall);
+    assert.equal(tripped.dailyKillSwitchActive, true);
+    assert.equal(tripped.weeklyKillSwitchActive, true);
+
+    // 2. Updating budget (widening limits to 4% / 7% of $7,000 = -$280 / -$490) automatically clears BOTH stale kill switches
+    const widened = sup.updateBudgetConfig(
+      uid,
+      { totalCapitalUsd: 7_000, dailyLossLimitPct: 0.04, maxDirectionalExposurePct: 0.5 },
+      wedMs + 10_000
+    );
+    assert.equal(widened.ok, true);
+    const afterWiden = sup.evaluatePortfolio(uid, { ...telSmall, nowMs: wedMs + 11_000 });
+    assert.equal(afterWiden.dailyKillSwitchActive, false);
+    assert.equal(afterWiden.weeklyKillSwitchActive, false);
+    assert.equal(afterWiden.entriesBlockedAllSystems, false);
+    assert.equal(afterWiden.budget.dailyLossLimitUsd, 280);
+    assert.equal(afterWiden.budget.maxDirectionalExposureUsd, 3_500);
+
+    // 3. Re-trip at $48.78 and switch back to Paper ($7,000) -> restorePaperCapitalOnModeSwitch clears both switches
+    sup.syncCapitalWithCoinbaseLiveBalance(uid, 48.78, wedMs + 20_000);
+    const retripped = sup.evaluatePortfolio(uid, { ...telSmall, nowMs: wedMs + 21_000 });
+    assert.equal(retripped.dailyKillSwitchActive, true);
+    assert.equal(retripped.weeklyKillSwitchActive, true);
+    sup.restorePaperCapitalOnModeSwitch(uid, wedMs + 22_000);
+    const afterPaperRestore = sup.evaluatePortfolio(uid, { ...telSmall, nowMs: wedMs + 23_000 });
+    assert.equal(afterPaperRestore.dailyKillSwitchActive, false);
+    assert.equal(afterPaperRestore.weeklyKillSwitchActive, false);
+    assert.equal(afterPaperRestore.budget.totalCapitalUsd, 7_000);
+
+    // 4. Legacy persisted state (dailyKillSwitchReason with <= -$1.46 but no dailyKillSwitchLimitUsd) auto-reconciles when budget is wider
+    const legacyUid = 78;
+    const legacyStore = createJsonDiskLikeStorage();
+    legacyStore.adapter.saveUserState(legacyUid, {
+      userId: legacyUid,
+      budget: {
+        totalCapitalUsd: 7_000,
+        s1Pct: 45,
+        s2Pct: 30,
+        s3Pct: 25,
+        dailyLossLimitPct: 0.04,
+        weeklyLossLimitPct: 0.07,
+        maxDirectionalExposurePct: 0.5,
+        maxCryptoLeverage: 3,
+        maxMarginUtilizationPct: 0.8,
+        betaWeights: { BTC: 1, ETH: 1.2, SOL: 1.5 },
+      },
+      manualPauseAll: false,
+      manualPauseReason: "",
+      dailyKillSwitchDayKey: "2026-06-03",
+      dailyKillSwitchReason: "Kill Switch Diario (-3.0%): PnL hoy $-6.42 <= -$1.46. Se reinicia a las 00:00 America/Chicago.",
+      weeklyKillSwitchPaused: false,
+      weeklyKillSwitchWeekKey: null,
+      weeklyKillSwitchReason: "",
+      weeklyReactivationBaselinePnlUsd: null,
+      weeklyReactivationWeekKey: null,
+      symbolOwners: {},
+      activeClientOrderIds: { S1: [], S2: [] },
+      updatedAtIso: new Date(wedMs).toISOString(),
+    });
+    const supLegacy = new PortfolioRiskSupervisor(legacyStore.adapter);
+    const legacyReconciled = supLegacy.evaluatePortfolio(legacyUid, { ...telSmall, nowMs: wedMs + 30_000 });
+    assert.equal(legacyReconciled.dailyKillSwitchActive, false);
+
+    // 5. Manual reactivation via resumeGlobalTrading clears active daily kill switch and sets intra-day baseline
+    const manualUid = 79;
+    const supManual = new PortfolioRiskSupervisor();
+    supManual.updateBudgetConfig(manualUid, { totalCapitalUsd: 1_000, dailyLossLimitPct: 0.03 }, wedMs);
+    const tripManual = supManual.evaluatePortfolio(manualUid, {
+      nowMs: wedMs,
+      s1TodayPnlUsd: -35,
+      s2TodayPnlUsd: 0,
+      kalshiTodayPnlUsd: 0,
+      s1WeekPnlUsd: -35,
+      s2WeekPnlUsd: 0,
+      kalshiWeekPnlUsd: 0,
+      coinbasePositions: [],
+      coinbaseStateHealthy: true,
+    });
+    assert.equal(tripManual.dailyKillSwitchActive, true);
+
+    supManual.resumeGlobalTrading(manualUid, -35, wedMs + 1000, -35);
+    const afterManualResume = supManual.evaluatePortfolio(manualUid, {
+      nowMs: wedMs + 2000,
+      s1TodayPnlUsd: -35, // acknowledged loss does not immediately re-trip
+      s2TodayPnlUsd: 0,
+      kalshiTodayPnlUsd: 0,
+      s1WeekPnlUsd: -35,
+      s2WeekPnlUsd: 0,
+      kalshiWeekPnlUsd: 0,
+      coinbasePositions: [],
+      coinbaseStateHealthy: true,
+    });
+    assert.equal(afterManualResume.dailyKillSwitchActive, false);
+
+    // New incremental -$30 loss (-35 -> -65, net -30 since baseline) DOES trip again!
+    const retripAfterNewLoss = supManual.evaluatePortfolio(manualUid, {
+      nowMs: wedMs + 3000,
+      s1TodayPnlUsd: -65,
+      s2TodayPnlUsd: 0,
+      kalshiTodayPnlUsd: 0,
+      s1WeekPnlUsd: -65,
+      s2WeekPnlUsd: 0,
+      kalshiWeekPnlUsd: 0,
+      coinbasePositions: [],
+      coinbaseStateHealthy: true,
+    });
+    assert.equal(retripAfterNewLoss.dailyKillSwitchActive, true);
+  });
 });
+

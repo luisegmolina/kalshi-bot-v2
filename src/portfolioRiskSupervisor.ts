@@ -403,13 +403,20 @@ export interface PersistedSupervisorUserState {
   budget: PortfolioBudgetConfig;
   manualPauseAll: boolean;
   manualPauseReason: string;
-  /** Latched `YYYY-MM-DD` (America/Chicago) when `-3.0%` daily loss hit; auto-clears on next Chicago day. */
+  /** Latched `YYYY-MM-DD` (America/Chicago) when daily loss limit hit; auto-clears on next Chicago day, budget widening, or manual reactivation. */
   dailyKillSwitchDayKey: string | null;
   dailyKillSwitchReason: string;
-  /** Latched `true` when `-7.0%` weekly loss hit; NEVER auto-clears until explicit manual reactivation! */
+  dailyKillSwitchTrippedPnlUsd?: number | null;
+  dailyKillSwitchLimitUsd?: number | null;
+  /** Baseline daily PnL recorded at manual reactivation within the same Chicago day so past losses don't re-trip instantly. */
+  dailyReactivationBaselinePnlUsd?: number | null;
+  dailyReactivationDayKey?: string | null;
+  /** Latched `true` when weekly loss limit hit; NEVER auto-clears without manual reactivation or limit widening. */
   weeklyKillSwitchPaused: boolean;
   weeklyKillSwitchWeekKey: string | null;
   weeklyKillSwitchReason: string;
+  weeklyKillSwitchTrippedPnlUsd?: number | null;
+  weeklyKillSwitchLimitUsd?: number | null;
   /** Baseline weekly PnL recorded at manual reactivation within the same week so past losses don't re-trip instantly. */
   weeklyReactivationBaselinePnlUsd: number | null;
   weeklyReactivationWeekKey: string | null;
@@ -637,10 +644,17 @@ export class PortfolioRiskSupervisor {
 
     let mutated = !loaded;
 
-    // Auto-reset Daily `-3.0%` Kill Switch at `00:00 America/Chicago`
+    // Auto-reset Daily Kill Switch and daily reactivation baseline at `00:00 America/Chicago`
     if (base.dailyKillSwitchDayKey && base.dailyKillSwitchDayKey !== weekInfo.dayKey) {
       base.dailyKillSwitchDayKey = null;
       base.dailyKillSwitchReason = "";
+      base.dailyKillSwitchTrippedPnlUsd = null;
+      base.dailyKillSwitchLimitUsd = null;
+      mutated = true;
+    }
+    if (base.dailyReactivationDayKey && base.dailyReactivationDayKey !== weekInfo.dayKey) {
+      base.dailyReactivationBaselinePnlUsd = null;
+      base.dailyReactivationDayKey = null;
       mutated = true;
     }
 
@@ -660,12 +674,114 @@ export class PortfolioRiskSupervisor {
     return base;
   }
 
+  private parseLimitFromKillSwitchReason(reason: string | null | undefined): number | null {
+    const m = /<=\s*-\$(\d+(?:\.\d+)?)/.exec(String(reason || ""));
+    if (!m) return null;
+    const n = Number(m[1]);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }
+
+  private parseTrippedPnlFromKillSwitchReason(reason: string | null | undefined): number | null {
+    const m = /PnL\s+(?:hoy|semana)\s+\$(-?\d+(?:\.\d+)?)/i.exec(String(reason || ""));
+    if (!m) return null;
+    const n = Number(m[1]);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  private formatDailyKillSwitchReason(pct: number, todayUsd: number, limitUsd: number): string {
+    return `Kill Switch Diario (-${(pct * 100).toFixed(1)}%): PnL hoy $${todayUsd.toFixed(2)} <= -$${limitUsd.toFixed(2)}. Se reinicia a las 00:00 America/Chicago.`;
+  }
+
+  private formatWeeklyKillSwitchReason(pct: number, weekUsd: number, limitUsd: number): string {
+    return `Pausa Global Semanal (-${(pct * 100).toFixed(1)}%): PnL semana $${weekUsd.toFixed(2)} <= -$${limitUsd.toFixed(2)}. Requiere reactivación manual.`;
+  }
+
+  private reconcileCircuitBreakersWithUpdatedBudget(
+    uid: number,
+    state: PersistedSupervisorUserState,
+    budget: ValidatedPortfolioBudget,
+    nowMs = Date.now()
+  ): void {
+    const weekInfo = getChicagoWeekBoundary(nowMs);
+    const liveTel = this.telemetryProviders.get(uid)?.();
+
+    if (state.dailyKillSwitchDayKey === weekInfo.dayKey) {
+      const rawToday = liveTel
+        ? Number(
+            (
+              (Number(liveTel.s1TodayPnlUsd) || 0) +
+              (Number(liveTel.s2TodayPnlUsd) || 0) +
+              (Number(liveTel.kalshiTodayPnlUsd) || 0)
+            ).toFixed(2)
+          )
+        : state.dailyKillSwitchTrippedPnlUsd ?? this.parseTrippedPnlFromKillSwitchReason(state.dailyKillSwitchReason);
+      const dayBaseline =
+        state.dailyReactivationDayKey === weekInfo.dayKey &&
+        state.dailyReactivationBaselinePnlUsd !== null &&
+        state.dailyReactivationBaselinePnlUsd !== undefined
+          ? state.dailyReactivationBaselinePnlUsd
+          : 0;
+      if (rawToday !== null && rawToday !== undefined && Number.isFinite(rawToday)) {
+        const effectiveToday = rawToday - dayBaseline;
+        if (effectiveToday > -budget.dailyLossLimitUsd + 1e-9) {
+          state.dailyKillSwitchDayKey = null;
+          state.dailyKillSwitchReason = "";
+          state.dailyKillSwitchTrippedPnlUsd = null;
+          state.dailyKillSwitchLimitUsd = null;
+        } else {
+          state.dailyKillSwitchTrippedPnlUsd = rawToday;
+          state.dailyKillSwitchLimitUsd = budget.dailyLossLimitUsd;
+          state.dailyKillSwitchReason = this.formatDailyKillSwitchReason(
+            budget.dailyLossLimitPct,
+            rawToday,
+            budget.dailyLossLimitUsd
+          );
+        }
+      }
+    }
+
+    if (state.weeklyKillSwitchPaused) {
+      const rawWeek = liveTel
+        ? Number(
+            (
+              (Number(liveTel.s1WeekPnlUsd) || 0) +
+              (Number(liveTel.s2WeekPnlUsd) || 0) +
+              (Number(liveTel.kalshiWeekPnlUsd) || 0)
+            ).toFixed(2)
+          )
+        : state.weeklyKillSwitchTrippedPnlUsd ?? this.parseTrippedPnlFromKillSwitchReason(state.weeklyKillSwitchReason);
+      const weekBaseline =
+        state.weeklyReactivationWeekKey === weekInfo.mondayDayKey &&
+        state.weeklyReactivationBaselinePnlUsd !== null
+          ? state.weeklyReactivationBaselinePnlUsd
+          : 0;
+      if (rawWeek !== null && rawWeek !== undefined && Number.isFinite(rawWeek)) {
+        const effectiveWeek = rawWeek - weekBaseline;
+        if (effectiveWeek > -budget.weeklyLossLimitUsd + 1e-9) {
+          state.weeklyKillSwitchPaused = false;
+          state.weeklyKillSwitchReason = "";
+          state.weeklyKillSwitchTrippedPnlUsd = null;
+          state.weeklyKillSwitchLimitUsd = null;
+        } else {
+          state.weeklyKillSwitchTrippedPnlUsd = rawWeek;
+          state.weeklyKillSwitchLimitUsd = budget.weeklyLossLimitUsd;
+          state.weeklyKillSwitchReason = this.formatWeeklyKillSwitchReason(
+            budget.weeklyLossLimitPct,
+            rawWeek,
+            budget.weeklyLossLimitUsd
+          );
+        }
+      }
+    }
+  }
+
   updateBudgetConfig(
     userId: number,
     patch: Partial<PortfolioBudgetConfig>,
     nowMs = Date.now()
   ): { ok: boolean; error?: string; budget: ValidatedPortfolioBudget } {
-    const state = this.getUserState(userId, nowMs);
+    const uid = Math.trunc(userId);
+    const state = this.getUserState(uid, nowMs);
     const cleanPatch: Partial<PortfolioBudgetConfig> = {};
     for (const [k, v] of Object.entries(patch || {})) {
       if (v !== undefined) (cleanPatch as any)[k] = v;
@@ -693,8 +809,9 @@ export class PortfolioRiskSupervisor {
       maxMarginUtilizationPct: res.budget.maxMarginUtilizationPct,
       betaWeights: { ...res.budget.betaWeights },
     };
+    this.reconcileCircuitBreakersWithUpdatedBudget(uid, state, res.budget, nowMs);
     state.updatedAtIso = new Date(nowMs).toISOString();
-    this.storage.saveUserState(Math.trunc(userId), state);
+    this.storage.saveUserState(uid, state);
     return res;
   }
 
@@ -707,7 +824,8 @@ export class PortfolioRiskSupervisor {
   }
 
   restorePaperCapitalOnModeSwitch(userId: number, nowMs = Date.now()): number {
-    const state = this.getUserState(userId, nowMs);
+    const uid = Math.trunc(userId);
+    const state = this.getUserState(uid, nowMs);
     const target =
       state.paperCapitalUsd !== null &&
       state.paperCapitalUsd !== undefined &&
@@ -715,10 +833,18 @@ export class PortfolioRiskSupervisor {
       state.paperCapitalUsd >= 1
         ? Number(state.paperCapitalUsd.toFixed(2))
         : DEFAULT_PORTFOLIO_BUDGET_CONFIG.totalCapitalUsd;
+    let mutated = false;
     if (Math.abs(state.budget.totalCapitalUsd - target) > 0.009) {
       state.budget.totalCapitalUsd = target;
+      mutated = true;
+    }
+    const { budget } = validatePortfolioBudgetConfig(state.budget);
+    const beforeDaily = state.dailyKillSwitchDayKey;
+    const beforeWeekly = state.weeklyKillSwitchPaused;
+    this.reconcileCircuitBreakersWithUpdatedBudget(uid, state, budget, nowMs);
+    if (mutated || beforeDaily !== state.dailyKillSwitchDayKey || beforeWeekly !== state.weeklyKillSwitchPaused) {
       state.updatedAtIso = new Date(nowMs).toISOString();
-      this.storage.saveUserState(Math.trunc(userId), state);
+      this.storage.saveUserState(uid, state);
     }
     return state.budget.totalCapitalUsd;
   }
@@ -729,7 +855,8 @@ export class PortfolioRiskSupervisor {
     realAvailableUsd: number,
     nowMs = Date.now()
   ): ValidatedPortfolioBudget {
-    const state = this.getUserState(userId, nowMs);
+    const uid = Math.trunc(userId);
+    const state = this.getUserState(uid, nowMs);
     if (state.paperCapitalUsd === undefined || state.paperCapitalUsd === null) {
       state.paperCapitalUsd = state.budget.totalCapitalUsd;
     }
@@ -744,9 +871,11 @@ export class PortfolioRiskSupervisor {
       state.liveCapitalCapUsd = clamped < avail - 0.009 ? clamped : null;
       state.budget.totalCapitalUsd = clamped;
     }
+    const validated = validatePortfolioBudgetConfig(state.budget).budget;
+    this.reconcileCircuitBreakersWithUpdatedBudget(uid, state, validated, nowMs);
     state.updatedAtIso = new Date(nowMs).toISOString();
-    this.storage.saveUserState(Math.trunc(userId), state);
-    return validatePortfolioBudgetConfig(state.budget).budget;
+    this.storage.saveUserState(uid, state);
+    return validated;
   }
 
   /**
@@ -802,8 +931,17 @@ export class PortfolioRiskSupervisor {
       }
     }
 
-    if (Math.abs(state.budget.totalCapitalUsd - nextCapital) > 0.009) {
+    const prevCapital = state.budget.totalCapitalUsd;
+    if (Math.abs(prevCapital - nextCapital) > 0.009) {
       state.budget.totalCapitalUsd = nextCapital;
+      if (nextCapital > prevCapital + 0.009) {
+        this.reconcileCircuitBreakersWithUpdatedBudget(
+          Math.trunc(userId),
+          state,
+          validatePortfolioBudgetConfig(state.budget).budget,
+          nowMs
+        );
+      }
       mutated = true;
     }
 
@@ -830,27 +968,51 @@ export class PortfolioRiskSupervisor {
   }
 
   /**
-   * Explicit manual reactivation required to clear `-7.0%` weekly global pause (and manual pause).
-   * Records current weekly PnL as baseline for the remainder of the current Chicago week so historical
-   * losses already acknowledged do not immediately re-trip unless further loss equals `-7.0%` or user resets.
+   * Explicit manual reactivation clearing manual pause, weekly pause, and daily kill switch.
+   * Records current daily & weekly PnL as baselines for the remainder of the current Chicago day/week
+   * so historical losses already acknowledged do not immediately re-trip unless further losses hit the limit.
    */
   resumeGlobalTrading(
     userId: number,
     currentConsolidatedWeekPnlUsd = 0,
-    nowMs = Date.now()
+    nowMs = Date.now(),
+    currentConsolidatedTodayPnlUsd?: number
   ): PersistedSupervisorUserState {
-    const state = this.getUserState(userId, nowMs);
+    const uid = Math.trunc(userId);
+    const state = this.getUserState(uid, nowMs);
     const weekInfo = getChicagoWeekBoundary(nowMs);
     state.manualPauseAll = false;
     state.manualPauseReason = "";
     if (state.weeklyKillSwitchPaused) {
       state.weeklyKillSwitchPaused = false;
       state.weeklyKillSwitchReason = "";
+      state.weeklyKillSwitchTrippedPnlUsd = null;
+      state.weeklyKillSwitchLimitUsd = null;
       state.weeklyReactivationBaselinePnlUsd = currentConsolidatedWeekPnlUsd;
       state.weeklyReactivationWeekKey = weekInfo.mondayDayKey;
     }
+    if (state.dailyKillSwitchDayKey) {
+      const liveTel =
+        currentConsolidatedTodayPnlUsd === undefined ? this.telemetryProviders.get(uid)?.() : undefined;
+      const resolvedTodayPnl =
+        currentConsolidatedTodayPnlUsd !== undefined && Number.isFinite(currentConsolidatedTodayPnlUsd)
+          ? currentConsolidatedTodayPnlUsd
+          : liveTel
+            ? (Number(liveTel.s1TodayPnlUsd) || 0) +
+              (Number(liveTel.s2TodayPnlUsd) || 0) +
+              (Number(liveTel.kalshiTodayPnlUsd) || 0)
+            : state.dailyKillSwitchTrippedPnlUsd ??
+              this.parseTrippedPnlFromKillSwitchReason(state.dailyKillSwitchReason) ??
+              0;
+      state.dailyKillSwitchDayKey = null;
+      state.dailyKillSwitchReason = "";
+      state.dailyKillSwitchTrippedPnlUsd = null;
+      state.dailyKillSwitchLimitUsd = null;
+      state.dailyReactivationBaselinePnlUsd = Number(resolvedTodayPnl.toFixed(2));
+      state.dailyReactivationDayKey = weekInfo.dayKey;
+    }
     state.updatedAtIso = new Date(nowMs).toISOString();
-    this.storage.saveUserState(Math.trunc(userId), state);
+    this.storage.saveUserState(uid, state);
     return state;
   }
 
@@ -995,27 +1157,92 @@ export class PortfolioRiskSupervisor {
 
     let stateMutated = false;
 
-    // 1. Check `-3.0%` Daily Loss Kill Switch
+    // 1. Check Daily Loss Kill Switch (reconciling cleanly if user widened capital or dailyLossLimitPct)
+    const effectiveDayLossCheckUsd =
+      state.dailyReactivationDayKey === weekInfo.dayKey &&
+      state.dailyReactivationBaselinePnlUsd !== null &&
+      state.dailyReactivationBaselinePnlUsd !== undefined
+        ? consolidatedTodayUsd - state.dailyReactivationBaselinePnlUsd
+        : consolidatedTodayUsd;
+
+    if (state.dailyKillSwitchDayKey === weekInfo.dayKey) {
+      const recordedDailyLimit =
+        state.dailyKillSwitchLimitUsd ?? this.parseLimitFromKillSwitchReason(state.dailyKillSwitchReason);
+      if (recordedDailyLimit !== null && budget.dailyLossLimitUsd > recordedDailyLimit + 0.01) {
+        if (effectiveDayLossCheckUsd > -budget.dailyLossLimitUsd + 1e-9) {
+          state.dailyKillSwitchDayKey = null;
+          state.dailyKillSwitchReason = "";
+          state.dailyKillSwitchTrippedPnlUsd = null;
+          state.dailyKillSwitchLimitUsd = null;
+          stateMutated = true;
+        } else {
+          state.dailyKillSwitchTrippedPnlUsd = consolidatedTodayUsd;
+          state.dailyKillSwitchLimitUsd = budget.dailyLossLimitUsd;
+          state.dailyKillSwitchReason = this.formatDailyKillSwitchReason(
+            budget.dailyLossLimitPct,
+            consolidatedTodayUsd,
+            budget.dailyLossLimitUsd
+          );
+          stateMutated = true;
+        }
+      }
+    }
+
     if (
-      consolidatedTodayUsd <= -budget.dailyLossLimitUsd - 1e-9 &&
+      effectiveDayLossCheckUsd <= -budget.dailyLossLimitUsd + 1e-9 &&
       state.dailyKillSwitchDayKey !== weekInfo.dayKey
     ) {
       state.dailyKillSwitchDayKey = weekInfo.dayKey;
-      state.dailyKillSwitchReason = `Kill Switch Diario (-${(budget.dailyLossLimitPct * 100).toFixed(1)}%): PnL hoy $${consolidatedTodayUsd.toFixed(2)} <= -$${budget.dailyLossLimitUsd.toFixed(2)}. Se reinicia a las 00:00 America/Chicago.`;
+      state.dailyKillSwitchTrippedPnlUsd = consolidatedTodayUsd;
+      state.dailyKillSwitchLimitUsd = budget.dailyLossLimitUsd;
+      state.dailyKillSwitchReason = this.formatDailyKillSwitchReason(
+        budget.dailyLossLimitPct,
+        consolidatedTodayUsd,
+        budget.dailyLossLimitUsd
+      );
       stateMutated = true;
     }
 
-    // 2. Check `-7.0%` Weekly Loss Global Pause (persists until manual reactivation!)
+    // 2. Check Weekly Loss Global Pause (persists until manual reactivation or explicit limit widening)
     const effectiveWeekLossCheckUsd =
       state.weeklyReactivationWeekKey === weekInfo.mondayDayKey &&
       state.weeklyReactivationBaselinePnlUsd !== null
         ? consolidatedWeekUsd - state.weeklyReactivationBaselinePnlUsd
         : consolidatedWeekUsd;
 
-    if (effectiveWeekLossCheckUsd <= -budget.weeklyLossLimitUsd - 1e-9 && !state.weeklyKillSwitchPaused) {
+    if (state.weeklyKillSwitchPaused) {
+      const recordedWeeklyLimit =
+        state.weeklyKillSwitchLimitUsd ?? this.parseLimitFromKillSwitchReason(state.weeklyKillSwitchReason);
+      if (recordedWeeklyLimit !== null && budget.weeklyLossLimitUsd > recordedWeeklyLimit + 0.01) {
+        if (effectiveWeekLossCheckUsd > -budget.weeklyLossLimitUsd + 1e-9) {
+          state.weeklyKillSwitchPaused = false;
+          state.weeklyKillSwitchReason = "";
+          state.weeklyKillSwitchTrippedPnlUsd = null;
+          state.weeklyKillSwitchLimitUsd = null;
+          stateMutated = true;
+        } else {
+          state.weeklyKillSwitchTrippedPnlUsd = consolidatedWeekUsd;
+          state.weeklyKillSwitchLimitUsd = budget.weeklyLossLimitUsd;
+          state.weeklyKillSwitchReason = this.formatWeeklyKillSwitchReason(
+            budget.weeklyLossLimitPct,
+            consolidatedWeekUsd,
+            budget.weeklyLossLimitUsd
+          );
+          stateMutated = true;
+        }
+      }
+    }
+
+    if (effectiveWeekLossCheckUsd <= -budget.weeklyLossLimitUsd + 1e-9 && !state.weeklyKillSwitchPaused) {
       state.weeklyKillSwitchPaused = true;
       state.weeklyKillSwitchWeekKey = weekInfo.mondayDayKey;
-      state.weeklyKillSwitchReason = `Pausa Global Semanal (-${(budget.weeklyLossLimitPct * 100).toFixed(1)}%): PnL semana $${consolidatedWeekUsd.toFixed(2)} <= -$${budget.weeklyLossLimitUsd.toFixed(2)}. Requiere reactivación manual.`;
+      state.weeklyKillSwitchTrippedPnlUsd = consolidatedWeekUsd;
+      state.weeklyKillSwitchLimitUsd = budget.weeklyLossLimitUsd;
+      state.weeklyKillSwitchReason = this.formatWeeklyKillSwitchReason(
+        budget.weeklyLossLimitPct,
+        consolidatedWeekUsd,
+        budget.weeklyLossLimitUsd
+      );
       stateMutated = true;
     }
 

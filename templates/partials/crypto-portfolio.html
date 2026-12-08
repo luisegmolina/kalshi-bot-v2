@@ -10,7 +10,7 @@
           <span id="pfSupervisorBadge" class="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-500/35 font-mono text-[10px] font-bold text-sky-200 uppercase">CARGANDO SUPERVISOR…</span>
         </div>
         <h2 class="text-base sm:text-lg font-extrabold text-white mt-1" data-cb-i18n="pf_title">Ecosistema Multi-Bot Gobernado ($7,000 Default)</h2>
-        <p class="text-xs text-slate-400 mt-0.5" data-cb-i18n="pf_subtitle">Supervisión unificada de riesgo sobre S1 Tendencia Coinbase (45%), S2 Maker Rango Coinbase (30%) y S3 Kalshi 15m (25%) sin degradar Kalshi.</p>
+        <p id="pfHeaderAllocSubtitle" class="text-xs text-slate-400 mt-0.5" data-cb-i18n="pf_subtitle">Supervisión unificada de riesgo sobre S1 Tendencia Coinbase (45%), S2 Maker Rango Coinbase (30%) y S3 Kalshi 15m (25%) sin degradar Kalshi.</p>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
@@ -26,7 +26,12 @@
       </div>
     </div>
 
-    <div id="pfBlockAlertBanner" class="hidden mt-3 rounded-lg bg-rose-500/15 border border-rose-500/40 px-3.5 py-2.5 text-xs text-rose-200 font-semibold"></div>
+    <div id="pfBlockAlertBanner" class="hidden mt-3 rounded-lg bg-rose-500/15 border border-rose-500/40 px-3.5 py-2.5 text-xs text-rose-200 font-semibold flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+      <span id="pfBlockAlertText"></span>
+      <button type="button" id="btnPfClearKillSwitch" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.togglePauseAll()" class="hidden shrink-0 px-3 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#04140c] text-[11px] font-extrabold cursor-pointer transition-colors">
+        ▶ Quitar Kill Switch / Reactivar
+      </button>
+    </div>
   </div>
 
   <!-- KPI Cards Row -->
@@ -41,30 +46,33 @@
     <div class="panel p-3.5 space-y-1">
       <div class="flex items-center justify-between text-[11px] font-mono uppercase text-slate-400">
         <span>PnL Consolidado Hoy</span>
-        <span class="text-[10px] text-amber-300">Límite -3.0%</span>
+        <span id="pfDailyLimitBadge" class="text-[10px] text-amber-300">Límite -3.0%</span>
       </div>
       <div id="pfTodayPnlVal" class="text-xl font-extrabold font-mono text-slate-200 tabular-nums">$0.00</div>
       <div id="pfTodayBreakdown" class="text-[11px] font-mono text-slate-400">S1 $0 · S2 $0 · Kalshi $0</div>
+      <div id="pfDailyLimitUsdSub" class="text-[10px] font-mono text-slate-500">Tope diario: -$210.00</div>
     </div>
 
     <div class="panel p-3.5 space-y-1">
       <div class="flex items-center justify-between text-[11px] font-mono uppercase text-slate-400">
         <span>PnL Semana (Lun CT)</span>
-        <span class="text-[10px] text-rose-300">Pausa -7.0%</span>
+        <span id="pfWeeklyLimitBadge" class="text-[10px] text-rose-300">Pausa -7.0%</span>
       </div>
       <div id="pfWeekPnlVal" class="text-xl font-extrabold font-mono text-slate-200 tabular-nums">$0.00</div>
       <div id="pfWeekKeySub" class="text-[11px] font-mono text-slate-400">Semana Chicago: --</div>
+      <div id="pfWeeklyLimitUsdSub" class="text-[10px] font-mono text-slate-500">Tope semanal: -$490.00</div>
     </div>
 
     <div class="panel p-3.5 space-y-1">
       <div class="flex items-center justify-between text-[11px] font-mono uppercase text-slate-400">
         <span>Exposición Neta Cripto</span>
-        <span class="text-[10px] text-cyan-300">Tope 65%</span>
+        <span id="pfCorrLimitBadge" class="text-[10px] text-cyan-300">Tope 65%</span>
       </div>
       <div id="pfNetCryptoExpVal" class="text-xl font-extrabold font-mono text-cyan-200 tabular-nums">$0.00 (0.0%)</div>
       <div class="w-full h-1.5 rounded-full bg-white/[0.07] overflow-hidden mt-1">
         <div id="pfExposureBar" class="h-full bg-cyan-400 transition-all" style="width: 0%"></div>
       </div>
+      <div id="pfCorrLimitUsdSub" class="text-[10px] font-mono text-slate-500">Tope neto: ±$4,550</div>
     </div>
 
     <div class="panel p-3.5 space-y-1">
@@ -106,33 +114,33 @@
       <form id="pfBudgetForm" onsubmit="event.preventDefault(); window.CryptoPortfolioUI && window.CryptoPortfolioUI.savePortfolioConfig();" class="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div>
           <label id="pfTotalUsdLabel" for="pfInputTotalUsd" class="block text-[11px] text-slate-400 mb-1">Capital Total (USD)</label>
-          <input type="number" id="pfInputTotalUsd" step="any" min="1" max="10000000" value="7000" oninput="window.CryptoPortfolioUI && window.CryptoPortfolioUI.validateCapitalInputLive()" class="field font-mono" />
+          <input type="number" id="pfInputTotalUsd" step="any" min="1" max="10000000" value="7000" oninput="window.CryptoPortfolioUI && (window.CryptoPortfolioUI.markBudgetDirty(), window.CryptoPortfolioUI.validateCapitalInputLive())" class="field font-mono" />
           <div id="pfTotalUsdHelper" class="text-[10px] font-mono text-slate-400 mt-1">Modo manual (sin llave CDP).</div>
         </div>
         <div>
           <label class="block text-[11px] text-slate-400 mb-1">S1 Breakout (%)</label>
-          <input type="number" id="pfInputS1Pct" step="1" min="0" max="100" value="45" class="field font-mono" />
+          <input type="number" id="pfInputS1Pct" step="1" min="0" max="100" value="45" oninput="window.CryptoPortfolioUI && window.CryptoPortfolioUI.markBudgetDirty()" class="field font-mono" />
         </div>
         <div>
           <label class="block text-[11px] text-slate-400 mb-1">S2 Maker Rango (%)</label>
-          <input type="number" id="pfInputS2Pct" step="1" min="0" max="100" value="30" class="field font-mono" />
+          <input type="number" id="pfInputS2Pct" step="1" min="0" max="100" value="30" oninput="window.CryptoPortfolioUI && window.CryptoPortfolioUI.markBudgetDirty()" class="field font-mono" />
         </div>
         <div>
           <label class="block text-[11px] text-slate-400 mb-1">S3 Kalshi 15m (%)</label>
-          <input type="number" id="pfInputS3Pct" step="1" min="0" max="100" value="25" class="field font-mono" />
+          <input type="number" id="pfInputS3Pct" step="1" min="0" max="100" value="25" oninput="window.CryptoPortfolioUI && window.CryptoPortfolioUI.markBudgetDirty()" class="field font-mono" />
         </div>
 
         <div>
           <label class="block text-[11px] text-slate-400 mb-1">Kill Switch Diario (%)</label>
-          <input type="number" id="pfInputDailyLossPct" step="0.5" min="0.5" max="20" value="3.0" class="field font-mono" />
+          <input type="number" id="pfInputDailyLossPct" step="0.5" min="0.5" max="25" value="3.0" oninput="window.CryptoPortfolioUI && window.CryptoPortfolioUI.markBudgetDirty()" class="field font-mono" />
         </div>
         <div>
           <label class="block text-[11px] text-slate-400 mb-1">Pausa Semanal (%)</label>
-          <input type="number" id="pfInputWeeklyLossPct" step="0.5" min="1" max="35" value="7.0" class="field font-mono" />
+          <input type="number" id="pfInputWeeklyLossPct" step="0.5" min="1" max="50" value="7.0" oninput="window.CryptoPortfolioUI && window.CryptoPortfolioUI.markBudgetDirty()" class="field font-mono" />
         </div>
         <div>
           <label class="block text-[11px] text-slate-400 mb-1">Escudo Correlación (%)</label>
-          <input type="number" id="pfInputCorrCapPct" step="1" min="15" max="100" value="65" class="field font-mono" />
+          <input type="number" id="pfInputCorrCapPct" step="1" min="10" max="100" value="65" oninput="window.CryptoPortfolioUI && window.CryptoPortfolioUI.markBudgetDirty()" class="field font-mono" />
         </div>
         <div class="flex items-end">
           <button type="submit" id="btnPfSaveBudget" class="w-full py-2 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs cursor-pointer transition-colors">
@@ -247,7 +255,7 @@
       <div class="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-2.5">
         <div>
           <h3 class="text-xs font-mono font-extrabold uppercase text-emerald-300">S1 · Tendencia &amp; Ruptura Donchian</h3>
-          <p class="text-[11px] text-slate-400">45% Capital ($3,150) · Long/Short 1x–2x</p>
+          <p id="cbS1CapitalSubtitle" class="text-[11px] text-slate-400">45% Capital ($3,150) · Long/Short 1x–2x</p>
         </div>
         <span id="cbGateBadgeS1" class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 font-mono text-[10px] font-extrabold text-amber-200">NO VALIDADO</span>
       </div>
@@ -274,7 +282,7 @@
       <div class="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-2.5">
         <div>
           <h3 class="text-xs font-mono font-extrabold uppercase text-cyan-300">S2 · Maker Reversión en Rango</h3>
-          <p class="text-[11px] text-slate-400">30% Capital ($2,100) · Solo post_only</p>
+          <p id="cbS2CapitalSubtitle" class="text-[11px] text-slate-400">30% Capital ($2,100) · Solo post_only</p>
         </div>
         <span id="cbGateBadgeS2" class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 font-mono text-[10px] font-extrabold text-amber-200">NO VALIDADO</span>
       </div>
