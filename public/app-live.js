@@ -618,8 +618,8 @@ window.__stratLabel = window.__stratLabel || function (m) {
         showToast(
           j.enabled
             ? tr(
-                `👑 Auto Admin activado en ${String(j.mode || STATE.mode).toUpperCase()}: BTC/ETH · máx 2 pos · 2.5% Kelly · SL manual ON · Pre-Endgame OFF.`,
-                `👑 Admin Auto enabled in ${String(j.mode || STATE.mode).toUpperCase()}: BTC/ETH · max 2 pos · 2.5% Kelly · manual SL ON · Pre-Endgame OFF.`
+                `👑 Auto Admin activado en ${String(j.mode || STATE.mode).toUpperCase()}: BTC/ETH · Cobro $1 (TP=0) / SL -18¢ · Ask 50–76¢ · Edge ≥7¢.`,
+                `👑 Admin Auto enabled in ${String(j.mode || STATE.mode).toUpperCase()}: BTC/ETH · $1 Settle (TP=0) / SL -18¢ · Ask 50–76¢ · Edge ≥7¢.`
               )
             : tr("Auto Admin desactivado; la gestión de posiciones abiertas continúa.", "Admin Auto disabled; open-position management continues."),
           j.enabled ? "ok" : "info"
@@ -636,7 +636,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
 
     function syncFormFromConfig(c) {
       const fields = [
-        "series_ticker", "strategy_mode", "prob_model", "min_edge_cents", "max_spread_cents", "min_price_cents",
+        "series_ticker", "strategy_mode", "prob_model", "ml_model_enabled", "min_edge_cents", "max_spread_cents", "min_price_cents",
         "max_price_cents", "min_minutes_left", "max_minutes_left", "tp_cents", "sl_cents",
         "manual_pos_sl_mode", "strike_shield_enabled", "auto_endgame_harvest", "endgame_size_mult",
         "contracts_per_trade", "use_kelly", "kelly_fraction", "min_atr_pct", "max_atr_pct",
@@ -794,6 +794,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
         enabled_series: STATE.enabledSeries.slice(),
         strategy_mode: strVal("cfg_strategy_mode"),
         prob_model: strVal("cfg_prob_model"),
+        ml_model_enabled: numVal("cfg_ml_model_enabled"),
         ai_min_confidence: numVal("cfg_ai_min_confidence"),
         poll_interval_sec: numVal("cfg_poll_interval_sec"),
         maker_entry: numVal("cfg_maker_entry"),
@@ -1611,8 +1612,8 @@ window.__stratLabel = window.__stratLabel || function (m) {
         cancelConfigImportPreview();
         applyImportedConfigResponseToUi(j);
         const okMsg = tr(
-          `Configuración Ganadora BTC/ETH 24/7 activada (${j.restored_fields_count} parámetros aplicados · TP +18¢ / SL -14¢ · Candado -$12).`,
-          `Winning BTC/ETH 24/7 Configuration applied (${j.restored_fields_count} parameters applied · TP +18¢ / SL -14¢ · -$12 lock).`
+          `Configuración Ganadora v4 BTC/ETH 24/7 activada (${j.restored_fields_count} parámetros aplicados · Cobro $1 (TP=0) / SL -18¢ · Ask 50–76¢ · Edge ≥7¢ · 1 trade/ronda).`,
+          `Winning v4 BTC/ETH 24/7 Configuration applied (${j.restored_fields_count} parameters applied · $1 Settle (TP=0) / SL -18¢ · Ask 50–76¢ · Edge ≥7¢ · 1 trade/round).`
         );
         setConfigBackupStatus(okMsg, "ok");
         showToast(okMsg, "ok");

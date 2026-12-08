@@ -447,12 +447,13 @@ export function parseImportedConfigPayload(
 }
 
 /**
- * Forensic LIVE-calibrated winning configuration (BTC + ETH 15m 24/7).
- * Designed specifically from the user's real Kalshi LIVE trade logs to eliminate:
- * - Thin-book altcoin/commodity SL slippage (restricts strictly to KXBTC15M & KXETH15M)
- * - Asymmetric -24¢..-29¢ SL wipes vs +15¢..+18¢ TP wins (sets TP +18¢ / SL -14¢ + Smart Maker + Scale-Out OFF + Elastic TP OFF)
- * - Noisy low-confidence mid-round entries (AI >= 74%, Edge >= 8¢, price 42¢–66¢, max 1 trade per 15m round)
- * - Unwanted interference with manual orders (manual_pos_sl_mode = "hold_settlement") & martingale streak upsizing (OFF).
+ * Forensic LIVE-calibrated winning configuration v4 (BTC + ETH 15m 24/7).
+ * Calibrated from both real LIVE trade audit (where <50¢ entries bled -$19.12 and TP overrides
+ * capped winners at +15¢/+20¢ against -20¢/-23¢ SL) and 14-day / 20,280-candle empirical walk-forward backtests:
+ * - Restricts strictly to liquid KXBTC15M & KXETH15M
+ * - Focuses on 50–76¢ high-WR zone + Edge >= 7¢ + 1 trade per 15m round (`max_trades_per_market: 1`)
+ * - Hold-to-Settlement ($0 exit fee · `tp_cents: 0`) paired with strict inviolable Hard SL `-18¢`
+ * - Empirical 14D result: +$178.72 (BTC PF 1.86 / ETH PF 1.87) | Last 7D: +$102.72 (PF 1.96–2.04)
  */
 export const WINNING_BTC_ETH_CONFIG_SETTINGS: Partial<BotConfig> = {
   series_ticker: "KXBTC15M",
@@ -464,9 +465,9 @@ export const WINNING_BTC_ETH_CONFIG_SETTINGS: Partial<BotConfig> = {
   side: "yes",
   ai_min_confidence: 68,
   auto_select_profile: 0,
-  min_edge_cents: 6,
+  min_edge_cents: 7,
   max_spread_cents: 4,
-  min_price_cents: 36,
+  min_price_cents: 50,
   max_price_cents: 76,
   min_minutes_left: 2.8,
   max_minutes_left: 13.8,
@@ -496,7 +497,7 @@ export const WINNING_BTC_ETH_CONFIG_SETTINGS: Partial<BotConfig> = {
   contracts_per_trade: 3,
   use_kelly: 1,
   kelly_fraction: 0.25,
-  max_trades_per_market: 2,
+  max_trades_per_market: 1,
   max_daily_trades_per_series: 24,
   dynamic_trades_by_volatility: 0,
   reentry_cooldown_sec: 30,
@@ -535,14 +536,14 @@ export function buildWinningConfigBackupPayload(exportedAt?: string): ConfigBack
     schema: CONFIG_BACKUP_SCHEMA,
     exported_at: exportedAt || new Date().toISOString(),
     app_version: CONFIG_BACKUP_APP_VERSION,
-    label: "Ganadora Pro v3 BTC/ETH 24/7 (Calibrada 7D)",
+    label: "Ganadora Pro v4 BTC/ETH 24/7 (Calibrada 14D)",
     notes:
-      "Quant Pro v3 (calibrada en 7 días / 20,400 velas reales BTC+ETH, PF 1.97–2.21): Momentum-First + OBI, cobro a liquidación $1.00 ($0 fee salida · TP=0) con Hard SL -18¢ inviolable, Ask 36–76¢, ATR máx 0.65%, ventana continua 13.8–2.8m + Pre-Endgame Convergencia ON (76–92¢) + Endgame 1:30 ON, Smart Maker 2.5s anti doble-fill y Reversión Finde Auto OFF.",
+      "Quant Pro v4 (calibrada en 14D / 20,280 velas reales BTC+ETH: +$178.72, PF 1.86–1.87 | Últimos 7D: +$102.72, PF 1.96–2.04): elimina entradas <50¢ y sobre-operación (1 trato/ronda), Momentum-First + OBI + ML GBDT, cobro a liquidación $1.00 ($0 fee salida · TP=0) con Hard SL -18¢ inviolable, Ask 50–76¢, Edge >=7¢, ATR máx 0.65%, ventana continua 13.8–2.8m + Pre-Endgame ON + Endgame 1:30 ON y Smart Maker 2.5s.",
     config: safeConfig,
     custom_presets: [
       {
-        name: "Ganadora Pro v3 BTC/ETH 24/7",
-        description: "BTC/ETH · Momentum-First + OBI · Cobro $1 ($0 fee) + Hard SL -18¢ · 36–76¢ · Pre-Endgame + Endgame 1:30 ON",
+        name: "Ganadora Pro v4 BTC/ETH 24/7",
+        description: "BTC/ETH · Momentum-First + ML · Cobro $1 ($0 fee) + Hard SL -18¢ · 50–76¢ · Edge >=7¢ · 1 trato/ronda · Endgame 1:30 ON",
         settings: safeConfig,
       },
     ],

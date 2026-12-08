@@ -1568,7 +1568,7 @@
                     <span class="text-xs font-bold text-emerald-300" data-es="3. Config Ganadora BTC/ETH 24/7" data-en="3. Winning BTC/ETH 24/7 Config">3. Config Ganadora BTC/ETH 24/7</span>
                     <span class="font-mono text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-200">LIVE</span>
                   </div>
-                  <p class="text-[11px] text-slate-300" data-es="Calibrada con logs reales: solo BTC y ETH (alta liquidez), TP +18¢ / SL -14¢, IA ≥74%, Edge ≥8¢, Smart Maker, 1 trade/ronda, sin Scale-Out ni Streak, candado -$12." data-en="Calibrated from real logs: BTC & ETH only (liquid books), TP +18¢ / SL -14¢, AI ≥74%, Edge ≥8¢, Smart Maker, 1 trade/round, Scale-Out & Streak OFF, -$12 lock.">Calibrada con logs reales: solo BTC y ETH (alta liquidez), TP +18¢ / SL -14¢, IA ≥74%, Edge ≥8¢, Smart Maker, 1 trade/ronda, sin Scale-Out ni Streak, candado -$12.</p>
+                  <p class="text-[11px] text-slate-300" data-es="Calibrada 14D BTC+ETH (PF 1.86–2.04): Cobro $1 ($0 fee · TP=0), Hard SL -18¢, Ask 50–76¢, Edge ≥7¢, 1 trato/ronda, Smart Maker 2.5s, Pre-Endgame + Endgame 1:30 ON y candado -$15." data-en="Calibrated 14D BTC+ETH (PF 1.86–2.04): $1 Settle ($0 fee · TP=0), Hard SL -18¢, Ask 50–76¢, Edge ≥7¢, 1 trade/round, Smart Maker 2.5s, Pre-Endgame + Endgame 1:30 ON & -$15 lock.">Calibrada 14D BTC+ETH (PF 1.86–2.04): Cobro $1 ($0 fee · TP=0), Hard SL -18¢, Ask 50–76¢, Edge ≥7¢, 1 trato/ronda, Smart Maker 2.5s, Pre-Endgame + Endgame 1:30 ON y candado -$15.</p>
                 </div>
                 <div class="grid grid-cols-2 gap-2">
                   <button type="button" id="btnDownloadWinningConfig" onclick="downloadWinningConfigFile()" class="py-2 px-2.5 rounded-md bg-white/[0.06] hover:bg-white/[0.11] border border-white/15 text-slate-200 font-semibold text-xs cursor-pointer" data-es="Descargar .json" data-en="Download .json">Descargar .json</button>
@@ -2118,8 +2118,8 @@
                 </div>
 
                 <div>
-                  <label class="block text-xs text-slate-300 mb-1">Escaneo Rápido (seg, mín 1)</label>
-                  <input type="text" inputmode="numeric" autocomplete="off" name="poll_interval_sec" id="cfg_poll_interval_sec" value="{{ cfg.poll_interval_sec }}" class="field font-mono tabular-nums" />
+                  <label class="block text-xs text-slate-300 mb-1">Escaneo Rápido (seg, mín 0.5)</label>
+                  <input type="text" inputmode="decimal" autocomplete="off" name="poll_interval_sec" id="cfg_poll_interval_sec" value="{{ cfg.poll_interval_sec }}" class="field font-mono tabular-nums" />
                 </div>
 
                 <div>
@@ -2365,7 +2365,7 @@
 
                 <details id="cfgAdvancedQuantDrawer" class="col-span-2 sm:col-span-3 lg:col-span-6 rounded-lg bg-[#090E1A] border border-white/[0.08] overflow-hidden group">
                   <summary class="px-3.5 py-2.5 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 hover:bg-white/[0.02]">
-                    <span class="text-xs font-bold text-sky-300 font-mono uppercase tracking-wider">Ajustes Avanzados: 5 Propulsores +EV, Blindaje Anti-Gamma (6.0m / 0.45× ATR) &amp; Motores Alpha</span>
+                    <span class="text-xs font-bold text-sky-300 font-mono uppercase tracking-wider">Ajustes Avanzados: 5 Propulsores +EV, Blindaje Anti-Gamma &amp; Motores Alpha</span>
                     <span class="font-mono text-[10px] text-slate-400 group-open:text-sky-300">Expandir / Contraer</span>
                   </summary>
                   <div class="p-3.5 pt-2.5 border-t border-white/[0.07] space-y-4">

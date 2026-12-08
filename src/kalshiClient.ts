@@ -1068,19 +1068,24 @@ export class KalshiClient {
         return balUsd;
       } catch (err: any) {
         const msg = String(err?.message || "");
+        const isTransientGatewayOrLimit =
+          msg.includes("429") ||
+          /too_many_requests/i.test(msg) ||
+          /\b(?:500|502|503|504)\b/.test(msg) ||
+          /service unavailable|bad gateway|gateway timeout|cloudfront/i.test(msg);
         const prevFetchedMs = this.lastBalanceDetails?.fetched_at
           ? Date.parse(this.lastBalanceDetails.fetched_at)
           : this.lastBalanceFetchMs;
-        // Graceful fallback on transient HTTP 429 burst if a warm balance snapshot (<60s) exists
+        // Graceful fallback on transient HTTP 429/5xx gateway burst if a warm balance snapshot (<60s) exists
         if (
-          (msg.includes("429") || /too_many_requests/i.test(msg)) &&
+          isTransientGatewayOrLimit &&
           this.lastBalanceDetails &&
           Number.isFinite(prevFetchedMs) &&
           Date.now() - prevFetchedMs < 60_000
         ) {
           return this.lastBalanceDetails.balance_usd;
         }
-        if ((msg.includes("429") || /too_many_requests/i.test(msg)) && sharedKey) {
+        if (isTransientGatewayOrLimit && sharedKey) {
           const sharedFallback = SHARED_KALSHI_BALANCE_CACHE.get(sharedKey);
           if (sharedFallback && Date.now() - sharedFallback.ts < 60_000) {
             this.lastBalanceDetails = sharedFallback.details;

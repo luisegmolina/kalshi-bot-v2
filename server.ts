@@ -4138,7 +4138,7 @@ app.post("/config", (req, res) => {
       max_trades_per_market,
       max_daily_trades_per_series,
       dynamic_trades_by_volatility: reqFlag("dynamic_trades_by_volatility", current.dynamic_trades_by_volatility ?? 1),
-      poll_interval_sec: Math.max(1, Math.trunc(poll_interval_sec)),
+      poll_interval_sec: Number(Math.max(0.5, Math.min(300, poll_interval_sec)).toFixed(2)),
       min_edge_cents,
       max_spread_cents,
       use_kelly,

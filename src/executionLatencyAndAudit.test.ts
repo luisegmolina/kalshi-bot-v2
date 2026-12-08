@@ -348,9 +348,10 @@ test("Auto Admin Winner Config #6: 1-click Auto Admin enforces BTC/ETH-only, 2 m
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.ml_model_enabled, 1);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.tp_cents, 0);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.sl_cents, 18);
-  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.min_edge_cents, 6);
-  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.min_price_cents, 36);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.min_edge_cents, 7);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.min_price_cents, 50);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.max_price_cents, 76);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.max_trades_per_market, 1);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.poll_interval_sec, 0.5);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.maker_timeout_sec, 2.5);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.max_total_open_positions, 2);

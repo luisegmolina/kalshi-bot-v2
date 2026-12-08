@@ -1149,12 +1149,17 @@ export function resolveEffectiveMinAtrPct(params: {
   spreadCents: number;
 }): number {
   const scale = Math.max(0.05, Number(params.atrScale || 1.0));
-  const base = Math.max(0, Number(params.configuredMinAtrPct ?? 0.04)) * scale;
+  const configured = Math.max(0, Number(params.configuredMinAtrPct ?? 0.04));
+  const base = configured * scale;
   const sUp = String(params.seriesTicker || "").trim().toUpperCase();
-  // On ultra-deep 24/7 benchmarks (BTC & ETH) whenever live book spread is within normal execution range (<=4¢),
-  // relax the dead-market ATR floor to 0.022% (BTC) / 0.025% (ETH) so quiet afternoon/evening/weekend
-  // sessions remain operable while preserving +EV, Strike-Shield, and Confluence.
-  if ((sUp === "KXBTC15M" || sUp === "KXETH15M") && params.spreadCents >= 0 && params.spreadCents <= 4) {
+  // On ultra-deep 24/7 benchmarks (BTC & ETH) with normal spread <=4¢, relax the dead-market ATR floor
+  // ONLY when user is using default/low threshold (<= 0.045%). Explicit stricter values (> 0.045%) are honored literally.
+  if (
+    configured <= 0.045 &&
+    (sUp === "KXBTC15M" || sUp === "KXETH15M") &&
+    params.spreadCents >= 0 &&
+    params.spreadCents <= 4
+  ) {
     const quietFloor = sUp === "KXBTC15M" ? 0.022 : 0.025;
     return Math.min(base, quietFloor);
   }
@@ -2061,11 +2066,17 @@ export async function analyzeMarket(params: {
     }
   } else if (strategy === "smart_15m_automaton") {
     const mLeft = Number(minutes_left || 0);
+    const cfgMinAsk = Math.max(1, Math.trunc(Number(cfg.min_price_cents ?? 34)));
+    const cfgMaxAsk = Math.max(cfgMinAsk, Math.min(99, Math.trunc(Number(cfg.max_price_cents ?? 99))));
+    const fase1MaxAsk = Math.min(FASE1_MAX_ENTRY_PRICE_CENTS, cfgMaxAsk);
+    const cfgMaxAutomatonM = Math.min(13.85, Math.max(3.0, Number(cfg.max_minutes_left ?? 13.85)));
+    const rawCfgMinAutomatonM = Number(cfg.min_minutes_left ?? 2.6);
+    const cfgMinMidAutomatonM = Math.max(2.6, Math.min(cfgMaxAutomatonM - 0.1, rawCfgMinAutomatonM));
     if (atrPct < minAtr) {
       reason = `Autómata 15m: volatilidad baja (ATR=${atrPct.toFixed(3)}% < ${minAtr.toFixed(3)}%). Esperando movimiento.`;
-    } else if (mLeft > 13.85) {
-      reason = `Autómata 15m [Fase 1 · Apertura ${mLeft.toFixed(1)}m]: esperando cierre de la 1.ª vela de 1m (≤13.8m) y asentamiento del libro.`;
-    } else if (mLeft <= 2.6) {
+    } else if (mLeft > cfgMaxAutomatonM) {
+      reason = `Autómata 15m [Fase 1 · Apertura ${mLeft.toFixed(1)}m]: esperando ventana configurada (≤${cfgMaxAutomatonM.toFixed(1)}m) y asentamiento del libro.`;
+    } else if (mLeft <= 2.6 && rawCfgMinAutomatonM <= 2.8) {
       // Fase 3 (<=2.6m): delegated to Pre-Endgame Convergence (1.93m..3.55m) & Endgame 1:30 Harvester (0.65m..1.92m)
       // or aligned 60m Macro continuation if book still offers clean +EV outside Endgame.
       const preBias = ctx60m.bias;
@@ -2081,6 +2092,8 @@ export async function analyzeMarket(params: {
           reason = `Autómata 15m [Fase 3 · Cierre ${mLeft.toFixed(1)}m]: sesgo ${ctx60m.label} agotado (RSI=${rsi.toFixed(1)}).`;
         } else if (sideSpread > maxSpread && sideSpread > 0) {
           reason = `Autómata 15m [Fase 3 · Cierre ${mLeft.toFixed(1)}m]: spread alto (${sideSpread}¢ > ${maxSpread}¢).`;
+        } else if (sideAsk === null || sideAsk < cfgMinAsk || sideAsk > cfgMaxAsk) {
+          reason = `Autómata 15m [Fase 3 · Cierre ${mLeft.toFixed(1)}m]: Ask ${sideAsk ?? "--"}¢ fuera de rango (${cfgMinAsk}–${cfgMaxAsk}¢).`;
         } else if (sideEdge < minEdge) {
           reason = `Autómata 15m [Fase 3 · Cierre ${mLeft.toFixed(1)}m]: +EV insuficiente (${sideEdge >= 0 ? "+" : ""}${sideEdge.toFixed(1)}¢ < +${minEdge.toFixed(1)}¢).`;
         } else {
@@ -2091,8 +2104,10 @@ export async function analyzeMarket(params: {
           reason = `AUTÓMATA 15M [FASE 3 · CIERRE ${mLeft.toFixed(1)}m -> ${ctx60m.label}] -> ${preBias.toUpperCase()} | +EV +${sideEdge.toFixed(1)}¢ | Fair ${(preBias === "yes" ? fairYesCents : fairNoCents).toFixed(0)}¢ vs Ask ${sideAsk}¢`;
         }
       }
+    } else if (mLeft < cfgMinMidAutomatonM) {
+      reason = `Autómata 15m [${mLeft.toFixed(1)}m]: por debajo de Minutos Mín (${cfgMinMidAutomatonM.toFixed(1)}m); delegando a Endgame si aplica.`;
     } else if (mLeft > 9.5) {
-      // Fase 1 · Apertura Confirmada (9.5m..13.85m): Momentum-First breakout en lado ganador del Strike
+      // Fase 1 · Apertura Confirmada (9.5m..cfgMaxAutomatonM): Momentum-First breakout en lado ganador del Strike
       // con confirmación 4 factores (EMA5/15, VWAP, momento 3m, presión L2 OBI) y techo dinámico Fase 1.
       const openMomMin = 0.012 * Math.max(0.25, atrScale);
       const maxAdverseMom = 0.02 * Math.max(0.25, atrScale);
@@ -2123,15 +2138,15 @@ export async function analyzeMarket(params: {
       const openYes =
         (yesWinA === null || yesWinA) &&
         yes_ask !== null &&
-        yes_ask >= 34 &&
-        yes_ask <= FASE1_MAX_ENTRY_PRICE_CENTS &&
+        yes_ask >= cfgMinAsk &&
+        yes_ask <= fase1MaxAsk &&
         yesMacroOk1 &&
         validYesBookA;
       const openNo =
         (yesWinA === null || !yesWinA) &&
         no_ask !== null &&
-        no_ask >= 34 &&
-        no_ask <= FASE1_MAX_ENTRY_PRICE_CENTS &&
+        no_ask >= cfgMinAsk &&
+        no_ask <= fase1MaxAsk &&
         noMacroOk1 &&
         validNoBookA;
 
@@ -2148,11 +2163,11 @@ export async function analyzeMarket(params: {
         confluenceScore = Math.max(3, Math.min(6, noConf1 + (ctx60m.bias === "no" ? 2 : 1)));
         reason = `AUTÓMATA PRO [FASE 1 · RUPTURA DOWN ${mLeft.toFixed(1)}m] -> NO | +EV +${edgeNo.toFixed(1)}¢ (${noConf1}/4), 3m ${chg3m >= 0 ? "+" : ""}${chg3m.toFixed(2)}%, Macro ${ctx60m.label}`;
       } else {
-        reason = `Autómata Pro [Fase 1 · Apertura ${mLeft.toFixed(1)}m]: esperando +EV y ruptura confirmada (Ask 34–${FASE1_MAX_ENTRY_PRICE_CENTS}¢, YES ${edgeYes >= 0 ? "+" : ""}${edgeYes.toFixed(1)}¢ / NO ${edgeNo >= 0 ? "+" : ""}${edgeNo.toFixed(1)}¢).`;
+        reason = `Autómata Pro [Fase 1 · Apertura ${mLeft.toFixed(1)}m]: esperando +EV y ruptura confirmada (Ask ${cfgMinAsk}–${fase1MaxAsk}¢, YES ${edgeYes >= 0 ? "+" : ""}${edgeYes.toFixed(1)}¢ / NO ${edgeNo >= 0 ? "+" : ""}${edgeNo.toFixed(1)}¢).`;
       }
     } else {
-      // Fase 2 · Desarrollo Momentum-First (2.6m..9.5m):
-      // Prioridad 1: Continuación direccional / ruptura en lado ganador del Strike (Ask >=34¢) respaldada por +EV y 4 factores.
+      // Fase 2 · Desarrollo Momentum-First (cfgMinMidAutomatonM..9.5m):
+      // Prioridad 1: Continuación direccional / ruptura en lado ganador del Strike (Ask dentro de [cfgMinAsk..cfgMaxAsk]) respaldada por +EV y 4 factores.
       // Prioridad 2 (solo RANGO LATERAL): Reversión en extremos RSI/BB únicamente en rango lateral sin tendencia activa.
       const midMomMin = 0.012 * Math.max(0.25, atrScale);
       const maxAdverseMom2 = 0.02 * Math.max(0.25, atrScale);
@@ -2183,22 +2198,36 @@ export async function analyzeMarket(params: {
       const trendYes =
         (yesWin2 === null || yesWin2) &&
         yes_ask !== null &&
-        yes_ask >= 34 &&
+        yes_ask >= cfgMinAsk &&
+        yes_ask <= cfgMaxAsk &&
         yesMacroOk2 &&
         validYesBook2;
       const trendNo =
         (yesWin2 === null || !yesWin2) &&
         no_ask !== null &&
-        no_ask >= 34 &&
+        no_ask >= cfgMinAsk &&
+        no_ask <= cfgMaxAsk &&
         noMacroOk2 &&
         validNoBook2;
 
       // Mean-reversion strictly demoted to confirmed sideways chop (never fade active 15m crypto breakouts)
       const isChopRegime = regime === "RANGO LATERAL";
       const revYes =
-        isChopRegime && (rsi <= rsiOs || bbPos <= 16) && edgeYes >= minEdge + 1.5 && validYesBook2;
+        isChopRegime &&
+        yes_ask !== null &&
+        yes_ask >= cfgMinAsk &&
+        yes_ask <= cfgMaxAsk &&
+        (rsi <= rsiOs || bbPos <= 16) &&
+        edgeYes >= minEdge + 1.5 &&
+        validYesBook2;
       const revNo =
-        isChopRegime && (rsi >= rsiOb || bbPos >= 84) && edgeNo >= minEdge + 1.5 && validNoBook2;
+        isChopRegime &&
+        no_ask !== null &&
+        no_ask >= cfgMinAsk &&
+        no_ask <= cfgMaxAsk &&
+        (rsi >= rsiOb || bbPos >= 84) &&
+        edgeNo >= minEdge + 1.5 &&
+        validNoBook2;
 
       if (trendYes && edgeYes >= edgeNo) {
         decision = "yes";
@@ -2225,7 +2254,7 @@ export async function analyzeMarket(params: {
         confluenceScore = 4;
         reason = `AUTÓMATA PRO [FASE 2 · REVERSIÓN RANGO DOWN ${mLeft.toFixed(1)}m] -> NO | +EV +${edgeNo.toFixed(1)}¢, RSI ${rsi.toFixed(1)}, BB ${bbPos.toFixed(0)}%`;
       } else {
-        reason = `Autómata Pro [Fase 2 · ${mLeft.toFixed(1)}m]: esperando +EV y confluencia (YES ${edgeYes >= 0 ? "+" : ""}${edgeYes.toFixed(1)}¢ / NO ${edgeNo >= 0 ? "+" : ""}${edgeNo.toFixed(1)}¢, ${regime}).`;
+        reason = `Autómata Pro [Fase 2 · ${mLeft.toFixed(1)}m]: esperando +EV y confluencia (Ask ${cfgMinAsk}–${cfgMaxAsk}¢, YES ${edgeYes >= 0 ? "+" : ""}${edgeYes.toFixed(1)}¢ / NO ${edgeNo >= 0 ? "+" : ""}${edgeNo.toFixed(1)}¢, ${regime}).`;
       }
     }
   } else if (strategy === "endgame_safe") {

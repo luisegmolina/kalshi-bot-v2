@@ -2823,6 +2823,94 @@ export function recordTrade(params: {
   }
 }
 
+export function recordOrConsolidateExitTrade(
+  params: Parameters<typeof recordTrade>[0] & {
+    entry_cents?: number;
+    trig_label?: string;
+    fees_usd?: number;
+    consolidate_window_ms?: number;
+  }
+): void {
+  const uid = Number(params.user_id ?? 1);
+  const modeLower = String(params.mode || "").toLowerCase();
+  const sideLower = String(params.side || "").trim().toLowerCase();
+  const createdMs =
+    params.created_at && Number.isFinite(Date.parse(params.created_at))
+      ? Date.parse(params.created_at)
+      : Date.now();
+  const windowMs = Math.max(1_000, Number(params.consolidate_window_ms ?? 20_000));
+  const addContracts = Math.max(1, Math.trunc(Number(params.contracts || 1)));
+  const addExitCents = Math.max(1, Math.min(99, Math.trunc(Number(params.price_cents || 50))));
+  const addPnlUsd = Number(params.pnl_usd || 0);
+  const cleanOrderId = String(params.order_id || "").trim();
+  const cleanClientOid = String(params.client_order_id || "").trim();
+
+  if (isClosedSide(sideLower)) {
+    for (let i = tradesList.length - 1; i >= 0; i--) {
+      const prev = tradesList[i];
+      if (
+        prev.user_id !== uid ||
+        prev.mode.toLowerCase() !== modeLower ||
+        prev.ticker !== params.ticker ||
+        String(prev.side || "").trim().toLowerCase() !== sideLower
+      ) {
+        continue;
+      }
+      if (isSyncedKalshiFillRow(prev) || isSettlementSide(prev.side)) continue;
+      const prevMs = Date.parse(prev.created_at) || 0;
+      if (Math.abs(createdMs - prevMs) > windowMs) break;
+
+      const prevContracts = Math.max(1, Math.trunc(Number(prev.contracts || 1)));
+      const prevExitCents = Math.max(1, Math.min(99, Math.trunc(Number(prev.price_cents || addExitCents))));
+      const totalContracts = prevContracts + addContracts;
+      const avgExitCents = Math.max(
+        1,
+        Math.min(99, Math.round((prevContracts * prevExitCents + addContracts * addExitCents) / totalContracts))
+      );
+      const totalPnlUsd = Number((Number(prev.pnl_usd || 0) + addPnlUsd).toFixed(4));
+      const mergedRefs = new Set<string>([
+        ...(prev.order_id ? [String(prev.order_id).trim()] : []),
+        ...(prev.client_order_id ? [String(prev.client_order_id).trim()] : []),
+        ...(Array.isArray(prev.fill_ids) ? prev.fill_ids.map((x) => String(x || "").trim()) : []),
+        ...(cleanOrderId ? [cleanOrderId] : []),
+        ...(cleanClientOid ? [cleanClientOid] : []),
+        ...(Array.isArray(params.fill_ids) ? params.fill_ids.map((x) => String(x || "").trim()) : []),
+      ]);
+      mergedRefs.delete("");
+      prev.contracts = totalContracts;
+      prev.price_cents = avgExitCents;
+      prev.pnl_usd = totalPnlUsd;
+      if (mergedRefs.size > 0) {
+        prev.fill_ids = Array.from(mergedRefs);
+      }
+      const prevFeeMatch = String(prev.reason || "").match(/Fees\s*~\$([0-9]+(?:\.[0-9]+)?)/i);
+      const prevFees = prevFeeMatch ? Number(prevFeeMatch[1]) : 0;
+      const totalFees = Number((prevFees + Math.max(0, Number(params.fees_usd || 0))).toFixed(2));
+      const entryMatch = String(prev.reason || "").match(/Entrada\s+(\d+)¢/i);
+      const entryCents =
+        params.entry_cents && params.entry_cents > 0
+          ? Math.trunc(params.entry_cents)
+          : entryMatch
+          ? Math.trunc(Number(entryMatch[1]))
+          : 0;
+      const totalPayout = Number(((avgExitCents * totalContracts) / 100).toFixed(2));
+      const trigLabel =
+        params.trig_label ||
+        String(prev.reason || "").match(/^([A-Z0-9\-\s]+?)\s+[+\-]?\d+¢/)?.[1]?.trim() ||
+        "STOP LOSS";
+      if (entryCents > 0) {
+        const diff = avgExitCents - entryCents;
+        prev.reason = `${trigLabel} ${diff >= 0 ? "+" : ""}${diff}¢ | Entrada ${entryCents}¢ -> Salida ${avgExitCents}¢ | Cobro $${totalPayout.toFixed(2)} | Fees ~$${totalFees.toFixed(2)} | PnL neto ${totalPnlUsd >= 0 ? "+" : ""}${totalPnlUsd.toFixed(2)} USD`;
+      }
+      persistScheduleCount++;
+      schedulePersist(true);
+      return;
+    }
+  }
+
+  recordTrade(params);
+}
+
 export function getRecentTrades(limit = 25, userId = 1, mode?: string): TradeRecord[] {
   const uid = Number(userId);
   const modeLower = mode ? mode.toLowerCase() : null;

@@ -29,6 +29,7 @@ import {
   recordMlDatasetSnapshot,
   updateMlDatasetDecision,
   recordTrade,
+  recordOrConsolidateExitTrade,
   resolveMlDatasetOutcome,
   saveBotRuntimeRiskState,
   saveConfig,
@@ -932,6 +933,8 @@ export interface RecentMakerAttemptRecord {
   entry_cents: number;
   tp_cents: number;
   sl_cents: number;
+  order_id?: string;
+  client_order_id?: string;
   tsMs: number;
 }
 
@@ -4429,7 +4432,13 @@ export class TradingBot {
       const matchedMaker = matchRecentMakerAttempt(this.recentlyAttemptedMakerEntries, ep.ticker, ep.side, checkNow);
       if (matchedMaker) {
         const adoptedEntry = ep.entry_cents > 0 ? ep.entry_cents : matchedMaker.entry_cents;
-        const adoptedScaleOut = ep.contracts >= 2 && matchedMaker.tp_cents > 0;
+        const adoptedScaleOut = shouldUseScaleOut50({
+          enabled: Number(cfg.scale_out_50_enabled ?? 1) !== 0,
+          isEndgame: false,
+          tpCents: matchedMaker.tp_cents,
+          contracts: ep.contracts,
+          entryCents: adoptedEntry,
+        });
         this.openPositions[ep.ticker] = {
           side: ep.side,
           entry_cents: adoptedEntry,
@@ -4468,6 +4477,8 @@ export class TradingBot {
             contracts: ep.contracts,
             price_cents: adoptedEntry,
             cost_usd: Number(((ep.contracts * adoptedEntry) / 100).toFixed(2)),
+            ...(matchedMaker.order_id ? { order_id: matchedMaker.order_id } : {}),
+            ...(matchedMaker.client_order_id ? { client_order_id: matchedMaker.client_order_id } : {}),
             reason: `Orden Smart Maker llenada en vuelo y adoptada por el bot (TP +${matchedMaker.tp_cents}¢ / SL -${matchedMaker.sl_cents}¢)`,
             status: "executed",
             user_id: this.userId,
@@ -4872,23 +4883,36 @@ export class TradingBot {
       let recordPnlUsd = 0.0;
       let recordReason = `Sincronizado Kalshi ${cfg.mode.toUpperCase()} (${grp.isSell ? "Venta" : "Compra"} · ${grp.isMaker ? "Maker" : "Taker"})`;
 
+      let skipPhantomOpeningSell = false;
       if (grp.isSell) {
         const basis = findOpenEntryBasisForTicker(cfg.mode, grp.ticker, this.userId);
-        const fallbackPos = !basis ? this.openPositions[grp.ticker] : undefined;
+        const fallbackPos = this.openPositions[grp.ticker];
         const origSide = basis?.side ?? fallbackPos?.side;
         const origEntry = basis?.avgEntryCents ?? (fallbackPos ? Math.trunc(fallbackPos.entry_cents) : 0);
-        const entryIsMaker = basis?.entryIsMaker ?? false;
+        const entryIsMaker = basis?.entryIsMaker ?? Boolean(fallbackPos?.entry_is_maker);
         if (origSide && origEntry >= 1 && origEntry <= 99) {
           const exitPx = origSide === "yes" ? avgYesCents : avgNoCents;
           const closedQty = basis ? Math.min(grp.totalContracts, basis.remainingContracts) : grp.totalContracts;
           const diffSell = exitPx - origEntry;
-          const { netUsd } = calcNetClosePnlUsd(origEntry, exitPx, closedQty, grp.isMaker, entryIsMaker);
-          recordSide = `${origSide} (SELL)`;
-          recordPxCents = exitPx;
-          recordPnlUsd = netUsd;
-          recordReason = `Sincronizado Kalshi ${cfg.mode.toUpperCase()} (Venta · ${grp.isMaker ? "Maker" : "Taker"} · ${diffSell >= 0 ? "+" : ""}${diffSell}¢: ${origEntry}¢ -> ${exitPx}¢ | PnL neto ${netUsd >= 0 ? "+" : ""}${netUsd.toFixed(2)} USD)`;
+          if (
+            fallbackPos &&
+            fallbackPos.side === origSide &&
+            grp.side !== origSide &&
+            Math.abs(diffSell) <= 1 &&
+            fallbackPos.opened_at_ms &&
+            Math.abs((grp.createdMs ?? Date.now()) - fallbackPos.opened_at_ms) < 25_000
+          ) {
+            skipPhantomOpeningSell = true;
+          } else {
+            const { netUsd } = calcNetClosePnlUsd(origEntry, exitPx, closedQty, grp.isMaker, entryIsMaker);
+            recordSide = `${origSide} (SELL)`;
+            recordPxCents = exitPx;
+            recordPnlUsd = netUsd;
+            recordReason = `Sincronizado Kalshi ${cfg.mode.toUpperCase()} (Venta · ${grp.isMaker ? "Maker" : "Taker"} · ${diffSell >= 0 ? "+" : ""}${diffSell}¢: ${origEntry}¢ -> ${exitPx}¢ | PnL neto ${netUsd >= 0 ? "+" : ""}${netUsd.toFixed(2)} USD)`;
+          }
         }
       }
+      if (skipPhantomOpeningSell) continue;
 
       recordTrade({
         mode: cfg.mode,
@@ -5520,8 +5544,15 @@ export class TradingBot {
       } catch (e: any) {
         if (!this.running || token !== this.runToken) break;
         const errStr = e?.message || String(e);
+        const isTransientNet =
+          /\b(?:429|500|502|503|504)\b/.test(errStr) ||
+          /too_many_requests|service unavailable|bad gateway|gateway timeout|cloudfront|econnreset|etimedout|fetch failed/i.test(
+            errStr
+          );
         errors++;
-        if (errors <= 5 || errors % 5 === 0) {
+        if (isTransientNet && errors <= 2) {
+          logEvent("INFO", `⚠️ Micro-corte temporal de red (${errors}): ${errStr.slice(0, 140)} · reintentando automáticamente...`, this.userId);
+        } else if (errors <= 5 || errors % 5 === 0) {
           logEvent("ERROR", `Error temporal en ciclo (${errors}): ${errStr}`, this.userId);
         }
         if (errors >= 5) {
@@ -5534,6 +5565,8 @@ export class TradingBot {
           waitMs = backoff * 1000;
         } else if (errStr.includes("429") || errStr.toLowerCase().includes("too_many_requests")) {
           waitMs = 10_000;
+        } else if (isTransientNet) {
+          waitMs = 3_000 + Math.floor(Math.random() * 1_500);
         }
       }
 
@@ -6629,10 +6662,7 @@ export class TradingBot {
       const copilotEndgamePre = isCopilotEndgameOnlyMode(cfg);
       let preMinL = Number(cfg.min_minutes_left);
       let preMaxL = Number(cfg.max_minutes_left);
-      if (stratPre === "smart_15m_automaton") {
-        preMinL = Math.min(preMinL, 2.5);
-        preMaxL = Math.max(preMaxL, 13.8);
-      } else if (stratPre === "endgame_safe") {
+      if (stratPre === "endgame_safe") {
         preMinL = Math.max(0.3, Number(cfg.min_minutes_left ?? 0.4));
         preMaxL = Math.min(3.0, Math.max(0.95, Number(cfg.max_minutes_left ?? 2.8)));
       }
@@ -7108,10 +7138,7 @@ export class TradingBot {
     const computeWindowBounds = () => {
       let minL = Number(cfg.min_minutes_left);
       let maxL = Number(cfg.max_minutes_left);
-      if (stratCur === "smart_15m_automaton") {
-        minL = Math.min(minL, 2.5);
-        maxL = Math.max(maxL, 13.8);
-      } else if (stratCur === "endgame_safe") {
+      if (stratCur === "endgame_safe") {
         minL = Math.max(0.3, Number(cfg.min_minutes_left ?? 0.4));
         maxL = Math.min(3.0, Math.max(0.95, Number(cfg.max_minutes_left ?? 2.8)));
       }
@@ -7209,7 +7236,9 @@ export class TradingBot {
         if (btcSnap) this.lastBtcLeadSnapshot = btcSnap;
       }
       if (!multiScanEnabled || enabledSeriesList.includes(primarySeries)) {
-        const primarySpecCfg = multiScanEnabled ? resolveMarketSpecializedConfig(cfg, primarySeries) : null;
+        const primarySpecCfg = multiScanEnabled
+          ? resolveMarketSpecializedConfig(cfg, primarySeries, { respectUserConfig: true })
+          : null;
         let primaryMarketCfg = primarySpecCfg || undefined;
         let primaryQuietDemo = false;
         if (primarySpecCfg) {
@@ -7324,7 +7353,7 @@ export class TradingBot {
         const sp = yAsk !== null && yBid !== null ? Math.max(0, yAsk - yBid) : null;
         this.recordTickerQuote(tk, yBid, nBid, yAsk, nAsk);
 
-        const baseSeriesSpecCfg = resolveMarketSpecializedConfig(fastScanCfg, sCode);
+        const baseSeriesSpecCfg = resolveMarketSpecializedConfig(fastScanCfg, sCode, { respectUserConfig: true });
         const seriesInSchedule = isWithinTradingSchedule(
           curHour,
           Math.max(0, Math.min(23, Math.trunc(Number(baseSeriesSpecCfg.trade_start_hour ?? 0)))),
@@ -7623,7 +7652,7 @@ export class TradingBot {
           return rejectCandidate(classifyBottleneckReason(String(c.analysis?.reason || "")));
         }
         if (this.isAdminDemoShadow) {
-          const scheduleCfg = resolveMarketSpecializedConfig(cfg, c.series);
+          const scheduleCfg = resolveMarketSpecializedConfig(cfg, c.series, { respectUserConfig: true });
           if (
             !canAdminDemoShadowOpenEntry(
               adminAdaptiveEnabled,
@@ -8359,7 +8388,9 @@ export class TradingBot {
     if (isCopilotEndgameOnlyMode(cfg) && !isEndgameEntry) {
       return 0;
     }
-    const mktCfg = chosen.marketCfg || (multiScanEnabled ? resolveMarketSpecializedConfig(cfg, chosen.series) : cfg);
+    const mktCfg =
+      chosen.marketCfg ||
+      (multiScanEnabled ? resolveMarketSpecializedConfig(cfg, chosen.series, { respectUserConfig: true }) : cfg);
     // Refresh orderbook immediately for Endgame if Top-3 book depth wasn't loaded yet, if series requires Exit-Book-Depth verification, or if quote is stale (>550ms)
     const specExitBookFloor = !isEndgameEntry ? Number(MARKET_SPECIALIZED_PROFILES[chosen.series]?.min_exit_book_depth || 0) : 0;
     const needFreshBookPreEntry =
@@ -8690,6 +8721,8 @@ export class TradingBot {
               entry_cents: makerPx,
               tp_cents: plannedTp,
               sl_cents: plannedSl,
+              order_id: mOid || undefined,
+              client_order_id: res?.client_order_id || undefined,
               tsMs: Date.now(),
             });
             logEvent("INFO", `Entrada Maker expirada (0/${contracts}) en ${execTicker} @ ${makerPx}¢ tras ${makerTimeout}s.`, this.userId);
@@ -8861,6 +8894,8 @@ export class TradingBot {
                       entry_cents: smPx,
                       tp_cents: plannedSmTp,
                       sl_cents: plannedSmSl,
+                      order_id: smOid || undefined,
+                      client_order_id: smRes?.client_order_id || undefined,
                       tsMs: Date.now(),
                     });
                     logEvent(
@@ -9221,8 +9256,8 @@ export class TradingBot {
           tpCfg = Math.round((tpCfg + aiPred.recommended_tp_cents) / 2);
         }
         if (slCfg > 0 && aiPred.recommended_sl_cents >= 8 && aiPred.recommended_sl_cents <= 30) {
-          // Never allow AI to tighten SL below the user/profile floor (prevents premature gamma whip-saws)
-          slCfg = Math.min(26, Math.max(slCfg, Math.round((slCfg + aiPred.recommended_sl_cents) / 2)));
+          // Never allow AI to widen SL loss beyond the user's configured sl_cents
+          slCfg = Math.min(slCfg, Math.max(8, slCfg - 2, Math.round((slCfg + aiPred.recommended_sl_cents) / 2)));
         }
       }
       const useScaleOut50 = shouldUseScaleOut50({
@@ -9673,7 +9708,7 @@ export class TradingBot {
     const isAuto = cfg.strategy_mode === "smart_15m_automaton" && !pos.external;
     let tp = Math.trunc(pos.tp_cents ?? cfg.tp_cents ?? 0);
     let sl = Math.trunc(pos.sl_cents ?? cfg.sl_cents ?? 0);
-    if (pos.tp_price && pos.tp_price > pos.entry_cents) {
+    if (tp > 0 && pos.tp_price && pos.tp_price > pos.entry_cents) {
       tp = Math.max(tp, Math.trunc(pos.tp_price - pos.entry_cents));
     }
     if (isAuto && ticker === this.lastMarketData?.ticker && this.lastMarketData?.minutes_left != null) {
@@ -10527,7 +10562,7 @@ export class TradingBot {
           : trigger === "THETA"
           ? "THETA STOP 3M"
           : "STOP LOSS";
-      recordTrade({
+      recordOrConsolidateExitTrade({
         mode: cfg.mode,
         ticker,
         side: `${side} (${trigger})`,
@@ -10539,6 +10574,9 @@ export class TradingBot {
         reason: `${trigLabel} ${realDiff >= 0 ? "+" : ""}${realDiff}¢ | Entrada ${entry}¢ -> Salida ${execCents}¢ | Cobro $${payoutUsd.toFixed(2)} | Fees ~$${feesUsd.toFixed(2)} | PnL neto ${pnlUsd >= 0 ? "+" : ""}${pnlUsd.toFixed(2)} USD`,
         pnl_usd: pnlUsd,
         user_id: this.userId,
+        entry_cents: entry,
+        trig_label: trigLabel,
+        fees_usd: feesUsd,
       });
       this.lastCloseTs[ticker] = Date.now() / 1000;
       if (trigger === "SL") {

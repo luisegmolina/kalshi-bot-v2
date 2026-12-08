@@ -294,15 +294,15 @@ export const PRESETS_CFG: Record<string, PresetDefinition> = {
     label_en: "15m Pro Automaton (Quant v3)",
     short_label: "Autómata Pro",
     short_label_en: "15m Pro",
-    badge: "Cobro $1 ($0 fee) · Hard SL -18¢ · +6¢ EV",
-    badge_en: "$1 Settlement ($0 fee) · Hard SL -18¢ · +6¢ EV",
+    badge: "Cobro $1 ($0 fee) · Hard SL -18¢ · Ask ≥50¢ · +7¢ EV",
+    badge_en: "$1 Settlement ($0 fee) · Hard SL -18¢ · Ask ≥50¢ · +7¢ EV",
     risk_tier: "medio",
     risk_mult: 1.0,
     accent: "sky",
     recommendation_status: "live",
     strategy_mode: "smart_15m_automaton",
     prob_model: "ensemble",
-    min_edge_cents: 6,
+    min_edge_cents: 7,
     max_spread_cents: 4,
     use_kelly: 1,
     kelly_fraction: 0.25,
@@ -310,13 +310,13 @@ export const PRESETS_CFG: Record<string, PresetDefinition> = {
     max_atr_pct: 0.65,
     rsi_overbought: 73,
     rsi_oversold: 27,
-    min_price_cents: 36,
+    min_price_cents: 50,
     max_price_cents: 76,
     min_minutes_left: 2.8,
     max_minutes_left: 13.8,
     contracts_per_trade: 3,
     max_daily_spend_usd: 100,
-    max_trades_per_market: 2,
+    max_trades_per_market: 1,
     max_daily_trades_per_series: 24,
     dynamic_trades_by_volatility: 1,
     tp_cents: 0,
@@ -341,18 +341,18 @@ export const PRESETS_CFG: Record<string, PresetDefinition> = {
     poll_interval_sec: 0.5,
     trade_start_hour: 0,
     trade_end_hour: 23,
-    summary: "Motor Momentum-First + OBI (36–76¢, 13.8–2.8m) con cobro a liquidación $1.00 ($0 fee salida) + Hard SL -18¢ + Pre-Endgame y Endgame 1:30.",
-    summary_en: "Momentum-First + OBI engine (36–76¢, 13.8–2.8m) holding winners to $1.00 ($0 exit fee) + Hard SL -18¢ + Pre-Endgame & Endgame 1:30.",
-    optimal_for: "Operativa 24/7 de alta actividad y PF ~2.0 en BTC y ETH 15m",
-    optimal_for_en: "High-activity 24/7 ~2.0 PF execution on BTC & ETH 15m",
-    objective_es: "Maximizar asimetría 2:1 en binarias de 15m dejando correr ganadores a $1.00 ($0 comisión) mientras corta perdedores con Hard SL -18¢.",
-    objective_en: "Maximize 2:1 binary asymmetry by letting winners settle at $1.00 ($0 fee) while cutting losers at Hard SL -18¢.",
-    entry_rules_es: "Ruptura Momentum-First + presión OBI (13.8–2.8m), Ask 36–76¢ (≤72¢ Fase 1), +6¢ EV con crédito Smart Maker 1¢ y ≥0.15× ATR al Strike.",
-    entry_rules_en: "Momentum-First breakout + OBI flow (13.8–2.8m), Ask 36–76¢ (≤72¢ Phase 1), +6¢ EV with 1¢ Smart Maker credit and ≥0.15× ATR Strike cushion.",
-    no_entry_rules_es: "Sin zonas muertas: bloquea solo el 1.er minuto (>13.8m), spreads >4¢, ATR fuera de 0.04–0.65% y entradas contra-tendencia.",
-    no_entry_rules_en: "Zero dead zones: skips only opening minute (>13.8m), spreads >4¢, ATR outside 0.04–0.65%, and counter-trend fades.",
-    sizing_rule_es: "Escala 1.0× con Kelly 0.25, hasta 2 entradas/ronda (2.ª solo tras cierre positivo) y cooldown 30s.",
-    sizing_rule_en: "1.0× scale with 0.25 Kelly, up to 2 entries/round (2nd only after a winning exit) and 30s cooldown.",
+    summary: "Motor Momentum-First + OBI (50–76¢, 13.8–2.8m, 1 trato/ronda, +7¢ EV) con cobro a liquidación $1.00 ($0 fee salida) + Hard SL -18¢ + Pre-Endgame y Endgame 1:30.",
+    summary_en: "Momentum-First + OBI engine (50–76¢, 13.8–2.8m, 1 trade/round, +7¢ EV) holding winners to $1.00 ($0 exit fee) + Hard SL -18¢ + Pre-Endgame & Endgame 1:30.",
+    optimal_for: "Operativa 24/7 de alta actividad y PF ~1.86–2.04 en BTC y ETH 15m",
+    optimal_for_en: "High-activity 24/7 ~1.86–2.04 PF execution on BTC & ETH 15m",
+    objective_es: "Maximizar asimetría 2:1 en binarias de 15m dejando correr ganadores a $1.00 ($0 comisión), filtrando trampas <50¢ y cortando perdedores con Hard SL -18¢.",
+    objective_en: "Maximize 2:1 binary asymmetry by letting winners settle at $1.00 ($0 fee), filtering <50¢ traps, and cutting losers at Hard SL -18¢.",
+    entry_rules_es: "Ruptura Momentum-First + presión OBI (13.8–2.8m), Ask 50–76¢ (≤72¢ Fase 1), +7¢ EV con crédito Smart Maker 1¢, 1 trato/ronda y ≥0.15× ATR al Strike.",
+    entry_rules_en: "Momentum-First breakout + OBI flow (13.8–2.8m), Ask 50–76¢ (≤72¢ Phase 1), +7¢ EV with 1¢ Smart Maker credit, 1 trade/round and ≥0.15× ATR Strike cushion.",
+    no_entry_rules_es: "Bloquea 1.er minuto (>13.8m), entradas <50¢, spreads >4¢, ATR fuera de 0.04–0.65%, doble entrada en la misma ronda y entradas contra-tendencia.",
+    no_entry_rules_en: "Skips opening minute (>13.8m), <50¢ underdogs, spreads >4¢, ATR outside 0.04–0.65%, double-dip entries on the same round, and counter-trend fades.",
+    sizing_rule_es: "Escala 1.0× con Kelly 0.25, máximo 1 entrada mid-round/ronda y cooldown 30s.",
+    sizing_rule_en: "1.0× scale with 0.25 Kelly, max 1 mid-round entry/round and 30s cooldown.",
     late_round_rule_es: "Cobro $1.00 sin comisión + Hard SL -18¢ + Pre-Endgame Convergencia (3.55–1.93m, 76–92¢) + Endgame 1:30 (1.92–0.65m, 89–94¢).",
     late_round_rule_en: "$1.00 zero-fee settlement + Hard SL -18¢ + Pre-Endgame Convergence (3.55–1.93m, 76–92¢) + Endgame 1:30 (1.92–0.65m, 89–94¢).",
   },
@@ -1669,8 +1669,47 @@ export function getSeriesRiskMultiplier(seriesTicker: string): number {
  * Covers all 10 explicitly backtested markets PLUS category-calibrated session/spread/edge
  * guardrails for all remaining 20 series in the 30-market 15m catalog.
  */
-export function resolveMarketSpecializedConfig(baseCfg: BotConfig, seriesTicker: string): BotConfig {
+export function resolveMarketSpecializedConfig(
+  baseCfg: BotConfig,
+  seriesTicker: string,
+  opts?: { respectUserConfig?: boolean }
+): BotConfig {
   const sUp = String(seriesTicker || "").trim().toUpperCase();
+  const sInfo = getKalshi15mSeriesInfo(sUp);
+  const spec = MARKET_SPECIALIZED_PROFILES[sUp];
+
+  // Runtime Multi-Series execution mode (`respectUserConfig: true`):
+  // Respect EVERY explicit user rule (TP, SL, Min/Max Price, Min/Max Minutes, Edge, Spread,
+  // Prob Model, ATR bounds, Kelly, AI Confidence, Max Trades) so UI settings are NEVER overridden silently.
+  if (opts?.respectUserConfig) {
+    const userStart = Math.max(0, Math.min(23, Math.trunc(Number(baseCfg.trade_start_hour ?? 0))));
+    const userEnd = Math.max(0, Math.min(23, Math.trunc(Number(baseCfg.trade_end_hour ?? 23))));
+    const userLeft24x7 = userStart === 0 && userEnd === 23;
+    const isRthMacro =
+      sInfo?.category === "commodities" || sInfo?.category === "indices" || sInfo?.category === "rates";
+    const isForex = sInfo?.category === "forex";
+    let startHour = userStart;
+    let endHour = userEnd;
+    if (userLeft24x7) {
+      if (spec) {
+        startHour = spec.trade_start_hour;
+        endHour = spec.trade_end_hour;
+      } else if (isRthMacro) {
+        startHour = 8;
+        endHour = 16;
+      } else if (isForex) {
+        startHour = 7;
+        endHour = 16;
+      }
+    }
+    return {
+      ...baseCfg,
+      series_ticker: sUp,
+      trade_start_hour: startHour,
+      trade_end_hour: endHour,
+    };
+  }
+
   const keepUserStrategy =
     baseCfg.strategy_mode === "ai_quant_hybrid" ||
     baseCfg.strategy_mode === "ai_gemini" ||
@@ -1681,20 +1720,19 @@ export function resolveMarketSpecializedConfig(baseCfg: BotConfig, seriesTicker:
   const isEndgame = baseCfg.strategy_mode === "endgame_safe";
   const isMajorBenchmark = sUp === "KXBTC15M" || sUp === "KXETH15M" || sUp === "KXNDQ15M" || sUp === "KXINX15M";
   const minSafeMinutes = isEndgame ? 0.45 : isMajorBenchmark ? 3.5 : 4.0;
-  const spec = MARKET_SPECIALIZED_PROFILES[sUp];
   if (spec) {
     return {
       ...baseCfg,
       series_ticker: sUp,
       strategy_mode: keepUserStrategy ? baseCfg.strategy_mode : spec.strategy_mode,
       prob_model: spec.prob_model,
-      min_edge_cents: Math.max(Number(baseCfg.min_edge_cents || 6) - 1, spec.min_edge_cents),
+      min_edge_cents: Math.max(Number(baseCfg.min_edge_cents || 6), spec.min_edge_cents),
       max_spread_cents: Math.min(Number(baseCfg.max_spread_cents || 6), spec.max_spread_cents),
       min_price_cents: spec.min_price_cents,
       max_price_cents: isEndgame ? spec.max_price_cents : Math.min(72, spec.max_price_cents),
       min_minutes_left: isEndgame ? Math.max(0.45, Number(baseCfg.min_minutes_left ?? 0.45)) : Math.max(minSafeMinutes, spec.min_minutes_left),
       max_minutes_left: spec.max_minutes_left,
-      tp_cents: spec.tp_cents,
+      tp_cents: Number(baseCfg.tp_cents ?? spec.tp_cents) === 0 ? 0 : spec.tp_cents,
       sl_cents: spec.sl_cents,
       min_atr_pct: spec.min_atr_pct,
       max_atr_pct: spec.max_atr_pct,
@@ -1711,7 +1749,6 @@ export function resolveMarketSpecializedConfig(baseCfg: BotConfig, seriesTicker:
   }
 
   // Category-calibrated protection for secondary 15m series (Silver, Brent, DJIA, JPY, GBP, CAD, 10Y, BNB)
-  const sInfo = getKalshi15mSeriesInfo(sUp);
   if (!sInfo || !sUp) return baseCfg;
 
   const isRthMacro = sInfo.category === "commodities" || sInfo.category === "indices" || sInfo.category === "rates";
@@ -1735,7 +1772,7 @@ export function resolveMarketSpecializedConfig(baseCfg: BotConfig, seriesTicker:
     max_price_cents: isEndgame ? Math.max(85, Number(baseCfg.max_price_cents || 93)) : Math.min(isSecondaryAltcoin ? 68 : 72, Number(baseCfg.max_price_cents || 72)),
     min_minutes_left: isEndgame ? Math.max(0.45, Number(baseCfg.min_minutes_left || 0.45)) : Math.max(minSafeMinutes, Number(baseCfg.min_minutes_left || 4.0)),
     max_minutes_left: Math.min(13.8, Number(baseCfg.max_minutes_left || 13.8)),
-    tp_cents: Number(baseCfg.tp_cents || 0) > 0 ? Math.max(12, Number(baseCfg.tp_cents)) : 16,
+    tp_cents: Number(baseCfg.tp_cents ?? 0) === 0 ? 0 : Math.max(12, Number(baseCfg.tp_cents)),
     sl_cents: Number(baseCfg.sl_cents || 0) > 0 ? Math.min(20, Math.max(10, Number(baseCfg.sl_cents))) : 18,
     ai_min_confidence: Math.max(Number(baseCfg.ai_min_confidence ?? 68), isSecondaryAltcoin ? 76 : 68),
     kelly_fraction: Math.min(Number(baseCfg.kelly_fraction ?? 0.25), isSecondaryAltcoin ? 0.18 : 0.22),
@@ -1915,9 +1952,9 @@ export const ADMIN_AUTO_WINNER_CONFIG_PATCH: Partial<BotConfig> = {
   max_total_open_positions: 2,
   min_minutes_left: 2.8,
   max_minutes_left: 13.8,
-  min_edge_cents: 6,
+  min_edge_cents: 7,
   max_spread_cents: 4,
-  min_price_cents: 36,
+  min_price_cents: 50,
   max_price_cents: 76,
   tp_cents: 0,
   sl_cents: 18,
@@ -1941,7 +1978,7 @@ export const ADMIN_AUTO_WINNER_CONFIG_PATCH: Partial<BotConfig> = {
   poll_interval_sec: 0.5,
   min_atr_pct: 0.04,
   max_atr_pct: 0.65,
-  max_trades_per_market: 2,
+  max_trades_per_market: 1,
   max_daily_trades_per_series: 24,
   dynamic_trades_by_volatility: 0,
   trade_start_hour: 0,
