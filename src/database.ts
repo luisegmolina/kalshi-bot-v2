@@ -169,6 +169,7 @@ export interface BotConfig {
   sprint2_strict_price_floor_enabled?: number;
   sprint2_eth_stricter_filter_enabled?: number;
   sprint2_isolate_gemini_exits_enabled?: number;
+  sprint2_staged_exit_enabled?: number;
 }
 
 export interface TradeRecord {
@@ -255,6 +256,8 @@ export interface OpenPosition {
   _external_tp_attempted?: boolean;
   _endgame_addon_done?: boolean;
   _elastic_tp_expanded?: boolean;
+  _exit_target_bid_cents?: number;
+  _exit_retries?: number;
 }
 
 export interface LogRecord {
@@ -447,6 +450,7 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   sprint2_strict_price_floor_enabled: 0,
   sprint2_eth_stricter_filter_enabled: 0,
   sprint2_isolate_gemini_exits_enabled: 0,
+  sprint2_staged_exit_enabled: 0,
   blocked_hours_by_series: {},
   telegram_bot_token: "",
   telegram_chat_id: "",
@@ -4066,6 +4070,7 @@ const PRESET_SAFE_KEYS: ReadonlyArray<keyof BotConfig> = [
   "sprint2_strict_price_floor_enabled",
   "sprint2_eth_stricter_filter_enabled",
   "sprint2_isolate_gemini_exits_enabled",
+  "sprint2_staged_exit_enabled",
 ];
 
 function sanitizePresetSettings(input: Partial<BotConfig>): Partial<BotConfig> {

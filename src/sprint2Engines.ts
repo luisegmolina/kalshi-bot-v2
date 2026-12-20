@@ -740,4 +740,228 @@ export function dampenOverconfidentParametricProb(params: {
   };
 }
 
+// ============================================================================
+// 5. V2.174.0 (20/12/2026 15:35 CST): UNIFIED PRICE FLOOR & STAGED ILLIQUID EXITS
+// ============================================================================
+
+export type UnifiedPriceFloorSource =
+  | "mid_round"
+  | "phase_a_maker"
+  | "weekend_overreaction"
+  | "taker_fallback"
+  | "endgame";
+
+export interface UnifiedOrderPriceFloorResult extends MidRoundPriceFloorResult {
+  source: UnifiedPriceFloorSource;
+}
+
+/**
+ * Global unified price-floor gate evaluated immediately before sending ANY entry order
+ * (Mid-Round, Phase A Maker, weekend_overreaction, and Smart-Maker -> Taker fallback).
+ * Blocks 26¢–30¢ entries that leaked through weekend_overreaction on 20/12/2026 after 07:25 CST.
+ */
+export function evaluateUnifiedOrderPriceFloor(params: {
+  enabled: boolean;
+  source: UnifiedPriceFloorSource;
+  isMakerPostOnly: boolean;
+  priceCents: number;
+  makerMinCents?: number; // default 42
+  takerMinCents?: number; // default 50
+  maxCoreCents?: number; // default 66
+}): UnifiedOrderPriceFloorResult {
+  const base = evaluateMidRoundPriceFloor({
+    enabled: params.enabled,
+    isEndgame: params.source === "endgame",
+    isMakerPostOnly: params.isMakerPostOnly,
+    priceCents: params.priceCents,
+    makerMinCents: params.makerMinCents,
+    takerMinCents: params.takerMinCents,
+    maxCoreCents: params.maxCoreCents,
+  });
+  if (base.allowed) {
+    return { ...base, source: params.source };
+  }
+  const sourceLabel =
+    params.source === "weekend_overreaction"
+      ? "weekend_overreaction"
+      : params.source === "phase_a_maker"
+      ? "Fase A Maker"
+      : params.source === "taker_fallback"
+      ? "Fallback Taker"
+      : "Mid-Round";
+  const modeLbl = params.isMakerPostOnly ? "Maker post_only" : "Taker";
+  return {
+    ...base,
+    source: params.source,
+    reasonEs: `Guardia unificado (${sourceLabel} · ${modeLbl}): ${params.priceCents}¢ fuera del rango core ${base.minAllowedCents}¢–${base.maxAllowedCents}¢.`,
+  };
+}
+
+export interface StagedIlliquidExitPlan {
+  action: "fire" | "hold";
+  limitPriceCents: number;
+  effectiveSlipCents: number;
+  backoffMs: number;
+  attempt: number;
+  maxRetries: number;
+  l2BidDepthContracts: number;
+  bookIsIlliquid: boolean;
+  retryCapReached: boolean;
+  reasonEs: string;
+}
+
+/**
+ * Tiered exit policy for SL / TRAIL / TIME_STOP in thin or evaporating L2 orderbooks.
+ * Addresses 20/12/2026 LIVE no-fill worse retries: ETH SL 07:40:54 (7¢ -> 3¢),
+ * BTC SL 11:21:20 (23¢), BTC TRAIL 13:50:39 (37¢).
+ *
+ * Rules:
+ *   1. Validates top L2 bid depth before dispatching a 0¢-slip exit.
+ *   2. Caps worst-case slippage against initial trigger price (`targetBidCents`) so
+ *      an empty/thin book never blindly sweeps contracts down to 3¢.
+ *   3. Applies short exponential-style backoff (900ms, 1500ms, 2500ms, 3500ms) with retry cap
+ *      (maxRetries=4 outside the final 60s).
+ */
+export function planStagedIlliquidExit(params: {
+  enabled: boolean;
+  trigger: "SL" | "TRAIL" | "BE" | "THETA" | "TIME_STOP" | "TP" | "HARVEST";
+  contracts: number;
+  targetBidCents: number; // initial trigger bid captured on attempt 0
+  currentBidCents: number;
+  l2BidDepthContracts: number | null; // null = unknown (treat cautiously)
+  spreadCents?: number | null;
+  retryAttempt: number; // 0-indexed before current send
+  minutesLeft: number;
+  maxSlipNormalCents?: number; // default 2¢ on thin books / 3¢ on liquid
+  maxSlipEmergencyCents?: number; // default 4¢ in final 60s
+  maxTotalDropFromTargetCents?: number; // default 4¢ (never dump to 3¢ on empty book)
+  maxRetries?: number; // default 4
+}): StagedIlliquidExitPlan {
+  const attempt = Math.max(0, Math.trunc(params.retryAttempt));
+  const maxRetries = Math.max(1, Math.trunc(params.maxRetries ?? 4));
+  const curBid = Math.max(1, Math.min(99, Math.trunc(params.currentBidCents)));
+  const targetBid = Math.max(1, Math.min(99, Math.trunc(params.targetBidCents || curBid)));
+  const depth =
+    params.l2BidDepthContracts != null && Number.isFinite(params.l2BidDepthContracts)
+      ? Math.max(0, Math.trunc(params.l2BidDepthContracts))
+      : 0;
+  const qty = Math.max(1, Math.trunc(params.contracts));
+  const mLeft = Number.isFinite(params.minutesLeft) ? params.minutesLeft : 5.0;
+  const spread =
+    params.spreadCents != null && Number.isFinite(params.spreadCents)
+      ? Math.max(0, Math.trunc(params.spreadCents))
+      : null;
+
+  if (!params.enabled) {
+    return {
+      action: "fire",
+      limitPriceCents: curBid,
+      effectiveSlipCents: 0,
+      backoffMs: 1_000,
+      attempt,
+      maxRetries,
+      l2BidDepthContracts: depth,
+      bookIsIlliquid: false,
+      retryCapReached: false,
+      reasonEs: "",
+    };
+  }
+
+  const isUrgent = mLeft <= 1.0;
+  const hasKnownDepth = params.l2BidDepthContracts != null && Number.isFinite(params.l2BidDepthContracts);
+  const bookIsIlliquid =
+    (hasKnownDepth && depth < Math.max(2, qty)) || (spread !== null && spread >= 6) || curBid <= 5;
+
+  const backoffScheduleMs = [900, 1_500, 2_500, 3_500];
+  const backoffMs = backoffScheduleMs[Math.min(attempt, backoffScheduleMs.length - 1)];
+
+  const maxDropFromTarget = isUrgent
+    ? Math.max(4, Math.trunc(params.maxTotalDropFromTargetCents ?? 4) + 2)
+    : Math.max(2, Math.trunc(params.maxTotalDropFromTargetCents ?? 4));
+  const hardFloorCents = Math.max(1, targetBid - maxDropFromTarget);
+
+  if (!isUrgent && attempt >= maxRetries) {
+    return {
+      action: "hold",
+      limitPriceCents: Math.max(hardFloorCents, curBid),
+      effectiveSlipCents: 0,
+      backoffMs: 3_500,
+      attempt,
+      maxRetries,
+      l2BidDepthContracts: depth,
+      bookIsIlliquid,
+      retryCapReached: true,
+      reasonEs: `Salida escalonada ${params.trigger}: tope de ${maxRetries} reintentos alcanzado (L2=${depth} ct, bid ${curBid}¢ vs obj ${targetBid}¢, piso ${hardFloorCents}¢). Esperando reposición de liquidez.`,
+    };
+  }
+
+  if (!isUrgent && curBid < hardFloorCents && (bookIsIlliquid || curBid <= 5)) {
+    return {
+      action: "hold",
+      limitPriceCents: hardFloorCents,
+      effectiveSlipCents: 0,
+      backoffMs,
+      attempt,
+      maxRetries,
+      l2BidDepthContracts: depth,
+      bookIsIlliquid: true,
+      retryCapReached: false,
+      reasonEs: `Salida escalonada ${params.trigger}: libro vacío/desplomado (bid ${curBid}¢ < piso ${hardFloorCents}¢ desde obj ${targetBid}¢, L2=${depth} ct). Evitando barrida extrema.`,
+    };
+  }
+
+  let rawSlip = 0;
+  if (attempt === 0) {
+    rawSlip = bookIsIlliquid ? 0 : spread !== null && spread >= 4 ? 1 : 0;
+  } else if (attempt === 1) {
+    rawSlip = 1;
+  } else if (attempt === 2) {
+    rawSlip = 2;
+  } else {
+    rawSlip = isUrgent ? Math.trunc(params.maxSlipEmergencyCents ?? 4) : Math.trunc(params.maxSlipNormalCents ?? 2);
+  }
+
+  const maxAllowedSlip = isUrgent
+    ? Math.trunc(params.maxSlipEmergencyCents ?? 4)
+    : bookIsIlliquid
+    ? Math.trunc(params.maxSlipNormalCents ?? 2)
+    : Math.trunc(params.maxSlipNormalCents ?? 3);
+
+  const boundedSlip = Math.max(0, Math.min(rawSlip, maxAllowedSlip));
+  const rawLimit = Math.max(1, curBid - boundedSlip);
+  const clampedLimit = isUrgent ? Math.max(1, Math.min(curBid, rawLimit)) : Math.max(hardFloorCents, rawLimit);
+  const effSlip = Math.max(0, curBid - clampedLimit);
+
+  return {
+    action: "fire",
+    limitPriceCents: clampedLimit,
+    effectiveSlipCents: effSlip,
+    backoffMs,
+    attempt,
+    maxRetries,
+    l2BidDepthContracts: depth,
+    bookIsIlliquid,
+    retryCapReached: false,
+    reasonEs: `Salida escalonada ${params.trigger} [${attempt + 1}/${maxRetries}]: obj=${targetBid}¢, bid=${curBid}¢, límite=${clampedLimit}¢ (slip=${effSlip}¢, piso=${hardFloorCents}¢, L2=${hasKnownDepth ? `${depth}ct` : "N/D"}).`,
+  };
+}
+
+/**
+ * Formats an explicit realized-slippage audit log comparing execution price vs initial target bid.
+ */
+export function formatExitSlippageAuditLog(params: {
+  trigger: string;
+  ticker: string;
+  targetBidCents: number;
+  limitCents: number;
+  execCents: number;
+  attempt: number;
+  maxRetries: number;
+  l2BidDepthContracts: number;
+}): string {
+  const slipVsTarget = Math.trunc(params.targetBidCents) - Math.trunc(params.execCents);
+  const sign = slipVsTarget > 0 ? "-" : slipVsTarget < 0 ? "+" : "";
+  return `[SLIPPAGE EXIT] ${params.trigger} ${params.ticker} [${params.attempt + 1}/${params.maxRetries}] | obj=${params.targetBidCents}¢ · lim=${params.limitCents}¢ · exec=${params.execCents}¢ · slipReal=${sign}${Math.abs(slipVsTarget)}¢ · L2=${params.l2BidDepthContracts}ct`;
+}
+
 

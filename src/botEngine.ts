@@ -193,9 +193,12 @@ import {
   evaluatePhaseAMakerQuote,
   evaluatePhaseDTwap60sEntry,
   evaluateMidRoundPriceFloor,
+  evaluateUnifiedOrderPriceFloor,
+  formatExitSlippageAuditLog,
   isValidAiPredictionForExecution,
   kalshiRoundedFeeCentsPerContract,
   MicrostructureMarkoutTracker,
+  planStagedIlliquidExit,
   resolveSeriesExecutionDifferentiator,
   shouldCancelPhaseAMakerToxicFlow,
   type MarkoutSummary,
@@ -6171,7 +6174,43 @@ export class TradingBot {
             this.knownTpOrders.delete(tpOrderId);
           }
 
-          const limitCents = exitDec.limitPriceCents ?? Math.max(1, Math.round(currentBid) - 2);
+          const exitTag = exitDec.action === "exit_sl_ioc" ? "SL" : "TIME_STOP";
+          const rawLimitCents = exitDec.limitPriceCents ?? Math.max(1, Math.round(currentBid) - 2);
+          const stagedExitEnabled = Number(cfg.sprint2_staged_exit_enabled ?? 0) === 1;
+          const prevRetries = Math.max(0, Math.trunc(pos._exit_retries ?? 0));
+          if (!pos._exit_target_bid_cents) {
+            pos._exit_target_bid_cents = Math.max(1, Math.round(currentBid));
+          }
+          const targetBid = pos._exit_target_bid_cents;
+          const weekendDepthCts = Math.max(0, Math.trunc(pos.side === "yes" ? yesTopSize : noTopSize));
+          const weekendSpread =
+            pos.side === "yes"
+              ? yesAsk > 0 && yesBid > 0
+                ? Math.max(0, yesAsk - yesBid)
+                : null
+              : noAsk > 0 && noBid > 0
+              ? Math.max(0, noAsk - noBid)
+              : null;
+          const stagedPlan = planStagedIlliquidExit({
+            enabled: stagedExitEnabled,
+            trigger: exitTag === "SL" ? "SL" : "TIME_STOP",
+            contracts: Math.max(1, Math.round(pos.contracts)),
+            targetBidCents: targetBid,
+            currentBidCents: Math.round(currentBid),
+            l2BidDepthContracts: weekendDepthCts,
+            spreadCents: weekendSpread,
+            retryAttempt: prevRetries,
+            minutesLeft: secondsToExpiry / 60,
+          });
+          if (stagedExitEnabled && stagedPlan.action === "hold") {
+            pos._next_sl_slice_ms = Date.now() + stagedPlan.backoffMs;
+            if (nowMs / 1000 - (pos._last_exit_warn_ts || 0) >= 6) {
+              pos._last_exit_warn_ts = nowMs / 1000;
+              this.logBotEvent("WARN", `🛡️ [Rev. Finde] ${stagedPlan.reasonEs} (${ticker})`);
+            }
+            continue;
+          }
+          const limitCents = stagedExitEnabled ? stagedPlan.limitPriceCents : rawLimitCents;
           this.markTickerOrderInFlight(ticker);
           try {
             const sellRes = await client.sellPosition(
@@ -6187,10 +6226,24 @@ export class TradingBot {
               Math.min(99, Math.round(Number((sellRes as any)?.avg_price_cents || limitCents)))
             );
             const remaining = Math.max(0, roundKalshiFillCount(pos.contracts - filled));
-            const exitTag = exitDec.action === "exit_sl_ioc" ? "SL" : "TIME_STOP";
             const closedSideLabel = `${pos.side} (${exitTag})`;
 
             if (filled > 0) {
+              if (stagedExitEnabled) {
+                this.logBotEvent(
+                  "INFO",
+                  formatExitSlippageAuditLog({
+                    trigger: `RevFinde-${exitTag}`,
+                    ticker,
+                    targetBidCents: targetBid,
+                    limitCents,
+                    execCents,
+                    attempt: prevRetries,
+                    maxRetries: stagedPlan.maxRetries,
+                    l2BidDepthContracts: weekendDepthCts,
+                  })
+                );
+              }
               const { feesUsd, netUsd } = calcNetClosePnlUsd(pos.entry_cents, execCents, filled, false, true);
               recordTrade({
                 mode: cfg.mode,
@@ -6209,8 +6262,10 @@ export class TradingBot {
             }
 
             if (remaining > 0) {
-              // Micro-detail #3: Partial IOC fill -> update remaining count and retry on next tick at new best_bid - 2c
+              // Micro-detail #3: Partial/0 IOC fill -> update remaining count, apply bounded backoff, and retry safely
               pos.contracts = remaining;
+              pos._exit_retries = prevRetries + 1;
+              pos._next_sl_slice_ms = Date.now() + stagedPlan.backoffMs;
               savePosition(cfg.mode, ticker, pos.side, pos.entry_cents, remaining, {
                 user_id: this.userId,
                 tp_order_id: "",
@@ -6222,9 +6277,11 @@ export class TradingBot {
               this.weekendPendingPartialExit.add(ticker);
               this.logBotEvent(
                 "WARN",
-                `⚡ [Rev. Finde] Salida IOC parcial en ${ticker}: cerró ${filled} ct @ ${execCents}¢, quedan ${remaining} ct → reintento inmediato en el próximo tick.`
+                `⚡ [Rev. Finde] Salida IOC parcial (${filled}/${filled + remaining}) en ${ticker} @ ${execCents}¢ (obj=${targetBid}¢, lim=${limitCents}¢, L2=${weekendDepthCts}ct, retry=${prevRetries + 1}/${stagedPlan.maxRetries}) → backoff ${stagedPlan.backoffMs}ms.`
               );
             } else {
+              delete pos._exit_retries;
+              delete pos._exit_target_bid_cents;
               this.markTickerRecentlyExited(ticker);
               delete this.openPositions[ticker];
               deletePosition(cfg.mode, ticker, this.userId);
@@ -6240,6 +6297,7 @@ export class TradingBot {
               this.logBotEvent("INFO", `🛑 [Rev. Finde] ${exitDec.reason} (${ticker} cerrado completamente @ ${execCents}¢).`);
             }
           } catch (err) {
+            pos._exit_retries = prevRetries + 1;
             this.weekendPendingPartialExit.add(ticker);
             this.logBotEvent("ERROR", `❌ [Rev. Finde] Error al enviar salida IOC en ${ticker}: ${formatKalshiErrorMessage(err)}`);
           } finally {
@@ -6316,6 +6374,7 @@ export class TradingBot {
         accountBalanceUsd: accountBalance,
         riskPctOfBalance: Number(cfg.order_size_pct || 2),
         maxOrderUsd: Number(cfg.max_order_usd || 15),
+        strictPriceFloorEnabled: Number(cfg.sprint2_strict_price_floor_enabled ?? 0) === 1,
       });
 
       this.lastMarketInfo = `[Rev. Finde ${s}] ${entryDec.reason}`;
@@ -6331,6 +6390,21 @@ export class TradingBot {
       }
 
       if (!entryDec.ok || !entryDec.side || !entryDec.entryPriceCents || !entryDec.contracts) {
+        continue;
+      }
+
+      // Unified global pre-order price-floor guard (blocks weekend_overreaction 26¢–30¢ leaks when flag is ON)
+      const weekendFloorCheck = evaluateUnifiedOrderPriceFloor({
+        enabled: Number(cfg.sprint2_strict_price_floor_enabled ?? 0) === 1,
+        source: "weekend_overreaction",
+        isMakerPostOnly: true,
+        priceCents: entryDec.entryPriceCents,
+        makerMinCents: 42,
+        takerMinCents: 50,
+        maxCoreCents: 66,
+      });
+      if (!weekendFloorCheck.allowed) {
+        this.logBotEvent("INFO", `🛡️ ${weekendFloorCheck.reasonEs} [${ticker}]`);
         continue;
       }
 
@@ -8696,9 +8770,15 @@ export class TradingBot {
         (Number(cfg.sprint2_phase_a_maker_enabled ?? 0) === 1 &&
           chosen.minutesLeft > 11.0 &&
           chosen.minutesLeft <= 14.2));
-    const strictFloorCheck = evaluateMidRoundPriceFloor({
+    const strictFloorCheck = evaluateUnifiedOrderPriceFloor({
       enabled: Number(cfg.sprint2_strict_price_floor_enabled ?? 0) === 1,
-      isEndgame: isEndgameEntry,
+      source: isEndgameEntry
+        ? "endgame"
+        : Number(cfg.sprint2_phase_a_maker_enabled ?? 0) === 1 &&
+          chosen.minutesLeft > 11.0 &&
+          chosen.minutesLeft <= 14.2
+        ? "phase_a_maker"
+        : "mid_round",
       isMakerPostOnly: plannedIsMakerPostOnly,
       priceCents: plannedIsMakerPostOnly ? Math.min(askPrice - 1, bidPrice + 1) : askPrice,
       makerMinCents: 42,
@@ -9051,9 +9131,10 @@ export class TradingBot {
           const makerTimeout = isSprint2PhaseAWindow
             ? Math.max(3, Math.min(10, Math.trunc(Number(cfg.maker_timeout_sec || 6))))
             : Math.max(4, Math.min(30, Math.trunc(Number(cfg.maker_timeout_sec || 10))));
-          const phaseAPlaceSpot = isSprint2PhaseAWindow
-            ? Number(brtiStream.getLiveBrtiProxy(chosen.series)?.spot ?? execAnalysis?.price ?? 0)
-            : 0;
+          const phaseAPlaceSpot =
+            isSprint2PhaseAWindow || sprint2PhaseAEnabled
+              ? Number(brtiStream.getLiveBrtiProxy(chosen.series)?.spot ?? execAnalysis?.price ?? 0)
+              : 0;
           const phaseAPlaceMs = Date.now();
           res = await client.placeRestingBuyOrder(execTicker, decision, contracts, makerPx);
           const mOid = res.order_id;
@@ -9061,7 +9142,7 @@ export class TradingBot {
           const deadline = Date.now() + makerTimeout * 1000;
           while (mOid && filled < contracts && Date.now() < deadline && this.running) {
             await new Promise((r) => setTimeout(r, 250));
-            if (isSprint2PhaseAWindow && phaseAPlaceSpot > 0) {
+            if ((isSprint2PhaseAWindow || sprint2PhaseAEnabled) && phaseAPlaceSpot > 0) {
               const liveSpotA = Number(brtiStream.getLiveBrtiProxy(chosen.series)?.spot ?? 0);
               if (liveSpotA > 0) {
                 const toxic = shouldCancelPhaseAMakerToxicFlow({
@@ -9345,7 +9426,19 @@ export class TradingBot {
                       maxDropCents: isEndgameEntry ? 3 : 5,
                     })
                   : { allowed: false, execAsk: askPrice, reason: antiChaseGuard.reason || "Anti-chase activo." };
-                if (!postGuard.allowed) {
+                const takerFallbackFloor = evaluateUnifiedOrderPriceFloor({
+                  enabled: Number(cfg.sprint2_strict_price_floor_enabled ?? 0) === 1,
+                  source: isEndgameEntry ? "endgame" : "taker_fallback",
+                  isMakerPostOnly: false,
+                  priceCents: liveA ?? askPrice,
+                  makerMinCents: 42,
+                  takerMinCents: 50,
+                  maxCoreCents: 66,
+                });
+                if (!postGuard.allowed || !takerFallbackFloor.allowed) {
+                  const blockMsg = !takerFallbackFloor.allowed
+                    ? takerFallbackFloor.reasonEs
+                    : postGuard.reason;
                   if (smartMakerFilledCount > 0) {
                     filled = smartMakerFilledCount;
                     askPrice = smPx;
@@ -9353,7 +9446,7 @@ export class TradingBot {
                     remainingAfterSmartMaker = 0;
                   } else {
                     this.recordSmartMakerUnfilledCooldown(execTicker);
-                    logEvent("INFO", `Respaldo IOC tras Smart Maker cancelado en ${execTicker}: ${postGuard.reason}`, this.userId);
+                    logEvent("INFO", `Respaldo IOC tras Smart Maker cancelado en ${execTicker}: ${blockMsg}`, this.userId);
                     return 0;
                   }
                 } else {
@@ -9620,7 +9713,9 @@ export class TradingBot {
           }
         : undefined;
       const predProbYes = Number(
-        aiPred?.fair_prob_yes ?? pm?.fair_prob_yes ?? (Number(execAnalysis?.fair_yes_cents ?? 50) / 100)
+        (validAiPred ? aiPred?.fair_prob_yes : undefined) ??
+          pm?.fair_prob_yes ??
+          (Number(execAnalysis?.fair_yes_cents ?? 50) / 100)
       );
 
       const makerTag = entryMostlyMaker ? "[Maker 1.75%] " : "";
@@ -10832,6 +10927,22 @@ export class TradingBot {
     let effSlip = slipSchedule[Math.min(slRetries, slipSchedule.length - 1)];
     let orderContracts = contracts;
 
+    const stagedExitEnabled = Number(cfg.sprint2_staged_exit_enabled ?? 0) === 1;
+    if (!pos._exit_target_bid_cents) {
+      pos._exit_target_bid_cents = Math.max(1, Math.round(currentBid));
+    }
+    const targetBidForExit = pos._exit_target_bid_cents;
+    let l2BidDepthForExit: number | null = null;
+    if (stagedExitEnabled && (trigger === "SL" || trigger === "TRAIL" || trigger === "BE" || trigger === "THETA")) {
+      try {
+        const fastOb = await client.getLiveOrderbookSummaryFast(ticker, 3, { forExecution: true });
+        const lvls = side === "yes" ? fastOb?.summary?.yes_levels : fastOb?.summary?.no_levels;
+        if (Array.isArray(lvls) && lvls.length > 0) {
+          l2BidDepthForExit = lvls.reduce((acc, row) => acc + Math.max(0, Math.trunc(Number(row?.[1] ?? 0))), 0);
+        }
+      } catch {}
+    }
+
     if (trigger === "SL" || trigger === "THETA" || trigger === "BE" || trigger === "TRAIL") {
       const exitSlice = planSafeStopLossSlice({
         contracts,
@@ -10851,6 +10962,32 @@ export class TradingBot {
       orderContracts = exitSlice.sliceContracts;
       effSlip = exitSlice.cappedSlip;
     }
+
+    const stagedExitPlan = stagedExitEnabled && (trigger === "SL" || trigger === "TRAIL" || trigger === "BE" || trigger === "THETA")
+      ? planStagedIlliquidExit({
+          enabled: true,
+          trigger,
+          contracts: orderContracts,
+          targetBidCents: targetBidForExit,
+          currentBidCents: currentBid,
+          l2BidDepthContracts: l2BidDepthForExit,
+          spreadCents: opts.spreadCents,
+          retryAttempt: slRetries,
+          minutesLeft: mLeftCur,
+        })
+      : null;
+    if (stagedExitPlan && stagedExitPlan.action === "hold") {
+      pos._next_sl_slice_ms = Date.now() + stagedExitPlan.backoffMs;
+      if (nowTs - (pos._last_exit_warn_ts || 0) >= 6) {
+        pos._last_exit_warn_ts = nowTs;
+        logEvent("WARN", `🛡️ ${stagedExitPlan.reasonEs} [${ticker}]`, this.userId);
+      }
+      return;
+    }
+    if (stagedExitPlan) {
+      effSlip = Math.min(effSlip, stagedExitPlan.effectiveSlipCents);
+    }
+
     if (trigger === "HARVEST") {
       // Non-Runner mid-round harvest at >=90c uses 0c slip (avoid paying extra slip + taker fee vs $1.00 $0-fee settlement)
       // Late Runner Harvest retains >=87c floor.
@@ -10918,9 +11055,9 @@ export class TradingBot {
         orderObj.fill_count_fp ?? orderObj.fill_count ?? orderObj.filled_count ?? orderObj.taker_fill_count ?? res.filled ?? 0;
       const filled = roundKalshiFillCount(rawFilled);
       if (filled <= 0) {
-        // Evict stale cached quote on 0-fill and space next IOC retry by 1.0s (#4530-#4536)
+        // Evict stale cached quote on 0-fill and space next IOC retry with staged backoff
         delete this.quotesByTicker[ticker];
-        pos._next_sl_slice_ms = Date.now() + 1_000;
+        pos._next_sl_slice_ms = Date.now() + (stagedExitPlan ? stagedExitPlan.backoffMs : 1_000);
         if ((pos._last_bot_exit_ms && Date.now() - pos._last_bot_exit_ms < 8_000) || slRetries >= 1) {
           const liveRem = await client.getPositionCount(ticker).catch(() => null);
           if (liveRem === 0) {
@@ -10931,15 +11068,22 @@ export class TradingBot {
             return;
           }
         }
-        if (trigger === "SL" || trigger === "TRAIL" || trigger === "BE") pos._sl_retries = slRetries + 1;
-        if (nowTs - (pos._last_exit_warn_ts || 0) >= 10) {
+        if (trigger === "SL" || trigger === "TRAIL" || trigger === "BE" || trigger === "THETA") pos._sl_retries = slRetries + 1;
+        if (nowTs - (pos._last_exit_warn_ts || 0) >= 8) {
           pos._last_exit_warn_ts = nowTs;
-          logEvent("WARN", `${trigger} no llenado (0/${orderContracts}) en ${ticker} @ ${currentBid}¢ (slip ${effSlip}¢), reintentando.`, this.userId);
+          const retryLimitLabel = stagedExitPlan ? `${slRetries + 1}/${stagedExitPlan.maxRetries}` : `${slRetries + 1}`;
+          const l2Label = l2BidDepthForExit != null ? `${l2BidDepthForExit}ct` : "N/D";
+          logEvent(
+            "WARN",
+            `${trigger} no llenado (0/${orderContracts}) [${retryLimitLabel}] en ${ticker} | obj=${targetBidForExit}¢ · bid=${currentBid}¢ · slip=${effSlip}¢ · L2=${l2Label} | backoff=${stagedExitPlan ? stagedExitPlan.backoffMs : 1000}ms`,
+            this.userId
+          );
         }
         return;
       }
 
       delete pos._sl_retries;
+      delete pos._exit_target_bid_cents;
       delete pos._last_exit_warn_ts;
 
       if (filled >= contracts) {
@@ -10965,6 +11109,22 @@ export class TradingBot {
       }
 
       const execCents = parseFillPriceCents(orderObj.average_fill_price, side, currentBid);
+      if (stagedExitPlan) {
+        logEvent(
+          "INFO",
+          formatExitSlippageAuditLog({
+            trigger,
+            ticker,
+            targetBidCents: targetBidForExit,
+            limitCents: Math.max(1, currentBid - effSlip),
+            execCents,
+            attempt: slRetries,
+            maxRetries: stagedExitPlan.maxRetries,
+            l2BidDepthContracts: l2BidDepthForExit ?? 0,
+          }),
+          this.userId
+        );
+      }
       const realDiff = execCents - entry;
       const { feesUsd, netUsd: pnlUsd } = calcNetClosePnlUsd(entry, execCents, filled, false, Boolean(pos.entry_is_maker));
       const payoutUsd = Number(((execCents * filled) / 100).toFixed(2));

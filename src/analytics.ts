@@ -101,6 +101,10 @@ export interface ExecutionQualitySummary {
   settlement_exits: number;
   maker_ratio_pct: number;
   est_fees_paid_usd: number;
+  fees_today_usd: number;
+  fees_today_maker_usd: number;
+  fees_today_taker_usd: number;
+  fees_today_pct_of_pnl: number;
   maker_savings_usd: number;
   potential_extra_maker_savings_usd: number;
   avg_entry_cents: number;
@@ -118,6 +122,10 @@ export interface AnalyticsSummary {
   max_drawdown_pct: number;
   total_pnl: number;
   today_pnl: number;
+  manual_impact_usd: number;
+  manual_today_usd: number;
+  autonomous_pnl_usd: number;
+  autonomous_today_pnl_usd: number;
   equity_curve: Array<{ ts: string; pnl: number; ticker: string }>;
   pnl_30d: DailyPnlPoint[];
   by_strategy: Array<{ name: string; trades: number; wins: number; pnl: number }>;
@@ -796,7 +804,12 @@ export function buildAnalyticsSummary(
 
   const calibration = computeEmpiricalCalibration(entryRows, rows);
   const { origin_attribution, scale_readiness } = buildOriginAttributionAndReadiness(entryRows, rows, todayKey);
-  const execution_quality = computeExecutionQuality(trades, modeLower, uid);
+  const execution_quality = computeExecutionQuality(trades, modeLower, uid, todayKey, todayPnl);
+  const manualBucket = origin_attribution.find((b) => b.key === "manual");
+  const manualImpactUsd = Number(manualBucket?.pnl_usd ?? 0);
+  const manualTodayUsd = Number(manualBucket?.today_pnl_usd ?? 0);
+  const autonomousPnlUsd = Number((cum - manualImpactUsd).toFixed(2));
+  const autonomousTodayPnlUsd = Number((todayPnl - manualTodayUsd).toFixed(2));
 
   return {
     closed_trades: rows.length,
@@ -809,6 +822,10 @@ export function buildAnalyticsSummary(
     max_drawdown_pct: Number(maxDrawdownPct.toFixed(2)),
     total_pnl: Number(cum.toFixed(2)),
     today_pnl: Number(todayPnl.toFixed(2)),
+    manual_impact_usd: manualImpactUsd,
+    manual_today_usd: manualTodayUsd,
+    autonomous_pnl_usd: autonomousPnlUsd,
+    autonomous_today_pnl_usd: autonomousTodayPnlUsd,
     equity_curve: curve.slice(-40),
     pnl_30d: pnl30d,
     by_strategy: Object.values(byStrat).sort((a, b) => b.pnl - a.pnl),
@@ -827,13 +844,16 @@ export function buildAnalyticsSummary(
 export function computeExecutionQuality(
   trades: TradeRecord[],
   mode: string,
-  userId = 1
+  userId = 1,
+  todayKey?: string,
+  todayPnlUsd = 0
 ): ExecutionQualitySummary {
   const uid = Number(userId);
   const modeLower = String(mode || "demo").toLowerCase();
   const modeRows = trades.filter(
     (r) => r.user_id === uid && String(r.mode || "").toLowerCase() === modeLower
   );
+  const effTodayKey = todayKey || getAnalyticsLocalDateInfo(new Date()).dayKey;
 
   let totalEntries = 0;
   let totalExits = 0;
@@ -841,6 +861,8 @@ export function computeExecutionQuality(
   let takerFills = 0;
   let settlementExits = 0;
   let estFeesPaidUsd = 0;
+  let feesTodayMakerUsd = 0;
+  let feesTodayTakerUsd = 0;
   let makerSavingsUsd = 0;
   let potentialExtraSavingsUsd = 0;
   let entryPxWeightedSum = 0;
@@ -891,9 +913,13 @@ export function computeExecutionQuality(
     };
     serAcc.fills += 1;
 
+    const dtMs = Date.parse(r.created_at || "");
+    const isToday = Number.isFinite(dtMs) && getAnalyticsLocalDateInfo(new Date(dtMs)).dayKey === effTodayKey;
+
     if (isMaker) {
       makerFills++;
       estFeesPaidUsd += makerFeeUsd;
+      if (isToday) feesTodayMakerUsd += makerFeeUsd;
       makerSavingsUsd += feeDiffUsd;
       serAcc.makerFills += 1;
       serAcc.estFeesUsd += makerFeeUsd;
@@ -901,12 +927,17 @@ export function computeExecutionQuality(
     } else {
       takerFills++;
       estFeesPaidUsd += takerFeeUsd;
+      if (isToday) feesTodayTakerUsd += takerFeeUsd;
       potentialExtraSavingsUsd += feeDiffUsd;
       serAcc.estFeesUsd += takerFeeUsd;
     }
 
     bySeries.set(sKey, serAcc);
   }
+
+  const feesTodayUsd = Number((feesTodayMakerUsd + feesTodayTakerUsd).toFixed(2));
+  const feesTodayPctOfPnl =
+    Math.abs(todayPnlUsd) > 0.01 ? Number(((feesTodayUsd / Math.abs(todayPnlUsd)) * 100).toFixed(1)) : 0;
 
   const billedFills = makerFills + takerFills;
   const makerRatioPct = billedFills > 0 ? Number(((makerFills / billedFills) * 100).toFixed(1)) : 0;
@@ -934,6 +965,10 @@ export function computeExecutionQuality(
     settlement_exits: settlementExits,
     maker_ratio_pct: makerRatioPct,
     est_fees_paid_usd: Number(estFeesPaidUsd.toFixed(2)),
+    fees_today_usd: feesTodayUsd,
+    fees_today_maker_usd: Number(feesTodayMakerUsd.toFixed(2)),
+    fees_today_taker_usd: Number(feesTodayTakerUsd.toFixed(2)),
+    fees_today_pct_of_pnl: feesTodayPctOfPnl,
     maker_savings_usd: Number(makerSavingsUsd.toFixed(2)),
     potential_extra_maker_savings_usd: Number(potentialExtraSavingsUsd.toFixed(2)),
     avg_entry_cents: avgEntryCents,

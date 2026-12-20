@@ -637,6 +637,7 @@ export function sanitizeCustomPresetSettings(
   merged.sprint2_strict_price_floor_enabled = flag("sprint2_strict_price_floor_enabled", currentCfg.sprint2_strict_price_floor_enabled ?? 0);
   merged.sprint2_eth_stricter_filter_enabled = flag("sprint2_eth_stricter_filter_enabled", currentCfg.sprint2_eth_stricter_filter_enabled ?? 0);
   merged.sprint2_isolate_gemini_exits_enabled = flag("sprint2_isolate_gemini_exits_enabled", currentCfg.sprint2_isolate_gemini_exits_enabled ?? 0);
+  merged.sprint2_staged_exit_enabled = flag("sprint2_staged_exit_enabled", currentCfg.sprint2_staged_exit_enabled ?? 0);
 
   if (rawSettings.manual_pos_sl_mode && VALID_MANUAL_POS_SL_MODES.has(String(rawSettings.manual_pos_sl_mode))) {
     merged.manual_pos_sl_mode = String(rawSettings.manual_pos_sl_mode) as BotConfig["manual_pos_sl_mode"];

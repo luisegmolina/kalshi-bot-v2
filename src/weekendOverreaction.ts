@@ -115,6 +115,7 @@ export interface WeekendEntryInput {
   accountBalanceUsd: number;
   riskPctOfBalance?: number;
   maxOrderUsd?: number;
+  strictPriceFloorEnabled?: boolean;
 }
 
 export interface WeekendEntryDecision {
@@ -378,10 +379,17 @@ export function evaluateWeekendOverreactionEntry(input: WeekendEntryInput): Week
   }
 
   const entryPriceCents = computeSmartMakerEntryPrice(bestBid, bestAsk);
-  if (entryPriceCents < WEEKEND_MIN_ENTRY_PRICE_CENTS) {
+  const minEntryFloor = input.strictPriceFloorEnabled ? 42 : WEEKEND_MIN_ENTRY_PRICE_CENTS;
+  if (entryPriceCents < minEntryFloor) {
     return {
       ok: false,
-      reason: `Precio Maker ${entryPriceCents}¢ demasiado bajo (< ${WEEKEND_MIN_ENTRY_PRICE_CENTS}¢): evitando contrato desplomado.`,
+      reason: `Precio Maker ${entryPriceCents}¢ demasiado bajo (< ${minEntryFloor}¢): evitando contrato desplomado.`,
+    };
+  }
+  if (input.strictPriceFloorEnabled && entryPriceCents > 66) {
+    return {
+      ok: false,
+      reason: `Precio Maker ${entryPriceCents}¢ fuera de rango core (42¢–66¢).`,
     };
   }
 

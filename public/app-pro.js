@@ -223,10 +223,12 @@ async function triggerEmergencyPanic(btn) {
   }
 }
 
-function renderExecutionQuality(eq) {
+function renderExecutionQuality(eq, markoutSummary) {
   const badge = document.getElementById("execQualityMakerBadge");
   const ratioEl = document.getElementById("eqMakerRatio");
   const fillsEl = document.getElementById("eqFillCounts");
+  const feesTodayEl = document.getElementById("eqFeesToday");
+  const feesTodayMetaEl = document.getElementById("eqFeesTodayMeta");
   const feesEl = document.getElementById("eqFeesPaid");
   const settleEl = document.getElementById("eqSettlements");
   const savedEl = document.getElementById("eqMakerSaved");
@@ -251,12 +253,43 @@ function renderExecutionQuality(eq) {
   ratioEl.textContent = totalFills > 0 ? `${ratio.toFixed(1)}%` : "--%";
   ratioEl.className = "mt-1 text-base font-bold " + (ratio >= 55 ? "text-emerald-300" : totalFills > 0 ? "text-amber-300" : "text-slate-400");
   if (fillsEl) fillsEl.textContent = `${eq.maker_fills || 0} Maker · ${eq.taker_fills || 0} Taker`;
+  if (feesTodayEl) feesTodayEl.textContent = `$${Number(eq.fees_today_usd || 0).toFixed(2)}`;
+  if (feesTodayMetaEl) {
+    feesTodayMetaEl.textContent = `${Number(eq.fees_today_pct_of_pnl || 0).toFixed(1)}% del PnL · M $${Number(eq.fees_today_maker_usd || 0).toFixed(2)} / T $${Number(eq.fees_today_taker_usd || 0).toFixed(2)}`;
+  }
   if (feesEl) feesEl.textContent = `$${Number(eq.est_fees_paid_usd || 0).toFixed(2)}`;
   if (settleEl) settleEl.textContent = `${eq.settlement_exits || 0} ${tr("liquidaciones $1", "$1 settlements")}`;
   if (savedEl) savedEl.textContent = `+$${Number(eq.maker_savings_usd || 0).toFixed(2)}`;
   if (potEl) potEl.textContent = `+$${Number(eq.potential_extra_maker_savings_usd || 0).toFixed(2)}`;
   if (avgEl) avgEl.textContent = Number(eq.avg_entry_cents || 0) > 0 ? `${Number(eq.avg_entry_cents).toFixed(1)}¢` : "--¢";
   if (eeEl) eeEl.textContent = `${eq.total_entries || 0} ent. · ${eq.total_exits || 0} sal.`;
+
+  const fmtMk = (v) => (v == null || !Number.isFinite(Number(v)) ? "--" : `${Number(v) >= 0 ? "+" : ""}${Number(v).toFixed(2)}¢`);
+  const setMk = (id, v) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = fmtMk(v);
+    if (v == null || !Number.isFinite(Number(v))) el.className = "text-slate-400";
+    else el.className = Number(v) >= 0 ? "text-emerald-300" : "text-rose-300";
+  };
+  if (markoutSummary) {
+    setMk("eqMarkout5s", markoutSummary.avgMarkout5sCents);
+    setMk("eqMarkout30s", markoutSummary.avgMarkout30sCents);
+    setMk("eqMarkout60s", markoutSummary.avgMarkout60sCents);
+    const toxEl = document.getElementById("eqToxicRate");
+    if (toxEl) {
+      const tx = markoutSummary.toxicFillRatePct5s;
+      toxEl.textContent = tx == null ? "--" : `${Number(tx).toFixed(1)}%`;
+      toxEl.className = tx != null && Number(tx) >= 35 ? "text-rose-300" : "text-slate-200";
+    }
+    const dragEl = document.getElementById("eqFeeRoundingDrag");
+    if (dragEl) {
+      const dr = markoutSummary.avgFeeRoundingDragCentsPerCt;
+      dragEl.textContent = dr == null ? "--" : `+${Number(dr).toFixed(3)}¢/ct`;
+    }
+    const cntEl = document.getElementById("eqMarkoutCount");
+    if (cntEl) cntEl.textContent = String(Number(markoutSummary.totalFills || 0));
+  }
 
   if (listEl) {
     const rows = Array.isArray(eq.by_series) ? eq.by_series : [];

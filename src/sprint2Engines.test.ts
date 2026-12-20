@@ -21,12 +21,16 @@ import {
   evaluateMidRoundPriceFloor,
   evaluatePhaseAMakerQuote,
   evaluatePhaseDTwap60sEntry,
+  evaluateUnifiedOrderPriceFloor,
+  formatExitSlippageAuditLog,
   isValidAiPredictionForExecution,
   kalshiRoundedFeeCentsPerContract,
   MicrostructureMarkoutTracker,
+  planStagedIlliquidExit,
   resolveSeriesExecutionDifferentiator,
   shouldCancelPhaseAMakerToxicFlow,
 } from "./sprint2Engines.js";
+import { evaluateWeekendOverreactionEntry } from "./weekendOverreaction.js";
 import { buildAnalyticsSummary } from "./analytics.js";
 import { computeWeightedBrtiProxy } from "./brtiStream.js";
 import { DEFAULT_CONFIG, savePersistedGeminiQuotaState } from "./database.js";
@@ -640,4 +644,219 @@ test("V2.174.0 audit: buildAnalyticsSummary calculates exact peak-to-trough Max 
   assert.equal(summary.max_drawdown_usd, 4.93);
   assert.equal(summary.max_drawdown_pct, 4.93);
 });
+
+test("V2.174.0 (15:35 CST): unified price floor blocks weekend_overreaction 26¢–30¢ and Taker fallback <50¢", () => {
+  // Unified helper blocks weekend_overreaction 28¢ when flag ON, allows 42¢ Maker, blocks 46¢ Taker fallback
+  assert.equal(
+    evaluateUnifiedOrderPriceFloor({
+      enabled: false,
+      source: "weekend_overreaction",
+      isMakerPostOnly: true,
+      priceCents: 28,
+    }).allowed,
+    true
+  );
+  const blockWk = evaluateUnifiedOrderPriceFloor({
+    enabled: true,
+    source: "weekend_overreaction",
+    isMakerPostOnly: true,
+    priceCents: 28,
+  });
+  assert.equal(blockWk.allowed, false);
+  assert.match(blockWk.reasonEs, /weekend_overreaction/);
+
+  assert.equal(
+    evaluateUnifiedOrderPriceFloor({
+      enabled: true,
+      source: "weekend_overreaction",
+      isMakerPostOnly: true,
+      priceCents: 42,
+    }).allowed,
+    true
+  );
+  assert.equal(
+    evaluateUnifiedOrderPriceFloor({
+      enabled: true,
+      source: "taker_fallback",
+      isMakerPostOnly: false,
+      priceCents: 46,
+    }).allowed,
+    false
+  );
+  assert.equal(
+    evaluateUnifiedOrderPriceFloor({
+      enabled: true,
+      source: "taker_fallback",
+      isMakerPostOnly: false,
+      priceCents: 50,
+    }).allowed,
+    true
+  );
+
+  // Inside evaluateWeekendOverreactionEntry directly: flag OFF keeps legacy 25¢ floor, flag ON blocks 26¢–30¢
+  const blockState = { ticker: "KXBTC15M-WK", pOpenYesCents: 52, pOpenRecordedAtSec: 840, entered: false };
+  const legacyRes = evaluateWeekendOverreactionEntry({
+    seriesTicker: "KXBTC15M",
+    ticker: "KXBTC15M-WK",
+    secondsToExpiry: 600,
+    yesBid: 26,
+    yesAsk: 28,
+    noBid: 72,
+    noAsk: 74,
+    yesTopDepthUsd: 420,
+    noTopDepthUsd: 500,
+    spotMove2mPct: 0.05,
+    spotMove6mPct: 0.08,
+    blockState,
+    consecutiveStopLosses: 0,
+    todayNetPnlUsd: 0,
+    accountBalanceUsd: 500,
+    riskPctOfBalance: 2,
+    strictPriceFloorEnabled: false,
+  });
+  assert.equal(legacyRes.ok, true);
+
+  const strictRes = evaluateWeekendOverreactionEntry({
+    seriesTicker: "KXBTC15M",
+    ticker: "KXBTC15M-WK",
+    secondsToExpiry: 600,
+    yesBid: 26,
+    yesAsk: 28,
+    noBid: 72,
+    noAsk: 74,
+    yesTopDepthUsd: 420,
+    noTopDepthUsd: 500,
+    spotMove2mPct: 0.05,
+    spotMove6mPct: 0.08,
+    blockState,
+    consecutiveStopLosses: 0,
+    todayNetPnlUsd: 0,
+    accountBalanceUsd: 500,
+    riskPctOfBalance: 2,
+    strictPriceFloorEnabled: true,
+  });
+  assert.equal(strictRes.ok, false);
+  assert.match(strictRes.reason, /42¢/);
+});
+
+test("V2.174.0 (15:35 CST): planStagedIlliquidExit prevents 7¢->3¢ empty-book sweeps and caps retries", () => {
+  assert.equal(DEFAULT_CONFIG.sprint2_staged_exit_enabled, 0);
+  const sanitized = sanitizeCustomPresetSettings({ user_id: 1, ...DEFAULT_CONFIG }, { sprint2_staged_exit_enabled: 1 });
+  assert.equal(sanitized.sprint2_staged_exit_enabled, 1);
+
+  // Attempt 0 on thin book starts at 0¢ slip with short backoff
+  const attempt0 = planStagedIlliquidExit({
+    enabled: true,
+    trigger: "SL",
+    contracts: 13,
+    targetBidCents: 23,
+    currentBidCents: 23,
+    l2BidDepthContracts: 4,
+    spreadCents: 4,
+    retryAttempt: 0,
+    minutesLeft: 5.0,
+  });
+  assert.equal(attempt0.action, "fire");
+  assert.equal(attempt0.effectiveSlipCents, 0);
+  assert.equal(attempt0.limitPriceCents, 23);
+  assert.equal(attempt0.bookIsIlliquid, true);
+  assert.equal(attempt0.backoffMs, 900);
+
+  // Collapsed empty book (7¢ -> 2¢ while target was 7¢) holds instead of sweeping down to 3¢
+  const collapsed = planStagedIlliquidExit({
+    enabled: true,
+    trigger: "SL",
+    contracts: 13,
+    targetBidCents: 7,
+    currentBidCents: 2,
+    l2BidDepthContracts: 1,
+    spreadCents: 8,
+    retryAttempt: 1,
+    minutesLeft: 4.5,
+  });
+  assert.equal(collapsed.action, "hold");
+  assert.equal(collapsed.bookIsIlliquid, true);
+  assert.match(collapsed.reasonEs, /barrida/i);
+
+  // Retry cap reached outside final 60s holds instead of looping worse forever
+  const capped = planStagedIlliquidExit({
+    enabled: true,
+    trigger: "TRAIL",
+    contracts: 3,
+    targetBidCents: 37,
+    currentBidCents: 35,
+    l2BidDepthContracts: 2,
+    retryAttempt: 4,
+    minutesLeft: 3.0,
+    maxRetries: 4,
+  });
+  assert.equal(capped.action, "hold");
+  assert.equal(capped.retryCapReached, true);
+
+  // Final 60s urgent exit still fires with bounded slip (never unclipped)
+  const urgent = planStagedIlliquidExit({
+    enabled: true,
+    trigger: "SL",
+    contracts: 3,
+    targetBidCents: 23,
+    currentBidCents: 20,
+    l2BidDepthContracts: 1,
+    retryAttempt: 4,
+    minutesLeft: 0.7,
+    maxRetries: 4,
+  });
+  assert.equal(urgent.action, "fire");
+  assert.ok(urgent.effectiveSlipCents <= 4);
+
+  const auditLine = formatExitSlippageAuditLog({
+    trigger: "SL",
+    ticker: "KXETH15M-TEST",
+    targetBidCents: 7,
+    limitCents: 5,
+    execCents: 3,
+    attempt: 1,
+    maxRetries: 4,
+    l2BidDepthContracts: 1,
+  });
+  assert.match(auditLine, /SLIPPAGE EXIT/);
+  assert.match(auditLine, /slipReal=-4¢/);
+});
+
+test("V2.174.0 (15:35 CST): buildAnalyticsSummary reports daily fees (USD & % of PnL) and manual vs autonomous separation", () => {
+  const now = new Date("2026-12-20T21:35:00Z"); // 15:35 CST
+  const trades = [
+    // Manual synced entry + loss (-$3.07)
+    {
+      id: 1, user_id: 1, created_at: "2026-12-20T13:40:00Z", mode: "live",
+      ticker: "KXETH15M-MAN", side: "yes", contracts: 13, price_cents: 25, cost_usd: 3.25,
+      client_order_id: "m1", reason: "SINCRONIZADO KALSHI MANUAL", status: "placed", pnl_usd: 0,
+    },
+    {
+      id: 2, user_id: 1, created_at: "2026-12-20T13:40:55Z", mode: "live",
+      ticker: "KXETH15M-MAN", side: "yes (SL)", contracts: 13, price_cents: 3, cost_usd: 0,
+      client_order_id: "m2", reason: "SL manual", status: "placed", pnl_usd: -3.07,
+    },
+    // Autonomous BTC Maker win (+$2.44)
+    {
+      id: 3, user_id: 1, created_at: "2026-12-20T16:10:00Z", mode: "live",
+      ticker: "KXBTC15M-AUTO", side: "yes", contracts: 4, price_cents: 50, cost_usd: 2.0,
+      client_order_id: "a1", reason: "[Maker 1.75%] AUTÓMATA PRO", status: "placed", pnl_usd: 0,
+    },
+    {
+      id: 4, user_id: 1, created_at: "2026-12-20T16:15:00Z", mode: "live",
+      ticker: "KXBTC15M-AUTO", side: "yes (TP)", contracts: 4, price_cents: 80, cost_usd: 0,
+      client_order_id: "a2", reason: "TP Maker", status: "placed", pnl_usd: 2.44,
+    },
+  ];
+  const summary = buildAnalyticsSummary(trades, "live", 1, now);
+  assert.equal(summary.today_pnl, -0.63);
+  assert.equal(summary.manual_impact_usd, -3.07);
+  assert.equal(summary.manual_today_usd, -3.07);
+  assert.equal(summary.autonomous_pnl_usd, 2.44);
+  assert.equal(summary.autonomous_today_pnl_usd, 2.44);
+  assert.ok(summary.execution_quality.fees_today_usd > 0);
+  assert.ok(summary.execution_quality.fees_today_taker_usd > summary.execution_quality.fees_today_maker_usd);
+  assert.ok(summary.execution_quality.fees_today_pct_of_pnl > 0);
+});
+
 

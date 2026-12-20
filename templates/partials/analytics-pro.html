@@ -7,11 +7,16 @@
               </div>
               <span id="execQualityMakerBadge" class="px-2.5 py-1 rounded-md bg-sky-500/15 border border-sky-400/35 font-mono text-[11px] font-bold text-sky-200 tabular-nums">Maker --%</span>
             </div>
-            <div id="execQualityKpiGrid" class="grid grid-cols-2 lg:grid-cols-5 gap-3 font-mono text-xs tabular-nums">
+            <div id="execQualityKpiGrid" class="grid grid-cols-2 lg:grid-cols-6 gap-3 font-mono text-xs tabular-nums">
               <div class="rounded-lg bg-[#090D16] border border-white/[0.06] p-3">
                 <div class="text-[10px] uppercase tracking-wider text-slate-500">Ratio Maker</div>
                 <div id="eqMakerRatio" class="mt-1 text-base font-bold text-white">--%</div>
                 <div id="eqFillCounts" class="text-[10px] text-slate-400">0 Maker · 0 Taker</div>
+              </div>
+              <div class="rounded-lg bg-[#090D16] border border-rose-500/20 p-3">
+                <div class="text-[10px] uppercase tracking-wider text-slate-500">Fees del Día</div>
+                <div id="eqFeesToday" class="mt-1 text-base font-bold text-rose-300">$0.00</div>
+                <div id="eqFeesTodayMeta" class="text-[10px] text-slate-400">0.0% del PnL · M $0 / T $0</div>
               </div>
               <div class="rounded-lg bg-[#090D16] border border-white/[0.06] p-3">
                 <div class="text-[10px] uppercase tracking-wider text-slate-500">Comisiones Est.</div>
@@ -28,10 +33,23 @@
                 <div id="eqPotentialSaved" class="mt-1 text-base font-bold text-amber-300">+$0.00</div>
                 <div class="text-[10px] text-slate-400">si Taker → Maker</div>
               </div>
-              <div class="rounded-lg bg-[#090D16] border border-white/[0.06] p-3 col-span-2 lg:col-span-1">
+              <div class="rounded-lg bg-[#090D16] border border-white/[0.06] p-3">
                 <div class="text-[10px] uppercase tracking-wider text-slate-500">Precio Medio Entrada</div>
                 <div id="eqAvgEntry" class="mt-1 text-base font-bold text-sky-300">--¢</div>
                 <div id="eqEntriesExits" class="text-[10px] text-slate-400">0 ent. · 0 sal.</div>
+              </div>
+            </div>
+            <div id="markoutSummaryStrip" class="rounded-lg bg-[#090D16] border border-white/[0.06] px-3 py-2 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] tabular-nums text-slate-300">
+              <div class="flex flex-wrap items-center gap-3">
+                <span class="text-[10px] uppercase tracking-wider text-slate-500">Markout post-fill:</span>
+                <span>+5s <strong id="eqMarkout5s" class="text-slate-200">--</strong></span>
+                <span>+30s <strong id="eqMarkout30s" class="text-slate-200">--</strong></span>
+                <span>+60s <strong id="eqMarkout60s" class="text-slate-200">--</strong></span>
+                <span class="text-slate-500">·</span>
+                <span>Tóxico 5s: <strong id="eqToxicRate" class="text-slate-200">--</strong></span>
+              </div>
+              <div class="text-[10.5px] text-slate-400">
+                Redondeo fee real: <strong id="eqFeeRoundingDrag" class="text-amber-300">--</strong> · Fills rastreados: <strong id="eqMarkoutCount" class="text-slate-200">0</strong>
               </div>
             </div>
             <div id="execQualitySeriesList" class="text-xs font-mono text-slate-400"></div>

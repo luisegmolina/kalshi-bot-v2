@@ -3877,6 +3877,7 @@ app.get("/api/live", async (req, res) => {
       sprint2_strict_price_floor_enabled: Number(cfg.sprint2_strict_price_floor_enabled ?? 0) ? 1 : 0,
       sprint2_eth_stricter_filter_enabled: Number(cfg.sprint2_eth_stricter_filter_enabled ?? 0) ? 1 : 0,
       sprint2_isolate_gemini_exits_enabled: Number(cfg.sprint2_isolate_gemini_exits_enabled ?? 0) ? 1 : 0,
+      sprint2_staged_exit_enabled: Number(cfg.sprint2_staged_exit_enabled ?? 0) ? 1 : 0,
       hard_max_order_usd: HARD_MAX_ORDER_USD,
       hard_max_contracts: HARD_MAX_CONTRACTS_PER_ORDER,
     },
@@ -4015,6 +4016,7 @@ app.post("/config", (req, res) => {
   const sprint2_strict_price_floor_enabled = reqFlag("sprint2_strict_price_floor_enabled", current.sprint2_strict_price_floor_enabled ?? 0);
   const sprint2_eth_stricter_filter_enabled = reqFlag("sprint2_eth_stricter_filter_enabled", current.sprint2_eth_stricter_filter_enabled ?? 0);
   const sprint2_isolate_gemini_exits_enabled = reqFlag("sprint2_isolate_gemini_exits_enabled", current.sprint2_isolate_gemini_exits_enabled ?? 0);
+  const sprint2_staged_exit_enabled = reqFlag("sprint2_staged_exit_enabled", current.sprint2_staged_exit_enabled ?? 0);
   const copilot_endgame_only =
     strategy_mode === "copilot_endgame"
       ? 1
@@ -4218,6 +4220,7 @@ app.post("/config", (req, res) => {
       sprint2_strict_price_floor_enabled,
       sprint2_eth_stricter_filter_enabled,
       sprint2_isolate_gemini_exits_enabled,
+      sprint2_staged_exit_enabled,
       weekend_auto_schedule: (() => {
         // Unchecked checkboxes are not submitted: when the form marks the field as present, absence means OFF.
         if (b.weekend_auto_schedule_present !== undefined) {
@@ -4695,9 +4698,11 @@ app.get("/api/analytics", async (req, res) => {
     user.id,
     cfg.strategy_mode
   );
+  const markoutSummary = botManager.getBot(user.id).getSprint2MarkoutSummary(25);
   res.json({
     ...summary,
     shadow_comparison: shadowComparison,
+    markout_summary: markoutSummary,
     mode: cfg.mode,
     blocked_hours_by_series: cfg.blocked_hours_by_series || {},
     trades: getRecentTrades(60, user.id, cfg.mode),
@@ -4734,6 +4739,7 @@ app.get("/api/analytics/calibration-status", (req, res) => {
     strict_price_floor_enabled: Number(cfg.sprint2_strict_price_floor_enabled ?? 0) === 1,
     eth_stricter_filter_enabled: Number(cfg.sprint2_eth_stricter_filter_enabled ?? 0) === 1,
     isolate_gemini_exits_enabled: Number(cfg.sprint2_isolate_gemini_exits_enabled ?? 0) === 1,
+    staged_exit_enabled: Number(cfg.sprint2_staged_exit_enabled ?? 0) === 1,
     report,
   });
 });

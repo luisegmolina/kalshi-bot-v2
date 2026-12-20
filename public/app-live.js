@@ -3667,10 +3667,23 @@ window.__stratLabel = window.__stratLabel || function (m) {
         if (ddUsdEl) ddUsdEl.textContent = `-$${Math.abs(Number(a.max_drawdown_usd ?? 0)).toFixed(2)}`;
         if (ddPctEl) ddPctEl.textContent = `${Math.abs(Number(a.max_drawdown_pct ?? 0)).toFixed(1)}%`;
 
+        const fmtUsd = (v) => `${Number(v || 0) >= 0 ? "+" : "-"}$${Math.abs(Number(v || 0)).toFixed(2)}`;
+        const setSigned = (id, v) => {
+          const el = document.getElementById(id);
+          if (!el) return;
+          const n = Number(v || 0);
+          el.textContent = fmtUsd(n);
+          el.className = n > 0 ? "text-emerald-400 font-semibold" : n < 0 ? "text-rose-400 font-semibold" : "text-slate-300";
+        };
+        setSigned("manualImpactAccum", a.manual_impact_usd);
+        setSigned("manualImpactToday", a.manual_today_usd);
+        setSigned("autoPureAccum", a.autonomous_pnl_usd);
+        setSigned("autoPureToday", a.autonomous_today_pnl_usd);
+
         renderEquityD3(a.pnl_30d || []);
         renderStrategyBreakdown(a.by_strategy || []);
         renderOriginAttribution(a.origin_attribution || [], a.scale_readiness || null);
-        if (typeof renderExecutionQuality === "function") renderExecutionQuality(a.execution_quality || null);
+        if (typeof renderExecutionQuality === "function") renderExecutionQuality(a.execution_quality || null, a.markout_summary || null);
         if (typeof renderShadowComparator === "function") renderShadowComparator(a.shadow_comparison || null);
         renderSeriesHourHeatmap(a.heatmap_series_hour || [], a.blocked_hours_by_series || {});
         renderEmpiricalCalibration(a.calibration || null);
