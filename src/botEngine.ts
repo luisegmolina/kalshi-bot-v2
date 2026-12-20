@@ -192,10 +192,12 @@ import {
   evaluatePhaseAMakerQuote,
   evaluatePhaseDTwap60sEntry,
   MicrostructureMarkoutTracker,
+  shouldCancelPhaseAMakerToxicFlow,
   type MarkoutSummary,
   type PhaseAMakerQuotePlan,
   type PhaseDTwapEntryDecision,
 } from "./sprint2Engines.js";
+import { brtiStream } from "./brtiStream.js";
 
 /**
  * Silences noisy [DEMO] shadow worker 503 / CloudFront polling logs while the primary bot runs in LIVE mode.
@@ -8598,10 +8600,50 @@ export class TradingBot {
       : aiPred && typeof aiPred.suggested_contracts_mult === "number" && (stratCur === "ai_quant_hybrid" || stratCur === "ai_gemini")
         ? Math.max(0.5, Math.min(1.5, aiPred.suggested_contracts_mult))
         : 1;
-    const fairSideProb =
+    const rawFairSideProb =
       decision === "yes"
         ? Number(execAnalysis?.fair_yes_cents ?? (Number(execAnalysis?.prob_models?.ensemble ?? 0.5) * 100)) / 100
         : Number(execAnalysis?.fair_no_cents ?? ((1 - Number(execAnalysis?.prob_models?.ensemble ?? 0.5)) * 100)) / 100;
+    const rawProbYesForCal = decision === "yes" ? rawFairSideProb : 1 - rawFairSideProb;
+    const calProbYes = this.applySprint2CalibratedProbYes(cfg, rawProbYesForCal);
+    const fairSideProb =
+      Number(cfg.sprint2_calibrator_enabled ?? 0) === 1
+        ? decision === "yes"
+          ? calProbYes
+          : 1 - calProbYes
+        : rawFairSideProb;
+
+    // Sprint 2 Phase D (01:00 -> 00:00) deterministic TWAP-60s mathematical lock gate (flag-gated)
+    const isSprint2PhaseDWindow =
+      Number(cfg.sprint2_phase_d_twap_enabled ?? 0) === 1 &&
+      isEndgameEntry &&
+      chosen.minutesLeft <= 1.0 &&
+      chosen.minutesLeft > 0;
+    if (isSprint2PhaseDWindow) {
+      const targetPxD = Number(execAnalysis?.target_price ?? 0);
+      const liveProxyD = brtiStream.getLiveBrtiProxy(chosen.series);
+      const curSpotD = Number(liveProxyD?.spot ?? execAnalysis?.price ?? 0);
+      const ticks1sD = brtiStream.getRecentTicks1s(chosen.series, 60).map((t) => t.value);
+      if (targetPxD > 0 && curSpotD > 0 && ticks1sD.length >= 10) {
+        const phaseDPlan = this.evaluateSprint2PhaseDGate({
+          cfg,
+          secondsLeft: Math.max(1, Math.round(chosen.minutesLeft * 60)),
+          targetPrice: targetPxD,
+          currentSpot: curSpotD,
+          yesIsAbove: execAnalysis?.yes_is_above ?? true,
+          lockedSamples: ticks1sD,
+          yesAskCents: chosen.yesAsk,
+          noAskCents: chosen.noAsk,
+          contracts: 1,
+          phase: "phase_d_twap",
+        });
+        if (!phaseDPlan.shouldEnter || phaseDPlan.side !== decision) {
+          logEvent("INFO", `Sprint 2 Fase D TWAP-60s bloqueó ${execTicker}: ${phaseDPlan.reasonEs}`, this.userId);
+          return 0;
+        }
+        logEvent("INFO", `🔒 ${phaseDPlan.reasonEs} [${execTicker}]`, this.userId);
+      }
+    }
 
     let res: any = {};
     let orderObj: any = {};
@@ -8913,16 +8955,66 @@ export class TradingBot {
     };
     try {
       try {
-        const useMaker = !isEndgameEntry && Boolean(Number(cfg.maker_entry || 0)) && askPrice - freshBid >= 2;
+        const sprint2PhaseAEnabled = Number(cfg.sprint2_phase_a_maker_enabled ?? 0) === 1;
+        const isSprint2PhaseAWindow =
+          sprint2PhaseAEnabled && !isEndgameEntry && chosen.minutesLeft > 11.0 && chosen.minutesLeft <= 14.2;
+        const phaseAPlan = isSprint2PhaseAWindow
+          ? this.evaluateSprint2PhaseAGate({
+              cfg,
+              minutesLeft: chosen.minutesLeft,
+              side: decision,
+              bidCents: freshBid,
+              askCents: askPrice,
+              rawProbYes: rawProbYesForCal,
+              confluenceCount: Number(execAnalysis?.confluence_count ?? 2),
+              obiAligned: Boolean(execAnalysis?.l2_imbalance_aligned),
+              leadLagAligned: Boolean(execAnalysis?.lead_lag_aligned),
+              inventoryNetContracts:
+                this.openPositions[execTicker]?.side === decision ? this.openPositions[execTicker].contracts : 0,
+              contracts,
+            })
+          : null;
+        if (isSprint2PhaseAWindow && phaseAPlan && !phaseAPlan.shouldQuote) {
+          logEvent("INFO", `Sprint 2 Fase A Maker-Only omitió ${execTicker}: ${phaseAPlan.reasonEs}`, this.userId);
+          return 0;
+        }
+        const useMaker = isSprint2PhaseAWindow
+          ? true
+          : !isEndgameEntry && Boolean(Number(cfg.maker_entry || 0)) && askPrice - freshBid >= 2;
         if (useMaker) {
-          const makerPx = Math.min(askPrice - 1, freshBid + 1);
-          const makerTimeout = Math.max(4, Math.min(30, Math.trunc(Number(cfg.maker_timeout_sec || 10))));
+          const makerPx =
+            isSprint2PhaseAWindow && phaseAPlan?.shouldQuote
+              ? phaseAPlan.quotePriceCents
+              : Math.min(askPrice - 1, freshBid + 1);
+          const makerTimeout = isSprint2PhaseAWindow
+            ? Math.max(3, Math.min(10, Math.trunc(Number(cfg.maker_timeout_sec || 6))))
+            : Math.max(4, Math.min(30, Math.trunc(Number(cfg.maker_timeout_sec || 10))));
+          const phaseAPlaceSpot = isSprint2PhaseAWindow
+            ? Number(brtiStream.getLiveBrtiProxy(chosen.series)?.spot ?? execAnalysis?.price ?? 0)
+            : 0;
+          const phaseAPlaceMs = Date.now();
           res = await client.placeRestingBuyOrder(execTicker, decision, contracts, makerPx);
           const mOid = res.order_id;
           filled = res.filled || 0;
           const deadline = Date.now() + makerTimeout * 1000;
           while (mOid && filled < contracts && Date.now() < deadline && this.running) {
             await new Promise((r) => setTimeout(r, 250));
+            if (isSprint2PhaseAWindow && phaseAPlaceSpot > 0) {
+              const liveSpotA = Number(brtiStream.getLiveBrtiProxy(chosen.series)?.spot ?? 0);
+              if (liveSpotA > 0) {
+                const toxic = shouldCancelPhaseAMakerToxicFlow({
+                  side: decision,
+                  yesIsAbove: execAnalysis?.yes_is_above ?? true,
+                  spotAtPlace: phaseAPlaceSpot,
+                  currentSpot: liveSpotA,
+                  elapsedMs: Date.now() - phaseAPlaceMs,
+                });
+                if (toxic.cancel) {
+                  logEvent("INFO", `🛡️ ${toxic.reasonEs} [${execTicker}]`, this.userId);
+                  break;
+                }
+              }
+            }
             orderObj = await client.getOrder(mOid, execTicker);
             const rawF = orderObj.fill_count_fp ?? orderObj.fill_count ?? orderObj.filled_count ?? 0;
             filled = Math.trunc(Number(rawF || 0));
