@@ -189,9 +189,14 @@ import {
 } from "./probabilityCalibrator.js";
 import {
   classifySprint2Phase,
+  dampenOverconfidentParametricProb,
   evaluatePhaseAMakerQuote,
   evaluatePhaseDTwap60sEntry,
+  evaluateMidRoundPriceFloor,
+  isValidAiPredictionForExecution,
+  kalshiRoundedFeeCentsPerContract,
   MicrostructureMarkoutTracker,
+  resolveSeriesExecutionDifferentiator,
   shouldCancelPhaseAMakerToxicFlow,
   type MarkoutSummary,
   type PhaseAMakerQuotePlan,
@@ -8595,9 +8600,13 @@ export class TradingBot {
     const endgameMaxAskGuard = isPreEndgameEntry ? 92 : 94;
     const endgameMinEdgeGuard = isPreEndgameEntry ? 6.5 : 5.3;
     const endgameMult = Math.max(0.5, Math.min(4.0, Number(cfg.endgame_size_mult ?? 1.5)));
+    const isolateGeminiExits = Number(cfg.sprint2_isolate_gemini_exits_enabled ?? 0) === 1;
+    const validAiPred = !isolateGeminiExits && isValidAiPredictionForExecution(aiPred);
     const aiMult = isEndgameEntry
       ? endgameMult
-      : aiPred && typeof aiPred.suggested_contracts_mult === "number" && (stratCur === "ai_quant_hybrid" || stratCur === "ai_gemini")
+      : validAiPred &&
+          typeof aiPred.suggested_contracts_mult === "number" &&
+          (stratCur === "ai_quant_hybrid" || stratCur === "ai_gemini")
         ? Math.max(0.5, Math.min(1.5, aiPred.suggested_contracts_mult))
         : 1;
     const rawFairSideProb =
@@ -8605,7 +8614,19 @@ export class TradingBot {
         ? Number(execAnalysis?.fair_yes_cents ?? (Number(execAnalysis?.prob_models?.ensemble ?? 0.5) * 100)) / 100
         : Number(execAnalysis?.fair_no_cents ?? ((1 - Number(execAnalysis?.prob_models?.ensemble ?? 0.5)) * 100)) / 100;
     const rawProbYesForCal = decision === "yes" ? rawFairSideProb : 1 - rawFairSideProb;
-    const calProbYes = this.applySprint2CalibratedProbYes(cfg, rawProbYesForCal);
+    const calProbYesRaw = this.applySprint2CalibratedProbYes(cfg, rawProbYesForCal);
+    const mlLocalYes = Number(execAnalysis?.ml_prob_yes ?? execAnalysis?.prob_models?.ml_local ?? NaN);
+    const bookYesMid =
+      chosen.yesBid != null && chosen.yesAsk != null ? (chosen.yesBid + chosen.yesAsk) / 200 : null;
+    const calProbYes =
+      Number(cfg.sprint2_calibrator_enabled ?? 0) === 1 && Number.isFinite(mlLocalYes) && mlLocalYes > 0 && mlLocalYes < 1
+        ? dampenOverconfidentParametricProb({
+            parametricProbYes: calProbYesRaw,
+            mlLocalProbYes: mlLocalYes,
+            bookProbYes: bookYesMid,
+            minutesLeft: chosen.minutesLeft,
+          }).calibratedProbYes
+        : calProbYesRaw;
     const fairSideProb =
       Number(cfg.sprint2_calibrator_enabled ?? 0) === 1
         ? decision === "yes"
@@ -8663,6 +8684,47 @@ export class TradingBot {
     const mktCfg =
       chosen.marketCfg ||
       (multiScanEnabled ? resolveMarketSpecializedConfig(cfg, chosen.series, { respectUserConfig: true }) : cfg);
+    // Sprint 2 v2.174.0 (20/12/2026 audit): Hard Mid-Round price floor (42c Maker post_only / 50c Taker, core <=66c)
+    // and KXETH15M vs KXBTC15M shadow/demo differentiator (flag-gated, OFF by default).
+    const ethDiff = resolveSeriesExecutionDifferentiator(
+      chosen.series,
+      Number(cfg.sprint2_eth_stricter_filter_enabled ?? 0) === 1
+    );
+    const plannedIsMakerPostOnly =
+      !isEndgameEntry &&
+      (Number(cfg.maker_entry || 0) === 1 ||
+        (Number(cfg.sprint2_phase_a_maker_enabled ?? 0) === 1 &&
+          chosen.minutesLeft > 11.0 &&
+          chosen.minutesLeft <= 14.2));
+    const strictFloorCheck = evaluateMidRoundPriceFloor({
+      enabled: Number(cfg.sprint2_strict_price_floor_enabled ?? 0) === 1,
+      isEndgame: isEndgameEntry,
+      isMakerPostOnly: plannedIsMakerPostOnly,
+      priceCents: plannedIsMakerPostOnly ? Math.min(askPrice - 1, bidPrice + 1) : askPrice,
+      makerMinCents: 42,
+      takerMinCents: 50,
+      maxCoreCents: 66,
+    });
+    if (!strictFloorCheck.allowed) {
+      logEvent("INFO", `Sprint 2 ${strictFloorCheck.reasonEs} [${execTicker}]`, this.userId);
+      return 0;
+    }
+    if (!isEndgameEntry && ethDiff.extraMinEdgeCents > 0) {
+      const preSpreadEth = askPrice > 0 && bidPrice > 0 ? askPrice - bidPrice : 0;
+      const preEdgeEth =
+        decision === "yes"
+          ? Number(execAnalysis?.edge_yes_cents ?? 0)
+          : Number(execAnalysis?.edge_no_cents ?? 0);
+      const reqEdgeEth = Number(mktCfg.min_edge_cents ?? cfg.min_edge_cents ?? 5) + ethDiff.extraMinEdgeCents;
+      if (preSpreadEth > ethDiff.maxSpreadCents || preEdgeEth < reqEdgeEth) {
+        logEvent(
+          "INFO",
+          `Sprint 2 ${ethDiff.noteEs} Bloqueada entrada ${execTicker}: spread=${preSpreadEth}¢ (máx ${ethDiff.maxSpreadCents}¢), edge=${preEdgeEth.toFixed(1)}¢ (mín ${reqEdgeEth.toFixed(1)}¢).`,
+          this.userId
+        );
+        return 0;
+      }
+    }
     // Refresh orderbook immediately for Endgame if Top-3 book depth wasn't loaded yet, if series requires Exit-Book-Depth verification, or if quote is stale (>550ms)
     const specExitBookFloor = !isEndgameEntry ? Number(MARKET_SPECIALIZED_PROFILES[chosen.series]?.min_exit_book_depth || 0) : 0;
     const needFreshBookPreEntry =
@@ -9581,7 +9643,7 @@ export class TradingBot {
         : isAutomaton
           ? Math.trunc(execAnalysis.phase_sl_cents ?? cfg.sl_cents ?? 0)
           : Math.trunc(cfg.sl_cents ?? 0);
-      if (!isEndgameEntry && isAiStrat && aiPred) {
+      if (!isEndgameEntry && isAiStrat && validAiPred && aiPred) {
         if (tpCfg > 0 && aiPred.recommended_tp_cents >= 8 && aiPred.recommended_tp_cents <= 30) {
           tpCfg = Math.round((tpCfg + aiPred.recommended_tp_cents) / 2);
         }
@@ -9717,6 +9779,7 @@ export class TradingBot {
         },
       });
       if (Number(cfg.sprint2_markout_logging_enabled ?? 1) !== 0) {
+        const feeSnapshot = kalshiRoundedFeeCentsPerContract(avgPriceCents, filled, entryMostlyMaker);
         this.markoutTracker.recordFill({
           orderId: res.order_id || res.client_order_id || `${execTicker}-${Date.now()}`,
           ticker: execTicker,
@@ -9725,6 +9788,7 @@ export class TradingBot {
           isMaker: entryMostlyMaker,
           entryCents: avgPriceCents,
           contracts: filled,
+          actualFeeUsd: feeSnapshot.totalRoundedFeeUsd,
         });
       }
       if (isDoubleDipMerge && existingRunnerPos) {

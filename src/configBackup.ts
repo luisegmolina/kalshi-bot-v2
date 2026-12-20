@@ -101,6 +101,9 @@ export const EXPORTABLE_CONFIG_KEYS: ReadonlyArray<keyof BotConfig> = [
   "sprint2_phase_d_twap_enabled",
   "sprint2_markout_logging_enabled",
   "sprint2_silence_demo_503_in_live",
+  "sprint2_strict_price_floor_enabled",
+  "sprint2_eth_stricter_filter_enabled",
+  "sprint2_isolate_gemini_exits_enabled",
 ];
 
 export const EXPORTABLE_CONFIG_KEY_SET = new Set<string>(EXPORTABLE_CONFIG_KEYS as readonly string[]);

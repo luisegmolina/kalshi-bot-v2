@@ -545,3 +545,199 @@ export class MicrostructureMarkoutTracker {
     };
   }
 }
+
+// ============================================================================
+// 4. V2.174.0 (20/12/2026) AUDIT GUARDS: PRICE FLOOR, ETH FILTER, FEE AUDIT & GEMINI ISOLATION
+// ============================================================================
+
+export interface MidRoundPriceFloorResult {
+  allowed: boolean;
+  minAllowedCents: number;
+  maxAllowedCents: number;
+  reasonEs: string;
+}
+
+/**
+ * Enforces hard Mid-Round price-floor guard calibrated from 20/12/2026 LIVE audit:
+ *   - 21¢–30¢ entries: 0W / 5L (0% WR), -$4.93 (100% of losses today)
+ *   - Maker post_only core range: 42¢–66¢
+ *   - Taker core range: 50¢–66¢
+ */
+export function evaluateMidRoundPriceFloor(params: {
+  enabled: boolean;
+  isEndgame: boolean;
+  isMakerPostOnly: boolean;
+  priceCents: number;
+  makerMinCents?: number; // default 42
+  takerMinCents?: number; // default 50
+  maxCoreCents?: number; // default 66
+}): MidRoundPriceFloorResult {
+  const minMaker = Math.trunc(Number(params.makerMinCents ?? 42));
+  const minTaker = Math.trunc(Number(params.takerMinCents ?? 50));
+  const maxCore = Math.trunc(Number(params.maxCoreCents ?? 66));
+  const minAllowed = params.isMakerPostOnly ? minMaker : minTaker;
+
+  if (!params.enabled || params.isEndgame) {
+    return { allowed: true, minAllowedCents: minAllowed, maxAllowedCents: maxCore, reasonEs: "" };
+  }
+  const px = Number(params.priceCents);
+  if (!Number.isFinite(px) || px < minAllowed) {
+    const modeLbl = params.isMakerPostOnly ? "Maker post_only" : "Taker";
+    return {
+      allowed: false,
+      minAllowedCents: minAllowed,
+      maxAllowedCents: maxCore,
+      reasonEs: `Piso de precio Mid-Round (${modeLbl}): entrada ${px}¢ < ${minAllowed}¢ bloqueada (evita zona 21¢–30¢ con 0% WR).`,
+    };
+  }
+  if (px > maxCore) {
+    return {
+      allowed: false,
+      minAllowedCents: minAllowed,
+      maxAllowedCents: maxCore,
+      reasonEs: `Techo de precio Mid-Round: entrada ${px}¢ > ${maxCore}¢ fuera del rango core ${minAllowed}¢–${maxCore}¢.`,
+    };
+  }
+  return { allowed: true, minAllowedCents: minAllowed, maxAllowedCents: maxCore, reasonEs: "" };
+}
+
+export interface SeriesExecutionDifferentiator {
+  seriesTicker: string;
+  extraMinEdgeCents: number;
+  maxSpreadCents: number;
+  noteEs: string;
+}
+
+/**
+ * Shadow/DEMO series differentiator informed by 20/12/2026 LIVE results:
+ *   - KXBTC15M: 66.7% WR (+$2.45) -> baseline EV & max spread 4¢
+ *   - KXETH15M: 40.0% WR (-$0.13) -> requires +2.0¢ extra EV & tighter max spread 3¢
+ */
+export function resolveSeriesExecutionDifferentiator(
+  seriesTicker: string,
+  enabled: boolean
+): SeriesExecutionDifferentiator {
+  const s = String(seriesTicker || "").trim().toUpperCase();
+  if (!enabled) {
+    return { seriesTicker: s, extraMinEdgeCents: 0, maxSpreadCents: 4, noteEs: "Diferenciador ETH/BTC desactivado." };
+  }
+  if (s === "KXETH15M") {
+    return {
+      seriesTicker: s,
+      extraMinEdgeCents: 2.0,
+      maxSpreadCents: 3,
+      noteEs: "KXETH15M stricter filter: +2.0¢ EV extra y spread máx 3¢ (shadow/demo).",
+    };
+  }
+  return {
+    seriesTicker: s,
+    extraMinEdgeCents: 0,
+    maxSpreadCents: 4,
+    noteEs: `${s || "KXBTC15M"} baseline: +0.0¢ EV extra y spread máx 4¢.`,
+  };
+}
+
+/**
+ * Quantifies why BE/SL exits paid ~2× the fees of TP exits on 20/12/2026:
+ *   1. Resting limit TP executes at Maker 1.75% vs aggressive IOC BE/SL at Taker 7.0% (4×).
+ *   2. Fixed-USD sizing buys ~2.3× more contracts at 21¢ than at 49¢, multiplying fee * N.
+ */
+export function analyzeFeeAsymmetry(params: {
+  entryCents: number;
+  exitCents: number;
+  budgetUsd: number;
+  entryIsMaker: boolean;
+  exitIsMaker: boolean;
+}): {
+  contractsForBudget: number;
+  entryFeeUsd: number;
+  exitFeeUsd: number;
+  totalFeeUsd: number;
+  makerExitAlternativeUsd: number;
+  savingsIfMakerExitUsd: number;
+} {
+  const px = Math.max(1, Math.min(99, params.entryCents));
+  const ex = Math.max(1, Math.min(99, params.exitCents));
+  const n = Math.max(1, Math.floor((Math.max(0.5, params.budgetUsd) * 100) / px));
+  const entryFee = kalshiRoundedFeeCentsPerContract(px, n, params.entryIsMaker).totalRoundedFeeUsd;
+  const exitFee = kalshiRoundedFeeCentsPerContract(ex, n, params.exitIsMaker).totalRoundedFeeUsd;
+  const makerExitAlt = kalshiRoundedFeeCentsPerContract(ex, n, true).totalRoundedFeeUsd;
+  return {
+    contractsForBudget: n,
+    entryFeeUsd: Number(entryFee.toFixed(2)),
+    exitFeeUsd: Number(exitFee.toFixed(2)),
+    totalFeeUsd: Number((entryFee + exitFee).toFixed(2)),
+    makerExitAlternativeUsd: Number(makerExitAlt.toFixed(2)),
+    savingsIfMakerExitUsd: Number(Math.max(0, exitFee - makerExitAlt).toFixed(2)),
+  };
+}
+
+/**
+ * Prevents Gemini AI from altering TP/SL or position sizing whenever it shows "SIN ANÁLISIS",
+ * failed (`ok: false`), returned `wait`, or tripped the `429 monthly_spend_cap` circuit breaker.
+ */
+export function isValidAiPredictionForExecution(
+  aiPred:
+    | {
+        ok?: boolean;
+        model?: string;
+        decision?: string;
+        confidence?: number;
+      }
+    | null
+    | undefined
+): boolean {
+  if (!aiPred) return false;
+  if (aiPred.ok === false) return false;
+  const model = String(aiPred.model || "").toLowerCase();
+  if (model.includes("circuit_breaker") || model.includes("fallback") || model.includes("none")) {
+    return false;
+  }
+  const decision = String(aiPred.decision || "").toLowerCase();
+  if (decision !== "yes" && decision !== "no") return false;
+  if (aiPred.confidence !== undefined && (!Number.isFinite(Number(aiPred.confidence)) || Number(aiPred.confidence) <= 0)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Flags and dampens parametric overconfidence (e.g. 99.0% Student-t/GBM/Parkinson/OU vs 51.2% ML Local)
+ * outside the final 2.0 minutes when calibrated against ML Local and the live Kalshi book mid.
+ */
+export function dampenOverconfidentParametricProb(params: {
+  parametricProbYes: number;
+  mlLocalProbYes: number;
+  bookProbYes: number | null;
+  minutesLeft: number;
+}): {
+  calibratedProbYes: number;
+  divergencePct: number;
+  isOverconfidentDivergence: boolean;
+} {
+  const pParam = Math.max(0.01, Math.min(0.99, Number(params.parametricProbYes)));
+  const pMl = Math.max(0.01, Math.min(0.99, Number(params.mlLocalProbYes)));
+  const divergence = Math.abs(pParam - pMl);
+  const isOverconfident =
+    params.minutesLeft > 2.0 && (pParam >= 0.90 || pParam <= 0.10) && divergence >= 0.25;
+  if (!isOverconfident) {
+    return {
+      calibratedProbYes: Number(pParam.toFixed(4)),
+      divergencePct: Number((divergence * 100).toFixed(1)),
+      isOverconfidentDivergence: false,
+    };
+  }
+  const anchor =
+    params.bookProbYes != null && Number.isFinite(params.bookProbYes)
+      ? 0.55 * pMl + 0.45 * Math.max(0.01, Math.min(0.99, params.bookProbYes))
+      : pMl;
+  // Blend 65% toward ML/book anchor when parametric tail saturates without ML confirmation
+  const blended = 0.35 * pParam + 0.65 * anchor;
+  return {
+    calibratedProbYes: Number(Math.max(0.01, Math.min(0.99, blended)).toFixed(4)),
+    divergencePct: Number((divergence * 100).toFixed(1)),
+    isOverconfidentDivergence: true,
+  };
+}
+
+

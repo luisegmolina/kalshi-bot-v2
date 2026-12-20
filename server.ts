@@ -3874,6 +3874,9 @@ app.get("/api/live", async (req, res) => {
       sprint2_phase_d_twap_enabled: Number(cfg.sprint2_phase_d_twap_enabled ?? 0) ? 1 : 0,
       sprint2_markout_logging_enabled: Number(cfg.sprint2_markout_logging_enabled ?? 1) ? 1 : 0,
       sprint2_silence_demo_503_in_live: Number(cfg.sprint2_silence_demo_503_in_live ?? 1) ? 1 : 0,
+      sprint2_strict_price_floor_enabled: Number(cfg.sprint2_strict_price_floor_enabled ?? 0) ? 1 : 0,
+      sprint2_eth_stricter_filter_enabled: Number(cfg.sprint2_eth_stricter_filter_enabled ?? 0) ? 1 : 0,
+      sprint2_isolate_gemini_exits_enabled: Number(cfg.sprint2_isolate_gemini_exits_enabled ?? 0) ? 1 : 0,
       hard_max_order_usd: HARD_MAX_ORDER_USD,
       hard_max_contracts: HARD_MAX_CONTRACTS_PER_ORDER,
     },
@@ -4009,6 +4012,9 @@ app.post("/config", (req, res) => {
   const sprint2_phase_d_twap_enabled = reqFlag("sprint2_phase_d_twap_enabled", current.sprint2_phase_d_twap_enabled ?? 0);
   const sprint2_markout_logging_enabled = reqFlag("sprint2_markout_logging_enabled", current.sprint2_markout_logging_enabled ?? 1);
   const sprint2_silence_demo_503_in_live = reqFlag("sprint2_silence_demo_503_in_live", current.sprint2_silence_demo_503_in_live ?? 1);
+  const sprint2_strict_price_floor_enabled = reqFlag("sprint2_strict_price_floor_enabled", current.sprint2_strict_price_floor_enabled ?? 0);
+  const sprint2_eth_stricter_filter_enabled = reqFlag("sprint2_eth_stricter_filter_enabled", current.sprint2_eth_stricter_filter_enabled ?? 0);
+  const sprint2_isolate_gemini_exits_enabled = reqFlag("sprint2_isolate_gemini_exits_enabled", current.sprint2_isolate_gemini_exits_enabled ?? 0);
   const copilot_endgame_only =
     strategy_mode === "copilot_endgame"
       ? 1
@@ -4209,6 +4215,9 @@ app.post("/config", (req, res) => {
       sprint2_phase_d_twap_enabled,
       sprint2_markout_logging_enabled,
       sprint2_silence_demo_503_in_live,
+      sprint2_strict_price_floor_enabled,
+      sprint2_eth_stricter_filter_enabled,
+      sprint2_isolate_gemini_exits_enabled,
       weekend_auto_schedule: (() => {
         // Unchecked checkboxes are not submitted: when the form marks the field as present, absence means OFF.
         if (b.weekend_auto_schedule_present !== undefined) {
@@ -4722,6 +4731,9 @@ app.get("/api/analytics/calibration-status", (req, res) => {
     calibrator_enabled: Number(cfg.sprint2_calibrator_enabled ?? 0) === 1,
     phase_a_maker_enabled: Number(cfg.sprint2_phase_a_maker_enabled ?? 0) === 1,
     phase_d_twap_enabled: Number(cfg.sprint2_phase_d_twap_enabled ?? 0) === 1,
+    strict_price_floor_enabled: Number(cfg.sprint2_strict_price_floor_enabled ?? 0) === 1,
+    eth_stricter_filter_enabled: Number(cfg.sprint2_eth_stricter_filter_enabled ?? 0) === 1,
+    isolate_gemini_exits_enabled: Number(cfg.sprint2_isolate_gemini_exits_enabled ?? 0) === 1,
     report,
   });
 });

@@ -166,6 +166,9 @@ export interface BotConfig {
   sprint2_phase_d_twap_enabled?: number;
   sprint2_markout_logging_enabled?: number;
   sprint2_silence_demo_503_in_live?: number;
+  sprint2_strict_price_floor_enabled?: number;
+  sprint2_eth_stricter_filter_enabled?: number;
+  sprint2_isolate_gemini_exits_enabled?: number;
 }
 
 export interface TradeRecord {
@@ -441,6 +444,9 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   sprint2_phase_d_twap_enabled: 0,
   sprint2_markout_logging_enabled: 1,
   sprint2_silence_demo_503_in_live: 1,
+  sprint2_strict_price_floor_enabled: 0,
+  sprint2_eth_stricter_filter_enabled: 0,
+  sprint2_isolate_gemini_exits_enabled: 0,
   blocked_hours_by_series: {},
   telegram_bot_token: "",
   telegram_chat_id: "",
@@ -4057,6 +4063,9 @@ const PRESET_SAFE_KEYS: ReadonlyArray<keyof BotConfig> = [
   "sprint2_phase_d_twap_enabled",
   "sprint2_markout_logging_enabled",
   "sprint2_silence_demo_503_in_live",
+  "sprint2_strict_price_floor_enabled",
+  "sprint2_eth_stricter_filter_enabled",
+  "sprint2_isolate_gemini_exits_enabled",
 ];
 
 function sanitizePresetSettings(input: Partial<BotConfig>): Partial<BotConfig> {

@@ -114,6 +114,8 @@ export interface AnalyticsSummary {
   win_rate: number;
   profit_factor: number;
   max_loss_streak: number;
+  max_drawdown_usd: number;
+  max_drawdown_pct: number;
   total_pnl: number;
   today_pnl: number;
   equity_curve: Array<{ ts: string; pnl: number; ticker: string }>;
@@ -648,6 +650,9 @@ export function buildAnalyticsSummary(
   let grossWin = 0;
   let grossLoss = 0;
   let cum = 0;
+  let peakCum = 0;
+  let maxDrawdownUsd = 0;
+  let maxDrawdownPct = 0;
   let todayPnl = 0;
   let preWindowPnl = 0;
 
@@ -669,6 +674,13 @@ export function buildAnalyticsSummary(
       maxLossStreak = Math.max(maxLossStreak, curLossStreak);
     }
     cum = Number((cum + p).toFixed(2));
+    if (cum > peakCum) peakCum = cum;
+    const ddUsd = Math.max(0, peakCum - cum);
+    if (ddUsd > maxDrawdownUsd) {
+      maxDrawdownUsd = ddUsd;
+      const baseRef = Math.max(100, peakCum);
+      maxDrawdownPct = (ddUsd / baseRef) * 100;
+    }
     curve.push({ ts: (r.created_at || "").slice(11, 19), pnl: cum, ticker: r.ticker });
 
     const sLbl = tickerStrat[r.ticker] || classifyStrategyLabel(r.reason);
@@ -793,6 +805,8 @@ export function buildAnalyticsSummary(
     win_rate: wr,
     profit_factor: pf,
     max_loss_streak: maxLossStreak,
+    max_drawdown_usd: Number(maxDrawdownUsd.toFixed(2)),
+    max_drawdown_pct: Number(maxDrawdownPct.toFixed(2)),
     total_pnl: Number(cum.toFixed(2)),
     today_pnl: Number(todayPnl.toFixed(2)),
     equity_curve: curve.slice(-40),

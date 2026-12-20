@@ -3662,6 +3662,10 @@ window.__stratLabel = window.__stratLabel || function (m) {
         document.getElementById("kpiExpectancy").textContent = `${tr("Expectativa", "Expectancy")} ${exp >= 0 ? "+" : ""}$${exp.toFixed(2)}/trade`;
         document.getElementById("kpiMaxDd").textContent = `${a.max_loss_streak || 0} ${tr("pérdidas seg.", "loss streak")}`;
         document.getElementById("kpiTodayPnl").textContent = `${tr("Hoy", "Today")}: ${Number(a.today_pnl || 0) >= 0 ? "+" : ""}$${Number(a.today_pnl || 0).toFixed(2)}`;
+        const ddUsdEl = document.getElementById("kpiMaxDrawdownUsd");
+        const ddPctEl = document.getElementById("kpiMaxDrawdownPct");
+        if (ddUsdEl) ddUsdEl.textContent = `-$${Math.abs(Number(a.max_drawdown_usd ?? 0)).toFixed(2)}`;
+        if (ddPctEl) ddPctEl.textContent = `${Math.abs(Number(a.max_drawdown_pct ?? 0)).toFixed(1)}%`;
 
         renderEquityD3(a.pnl_30d || []);
         renderStrategyBreakdown(a.by_strategy || []);

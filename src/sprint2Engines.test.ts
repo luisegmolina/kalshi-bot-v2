@@ -13,15 +13,21 @@ import {
   type CalibrationSample,
 } from "./probabilityCalibrator.js";
 import {
+  analyzeFeeAsymmetry,
   canEnterRoundWithPhaseSplit,
   classifySprint2Phase,
   computeTwap60sBounds,
+  dampenOverconfidentParametricProb,
+  evaluateMidRoundPriceFloor,
   evaluatePhaseAMakerQuote,
   evaluatePhaseDTwap60sEntry,
+  isValidAiPredictionForExecution,
   kalshiRoundedFeeCentsPerContract,
   MicrostructureMarkoutTracker,
+  resolveSeriesExecutionDifferentiator,
   shouldCancelPhaseAMakerToxicFlow,
 } from "./sprint2Engines.js";
+import { buildAnalyticsSummary } from "./analytics.js";
 import { computeWeightedBrtiProxy } from "./brtiStream.js";
 import { DEFAULT_CONFIG, savePersistedGeminiQuotaState } from "./database.js";
 import { isGeminiMonthlySpendCapExhausted, runGeminiMarketPrediction } from "./aiTrader.js";
@@ -488,3 +494,150 @@ test("Sprint 2 hygiene: silence DEMO 503 during LIVE, Gemini 429 monthly_spend_c
     });
   }
 });
+
+test("V2.174.0 audit: Mid-Round price floor 42c Maker / 50c Taker blocks 21c-30c losers and preserves Endgame", () => {
+  // Feature flag OFF -> allows
+  assert.equal(
+    evaluateMidRoundPriceFloor({ enabled: false, isEndgame: false, isMakerPostOnly: false, priceCents: 25 }).allowed,
+    true
+  );
+  // 21c-30c zone (0W / 5L, -$4.93 on 20/12/2026) blocked for BOTH Maker & Taker
+  assert.equal(
+    evaluateMidRoundPriceFloor({ enabled: true, isEndgame: false, isMakerPostOnly: true, priceCents: 28 }).allowed,
+    false
+  );
+  assert.equal(
+    evaluateMidRoundPriceFloor({ enabled: true, isEndgame: false, isMakerPostOnly: false, priceCents: 30 }).allowed,
+    false
+  );
+  // 42c-49c allowed ONLY in Maker post_only, blocked in Taker
+  assert.equal(
+    evaluateMidRoundPriceFloor({ enabled: true, isEndgame: false, isMakerPostOnly: true, priceCents: 44 }).allowed,
+    true
+  );
+  assert.equal(
+    evaluateMidRoundPriceFloor({ enabled: true, isEndgame: false, isMakerPostOnly: false, priceCents: 44 }).allowed,
+    false
+  );
+  // 50c-66c allowed in both; >66c blocked in Mid-Round
+  assert.equal(
+    evaluateMidRoundPriceFloor({ enabled: true, isEndgame: false, isMakerPostOnly: false, priceCents: 50 }).allowed,
+    true
+  );
+  assert.equal(
+    evaluateMidRoundPriceFloor({ enabled: true, isEndgame: false, isMakerPostOnly: true, priceCents: 72 }).allowed,
+    false
+  );
+  // Endgame bypasses Mid-Round core ceiling (e.g. 92c allowed)
+  assert.equal(
+    evaluateMidRoundPriceFloor({ enabled: true, isEndgame: true, isMakerPostOnly: false, priceCents: 92 }).allowed,
+    true
+  );
+});
+
+test("V2.174.0 audit: ETH vs BTC differentiator, fee asymmetry (TP Maker vs BE/SL Taker), and Gemini exit isolation", () => {
+  // ETH stricter than BTC when flag enabled
+  const eth = resolveSeriesExecutionDifferentiator("KXETH15M", true);
+  const btc = resolveSeriesExecutionDifferentiator("KXBTC15M", true);
+  assert.equal(eth.extraMinEdgeCents, 2.0);
+  assert.equal(eth.maxSpreadCents, 3);
+  assert.equal(btc.extraMinEdgeCents, 0);
+  assert.equal(btc.maxSpreadCents, 4);
+  assert.equal(resolveSeriesExecutionDifferentiator("KXETH15M", false).extraMinEdgeCents, 0);
+
+  // Fee asymmetry: 21c fixed USD buys >2x contracts than 49c, and Taker SL exit costs much more than Maker TP exit
+  const lowPxSl = analyzeFeeAsymmetry({
+    entryCents: 21,
+    exitCents: 10,
+    budgetUsd: 2.0,
+    entryIsMaker: false,
+    exitIsMaker: false,
+  });
+  const corePxTp = analyzeFeeAsymmetry({
+    entryCents: 49,
+    exitCents: 66,
+    budgetUsd: 2.0,
+    entryIsMaker: true,
+    exitIsMaker: true,
+  });
+  assert.ok(lowPxSl.contractsForBudget >= 2 * corePxTp.contractsForBudget);
+  assert.ok(lowPxSl.totalFeeUsd > corePxTp.totalFeeUsd);
+  assert.ok(lowPxSl.savingsIfMakerExitUsd > 0);
+
+  // Gemini AI isolation blocks SIN ANÁLISIS / ok:false / wait / circuit_breaker_429
+  assert.equal(isValidAiPredictionForExecution(null), false);
+  assert.equal(isValidAiPredictionForExecution({ ok: false, model: "gemini-2.5-flash", decision: "yes", confidence: 80 }), false);
+  assert.equal(isValidAiPredictionForExecution({ ok: true, model: "circuit_breaker_429", decision: "yes", confidence: 80 }), false);
+  assert.equal(isValidAiPredictionForExecution({ ok: true, model: "gemini-2.5-flash", decision: "wait", confidence: 70 }), false);
+  assert.equal(isValidAiPredictionForExecution({ ok: true, model: "gemini-2.5-flash", decision: "yes", confidence: 0 }), false);
+  assert.equal(isValidAiPredictionForExecution({ ok: true, model: "gemini-2.5-flash", decision: "yes", confidence: 72 }), true);
+
+  // New flags default strictly OFF (0) and validate safely
+  assert.equal(DEFAULT_CONFIG.sprint2_strict_price_floor_enabled, 0);
+  assert.equal(DEFAULT_CONFIG.sprint2_eth_stricter_filter_enabled, 0);
+  assert.equal(DEFAULT_CONFIG.sprint2_isolate_gemini_exits_enabled, 0);
+  const sanitized = sanitizeCustomPresetSettings({ user_id: 1, ...DEFAULT_CONFIG }, {
+    sprint2_strict_price_floor_enabled: 1,
+    sprint2_eth_stricter_filter_enabled: 1,
+    sprint2_isolate_gemini_exits_enabled: 1,
+  });
+  assert.equal(sanitized.sprint2_strict_price_floor_enabled, 1);
+  assert.equal(sanitized.sprint2_eth_stricter_filter_enabled, 1);
+  assert.equal(sanitized.sprint2_isolate_gemini_exits_enabled, 1);
+});
+
+test("V2.174.0 audit: dampenOverconfidentParametricProb resolves 99.0% parametric vs 51.2% ML Local divergence outside final 2m", () => {
+  const damped = dampenOverconfidentParametricProb({
+    parametricProbYes: 0.99,
+    mlLocalProbYes: 0.512,
+    bookProbYes: 0.51,
+    minutesLeft: 8.0,
+  });
+  assert.equal(damped.isOverconfidentDivergence, true);
+  assert.ok(damped.divergencePct >= 47);
+  assert.ok(damped.calibratedProbYes < 0.72, `expected dampened < 0.72, got ${damped.calibratedProbYes}`);
+
+  // Inside final 2m Endgame window, genuine locked probability stays intact
+  const endgame = dampenOverconfidentParametricProb({
+    parametricProbYes: 0.99,
+    mlLocalProbYes: 0.512,
+    bookProbYes: 0.94,
+    minutesLeft: 1.0,
+  });
+  assert.equal(endgame.isOverconfidentDivergence, false);
+  assert.equal(endgame.calibratedProbYes, 0.99);
+});
+
+test("V2.174.0 audit: buildAnalyticsSummary calculates exact peak-to-trough Max Drawdown ($ and %)", () => {
+  const now = new Date("2026-12-20T13:13:00Z");
+  const mkClose = (id: number, ts: string, pnl: number) => ({
+    id,
+    user_id: 1,
+    created_at: ts,
+    mode: "live",
+    ticker: `KXBTC15M-T${id}`,
+    side: pnl >= 0 ? "yes (TP)" : "yes (SL)",
+    contracts: 3,
+    price_cents: 50,
+    cost_usd: 0,
+    client_order_id: `cid-${id}`,
+    reason: pnl >= 0 ? "TP" : "SL",
+    status: "placed",
+    pnl_usd: pnl,
+  });
+  // Equity curve: +5.48 -> +7.25 -> +2.32 (DD = 7.25 - 2.32 = $4.93, baseRef = max(100, 7.25) = 100 -> 4.93%)
+  const summary = buildAnalyticsSummary(
+    [
+      mkClose(1, "2026-12-20T06:10:00Z", 5.48),
+      mkClose(2, "2026-12-20T06:40:00Z", 1.77),
+      mkClose(3, "2026-12-20T07:10:00Z", -4.93),
+    ],
+    "live",
+    1,
+    now
+  );
+  assert.equal(summary.total_pnl, 2.32);
+  assert.equal(summary.max_drawdown_usd, 4.93);
+  assert.equal(summary.max_drawdown_pct, 4.93);
+});
+
