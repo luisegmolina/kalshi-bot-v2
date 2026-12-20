@@ -85,6 +85,84 @@ export function computeBrtiComposite(
   };
 }
 
+export interface WeightedBrtiProxyQuote extends BrtiCompositeQuote {
+  medianSpot: number;
+  weightedSpot: number;
+  weightsUsed: Record<string, number>;
+}
+
+const DEFAULT_BRTI_PROXY_WEIGHTS: Record<string, number> = {
+  coinbase: 0.4,
+  kraken: 0.35,
+  bitstamp: 0.25,
+  gemini: 0.15,
+  rest: 0.1,
+};
+
+/**
+ * Computes a BRTI-aligned 3-exchange proxy combining Coinbase (0.40), Kraken (0.35),
+ * and Bitstamp (0.25) with median outlier rejection (> 0.45% from median when >= 3 feeds).
+ */
+export function computeWeightedBrtiProxy(
+  quotes: ExchangeL1Quote[],
+  nowMs = Date.now(),
+  maxAgeMs = 5_000,
+  customWeights: Record<string, number> = DEFAULT_BRTI_PROXY_WEIGHTS
+): WeightedBrtiProxyQuote | null {
+  const fresh = quotes.filter(
+    (q) =>
+      q &&
+      Number.isFinite(q.mid) &&
+      q.mid > 0 &&
+      Number.isFinite(q.tsMs) &&
+      nowMs - q.tsMs <= maxAgeMs
+  );
+  if (!fresh.length) return null;
+
+  const sortedAll = fresh.map((q) => q.mid).sort((a, b) => a - b);
+  const rawMed = medianSorted(sortedAll);
+
+  const filtered =
+    fresh.length >= 3 && rawMed > 0
+      ? fresh.filter((q) => Math.abs(q.mid - rawMed) / rawMed <= 0.0045)
+      : fresh;
+  const used = filtered.length > 0 ? filtered : fresh;
+  const usedSorted = used.map((q) => q.mid).sort((a, b) => a - b);
+  const medianSpot = medianSorted(usedSorted);
+
+  let weightSum = 0;
+  let weightedSum = 0;
+  const rawWeights: Record<string, number> = {};
+  for (const q of used) {
+    const w = Math.max(0.01, Number(customWeights[q.exchange] ?? DEFAULT_BRTI_PROXY_WEIGHTS[q.exchange] ?? 0.1));
+    rawWeights[q.exchange] = w;
+    weightSum += w;
+    weightedSum += q.mid * w;
+  }
+  const weightedSpot = weightSum > 0 ? weightedSum / weightSum : medianSpot;
+  const weightsUsed: Record<string, number> = {};
+  for (const [k, v] of Object.entries(rawWeights)) {
+    weightsUsed[k] = Number((v / Math.max(1e-9, weightSum)).toFixed(4));
+  }
+
+  let latestTs = 0;
+  for (const q of used) {
+    if (q.tsMs > latestTs) latestTs = q.tsMs;
+  }
+  const spot = Number(weightedSpot.toFixed(6));
+  if (!Number.isFinite(spot) || spot <= 0) return null;
+
+  return {
+    spot,
+    medianSpot: Number(medianSpot.toFixed(6)),
+    weightedSpot: spot,
+    weightsUsed,
+    sources: used.length,
+    exchanges: used.map((q) => q.exchange),
+    tsMs: latestTs || nowMs,
+  };
+}
+
 /**
  * Ultra-fast (<0.05ms) real-time probability & Kalshi prediction alignment snapshot.
  * Recalculated on every sub-second BRTI spot or Kalshi orderbook tick so the web chart
@@ -233,16 +311,24 @@ export class BrtiStreamHub {
   private closed = false;
   private cbWs: WebSocket | null = null;
   private krWs: WebSocket | null = null;
+  private bsWs: WebSocket | null = null;
   private cbReconnectTimer: NodeJS.Timeout | null = null;
   private krReconnectTimer: NodeJS.Timeout | null = null;
+  private bsReconnectTimer: NodeJS.Timeout | null = null;
   private watchdogTimer: NodeJS.Timeout | null = null;
   private cbBackoffMs = 1_000;
   private krBackoffMs = 1_000;
+  private bsBackoffMs = 1_000;
   private cbLastFrameMs = 0;
   private krLastFrameMs = 0;
+  private bsLastFrameMs = 0;
 
   private readonly cbPairToSeries = new Map<string, string>();
   private readonly krPairToSeries = new Map<string, string>();
+  private readonly bsPairToSeries = new Map<string, string>([
+    ["btcusd", "KXBTC15M"],
+    ["ethusd", "KXETH15M"],
+  ]);
   private readonly quotesBySeries = new Map<string, Map<string, ExchangeL1Quote>>();
   private readonly ticks1sBySeries = new Map<string, LiveTick1s[]>();
   private readonly listenersBySeries = new Map<string, Set<(q: BrtiCompositeQuote) => void>>();
@@ -272,6 +358,7 @@ export class BrtiStreamHub {
     this.ensureWatchdog();
     this.connectCoinbase();
     this.connectKraken();
+    this.connectBitstamp();
   }
 
   private ensureWatchdog(): void {
@@ -295,6 +382,7 @@ export class BrtiStreamHub {
       };
       checkSocket(this.cbWs, this.cbLastFrameMs);
       checkSocket(this.krWs, this.krLastFrameMs);
+      checkSocket(this.bsWs, this.bsLastFrameMs);
     }, 8_000);
     if (typeof this.watchdogTimer.unref === "function") {
       this.watchdogTimer.unref();
@@ -305,20 +393,27 @@ export class BrtiStreamHub {
     this.closed = true;
     if (this.cbReconnectTimer) clearTimeout(this.cbReconnectTimer);
     if (this.krReconnectTimer) clearTimeout(this.krReconnectTimer);
+    if (this.bsReconnectTimer) clearTimeout(this.bsReconnectTimer);
     if (this.watchdogTimer) clearInterval(this.watchdogTimer);
     this.cbReconnectTimer = null;
     this.krReconnectTimer = null;
+    this.bsReconnectTimer = null;
     this.watchdogTimer = null;
     this.cbLastFrameMs = 0;
     this.krLastFrameMs = 0;
+    this.bsLastFrameMs = 0;
     try {
       this.cbWs?.close();
     } catch {}
     try {
       this.krWs?.close();
     } catch {}
+    try {
+      this.bsWs?.close();
+    } catch {}
     this.cbWs = null;
     this.krWs = null;
+    this.bsWs = null;
     this.quotesBySeries.clear();
     this.ticks1sBySeries.clear();
     this.listenersBySeries.clear();
@@ -443,10 +538,19 @@ export class BrtiStreamHub {
     return out;
   }
 
+  getLiveBrtiProxy(seriesTicker: string, maxAgeMs = 4_500): WeightedBrtiProxyQuote | null {
+    this.ensureStarted();
+    const sUp = getKalshi15mSeriesInfo(seriesTicker).ticker;
+    const exMap = this.quotesBySeries.get(sUp);
+    if (!exMap || exMap.size === 0) return null;
+    return computeWeightedBrtiProxy(Array.from(exMap.values()), Date.now(), maxAgeMs);
+  }
+
   isConnected(): boolean {
     return (
       (this.cbWs !== null && this.cbWs.readyState === WebSocket.OPEN) ||
-      (this.krWs !== null && this.krWs.readyState === WebSocket.OPEN)
+      (this.krWs !== null && this.krWs.readyState === WebSocket.OPEN) ||
+      (this.bsWs !== null && this.bsWs.readyState === WebSocket.OPEN)
     );
   }
 
@@ -569,6 +673,63 @@ export class BrtiStreamHub {
       this.krBackoffMs = Math.min(15_000, Math.round(this.krBackoffMs * 1.7));
       if (this.krReconnectTimer) clearTimeout(this.krReconnectTimer);
       this.krReconnectTimer = setTimeout(() => this.connectKraken(), wait);
+    }
+  }
+
+  private connectBitstamp(): void {
+    if (this.closed) return;
+    const pairs = Array.from(this.bsPairToSeries.keys());
+    if (!pairs.length) return;
+    try {
+      const ws = new WebSocket("wss://ws.bitstamp.net", { handshakeTimeout: 5_000 });
+      this.bsWs = ws;
+      ws.on("open", () => {
+        this.bsBackoffMs = 1_000;
+        this.bsLastFrameMs = Date.now();
+        this.ensureWatchdog();
+        for (const pair of pairs) {
+          try {
+            ws.send(JSON.stringify({ event: "bts:subscribe", data: { channel: `order_book_${pair}` } }));
+          } catch {}
+        }
+      });
+      ws.on("pong", () => {
+        this.bsLastFrameMs = Date.now();
+      });
+      ws.on("message", (raw) => {
+        this.bsLastFrameMs = Date.now();
+        try {
+          const msg = JSON.parse(raw.toString());
+          if (msg?.event !== "data" || typeof msg.channel !== "string") return;
+          const pair = msg.channel.replace("order_book_", "").toLowerCase();
+          const series = this.bsPairToSeries.get(pair);
+          if (!series) return;
+          const bids = msg?.data?.bids;
+          const asks = msg?.data?.asks;
+          const bid = Array.isArray(bids) && bids.length > 0 ? Number(bids[0][0]) : NaN;
+          const ask = Array.isArray(asks) && asks.length > 0 ? Number(asks[0][0]) : NaN;
+          if (Number.isFinite(bid) && bid > 0 && Number.isFinite(ask) && ask > 0 && ask >= bid) {
+            this.recordExternalQuote(series, "bitstamp", bid, ask, Date.now());
+          }
+        } catch {}
+      });
+      ws.on("error", () => {});
+      ws.on("close", () => {
+        if (this.bsWs === ws) {
+          this.bsWs = null;
+          this.bsLastFrameMs = 0;
+        }
+        if (this.closed) return;
+        const wait = this.bsBackoffMs + Math.floor(Math.random() * 400);
+        this.bsBackoffMs = Math.min(15_000, Math.round(this.bsBackoffMs * 1.7));
+        if (this.bsReconnectTimer) clearTimeout(this.bsReconnectTimer);
+        this.bsReconnectTimer = setTimeout(() => this.connectBitstamp(), wait);
+      });
+    } catch {
+      const wait = this.bsBackoffMs;
+      this.bsBackoffMs = Math.min(15_000, Math.round(this.bsBackoffMs * 1.7));
+      if (this.bsReconnectTimer) clearTimeout(this.bsReconnectTimer);
+      this.bsReconnectTimer = setTimeout(() => this.connectBitstamp(), wait);
     }
   }
 }

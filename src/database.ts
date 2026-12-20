@@ -161,6 +161,11 @@ export interface BotConfig {
   parity_arb_max_combined_cents?: number;
   parity_arb_allocation_pct?: number;
   overnight_guard_enabled?: number;
+  sprint2_calibrator_enabled?: number;
+  sprint2_phase_a_maker_enabled?: number;
+  sprint2_phase_d_twap_enabled?: number;
+  sprint2_markout_logging_enabled?: number;
+  sprint2_silence_demo_503_in_live?: number;
 }
 
 export interface TradeRecord {
@@ -431,6 +436,11 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   parity_arb_max_combined_cents: 96,
   parity_arb_allocation_pct: 20,
   overnight_guard_enabled: 1,
+  sprint2_calibrator_enabled: 0,
+  sprint2_phase_a_maker_enabled: 0,
+  sprint2_phase_d_twap_enabled: 0,
+  sprint2_markout_logging_enabled: 1,
+  sprint2_silence_demo_503_in_live: 1,
   blocked_hours_by_series: {},
   telegram_bot_token: "",
   telegram_chat_id: "",
@@ -4042,6 +4052,11 @@ const PRESET_SAFE_KEYS: ReadonlyArray<keyof BotConfig> = [
   "parity_arb_max_combined_cents",
   "parity_arb_allocation_pct",
   "overnight_guard_enabled",
+  "sprint2_calibrator_enabled",
+  "sprint2_phase_a_maker_enabled",
+  "sprint2_phase_d_twap_enabled",
+  "sprint2_markout_logging_enabled",
+  "sprint2_silence_demo_503_in_live",
 ];
 
 function sanitizePresetSettings(input: Partial<BotConfig>): Partial<BotConfig> {

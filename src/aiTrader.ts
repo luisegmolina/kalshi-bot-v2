@@ -205,6 +205,15 @@ function classifyExhaustionKind(rawErrStr: string): "monthly_spend_cap" | "daily
   return "rate_limit_429";
 }
 
+/**
+ * Sprint 2 circuit breaker: returns true when Gemini hit a hard 429 monthly_spend_cap
+ * so the quantitative trading loop degrades cleanly in 0ms without blocking or spamming API errors.
+ */
+export function isGeminiMonthlySpendCapExhausted(): boolean {
+  const q = getPersistedGeminiQuotaState();
+  return Boolean(q && q.exhausted && q.exhaustion_kind === "monthly_spend_cap");
+}
+
 function maybeDispatchQuotaExhaustedAlert(
   kind: "monthly_spend_cap" | "daily_quota" | "rate_limit_429" | "budget_cap",
   messageEs: string,
@@ -1278,6 +1287,28 @@ export async function runGeminiMarketPrediction(
   const pending = aiInFlight.get(flightKey);
   if (pending) {
     return pending;
+  }
+
+  if (isGeminiMonthlySpendCapExhausted()) {
+    return {
+      ok: false,
+      model: "circuit_breaker_429",
+      ticker: ctx.ticker,
+      decision: "wait",
+      confidence: 0,
+      fair_prob_yes: 0.5,
+      suggested_contracts_mult: 1,
+      recommended_tp_cents: 0,
+      recommended_sl_cents: 0,
+      risk_flags: ["429_MONTHLY_SPEND_CAP"],
+      reasoning: "Gemini pausado por 429 monthly_spend_cap (loop cuantitativo activo sin degradación).",
+      edge_yes_cents: 0,
+      edge_no_cents: 0,
+      generated_at: new Date().toISOString(),
+      latency_ms: 0,
+      cached: true,
+      error: "429 monthly_spend_cap",
+    };
   }
 
   const ai = getGeminiClient();

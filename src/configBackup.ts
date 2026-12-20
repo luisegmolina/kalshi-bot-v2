@@ -96,6 +96,11 @@ export const EXPORTABLE_CONFIG_KEYS: ReadonlyArray<keyof BotConfig> = [
   "parity_arb_max_combined_cents",
   "parity_arb_allocation_pct",
   "overnight_guard_enabled",
+  "sprint2_calibrator_enabled",
+  "sprint2_phase_a_maker_enabled",
+  "sprint2_phase_d_twap_enabled",
+  "sprint2_markout_logging_enabled",
+  "sprint2_silence_demo_503_in_live",
 ];
 
 export const EXPORTABLE_CONFIG_KEY_SET = new Set<string>(EXPORTABLE_CONFIG_KEYS as readonly string[]);

@@ -3869,6 +3869,11 @@ app.get("/api/live", async (req, res) => {
       parity_arb_max_combined_cents: Number(cfg.parity_arb_max_combined_cents ?? 96),
       parity_arb_allocation_pct: Number(cfg.parity_arb_allocation_pct ?? 20),
       overnight_guard_enabled: Number(cfg.overnight_guard_enabled ?? 1) ? 1 : 0,
+      sprint2_calibrator_enabled: Number(cfg.sprint2_calibrator_enabled ?? 0) ? 1 : 0,
+      sprint2_phase_a_maker_enabled: Number(cfg.sprint2_phase_a_maker_enabled ?? 0) ? 1 : 0,
+      sprint2_phase_d_twap_enabled: Number(cfg.sprint2_phase_d_twap_enabled ?? 0) ? 1 : 0,
+      sprint2_markout_logging_enabled: Number(cfg.sprint2_markout_logging_enabled ?? 1) ? 1 : 0,
+      sprint2_silence_demo_503_in_live: Number(cfg.sprint2_silence_demo_503_in_live ?? 1) ? 1 : 0,
       hard_max_order_usd: HARD_MAX_ORDER_USD,
       hard_max_contracts: HARD_MAX_CONTRACTS_PER_ORDER,
     },
@@ -3999,6 +4004,11 @@ app.post("/config", (req, res) => {
   const parity_arb_max_combined_cents = Math.trunc(reqField("parity_arb_max_combined_cents", current.parity_arb_max_combined_cents ?? 96));
   const parity_arb_allocation_pct = reqField("parity_arb_allocation_pct", current.parity_arb_allocation_pct ?? 20);
   const overnight_guard_enabled = reqFlag("overnight_guard_enabled", current.overnight_guard_enabled ?? 1);
+  const sprint2_calibrator_enabled = reqFlag("sprint2_calibrator_enabled", current.sprint2_calibrator_enabled ?? 0);
+  const sprint2_phase_a_maker_enabled = reqFlag("sprint2_phase_a_maker_enabled", current.sprint2_phase_a_maker_enabled ?? 0);
+  const sprint2_phase_d_twap_enabled = reqFlag("sprint2_phase_d_twap_enabled", current.sprint2_phase_d_twap_enabled ?? 0);
+  const sprint2_markout_logging_enabled = reqFlag("sprint2_markout_logging_enabled", current.sprint2_markout_logging_enabled ?? 1);
+  const sprint2_silence_demo_503_in_live = reqFlag("sprint2_silence_demo_503_in_live", current.sprint2_silence_demo_503_in_live ?? 1);
   const copilot_endgame_only =
     strategy_mode === "copilot_endgame"
       ? 1
@@ -4194,6 +4204,11 @@ app.post("/config", (req, res) => {
       parity_arb_max_combined_cents,
       parity_arb_allocation_pct: Number(parity_arb_allocation_pct.toFixed(1)),
       overnight_guard_enabled,
+      sprint2_calibrator_enabled,
+      sprint2_phase_a_maker_enabled,
+      sprint2_phase_d_twap_enabled,
+      sprint2_markout_logging_enabled,
+      sprint2_silence_demo_503_in_live,
       weekend_auto_schedule: (() => {
         // Unchecked checkboxes are not submitted: when the form marks the field as present, absence means OFF.
         if (b.weekend_auto_schedule_present !== undefined) {
@@ -4694,6 +4709,33 @@ app.post("/api/analytics/what-if", (req, res) => {
     sim_maker_fees: Boolean(body.sim_maker_fees),
   });
   res.json({ ok: true, ...sim });
+});
+
+app.get("/api/analytics/calibration-status", (req, res) => {
+  const user = getCurrentUser(req);
+  const cfg = getConfig(user.id);
+  const b = botManager.getBot(user.id);
+  const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
+  const report = b.getSprint2CalibrationReport(forceRefresh);
+  res.json({
+    ok: true,
+    calibrator_enabled: Number(cfg.sprint2_calibrator_enabled ?? 0) === 1,
+    phase_a_maker_enabled: Number(cfg.sprint2_phase_a_maker_enabled ?? 0) === 1,
+    phase_d_twap_enabled: Number(cfg.sprint2_phase_d_twap_enabled ?? 0) === 1,
+    report,
+  });
+});
+
+app.get("/api/analytics/markouts", (req, res) => {
+  const user = getCurrentUser(req);
+  const cfg = getConfig(user.id);
+  const b = botManager.getBot(user.id);
+  const limit = Math.max(1, Math.min(200, Number(req.query.limit || 30) || 30));
+  res.json({
+    ok: true,
+    markout_logging_enabled: Number(cfg.sprint2_markout_logging_enabled ?? 1) !== 0,
+    summary: b.getSprint2MarkoutSummary(limit),
+  });
 });
 
 app.post("/api/trades/sync", async (req, res) => {

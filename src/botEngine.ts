@@ -6,6 +6,7 @@ import {
   findOpenEntryBasisForTicker,
   findSyncedTradeByOrderId,
   getBotRuntimeRiskState,
+  getAllTradesSnapshot,
   getConfig,
   getLocalDateInfo,
   getMarketTradeCount,
@@ -180,6 +181,37 @@ import {
   evaluateEvOptimalProfitHarvest,
   evaluateQuantDecisionIntelligence,
 } from "./quantDecisionIntelligence.js";
+import {
+  applyCalibrationReportProbYes,
+  buildOutOfSampleCalibrationReport,
+  extractCalibrationSamplesFromTrades,
+  type OutOfSampleCalibrationReport,
+} from "./probabilityCalibrator.js";
+import {
+  classifySprint2Phase,
+  evaluatePhaseAMakerQuote,
+  evaluatePhaseDTwap60sEntry,
+  MicrostructureMarkoutTracker,
+  type MarkoutSummary,
+  type PhaseAMakerQuotePlan,
+  type PhaseDTwapEntryDecision,
+} from "./sprint2Engines.js";
+
+/**
+ * Silences noisy [DEMO] shadow worker 503 / CloudFront polling logs while the primary bot runs in LIVE mode.
+ */
+export function shouldSuppressDemo503LogInLive(params: {
+  isAdminDemoShadow: boolean;
+  mainBotMode: string;
+  silenceEnabled: boolean;
+  level: string;
+  msg: string;
+}): boolean {
+  if (!params.isAdminDemoShadow) return false;
+  if (!params.silenceEnabled) return false;
+  if (String(params.mainBotMode || "").toLowerCase() !== "live") return false;
+  return /\b503\b|cloudfront|service unavailable/i.test(String(params.msg || ""));
+}
 
 export function calcNetClosePnlUsd(
   entryCents: number,
@@ -1950,6 +1982,8 @@ export class TradingBot {
   private weekendBlockStates = new Map<string, WeekendBlockState>();
   private weekendSlBreachedSinceMs = new Map<string, number>();
   private lastMlResolveMs = 0;
+  readonly markoutTracker = new MicrostructureMarkoutTracker(400);
+  private sprint2CalibrationCache: { tsMs: number; report: OutOfSampleCalibrationReport } | null = null;
   /** Lightweight last full-scan analysis per ticker (no candles_tail, no credentials/PEMs) for late sampling. */
   private lastMlAnalysisByTicker = new Map<
     string,
@@ -2197,6 +2231,18 @@ export class TradingBot {
   }
 
   private logBotEvent(level: "INFO" | "WARN" | "ERROR", msg: string): void {
+    const mainCfg = getConfig(this.userId);
+    if (
+      shouldSuppressDemo503LogInLive({
+        isAdminDemoShadow: this.isAdminDemoShadow,
+        mainBotMode: mainCfg.mode,
+        silenceEnabled: Number(mainCfg.sprint2_silence_demo_503_in_live ?? 1) !== 0,
+        level,
+        msg,
+      })
+    ) {
+      return;
+    }
     const prefix = this.isAdminDemoShadow && !msg.includes("[DEMO]") ? "[DEMO] " : "";
     logEvent(level, `${prefix}${msg}`, this.userId);
   }
@@ -2417,14 +2463,30 @@ export class TradingBot {
     noAsk: number | null = null
   ): void {
     if (!ticker) return;
+    const nowMs = Date.now();
     const prev = this.quotesByTicker[ticker];
-    this.quotesByTicker[ticker] = {
+    const nextQuote = {
       yes_bid: yesBid ?? prev?.yes_bid ?? null,
       no_bid: noBid ?? prev?.no_bid ?? null,
       yes_ask: yesAsk ?? (noBid !== null ? 100 - noBid : prev?.yes_ask ?? null),
       no_ask: noAsk ?? (yesBid !== null ? 100 - yesBid : prev?.no_ask ?? null),
-      updated_ms: Date.now(),
+      updated_ms: nowMs,
     };
+    this.quotesByTicker[ticker] = nextQuote;
+    const midYes =
+      nextQuote.yes_bid != null && nextQuote.yes_ask != null
+        ? (nextQuote.yes_bid + nextQuote.yes_ask) / 2
+        : nextQuote.yes_bid;
+    const midNo =
+      nextQuote.no_bid != null && nextQuote.no_ask != null
+        ? (nextQuote.no_bid + nextQuote.no_ask) / 2
+        : nextQuote.no_bid;
+    if (midYes != null && midYes > 0) {
+      this.markoutTracker.onQuoteTick(ticker, "yes", midYes, nowMs);
+    }
+    if (midNo != null && midNo > 0) {
+      this.markoutTracker.onQuoteTick(ticker, "no", midNo, nowMs);
+    }
   }
 
   markTickerRecentlyExited(ticker: string): void {
@@ -5619,10 +5681,20 @@ export class TradingBot {
             errStr
           );
         errors++;
-        if (isTransientNet && errors <= 2) {
-          logEvent("INFO", `⚠️ Micro-corte temporal de red (${errors}): ${errStr.slice(0, 140)} · reintentando automáticamente...`, this.userId);
-        } else if (errors <= 5 || errors % 5 === 0) {
-          logEvent("ERROR", `Error temporal en ciclo (${errors}): ${errStr}`, this.userId);
+        const mainCfgForSilence = getConfig(this.userId);
+        const suppressDemo503 = shouldSuppressDemo503LogInLive({
+          isAdminDemoShadow: this.isAdminDemoShadow,
+          mainBotMode: mainCfgForSilence.mode,
+          silenceEnabled: Number(mainCfgForSilence.sprint2_silence_demo_503_in_live ?? 1) !== 0,
+          level: errors <= 2 ? "INFO" : "ERROR",
+          msg: errStr,
+        });
+        if (!suppressDemo503) {
+          if (isTransientNet && errors <= 2) {
+            logEvent("INFO", `⚠️ Micro-corte temporal de red (${errors}): ${errStr.slice(0, 140)} · reintentando automáticamente...`, this.userId);
+          } else if (errors <= 5 || errors % 5 === 0) {
+            logEvent("ERROR", `Error temporal en ciclo (${errors}): ${errStr}`, this.userId);
+          }
         }
         if (errors >= 5) {
           const backoff = Math.min(60, 10 * Math.pow(2, Math.min(errors - 5, 3)));
@@ -8161,6 +8233,95 @@ export class TradingBot {
     return evaluateOvernightWindow(Number(cfg.overnight_guard_enabled ?? 1) !== 0, nowMs);
   }
 
+  getSprint2CalibrationReport(forceRefresh = false): OutOfSampleCalibrationReport {
+    const nowMs = Date.now();
+    if (!forceRefresh && this.sprint2CalibrationCache && nowMs - this.sprint2CalibrationCache.tsMs < 60_000) {
+      return this.sprint2CalibrationCache.report;
+    }
+    const liveTrades = getAllTradesSnapshot("live", this.userId).slice(-500);
+    const samples = extractCalibrationSamplesFromTrades(liveTrades);
+    const report = buildOutOfSampleCalibrationReport(samples, {
+      minSamples: 30,
+      trainRatio: 0.7,
+      permutationIterations: 500,
+    });
+    this.sprint2CalibrationCache = { tsMs: nowMs, report };
+    return report;
+  }
+
+  getSprint2MarkoutSummary(recentLimit = 30): MarkoutSummary {
+    return this.markoutTracker.getSummary(recentLimit);
+  }
+
+  applySprint2CalibratedProbYes(cfg: BotConfig, rawProbYes: number): number {
+    if (Number(cfg.sprint2_calibrator_enabled ?? 0) !== 1) return rawProbYes;
+    const report = this.getSprint2CalibrationReport(false);
+    return applyCalibrationReportProbYes(report, rawProbYes);
+  }
+
+  evaluateSprint2PhaseAGate(params: {
+    cfg: BotConfig;
+    minutesLeft: number;
+    side: "yes" | "no";
+    bidCents: number | null;
+    askCents: number | null;
+    rawProbYes: number;
+    confluenceCount: number;
+    obiAligned?: boolean;
+    leadLagAligned?: boolean;
+    inventoryNetContracts?: number;
+    contracts: number;
+  }): PhaseAMakerQuotePlan {
+    const calProbYes = this.applySprint2CalibratedProbYes(params.cfg, params.rawProbYes);
+    const fairSideProb = params.side === "yes" ? calProbYes : 1 - calProbYes;
+    return evaluatePhaseAMakerQuote({
+      enabled: Number(params.cfg.sprint2_phase_a_maker_enabled ?? 0) === 1,
+      minutesLeft: params.minutesLeft,
+      side: params.side,
+      bidCents: params.bidCents,
+      askCents: params.askCents,
+      fairSideProb,
+      confluenceCount: params.confluenceCount,
+      obiAligned: params.obiAligned,
+      leadLagAligned: params.leadLagAligned,
+      inventoryNetContracts: params.inventoryNetContracts,
+      contracts: params.contracts,
+      minEdgeMakerCents: 7,
+      minPriceCents: 42,
+      maxPriceCents: 66,
+    });
+  }
+
+  evaluateSprint2PhaseDGate(params: {
+    cfg: BotConfig;
+    secondsLeft: number;
+    targetPrice: number;
+    currentSpot: number;
+    yesIsAbove?: boolean | null;
+    lockedSamples: ReadonlyArray<number>;
+    sigma1sPct?: number;
+    yesAskCents: number | null;
+    noAskCents: number | null;
+    contracts: number;
+    phase?: "phase_c_preclose" | "phase_d_twap";
+  }): PhaseDTwapEntryDecision {
+    return evaluatePhaseDTwap60sEntry({
+      enabled: Number(params.cfg.sprint2_phase_d_twap_enabled ?? 0) === 1,
+      secondsLeft: params.secondsLeft,
+      lockedSamples: params.lockedSamples,
+      currentSpot: params.currentSpot,
+      targetPrice: params.targetPrice,
+      yesIsAbove: params.yesIsAbove,
+      sigma1sPct: params.sigma1sPct,
+      yesAskCents: params.yesAskCents,
+      noAskCents: params.noAskCents,
+      contracts: params.contracts,
+      minNetEdgeCents: 2.5,
+      maxAskCents: 95,
+      phase: params.phase,
+    });
+  }
+
   /**
    * Executes an atomic 2-leg Parity Arbitrage pair (YES + NO < $1.00):
    * 1. Acquires per-ticker mutex so no concurrent tick can double-fire.
@@ -9463,6 +9624,17 @@ export class TradingBot {
           client_order_id: res.client_order_id || null,
         },
       });
+      if (Number(cfg.sprint2_markout_logging_enabled ?? 1) !== 0) {
+        this.markoutTracker.recordFill({
+          orderId: res.order_id || res.client_order_id || `${execTicker}-${Date.now()}`,
+          ticker: execTicker,
+          side: decision,
+          phase: classifySprint2Phase(chosen.minutesLeft),
+          isMaker: entryMostlyMaker,
+          entryCents: avgPriceCents,
+          contracts: filled,
+        });
+      }
       if (isDoubleDipMerge && existingRunnerPos) {
         const mergedPos = this.openPositions[execTicker];
         const keepTpOrder = Boolean(existingRunnerPos.tp_order_id);

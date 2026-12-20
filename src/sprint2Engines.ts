@@ -1,0 +1,547 @@
+/**
+ * Sprint 2 — Specialized 15-Minute Full-Window Quantitative Engines
+ *
+ * Implements:
+ *   1. Phase A (14.2m -> 11.0m): 100% Post-Only Maker engine with Inventory Skew & Anti-Toxic Flow cancel
+ *   2. Phase D (01:00 -> 00:00): Deterministic TWAP-60s (CF Benchmarks BRTI) mathematical floor/ceiling arbitrage
+ *   3. Exact Round-Split Scheduler: 2 trades/round max (1 in Phase A/B + 1 in Phase D Endgame/TWAP)
+ *   4. Microstructure Markout (+5s / +30s / +60s) & Real Fee Rounding-Drag Tracker
+ */
+
+import { kalshiOrderFeeUsd } from "./marketAnalyzer.js";
+
+export type Sprint2RoundPhase = "phase_a_maker" | "phase_b_core" | "phase_c_preclose" | "phase_d_twap" | "closed";
+
+export function classifySprint2Phase(minutesLeft: number): Sprint2RoundPhase {
+  if (!Number.isFinite(minutesLeft) || minutesLeft <= 0) return "closed";
+  if (minutesLeft <= 1.0) return "phase_d_twap";
+  if (minutesLeft <= 3.0) return "phase_c_preclose";
+  if (minutesLeft <= 11.0) return "phase_b_core";
+  if (minutesLeft <= 14.2) return "phase_a_maker";
+  return "closed";
+}
+
+/**
+ * Exact Kalshi quadratic fee in cents per contract for a specific order clip size,
+ * accounting for whole-cent upward rounding drag on small 1–3 contract lots.
+ */
+export function kalshiRoundedFeeCentsPerContract(
+  priceCents: number,
+  contracts: number,
+  isMaker: boolean
+): { rawFeeCentsPerCt: number; roundedFeeCentsPerCt: number; totalRoundedFeeUsd: number; roundingDragCentsPerCt: number } {
+  const n = Math.max(1, Math.trunc(contracts));
+  const p = Math.max(1, Math.min(99, priceCents)) / 100;
+  const rate = isMaker ? 1.75 : 7.0;
+  const rawFeeCentsPerCt = rate * p * (1 - p);
+  const totalRoundedFeeUsd = kalshiOrderFeeUsd(priceCents, n, isMaker);
+  const roundedFeeCentsPerCt = (totalRoundedFeeUsd * 100) / n;
+  return {
+    rawFeeCentsPerCt: Number(rawFeeCentsPerCt.toFixed(4)),
+    roundedFeeCentsPerCt: Number(roundedFeeCentsPerCt.toFixed(4)),
+    totalRoundedFeeUsd: Number(totalRoundedFeeUsd.toFixed(4)),
+    roundingDragCentsPerCt: Number(Math.max(0, roundedFeeCentsPerCt - rawFeeCentsPerCt).toFixed(4)),
+  };
+}
+
+/**
+ * Allows up to 2 trades per 15-minute round when Phase A/D split is enabled:
+ *   - Max 1 entry in Phase A / B combined
+ *   - Max 1 entry in Phase D (Endgame / TWAP-60s)
+ * Also enforces Kalshi Basic rate-limit token reserve (1 order = 10 write tokens).
+ */
+export function canEnterRoundWithPhaseSplit(params: {
+  phase: Sprint2RoundPhase;
+  phaseABTradesInRound: number;
+  phaseDTradesInRound: number;
+  writeTokensAvailable?: number;
+  maxDailyTradesPerSeries?: number;
+  todaySeriesTrades?: number;
+}): { allowed: boolean; reasonEs: string } {
+  if (params.phase === "closed") {
+    return { allowed: false, reasonEs: "Ventana de 15m cerrada." };
+  }
+  if (params.writeTokensAvailable !== undefined && params.writeTokensAvailable < 10) {
+    return {
+      allowed: false,
+      reasonEs: `Rate-limit Kalshi: tokens insuficientes (${params.writeTokensAvailable} < 10 por orden).`,
+    };
+  }
+  if (
+    params.maxDailyTradesPerSeries !== undefined &&
+    params.todaySeriesTrades !== undefined &&
+    params.todaySeriesTrades >= params.maxDailyTradesPerSeries
+  ) {
+    return { allowed: false, reasonEs: "Límite diario de trades por serie alcanzado." };
+  }
+  const total = params.phaseABTradesInRound + params.phaseDTradesInRound;
+  if (total >= 2) {
+    return { allowed: false, reasonEs: "Tope de 2 trades por ronda alcanzado (1 A/B + 1 D)." };
+  }
+  if ((params.phase === "phase_a_maker" || params.phase === "phase_b_core") && params.phaseABTradesInRound >= 1) {
+    return { allowed: false, reasonEs: "Ya se usó el slot único de Fase A/B en esta ronda." };
+  }
+  if (params.phase === "phase_d_twap" && params.phaseDTradesInRound >= 1) {
+    return { allowed: false, reasonEs: "Ya se usó el slot único de Fase D (TWAP/Endgame) en esta ronda." };
+  }
+  return { allowed: true, reasonEs: "" };
+}
+
+// ============================================================================
+// 1. PHASE A (14.2m -> 11.0m): MAKER-ONLY WITH INVENTORY SKEW & TOXIC SHIELD
+// ============================================================================
+
+export interface PhaseAMakerQuotePlan {
+  shouldQuote: boolean;
+  postOnly: true; // Hard invariant: Phase A never crosses as Taker
+  side: "yes" | "no";
+  quotePriceCents: number;
+  skewCents: number;
+  netEdgeCents: number;
+  feeCentsPerCt: number;
+  reasonEs: string;
+}
+
+export function evaluatePhaseAMakerQuote(params: {
+  enabled: boolean;
+  minutesLeft: number;
+  side: "yes" | "no";
+  bidCents: number | null;
+  askCents: number | null;
+  fairSideProb: number; // calibrated probability for `side` in (0, 1)
+  confluenceCount: number; // 0..4 (EMA, VWAP, 3m mom, OBI/lag)
+  obiAligned?: boolean;
+  leadLagAligned?: boolean;
+  inventoryNetContracts?: number; // positive = long `side`, negative = short `side`
+  contracts: number;
+  minEdgeMakerCents?: number; // default 7c
+  minPriceCents?: number; // default 42c (Maker range 42-66c)
+  maxPriceCents?: number; // default 66c
+}): PhaseAMakerQuotePlan {
+  const deny = (reasonEs: string): PhaseAMakerQuotePlan => ({
+    shouldQuote: false,
+    postOnly: true,
+    side: params.side,
+    quotePriceCents: 0,
+    skewCents: 0,
+    netEdgeCents: 0,
+    feeCentsPerCt: 0,
+    reasonEs,
+  });
+
+  if (!params.enabled) return deny("Fase A Maker-Only desactivada por feature flag.");
+  if (params.minutesLeft < 11.0 || params.minutesLeft > 14.2) {
+    return deny(`Fuera de ventana Fase A (${params.minutesLeft.toFixed(2)}m; requiere 11.0–14.2m).`);
+  }
+  const bid = Number(params.bidCents);
+  const ask = Number(params.askCents);
+  if (!Number.isFinite(bid) || !Number.isFinite(ask) || bid < 1 || ask > 99 || ask <= bid) {
+    return deny("Libro bilateral inválido en Fase A.");
+  }
+
+  const spread = ask - bid;
+  const minEdge = Number(params.minEdgeMakerCents ?? 7.0);
+  const minPx = Math.trunc(Number(params.minPriceCents ?? 42));
+  const maxPx = Math.trunc(Number(params.maxPriceCents ?? 66));
+
+  const hasConfluenceOrFlow =
+    params.confluenceCount >= 2 || Boolean(params.obiAligned) || Boolean(params.leadLagAligned);
+  const hasSpreadMm = spread >= 2;
+  if (!hasConfluenceOrFlow && !hasSpreadMm) {
+    return deny(`Fase A exige confluencia >=2/4 (actual ${params.confluenceCount}) o spread >=2¢ (actual ${spread}¢).`);
+  }
+
+  // Avellaneda-Stoikov-inspired inventory skew: shade quote down when already long this side
+  const inv = Number(params.inventoryNetContracts ?? 0);
+  const skewCents = inv >= 4 ? -2 : inv >= 2 ? -1 : inv <= -2 ? 1 : 0;
+
+  // Base passive quote: Bid + 1c when spread >= 2c (never cross Ask!), otherwise Bid
+  const basePx = spread >= 2 ? Math.min(ask - 1, bid + 1) : bid;
+  const quotePx = Math.max(1, Math.min(ask - 1, basePx + skewCents));
+
+  if (quotePx < minPx || quotePx > maxPx) {
+    return deny(`Precio Maker Fase A (${quotePx}¢) fuera de rango permitido ${minPx}–${maxPx}¢.`);
+  }
+
+  const feeInfo = kalshiRoundedFeeCentsPerContract(quotePx, params.contracts, true);
+  const netEdgeCents = Number((params.fairSideProb * 100 - quotePx - feeInfo.roundedFeeCentsPerCt).toFixed(2));
+  if (netEdgeCents < minEdge) {
+    return deny(
+      `Edge Maker neto insuficiente en Fase A (${netEdgeCents.toFixed(2)}¢ < +${minEdge.toFixed(1)}¢ tras fee ${feeInfo.roundedFeeCentsPerCt.toFixed(2)}¢).`
+    );
+  }
+
+  return {
+    shouldQuote: true,
+    postOnly: true,
+    side: params.side,
+    quotePriceCents: quotePx,
+    skewCents,
+    netEdgeCents,
+    feeCentsPerCt: feeInfo.roundedFeeCentsPerCt,
+    reasonEs: `Fase A Maker post_only @ ${quotePx}¢ (skew ${skewCents >= 0 ? "+" : ""}${skewCents}¢, spread ${spread}¢, EV +${netEdgeCents.toFixed(1)}¢, fee ${feeInfo.roundedFeeCentsPerCt.toFixed(2)}¢/ct).`,
+  };
+}
+
+/**
+ * Anti-adverse-selection (toxic flow) cancellation shield for resting Phase A Maker orders.
+ * Cancels immediately if spot moves > 0.03% against the resting side in under 1 second.
+ */
+export function shouldCancelPhaseAMakerToxicFlow(params: {
+  side: "yes" | "no";
+  yesIsAbove: boolean | null;
+  spotAtPlace: number;
+  currentSpot: number;
+  elapsedMs: number;
+  maxAdverseMovePct?: number; // default 0.03%
+  windowMs?: number; // default 1000ms
+}): { cancel: boolean; adverseMovePct: number; reasonEs: string } {
+  const maxPct = Number(params.maxAdverseMovePct ?? 0.03);
+  const winMs = Number(params.windowMs ?? 1_000);
+  if (
+    !Number.isFinite(params.spotAtPlace) ||
+    params.spotAtPlace <= 0 ||
+    !Number.isFinite(params.currentSpot) ||
+    params.currentSpot <= 0
+  ) {
+    return { cancel: false, adverseMovePct: 0, reasonEs: "" };
+  }
+  const rawMovePct = ((params.currentSpot - params.spotAtPlace) / params.spotAtPlace) * 100;
+  const sideBenefitsFromUp = params.yesIsAbove === false ? params.side === "no" : params.side === "yes";
+  const adverseMovePct = sideBenefitsFromUp ? Math.max(0, -rawMovePct) : Math.max(0, rawMovePct);
+  const triggered = adverseMovePct > maxPct && params.elapsedMs <= winMs;
+  return {
+    cancel: triggered,
+    adverseMovePct: Number(adverseMovePct.toFixed(4)),
+    reasonEs: triggered
+      ? `Escudo toxic-flow Fase A: spot movió ${adverseMovePct.toFixed(3)}% en contra en ${params.elapsedMs}ms (> ${maxPct}% en <${winMs}ms). Cancelando post_only.`
+      : "",
+  };
+}
+
+// ============================================================================
+// 2. PHASE D (01:00 -> 00:00): DETERMINISTIC TWAP-60s MATHEMATICAL ARBITRAGE
+// ============================================================================
+
+export interface Twap60sBounds {
+  elapsedSec: number; // k locked 1s samples (0..60)
+  remainingSec: number; // 60 - k
+  lockedAvg: number;
+  sigma1sUsd: number;
+  sigmaHorizonUsd: number; // 3 * sigma1s * sqrt(remainingSec)
+  floorTwap: number; // worst-case lower bound at -zSigma
+  ceilingTwap: number; // worst-case upper bound at +zSigma
+  projectedTwap: number;
+  pYesLock: number; // statistical probability final TWAP >= targetPrice (tie favors YES)
+  pNoLock: number;
+  winningSide: "yes" | "no";
+  isMathematicallyLocked: boolean;
+}
+
+function normalCdfStd(z: number): number {
+  const t = 1 / (1 + 0.2316419 * Math.abs(z));
+  const d = 0.3989423 * Math.exp((-z * z) / 2);
+  const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
+  return z > 0 ? 1 - p : p;
+}
+
+/**
+ * Computes exact mathematical floor/ceiling bounds for Kalshi's 60-second CF Benchmarks BRTI TWAP:
+ *   TWAP_60 = (sum of k locked 1s prints + (60 - k) * E[future_print]) / 60
+ * Remaining volatility uses ±3σ (default zSigma=3.0) with tie (>= target) resolving YES.
+ */
+export function computeTwap60sBounds(params: {
+  lockedSamples: ReadonlyArray<number>; // 1s prints already observed inside the final 60s
+  currentSpot: number;
+  targetPrice: number;
+  yesIsAbove?: boolean | null;
+  sigma1sPct?: number; // realized 1s return volatility in % (e.g. 0.008%)
+  zSigma?: number; // default 3.0
+}): Twap60sBounds {
+  const validLocked = params.lockedSamples.filter((v) => Number.isFinite(v) && v > 0);
+  const k = Math.min(60, validLocked.length);
+  const rem = 60 - k;
+  const spot = Math.max(1e-6, Number(params.currentSpot));
+  const target = Math.max(1e-6, Number(params.targetPrice));
+  const zSigma = Math.max(1.5, Math.min(5.0, Number(params.zSigma ?? 3.0)));
+  const lockedSum = validLocked.slice(-k).reduce((acc, v) => acc + v, 0);
+  const lockedAvg = k > 0 ? lockedSum / k : spot;
+
+  const sigma1sPct = Math.max(0.001, Number(params.sigma1sPct ?? 0.008));
+  const sigma1sUsd = spot * (sigma1sPct / 100);
+  // Variance of the average of `rem` correlated random-walk steps ~ rem*(rem+1)*(2*rem+1)/(6*rem^2) * sigma1s^2
+  const rwVarFactor = rem > 0 ? (rem * (rem + 1) * (2 * rem + 1)) / 6 : 0;
+  const twapStdUsd = (sigma1sUsd * Math.sqrt(rwVarFactor)) / 60;
+  const projectedTwap = (lockedSum + rem * spot) / 60;
+  const sigmaHorizonUsd = zSigma * twapStdUsd;
+
+  const floorTwap = projectedTwap - sigmaHorizonUsd;
+  const ceilingTwap = projectedTwap + sigmaHorizonUsd;
+
+  // Kalshi inclusive tie rule: >= target resolves YES (when yesIsAbove !== false)
+  let pAbove: number;
+  if (rem === 0) {
+    pAbove = lockedAvg >= target ? 1.0 : 0.0;
+  } else if (twapStdUsd <= 1e-12) {
+    pAbove = projectedTwap >= target ? 1.0 : 0.0;
+  } else {
+    const z = (projectedTwap - target) / twapStdUsd;
+    pAbove = normalCdfStd(z);
+  }
+
+  const pYesLock = params.yesIsAbove === false ? 1 - pAbove : pAbove;
+  const pNoLock = 1 - pYesLock;
+  const winningSide: "yes" | "no" = pYesLock >= pNoLock ? "yes" : "no";
+
+  // Strictly locked against ±3σ tail
+  const yesLocked = params.yesIsAbove === false ? ceilingTwap < target : floorTwap >= target;
+  const noLocked = params.yesIsAbove === false ? floorTwap >= target : ceilingTwap < target;
+
+  return {
+    elapsedSec: k,
+    remainingSec: rem,
+    lockedAvg: Number(lockedAvg.toFixed(4)),
+    sigma1sUsd: Number(sigma1sUsd.toFixed(4)),
+    sigmaHorizonUsd: Number(sigmaHorizonUsd.toFixed(4)),
+    floorTwap: Number(floorTwap.toFixed(4)),
+    ceilingTwap: Number(ceilingTwap.toFixed(4)),
+    projectedTwap: Number(projectedTwap.toFixed(4)),
+    pYesLock: Number(pYesLock.toFixed(6)),
+    pNoLock: Number(pNoLock.toFixed(6)),
+    winningSide,
+    isMathematicallyLocked: yesLocked || noLocked,
+  };
+}
+
+export interface PhaseDTwapEntryDecision {
+  shouldEnter: boolean;
+  side: "yes" | "no";
+  orderType: "ioc_taker";
+  slipCents: 0; // Hard invariant: Phase D enters strictly at 0c slip
+  askCents: number;
+  pLock: number;
+  feeCentsPerCt: number;
+  netEdgeCents: number;
+  maxExposurePct: number;
+  bounds: Twap60sBounds;
+  reasonEs: string;
+}
+
+export function evaluatePhaseDTwap60sEntry(params: {
+  enabled: boolean;
+  secondsLeft: number;
+  lockedSamples: ReadonlyArray<number>;
+  currentSpot: number;
+  targetPrice: number;
+  yesIsAbove?: boolean | null;
+  yesAskCents: number | null;
+  noAskCents: number | null;
+  contracts: number;
+  sigma1sPct?: number;
+  minNetEdgeCents?: number; // default +2.5c
+  maxAskCents?: number; // default 95c
+  maxExposurePct?: number; // default 10% (clamped <= 10%)
+  phase?: "phase_c_preclose" | "phase_d_twap";
+}): PhaseDTwapEntryDecision {
+  const bounds = computeTwap60sBounds({
+    lockedSamples: params.lockedSamples,
+    currentSpot: params.currentSpot,
+    targetPrice: params.targetPrice,
+    yesIsAbove: params.yesIsAbove,
+    sigma1sPct: params.sigma1sPct,
+  });
+  const isPhaseC = params.phase === "phase_c_preclose";
+  const capPct = isPhaseC
+    ? Math.min(2.0, Math.max(0.5, Number(params.maxExposurePct ?? 2.0)))
+    : Math.min(10.0, Math.max(1.0, Number(params.maxExposurePct ?? 10.0)));
+  const side = bounds.winningSide;
+  const ask = Number(side === "yes" ? params.yesAskCents : params.noAskCents);
+  const pLock = side === "yes" ? bounds.pYesLock : bounds.pNoLock;
+  const minEdge = Number(params.minNetEdgeCents ?? 2.5);
+  const maxAsk = Math.trunc(Number(params.maxAskCents ?? 95));
+
+  const deny = (reasonEs: string, feeCents = 0, edge = 0): PhaseDTwapEntryDecision => ({
+    shouldEnter: false,
+    side,
+    orderType: "ioc_taker",
+    slipCents: 0,
+    askCents: Number.isFinite(ask) ? ask : 0,
+    pLock,
+    feeCentsPerCt: feeCents,
+    netEdgeCents: edge,
+    maxExposurePct: capPct,
+    bounds,
+    reasonEs,
+  });
+
+  if (!params.enabled) return deny("Fase D TWAP-60s desactivada por feature flag.");
+  if (params.secondsLeft <= 2 || params.secondsLeft > 60) {
+    return deny(`Fuera de ventana TWAP-60s (${params.secondsLeft}s; requiere 3–60s).`);
+  }
+  if (!Number.isFinite(ask) || ask < 1 || ask > 99) {
+    return deny("Ask inválido en ventana TWAP-60s.");
+  }
+  if (ask > maxAsk) {
+    return deny(`Ask TWAP (${ask}¢) supera tope ${maxAsk}¢.`);
+  }
+  if (!bounds.isMathematicallyLocked) {
+    return deny(
+      `TWAP-60s aún no bloqueado contra ±3σ (piso ${bounds.floorTwap} / techo ${bounds.ceilingTwap} vs strike ${params.targetPrice}).`
+    );
+  }
+
+  const feeInfo = kalshiRoundedFeeCentsPerContract(ask, params.contracts, false);
+  const netEdgeCents = Number((pLock * 100 - ask - feeInfo.roundedFeeCentsPerCt).toFixed(2));
+  if (netEdgeCents <= minEdge) {
+    return deny(
+      `Edge TWAP neto insuficiente (${netEdgeCents.toFixed(2)}¢ <= +${minEdge.toFixed(1)}¢ tras fee ${feeInfo.roundedFeeCentsPerCt.toFixed(2)}¢/ct).`,
+      feeInfo.roundedFeeCentsPerCt,
+      netEdgeCents
+    );
+  }
+
+  return {
+    shouldEnter: true,
+    side,
+    orderType: "ioc_taker",
+    slipCents: 0,
+    askCents: ask,
+    pLock,
+    feeCentsPerCt: feeInfo.roundedFeeCentsPerCt,
+    netEdgeCents,
+    maxExposurePct: capPct,
+    bounds,
+    reasonEs: `FASE D TWAP-60s LOCK [${bounds.elapsedSec}/60s] -> ${side.toUpperCase()} @ ${ask}¢ (0¢ slip) | P_lock ${(pLock * 100).toFixed(1)}% | Edge neto +${netEdgeCents.toFixed(2)}¢ | Cap ${capPct}%`,
+  };
+}
+
+// ============================================================================
+// 3. MICROSTRUCTURE MARKOUT (+5s / +30s / +60s) & REAL FEE TRACKER
+// ============================================================================
+
+export interface MarkoutRecord {
+  orderId: string;
+  ticker: string;
+  side: "yes" | "no";
+  phase: Sprint2RoundPhase | "unknown";
+  isMaker: boolean;
+  entryCents: number;
+  contracts: number;
+  filledAtMs: number;
+  expectedFeeUsd: number;
+  actualFeeUsd: number;
+  feeRoundingDragCentsPerCt: number;
+  markout5sCents: number | null;
+  markout30sCents: number | null;
+  markout60sCents: number | null;
+}
+
+export interface MarkoutSummary {
+  totalFills: number;
+  makerFills: number;
+  takerFills: number;
+  avgMarkout5sCents: number | null;
+  avgMarkout30sCents: number | null;
+  avgMarkout60sCents: number | null;
+  toxicFillRatePct5s: number | null; // % of fills with markout5s < -2c
+  avgFeeRoundingDragCentsPerCt: number | null;
+  recent: MarkoutRecord[];
+}
+
+export class MicrostructureMarkoutTracker {
+  private readonly records: MarkoutRecord[] = [];
+  private readonly maxRecords: number;
+
+  constructor(maxRecords = 400) {
+    this.maxRecords = Math.max(50, maxRecords);
+  }
+
+  recordFill(params: {
+    orderId: string;
+    ticker: string;
+    side: "yes" | "no";
+    phase?: Sprint2RoundPhase | "unknown";
+    isMaker: boolean;
+    entryCents: number;
+    contracts: number;
+    actualFeeUsd?: number | null;
+    filledAtMs?: number;
+  }): MarkoutRecord {
+    const filledAtMs = params.filledAtMs ?? Date.now();
+    const feeInfo = kalshiRoundedFeeCentsPerContract(params.entryCents, params.contracts, params.isMaker);
+    const expectedFeeUsd = Number(((feeInfo.rawFeeCentsPerCt * params.contracts) / 100).toFixed(4));
+    const actualFeeUsd =
+      params.actualFeeUsd != null && Number.isFinite(params.actualFeeUsd)
+        ? Number(params.actualFeeUsd.toFixed(4))
+        : feeInfo.totalRoundedFeeUsd;
+    const dragCentsPerCt = Number(
+      Math.max(0, ((actualFeeUsd - expectedFeeUsd) * 100) / Math.max(1, params.contracts)).toFixed(4)
+    );
+
+    const rec: MarkoutRecord = {
+      orderId: params.orderId,
+      ticker: params.ticker,
+      side: params.side,
+      phase: params.phase ?? "unknown",
+      isMaker: params.isMaker,
+      entryCents: params.entryCents,
+      contracts: Math.max(1, Math.trunc(params.contracts)),
+      filledAtMs,
+      expectedFeeUsd,
+      actualFeeUsd,
+      feeRoundingDragCentsPerCt: dragCentsPerCt,
+      markout5sCents: null,
+      markout30sCents: null,
+      markout60sCents: null,
+    };
+    this.records.push(rec);
+    while (this.records.length > this.maxRecords) {
+      this.records.shift();
+    }
+    return rec;
+  }
+
+  /** Updates +5s, +30s, +60s signed markouts (cents vs entry price) from live mid/bid quote. */
+  onQuoteTick(ticker: string, side: "yes" | "no", currentPriceCents: number, nowMs = Date.now()): number {
+    if (!Number.isFinite(currentPriceCents) || currentPriceCents <= 0) return 0;
+    let updated = 0;
+    for (const r of this.records) {
+      if (r.ticker !== ticker || r.side !== side) continue;
+      const ageMs = nowMs - r.filledAtMs;
+      if (r.markout5sCents === null && ageMs >= 5_000) {
+        r.markout5sCents = Number((currentPriceCents - r.entryCents).toFixed(2));
+        updated++;
+      }
+      if (r.markout30sCents === null && ageMs >= 30_000) {
+        r.markout30sCents = Number((currentPriceCents - r.entryCents).toFixed(2));
+        updated++;
+      }
+      if (r.markout60sCents === null && ageMs >= 60_000) {
+        r.markout60sCents = Number((currentPriceCents - r.entryCents).toFixed(2));
+        updated++;
+      }
+    }
+    return updated;
+  }
+
+  getSummary(recentLimit = 25): MarkoutSummary {
+    const avgOf = (vals: Array<number | null>): number | null => {
+      const f = vals.filter((v): v is number => v !== null && Number.isFinite(v));
+      if (!f.length) return null;
+      return Number((f.reduce((a, b) => a + b, 0) / f.length).toFixed(2));
+    };
+    const m5Vals = this.records.map((r) => r.markout5sCents).filter((v): v is number => v !== null);
+    const toxic5 = m5Vals.filter((v) => v < -2).length;
+    return {
+      totalFills: this.records.length,
+      makerFills: this.records.filter((r) => r.isMaker).length,
+      takerFills: this.records.filter((r) => !r.isMaker).length,
+      avgMarkout5sCents: avgOf(this.records.map((r) => r.markout5sCents)),
+      avgMarkout30sCents: avgOf(this.records.map((r) => r.markout30sCents)),
+      avgMarkout60sCents: avgOf(this.records.map((r) => r.markout60sCents)),
+      toxicFillRatePct5s: m5Vals.length ? Number(((toxic5 / m5Vals.length) * 100).toFixed(1)) : null,
+      avgFeeRoundingDragCentsPerCt: avgOf(this.records.map((r) => r.feeRoundingDragCentsPerCt)),
+      recent: this.records.slice(-Math.max(1, recentLimit)).reverse(),
+    };
+  }
+}

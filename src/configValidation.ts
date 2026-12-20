@@ -629,6 +629,11 @@ export function sanitizeCustomPresetSettings(
   merged.parity_arb_max_combined_cents = Math.trunc(clamp(num("parity_arb_max_combined_cents", currentCfg.parity_arb_max_combined_cents ?? 96), 85, 98));
   merged.parity_arb_allocation_pct = roundCleanFloat(clamp(num("parity_arb_allocation_pct", currentCfg.parity_arb_allocation_pct ?? 20), 5, 40), 1);
   merged.overnight_guard_enabled = flag("overnight_guard_enabled", currentCfg.overnight_guard_enabled ?? 1);
+  merged.sprint2_calibrator_enabled = flag("sprint2_calibrator_enabled", currentCfg.sprint2_calibrator_enabled ?? 0);
+  merged.sprint2_phase_a_maker_enabled = flag("sprint2_phase_a_maker_enabled", currentCfg.sprint2_phase_a_maker_enabled ?? 0);
+  merged.sprint2_phase_d_twap_enabled = flag("sprint2_phase_d_twap_enabled", currentCfg.sprint2_phase_d_twap_enabled ?? 0);
+  merged.sprint2_markout_logging_enabled = flag("sprint2_markout_logging_enabled", currentCfg.sprint2_markout_logging_enabled ?? 1);
+  merged.sprint2_silence_demo_503_in_live = flag("sprint2_silence_demo_503_in_live", currentCfg.sprint2_silence_demo_503_in_live ?? 1);
 
   if (rawSettings.manual_pos_sl_mode && VALID_MANUAL_POS_SL_MODES.has(String(rawSettings.manual_pos_sl_mode))) {
     merged.manual_pos_sl_mode = String(rawSettings.manual_pos_sl_mode) as BotConfig["manual_pos_sl_mode"];
