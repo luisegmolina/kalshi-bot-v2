@@ -275,9 +275,9 @@ test("Layer 4: Meta-Labeling boosts A+ US Peak setups, cuts C_REDUCE, rejects to
   assert.equal(endgameBypass.sizeMultiplier, 1.0);
 });
 
-test("Layer 5: EV-Optimal Mid-Round Profit Harvest locks +29c winner when Exit EV >= Hold EV or Vol spikes", () => {
-  // Case 1: Entry 60c, now Bid 89c (+29c) with 6.5m left, fair prob 88.5% -> Exit EV (88.3c) >= Hold EV - 1c (87.5c)
-  const lockEv = evaluateEvOptimalProfitHarvest({
+test("Layer 5: EV-Optimal Mid-Round Profit Harvest holds 89-91c winners to $1.00 and locks >=95c or severe >=93c/1.75x vol spikes", () => {
+  // Case 0: Calm 89c (+29c) winner should HOLD to $1.00 settlement ($0 exit fee) instead of premature IOC taker exit
+  const holdMid = evaluateEvOptimalProfitHarvest({
     tpCents: 0,
     minutesLeft: 6.5,
     entryCents: 60,
@@ -285,18 +285,30 @@ test("Layer 5: EV-Optimal Mid-Round Profit Harvest locks +29c winner when Exit E
     fairSideProb: 0.885,
     volBurstRatio: 1.0,
   });
+  assert.equal(holdMid.shouldHarvest, false);
+  assert.equal(holdMid.triggerType, "hold");
+
+  // Case 1: Entry 60c, now Bid 95c (+35c) with 6.5m left, fair prob 94.5% -> Exit EV (94.67c) >= Hold EV - 0.5c (94.0c)
+  const lockEv = evaluateEvOptimalProfitHarvest({
+    tpCents: 0,
+    minutesLeft: 6.5,
+    entryCents: 60,
+    currentBidCents: 95,
+    fairSideProb: 0.945,
+    volBurstRatio: 1.0,
+  });
   assert.equal(lockEv.shouldHarvest, true);
   assert.equal(lockEv.triggerType, "ev_optimal");
-  assert.ok(lockEv.unrealizedProfitCents === 29);
+  assert.ok(lockEv.unrealizedProfitCents === 35);
 
-  // Case 2: Entry 64c, Bid 91c (+27c), fair prob 94%, BUT EWMA vol burst is 1.60x -> Vol-Burst Profit Lock fires
+  // Case 2: Entry 64c, Bid 93c (+29c), fair prob 96%, BUT severe EWMA vol burst is 1.85x -> Vol-Burst Profit Lock fires
   const lockBurst = evaluateEvOptimalProfitHarvest({
     tpCents: 0,
     minutesLeft: 5.0,
     entryCents: 64,
-    currentBidCents: 91,
-    fairSideProb: 0.94,
-    volBurstRatio: 1.6,
+    currentBidCents: 93,
+    fairSideProb: 0.96,
+    volBurstRatio: 1.85,
   });
   assert.equal(lockBurst.shouldHarvest, true);
   assert.equal(lockBurst.triggerType, "vol_burst_lock");

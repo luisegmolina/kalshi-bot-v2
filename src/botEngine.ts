@@ -1023,6 +1023,60 @@ export function calcFeeAwareBeFloorCents(entryCents: number, entryIsMaker = fals
   return Math.min(99, e + minDelta);
 }
 
+/**
+ * Computes the optimal Shard #0 (FX/Indices/Commodities/Macro) cash target ratio
+ * based strictly on enabled series so idle capital is never stranded on unused shards.
+ * - Crypto-only (e.g. KXBTC15M, KXETH15M): 0.0 (100% Shard #2)
+ * - Non-crypto only: 1.0 (100% Shard #0)
+ * - Mixed: 0.55 (55% Shard #0 / 45% Shard #2)
+ */
+export function computeTargetShard0Ratio(enabledSeries: ReadonlyArray<string>): number {
+  const list = Array.isArray(enabledSeries)
+    ? enabledSeries.map((s) => String(s || "").trim().toUpperCase()).filter(Boolean)
+    : [];
+  if (list.length === 0) return 0.0;
+  let hasShard0 = false;
+  let hasShard2 = false;
+  for (const series of list) {
+    const cat = getKalshi15mSeriesInfo(series).category;
+    if (cat === "crypto") hasShard2 = true;
+    else hasShard0 = true;
+  }
+  if (hasShard2 && !hasShard0) return 0.0;
+  if (hasShard0 && !hasShard2) return 1.0;
+  return 0.55;
+}
+
+/**
+ * Prevents adverse-selection upward chasing when a resting Smart Maker order times out unfilled.
+ * Blocks IOC taker fallback if the live Ask moved above the planned entry Ask OR jumped >1c
+ * above the resting Maker price (eliminates e.g. Maker 68c -> cancel -> IOC Taker 70c + fee).
+ */
+export function shouldAllowPostMakerIocFallback(params: {
+  plannedAsk: number;
+  makerPriceCents: number;
+  liveAsk: number | null;
+  isEndgame: boolean;
+}): { allowed: boolean; reason?: string } {
+  const { plannedAsk, makerPriceCents, liveAsk, isEndgame } = params;
+  if (liveAsk === null || !Number.isFinite(liveAsk) || liveAsk <= 0) {
+    return { allowed: false, reason: "Ask fresco inválido tras expirar Smart Maker." };
+  }
+  if (isEndgame) {
+    if (liveAsk > plannedAsk + 1) {
+      return { allowed: false, reason: `Ask Endgame subió (${liveAsk}¢ > ${plannedAsk + 1}¢) tras Maker-Snipe.` };
+    }
+    return { allowed: true };
+  }
+  if (liveAsk > plannedAsk) {
+    return {
+      allowed: false,
+      reason: `Anti-chase: Ask subió (${liveAsk}¢ > plan ${plannedAsk}¢) tras expirar Smart Maker @ ${makerPriceCents}¢.`,
+    };
+  }
+  return { allowed: true };
+}
+
 export function evaluateStrikeShieldDecision(params: {
   pos: Pick<OpenPosition, "side" | "external" | "is_endgame"> & { entry_cents?: number; sl_cents?: number };
   trigger: "TP" | "TRAIL" | "BE" | "SL" | null;
@@ -1162,22 +1216,32 @@ export function evaluateStrikeShieldDecision(params: {
   }
 
   // 1. Endgame Harvester positions (tp=0, sl=0): hold to 100c unless BOTH losing the 15m round AND down >= SL threshold!
+  //    Pre-Endgame entries (<86c, e.g. #3108 @ 83c -> 18c) get a tighter emergency stop (-0.10x ATR / 14c drop)
+  //    so sudden reversals cannot wipe out 80%+ of trade cost before -0.30x ATR confirms.
   if (pos.is_endgame) {
-    const endgameSlDrop = effSlCents > 0 ? Math.max(15, effSlCents) : 18;
+    const isPreEndgameRisk = hasValidEntry && entryCents < 86;
+    const endgameSlDrop = isPreEndgameRisk
+      ? 14
+      : effSlCents > 0
+      ? Math.max(15, effSlCents)
+      : 18;
+    const endgameAtrBreach = isPreEndgameRisk ? -0.10 : -0.30;
     const endgameSlPriceMet = !hasValidEntry || currentBid <= entryCents - endgameSlDrop;
     if (
       !isWinningTarget &&
       !isWinningPosition &&
       endgameSlPriceMet &&
       hasFreshSpot &&
-      cushionAtr <= -0.30 &&
+      cushionAtr <= endgameAtrBreach &&
       minutesLeft > 0.30 &&
       currentBid >= 15
     ) {
       return {
         overrideTrigger: "SL",
         shielded: false,
-        shieldReason: `Emergencia Endgame: Spot perdió el Target (${cushionAtr.toFixed(2)}x ATR) y cumplió caída SL.`,
+        shieldReason: isPreEndgameRisk
+          ? `Emergencia Pre-Endgame: Spot perdió el Target (${cushionAtr.toFixed(2)}x ATR) y cayó >=${endgameSlDrop}¢.`
+          : `Emergencia Endgame: Spot perdió el Target (${cushionAtr.toFixed(2)}x ATR) y cumplió caída SL.`,
         cushionAtr,
         hasFreshSpot,
       };
@@ -4432,6 +4496,11 @@ export class TradingBot {
       const matchedMaker = matchRecentMakerAttempt(this.recentlyAttemptedMakerEntries, ep.ticker, ep.side, checkNow);
       if (matchedMaker) {
         const adoptedEntry = ep.entry_cents > 0 ? ep.entry_cents : matchedMaker.entry_cents;
+        // Cap SL tightly on high-entry (>=68c) adopted in-flight Maker fills with TP=0 (#3106/#3076 fix)
+        const adoptedSlCents =
+          matchedMaker.tp_cents === 0 && adoptedEntry >= 68 && matchedMaker.sl_cents > 0
+            ? Math.min(matchedMaker.sl_cents, 15)
+            : matchedMaker.sl_cents;
         const adoptedScaleOut = shouldUseScaleOut50({
           enabled: Number(cfg.scale_out_50_enabled ?? 1) !== 0,
           isEndgame: false,
@@ -4445,7 +4514,7 @@ export class TradingBot {
           contracts: ep.contracts,
           opened_at_ms: checkNow,
           tp_cents: matchedMaker.tp_cents,
-          sl_cents: matchedMaker.sl_cents,
+          sl_cents: adoptedSlCents,
           scale_out_50: adoptedScaleOut,
           entry_is_maker: true,
           external: false,
@@ -4455,7 +4524,7 @@ export class TradingBot {
           user_id: this.userId,
           is_external: false,
           tp_cents: matchedMaker.tp_cents,
-          sl_cents: matchedMaker.sl_cents,
+          sl_cents: adoptedSlCents,
           scale_out_50: adoptedScaleOut,
           entry_is_maker: true,
         });
@@ -8941,18 +9010,26 @@ export class TradingBot {
                 execObSummary = postMakerOb;
                 const liveA = decision === "yes" ? postMakerOb.yes_ask : postMakerOb.no_ask;
                 const liveB = decision === "yes" ? postMakerOb.yes_bid : postMakerOb.no_bid;
-                const postGuard = evaluateFreshEntryPrice({
+                const antiChaseGuard = shouldAllowPostMakerIocFallback({
                   plannedAsk: askPrice,
+                  makerPriceCents: smPx,
                   liveAsk: liveA,
-                  liveBid: liveB,
-                  minPriceCents: isEndgameEntry ? endgameMinAskGuard : Number(mktCfg.min_price_cents ?? cfg.min_price_cents),
-                  maxPriceCents: isEndgameEntry ? endgameMaxAskGuard : Number(mktCfg.max_price_cents ?? cfg.max_price_cents),
-                  maxSpreadCents: isEndgameEntry ? 4 : Math.trunc(Number(mktCfg.max_spread_cents ?? cfg.max_spread_cents ?? 6)),
-                  fairSideCents: isEndgameEntry ? 100 : fairSideProb * 100,
-                  minEdgeCents: isEndgameEntry ? endgameMinEdgeGuard : Number(mktCfg.min_edge_cents ?? cfg.min_edge_cents ?? 5),
-                  maxDriftCents: 1,
-                  maxDropCents: isEndgameEntry ? 3 : 5,
+                  isEndgame: isEndgameEntry,
                 });
+                const postGuard = antiChaseGuard.allowed
+                  ? evaluateFreshEntryPrice({
+                      plannedAsk: askPrice,
+                      liveAsk: liveA,
+                      liveBid: liveB,
+                      minPriceCents: isEndgameEntry ? endgameMinAskGuard : Number(mktCfg.min_price_cents ?? cfg.min_price_cents),
+                      maxPriceCents: isEndgameEntry ? endgameMaxAskGuard : Number(mktCfg.max_price_cents ?? cfg.max_price_cents),
+                      maxSpreadCents: isEndgameEntry ? 4 : Math.trunc(Number(mktCfg.max_spread_cents ?? cfg.max_spread_cents ?? 6)),
+                      fairSideCents: isEndgameEntry ? 100 : fairSideProb * 100,
+                      minEdgeCents: isEndgameEntry ? endgameMinEdgeGuard : Number(mktCfg.min_edge_cents ?? cfg.min_edge_cents ?? 5),
+                      maxDriftCents: smartMakerFilledCount === 0 && !isEndgameEntry ? 0 : 1,
+                      maxDropCents: isEndgameEntry ? 3 : 5,
+                    })
+                  : { allowed: false, execAsk: askPrice, reason: antiChaseGuard.reason || "Anti-chase activo." };
                 if (!postGuard.allowed) {
                   if (smartMakerFilledCount > 0) {
                     filled = smartMakerFilledCount;
@@ -9543,12 +9620,24 @@ export class TradingBot {
     if (tot < 25) {
       return { rebalanced: false, transferred_usd: 0 };
     }
+    const enabledSeriesList =
+      Array.isArray(cfg.enabled_series) && cfg.enabled_series.length > 0
+        ? cfg.enabled_series
+        : [String(cfg.series_ticker || "KXBTC15M")];
+    const targetS0Ratio = computeTargetShard0Ratio(enabledSeriesList);
     const s0Ratio = s0 / tot;
-    if (s0Ratio >= 0.35 && s0Ratio <= 0.72) {
+    // Skip only when already close to the enabled-series target (prevents stranding 60.7% in Shard #0 when crypto-only!)
+    if (
+      targetS0Ratio === 0
+        ? s0 < 5
+        : targetS0Ratio === 1
+        ? s2 < 5
+        : s0Ratio >= 0.35 && s0Ratio <= 0.72
+    ) {
       this.lastPreEndgameShardRebalanceQuarter = quarterBucket;
       return { rebalanced: false, transferred_usd: 0 };
     }
-    const targetS0 = Number((tot * 0.55).toFixed(2));
+    const targetS0 = Number((tot * targetS0Ratio).toFixed(2));
     const deltaToS0 = Number((targetS0 - s0).toFixed(2));
     if (Math.abs(deltaToS0) < 5) {
       this.lastPreEndgameShardRebalanceQuarter = quarterBucket;
@@ -9562,7 +9651,7 @@ export class TradingBot {
     if (tx.ok) {
       logEvent(
         "INFO",
-        `⚖️ Pre-Endgame Auto-Rebalanceo (min ${minutesLeft.toFixed(1)}): movidos $${transferAmt.toFixed(2)} USD de Shard #${fromShard} -> Shard #${toShard} (55%/45% listo para cierres 1:30).`,
+        `⚖️ Pre-Endgame Auto-Rebalanceo (min ${minutesLeft.toFixed(1)}): movidos $${transferAmt.toFixed(2)} USD de Shard #${fromShard} -> Shard #${toShard} (objetivo ${(targetS0Ratio * 100).toFixed(0)}%/${((1 - targetS0Ratio) * 100).toFixed(0)}% según series activas).`,
         this.userId
       );
       return { rebalanced: true, transferred_usd: tx.transferred_usd, from_shard: fromShard, to_shard: toShard };
@@ -10435,8 +10524,9 @@ export class TradingBot {
       effSlip = exitSlice.cappedSlip;
     }
     if (trigger === "HARVEST") {
-      // Never allow a late Runner Harvest to sell below 87¢!
-      effSlip = Math.min(effSlip, Math.max(0, currentBid - 87));
+      // Non-Runner mid-round harvest at >=90c uses 0c slip (avoid paying extra slip + taker fee vs $1.00 $0-fee settlement)
+      // Late Runner Harvest retains >=87c floor.
+      effSlip = !pos.runner_100c && currentBid >= 90 ? 0 : Math.min(effSlip, Math.max(0, currentBid - 87));
     }
     if (trigger === "BE") {
       // Strictly clamp non-Runner BE IOC limit price to >= beProfitFloorCents so Kalshi can NEVER fill BE in a net loss.

@@ -142,7 +142,7 @@ test("Fase 1 (>9.0m left) entry price cap blocks expensive >72c entries while pr
   assert.equal(PRESETS_CFG.ai_hibrido.strike_shield_enabled, 1, "ai_hibrido strike_shield_enabled should be 1");
   assert.equal(PRESETS_CFG.automata_15m.tp_cents, 0, "automata_15m uses Hold-to-$1.00 Settlement ($0 exit fee)");
   assert.equal(PRESETS_CFG.automata_15m.sl_cents, 18, "automata_15m enforces Hard SL 18c");
-  assert.equal(PRESETS_CFG.automata_15m.max_price_cents, 76);
+  assert.equal(PRESETS_CFG.automata_15m.max_price_cents, 66);
   assert.equal(PRESETS_CFG.automata_15m.strike_shield_enabled, 0, "automata_15m keeps Hard SL -18c inviolable (strike_shield=0)");
   for (const key of ["ai_hibrido", "automata_15m"] as const) {
     const p = PRESETS_CFG[key];

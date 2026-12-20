@@ -270,8 +270,8 @@ test("Execution Opt #4: executeCandidateEntry places TP Maker immediately before
 });
 
 test("Profit Guard #5: Fee-aware Break-Even floor prevents net-negative BE exits (#1632/#1613/#1756), tightens SL cap to SL+4c, and enables calibrated Pre-Endgame 2:30", async () => {
-  // 1) Pre-Endgame convergence harvester is ON by default with strict ATR cushion (2.2x-2.6x)
-  assert.equal(DEFAULT_CONFIG.pre_endgame_discount_enabled, 1);
+  // 1) Pre-Endgame unhedged harvester is OFF by default after live audit (#3108 -$2.69 wipeout)
+  assert.equal(DEFAULT_CONFIG.pre_endgame_discount_enabled, 0);
 
   // 2) Fee-aware Break-Even floor covers round-trip fees + 1c slip buffer (strictly net-positive)
   assert.equal(calcFeeAwareBeFloorCents(42, false), 47, "42c Taker requires +5c (47c) to clear round-trip taker fees + slip");
@@ -348,9 +348,9 @@ test("Auto Admin Winner Config #6: 1-click Auto Admin enforces BTC/ETH-only, 2 m
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.ml_model_enabled, 1);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.tp_cents, 0);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.sl_cents, 18);
-  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.min_edge_cents, 7);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.min_edge_cents, 10);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.min_price_cents, 50);
-  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.max_price_cents, 76);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.max_price_cents, 66);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.max_trades_per_market, 1);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.poll_interval_sec, 0.5);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.maker_timeout_sec, 2.5);
@@ -358,7 +358,9 @@ test("Auto Admin Winner Config #6: 1-click Auto Admin enforces BTC/ETH-only, 2 m
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.order_size_pct, 2.5);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.kelly_fraction, 0.25);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.manual_pos_sl_mode, "target_break");
-  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.pre_endgame_discount_enabled, 1);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.pre_endgame_discount_enabled, 0);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.weekend_auto_schedule, 1);
+  assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.endgame_size_mult, 0.8);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.smart_maker_first_enabled, 1);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.scale_out_50_enabled, 1);
   assert.equal(ADMIN_AUTO_WINNER_CONFIG_PATCH.elastic_tp_enabled, 0);

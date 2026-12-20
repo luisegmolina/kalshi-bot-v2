@@ -278,17 +278,17 @@ test("Quant Pro v3 #4: All winning BTC/ETH configs (automata_15m, ADMIN_AUTO_WIN
     assert.equal(src.cfg.prob_model, "ensemble", `${src.name} prob_model`);
     assert.equal(src.cfg.tp_cents, 0, `${src.name} tp_cents must be 0 (Hold-to-Settlement $0 exit fee)`);
     assert.equal(src.cfg.sl_cents, 18, `${src.name} sl_cents must be 18 (Hard Catastrophe SL)`);
-    assert.equal(src.cfg.min_edge_cents, 7, `${src.name} min_edge_cents`);
+    assert.equal(src.cfg.min_edge_cents, 10, `${src.name} min_edge_cents`);
     assert.equal(src.cfg.min_price_cents, 50, `${src.name} min_price_cents`);
-    assert.equal(src.cfg.max_price_cents, 76, `${src.name} max_price_cents`);
+    assert.equal(src.cfg.max_price_cents, 66, `${src.name} max_price_cents`);
     assert.equal(src.cfg.min_minutes_left, 2.8, `${src.name} min_minutes_left`);
-    assert.equal(src.cfg.max_minutes_left, 13.8, `${src.name} max_minutes_left`);
-    assert.equal(src.cfg.pre_endgame_discount_enabled, 1, `${src.name} pre_endgame_discount_enabled`);
+    assert.equal(src.cfg.max_minutes_left, 11.0, `${src.name} max_minutes_left`);
+    assert.equal(src.cfg.pre_endgame_discount_enabled, 0, `${src.name} pre_endgame_discount_enabled`);
     assert.equal(src.cfg.auto_endgame_harvest, 1, `${src.name} auto_endgame_harvest`);
     assert.equal(src.cfg.elastic_tp_enabled, 0, `${src.name} elastic_tp_enabled`);
     assert.equal(src.cfg.max_trades_per_market, 1, `${src.name} max_trades_per_market`);
     assert.equal(src.cfg.max_atr_pct, 0.65, `${src.name} max_atr_pct must be 0.65`);
-    assert.equal(src.cfg.weekend_auto_schedule, 0, `${src.name} weekend_auto_schedule must be 0`);
+    assert.equal(src.cfg.weekend_auto_schedule, 1, `${src.name} weekend_auto_schedule must be 1`);
 
     const err = validateBotConfigInput({ ...DEFAULT_CONFIG, ...src.cfg } as any);
     assert.equal(err, null, `${src.name} must pass full server validation (got: ${err})`);
@@ -306,6 +306,9 @@ test("Quant Pro v3 #5: Deterministic multi-regime BTC 15m backtest confirms Hold
       strategy_mode: "smart_15m_automaton",
       min_edge_cents: 6,
       min_price_cents: 36,
+      max_price_cents: 76,
+      max_minutes_left: 13.8,
+      pre_endgame_discount_enabled: 1,
       max_trades_per_market: 2,
     },
     10,
@@ -374,8 +377,8 @@ test("Quant Pro v3 #7: Auto-Profile Selector preserves 0.5s poll & selects autom
   const patch = extractAdaptivePresetPatch("automata_15m");
   assert.equal(patch.poll_interval_sec, 0.5, "extractAdaptivePresetPatch must preserve 0.5s poll_interval_sec");
   assert.equal(patch.max_atr_pct, 0.65);
-  assert.equal(patch.weekend_auto_schedule, 0);
-  assert.equal(patch.pre_endgame_discount_enabled, 1);
+  assert.equal(patch.weekend_auto_schedule, 1);
+  assert.equal(patch.pre_endgame_discount_enabled, 0);
   assert.equal(patch.smart_maker_first_enabled, 1);
 
   // Reproduces live screenshot #1: BTC TENDENCIA ALCISTA, Macro60m +100%, ATR 0.606%, Spread 0c, Gemini AI ON

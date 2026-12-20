@@ -128,13 +128,13 @@ export function extractAdaptivePresetPatch(presetKey: string): Partial<BotConfig
     patch.smart_maker_first_enabled = Number(patch.maker_entry || 0) === 1 ? 0 : 1;
   }
   if (patch.pre_endgame_discount_enabled === undefined) {
-    patch.pre_endgame_discount_enabled = isAutomaton ? 1 : 0;
+    patch.pre_endgame_discount_enabled = 0;
   }
   if (patch.elastic_tp_enabled === undefined) {
     patch.elastic_tp_enabled = 0;
   }
   if (patch.weekend_auto_schedule === undefined) {
-    patch.weekend_auto_schedule = isWeekendMode ? 1 : 0;
+    patch.weekend_auto_schedule = isWeekendMode || isAutomaton ? 1 : 0;
   }
   patch.auto_endgame_harvest = 1;
   patch.copilot_endgame_only = patch.strategy_mode === "copilot_endgame" ? 1 : 0;

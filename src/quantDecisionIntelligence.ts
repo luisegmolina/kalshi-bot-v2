@@ -631,7 +631,7 @@ export function evaluateQuantDecisionIntelligence(params: QuantDecisionParams): 
   if (session.session === "us_morning") score += 15;
   else if (session.session === "us_afternoon") score += 5;
   else if (session.session === "evening") score -= 10;
-  else if (session.session === "weekend") score -= 10;
+  else if (session.session === "weekend") score -= 18;
   else if (session.session === "overnight") score -= 14;
 
   if (ivRv.regime === "CALIBRATED_FAVORABLE") score += 14;
@@ -724,7 +724,7 @@ export function evaluateQuantDecisionIntelligence(params: QuantDecisionParams): 
     };
   }
 
-  if (metaQualityScore < 34) {
+  if (metaQualityScore < 34 || (session.session === "weekend" && metaQualityScore < 52)) {
     return {
       applied: true,
       allowed: false,
@@ -826,8 +826,12 @@ export function evaluateEvOptimalProfitHarvest(params: EvProfitHarvestParams): E
     return holdResult;
   }
 
-  // Rule A: Pure EV-Optimal Lock — exiting now (after taker fee) is within 1.0c of or superior to Hold EV
-  if (fairProb !== null && evExitNowCents >= evHoldCents - 1.0) {
+  // Rule A: Pure EV-Optimal Lock — prefer holding mid-round winners to $1.00 ($0 exit fee);
+  // only take IOC taker exit at >=95c (or clear net EV surplus >= +0.5c over hold EV).
+  if (
+    fairProb !== null &&
+    ((bid >= 95 && evExitNowCents >= evHoldCents - 0.5) || evExitNowCents >= evHoldCents + 0.5)
+  ) {
     return {
       shouldHarvest: true,
       triggerType: "ev_optimal",
@@ -839,9 +843,9 @@ export function evaluateEvOptimalProfitHarvest(params: EvProfitHarvestParams): E
     };
   }
 
-  // Rule B: Volatility-Burst Profit Lock — large +22c winner at >=90c while EWMA vol is spiking >=1.45x
+  // Rule B: Severe Volatility-Burst Profit Lock — >=93c (+22c profit) during strong EWMA vol spike >=1.75x
   const volBurst = Number(params.volBurstRatio ?? 1.0);
-  if (bid >= 90 && unrealizedProfitCents >= 22 && Number.isFinite(volBurst) && volBurst >= 1.45) {
+  if (bid >= 93 && unrealizedProfitCents >= 22 && Number.isFinite(volBurst) && volBurst >= 1.75) {
     return {
       shouldHarvest: true,
       triggerType: "vol_burst_lock",

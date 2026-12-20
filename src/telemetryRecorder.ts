@@ -54,7 +54,9 @@ export function sanitizeTelemetryString(val: string, maxLen = 1800): string {
     .replace(JWT_TOKEN_RE, "[REDACTED_JWT]")
     .replace(BEARER_HEADER_RE, "$1 [REDACTED_TOKEN]")
     .replace(TELEGRAM_TOKEN_VALUE_RE, "[REDACTED_TELEGRAM_TOKEN]")
-    .replace(LONG_BASE64_BLOB_RE, "[REDACTED_B64_SECRET]");
+    .replace(LONG_BASE64_BLOB_RE, (match) =>
+      /^\/?(?:trade-api|api)\/v\d+\//i.test(match) ? match : "[REDACTED_B64_SECRET]"
+    );
   if (cleaned.length > maxLen) {
     cleaned = `${cleaned.slice(0, maxLen)}… [truncated ${cleaned.length - maxLen} chars]`;
   }

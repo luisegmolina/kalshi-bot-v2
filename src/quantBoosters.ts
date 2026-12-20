@@ -742,18 +742,18 @@ export function computeEndgameQualityBankrollPct(params: {
   const ask = Math.trunc(params.askCents || 91);
 
   if (cushion >= 3.8 && ask <= 90) {
-    return { orderSizePct: 18, maxCapPct: 18, tier: "a_plus" };
+    return { orderSizePct: 10, maxCapPct: 10, tier: "a_plus" };
   }
   if (cushion >= 3.3 && ask <= 91) {
-    return { orderSizePct: 16, maxCapPct: 18, tier: "a_plus" };
+    return { orderSizePct: 9, maxCapPct: 10, tier: "a_plus" };
   }
   if (cushion >= 3.3 && ask <= 93) {
-    return { orderSizePct: 14.5, maxCapPct: 16, tier: "a_plus" };
+    return { orderSizePct: 8, maxCapPct: 9.5, tier: "a_plus" };
   }
   if (ask >= 94 && cushion < 2.8) {
-    return { orderSizePct: 10, maxCapPct: 12, tier: "conservative" };
+    return { orderSizePct: 6, maxCapPct: 7.5, tier: "conservative" };
   }
-  return { orderSizePct: 12, maxCapPct: 15, tier: "standard" };
+  return { orderSizePct: 7.5, maxCapPct: 9, tier: "standard" };
 }
 
 export interface EndgameScaledSizingPlan extends EndgameQualitySizingPlan {
@@ -762,8 +762,8 @@ export interface EndgameScaledSizingPlan extends EndgameQualitySizingPlan {
 
 /**
  * Applies configured `endgame_size_mult` (0.5x–4.0x) to Endgame quality sizing while keeping
- * strict bankroll ceilings: Pre-Endgame (80–88¢ unhedged) stays capped at <=3%–4% and
- * Endgame 1:30 scales cleanly up to a 25% max single-trade cap.
+ * strict bankroll ceilings: Pre-Endgame (80–88¢ unhedged) stays capped at <=2.0%–2.5% and
+ * Endgame 1:30 is strictly capped at <=10% max single-trade exposure.
  */
 export function applyEndgameSizeMultiplier(
   plan: EndgameQualitySizingPlan,
@@ -781,12 +781,12 @@ export function applyEndgameSizeMultiplier(
   const relScale = mult / 1.5;
 
   if (isPreEndgame) {
-    const baseCap = isBasisProne ? 3 : 4;
-    const baseCfgPct = Number.isFinite(Number(opts?.baseOrderSizePct)) ? Number(opts?.baseOrderSizePct) : 4;
-    const rawPreOrderPct = Math.min(baseCap, Math.max(3, Number((baseCfgPct * 1.25).toFixed(2))));
+    const baseCap = isBasisProne ? 2.0 : 2.5;
+    const baseCfgPct = Number.isFinite(Number(opts?.baseOrderSizePct)) ? Number(opts?.baseOrderSizePct) : 2.5;
+    const rawPreOrderPct = Math.min(baseCap, Math.max(1.5, Number((baseCfgPct * 1.0).toFixed(2))));
     const preScale = Math.min(1.0, relScale);
-    const maxCapPct = Number(Math.max(1.5, Math.min(baseCap, baseCap * preScale)).toFixed(2));
-    const orderSizePct = Number(Math.max(1.5, Math.min(maxCapPct, rawPreOrderPct * preScale)).toFixed(2));
+    const maxCapPct = Number(Math.max(1.0, Math.min(baseCap, baseCap * preScale)).toFixed(2));
+    const orderSizePct = Number(Math.max(1.0, Math.min(maxCapPct, rawPreOrderPct * preScale)).toFixed(2));
     return {
       orderSizePct,
       maxCapPct,
@@ -795,8 +795,8 @@ export function applyEndgameSizeMultiplier(
     };
   }
 
-  const maxCapPct = Number(Math.max(5, Math.min(25, plan.maxCapPct * relScale)).toFixed(2));
-  const orderSizePct = Number(Math.max(4, Math.min(maxCapPct, plan.orderSizePct * relScale)).toFixed(2));
+  const maxCapPct = Number(Math.max(4, Math.min(10, plan.maxCapPct * relScale)).toFixed(2));
+  const orderSizePct = Number(Math.max(3, Math.min(maxCapPct, plan.orderSizePct * relScale)).toFixed(2));
   return {
     orderSizePct,
     maxCapPct,

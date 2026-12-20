@@ -267,12 +267,14 @@ test("Winning BTC/ETH 24/7 preset and standalone JSON file pass full validation"
   assert.equal(merged.ml_model_enabled, 1);
   assert.equal(merged.tp_cents, 0);
   assert.equal(merged.sl_cents, 18);
-  assert.equal(merged.min_edge_cents, 7);
+  assert.equal(merged.min_edge_cents, 10);
   assert.equal(merged.min_price_cents, 50);
-  assert.equal(merged.max_price_cents, 76);
+  assert.equal(merged.max_price_cents, 66);
   assert.equal(merged.poll_interval_sec, 0.5);
   assert.equal(merged.maker_timeout_sec, 2.5);
-  assert.equal(merged.pre_endgame_discount_enabled, 1);
+  assert.equal(merged.pre_endgame_discount_enabled, 0);
+  assert.equal(merged.weekend_auto_schedule, 1);
+  assert.equal(merged.endgame_size_mult, 0.8);
   assert.equal(merged.max_trades_per_market, 1);
   assert.equal(merged.manual_pos_sl_mode, "target_break");
   assert.equal(WINNING_BTC_ETH_CONFIG_SETTINGS.tp_cents, 0);

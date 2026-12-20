@@ -957,31 +957,31 @@ describe("Production Readiness Audit Suite (Phases 1–9)", () => {
     assert.equal(clearedPos?.trail_armed, false);
     assert.equal(clearedPos?.be_armed, true);
 
-    // Phase 8: applyEndgameSizeMultiplier scales Endgame 1:30 around 1.5x baseline across 0.5x..4.0x while keeping Pre-Endgame <= 4%
+    // Phase 8: applyEndgameSizeMultiplier scales Endgame 1:30 around 1.5x baseline while capping Endgame <= 10% and Pre-Endgame <= 2.5%
     const stdPlan = computeEndgameQualityBankrollPct({ cushionAtr: 2.9, askCents: 91 });
-    assert.equal(applyEndgameSizeMultiplier(stdPlan, 1.5).orderSizePct, 12);
-    assert.equal(applyEndgameSizeMultiplier(stdPlan, 1.5).maxCapPct, 15);
-    assert.equal(applyEndgameSizeMultiplier(stdPlan, 0.5).orderSizePct, 4);
-    assert.equal(applyEndgameSizeMultiplier(stdPlan, 1.2).orderSizePct, 9.6);
-    assert.equal(applyEndgameSizeMultiplier(stdPlan, 3.0).orderSizePct, 24);
+    assert.equal(applyEndgameSizeMultiplier(stdPlan, 1.5).orderSizePct, 7.5);
+    assert.equal(applyEndgameSizeMultiplier(stdPlan, 1.5).maxCapPct, 9);
+    assert.equal(applyEndgameSizeMultiplier(stdPlan, 0.5).orderSizePct, 3);
+    assert.equal(applyEndgameSizeMultiplier(stdPlan, 1.2).orderSizePct, 6);
+    assert.equal(applyEndgameSizeMultiplier(stdPlan, 3.0).orderSizePct, 10);
     const maxClamped = applyEndgameSizeMultiplier(stdPlan, 4.0);
-    assert.equal(maxClamped.orderSizePct, 25);
-    assert.equal(maxClamped.maxCapPct, 25);
+    assert.equal(maxClamped.orderSizePct, 10);
+    assert.equal(maxClamped.maxCapPct, 10);
 
     const preCrypto = applyEndgameSizeMultiplier(stdPlan, 3.0, {
       isPreEndgame: true,
       isBasisProne: false,
       baseOrderSizePct: 4,
     });
-    assert.equal(preCrypto.orderSizePct, 4);
-    assert.equal(preCrypto.maxCapPct, 4);
+    assert.equal(preCrypto.orderSizePct, 2.5);
+    assert.equal(preCrypto.maxCapPct, 2.5);
 
     const preDownscaled = applyEndgameSizeMultiplier(stdPlan, 0.5, {
       isPreEndgame: true,
       isBasisProne: true,
       baseOrderSizePct: 4,
     });
-    assert.equal(preDownscaled.orderSizePct, 1.5);
-    assert.equal(preDownscaled.maxCapPct, 1.5);
+    assert.equal(preDownscaled.orderSizePct, 1);
+    assert.equal(preDownscaled.maxCapPct, 1);
   });
 });

@@ -2124,13 +2124,13 @@ export async function analyzeMarket(params: {
         (ema5 < ema15 ? 1 : 0) + (price <= vwap ? 1 : 0) + (chg3m <= -openMomMin ? 1 : 0) + (obiNoHit ? 1 : 0);
       const yesMacroOk1 =
         ctx60m.bias === "yes"
-          ? yesConf1 >= 1 && chg3m >= -maxAdverseMom && edgeYes >= minEdge
+          ? yesConf1 >= 2 && chg3m >= -maxAdverseMom && edgeYes >= minEdge
           : ctx60m.bias === "wait"
           ? yesConf1 >= 2 && chg3m >= -maxAdverseMom && edgeYes >= minEdge
           : yesConf1 >= 3 && chg3m >= openMomMin && edgeYes >= minEdge + 1.5;
       const noMacroOk1 =
         ctx60m.bias === "no"
-          ? noConf1 >= 1 && chg3m <= maxAdverseMom && edgeNo >= minEdge
+          ? noConf1 >= 2 && chg3m <= maxAdverseMom && edgeNo >= minEdge
           : ctx60m.bias === "wait"
           ? noConf1 >= 2 && chg3m <= maxAdverseMom && edgeNo >= minEdge
           : noConf1 >= 3 && chg3m <= -openMomMin && edgeNo >= minEdge + 1.5;
