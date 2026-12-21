@@ -33,7 +33,17 @@ import {
 import { evaluateWeekendOverreactionEntry } from "./weekendOverreaction.js";
 import { buildAnalyticsSummary, computeEmpiricalCalibration } from "./analytics.js";
 import { computeWeightedBrtiProxy } from "./brtiStream.js";
-import { DEFAULT_CONFIG, savePersistedGeminiQuotaState } from "./database.js";
+import fs from "node:fs";
+import {
+  DEFAULT_CONFIG,
+  getConfig,
+  getFilteredLogs,
+  getRecentLogs,
+  logEvent,
+  saveConfig,
+  savePersistedGeminiQuotaState,
+  shouldHideDemoLogRowInLive,
+} from "./database.js";
 import { isGeminiMonthlySpendCapExhausted, runGeminiMarketPrediction } from "./aiTrader.js";
 import { shouldSuppressDemo503LogInLive, shouldSuppressDemoLogInLive } from "./botEngine.js";
 import { sanitizeCustomPresetSettings } from "./configValidation.js";
@@ -576,16 +586,16 @@ test("V2.174.0 audit: ETH vs BTC differentiator, fee asymmetry (TP Maker vs BE/S
   assert.equal(isValidAiPredictionForExecution({ ok: true, model: "gemini-2.5-flash", decision: "yes", confidence: 0 }), false);
   assert.equal(isValidAiPredictionForExecution({ ok: true, model: "gemini-2.5-flash", decision: "yes", confidence: 72 }), true);
 
-  // Safe defaults: strict floor & ETH filter remain OFF (0); Gemini exits are isolated/disabled (1) by default in V2.175.0
-  assert.equal(DEFAULT_CONFIG.sprint2_strict_price_floor_enabled, 0);
+  // Safe defaults: strict floor, staged exit & Gemini isolation are ON (1); ETH stricter filter remains OFF (0)
+  assert.equal(DEFAULT_CONFIG.sprint2_strict_price_floor_enabled, 1);
   assert.equal(DEFAULT_CONFIG.sprint2_eth_stricter_filter_enabled, 0);
   assert.equal(DEFAULT_CONFIG.sprint2_isolate_gemini_exits_enabled, 1);
   const sanitized = sanitizeCustomPresetSettings({ user_id: 1, ...DEFAULT_CONFIG }, {
-    sprint2_strict_price_floor_enabled: 1,
+    sprint2_strict_price_floor_enabled: 0,
     sprint2_eth_stricter_filter_enabled: 1,
     sprint2_isolate_gemini_exits_enabled: 0,
   });
-  assert.equal(sanitized.sprint2_strict_price_floor_enabled, 1);
+  assert.equal(sanitized.sprint2_strict_price_floor_enabled, 0);
   assert.equal(sanitized.sprint2_eth_stricter_filter_enabled, 1);
   assert.equal(sanitized.sprint2_isolate_gemini_exits_enabled, 0);
 });
@@ -740,9 +750,9 @@ test("V2.174.0 (15:35 CST): unified price floor blocks weekend_overreaction 26¢
 });
 
 test("V2.174.0 (15:35 CST): planStagedIlliquidExit prevents 7¢->3¢ empty-book sweeps and caps retries", () => {
-  assert.equal(DEFAULT_CONFIG.sprint2_staged_exit_enabled, 0);
-  const sanitized = sanitizeCustomPresetSettings({ user_id: 1, ...DEFAULT_CONFIG }, { sprint2_staged_exit_enabled: 1 });
-  assert.equal(sanitized.sprint2_staged_exit_enabled, 1);
+  assert.equal(DEFAULT_CONFIG.sprint2_staged_exit_enabled, 1);
+  const sanitized = sanitizeCustomPresetSettings({ user_id: 1, ...DEFAULT_CONFIG }, { sprint2_staged_exit_enabled: 0 });
+  assert.equal(sanitized.sprint2_staged_exit_enabled, 0);
 
   // Attempt 0 on thin book starts at 0¢ slip with short backoff
   const attempt0 = planStagedIlliquidExit({
@@ -984,6 +994,79 @@ test("V2.175.0: planStagedIlliquidExit treats empty L2 bid book (0 depth) as ill
   assert.equal(emptyBook.bookIsIlliquid, true);
   assert.equal(emptyBook.action, "hold");
   assert.match(emptyBook.reasonEs, /barrida/i);
+});
+
+test("V2.176.0: exposes all 9 Sprint 2 flags in UI/backup/defaults (5 ON, 4 OFF) and persists toggles cleanly", () => {
+  const expectedDefaults: Record<string, number> = {
+    sprint2_staged_exit_enabled: 1,
+    sprint2_strict_price_floor_enabled: 1,
+    sprint2_isolate_gemini_exits_enabled: 1,
+    sprint2_silence_demo_503_in_live: 1,
+    sprint2_markout_logging_enabled: 1,
+    sprint2_phase_a_maker_enabled: 0,
+    sprint2_phase_d_twap_enabled: 0,
+    sprint2_calibrator_enabled: 0,
+    sprint2_eth_stricter_filter_enabled: 0,
+  };
+
+  for (const [k, v] of Object.entries(expectedDefaults)) {
+    assert.equal((DEFAULT_CONFIG as Record<string, unknown>)[k], v, `DEFAULT_CONFIG.${k} must be ${v}`);
+  }
+
+  const html = fs.readFileSync("templates/index.html", "utf8");
+  const appLive = fs.readFileSync("public/app-live.js", "utf8");
+  const cfgJson = JSON.parse(fs.readFileSync("public/kalshi-config-ganadora-btc-eth-24x7.json", "utf8"));
+  assert.equal(cfgJson.app_version, "2.176.0");
+
+  for (const [k, v] of Object.entries(expectedDefaults)) {
+    assert.ok(html.includes(`id="cfg_${k}"`), `index.html missing cfg_${k}`);
+    assert.ok(appLive.includes(`"${k}"`), `app-live.js syncFormFromConfig missing ${k}`);
+    assert.ok(appLive.includes(`numVal("cfg_${k}")`), `app-live.js collectConfigPayload missing ${k}`);
+    assert.equal(cfgJson.config[k], v, `kalshi-config JSON config.${k} must be ${v}`);
+  }
+
+  // Persistence round-trip via saveConfig/getConfig
+  const uid = 9986;
+  saveConfig({ sprint2_staged_exit_enabled: 0, sprint2_strict_price_floor_enabled: 0, sprint2_phase_a_maker_enabled: 1 }, uid);
+  const loaded = getConfig(uid);
+  assert.equal(loaded.sprint2_staged_exit_enabled, 0);
+  assert.equal(loaded.sprint2_strict_price_floor_enabled, 0);
+  assert.equal(loaded.sprint2_phase_a_maker_enabled, 1);
+});
+
+test("V2.176.0: hides [INFO] [DEMO] 15m diagnostics and worker start logs from LIVE log queries while keeping real ERRORs", () => {
+  const uid = 9987;
+  saveConfig({ mode: "live", sprint2_silence_demo_503_in_live: 1 }, uid);
+
+  logEvent("INFO", "[DEMO] 📊 [DIAGNÓSTICO 15M DEMO · smart_15m_automaton] 0 entradas en 15m", uid);
+  logEvent("INFO", "[DEMO] 🧪 Worker Demo paralelo iniciado: gestiona posiciones Demo.", uid);
+  logEvent("WARN", "[DEMO] Spread demasiado alto en KXETH15M", uid);
+  logEvent("ERROR", "[DEMO] HTTP 503 CloudFront Service Unavailable", uid);
+  logEvent("ERROR", "[DEMO] Fallo real de validación JSON", uid);
+  logEvent("INFO", "📊 [DIAGNÓSTICO 15M LIVE · smart_15m_automaton] 1 entrada en 15m", uid);
+
+  assert.equal(
+    shouldHideDemoLogRowInLive("INFO", "[DEMO] 📊 [DIAGNÓSTICO 15M DEMO · smart_15m_automaton]...", {
+      mode: "live",
+      sprint2_silence_demo_503_in_live: 1,
+    }),
+    true
+  );
+
+  const recentLive = getRecentLogs(150, uid);
+  assert.equal(recentLive.length, 2, `expected only LIVE diagnostic + real DEMO ERROR, got: ${JSON.stringify(recentLive)}`);
+  assert.ok(recentLive.some((r) => r.message.includes("DIAGNÓSTICO 15M LIVE")));
+  assert.ok(recentLive.some((r) => r.level === "ERROR" && r.message.includes("validación JSON")));
+  assert.ok(!recentLive.some((r) => r.message.includes("DIAGNÓSTICO 15M DEMO")));
+  assert.ok(!recentLive.some((r) => r.message.includes("Worker Demo paralelo")));
+  assert.ok(!recentLive.some((r) => r.message.includes("CloudFront")));
+
+  const filteredLive = getFilteredLogs(150, uid, "ALL", "");
+  assert.equal(filteredLive.length, 2);
+
+  // When switch is turned OFF (0), all 6 rows become visible again
+  saveConfig({ mode: "live", sprint2_silence_demo_503_in_live: 0 }, uid);
+  assert.equal(getRecentLogs(150, uid).length, 6);
 });
 
 

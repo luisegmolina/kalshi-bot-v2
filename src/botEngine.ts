@@ -2959,10 +2959,9 @@ export class TradingBot {
     if (persist) {
       saveConfig({ auto_running: 1, stopped_by_user: 0 }, this.userId);
     }
-    logEvent(
+    this.logBotEvent(
       "INFO",
-      startLogMsg || `Bot INICIADO. Posiciones recuperadas: ${Object.keys(this.openPositions).length}.`,
-      this.userId
+      startLogMsg || `Bot INICIADO. Posiciones recuperadas: ${Object.keys(this.openPositions).length}.`
     );
     const token = ++this.runToken;
     this.runLoop(token).catch((error: unknown) => {
@@ -2998,7 +2997,7 @@ export class TradingBot {
     this.schedulePaused = false;
     this.lastAnalysis = null;
     this.lastAnalysisUpdatedAtMs = 0;
-    logEvent("WARN", reason, this.userId);
+    this.logBotEvent("WARN", reason);
     if (!this.isAdminDemoShadow) this.lifecycleCallback?.();
   }
 
@@ -3010,10 +3009,9 @@ export class TradingBot {
         resumed.push(series);
         if (logResumes) {
           const sInfo = getKalshi15mSeriesInfo(series);
-          logEvent(
+          this.logBotEvent(
             "INFO",
-            `▶️ Pausa SL (15m) finalizada en ${series} (${sInfo.shortLabel}): reanudando entradas automáticamente.`,
-            this.userId
+            `▶️ Pausa SL (15m) finalizada en ${series} (${sInfo.shortLabel}): reanudando entradas automáticamente.`
           );
         }
       }
@@ -5710,18 +5708,18 @@ export class TradingBot {
           );
         errors++;
         const mainCfgForSilence = getConfig(this.userId);
-        const suppressDemo503 = shouldSuppressDemo503LogInLive({
+        const suppressDemoLog = shouldSuppressDemoLogInLive({
           isAdminDemoShadow: this.isAdminDemoShadow,
           mainBotMode: mainCfgForSilence.mode,
           silenceEnabled: Number(mainCfgForSilence.sprint2_silence_demo_503_in_live ?? 1) !== 0,
-          level: errors <= 2 ? "INFO" : "ERROR",
+          level: isTransientNet && errors <= 2 ? "INFO" : "ERROR",
           msg: errStr,
         });
-        if (!suppressDemo503) {
+        if (!suppressDemoLog) {
           if (isTransientNet && errors <= 2) {
-            logEvent("INFO", `⚠️ Micro-corte temporal de red (${errors}): ${errStr.slice(0, 140)} · reintentando automáticamente...`, this.userId);
+            this.logBotEvent("INFO", `⚠️ Micro-corte temporal de red (${errors}): ${errStr.slice(0, 140)} · reintentando automáticamente...`);
           } else if (errors <= 5 || errors % 5 === 0) {
-            logEvent("ERROR", `Error temporal en ciclo (${errors}): ${errStr}`, this.userId);
+            this.logBotEvent("ERROR", `Error temporal en ciclo (${errors}): ${errStr}`);
           }
         }
         if (errors >= 5) {
@@ -6194,7 +6192,7 @@ export class TradingBot {
 
           const exitTag = exitDec.action === "exit_sl_ioc" ? "SL" : "TIME_STOP";
           const rawLimitCents = exitDec.limitPriceCents ?? Math.max(1, Math.round(currentBid) - 2);
-          const stagedExitEnabled = Number(cfg.sprint2_staged_exit_enabled ?? 0) === 1;
+          const stagedExitEnabled = Number(cfg.sprint2_staged_exit_enabled ?? 1) === 1;
           const prevRetries = Math.max(0, Math.trunc(pos._exit_retries ?? 0));
           if (!pos._exit_target_bid_cents) {
             pos._exit_target_bid_cents = Math.max(1, Math.round(currentBid));
@@ -8789,7 +8787,7 @@ export class TradingBot {
           chosen.minutesLeft > 11.0 &&
           chosen.minutesLeft <= 14.2));
     const strictFloorCheck = evaluateUnifiedOrderPriceFloor({
-      enabled: Number(cfg.sprint2_strict_price_floor_enabled ?? 0) === 1,
+      enabled: Number(cfg.sprint2_strict_price_floor_enabled ?? 1) === 1,
       source: isEndgameEntry
         ? "endgame"
         : Number(cfg.sprint2_phase_a_maker_enabled ?? 0) === 1 &&
@@ -9445,7 +9443,7 @@ export class TradingBot {
                     })
                   : { allowed: false, execAsk: askPrice, reason: antiChaseGuard.reason || "Anti-chase activo." };
                 const takerFallbackFloor = evaluateUnifiedOrderPriceFloor({
-                  enabled: Number(cfg.sprint2_strict_price_floor_enabled ?? 0) === 1,
+                  enabled: Number(cfg.sprint2_strict_price_floor_enabled ?? 1) === 1,
                   source: isEndgameEntry ? "endgame" : "taker_fallback",
                   isMakerPostOnly: false,
                   priceCents: liveA ?? askPrice,
@@ -10945,7 +10943,7 @@ export class TradingBot {
     let effSlip = slipSchedule[Math.min(slRetries, slipSchedule.length - 1)];
     let orderContracts = contracts;
 
-    const stagedExitEnabled = Number(cfg.sprint2_staged_exit_enabled ?? 0) === 1;
+    const stagedExitEnabled = Number(cfg.sprint2_staged_exit_enabled ?? 1) === 1;
     if (!pos._exit_target_bid_cents) {
       pos._exit_target_bid_cents = Math.max(1, Math.round(currentBid));
     }

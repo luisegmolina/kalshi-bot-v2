@@ -280,7 +280,7 @@ test("runWeekendOverreactionCycle reads nested orderbook summary, places postOnl
 
   assert.equal(managed.has(ticker), true);
   assert.deepEqual(cancelledOrderIds, ["WKND-TP-1"]);
-  assert.equal(soldLimit, 37, "TIME_STOP limit should be best_bid - 2c");
+  assert.equal(soldLimit, 39, "TIME_STOP attempt 0 with sprint2_staged_exit_enabled=1 starts at 0c slip (best_bid)");
   assert.equal(bot.openPositions[ticker], undefined, "position must be closed and removed");
   assert.equal(bot.getKnownTpOrder("WKND-TP-1"), undefined, "knownTpOrders must be cleared by order_id");
 

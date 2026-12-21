@@ -653,6 +653,10 @@ window.__stratLabel = window.__stratLabel || function (m) {
         "auto_scale_daily_locks", "pre_endgame_discount_enabled", "winner_endgame_addons_enabled",
         "elastic_tp_enabled", "endgame_maker_snipe_enabled",
         "parity_arb_enabled", "parity_arb_max_combined_cents", "parity_arb_allocation_pct", "overnight_guard_enabled",
+        "sprint2_staged_exit_enabled", "sprint2_strict_price_floor_enabled", "sprint2_isolate_gemini_exits_enabled",
+        "sprint2_silence_demo_503_in_live", "sprint2_markout_logging_enabled",
+        "sprint2_phase_a_maker_enabled", "sprint2_phase_d_twap_enabled",
+        "sprint2_calibrator_enabled", "sprint2_eth_stricter_filter_enabled",
       ];
       for (const f of fields) {
         const el = document.getElementById("cfg_" + f);
@@ -853,6 +857,15 @@ window.__stratLabel = window.__stratLabel || function (m) {
         parity_arb_max_combined_cents: numVal("cfg_parity_arb_max_combined_cents"),
         parity_arb_allocation_pct: numVal("cfg_parity_arb_allocation_pct"),
         overnight_guard_enabled: numVal("cfg_overnight_guard_enabled"),
+        sprint2_staged_exit_enabled: numVal("cfg_sprint2_staged_exit_enabled"),
+        sprint2_strict_price_floor_enabled: numVal("cfg_sprint2_strict_price_floor_enabled"),
+        sprint2_isolate_gemini_exits_enabled: numVal("cfg_sprint2_isolate_gemini_exits_enabled"),
+        sprint2_silence_demo_503_in_live: numVal("cfg_sprint2_silence_demo_503_in_live"),
+        sprint2_markout_logging_enabled: numVal("cfg_sprint2_markout_logging_enabled"),
+        sprint2_phase_a_maker_enabled: numVal("cfg_sprint2_phase_a_maker_enabled"),
+        sprint2_phase_d_twap_enabled: numVal("cfg_sprint2_phase_d_twap_enabled"),
+        sprint2_calibrator_enabled: numVal("cfg_sprint2_calibrator_enabled"),
+        sprint2_eth_stricter_filter_enabled: numVal("cfg_sprint2_eth_stricter_filter_enabled"),
       };
     }
 

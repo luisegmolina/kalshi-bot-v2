@@ -2536,6 +2536,86 @@
               <input type="hidden" name="rsi_oversold" value="{{ cfg.rsi_oversold or 28 }}" />
             </div>
 
+            <details id="cfgSprint2Drawer" open class="panel overflow-hidden group">
+              <summary class="px-5 py-3.5 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02]">
+                <div class="flex items-center gap-2">
+                  <h2 class="text-sm font-bold text-white">3B. Sprint 2 · Protecciones &amp; Flags Persistentes (BD)</h2>
+                  <span class="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-mono text-[10px] font-bold">5 ON · 4 OFF</span>
+                </div>
+                <span class="font-mono text-[10px] text-slate-400 group-open:text-sky-300">Expandir / Contraer</span>
+              </summary>
+              <div class="p-5 pt-4 border-t border-white/[0.07] space-y-4">
+                <p class="text-[11px] text-slate-400 leading-relaxed">
+                  Los 5 controles de protección e higiene vienen <strong class="text-emerald-300">activos (= 1)</strong> por defecto; los 4 motores experimentales se mantienen <strong class="text-amber-300">en OFF (= 0)</strong> hasta validar KPI OOS (|ΔEV| &lt; 2.0¢ y permutación significativa). Pulsa <strong class="text-white">Guardar Configuración</strong> para persistir cambios en la BD.
+                </p>
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <div title="Valida profundidad Bid L2, acota slippage máximo vs precio objetivo, aplica backoff (900/1500/2500/3500 ms) y tope de reintentos para evitar barridas en libros vacíos (ej. ETH 7¢→3¢).">
+                    <label class="block text-[11px] text-emerald-300 font-semibold mb-1">S1. Salida escalonada L2 (SL/TRAIL)</label>
+                    <select name="sprint2_staged_exit_enabled" id="cfg_sprint2_staged_exit_enabled" class="field">
+                      <option value="1" {% if cfg.sprint2_staged_exit_enabled != 0 %}selected{% endif %}>Activo (1 · Recomendado)</option>
+                      <option value="0" {% if cfg.sprint2_staged_exit_enabled == 0 %}selected{% endif %}>Desactivado (0)</option>
+                    </select>
+                  </div>
+                  <div title="Aplica el piso de precio unificado en Mid-Round, Fase A, weekend_overreaction y fallback Taker: ≥42¢ solo Maker post_only y ≥50¢ Taker (core 42–66¢ Maker / 50–66¢ Taker).">
+                    <label class="block text-[11px] text-emerald-300 font-semibold mb-1">S2. Piso estricto 42¢ Maker / 50¢ Taker</label>
+                    <select name="sprint2_strict_price_floor_enabled" id="cfg_sprint2_strict_price_floor_enabled" class="field">
+                      <option value="1" {% if cfg.sprint2_strict_price_floor_enabled != 0 %}selected{% endif %}>Activo (1 · Recomendado)</option>
+                      <option value="0" {% if cfg.sprint2_strict_price_floor_enabled == 0 %}selected{% endif %}>Desactivado (0)</option>
+                    </select>
+                  </div>
+                  <div title="Aísla y desactiva las salidas guiadas por Gemini AI (histórico -$4.83) mientras no exista predicción válida ni cuota activa.">
+                    <label class="block text-[11px] text-emerald-300 font-semibold mb-1">S3. Aislar salidas Gemini AI</label>
+                    <select name="sprint2_isolate_gemini_exits_enabled" id="cfg_sprint2_isolate_gemini_exits_enabled" class="field">
+                      <option value="1" {% if cfg.sprint2_isolate_gemini_exits_enabled != 0 %}selected{% endif %}>Activo (1 · Recomendado)</option>
+                      <option value="0" {% if cfg.sprint2_isolate_gemini_exits_enabled == 0 %}selected{% endif %}>Desactivado (0)</option>
+                    </select>
+                  </div>
+                  <div title="Oculta logs INFO/WARN de [DEMO] (incluyendo diagnósticos 15m DEMO y arranque de worker) y errores 503 de sombra cuando el modo principal es LIVE. Mantiene visibles errores ERROR reales.">
+                    <label class="block text-[11px] text-emerald-300 font-semibold mb-1">S4. Silenciar logs [DEMO] en LIVE</label>
+                    <select name="sprint2_silence_demo_503_in_live" id="cfg_sprint2_silence_demo_503_in_live" class="field">
+                      <option value="1" {% if cfg.sprint2_silence_demo_503_in_live != 0 %}selected{% endif %}>Activo (1 · Recomendado)</option>
+                      <option value="0" {% if cfg.sprint2_silence_demo_503_in_live == 0 %}selected{% endif %}>Desactivado (0)</option>
+                    </select>
+                  </div>
+                  <div title="Registra markout post-fill a +5s/+30s/+60s, tasa de flujo tóxico y drag real de redondeo de comisiones Kalshi.">
+                    <label class="block text-[11px] text-emerald-300 font-semibold mb-1">S5. Telemetría Markout post-fill</label>
+                    <select name="sprint2_markout_logging_enabled" id="cfg_sprint2_markout_logging_enabled" class="field">
+                      <option value="1" {% if cfg.sprint2_markout_logging_enabled != 0 %}selected{% endif %}>Activo (1 · Recomendado)</option>
+                      <option value="0" {% if cfg.sprint2_markout_logging_enabled == 0 %}selected{% endif %}>Desactivado (0)</option>
+                    </select>
+                  </div>
+                  <div title="Experimental (OFF por defecto): Fase A (14.2m→11.0m) Maker post_only puro con 0 chase, confluencia ≥2/4 o spread ≥2¢ y escudo anti-flujo tóxico (>0.03% en <1s).">
+                    <label class="block text-[11px] text-amber-300 font-semibold mb-1">S6. Fase A Maker-Only (14.2→11.0m)</label>
+                    <select name="sprint2_phase_a_maker_enabled" id="cfg_sprint2_phase_a_maker_enabled" class="field">
+                      <option value="0" {% if cfg.sprint2_phase_a_maker_enabled != 1 %}selected{% endif %}>Desactivado (0 · Experimental)</option>
+                      <option value="1" {% if cfg.sprint2_phase_a_maker_enabled == 1 %}selected{% endif %}>Activo (1)</option>
+                    </select>
+                  </div>
+                  <div title="Experimental (OFF por defecto): Fase D (01:00→00:00) TWAP-60s determinista (empate ≥ favorece YES, proxy 3 exchanges) con Taker 0¢ slip si ventaja neta > +2.5¢.">
+                    <label class="block text-[11px] text-amber-300 font-semibold mb-1">S7. Fase D TWAP-60s (01:00→00:00)</label>
+                    <select name="sprint2_phase_d_twap_enabled" id="cfg_sprint2_phase_d_twap_enabled" class="field">
+                      <option value="0" {% if cfg.sprint2_phase_d_twap_enabled != 1 %}selected{% endif %}>Desactivado (0 · Experimental)</option>
+                      <option value="1" {% if cfg.sprint2_phase_d_twap_enabled == 1 %}selected{% endif %}>Activo (1)</option>
+                    </select>
+                  </div>
+                  <div title="Experimental (OFF por defecto): Aplica el calibrador isotónico/Platt out-of-sample a las probabilidades de entrada (mantener OFF hasta |ΔEV| < 2.0¢).">
+                    <label class="block text-[11px] text-amber-300 font-semibold mb-1">S8. Calibrador probabilístico OOS</label>
+                    <select name="sprint2_calibrator_enabled" id="cfg_sprint2_calibrator_enabled" class="field">
+                      <option value="0" {% if cfg.sprint2_calibrator_enabled != 1 %}selected{% endif %}>Desactivado (0 · Shadow)</option>
+                      <option value="1" {% if cfg.sprint2_calibrator_enabled == 1 %}selected{% endif %}>Activo (1)</option>
+                    </select>
+                  </div>
+                  <div title="Experimental (OFF por defecto): Exige +2.0¢ de edge extra y spread máximo 3¢ exclusivamente en KXETH15M.">
+                    <label class="block text-[11px] text-amber-300 font-semibold mb-1">S9. Filtro estricto KXETH15M (+2¢)</label>
+                    <select name="sprint2_eth_stricter_filter_enabled" id="cfg_sprint2_eth_stricter_filter_enabled" class="field">
+                      <option value="0" {% if cfg.sprint2_eth_stricter_filter_enabled != 1 %}selected{% endif %}>Desactivado (0 · Base)</option>
+                      <option value="1" {% if cfg.sprint2_eth_stricter_filter_enabled == 1 %}selected{% endif %}>Activo (1)</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </details>
+
             <details id="cfgAlertsDrawer" class="panel overflow-hidden group">
               <summary class="px-5 py-3.5 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02]">
                 <div class="flex items-center gap-2">

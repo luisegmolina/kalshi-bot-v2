@@ -634,10 +634,10 @@ export function sanitizeCustomPresetSettings(
   merged.sprint2_phase_d_twap_enabled = flag("sprint2_phase_d_twap_enabled", currentCfg.sprint2_phase_d_twap_enabled ?? 0);
   merged.sprint2_markout_logging_enabled = flag("sprint2_markout_logging_enabled", currentCfg.sprint2_markout_logging_enabled ?? 1);
   merged.sprint2_silence_demo_503_in_live = flag("sprint2_silence_demo_503_in_live", currentCfg.sprint2_silence_demo_503_in_live ?? 1);
-  merged.sprint2_strict_price_floor_enabled = flag("sprint2_strict_price_floor_enabled", currentCfg.sprint2_strict_price_floor_enabled ?? 0);
+  merged.sprint2_strict_price_floor_enabled = flag("sprint2_strict_price_floor_enabled", currentCfg.sprint2_strict_price_floor_enabled ?? 1);
   merged.sprint2_eth_stricter_filter_enabled = flag("sprint2_eth_stricter_filter_enabled", currentCfg.sprint2_eth_stricter_filter_enabled ?? 0);
-  merged.sprint2_isolate_gemini_exits_enabled = flag("sprint2_isolate_gemini_exits_enabled", currentCfg.sprint2_isolate_gemini_exits_enabled ?? 0);
-  merged.sprint2_staged_exit_enabled = flag("sprint2_staged_exit_enabled", currentCfg.sprint2_staged_exit_enabled ?? 0);
+  merged.sprint2_isolate_gemini_exits_enabled = flag("sprint2_isolate_gemini_exits_enabled", currentCfg.sprint2_isolate_gemini_exits_enabled ?? 1);
+  merged.sprint2_staged_exit_enabled = flag("sprint2_staged_exit_enabled", currentCfg.sprint2_staged_exit_enabled ?? 1);
 
   if (rawSettings.manual_pos_sl_mode && VALID_MANUAL_POS_SL_MODES.has(String(rawSettings.manual_pos_sl_mode))) {
     merged.manual_pos_sl_mode = String(rawSettings.manual_pos_sl_mode) as BotConfig["manual_pos_sl_mode"];

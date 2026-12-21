@@ -447,10 +447,10 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   sprint2_phase_d_twap_enabled: 0,
   sprint2_markout_logging_enabled: 1,
   sprint2_silence_demo_503_in_live: 1,
-  sprint2_strict_price_floor_enabled: 0,
+  sprint2_strict_price_floor_enabled: 1,
   sprint2_eth_stricter_filter_enabled: 0,
   sprint2_isolate_gemini_exits_enabled: 1,
-  sprint2_staged_exit_enabled: 0,
+  sprint2_staged_exit_enabled: 1,
   blocked_hours_by_series: {},
   telegram_bot_token: "",
   telegram_chat_id: "",
@@ -471,6 +471,7 @@ const mlDatasetList: MlDatasetRecord[] = [];
 const mlInvalidPriceErrorLoggedByHour = new Set<string>();
 let globalMlModel: LocalMlModelArtifact | null = null;
 let globalMlModelDisabledByAdmin = false;
+let sprint2ProtectionV2176Migrated = false;
 let geminiQuotaState: GeminiQuotaPersistentState = { ...DEFAULT_GEMINI_QUOTA_STATE };
 
 // Atomic file-backed persistence (skipped automatically during unit tests)
@@ -846,6 +847,7 @@ function buildDbSnapshotJson(): string {
     telemetryEvents: telemetryList.slice(-MAX_TELEMETRY_EVENTS),
     globalMlModel,
     globalMlModelDisabledByAdmin,
+    sprint2ProtectionV2176Migrated,
     geminiQuotaState,
     botRiskStates: Array.from(botRiskStatesMap.entries()),
     revokedSessions: Array.from(revokedSessionsMap.entries()),
@@ -1369,6 +1371,28 @@ function applyParsedSnapshot(snap: any): void {
     for (const c of snap.configs) {
       if (c && Number.isFinite(Number(c.user_id))) configsMap.set(Number(c.user_id), c);
     }
+  }
+  sprint2ProtectionV2176Migrated = Boolean(snap.sprint2ProtectionV2176Migrated);
+  if (!sprint2ProtectionV2176Migrated) {
+    let migratedAny = false;
+    for (const [uid, c] of configsMap.entries()) {
+      configsMap.set(uid, {
+        ...c,
+        sprint2_staged_exit_enabled: 1,
+        sprint2_strict_price_floor_enabled: 1,
+        sprint2_isolate_gemini_exits_enabled: 1,
+        sprint2_silence_demo_503_in_live: 1,
+        sprint2_markout_logging_enabled: 1,
+        sprint2_phase_a_maker_enabled: Number(c.sprint2_phase_a_maker_enabled ?? 0) === 1 ? 1 : 0,
+        sprint2_phase_d_twap_enabled: Number(c.sprint2_phase_d_twap_enabled ?? 0) === 1 ? 1 : 0,
+        sprint2_calibrator_enabled: Number(c.sprint2_calibrator_enabled ?? 0) === 1 ? 1 : 0,
+        sprint2_eth_stricter_filter_enabled: Number(c.sprint2_eth_stricter_filter_enabled ?? 0) === 1 ? 1 : 0,
+      });
+      migratedAny = true;
+    }
+    hydratedConfigCache.clear();
+    sprint2ProtectionV2176Migrated = true;
+    if (migratedAny) schedulePersistSlow();
   }
   if (Array.isArray(snap.trades)) {
     tradesList.length = 0;
@@ -2950,25 +2974,47 @@ export function getRecentTrades(limit = 25, userId = 1, mode?: string): TradeRec
   return filtered.slice(0, Math.max(1, limit));
 }
 
+export function isDemoShadowLogMessage(message: string): boolean {
+  const m = String(message || "");
+  return /\[DEMO\]|DIAGNÓSTICO 15M DEMO|Worker Demo paralelo/i.test(m);
+}
+
+export function shouldHideDemoLogRowInLive(
+  level: string,
+  message: string,
+  cfg?: Pick<BotConfig, "mode" | "sprint2_silence_demo_503_in_live"> | null
+): boolean {
+  if (!cfg) return false;
+  if (String(cfg.mode || "").toLowerCase() !== "live") return false;
+  if (Number(cfg.sprint2_silence_demo_503_in_live ?? 1) === 0) return false;
+  if (!isDemoShadowLogMessage(message)) return false;
+  if (/\b503\b|cloudfront|service unavailable/i.test(String(message || ""))) return true;
+  return String(level || "").toUpperCase() !== "ERROR";
+}
+
 export function getRecentLogs(limit = 40, userId = 1): LogRecord[] {
   const uid = Number(userId);
+  const mainCfg = configsMap.get(uid) || null;
   const out: LogRecord[] = [];
   for (let i = logsList.length - 1; i >= 0 && out.length < limit; i--) {
-    if (logsList[i].user_id === uid) {
-      out.push({ ...logsList[i] });
-    }
+    const item = logsList[i];
+    if (item.user_id !== uid) continue;
+    if (shouldHideDemoLogRowInLive(item.level, item.message, mainCfg)) continue;
+    out.push({ ...item });
   }
   return out;
 }
 
 export function getFilteredLogs(limit = 300, userId = 1, level = "", query = ""): LogRecord[] {
   const uid = Number(userId);
+  const mainCfg = configsMap.get(uid) || null;
   const lvl = String(level || "").trim().toUpperCase();
   const q = String(query || "").trim().toLowerCase();
   const out: LogRecord[] = [];
   for (let i = logsList.length - 1; i >= 0 && out.length < limit; i--) {
     const item = logsList[i];
     if (item.user_id !== uid) continue;
+    if (shouldHideDemoLogRowInLive(item.level, item.message, mainCfg)) continue;
     if (lvl && lvl !== "ALL" && item.level.toUpperCase() !== lvl) continue;
     if (q && !item.message.toLowerCase().includes(q) && !item.level.toLowerCase().includes(q)) continue;
     out.push({ ...item });
