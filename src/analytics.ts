@@ -1,5 +1,6 @@
 import type { TradeRecord } from "./database.js";
 import { kalshiMakerFeeCents, kalshiTakerFeeCents } from "./marketAnalyzer.js";
+import { runEdgePermutationTest } from "./probabilityCalibrator.js";
 
 export interface DailyPnlPoint {
   date: string;
@@ -33,6 +34,13 @@ export interface EmpiricalCalibrationSummary {
   total_samples: number;
   best_model: string | null;
   best_label: string | null;
+  ev_promised_avg_cents: number | null;
+  ev_realized_avg_cents: number | null;
+  ev_gap_abs_cents: number | null;
+  ev_kpi_passed: boolean;
+  permutation_p_value: number | null;
+  permutation_edge_verified: boolean;
+  lot_size_alert_es: string;
   models: ModelCalibrationRow[];
   buckets: CalibrationBucketRow[];
 }
@@ -501,6 +509,7 @@ export function computeEmpiricalCalibration(
 
   let totalSamples = 0;
   const seenTickers = new Set<string>();
+  const evPairs: Array<{ promisedCents: number; realizedCents: number; modelProbYes: number; bookProbYes: number; outcomeYes: 0 | 1 }> = [];
   const sortedEntries = [...entryRows].sort((a, b) => {
     const aTime = Date.parse(a.created_at);
     const bTime = Date.parse(b.created_at);
@@ -563,6 +572,27 @@ export function computeEmpiricalCalibration(
       if (predDir === outcomeYes) st.correct++;
       st.confSum += Math.max(p, 1 - p) * 100;
     }
+
+    const entryPx = Number(er.price_cents || 0);
+    if (primaryP !== null && Number.isFinite(primaryP) && Number.isFinite(entryPx) && entryPx >= 1 && entryPx <= 99) {
+      const clampedYes = Math.max(0.01, Math.min(0.99, primaryP));
+      const sideStr = String(er.side || "").toLowerCase();
+      const isNoSide = sideStr === "no" || sideStr.startsWith("no ");
+      const isMakerEntry = String(er.reason || "").toUpperCase().includes("MAKER");
+      const feeCents = isMakerEntry ? kalshiMakerFeeCents(entryPx) : kalshiTakerFeeCents(entryPx);
+      const pSide = isNoSide ? 1 - clampedYes : clampedYes;
+      const sideWon = isNoSide ? outcomeYes === 0 : outcomeYes === 1;
+      const promisedCents = pSide * 100 - entryPx - feeCents;
+      const realizedCents = (sideWon ? 100 - entryPx : -entryPx) - feeCents;
+      const bookProbYes = isNoSide ? Math.max(0.01, Math.min(0.99, 1 - entryPx / 100)) : Math.max(0.01, Math.min(0.99, entryPx / 100));
+      evPairs.push({
+        promisedCents,
+        realizedCents,
+        modelProbYes: clampedYes,
+        bookProbYes,
+        outcomeYes: outcomeYes === 1 ? 1 : 0,
+      });
+    }
   }
 
   const modelRows: ModelCalibrationRow[] = CALIB_MODEL_DEFS.map((m) => {
@@ -599,12 +629,53 @@ export function computeEmpiricalCalibration(
     return a.brier_score - b.brier_score || (b.accuracy_pct || 0) - (a.accuracy_pct || 0);
   });
 
+  // Out-of-sample (last 30% chronological slice when n >= 20) |EV promised - EV real| & permutation test
+  const oosSlice = evPairs.length >= 20 ? evPairs.slice(Math.floor(evPairs.length * 0.7)) : evPairs;
+  const evPromisedAvg =
+    oosSlice.length > 0
+      ? Number((oosSlice.reduce((a, x) => a + x.promisedCents, 0) / oosSlice.length).toFixed(2))
+      : null;
+  const evRealizedAvg =
+    oosSlice.length > 0
+      ? Number((oosSlice.reduce((a, x) => a + x.realizedCents, 0) / oosSlice.length).toFixed(2))
+      : null;
+  const evGapAbs =
+    evPromisedAvg !== null && evRealizedAvg !== null
+      ? Number(Math.abs(evPromisedAvg - evRealizedAvg).toFixed(2))
+      : null;
+  const evKpiPassed = evGapAbs !== null && oosSlice.length >= 20 && evGapAbs < 2.0;
+
+  const permRes = runEdgePermutationTest(
+    evPairs.map((x) => ({
+      modelProbYes: x.modelProbYes,
+      bookProbYes: x.bookProbYes,
+      outcomeYes: x.outcomeYes,
+    })),
+    { iterations: 200, seed: 42 }
+  );
+  const permVerified = permRes.iterations > 0 && permRes.significant;
+  const lotSizeAlertEs =
+    evKpiPassed && permVerified
+      ? `✅ Calibrador validado OOS: |EV prom − real| ${evGapAbs!.toFixed(2)}¢ (< 2.0¢) y permutación p=${permRes.pValue.toFixed(3)}.`
+      : evPairs.length < 20
+      ? `⚠️ Muestra OOS insuficiente (${evPairs.length}/20 mín.) — mantén lote base antes de subir contratos.`
+      : !evKpiPassed
+      ? `⚠️ |EV prom − real| = ${evGapAbs != null ? `${evGapAbs.toFixed(2)}¢` : "--"} (meta < 2.0¢) — NO subir tamaño de lote hasta calibrar.`
+      : `⚠️ Test de permutación sin significancia (p=${permRes.pValue.toFixed(3)}) — mantén lote base antes de escalar.`;
+
   return {
     total_samples: totalSamples,
     // Keep the legacy fields null: selecting a winner on the same outcomes used
     // for comparison would overstate what this descriptive history establishes.
     best_model: null,
     best_label: null,
+    ev_promised_avg_cents: evPromisedAvg,
+    ev_realized_avg_cents: evRealizedAvg,
+    ev_gap_abs_cents: evGapAbs,
+    ev_kpi_passed: evKpiPassed,
+    permutation_p_value: permRes.iterations > 0 ? Number(permRes.pValue.toFixed(4)) : null,
+    permutation_edge_verified: permVerified,
+    lot_size_alert_es: lotSizeAlertEs,
     models: sortedModels,
     buckets: bucketDefs.map((b) => ({
       bucket: b.label,

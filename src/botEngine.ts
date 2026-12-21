@@ -223,6 +223,24 @@ export function shouldSuppressDemo503LogInLive(params: {
   return /\b503\b|cloudfront|service unavailable/i.test(String(params.msg || ""));
 }
 
+/**
+ * Silences routine [DEMO] shadow-worker INFO/WARN logs while the primary bot runs in LIVE mode
+ * so the 150 main operational logs stay clean (real ERROR alerts remain visible).
+ */
+export function shouldSuppressDemoLogInLive(params: {
+  isAdminDemoShadow: boolean;
+  mainBotMode: string;
+  silenceEnabled: boolean;
+  level: string;
+  msg: string;
+}): boolean {
+  if (shouldSuppressDemo503LogInLive(params)) return true;
+  if (!params.isAdminDemoShadow) return false;
+  if (!params.silenceEnabled) return false;
+  if (String(params.mainBotMode || "").toLowerCase() !== "live") return false;
+  return String(params.level || "").toUpperCase() !== "ERROR";
+}
+
 export function calcNetClosePnlUsd(
   entryCents: number,
   execCents: number,
@@ -2243,7 +2261,7 @@ export class TradingBot {
   private logBotEvent(level: "INFO" | "WARN" | "ERROR", msg: string): void {
     const mainCfg = getConfig(this.userId);
     if (
-      shouldSuppressDemo503LogInLive({
+      shouldSuppressDemoLogInLive({
         isAdminDemoShadow: this.isAdminDemoShadow,
         mainBotMode: mainCfg.mode,
         silenceEnabled: Number(mainCfg.sprint2_silence_demo_503_in_live ?? 1) !== 0,
@@ -6374,7 +6392,7 @@ export class TradingBot {
         accountBalanceUsd: accountBalance,
         riskPctOfBalance: Number(cfg.order_size_pct || 2),
         maxOrderUsd: Number(cfg.max_order_usd || 15),
-        strictPriceFloorEnabled: Number(cfg.sprint2_strict_price_floor_enabled ?? 0) === 1,
+        strictPriceFloorEnabled: true,
       });
 
       this.lastMarketInfo = `[Rev. Finde ${s}] ${entryDec.reason}`;
@@ -6393,9 +6411,9 @@ export class TradingBot {
         continue;
       }
 
-      // Unified global pre-order price-floor guard (blocks weekend_overreaction 26¢–30¢ leaks when flag is ON)
+      // Unified global pre-order price-floor guard (always active on weekend_overreaction: rejects 30¢/36¢)
       const weekendFloorCheck = evaluateUnifiedOrderPriceFloor({
-        enabled: Number(cfg.sprint2_strict_price_floor_enabled ?? 0) === 1,
+        enabled: true,
         source: "weekend_overreaction",
         isMakerPostOnly: true,
         priceCents: entryDec.entryPriceCents,
@@ -10937,7 +10955,7 @@ export class TradingBot {
       try {
         const fastOb = await client.getLiveOrderbookSummaryFast(ticker, 3, { forExecution: true });
         const lvls = side === "yes" ? fastOb?.summary?.yes_levels : fastOb?.summary?.no_levels;
-        if (Array.isArray(lvls) && lvls.length > 0) {
+        if (Array.isArray(lvls)) {
           l2BidDepthForExit = lvls.reduce((acc, row) => acc + Math.max(0, Math.trunc(Number(row?.[1] ?? 0))), 0);
         }
       } catch {}

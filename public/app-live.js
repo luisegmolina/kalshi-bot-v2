@@ -3777,6 +3777,35 @@ window.__stratLabel = window.__stratLabel || function (m) {
           : `${n} ${tr("rondas únicas", "unique rounds")} · ${n < 30 ? tr("muestra exploratoria, sin ganador", "exploratory sample, no winner") : tr("comparación descriptiva, sin ganador", "descriptive comparison, no winner")}`;
       }
 
+      const fmtC = (v) => (v == null || !Number.isFinite(Number(v)) ? "--" : `${Number(v) >= 0 ? "+" : ""}${Number(v).toFixed(2)}¢`);
+      const evPromEl = document.getElementById("calEvPromised");
+      const evRealEl = document.getElementById("calEvRealized");
+      const evGapEl = document.getElementById("calEvGap");
+      const permEl = document.getElementById("calPermPval");
+      const alertEl = document.getElementById("calLotSizeAlert");
+      if (evPromEl) evPromEl.textContent = fmtC(cal.ev_promised_avg_cents);
+      if (evRealEl) {
+        evRealEl.textContent = fmtC(cal.ev_realized_avg_cents);
+        evRealEl.className = Number(cal.ev_realized_avg_cents ?? 0) >= 0 ? "text-emerald-300" : "text-rose-300";
+      }
+      if (evGapEl) {
+        evGapEl.textContent = cal.ev_gap_abs_cents != null ? `${Number(cal.ev_gap_abs_cents).toFixed(2)}¢` : "--";
+        evGapEl.className = cal.ev_kpi_passed ? "text-emerald-300" : "text-amber-300";
+      }
+      if (permEl) {
+        permEl.textContent = cal.permutation_p_value != null ? `p=${Number(cal.permutation_p_value).toFixed(3)}` : "--";
+        permEl.className = cal.permutation_edge_verified ? "text-emerald-300" : "text-amber-300";
+      }
+      if (alertEl && cal.lot_size_alert_es) {
+        alertEl.textContent = cal.lot_size_alert_es;
+        const okAll = Boolean(cal.ev_kpi_passed && cal.permutation_edge_verified);
+        alertEl.className =
+          "px-2 py-0.5 rounded border text-[10.5px] " +
+          (okAll
+            ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
+            : "border-amber-400/35 bg-amber-500/10 text-amber-200");
+      }
+
       modelsBox.innerHTML = (cal.models || []).map((m) => {
         const isBest = cal.best_model && m.model === cal.best_model;
         const brierTxt = m.brier_score != null ? Number(m.brier_score).toFixed(4) : "--";

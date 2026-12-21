@@ -449,7 +449,7 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   sprint2_silence_demo_503_in_live: 1,
   sprint2_strict_price_floor_enabled: 0,
   sprint2_eth_stricter_filter_enabled: 0,
-  sprint2_isolate_gemini_exits_enabled: 0,
+  sprint2_isolate_gemini_exits_enabled: 1,
   sprint2_staged_exit_enabled: 0,
   blocked_hours_by_series: {},
   telegram_bot_token: "",

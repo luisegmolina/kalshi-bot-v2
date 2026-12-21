@@ -379,14 +379,15 @@ export function evaluateWeekendOverreactionEntry(input: WeekendEntryInput): Week
   }
 
   const entryPriceCents = computeSmartMakerEntryPrice(bestBid, bestAsk);
-  const minEntryFloor = input.strictPriceFloorEnabled ? 42 : WEEKEND_MIN_ENTRY_PRICE_CENTS;
+  const enforceUnifiedFloor = input.strictPriceFloorEnabled !== false;
+  const minEntryFloor = enforceUnifiedFloor ? 42 : WEEKEND_MIN_ENTRY_PRICE_CENTS;
   if (entryPriceCents < minEntryFloor) {
     return {
       ok: false,
       reason: `Precio Maker ${entryPriceCents}¢ demasiado bajo (< ${minEntryFloor}¢): evitando contrato desplomado.`,
     };
   }
-  if (input.strictPriceFloorEnabled && entryPriceCents > 66) {
+  if (enforceUnifiedFloor && entryPriceCents > 66) {
     return {
       ok: false,
       reason: `Precio Maker ${entryPriceCents}¢ fuera de rango core (42¢–66¢).`,

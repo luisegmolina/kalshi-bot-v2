@@ -31,11 +31,11 @@ import {
   shouldCancelPhaseAMakerToxicFlow,
 } from "./sprint2Engines.js";
 import { evaluateWeekendOverreactionEntry } from "./weekendOverreaction.js";
-import { buildAnalyticsSummary } from "./analytics.js";
+import { buildAnalyticsSummary, computeEmpiricalCalibration } from "./analytics.js";
 import { computeWeightedBrtiProxy } from "./brtiStream.js";
 import { DEFAULT_CONFIG, savePersistedGeminiQuotaState } from "./database.js";
 import { isGeminiMonthlySpendCapExhausted, runGeminiMarketPrediction } from "./aiTrader.js";
-import { shouldSuppressDemo503LogInLive } from "./botEngine.js";
+import { shouldSuppressDemo503LogInLive, shouldSuppressDemoLogInLive } from "./botEngine.js";
 import { sanitizeCustomPresetSettings } from "./configValidation.js";
 
 function mulberry32(seed: number): () => number {
@@ -576,18 +576,18 @@ test("V2.174.0 audit: ETH vs BTC differentiator, fee asymmetry (TP Maker vs BE/S
   assert.equal(isValidAiPredictionForExecution({ ok: true, model: "gemini-2.5-flash", decision: "yes", confidence: 0 }), false);
   assert.equal(isValidAiPredictionForExecution({ ok: true, model: "gemini-2.5-flash", decision: "yes", confidence: 72 }), true);
 
-  // New flags default strictly OFF (0) and validate safely
+  // Safe defaults: strict floor & ETH filter remain OFF (0); Gemini exits are isolated/disabled (1) by default in V2.175.0
   assert.equal(DEFAULT_CONFIG.sprint2_strict_price_floor_enabled, 0);
   assert.equal(DEFAULT_CONFIG.sprint2_eth_stricter_filter_enabled, 0);
-  assert.equal(DEFAULT_CONFIG.sprint2_isolate_gemini_exits_enabled, 0);
+  assert.equal(DEFAULT_CONFIG.sprint2_isolate_gemini_exits_enabled, 1);
   const sanitized = sanitizeCustomPresetSettings({ user_id: 1, ...DEFAULT_CONFIG }, {
     sprint2_strict_price_floor_enabled: 1,
     sprint2_eth_stricter_filter_enabled: 1,
-    sprint2_isolate_gemini_exits_enabled: 1,
+    sprint2_isolate_gemini_exits_enabled: 0,
   });
   assert.equal(sanitized.sprint2_strict_price_floor_enabled, 1);
   assert.equal(sanitized.sprint2_eth_stricter_filter_enabled, 1);
-  assert.equal(sanitized.sprint2_isolate_gemini_exits_enabled, 1);
+  assert.equal(sanitized.sprint2_isolate_gemini_exits_enabled, 0);
 });
 
 test("V2.174.0 audit: dampenOverconfidentParametricProb resolves 99.0% parametric vs 51.2% ML Local divergence outside final 2m", () => {
@@ -858,5 +858,133 @@ test("V2.174.0 (15:35 CST): buildAnalyticsSummary reports daily fees (USD & % of
   assert.ok(summary.execution_quality.fees_today_taker_usd > summary.execution_quality.fees_today_maker_usd);
   assert.ok(summary.execution_quality.fees_today_pct_of_pnl > 0);
 });
+
+test("V2.175.0: shouldSuppressDemoLogInLive silences DEMO INFO/WARN logs during LIVE while keeping ERRORs visible", () => {
+  assert.equal(
+    shouldSuppressDemoLogInLive({
+      isAdminDemoShadow: true,
+      mainBotMode: "live",
+      silenceEnabled: true,
+      level: "INFO",
+      msg: "[DEMO] Evaluando mercado KXBTC15M...",
+    }),
+    true
+  );
+  assert.equal(
+    shouldSuppressDemoLogInLive({
+      isAdminDemoShadow: true,
+      mainBotMode: "live",
+      silenceEnabled: true,
+      level: "WARN",
+      msg: "[DEMO] Spread demasiado alto",
+    }),
+    true
+  );
+  // Real non-503 ERROR in DEMO remains visible
+  assert.equal(
+    shouldSuppressDemoLogInLive({
+      isAdminDemoShadow: true,
+      mainBotMode: "live",
+      silenceEnabled: true,
+      level: "ERROR",
+      msg: "[DEMO] Excepción inesperada en parseo JSON",
+    }),
+    false
+  );
+  // Shadow 503 ERROR is still suppressed
+  assert.equal(
+    shouldSuppressDemoLogInLive({
+      isAdminDemoShadow: true,
+      mainBotMode: "live",
+      silenceEnabled: true,
+      level: "ERROR",
+      msg: "[DEMO] HTTP 503 CloudFront Service Unavailable",
+    }),
+    true
+  );
+  // Primary LIVE bot logs are never suppressed
+  assert.equal(
+    shouldSuppressDemoLogInLive({
+      isAdminDemoShadow: false,
+      mainBotMode: "live",
+      silenceEnabled: true,
+      level: "INFO",
+      msg: "Orden Maker colocada",
+    }),
+    false
+  );
+});
+
+test("V2.175.0: computeEmpiricalCalibration reports OOS |EV prometido - EV real|, permutation p-value, and lot-size alert", () => {
+  // Too few samples -> lot-size alert warns before scaling lot size
+  const fewCal = computeEmpiricalCalibration([], []);
+  assert.equal(fewCal.ev_kpi_passed, false);
+  assert.ok(fewCal.lot_size_alert_es && fewCal.lot_size_alert_es.length > 0);
+
+  // Build 40 resolved LIVE pairs where model consistently overpromises EV (+20c edge vs ~50% actual WR)
+  const entryRows: any[] = [];
+  const closedRows: any[] = [];
+  const baseTs = Date.UTC(2026, 11, 15, 0, 0, 0);
+  for (let i = 0; i < 40; i++) {
+    const ticker = `KXBTC15M-CAL-${i}`;
+    const entryAt = new Date(baseTs + i * 900_000).toISOString();
+    const closeAt = new Date(baseTs + i * 900_000 + 890_000).toISOString();
+    const won = i % 2 === 0; // 50% actual WR at 52c entry => EV_real ~ -2c
+    entryRows.push({
+      id: i * 2 + 1,
+      user_id: 1,
+      created_at: entryAt,
+      mode: "live",
+      ticker,
+      side: "yes",
+      contracts: 2,
+      price_cents: 52,
+      cost_usd: 1.04,
+      pnl_usd: 0,
+      status: "placed",
+      reason: "[Maker] +EV +20.0¢",
+      predicted_prob_yes: 0.72,
+      model_probs: { ensemble: 0.72 },
+    });
+    closedRows.push({
+      id: i * 2 + 2,
+      user_id: 1,
+      created_at: closeAt,
+      mode: "live",
+      ticker,
+      side: won ? "yes (SETTLE WIN)" : "yes (SETTLE LOSS)",
+      contracts: 2,
+      price_cents: won ? 100 : 0,
+      cost_usd: 0,
+      pnl_usd: won ? 0.96 : -1.04,
+      status: "placed",
+      reason: won ? "LIQUIDACIÓN KALSHI (GANADA)" : "LIQUIDACIÓN KALSHI (PERDIDA)",
+    });
+  }
+  const cal = computeEmpiricalCalibration(entryRows, closedRows);
+  assert.ok(cal.ev_promised_avg_cents !== null && cal.ev_realized_avg_cents !== null);
+  assert.ok(cal.ev_gap_abs_cents !== null && cal.ev_gap_abs_cents >= 2.0);
+  assert.equal(cal.ev_kpi_passed, false);
+  assert.ok(cal.permutation_p_value !== null);
+  assert.ok(cal.lot_size_alert_es && /NO subir tamaño de lote/i.test(cal.lot_size_alert_es));
+});
+
+test("V2.175.0: planStagedIlliquidExit treats empty L2 bid book (0 depth) as illiquid", () => {
+  const emptyBook = planStagedIlliquidExit({
+    enabled: true,
+    trigger: "SL",
+    contracts: 5,
+    targetBidCents: 7,
+    currentBidCents: 2, // below hardFloorCents=3 (7 - 4)
+    l2BidDepthContracts: 0,
+    spreadCents: 10,
+    retryAttempt: 1,
+    minutesLeft: 4.0,
+  });
+  assert.equal(emptyBook.bookIsIlliquid, true);
+  assert.equal(emptyBook.action, "hold");
+  assert.match(emptyBook.reasonEs, /barrida/i);
+});
+
 
 

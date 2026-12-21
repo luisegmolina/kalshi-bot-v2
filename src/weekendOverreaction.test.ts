@@ -118,7 +118,7 @@ describe("Weekend Overreaction Mean-Reversion (Reversión Fin de Semana)", () =>
     assert.equal(thinBookRes.ok, false);
     assert.match(thinBookRes.reason, /Profundidad insuficiente/);
 
-    // 4. Reject dying contracts (< 25c falling knife)
+    // 4. Reject dying contracts / sub-floor prices (< 42¢ unified Maker floor by default)
     const dyingKnifeRes = evaluateWeekendOverreactionEntry({
       seriesTicker: "KXBTC15M",
       ticker: "KXBTC15M-TEST",
@@ -137,9 +137,52 @@ describe("Weekend Overreaction Mean-Reversion (Reversión Fin de Semana)", () =>
       riskPctOfBalance: 2,
     });
     assert.equal(dyingKnifeRes.ok, false);
-    assert.match(dyingKnifeRes.reason, /25¢/);
+    assert.match(dyingKnifeRes.reason, /42¢/);
 
-    // 5. Approve valid BTC overreaction inside 810s..240s window (>=25c floor)
+    // 4b. Default options (strictPriceFloorEnabled omitted) strictly reject 30¢ and 36¢ entries (20/12 16:09 & 16:23 cases)
+    const reject30Res = evaluateWeekendOverreactionEntry({
+      seriesTicker: "KXETH15M",
+      ticker: "KXETH15M-30C",
+      secondsToExpiry: 600,
+      yesBid: 29,
+      yesAsk: 31, // smartMaker = 30¢
+      noBid: 69,
+      noAsk: 71,
+      yesTopDepthUsd: 420,
+      noTopDepthUsd: 500,
+      spotMove2mPct: 0.05,
+      spotMove6mPct: 0.08,
+      blockState: { ticker: "KXETH15M-30C", pOpenYesCents: 52, pOpenRecordedAtSec: 840, entered: false },
+      consecutiveStopLosses: 0,
+      todayNetPnlUsd: 0,
+      accountBalanceUsd: 500,
+      riskPctOfBalance: 2,
+    });
+    assert.equal(reject30Res.ok, false);
+    assert.match(reject30Res.reason, /42¢/);
+
+    const reject36Res = evaluateWeekendOverreactionEntry({
+      seriesTicker: "KXBTC15M",
+      ticker: "KXBTC15M-36C",
+      secondsToExpiry: 600,
+      yesBid: 35,
+      yesAsk: 37, // smartMaker = 36¢
+      noBid: 63,
+      noAsk: 65,
+      yesTopDepthUsd: 420,
+      noTopDepthUsd: 500,
+      spotMove2mPct: 0.05,
+      spotMove6mPct: 0.08,
+      blockState: { ticker: "KXBTC15M-36C", pOpenYesCents: 58, pOpenRecordedAtSec: 840, entered: false },
+      consecutiveStopLosses: 0,
+      todayNetPnlUsd: 0,
+      accountBalanceUsd: 500,
+      riskPctOfBalance: 2,
+    });
+    assert.equal(reject36Res.ok, false);
+    assert.match(reject36Res.reason, /42¢/);
+
+    // 5. Approve valid BTC overreaction inside 810s..240s window (legacy 25¢ floor opt-out for unit coverage)
     const validRes = evaluateWeekendOverreactionEntry({
       seriesTicker: "KXBTC15M",
       ticker: "KXBTC15M-TEST",
@@ -157,6 +200,7 @@ describe("Weekend Overreaction Mean-Reversion (Reversión Fin de Semana)", () =>
       todayNetPnlUsd: 0,
       accountBalanceUsd: 500,
       riskPctOfBalance: 2,
+      strictPriceFloorEnabled: false,
     });
     assert.equal(validRes.ok, true);
     assert.equal(validRes.side, "yes");
@@ -327,6 +371,7 @@ describe("Weekend Overreaction Mean-Reversion (Reversión Fin de Semana)", () =>
       consecutiveStopLosses: 0,
       todayNetPnlUsd: 0,
       accountBalanceUsd: 500,
+      strictPriceFloorEnabled: false,
     });
     assert.equal(driftRes.ok, false);
     assert.match(driftRes.reason, /Tendencia spot real en 6m/);
@@ -351,6 +396,7 @@ describe("Weekend Overreaction Mean-Reversion (Reversión Fin de Semana)", () =>
       consecutiveStopLosses: 0,
       todayNetPnlUsd: 0,
       accountBalanceUsd: 500,
+      strictPriceFloorEnabled: false,
     });
     assert.equal(adverseTargetRes.ok, false);
     assert.match(adverseTargetRes.reason, /en contra del Target/);
@@ -374,6 +420,7 @@ describe("Weekend Overreaction Mean-Reversion (Reversión Fin de Semana)", () =>
       consecutiveStopLosses: 0,
       todayNetPnlUsd: 0,
       accountBalanceUsd: 500,
+      strictPriceFloorEnabled: false,
     });
     assert.equal(highAtrRes.ok, false);
     assert.match(highAtrRes.reason, /Volatilidad ATR 1m demasiado alta/);
@@ -397,6 +444,7 @@ describe("Weekend Overreaction Mean-Reversion (Reversión Fin de Semana)", () =>
       consecutiveStopLosses: 0,
       todayNetPnlUsd: 0,
       accountBalanceUsd: 500,
+      strictPriceFloorEnabled: false,
     });
     assert.equal(strongMacroRes.ok, false);
     assert.match(strongMacroRes.reason, /Tendencia Macro 60m demasiado fuerte/);
@@ -420,6 +468,7 @@ describe("Weekend Overreaction Mean-Reversion (Reversión Fin de Semana)", () =>
       consecutiveStopLosses: 0,
       todayNetPnlUsd: 0,
       accountBalanceUsd: 500,
+      strictPriceFloorEnabled: false,
     });
     assert.equal(calmWeekendOk.ok, true);
 
