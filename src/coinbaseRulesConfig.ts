@@ -75,6 +75,8 @@ export interface CoinbaseS1Rules {
   partialTpTriggerR: number;
   partialTpFraction: number;
   cooldownBarsAfterSl: number;
+  preferMakerPostOnly: boolean;
+  makerTimeoutSec: number;
 }
 
 export interface CoinbaseS2Rules {
@@ -177,6 +179,8 @@ export const DEFAULT_COINBASE_STRATEGY_RULES: CoinbaseStrategyRulesConfig = {
     partialTpTriggerR: DEFAULT_COINBASE_BREAKOUT_CONFIG.partialTpTriggerR,
     partialTpFraction: DEFAULT_COINBASE_BREAKOUT_CONFIG.partialTpFraction,
     cooldownBarsAfterSl: DEFAULT_COINBASE_BREAKOUT_CONFIG.cooldownBarsAfterSl,
+    preferMakerPostOnly: DEFAULT_COINBASE_BREAKOUT_CONFIG.preferMakerPostOnly,
+    makerTimeoutSec: DEFAULT_COINBASE_BREAKOUT_CONFIG.makerTimeoutSec,
   },
   s2: {
     allowShort: DEFAULT_COINBASE_RANGE_MAKER_CONFIG.allowShort,
@@ -248,7 +252,7 @@ export const COINBASE_RULE_PRESETS: ReadonlyArray<CoinbaseRulePresetSummary> = [
       regime: {
         ...DEFAULT_COINBASE_STRATEGY_RULES.regime,
         confirmBars: 1,
-        trendMinAdx1h: 22,
+        trendMinAdx1h: 25,
         trendMin4hSlopePct: 0.08,
       },
       s1: {
@@ -263,9 +267,15 @@ export const COINBASE_RULE_PRESETS: ReadonlyArray<CoinbaseRulePresetSummary> = [
         riskPerTradePct: 0.0125,
         maxRoundingRiskOvershoot: 1.5,
         maxProfitCapR: 2.6,
-        netBreakEvenTriggerR: 1.25,
-        trailActivationR: 1.55,
+        netBreakEvenTriggerR: 1.5,
+        trailActivationR: 1.5,
+        trailAtrMult: 2.0,
+        enablePartialTp: true,
+        partialTpTriggerR: 1.5,
+        partialTpFraction: 0.5,
         cooldownBarsAfterSl: 6,
+        preferMakerPostOnly: true,
+        makerTimeoutSec: 180,
       },
       s2: {
         ...DEFAULT_COINBASE_STRATEGY_RULES.s2,
@@ -554,6 +564,8 @@ export function sanitizeCoinbaseStrategyRules(
       partialTpTriggerR: clampNum(s1.partialTpTriggerR, b.s1.partialTpTriggerR, 0.5, 4.0, 2),
       partialTpFraction: clampNum(s1.partialTpFraction, b.s1.partialTpFraction, 0.1, 0.8, 2),
       cooldownBarsAfterSl: clampInt(s1.cooldownBarsAfterSl, b.s1.cooldownBarsAfterSl, 0, 48),
+      preferMakerPostOnly: clampBool(s1.preferMakerPostOnly, b.s1.preferMakerPostOnly),
+      makerTimeoutSec: clampInt(s1.makerTimeoutSec, b.s1.makerTimeoutSec, 30, 900),
     },
     s2: {
       allowShort: clampBool(s2.allowShort, b.s2.allowShort),
@@ -672,6 +684,9 @@ export interface CoinbaseExportPortfolioAllocation {
 
 export interface CoinbaseExportSystemToggles {
   s1_enabled: boolean;
+  s1_btc_enabled?: boolean;
+  s1_eth_enabled?: boolean;
+  s1_sol_enabled?: boolean;
   s2_enabled: boolean;
   s2_allow_short: boolean;
   spot_post_only_enabled?: boolean;

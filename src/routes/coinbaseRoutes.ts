@@ -46,6 +46,7 @@ import {
 import {
   buildCoinbaseAnalyticsReport,
   buildCoinbaseMarketChartsData,
+  computeS1AssetValidationSemaphores,
   evaluateAssetLiveGates,
   resolveCoinbaseAnalyticsCapitalBase,
 } from "../coinbaseMarketAnalytics.js";
@@ -518,6 +519,7 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
 
     const paperTradesForFeas = getCoinbaseTrades(user.id, "paper", 500);
     const paperNetPnlUsd = paperTradesForFeas.reduce((acc, t) => acc + (Number(t.pnl_usd) || 0), 0);
+    const s1AssetSemaphores = computeS1AssetValidationSemaphores(paperTradesForFeas);
 
     const cfmMarginFeasibility = computeCfmMarginFeasibility({
       availableMarginUsd: feasibilityBaseUsd,
@@ -576,6 +578,7 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
         S1: s1Validation,
         S2: s2Validation,
       },
+      s1_asset_semaphores: s1AssetSemaphores,
       rule_presets: COINBASE_RULE_PRESETS,
       empirical_backtest_summary: empirical,
     });
@@ -661,6 +664,9 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
 
     const cbPatch: Record<string, any> = {};
     if (typeof body.s1_enabled === "boolean") cbPatch.s1_enabled = body.s1_enabled;
+    if (typeof body.s1_btc_enabled === "boolean") cbPatch.s1_btc_enabled = body.s1_btc_enabled;
+    if (typeof body.s1_eth_enabled === "boolean") cbPatch.s1_eth_enabled = body.s1_eth_enabled;
+    if (typeof body.s1_sol_enabled === "boolean") cbPatch.s1_sol_enabled = body.s1_sol_enabled;
     if (typeof body.s2_enabled === "boolean") cbPatch.s2_enabled = body.s2_enabled;
     if (typeof body.s2_allow_short === "boolean") cbPatch.s2_allow_short = body.s2_allow_short;
     if (typeof body.spot_post_only_enabled === "boolean") {
@@ -1425,6 +1431,8 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
       assetFilter,
     });
 
+    const s1AssetSemaphores = computeS1AssetValidationSemaphores(trades);
+
     res.json({
       ok: true,
       active_mode: cfg.mode,
@@ -1432,6 +1440,7 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
       asset_filter: assetFilter,
       counts_by_mode: liveReport.modeCounts,
       capital_base: capitalBase,
+      s1_asset_semaphores: s1AssetSemaphores,
       budget: valBudget,
       live: liveReport,
       empirical_backtest: getEmpiricalSummary(),

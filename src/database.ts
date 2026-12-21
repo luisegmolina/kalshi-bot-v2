@@ -505,6 +505,9 @@ export interface CoinbaseUserConfig {
   cdp_permissions_verified: boolean;
   cdp_can_transfer_blocked: boolean;
   s1_enabled: boolean;
+  s1_btc_enabled: boolean;
+  s1_eth_enabled: boolean;
+  s1_sol_enabled: boolean;
   s2_enabled: boolean;
   s2_allow_short: boolean;
   spot_post_only_enabled: boolean;
@@ -531,6 +534,9 @@ export const DEFAULT_COINBASE_USER_CONFIG: Omit<CoinbaseUserConfig, "user_id"> =
   cdp_permissions_verified: false,
   cdp_can_transfer_blocked: false,
   s1_enabled: true,
+  s1_btc_enabled: true,
+  s1_eth_enabled: true,
+  s1_sol_enabled: true,
   s2_enabled: true,
   s2_allow_short: false,
   spot_post_only_enabled: false,
@@ -596,6 +602,8 @@ export interface CoinbaseTradeRecord {
   funding_usd: number;
   pnl_usd: number;
   realized_r: number;
+  mfe_r?: number;
+  mae_r?: number;
   exit_reason: string;
   client_order_id: string;
 }
@@ -5108,6 +5116,9 @@ export function getCoinbaseConfig(userId: number): CoinbaseUserConfig {
     ...stored,
     user_id: uid,
     strategy_rules: hydratedRules,
+    s1_btc_enabled: stored.s1_btc_enabled !== false,
+    s1_eth_enabled: stored.s1_eth_enabled !== false,
+    s1_sol_enabled: stored.s1_sol_enabled !== false,
     s2_allow_short: hydratedRules.s2.allowShort,
     cdp_key_name: decryptSecret(stored.cdp_key_name || ""),
     cdp_private_key_pem: decryptSecret(stored.cdp_private_key_pem || ""),

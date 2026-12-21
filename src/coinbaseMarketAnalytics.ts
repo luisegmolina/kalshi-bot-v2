@@ -617,6 +617,155 @@ function buildAttributionBucket(
   };
 }
 
+export interface S1AssetValidationSemaphore {
+  asset: CryptoAssetSymbol;
+  tradesCount: number;
+  winsCount: number;
+  lossesCount: number;
+  winRatePct: number;
+  netPnlUsd: number;
+  profitFactor: number;
+  expectancyR: number;
+  avgFeesFundingUsd: number;
+  avgMfeR: number | null;
+  avgMaeR: number | null;
+  minTradesRequired: number;
+  targetTradesMax: number;
+  minProfitFactor: number;
+  minExpectancyR: number;
+  progressPct: number;
+  meetsTradesTarget: boolean;
+  meetsPfTarget: boolean;
+  meetsExpectancyTarget: boolean;
+  status: "READY_FOR_1CT_LIVE" | "VALIDATING_PAPER" | "NEGATIVE_EDGE";
+  labelEs: string;
+  missingCriteriaEs: string[];
+}
+
+export function computeS1AssetValidationSemaphores(
+  trades: ReadonlyArray<CoinbaseTradeRecord>,
+  targets?: {
+    minTradesRequired?: number;
+    targetTradesMax?: number;
+    minProfitFactor?: number;
+    minExpectancyR?: number;
+  }
+): Record<CryptoAssetSymbol, S1AssetValidationSemaphore> {
+  const minTradesRequired = Math.max(5, Math.floor(Number(targets?.minTradesRequired) || 20));
+  const targetTradesMax = Math.max(minTradesRequired, Math.floor(Number(targets?.targetTradesMax) || 30));
+  const minProfitFactor = Number(targets?.minProfitFactor) || 1.3;
+  const minExpectancyR = Number(targets?.minExpectancyR) || 0.15;
+
+  const assets: CryptoAssetSymbol[] = ["BTC", "ETH", "SOL"];
+  const result = {} as Record<CryptoAssetSymbol, S1AssetValidationSemaphore>;
+
+  for (const asset of assets) {
+    const matched = (Array.isArray(trades) ? trades : []).filter(
+      (t) =>
+        String(t.system || "").toUpperCase() === "S1" &&
+        String(t.mode || "paper").trim().toLowerCase() === "paper" &&
+        String(t.asset || "").trim().toUpperCase() === asset
+    );
+
+    let winsCount = 0;
+    let lossesCount = 0;
+    let grossProfit = 0;
+    let grossLossAbs = 0;
+    let netPnlUsd = 0;
+    let totalFriction = 0;
+    let rSum = 0;
+    let mfeSum = 0;
+    let mfeCnt = 0;
+    let maeSum = 0;
+    let maeCnt = 0;
+
+    for (const t of matched) {
+      const pnl = Number(t.pnl_usd) || 0;
+      netPnlUsd += pnl;
+      totalFriction += (Number(t.fee_usd) || 0) + (Number(t.funding_usd) || 0);
+      rSum += Number(t.realized_r) || 0;
+      if (pnl > 0) {
+        winsCount++;
+        grossProfit += pnl;
+      } else if (pnl < 0) {
+        lossesCount++;
+        grossLossAbs += Math.abs(pnl);
+      }
+      if (t.mfe_r !== undefined && Number.isFinite(Number(t.mfe_r))) {
+        mfeSum += Number(t.mfe_r);
+        mfeCnt++;
+      }
+      if (t.mae_r !== undefined && Number.isFinite(Number(t.mae_r))) {
+        maeSum += Number(t.mae_r);
+        maeCnt++;
+      }
+    }
+
+    const tradesCount = matched.length;
+    const winRatePct = tradesCount > 0 ? Number(((winsCount / tradesCount) * 100).toFixed(1)) : 0;
+    const profitFactor =
+      grossLossAbs > 0
+        ? Number(Math.min(99.99, grossProfit / grossLossAbs).toFixed(2))
+        : grossProfit > 0
+          ? 99.99
+          : 0;
+    const expectancyR = tradesCount > 0 ? Number((rSum / tradesCount).toFixed(3)) : 0;
+    const avgFeesFundingUsd = tradesCount > 0 ? Number((totalFriction / tradesCount).toFixed(2)) : 0;
+
+    const meetsTradesTarget = tradesCount >= minTradesRequired;
+    const meetsPfTarget = tradesCount > 0 && profitFactor >= minProfitFactor;
+    const meetsExpectancyTarget = tradesCount > 0 && expectancyR > minExpectancyR;
+
+    const missingCriteriaEs: string[] = [];
+    if (!meetsTradesTarget) {
+      missingCriteriaEs.push(`Faltan ${minTradesRequired - tradesCount} trades (${tradesCount}/${minTradesRequired}–${targetTradesMax})`);
+    }
+    if (!meetsPfTarget) {
+      missingCriteriaEs.push(`PF ${profitFactor.toFixed(2)} < ${minProfitFactor.toFixed(2)}`);
+    }
+    if (!meetsExpectancyTarget) {
+      missingCriteriaEs.push(`Exp ${expectancyR >= 0 ? "+" : ""}${expectancyR.toFixed(2)}R ≤ +${minExpectancyR.toFixed(2)}R`);
+    }
+
+    let status: S1AssetValidationSemaphore["status"] = "VALIDATING_PAPER";
+    let labelEs = "EN VALIDACIÓN PAPER";
+    if (meetsTradesTarget && meetsPfTarget && meetsExpectancyTarget) {
+      status = "READY_FOR_1CT_LIVE";
+      labelEs = "APTO 1 CT LIVE";
+    } else if (tradesCount >= 3 && (netPnlUsd < 0 || profitFactor < 1.0)) {
+      status = "NEGATIVE_EDGE";
+      labelEs = "NO APTO (EDGE NEGATIVO)";
+    }
+
+    result[asset] = {
+      asset,
+      tradesCount,
+      winsCount,
+      lossesCount,
+      winRatePct,
+      netPnlUsd: Number(netPnlUsd.toFixed(2)),
+      profitFactor,
+      expectancyR,
+      avgFeesFundingUsd,
+      avgMfeR: mfeCnt > 0 ? Number((mfeSum / mfeCnt).toFixed(2)) : null,
+      avgMaeR: maeCnt > 0 ? Number((maeSum / maeCnt).toFixed(2)) : null,
+      minTradesRequired,
+      targetTradesMax,
+      minProfitFactor,
+      minExpectancyR,
+      progressPct: Math.min(100, Math.round((tradesCount / minTradesRequired) * 100)),
+      meetsTradesTarget,
+      meetsPfTarget,
+      meetsExpectancyTarget,
+      status,
+      labelEs,
+      missingCriteriaEs,
+    };
+  }
+
+  return result;
+}
+
 export interface CoinbaseAnalyticsCapitalBase {
   mode: "paper" | "live_real";
   label: "Base Paper" | "Base Real Coinbase";

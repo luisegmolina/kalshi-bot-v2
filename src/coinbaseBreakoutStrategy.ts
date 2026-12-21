@@ -272,6 +272,10 @@ export interface CoinbaseBreakoutConfig {
   maxProfitCapR: number;
   /** Anti-whipsaw cooldown bars after a Stop Loss exit on the same symbol (default: 8 bars = 2h). */
   cooldownBarsAfterSl: number;
+  /** Prioritize Maker post_only limit entry in S1 to minimize taker fees (default: true). */
+  preferMakerPostOnly: boolean;
+  /** Cancel resting S1 post_only entry order after N seconds without chasing Market/Taker (default: 180s). */
+  makerTimeoutSec: number;
   /** Operational liquidity session filter configuration (blocks weekends & dead Asian hours). */
   sessionFilter?: Partial<CryptoSessionFilterConfig>;
   /** Signal bar duration in seconds (default: 900 = 15m). */
@@ -302,14 +306,16 @@ export const DEFAULT_COINBASE_BREAKOUT_CONFIG: Readonly<CoinbaseBreakoutConfig> 
   minStructuralStopPct: 0.0045,
   assumedSlippageBps: 3.0,
   beSlippageBufferBps: 8.0,
-  enablePartialTp: false,
+  enablePartialTp: true,
   partialTpTriggerR: 1.5,
-  partialTpFraction: 0.4,
-  netBreakEvenTriggerR: 1.55,
-  trailActivationR: 1.8,
+  partialTpFraction: 0.5,
+  netBreakEvenTriggerR: 1.5,
+  trailActivationR: 1.5,
   trailAtrMult: 2.0,
-  maxProfitCapR: 2.05,
+  maxProfitCapR: 2.6,
   cooldownBarsAfterSl: 8,
+  preferMakerPostOnly: true,
+  makerTimeoutSec: 180,
   barIntervalSec: 900,
 };
 
@@ -851,7 +857,37 @@ export interface S1PositionStepResult {
   exitPrice: number | null;
   /** True only when full exit was an initial/unprotected SL loss that triggers anti-whipsaw cooldown. */
   triggersSlCooldown: boolean;
+  /** Maximum favorable excursion reached so far in initial R units (>= 0). */
+  mfeR: number;
+  /** Maximum adverse excursion reached so far in initial R units (<= 0). */
+  maeR: number;
   updatedPosition: S1OpenPositionState;
+}
+
+/**
+ * Computes Maximum Favorable Excursion (MFE) and Maximum Adverse Excursion (MAE) in R-multiples
+ * from entry price, initial 1R price distance, and observed high/low extremes since entry.
+ */
+export function computeTradeExcursionsR(params: {
+  side: PositionDirection;
+  entryPrice: number;
+  initialRPrice: number;
+  highestSinceEntry: number;
+  lowestSinceEntry: number;
+}): { mfeR: number; maeR: number } {
+  const r = Number(params.initialRPrice);
+  const entry = Number(params.entryPrice);
+  if (!Number.isFinite(r) || r <= 0 || !Number.isFinite(entry)) {
+    return { mfeR: 0, maeR: 0 };
+  }
+  const hi = Number.isFinite(Number(params.highestSinceEntry)) ? Math.max(entry, Number(params.highestSinceEntry)) : entry;
+  const lo = Number.isFinite(Number(params.lowestSinceEntry)) ? Math.min(entry, Number(params.lowestSinceEntry)) : entry;
+  const rawMfe = params.side === "LONG" ? (hi - entry) / r : (entry - lo) / r;
+  const rawMae = params.side === "LONG" ? (lo - entry) / r : (entry - hi) / r;
+  return {
+    mfeR: Number(Math.max(0, rawMfe).toFixed(3)),
+    maeR: Number(Math.min(0, rawMae).toFixed(3)),
+  };
 }
 
 /**
@@ -895,17 +931,27 @@ export function evaluateBreakoutOpenPositionStep(params: {
     const triggersSlCooldown =
       exitReason === "INITIAL_HARD_SL" && !pos.partialTaken;
 
+    const exc = computeTradeExcursionsR({
+      side: pos.side,
+      entryPrice: pos.entryPrice,
+      initialRPrice: pos.initialRPrice,
+      highestSinceEntry: Math.max(pos.highestPriceSinceEntry, bar.high),
+      lowestSinceEntry: Math.min(pos.lowestPriceSinceEntry, bar.low),
+    });
+
     return {
       action: "FULL_EXIT",
       exitReason,
       exitContracts: pos.remainingContracts,
       exitPrice: rawStopFill,
       triggersSlCooldown,
+      mfeR: exc.mfeR,
+      maeR: exc.maeR,
       updatedPosition: { ...pos, remainingContracts: 0 },
     };
   }
 
-  // 2. Primary Maker Limit Take Profit (`maxProfitCapR`, default 2.1R — requires strict price cross after SL check!)
+  // 2. Primary Maker Limit Take Profit (`maxProfitCapR`, default 2.6R — requires strict price cross after SL check!)
   if (cfg.maxProfitCapR > 0) {
     const capPrice =
       pos.side === "LONG"
@@ -913,12 +959,21 @@ export function evaluateBreakoutOpenPositionStep(params: {
         : roundPriceDownToTick(pos.entryPrice - cfg.maxProfitCapR * pos.initialRPrice, tick);
     const capHit = pos.side === "LONG" ? bar.high > capPrice : bar.low < capPrice;
     if (capHit) {
+      const exc = computeTradeExcursionsR({
+        side: pos.side,
+        entryPrice: pos.entryPrice,
+        initialRPrice: pos.initialRPrice,
+        highestSinceEntry: Math.max(pos.highestPriceSinceEntry, bar.high),
+        lowestSinceEntry: Math.min(pos.lowestPriceSinceEntry, bar.low),
+      });
       return {
         action: "FULL_EXIT",
         exitReason: "MAX_R_TARGET",
         exitContracts: pos.remainingContracts,
         exitPrice: capPrice,
         triggersSlCooldown: false,
+        mfeR: exc.mfeR,
+        maeR: exc.maeR,
         updatedPosition: { ...pos, remainingContracts: 0 },
       };
     }
@@ -1018,6 +1073,14 @@ export function evaluateBreakoutOpenPositionStep(params: {
   const stopMoved = Math.abs(nextStop - pos.activeStopPrice) >= tick * 0.5;
   pos.activeStopPrice = nextStop;
 
+  const excNow = computeTradeExcursionsR({
+    side: pos.side,
+    entryPrice: pos.entryPrice,
+    initialRPrice: pos.initialRPrice,
+    highestSinceEntry: pos.highestPriceSinceEntry,
+    lowestSinceEntry: pos.lowestPriceSinceEntry,
+  });
+
   if (partialEmitted) {
     return {
       action: "PARTIAL_EXIT",
@@ -1025,6 +1088,8 @@ export function evaluateBreakoutOpenPositionStep(params: {
       exitContracts: partialContracts,
       exitPrice: partialPrice,
       triggersSlCooldown: false,
+      mfeR: excNow.mfeR,
+      maeR: excNow.maeR,
       updatedPosition: pos,
     };
   }
@@ -1035,6 +1100,8 @@ export function evaluateBreakoutOpenPositionStep(params: {
     exitContracts: 0,
     exitPrice: null,
     triggersSlCooldown: false,
+    mfeR: excNow.mfeR,
+    maeR: excNow.maeR,
     updatedPosition: pos,
   };
 }

@@ -746,9 +746,15 @@
     const mobBox = document.getElementById("cbAnalyticsTradesMobile");
 
     if (trades.length === 0) {
-      if (tbody) tbody.innerHTML = '<tr><td colspan="8" class="py-4 text-center text-slate-400">Sin operaciones cerradas registradas con este filtro.</td></tr>';
+      if (tbody) tbody.innerHTML = '<tr><td colspan="9" class="py-4 text-center text-slate-400">Sin operaciones cerradas registradas con este filtro.</td></tr>';
       if (mobBox) mobBox.innerHTML = '<div class="py-3 text-center text-slate-400">Sin operaciones cerradas registradas con este filtro.</div>';
     } else {
+      const fmtExc = (t) => {
+        const hasMfe = t.mfe_r !== undefined && t.mfe_r !== null && Number.isFinite(Number(t.mfe_r));
+        const hasMae = t.mae_r !== undefined && t.mae_r !== null && Number.isFinite(Number(t.mae_r));
+        if (!hasMfe && !hasMae) return "--";
+        return `${hasMfe ? "+" + Number(t.mfe_r).toFixed(2) + "R" : "--"} / ${hasMae ? Number(t.mae_r).toFixed(2) + "R" : "--"}`;
+      };
       if (tbody) {
         tbody.innerHTML = trades
           .slice(0, 80)
@@ -762,6 +768,7 @@
               <td class="py-2 px-2 ${t.side === "LONG" ? "text-emerald-300" : "text-rose-300"}">${esc(t.side)} (${t.contracts}ct)</td>
               <td class="py-2 px-2 text-right text-slate-300">$${Number(t.entry_price).toFixed(2)} → $${Number(t.exit_price).toFixed(2)}</td>
               <td class="py-2 px-2 text-slate-300">${esc(t.exit_reason)}</td>
+              <td class="py-2 px-2 text-right text-slate-300 whitespace-nowrap">${fmtExc(t)}</td>
               <td class="py-2 px-2 text-right ${cls}">${Number(t.realized_r || 0).toFixed(2)}R</td>
               <td class="py-2 pl-2 text-right font-bold ${cls}">${fmtMoney(pnl, true)}</td>
             </tr>`;
@@ -779,8 +786,8 @@
                 <span class="font-bold text-white">${esc(t.system)} · ${esc(t.asset)} ${esc(t.side)} (${t.contracts}ct)</span>
                 <span class="font-bold ${cls}">${fmtMoney(pnl, true)} (${Number(t.realized_r || 0).toFixed(2)}R)</span>
               </div>
-              <div class="flex items-center justify-between text-[11px] text-slate-400">
-                <span>${esc(t.exit_reason)} · ${esc(String(t.mode || "").toUpperCase())}</span>
+              <div class="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-400">
+                <span>${esc(t.exit_reason)} · MFE/MAE ${fmtExc(t)}</span>
                 <span>$${Number(t.entry_price).toFixed(2)} → $${Number(t.exit_price).toFixed(2)}</span>
               </div>
             </div>`;

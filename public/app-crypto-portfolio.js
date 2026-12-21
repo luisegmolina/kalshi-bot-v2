@@ -348,12 +348,18 @@
 
     const s1List = document.getElementById("cbS1RulesSummaryList");
     if (s1List) {
+      const execTxt = s1.preferMakerPostOnly !== false
+        ? `Maker post_only (timeout ${s1.makerTimeoutSec || 180}s, sin persecución)`
+        : "Market/IOC";
+      const partialTxt = s1.enablePartialTp
+        ? `Parcial ${Math.round((s1.partialTpFraction || 0.5) * 100)}% @ +${s1.partialTpTriggerR || 1.5}R`
+        : "Sin parcial";
       s1List.innerHTML = [
         `<li>• Régimen ADX 1h &gt;= ${rg.trendMinAdx1h} · Pend. 4h &gt;= ${rg.trendMin4hSlopePct}% · Conf. ${rg.confirmBars}v</li>`,
-        `<li>• Donchian ${s1.donchianPeriod} · BB &lt;= P${s1.maxPriorBbWidthPercentile} · ${sessionTxt}</li>`,
-        `<li>• Vol &gt;= ${s1.minRelativeVolume}x · Cuerpo &gt;= ${Math.round(s1.minBodyToRangeRatio * 100)}% · Mecha &lt;= ${Math.round(s1.maxAdverseWickRatio * 100)}%</li>`,
+        `<li>• Donchian ${s1.donchianPeriod} (cierre) · BB &lt;= P${s1.maxPriorBbWidthPercentile} · ${sessionTxt}</li>`,
+        `<li>• Entrada: ${execTxt}</li>`,
         `<li>• Riesgo ${(s1.riskPerTradePct * 100).toFixed(2)}% · Redondeo &lt;= ${s1.maxRoundingRiskOvershoot}x · Lev &lt;= ${s1.maxEffectiveLeverage}x</li>`,
-        `<li>• SL ${s1.initialStopAtrMult}x ATR · TP ${s1.maxProfitCapR > 0 ? s1.maxProfitCapR + "R" : "Trailing"} · BE +${s1.netBreakEvenTriggerR}R · Cooldown ${s1.cooldownBarsAfterSl}v</li>`,
+        `<li>• SL ${s1.initialStopAtrMult}x ATR · ${partialTxt} · BE/Trail ≥ +${s1.trailActivationR}R (${s1.trailAtrMult}x ATR) · TP ${s1.maxProfitCapR > 0 ? s1.maxProfitCapR + "R" : "Trail"}</li>`,
       ].join("");
     }
 
@@ -657,7 +663,7 @@
     }
     const wkEl = document.getElementById("pfWeekKeySub");
     if (wkEl) {
-      wkEl.innerHTML = 'Lunes Chicago: <span class="whitespace-nowrap">' + escHtml(ov.chicagoMondayWeekKey || "--") + "</span>";
+      wkEl.textContent = "Lunes Chicago: " + (ov.chicagoMondayWeekKey || "--");
     }
     setTxt("pfWeeklyLimitBadge", "Pausa -" + (ov.budget.weeklyLossLimitPct * 100).toFixed(1) + "%");
     setTxt("pfWeeklyLimitUsdSub", "Tope semanal: -$" + ov.budget.weeklyLossLimitUsd.toFixed(2));
@@ -916,11 +922,66 @@
     }
 
     const tS1 = document.getElementById("cbToggleS1");
+    const tS1BTC = document.getElementById("cbToggleS1BTC");
+    const tS1ETH = document.getElementById("cbToggleS1ETH");
+    const tS1SOL = document.getElementById("cbToggleS1SOL");
     const tS2 = document.getElementById("cbToggleS2");
     const tS2Short = document.getElementById("cbToggleS2Short");
     if (tS1) tS1.checked = Boolean(cfg.s1_enabled);
+    if (tS1BTC) tS1BTC.checked = cfg.s1_btc_enabled !== false;
+    if (tS1ETH) tS1ETH.checked = cfg.s1_eth_enabled !== false;
+    if (tS1SOL) tS1SOL.checked = cfg.s1_sol_enabled !== false;
     if (tS2) tS2.checked = Boolean(cfg.s2_enabled);
     if (tS2Short) tS2Short.checked = Boolean(cfg.s2_allow_short);
+
+    const semGrid = document.getElementById("cbS1AssetSemaphoresGrid");
+    const sems = payload.s1_asset_semaphores;
+    if (semGrid && sems) {
+      semGrid.innerHTML = ["BTC", "ETH", "SOL"]
+        .map((asset) => {
+          const item = sems[asset];
+          if (!item) return "";
+          const toneCls =
+            item.status === "READY_FOR_1CT_LIVE"
+              ? "border-emerald-400/45 bg-emerald-500/10"
+              : item.status === "NEGATIVE_EDGE"
+                ? "border-rose-500/40 bg-rose-500/10"
+                : "border-sky-400/35 bg-[#090E1A]";
+          const badgeCls =
+            item.status === "READY_FOR_1CT_LIVE"
+              ? "bg-emerald-500/20 text-emerald-200 border border-emerald-400/40"
+              : item.status === "NEGATIVE_EDGE"
+                ? "bg-rose-500/20 text-rose-200 border border-rose-500/40"
+                : "bg-sky-500/15 text-sky-200 border border-sky-400/35";
+          const pnlCls = item.netPnlUsd > 0 ? "text-emerald-300" : item.netPnlUsd < 0 ? "text-rose-300" : "text-slate-300";
+          const mfeTxt = item.avgMfeR !== null && item.avgMfeR !== undefined ? `+${Number(item.avgMfeR).toFixed(2)}R` : "--";
+          const maeTxt = item.avgMaeR !== null && item.avgMaeR !== undefined ? `${Number(item.avgMaeR).toFixed(2)}R` : "--";
+          const missingTxt =
+            Array.isArray(item.missingCriteriaEs) && item.missingCriteriaEs.length > 0
+              ? item.missingCriteriaEs.join(" · ")
+              : "Todos los criterios cumplidos para validar 1 ct LIVE.";
+          return `<div class="rounded-lg border p-2.5 space-y-1.5 ${toneCls}">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-bold text-white">${asset} · S1</span>
+              <span class="px-1.5 py-0.5 rounded text-[9px] font-bold whitespace-nowrap ${badgeCls}">${escHtml(item.labelEs)}</span>
+            </div>
+            <div class="flex items-center justify-between text-[11px]">
+              <span class="text-slate-300">${item.tradesCount}/${item.minTradesRequired}–${item.targetTradesMax} (${item.winsCount}G/${item.lossesCount}P)</span>
+              <span class="font-bold ${pnlCls}">${fmtUsd(item.netPnlUsd)}</span>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-400">
+              <span>PF <strong class="text-slate-200">${Number(item.profitFactor).toFixed(2)}</strong></span>
+              <span>Exp <strong class="text-slate-200">${item.expectancyR >= 0 ? "+" : ""}${Number(item.expectancyR).toFixed(2)}R</strong></span>
+              <span>MFE/MAE <strong class="text-slate-200">${mfeTxt}/${maeTxt}</strong></span>
+            </div>
+            <div class="w-full h-1 rounded-full bg-white/[0.08] overflow-hidden">
+              <div class="h-full ${item.status === "READY_FOR_1CT_LIVE" ? "bg-emerald-400" : item.status === "NEGATIVE_EDGE" ? "bg-rose-400" : "bg-sky-400"}" style="width: ${item.progressPct}%"></div>
+            </div>
+            <div class="text-[10px] text-slate-400 leading-snug">${escHtml(missingTxt)}</div>
+          </div>`;
+        })
+        .join("");
+    }
 
     const keyStat = document.getElementById("cbKeySavedStatus");
     if (keyStat) {
@@ -1386,9 +1447,12 @@
     async saveSystemToggles() {
       try {
         const body = {
-          s1_enabled: Boolean(document.getElementById("cbToggleS1").checked),
-          s2_enabled: Boolean(document.getElementById("cbToggleS2").checked),
-          s2_allow_short: Boolean(document.getElementById("cbToggleS2Short").checked),
+          s1_enabled: Boolean(document.getElementById("cbToggleS1")?.checked),
+          s1_btc_enabled: document.getElementById("cbToggleS1BTC") ? Boolean(document.getElementById("cbToggleS1BTC").checked) : true,
+          s1_eth_enabled: document.getElementById("cbToggleS1ETH") ? Boolean(document.getElementById("cbToggleS1ETH").checked) : true,
+          s1_sol_enabled: document.getElementById("cbToggleS1SOL") ? Boolean(document.getElementById("cbToggleS1SOL").checked) : true,
+          s2_enabled: Boolean(document.getElementById("cbToggleS2")?.checked),
+          s2_allow_short: Boolean(document.getElementById("cbToggleS2Short")?.checked),
         };
         await apiJson("/api/portfolio/config", { method: "POST", body: JSON.stringify(body) });
         await this.refreshAll();

@@ -9,9 +9,18 @@ import {
 } from "./coinbaseMarginFeasibility.js";
 import {
   buildCoinbaseAnalyticsReport,
+  computeS1AssetValidationSemaphores,
   resolveCoinbaseAnalyticsCapitalBase,
 } from "./coinbaseMarketAnalytics.js";
 import { getPresetRulesById } from "./coinbaseRulesConfig.js";
+import {
+  DEFAULT_CFM_PRODUCT_SPECS,
+  DEFAULT_COINBASE_BREAKOUT_CONFIG,
+  computeTradeExcursionsR,
+  evaluateBreakoutOpenPositionStep,
+  type S1OpenPositionState,
+} from "./coinbaseBreakoutStrategy.js";
+import { isCoinbaseS1AssetEnabled } from "./coinbaseBotEngine.js";
 import type { CoinbaseTradeRecord } from "./database.js";
 
 test("CFM margin feasibility with $48.78 available margin blocks 1 ct safely at BTC ~$45k (snapshot) and BTC ~$90k", () => {
@@ -301,12 +310,17 @@ test("UI templates remove broken ↻ glyph, align S2 short checkbox, avoid hydra
   assert.ok(legendLine.includes("whitespace-normal"));
   assert.equal(legendLine.includes("whitespace-nowrap"), false);
 
-  // V2.177.0: s1-/s2- nowrap, Chicago date nowrap, no broken ⛶ glyph, Base Paper badge & Paper warn slot, OHLC nowrap spans
+  // V2.177.0 / V2.178.0: s1-/s2- nowrap, single-line Lunes Chicago date, no broken ⛶ glyph, Base Paper badge & Paper warn slot, OHLC nowrap spans
   assert.ok(partialHtml.includes('whitespace-nowrap shrink-0">s1- / s2-</span>'));
-  assert.ok(portfolioJs.includes('Lunes Chicago: <span class="whitespace-nowrap">'));
+  assert.ok(partialHtml.includes('id="pfWeekKeySub" class="text-[10px] sm:text-[11px] font-mono text-slate-400 leading-snug whitespace-nowrap"'));
+  assert.ok(portfolioJs.includes('wkEl.textContent = "Lunes Chicago: " + (ov.chicagoMondayWeekKey || "--");'));
   assert.equal(indexHtml.includes("⛶"), false);
   assert.ok(partialHtml.includes('id="cbAnCapitalBaseBadge"'));
   assert.ok(partialHtml.includes('id="cbCfmMarginPaperWarn"'));
+  assert.ok(partialHtml.includes('id="cbS1AssetSemaphorePanel"'));
+  assert.ok(partialHtml.includes('id="cbToggleS1BTC"'));
+  assert.ok(partialHtml.includes('id="cbToggleS1ETH"'));
+  assert.ok(partialHtml.includes('id="cbToggleS1SOL"'));
   const appLiveJs = fs.readFileSync(path.resolve(process.cwd(), "public/app-live.js"), "utf8");
   assert.ok(appLiveJs.includes('whitespace-nowrap mr-2"><span class="text-slate-500">H</span>'));
 });
@@ -478,3 +492,217 @@ test("V2.177.0: Analítica Pro Coinbase separates Base Paper ($5,250) from Base 
   });
   assert.equal(baseLiveDeposited.initialCapitalUsd, 325.4);
 });
+
+test("V2.178.0: S1 TRAIL_STOP / BE stay disarmed below +1.5R, take 50% partial at +1.5R, trail 2.0x ATR, and target TP 2.6R", () => {
+  const ethSpec = DEFAULT_CFM_PRODUCT_SPECS.ETH;
+  const basePos: S1OpenPositionState = {
+    asset: "ETH",
+    productId: ethSpec.productId,
+    side: "LONG",
+    entryPrice: 2_000,
+    entryTs: 1_000_000,
+    initialContracts: 4,
+    remainingContracts: 4,
+    initialStopPrice: 1_960, // 1R = $40
+    activeStopPrice: 1_960,
+    initialRPrice: 40,
+    partialTaken: false,
+    beArmed: false,
+    trailingArmed: false,
+    highestPriceSinceEntry: 2_000,
+    lowestPriceSinceEntry: 2_000,
+    entryFeeRemainingUsd: 0.6,
+    accruedFundingCostUsd: 0.1,
+  };
+
+  // Defaults match V2.178.0 asymmetric R:R
+  assert.equal(DEFAULT_COINBASE_BREAKOUT_CONFIG.netBreakEvenTriggerR, 1.5);
+  assert.equal(DEFAULT_COINBASE_BREAKOUT_CONFIG.trailActivationR, 1.5);
+  assert.equal(DEFAULT_COINBASE_BREAKOUT_CONFIG.partialTpTriggerR, 1.5);
+  assert.equal(DEFAULT_COINBASE_BREAKOUT_CONFIG.partialTpFraction, 0.5);
+  assert.equal(DEFAULT_COINBASE_BREAKOUT_CONFIG.enablePartialTp, true);
+  assert.equal(DEFAULT_COINBASE_BREAKOUT_CONFIG.trailAtrMult, 2.0);
+  assert.equal(DEFAULT_COINBASE_BREAKOUT_CONFIG.maxProfitCapR, 2.6);
+  assert.equal(DEFAULT_COINBASE_BREAKOUT_CONFIG.preferMakerPostOnly, true);
+  assert.equal(DEFAULT_COINBASE_BREAKOUT_CONFIG.makerTimeoutSec, 180);
+
+  // At +1.0R ($2,040) -> MUST NOT arm BE or trailing stop
+  const step10 = evaluateBreakoutOpenPositionStep({
+    position: basePos,
+    bar: { ts: 1_000_900, open: 2_002, high: 2_040, low: 1_996, close: 2_034, volume: 120 },
+    atr15m: 22,
+    product: ethSpec,
+  });
+  assert.equal(step10.action, "HOLD");
+  assert.equal(step10.updatedPosition.beArmed, false);
+  assert.equal(step10.updatedPosition.trailingArmed, false);
+  assert.equal(step10.updatedPosition.activeStopPrice, 1_960);
+  assert.equal(step10.mfeR, 1);
+  assert.equal(step10.maeR, -0.1);
+
+  // At +1.35R ($2,054) -> STILL MUST NOT arm BE or trailing stop
+  const step135 = evaluateBreakoutOpenPositionStep({
+    position: step10.updatedPosition,
+    bar: { ts: 1_001_800, open: 2_034, high: 2_054, low: 2_028, close: 2_048, volume: 130 },
+    atr15m: 22,
+    product: ethSpec,
+  });
+  assert.equal(step135.action, "HOLD");
+  assert.equal(step135.updatedPosition.beArmed, false);
+  assert.equal(step135.updatedPosition.trailingArmed, false);
+  assert.equal(step135.updatedPosition.activeStopPrice, 1_960);
+  assert.equal(step135.mfeR, 1.35);
+
+  // At +1.55R ($2,062 >= $2,060) -> takes 50% partial (2 of 4 ct), arms BE + wide 2.0x ATR runner trail
+  const step155 = evaluateBreakoutOpenPositionStep({
+    position: step135.updatedPosition,
+    bar: { ts: 1_002_700, open: 2_048, high: 2_062, low: 2_044, close: 2_060, volume: 160 },
+    atr15m: 22,
+    product: ethSpec,
+  });
+  assert.equal(step155.action, "PARTIAL_EXIT");
+  assert.equal(step155.exitContracts, 2);
+  assert.equal(step155.updatedPosition.remainingContracts, 2);
+  assert.equal(step155.updatedPosition.partialTaken, true);
+  assert.equal(step155.updatedPosition.beArmed, true);
+  assert.equal(step155.updatedPosition.trailingArmed, true);
+  assert.equal(step155.updatedPosition.activeStopPrice, 2_018); // 2062 - 2.0*22 = 2018
+
+  // Reaches TP 2.6R ($2,104) without hitting runner stop -> FULL_EXIT TP
+  const stepTp = evaluateBreakoutOpenPositionStep({
+    position: step155.updatedPosition,
+    bar: { ts: 1_003_600, open: 2_060, high: 2_108, low: 2_055, close: 2_102, volume: 180 },
+    atr15m: 22,
+    product: ethSpec,
+  });
+  assert.equal(stepTp.action, "FULL_EXIT");
+  assert.equal(stepTp.exitPrice, 2_104);
+  assert.equal(stepTp.mfeR, 2.7);
+});
+
+test("V2.178.0: computeTradeExcursionsR calculates exact MFE and MAE in R for LONG and SHORT", () => {
+  const longExc = computeTradeExcursionsR({
+    side: "LONG",
+    entryPrice: 3_000,
+    initialRPrice: 50,
+    highestSinceEntry: 3_110,
+    lowestSinceEntry: 2_975,
+  });
+  assert.deepEqual(longExc, { mfeR: 2.2, maeR: -0.5 });
+
+  const shortExc = computeTradeExcursionsR({
+    side: "SHORT",
+    entryPrice: 3_000,
+    initialRPrice: 50,
+    highestSinceEntry: 3_040,
+    lowestSinceEntry: 2_890,
+  });
+  assert.deepEqual(shortExc, { mfeR: 2.2, maeR: -0.8 });
+});
+
+test("V2.178.0: pro_profitable preset enforces ADX 1h >= 25, Donchian 18, Maker post_only, and 180s timeout", () => {
+  const proRules = getPresetRulesById("pro_profitable");
+  assert.ok(proRules);
+  assert.equal(proRules.regime.trendMinAdx1h, 25);
+  assert.equal(proRules.s1.donchianPeriod, 18);
+  assert.equal(proRules.s1.preferMakerPostOnly, true);
+  assert.equal(proRules.s1.makerTimeoutSec, 180);
+  assert.equal(proRules.s1.enablePartialTp, true);
+  assert.equal(proRules.s1.partialTpTriggerR, 1.5);
+  assert.equal(proRules.s1.partialTpFraction, 0.5);
+  assert.equal(proRules.s1.netBreakEvenTriggerR, 1.5);
+  assert.equal(proRules.s1.trailActivationR, 1.5);
+  assert.equal(proRules.s1.trailAtrMult, 2.0);
+  assert.equal(proRules.s1.maxProfitCapR, 2.6);
+});
+
+test("V2.178.0: isCoinbaseS1AssetEnabled toggles BTC, ETH, and SOL independently", () => {
+  assert.equal(isCoinbaseS1AssetEnabled({}, "BTC"), true);
+  assert.equal(isCoinbaseS1AssetEnabled({}, "ETH"), true);
+  assert.equal(isCoinbaseS1AssetEnabled({}, "SOL"), true);
+
+  const ethOnly = { s1_btc_enabled: false, s1_eth_enabled: true, s1_sol_enabled: false };
+  assert.equal(isCoinbaseS1AssetEnabled(ethOnly, "BTC"), false);
+  assert.equal(isCoinbaseS1AssetEnabled(ethOnly, "ETH"), true);
+  assert.equal(isCoinbaseS1AssetEnabled(ethOnly, "SOL"), false);
+});
+
+test("V2.178.0: computeS1AssetValidationSemaphores isolates ETH/BTC/SOL Paper S1 and gates READY_FOR_1CT_LIVE", () => {
+  const baseTrade = (overrides: Partial<CoinbaseTradeRecord>): CoinbaseTradeRecord => ({
+    id: 1,
+    user_id: 1,
+    mode: "paper",
+    system: "S1",
+    asset: "ETH",
+    product_id: "ETP-20DEC30-CDE",
+    client_order_id: "s1-test",
+    side: "LONG",
+    contracts: 1,
+    entry_price: 3000,
+    exit_price: 3100,
+    notional_usd: 300,
+    pnl_usd: 0,
+    fee_usd: 1.5,
+    funding_usd: 0.5,
+    realized_r: 0,
+    exit_reason: "TRAIL_STOP",
+    created_at: "2026-12-20T12:00:00.000Z",
+    ...overrides,
+  });
+
+  const sampleTrades: CoinbaseTradeRecord[] = [
+    baseTrade({ id: 1, asset: "ETH", pnl_usd: 28.75, realized_r: 0.8, mfe_r: 1.4, mae_r: -0.3 }),
+    baseTrade({ id: 2, asset: "BTC", pnl_usd: 30.34, realized_r: 0.73, mfe_r: 1.2, mae_r: -0.25 }),
+    baseTrade({ id: 3, asset: "BTC", pnl_usd: -36.98, realized_r: -0.95, mfe_r: 0.3, mae_r: -0.98 }),
+    baseTrade({ id: 4, asset: "BTC", pnl_usd: -37.47, realized_r: -0.97, mfe_r: 0.2, mae_r: -1.0 }),
+    // Must be ignored (S2 or LIVE)
+    baseTrade({ id: 5, asset: "SOL", system: "S2", pnl_usd: 99, realized_r: 2.0 }),
+    baseTrade({ id: 6, asset: "ETH", mode: "live", pnl_usd: -50, realized_r: -1.0 }),
+  ];
+
+  const sem = computeS1AssetValidationSemaphores(sampleTrades);
+  assert.equal(sem.ETH.tradesCount, 1);
+  assert.equal(sem.ETH.winsCount, 1);
+  assert.equal(sem.ETH.netPnlUsd, 28.75);
+  assert.equal(sem.ETH.status, "VALIDATING_PAPER");
+  assert.equal(sem.ETH.avgMfeR, 1.4);
+  assert.equal(sem.ETH.avgMaeR, -0.3);
+
+  assert.equal(sem.BTC.tradesCount, 3);
+  assert.equal(sem.BTC.winsCount, 1);
+  assert.equal(sem.BTC.lossesCount, 2);
+  assert.equal(sem.BTC.netPnlUsd, -44.11);
+  assert.equal(sem.BTC.status, "NEGATIVE_EDGE");
+
+  assert.equal(sem.SOL.tradesCount, 0);
+  assert.equal(sem.SOL.status, "VALIDATING_PAPER");
+
+  // 20 qualifying ETH Paper S1 trades (12W @ +1.6R / +$48, 8L @ -1.0R / -$30 -> PF 2.40, Exp +0.56R)
+  const readyTrades: CoinbaseTradeRecord[] = [];
+  for (let i = 0; i < 20; i++) {
+    const win = i < 12;
+    readyTrades.push(
+      baseTrade({
+        id: 100 + i,
+        asset: "ETH",
+        pnl_usd: win ? 48 : -30,
+        realized_r: win ? 1.6 : -1.0,
+      })
+    );
+  }
+  const semReady = computeS1AssetValidationSemaphores(readyTrades);
+  assert.equal(semReady.ETH.tradesCount, 20);
+  assert.equal(semReady.ETH.meetsTradesTarget, true);
+  assert.equal(semReady.ETH.meetsPfTarget, true);
+  assert.equal(semReady.ETH.meetsExpectancyTarget, true);
+  assert.equal(semReady.ETH.status, "READY_FOR_1CT_LIVE");
+  assert.equal(semReady.ETH.missingCriteriaEs.length, 0);
+});
+
+test("V2.178.0: version.txt and package.json are synchronized to 2.178.0 for top-left badge", () => {
+  const versionTxt = fs.readFileSync(path.resolve(process.cwd(), "version.txt"), "utf8").trim();
+  const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), "package.json"), "utf8"));
+  assert.equal(versionTxt, "2.178.0");
+  assert.equal(pkg.version, "2.178.0");
+});
+

@@ -37,6 +37,7 @@ import {
 import {
   computeCoinbaseOrderFeeUsd,
   computeRequiredMarginUsd,
+  computeTradeExcursionsR,
   DEFAULT_CFM_PRODUCT_SPECS,
   DEFAULT_COINBASE_FEE_MODEL,
   evaluateBreakoutEntryAtBarClose,
@@ -86,6 +87,30 @@ export interface RestingPaperMakerOrder {
   hardStopPrice: number;
   initialRiskUsd: number;
   createdAtMs: number;
+}
+
+export interface RestingPaperS1MakerOrder {
+  clientOrderId: string;
+  asset: CryptoAssetSymbol;
+  productId: string;
+  side: PositionDirection;
+  orderSide: "BUY" | "SELL";
+  contracts: number;
+  limitPrice: number;
+  atr15m: number;
+  s1CapitalUsd: number;
+  createdAtMs: number;
+  expiresAtMs: number;
+}
+
+export function isCoinbaseS1AssetEnabled(
+  cfg: { s1_btc_enabled?: boolean; s1_eth_enabled?: boolean; s1_sol_enabled?: boolean },
+  asset: CryptoAssetSymbol
+): boolean {
+  if (asset === "BTC") return cfg.s1_btc_enabled !== false;
+  if (asset === "ETH") return cfg.s1_eth_enabled !== false;
+  if (asset === "SOL") return cfg.s1_sol_enabled !== false;
+  return true;
 }
 
 export interface CoinbaseUserBotStatus {
@@ -156,6 +181,7 @@ export class CoinbaseUserBot {
     CryptoAssetSymbol,
     { side: PositionDirection; signalBarTs: number; atr15m: number }
   >();
+  private pendingPaperS1MakerOrders = new Map<CryptoAssetSymbol, RestingPaperS1MakerOrder>();
   private restingPaperS2Orders = new Map<CryptoAssetSymbol, RestingPaperMakerOrder[]>();
 
   // Batched write buffers (flushed periodically and on shutdown, NEVER per tick!)
@@ -558,7 +584,43 @@ export class CoinbaseUserBot {
     this.orderTimestampsWindowMs.push(nowMs);
   }
 
-  private processPaperTickFills(asset: CryptoAssetSymbol, book: CoinbaseL2BookSummary): void {
+  private processPaperTickFills(asset: CryptoAssetSymbol, book: CoinbaseL2BookSummary, nowMs = Date.now()): void {
+    // 1. Resting S1 Maker post_only entry orders (cancel cleanly on timeout — NEVER chase Taker!)
+    const s1Maker = this.pendingPaperS1MakerOrders.get(asset);
+    if (s1Maker) {
+      const existingForS1 = getCoinbaseOpenPositions(this.userId, "paper").find((p) => p.asset === asset);
+      if (existingForS1) {
+        this.pendingPaperS1MakerOrders.delete(asset);
+      } else if (nowMs >= s1Maker.expiresAtMs) {
+        this.pendingPaperS1MakerOrders.delete(asset);
+        logEvent(
+          "INFO",
+          `[PAPER] S1 Maker post_only expiró sin fill en ${s1Maker.productId} (${s1Maker.side} @ $${s1Maker.limitPrice}) — cancelada sin persecución.`,
+          this.userId
+        );
+      } else {
+        const crossed =
+          s1Maker.orderSide === "BUY" ? book.bestAsk <= s1Maker.limitPrice : book.bestBid >= s1Maker.limitPrice;
+        if (crossed) {
+          this.pendingPaperS1MakerOrders.delete(asset);
+          const client = this.client || this.buildClient("paper");
+          void this.tryOpenPositionS1({
+            mode: "paper",
+            asset,
+            spec: this.productSpecs[asset],
+            side: s1Maker.side,
+            execPrice: s1Maker.limitPrice,
+            atr15m: s1Maker.atr15m,
+            s1CapitalUsd: s1Maker.s1CapitalUsd,
+            book,
+            client,
+            nowSec: Math.floor(nowMs / 1000),
+            entryLiquidity: "maker",
+          });
+        }
+      }
+    }
+
     const orders = this.restingPaperS2Orders.get(asset);
     if (!orders || orders.length === 0) return;
 
@@ -697,7 +759,7 @@ export class CoinbaseUserBot {
         this.latestBooks.set(asset, { summary: bookSummary, updatedAtMs: nowSec * 1000 });
 
         if (cfg.mode === "paper") {
-          this.processPaperTickFills(asset, bookSummary);
+          this.processPaperTickFills(asset, bookSummary, nowSec * 1000);
         }
 
         // Fetch closed 15m & 1h candles
@@ -774,22 +836,63 @@ export class CoinbaseUserBot {
           }
         }
 
-        // Execute pending Paper S1 market-on-next-open signal when a new 15m bar rolled over
+        // Execute pending Paper S1 signal on next open (prefer Maker post_only with timeout & no chasing)
         const pendingS1 = this.pendingPaperS1NextOpen.get(asset);
         if (cfg.mode === "paper" && pendingS1 && lastBar.ts >= pendingS1.signalBarTs) {
           this.pendingPaperS1NextOpen.delete(asset);
-          await this.tryOpenPositionS1({
-            mode: "paper",
-            asset,
-            spec,
-            side: pendingS1.side,
-            execPrice: bookSummary.midPrice,
-            atr15m: pendingS1.atr15m,
-            s1CapitalUsd: s1EffectiveCap,
-            book: bookSummary,
-            client,
-            nowSec,
-          });
+          if (!isCoinbaseS1AssetEnabled(cfg, asset)) {
+            continue;
+          }
+          if (activeRules.s1Config.preferMakerPostOnly !== false) {
+            const limitPx =
+              pendingS1.side === "LONG"
+                ? roundPriceDownToTick(bookSummary.bestBid, spec.priceIncrement)
+                : roundPriceUpToTick(bookSummary.bestAsk, spec.priceIncrement);
+            const sizingPreview = sizeBreakoutPosition({
+              side: pendingS1.side,
+              entryPrice: limitPx,
+              atrPrice: pendingS1.atr15m,
+              s1CapitalUsd: s1EffectiveCap,
+              product: spec,
+              config: activeRules.s1Config,
+            });
+            if (sizingPreview.ok && sizingPreview.notionalUsd <= cfg.max_order_notional_usd) {
+              const timeoutSec = Math.max(30, Number(activeRules.s1Config.makerTimeoutSec || 180));
+              const coid = buildScopedCoinbaseClientOrderId("S1", this.userId, asset, "mkr");
+              this.pendingPaperS1MakerOrders.set(asset, {
+                clientOrderId: coid,
+                asset,
+                productId: spec.productId,
+                side: pendingS1.side,
+                orderSide: pendingS1.side === "LONG" ? "BUY" : "SELL",
+                contracts: sizingPreview.contracts,
+                limitPrice: limitPx,
+                atr15m: pendingS1.atr15m,
+                s1CapitalUsd: s1EffectiveCap,
+                createdAtMs: nowSec * 1000,
+                expiresAtMs: nowSec * 1000 + timeoutSec * 1000,
+              });
+              logEvent(
+                "INFO",
+                `[PAPER] S1 Orden Maker post_only armada ${pendingS1.side} ${sizingPreview.contracts}x ${spec.productId} @ $${limitPx} (timeout ${timeoutSec}s, sin persecución)`,
+                this.userId
+              );
+            }
+          } else {
+            await this.tryOpenPositionS1({
+              mode: "paper",
+              asset,
+              spec,
+              side: pendingS1.side,
+              execPrice: bookSummary.midPrice,
+              atr15m: pendingS1.atr15m,
+              s1CapitalUsd: s1EffectiveCap,
+              book: bookSummary,
+              client,
+              nowSec,
+              entryLiquidity: "taker",
+            });
+          }
         }
 
         // Manage open position on `asset` (if any)
@@ -901,7 +1004,7 @@ export class CoinbaseUserBot {
           this.restingPaperS2Orders.delete(asset);
         }
 
-        if (cfg.s1_enabled && regimeDec.s1Allowed) {
+        if (cfg.s1_enabled && isCoinbaseS1AssetEnabled(cfg, asset) && regimeDec.s1Allowed) {
           const sig = evaluateBreakoutEntryAtBarClose({
             candles15m: c15.candles,
             regimeDecision: regimeDec,
@@ -919,17 +1022,25 @@ export class CoinbaseUserBot {
                 atr15m: sig.diagnostics.atr15m,
               });
             } else {
+              const useMaker = activeRules.s1Config.preferMakerPostOnly !== false;
               await this.tryOpenPositionS1({
                 mode: "live",
                 asset,
                 spec,
                 side: sig.side,
-                execPrice: sig.side === "LONG" ? bookSummary.bestAsk : bookSummary.bestBid,
+                execPrice: useMaker
+                  ? sig.side === "LONG"
+                    ? roundPriceDownToTick(bookSummary.bestBid, spec.priceIncrement)
+                    : roundPriceUpToTick(bookSummary.bestAsk, spec.priceIncrement)
+                  : sig.side === "LONG"
+                    ? bookSummary.bestAsk
+                    : bookSummary.bestBid,
                 atr15m: sig.diagnostics.atr15m,
                 s1CapitalUsd: s1EffectiveCap,
                 book: bookSummary,
                 client,
                 nowSec,
+                entryLiquidity: useMaker ? "maker" : "taker",
               });
             }
             continue;
@@ -996,9 +1107,13 @@ export class CoinbaseUserBot {
     book: CoinbaseL2BookSummary;
     client: CoinbaseClient;
     nowSec: number;
+    entryLiquidity?: "maker" | "taker";
   }): Promise<boolean> {
     const cfg = getCoinbaseConfig(this.userId);
     const { mode, asset, spec, side, execPrice, atr15m, s1CapitalUsd, book, client, nowSec } = params;
+    const liquidity: "maker" | "taker" = params.entryLiquidity === "maker" ? "maker" : "taker";
+
+    if (!isCoinbaseS1AssetEnabled(cfg, asset)) return false;
 
     // Price vs Mark/Mid sanity band check
     const devBps = (Math.abs(execPrice - book.midPrice) / book.midPrice) * 10_000;
@@ -1037,13 +1152,23 @@ export class CoinbaseUserBot {
         return false;
       }
       const ordSide = side === "LONG" ? "BUY" : "SELL";
-      const entryRes = await client.placeMarketIocOrder({
-        clientOrderId,
-        product: spec,
-        side: ordSide,
-        contracts: sizing.contracts,
-        leverage: 2,
-      });
+      const entryRes =
+        liquidity === "maker"
+          ? await client.placePostOnlyLimitOrder({
+              clientOrderId,
+              product: spec,
+              side: ordSide,
+              contracts: sizing.contracts,
+              limitPrice: execPrice,
+              leverage: 2,
+            })
+          : await client.placeMarketIocOrder({
+              clientOrderId,
+              product: spec,
+              side: ordSide,
+              contracts: sizing.contracts,
+              leverage: 2,
+            });
       if (!entryRes.success) return false;
       this.recordOrderSentTimestamp(nowSec * 1000);
 
@@ -1062,14 +1187,16 @@ export class CoinbaseUserBot {
 
     const entryPx =
       mode === "paper"
-        ? side === "LONG"
-          ? roundPriceUpToTick(book.bestAsk, spec.priceIncrement)
-          : roundPriceDownToTick(book.bestBid, spec.priceIncrement)
+        ? liquidity === "maker"
+          ? execPrice
+          : side === "LONG"
+            ? roundPriceUpToTick(book.bestAsk, spec.priceIncrement)
+            : roundPriceDownToTick(book.bestBid, spec.priceIncrement)
         : execPrice;
     const entryFee = computeCoinbaseOrderFeeUsd(
       sizing.contracts * spec.contractSize * entryPx,
       sizing.contracts,
-      "taker"
+      liquidity
     );
 
     portfolioRiskSupervisor.claimSymbolOwnership(this.userId, asset, "S1", clientOrderId, nowSec * 1000);
@@ -1209,6 +1336,13 @@ export class CoinbaseUserBot {
     const totalFees = pos.entry_fees_paid_usd + exitFee;
     const netPnl = Number((grossPnl - totalFees - pos.accrued_funding_cost_usd).toFixed(2));
     const realizedR = pos.initial_risk_usd > 0 ? Number((netPnl / pos.initial_risk_usd).toFixed(4)) : 0;
+    const { mfeR, maeR } = computeTradeExcursionsR({
+      side: pos.side,
+      entryPrice: pos.avg_entry_price,
+      initialRPrice: pos.initial_r_price,
+      highestSinceEntry: Math.max(pos.highest_since_entry, exitPrice),
+      lowestSinceEntry: Math.min(pos.lowest_since_entry, exitPrice),
+    });
 
     deleteCoinbasePosition(this.userId, pos.mode, pos.product_id);
     portfolioRiskSupervisor.releaseSymbolOwnership(this.userId, pos.asset, pos.owner, [coid], false);
@@ -1229,6 +1363,8 @@ export class CoinbaseUserBot {
       funding_usd: Number(pos.accrued_funding_cost_usd.toFixed(2)),
       pnl_usd: netPnl,
       realized_r: realizedR,
+      mfe_r: mfeR,
+      mae_r: maeR,
       exit_reason: exitReason,
       client_order_id: coid,
     });
@@ -1236,7 +1372,7 @@ export class CoinbaseUserBot {
 
     logEvent(
       "TRADE",
-      `[${pos.mode.toUpperCase()}] ${pos.owner} Cierre ${pos.side} ${pos.contracts}x ${pos.product_id} @ $${exitPrice} (${exitReason}) | PnL Neto ${netPnl >= 0 ? "+" : ""}$${netPnl.toFixed(2)}`,
+      `[${pos.mode.toUpperCase()}] ${pos.owner} Cierre ${pos.side} ${pos.contracts}x ${pos.product_id} @ $${exitPrice} (${exitReason}) | PnL Neto ${netPnl >= 0 ? "+" : ""}$${netPnl.toFixed(2)} (${realizedR >= 0 ? "+" : ""}${realizedR.toFixed(2)}R) | MFE +${mfeR.toFixed(2)}R | MAE ${maeR.toFixed(2)}R`,
       this.userId
     );
   }
