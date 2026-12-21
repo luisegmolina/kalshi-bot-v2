@@ -617,6 +617,68 @@ function buildAttributionBucket(
   };
 }
 
+export interface CoinbaseAnalyticsCapitalBase {
+  mode: "paper" | "live_real";
+  label: "Base Paper" | "Base Real Coinbase";
+  initialCapitalUsd: number;
+  paperBaseUsd: number;
+  realCoinbaseBalanceUsd: number | null;
+  realBalanceSource: string | null;
+  realBalanceFetchedAtIso: string | null;
+}
+
+export function resolveCoinbaseAnalyticsCapitalBase(params: {
+  modeFilter: "all" | "paper" | "live";
+  paperTotalCapitalUsd?: number | null;
+  s1Pct: number;
+  s2Pct: number;
+  fallbackCryptoCapitalUsd?: number | null;
+  realCoinbaseBalanceUsd?: number | null;
+  realBalanceSource?: string | null;
+  realBalanceFetchedAtIso?: string | null;
+}): CoinbaseAnalyticsCapitalBase {
+  const cryptoPct = Math.max(0, Math.min(100, (Number(params.s1Pct) || 0) + (Number(params.s2Pct) || 0)));
+  const rawPaperTotal = Number(params.paperTotalCapitalUsd);
+  const paperTotal = Number.isFinite(rawPaperTotal) && rawPaperTotal >= 1 ? rawPaperTotal : 7000;
+  const computedPaperCrypto = cryptoPct > 0 ? Number(((paperTotal * cryptoPct) / 100).toFixed(2)) : 0;
+  const fallbackCrypto = Number(params.fallbackCryptoCapitalUsd);
+  const paperBaseUsd =
+    computedPaperCrypto >= 1
+      ? computedPaperCrypto
+      : Number.isFinite(fallbackCrypto) && fallbackCrypto >= 1
+        ? Number(fallbackCrypto.toFixed(2))
+        : 5250;
+
+  const hasRealBal =
+    params.realCoinbaseBalanceUsd !== null &&
+    params.realCoinbaseBalanceUsd !== undefined &&
+    Number.isFinite(Number(params.realCoinbaseBalanceUsd)) &&
+    Number(params.realCoinbaseBalanceUsd) >= 0;
+  const realBalanceUsd = hasRealBal ? Number(Number(params.realCoinbaseBalanceUsd).toFixed(2)) : null;
+
+  if (params.modeFilter === "live") {
+    return {
+      mode: "live_real",
+      label: "Base Real Coinbase",
+      initialCapitalUsd: realBalanceUsd !== null ? realBalanceUsd : 0,
+      paperBaseUsd,
+      realCoinbaseBalanceUsd: realBalanceUsd,
+      realBalanceSource: params.realBalanceSource || null,
+      realBalanceFetchedAtIso: params.realBalanceFetchedAtIso || null,
+    };
+  }
+
+  return {
+    mode: "paper",
+    label: "Base Paper",
+    initialCapitalUsd: paperBaseUsd,
+    paperBaseUsd,
+    realCoinbaseBalanceUsd: realBalanceUsd,
+    realBalanceSource: params.realBalanceSource || null,
+    realBalanceFetchedAtIso: params.realBalanceFetchedAtIso || null,
+  };
+}
+
 export function buildCoinbaseAnalyticsReport(params: {
   trades: ReadonlyArray<CoinbaseTradeRecord>;
   snapshots?: ReadonlyArray<CoinbaseEquitySnapshot>;
@@ -626,7 +688,8 @@ export function buildCoinbaseAnalyticsReport(params: {
 }): CoinbaseAnalyticsReport {
   const modeFilter = String(params.modeFilter || "all").trim().toLowerCase() as "all" | "paper" | "live";
   const assetFilter = String(params.assetFilter || "ALL").trim().toUpperCase() as "ALL" | CryptoAssetSymbol;
-  const initialCapitalUsd = Math.max(1, Number(params.initialCapitalUsd) || 5250);
+  const rawCap = Number(params.initialCapitalUsd);
+  const initialCapitalUsd = Number.isFinite(rawCap) && rawCap >= 0 ? Number(rawCap.toFixed(2)) : 5250;
 
   const normMode = (m: unknown): "paper" | "live" =>
     String(m || "paper").trim().toLowerCase() === "live" ? "live" : "paper";

@@ -51,8 +51,18 @@ export interface CfmContractFeasibilityRow {
   /** Realistic minimum recommended capital to trade 1 contract safely in LIVE (max of margin & risk). */
   minRealisticLiveCapitalS1Usd: number;
   minRealisticLiveCapitalS2Usd: number;
+  /** True only when 1 ct satisfies BOTH overnight margin AND strategy risk rule (incl. rounding <= 1.50x). */
+  readyForLiveValidationS1: boolean;
+  readyForLiveValidationS2: boolean;
+  readyForLiveValidationAny: boolean;
   status: CfmFeasibilityAssetStatus;
   reasonEs: string;
+}
+
+export interface CfmReadyContractSummary {
+  asset: CryptoAssetSymbol;
+  productId: string;
+  strategies: Array<"S1" | "S2">;
 }
 
 export interface CfmMarginFeasibilityReport {
@@ -72,6 +82,12 @@ export interface CfmMarginFeasibilityReport {
   assetsFittingOvernightShort: CryptoAssetSymbol[];
   assetsFittingS1Risk: CryptoAssetSymbol[];
   assetsFittingS2Risk: CryptoAssetSymbol[];
+  readyForLiveContracts: CfmReadyContractSummary[];
+  readyForLiveAssetsS1: CryptoAssetSymbol[];
+  readyForLiveAssetsS2: CryptoAssetSymbol[];
+  paperTradesCount: number;
+  paperNetPnlUsd: number;
+  paperPerformanceWarningEs: string | null;
   recommendedMinLiveCapitalLongOnlyUsd: number;
   recommendedMinLiveCapitalWithShortUsd: number;
   recommendedMinLiveCapitalS1Usd: number;
@@ -141,6 +157,8 @@ export function computeCfmMarginFeasibility(params: {
   assumedStopPctByAssetS1?: Partial<Record<CryptoAssetSymbol, number>>;
   assumedStopPctByAssetS2?: Partial<Record<CryptoAssetSymbol, number>>;
   s2MaxRoundingOvershoot?: number;
+  paperTradesCount?: number;
+  paperNetPnlUsd?: number;
 }): CfmMarginFeasibilityReport {
   const avail =
     params.availableMarginUsd !== null &&
@@ -226,13 +244,22 @@ export function computeCfmMarginFeasibility(params: {
     const minRealisticLiveCapitalS1Usd = round2(Math.max(minCapitalMarginLongUsd, minCapitalS1RiskUsd));
     const minRealisticLiveCapitalS2Usd = round2(Math.max(minCapitalMarginLongUsd, minCapitalS2RiskUsd));
 
+    const readyForLiveValidationS1 = fitsOvernightLong && fitsS1RiskRule;
+    const readyForLiveValidationS2 = fitsOvernightLong && fitsS2RiskRule;
+    const readyForLiveValidationAny = readyForLiveValidationS1 || readyForLiveValidationS2;
+
     let status: CfmFeasibilityAssetStatus = "INSUFICIENTE_MARGEN";
     let reasonEs = "";
     if (fitsOvernightLong) {
       status = "OK_OVERNIGHT";
-      reasonEs = fitsOvernightShort
-        ? "Cubre margen intraday y overnight Long/Short para 1 ct."
-        : "Cubre margen overnight Long (Short requiere $" + overnightMarginShortPerCtUsd.toFixed(2) + ").";
+      if (readyForLiveValidationAny) {
+        const strats = [readyForLiveValidationS1 ? "S1" : null, readyForLiveValidationS2 ? "S2" : null].filter(Boolean).join("/");
+        reasonEs = `LISTO PARA VALIDAR EN LIVE (${strats}): cubre margen overnight${fitsOvernightShort ? " Long/Short" : " Long"} y respeta la regla de riesgo SL.`;
+      } else {
+        reasonEs = fitsOvernightShort
+          ? "Cubre margen overnight Long/Short para 1 ct, pero 1 ct excede el tope de riesgo SL (S1/S2)."
+          : `Cubre margen overnight Long (Short requiere $${overnightMarginShortPerCtUsd.toFixed(2)}), pero 1 ct excede el tope de riesgo SL (S1/S2).`;
+      }
     } else if (fitsIntradayMargin) {
       status = "SOLO_INTRADAY";
       reasonEs =
@@ -292,6 +319,9 @@ export function computeCfmMarginFeasibility(params: {
       minCapitalS2RiskUsd,
       minRealisticLiveCapitalS1Usd,
       minRealisticLiveCapitalS2Usd,
+      readyForLiveValidationS1,
+      readyForLiveValidationS2,
+      readyForLiveValidationAny,
       status,
       reasonEs,
     };
@@ -302,6 +332,25 @@ export function computeCfmMarginFeasibility(params: {
   const assetsFittingOvernightShort = contracts.filter((c) => c.fitsOvernightShort).map((c) => c.asset);
   const assetsFittingS1Risk = contracts.filter((c) => c.fitsS1RiskRule).map((c) => c.asset);
   const assetsFittingS2Risk = contracts.filter((c) => c.fitsS2RiskRule).map((c) => c.asset);
+  const readyForLiveContracts: CfmReadyContractSummary[] = contracts
+    .filter((c) => c.readyForLiveValidationAny)
+    .map((c) => ({
+      asset: c.asset,
+      productId: c.productId,
+      strategies: [
+        ...(c.readyForLiveValidationS1 ? (["S1"] as const) : []),
+        ...(c.readyForLiveValidationS2 ? (["S2"] as const) : []),
+      ],
+    }));
+  const readyForLiveAssetsS1 = contracts.filter((c) => c.readyForLiveValidationS1).map((c) => c.asset);
+  const readyForLiveAssetsS2 = contracts.filter((c) => c.readyForLiveValidationS2).map((c) => c.asset);
+
+  const paperTradesCount = Math.max(0, Math.floor(Number(params.paperTradesCount) || 0));
+  const paperNetPnlUsd = round2(Number(params.paperNetPnlUsd) || 0);
+  const paperPerformanceWarningEs =
+    paperTradesCount > 0 && paperNetPnlUsd < 0
+      ? `Atención: aunque el capital alcance, el historial Paper de S1/S2 sigue negativo (${paperTradesCount} trades, -$${Math.abs(paperNetPnlUsd).toFixed(2)}). Valida consistencia antes de activar LIVE.`
+      : null;
 
   const recommendedMinLiveCapitalLongOnlyUsd = round2(
     Math.min(...contracts.map((c) => c.minCapitalMarginLongUsd))
@@ -318,11 +367,15 @@ export function computeCfmMarginFeasibility(params: {
 
   const anyOvernight = assetsFittingOvernightLong.length > 0;
   const anyIntraday = assetsFittingIntraday.length > 0;
-  const anyRiskPass = assetsFittingS1Risk.length > 0 || assetsFittingS2Risk.length > 0;
+  const anyReadyForLive = readyForLiveContracts.length > 0;
+
+  const readyListLabel = readyForLiveContracts
+    .map((rc) => `${rc.asset} (${rc.strategies.join("/")})`)
+    .join(", ");
 
   let overallStatus: CfmOverallFeasibilityStatus = "OK";
-  let canOpenAnyLivePositionSafely = true;
-  let headlineEs = "Margen CFM suficiente para operar 1 contrato overnight dentro de reglas.";
+  let canOpenAnyLivePositionSafely = anyReadyForLive;
+  let headlineEs = `LISTO PARA VALIDAR EN LIVE: ${readyListLabel}.`;
   let warningMessageEs: string | null = null;
 
   if (!anyOvernight) {
@@ -343,7 +396,7 @@ export function computeCfmMarginFeasibility(params: {
         `Capital mínimo realista en LIVE: $${recommendedMinLiveCapitalLongOnlyUsd.toFixed(2)} solo para margen overnight Long, ` +
         `o ~$${Math.max(recommendedMinLiveCapitalS1Usd, recommendedMinLiveCapitalS2Usd).toFixed(2)} para respetar riesgo y redondeo ≤ ${s1Overshoot.toFixed(2)}x.`;
     }
-  } else if (!anyRiskPass) {
+  } else if (!anyReadyForLive) {
     overallStatus = "MARGIN_WARNING";
     canOpenAnyLivePositionSafely = false;
     headlineEs = `Cubre margen en ${assetsFittingOvernightLong.join(", ")}, pero 1 ct excede el tope de riesgo (${(s1RiskPct * 100).toFixed(2)}%/${(s2RiskPct * 100).toFixed(2)}% × ${s1Overshoot.toFixed(2)}x).`;
@@ -352,12 +405,17 @@ export function computeCfmMarginFeasibility(params: {
       `la pérdida estimada en Stop Loss (incl. comisiones CFM $0.30 ida y vuelta) supera el límite de riesgo por operación ` +
       `(S1 ${(s1RiskPct * 100).toFixed(2)}% o S2 ${(s2RiskPct * 100).toFixed(2)}% × redondeo ≤ ${s1Overshoot.toFixed(2)}x). ` +
       `S1/S2 omitirán esas entradas automáticamente; capital mínimo realista recomendado: S1 ~$${recommendedMinLiveCapitalS1Usd.toFixed(2)}, S2 ~$${recommendedMinLiveCapitalS2Usd.toFixed(2)}.`;
-  } else if (assetsFittingOvernightLong.length < 3) {
+  } else if (readyForLiveContracts.length < 3 || readyForLiveContracts.some((rc) => rc.strategies.length < 2)) {
     overallStatus = "MARGIN_WARNING";
-    headlineEs = `Operativa parcial: margen overnight cubierto en ${assetsFittingOvernightLong.join(", ")}.`;
+    headlineEs = `LISTO PARA VALIDAR EN LIVE (parcial): ${readyListLabel}.`;
     warningMessageEs =
-      `Con $${avail.toFixed(2)} solo puedes cubrir margen overnight Long en ${assetsFittingOvernightLong.join(", ")}. ` +
-      `Los contratos restantes quedan bloqueados hasta aumentar colateral.`;
+      `Con $${avail.toFixed(2)} cumplen margen overnight y riesgo SL únicamente: ${readyListLabel}. ` +
+      `Los demás contratos/estrategias quedan bloqueados por margen o riesgo hasta aumentar colateral.` +
+      (paperPerformanceWarningEs ? ` ${paperPerformanceWarningEs}` : "");
+  } else {
+    overallStatus = "OK";
+    headlineEs = `LISTO PARA VALIDAR EN LIVE: ${readyListLabel}.`;
+    warningMessageEs = paperPerformanceWarningEs;
   }
 
   const resolvedPriceSource: CfmMarginFeasibilityReport["priceSource"] =
@@ -381,6 +439,12 @@ export function computeCfmMarginFeasibility(params: {
     assetsFittingOvernightShort,
     assetsFittingS1Risk,
     assetsFittingS2Risk,
+    readyForLiveContracts,
+    readyForLiveAssetsS1,
+    readyForLiveAssetsS2,
+    paperTradesCount,
+    paperNetPnlUsd,
+    paperPerformanceWarningEs,
     recommendedMinLiveCapitalLongOnlyUsd,
     recommendedMinLiveCapitalWithShortUsd,
     recommendedMinLiveCapitalS1Usd,

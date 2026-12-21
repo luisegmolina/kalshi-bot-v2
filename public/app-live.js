@@ -2553,15 +2553,15 @@ window.__stratLabel = window.__stratLabel || function (m) {
         const dPct = strike && signedDiff != null ? (signedDiff / strike) * 100 : null;
         const dCls = signedDiff != null && signedDiff >= 0 ? "text-emerald-400" : "text-rose-400";
         el.innerHTML =
-          `<span class="text-slate-400">${formatLocalChartTime(hoverTick.time, true)}</span> ` +
-          `<span class="text-white font-semibold">${feedMeta.prefix} ${fmtChartPx(hoverTick.value)}</span> ` +
-          (strike ? `<span class="text-slate-500">vs</span> <span class="text-slate-200 font-semibold">Target ${fmtChartPx(strike)}</span> ` : "") +
-          (signedDiff != null ? `<span class="${dCls}">Δ ${signedDiff >= 0 ? "+" : ""}${fmtChartPx(signedDiff)} (${dPct >= 0 ? "+" : ""}${dPct.toFixed(2)}%)</span> ` : "") +
+          `<span class="inline-block whitespace-nowrap text-slate-400 mr-2">${formatLocalChartTime(hoverTick.time, true)}</span>` +
+          `<span class="inline-block whitespace-nowrap text-white font-semibold mr-2">${feedMeta.prefix} ${fmtChartPx(hoverTick.value)}</span>` +
+          (strike ? `<span class="inline-block whitespace-nowrap mr-2"><span class="text-slate-500">vs</span> <span class="text-slate-200 font-semibold">Target ${fmtChartPx(strike)}</span></span>` : "") +
+          (signedDiff != null ? `<span class="inline-block whitespace-nowrap ${dCls} mr-2">Δ ${signedDiff >= 0 ? "+" : ""}${fmtChartPx(signedDiff)} (${dPct >= 0 ? "+" : ""}${dPct.toFixed(2)}%)</span>` : "") +
           `<br>` +
-          (p.ema5 ? `<span class="text-sky-400">EMA5 ${fmtChartPx(hoverTick.ema5)}</span> ` : "") +
-          (p.ema15 ? `<span class="text-amber-400">EMA15 ${fmtChartPx(hoverTick.ema15)}</span> ` : "") +
-          (p.vwap ? `<span class="text-violet-400">VWAP ${fmtChartPx(hoverTick.vwap)}</span> ` : "") +
-          (p.rsi ? `<span class="text-purple-300">RSI ${Number(hoverTick.rsi || 50).toFixed(1)}</span>` : "");
+          (p.ema5 ? `<span class="inline-block whitespace-nowrap text-sky-400 mr-2">EMA5 ${fmtChartPx(hoverTick.ema5)}</span>` : "") +
+          (p.ema15 ? `<span class="inline-block whitespace-nowrap text-amber-400 mr-2">EMA15 ${fmtChartPx(hoverTick.ema15)}</span>` : "") +
+          (p.vwap ? `<span class="inline-block whitespace-nowrap text-violet-400 mr-2">VWAP ${fmtChartPx(hoverTick.vwap)}</span>` : "") +
+          (p.rsi ? `<span class="inline-block whitespace-nowrap text-purple-300">RSI ${Number(hoverTick.rsi || 50).toFixed(1)}</span>` : "");
         return;
       }
 
@@ -2579,26 +2579,26 @@ window.__stratLabel = window.__stratLabel || function (m) {
       const dispEma15 = liveInd ? liveInd.ema15 : c.ema15;
       const dispVwap = liveInd ? liveInd.vwap : c.vwap;
       const truthPrefix = ref
-        ? `<span class="text-emerald-300 font-semibold">${feedMeta.prefix} ${fmtChartPx(liveRefPx)}</span> ` +
-          (strike ? `<span class="text-slate-500">vs</span> <span class="text-white font-semibold">Target ${fmtChartPx(strike)}</span> ` : "") +
-          (dStrike != null ? `<span class="${dCls}">Δ ${dStrike >= 0 ? "+" : ""}${fmtChartPx(dStrike)}${ref.signed_dist_pct != null ? ` (${ref.signed_dist_pct >= 0 ? "+" : ""}${Number(ref.signed_dist_pct).toFixed(2)}%)` : ""}</span> ` : "") +
-          `<span class="text-slate-400">Vel30s ${Number(ref.vel_30s_pct || 0) >= 0 ? "+" : ""}${Number(ref.vel_30s_pct || 0).toFixed(3)}%</span> ` +
-          `<span class="text-slate-400">Cruces ${ref.target_crossings_round ?? 0}</span> ` +
-          `<span class="text-slate-600">|</span> `
+        ? `<span class="inline-block whitespace-nowrap text-emerald-300 font-semibold mr-2">${feedMeta.prefix} ${fmtChartPx(liveRefPx)}</span>` +
+          (strike ? `<span class="inline-block whitespace-nowrap mr-2"><span class="text-slate-500">vs</span> <span class="text-white font-semibold">Target ${fmtChartPx(strike)}</span></span>` : "") +
+          (dStrike != null ? `<span class="inline-block whitespace-nowrap ${dCls} mr-2">Δ ${dStrike >= 0 ? "+" : ""}${fmtChartPx(dStrike)}${ref.signed_dist_pct != null ? ` (${ref.signed_dist_pct >= 0 ? "+" : ""}${Number(ref.signed_dist_pct).toFixed(2)}%)` : ""}</span>` : "") +
+          `<span class="inline-block whitespace-nowrap text-slate-400 mr-2">Vel30s ${Number(ref.vel_30s_pct || 0) >= 0 ? "+" : ""}${Number(ref.vel_30s_pct || 0).toFixed(3)}%</span>` +
+          `<span class="inline-block whitespace-nowrap text-slate-400 mr-2">Cruces ${ref.target_crossings_round ?? 0}</span>` +
+          `<span class="inline-block whitespace-nowrap text-slate-600 mr-2">|</span>`
         : "";
       el.innerHTML =
         truthPrefix +
-        `<span class="text-slate-500">O</span> <span class="${cls}">${fmtChartPx(c.open)}</span> ` +
-        `<span class="text-slate-500">H</span> <span class="${cls}">${fmtChartPx(c.high)}</span> ` +
-        `<span class="text-slate-500">L</span> <span class="${cls}">${fmtChartPx(c.low)}</span> ` +
-        `<span class="text-slate-500">C</span> <span class="${cls}">${fmtChartPx(c.close)}</span> ` +
-        `<span class="${cls}">${up ? "+" : ""}${pct.toFixed(2)}%</span>` +
-        (p.vol ? ` <span class="text-slate-500">Vol</span> <span class="text-slate-300">${fmtChartVol(c.volume)}</span>` : "") +
+        `<span class="inline-block whitespace-nowrap mr-2"><span class="text-slate-500">O</span> <span class="${cls}">${fmtChartPx(c.open)}</span></span>` +
+        `<span class="inline-block whitespace-nowrap mr-2"><span class="text-slate-500">H</span> <span class="${cls}">${fmtChartPx(c.high)}</span></span>` +
+        `<span class="inline-block whitespace-nowrap mr-2"><span class="text-slate-500">L</span> <span class="${cls}">${fmtChartPx(c.low)}</span></span>` +
+        `<span class="inline-block whitespace-nowrap mr-2"><span class="text-slate-500">C</span> <span class="${cls}">${fmtChartPx(c.close)}</span></span>` +
+        `<span class="inline-block whitespace-nowrap ${cls} mr-2">${up ? "+" : ""}${pct.toFixed(2)}%</span>` +
+        (p.vol ? `<span class="inline-block whitespace-nowrap"><span class="text-slate-500">Vol</span> <span class="text-slate-300">${fmtChartVol(c.volume)}</span></span>` : "") +
         `<br>` +
-        (p.ema5 ? `<span class="text-sky-400">EMA5 ${fmtChartPx(dispEma5)}</span> ` : "") +
-        (p.ema15 ? `<span class="text-amber-400">EMA15 ${fmtChartPx(dispEma15)}</span> ` : "") +
-        (p.vwap ? `<span class="text-violet-400">VWAP ${fmtChartPx(dispVwap)}</span> ` : "") +
-        (dStrike != null && !ref ? `<span class="${dCls}">Δ Target ${dStrike >= 0 ? "+" : ""}${fmtChartPx(dStrike)}</span>` : "");
+        (p.ema5 ? `<span class="inline-block whitespace-nowrap text-sky-400 mr-2">EMA5 ${fmtChartPx(dispEma5)}</span>` : "") +
+        (p.ema15 ? `<span class="inline-block whitespace-nowrap text-amber-400 mr-2">EMA15 ${fmtChartPx(dispEma15)}</span>` : "") +
+        (p.vwap ? `<span class="inline-block whitespace-nowrap text-violet-400 mr-2">VWAP ${fmtChartPx(dispVwap)}</span>` : "") +
+        (dStrike != null && !ref ? `<span class="inline-block whitespace-nowrap ${dCls}">Δ Target ${dStrike >= 0 ? "+" : ""}${fmtChartPx(dStrike)}</span>` : "");
     }
 
     function initTvChart() {

@@ -203,12 +203,18 @@
         `(redondeo ≤ ${Number(feas.s1MaxRoundingOvershoot || 1.5).toFixed(2)}x) · Base ${pxLabel}.`;
     }
 
+    const readyContracts = Array.isArray(feas.readyForLiveContracts) ? feas.readyForLiveContracts : [];
+    const paperWarnEl = document.getElementById("cbCfmMarginPaperWarn");
+
     if (badge) {
       if (feas.overallStatus === "OK") {
-        badge.textContent = "MARGEN OK";
-        badge.className = "px-2.5 py-1 rounded bg-emerald-500/20 border border-emerald-400/40 font-mono text-[10px] font-bold text-emerald-200 uppercase self-start sm:self-center whitespace-nowrap";
+        badge.textContent = "LISTO PARA VALIDAR EN LIVE";
+        badge.className = "px-2.5 py-1 rounded bg-emerald-500/20 border border-emerald-400/45 font-mono text-[10px] font-bold text-emerald-200 uppercase self-start sm:self-center whitespace-nowrap";
+      } else if (readyContracts.length > 0) {
+        badge.textContent = "LISTO PARCIAL (LIVE)";
+        badge.className = "px-2.5 py-1 rounded bg-sky-500/20 border border-sky-400/45 font-mono text-[10px] font-bold text-sky-200 uppercase self-start sm:self-center whitespace-nowrap";
       } else if (feas.overallStatus === "MARGIN_WARNING") {
-        badge.textContent = "MARGEN / RIESGO PARCIAL";
+        badge.textContent = "MARGEN OK · RIESGO EXCEDE";
         badge.className = "px-2.5 py-1 rounded bg-amber-500/20 border border-amber-400/45 font-mono text-[10px] font-bold text-amber-200 uppercase self-start sm:self-center whitespace-nowrap";
       } else {
         badge.textContent = "SALDO INSUFICIENTE";
@@ -217,7 +223,14 @@
     }
 
     if (alertBox) {
-      if (feas.warningMessageEs) {
+      if (feas.overallStatus === "OK" && readyContracts.length > 0) {
+        alertBox.textContent = "✅ " + feas.headlineEs;
+        alertBox.className = "rounded-lg bg-emerald-500/15 border border-emerald-400/40 px-3.5 py-2.5 text-xs text-emerald-100 leading-relaxed font-medium";
+      } else if (readyContracts.length > 0) {
+        const list = readyContracts.map((rc) => `${rc.asset} (${(rc.strategies || []).join("/")})`).join(", ");
+        alertBox.textContent = `ℹ️ LISTO PARA VALIDAR EN LIVE (parcial): ${list}. ${feas.warningMessageEs || ""}`.trim();
+        alertBox.className = "rounded-lg bg-sky-500/15 border border-sky-400/40 px-3.5 py-2.5 text-xs text-sky-100 leading-relaxed font-medium";
+      } else if (feas.warningMessageEs) {
         alertBox.textContent = "⚠️ " + feas.warningMessageEs;
         alertBox.className =
           feas.overallStatus === "BLOCKED_INSUFFICIENT_MARGIN"
@@ -229,6 +242,16 @@
       }
     }
 
+    if (paperWarnEl) {
+      if (feas.paperPerformanceWarningEs && readyContracts.length > 0) {
+        paperWarnEl.textContent = "⚠️ " + feas.paperPerformanceWarningEs;
+        paperWarnEl.className = "rounded-lg bg-amber-500/15 border border-amber-400/40 px-3.5 py-2 text-xs text-amber-100 leading-relaxed font-medium";
+      } else {
+        paperWarnEl.className = "hidden";
+        paperWarnEl.textContent = "";
+      }
+    }
+
     const rows = Array.isArray(feas.contracts) ? feas.contracts : [];
     if (rows.length === 0) {
       tbody.innerHTML = '<tr><td colspan="8" class="py-3 text-center text-slate-400">Sin datos de contratos CFM.</td></tr>';
@@ -237,18 +260,22 @@
 
     tbody.innerHTML = rows
       .map((c) => {
-        const stCls =
-          c.status === "OK_OVERNIGHT"
-            ? "bg-emerald-500/20 border border-emerald-400/40 text-emerald-200"
-            : c.status === "SOLO_INTRADAY"
-              ? "bg-amber-500/20 border border-amber-400/40 text-amber-200"
-              : "bg-rose-500/20 border border-rose-500/40 text-rose-200";
-        const stLabel =
-          c.status === "OK_OVERNIGHT"
-            ? "OK OVERNIGHT"
-            : c.status === "SOLO_INTRADAY"
-              ? "SOLO INTRADAY"
-              : "NO ALCANZA";
+        const readyStrats = [
+          c.readyForLiveValidationS1 ? "S1" : null,
+          c.readyForLiveValidationS2 ? "S2" : null,
+        ].filter(Boolean);
+        let stCls = "bg-rose-500/20 border border-rose-500/40 text-rose-200";
+        let stLabel = "NO ALCANZA";
+        if (readyStrats.length > 0) {
+          stCls = "bg-emerald-500/20 border border-emerald-400/45 text-emerald-200";
+          stLabel = `LISTO LIVE (${readyStrats.join("/")})`;
+        } else if (c.status === "OK_OVERNIGHT") {
+          stCls = "bg-amber-500/20 border border-amber-400/40 text-amber-200";
+          stLabel = "MARGEN OK · RIESGO";
+        } else if (c.status === "SOLO_INTRADAY") {
+          stCls = "bg-amber-500/20 border border-amber-400/40 text-amber-200";
+          stLabel = "SOLO INTRADAY";
+        }
         const riskMark = (ok, label) =>
           `<span class="${ok ? "text-emerald-300" : "text-rose-300"}">${label}:${ok ? "OK" : "EXCEDE"}</span>`;
 
@@ -260,7 +287,7 @@
           <td class="py-2 px-2 text-right whitespace-nowrap ${c.fitsOvernightLong ? "text-emerald-300" : "text-rose-300"}">${fmtAbsUsd(c.overnightMarginLongPerCtUsd)} / ${fmtAbsUsd(c.overnightMarginShortPerCtUsd)}<div class="text-[9px] text-slate-400">${c.overnightMarginRateLongPct}% / ${c.overnightMarginRateShortPct}%</div></td>
           <td class="py-2 px-2 text-right whitespace-nowrap text-slate-200">${fmtAbsUsd(c.est1CtStopRiskS1Usd)}<div class="text-[9px]">${riskMark(c.fitsS1RiskRule, "S1")} · ${riskMark(c.fitsS2RiskRule, "S2")}</div></td>
           <td class="py-2 px-2 text-right whitespace-nowrap text-sky-200">${fmtAbsUsd(c.minRealisticLiveCapitalS1Usd)} / ${fmtAbsUsd(c.minRealisticLiveCapitalS2Usd)}<div class="text-[9px] text-slate-400">Margen L: ${fmtAbsUsd(c.minCapitalMarginLongUsd)}</div></td>
-          <td class="py-2 pl-2 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded text-[9px] font-bold ${stCls}">${stLabel}</span></td>
+          <td class="py-2 pl-2 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded text-[9px] font-bold whitespace-nowrap ${stCls}">${stLabel}</span></td>
         </tr>`;
       })
       .join("");
@@ -270,7 +297,7 @@
         `Mínimo realista LIVE (para 1 ct overnight con buffer ${feas.maxMarginUtilizationPct}% y riesgo): ` +
         `S1 ≈ ${fmtAbsUsd(feas.recommendedMinLiveCapitalS1Usd)} · S2 ≈ ${fmtAbsUsd(feas.recommendedMinLiveCapitalS2Usd)} ` +
         `(solo margen overnight Long: ${fmtAbsUsd(feas.recommendedMinLiveCapitalLongOnlyUsd)} / Short: ${fmtAbsUsd(feas.recommendedMinLiveCapitalWithShortUsd)}). ` +
-        `No se enviarán órdenes reales mientras no se cumpla el margen.`;
+        `No se enviarán órdenes reales mientras no se cumpla el margen o sigas en modo Paper.`;
     }
   }
 
@@ -628,7 +655,10 @@
         "text-xl font-extrabold font-mono tabular-nums " +
         (ov.pnl.consolidatedWeekUsd > 0 ? "text-emerald-300" : ov.pnl.consolidatedWeekUsd < 0 ? "text-rose-300" : "text-slate-200");
     }
-    setTxt("pfWeekKeySub", "Lunes Chicago: " + ov.chicagoMondayWeekKey);
+    const wkEl = document.getElementById("pfWeekKeySub");
+    if (wkEl) {
+      wkEl.innerHTML = 'Lunes Chicago: <span class="whitespace-nowrap">' + escHtml(ov.chicagoMondayWeekKey || "--") + "</span>";
+    }
     setTxt("pfWeeklyLimitBadge", "Pausa -" + (ov.budget.weeklyLossLimitPct * 100).toFixed(1) + "%");
     setTxt("pfWeeklyLimitUsdSub", "Tope semanal: -$" + ov.budget.weeklyLossLimitUsd.toFixed(2));
 
@@ -1190,6 +1220,9 @@
         const data = await apiJson("/api/portfolio/overview" + refreshQs);
         renderOverviewUi.call(this, data);
         await refreshPositionsAndTrades();
+        if (wantFreshBalance && window.CoinbaseProChartsUI && typeof window.CoinbaseProChartsUI.refreshAnalytics === "function") {
+          void window.CoinbaseProChartsUI.refreshAnalytics({ force: false });
+        }
 
         if (wantToast) {
           const cbBal = data && data.coinbase_balance ? data.coinbase_balance : null;

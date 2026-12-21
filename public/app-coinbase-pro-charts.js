@@ -649,12 +649,33 @@
       }
     }
 
+    const capBase = payload?.capital_base || null;
+    const isLiveBase = capBase?.mode === "live_real" || state.analyticsMode === "live";
+    const baseLabelTxt = isLiveBase
+      ? `Base Real Coinbase: ${capBase?.realCoinbaseBalanceUsd !== null && capBase?.realCoinbaseBalanceUsd !== undefined ? fmtMoney(capBase.realCoinbaseBalanceUsd, false) : "--"}`
+      : `Base Paper: ${fmtMoney(capBase?.initialCapitalUsd ?? s.initialCapitalUsd ?? 5250, false)}`;
+    const realBalanceSuffix =
+      !isLiveBase && capBase?.realCoinbaseBalanceUsd !== null && capBase?.realCoinbaseBalanceUsd !== undefined
+        ? ` · Real CB: ${fmtMoney(capBase.realCoinbaseBalanceUsd, false)}`
+        : "";
+
+    const baseBadge = document.getElementById("cbAnCapitalBaseBadge");
+    if (baseBadge) {
+      baseBadge.textContent = baseLabelTxt;
+      baseBadge.className = isLiveBase
+        ? "px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 font-mono text-[10px] font-bold text-emerald-200 whitespace-nowrap"
+        : "px-2 py-0.5 rounded bg-sky-500/15 border border-sky-400/40 font-mono text-[10px] font-bold text-sky-200 whitespace-nowrap";
+    }
+
     setTxt(
       "cbAnKpiPnl",
       fmtMoney(s.netPnlUsd, true),
       "text-lg sm:text-xl font-extrabold font-mono tabular-nums " + (s.netPnlUsd > 0 ? "text-emerald-300" : s.netPnlUsd < 0 ? "text-rose-300" : "text-slate-200")
     );
-    setTxt("cbAnKpiEquity", "Equity: " + fmtMoney(s.currentEquityUsd, false));
+    setTxt(
+      "cbAnKpiEquity",
+      `Equity: ${fmtMoney(s.currentEquityUsd, false)} (${isLiveBase ? "Base Real" : "Base Paper"} ${fmtMoney(s.initialCapitalUsd, false)})`
+    );
     setTxt("cbAnKpiWinRate", Number(s.winRatePct || 0).toFixed(1) + "%");
     setTxt("cbAnKpiTradesSub", `${s.tradesCount} trades (${s.winsCount}W / ${s.lossesCount}L)`);
     setTxt("cbAnKpiPf", Number(s.profitFactor || 0).toFixed(2));
@@ -662,10 +683,10 @@
     setTxt("cbAnKpiExpR", Number(s.expectancyR || 0).toFixed(3) + "R");
     setTxt("cbAnKpiFees", "Fees+Fund: " + fmtMoney((s.totalFeesUsd || 0) + (s.totalFundingUsd || 0), false));
     setTxt("cbAnKpiMaxDd", Number(s.maxDrawdownPct || 0).toFixed(2) + "%");
-    setTxt("cbAnKpiSourceNote", `${state.analyticsMode.toUpperCase()} · ${state.analyticsAsset}`);
+    setTxt("cbAnKpiSourceNote", `${baseLabelTxt} · ${state.analyticsAsset}`);
 
     const eqCurve = Array.isArray(live.equityCurve) ? live.equityCurve : [];
-    setTxt("cbAnEquityMeta", eqCurve.length + " cierres registrados");
+    setTxt("cbAnEquityMeta", `${baseLabelTxt}${realBalanceSuffix} · ${eqCurve.length} cierres`);
     try {
       lwAnEquityChart = renderLightweightAreaChart(
         "cbAnalyticsEquityChart",
@@ -914,7 +935,7 @@
       state.analyticsFetching = true;
       try {
         syncAnalyticsSelectControls();
-        const qs = `?mode=${encodeURIComponent(state.analyticsMode)}&asset=${encodeURIComponent(state.analyticsAsset)}&_ts=${Date.now()}`;
+        const qs = `?mode=${encodeURIComponent(state.analyticsMode)}&asset=${encodeURIComponent(state.analyticsAsset)}${force ? "&refresh_balance=1" : ""}&_ts=${Date.now()}`;
         const data = await apiGet("/api/coinbase/analytics" + qs);
         renderAnalyticsView(data);
       } catch (err) {

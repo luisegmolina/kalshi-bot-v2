@@ -7,7 +7,10 @@ import {
   buildStrategyValidationSummary,
   computeCfmMarginFeasibility,
 } from "./coinbaseMarginFeasibility.js";
-import { buildCoinbaseAnalyticsReport } from "./coinbaseMarketAnalytics.js";
+import {
+  buildCoinbaseAnalyticsReport,
+  resolveCoinbaseAnalyticsCapitalBase,
+} from "./coinbaseMarketAnalytics.js";
 import { getPresetRulesById } from "./coinbaseRulesConfig.js";
 import type { CoinbaseTradeRecord } from "./database.js";
 
@@ -297,4 +300,181 @@ test("UI templates remove broken ↻ glyph, align S2 short checkbox, avoid hydra
   const legendLine = indexHtml.split("\n").find((l) => l.includes('id="chartLegend"')) || "";
   assert.ok(legendLine.includes("whitespace-normal"));
   assert.equal(legendLine.includes("whitespace-nowrap"), false);
+
+  // V2.177.0: s1-/s2- nowrap, Chicago date nowrap, no broken ⛶ glyph, Base Paper badge & Paper warn slot, OHLC nowrap spans
+  assert.ok(partialHtml.includes('whitespace-nowrap shrink-0">s1- / s2-</span>'));
+  assert.ok(portfolioJs.includes('Lunes Chicago: <span class="whitespace-nowrap">'));
+  assert.equal(indexHtml.includes("⛶"), false);
+  assert.ok(partialHtml.includes('id="cbAnCapitalBaseBadge"'));
+  assert.ok(partialHtml.includes('id="cbCfmMarginPaperWarn"'));
+  const appLiveJs = fs.readFileSync(path.resolve(process.cwd(), "public/app-live.js"), "utf8");
+  assert.ok(appLiveJs.includes('whitespace-nowrap mr-2"><span class="text-slate-500">H</span>'));
+});
+
+test("V2.177.0: dynamic CFM recalculation marks LISTO PARA VALIDAR EN LIVE only when margin + risk pass, and reminds on negative Paper history", () => {
+  const proRules = getPresetRulesById("pro_profitable");
+  assert.ok(proRules);
+  const rules = {
+    s1: { ...proRules.s1, riskPerTradePct: 0.0125, maxRoundingRiskOvershoot: 1.5 },
+    s2: { ...proRules.s2, maxTotalRiskPct: 0.005 },
+  };
+  const prices = { BTC: 90_000, ETH: 3_000, SOL: 150 };
+
+  // Intermediate deposit: $350 total ($157.50 S1 / $105 S2) -> ETH fits overnight ($72.38) and passes S1 risk ($144),
+  // NOT S2 risk ($280), while BTC/SOL still fail overnight/risk.
+  const repPartial = computeCfmMarginFeasibility({
+    availableMarginUsd: 350,
+    marginSource: "cfm_margin",
+    s1CapitalUsd: 157.5,
+    s2CapitalUsd: 105,
+    rules,
+    prices,
+    priceSource: "live_book",
+    paperTradesCount: 4,
+    paperNetPnlUsd: -15.36,
+  });
+  assert.equal(repPartial.overallStatus, "MARGIN_WARNING");
+  assert.equal(repPartial.canOpenAnyLivePositionSafely, true);
+  assert.ok(repPartial.headlineEs.includes("LISTO PARA VALIDAR EN LIVE"));
+  assert.deepEqual(
+    repPartial.readyForLiveContracts.map((rc) => `${rc.asset}:${rc.strategies.join("/")}`),
+    ["ETH:S1"]
+  );
+  assert.ok(repPartial.paperPerformanceWarningEs?.includes("4 trades"));
+  assert.ok(repPartial.paperPerformanceWarningEs?.includes("-$15.36"));
+  assert.ok(repPartial.warningMessageEs?.includes("-$15.36"));
+
+  const ethPartial = repPartial.contracts.find((c) => c.asset === "ETH")!;
+  const btcPartial = repPartial.contracts.find((c) => c.asset === "BTC")!;
+  assert.equal(ethPartial.readyForLiveValidationS1, true);
+  assert.equal(ethPartial.readyForLiveValidationS2, false);
+  assert.equal(btcPartial.readyForLiveValidationAny, false);
+
+  // Larger deposit: $2,500 total ($1,125 S1 / $750 S2) -> BTC/ETH/SOL cover overnight + S1, only BTC/ETH cover S2 ($804 BTC S2)
+  const repLarge = computeCfmMarginFeasibility({
+    availableMarginUsd: 2_500,
+    marginSource: "cfm_margin",
+    s1CapitalUsd: 1_125,
+    s2CapitalUsd: 750,
+    rules,
+    prices,
+    priceSource: "live_book",
+    paperTradesCount: 4,
+    paperNetPnlUsd: -15.36,
+  });
+  assert.equal(repLarge.canOpenAnyLivePositionSafely, true);
+  assert.deepEqual(repLarge.readyForLiveAssetsS1, ["BTC", "ETH", "SOL"]);
+  assert.deepEqual(repLarge.readyForLiveAssetsS2, ["ETH", "SOL"]);
+  assert.ok(repLarge.paperPerformanceWarningEs?.includes("-$15.36"));
+
+  // Full coverage ($3,000 -> S1 $1,350 / S2 $900) -> overallStatus OK + still shows negative Paper reminder
+  const repFull = computeCfmMarginFeasibility({
+    availableMarginUsd: 3_000,
+    marginSource: "cfm_margin",
+    s1CapitalUsd: 1_350,
+    s2CapitalUsd: 900,
+    rules,
+    prices,
+    priceSource: "live_book",
+    paperTradesCount: 4,
+    paperNetPnlUsd: -15.36,
+  });
+  assert.equal(repFull.overallStatus, "OK");
+  assert.ok(repFull.headlineEs.startsWith("LISTO PARA VALIDAR EN LIVE:"));
+  assert.ok(repFull.warningMessageEs?.includes("-$15.36"));
+});
+
+test("V2.177.0: Analítica Pro Coinbase separates Base Paper ($5,250) from Base Real Coinbase in LIVE without $100 floor", () => {
+  const trades: CoinbaseTradeRecord[] = [
+    {
+      id: 1,
+      user_id: 1,
+      mode: "paper",
+      system: "S1",
+      asset: "BTC",
+      product_id: "BIP-20DEC30-CDE",
+      client_order_id: "s1-btc-1",
+      side: "LONG",
+      contracts: 1,
+      entry_price: 90000,
+      exit_price: 91500,
+      notional_usd: 900,
+      pnl_usd: -15.36,
+      fee_usd: 0.3,
+      funding_usd: 0,
+      realized_r: -0.5,
+      exit_reason: "HARD_STOP",
+      created_at: "2026-12-20T10:00:00.000Z",
+    },
+  ];
+
+  const baseAll = resolveCoinbaseAnalyticsCapitalBase({
+    modeFilter: "all",
+    paperTotalCapitalUsd: 7000,
+    s1Pct: 45,
+    s2Pct: 30,
+    realCoinbaseBalanceUsd: 325.4,
+    realBalanceSource: "cfm_margin",
+  });
+  assert.equal(baseAll.mode, "paper");
+  assert.equal(baseAll.label, "Base Paper");
+  assert.equal(baseAll.initialCapitalUsd, 5250);
+  assert.equal(baseAll.realCoinbaseBalanceUsd, 325.4);
+
+  const basePaper = resolveCoinbaseAnalyticsCapitalBase({
+    modeFilter: "paper",
+    paperTotalCapitalUsd: 7000,
+    s1Pct: 45,
+    s2Pct: 30,
+    realCoinbaseBalanceUsd: 325.4,
+  });
+  assert.equal(basePaper.label, "Base Paper");
+  assert.equal(basePaper.initialCapitalUsd, 5250);
+
+  const repPaper = buildCoinbaseAnalyticsReport({
+    trades,
+    initialCapitalUsd: basePaper.initialCapitalUsd,
+    modeFilter: "paper",
+  });
+  assert.equal(repPaper.summary.initialCapitalUsd, 5250);
+  assert.equal(repPaper.summary.currentEquityUsd, 5234.64);
+
+  // LIVE uses exact real balance without any $100 floor (even for small balances like $48.78 or $0)
+  const baseLiveSmall = resolveCoinbaseAnalyticsCapitalBase({
+    modeFilter: "live",
+    paperTotalCapitalUsd: 7000,
+    s1Pct: 45,
+    s2Pct: 30,
+    realCoinbaseBalanceUsd: 48.78,
+  });
+  assert.equal(baseLiveSmall.mode, "live_real");
+  assert.equal(baseLiveSmall.label, "Base Real Coinbase");
+  assert.equal(baseLiveSmall.initialCapitalUsd, 48.78);
+
+  const baseLiveZero = resolveCoinbaseAnalyticsCapitalBase({
+    modeFilter: "live",
+    paperTotalCapitalUsd: 7000,
+    s1Pct: 45,
+    s2Pct: 30,
+    realCoinbaseBalanceUsd: 0,
+  });
+  assert.equal(baseLiveZero.initialCapitalUsd, 0);
+
+  const repLiveZero = buildCoinbaseAnalyticsReport({
+    trades,
+    initialCapitalUsd: baseLiveZero.initialCapitalUsd,
+    modeFilter: "live",
+  });
+  assert.equal(repLiveZero.summary.initialCapitalUsd, 0);
+  assert.equal(repLiveZero.summary.tradesCount, 0);
+
+  // LIVE with newly deposited funds ($325.40) uses $325.40 directly
+  const baseLiveDeposited = resolveCoinbaseAnalyticsCapitalBase({
+    modeFilter: "live",
+    paperTotalCapitalUsd: 7000,
+    s1Pct: 45,
+    s2Pct: 30,
+    realCoinbaseBalanceUsd: 325.4,
+  });
+  assert.equal(baseLiveDeposited.initialCapitalUsd, 325.4);
 });

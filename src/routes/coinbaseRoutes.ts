@@ -47,6 +47,7 @@ import {
   buildCoinbaseAnalyticsReport,
   buildCoinbaseMarketChartsData,
   evaluateAssetLiveGates,
+  resolveCoinbaseAnalyticsCapitalBase,
 } from "../coinbaseMarketAnalytics.js";
 import {
   buildCdpPermissionsSummary,
@@ -508,12 +509,15 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
             ? "effective_balance"
             : "paper_capital";
 
-    // When real CFM balance is available, evaluate live risk feasibility against real balance
-    // using the configured S1/S2 percentage split (so users immediately see why $48.78 blocks 1 ct).
+    // Evaluate live risk feasibility dynamically against the real CFM balance read from CDP
+    // using the configured S1/S2 percentage split (no hardcoded historical balance).
     const feasibilityBaseUsd =
       realMarginUsd !== null ? realMarginUsd : overview.budget.totalCapitalUsd;
     const s1BasisUsd = Number(((feasibilityBaseUsd * overview.budget.s1Pct) / 100).toFixed(2));
     const s2BasisUsd = Number(((feasibilityBaseUsd * overview.budget.s2Pct) / 100).toFixed(2));
+
+    const paperTradesForFeas = getCoinbaseTrades(user.id, "paper", 500);
+    const paperNetPnlUsd = paperTradesForFeas.reduce((acc, t) => acc + (Number(t.pnl_usd) || 0), 0);
 
     const cfmMarginFeasibility = computeCfmMarginFeasibility({
       availableMarginUsd: feasibilityBaseUsd,
@@ -529,6 +533,8 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
       products: pubMarkets.productsByAsset,
       priceSource: pubMarkets.priceSource,
       maxMarginUtilizationPct: overview.budget.maxMarginUtilizationPct,
+      paperTradesCount: paperTradesForFeas.length,
+      paperNetPnlUsd,
     });
 
     const cdpPermissions = buildCdpPermissionsSummary({
@@ -1374,7 +1380,7 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
     }
   });
 
-  router.get("/api/coinbase/analytics", (req, res) => {
+  router.get("/api/coinbase/analytics", async (req, res) => {
     const user = getCurrentUser(req);
     const rawMode = String(req.query.mode || "all").toLowerCase();
     const modeFilter: "all" | "paper" | "live" =
@@ -1382,16 +1388,39 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
     const rawAsset = String(req.query.asset || "ALL").toUpperCase();
     const assetFilter: "ALL" | CryptoAssetSymbol =
       rawAsset === "BTC" || rawAsset === "ETH" || rawAsset === "SOL" ? rawAsset : "ALL";
+    const forceRefreshBalance =
+      req.query.refresh_balance === "1" || req.query.refresh_balance === "true";
+
+    const [coinbaseBalance] = await Promise.all([
+      readUserCoinbaseBalanceSnapshot(user.id, { forceRefresh: forceRefreshBalance }),
+    ]);
 
     const cfg = getCoinbaseConfigForClient(user.id);
     const trades = getCoinbaseTrades(user.id, undefined, 1000);
     const snapshots = getCoinbaseEquitySnapshots(user.id);
     const supState = portfolioRiskSupervisor.getUserState(user.id);
     const valBudget = validatePortfolioBudgetConfig(supState.budget).budget;
+
+    const realMarginUsd =
+      coinbaseBalance.cfmAvailableMarginUsd !== null && coinbaseBalance.cfmAvailableMarginUsd !== undefined
+        ? coinbaseBalance.cfmAvailableMarginUsd
+        : coinbaseBalance.availableUsd;
+
+    const capitalBase = resolveCoinbaseAnalyticsCapitalBase({
+      modeFilter,
+      paperTotalCapitalUsd: supState.paperCapitalUsd ?? null,
+      s1Pct: valBudget.s1Pct,
+      s2Pct: valBudget.s2Pct,
+      fallbackCryptoCapitalUsd: valBudget.cryptoCapitalUsd,
+      realCoinbaseBalanceUsd: realMarginUsd,
+      realBalanceSource: coinbaseBalance.source,
+      realBalanceFetchedAtIso: coinbaseBalance.fetchedAtIso,
+    });
+
     const liveReport = buildCoinbaseAnalyticsReport({
       trades,
       snapshots,
-      initialCapitalUsd: valBudget.cryptoCapitalUsd || valBudget.totalCapitalUsd || 5250,
+      initialCapitalUsd: capitalBase.initialCapitalUsd,
       modeFilter,
       assetFilter,
     });
@@ -1402,6 +1431,7 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
       mode_filter: modeFilter,
       asset_filter: assetFilter,
       counts_by_mode: liveReport.modeCounts,
+      capital_base: capitalBase,
       budget: valBudget,
       live: liveReport,
       empirical_backtest: getEmpiricalSummary(),

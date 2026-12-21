@@ -60,7 +60,7 @@
         <span id="pfWeeklyLimitBadge" class="text-[10px] text-rose-300 whitespace-nowrap">Pausa --</span>
       </div>
       <div id="pfWeekPnlVal" class="text-xl font-extrabold font-mono text-slate-200 tabular-nums">--</div>
-      <div id="pfWeekKeySub" class="text-[11px] font-mono text-slate-400 leading-snug break-words">Semana Chicago: --</div>
+      <div id="pfWeekKeySub" class="text-[11px] font-mono text-slate-400 leading-snug">Lunes Chicago: <span class="whitespace-nowrap">--</span></div>
       <div id="pfWeeklyLimitUsdSub" class="text-[10px] font-mono text-slate-500 leading-snug">Tope semanal: --</div>
     </div>
 
@@ -153,9 +153,9 @@
     </div>
 
     <div class="panel p-4 space-y-3">
-      <div class="flex items-center justify-between border-b border-white/[0.08] pb-2.5">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-2.5">
         <h3 class="text-xs font-mono font-bold uppercase tracking-wider text-slate-200">Propiedad Exclusiva (Netting CFM)</h3>
-        <span class="text-[10px] font-mono text-sky-300">s1- / s2-</span>
+        <span class="text-[10px] font-mono text-sky-300 whitespace-nowrap shrink-0">s1- / s2-</span>
       </div>
       <p class="text-[11px] text-slate-400 leading-relaxed">
         En futuros CFM existe una única posición neta por contrato. Solo un sistema (S1 o S2) puede poseer cada activo simultáneamente.
@@ -261,6 +261,7 @@
     </div>
 
     <div id="cbCfmMarginAlertBanner" class="hidden rounded-lg px-3.5 py-2.5 text-xs leading-relaxed font-medium"></div>
+    <div id="cbCfmMarginPaperWarn" class="hidden rounded-lg px-3.5 py-2 text-xs leading-relaxed font-medium"></div>
 
     <div class="overflow-x-auto">
       <table class="w-full text-left border-collapse font-mono text-[11px] tabular-nums">
@@ -1228,8 +1229,11 @@
   <!-- Equity & Drawdown Charts -->
   <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
     <div class="panel p-4 space-y-2">
-      <div class="flex items-center justify-between text-xs font-mono">
-        <span class="font-bold text-slate-200">Curva de Equity Coinbase</span>
+      <div class="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="font-bold text-slate-200">Curva de Equity Coinbase</span>
+          <span id="cbAnCapitalBaseBadge" class="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-400/40 font-mono text-[10px] font-bold text-sky-200 whitespace-nowrap">Base Paper: --</span>
+        </div>
         <span id="cbAnEquityMeta" class="text-[11px] text-slate-400">--</span>
       </div>
       <div id="cbAnalyticsEquityChart" data-testid="cb-analytics-equity" class="w-full h-[240px] rounded-lg bg-[#090D16] border border-white/[0.08] overflow-hidden flex items-center justify-center text-xs font-mono text-slate-400">
