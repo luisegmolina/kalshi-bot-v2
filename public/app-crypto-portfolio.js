@@ -74,8 +74,16 @@
   let lwEquityChart = null;
   let lwEquitySeries = null;
   let hasCustomBacktestResult = false;
-
+  let lastSeenCoinbaseTradesCount = -1;
   let refreshBalanceInFlight = false;
+
+  function escHtml(s) {
+    return String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
 
   async function apiJson(url, opts) {
     const res = await fetch(url, {
@@ -107,13 +115,163 @@
     el.className = "px-2 py-0.5 rounded font-mono text-[10px] font-bold " + (map[regime] || map.NEUTRAL);
   }
 
-  function renderValidationBadge(el, label) {
+  function renderValidationBadge(el, labelOrSummary, metaEl) {
     if (!el) return;
+    if (labelOrSummary && typeof labelOrSummary === "object") {
+      const s = labelOrSummary;
+      el.textContent = s.badgeLabel || "CUENTA: NO VALIDADO";
+      el.title = s.explanationEs || "";
+      el.className =
+        s.badgeTone === "emerald"
+          ? "shrink-0 px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 font-mono text-[10px] font-extrabold text-emerald-200 whitespace-nowrap"
+          : s.badgeTone === "sky"
+            ? "shrink-0 px-2 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 font-mono text-[10px] font-extrabold text-sky-200 whitespace-nowrap"
+            : "shrink-0 px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 font-mono text-[10px] font-extrabold text-amber-200 whitespace-nowrap";
+      if (metaEl) {
+        metaEl.textContent = [s.presetTagEs, s.accountTagEs].filter(Boolean).join(" · ");
+        metaEl.title = s.explanationEs || "";
+      }
+      return;
+    }
+    const label = String(labelOrSummary || "NO VALIDADO");
     const isVal = label === "VALIDADO";
-    el.textContent = label || "NO VALIDADO";
+    el.textContent = label;
     el.className = isVal
-      ? "px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 font-mono text-[10px] font-extrabold text-emerald-200"
-      : "px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 font-mono text-[10px] font-extrabold text-amber-200";
+      ? "shrink-0 px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 font-mono text-[10px] font-extrabold text-emerald-200 whitespace-nowrap"
+      : "shrink-0 px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 font-mono text-[10px] font-extrabold text-amber-200 whitespace-nowrap";
+  }
+
+  function renderCdpPermissionsStrip(perms) {
+    const badge = document.getElementById("cbCdpPermsBadge");
+    const flags = document.getElementById("cbCdpPermsFlags");
+    const detail = document.getElementById("cbCdpPermsDetail");
+    if (!badge || !flags || !detail || !perms) return;
+
+    badge.textContent = perms.statusLabelEs || "Pendiente";
+    badge.className =
+      perms.status === "OK"
+        ? "px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-bold"
+        : perms.status === "BLOCKED_TRANSFER" || perms.status === "MISSING_SCOPES"
+          ? "px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-400/40 text-rose-200 text-[10px] font-bold"
+          : "px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 text-slate-300 text-[10px] font-bold";
+
+    const fmtFlag = (label, val, invertGood) => {
+      if (val === null || val === undefined) {
+        return `<span class="text-slate-400">${label}=<strong class="text-slate-300">--</strong></span>`;
+      }
+      const isGood = invertGood ? val === false : val === true;
+      const cls = isGood ? "text-emerald-300" : "text-rose-300";
+      return `<span class="text-slate-400">${label}=<strong class="${cls}">${String(val)}</strong></span>`;
+    };
+    flags.innerHTML = [
+      fmtFlag("View", perms.canView, false),
+      fmtFlag("Trade", perms.canTrade, false),
+      fmtFlag("can_transfer", perms.canTransfer, true),
+    ].join('<span class="text-slate-600">·</span>');
+    detail.textContent = perms.detailEs || "";
+  }
+
+  function renderCfmMarginFeasibilityPanel(feas) {
+    const sub = document.getElementById("cbCfmMarginSubtitle");
+    const badge = document.getElementById("cbCfmMarginStatusBadge");
+    const alertBox = document.getElementById("cbCfmMarginAlertBanner");
+    const tbody = document.getElementById("cbCfmMarginTableBody");
+    const foot = document.getElementById("cbCfmMarginFootnote");
+    if (!feas || !tbody) return;
+
+    const srcLabel =
+      feas.marginSource === "cfm_margin"
+        ? "Margen disponible CFM"
+        : feas.marginSource === "accounts_available" || feas.marginSource === "effective_balance"
+          ? "Saldo real disponible"
+          : feas.marginSource === "paper_capital"
+            ? "Capital virtual Paper"
+            : "Saldo";
+    const pxLabel =
+      feas.priceSource === "live_book"
+        ? "precios L2 en vivo"
+        : feas.priceSource === "cached_book"
+          ? "precios públicos en vivo"
+          : feas.priceSource === "mixed"
+            ? "precios mixtos (vivo/ref)"
+            : "precios de referencia";
+
+    if (sub) {
+      sub.textContent =
+        `${srcLabel}: ${fmtAbsUsd(feas.availableMarginUsd)} USD · ` +
+        `Regla riesgo: S1 ${(Number(feas.s1RiskPct || 0) * 100).toFixed(2)}% / S2 ${(Number(feas.s2RiskPct || 0) * 100).toFixed(2)}% ` +
+        `(redondeo ≤ ${Number(feas.s1MaxRoundingOvershoot || 1.5).toFixed(2)}x) · Base ${pxLabel}.`;
+    }
+
+    if (badge) {
+      if (feas.overallStatus === "OK") {
+        badge.textContent = "MARGEN OK";
+        badge.className = "px-2.5 py-1 rounded bg-emerald-500/20 border border-emerald-400/40 font-mono text-[10px] font-bold text-emerald-200 uppercase self-start sm:self-center whitespace-nowrap";
+      } else if (feas.overallStatus === "MARGIN_WARNING") {
+        badge.textContent = "MARGEN / RIESGO PARCIAL";
+        badge.className = "px-2.5 py-1 rounded bg-amber-500/20 border border-amber-400/45 font-mono text-[10px] font-bold text-amber-200 uppercase self-start sm:self-center whitespace-nowrap";
+      } else {
+        badge.textContent = "SALDO INSUFICIENTE";
+        badge.className = "px-2.5 py-1 rounded bg-rose-500/20 border border-rose-500/45 font-mono text-[10px] font-bold text-rose-200 uppercase self-start sm:self-center whitespace-nowrap";
+      }
+    }
+
+    if (alertBox) {
+      if (feas.warningMessageEs) {
+        alertBox.textContent = "⚠️ " + feas.warningMessageEs;
+        alertBox.className =
+          feas.overallStatus === "BLOCKED_INSUFFICIENT_MARGIN"
+            ? "rounded-lg bg-rose-500/15 border border-rose-500/40 px-3.5 py-2.5 text-xs text-rose-200 leading-relaxed font-medium"
+            : "rounded-lg bg-amber-500/15 border border-amber-400/40 px-3.5 py-2.5 text-xs text-amber-100 leading-relaxed font-medium";
+      } else {
+        alertBox.className = "hidden";
+        alertBox.textContent = "";
+      }
+    }
+
+    const rows = Array.isArray(feas.contracts) ? feas.contracts : [];
+    if (rows.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="8" class="py-3 text-center text-slate-400">Sin datos de contratos CFM.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = rows
+      .map((c) => {
+        const stCls =
+          c.status === "OK_OVERNIGHT"
+            ? "bg-emerald-500/20 border border-emerald-400/40 text-emerald-200"
+            : c.status === "SOLO_INTRADAY"
+              ? "bg-amber-500/20 border border-amber-400/40 text-amber-200"
+              : "bg-rose-500/20 border border-rose-500/40 text-rose-200";
+        const stLabel =
+          c.status === "OK_OVERNIGHT"
+            ? "OK OVERNIGHT"
+            : c.status === "SOLO_INTRADAY"
+              ? "SOLO INTRADAY"
+              : "NO ALCANZA";
+        const riskMark = (ok, label) =>
+          `<span class="${ok ? "text-emerald-300" : "text-rose-300"}">${label}:${ok ? "OK" : "EXCEDE"}</span>`;
+
+        return `<tr title="${escHtml(c.reasonEs)}">
+          <td class="py-2 pr-3 font-bold text-white whitespace-nowrap">${escHtml(c.asset)} <span class="text-slate-400 font-normal">· ${escHtml(c.productId)}</span><div class="text-[10px] text-slate-400 font-normal">${c.contractSize} ${escHtml(c.asset)}/ct</div></td>
+          <td class="py-2 px-2 text-right text-slate-200 whitespace-nowrap">${fmtAbsUsd(c.priceUsd)}</td>
+          <td class="py-2 px-2 text-right text-slate-200 whitespace-nowrap">${fmtAbsUsd(c.notionalPerCtUsd)}</td>
+          <td class="py-2 px-2 text-right whitespace-nowrap ${c.fitsIntradayMargin ? "text-emerald-300" : "text-rose-300"}">${fmtAbsUsd(c.intradayMarginPerCtUsd)}<div class="text-[9px] text-slate-400">${c.intradayMarginRatePct}%</div></td>
+          <td class="py-2 px-2 text-right whitespace-nowrap ${c.fitsOvernightLong ? "text-emerald-300" : "text-rose-300"}">${fmtAbsUsd(c.overnightMarginLongPerCtUsd)} / ${fmtAbsUsd(c.overnightMarginShortPerCtUsd)}<div class="text-[9px] text-slate-400">${c.overnightMarginRateLongPct}% / ${c.overnightMarginRateShortPct}%</div></td>
+          <td class="py-2 px-2 text-right whitespace-nowrap text-slate-200">${fmtAbsUsd(c.est1CtStopRiskS1Usd)}<div class="text-[9px]">${riskMark(c.fitsS1RiskRule, "S1")} · ${riskMark(c.fitsS2RiskRule, "S2")}</div></td>
+          <td class="py-2 px-2 text-right whitespace-nowrap text-sky-200">${fmtAbsUsd(c.minRealisticLiveCapitalS1Usd)} / ${fmtAbsUsd(c.minRealisticLiveCapitalS2Usd)}<div class="text-[9px] text-slate-400">Margen L: ${fmtAbsUsd(c.minCapitalMarginLongUsd)}</div></td>
+          <td class="py-2 pl-2 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded text-[9px] font-bold ${stCls}">${stLabel}</span></td>
+        </tr>`;
+      })
+      .join("");
+
+    if (foot) {
+      foot.textContent =
+        `Mínimo realista LIVE (para 1 ct overnight con buffer ${feas.maxMarginUtilizationPct}% y riesgo): ` +
+        `S1 ≈ ${fmtAbsUsd(feas.recommendedMinLiveCapitalS1Usd)} · S2 ≈ ${fmtAbsUsd(feas.recommendedMinLiveCapitalS2Usd)} ` +
+        `(solo margen overnight Long: ${fmtAbsUsd(feas.recommendedMinLiveCapitalLongOnlyUsd)} / Short: ${fmtAbsUsd(feas.recommendedMinLiveCapitalWithShortUsd)}). ` +
+        `No se enviarán órdenes reales mientras no se cumpla el margen.`;
+    }
   }
 
   function formatPresetLabel(presetId) {
@@ -684,10 +842,18 @@
       const rInfo = st.regimesByAsset && st.regimesByAsset[asset];
       if (!rInfo) continue;
       renderRegimeBadge(document.getElementById("cbRegimeBadge" + asset), rInfo.regime);
-      setTxt("cbPrice" + asset, rInfo.lastPrice > 0 ? "Mid: $" + rInfo.lastPrice.toLocaleString("en-US") : "Mid: --");
+      const decDigits = asset === "SOL" ? 2 : asset === "ETH" ? 2 : 2;
+      setTxt(
+        "cbPrice" + asset,
+        rInfo.lastPrice > 0
+          ? "Mid: $" + Number(rInfo.lastPrice).toLocaleString("en-US", { minimumFractionDigits: decDigits, maximumFractionDigits: decDigits })
+          : "Mid: --"
+      );
       setTxt(
         "cbSpread" + asset,
-        rInfo.lastPrice > 0 ? "Spread: " + rInfo.spreadBps.toFixed(1) + " bps" + (rInfo.stale ? " · STALE" : "") : "Spread: -- bps"
+        rInfo.lastPrice > 0
+          ? "Spread: " + Number(rInfo.spreadBps || 0).toFixed(1) + " bps" + (st.running && rInfo.stale ? " · STALE" : "")
+          : "Spread: -- bps"
       );
       const blockerText = rInfo.primaryBlocker || (rInfo.reason && rInfo.reason !== "sin_evaluar" ? rInfo.reason : "");
       if (blockerText) {
@@ -695,7 +861,26 @@
       }
     }
 
-    if (payload.validation_badges) {
+    if (payload.cfm_margin_feasibility) {
+      renderCfmMarginFeasibilityPanel(payload.cfm_margin_feasibility);
+    }
+
+    if (payload.cdp_permissions) {
+      renderCdpPermissionsStrip(payload.cdp_permissions);
+    }
+
+    if (payload.validation_summary) {
+      renderValidationBadge(
+        document.getElementById("cbGateBadgeS1"),
+        payload.validation_summary.S1,
+        document.getElementById("cbValidationMetaS1")
+      );
+      renderValidationBadge(
+        document.getElementById("cbGateBadgeS2"),
+        payload.validation_summary.S2,
+        document.getElementById("cbValidationMetaS2")
+      );
+    } else if (payload.validation_badges) {
       renderValidationBadge(document.getElementById("cbGateBadgeS1"), payload.validation_badges.S1);
       renderValidationBadge(document.getElementById("cbGateBadgeS2"), payload.validation_badges.S2);
     }
@@ -710,7 +895,9 @@
     const keyStat = document.getElementById("cbKeySavedStatus");
     if (keyStat) {
       keyStat.textContent = cfg.has_credentials ? "Activa: " + cfg.masked_key_name : "Sin configurar";
-      keyStat.className = cfg.has_credentials ? "font-mono text-[10px] text-emerald-300 font-bold" : "font-mono text-[10px] text-slate-400";
+      keyStat.className = cfg.has_credentials
+        ? "font-mono text-[10px] text-emerald-300 font-bold whitespace-nowrap"
+        : "font-mono text-[10px] text-slate-400 whitespace-nowrap";
     }
 
     if (Array.isArray(payload.rule_presets)) {
@@ -763,6 +950,13 @@
       const trBadge = document.getElementById("cbTradesCountBadge");
       if (trBadge) trBadge.textContent = trList.length + " trades";
 
+      if (trList.length !== lastSeenCoinbaseTradesCount) {
+        lastSeenCoinbaseTradesCount = trList.length;
+        if (window.CoinbaseProChartsUI && typeof window.CoinbaseProChartsUI.syncFromTradesCount === "function") {
+          window.CoinbaseProChartsUI.syncFromTradesCount(trList.length);
+        }
+      }
+
       const trBox = document.getElementById("cbRecentTradesBox");
       if (trBox) {
         if (trList.length === 0) {
@@ -774,7 +968,7 @@
               const pnl = Number(tr.pnl_usd) || 0;
               const cls = pnl > 0 ? "text-emerald-300" : pnl < 0 ? "text-rose-300" : "text-slate-300";
               return `<div class="flex items-center justify-between px-3 py-1.5 border-b border-white/[0.05] text-left">
-                <span>[${tr.mode.toUpperCase()}] ${tr.system} ${tr.asset} ${tr.side} (${tr.exit_reason})</span>
+                <span>[${escHtml(String(tr.mode || "").toUpperCase())}] ${escHtml(tr.system)} ${escHtml(tr.asset)} ${escHtml(tr.side)} (${escHtml(tr.exit_reason)})</span>
                 <span class="font-bold ${cls}">${fmtUsd(pnl)} (${Number(tr.realized_r || 0).toFixed(2)}R)</span>
               </div>`;
             })
@@ -854,11 +1048,24 @@
   function renderBacktestSummaryUi(bt, lagInfo) {
     if (!bt || !bt.systems) return;
 
-    if (bt.systems.S1?.validationGate?.statusLabel) {
-      renderValidationBadge(document.getElementById("cbGateBadgeS1"), bt.systems.S1.validationGate.statusLabel);
-    }
-    if (bt.systems.S2?.validationGate?.statusLabel) {
-      renderValidationBadge(document.getElementById("cbGateBadgeS2"), bt.systems.S2.validationGate.statusLabel);
+    if (latestOverviewPayload && latestOverviewPayload.validation_summary) {
+      renderValidationBadge(
+        document.getElementById("cbGateBadgeS1"),
+        latestOverviewPayload.validation_summary.S1,
+        document.getElementById("cbValidationMetaS1")
+      );
+      renderValidationBadge(
+        document.getElementById("cbGateBadgeS2"),
+        latestOverviewPayload.validation_summary.S2,
+        document.getElementById("cbValidationMetaS2")
+      );
+    } else {
+      if (bt.systems.S1?.validationGate?.statusLabel) {
+        renderValidationBadge(document.getElementById("cbGateBadgeS1"), bt.systems.S1.validationGate.statusLabel);
+      }
+      if (bt.systems.S2?.validationGate?.statusLabel) {
+        renderValidationBadge(document.getElementById("cbGateBadgeS2"), bt.systems.S2.validationGate.statusLabel);
+      }
     }
 
     const lagEl = document.getElementById("cbBtLagMeta");
@@ -967,12 +1174,14 @@
         return null;
       }
 
-      const prevBtnText = btn ? btn.textContent : "";
+      const prevBtnHtml = btn ? btn.innerHTML : "";
       if (wantFreshBalance) {
         refreshBalanceInFlight = true;
         if (btn) {
           btn.disabled = true;
-          btn.textContent = "⏳ Leyendo...";
+          const lbl = btn.querySelector("[data-refresh-label]");
+          if (lbl) lbl.textContent = "Leyendo…";
+          else btn.textContent = "Leyendo…";
         }
       }
 
@@ -1017,7 +1226,7 @@
           refreshBalanceInFlight = false;
           if (btn) {
             btn.disabled = false;
-            btn.textContent = prevBtnText && prevBtnText.trim() ? prevBtnText.trim() : "↻ Leer saldo";
+            btn.innerHTML = prevBtnHtml;
           }
         }
       }

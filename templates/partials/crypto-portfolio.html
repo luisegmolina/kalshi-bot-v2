@@ -20,8 +20,9 @@
         <button type="button" id="btnPfEmergencyClose" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.openKillSwitchModal()" class="px-3.5 py-2 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/45 text-rose-200 text-xs font-extrabold cursor-pointer transition-colors">
           🚨 Cerrar Posiciones Coinbase
         </button>
-        <button type="button" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.refreshAll({ refreshBalance: true, notifyBalance: true, triggerBtn: this })" class="px-2.5 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-slate-200 text-xs font-mono cursor-pointer transition-colors">
-          ↻ Actualizar
+        <button type="button" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.refreshAll({ refreshBalance: true, notifyBalance: true, triggerBtn: this })" class="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-slate-200 text-xs font-mono cursor-pointer transition-colors whitespace-nowrap">
+          <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+          <span>Actualizar</span>
         </button>
       </div>
     </div>
@@ -36,49 +37,49 @@
 
   <!-- KPI Cards Row -->
   <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3">
-    <div class="panel p-3.5 space-y-1">
-      <div class="text-[11px] font-mono uppercase text-slate-400">Capital Total Gobernado</div>
-      <div id="pfTotalCapitalVal" class="text-xl font-extrabold font-mono text-white tabular-nums">$7,000.00</div>
-      <div id="pfSplitSub" class="text-[11px] font-mono text-slate-400">S1 $3,150 · S2 $2,100 · S3 $1,750</div>
-      <div id="pfTotalCapitalModeHint" class="text-[10px] font-mono text-slate-400">Manual (sin llave CDP)</div>
+    <div class="panel p-3.5 space-y-1 min-w-0">
+      <div class="text-[11px] font-mono uppercase text-slate-400 leading-snug">Capital Total Gobernado</div>
+      <div id="pfTotalCapitalVal" class="text-xl font-extrabold font-mono text-white tabular-nums">--</div>
+      <div id="pfSplitSub" class="text-[11px] font-mono text-slate-400 leading-snug break-words">S1 -- · S2 -- · S3 --</div>
+      <div id="pfTotalCapitalModeHint" class="text-[10px] font-mono text-slate-400 leading-snug">Cargando…</div>
     </div>
 
-    <div class="panel p-3.5 space-y-1">
-      <div class="flex items-center justify-between text-[11px] font-mono uppercase text-slate-400">
+    <div class="panel p-3.5 space-y-1 min-w-0">
+      <div class="flex flex-wrap items-center justify-between gap-1 text-[11px] font-mono uppercase text-slate-400 leading-snug">
         <span>PnL Consolidado Hoy</span>
-        <span id="pfDailyLimitBadge" class="text-[10px] text-amber-300">Límite -3.0%</span>
+        <span id="pfDailyLimitBadge" class="text-[10px] text-amber-300 whitespace-nowrap">Límite --</span>
       </div>
-      <div id="pfTodayPnlVal" class="text-xl font-extrabold font-mono text-slate-200 tabular-nums">$0.00</div>
-      <div id="pfTodayBreakdown" class="text-[11px] font-mono text-slate-400">S1 $0 · S2 $0 · Kalshi $0</div>
-      <div id="pfDailyLimitUsdSub" class="text-[10px] font-mono text-slate-500">Tope diario: -$210.00</div>
+      <div id="pfTodayPnlVal" class="text-xl font-extrabold font-mono text-slate-200 tabular-nums">--</div>
+      <div id="pfTodayBreakdown" class="text-[11px] font-mono text-slate-400 leading-snug break-words">S1 -- · S2 -- · Kalshi --</div>
+      <div id="pfDailyLimitUsdSub" class="text-[10px] font-mono text-slate-500 leading-snug">Tope diario: --</div>
     </div>
 
-    <div class="panel p-3.5 space-y-1">
-      <div class="flex items-center justify-between text-[11px] font-mono uppercase text-slate-400">
+    <div class="panel p-3.5 space-y-1 min-w-0">
+      <div class="flex flex-wrap items-center justify-between gap-1 text-[11px] font-mono uppercase text-slate-400 leading-snug">
         <span>PnL Semana (Lun CT)</span>
-        <span id="pfWeeklyLimitBadge" class="text-[10px] text-rose-300">Pausa -7.0%</span>
+        <span id="pfWeeklyLimitBadge" class="text-[10px] text-rose-300 whitespace-nowrap">Pausa --</span>
       </div>
-      <div id="pfWeekPnlVal" class="text-xl font-extrabold font-mono text-slate-200 tabular-nums">$0.00</div>
-      <div id="pfWeekKeySub" class="text-[11px] font-mono text-slate-400">Semana Chicago: --</div>
-      <div id="pfWeeklyLimitUsdSub" class="text-[10px] font-mono text-slate-500">Tope semanal: -$490.00</div>
+      <div id="pfWeekPnlVal" class="text-xl font-extrabold font-mono text-slate-200 tabular-nums">--</div>
+      <div id="pfWeekKeySub" class="text-[11px] font-mono text-slate-400 leading-snug break-words">Semana Chicago: --</div>
+      <div id="pfWeeklyLimitUsdSub" class="text-[10px] font-mono text-slate-500 leading-snug">Tope semanal: --</div>
     </div>
 
-    <div class="panel p-3.5 space-y-1">
-      <div class="flex items-center justify-between text-[11px] font-mono uppercase text-slate-400">
+    <div class="panel p-3.5 space-y-1 min-w-0">
+      <div class="flex flex-wrap items-center justify-between gap-1 text-[11px] font-mono uppercase text-slate-400 leading-snug">
         <span>Exposición Neta Cripto</span>
-        <span id="pfCorrLimitBadge" class="text-[10px] text-cyan-300">Tope 65%</span>
+        <span id="pfCorrLimitBadge" class="text-[10px] text-cyan-300 whitespace-nowrap">Tope --</span>
       </div>
-      <div id="pfNetCryptoExpVal" class="text-xl font-extrabold font-mono text-cyan-200 tabular-nums">$0.00 (0.0%)</div>
+      <div id="pfNetCryptoExpVal" class="text-xl font-extrabold font-mono text-cyan-200 tabular-nums">--</div>
       <div class="w-full h-1.5 rounded-full bg-white/[0.07] overflow-hidden mt-1">
         <div id="pfExposureBar" class="h-full bg-cyan-400 transition-all" style="width: 0%"></div>
       </div>
-      <div id="pfCorrLimitUsdSub" class="text-[10px] font-mono text-slate-500">Tope neto: ±$4,550</div>
+      <div id="pfCorrLimitUsdSub" class="text-[10px] font-mono text-slate-500 leading-snug">Tope neto: --</div>
     </div>
 
-    <div class="panel p-3.5 space-y-1">
-      <div class="text-[11px] font-mono uppercase text-slate-400">Margen &amp; Apalancamiento CFM</div>
-      <div id="pfLeverageVal" class="text-xl font-extrabold font-mono text-white tabular-nums">0.00x</div>
-      <div id="pfMarginUtilSub" class="text-[11px] font-mono text-slate-400">Uso margen: 0.0% (máx 80%)</div>
+    <div class="panel p-3.5 space-y-1 min-w-0">
+      <div class="text-[11px] font-mono uppercase text-slate-400 leading-snug">Margen &amp; Apalancamiento CFM</div>
+      <div id="pfLeverageVal" class="text-xl font-extrabold font-mono text-white tabular-nums">--</div>
+      <div id="pfMarginUtilSub" class="text-[11px] font-mono text-slate-400 leading-snug break-words">Uso margen: --</div>
     </div>
   </div>
 
@@ -103,8 +104,9 @@
           <button type="button" id="btnPfUseFullBalance" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.applyRealBalanceToInput()" class="hidden px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 text-[11px] font-mono font-bold cursor-pointer">
             Usar saldo real
           </button>
-          <button type="button" id="btnPfRefreshCoinbaseBalance" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.refreshCoinbaseBalance(this)" class="px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] active:scale-[0.98] disabled:opacity-60 disabled:cursor-wait border border-white/10 text-slate-200 text-[11px] font-mono cursor-pointer transition-all">
-            ↻ Leer saldo
+          <button type="button" id="btnPfRefreshCoinbaseBalance" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.refreshCoinbaseBalance(this)" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] active:scale-[0.98] disabled:opacity-60 disabled:cursor-wait border border-white/10 text-slate-200 text-[11px] font-mono cursor-pointer transition-all whitespace-nowrap">
+            <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+            <span data-refresh-label>Leer saldo</span>
           </button>
         </div>
       </div>
@@ -185,12 +187,12 @@
     <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
       <div class="space-y-1">
         <div class="flex flex-wrap items-center gap-2">
-          <span id="cbModeBadge" class="px-2.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 font-mono text-[10px] font-extrabold text-sky-200 uppercase">MODO PAPER (DATOS PÚBLICOS REALES)</span>
-          <span id="cbEngineRunBadge" class="px-2.5 py-0.5 rounded bg-white/[0.07] border border-white/15 font-mono text-[10px] font-bold text-slate-300 uppercase">DETENIDO</span>
-          <span id="cbPaperDaysBadge" class="px-2 py-0.5 rounded bg-white/[0.04] border border-white/10 font-mono text-[10px] text-slate-400">Paper: 0.0 / 7 días</span>
+          <span id="cbModeBadge" class="px-2.5 py-0.5 rounded bg-white/[0.07] border border-white/15 font-mono text-[10px] font-extrabold text-slate-300 uppercase">CARGANDO MODO…</span>
+          <span id="cbEngineRunBadge" class="px-2.5 py-0.5 rounded bg-white/[0.07] border border-white/15 font-mono text-[10px] font-bold text-slate-300 uppercase">--</span>
+          <span id="cbPaperDaysBadge" class="px-2 py-0.5 rounded bg-white/[0.04] border border-white/10 font-mono text-[10px] text-slate-400">Paper: cargando…</span>
         </div>
         <h2 class="text-base sm:text-lg font-extrabold text-white">Coinbase Derivatives (CFM Nano Perps CFTC: BTC · ETH · SOL)</h2>
-        <p class="text-xs text-slate-400">Apalancamiento efectivo 1x–2x · Comisiones CFM verificadas ($0.15/ct floor) · Fail-closed ante feed obsoleto o reconciliación pendiente.</p>
+        <p class="text-xs text-slate-400 leading-snug">Apalancamiento efectivo 1x–2x · Comisiones CFM verificadas ($0.15/ct floor) · Fail-closed ante feed obsoleto o reconciliación pendiente.</p>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
@@ -248,30 +250,63 @@
     </div>
   </div>
 
+  <!-- CFM Margin Feasibility & Min Contract Lot Panel -->
+  <div id="cbCfmMarginPanel" class="panel p-4 space-y-3 border-amber-500/25">
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-white/[0.08] pb-2.5">
+      <div class="space-y-0.5 min-w-0">
+        <h3 class="text-xs font-mono font-extrabold uppercase text-amber-200">Viabilidad de Margen CFM y Tamaño Mínimo (1 Contrato)</h3>
+        <p id="cbCfmMarginSubtitle" class="text-[11px] font-mono text-slate-400 leading-snug">Calculando margen requerido vs disponible CFM y reglas de riesgo (1.25% / 0.50%, redondeo ≤ 1.5x)…</p>
+      </div>
+      <span id="cbCfmMarginStatusBadge" class="px-2.5 py-1 rounded bg-white/[0.06] border border-white/15 font-mono text-[10px] font-bold text-slate-300 uppercase self-start sm:self-center whitespace-nowrap">ANALIZANDO…</span>
+    </div>
+
+    <div id="cbCfmMarginAlertBanner" class="hidden rounded-lg px-3.5 py-2.5 text-xs leading-relaxed font-medium"></div>
+
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse font-mono text-[11px] tabular-nums">
+        <thead>
+          <tr class="border-b border-white/[0.09] text-[10px] uppercase text-slate-400">
+            <th class="py-2 pr-3">Contrato CFM</th>
+            <th class="py-2 px-2 text-right">Mid Ref.</th>
+            <th class="py-2 px-2 text-right">Nocional 1 ct</th>
+            <th class="py-2 px-2 text-right">Intraday</th>
+            <th class="py-2 px-2 text-right">Overnight (L / S)</th>
+            <th class="py-2 px-2 text-right">Riesgo SL 1 ct</th>
+            <th class="py-2 px-2 text-right">Mín. LIVE (S1 / S2)</th>
+            <th class="py-2 pl-2">Estado</th>
+          </tr>
+        </thead>
+        <tbody id="cbCfmMarginTableBody" class="divide-y divide-white/[0.06] text-slate-200">
+          <tr><td colspan="8" class="py-3 text-center text-slate-400">Cargando especificaciones y precios CFM…</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div id="cbCfmMarginFootnote" class="text-[10px] font-mono text-slate-400 leading-snug">
+      Solo lectura: el bot nunca envía órdenes reales que excedan el margen disponible CFM o el límite de riesgo por redondeo.
+    </div>
+  </div>
+
   <!-- S1, S2 & CDP Credentials Panels -->
   <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
     <!-- S1 Panel -->
     <div class="panel p-4 space-y-3">
-      <div class="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-2.5">
-        <div>
+      <div class="flex items-start justify-between gap-2 border-b border-white/[0.08] pb-2.5">
+        <div class="min-w-0">
           <h3 class="text-xs font-mono font-extrabold uppercase text-emerald-300">S1 · Tendencia &amp; Ruptura Donchian</h3>
-          <p id="cbS1CapitalSubtitle" class="text-[11px] text-slate-400">45% Capital ($3,150) · Long/Short 1x–2x</p>
+          <p id="cbS1CapitalSubtitle" class="text-[11px] text-slate-400 leading-snug">Cargando asignación…</p>
+          <div id="cbValidationMetaS1" class="text-[10px] font-mono text-slate-400 mt-0.5 leading-snug">Preset OOS / Cuenta: cargando…</div>
         </div>
-        <span id="cbGateBadgeS1" class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 font-mono text-[10px] font-extrabold text-amber-200">NO VALIDADO</span>
+        <span id="cbGateBadgeS1" class="shrink-0 px-2 py-0.5 rounded bg-white/[0.06] border border-white/15 font-mono text-[10px] font-extrabold text-slate-300 whitespace-nowrap">CARGANDO…</span>
       </div>
-      <ul id="cbS1RulesSummaryList" class="text-[11px] text-slate-300 space-y-1 font-mono">
-        <li>• Macro 4h EMA120 + 1h EMA200 + ADX &gt;= 23 (sin look-ahead)</li>
-        <li>• Compresión BB + Donchian 20 · Lun–Vie 07:00–22:00 UTC</li>
-        <li>• Vol &gt;= 1.55x SMA20 · Mecha &lt;= 35% · Spread &lt;= 8 bps</li>
-        <li>• Riesgo 1.0% · Omite si redondeo &gt; 1.25x</li>
-        <li>• SL 1.8x ATR · TP Limit 2.05R · BE neto +1.55R</li>
+      <ul id="cbS1RulesSummaryList" class="text-[11px] text-slate-300 space-y-1 font-mono leading-snug">
+        <li class="text-slate-400">Cargando reglas activas de S1…</li>
       </ul>
       <div class="pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2">
         <label class="flex items-center gap-2 text-xs font-semibold text-slate-200 cursor-pointer">
-          <input type="checkbox" id="cbToggleS1" checked onchange="window.CryptoPortfolioUI && window.CryptoPortfolioUI.saveSystemToggles()" class="accent-emerald-400 h-4 w-4" />
+          <input type="checkbox" id="cbToggleS1" onchange="window.CryptoPortfolioUI && window.CryptoPortfolioUI.saveSystemToggles()" class="accent-emerald-400 h-4 w-4 shrink-0" />
           <span>Habilitar S1 en Motor</span>
         </label>
-        <button type="button" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.focusRulesTab('s1')" class="text-[11px] font-mono text-emerald-300 hover:text-emerald-200 underline cursor-pointer">
+        <button type="button" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.focusRulesTab('s1')" class="text-[11px] font-mono text-emerald-300 hover:text-emerald-200 underline cursor-pointer whitespace-nowrap">
           ⚙ Editar S1
         </button>
       </div>
@@ -279,41 +314,51 @@
 
     <!-- S2 Panel -->
     <div class="panel p-4 space-y-3">
-      <div class="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-2.5">
-        <div>
+      <div class="flex items-start justify-between gap-2 border-b border-white/[0.08] pb-2.5">
+        <div class="min-w-0">
           <h3 class="text-xs font-mono font-extrabold uppercase text-cyan-300">S2 · Maker Reversión en Rango</h3>
-          <p id="cbS2CapitalSubtitle" class="text-[11px] text-slate-400">30% Capital ($2,100) · Solo post_only</p>
+          <p id="cbS2CapitalSubtitle" class="text-[11px] text-slate-400 leading-snug">Cargando asignación…</p>
+          <div id="cbValidationMetaS2" class="text-[10px] font-mono text-slate-400 mt-0.5 leading-snug">Preset OOS / Cuenta: cargando…</div>
         </div>
-        <span id="cbGateBadgeS2" class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 font-mono text-[10px] font-extrabold text-amber-200">NO VALIDADO</span>
+        <span id="cbGateBadgeS2" class="shrink-0 px-2 py-0.5 rounded bg-white/[0.06] border border-white/15 font-mono text-[10px] font-extrabold text-slate-300 whitespace-nowrap">CARGANDO…</span>
       </div>
-      <ul id="cbS2RulesSummaryList" class="text-[11px] text-slate-300 space-y-1 font-mono">
-        <li>• Solo RANGE_CALM (ADX 1h &lt;= 19, ATR 1h &lt;= 1.25%)</li>
-        <li>• VWAP 00:00 UTC + Bollinger 2.0σ + RSI(14) &lt;= 42</li>
-        <li>• Orden post_only pasiva · Riesgo 0.50% · 1 capa</li>
-        <li>• Hard SL 2.0x ATR · Time-Stop 16 velas (4h)</li>
+      <ul id="cbS2RulesSummaryList" class="text-[11px] text-slate-300 space-y-1 font-mono leading-snug">
+        <li class="text-slate-400">Cargando reglas activas de S2…</li>
       </ul>
       <div class="pt-2 border-t border-white/[0.06] space-y-2 text-xs">
         <div class="flex items-center justify-between gap-2">
           <label class="flex items-center gap-2 font-semibold text-slate-200 cursor-pointer">
-            <input type="checkbox" id="cbToggleS2" checked onchange="window.CryptoPortfolioUI && window.CryptoPortfolioUI.saveSystemToggles()" class="accent-cyan-400 h-4 w-4" />
+            <input type="checkbox" id="cbToggleS2" onchange="window.CryptoPortfolioUI && window.CryptoPortfolioUI.saveSystemToggles()" class="accent-cyan-400 h-4 w-4 shrink-0" />
             <span>Habilitar S2 en Motor</span>
           </label>
-          <button type="button" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.focusRulesTab('s2')" class="text-[11px] font-mono text-cyan-300 hover:text-cyan-200 underline cursor-pointer">
+          <button type="button" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.focusRulesTab('s2')" class="text-[11px] font-mono text-cyan-300 hover:text-cyan-200 underline cursor-pointer whitespace-nowrap">
             ⚙ Editar S2
           </button>
         </div>
-        <label class="flex items-center justify-between text-slate-400 cursor-pointer">
+        <label class="flex items-center justify-start gap-2 text-slate-300 cursor-pointer">
+          <input type="checkbox" id="cbToggleS2Short" onchange="window.CryptoPortfolioUI && window.CryptoPortfolioUI.saveSystemToggles()" class="accent-cyan-400 h-4 w-4 shrink-0" />
           <span>Permitir Short en S2 (Rango)</span>
-          <input type="checkbox" id="cbToggleS2Short" onchange="window.CryptoPortfolioUI && window.CryptoPortfolioUI.saveSystemToggles()" class="accent-cyan-400 h-4 w-4" />
         </label>
       </div>
     </div>
 
     <!-- CDP Credentials Panel (Write-Only) -->
     <div class="panel p-4 space-y-3">
-      <div class="flex items-center justify-between border-b border-white/[0.08] pb-2.5">
+      <div class="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-2.5">
         <h3 class="text-xs font-mono font-extrabold uppercase text-amber-300">Credenciales CDP (ES256 Write-Only)</h3>
-        <span id="cbKeySavedStatus" class="font-mono text-[10px] text-slate-400">Sin configurar</span>
+        <span id="cbKeySavedStatus" class="font-mono text-[10px] text-slate-400 whitespace-nowrap">Cargando…</span>
+      </div>
+      <div id="cbCdpPermsStrip" class="rounded-lg bg-[#090E1A] border border-white/[0.09] p-2.5 space-y-1.5 text-[11px] font-mono">
+        <div class="flex flex-wrap items-center justify-between gap-1.5">
+          <span class="text-slate-400 uppercase text-[10px]">Permisos CDP (solo lectura)</span>
+          <span id="cbCdpPermsBadge" class="px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-300 text-[10px] font-bold">VERIFICANDO…</span>
+        </div>
+        <div id="cbCdpPermsFlags" class="flex flex-wrap items-center gap-2 text-[10px] text-slate-300">
+          <span>View: --</span>
+          <span>Trade: --</span>
+          <span>can_transfer: --</span>
+        </div>
+        <div id="cbCdpPermsDetail" class="text-[10px] text-slate-400 leading-snug">Consultando estado de permisos…</div>
       </div>
       <div class="rounded-lg bg-amber-500/10 border border-amber-400/30 p-2.5 text-[11px] text-amber-200 leading-relaxed">
         Usa algoritmo <strong>ECDSA (P-256)</strong> únicamente con permisos <strong>View + Trade</strong>. Si <code>can_transfer=true</code>, el servidor bloqueará LIVE automáticamente.
@@ -364,7 +409,7 @@
       <div class="space-y-1">
         <div class="flex flex-wrap items-center gap-2">
           <h3 class="text-sm font-extrabold text-white font-mono">⚙️ Panel de Administración de Reglas (Motor + Backtester)</h3>
-          <span id="cbRulesPresetBadge" class="px-2 py-0.5 rounded bg-indigo-500/20 border border-indigo-400/40 font-mono text-[10px] font-bold text-indigo-200 uppercase">Institucional (Default)</span>
+          <span id="cbRulesPresetBadge" class="px-2 py-0.5 rounded bg-indigo-500/20 border border-indigo-400/40 font-mono text-[10px] font-bold text-indigo-200 uppercase">Cargando…</span>
         </div>
         <p class="text-[11px] text-slate-400">
           Ajusta cualquier filtro de sesión, régimen, S1, S2 o costos Walk-Forward. Por defecto el modo Institucional bloquea fines de semana y horario asiático (~55% de las velas) y exige filtros estrictos; prueba un preset más activo o edita cada parámetro a tu gusto.
@@ -1019,8 +1064,9 @@
           <button type="button" id="cbChTfBtn-1h" onclick="window.CoinbaseProChartsUI && window.CoinbaseProChartsUI.selectTimeframe('1h')" class="px-3 py-1.5 min-h-[38px] rounded-md font-mono text-xs font-semibold text-slate-400 hover:text-white border border-transparent cursor-pointer whitespace-nowrap">1h</button>
         </div>
 
-        <button type="button" id="btnCbChRefresh" onclick="window.CoinbaseProChartsUI && window.CoinbaseProChartsUI.refreshCharts(true)" class="px-3 py-1.5 min-h-[40px] rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-slate-200 font-mono text-xs font-semibold cursor-pointer whitespace-nowrap">
-          ↻ Actualizar
+        <button type="button" id="btnCbChRefresh" onclick="window.CoinbaseProChartsUI && window.CoinbaseProChartsUI.refreshCharts(true)" class="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[40px] rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-slate-200 font-mono text-xs font-semibold cursor-pointer whitespace-nowrap">
+          <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+          <span data-refresh-label>Actualizar</span>
         </button>
       </div>
     </div>
@@ -1141,11 +1187,13 @@
           <option value="SOL">SOL</option>
         </select>
 
-        <button type="button" onclick="window.CoinbaseProChartsUI && window.CoinbaseProChartsUI.refreshAnalytics()" class="px-3 py-1.5 min-h-[40px] rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-slate-200 font-mono text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0">
-          ↻ Actualizar
+        <button type="button" onclick="window.CoinbaseProChartsUI && window.CoinbaseProChartsUI.refreshAnalytics({ force: true })" class="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[40px] rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-slate-200 font-mono text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0">
+          <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+          <span>Actualizar</span>
         </button>
       </div>
     </div>
+    <div id="cbAnModeMismatchHint" class="hidden mt-3 rounded-lg bg-amber-500/15 border border-amber-400/40 px-3 py-2 text-xs font-mono text-amber-200 flex flex-wrap items-center justify-between gap-2"></div>
   </div>
 
   <!-- KPI Summary Cards -->

@@ -344,6 +344,8 @@ export interface CoinbaseRealUsdBalanceSummary {
   portfolioUuid: string | null;
   portfolioType: string | null;
   canView?: boolean | null;
+  canTrade?: boolean | null;
+  canTransfer?: boolean | null;
   matchedAccountCount: number;
   matchedPortfolioFallback?: boolean;
   source: "accounts_available" | "portfolio_spot" | "cfm_margin" | "none";
@@ -356,7 +358,11 @@ export interface CoinbaseRealUsdBalanceSummary {
  */
 export function computeRealUsdBalanceSummary(params: {
   accounts: ReadonlyArray<CoinbaseAccountDetail>;
-  keyPermissions?: (Pick<CoinbaseKeyPermissions, "portfolioUuid" | "portfolioType"> & { canView?: boolean }) | null;
+  keyPermissions?: (Pick<CoinbaseKeyPermissions, "portfolioUuid" | "portfolioType"> & {
+    canView?: boolean;
+    canTrade?: boolean;
+    canTransfer?: boolean;
+  }) | null;
   cfmSummary?: Pick<
     CoinbaseCfmBalanceSummary,
     "availableMarginUsd" | "totalUsdBalance" | "cbiUsdBalance" | "futuresBuyingPowerUsd"
@@ -369,6 +375,14 @@ export function computeRealUsdBalanceSummary(params: {
   const canView =
     params.keyPermissions && typeof params.keyPermissions.canView === "boolean"
       ? params.keyPermissions.canView
+      : null;
+  const canTrade =
+    params.keyPermissions && typeof params.keyPermissions.canTrade === "boolean"
+      ? params.keyPermissions.canTrade
+      : null;
+  const canTransfer =
+    params.keyPermissions && typeof params.keyPermissions.canTransfer === "boolean"
+      ? params.keyPermissions.canTransfer
       : null;
 
   const filterByCurrency = (currencyCode: string) =>
@@ -470,6 +484,8 @@ export function computeRealUsdBalanceSummary(params: {
     portfolioUuid,
     portfolioType,
     canView,
+    canTrade,
+    canTransfer,
     matchedAccountCount: matchedUsd.length,
     matchedPortfolioFallback,
     source,

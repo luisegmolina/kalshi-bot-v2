@@ -48,6 +48,11 @@ import {
   buildCoinbaseMarketChartsData,
   evaluateAssetLiveGates,
 } from "../coinbaseMarketAnalytics.js";
+import {
+  buildCdpPermissionsSummary,
+  buildStrategyValidationSummary,
+  computeCfmMarginFeasibility,
+} from "../coinbaseMarginFeasibility.js";
 import { evaluateCryptoRegime } from "../cryptoRegimeEngine.js";
 import type { CryptoCandle } from "../cryptoIndicators.js";
 import type { CoinbaseL2BookSummary } from "../coinbaseClient.js";
@@ -137,10 +142,146 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
     portfolioUuid: string | null;
     portfolioType: string | null;
     canView: boolean | null;
+    canTrade: boolean | null;
+    canTransfer: boolean | null;
     source: "accounts_available" | "portfolio_spot" | "cfm_margin" | "none" | "unavailable";
     fetchedAtIso: string | null;
     error: string | null;
   }
+
+  const PUBLIC_BOOK_CACHE_TTL_MS = 30_000;
+  const publicBookSnapshotCache = new Map<
+    CryptoAssetSymbol,
+    { fetchedAtMs: number; midPrice: number; spreadBps: number; productId: string }
+  >();
+  let publicSpecsCache: { fetchedAtMs: number; specs: Record<CryptoAssetSymbol, CfmProductSpec> } | null = null;
+
+  const readPublicBooksForOverview = async (
+    bot: ReturnType<typeof coinbaseBotManager.getBot>
+  ): Promise<{
+    booksByAsset: Record<CryptoAssetSymbol, { midPrice: number; spreadBps: number; source: "bot" | "public" | "none" }>;
+    productsByAsset: Record<CryptoAssetSymbol, CfmProductSpec>;
+    priceSource: "live_book" | "cached_book" | "mixed" | "reference";
+  }> => {
+    const assets: CryptoAssetSymbol[] = ["BTC", "ETH", "SOL"];
+    const nowMs = Date.now();
+    const booksByAsset = {} as Record<CryptoAssetSymbol, { midPrice: number; spreadBps: number; source: "bot" | "public" | "none" }>;
+    const productsByAsset: Record<CryptoAssetSymbol, CfmProductSpec> = {
+      BTC: { ...DEFAULT_CFM_PRODUCT_SPECS.BTC },
+      ETH: { ...DEFAULT_CFM_PRODUCT_SPECS.ETH },
+      SOL: { ...DEFAULT_CFM_PRODUCT_SPECS.SOL },
+    };
+
+    const missingAssets: CryptoAssetSymbol[] = [];
+    let botHits = 0;
+    let publicHits = 0;
+
+    for (const asset of assets) {
+      const cached = bot.getCachedMarketData(asset);
+      if (cached.product) productsByAsset[asset] = cached.product;
+      if (cached.book && cached.book.midPrice > 0 && nowMs - cached.updatedAtMs <= 120_000) {
+        booksByAsset[asset] = {
+          midPrice: cached.book.midPrice,
+          spreadBps: cached.book.spreadBps,
+          source: "bot",
+        };
+        botHits++;
+        continue;
+      }
+      const pubCached = publicBookSnapshotCache.get(asset);
+      if (pubCached && pubCached.midPrice > 0 && nowMs - pubCached.fetchedAtMs < PUBLIC_BOOK_CACHE_TTL_MS) {
+        booksByAsset[asset] = {
+          midPrice: pubCached.midPrice,
+          spreadBps: pubCached.spreadBps,
+          source: "public",
+        };
+        publicHits++;
+        continue;
+      }
+      missingAssets.push(asset);
+    }
+
+    if (missingAssets.length > 0 && (deps.publicMarketChartsProvider || process.env.NODE_ENV !== "test")) {
+      const fetchOne = async (asset: CryptoAssetSymbol) => {
+        try {
+          if (deps.publicMarketChartsProvider) {
+            const supplied = await deps.publicMarketChartsProvider(asset);
+            if (supplied?.product) productsByAsset[asset] = supplied.product;
+            if (supplied?.book && supplied.book.midPrice > 0) {
+              publicBookSnapshotCache.set(asset, {
+                fetchedAtMs: Date.now(),
+                midPrice: supplied.book.midPrice,
+                spreadBps: supplied.book.spreadBps,
+                productId: supplied.product.productId,
+              });
+              booksByAsset[asset] = {
+                midPrice: supplied.book.midPrice,
+                spreadBps: supplied.book.spreadBps,
+                source: "public",
+              };
+              publicHits++;
+            }
+            return;
+          }
+
+          const pubClient = new CoinbaseClient({ publicRatePerSec: 8 });
+          if (!publicSpecsCache || Date.now() - publicSpecsCache.fetchedAtMs > 10 * 60_000) {
+            const resolved = await Promise.race([
+              pubClient.resolveCfmNanoPerpProducts(),
+              new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+            ]);
+            if (resolved) publicSpecsCache = { fetchedAtMs: Date.now(), specs: resolved };
+          }
+          const spec = publicSpecsCache?.specs[asset] || DEFAULT_CFM_PRODUCT_SPECS[asset];
+          productsByAsset[asset] = spec;
+          const book = await Promise.race([
+            pubClient.getPublicProductBook(spec.productId),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+          ]);
+          if (book && book.midPrice > 0) {
+            publicBookSnapshotCache.set(asset, {
+              fetchedAtMs: Date.now(),
+              midPrice: book.midPrice,
+              spreadBps: book.spreadBps,
+              productId: spec.productId,
+            });
+            booksByAsset[asset] = {
+              midPrice: book.midPrice,
+              spreadBps: book.spreadBps,
+              source: "public",
+            };
+            publicHits++;
+          }
+        } catch {
+          // Non-fatal fallback; overview must remain responsive even if public book times out
+        }
+      };
+
+      await Promise.allSettled(missingAssets.map((a) => fetchOne(a)));
+    }
+
+    for (const asset of assets) {
+      if (!booksByAsset[asset]) {
+        const stalePub = publicBookSnapshotCache.get(asset);
+        if (stalePub && stalePub.midPrice > 0) {
+          booksByAsset[asset] = {
+            midPrice: stalePub.midPrice,
+            spreadBps: stalePub.spreadBps,
+            source: "public",
+          };
+          publicHits++;
+        } else {
+          booksByAsset[asset] = { midPrice: 0, spreadBps: 0, source: "none" };
+        }
+      }
+    }
+
+    const totalHits = botHits + publicHits;
+    const priceSource: "live_book" | "cached_book" | "mixed" | "reference" =
+      totalHits === 0 ? "reference" : totalHits < 3 ? "mixed" : botHits > 0 && publicHits === 0 ? "live_book" : "cached_book";
+
+    return { booksByAsset, productsByAsset, priceSource };
+  };
 
   const readUserCoinbaseBalanceSnapshot = async (
     userId: number,
@@ -165,6 +306,8 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
         portfolioUuid: null,
         portfolioType: null,
         canView: null,
+        canTrade: null,
+        canTransfer: null,
         source: "none",
         fetchedAtIso: null,
         error: null,
@@ -188,6 +331,8 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
         portfolioUuid: s.portfolioUuid,
         portfolioType: s.portfolioType,
         canView: s.canView ?? null,
+        canTrade: s.canTrade ?? null,
+        canTransfer: s.canTransfer ?? null,
         source: s.source,
         fetchedAtIso: s.fetchedAtIso,
         error: null,
@@ -216,6 +361,8 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
         portfolioUuid: null,
         portfolioType: null,
         canView: null,
+        canTrade: null,
+        canTransfer: null,
         source: "unavailable",
         fetchedAtIso: null,
         error: null,
@@ -240,6 +387,8 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
         portfolioUuid: s.portfolioUuid,
         portfolioType: s.portfolioType,
         canView: s.canView ?? null,
+        canTrade: s.canTrade ?? null,
+        canTransfer: s.canTransfer ?? null,
         source: s.source,
         fetchedAtIso: s.fetchedAtIso,
         error: null,
@@ -261,6 +410,8 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
         portfolioUuid: prevSummary ? prevSummary.portfolioUuid : null,
         portfolioType: prevSummary ? prevSummary.portfolioType : null,
         canView: prevSummary ? (prevSummary.canView ?? null) : null,
+        canTrade: prevSummary ? (prevSummary.canTrade ?? null) : null,
+        canTransfer: prevSummary ? (prevSummary.canTransfer ?? null) : null,
         source: prevSummary ? prevSummary.source : "unavailable",
         fetchedAtIso: prevSummary ? prevSummary.fetchedAtIso : null,
         error: msg,
@@ -278,7 +429,10 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
     const forceRefresh =
       req.query.refresh_balance === "1" || req.query.refresh_balance === "true";
 
-    const coinbaseBalance = await readUserCoinbaseBalanceSnapshot(user.id, { forceRefresh });
+    const [coinbaseBalance, pubMarkets] = await Promise.all([
+      readUserCoinbaseBalanceSnapshot(user.id, { forceRefresh }),
+      readPublicBooksForOverview(bot),
+    ]);
     const rawCfg = getCoinbaseConfig(user.id);
 
     let liveBalanceWarning: string | null = null;
@@ -301,14 +455,91 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
     const botStatus = bot.getStatus();
     const empirical = getEmpiricalSummary();
 
-    const s1GateLabel =
-      coinbaseCfg.s1_live_validated
-        ? "VALIDADO"
-        : String(empirical?.systems?.S1?.validationGate?.statusLabel || "NO VALIDADO");
-    const s2GateLabel =
-      coinbaseCfg.s2_live_validated
-        ? "VALIDADO"
-        : String(empirical?.systems?.S2?.validationGate?.statusLabel || "NO VALIDADO");
+    // Hydrate Mid/Spread from public book snapshot even when engine is DETENIDO
+    for (const asset of ["BTC", "ETH", "SOL"] as CryptoAssetSymbol[]) {
+      const rInfo = botStatus.regimesByAsset[asset];
+      const pubInfo = pubMarkets.booksByAsset[asset];
+      if (rInfo && (!rInfo.lastPrice || rInfo.lastPrice <= 0) && pubInfo && pubInfo.midPrice > 0) {
+        rInfo.lastPrice = pubInfo.midPrice;
+        rInfo.spreadBps = pubInfo.spreadBps;
+        if (!botStatus.running && !rInfo.primaryBlocker) {
+          rInfo.primaryBlocker = "Motor detenido · precio público en vivo";
+        }
+      }
+    }
+
+    const activePresetId = String(rawCfg.strategy_rules?.presetId || "institutional_default");
+    const activePresetMeta = COINBASE_RULE_PRESETS.find((p) => p.id === activePresetId);
+    const activePresetName = activePresetMeta?.name || activePresetId;
+
+    const s1Validation = buildStrategyValidationSummary({
+      system: "S1",
+      presetId: activePresetId,
+      presetName: activePresetName,
+      empiricalOosPassed: empirical?.systems?.S1?.validationGate?.passed === true,
+      empiricalOosLabel: empirical?.systems?.S1?.validationGate?.statusLabel,
+      accountLiveValidated: Boolean(coinbaseCfg.s1_live_validated),
+      paperDaysCompleted: coinbaseCfg.paper_days_completed,
+      minPaperDaysRequired: coinbaseCfg.min_paper_days_before_live,
+      mode: coinbaseCfg.mode,
+    });
+    const s2Validation = buildStrategyValidationSummary({
+      system: "S2",
+      presetId: activePresetId,
+      presetName: activePresetName,
+      empiricalOosPassed: empirical?.systems?.S2?.validationGate?.passed === true,
+      empiricalOosLabel: empirical?.systems?.S2?.validationGate?.statusLabel,
+      accountLiveValidated: Boolean(coinbaseCfg.s2_live_validated),
+      paperDaysCompleted: coinbaseCfg.paper_days_completed,
+      minPaperDaysRequired: coinbaseCfg.min_paper_days_before_live,
+      mode: coinbaseCfg.mode,
+    });
+
+    const realMarginUsd =
+      coinbaseBalance.cfmAvailableMarginUsd !== null && coinbaseBalance.cfmAvailableMarginUsd !== undefined
+        ? coinbaseBalance.cfmAvailableMarginUsd
+        : coinbaseBalance.availableUsd;
+    const marginSource =
+      coinbaseBalance.cfmAvailableMarginUsd !== null && coinbaseBalance.cfmAvailableMarginUsd !== undefined
+        ? "cfm_margin"
+        : coinbaseBalance.source === "accounts_available" || coinbaseBalance.source === "portfolio_spot"
+          ? coinbaseBalance.source
+          : realMarginUsd !== null
+            ? "effective_balance"
+            : "paper_capital";
+
+    // When real CFM balance is available, evaluate live risk feasibility against real balance
+    // using the configured S1/S2 percentage split (so users immediately see why $48.78 blocks 1 ct).
+    const feasibilityBaseUsd =
+      realMarginUsd !== null ? realMarginUsd : overview.budget.totalCapitalUsd;
+    const s1BasisUsd = Number(((feasibilityBaseUsd * overview.budget.s1Pct) / 100).toFixed(2));
+    const s2BasisUsd = Number(((feasibilityBaseUsd * overview.budget.s2Pct) / 100).toFixed(2));
+
+    const cfmMarginFeasibility = computeCfmMarginFeasibility({
+      availableMarginUsd: feasibilityBaseUsd,
+      marginSource,
+      s1CapitalUsd: s1BasisUsd,
+      s2CapitalUsd: s2BasisUsd,
+      rules: rawCfg.strategy_rules,
+      prices: {
+        BTC: pubMarkets.booksByAsset.BTC?.midPrice || botStatus.regimesByAsset.BTC?.lastPrice || 0,
+        ETH: pubMarkets.booksByAsset.ETH?.midPrice || botStatus.regimesByAsset.ETH?.lastPrice || 0,
+        SOL: pubMarkets.booksByAsset.SOL?.midPrice || botStatus.regimesByAsset.SOL?.lastPrice || 0,
+      },
+      products: pubMarkets.productsByAsset,
+      priceSource: pubMarkets.priceSource,
+      maxMarginUtilizationPct: overview.budget.maxMarginUtilizationPct,
+    });
+
+    const cdpPermissions = buildCdpPermissionsSummary({
+      hasCredentials: coinbaseCfg.has_credentials,
+      maskedKeyName: coinbaseCfg.masked_key_name,
+      permissionsVerified: Boolean(coinbaseCfg.cdp_permissions_verified),
+      canTransferBlocked: Boolean(coinbaseCfg.cdp_can_transfer_blocked),
+      liveCanView: coinbaseBalance.canView,
+      liveCanTrade: coinbaseBalance.canTrade,
+      liveCanTransfer: coinbaseBalance.canTransfer,
+    });
 
     res.json({
       ok: true,
@@ -316,6 +547,8 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
       coinbase_config: coinbaseCfg,
       coinbase_status: botStatus,
       coinbase_balance: coinbaseBalance,
+      cfm_margin_feasibility: cfmMarginFeasibility,
+      cdp_permissions: cdpPermissions,
       capital_governance: {
         mode: rawCfg.mode,
         has_credentials: coinbaseCfg.has_credentials,
@@ -330,8 +563,12 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
         warning: liveBalanceWarning,
       },
       validation_badges: {
-        S1: s1GateLabel,
-        S2: s2GateLabel,
+        S1: s1Validation.badgeLabel,
+        S2: s2Validation.badgeLabel,
+      },
+      validation_summary: {
+        S1: s1Validation,
+        S2: s2Validation,
       },
       rule_presets: COINBASE_RULE_PRESETS,
       empirical_backtest_summary: empirical,
@@ -1146,6 +1383,7 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
     const assetFilter: "ALL" | CryptoAssetSymbol =
       rawAsset === "BTC" || rawAsset === "ETH" || rawAsset === "SOL" ? rawAsset : "ALL";
 
+    const cfg = getCoinbaseConfigForClient(user.id);
     const trades = getCoinbaseTrades(user.id, undefined, 1000);
     const snapshots = getCoinbaseEquitySnapshots(user.id);
     const supState = portfolioRiskSupervisor.getUserState(user.id);
@@ -1153,15 +1391,17 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
     const liveReport = buildCoinbaseAnalyticsReport({
       trades,
       snapshots,
-      initialCapitalUsd: valBudget.cryptoCapitalUsd || 5250,
+      initialCapitalUsd: valBudget.cryptoCapitalUsd || valBudget.totalCapitalUsd || 5250,
       modeFilter,
       assetFilter,
     });
 
     res.json({
       ok: true,
+      active_mode: cfg.mode,
       mode_filter: modeFilter,
       asset_filter: assetFilter,
+      counts_by_mode: liveReport.modeCounts,
       budget: valBudget,
       live: liveReport,
       empirical_backtest: getEmpiricalSummary(),

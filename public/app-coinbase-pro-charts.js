@@ -20,6 +20,25 @@
     pollTimer: null,
   };
 
+  function syncAnalyticsSelectControls(countsByMode) {
+    const modeSel = document.getElementById("cbAnModeFilter");
+    if (modeSel) {
+      if (countsByMode && typeof countsByMode === "object") {
+        const optAll = modeSel.querySelector('option[value="all"]');
+        const optPaper = modeSel.querySelector('option[value="paper"]');
+        const optLive = modeSel.querySelector('option[value="live"]');
+        if (optAll) optAll.textContent = `Modo: Todos (${Number(countsByMode.all || 0)})`;
+        if (optPaper) optPaper.textContent = `Modo: Paper (${Number(countsByMode.paper || 0)})`;
+        if (optLive) optLive.textContent = `Modo: LIVE (${Number(countsByMode.live || 0)})`;
+      }
+      if (modeSel.value !== state.analyticsMode) modeSel.value = state.analyticsMode;
+    }
+    const assetSel = document.getElementById("cbAnAssetFilter");
+    if (assetSel && assetSel.value !== state.analyticsAsset) {
+      assetSel.value = state.analyticsAsset;
+    }
+  }
+
   let lwMarketChart = null;
   let lwAnEquityChart = null;
   let lwAnDdChart = null;
@@ -603,6 +622,33 @@
 
     if (!live || !live.summary) return;
     const s = live.summary;
+    const countsByMode = payload?.counts_by_mode || live.modeCounts || null;
+    syncAnalyticsSelectControls(countsByMode);
+
+    const hintEl = document.getElementById("cbAnModeMismatchHint");
+    if (hintEl) {
+      if (
+        !isBacktest &&
+        countsByMode &&
+        s.tradesCount === 0 &&
+        Number(countsByMode.all || 0) > 0 &&
+        state.analyticsMode !== "all"
+      ) {
+        const altMode = Number(countsByMode.paper || 0) > 0 ? "paper" : "all";
+        const altLabel =
+          altMode === "paper"
+            ? `Ver Paper (${countsByMode.paper})`
+            : `Ver Todos (${countsByMode.all})`;
+        hintEl.innerHTML =
+          `<span>No hay trades cerrados en modo <strong>${esc(state.analyticsMode.toUpperCase())}</strong>, pero existen <strong>${Number(countsByMode.all)}</strong> operaciones registradas (${Number(countsByMode.paper || 0)} Paper / ${Number(countsByMode.live || 0)} LIVE).</span>` +
+          `<button type="button" onclick="window.CoinbaseProChartsUI && window.CoinbaseProChartsUI.setAnalyticsMode('${altMode}')" class="px-2.5 py-1 rounded-md bg-amber-400 hover:bg-amber-300 text-[#090D16] font-bold text-[11px] cursor-pointer whitespace-nowrap">${esc(altLabel)}</button>`;
+        hintEl.classList.remove("hidden");
+      } else {
+        hintEl.classList.add("hidden");
+        hintEl.innerHTML = "";
+      }
+    }
+
     setTxt(
       "cbAnKpiPnl",
       fmtMoney(s.netPnlUsd, true),
@@ -620,34 +666,41 @@
 
     const eqCurve = Array.isArray(live.equityCurve) ? live.equityCurve : [];
     setTxt("cbAnEquityMeta", eqCurve.length + " cierres registrados");
-    lwAnEquityChart = renderLightweightAreaChart(
-      "cbAnalyticsEquityChart",
-      lwAnEquityChart,
-      eqCurve.map((p) => ({ time: p.time, value: p.equityUsd })),
-      {
-        lineColor: "#38BDF8",
-        topColor: "rgba(56, 189, 248, 0.28)",
-        bottomColor: "rgba(56, 189, 248, 0.02)",
-        timeVisible: true,
-        emptyText: "Cuando el motor cierre 2+ operaciones en Paper o LIVE aparecerá la curva de equity aquí.",
-      }
-    );
-    lwAnDdChart = renderLightweightAreaChart(
-      "cbAnalyticsDrawdownChart",
-      lwAnDdChart,
-      eqCurve.map((p) => ({ time: p.time, value: p.drawdownPct })),
-      {
-        lineColor: "#F43F5E",
-        topColor: "rgba(244, 63, 94, 0.08)",
-        bottomColor: "rgba(244, 63, 94, 0.25)",
-        timeVisible: true,
-        emptyText: "Sin trades cerrados aún para trazar drawdown.",
-      }
-    );
+    try {
+      lwAnEquityChart = renderLightweightAreaChart(
+        "cbAnalyticsEquityChart",
+        lwAnEquityChart,
+        eqCurve.map((p) => ({ time: p.time, value: p.equityUsd })),
+        {
+          lineColor: "#38BDF8",
+          topColor: "rgba(56, 189, 248, 0.28)",
+          bottomColor: "rgba(56, 189, 248, 0.02)",
+          timeVisible: true,
+          emptyText: "Cuando el motor cierre 2+ operaciones en Paper o LIVE aparecerá la curva de equity aquí.",
+        }
+      );
+      lwAnDdChart = renderLightweightAreaChart(
+        "cbAnalyticsDrawdownChart",
+        lwAnDdChart,
+        eqCurve.map((p) => ({ time: p.time, value: p.drawdownPct })),
+        {
+          lineColor: "#F43F5E",
+          topColor: "rgba(244, 63, 94, 0.08)",
+          bottomColor: "rgba(244, 63, 94, 0.25)",
+          timeVisible: true,
+          emptyText: "Sin trades cerrados aún para trazar drawdown.",
+        }
+      );
+    } catch (chartErr) {
+      const eqEl = document.getElementById("cbAnalyticsEquityChart");
+      if (eqEl) eqEl.innerHTML = `<div class="text-slate-400 px-3 text-center">Resumen sincronizado (${s.tradesCount} trades); gráfica temporalmente no disponible.</div>`;
+    }
 
     renderAttributionRows("cbAnalyticsBySystem", live.bySystem);
     renderAttributionRows("cbAnalyticsByAsset", live.byAsset);
-    renderD3RHistogram(live.rHistogram);
+    try {
+      renderD3RHistogram(live.rHistogram);
+    } catch {}
 
     const erBox = document.getElementById("cbAnalyticsExitReasons");
     if (erBox) {
@@ -802,7 +855,8 @@
       if (state.chartsFetching && !force) return;
       state.chartsFetching = true;
       const btn = document.getElementById("btnCbChRefresh");
-      if (btn) btn.textContent = "Cargando…";
+      const lbl = btn ? btn.querySelector("[data-refresh-label]") : null;
+      if (lbl) lbl.textContent = "Cargando…";
       try {
         const qs = `?asset=${encodeURIComponent(state.asset)}&timeframe=${encodeURIComponent(state.timeframe)}`;
         const data = await apiGet("/api/coinbase/market-charts" + qs);
@@ -812,7 +866,7 @@
         if (box) box.innerHTML = `<div class="text-rose-300 px-4 text-center">${esc(err.message || "Error al cargar gráficas")}</div>`;
       } finally {
         state.chartsFetching = false;
-        if (btn) btn.textContent = "↻ Actualizar";
+        if (lbl) lbl.textContent = "Actualizar";
       }
     },
 
@@ -824,33 +878,52 @@
         "px-3 py-1.5 min-h-[38px] rounded-md font-mono text-xs font-bold bg-sky-500/20 text-sky-200 border border-sky-400/40 cursor-pointer whitespace-nowrap",
         "px-3 py-1.5 min-h-[38px] rounded-md font-mono text-xs font-semibold text-slate-400 hover:text-white border border-transparent cursor-pointer whitespace-nowrap"
       );
-      if (state.analyticsData) {
+      if (state.analyticsSource === "live") {
+        void this.refreshAnalytics({ force: true });
+      } else if (state.analyticsData) {
+        const hintEl = document.getElementById("cbAnModeMismatchHint");
+        if (hintEl) hintEl.classList.add("hidden");
         renderAnalyticsView(state.analyticsData);
       } else {
-        void this.refreshAnalytics();
+        void this.refreshAnalytics({ force: true });
       }
     },
 
     setAnalyticsMode(mode) {
       state.analyticsMode = mode === "paper" || mode === "live" ? mode : "all";
-      void this.refreshAnalytics();
+      syncAnalyticsSelectControls();
+      void this.refreshAnalytics({ force: true });
     },
 
     setAnalyticsAsset(asset) {
       state.analyticsAsset = asset === "BTC" || asset === "ETH" || asset === "SOL" ? asset : "ALL";
-      void this.refreshAnalytics();
+      syncAnalyticsSelectControls();
+      void this.refreshAnalytics({ force: true });
     },
 
-    async refreshAnalytics() {
-      if (state.analyticsFetching) return;
+    syncFromTradesCount(nextCount) {
+      const loadedCount = Number(state.analyticsData?.counts_by_mode?.all ?? state.analyticsData?.live?.summary?.tradesCount ?? -1);
+      if (nextCount > 0 && loadedCount !== nextCount) {
+        void this.refreshAnalytics({ force: true });
+      }
+    },
+
+    async refreshAnalytics(opts) {
+      const force = Boolean(opts && opts.force);
+      if (state.analyticsFetching && !force) return;
       state.analyticsFetching = true;
       try {
-        const qs = `?mode=${encodeURIComponent(state.analyticsMode)}&asset=${encodeURIComponent(state.analyticsAsset)}`;
+        syncAnalyticsSelectControls();
+        const qs = `?mode=${encodeURIComponent(state.analyticsMode)}&asset=${encodeURIComponent(state.analyticsAsset)}&_ts=${Date.now()}`;
         const data = await apiGet("/api/coinbase/analytics" + qs);
         renderAnalyticsView(data);
       } catch (err) {
+        const note = document.getElementById("cbAnKpiSourceNote");
+        if (note) note.textContent = "Error sincronizando";
         const box = document.getElementById("cbAnalyticsEquityChart");
         if (box) box.innerHTML = `<div class="text-rose-300 px-4 text-center">${esc(err.message || "Error cargando analítica")}</div>`;
+        const tbody = document.getElementById("cbAnalyticsTradesBody");
+        if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="py-4 text-center text-rose-300">${esc(err.message || "Error cargando operaciones")}</td></tr>`;
       } finally {
         state.analyticsFetching = false;
       }
@@ -860,7 +933,8 @@
       if (viewName === "coinbase-charts") {
         void this.refreshCharts(true);
       } else if (viewName === "coinbase-analytics") {
-        void this.refreshAnalytics();
+        syncAnalyticsSelectControls();
+        void this.refreshAnalytics({ force: true });
       }
       if (!state.pollTimer) {
         state.pollTimer = setInterval(() => {
@@ -873,6 +947,8 @@
   };
 
   window.CoinbaseProChartsUI = CoinbaseProChartsUI;
+  // Reset any browser form-restored select values to match default state ("all" / "ALL")
+  syncAnalyticsSelectControls();
   const initView = window.STATE && window.STATE.view;
   if (initView === "coinbase-charts" || initView === "coinbase-analytics") {
     CoinbaseProChartsUI.onTabActivated(initView);

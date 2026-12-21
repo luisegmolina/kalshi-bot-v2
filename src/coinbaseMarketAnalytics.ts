@@ -148,6 +148,7 @@ export interface CoinbaseRMultipleBucket {
 
 export interface CoinbaseAnalyticsReport {
   summary: CoinbaseAnalyticsSummary;
+  modeCounts: { all: number; paper: number; live: number };
   equityCurve: CoinbaseAnalyticsEquityPoint[];
   bySystem: CoinbaseAttributionBucket[];
   byAsset: CoinbaseAttributionBucket[];
@@ -623,15 +624,33 @@ export function buildCoinbaseAnalyticsReport(params: {
   modeFilter?: "all" | "paper" | "live";
   assetFilter?: "ALL" | CryptoAssetSymbol;
 }): CoinbaseAnalyticsReport {
-  const modeFilter = params.modeFilter || "all";
-  const assetFilter = params.assetFilter || "ALL";
-  const initialCapitalUsd = Math.max(100, Number(params.initialCapitalUsd) || 5250);
+  const modeFilter = String(params.modeFilter || "all").trim().toLowerCase() as "all" | "paper" | "live";
+  const assetFilter = String(params.assetFilter || "ALL").trim().toUpperCase() as "ALL" | CryptoAssetSymbol;
+  const initialCapitalUsd = Math.max(1, Number(params.initialCapitalUsd) || 5250);
 
-  const filteredTrades = params.trades
-    .filter((t) => (modeFilter === "all" ? true : t.mode === modeFilter))
-    .filter((t) => (assetFilter === "ALL" ? true : t.asset === assetFilter))
+  const normMode = (m: unknown): "paper" | "live" =>
+    String(m || "paper").trim().toLowerCase() === "live" ? "live" : "paper";
+  const normAsset = (a: unknown): string => String(a || "").trim().toUpperCase();
+
+  const allTrades = Array.isArray(params.trades) ? params.trades : [];
+  const assetMatchedAllModes = allTrades.filter((t) =>
+    assetFilter === "ALL" ? true : normAsset(t.asset) === assetFilter
+  );
+  const modeCounts = {
+    all: assetMatchedAllModes.length,
+    paper: assetMatchedAllModes.filter((t) => normMode(t.mode) === "paper").length,
+    live: assetMatchedAllModes.filter((t) => normMode(t.mode) === "live").length,
+  };
+
+  const filteredTrades = assetMatchedAllModes
+    .filter((t) => (modeFilter === "all" ? true : normMode(t.mode) === modeFilter))
     .slice()
-    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+    .sort((a, b) => {
+      const ta = Date.parse(a.created_at);
+      const tb = Date.parse(b.created_at);
+      if (Number.isFinite(ta) && Number.isFinite(tb)) return ta - tb;
+      return (Number(a.id) || 0) - (Number(b.id) || 0);
+    });
 
   let winsCount = 0;
   let lossesCount = 0;
@@ -789,6 +808,7 @@ export function buildCoinbaseAnalyticsReport(params: {
       initialCapitalUsd: Number(initialCapitalUsd.toFixed(2)),
       currentEquityUsd: Number(currentEquityUsd.toFixed(2)),
     },
+    modeCounts,
     equityCurve,
     bySystem,
     byAsset,

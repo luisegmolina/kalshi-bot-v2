@@ -332,12 +332,16 @@ test("F6 — Telemetry JWT/PEM Redaction, Legacy v1->v2 DB Migration, Paper/Live
     const url = `http://127.0.0.1:${port}`;
 
     try {
-      // 1. Overview returns $7,000 default budget and "NO VALIDADO" badges
+      // 1. Overview returns $7,000 default budget and unified dual-context validation summary ("NO VALIDADO" empirical OOS)
       const ovRes = await fetch(`${url}/api/portfolio/overview`);
       const ovJson: any = await ovRes.json();
       assert.equal(ovRes.status, 200);
       assert.equal(ovJson.overview.budget.totalCapitalUsd, 7_000);
-      assert.equal(ovJson.validation_badges.S1, "NO VALIDADO");
+      assert.equal(ovJson.validation_badges.S1, "EN PAPER · SIN VALIDAR");
+      assert.equal(ovJson.validation_summary?.S1?.empiricalOosLabel, "NO VALIDADO");
+      assert.equal(ovJson.validation_summary?.S1?.accountLiveValidated, false);
+      assert.ok(ovJson.cfm_margin_feasibility, "cfm_margin_feasibility debe estar presente en overview");
+      assert.ok(ovJson.cdp_permissions, "cdp_permissions debe estar presente en overview");
 
       // 2. Rejects credentials when `can_transfer === true`
       mockCanTransfer = true;
