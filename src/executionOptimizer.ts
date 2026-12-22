@@ -1,4 +1,4 @@
-import { kalshiTakerFeeCents } from "./marketAnalyzer.js";
+import { kalshiMakerFeeCents, kalshiTakerFeeCents } from "./marketAnalyzer.js";
 
 export interface FreshEntryCheckInput {
   plannedAsk: number;
@@ -11,11 +11,13 @@ export interface FreshEntryCheckInput {
   minEdgeCents: number;
   maxDriftCents?: number;
   maxDropCents?: number;
+  isMakerPostOnly?: boolean;
 }
 
 export interface FreshEntryCheckResult {
   allowed: boolean;
   execAsk: number;
+  evalPriceCents: number;
   freshEdgeCents: number;
   driftCents: number;
   reason?: string;
@@ -35,9 +37,15 @@ export function formatSignedCents(value: number, decimals = 1): string {
 }
 
 /**
- * Re-validates the fresh live Kalshi orderbook right before sending a BUY IOC order.
- * Prevents overpaying when price moved up while indicators/AI ran, AND blocks falling-knife
- * entries when price crashes sharply (> maxDropCents) during AI latency, invalidating the stale thesis.
+ * Re-validates the fresh live Kalshi orderbook right before sending an entry order.
+ *
+ * When `isMakerPostOnly` is true (Smart Maker / Maker limit entry), evaluates fresh edge
+ * against the actual resting Maker limit price (`min(liveAsk - 1, liveBid + 1)` on spread >= 2¢,
+ * else `liveBid`) and `kalshiMakerFeeCents` (1.75%) — preventing false aborts caused by
+ * subtracting Taker ask + 7% Taker fee from a Maker signal.
+ *
+ * When `isMakerPostOnly` is false (Taker IOC), evaluates against `liveAsk` and
+ * `kalshiTakerFeeCents` (7.0%) as before.
  */
 export function evaluateFreshEntryPrice(input: FreshEntryCheckInput): FreshEntryCheckResult {
   const {
@@ -49,6 +57,7 @@ export function evaluateFreshEntryPrice(input: FreshEntryCheckInput): FreshEntry
     maxSpreadCents,
     fairSideCents,
     minEdgeCents,
+    isMakerPostOnly = false,
   } = input;
   const maxDrift = Math.max(0, Math.trunc(input.maxDriftCents ?? 1));
   const maxDrop = Math.max(0, Math.trunc(input.maxDropCents ?? 5));
@@ -57,18 +66,32 @@ export function evaluateFreshEntryPrice(input: FreshEntryCheckInput): FreshEntry
     return {
       allowed: false,
       execAsk: plannedAsk,
+      evalPriceCents: plannedAsk,
       freshEdgeCents: 0,
       driftCents: 0,
       reason: "Sin liquidez Ask en la verificación previa a la orden.",
     };
   }
   const ask = Math.trunc(liveAsk);
+  const validBid = liveBid !== null && Number.isFinite(liveBid) ? Math.trunc(liveBid) : null;
+  const spread = validBid !== null ? ask - validBid : 0;
+  const makerLimitPx =
+    isMakerPostOnly && validBid !== null && validBid >= 1 && spread >= 1
+      ? spread >= 2
+        ? Math.min(ask - 1, validBid + 1)
+        : validBid
+      : ask;
+  const evalPx = isMakerPostOnly ? makerLimitPx : ask;
+  const feeFn = isMakerPostOnly && makerLimitPx < ask ? kalshiMakerFeeCents : kalshiTakerFeeCents;
+  const calcEdge = () => Number((fairSideCents - evalPx - feeFn(evalPx)).toFixed(1));
+
   const drift = ask - Math.trunc(plannedAsk);
   if (drift > maxDrift) {
     return {
       allowed: false,
       execAsk: ask,
-      freshEdgeCents: Number((fairSideCents - ask - kalshiTakerFeeCents(ask)).toFixed(1)),
+      evalPriceCents: evalPx,
+      freshEdgeCents: calcEdge(),
       driftCents: drift,
       reason: `Precio se encareció ${formatSignedCents(drift, 0)} (${plannedAsk}¢ → ${ask}¢) durante análisis; entrada cancelada para no pagar de más.`,
     };
@@ -77,45 +100,49 @@ export function evaluateFreshEntryPrice(input: FreshEntryCheckInput): FreshEntry
     return {
       allowed: false,
       execAsk: ask,
-      freshEdgeCents: Number((fairSideCents - ask - kalshiTakerFeeCents(ask)).toFixed(1)),
+      evalPriceCents: evalPx,
+      freshEdgeCents: calcEdge(),
       driftCents: drift,
       reason: `Precio se desplomó ${formatSignedCents(drift, 0)} (${plannedAsk}¢ → ${ask}¢) durante análisis IA; entrada cancelada para evitar cuchillo cayendo (tesis invalidada).`,
     };
   }
-  if (ask < minPriceCents || ask > maxPriceCents) {
+  if (evalPx < minPriceCents || evalPx > maxPriceCents) {
     return {
       allowed: false,
       execAsk: ask,
-      freshEdgeCents: Number((fairSideCents - ask - kalshiTakerFeeCents(ask)).toFixed(1)),
+      evalPriceCents: evalPx,
+      freshEdgeCents: calcEdge(),
       driftCents: drift,
-      reason: `Ask fresco (${ask}¢) fuera del rango configurado (${minPriceCents}–${maxPriceCents}¢).`,
+      reason: `${isMakerPostOnly ? "Límite Maker" : "Ask fresco"} (${evalPx}¢) fuera del rango configurado (${minPriceCents}–${maxPriceCents}¢).`,
     };
   }
-  if (liveBid !== null && Number.isFinite(liveBid)) {
-    const spread = ask - Math.trunc(liveBid);
+  if (validBid !== null) {
     if (spread < 0 || spread > maxSpreadCents) {
       return {
         allowed: false,
         execAsk: ask,
-        freshEdgeCents: Number((fairSideCents - ask - kalshiTakerFeeCents(ask)).toFixed(1)),
+        evalPriceCents: evalPx,
+        freshEdgeCents: calcEdge(),
         driftCents: drift,
         reason: `Spread fresco (${spread}¢) excede máximo (${maxSpreadCents}¢).`,
       };
     }
   }
-  const freshEdge = Number((fairSideCents - ask - kalshiTakerFeeCents(ask)).toFixed(1));
+  const freshEdge = calcEdge();
   if (Number.isFinite(fairSideCents) && fairSideCents > 0 && freshEdge < minEdgeCents) {
     return {
       allowed: false,
       execAsk: ask,
+      evalPriceCents: evalPx,
       freshEdgeCents: freshEdge,
       driftCents: drift,
-      reason: `Edge fresco (${formatSignedCents(freshEdge, 1)} @ ${ask}¢) cayó debajo del mínimo (${formatSignedCents(minEdgeCents, 1)}).`,
+      reason: `Edge fresco (${formatSignedCents(freshEdge, 1)} @ ${evalPx}¢${isMakerPostOnly && makerLimitPx < ask ? " Maker" : ""}) cayó debajo del mínimo (${formatSignedCents(minEdgeCents, 1)}).`,
     };
   }
   return {
     allowed: true,
     execAsk: ask,
+    evalPriceCents: evalPx,
     freshEdgeCents: freshEdge,
     driftCents: drift,
   };

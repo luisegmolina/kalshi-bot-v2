@@ -215,6 +215,7 @@ test("V2.179.0: UI separates 5 main tabs, isolates API secrets in view-apis, hid
     "cfg_anti_slippage_min_edge_cents",
     "cfg_price_floor_maker_cents",
     "cfg_price_floor_taker_cents",
+    "cfg_sprint2_eth_stricter_filter_enabled",
     "cfgCoinbaseDrawer",
     "cbCfgAdxS1",
     "cbCfgAdxS2",
@@ -239,7 +240,105 @@ test("V2.179.0: UI separates 5 main tabs, isolates API secrets in view-apis, hid
   // Version sync across all manifests
   const versionTxt = fs.readFileSync(path.resolve(process.cwd(), "version.txt"), "utf8").trim();
   const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), "package.json"), "utf8"));
-  assert.equal(versionTxt, "2.179.0");
-  assert.equal(pkg.version, "2.179.0");
-  assert.equal(CONFIG_BACKUP_APP_VERSION, "2.179.0");
+  assert.equal(versionTxt, "2.180.0");
+  assert.equal(pkg.version, "2.180.0");
+  assert.equal(CONFIG_BACKUP_APP_VERSION, "2.180.0");
+});
+
+test("V2.180.0: app-crypto-portfolio.js defines setTxt at module scope and loads cleanly with zero ReferenceError", async () => {
+  const vm = await import("node:vm");
+  const code = fs.readFileSync(path.resolve(process.cwd(), "public/app-crypto-portfolio.js"), "utf8");
+
+  // Verify setTxt is declared before syncCoinbaseHeaderBadges (never shadowed solely inside renderOverviewUi)
+  const defIdx = code.indexOf("function setTxt(id, val)");
+  const useIdx = code.indexOf('setTxt("cbPaperDaysBadge"');
+  assert.ok(defIdx > 0, "setTxt must be defined as a module-scope function in app-crypto-portfolio.js");
+  assert.ok(defIdx < useIdx, "setTxt must be defined before syncCoinbaseHeaderBadges calls it");
+
+  // Execute the script in a minimal DOM sandbox and invoke startCoinbaseEngine error sync path
+  const elements = new Map<string, { textContent: string; className: string; classList: { toggle: () => void; add: () => void; remove: () => void; contains: () => boolean }; value: string; innerHTML: string; disabled: boolean; style: Record<string, string>; addEventListener: () => void; setAttribute: () => void; querySelector: () => null }>();
+  const makeEl = () => ({
+    textContent: "",
+    className: "",
+    value: "",
+    innerHTML: "",
+    disabled: false,
+    style: {},
+    classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
+    addEventListener() {},
+    setAttribute() {},
+    querySelector: () => null,
+  });
+  for (const id of ["cbModeBadge", "cbEngineRunBadge", "cbPaperDaysBadge", "btnCbStart", "btnCbStop"]) {
+    elements.set(id, makeEl());
+  }
+
+  const sandbox: any = {
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 0,
+    clearInterval: () => {},
+    Date,
+    Math,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    JSON,
+    Promise,
+    Error,
+    Intl,
+    document: {
+      activeElement: null,
+      getElementById: (id: string) => elements.get(id) || null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener: () => {},
+    },
+    window: {
+      addEventListener: () => {},
+      location: { pathname: "/" },
+      showToast: () => {},
+      LANG: "es",
+    },
+    fetch: async () => ({
+      ok: false,
+      status: 400,
+      json: async () => ({
+        ok: false,
+        error: "Bloqueado",
+        mode: "live",
+        paper_days_completed: 2.5,
+        paper_days_calendar: 2.5,
+        paper_days_running: 1.2,
+        coinbase_config: {
+          mode: "live",
+          paper_days_completed: 2.5,
+          paper_days_calendar: 2.5,
+          paper_days_running: 1.2,
+          min_paper_days_before_live: 7,
+        },
+        status: {
+          running: false,
+          mode: "live",
+          paperDaysCompleted: 2.5,
+          paperDaysCalendar: 2.5,
+          paperDaysRunning: 1.2,
+          minPaperDaysRequired: 7,
+        },
+      }),
+    }),
+  };
+  sandbox.window.window = sandbox.window;
+  sandbox.window.document = sandbox.document;
+  vm.runInNewContext(code, sandbox, { filename: "public/app-crypto-portfolio.js" });
+  assert.ok(sandbox.window.CryptoPortfolioUI, "CryptoPortfolioUI must mount cleanly");
+  await sandbox.window.CryptoPortfolioUI.startCoinbaseEngine();
+  assert.equal(
+    elements.get("cbPaperDaysBadge")?.textContent,
+    "Paper: 2.5 / 7 días (cal: 2.5d · motor: 1.2d)"
+  );
+  assert.match(elements.get("cbModeBadge")?.textContent || "", /LIVE/i);
 });

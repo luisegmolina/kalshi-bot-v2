@@ -85,6 +85,11 @@
       .replace(/"/g, "&quot;");
   }
 
+  function setTxt(id, val) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = val === null || val === undefined ? "" : String(val);
+  }
+
   async function apiJson(url, opts) {
     const res = await fetch(url, {
       credentials: "same-origin",
@@ -668,11 +673,6 @@
         alertBanner.classList.add("hidden");
       }
     }
-
-    const setTxt = (id, val) => {
-      const el = document.getElementById(id);
-      if (el) el.textContent = val;
-    };
 
     setTxt(
       "pfHeaderAllocSubtitle",

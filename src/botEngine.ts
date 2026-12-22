@@ -136,7 +136,14 @@ import {
   buildExitSlippageSchedule,
   computeAdaptiveRoundTradeCap,
   evaluateFreshEntryPrice,
+  formatSignedCents,
 } from "./executionOptimizer.js";
+import {
+  createEmptyFunnelCounters,
+  formatFunnelSummaryEs,
+  recordFunnelStep,
+  type AutomatonFunnelCounters,
+} from "./automatonFunnel.js";
 import {
   computeDynamicPositionSize,
   HARD_MAX_CONTRACTS_PER_ORDER,
@@ -1906,6 +1913,7 @@ export class TradingBot {
   private bottleneckScanTicks = 0;
   private bottleneckEntriesInWindow = 0;
   private bottleneckCounts = new Map<BottleneckReasonCode, number>();
+  private automatonFunnel: AutomatonFunnelCounters = createEmptyFunnelCounters();
   private lastBottleneckSummaryLogMs = 0;
   private lastBottleneckSummaryEs = "";
   private lastIdleWakeMs = 0;
@@ -3134,14 +3142,25 @@ export class TradingBot {
         this.lastBottleneckSummaryLogMs = nowMs;
         if (process.env.NODE_ENV !== "test") {
           const stratSuffix = strategyMode ? ` · ${strategyMode}` : "";
+          const funnelLine =
+            this.automatonFunnel.scans_total > 0 ? ` | ${formatFunnelSummaryEs(this.automatonFunnel)}` : "";
           this.logBotEvent(
             "INFO",
-            `📊 [DIAGNÓSTICO 15M ${String(mode || "demo").toUpperCase()}${stratSuffix}] ${snap.summary_es}`
+            `📊 [DIAGNÓSTICO 15M ${String(mode || "demo").toUpperCase()}${stratSuffix}] ${snap.summary_es}${funnelLine}`
           );
         }
       }
       this.resetBottleneckWindow(nowMs);
     }
+  }
+
+  getAutomatonFunnel(): AutomatonFunnelCounters {
+    return {
+      ...this.automatonFunnel,
+      by_series: Object.fromEntries(
+        Object.entries(this.automatonFunnel.by_series).map(([k, v]) => [k, { ...v }])
+      ),
+    };
   }
 
   recordSeriesOutcome(
@@ -8780,12 +8799,32 @@ export class TradingBot {
       chosen.series,
       Number(cfg.sprint2_eth_stricter_filter_enabled ?? 0) === 1
     );
+    const preSpread = askPrice > 0 && bidPrice > 0 ? askPrice - bidPrice : 0;
+    const isSmartMakerFirstPlanned =
+      !isEndgameEntry &&
+      Number(cfg.smart_maker_first_enabled ?? 1) !== 0 &&
+      bidPrice >= 1 &&
+      preSpread >= 1 &&
+      preSpread <= 6 &&
+      chosen.minutesLeft >= 2.6;
     const plannedIsMakerPostOnly =
       !isEndgameEntry &&
       (Number(cfg.maker_entry || 0) === 1 ||
+        isSmartMakerFirstPlanned ||
         (Number(cfg.sprint2_phase_a_maker_enabled ?? 0) === 1 &&
           chosen.minutesLeft > 11.0 &&
           chosen.minutesLeft <= 14.2));
+    const plannedMakerLimitPx =
+      preSpread >= 2 ? Math.min(askPrice - 1, bidPrice + 1) : bidPrice;
+    const plannedEvalPriceCents = plannedIsMakerPostOnly ? plannedMakerLimitPx : askPrice;
+
+    const trackFunnel = chosen.series === "KXBTC15M" || chosen.series === "KXETH15M";
+    if (trackFunnel) {
+      recordFunnelStep(this.automatonFunnel, chosen.series, "scan");
+      recordFunnelStep(this.automatonFunnel, chosen.series, "time_gamma");
+      recordFunnelStep(this.automatonFunnel, chosen.series, "chop_strike");
+    }
+
     const strictFloorCheck = evaluateUnifiedOrderPriceFloor({
       enabled: Number(cfg.sprint2_strict_price_floor_enabled ?? 1) === 1,
       source: isEndgameEntry
@@ -8796,7 +8835,7 @@ export class TradingBot {
         ? "phase_a_maker"
         : "mid_round",
       isMakerPostOnly: plannedIsMakerPostOnly,
-      priceCents: plannedIsMakerPostOnly ? Math.min(askPrice - 1, bidPrice + 1) : askPrice,
+      priceCents: plannedEvalPriceCents,
       makerMinCents: Number(cfg.price_floor_maker_cents ?? 42),
       takerMinCents: Number(cfg.price_floor_taker_cents ?? 50),
       maxCoreCents: 66,
@@ -8805,22 +8844,29 @@ export class TradingBot {
       logEvent("INFO", `Sprint 2 ${strictFloorCheck.reasonEs} [${execTicker}]`, this.userId);
       return 0;
     }
+    if (trackFunnel) recordFunnelStep(this.automatonFunnel, chosen.series, "price_band");
+
+    const baseConfiguredEdgeCents = plannedIsMakerPostOnly
+      ? Number(cfg.edge_min_maker_cents ?? mktCfg.min_edge_cents ?? 7)
+      : Number(cfg.edge_min_taker_cents ?? mktCfg.min_edge_cents ?? 8);
     if (!isEndgameEntry && ethDiff.extraMinEdgeCents > 0) {
-      const preSpreadEth = askPrice > 0 && bidPrice > 0 ? askPrice - bidPrice : 0;
       const preEdgeEth =
         decision === "yes"
           ? Number(execAnalysis?.edge_yes_cents ?? 0)
           : Number(execAnalysis?.edge_no_cents ?? 0);
-      const reqEdgeEth = Number(mktCfg.min_edge_cents ?? cfg.min_edge_cents ?? 5) + ethDiff.extraMinEdgeCents;
-      if (preSpreadEth > ethDiff.maxSpreadCents || preEdgeEth < reqEdgeEth) {
+      const reqEdgeEth = baseConfiguredEdgeCents + ethDiff.extraMinEdgeCents;
+      if (preSpread > ethDiff.maxSpreadCents || preEdgeEth < reqEdgeEth) {
+        if (trackFunnel) recordFunnelStep(this.automatonFunnel, chosen.series, "eth_stricter");
         logEvent(
           "INFO",
-          `Sprint 2 ${ethDiff.noteEs} Bloqueada entrada ${execTicker}: spread=${preSpreadEth}¢ (máx ${ethDiff.maxSpreadCents}¢), edge=${preEdgeEth.toFixed(1)}¢ (mín ${reqEdgeEth.toFixed(1)}¢).`,
+          `Sprint 2 ${ethDiff.noteEs} Bloqueada entrada ${execTicker}: spread=${preSpread}¢ (máx ${ethDiff.maxSpreadCents}¢), edge=${preEdgeEth.toFixed(1)}¢ (mín ${reqEdgeEth.toFixed(1)}¢).`,
           this.userId
         );
         return 0;
       }
     }
+    if (trackFunnel) recordFunnelStep(this.automatonFunnel, chosen.series, "min_edge");
+
     // Refresh orderbook immediately for Endgame if Top-3 book depth wasn't loaded yet, if series requires Exit-Book-Depth verification, or if quote is stale (>550ms)
     const specExitBookFloor = !isEndgameEntry ? Number(MARKET_SPECIALIZED_PROFILES[chosen.series]?.min_exit_book_depth || 0) : 0;
     const needFreshBookPreEntry =
@@ -8868,13 +8914,18 @@ export class TradingBot {
         plannedAsk: askPrice,
         liveAsk,
         liveBid,
-        minPriceCents: isEndgameEntry ? endgameMinAskGuard : Number(mktCfg.min_price_cents ?? cfg.min_price_cents),
+        minPriceCents: isEndgameEntry
+          ? endgameMinAskGuard
+          : plannedIsMakerPostOnly
+          ? Number(cfg.price_floor_maker_cents ?? mktCfg.min_price_cents ?? cfg.min_price_cents ?? 42)
+          : Number(mktCfg.min_price_cents ?? cfg.min_price_cents ?? 50),
         maxPriceCents: isEndgameEntry ? endgameMaxAskGuard : Number(mktCfg.max_price_cents ?? cfg.max_price_cents),
         maxSpreadCents: isEndgameEntry ? 4 : Math.trunc(Number(mktCfg.max_spread_cents ?? cfg.max_spread_cents ?? 6)),
         fairSideCents,
         minEdgeCents: effMinEdgeGuard,
         maxDriftCents: adaptiveMaxDriftCents,
         maxDropCents: isEndgameEntry ? 3 : 5,
+        isMakerPostOnly: plannedIsMakerPostOnly,
       });
       if (!guard.allowed) {
         logEvent("INFO", `Protección anti-slippage en ${execTicker} (${decision.toUpperCase()}): ${guard.reason}`, this.userId);
@@ -8883,6 +8934,7 @@ export class TradingBot {
       askPrice = guard.execAsk;
       if (liveBid !== null) freshBid = liveBid;
     }
+    if (trackFunnel) recordFunnelStep(this.automatonFunnel, chosen.series, "anti_slippage");
 
     // Golden Rule #4 + v2.168 Upgrade #1: Dynamic Quality Bankroll Sizing (10% conservative -> 12% standard -> 16%–18% A+ >=3.3x ATR)
     // Pre-Endgame 2:30 carries 2+ minutes of unhedged gamma risk without SL, so cap it conservatively (5% Forex/basis-prone, 7% crypto).
@@ -9509,7 +9561,7 @@ export class TradingBot {
                       this.recordSmartMakerUnfilledCooldown(execTicker);
                       logEvent(
                         "INFO",
-                        `Smart Maker 2.5s expiró en ${execTicker}: conversión Taker IOC omitida por Edge Neto ida/vuelta insuficiente (+${rtEdgeEval.netEdgeCents.toFixed(2)}¢ < +2.00¢ tras costos ${rtEdgeEval.roundTripCostCents.toFixed(2)}¢).`,
+                        `Smart Maker 2.5s expiró en ${execTicker}: conversión Taker IOC omitida por Edge Neto ida/vuelta insuficiente (${formatSignedCents(rtEdgeEval.netEdgeCents, 2)} < +2.00¢ tras costos ${rtEdgeEval.roundTripCostCents.toFixed(2)}¢).`,
                         this.userId
                       );
                       return 0;
@@ -9883,6 +9935,7 @@ export class TradingBot {
         }
       }
 
+      if (trackFunnel) recordFunnelStep(this.automatonFunnel, chosen.series, "order_sent");
       // Single consolidated DB persistence after hot-path order execution (saves 1 full DB write + zero I/O delay before TP!)
       recordTrade({
         mode: cfg.mode,
