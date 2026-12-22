@@ -91,6 +91,11 @@
       trailing_lock_keep_pct: { kind: "float", min: 20, max: 95, decimals: 1, es: "Porcentaje guardado Candado (%)", en: "Trailing Lock keep (%)" },
       parity_arb_max_combined_cents: { kind: "int", min: 85, max: 98, decimals: 0, es: "Tope Paridad YES+NO (¢)", en: "Parity YES+NO cap (¢)" },
       parity_arb_allocation_pct: { kind: "float", min: 5, max: 40, decimals: 1, es: "Bolsa Arbitraje Paridad (%)", en: "Parity Arb Allocation (%)" },
+      edge_min_maker_cents: { kind: "float", min: 1, max: 40, decimals: 2, es: "Edge mín Maker (¢)", en: "Min Maker edge (¢)" },
+      edge_min_taker_cents: { kind: "float", min: 1, max: 40, decimals: 2, es: "Edge mín Taker (¢)", en: "Min Taker edge (¢)" },
+      anti_slippage_min_edge_cents: { kind: "float", min: 0, max: 40, decimals: 2, es: "Edge mín anti-slippage (¢)", en: "Anti-slippage min edge (¢)" },
+      price_floor_maker_cents: { kind: "int", min: 1, max: 98, decimals: 0, es: "Piso de precio Maker (¢)", en: "Maker price floor (¢)" },
+      price_floor_taker_cents: { kind: "int", min: 1, max: 98, decimals: 0, es: "Piso de precio Taker (¢)", en: "Taker price floor (¢)" },
     };
 
     function roundCleanClient(val, decimals = 4) {
@@ -204,6 +209,21 @@
         return {
           ok: false,
           error: tr("ATR Mín (%) no puede ser mayor que ATR Máx (%).", "Min ATR (%) cannot exceed Max ATR (%)."),
+          values,
+        };
+      }
+      if (
+        values.price_floor_maker_cents !== undefined &&
+        values.price_floor_taker_cents !== undefined &&
+        values.price_floor_maker_cents > values.price_floor_taker_cents
+      ) {
+        markInputValidationError(document.getElementById("cfg_price_floor_maker_cents"));
+        return {
+          ok: false,
+          error: tr(
+            "Piso de precio Maker (¢) no puede ser mayor que Piso Taker (¢).",
+            "Maker price floor (¢) cannot exceed Taker price floor (¢)."
+          ),
           values,
         };
       }
@@ -2777,16 +2797,30 @@
 
     function switchView(name) {
       STATE.view = name;
-      const domSection = name === "markets" ? "command" : name === "logs" ? "analytics" : name;
+      const domSection =
+        name === "markets" ? "command" : name === "logs" ? "analytics" : name;
       document.querySelectorAll(".view-section").forEach((s) => s.classList.add("hidden"));
       const target = document.getElementById("view-" + domSection);
       if (target) target.classList.remove("hidden");
+
+      const sidebarActiveKey =
+        domSection === "portfolio" ||
+        domSection === "coinbase" ||
+        domSection === "coinbase-charts" ||
+        domSection === "coinbase-analytics"
+          ? "coinbase"
+          : domSection === "strategies"
+          ? "config"
+          : domSection;
 
       document.querySelectorAll(".nav-btn").forEach((b) => {
         b.classList.remove("bg-white/[0.08]", "text-white", "border-white/10");
         b.classList.add("text-slate-400", "border-transparent");
       });
-      const activeNav = document.getElementById("nav-" + name) || document.getElementById("nav-" + domSection);
+      const activeNav =
+        document.getElementById("nav-" + sidebarActiveKey) ||
+        document.getElementById("nav-" + name) ||
+        document.getElementById("nav-" + domSection);
       if (activeNav) {
         activeNav.classList.add("bg-white/[0.08]", "text-white", "border-white/10");
         activeNav.classList.remove("text-slate-400", "border-transparent");
@@ -2800,6 +2834,7 @@
       if (apiBanner) {
         const isCryptoOrConfig =
           domSection === "config" ||
+          domSection === "apis" ||
           domSection === "portfolio" ||
           domSection === "coinbase" ||
           domSection === "coinbase-charts" ||
@@ -2842,6 +2877,14 @@
           highlightActivePresetCard();
           renderCustomPresets();
           loadLocalMlStatus();
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        } else if (domSection === "config") {
+          syncEndgameSoundButtonUi();
+          ensureCryptoPortfolioBundleLoaded("config");
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        } else if (domSection === "apis") {
+          if (typeof syncApisTabConnectionUi === "function") syncApisTabConnectionUi();
+          ensureCryptoPortfolioBundleLoaded("apis");
           window.scrollTo({ top: 0, behavior: "smooth" });
         } else if (
           domSection === "portfolio" ||
@@ -3732,19 +3775,23 @@
 
       if (!panel || !cardsBox || !summaryEl) return;
 
-      if (!list.length) {
-        panel.className = "rounded-xl bg-[#0A101E] border border-white/[0.08] px-4 py-2.5 space-y-2 transition-all";
-        if (dot) dot.className = "h-2 w-2 rounded-full bg-slate-500 shrink-0";
-        summaryEl.textContent = tr(
-          "Escaneando los 9 mercados élite sin contango (BTC, ETH, FX Majors, S&P, NDQ) — se activará con alerta sonora al acercarse a 1:30.",
-          "Scanning the 9 zero-contango elite benchmarks — will light up with audio chime near 1:30."
-        );
+      // Hide Radar Cierre Seguro 1:30 completely while scanning/idle or outside final <= 90s window
+      const activeWindowItems = list.filter((it) => {
+        const secs = Number(it?.seconds_left ?? 0);
+        const st = String(it?.status || "");
+        return secs > 0 && secs <= 90 && (st === "ready" || st === "preparing");
+      });
+
+      if (!activeWindowItems.length) {
+        panel.classList.add("hidden");
         cardsBox.classList.add("hidden");
         cardsBox.innerHTML = "";
         return;
       }
 
-      const hasReady = readyList.length > 0;
+      const activeReadyList = activeWindowItems.filter((x) => x.status === "ready" && !x.has_open_position);
+      const hasReady = activeReadyList.length > 0;
+      panel.classList.remove("hidden");
       panel.className =
         "rounded-xl px-4 py-3 space-y-2.5 transition-all " +
         (hasReady
@@ -3756,16 +3803,16 @@
       }
       summaryEl.textContent = hasReady
         ? tr(
-            `¡${readyList.length} oportunidad(es) cumpliendo las 4 Reglas de Oro ahora mismo!`,
-            `${readyList.length} setup(s) passing all 4 Golden Rules right now!`
+            `¡${activeReadyList.length} oportunidad(es) cumpliendo las 4 Reglas de Oro dentro de <= 1:30!`,
+            `${activeReadyList.length} setup(s) passing all 4 Golden Rules inside <= 1:30!`
           )
         : tr(
-            `${list.length} mercado(s) élite acercándose a ventana 1:30 (verificando las 4 Reglas de Oro)...`,
-            `${list.length} elite market(s) approaching 1:30 window (checking 4 Golden Rules)...`
+            `${activeWindowItems.length} mercado(s) élite en ventana final <= 1:30 (verificando reglas)...`,
+            `${activeWindowItems.length} elite market(s) inside final <= 1:30 window (checking rules)...`
           );
 
       cardsBox.classList.remove("hidden");
-      cardsBox.innerHTML = list
+      cardsBox.innerHTML = activeWindowItems
         .map((it) => {
           const isReady = it.status === "ready";
           const sideCls = it.side === "yes" ? "text-emerald-400" : "text-rose-400";

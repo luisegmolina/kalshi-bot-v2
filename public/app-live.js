@@ -657,7 +657,11 @@ window.__stratLabel = window.__stratLabel || function (m) {
         "sprint2_silence_demo_503_in_live", "sprint2_markout_logging_enabled",
         "sprint2_phase_a_maker_enabled", "sprint2_phase_d_twap_enabled",
         "sprint2_calibrator_enabled", "sprint2_eth_stricter_filter_enabled",
+        "edge_min_maker_cents", "edge_min_taker_cents", "anti_slippage_min_edge_cents",
+        "price_floor_maker_cents", "price_floor_taker_cents",
       ];
+      const hiddenMode = document.getElementById("cfg_mode_hidden");
+      if (hiddenMode && c.mode) hiddenMode.value = String(c.mode);
       for (const f of fields) {
         const el = document.getElementById("cfg_" + f);
         if (el && c[f] !== undefined && c[f] !== null) el.value = String(c[f]);
@@ -866,6 +870,11 @@ window.__stratLabel = window.__stratLabel || function (m) {
         sprint2_phase_d_twap_enabled: numVal("cfg_sprint2_phase_d_twap_enabled"),
         sprint2_calibrator_enabled: numVal("cfg_sprint2_calibrator_enabled"),
         sprint2_eth_stricter_filter_enabled: numVal("cfg_sprint2_eth_stricter_filter_enabled"),
+        edge_min_maker_cents: numVal("cfg_edge_min_maker_cents"),
+        edge_min_taker_cents: numVal("cfg_edge_min_taker_cents"),
+        anti_slippage_min_edge_cents: numVal("cfg_anti_slippage_min_edge_cents"),
+        price_floor_maker_cents: numVal("cfg_price_floor_maker_cents"),
+        price_floor_taker_cents: numVal("cfg_price_floor_taker_cents"),
       };
     }
 
@@ -890,6 +899,37 @@ window.__stratLabel = window.__stratLabel || function (m) {
         const showDegraded = running && hasKeys && !STATE.wsConnected;
         degraded.classList.toggle("hidden", !showDegraded);
       }
+      if (typeof syncApisTabConnectionUi === "function") syncApisTabConnectionUi(liveObj);
+    }
+
+    function syncApisTabConnectionUi(liveObj) {
+      const wsEl = document.getElementById("apisWsStatusBadge");
+      if (wsEl) {
+        if (STATE.wsConnected) {
+          wsEl.textContent = "WS v2 · CONECTADO";
+          wsEl.className = "px-2 py-0.5 rounded font-mono text-[10px] font-bold border bg-emerald-500/20 border-emerald-400/45 text-emerald-300";
+        } else {
+          wsEl.textContent = "REST / HTTP FALLBACK";
+          wsEl.className = "px-2 py-0.5 rounded font-mono text-[10px] font-bold border bg-amber-500/15 border-amber-400/40 text-amber-200";
+        }
+      }
+      const latEl = document.getElementById("apisRestLatencyTxt");
+      const lat = liveObj?.ws_latency_ms ?? STATE.live?.ws_latency_ms;
+      if (latEl) {
+        latEl.textContent = Number.isFinite(Number(lat)) && Number(lat) > 0 ? `${Math.round(Number(lat))} ms` : "--";
+      }
+      const envEl = document.getElementById("apisActiveEnvBadge");
+      const modeVal = String(STATE.mode || document.getElementById("cfg_mode")?.value || "demo").toUpperCase();
+      if (envEl) {
+        envEl.textContent = modeVal;
+        envEl.className =
+          "px-2 py-0.5 rounded font-mono text-[10px] font-bold border " +
+          (modeVal === "LIVE"
+            ? "bg-amber-500/20 border-amber-400/50 text-amber-200"
+            : "bg-sky-500/20 border-sky-400/45 text-sky-200");
+      }
+      const hiddenMode = document.getElementById("cfg_mode_hidden");
+      if (hiddenMode) hiddenMode.value = modeVal.toLowerCase();
     }
 
     function toggleMultiSeriesDrawer() {
@@ -4296,7 +4336,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
       const isConfigured = next === "live" ? Boolean(creds.live_configured) : Boolean(creds.demo_configured);
 
       if (!isConfigured) {
-        switchView("config");
+        switchView("apis");
         const focusEl = document.getElementById(next === "live" ? "cfg_live_api_key_id" : "cfg_demo_api_key_id");
         setTimeout(() => focusEl?.focus(), 60);
         showToast(
@@ -5217,7 +5257,10 @@ window.__stratLabel = window.__stratLabel || function (m) {
         const cleanUrl = window.location.pathname + (qs.toString() ? "?" + qs.toString() : "");
         window.history.replaceState({}, "", cleanUrl);
       }
-      if (goTab === "ajustes") switchView("config");
+      if (goTab === "ajustes" || goTab === "apis") switchView("apis");
+      else if (goTab === "config") switchView("config");
+      else if (goTab === "coinbase") switchView("coinbase");
+      else if (goTab === "analytics" || goTab === "logs") switchView("analytics");
       if (flashOk) clearConfigDraft();
 
       initNumericInputsUx();

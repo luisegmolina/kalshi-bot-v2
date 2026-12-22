@@ -6415,8 +6415,8 @@ export class TradingBot {
         source: "weekend_overreaction",
         isMakerPostOnly: true,
         priceCents: entryDec.entryPriceCents,
-        makerMinCents: 42,
-        takerMinCents: 50,
+        makerMinCents: Number(cfg.price_floor_maker_cents ?? 42),
+        takerMinCents: Number(cfg.price_floor_taker_cents ?? 50),
         maxCoreCents: 66,
       });
       if (!weekendFloorCheck.allowed) {
@@ -8797,8 +8797,8 @@ export class TradingBot {
         : "mid_round",
       isMakerPostOnly: plannedIsMakerPostOnly,
       priceCents: plannedIsMakerPostOnly ? Math.min(askPrice - 1, bidPrice + 1) : askPrice,
-      makerMinCents: 42,
-      takerMinCents: 50,
+      makerMinCents: Number(cfg.price_floor_maker_cents ?? 42),
+      takerMinCents: Number(cfg.price_floor_taker_cents ?? 50),
       maxCoreCents: 66,
     });
     if (!strictFloorCheck.allowed) {
@@ -8842,7 +8842,15 @@ export class TradingBot {
       const fairSideCents = isEndgameEntry ? 100 : fairSideProb * 100;
       const effMinEdgeGuard = isEndgameEntry
         ? endgameMinEdgeGuard
-        : Number(mktCfg.min_edge_cents ?? cfg.min_edge_cents ?? 5);
+        : Math.max(
+            0,
+            Number(
+              cfg.anti_slippage_min_edge_cents ??
+                (plannedIsMakerPostOnly
+                  ? cfg.edge_min_maker_cents ?? mktCfg.min_edge_cents ?? 7
+                  : cfg.edge_min_taker_cents ?? mktCfg.min_edge_cents ?? 8)
+            )
+          );
       const preEntryEdgeCents =
         decision === "yes"
           ? Number(execAnalysis?.edge_yes_cents ?? 0)
@@ -9437,7 +9445,17 @@ export class TradingBot {
                       maxPriceCents: isEndgameEntry ? endgameMaxAskGuard : Number(mktCfg.max_price_cents ?? cfg.max_price_cents),
                       maxSpreadCents: isEndgameEntry ? 4 : Math.trunc(Number(mktCfg.max_spread_cents ?? cfg.max_spread_cents ?? 6)),
                       fairSideCents: isEndgameEntry ? 100 : fairSideProb * 100,
-                      minEdgeCents: isEndgameEntry ? endgameMinEdgeGuard : Number(mktCfg.min_edge_cents ?? cfg.min_edge_cents ?? 5),
+                      minEdgeCents: isEndgameEntry
+                        ? endgameMinEdgeGuard
+                        : Math.max(
+                            0,
+                            Number(
+                              cfg.anti_slippage_min_edge_cents ??
+                                cfg.edge_min_taker_cents ??
+                                mktCfg.min_edge_cents ??
+                                5
+                            )
+                          ),
                       maxDriftCents: smartMakerFilledCount === 0 && !isEndgameEntry ? 0 : 1,
                       maxDropCents: isEndgameEntry ? 3 : 5,
                     })
@@ -9447,8 +9465,8 @@ export class TradingBot {
                   source: isEndgameEntry ? "endgame" : "taker_fallback",
                   isMakerPostOnly: false,
                   priceCents: liveA ?? askPrice,
-                  makerMinCents: 42,
-                  takerMinCents: 50,
+                  makerMinCents: Number(cfg.price_floor_maker_cents ?? 42),
+                  takerMinCents: Number(cfg.price_floor_taker_cents ?? 50),
                   maxCoreCents: 66,
                 });
                 if (!postGuard.allowed || !takerFallbackFloor.allowed) {

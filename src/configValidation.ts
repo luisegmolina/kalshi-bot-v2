@@ -234,6 +234,11 @@ export const CONFIG_NUMERIC_FIELD_SPECS: Record<string, FieldValidationSpec> = {
   trailing_lock_keep_pct: { kind: "float", min: 20, max: 95, decimals: 1, labelEs: "Porcentaje guardado Candado (%)", labelEn: "Trailing Lock keep (%)" },
   parity_arb_max_combined_cents: { kind: "int", min: 85, max: 98, decimals: 0, labelEs: "Tope Paridad YES+NO (¢)", labelEn: "Parity YES+NO cap (¢)" },
   parity_arb_allocation_pct: { kind: "float", min: 5, max: 40, decimals: 1, labelEs: "Bolsa Arbitraje Paridad (%)", labelEn: "Parity Arb Allocation (%)" },
+  edge_min_maker_cents: { kind: "float", min: 1, max: 40, decimals: 2, labelEs: "Edge mínimo Maker (¢)", labelEn: "Min Maker edge (¢)" },
+  edge_min_taker_cents: { kind: "float", min: 1, max: 40, decimals: 2, labelEs: "Edge mínimo Taker (¢)", labelEn: "Min Taker edge (¢)" },
+  anti_slippage_min_edge_cents: { kind: "float", min: 0, max: 40, decimals: 2, labelEs: "Edge mínimo anti-slippage (¢)", labelEn: "Anti-slippage min edge (¢)" },
+  price_floor_maker_cents: { kind: "int", min: 1, max: 98, decimals: 0, labelEs: "Piso de precio Maker (¢)", labelEn: "Maker price floor (¢)" },
+  price_floor_taker_cents: { kind: "int", min: 1, max: 98, decimals: 0, labelEs: "Piso de precio Taker (¢)", labelEn: "Taker price floor (¢)" },
 };
 
 /**
@@ -306,6 +311,11 @@ export interface ConfigValidationInput {
   trailing_lock_keep_pct?: number;
   parity_arb_max_combined_cents?: number;
   parity_arb_allocation_pct?: number;
+  edge_min_maker_cents?: number;
+  edge_min_taker_cents?: number;
+  anti_slippage_min_edge_cents?: number;
+  price_floor_maker_cents?: number;
+  price_floor_taker_cents?: number;
 }
 
 /**
@@ -502,6 +512,43 @@ export function validateBotConfigInput(v: ConfigValidationInput): string | null 
   ) {
     return "Porcentaje guardado del Candado fuera de rango (20% a 95%).";
   }
+  if (
+    v.edge_min_maker_cents !== undefined &&
+    (!Number.isFinite(v.edge_min_maker_cents) || v.edge_min_maker_cents < 1 || v.edge_min_maker_cents > 40)
+  ) {
+    return "Edge mínimo Maker fuera de rango (1¢ a 40¢).";
+  }
+  if (
+    v.edge_min_taker_cents !== undefined &&
+    (!Number.isFinite(v.edge_min_taker_cents) || v.edge_min_taker_cents < 1 || v.edge_min_taker_cents > 40)
+  ) {
+    return "Edge mínimo Taker fuera de rango (1¢ a 40¢).";
+  }
+  if (
+    v.anti_slippage_min_edge_cents !== undefined &&
+    (!Number.isFinite(v.anti_slippage_min_edge_cents) || v.anti_slippage_min_edge_cents < 0 || v.anti_slippage_min_edge_cents > 40)
+  ) {
+    return "Edge mínimo anti-slippage no puede ser negativo (rango 0¢ a 40¢).";
+  }
+  if (
+    v.price_floor_maker_cents !== undefined &&
+    (!Number.isInteger(v.price_floor_maker_cents) || v.price_floor_maker_cents < 1 || v.price_floor_maker_cents > 98)
+  ) {
+    return "Piso de precio Maker fuera de rango (1¢ a 98¢).";
+  }
+  if (
+    v.price_floor_taker_cents !== undefined &&
+    (!Number.isInteger(v.price_floor_taker_cents) || v.price_floor_taker_cents < 1 || v.price_floor_taker_cents > 98)
+  ) {
+    return "Piso de precio Taker fuera de rango (1¢ a 98¢).";
+  }
+  if (
+    v.price_floor_maker_cents !== undefined &&
+    v.price_floor_taker_cents !== undefined &&
+    v.price_floor_maker_cents > v.price_floor_taker_cents
+  ) {
+    return "Piso de precio Maker (¢) no puede ser mayor que el piso Taker (¢).";
+  }
   return null;
 }
 
@@ -638,6 +685,14 @@ export function sanitizeCustomPresetSettings(
   merged.sprint2_eth_stricter_filter_enabled = flag("sprint2_eth_stricter_filter_enabled", currentCfg.sprint2_eth_stricter_filter_enabled ?? 0);
   merged.sprint2_isolate_gemini_exits_enabled = flag("sprint2_isolate_gemini_exits_enabled", currentCfg.sprint2_isolate_gemini_exits_enabled ?? 1);
   merged.sprint2_staged_exit_enabled = flag("sprint2_staged_exit_enabled", currentCfg.sprint2_staged_exit_enabled ?? 1);
+  merged.edge_min_maker_cents = roundCleanFloat(clamp(num("edge_min_maker_cents", currentCfg.edge_min_maker_cents ?? 7), 1, 40), 2);
+  merged.edge_min_taker_cents = roundCleanFloat(clamp(num("edge_min_taker_cents", currentCfg.edge_min_taker_cents ?? 8), 1, 40), 2);
+  merged.anti_slippage_min_edge_cents = roundCleanFloat(clamp(num("anti_slippage_min_edge_cents", currentCfg.anti_slippage_min_edge_cents ?? 5), 0, 40), 2);
+  merged.price_floor_maker_cents = Math.trunc(clamp(num("price_floor_maker_cents", currentCfg.price_floor_maker_cents ?? 42), 1, 98));
+  merged.price_floor_taker_cents = Math.trunc(clamp(num("price_floor_taker_cents", currentCfg.price_floor_taker_cents ?? 50), 1, 98));
+  if (merged.price_floor_maker_cents > merged.price_floor_taker_cents) {
+    merged.price_floor_maker_cents = merged.price_floor_taker_cents;
+  }
 
   if (rawSettings.manual_pos_sl_mode && VALID_MANUAL_POS_SL_MODES.has(String(rawSettings.manual_pos_sl_mode))) {
     merged.manual_pos_sl_mode = String(rawSettings.manual_pos_sl_mode) as BotConfig["manual_pos_sl_mode"];

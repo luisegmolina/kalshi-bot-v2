@@ -4017,6 +4017,11 @@ app.post("/config", (req, res) => {
   const sprint2_eth_stricter_filter_enabled = reqFlag("sprint2_eth_stricter_filter_enabled", current.sprint2_eth_stricter_filter_enabled ?? 0);
   const sprint2_isolate_gemini_exits_enabled = reqFlag("sprint2_isolate_gemini_exits_enabled", current.sprint2_isolate_gemini_exits_enabled ?? 1);
   const sprint2_staged_exit_enabled = reqFlag("sprint2_staged_exit_enabled", current.sprint2_staged_exit_enabled ?? 1);
+  const edge_min_maker_cents = reqField("edge_min_maker_cents", current.edge_min_maker_cents ?? 7);
+  const edge_min_taker_cents = reqField("edge_min_taker_cents", current.edge_min_taker_cents ?? 8);
+  const anti_slippage_min_edge_cents = reqField("anti_slippage_min_edge_cents", current.anti_slippage_min_edge_cents ?? 5);
+  const price_floor_maker_cents = Math.trunc(reqField("price_floor_maker_cents", current.price_floor_maker_cents ?? 42));
+  const price_floor_taker_cents = Math.trunc(reqField("price_floor_taker_cents", current.price_floor_taker_cents ?? 50));
   const copilot_endgame_only =
     strategy_mode === "copilot_endgame"
       ? 1
@@ -4097,6 +4102,11 @@ app.post("/config", (req, res) => {
     trailing_lock_keep_pct,
     parity_arb_max_combined_cents,
     parity_arb_allocation_pct,
+    edge_min_maker_cents,
+    edge_min_taker_cents,
+    anti_slippage_min_edge_cents,
+    price_floor_maker_cents,
+    price_floor_taker_cents,
   });
   if (configValidationErr) {
     throw new HttpError(422, configValidationErr);
@@ -4221,6 +4231,11 @@ app.post("/config", (req, res) => {
       sprint2_eth_stricter_filter_enabled,
       sprint2_isolate_gemini_exits_enabled,
       sprint2_staged_exit_enabled,
+      edge_min_maker_cents,
+      edge_min_taker_cents,
+      anti_slippage_min_edge_cents,
+      price_floor_maker_cents,
+      price_floor_taker_cents,
       weekend_auto_schedule: (() => {
         // Unchecked checkboxes are not submitted: when the form marks the field as present, absence means OFF.
         if (b.weekend_auto_schedule_present !== undefined) {
@@ -4273,15 +4288,38 @@ app.post("/config", (req, res) => {
       botManager.superviseOnce();
     } catch {}
   }
+  const changedSummary: string[] = [];
+  if (current.edge_min_maker_cents !== edge_min_maker_cents) changedSummary.push(`edgeMaker:${edge_min_maker_cents}¢`);
+  if (current.edge_min_taker_cents !== edge_min_taker_cents) changedSummary.push(`edgeTaker:${edge_min_taker_cents}¢`);
+  if (current.anti_slippage_min_edge_cents !== anti_slippage_min_edge_cents) changedSummary.push(`antiSlipEdge:${anti_slippage_min_edge_cents}¢`);
+  if (current.price_floor_maker_cents !== price_floor_maker_cents) changedSummary.push(`floorMaker:${price_floor_maker_cents}¢`);
+  if (current.price_floor_taker_cents !== price_floor_taker_cents) changedSummary.push(`floorTaker:${price_floor_taker_cents}¢`);
+  if (current.max_daily_spend_usd !== max_daily_spend_usd) changedSummary.push(`gastoDia:$${max_daily_spend_usd.toFixed(2)}`);
+  if (current.max_daily_loss_usd !== max_daily_loss_usd) changedSummary.push(`lossDia:$${max_daily_loss_usd.toFixed(2)}`);
+  if (current.contracts_per_trade !== contracts_per_trade) changedSummary.push(`lote:${contracts_per_trade}ct`);
+  if (current.maker_entry !== maker_entry) changedSummary.push(`maker:${maker_entry}`);
+  if (current.sprint2_phase_a_maker_enabled !== sprint2_phase_a_maker_enabled) changedSummary.push(`s2PhaseA:${sprint2_phase_a_maker_enabled}`);
+  if (current.sprint2_phase_d_twap_enabled !== sprint2_phase_d_twap_enabled) changedSummary.push(`s2PhaseD:${sprint2_phase_d_twap_enabled}`);
+  if (current.sprint2_calibrator_enabled !== sprint2_calibrator_enabled) changedSummary.push(`s2Calib:${sprint2_calibrator_enabled}`);
+  if (current.sprint2_eth_stricter_filter_enabled !== sprint2_eth_stricter_filter_enabled) changedSummary.push(`s2Eth:${sprint2_eth_stricter_filter_enabled}`);
   recordAudit(
     user.id,
     user.email,
     "CONFIG_SAVE",
     seriesUpper,
-    `Modo: ${mode} | Motor: ${strategy_mode} | Prob: ${prob_model} | Base: ${contracts_per_trade} ct | Límite gasto: $${max_daily_spend_usd.toFixed(2)}`,
+    `Modo: ${mode} | Motor: ${effective_strategy_mode} | Prob: ${prob_model} | Base: ${contracts_per_trade} ct | Límite gasto: $${max_daily_spend_usd.toFixed(2)} | Edge M/T/Slip: ${edge_min_maker_cents}/${edge_min_taker_cents}/${anti_slippage_min_edge_cents}¢ | Piso M/T: ${price_floor_maker_cents}/${price_floor_taker_cents}¢${changedSummary.length ? ` | Cambios: ${changedSummary.join(", ")}` : ""}`,
     clientIp(req)
   );
-  res.redirect(303, "/?flash_ok=Configuraci%C3%B3n+guardada+correctamente");
+  if (req.headers.accept && String(req.headers.accept).includes("application/json")) {
+    res.json({ ok: true, config: sanitizeConfigForClient(updatedAfterSave) });
+    return;
+  }
+  const returnTab = String(b.return_tab || "").trim();
+  if (returnTab === "apis") {
+    res.redirect(303, "/?flash_ok=Credenciales+y+entorno+actualizados&go_tab=apis");
+    return;
+  }
+  res.redirect(303, "/?flash_ok=Configuraci%C3%B3n+guardada+correctamente&go_tab=config");
 });
 
 app.post("/start", (req, res) => {

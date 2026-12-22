@@ -170,6 +170,11 @@ export interface BotConfig {
   sprint2_eth_stricter_filter_enabled?: number;
   sprint2_isolate_gemini_exits_enabled?: number;
   sprint2_staged_exit_enabled?: number;
+  edge_min_maker_cents?: number;
+  edge_min_taker_cents?: number;
+  anti_slippage_min_edge_cents?: number;
+  price_floor_maker_cents?: number;
+  price_floor_taker_cents?: number;
 }
 
 export interface TradeRecord {
@@ -451,6 +456,11 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   sprint2_eth_stricter_filter_enabled: 0,
   sprint2_isolate_gemini_exits_enabled: 1,
   sprint2_staged_exit_enabled: 1,
+  edge_min_maker_cents: 7,
+  edge_min_taker_cents: 8,
+  anti_slippage_min_edge_cents: 5,
+  price_floor_maker_cents: 42,
+  price_floor_taker_cents: 50,
   blocked_hours_by_series: {},
   telegram_bot_token: "",
   telegram_chat_id: "",

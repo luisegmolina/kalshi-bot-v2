@@ -13,7 +13,7 @@ import { VALID_PROB_MODELS } from "./probModels.js";
 import { VALID_LIQUIDITY_GUARD_MODES, VALID_SIZING_MODES } from "./positionSizing.js";
 
 export const CONFIG_BACKUP_SCHEMA = "kalshi-quant-config-v1" as const;
-export const CONFIG_BACKUP_APP_VERSION = "2.178.0";
+export const CONFIG_BACKUP_APP_VERSION = "2.179.0";
 export const MAX_IMPORT_PAYLOAD_BYTES = 120_000;
 export const MAX_IMPORT_CUSTOM_PRESETS = 30;
 
@@ -105,6 +105,11 @@ export const EXPORTABLE_CONFIG_KEYS: ReadonlyArray<keyof BotConfig> = [
   "sprint2_eth_stricter_filter_enabled",
   "sprint2_isolate_gemini_exits_enabled",
   "sprint2_staged_exit_enabled",
+  "edge_min_maker_cents",
+  "edge_min_taker_cents",
+  "anti_slippage_min_edge_cents",
+  "price_floor_maker_cents",
+  "price_floor_taker_cents",
 ];
 
 export const EXPORTABLE_CONFIG_KEY_SET = new Set<string>(EXPORTABLE_CONFIG_KEYS as readonly string[]);

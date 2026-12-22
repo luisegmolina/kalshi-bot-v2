@@ -176,85 +176,45 @@
         </div>
       </div>
 
-      <nav class="p-2.5 space-y-0.5 flex-1 min-h-0 overflow-y-auto" aria-label="Navegación principal">
-        <div class="px-2.5 pt-0.5 pb-1 text-[10px] font-mono uppercase tracking-wider text-slate-500">Operación</div>
+      <nav class="p-2.5 space-y-1 flex-1 min-h-0 overflow-y-auto" aria-label="Navegación principal">
+        <div class="px-2.5 pt-0.5 pb-1 text-[10px] font-mono uppercase tracking-wider text-slate-500">Navegación</div>
 
-        <button type="button" id="nav-command" onclick="switchView('command')" class="nav-btn w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer bg-white/[0.08] text-white border border-white/10">
+        <button type="button" id="nav-command" onclick="switchView('command')" class="nav-btn w-full flex items-center justify-between px-3 py-2.5 sm:py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer bg-white/[0.08] text-white border border-white/10">
           <span class="flex items-center gap-2.5">
             <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M3 17l6-6 4 4 8-8M14 7h7v7"/></svg>
-            <span>Centro de Mando</span>
+            <span>En Vivo</span>
           </span>
           <span id="navPosCount" class="font-mono text-[10px] text-slate-400 tabular-nums">{{ open_positions | length }}</span>
         </button>
 
-        <button type="button" id="nav-markets" onclick="switchView('markets')" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
+        <button type="button" id="nav-coinbase" onclick="switchView('coinbase')" class="nav-btn w-full flex items-center justify-between px-3 py-2.5 sm:py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
           <span class="flex items-center gap-2.5">
-            <svg class="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z"/></svg>
-            <span>Mercados 15m</span>
+            <svg class="w-4 h-4 text-sky-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v12m-3-2.818l.879.659c1.171.879 3.07.879 4.242 0 1.172-.879 1.172-2.303 0-3.182C13.536 12.219 12.768 12 12 12c-.725 0-1.45-.22-2.003-.659-1.106-.879-1.106-2.303 0-3.182s2.9-.879 4.006 0l.415.33M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+            <span>Coinbase Futuros</span>
           </span>
-          <span id="navMarketsBadge" class="font-mono text-[10px] text-cyan-400">{% if cfg.multi_series_scan %}{{ (cfg.enabled_series | length) if cfg.enabled_series else 8 }}/{{ kalshi_15m_catalog | length }}{% else %}{{ kalshi_15m_catalog | length }}{% endif %}</span>
         </button>
 
-        <button type="button" id="nav-strategies" onclick="switchView('strategies')" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
-          <span class="flex items-center gap-2.5">
-            <svg class="w-4 h-4 text-sky-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M9.75 3.104v5.714a2.25 2.25 0 01-.659 1.591L5 14.5M9.75 3.104c-.251.023-.501.05-.75.082m.75-.082a24.301 24.301 0 014.5 0m0 0v5.714c0 .597.237 1.17.659 1.591L19.8 15.3M14.25 3.104c.251.023.501.05.75.082M19.8 15.3l-1.57.393A9.065 9.065 0 0112 15a9.065 9.065 0 00-6.23-.693L5 14.5m14.8.8l1.402 1.402c1.232 1.232.65 3.318-1.067 3.611A48.309 48.309 0 0112 21c-2.773 0-5.491-.235-8.135-.687-1.718-.293-2.3-2.379-1.067-3.61L5 14.5"/></svg>
-            <span>Perfiles &amp; IA</span>
-          </span>
-          <span class="font-mono text-[10px] text-sky-400">{{ (active_presets_cfg or presets_cfg) | length }}</span>
-        </button>
-
-        <button type="button" id="nav-analytics" onclick="switchView('analytics')" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
+        <button type="button" id="nav-analytics" onclick="switchView('analytics')" class="nav-btn w-full flex items-center justify-between px-3 py-2.5 sm:py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
           <span class="flex items-center gap-2.5">
             <svg class="w-4 h-4 text-indigo-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M4 19h16M7 16V9m5 7V5m5 11v-4"/></svg>
-            <span>Operaciones &amp; Historial</span>
+            <span>Bitácora &amp; Historial</span>
           </span>
         </button>
 
-        <button type="button" id="nav-logs" onclick="switchView('logs')" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
-          <span class="flex items-center gap-2.5">
-            <svg class="w-4 h-4 text-violet-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M8.25 6.75h12M8.25 12h12m-12 5.25h12M3.75 6.75h.007v.008H3.75V6.75zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zM3.75 12h.007v.008H3.75V12zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm-.375 5.25h.007v.008H3.75v-.008zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z"/></svg>
-            <span>Bitácora / Logs</span>
-          </span>
-        </button>
-
-        <button type="button" id="nav-config" onclick="switchView('config')" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
+        <button type="button" id="nav-config" onclick="switchView('config')" class="nav-btn w-full flex items-center justify-between px-3 py-2.5 sm:py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
           <span class="flex items-center gap-2.5">
             <svg class="w-4 h-4 text-amber-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M10.343 3.94c.09-.542.56-.94 1.11-.94h1.093c.55 0 1.02.398 1.11.94l.149.894c.07.424.384.764.78.93.398.164.855.142 1.205-.108l.737-.527a1.125 1.125 0 011.45.12l.773.774c.39.389.44 1.002.12 1.45l-.527.737c-.25.35-.272.806-.107 1.204.165.397.505.71.93.78l.893.15c.543.09.94.56.94 1.109v1.094c0 .55-.397 1.02-.94 1.11l-.893.149c-.425.07-.765.383-.93.78-.165.398-.143.854.107 1.204l.527.738c.32.447.269 1.06-.12 1.45l-.774.773a1.125 1.125 0 01-1.449.12l-.738-.527c-.35-.25-.806-.272-1.203-.107-.397.165-.71.505-.781.929l-.149.894c-.09.542-.56.94-1.11.94h-1.094c-.55 0-1.019-.398-1.11-.94l-.148-.894c-.071-.424-.384-.764-.781-.93-.398-.164-.854-.142-1.204.108l-.738.527c-.447.32-1.06.269-1.45-.12l-.773-.774a1.125 1.125 0 01-.12-1.45l.527-.737c.25-.35.273-.806.108-1.204-.165-.397-.505-.71-.93-.78l-.894-.15c-.542-.09-.94-.56-.94-1.109v-1.094c0-.55.398-1.02.94-1.11l.894-.149c.424-.07.765-.383.93-.78.165-.398.143-.854-.107-1.204l-.527-.738a1.125 1.125 0 01.12-1.45l.773-.773a1.125 1.125 0 011.45-.12l.737.527c.35.25.807.272 1.204.107.397-.165.71-.505.78-.929l.15-.894z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-            <span>Configuración &amp; API</span>
+            <span>Configuración</span>
           </span>
         </button>
 
-        <div class="pt-2.5 mt-2 border-t border-white/[0.08] space-y-0.5">
-          <div class="px-2.5 pb-1 text-[10px] font-mono uppercase tracking-wider text-emerald-400/90">Multi-Bot Cripto</div>
-
-          <button type="button" id="nav-portfolio" onclick="switchView('portfolio')" class="nav-btn w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
-            <span class="flex items-center gap-2.5">
-              <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625zM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V4.125z"/></svg>
-              <span>Portafolio Multi-Bot ($7K)</span>
-            </span>
-          </button>
-
-          <button type="button" id="nav-coinbase" onclick="switchView('coinbase')" class="nav-btn w-full flex items-center justify-between px-3 py-2 lg:py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
-            <span class="flex items-center gap-2.5">
-              <svg class="w-4 h-4 text-sky-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v12m-3-2.818l.879.659c1.171.879 3.07.879 4.242 0 1.172-.879 1.172-2.303 0-3.182C13.536 12.219 12.768 12 12 12c-.725 0-1.45-.22-2.003-.659-1.106-.879-1.106-2.303 0-3.182s2.9-.879 4.006 0l.415.33M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-              <span>Coinbase Futuros (S1 &amp; S2)</span>
-            </span>
-          </button>
-
-          <button type="button" id="nav-coinbase-charts" onclick="switchView('coinbase-charts')" class="nav-btn w-full flex items-center justify-between px-3 py-2 lg:py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
-            <span class="flex items-center gap-2.5">
-              <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M3 17l5-5 4 4 9-9M15 7h6v6"/></svg>
-              <span>Gráficas &amp; Radar Vivo</span>
-            </span>
-          </button>
-
-          <button type="button" id="nav-coinbase-analytics" onclick="switchView('coinbase-analytics')" class="nav-btn w-full flex items-center justify-between px-3 py-2 lg:py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
-            <span class="flex items-center gap-2.5">
-              <svg class="w-4 h-4 text-indigo-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3v18h18M7 14l4-4 4 3 5-6"/></svg>
-              <span>Analítica Pro Coinbase</span>
-            </span>
-          </button>
-        </div>
+        <button type="button" id="nav-apis" onclick="switchView('apis')" class="nav-btn w-full flex items-center justify-between px-3 py-2.5 sm:py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
+          <span class="flex items-center gap-2.5">
+            <svg class="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1121.75 8.25z"/></svg>
+            <span>APIs</span>
+          </span>
+          <span id="navApisBadge" class="font-mono text-[10px] {% if creds_summary.active_configured %}text-emerald-400{% else %}text-amber-300{% endif %}">{% if creds_summary.active_configured %}ON{% else %}!{% endif %}</span>
+        </button>
 
         <div class="pt-2.5 mt-2 border-t border-white/[0.08] px-1 space-y-1.5">
           <div class="px-1 flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-500">
@@ -496,27 +456,25 @@
         </div>
         <div class="flex items-center gap-2 shrink-0">
           <button type="button" id="btnOpenOnboardingWizard" onclick="openOnboardingWizard(1)" class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold cursor-pointer">🚀 Asistente 3 Pasos</button>
-          <button type="button" onclick="switchView('config')" class="px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-bold cursor-pointer">Ajustes</button>
+          <button type="button" onclick="switchView('apis')" class="px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-bold cursor-pointer">APIs</button>
         </div>
       </div>
 
       <main class="flex-1 p-3 pb-10 sm:p-4 lg:p-6 max-w-[1920px] w-full mx-auto">
 
-        <section id="view-command" class="view-section space-y-5">
-          <div id="endgameRadarPanel" class="rounded-xl bg-[#0A101E] border border-amber-500/30 px-4 py-2.5 space-y-2 transition-all">
+        <section id="view-command" class="view-section space-y-4">
+          <div class="flex flex-wrap items-center gap-1.5 pb-0.5 overflow-x-auto" aria-label="Sub-vistas En Vivo">
+            <button type="button" onclick="switchView('command')" class="px-2.5 py-1 rounded-md bg-white/[0.08] border border-white/15 font-mono text-[11px] font-bold text-white cursor-pointer whitespace-nowrap">Terminal 15m</button>
+            <button type="button" id="nav-markets" onclick="switchView('markets')" class="px-2.5 py-1 rounded-md bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.08] font-mono text-[11px] font-semibold text-cyan-300 cursor-pointer whitespace-nowrap">Mercados 15m (<span id="navMarketsBadge">{% if cfg.multi_series_scan %}{{ (cfg.enabled_series | length) if cfg.enabled_series else 8 }}/{{ kalshi_15m_catalog | length }}{% else %}{{ kalshi_15m_catalog | length }}{% endif %}</span>)</button>
+            <button type="button" id="nav-strategies" onclick="switchView('strategies')" class="px-2.5 py-1 rounded-md bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.08] font-mono text-[11px] font-semibold text-sky-300 cursor-pointer whitespace-nowrap">Perfiles &amp; IA ({{ (active_presets_cfg or presets_cfg) | length }})</button>
+          </div>
+
+          <div id="endgameRadarPanel" class="hidden rounded-xl bg-[#0A101E] border border-amber-500/30 px-4 py-2.5 space-y-2 transition-all">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex flex-wrap items-center gap-2 min-w-0">
                 <span id="endgameRadarDot" class="h-2 w-2 rounded-full bg-amber-400/80 shrink-0"></span>
                 <span class="font-mono text-[11px] uppercase tracking-wider font-extrabold text-amber-300">Radar Cierre Seguro 1:30</span>
-                <span id="endgameRadarSummary" class="text-[11px] text-slate-400 truncate">Monitoreando los 9 mercados élite sin contango (BTC, ETH, FX Majors, S&amp;P, NDQ) para la ventana 115s–40s.</span>
-              </div>
-              <div class="flex items-center gap-1.5 shrink-0 font-mono text-[10px]">
-                <button type="button" id="btnEndgameSoundToggle" onclick="toggleEndgameSound()" class="px-2 py-1 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-amber-200 font-semibold cursor-pointer">
-                  Sonido: ON
-                </button>
-                <button type="button" onclick="playEndgameRadarChime(true)" class="px-2 py-1 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-slate-300 cursor-pointer" title="Probar sonido de alerta 1:30">
-                  Probar
-                </button>
+                <span id="endgameRadarSummary" class="text-[11px] text-slate-400 truncate">Monitoreando mercados élite dentro de &le; 1:30.</span>
               </div>
             </div>
             <div id="endgameRadarCards" class="hidden grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5 pt-1"></div>
@@ -1682,7 +1640,11 @@
           </details>
         </section>
 
-        <section id="view-analytics" class="view-section hidden space-y-5">
+        <section id="view-analytics" class="view-section hidden space-y-4">
+          <div class="flex flex-wrap items-center gap-1.5 pb-0.5 overflow-x-auto" aria-label="Sub-vistas Bitácora e Historial">
+            <button type="button" onclick="switchView('analytics')" class="px-2.5 py-1 rounded-md bg-white/[0.08] border border-white/15 font-mono text-[11px] font-bold text-white cursor-pointer whitespace-nowrap">Operaciones &amp; Historial</button>
+            <button type="button" id="nav-logs" onclick="switchView('logs')" class="px-2.5 py-1 rounded-md bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.08] font-mono text-[11px] font-semibold text-violet-300 cursor-pointer whitespace-nowrap">Bitácora / Logs</button>
+          </div>
           <div class="panel p-3.5 flex flex-wrap items-center justify-between gap-3 border-emerald-500/25">
             <div class="min-w-0">
               <div class="text-xs font-bold text-white">Diagnóstico y Copia Rápida en 1 Clic</div>
@@ -1963,116 +1925,61 @@
           </div>
           {% endif %}
 
-          <form id="configForm" method="post" action="/config" novalidate class="space-y-5">
-            <div class="panel p-5 space-y-4">
-              <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-3">
-                <div>
-                  <div class="flex items-center gap-2">
-                    <h2 class="text-sm font-bold text-white">1. Conexiones API Kalshi Duales: DEMO &amp; LIVE (V2 Cifrado AES-256)</h2>
-                    <button type="button" class="help-btn" onclick="openHelp('api_keys')">?</button>
-                  </div>
-                  <p class="text-[11px] text-slate-400">
-                    Ambas APIs (DEMO y Dinero Real LIVE) quedan guardadas y cifradas por separado: configúralas una sola vez y alterna entre entornos en 1 clic sin volver a pegarlas.
-                  </p>
-                </div>
-                <div class="flex flex-wrap items-center gap-2">
-                  <span class="text-[11px] font-mono text-slate-400">Entorno Activo:</span>
-                  <select name="mode" id="cfg_mode" onchange="onCfgModeSelectChange()" class="field w-auto font-mono text-xs py-1.5">
-                    <option value="demo" {% if cfg.mode == 'demo' %}selected{% endif %}>DEMO (Práctica / Paper)</option>
-                    <option value="live" {% if cfg.mode == 'live' %}selected{% endif %}>LIVE (Dinero Real{% if not allow_live %} — Bloqueado en servidor{% endif %})</option>
-                  </select>
-                </div>
+          <form id="configForm" method="post" action="/config" novalidate class="space-y-4">
+            <input type="hidden" name="mode" id="cfg_mode_hidden" value="{{ cfg.mode }}" />
+
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-1">
+              <div>
+                <h1 class="text-base sm:text-lg font-extrabold text-white">Configuración Centralizada</h1>
+                <p class="text-[11px] text-slate-400">Parámetros persistidos en base de datos (sobreviven reinicios en Render). Las claves y conexiones viven en la pestaña <button type="button" onclick="switchView('apis')" class="text-cyan-300 underline cursor-pointer">APIs</button>.</p>
               </div>
-
-              <div id="cfgTotpLiveWrap" class="{% if not totp_enabled or cfg.mode == 'live' %}hidden {% endif %}rounded-lg bg-amber-500/10 border border-amber-500/35 p-3">
-                <label class="block text-xs text-amber-300 mb-1 font-semibold">Código 2FA Authenticator (6 dígitos — requerido solo al cambiar de DEMO a LIVE)</label>
-                <input type="text" name="totp_code_live" id="cfg_totp_code_live" inputmode="numeric" maxlength="6" pattern="[0-9]*" placeholder="000000" class="field font-mono tracking-widest max-w-xs" autocomplete="one-time-code" />
-              </div>
-
-              <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <div id="cardApiDemo" class="rounded-xl bg-[#090E1A] border {% if cfg.mode == 'demo' %}border-sky-400/55{% else %}border-white/10{% endif %} p-4 space-y-3">
-                  <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
-                    <div>
-                      <div class="flex items-center gap-2">
-                        <span class="px-2 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 font-mono text-[10px] font-bold text-sky-300">DEMO</span>
-                        <h3 class="text-xs font-bold text-white">API Kalshi DEMO (Práctica)</h3>
-                      </div>
-                      <p class="text-[10px] text-slate-400 mt-0.5">demo-api.kalshi.co · Dinero virtual de prueba</p>
-                    </div>
-                    <span id="demoKeyStatusBadge" class="px-2 py-0.5 rounded-md font-mono text-[10px] font-bold border {% if creds_summary.demo_configured %}bg-emerald-500/15 border-emerald-500/40 text-emerald-300{% else %}bg-white/[0.04] border-white/15 text-slate-400{% endif %}">
-                      {% if creds_summary.demo_configured %}✓ Guardada · {{ creds_summary.demo_key_masked }}{% else %}Sin configurar{% endif %}
-                    </span>
-                  </div>
-
-                  <div>
-                    <label class="block text-[11px] text-slate-300 mb-1">API Key ID (DEMO — vacío = conservar guardada)</label>
-                    <input type="text" name="demo_api_key_id" id="cfg_demo_api_key_id" value="" placeholder="{% if creds_summary.demo_configured %}ID DEMO cifrada guardada ({{ creds_summary.demo_key_masked }}) — pega otra solo para reemplazarla{% else %}ej. 9a1b2c3d-demo-....{% endif %}" class="field font-mono text-xs" autocomplete="off" />
-                  </div>
-
-                  <div>
-                    <label class="block text-[11px] text-slate-300 mb-1">Clave Privada PEM DEMO (vacío = conservar guardada)</label>
-                    <textarea name="demo_private_key_pem" id="cfg_demo_private_key_pem" rows="3" placeholder="{% if creds_summary.demo_configured %}Clave DEMO cifrada ya guardada — pega otra solo si deseas reemplazarla{% else %}-----BEGIN RSA PRIVATE KEY----- ...{% endif %}" class="field font-mono text-[11px]"></textarea>
-                  </div>
-
-                  <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <div class="flex flex-wrap items-center gap-1.5">
-                      <button type="button" id="btnTestConnDemo" onclick="testKalshiConnection('demo')" class="px-3 py-1.5 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-200 text-xs font-semibold cursor-pointer">
-                        Probar y Guardar DEMO
-                      </button>
-                      <button type="button" id="btnActivateDemoNow" onclick="quickSwitchEnvironment('demo')" class="{% if cfg.mode == 'demo' %}hidden {% endif %}px-3 py-1.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-bold cursor-pointer">
-                        Usar DEMO Ahora
-                      </button>
-                    </div>
-                    <button type="button" id="btnClearDemoKeys" onclick="clearSavedApiKeys('demo', this)" class="{% if not creds_summary.demo_configured %}hidden {% endif %}px-2.5 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-[11px] font-semibold cursor-pointer">
-                      Borrar DEMO
-                    </button>
-                  </div>
-                  <div id="connTestResultDemo" class="hidden rounded-lg px-3 py-2 text-xs font-mono"></div>
-                </div>
-
-                <div id="cardApiLive" class="rounded-xl bg-[#090E1A] border {% if cfg.mode == 'live' %}border-amber-400/60{% else %}border-white/10{% endif %} p-4 space-y-3">
-                  <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
-                    <div>
-                      <div class="flex items-center gap-2">
-                        <span class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/45 font-mono text-[10px] font-bold text-amber-200">LIVE</span>
-                        <h3 class="text-xs font-bold text-white">API Kalshi LIVE (Dinero Real)</h3>
-                      </div>
-                      <p class="text-[10px] text-slate-400 mt-0.5">api.elections.kalshi.com · Cuenta real de producción</p>
-                    </div>
-                    <span id="liveKeyStatusBadge" class="px-2 py-0.5 rounded-md font-mono text-[10px] font-bold border {% if creds_summary.live_configured %}bg-emerald-500/15 border-emerald-500/40 text-emerald-300{% else %}bg-white/[0.04] border-white/15 text-slate-400{% endif %}">
-                      {% if creds_summary.live_configured %}✓ Guardada · {{ creds_summary.live_key_masked }}{% else %}Sin configurar{% endif %}
-                    </span>
-                  </div>
-
-                  <div>
-                    <label class="block text-[11px] text-slate-300 mb-1">API Key ID (LIVE Dinero Real — vacío = conservar guardada)</label>
-                    <input type="text" name="live_api_key_id" id="cfg_live_api_key_id" value="" placeholder="{% if creds_summary.live_configured %}ID LIVE cifrada guardada ({{ creds_summary.live_key_masked }}) — pega otra solo para reemplazarla{% else %}ej. 7f8e9d0c-live-....{% endif %}" class="field font-mono text-xs" autocomplete="off" />
-                  </div>
-
-                  <div>
-                    <label class="block text-[11px] text-slate-300 mb-1">Clave Privada PEM LIVE (vacío = conservar guardada)</label>
-                    <textarea name="live_private_key_pem" id="cfg_live_private_key_pem" rows="3" placeholder="{% if creds_summary.live_configured %}Clave LIVE cifrada ya guardada — pega otra solo si deseas reemplazarla{% else %}-----BEGIN RSA PRIVATE KEY----- ...{% endif %}" class="field font-mono text-[11px]"></textarea>
-                  </div>
-
-                  <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <div class="flex flex-wrap items-center gap-1.5">
-                      <button type="button" id="btnTestConnLive" onclick="testKalshiConnection('live')" class="px-3 py-1.5 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-200 text-xs font-semibold cursor-pointer">
-                        Probar y Guardar LIVE
-                      </button>
-                      <button type="button" id="btnActivateLiveNow" onclick="quickSwitchEnvironment('live')" class="{% if cfg.mode == 'live' %}hidden {% endif %}px-3 py-1.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-bold cursor-pointer">
-                        Usar LIVE Ahora
-                      </button>
-                    </div>
-                    <button type="button" id="btnClearLiveKeys" onclick="clearSavedApiKeys('live', this)" class="{% if not creds_summary.live_configured %}hidden {% endif %}px-2.5 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-[11px] font-semibold cursor-pointer">
-                      Borrar LIVE
-                    </button>
-                  </div>
-                  <div id="connTestResultLive" class="hidden rounded-lg px-3 py-2 text-xs font-mono"></div>
-                </div>
-              </div>
+              <button type="button" onclick="switchView('apis')" class="px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-cyan-200 font-mono text-[11px] font-bold cursor-pointer whitespace-nowrap">
+                Ir a APIs &amp; Conexiones &rarr;
+              </button>
             </div>
 
-            <div class="panel p-5 space-y-4">
+            <details id="cfgKalshiDrawer" open class="panel overflow-hidden group">
+              <summary class="px-4 sm:px-5 py-3.5 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02]">
+                <div class="flex flex-wrap items-center gap-2">
+                  <h2 class="text-sm font-bold text-white">1. Kalshi 15m (Entradas, Riesgo y Escudos)</h2>
+                  <button type="button" class="help-btn" onclick="event.preventDefault(); event.stopPropagation(); openHelp('motor_config')">?</button>
+                  <span class="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 font-mono text-[10px] font-bold">Edge 7/8/5¢ · Piso 42/50¢</span>
+                </div>
+                <span class="font-mono text-[10px] text-slate-400 group-open:text-sky-300">Expandir / Contraer</span>
+              </summary>
+              <div class="p-4 sm:p-5 pt-4 border-t border-white/[0.07] space-y-4">
+                <p class="text-[11px] text-slate-400">Reglas validadas en servidor antes de persistir: anti-slippage nunca negativo, piso Maker &le; piso Taker y lote base congelado para proteger el riesgo.</p>
+                <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                  <div>
+                    <label for="cfg_edge_min_maker_cents" class="block text-[11px] text-emerald-300 font-semibold mb-1">Edge mín Maker (¢)</label>
+                    <input type="text" inputmode="decimal" autocomplete="off" name="edge_min_maker_cents" id="cfg_edge_min_maker_cents" value="{{ cfg.edge_min_maker_cents if cfg.edge_min_maker_cents is not none else 7 }}" class="field font-mono tabular-nums" />
+                    <span class="text-[10px] text-slate-500">Default: 7¢ (0–40)</span>
+                  </div>
+                  <div>
+                    <label for="cfg_edge_min_taker_cents" class="block text-[11px] text-sky-300 font-semibold mb-1">Edge mín Taker (¢)</label>
+                    <input type="text" inputmode="decimal" autocomplete="off" name="edge_min_taker_cents" id="cfg_edge_min_taker_cents" value="{{ cfg.edge_min_taker_cents if cfg.edge_min_taker_cents is not none else 8 }}" class="field font-mono tabular-nums" />
+                    <span class="text-[10px] text-slate-500">Default: 8¢ (0–40)</span>
+                  </div>
+                  <div>
+                    <label for="cfg_anti_slippage_min_edge_cents" class="block text-[11px] text-amber-300 font-semibold mb-1">Anti-slippage Edge mín (¢)</label>
+                    <input type="text" inputmode="decimal" autocomplete="off" name="anti_slippage_min_edge_cents" id="cfg_anti_slippage_min_edge_cents" value="{{ cfg.anti_slippage_min_edge_cents if cfg.anti_slippage_min_edge_cents is not none else 5 }}" class="field font-mono tabular-nums" />
+                    <span class="text-[10px] text-slate-500">Nunca &lt; 0 (0–40)</span>
+                  </div>
+                  <div>
+                    <label for="cfg_price_floor_maker_cents" class="block text-[11px] text-slate-200 font-semibold mb-1">Piso Maker post_only (¢)</label>
+                    <input type="text" inputmode="numeric" autocomplete="off" name="price_floor_maker_cents" id="cfg_price_floor_maker_cents" value="{{ cfg.price_floor_maker_cents if cfg.price_floor_maker_cents is not none else 42 }}" class="field font-mono tabular-nums" />
+                    <span class="text-[10px] text-slate-500">Default: 42¢ (20–85)</span>
+                  </div>
+                  <div>
+                    <label for="cfg_price_floor_taker_cents" class="block text-[11px] text-slate-200 font-semibold mb-1">Piso Taker (¢)</label>
+                    <input type="text" inputmode="numeric" autocomplete="off" name="price_floor_taker_cents" id="cfg_price_floor_taker_cents" value="{{ cfg.price_floor_taker_cents if cfg.price_floor_taker_cents is not none else 50 }}" class="field font-mono tabular-nums" />
+                    <span class="text-[10px] text-slate-500">Default: 50¢ (25–90)</span>
+                  </div>
+                </div>
+              </div>
+            </details>
+
+            <div class="panel p-4 sm:p-5 space-y-4">
               <div class="border-b border-white/[0.07] pb-3">
                 <div class="flex items-center gap-2">
                   <h2 class="text-sm font-bold text-white">2. Motor Autónomo, Estrategia e Inteligencia Artificial</h2>
@@ -2303,9 +2210,9 @@
                   <label class="block text-[11px] text-slate-400 mb-1">Tope Máx / Orden ($)</label>
                   <input type="text" inputmode="decimal" autocomplete="off" name="max_order_usd" id="cfg_max_order_usd" value="{{ cfg.max_order_usd or 5000 }}" oninput="renderPresetsUsdSimulations()" class="field font-mono tabular-nums" />
                 </div>
-                <div>
-                  <label class="block text-[11px] text-slate-400 mb-1">Contratos Base (1–25,000)</label>
-                  <input type="text" inputmode="numeric" autocomplete="off" name="contracts_per_trade" id="cfg_contracts_per_trade" value="{{ cfg.contracts_per_trade }}" oninput="renderPresetsUsdSimulations()" class="field font-mono tabular-nums" />
+                <div title="Tamaño de lote congelado en el valor actual de producción.">
+                  <label class="block text-[11px] text-slate-400 mb-1">Contratos Base <span class="text-[10px] font-mono text-amber-300">(congelado)</span></label>
+                  <input type="text" inputmode="numeric" autocomplete="off" name="contracts_per_trade" id="cfg_contracts_per_trade" value="{{ cfg.contracts_per_trade }}" oninput="renderPresetsUsdSimulations()" readonly class="field font-mono tabular-nums opacity-75 cursor-not-allowed" />
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Sizing Kelly</label>
@@ -2619,13 +2526,28 @@
             <details id="cfgAlertsDrawer" class="panel overflow-hidden group">
               <summary class="px-5 py-3.5 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02]">
                 <div class="flex items-center gap-2">
-                  <h2 class="text-sm font-bold text-white">4. Notificaciones al Celular &amp; Bot Telegram (Opcional)</h2>
+                  <h2 class="text-sm font-bold text-white">4. Alertas y Sonido (Radar 1:30, ntfy &amp; Telegram)</h2>
                   <button type="button" class="help-btn" onclick="event.preventDefault(); event.stopPropagation(); openHelp('mobile_alerts')">?</button>
                 </div>
                 <span class="font-mono text-[10px] text-slate-400 group-open:text-sky-300">Expandir / Contraer</span>
               </summary>
               <div class="p-5 pt-4 border-t border-white/[0.07] space-y-4">
-                <div class="flex flex-wrap items-center justify-between gap-2 pb-2">
+                <div class="rounded-lg bg-[#090E1A] border border-amber-500/25 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div class="space-y-0.5 min-w-0">
+                    <div class="text-xs font-bold text-amber-300 font-mono uppercase tracking-wider">Sonido Radar Cierre Seguro 1:30</div>
+                    <p class="text-[11px] text-slate-400">El escaneo en segundo plano y las alertas siguen activos aunque la tarjeta del radar esté oculta fuera de &le; 1:30.</p>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0 font-mono text-xs">
+                    <button type="button" id="btnEndgameSoundToggle" onclick="toggleEndgameSound()" class="px-3 py-1.5 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-amber-200 font-semibold cursor-pointer">
+                      Sonido: ON
+                    </button>
+                    <button type="button" onclick="playEndgameRadarChime(true)" class="px-3 py-1.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-slate-200 cursor-pointer" title="Probar sonido de alerta 1:30">
+                      Probar
+                    </button>
+                  </div>
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between gap-2 pb-1">
                   <p class="text-[11px] text-slate-400">Recibe alertas instantáneas en tu teléfono cada vez que el bot o tú compren, vendan o liquiden una operación.</p>
                   <button type="button" id="btnConfigPhoneAlerts" onclick="toggleBrowserAlerts()" class="px-3.5 py-1.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-200 text-xs font-semibold cursor-pointer">
                     Activar Alertas en este Dispositivo
@@ -2651,27 +2573,17 @@
                 </div>
                 <div id="alertTestResult" class="hidden rounded-lg px-3.5 py-2.5 text-xs font-mono"></div>
 
-                <div class="pt-3 border-t border-white/[0.07] space-y-3">
-                  <div>
-                    <h3 class="text-xs font-bold text-sky-300 font-mono uppercase tracking-wider">Bot de Telegram Interactivo (Alertas + Control Remoto)</h3>
-                    <p class="text-[11px] text-slate-400">Recibe compras, cierres y candado de ganancias, y controla el bot desde Telegram con comandos remotos.</p>
-                  </div>
-                  <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-                    <div class="md:col-span-5">
-                      <label class="block text-xs text-slate-300 mb-1">Token del Bot (@BotFather)</label>
-                      <input type="text" name="telegram_bot_token" id="cfg_telegram_bot_token" value="{{ '********' if cfg.telegram_bot_token else '' }}" placeholder="{% if cfg.telegram_bot_token %}Token guardado — pega otro solo para reemplazarlo{% else %}123456789:AAH...{% endif %}" style="-webkit-text-security: disc;" spellcheck="false" class="field font-mono" autocomplete="off" />
-                    </div>
-                    <div class="md:col-span-4">
-                      <label class="block text-xs text-slate-300 mb-1">Chat ID de Telegram (@userinfobot)</label>
-                      <input type="text" name="telegram_chat_id" id="cfg_telegram_chat_id" value="{{ cfg.telegram_chat_id or '' }}" placeholder="ej. 987654321" class="field font-mono" autocomplete="off" />
-                    </div>
-                    <div class="md:col-span-3">
-                      <button type="button" id="btnTestTelegram" onclick="testTelegramAlertNow()" class="w-full py-2 px-3 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-200 text-xs font-semibold cursor-pointer">
-                        Conectar y Probar Telegram
-                      </button>
+                <div class="pt-3 border-t border-white/[0.07] space-y-2.5">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 class="text-xs font-bold text-sky-300 font-mono uppercase tracking-wider">Destino Telegram (Chat ID)</h3>
+                      <p class="text-[11px] text-slate-400">El Bot Token privado se administra de forma aislada en la pestaña <button type="button" onclick="switchView('apis')" class="text-cyan-300 underline cursor-pointer">APIs</button>.</p>
                     </div>
                   </div>
-                  <div id="telegramTestResult" class="hidden rounded-lg px-3.5 py-2.5 text-xs font-mono"></div>
+                  <div class="max-w-sm">
+                    <label class="block text-xs text-slate-300 mb-1">Chat ID de Telegram (@userinfobot)</label>
+                    <input type="text" name="telegram_chat_id" id="cfg_telegram_chat_id" value="{{ cfg.telegram_chat_id or '' }}" placeholder="ej. 987654321" class="field font-mono" autocomplete="off" />
+                  </div>
                 </div>
               </div>
             </details>
@@ -2750,6 +2662,242 @@
               </div>
             </form>
           </details>
+
+          <details id="cfgCoinbaseDrawer" class="panel overflow-hidden group border-sky-500/25">
+            <summary class="px-5 py-3.5 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02]">
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="text-sm font-bold text-white">6. Coinbase Futuros (S1 y S2 · Guardado en BD)</h2>
+                <span class="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-400/35 text-sky-200 font-mono text-[10px] font-bold">Solo Paper por defecto</span>
+              </div>
+              <span class="font-mono text-[10px] text-slate-400 group-open:text-sky-300">Expandir / Contraer</span>
+            </summary>
+            <form id="cbCentralConfigForm" onsubmit="event.preventDefault(); window.CryptoPortfolioUI && window.CryptoPortfolioUI.saveCentralizedConfig();" class="p-5 pt-4 border-t border-white/[0.07] space-y-4">
+              <div class="rounded-lg bg-amber-500/10 border border-amber-400/30 px-3 py-2 text-[11px] text-amber-200">
+                Guardar aquí <strong>nunca activa LIVE</strong> automáticamente ni tras recargar/reiniciar. El paso a LIVE requiere cambio manual explícito en Coinbase Futuros.
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                <div>
+                  <label for="cbCfgAdxS1" class="block text-[11px] text-emerald-300 font-semibold mb-1">ADX 1h mín S1</label>
+                  <input type="number" step="0.5" min="10" max="40" id="cbCfgAdxS1" value="22" class="field font-mono tabular-nums" />
+                  <span class="text-[10px] text-slate-500">Default: 22 (10–40)</span>
+                </div>
+                <div>
+                  <label for="cbCfgAdxS2" class="block text-[11px] text-cyan-300 font-semibold mb-1">ADX 1h máx S2</label>
+                  <input type="number" step="0.5" min="10" max="35" id="cbCfgAdxS2" value="20" class="field font-mono tabular-nums" />
+                  <span class="text-[10px] text-slate-500">Default: 20 (10–35)</span>
+                </div>
+                <div>
+                  <label for="cbCfgTrailR" class="block text-[11px] text-amber-300 font-semibold mb-1">TRAIL_STOP act. (R)</label>
+                  <input type="number" step="0.1" min="0.5" max="4.0" id="cbCfgTrailR" value="1.5" class="field font-mono tabular-nums" />
+                  <span class="text-[10px] text-slate-500">Default: +1.5R</span>
+                </div>
+                <div>
+                  <label for="cbCfgRiskS1Pct" class="block text-[11px] text-slate-200 font-semibold mb-1">Riesgo / trade S1 (%)</label>
+                  <input type="number" step="0.05" min="0.1" max="3.0" id="cbCfgRiskS1Pct" value="1.25" class="field font-mono tabular-nums" />
+                  <span class="text-[10px] text-slate-500">Default: 1.25%</span>
+                </div>
+                <div>
+                  <label for="cbCfgRiskS2Pct" class="block text-[11px] text-slate-200 font-semibold mb-1">Riesgo / trade S2 (%)</label>
+                  <input type="number" step="0.05" min="0.1" max="2.0" id="cbCfgRiskS2Pct" value="0.50" class="field font-mono tabular-nums" />
+                  <span class="text-[10px] text-slate-500">Default: 0.50%</span>
+                </div>
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/[0.07]">
+                <div class="flex flex-wrap items-center gap-4 text-xs font-mono text-slate-200">
+                  <span class="text-[10px] uppercase text-slate-400">Validación S1:</span>
+                  <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" id="cbCfgS1BTC" checked class="accent-emerald-400 h-4 w-4" /> BTC</label>
+                  <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" id="cbCfgS1ETH" checked class="accent-emerald-400 h-4 w-4" /> ETH</label>
+                  <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" id="cbCfgS1SOL" checked class="accent-emerald-400 h-4 w-4" /> SOL</label>
+                </div>
+                <button type="submit" id="btnCbCentralSave" class="px-5 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-[#04101d] font-bold text-xs cursor-pointer transition-colors">
+                  Guardar cambios
+                </button>
+              </div>
+            </form>
+          </details>
+        </section>
+
+        <section id="view-apis" class="view-section hidden space-y-5">
+          <div class="panel p-4 sm:p-5 border-cyan-500/25 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <h1 class="text-base sm:text-lg font-extrabold text-white">APIs &amp; Conexiones</h1>
+              <p class="text-[11px] text-slate-400">Credenciales cifradas en servidor (write-only), estado WS/REST en vivo y verificación de permisos. Ninguna clave privada se devuelve al navegador.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+              <span id="apisWsStatusBadge" class="px-2 py-0.5 rounded border bg-white/[0.04] border-white/10 text-slate-300 font-bold">WS / HTTP</span>
+              <span class="px-2 py-0.5 rounded border bg-white/[0.04] border-white/10 text-slate-300">Latencia: <strong id="apisRestLatencyTxt" class="text-emerald-300">--</strong></span>
+              <span id="apisActiveEnvBadge" class="px-2 py-0.5 rounded border bg-sky-500/20 border-sky-400/45 text-sky-200 font-bold">{{ cfg.mode | upper }}</span>
+            </div>
+          </div>
+
+          <form id="kalshiApisForm" onsubmit="event.preventDefault();" class="panel p-4 sm:p-5 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-3">
+              <div>
+                <div class="flex items-center gap-2">
+                  <h2 class="text-sm font-bold text-white">1. Kalshi Dual API: DEMO &amp; LIVE (Cifrado AES-256)</h2>
+                  <button type="button" class="help-btn" onclick="openHelp('api_keys')">?</button>
+                </div>
+                <p class="text-[11px] text-slate-400">Alterna entre DEMO y LIVE en 1 clic sin volver a pegar las claves.</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-[11px] font-mono text-slate-400">Entorno Activo:</span>
+                <select name="mode" id="cfg_mode" onchange="onCfgModeSelectChange()" class="field w-auto font-mono text-xs py-1.5">
+                  <option value="demo" {% if cfg.mode == 'demo' %}selected{% endif %}>DEMO (Práctica / Paper)</option>
+                  <option value="live" {% if cfg.mode == 'live' %}selected{% endif %}>LIVE (Dinero Real{% if not allow_live %} — Bloqueado en servidor{% endif %})</option>
+                </select>
+              </div>
+            </div>
+
+            <div id="cfgTotpLiveWrap" class="{% if not totp_enabled or cfg.mode == 'live' %}hidden {% endif %}rounded-lg bg-amber-500/10 border border-amber-500/35 p-3">
+              <label class="block text-xs text-amber-300 mb-1 font-semibold">Código 2FA Authenticator (6 dígitos — requerido al cambiar de DEMO a LIVE)</label>
+              <input type="text" name="totp_code_live" id="cfg_totp_code_live" inputmode="numeric" maxlength="6" pattern="[0-9]*" placeholder="000000" class="field font-mono tracking-widest max-w-xs" autocomplete="one-time-code" />
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div id="cardApiDemo" class="rounded-xl bg-[#090E1A] border {% if cfg.mode == 'demo' %}border-sky-400/55{% else %}border-white/10{% endif %} p-4 space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
+                  <div>
+                    <div class="flex items-center gap-2">
+                      <span class="px-2 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 font-mono text-[10px] font-bold text-sky-300">DEMO</span>
+                      <h3 class="text-xs font-bold text-white">API Kalshi DEMO</h3>
+                    </div>
+                    <p class="text-[10px] text-slate-400 mt-0.5">demo-api.kalshi.co</p>
+                  </div>
+                  <span id="demoKeyStatusBadge" class="px-2 py-0.5 rounded-md font-mono text-[10px] font-bold border {% if creds_summary.demo_configured %}bg-emerald-500/15 border-emerald-500/40 text-emerald-300{% else %}bg-white/[0.04] border-white/15 text-slate-400{% endif %}">
+                    {% if creds_summary.demo_configured %}✓ Guardada · {{ creds_summary.demo_key_masked }}{% else %}Sin configurar{% endif %}
+                  </span>
+                </div>
+                <div>
+                  <label class="block text-[11px] text-slate-300 mb-1">API Key ID (DEMO — vacío = conservar guardada)</label>
+                  <input type="text" name="demo_api_key_id" id="cfg_demo_api_key_id" value="" placeholder="{% if creds_summary.demo_configured %}ID DEMO cifrada guardada ({{ creds_summary.demo_key_masked }}){% else %}ej. 9a1b2c3d-demo-....{% endif %}" class="field font-mono text-xs" autocomplete="off" />
+                </div>
+                <div>
+                  <label class="block text-[11px] text-slate-300 mb-1">Clave Privada PEM DEMO (vacío = conservar guardada)</label>
+                  <textarea name="demo_private_key_pem" id="cfg_demo_private_key_pem" rows="3" placeholder="{% if creds_summary.demo_configured %}Clave DEMO cifrada ya guardada{% else %}-----BEGIN RSA PRIVATE KEY----- ...{% endif %}" class="field font-mono text-[11px]"></textarea>
+                </div>
+                <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <button type="button" id="btnTestConnDemo" onclick="testKalshiConnection('demo')" class="px-3 py-1.5 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-200 text-xs font-semibold cursor-pointer">Probar y Guardar DEMO</button>
+                    <button type="button" id="btnActivateDemoNow" onclick="quickSwitchEnvironment('demo')" class="{% if cfg.mode == 'demo' %}hidden {% endif %}px-3 py-1.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-bold cursor-pointer">Usar DEMO Ahora</button>
+                  </div>
+                  <button type="button" id="btnClearDemoKeys" onclick="clearSavedApiKeys('demo', this)" class="{% if not creds_summary.demo_configured %}hidden {% endif %}px-2.5 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-[11px] font-semibold cursor-pointer">Borrar DEMO</button>
+                </div>
+                <div id="connTestResultDemo" class="hidden rounded-lg px-3 py-2 text-xs font-mono"></div>
+              </div>
+
+              <div id="cardApiLive" class="rounded-xl bg-[#090E1A] border {% if cfg.mode == 'live' %}border-amber-400/60{% else %}border-white/10{% endif %} p-4 space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
+                  <div>
+                    <div class="flex items-center gap-2">
+                      <span class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/45 font-mono text-[10px] font-bold text-amber-200">LIVE</span>
+                      <h3 class="text-xs font-bold text-white">API Kalshi LIVE</h3>
+                    </div>
+                    <p class="text-[10px] text-slate-400 mt-0.5">api.elections.kalshi.com</p>
+                  </div>
+                  <span id="liveKeyStatusBadge" class="px-2 py-0.5 rounded-md font-mono text-[10px] font-bold border {% if creds_summary.live_configured %}bg-emerald-500/15 border-emerald-500/40 text-emerald-300{% else %}bg-white/[0.04] border-white/15 text-slate-400{% endif %}">
+                    {% if creds_summary.live_configured %}✓ Guardada · {{ creds_summary.live_key_masked }}{% else %}Sin configurar{% endif %}
+                  </span>
+                </div>
+                <div>
+                  <label class="block text-[11px] text-slate-300 mb-1">API Key ID (LIVE — vacío = conservar guardada)</label>
+                  <input type="text" name="live_api_key_id" id="cfg_live_api_key_id" value="" placeholder="{% if creds_summary.live_configured %}ID LIVE cifrada guardada ({{ creds_summary.live_key_masked }}){% else %}ej. 7f8e9d0c-live-....{% endif %}" class="field font-mono text-xs" autocomplete="off" />
+                </div>
+                <div>
+                  <label class="block text-[11px] text-slate-300 mb-1">Clave Privada PEM LIVE (vacío = conservar guardada)</label>
+                  <textarea name="live_private_key_pem" id="cfg_live_private_key_pem" rows="3" placeholder="{% if creds_summary.live_configured %}Clave LIVE cifrada ya guardada{% else %}-----BEGIN RSA PRIVATE KEY----- ...{% endif %}" class="field font-mono text-[11px]"></textarea>
+                </div>
+                <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <button type="button" id="btnTestConnLive" onclick="testKalshiConnection('live')" class="px-3 py-1.5 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-200 text-xs font-semibold cursor-pointer">Probar y Guardar LIVE</button>
+                    <button type="button" id="btnActivateLiveNow" onclick="quickSwitchEnvironment('live')" class="{% if cfg.mode == 'live' %}hidden {% endif %}px-3 py-1.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-bold cursor-pointer">Usar LIVE Ahora</button>
+                  </div>
+                  <button type="button" id="btnClearLiveKeys" onclick="clearSavedApiKeys('live', this)" class="{% if not creds_summary.live_configured %}hidden {% endif %}px-2.5 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-[11px] font-semibold cursor-pointer">Borrar LIVE</button>
+                </div>
+                <div id="connTestResultLive" class="hidden rounded-lg px-3 py-2 text-xs font-mono"></div>
+              </div>
+            </div>
+          </form>
+
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div class="panel p-4 sm:p-5 space-y-3 border-amber-500/25">
+              <div class="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-2.5">
+                <h2 class="text-sm font-bold text-amber-300 font-mono">2. Coinbase CDP (ES256 Write-Only)</h2>
+                <span id="cbKeySavedStatus" class="font-mono text-[10px] text-slate-400 whitespace-nowrap">Cargando…</span>
+              </div>
+              <div id="cbCdpPermsStrip" class="rounded-lg bg-[#090E1A] border border-white/[0.09] p-2.5 space-y-1.5 text-[11px] font-mono">
+                <div class="flex flex-wrap items-center justify-between gap-1.5">
+                  <span class="text-slate-400 uppercase text-[10px]">Permisos CDP (solo lectura)</span>
+                  <span id="cbCdpPermsBadge" class="px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-300 text-[10px] font-bold">VERIFICANDO…</span>
+                </div>
+                <div id="cbCdpPermsFlags" class="flex flex-wrap items-center gap-2 text-[10px] text-slate-300">
+                  <span>View: --</span>
+                  <span>Trade: --</span>
+                  <span>can_transfer: --</span>
+                </div>
+                <div id="cbCdpPermsDetail" class="text-[10px] text-slate-400 leading-snug">Consultando estado de permisos…</div>
+              </div>
+              <div class="rounded-lg bg-amber-500/10 border border-amber-400/30 p-2.5 text-[11px] text-amber-200 leading-relaxed">
+                Usa únicamente <strong>ECDSA (P-256)</strong> con <strong>View + Trade</strong>. Si <code>can_transfer=true</code>, LIVE queda bloqueado en servidor.
+              </div>
+              <form id="cbCredentialsForm" onsubmit="event.preventDefault(); window.CryptoPortfolioUI && window.CryptoPortfolioUI.saveCdpCredentials();" class="space-y-2">
+                <div>
+                  <label class="block text-[11px] text-slate-400 mb-1">CDP API Key Name</label>
+                  <input type="text" id="cbInputKeyName" placeholder="organizations/.../apiKeys/..." autocomplete="off" class="field font-mono text-xs" />
+                </div>
+                <div>
+                  <label class="block text-[11px] text-slate-400 mb-1">ECDSA Private Key PEM (write-only)</label>
+                  <textarea id="cbInputKeyPem" rows="2" placeholder="-----BEGIN EC PRIVATE KEY-----..." class="field font-mono text-[11px]"></textarea>
+                </div>
+                <div class="flex items-center gap-2 pt-1">
+                  <button type="submit" class="flex-1 py-2 px-3 rounded-lg bg-sky-500 hover:bg-sky-400 text-[#04101d] font-bold text-xs cursor-pointer">Verificar Permisos y Guardar</button>
+                  <button type="button" onclick="window.CryptoPortfolioUI && window.CryptoPortfolioUI.deleteCdpCredentials()" class="py-2 px-2.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-200 text-xs font-semibold cursor-pointer">Borrar</button>
+                </div>
+              </form>
+            </div>
+
+            <div class="space-y-4">
+              <form id="telegramTokenForm" onsubmit="event.preventDefault(); testTelegramAlertNow();" class="panel p-4 sm:p-5 space-y-3">
+                <div class="border-b border-white/[0.08] pb-2.5">
+                  <h2 class="text-sm font-bold text-sky-300 font-mono">3. Bot Token de Telegram (Write-Only)</h2>
+                  <p class="text-[11px] text-slate-400">El Chat ID se configura en Configuración &rarr; Alertas y Sonido.</p>
+                </div>
+                <div>
+                  <label class="block text-[11px] text-slate-300 mb-1">Token (@BotFather)</label>
+                  <input type="text" name="telegram_bot_token" id="cfg_telegram_bot_token" value="{{ '********' if cfg.telegram_bot_token else '' }}" placeholder="{% if cfg.telegram_bot_token %}Token guardado — pega otro solo para reemplazarlo{% else %}123456789:AAH...{% endif %}" style="-webkit-text-security: disc;" spellcheck="false" class="field font-mono text-xs" autocomplete="off" />
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <button type="submit" id="btnTestTelegram" class="px-3.5 py-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-200 text-xs font-semibold cursor-pointer">
+                    Conectar y Probar Telegram
+                  </button>
+                </div>
+                <div id="telegramTestResult" class="hidden rounded-lg px-3.5 py-2.5 text-xs font-mono"></div>
+              </form>
+
+              <div class="panel p-4 sm:p-5 space-y-2.5 text-[11px] font-mono">
+                <h2 class="text-sm font-bold text-white font-sans">4. Endpoints &amp; Integraciones (Solo Lectura)</h2>
+                <div class="rounded-lg bg-[#090E1A] border border-white/[0.07] p-2.5 flex items-center justify-between gap-2">
+                  <span class="text-slate-400">Kalshi LIVE REST</span>
+                  <span class="text-slate-200 truncate">api.elections.kalshi.com</span>
+                </div>
+                <div class="rounded-lg bg-[#090E1A] border border-white/[0.07] p-2.5 flex items-center justify-between gap-2">
+                  <span class="text-slate-400">Kalshi DEMO REST</span>
+                  <span class="text-slate-200 truncate">demo-api.kalshi.co</span>
+                </div>
+                <div class="rounded-lg bg-[#090E1A] border border-white/[0.07] p-2.5 flex items-center justify-between gap-2">
+                  <span class="text-slate-400">Coinbase Advanced</span>
+                  <span class="text-slate-200 truncate">api.coinbase.com (CFM)</span>
+                </div>
+                <div class="rounded-lg bg-[#090E1A] border border-white/[0.07] p-2.5 flex items-center justify-between gap-2">
+                  <span class="text-slate-400">Cuotas Gemini IA</span>
+                  {% if user.role == 'admin' %}
+                  <a href="/admin" class="text-sky-300 hover:text-sky-200 underline">Administrar en /admin &rarr;</a>
+                  {% else %}
+                  <span class="text-slate-400">Gestionado por Admin</span>
+                  {% endif %}
+                </div>
+              </div>
+            </div>
+          </div>
         </section>
 
       {% include "partials/crypto-portfolio.html" %}

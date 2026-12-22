@@ -999,6 +999,23 @@
       hydrateRulesForm(cfg.strategy_rules);
     }
 
+    const cbAdxS1 = document.getElementById("cbCfgAdxS1");
+    if (cbAdxS1 && cfg.strategy_rules?.regime) cbAdxS1.value = cfg.strategy_rules.regime.trendMinAdx1h ?? 22;
+    const cbAdxS2 = document.getElementById("cbCfgAdxS2");
+    if (cbAdxS2 && cfg.strategy_rules?.regime) cbAdxS2.value = cfg.strategy_rules.regime.rangeMaxAdx1h ?? 20;
+    const cbTrailR = document.getElementById("cbCfgTrailR");
+    if (cbTrailR && cfg.strategy_rules?.s1) cbTrailR.value = cfg.strategy_rules.s1.trailActivationR ?? 1.5;
+    const cbRiskS1 = document.getElementById("cbCfgRiskS1Pct");
+    if (cbRiskS1 && cfg.strategy_rules?.s1) cbRiskS1.value = Number(((cfg.strategy_rules.s1.riskPerTradePct ?? 0.0125) * 100).toFixed(2));
+    const cbRiskS2 = document.getElementById("cbCfgRiskS2Pct");
+    if (cbRiskS2 && cfg.strategy_rules?.s2) cbRiskS2.value = Number(((cfg.strategy_rules.s2.maxTotalRiskPct ?? 0.005) * 100).toFixed(2));
+    const cBtc = document.getElementById("cbCfgS1BTC");
+    const cEth = document.getElementById("cbCfgS1ETH");
+    const cSol = document.getElementById("cbCfgS1SOL");
+    if (cBtc) cBtc.checked = cfg.s1_btc_enabled !== false;
+    if (cEth) cEth.checked = cfg.s1_eth_enabled !== false;
+    if (cSol) cSol.checked = cfg.s1_sol_enabled !== false;
+
     if (payload.empirical_backtest_summary && !activeBacktestJobId && !hasCustomBacktestResult) {
       renderBacktestSummaryUi(payload.empirical_backtest_summary);
     }
@@ -1458,6 +1475,50 @@
         await this.refreshAll();
       } catch (err) {
         notifyToast(err.message, "error");
+      }
+    },
+
+    async saveCentralizedConfig() {
+      const btn = document.getElementById("btnCbCentralSave");
+      try {
+        const adxS1 = Number(document.getElementById("cbCfgAdxS1")?.value);
+        const adxS2 = Number(document.getElementById("cbCfgAdxS2")?.value);
+        const trailR = Number(document.getElementById("cbCfgTrailR")?.value);
+        const riskS1Pct = Number(document.getElementById("cbCfgRiskS1Pct")?.value);
+        const riskS2Pct = Number(document.getElementById("cbCfgRiskS2Pct")?.value);
+        if (!Number.isFinite(adxS1) || adxS1 < 10 || adxS1 > 40) throw new Error("ADX 1h mín S1 debe estar entre 10 y 40.");
+        if (!Number.isFinite(adxS2) || adxS2 < 10 || adxS2 > 35) throw new Error("ADX 1h máx S2 debe estar entre 10 y 35.");
+        if (!Number.isFinite(trailR) || trailR < 0.5 || trailR > 4.0) throw new Error("TRAIL_STOP debe estar entre 0.5R y 4.0R.");
+        if (!Number.isFinite(riskS1Pct) || riskS1Pct < 0.1 || riskS1Pct > 3.0) throw new Error("Riesgo S1 debe estar entre 0.1% y 3.0%.");
+        if (!Number.isFinite(riskS2Pct) || riskS2Pct < 0.1 || riskS2Pct > 2.0) throw new Error("Riesgo S2 debe estar entre 0.1% y 2.0%.");
+
+        if (btn) btn.disabled = true;
+        const baseRules = latestOverviewPayload?.coinbase_config?.strategy_rules || readRulesFromForm();
+        const patchedRules = JSON.parse(JSON.stringify(baseRules));
+        patchedRules.regime = patchedRules.regime || {};
+        patchedRules.s1 = patchedRules.s1 || {};
+        patchedRules.s2 = patchedRules.s2 || {};
+        patchedRules.regime.trendMinAdx1h = adxS1;
+        patchedRules.regime.rangeMaxAdx1h = adxS2;
+        patchedRules.s1.trailActivationR = trailR;
+        patchedRules.s1.riskPerTradePct = riskS1Pct / 100;
+        patchedRules.s2.maxTotalRiskPct = riskS2Pct / 100;
+
+        await apiJson("/api/coinbase/rules", { method: "POST", body: JSON.stringify({ rules: patchedRules }) });
+        await apiJson("/api/portfolio/config", {
+          method: "POST",
+          body: JSON.stringify({
+            s1_btc_enabled: document.getElementById("cbCfgS1BTC") ? Boolean(document.getElementById("cbCfgS1BTC").checked) : true,
+            s1_eth_enabled: document.getElementById("cbCfgS1ETH") ? Boolean(document.getElementById("cbCfgS1ETH").checked) : true,
+            s1_sol_enabled: document.getElementById("cbCfgS1SOL") ? Boolean(document.getElementById("cbCfgS1SOL").checked) : true,
+          }),
+        });
+        notifyToast("Parámetros Coinbase guardados en BD (sin activar LIVE).", "success");
+        await this.refreshAll();
+      } catch (err) {
+        notifyToast(err.message || "Error al guardar parámetros Coinbase", "error");
+      } finally {
+        if (btn) btn.disabled = false;
       }
     },
 

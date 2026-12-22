@@ -692,7 +692,7 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
       );
     }
     if (Object.keys(cbPatch).length > 0) {
-      saveCoinbaseConfig(user.id, cbPatch);
+      saveCoinbaseConfig(user.id, cbPatch, { durableSync: true });
     }
 
     recordAudit(

@@ -22,6 +22,19 @@ export interface FreshEntryCheckResult {
 }
 
 /**
+ * Formats a signed cent value without duplicate signs (e.g. `7 -> "+7.0¢"`, `-15 -> "-15.0¢"`, `0 -> "0.0¢"`).
+ */
+export function formatSignedCents(value: number, decimals = 1): string {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return `${(0).toFixed(decimals)}¢`;
+  const rounded = Number(n.toFixed(decimals));
+  const absFixed = Math.abs(rounded).toFixed(decimals);
+  if (rounded > 0) return `+${absFixed}¢`;
+  if (rounded < 0) return `-${absFixed}¢`;
+  return `${absFixed}¢`;
+}
+
+/**
  * Re-validates the fresh live Kalshi orderbook right before sending a BUY IOC order.
  * Prevents overpaying when price moved up while indicators/AI ran, AND blocks falling-knife
  * entries when price crashes sharply (> maxDropCents) during AI latency, invalidating the stale thesis.
@@ -57,7 +70,7 @@ export function evaluateFreshEntryPrice(input: FreshEntryCheckInput): FreshEntry
       execAsk: ask,
       freshEdgeCents: Number((fairSideCents - ask - kalshiTakerFeeCents(ask)).toFixed(1)),
       driftCents: drift,
-      reason: `Precio se encareció +${drift}¢ (${plannedAsk}¢ → ${ask}¢) durante análisis; entrada cancelada para no pagar de más.`,
+      reason: `Precio se encareció ${formatSignedCents(drift, 0)} (${plannedAsk}¢ → ${ask}¢) durante análisis; entrada cancelada para no pagar de más.`,
     };
   }
   if (maxDrop > 0 && drift < -maxDrop) {
@@ -66,7 +79,7 @@ export function evaluateFreshEntryPrice(input: FreshEntryCheckInput): FreshEntry
       execAsk: ask,
       freshEdgeCents: Number((fairSideCents - ask - kalshiTakerFeeCents(ask)).toFixed(1)),
       driftCents: drift,
-      reason: `Precio se desplomó ${drift}¢ (${plannedAsk}¢ → ${ask}¢) durante análisis IA; entrada cancelada para evitar cuchillo cayendo (tesis invalidada).`,
+      reason: `Precio se desplomó ${formatSignedCents(drift, 0)} (${plannedAsk}¢ → ${ask}¢) durante análisis IA; entrada cancelada para evitar cuchillo cayendo (tesis invalidada).`,
     };
   }
   if (ask < minPriceCents || ask > maxPriceCents) {
@@ -97,7 +110,7 @@ export function evaluateFreshEntryPrice(input: FreshEntryCheckInput): FreshEntry
       execAsk: ask,
       freshEdgeCents: freshEdge,
       driftCents: drift,
-      reason: `Edge fresco (+${freshEdge.toFixed(1)}¢ @ ${ask}¢) cayó debajo del mínimo (+${minEdgeCents}¢).`,
+      reason: `Edge fresco (${formatSignedCents(freshEdge, 1)} @ ${ask}¢) cayó debajo del mínimo (${formatSignedCents(minEdgeCents, 1)}).`,
     };
   }
   return {
