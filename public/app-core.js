@@ -96,6 +96,10 @@
       anti_slippage_min_edge_cents: { kind: "float", min: 0, max: 40, decimals: 2, es: "Edge mín anti-slippage (¢)", en: "Anti-slippage min edge (¢)" },
       price_floor_maker_cents: { kind: "int", min: 1, max: 98, decimals: 0, es: "Piso de precio Maker (¢)", en: "Maker price floor (¢)" },
       price_floor_taker_cents: { kind: "int", min: 1, max: 98, decimals: 0, es: "Piso de precio Taker (¢)", en: "Taker price floor (¢)" },
+      panic_threshold_cents: { kind: "float", min: 1, max: 30, decimals: 1, es: "Umbral sacudida Panic-Fade (¢)", en: "Panic-Fade shakeout threshold (¢)" },
+      panic_window_sec: { kind: "int", min: 5, max: 120, decimals: 0, es: "Ventana Panic-Fade (seg)", en: "Panic-Fade window (s)" },
+      panic_min_time_remaining_sec: { kind: "int", min: 60, max: 720, decimals: 0, es: "Tiempo mínimo restante Panic-Fade (seg)", en: "Panic-Fade min time remaining (s)" },
+      cooldown_markets_after_loss: { kind: "int", min: 0, max: 20, decimals: 0, es: "Cooldown mercados tras pérdida", en: "Cooldown markets after loss" },
     };
 
     function roundCleanClient(val, decimals = 4) {

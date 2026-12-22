@@ -175,6 +175,13 @@ export interface BotConfig {
   anti_slippage_min_edge_cents?: number;
   price_floor_maker_cents?: number;
   price_floor_taker_cents?: number;
+  use_calibrated_prob_live?: number;
+  panic_fade_enabled?: number;
+  panic_fade_shadow_enabled?: number;
+  panic_threshold_cents?: number;
+  panic_window_sec?: number;
+  panic_min_time_remaining_sec?: number;
+  cooldown_markets_after_loss?: number;
 }
 
 export interface TradeRecord {
@@ -461,6 +468,13 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   anti_slippage_min_edge_cents: 5,
   price_floor_maker_cents: 42,
   price_floor_taker_cents: 50,
+  use_calibrated_prob_live: 0,
+  panic_fade_enabled: 0,
+  panic_fade_shadow_enabled: 1,
+  panic_threshold_cents: 4,
+  panic_window_sec: 30,
+  panic_min_time_remaining_sec: 180,
+  cooldown_markets_after_loss: 3,
   blocked_hours_by_series: {},
   telegram_bot_token: "",
   telegram_chat_id: "",
@@ -483,6 +497,8 @@ let globalMlModel: LocalMlModelArtifact | null = null;
 let globalMlModelDisabledByAdmin = false;
 let sprint2ProtectionV2176Migrated = false;
 let geminiQuotaState: GeminiQuotaPersistentState = { ...DEFAULT_GEMINI_QUOTA_STATE };
+const MAX_PANIC_FADE_SHADOW_SIGNALS = 600;
+const panicFadeShadowSignalsMap = new Map<number, any[]>();
 
 // Atomic file-backed persistence (skipped automatically during unit tests)
 let nextUserId = 1;
@@ -876,6 +892,7 @@ function buildDbSnapshotJson(): string {
     coinbaseOrderIntents: Array.from(coinbaseOrderIntentsMap.values()).slice(-MAX_COINBASE_ORDER_INTENTS),
     portfolioSupervisorStates: Array.from(portfolioSupervisorStatesMap.entries()),
     portfolioAdminMasterSwitch,
+    panicFadeShadowSignals: Array.from(panicFadeShadowSignalsMap.entries()),
   });
 }
 
@@ -1555,6 +1572,14 @@ function applyParsedSnapshot(snap: any): void {
     };
   } else {
     portfolioAdminMasterSwitch = { paused: false, reason: "" };
+  }
+  panicFadeShadowSignalsMap.clear();
+  if (Array.isArray(snap.panicFadeShadowSignals)) {
+    for (const entry of snap.panicFadeShadowSignals) {
+      if (Array.isArray(entry) && entry.length === 2 && Array.isArray(entry[1])) {
+        panicFadeShadowSignalsMap.set(Number(entry[0]), entry[1].slice(-MAX_PANIC_FADE_SHADOW_SIGNALS));
+      }
+    }
   }
   // Self-heal any historical duplicate Kalshi fill sync rows on load
   const { trades: deduped, removed } = deduplicateTradeRecords(tradesList);
@@ -4135,6 +4160,13 @@ const PRESET_SAFE_KEYS: ReadonlyArray<keyof BotConfig> = [
   "sprint2_eth_stricter_filter_enabled",
   "sprint2_isolate_gemini_exits_enabled",
   "sprint2_staged_exit_enabled",
+  "use_calibrated_prob_live",
+  "panic_fade_enabled",
+  "panic_fade_shadow_enabled",
+  "panic_threshold_cents",
+  "panic_window_sec",
+  "panic_min_time_remaining_sec",
+  "cooldown_markets_after_loss",
 ];
 
 function sanitizePresetSettings(input: Partial<BotConfig>): Partial<BotConfig> {
@@ -5415,5 +5447,15 @@ export function getCoinbaseOrderIntent(clientOrderId: string): CoinbaseOrderInte
   return rec ? { ...rec } : null;
 }
 
+export function getPanicFadeShadowSignals(userId = 1): any[] {
+  const uid = Math.trunc(Number(userId || 1));
+  const arr = panicFadeShadowSignalsMap.get(uid) || [];
+  return arr.map((s) => ({ ...s }));
+}
 
-
+export function savePanicFadeShadowSignals(userId: number, signals: ReadonlyArray<any>): void {
+  const uid = Math.trunc(Number(userId || 1));
+  const clean = Array.isArray(signals) ? signals.slice(-MAX_PANIC_FADE_SHADOW_SIGNALS).map((s) => ({ ...s })) : [];
+  panicFadeShadowSignalsMap.set(uid, clean);
+  schedulePersistSlow();
+}

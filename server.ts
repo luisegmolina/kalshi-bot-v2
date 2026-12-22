@@ -3879,6 +3879,13 @@ app.get("/api/live", async (req, res) => {
       sprint2_eth_stricter_filter_enabled: Number(cfg.sprint2_eth_stricter_filter_enabled ?? 0) ? 1 : 0,
       sprint2_isolate_gemini_exits_enabled: Number(cfg.sprint2_isolate_gemini_exits_enabled ?? 1) ? 1 : 0,
       sprint2_staged_exit_enabled: Number(cfg.sprint2_staged_exit_enabled ?? 1) ? 1 : 0,
+      use_calibrated_prob_live: Number(cfg.use_calibrated_prob_live ?? 0) ? 1 : 0,
+      panic_fade_enabled: Number(cfg.panic_fade_enabled ?? 0) ? 1 : 0,
+      panic_fade_shadow_enabled: Number(cfg.panic_fade_shadow_enabled ?? 1) ? 1 : 0,
+      panic_threshold_cents: Number(cfg.panic_threshold_cents ?? 4),
+      panic_window_sec: Number(cfg.panic_window_sec ?? 30),
+      panic_min_time_remaining_sec: Number(cfg.panic_min_time_remaining_sec ?? 180),
+      cooldown_markets_after_loss: Number(cfg.cooldown_markets_after_loss ?? 3),
       hard_max_order_usd: HARD_MAX_ORDER_USD,
       hard_max_contracts: HARD_MAX_CONTRACTS_PER_ORDER,
     },
@@ -4023,6 +4030,13 @@ app.post("/config", (req, res) => {
   const anti_slippage_min_edge_cents = reqField("anti_slippage_min_edge_cents", current.anti_slippage_min_edge_cents ?? 5);
   const price_floor_maker_cents = Math.trunc(reqField("price_floor_maker_cents", current.price_floor_maker_cents ?? 42));
   const price_floor_taker_cents = Math.trunc(reqField("price_floor_taker_cents", current.price_floor_taker_cents ?? 50));
+  const use_calibrated_prob_live = reqFlag("use_calibrated_prob_live", current.use_calibrated_prob_live ?? 0);
+  const panic_fade_enabled = reqFlag("panic_fade_enabled", current.panic_fade_enabled ?? 0);
+  const panic_fade_shadow_enabled = reqFlag("panic_fade_shadow_enabled", current.panic_fade_shadow_enabled ?? 1);
+  const panic_threshold_cents = reqField("panic_threshold_cents", current.panic_threshold_cents ?? 4);
+  const panic_window_sec = Math.trunc(reqField("panic_window_sec", current.panic_window_sec ?? 30));
+  const panic_min_time_remaining_sec = Math.trunc(reqField("panic_min_time_remaining_sec", current.panic_min_time_remaining_sec ?? 180));
+  const cooldown_markets_after_loss = Math.trunc(reqField("cooldown_markets_after_loss", current.cooldown_markets_after_loss ?? 3));
   const copilot_endgame_only =
     strategy_mode === "copilot_endgame"
       ? 1
@@ -4108,6 +4122,10 @@ app.post("/config", (req, res) => {
     anti_slippage_min_edge_cents,
     price_floor_maker_cents,
     price_floor_taker_cents,
+    panic_threshold_cents,
+    panic_window_sec,
+    panic_min_time_remaining_sec,
+    cooldown_markets_after_loss,
   });
   if (configValidationErr) {
     throw new HttpError(422, configValidationErr);
@@ -4237,6 +4255,13 @@ app.post("/config", (req, res) => {
       anti_slippage_min_edge_cents,
       price_floor_maker_cents,
       price_floor_taker_cents,
+      use_calibrated_prob_live,
+      panic_fade_enabled,
+      panic_fade_shadow_enabled,
+      panic_threshold_cents,
+      panic_window_sec,
+      panic_min_time_remaining_sec,
+      cooldown_markets_after_loss,
       weekend_auto_schedule: (() => {
         // Unchecked checkboxes are not submitted: when the form marks the field as present, absence means OFF.
         if (b.weekend_auto_schedule_present !== undefined) {
@@ -4303,6 +4328,13 @@ app.post("/config", (req, res) => {
   if (current.sprint2_phase_d_twap_enabled !== sprint2_phase_d_twap_enabled) changedSummary.push(`s2PhaseD:${sprint2_phase_d_twap_enabled}`);
   if (current.sprint2_calibrator_enabled !== sprint2_calibrator_enabled) changedSummary.push(`s2Calib:${sprint2_calibrator_enabled}`);
   if (current.sprint2_eth_stricter_filter_enabled !== sprint2_eth_stricter_filter_enabled) changedSummary.push(`s2Eth:${sprint2_eth_stricter_filter_enabled}`);
+  if (current.use_calibrated_prob_live !== use_calibrated_prob_live) changedSummary.push(`plattLive:${use_calibrated_prob_live}`);
+  if (current.panic_fade_enabled !== panic_fade_enabled) changedSummary.push(`panicLive:${panic_fade_enabled}`);
+  if (current.panic_fade_shadow_enabled !== panic_fade_shadow_enabled) changedSummary.push(`panicShadow:${panic_fade_shadow_enabled}`);
+  if (current.panic_threshold_cents !== panic_threshold_cents) changedSummary.push(`panicThr:${panic_threshold_cents}¢`);
+  if (current.panic_window_sec !== panic_window_sec) changedSummary.push(`panicWin:${panic_window_sec}s`);
+  if (current.panic_min_time_remaining_sec !== panic_min_time_remaining_sec) changedSummary.push(`panicMinRem:${panic_min_time_remaining_sec}s`);
+  if (current.cooldown_markets_after_loss !== cooldown_markets_after_loss) changedSummary.push(`lossCoolMkts:${cooldown_markets_after_loss}`);
   recordAudit(
     user.id,
     user.email,
@@ -4792,6 +4824,45 @@ app.get("/api/analytics/markouts", (req, res) => {
     ok: true,
     markout_logging_enabled: Number(cfg.sprint2_markout_logging_enabled ?? 1) !== 0,
     summary: b.getSprint2MarkoutSummary(limit),
+  });
+});
+
+app.get("/api/analytics/platt-calibration", (req, res) => {
+  const user = getCurrentUser(req);
+  const cfg = getConfig(user.id);
+  const b = botManager.getBot(user.id);
+  const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
+  const includeMlBackfill = req.query.include_ml !== "0" && req.query.include_ml !== "false";
+  const rawFwd = String(req.query.forward_split_ts || "").trim();
+  const parsedFwd = rawFwd ? Date.parse(rawFwd) || Number(rawFwd) : NaN;
+  const forwardSplitTsMs = Number.isFinite(parsedFwd) && parsedFwd > 0 ? parsedFwd : undefined;
+  const report = b.getPlattCalibrationReport(forceRefresh, {
+    forwardSplitTsMs,
+    includeMlBackfillAux: includeMlBackfill,
+  });
+  res.json({
+    ok: true,
+    use_calibrated_prob_live: Number(cfg.use_calibrated_prob_live ?? 0) === 1,
+    report,
+  });
+});
+
+app.get("/api/analytics/panic-fade-shadow", (req, res) => {
+  const user = getCurrentUser(req);
+  const cfg = getConfig(user.id);
+  const b = botManager.getBot(user.id);
+  const limit = Math.max(1, Math.min(200, Number(req.query.limit || 30) || 30));
+  res.json({
+    ok: true,
+    config: {
+      panic_fade_enabled: Number(cfg.panic_fade_enabled ?? 0) === 1,
+      panic_fade_shadow_enabled: Number(cfg.panic_fade_shadow_enabled ?? 1) !== 0,
+      panic_threshold_cents: Number(cfg.panic_threshold_cents ?? 4),
+      panic_window_sec: Number(cfg.panic_window_sec ?? 30),
+      panic_min_time_remaining_sec: Number(cfg.panic_min_time_remaining_sec ?? 180),
+      cooldown_markets_after_loss: Number(cfg.cooldown_markets_after_loss ?? 3),
+    },
+    summary: b.getPanicFadeShadowSummary(limit),
   });
 });
 

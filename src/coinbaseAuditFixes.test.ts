@@ -700,10 +700,10 @@ test("V2.178.0: computeS1AssetValidationSemaphores isolates ETH/BTC/SOL Paper S1
   assert.equal(semReady.ETH.missingCriteriaEs.length, 0);
 });
 
-test("V2.180.0: version.txt and package.json are synchronized to 2.180.0 for top-left badge", () => {
+test("V2.181.0: version.txt and package.json are synchronized to 2.181.0 for top-left badge", () => {
   const versionTxt = fs.readFileSync(path.resolve(process.cwd(), "version.txt"), "utf8").trim();
   const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), "package.json"), "utf8"));
-  assert.equal(versionTxt, "2.180.0");
-  assert.equal(pkg.version, "2.180.0");
+  assert.equal(versionTxt, "2.181.0");
+  assert.equal(pkg.version, "2.181.0");
 });
 

@@ -11,6 +11,8 @@ import {
   getLocalDateInfo,
   getMarketTradeCount,
   getOpenPositions,
+  getPanicFadeShadowSignals,
+  getMlDatasetRecordsReadonly,
   getRecentTrades,
   getSeriesTodayTradeCount,
   getTickerClosedPnl,
@@ -34,6 +36,7 @@ import {
   resolveMlDatasetOutcome,
   saveBotRuntimeRiskState,
   saveConfig,
+  savePanicFadeShadowSignals,
   savePosition,
   sendSystemPushAlert,
   type BotConfig,
@@ -144,6 +147,15 @@ import {
   recordFunnelStep,
   type AutomatonFunnelCounters,
 } from "./automatonFunnel.js";
+import {
+  buildPlattOutOfSampleReport,
+  extractAutonomousCalibrationSamples,
+  type PlattOutOfSampleReport,
+} from "./plattCalibration.js";
+import {
+  PanicFadeShadowTracker,
+  type PanicFadeShadowSummary,
+} from "./panicFadeShadow.js";
 import {
   computeDynamicPositionSize,
   HARD_MAX_CONTRACTS_PER_ORDER,
@@ -2019,7 +2031,10 @@ export class TradingBot {
   private weekendSlBreachedSinceMs = new Map<string, number>();
   private lastMlResolveMs = 0;
   readonly markoutTracker = new MicrostructureMarkoutTracker(400);
+  readonly panicFadeTracker = new PanicFadeShadowTracker(600);
+  private panicFadePersistLastMs = 0;
   private sprint2CalibrationCache: { tsMs: number; report: OutOfSampleCalibrationReport } | null = null;
+  private plattCalibrationCache: { tsMs: number; forwardTs: number; report: PlattOutOfSampleReport } | null = null;
   /** Lightweight last full-scan analysis per ticker (no candles_tail, no credentials/PEMs) for late sampling. */
   private lastMlAnalysisByTicker = new Map<
     string,
@@ -2117,6 +2132,13 @@ export class TradingBot {
       this.openPositions = getOpenPositions(cfg.mode, this.userId);
       this.seedKnownTpOrdersFromOpenPositions();
       this.hydrateRiskState(cfg.mode);
+      const savedShadow = getPanicFadeShadowSignals(this.userId);
+      if (savedShadow.length > 0) {
+        (this as { panicFadeTracker: PanicFadeShadowTracker }).panicFadeTracker = new PanicFadeShadowTracker(
+          600,
+          savedShadow
+        );
+      }
     } catch {
       this.openPositions = {};
     }
@@ -2522,6 +2544,48 @@ export class TradingBot {
     }
     if (midNo != null && midNo > 0) {
       this.markoutTracker.onQuoteTick(ticker, "no", midNo, nowMs);
+    }
+    try {
+      const cfg = this.getRuntimeConfig();
+      const series = seriesFromMarketTicker(ticker) || cfg.series_ticker || "KXBTC15M";
+      const spotCtx = this.spotContextByTicker.get(ticker) || this.spotContextBySeries.get(series);
+      const closeIso =
+        this.lastMarketData?.ticker === ticker
+          ? (this.lastMarketData as { close_time?: string | null }).close_time || null
+          : this.activeMarketCache?.market?.ticker === ticker
+          ? String(this.activeMarketCache.market.close_time || this.activeMarketCache.market.expiration_time || "") || null
+          : null;
+      const closeMs = closeIso ? Date.parse(closeIso) : NaN;
+      const timeRemSec = Number.isFinite(closeMs) ? Math.max(0, (closeMs - nowMs) / 1000) : null;
+      const res = this.panicFadeTracker.onTick(
+        {
+          ticker,
+          seriesTicker: series,
+          tsMs: nowMs,
+          yesBid: nextQuote.yes_bid,
+          yesAsk: nextQuote.yes_ask,
+          noBid: nextQuote.no_bid,
+          noAsk: nextQuote.no_ask,
+          timeRemainingSec: timeRemSec,
+          spotPrice: spotCtx?.spotPrice ?? null,
+          targetPrice: spotCtx?.targetPrice ?? null,
+          yesIsAbove: spotCtx?.yesIsAbove ?? undefined,
+        },
+        {
+          enabled: Number(cfg.panic_fade_shadow_enabled ?? 1) !== 0,
+          panic_threshold_cents: Number(cfg.panic_threshold_cents ?? 4),
+          panic_window_sec: Number(cfg.panic_window_sec ?? 30),
+          panic_min_time_remaining_sec: Number(cfg.panic_min_time_remaining_sec ?? 180),
+          cooldown_markets_after_loss: Number(cfg.cooldown_markets_after_loss ?? 3),
+          timeout_sec: Math.max(5, Math.min(60, Math.round(Number(cfg.maker_timeout_sec ?? 20)))),
+        }
+      );
+      if (res.updated && (res.createdSignal || nowMs - this.panicFadePersistLastMs >= 15_000)) {
+        this.panicFadePersistLastMs = nowMs;
+        savePanicFadeShadowSignals(this.userId, this.panicFadeTracker.getSignals());
+      }
+    } catch {
+      // Shadow evaluator must never interrupt live quote processing
     }
   }
 
@@ -5207,6 +5271,15 @@ export class TradingBot {
           : 0;
       if (mlOutcomeYes !== null) {
         resolveMlDatasetOutcome(tk, mlOutcomeYes, "kalshi_settlement");
+        const settledShadow = this.panicFadeTracker.resolveSettlement(
+          tk,
+          mlOutcomeYes,
+          Number(cfg.cooldown_markets_after_loss ?? 3),
+          Date.now()
+        );
+        if (settledShadow > 0) {
+          savePanicFadeShadowSignals(this.userId, this.panicFadeTracker.getSignals());
+        }
       }
       if (this.openPositions[tk]) {
         delete this.openPositions[tk];
@@ -8365,12 +8438,73 @@ export class TradingBot {
     return report;
   }
 
+  getPlattCalibrationReport(
+    forceRefresh = false,
+    opts: { forwardSplitTsMs?: number; includeMlBackfillAux?: boolean } = {}
+  ): PlattOutOfSampleReport {
+    const nowMs = Date.now();
+    const fwdTs = Number.isFinite(opts.forwardSplitTsMs) ? Number(opts.forwardSplitTsMs) : 0;
+    if (
+      !forceRefresh &&
+      this.plattCalibrationCache &&
+      this.plattCalibrationCache.forwardTs === fwdTs &&
+      nowMs - this.plattCalibrationCache.tsMs < 60_000
+    ) {
+      return this.plattCalibrationCache.report;
+    }
+    const liveTrades = getAllTradesSnapshot("live", this.userId);
+    const mlSnaps = getMlDatasetRecordsReadonly();
+    const extraction = extractAutonomousCalibrationSamples(liveTrades, mlSnaps, {
+      includeMlBackfillAux: opts.includeMlBackfillAux !== false,
+      mode: "live",
+    });
+    let report: PlattOutOfSampleReport;
+    if (fwdTs > 0) {
+      const mainCombined = extraction.combinedSamples.filter((s) => s.tsMs < fwdTs);
+      const fwdSamples = extraction.combinedSamples.filter((s) => s.tsMs >= fwdTs);
+      report = buildPlattOutOfSampleReport(
+        {
+          ...extraction,
+          combinedSamples: mainCombined,
+        },
+        {
+          trainRatio: 0.7,
+          forwardSamples: fwdSamples,
+          bootstrapIterations: 400,
+        }
+      );
+    } else {
+      report = buildPlattOutOfSampleReport(extraction, {
+        trainRatio: 0.7,
+        bootstrapIterations: 400,
+      });
+    }
+    this.plattCalibrationCache = { tsMs: nowMs, forwardTs: fwdTs, report };
+    return report;
+  }
+
+  getPanicFadeShadowSummary(recentLimit = 30): PanicFadeShadowSummary {
+    return this.panicFadeTracker.getSummary(recentLimit);
+  }
+
   getSprint2MarkoutSummary(recentLimit = 30): MarkoutSummary {
     return this.markoutTracker.getSummary(recentLimit);
   }
 
   applySprint2CalibratedProbYes(cfg: BotConfig, rawProbYes: number): number {
-    if (Number(cfg.sprint2_calibrator_enabled ?? 0) !== 1) return rawProbYes;
+    // Keep live probability calibration strictly gated behind use_calibrated_prob_live (default 0 / OFF)
+    const liveEnabled = Number(cfg.use_calibrated_prob_live ?? 0) === 1;
+    const s2Enabled = Number(cfg.sprint2_calibrator_enabled ?? 0) === 1;
+    if (!liveEnabled && !s2Enabled) return rawProbYes;
+    if (liveEnabled) {
+      const plattReport = this.getPlattCalibrationReport(false);
+      if (plattReport.status === "ready" && plattReport.platt) {
+        const clamped = Math.max(1e-4, Math.min(1 - 1e-4, rawProbYes));
+        const z = plattReport.platt.a * Math.log(clamped / (1 - clamped)) + plattReport.platt.b;
+        return Math.max(1e-4, Math.min(1 - 1e-4, 1 / (1 + Math.exp(-z))));
+      }
+      return rawProbYes;
+    }
     const report = this.getSprint2CalibrationReport(false);
     return applyCalibrationReportProbYes(report, rawProbYes);
   }

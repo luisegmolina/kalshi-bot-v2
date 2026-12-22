@@ -657,6 +657,8 @@ window.__stratLabel = window.__stratLabel || function (m) {
         "sprint2_silence_demo_503_in_live", "sprint2_markout_logging_enabled",
         "sprint2_phase_a_maker_enabled", "sprint2_phase_d_twap_enabled",
         "sprint2_calibrator_enabled", "sprint2_eth_stricter_filter_enabled",
+        "use_calibrated_prob_live", "panic_fade_enabled", "panic_fade_shadow_enabled",
+        "panic_threshold_cents", "panic_window_sec", "panic_min_time_remaining_sec", "cooldown_markets_after_loss",
         "edge_min_maker_cents", "edge_min_taker_cents", "anti_slippage_min_edge_cents",
         "price_floor_maker_cents", "price_floor_taker_cents",
       ];
@@ -870,6 +872,13 @@ window.__stratLabel = window.__stratLabel || function (m) {
         sprint2_phase_d_twap_enabled: numVal("cfg_sprint2_phase_d_twap_enabled"),
         sprint2_calibrator_enabled: numVal("cfg_sprint2_calibrator_enabled"),
         sprint2_eth_stricter_filter_enabled: numVal("cfg_sprint2_eth_stricter_filter_enabled"),
+        use_calibrated_prob_live: numVal("cfg_use_calibrated_prob_live"),
+        panic_fade_enabled: numVal("cfg_panic_fade_enabled"),
+        panic_fade_shadow_enabled: numVal("cfg_panic_fade_shadow_enabled"),
+        panic_threshold_cents: numVal("cfg_panic_threshold_cents"),
+        panic_window_sec: numVal("cfg_panic_window_sec"),
+        panic_min_time_remaining_sec: numVal("cfg_panic_min_time_remaining_sec"),
+        cooldown_markets_after_loss: numVal("cfg_cooldown_markets_after_loss"),
         edge_min_maker_cents: numVal("cfg_edge_min_maker_cents"),
         edge_min_taker_cents: numVal("cfg_edge_min_taker_cents"),
         anti_slippage_min_edge_cents: numVal("cfg_anti_slippage_min_edge_cents"),
@@ -3744,6 +3753,8 @@ window.__stratLabel = window.__stratLabel || function (m) {
         if (typeof runWhatIfSimulation === "function" && (STATE.view === "analytics" || STATE.view === "trades")) {
           runWhatIfSimulation(true);
         }
+        loadPlattCalibration(false);
+        loadPanicFadeShadow();
       } catch {}
     }
 
@@ -3887,6 +3898,178 @@ window.__stratLabel = window.__stratLabel || function (m) {
             <span>${b.count > 0 ? `${esc(tr("Pred", "Pred"))} <strong class="text-sky-300">${Number(b.avg_pred_pct).toFixed(0)}%</strong> → ${esc(tr("Real", "Actual"))} <strong class="text-emerald-300">${Number(b.actual_win_pct).toFixed(0)}%</strong>` : `<span class="text-slate-600">--</span>`}</span>
           </div>`;
         }).join("");
+    }
+
+    let PLATT_LAST_REPORT = null;
+    let PLATT_ACTIVE_DIM = "price";
+
+    function selectPlattDimension(dim, btn) {
+      PLATT_ACTIVE_DIM = String(dim || "price");
+      document.querySelectorAll(".platt-dim-btn").forEach((el) => {
+        const active = el.getAttribute("data-pdim") === PLATT_ACTIVE_DIM;
+        el.className =
+          "platt-dim-btn px-2.5 py-1 rounded border cursor-pointer " +
+          (active
+            ? "bg-sky-500/20 border-sky-400/40 text-sky-200 font-semibold"
+            : "bg-white/[0.04] border-white/10 text-slate-300");
+      });
+      renderPlattMarginalTable();
+    }
+
+    function plattGatePillClass(status) {
+      if (status === "APROBADA") return "border-emerald-400/45 bg-emerald-500/15 text-emerald-200";
+      if (status === "DESCARTADA") return "border-rose-400/45 bg-rose-500/15 text-rose-200";
+      return "border-amber-400/40 bg-amber-500/10 text-amber-200";
+    }
+
+    function plattSampleClass(lbl) {
+      if (lbl === "CONCLUYENTE") return "text-emerald-300";
+      if (lbl === "EXPLORATORIA") return "text-sky-300";
+      return "text-amber-300";
+    }
+
+    function renderPlattMarginalTable() {
+      const tbody = document.getElementById("plattBucketsTbody");
+      if (!tbody) return;
+      const report = PLATT_LAST_REPORT;
+      if (!report || !report.marginal_buckets) {
+        tbody.innerHTML = `<tr><td colspan="9" class="py-4 text-center text-slate-500 font-sans">Sin datos suficientes para calibración Platt OOS.</td></tr>`;
+        return;
+      }
+      const rows = report.marginal_buckets[PLATT_ACTIVE_DIM] || [];
+      if (!rows.length) {
+        tbody.innerHTML = `<tr><td colspan="9" class="py-4 text-center text-slate-500 font-sans">Sin cubetas en esta dimensión todavía.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = rows
+        .map((r) => {
+          const wrCi = r.n > 0 ? `[${Number(r.wr_ci95_pct.low).toFixed(1)}–${Number(r.wr_ci95_pct.high).toFixed(1)}%]` : "--";
+          const pfTxt = r.pf != null ? (r.pf >= 50 ? "∞" : Number(r.pf).toFixed(2)) : "--";
+          const pfCi = r.pf_ci95 ? `[${Number(r.pf_ci95.low).toFixed(2)}–${Number(r.pf_ci95.high).toFixed(2)}]` : "--";
+          const gapCi = r.n > 0 ? `[${Number(r.ev_gap_ci95_cents.low).toFixed(2)}–${Number(r.ev_gap_ci95_cents.high).toFixed(2)}¢]` : "--";
+          const pnlCls = Number(r.net_pnl_usd) > 0 ? "text-emerald-300" : Number(r.net_pnl_usd) < 0 ? "text-rose-300" : "text-slate-300";
+          const evCls = Number(r.ev_gap_abs_cents) < 2.0 ? "text-emerald-300" : "text-amber-300";
+          return `<tr class="hover:bg-white/[0.02]">
+            <td class="py-1.5 pr-2 font-semibold text-white whitespace-nowrap">${esc(r.bucket)}</td>
+            <td class="py-1.5 pr-2 text-right text-slate-200">${Number(r.n)}</td>
+            <td class="py-1.5 pr-2 text-[10px] font-bold ${plattSampleClass(r.sample_label)}">${esc(r.sample_label)}</td>
+            <td class="py-1.5 pr-2 text-right">${r.n > 0 ? `${Number(r.wr_pct).toFixed(1)}% <span class="text-slate-500 text-[10px]">${esc(wrCi)}</span>` : "--"}</td>
+            <td class="py-1.5 pr-2 text-right">${pfTxt} <span class="text-slate-500 text-[10px]">${esc(pfCi)}</span></td>
+            <td class="py-1.5 pr-2 text-right">${r.n > 0 ? `${Number(r.ev_est_cents).toFixed(2)}¢ / ${Number(r.ev_real_cents).toFixed(2)}¢` : "--"}</td>
+            <td class="py-1.5 pr-2 text-right ${evCls}">${r.n > 0 ? `${Number(r.ev_gap_abs_cents).toFixed(2)}¢ <span class="text-slate-500 text-[10px]">${esc(gapCi)}</span>` : "--"}</td>
+            <td class="py-1.5 pr-2 text-right">$${Number(r.fees_usd).toFixed(2)} / <span class="${pnlCls}">$${Number(r.net_pnl_usd).toFixed(2)}</span></td>
+            <td class="py-1.5"><span class="px-1.5 py-0.5 rounded border text-[9.5px] font-bold ${plattGatePillClass(r.gate_status)}" title="${esc(r.gate_reason_es || "")}">${esc(r.gate_status)}</span></td>
+          </tr>`;
+        })
+        .join("");
+    }
+
+    async function loadPlattCalibration(forceRefresh = false) {
+      try {
+        const fwdInput = document.getElementById("plattForwardSplitInput");
+        const fwdVal = fwdInput ? String(fwdInput.value || "").trim() : "";
+        const qs = new URLSearchParams();
+        if (forceRefresh) qs.set("refresh", "1");
+        if (fwdVal) qs.set("forward_split_ts", fwdVal);
+        const res = await fetch("/api/analytics/platt-calibration?" + qs.toString());
+        if (!res.ok) return;
+        const j = await res.json();
+        const r = j.report;
+        PLATT_LAST_REPORT = r || null;
+        const liveBadge = document.getElementById("plattLiveFlagBadge");
+        if (liveBadge) {
+          liveBadge.textContent = `use_calibrated_prob_live: ${j.use_calibrated_prob_live ? "ON" : "OFF"}`;
+          liveBadge.className =
+            "font-mono text-[10.5px] px-2 py-0.5 rounded border " +
+            (j.use_calibrated_prob_live
+              ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
+              : "border-white/10 text-slate-400");
+        }
+        if (!r) return;
+        const gateBadge = document.getElementById("plattGateBadge");
+        const h = r.holdout_metrics || {};
+        const ss = r.sample_summary || {};
+        if (gateBadge) {
+          gateBadge.textContent = h.gate_status || "EN OBSERVACIÓN";
+          gateBadge.title = h.gate_reason_es || "";
+          gateBadge.className = "px-2.5 py-1 rounded-md border font-mono text-[11px] font-semibold " + plattGatePillClass(h.gate_status);
+        }
+        const setEl = (id, txt) => {
+          const el = document.getElementById(id);
+          if (el) el.textContent = txt;
+        };
+        setEl("plattParamsVal", r.platt ? `a=${Number(r.platt.a).toFixed(3)}, b=${Number(r.platt.b).toFixed(3)}` : "Sin ajuste");
+        setEl("plattSplitVal", `${ss.train_n || 0} / ${ss.holdout_n || 0} / ${ss.forward_n || 0}`);
+        setEl("plattExclVal", `${ss.excluded_manual_synced || 0} / ${ss.total_ml_backfill_aux || 0}`);
+        setEl(
+          "plattEvGapVal",
+          h.ev_gap_abs_cents != null && h.ev_gap_ci95_cents
+            ? `${Number(h.ev_gap_abs_cents).toFixed(2)}¢ [${Number(h.ev_gap_ci95_cents.low).toFixed(2)}–${Number(h.ev_gap_ci95_cents.high).toFixed(2)}¢]`
+            : "--"
+        );
+        setEl(
+          "plattPfVal",
+          h.pf != null
+            ? `${h.pf >= 50 ? "∞" : Number(h.pf).toFixed(2)}${h.pf_ci95 ? ` [${Number(h.pf_ci95.low).toFixed(2)}–${Number(h.pf_ci95.high).toFixed(2)}]` : ""}`
+            : "--"
+        );
+        setEl(
+          "plattWrBrierVal",
+          h.wr_pct != null ? `${Number(h.wr_pct).toFixed(1)}% · ${h.platt_brier != null ? Number(h.platt_brier).toFixed(4) : "--"}` : "--"
+        );
+        renderPlattMarginalTable();
+      } catch {}
+    }
+
+    async function loadPanicFadeShadow() {
+      try {
+        const res = await fetch("/api/analytics/panic-fade-shadow?limit=30");
+        if (!res.ok) return;
+        const j = await res.json();
+        const cfg = j.config || {};
+        const s = j.summary || {};
+        const modeBadge = document.getElementById("panicFadeModeBadge");
+        if (modeBadge) {
+          modeBadge.textContent = `SHADOW ${cfg.panic_fade_shadow_enabled ? "ON" : "OFF"} · LIVE ${cfg.panic_fade_enabled ? "ON" : "OFF"}`;
+        }
+        const setEl = (id, txt) => {
+          const el = document.getElementById(id);
+          if (el) el.textContent = txt;
+        };
+        const fmtMo = (v) => (v == null ? "--" : `${Number(v) >= 0 ? "+" : ""}${Number(v).toFixed(1)}¢`);
+        setEl("pfShadowCounts", `${s.total_signals || 0} / ${s.filled_total || 0}`);
+        setEl("pfShadowFillRate", `${Number(s.fill_rate_pct || 0).toFixed(1)}% / ${s.expired_no_cross || 0}`);
+        setEl("pfShadowWrPf", s.settled_total ? `${Number(s.win_rate_pct).toFixed(1)}% / ${s.profit_factor != null ? Number(s.profit_factor).toFixed(2) : "--"}` : "--");
+        setEl("pfShadowMarkouts", `${fmtMo(s.avg_markout_5s_cents)} / ${fmtMo(s.avg_markout_30s_cents)} / ${fmtMo(s.avg_markout_60s_cents)}`);
+        setEl("pfShadowPnl", `$${Number(s.total_fees_usd || 0).toFixed(2)} / $${Number(s.net_pnl_usd || 0).toFixed(2)}`);
+        const cdEntries = Object.entries(s.cooldown_remaining_by_series || {});
+        setEl("pfShadowCooldown", cdEntries.length ? cdEntries.map(([k, v]) => `${k}:${v}`).join(" ") : "0 mkts");
+        const tbody = document.getElementById("panicFadeShadowTbody");
+        if (!tbody) return;
+        const rows = s.recent_signals || [];
+        if (!rows.length) {
+          tbody.innerHTML = `<tr><td colspan="7" class="py-4 text-center text-slate-500 font-sans">Sin señales Panic-Fade Shadow registradas todavía.</td></tr>`;
+          return;
+        }
+        tbody.innerHTML = rows
+          .map((x) => {
+            const tm = String(x.created_at || "").slice(11, 19);
+            const dist = x.distance_to_strike_pct != null ? `${Number(x.distance_to_strike_pct).toFixed(3)}%` : "--";
+            const vel = x.spot_vel_30s != null ? `${Number(x.spot_vel_30s).toFixed(3)}%` : "--";
+            const pnlTxt = x.net_pnl_usd != null ? `$${Number(x.net_pnl_usd).toFixed(3)}` : "--";
+            const feeTxt = x.fee_cents != null ? `${Number(x.fee_cents).toFixed(2)}¢` : "--";
+            return `<tr class="hover:bg-white/[0.02]">
+              <td class="py-1.5 pr-2 whitespace-nowrap"><span class="text-slate-400">${esc(tm)}</span> ${esc(x.ticker)}</td>
+              <td class="py-1.5 pr-2 ${x.side === "yes" ? "text-emerald-300" : "text-rose-300"}">${esc(String(x.side || "").toUpperCase())} @ ${Number(x.limit_price_cents)}¢</td>
+              <td class="py-1.5 pr-2 text-right">${Number(x.time_remaining_sec)}s · ${esc(dist)}</td>
+              <td class="py-1.5 pr-2 text-right">${x.spread_at_signal != null ? `${x.spread_at_signal}¢` : "--"} · ${esc(vel)}</td>
+              <td class="py-1.5 pr-2">${esc(x.status)}${x.fill_trigger ? ` <span class="text-sky-300">(${esc(x.fill_trigger)})</span>` : ""}</td>
+              <td class="py-1.5 pr-2 text-right">${fmtMo(x.markout_5s_cents)} / ${fmtMo(x.markout_30s_cents)} / ${fmtMo(x.markout_60s_cents)}</td>
+              <td class="py-1.5 text-right">${esc(feeTxt)} / ${esc(pnlTxt)}</td>
+            </tr>`;
+          })
+          .join("");
+      } catch {}
     }
 
     function renderEquityD3(points) {

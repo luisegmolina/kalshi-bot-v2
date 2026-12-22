@@ -239,6 +239,10 @@ export const CONFIG_NUMERIC_FIELD_SPECS: Record<string, FieldValidationSpec> = {
   anti_slippage_min_edge_cents: { kind: "float", min: 0, max: 40, decimals: 2, labelEs: "Edge mínimo anti-slippage (¢)", labelEn: "Anti-slippage min edge (¢)" },
   price_floor_maker_cents: { kind: "int", min: 1, max: 98, decimals: 0, labelEs: "Piso de precio Maker (¢)", labelEn: "Maker price floor (¢)" },
   price_floor_taker_cents: { kind: "int", min: 1, max: 98, decimals: 0, labelEs: "Piso de precio Taker (¢)", labelEn: "Taker price floor (¢)" },
+  panic_threshold_cents: { kind: "float", min: 1, max: 30, decimals: 1, labelEs: "Umbral sacudida Panic-Fade (¢)", labelEn: "Panic-Fade shakeout threshold (¢)" },
+  panic_window_sec: { kind: "int", min: 5, max: 120, decimals: 0, labelEs: "Ventana Panic-Fade (seg)", labelEn: "Panic-Fade window (s)" },
+  panic_min_time_remaining_sec: { kind: "int", min: 60, max: 720, decimals: 0, labelEs: "Tiempo mínimo restante Panic-Fade (seg)", labelEn: "Panic-Fade min time remaining (s)" },
+  cooldown_markets_after_loss: { kind: "int", min: 0, max: 20, decimals: 0, labelEs: "Cooldown mercados tras pérdida", labelEn: "Cooldown markets after loss" },
 };
 
 /**
@@ -316,6 +320,10 @@ export interface ConfigValidationInput {
   anti_slippage_min_edge_cents?: number;
   price_floor_maker_cents?: number;
   price_floor_taker_cents?: number;
+  panic_threshold_cents?: number;
+  panic_window_sec?: number;
+  panic_min_time_remaining_sec?: number;
+  cooldown_markets_after_loss?: number;
 }
 
 /**
@@ -549,6 +557,30 @@ export function validateBotConfigInput(v: ConfigValidationInput): string | null 
   ) {
     return "Piso de precio Maker (¢) no puede ser mayor que el piso Taker (¢).";
   }
+  if (
+    v.panic_threshold_cents !== undefined &&
+    (!Number.isFinite(v.panic_threshold_cents) || v.panic_threshold_cents < 1 || v.panic_threshold_cents > 30)
+  ) {
+    return "Umbral Panic-Fade fuera de rango (1¢ a 30¢).";
+  }
+  if (
+    v.panic_window_sec !== undefined &&
+    (!Number.isInteger(v.panic_window_sec) || v.panic_window_sec < 5 || v.panic_window_sec > 120)
+  ) {
+    return "Ventana Panic-Fade fuera de rango (5s a 120s).";
+  }
+  if (
+    v.panic_min_time_remaining_sec !== undefined &&
+    (!Number.isInteger(v.panic_min_time_remaining_sec) || v.panic_min_time_remaining_sec < 60 || v.panic_min_time_remaining_sec > 720)
+  ) {
+    return "Tiempo mínimo restante Panic-Fade fuera de rango (60s a 720s).";
+  }
+  if (
+    v.cooldown_markets_after_loss !== undefined &&
+    (!Number.isInteger(v.cooldown_markets_after_loss) || v.cooldown_markets_after_loss < 0 || v.cooldown_markets_after_loss > 20)
+  ) {
+    return "Cooldown de mercados tras pérdida fuera de rango (0 a 20).";
+  }
   return null;
 }
 
@@ -693,6 +725,13 @@ export function sanitizeCustomPresetSettings(
   if (merged.price_floor_maker_cents > merged.price_floor_taker_cents) {
     merged.price_floor_maker_cents = merged.price_floor_taker_cents;
   }
+  merged.use_calibrated_prob_live = flag("use_calibrated_prob_live", currentCfg.use_calibrated_prob_live ?? 0);
+  merged.panic_fade_enabled = flag("panic_fade_enabled", currentCfg.panic_fade_enabled ?? 0);
+  merged.panic_fade_shadow_enabled = flag("panic_fade_shadow_enabled", currentCfg.panic_fade_shadow_enabled ?? 1);
+  merged.panic_threshold_cents = roundCleanFloat(clamp(num("panic_threshold_cents", currentCfg.panic_threshold_cents ?? 4), 1, 30), 1);
+  merged.panic_window_sec = Math.trunc(clamp(num("panic_window_sec", currentCfg.panic_window_sec ?? 30), 5, 120));
+  merged.panic_min_time_remaining_sec = Math.trunc(clamp(num("panic_min_time_remaining_sec", currentCfg.panic_min_time_remaining_sec ?? 180), 60, 720));
+  merged.cooldown_markets_after_loss = Math.trunc(clamp(num("cooldown_markets_after_loss", currentCfg.cooldown_markets_after_loss ?? 3), 0, 20));
 
   if (rawSettings.manual_pos_sl_mode && VALID_MANUAL_POS_SL_MODES.has(String(rawSettings.manual_pos_sl_mode))) {
     merged.manual_pos_sl_mode = String(rawSettings.manual_pos_sl_mode) as BotConfig["manual_pos_sl_mode"];
