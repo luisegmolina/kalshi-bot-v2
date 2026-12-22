@@ -734,6 +734,26 @@ export function getMemoryDiagnostics(): {
   };
 }
 
+/** Releases rebuildable in-memory database caches (ML quality report, round index, config cache under pressure). */
+export function pruneDatabaseCaches(aggressive = false): number {
+  let pruned = 0;
+  if (mlQualityReportCache) {
+    mlQualityReportCache = null;
+    pruned++;
+  }
+  if (aggressive) {
+    if (mlRoundIndex) {
+      pruned += mlRoundIndex.size;
+      mlRoundIndex = null;
+    }
+    if (hydratedConfigCache.size > 0) {
+      pruned += hydratedConfigCache.size;
+      hydratedConfigCache.clear();
+    }
+  }
+  return pruned;
+}
+
 function getMlSnapshotHourKey(record: MlDatasetRecord): string {
   const calendar = getMlChicagoCalendar(Date.parse(record.captured_at));
   return `${calendar.day_key}T${String(calendar.hour).padStart(2, "0")}:00`;
@@ -2890,8 +2910,8 @@ export function recordTrade(params: {
       client_order_id: (params.ml_execution.client_order_id ?? String(params.client_order_id || "").trim()) || null,
     });
   }
-  if (tradesList.length > 5000) {
-    tradesList.splice(0, tradesList.length - 4750);
+  if (tradesList.length > 4200) {
+    tradesList.splice(0, tradesList.length - 4000);
   }
   persistScheduleCount++;
   schedulePersist(true);

@@ -490,4 +490,60 @@ export class PanicFadeShadowTracker {
       recent_signals: this.signals.slice(-Math.max(1, Math.min(200, recentLimit))).reverse().map((s) => ({ ...s })),
     };
   }
+
+  getSignalsReadonly(): ReadonlyArray<PanicFadeShadowSignal> {
+    return this.signals;
+  }
+
+  /** Reclaims stale quote histories and bounds deduplication Sets over multi-day 24/7 operation. */
+  pruneStaleState(nowMs = Date.now(), maxHistoryAgeMs = 5 * 60_000): number {
+    let pruned = 0;
+    for (const [tk, hist] of this.quoteHistoryByTicker.entries()) {
+      const lastTs = hist.length > 0 ? hist[hist.length - 1].tsMs : 0;
+      if (hist.length === 0 || nowMs - lastTs > maxHistoryAgeMs) {
+        this.quoteHistoryByTicker.delete(tk);
+        pruned++;
+      }
+    }
+    if (this.signalIssuedTickers.size > 300) {
+      const activeSet = new Set<string>();
+      for (const s of this.signals) {
+        if (s.status === "pending_fill" || s.status === "filled") activeSet.add(s.ticker);
+      }
+      for (const tk of Array.from(this.signalIssuedTickers)) {
+        if (this.signalIssuedTickers.size <= 300) break;
+        if (!activeSet.has(tk)) {
+          this.signalIssuedTickers.delete(tk);
+          pruned++;
+        }
+      }
+    }
+    for (const [series, seenSet] of this.cooledTickersBySeries.entries()) {
+      const rem = this.cooldownMarketsRemainingBySeries.get(series) ?? 0;
+      if (rem <= 0 && seenSet.size > 60) {
+        const excess = seenSet.size - 60;
+        let dropped = 0;
+        for (const tk of Array.from(seenSet)) {
+          if (dropped >= excess) break;
+          seenSet.delete(tk);
+          dropped++;
+          pruned++;
+        }
+      } else if (seenSet.size > 120) {
+        const excess = seenSet.size - 120;
+        let dropped = 0;
+        for (const tk of Array.from(seenSet)) {
+          if (dropped >= excess) break;
+          seenSet.delete(tk);
+          dropped++;
+          pruned++;
+        }
+      }
+      if (rem <= 0 && seenSet.size === 0) {
+        this.cooledTickersBySeries.delete(series);
+        this.cooldownMarketsRemainingBySeries.delete(series);
+      }
+    }
+    return pruned;
+  }
 }

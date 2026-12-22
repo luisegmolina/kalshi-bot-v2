@@ -2231,50 +2231,209 @@ export class TradingBot {
     }
   }
 
-  pruneStaleState(nowSec = Date.now() / 1000): void {
+  pruneStaleState(nowSec = Date.now() / 1000, aggressive = false): number {
     const nowMs = nowSec * 1000;
+    let pruned = 0;
     for (const [tk, ts] of this.pendingBotOrderTickers.entries()) {
-      if (nowMs - ts >= 40_000) this.pendingBotOrderTickers.delete(tk);
+      if (nowMs - ts >= 40_000) {
+        this.pendingBotOrderTickers.delete(tk);
+        pruned++;
+      }
     }
     for (const [tk, st] of this.iocNoFillState.entries()) {
-      if (nowMs - st.updatedAtMs > 15 * 60_000) this.iocNoFillState.delete(tk);
+      if (nowMs - st.updatedAtMs > 15 * 60_000) {
+        this.iocNoFillState.delete(tk);
+        pruned++;
+      }
     }
     for (const [cat, until] of this.categorySlCooldownUntil.entries()) {
-      if (until <= nowSec) this.categorySlCooldownUntil.delete(cat);
+      if (until <= nowSec) {
+        this.categorySlCooldownUntil.delete(cat);
+        pruned++;
+      }
     }
     for (const [series, until] of this.seriesSlPauseUntil.entries()) {
-      if (until <= nowSec) this.seriesSlPauseUntil.delete(series);
+      if (until <= nowSec) {
+        this.seriesSlPauseUntil.delete(series);
+        pruned++;
+      }
     }
     for (const [oid, rec] of this.knownTpOrders.entries()) {
       if (nowMs - rec.placed_at_ms > 2 * 3600_000 && !this.openPositions[rec.ticker]) {
         this.knownTpOrders.delete(oid);
+        pruned++;
       }
     }
     for (const [tk, ts] of Object.entries(this.lastCloseTs)) {
-      if (nowSec - ts > 6 * 3600) delete this.lastCloseTs[tk];
+      if (nowSec - ts > 6 * 3600) {
+        delete this.lastCloseTs[tk];
+        pruned++;
+      }
     }
     for (const [tk, ts] of Object.entries(this.lastPosSync)) {
-      if (nowMs - ts > 6 * 3600_000) delete this.lastPosSync[tk];
+      // lastPosSync stores epoch seconds (Date.now() / 1000)
+      if (nowSec - ts > 6 * 3600) {
+        delete this.lastPosSync[tk];
+        pruned++;
+      }
+    }
+    for (const [tk, ts] of this.settledOrClosedTickers.entries()) {
+      if (nowMs - ts > (aggressive ? 15 : 30) * 60_000) {
+        this.settledOrClosedTickers.delete(tk);
+        pruned++;
+      }
+    }
+    for (const [tk, ts] of this.recentlyExitedTickers.entries()) {
+      if (nowMs - ts > 2 * 60_000) {
+        this.recentlyExitedTickers.delete(tk);
+        pruned++;
+      }
+    }
+    for (const [tk, ts] of this.recentlyOpenedTickers.entries()) {
+      if (nowMs - ts > 2 * 60_000) {
+        this.recentlyOpenedTickers.delete(tk);
+        pruned++;
+      }
+    }
+    for (const [tk, rec] of this.recentlyAttemptedMakerEntries.entries()) {
+      if (nowMs - rec.tsMs > 2 * 60_000) {
+        this.recentlyAttemptedMakerEntries.delete(tk);
+        pruned++;
+      }
+    }
+    for (const [tk, untilMs] of this.smartMakerUnfilledCooldownUntil.entries()) {
+      if (untilMs <= nowMs) {
+        this.smartMakerUnfilledCooldownUntil.delete(tk);
+        pruned++;
+      }
+    }
+    const maxQuoteAgeMs = (aggressive ? 5 : 20) * 60_000;
+    for (const k of Object.keys(this.quotesByTicker)) {
+      if (!this.openPositions[k] && nowMs - (this.quotesByTicker[k]?.updated_ms || 0) > maxQuoteAgeMs) {
+        delete this.quotesByTicker[k];
+        pruned++;
+      }
+    }
+    const maxSpotAgeMs = (aggressive ? 10 : 30) * 60_000;
+    for (const [tk, ctx] of this.spotContextByTicker.entries()) {
+      const ctxTs = Number((ctx as { updatedAtMs?: number; tsMs?: number }).updatedAtMs ?? (ctx as { tsMs?: number }).tsMs ?? 0);
+      if (!this.openPositions[tk] && ((ctxTs > 0 && nowMs - ctxTs > maxSpotAgeMs) || (aggressive && this.spotContextByTicker.size > 40))) {
+        this.spotContextByTicker.delete(tk);
+        pruned++;
+      }
+    }
+    while (this.spotContextByTicker.size > (aggressive ? 40 : 80)) {
+      const oldest = this.spotContextByTicker.keys().next().value;
+      if (oldest === undefined) break;
+      if (this.openPositions[oldest]) break;
+      this.spotContextByTicker.delete(oldest);
+      pruned++;
+    }
+    const maxTwapAgeMs = (aggressive ? 3 : 10) * 60_000;
+    for (const [tk, arr] of this.twapSamplesByTicker.entries()) {
+      const lastTs = arr.length > 0 ? arr[arr.length - 1].tsMs : 0;
+      if (!this.openPositions[tk] && (arr.length === 0 || nowMs - lastTs > maxTwapAgeMs)) {
+        this.twapSamplesByTicker.delete(tk);
+        pruned++;
+      }
+    }
+    while (this.marketTargetByTicker.size > (aggressive ? 40 : 80)) {
+      const oldest = this.marketTargetByTicker.keys().next().value;
+      if (oldest === undefined) break;
+      if (this.openPositions[oldest]) break;
+      this.marketTargetByTicker.delete(oldest);
+      pruned++;
+    }
+    if (this.slCountedTickers.size > 160) {
+      const excess = this.slCountedTickers.size - 160;
+      let dropped = 0;
+      for (const tk of Array.from(this.slCountedTickers)) {
+        if (dropped >= excess) break;
+        this.slCountedTickers.delete(tk);
+        dropped++;
+        pruned++;
+      }
     }
     for (const [tk, ts] of this.weekendSlBreachedSinceMs.entries()) {
-      if (nowMs - ts > 3600_000) this.weekendSlBreachedSinceMs.delete(tk);
+      if (nowMs - ts > 3600_000 && !this.openPositions[tk]) {
+        this.weekendSlBreachedSinceMs.delete(tk);
+        pruned++;
+      }
+    }
+    for (const tk of Array.from(this.weekendBlockStates.keys())) {
+      if (!this.openPositions[tk] && (aggressive || this.weekendBlockStates.size > 20)) {
+        this.weekendBlockStates.delete(tk);
+        pruned++;
+      }
+    }
+    for (const tk of Array.from(this.weekendPendingPartialExit)) {
+      if (!this.openPositions[tk]) {
+        this.weekendPendingPartialExit.delete(tk);
+        pruned++;
+      }
     }
     for (const [rid, ts] of this.lastMlLateSampleByRoundMs.entries()) {
-      if (nowMs - ts > 3600_000) this.lastMlLateSampleByRoundMs.delete(rid);
+      if (nowMs - ts > 3600_000) {
+        this.lastMlLateSampleByRoundMs.delete(rid);
+        pruned++;
+      }
     }
     for (const [tk, ts] of this.lastMlInvalidQuoteLogMs.entries()) {
-      if (nowMs - ts > 3600_000) this.lastMlInvalidQuoteLogMs.delete(tk);
+      if (nowMs - ts > 3600_000) {
+        this.lastMlInvalidQuoteLogMs.delete(tk);
+        pruned++;
+      }
     }
-    if (this.lastMlAnalysisByTicker.size > 60) {
-      let toDrop = this.lastMlAnalysisByTicker.size - 60;
+    for (const [tk, ts] of this.lastQdiRejectLogMs.entries()) {
+      if (nowMs - ts > 3600_000) {
+        this.lastQdiRejectLogMs.delete(tk);
+        pruned++;
+      }
+    }
+    if (this.lateMlSampleCountByRound.size > (aggressive ? 80 : 200)) {
+      const target = aggressive ? 80 : 200;
+      while (this.lateMlSampleCountByRound.size > target) {
+        const oldest = this.lateMlSampleCountByRound.keys().next().value;
+        if (oldest === undefined) break;
+        this.lateMlSampleCountByRound.delete(oldest);
+        pruned++;
+      }
+    }
+    const mlAnalysisCap = aggressive ? 20 : 60;
+    if (this.lastMlAnalysisByTicker.size > mlAnalysisCap) {
+      let toDrop = this.lastMlAnalysisByTicker.size - mlAnalysisCap;
       for (const k of this.lastMlAnalysisByTicker.keys()) {
         if (toDrop-- <= 0) break;
         this.lastMlAnalysisByTicker.delete(k);
+        pruned++;
       }
     }
-    if (this.recentGlobalSlTimestamps.length > 0) {
-      this.recentGlobalSlTimestamps = this.recentGlobalSlTimestamps.filter((ts) => nowSec - ts < 3600);
+    if (aggressive) {
+      for (const [k, v] of this.lastMlAnalysisByTicker.entries()) {
+        if (!this.openPositions[k] && nowMs - v.capturedAtMs > 10 * 60_000) {
+          this.lastMlAnalysisByTicker.delete(k);
+          pruned++;
+        }
+      }
     }
+    if (this.sprint2CalibrationCache && (aggressive || nowMs - this.sprint2CalibrationCache.tsMs > 60_000)) {
+      this.sprint2CalibrationCache = null;
+      pruned++;
+    }
+    if (this.plattCalibrationCache && (aggressive || nowMs - this.plattCalibrationCache.tsMs > 60_000)) {
+      this.plattCalibrationCache = null;
+      pruned++;
+    }
+    if (this.recentGlobalSlTimestamps.length > 0) {
+      const before = this.recentGlobalSlTimestamps.length;
+      this.recentGlobalSlTimestamps = this.recentGlobalSlTimestamps.filter((ts) => nowSec - ts < 3600);
+      pruned += Math.max(0, before - this.recentGlobalSlTimestamps.length);
+    }
+    pruned += this.panicFadeTracker.pruneStaleState(nowMs, aggressive ? 2 * 60_000 : 5 * 60_000);
+    if (this.client) {
+      pruned += this.client.pruneInstanceCaches(nowMs, aggressive);
+    }
+    return pruned;
   }
 
   private getRuntimeConfig(): BotConfig {
@@ -2580,9 +2739,9 @@ export class TradingBot {
           timeout_sec: Math.max(5, Math.min(60, Math.round(Number(cfg.maker_timeout_sec ?? 20)))),
         }
       );
-      if (res.updated && (res.createdSignal || nowMs - this.panicFadePersistLastMs >= 15_000)) {
+      if (res.updated && (res.createdSignal || nowMs - this.panicFadePersistLastMs >= 30_000)) {
         this.panicFadePersistLastMs = nowMs;
-        savePanicFadeShadowSignals(this.userId, this.panicFadeTracker.getSignals());
+        savePanicFadeShadowSignals(this.userId, this.panicFadeTracker.getSignalsReadonly());
       }
     } catch {
       // Shadow evaluator must never interrupt live quote processing
@@ -5278,7 +5437,7 @@ export class TradingBot {
           Date.now()
         );
         if (settledShadow > 0) {
-          savePanicFadeShadowSignals(this.userId, this.panicFadeTracker.getSignals());
+          savePanicFadeShadowSignals(this.userId, this.panicFadeTracker.getSignalsReadonly());
         }
       }
       if (this.openPositions[tk]) {
@@ -11662,13 +11821,15 @@ class BotManager {
     }
   }
 
-  pruneAllBots(nowSec = Date.now() / 1000): void {
+  pruneAllBots(nowSec = Date.now() / 1000, aggressive = false): number {
+    let pruned = 0;
     for (const b of this.bots.values()) {
-      b.pruneStaleState(nowSec);
+      pruned += b.pruneStaleState(nowSec, aggressive);
     }
     for (const s of this.adminDemoShadowBots.values()) {
-      s.pruneStaleState(nowSec);
+      pruned += s.pruneStaleState(nowSec, aggressive);
     }
+    return pruned;
   }
 
   /**

@@ -474,6 +474,42 @@ export function clearSharedKalshiMarketCaches(): void {
   SHARED_MARKETS_COOLDOWN_UNTIL_MS.clear();
 }
 
+/** Reclaims expired shared Kalshi market/orderbook/balance cache entries; when aggressive=true drops volatile market caches. */
+export function pruneSharedKalshiCaches(nowMs = Date.now(), aggressive = false): number {
+  let pruned = 0;
+  for (const [k, v] of SHARED_KALSHI_BALANCE_CACHE.entries()) {
+    if (nowMs - v.ts > 5 * 60_000) {
+      SHARED_KALSHI_BALANCE_CACHE.delete(k);
+      pruned++;
+    }
+  }
+  for (const [k, v] of SHARED_OPEN_MARKETS_CACHE.entries()) {
+    if (aggressive || nowMs - v.ts > 2 * 60_000) {
+      SHARED_OPEN_MARKETS_CACHE.delete(k);
+      pruned++;
+    }
+  }
+  for (const [k, v] of SHARED_ORDERBOOK_CACHE.entries()) {
+    if (aggressive || nowMs - v.ts > 60_000) {
+      SHARED_ORDERBOOK_CACHE.delete(k);
+      pruned++;
+    }
+  }
+  for (const [k, v] of SHARED_SINGLE_MARKET_CACHE.entries()) {
+    if (aggressive || nowMs - v.ts > 2 * 60_000) {
+      SHARED_SINGLE_MARKET_CACHE.delete(k);
+      pruned++;
+    }
+  }
+  for (const [k, untilMs] of SHARED_MARKETS_COOLDOWN_UNTIL_MS.entries()) {
+    if (untilMs <= nowMs) {
+      SHARED_MARKETS_COOLDOWN_UNTIL_MS.delete(k);
+      pruned++;
+    }
+  }
+  return pruned;
+}
+
 function isSharedMarketCacheActive(): boolean {
   return process.env.NODE_ENV !== "test" || sharedMarketCacheTestOverride;
 }
@@ -630,6 +666,35 @@ export class KalshiClient {
   invalidateOrderStateCaches(): void {
     this.restingOrdersCache.clear();
     this.openPositionsCache.clear();
+  }
+
+  pruneInstanceCaches(nowMs = Date.now(), aggressive = false): number {
+    let pruned = 0;
+    for (const [k, v] of this.orderbookCache.entries()) {
+      if (aggressive || nowMs - v.ts > 60_000) {
+        this.orderbookCache.delete(k);
+        pruned++;
+      }
+    }
+    for (const [k, untilMs] of this.orderbookErrorCooldownUntil.entries()) {
+      if (untilMs <= nowMs) {
+        this.orderbookErrorCooldownUntil.delete(k);
+        pruned++;
+      }
+    }
+    for (const [k, v] of this.restingOrdersCache.entries()) {
+      if (aggressive || nowMs - v.ts > 60_000) {
+        this.restingOrdersCache.delete(k);
+        pruned++;
+      }
+    }
+    for (const [k, v] of this.openPositionsCache.entries()) {
+      if (aggressive || nowMs - v.ts > 60_000) {
+        this.openPositionsCache.delete(k);
+        pruned++;
+      }
+    }
+    return pruned;
   }
 
   async close(): Promise<void> {

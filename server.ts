@@ -30,6 +30,7 @@ import {
   getGlobalMlModel,
   getLocalDateInfo,
   getMemoryDiagnostics,
+  pruneDatabaseCaches,
   getOpenPositions,
   getPersistenceDiagnostics,
   getRecentLogs,
@@ -83,6 +84,7 @@ import {
   KalshiClient,
   formatKalshiErrorMessage,
   isInsufficientBalanceOrShardError,
+  pruneSharedKalshiCaches,
   reconcileCoherentCopilotQuotes,
   setKalshiTelemetryHook,
 } from "./src/kalshiClient.js";
@@ -8254,8 +8256,10 @@ registerHousekeepingHook(() => {
   }
   pruned += pruneExpiredRevokedSessions(nowSec);
   pruned += pruneMarketAnalyzerCaches(nowMs);
+  pruned += pruneSharedKalshiCaches(nowMs);
+  pruned += pruneDatabaseCaches(false);
   pruned += brtiStream.pruneStaleQuotes(nowMs);
-  botManager.pruneAllBots(nowSec);
+  pruned += botManager.pruneAllBots(nowSec);
   return pruned;
 });
 
@@ -8275,11 +8279,34 @@ const server =
             1
           );
         }
+        const runMemoryPressureRelief = (): number => {
+          const nowMs = Date.now();
+          const nowSec = Math.trunc(nowMs / 1000);
+          PREVIEW_ANALYSIS_CACHE.clear();
+          COPILOT_CACHE.clear();
+          PUBLIC_KALSHI_CACHE.clear();
+          PAST_CACHE.clear();
+          pruneMarketAnalyzerCaches(nowMs, true);
+          pruneSharedKalshiCaches(nowMs, true);
+          pruneDatabaseCaches(true);
+          brtiStream.pruneStaleQuotes(nowMs, 5 * 60_000);
+          botManager.pruneAllBots(nowSec, true);
+          const maybeGc = (globalThis as { gc?: () => void }).gc;
+          if (typeof maybeGc === "function") {
+            try {
+              maybeGc();
+            } catch {}
+          }
+          return Number((process.memoryUsage().rss / (1024 * 1024)).toFixed(1));
+        };
         let adminWsDisconnectedSinceMs = 0;
         startRuntimeMonitor({
+          sweepIntervalMs: 2 * 60_000,
           rssWarnThresholdMb: 380,
           lagWarnP95Ms: 250,
           wsDisconnectWarnSec: 60,
+          alertCooldownMs: 20 * 60_000,
+          onMemoryPressure: runMemoryPressureRelief,
           healthProbe: () => {
             const adminBot = botManager.getBot(1);
             if (!adminBot.running) {

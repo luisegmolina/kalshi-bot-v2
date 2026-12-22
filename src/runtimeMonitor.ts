@@ -109,6 +109,7 @@ export function evaluateRuntimeHealthCheck(params: {
   wsDetail?: string;
   wsDisconnectWarnSec?: number;
   alertCooldownMs?: number;
+  onMemoryPressure?: (rssBeforeMb: number) => number | void;
   onAlert?: (alert: RuntimeHealthAlert) => void;
 }): RuntimeHealthAlert[] {
   const now = params.nowMs ?? Date.now();
@@ -116,7 +117,7 @@ export function evaluateRuntimeHealthCheck(params: {
   const rssWarnMb = Math.max(128, Number(params.rssWarnThresholdMb ?? 420));
   const lagWarnMs = Math.max(50, Number(params.lagWarnP95Ms ?? 250));
   const wsWarnSec = Math.max(15, Number(params.wsDisconnectWarnSec ?? 60));
-  const rssMb = params.rssMb ?? Number((process.memoryUsage().rss / (1024 * 1024)).toFixed(1));
+  let rssMb = params.rssMb ?? Number((process.memoryUsage().rss / (1024 * 1024)).toFixed(1));
   const lag = params.lagMetrics ?? getEventLoopLagMetrics();
   const emitted: RuntimeHealthAlert[] = [];
 
@@ -146,17 +147,34 @@ export function evaluateRuntimeHealthCheck(params: {
   }
 
   if (rssMb > rssWarnMb && now - lastRssWarnMs >= cooldownMs) {
-    lastRssWarnMs = now;
-    const msg = `Memoria RSS elevada: ${rssMb.toFixed(1)} MB (umbral ${rssWarnMb} MB / límite 512 MB).`;
-    console.warn(`[Runtime Warning] ${msg}`);
-    dispatch({
-      kind: "high_rss",
-      ts: new Date(now).toISOString(),
-      title: "🚨 Alerta Memoria RSS Alta",
-      message: msg,
-      value: Number(rssMb.toFixed(1)),
-      threshold: rssWarnMb,
-    });
+    let rssAfterNote = "";
+    if (params.onMemoryPressure) {
+      const beforeMb = rssMb;
+      try {
+        const res = params.onMemoryPressure(beforeMb);
+        const remeasuredMb =
+          typeof res === "number" && Number.isFinite(res) && res > 0
+            ? res
+            : Number((process.memoryUsage().rss / (1024 * 1024)).toFixed(1));
+        rssMb = remeasuredMb;
+        if (beforeMb - remeasuredMb >= 1) {
+          rssAfterNote = ` [tras limpieza/GC desde ${beforeMb.toFixed(1)} MB]`;
+        }
+      } catch {}
+    }
+    if (rssMb > rssWarnMb) {
+      lastRssWarnMs = now;
+      const msg = `Memoria RSS elevada: ${rssMb.toFixed(1)} MB${rssAfterNote} (umbral ${rssWarnMb} MB / límite 512 MB).`;
+      console.warn(`[Runtime Warning] ${msg}`);
+      dispatch({
+        kind: "high_rss",
+        ts: new Date(now).toISOString(),
+        title: "🚨 Alerta Memoria RSS Alta",
+        message: msg,
+        value: Number(rssMb.toFixed(1)),
+        threshold: rssWarnMb,
+      });
+    }
   }
 
   const wsSec = Number(params.wsDisconnectedSec ?? 0);
@@ -185,6 +203,7 @@ export function startRuntimeMonitor(options?: {
   wsDisconnectWarnSec?: number;
   alertCooldownMs?: number;
   healthProbe?: () => RuntimeHealthProbeResult | null;
+  onMemoryPressure?: (rssBeforeMb: number) => number | void;
   onAlert?: (alert: RuntimeHealthAlert) => void;
   forceInTest?: boolean;
 }): void {
@@ -201,7 +220,7 @@ export function startRuntimeMonitor(options?: {
   }
 
   if (sweepTimer) return;
-  const intervalMs = Math.max(10_000, Math.trunc(options?.sweepIntervalMs ?? 5 * 60_000));
+  const intervalMs = Math.max(10_000, Math.trunc(options?.sweepIntervalMs ?? 2 * 60_000));
 
   sweepTimer = setInterval(() => {
     runHousekeepingSweep();
@@ -218,6 +237,7 @@ export function startRuntimeMonitor(options?: {
       wsDisconnectedSec: probeRes?.wsDisconnectedSec,
       wsDetail: probeRes?.detail,
       alertCooldownMs: options?.alertCooldownMs,
+      onMemoryPressure: options?.onMemoryPressure,
       onAlert: options?.onAlert,
     });
     // Reset rolling histogram window every sweep so p95 reflects recent behavior, not boot-time spikes

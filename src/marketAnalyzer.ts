@@ -396,26 +396,42 @@ const SPOT_INFLIGHT = new Map<string, Promise<[number | null, number]>>();
 const CANDLE_CACHE = new Map<string, CacheEntry<[string, Candle[]]>>();
 const CANDLE_INFLIGHT = new Map<string, Promise<[string, Candle[]]>>();
 
-/** Reclaims stale Yahoo/spot/1m-candle cache entries during periodic runtime housekeeping. */
-export function pruneMarketAnalyzerCaches(nowMs = Date.now()): number {
+/** Reclaims stale Yahoo/spot/1m-candle/cooldown cache entries during periodic runtime housekeeping. */
+export function pruneMarketAnalyzerCaches(nowMs = Date.now(), aggressive = false): number {
   let pruned = 0;
   for (const [k, v] of YAHOO_CACHE.entries()) {
-    if (nowMs - v.ts > 5 * 60_000) {
+    if (aggressive || nowMs - v.ts > 5 * 60_000) {
       YAHOO_CACHE.delete(k);
       pruned++;
     }
   }
   for (const [k, v] of SPOT_CACHE.entries()) {
-    if (nowMs - v.ts > 5 * 60_000) {
+    if (aggressive || nowMs - v.ts > 5 * 60_000) {
       SPOT_CACHE.delete(k);
       pruned++;
     }
   }
   for (const [k, v] of CANDLE_CACHE.entries()) {
-    if (nowMs - v.ts > 10 * 60_000) {
+    if (aggressive || nowMs - v.ts > 10 * 60_000) {
       CANDLE_CACHE.delete(k);
       pruned++;
     }
+  }
+  for (const [k, untilMs] of ENDPOINT_HOST_COOLDOWN.entries()) {
+    if (untilMs <= nowMs) {
+      ENDPOINT_HOST_COOLDOWN.delete(k);
+      pruned++;
+    }
+  }
+  for (const [k, untilMs] of ENDPOINT_URL_COOLDOWN.entries()) {
+    if (untilMs <= nowMs) {
+      ENDPOINT_URL_COOLDOWN.delete(k);
+      pruned++;
+    }
+  }
+  if (HYPERLIQUID_MIDS_CACHE && (aggressive || nowMs - HYPERLIQUID_MIDS_CACHE.ts > 60_000)) {
+    HYPERLIQUID_MIDS_CACHE = null;
+    pruned++;
   }
   return pruned;
 }

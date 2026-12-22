@@ -598,6 +598,17 @@ export class CoinbaseClient {
     return maskCdpKeyName(this.credentials?.keyName);
   }
 
+  pruneMemCache(nowMs = Date.now(), aggressive = false): number {
+    let pruned = 0;
+    for (const [k, v] of this.candleMemCache.entries()) {
+      if (aggressive || nowMs - v.fetchedAtMs > 5 * 60_000) {
+        this.candleMemCache.delete(k);
+        pruned++;
+      }
+    }
+    return pruned;
+  }
+
   private nowAdjustedEpochSec(): number {
     return Math.floor((Date.now() + this.clockOffsetMs) / 1000);
   }

@@ -432,6 +432,25 @@ export class BrtiStreamHub {
         this.quotesBySeries.delete(series);
       }
     }
+    const minTickSec = Math.floor((nowMs - maxAgeMs) / 1000);
+    for (const [series, arr] of this.ticks1sBySeries.entries()) {
+      if (arr.length === 0) {
+        this.ticks1sBySeries.delete(series);
+        pruned++;
+        continue;
+      }
+      let dropCount = 0;
+      while (dropCount < arr.length && arr[dropCount].time < minTickSec) {
+        dropCount++;
+      }
+      if (dropCount > 0) {
+        arr.splice(0, dropCount);
+        pruned += dropCount;
+      }
+      if (arr.length === 0) {
+        this.ticks1sBySeries.delete(series);
+      }
+    }
     return pruned;
   }
 
