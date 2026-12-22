@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   clearCoinbaseCredentials,
+  computeCoinbasePaperProgress,
   getCoinbaseConfig,
   getCoinbaseConfigForClient,
   getCoinbaseEquitySnapshots,
@@ -1074,13 +1075,30 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
     res.json({ ok: true, coinbase_config: getCoinbaseConfigForClient(user.id) });
   });
 
+  const buildCoinbaseSyncPayload = (userId: number) => {
+    const pubCfg = getCoinbaseConfigForClient(userId);
+    const botStatus = coinbaseBotManager.getBot(userId).getStatus();
+    return {
+      mode: pubCfg.mode,
+      paper_days_completed: pubCfg.paper_days_completed,
+      paper_days_calendar: pubCfg.paper_days_calendar,
+      paper_days_running: pubCfg.paper_days_running,
+      coinbase_config: pubCfg,
+      status: botStatus,
+    };
+  };
+
   router.post("/api/coinbase/mode", async (req, res) => {
     const user = getCurrentUser(req);
     if (!enforceWriteRateLimit(req, res, `cbmode:${user.id}`, 12)) return;
 
     const targetMode = String(req.body?.mode || "").trim().toLowerCase();
     if (targetMode !== "paper" && targetMode !== "live") {
-      res.status(400).json({ ok: false, error: "Modo inválido (usa 'paper' o 'live')." });
+      res.status(400).json({
+        ok: false,
+        error: "Modo inválido (usa 'paper' o 'live').",
+        ...buildCoinbaseSyncPayload(user.id),
+      });
       return;
     }
 
@@ -1089,7 +1107,7 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
       bot.stop("Cambio a modo PAPER");
       saveCoinbaseConfig(user.id, { mode: "paper" }, { durableSync: true });
       portfolioRiskSupervisor.restorePaperCapitalOnModeSwitch(user.id);
-      res.json({ ok: true, coinbase_config: getCoinbaseConfigForClient(user.id) });
+      res.json({ ok: true, ...buildCoinbaseSyncPayload(user.id) });
       return;
     }
 
@@ -1101,6 +1119,7 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
       res.status(401).json({
         ok: false,
         error: "Reautenticación fallida: ingresa tu contraseña actual para habilitar dinero real (LIVE).",
+        ...buildCoinbaseSyncPayload(user.id),
       });
       return;
     }
@@ -1111,6 +1130,7 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
         res.status(401).json({
           ok: false,
           error: "Código 2FA (Authenticator) requerido o inválido para pasar a modo LIVE.",
+          ...buildCoinbaseSyncPayload(user.id),
         });
         return;
       }
@@ -1122,13 +1142,14 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
       res.status(400).json({
         ok: false,
         error: `Confirmación escrita inválida. Debes escribir exactamente: "${LIVE_CONFIRMATION_PHRASE}"`,
+        ...buildCoinbaseSyncPayload(user.id),
       });
       return;
     }
 
     // 3) Check Validation Gate ("NO VALIDADO" requires explicit extra written confirmation!)
     const rawCfg = getCoinbaseConfig(user.id);
-    const pubCfg = getCoinbaseConfigForClient(user.id);
+    const paperProgress = computeCoinbasePaperProgress(rawCfg);
     const empirical = getEmpiricalSummary();
     const s1Unvalidated =
       rawCfg.s1_enabled &&
@@ -1146,6 +1167,7 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
           ok: false,
           code: "UNVALIDATED_SYSTEM_CONFIRMATION_REQUIRED",
           error: `Al menos un sistema activo está etiquetado "NO VALIDADO" en OOS. Si aún deseas operar bajo tu responsabilidad, escribe adicionalmente: "${UNVALIDATED_OOS_CONFIRMATION_PHRASE}"`,
+          ...buildCoinbaseSyncPayload(user.id),
         });
         return;
       }
@@ -1156,14 +1178,16 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
       res.status(400).json({
         ok: false,
         error: "Configura y verifica primero una API Key CDP ECDSA válida (View + Trade, sin Transfer).",
+        ...buildCoinbaseSyncPayload(user.id),
       });
       return;
     }
 
-    if (pubCfg.paper_days_completed < rawCfg.min_paper_days_before_live) {
+    if (paperProgress.paper_days_completed < paperProgress.min_paper_days_before_live) {
       res.status(400).json({
         ok: false,
-        error: `Debes completar al menos ${rawCfg.min_paper_days_before_live} días en modo PAPER antes de activar LIVE (actual: ${pubCfg.paper_days_completed} días).`,
+        error: `Debes completar al menos ${paperProgress.min_paper_days_before_live} días en modo PAPER antes de activar LIVE (actual: ${paperProgress.paper_days_completed} días · cal: ${paperProgress.paper_days_calendar}d · motor: ${paperProgress.paper_days_running}d).`,
+        ...buildCoinbaseSyncPayload(user.id),
       });
       return;
     }
@@ -1193,7 +1217,7 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
 
     res.json({
       ok: true,
-      coinbase_config: getCoinbaseConfigForClient(user.id),
+      ...buildCoinbaseSyncPayload(user.id),
       coinbase_balance: liveBalance,
       balance_warning: balanceWarning,
     });
@@ -1207,17 +1231,17 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
     const user = getCurrentUser(req);
     if (!enforceWriteRateLimit(req, res, `cbstart:${user.id}`, 15)) return;
     if (!isSubscriptionActive(user)) {
-      res.status(403).json({ ok: false, error: "Suscripción inactiva." });
+      res.status(403).json({ ok: false, error: "Suscripción inactiva.", ...buildCoinbaseSyncPayload(user.id) });
       return;
     }
 
     const bot = coinbaseBotManager.getBot(user.id);
     const startRes = await bot.start();
     if (!startRes.ok) {
-      res.status(400).json({ ok: false, error: startRes.error, status: bot.getStatus() });
+      res.status(400).json({ ok: false, error: startRes.error, ...buildCoinbaseSyncPayload(user.id) });
       return;
     }
-    res.json({ ok: true, status: bot.getStatus() });
+    res.json({ ok: true, ...buildCoinbaseSyncPayload(user.id) });
   });
 
   router.post("/api/coinbase/stop", (req, res) => {

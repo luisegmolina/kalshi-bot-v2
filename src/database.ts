@@ -5091,17 +5091,55 @@ export function pruneExpiredRevokedSessions(nowSec = Math.floor(Date.now() / 100
 // COINBASE MULTI-BOT ENCRYPTED CONFIG, TRADES, SNAPSHOTS & ORDER INTENTS CRUD
 // ============================================================================
 
+export interface CoinbasePaperProgress {
+  paper_days_completed: number;
+  paper_days_calendar: number;
+  paper_days_running: number;
+  paper_accumulated_sec: number;
+  min_paper_days_before_live: number;
+  paper_started_at: string | null;
+}
+
+/**
+ * Single source of truth for Coinbase PAPER progress across UI overview,
+ * `/api/coinbase/mode`, and `/api/coinbase/start`.
+ *
+ * Uses a mode-independent calculation so switching between `paper` and `live`
+ * never drops the reported days abruptly and never double-counts running time
+ * on top of calendar time:
+ *   - `paper_days_calendar`: wall-clock days elapsed since `paper_started_at`.
+ *   - `paper_days_running`: accumulated days with the Coinbase engine running.
+ *   - `paper_days_completed`: max(calendar, running) rounded to 2 decimals.
+ */
+export function computeCoinbasePaperProgress(
+  cfg: Pick<CoinbaseUserConfig, "paper_started_at" | "paper_accumulated_sec" | "min_paper_days_before_live">,
+  nowMs = Date.now()
+): CoinbasePaperProgress {
+  const startedMs = cfg.paper_started_at ? Date.parse(cfg.paper_started_at) : NaN;
+  const calendarSec = Number.isFinite(startedMs) ? Math.max(0, (nowMs - startedMs) / 1000) : 0;
+  const runningSec = Math.max(0, Number(cfg.paper_accumulated_sec) || 0);
+  const effectiveSec = Math.max(calendarSec, runningSec);
+  return {
+    paper_days_completed: Number((effectiveSec / 86_400).toFixed(2)),
+    paper_days_calendar: Number((calendarSec / 86_400).toFixed(2)),
+    paper_days_running: Number((runningSec / 86_400).toFixed(2)),
+    paper_accumulated_sec: runningSec,
+    min_paper_days_before_live: Math.max(0, Number(cfg.min_paper_days_before_live ?? 7)),
+    paper_started_at: cfg.paper_started_at || null,
+  };
+}
+
 export function getCoinbaseConfig(userId: number): CoinbaseUserConfig {
   const uid = Math.trunc(Number(userId));
+  let stored = coinbaseConfigsMap.get(uid);
   const cached = hydratedCoinbaseConfigCache.get(uid);
-  if (cached) {
+  if (cached && stored && cached.updated_at === stored.updated_at) {
     return {
       ...cached,
       strategy_rules: cloneCoinbaseStrategyRules(cached.strategy_rules),
     };
   }
 
-  let stored = coinbaseConfigsMap.get(uid);
   if (!stored) {
     stored = {
       user_id: uid,
@@ -5121,10 +5159,12 @@ export function getCoinbaseConfig(userId: number): CoinbaseUserConfig {
     hydratedRules.s2.allowShort = stored.s2_allow_short;
   }
 
+  const normalizedMode: "paper" | "live" = stored.mode === "live" ? "live" : "paper";
   const hydrated: CoinbaseUserConfig = {
     ...DEFAULT_COINBASE_USER_CONFIG,
     ...stored,
     user_id: uid,
+    mode: normalizedMode,
     strategy_rules: hydratedRules,
     s1_btc_enabled: stored.s1_btc_enabled !== false,
     s1_eth_enabled: stored.s1_eth_enabled !== false,
@@ -5151,15 +5191,13 @@ export function getCoinbaseConfigForClient(userId: number): Omit<
   has_credentials: boolean;
   masked_key_name: string;
   paper_days_completed: number;
+  paper_days_calendar: number;
+  paper_days_running: number;
 } {
   const cfg = getCoinbaseConfig(userId);
   const hasCreds = Boolean(cfg.cdp_key_name.trim() && cfg.cdp_private_key_pem.trim());
   const masked = hasCreds ? maskCdpKeyName(cfg.cdp_key_name) : "";
-  const extraSec =
-    cfg.paper_started_at && cfg.mode === "paper"
-      ? Math.max(0, (Date.now() - Date.parse(cfg.paper_started_at)) / 1000)
-      : 0;
-  const totalPaperDays = Number(((cfg.paper_accumulated_sec + extraSec) / 86_400).toFixed(2));
+  const paper = computeCoinbasePaperProgress(cfg);
 
   const { cdp_key_name: _k, cdp_private_key_pem: _p, ...publicRest } = cfg;
   void _k;
@@ -5169,7 +5207,9 @@ export function getCoinbaseConfigForClient(userId: number): Omit<
     ...publicRest,
     has_credentials: hasCreds,
     masked_key_name: masked,
-    paper_days_completed: totalPaperDays,
+    paper_days_completed: paper.paper_days_completed,
+    paper_days_calendar: paper.paper_days_calendar,
+    paper_days_running: paper.paper_days_running,
   };
 }
 

@@ -302,7 +302,8 @@ test("UI templates remove broken ↻ glyph, align S2 short checkbox, avoid hydra
 
   // New margin feasibility & CDP permissions panels + analytics mismatch hint exist
   assert.ok(partialHtml.includes('id="cbCfmMarginPanel"'));
-  assert.ok(partialHtml.includes('id="cbCdpPermsStrip"'));
+  assert.ok(indexHtml.includes('id="cbCdpPermsStrip"'));
+  assert.equal(partialHtml.includes('id="cbCdpPermsStrip"'), false);
   assert.ok(partialHtml.includes('id="cbAnModeMismatchHint"'));
 
   // Centro de Mando BRTI legend wraps cleanly without horizontal clipping

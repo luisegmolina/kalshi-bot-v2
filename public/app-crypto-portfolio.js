@@ -97,9 +97,74 @@
     });
     const data = await res.json().catch(() => ({ ok: false, error: "Respuesta inválida del servidor." }));
     if (!res.ok || data.ok === false) {
-      throw new Error(data.error || "HTTP " + res.status);
+      const err = new Error(data.error || "HTTP " + res.status);
+      err.data = data;
+      err.status = res.status;
+      throw err;
     }
     return data;
+  }
+
+  function formatPaperDaysBadgeText(cfg) {
+    const completed = cfg.paper_days_completed !== undefined ? cfg.paper_days_completed : 0;
+    const required = cfg.min_paper_days_before_live !== undefined ? cfg.min_paper_days_before_live : 7;
+    const cal = cfg.paper_days_calendar;
+    const run = cfg.paper_days_running;
+    if (cal !== undefined && run !== undefined) {
+      return "Paper: " + completed + " / " + required + " días (cal: " + cal + "d · motor: " + run + "d)";
+    }
+    return "Paper: " + completed + " / " + required + " días";
+  }
+
+  function syncCoinbaseHeaderBadges(cfg, st) {
+    const modeVal = (cfg && cfg.mode) || (st && st.mode);
+    const modeBadge = document.getElementById("cbModeBadge");
+    if (modeBadge && modeVal) {
+      modeBadge.textContent = modeVal === "live" ? tKey("mode_live") : tKey("mode_paper");
+      modeBadge.className =
+        modeVal === "live"
+          ? "px-2.5 py-0.5 rounded bg-amber-500/25 border border-amber-400/50 font-mono text-[10px] font-extrabold text-amber-200 uppercase"
+          : "px-2.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 font-mono text-[10px] font-extrabold text-sky-200 uppercase";
+    }
+    if (st && typeof st.running === "boolean") {
+      const runBadge = document.getElementById("cbEngineRunBadge");
+      if (runBadge) {
+        runBadge.textContent = st.running ? tKey("running") : tKey("stopped");
+        runBadge.className = st.running
+          ? "px-2.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 font-mono text-[10px] font-bold text-emerald-200 uppercase"
+          : "px-2.5 py-0.5 rounded bg-white/[0.07] border border-white/15 font-mono text-[10px] font-bold text-slate-300 uppercase";
+      }
+      const btnStart = document.getElementById("btnCbStart");
+      const btnStop = document.getElementById("btnCbStop");
+      if (btnStart && btnStop) {
+        btnStart.classList.toggle("hidden", Boolean(st.running));
+        btnStop.classList.toggle("hidden", !st.running);
+      }
+    }
+    if (cfg && cfg.paper_days_completed !== undefined) {
+      setTxt("cbPaperDaysBadge", formatPaperDaysBadgeText(cfg));
+    } else if (st && st.paperDaysCompleted !== undefined) {
+      setTxt(
+        "cbPaperDaysBadge",
+        formatPaperDaysBadgeText({
+          paper_days_completed: st.paperDaysCompleted,
+          paper_days_calendar: st.paperDaysCalendar,
+          paper_days_running: st.paperDaysRunning,
+          min_paper_days_before_live: st.minPaperDaysRequired,
+        })
+      );
+    }
+  }
+
+  function syncCoinbaseStateFromPayload(data) {
+    if (!data || typeof data !== "object") return;
+    const cfg = data.coinbase_config || (data.mode ? { mode: data.mode, paper_days_completed: data.paper_days_completed, paper_days_calendar: data.paper_days_calendar, paper_days_running: data.paper_days_running } : null);
+    const st = data.status || data.coinbase_status || null;
+    if (latestOverviewPayload) {
+      if (data.coinbase_config) latestOverviewPayload.coinbase_config = data.coinbase_config;
+      if (st) latestOverviewPayload.coinbase_status = st;
+    }
+    syncCoinbaseHeaderBadges(cfg, st);
   }
 
   function renderRegimeBadge(el, regime) {
@@ -838,31 +903,7 @@
     }
 
     // 2. Coinbase Futures Tab Header, Regimes & Controls
-    const modeBadge = document.getElementById("cbModeBadge");
-    if (modeBadge) {
-      modeBadge.textContent = cfg.mode === "live" ? tKey("mode_live") : tKey("mode_paper");
-      modeBadge.className =
-        cfg.mode === "live"
-          ? "px-2.5 py-0.5 rounded bg-amber-500/25 border border-amber-400/50 font-mono text-[10px] font-extrabold text-amber-200 uppercase"
-          : "px-2.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 font-mono text-[10px] font-extrabold text-sky-200 uppercase";
-    }
-
-    const runBadge = document.getElementById("cbEngineRunBadge");
-    if (runBadge) {
-      runBadge.textContent = st.running ? tKey("running") : tKey("stopped");
-      runBadge.className = st.running
-        ? "px-2.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 font-mono text-[10px] font-bold text-emerald-200 uppercase"
-        : "px-2.5 py-0.5 rounded bg-white/[0.07] border border-white/15 font-mono text-[10px] font-bold text-slate-300 uppercase";
-    }
-
-    setTxt("cbPaperDaysBadge", "Paper: " + cfg.paper_days_completed + " / " + cfg.min_paper_days_before_live + " días");
-
-    const btnStart = document.getElementById("btnCbStart");
-    const btnStop = document.getElementById("btnCbStop");
-    if (btnStart && btnStop) {
-      btnStart.classList.toggle("hidden", Boolean(st.running));
-      btnStop.classList.toggle("hidden", !st.running);
-    }
+    syncCoinbaseHeaderBadges(cfg, st);
 
     const reconBanner = document.getElementById("cbReconciliationBanner");
     if (reconBanner) {
@@ -1601,15 +1642,18 @@
 
     async switchToPaperMode() {
       try {
-        await apiJson("/api/coinbase/mode", {
+        const res = await apiJson("/api/coinbase/mode", {
           method: "POST",
           body: JSON.stringify({ mode: "paper" }),
         });
+        syncCoinbaseStateFromPayload(res);
         this.closeModeModal();
         notifyToast("Modo PAPER activado.", "info");
         await this.refreshAll();
       } catch (err) {
+        syncCoinbaseStateFromPayload(err && err.data);
         notifyToast(err.message, "error");
+        await this.refreshAll();
       }
     },
 
@@ -1620,7 +1664,7 @@
         const confirmationText = document.getElementById("cbLivePhraseInput")?.value || "";
         const unvalidatedConfirmationText = document.getElementById("cbLiveUnvalPhraseInput")?.value || "";
 
-        await apiJson("/api/coinbase/mode", {
+        const res = await apiJson("/api/coinbase/mode", {
           method: "POST",
           body: JSON.stringify({
             mode: "live",
@@ -1630,21 +1674,26 @@
             unvalidatedConfirmationText,
           }),
         });
+        syncCoinbaseStateFromPayload(res);
         document.getElementById("cbLivePassInput").value = "";
         this.closeModeModal();
         notifyToast("Modo LIVE habilitado con rampa inicial protegida (25%).", "success");
         await this.refreshAll();
       } catch (err) {
+        syncCoinbaseStateFromPayload(err && err.data);
         notifyToast(err.message, "error");
+        await this.refreshAll();
       }
     },
 
     async startCoinbaseEngine() {
       try {
-        await apiJson("/api/coinbase/start", { method: "POST" });
+        const res = await apiJson("/api/coinbase/start", { method: "POST" });
+        syncCoinbaseStateFromPayload(res);
         notifyToast("Motor Coinbase iniciado.", "success");
         await this.refreshAll();
       } catch (err) {
+        syncCoinbaseStateFromPayload(err && err.data);
         notifyToast(err.message, "error");
         await this.refreshAll();
       }

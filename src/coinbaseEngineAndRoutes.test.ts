@@ -8,6 +8,7 @@ import path from "node:path";
 import express from "express";
 import {
   appendCoinbaseEquitySnapshotsBatch,
+  computeCoinbasePaperProgress,
   createUser,
   flushDbToDisk,
   getCoinbaseConfig,
@@ -637,6 +638,168 @@ test("F6 — Telemetry JWT/PEM Redaction, Legacy v1->v2 DB Migration, Paper/Live
       const resumeJson: any = await resumeRes.json();
       assert.equal(resumeJson.overview.dailyKillSwitchActive, false);
       assert.equal(resumeJson.overview.entriesBlockedAllSystems, false);
+    } finally {
+      coinbaseBotManager.resetForTest();
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  });
+
+  await t.test("POST /api/coinbase/mode -> paper then /api/coinbase/start succeeds without LIVE 7-day guard and unifies paper days across paper/live", async () => {
+    resetInMemoryDbForTest();
+    initDb();
+    coinbaseBotManager.resetForTest();
+    const trader = createUser("paper-start-fix@kalshi.local", "StrongPass#2026", "user", "lifetime");
+    const cdpLocal = makeEphemeralCdpKey();
+
+    // Simulate the production bug scenario:
+    // - 3.9 days running accumulated (paper_accumulated_sec)
+    // - 16.23 calendar days since paper_started_at (would have been 20.13 in old paper vs 3.9 in old live!)
+    const runningSec = Math.round(3.9 * 86_400);
+    const startedAtIso = new Date(Date.now() - 16.23 * 86_400 * 1000).toISOString();
+    saveCoinbaseConfig(trader.id, {
+      mode: "live",
+      cdp_key_name: cdpLocal.keyName,
+      cdp_private_key_pem: cdpLocal.privateKeyPem,
+      cdp_permissions_verified: true,
+      cdp_can_transfer_blocked: false,
+      paper_started_at: startedAtIso,
+      paper_accumulated_sec: runningSec,
+      min_paper_days_before_live: 7,
+    });
+
+    const mockClient: any = {
+      verifyKeyPermissionsForLive: async () => ({
+        ok: true,
+        permissions: { canView: true, canTrade: true, canTransfer: false },
+      }),
+      getRealUsdBalanceSummary: async () => ({
+        configured: true,
+        availableUsd: 243.78,
+        source: "cfm_margin",
+        cfmAvailableMarginUsd: 243.78,
+        canView: true,
+        canTrade: true,
+        canTransfer: false,
+      }),
+      resolveCfmNanoPerpProducts: async () => ({ ...DEFAULT_CFM_PRODUCT_SPECS }),
+      getCandles: async () => [],
+      getL2BookSummary: async () => ({
+        midPrice: 0,
+        bestBid: 0,
+        bestAsk: 0,
+        spreadBps: 0,
+        bidDepthUsd: 0,
+        askDepthUsd: 0,
+      }),
+      listOpenPositions: async () => [],
+      listOpenOrders: async () => [],
+    };
+
+    coinbaseBotManager.replaceBotForTest(trader.id, {
+      clientFactory: () => mockClient as CoinbaseClient,
+      wsFactory: () => new QuietWsMock(),
+      pollIntervalMs: 60_000,
+      batchFlushIntervalMs: 60_000,
+    });
+
+    const app = express();
+    app.use(express.json());
+    app.use(
+      createCoinbaseRouter({
+        getCurrentUser: () => trader as User,
+        requireAdmin: () => {
+          throw new Error("not_admin");
+        },
+        clientIp: () => "127.0.0.1",
+        empiricalSummaryOverride: null,
+        clientFactoryForVerify: () => mockClient as CoinbaseClient,
+      })
+    );
+
+    const server = http.createServer(app);
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    const port = (server.address() as { port: number }).port;
+    const url = `http://127.0.0.1:${port}`;
+
+    try {
+      // 1. Paper days calculation must NOT jump between live and paper and must NOT double-count (16.23, not 20.13 vs 3.9)
+      const liveCfgView = getCoinbaseConfigForClient(trader.id);
+      const liveHelper = computeCoinbasePaperProgress(getCoinbaseConfig(trader.id));
+      assert.equal(liveCfgView.mode, "live");
+      assert.equal(liveCfgView.paper_days_completed, liveHelper.paper_days_completed);
+      assert.ok(liveCfgView.paper_days_completed >= 16.2 && liveCfgView.paper_days_completed <= 16.3);
+      assert.equal(liveCfgView.paper_days_running, 3.9);
+
+      // 2. Switch to PAPER (even with 0 days accumulated!) and verify POST /api/coinbase/start returns 200 without LIVE guard
+      saveCoinbaseConfig(trader.id, {
+        paper_started_at: new Date().toISOString(),
+        paper_accumulated_sec: 0,
+      });
+
+      const modePaperRes = await fetch(`${url}/api/coinbase/mode`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "paper" }),
+      });
+      assert.equal(modePaperRes.status, 200);
+      const modePaperJson: any = await modePaperRes.json();
+      assert.equal(modePaperJson.mode, "paper");
+      assert.equal(modePaperJson.coinbase_config.mode, "paper");
+      assert.equal(modePaperJson.status.mode, "paper");
+
+      const startPaperRes = await fetch(`${url}/api/coinbase/start`, { method: "POST" });
+      assert.equal(startPaperRes.status, 200);
+      const startPaperJson: any = await startPaperRes.json();
+      assert.equal(startPaperJson.ok, true);
+      assert.equal(startPaperJson.mode, "paper");
+      assert.equal(startPaperJson.status.running, true);
+
+      // Stop before testing LIVE switch guard
+      await fetch(`${url}/api/coinbase/stop`, { method: "POST" });
+
+      // 3. Attempting to switch to LIVE with < 7 days returns 400 with real backend mode and exact overview paper days count
+      saveCoinbaseConfig(trader.id, {
+        paper_started_at: new Date(Date.now() - 2.5 * 86_400 * 1000).toISOString(),
+        paper_accumulated_sec: Math.round(1.2 * 86_400),
+      });
+      const ovRes = await fetch(`${url}/api/portfolio/overview`);
+      assert.equal(ovRes.status, 200);
+      const ovJson: any = await ovRes.json();
+      const expectedDays = ovJson.coinbase_config.paper_days_completed;
+      assert.equal(expectedDays, ovJson.coinbase_status.paperDaysCompleted);
+      assert.ok(expectedDays >= 2.49 && expectedDays <= 2.51);
+
+      const failLiveRes = await fetch(`${url}/api/coinbase/mode`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "live",
+          password: "StrongPass#2026",
+          confirmationText: LIVE_CONFIRMATION_PHRASE,
+          unvalidatedConfirmationText: UNVALIDATED_OOS_CONFIRMATION_PHRASE,
+        }),
+      });
+      assert.equal(failLiveRes.status, 400);
+      const failLiveJson: any = await failLiveRes.json();
+      assert.equal(failLiveJson.mode, "paper");
+      assert.equal(failLiveJson.coinbase_config.mode, "paper");
+      assert.equal(failLiveJson.paper_days_completed, expectedDays);
+      assert.equal(failLiveJson.status.paperDaysCompleted, expectedDays);
+      assert.ok(String(failLiveJson.error || "").includes(`actual: ${expectedDays} días`));
+
+      // 4. Even if DB is in LIVE with < 7 days, POST /api/coinbase/start 400 returns real mode="live" and the exact same paper_days_completed as overview
+      saveCoinbaseConfig(trader.id, { mode: "live" });
+      const ovLiveRes = await fetch(`${url}/api/portfolio/overview`);
+      const ovLiveJson: any = await ovLiveRes.json();
+      assert.equal(ovLiveJson.coinbase_config.paper_days_completed, expectedDays);
+
+      const startLiveFailRes = await fetch(`${url}/api/coinbase/start`, { method: "POST" });
+      assert.equal(startLiveFailRes.status, 400);
+      const startLiveFailJson: any = await startLiveFailRes.json();
+      assert.equal(startLiveFailJson.mode, "live");
+      assert.equal(startLiveFailJson.coinbase_config.mode, "live");
+      assert.equal(startLiveFailJson.paper_days_completed, expectedDays);
+      assert.ok(String(startLiveFailJson.error || "").includes(`actual: ${expectedDays} días`));
     } finally {
       coinbaseBotManager.resetForTest();
       await new Promise<void>((r) => server.close(() => r()));

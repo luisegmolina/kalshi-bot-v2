@@ -1,5 +1,6 @@
 import {
   appendCoinbaseEquitySnapshotsBatch,
+  computeCoinbasePaperProgress,
   deleteCoinbasePosition,
   getCoinbaseConfig,
   getCoinbaseConfigForClient,
@@ -122,6 +123,8 @@ export interface CoinbaseUserBotStatus {
   wsConnected: boolean;
   effectiveLiveSizeMultiplier: number;
   paperDaysCompleted: number;
+  paperDaysCalendar: number;
+  paperDaysRunning: number;
   minPaperDaysRequired: number;
   regimesByAsset: Record<
     CryptoAssetSymbol,
@@ -383,9 +386,10 @@ export class CoinbaseUserBot {
     this.startingPromise = (async () => {
       try {
         const cfg = getCoinbaseConfig(this.userId);
-        const pubView = getCoinbaseConfigForClient(this.userId);
+        const realMode: "paper" | "live" = cfg.mode === "live" ? "live" : "paper";
 
-        if (cfg.mode === "live") {
+        if (realMode === "live") {
+          const paperProgress = computeCoinbasePaperProgress(cfg);
           if (!cfg.cdp_key_name || !cfg.cdp_private_key_pem || !cfg.cdp_permissions_verified) {
             return {
               ok: false,
@@ -398,10 +402,10 @@ export class CoinbaseUserBot {
               error: "Modo LIVE bloqueado: la API Key tiene permiso can_transfer=true.",
             };
           }
-          if (pubView.paper_days_completed < cfg.min_paper_days_before_live) {
+          if (paperProgress.paper_days_completed < paperProgress.min_paper_days_before_live) {
             return {
               ok: false,
-              error: `Requisito de seguridad: debes acumular al menos ${cfg.min_paper_days_before_live} días en modo PAPER antes de activar LIVE (actual: ${pubView.paper_days_completed} días).`,
+              error: `Requisito de seguridad: debes acumular al menos ${paperProgress.min_paper_days_before_live} días en modo PAPER antes de activar LIVE (actual: ${paperProgress.paper_days_completed} días · cal: ${paperProgress.paper_days_calendar}d · motor: ${paperProgress.paper_days_running}d).`,
             };
           }
         }
@@ -1500,6 +1504,8 @@ export class CoinbaseUserBot {
       wsConnected: this.wsConnected,
       effectiveLiveSizeMultiplier: this.getEffectiveLiveSizeScale(nowMs),
       paperDaysCompleted: pubCfg.paper_days_completed,
+      paperDaysCalendar: pubCfg.paper_days_calendar,
+      paperDaysRunning: pubCfg.paper_days_running,
       minPaperDaysRequired: pubCfg.min_paper_days_before_live,
       regimesByAsset,
       openPositionsCount: openPos.length,

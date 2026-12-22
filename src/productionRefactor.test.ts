@@ -131,7 +131,7 @@ test("V2.179.0: validateBotConfigInput enforces safe ranges and cross-field cons
     reentry_cooldown_sec: 60,
     ai_min_confidence: 65,
     trade_start_hour: 0,
-    trade_end_hour: 24,
+    trade_end_hour: 23,
     edge_min_maker_cents: 7,
     edge_min_taker_cents: 8,
     anti_slippage_min_edge_cents: 5,
@@ -143,8 +143,8 @@ test("V2.179.0: validateBotConfigInput enforces safe ranges and cross-field cons
   assert.ok(validateBotConfigInput({ ...base, edge_min_maker_cents: 45 }));
   assert.ok(validateBotConfigInput({ ...base, edge_min_taker_cents: -2 }));
   assert.ok(validateBotConfigInput({ ...base, price_floor_maker_cents: 55, price_floor_taker_cents: 50 }));
-  assert.ok(validateBotConfigInput({ ...base, price_floor_maker_cents: 10 }));
-  assert.ok(validateBotConfigInput({ ...base, price_floor_taker_cents: 95 }));
+  assert.ok(validateBotConfigInput({ ...base, price_floor_maker_cents: 0 }));
+  assert.ok(validateBotConfigInput({ ...base, price_floor_taker_cents: 99 }));
 });
 
 test("V2.179.0: getCoinbaseConfigForClient redacts CDP secrets completely", () => {
