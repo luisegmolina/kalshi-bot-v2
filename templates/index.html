@@ -352,6 +352,8 @@
               <span id="hdrModeText">{{ cfg.mode | upper }}</span>
             </button>
 
+            <span id="geminiQuotaHeaderBadge" onclick="switchView('apis')" class="hidden md:inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border font-mono text-[10px] font-bold bg-amber-500/15 border-amber-400/45 text-amber-200 cursor-pointer shrink-0 whitespace-nowrap" title="Estado del circuit breaker de Gemini IA"></span>
+
             <button type="button" id="btnPhoneAlerts" onclick="toggleBrowserAlerts()" class="hidden sm:inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.1] text-[11px] font-semibold text-slate-300 transition-colors cursor-pointer shrink-0" title="Notificaciones al celular en compras y ventas">
               <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M14.857 17.082a23.848 23.848 0 005.454-1.31A8.967 8.967 0 0118 9.75v-.7V9A6 6 0 006 9v.75a8.967 8.967 0 01-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 01-5.714 0m5.714 0a3 3 0 11-5.714 0"/></svg>
               <span id="btnPhoneAlertsText" class="hidden xl:inline">Alertas</span>
@@ -511,10 +513,11 @@
               {% include "partials/bankroll-ladder.html" %}
 
               <div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
+                {% set _trail_on = (cfg.trailing_equity_lock_enabled is not defined) or (cfg.trailing_equity_lock_enabled != 0) %}
                 <div id="trailingLockCard" class="rounded-lg bg-[#090E1A] border border-emerald-500/25 px-3.5 py-2.5 space-y-2">
                   <div class="flex flex-wrap items-center justify-between gap-2">
                     <div class="flex items-center gap-2 min-w-0">
-                      <span id="trailingLockDot" class="h-2 w-2 rounded-full bg-emerald-400 shrink-0"></span>
+                      <span id="trailingLockDot" class="h-2 w-2 rounded-full {% if _trail_on %}bg-emerald-400{% else %}bg-slate-500{% endif %} shrink-0"></span>
                       <span class="font-mono text-[11px] uppercase tracking-wider font-extrabold text-emerald-300">Candado Ganancias Diarias</span>
                     </div>
                     <div class="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
@@ -527,12 +530,12 @@
                         <input id="inTrailKeepPct" type="text" inputmode="decimal" autocomplete="off" value="{{ cfg.trailing_lock_keep_pct if cfg.trailing_lock_keep_pct is defined else 65 }}" class="w-12 bg-[#101725] border border-white/15 rounded px-1.5 py-0.5 text-[10px] text-white tabular-nums outline-none focus:border-emerald-400" />
                       </label>
                       <button type="button" onclick="saveTrailingLockSettings(false)" class="px-2 py-0.5 rounded bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-slate-200 font-semibold cursor-pointer">Guardar</button>
-                      <button type="button" id="btnTrailingLockToggle" onclick="saveTrailingLockSettings(true)" class="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 font-bold cursor-pointer">ON</button>
+                      <button type="button" id="btnTrailingLockToggle" onclick="saveTrailingLockSettings(true)" class="px-2 py-0.5 rounded border font-bold cursor-pointer {% if _trail_on %}bg-emerald-500/20 border-emerald-400/45 text-emerald-200{% else %}bg-white/[0.04] border-white/15 text-slate-400{% endif %}">{% if _trail_on %}ON{% else %}OFF{% endif %}</button>
                     </div>
                   </div>
                   <div id="trailingLockTelemetry" class="text-[11px] font-mono text-slate-300 flex flex-wrap items-center justify-between gap-2 tabular-nums">
                     <span>PnL Hoy: <strong class="text-slate-200">$0.00</strong> · Pico: <strong class="text-slate-200">$0.00</strong></span>
-                    <span class="text-slate-400">Se arma al llegar a +${{ cfg.trailing_lock_activate_usd if cfg.trailing_lock_activate_usd is defined else 25 }}</span>
+                    <span class="{% if _trail_on %}text-slate-400{% else %}text-slate-500{% endif %}">{% if _trail_on %}Se arma al llegar a +${{ cfg.trailing_lock_activate_usd if cfg.trailing_lock_activate_usd is defined else 25 }}{% else %}Candado desactivado{% endif %}</span>
                   </div>
                 </div>
 
@@ -2157,8 +2160,15 @@
                 </div>
 
                 <div>
-                  <label class="block text-xs text-slate-300 mb-1">Timeout Maker (seg)</label>
-                  <input type="text" inputmode="numeric" autocomplete="off" name="maker_timeout_sec" id="cfg_maker_timeout_sec" value="{{ cfg.maker_timeout_sec }}" class="field font-mono tabular-nums" />
+                  <label class="block text-xs text-slate-300 mb-1">Timeout Maker (2–30 s)</label>
+                  <input type="text" inputmode="decimal" autocomplete="off" name="maker_timeout_sec" id="cfg_maker_timeout_sec" value="{{ cfg.maker_timeout_sec }}" class="field font-mono tabular-nums" />
+                  <p class="text-[10px] text-slate-500 mt-0.5">Espera Smart Maker antes del fallback IOC (ej. 2.5 o 6 s).</p>
+                </div>
+
+                <div>
+                  <label class="block text-xs text-slate-300 mb-1">Drift máx Fallback IOC (0–2¢)</label>
+                  <input type="text" inputmode="numeric" autocomplete="off" name="ioc_fallback_max_drift_cents" id="cfg_ioc_fallback_max_drift_cents" value="{{ cfg.ioc_fallback_max_drift_cents if cfg.ioc_fallback_max_drift_cents is defined else 0 }}" class="field font-mono tabular-nums" />
+                  <p class="text-[10px] text-slate-500 mt-0.5">Default 0¢ (no persigue el precio tras expirar Maker).</p>
                 </div>
 
                 <div>
@@ -3030,13 +3040,16 @@
                   <span class="text-slate-400">Coinbase Advanced</span>
                   <span class="text-slate-200 truncate">api.coinbase.com (CFM)</span>
                 </div>
-                <div class="rounded-lg bg-[#090E1A] border border-white/[0.07] p-2.5 flex items-center justify-between gap-2">
+                <div class="rounded-lg bg-[#090E1A] border border-white/[0.07] p-2.5 flex flex-wrap items-center justify-between gap-2">
                   <span class="text-slate-400">Cuotas Gemini IA</span>
-                  {% if user.role == 'admin' %}
-                  <a href="/admin" class="text-sky-300 hover:text-sky-200 underline">Administrar en /admin &rarr;</a>
-                  {% else %}
-                  <span class="text-slate-400">Gestionado por Admin</span>
-                  {% endif %}
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span id="apisGeminiQuotaBadge" class="hidden px-2 py-0.5 rounded border text-[10px] font-bold"></span>
+                    {% if user.role == 'admin' %}
+                    <a href="/admin" class="text-sky-300 hover:text-sky-200 underline">Administrar en /admin &rarr;</a>
+                    {% else %}
+                    <span class="text-slate-400">Gestionado por Admin</span>
+                    {% endif %}
+                  </div>
                 </div>
               </div>
             </div>

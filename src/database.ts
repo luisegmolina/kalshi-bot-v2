@@ -108,6 +108,7 @@ export interface BotConfig {
   reentry_cooldown_sec: number;
   maker_entry: number;
   maker_timeout_sec: number;
+  ioc_fallback_max_drift_cents?: number;
   trade_start_hour: number;
   trade_end_hour: number;
   auto_running: number;
@@ -404,6 +405,7 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   reentry_cooldown_sec: 60,
   maker_entry: 0,
   maker_timeout_sec: 10,
+  ioc_fallback_max_drift_cents: 0,
   trade_start_hour: 0,
   trade_end_hour: 23,
   auto_running: 0,
@@ -4129,6 +4131,7 @@ const PRESET_SAFE_KEYS: ReadonlyArray<keyof BotConfig> = [
   "reentry_cooldown_sec",
   "maker_entry",
   "maker_timeout_sec",
+  "ioc_fallback_max_drift_cents",
   "trade_start_hour",
   "trade_end_hour",
   "auto_schedule_start",

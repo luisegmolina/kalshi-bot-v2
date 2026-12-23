@@ -14,9 +14,15 @@ export type AutomatonFunnelStage =
   | "min_edge"
   | "eth_stricter"
   | "anti_slippage"
+  | "anti_slippage_blocked"
+  | "smart_maker_sent"
+  | "smart_maker_filled"
+  | "smart_maker_expired"
+  | "ioc_fallback_approved"
+  | "ioc_fallback_aborted_drift"
   | "order_sent";
 
-export interface AutomatonFunnelCounters {
+export interface AutomatonFunnelSeriesCounters {
   scans_total: number;
   passed_time_gamma: number;
   passed_chop_strike: number;
@@ -24,26 +30,22 @@ export interface AutomatonFunnelCounters {
   passed_min_edge: number;
   blocked_by_eth_stricter: number;
   passed_anti_slippage: number;
+  blocked_by_anti_slippage: number;
+  smart_maker_sent: number;
+  smart_maker_filled: number;
+  smart_maker_expired: number;
+  ioc_fallback_approved: number;
+  ioc_fallback_aborted_drift: number;
   orders_sent: number;
-  by_series: Record<
-    string,
-    {
-      scans_total: number;
-      passed_time_gamma: number;
-      passed_chop_strike: number;
-      passed_price_band: number;
-      passed_min_edge: number;
-      blocked_by_eth_stricter: number;
-      passed_anti_slippage: number;
-      orders_sent: number;
-    }
-  >;
+}
+
+export interface AutomatonFunnelCounters extends AutomatonFunnelSeriesCounters {
+  by_series: Record<string, AutomatonFunnelSeriesCounters>;
   window_started_at: string;
   updated_at: string;
 }
 
-export function createEmptyFunnelCounters(nowMs = Date.now()): AutomatonFunnelCounters {
-  const iso = new Date(nowMs).toISOString();
+function createEmptySeriesBucket(): AutomatonFunnelSeriesCounters {
   return {
     scans_total: 0,
     passed_time_gamma: 0,
@@ -52,26 +54,30 @@ export function createEmptyFunnelCounters(nowMs = Date.now()): AutomatonFunnelCo
     passed_min_edge: 0,
     blocked_by_eth_stricter: 0,
     passed_anti_slippage: 0,
+    blocked_by_anti_slippage: 0,
+    smart_maker_sent: 0,
+    smart_maker_filled: 0,
+    smart_maker_expired: 0,
+    ioc_fallback_approved: 0,
+    ioc_fallback_aborted_drift: 0,
     orders_sent: 0,
+  };
+}
+
+export function createEmptyFunnelCounters(nowMs = Date.now()): AutomatonFunnelCounters {
+  const iso = new Date(nowMs).toISOString();
+  return {
+    ...createEmptySeriesBucket(),
     by_series: {},
     window_started_at: iso,
     updated_at: iso,
   };
 }
 
-function ensureSeriesBucket(counters: AutomatonFunnelCounters, series: string) {
+function ensureSeriesBucket(counters: AutomatonFunnelCounters, series: string): AutomatonFunnelSeriesCounters {
   const key = String(series || "UNKNOWN").trim().toUpperCase();
   if (!counters.by_series[key]) {
-    counters.by_series[key] = {
-      scans_total: 0,
-      passed_time_gamma: 0,
-      passed_chop_strike: 0,
-      passed_price_band: 0,
-      passed_min_edge: 0,
-      blocked_by_eth_stricter: 0,
-      passed_anti_slippage: 0,
-      orders_sent: 0,
-    };
+    counters.by_series[key] = createEmptySeriesBucket();
   }
   return counters.by_series[key];
 }
@@ -112,6 +118,30 @@ export function recordFunnelStep(
       counters.passed_anti_slippage += 1;
       bucket.passed_anti_slippage += 1;
       break;
+    case "anti_slippage_blocked":
+      counters.blocked_by_anti_slippage += 1;
+      bucket.blocked_by_anti_slippage += 1;
+      break;
+    case "smart_maker_sent":
+      counters.smart_maker_sent += 1;
+      bucket.smart_maker_sent += 1;
+      break;
+    case "smart_maker_filled":
+      counters.smart_maker_filled += 1;
+      bucket.smart_maker_filled += 1;
+      break;
+    case "smart_maker_expired":
+      counters.smart_maker_expired += 1;
+      bucket.smart_maker_expired += 1;
+      break;
+    case "ioc_fallback_approved":
+      counters.ioc_fallback_approved += 1;
+      bucket.ioc_fallback_approved += 1;
+      break;
+    case "ioc_fallback_aborted_drift":
+      counters.ioc_fallback_aborted_drift += 1;
+      bucket.ioc_fallback_aborted_drift += 1;
+      break;
     case "order_sent":
       counters.orders_sent += 1;
       bucket.orders_sent += 1;
@@ -121,6 +151,14 @@ export function recordFunnelStep(
 }
 
 export function formatFunnelSummaryEs(counters: AutomatonFunnelCounters): string {
+  const smPart =
+    counters.smart_maker_sent > 0 || counters.smart_maker_filled > 0 || counters.smart_maker_expired > 0
+      ? ` | SmartMaker env=${counters.smart_maker_sent} llen=${counters.smart_maker_filled} exp=${counters.smart_maker_expired}`
+      : "";
+  const iocPart =
+    counters.ioc_fallback_approved > 0 || counters.ioc_fallback_aborted_drift > 0
+      ? ` | IOC aprob=${counters.ioc_fallback_approved} abort_drift=${counters.ioc_fallback_aborted_drift}`
+      : "";
   return (
     `Embudo 15m: escaneos=${counters.scans_total}` +
     ` → tiempo/gamma=${counters.passed_time_gamma}` +
@@ -129,6 +167,9 @@ export function formatFunnelSummaryEs(counters: AutomatonFunnelCounters): string
     ` → edge=${counters.passed_min_edge}` +
     (counters.blocked_by_eth_stricter > 0 ? ` (ETH+2¢ bloq=${counters.blocked_by_eth_stricter})` : "") +
     ` → anti-slip=${counters.passed_anti_slippage}` +
-    ` → órdenes=${counters.orders_sent}`
+    (counters.blocked_by_anti_slippage > 0 ? ` (bloq=${counters.blocked_by_anti_slippage})` : "") +
+    ` → órdenes=${counters.orders_sent}` +
+    smPart +
+    iocPart
   );
 }

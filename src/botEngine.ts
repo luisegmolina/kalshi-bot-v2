@@ -9221,6 +9221,7 @@ export class TradingBot {
         isMakerPostOnly: plannedIsMakerPostOnly,
       });
       if (!guard.allowed) {
+        if (trackFunnel) recordFunnelStep(this.automatonFunnel, chosen.series, "anti_slippage_blocked");
         logEvent("INFO", `Protección anti-slippage en ${execTicker} (${decision.toUpperCase()}): ${guard.reason}`, this.userId);
         return 0;
       }
@@ -9642,6 +9643,7 @@ export class TradingBot {
                 postOnly: true,
                 quietPostOnlyCross: true,
               });
+              if (trackFunnel) recordFunnelStep(this.automatonFunnel, chosen.series, "smart_maker_sent");
               let smFilled = Math.max(0, roundKalshiFillCount(smRes.filled || 0));
               let blockIocFallbackAfterSm = false;
               const smOid = smRes.order_id;
@@ -9746,6 +9748,7 @@ export class TradingBot {
                 smartMakerFilledCount = Math.min(contracts, smFilled);
                 smartMakerWeightedSumCents = smartMakerFilledCount * smPx;
                 remainingAfterSmartMaker = blockIocFallbackAfterSm ? 0 : Math.max(0, contracts - smartMakerFilledCount);
+                if (trackFunnel) recordFunnelStep(this.automatonFunnel, chosen.series, "smart_maker_filled");
                 res = smRes;
                 orderObj = smRes.response?.order || smRes.response || {};
                 logEvent(
@@ -9753,6 +9756,8 @@ export class TradingBot {
                   `✨ ${isEndgameEntry ? "Endgame Maker-Snipe 1.2s" : "Smart Maker 1.5s"} llenó ${smartMakerFilledCount}/${contracts}x ${decision.toUpperCase()} en ${execTicker} @ ${smPx}¢ (ahorro ~+${smartMakerPlan.feeSavingsPerContractCents.toFixed(1)}¢/ct · 1.75% fee).`,
                   this.userId
                 );
+              } else if (trackFunnel) {
+                recordFunnelStep(this.automatonFunnel, chosen.series, "smart_maker_expired");
               }
               if (remainingAfterSmartMaker > 0 && typeof client.getLiveOrderbookSummaryFast === "function") {
                 const { summary: postMakerOb, source: postMakerSrc } = await client.getLiveOrderbookSummaryFast(
@@ -9781,6 +9786,10 @@ export class TradingBot {
                   liveAsk: liveA,
                   isEndgame: isEndgameEntry,
                 });
+                const cfgIocDriftCents = Math.max(
+                  0,
+                  Math.min(2, Math.trunc(Number(cfg.ioc_fallback_max_drift_cents ?? 0)))
+                );
                 const postGuard = antiChaseGuard.allowed
                   ? evaluateFreshEntryPrice({
                       plannedAsk: askPrice,
@@ -9801,7 +9810,7 @@ export class TradingBot {
                                 5
                             )
                           ),
-                      maxDriftCents: smartMakerFilledCount === 0 && !isEndgameEntry ? 0 : 1,
+                      maxDriftCents: smartMakerFilledCount === 0 && !isEndgameEntry ? cfgIocDriftCents : 1,
                       maxDropCents: isEndgameEntry ? 3 : 5,
                     })
                   : { allowed: false, execAsk: askPrice, reason: antiChaseGuard.reason || "Anti-chase activo." };
@@ -9818,6 +9827,7 @@ export class TradingBot {
                   const blockMsg = !takerFallbackFloor.allowed
                     ? takerFallbackFloor.reasonEs
                     : postGuard.reason;
+                  if (trackFunnel) recordFunnelStep(this.automatonFunnel, chosen.series, "ioc_fallback_aborted_drift");
                   if (smartMakerFilledCount > 0) {
                     filled = smartMakerFilledCount;
                     askPrice = smPx;
@@ -9845,6 +9855,7 @@ export class TradingBot {
                       })
                     : null;
                   if (rtEdgeEval && !rtEdgeEval.allowsTakerConversion) {
+                    if (trackFunnel) recordFunnelStep(this.automatonFunnel, chosen.series, "ioc_fallback_aborted_drift");
                     if (smartMakerFilledCount > 0) {
                       filled = smartMakerFilledCount;
                       askPrice = smPx;
@@ -9860,6 +9871,7 @@ export class TradingBot {
                       return 0;
                     }
                   } else {
+                    if (trackFunnel) recordFunnelStep(this.automatonFunnel, chosen.series, "ioc_fallback_approved");
                     askPrice = postGuard.execAsk;
                   }
                 }

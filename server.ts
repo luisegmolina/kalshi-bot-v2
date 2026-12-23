@@ -145,6 +145,7 @@ import {
   getAiModelHealthSnapshot,
   getGeminiQuotaSnapshot,
   getPrimaryAiModelName,
+  isGeminiPrepayment402Error,
   probeGeminiQuotaLive,
   runGeminiMarketPrediction,
   runGeminiStrategyAdvisor,
@@ -153,6 +154,7 @@ import {
   updateGeminiQuotaLimits,
   type AiMarketContext,
 } from "./src/aiTrader.js";
+import { shouldTagDemoNoiseInLive } from "./src/telemetryRecorder.js";
 import {
   CAPITAL_TIERS,
   CAPITAL_TIER_KEYS,
@@ -835,6 +837,8 @@ function buildUserTelemetryContextSnapshot(userId: number | null): Record<string
             minutes_left: b.lastMarketData.minutes_left,
           }
         : null,
+      automaton_funnel: typeof b.getAutomatonFunnel === "function" ? b.getAutomatonFunnel() : null,
+      bottleneck_telemetry: typeof b.getBottleneckTelemetry === "function" ? b.getBottleneckTelemetry() : null,
     };
   } catch {
     return null;
@@ -926,43 +930,55 @@ setKalshiTelemetryHook((ev) => {
     ev.path;
   const isSoftFallback = !ev.ok && Boolean(ev.degraded_fallback);
   const isDemoMode = String(ev.mode || "").toLowerCase() === "demo";
+  const mainCfg = getConfig(1);
+  const isDemoNoise = shouldTagDemoNoiseInLive({
+    isDemoMode,
+    mainBotMode: mainCfg.mode,
+    silenceEnabled: Number(mainCfg.sprint2_silence_demo_503_in_live ?? 1) !== 0,
+    statusCode: ev.status_code,
+  });
   const demoTag = isDemoMode ? "[DEMO] " : "";
   recordTelemetryEvent({
     source: "kalshi_api",
-    level: ev.ok ? "ACTION" : isSoftFallback ? "WARN" : "ERROR",
+    level: isDemoNoise ? "INFO" : ev.ok ? "ACTION" : isSoftFallback ? "WARN" : "ERROR",
     user_id: 1,
     action: `${demoTag}KALSHI ${ev.method} ${ev.path.split("?")[0]}`,
     target: String(tickerGuess || ev.mode),
-    ok: ev.ok,
+    ok: isDemoNoise ? true : ev.ok,
     status_code: ev.status_code,
     latency_ms: ev.latency_ms,
-    summary: ev.ok
-      ? `${demoTag}Kalshi ${ev.method} OK (${ev.status_code ?? 200} · ${ev.latency_ms}ms${ev.retry_count ? ` · retry=${ev.retry_count}` : ""})`
-      : isSoftFallback
-        ? `${demoTag}Pasarela Kalshi ${ev.status_code} transitoria tras ${ev.retry_count ?? 1} reintentos; respaldado por caché L2/WS (${ev.latency_ms}ms)`
-        : `${demoTag}${formatKalshiErrorMessage(ev.error_message || ev.response_raw || "Error Kalshi")}`,
+    summary: isDemoNoise
+      ? `[demo_noise] ${demoTag}HTTP ${ev.status_code} silenciado en LIVE (${ev.latency_ms}ms)`
+      : ev.ok
+        ? `${demoTag}Kalshi ${ev.method} OK (${ev.status_code ?? 200} · ${ev.latency_ms}ms${ev.retry_count ? ` · retry=${ev.retry_count}` : ""})`
+        : isSoftFallback
+          ? `${demoTag}Pasarela Kalshi ${ev.status_code} transitoria tras ${ev.retry_count ?? 1} reintentos; respaldado por caché L2/WS (${ev.latency_ms}ms)`
+          : `${demoTag}${formatKalshiErrorMessage(ev.error_message || ev.response_raw || "Error Kalshi")}`,
     input: ev.request_body ?? { query: ev.path.split("?")[1] || "", retry_count: ev.retry_count ?? 0 },
     result: ev.response_raw ? ev.response_raw : undefined,
-    error_raw: !ev.ok ? ev.error_message || ev.response_raw || null : null,
+    error_raw: !isDemoNoise && !ev.ok ? ev.error_message || ev.response_raw || null : null,
     context: ev.balance_details
-      ? { mode: ev.mode, degraded_fallback: isSoftFallback, retry_count: ev.retry_count ?? 0, kalshi_balance_details: ev.balance_details }
-      : { mode: ev.mode, degraded_fallback: isSoftFallback, retry_count: ev.retry_count ?? 0 },
+      ? { mode: ev.mode, demo_noise: isDemoNoise, degraded_fallback: isSoftFallback, retry_count: ev.retry_count ?? 0, kalshi_balance_details: ev.balance_details }
+      : { mode: ev.mode, demo_noise: isDemoNoise, degraded_fallback: isSoftFallback, retry_count: ev.retry_count ?? 0 },
   });
 });
 
 setGeminiTelemetryHook((ev) => {
+  const is402 = !ev.ok && (ev.status_code === 402 || isGeminiPrepayment402Error(ev.error_raw || ev.error_formatted || ""));
   recordTelemetryEvent({
     source: "gemini_ai",
-    level: ev.ok ? "ACTION" : ev.status_code === 429 ? "WARN" : "ERROR",
+    level: ev.ok ? "ACTION" : ev.status_code === 429 || is402 ? "WARN" : "ERROR",
     user_id: 1,
     action: "GEMINI generateContent",
     target: ev.model_used || ev.attempted_models.join(" -> ") || getPrimaryAiModelName(),
     ok: ev.ok,
-    status_code: ev.status_code,
+    status_code: is402 ? 402 : ev.status_code,
     latency_ms: ev.latency_ms,
     summary: ev.ok
       ? `Gemini OK (${ev.model_used} · ${ev.latency_ms}ms${ev.tokens_used ? ` · ${ev.tokens_used} tok` : ""})`
-      : ev.error_formatted || `Error Gemini (${ev.status_code ?? "ERR"})`,
+      : is402
+        ? "Gemini IA: Sin créditos (402) · Circuit breaker activo"
+        : ev.error_formatted || `Error Gemini (${ev.status_code ?? "ERR"})`,
     input: { attempted_models: ev.attempted_models },
     result: ev.ok ? { model_used: ev.model_used, latency_ms: ev.latency_ms, tokens_used: ev.tokens_used } : undefined,
     error_raw: !ev.ok ? ev.error_raw || ev.error_formatted || null : null,
@@ -971,15 +987,17 @@ setGeminiTelemetryHook((ev) => {
 });
 
 setGeminiQuotaExhaustedHook((payload) => {
-  const kindLabel =
-    payload.kind === "monthly_spend_cap"
+  const is402 = isGeminiPrepayment402Error(payload.raw_error || payload.message_es || "");
+  const kindLabel = is402
+    ? "Gemini IA: Sin créditos (402) · Circuit breaker activo"
+    : payload.kind === "monthly_spend_cap"
       ? "TOPE DE GASTO MENSUAL EN GOOGLE AI STUDIO (429)"
       : payload.kind === "daily_quota"
         ? "CUOTA DIARIA DE PETICIONES AGOTADA (429)"
         : payload.kind === "budget_cap"
           ? "TOPE DE PRESUPUESTO MENSUAL INTERNO ALCANZADO"
           : "LÍMITE DE CUOTA GEMINI IA ALCANZADO (429)";
-  const title = "🚨 CUOTA GEMINI IA AGOTADA — Kalshi Quant Pro";
+  const title = is402 ? "Gemini IA: Sin créditos (402) · Circuit breaker activo" : "🚨 CUOTA GEMINI IA AGOTADA — Kalshi Quant Pro";
   const body = [
     `Estado: ${kindLabel}`,
     `Detalle: ${payload.message_es}`,
@@ -991,15 +1009,15 @@ setGeminiQuotaExhaustedHook((payload) => {
   recordAudit(1, "system@kalshi-quant-pro", "GEMINI_QUOTA_EXHAUSTED", payload.kind, payload.message_es, "internal");
   recordTelemetryEvent({
     source: "gemini_ai",
-    level: "ERROR",
+    level: is402 ? "WARN" : "ERROR",
     user_id: 1,
     action: "GEMINI_QUOTA_ALERT_DISPATCHED",
     target: payload.kind,
     ok: false,
-    status_code: 429,
+    status_code: is402 ? 402 : 429,
     summary: `${title}: ${payload.message_es}`,
     error_raw: payload.raw_error,
-    context: { gemini_quota: getGeminiQuotaSnapshot() },
+    context: { gemini_quota: getGeminiQuotaSnapshot(), is_prepayment_402: is402 },
   });
 
   notifyAdminsCriticalAlert({
@@ -1814,6 +1832,7 @@ app.get("/admin", (req, res) => {
           <option value="ALL">Nivel: Todo el Panorama</option>
           <option value="WARN_ERROR">Solo Errores + Avisos</option>
           <option value="ERROR">Solo Errores Críticos</option>
+          <option value="DEMO_NOISE">Solo Ruido Demo (demo_noise)</option>
           <option value="ACTION">Solo Acciones Ejecutadas</option>
         </select>
         <select id="teleFilterSource" onchange="loadTelemetryEvents()" class="bg-[#060911] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:border-sky-400">
@@ -2100,7 +2119,7 @@ app.get("/admin", (req, res) => {
       const bs = st.by_source || {};
       document.getElementById("teleStatSources").textContent =
         "UI:" + (bs.web_ui?.total || 0) + " · API:" + (bs.api_http?.total || 0) + " · Kalshi:" + (bs.kalshi_api?.total || 0) + " · " + _adminTr("IA:", "AI:") + (bs.gemini_ai?.total || 0);
-      document.getElementById("teleStatErrors").textContent = (st.errors ?? 0) + " err / " + (st.warnings ?? 0) + " warn";
+      document.getElementById("teleStatErrors").textContent = (st.errors ?? 0) + " err / " + (st.warnings ?? 0) + " warn" + ((st.demo_noise || 0) > 0 ? " · demo:" + st.demo_noise : "");
       document.getElementById("teleStatLastErr").textContent = st.last_error
         ? "#" + st.last_error.id + " " + st.last_error.action + ": " + st.last_error.summary
         : _adminTr("Sin errores registrados", "No errors recorded");
@@ -3888,9 +3907,11 @@ app.get("/api/live", async (req, res) => {
       panic_window_sec: Number(cfg.panic_window_sec ?? 30),
       panic_min_time_remaining_sec: Number(cfg.panic_min_time_remaining_sec ?? 180),
       cooldown_markets_after_loss: Number(cfg.cooldown_markets_after_loss ?? 3),
+      ioc_fallback_max_drift_cents: Math.max(0, Math.min(2, Math.trunc(Number(cfg.ioc_fallback_max_drift_cents ?? 0)))),
       hard_max_order_usd: HARD_MAX_ORDER_USD,
       hard_max_contracts: HARD_MAX_CONTRACTS_PER_ORDER,
     },
+    gemini_quota: getGeminiQuotaSnapshot(),
     parity_arb: b.getParityArbSnapshot(cfg),
     overnight_guard: b.getOvernightGuardSnapshot(cfg),
     round_phase_timeline: evaluateRoundPhaseTimeline(
@@ -3979,6 +4000,7 @@ app.post("/config", (req, res) => {
   const reentry_cooldown_sec = reqField("reentry_cooldown_sec", current.reentry_cooldown_sec ?? 60);
   const maker_entry = reqFlag("maker_entry", current.maker_entry ?? 0);
   const maker_timeout_sec = reqField("maker_timeout_sec", current.maker_timeout_sec ?? 12);
+  const ioc_fallback_max_drift_cents = Math.trunc(reqField("ioc_fallback_max_drift_cents", current.ioc_fallback_max_drift_cents ?? 0));
   const trade_start_hour = reqField("trade_start_hour", current.trade_start_hour ?? 0);
   const trade_end_hour = reqField("trade_end_hour", current.trade_end_hour ?? 23);
   const rawProbModel = String(b.prob_model || "ensemble").trim() as ProbModelKey;
@@ -4098,6 +4120,7 @@ app.post("/config", (req, res) => {
     min_atr_pct,
     max_atr_pct,
     maker_timeout_sec,
+    ioc_fallback_max_drift_cents,
     reentry_cooldown_sec,
     max_daily_loss_usd,
     max_daily_profit_usd,
@@ -4199,6 +4222,7 @@ app.post("/config", (req, res) => {
       reentry_cooldown_sec,
       maker_entry,
       maker_timeout_sec,
+      ioc_fallback_max_drift_cents,
       trade_start_hour,
       trade_end_hour,
       auto_schedule_start: reqFlag("auto_schedule_start", current.auto_schedule_start ?? 1),

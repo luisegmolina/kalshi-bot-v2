@@ -1,7 +1,7 @@
 {
   "schema": "kalshi-quant-config-v1",
   "exported_at": "2026-12-08T12:00:00.000Z",
-  "app_version": "2.182.0",
+  "app_version": "2.183.0",
   "label": "Ganadora Pro v4 BTC/ETH 24/7 (Calibrada 14D)",
   "notes": "Quant Pro v4 (calibrada en 14D / 20,280 velas reales BTC+ETH: +$178.72, PF 1.86–1.87 | Últimos 7D: +$102.72, PF 1.96–2.04): elimina entradas <50¢ y sobre-operación (1 trato/ronda), Momentum-First + OBI + 6.º Modelo ML GBDT, cobro a liquidación $1.00 ($0 fee salida · TP=0) con Hard SL -18¢ inviolable, Ask 50–76¢, Edge >=7¢, ATR máx 0.65%, ventana continua 13.8–2.8m + Pre-Endgame ON + Endgame 1:30 ON y Smart Maker 2.5s.",
   "config": {
@@ -34,6 +34,7 @@
     "reentry_cooldown_sec": 30,
     "maker_entry": 0,
     "maker_timeout_sec": 2.5,
+    "ioc_fallback_max_drift_cents": 0,
     "trade_start_hour": 0,
     "trade_end_hour": 23,
     "auto_schedule_start": 1,
@@ -124,6 +125,7 @@
         "reentry_cooldown_sec": 30,
         "maker_entry": 0,
         "maker_timeout_sec": 2.5,
+        "ioc_fallback_max_drift_cents": 0,
         "trade_start_hour": 0,
         "trade_end_hour": 23,
         "auto_schedule_start": 1,

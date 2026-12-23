@@ -641,7 +641,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
         "manual_pos_sl_mode", "strike_shield_enabled", "auto_endgame_harvest", "endgame_size_mult",
         "contracts_per_trade", "use_kelly", "kelly_fraction", "min_atr_pct", "max_atr_pct",
         "max_trades_per_market", "max_daily_trades_per_series", "dynamic_trades_by_volatility",
-        "reentry_cooldown_sec", "maker_entry", "maker_timeout_sec",
+        "reentry_cooldown_sec", "maker_entry", "maker_timeout_sec", "ioc_fallback_max_drift_cents",
         "poll_interval_sec", "max_daily_spend_usd", "max_daily_loss_usd", "max_daily_profit_usd",
         "ai_min_confidence", "trade_start_hour", "trade_end_hour", "auto_schedule_start", "auto_select_profile",
         "multi_series_scan", "max_total_open_positions",
@@ -809,6 +809,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
         poll_interval_sec: numVal("cfg_poll_interval_sec"),
         maker_entry: numVal("cfg_maker_entry"),
         maker_timeout_sec: numVal("cfg_maker_timeout_sec"),
+        ioc_fallback_max_drift_cents: numVal("cfg_ioc_fallback_max_drift_cents"),
         reentry_cooldown_sec: numVal("cfg_reentry_cooldown_sec"),
         min_edge_cents: numVal("cfg_min_edge_cents"),
         max_spread_cents: numVal("cfg_max_spread_cents"),
@@ -5147,6 +5148,9 @@ window.__stratLabel = window.__stratLabel || function (m) {
         }
         if (j.trailing_lock) {
           renderTrailingLockUi(j.trailing_lock);
+        }
+        if (typeof renderGeminiQuotaBadgeUi === "function") {
+          renderGeminiQuotaBadgeUi(j.gemini_quota || null);
         }
         if (j.macro_calendar) {
           renderMacroCalendarUi(j.macro_calendar);

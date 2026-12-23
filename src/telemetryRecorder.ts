@@ -108,6 +108,22 @@ export function sanitizeTelemetryPayload(value: any, depth = 0): any {
   return String(value);
 }
 
+export function shouldTagDemoNoiseInLive(params: {
+  isDemoMode: boolean;
+  mainBotMode: string;
+  silenceEnabled: boolean;
+  statusCode?: number | null;
+}): boolean {
+  if (!params.isDemoMode || !params.silenceEnabled) return false;
+  if (String(params.mainBotMode || "").toLowerCase() !== "live") return false;
+  const code = Number(params.statusCode ?? 0);
+  return code === 500 || code === 502 || code === 503 || code === 504;
+}
+
+export function isDemoNoiseTelemetryEvent(r: TelemetryEventRecord): boolean {
+  return Boolean(r.context && r.context.demo_noise === true);
+}
+
 export function filterTelemetryRecords(
   records: ReadonlyArray<TelemetryEventRecord>,
   filter: TelemetryQueryFilter = {}
@@ -125,17 +141,22 @@ export function filterTelemetryRecords(
   const out: TelemetryEventRecord[] = [];
   for (let i = records.length - 1; i >= 0; i--) {
     const r = records[i];
+    const demoNoise = isDemoNoiseTelemetryEvent(r);
     if (uidFilter !== null && r.user_id !== uidFilter) continue;
     if (onlyErrors) {
-      if (r.ok && r.level !== "ERROR" && r.level !== "WARN") continue;
+      if (demoNoise || (r.ok && r.level !== "ERROR" && r.level !== "WARN")) continue;
     } else if (levelUp && levelUp !== "ALL") {
-      if (levelUp === "ERROR" && r.level !== "ERROR" && r.ok) continue;
-      if (levelUp === "WARN_ERROR" && r.level !== "ERROR" && r.level !== "WARN" && r.ok) continue;
-      if (levelUp !== "ERROR" && levelUp !== "WARN_ERROR" && r.level !== levelUp) continue;
+      if (levelUp === "DEMO_NOISE") {
+        if (!demoNoise) continue;
+      } else {
+        if (levelUp === "ERROR" && (demoNoise || (r.level !== "ERROR" && r.ok))) continue;
+        if (levelUp === "WARN_ERROR" && (demoNoise || (r.level !== "ERROR" && r.level !== "WARN" && r.ok))) continue;
+        if (levelUp !== "ERROR" && levelUp !== "WARN_ERROR" && r.level !== levelUp) continue;
+      }
     }
     if (sourceLow && sourceLow !== "all" && r.source !== sourceLow) continue;
     if (qLow) {
-      const hay = `${r.action} ${r.target} ${r.summary} ${r.user_email} ${r.error_raw || ""} ${r.status_code ?? ""}`.toLowerCase();
+      const hay = `${r.action} ${r.target} ${r.summary} ${r.user_email} ${r.error_raw || ""} ${r.status_code ?? ""} ${demoNoise ? "demo_noise" : ""}`.toLowerCase();
       if (!hay.includes(qLow)) continue;
     }
     out.push(r);
@@ -148,6 +169,7 @@ export function computeTelemetryStats(records: ReadonlyArray<TelemetryEventRecor
   let total = records.length;
   let errors = 0;
   let warnings = 0;
+  let demoNoiseCount = 0;
   const bySource: Record<string, { total: number; errors: number }> = {
     web_ui: { total: 0, errors: 0 },
     api_http: { total: 0, errors: 0 },
@@ -160,11 +182,13 @@ export function computeTelemetryStats(records: ReadonlyArray<TelemetryEventRecor
 
   for (let i = 0; i < records.length; i++) {
     const r = records[i];
-    const isErr = !r.ok || r.level === "ERROR";
+    const isNoise = isDemoNoiseTelemetryEvent(r);
+    if (isNoise) demoNoiseCount++;
+    const isErr = !isNoise && (!r.ok || r.level === "ERROR");
     if (isErr) {
       errors++;
       lastError = r;
-    } else if (r.level === "WARN") {
+    } else if (!isNoise && r.level === "WARN") {
       warnings++;
     }
     if (!bySource[r.source]) {
@@ -178,6 +202,7 @@ export function computeTelemetryStats(records: ReadonlyArray<TelemetryEventRecor
     total,
     errors,
     warnings,
+    demo_noise: demoNoiseCount,
     by_source: bySource,
     last_error: lastError,
   };
@@ -209,7 +234,7 @@ export function buildTelemetryAiFeedbackMarkdown(params: {
   }
   if (!focal && (params.focusMode === "latest_error" || params.focusMode === "single_event")) {
     for (let i = records.length - 1; i >= 0; i--) {
-      if (!records[i].ok || records[i].level === "ERROR") {
+      if (!isDemoNoiseTelemetryEvent(records[i]) && (!records[i].ok || records[i].level === "ERROR")) {
         focal = records[i];
         break;
       }
@@ -226,11 +251,14 @@ export function buildTelemetryAiFeedbackMarkdown(params: {
     timelineSlice = records.slice(-maxTimeline);
   }
 
-  const recentErrors = records.filter((r) => !r.ok || r.level === "ERROR").slice(-10);
+  const demoNoiseCount = records.filter((r) => isDemoNoiseTelemetryEvent(r)).length;
+  const recentErrors = records.filter((r) => !isDemoNoiseTelemetryEvent(r) && (!r.ok || r.level === "ERROR")).slice(-10);
   const lines: string[] = [];
 
   lines.push(`# REPORTE FORENSE DE TELEMETRÍA WEB & API — KALSHI QUANT PRO (${params.appVersion})`);
-  lines.push(`Generado: ${genIso} | Modo reporte: ${params.focusMode} | Eventos analizados: ${timelineSlice.length} (de ${records.length} en memoria)`);
+  lines.push(
+    `Generado: ${genIso} | Modo reporte: ${params.focusMode} | Eventos analizados: ${timelineSlice.length} (de ${records.length} en memoria${demoNoiseCount > 0 ? ` · demo_noise=${demoNoiseCount}` : ""})`
+  );
   lines.push(``);
 
   if (params.liveSystemSnapshot) {
@@ -239,6 +267,26 @@ export function buildTelemetryAiFeedbackMarkdown(params: {
     lines.push(JSON.stringify(sanitizeTelemetryPayload(params.liveSystemSnapshot), null, 2));
     lines.push("```");
     lines.push(``);
+
+    const acctState = params.liveSystemSnapshot.admin_account_state || {};
+    const funnelBlock = params.liveSystemSnapshot.automaton_funnel ?? acctState.automaton_funnel ?? null;
+    const bottleneckBlock = params.liveSystemSnapshot.bottleneck_telemetry ?? acctState.bottleneck_telemetry ?? null;
+    if (funnelBlock || bottleneckBlock) {
+      lines.push(`## 1B. EMBUDO 15M & CUELLOS DE BOTELLA (SMART MAKER / IOC / ANTI-SLIPPAGE)`);
+      lines.push("```json");
+      lines.push(
+        JSON.stringify(
+          sanitizeTelemetryPayload({
+            automaton_funnel: funnelBlock,
+            bottleneck_telemetry: bottleneckBlock,
+          }),
+          null,
+          2
+        )
+      );
+      lines.push("```");
+      lines.push(``);
+    }
   }
 
   if (focal) {
@@ -304,9 +352,10 @@ export function buildTelemetryAiFeedbackMarkdown(params: {
         target: ev.target,
         summary: ev.summary,
         error_raw: ev.error_raw || undefined,
+        demo_noise: isDemoNoiseTelemetryEvent(ev) ? true : undefined,
         input: ev.input !== undefined ? ev.input : undefined,
         result: ev.result !== undefined ? ev.result : undefined,
-        context: !ev.ok || ev.level === "ERROR" ? ev.context : undefined,
+        context: !isDemoNoiseTelemetryEvent(ev) && (!ev.ok || ev.level === "ERROR") ? ev.context : undefined,
       })),
       null,
       2

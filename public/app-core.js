@@ -57,6 +57,7 @@
       ai_min_confidence: { kind: "float", min: 40, max: 95, decimals: 1, es: "Confianza mínima IA (%)", en: "Min AI confidence (%)" },
       poll_interval_sec: { kind: "float", min: 0.5, max: 300, decimals: 1, es: "Escaneo rápido (seg)", en: "Fast scan interval (s)" },
       maker_timeout_sec: { kind: "float", min: 2, max: 30, decimals: 1, es: "Timeout Maker (seg)", en: "Maker timeout (s)" },
+      ioc_fallback_max_drift_cents: { kind: "int", min: 0, max: 2, decimals: 0, es: "Drift máx fallback IOC (¢)", en: "IOC fallback max drift (¢)" },
       reentry_cooldown_sec: { kind: "int", min: 0, max: 900, decimals: 0, es: "Cooldown re-entrada (seg)", en: "Re-entry cooldown (s)" },
       max_total_open_positions: { kind: "int", min: 1, max: 30, decimals: 0, es: "Máx posiciones simultáneas", en: "Max simultaneous positions" },
       min_edge_cents: { kind: "float", min: 1, max: 40, decimals: 2, es: "Edge mínimo (¢)", en: "Min edge (¢)" },
@@ -3636,7 +3637,10 @@
         }
       }
       if (bEl && cp.locks) {
-        const on = Boolean(cp.locks.auto_scaled) || Number(document.getElementById("cfg_auto_scale_daily_locks")?.value || 0) === 1;
+        const hasServerFlag = cp.locks.auto_scaled !== undefined && cp.locks.auto_scaled !== null;
+        const on = hasServerFlag
+          ? Boolean(cp.locks.auto_scaled)
+          : Number(document.getElementById("cfg_auto_scale_daily_locks")?.value || 0) === 1;
         bEl.textContent = on ? "⚖️ Candados % Saldo: ON" : "⚖️ Candados % Saldo: OFF";
         bEl.className =
           "px-2 py-0.5 rounded border font-bold cursor-pointer transition-colors " +
@@ -3644,6 +3648,48 @@
       }
 
       if (typeof renderBankrollLadderUi === "function") renderBankrollLadderUi(cp);
+    }
+
+    function renderGeminiQuotaBadgeUi(q) {
+      const hdr = document.getElementById("geminiQuotaHeaderBadge");
+      const apisBadge = document.getElementById("apisGeminiQuotaBadge");
+      if (!q) {
+        if (hdr) hdr.classList.add("hidden");
+        if (apisBadge) apisBadge.classList.add("hidden");
+        return;
+      }
+      const is402 = Boolean(q.is_prepayment_402 || q.http_code === 402);
+      const isExhausted = Boolean(q.exhausted || q.status === "exhausted");
+      const label = is402
+        ? "Gemini IA: Sin créditos (402) · Circuit breaker activo"
+        : isExhausted
+        ? String(q.status_label_es || "Gemini IA: Cuota agotada")
+        : q.status === "rpm_cooldown"
+        ? String(q.status_label_es || "Gemini IA: Enfriamiento RPM")
+        : q.status === "no_key"
+        ? "Gemini IA: Sin API Key"
+        : "Gemini IA: Activa";
+      const cls = is402 || isExhausted
+        ? "px-2 py-0.5 rounded border border-amber-400/45 bg-amber-500/15 text-[10px] font-mono font-bold text-amber-200"
+        : q.status === "rpm_cooldown"
+        ? "px-2 py-0.5 rounded border border-sky-400/40 bg-sky-500/15 text-[10px] font-mono font-bold text-sky-200"
+        : q.status === "no_key"
+        ? "px-2 py-0.5 rounded border border-white/15 bg-white/[0.05] text-[10px] font-mono font-bold text-slate-400"
+        : "px-2 py-0.5 rounded border border-emerald-400/35 bg-emerald-500/15 text-[10px] font-mono font-bold text-emerald-200";
+      if (apisBadge) {
+        apisBadge.textContent = label;
+        apisBadge.className = cls;
+        apisBadge.classList.remove("hidden");
+      }
+      if (hdr) {
+        if (is402 || isExhausted) {
+          hdr.textContent = label;
+          hdr.className =
+            "hidden md:inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border font-mono text-[10px] font-bold bg-amber-500/15 border-amber-400/45 text-amber-200 cursor-pointer shrink-0 whitespace-nowrap";
+        } else {
+          hdr.classList.add("hidden");
+        }
+      }
     }
 
     async function toggleAutoScaleLocksQuick(btn) {

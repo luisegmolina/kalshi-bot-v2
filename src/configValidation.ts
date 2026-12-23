@@ -200,6 +200,7 @@ export const CONFIG_NUMERIC_FIELD_SPECS: Record<string, FieldValidationSpec> = {
   ai_min_confidence: { kind: "float", min: 40, max: 95, decimals: 1, labelEs: "Confianza mínima IA (%)", labelEn: "Min AI confidence (%)" },
   poll_interval_sec: { kind: "float", min: 0.5, max: 300, decimals: 1, labelEs: "Escaneo rápido (seg)", labelEn: "Fast scan interval (s)" },
   maker_timeout_sec: { kind: "float", min: 2, max: 30, decimals: 1, labelEs: "Timeout Maker (seg)", labelEn: "Maker timeout (s)" },
+  ioc_fallback_max_drift_cents: { kind: "int", min: 0, max: 2, decimals: 0, labelEs: "Drift máx fallback IOC (¢)", labelEn: "IOC fallback max drift (¢)" },
   reentry_cooldown_sec: { kind: "int", min: 0, max: 900, decimals: 0, labelEs: "Cooldown re-entrada (seg)", labelEn: "Re-entry cooldown (s)" },
   max_total_open_positions: { kind: "int", min: 1, max: HARD_MAX_SIMULTANEOUS_POSITIONS, decimals: 0, labelEs: "Máx posiciones simultáneas", labelEn: "Max simultaneous positions" },
   min_edge_cents: { kind: "float", min: 1, max: 40, decimals: 2, labelEs: "Edge mínimo (¢)", labelEn: "Min edge (¢)" },
@@ -293,6 +294,7 @@ export interface ConfigValidationInput {
   min_atr_pct: number;
   max_atr_pct: number;
   maker_timeout_sec: number;
+  ioc_fallback_max_drift_cents?: number;
   reentry_cooldown_sec: number;
   max_daily_loss_usd: number;
   max_daily_profit_usd: number;
@@ -581,6 +583,12 @@ export function validateBotConfigInput(v: ConfigValidationInput): string | null 
   ) {
     return "Cooldown de mercados tras pérdida fuera de rango (0 a 20).";
   }
+  if (
+    v.ioc_fallback_max_drift_cents !== undefined &&
+    (!Number.isInteger(v.ioc_fallback_max_drift_cents) || v.ioc_fallback_max_drift_cents < 0 || v.ioc_fallback_max_drift_cents > 2)
+  ) {
+    return "Drift máximo fallback IOC fuera de rango (0¢ a 2¢).";
+  }
   return null;
 }
 
@@ -655,6 +663,7 @@ export function sanitizeCustomPresetSettings(
   merged.reentry_cooldown_sec = Math.trunc(clamp(num("reentry_cooldown_sec", currentCfg.reentry_cooldown_sec), 0, 900));
   merged.maker_entry = flag("maker_entry", currentCfg.maker_entry);
   merged.maker_timeout_sec = roundCleanFloat(clamp(num("maker_timeout_sec", currentCfg.maker_timeout_sec), 2, 30), 1);
+  merged.ioc_fallback_max_drift_cents = Math.trunc(clamp(num("ioc_fallback_max_drift_cents", currentCfg.ioc_fallback_max_drift_cents ?? 0), 0, 2));
   merged.trade_start_hour = Math.trunc(clamp(num("trade_start_hour", currentCfg.trade_start_hour), 0, 23));
   merged.trade_end_hour = Math.trunc(clamp(num("trade_end_hour", currentCfg.trade_end_hour), 0, 23));
   merged.auto_schedule_start = flag("auto_schedule_start", currentCfg.auto_schedule_start ?? 1);

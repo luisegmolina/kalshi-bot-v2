@@ -13,7 +13,7 @@ import { VALID_PROB_MODELS } from "./probModels.js";
 import { VALID_LIQUIDITY_GUARD_MODES, VALID_SIZING_MODES } from "./positionSizing.js";
 
 export const CONFIG_BACKUP_SCHEMA = "kalshi-quant-config-v1" as const;
-export const CONFIG_BACKUP_APP_VERSION = "2.182.0";
+export const CONFIG_BACKUP_APP_VERSION = "2.183.0";
 export const MAX_IMPORT_PAYLOAD_BYTES = 120_000;
 export const MAX_IMPORT_CUSTOM_PRESETS = 30;
 
@@ -52,6 +52,7 @@ export const EXPORTABLE_CONFIG_KEYS: ReadonlyArray<keyof BotConfig> = [
   "reentry_cooldown_sec",
   "maker_entry",
   "maker_timeout_sec",
+  "ioc_fallback_max_drift_cents",
   "trade_start_hour",
   "trade_end_hour",
   "auto_schedule_start",

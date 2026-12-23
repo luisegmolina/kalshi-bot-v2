@@ -171,10 +171,13 @@ export interface GeminiQuotaSnapshot {
   last_429_at: string | null;
   last_429_message: string | null;
   last_admin_alert_at: string | null;
+  http_code?: 402 | 429 | null;
+  is_prepayment_402?: boolean;
 }
 
 const recentCallTimestampsMs: number[] = [];
 const QUOTA_ALERT_COOLDOWN_MS = 30 * 60_000;
+const HARD_CAP_ALERT_COOLDOWN_MS = 6 * 60 * 60_000;
 
 let geminiTelemetryHook: ((ev: GeminiWireTelemetryEvent) => void) | null = null;
 let geminiQuotaExhaustedHook: ((payload: GeminiQuotaExhaustedAlertPayload) => void) | null = null;
@@ -194,9 +197,27 @@ function pruneRecentMinuteCalls(nowMs = Date.now()): number {
   return recentCallTimestampsMs.length;
 }
 
+export function isGeminiPrepayment402Error(rawErrStr: string): boolean {
+  const low = String(rawErrStr || "").toLowerCase();
+  return (
+    low.includes("prepayment credits") ||
+    low.includes("credits are depleted") ||
+    low.includes("prepago agotado") ||
+    low.includes("créditos prepago") ||
+    low.includes("creditos prepago") ||
+    (low.includes("402") && (low.includes("resource_exhausted") || low.includes("depleted") || low.includes("credit") || low.includes("gemini") || low.includes("ai studio") || low.includes("prepago"))) ||
+    /"code"\s*:\s*402\b/.test(low)
+  );
+}
+
 function classifyExhaustionKind(rawErrStr: string): "monthly_spend_cap" | "daily_quota" | "rate_limit_429" {
   const low = String(rawErrStr || "").toLowerCase();
-  if (low.includes("monthly spending cap") || low.includes("ai.studio/spend") || low.includes("billing")) {
+  if (
+    isGeminiPrepayment402Error(rawErrStr) ||
+    low.includes("monthly spending cap") ||
+    low.includes("ai.studio/spend") ||
+    low.includes("billing")
+  ) {
     return "monthly_spend_cap";
   }
   if (low.includes("per day") || low.includes("per_day") || low.includes("daily") || low.includes("rpd")) {
@@ -206,7 +227,7 @@ function classifyExhaustionKind(rawErrStr: string): "monthly_spend_cap" | "daily
 }
 
 /**
- * Sprint 2 circuit breaker: returns true when Gemini hit a hard 429 monthly_spend_cap
+ * Sprint 2 circuit breaker: returns true when Gemini hit a hard 429/402 monthly_spend_cap or depleted prepayment credits
  * so the quantitative trading loop degrades cleanly in 0ms without blocking or spamming API errors.
  */
 export function isGeminiMonthlySpendCapExhausted(): boolean {
@@ -222,10 +243,14 @@ function maybeDispatchQuotaExhaustedAlert(
 ): void {
   const cur = getPersistedGeminiQuotaState();
   const lastAlertMs = cur.last_admin_alert_at ? Date.parse(cur.last_admin_alert_at) || 0 : 0;
-  // Deduplicate repeated 429s within 30 minutes unless kind escalated to hard monthly/daily cap
+  // Deduplicate repeated hard-cap/402 alerts for 6 hours (transient 429 for 30 min) unless escalating from rate_limit_429
+  const cooldownMs =
+    kind === "monthly_spend_cap" || kind === "budget_cap" || isGeminiPrepayment402Error(rawError)
+      ? HARD_CAP_ALERT_COOLDOWN_MS
+      : QUOTA_ALERT_COOLDOWN_MS;
   const isEscalation =
     (kind === "monthly_spend_cap" || kind === "daily_quota") && cur.exhaustion_kind === "rate_limit_429";
-  if (!isEscalation && lastAlertMs > 0 && nowMs - lastAlertMs < QUOTA_ALERT_COOLDOWN_MS) {
+  if (!isEscalation && lastAlertMs > 0 && nowMs - lastAlertMs < cooldownMs) {
     return;
   }
   const isoNow = new Date(nowMs).toISOString();
@@ -308,17 +333,21 @@ function recordGeminiCacheHit(): void {
   });
 }
 
-function recordGeminiQuota429(err: unknown, formattedMsg: string, nowMs = Date.now()): void {
+export function recordGeminiQuota429(err: unknown, formattedMsg: string, nowMs = Date.now()): void {
   const rawStr = err instanceof Error ? err.message : String(err || "");
   const kind = classifyExhaustionKind(rawStr);
+  const is402 = isGeminiPrepayment402Error(rawStr) || isGeminiPrepayment402Error(formattedMsg);
   const isoNow = new Date(nowMs).toISOString();
+  const persistedMsg = is402 && !/\b402\b/.test(formattedMsg)
+    ? `HTTP 402 · Créditos prepago agotados en AI Studio: ${formattedMsg}`.slice(0, 280)
+    : formattedMsg.slice(0, 280);
   savePersistedGeminiQuotaState({
     exhausted: true,
     exhaustion_kind: kind,
     last_429_at: isoNow,
-    last_429_message: formattedMsg.slice(0, 280),
+    last_429_message: persistedMsg,
   });
-  maybeDispatchQuotaExhaustedAlert(kind, formattedMsg, rawStr, nowMs);
+  maybeDispatchQuotaExhaustedAlert(kind, persistedMsg, rawStr, nowMs);
 }
 
 export function updateGeminiQuotaLimits(patch: {
@@ -391,24 +420,33 @@ export function getGeminiQuotaSnapshot(nowMs = Date.now()): GeminiQuotaSnapshot 
   const remBudgetPct = Math.max(0, Math.min(100, Math.round((remBudget / monthlyBudget) * 100)));
   const rpmUsedPct = Math.max(0, Math.min(100, Math.round((rpmNow / rpmLimit) * 100)));
 
+  const isPrepayment402 = exhausted && isGeminiPrepayment402Error(cur.last_429_message || "");
   let status: GeminiQuotaSnapshot["status"] = "ok";
   let statusLabel = "CUOTA ACTIVA · DISPONIBLE";
+  let httpCode: 402 | 429 | null = null;
   if (!apiKeyConfigured) {
     status = "no_key";
     statusLabel = "SIN GEMINI_API_KEY CONFIGURADA";
   } else if (exhausted) {
-    if (exhaustionKind === "monthly_spend_cap") {
+    if (isPrepayment402) {
+      status = "exhausted";
+      statusLabel = "Gemini IA: Sin créditos (402) · Circuit breaker activo";
+      httpCode = 402;
+    } else if (exhaustionKind === "monthly_spend_cap") {
       status = "exhausted";
       statusLabel = "AGOTADA · TOPE MENSUAL AI STUDIO (429)";
+      httpCode = 429;
     } else if (exhaustionKind === "daily_quota") {
       status = "exhausted";
       statusLabel = "AGOTADA · CUOTA DIARIA RPD (429)";
+      httpCode = 429;
     } else if (exhaustionKind === "budget_cap") {
       status = "exhausted";
       statusLabel = "TOPE PRESUPUESTO INTERNO ALCANZADO";
     } else {
       status = "rpm_cooldown";
       statusLabel = "LÍMITE RPM TEMPORAL (429 ENFRIAMIENTO)";
+      httpCode = 429;
     }
   } else if (rpmNow >= rpmLimit) {
     status = "rpm_cooldown";
@@ -420,6 +458,8 @@ export function getGeminiQuotaSnapshot(nowMs = Date.now()): GeminiQuotaSnapshot 
     status_label_es: statusLabel,
     exhausted,
     exhaustion_kind: exhaustionKind,
+    http_code: httpCode,
+    is_prepayment_402: isPrepayment402,
     requests_last_minute: rpmNow,
     rpm_limit: rpmLimit,
     rpm_used_pct: rpmUsedPct,
