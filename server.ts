@@ -72,6 +72,7 @@ import {
   buildExportableConfigPayload,
   buildWinningConfigBackupPayload,
   parseImportedConfigPayload,
+  sanitizeBlockedHoursMap,
 } from "./src/configBackup.js";
 import {
   blendLocalMlIntoConsensus,
@@ -2802,6 +2803,7 @@ app.get("/", (req, res) => {
     kalshi_15m_catalog: KALSHI_15M_CATALOG,
     kalshi_15m_catalog_json: STATIC_KALSHI_15M_CATALOG_JSON,
     enabled_series_json: JSON.stringify(normalizeEnabledSeries(cfg.enabled_series, cfg.series_ticker)),
+    blocked_hours_by_series_json: JSON.stringify(cfg.blocked_hours_by_series || {}),
     custom_presets: listCustomPresets(user.id),
     custom_presets_json: JSON.stringify(listCustomPresets(user.id)),
     totp_enabled: getUserTotpState(user.id).enabled,
@@ -4180,6 +4182,38 @@ app.post("/config", (req, res) => {
   const live_api_key_id = b.live_api_key_id !== undefined ? String(b.live_api_key_id).trim() : undefined;
   const live_private_key_pem = b.live_private_key_pem !== undefined ? String(b.live_private_key_pem).trim() : undefined;
 
+  let blocked_hours_by_series: Record<string, number[]> | undefined;
+  if (b.blocked_hours_by_series !== undefined) {
+    if (typeof b.blocked_hours_by_series === "string") {
+      const trimmedHours = b.blocked_hours_by_series.trim();
+      if (!trimmedHours) {
+        blocked_hours_by_series = {};
+      } else {
+        let parsedHours: unknown;
+        try {
+          parsedHours = JSON.parse(trimmedHours);
+        } catch {
+          throw new HttpError(422, 'Horas bloqueadas por serie: JSON inválido (ej. {"KXBTC15M":[2,3]}).');
+        }
+        const cleanHours = sanitizeBlockedHoursMap(parsedHours);
+        if (!cleanHours) {
+          throw new HttpError(422, 'Horas bloqueadas por serie debe ser un objeto JSON válido (ej. {"KXBTC15M":[2,3]}).');
+        }
+        blocked_hours_by_series = cleanHours;
+      }
+    } else {
+      const cleanHours = sanitizeBlockedHoursMap(b.blocked_hours_by_series);
+      if (!cleanHours) {
+        throw new HttpError(422, 'Horas bloqueadas por serie debe ser un objeto válido (ej. {"KXBTC15M":[2,3]}).');
+      }
+      blocked_hours_by_series = cleanHours;
+    }
+  }
+
+  const scale_out_50_enabled = reqFlag("scale_out_50_enabled", current.scale_out_50_enabled ?? 1);
+  const trailing_equity_lock_enabled = reqFlag("trailing_equity_lock_enabled", current.trailing_equity_lock_enabled ?? 1);
+  const macro_news_pause_enabled = reqFlag("macro_news_pause_enabled", current.macro_news_pause_enabled ?? 1);
+
   saveConfig(
     {
       tp_cents,
@@ -4243,11 +4277,12 @@ app.post("/config", (req, res) => {
       strike_shield_enabled,
       auto_endgame_harvest,
       endgame_size_mult,
-      scale_out_50_enabled: reqFlag("scale_out_50_enabled", current.scale_out_50_enabled ?? 1),
-      trailing_equity_lock_enabled: reqFlag("trailing_equity_lock_enabled", current.trailing_equity_lock_enabled ?? 1),
+      scale_out_50_enabled,
+      trailing_equity_lock_enabled,
       trailing_lock_activate_usd,
       trailing_lock_keep_pct,
-      macro_news_pause_enabled: reqFlag("macro_news_pause_enabled", current.macro_news_pause_enabled ?? 1),
+      macro_news_pause_enabled,
+      ...(blocked_hours_by_series !== undefined ? { blocked_hours_by_series } : {}),
       smart_maker_first_enabled: reqFlag("smart_maker_first_enabled", current.smart_maker_first_enabled ?? 1),
       btc_lead_lag_enabled: reqFlag("btc_lead_lag_enabled", current.btc_lead_lag_enabled ?? 1),
       theta_cliff_stop_enabled: reqFlag("theta_cliff_stop_enabled", current.theta_cliff_stop_enabled ?? 1),
@@ -4330,6 +4365,17 @@ app.post("/config", (req, res) => {
   }
   bCfg.openPositions = getOpenPositions(mode, user.id);
   const updatedAfterSave = getConfig(user.id);
+  if (!trailing_equity_lock_enabled && bCfg.trailingLockHitDay) {
+    bCfg.trailingLockHitDay = "";
+    bCfg.autoCloseOnlyDay = "";
+    bCfg.autoCloseOnlySource = "";
+    bCfg.closeOnly = false;
+    bCfg.pauseReason = "";
+    bCfg.persistRiskState(updatedAfterSave.mode);
+  }
+  if (!macro_news_pause_enabled && (bCfg.pauseReason || "").includes("Noticias Macro")) {
+    bCfg.pauseReason = "";
+  }
   bCfg.reconcileDailyLimits(updatedAfterSave);
   if (bCfg.running) {
     botManager.stopDuplicateKeyBots(user.id, updatedAfterSave.mode, updatedAfterSave.api_key_id);
@@ -4350,6 +4396,9 @@ app.post("/config", (req, res) => {
   if (current.max_daily_loss_usd !== max_daily_loss_usd) changedSummary.push(`lossDia:$${max_daily_loss_usd.toFixed(2)}`);
   if (current.contracts_per_trade !== contracts_per_trade) changedSummary.push(`lote:${contracts_per_trade}ct`);
   if (current.maker_entry !== maker_entry) changedSummary.push(`maker:${maker_entry}`);
+  if (current.scale_out_50_enabled !== scale_out_50_enabled) changedSummary.push(`scaleOut50:${scale_out_50_enabled}`);
+  if (current.trailing_equity_lock_enabled !== trailing_equity_lock_enabled) changedSummary.push(`trailLock:${trailing_equity_lock_enabled}`);
+  if (current.macro_news_pause_enabled !== macro_news_pause_enabled) changedSummary.push(`macroPause:${macro_news_pause_enabled}`);
   if (current.sprint2_phase_a_maker_enabled !== sprint2_phase_a_maker_enabled) changedSummary.push(`s2PhaseA:${sprint2_phase_a_maker_enabled}`);
   if (current.sprint2_phase_d_twap_enabled !== sprint2_phase_d_twap_enabled) changedSummary.push(`s2PhaseD:${sprint2_phase_d_twap_enabled}`);
   if (current.sprint2_calibrator_enabled !== sprint2_calibrator_enabled) changedSummary.push(`s2Calib:${sprint2_calibrator_enabled}`);

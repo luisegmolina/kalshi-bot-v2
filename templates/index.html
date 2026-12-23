@@ -186,6 +186,11 @@
           </span>
           <span id="navPosCount" class="font-mono text-[10px] text-slate-400 tabular-nums">{{ open_positions | length }}</span>
         </button>
+        <div class="pl-5 pr-1 flex flex-wrap gap-1 pb-0.5">
+          <button type="button" id="nav-sub-strategies" onclick="switchView('strategies')" class="nav-sub-btn flex-1 text-left px-2 py-1 rounded-md text-[11px] font-medium text-slate-400 hover:text-white hover:bg-white/[0.05] border border-transparent transition-colors cursor-pointer">
+            ↳ Estrategias &amp; Perfiles
+          </button>
+        </div>
 
         <button type="button" id="nav-coinbase" onclick="switchView('coinbase')" class="nav-btn w-full flex items-center justify-between px-3 py-2.5 sm:py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
           <span class="flex items-center gap-2.5">
@@ -193,6 +198,11 @@
             <span>Coinbase Futuros</span>
           </span>
         </button>
+        <div class="pl-5 pr-1 grid grid-cols-3 gap-1 pb-0.5">
+          <button type="button" id="nav-sub-portfolio" onclick="switchView('portfolio')" class="nav-sub-btn px-1.5 py-1 rounded-md text-[10px] font-mono text-slate-400 hover:text-white hover:bg-white/[0.05] border border-transparent transition-colors cursor-pointer text-center">Portafolio</button>
+          <button type="button" id="nav-sub-coinbase-charts" onclick="switchView('coinbase-charts')" class="nav-sub-btn px-1.5 py-1 rounded-md text-[10px] font-mono text-slate-400 hover:text-white hover:bg-white/[0.05] border border-transparent transition-colors cursor-pointer text-center">Gráficas</button>
+          <button type="button" id="nav-sub-coinbase-analytics" onclick="switchView('coinbase-analytics')" class="nav-sub-btn px-1.5 py-1 rounded-md text-[10px] font-mono text-slate-400 hover:text-white hover:bg-white/[0.05] border border-transparent transition-colors cursor-pointer text-center">Analítica</button>
+        </div>
 
         <button type="button" id="nav-analytics" onclick="switchView('analytics')" class="nav-btn w-full flex items-center justify-between px-3 py-2.5 sm:py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent">
           <span class="flex items-center gap-2.5">
@@ -2042,6 +2052,17 @@
               </button>
             </div>
 
+            <nav id="cfgQuickNav" aria-label="Secciones de configuración" class="flex flex-wrap items-center gap-1.5 rounded-xl bg-[#0A101E] border border-white/[0.08] px-3 py-2 overflow-x-auto">
+              <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 mr-1">Secciones:</span>
+              <button type="button" onclick="scrollToConfigSection('cfgKalshiDrawer')" class="px-2.5 py-1 rounded-md bg-white/[0.04] hover:bg-emerald-500/15 border border-white/10 text-[11px] font-mono text-emerald-300 cursor-pointer whitespace-nowrap">1. Filtros &amp; Pisos</button>
+              <button type="button" onclick="scrollToConfigSection('cfgSectionMotor')" class="px-2.5 py-1 rounded-md bg-white/[0.04] hover:bg-sky-500/15 border border-white/10 text-[11px] font-mono text-sky-300 cursor-pointer whitespace-nowrap">2. Motor &amp; IA</button>
+              <button type="button" onclick="scrollToConfigSection('cfgSectionCapital')" class="px-2.5 py-1 rounded-md bg-white/[0.04] hover:bg-amber-500/15 border border-white/10 text-[11px] font-mono text-amber-200 cursor-pointer whitespace-nowrap">3. Capital, Riesgo &amp; Escudos</button>
+              <button type="button" onclick="scrollToConfigSection('cfgSprint2Drawer')" class="px-2.5 py-1 rounded-md bg-white/[0.04] hover:bg-violet-500/15 border border-white/10 text-[11px] font-mono text-violet-300 cursor-pointer whitespace-nowrap">3B. Sprint 2 &amp; Platt</button>
+              <button type="button" onclick="scrollToConfigSection('cfgAlertsDrawer')" class="px-2.5 py-1 rounded-md bg-white/[0.04] hover:bg-cyan-500/15 border border-white/10 text-[11px] font-mono text-cyan-300 cursor-pointer whitespace-nowrap">4. Alertas</button>
+              <button type="button" onclick="scrollToConfigSection('cfg2faDrawer')" class="px-2.5 py-1 rounded-md bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-[11px] font-mono text-slate-300 cursor-pointer whitespace-nowrap">5. 2FA</button>
+              <button type="button" onclick="scrollToConfigSection('cfgCoinbaseDrawer')" class="px-2.5 py-1 rounded-md bg-white/[0.04] hover:bg-sky-500/15 border border-white/10 text-[11px] font-mono text-sky-200 cursor-pointer whitespace-nowrap">6. Coinbase Futuros</button>
+            </nav>
+
             <details id="cfgKalshiDrawer" open class="panel overflow-hidden group">
               <summary class="px-4 sm:px-5 py-3.5 cursor-pointer select-none list-none flex flex-wrap items-center justify-between gap-2 bg-[#0A101E] hover:bg-white/[0.02]">
                 <div class="flex flex-wrap items-center gap-2">
@@ -2083,7 +2104,7 @@
               </div>
             </details>
 
-            <div class="panel p-4 sm:p-5 space-y-4">
+            <div id="cfgSectionMotor" class="panel p-4 sm:p-5 space-y-4">
               <div class="border-b border-white/[0.07] pb-3">
                 <div class="flex items-center gap-2">
                   <h2 class="text-sm font-bold text-white">2. Motor Autónomo, Estrategia e Inteligencia Artificial</h2>
@@ -2223,7 +2244,7 @@
               </div>
             </div>
 
-            <div class="panel p-5 space-y-4">
+            <div id="cfgSectionCapital" class="panel p-5 space-y-4">
               <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3">
                 <div>
                   <div class="flex items-center gap-2">
@@ -2549,9 +2570,66 @@
                 </details>
               </div>
 
-              <input type="hidden" name="side" value="{{ cfg.side or 'no' }}" />
-              <input type="hidden" name="rsi_overbought" value="{{ cfg.rsi_overbought or 72 }}" />
-              <input type="hidden" name="rsi_oversold" value="{{ cfg.rsi_oversold or 28 }}" />
+              <div id="cfgShieldsAndTechnicalBox" class="pt-3 border-t border-white/[0.07] space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div class="text-[11px] font-mono uppercase tracking-wider text-emerald-300 font-bold">Escudos de Capital, Candado Trailing, Horarios &amp; Filtros Técnicos (RSI / Lado)</div>
+                    <p class="text-[11px] text-slate-400">Todos los escudos de protección diaria, toma escalonada, noticias macro y filtros técnicos centralizados en un solo bloque.</p>
+                  </div>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                  <div title="Al llegar al TP Maker vende el 50% de la posición y deja el 50% restante correr gratis hacia 100¢.">
+                    <label for="cfg_scale_out_50_enabled" class="block text-[11px] text-emerald-300 font-semibold mb-1">Toma Escalonada 50% TP + 50% Runner</label>
+                    <select name="scale_out_50_enabled" id="cfg_scale_out_50_enabled" class="field">
+                      <option value="1" {% if cfg.scale_out_50_enabled != 0 %}selected{% endif %}>Activo (50% TP + 50% → 100¢)</option>
+                      <option value="0" {% if cfg.scale_out_50_enabled == 0 %}selected{% endif %}>Desactivado (100% en TP)</option>
+                    </select>
+                  </div>
+                  <div title="Cuando la ganancia diaria alcanza el umbral de activación, fija un suelo dinámico (trailing floor) para asegurar el porcentaje elegido.">
+                    <label for="cfg_trailing_equity_lock_enabled" class="block text-[11px] text-amber-300 font-semibold mb-1">Candado Trailing de Ganancias</label>
+                    <select name="trailing_equity_lock_enabled" id="cfg_trailing_equity_lock_enabled" class="field">
+                      <option value="1" {% if cfg.trailing_equity_lock_enabled != 0 %}selected{% endif %}>Activo (Protege pico diario)</option>
+                      <option value="0" {% if cfg.trailing_equity_lock_enabled == 0 %}selected{% endif %}>Desactivado</option>
+                    </select>
+                  </div>
+                  <div title="Ganancia realizada diaria en USD necesaria para armar el Candado Trailing (0 = desactiva activación automática).">
+                    <label for="cfg_trailing_lock_activate_usd" class="block text-[11px] text-slate-300 mb-1">Activación Candado ($)</label>
+                    <input type="text" inputmode="decimal" autocomplete="off" name="trailing_lock_activate_usd" id="cfg_trailing_lock_activate_usd" value="{{ cfg.trailing_lock_activate_usd if cfg.trailing_lock_activate_usd is not none else 25 }}" class="field font-mono tabular-nums" />
+                  </div>
+                  <div title="Porcentaje del pico de ganancia diaria que el Candado Trailing protege (20%–95%).">
+                    <label for="cfg_trailing_lock_keep_pct" class="block text-[11px] text-slate-300 mb-1">Ganancia Protegida (%)</label>
+                    <input type="text" inputmode="decimal" autocomplete="off" name="trailing_lock_keep_pct" id="cfg_trailing_lock_keep_pct" value="{{ cfg.trailing_lock_keep_pct if cfg.trailing_lock_keep_pct is not none else 65 }}" class="field font-mono tabular-nums" />
+                  </div>
+                  <div title="Pausa nuevas entradas durante ventanas de alto impacto macro en EE. UU. (NFP, CPI, FOMC, Claims, EIA).">
+                    <label for="cfg_macro_news_pause_enabled" class="block text-[11px] text-sky-300 font-semibold mb-1">Escudo Noticias Macro (US)</label>
+                    <select name="macro_news_pause_enabled" id="cfg_macro_news_pause_enabled" class="field">
+                      <option value="1" {% if cfg.macro_news_pause_enabled != 0 %}selected{% endif %}>Activo (Pausa NFP/CPI/FOMC)</option>
+                      <option value="0" {% if cfg.macro_news_pause_enabled == 0 %}selected{% endif %}>Desactivado</option>
+                    </select>
+                  </div>
+                  <div title="Lado preferido únicamente para estrategias de lado fijo o respaldo manual (YES o NO). Los motores +EV eligen el lado con mayor ventaja automáticamente.">
+                    <label for="cfg_side" class="block text-[11px] text-slate-300 mb-1">Lado Base (Modo Fijo)</label>
+                    <select name="side" id="cfg_side" class="field font-mono">
+                      <option value="no" {% if cfg.side != 'yes' %}selected{% endif %}>NO</option>
+                      <option value="yes" {% if cfg.side == 'yes' %}selected{% endif %}>YES</option>
+                    </select>
+                  </div>
+                  <div title="Umbral RSI de sobreventa (5–49) utilizado por los módulos técnicos y de reversión.">
+                    <label for="cfg_rsi_oversold" class="block text-[11px] text-slate-300 mb-1">RSI Sobreventa (5–49)</label>
+                    <input type="text" inputmode="decimal" autocomplete="off" name="rsi_oversold" id="cfg_rsi_oversold" value="{{ cfg.rsi_oversold if cfg.rsi_oversold is not none else 25 }}" class="field font-mono tabular-nums" />
+                  </div>
+                  <div title="Umbral RSI de sobrecompra (51–95) utilizado por los módulos técnicos y de reversión.">
+                    <label for="cfg_rsi_overbought" class="block text-[11px] text-slate-300 mb-1">RSI Sobrecompra (51–95)</label>
+                    <input type="text" inputmode="decimal" autocomplete="off" name="rsi_overbought" id="cfg_rsi_overbought" value="{{ cfg.rsi_overbought if cfg.rsi_overbought is not none else 75 }}" class="field font-mono tabular-nums" />
+                  </div>
+                </div>
+                <div class="pt-1">
+                  <label for="cfg_blocked_hours_by_series" class="block text-[11px] text-slate-300 mb-1">
+                    Horas bloqueadas por serie (JSON UTC/ET 0–23 · sincronizado con Mapa de Calor 24h)
+                  </label>
+                  <input type="text" autocomplete="off" name="blocked_hours_by_series" id="cfg_blocked_hours_by_series" value='{{ blocked_hours_by_series_json or "{}" }}' placeholder='{} o {"KXBTC15M":[2,3],"KXETH15M":[4]}' class="field font-mono text-[11px]" />
+                </div>
+              </div>
             </div>
 
             <details id="cfgSprint2Drawer" open class="panel overflow-hidden group">
@@ -2616,11 +2694,11 @@
                       <option value="1" {% if cfg.sprint2_phase_d_twap_enabled == 1 %}selected{% endif %}>Activo (1)</option>
                     </select>
                   </div>
-                  <div title="Experimental (OFF por defecto): Aplica el calibrador isotónico/Platt out-of-sample a las probabilidades de entrada (mantener OFF hasta |ΔEV| < 2.0¢).">
-                    <label class="block text-[11px] text-amber-300 font-semibold mb-1">S8. Calibrador probabilístico OOS</label>
+                  <div title="Solo reporte Shadow OOS (OFF por defecto): calcula métricas out-of-sample sin alterar entradas reales; la calibración Platt en vivo se controla exclusivamente mediante use_calibrated_prob_live.">
+                    <label class="block text-[11px] text-amber-300 font-semibold mb-1">S8. Calibrador probabilístico OOS (Shadow)</label>
                     <select name="sprint2_calibrator_enabled" id="cfg_sprint2_calibrator_enabled" class="field">
                       <option value="0" {% if cfg.sprint2_calibrator_enabled != 1 %}selected{% endif %}>Desactivado (0 · Shadow)</option>
-                      <option value="1" {% if cfg.sprint2_calibrator_enabled == 1 %}selected{% endif %}>Activo (1)</option>
+                      <option value="1" {% if cfg.sprint2_calibrator_enabled == 1 %}selected{% endif %}>Activo (1 · Solo reporte OOS)</option>
                     </select>
                   </div>
                   <div title="Experimental (OFF por defecto): Exige +2.0¢ de edge extra y spread máximo 3¢ exclusivamente en KXETH15M.">

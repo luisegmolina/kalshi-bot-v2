@@ -3,7 +3,7 @@ import fs from "fs";
 import path from "path";
 import { StringDecoder } from "string_decoder";
 import { buildAnalyticsSummary } from "./analytics.js";
-import { DEFAULT_ENABLED_15M_SERIES, normalizeEnabledSeries } from "./kalshiSeries.js";
+import { DEFAULT_ENABLED_15M_SERIES, normalizeEnabledSeries, VALID_15M_SERIES_SET } from "./kalshiSeries.js";
 import { getOrCreateVapidKeys, sendWebPushMessage } from "./webPush.js";
 import { formatTelegramTradeHtml, sendTelegramMessage } from "./telegramAlerts.js";
 import {
@@ -2247,6 +2247,24 @@ function hydrateStoredDualCredentialSlots(cfg: BotConfig): BotConfig {
   };
 }
 
+function cloneBlockedHoursMap(raw: unknown): Record<string, number[]> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const clean: Record<string, number[]> = {};
+  for (const [rawSeries, rawHours] of Object.entries(raw as Record<string, unknown>)) {
+    const series = String(rawSeries || "").trim().toUpperCase();
+    if (!VALID_15M_SERIES_SET.has(series) || !Array.isArray(rawHours)) continue;
+    const validHours = Array.from(
+      new Set(
+        rawHours
+          .map((h) => Number(h))
+          .filter((h) => Number.isInteger(h) && h >= 0 && h <= 23)
+      )
+    ).sort((a, b) => a - b);
+    if (validHours.length > 0) clean[series] = validHours;
+  }
+  return clean;
+}
+
 export function getConfig(userId = 1): BotConfig {
   const uid = Number(userId);
   const cached = hydratedConfigCache.get(uid);
@@ -2254,6 +2272,7 @@ export function getConfig(userId = 1): BotConfig {
     return {
       ...cached,
       enabled_series: [...cached.enabled_series],
+      blocked_hours_by_series: cloneBlockedHoursMap(cached.blocked_hours_by_series),
     };
   }
   let stored = configsMap.get(uid);
@@ -2288,6 +2307,7 @@ export function getConfig(userId = 1): BotConfig {
     user_id: uid,
     mode: activeMode,
     enabled_series: normalizeEnabledSeries(normalized.enabled_series ?? DEFAULT_ENABLED_15M_SERIES, primarySeries),
+    blocked_hours_by_series: cloneBlockedHoursMap(normalized.blocked_hours_by_series),
     demo_api_key_id: normalized.demo_api_key_id,
     demo_private_key_pem: demoPem,
     live_api_key_id: normalized.live_api_key_id,
@@ -2300,6 +2320,7 @@ export function getConfig(userId = 1): BotConfig {
   return {
     ...hydrated,
     enabled_series: [...hydrated.enabled_series],
+    blocked_hours_by_series: cloneBlockedHoursMap(hydrated.blocked_hours_by_series),
   };
 }
 
@@ -2396,6 +2417,8 @@ export function saveConfig(
     } else if (k === "enabled_series") {
       const fb = String(updates.series_ticker || next.series_ticker || "KXBTC15M").toUpperCase();
       next.enabled_series = normalizeEnabledSeries(v, fb);
+    } else if (k === "blocked_hours_by_series") {
+      next.blocked_hours_by_series = cloneBlockedHoursMap(v);
     } else {
       (next as any)[k] = v;
     }
@@ -4183,6 +4206,13 @@ const PRESET_SAFE_KEYS: ReadonlyArray<keyof BotConfig> = [
   "sprint2_eth_stricter_filter_enabled",
   "sprint2_isolate_gemini_exits_enabled",
   "sprint2_staged_exit_enabled",
+  "blocked_hours_by_series",
+  "weekend_auto_schedule",
+  "edge_min_maker_cents",
+  "edge_min_taker_cents",
+  "anti_slippage_min_edge_cents",
+  "price_floor_maker_cents",
+  "price_floor_taker_cents",
   "use_calibrated_prob_live",
   "panic_fade_enabled",
   "panic_fade_shadow_enabled",

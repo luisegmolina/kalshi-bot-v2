@@ -363,9 +363,9 @@ test("V2.184.0: formatAntiSlippageBlockBreakdown formats negative fresh edge cle
 test("V2.184.0: guardrails preserved (version 2.184.0 synced, edge_min not lowered, lot sizes not raised, Coinbase stays PAPER)", () => {
   const versionTxt = fs.readFileSync(path.resolve(process.cwd(), "version.txt"), "utf8").trim();
   const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), "package.json"), "utf8"));
-  assert.equal(versionTxt, "2.184.0");
-  assert.equal(pkg.version, "2.184.0");
-  assert.equal(CONFIG_BACKUP_APP_VERSION, "2.184.0");
+  assert.equal(versionTxt, "2.185.0");
+  assert.equal(pkg.version, "2.185.0");
+  assert.equal(CONFIG_BACKUP_APP_VERSION, "2.185.0");
 
   assert.equal(Number(DEFAULT_CONFIG.edge_min_maker_cents), 7, "edge_min_maker_cents must stay at 7c");
   assert.equal(Number(DEFAULT_CONFIG.edge_min_taker_cents), 8, "edge_min_taker_cents must stay at 8c");

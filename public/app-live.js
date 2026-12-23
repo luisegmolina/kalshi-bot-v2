@@ -636,9 +636,12 @@ window.__stratLabel = window.__stratLabel || function (m) {
 
     function syncFormFromConfig(c) {
       const fields = [
-        "series_ticker", "strategy_mode", "prob_model", "ml_model_enabled", "min_edge_cents", "max_spread_cents", "min_price_cents",
+        "series_ticker", "strategy_mode", "prob_model", "ml_model_enabled", "side", "rsi_overbought", "rsi_oversold",
+        "min_edge_cents", "max_spread_cents", "min_price_cents",
         "max_price_cents", "min_minutes_left", "max_minutes_left", "tp_cents", "sl_cents",
         "manual_pos_sl_mode", "strike_shield_enabled", "auto_endgame_harvest", "endgame_size_mult",
+        "scale_out_50_enabled", "trailing_equity_lock_enabled", "trailing_lock_activate_usd", "trailing_lock_keep_pct",
+        "macro_news_pause_enabled",
         "contracts_per_trade", "use_kelly", "kelly_fraction", "min_atr_pct", "max_atr_pct",
         "max_trades_per_market", "max_daily_trades_per_series", "dynamic_trades_by_volatility",
         "reentry_cooldown_sec", "maker_entry", "maker_timeout_sec", "ioc_fallback_max_drift_cents",
@@ -661,12 +664,23 @@ window.__stratLabel = window.__stratLabel || function (m) {
         "panic_threshold_cents", "panic_window_sec", "panic_min_time_remaining_sec", "cooldown_markets_after_loss",
         "edge_min_maker_cents", "edge_min_taker_cents", "anti_slippage_min_edge_cents",
         "price_floor_maker_cents", "price_floor_taker_cents",
+        "ntfy_topic", "telegram_chat_id",
       ];
       const hiddenMode = document.getElementById("cfg_mode_hidden");
       if (hiddenMode && c.mode) hiddenMode.value = String(c.mode);
       for (const f of fields) {
         const el = document.getElementById("cfg_" + f);
         if (el && c[f] !== undefined && c[f] !== null) el.value = String(c[f]);
+      }
+      const wkEl = document.getElementById("cfg_weekend_auto_schedule");
+      if (wkEl && c.weekend_auto_schedule !== undefined) {
+        wkEl.checked = Number(c.weekend_auto_schedule) === 1;
+      }
+      const bhEl = document.getElementById("cfg_blocked_hours_by_series");
+      if (bhEl && c.blocked_hours_by_series !== undefined) {
+        bhEl.value = typeof c.blocked_hours_by_series === "string"
+          ? c.blocked_hours_by_series
+          : JSON.stringify(c.blocked_hours_by_series || {});
       }
       const egElSync = document.getElementById("cfg_auto_endgame_harvest");
       if (egElSync) egElSync.value = "1";
@@ -680,6 +694,12 @@ window.__stratLabel = window.__stratLabel || function (m) {
       if (c.scale_out_50_enabled !== undefined) {
         STATE.scaleOut50Enabled = Number(c.scale_out_50_enabled) !== 0;
         syncScaleOut50ButtonUi();
+      }
+      if (c.trailing_equity_lock_enabled !== undefined) {
+        STATE.trailingLockEnabled = Number(c.trailing_equity_lock_enabled) !== 0;
+      }
+      if (c.macro_news_pause_enabled !== undefined) {
+        STATE.macroNewsPauseEnabled = Number(c.macro_news_pause_enabled) !== 0;
       }
       if (c.trailing_lock_activate_usd !== undefined) {
         const inAct = document.getElementById("inTrailActivateUsd");
@@ -799,12 +819,23 @@ window.__stratLabel = window.__stratLabel || function (m) {
         return p.ok ? p.value : Number(String(raw || "").replace(",", "."));
       };
       const strVal = (id) => String(document.getElementById(id)?.value || "");
+      const blockedHoursRaw = strVal("cfg_blocked_hours_by_series").trim();
+      let blockedHoursObj = {};
+      if (blockedHoursRaw) {
+        try {
+          const parsed = JSON.parse(blockedHoursRaw);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) blockedHoursObj = parsed;
+        } catch {}
+      }
       return {
         series_ticker: strVal("cfg_series_ticker"),
         enabled_series: STATE.enabledSeries.slice(),
         strategy_mode: strVal("cfg_strategy_mode"),
         prob_model: strVal("cfg_prob_model"),
         ml_model_enabled: numVal("cfg_ml_model_enabled"),
+        side: strVal("cfg_side") === "yes" ? "yes" : "no",
+        rsi_overbought: numVal("cfg_rsi_overbought"),
+        rsi_oversold: numVal("cfg_rsi_oversold"),
         ai_min_confidence: numVal("cfg_ai_min_confidence"),
         poll_interval_sec: numVal("cfg_poll_interval_sec"),
         maker_entry: numVal("cfg_maker_entry"),
@@ -823,6 +854,13 @@ window.__stratLabel = window.__stratLabel || function (m) {
         strike_shield_enabled: numVal("cfg_strike_shield_enabled"),
         auto_endgame_harvest: numVal("cfg_auto_endgame_harvest"),
         endgame_size_mult: numVal("cfg_endgame_size_mult"),
+        scale_out_50_enabled: numVal("cfg_scale_out_50_enabled"),
+        trailing_equity_lock_enabled: numVal("cfg_trailing_equity_lock_enabled"),
+        trailing_lock_activate_usd: numVal("cfg_trailing_lock_activate_usd"),
+        trailing_lock_keep_pct: numVal("cfg_trailing_lock_keep_pct"),
+        macro_news_pause_enabled: numVal("cfg_macro_news_pause_enabled"),
+        blocked_hours_by_series: blockedHoursObj,
+        weekend_auto_schedule: document.getElementById("cfg_weekend_auto_schedule")?.checked ? 1 : 0,
         contracts_per_trade: numVal("cfg_contracts_per_trade"),
         sizing_mode: strVal("cfg_sizing_mode"),
         order_size_pct: numVal("cfg_order_size_pct"),
@@ -885,6 +923,8 @@ window.__stratLabel = window.__stratLabel || function (m) {
         anti_slippage_min_edge_cents: numVal("cfg_anti_slippage_min_edge_cents"),
         price_floor_maker_cents: numVal("cfg_price_floor_maker_cents"),
         price_floor_taker_cents: numVal("cfg_price_floor_taker_cents"),
+        ntfy_topic: strVal("cfg_ntfy_topic").trim(),
+        telegram_chat_id: strVal("cfg_telegram_chat_id").trim(),
       };
     }
 
@@ -5446,7 +5486,11 @@ window.__stratLabel = window.__stratLabel || function (m) {
       }
       if (goTab === "ajustes" || goTab === "apis") switchView("apis");
       else if (goTab === "config") switchView("config");
+      else if (goTab === "strategies") switchView("strategies");
+      else if (goTab === "portfolio") switchView("portfolio");
       else if (goTab === "coinbase") switchView("coinbase");
+      else if (goTab === "coinbase-charts") switchView("coinbase-charts");
+      else if (goTab === "coinbase-analytics") switchView("coinbase-analytics");
       else if (goTab === "analytics" || goTab === "logs") switchView("analytics");
       if (flashOk) clearConfigDraft();
 

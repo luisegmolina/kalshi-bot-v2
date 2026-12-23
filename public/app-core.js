@@ -232,7 +232,60 @@
           values,
         };
       }
+      if (
+        values.rsi_oversold !== undefined &&
+        values.rsi_overbought !== undefined &&
+        values.rsi_oversold >= values.rsi_overbought
+      ) {
+        markInputValidationError(document.getElementById("cfg_rsi_oversold"));
+        return {
+          ok: false,
+          error: tr(
+            "RSI Sobreventa debe ser menor que RSI Sobrecompra.",
+            "RSI Oversold must be less than RSI Overbought."
+          ),
+          values,
+        };
+      }
+      const blockedHoursEl = document.getElementById("cfg_blocked_hours_by_series");
+      if (blockedHoursEl) {
+        clearInputValidationError(blockedHoursEl);
+        const rawBlocked = String(blockedHoursEl.value || "").trim();
+        if (rawBlocked) {
+          try {
+            const parsed = JSON.parse(rawBlocked);
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+              markInputValidationError(blockedHoursEl);
+              return {
+                ok: false,
+                error: tr(
+                  'Horas bloqueadas por serie debe ser un objeto JSON válido (ej. {"KXBTC15M":[2,3]}).',
+                  'Blocked hours by series must be a valid JSON object (e.g. {"KXBTC15M":[2,3]}).'
+                ),
+                values,
+              };
+            }
+          } catch {
+            markInputValidationError(blockedHoursEl);
+            return {
+              ok: false,
+              error: tr(
+                'Horas bloqueadas por serie contiene JSON inválido (ej. {"KXBTC15M":[2,3]}).',
+                'Blocked hours by series contains invalid JSON (e.g. {"KXBTC15M":[2,3]}).'
+              ),
+              values,
+            };
+          }
+        }
+      }
       return { ok: true, values };
+    }
+
+    function scrollToConfigSection(sectionId) {
+      const target = document.getElementById(sectionId);
+      if (!target) return;
+      if (target.tagName === "DETAILS") target.open = true;
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
     }
 
     function initNumericInputsUx() {
@@ -2109,6 +2162,12 @@
       const inKeep = document.getElementById("inTrailKeepPct");
       if (inAct && document.activeElement !== inAct) inAct.value = String(Number(actUsd.toFixed(2)));
       if (inKeep && document.activeElement !== inKeep) inKeep.value = String(Number(keepPct.toFixed(1)));
+      const cfgTrailEn = document.getElementById("cfg_trailing_equity_lock_enabled");
+      if (cfgTrailEn && document.activeElement !== cfgTrailEn) cfgTrailEn.value = tl.enabled ? "1" : "0";
+      const cfgTrailAct = document.getElementById("cfg_trailing_lock_activate_usd");
+      if (cfgTrailAct && document.activeElement !== cfgTrailAct) cfgTrailAct.value = String(Number(actUsd.toFixed(2)));
+      const cfgTrailKeep = document.getElementById("cfg_trailing_lock_keep_pct");
+      if (cfgTrailKeep && document.activeElement !== cfgTrailKeep) cfgTrailKeep.value = String(Number(keepPct.toFixed(1)));
 
       if (btn) {
         btn.textContent = tl.enabled ? "ON" : "OFF";
@@ -2171,6 +2230,8 @@
     function renderMacroCalendarUi(mc) {
       if (!mc) return;
       STATE.macroNewsPauseEnabled = Boolean(mc.enabled);
+      const cfgMacro = document.getElementById("cfg_macro_news_pause_enabled");
+      if (cfgMacro && document.activeElement !== cfgMacro) cfgMacro.value = STATE.macroNewsPauseEnabled ? "1" : "0";
       const actPause = mc.active_pause || mc.activeEvent || null;
       const upcomingList = Array.isArray(mc.upcoming) ? mc.upcoming : (Array.isArray(mc.upcomingEvents) ? mc.upcomingEvents : []);
       const etClock = mc.et_time_str || mc.etClockLabel || "";
@@ -2453,6 +2514,8 @@
         const j = await r.json();
         if (j.ok) {
           STATE.blockedHoursBySeries = j.blocked_hours_by_series || {};
+          const bhEl = document.getElementById("cfg_blocked_hours_by_series");
+          if (bhEl && document.activeElement !== bhEl) bhEl.value = JSON.stringify(STATE.blockedHoursBySeries);
           showToast(
             j.blocked
               ? tr(`🚫 Bloqueada hora ${String(hour).padStart(2, "0")}:00 para ${series}`, `🚫 Blocked ${String(hour).padStart(2, "0")}:00 on ${series}`)
@@ -2815,7 +2878,7 @@
         domSection === "coinbase-analytics"
           ? "coinbase"
           : domSection === "strategies"
-          ? "config"
+          ? "command"
           : domSection;
 
       document.querySelectorAll(".nav-btn").forEach((b) => {
@@ -2829,6 +2892,15 @@
       if (activeNav) {
         activeNav.classList.add("bg-white/[0.08]", "text-white", "border-white/10");
         activeNav.classList.remove("text-slate-400", "border-transparent");
+      }
+      document.querySelectorAll(".nav-sub-btn").forEach((sb) => {
+        sb.classList.remove("bg-sky-500/15", "text-sky-200", "border-sky-400/35");
+        sb.classList.add("text-slate-400", "border-transparent");
+      });
+      const activeSubNav = document.getElementById("nav-sub-" + domSection);
+      if (activeSubNav) {
+        activeSubNav.classList.add("bg-sky-500/15", "text-sky-200", "border-sky-400/35");
+        activeSubNav.classList.remove("text-slate-400", "border-transparent");
       }
 
       if (getSidebarIsMobile() && STATE.sidebarOpen) {
@@ -3347,9 +3419,11 @@
     }
 
     function syncScaleOut50ButtonUi() {
+      const on = Boolean(STATE.scaleOut50Enabled);
+      const cfgEl = document.getElementById("cfg_scale_out_50_enabled");
+      if (cfgEl && document.activeElement !== cfgEl) cfgEl.value = on ? "1" : "0";
       const btn = document.getElementById("btnScaleOut50Toggle");
       if (!btn) return;
-      const on = Boolean(STATE.scaleOut50Enabled);
       btn.textContent = on ? tr("50% TP + 50%→100¢: ON", "50% TP + 50%→100¢: ON") : tr("50% TP + 50%→100¢: OFF", "50% TP + 50%→100¢: OFF");
       btn.className =
         "px-2 py-0.5 rounded border font-mono text-[10px] font-semibold cursor-pointer " +

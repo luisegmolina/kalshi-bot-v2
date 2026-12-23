@@ -741,6 +741,19 @@ export function sanitizeCustomPresetSettings(
   merged.panic_window_sec = Math.trunc(clamp(num("panic_window_sec", currentCfg.panic_window_sec ?? 30), 5, 120));
   merged.panic_min_time_remaining_sec = Math.trunc(clamp(num("panic_min_time_remaining_sec", currentCfg.panic_min_time_remaining_sec ?? 180), 60, 720));
   merged.cooldown_markets_after_loss = Math.trunc(clamp(num("cooldown_markets_after_loss", currentCfg.cooldown_markets_after_loss ?? 3), 0, 20));
+  merged.weekend_auto_schedule = flag("weekend_auto_schedule", currentCfg.weekend_auto_schedule ?? 1);
+  if (rawSettings.blocked_hours_by_series && typeof rawSettings.blocked_hours_by_series === "object" && !Array.isArray(rawSettings.blocked_hours_by_series)) {
+    const cleanBlocked: Record<string, number[]> = {};
+    for (const [rawSeries, rawHours] of Object.entries(rawSettings.blocked_hours_by_series as Record<string, unknown>)) {
+      const series = String(rawSeries || "").trim().toUpperCase();
+      if (!VALID_15M_SERIES_SET.has(series) || !Array.isArray(rawHours)) continue;
+      const validHours = Array.from(
+        new Set(rawHours.map((h) => Number(h)).filter((h) => Number.isInteger(h) && h >= 0 && h <= 23))
+      ).sort((a, b) => a - b);
+      if (validHours.length > 0) cleanBlocked[series] = validHours;
+    }
+    merged.blocked_hours_by_series = cleanBlocked;
+  }
 
   if (rawSettings.manual_pos_sl_mode && VALID_MANUAL_POS_SL_MODES.has(String(rawSettings.manual_pos_sl_mode))) {
     merged.manual_pos_sl_mode = String(rawSettings.manual_pos_sl_mode) as BotConfig["manual_pos_sl_mode"];
