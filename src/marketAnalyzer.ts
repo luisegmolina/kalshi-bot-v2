@@ -1433,10 +1433,28 @@ export async function analyzeMarket(params: {
 
   const useMakerEdge = Boolean(Number(cfg.maker_entry || 0));
   const smartMakerEnabled = Number(cfg.smart_maker_first_enabled ?? 1) !== 0;
-  const effYesPx = useMakerEdge && yes_ask && yes_bid != null && spreadYes >= 2 ? Math.min(yes_ask - 1, yes_bid + 1) : yes_ask;
-  const effNoPx = useMakerEdge && no_ask && no_bid != null && spreadNo >= 2 ? Math.min(no_ask - 1, no_bid + 1) : no_ask;
-  const feeYes = effYesPx ? (useMakerEdge && spreadYes >= 2 ? kalshiMakerFeeCents(effYesPx) : kalshiTakerFeeCents(effYesPx)) : 0;
-  const feeNo = effNoPx ? (useMakerEdge && spreadNo >= 2 ? kalshiMakerFeeCents(effNoPx) : kalshiTakerFeeCents(effNoPx)) : 0;
+  const effYesPx =
+    useMakerEdge && yes_ask && yes_bid != null && yes_bid >= 1 && spreadYes >= 1
+      ? spreadYes >= 2
+        ? Math.min(yes_ask - 1, yes_bid + 1)
+        : yes_bid
+      : yes_ask;
+  const effNoPx =
+    useMakerEdge && no_ask && no_bid != null && no_bid >= 1 && spreadNo >= 1
+      ? spreadNo >= 2
+        ? Math.min(no_ask - 1, no_bid + 1)
+        : no_bid
+      : no_ask;
+  const feeYes = effYesPx
+    ? useMakerEdge && yes_ask != null && effYesPx < yes_ask
+      ? kalshiMakerFeeCents(effYesPx)
+      : kalshiTakerFeeCents(effYesPx)
+    : 0;
+  const feeNo = effNoPx
+    ? useMakerEdge && no_ask != null && effNoPx < no_ask
+      ? kalshiMakerFeeCents(effNoPx)
+      : kalshiTakerFeeCents(effNoPx)
+    : 0;
   const smCreditYes = computeSmartMakerEdgeCreditCents({
     enabled: smartMakerEnabled,
     legacyMakerEntry: useMakerEdge,
@@ -1849,9 +1867,10 @@ export async function analyzeMarket(params: {
           const quantProb = candSide === "yes" ? fairProbYes : 1 - fairProbYes;
           const aiProb = candSide === "yes" ? aiPrediction.fair_prob_yes : 1 - aiPrediction.fair_prob_yes;
           const blendedProb = Number((0.78 * quantProb + 0.22 * aiProb).toFixed(4));
-          const blendedFee = kalshiTakerFeeCents(candAsk);
+          const blendedRefPx = (candSide === "yes" ? effYesPx : effNoPx) ?? candAsk;
+          const blendedFee = candSide === "yes" ? feeYes : feeNo;
           const blendedSmCredit = candSide === "yes" ? smCreditYes : smCreditNo;
-          const blendedNetEdge = blendedProb * 100 - candAsk - blendedFee + blendedSmCredit;
+          const blendedNetEdge = blendedProb * 100 - blendedRefPx - blendedFee + blendedSmCredit;
           const minBlendedEdge = Math.max(2.5, minEdge - 2.5);
           const riskFlagsLower = (aiPrediction.risk_flags || []).join(" ").toLowerCase();
           const hasCriticalAiTrapFlag = /trampa|trap|agotamiento|exhaust|whipsaw|latigazo|reversi[oó]n|contra|desfase|stale|spread/i.test(
@@ -2849,6 +2868,7 @@ export async function analyzeMarket(params: {
     no_bid,
     fair_yes_cents: fairYesCents,
     fair_no_cents: fairNoCents,
+    chosen_prob: roundTo(chosenProb, 4),
     edge_yes_cents: edgeYes,
     edge_no_cents: edgeNo,
     atr_pct: roundTo(atrPct, 3),

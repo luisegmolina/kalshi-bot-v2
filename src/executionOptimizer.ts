@@ -19,8 +19,86 @@ export interface FreshEntryCheckResult {
   execAsk: number;
   evalPriceCents: number;
   freshEdgeCents: number;
+  feeCents: number;
+  isMakerApplied: boolean;
+  fairSideCents: number;
   driftCents: number;
   reason?: string;
+}
+
+export interface AntiSlippageLogBreakdown {
+  edgeInicialCents: number;
+  probUsada: number;
+  lado: "yes" | "no";
+  askFrescoCents: number | null;
+  evalPriceCents: number;
+  feeCents: number;
+  edgeFrescoCents: number;
+  isMaker: boolean;
+}
+
+/**
+ * Resolves the exact side probability (`YES` vs `NO`) used for entry edge parity,
+ * matching `analyzeMarket()`'s `fair_yes_cents` / `fair_no_cents` without ever inverting sides.
+ */
+export function resolveEntrySideProbability(params: {
+  side: "yes" | "no";
+  fairYesCents?: number | null;
+  fairNoCents?: number | null;
+  probModelsFairYes?: number | null;
+  probModelsEnsemble?: number | null;
+}): number {
+  const { side, fairYesCents, fairNoCents, probModelsFairYes, probModelsEnsemble } = params;
+  const round6 = (v: number) => Number(v.toFixed(6));
+  const sideCents = side === "yes" ? fairYesCents : fairNoCents;
+  if (sideCents != null && Number.isFinite(Number(sideCents)) && Number(sideCents) > 0 && Number(sideCents) < 100) {
+    return round6(Number(sideCents) / 100);
+  }
+  const oppCents = side === "yes" ? fairNoCents : fairYesCents;
+  if (oppCents != null && Number.isFinite(Number(oppCents)) && Number(oppCents) > 0 && Number(oppCents) < 100) {
+    return round6((100 - Number(oppCents)) / 100);
+  }
+  if (
+    probModelsFairYes != null &&
+    Number.isFinite(Number(probModelsFairYes)) &&
+    Number(probModelsFairYes) > 0 &&
+    Number(probModelsFairYes) < 1
+  ) {
+    const pYes = Number(probModelsFairYes);
+    return round6(side === "yes" ? pYes : 1 - pYes);
+  }
+  if (
+    probModelsEnsemble != null &&
+    Number.isFinite(Number(probModelsEnsemble)) &&
+    Number(probModelsEnsemble) > 0 &&
+    Number(probModelsEnsemble) < 1
+  ) {
+    const pYes = Number(probModelsEnsemble);
+    return round6(side === "yes" ? pYes : 1 - pYes);
+  }
+  return 0.5;
+}
+
+/**
+ * Formats the explicit anti-slippage rejection diagnostic breakdown:
+ * `edge_inicial`, `prob_usada`, `lado`, `ask_fresco`, `fee_cents`, and `edge_fresco`.
+ */
+export function formatAntiSlippageBlockBreakdown(info: AntiSlippageLogBreakdown): string {
+  const probPct = Number.isFinite(info.probUsada) ? (info.probUsada * 100).toFixed(1) : "0.0";
+  const askStr =
+    info.askFrescoCents != null && Number.isFinite(info.askFrescoCents)
+      ? `${Math.trunc(info.askFrescoCents)}¢`
+      : "N/A";
+  const modeTag = info.isMaker ? `Maker@${info.evalPriceCents}¢` : `Taker@${info.evalPriceCents}¢`;
+  const feeStr = Number.isFinite(info.feeCents) ? `${info.feeCents.toFixed(2)}¢` : "0.00¢";
+  return (
+    `edge_inicial=${formatSignedCents(info.edgeInicialCents, 1)} | ` +
+    `prob_usada=${probPct}% | ` +
+    `lado=${info.lado.toUpperCase()} | ` +
+    `ask_fresco=${askStr} (${modeTag}) | ` +
+    `fee_cents=${feeStr} | ` +
+    `edge_fresco=${formatSignedCents(info.edgeFrescoCents, 1)}`
+  );
 }
 
 /**
@@ -68,6 +146,9 @@ export function evaluateFreshEntryPrice(input: FreshEntryCheckInput): FreshEntry
       execAsk: plannedAsk,
       evalPriceCents: plannedAsk,
       freshEdgeCents: 0,
+      feeCents: 0,
+      isMakerApplied: false,
+      fairSideCents,
       driftCents: 0,
       reason: "Sin liquidez Ask en la verificación previa a la orden.",
     };
@@ -82,8 +163,9 @@ export function evaluateFreshEntryPrice(input: FreshEntryCheckInput): FreshEntry
         : validBid
       : ask;
   const evalPx = isMakerPostOnly ? makerLimitPx : ask;
-  const feeFn = isMakerPostOnly && makerLimitPx < ask ? kalshiMakerFeeCents : kalshiTakerFeeCents;
-  const calcEdge = () => Number((fairSideCents - evalPx - feeFn(evalPx)).toFixed(1));
+  const isMakerApplied = Boolean(isMakerPostOnly && makerLimitPx < ask);
+  const feeCents = isMakerApplied ? kalshiMakerFeeCents(evalPx) : kalshiTakerFeeCents(evalPx);
+  const freshEdge = Number((fairSideCents - evalPx - feeCents).toFixed(1));
 
   const drift = ask - Math.trunc(plannedAsk);
   if (drift > maxDrift) {
@@ -91,7 +173,10 @@ export function evaluateFreshEntryPrice(input: FreshEntryCheckInput): FreshEntry
       allowed: false,
       execAsk: ask,
       evalPriceCents: evalPx,
-      freshEdgeCents: calcEdge(),
+      freshEdgeCents: freshEdge,
+      feeCents,
+      isMakerApplied,
+      fairSideCents,
       driftCents: drift,
       reason: `Precio se encareció ${formatSignedCents(drift, 0)} (${plannedAsk}¢ → ${ask}¢) durante análisis; entrada cancelada para no pagar de más.`,
     };
@@ -101,7 +186,10 @@ export function evaluateFreshEntryPrice(input: FreshEntryCheckInput): FreshEntry
       allowed: false,
       execAsk: ask,
       evalPriceCents: evalPx,
-      freshEdgeCents: calcEdge(),
+      freshEdgeCents: freshEdge,
+      feeCents,
+      isMakerApplied,
+      fairSideCents,
       driftCents: drift,
       reason: `Precio se desplomó ${formatSignedCents(drift, 0)} (${plannedAsk}¢ → ${ask}¢) durante análisis IA; entrada cancelada para evitar cuchillo cayendo (tesis invalidada).`,
     };
@@ -111,7 +199,10 @@ export function evaluateFreshEntryPrice(input: FreshEntryCheckInput): FreshEntry
       allowed: false,
       execAsk: ask,
       evalPriceCents: evalPx,
-      freshEdgeCents: calcEdge(),
+      freshEdgeCents: freshEdge,
+      feeCents,
+      isMakerApplied,
+      fairSideCents,
       driftCents: drift,
       reason: `${isMakerPostOnly ? "Límite Maker" : "Ask fresco"} (${evalPx}¢) fuera del rango configurado (${minPriceCents}–${maxPriceCents}¢).`,
     };
@@ -122,21 +213,26 @@ export function evaluateFreshEntryPrice(input: FreshEntryCheckInput): FreshEntry
         allowed: false,
         execAsk: ask,
         evalPriceCents: evalPx,
-        freshEdgeCents: calcEdge(),
+        freshEdgeCents: freshEdge,
+        feeCents,
+        isMakerApplied,
+        fairSideCents,
         driftCents: drift,
         reason: `Spread fresco (${spread}¢) excede máximo (${maxSpreadCents}¢).`,
       };
     }
   }
-  const freshEdge = calcEdge();
   if (Number.isFinite(fairSideCents) && fairSideCents > 0 && freshEdge < minEdgeCents) {
     return {
       allowed: false,
       execAsk: ask,
       evalPriceCents: evalPx,
       freshEdgeCents: freshEdge,
+      feeCents,
+      isMakerApplied,
+      fairSideCents,
       driftCents: drift,
-      reason: `Edge fresco (${formatSignedCents(freshEdge, 1)} @ ${evalPx}¢${isMakerPostOnly && makerLimitPx < ask ? " Maker" : ""}) cayó debajo del mínimo (${formatSignedCents(minEdgeCents, 1)}).`,
+      reason: `Edge fresco (${formatSignedCents(freshEdge, 1)} @ ${evalPx}¢${isMakerApplied ? " Maker" : ""}) cayó debajo del mínimo (${formatSignedCents(minEdgeCents, 1)}).`,
     };
   }
   return {
@@ -144,6 +240,9 @@ export function evaluateFreshEntryPrice(input: FreshEntryCheckInput): FreshEntry
     execAsk: ask,
     evalPriceCents: evalPx,
     freshEdgeCents: freshEdge,
+    feeCents,
+    isMakerApplied,
+    fairSideCents,
     driftCents: drift,
   };
 }

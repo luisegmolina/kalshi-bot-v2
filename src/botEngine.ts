@@ -73,6 +73,7 @@ import {
   fetchCompositeSpotForSeries,
   isBasisProneCategory,
   isEndgameEliteSeries,
+  kalshiMakerFeeCents,
   kalshiOrderFeeUsd,
   kalshiTakerFeeCents,
   preRoundContext,
@@ -139,7 +140,9 @@ import {
   buildExitSlippageSchedule,
   computeAdaptiveRoundTradeCap,
   evaluateFreshEntryPrice,
+  formatAntiSlippageBlockBreakdown,
   formatSignedCents,
+  resolveEntrySideProbability,
 } from "./executionOptimizer.js";
 import {
   createEmptyFunnelCounters,
@@ -201,14 +204,12 @@ import {
   evaluateQuantDecisionIntelligence,
 } from "./quantDecisionIntelligence.js";
 import {
-  applyCalibrationReportProbYes,
   buildOutOfSampleCalibrationReport,
   extractCalibrationSamplesFromTrades,
   type OutOfSampleCalibrationReport,
 } from "./probabilityCalibrator.js";
 import {
   classifySprint2Phase,
-  dampenOverconfidentParametricProb,
   evaluatePhaseAMakerQuote,
   evaluatePhaseDTwap60sEntry,
   evaluateMidRoundPriceFloor,
@@ -8651,21 +8652,17 @@ export class TradingBot {
   }
 
   applySprint2CalibratedProbYes(cfg: BotConfig, rawProbYes: number): number {
-    // Keep live probability calibration strictly gated behind use_calibrated_prob_live (default 0 / OFF)
+    // Strictly gated behind use_calibrated_prob_live (default 0 / OFF).
+    // Legacy sprint2_calibrator_enabled MUST NOT silently mutate live probabilities (it collapsed NO fair prob ~50% in anti-slippage).
     const liveEnabled = Number(cfg.use_calibrated_prob_live ?? 0) === 1;
-    const s2Enabled = Number(cfg.sprint2_calibrator_enabled ?? 0) === 1;
-    if (!liveEnabled && !s2Enabled) return rawProbYes;
-    if (liveEnabled) {
-      const plattReport = this.getPlattCalibrationReport(false);
-      if (plattReport.status === "ready" && plattReport.platt) {
-        const clamped = Math.max(1e-4, Math.min(1 - 1e-4, rawProbYes));
-        const z = plattReport.platt.a * Math.log(clamped / (1 - clamped)) + plattReport.platt.b;
-        return Math.max(1e-4, Math.min(1 - 1e-4, 1 / (1 + Math.exp(-z))));
-      }
-      return rawProbYes;
+    if (!liveEnabled) return rawProbYes;
+    const plattReport = this.getPlattCalibrationReport(false);
+    if (plattReport.status === "ready" && plattReport.platt) {
+      const clamped = Math.max(1e-4, Math.min(1 - 1e-4, rawProbYes));
+      const z = plattReport.platt.a * Math.log(clamped / (1 - clamped)) + plattReport.platt.b;
+      return Math.max(1e-4, Math.min(1 - 1e-4, 1 / (1 + Math.exp(-z))));
     }
-    const report = this.getSprint2CalibrationReport(false);
-    return applyCalibrationReportProbYes(report, rawProbYes);
+    return rawProbYes;
   }
 
   evaluateSprint2PhaseAGate(params: {
@@ -9011,30 +9008,23 @@ export class TradingBot {
           (stratCur === "ai_quant_hybrid" || stratCur === "ai_gemini")
         ? Math.max(0.5, Math.min(1.5, aiPred.suggested_contracts_mult))
         : 1;
-    const rawFairSideProb =
-      decision === "yes"
-        ? Number(execAnalysis?.fair_yes_cents ?? (Number(execAnalysis?.prob_models?.ensemble ?? 0.5) * 100)) / 100
-        : Number(execAnalysis?.fair_no_cents ?? ((1 - Number(execAnalysis?.prob_models?.ensemble ?? 0.5)) * 100)) / 100;
+    const rawFairSideProb = resolveEntrySideProbability({
+      side: decision,
+      fairYesCents: execAnalysis?.fair_yes_cents,
+      fairNoCents: execAnalysis?.fair_no_cents,
+      probModelsFairYes: execAnalysis?.prob_models?.fair_prob_yes,
+      probModelsEnsemble: execAnalysis?.prob_models?.ensemble,
+    });
+    const useLiveCalibratedProb = Number(cfg.use_calibrated_prob_live ?? 0) === 1;
     const rawProbYesForCal = decision === "yes" ? rawFairSideProb : 1 - rawFairSideProb;
-    const calProbYesRaw = this.applySprint2CalibratedProbYes(cfg, rawProbYesForCal);
-    const mlLocalYes = Number(execAnalysis?.ml_prob_yes ?? execAnalysis?.prob_models?.ml_local ?? NaN);
-    const bookYesMid =
-      chosen.yesBid != null && chosen.yesAsk != null ? (chosen.yesBid + chosen.yesAsk) / 200 : null;
-    const calProbYes =
-      Number(cfg.sprint2_calibrator_enabled ?? 0) === 1 && Number.isFinite(mlLocalYes) && mlLocalYes > 0 && mlLocalYes < 1
-        ? dampenOverconfidentParametricProb({
-            parametricProbYes: calProbYesRaw,
-            mlLocalProbYes: mlLocalYes,
-            bookProbYes: bookYesMid,
-            minutesLeft: chosen.minutesLeft,
-          }).calibratedProbYes
-        : calProbYesRaw;
-    const fairSideProb =
-      Number(cfg.sprint2_calibrator_enabled ?? 0) === 1
-        ? decision === "yes"
-          ? calProbYes
-          : 1 - calProbYes
-        : rawFairSideProb;
+    const calProbYes = useLiveCalibratedProb
+      ? this.applySprint2CalibratedProbYes(cfg, rawProbYesForCal)
+      : rawProbYesForCal;
+    const fairSideProb = useLiveCalibratedProb
+      ? decision === "yes"
+        ? calProbYes
+        : 1 - calProbYes
+      : rawFairSideProb;
 
     // Sprint 2 Phase D (01:00 -> 00:00) deterministic TWAP-60s mathematical lock gate (flag-gated)
     const isSprint2PhaseDWindow =
@@ -9142,11 +9132,30 @@ export class TradingBot {
     const baseConfiguredEdgeCents = plannedIsMakerPostOnly
       ? Number(cfg.edge_min_maker_cents ?? mktCfg.min_edge_cents ?? 7)
       : Number(cfg.edge_min_taker_cents ?? mktCfg.min_edge_cents ?? 8);
+    const plannedIsMakerApplied = Boolean(plannedIsMakerPostOnly && plannedMakerLimitPx < askPrice);
+    const plannedSideFeeCents = plannedIsMakerApplied
+      ? kalshiMakerFeeCents(plannedEvalPriceCents)
+      : kalshiTakerFeeCents(plannedEvalPriceCents);
+    const rawInitialEdgeFromAnalysis =
+      decision === "yes"
+        ? Number(execAnalysis?.edge_yes_cents ?? NaN)
+        : Number(execAnalysis?.edge_no_cents ?? NaN);
+    // Keep initial edge and fresh edge strictly aligned to the exact same side probability & Maker/Taker fee.
+    const initialSideEdgeCents = useLiveCalibratedProb
+      ? Number((fairSideProb * 100 - plannedEvalPriceCents - plannedSideFeeCents).toFixed(1))
+      : Number.isFinite(rawInitialEdgeFromAnalysis)
+      ? rawInitialEdgeFromAnalysis
+      : Number((fairSideProb * 100 - plannedEvalPriceCents - plannedSideFeeCents).toFixed(1));
+    if (!isEndgameEntry && useLiveCalibratedProb && initialSideEdgeCents < baseConfiguredEdgeCents) {
+      logEvent(
+        "INFO",
+        `Calibración Platt OOS en vivo descartó ${execTicker} (${decision.toUpperCase()}): edge_inicial=${formatSignedCents(initialSideEdgeCents, 1)} < mín ${formatSignedCents(baseConfiguredEdgeCents, 1)} (prob_usada=${(fairSideProb * 100).toFixed(1)}%).`,
+        this.userId
+      );
+      return 0;
+    }
     if (!isEndgameEntry && ethDiff.extraMinEdgeCents > 0) {
-      const preEdgeEth =
-        decision === "yes"
-          ? Number(execAnalysis?.edge_yes_cents ?? 0)
-          : Number(execAnalysis?.edge_no_cents ?? 0);
+      const preEdgeEth = initialSideEdgeCents;
       const reqEdgeEth = baseConfiguredEdgeCents + ethDiff.extraMinEdgeCents;
       if (preSpread > ethDiff.maxSpreadCents || preEdgeEth < reqEdgeEth) {
         if (trackFunnel) recordFunnelStep(this.automatonFunnel, chosen.series, "eth_stricter");
@@ -9160,6 +9169,7 @@ export class TradingBot {
     }
     if (trackFunnel) recordFunnelStep(this.automatonFunnel, chosen.series, "min_edge");
 
+    let guardFreshEdgeCents: number | null = null;
     // Refresh orderbook immediately for Endgame if Top-3 book depth wasn't loaded yet, if series requires Exit-Book-Depth verification, or if quote is stale (>550ms)
     const specExitBookFloor = !isEndgameEntry ? Number(MARKET_SPECIALIZED_PROFILES[chosen.series]?.min_exit_book_depth || 0) : 0;
     const needFreshBookPreEntry =
@@ -9178,6 +9188,22 @@ export class TradingBot {
       execObSummary = freshS;
       const liveAsk = decision === "yes" ? freshS.yes_ask : freshS.no_ask;
       const liveBid = decision === "yes" ? freshS.yes_bid : freshS.no_bid;
+      const liveSpread = liveAsk !== null && liveBid !== null ? liveAsk - liveBid : preSpread;
+      const liveSmartMakerEligible =
+        !isEndgameEntry &&
+        Number(cfg.smart_maker_first_enabled ?? 1) !== 0 &&
+        liveBid !== null &&
+        liveBid >= 1 &&
+        liveSpread >= 1 &&
+        liveSpread <= 6 &&
+        chosen.minutesLeft >= 2.6;
+      const effectiveIsMakerPostOnly =
+        !isEndgameEntry &&
+        (Number(cfg.maker_entry || 0) === 1 ||
+          liveSmartMakerEligible ||
+          (Number(cfg.sprint2_phase_a_maker_enabled ?? 0) === 1 &&
+            chosen.minutesLeft > 11.0 &&
+            chosen.minutesLeft <= 14.2));
       const fairSideCents = isEndgameEntry ? 100 : fairSideProb * 100;
       const effMinEdgeGuard = isEndgameEntry
         ? endgameMinEdgeGuard
@@ -9185,15 +9211,12 @@ export class TradingBot {
             0,
             Number(
               cfg.anti_slippage_min_edge_cents ??
-                (plannedIsMakerPostOnly
+                (effectiveIsMakerPostOnly
                   ? cfg.edge_min_maker_cents ?? mktCfg.min_edge_cents ?? 7
                   : cfg.edge_min_taker_cents ?? mktCfg.min_edge_cents ?? 8)
             )
           );
-      const preEntryEdgeCents =
-        decision === "yes"
-          ? Number(execAnalysis?.edge_yes_cents ?? 0)
-          : Number(execAnalysis?.edge_no_cents ?? 0);
+      const preEntryEdgeCents = initialSideEdgeCents;
       // Allow +2c drift when excess edge >= +2c (+3c when >= +5c) so valid Mid-Round entries aren't aborted
       // during 1-2s Gemini latency while evaluateFreshEntryPrice still enforces freshEdge >= effMinEdgeGuard!
       const adaptiveMaxDriftCents = isEndgameEntry
@@ -9209,7 +9232,7 @@ export class TradingBot {
         liveBid,
         minPriceCents: isEndgameEntry
           ? endgameMinAskGuard
-          : plannedIsMakerPostOnly
+          : effectiveIsMakerPostOnly
           ? Number(cfg.price_floor_maker_cents ?? mktCfg.min_price_cents ?? cfg.min_price_cents ?? 42)
           : Number(mktCfg.min_price_cents ?? cfg.min_price_cents ?? 50),
         maxPriceCents: isEndgameEntry ? endgameMaxAskGuard : Number(mktCfg.max_price_cents ?? cfg.max_price_cents),
@@ -9218,14 +9241,29 @@ export class TradingBot {
         minEdgeCents: effMinEdgeGuard,
         maxDriftCents: adaptiveMaxDriftCents,
         maxDropCents: isEndgameEntry ? 3 : 5,
-        isMakerPostOnly: plannedIsMakerPostOnly,
+        isMakerPostOnly: effectiveIsMakerPostOnly,
       });
       if (!guard.allowed) {
         if (trackFunnel) recordFunnelStep(this.automatonFunnel, chosen.series, "anti_slippage_blocked");
-        logEvent("INFO", `Protección anti-slippage en ${execTicker} (${decision.toUpperCase()}): ${guard.reason}`, this.userId);
+        const breakdown = formatAntiSlippageBlockBreakdown({
+          edgeInicialCents: preEntryEdgeCents,
+          probUsada: fairSideCents / 100,
+          lado: decision,
+          askFrescoCents: liveAsk,
+          evalPriceCents: guard.evalPriceCents,
+          feeCents: guard.feeCents,
+          edgeFrescoCents: guard.freshEdgeCents,
+          isMaker: guard.isMakerApplied,
+        });
+        logEvent(
+          "INFO",
+          `Protección anti-slippage en ${execTicker} (${decision.toUpperCase()}): ${guard.reason} [${breakdown}]`,
+          this.userId
+        );
         return 0;
       }
       askPrice = guard.execAsk;
+      guardFreshEdgeCents = guard.freshEdgeCents;
       if (liveBid !== null) freshBid = liveBid;
     }
     if (trackFunnel) recordFunnelStep(this.automatonFunnel, chosen.series, "anti_slippage");
@@ -9261,9 +9299,16 @@ export class TradingBot {
 
     // Quant Decision Intelligence (5-layer institutional gate & dynamic sizing):
     // IV/RV volatility surface + Spot micro-orderflow + Chicago session profile + Meta-Labeling tier.
-    const liveSideEdgeCents = Number(
-      (fairSideProb * 100 - askPrice - kalshiTakerFeeCents(askPrice)).toFixed(2)
-    );
+    const liveSideEdgeCents =
+      guardFreshEdgeCents !== null
+        ? guardFreshEdgeCents
+        : Number(
+            (
+              fairSideProb * 100 -
+              plannedEvalPriceCents -
+              (plannedIsMakerApplied ? kalshiMakerFeeCents(plannedEvalPriceCents) : kalshiTakerFeeCents(askPrice))
+            ).toFixed(2)
+          );
     const qdiEval = evaluateQuantDecisionIntelligence({
       enabled: true,
       isEndgame: isEndgameEntry,
@@ -9835,7 +9880,24 @@ export class TradingBot {
                     remainingAfterSmartMaker = 0;
                   } else {
                     this.recordSmartMakerUnfilledCooldown(execTicker);
-                    logEvent("INFO", `Respaldo IOC tras Smart Maker cancelado en ${execTicker}: ${blockMsg}`, this.userId);
+                    const postBreakdown =
+                      "feeCents" in postGuard
+                        ? ` [${formatAntiSlippageBlockBreakdown({
+                            edgeInicialCents: initialSideEdgeCents,
+                            probUsada: (isEndgameEntry ? 100 : fairSideProb * 100) / 100,
+                            lado: decision,
+                            askFrescoCents: liveA,
+                            evalPriceCents: postGuard.evalPriceCents,
+                            feeCents: postGuard.feeCents,
+                            edgeFrescoCents: postGuard.freshEdgeCents,
+                            isMaker: postGuard.isMakerApplied,
+                          })}]`
+                        : "";
+                    logEvent(
+                      "INFO",
+                      `Respaldo IOC tras Smart Maker cancelado en ${execTicker}: ${blockMsg}${postBreakdown}`,
+                      this.userId
+                    );
                     return 0;
                   }
                 } else {
