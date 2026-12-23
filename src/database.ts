@@ -183,6 +183,10 @@ export interface BotConfig {
   panic_window_sec?: number;
   panic_min_time_remaining_sec?: number;
   cooldown_markets_after_loss?: number;
+  shadow_ofi_vpin_enabled?: number;
+  shadow_as_binary_maker_enabled?: number;
+  shadow_vpin_toxic_threshold?: number;
+  shadow_maker_queue_penetration_cents?: number;
 }
 
 export interface TradeRecord {
@@ -477,6 +481,10 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   panic_window_sec: 30,
   panic_min_time_remaining_sec: 180,
   cooldown_markets_after_loss: 3,
+  shadow_ofi_vpin_enabled: 0,
+  shadow_as_binary_maker_enabled: 0,
+  shadow_vpin_toxic_threshold: 0.65,
+  shadow_maker_queue_penetration_cents: 1,
   blocked_hours_by_series: {},
   telegram_bot_token: "",
   telegram_chat_id: "",
@@ -4220,6 +4228,10 @@ const PRESET_SAFE_KEYS: ReadonlyArray<keyof BotConfig> = [
   "panic_window_sec",
   "panic_min_time_remaining_sec",
   "cooldown_markets_after_loss",
+  "shadow_ofi_vpin_enabled",
+  "shadow_as_binary_maker_enabled",
+  "shadow_vpin_toxic_threshold",
+  "shadow_maker_queue_penetration_cents",
 ];
 
 function sanitizePresetSettings(input: Partial<BotConfig>): Partial<BotConfig> {

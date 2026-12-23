@@ -52,6 +52,19 @@ export function resetOrderbookFlowHistoryForTest(): void {
   FLOW_HISTORY_BY_TICKER.clear();
 }
 
+export function pruneOrderbookFlowHistory(nowMs = Date.now(), aggressive = false): number {
+  let pruned = 0;
+  const maxAgeMs = aggressive ? 15_000 : 60_000;
+  for (const [tk, hist] of FLOW_HISTORY_BY_TICKER.entries()) {
+    const latestTs = hist.length > 0 ? hist[hist.length - 1].ts : 0;
+    if (aggressive || hist.length === 0 || nowMs - latestTs > maxAgeMs) {
+      FLOW_HISTORY_BY_TICKER.delete(tk);
+      pruned++;
+    }
+  }
+  return pruned;
+}
+
 function sanitizeSideLevels(raw?: Array<[number, number]> | null): Array<[number, number]> {
   if (!Array.isArray(raw) || raw.length === 0) return [];
   const out: Array<[number, number]> = [];

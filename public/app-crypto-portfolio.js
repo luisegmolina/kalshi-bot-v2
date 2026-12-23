@@ -536,6 +536,18 @@
     setVal("cbRuleGateMinExpR", rules.simulation.minExpectancyR);
     setVal("cbRuleGateMaxDdPct", rules.simulation.maxDrawdownPct);
 
+    const qo = rules.quantOverlays || {};
+    setVal("cbRuleQoVolEnabled", Boolean(qo.volTargetEnabled));
+    setVal("cbRuleQoTargetVolPct", qo.targetAnnualVolPct ?? 45);
+    setVal("cbRuleQoVolMinScale", qo.volMinScale ?? 0.35);
+    setVal("cbRuleQoFundingEnabled", Boolean(qo.fundingGuardEnabled));
+    setVal("cbRuleQoFundThrottleBps", Number((((qo.fundingThrottleHourlyRate ?? 0.0001) * 10000)).toFixed(2)));
+    setVal("cbRuleQoFundBlockBps", Number((((qo.fundingBlockHourlyRate ?? 0.0002) * 10000)).toFixed(2)));
+    setVal("cbRuleQoFundMaxSkew", qo.fundingMaxSkewTicks ?? 2);
+    setVal("cbRuleQoDdEnabled", Boolean(qo.drawdownThrottleEnabled));
+    setVal("cbRuleQoDdTriggerPct", Math.round((qo.drawdownSoftTriggerFraction ?? 0.5) * 100));
+    setVal("cbRuleQoDdScale", qo.drawdownThrottleScale ?? 0.5);
+
     const badge = document.getElementById("cbRulesPresetBadge");
     if (badge) badge.textContent = formatPresetLabel(activeRulesPresetId);
 
@@ -633,6 +645,19 @@
         minProfitFactor: getNum("cbRuleGateMinPf", 1.2),
         minExpectancyR: getNum("cbRuleGateMinExpR", 0.1),
         maxDrawdownPct: getNum("cbRuleGateMaxDdPct", 10),
+      },
+      quantOverlays: {
+        volTargetEnabled: getBool("cbRuleQoVolEnabled", false),
+        targetAnnualVolPct: getNum("cbRuleQoTargetVolPct", 45),
+        ewmaLambda: 0.94,
+        volMinScale: getNum("cbRuleQoVolMinScale", 0.35),
+        fundingGuardEnabled: getBool("cbRuleQoFundingEnabled", false),
+        fundingThrottleHourlyRate: getNum("cbRuleQoFundThrottleBps", 1.0) / 10000,
+        fundingBlockHourlyRate: getNum("cbRuleQoFundBlockBps", 2.0) / 10000,
+        fundingMaxSkewTicks: Math.round(getNum("cbRuleQoFundMaxSkew", 2)),
+        drawdownThrottleEnabled: getBool("cbRuleQoDdEnabled", false),
+        drawdownSoftTriggerFraction: getNum("cbRuleQoDdTriggerPct", 50) / 100,
+        drawdownThrottleScale: getNum("cbRuleQoDdScale", 0.5),
       },
     };
   }

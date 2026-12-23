@@ -18,6 +18,10 @@ import {
   type BacktestValidationThresholds,
   type CoinbaseBacktestConfig,
 } from "./coinbaseBacktester.js";
+import {
+  DEFAULT_COINBASE_QUANT_OVERLAYS_CONFIG,
+  type CoinbaseQuantOverlaysConfig,
+} from "./coinbaseQuantOverlays.js";
 
 export type CoinbaseRulePresetId =
   | "institutional_default"
@@ -121,6 +125,7 @@ export interface CoinbaseStrategyRulesConfig {
   s1: CoinbaseS1Rules;
   s2: CoinbaseS2Rules;
   simulation: CoinbaseSimulationRules;
+  quantOverlays?: CoinbaseQuantOverlaysConfig;
 }
 
 export interface CoinbaseRulePresetSummary {
@@ -215,6 +220,7 @@ export const DEFAULT_COINBASE_STRATEGY_RULES: CoinbaseStrategyRulesConfig = {
     minExpectancyR: DEFAULT_BACKTEST_VALIDATION_THRESHOLDS.minExpectancyR,
     maxDrawdownPct: DEFAULT_BACKTEST_VALIDATION_THRESHOLDS.maxDrawdownPct,
   },
+  quantOverlays: { ...DEFAULT_COINBASE_QUANT_OVERLAYS_CONFIG },
 };
 
 export function cloneCoinbaseStrategyRules(
@@ -227,6 +233,10 @@ export function cloneCoinbaseStrategyRules(
     s1: { ...rules.s1 },
     s2: { ...rules.s2 },
     simulation: { ...rules.simulation },
+    quantOverlays: {
+      ...DEFAULT_COINBASE_QUANT_OVERLAYS_CONFIG,
+      ...(rules.quantOverlays || {}),
+    },
   };
 }
 
@@ -287,6 +297,7 @@ export const COINBASE_RULE_PRESETS: ReadonlyArray<CoinbaseRulePresetSummary> = [
         adverseRegimePolicy: "flatten_all",
       },
       simulation: { ...DEFAULT_COINBASE_STRATEGY_RULES.simulation },
+      quantOverlays: { ...DEFAULT_COINBASE_QUANT_OVERLAYS_CONFIG },
     },
   },
   {
@@ -346,6 +357,7 @@ export const COINBASE_RULE_PRESETS: ReadonlyArray<CoinbaseRulePresetSummary> = [
         timeStopBars15m: 20,
       },
       simulation: { ...DEFAULT_COINBASE_STRATEGY_RULES.simulation },
+      quantOverlays: { ...DEFAULT_COINBASE_QUANT_OVERLAYS_CONFIG },
     },
   },
   {
@@ -407,6 +419,7 @@ export const COINBASE_RULE_PRESETS: ReadonlyArray<CoinbaseRulePresetSummary> = [
         timeStopBars15m: 24,
       },
       simulation: { ...DEFAULT_COINBASE_STRATEGY_RULES.simulation },
+      quantOverlays: { ...DEFAULT_COINBASE_QUANT_OVERLAYS_CONFIG },
     },
   },
 ];
@@ -447,6 +460,11 @@ export function sanitizeCoinbaseStrategyRules(
   const s1 = src.s1 && typeof src.s1 === "object" ? src.s1 : {};
   const s2 = src.s2 && typeof src.s2 === "object" ? src.s2 : {};
   const sim = src.simulation && typeof src.simulation === "object" ? src.simulation : {};
+  const qo = src.quantOverlays && typeof src.quantOverlays === "object" ? src.quantOverlays : {};
+  const baseQo: CoinbaseQuantOverlaysConfig = {
+    ...DEFAULT_COINBASE_QUANT_OVERLAYS_CONFIG,
+    ...(b.quantOverlays || {}),
+  };
 
   const presetCandidate = String(src.presetId || b.presetId);
   const presetId: CoinbaseRulePresetId =
@@ -617,6 +635,34 @@ export function sanitizeCoinbaseStrategyRules(
       minExpectancyR: clampNum(sim.minExpectancyR, b.simulation.minExpectancyR, 0, 2.0, 3),
       maxDrawdownPct: clampNum(sim.maxDrawdownPct, b.simulation.maxDrawdownPct, 2, 50, 1),
     },
+    quantOverlays: {
+      volTargetEnabled: clampBool(qo.volTargetEnabled, baseQo.volTargetEnabled),
+      targetAnnualVolPct: clampNum(qo.targetAnnualVolPct, baseQo.targetAnnualVolPct, 15, 150, 1),
+      ewmaLambda: clampNum(qo.ewmaLambda, baseQo.ewmaLambda, 0.8, 0.99, 3),
+      volMinScale: clampNum(qo.volMinScale, baseQo.volMinScale, 0.2, 1.0, 2),
+      fundingGuardEnabled: clampBool(qo.fundingGuardEnabled, baseQo.fundingGuardEnabled),
+      fundingThrottleHourlyRate: clampNum(
+        qo.fundingThrottleHourlyRate,
+        baseQo.fundingThrottleHourlyRate,
+        0.00002,
+        0.001,
+        6
+      ),
+      fundingBlockHourlyRate: Math.max(
+        clampNum(qo.fundingThrottleHourlyRate, baseQo.fundingThrottleHourlyRate, 0.00002, 0.001, 6),
+        clampNum(qo.fundingBlockHourlyRate, baseQo.fundingBlockHourlyRate, 0.00005, 0.002, 6)
+      ),
+      fundingMaxSkewTicks: clampInt(qo.fundingMaxSkewTicks, baseQo.fundingMaxSkewTicks, 0, 5),
+      drawdownThrottleEnabled: clampBool(qo.drawdownThrottleEnabled, baseQo.drawdownThrottleEnabled),
+      drawdownSoftTriggerFraction: clampNum(
+        qo.drawdownSoftTriggerFraction,
+        baseQo.drawdownSoftTriggerFraction,
+        0.2,
+        0.9,
+        2
+      ),
+      drawdownThrottleScale: clampNum(qo.drawdownThrottleScale, baseQo.drawdownThrottleScale, 0.2, 0.9, 2),
+    },
   };
 }
 
@@ -625,6 +671,7 @@ export function buildStrategyConfigsFromRules(rules: CoinbaseStrategyRulesConfig
   regimeConfig: Partial<CryptoRegimeConfig>;
   s1Config: Partial<CoinbaseBreakoutConfig>;
   s2Config: Partial<CoinbaseRangeMakerConfig>;
+  quantOverlays: CoinbaseQuantOverlaysConfig;
   validationThresholds: Partial<BacktestValidationThresholds>;
   backtestOverrides: Partial<CoinbaseBacktestConfig>;
 } {
@@ -659,11 +706,16 @@ export function buildStrategyConfigsFromRules(rules: CoinbaseStrategyRulesConfig
     s2Config,
     validationThresholds,
   };
+  const quantOverlays: CoinbaseQuantOverlaysConfig = {
+    ...DEFAULT_COINBASE_QUANT_OVERLAYS_CONFIG,
+    ...(r.quantOverlays || {}),
+  };
   return {
     sessionFilter,
     regimeConfig,
     s1Config,
     s2Config,
+    quantOverlays,
     validationThresholds,
     backtestOverrides,
   };

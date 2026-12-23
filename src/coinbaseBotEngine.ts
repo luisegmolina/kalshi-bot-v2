@@ -56,8 +56,10 @@ import { evaluateAssetLiveGates } from "./coinbaseMarketAnalytics.js";
 import {
   evaluateRangeMakerOpenPositionStep,
   evaluateRangeMakerQuotes,
+  resolvePostOnlyLimitPrice,
   type S2LayerOrderPlan,
 } from "./coinbaseRangeMakerStrategy.js";
+import { composeCoinbaseQuantOverlays } from "./coinbaseQuantOverlays.js";
 import {
   buildScopedCoinbaseClientOrderId,
   getChicagoWeekBoundary,
@@ -179,6 +181,7 @@ export class CoinbaseUserBot {
   private latestBooks = new Map<CryptoAssetSymbol, { summary: CoinbaseL2BookSummary; updatedAtMs: number }>();
   private lastEvaluated15mBarTs = new Map<CryptoAssetSymbol, number>();
   private lastFundingHourSec = new Map<CryptoAssetSymbol, number>();
+  private latestFundingRateByAsset = new Map<CryptoAssetSymbol, { rate: number; updatedAtMs: number }>();
   private lastSlBarTsS1 = new Map<CryptoAssetSymbol, number>();
   private pendingPaperS1NextOpen = new Map<
     CryptoAssetSymbol,
@@ -819,26 +822,40 @@ export class CoinbaseUserBot {
         });
         this.latestPrimaryBlocker.set(asset, liveGates.primaryBlocker);
 
-        // Hourly funding accrual on open positions
+        // Hourly funding accrual on open positions + cached rate for Funding Crowding / GLFT Skew overlay
         const currentHourSec = Math.floor(nowSec / 3600) * 3600;
-        if (this.lastFundingHourSec.get(asset) !== currentHourSec) {
+        const cachedFunding = this.latestFundingRateByAsset.get(asset);
+        const needFundingForOverlay =
+          activeRules.quantOverlays.fundingGuardEnabled &&
+          (!cachedFunding || nowSec * 1000 - cachedFunding.updatedAtMs > 30 * 60_000);
+        if (this.lastFundingHourSec.get(asset) !== currentHourSec || needFundingForOverlay) {
           this.lastFundingHourSec.set(asset, currentHourSec);
           const openForAsset = getCoinbaseOpenPositions(this.userId, cfg.mode).find(
             (p) => p.asset === asset
           );
-          if (openForAsset && Date.parse(openForAsset.opened_at) < currentHourSec * 1000) {
+          if (
+            needFundingForOverlay ||
+            (openForAsset && Date.parse(openForAsset.opened_at) < currentHourSec * 1000)
+          ) {
             const fSnap = await client.getCurrentFundingRate(spec.productId);
-            const notional = openForAsset.contracts * spec.contractSize * bookSummary.midPrice;
-            const costDelta =
-              notional * fSnap.hourlyFundingRate * (openForAsset.side === "LONG" ? 1 : -1);
-            saveCoinbasePosition({
-              ...openForAsset,
-              accrued_funding_cost_usd: Number(
-                (openForAsset.accrued_funding_cost_usd + costDelta).toFixed(4)
-              ),
+            this.latestFundingRateByAsset.set(asset, {
+              rate: fSnap.hourlyFundingRate,
+              updatedAtMs: nowSec * 1000,
             });
+            if (openForAsset && Date.parse(openForAsset.opened_at) < currentHourSec * 1000) {
+              const notional = openForAsset.contracts * spec.contractSize * bookSummary.midPrice;
+              const costDelta =
+                notional * fSnap.hourlyFundingRate * (openForAsset.side === "LONG" ? 1 : -1);
+              saveCoinbasePosition({
+                ...openForAsset,
+                accrued_funding_cost_usd: Number(
+                  (openForAsset.accrued_funding_cost_usd + costDelta).toFixed(4)
+                ),
+              });
+            }
           }
         }
+        const observedHourlyFundingRate = this.latestFundingRateByAsset.get(asset)?.rate ?? 0;
 
         // Execute pending Paper S1 signal on next open (prefer Maker post_only with timeout & no chasing)
         const pendingS1 = this.pendingPaperS1NextOpen.get(asset);
@@ -1009,45 +1026,62 @@ export class CoinbaseUserBot {
         }
 
         if (cfg.s1_enabled && isCoinbaseS1AssetEnabled(cfg, asset) && regimeDec.s1Allowed) {
-          const sig = evaluateBreakoutEntryAtBarClose({
-            candles15m: c15.candles,
-            regimeDecision: regimeDec,
-            spreadBps: bookSummary.spreadBps,
-            s1CapitalUsd: s1EffectiveCap,
-            product: spec,
-            lastSlExitBarTs: this.lastSlBarTsS1.get(asset) ?? null,
-            config: activeRules.s1Config,
-          });
-          if (sig.action === "ENTER" && sig.side && sig.diagnostics) {
-            if (cfg.mode === "paper") {
-              this.pendingPaperS1NextOpen.set(asset, {
-                side: sig.side,
-                signalBarTs: sig.signalBarTs,
-                atr15m: sig.diagnostics.atr15m,
-              });
-            } else {
-              const useMaker = activeRules.s1Config.preferMakerPostOnly !== false;
-              await this.tryOpenPositionS1({
-                mode: "live",
-                asset,
-                spec,
-                side: sig.side,
-                execPrice: useMaker
-                  ? sig.side === "LONG"
-                    ? roundPriceDownToTick(bookSummary.bestBid, spec.priceIncrement)
-                    : roundPriceUpToTick(bookSummary.bestAsk, spec.priceIncrement)
-                  : sig.side === "LONG"
-                    ? bookSummary.bestAsk
-                    : bookSummary.bestBid,
-                atr15m: sig.diagnostics.atr15m,
-                s1CapitalUsd: s1EffectiveCap,
-                book: bookSummary,
-                client,
-                nowSec,
-                entryLiquidity: useMaker ? "maker" : "taker",
-              });
+          const s1Overlay = regimeDec.s1Direction
+            ? composeCoinbaseQuantOverlays({
+                side: regimeDec.s1Direction,
+                candles15m: c15.candles,
+                hourlyFundingRate: observedHourlyFundingRate,
+                consolidatedTodayPnlUsd: snapOverview.pnl.consolidatedTodayUsd,
+                dailyLossLimitUsd: snapOverview.budget.dailyLossLimitUsd,
+                consolidatedWeekPnlUsd: snapOverview.pnl.consolidatedWeekUsd,
+                weeklyLossLimitUsd: snapOverview.budget.weeklyLossLimitUsd,
+                config: activeRules.quantOverlays,
+              })
+            : null;
+          if (s1Overlay?.blocked) {
+            this.latestPrimaryBlocker.set(asset, s1Overlay.summary);
+          } else {
+            const s1OverlayCap = s1EffectiveCap * (s1Overlay?.effectiveCapitalScale ?? 1.0);
+            const sig = evaluateBreakoutEntryAtBarClose({
+              candles15m: c15.candles,
+              regimeDecision: regimeDec,
+              spreadBps: bookSummary.spreadBps,
+              s1CapitalUsd: s1OverlayCap,
+              product: spec,
+              lastSlExitBarTs: this.lastSlBarTsS1.get(asset) ?? null,
+              config: activeRules.s1Config,
+            });
+            if (sig.action === "ENTER" && sig.side && sig.diagnostics) {
+              if (cfg.mode === "paper") {
+                this.pendingPaperS1NextOpen.set(asset, {
+                  side: sig.side,
+                  signalBarTs: sig.signalBarTs,
+                  atr15m: sig.diagnostics.atr15m,
+                });
+              } else {
+                const useMaker = activeRules.s1Config.preferMakerPostOnly !== false;
+                await this.tryOpenPositionS1({
+                  mode: "live",
+                  asset,
+                  spec,
+                  side: sig.side,
+                  execPrice: useMaker
+                    ? sig.side === "LONG"
+                      ? roundPriceDownToTick(bookSummary.bestBid, spec.priceIncrement)
+                      : roundPriceUpToTick(bookSummary.bestAsk, spec.priceIncrement)
+                    : sig.side === "LONG"
+                      ? bookSummary.bestAsk
+                      : bookSummary.bestBid,
+                  atr15m: sig.diagnostics.atr15m,
+                  s1CapitalUsd: s1OverlayCap,
+                  book: bookSummary,
+                  client,
+                  nowSec,
+                  entryLiquidity: useMaker ? "maker" : "taker",
+                });
+              }
+              continue;
             }
-            continue;
           }
         }
 
@@ -1066,8 +1100,58 @@ export class CoinbaseUserBot {
           });
           if (q2.cancelPendingEntries) {
             this.restingPaperS2Orders.delete(asset);
-          } else if (q2.armed && q2.layers.length > 0) {
-            await this.armS2MakerLayers(cfg.mode, asset, spec, q2.layers, bookSummary, client);
+          } else if (q2.armed && q2.layers.length > 0 && q2.side) {
+            const s2Overlay = composeCoinbaseQuantOverlays({
+              side: q2.side,
+              candles15m: c15.candles,
+              hourlyFundingRate: observedHourlyFundingRate,
+              consolidatedTodayPnlUsd: snapOverview.pnl.consolidatedTodayUsd,
+              dailyLossLimitUsd: snapOverview.budget.dailyLossLimitUsd,
+              consolidatedWeekPnlUsd: snapOverview.pnl.consolidatedWeekUsd,
+              weeklyLossLimitUsd: snapOverview.budget.weeklyLossLimitUsd,
+              config: activeRules.quantOverlays,
+            });
+            if (s2Overlay.blocked) {
+              this.latestPrimaryBlocker.set(asset, s2Overlay.summary);
+              this.restingPaperS2Orders.delete(asset);
+            } else {
+              let layersToArm = q2.layers;
+              if (s2Overlay.effectiveCapitalScale < 0.999) {
+                const scaledQ2 = evaluateRangeMakerQuotes({
+                  candles15m: c15.candles,
+                  regimeDecision: regimeDec,
+                  bestBid: bookSummary.bestBid,
+                  bestAsk: bookSummary.bestAsk,
+                  s2CapitalUsd: s2EffectiveCap * s2Overlay.effectiveCapitalScale,
+                  product: spec,
+                  config: {
+                    ...activeRules.s2Config,
+                    allowShort: cfg.s2_allow_short,
+                  },
+                });
+                layersToArm = scaledQ2.armed ? scaledQ2.layers : [];
+              }
+              if (layersToArm.length > 0 && s2Overlay.s2QuoteSkewTicks !== 0) {
+                layersToArm = layersToArm
+                  .map((layer) => {
+                    const skewedDesired =
+                      layer.limitPrice + s2Overlay.s2QuoteSkewTicks * spec.priceIncrement;
+                    const reQuote = resolvePostOnlyLimitPrice({
+                      desiredPrice: skewedDesired,
+                      orderSide: layer.orderSide,
+                      bestBid: bookSummary.bestBid,
+                      bestAsk: bookSummary.bestAsk,
+                      priceIncrement: spec.priceIncrement,
+                      maxRetries: 2,
+                    });
+                    return reQuote.accepted ? { ...layer, limitPrice: reQuote.limitPrice } : null;
+                  })
+                  .filter((l): l is S2LayerOrderPlan => l !== null);
+              }
+              if (layersToArm.length > 0) {
+                await this.armS2MakerLayers(cfg.mode, asset, spec, layersToArm, bookSummary, client);
+              }
+            }
           }
         }
       }
@@ -1515,6 +1599,68 @@ export class CoinbaseUserBot {
       lastError: this.lastError,
     };
   }
+
+  /**
+   * Bounded memory hygiene for Render 512 MB / 380 MB RSS soft-limit protection.
+   * Evicts stale candle caches, expired paper orders, old timestamps, and client mem caches.
+   */
+  pruneStaleState(nowMs = Date.now(), aggressive = false): number {
+    let pruned = 0;
+    const beforeTs = this.orderTimestampsWindowMs.length;
+    this.orderTimestampsWindowMs = this.orderTimestampsWindowMs.filter((t) => nowMs - t < 60_000);
+    pruned += Math.max(0, beforeTs - this.orderTimestampsWindowMs.length);
+
+    for (const [asset, ord] of this.pendingPaperS1MakerOrders.entries()) {
+      if (nowMs >= ord.expiresAtMs) {
+        this.pendingPaperS1MakerOrders.delete(asset);
+        pruned++;
+      }
+    }
+
+    const maxCandleAgeMs = aggressive ? 5 * 60_000 : 30 * 60_000;
+    for (const [asset, entry] of this.latestCandles15m.entries()) {
+      if (aggressive || nowMs - entry.updatedAtMs > maxCandleAgeMs) {
+        if (!this.running || nowMs - entry.updatedAtMs > maxCandleAgeMs) {
+          this.latestCandles15m.delete(asset);
+          pruned++;
+        } else if (aggressive && entry.candles.length > 240) {
+          entry.candles = entry.candles.slice(-240);
+          pruned++;
+        }
+      }
+    }
+    for (const [asset, entry] of this.latestCandles1h.entries()) {
+      if (aggressive || nowMs - entry.updatedAtMs > maxCandleAgeMs) {
+        if (!this.running || nowMs - entry.updatedAtMs > maxCandleAgeMs) {
+          this.latestCandles1h.delete(asset);
+          pruned++;
+        } else if (aggressive && entry.candles.length > 520) {
+          entry.candles = entry.candles.slice(-520);
+          pruned++;
+        }
+      }
+    }
+    for (const [asset, f] of this.latestFundingRateByAsset.entries()) {
+      if (nowMs - f.updatedAtMs > 6 * 3600_000) {
+        this.latestFundingRateByAsset.delete(asset);
+        pruned++;
+      }
+    }
+    if (this.pendingEquityBuffer.length > 200) {
+      const drop = this.pendingEquityBuffer.length - 200;
+      this.pendingEquityBuffer.splice(0, drop);
+      pruned += drop;
+    }
+    if (this.pendingTradesBuffer.length > 200) {
+      const drop = this.pendingTradesBuffer.length - 200;
+      this.pendingTradesBuffer.splice(0, drop);
+      pruned += drop;
+    }
+    if (this.client) {
+      pruned += this.client.pruneMemCache(nowMs, aggressive);
+    }
+    return pruned;
+  }
 }
 
 // ============================================================================
@@ -1557,6 +1703,14 @@ export class CoinbaseBotManager {
       if (b.getStatus().running) out.push(uid);
     }
     return out;
+  }
+
+  pruneAllBots(nowMs = Date.now(), aggressive = false): number {
+    let pruned = 0;
+    for (const b of this.bots.values()) {
+      pruned += b.pruneStaleState(nowMs, aggressive);
+    }
+    return pruned;
   }
 
   shutdownAll(reason = "Apagado ordenado del servidor"): void {

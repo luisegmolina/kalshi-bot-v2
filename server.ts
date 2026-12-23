@@ -225,6 +225,7 @@ import { createTradingRouter } from "./src/routes/tradingRoutes.js";
 import { createCoinbaseRouter } from "./src/routes/coinbaseRoutes.js";
 import { coinbaseBotManager } from "./src/coinbaseBotEngine.js";
 import { coinbaseBacktestJobManager } from "./src/coinbaseBacktestWorker.js";
+import { pruneOrderbookFlowHistory } from "./src/orderbookFlow.js";
 import {
   centsToUsdExact,
   parseConfigNumericField,
@@ -3909,10 +3910,15 @@ app.get("/api/live", async (req, res) => {
       panic_window_sec: Number(cfg.panic_window_sec ?? 30),
       panic_min_time_remaining_sec: Number(cfg.panic_min_time_remaining_sec ?? 180),
       cooldown_markets_after_loss: Number(cfg.cooldown_markets_after_loss ?? 3),
+      shadow_ofi_vpin_enabled: Number(cfg.shadow_ofi_vpin_enabled ?? 0) ? 1 : 0,
+      shadow_as_binary_maker_enabled: Number(cfg.shadow_as_binary_maker_enabled ?? 0) ? 1 : 0,
+      shadow_vpin_toxic_threshold: Number(cfg.shadow_vpin_toxic_threshold ?? 0.65),
+      shadow_maker_queue_penetration_cents: Number(cfg.shadow_maker_queue_penetration_cents ?? 1),
       ioc_fallback_max_drift_cents: Math.max(0, Math.min(2, Math.trunc(Number(cfg.ioc_fallback_max_drift_cents ?? 0)))),
       hard_max_order_usd: HARD_MAX_ORDER_USD,
       hard_max_contracts: HARD_MAX_CONTRACTS_PER_ORDER,
     },
+    quant_shadow_lab: b.getQuantShadowLabSummary(),
     gemini_quota: getGeminiQuotaSnapshot(),
     parity_arb: b.getParityArbSnapshot(cfg),
     overnight_guard: b.getOvernightGuardSnapshot(cfg),
@@ -4063,6 +4069,12 @@ app.post("/config", (req, res) => {
   const panic_window_sec = Math.trunc(reqField("panic_window_sec", current.panic_window_sec ?? 30));
   const panic_min_time_remaining_sec = Math.trunc(reqField("panic_min_time_remaining_sec", current.panic_min_time_remaining_sec ?? 180));
   const cooldown_markets_after_loss = Math.trunc(reqField("cooldown_markets_after_loss", current.cooldown_markets_after_loss ?? 3));
+  const shadow_ofi_vpin_enabled = reqFlag("shadow_ofi_vpin_enabled", current.shadow_ofi_vpin_enabled ?? 0);
+  const shadow_as_binary_maker_enabled = reqFlag("shadow_as_binary_maker_enabled", current.shadow_as_binary_maker_enabled ?? 0);
+  const shadow_vpin_toxic_threshold = reqField("shadow_vpin_toxic_threshold", current.shadow_vpin_toxic_threshold ?? 0.65);
+  const shadow_maker_queue_penetration_cents = Math.trunc(
+    reqField("shadow_maker_queue_penetration_cents", current.shadow_maker_queue_penetration_cents ?? 1)
+  );
   const copilot_endgame_only =
     strategy_mode === "copilot_endgame"
       ? 1
@@ -4153,6 +4165,8 @@ app.post("/config", (req, res) => {
     panic_window_sec,
     panic_min_time_remaining_sec,
     cooldown_markets_after_loss,
+    shadow_vpin_toxic_threshold,
+    shadow_maker_queue_penetration_cents,
   });
   if (configValidationErr) {
     throw new HttpError(422, configValidationErr);
@@ -4323,6 +4337,10 @@ app.post("/config", (req, res) => {
       panic_window_sec,
       panic_min_time_remaining_sec,
       cooldown_markets_after_loss,
+      shadow_ofi_vpin_enabled,
+      shadow_as_binary_maker_enabled,
+      shadow_vpin_toxic_threshold,
+      shadow_maker_queue_penetration_cents,
       weekend_auto_schedule: (() => {
         // Unchecked checkboxes are not submitted: when the form marks the field as present, absence means OFF.
         if (b.weekend_auto_schedule_present !== undefined) {
@@ -4410,6 +4428,10 @@ app.post("/config", (req, res) => {
   if (current.panic_window_sec !== panic_window_sec) changedSummary.push(`panicWin:${panic_window_sec}s`);
   if (current.panic_min_time_remaining_sec !== panic_min_time_remaining_sec) changedSummary.push(`panicMinRem:${panic_min_time_remaining_sec}s`);
   if (current.cooldown_markets_after_loss !== cooldown_markets_after_loss) changedSummary.push(`lossCoolMkts:${cooldown_markets_after_loss}`);
+  if (current.shadow_ofi_vpin_enabled !== shadow_ofi_vpin_enabled) changedSummary.push(`shadowOfiVpin:${shadow_ofi_vpin_enabled}`);
+  if (current.shadow_as_binary_maker_enabled !== shadow_as_binary_maker_enabled) changedSummary.push(`shadowAsMaker:${shadow_as_binary_maker_enabled}`);
+  if (current.shadow_vpin_toxic_threshold !== shadow_vpin_toxic_threshold) changedSummary.push(`shadowVpinThr:${shadow_vpin_toxic_threshold}`);
+  if (current.shadow_maker_queue_penetration_cents !== shadow_maker_queue_penetration_cents) changedSummary.push(`shadowQueuePen:${shadow_maker_queue_penetration_cents}¢`);
   recordAudit(
     user.id,
     user.email,
@@ -8332,7 +8354,9 @@ registerHousekeepingHook(() => {
   pruned += pruneSharedKalshiCaches(nowMs);
   pruned += pruneDatabaseCaches(false);
   pruned += brtiStream.pruneStaleQuotes(nowMs);
+  pruned += pruneOrderbookFlowHistory(nowMs, false);
   pruned += botManager.pruneAllBots(nowSec);
+  pruned += coinbaseBotManager.pruneAllBots(nowMs, false);
   return pruned;
 });
 
@@ -8363,7 +8387,9 @@ const server =
           pruneSharedKalshiCaches(nowMs, true);
           pruneDatabaseCaches(true);
           brtiStream.pruneStaleQuotes(nowMs, 5 * 60_000);
+          pruneOrderbookFlowHistory(nowMs, true);
           botManager.pruneAllBots(nowSec, true);
+          coinbaseBotManager.pruneAllBots(nowMs, true);
           const maybeGc = (globalThis as { gc?: () => void }).gc;
           if (typeof maybeGc === "function") {
             try {

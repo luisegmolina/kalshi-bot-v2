@@ -13,7 +13,7 @@ import { VALID_PROB_MODELS } from "./probModels.js";
 import { VALID_LIQUIDITY_GUARD_MODES, VALID_SIZING_MODES } from "./positionSizing.js";
 
 export const CONFIG_BACKUP_SCHEMA = "kalshi-quant-config-v1" as const;
-export const CONFIG_BACKUP_APP_VERSION = "2.185.0";
+export const CONFIG_BACKUP_APP_VERSION = "2.186.0";
 export const MAX_IMPORT_PAYLOAD_BYTES = 120_000;
 export const MAX_IMPORT_CUSTOM_PRESETS = 30;
 
@@ -118,6 +118,10 @@ export const EXPORTABLE_CONFIG_KEYS: ReadonlyArray<keyof BotConfig> = [
   "panic_window_sec",
   "panic_min_time_remaining_sec",
   "cooldown_markets_after_loss",
+  "shadow_ofi_vpin_enabled",
+  "shadow_as_binary_maker_enabled",
+  "shadow_vpin_toxic_threshold",
+  "shadow_maker_queue_penetration_cents",
 ];
 
 export const EXPORTABLE_CONFIG_KEY_SET = new Set<string>(EXPORTABLE_CONFIG_KEYS as readonly string[]);

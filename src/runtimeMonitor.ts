@@ -114,7 +114,7 @@ export function evaluateRuntimeHealthCheck(params: {
 }): RuntimeHealthAlert[] {
   const now = params.nowMs ?? Date.now();
   const cooldownMs = Math.max(1_000, Math.trunc(params.alertCooldownMs ?? 10 * 60_000));
-  const rssWarnMb = Math.max(128, Number(params.rssWarnThresholdMb ?? 420));
+  const rssWarnMb = Math.max(128, Number(params.rssWarnThresholdMb ?? 380));
   const lagWarnMs = Math.max(50, Number(params.lagWarnP95Ms ?? 250));
   const wsWarnSec = Math.max(15, Number(params.wsDisconnectWarnSec ?? 60));
   let rssMb = params.rssMb ?? Number((process.memoryUsage().rss / (1024 * 1024)).toFixed(1));

@@ -244,6 +244,8 @@ export const CONFIG_NUMERIC_FIELD_SPECS: Record<string, FieldValidationSpec> = {
   panic_window_sec: { kind: "int", min: 5, max: 120, decimals: 0, labelEs: "Ventana Panic-Fade (seg)", labelEn: "Panic-Fade window (s)" },
   panic_min_time_remaining_sec: { kind: "int", min: 60, max: 720, decimals: 0, labelEs: "Tiempo mínimo restante Panic-Fade (seg)", labelEn: "Panic-Fade min time remaining (s)" },
   cooldown_markets_after_loss: { kind: "int", min: 0, max: 20, decimals: 0, labelEs: "Cooldown mercados tras pérdida", labelEn: "Cooldown markets after loss" },
+  shadow_vpin_toxic_threshold: { kind: "float", min: 0.4, max: 0.95, decimals: 2, labelEs: "Umbral toxicidad VPIN Shadow", labelEn: "Shadow VPIN toxic threshold" },
+  shadow_maker_queue_penetration_cents: { kind: "int", min: 0, max: 3, decimals: 0, labelEs: "Penetración cola Maker Shadow (¢)", labelEn: "Shadow Maker queue penetration (¢)" },
 };
 
 /**
@@ -326,6 +328,8 @@ export interface ConfigValidationInput {
   panic_window_sec?: number;
   panic_min_time_remaining_sec?: number;
   cooldown_markets_after_loss?: number;
+  shadow_vpin_toxic_threshold?: number;
+  shadow_maker_queue_penetration_cents?: number;
 }
 
 /**
@@ -589,6 +593,18 @@ export function validateBotConfigInput(v: ConfigValidationInput): string | null 
   ) {
     return "Drift máximo fallback IOC fuera de rango (0¢ a 2¢).";
   }
+  if (
+    v.shadow_vpin_toxic_threshold !== undefined &&
+    (!Number.isFinite(v.shadow_vpin_toxic_threshold) || v.shadow_vpin_toxic_threshold < 0.4 || v.shadow_vpin_toxic_threshold > 0.95)
+  ) {
+    return "Umbral toxicidad VPIN Shadow fuera de rango (0.40 a 0.95).";
+  }
+  if (
+    v.shadow_maker_queue_penetration_cents !== undefined &&
+    (!Number.isInteger(v.shadow_maker_queue_penetration_cents) || v.shadow_maker_queue_penetration_cents < 0 || v.shadow_maker_queue_penetration_cents > 3)
+  ) {
+    return "Penetración cola Maker Shadow fuera de rango (0¢ a 3¢).";
+  }
   return null;
 }
 
@@ -741,6 +757,10 @@ export function sanitizeCustomPresetSettings(
   merged.panic_window_sec = Math.trunc(clamp(num("panic_window_sec", currentCfg.panic_window_sec ?? 30), 5, 120));
   merged.panic_min_time_remaining_sec = Math.trunc(clamp(num("panic_min_time_remaining_sec", currentCfg.panic_min_time_remaining_sec ?? 180), 60, 720));
   merged.cooldown_markets_after_loss = Math.trunc(clamp(num("cooldown_markets_after_loss", currentCfg.cooldown_markets_after_loss ?? 3), 0, 20));
+  merged.shadow_ofi_vpin_enabled = flag("shadow_ofi_vpin_enabled", currentCfg.shadow_ofi_vpin_enabled ?? 0);
+  merged.shadow_as_binary_maker_enabled = flag("shadow_as_binary_maker_enabled", currentCfg.shadow_as_binary_maker_enabled ?? 0);
+  merged.shadow_vpin_toxic_threshold = roundCleanFloat(clamp(num("shadow_vpin_toxic_threshold", currentCfg.shadow_vpin_toxic_threshold ?? 0.65), 0.4, 0.95), 2);
+  merged.shadow_maker_queue_penetration_cents = Math.trunc(clamp(num("shadow_maker_queue_penetration_cents", currentCfg.shadow_maker_queue_penetration_cents ?? 1), 0, 3));
   merged.weekend_auto_schedule = flag("weekend_auto_schedule", currentCfg.weekend_auto_schedule ?? 1);
   if (rawSettings.blocked_hours_by_series && typeof rawSettings.blocked_hours_by_series === "object" && !Array.isArray(rawSettings.blocked_hours_by_series)) {
     const cleanBlocked: Record<string, number[]> = {};

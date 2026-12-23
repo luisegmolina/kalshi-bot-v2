@@ -100,6 +100,13 @@ import {
   type WeekendBlockState,
 } from "./weekendOverreaction.js";
 import {
+  CksOfiVpinTracker,
+  QuantMakerShadowSimulator,
+  computeBoundedBinaryAsQuote,
+  type CksOfiVpinSnapshot,
+  type ShadowMakerSummary,
+} from "./quantShadowLab.js";
+import {
   detectActivePresetKey,
   extractAdaptivePresetPatch,
   getActiveProfileRiskMult,
@@ -2033,6 +2040,8 @@ export class TradingBot {
   private lastMlResolveMs = 0;
   readonly markoutTracker = new MicrostructureMarkoutTracker(400);
   readonly panicFadeTracker = new PanicFadeShadowTracker(600);
+  readonly quantOfiTracker = new CksOfiVpinTracker({ maxTickers: 40, maxTicksPerTicker: 60 });
+  readonly quantShadowSim = new QuantMakerShadowSimulator({ maxResting: 40, maxHistory: 240 });
   private panicFadePersistLastMs = 0;
   private sprint2CalibrationCache: { tsMs: number; report: OutOfSampleCalibrationReport } | null = null;
   private plattCalibrationCache: { tsMs: number; forwardTs: number; report: PlattOutOfSampleReport } | null = null;
@@ -2431,6 +2440,8 @@ export class TradingBot {
       pruned += Math.max(0, before - this.recentGlobalSlTimestamps.length);
     }
     pruned += this.panicFadeTracker.pruneStaleState(nowMs, aggressive ? 2 * 60_000 : 5 * 60_000);
+    pruned += this.quantOfiTracker.pruneStaleState(nowMs, aggressive);
+    pruned += this.quantShadowSim.pruneStaleState(nowMs, aggressive);
     if (this.client) {
       pruned += this.client.pruneInstanceCaches(nowMs, aggressive);
     }
@@ -2743,6 +2754,82 @@ export class TradingBot {
       if (res.updated && (res.createdSignal || nowMs - this.panicFadePersistLastMs >= 30_000)) {
         this.panicFadePersistLastMs = nowMs;
         savePanicFadeShadowSignals(this.userId, this.panicFadeTracker.getSignalsReadonly());
+      }
+
+      // V2.186.0 Quantitative Microstructure Shadow Lab (CKS OFI + VPIN + Bounded Binary A-S Maker)
+      // Strictly Shadow-only behind OFF-by-default flags: NEVER places live orders or relaxes 42c/50c floors.
+      const shadowOfiOn = Number(cfg.shadow_ofi_vpin_enabled ?? 0) === 1;
+      const shadowAsOn = Number(cfg.shadow_as_binary_maker_enabled ?? 0) === 1;
+      if (shadowOfiOn || shadowAsOn) {
+        const vpinThresh = Number(cfg.shadow_vpin_toxic_threshold ?? 0.65);
+        const queuePen = Math.max(0, Math.min(3, Math.trunc(Number(cfg.shadow_maker_queue_penetration_cents ?? 1))));
+        const yBid = Number(nextQuote.yes_bid ?? 0);
+        const yAsk = Number(nextQuote.yes_ask ?? 0);
+        const nBid = Number(nextQuote.no_bid ?? 0);
+        const nAsk = Number(nextQuote.no_ask ?? 0);
+        const ofiSnap =
+          yBid > 0 && yAsk > yBid
+            ? this.quantOfiTracker.recordQuote(
+                {
+                  ticker,
+                  tsMs: nowMs,
+                  yesBidCents: yBid,
+                  yesBidSize: Math.max(1, Number((nextQuote as any).yes_bid_size ?? 25)),
+                  yesAskCents: yAsk,
+                  yesAskSize: Math.max(1, Number((nextQuote as any).yes_ask_size ?? 25)),
+                },
+                { vpinToxicThreshold: vpinThresh }
+              )
+            : null;
+
+        if (shadowAsOn && yBid > 0 && yAsk > 0 && nBid > 0 && nAsk > 0) {
+          this.quantShadowSim.onMarketTick({
+            ticker,
+            yesBidCents: yBid,
+            yesAskCents: yAsk,
+            noBidCents: nBid,
+            noAskCents: nAsk,
+            nowMs,
+            ofiSnapshot: ofiSnap,
+            vpinCancelThreshold: vpinThresh,
+          });
+          const lastAn = this.lastMlAnalysisByTicker.get(ticker);
+          if (lastAn && timeRemSec !== null && timeRemSec >= 120 && timeRemSec <= 860) {
+            const pYes = Number(lastAn.analysis?.prob_models?.ensemble ?? NaN);
+            if (Number.isFinite(pYes) && pYes > 0.05 && pYes < 0.95) {
+              const candSide: "yes" | "no" = pYes >= 0.5 ? "yes" : "no";
+              const sideProb = candSide === "yes" ? pYes : 1 - pYes;
+              const sideBid = candSide === "yes" ? yBid : nBid;
+              const sideAsk = candSide === "yes" ? yAsk : nAsk;
+              const plan = computeBoundedBinaryAsQuote({
+                side: candSide,
+                fairSideProb: sideProb,
+                bidCents: sideBid,
+                askCents: sideAsk,
+                secondsLeft: timeRemSec,
+                contracts: Math.max(1, Math.trunc(Number(cfg.contracts_per_trade ?? 3))),
+                ofiSnapshot: ofiSnap,
+                vpinBlockThreshold: vpinThresh,
+                makerMinCents: Math.max(42, Number(cfg.price_floor_maker_cents ?? 42)),
+                maxCoreCents: Math.min(66, Math.max(42, Number(cfg.max_price_cents ?? 66))),
+                minEdgeMakerCents: Math.max(7, Number(cfg.edge_min_maker_cents ?? 7)),
+              });
+              if (plan.shouldQuote) {
+                this.quantShadowSim.submitShadowQuote({
+                  ticker,
+                  seriesTicker: series,
+                  side: candSide,
+                  limitCents: plan.quotePriceCents,
+                  contracts: Math.max(1, Math.trunc(Number(cfg.contracts_per_trade ?? 3))),
+                  fairSideProb: sideProb,
+                  estEdgeCents: plan.netEdgeCents,
+                  nowMs,
+                  queuePenetrationCents: queuePen,
+                });
+              }
+            }
+          }
+        }
       }
     } catch {
       // Shadow evaluator must never interrupt live quote processing
@@ -5440,6 +5527,7 @@ export class TradingBot {
         if (settledShadow > 0) {
           savePanicFadeShadowSignals(this.userId, this.panicFadeTracker.getSignalsReadonly());
         }
+        this.quantShadowSim.resolveTicker(tk, mlOutcomeYes);
       }
       if (this.openPositions[tk]) {
         delete this.openPositions[tk];
@@ -8645,6 +8733,29 @@ export class TradingBot {
 
   getPanicFadeShadowSummary(recentLimit = 30): PanicFadeShadowSummary {
     return this.panicFadeTracker.getSummary(recentLimit);
+  }
+
+  getQuantShadowLabSummary(): {
+    ofi_vpin_enabled: boolean;
+    as_binary_maker_enabled: boolean;
+    vpin_toxic_threshold: number;
+    maker_queue_penetration_cents: number;
+    tracked_ofi_tickers: number;
+    simulator: ShadowMakerSummary;
+    sample_ofi: CksOfiVpinSnapshot | null;
+  } {
+    const cfg = getConfig(this.userId);
+    const activeTk = this.lastMarketData?.ticker || "";
+    const vpinThresh = Number(cfg.shadow_vpin_toxic_threshold ?? 0.65);
+    return {
+      ofi_vpin_enabled: Number(cfg.shadow_ofi_vpin_enabled ?? 0) === 1,
+      as_binary_maker_enabled: Number(cfg.shadow_as_binary_maker_enabled ?? 0) === 1,
+      vpin_toxic_threshold: vpinThresh,
+      maker_queue_penetration_cents: Math.max(0, Math.min(3, Math.trunc(Number(cfg.shadow_maker_queue_penetration_cents ?? 1)))),
+      tracked_ofi_tickers: this.quantOfiTracker.size(),
+      simulator: this.quantShadowSim.getSummary(),
+      sample_ofi: activeTk ? this.quantOfiTracker.getSnapshot(activeTk, { vpinToxicThreshold: vpinThresh }) : null,
+    };
   }
 
   getSprint2MarkoutSummary(recentLimit = 30): MarkoutSummary {

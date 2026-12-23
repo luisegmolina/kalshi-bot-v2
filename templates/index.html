@@ -2751,6 +2751,33 @@
                     </div>
                   </div>
                 </div>
+                <div class="pt-3 mt-3 border-t border-white/[0.07]">
+                  <div class="text-[11px] font-mono uppercase tracking-wider text-indigo-300 font-bold mb-2">V2.186.0 · Quant Lab Shadow (CKS OFI/VPIN &amp; Binary A-S Maker — Solo Shadow / OFF en LIVE)</div>
+                  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                    <div title="Modo Shadow exclusivamente (OFF por defecto). Calcula OFI nivel evento (Cont-Kukanov-Stoikov) y VPIN de toxicidad sin emitir órdenes reales.">
+                      <label class="block text-[11px] text-indigo-300 font-semibold mb-1">shadow_ofi_vpin_enabled</label>
+                      <select name="shadow_ofi_vpin_enabled" id="cfg_shadow_ofi_vpin_enabled" class="field">
+                        <option value="0" {% if cfg.shadow_ofi_vpin_enabled != 1 %}selected{% endif %}>OFF (0 · Default seguro)</option>
+                        <option value="1" {% if cfg.shadow_ofi_vpin_enabled == 1 %}selected{% endif %}>ON (1 · Solo Shadow)</option>
+                      </select>
+                    </div>
+                    <div title="Modo Shadow exclusivamente (OFF por defecto). Simula cotizaciones Maker Avellaneda-Stoikov acotadas en [0,1] respetando piso ≥42¢, cruce real de límite y markout +5s/+30s/+60s.">
+                      <label class="block text-[11px] text-indigo-300 font-semibold mb-1">shadow_as_binary_maker_enabled</label>
+                      <select name="shadow_as_binary_maker_enabled" id="cfg_shadow_as_binary_maker_enabled" class="field">
+                        <option value="0" {% if cfg.shadow_as_binary_maker_enabled != 1 %}selected{% endif %}>OFF (0 · Default seguro)</option>
+                        <option value="1" {% if cfg.shadow_as_binary_maker_enabled == 1 %}selected{% endif %}>ON (1 · Solo Shadow)</option>
+                      </select>
+                    </div>
+                    <div title="Umbral de toxicidad VPIN [0.40–0.95] para cancelar/evitar cotizaciones Maker Shadow ante flujo informado adverso.">
+                      <label class="block text-[11px] text-slate-300 mb-1">shadow_vpin_toxic_threshold</label>
+                      <input type="number" step="0.01" min="0.40" max="0.95" name="shadow_vpin_toxic_threshold" id="cfg_shadow_vpin_toxic_threshold" value="{{ cfg.shadow_vpin_toxic_threshold if cfg.shadow_vpin_toxic_threshold is defined else 0.65 }}" class="field font-mono" />
+                    </div>
+                    <div title="Penetración mínima de cola (¢) exigida para simular un fill Maker pasivo realista (ask futuro ≤ límite − penetración).">
+                      <label class="block text-[11px] text-slate-300 mb-1">shadow_maker_queue_penetration_cents (¢)</label>
+                      <input type="number" step="1" min="0" max="3" name="shadow_maker_queue_penetration_cents" id="cfg_shadow_maker_queue_penetration_cents" value="{{ cfg.shadow_maker_queue_penetration_cents if cfg.shadow_maker_queue_penetration_cents is defined else 1 }}" class="field font-mono" />
+                    </div>
+                  </div>
+                </div>
               </div>
             </details>
 

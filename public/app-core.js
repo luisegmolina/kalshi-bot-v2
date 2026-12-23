@@ -101,6 +101,8 @@
       panic_window_sec: { kind: "int", min: 5, max: 120, decimals: 0, es: "Ventana Panic-Fade (seg)", en: "Panic-Fade window (s)" },
       panic_min_time_remaining_sec: { kind: "int", min: 60, max: 720, decimals: 0, es: "Tiempo mínimo restante Panic-Fade (seg)", en: "Panic-Fade min time remaining (s)" },
       cooldown_markets_after_loss: { kind: "int", min: 0, max: 20, decimals: 0, es: "Cooldown mercados tras pérdida", en: "Cooldown markets after loss" },
+      shadow_vpin_toxic_threshold: { kind: "float", min: 0.4, max: 0.95, decimals: 2, es: "Umbral toxicidad VPIN Shadow", en: "Shadow VPIN toxic threshold" },
+      shadow_maker_queue_penetration_cents: { kind: "int", min: 0, max: 3, decimals: 0, es: "Penetración cola Maker Shadow (¢)", en: "Shadow Maker queue penetration (¢)" },
     };
 
     function roundCleanClient(val, decimals = 4) {
