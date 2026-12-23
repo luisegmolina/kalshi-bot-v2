@@ -42,6 +42,27 @@ function medianSorted(sorted: number[]): number {
 }
 
 /**
+ * Zero-array fast extractor for Bitstamp `order_book_<pair>` WebSocket frames.
+ * Avoids JSON.parse allocating 200+ nested bid/ask level arrays every 100ms just to read L1 top-of-book.
+ */
+export function extractBitstampTopOfBook(
+  rawText: string
+): { pair: string; bid: number; ask: number } | null {
+  if (!rawText || !rawText.includes('"event":"data"')) return null;
+  const chMatch = /"channel"\s*:\s*"order_book_([a-z0-9]+)"/i.exec(rawText);
+  if (!chMatch) return null;
+  const bidMatch = /"bids"\s*:\s*\[\s*\[\s*"([0-9]+(?:\.[0-9]+)?)"/.exec(rawText);
+  const askMatch = /"asks"\s*:\s*\[\s*\[\s*"([0-9]+(?:\.[0-9]+)?)"/.exec(rawText);
+  if (!bidMatch || !askMatch) return null;
+  const bid = Number(bidMatch[1]);
+  const ask = Number(askMatch[1]);
+  if (!Number.isFinite(bid) || bid <= 0 || !Number.isFinite(ask) || ask <= 0 || ask < bid) {
+    return null;
+  }
+  return { pair: chMatch[1].toLowerCase(), bid, ask };
+}
+
+/**
  * Computes a CF Benchmarks BRTI-aligned composite spot from live L1 orderbook midpoints `(bid+ask)/2`.
  * Drops stale feeds (> maxAgeMs) and rejects single-exchange outlier spikes (> 0.45% from median when >= 3 feeds).
  */
@@ -718,18 +739,12 @@ export class BrtiStreamHub {
       ws.on("message", (raw) => {
         this.bsLastFrameMs = Date.now();
         try {
-          const msg = JSON.parse(raw.toString());
-          if (msg?.event !== "data" || typeof msg.channel !== "string") return;
-          const pair = msg.channel.replace("order_book_", "").toLowerCase();
-          const series = this.bsPairToSeries.get(pair);
+          const text = typeof raw === "string" ? raw : raw.toString();
+          const parsedTop = extractBitstampTopOfBook(text);
+          if (!parsedTop) return;
+          const series = this.bsPairToSeries.get(parsedTop.pair);
           if (!series) return;
-          const bids = msg?.data?.bids;
-          const asks = msg?.data?.asks;
-          const bid = Array.isArray(bids) && bids.length > 0 ? Number(bids[0][0]) : NaN;
-          const ask = Array.isArray(asks) && asks.length > 0 ? Number(asks[0][0]) : NaN;
-          if (Number.isFinite(bid) && bid > 0 && Number.isFinite(ask) && ask > 0 && ask >= bid) {
-            this.recordExternalQuote(series, "bitstamp", bid, ask, Date.now());
-          }
+          this.recordExternalQuote(series, "bitstamp", parsedTop.bid, parsedTop.ask, Date.now());
         } catch {}
       });
       ws.on("error", () => {});

@@ -339,6 +339,11 @@ export class CoinbaseWsStream {
           }
         }
 
+        // Bound L2 Maps strictly near top-of-book (Top 32 levels) to eliminate unbounded
+        // thousands-of-levels retention and per-frame O(N log N) sorting churn on 512 MB containers.
+        CoinbaseWsStream.trimSideMapToTopN(b.bids, "bid", 32, 64);
+        CoinbaseWsStream.trimSideMapToTopN(b.asks, "ask", 32, 64);
+
         b.lastMarketUpdateMs = nowMs;
         const summary = this.computeBookSummaryFromState(pid, b, String(msg?.timestamp || ""));
         if (summary) {
@@ -346,6 +351,34 @@ export class CoinbaseWsStream {
         }
       }
     }
+  }
+
+  private static trimSideMapToTopN(
+    sideMap: Map<number, number>,
+    side: "bid" | "ask",
+    keepN = 32,
+    triggerSize = 64
+  ): number {
+    if (sideMap.size <= triggerSize) return 0;
+    const entries = Array.from(sideMap.entries());
+    entries.sort(side === "bid" ? (a, c) => c[0] - a[0] : (a, c) => a[0] - c[0]);
+    const dropped = Math.max(0, entries.length - keepN);
+    sideMap.clear();
+    const limit = Math.min(keepN, entries.length);
+    for (let i = 0; i < limit; i++) {
+      sideMap.set(entries[i][0], entries[i][1]);
+    }
+    return dropped;
+  }
+
+  /** Trims all tracked L2 side maps down to top-N levels (called during periodic memory housekeeping). */
+  pruneBooks(keepN = 24): number {
+    let dropped = 0;
+    for (const b of this.books.values()) {
+      dropped += CoinbaseWsStream.trimSideMapToTopN(b.bids, "bid", keepN, keepN);
+      dropped += CoinbaseWsStream.trimSideMapToTopN(b.asks, "ask", keepN, keepN);
+    }
+    return dropped;
   }
 
   private computeBookSummaryFromState(
@@ -423,6 +456,12 @@ export class CoinbaseWsStream {
   }
 
   getDiagnostics() {
+    let totalBidLevels = 0;
+    let totalAskLevels = 0;
+    for (const b of this.books.values()) {
+      totalBidLevels += b.bids.size;
+      totalAskLevels += b.asks.size;
+    }
     return {
       connected: Boolean(this.socket && this.socket.readyState === 1),
       reconnectAttempts: this.reconnectAttempts,
@@ -431,6 +470,8 @@ export class CoinbaseWsStream {
       activeListenerCount: this.socketListeners.length,
       hasReconnectTimer: Boolean(this.reconnectTimer),
       hasWatchdogTimer: Boolean(this.watchdogTimer),
+      trackedBookBidLevels: totalBidLevels,
+      trackedBookAskLevels: totalAskLevels,
     };
   }
 
@@ -469,6 +510,11 @@ export class CoinbaseWsStream {
       this.reconnectTimer = null;
     }
     this.detachSocketOnly();
+    for (const b of this.books.values()) {
+      b.bids.clear();
+      b.asks.clear();
+      b.hasSnapshot = false;
+    }
     this.onStateChange?.("CLOSED");
   }
 }

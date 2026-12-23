@@ -13,6 +13,9 @@ import {
   getOpenPositions,
   getRecentTrades,
   getTodayRealizedPnl,
+  getUserById,
+  isSubscriptionActive,
+  listCoinbaseConfigUserIds,
   logEvent,
   recordCoinbaseTradesBatch,
   saveCoinbaseConfig,
@@ -462,15 +465,25 @@ export class CoinbaseUserBot {
         this.lastError = null;
         if (cfg.mode === "paper") {
           this.paperStartSessionMs = Date.now();
-          saveCoinbaseConfig(this.userId, {
-            auto_running: true,
-            paper_started_at: cfg.paper_started_at || new Date().toISOString(),
-          });
+          saveCoinbaseConfig(
+            this.userId,
+            {
+              auto_running: true,
+              stopped_by_user: false,
+              paper_started_at: cfg.paper_started_at || new Date().toISOString(),
+            },
+            { durableSync: true }
+          );
         } else {
-          saveCoinbaseConfig(this.userId, {
-            auto_running: true,
-            live_activated_at: cfg.live_activated_at || new Date().toISOString(),
-          });
+          saveCoinbaseConfig(
+            this.userId,
+            {
+              auto_running: true,
+              stopped_by_user: false,
+              live_activated_at: cfg.live_activated_at || new Date().toISOString(),
+            },
+            { durableSync: true }
+          );
         }
 
         // Start WebSocket stream
@@ -534,9 +547,10 @@ export class CoinbaseUserBot {
     return this.startingPromise;
   }
 
-  stop(reason = "Detenido por el usuario"): void {
+  stop(reason = "Detenido por el usuario", opts?: { preserveAutoRunning?: boolean }): void {
     const wasRunning = this.running;
     this.running = false;
+    this.startingPromise = null;
 
     if (this.pollTimer) {
       clearInterval(this.pollTimer);
@@ -560,10 +574,16 @@ export class CoinbaseUserBot {
     }
 
     this.flushBatchedPersistence();
-    saveCoinbaseConfig(this.userId, {
-      auto_running: false,
-      paper_accumulated_sec: cfg.paper_accumulated_sec + extraPaperSec,
-    });
+    const preserveAuto = Boolean(opts?.preserveAutoRunning);
+    saveCoinbaseConfig(
+      this.userId,
+      {
+        auto_running: preserveAuto ? cfg.auto_running : false,
+        stopped_by_user: preserveAuto ? Boolean(cfg.stopped_by_user) : true,
+        paper_accumulated_sec: cfg.paper_accumulated_sec + extraPaperSec,
+      },
+      { durableSync: !preserveAuto }
+    );
 
     if (wasRunning) {
       logEvent("INFO", `⏹️ Motor Coinbase detenido: ${reason}`, this.userId);
@@ -1656,6 +1676,9 @@ export class CoinbaseUserBot {
       this.pendingTradesBuffer.splice(0, drop);
       pruned += drop;
     }
+    if (this.wsStream) {
+      pruned += this.wsStream.pruneBooks(aggressive ? 16 : 24);
+    }
     if (this.client) {
       pruned += this.client.pruneMemCache(nowMs, aggressive);
     }
@@ -1713,14 +1736,60 @@ export class CoinbaseBotManager {
     return pruned;
   }
 
-  shutdownAll(reason = "Apagado ordenado del servidor"): void {
+  /**
+   * Restores Coinbase PAPER bots that were running prior to a server restart/crash (`auto_running === true`
+   * and `!stopped_by_user`). Strict safety invariant: NEVER auto-starts `mode === "live"`.
+   */
+  async restorePaperBotsOnBoot(): Promise<{ restoredUserIds: number[]; skippedLiveUserIds: number[] }> {
+    const restoredUserIds: number[] = [];
+    const skippedLiveUserIds: number[] = [];
+    const userIds = listCoinbaseConfigUserIds();
+    for (const uid of userIds) {
+      const cfg = getCoinbaseConfig(uid);
+      if (!cfg.auto_running || cfg.stopped_by_user) continue;
+      if (cfg.mode !== "paper") {
+        skippedLiveUserIds.push(uid);
+        logEvent(
+          "WARN",
+          "🛡️ Motor Coinbase LIVE no se auto-reanuda tras reinicio por seguridad; inicia manualmente desde el panel tras revisar estado.",
+          uid
+        );
+        continue;
+      }
+      const user = getUserById(uid);
+      if (user && !isSubscriptionActive(user)) continue;
+      const bot = this.getBot(uid);
+      if (bot.getStatus().running) continue;
+      try {
+        const res = await bot.start();
+        if (res.ok) {
+          restoredUserIds.push(uid);
+          logEvent(
+            "INFO",
+            "♻️ Motor Coinbase (MODO PAPER) restaurado automáticamente tras reinicio del servidor.",
+            uid
+          );
+        }
+      } catch (err: any) {
+        logEvent(
+          "WARN",
+          `⚠️ No se pudo auto-reanudar Coinbase PAPER tras reinicio: ${err?.message || String(err)}`,
+          uid
+        );
+      }
+    }
+    return { restoredUserIds, skippedLiveUserIds };
+  }
+
+  shutdownAll(reason = "Apagado ordenado del servidor", opts?: { preserveAutoRunning?: boolean }): void {
+    const preserve = opts?.preserveAutoRunning !== false;
     for (const b of this.bots.values()) {
-      b.stop(reason);
+      b.stop(reason, { preserveAutoRunning: preserve });
     }
   }
 
   resetForTest(): void {
-    this.shutdownAll("Test cleanup");
+    this.shutdownAll("Test cleanup", { preserveAutoRunning: false });
     this.bots.clear();
   }
 }

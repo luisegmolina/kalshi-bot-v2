@@ -31,6 +31,8 @@ export interface AutomatonFunnelSeriesCounters {
   blocked_by_eth_stricter: number;
   passed_anti_slippage: number;
   blocked_by_anti_slippage: number;
+  blocked_post_antislip: number;
+  post_antislip_reasons: Record<string, number>;
   smart_maker_sent: number;
   smart_maker_filled: number;
   smart_maker_expired: number;
@@ -45,6 +47,8 @@ export interface AutomatonFunnelCounters extends AutomatonFunnelSeriesCounters {
   updated_at: string;
 }
 
+const MAX_POST_ANTISLIP_REASON_KEYS = 24;
+
 function createEmptySeriesBucket(): AutomatonFunnelSeriesCounters {
   return {
     scans_total: 0,
@@ -55,6 +59,8 @@ function createEmptySeriesBucket(): AutomatonFunnelSeriesCounters {
     blocked_by_eth_stricter: 0,
     passed_anti_slippage: 0,
     blocked_by_anti_slippage: 0,
+    blocked_post_antislip: 0,
+    post_antislip_reasons: {},
     smart_maker_sent: 0,
     smart_maker_filled: 0,
     smart_maker_expired: 0,
@@ -80,6 +86,41 @@ function ensureSeriesBucket(counters: AutomatonFunnelCounters, series: string): 
     counters.by_series[key] = createEmptySeriesBucket();
   }
   return counters.by_series[key];
+}
+
+function bumpPostAntislipReason(map: Record<string, number>, rawKey: string): void {
+  const clean = String(rawKey || "other")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 40) || "other";
+  if (clean in map || Object.keys(map).length < MAX_POST_ANTISLIP_REASON_KEYS) {
+    map[clean] = (map[clean] || 0) + 1;
+  } else {
+    map.other = (map.other || 0) + 1;
+  }
+}
+
+/**
+ * Records any explicit discard occurring AFTER `passed_anti_slippage` (QDI gate, Smart Maker cooldown,
+ * IOC drift/RT-edge abort, sizing=0, liquidity guard, trailing lock, portfolio risk supervisor, etc.)
+ * so the 15m funnel never suffers silent `anti-slip=N -> órdenes=0` drops.
+ */
+export function recordFunnelPostAntislipBlock(
+  counters: AutomatonFunnelCounters,
+  series: string,
+  reasonKey: string,
+  nowMs = Date.now()
+): void {
+  const bucket = ensureSeriesBucket(counters, series);
+  counters.blocked_post_antislip = (counters.blocked_post_antislip || 0) + 1;
+  bucket.blocked_post_antislip = (bucket.blocked_post_antislip || 0) + 1;
+  if (!counters.post_antislip_reasons) counters.post_antislip_reasons = {};
+  if (!bucket.post_antislip_reasons) bucket.post_antislip_reasons = {};
+  bumpPostAntislipReason(counters.post_antislip_reasons, reasonKey);
+  bumpPostAntislipReason(bucket.post_antislip_reasons, reasonKey);
+  counters.updated_at = new Date(nowMs).toISOString();
 }
 
 export function recordFunnelStep(
@@ -159,6 +200,17 @@ export function formatFunnelSummaryEs(counters: AutomatonFunnelCounters): string
     counters.ioc_fallback_approved > 0 || counters.ioc_fallback_aborted_drift > 0
       ? ` | IOC aprob=${counters.ioc_fallback_approved} abort_drift=${counters.ioc_fallback_aborted_drift}`
       : "";
+  const postBlocked = Number(counters.blocked_post_antislip || 0);
+  let postPart = "";
+  if (postBlocked > 0) {
+    const reasons = Object.entries(counters.post_antislip_reasons || {})
+      .filter(([, count]) => count > 0)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([k, v]) => `${k}:${v}`)
+      .join(", ");
+    postPart = ` → post-slip bloq=${postBlocked}${reasons ? ` [${reasons}]` : ""}`;
+  }
   return (
     `Embudo 15m: escaneos=${counters.scans_total}` +
     ` → tiempo/gamma=${counters.passed_time_gamma}` +
@@ -168,6 +220,7 @@ export function formatFunnelSummaryEs(counters: AutomatonFunnelCounters): string
     (counters.blocked_by_eth_stricter > 0 ? ` (ETH+2¢ bloq=${counters.blocked_by_eth_stricter})` : "") +
     ` → anti-slip=${counters.passed_anti_slippage}` +
     (counters.blocked_by_anti_slippage > 0 ? ` (bloq=${counters.blocked_by_anti_slippage})` : "") +
+    postPart +
     ` → órdenes=${counters.orders_sent}` +
     smPart +
     iocPart

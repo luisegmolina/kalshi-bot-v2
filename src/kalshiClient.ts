@@ -14,9 +14,9 @@ const KALSHI_KEEPALIVE_DISPATCHER: unknown = (() => {
     const undiciMod = req("undici");
     if (undiciMod && typeof undiciMod.Agent === "function") {
       return new undiciMod.Agent({
-        keepAliveTimeout: 60_000,
-        keepAliveMaxTimeout: 300_000,
-        connections: 48,
+        keepAliveTimeout: 30_000,
+        keepAliveMaxTimeout: 90_000,
+        connections: 12,
         pipelining: 1,
         connect: { timeout: 2_000 },
       });

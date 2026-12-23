@@ -102,6 +102,7 @@ export function getRuntimeHealthMetrics(): RuntimeHealthMetrics {
 export function evaluateRuntimeHealthCheck(params: {
   nowMs?: number;
   rssMb?: number;
+  rssSoftReliefThresholdMb?: number;
   rssWarnThresholdMb?: number;
   lagMetrics?: EventLoopLagMetrics;
   lagWarnP95Ms?: number;
@@ -109,12 +110,16 @@ export function evaluateRuntimeHealthCheck(params: {
   wsDetail?: string;
   wsDisconnectWarnSec?: number;
   alertCooldownMs?: number;
-  onMemoryPressure?: (rssBeforeMb: number) => number | void;
+  onMemoryPressure?: (rssBeforeMb: number, mode?: "soft" | "hard") => number | void;
   onAlert?: (alert: RuntimeHealthAlert) => void;
 }): RuntimeHealthAlert[] {
   const now = params.nowMs ?? Date.now();
   const cooldownMs = Math.max(1_000, Math.trunc(params.alertCooldownMs ?? 10 * 60_000));
   const rssWarnMb = Math.max(128, Number(params.rssWarnThresholdMb ?? 380));
+  const rssSoftMb = Math.max(
+    96,
+    Math.min(rssWarnMb, Number(params.rssSoftReliefThresholdMb ?? Math.min(270, rssWarnMb - 40)))
+  );
   const lagWarnMs = Math.max(50, Number(params.lagWarnP95Ms ?? 250));
   const wsWarnSec = Math.max(15, Number(params.wsDisconnectWarnSec ?? 60));
   let rssMb = params.rssMb ?? Number((process.memoryUsage().rss / (1024 * 1024)).toFixed(1));
@@ -146,35 +151,40 @@ export function evaluateRuntimeHealthCheck(params: {
     });
   }
 
+  // Proactive soft memory relief: runs on EVERY sweep above soft threshold (never blocked by alert cooldown)
+  // so caches & V8 heap are reclaimed BEFORE RSS climbs into the danger zone (380+ MB / 512 MB limit).
+  let rssAfterNote = "";
+  if (rssMb > rssSoftMb && params.onMemoryPressure) {
+    const beforeMb = rssMb;
+    const mode: "soft" | "hard" = rssMb > rssWarnMb ? "hard" : "soft";
+    try {
+      const res = params.onMemoryPressure(beforeMb, mode);
+      const remeasuredMb =
+        typeof res === "number" && Number.isFinite(res) && res > 0
+          ? res
+          : Number((process.memoryUsage().rss / (1024 * 1024)).toFixed(1));
+      rssMb = remeasuredMb;
+      if (beforeMb - remeasuredMb >= 1) {
+        rssAfterNote = ` [tras limpieza/GC desde ${beforeMb.toFixed(1)} MB]`;
+      }
+    } catch {}
+  }
+
   if (rssMb > rssWarnMb && now - lastRssWarnMs >= cooldownMs) {
-    let rssAfterNote = "";
-    if (params.onMemoryPressure) {
-      const beforeMb = rssMb;
-      try {
-        const res = params.onMemoryPressure(beforeMb);
-        const remeasuredMb =
-          typeof res === "number" && Number.isFinite(res) && res > 0
-            ? res
-            : Number((process.memoryUsage().rss / (1024 * 1024)).toFixed(1));
-        rssMb = remeasuredMb;
-        if (beforeMb - remeasuredMb >= 1) {
-          rssAfterNote = ` [tras limpieza/GC desde ${beforeMb.toFixed(1)} MB]`;
-        }
-      } catch {}
-    }
-    if (rssMb > rssWarnMb) {
-      lastRssWarnMs = now;
-      const msg = `Memoria RSS elevada: ${rssMb.toFixed(1)} MB${rssAfterNote} (umbral ${rssWarnMb} MB / límite 512 MB).`;
-      console.warn(`[Runtime Warning] ${msg}`);
-      dispatch({
-        kind: "high_rss",
-        ts: new Date(now).toISOString(),
-        title: "🚨 Alerta Memoria RSS Alta",
-        message: msg,
-        value: Number(rssMb.toFixed(1)),
-        threshold: rssWarnMb,
-      });
-    }
+    lastRssWarnMs = now;
+    const mu = process.memoryUsage();
+    const toMb = (b: number) => (b / (1024 * 1024)).toFixed(1);
+    const breakdown = `heap=${toMb(mu.heapUsed)}/${toMb(mu.heapTotal)} MB, ext=${toMb(mu.external)} MB, ab=${toMb(mu.arrayBuffers)} MB`;
+    const msg = `Memoria RSS elevada: ${rssMb.toFixed(1)} MB${rssAfterNote} (${breakdown} · umbral ${rssWarnMb} MB / límite 512 MB).`;
+    console.warn(`[Runtime Warning] ${msg}`);
+    dispatch({
+      kind: "high_rss",
+      ts: new Date(now).toISOString(),
+      title: "🚨 Alerta Memoria RSS Alta",
+      message: msg,
+      value: Number(rssMb.toFixed(1)),
+      threshold: rssWarnMb,
+    });
   }
 
   const wsSec = Number(params.wsDisconnectedSec ?? 0);
@@ -198,12 +208,13 @@ export function evaluateRuntimeHealthCheck(params: {
 
 export function startRuntimeMonitor(options?: {
   sweepIntervalMs?: number;
+  rssSoftReliefThresholdMb?: number;
   rssWarnThresholdMb?: number;
   lagWarnP95Ms?: number;
   wsDisconnectWarnSec?: number;
   alertCooldownMs?: number;
   healthProbe?: () => RuntimeHealthProbeResult | null;
-  onMemoryPressure?: (rssBeforeMb: number) => number | void;
+  onMemoryPressure?: (rssBeforeMb: number, mode?: "soft" | "hard") => number | void;
   onAlert?: (alert: RuntimeHealthAlert) => void;
   forceInTest?: boolean;
 }): void {
@@ -231,6 +242,7 @@ export function startRuntimeMonitor(options?: {
       } catch {}
     }
     evaluateRuntimeHealthCheck({
+      rssSoftReliefThresholdMb: options?.rssSoftReliefThresholdMb,
       rssWarnThresholdMb: options?.rssWarnThresholdMb,
       lagWarnP95Ms: options?.lagWarnP95Ms,
       wsDisconnectWarnSec: options?.wsDisconnectWarnSec,

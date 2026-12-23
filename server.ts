@@ -8376,20 +8376,23 @@ const server =
             1
           );
         }
-        const runMemoryPressureRelief = (): number => {
+        const runMemoryPressureRelief = (_rssBeforeMb?: number, mode: "soft" | "hard" = "hard"): number => {
           const nowMs = Date.now();
           const nowSec = Math.trunc(nowMs / 1000);
+          const aggressive = mode === "hard";
           PREVIEW_ANALYSIS_CACHE.clear();
           COPILOT_CACHE.clear();
           PUBLIC_KALSHI_CACHE.clear();
-          PAST_CACHE.clear();
-          pruneMarketAnalyzerCaches(nowMs, true);
-          pruneSharedKalshiCaches(nowMs, true);
-          pruneDatabaseCaches(true);
-          brtiStream.pruneStaleQuotes(nowMs, 5 * 60_000);
-          pruneOrderbookFlowHistory(nowMs, true);
-          botManager.pruneAllBots(nowSec, true);
-          coinbaseBotManager.pruneAllBots(nowMs, true);
+          if (aggressive) {
+            PAST_CACHE.clear();
+          }
+          pruneMarketAnalyzerCaches(nowMs, aggressive);
+          pruneSharedKalshiCaches(nowMs, aggressive);
+          pruneDatabaseCaches(aggressive);
+          brtiStream.pruneStaleQuotes(nowMs, aggressive ? 5 * 60_000 : 10 * 60_000);
+          pruneOrderbookFlowHistory(nowMs, aggressive);
+          botManager.pruneAllBots(nowSec, aggressive);
+          coinbaseBotManager.pruneAllBots(nowMs, aggressive);
           const maybeGc = (globalThis as { gc?: () => void }).gc;
           if (typeof maybeGc === "function") {
             try {
@@ -8401,6 +8404,7 @@ const server =
         let adminWsDisconnectedSinceMs = 0;
         startRuntimeMonitor({
           sweepIntervalMs: 2 * 60_000,
+          rssSoftReliefThresholdMb: 270,
           rssWarnThresholdMb: 380,
           lagWarnP95Ms: 250,
           wsDisconnectWarnSec: 60,
@@ -8440,6 +8444,8 @@ const server =
         });
         brtiStream.ensureStarted();
         botManager.startSupervisor(15_000);
+        // Auto-resume Coinbase PAPER bots that were running before server restart (NEVER auto-starts LIVE!)
+        void coinbaseBotManager.restorePaperBotsOnBoot().catch(() => {});
       })
     : null;
 
@@ -8462,7 +8468,7 @@ async function gracefulShutdown(signal: string, exitCode = 0, emergency = false)
     } catch {}
   }
   brtiStream.stop();
-  coinbaseBotManager.shutdownAll(`Servidor reiniciando (${signal}).`);
+  coinbaseBotManager.shutdownAll(`Servidor reiniciando (${signal}).`, { preserveAutoRunning: true });
   await coinbaseBacktestJobManager.shutdown().catch(() => {});
   botManager.stopSupervisor();
   botManager.stopAllShadowBots(`Servidor reiniciando (${signal}).`);

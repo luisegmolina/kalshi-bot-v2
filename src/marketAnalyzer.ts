@@ -56,9 +56,9 @@ const MARKET_FEED_DISPATCHER: any = (() => {
     const undiciMod = req("undici");
     if (undiciMod && typeof undiciMod.Agent === "function") {
       return new undiciMod.Agent({
-        keepAliveTimeout: 45_000,
-        keepAliveMaxTimeout: 120_000,
-        connections: 48,
+        keepAliveTimeout: 20_000,
+        keepAliveMaxTimeout: 60_000,
+        connections: 10,
         pipelining: 1,
         connect: { timeout: 1_500 },
       });

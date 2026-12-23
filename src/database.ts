@@ -550,6 +550,7 @@ export interface CoinbaseUserConfig {
   s1_live_validated: boolean;
   s2_live_validated: boolean;
   auto_running: boolean;
+  stopped_by_user?: boolean;
   paper_started_at: string | null;
   paper_accumulated_sec: number;
   min_paper_days_before_live: number;
@@ -579,6 +580,7 @@ export const DEFAULT_COINBASE_USER_CONFIG: Omit<CoinbaseUserConfig, "user_id"> =
   s1_live_validated: false,
   s2_live_validated: false,
   auto_running: false,
+  stopped_by_user: false,
   paper_started_at: null,
   paper_accumulated_sec: 0,
   min_paper_days_before_live: 7,
@@ -713,6 +715,7 @@ export function getMemoryDiagnostics(): {
   collections: {
     users: number;
     configs_cached: number;
+    coinbase_configs_cached: number;
     trades: number;
     positions: number;
     logs: number;
@@ -720,10 +723,18 @@ export function getMemoryDiagnostics(): {
     telemetry_events: number;
     ml_dataset_records: number;
     ml_round_index_entries: number;
+    coinbase_trades: number;
+    coinbase_equity_snapshots: number;
+    coinbase_order_intents: number;
+    panic_fade_shadow_signals: number;
   };
 } {
   const m = process.memoryUsage();
   const toMb = (b: number) => Number((b / (1024 * 1024)).toFixed(1));
+  let cbEqCount = 0;
+  for (const arr of coinbaseEquitySnapshotsMap.values()) cbEqCount += arr.length;
+  let pfCount = 0;
+  for (const arr of panicFadeShadowSignalsMap.values()) pfCount += arr.length;
   return {
     rss_mb: toMb(m.rss),
     heap_used_mb: toMb(m.heapUsed),
@@ -733,6 +744,7 @@ export function getMemoryDiagnostics(): {
     collections: {
       users: usersMap.size,
       configs_cached: hydratedConfigCache.size,
+      coinbase_configs_cached: hydratedCoinbaseConfigCache.size,
       trades: tradesList.length,
       positions: positionsMap.size,
       logs: logsList.length,
@@ -740,11 +752,15 @@ export function getMemoryDiagnostics(): {
       telemetry_events: telemetryList.length,
       ml_dataset_records: mlDatasetList.length,
       ml_round_index_entries: mlRoundIndex ? mlRoundIndex.size : 0,
+      coinbase_trades: coinbaseTradesList.length,
+      coinbase_equity_snapshots: cbEqCount,
+      coinbase_order_intents: coinbaseOrderIntentsMap.size,
+      panic_fade_shadow_signals: pfCount,
     },
   };
 }
 
-/** Releases rebuildable in-memory database caches (ML quality report, round index, config cache under pressure). */
+/** Releases rebuildable in-memory database caches (ML quality report, round index, hourly counts, config caches under pressure). */
 export function pruneDatabaseCaches(aggressive = false): number {
   let pruned = 0;
   if (mlQualityReportCache) {
@@ -756,9 +772,17 @@ export function pruneDatabaseCaches(aggressive = false): number {
       pruned += mlRoundIndex.size;
       mlRoundIndex = null;
     }
+    if (mlHourlyQualityCounts) {
+      pruned += mlHourlyQualityCounts.size;
+      mlHourlyQualityCounts = null;
+    }
     if (hydratedConfigCache.size > 0) {
       pruned += hydratedConfigCache.size;
       hydratedConfigCache.clear();
+    }
+    if (hydratedCoinbaseConfigCache.size > 0) {
+      pruned += hydratedCoinbaseConfigCache.size;
+      hydratedCoinbaseConfigCache.clear();
     }
   }
   return pruned;
@@ -5224,6 +5248,10 @@ export function computeCoinbasePaperProgress(
     min_paper_days_before_live: Math.max(0, Number(cfg.min_paper_days_before_live ?? 7)),
     paper_started_at: cfg.paper_started_at || null,
   };
+}
+
+export function listCoinbaseConfigUserIds(): number[] {
+  return Array.from(coinbaseConfigsMap.keys()).sort((a, b) => a - b);
 }
 
 export function getCoinbaseConfig(userId: number): CoinbaseUserConfig {

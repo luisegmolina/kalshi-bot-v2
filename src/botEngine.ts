@@ -154,6 +154,7 @@ import {
 import {
   createEmptyFunnelCounters,
   formatFunnelSummaryEs,
+  recordFunnelPostAntislipBlock,
   recordFunnelStep,
   type AutomatonFunnelCounters,
 } from "./automatonFunnel.js";
@@ -2100,6 +2101,7 @@ export class TradingBot {
   private lastMlLateSampleByRoundMs = new Map<string, number>();
   private lastMlInvalidQuoteLogMs = new Map<string, number>();
   private lastQdiRejectLogMs = new Map<string, number>();
+  private lastPostAntiSlipLogMs = new Map<string, number>();
   private weekendPendingPartialExit = new Set<string>();
   private weekendConsecutiveSl = 0;
   private weekendCircuitBreakerDay = "";
@@ -2397,6 +2399,12 @@ export class TradingBot {
     for (const [tk, ts] of this.lastQdiRejectLogMs.entries()) {
       if (nowMs - ts > 3600_000) {
         this.lastQdiRejectLogMs.delete(tk);
+        pruned++;
+      }
+    }
+    for (const [tk, ts] of this.lastPostAntiSlipLogMs.entries()) {
+      if (nowMs - ts > 3600_000) {
+        this.lastPostAntiSlipLogMs.delete(tk);
         pruned++;
       }
     }
@@ -3468,8 +3476,12 @@ export class TradingBot {
   getAutomatonFunnel(): AutomatonFunnelCounters {
     return {
       ...this.automatonFunnel,
+      post_antislip_reasons: { ...(this.automatonFunnel.post_antislip_reasons || {}) },
       by_series: Object.fromEntries(
-        Object.entries(this.automatonFunnel.by_series).map(([k, v]) => [k, { ...v }])
+        Object.entries(this.automatonFunnel.by_series).map(([k, v]) => [
+          k,
+          { ...v, post_antislip_reasons: { ...(v.post_antislip_reasons || {}) } },
+        ])
       ),
     };
   }
@@ -9443,7 +9455,21 @@ export class TradingBot {
         : null,
       overnightGuardAlreadyApplied: overnightSizingWin.active,
     });
+    const recordPostSlipBlock = (reasonKey: string): void => {
+      if (trackFunnel) recordFunnelPostAntislipBlock(this.automatonFunnel, chosen.series, reasonKey);
+    };
+    const logPostSlipOnce = (dedupeKey: string, msg: string, cooldownMs = 30_000): void => {
+      const nowLogMs = Date.now();
+      const prev = this.lastPostAntiSlipLogMs.get(dedupeKey) || 0;
+      if (nowLogMs - prev >= cooldownMs) {
+        this.lastPostAntiSlipLogMs.set(dedupeKey, nowLogMs);
+        logEvent("INFO", msg, this.userId);
+      }
+    };
     if (qdiEval.applied && !qdiEval.allowed) {
+      const qdiReasonKey =
+        liveSideEdgeCents < qdiEval.requiredMinEdgeCents ? "qdi_edge_gate" : "qdi_quality_gate";
+      recordPostSlipBlock(qdiReasonKey);
       const nowQdiMs = Date.now();
       const lastLog = this.lastQdiRejectLogMs.get(execTicker) || 0;
       if (nowQdiMs - lastLog >= 30_000) {
@@ -9524,6 +9550,7 @@ export class TradingBot {
       });
       if (lockCap.capped) {
         if (lockCap.contracts < 1) {
+          recordPostSlipBlock("trailing_equity_lock");
           logEvent(
             "INFO",
             `Candado Diario armado (colchón $${activeTrailingSnap.buffer_to_floor_usd.toFixed(2)}): entrada en ${execTicker} omitida para proteger suelo +$${activeTrailingSnap.floor_usd.toFixed(2)}.`,
@@ -9536,9 +9563,21 @@ export class TradingBot {
     }
 
     if (contracts < 1 || (maxSpendCfg > 0 && todaySpend >= maxSpendCfg)) {
-      if (availableBalanceUsd !== null && availableBalanceUsd < unitWithFeeUsd) {
+      const spendReached = maxSpendCfg > 0 && todaySpend >= maxSpendCfg;
+      const cashShort = availableBalanceUsd !== null && availableBalanceUsd < unitWithFeeUsd;
+      const reasonKey = spendReached ? "daily_spend_cap" : cashShort ? "insufficient_balance" : "sizing_zero_contracts";
+      recordPostSlipBlock(reasonKey);
+      if (cashShort) {
         this.lowBalanceCooldownUntil = Date.now() + 20_000;
       }
+      logPostSlipOnce(
+        `${execTicker}:${reasonKey}`,
+        spendReached
+          ? `Entrada post anti-slip omitida en ${execTicker}: tope de gasto diario alcanzado ($${todaySpend.toFixed(2)} / $${maxSpendCfg.toFixed(2)}).`
+          : cashShort
+          ? `Entrada post anti-slip omitida en ${execTicker}: saldo libre insuficiente ($${Number(availableBalanceUsd ?? 0).toFixed(2)} < $${unitWithFeeUsd.toFixed(2)}/ct).`
+          : `Entrada post anti-slip omitida en ${execTicker}: tamaño calculado = 0 contratos (sizing=${sizing.contracts}, cashCap=${maxAffordableByCash}, ask=${askPrice}¢).`
+      );
       return 0;
     }
 
@@ -9552,6 +9591,7 @@ export class TradingBot {
         minAskEntryDepth: 10,
       });
       if (!depthGuard.allowed) {
+        recordPostSlipBlock("midround_book_depth");
         logEvent(
           "INFO",
           `Protección anti-hueco de liquidez en ${execTicker} (${decision.toUpperCase()}): ${depthGuard.reason}; entrada omitida.`,
@@ -9580,6 +9620,7 @@ export class TradingBot {
         gateDecision = { allowed: true, code: "OK" };
       }
       if (!gateDecision.allowed) {
+        recordPostSlipBlock("portfolio_risk_supervisor");
         logEvent(
           "INFO",
           `🛡️ Supervisor Global bloqueó entrada nueva en ${execTicker}: ${gateDecision.reason || gateDecision.code}`,
@@ -9643,6 +9684,7 @@ export class TradingBot {
             })
           : null;
         if (isSprint2PhaseAWindow && phaseAPlan && !phaseAPlan.shouldQuote) {
+          recordPostSlipBlock("sprint2_phase_a_skip");
           logEvent("INFO", `Sprint 2 Fase A Maker-Only omitió ${execTicker}: ${phaseAPlan.reasonEs}`, this.userId);
           return 0;
         }
@@ -9716,6 +9758,7 @@ export class TradingBot {
               client_order_id: res?.client_order_id || undefined,
               tsMs: Date.now(),
             });
+            recordPostSlipBlock("legacy_maker_expired");
             logEvent("INFO", `Entrada Maker expirada (0/${contracts}) en ${execTicker} @ ${makerPx}¢ tras ${makerTimeout}s.`, this.userId);
             return 0;
           }
@@ -9753,7 +9796,14 @@ export class TradingBot {
                 waitMsOverride: process.env.NODE_ENV === "test" ? 60 : 1_200,
               })
             : null;
-          if (this.getSmartMakerCooldownRemainingMs(execTicker) > 0) {
+          const smCooldownRemMs = this.getSmartMakerCooldownRemainingMs(execTicker);
+          if (smCooldownRemMs > 0) {
+            recordPostSlipBlock("smart_maker_cooldown");
+            logPostSlipOnce(
+              `${execTicker}:smart_maker_cooldown`,
+              `Smart Maker cooldown activo en ${execTicker} (${decision.toUpperCase()}): faltan ${Math.ceil(smCooldownRemMs / 1000)}s tras intento previo sin fill.`,
+              15_000
+            );
             return 0;
           }
           const smartMakerPlan = endgameMakerSnipePlan?.shouldTryMakerSnipe
@@ -9929,6 +9979,7 @@ export class TradingBot {
                     remainingAfterSmartMaker = 0;
                   } else {
                     this.recordSmartMakerUnfilledCooldown(execTicker);
+                    recordPostSlipBlock("smart_maker_post_book_error");
                     logEvent("WARN", `Respaldo IOC tras Smart Maker abortado en ${execTicker}: libro fresco no disponible.`, this.userId);
                     return 0;
                   }
@@ -9990,6 +10041,7 @@ export class TradingBot {
                     entryMostlyMaker = true;
                     remainingAfterSmartMaker = 0;
                   } else {
+                    recordPostSlipBlock(!takerFallbackFloor.allowed ? "ioc_fallback_price_floor" : "ioc_fallback_aborted_drift");
                     this.recordSmartMakerUnfilledCooldown(execTicker);
                     const postBreakdown =
                       "feeCents" in postGuard
@@ -10035,6 +10087,7 @@ export class TradingBot {
                       entryMostlyMaker = true;
                       remainingAfterSmartMaker = 0;
                     } else {
+                      recordPostSlipBlock("ioc_fallback_rt_edge");
                       this.recordSmartMakerUnfilledCooldown(execTicker);
                       logEvent(
                         "INFO",
@@ -10051,6 +10104,7 @@ export class TradingBot {
                 }
               } else if (remainingAfterSmartMaker === 0) {
                 if (smartMakerFilledCount === 0) {
+                  recordPostSlipBlock("smart_maker_unconfirmed_cancel");
                   this.recordSmartMakerUnfilledCooldown(execTicker);
                   return 0;
                 }
@@ -10061,6 +10115,7 @@ export class TradingBot {
             } catch (smErr: any) {
               const smTxt = String(smErr?.message || smErr || "");
               if (!/post[_\s-]*only|would[_\s-]*cross/i.test(smTxt) && (await handleInsufficientBalance(smErr))) {
+                recordPostSlipBlock("insufficient_balance");
                 return -1;
               }
             }
@@ -10084,6 +10139,7 @@ export class TradingBot {
             isEndgameEntry &&
             (!liqPlan.hasOrderbookData || liqPlan.availableAtAsk < Math.max(ENDGAME_MIN_TOP3_BOOK_CONTRACTS, Math.min(remainingAfterSmartMaker, ENDGAME_MIN_TOP3_BOOK_CONTRACTS)))
           ) {
+            recordPostSlipBlock("endgame_top3_depth");
             logEvent(
               "INFO",
               `Regla de Oro Endgame en ${execTicker}: profundidad insuficiente en Libro Top 3 (${liqPlan.availableAtAsk} ct < ${ENDGAME_MIN_TOP3_BOOK_CONTRACTS} ct mín. @ ${askPrice}¢); entrada omitida para no barrer el libro.`,
@@ -10093,6 +10149,7 @@ export class TradingBot {
           }
 
           if (liqPlan.iocContracts <= 0 && liqPlan.makerContracts <= 0 && smartMakerFilledCount <= 0) {
+            recordPostSlipBlock("liquidity_guard_zero");
             logEvent(
               "INFO",
               `Protección anti-barrido pausó entrada en ${execTicker}: liquidez insuficiente en Ask ${askPrice}¢ (libro=${liqPlan.availableAtAsk} ct).`,
@@ -10229,6 +10286,7 @@ export class TradingBot {
             });
             delete this.quotesByTicker[execTicker];
             const noFillBackoff = this.recordIocNoFillAttempt(execTicker, isEndgameEntry);
+            recordPostSlipBlock("ioc_unfilled");
             logEvent(
               "WARN",
               `Orden IOC no llenada (0/${liqPlan.iocContracts || contracts}) en ${execTicker} @ ${askPrice}¢ (${res.latency_ms || 0}ms · pausa ${Math.round(noFillBackoff.cooldownMs / 1000)}s, intento #${noFillBackoff.count})`,
@@ -10241,8 +10299,10 @@ export class TradingBot {
         }
       } catch (entryErr: any) {
         if (await handleInsufficientBalance(entryErr)) {
+          recordPostSlipBlock("insufficient_balance");
           return -1;
         }
+        recordPostSlipBlock("order_exception");
         throw entryErr;
       }
 
