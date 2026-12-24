@@ -1016,7 +1016,7 @@ test("V2.176.0: exposes all 9 Sprint 2 flags in UI/backup/defaults (5 ON, 4 OFF)
   const html = fs.readFileSync("templates/index.html", "utf8");
   const appLive = fs.readFileSync("public/app-live.js", "utf8");
   const cfgJson = JSON.parse(fs.readFileSync("public/kalshi-config-ganadora-btc-eth-24x7.json", "utf8"));
-  assert.equal(cfgJson.app_version, "2.187.0");
+  assert.equal(cfgJson.app_version, "2.188.0");
 
   for (const [k, v] of Object.entries(expectedDefaults)) {
     assert.ok(html.includes(`id="cfg_${k}"`), `index.html missing cfg_${k}`);

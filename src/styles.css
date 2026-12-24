@@ -247,3 +247,14 @@
     min-height: 44px;
   }
 }
+
+/* Scope Kalshi 15m header telemetry out of Coinbase Derivatives views (attribute-safe against dynamic className updates) */
+#stickyTelemetryHud[data-view-scope="coinbase"] [data-hud-scope="kalshi"],
+#stickyTelemetryHud[data-view-scope="coinbase"] .hud-kalshi-only {
+  display: none !important;
+}
+#stickyTelemetryHud[data-view-scope="coinbase"] [data-hud-scope="coinbase"],
+#stickyTelemetryHud[data-view-scope="coinbase"] .hud-coinbase-only {
+  display: inline-flex !important;
+}
+

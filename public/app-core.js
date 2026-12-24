@@ -1694,7 +1694,7 @@
       renderMultiSeriesPickers();
       updateMultiSeriesUi();
       renderMultiScan(STATE.live?.multi_scan || []);
-      renderSlPausedBar(STATE.live?.paused_series || []);
+      renderSlPausedBar(STATE.live?.sl_paused_series || STATE.live?.paused_series || STATE.slPausedSeries || []);
       if (STATE.lastAutoDecision) renderAutoProfileSummary(STATE.lastAutoDecision, false);
       renderAutoSwitchHistory(STATE.live?.auto_switch_history, STATE.live?.admin_strategy_override ?? STATE.adminStrategyOverride);
       renderCustomPresets();
@@ -2865,6 +2865,21 @@
       });
     }
 
+    function isKalshiLiveView(viewName) {
+      const v = String(viewName ?? STATE.view ?? "command").trim();
+      return v === "command" || v === "markets";
+    }
+
+    function isCoinbaseView(viewName) {
+      const v = String(viewName ?? STATE.view ?? "").trim();
+      return (
+        v === "coinbase" ||
+        v === "portfolio" ||
+        v === "coinbase-charts" ||
+        v === "coinbase-analytics"
+      );
+    }
+
     function switchView(name) {
       STATE.view = name;
       const domSection =
@@ -2909,15 +2924,24 @@
         closeSidebar();
       }
 
+      const hud = document.getElementById("stickyTelemetryHud");
+      if (hud) {
+        hud.setAttribute("data-view-scope", isCoinbaseView(domSection) ? "coinbase" : "kalshi");
+      }
+      if (typeof syncFixedHudSpacer === "function") {
+        syncFixedHudSpacer();
+      }
+
+      if (typeof renderSlPausedBar === "function") {
+        renderSlPausedBar(STATE.live?.sl_paused_series || STATE.live?.paused_series || STATE.slPausedSeries || []);
+      }
+
       const apiBanner = document.getElementById("apiBanner");
       if (apiBanner) {
         const isCryptoOrConfig =
           domSection === "config" ||
           domSection === "apis" ||
-          domSection === "portfolio" ||
-          domSection === "coinbase" ||
-          domSection === "coinbase-charts" ||
-          domSection === "coinbase-analytics";
+          isCoinbaseView(domSection);
         apiBanner.classList.toggle("hidden", isCryptoOrConfig || Boolean(STATE.hasApiKeys));
       }
 

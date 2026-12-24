@@ -1170,11 +1170,23 @@ window.__stratLabel = window.__stratLabel || function (m) {
       return `${m}:${String(r).padStart(2, "0")}`;
     }
 
-    function renderSlPausedBar(pausedList) {
+    function renderSlPausedBar(pausedInput) {
       const bar = document.getElementById("slPausedSeriesBar");
+      const list = Array.isArray(pausedInput)
+        ? pausedInput
+        : Array.isArray(pausedInput?.sl_paused_series)
+        ? pausedInput.sl_paused_series
+        : Array.isArray(pausedInput?.paused_series)
+        ? pausedInput.paused_series
+        : [];
+      STATE.slPausedSeries = list;
       if (!bar) return;
-      const list = Array.isArray(pausedList) ? pausedList : [];
-      if (!list.length) {
+      const isLiveTab =
+        typeof isKalshiLiveView === "function"
+          ? isKalshiLiveView(STATE.view)
+          : STATE.view === "command" || STATE.view === "markets";
+      const inLiveSection = typeof bar.closest === "function" ? Boolean(bar.closest("#view-command")) : true;
+      if (!isLiveTab || !inLiveSection || !list.length) {
         bar.classList.add("hidden");
         bar.innerHTML = "";
         return;
@@ -1214,7 +1226,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
           showToast(j.error || tr("No se pudo reactivar el mercado.", "Could not resume market."), "err");
           return;
         }
-        renderSlPausedBar(j.paused_series || []);
+        renderSlPausedBar(j.sl_paused_series || j.paused_series || []);
         const label = String(series).toUpperCase() === "ALL"
           ? tr("Todos los mercados pausados fueron reactivados.", "All paused markets have been resumed.")
           : tr(`Mercado ${series} reactivado inmediatamente.`, `Market ${series} resumed immediately.`);
@@ -4517,7 +4529,16 @@ window.__stratLabel = window.__stratLabel || function (m) {
               );
       }
       if (apiBanner) {
-        apiBanner.classList.toggle("hidden", STATE.view === "config" || Boolean(STATE.hasApiKeys));
+        const hideApiBannerView =
+          STATE.view === "config" ||
+          STATE.view === "apis" ||
+          (typeof isCoinbaseView === "function"
+            ? isCoinbaseView(STATE.view)
+            : STATE.view === "portfolio" ||
+              STATE.view === "coinbase" ||
+              STATE.view === "coinbase-charts" ||
+              STATE.view === "coinbase-analytics");
+        apiBanner.classList.toggle("hidden", hideApiBannerView || Boolean(STATE.hasApiKeys));
       }
     }
 
@@ -4747,7 +4768,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
     function applyHudSpacerHeight(rawH) {
       const sp = document.getElementById("stickyHudSpacer");
       if (!sp) return;
-      const h = Math.max(76, Math.round(Number(rawH) || 86));
+      const h = Math.max(48, Math.round(Number(rawH) || 86));
       if (Math.abs(h - (STATE.lastHudHeight || 0)) < 1) return;
       STATE.lastHudHeight = h;
       sp.style.height = h + "px";
@@ -5184,7 +5205,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
           updateMultiSeriesUi();
         }
         renderMultiScan(j.multi_scan || []);
-        renderSlPausedBar(j.paused_series || []);
+        renderSlPausedBar(j.sl_paused_series || j.paused_series || []);
         if (j.scale_out_50_enabled !== undefined) {
           STATE.scaleOut50Enabled = Number(j.scale_out_50_enabled) === 1;
           syncScaleOut50ButtonUi();
@@ -5282,11 +5303,13 @@ window.__stratLabel = window.__stratLabel || function (m) {
         });
 
         const pb = document.getElementById("pauseBanner");
-        if (j.pause_reason) {
-          setInlineNotice(pb, "warn", j.pause_reason);
-          pb.className = "mx-4 lg:mx-6 mt-3 msg-banner msg-tone-warn text-xs flex items-center gap-2.5";
-        } else {
-          pb.classList.add("hidden");
+        if (pb) {
+          if (j.pause_reason) {
+            setInlineNotice(pb, "warn", j.pause_reason);
+            pb.className = "msg-banner msg-tone-warn text-xs flex items-center gap-2.5";
+          } else {
+            pb.classList.add("hidden");
+          }
         }
 
         const an = j.analysis;

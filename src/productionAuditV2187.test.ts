@@ -289,9 +289,9 @@ test("V2.187.0: Automaton 15m funnel tracks every post-anti-slippage block reaso
 test("V2.187.0: Database memory diagnostics, start flags, version sync & strict safety invariants", () => {
   const versionTxt = fs.readFileSync(path.join(ROOT, "version.txt"), "utf8").trim();
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
-  assert.equal(versionTxt, "2.187.0");
-  assert.equal(pkg.version, "2.187.0");
-  assert.equal(CONFIG_BACKUP_APP_VERSION, "2.187.0");
+  assert.equal(versionTxt, "2.188.0");
+  assert.equal(pkg.version, "2.188.0");
+  assert.equal(CONFIG_BACKUP_APP_VERSION, "2.188.0");
   assert.ok(pkg.scripts.start.includes("--max-old-space-size=256"));
   assert.ok(pkg.scripts.start.includes("--max-semi-space-size=8"));
   assert.ok(pkg.scripts.start.includes("--expose-gc"));

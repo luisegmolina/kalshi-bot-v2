@@ -3820,6 +3820,7 @@ app.get("/api/live", async (req, res) => {
     close_only: Boolean(b.closeOnly),
     pause_reason: b.pauseReason || "",
     paused_series: b.getPausedSeriesList(),
+    sl_paused_series: b.getPausedSeriesList(),
     schedule_paused: Boolean(b.schedulePaused),
     stopped_by_user: Number(cfg.stopped_by_user || 0),
     auto_schedule_start: Number(cfg.auto_schedule_start ?? 1),

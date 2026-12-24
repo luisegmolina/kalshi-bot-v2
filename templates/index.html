@@ -299,7 +299,7 @@
     </aside>
 
     <div id="mainContentWrapper" class="app-main-wrapper flex-1 min-w-0 flex flex-col">
-      <header id="stickyTelemetryHud" class="app-sticky-hud fixed top-0 z-40 bg-[#080C15]/98 backdrop-blur-md border-b border-white/[0.09] shadow-lg shadow-black/40">
+      <header id="stickyTelemetryHud" class="app-sticky-hud fixed top-0 z-40 bg-[#080C15]/98 backdrop-blur-md border-b border-white/[0.09] shadow-lg shadow-black/40" data-view-scope="kalshi">
         <div class="hud-top-row min-h-[46px] px-2 sm:px-4 lg:px-6 py-1 flex items-center justify-between gap-1.5 sm:gap-2 overflow-x-auto">
           <div class="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <button
@@ -315,7 +315,12 @@
               <span class="hidden sm:inline">Menú</span>
             </button>
 
-            <div id="hdrCountdownBox" class="relative overflow-hidden rounded-lg bg-[#0D1526] border border-sky-500/35 px-2 sm:px-2.5 py-1 flex items-center gap-1.5 shrink-0" title="Cuenta regresiva en vivo del bloque actual de 15 minutos">
+            <div id="hudCoinbaseContextTitle" data-hud-scope="coinbase" class="hud-coinbase-only hidden items-center gap-2 shrink-0">
+              <span class="h-2 w-2 rounded-full bg-sky-400 shrink-0"></span>
+              <span class="font-mono text-xs font-extrabold text-sky-200 tracking-tight whitespace-nowrap">Coinbase Futuros · CFM</span>
+            </div>
+
+            <div id="hdrCountdownBox" data-hud-scope="kalshi" class="hud-kalshi-only relative overflow-hidden rounded-lg bg-[#0D1526] border border-sky-500/35 px-2 sm:px-2.5 py-1 flex items-center gap-1.5 shrink-0" title="Cuenta regresiva en vivo del bloque actual de 15 minutos">
               <span class="text-[9px] font-mono uppercase tracking-wider text-slate-400 hidden sm:inline">15m</span>
               <span id="hdrCountdown" class="font-mono text-sm sm:text-base font-extrabold text-sky-300 tabular-nums tracking-tight">--:--</span>
               <div class="absolute bottom-0 left-0 right-0 h-[2px] bg-white/[0.06]">
@@ -323,13 +328,14 @@
               </div>
             </div>
 
-            <span id="hdrTicker" class="hidden md:inline-block font-mono text-xs font-bold text-white truncate max-w-[195px]">{{ cfg.series_ticker }}</span>
-            <span id="hdrSignalBadge" onclick="switchView('command')" class="px-2 py-1 rounded-md border font-mono text-[10px] font-bold bg-white/[0.05] border-white/10 text-slate-300 cursor-pointer shrink-0 whitespace-nowrap" title="Última señal generada por el motor">ESPERA</span>
+            <span id="hdrTicker" data-hud-scope="kalshi" class="hud-kalshi-only hidden md:inline-block font-mono text-xs font-bold text-white truncate max-w-[195px]">{{ cfg.series_ticker }}</span>
+            <span id="hdrSignalBadge" data-hud-scope="kalshi" onclick="switchView('command')" class="hud-kalshi-only px-2 py-1 rounded-md border font-mono text-[10px] font-bold bg-white/[0.05] border-white/10 text-slate-300 cursor-pointer shrink-0 whitespace-nowrap" title="Última señal generada por el motor">ESPERA</span>
             <button
               type="button"
               id="hdrActiveProfileBtn"
+              data-hud-scope="kalshi"
               onclick="switchView('strategies')"
-              class="hidden sm:inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border font-mono text-[10px] sm:text-[11px] font-bold bg-sky-500/12 hover:bg-sky-500/20 border-sky-400/40 text-sky-200 transition-all cursor-pointer shrink-0 whitespace-nowrap"
+              class="hud-kalshi-only hidden sm:inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border font-mono text-[10px] sm:text-[11px] font-bold bg-sky-500/12 hover:bg-sky-500/20 border-sky-400/40 text-sky-200 transition-all cursor-pointer shrink-0 whitespace-nowrap"
               title="Perfil de estrategia activo en tiempo real (clic para cambiar)"
             >
               <span id="hdrActiveProfileDot" class="h-1.5 w-1.5 rounded-full bg-sky-400 shrink-0"></span>
@@ -343,8 +349,9 @@
             <button
               type="button"
               id="hdrBotStatusPill"
+              data-hud-scope="kalshi"
               onclick="switchView('command')"
-              class="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border font-mono text-[10px] sm:text-[11px] font-bold transition-colors cursor-pointer shrink-0 whitespace-nowrap {% if running %}bg-emerald-500/15 border-emerald-400/45 text-emerald-300{% else %}bg-white/[0.04] border-white/15 text-slate-300{% endif %}"
+              class="hud-kalshi-only inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border font-mono text-[10px] sm:text-[11px] font-bold transition-colors cursor-pointer shrink-0 whitespace-nowrap {% if running %}bg-emerald-500/15 border-emerald-400/45 text-emerald-300{% else %}bg-white/[0.04] border-white/15 text-slate-300{% endif %}"
               title="Estado del bot autónomo"
             >
               <span id="hdrBotStatusDot" class="h-1.5 w-1.5 sm:h-2 sm:w-2 rounded-full {% if running %}bg-emerald-400 animate-pulse{% else %}bg-slate-500{% endif %}"></span>
@@ -354,15 +361,16 @@
             <button
               type="button"
               id="hdrModeSwitchBtn"
+              data-hud-scope="kalshi"
               onclick="onHeaderModePillClick()"
-              class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border font-mono text-[10px] sm:text-[11px] font-bold transition-colors cursor-pointer shrink-0 whitespace-nowrap {% if cfg.mode == 'live' %}bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/50 text-amber-200{% else %}bg-sky-500/15 hover:bg-sky-500/25 border-sky-400/40 text-sky-200{% endif %}"
+              class="hud-kalshi-only inline-flex items-center gap-1 px-2 py-1 rounded-lg border font-mono text-[10px] sm:text-[11px] font-bold transition-colors cursor-pointer shrink-0 whitespace-nowrap {% if cfg.mode == 'live' %}bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/50 text-amber-200{% else %}bg-sky-500/15 hover:bg-sky-500/25 border-sky-400/40 text-sky-200{% endif %}"
               title="Entorno activo (clic para alternar entre DEMO y LIVE)"
             >
               <span id="hdrModeDot" class="h-1.5 w-1.5 rounded-full {% if cfg.mode == 'live' %}bg-amber-400 animate-pulse{% else %}bg-sky-400{% endif %}"></span>
               <span id="hdrModeText">{{ cfg.mode | upper }}</span>
             </button>
 
-            <span id="geminiQuotaHeaderBadge" onclick="switchView('apis')" class="hidden md:inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border font-mono text-[10px] font-bold bg-amber-500/15 border-amber-400/45 text-amber-200 cursor-pointer shrink-0 whitespace-nowrap" title="Estado del circuit breaker de Gemini IA"></span>
+            <span id="geminiQuotaHeaderBadge" data-hud-scope="kalshi" onclick="switchView('apis')" class="hud-kalshi-only hidden md:inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border font-mono text-[10px] font-bold bg-amber-500/15 border-amber-400/45 text-amber-200 cursor-pointer shrink-0 whitespace-nowrap" title="Estado del circuit breaker de Gemini IA"></span>
 
             <button type="button" id="btnPhoneAlerts" onclick="toggleBrowserAlerts()" class="hidden sm:inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.1] text-[11px] font-semibold text-slate-300 transition-colors cursor-pointer shrink-0" title="Notificaciones al celular en compras y ventas">
               <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M14.857 17.082a23.848 23.848 0 005.454-1.31A8.967 8.967 0 0118 9.75v-.7V9A6 6 0 006 9v.75a8.967 8.967 0 01-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 01-5.714 0m5.714 0a3 3 0 11-5.714 0"/></svg>
@@ -371,7 +379,7 @@
 
             <button type="button" id="btnLangToggle" onclick="toggleAppLang()" class="hidden sm:inline-flex px-2 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.12] font-mono text-[10px] sm:text-[11px] font-bold text-sky-300 transition-colors cursor-pointer shrink-0" title="Cambiar idioma / Switch language">EN</button>
 
-            <div class="text-right border-l border-white/[0.08] pl-2 sm:pl-3 shrink-0">
+            <div id="hdrBalanceBox" data-hud-scope="kalshi" class="hud-kalshi-only text-right border-l border-white/[0.08] pl-2 sm:pl-3 shrink-0">
               <div class="flex items-center justify-end gap-1.5 leading-none">
                 <span class="text-[9px] sm:text-[10px] font-mono uppercase tracking-wider text-slate-500">Saldo</span>
                 <button type="button" id="btnQuickRebalanceShards" onclick="rebalanceShardsQuick(this)" class="hidden sm:inline-flex px-1.5 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/40 font-mono text-[9px] font-bold text-amber-200 cursor-pointer transition-colors" title="Equilibrar Shards Kalshi en 1 clic (45% Cripto #2 / 55% Macro #0)">45/55</button>
@@ -384,7 +392,7 @@
           </div>
         </div>
 
-        <div class="px-2.5 sm:px-4 lg:px-5 py-1 bg-[#050811]/95 border-t border-white/[0.06] flex items-center justify-between gap-x-2.5 gap-y-1 overflow-x-auto lg:flex-wrap lg:overflow-visible text-[11px] font-mono tabular-nums">
+        <div id="hudKalshiSpotRow" data-hud-scope="kalshi" class="hud-kalshi-only px-2.5 sm:px-4 lg:px-5 py-1 bg-[#050811]/95 border-t border-white/[0.06] flex items-center justify-between gap-x-2.5 gap-y-1 overflow-x-auto lg:flex-wrap lg:overflow-visible text-[11px] font-mono tabular-nums">
           <div class="flex items-center gap-2 sm:gap-3 shrink-0">
             <span class="text-slate-400">Spot <strong id="hdrSpot" class="text-white">--</strong></span>
             <span class="text-slate-400">Target <strong id="hdrStrike" class="text-emerald-300">--</strong></span>
@@ -419,46 +427,17 @@
           </div>
         </div>
 
-        <div id="stickyPositionsStrip" class="{% if open_positions | length == 0 %}hidden {% endif %}px-2.5 sm:px-4 lg:px-6 py-1.5 bg-[#060B16]/95 border-t border-emerald-500/20 flex items-center gap-2 overflow-x-auto">
+        <div id="stickyPositionsStrip" data-hud-scope="kalshi" class="hud-kalshi-only {% if open_positions | length == 0 %}hidden {% endif %}px-2.5 sm:px-4 lg:px-6 py-1.5 bg-[#060B16]/95 border-t border-emerald-500/20 flex items-center gap-2 overflow-x-auto">
           <span class="shrink-0 text-[9px] font-mono uppercase tracking-wider text-emerald-400/90 font-bold hidden sm:inline">En vivo:</span>
           <div id="stickyPosCards" class="flex items-center gap-2 shrink-0"></div>
         </div>
-        <div id="stickyEndgameStrip" class="hidden px-2.5 sm:px-4 lg:px-6 py-1.5 bg-[#120F04]/95 border-t border-amber-400/40 flex items-center justify-between gap-2 overflow-x-auto">
+        <div id="stickyEndgameStrip" data-hud-scope="kalshi" class="hud-kalshi-only hidden px-2.5 sm:px-4 lg:px-6 py-1.5 bg-[#120F04]/95 border-t border-amber-400/40 flex items-center justify-between gap-2 overflow-x-auto">
           <div id="stickyEndgameContent" class="flex items-center gap-2 font-mono text-[11px] shrink-0"></div>
         </div>
       </header>
       <div id="stickyHudSpacer" class="shrink-0" style="height: {% if open_positions | length > 0 %}122px{% else %}86px{% endif %}" aria-hidden="true"></div>
 
-      <div class="flex lg:hidden items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0B101D] px-2.5 py-1.5">
-        <select id="mobSeriesSelect" onchange="switchSeries(this.value)" class="flex-1 min-w-0 bg-[#101725] border border-white/15 rounded-md pl-2 pr-7 py-1.5 font-mono text-xs text-white truncate outline-none focus:border-sky-400" aria-label="Mercado 15m">
-          {% for item in kalshi_15m_catalog %}
-          <option value="{{ item.ticker }}" {% if cfg.series_ticker == item.ticker %}selected{% endif %}>{{ item.shortLabel }} 15m · {{ item.categoryLabelEs }}</option>
-          {% endfor %}
-        </select>
-        <form id="mobStartBotForm" method="post" action="/start" class="shrink-0 {% if running %}hidden{% endif %}">
-          <button type="submit" class="px-3 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs cursor-pointer">Iniciar Bot</button>
-        </form>
-        <form id="mobStopBotForm" method="post" action="/stop" class="shrink-0 {% if not running %}hidden{% endif %}">
-          <button type="submit" class="px-3 py-1.5 rounded-md bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 font-bold text-xs cursor-pointer">Detener</button>
-        </form>
-        {% if user.role == 'admin' %}
-        <a href="/admin" class="shrink-0 px-2 py-1.5 rounded-md text-[11px] font-bold bg-sky-500/15 text-sky-300 border border-sky-500/35">Admin</a>
-        {% endif %}
-        <form method="post" action="/logout" class="inline shrink-0"><button type="submit" class="px-1.5 py-1.5 text-[11px] font-medium text-slate-400 hover:text-rose-300 cursor-pointer">Salir</button></form>
-      </div>
-
       <div id="flashContainer" class="px-4 lg:px-6 pt-3 empty:hidden"></div>
-      <div id="pauseBanner" class="hidden mx-4 lg:mx-6 mt-3 msg-banner msg-tone-warn text-xs font-medium"></div>
-      <div id="connDegradedBanner" class="hidden mx-4 lg:mx-6 mt-3 rounded-lg bg-[#1A0D10] border border-rose-500/40 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div class="flex items-center gap-2 min-w-0">
-          <span class="h-2 w-2 rounded-full bg-rose-400 animate-pulse shrink-0"></span>
-          <span id="connDegradedText" class="text-rose-200 font-medium">Conexión WebSocket degradada (fallback HTTP). Revisa tus posiciones abiertas.</span>
-        </div>
-        <button type="button" onclick="setQuickOpMode('close_only')" class="px-2.5 py-1 rounded bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/45 text-rose-100 font-mono text-[10px] font-bold whitespace-nowrap shrink-0 cursor-pointer">
-          Activar Solo Cerrar
-        </button>
-      </div>
-      <div id="slPausedSeriesBar" class="hidden mx-4 lg:mx-6 mt-3 rounded-lg bg-[#161006] border border-amber-500/35 px-3 py-2 text-xs"></div>
       <div id="apiBanner" class="{% if creds_summary.active_configured %}hidden {% endif %}mx-4 lg:mx-6 mt-3 msg-banner msg-tone-info flex flex-wrap items-center justify-between gap-3 text-xs">
         <div class="flex items-center gap-2.5 min-w-0">
           <span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border msg-icon-info">
@@ -475,11 +454,41 @@
       <main class="flex-1 p-3 pb-10 sm:p-4 lg:p-6 max-w-[1920px] w-full mx-auto">
 
         <section id="view-command" class="view-section space-y-4">
+          <div id="mobKalshiQuickBar" class="flex lg:hidden items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#0B101D] px-2.5 py-1.5">
+            <select id="mobSeriesSelect" onchange="switchSeries(this.value)" class="flex-1 min-w-0 bg-[#101725] border border-white/15 rounded-md pl-2 pr-7 py-1.5 font-mono text-xs text-white truncate outline-none focus:border-sky-400" aria-label="Mercado 15m">
+              {% for item in kalshi_15m_catalog %}
+              <option value="{{ item.ticker }}" {% if cfg.series_ticker == item.ticker %}selected{% endif %}>{{ item.shortLabel }} 15m · {{ item.categoryLabelEs }}</option>
+              {% endfor %}
+            </select>
+            <form id="mobStartBotForm" method="post" action="/start" class="shrink-0 {% if running %}hidden{% endif %}">
+              <button type="submit" class="px-3 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs cursor-pointer">Iniciar Bot</button>
+            </form>
+            <form id="mobStopBotForm" method="post" action="/stop" class="shrink-0 {% if not running %}hidden{% endif %}">
+              <button type="submit" class="px-3 py-1.5 rounded-md bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 font-bold text-xs cursor-pointer">Detener</button>
+            </form>
+            {% if user.role == 'admin' %}
+            <a href="/admin" class="shrink-0 px-2 py-1.5 rounded-md text-[11px] font-bold bg-sky-500/15 text-sky-300 border border-sky-500/35">Admin</a>
+            {% endif %}
+            <form method="post" action="/logout" class="inline shrink-0"><button type="submit" class="px-1.5 py-1.5 text-[11px] font-medium text-slate-400 hover:text-rose-300 cursor-pointer">Salir</button></form>
+          </div>
+
           <div class="flex flex-wrap items-center gap-1.5 pb-0.5 overflow-x-auto" aria-label="Sub-vistas En Vivo">
             <button type="button" onclick="switchView('command')" class="px-2.5 py-1 rounded-md bg-white/[0.08] border border-white/15 font-mono text-[11px] font-bold text-white cursor-pointer whitespace-nowrap">Terminal 15m</button>
             <button type="button" id="nav-markets" onclick="switchView('markets')" class="px-2.5 py-1 rounded-md bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.08] font-mono text-[11px] font-semibold text-cyan-300 cursor-pointer whitespace-nowrap">Mercados 15m (<span id="navMarketsBadge">{% if cfg.multi_series_scan %}{{ (cfg.enabled_series | length) if cfg.enabled_series else 8 }}/{{ kalshi_15m_catalog | length }}{% else %}{{ kalshi_15m_catalog | length }}{% endif %}</span>)</button>
             <button type="button" id="nav-strategies" onclick="switchView('strategies')" class="px-2.5 py-1 rounded-md bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.08] font-mono text-[11px] font-semibold text-sky-300 cursor-pointer whitespace-nowrap">Perfiles &amp; IA ({{ (active_presets_cfg or presets_cfg) | length }})</button>
           </div>
+
+          <div id="pauseBanner" class="hidden msg-banner msg-tone-warn text-xs font-medium"></div>
+          <div id="connDegradedBanner" class="hidden rounded-lg bg-[#1A0D10] border border-rose-500/40 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="h-2 w-2 rounded-full bg-rose-400 animate-pulse shrink-0"></span>
+              <span id="connDegradedText" class="text-rose-200 font-medium">Conexión WebSocket degradada (fallback HTTP). Revisa tus posiciones abiertas.</span>
+            </div>
+            <button type="button" onclick="setQuickOpMode('close_only')" class="px-2.5 py-1 rounded bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/45 text-rose-100 font-mono text-[10px] font-bold whitespace-nowrap shrink-0 cursor-pointer">
+              Activar Solo Cerrar
+            </button>
+          </div>
+          <div id="slPausedSeriesBar" class="hidden rounded-lg bg-[#161006] border border-amber-500/35 px-3 py-2 text-xs"></div>
 
           <div id="endgameRadarPanel" class="hidden rounded-xl bg-[#0A101E] border border-amber-500/30 px-4 py-2.5 space-y-2 transition-all">
             <div class="flex flex-wrap items-center justify-between gap-2">
