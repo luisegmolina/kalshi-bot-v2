@@ -157,9 +157,9 @@ test("V2.185.0: zero duplicate DOM IDs across templates and every view-* section
 test("V2.185.0: production guardrails preserved (version 2.185.0 synced, edge_min & lot sizes untouched, Coinbase stays PAPER)", () => {
   const versionTxt = fs.readFileSync(path.join(ROOT, "version.txt"), "utf8").trim();
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
-  assert.equal(versionTxt, "2.188.0");
-  assert.equal(pkg.version, "2.188.0");
-  assert.equal(CONFIG_BACKUP_APP_VERSION, "2.188.0");
+  assert.equal(versionTxt, "2.189.0");
+  assert.equal(pkg.version, "2.189.0");
+  assert.equal(CONFIG_BACKUP_APP_VERSION, "2.189.0");
 
   assert.equal(DEFAULT_CONFIG.edge_min_maker_cents, 7);
   assert.equal(DEFAULT_CONFIG.edge_min_taker_cents, 8);

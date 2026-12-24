@@ -858,7 +858,7 @@ export function formatPlattQdiTraceLog(params: {
   pUsed: number;
   plattLive: boolean;
   edgeFinalCents: number;
-  qdi: QuantDecisionIntelligenceResult;
+  qdi: QuantDecisionResult;
   gateReasonCode?: string | null;
 }): string {
   const pRawPct = (clamp(Number(params.pRaw || 0), 0, 1) * 100).toFixed(1);

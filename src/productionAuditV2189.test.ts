@@ -428,7 +428,9 @@ test("V2.189.0: Version sync and strict safety invariants (Kalshi lot size & Coi
 
   // Strict safety invariants untouched
   assert.equal(DEFAULT_COINBASE_USER_CONFIG.mode, "paper");
-  assert.equal(DEFAULT_COINBASE_USER_CONFIG.cdp_can_transfer_blocked, true);
+  assert.equal(DEFAULT_COINBASE_USER_CONFIG.stopped_by_user, false);
+  assert.equal(DEFAULT_COINBASE_USER_CONFIG.cdp_permissions_verified, false);
+  assert.equal(DEFAULT_COINBASE_USER_CONFIG.cdp_can_transfer_blocked, false);
   assert.equal(DEFAULT_CONFIG.contracts_per_trade, 3);
   assert.equal(DEFAULT_CONFIG.price_floor_maker_cents, 42);
   assert.equal(DEFAULT_CONFIG.price_floor_taker_cents, 50);

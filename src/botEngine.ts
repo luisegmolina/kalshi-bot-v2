@@ -11028,7 +11028,7 @@ export class TradingBot {
 
     const rawBid = side === "yes" ? yesBid : noBid;
     if (rawBid === null || rawBid <= 1 || rawBid >= 99) return;
-    const currentBid = Math.trunc(rawBid);
+    let currentBid = Math.trunc(rawBid);
     const diff = currentBid - entry;
 
     const syncedNowForExitMs =
