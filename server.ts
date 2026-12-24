@@ -3946,6 +3946,7 @@ app.get("/api/live", async (req, res) => {
       shadow_as_binary_maker_enabled: Number(cfg.shadow_as_binary_maker_enabled ?? 0) ? 1 : 0,
       shadow_vpin_toxic_threshold: Number(cfg.shadow_vpin_toxic_threshold ?? 0.65),
       shadow_maker_queue_penetration_cents: Number(cfg.shadow_maker_queue_penetration_cents ?? 1),
+      hold_to_settlement_shadow_enabled: Number(cfg.hold_to_settlement_shadow_enabled ?? 1) ? 1 : 0,
       ioc_fallback_max_drift_cents: Math.max(0, Math.min(2, Math.trunc(Number(cfg.ioc_fallback_max_drift_cents ?? 0)))),
       hard_max_order_usd: HARD_MAX_ORDER_USD,
       hard_max_contracts: HARD_MAX_CONTRACTS_PER_ORDER,
@@ -4106,6 +4107,10 @@ app.post("/config", (req, res) => {
   const shadow_vpin_toxic_threshold = reqField("shadow_vpin_toxic_threshold", current.shadow_vpin_toxic_threshold ?? 0.65);
   const shadow_maker_queue_penetration_cents = Math.trunc(
     reqField("shadow_maker_queue_penetration_cents", current.shadow_maker_queue_penetration_cents ?? 1)
+  );
+  const hold_to_settlement_shadow_enabled = reqFlag(
+    "hold_to_settlement_shadow_enabled",
+    current.hold_to_settlement_shadow_enabled ?? 1
   );
   const copilot_endgame_only =
     strategy_mode === "copilot_endgame"
@@ -4373,6 +4378,7 @@ app.post("/config", (req, res) => {
       shadow_as_binary_maker_enabled,
       shadow_vpin_toxic_threshold,
       shadow_maker_queue_penetration_cents,
+      hold_to_settlement_shadow_enabled,
       weekend_auto_schedule: (() => {
         // Unchecked checkboxes are not submitted: when the form marks the field as present, absence means OFF.
         if (b.weekend_auto_schedule_present !== undefined) {
@@ -4464,6 +4470,7 @@ app.post("/config", (req, res) => {
   if (current.shadow_as_binary_maker_enabled !== shadow_as_binary_maker_enabled) changedSummary.push(`shadowAsMaker:${shadow_as_binary_maker_enabled}`);
   if (current.shadow_vpin_toxic_threshold !== shadow_vpin_toxic_threshold) changedSummary.push(`shadowVpinThr:${shadow_vpin_toxic_threshold}`);
   if (current.shadow_maker_queue_penetration_cents !== shadow_maker_queue_penetration_cents) changedSummary.push(`shadowQueuePen:${shadow_maker_queue_penetration_cents}¢`);
+  if (current.hold_to_settlement_shadow_enabled !== hold_to_settlement_shadow_enabled) changedSummary.push(`holdSettleShadow:${hold_to_settlement_shadow_enabled}`);
   recordAudit(
     user.id,
     user.email,
@@ -4992,6 +4999,24 @@ app.get("/api/analytics/panic-fade-shadow", (req, res) => {
       cooldown_markets_after_loss: Number(cfg.cooldown_markets_after_loss ?? 3),
     },
     summary: b.getPanicFadeShadowSummary(limit),
+  });
+});
+
+app.get("/api/analytics/hold-to-settlement-shadow", (req, res) => {
+  const user = getCurrentUser(req);
+  const cfg = getConfig(user.id);
+  const b = botManager.getBot(user.id);
+  const limit = Math.max(1, Math.min(100, Number(req.query.limit || 20) || 20));
+  const rawMode = String(req.query.mode || cfg.mode || "live").trim().toLowerCase();
+  const mode: "live" | "demo" | "all" =
+    rawMode === "all" ? "all" : rawMode === "demo" ? "demo" : "live";
+  res.json({
+    ok: true,
+    mode,
+    config: {
+      hold_to_settlement_shadow_enabled: Number(cfg.hold_to_settlement_shadow_enabled ?? 1) !== 0,
+    },
+    summary: b.getHoldToSettlementShadowSummary(mode, limit),
   });
 });
 

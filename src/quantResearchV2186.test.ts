@@ -498,9 +498,9 @@ test("V2.186.0: RSS 380 MB hardening & stale cache pruning (runtimeMonitor, orde
 test("V2.186.0: Config persistence, backup/import, UI wiring & strict capital/LIVE safety guardrails", () => {
   const versionTxt = fs.readFileSync(path.join(ROOT, "version.txt"), "utf8").trim();
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
-  assert.equal(versionTxt, "2.189.0");
-  assert.equal(pkg.version, "2.189.0");
-  assert.equal(CONFIG_BACKUP_APP_VERSION, "2.189.0");
+  assert.equal(versionTxt, "2.190.0");
+  assert.equal(pkg.version, "2.190.0");
+  assert.equal(CONFIG_BACKUP_APP_VERSION, "2.190.0");
 
   // Strict safety defaults: all new algorithms OFF in LIVE, Kalshi lots & floors frozen, Coinbase stays PAPER
   assert.equal(DEFAULT_CONFIG.shadow_ofi_vpin_enabled, 0);

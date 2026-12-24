@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import {
+  appendHoldToSettlementShadowRecord,
   appendSyncedOrderFill,
   deduplicateTrades,
   deletePosition,
@@ -8,10 +9,12 @@ import {
   getBotRuntimeRiskState,
   getAllTradesSnapshot,
   getConfig,
+  getHoldToSettlementShadowRecords,
   getLocalDateInfo,
   getMarketTradeCount,
   getOpenPositions,
   getPanicFadeShadowSignals,
+  getPendingHoldToSettlementShadowTickers,
   getMlDatasetRecordsReadonly,
   getRecentTrades,
   getSeriesTodayTradeCount,
@@ -28,11 +31,13 @@ import {
   listUsers,
   logEvent,
   reconcileRecordedTpTradeByOrderId,
+  recordActualExitForHoldToSettlementShadow,
   recordMlExecutionEvent,
   recordMlDatasetSnapshot,
   updateMlDatasetDecision,
   recordTrade,
   recordOrConsolidateExitTrade,
+  resolveHoldToSettlementOutcomeForAllUsers,
   resolveMlDatasetOutcome,
   saveBotRuntimeRiskState,
   saveConfig,
@@ -42,6 +47,11 @@ import {
   type BotConfig,
   type OpenPosition,
 } from "./database.js";
+import {
+  computeHoldToSettlementSummary,
+  createHoldToSettlementShadowRecord,
+  type HoldToSettlementShadowSummary,
+} from "./holdToSettlementShadow.js";
 import { resolveMlPhaseBucket } from "./localMlModel.js";
 import {
   NOOP_GLOBAL_RISK_GATE,
@@ -2932,6 +2942,18 @@ export class TradingBot {
         pnl_usd: pnlM,
         user_id: this.userId,
       });
+      if (!this.isAdminDemoShadow && Number(cfg.hold_to_settlement_shadow_enabled ?? 1) !== 0) {
+        recordActualExitForHoldToSettlementShadow(this.userId, {
+          mode: cfg.mode,
+          ticker,
+          side,
+          exitType: "TP",
+          exitPriceCents: exitCents,
+          closedContracts: filledM,
+          pnlUsd: pnlM,
+          feesUsd: feesM,
+        });
+      }
       this.recordSeriesOutcome(ticker, "WIN_OR_PROTECTED");
       logEvent(
         "TRADE",
@@ -5453,6 +5475,14 @@ export class TradingBot {
         st.no_count_fp != null && Number(st.no_count_fp) > 0
           ? Number(st.no_count_fp)
           : Number(st.no_count ?? st.no_count_fp ?? 0);
+      const rawMarketResultPre = String(st.market_result || st.result || "").trim().toLowerCase();
+      if (!this.isAdminDemoShadow && (rawMarketResultPre === "yes" || rawMarketResultPre === "no")) {
+        resolveHoldToSettlementOutcomeForAllUsers(tk, rawMarketResultPre === "yes" ? 1 : 0, {
+          settledAt: stIso || undefined,
+          resolutionSource: "kalshi_settlement",
+          userId: this.userId,
+        });
+      }
       const netF = yesF - noF;
       if (Math.abs(netF) < 0.01) continue;
       const side = netF > 0 ? "yes" : "no";
@@ -5532,6 +5562,26 @@ export class TradingBot {
           : 0;
       if (mlOutcomeYes !== null) {
         resolveMlDatasetOutcome(tk, mlOutcomeYes, "kalshi_settlement");
+        if (!this.isAdminDemoShadow && Number(cfg.hold_to_settlement_shadow_enabled ?? 1) !== 0) {
+          recordActualExitForHoldToSettlementShadow(this.userId, {
+            mode: cfg.mode,
+            ticker: tk,
+            side,
+            exitType: "SETTLE",
+            exitPriceCents: won ? 100 : 0,
+            closedContracts: cnt,
+            pnlUsd,
+            feesUsd: feeUsd,
+            closedAt: stIso || undefined,
+            forceClose: true,
+          });
+          resolveHoldToSettlementOutcomeForAllUsers(tk, mlOutcomeYes, {
+            settledAt: stIso || undefined,
+            resolutionSource: "kalshi_settlement",
+            alsoCloseUnclosedAsSettle: true,
+            userId: this.userId,
+          });
+        }
         const settledShadow = this.panicFadeTracker.resolveSettlement(
           tk,
           mlOutcomeYes,
@@ -5857,6 +5907,24 @@ export class TradingBot {
           `ML backfill: ${stats.errors.length} tickers con error consultando liquidación Kalshi; se reintentará.`,
           this.userId
         );
+      }
+      // Also resolve official $1/$0 market outcomes for pending Hold-to-Settlement Shadow pairs
+      // (especially trades exited early via SL/TRAIL/HARVEST whose ticker may not have an open ML snapshot)
+      const pendingH2sTickers = getPendingHoldToSettlementShadowTickers(this.userId, 6);
+      for (const h2sTk of pendingH2sTickers) {
+        try {
+          const resp = await client.getMarket(h2sTk);
+          const mkt = resp?.market || resp || null;
+          const resStr = String(mkt?.result || "").trim().toLowerCase();
+          if (resStr === "yes" || resStr === "no") {
+            resolveHoldToSettlementOutcomeForAllUsers(h2sTk, resStr === "yes" ? 1 : 0, {
+              resolutionSource: "kalshi_market_result",
+              userId: this.userId,
+            });
+          }
+        } catch {
+          // Best-effort non-blocking Shadow probe
+        }
       }
     } catch (err: any) {
       const detail = String(err?.message || err || "error desconocido").slice(0, 180);
@@ -8776,6 +8844,14 @@ export class TradingBot {
     return this.markoutTracker.getSummary(recentLimit);
   }
 
+  getHoldToSettlementShadowSummary(
+    mode: "live" | "demo" | "all" = "all",
+    recentLimit = 20
+  ): HoldToSettlementShadowSummary {
+    const records = getHoldToSettlementShadowRecords(this.userId);
+    return computeHoldToSettlementSummary(records, { mode, recentLimit });
+  }
+
   applySprint2CalibratedProbYes(cfg: BotConfig, rawProbYes: number): number {
     // Strictly gated behind use_calibrated_prob_live (default 0 / OFF).
     // Legacy sprint2_calibrator_enabled MUST NOT silently mutate live probabilities (it collapsed NO fair prob ~50% in anti-slippage).
@@ -10520,8 +10596,8 @@ export class TradingBot {
           client_order_id: res.client_order_id || null,
         },
       });
+      const entryFeeSnapshot = kalshiRoundedFeeCentsPerContract(avgPriceCents, filled, entryMostlyMaker);
       if (Number(cfg.sprint2_markout_logging_enabled ?? 1) !== 0) {
-        const feeSnapshot = kalshiRoundedFeeCentsPerContract(avgPriceCents, filled, entryMostlyMaker);
         this.markoutTracker.recordFill({
           orderId: res.order_id || res.client_order_id || `${execTicker}-${Date.now()}`,
           ticker: execTicker,
@@ -10530,8 +10606,29 @@ export class TradingBot {
           isMaker: entryMostlyMaker,
           entryCents: avgPriceCents,
           contracts: filled,
-          actualFeeUsd: feeSnapshot.totalRoundedFeeUsd,
+          actualFeeUsd: entryFeeSnapshot.totalRoundedFeeUsd,
         });
+      }
+      if (!this.isAdminDemoShadow && Number(cfg.hold_to_settlement_shadow_enabled ?? 1) !== 0) {
+        appendHoldToSettlementShadowRecord(
+          this.userId,
+          createHoldToSettlementShadowRecord({
+            recordKind: "trade",
+            mode: cfg.mode === "live" ? "live" : "demo",
+            ticker: execTicker,
+            side: decision,
+            entryPriceCents: avgPriceCents,
+            contracts: filled,
+            entryExecType: entryMostlyMaker ? "maker" : "taker",
+            entryFeeUsd: entryFeeSnapshot.totalRoundedFeeUsd,
+            closeTime: this.openPositions[execTicker]?.close_time || null,
+            ivRvRatio: qdiEval?.ivRv?.ivRvRatio ?? null,
+            pRaw: Number.isFinite(rawFairSideProb) ? rawFairSideProb : null,
+            pUsed: Number.isFinite(fairSideProb) ? fairSideProb : null,
+            orderId: res.order_id || null,
+            clientOrderId: res.client_order_id || null,
+          })
+        );
       }
       if (isDoubleDipMerge && existingRunnerPos) {
         const mergedPos = this.openPositions[execTicker];
@@ -10979,6 +11076,18 @@ export class TradingBot {
             pnl_usd: pnlM,
             user_id: this.userId,
           });
+          if (!this.isAdminDemoShadow && Number(cfg.hold_to_settlement_shadow_enabled ?? 1) !== 0) {
+            recordActualExitForHoldToSettlementShadow(this.userId, {
+              mode: cfg.mode,
+              ticker,
+              side,
+              exitType: "TP",
+              exitPriceCents: tpExec,
+              closedContracts: newFilled,
+              pnlUsd: pnlM,
+              feesUsd: feesM,
+            });
+          }
           this.lastCloseTs[ticker] = Date.now() / 1000;
           this.recordSeriesOutcome(ticker, "WIN_OR_PROTECTED");
           logEvent(
@@ -11857,6 +11966,18 @@ export class TradingBot {
         trig_label: trigLabel,
         fees_usd: feesUsd,
       });
+      if (!this.isAdminDemoShadow && Number(cfg.hold_to_settlement_shadow_enabled ?? 1) !== 0) {
+        recordActualExitForHoldToSettlementShadow(this.userId, {
+          mode: cfg.mode,
+          ticker,
+          side,
+          exitType: trigger,
+          exitPriceCents: execCents,
+          closedContracts: filled,
+          pnlUsd,
+          feesUsd,
+        });
+      }
       this.lastCloseTs[ticker] = Date.now() / 1000;
       if (trigger === "SL") {
         this.recordSeriesOutcome(ticker, "SL");

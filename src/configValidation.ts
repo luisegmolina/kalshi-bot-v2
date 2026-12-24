@@ -761,6 +761,7 @@ export function sanitizeCustomPresetSettings(
   merged.shadow_as_binary_maker_enabled = flag("shadow_as_binary_maker_enabled", currentCfg.shadow_as_binary_maker_enabled ?? 0);
   merged.shadow_vpin_toxic_threshold = roundCleanFloat(clamp(num("shadow_vpin_toxic_threshold", currentCfg.shadow_vpin_toxic_threshold ?? 0.65), 0.4, 0.95), 2);
   merged.shadow_maker_queue_penetration_cents = Math.trunc(clamp(num("shadow_maker_queue_penetration_cents", currentCfg.shadow_maker_queue_penetration_cents ?? 1), 0, 3));
+  merged.hold_to_settlement_shadow_enabled = flag("hold_to_settlement_shadow_enabled", currentCfg.hold_to_settlement_shadow_enabled ?? 1);
   merged.weekend_auto_schedule = flag("weekend_auto_schedule", currentCfg.weekend_auto_schedule ?? 1);
   if (rawSettings.blocked_hours_by_series && typeof rawSettings.blocked_hours_by_series === "object" && !Array.isArray(rawSettings.blocked_hours_by_series)) {
     const cleanBlocked: Record<string, number[]> = {};

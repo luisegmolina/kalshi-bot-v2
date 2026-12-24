@@ -382,10 +382,10 @@ test("V2.188.0: Version sync & Coinbase PAPER safety invariants remain intact", 
   const cfgJson = JSON.parse(
     fs.readFileSync(path.join(process.cwd(), "public", "kalshi-config-ganadora-btc-eth-24x7.json"), "utf-8")
   );
-  assert.equal(versionTxt, "2.189.0");
-  assert.equal(pkg.version, "2.189.0");
-  assert.equal(CONFIG_BACKUP_APP_VERSION, "2.189.0");
-  assert.equal(cfgJson.app_version, "2.189.0");
+  assert.equal(versionTxt, "2.190.0");
+  assert.equal(pkg.version, "2.190.0");
+  assert.equal(CONFIG_BACKUP_APP_VERSION, "2.190.0");
+  assert.equal(cfgJson.app_version, "2.190.0");
 
   // Safety guardrail: Coinbase default mode stays PAPER
   assert.equal(DEFAULT_COINBASE_USER_CONFIG.mode, "paper");

@@ -7,6 +7,11 @@ import { DEFAULT_ENABLED_15M_SERIES, normalizeEnabledSeries, VALID_15M_SERIES_SE
 import { getOrCreateVapidKeys, sendWebPushMessage } from "./webPush.js";
 import { formatTelegramTradeHtml, sendTelegramMessage } from "./telegramAlerts.js";
 import {
+  applyActualExitToShadowRecord,
+  resolveVirtualSettlementOnShadowRecord,
+  type HoldToSettlementShadowRecord,
+} from "./holdToSettlementShadow.js";
+import {
   computeTelemetryStats,
   filterTelemetryRecords,
   sanitizeTelemetryPayload,
@@ -187,6 +192,7 @@ export interface BotConfig {
   shadow_as_binary_maker_enabled?: number;
   shadow_vpin_toxic_threshold?: number;
   shadow_maker_queue_penetration_cents?: number;
+  hold_to_settlement_shadow_enabled?: number;
 }
 
 export interface TradeRecord {
@@ -485,6 +491,7 @@ export const DEFAULT_CONFIG: Omit<BotConfig, "user_id"> = {
   shadow_as_binary_maker_enabled: 0,
   shadow_vpin_toxic_threshold: 0.65,
   shadow_maker_queue_penetration_cents: 1,
+  hold_to_settlement_shadow_enabled: 1,
   blocked_hours_by_series: {},
   telegram_bot_token: "",
   telegram_chat_id: "",
@@ -510,6 +517,8 @@ let sprint2ProtectionV2176Migrated = false;
 let geminiQuotaState: GeminiQuotaPersistentState = { ...DEFAULT_GEMINI_QUOTA_STATE };
 const MAX_PANIC_FADE_SHADOW_SIGNALS = 600;
 const panicFadeShadowSignalsMap = new Map<number, any[]>();
+const MAX_HOLD_TO_SETTLEMENT_SHADOW = 600;
+const holdToSettlementShadowMap = new Map<number, HoldToSettlementShadowRecord[]>();
 
 // Atomic file-backed persistence (skipped automatically during unit tests)
 let nextUserId = 1;
@@ -728,6 +737,7 @@ export function getMemoryDiagnostics(): {
     coinbase_equity_snapshots: number;
     coinbase_order_intents: number;
     panic_fade_shadow_signals: number;
+    hold_to_settlement_shadow: number;
   };
 } {
   const m = process.memoryUsage();
@@ -736,6 +746,8 @@ export function getMemoryDiagnostics(): {
   for (const arr of coinbaseEquitySnapshotsMap.values()) cbEqCount += arr.length;
   let pfCount = 0;
   for (const arr of panicFadeShadowSignalsMap.values()) pfCount += arr.length;
+  let h2sCount = 0;
+  for (const arr of holdToSettlementShadowMap.values()) h2sCount += arr.length;
   return {
     rss_mb: toMb(m.rss),
     heap_used_mb: toMb(m.heapUsed),
@@ -757,6 +769,7 @@ export function getMemoryDiagnostics(): {
       coinbase_equity_snapshots: cbEqCount,
       coinbase_order_intents: coinbaseOrderIntentsMap.size,
       panic_fade_shadow_signals: pfCount,
+      hold_to_settlement_shadow: h2sCount,
     },
   };
 }
@@ -810,6 +823,13 @@ export function pruneDatabaseCaches(aggressive = false): number {
       const drop = auditLogsList.length - 1000;
       auditLogsList.splice(0, drop);
       pruned += drop;
+    }
+    for (const [uid, arr] of holdToSettlementShadowMap.entries()) {
+      if (arr.length > 300) {
+        const drop = arr.length - 300;
+        holdToSettlementShadowMap.set(uid, arr.slice(-300));
+        pruned += drop;
+      }
     }
   }
   return pruned;
@@ -900,6 +920,8 @@ export function resetInMemoryDbForTest(): void {
   coinbaseOrderIntentsMap.clear();
   portfolioSupervisorStatesMap.clear();
   portfolioAdminMasterSwitch = { paused: false, reason: "" };
+  panicFadeShadowSignalsMap.clear();
+  holdToSettlementShadowMap.clear();
   nextCoinbaseTradeId = 1;
   nextUserId = 1;
   nextTradeId = 1;
@@ -974,6 +996,10 @@ function buildDbSnapshotJson(): string {
     portfolioSupervisorStates: Array.from(portfolioSupervisorStatesMap.entries()),
     portfolioAdminMasterSwitch,
     panicFadeShadowSignals: Array.from(panicFadeShadowSignalsMap.entries()),
+    holdToSettlementShadow: Array.from(holdToSettlementShadowMap.entries()).map(([uid, arr]) => [
+      uid,
+      arr.slice(-MAX_HOLD_TO_SETTLEMENT_SHADOW),
+    ]),
   });
 }
 
@@ -1659,6 +1685,17 @@ function applyParsedSnapshot(snap: any): void {
     for (const entry of snap.panicFadeShadowSignals) {
       if (Array.isArray(entry) && entry.length === 2 && Array.isArray(entry[1])) {
         panicFadeShadowSignalsMap.set(Number(entry[0]), entry[1].slice(-MAX_PANIC_FADE_SHADOW_SIGNALS));
+      }
+    }
+  }
+  holdToSettlementShadowMap.clear();
+  if (Array.isArray(snap.holdToSettlementShadow)) {
+    for (const entry of snap.holdToSettlementShadow) {
+      if (Array.isArray(entry) && entry.length === 2 && Array.isArray(entry[1])) {
+        holdToSettlementShadowMap.set(
+          Number(entry[0]),
+          (entry[1] as HoldToSettlementShadowRecord[]).slice(-MAX_HOLD_TO_SETTLEMENT_SHADOW)
+        );
       }
     }
   }
@@ -4290,6 +4327,7 @@ const PRESET_SAFE_KEYS: ReadonlyArray<keyof BotConfig> = [
   "shadow_as_binary_maker_enabled",
   "shadow_vpin_toxic_threshold",
   "shadow_maker_queue_penetration_cents",
+  "hold_to_settlement_shadow_enabled",
 ];
 
 function sanitizePresetSettings(input: Partial<BotConfig>): Partial<BotConfig> {
@@ -4804,6 +4842,10 @@ export function resolveMlDatasetOutcome(
     markMlDatasetMutated(false);
     scheduleMlDatasetPersist();
   }
+  resolveHoldToSettlementOutcomeForAllUsers(tk, outcomeYes, {
+    settledAt: nowIso,
+    resolutionSource: source,
+  });
   return updated;
 }
 
@@ -5585,4 +5627,136 @@ export function savePanicFadeShadowSignals(userId: number, signals: ReadonlyArra
   const clean = Array.isArray(signals) ? signals.slice(-MAX_PANIC_FADE_SHADOW_SIGNALS).map((s) => ({ ...s })) : [];
   panicFadeShadowSignalsMap.set(uid, clean);
   schedulePersistSlow();
+}
+
+export function getHoldToSettlementShadowRecords(userId = 1): HoldToSettlementShadowRecord[] {
+  const uid = Math.trunc(Number(userId || 1));
+  const arr = holdToSettlementShadowMap.get(uid) || [];
+  return arr.map((r) => ({ ...r }));
+}
+
+export function saveHoldToSettlementShadowRecords(
+  userId: number,
+  records: ReadonlyArray<HoldToSettlementShadowRecord>
+): void {
+  const uid = Math.trunc(Number(userId || 1));
+  const clean = Array.isArray(records)
+    ? records.slice(-MAX_HOLD_TO_SETTLEMENT_SHADOW).map((r) => ({ ...r }))
+    : [];
+  holdToSettlementShadowMap.set(uid, clean);
+  schedulePersistSlow();
+}
+
+export function appendHoldToSettlementShadowRecord(
+  userId: number,
+  rec: HoldToSettlementShadowRecord
+): void {
+  const uid = Math.trunc(Number(userId || 1));
+  const arr = holdToSettlementShadowMap.get(uid) || [];
+  // Deduplicate by order_id if already appended for this exact fill
+  if (rec.order_id && arr.some((existing) => existing.order_id && existing.order_id === rec.order_id && existing.record_kind === rec.record_kind)) {
+    return;
+  }
+  arr.push({ ...rec });
+  if (arr.length > MAX_HOLD_TO_SETTLEMENT_SHADOW) {
+    arr.splice(0, arr.length - MAX_HOLD_TO_SETTLEMENT_SHADOW);
+  }
+  holdToSettlementShadowMap.set(uid, arr);
+  schedulePersistSlow();
+}
+
+export function recordActualExitForHoldToSettlementShadow(
+  userId: number,
+  params: {
+    mode: string;
+    ticker: string;
+    side?: string;
+    exitType: string;
+    exitPriceCents: number;
+    closedContracts: number;
+    pnlUsd: number;
+    feesUsd?: number | null;
+    closedAt?: string;
+    forceClose?: boolean;
+  }
+): boolean {
+  const uid = Math.trunc(Number(userId || 1));
+  const arr = holdToSettlementShadowMap.get(uid);
+  if (!arr || arr.length === 0) return false;
+  const tk = String(params.ticker || "").trim().toUpperCase();
+  const mode = params.mode === "live" ? "live" : "demo";
+  const sideFilter = params.side ? String(params.side).trim().toLowerCase() : null;
+  // Find latest unclosed trade record matching ticker (+ mode + side if provided)
+  for (let i = arr.length - 1; i >= 0; i--) {
+    const r = arr[i];
+    if (r.record_kind !== "trade" || r.ticker !== tk || r.mode !== mode) continue;
+    if (sideFilter && (sideFilter === "yes" || sideFilter === "no") && r.side !== sideFilter) continue;
+    if (r.actual_closed) continue;
+    arr[i] = applyActualExitToShadowRecord(r, {
+      exitType: params.exitType,
+      exitPriceCents: params.exitPriceCents,
+      closedContracts: params.closedContracts,
+      pnlUsd: params.pnlUsd,
+      feesUsd: params.feesUsd,
+      closedAt: params.closedAt,
+      forceClose: params.forceClose,
+    });
+    schedulePersistSlow();
+    return true;
+  }
+  return false;
+}
+
+export function resolveHoldToSettlementOutcomeForAllUsers(
+  ticker: string,
+  outcomeYes: 0 | 1,
+  opts: {
+    settledAt?: string;
+    resolutionSource?: string;
+    alsoCloseUnclosedAsSettle?: boolean;
+    userId?: number;
+  } = {}
+): number {
+  const tk = String(ticker || "").trim().toUpperCase();
+  if (!tk) return 0;
+  let updated = 0;
+  const targetUid = opts.userId !== undefined ? Math.trunc(Number(opts.userId)) : null;
+  for (const [uid, arr] of holdToSettlementShadowMap.entries()) {
+    if (targetUid !== null && uid !== targetUid) continue;
+    for (let i = 0; i < arr.length; i++) {
+      const r = arr[i];
+      if (r.ticker !== tk) continue;
+      if (r.virtual_settled && (!opts.alsoCloseUnclosedAsSettle || r.actual_closed)) continue;
+      arr[i] = resolveVirtualSettlementOnShadowRecord(r, outcomeYes, {
+        settledAt: opts.settledAt,
+        resolutionSource: opts.resolutionSource,
+        alsoCloseUnclosedAsSettle: opts.alsoCloseUnclosedAsSettle,
+      });
+      updated++;
+    }
+  }
+  if (updated > 0) {
+    schedulePersistSlow();
+  }
+  return updated;
+}
+
+export function getPendingHoldToSettlementShadowTickers(userId = 1, limit = 10): string[] {
+  const uid = Math.trunc(Number(userId || 1));
+  const arr = holdToSettlementShadowMap.get(uid) || [];
+  const nowMs = Date.now();
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (let i = 0; i < arr.length && out.length < limit; i++) {
+    const r = arr[i];
+    if (r.virtual_settled) continue;
+    const closeMs = r.close_time ? Date.parse(r.close_time) : NaN;
+    // Only probe tickers whose market close time has already passed (or > 16m after entry if close_time missing)
+    const readyByClose = Number.isFinite(closeMs) ? nowMs >= closeMs + 10_000 : nowMs >= r.ts_ms + 16 * 60_000;
+    if (!readyByClose) continue;
+    if (seen.has(r.ticker)) continue;
+    seen.add(r.ticker);
+    out.push(r.ticker);
+  }
+  return out;
 }

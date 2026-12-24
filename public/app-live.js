@@ -664,6 +664,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
         "panic_threshold_cents", "panic_window_sec", "panic_min_time_remaining_sec", "cooldown_markets_after_loss",
         "shadow_ofi_vpin_enabled", "shadow_as_binary_maker_enabled",
         "shadow_vpin_toxic_threshold", "shadow_maker_queue_penetration_cents",
+        "hold_to_settlement_shadow_enabled",
         "edge_min_maker_cents", "edge_min_taker_cents", "anti_slippage_min_edge_cents",
         "price_floor_maker_cents", "price_floor_taker_cents",
         "ntfy_topic", "telegram_chat_id",
@@ -924,6 +925,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
         shadow_as_binary_maker_enabled: numVal("cfg_shadow_as_binary_maker_enabled"),
         shadow_vpin_toxic_threshold: numVal("cfg_shadow_vpin_toxic_threshold"),
         shadow_maker_queue_penetration_cents: numVal("cfg_shadow_maker_queue_penetration_cents"),
+        hold_to_settlement_shadow_enabled: numVal("cfg_hold_to_settlement_shadow_enabled"),
         edge_min_maker_cents: numVal("cfg_edge_min_maker_cents"),
         edge_min_taker_cents: numVal("cfg_edge_min_taker_cents"),
         anti_slippage_min_edge_cents: numVal("cfg_anti_slippage_min_edge_cents"),
@@ -3814,6 +3816,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
         }
         loadPlattCalibration(false);
         loadPanicFadeShadow();
+        loadHoldToSettlementShadow();
       } catch {}
     }
 
@@ -4128,6 +4131,100 @@ window.__stratLabel = window.__stratLabel || function (m) {
             </tr>`;
           })
           .join("");
+      } catch {}
+    }
+
+    async function loadHoldToSettlementShadow() {
+      try {
+        const modeParam = encodeURIComponent(STATE.mode || "live");
+        const res = await fetch(`/api/analytics/hold-to-settlement-shadow?mode=${modeParam}&limit=20`);
+        if (!res.ok) return;
+        const j = await res.json();
+        const cfg = j.config || {};
+        const s = j.summary || {};
+        const a = s.actual || {};
+        const b = s.virtual_hold || {};
+        const setEl = (id, txt, cls) => {
+          const el = document.getElementById(id);
+          if (!el) return;
+          el.textContent = txt;
+          if (cls) el.className = cls;
+        };
+        const fmtUsd = (v) => {
+          const n = Number(v || 0);
+          return `${n >= 0 ? "+" : "-"}$${Math.abs(n).toFixed(2)}`;
+        };
+        const fmtPf = (v) => (v == null ? "--" : Number(v) >= 50 ? "∞" : Number(v).toFixed(2));
+
+        const modeBadge = document.getElementById("h2sShadowModeBadge");
+        if (modeBadge) {
+          const on = Boolean(cfg.hold_to_settlement_shadow_enabled);
+          modeBadge.textContent = on ? "SHADOW ON · SOLO LECTURA" : "SHADOW OFF";
+          modeBadge.className = on
+            ? "px-2 py-0.5 rounded border border-emerald-400/35 bg-emerald-500/10 font-mono text-[10.5px] text-emerald-200 font-semibold"
+            : "px-2 py-0.5 rounded border border-slate-500/35 bg-slate-500/10 font-mono text-[10.5px] text-slate-300 font-semibold";
+        }
+
+        const nTotal = Number(s.n || 0);
+        const minSample = Number(s.min_sample_size || 50);
+        const warnBanner = document.getElementById("h2sSampleWarnBanner");
+        if (warnBanner) {
+          const insuff = s.sample_insufficient !== false || nTotal < minSample;
+          warnBanner.className = insuff
+            ? "px-4 py-2 border-t border-amber-500/25 bg-amber-500/[0.08] text-[11px] font-mono text-amber-200 flex flex-wrap items-center justify-between gap-2"
+            : "px-4 py-2 border-t border-emerald-500/25 bg-emerald-500/[0.08] text-[11px] font-mono text-emerald-200 flex flex-wrap items-center justify-between gap-2";
+          setEl(
+            "h2sSampleWarnText",
+            insuff
+              ? `Aviso: muestra insuficiente para concluir (n=${nTotal} < ${minSample} pares liquidados).`
+              : `Muestra estadística alcanzada (n=${nTotal} ≥ ${minSample} pares liquidados).`
+          );
+          const pend = Number(s.pending_settlement_trades || 0);
+          setEl("h2sPendingInfo", `${pend} pendiente${pend === 1 ? "" : "s"} de cierre/liquidación`);
+        }
+
+        setEl("h2sKpiN", String(nTotal));
+        setEl("h2sKpiWr", nTotal > 0 ? `${Number(a.win_rate_pct || 0).toFixed(1)}% vs ${Number(b.win_rate_pct || 0).toFixed(1)}%` : "--");
+        setEl("h2sKpiPf", nTotal > 0 ? `${fmtPf(a.profit_factor)} vs ${fmtPf(b.profit_factor)}` : "--");
+        setEl("h2sKpiPnl", `${fmtUsd(a.net_pnl_usd)} / ${fmtUsd(b.net_pnl_usd)}`);
+        const delta = Number(s.delta_b_minus_a_usd || 0);
+        const deltaCls = delta > 0.005 ? "text-emerald-300" : delta < -0.005 ? "text-rose-300" : "text-slate-200";
+        setEl("h2sKpiDelta", fmtUsd(delta), deltaCls);
+        const slTotal = Number(s.sl_total_settled || 0);
+        const slPrem = Number(s.premature_sl_count || 0);
+        setEl(
+          "h2sKpiPremSl",
+          slTotal > 0 && s.premature_sl_pct != null ? `${Number(s.premature_sl_pct).toFixed(1)}% (${slPrem}/${slTotal})` : "--"
+        );
+
+        const renderMiniTable = (tbodyId, rows) => {
+          const tb = document.getElementById(tbodyId);
+          if (!tb) return;
+          if (!Array.isArray(rows) || !rows.length || nTotal === 0) {
+            tb.innerHTML = `<tr><td colspan="5" class="py-2 text-center text-slate-500 font-sans">Sin pares liquidados todavía.</td></tr>`;
+            return;
+          }
+          tb.innerHTML = rows
+            .map((r) => {
+              const d = Number(r.delta_b_minus_a_usd || 0);
+              const dCls = d > 0.005 ? "text-emerald-300" : d < -0.005 ? "text-rose-300" : "text-slate-400";
+              const wrCell = r.n > 0 ? `${Number(r.actual_wr_pct || 0).toFixed(0)}/${Number(r.virtual_wr_pct || 0).toFixed(0)}%` : "--";
+              const pnlCell = r.n > 0 ? `${fmtUsd(r.actual_pnl_usd)}/${fmtUsd(r.virtual_pnl_usd)}` : "--";
+              const dCell = r.n > 0 ? fmtUsd(d) : "--";
+              return `<tr class="hover:bg-white/[0.02]">
+                <td class="py-1 pr-1.5 text-slate-200 font-semibold whitespace-nowrap">${esc(r.label || r.key)}</td>
+                <td class="py-1 pr-1.5 text-right text-slate-300">${Number(r.n || 0)}</td>
+                <td class="py-1 pr-1.5 text-right text-slate-300 whitespace-nowrap">${esc(wrCell)}</td>
+                <td class="py-1 pr-1.5 text-right text-slate-300 whitespace-nowrap">${esc(pnlCell)}</td>
+                <td class="py-1 text-right font-semibold whitespace-nowrap ${dCls}">${esc(dCell)}</td>
+              </tr>`;
+            })
+            .join("");
+        };
+
+        renderMiniTable("h2sByAssetTbody", s.by_asset);
+        renderMiniTable("h2sByExitTbody", s.by_exit_type);
+        renderMiniTable("h2sByBucketTbody", s.by_price_bucket);
       } catch {}
     }
 
