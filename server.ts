@@ -925,6 +925,8 @@ async function respondManualKalshiError(res: Response, e: any, userId: number, c
 }
 
 // Wire low-level Kalshi & Gemini hooks into the Admin Telemetry Blackbox
+let lastDemoNoiseTelemetryMs = 0;
+let suppressedDemoNoiseCount = 0;
 setKalshiTelemetryHook((ev) => {
   const tickerGuess =
     ev.request_body?.ticker ||
@@ -938,30 +940,57 @@ setKalshiTelemetryHook((ev) => {
     mainBotMode: mainCfg.mode,
     silenceEnabled: Number(mainCfg.sprint2_silence_demo_503_in_live ?? 1) !== 0,
     statusCode: ev.status_code,
+    degradedFallback: isSoftFallback,
+    ok: ev.ok,
   });
+  if (isDemoNoise) {
+    // Collapse repetitive [DEMO] transient errors in LIVE to at most 1 compact heartbeat every 60s
+    // so they never bloat the forensic ring buffer or memory snapshot.
+    const nowMs = Date.now();
+    if (nowMs - lastDemoNoiseTelemetryMs < 60_000) {
+      suppressedDemoNoiseCount++;
+      return;
+    }
+    const collapsed = suppressedDemoNoiseCount;
+    suppressedDemoNoiseCount = 0;
+    lastDemoNoiseTelemetryMs = nowMs;
+    recordTelemetryEvent({
+      source: "kalshi_api",
+      level: "INFO",
+      user_id: 1,
+      action: `[DEMO] KALSHI ${ev.method} ${ev.path.split("?")[0]}`,
+      target: String(tickerGuess || ev.mode),
+      ok: true,
+      status_code: ev.status_code,
+      latency_ms: ev.latency_ms,
+      summary: `[demo_noise] [DEMO] HTTP ${ev.status_code ?? "NET"} silenciado en LIVE (${ev.latency_ms}ms${collapsed > 0 ? ` · +${collapsed} agrupados` : ""})`,
+      context: { mode: ev.mode, demo_noise: true, degraded_fallback: isSoftFallback, suppressed_count: collapsed },
+    });
+    return;
+  }
   const demoTag = isDemoMode ? "[DEMO] " : "";
+  const compactWire = ev.response_raw ? String(ev.response_raw).slice(0, 800) : undefined;
+  const includeBal = !ev.ok || ev.path.includes("/balance");
   recordTelemetryEvent({
     source: "kalshi_api",
-    level: isDemoNoise ? "INFO" : ev.ok ? "ACTION" : isSoftFallback ? "WARN" : "ERROR",
+    level: ev.ok ? "ACTION" : isSoftFallback ? "WARN" : "ERROR",
     user_id: 1,
     action: `${demoTag}KALSHI ${ev.method} ${ev.path.split("?")[0]}`,
     target: String(tickerGuess || ev.mode),
-    ok: isDemoNoise ? true : ev.ok,
+    ok: ev.ok,
     status_code: ev.status_code,
     latency_ms: ev.latency_ms,
-    summary: isDemoNoise
-      ? `[demo_noise] ${demoTag}HTTP ${ev.status_code} silenciado en LIVE (${ev.latency_ms}ms)`
-      : ev.ok
-        ? `${demoTag}Kalshi ${ev.method} OK (${ev.status_code ?? 200} · ${ev.latency_ms}ms${ev.retry_count ? ` · retry=${ev.retry_count}` : ""})`
-        : isSoftFallback
-          ? `${demoTag}Pasarela Kalshi ${ev.status_code} transitoria tras ${ev.retry_count ?? 1} reintentos; respaldado por caché L2/WS (${ev.latency_ms}ms)`
-          : `${demoTag}${formatKalshiErrorMessage(ev.error_message || ev.response_raw || "Error Kalshi")}`,
+    summary: ev.ok
+      ? `${demoTag}Kalshi ${ev.method} OK (${ev.status_code ?? 200} · ${ev.latency_ms}ms${ev.retry_count ? ` · retry=${ev.retry_count}` : ""})`
+      : isSoftFallback
+        ? `${demoTag}Pasarela Kalshi ${ev.status_code} transitoria tras ${ev.retry_count ?? 1} reintentos; respaldado por caché L2/WS (${ev.latency_ms}ms)`
+        : `${demoTag}${formatKalshiErrorMessage(ev.error_message || compactWire || "Error Kalshi")}`,
     input: ev.request_body ?? { query: ev.path.split("?")[1] || "", retry_count: ev.retry_count ?? 0 },
-    result: ev.response_raw ? ev.response_raw : undefined,
-    error_raw: !isDemoNoise && !ev.ok ? ev.error_message || ev.response_raw || null : null,
-    context: ev.balance_details
-      ? { mode: ev.mode, demo_noise: isDemoNoise, degraded_fallback: isSoftFallback, retry_count: ev.retry_count ?? 0, kalshi_balance_details: ev.balance_details }
-      : { mode: ev.mode, demo_noise: isDemoNoise, degraded_fallback: isSoftFallback, retry_count: ev.retry_count ?? 0 },
+    result: compactWire,
+    error_raw: !ev.ok ? (ev.error_message || compactWire || null) : null,
+    context: includeBal && ev.balance_details
+      ? { mode: ev.mode, demo_noise: false, degraded_fallback: isSoftFallback, retry_count: ev.retry_count ?? 0, kalshi_balance_details: ev.balance_details }
+      : { mode: ev.mode, demo_noise: false, degraded_fallback: isSoftFallback, retry_count: ev.retry_count ?? 0 },
   });
 });
 
@@ -2121,10 +2150,12 @@ app.get("/admin", (req, res) => {
       const bs = st.by_source || {};
       document.getElementById("teleStatSources").textContent =
         "UI:" + (bs.web_ui?.total || 0) + " · API:" + (bs.api_http?.total || 0) + " · Kalshi:" + (bs.kalshi_api?.total || 0) + " · " + _adminTr("IA:", "AI:") + (bs.gemini_ai?.total || 0);
-      document.getElementById("teleStatErrors").textContent = (st.errors ?? 0) + " err / " + (st.warnings ?? 0) + " warn" + ((st.demo_noise || 0) > 0 ? " · demo:" + st.demo_noise : "");
+      document.getElementById("teleStatErrors").textContent = (st.errors ?? 0) + " err / " + (st.warnings ?? 0) + " warn";
       document.getElementById("teleStatLastErr").textContent = st.last_error
         ? "#" + st.last_error.id + " " + st.last_error.action + ": " + st.last_error.summary
-        : _adminTr("Sin errores registrados", "No errors recorded");
+        : ((st.demo_noise || 0) > 0
+          ? _adminTr("Sin errores LIVE (", "No LIVE errors (") + st.demo_noise + _adminTr(" eventos DEMO silenciados)", " silenced DEMO events)")
+          : _adminTr("Sin errores registrados", "No errors recorded"));
 
       const freeUsd = balDet?.balance_usd != null ? "$" + Number(balDet.balance_usd).toFixed(2) : (acct.balance_cached_usd != null ? "$" + Number(acct.balance_cached_usd).toFixed(2) : "--");
       const shardsArr = Array.isArray(balDet?.shards) ? balDet.shards.filter((s) => Number(s.balance_usd || 0) > 0.005) : [];

@@ -113,11 +113,16 @@ export function shouldTagDemoNoiseInLive(params: {
   mainBotMode: string;
   silenceEnabled: boolean;
   statusCode?: number | null;
+  degradedFallback?: boolean;
+  ok?: boolean;
 }): boolean {
   if (!params.isDemoMode || !params.silenceEnabled) return false;
   if (String(params.mainBotMode || "").toLowerCase() !== "live") return false;
-  const code = Number(params.statusCode ?? 0);
-  return code === 500 || code === 502 || code === 503 || code === 504;
+  if (params.degradedFallback) return true;
+  const code = params.statusCode !== undefined && params.statusCode !== null ? Number(params.statusCode) : null;
+  if (code === 500 || code === 502 || code === 503 || code === 504 || code === 429) return true;
+  if (params.ok === false && (code === null || code === 0 || code >= 500)) return true;
+  return false;
 }
 
 export function isDemoNoiseTelemetryEvent(r: TelemetryEventRecord): boolean {
@@ -145,14 +150,15 @@ export function filterTelemetryRecords(
     if (uidFilter !== null && r.user_id !== uidFilter) continue;
     if (onlyErrors) {
       if (demoNoise || (r.ok && r.level !== "ERROR" && r.level !== "WARN")) continue;
-    } else if (levelUp && levelUp !== "ALL") {
-      if (levelUp === "DEMO_NOISE") {
-        if (!demoNoise) continue;
-      } else {
-        if (levelUp === "ERROR" && (demoNoise || (r.level !== "ERROR" && r.ok))) continue;
-        if (levelUp === "WARN_ERROR" && (demoNoise || (r.level !== "ERROR" && r.level !== "WARN" && r.ok))) continue;
-        if (levelUp !== "ERROR" && levelUp !== "WARN_ERROR" && r.level !== levelUp) continue;
-      }
+    } else if (levelUp === "DEMO_NOISE") {
+      if (!demoNoise) continue;
+    } else if (!levelUp || levelUp === "ALL") {
+      // Keep default LIVE view free of silenced [DEMO] noise unless explicitly searched
+      if (demoNoise && !qLow.includes("demo")) continue;
+    } else {
+      if (levelUp === "ERROR" && (demoNoise || (r.level !== "ERROR" && r.ok))) continue;
+      if (levelUp === "WARN_ERROR" && (demoNoise || (r.level !== "ERROR" && r.level !== "WARN" && r.ok))) continue;
+      if (levelUp !== "ERROR" && levelUp !== "WARN_ERROR" && (demoNoise || r.level !== levelUp)) continue;
     }
     if (sourceLow && sourceLow !== "all" && r.source !== sourceLow) continue;
     if (qLow) {
@@ -242,13 +248,21 @@ export function buildTelemetryAiFeedbackMarkdown(params: {
   }
 
   let timelineSlice: TelemetryEventRecord[] = [];
+  const liveTimelinePool =
+    params.focusMode === "single_event" && focal && isDemoNoiseTelemetryEvent(focal)
+      ? records
+      : records.filter((r) => !isDemoNoiseTelemetryEvent(r));
   if (focal && params.focusMode !== "full_panorama") {
-    const idx = records.findIndex((r) => r.id === focal!.id);
-    const start = Math.max(0, idx - Math.floor(maxTimeline * 0.7));
-    const end = Math.min(records.length, idx + Math.ceil(maxTimeline * 0.3) + 1);
-    timelineSlice = records.slice(start, end);
+    const idx = liveTimelinePool.findIndex((r) => r.id === focal!.id);
+    if (idx >= 0) {
+      const start = Math.max(0, idx - Math.floor(maxTimeline * 0.7));
+      const end = Math.min(liveTimelinePool.length, idx + Math.ceil(maxTimeline * 0.3) + 1);
+      timelineSlice = liveTimelinePool.slice(start, end);
+    } else {
+      timelineSlice = liveTimelinePool.slice(-maxTimeline);
+    }
   } else {
-    timelineSlice = records.slice(-maxTimeline);
+    timelineSlice = liveTimelinePool.slice(-maxTimeline);
   }
 
   const demoNoiseCount = records.filter((r) => isDemoNoiseTelemetryEvent(r)).length;

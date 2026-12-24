@@ -210,6 +210,7 @@ import {
 import {
   evaluateEvOptimalProfitHarvest,
   evaluateQuantDecisionIntelligence,
+  formatPlattQdiTraceLog,
 } from "./quantDecisionIntelligence.js";
 import {
   buildOutOfSampleCalibrationReport,
@@ -227,6 +228,7 @@ import {
   kalshiRoundedFeeCentsPerContract,
   MicrostructureMarkoutTracker,
   planStagedIlliquidExit,
+  resolveHarvestExitPricing,
   resolveSeriesExecutionDifferentiator,
   shouldCancelPhaseAMakerToxicFlow,
   type MarkoutSummary,
@@ -9468,13 +9470,33 @@ export class TradingBot {
     };
     if (qdiEval.applied && !qdiEval.allowed) {
       const qdiReasonKey =
-        liveSideEdgeCents < qdiEval.requiredMinEdgeCents ? "qdi_edge_gate" : "qdi_quality_gate";
+        qdiEval.ivRv.regime === "ADVERSE_HIGH_IV" &&
+        qdiEval.ivRv.ivRvRatio !== null &&
+        qdiEval.ivRv.ivRvRatio > 2.0 &&
+        /sobreprecio extremo|C_REDUCE en entrada alta/i.test(qdiEval.reasonEs)
+          ? "qdi_high_iv_gate"
+          : liveSideEdgeCents < qdiEval.requiredMinEdgeCents
+          ? "qdi_edge_gate"
+          : "qdi_quality_gate";
       recordPostSlipBlock(qdiReasonKey);
       const nowQdiMs = Date.now();
       const lastLog = this.lastQdiRejectLogMs.get(execTicker) || 0;
-      if (nowQdiMs - lastLog >= 30_000) {
+      if (nowQdiMs - lastLog >= 15_000) {
         this.lastQdiRejectLogMs.set(execTicker, nowQdiMs);
-        logEvent("INFO", `🧠 ${execTicker} (${decision.toUpperCase()}): ${qdiEval.reasonEs}`, this.userId);
+        logEvent(
+          "INFO",
+          formatPlattQdiTraceLog({
+            ticker: execTicker,
+            side: decision,
+            pRaw: rawFairSideProb,
+            pUsed: fairSideProb,
+            plattLive: useLiveCalibratedProb,
+            edgeFinalCents: liveSideEdgeCents,
+            qdi: qdiEval,
+            gateReasonCode: qdiReasonKey,
+          }),
+          this.userId
+        );
       }
       return 0;
     }
@@ -10568,6 +10590,21 @@ export class TradingBot {
         }
       }
       logEvent("TRADE", `[${cfg.mode.toUpperCase()}] COMPRA REAL ${filled}x ${decision.toUpperCase()} en ${execTicker} @ ${avgPriceCents}¢ ($${realCost.toFixed(2)}) · ${res.latency_ms}ms | ${multiTag}${qdiTag}${execAnalysis.reason || ""}`, this.userId);
+      if (qdiEval.applied) {
+        logEvent(
+          "INFO",
+          formatPlattQdiTraceLog({
+            ticker: execTicker,
+            side: decision,
+            pRaw: rawFairSideProb,
+            pUsed: fairSideProb,
+            plattLive: useLiveCalibratedProb,
+            edgeFinalCents: liveSideEdgeCents,
+            qdi: qdiEval,
+          }),
+          this.userId
+        );
+      }
       return realCost;
     } finally {
       this.clearTickerOrderInFlight(execTicker);
@@ -11553,19 +11590,57 @@ export class TradingBot {
     let orderContracts = contracts;
 
     const stagedExitEnabled = Number(cfg.sprint2_staged_exit_enabled ?? 1) === 1;
+    const slTriggerAnchor = trigger === "SL" && sl > 0 ? Math.max(2, entry - sl) : null;
     if (!pos._exit_target_bid_cents) {
-      pos._exit_target_bid_cents = Math.max(1, Math.round(currentBid));
+      pos._exit_target_bid_cents =
+        slTriggerAnchor !== null
+          ? Math.max(slTriggerAnchor, Math.max(1, Math.round(currentBid)))
+          : Math.max(1, Math.round(currentBid));
     }
-    const targetBidForExit = pos._exit_target_bid_cents;
+    let targetBidForExit = pos._exit_target_bid_cents;
     let l2BidDepthForExit: number | null = null;
-    if (stagedExitEnabled && (trigger === "SL" || trigger === "TRAIL" || trigger === "BE" || trigger === "THETA")) {
+    let liveL2BidForExit: number | null = null;
+    const shouldFetchFreshExitL2 =
+      trigger === "HARVEST" ||
+      (stagedExitEnabled && (trigger === "SL" || trigger === "TRAIL" || trigger === "BE" || trigger === "THETA"));
+    if (shouldFetchFreshExitL2) {
       try {
         const fastOb = await client.getLiveOrderbookSummaryFast(ticker, 3, { forExecution: true });
         const lvls = side === "yes" ? fastOb?.summary?.yes_levels : fastOb?.summary?.no_levels;
         if (Array.isArray(lvls)) {
           l2BidDepthForExit = lvls.reduce((acc, row) => acc + Math.max(0, Math.trunc(Number(row?.[1] ?? 0))), 0);
         }
+        const topBid = side === "yes" ? fastOb?.summary?.yes_bid : fastOb?.summary?.no_bid;
+        if (topBid != null && Number.isFinite(Number(topBid)) && Number(topBid) >= 1 && Number(topBid) <= 99) {
+          liveL2BidForExit = Math.round(Number(topBid));
+        }
       } catch {}
+    }
+
+    if (trigger === "HARVEST") {
+      const harvestPlan = resolveHarvestExitPricing({
+        currentBidCents: currentBid,
+        liveL2BidCents: liveL2BidForExit,
+        l2BidDepthContracts: l2BidDepthForExit,
+        prevTargetBidCents: pos._exit_target_bid_cents,
+        isRunner100c: Boolean(pos.runner_100c),
+        retryAttempt: slRetries,
+      });
+      pos._exit_target_bid_cents = harvestPlan.targetBidCents;
+      targetBidForExit = harvestPlan.targetBidCents;
+      currentBid = harvestPlan.effectiveBidCents;
+      if (!harvestPlan.shouldSend) {
+        pos._next_sl_slice_ms = Date.now() + 1_500;
+        if (nowTs - (pos._last_exit_warn_ts || 0) >= 8) {
+          pos._last_exit_warn_ts = nowTs;
+          logEvent("WARN", `${harvestPlan.reasonEs} [${ticker}]`, this.userId);
+        }
+        return;
+      }
+      effSlip = harvestPlan.effectiveSlipCents;
+    } else if (trigger === "SL" && liveL2BidForExit !== null) {
+      // Refresh SL exit price against live L2 top bid so stale cached quotes don't misfire or miss bounce recoveries
+      currentBid = liveL2BidForExit;
     }
 
     if (trigger === "SL" || trigger === "THETA" || trigger === "BE" || trigger === "TRAIL") {
@@ -11599,10 +11674,14 @@ export class TradingBot {
           spreadCents: opts.spreadCents,
           retryAttempt: slRetries,
           minutesLeft: mLeftCur,
+          slTriggerPriceCents: slTriggerAnchor,
         })
       : null;
     if (stagedExitPlan && stagedExitPlan.action === "hold") {
       pos._next_sl_slice_ms = Date.now() + stagedExitPlan.backoffMs;
+      if (trigger === "SL" && !stagedExitPlan.retryCapReached) {
+        pos._sl_retries = slRetries + 1;
+      }
       if (nowTs - (pos._last_exit_warn_ts || 0) >= 6) {
         pos._last_exit_warn_ts = nowTs;
         logEvent("WARN", `🛡️ ${stagedExitPlan.reasonEs} [${ticker}]`, this.userId);
@@ -11613,11 +11692,6 @@ export class TradingBot {
       effSlip = Math.min(effSlip, stagedExitPlan.effectiveSlipCents);
     }
 
-    if (trigger === "HARVEST") {
-      // Non-Runner mid-round harvest at >=90c uses 0c slip (avoid paying extra slip + taker fee vs $1.00 $0-fee settlement)
-      // Late Runner Harvest retains >=87c floor.
-      effSlip = !pos.runner_100c && currentBid >= 90 ? 0 : Math.min(effSlip, Math.max(0, currentBid - 87));
-    }
     if (trigger === "BE") {
       // Strictly clamp non-Runner BE IOC limit price to >= beProfitFloorCents so Kalshi can NEVER fill BE in a net loss.
       // For `runner_100c` (TP1 50% already banked +16¢..+18¢), allow <=1¢ slip to guarantee clean exit on gap-downs.
@@ -11693,7 +11767,9 @@ export class TradingBot {
             return;
           }
         }
-        if (trigger === "SL" || trigger === "TRAIL" || trigger === "BE" || trigger === "THETA") pos._sl_retries = slRetries + 1;
+        if (trigger === "SL" || trigger === "TRAIL" || trigger === "BE" || trigger === "THETA" || trigger === "HARVEST") {
+          pos._sl_retries = slRetries + 1;
+        }
         if (nowTs - (pos._last_exit_warn_ts || 0) >= 8) {
           pos._last_exit_warn_ts = nowTs;
           const retryLimitLabel = stagedExitPlan ? `${slRetries + 1}/${stagedExitPlan.maxRetries}` : `${slRetries + 1}`;

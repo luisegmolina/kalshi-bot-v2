@@ -836,11 +836,21 @@ export function planStagedIlliquidExit(params: {
   maxSlipEmergencyCents?: number; // default 4¢ in final 60s
   maxTotalDropFromTargetCents?: number; // default 4¢ (never dump to 3¢ on empty book)
   maxRetries?: number; // default 4
+  /** Optional intended SL trigger price (`entry - sl_cents`) to detect first-tick flash-drops/vacuums before sweeping deep below SL. */
+  slTriggerPriceCents?: number | null;
 }): StagedIlliquidExitPlan {
   const attempt = Math.max(0, Math.trunc(params.retryAttempt));
   const maxRetries = Math.max(1, Math.trunc(params.maxRetries ?? 4));
   const curBid = Math.max(1, Math.min(99, Math.trunc(params.currentBidCents)));
-  const targetBid = Math.max(1, Math.min(99, Math.trunc(params.targetBidCents || curBid)));
+  const slTriggerAnchor =
+    params.trigger === "SL" &&
+    params.slTriggerPriceCents != null &&
+    Number.isFinite(params.slTriggerPriceCents) &&
+    params.slTriggerPriceCents > 0
+      ? Math.max(2, Math.min(99, Math.trunc(params.slTriggerPriceCents)))
+      : null;
+  const rawTargetBid = Math.max(1, Math.min(99, Math.trunc(params.targetBidCents || curBid)));
+  const targetBid = slTriggerAnchor !== null ? Math.max(rawTargetBid, slTriggerAnchor) : rawTargetBid;
   const depth =
     params.l2BidDepthContracts != null && Number.isFinite(params.l2BidDepthContracts)
       ? Math.max(0, Math.trunc(params.l2BidDepthContracts))
@@ -871,6 +881,7 @@ export function planStagedIlliquidExit(params: {
   const hasKnownDepth = params.l2BidDepthContracts != null && Number.isFinite(params.l2BidDepthContracts);
   const bookIsIlliquid =
     (hasKnownDepth && depth < Math.max(2, qty)) || (spread !== null && spread >= 6) || curBid <= 5;
+  const gapBelowSlCents = slTriggerAnchor !== null ? Math.max(0, slTriggerAnchor - curBid) : 0;
 
   const backoffScheduleMs = [900, 1_500, 2_500, 3_500];
   const backoffMs = backoffScheduleMs[Math.min(attempt, backoffScheduleMs.length - 1)];
@@ -892,6 +903,25 @@ export function planStagedIlliquidExit(params: {
       bookIsIlliquid,
       retryCapReached: true,
       reasonEs: `Salida escalonada ${params.trigger}: tope de ${maxRetries} reintentos alcanzado (L2=${depth} ct, bid ${curBid}¢ vs obj ${targetBid}¢, piso ${hardFloorCents}¢). Esperando reposición de liquidez.`,
+    };
+  }
+
+  // SL spike/vacuum protection: prevent catastrophic first-tick sweeps (e.g. -23¢ / -38¢) when bid gaps >= 8¢
+  // straight below the intended SL trigger price while > 1.2m remain in the round.
+  if (params.trigger === "SL" && slTriggerAnchor !== null && mLeft > 1.2 && gapBelowSlCents >= 8 && attempt < 2) {
+    const spikeHoldBackoffMs = attempt === 0 ? 1_600 : 2_200;
+    const spikeFloorCents = Math.max(curBid, slTriggerAnchor - 6);
+    return {
+      action: "hold",
+      limitPriceCents: spikeFloorCents,
+      effectiveSlipCents: 0,
+      backoffMs: spikeHoldBackoffMs,
+      attempt,
+      maxRetries,
+      l2BidDepthContracts: depth,
+      bookIsIlliquid: bookIsIlliquid || gapBelowSlCents >= 12,
+      retryCapReached: false,
+      reasonEs: `Protección anti-spike SL: bid ${curBid}¢ cayó ${gapBelowSlCents}¢ debajo del disparo SL (${slTriggerAnchor}¢) [confirmación ${attempt + 1}/2, L2=${hasKnownDepth ? `${depth}ct` : "N/D"}]. Evitando barrida extrema.`,
     };
   }
 
@@ -921,15 +951,25 @@ export function planStagedIlliquidExit(params: {
     rawSlip = isUrgent ? Math.trunc(params.maxSlipEmergencyCents ?? 4) : Math.trunc(params.maxSlipNormalCents ?? 2);
   }
 
-  const maxAllowedSlip = isUrgent
+  let maxAllowedSlip = isUrgent
     ? Math.trunc(params.maxSlipEmergencyCents ?? 4)
     : bookIsIlliquid
     ? Math.trunc(params.maxSlipNormalCents ?? 2)
     : Math.trunc(params.maxSlipNormalCents ?? 3);
 
+  // Never compound an already deep SL gap with aggressive IOC slippage
+  if (params.trigger === "SL" && gapBelowSlCents >= 6) {
+    const gapSlipCap = gapBelowSlCents >= 10 ? (hasKnownDepth && depth < qty && !isUrgent ? 0 : 1) : 2;
+    maxAllowedSlip = Math.min(maxAllowedSlip, gapSlipCap);
+  }
+
   const boundedSlip = Math.max(0, Math.min(rawSlip, maxAllowedSlip));
   const rawLimit = Math.max(1, curBid - boundedSlip);
-  const clampedLimit = isUrgent ? Math.max(1, Math.min(curBid, rawLimit)) : Math.max(hardFloorCents, rawLimit);
+  const clampedLimit = isUrgent
+    ? Math.max(1, Math.min(curBid, rawLimit))
+    : gapBelowSlCents >= 8
+    ? Math.max(1, Math.min(curBid, rawLimit))
+    : Math.max(hardFloorCents, rawLimit);
   const effSlip = Math.max(0, curBid - clampedLimit);
 
   return {
@@ -943,6 +983,95 @@ export function planStagedIlliquidExit(params: {
     bookIsIlliquid,
     retryCapReached: false,
     reasonEs: `Salida escalonada ${params.trigger} [${attempt + 1}/${maxRetries}]: obj=${targetBid}¢, bid=${curBid}¢, límite=${clampedLimit}¢ (slip=${effSlip}¢, piso=${hardFloorCents}¢, L2=${hasKnownDepth ? `${depth}ct` : "N/D"}).`,
+  };
+}
+
+export interface HarvestExitPricingInput {
+  currentBidCents: number;
+  liveL2BidCents?: number | null;
+  l2BidDepthContracts?: number | null;
+  prevTargetBidCents?: number | null;
+  isRunner100c: boolean;
+  retryAttempt: number;
+}
+
+export interface HarvestExitPricingResult {
+  shouldSend: boolean;
+  effectiveBidCents: number;
+  targetBidCents: number;
+  effectiveSlipCents: number;
+  limitPriceCents: number;
+  floorCents: number;
+  l2BidDepthContracts: number | null;
+  reasonEs: string;
+}
+
+/**
+ * Resolves fresh L2-backed pricing for HARVEST exits on every attempt/retry:
+ * - Refreshes the sell bid from the live L2 orderbook before submitting the IOC order.
+ * - Keeps `targetBidCents` monotonically updated (`>= effectiveBidCents`) so `obj` never lags behind a rising bid.
+ * - Avoids firing doomed 0-fill IOC orders when fresh L2 bid recedes below the harvest floor (90¢ mid-round / 87¢ runner) or L2 depth is 0.
+ */
+export function resolveHarvestExitPricing(input: HarvestExitPricingInput): HarvestExitPricingResult {
+  const floorCents = input.isRunner100c ? 87 : 90;
+  const attempt = Math.max(0, Math.trunc(input.retryAttempt || 0));
+  const hasFreshL2Bid =
+    input.liveL2BidCents != null &&
+    Number.isFinite(input.liveL2BidCents) &&
+    input.liveL2BidCents >= 1 &&
+    input.liveL2BidCents <= 99;
+  const effectiveBidCents = hasFreshL2Bid
+    ? Math.max(1, Math.min(99, Math.round(Number(input.liveL2BidCents))))
+    : Math.max(1, Math.min(99, Math.round(Number(input.currentBidCents || 1))));
+  const prevTarget =
+    input.prevTargetBidCents != null && Number.isFinite(input.prevTargetBidCents) && input.prevTargetBidCents > 0
+      ? Math.max(1, Math.min(99, Math.round(input.prevTargetBidCents)))
+      : 0;
+  const targetBidCents = Math.max(effectiveBidCents, prevTarget);
+  const depth =
+    input.l2BidDepthContracts != null && Number.isFinite(input.l2BidDepthContracts)
+      ? Math.max(0, Math.trunc(input.l2BidDepthContracts))
+      : null;
+
+  if (effectiveBidCents < floorCents) {
+    return {
+      shouldSend: false,
+      effectiveBidCents,
+      targetBidCents,
+      effectiveSlipCents: 0,
+      limitPriceCents: floorCents,
+      floorCents,
+      l2BidDepthContracts: depth,
+      reasonEs: `HARVEST diferido: bid L2 fresco ${effectiveBidCents}¢ < piso ${floorCents}¢ (obj=${targetBidCents}¢, L2=${depth !== null ? `${depth}ct` : "N/D"}).`,
+    };
+  }
+  if (depth !== null && depth <= 0) {
+    return {
+      shouldSend: false,
+      effectiveBidCents,
+      targetBidCents,
+      effectiveSlipCents: 0,
+      limitPriceCents: effectiveBidCents,
+      floorCents,
+      l2BidDepthContracts: depth,
+      reasonEs: `HARVEST diferido: libro L2 sin liquidez en bid (L2=0ct, bid=${effectiveBidCents}¢, obj=${targetBidCents}¢).`,
+    };
+  }
+
+  const maxAllowedSlip = Math.max(0, effectiveBidCents - floorCents);
+  const desiredSlip = attempt === 0 ? 0 : Math.min(attempt >= 2 ? 2 : 1, maxAllowedSlip);
+  const effectiveSlipCents = Math.max(0, Math.min(desiredSlip, maxAllowedSlip));
+  const limitPriceCents = Math.max(floorCents, effectiveBidCents - effectiveSlipCents);
+
+  return {
+    shouldSend: true,
+    effectiveBidCents,
+    targetBidCents,
+    effectiveSlipCents,
+    limitPriceCents,
+    floorCents,
+    l2BidDepthContracts: depth,
+    reasonEs: `HARVEST L2 fresco [${attempt + 1}]: obj=${targetBidCents}¢ · bid=${effectiveBidCents}¢ · lim=${limitPriceCents}¢ (slip=${effectiveSlipCents}¢, L2=${depth !== null ? `${depth}ct` : "N/D"}).`,
   };
 }
 

@@ -610,7 +610,11 @@ export function evaluateQuantDecisionIntelligence(params: QuantDecisionParams): 
 
   let extraEdge = sessionExtraEdge;
   if (ivRv.regime === "ADVERSE_HIGH_IV") {
-    extraEdge += ivRv.ivRvRatio !== null && ivRv.ivRvRatio >= 1.5 ? 2.5 : 1.5;
+    const ratio = ivRv.ivRvRatio ?? 0;
+    if (ratio >= 2.5) extraEdge += 5.0;
+    else if (ratio >= 2.0) extraEdge += 4.0;
+    else if (ratio >= 1.5) extraEdge += 2.5;
+    else extraEdge += 1.5;
   } else if (ivRv.regime === "VOL_BURST_SHOCK") {
     extraEdge += 1.5;
   }
@@ -636,7 +640,11 @@ export function evaluateQuantDecisionIntelligence(params: QuantDecisionParams): 
 
   if (ivRv.regime === "CALIBRATED_FAVORABLE") score += 14;
   else if (ivRv.regime === "ADVERSE_HIGH_IV") {
-    score -= ivRv.ivRvRatio !== null && ivRv.ivRvRatio >= 1.5 ? 18 : 14;
+    const ratio = ivRv.ivRvRatio ?? 0;
+    if (ratio >= 2.5) score -= 28;
+    else if (ratio >= 2.0) score -= 22;
+    else if (ratio >= 1.5) score -= 18;
+    else score -= 14;
   } else if (ivRv.regime === "VOL_BURST_SHOCK") {
     score -= 12;
   }
@@ -654,6 +662,10 @@ export function evaluateQuantDecisionIntelligence(params: QuantDecisionParams): 
   const isLowQualitySession =
     session.session === "overnight" || session.session === "weekend" || session.session === "evening";
   const ivLabel = ivRv.ivRvRatio !== null ? `IV/RV ${ivRv.ivRvRatio.toFixed(2)}x` : `Burst ${ivRv.volBurstRatio.toFixed(2)}x`;
+  const sideAskCents =
+    params.side === "yes"
+      ? Number(params.yesAsk ?? params.yesBid ?? 0)
+      : Number(params.noAsk ?? params.noBid ?? 0);
 
   // Hard Rejection Gates
   if (adverseBookSpotDivergence && (flow.flowScore < 0 || params.minutesLeft < 5.0 || flow.isFadingWickTrap)) {
@@ -671,6 +683,61 @@ export function evaluateQuantDecisionIntelligence(params: QuantDecisionParams): 
       summaryTag: `QDI: REJECT (${metaQualityScore}/100 · DivBookSpot · ${session.sessionTag})`,
       reasonEs: `Filtro QDI bloqueó divergencia adversa Libro-Spot (libro Kalshi rezagado mientras Spot ya perdió el Strike, flujo ${flow.flowScore.toFixed(2)}, ${params.minutesLeft.toFixed(1)}m rest.).`,
     };
+  }
+
+  // Extreme IV/RV surface protection:
+  // - Reject IV/RV > 2.00x unconditionally in low-quality sessions (evening/overnight/weekend, e.g. 19:52 CST 2.89x rapid SL).
+  // - Reject IV/RV >= 2.50x unless backed by exceptional directional flow (>= +0.50) AND huge excess edge (>= +6.0¢) in US session.
+  // - Reject IV/RV > 2.00x on expensive 60¢+ entries unless backed by strong directional flow (>= +0.50) AND excess edge (>= +5.5¢).
+  if (ivRv.regime === "ADVERSE_HIGH_IV" && ivRv.ivRvRatio !== null && ivRv.ivRvRatio > 2.0) {
+    if (isLowQualitySession) {
+      return {
+        applied: true,
+        allowed: false,
+        tier: "REJECT",
+        metaQualityScore,
+        effectiveExtraMinEdgeCents: extraEdge,
+        requiredMinEdgeCents,
+        sizeMultiplier: 0,
+        ivRv,
+        flow,
+        session,
+        summaryTag: `QDI: REJECT (${metaQualityScore}/100 · ${ivLabel} · ${session.sessionTag})`,
+        reasonEs: `Filtro QDI bloqueó sobreprecio extremo de IV (${ivLabel} > 2.00x${sideAskCents > 0 ? ` @ ${sideAskCents}¢` : ""}) en sesión ${session.sessionTag}: alto riesgo de SL rápido.`,
+      };
+    }
+    if (ivRv.ivRvRatio >= 2.5 && (flow.flowScore < 0.5 || edgeCents + 1e-6 < minEdge + 6.0)) {
+      return {
+        applied: true,
+        allowed: false,
+        tier: "REJECT",
+        metaQualityScore,
+        effectiveExtraMinEdgeCents: extraEdge,
+        requiredMinEdgeCents,
+        sizeMultiplier: 0,
+        ivRv,
+        flow,
+        session,
+        summaryTag: `QDI: REJECT (${metaQualityScore}/100 · ${ivLabel} · ${session.sessionTag})`,
+        reasonEs: `Filtro QDI bloqueó sobreprecio extremo de IV (${ivLabel} >= 2.50x${sideAskCents > 0 ? ` @ ${sideAskCents}¢` : ""}, edge ${edgeCents.toFixed(1)}¢ vs req ≥${(minEdge + 6.0).toFixed(1)}¢, flujo ${flow.flowScore >= 0 ? "+" : ""}${flow.flowScore.toFixed(2)}): alto riesgo de SL rápido.`,
+      };
+    }
+    if (sideAskCents >= 60 && (flow.flowScore < 0.5 || edgeCents + 1e-6 < minEdge + 5.5)) {
+      return {
+        applied: true,
+        allowed: false,
+        tier: "REJECT",
+        metaQualityScore,
+        effectiveExtraMinEdgeCents: extraEdge,
+        requiredMinEdgeCents,
+        sizeMultiplier: 0,
+        ivRv,
+        flow,
+        session,
+        summaryTag: `QDI: REJECT (${metaQualityScore}/100 · ${ivLabel} · ${session.sessionTag})`,
+        reasonEs: `Filtro QDI bloqueó C_REDUCE en entrada alta (${sideAskCents}¢) con ${ivLabel} > 2.00x (edge ${edgeCents.toFixed(1)}¢ vs req ≥${(minEdge + 5.5).toFixed(1)}¢, flujo ${flow.flowScore >= 0 ? "+" : ""}${flow.flowScore.toFixed(2)}, sesión ${session.sessionTag}).`,
+      };
+    }
   }
 
   if (ivRv.regime === "ADVERSE_HIGH_IV" && isLowQualitySession && (flow.isFadingWickTrap || flow.flowScore < -0.15)) {
@@ -778,6 +845,48 @@ export function evaluateQuantDecisionIntelligence(params: QuantDecisionParams): 
     summaryTag,
     reasonEs: "",
   };
+}
+
+/**
+ * Formats a concise `[PLATT]/[QDI]` trace line for per-trade and QDI-rejection visibility:
+ * shows raw model probability, Platt-adjusted probability used, final edge, required edge, and exact adjust/block reason.
+ */
+export function formatPlattQdiTraceLog(params: {
+  ticker: string;
+  side: "yes" | "no";
+  pRaw: number;
+  pUsed: number;
+  plattLive: boolean;
+  edgeFinalCents: number;
+  qdi: QuantDecisionIntelligenceResult;
+  gateReasonCode?: string | null;
+}): string {
+  const pRawPct = (clamp(Number(params.pRaw || 0), 0, 1) * 100).toFixed(1);
+  const pUsedPct = (clamp(Number(params.pUsed || 0), 0, 1) * 100).toFixed(1);
+  const edgeSign = params.edgeFinalCents >= 0 ? "+" : "";
+  const edgeStr = `${edgeSign}${params.edgeFinalCents.toFixed(1)}¢`;
+  const plattTag = params.plattLive ? "Platt:LIVE" : "Platt:OFF";
+  const ivLabel =
+    params.qdi.ivRv.ivRvRatio !== null
+      ? `IV/RV=${params.qdi.ivRv.ivRvRatio.toFixed(2)}x`
+      : `Burst=${params.qdi.ivRv.volBurstRatio.toFixed(2)}x`;
+
+  if (!params.qdi.allowed) {
+    const gate = params.gateReasonCode || (params.edgeFinalCents < params.qdi.requiredMinEdgeCents ? "qdi_edge_gate" : "qdi_quality_gate");
+    const detail = params.qdi.reasonEs || `${params.qdi.session.sessionTag} · ${ivLabel}`;
+    return `[PLATT]/[QDI] BLOQ ${params.ticker} (${params.side.toUpperCase()}) | p_raw=${pRawPct}% · p_usada=${pUsedPct}% (${plattTag}) · edge_final=${edgeStr} (req≥${params.qdi.requiredMinEdgeCents.toFixed(1)}¢) · motivo=${gate} · ${detail}`;
+  }
+
+  const adjParts: string[] = [
+    `tier=${params.qdi.tier}`,
+    `${params.qdi.sizeMultiplier.toFixed(2)}x`,
+    ivLabel,
+    params.qdi.session.sessionTag,
+  ];
+  if (params.qdi.effectiveExtraMinEdgeCents > 0) {
+    adjParts.push(`extra_edge=+${params.qdi.effectiveExtraMinEdgeCents.toFixed(1)}¢`);
+  }
+  return `[PLATT]/[QDI] OK ${params.ticker} (${params.side.toUpperCase()}) | p_raw=${pRawPct}% · p_usada=${pUsedPct}% (${plattTag}) · edge_final=${edgeStr} (req≥${params.qdi.requiredMinEdgeCents.toFixed(1)}¢) · ajuste=${adjParts.join(" · ")}`;
 }
 
 /**

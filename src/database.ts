@@ -500,7 +500,8 @@ const pushSubsMap = new Map<string, PushSubscriptionRecord>();
 const auditLogsList: AuditLogRecord[] = [];
 const customPresetsList: CustomPresetRecord[] = [];
 const telemetryList: TelemetryEventRecord[] = [];
-const MAX_TELEMETRY_EVENTS = 1200;
+const MAX_TELEMETRY_EVENTS = 800;
+const MAX_TRADES_IN_MEMORY = 4000;
 const mlDatasetList: MlDatasetRecord[] = [];
 const mlInvalidPriceErrorLoggedByHour = new Set<string>();
 let globalMlModel: LocalMlModelArtifact | null = null;
@@ -760,12 +761,21 @@ export function getMemoryDiagnostics(): {
   };
 }
 
-/** Releases rebuildable in-memory database caches (ML quality report, round index, hourly counts, config caches under pressure). */
+/** Releases rebuildable in-memory database caches (ML quality report, round index, hourly counts, config caches, and excess telemetry/trades under pressure). */
 export function pruneDatabaseCaches(aggressive = false): number {
   let pruned = 0;
   if (mlQualityReportCache) {
     mlQualityReportCache = null;
     pruned++;
+  }
+  if (mlInvalidPriceErrorLoggedByHour.size > 200) {
+    pruned += mlInvalidPriceErrorLoggedByHour.size;
+    mlInvalidPriceErrorLoggedByHour.clear();
+  }
+  if (tradesList.length > MAX_TRADES_IN_MEMORY) {
+    const drop = tradesList.length - MAX_TRADES_IN_MEMORY;
+    tradesList.splice(0, drop);
+    pruned += drop;
   }
   if (aggressive) {
     if (mlRoundIndex) {
@@ -783,6 +793,23 @@ export function pruneDatabaseCaches(aggressive = false): number {
     if (hydratedCoinbaseConfigCache.size > 0) {
       pruned += hydratedCoinbaseConfigCache.size;
       hydratedCoinbaseConfigCache.clear();
+    }
+    // Under memory pressure, drop silenced demo_noise telemetry first and cap buffer to 400 recent LIVE events
+    for (let i = telemetryList.length - 1; i >= 0; i--) {
+      if (telemetryList[i].context?.demo_noise === true) {
+        telemetryList.splice(i, 1);
+        pruned++;
+      }
+    }
+    if (telemetryList.length > 400) {
+      const drop = telemetryList.length - 400;
+      telemetryList.splice(0, drop);
+      pruned += drop;
+    }
+    if (auditLogsList.length > 1000) {
+      const drop = auditLogsList.length - 1000;
+      auditLogsList.splice(0, drop);
+      pruned += drop;
     }
   }
   return pruned;
@@ -2670,34 +2697,38 @@ export function logEvent(level: string, rawMessage: string, userId = 1): void {
     }
   }
   // Mirror bot trades, warnings, and errors into Admin Forensic Telemetry timeline
+  // (skip silenced [DEMO] noise while main bot is running in LIVE so it never pollutes LIVE warnings/errors).
   if (lvlUp === "ERROR" || lvlUp === "WARN" || lvlUp === "TRADE") {
     const u = usersMap.get(uid);
     const cfg = configsMap.get(uid);
-    const teleLevel: TelemetryLevel = lvlUp === "ERROR" ? "ERROR" : lvlUp === "WARN" ? "WARN" : "ACTION";
-    const msgTickerMatch = message.match(/\b(KX[A-Z0-9]+15M(?:-[A-Z0-9-]+)?)\b/);
-    recordTelemetryEvent({
-      source: "bot_engine",
-      level: teleLevel,
-      user_id: uid,
-      user_email: u?.email || `user#${uid}`,
-      action: `BOT_${lvlUp}`,
-      target: msgTickerMatch?.[1] || cfg?.series_ticker || "",
-      ok: lvlUp !== "ERROR",
-      status_code: null,
-      latency_ms: null,
-      summary: message,
-      error_raw: lvlUp === "ERROR" ? message : null,
-      context: cfg
-        ? {
-            mode: cfg.mode,
-            strategy_mode: cfg.strategy_mode,
-            prob_model: cfg.prob_model,
-            multi_series_scan: cfg.multi_series_scan,
-            sizing_mode: cfg.sizing_mode,
-          }
-        : null,
-      created_at: createdAt,
-    });
+    const isSilencedDemoInLive = shouldHideDemoLogRowInLive(lvlUp, message, cfg);
+    if (!isSilencedDemoInLive) {
+      const teleLevel: TelemetryLevel = lvlUp === "ERROR" ? "ERROR" : lvlUp === "WARN" ? "WARN" : "ACTION";
+      const msgTickerMatch = message.match(/\b(KX[A-Z0-9]+15M(?:-[A-Z0-9-]+)?)\b/);
+      recordTelemetryEvent({
+        source: "bot_engine",
+        level: teleLevel,
+        user_id: uid,
+        user_email: u?.email || `user#${uid}`,
+        action: `BOT_${lvlUp}`,
+        target: msgTickerMatch?.[1] || cfg?.series_ticker || "",
+        ok: lvlUp !== "ERROR",
+        status_code: null,
+        latency_ms: null,
+        summary: message,
+        error_raw: lvlUp === "ERROR" ? message : null,
+        context: cfg
+          ? {
+              mode: cfg.mode,
+              strategy_mode: cfg.strategy_mode,
+              prob_model: cfg.prob_model,
+              multi_series_scan: cfg.multi_series_scan,
+              sizing_mode: cfg.sizing_mode,
+            }
+          : null,
+        created_at: createdAt,
+      });
+    }
   }
   schedulePersistSlow();
 }
@@ -2946,6 +2977,9 @@ export function recordTrade(params: {
     row.ml_snapshot_id = mlSnapshot.id;
   }
   tradesList.push(row);
+  if (tradesList.length > MAX_TRADES_IN_MEMORY) {
+    tradesList.splice(0, tradesList.length - MAX_TRADES_IN_MEMORY);
+  }
   if (mlSnapshot) {
     mlSnapshot.linked_trade_ids ||= [];
     if (!mlSnapshot.linked_trade_ids.includes(row.id)) mlSnapshot.linked_trade_ids.push(row.id);

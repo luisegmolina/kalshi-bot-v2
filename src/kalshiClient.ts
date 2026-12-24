@@ -1015,8 +1015,8 @@ export class KalshiClient {
                 ok: false,
                 latency_ms: this.lastLatencyMs,
                 request_body: jsonBody,
-                response_raw: txt,
-                error_message: `Kalshi HTTP 429: ${txt}`,
+                response_raw: txt.length > 900 ? txt.slice(0, 900) : txt,
+                error_message: `Kalshi HTTP 429: ${txt.length > 400 ? txt.slice(0, 400) : txt}`,
                 balance_details: this.lastBalanceDetails,
               });
             } catch {}
@@ -1073,7 +1073,7 @@ export class KalshiClient {
             latency_ms: this.lastLatencyMs,
             retry_count: attempt,
             request_body: jsonBody,
-            response_raw: isOrderWrite ? txt : undefined,
+            response_raw: isOrderWrite ? (txt.length > 900 ? txt.slice(0, 900) : txt) : undefined,
             balance_details: this.lastBalanceDetails,
           });
         } catch {}
