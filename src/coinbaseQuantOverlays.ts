@@ -20,7 +20,7 @@ import type { CryptoCandle } from "./cryptoIndicators.js";
 import type { PositionDirection } from "./coinbaseBreakoutStrategy.js";
 
 export interface CoinbaseQuantOverlaysConfig {
-  /** Enable EWMA Volatility-Managed Sizing (strictly <= 1.0x risk cap; default: false). */
+  /** Enable EWMA Volatility-Managed Sizing (strictly <= 1.0x risk cap; default: true). */
   volTargetEnabled: boolean;
   /** Target annualized volatility % for full 1.0x sizing (default: 45%). */
   targetAnnualVolPct: number;
@@ -29,7 +29,7 @@ export interface CoinbaseQuantOverlaysConfig {
   /** Minimum scale floor during extreme volatility spikes (default: 0.35 = 35% of base risk). */
   volMinScale: number;
 
-  /** Enable Funding-Rate Crowding Filter & S2 GLFT Funding-Drift Skew (default: false). */
+  /** Enable Funding-Rate Crowding Filter & S2 GLFT Funding-Drift Skew (default: true). */
   fundingGuardEnabled: boolean;
   /** Hourly funding rate triggering 50% throttle on crowded side (default: 0.00010 = 1.0 bps/hr). */
   fundingThrottleHourlyRate: number;
@@ -38,7 +38,7 @@ export interface CoinbaseQuantOverlaysConfig {
   /** Max passive quote skew in ticks applied to S2 Range Maker quotes (default: 2). */
   fundingMaxSkewTicks: number;
 
-  /** Enable Soft Drawdown Equity Throttle before hard Kill Switch (default: false). */
+  /** Enable Soft Drawdown Equity Throttle before hard Kill Switch (default: true). */
   drawdownThrottleEnabled: boolean;
   /** Fraction of Daily/Weekly Kill Switch drawdown that activates throttle (default: 0.50 = 50%). */
   drawdownSoftTriggerFraction: number;
@@ -47,15 +47,15 @@ export interface CoinbaseQuantOverlaysConfig {
 }
 
 export const DEFAULT_COINBASE_QUANT_OVERLAYS_CONFIG: Readonly<CoinbaseQuantOverlaysConfig> = Object.freeze({
-  volTargetEnabled: false,
+  volTargetEnabled: true,
   targetAnnualVolPct: 45.0,
   ewmaLambda: 0.94,
   volMinScale: 0.35,
-  fundingGuardEnabled: false,
+  fundingGuardEnabled: true,
   fundingThrottleHourlyRate: 0.0001,
   fundingBlockHourlyRate: 0.0002,
   fundingMaxSkewTicks: 2,
-  drawdownThrottleEnabled: false,
+  drawdownThrottleEnabled: true,
   drawdownSoftTriggerFraction: 0.5,
   drawdownThrottleScale: 0.5,
 });

@@ -571,6 +571,8 @@ export interface CoinbaseUserConfig {
   max_orders_per_minute: number;
   mark_price_sanity_band_bps: number;
   strategy_rules: CoinbaseStrategyRulesConfig;
+  paper_baseline_reset_at?: string | null;
+  v2191_coinbase_repair_applied?: boolean;
   updated_at: string;
 }
 
@@ -601,6 +603,8 @@ export const DEFAULT_COINBASE_USER_CONFIG: Omit<CoinbaseUserConfig, "user_id"> =
   max_orders_per_minute: 10,
   mark_price_sanity_band_bps: 80,
   strategy_rules: cloneCoinbaseStrategyRules(DEFAULT_COINBASE_STRATEGY_RULES),
+  paper_baseline_reset_at: null,
+  v2191_coinbase_repair_applied: true,
   updated_at: "",
 };
 
@@ -637,6 +641,9 @@ export interface CoinbaseTradeRecord {
   id: number;
   user_id: number;
   created_at: string;
+  opened_at?: string;
+  closed_at?: string;
+  duration_sec?: number;
   mode: "paper" | "live";
   system: CoinbaseSubSystemOwner;
   asset: CryptoAssetSymbol;
@@ -646,6 +653,7 @@ export interface CoinbaseTradeRecord {
   entry_price: number;
   exit_price: number;
   notional_usd: number;
+  gross_pnl_usd?: number;
   fee_usd: number;
   funding_usd: number;
   pnl_usd: number;
@@ -654,6 +662,10 @@ export interface CoinbaseTradeRecord {
   mae_r?: number;
   exit_reason: string;
   client_order_id: string;
+  archived?: boolean;
+  archived_at?: string;
+  archive_reason?: string;
+  baseline_id?: string;
 }
 
 export interface CoinbaseEquitySnapshot {
@@ -662,6 +674,8 @@ export interface CoinbaseEquitySnapshot {
   equity_usd: number;
   realized_pnl_usd: number;
   unrealized_pnl_usd: number;
+  archived?: boolean;
+  baseline_id?: string;
 }
 
 const MAX_COINBASE_TRADES = 2500;
@@ -5360,6 +5374,41 @@ export function getCoinbaseConfig(userId: number): CoinbaseUserConfig {
     hydratedRules.s2.allowShort = stored.s2_allow_short;
   }
 
+  // One-time idempotent V2.191.0 production upgrade for configs persisted by <= V2.190.0:
+  // enables the 3 defensive quant overlays, aligns S1 BE/Trail/TP (1.25R / 1.55R / 2.2x ATR / 2.6R)
+  // if still on the legacy prem-trail defaults, and caps S2 leverage at 1.2x.
+  if (stored.v2191_coinbase_repair_applied !== true) {
+    hydratedRules.quantOverlays = {
+      ...hydratedRules.quantOverlays,
+      volTargetEnabled: true,
+      targetAnnualVolPct: hydratedRules.quantOverlays.targetAnnualVolPct || 45,
+      volMinScale: hydratedRules.quantOverlays.volMinScale || 0.35,
+      fundingGuardEnabled: true,
+      fundingThrottleHourlyRate: hydratedRules.quantOverlays.fundingThrottleHourlyRate || 0.0001,
+      fundingBlockHourlyRate: hydratedRules.quantOverlays.fundingBlockHourlyRate || 0.0002,
+      fundingMaxSkewTicks: hydratedRules.quantOverlays.fundingMaxSkewTicks || 2,
+      drawdownThrottleEnabled: true,
+      drawdownSoftTriggerFraction: hydratedRules.quantOverlays.drawdownSoftTriggerFraction || 0.5,
+      drawdownThrottleScale: hydratedRules.quantOverlays.drawdownThrottleScale || 0.5,
+    };
+    if (
+      (hydratedRules.s1.netBreakEvenTriggerR === 1.5 && hydratedRules.s1.trailActivationR === 1.5) ||
+      hydratedRules.s1.trailActivationR <= hydratedRules.s1.netBreakEvenTriggerR
+    ) {
+      hydratedRules.s1.netBreakEvenTriggerR = 1.25;
+      hydratedRules.s1.trailActivationR = 1.55;
+      hydratedRules.s1.trailAtrMult = 2.2;
+      hydratedRules.s1.maxProfitCapR = 2.6;
+      hydratedRules.s1.enablePartialTp = false;
+    }
+    if (hydratedRules.s2.maxEffectiveLeverage > 1.2) {
+      hydratedRules.s2.maxEffectiveLeverage = 1.2;
+    }
+    stored.strategy_rules = cloneCoinbaseStrategyRules(hydratedRules);
+    stored.v2191_coinbase_repair_applied = true;
+    schedulePersist(false);
+  }
+
   const normalizedMode: "paper" | "live" = stored.mode === "live" ? "live" : "paper";
   const hydrated: CoinbaseUserConfig = {
     ...DEFAULT_COINBASE_USER_CONFIG,
@@ -5371,6 +5420,7 @@ export function getCoinbaseConfig(userId: number): CoinbaseUserConfig {
     s1_eth_enabled: stored.s1_eth_enabled !== false,
     s1_sol_enabled: stored.s1_sol_enabled !== false,
     s2_allow_short: hydratedRules.s2.allowShort,
+    v2191_coinbase_repair_applied: true,
     cdp_key_name: decryptSecret(stored.cdp_key_name || ""),
     cdp_private_key_pem: decryptSecret(stored.cdp_private_key_pem || ""),
   };
@@ -5527,19 +5577,145 @@ export function recordCoinbaseTradesBatch(
 export function getCoinbaseTrades(
   userId: number,
   mode?: "paper" | "live",
-  limit = 100
+  limit = 100,
+  opts?: { includeArchived?: boolean }
 ): CoinbaseTradeRecord[] {
   const uid = Math.trunc(userId);
   const maxItems = Math.max(1, Math.min(1000, Math.trunc(limit)));
+  const includeArchived = Boolean(opts?.includeArchived);
   const out: CoinbaseTradeRecord[] = [];
   for (let i = coinbaseTradesList.length - 1; i >= 0; i--) {
     const tr = coinbaseTradesList[i];
     if (tr.user_id !== uid) continue;
     if (mode && tr.mode !== mode) continue;
+    if (!includeArchived && tr.archived) continue;
     out.push({ ...tr });
     if (out.length >= maxItems) break;
   }
   return out;
+}
+
+export function getArchivedCoinbaseTrades(
+  userId: number,
+  mode?: "paper" | "live",
+  limit = 200
+): CoinbaseTradeRecord[] {
+  const uid = Math.trunc(userId);
+  const maxItems = Math.max(1, Math.min(500, Math.trunc(limit)));
+  const out: CoinbaseTradeRecord[] = [];
+  for (let i = coinbaseTradesList.length - 1; i >= 0; i--) {
+    const tr = coinbaseTradesList[i];
+    if (tr.user_id !== uid) continue;
+    if (!tr.archived) continue;
+    if (mode && tr.mode !== mode) continue;
+    out.push({ ...tr });
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+/**
+ * Non-destructively archives legacy distorted Paper trades (NEVER deletes rows)
+ * so clean Paper baseline metrics (PF, Exp, Fees+Fund, Max DD) are not skewed by
+ * pre-parity oversized runs (e.g. ~$37-$38 risk per trade against a $182.84 Paper base).
+ */
+export function archiveCoinbasePaperTrades(
+  userId: number,
+  opts?: {
+    reason?: string;
+    onlyOversized?: boolean;
+    paperCryptoCapitalUsd?: number;
+    maxRiskShareOfPaperCapital?: number;
+  }
+): { archivedCount: number; archivedSnapshotsCount: number; baselineId: string | null } {
+  const uid = Math.trunc(userId);
+  const onlyOversized = Boolean(opts?.onlyOversized);
+  const reason = String(
+    opts?.reason || (onlyOversized ? "legacy_oversized_paper_baseline_v2191" : "paper_baseline_reset")
+  );
+  const paperCap = Number(opts?.paperCryptoCapitalUsd);
+  const maxRiskShare = Number(opts?.maxRiskShareOfPaperCapital ?? 0.08);
+  const nowIso = new Date().toISOString();
+  const baselineId = `paper-base-${nowIso.slice(0, 19).replace(/[^0-9]/g, "")}`;
+
+  const activePaperIndices: number[] = [];
+  for (let i = 0; i < coinbaseTradesList.length; i++) {
+    const tr = coinbaseTradesList[i];
+    if (tr.user_id === uid && tr.mode === "paper" && !tr.archived) {
+      activePaperIndices.push(i);
+    }
+  }
+  if (activePaperIndices.length === 0) {
+    return { archivedCount: 0, archivedSnapshotsCount: 0, baselineId: null };
+  }
+
+  let shouldArchiveIndices = activePaperIndices;
+  if (onlyOversized) {
+    if (!Number.isFinite(paperCap) || paperCap <= 0) {
+      return { archivedCount: 0, archivedSnapshotsCount: 0, baselineId: null };
+    }
+    // Threshold: implied 1R risk or single-trade PnL exceeding max(12 USD, 8% of Paper crypto capital)
+    // e.g. on $182.84 Paper base, threshold is $14.63; legacy $37-$38 risk trades are >2.5x above!
+    const riskAnomalyThresholdUsd = Math.max(12, paperCap * Math.max(0.04, maxRiskShare));
+    const hasOversizedTrade = activePaperIndices.some((idx) => {
+      const tr = coinbaseTradesList[idx];
+      const absPnl = Math.abs(Number(tr.pnl_usd) || 0);
+      const absR = Math.abs(Number(tr.realized_r) || 0);
+      const impliedOneRUsd = absR >= 0.2 ? absPnl / absR : absPnl;
+      return impliedOneRUsd > riskAnomalyThresholdUsd || absPnl > riskAnomalyThresholdUsd * 1.4;
+    });
+    if (!hasOversizedTrade) {
+      return { archivedCount: 0, archivedSnapshotsCount: 0, baselineId: null };
+    }
+    shouldArchiveIndices = activePaperIndices;
+  }
+
+  for (const idx of shouldArchiveIndices) {
+    const tr = coinbaseTradesList[idx];
+    coinbaseTradesList[idx] = {
+      ...tr,
+      archived: true,
+      archived_at: nowIso,
+      archive_reason: reason,
+      baseline_id: baselineId,
+    };
+  }
+
+  let archivedSnapshotsCount = 0;
+  const snaps = coinbaseEquitySnapshotsMap.get(uid);
+  if (snaps && snaps.length > 0) {
+    for (let i = 0; i < snaps.length; i++) {
+      if (snaps[i].mode === "paper" && !snaps[i].archived) {
+        snaps[i] = { ...snaps[i], archived: true, baseline_id: baselineId };
+        archivedSnapshotsCount++;
+      }
+    }
+  }
+
+  saveCoinbaseConfig(uid, { paper_baseline_reset_at: nowIso }, { durableSync: true });
+  schedulePersist(true);
+  return {
+    archivedCount: shouldArchiveIndices.length,
+    archivedSnapshotsCount,
+    baselineId,
+  };
+}
+
+export function resetCoinbasePaperBaseline(
+  userId: number,
+  reason = "manual_paper_baseline_reset"
+): { archivedCount: number; archivedSnapshotsCount: number; baselineId: string } {
+  const res = archiveCoinbasePaperTrades(userId, { reason, onlyOversized: false });
+  const nowIso = new Date().toISOString();
+  const baselineId = res.baselineId || `paper-base-${nowIso.slice(0, 19).replace(/[^0-9]/g, "")}`;
+  if (!res.baselineId) {
+    saveCoinbaseConfig(userId, { paper_baseline_reset_at: nowIso }, { durableSync: true });
+  }
+  return {
+    archivedCount: res.archivedCount,
+    archivedSnapshotsCount: res.archivedSnapshotsCount,
+    baselineId,
+  };
 }
 
 export function getCoinbaseRealizedPnlSince(
@@ -5553,8 +5729,9 @@ export function getCoinbaseRealizedPnlSince(
   for (let i = coinbaseTradesList.length - 1; i >= 0; i--) {
     const tr = coinbaseTradesList[i];
     if (tr.user_id !== uid || tr.mode !== mode) continue;
+    if (tr.archived) continue;
     if (system && tr.system !== system) continue;
-    const ms = Date.parse(tr.created_at);
+    const ms = Date.parse(tr.closed_at || tr.created_at);
     if (Number.isFinite(ms) && ms >= sinceEpochMs) {
       sum += Number(tr.pnl_usd) || 0;
     }
@@ -5593,9 +5770,15 @@ export function appendCoinbaseEquitySnapshotsBatch(
   schedulePersistSlow();
 }
 
-export function getCoinbaseEquitySnapshots(userId: number): CoinbaseEquitySnapshot[] {
+export function getCoinbaseEquitySnapshots(
+  userId: number,
+  opts?: { includeArchived?: boolean }
+): CoinbaseEquitySnapshot[] {
+  const includeArchived = Boolean(opts?.includeArchived);
   const arr = coinbaseEquitySnapshotsMap.get(Math.trunc(userId)) || [];
-  return arr.map((s) => ({ ...s }));
+  return arr
+    .filter((s) => includeArchived || !s.archived)
+    .map((s) => ({ ...s }));
 }
 
 export function saveCoinbaseOrderIntent(intent: CoinbaseOrderIntentRecord): void {

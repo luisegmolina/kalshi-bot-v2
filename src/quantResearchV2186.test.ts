@@ -352,10 +352,10 @@ test("V2.186.0: 2-window OOS promotion gate enforces |ΔEV| < 2.0c, PF >= 1.30, 
   assert.equal(rej.forward.passed, false);
 });
 
-test("V2.186.0: Coinbase quant overlays (EWMA Vol Target <=1.0x, Funding Crowding Guard, Soft Drawdown Throttle) work & default OFF", () => {
-  assert.equal(DEFAULT_COINBASE_QUANT_OVERLAYS_CONFIG.volTargetEnabled, false);
-  assert.equal(DEFAULT_COINBASE_QUANT_OVERLAYS_CONFIG.fundingGuardEnabled, false);
-  assert.equal(DEFAULT_COINBASE_QUANT_OVERLAYS_CONFIG.drawdownThrottleEnabled, false);
+test("V2.186.0/V2.191.0: Coinbase quant overlays (EWMA Vol Target <=1.0x, Funding Crowding Guard, Soft Drawdown Throttle) work & default ON in V2.191.0", () => {
+  assert.equal(DEFAULT_COINBASE_QUANT_OVERLAYS_CONFIG.volTargetEnabled, true);
+  assert.equal(DEFAULT_COINBASE_QUANT_OVERLAYS_CONFIG.fundingGuardEnabled, true);
+  assert.equal(DEFAULT_COINBASE_QUANT_OVERLAYS_CONFIG.drawdownThrottleEnabled, true);
 
   // High-vol 15m series (+/-1.2% per bar => >200% annualized vol) scales strictly down (< 1.0x)
   const highVolCandles = makeCandles(Array.from({ length: 40 }, (_, i) => (i % 2 === 0 ? 1.2 : -1.2)));
@@ -498,9 +498,9 @@ test("V2.186.0: RSS 380 MB hardening & stale cache pruning (runtimeMonitor, orde
 test("V2.186.0: Config persistence, backup/import, UI wiring & strict capital/LIVE safety guardrails", () => {
   const versionTxt = fs.readFileSync(path.join(ROOT, "version.txt"), "utf8").trim();
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
-  assert.equal(versionTxt, "2.190.0");
-  assert.equal(pkg.version, "2.190.0");
-  assert.equal(CONFIG_BACKUP_APP_VERSION, "2.190.0");
+  assert.equal(versionTxt, "2.191.0");
+  assert.equal(pkg.version, "2.191.0");
+  assert.equal(CONFIG_BACKUP_APP_VERSION, "2.191.0");
 
   // Strict safety defaults: all new algorithms OFF in LIVE, Kalshi lots & floors frozen, Coinbase stays PAPER
   assert.equal(DEFAULT_CONFIG.shadow_ofi_vpin_enabled, 0);

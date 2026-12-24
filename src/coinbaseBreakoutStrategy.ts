@@ -306,12 +306,12 @@ export const DEFAULT_COINBASE_BREAKOUT_CONFIG: Readonly<CoinbaseBreakoutConfig> 
   minStructuralStopPct: 0.0045,
   assumedSlippageBps: 3.0,
   beSlippageBufferBps: 8.0,
-  enablePartialTp: true,
+  enablePartialTp: false,
   partialTpTriggerR: 1.5,
-  partialTpFraction: 0.5,
-  netBreakEvenTriggerR: 1.5,
-  trailActivationR: 1.5,
-  trailAtrMult: 2.0,
+  partialTpFraction: 0.4,
+  netBreakEvenTriggerR: 1.25,
+  trailActivationR: 1.55,
+  trailAtrMult: 2.2,
   maxProfitCapR: 2.6,
   cooldownBarsAfterSl: 8,
   preferMakerPostOnly: true,
@@ -451,9 +451,13 @@ export function sizeBreakoutPosition(params: {
     }
   }
 
-  // Hard invariant: if actual risk after contract rounding exceeds 1.25x target risk, OMIT trade!
+  // Hard invariant: if actual risk after contract rounding exceeds maxRoundingRiskOvershoot * target risk, OMIT trade!
   if (riskEval.totalRiskUsd > cfg.maxRoundingRiskOvershoot * targetRiskUsd + 1e-9) {
-    return fail("rounding_risk_exceeds_1.25x", targetRiskUsd, riskEval.totalRiskUsd);
+    const overshootTag =
+      Math.abs(cfg.maxRoundingRiskOvershoot - 1.25) < 1e-9
+        ? "1.25x"
+        : `${Number(cfg.maxRoundingRiskOvershoot.toFixed(2))}x`;
+    return fail(`rounding_risk_exceeds_${overshootTag}`, targetRiskUsd, riskEval.totalRiskUsd);
   }
 
   const notionalUsd = candidateContracts * notionalPerContract;
@@ -913,6 +917,33 @@ export function evaluateBreakoutOpenPositionStep(params: {
   const pos: S1OpenPositionState = { ...params.position };
   const tick = product.priceIncrement;
 
+  // 0. Strict causality guard: never evaluate a closed bar that ended at or before the position opened
+  // (prevents pre-entry breakout bar wicks from inflating MFE or prematurely arming BE/Trail).
+  if (
+    Number.isFinite(bar.ts) &&
+    Number.isFinite(pos.entryTs) &&
+    pos.entryTs > 0 &&
+    bar.ts + cfg.barIntervalSec <= pos.entryTs
+  ) {
+    const excPre = computeTradeExcursionsR({
+      side: pos.side,
+      entryPrice: pos.entryPrice,
+      initialRPrice: pos.initialRPrice,
+      highestSinceEntry: pos.highestPriceSinceEntry,
+      lowestSinceEntry: pos.lowestPriceSinceEntry,
+    });
+    return {
+      action: "HOLD",
+      exitReason: null,
+      exitContracts: 0,
+      exitPrice: null,
+      triggersSlCooldown: false,
+      mfeR: excPre.mfeR,
+      maeR: excPre.maeR,
+      updatedPosition: pos,
+    };
+  }
+
   // 1. WORST-CASE FIRST: Did bar breach the active stop entering this bar?
   const stopHit =
     pos.side === "LONG" ? bar.low <= pos.activeStopPrice : bar.high >= pos.activeStopPrice;
@@ -983,7 +1014,7 @@ export function evaluateBreakoutOpenPositionStep(params: {
   let partialContracts = 0;
   let partialPrice: number | null = null;
 
-  // 3. Optional Partial Take Profit (35–40%) at +1.5R when holding >= 2 increments
+  // 3. Optional Partial Take Profit (when explicitly enabled and holding >= 2 increments)
   if (cfg.enablePartialTp && !pos.partialTaken && pos.remainingContracts >= product.baseMinSize + product.baseIncrement) {
     const targetPartialPrice =
       pos.side === "LONG"
@@ -1013,7 +1044,7 @@ export function evaluateBreakoutOpenPositionStep(params: {
     }
   }
 
-  // 4. Update favorable extremes and ratchet Net Break-Even (+1.2R) + ATR Trailing (2.0x ATR)
+  // 4. Update favorable extremes and enforce strict BE (>= netBreakEvenTriggerR) and ATR Trail (>= trailActivationR)
   pos.highestPriceSinceEntry = Math.max(pos.highestPriceSinceEntry, bar.high);
   pos.lowestPriceSinceEntry = Math.min(pos.lowestPriceSinceEntry, bar.low);
 
@@ -1029,15 +1060,17 @@ export function evaluateBreakoutOpenPositionStep(params: {
       ? Math.max(0.3, params.regimeDecision.stopAtrTightenMult)
       : 1.0;
 
-  if (favorableR >= cfg.netBreakEvenTriggerR || pos.beArmed || pos.partialTaken) {
+  const effectiveBeTriggerR = Math.max(0.3, Number(cfg.netBreakEvenTriggerR) || 1.25);
+  const effectiveTrailTriggerR = Math.max(effectiveBeTriggerR, Number(cfg.trailActivationR) || 1.55);
+  const prevStop = pos.activeStopPrice;
+  let trailCandidateRaisedStop = false;
+
+  if (favorableR >= effectiveBeTriggerR || pos.beArmed) {
     const netBeStop = computeS1NetBreakEvenStop(pos, product, feeModel, cfg);
     pos.beArmed = true;
     nextStop = pos.side === "LONG" ? Math.max(nextStop, netBeStop) : Math.min(nextStop, netBeStop);
 
-    // Arm ATR trailing once excursion reaches `trailActivationR` (or immediately if partial TP was harvested)
-    const effectiveTrailTriggerR = pos.partialTaken
-      ? cfg.netBreakEvenTriggerR
-      : Math.max(cfg.netBreakEvenTriggerR, cfg.trailActivationR);
+    // Strictly enforce trail activation ONLY once excursion reaches >= effectiveTrailTriggerR (never lowered by partialTaken!)
     if (favorableR >= effectiveTrailTriggerR || pos.trailingArmed) {
       const trailDist = cfg.trailAtrMult * tightenMult * atr;
       const rawTrailStop =
@@ -1050,27 +1083,42 @@ export function evaluateBreakoutOpenPositionStep(params: {
         (pos.side === "SHORT" && rawTrailStop < nextStop)
       ) {
         nextStop = rawTrailStop;
-        pos.trailingArmed = true;
+        trailCandidateRaisedStop = true;
       }
     }
   } else if (params.regimeDecision?.regime === "VOL_SHOCK" && tightenMult < 1.0) {
-    // Risk-first VOL_SHOCK protection even before +1.2R: tighten initial stop distance monotonically
+    // Risk-first VOL_SHOCK protection before +BE: tighten initial stop monotonically without ever arming BE or Trail
     const shockDist = cfg.initialStopAtrMult * tightenMult * atr;
-    const shockStop =
+    const rawShockStop =
       pos.side === "LONG"
         ? roundPriceDownToTick(Math.max(pos.entryPrice, pos.highestPriceSinceEntry) - shockDist, tick)
         : roundPriceUpToTick(Math.min(pos.entryPrice, pos.lowestPriceSinceEntry) + shockDist, tick);
-    nextStop = pos.side === "LONG" ? Math.max(nextStop, shockStop) : Math.min(nextStop, shockStop);
+    // Keep VOL_SHOCK stop strictly on the loss side of entry so it can never masquerade as BE/Trail
+    const cappedShockStop =
+      pos.side === "LONG"
+        ? Math.min(roundPriceDownToTick(pos.entryPrice - tick, tick), rawShockStop)
+        : Math.max(roundPriceUpToTick(pos.entryPrice + tick, tick), rawShockStop);
+    nextStop = pos.side === "LONG" ? Math.max(nextStop, cappedShockStop) : Math.min(nextStop, cappedShockStop);
   }
 
   // Never place active stop across bar.close on a passive ratchet if bar hasn't exited
   if (pos.side === "LONG" && nextStop >= bar.close) {
-    nextStop = Math.max(pos.activeStopPrice, roundPriceDownToTick(bar.close - tick, tick));
+    nextStop = Math.max(prevStop, roundPriceDownToTick(bar.close - tick, tick));
   } else if (pos.side === "SHORT" && nextStop <= bar.close) {
-    nextStop = Math.min(pos.activeStopPrice, roundPriceUpToTick(bar.close + tick, tick));
+    nextStop = Math.min(prevStop, roundPriceUpToTick(bar.close + tick, tick));
   }
 
-  const stopMoved = Math.abs(nextStop - pos.activeStopPrice) >= tick * 0.5;
+  // Only latch `trailingArmed` if excursion truly reached `>= effectiveTrailTriggerR` AND stop actually ratcheted past Net BE
+  if (trailCandidateRaisedStop && favorableR >= effectiveTrailTriggerR) {
+    const netBeRef = computeS1NetBreakEvenStop(pos, product, feeModel, cfg);
+    const aboveBe =
+      pos.side === "LONG" ? nextStop > netBeRef + tick * 0.25 : nextStop < netBeRef - tick * 0.25;
+    if (aboveBe) {
+      pos.trailingArmed = true;
+    }
+  }
+
+  const stopMoved = Math.abs(nextStop - prevStop) >= tick * 0.5;
   pos.activeStopPrice = nextStop;
 
   const excNow = computeTradeExcursionsR({

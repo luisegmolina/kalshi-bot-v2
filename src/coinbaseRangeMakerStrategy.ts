@@ -106,7 +106,7 @@ export const DEFAULT_COINBASE_RANGE_MAKER_CONFIG: Readonly<CoinbaseRangeMakerCon
   maxLayers: 1,
   maxTotalRiskPct: 0.005,
   layer1RiskShare: 0.5,
-  maxEffectiveLeverage: 1.5,
+  maxEffectiveLeverage: 1.2,
   respectOvernightMargin: true,
   maxPostOnlyRetries: 3,
   maxSpreadBps: 10.0,

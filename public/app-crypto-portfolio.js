@@ -429,7 +429,7 @@
         `<li>• Donchian ${s1.donchianPeriod} (cierre) · BB &lt;= P${s1.maxPriorBbWidthPercentile} · ${sessionTxt}</li>`,
         `<li>• Entrada: ${execTxt}</li>`,
         `<li>• Riesgo ${(s1.riskPerTradePct * 100).toFixed(2)}% · Redondeo &lt;= ${s1.maxRoundingRiskOvershoot}x · Lev &lt;= ${s1.maxEffectiveLeverage}x</li>`,
-        `<li>• SL ${s1.initialStopAtrMult}x ATR · ${partialTxt} · BE/Trail ≥ +${s1.trailActivationR}R (${s1.trailAtrMult}x ATR) · TP ${s1.maxProfitCapR > 0 ? s1.maxProfitCapR + "R" : "Trail"}</li>`,
+        `<li>• SL ${s1.initialStopAtrMult}x ATR · ${partialTxt} · BE ≥ +${s1.netBreakEvenTriggerR}R · Trail ≥ +${s1.trailActivationR}R (${s1.trailAtrMult}x ATR) · TP ${s1.maxProfitCapR > 0 ? s1.maxProfitCapR + "R" : "Trail"}</li>`,
       ].join("");
     }
 
@@ -599,15 +599,18 @@
         maxBreakoutBarAtrMult: getNum("cbRuleS1MaxBarAtr", 1.9),
         maxExtensionFromEmaAtr: getNum("cbRuleS1MaxExtEma", 2.8),
         maxSpreadBps: getNum("cbRuleS1MaxSpread", 8),
-        riskPerTradePct: getNum("cbRuleS1RiskPct", 1.0) / 100,
-        maxRoundingRiskOvershoot: getNum("cbRuleS1RoundingOvershoot", 1.25),
+        riskPerTradePct: getNum("cbRuleS1RiskPct", 1.25) / 100,
+        maxRoundingRiskOvershoot: getNum("cbRuleS1RoundingOvershoot", 1.5),
         maxEffectiveLeverage: getNum("cbRuleS1MaxLev", 2.0),
         initialStopAtrMult: getNum("cbRuleS1StopAtr", 1.8),
         minStructuralStopPct: getNum("cbRuleS1MinStopPct", 0.45) / 100,
-        maxProfitCapR: getNum("cbRuleS1TpCapR", 2.05),
-        netBreakEvenTriggerR: getNum("cbRuleS1BeTriggerR", 1.55),
-        trailActivationR: getNum("cbRuleS1TrailActR", 1.8),
-        trailAtrMult: getNum("cbRuleS1TrailAtr", 2.0),
+        maxProfitCapR: getNum("cbRuleS1TpCapR", 2.6),
+        netBreakEvenTriggerR: getNum("cbRuleS1BeTriggerR", 1.25),
+        trailActivationR: Math.max(
+          getNum("cbRuleS1BeTriggerR", 1.25),
+          getNum("cbRuleS1TrailActR", 1.55)
+        ),
+        trailAtrMult: getNum("cbRuleS1TrailAtr", 2.2),
         cooldownBarsAfterSl: getNum("cbRuleS1CooldownBars", 8),
         enablePartialTp: getBool("cbRuleS1EnablePartial", false),
         partialTpTriggerR: getNum("cbRuleS1PartialTriggerR", 1.5),
@@ -624,7 +627,7 @@
         maxSpreadBps: getNum("cbRuleS2MaxSpread", 10),
         maxTotalRiskPct: getNum("cbRuleS2RiskPct", 0.5) / 100,
         layer1RiskShare: getNum("cbRuleS2Layer1SharePct", 50) / 100,
-        maxEffectiveLeverage: getNum("cbRuleS2MaxLev", 1.5),
+        maxEffectiveLeverage: getNum("cbRuleS2MaxLev", 1.2),
         minEffectiveRr: getNum("cbRuleS2MinRr", 0.45),
         hardStopMode: document.getElementById("cbRuleS2HardStopMode")?.value || "atr_primary",
         hardStopAtrMult: getNum("cbRuleS2HardStopAtr", 2.0),
@@ -647,15 +650,15 @@
         maxDrawdownPct: getNum("cbRuleGateMaxDdPct", 10),
       },
       quantOverlays: {
-        volTargetEnabled: getBool("cbRuleQoVolEnabled", false),
+        volTargetEnabled: getBool("cbRuleQoVolEnabled", true),
         targetAnnualVolPct: getNum("cbRuleQoTargetVolPct", 45),
         ewmaLambda: 0.94,
         volMinScale: getNum("cbRuleQoVolMinScale", 0.35),
-        fundingGuardEnabled: getBool("cbRuleQoFundingEnabled", false),
+        fundingGuardEnabled: getBool("cbRuleQoFundingEnabled", true),
         fundingThrottleHourlyRate: getNum("cbRuleQoFundThrottleBps", 1.0) / 10000,
         fundingBlockHourlyRate: getNum("cbRuleQoFundBlockBps", 2.0) / 10000,
         fundingMaxSkewTicks: Math.round(getNum("cbRuleQoFundMaxSkew", 2)),
-        drawdownThrottleEnabled: getBool("cbRuleQoDdEnabled", false),
+        drawdownThrottleEnabled: getBool("cbRuleQoDdEnabled", true),
         drawdownSoftTriggerFraction: getNum("cbRuleQoDdTriggerPct", 50) / 100,
         drawdownThrottleScale: getNum("cbRuleQoDdScale", 0.5),
       },
@@ -1566,7 +1569,8 @@
         patchedRules.s2 = patchedRules.s2 || {};
         patchedRules.regime.trendMinAdx1h = adxS1;
         patchedRules.regime.rangeMaxAdx1h = adxS2;
-        patchedRules.s1.trailActivationR = trailR;
+        const beTriggerR = Number(patchedRules.s1.netBreakEvenTriggerR ?? 1.25);
+        patchedRules.s1.trailActivationR = Math.max(beTriggerR, trailR);
         patchedRules.s1.riskPerTradePct = riskS1Pct / 100;
         patchedRules.s2.maxTotalRiskPct = riskS2Pct / 100;
 

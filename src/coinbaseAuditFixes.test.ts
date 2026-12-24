@@ -494,7 +494,7 @@ test("V2.177.0: Analítica Pro Coinbase separates Base Paper ($5,250) from Base 
   assert.equal(baseLiveDeposited.initialCapitalUsd, 325.4);
 });
 
-test("V2.178.0: S1 TRAIL_STOP / BE stay disarmed below +1.5R, take 50% partial at +1.5R, trail 2.0x ATR, and target TP 2.6R", () => {
+test("V2.178.0/V2.191.0: S1 BE activates at +1.25R, TRAIL_STOP activates >= +1.55R (2.2x ATR), and TP caps at 2.6R", () => {
   const ethSpec = DEFAULT_CFM_PRODUCT_SPECS.ETH;
   const basePos: S1OpenPositionState = {
     asset: "ETH",
@@ -516,13 +516,13 @@ test("V2.178.0: S1 TRAIL_STOP / BE stay disarmed below +1.5R, take 50% partial a
     accruedFundingCostUsd: 0.1,
   };
 
-  // Defaults match V2.178.0 asymmetric R:R
-  assert.equal(DEFAULT_COINBASE_BREAKOUT_CONFIG.netBreakEvenTriggerR, 1.5);
-  assert.equal(DEFAULT_COINBASE_BREAKOUT_CONFIG.trailActivationR, 1.5);
+  // Defaults match V2.191.0 audited S1 rules: BE +1.25R, Trail >= +1.55R (2.2x ATR), TP 2.6R
+  assert.equal(DEFAULT_COINBASE_BREAKOUT_CONFIG.netBreakEvenTriggerR, 1.25);
+  assert.equal(DEFAULT_COINBASE_BREAKOUT_CONFIG.trailActivationR, 1.55);
   assert.equal(DEFAULT_COINBASE_BREAKOUT_CONFIG.partialTpTriggerR, 1.5);
-  assert.equal(DEFAULT_COINBASE_BREAKOUT_CONFIG.partialTpFraction, 0.5);
-  assert.equal(DEFAULT_COINBASE_BREAKOUT_CONFIG.enablePartialTp, true);
-  assert.equal(DEFAULT_COINBASE_BREAKOUT_CONFIG.trailAtrMult, 2.0);
+  assert.equal(DEFAULT_COINBASE_BREAKOUT_CONFIG.partialTpFraction, 0.4);
+  assert.equal(DEFAULT_COINBASE_BREAKOUT_CONFIG.enablePartialTp, false);
+  assert.equal(DEFAULT_COINBASE_BREAKOUT_CONFIG.trailAtrMult, 2.2);
   assert.equal(DEFAULT_COINBASE_BREAKOUT_CONFIG.maxProfitCapR, 2.6);
   assert.equal(DEFAULT_COINBASE_BREAKOUT_CONFIG.preferMakerPostOnly, true);
   assert.equal(DEFAULT_COINBASE_BREAKOUT_CONFIG.makerTimeoutSec, 180);
@@ -541,38 +541,35 @@ test("V2.178.0: S1 TRAIL_STOP / BE stay disarmed below +1.5R, take 50% partial a
   assert.equal(step10.mfeR, 1);
   assert.equal(step10.maeR, -0.1);
 
-  // At +1.35R ($2,054) -> STILL MUST NOT arm BE or trailing stop
+  // At +1.35R ($2,054 >= +1.25R, < +1.55R) -> arms ONLY Net BE, trailingArmed MUST stay false
   const step135 = evaluateBreakoutOpenPositionStep({
     position: step10.updatedPosition,
     bar: { ts: 1_001_800, open: 2_034, high: 2_054, low: 2_028, close: 2_048, volume: 130 },
     atr15m: 22,
     product: ethSpec,
   });
-  assert.equal(step135.action, "HOLD");
-  assert.equal(step135.updatedPosition.beArmed, false);
+  assert.equal(step135.action, "UPDATE_STOP");
+  assert.equal(step135.updatedPosition.beArmed, true);
   assert.equal(step135.updatedPosition.trailingArmed, false);
-  assert.equal(step135.updatedPosition.activeStopPrice, 1_960);
+  assert.ok(step135.updatedPosition.activeStopPrice > 2_000);
   assert.equal(step135.mfeR, 1.35);
 
-  // At +1.55R ($2,062 >= $2,060) -> takes 50% partial (2 of 4 ct), arms BE + wide 2.0x ATR runner trail
-  const step155 = evaluateBreakoutOpenPositionStep({
+  // At +1.80R ($2,072 >= +1.55R) -> arms wide 2.2x ATR runner trail strictly above Net BE
+  const step180 = evaluateBreakoutOpenPositionStep({
     position: step135.updatedPosition,
-    bar: { ts: 1_002_700, open: 2_048, high: 2_062, low: 2_044, close: 2_060, volume: 160 },
+    bar: { ts: 1_002_700, open: 2_048, high: 2_072, low: 2_044, close: 2_068, volume: 160 },
     atr15m: 22,
     product: ethSpec,
   });
-  assert.equal(step155.action, "PARTIAL_EXIT");
-  assert.equal(step155.exitContracts, 2);
-  assert.equal(step155.updatedPosition.remainingContracts, 2);
-  assert.equal(step155.updatedPosition.partialTaken, true);
-  assert.equal(step155.updatedPosition.beArmed, true);
-  assert.equal(step155.updatedPosition.trailingArmed, true);
-  assert.equal(step155.updatedPosition.activeStopPrice, 2_018); // 2062 - 2.0*22 = 2018
+  assert.equal(step180.action, "UPDATE_STOP");
+  assert.equal(step180.updatedPosition.beArmed, true);
+  assert.equal(step180.updatedPosition.trailingArmed, true);
+  assert.ok(step180.updatedPosition.activeStopPrice > step135.updatedPosition.activeStopPrice);
 
   // Reaches TP 2.6R ($2,104) without hitting runner stop -> FULL_EXIT TP
   const stepTp = evaluateBreakoutOpenPositionStep({
-    position: step155.updatedPosition,
-    bar: { ts: 1_003_600, open: 2_060, high: 2_108, low: 2_055, close: 2_102, volume: 180 },
+    position: step180.updatedPosition,
+    bar: { ts: 1_003_600, open: 2_068, high: 2_108, low: 2_055, close: 2_102, volume: 180 },
     atr15m: 22,
     product: ethSpec,
   });
@@ -601,19 +598,19 @@ test("V2.178.0: computeTradeExcursionsR calculates exact MFE and MAE in R for LO
   assert.deepEqual(shortExc, { mfeR: 2.2, maeR: -0.8 });
 });
 
-test("V2.178.0: pro_profitable preset enforces ADX 1h >= 25, Donchian 18, Maker post_only, and 180s timeout", () => {
+test("V2.178.0/V2.191.0: pro_profitable preset enforces ADX 1h >= 25, Donchian 18, Maker post_only, BE +1.25R, Trail >= +1.55R (2.2x ATR)", () => {
   const proRules = getPresetRulesById("pro_profitable");
   assert.ok(proRules);
   assert.equal(proRules.regime.trendMinAdx1h, 25);
   assert.equal(proRules.s1.donchianPeriod, 18);
   assert.equal(proRules.s1.preferMakerPostOnly, true);
   assert.equal(proRules.s1.makerTimeoutSec, 180);
-  assert.equal(proRules.s1.enablePartialTp, true);
+  assert.equal(proRules.s1.enablePartialTp, false);
   assert.equal(proRules.s1.partialTpTriggerR, 1.5);
-  assert.equal(proRules.s1.partialTpFraction, 0.5);
-  assert.equal(proRules.s1.netBreakEvenTriggerR, 1.5);
-  assert.equal(proRules.s1.trailActivationR, 1.5);
-  assert.equal(proRules.s1.trailAtrMult, 2.0);
+  assert.equal(proRules.s1.partialTpFraction, 0.4);
+  assert.equal(proRules.s1.netBreakEvenTriggerR, 1.25);
+  assert.equal(proRules.s1.trailActivationR, 1.55);
+  assert.equal(proRules.s1.trailAtrMult, 2.2);
   assert.equal(proRules.s1.maxProfitCapR, 2.6);
 });
 
@@ -700,10 +697,10 @@ test("V2.178.0: computeS1AssetValidationSemaphores isolates ETH/BTC/SOL Paper S1
   assert.equal(semReady.ETH.missingCriteriaEs.length, 0);
 });
 
-test("V2.184.0: version.txt and package.json are synchronized to 2.184.0 for top-left badge", () => {
+test("V2.184.0: version.txt and package.json are synchronized to 2.191.0 for top-left badge", () => {
   const versionTxt = fs.readFileSync(path.resolve(process.cwd(), "version.txt"), "utf8").trim();
   const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), "package.json"), "utf8"));
-  assert.equal(versionTxt, "2.190.0");
-  assert.equal(pkg.version, "2.190.0");
+  assert.equal(versionTxt, "2.191.0");
+  assert.equal(pkg.version, "2.191.0");
 });
 

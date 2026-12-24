@@ -240,9 +240,9 @@ test("V2.179.0: UI separates 5 main tabs, isolates API secrets in view-apis, hid
   // Version sync across all manifests
   const versionTxt = fs.readFileSync(path.resolve(process.cwd(), "version.txt"), "utf8").trim();
   const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), "package.json"), "utf8"));
-  assert.equal(versionTxt, "2.190.0");
-  assert.equal(pkg.version, "2.190.0");
-  assert.equal(CONFIG_BACKUP_APP_VERSION, "2.190.0");
+  assert.equal(versionTxt, "2.191.0");
+  assert.equal(pkg.version, "2.191.0");
+  assert.equal(CONFIG_BACKUP_APP_VERSION, "2.191.0");
 });
 
 test("V2.180.0: app-crypto-portfolio.js defines setTxt at module scope and loads cleanly with zero ReferenceError", async () => {

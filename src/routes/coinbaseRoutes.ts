@@ -2,8 +2,10 @@ import express, { type Request, type Response, type Router } from "express";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  archiveCoinbasePaperTrades,
   clearCoinbaseCredentials,
   computeCoinbasePaperProgress,
+  getArchivedCoinbaseTrades,
   getCoinbaseConfig,
   getCoinbaseConfigForClient,
   getCoinbaseEquitySnapshots,
@@ -14,6 +16,7 @@ import {
   isSubscriptionActive,
   logEvent,
   recordAudit,
+  resetCoinbasePaperBaseline,
   saveCoinbaseConfig,
   verifyPassword,
   type User,
@@ -48,6 +51,7 @@ import {
   buildCoinbaseAnalyticsReport,
   buildCoinbaseMarketChartsData,
   computeS1AssetValidationSemaphores,
+  enrichCoinbaseTradeRecord,
   evaluateAssetLiveGates,
   resolveCoinbaseAnalyticsCapitalBase,
 } from "../coinbaseMarketAnalytics.js";
@@ -373,7 +377,12 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
     }
 
     try {
-      const s = await client.getRealUsdBalanceSummary();
+      const s = await Promise.race([
+        client.getRealUsdBalanceSummary(),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error("coinbase_balance_timeout_3500ms")), 3500)
+        ),
+      ]);
       balanceCacheByUser.set(uid, { fetchedAtMs: Date.now(), summary: s, error: null });
       coinbaseBotManager.getBot(uid).setLiveCollateralHintUsd(s.effectiveAvailableUsd);
       return {
@@ -427,16 +436,17 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
   // ==========================================================================
 
   router.get("/api/portfolio/overview", async (req, res) => {
-    const user = getCurrentUser(req);
-    const bot = coinbaseBotManager.getBot(user.id);
-    const forceRefresh =
-      req.query.refresh_balance === "1" || req.query.refresh_balance === "true";
+    try {
+      const user = getCurrentUser(req);
+      const bot = coinbaseBotManager.getBot(user.id);
+      const forceRefresh =
+        req.query.refresh_balance === "1" || req.query.refresh_balance === "true";
 
-    const [coinbaseBalance, pubMarkets] = await Promise.all([
-      readUserCoinbaseBalanceSnapshot(user.id, { forceRefresh }),
-      readPublicBooksForOverview(bot),
-    ]);
-    const rawCfg = getCoinbaseConfig(user.id);
+      const [coinbaseBalance, pubMarkets] = await Promise.all([
+        readUserCoinbaseBalanceSnapshot(user.id, { forceRefresh }),
+        readPublicBooksForOverview(bot),
+      ]);
+      const rawCfg = getCoinbaseConfig(user.id);
 
     let liveBalanceWarning: string | null = null;
     if (rawCfg.mode === "live" && coinbaseBalance.configured) {
@@ -502,6 +512,9 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
       coinbaseBalance.cfmAvailableMarginUsd !== null && coinbaseBalance.cfmAvailableMarginUsd !== undefined
         ? coinbaseBalance.cfmAvailableMarginUsd
         : coinbaseBalance.availableUsd;
+    if (realMarginUsd !== null && Number.isFinite(realMarginUsd) && realMarginUsd >= 1) {
+      bot.setLiveCollateralHintUsd(realMarginUsd);
+    }
     const marginSource =
       coinbaseBalance.cfmAvailableMarginUsd !== null && coinbaseBalance.cfmAvailableMarginUsd !== undefined
         ? "cfm_margin"
@@ -583,6 +596,13 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
       rule_presets: COINBASE_RULE_PRESETS,
       empirical_backtest_summary: empirical,
     });
+    } catch (err: any) {
+      const status = Number(err?.statusCode) || 500;
+      res.status(status).json({
+        ok: false,
+        error: String(err?.message || "No se pudo cargar el resumen de portafolio Coinbase."),
+      });
+    }
   });
 
   router.post("/api/portfolio/config", async (req, res) => {
@@ -1261,26 +1281,84 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
   });
 
   router.get("/api/coinbase/positions", (req, res) => {
-    const user = getCurrentUser(req);
-    const cfg = getCoinbaseConfigForClient(user.id);
-    res.json({
-      ok: true,
-      mode: cfg.mode,
-      positions: getCoinbaseOpenPositions(user.id, cfg.mode),
-      status: coinbaseBotManager.getBot(user.id).getStatus(),
-    });
+    try {
+      const user = getCurrentUser(req);
+      const cfg = getCoinbaseConfigForClient(user.id);
+      res.json({
+        ok: true,
+        mode: cfg.mode,
+        positions: getCoinbaseOpenPositions(user.id, cfg.mode),
+        status: coinbaseBotManager.getBot(user.id).getStatus(),
+      });
+    } catch (err: any) {
+      const status = Number(err?.statusCode) || 500;
+      res.status(status).json({
+        ok: false,
+        error: String(err?.message || "No se pudieron cargar las posiciones de Coinbase."),
+      });
+    }
   });
 
   router.get("/api/coinbase/trades", (req, res) => {
-    const user = getCurrentUser(req);
-    const cfg = getCoinbaseConfigForClient(user.id);
-    const limit = Math.max(1, Math.min(500, Number(req.query.limit || 100)));
-    res.json({
-      ok: true,
-      mode: cfg.mode,
-      trades: getCoinbaseTrades(user.id, undefined, limit),
-      equity_snapshots: getCoinbaseEquitySnapshots(user.id),
-    });
+    try {
+      const user = getCurrentUser(req);
+      const cfg = getCoinbaseConfigForClient(user.id);
+      const limit = Math.max(1, Math.min(500, Number(req.query.limit || 100)));
+      const includeArchived =
+        req.query.include_archived === "1" || req.query.include_archived === "true";
+      const trades = getCoinbaseTrades(user.id, undefined, limit, { includeArchived }).map((t) =>
+        enrichCoinbaseTradeRecord(t)
+      );
+      const archived = getArchivedCoinbaseTrades(user.id, undefined, 200);
+      res.json({
+        ok: true,
+        mode: cfg.mode,
+        trades,
+        archived_count: archived.length,
+        equity_snapshots: getCoinbaseEquitySnapshots(user.id, { includeArchived }),
+      });
+    } catch (err: any) {
+      const status = Number(err?.statusCode) || 500;
+      res.status(status).json({
+        ok: false,
+        error: String(err?.message || "No se pudo cargar el historial de operaciones de Coinbase."),
+      });
+    }
+  });
+
+  router.post("/api/coinbase/paper/reset-baseline", (req, res) => {
+    try {
+      const user = getCurrentUser(req);
+      if (!enforceWriteRateLimit(req, res, `cbresetbase:${user.id}`, 10)) return;
+      const reason = String(req.body?.reason || "manual_paper_baseline_reset").slice(0, 120);
+      const result = resetCoinbasePaperBaseline(user.id, reason);
+      recordAudit(
+        user.id,
+        user.email,
+        "COINBASE_PAPER_BASELINE_RESET",
+        result.baselineId,
+        JSON.stringify({
+          archivedCount: result.archivedCount,
+          archivedSnapshotsCount: result.archivedSnapshotsCount,
+        }),
+        clientIp(req)
+      );
+      logEvent(
+        "INFO",
+        `📦 Nueva base limpia Paper iniciada (${result.archivedCount} trades legados archivados sin borrar).`,
+        user.id
+      );
+      res.json({
+        ok: true,
+        ...result,
+      });
+    } catch (err: any) {
+      const status = Number(err?.statusCode) || 500;
+      res.status(status).json({
+        ok: false,
+        error: String(err?.message || "No se pudo iniciar la nueva base Paper."),
+      });
+    }
   });
 
   router.get("/api/coinbase/market-charts", async (req, res) => {
@@ -1411,64 +1489,122 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
   });
 
   router.get("/api/coinbase/analytics", async (req, res) => {
-    const user = getCurrentUser(req);
-    const rawMode = String(req.query.mode || "all").toLowerCase();
-    const modeFilter: "all" | "paper" | "live" =
-      rawMode === "paper" || rawMode === "live" ? rawMode : "all";
-    const rawAsset = String(req.query.asset || "ALL").toUpperCase();
-    const assetFilter: "ALL" | CryptoAssetSymbol =
-      rawAsset === "BTC" || rawAsset === "ETH" || rawAsset === "SOL" ? rawAsset : "ALL";
-    const forceRefreshBalance =
-      req.query.refresh_balance === "1" || req.query.refresh_balance === "true";
+    try {
+      const user = getCurrentUser(req);
+      const rawMode = String(req.query.mode || "all").toLowerCase();
+      const modeFilter: "all" | "paper" | "live" =
+        rawMode === "paper" || rawMode === "live" ? rawMode : "all";
+      const rawAsset = String(req.query.asset || "ALL").toUpperCase();
+      const assetFilter: "ALL" | CryptoAssetSymbol =
+        rawAsset === "BTC" || rawAsset === "ETH" || rawAsset === "SOL" ? rawAsset : "ALL";
+      const forceRefreshBalance =
+        req.query.refresh_balance === "1" || req.query.refresh_balance === "true";
 
-    const [coinbaseBalance] = await Promise.all([
-      readUserCoinbaseBalanceSnapshot(user.id, { forceRefresh: forceRefreshBalance }),
-    ]);
+      let coinbaseBalance: CoinbaseBalanceView;
+      try {
+        coinbaseBalance = await readUserCoinbaseBalanceSnapshot(user.id, {
+          forceRefresh: forceRefreshBalance,
+        });
+      } catch (balErr: any) {
+        coinbaseBalance = {
+          configured: false,
+          availableUsd: null,
+          accountsAvailableUsd: null,
+          accountsHoldUsd: null,
+          portfolioUsdAvailable: null,
+          cfmAvailableMarginUsd: null,
+          cfmTotalUsdBalance: null,
+          cbiUsdBalance: null,
+          futuresBuyingPowerUsd: null,
+          usdcAvailableUsd: 0,
+          portfolioUuid: null,
+          portfolioType: null,
+          canView: null,
+          canTrade: null,
+          canTransfer: null,
+          source: "unavailable",
+          fetchedAtIso: null,
+          error: String(balErr?.message || "balance_sync_fallback"),
+        };
+      }
 
-    const cfg = getCoinbaseConfigForClient(user.id);
-    const trades = getCoinbaseTrades(user.id, undefined, 1000);
-    const snapshots = getCoinbaseEquitySnapshots(user.id);
-    const supState = portfolioRiskSupervisor.getUserState(user.id);
-    const valBudget = validatePortfolioBudgetConfig(supState.budget).budget;
+      const cfg = getCoinbaseConfigForClient(user.id);
+      const supState = portfolioRiskSupervisor.getUserState(user.id);
+      const valBudget = validatePortfolioBudgetConfig(supState.budget).budget;
 
-    const realMarginUsd =
-      coinbaseBalance.cfmAvailableMarginUsd !== null && coinbaseBalance.cfmAvailableMarginUsd !== undefined
-        ? coinbaseBalance.cfmAvailableMarginUsd
-        : coinbaseBalance.availableUsd;
+      const realMarginUsd =
+        coinbaseBalance.cfmAvailableMarginUsd !== null && coinbaseBalance.cfmAvailableMarginUsd !== undefined
+          ? coinbaseBalance.cfmAvailableMarginUsd
+          : coinbaseBalance.availableUsd;
+      if (realMarginUsd !== null && Number.isFinite(realMarginUsd) && realMarginUsd >= 1) {
+        coinbaseBotManager.getBot(user.id).setLiveCollateralHintUsd(realMarginUsd);
+      }
 
-    const capitalBase = resolveCoinbaseAnalyticsCapitalBase({
-      modeFilter,
-      paperTotalCapitalUsd: supState.paperCapitalUsd ?? null,
-      s1Pct: valBudget.s1Pct,
-      s2Pct: valBudget.s2Pct,
-      fallbackCryptoCapitalUsd: valBudget.cryptoCapitalUsd,
-      realCoinbaseBalanceUsd: realMarginUsd,
-      realBalanceSource: coinbaseBalance.source,
-      realBalanceFetchedAtIso: coinbaseBalance.fetchedAtIso,
-    });
+      const capitalBase = resolveCoinbaseAnalyticsCapitalBase({
+        modeFilter,
+        paperTotalCapitalUsd: supState.paperCapitalUsd ?? null,
+        s1Pct: valBudget.s1Pct,
+        s2Pct: valBudget.s2Pct,
+        fallbackCryptoCapitalUsd: valBudget.cryptoCapitalUsd,
+        realCoinbaseBalanceUsd: realMarginUsd,
+        realBalanceSource: coinbaseBalance.source,
+        realBalanceFetchedAtIso: coinbaseBalance.fetchedAtIso,
+      });
 
-    const liveReport = buildCoinbaseAnalyticsReport({
-      trades,
-      snapshots,
-      initialCapitalUsd: capitalBase.initialCapitalUsd,
-      modeFilter,
-      assetFilter,
-    });
+      // Non-destructively archive legacy distorted oversized Paper trades once if present
+      // (e.g. $37-$38 risk per trade vs ~$182.84 Paper base) so active baseline metrics are clean.
+      const autoArchiveRes = archiveCoinbasePaperTrades(user.id, {
+        onlyOversized: true,
+        paperCryptoCapitalUsd: capitalBase.paperBaseUsd,
+        reason: "legacy_oversized_paper_baseline_v2191",
+      });
+      if (autoArchiveRes.archivedCount > 0) {
+        logEvent(
+          "INFO",
+          `📦 Archivados automáticamente ${autoArchiveRes.archivedCount} trades Paper legados distorsionados (sin borrar) para iniciar base limpia acorde al capital Paper ($${capitalBase.paperBaseUsd.toFixed(2)}).`,
+          user.id
+        );
+      }
 
-    const s1AssetSemaphores = computeS1AssetValidationSemaphores(trades);
+      const trades = getCoinbaseTrades(user.id, undefined, 1000, { includeArchived: false });
+      const archivedTrades = getArchivedCoinbaseTrades(user.id, undefined, 50).map((t) =>
+        enrichCoinbaseTradeRecord(t)
+      );
+      const snapshots = getCoinbaseEquitySnapshots(user.id, { includeArchived: false });
 
-    res.json({
-      ok: true,
-      active_mode: cfg.mode,
-      mode_filter: modeFilter,
-      asset_filter: assetFilter,
-      counts_by_mode: liveReport.modeCounts,
-      capital_base: capitalBase,
-      s1_asset_semaphores: s1AssetSemaphores,
-      budget: valBudget,
-      live: liveReport,
-      empirical_backtest: getEmpiricalSummary(),
-    });
+      const liveReport = buildCoinbaseAnalyticsReport({
+        trades,
+        snapshots,
+        initialCapitalUsd: capitalBase.initialCapitalUsd,
+        modeFilter,
+        assetFilter,
+      });
+
+      const s1AssetSemaphores = computeS1AssetValidationSemaphores(trades);
+
+      res.json({
+        ok: true,
+        active_mode: cfg.mode,
+        mode_filter: modeFilter,
+        asset_filter: assetFilter,
+        counts_by_mode: liveReport.modeCounts,
+        capital_base: capitalBase,
+        s1_asset_semaphores: s1AssetSemaphores,
+        budget: valBudget,
+        live: liveReport,
+        archived_paper_count: archivedTrades.filter((t) => t.mode === "paper").length,
+        archived_trades: archivedTrades,
+        paper_baseline_reset_at: cfg.paper_baseline_reset_at ?? null,
+        balance_sync_warning: coinbaseBalance.error || null,
+        empirical_backtest: getEmpiricalSummary(),
+      });
+    } catch (err: any) {
+      const status = Number(err?.statusCode) || 500;
+      res.status(status).json({
+        ok: false,
+        error: String(err?.message || "No se pudo sincronizar la analítica de Coinbase."),
+      });
+    }
   });
 
   router.post("/api/coinbase/backtest", async (req, res) => {

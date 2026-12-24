@@ -146,6 +146,21 @@ export interface CoinbaseRMultipleBucket {
   count: number;
 }
 
+export interface EnrichedCoinbaseTradeView extends CoinbaseTradeRecord {
+  opened_at: string;
+  closed_at: string;
+  duration_sec: number;
+  duration: string;
+  symbol: string;
+  strategy: "S1" | "S2";
+  gross_pnl: number;
+  fees: number;
+  funding: number;
+  net_pnl: number;
+  r_multiple: number;
+  pnl_pct_display: number;
+}
+
 export interface CoinbaseAnalyticsReport {
   summary: CoinbaseAnalyticsSummary;
   modeCounts: { all: number; paper: number; live: number };
@@ -154,11 +169,72 @@ export interface CoinbaseAnalyticsReport {
   byAsset: CoinbaseAttributionBucket[];
   byExitReason: Array<{ reason: string; count: number; netPnlUsd: number }>;
   rHistogram: CoinbaseRMultipleBucket[];
-  trades: Array<
-    CoinbaseTradeRecord & {
-      pnl_pct_display: number;
-    }
-  >;
+  trades: EnrichedCoinbaseTradeView[];
+}
+
+export function formatTradeDurationHuman(durationSec: number | null | undefined, hasOpenedAt: boolean): string {
+  if (!hasOpenedAt) return "N/D";
+  const s = Number(durationSec);
+  if (!Number.isFinite(s) || s < 0) return "N/D";
+  const totalSec = Math.round(s);
+  if (totalSec < 60) return `${totalSec}s`;
+  const totalMin = Math.floor(totalSec / 60);
+  const remSec = totalSec % 60;
+  if (totalMin < 60) return remSec > 0 && totalMin < 10 ? `${totalMin}m ${remSec}s` : `${totalMin}m`;
+  const hrs = Math.floor(totalMin / 60);
+  const remMin = totalMin % 60;
+  if (hrs < 24) return remMin > 0 ? `${hrs}h ${remMin}m` : `${hrs}h`;
+  const days = Math.floor(hrs / 24);
+  const remHrs = hrs % 24;
+  return remHrs > 0 ? `${days}d ${remHrs}h` : `${days}d`;
+}
+
+export function enrichCoinbaseTradeRecord(t: CoinbaseTradeRecord): EnrichedCoinbaseTradeView {
+  const closedAt = String(t.closed_at || t.created_at || "");
+  const hasExplicitOpenedAt = Boolean(t.opened_at && String(t.opened_at).trim().length > 0);
+  const openedAt = hasExplicitOpenedAt ? String(t.opened_at) : closedAt;
+
+  let durationSec = Number(t.duration_sec);
+  if (!Number.isFinite(durationSec) || durationSec < 0) {
+    const openMs = Date.parse(openedAt);
+    const closeMs = Date.parse(closedAt);
+    durationSec =
+      Number.isFinite(openMs) && Number.isFinite(closeMs) && closeMs >= openMs
+        ? Math.round((closeMs - openMs) / 1000)
+        : 0;
+  } else {
+    durationSec = Math.round(durationSec);
+  }
+
+  const fees = Number.isFinite(Number(t.fee_usd)) ? Number(Number(t.fee_usd).toFixed(2)) : 0;
+  const funding = Number.isFinite(Number(t.funding_usd)) ? Number(Number(t.funding_usd).toFixed(2)) : 0;
+  const netPnl = Number.isFinite(Number(t.pnl_usd)) ? Number(Number(t.pnl_usd).toFixed(2)) : 0;
+  const grossPnl =
+    t.gross_pnl_usd !== undefined && Number.isFinite(Number(t.gross_pnl_usd))
+      ? Number(Number(t.gross_pnl_usd).toFixed(2))
+      : Number((netPnl + fees + funding).toFixed(2));
+  const rMultiple = Number.isFinite(Number(t.realized_r)) ? Number(Number(t.realized_r).toFixed(4)) : 0;
+  const notional = Number.isFinite(Number(t.notional_usd)) ? Number(t.notional_usd) : 0;
+  const strategy: "S1" | "S2" = String(t.system || "S1").toUpperCase() === "S2" ? "S2" : "S1";
+  const symbol = String(t.product_id || t.asset || "").trim() || String(t.asset || "BTC");
+
+  return {
+    ...t,
+    opened_at: openedAt,
+    closed_at: closedAt,
+    duration_sec: durationSec,
+    duration: formatTradeDurationHuman(durationSec, hasExplicitOpenedAt || durationSec > 0),
+    symbol,
+    strategy,
+    gross_pnl_usd: grossPnl,
+    gross_pnl: grossPnl,
+    fees,
+    funding,
+    net_pnl: netPnl,
+    r_multiple: rMultiple,
+    exit_reason: String(t.exit_reason || "OTHER"),
+    pnl_pct_display: notional > 0 ? Number(((netPnl / notional) * 100).toFixed(2)) : 0,
+  };
 }
 
 function fmtNum(v: number, dec = 2): string {
@@ -844,7 +920,9 @@ export function buildCoinbaseAnalyticsReport(params: {
     String(m || "paper").trim().toLowerCase() === "live" ? "live" : "paper";
   const normAsset = (a: unknown): string => String(a || "").trim().toUpperCase();
 
-  const allTrades = Array.isArray(params.trades) ? params.trades : [];
+  const allTrades = Array.isArray(params.trades)
+    ? params.trades.filter((t) => Boolean(t) && !t.archived)
+    : [];
   const assetMatchedAllModes = allTrades.filter((t) =>
     assetFilter === "ALL" ? true : normAsset(t.asset) === assetFilter
   );
@@ -858,8 +936,8 @@ export function buildCoinbaseAnalyticsReport(params: {
     .filter((t) => (modeFilter === "all" ? true : normMode(t.mode) === modeFilter))
     .slice()
     .sort((a, b) => {
-      const ta = Date.parse(a.created_at);
-      const tb = Date.parse(b.created_at);
+      const ta = Date.parse(a.closed_at || a.created_at);
+      const tb = Date.parse(b.closed_at || b.created_at);
       if (Number.isFinite(ta) && Number.isFinite(tb)) return ta - tb;
       return (Number(a.id) || 0) - (Number(b.id) || 0);
     });
@@ -993,11 +1071,7 @@ export function buildCoinbaseAnalyticsReport(params: {
   const tradesDesc = filteredTrades
     .slice()
     .reverse()
-    .map((t) => ({
-      ...t,
-      pnl_pct_display:
-        t.notional_usd > 0 ? Number((((Number(t.pnl_usd) || 0) / t.notional_usd) * 100).toFixed(2)) : 0,
-    }));
+    .map((t) => enrichCoinbaseTradeRecord(t));
 
   return {
     summary: {

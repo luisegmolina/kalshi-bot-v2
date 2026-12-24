@@ -85,6 +85,19 @@
       "minProfitFactor": 1.25,
       "minExpectancyR": 0.1,
       "maxDrawdownPct": 12
+    },
+    "quantOverlays": {
+      "volTargetEnabled": true,
+      "targetAnnualVolPct": 45,
+      "ewmaLambda": 0.94,
+      "volMinScale": 0.35,
+      "fundingGuardEnabled": true,
+      "fundingThrottleHourlyRate": 0.0001,
+      "fundingBlockHourlyRate": 0.0002,
+      "fundingMaxSkewTicks": 2,
+      "drawdownThrottleEnabled": true,
+      "drawdownSoftTriggerFraction": 0.5,
+      "drawdownThrottleScale": 0.5
     }
   },
   "portfolio_allocation": {

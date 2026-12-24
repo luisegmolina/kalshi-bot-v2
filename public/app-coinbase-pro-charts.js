@@ -59,17 +59,84 @@
       .replace(/"/g, "&quot;");
   }
 
-  async function apiGet(url) {
+  async function apiGet(url, retryCount = 1) {
+    let lastErr = null;
+    for (let attempt = 0; attempt <= retryCount; attempt++) {
+      try {
+        const res = await fetch(url, {
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: { Accept: "application/json" },
+        });
+        const text = await res.text();
+        let data = null;
+        try {
+          data = text ? JSON.parse(text) : null;
+        } catch {
+          data = null;
+        }
+        if (!data || typeof data !== "object") {
+          const transient = res.status === 502 || res.status === 503 || res.status === 504 || res.status === 0;
+          if (transient && attempt < retryCount) {
+            await new Promise((r) => setTimeout(r, 350));
+            continue;
+          }
+          if (res.status === 401) {
+            throw new Error("Sesión expirada. Recarga e inicia sesión nuevamente.");
+          }
+          throw new Error(`Error temporal del servidor (HTTP ${res.status || "red"})`);
+        }
+        if (!res.ok || data.ok === false) {
+          throw new Error(data.error || "HTTP " + res.status);
+        }
+        return data;
+      } catch (err) {
+        lastErr = err;
+        if (attempt < retryCount) {
+          await new Promise((r) => setTimeout(r, 350));
+          continue;
+        }
+      }
+    }
+    throw lastErr || new Error("No se pudo conectar con Analítica Coinbase.");
+  }
+
+  async function apiPost(url, bodyObj) {
     const res = await fetch(url, {
+      method: "POST",
       credentials: "same-origin",
       cache: "no-store",
-      headers: { Accept: "application/json" },
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(bodyObj || {}),
     });
-    const data = await res.json().catch(() => ({ ok: false, error: "Respuesta inválida" }));
+    const text = await res.text();
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = null;
+    }
+    if (!data || typeof data !== "object") {
+      throw new Error(`Error del servidor (HTTP ${res.status || "red"})`);
+    }
     if (!res.ok || data.ok === false) {
       throw new Error(data.error || "HTTP " + res.status);
     }
     return data;
+  }
+
+  function fmtShortUtc(iso) {
+    if (!iso) return "--";
+    return String(iso).replace("T", " ").slice(0, 16);
+  }
+
+  function fmtTradePrice(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return "--";
+    return "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 
   function setSegmentedActive(ids, activeId, activeClass, idleClass) {
@@ -615,8 +682,12 @@
       const tbody = document.getElementById("cbAnalyticsTradesBody");
       const mobBox = document.getElementById("cbAnalyticsTradesMobile");
       setTxt("cbAnTradesBadge", (fw.tradesCount || 0) + " trades OOS+IS");
-      if (tbody) tbody.innerHTML = '<tr><td colspan="8" class="py-4 text-center text-slate-400">Cambia a "Live / Paper Real" para ver el registro individual operación por operación ejecutada por el motor.</td></tr>';
+      if (tbody) tbody.innerHTML = '<tr><td colspan="11" class="py-4 text-center text-slate-400">Cambia a "Live / Paper Real" para ver el registro individual operación por operación ejecutada por el motor.</td></tr>';
       if (mobBox) mobBox.innerHTML = '<div class="py-3 text-center text-slate-400">Cambia a "Live / Paper Real" para ver cada trade ejecutado por el motor.</div>';
+      const archBanner = document.getElementById("cbAnArchivedBanner");
+      const archDrawer = document.getElementById("cbAnArchivedDrawer");
+      if (archBanner) archBanner.classList.add("hidden");
+      if (archDrawer) archDrawer.classList.add("hidden");
       return;
     }
 
@@ -683,7 +754,56 @@
     setTxt("cbAnKpiExpR", Number(s.expectancyR || 0).toFixed(3) + "R");
     setTxt("cbAnKpiFees", "Fees+Fund: " + fmtMoney((s.totalFeesUsd || 0) + (s.totalFundingUsd || 0), false));
     setTxt("cbAnKpiMaxDd", Number(s.maxDrawdownPct || 0).toFixed(2) + "%");
-    setTxt("cbAnKpiSourceNote", `${baseLabelTxt} · ${state.analyticsAsset}`);
+    const balWarn = payload?.balance_sync_warning ? " · Saldo en caché" : "";
+    setTxt("cbAnKpiSourceNote", `${baseLabelTxt} · ${state.analyticsAsset}${balWarn}`);
+
+    const archivedTrades = Array.isArray(payload?.archived_trades) ? payload.archived_trades : [];
+    const archivedPaperCount = Number(payload?.archived_paper_count || 0);
+    const archBanner = document.getElementById("cbAnArchivedBanner");
+    const archSummary = document.getElementById("cbAnArchivedSummary");
+    const archBadge = document.getElementById("cbAnArchivedCountBadge");
+    const archBody = document.getElementById("cbAnArchivedTableBody");
+    if (archBanner && archSummary) {
+      if (archivedTrades.length > 0) {
+        const resetNote = payload?.paper_baseline_reset_at
+          ? ` · Base limpia desde ${fmtShortUtc(payload.paper_baseline_reset_at)} UTC`
+          : "";
+        archSummary.textContent = `📦 ${archivedPaperCount || archivedTrades.length} trade(s) Paper legados archivados sin borrar (excluidos de PF/Exp/DD activos)${resetNote}.`;
+        archBanner.classList.remove("hidden");
+      } else {
+        archBanner.classList.add("hidden");
+        const archDrawer = document.getElementById("cbAnArchivedDrawer");
+        if (archDrawer) archDrawer.classList.add("hidden");
+      }
+    }
+    if (archBadge) archBadge.textContent = archivedTrades.length + " archivados";
+    if (archBody) {
+      if (archivedTrades.length === 0) {
+        archBody.innerHTML = '<tr><td colspan="8" class="py-3 text-center text-slate-400">Sin operaciones archivadas.</td></tr>';
+      } else {
+        archBody.innerHTML = archivedTrades
+          .slice(0, 40)
+          .map((t) => {
+            const net = Number(t.net_pnl ?? t.pnl_usd) || 0;
+            const gross = Number(t.gross_pnl ?? net + (Number(t.fees ?? t.fee_usd) || 0) + (Number(t.funding ?? t.funding_usd) || 0)) || 0;
+            const fees = Number(t.fees ?? t.fee_usd) || 0;
+            const fund = Number(t.funding ?? t.funding_usd) || 0;
+            const rMult = Number(t.r_multiple ?? t.realized_r) || 0;
+            const cls = net > 0 ? "text-emerald-300" : net < 0 ? "text-rose-300" : "text-slate-300";
+            return `<tr>
+              <td class="py-1.5 pr-2 text-slate-400 whitespace-nowrap"><div>${esc(fmtShortUtc(t.opened_at || t.created_at))}</div><div class="text-[10px] text-slate-500">${esc(fmtShortUtc(t.closed_at || t.created_at))}</div></td>
+              <td class="py-1.5 px-2 text-slate-300 whitespace-nowrap">${esc(t.duration || "0m")}</td>
+              <td class="py-1.5 px-2 text-white whitespace-nowrap">${esc(t.symbol || t.product_id || t.asset)} <span class="text-slate-400">· ${esc(t.strategy || t.system)}</span></td>
+              <td class="py-1.5 px-2 whitespace-nowrap ${t.side === "LONG" ? "text-emerald-300" : "text-rose-300"}">${esc(t.side)} (${t.contracts}ct)</td>
+              <td class="py-1.5 px-2 text-right text-slate-300 whitespace-nowrap">${fmtTradePrice(t.entry_price)} → ${fmtTradePrice(t.exit_price)}</td>
+              <td class="py-1.5 px-2 text-right text-slate-400 whitespace-nowrap">${fmtMoney(gross, true)} / ${fmtMoney(fees, false)} / ${fmtMoney(fund, false)}</td>
+              <td class="py-1.5 px-2 text-right font-bold whitespace-nowrap ${cls}">${fmtMoney(net, true)} (${rMult.toFixed(2)}R)</td>
+              <td class="py-1.5 pl-2 text-slate-400"><div>${esc(t.exit_reason)}</div><div class="text-[10px] text-sky-300/80">${esc(t.archive_reason || "archivado")}</div></td>
+            </tr>`;
+          })
+          .join("");
+      }
+    }
 
     const eqCurve = Array.isArray(live.equityCurve) ? live.equityCurve : [];
     setTxt("cbAnEquityMeta", `${baseLabelTxt}${realBalanceSuffix} · ${eqCurve.length} cierres`);
@@ -746,7 +866,7 @@
     const mobBox = document.getElementById("cbAnalyticsTradesMobile");
 
     if (trades.length === 0) {
-      if (tbody) tbody.innerHTML = '<tr><td colspan="9" class="py-4 text-center text-slate-400">Sin operaciones cerradas registradas con este filtro.</td></tr>';
+      if (tbody) tbody.innerHTML = '<tr><td colspan="11" class="py-4 text-center text-slate-400">Sin operaciones cerradas registradas con este filtro.</td></tr>';
       if (mobBox) mobBox.innerHTML = '<div class="py-3 text-center text-slate-400">Sin operaciones cerradas registradas con este filtro.</div>';
     } else {
       const fmtExc = (t) => {
@@ -759,18 +879,30 @@
         tbody.innerHTML = trades
           .slice(0, 80)
           .map((t) => {
-            const pnl = Number(t.pnl_usd) || 0;
-            const cls = pnl > 0 ? "text-emerald-300" : pnl < 0 ? "text-rose-300" : "text-slate-300";
+            const netPnl = Number(t.net_pnl ?? t.pnl_usd) || 0;
+            const fees = Number(t.fees ?? t.fee_usd) || 0;
+            const funding = Number(t.funding ?? t.funding_usd) || 0;
+            const grossPnl = Number(t.gross_pnl ?? netPnl + fees + funding) || 0;
+            const rMult = Number(t.r_multiple ?? t.realized_r) || 0;
+            const sym = t.symbol || t.product_id || t.asset || "--";
+            const strat = t.strategy || t.system || "--";
+            const opened = fmtShortUtc(t.opened_at || t.created_at);
+            const closed = fmtShortUtc(t.closed_at || t.created_at);
+            const dur = t.duration || "0m";
+            const cls = netPnl > 0 ? "text-emerald-300" : netPnl < 0 ? "text-rose-300" : "text-slate-300";
+            const grossCls = grossPnl > 0 ? "text-emerald-300/90" : grossPnl < 0 ? "text-rose-300/90" : "text-slate-300";
             return `<tr>
-              <td class="py-2 pr-3 text-slate-400">${esc(String(t.created_at || "").replace("T", " ").slice(0, 16))}</td>
-              <td class="py-2 px-2 font-bold text-white">${esc(t.system)} · ${esc(String(t.mode || "").toUpperCase())}</td>
-              <td class="py-2 px-2">${esc(t.asset)}</td>
-              <td class="py-2 px-2 ${t.side === "LONG" ? "text-emerald-300" : "text-rose-300"}">${esc(t.side)} (${t.contracts}ct)</td>
-              <td class="py-2 px-2 text-right text-slate-300">$${Number(t.entry_price).toFixed(2)} → $${Number(t.exit_price).toFixed(2)}</td>
-              <td class="py-2 px-2 text-slate-300">${esc(t.exit_reason)}</td>
-              <td class="py-2 px-2 text-right text-slate-300 whitespace-nowrap">${fmtExc(t)}</td>
-              <td class="py-2 px-2 text-right ${cls}">${Number(t.realized_r || 0).toFixed(2)}R</td>
-              <td class="py-2 pl-2 text-right font-bold ${cls}">${fmtMoney(pnl, true)}</td>
+              <td class="py-2 pr-2 text-slate-300 whitespace-nowrap"><div>${esc(opened)}</div><div class="text-[10px] text-slate-500">→ ${esc(closed)}</div></td>
+              <td class="py-2 px-2 text-slate-300 whitespace-nowrap">${esc(dur)}</td>
+              <td class="py-2 px-2 font-semibold text-white whitespace-nowrap"><div>${esc(sym)}</div><div class="text-[10px] text-slate-400">${esc(t.asset || "")}</div></td>
+              <td class="py-2 px-2 font-bold text-white whitespace-nowrap">${esc(strat)} <span class="text-[10px] font-normal text-slate-400">· ${esc(String(t.mode || "").toUpperCase())}</span></td>
+              <td class="py-2 px-2 whitespace-nowrap ${t.side === "LONG" ? "text-emerald-300" : "text-rose-300"}">${esc(t.side)} (${t.contracts}ct)</td>
+              <td class="py-2 px-2 text-right text-slate-300 whitespace-nowrap">${fmtTradePrice(t.entry_price)} → ${fmtTradePrice(t.exit_price)}</td>
+              <td class="py-2 px-2 text-right whitespace-nowrap ${grossCls}">${fmtMoney(grossPnl, true)}</td>
+              <td class="py-2 px-2 text-right text-slate-400 whitespace-nowrap"><div>F: ${fmtMoney(fees, false)}</div><div class="text-[10px]">Fd: ${fmtMoney(funding, false)}</div></td>
+              <td class="py-2 px-2 text-right font-bold whitespace-nowrap ${cls}">${fmtMoney(netPnl, true)}</td>
+              <td class="py-2 px-2 text-right whitespace-nowrap ${cls}">${rMult.toFixed(2)}R</td>
+              <td class="py-2 pl-2 text-slate-300"><div>${esc(t.exit_reason)}</div><div class="text-[10px] text-slate-500">MFE/MAE ${fmtExc(t)}</div></td>
             </tr>`;
           })
           .join("");
@@ -779,16 +911,29 @@
         mobBox.innerHTML = trades
           .slice(0, 50)
           .map((t) => {
-            const pnl = Number(t.pnl_usd) || 0;
-            const cls = pnl > 0 ? "text-emerald-300" : pnl < 0 ? "text-rose-300" : "text-slate-300";
+            const netPnl = Number(t.net_pnl ?? t.pnl_usd) || 0;
+            const fees = Number(t.fees ?? t.fee_usd) || 0;
+            const funding = Number(t.funding ?? t.funding_usd) || 0;
+            const grossPnl = Number(t.gross_pnl ?? netPnl + fees + funding) || 0;
+            const rMult = Number(t.r_multiple ?? t.realized_r) || 0;
+            const sym = t.symbol || t.product_id || t.asset || "--";
+            const strat = t.strategy || t.system || "--";
+            const opened = fmtShortUtc(t.opened_at || t.created_at);
+            const closed = fmtShortUtc(t.closed_at || t.created_at);
+            const dur = t.duration || "0m";
+            const cls = netPnl > 0 ? "text-emerald-300" : netPnl < 0 ? "text-rose-300" : "text-slate-300";
             return `<div class="rounded-lg bg-[#090D16] border border-white/[0.07] p-3 space-y-1.5">
               <div class="flex items-center justify-between gap-2">
-                <span class="font-bold text-white">${esc(t.system)} · ${esc(t.asset)} ${esc(t.side)} (${t.contracts}ct)</span>
-                <span class="font-bold ${cls}">${fmtMoney(pnl, true)} (${Number(t.realized_r || 0).toFixed(2)}R)</span>
+                <span class="font-bold text-white">${esc(strat)} · ${esc(sym)} <span class="${t.side === "LONG" ? "text-emerald-300" : "text-rose-300"}">${esc(t.side)}</span> (${t.contracts}ct)</span>
+                <span class="font-bold ${cls}">${fmtMoney(netPnl, true)} (${rMult.toFixed(2)}R)</span>
               </div>
-              <div class="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-400">
-                <span>${esc(t.exit_reason)} · MFE/MAE ${fmtExc(t)}</span>
-                <span>$${Number(t.entry_price).toFixed(2)} → $${Number(t.exit_price).toFixed(2)}</span>
+              <div class="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-300">
+                <span>${fmtTradePrice(t.entry_price)} → ${fmtTradePrice(t.exit_price)}</span>
+                <span>Dur: ${esc(dur)} · ${esc(t.exit_reason)}</span>
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-400">
+                <span>Bruto ${fmtMoney(grossPnl, true)} · Fees ${fmtMoney(fees, false)} · Fund ${fmtMoney(funding, false)}</span>
+                <span>${esc(opened)} → ${esc(closed)}</span>
               </div>
             </div>`;
           })
@@ -936,22 +1081,59 @@
       }
     },
 
+    toggleArchivedTrades() {
+      const drawer = document.getElementById("cbAnArchivedDrawer");
+      const btn = document.getElementById("cbAnArchivedToggleBtn");
+      if (!drawer) return;
+      const isHidden = drawer.classList.toggle("hidden");
+      if (btn) btn.textContent = isHidden ? "Ver archivados" : "Ocultar archivados";
+    },
+
+    async resetPaperBaseline() {
+      const btn = document.getElementById("btnCbResetPaperBaseline");
+      try {
+        if (btn) btn.disabled = true;
+        const res = await apiPost("/api/coinbase/paper/reset-baseline", {
+          reason: "manual_paper_baseline_reset_ui",
+        });
+        const msg =
+          res.archived_count > 0
+            ? `Base Paper reiniciada: ${res.archived_count} trade(s) archivados sin borrar.`
+            : "Nueva base Paper abierta (sin trades previos por archivar).";
+        if (typeof window.showToast === "function") window.showToast(msg, "success");
+        await this.refreshAnalytics({ force: true });
+        if (window.CryptoPortfolioUI && typeof window.CryptoPortfolioUI.refreshAll === "function") {
+          void window.CryptoPortfolioUI.refreshAll();
+        }
+      } catch (err) {
+        if (typeof window.showToast === "function") {
+          window.showToast(err.message || "Error al reiniciar base Paper", "error");
+        }
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    },
+
     async refreshAnalytics(opts) {
       const force = Boolean(opts && opts.force);
+      const refreshBalance = Boolean(opts && opts.refreshBalance);
       if (state.analyticsFetching && !force) return;
       state.analyticsFetching = true;
       try {
         syncAnalyticsSelectControls();
-        const qs = `?mode=${encodeURIComponent(state.analyticsMode)}&asset=${encodeURIComponent(state.analyticsAsset)}${force ? "&refresh_balance=1" : ""}&_ts=${Date.now()}`;
-        const data = await apiGet("/api/coinbase/analytics" + qs);
+        const qs = `?mode=${encodeURIComponent(state.analyticsMode)}&asset=${encodeURIComponent(state.analyticsAsset)}${refreshBalance ? "&refresh_balance=1" : ""}&_ts=${Date.now()}`;
+        const data = await apiGet("/api/coinbase/analytics" + qs, 1);
         renderAnalyticsView(data);
       } catch (err) {
+        const msg = err?.message || "No se pudo sincronizar Analítica Coinbase";
         const note = document.getElementById("cbAnKpiSourceNote");
-        if (note) note.textContent = "Error sincronizando";
+        if (note) note.textContent = msg;
         const box = document.getElementById("cbAnalyticsEquityChart");
-        if (box) box.innerHTML = `<div class="text-rose-300 px-4 text-center">${esc(err.message || "Error cargando analítica")}</div>`;
+        if (box) box.innerHTML = `<div class="text-rose-300 px-4 text-center">${esc(msg)}</div>`;
         const tbody = document.getElementById("cbAnalyticsTradesBody");
-        if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="py-4 text-center text-rose-300">${esc(err.message || "Error cargando operaciones")}</td></tr>`;
+        if (tbody) tbody.innerHTML = `<tr><td colspan="11" class="py-4 text-center text-rose-300">${esc(msg)}</td></tr>`;
+        const mobBox = document.getElementById("cbAnalyticsTradesMobile");
+        if (mobBox) mobBox.innerHTML = `<div class="py-3 text-center text-rose-300">${esc(msg)}</div>`;
       } finally {
         state.analyticsFetching = false;
       }

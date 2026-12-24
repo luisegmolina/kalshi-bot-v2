@@ -65,6 +65,7 @@ import {
 import { composeCoinbaseQuantOverlays } from "./coinbaseQuantOverlays.js";
 import {
   buildScopedCoinbaseClientOrderId,
+  DEFAULT_PORTFOLIO_BUDGET_CONFIG,
   getChicagoWeekBoundary,
   parseCoinbaseClientOrderIdOwner,
   portfolioRiskSupervisor,
@@ -117,6 +118,82 @@ export function isCoinbaseS1AssetEnabled(
   if (asset === "ETH") return cfg.s1_eth_enabled !== false;
   if (asset === "SOL") return cfg.s1_sol_enabled !== false;
   return true;
+}
+
+export interface EffectiveCoinbaseBudgetCapital {
+  totalCapitalUsd: number;
+  s1CapitalUsd: number;
+  s2CapitalUsd: number;
+  cryptoCapitalUsd: number;
+  source: "live_synced" | "paper_cfm_aligned" | "paper_custom";
+}
+
+/**
+ * Aligns Paper engine capital 1:1 with real CFM collateral when the Paper budget is
+ * still on the unedited $7,000 default (or when paperCapitalUsd matches the real account),
+ * preventing Paper from sizing 5–8 nano contracts ($37–$38 risk/trade) against a ~$182.84
+ * crypto Paper base ($243.78 real CFM account).
+ */
+export function resolveEffectiveCoinbaseBudgetCapital(params: {
+  mode: "paper" | "live";
+  budget: {
+    totalCapitalUsd: number;
+    s1Pct: number;
+    s2Pct: number;
+    s1CapitalUsd: number;
+    s2CapitalUsd: number;
+    cryptoCapitalUsd: number;
+  };
+  paperCapitalUsd: number | null;
+  cachedLiveCollateralUsd: number | null;
+  liveScale: number;
+}): EffectiveCoinbaseBudgetCapital {
+  const { mode, budget, paperCapitalUsd, cachedLiveCollateralUsd, liveScale } = params;
+  if (mode === "live") {
+    return {
+      totalCapitalUsd: budget.totalCapitalUsd,
+      s1CapitalUsd: Number((budget.s1CapitalUsd * liveScale).toFixed(2)),
+      s2CapitalUsd: Number((budget.s2CapitalUsd * liveScale).toFixed(2)),
+      cryptoCapitalUsd: budget.cryptoCapitalUsd,
+      source: "live_synced",
+    };
+  }
+
+  const defaultTotal = DEFAULT_PORTFOLIO_BUDGET_CONFIG.totalCapitalUsd;
+  const hasRealCollateral =
+    cachedLiveCollateralUsd !== null &&
+    Number.isFinite(cachedLiveCollateralUsd) &&
+    cachedLiveCollateralUsd >= 1;
+  const hasCustomPaperCap =
+    paperCapitalUsd !== null &&
+    Number.isFinite(paperCapitalUsd) &&
+    paperCapitalUsd >= 1 &&
+    Math.abs(paperCapitalUsd - defaultTotal) > 0.01;
+
+  let effectiveTotal = budget.totalCapitalUsd;
+  let source: "paper_cfm_aligned" | "paper_custom" = "paper_custom";
+
+  if (hasCustomPaperCap) {
+    effectiveTotal = paperCapitalUsd!;
+    source =
+      hasRealCollateral && Math.abs(paperCapitalUsd! - cachedLiveCollateralUsd!) <= 1
+        ? "paper_cfm_aligned"
+        : "paper_custom";
+  } else if (hasRealCollateral) {
+    effectiveTotal = cachedLiveCollateralUsd!;
+    source = "paper_cfm_aligned";
+  }
+
+  const s1CapitalUsd = Number(((effectiveTotal * budget.s1Pct) / 100).toFixed(2));
+  const s2CapitalUsd = Number(((effectiveTotal * budget.s2Pct) / 100).toFixed(2));
+  const cryptoCapitalUsd = Number((s1CapitalUsd + s2CapitalUsd).toFixed(2));
+  return {
+    totalCapitalUsd: Number(effectiveTotal.toFixed(2)),
+    s1CapitalUsd,
+    s2CapitalUsd,
+    cryptoCapitalUsd,
+    source,
+  };
 }
 
 export interface CoinbaseUserBotStatus {
@@ -765,9 +842,17 @@ export class CoinbaseUserBot {
         this.userId,
         this.buildLiveSupervisorTelemetry(nowSec * 1000)
       );
+      const supState = portfolioRiskSupervisor.getUserState(this.userId, nowSec * 1000);
       const liveScale = this.getEffectiveLiveSizeScale(nowSec * 1000);
-      const s1EffectiveCap = snapOverview.budget.s1CapitalUsd * liveScale;
-      const s2EffectiveCap = snapOverview.budget.s2CapitalUsd * liveScale;
+      const effCap = resolveEffectiveCoinbaseBudgetCapital({
+        mode: cfg.mode,
+        budget: snapOverview.budget,
+        paperCapitalUsd: supState.paperCapitalUsd ?? null,
+        cachedLiveCollateralUsd: this.cachedLiveCollateralUsd,
+        liveScale,
+      });
+      const s1EffectiveCap = effCap.s1CapitalUsd;
+      const s2EffectiveCap = effCap.s2CapitalUsd;
 
       for (const asset of ASSETS) {
         const spec = this.productSpecs[asset];
@@ -915,7 +1000,17 @@ export class CoinbaseUserBot {
               });
               logEvent(
                 "INFO",
-                `[PAPER] S1 Orden Maker post_only armada ${pendingS1.side} ${sizingPreview.contracts}x ${spec.productId} @ $${limitPx} (timeout ${timeoutSec}s, sin persecución)`,
+                `[PAPER] S1 Orden Maker post_only armada ${pendingS1.side} ${sizingPreview.contracts}x ${spec.productId} @ $${limitPx} (timeout ${timeoutSec}s, riesgo $${sizingPreview.actualRiskUsd.toFixed(2)} / obj $${sizingPreview.targetRiskUsd.toFixed(2)})`,
+                this.userId
+              );
+            } else {
+              const skipDetail = !sizingPreview.ok
+                ? `${sizingPreview.reason} (riesgo 1ct $${sizingPreview.actualRiskUsd.toFixed(2)} > obj $${sizingPreview.targetRiskUsd.toFixed(2)}, cap S1 $${s1EffectiveCap.toFixed(2)})`
+                : `notional $${sizingPreview.notionalUsd.toFixed(2)} > max $${cfg.max_order_notional_usd}`;
+              this.latestPrimaryBlocker.set(asset, `S1 omitido (1ct CFM): ${skipDetail}`);
+              logEvent(
+                "INFO",
+                `[PAPER] S1 ${asset} (${spec.productId}) omitido por paridad CFM: ${skipDetail}`,
                 this.userId
               );
             }
@@ -943,15 +1038,19 @@ export class CoinbaseUserBot {
 
         if (activePos) {
           if (activePos.owner === "S1" && isNew15mBar) {
-            // Verify exclusive ownership before allowing S1 stop/exit
-            if (portfolioRiskSupervisor.canExecuteSystemStopOrClose(this.userId, asset, "S1").allowed) {
+            // Verify exclusive ownership and ensure bar closed strictly AFTER position opened
+            const posOpenedSec = Math.floor(Date.parse(activePos.opened_at) / 1000);
+            if (
+              portfolioRiskSupervisor.canExecuteSystemStopOrClose(this.userId, asset, "S1").allowed &&
+              (!Number.isFinite(posOpenedSec) || lastBar.ts + 900 > posOpenedSec)
+            ) {
               const step = evaluateBreakoutOpenPositionStep({
                 position: {
                   asset,
                   productId: spec.productId,
                   side: activePos.side,
                   entryPrice: activePos.avg_entry_price,
-                  entryTs: Math.floor(Date.parse(activePos.opened_at) / 1000),
+                  entryTs: Number.isFinite(posOpenedSec) ? posOpenedSec : 0,
                   initialContracts: activePos.contracts,
                   remainingContracts: activePos.contracts,
                   initialStopPrice: activePos.initial_stop_price,
@@ -978,6 +1077,50 @@ export class CoinbaseUserBot {
                   this.lastSlBarTsS1.set(asset, lastBar.ts);
                 }
               } else {
+                if (step.action === "PARTIAL_EXIT" && step.exitContracts > 0 && step.exitPrice !== null) {
+                  const closedFrac = activePos.contracts > 0 ? step.exitContracts / activePos.contracts : 0;
+                  const partUnits = step.exitContracts * spec.contractSize;
+                  const partExitNotional = partUnits * step.exitPrice;
+                  const partExitFee = computeCoinbaseOrderFeeUsd(partExitNotional, step.exitContracts, "maker");
+                  const partEntryFee = activePos.entry_fees_paid_usd * closedFrac;
+                  const partFunding = activePos.accrued_funding_cost_usd * closedFrac;
+                  const partGross =
+                    (activePos.side === "LONG"
+                      ? step.exitPrice - activePos.avg_entry_price
+                      : activePos.avg_entry_price - step.exitPrice) * partUnits;
+                  const partNet = Number((partGross - (partEntryFee + partExitFee) - partFunding).toFixed(2));
+                  const partRisk = activePos.initial_risk_usd * closedFrac;
+                  const partClosedIso = new Date().toISOString();
+                  const partDurSec = Number.isFinite(posOpenedSec)
+                    ? Math.max(0, Math.round((Date.parse(partClosedIso) - posOpenedSec * 1000) / 1000))
+                    : 0;
+                  this.pendingTradesBuffer.push({
+                    user_id: this.userId,
+                    created_at: partClosedIso,
+                    opened_at: activePos.opened_at,
+                    closed_at: partClosedIso,
+                    duration_sec: partDurSec,
+                    mode: activePos.mode,
+                    system: activePos.owner,
+                    asset: activePos.asset,
+                    product_id: activePos.product_id,
+                    side: activePos.side,
+                    contracts: step.exitContracts,
+                    entry_price: activePos.avg_entry_price,
+                    exit_price: step.exitPrice,
+                    notional_usd: Number(partExitNotional.toFixed(2)),
+                    gross_pnl_usd: Number(partGross.toFixed(2)),
+                    fee_usd: Number((partEntryFee + partExitFee).toFixed(2)),
+                    funding_usd: Number(partFunding.toFixed(2)),
+                    pnl_usd: partNet,
+                    realized_r: partRisk > 0 ? Number((partNet / partRisk).toFixed(4)) : 0,
+                    mfe_r: step.mfeR,
+                    mae_r: step.maeR,
+                    exit_reason: step.exitReason || "PARTIAL_TP_1_5R",
+                    client_order_id: buildScopedCoinbaseClientOrderId("S1", this.userId, asset, "part"),
+                  });
+                  this.flushBatchedPersistence();
+                }
                 saveCoinbasePosition({
                   ...activePos,
                   contracts: step.updatedPosition.remainingContracts,
@@ -987,6 +1130,7 @@ export class CoinbaseUserBot {
                   trailing_armed: step.updatedPosition.trailingArmed,
                   highest_since_entry: step.updatedPosition.highestPriceSinceEntry,
                   lowest_since_entry: step.updatedPosition.lowestPriceSinceEntry,
+                  entry_fees_paid_usd: step.updatedPosition.entryFeeRemainingUsd,
                 });
               }
             }
@@ -1071,6 +1215,17 @@ export class CoinbaseUserBot {
               lastSlExitBarTs: this.lastSlBarTsS1.get(asset) ?? null,
               config: activeRules.s1Config,
             });
+            if (sig.action === "SKIP" && sig.reason.startsWith("sizing_rejected:")) {
+              const riskDetail = sig.sizing
+                ? ` (riesgo 1ct $${sig.sizing.actualRiskUsd.toFixed(2)} vs obj $${sig.sizing.targetRiskUsd.toFixed(2)}, cap S1 $${s1OverlayCap.toFixed(2)})`
+                : "";
+              this.latestPrimaryBlocker.set(asset, `S1 omitido (1ct CFM): ${sig.reason}${riskDetail}`);
+              logEvent(
+                "INFO",
+                `[${cfg.mode.toUpperCase()}] S1 ${asset} (${spec.productId}) omitido por paridad CFM: ${sig.reason}${riskDetail}`,
+                this.userId
+              );
+            }
             if (sig.action === "ENTER" && sig.side && sig.diagnostics) {
               if (cfg.mode === "paper") {
                 this.pendingPaperS1NextOpen.set(asset, {
@@ -1120,6 +1275,16 @@ export class CoinbaseUserBot {
           });
           if (q2.cancelPendingEntries) {
             this.restingPaperS2Orders.delete(asset);
+          } else if (!q2.armed && q2.reason.includes("risk_cap")) {
+            this.latestPrimaryBlocker.set(
+              asset,
+              `S2 omitido (1ct CFM): ${q2.reason} (cap S2 $${s2EffectiveCap.toFixed(2)})`
+            );
+            logEvent(
+              "INFO",
+              `[${cfg.mode.toUpperCase()}] S2 ${asset} (${spec.productId}) omitido por paridad CFM: ${q2.reason} (cap S2 $${s2EffectiveCap.toFixed(2)}, riesgo máx ${(activeRules.s2Config.maxTotalRiskPct * 100).toFixed(2)}%, lev máx ${activeRules.s2Config.maxEffectiveLeverage}x)`,
+              this.userId
+            );
           } else if (q2.armed && q2.layers.length > 0 && q2.side) {
             const s2Overlay = composeCoinbaseQuantOverlays({
               side: q2.side,
@@ -1150,6 +1315,17 @@ export class CoinbaseUserBot {
                   },
                 });
                 layersToArm = scaledQ2.armed ? scaledQ2.layers : [];
+                if (layersToArm.length === 0) {
+                  this.latestPrimaryBlocker.set(
+                    asset,
+                    `S2 omitido tras overlay (${s2Overlay.effectiveCapitalScale.toFixed(2)}x): 1ct CFM excede riesgo/apalancamiento`
+                  );
+                  logEvent(
+                    "INFO",
+                    `[${cfg.mode.toUpperCase()}] S2 ${asset} (${spec.productId}) omitido tras overlay defensivo (${s2Overlay.summary}): 1ct excede riesgo permitido.`,
+                    this.userId
+                  );
+                }
               }
               if (layersToArm.length > 0 && s2Overlay.s2QuoteSkewTicks !== 0) {
                 layersToArm = layersToArm
@@ -1190,7 +1366,7 @@ export class CoinbaseUserBot {
       this.pendingEquityBuffer.push({
         ts_iso: new Date(nowSec * 1000).toISOString(),
         mode: cfg.mode,
-        equity_usd: Number((postSnap.budget.cryptoCapitalUsd + realizedTotal + unrealizedTotal).toFixed(2)),
+        equity_usd: Number((effCap.cryptoCapitalUsd + realizedTotal + unrealizedTotal).toFixed(2)),
         realized_pnl_usd: Number(realizedTotal.toFixed(2)),
         unrealized_pnl_usd: Number(unrealizedTotal.toFixed(2)),
       });
@@ -1237,7 +1413,18 @@ export class CoinbaseUserBot {
       product: spec,
       config: activeRules.s1Config,
     });
-    if (!sizing.ok || sizing.notionalUsd > cfg.max_order_notional_usd) return false;
+    if (!sizing.ok || sizing.notionalUsd > cfg.max_order_notional_usd) {
+      const skipMsg = !sizing.ok
+        ? `${sizing.reason} (1ct riesgo $${sizing.actualRiskUsd.toFixed(2)} vs obj $${sizing.targetRiskUsd.toFixed(2)}, cap S1 $${s1CapitalUsd.toFixed(2)})`
+        : `notional $${sizing.notionalUsd.toFixed(2)} > max $${cfg.max_order_notional_usd}`;
+      this.latestPrimaryBlocker.set(asset, `S1 omitido (1ct CFM): ${skipMsg}`);
+      logEvent(
+        "INFO",
+        `[${mode.toUpperCase()}] S1 ${asset} (${spec.productId}) omitido por paridad CFM: ${skipMsg}`,
+        this.userId
+      );
+      return false;
+    }
 
     const clientOrderId = buildScopedCoinbaseClientOrderId("S1", this.userId, asset, "open");
     const supCheck = portfolioRiskSupervisor.canOpenCoinbaseEntry({
@@ -1452,12 +1639,23 @@ export class CoinbaseUserBot {
       lowestSinceEntry: Math.min(pos.lowest_since_entry, exitPrice),
     });
 
+    const closedAtIso = new Date().toISOString();
+    const openedMs = Date.parse(pos.opened_at);
+    const closedMs = Date.parse(closedAtIso);
+    const durationSec =
+      Number.isFinite(openedMs) && Number.isFinite(closedMs) && closedMs >= openedMs
+        ? Math.round((closedMs - openedMs) / 1000)
+        : 0;
+
     deleteCoinbasePosition(this.userId, pos.mode, pos.product_id);
     portfolioRiskSupervisor.releaseSymbolOwnership(this.userId, pos.asset, pos.owner, [coid], false);
 
     this.pendingTradesBuffer.push({
       user_id: this.userId,
-      created_at: new Date().toISOString(),
+      created_at: closedAtIso,
+      opened_at: pos.opened_at,
+      closed_at: closedAtIso,
+      duration_sec: durationSec,
       mode: pos.mode,
       system: pos.owner,
       asset: pos.asset,
@@ -1467,6 +1665,7 @@ export class CoinbaseUserBot {
       entry_price: pos.avg_entry_price,
       exit_price: exitPrice,
       notional_usd: Number(exitNotional.toFixed(2)),
+      gross_pnl_usd: Number(grossPnl.toFixed(2)),
       fee_usd: Number(totalFees.toFixed(2)),
       funding_usd: Number(pos.accrued_funding_cost_usd.toFixed(2)),
       pnl_usd: netPnl,
@@ -1480,7 +1679,7 @@ export class CoinbaseUserBot {
 
     logEvent(
       "TRADE",
-      `[${pos.mode.toUpperCase()}] ${pos.owner} Cierre ${pos.side} ${pos.contracts}x ${pos.product_id} @ $${exitPrice} (${exitReason}) | PnL Neto ${netPnl >= 0 ? "+" : ""}$${netPnl.toFixed(2)} (${realizedR >= 0 ? "+" : ""}${realizedR.toFixed(2)}R) | MFE +${mfeR.toFixed(2)}R | MAE ${maeR.toFixed(2)}R`,
+      `[${pos.mode.toUpperCase()}] ${pos.owner} Cierre ${pos.side} ${pos.contracts}x ${pos.product_id} @ $${exitPrice} (${exitReason}) | Bruto ${grossPnl >= 0 ? "+" : ""}$${grossPnl.toFixed(2)} | Fees $${totalFees.toFixed(2)} | Fund $${pos.accrued_funding_cost_usd.toFixed(2)} | Neto ${netPnl >= 0 ? "+" : ""}$${netPnl.toFixed(2)} (${realizedR >= 0 ? "+" : ""}${realizedR.toFixed(2)}R) | MFE +${mfeR.toFixed(2)}R | MAE ${maeR.toFixed(2)}R`,
       this.userId
     );
   }
