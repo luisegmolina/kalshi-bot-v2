@@ -46,6 +46,7 @@ export type LifecycleEventKind =
   | "INDEX_MODE_STATUS"
   | "BRTI_WS_STATUS"
   | "DISK_ROTATION_GZIP"
+  | "DISK_GUARD_STOP"
   | "FEED_ERROR";
 
 export interface LifecycleRecord extends BaseRecordedEvent<"lifecycle"> {

@@ -37,6 +37,7 @@ import {
 } from "./kalshiWsBrti.js";
 import {
   ANCLA_FASE1_SCHEMA_VERSION,
+  type AnyRecordedEvent,
   type CoinbaseBookRecord,
   type CoinbaseTrade1sRecord,
   type CoinbaseTradeRecord,
@@ -92,8 +93,16 @@ export interface Fase1RecorderConfig {
   gzipRotateMaxBytes: number;
   /** Rotate active .ndjson -> .ndjson.gz once reaching this age (default 10 min). */
   gzipRotateMaxAgeMs: number;
+  /** Safe disk guard threshold in MB: cleanly stops recorder if free space < this value (default 120 MB). */
+  minFreeDiskMb: number;
   enableCoinbaseWs: boolean;
   enableKalshiBrtiWs: boolean;
+  /** Optional read-only real-time event hook (used by Fase 2 PAPER/SHADOW engine). */
+  onEvent?: (event: AnyRecordedEvent) => void;
+  /** Optional real-time Coinbase BBO hook (fires on every Coinbase ticker/book BBO before disk throttle). */
+  onCoinbaseBbo?: (bbo: CoinbaseBookRecord) => void;
+  /** Optional callback fired when automatic disk guard stops the recorder cleanly. */
+  onDiskGuardStop?: (info: { availMb: number; totalMb: number; minFreeDiskMb: number }) => void;
 }
 
 export function createDefaultRecorderConfig(
@@ -102,6 +111,7 @@ export function createDefaultRecorderConfig(
   const envDataDir = process.env.ANCLA_DATA_DIR || "data/ancla-ofi-fase1";
   const envMaxOldSpace = Number(process.env.ANCLA_RECORDER_MAX_OLD_SPACE_MB || "64");
   const envPlanLimit = Number(process.env.RENDER_PLAN_MEMORY_MB || "512");
+  const envMinDiskMb = Number(process.env.ANCLA_MIN_FREE_DISK_MB || "120");
   return {
     dataDir: envDataDir,
     kalshiSeries: [...DEFAULT_KALSHI_SERIES],
@@ -124,10 +134,23 @@ export function createDefaultRecorderConfig(
     coinbaseSpotTradeMode: "bucket_1s",
     gzipRotateMaxBytes: 256 * 1024,
     gzipRotateMaxAgeMs: 10 * 60_000,
+    minFreeDiskMb: Number.isFinite(envMinDiskMb) && envMinDiskMb > 0 ? envMinDiskMb : 120,
     enableCoinbaseWs: true,
     enableKalshiBrtiWs: true,
     ...overrides,
   };
+}
+
+/**
+ * Pure disk space safety brake: triggers clean stop whenever available disk drops
+ * strictly below `minFreeDiskMb` (default 120 MB on Render 1 GB /var/data disk).
+ */
+export function shouldTriggerDiskGuard(
+  disk: DiskSpaceSample | null,
+  minFreeDiskMb: number
+): boolean {
+  if (!disk || !Number.isFinite(disk.avail_mb) || minFreeDiskMb <= 0) return false;
+  return disk.avail_mb < minFreeDiskMb;
 }
 
 /**
@@ -487,6 +510,8 @@ export class AnclaFase1Recorder {
   private peakRecorderRssMb = 0;
   private peakCombinedRssMb = 0;
   private minHeadroomMb: number | null = null;
+  private diskGuardTriggered = false;
+  private diskGuardDetail: { availMb: number; totalMb: number; minFreeDiskMb: number } | null = null;
   // Lightweight rolling stats arrays (at 5s intervals, 10 min = 120 numbers < 1 KB)
   private readonly recorderRssSeries: number[] = [];
   private readonly recorderHeapSeries: number[] = [];
@@ -520,6 +545,29 @@ export class AnclaFase1Recorder {
 
   public getBrtiProbeStatus(): KalshiBrtiProbeStatus | null {
     return this.brtiWsClient ? { ...this.brtiWsClient.status } : null;
+  }
+
+  public getDiskGuardState(): {
+    triggered: boolean;
+    minFreeDiskMb: number;
+    detail: { availMb: number; totalMb: number; minFreeDiskMb: number } | null;
+  } {
+    return {
+      triggered: this.diskGuardTriggered,
+      minFreeDiskMb: this.config.minFreeDiskMb,
+      detail: this.diskGuardDetail,
+    };
+  }
+
+  private emitEvent(event: AnyRecordedEvent): void {
+    this.journal.append(event);
+    if (this.config.onEvent) {
+      try {
+        this.config.onEvent(event);
+      } catch {
+        // Observer errors must never crash recorder persistence
+      }
+    }
   }
 
   public getSkippedUnchangedCount(): number {
@@ -591,7 +639,7 @@ export class AnclaFase1Recorder {
         reason: "unclean_process_restart",
         resolved: true,
       };
-      this.journal.append(gapRec);
+      this.emitEvent(gapRec);
     }
 
     this.emitLifecycle("PROCESS_START", {
@@ -614,23 +662,28 @@ export class AnclaFase1Recorder {
       this.startKalshiBrtiWs();
     }
 
-    // Initial memory + disk sample
+    // Initial memory + disk sample (may trigger immediate disk-guard clean stop if disk < minFreeDiskMb)
     this.sampleMemoryAndCheckGaps();
+    if (!this.running) return;
 
     // Bootstrap Coinbase REST books & start WS immediately so spot price is ready for KXBTCD strike selection
     await this.bootstrapCoinbaseRestBooks();
+    if (!this.running) return;
     if (this.config.enableCoinbaseWs) {
       this.connectCoinbaseWs();
     }
 
     // Immediate initial polls for Kalshi fees, markets/floor_strike, L2, trades, and live_data
     await this.pollKalshiSeriesFees();
+    if (!this.running) return;
     await this.pollKalshiMarketsMeta();
+    if (!this.running) return;
     await Promise.all([
       this.pollKalshiL2Orderbooks(),
       this.pollKalshiPublicTrades(),
       this.pollKalshiLiveData(),
     ]);
+    if (!this.running) return;
 
     this.timers.push(
       setInterval(() => {
@@ -749,7 +802,7 @@ export class AnclaFase1Recorder {
           event_ticker: null,
           maturity_ts_ms: null,
         };
-        this.journal.append(rec);
+        this.emitEvent(rec);
         this.recordFeedTick("kalshi_brti_ws", recvTsMs);
       },
       onStatusChange: (status: KalshiBrtiProbeStatus) => {
@@ -783,13 +836,13 @@ export class AnclaFase1Recorder {
       approval_eligible: this.approvalEligible,
       detail,
     };
-    this.journal.append(rec);
+    this.emitEvent(rec);
   }
 
   private recordFeedTick(feedId: string, recvTsMs: number): void {
     const gap = this.watchdog.recordTick(feedId, recvTsMs);
     if (gap) {
-      this.journal.append(gap);
+      this.emitEvent(gap);
     }
   }
 
@@ -810,6 +863,7 @@ export class AnclaFase1Recorder {
       });
     }
 
+    const disk = sampleDiskSpace(this.journal.dataDir);
     const sample = sampleCombinedMemoryUsage({
       bootId: this.bootId,
       maxOldSpaceMb: this.config.maxOldSpaceMb,
@@ -835,11 +889,40 @@ export class AnclaFase1Recorder {
     if (this.minHeadroomMb === null || sample.headroom_mb < this.minHeadroomMb) {
       this.minHeadroomMb = sample.headroom_mb;
     }
-    this.journal.append(sample);
+    this.emitEvent(sample);
+
+    // Automatic safe disk guard (< 120 MB free): cleanly stops ONLY this recorder process
+    if (
+      this.running &&
+      !this.diskGuardTriggered &&
+      shouldTriggerDiskGuard(disk, this.config.minFreeDiskMb)
+    ) {
+      this.diskGuardTriggered = true;
+      this.diskGuardDetail = {
+        availMb: disk!.avail_mb,
+        totalMb: disk!.total_mb,
+        minFreeDiskMb: this.config.minFreeDiskMb,
+      };
+      this.emitLifecycle("DISK_GUARD_STOP", {
+        avail_mb: disk!.avail_mb,
+        total_mb: disk!.total_mb,
+        min_free_disk_mb: this.config.minFreeDiskMb,
+        reason: `Free disk space (${disk!.avail_mb} MB) dropped below safe threshold (${this.config.minFreeDiskMb} MB); stopping recorder cleanly without affecting main bot.`,
+      });
+      if (this.config.onDiskGuardStop) {
+        try {
+          this.config.onDiskGuardStop(this.diskGuardDetail);
+        } catch {
+          // Ignore callback error
+        }
+      }
+      void this.stop(`disk_guard_below_${this.config.minFreeDiskMb}mb`);
+      return;
+    }
 
     const gaps = this.watchdog.checkSilence(nowMs);
     for (const g of gaps) {
-      this.journal.append(g);
+      this.emitEvent(g);
     }
 
     // Age-based gzip rotation
@@ -870,7 +953,7 @@ export class AnclaFase1Recorder {
       forceAll
     );
     for (const rec of flushed) {
-      this.journal.append(rec);
+      this.emitEvent(rec);
     }
   }
 
@@ -981,7 +1064,7 @@ export class AnclaFase1Recorder {
         ref_nondirect_taker_1ct_50c_usd: refNonDirectTaker.netFeeUsd,
         ref_nondirect_maker_1ct_50c_usd: refNonDirectMaker.netFeeUsd,
       };
-      this.journal.append(rec);
+      this.emitEvent(rec);
     }
   }
 
@@ -1092,7 +1175,7 @@ export class AnclaFase1Recorder {
           volume_fp: toFiniteNumber(m.volume_fp),
           open_interest_fp: toFiniteNumber(m.open_interest_fp),
         };
-        this.journal.append(rec);
+        this.emitEvent(rec);
       }
     }
 
@@ -1182,7 +1265,7 @@ export class AnclaFase1Recorder {
           depth_levels_yes: yesBids.length,
           depth_levels_no: noBids.length,
         };
-        this.journal.append(rec);
+        this.emitEvent(rec);
       })
     );
 
@@ -1225,7 +1308,7 @@ export class AnclaFase1Recorder {
             no_price_dollars: toFiniteNumber(t.no_price_dollars),
             count_fp: toFiniteNumber(t.count_fp) ?? 0,
           };
-          this.journal.append(rec);
+          this.emitEvent(rec);
         }
       })
     );
@@ -1291,7 +1374,7 @@ export class AnclaFase1Recorder {
           event_ticker: eventTicker,
           maturity_ts_ms: maturityTsMs,
         };
-        this.journal.append(rec);
+        this.emitEvent(rec);
       })
     );
 
@@ -1521,7 +1604,7 @@ export class AnclaFase1Recorder {
               bootId: this.bootId,
             });
             if (flushed) {
-              this.journal.append(flushed);
+              this.emitEvent(flushed);
             }
           } else {
             const rec: CoinbaseTradeRecord = {
@@ -1538,7 +1621,7 @@ export class AnclaFase1Recorder {
               price,
               size,
             };
-            this.journal.append(rec);
+            this.emitEvent(rec);
           }
 
           this.recordFeedTick(
@@ -1580,6 +1663,36 @@ export class AnclaFase1Recorder {
       this.maybeEmitSpotProxyTick("ETH", mid, recvTsMs, exchangeTsMs);
     }
 
+    const rec: CoinbaseBookRecord = {
+      schema_version: ANCLA_FASE1_SCHEMA_VERSION,
+      event_type: "coinbase_book",
+      boot_id: this.bootId,
+      recv_ts_ms: recvTsMs,
+      exchange_ts_ms: exchangeTsMs,
+      clock_skew_ms: exchangeTsMs !== null ? recvTsMs - exchangeTsMs : null,
+      product_id: productId,
+      kind: this.getCoinbaseKind(productId),
+      channel,
+      best_bid: bestBid,
+      best_bid_size: bestBidSize,
+      best_ask: bestAsk,
+      best_ask_size: bestAskSize,
+      mid,
+      spread_bps: spreadBps,
+      bids: bids.slice(0, 10),
+      asks: asks.slice(0, 10),
+    };
+
+    // Always notify live BBO OFI observer BEFORE disk throttle so CKS OFI_norm sees
+    // every real Coinbase BBO update while disk writes stay throttled for Render's disk!
+    if (this.config.onCoinbaseBbo) {
+      try {
+        this.config.onCoinbaseBbo(rec);
+      } catch {
+        // Ignore observer error
+      }
+    }
+
     const deltaSig =
       channel === "rest_product_book"
         ? JSON.stringify([bids.slice(0, 10), asks.slice(0, 10)])
@@ -1617,26 +1730,7 @@ export class AnclaFase1Recorder {
     throttle.lastWriteMs = recvTsMs;
     throttle.lastTopKey = topKey;
 
-    const rec: CoinbaseBookRecord = {
-      schema_version: ANCLA_FASE1_SCHEMA_VERSION,
-      event_type: "coinbase_book",
-      boot_id: this.bootId,
-      recv_ts_ms: recvTsMs,
-      exchange_ts_ms: exchangeTsMs,
-      clock_skew_ms: exchangeTsMs !== null ? recvTsMs - exchangeTsMs : null,
-      product_id: productId,
-      kind: this.getCoinbaseKind(productId),
-      channel,
-      best_bid: bestBid,
-      best_bid_size: bestBidSize,
-      best_ask: bestAsk,
-      best_ask_size: bestAskSize,
-      mid,
-      spread_bps: spreadBps,
-      bids: bids.slice(0, 10),
-      asks: asks.slice(0, 10),
-    };
-    this.journal.append(rec);
+    this.emitEvent(rec);
   }
 
   private maybeEmitSpotProxyTick(
@@ -1677,6 +1771,6 @@ export class AnclaFase1Recorder {
       event_ticker: null,
       maturity_ts_ms: null,
     };
-    this.journal.append(rec);
+    this.emitEvent(rec);
   }
 }

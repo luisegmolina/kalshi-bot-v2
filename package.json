@@ -14,7 +14,9 @@
     "test": "NODE_ENV=test tsx --test src/*.test.ts",
     "start": "node --max-old-space-size=256 --max-semi-space-size=8 --expose-gc dist/server.js",
     "ancla:recorder": "node --max-old-space-size=64 --max-semi-space-size=4 dist/src/anclaOfi/cliRecorder.js",
-    "ancla:recorder:dev": "NODE_OPTIONS='--max-old-space-size=64 --max-semi-space-size=4' tsx src/anclaOfi/cliRecorder.ts"
+    "ancla:recorder:dev": "NODE_OPTIONS='--max-old-space-size=64 --max-semi-space-size=4' tsx src/anclaOfi/cliRecorder.ts",
+    "ancla:fase2": "node --max-old-space-size=80 --max-semi-space-size=4 dist/src/anclaOfi/cliFase2.js",
+    "ancla:report": "node dist/src/anclaOfi/cliFase2.js --report-only"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
