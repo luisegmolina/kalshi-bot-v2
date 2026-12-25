@@ -18,7 +18,8 @@ export type RecorderStreamName =
   | "kalshi_trade"
   | "index_tick"
   | "coinbase_book"
-  | "coinbase_trade";
+  | "coinbase_trade"
+  | "coinbase_trade_1s";
 
 export type IndexMode = "BRTI_REAL" | "SOLO_RECOLECCION";
 
@@ -43,6 +44,8 @@ export type LifecycleEventKind =
   | "WS_CONNECTED"
   | "WS_DISCONNECTED"
   | "INDEX_MODE_STATUS"
+  | "BRTI_WS_STATUS"
+  | "DISK_ROTATION_GZIP"
   | "FEED_ERROR";
 
 export interface LifecycleRecord extends BaseRecordedEvent<"lifecycle"> {
@@ -65,6 +68,14 @@ export interface DataGapRecord extends BaseRecordedEvent<"data_gap"> {
   resolved: boolean;
 }
 
+export interface DiskSpaceSample {
+  path: string;
+  total_mb: number;
+  free_mb: number;
+  avail_mb: number;
+  used_pct: number;
+}
+
 export interface MemorySampleRecord extends BaseRecordedEvent<"memory_sample"> {
   recorder_pid: number;
   recorder_rss_mb: number;
@@ -79,6 +90,8 @@ export interface MemorySampleRecord extends BaseRecordedEvent<"memory_sample"> {
   headroom_mb: number;
   combined_pct_of_limit: number;
   memory_status: "OK" | "WARN" | "CRITICAL";
+  disk_avail_mb?: number | null;
+  disk_total_mb?: number | null;
 }
 
 export interface KalshiSeriesFeesRecord
@@ -183,6 +196,29 @@ export interface CoinbaseTradeRecord extends BaseRecordedEvent<"coinbase_trade">
   size: number;
 }
 
+/**
+ * Lossless 1-second signed order-flow bucket aggregated from live Coinbase market_trades.
+ * Preserves exact buy/sell volume, trade counts, VWAP, high/low/close, and signed OFI delta
+ * while shrinking Coinbase spot trade disk usage by ~20x for Render's 1 GB persistent disk.
+ */
+export interface CoinbaseTrade1sRecord
+  extends BaseRecordedEvent<"coinbase_trade_1s"> {
+  product_id: string;
+  kind: "spot" | "perp";
+  bucket_start_ms: number;
+  trade_count: number;
+  buy_count: number;
+  sell_count: number;
+  buy_vol: number;
+  sell_vol: number;
+  signed_vol_delta: number;
+  vwap: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+}
+
 export type AnyRecordedEvent =
   | LifecycleRecord
   | DataGapRecord
@@ -193,7 +229,8 @@ export type AnyRecordedEvent =
   | KalshiTradeRecord
   | IndexTickRecord
   | CoinbaseBookRecord
-  | CoinbaseTradeRecord;
+  | CoinbaseTradeRecord
+  | CoinbaseTrade1sRecord;
 
 export interface RecorderStateFile {
   schema_version: typeof ANCLA_FASE1_SCHEMA_VERSION;
@@ -210,8 +247,10 @@ export interface RecorderStateFile {
 export interface StreamSummary {
   stream: RecorderStreamName;
   files: string[];
+  gzip_files: number;
   records: number;
   bytes: number;
+  raw_bytes: number;
   first_recv_ts_ms: number | null;
   last_recv_ts_ms: number | null;
   sample_record: Record<string, unknown> | null;
@@ -221,6 +260,8 @@ export interface JournalSummary {
   data_dir: string;
   total_records: number;
   total_bytes: number;
+  total_raw_bytes: number;
+  compression_ratio: number;
   streams: Record<string, StreamSummary>;
   state: RecorderStateFile | null;
 }

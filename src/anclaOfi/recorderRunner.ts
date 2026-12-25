@@ -4,18 +4,26 @@
  * Strictly read-only market data collection:
  * - Zero order placement (no live or paper orders).
  * - Zero modifications to existing Kalshi 15m / Coinbase S1/S2 / /admin Caja Negra.
- * - Runs in an isolated Node.js process with explicit --max-old-space-size and
- *   measures combined RAM (recorder + main kalshi-bot-v2 process) periodically.
- * - Honest index classification: marks index_mode = "SOLO_RECOLECCION" and
- *   approval_eligible = false whenever raw 1s CF Benchmarks BRTI WS is unavailable.
+ * - Authenticated read-only Kalshi WS client (`cfbenchmarks_value` 1s BRTI/ETHUSD_RTI):
+ *   promotes mode to "BRTI_REAL" (approval_eligible=true) ONLY when real 1s frames arrive;
+ *   records exact HTTP/WS server error responses and stays in "SOLO_RECOLECCION" otherwise.
+ * - Disk efficiency for Render 1 GB persistent disk:
+ *   (a) Lossless unchanged-tick delta filtering on L2 books, market metadata & index ticks
+ *   (b) Lossless 1-second signed OFI trade buckets for high-frequency Coinbase spot trades
+ *       (raw individual trades preserved for Kalshi & Coinbase perps)
+ *   (c) Automatic streaming gzip rotation (.ndjson -> .ndjson.gz)
+ * - Continuous RAM statistics (min / avg / peak for recorder, main process, and combined).
  */
 
 import crypto from "crypto";
 import { DiskJournal } from "./diskJournal.js";
 import {
   computeAffectedWindowIds,
+  computeNumericStats,
   FeedGapWatchdog,
   sampleCombinedMemoryUsage,
+  sampleDiskSpace,
+  type NumericSeriesStats,
 } from "./gapAndRamMonitor.js";
 import {
   calculateKalshiSingleFillFee,
@@ -23,10 +31,17 @@ import {
   type KalshiFeeType,
 } from "./kalshiFees.js";
 import {
+  KalshiBrtiWsClient,
+  type KalshiBrtiProbeStatus,
+  type KalshiBrtiTick,
+} from "./kalshiWsBrti.js";
+import {
   ANCLA_FASE1_SCHEMA_VERSION,
   type CoinbaseBookRecord,
+  type CoinbaseTrade1sRecord,
   type CoinbaseTradeRecord,
   type DataGapRecord,
+  type DiskSpaceSample,
   type IndexMode,
   type IndexSource,
   type IndexTickRecord,
@@ -69,7 +84,16 @@ export interface Fase1RecorderConfig {
   memoryAndGapCheckMs: number;
   coinbaseBookMinIntervalMs: number;
   coinbaseProxyTickIntervalMs: number;
+  /** Minimum heartbeat interval to emit an unchanged L2/meta snapshot (default 30s). */
+  unchangedHeartbeatMs: number;
+  /** "bucket_1s" aggregates high-freq Coinbase spot trades into lossless 1s OFI buckets; "raw" writes every tick. */
+  coinbaseSpotTradeMode: "bucket_1s" | "raw";
+  /** Rotate active .ndjson -> .ndjson.gz once reaching this raw size (default 256 KB). */
+  gzipRotateMaxBytes: number;
+  /** Rotate active .ndjson -> .ndjson.gz once reaching this age (default 10 min). */
+  gzipRotateMaxAgeMs: number;
   enableCoinbaseWs: boolean;
+  enableKalshiBrtiWs: boolean;
 }
 
 export function createDefaultRecorderConfig(
@@ -92,11 +116,16 @@ export function createDefaultRecorderConfig(
     kalshiL2PollMs: 2_000,
     kalshiTradesPollMs: 5_000,
     kalshiLiveDataPollMs: 3_000,
-    coinbaseRestBookPollMs: 2_000,
+    coinbaseRestBookPollMs: 3_000,
     memoryAndGapCheckMs: 5_000,
-    coinbaseBookMinIntervalMs: 500,
+    coinbaseBookMinIntervalMs: 1_000,
     coinbaseProxyTickIntervalMs: 1_000,
+    unchangedHeartbeatMs: 30_000,
+    coinbaseSpotTradeMode: "bucket_1s",
+    gzipRotateMaxBytes: 256 * 1024,
+    gzipRotateMaxAgeMs: 10 * 60_000,
     enableCoinbaseWs: true,
+    enableKalshiBrtiWs: true,
     ...overrides,
   };
 }
@@ -162,6 +191,171 @@ export class BoundedIdSet {
   }
 }
 
+/**
+ * Pure lossless unchanged-tick delta filter: emits if fingerprint changed OR
+ * heartbeat interval elapsed. Bounds map size to prevent memory leaks.
+ */
+export class DeltaStateFilter {
+  private readonly heartbeatMs: number;
+  private readonly state = new Map<string, { sig: string; lastEmitMs: number }>();
+  public skippedCount = 0;
+
+  constructor(heartbeatMs: number) {
+    this.heartbeatMs = Math.max(0, heartbeatMs);
+  }
+
+  public shouldEmit(key: string, signature: string, nowMs: number): boolean {
+    const prev = this.state.get(key);
+    if (
+      prev &&
+      prev.sig === signature &&
+      (this.heartbeatMs === 0 || nowMs - prev.lastEmitMs < this.heartbeatMs)
+    ) {
+      this.skippedCount += 1;
+      return false;
+    }
+    this.state.set(key, { sig: signature, lastEmitMs: nowMs });
+    if (this.state.size > 500) {
+      const oldestKey = this.state.keys().next().value;
+      if (oldestKey !== undefined) this.state.delete(oldestKey);
+    }
+    return true;
+  }
+}
+
+interface ActiveTradeBucket {
+  productId: string;
+  kind: "spot" | "perp";
+  bucketStartMs: number;
+  lastExchangeTsMs: number | null;
+  tradeCount: number;
+  buyCount: number;
+  sellCount: number;
+  buyVol: number;
+  sellVol: number;
+  notionalSum: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+}
+
+/**
+ * Pure lossless 1-second signed trade flow aggregator for OFI analysis.
+ */
+export class TradeBucket1sAggregator {
+  private readonly buckets = new Map<string, ActiveTradeBucket>();
+  public rawTradesIngested = 0;
+
+  public ingest(params: {
+    productId: string;
+    kind: "spot" | "perp";
+    side: string;
+    price: number;
+    size: number;
+    exchangeTsMs: number | null;
+    recvTsMs: number;
+    bootId: string;
+  }): CoinbaseTrade1sRecord | null {
+    this.rawTradesIngested += 1;
+    const refTs = params.exchangeTsMs ?? params.recvTsMs;
+    const bucketStartMs = Math.floor(refTs / 1000) * 1000;
+    const isBuy = params.side.toUpperCase() === "BUY";
+
+    const existing = this.buckets.get(params.productId);
+    let flushed: CoinbaseTrade1sRecord | null = null;
+
+    if (existing && existing.bucketStartMs !== bucketStartMs) {
+      flushed = this.toRecord(existing, params.bootId, params.recvTsMs);
+      this.buckets.delete(params.productId);
+    }
+
+    const cur = this.buckets.get(params.productId);
+    if (!cur) {
+      this.buckets.set(params.productId, {
+        productId: params.productId,
+        kind: params.kind,
+        bucketStartMs,
+        lastExchangeTsMs: params.exchangeTsMs,
+        tradeCount: 1,
+        buyCount: isBuy ? 1 : 0,
+        sellCount: isBuy ? 0 : 1,
+        buyVol: isBuy ? params.size : 0,
+        sellVol: isBuy ? 0 : params.size,
+        notionalSum: params.price * params.size,
+        open: params.price,
+        high: params.price,
+        low: params.price,
+        close: params.price,
+      });
+    } else {
+      cur.tradeCount += 1;
+      if (isBuy) {
+        cur.buyCount += 1;
+        cur.buyVol += params.size;
+      } else {
+        cur.sellCount += 1;
+        cur.sellVol += params.size;
+      }
+      cur.notionalSum += params.price * params.size;
+      if (params.price > cur.high) cur.high = params.price;
+      if (params.price < cur.low) cur.low = params.price;
+      cur.close = params.price;
+      if (params.exchangeTsMs !== null) cur.lastExchangeTsMs = params.exchangeTsMs;
+    }
+
+    return flushed;
+  }
+
+  public flushExpired(
+    nowMs: number,
+    bootId: string,
+    forceAll = false
+  ): CoinbaseTrade1sRecord[] {
+    const out: CoinbaseTrade1sRecord[] = [];
+    const currentSec = Math.floor(nowMs / 1000) * 1000;
+    for (const [productId, b] of [...this.buckets.entries()]) {
+      if (forceAll || b.bucketStartMs < currentSec) {
+        out.push(this.toRecord(b, bootId, nowMs));
+        this.buckets.delete(productId);
+      }
+    }
+    return out;
+  }
+
+  private toRecord(
+    b: ActiveTradeBucket,
+    bootId: string,
+    recvTsMs: number
+  ): CoinbaseTrade1sRecord {
+    const totalVol = b.buyVol + b.sellVol;
+    const vwap = totalVol > 0 ? b.notionalSum / totalVol : b.close;
+    return {
+      schema_version: ANCLA_FASE1_SCHEMA_VERSION,
+      event_type: "coinbase_trade_1s",
+      boot_id: bootId,
+      recv_ts_ms: recvTsMs,
+      exchange_ts_ms: b.lastExchangeTsMs ?? b.bucketStartMs + 999,
+      clock_skew_ms:
+        b.lastExchangeTsMs !== null ? recvTsMs - b.lastExchangeTsMs : null,
+      product_id: b.productId,
+      kind: b.kind,
+      bucket_start_ms: b.bucketStartMs,
+      trade_count: b.tradeCount,
+      buy_count: b.buyCount,
+      sell_count: b.sellCount,
+      buy_vol: Number(b.buyVol.toFixed(8)),
+      sell_vol: Number(b.sellVol.toFixed(8)),
+      signed_vol_delta: Number((b.buyVol - b.sellVol).toFixed(8)),
+      vwap: Number(vwap.toFixed(6)),
+      open: b.open,
+      high: b.high,
+      low: b.low,
+      close: b.close,
+    };
+  }
+}
+
 interface ActiveMarketInfo {
   seriesTicker: string;
   eventTicker: string;
@@ -170,9 +364,7 @@ interface ActiveMarketInfo {
   closeTimeMs: number | null;
 }
 
-interface LocalOrderBook {
-  bids: Map<number, number>;
-  asks: Map<number, number>;
+interface LocalBookThrottle {
   lastWriteMs: number;
   lastTopKey: string;
 }
@@ -196,7 +388,6 @@ export function parseKalshiOrderbookLevels(
         out.push([price, qRaw]);
       }
     }
-    // Sort descending so [0] is strictly best bid
     out.sort((a, b) => b[0] - a[0]);
     return out.slice(0, 10);
   };
@@ -227,10 +418,6 @@ export interface ParsedKalshiLiveDataPoint {
   maturityTsMs: number | null;
 }
 
-/**
- * Unwraps Kalshi /trade-api/v2/live_data/events/{event_ticker} payloads where
- * `timeseries`, `coin`, and `maturity_ts_ms` reside inside `live_data.details`.
- */
 export function parseKalshiLiveDataEvent(
   payload: Record<string, unknown>
 ): ParsedKalshiLiveDataPoint | null {
@@ -253,6 +440,20 @@ export function parseKalshiLiveDataEvent(
   };
 }
 
+export interface RecorderRamSummary {
+  sampleCount: number;
+  lastSample: MemorySampleRecord | null;
+  recorderRssMb: NumericSeriesStats | null;
+  recorderHeapUsedMb: NumericSeriesStats | null;
+  mainProcessRssMb: NumericSeriesStats | null;
+  combinedRssMb: NumericSeriesStats | null;
+  peakRecorderRssMb: number;
+  peakCombinedRssMb: number;
+  minHeadroomMb: number | null;
+  renderPlanLimitMb: number;
+  diskSpace: DiskSpaceSample | null;
+}
+
 export class AnclaFase1Recorder {
   public readonly config: Fase1RecorderConfig;
   public readonly bootId: string;
@@ -260,8 +461,10 @@ export class AnclaFase1Recorder {
   public readonly watchdog: FeedGapWatchdog;
 
   private running = false;
+  private startedAtMs = 0;
   private indexMode: IndexMode = "SOLO_RECOLECCION";
   private approvalEligible = false;
+  private lastRealBrtiTickAtMs = 0;
 
   private readonly timers: NodeJS.Timeout[] = [];
   private activeMarkets: ActiveMarketInfo[] = [];
@@ -271,21 +474,36 @@ export class AnclaFase1Recorder {
   private readonly lastLiveDataTsByEvent = new Map<string, number>();
   private readonly lastProxyTickByAsset = new Map<"BTC" | "ETH", number>();
   private readonly latestSpotMidByAsset = new Map<"BTC" | "ETH", number>();
-  private readonly coinbaseBooks = new Map<string, LocalOrderBook>();
+  private readonly coinbaseThrottle = new Map<string, LocalBookThrottle>();
+  private readonly deltaFilter: DeltaStateFilter;
+  private readonly tradeBucket1s = new TradeBucket1sAggregator();
 
   private cbWs: WebSocket | null = null;
   private cbReconnectTimer: NodeJS.Timeout | null = null;
   private cbReconnectAttempt = 0;
+  private brtiWsClient: KalshiBrtiWsClient | null = null;
 
   private lastMemorySample: MemorySampleRecord | null = null;
   private peakRecorderRssMb = 0;
   private peakCombinedRssMb = 0;
+  private minHeadroomMb: number | null = null;
+  // Lightweight rolling stats arrays (at 5s intervals, 10 min = 120 numbers < 1 KB)
+  private readonly recorderRssSeries: number[] = [];
+  private readonly recorderHeapSeries: number[] = [];
+  private readonly mainRssSeries: number[] = [];
+  private readonly combinedRssSeries: number[] = [];
 
   constructor(configOverrides: Partial<Fase1RecorderConfig> = {}) {
     this.config = createDefaultRecorderConfig(configOverrides);
     this.bootId = `fase1_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
-    this.journal = new DiskJournal(this.config.dataDir, this.bootId);
+    this.journal = new DiskJournal(this.config.dataDir, this.bootId, {
+      rotateMaxBytes: this.config.gzipRotateMaxBytes,
+      rotateMaxAgeMs: this.config.gzipRotateMaxAgeMs,
+      compressOnClose: true,
+    });
+    this.deltaFilter = new DeltaStateFilter(this.config.unchangedHeartbeatMs);
     this.watchdog = new FeedGapWatchdog(this.bootId, {
+      kalshi_brti_ws: 10_000,
       kalshi_l2: Math.max(12_000, this.config.kalshiL2PollMs * 4),
       kalshi_live_data: Math.max(15_000, this.config.kalshiLiveDataPollMs * 4),
       coinbase_spot_ws: 10_000,
@@ -300,15 +518,36 @@ export class AnclaFase1Recorder {
     };
   }
 
-  public getMemorySummary(): {
-    lastSample: MemorySampleRecord | null;
-    peakRecorderRssMb: number;
-    peakCombinedRssMb: number;
-  } {
+  public getBrtiProbeStatus(): KalshiBrtiProbeStatus | null {
+    return this.brtiWsClient ? { ...this.brtiWsClient.status } : null;
+  }
+
+  public getSkippedUnchangedCount(): number {
+    return this.deltaFilter.skippedCount;
+  }
+
+  public getRawCoinbaseSpotTradesIngested(): number {
+    return this.tradeBucket1s.rawTradesIngested;
+  }
+
+  public getElapsedSec(nowMs = Date.now()): number {
+    if (!this.startedAtMs) return 0;
+    return Number(((nowMs - this.startedAtMs) / 1000).toFixed(2));
+  }
+
+  public getMemorySummary(): RecorderRamSummary {
     return {
+      sampleCount: this.recorderRssSeries.length,
       lastSample: this.lastMemorySample,
+      recorderRssMb: computeNumericStats(this.recorderRssSeries),
+      recorderHeapUsedMb: computeNumericStats(this.recorderHeapSeries),
+      mainProcessRssMb: computeNumericStats(this.mainRssSeries),
+      combinedRssMb: computeNumericStats(this.combinedRssSeries),
       peakRecorderRssMb: this.peakRecorderRssMb,
       peakCombinedRssMb: this.peakCombinedRssMb,
+      minHeadroomMb: this.minHeadroomMb,
+      renderPlanLimitMb: this.config.renderPlanLimitMb,
+      diskSpace: sampleDiskSpace(this.journal.dataDir),
     };
   }
 
@@ -317,6 +556,7 @@ export class AnclaFase1Recorder {
     this.running = true;
 
     const nowMs = Date.now();
+    this.startedAtMs = nowMs;
     const unclean = this.journal.open(nowMs, this.indexMode);
 
     if (unclean) {
@@ -359,6 +599,9 @@ export class AnclaFase1Recorder {
       kalshi_series: this.config.kalshiSeries,
       coinbase_spot_products: this.config.coinbaseSpotProducts,
       coinbase_perp_products: this.config.coinbasePerpProducts,
+      coinbase_spot_trade_mode: this.config.coinbaseSpotTradeMode,
+      gzip_rotate_max_bytes: this.config.gzipRotateMaxBytes,
+      gzip_rotate_max_age_ms: this.config.gzipRotateMaxAgeMs,
       max_old_space_mb: this.config.maxOldSpaceMb,
       render_plan_limit_mb: this.config.renderPlanLimitMb,
       strategies_enabled: false,
@@ -366,14 +609,12 @@ export class AnclaFase1Recorder {
       live_orders_enabled: false,
     });
 
-    this.emitLifecycle("INDEX_MODE_STATUS", {
-      index_mode: this.indexMode,
-      approval_eligible: this.approvalEligible,
-      reason:
-        "Raw 1s Kalshi CF Benchmarks WS (cfbenchmarks_value) requires authenticated RSA WS handshake; collecting Kalshi official 60s rolling average REST (/live_data/events) + Coinbase spot proxy in SOLO_RECOLECCION mode.",
-    });
+    // Attempt authenticated read-only Kalshi WS for raw 1s CF Benchmarks BRTI
+    if (this.config.enableKalshiBrtiWs) {
+      this.startKalshiBrtiWs();
+    }
 
-    // Initial memory sample right after startup
+    // Initial memory + disk sample
     this.sampleMemoryAndCheckGaps();
 
     // Bootstrap Coinbase REST books & start WS immediately so spot price is ready for KXBTCD strike selection
@@ -391,7 +632,6 @@ export class AnclaFase1Recorder {
       this.pollKalshiLiveData(),
     ]);
 
-    // Periodic loops (all guard against overlap and errors)
     this.timers.push(
       setInterval(() => {
         void this.pollKalshiSeriesFees();
@@ -411,6 +651,9 @@ export class AnclaFase1Recorder {
       setInterval(() => {
         void this.bootstrapCoinbaseRestBooks();
       }, this.config.coinbaseRestBookPollMs),
+      setInterval(() => {
+        this.flushCoinbaseTradeBuckets(false);
+      }, 1_000),
       setInterval(() => {
         this.sampleMemoryAndCheckGaps();
       }, this.config.memoryAndGapCheckMs)
@@ -438,18 +681,89 @@ export class AnclaFase1Recorder {
       this.cbWs = null;
     }
 
+    if (this.brtiWsClient) {
+      this.brtiWsClient.stop();
+    }
+
+    // Flush any remaining partial 1-second Coinbase trade buckets
+    this.flushCoinbaseTradeBuckets(true);
+
     this.sampleMemoryAndCheckGaps();
 
     const stats = this.journal.getStats();
     this.emitLifecycle("PROCESS_STOP", {
       clean: true,
       reason,
+      elapsed_sec: this.getElapsedSec(),
       total_events_written: stats.totalEventsWritten,
+      skipped_unchanged_ticks: this.deltaFilter.skippedCount,
+      raw_coinbase_spot_trades_ingested: this.tradeBucket1s.rawTradesIngested,
       counts_by_stream: stats.countsByStream,
       peak_recorder_rss_mb: this.peakRecorderRssMb,
       peak_combined_rss_mb: this.peakCombinedRssMb,
+      brti_probe_status: this.getBrtiProbeStatus(),
     });
     this.journal.closeClean(Date.now(), this.indexMode);
+  }
+
+  private startKalshiBrtiWs(): void {
+    this.brtiWsClient = new KalshiBrtiWsClient({
+      onTick: (tick: KalshiBrtiTick) => {
+        if (!this.running) return;
+        const recvTsMs = Date.now();
+        this.lastRealBrtiTickAtMs = recvTsMs;
+
+        const eligibility = resolveIndexEligibility("KALSHI_WS_CFBENCHMARKS_1S");
+        if (this.indexMode !== "BRTI_REAL") {
+          this.indexMode = eligibility.index_mode;
+          this.approvalEligible = eligibility.approval_eligible;
+          this.emitLifecycle("INDEX_MODE_STATUS", {
+            index_mode: this.indexMode,
+            approval_eligible: this.approvalEligible,
+            reason: "Authenticated Kalshi cfbenchmarks_value 1s BRTI stream active",
+            index_id: tick.indexId,
+          });
+        }
+
+        const sig = `${tick.value}|${tick.avg60sValue ?? ""}`;
+        if (!this.deltaFilter.shouldEmit(`brti_ws:${tick.indexId}`, sig, recvTsMs)) {
+          this.recordFeedTick("kalshi_brti_ws", recvTsMs);
+          return;
+        }
+
+        const rec: IndexTickRecord = {
+          schema_version: ANCLA_FASE1_SCHEMA_VERSION,
+          event_type: "index_tick",
+          boot_id: this.bootId,
+          recv_ts_ms: recvTsMs,
+          exchange_ts_ms: tick.exchangeTsMs,
+          clock_skew_ms:
+            tick.exchangeTsMs !== null ? recvTsMs - tick.exchangeTsMs : null,
+          asset: tick.asset,
+          index_id: tick.indexId,
+          source: "KALSHI_WS_CFBENCHMARKS_1S",
+          index_mode: eligibility.index_mode,
+          approval_eligible: eligibility.approval_eligible,
+          value: tick.value,
+          avg_60s_value: tick.avg60sValue,
+          event_ticker: null,
+          maturity_ts_ms: null,
+        };
+        this.journal.append(rec);
+        this.recordFeedTick("kalshi_brti_ws", recvTsMs);
+      },
+      onStatusChange: (status: KalshiBrtiProbeStatus) => {
+        if (!this.running) return;
+        if (!status.handshakeSucceeded || status.wsError) {
+          this.indexMode = "SOLO_RECOLECCION";
+          this.approvalEligible = false;
+        }
+        this.emitLifecycle("BRTI_WS_STATUS", {
+          ...status,
+        });
+      },
+    });
+    this.brtiWsClient.start(undefined, true);
   }
 
   private emitLifecycle(
@@ -481,18 +795,45 @@ export class AnclaFase1Recorder {
 
   private sampleMemoryAndCheckGaps(): void {
     const nowMs = Date.now();
+    // Demote back to SOLO_RECOLECCION if real 1s BRTI stream goes silent >15s
+    if (
+      this.indexMode === "BRTI_REAL" &&
+      this.lastRealBrtiTickAtMs > 0 &&
+      nowMs - this.lastRealBrtiTickAtMs > 15_000
+    ) {
+      this.indexMode = "SOLO_RECOLECCION";
+      this.approvalEligible = false;
+      this.emitLifecycle("INDEX_MODE_STATUS", {
+        index_mode: this.indexMode,
+        approval_eligible: this.approvalEligible,
+        reason: "BRTI 1s stream stale >15s; demoted back to SOLO_RECOLECCION",
+      });
+    }
+
     const sample = sampleCombinedMemoryUsage({
       bootId: this.bootId,
       maxOldSpaceMb: this.config.maxOldSpaceMb,
       renderPlanLimitMb: this.config.renderPlanLimitMb,
+      diskDir: this.journal.dataDir,
       nowMs,
     });
     this.lastMemorySample = sample;
+
+    this.pushBoundedStat(this.recorderRssSeries, sample.recorder_rss_mb);
+    this.pushBoundedStat(this.recorderHeapSeries, sample.recorder_heap_used_mb);
+    if (sample.main_process_rss_mb !== null) {
+      this.pushBoundedStat(this.mainRssSeries, sample.main_process_rss_mb);
+    }
+    this.pushBoundedStat(this.combinedRssSeries, sample.combined_rss_mb);
+
     if (sample.recorder_rss_mb > this.peakRecorderRssMb) {
       this.peakRecorderRssMb = sample.recorder_rss_mb;
     }
     if (sample.combined_rss_mb > this.peakCombinedRssMb) {
       this.peakCombinedRssMb = sample.combined_rss_mb;
+    }
+    if (this.minHeadroomMb === null || sample.headroom_mb < this.minHeadroomMb) {
+      this.minHeadroomMb = sample.headroom_mb;
     }
     this.journal.append(sample);
 
@@ -501,10 +842,42 @@ export class AnclaFase1Recorder {
       this.journal.append(g);
     }
 
+    // Age-based gzip rotation
+    const rotated = this.journal.rotateAgedFiles(nowMs);
+    if (rotated.length > 0) {
+      this.emitLifecycle("DISK_ROTATION_GZIP", {
+        rotated_count: rotated.length,
+        raw_bytes: rotated.reduce((a, r) => a + r.rawBytes, 0),
+        gz_bytes: rotated.reduce((a, r) => a + r.gzBytes, 0),
+      });
+    }
+
     this.journal.heartbeat(nowMs, this.indexMode);
   }
 
-  private async fetchJson(url: string, timeoutMs = 8_000): Promise<Record<string, unknown> | null> {
+  private pushBoundedStat(arr: number[], val: number): void {
+    arr.push(val);
+    // Keep at most 2,000 samples (~2.7h at 5s interval) so RAM stays strictly O(1)
+    if (arr.length > 2_000) {
+      arr.shift();
+    }
+  }
+
+  private flushCoinbaseTradeBuckets(forceAll: boolean): void {
+    const flushed = this.tradeBucket1s.flushExpired(
+      Date.now(),
+      this.bootId,
+      forceAll
+    );
+    for (const rec of flushed) {
+      this.journal.append(rec);
+    }
+  }
+
+  private async fetchJson(
+    url: string,
+    timeoutMs = 8_000
+  ): Promise<Record<string, unknown> | null> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -529,7 +902,9 @@ export class AnclaFase1Recorder {
     for (const seriesTicker of this.config.kalshiSeries) {
       if (!this.running) return;
       const [seriesData, feeChangesData] = await Promise.all([
-        this.fetchJson(`${KALSHI_PUBLIC_API_BASE}/series/${encodeURIComponent(seriesTicker)}`),
+        this.fetchJson(
+          `${KALSHI_PUBLIC_API_BASE}/series/${encodeURIComponent(seriesTicker)}`
+        ),
         this.fetchJson(
           `${KALSHI_PUBLIC_API_BASE}/series/fee_changes?series_ticker=${encodeURIComponent(seriesTicker)}&show_historical=true`
         ),
@@ -624,7 +999,6 @@ export class AnclaFase1Recorder {
         : [];
       if (markets.length === 0) continue;
 
-      // Sort by earliest upcoming close_time
       const sorted = [...markets].sort((a, b) => {
         const ta = parseIsoTimestampMs(a.close_time) ?? Number.MAX_SAFE_INTEGER;
         const tb = parseIsoTimestampMs(b.close_time) ?? Number.MAX_SAFE_INTEGER;
@@ -640,7 +1014,6 @@ export class AnclaFase1Recorder {
         (m) => String(m.event_ticker || "") === nearestEventTicker
       );
 
-      // For multi-strike hourly ladder (KXBTCD), pick strikes nearest to current BTC spot
       if (selected.length > this.config.maxLadderStrikesMeta) {
         const btcSpot = this.latestSpotMidByAsset.get("BTC") ?? null;
         if (btcSpot !== null) {
@@ -672,6 +1045,23 @@ export class AnclaFase1Recorder {
         const eventTicker = String(m.event_ticker || "");
         if (!ticker) continue;
         const floorStrike = toFiniteNumber(m.floor_strike);
+        const yesBid = toFiniteNumber(m.yes_bid_dollars);
+        const yesAsk = toFiniteNumber(m.yes_ask_dollars);
+        const statusStr = String(m.status || "");
+
+        nextActive.push({
+          seriesTicker,
+          eventTicker,
+          ticker,
+          floorStrike,
+          closeTimeMs: parseIsoTimestampMs(m.close_time),
+        });
+
+        const metaSig = `${statusStr}|${floorStrike}|${yesBid}|${yesAsk}|${m.close_time}`;
+        if (!this.deltaFilter.shouldEmit(`meta:${ticker}`, metaSig, recvTsMs)) {
+          continue;
+        }
+
         const rec: KalshiMarketMetaRecord = {
           schema_version: ANCLA_FASE1_SCHEMA_VERSION,
           event_type: "kalshi_market_meta",
@@ -682,7 +1072,7 @@ export class AnclaFase1Recorder {
           series_ticker: seriesTicker,
           event_ticker: eventTicker,
           ticker,
-          status: String(m.status || ""),
+          status: statusStr,
           strike_type: typeof m.strike_type === "string" ? m.strike_type : null,
           floor_strike: floorStrike,
           cap_strike: toFiniteNumber(m.cap_strike),
@@ -694,8 +1084,8 @@ export class AnclaFase1Recorder {
             typeof m.price_level_structure === "string"
               ? m.price_level_structure
               : null,
-          yes_bid_dollars: toFiniteNumber(m.yes_bid_dollars),
-          yes_ask_dollars: toFiniteNumber(m.yes_ask_dollars),
+          yes_bid_dollars: yesBid,
+          yes_ask_dollars: yesAsk,
           no_bid_dollars: toFiniteNumber(m.no_bid_dollars),
           no_ask_dollars: toFiniteNumber(m.no_ask_dollars),
           last_price_dollars: toFiniteNumber(m.last_price_dollars),
@@ -703,14 +1093,6 @@ export class AnclaFase1Recorder {
           open_interest_fp: toFiniteNumber(m.open_interest_fp),
         };
         this.journal.append(rec);
-
-        nextActive.push({
-          seriesTicker,
-          eventTicker,
-          ticker,
-          floorStrike,
-          closeTimeMs: parseIsoTimestampMs(m.close_time),
-        });
       }
     }
 
@@ -761,6 +1143,14 @@ export class AnclaFase1Recorder {
         );
         if (!payload) return;
         const { yesBids, noBids } = parseKalshiOrderbookLevels(payload);
+        anySuccess = true;
+
+        const recvTsMs = Date.now();
+        const sig = JSON.stringify([yesBids, noBids]);
+        if (!this.deltaFilter.shouldEmit(`kl2:${m.ticker}`, sig, recvTsMs)) {
+          return;
+        }
+
         const bestYesBid = yesBids.length > 0 ? yesBids[0][0] : null;
         const bestNoBid = noBids.length > 0 ? noBids[0][0] : null;
         const bestYesAsk =
@@ -776,7 +1166,7 @@ export class AnclaFase1Recorder {
           schema_version: ANCLA_FASE1_SCHEMA_VERSION,
           event_type: "kalshi_l2",
           boot_id: this.bootId,
-          recv_ts_ms: Date.now(),
+          recv_ts_ms: recvTsMs,
           exchange_ts_ms: null,
           clock_skew_ms: null,
           series_ticker: m.seriesTicker,
@@ -793,7 +1183,6 @@ export class AnclaFase1Recorder {
           depth_levels_no: noBids.length,
         };
         this.journal.append(rec);
-        anySuccess = true;
       })
     );
 
@@ -872,6 +1261,17 @@ export class AnclaFase1Recorder {
         const coinRaw = String(coin || "").toUpperCase();
         const asset: "BTC" | "ETH" =
           coinRaw === "ETH" || seriesTicker.includes("ETH") ? "ETH" : "BTC";
+
+        if (
+          !this.deltaFilter.shouldEmit(
+            `live60s:${eventTicker}`,
+            String(value),
+            recvTsMs
+          )
+        ) {
+          return;
+        }
+
         const eligibility = resolveIndexEligibility("KALSHI_CF_BRTI_60S_AVG_REST");
 
         const rec: IndexTickRecord = {
@@ -905,6 +1305,7 @@ export class AnclaFase1Recorder {
   }
 
   private async bootstrapCoinbaseRestBooks(): Promise<void> {
+    if (!this.running) return;
     const allProducts = [
       ...this.config.coinbaseSpotProducts,
       ...this.config.coinbasePerpProducts,
@@ -930,7 +1331,7 @@ export class AnclaFase1Recorder {
           asks,
           recvTsMs,
           exchangeTsMs,
-          true
+          false
         );
       })
     );
@@ -985,9 +1386,6 @@ export class AnclaFase1Recorder {
           url: COINBASE_PUBLIC_WS_URL,
           products: allProducts,
         });
-        // Subscribe to lightweight ticker (real-time BBO) + market_trades only.
-        // 10-level L2 depth is polled via REST /product_book?limit=10 to avoid Coinbase's
-        // multi-megabyte full-book WS level2 snapshot that spikes native RSS by ~45 MB on 512 MB plans.
         for (const channel of ["ticker", "market_trades"]) {
           ws.send(
             JSON.stringify({
@@ -1093,76 +1491,6 @@ export class AnclaFase1Recorder {
       return;
     }
 
-    if (channel === "l2_data" || channel === "level2") {
-      for (const ev of events) {
-        const productId = String(ev.product_id || "");
-        const evType = String(ev.type || "");
-        const updates = Array.isArray(ev.updates)
-          ? (ev.updates as Array<Record<string, unknown>>)
-          : [];
-        if (!productId || updates.length === 0) continue;
-
-        let book = this.coinbaseBooks.get(productId);
-        if (!book) {
-          book = {
-            bids: new Map<number, number>(),
-            asks: new Map<number, number>(),
-            lastWriteMs: 0,
-            lastTopKey: "",
-          };
-          this.coinbaseBooks.set(productId, book);
-        }
-
-        if (evType === "snapshot") {
-          book.bids.clear();
-          book.asks.clear();
-        }
-
-        for (const u of updates) {
-          const side = String(u.side || "");
-          const p = toFiniteNumber(u.price_level);
-          const q = toFiniteNumber(u.new_quantity);
-          if (p === null || q === null) continue;
-          const targetMap = side === "bid" ? book.bids : book.asks;
-          if (q <= 0) {
-            targetMap.delete(p);
-          } else {
-            targetMap.set(p, q);
-          }
-        }
-
-        // Prune local L2 book strictly to top 20 levels per side so RAM never grows!
-        const topBids = [...book.bids.entries()]
-          .sort((a, b) => b[0] - a[0])
-          .slice(0, 20);
-        const topAsks = [...book.asks.entries()]
-          .sort((a, b) => a[0] - b[0])
-          .slice(0, 20);
-        if (book.bids.size > 40) {
-          book.bids = new Map(topBids);
-        }
-        if (book.asks.size > 40) {
-          book.asks = new Map(topAsks);
-        }
-
-        this.recordCoinbaseBookSnapshot(
-          productId,
-          "level2",
-          topBids.slice(0, 10),
-          topAsks.slice(0, 10),
-          recvTsMs,
-          exchangeTsMs,
-          false
-        );
-        const kind = this.getCoinbaseKind(productId);
-        this.recordFeedTick(
-          kind === "spot" ? "coinbase_spot_ws" : "coinbase_perp_ws",
-          recvTsMs
-        );
-      }
-      return;
-    }
-
     if (channel === "market_trades") {
       for (const ev of events) {
         const trades = Array.isArray(ev.trades)
@@ -1179,21 +1507,40 @@ export class AnclaFase1Recorder {
 
           const trTsMs = parseIsoTimestampMs(tr.time) ?? exchangeTsMs;
           const kind = this.getCoinbaseKind(productId);
-          const rec: CoinbaseTradeRecord = {
-            schema_version: ANCLA_FASE1_SCHEMA_VERSION,
-            event_type: "coinbase_trade",
-            boot_id: this.bootId,
-            recv_ts_ms: recvTsMs,
-            exchange_ts_ms: trTsMs,
-            clock_skew_ms: trTsMs !== null ? recvTsMs - trTsMs : null,
-            product_id: productId,
-            kind,
-            trade_id: tradeId,
-            side: String(tr.side || ""),
-            price,
-            size,
-          };
-          this.journal.append(rec);
+          const side = String(tr.side || "");
+
+          if (kind === "spot" && this.config.coinbaseSpotTradeMode === "bucket_1s") {
+            const flushed = this.tradeBucket1s.ingest({
+              productId,
+              kind,
+              side,
+              price,
+              size,
+              exchangeTsMs: trTsMs,
+              recvTsMs,
+              bootId: this.bootId,
+            });
+            if (flushed) {
+              this.journal.append(flushed);
+            }
+          } else {
+            const rec: CoinbaseTradeRecord = {
+              schema_version: ANCLA_FASE1_SCHEMA_VERSION,
+              event_type: "coinbase_trade",
+              boot_id: this.bootId,
+              recv_ts_ms: recvTsMs,
+              exchange_ts_ms: trTsMs,
+              clock_skew_ms: trTsMs !== null ? recvTsMs - trTsMs : null,
+              product_id: productId,
+              kind,
+              trade_id: tradeId,
+              side,
+              price,
+              size,
+            };
+            this.journal.append(rec);
+          }
+
           this.recordFeedTick(
             kind === "spot" ? "coinbase_spot_ws" : "coinbase_perp_ws",
             recvTsMs
@@ -1233,28 +1580,42 @@ export class AnclaFase1Recorder {
       this.maybeEmitSpotProxyTick("ETH", mid, recvTsMs, exchangeTsMs);
     }
 
-    let bookState = this.coinbaseBooks.get(productId);
-    if (!bookState) {
-      bookState = {
-        bids: new Map(bids),
-        asks: new Map(asks),
-        lastWriteMs: 0,
-        lastTopKey: "",
-      };
-      this.coinbaseBooks.set(productId, bookState);
+    const deltaSig =
+      channel === "rest_product_book"
+        ? JSON.stringify([bids.slice(0, 10), asks.slice(0, 10)])
+        : `${bestBid}|${bestBidSize}|${bestAsk}|${bestAskSize}`;
+
+    if (
+      !forceWrite &&
+      !this.deltaFilter.shouldEmit(`cb:${channel}:${productId}`, deltaSig, recvTsMs)
+    ) {
+      return;
+    }
+
+    let throttle = this.coinbaseThrottle.get(`${channel}:${productId}`);
+    if (!throttle) {
+      throttle = { lastWriteMs: 0, lastTopKey: "" };
+      this.coinbaseThrottle.set(`${channel}:${productId}`, throttle);
     }
 
     const topKey = `${bestBid ?? ""}|${bestAsk ?? ""}`;
-    const elapsed = recvTsMs - bookState.lastWriteMs;
-    const shouldWrite =
-      forceWrite ||
-      elapsed >= this.config.coinbaseBookMinIntervalMs ||
-      (topKey !== bookState.lastTopKey && elapsed >= 200);
+    const elapsed = recvTsMs - throttle.lastWriteMs;
+    const minInterval =
+      channel === "rest_product_book"
+        ? Math.max(1_000, this.config.coinbaseRestBookPollMs - 200)
+        : this.config.coinbaseBookMinIntervalMs;
 
-    if (!shouldWrite) return;
+    if (
+      !forceWrite &&
+      elapsed < minInterval &&
+      topKey === throttle.lastTopKey
+    ) {
+      this.deltaFilter.skippedCount += 1;
+      return;
+    }
 
-    bookState.lastWriteMs = recvTsMs;
-    bookState.lastTopKey = topKey;
+    throttle.lastWriteMs = recvTsMs;
+    throttle.lastTopKey = topKey;
 
     const rec: CoinbaseBookRecord = {
       schema_version: ANCLA_FASE1_SCHEMA_VERSION,
@@ -1284,8 +1645,18 @@ export class AnclaFase1Recorder {
     recvTsMs: number,
     exchangeTsMs: number | null
   ): void {
+    // When real 1s BRTI is actively streaming, skip redundant proxy index ticks
+    if (
+      this.indexMode === "BRTI_REAL" &&
+      recvTsMs - this.lastRealBrtiTickAtMs < 10_000
+    ) {
+      return;
+    }
     const last = this.lastProxyTickByAsset.get(asset) ?? 0;
     if (recvTsMs - last < this.config.coinbaseProxyTickIntervalMs) return;
+    if (!this.deltaFilter.shouldEmit(`proxy:${asset}`, String(mid), recvTsMs)) {
+      return;
+    }
     this.lastProxyTickByAsset.set(asset, recvTsMs);
 
     const eligibility = resolveIndexEligibility("COINBASE_SPOT_PROXY");

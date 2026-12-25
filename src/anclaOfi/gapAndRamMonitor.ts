@@ -13,6 +13,7 @@ import path from "path";
 import {
   ANCLA_FASE1_SCHEMA_VERSION,
   type DataGapRecord,
+  type DiskSpaceSample,
   type MemorySampleRecord,
 } from "./recorderTypes.js";
 
@@ -213,11 +214,68 @@ export function findMainBotProcessMemory(
   return best;
 }
 
+export interface NumericSeriesStats {
+  count: number;
+  min: number;
+  avg: number;
+  max: number;
+}
+
+export function computeNumericStats(values: number[]): NumericSeriesStats | null {
+  const valid = values.filter((v) => Number.isFinite(v));
+  if (valid.length === 0) return null;
+  let min = valid[0];
+  let max = valid[0];
+  let sum = 0;
+  for (const v of valid) {
+    if (v < min) min = v;
+    if (v > max) max = v;
+    sum += v;
+  }
+  return {
+    count: valid.length,
+    min: Number(min.toFixed(2)),
+    avg: Number((sum / valid.length).toFixed(2)),
+    max: Number(max.toFixed(2)),
+  };
+}
+
+/**
+ * Reads actual filesystem free/available space using Node 22 native fs.statfsSync
+ * (zero shell subprocesses).
+ */
+export function sampleDiskSpace(targetDir: string): DiskSpaceSample | null {
+  try {
+    const resolved = path.resolve(targetDir);
+    const probePath = fs.existsSync(resolved) ? resolved : path.dirname(resolved);
+    const st = fs.statfsSync(probePath);
+    const bsize = Number(st.bsize);
+    const totalBytes = Number(st.blocks) * bsize;
+    const freeBytes = Number(st.bfree) * bsize;
+    const availBytes = Number(st.bavail) * bsize;
+    const totalMb = Number((totalBytes / (1024 * 1024)).toFixed(2));
+    const freeMb = Number((freeBytes / (1024 * 1024)).toFixed(2));
+    const availMb = Number((availBytes / (1024 * 1024)).toFixed(2));
+    const usedPct =
+      totalMb > 0 ? Number((((totalMb - availMb) / totalMb) * 100).toFixed(2)) : 0;
+    return {
+      path: probePath,
+      total_mb: totalMb,
+      free_mb: freeMb,
+      avail_mb: availMb,
+      used_pct: usedPct,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function sampleCombinedMemoryUsage(params: {
   bootId: string;
   maxOldSpaceMb: number;
   renderPlanLimitMb?: number;
   procDir?: string;
+  diskDir?: string;
   nowMs?: number;
   ownMemoryUsage?: NodeJS.MemoryUsage;
   ownPid?: number;
@@ -245,6 +303,8 @@ export function sampleCombinedMemoryUsage(params: {
     memoryStatus = "WARN";
   }
 
+  const disk = params.diskDir ? sampleDiskSpace(params.diskDir) : null;
+
   return {
     schema_version: ANCLA_FASE1_SCHEMA_VERSION,
     event_type: "memory_sample",
@@ -265,5 +325,6 @@ export function sampleCombinedMemoryUsage(params: {
     headroom_mb: headroomMb,
     combined_pct_of_limit: combinedPct,
     memory_status: memoryStatus,
+    ...(disk ? { disk_avail_mb: disk.avail_mb, disk_total_mb: disk.total_mb } : {}),
   };
 }

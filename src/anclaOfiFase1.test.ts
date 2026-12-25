@@ -11,17 +11,28 @@ import {
   KALSHI_OFFICIAL_FEE_DOCS,
   KalshiOrderFeeAccumulator,
 } from "./anclaOfi/kalshiFees.js";
+import crypto from "crypto";
 import { DiskJournal, readJournalSummary } from "./anclaOfi/diskJournal.js";
 import {
   computeAffectedWindowIds,
+  computeNumericStats,
   FeedGapWatchdog,
   sampleCombinedMemoryUsage,
+  sampleDiskSpace,
 } from "./anclaOfi/gapAndRamMonitor.js";
 import {
+  buildKalshiWsAuthHeaders,
+  decodeWsServerFrame,
+  encodeWsClientFrame,
+  parseCfBenchmarksWsMessage,
+} from "./anclaOfi/kalshiWsBrti.js";
+import {
   BoundedIdSet,
+  DeltaStateFilter,
   parseKalshiLiveDataEvent,
   parseKalshiOrderbookLevels,
   resolveIndexEligibility,
+  TradeBucket1sAggregator,
 } from "./anclaOfi/recorderRunner.js";
 import { ANCLA_FASE1_SCHEMA_VERSION } from "./anclaOfi/recorderTypes.js";
 import { DEFAULT_COINBASE_USER_CONFIG, DEFAULT_CONFIG } from "./database.js";
@@ -485,5 +496,175 @@ describe("Ancla-OFI Fase 1 — Index Mode, Gap Watchdog, Disk Journal & Combined
     assert.equal(DEFAULT_CONFIG.use_calibrated_prob_live, 0);
     assert.equal(DEFAULT_CONFIG.panic_fade_enabled, 0);
     assert.equal(DEFAULT_COINBASE_USER_CONFIG.mode, "paper");
+  });
+
+  it("signs Kalshi WS auth headers with valid RSA-PSS and parses cfbenchmarks_value 1s frames", () => {
+    const { privateKey, publicKey } = crypto.generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+    });
+    const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    const ts = "1798221600000";
+    const headers = buildKalshiWsAuthHeaders("test-key-id", pem, "/trade-api/ws/v2", ts);
+    assert.equal(headers["KALSHI-ACCESS-KEY"], "test-key-id");
+    assert.equal(headers["KALSHI-ACCESS-TIMESTAMP"], ts);
+
+    const verified = crypto.verify(
+      "sha256",
+      Buffer.from(`${ts}GET/trade-api/ws/v2`, "utf8"),
+      {
+        key: publicKey,
+        padding: crypto.constants.RSA_PKCS1_PSS_PADDING,
+        saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST,
+      },
+      Buffer.from(headers["KALSHI-ACCESS-SIGNATURE"], "base64")
+    );
+    assert.equal(verified, true);
+
+    // Official Kalshi cfbenchmarks_value WS payload shape
+    const tick = parseCfBenchmarksWsMessage({
+      type: "cfbenchmarks_value",
+      sending_ts_ms: 1710000000200,
+      sid: 1,
+      seq: 42,
+      msg: {
+        index_id: "BRTI",
+        received_at: 1710000000123,
+        data: JSON.stringify({
+          type: "value",
+          id: "BRTI",
+          time: 1710000000123,
+          value: "68000.12",
+        }),
+        avg_60s_data: { value: "68000.15" },
+        last_60s_windowed_average_15min: { value: "68000.23" },
+      },
+    });
+    assert.ok(tick);
+    assert.equal(tick.asset, "BTC");
+    assert.equal(tick.indexId, "BRTI");
+    assert.equal(tick.value, 68000.12);
+    assert.equal(tick.avg60sValue, 68000.15);
+    assert.equal(tick.last60s15mAvgValue, 68000.23);
+    assert.equal(tick.exchangeTsMs, 1710000000123);
+
+    // RFC 6455 encode/decode round-trip (short & medium 16-bit payloads)
+    for (const payloadStr of ["hello-kalshi", "x".repeat(300)]) {
+      const encoded = encodeWsClientFrame(Buffer.from(payloadStr, "utf8"), 0x1);
+      const decoded = decodeWsServerFrame(encoded);
+      assert.ok(decoded);
+      assert.equal(decoded.fin, true);
+      assert.equal(decoded.opcode, 0x1);
+      assert.equal(decoded.payload.toString("utf8"), payloadStr);
+      assert.equal(decoded.bytesConsumed, encoded.length);
+    }
+  });
+
+  it("rotates active NDJSON to .ndjson.gz and reads compressed summary accurately", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ancla-gzip-test-"));
+    try {
+      const j = new DiskJournal(tmpDir, "boot_gz", {
+        rotateMaxBytes: 1024,
+        compressOnClose: true,
+      });
+      const baseTs = Date.parse("2026-12-25T18:30:00.000Z");
+      j.open(baseTs, "SOLO_RECOLECCION");
+      for (let i = 0; i < 20; i++) {
+        j.append({
+          schema_version: ANCLA_FASE1_SCHEMA_VERSION,
+          event_type: "index_tick",
+          boot_id: "boot_gz",
+          recv_ts_ms: baseTs + i * 1000,
+          exchange_ts_ms: baseTs + i * 1000 - 10,
+          clock_skew_ms: 10,
+          asset: "BTC",
+          index_id: "BRTI",
+          source: "KALSHI_WS_CFBENCHMARKS_1S",
+          index_mode: "BRTI_REAL",
+          approval_eligible: true,
+          value: 49350 + i * 0.25,
+          avg_60s_value: 49350,
+          event_ticker: null,
+          maturity_ts_ms: null,
+        });
+      }
+      j.closeClean(baseTs + 21_000, "BRTI_REAL");
+
+      const summary = readJournalSummary(tmpDir);
+      assert.equal(summary.total_records, 20);
+      assert.ok(summary.streams.index_tick.gzip_files >= 2);
+      assert.ok(summary.total_bytes < summary.total_raw_bytes);
+      assert.ok(summary.compression_ratio > 1.5);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("filters unchanged ticks with DeltaStateFilter and aggregates lossless 1s OFI buckets", () => {
+    const filter = new DeltaStateFilter(30_000);
+    assert.equal(filter.shouldEmit("k1", "sigA", 1_000), true);
+    assert.equal(filter.shouldEmit("k1", "sigA", 5_000), false);
+    assert.equal(filter.skippedCount, 1);
+    assert.equal(filter.shouldEmit("k1", "sigB", 6_000), true);
+    assert.equal(filter.shouldEmit("k1", "sigB", 36_000), true); // Heartbeat elapsed
+
+    const agg = new TradeBucket1sAggregator();
+    const t0 = 1_798_221_600_100;
+    assert.equal(
+      agg.ingest({
+        productId: "BTC-USD",
+        kind: "spot",
+        side: "BUY",
+        price: 50_000,
+        size: 0.2,
+        exchangeTsMs: t0,
+        recvTsMs: t0 + 10,
+        bootId: "b1",
+      }),
+      null
+    );
+    assert.equal(
+      agg.ingest({
+        productId: "BTC-USD",
+        kind: "spot",
+        side: "SELL",
+        price: 50_010,
+        size: 0.05,
+        exchangeTsMs: t0 + 400,
+        recvTsMs: t0 + 410,
+        bootId: "b1",
+      }),
+      null
+    );
+    // Next second triggers flush of prior bucket
+    const flushed = agg.ingest({
+      productId: "BTC-USD",
+      kind: "spot",
+      side: "BUY",
+      price: 50_020,
+      size: 0.1,
+      exchangeTsMs: t0 + 1_100,
+      recvTsMs: t0 + 1_110,
+      bootId: "b1",
+    });
+    assert.ok(flushed);
+    assert.equal(flushed.trade_count, 2);
+    assert.equal(flushed.buy_count, 1);
+    assert.equal(flushed.sell_count, 1);
+    assert.equal(flushed.buy_vol, 0.2);
+    assert.equal(flushed.sell_vol, 0.05);
+    assert.equal(flushed.signed_vol_delta, 0.15);
+    assert.equal(flushed.open, 50_000);
+    assert.equal(flushed.high, 50_010);
+    assert.equal(flushed.low, 50_000);
+    assert.equal(flushed.close, 50_010);
+    assert.equal(flushed.vwap, 50_002);
+
+    const stats = computeNumericStats([100, 120, 140]);
+    assert.deepEqual(stats, { count: 3, min: 100, avg: 120, max: 140 });
+
+    const disk = sampleDiskSpace(process.cwd());
+    assert.ok(disk);
+    assert.ok(disk.total_mb > 0);
+    assert.ok(disk.avail_mb > 0);
   });
 });
