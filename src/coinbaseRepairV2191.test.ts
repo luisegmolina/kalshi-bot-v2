@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import express from "express";
 import {
@@ -33,11 +34,14 @@ import {
   getArchivedCoinbaseTrades,
   getCoinbaseConfig,
   getCoinbaseConfigForClient,
+  getCoinbaseEquitySnapshots,
   getCoinbaseTrades,
   initDb,
   recordCoinbaseTradesBatch,
   resetCoinbasePaperBaseline,
+  resetInMemoryDbForTest,
   saveCoinbaseConfig,
+  setPersistPathForTest,
 } from "./database.js";
 import { createCoinbaseRouter } from "./routes/coinbaseRoutes.js";
 import { CONFIG_BACKUP_APP_VERSION } from "./configBackup.js";
@@ -613,10 +617,10 @@ test("V2.191.0 #5: Strict safety guardrails (PAPER mode, no CDP leak, Kalshi unt
   const cfgJson = JSON.parse(
     fs.readFileSync(path.resolve(process.cwd(), "public/kalshi-config-ganadora-btc-eth-24x7.json"), "utf8")
   );
-  assert.equal(versionTxt, "2.191.0");
-  assert.equal(pkg.version, "2.191.0");
-  assert.equal(CONFIG_BACKUP_APP_VERSION, "2.191.0");
-  assert.equal(cfgJson.app_version, "2.191.0");
+  assert.equal(versionTxt, "2.192.0");
+  assert.equal(pkg.version, "2.192.0");
+  assert.equal(CONFIG_BACKUP_APP_VERSION, "2.192.0");
+  assert.equal(cfgJson.app_version, "2.192.0");
 
   const tpl = fs.readFileSync(path.resolve(process.cwd(), "templates/partials/crypto-portfolio.html"), "utf8");
   assert.ok(tpl.includes("btnCbResetPaperBaseline"));
@@ -624,4 +628,282 @@ test("V2.191.0 #5: Strict safety guardrails (PAPER mode, no CDP leak, Kalshi unt
   assert.ok(tpl.includes("Apertura / Cierre"));
   assert.ok(tpl.includes("PnL Bruto"));
   assert.ok(tpl.includes("Fees / Fund"));
+});
+
+test("V2.192.0 #6: Persisted DB upgrades all 3 overlays to true on boot (even after V2.191.0 flag) and 0 active trades since 2026-12-24 16:06 UTC yields 0.00% Max DD & 0 cierres", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "kalshi-v2192-"));
+  const dbPath = path.join(tmpDir, "state.json");
+  const resetIso = "2026-12-24T16:06:00.000Z";
+
+  try {
+    // Reproduce EXACT live V2.191.0 persisted DB state:
+    // - v2191_coinbase_repair_applied was falsely saved as true while all 3 overlays stayed false
+    // - 4 legacy Paper trades already archived before 16:06 UTC
+    // - 4 stale unarchived equity snapshots dropping 8.41% ($182.84 -> $167.46)
+    const legacySnapshot = {
+      version: 2,
+      users: [
+        {
+          id: 7,
+          email: "live.paper@test.local",
+          password_hash: "hash",
+          role: "admin",
+          plan: "lifetime",
+          trial_ends_at: null,
+          is_active: 1,
+          created_at: "2026-12-20T00:00:00.000Z",
+        },
+      ],
+      configs: [],
+      coinbaseConfigs: [
+        {
+          user_id: 7,
+          mode: "paper",
+          s1_enabled: true,
+          s2_enabled: true,
+          paper_baseline_reset_at: resetIso,
+          v2191_coinbase_repair_applied: true,
+          strategy_rules: {
+            ...DEFAULT_COINBASE_STRATEGY_RULES,
+            quantOverlays: {
+              volTargetEnabled: false,
+              targetAnnualVolPct: 45,
+              ewmaLambda: 0.94,
+              volMinScale: 0.35,
+              fundingGuardEnabled: false,
+              fundingThrottleHourlyRate: 0.0001,
+              fundingBlockHourlyRate: 0.0002,
+              fundingMaxSkewTicks: 2,
+              drawdownThrottleEnabled: false,
+              drawdownSoftTriggerFraction: 0.5,
+              drawdownThrottleScale: 0.5,
+            },
+          },
+          updated_at: "2026-12-24T16:06:00.000Z",
+        },
+      ],
+      coinbaseTrades: [
+        {
+          id: 1,
+          user_id: 7,
+          mode: "paper",
+          asset: "BTC",
+          product_id: "BIP-20DEC30-CDE",
+          system: "S1",
+          side: "SHORT",
+          contracts: 6,
+          entry_price: 90000,
+          exit_price: 90600,
+          pnl_usd: -36.98,
+          fee_usd: 4.1,
+          funding_usd: 0.5,
+          realized_r: -0.95,
+          exit_reason: "STOP_LOSS",
+          archived: true,
+          archived_at: resetIso,
+          archive_reason: "legacy_oversized_paper_baseline_v2191",
+          created_at: "2026-12-23T12:00:00.000Z",
+        },
+        {
+          id: 2,
+          user_id: 7,
+          mode: "paper",
+          asset: "ETH",
+          product_id: "ETP-20DEC30-CDE",
+          system: "S1",
+          side: "SHORT",
+          contracts: 10,
+          entry_price: 3000,
+          exit_price: 3035,
+          pnl_usd: -37.47,
+          fee_usd: 4.0,
+          funding_usd: 0.5,
+          realized_r: -0.97,
+          exit_reason: "STOP_LOSS",
+          archived: true,
+          archived_at: resetIso,
+          archive_reason: "legacy_oversized_paper_baseline_v2191",
+          created_at: "2026-12-23T15:00:00.000Z",
+        },
+        {
+          id: 3,
+          user_id: 7,
+          mode: "paper",
+          asset: "BTC",
+          product_id: "BIP-20DEC30-CDE",
+          system: "S1",
+          side: "SHORT",
+          contracts: 6,
+          entry_price: 90500,
+          exit_price: 90000,
+          pnl_usd: 28.4,
+          fee_usd: 3.5,
+          funding_usd: 0.2,
+          realized_r: 0.73,
+          exit_reason: "TRAIL_STOP",
+          archived: true,
+          archived_at: resetIso,
+          archive_reason: "legacy_oversized_paper_baseline_v2191",
+          created_at: "2026-12-23T18:00:00.000Z",
+        },
+        {
+          id: 4,
+          user_id: 7,
+          mode: "paper",
+          asset: "ETH",
+          product_id: "ETP-20DEC30-CDE",
+          system: "S1",
+          side: "SHORT",
+          contracts: 10,
+          entry_price: 3050,
+          exit_price: 3015,
+          pnl_usd: 30.69,
+          fee_usd: 3.0,
+          funding_usd: 0.3,
+          realized_r: 0.8,
+          exit_reason: "TRAIL_STOP",
+          archived: true,
+          archived_at: resetIso,
+          archive_reason: "legacy_oversized_paper_baseline_v2191",
+          created_at: "2026-12-23T21:00:00.000Z",
+        },
+      ],
+      // 4 stale unarchived Paper snapshots (causing 8.41% Max DD and "4 cierres" in V2.191.0!)
+      coinbaseEquitySnapshots: [
+        [
+          7,
+          [
+            { ts_iso: "2026-12-23T12:00:00.000Z", mode: "paper", equity_usd: 182.84, realized_pnl_usd: 0, unrealized_pnl_usd: 0 },
+            { ts_iso: "2026-12-23T15:00:00.000Z", mode: "paper", equity_usd: 175.0, realized_pnl_usd: -7.84, unrealized_pnl_usd: 0 },
+            { ts_iso: "2026-12-23T18:00:00.000Z", mode: "paper", equity_usd: 167.46, realized_pnl_usd: -15.38, unrealized_pnl_usd: 0 },
+            { ts_iso: "2026-12-24T16:05:00.000Z", mode: "paper", equity_usd: 167.48, realized_pnl_usd: -15.36, unrealized_pnl_usd: 0 },
+          ],
+        ],
+      ],
+    };
+
+    fs.writeFileSync(dbPath, JSON.stringify(legacySnapshot, null, 2), "utf8");
+
+    resetInMemoryDbForTest();
+    setPersistPathForTest(dbPath);
+    initDb();
+
+    // 1. All 3 overlays MUST now be true in memory AND durably persisted on disk!
+    const cfg = getCoinbaseConfig(7);
+    assert.equal(cfg.mode, "paper");
+    assert.equal(cfg.v2192_overlays_enforced, true);
+    assert.equal(cfg.strategy_rules.quantOverlays?.volTargetEnabled, true);
+    assert.equal(cfg.strategy_rules.quantOverlays?.fundingGuardEnabled, true);
+    assert.equal(cfg.strategy_rules.quantOverlays?.drawdownThrottleEnabled, true);
+
+    const diskAfterBoot = JSON.parse(fs.readFileSync(dbPath, "utf8"));
+    const diskCfg = diskAfterBoot.coinbaseConfigs.find((c: any) => Number(c.user_id) === 7);
+    assert.ok(diskCfg);
+    assert.equal(diskCfg.v2192_overlays_enforced, true);
+    assert.equal(diskCfg.strategy_rules.quantOverlays.volTargetEnabled, true);
+    assert.equal(diskCfg.strategy_rules.quantOverlays.fundingGuardEnabled, true);
+    assert.equal(diskCfg.strategy_rules.quantOverlays.drawdownThrottleEnabled, true);
+
+    // 2. Pre-baseline (pre 2026-12-24 16:06 UTC) snapshots MUST be archived/excluded
+    const activeSnaps = getCoinbaseEquitySnapshots(7, { includeArchived: false });
+    assert.equal(activeSnaps.length, 0);
+
+    // 3. Even if stale snapshots were passed directly, 0 active trades MUST produce 0.00% Max DD & 0 equity points
+    const reportZero = buildCoinbaseAnalyticsReport({
+      trades: getCoinbaseTrades(7, "paper", 100, { includeArchived: false }),
+      snapshots: [
+        { ts_iso: "2026-12-24T16:07:00.000Z", mode: "paper", equity_usd: 182.84, realized_pnl_usd: 0, unrealized_pnl_usd: 0 },
+        { ts_iso: "2026-12-24T16:08:00.000Z", mode: "paper", equity_usd: 167.46, realized_pnl_usd: -15.38, unrealized_pnl_usd: 0 },
+      ],
+      initialCapitalUsd: 182.84,
+      modeFilter: "paper",
+      assetFilter: "ALL",
+      paperBaselineResetAt: resetIso,
+    });
+    assert.equal(reportZero.summary.tradesCount, 0);
+    assert.equal(reportZero.summary.maxDrawdownPct, 0);
+    assert.equal(reportZero.equityCurve.length, 0);
+    assert.equal(reportZero.summary.currentEquityUsd, 182.84);
+
+    // 4. Adding a post-baseline trade (>= 16:06 UTC) includes ONLY that trade; pre-16:06 unarchived trade stays excluded
+    recordCoinbaseTradesBatch([
+      {
+        user_id: 7,
+        mode: "paper",
+        asset: "ETH",
+        product_id: "ETP-20DEC30-CDE",
+        system: "S1",
+        side: "LONG",
+        contracts: 1,
+        entry_price: 3000,
+        exit_price: 2980,
+        notional_usd: 300,
+        pnl_usd: -2.4,
+        fee_usd: 0.3,
+        funding_usd: 0.1,
+        realized_r: -1.0,
+        exit_reason: "STOP_LOSS",
+        client_order_id: "v2192-pre-reset-1",
+        opened_at: "2026-12-24T15:00:00.000Z",
+        closed_at: "2026-12-24T15:30:00.000Z",
+        created_at: "2026-12-24T15:30:00.000Z",
+      },
+      {
+        user_id: 7,
+        mode: "paper",
+        asset: "ETH",
+        product_id: "ETP-20DEC30-CDE",
+        system: "S1",
+        side: "LONG",
+        contracts: 1,
+        entry_price: 3000,
+        exit_price: 3040,
+        notional_usd: 300,
+        pnl_usd: 3.6,
+        fee_usd: 0.3,
+        funding_usd: 0.1,
+        realized_r: 1.5,
+        exit_reason: "TRAIL_STOP",
+        client_order_id: "v2192-post-reset-1",
+        opened_at: "2026-12-24T16:10:00.000Z",
+        closed_at: "2026-12-24T16:40:00.000Z",
+        created_at: "2026-12-24T16:40:00.000Z",
+      },
+    ]);
+    const activeAfter = getCoinbaseTrades(7, "paper", 100, { includeArchived: false });
+    assert.equal(activeAfter.length, 1);
+    const repAfter = buildCoinbaseAnalyticsReport({
+      trades: activeAfter,
+      initialCapitalUsd: 182.84,
+      modeFilter: "paper",
+      assetFilter: "ALL",
+      paperBaselineResetAt: resetIso,
+    });
+    assert.equal(repAfter.summary.tradesCount, 1);
+    assert.equal(repAfter.equityCurve.length, 1);
+    assert.equal(repAfter.summary.maxDrawdownPct, 0);
+    assert.equal(repAfter.summary.netPnlUsd, 3.6);
+
+    // 5. Idempotency: once migrated, an explicit manual user toggle is preserved across reload!
+    const customRules = getCoinbaseConfig(7).strategy_rules;
+    customRules.quantOverlays = { ...customRules.quantOverlays!, volTargetEnabled: false };
+    saveCoinbaseConfig(7, { strategy_rules: customRules }, { durableSync: true });
+
+    resetInMemoryDbForTest();
+    setPersistPathForTest(dbPath);
+    initDb();
+    const reloaded = getCoinbaseConfig(7);
+    assert.equal(reloaded.strategy_rules.quantOverlays?.volTargetEnabled, false);
+    assert.equal(reloaded.strategy_rules.quantOverlays?.fundingGuardEnabled, true);
+    assert.equal(reloaded.strategy_rules.quantOverlays?.drawdownThrottleEnabled, true);
+
+    // 6. Client chart subtitle uses active s.tradesCount (NOT snapshot eqCurve.length) + baseline timestamp
+    const chartJs = fs.readFileSync(path.resolve(process.cwd(), "public/app-coinbase-pro-charts.js"), "utf8");
+    assert.ok(chartJs.includes("const activeClosuresCount = Number(s.tradesCount || 0);"));
+    assert.ok(chartJs.includes("${activeClosuresCount} cierres${baselineSinceTxt}"));
+  } finally {
+    setPersistPathForTest(null);
+    resetInMemoryDbForTest();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

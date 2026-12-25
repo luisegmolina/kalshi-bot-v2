@@ -342,10 +342,10 @@ test("V2.190.0 #4: Config flag default=1, backup/validation parity, Bitácora UI
   const versionTxt = fs.readFileSync(path.join(ROOT, "version.txt"), "utf8").trim();
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
   const cfgJson = JSON.parse(fs.readFileSync(path.join(ROOT, "public/kalshi-config-ganadora-btc-eth-24x7.json"), "utf8"));
-  assert.equal(versionTxt, "2.191.0");
-  assert.equal(pkg.version, "2.191.0");
-  assert.equal(CONFIG_BACKUP_APP_VERSION, "2.191.0");
-  assert.equal(cfgJson.app_version, "2.191.0");
+  assert.equal(versionTxt, "2.192.0");
+  assert.equal(pkg.version, "2.192.0");
+  assert.equal(CONFIG_BACKUP_APP_VERSION, "2.192.0");
+  assert.equal(cfgJson.app_version, "2.192.0");
 
   // Strict safety invariants untouched
   assert.equal(DEFAULT_COINBASE_USER_CONFIG.mode, "paper");

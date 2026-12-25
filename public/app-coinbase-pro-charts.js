@@ -806,7 +806,12 @@
     }
 
     const eqCurve = Array.isArray(live.equityCurve) ? live.equityCurve : [];
-    setTxt("cbAnEquityMeta", `${baseLabelTxt}${realBalanceSuffix} · ${eqCurve.length} cierres`);
+    const activeClosuresCount = Number(s.tradesCount || 0);
+    const baselineSinceTxt =
+      !isLiveBase && payload?.paper_baseline_reset_at
+        ? ` · desde ${fmtShortUtc(payload.paper_baseline_reset_at)} UTC`
+        : "";
+    setTxt("cbAnEquityMeta", `${baseLabelTxt}${realBalanceSuffix} · ${activeClosuresCount} cierres${baselineSinceTxt}`);
     try {
       lwAnEquityChart = renderLightweightAreaChart(
         "cbAnalyticsEquityChart",

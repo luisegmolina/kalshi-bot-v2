@@ -573,6 +573,7 @@ export interface CoinbaseUserConfig {
   strategy_rules: CoinbaseStrategyRulesConfig;
   paper_baseline_reset_at?: string | null;
   v2191_coinbase_repair_applied?: boolean;
+  v2192_overlays_enforced?: boolean;
   updated_at: string;
 }
 
@@ -604,7 +605,8 @@ export const DEFAULT_COINBASE_USER_CONFIG: Omit<CoinbaseUserConfig, "user_id"> =
   mark_price_sanity_band_bps: 80,
   strategy_rules: cloneCoinbaseStrategyRules(DEFAULT_COINBASE_STRATEGY_RULES),
   paper_baseline_reset_at: null,
-  v2191_coinbase_repair_applied: true,
+  v2191_coinbase_repair_applied: false,
+  v2192_overlays_enforced: false,
   updated_at: "",
 };
 
@@ -1514,7 +1516,7 @@ function schedulePersistSlow(): void {
   }
 }
 
-function applyParsedSnapshot(snap: any): void {
+function applyParsedSnapshot(snap: any): boolean {
   if (Array.isArray(snap.users)) {
     usersMap.clear();
     for (const u of snap.users) {
@@ -1643,6 +1645,9 @@ function applyParsedSnapshot(snap: any): void {
           ...DEFAULT_COINBASE_USER_CONFIG,
           ...cc,
           user_id: Number(cc.user_id),
+          // Preserve persisted migration flags explicitly — NEVER let defaults mask unmigrated rows!
+          v2191_coinbase_repair_applied: cc.v2191_coinbase_repair_applied === true,
+          v2192_overlays_enforced: cc.v2192_overlays_enforced === true,
         });
       }
     }
@@ -1719,6 +1724,8 @@ function applyParsedSnapshot(snap: any): void {
     tradesList.length = 0;
     tradesList.push(...deduped);
   }
+  // Eagerly enforce V2.192.0 defensive overlays migration + archive pre-baseline Paper snapshots
+  return reconcileLoadedCoinbaseState();
 }
 
 function tryReadSnapshotFile(candidatePath: string): { ok: boolean; snap?: any; exists: boolean; err?: string } {
@@ -1756,16 +1763,22 @@ function loadDbFromDisk(): { loaded: boolean; recoveredFromBackup: boolean; file
         // best-effort pre-migration backup
       }
     }
-    applyParsedSnapshot(primary.snap);
+    const needsCoinbasePersist = applyParsedSnapshot(primary.snap);
     loadMlDatasetFromDisk();
+    if (needsCoinbasePersist) {
+      schedulePersist(true, true);
+    }
     return { loaded: true, recoveredFromBackup: false, fileExisted: true };
   }
 
   const backupPath = getBackupFilePath(filePath);
   const backup = tryReadSnapshotFile(backupPath);
   if (backup.ok && backup.snap) {
-    applyParsedSnapshot(backup.snap);
+    const needsCoinbasePersist = applyParsedSnapshot(backup.snap);
     loadMlDatasetFromDisk();
+    if (needsCoinbasePersist) {
+      schedulePersist(true, true);
+    }
     console.warn(`[DB Load Recovery] Recovered state from backup ${backupPath} (primary error: ${primary.err || "missing"})`);
     return { loaded: true, recoveredFromBackup: true, fileExisted: true };
   }
@@ -5344,11 +5357,111 @@ export function listCoinbaseConfigUserIds(): number[] {
   return Array.from(coinbaseConfigsMap.keys()).sort((a, b) => a - b);
 }
 
+function applyCoinbaseV2192OverlaysMigration(stored: CoinbaseUserConfig): boolean {
+  if (stored.v2192_overlays_enforced === true) return false;
+  const hydratedRules = sanitizeCoinbaseStrategyRules(
+    stored.strategy_rules,
+    DEFAULT_COINBASE_STRATEGY_RULES
+  );
+  if (typeof stored.s2_allow_short === "boolean") {
+    hydratedRules.s2.allowShort = stored.s2_allow_short;
+  }
+  const qo = hydratedRules.quantOverlays || { ...DEFAULT_COINBASE_STRATEGY_RULES.quantOverlays! };
+  hydratedRules.quantOverlays = {
+    ...qo,
+    volTargetEnabled: true,
+    targetAnnualVolPct: qo.targetAnnualVolPct || 45,
+    volMinScale: qo.volMinScale || 0.35,
+    fundingGuardEnabled: true,
+    fundingThrottleHourlyRate: qo.fundingThrottleHourlyRate || 0.0001,
+    fundingBlockHourlyRate: qo.fundingBlockHourlyRate || 0.0002,
+    fundingMaxSkewTicks: qo.fundingMaxSkewTicks || 2,
+    drawdownThrottleEnabled: true,
+    drawdownSoftTriggerFraction: qo.drawdownSoftTriggerFraction || 0.5,
+    drawdownThrottleScale: qo.drawdownThrottleScale || 0.5,
+  };
+  if (
+    (hydratedRules.s1.netBreakEvenTriggerR === 1.5 && hydratedRules.s1.trailActivationR === 1.5) ||
+    hydratedRules.s1.trailActivationR <= hydratedRules.s1.netBreakEvenTriggerR
+  ) {
+    hydratedRules.s1.netBreakEvenTriggerR = 1.25;
+    hydratedRules.s1.trailActivationR = 1.55;
+    hydratedRules.s1.trailAtrMult = 2.2;
+    hydratedRules.s1.maxProfitCapR = 2.6;
+    hydratedRules.s1.enablePartialTp = false;
+  }
+  if (hydratedRules.s2.maxEffectiveLeverage > 1.2) {
+    hydratedRules.s2.maxEffectiveLeverage = 1.2;
+  }
+  stored.strategy_rules = cloneCoinbaseStrategyRules(hydratedRules);
+  stored.s2_allow_short = hydratedRules.s2.allowShort;
+  stored.v2191_coinbase_repair_applied = true;
+  stored.v2192_overlays_enforced = true;
+  stored.updated_at = new Date().toISOString();
+  hydratedCoinbaseConfigCache.delete(Number(stored.user_id));
+  return true;
+}
+
+function reconcileLoadedCoinbaseState(): boolean {
+  let mutated = false;
+  for (const [uid, stored] of coinbaseConfigsMap.entries()) {
+    if (applyCoinbaseV2192OverlaysMigration(stored)) {
+      mutated = true;
+    }
+    const resetIso = stored.paper_baseline_reset_at;
+    const resetMs = resetIso ? Date.parse(resetIso) : NaN;
+    if (Number.isFinite(resetMs)) {
+      const snaps = coinbaseEquitySnapshotsMap.get(uid);
+      if (snaps && snaps.length > 0) {
+        for (let i = 0; i < snaps.length; i++) {
+          const s = snaps[i];
+          if (s.mode === "paper" && !s.archived) {
+            const snapMs = Date.parse(s.ts_iso);
+            if (!Number.isFinite(snapMs) || snapMs < resetMs) {
+              snaps[i] = { ...s, archived: true };
+              mutated = true;
+            }
+          }
+        }
+      }
+      for (let i = 0; i < coinbaseTradesList.length; i++) {
+        const tr = coinbaseTradesList[i];
+        if (tr.user_id === uid && tr.mode === "paper" && !tr.archived) {
+          const trMs = Date.parse(tr.closed_at || tr.created_at);
+          if (Number.isFinite(trMs) && trMs < resetMs) {
+            coinbaseTradesList[i] = {
+              ...tr,
+              archived: true,
+              archived_at: tr.archived_at || resetIso || new Date().toISOString(),
+              archive_reason: tr.archive_reason || "pre_paper_baseline_reset",
+            };
+            mutated = true;
+          }
+        }
+      }
+    }
+  }
+  return mutated;
+}
+
+function getPaperBaselineResetMs(userId: number): number {
+  const stored = coinbaseConfigsMap.get(Math.trunc(userId));
+  const iso = stored?.paper_baseline_reset_at;
+  if (!iso) return NaN;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : NaN;
+}
+
 export function getCoinbaseConfig(userId: number): CoinbaseUserConfig {
   const uid = Math.trunc(Number(userId));
   let stored = coinbaseConfigsMap.get(uid);
   const cached = hydratedCoinbaseConfigCache.get(uid);
-  if (cached && stored && cached.updated_at === stored.updated_at) {
+  if (
+    cached &&
+    stored &&
+    cached.updated_at === stored.updated_at &&
+    stored.v2192_overlays_enforced === true
+  ) {
     return {
       ...cached,
       strategy_rules: cloneCoinbaseStrategyRules(cached.strategy_rules),
@@ -5361,9 +5474,13 @@ export function getCoinbaseConfig(userId: number): CoinbaseUserConfig {
       ...DEFAULT_COINBASE_USER_CONFIG,
       strategy_rules: cloneCoinbaseStrategyRules(DEFAULT_COINBASE_STRATEGY_RULES),
       paper_started_at: new Date().toISOString(),
+      v2191_coinbase_repair_applied: true,
+      v2192_overlays_enforced: true,
       updated_at: new Date().toISOString(),
     };
     coinbaseConfigsMap.set(uid, stored);
+  } else if (applyCoinbaseV2192OverlaysMigration(stored)) {
+    schedulePersist(true, true);
   }
 
   const hydratedRules = sanitizeCoinbaseStrategyRules(
@@ -5372,41 +5489,6 @@ export function getCoinbaseConfig(userId: number): CoinbaseUserConfig {
   );
   if (typeof stored.s2_allow_short === "boolean") {
     hydratedRules.s2.allowShort = stored.s2_allow_short;
-  }
-
-  // One-time idempotent V2.191.0 production upgrade for configs persisted by <= V2.190.0:
-  // enables the 3 defensive quant overlays, aligns S1 BE/Trail/TP (1.25R / 1.55R / 2.2x ATR / 2.6R)
-  // if still on the legacy prem-trail defaults, and caps S2 leverage at 1.2x.
-  if (stored.v2191_coinbase_repair_applied !== true) {
-    hydratedRules.quantOverlays = {
-      ...hydratedRules.quantOverlays,
-      volTargetEnabled: true,
-      targetAnnualVolPct: hydratedRules.quantOverlays.targetAnnualVolPct || 45,
-      volMinScale: hydratedRules.quantOverlays.volMinScale || 0.35,
-      fundingGuardEnabled: true,
-      fundingThrottleHourlyRate: hydratedRules.quantOverlays.fundingThrottleHourlyRate || 0.0001,
-      fundingBlockHourlyRate: hydratedRules.quantOverlays.fundingBlockHourlyRate || 0.0002,
-      fundingMaxSkewTicks: hydratedRules.quantOverlays.fundingMaxSkewTicks || 2,
-      drawdownThrottleEnabled: true,
-      drawdownSoftTriggerFraction: hydratedRules.quantOverlays.drawdownSoftTriggerFraction || 0.5,
-      drawdownThrottleScale: hydratedRules.quantOverlays.drawdownThrottleScale || 0.5,
-    };
-    if (
-      (hydratedRules.s1.netBreakEvenTriggerR === 1.5 && hydratedRules.s1.trailActivationR === 1.5) ||
-      hydratedRules.s1.trailActivationR <= hydratedRules.s1.netBreakEvenTriggerR
-    ) {
-      hydratedRules.s1.netBreakEvenTriggerR = 1.25;
-      hydratedRules.s1.trailActivationR = 1.55;
-      hydratedRules.s1.trailAtrMult = 2.2;
-      hydratedRules.s1.maxProfitCapR = 2.6;
-      hydratedRules.s1.enablePartialTp = false;
-    }
-    if (hydratedRules.s2.maxEffectiveLeverage > 1.2) {
-      hydratedRules.s2.maxEffectiveLeverage = 1.2;
-    }
-    stored.strategy_rules = cloneCoinbaseStrategyRules(hydratedRules);
-    stored.v2191_coinbase_repair_applied = true;
-    schedulePersist(false);
   }
 
   const normalizedMode: "paper" | "live" = stored.mode === "live" ? "live" : "paper";
@@ -5421,6 +5503,7 @@ export function getCoinbaseConfig(userId: number): CoinbaseUserConfig {
     s1_sol_enabled: stored.s1_sol_enabled !== false,
     s2_allow_short: hydratedRules.s2.allowShort,
     v2191_coinbase_repair_applied: true,
+    v2192_overlays_enforced: true,
     cdp_key_name: decryptSecret(stored.cdp_key_name || ""),
     cdp_private_key_pem: decryptSecret(stored.cdp_private_key_pem || ""),
   };
@@ -5583,12 +5666,17 @@ export function getCoinbaseTrades(
   const uid = Math.trunc(userId);
   const maxItems = Math.max(1, Math.min(1000, Math.trunc(limit)));
   const includeArchived = Boolean(opts?.includeArchived);
+  const paperResetMs = includeArchived ? NaN : getPaperBaselineResetMs(uid);
   const out: CoinbaseTradeRecord[] = [];
   for (let i = coinbaseTradesList.length - 1; i >= 0; i--) {
     const tr = coinbaseTradesList[i];
     if (tr.user_id !== uid) continue;
     if (mode && tr.mode !== mode) continue;
     if (!includeArchived && tr.archived) continue;
+    if (!includeArchived && tr.mode === "paper" && Number.isFinite(paperResetMs)) {
+      const trMs = Date.parse(tr.closed_at || tr.created_at);
+      if (Number.isFinite(trMs) && trMs < paperResetMs) continue;
+    }
     out.push({ ...tr });
     if (out.length >= maxItems) break;
   }
@@ -5646,6 +5734,25 @@ export function archiveCoinbasePaperTrades(
     }
   }
   if (activePaperIndices.length === 0) {
+    // Even with 0 active paper trades, a manual baseline reset (!onlyOversized) MUST archive
+    // any lingering unarchived paper equity snapshots so Drawdown/Curve stay strictly at 0!
+    if (!onlyOversized) {
+      let archivedSnapshotsCount = 0;
+      const snaps = coinbaseEquitySnapshotsMap.get(uid);
+      if (snaps && snaps.length > 0) {
+        for (let i = 0; i < snaps.length; i++) {
+          if (snaps[i].mode === "paper" && !snaps[i].archived) {
+            snaps[i] = { ...snaps[i], archived: true, baseline_id: baselineId };
+            archivedSnapshotsCount++;
+          }
+        }
+      }
+      if (archivedSnapshotsCount > 0) {
+        saveCoinbaseConfig(uid, { paper_baseline_reset_at: nowIso }, { durableSync: true });
+        schedulePersist(true, true);
+        return { archivedCount: 0, archivedSnapshotsCount, baselineId };
+      }
+    }
     return { archivedCount: 0, archivedSnapshotsCount: 0, baselineId: null };
   }
 
@@ -5725,6 +5832,10 @@ export function getCoinbaseRealizedPnlSince(
   system?: CoinbaseSubSystemOwner
 ): number {
   const uid = Math.trunc(userId);
+  const paperResetMs = mode === "paper" ? getPaperBaselineResetMs(uid) : NaN;
+  const effectiveSinceMs = Number.isFinite(paperResetMs)
+    ? Math.max(sinceEpochMs, paperResetMs)
+    : sinceEpochMs;
   let sum = 0;
   for (let i = coinbaseTradesList.length - 1; i >= 0; i--) {
     const tr = coinbaseTradesList[i];
@@ -5732,7 +5843,7 @@ export function getCoinbaseRealizedPnlSince(
     if (tr.archived) continue;
     if (system && tr.system !== system) continue;
     const ms = Date.parse(tr.closed_at || tr.created_at);
-    if (Number.isFinite(ms) && ms >= sinceEpochMs) {
+    if (Number.isFinite(ms) && ms >= effectiveSinceMs) {
       sum += Number(tr.pnl_usd) || 0;
     }
   }
@@ -5772,12 +5883,27 @@ export function appendCoinbaseEquitySnapshotsBatch(
 
 export function getCoinbaseEquitySnapshots(
   userId: number,
-  opts?: { includeArchived?: boolean }
+  opts?: { includeArchived?: boolean; sinceIso?: string | null }
 ): CoinbaseEquitySnapshot[] {
+  const uid = Math.trunc(userId);
   const includeArchived = Boolean(opts?.includeArchived);
-  const arr = coinbaseEquitySnapshotsMap.get(Math.trunc(userId)) || [];
+  const explicitSinceMs = opts?.sinceIso ? Date.parse(opts.sinceIso) : NaN;
+  const paperResetMs = includeArchived
+    ? NaN
+    : Number.isFinite(explicitSinceMs)
+      ? explicitSinceMs
+      : getPaperBaselineResetMs(uid);
+  const arr = coinbaseEquitySnapshotsMap.get(uid) || [];
   return arr
-    .filter((s) => includeArchived || !s.archived)
+    .filter((s) => {
+      if (includeArchived) return true;
+      if (s.archived) return false;
+      if (s.mode === "paper" && Number.isFinite(paperResetMs)) {
+        const snapMs = Date.parse(s.ts_iso);
+        if (!Number.isFinite(snapMs) || snapMs < paperResetMs) return false;
+      }
+      return true;
+    })
     .map((s) => ({ ...s }));
 }
 

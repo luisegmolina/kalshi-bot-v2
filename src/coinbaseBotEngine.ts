@@ -678,6 +678,12 @@ export class CoinbaseUserBot {
     }
   }
 
+  clearPendingPaperEquityBuffer(): void {
+    if (this.pendingEquityBuffer.length > 0) {
+      this.pendingEquityBuffer = this.pendingEquityBuffer.filter((s) => s.mode !== "paper");
+    }
+  }
+
   private checkOrderRateLimit(nowMs = Date.now()): boolean {
     const cfg = getCoinbaseConfig(this.userId);
     this.orderTimestampsWindowMs = this.orderTimestampsWindowMs.filter((ts) => nowMs - ts < 60_000);

@@ -1332,6 +1332,7 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
       if (!enforceWriteRateLimit(req, res, `cbresetbase:${user.id}`, 10)) return;
       const reason = String(req.body?.reason || "manual_paper_baseline_reset").slice(0, 120);
       const result = resetCoinbasePaperBaseline(user.id, reason);
+      coinbaseBotManager.getBot(user.id).clearPendingPaperEquityBuffer();
       recordAudit(
         user.id,
         user.email,
@@ -1528,7 +1529,6 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
         };
       }
 
-      const cfg = getCoinbaseConfigForClient(user.id);
       const supState = portfolioRiskSupervisor.getUserState(user.id);
       const valBudget = validatePortfolioBudgetConfig(supState.budget).budget;
 
@@ -1559,6 +1559,7 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
         reason: "legacy_oversized_paper_baseline_v2191",
       });
       if (autoArchiveRes.archivedCount > 0) {
+        coinbaseBotManager.getBot(user.id).clearPendingPaperEquityBuffer();
         logEvent(
           "INFO",
           `📦 Archivados automáticamente ${autoArchiveRes.archivedCount} trades Paper legados distorsionados (sin borrar) para iniciar base limpia acorde al capital Paper ($${capitalBase.paperBaseUsd.toFixed(2)}).`,
@@ -1566,11 +1567,16 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
         );
       }
 
+      const latestCfg = getCoinbaseConfigForClient(user.id);
+      const paperBaselineResetAt = latestCfg.paper_baseline_reset_at ?? null;
       const trades = getCoinbaseTrades(user.id, undefined, 1000, { includeArchived: false });
       const archivedTrades = getArchivedCoinbaseTrades(user.id, undefined, 50).map((t) =>
         enrichCoinbaseTradeRecord(t)
       );
-      const snapshots = getCoinbaseEquitySnapshots(user.id, { includeArchived: false });
+      const snapshots = getCoinbaseEquitySnapshots(user.id, {
+        includeArchived: false,
+        sinceIso: paperBaselineResetAt,
+      });
 
       const liveReport = buildCoinbaseAnalyticsReport({
         trades,
@@ -1578,13 +1584,14 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
         initialCapitalUsd: capitalBase.initialCapitalUsd,
         modeFilter,
         assetFilter,
+        paperBaselineResetAt,
       });
 
       const s1AssetSemaphores = computeS1AssetValidationSemaphores(trades);
 
       res.json({
         ok: true,
-        active_mode: cfg.mode,
+        active_mode: latestCfg.mode,
         mode_filter: modeFilter,
         asset_filter: assetFilter,
         counts_by_mode: liveReport.modeCounts,
@@ -1594,7 +1601,7 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
         live: liveReport,
         archived_paper_count: archivedTrades.filter((t) => t.mode === "paper").length,
         archived_trades: archivedTrades,
-        paper_baseline_reset_at: cfg.paper_baseline_reset_at ?? null,
+        paper_baseline_reset_at: paperBaselineResetAt,
         balance_sync_warning: coinbaseBalance.error || null,
         empirical_backtest: getEmpiricalSummary(),
       });

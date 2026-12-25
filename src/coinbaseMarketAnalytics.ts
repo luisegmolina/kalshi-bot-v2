@@ -910,18 +910,27 @@ export function buildCoinbaseAnalyticsReport(params: {
   initialCapitalUsd: number;
   modeFilter?: "all" | "paper" | "live";
   assetFilter?: "ALL" | CryptoAssetSymbol;
+  paperBaselineResetAt?: string | null;
 }): CoinbaseAnalyticsReport {
   const modeFilter = String(params.modeFilter || "all").trim().toLowerCase() as "all" | "paper" | "live";
   const assetFilter = String(params.assetFilter || "ALL").trim().toUpperCase() as "ALL" | CryptoAssetSymbol;
   const rawCap = Number(params.initialCapitalUsd);
   const initialCapitalUsd = Number.isFinite(rawCap) && rawCap >= 0 ? Number(rawCap.toFixed(2)) : 5250;
+  const paperResetMs = params.paperBaselineResetAt ? Date.parse(params.paperBaselineResetAt) : NaN;
 
   const normMode = (m: unknown): "paper" | "live" =>
     String(m || "paper").trim().toLowerCase() === "live" ? "live" : "paper";
   const normAsset = (a: unknown): string => String(a || "").trim().toUpperCase();
 
   const allTrades = Array.isArray(params.trades)
-    ? params.trades.filter((t) => Boolean(t) && !t.archived)
+    ? params.trades.filter((t) => {
+        if (!t || t.archived) return false;
+        if (normMode(t.mode) === "paper" && Number.isFinite(paperResetMs)) {
+          const tsMs = Date.parse(t.closed_at || t.created_at);
+          if (Number.isFinite(tsMs) && tsMs < paperResetMs) return false;
+        }
+        return true;
+      })
     : [];
   const assetMatchedAllModes = allTrades.filter((t) =>
     assetFilter === "ALL" ? true : normAsset(t.asset) === assetFilter
@@ -966,56 +975,34 @@ export function buildCoinbaseAnalyticsReport(params: {
     }
   }
 
-  // Build equity curve from filtered trades if snapshots are absent or asset/mode-filtered
+  // Always build equity curve & Max Drawdown strictly from the active closed-trade subset
+  // (after excluding archived & pre-baseline Paper trades). When filteredTrades.length === 0,
+  // equityCurve MUST stay empty and maxDrawdownPct MUST be 0.00% — never polluted by stale snapshots.
   const equityCurve: CoinbaseAnalyticsEquityPoint[] = [];
-  const canUseSnapshots =
-    assetFilter === "ALL" &&
-    Array.isArray(params.snapshots) &&
-    params.snapshots.length >= 2 &&
-    filteredTrades.length === 0;
-
   let peakEq = initialCapitalUsd;
   let maxDdPct = 0;
 
-  if (canUseSnapshots && params.snapshots) {
-    const snaps = params.snapshots.filter((s) => (modeFilter === "all" ? true : s.mode === modeFilter));
-    for (const s of snaps) {
-      const tsSec = Math.floor(Date.parse(s.ts_iso) / 1000);
-      if (!Number.isFinite(tsSec) || tsSec <= 0) continue;
-      const eq = Number(s.equity_usd) || initialCapitalUsd;
-      if (eq > peakEq) peakEq = eq;
-      const ddPct = peakEq > 0 ? ((peakEq - eq) / peakEq) * 100 : 0;
-      if (ddPct > maxDdPct) maxDdPct = ddPct;
-      equityCurve.push({
-        time: tsSec,
-        tsIso: s.ts_iso,
-        equityUsd: Number(eq.toFixed(2)),
-        drawdownPct: Number((-ddPct).toFixed(2)),
-        cumPnlUsd: Number((eq - initialCapitalUsd).toFixed(2)),
-      });
-    }
-  } else {
-    let cumPnl = 0;
-    let lastTs = 0;
-    for (const t of filteredTrades) {
-      let tsSec = Math.floor(Date.parse(t.created_at) / 1000);
-      if (!Number.isFinite(tsSec) || tsSec <= 0) tsSec = lastTs + 60;
-      if (tsSec <= lastTs) tsSec = lastTs + 1;
-      lastTs = tsSec;
+  let cumPnl = 0;
+  let lastTs = 0;
+  for (const t of filteredTrades) {
+    const tsIso = t.closed_at || t.created_at;
+    let tsSec = Math.floor(Date.parse(tsIso) / 1000);
+    if (!Number.isFinite(tsSec) || tsSec <= 0) tsSec = lastTs + 60;
+    if (tsSec <= lastTs) tsSec = lastTs + 1;
+    lastTs = tsSec;
 
-      cumPnl += Number(t.pnl_usd) || 0;
-      const eq = initialCapitalUsd + cumPnl;
-      if (eq > peakEq) peakEq = eq;
-      const ddPct = peakEq > 0 ? ((peakEq - eq) / peakEq) * 100 : 0;
-      if (ddPct > maxDdPct) maxDdPct = ddPct;
-      equityCurve.push({
-        time: tsSec,
-        tsIso: t.created_at,
-        equityUsd: Number(eq.toFixed(2)),
-        drawdownPct: Number((-ddPct).toFixed(2)),
-        cumPnlUsd: Number(cumPnl.toFixed(2)),
-      });
-    }
+    cumPnl += Number(t.pnl_usd) || 0;
+    const eq = initialCapitalUsd + cumPnl;
+    if (eq > peakEq) peakEq = eq;
+    const ddPct = peakEq > 0 ? ((peakEq - eq) / peakEq) * 100 : 0;
+    if (ddPct > maxDdPct) maxDdPct = ddPct;
+    equityCurve.push({
+      time: tsSec,
+      tsIso,
+      equityUsd: Number(eq.toFixed(2)),
+      drawdownPct: Number((-ddPct).toFixed(2)),
+      cumPnlUsd: Number(cumPnl.toFixed(2)),
+    });
   }
 
   const profitFactor =
