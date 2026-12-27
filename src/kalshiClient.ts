@@ -694,6 +694,13 @@ export class KalshiClient {
         pruned++;
       }
     }
+    const shardCap = aggressive ? 24 : 64;
+    while (this.seriesShardMap.size > shardCap) {
+      const oldest = this.seriesShardMap.keys().next().value;
+      if (oldest === undefined) break;
+      this.seriesShardMap.delete(oldest);
+      pruned++;
+    }
     return pruned;
   }
 

@@ -501,6 +501,15 @@ export class MicrostructureMarkoutTracker {
     return rec;
   }
 
+  /** Trims oldest markout records down to maxKeep during aggressive memory relief. */
+  trimTo(maxKeep: number): number {
+    const cap = Math.max(20, Math.trunc(maxKeep));
+    if (this.records.length <= cap) return 0;
+    const drop = this.records.length - cap;
+    this.records.splice(0, drop);
+    return drop;
+  }
+
   /** Updates +5s, +30s, +60s signed markouts (cents vs entry price) from live mid/bid quote. */
   onQuoteTick(ticker: string, side: "yes" | "no", currentPriceCents: number, nowMs = Date.now()): number {
     if (!Number.isFinite(currentPriceCents) || currentPriceCents <= 0) return 0;

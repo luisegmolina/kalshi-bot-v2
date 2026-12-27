@@ -454,6 +454,7 @@ export class BrtiStreamHub {
       }
     }
     const minTickSec = Math.floor((nowMs - maxAgeMs) / 1000);
+    const maxTicksPerSeries = maxAgeMs <= 5 * 60_000 ? 180 : 600;
     for (const [series, arr] of this.ticks1sBySeries.entries()) {
       if (arr.length === 0) {
         this.ticks1sBySeries.delete(series);
@@ -467,6 +468,11 @@ export class BrtiStreamHub {
       if (dropCount > 0) {
         arr.splice(0, dropCount);
         pruned += dropCount;
+      }
+      if (arr.length > maxTicksPerSeries) {
+        const extra = arr.length - maxTicksPerSeries;
+        arr.splice(0, extra);
+        pruned += extra;
       }
       if (arr.length === 0) {
         this.ticks1sBySeries.delete(series);

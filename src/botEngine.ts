@@ -2354,12 +2354,24 @@ export class TradingBot {
       pruned++;
     }
     const maxTwapAgeMs = (aggressive ? 3 : 10) * 60_000;
+    const maxTwapSamplesPerTicker = aggressive ? 60 : 120;
     for (const [tk, arr] of this.twapSamplesByTicker.entries()) {
       const lastTs = arr.length > 0 ? arr[arr.length - 1].tsMs : 0;
       if (!this.openPositions[tk] && (arr.length === 0 || nowMs - lastTs > maxTwapAgeMs)) {
         this.twapSamplesByTicker.delete(tk);
         pruned++;
+      } else if (arr.length > maxTwapSamplesPerTicker) {
+        const drop = arr.length - maxTwapSamplesPerTicker;
+        arr.splice(0, drop);
+        pruned += drop;
       }
+    }
+    while (this.twapSamplesByTicker.size > (aggressive ? 40 : 80)) {
+      const oldest = this.twapSamplesByTicker.keys().next().value;
+      if (oldest === undefined) break;
+      if (this.openPositions[oldest]) break;
+      this.twapSamplesByTicker.delete(oldest);
+      pruned++;
     }
     while (this.marketTargetByTicker.size > (aggressive ? 40 : 80)) {
       const oldest = this.marketTargetByTicker.keys().next().value;
@@ -2459,6 +2471,55 @@ export class TradingBot {
       this.recentGlobalSlTimestamps = this.recentGlobalSlTimestamps.filter((ts) => nowSec - ts < 3600);
       pruned += Math.max(0, before - this.recentGlobalSlTimestamps.length);
     }
+    const maxActiveMarketAgeMs = (aggressive ? 10 : 30) * 60_000;
+    for (const [ser, entry] of this.activeMarketsBySeries.entries()) {
+      if (nowMs - entry.ts > maxActiveMarketAgeMs || (entry.closeMs > 0 && nowMs - entry.closeMs > 10 * 60_000)) {
+        this.activeMarketsBySeries.delete(ser);
+        pruned++;
+      }
+    }
+    while (this.activeMarketsBySeries.size > (aggressive ? 24 : 48)) {
+      const oldest = this.activeMarketsBySeries.keys().next().value;
+      if (oldest === undefined) break;
+      this.activeMarketsBySeries.delete(oldest);
+      pruned++;
+    }
+    while (this.spotContextBySeries.size > (aggressive ? 24 : 48)) {
+      const oldest = this.spotContextBySeries.keys().next().value;
+      if (oldest === undefined) break;
+      this.spotContextBySeries.delete(oldest);
+      pruned++;
+    }
+    const outcomeCap = aggressive ? 80 : 160;
+    const outcomeKeys = Object.keys(this.lastRoundOutcomeByTicker);
+    if (outcomeKeys.length > outcomeCap) {
+      const drop = outcomeKeys.length - outcomeCap;
+      for (let i = 0; i < drop; i++) {
+        delete this.lastRoundOutcomeByTicker[outcomeKeys[i]];
+        pruned++;
+      }
+    }
+    const funnelSeriesKeys = Object.keys(this.automatonFunnel.by_series || {});
+    if (funnelSeriesKeys.length > 32) {
+      for (let i = 0; i < funnelSeriesKeys.length - 32; i++) {
+        delete this.automatonFunnel.by_series[funnelSeriesKeys[i]];
+        pruned++;
+      }
+    }
+    const postSlipKeys = Object.keys(this.automatonFunnel.post_antislip_reasons || {});
+    if (postSlipKeys.length > 32) {
+      for (let i = 0; i < postSlipKeys.length - 32; i++) {
+        delete this.automatonFunnel.post_antislip_reasons[postSlipKeys[i]];
+        pruned++;
+      }
+    }
+    if (aggressive) {
+      pruned += this.markoutTracker.trimTo(120);
+      if (this.lastAnalysis && Array.isArray((this.lastAnalysis as any).candles_tail) && (this.lastAnalysis as any).candles_tail.length > 20) {
+        (this.lastAnalysis as any).candles_tail = (this.lastAnalysis as any).candles_tail.slice(-20);
+        pruned++;
+      }
+    }
     pruned += this.panicFadeTracker.pruneStaleState(nowMs, aggressive ? 2 * 60_000 : 5 * 60_000);
     pruned += this.quantOfiTracker.pruneStaleState(nowMs, aggressive);
     pruned += this.quantShadowSim.pruneStaleState(nowMs, aggressive);
@@ -2466,6 +2527,33 @@ export class TradingBot {
       pruned += this.client.pruneInstanceCaches(nowMs, aggressive);
     }
     return pruned;
+  }
+
+  /**
+   * Hot-reloads in-memory strategy/config caches immediately after saving Configuration
+   * so strategy_mode, copilot_endgame_only, weekend_auto_schedule, and Sprint 2 flags
+   * take effect on the very next tick without restarting the process.
+   */
+  reloadConfig(updatedCfg: BotConfig): void {
+    this.lastAnalysis = null;
+    this.lastAutoProfileDecision = null;
+    this.activeMarketCache = null;
+    this.activeMarketsBySeries.clear();
+    this.lastMultiScan = [];
+    this.lastMarketData = {};
+    this.lastIdleSync = 0;
+    this.sprint2CalibrationCache = null;
+    this.plattCalibrationCache = null;
+    this.lastBottleneckSummaryEs = "";
+    this.resetBottleneckWindow(Date.now());
+    if (updatedCfg?.mode) {
+      this.openPositions = getOpenPositions(updatedCfg.mode, this.userId);
+    }
+    try {
+      this.reconcileDailyLimits(updatedCfg);
+    } catch {
+      // Best-effort daily limit sync on hot-reload
+    }
   }
 
   private getRuntimeConfig(): BotConfig {
@@ -7075,6 +7163,7 @@ export class TradingBot {
     const client = this.getClient(cfg);
     const series = cfg.series_ticker;
 
+    const persistedStrategyMode = String(cfg.strategy_mode || "smart_15m_automaton");
     const weekendAutoActive = Number(cfg.weekend_auto_schedule ?? 0) === 1 && isInWeekendOverreactionWindow();
     let weekendOverlayActive = false;
     if (cfg.strategy_mode === "weekend_overreaction" || weekendAutoActive) {
@@ -7100,7 +7189,9 @@ export class TradingBot {
         strategy_mode: "copilot_endgame",
         copilot_endgame_only: 1,
         auto_endgame_harvest: 1,
-      };
+        _weekend_overlay_active: true,
+        _base_strategy_mode: persistedStrategyMode,
+      } as BotConfig;
     }
 
     if (!inSchedule && cfg.strategy_mode !== "copilot_manual") {
@@ -8522,8 +8613,12 @@ export class TradingBot {
     const eligibleTickers = new Set(eligible.map((candidate) => candidate.ticker));
     markMlEntryBlocks("downstream_entry_risk_gate", eligibleTickers);
 
+    const diagStratLabel = weekendOverlayActive
+      ? `${persistedStrategyMode}+weekend_endgame`
+      : stratCur;
+
     if (!eligible.length) {
-      this.recordBottleneckScanTick(0, Date.now(), cfg.mode, stratCur);
+      this.recordBottleneckScanTick(0, Date.now(), cfg.mode, diagStratLabel);
       return;
     }
 
@@ -8709,7 +8804,7 @@ export class TradingBot {
         }
       }
     }
-    this.recordBottleneckScanTick(enteredCount, Date.now(), cfg.mode, stratCur);
+    this.recordBottleneckScanTick(enteredCount, Date.now(), cfg.mode, diagStratLabel);
   }
 
   private pruneExpiredParityArbPositions(nowMs = Date.now()): void {

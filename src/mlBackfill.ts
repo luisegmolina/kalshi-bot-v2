@@ -64,6 +64,19 @@ export function resetMlBackfillNotFoundCache(): void {
   notFoundMissCountByTicker.clear();
 }
 
+export function pruneMlBackfillCaches(aggressive = false): number {
+  const cap = aggressive ? 50 : 200;
+  if (notFoundMissCountByTicker.size <= cap) return 0;
+  let pruned = 0;
+  while (notFoundMissCountByTicker.size > cap) {
+    const oldest = notFoundMissCountByTicker.keys().next().value;
+    if (oldest === undefined) break;
+    notFoundMissCountByTicker.delete(oldest);
+    pruned++;
+  }
+  return pruned;
+}
+
 function isPermanentKalshiNotFoundError(err: unknown): boolean {
   const msg = String((err as any)?.message || err || "").toLowerCase();
   if (msg.includes("insufficient_shard_balance") || msg.includes("insufficient_balance")) return false;

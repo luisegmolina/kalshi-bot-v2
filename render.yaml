@@ -31,7 +31,9 @@ services:
         generateValue: true
       - key: ENCRYPTION_KEY
         generateValue: true
+      - key: MALLOC_ARENA_MAX
+        value: "2"
       - key: FREE_TRIAL_DAYS
-        value: "7"
+        value: "0"
       - key: ALLOW_LIVE_TRADING
         value: "0"

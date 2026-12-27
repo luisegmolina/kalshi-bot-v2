@@ -2,11 +2,12 @@ import express, { type Request, type Router } from "express";
 import {
   disableUserTotp,
   enableUserTotp,
+  getConfig,
   getUserTotpState,
   logEvent,
   recordAudit,
   setPendingUserTotpSecret,
-  verifyPassword,
+  verifyPasswordAsync,
   type User,
 } from "../database.js";
 import { buildOtpAuthUri, generateTotpSecret, verifyTotpCode } from "../totp.js";
@@ -51,13 +52,20 @@ export function createSecurityRouter(deps: SecurityRoutesDeps): Router {
     res.json({ ok: true, enabled: true });
   });
 
-  router.post("/api/security/2fa/disable", (req, res) => {
+  router.post("/api/security/2fa/disable", async (req, res) => {
     const user = getCurrentUser(req);
+    if (user.role === "admin" && getConfig(user.id).mode === "live") {
+      res.status(403).json({
+        ok: false,
+        error: "No puedes desactivar 2FA de administrador mientras el entorno LIVE esté activo. Cambia primero a DEMO.",
+      });
+      return;
+    }
     const code = String(req.body?.code || "").trim();
     const password = String(req.body?.password || "");
     const state = getUserTotpState(user.id);
     const validCode = state.secret && verifyTotpCode(state.secret, code);
-    const validPw = password && verifyPassword(password, user.password_hash);
+    const validPw = password ? await verifyPasswordAsync(password, user.password_hash) : false;
     if (!validCode && !validPw) {
       res.status(400).json({ ok: false, error: "Ingresa tu código 2FA actual o tu contraseña de acceso para desactivar 2FA." });
       return;

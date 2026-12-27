@@ -1,6 +1,7 @@
 import express, { type Request, type Router } from "express";
 import {
   getConfig,
+  getUserTotpState,
   isSubscriptionActive,
   logEvent,
   recordAudit,
@@ -546,6 +547,9 @@ export function createTradingRouter(deps: TradingRoutesDeps): Router {
     b.persistRiskState();
     logEvent("INFO", labelEs, user.id);
     const updatedCfg = getConfig(user.id);
+    if (opMode !== "close_only") {
+      b.reloadConfig(updatedCfg);
+    }
     res.json({
       ok: true,
       quick_op_mode: opMode,
@@ -569,6 +573,14 @@ export function createTradingRouter(deps: TradingRoutesDeps): Router {
     }
     if (cfg.mode === "live" && process.env.ALLOW_LIVE_TRADING !== "1") {
       res.status(403).json({ ok: false, error: "Modo LIVE bloqueado por ALLOW_LIVE_TRADING." });
+      return;
+    }
+    if (cfg.mode === "live" && user.role === "admin" && !getUserTotpState(user.id).enabled) {
+      res.status(403).json({
+        ok: false,
+        needs_totp_setup: true,
+        error: "Seguridad Admin LIVE: debes habilitar 2FA (Authenticator) en Configuración antes de operar en LIVE.",
+      });
       return;
     }
     const ticker = String(req.body?.ticker || "").trim();
@@ -614,6 +626,14 @@ export function createTradingRouter(deps: TradingRoutesDeps): Router {
     }
     if (cfg.mode === "live" && process.env.ALLOW_LIVE_TRADING !== "1") {
       res.status(403).json({ ok: false, error: "Modo LIVE bloqueado por ALLOW_LIVE_TRADING." });
+      return;
+    }
+    if (cfg.mode === "live" && user.role === "admin" && !getUserTotpState(user.id).enabled) {
+      res.status(403).json({
+        ok: false,
+        needs_totp_setup: true,
+        error: "Seguridad Admin LIVE: debes habilitar 2FA (Authenticator) en Configuración antes de operar en LIVE.",
+      });
       return;
     }
     const ticker = String(req.body?.ticker || "").trim();

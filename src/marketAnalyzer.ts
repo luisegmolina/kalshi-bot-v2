@@ -1690,8 +1690,14 @@ export async function analyzeMarket(params: {
       reason = activeEndgameSignal.reason;
     } else {
       decision = "wait";
-      const tpManualLbl = Math.trunc(Number(cfg.tp_cents ?? 16));
-      reason = `Modo Copiloto + Endgame 1:30: cuidando tus entradas manuales (${tpManualLbl > 0 ? `TP +${tpManualLbl}¢ + Escudo` : "Escudo Target"}) y esperando cierre Élite (~1:30, 89–94¢, ≥2.5× ATR). ${endgameEval.reason || ""}`.trim();
+      const isWeekendOverlay = Boolean((cfg as BotConfig & { _weekend_overlay_active?: boolean })._weekend_overlay_active);
+      if (isWeekendOverlay) {
+        const baseStrat = String((cfg as BotConfig & { _base_strategy_mode?: string })._base_strategy_mode || "smart_15m_automaton");
+        reason = `Horario Fin de Semana (${baseStrat} · pausa Mid-Round hasta Dom 18:00 ET): operando Reversión Finde + Endgame Élite 1:30. ${endgameEval.reason || ""}`.trim();
+      } else {
+        const tpManualLbl = Math.trunc(Number(cfg.tp_cents ?? 16));
+        reason = `Modo Copiloto + Endgame 1:30: cuidando tus entradas manuales (${tpManualLbl > 0 ? `TP +${tpManualLbl}¢ + Escudo` : "Escudo Target"}) y esperando cierre Élite (~1:30, 89–94¢, ≥2.5× ATR). ${endgameEval.reason || ""}`.trim();
+      }
     }
   } else if (!midRoundGammaGate.allowed) {
     decision = "wait";

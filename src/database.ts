@@ -797,9 +797,13 @@ export function pruneDatabaseCaches(aggressive = false): number {
     mlQualityReportCache = null;
     pruned++;
   }
-  if (mlInvalidPriceErrorLoggedByHour.size > 200) {
+  if (aggressive || mlInvalidPriceErrorLoggedByHour.size > 200) {
     pruned += mlInvalidPriceErrorLoggedByHour.size;
     mlInvalidPriceErrorLoggedByHour.clear();
+  }
+  if (aggressive || isoDayKeyCache.size > 1000) {
+    pruned += isoDayKeyCache.size;
+    isoDayKeyCache.clear();
   }
   if (tradesList.length > MAX_TRADES_IN_MEMORY) {
     const drop = tradesList.length - MAX_TRADES_IN_MEMORY;
@@ -835,8 +839,13 @@ export function pruneDatabaseCaches(aggressive = false): number {
       telemetryList.splice(0, drop);
       pruned += drop;
     }
-    if (auditLogsList.length > 1000) {
-      const drop = auditLogsList.length - 1000;
+    if (logsList.length > 300) {
+      const drop = logsList.length - 300;
+      logsList.splice(0, drop);
+      pruned += drop;
+    }
+    if (auditLogsList.length > 600) {
+      const drop = auditLogsList.length - 600;
       auditLogsList.splice(0, drop);
       pruned += drop;
     }
@@ -2018,25 +2027,77 @@ export function getPersistenceDiagnostics(): PersistenceDiagnostics {
   };
 }
 
-export function hashPassword(password: string): string {
+export const PBKDF2_ITERATIONS = 600_000;
+export const PBKDF2_LEGACY_ITERATIONS = 120_000;
+
+function parsePasswordHash(stored: string): { iterations: number; salt: string; expectedHex: string } | null {
+  if (!stored || typeof stored !== "string") return null;
+  const parts = stored.split("$");
+  if (parts.length === 4 && parts[0] === "pbkdf2") {
+    const iters = Math.trunc(Number(parts[1]));
+    if (!Number.isFinite(iters) || iters < 100_000 || iters > 2_000_000) return null;
+    if (!parts[2] || !parts[3]) return null;
+    return { iterations: iters, salt: parts[2], expectedHex: parts[3] };
+  }
+  if (parts.length === 3 && parts[0] === "pbkdf2") {
+    if (!parts[1] || !parts[2]) return null;
+    return { iterations: PBKDF2_LEGACY_ITERATIONS, salt: parts[1], expectedHex: parts[2] };
+  }
+  return null;
+}
+
+export function needsPasswordRehash(stored: string): boolean {
+  const parsed = parsePasswordHash(stored);
+  return Boolean(parsed && parsed.iterations < PBKDF2_ITERATIONS);
+}
+
+export function hashPassword(password: string, iterations = PBKDF2_ITERATIONS): string {
+  const iters = Math.max(100_000, Math.min(2_000_000, Math.trunc(Number(iterations) || PBKDF2_ITERATIONS)));
   const salt = crypto.randomBytes(16).toString("hex");
-  const dk = crypto.pbkdf2Sync(password, salt, 120_000, 32, "sha256").toString("hex");
-  return `pbkdf2$${salt}$${dk}`;
+  const dk = crypto.pbkdf2Sync(password, salt, iters, 32, "sha256").toString("hex");
+  return `pbkdf2$${iters}$${salt}$${dk}`;
+}
+
+export function hashPasswordAsync(password: string, iterations = PBKDF2_ITERATIONS): Promise<string> {
+  const iters = Math.max(100_000, Math.min(2_000_000, Math.trunc(Number(iterations) || PBKDF2_ITERATIONS)));
+  const salt = crypto.randomBytes(16).toString("hex");
+  return new Promise((resolve, reject) => {
+    crypto.pbkdf2(password, salt, iters, 32, "sha256", (err, derived) => {
+      if (err) return reject(err);
+      resolve(`pbkdf2$${iters}$${salt}$${derived.toString("hex")}`);
+    });
+  });
 }
 
 export function verifyPassword(password: string, stored: string): boolean {
   try {
-    const parts = stored.split("$");
-    if (parts.length !== 3) return false;
-    const [, salt, expectedHex] = parts;
-    const dk = crypto.pbkdf2Sync(password, salt, 120_000, 32, "sha256").toString("hex");
+    const parsed = parsePasswordHash(stored);
+    if (!parsed) return false;
+    const dk = crypto.pbkdf2Sync(password, parsed.salt, parsed.iterations, 32, "sha256").toString("hex");
     const a = Buffer.from(dk, "hex");
-    const b = Buffer.from(expectedHex, "hex");
+    const b = Buffer.from(parsed.expectedHex, "hex");
     if (a.length !== b.length) return false;
     return crypto.timingSafeEqual(a, b);
   } catch {
     return false;
   }
+}
+
+export function verifyPasswordAsync(password: string, stored: string): Promise<boolean> {
+  const parsed = parsePasswordHash(stored);
+  if (!parsed) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    crypto.pbkdf2(password, parsed.salt, parsed.iterations, 32, "sha256", (err, derived) => {
+      if (err) return resolve(false);
+      try {
+        const b = Buffer.from(parsed.expectedHex, "hex");
+        if (derived.length !== b.length) return resolve(false);
+        resolve(crypto.timingSafeEqual(derived, b));
+      } catch {
+        resolve(false);
+      }
+    });
+  });
 }
 
 let ephemeralDevAdminPass: string | null = null;
@@ -2112,6 +2173,21 @@ export function initDb(): void {
       existingAdmin.password_hash = hashPassword(adminPass);
       mutated = true;
     }
+  }
+  const adminAccount = Array.from(usersMap.values()).find((u) => u.role === "admin");
+  const envAdminTotpSecret = String(process.env.ADMIN_TOTP_SECRET || "")
+    .replace(/\s+/g, "")
+    .toUpperCase();
+  if (
+    adminAccount &&
+    envAdminTotpSecret &&
+    /^[A-Z2-7]{16,64}$/.test(envAdminTotpSecret) &&
+    !Number(adminAccount.totp_enabled || 0)
+  ) {
+    adminAccount.totp_secret = encryptSecret(envAdminTotpSecret);
+    adminAccount.totp_enabled = 1;
+    delete adminAccount.pending_totp_secret;
+    mutated = true;
   }
   if (!configsMap.has(1)) {
     configsMap.set(1, { user_id: 1, ...DEFAULT_CONFIG });
@@ -2193,6 +2269,44 @@ export function createUser(
   return { ...user };
 }
 
+export async function createUserAsync(
+  email: string,
+  password: string,
+  role: "admin" | "user" = "user",
+  plan = "pending",
+  days = 0
+): Promise<User | null> {
+  const emailClean = (email || "").trim().toLowerCase();
+  if (!emailClean || !password || password.length < 8) return null;
+  for (const u of usersMap.values()) {
+    if (u.email.toLowerCase() === emailClean) return null;
+  }
+  const passwordHash = await hashPasswordAsync(password);
+  for (const u of usersMap.values()) {
+    if (u.email.toLowerCase() === emailClean) return null;
+  }
+  const now = new Date();
+  const expires = days > 0 ? new Date(now.getTime() + days * 86400_000).toISOString() : null;
+  const uid = nextUserId++;
+  const user: User = {
+    id: uid,
+    email: emailClean,
+    password_hash: passwordHash,
+    role,
+    is_active: 1,
+    plan,
+    sub_expires_at: expires,
+    created_at: now.toISOString(),
+  };
+  usersMap.set(uid, user);
+  if (!configsMap.has(uid)) {
+    configsMap.set(uid, { user_id: uid, ...DEFAULT_CONFIG });
+    hydratedConfigCache.delete(uid);
+  }
+  schedulePersist(true, true);
+  return { ...user };
+}
+
 export function authenticateUser(email: string, password: string): User | null {
   const emailClean = (email || "").trim().toLowerCase();
   for (const u of usersMap.values()) {
@@ -2201,6 +2315,26 @@ export function authenticateUser(email: string, password: string): User | null {
         return { ...u };
       }
       return null;
+    }
+  }
+  return null;
+}
+
+export async function authenticateUserAsync(email: string, password: string): Promise<User | null> {
+  const emailClean = (email || "").trim().toLowerCase();
+  for (const u of usersMap.values()) {
+    if (u.email.toLowerCase() === emailClean) {
+      const ok = await verifyPasswordAsync(password, u.password_hash);
+      if (!ok) return null;
+      if (needsPasswordRehash(u.password_hash)) {
+        try {
+          u.password_hash = await hashPasswordAsync(password);
+          schedulePersist(true, true);
+        } catch {
+          // Keep existing valid hash if upgrade fails transiently
+        }
+      }
+      return { ...u };
     }
   }
   return null;
@@ -2221,6 +2355,7 @@ export function listUsers(): User[] {
 export function isSubscriptionActive(user: User | null): boolean {
   if (!user || !Number(user.is_active || 0)) return false;
   if (user.role === "admin" || user.plan === "lifetime") return true;
+  if (String(user.plan || "").trim().toLowerCase() === "pending") return false;
   if (!user.sub_expires_at) return false;
   const expMs = Date.parse(user.sub_expires_at);
   return Number.isFinite(expMs) && expMs > Date.now();
@@ -2750,7 +2885,7 @@ export function logEvent(level: string, rawMessage: string, userId = 1): void {
     level: lvlUp,
     message,
   });
-  // Cap at 400 logs per user
+  // Cap at 400 logs per user and 800 globally in memory to prevent unbounded RAM growth
   let count = 0;
   for (let i = logsList.length - 1; i >= 0; i--) {
     if (logsList[i].user_id === uid) {
@@ -2759,6 +2894,9 @@ export function logEvent(level: string, rawMessage: string, userId = 1): void {
         logsList.splice(i, 1);
       }
     }
+  }
+  if (logsList.length > 800) {
+    logsList.splice(0, logsList.length - 800);
   }
   // Mirror bot trades, warnings, and errors into Admin Forensic Telemetry timeline
   // (skip silenced [DEMO] noise while main bot is running in LIVE so it never pollutes LIVE warnings/errors).

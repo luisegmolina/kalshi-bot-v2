@@ -717,6 +717,40 @@ window.__stratLabel = window.__stratLabel || function (m) {
         renderMultiSeriesPickers();
       }
       onSizingModeChange();
+      updateSprint2BadgeCount(c);
+    }
+
+    const SPRINT2_FLAG_KEYS = [
+      "sprint2_staged_exit_enabled",
+      "sprint2_strict_price_floor_enabled",
+      "sprint2_isolate_gemini_exits_enabled",
+      "sprint2_silence_demo_503_in_live",
+      "sprint2_markout_logging_enabled",
+      "sprint2_phase_a_maker_enabled",
+      "sprint2_phase_d_twap_enabled",
+      "sprint2_calibrator_enabled",
+      "sprint2_eth_stricter_filter_enabled",
+    ];
+
+    function updateSprint2BadgeCount(cfgFallback) {
+      const badge = document.getElementById("sprint2FlagsCountBadge");
+      if (!badge) return;
+      let onCount = 0;
+      let total = SPRINT2_FLAG_KEYS.length;
+      for (const k of SPRINT2_FLAG_KEYS) {
+        const el = document.getElementById("cfg_" + k);
+        const val = el ? Number(el.value) : (cfgFallback && cfgFallback[k] !== undefined ? Number(cfgFallback[k]) : 0);
+        if (val === 1) onCount++;
+      }
+      const offCount = Math.max(0, total - onCount);
+      badge.textContent = `${onCount} ON · ${offCount} OFF`;
+      badge.className =
+        offCount === 0
+          ? "px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 font-mono text-[10px] font-bold"
+          : "px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-mono text-[10px] font-bold";
+    }
+    if (typeof window !== "undefined") {
+      window.addEventListener("DOMContentLoaded", () => updateSprint2BadgeCount());
     }
 
     function onStrategyModeSelectChange() {

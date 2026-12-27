@@ -6,9 +6,11 @@ import nunjucks from "nunjucks";
 import path from "path";
 import {
   authenticateUser,
+  authenticateUserAsync,
   clearLogs,
   clearTrades,
   createUser,
+  createUserAsync,
   deleteCustomPreset,
   deletePosition,
   deletePushSubscription,
@@ -35,6 +37,7 @@ import {
   getPersistenceDiagnostics,
   getRecentLogs,
   getRecentTrades,
+  getTodayRealizedPnl,
   getTodaySpend,
   getTradeByIdForUser,
   getTradesByTickerForUser,
@@ -226,6 +229,7 @@ import { createCoinbaseRouter } from "./src/routes/coinbaseRoutes.js";
 import { coinbaseBotManager } from "./src/coinbaseBotEngine.js";
 import { coinbaseBacktestJobManager } from "./src/coinbaseBacktestWorker.js";
 import { pruneOrderbookFlowHistory } from "./src/orderbookFlow.js";
+import { pruneMlBackfillCaches } from "./src/mlBackfill.js";
 import {
   centsToUsdExact,
   parseConfigNumericField,
@@ -268,7 +272,7 @@ if (!ENV_SECRET && String(process.env.NODE_ENV || "").trim().toLowerCase() === "
   throw new Error("[FATAL] SECRET_KEY is required in production (NODE_ENV=production).");
 }
 const SECRET_KEY = Buffer.from(ENV_SECRET || crypto.randomBytes(32).toString("hex"), "utf8");
-const FREE_TRIAL_DAYS = Number(process.env.FREE_TRIAL_DAYS ?? "7") || 0;
+const FREE_TRIAL_DAYS = Number(process.env.FREE_TRIAL_DAYS ?? "0") || 0;
 
 initDb();
 
@@ -1439,7 +1443,7 @@ app.get("/login", (_req, res) => {
   res.status(200).send(authPage("Iniciar Sesión", "/login", "Entrar al Panel", "/register", "¿No tienes cuenta? Regístrate"));
 });
 
-app.post("/login", (req, res) => {
+app.post("/login", async (req, res) => {
   const email = String(req.body?.email || "").trim();
   const emailLower = email.toLowerCase();
   const password = String(req.body?.password || "");
@@ -1474,7 +1478,7 @@ app.post("/login", (req, res) => {
       user = candidate;
     }
   } else {
-    user = authenticateUser(email, password);
+    user = await authenticateUserAsync(email, password);
   }
   if (!user) {
     recent.push(nowT);
@@ -1562,7 +1566,7 @@ app.get("/register", (_req, res) => {
   res.status(200).send(authPage("Crear Cuenta", "/register", "Registrarme", "/login", "¿Ya tienes cuenta? Inicia sesión"));
 });
 
-app.post("/register", (req, res) => {
+app.post("/register", async (req, res) => {
   const email = String(req.body?.email || "");
   const password = String(req.body?.password || "");
   const ip = clientIp(req) || "unknown";
@@ -1587,7 +1591,7 @@ app.post("/register", (req, res) => {
   setBoundedServerMap(REGISTER_ATTEMPTS, ip, recentRegs, 500);
 
   const plan = FREE_TRIAL_DAYS > 0 ? "trial" : "pending";
-  const user = createUser(email, password, "user", plan, FREE_TRIAL_DAYS);
+  const user = await createUserAsync(email, password, "user", plan, FREE_TRIAL_DAYS);
   if (!user) {
     res.status(400).send(authPage("Crear Cuenta", "/register", "Registrarme", "/login", "¿Ya tienes cuenta? Inicia sesión", "Ese correo ya está registrado o la contraseña es muy corta."));
     return;
@@ -2839,6 +2843,21 @@ app.get("/", (req, res) => {
     custom_presets: listCustomPresets(user.id),
     custom_presets_json: JSON.stringify(listCustomPresets(user.id)),
     totp_enabled: getUserTotpState(user.id).enabled,
+    ...(() => {
+      const s2Keys: Array<keyof BotConfig> = [
+        "sprint2_calibrator_enabled",
+        "sprint2_phase_a_maker_enabled",
+        "sprint2_phase_d_twap_enabled",
+        "sprint2_markout_logging_enabled",
+        "sprint2_silence_demo_503_in_live",
+        "sprint2_strict_price_floor_enabled",
+        "sprint2_eth_stricter_filter_enabled",
+        "sprint2_isolate_gemini_exits_enabled",
+        "sprint2_staged_exit_enabled",
+      ];
+      const onCount = s2Keys.reduce((acc, k) => acc + (Number(cfg[k] ?? 0) === 1 ? 1 : 0), 0);
+      return { sprint2_on_count: onCount, sprint2_off_count: s2Keys.length - onCount };
+    })(),
   });
 });
 
@@ -3660,6 +3679,15 @@ app.post("/api/bot/auto-profile", async (req, res) => {
 
 const PREVIEW_ANALYSIS_CACHE = new Map<string, { ts: number; data: any }>();
 
+function clearPreviewAnalysisCacheForUser(uid: number): void {
+  const prefix = `${uid}::`;
+  for (const key of Array.from(PREVIEW_ANALYSIS_CACHE.keys())) {
+    if (key.startsWith(prefix)) {
+      PREVIEW_ANALYSIS_CACHE.delete(key);
+    }
+  }
+}
+
 async function getLiveAnalysisSnapshot(uid: number, cfg: BotConfig, b: ReturnType<typeof botManager.getBot>) {
   const now = Date.now();
   if (b.running && b.lastAnalysis) {
@@ -3684,7 +3712,7 @@ async function getLiveAnalysisSnapshot(uid: number, cfg: BotConfig, b: ReturnTyp
     };
   }
   const series = (cfg.series_ticker || "KXBTC15M").trim().toUpperCase();
-  const cacheKey = `${uid}::${series}::${cfg.strategy_mode}::${cfg.prob_model}::${cfg.min_edge_cents}`;
+  const cacheKey = `${uid}::${series}::${cfg.strategy_mode}::${cfg.prob_model}::${cfg.min_edge_cents}::${Number(cfg.copilot_endgame_only || 0)}::${Number(cfg.weekend_auto_schedule || 0)}`;
   const cached = PREVIEW_ANALYSIS_CACHE.get(cacheKey);
   if (cached && now - cached.ts < 2000) {
     const cachedCloseMs = Date.parse(String(cached.data?.close_time || ""));
@@ -4210,6 +4238,12 @@ app.post("/config", (req, res) => {
   }
 
   const totpCfgState = getUserTotpState(user.id);
+  if (mode === "live" && user.role === "admin" && !totpCfgState.enabled) {
+    throw new HttpError(
+      403,
+      "Seguridad Admin LIVE: debes habilitar 2FA (Authenticator) en Configuración antes de activar o guardar el modo LIVE."
+    );
+  }
   if (current.mode !== "live" && mode === "live" && totpCfgState.enabled) {
     const codeLive = String(b.totp_code_live || "").trim();
     if (!verifyTotpCode(totpCfgState.secret, codeLive)) {
@@ -4401,6 +4435,7 @@ app.post("/config", (req, res) => {
   );
 
   COPILOT_CACHE.delete(user.id);
+  clearPreviewAnalysisCacheForUser(user.id);
   const bCfg = botManager.getBot(user.id);
   if (current.mode !== mode) {
     // Use 7-day lookback when switching mode so recent LIVE fills/settlements are imported instead of discarded
@@ -4414,13 +4449,8 @@ app.post("/config", (req, res) => {
       logEvent("INFO", `Entorno actualizado en caliente (${current.mode.toUpperCase()} -> ${mode.toUpperCase()}) sin cerrar el bot.`, user.id);
     }
   }
-  if (current.series_ticker !== seriesUpper || current.mode !== mode) {
-    bCfg.lastAnalysis = null;
-    bCfg.lastMarketData = {};
-    bCfg.activeMarketCache = null;
-  }
-  bCfg.openPositions = getOpenPositions(mode, user.id);
   const updatedAfterSave = getConfig(user.id);
+  bCfg.reloadConfig(updatedAfterSave);
   if (!trailing_equity_lock_enabled && bCfg.trailingLockHitDay) {
     bCfg.trailingLockHitDay = "";
     bCfg.autoCloseOnlyDay = "";
@@ -4432,7 +4462,6 @@ app.post("/config", (req, res) => {
   if (!macro_news_pause_enabled && (bCfg.pauseReason || "").includes("Noticias Macro")) {
     bCfg.pauseReason = "";
   }
-  bCfg.reconcileDailyLimits(updatedAfterSave);
   if (bCfg.running) {
     botManager.stopDuplicateKeyBots(user.id, updatedAfterSave.mode, updatedAfterSave.api_key_id);
   }
@@ -4504,6 +4533,12 @@ app.post("/start", (req, res) => {
   }
   if (cfg.mode === "live" && process.env.ALLOW_LIVE_TRADING !== "1") {
     throw new HttpError(403, "Trading LIVE bloqueado en el servidor.");
+  }
+  if (cfg.mode === "live" && user.role === "admin" && !getUserTotpState(user.id).enabled) {
+    throw new HttpError(
+      403,
+      "Seguridad Admin LIVE: debes habilitar 2FA (Authenticator) en Configuración antes de iniciar el bot en LIVE."
+    );
   }
   botManager.stopDuplicateKeyBots(user.id, cfg.mode, cfg.api_key_id);
   botManager.getBot(user.id).start();
@@ -5284,6 +5319,15 @@ app.post("/api/mode/switch", async (req, res) => {
   }
 
   const totpState = getUserTotpState(user.id);
+  if (targetMode === "live" && user.role === "admin" && !totpState.enabled) {
+    res.status(403).json({
+      ok: false,
+      needs_totp_setup: true,
+      target_mode: "live",
+      error: "Seguridad Admin LIVE: debes habilitar 2FA (Authenticator) en Configuración antes de cambiar a LIVE.",
+    });
+    return;
+  }
   if (current.mode !== "live" && targetMode === "live" && totpState.enabled) {
     const code = String(req.body?.totp_code || "").trim();
     if (!code) {
@@ -5314,17 +5358,15 @@ app.post("/api/mode/switch", async (req, res) => {
     user.id
   );
   COPILOT_CACHE.delete(user.id);
+  clearPreviewAnalysisCacheForUser(user.id);
   const b = botManager.getBot(user.id);
   b.lastBalance = null;
   b.lastBalanceTs = 0;
-  b.lastIdleSync = 0;
   b.lastSettlementSync = 0;
   b.lastKalshiImportSync = 0;
-  b.lastAnalysis = null;
-  b.openPositions = getOpenPositions(targetMode, user.id);
 
   const updatedCfg = getConfig(user.id);
-  b.reconcileDailyLimits(updatedCfg);
+  b.reloadConfig(updatedCfg);
   if (b.running) {
     botManager.stopDuplicateKeyBots(user.id, updatedCfg.mode, updatedCfg.api_key_id);
   }
@@ -5905,6 +5947,14 @@ app.post("/api/manual/order", async (req, res) => {
     res.status(403).json({ ok: false, error: "Modo LIVE bloqueado por ALLOW_LIVE_TRADING." });
     return;
   }
+  if (cfg.mode === "live" && user.role === "admin" && !getUserTotpState(user.id).enabled) {
+    res.status(403).json({
+      ok: false,
+      needs_totp_setup: true,
+      error: "Seguridad Admin LIVE: debes habilitar 2FA (Authenticator) en Configuración antes de operar en LIVE.",
+    });
+    return;
+  }
 
   const body = req.body || {};
   const side = String(body.side || "yes").toLowerCase() as "yes" | "no";
@@ -5987,6 +6037,27 @@ app.post("/api/manual/order", async (req, res) => {
       autoTp = tpParsed.value;
     }
     const postOnly = Boolean(body.post_only);
+
+    if (action === "buy") {
+      const maxDailyCapPre = Number(cfg.max_daily_spend_usd || 0);
+      const todaySpendPre = getTodaySpend(cfg.mode, user.id);
+      if (maxDailyCapPre > 0 && todaySpendPre >= maxDailyCapPre) {
+        res.status(400).json({
+          ok: false,
+          error: `Orden bloqueada por límite de gasto diario ($${todaySpendPre.toFixed(2)} / $${maxDailyCapPre.toFixed(2)}).`,
+        });
+        return;
+      }
+      const maxDailyLossPre = Math.max(0, Number(cfg.max_daily_loss_usd || 0));
+      const realizedLossPre = Math.max(0, -Number(getTodayRealizedPnl(cfg.mode, user.id) || 0));
+      if (maxDailyLossPre > 0 && realizedLossPre >= maxDailyLossPre) {
+        res.status(400).json({
+          ok: false,
+          error: `Orden bloqueada por límite de pérdida diaria ($${realizedLossPre.toFixed(2)} / $${maxDailyLossPre.toFixed(2)}).`,
+        });
+        return;
+      }
+    }
 
     const botInst = botManager.getBot(user.id);
     const client = botInst.getClient(cfg);
@@ -6090,11 +6161,20 @@ app.post("/api/manual/order", async (req, res) => {
         return;
       }
       const maxDailyCapManual = Number(cfg.max_daily_spend_usd || 0);
-      const todayLoss = getTodaySpend(cfg.mode, user.id);
-      if (maxDailyCapManual > 0 && todayLoss >= maxDailyCapManual) {
+      const todaySpendManual = getTodaySpend(cfg.mode, user.id);
+      if (maxDailyCapManual > 0 && todaySpendManual >= maxDailyCapManual) {
         res.status(400).json({
           ok: false,
-          error: `Orden bloqueada por límite de gasto diario ($${todayLoss.toFixed(2)} / $${maxDailyCapManual.toFixed(2)}).`,
+          error: `Orden bloqueada por límite de gasto diario ($${todaySpendManual.toFixed(2)} / $${maxDailyCapManual.toFixed(2)}).`,
+        });
+        return;
+      }
+      const maxDailyLossManual = Math.max(0, Number(cfg.max_daily_loss_usd || 0));
+      const realizedLossTodayManual = Math.max(0, -Number(getTodayRealizedPnl(cfg.mode, user.id) || 0));
+      if (maxDailyLossManual > 0 && realizedLossTodayManual >= maxDailyLossManual) {
+        res.status(400).json({
+          ok: false,
+          error: `Orden bloqueada por límite de pérdida diaria ($${realizedLossTodayManual.toFixed(2)} / $${maxDailyLossManual.toFixed(2)}).`,
         });
         return;
       }
@@ -7457,6 +7537,10 @@ app.get("/api/prob-models/live", async (req, res) => {
 
 app.post("/api/ai/predict", async (req, res) => {
   const user = getCurrentUser(req);
+  if (!isSubscriptionActive(user)) {
+    res.status(402).json({ ok: false, error: "Cuenta pendiente o suscripción vencida. Activa un plan para usar análisis IA." });
+    return;
+  }
   let builtCtx: AiMarketContext | null = null;
   let builtSource = "spot_preview";
   try {
@@ -7487,6 +7571,10 @@ app.post("/api/ai/predict", async (req, res) => {
 
 app.post("/api/ai/optimize-profile", async (req, res) => {
   const user = getCurrentUser(req);
+  if (!isSubscriptionActive(user)) {
+    res.status(402).json({ ok: false, error: "Cuenta pendiente o suscripción vencida. Activa un plan para usar optimización IA." });
+    return;
+  }
   try {
     const { ctx, marketSource } = await buildLiveAiContext(user.id);
     // Parte 1, tarea 8a: el asesor SIEMPRE recibe los números del backtest.
@@ -7617,6 +7705,14 @@ app.post("/api/ai/trade", async (req, res) => {
   }
   if (cfgCheck.mode === "live" && process.env.ALLOW_LIVE_TRADING !== "1") {
     res.status(403).json({ ok: false, error: "Trading LIVE bloqueado por ALLOW_LIVE_TRADING." });
+    return;
+  }
+  if (cfgCheck.mode === "live" && user.role === "admin" && !getUserTotpState(user.id).enabled) {
+    res.status(403).json({
+      ok: false,
+      needs_totp_setup: true,
+      error: "Seguridad Admin LIVE: debes habilitar 2FA (Authenticator) en Configuración antes de operar en LIVE.",
+    });
     return;
   }
 
@@ -8310,6 +8406,78 @@ app.post("/api/profile-switch-mode", async (req, res) => {
   res.json({ ok: true, auto_switch_mode: mode });
 });
 
+function sanitizeAnclaReportValue(value: unknown, depth = 0): unknown {
+  if (depth > 8 || value === null || value === undefined) return value;
+  if (Array.isArray(value)) {
+    return value.slice(0, 500).map((item) => sanitizeAnclaReportValue(item, depth + 1));
+  }
+  if (typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (/(secret|token|password|private_key|api_key|pem|authorization|cookie)/i.test(k)) {
+        out[k] = "[REDACTED]";
+      } else {
+        out[k] = sanitizeAnclaReportValue(v, depth + 1);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
+// Read-only admin endpoint for Ancla Fase 2 report (avoids opening Render Web Shell; never returns secrets)
+app.get("/api/ancla/report", (req, res) => {
+  requireAdmin(req);
+  const baseDir = path.resolve(
+    (process.env.ANCLA_FASE2_DATA_DIR || "").trim() || "/var/data/ancla-ofi-fase2"
+  );
+  const reportPath = path.join(baseDir, "ancla-fase2-report.json");
+  if (!reportPath.startsWith(baseDir + path.sep)) {
+    res.status(400).json({ ok: false, exists: false, report: null, error: "Ruta de reporte inválida." });
+    return;
+  }
+  try {
+    if (!fs.existsSync(reportPath)) {
+      res.status(404).json({
+        ok: false,
+        exists: false,
+        report: null,
+        error: "Aún no existe ancla-fase2-report.json en el disco.",
+      });
+      return;
+    }
+    const stat = fs.statSync(reportPath);
+    if (!stat.isFile() || stat.size > 5 * 1024 * 1024) {
+      res.status(413).json({
+        ok: false,
+        exists: true,
+        report: null,
+        error: "Archivo de reporte inválido o excede 5 MB.",
+      });
+      return;
+    }
+    const raw = fs.readFileSync(reportPath, "utf8");
+    const parsed = JSON.parse(raw);
+    const sanitized = sanitizeAnclaReportValue(parsed);
+    const ageSec = Math.max(0, Math.round((Date.now() - stat.mtimeMs) / 1000));
+    res.setHeader("Cache-Control", "no-store");
+    res.json({
+      ok: true,
+      exists: true,
+      file_mtime_iso: stat.mtime.toISOString(),
+      file_age_sec: ageSec,
+      report: sanitized,
+    });
+  } catch (err: any) {
+    res.status(500).json({
+      ok: false,
+      exists: false,
+      report: null,
+      error: `No se pudo leer ancla-fase2-report.json: ${String(err?.message || "error de lectura").slice(0, 140)}`,
+    });
+  }
+});
+
 // Error handler matching FastAPI exception handler
 app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
   if (err instanceof HttpError) {
@@ -8406,10 +8574,17 @@ registerHousekeepingHook(() => {
       pruned++;
     }
   }
+  for (const [k, v] of CLIENT_TELEMETRY_RATE.entries()) {
+    if (nowMs - v.windowStart > 5 * 60_000) {
+      CLIENT_TELEMETRY_RATE.delete(k);
+      pruned++;
+    }
+  }
   pruned += pruneExpiredRevokedSessions(nowSec);
   pruned += pruneMarketAnalyzerCaches(nowMs);
   pruned += pruneSharedKalshiCaches(nowMs);
   pruned += pruneDatabaseCaches(false);
+  pruned += pruneMlBackfillCaches(false);
   pruned += brtiStream.pruneStaleQuotes(nowMs);
   pruned += pruneOrderbookFlowHistory(nowMs, false);
   pruned += botManager.pruneAllBots(nowSec);
@@ -8440,12 +8615,14 @@ const server =
           PREVIEW_ANALYSIS_CACHE.clear();
           COPILOT_CACHE.clear();
           PUBLIC_KALSHI_CACHE.clear();
+          CLIENT_TELEMETRY_RATE.clear();
           if (aggressive) {
             PAST_CACHE.clear();
           }
           pruneMarketAnalyzerCaches(nowMs, aggressive);
           pruneSharedKalshiCaches(nowMs, aggressive);
           pruneDatabaseCaches(aggressive);
+          pruneMlBackfillCaches(aggressive);
           brtiStream.pruneStaleQuotes(nowMs, aggressive ? 5 * 60_000 : 10 * 60_000);
           pruneOrderbookFlowHistory(nowMs, aggressive);
           botManager.pruneAllBots(nowSec, aggressive);
@@ -8461,7 +8638,7 @@ const server =
         let adminWsDisconnectedSinceMs = 0;
         startRuntimeMonitor({
           sweepIntervalMs: 2 * 60_000,
-          rssSoftReliefThresholdMb: 270,
+          rssSoftReliefThresholdMb: 250,
           rssWarnThresholdMb: 380,
           lagWarnP95Ms: 250,
           wsDisconnectWarnSec: 60,
