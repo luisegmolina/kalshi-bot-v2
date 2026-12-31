@@ -2900,10 +2900,10 @@ export function logEvent(level: string, rawMessage: string, userId = 1): void {
   }
   // Mirror bot trades, warnings, and errors into Admin Forensic Telemetry timeline
   // (skip silenced [DEMO] noise while main bot is running in LIVE so it never pollutes LIVE warnings/errors).
+  const cfgForLog = configsMap.get(uid);
+  const isSilencedDemoInLive = shouldHideDemoLogRowInLive(lvlUp, message, cfgForLog);
   if (lvlUp === "ERROR" || lvlUp === "WARN" || lvlUp === "TRADE") {
     const u = usersMap.get(uid);
-    const cfg = configsMap.get(uid);
-    const isSilencedDemoInLive = shouldHideDemoLogRowInLive(lvlUp, message, cfg);
     if (!isSilencedDemoInLive) {
       const teleLevel: TelemetryLevel = lvlUp === "ERROR" ? "ERROR" : lvlUp === "WARN" ? "WARN" : "ACTION";
       const msgTickerMatch = message.match(/\b(KX[A-Z0-9]+15M(?:-[A-Z0-9-]+)?)\b/);
@@ -2913,23 +2913,36 @@ export function logEvent(level: string, rawMessage: string, userId = 1): void {
         user_id: uid,
         user_email: u?.email || `user#${uid}`,
         action: `BOT_${lvlUp}`,
-        target: msgTickerMatch?.[1] || cfg?.series_ticker || "",
+        target: msgTickerMatch?.[1] || cfgForLog?.series_ticker || "",
         ok: lvlUp !== "ERROR",
         status_code: null,
         latency_ms: null,
         summary: message,
         error_raw: lvlUp === "ERROR" ? message : null,
-        context: cfg
+        context: cfgForLog
           ? {
-              mode: cfg.mode,
-              strategy_mode: cfg.strategy_mode,
-              prob_model: cfg.prob_model,
-              multi_series_scan: cfg.multi_series_scan,
-              sizing_mode: cfg.sizing_mode,
+              mode: cfgForLog.mode,
+              strategy_mode: cfgForLog.strategy_mode,
+              prob_model: cfgForLog.prob_model,
+              multi_series_scan: cfgForLog.multi_series_scan,
+              sizing_mode: cfgForLog.sizing_mode,
             }
           : null,
         created_at: createdAt,
       });
+    }
+  }
+  // Mirror sanitized high-signal events to container stdout/stderr so Render Application Logs stay alive
+  if (process.env.NODE_ENV !== "test" && !isSilencedDemoInLive) {
+    const shouldMirrorInfo =
+      lvlUp === "INFO" &&
+      /^(?:ML backfill|\[PAPER\]|\[LIVE\]|\[COINBASE\]|🚀|⏹️|♻️|Auto-Perfil)/.test(message);
+    if (lvlUp === "ERROR") {
+      console.error(`[${createdAt}] [BotLog ERROR u=${uid}] ${message}`);
+    } else if (lvlUp === "WARN") {
+      console.warn(`[${createdAt}] [BotLog WARN u=${uid}] ${message}`);
+    } else if (lvlUp === "TRADE" || shouldMirrorInfo) {
+      console.log(`[${createdAt}] [BotLog ${lvlUp} u=${uid}] ${message}`);
     }
   }
   schedulePersistSlow();

@@ -265,10 +265,12 @@ export class CoinbaseUserBot {
   private lastSlBarTsS1 = new Map<CryptoAssetSymbol, number>();
   private pendingPaperS1NextOpen = new Map<
     CryptoAssetSymbol,
-    { side: PositionDirection; signalBarTs: number; atr15m: number }
+    { side: PositionDirection; signalBarTs: number; atr15m: number; s1CapitalUsd?: number }
   >();
   private pendingPaperS1MakerOrders = new Map<CryptoAssetSymbol, RestingPaperS1MakerOrder>();
   private restingPaperS2Orders = new Map<CryptoAssetSymbol, RestingPaperMakerOrder[]>();
+  private lastExecutionBlockerByAsset = new Map<CryptoAssetSymbol, { message: string; expiresAtMs: number }>();
+  private lastCycleErrorLog = { message: "", loggedAtMs: 0 };
 
   // Batched write buffers (flushed periodically and on shutdown, NEVER per tick!)
   private pendingTradesBuffer: Array<Omit<CoinbaseTradeRecord, "id">> = [];
@@ -931,7 +933,17 @@ export class CoinbaseUserBot {
           s2Enabled: cfg.s2_enabled,
           lastSlExitBarTs: this.lastSlBarTsS1.get(asset) ?? null,
         });
-        this.latestPrimaryBlocker.set(asset, liveGates.primaryBlocker);
+        const activeExecBlocker = this.lastExecutionBlockerByAsset.get(asset);
+        if (snapOverview.entriesBlockedAllSystems) {
+          this.latestPrimaryBlocker.set(
+            asset,
+            snapOverview.activeBlockReason || `Bloqueo Supervisor: ${snapOverview.activeBlockCode}`
+          );
+        } else if (activeExecBlocker && activeExecBlocker.expiresAtMs > nowSec * 1000) {
+          this.latestPrimaryBlocker.set(asset, activeExecBlocker.message);
+        } else {
+          this.latestPrimaryBlocker.set(asset, liveGates.primaryBlocker);
+        }
 
         // Hourly funding accrual on open positions + cached rate for Funding Crowding / GLFT Skew overlay
         const currentHourSec = Math.floor(nowSec / 3600) * 3600;
@@ -975,6 +987,10 @@ export class CoinbaseUserBot {
           if (!isCoinbaseS1AssetEnabled(cfg, asset)) {
             continue;
           }
+          const pendingS1Cap =
+            pendingS1.s1CapitalUsd !== undefined && Number.isFinite(pendingS1.s1CapitalUsd)
+              ? pendingS1.s1CapitalUsd
+              : s1EffectiveCap;
           if (activeRules.s1Config.preferMakerPostOnly !== false) {
             const limitPx =
               pendingS1.side === "LONG"
@@ -984,7 +1000,7 @@ export class CoinbaseUserBot {
               side: pendingS1.side,
               entryPrice: limitPx,
               atrPrice: pendingS1.atr15m,
-              s1CapitalUsd: s1EffectiveCap,
+              s1CapitalUsd: pendingS1Cap,
               product: spec,
               config: activeRules.s1Config,
             });
@@ -1000,7 +1016,7 @@ export class CoinbaseUserBot {
                 contracts: sizingPreview.contracts,
                 limitPrice: limitPx,
                 atr15m: pendingS1.atr15m,
-                s1CapitalUsd: s1EffectiveCap,
+                s1CapitalUsd: pendingS1Cap,
                 createdAtMs: nowSec * 1000,
                 expiresAtMs: nowSec * 1000 + timeoutSec * 1000,
               });
@@ -1011,9 +1027,13 @@ export class CoinbaseUserBot {
               );
             } else {
               const skipDetail = !sizingPreview.ok
-                ? `${sizingPreview.reason} (riesgo 1ct $${sizingPreview.actualRiskUsd.toFixed(2)} > obj $${sizingPreview.targetRiskUsd.toFixed(2)}, cap S1 $${s1EffectiveCap.toFixed(2)})`
+                ? `${sizingPreview.reason} (riesgo 1ct $${sizingPreview.actualRiskUsd.toFixed(2)} > obj $${sizingPreview.targetRiskUsd.toFixed(2)}, cap S1 $${pendingS1Cap.toFixed(2)})`
                 : `notional $${sizingPreview.notionalUsd.toFixed(2)} > max $${cfg.max_order_notional_usd}`;
               this.latestPrimaryBlocker.set(asset, `S1 omitido (1ct CFM): ${skipDetail}`);
+              this.lastExecutionBlockerByAsset.set(asset, {
+                message: `S1 omitido (1ct CFM): ${skipDetail}`,
+                expiresAtMs: nowSec * 1000 + 15 * 60_000,
+              });
               logEvent(
                 "INFO",
                 `[PAPER] S1 ${asset} (${spec.productId}) omitido por paridad CFM: ${skipDetail}`,
@@ -1028,7 +1048,7 @@ export class CoinbaseUserBot {
               side: pendingS1.side,
               execPrice: bookSummary.midPrice,
               atr15m: pendingS1.atr15m,
-              s1CapitalUsd: s1EffectiveCap,
+              s1CapitalUsd: pendingS1Cap,
               book: bookSummary,
               client,
               nowSec,
@@ -1238,6 +1258,7 @@ export class CoinbaseUserBot {
                   side: sig.side,
                   signalBarTs: sig.signalBarTs,
                   atr15m: sig.diagnostics.atr15m,
+                  s1CapitalUsd: s1OverlayCap,
                 });
               } else {
                 const useMaker = activeRules.s1Config.preferMakerPostOnly !== false;
@@ -1380,7 +1401,20 @@ export class CoinbaseUserBot {
       this.lastCycleAtIso = new Date(nowSec * 1000).toISOString();
       this.lastError = null;
     } catch (err: any) {
-      this.lastError = err?.message || String(err);
+      const errMsg = err?.message || String(err);
+      this.lastError = errMsg;
+      const nowErrMs = Date.now();
+      if (
+        this.lastCycleErrorLog.message !== errMsg ||
+        nowErrMs - this.lastCycleErrorLog.loggedAtMs >= 5 * 60_000
+      ) {
+        this.lastCycleErrorLog = { message: errMsg, loggedAtMs: nowErrMs };
+        logEvent(
+          "WARN",
+          `[COINBASE] Error en ciclo del motor (${getCoinbaseConfig(this.userId).mode.toUpperCase()}): ${errMsg.slice(0, 180)}`,
+          this.userId
+        );
+      }
     } finally {
       this.cycleInFlight = false;
     }
@@ -1407,8 +1441,20 @@ export class CoinbaseUserBot {
 
     // Price vs Mark/Mid sanity band check
     const devBps = (Math.abs(execPrice - book.midPrice) / book.midPrice) * 10_000;
-    if (devBps > cfg.mark_price_sanity_band_bps) return false;
-    if (!this.checkOrderRateLimit(nowSec * 1000)) return false;
+    if (devBps > cfg.mark_price_sanity_band_bps) {
+      const msg = `S1 bloqueado por banda de precio (${devBps.toFixed(1)} bps > ${cfg.mark_price_sanity_band_bps} bps)`;
+      this.latestPrimaryBlocker.set(asset, msg);
+      this.lastExecutionBlockerByAsset.set(asset, { message: msg, expiresAtMs: nowSec * 1000 + 15 * 60_000 });
+      logEvent("WARN", `[${mode.toUpperCase()}] ${asset} (${spec.productId}) ${msg}`, this.userId);
+      return false;
+    }
+    if (!this.checkOrderRateLimit(nowSec * 1000)) {
+      const msg = `S1 bloqueado por rate-limit de órdenes (${cfg.max_orders_per_minute}/min)`;
+      this.latestPrimaryBlocker.set(asset, msg);
+      this.lastExecutionBlockerByAsset.set(asset, { message: msg, expiresAtMs: nowSec * 1000 + 2 * 60_000 });
+      logEvent("WARN", `[${mode.toUpperCase()}] ${asset} (${spec.productId}) ${msg}`, this.userId);
+      return false;
+    }
 
     const activeRules = buildStrategyConfigsFromRules(cfg.strategy_rules);
     const sizing = sizeBreakoutPosition({
@@ -1424,6 +1470,10 @@ export class CoinbaseUserBot {
         ? `${sizing.reason} (1ct riesgo $${sizing.actualRiskUsd.toFixed(2)} vs obj $${sizing.targetRiskUsd.toFixed(2)}, cap S1 $${s1CapitalUsd.toFixed(2)})`
         : `notional $${sizing.notionalUsd.toFixed(2)} > max $${cfg.max_order_notional_usd}`;
       this.latestPrimaryBlocker.set(asset, `S1 omitido (1ct CFM): ${skipMsg}`);
+      this.lastExecutionBlockerByAsset.set(asset, {
+        message: `S1 omitido (1ct CFM): ${skipMsg}`,
+        expiresAtMs: nowSec * 1000 + 15 * 60_000,
+      });
       logEvent(
         "INFO",
         `[${mode.toUpperCase()}] S1 ${asset} (${spec.productId}) omitido por paridad CFM: ${skipMsg}`,
@@ -1443,7 +1493,21 @@ export class CoinbaseUserBot {
       clientOrderId,
       telemetry: this.buildLiveSupervisorTelemetry(nowSec * 1000),
     });
-    if (!supCheck.allowed) return false;
+    if (!supCheck.allowed) {
+      const blockReason = supCheck.reason || supCheck.code;
+      const msg = `S1 bloqueado por Supervisor (${supCheck.code}): ${blockReason}`;
+      this.latestPrimaryBlocker.set(asset, msg);
+      this.lastExecutionBlockerByAsset.set(asset, {
+        message: msg,
+        expiresAtMs: nowSec * 1000 + 15 * 60_000,
+      });
+      logEvent(
+        "WARN",
+        `[${mode.toUpperCase()}] S1 ${asset} (${spec.productId}) ${side} ${sizing.contracts}x bloqueado por Supervisor [${supCheck.code}]: ${blockReason}`,
+        this.userId
+      );
+      return false;
+    }
 
     let stopOrderId: string | null = null;
     if (mode === "live") {
@@ -1567,7 +1631,21 @@ export class CoinbaseUserBot {
         clientOrderId: coid,
         telemetry: this.buildLiveSupervisorTelemetry(),
       });
-      if (!supCheck.allowed) continue;
+      if (!supCheck.allowed) {
+        const blockReason = supCheck.reason || supCheck.code;
+        const msg = `S2 bloqueado por Supervisor (${supCheck.code}): ${blockReason}`;
+        this.latestPrimaryBlocker.set(asset, msg);
+        this.lastExecutionBlockerByAsset.set(asset, {
+          message: msg,
+          expiresAtMs: Date.now() + 15 * 60_000,
+        });
+        logEvent(
+          "WARN",
+          `[${mode.toUpperCase()}] S2 ${asset} (${spec.productId}) capa ${layer.layerIndex} bloqueada por Supervisor [${supCheck.code}]: ${blockReason}`,
+          this.userId
+        );
+        continue;
+      }
 
       if (mode === "paper") {
         paperOrders.push({

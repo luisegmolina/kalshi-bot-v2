@@ -43,6 +43,7 @@ let lastSweepPruned = 0;
 let lastLagWarnMs = 0;
 let lastRssWarnMs = 0;
 let lastWsWarnMs = 0;
+let lastStdoutHeartbeatMs = 0;
 let alertsEmitted = 0;
 let lastAlert: RuntimeHealthAlert | null = null;
 
@@ -206,6 +207,37 @@ export function evaluateRuntimeHealthCheck(params: {
   return emitted;
 }
 
+export function emitRuntimeHeartbeatIfDue(params: {
+  nowMs?: number;
+  intervalMs: number;
+  lagMetrics?: EventLoopLagMetrics;
+  heartbeatSummary?: () => string;
+  logger?: (line: string) => void;
+}): string | null {
+  if (!Number.isFinite(params.intervalMs) || params.intervalMs <= 0) return null;
+  const nowMs = params.nowMs ?? Date.now();
+  if (lastStdoutHeartbeatMs > 0 && nowMs - lastStdoutHeartbeatMs < params.intervalMs) {
+    return null;
+  }
+  lastStdoutHeartbeatMs = nowMs;
+  const mu = process.memoryUsage();
+  const rssMb = (mu.rss / (1024 * 1024)).toFixed(1);
+  const heapMb = (mu.heapUsed / (1024 * 1024)).toFixed(1);
+  const uptimeMin = Math.floor(process.uptime() / 60);
+  const lagSnap = params.lagMetrics ?? getEventLoopLagMetrics();
+  let extra = "";
+  if (params.heartbeatSummary) {
+    try {
+      const s = String(params.heartbeatSummary() || "").trim();
+      if (s) extra = ` | ${s}`;
+    } catch {}
+  }
+  const line = `[Runtime Heartbeat] uptime=${uptimeMin}m rss=${rssMb}MB heap=${heapMb}MB lag_p95=${lagSnap.p95_ms}ms${extra}`;
+  const write = params.logger ?? ((l: string) => console.log(l));
+  write(line);
+  return line;
+}
+
 export function startRuntimeMonitor(options?: {
   sweepIntervalMs?: number;
   rssSoftReliefThresholdMb?: number;
@@ -213,6 +245,8 @@ export function startRuntimeMonitor(options?: {
   lagWarnP95Ms?: number;
   wsDisconnectWarnSec?: number;
   alertCooldownMs?: number;
+  stdoutHeartbeatIntervalMs?: number;
+  heartbeatSummary?: () => string;
   healthProbe?: () => RuntimeHealthProbeResult | null;
   onMemoryPressure?: (rssBeforeMb: number, mode?: "soft" | "hard") => number | void;
   onAlert?: (alert: RuntimeHealthAlert) => void;
@@ -232,6 +266,10 @@ export function startRuntimeMonitor(options?: {
 
   if (sweepTimer) return;
   const intervalMs = Math.max(10_000, Math.trunc(options?.sweepIntervalMs ?? 2 * 60_000));
+  const heartbeatIntervalMs =
+    options?.stdoutHeartbeatIntervalMs === 0
+      ? 0
+      : Math.max(60_000, Math.trunc(options?.stdoutHeartbeatIntervalMs ?? 15 * 60_000));
 
   sweepTimer = setInterval(() => {
     runHousekeepingSweep();
@@ -241,9 +279,11 @@ export function startRuntimeMonitor(options?: {
         probeRes = options.healthProbe();
       } catch {}
     }
+    const lagSnap = getEventLoopLagMetrics();
     evaluateRuntimeHealthCheck({
       rssSoftReliefThresholdMb: options?.rssSoftReliefThresholdMb,
       rssWarnThresholdMb: options?.rssWarnThresholdMb,
+      lagMetrics: lagSnap,
       lagWarnP95Ms: options?.lagWarnP95Ms,
       wsDisconnectWarnSec: options?.wsDisconnectWarnSec,
       wsDisconnectedSec: probeRes?.wsDisconnectedSec,
@@ -251,6 +291,11 @@ export function startRuntimeMonitor(options?: {
       alertCooldownMs: options?.alertCooldownMs,
       onMemoryPressure: options?.onMemoryPressure,
       onAlert: options?.onAlert,
+    });
+    emitRuntimeHeartbeatIfDue({
+      intervalMs: heartbeatIntervalMs,
+      lagMetrics: lagSnap,
+      heartbeatSummary: options?.heartbeatSummary,
     });
     // Reset rolling histogram window every sweep so p95 reflects recent behavior, not boot-time spikes
     try {
@@ -285,6 +330,7 @@ export function resetRuntimeMonitorForTest(): void {
   lastLagWarnMs = 0;
   lastRssWarnMs = 0;
   lastWsWarnMs = 0;
+  lastStdoutHeartbeatMs = 0;
   alertsEmitted = 0;
   lastAlert = null;
 }

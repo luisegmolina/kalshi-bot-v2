@@ -2051,6 +2051,7 @@ export class TradingBot {
   private weekendBlockStates = new Map<string, WeekendBlockState>();
   private weekendSlBreachedSinceMs = new Map<string, number>();
   private lastMlResolveMs = 0;
+  private lastMlHeartbeatLogMs = 0;
   readonly markoutTracker = new MicrostructureMarkoutTracker(400);
   readonly panicFadeTracker = new PanicFadeShadowTracker(600);
   readonly quantOfiTracker = new CksOfiVpinTracker({ maxTickers: 40, maxTicksPerTicker: 60 });
@@ -5975,7 +5976,15 @@ export class TradingBot {
         maxProbes: ML_BACKFILL_DEFAULTS.maxProbes,
         maxResolutions: ML_BACKFILL_DEFAULTS.maxResolutions,
       });
+      if (stats.recovered_stale_lock) {
+        logEvent(
+          "WARN",
+          "ML backfill: se liberó un bloqueo colgado (>90s) de una pasada anterior y se reanudó el etiquetado.",
+          this.userId
+        );
+      }
       if (stats.resolved > 0) {
+        this.lastMlHeartbeatLogMs = nowMs;
         logEvent(
           "INFO",
           `ML backfill: ${stats.resolved} tickers etiquetados (${stats.resolved_tickers.join(", ")}); pendientes restantes ${stats.pending_remaining}; sin liquidar aún ${stats.skipped_not_settled.length}.`,
@@ -5983,25 +5992,59 @@ export class TradingBot {
         );
       }
       if (stats.skipped_not_found && stats.skipped_not_found.length > 0) {
+        this.lastMlHeartbeatLogMs = nowMs;
         logEvent(
           "INFO",
           `ML backfill: ${stats.skipped_not_found.length} ticker(s) marcados como no encontrados en Kalshi (HTTP 404 permanente): ${stats.skipped_not_found.join(", ")}.`,
           this.userId
         );
       }
-      if (stats.errors.length > 0) {
+      if (stats.timed_out) {
+        this.lastMlHeartbeatLogMs = nowMs;
         logEvent(
           "WARN",
-          `ML backfill: ${stats.errors.length} tickers con error consultando liquidación Kalshi; se reintentará.`,
+          `ML backfill: pasada truncada por timeout (${stats.probed} sondeados, ${stats.pending_remaining} pendientes); se reintentará en el próximo ciclo.`,
+          this.userId
+        );
+      }
+      if (stats.errors.length > 0) {
+        this.lastMlHeartbeatLogMs = nowMs;
+        const sampleErrs = stats.errors
+          .slice(0, 2)
+          .map((e) => `${e.ticker}: ${String(e.error || "").slice(0, 80)}`)
+          .join(" | ");
+        logEvent(
+          "WARN",
+          `ML backfill: ${stats.errors.length} tickers con error consultando liquidación Kalshi (${sampleErrs}); se reintentará.`,
+          this.userId
+        );
+      } else if (
+        stats.resolved === 0 &&
+        stats.pending_remaining > 0 &&
+        nowMs - this.lastMlHeartbeatLogMs >= 30 * 60_000
+      ) {
+        this.lastMlHeartbeatLogMs = nowMs;
+        logEvent(
+          "INFO",
+          `ML backfill activo (sin cierres liquidados aún): ${stats.probed} sondeados, ${stats.skipped_not_settled.length} sin liquidar, ${stats.skipped_future_close} abiertos, ${stats.pending_remaining} pendientes.`,
           this.userId
         );
       }
       // Also resolve official $1/$0 market outcomes for pending Hold-to-Settlement Shadow pairs
       // (especially trades exited early via SL/TRAIL/HARVEST whose ticker may not have an open ML snapshot)
       const pendingH2sTickers = getPendingHoldToSettlementShadowTickers(this.userId, 6);
+      let h2sErrCount = 0;
+      let firstH2sErr = "";
       for (const h2sTk of pendingH2sTickers) {
+        let timer: ReturnType<typeof setTimeout> | null = null;
         try {
-          const resp = await client.getMarket(h2sTk);
+          const resp = await Promise.race([
+            client.getMarket(h2sTk),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => reject(new Error("h2s_probe_timeout_8000ms")), 8_000);
+              if (timer && typeof (timer as any).unref === "function") (timer as any).unref();
+            }),
+          ]);
           const mkt = resp?.market || resp || null;
           const resStr = String(mkt?.result || "").trim().toLowerCase();
           if (resStr === "yes" || resStr === "no") {
@@ -6010,9 +6053,21 @@ export class TradingBot {
               userId: this.userId,
             });
           }
-        } catch {
-          // Best-effort non-blocking Shadow probe
+        } catch (h2sErr: any) {
+          h2sErrCount++;
+          if (!firstH2sErr) {
+            firstH2sErr = `${h2sTk}: ${String(h2sErr?.message || h2sErr || "error").slice(0, 80)}`;
+          }
+        } finally {
+          if (timer) clearTimeout(timer);
         }
+      }
+      if (h2sErrCount > 0) {
+        logEvent(
+          "WARN",
+          `ML backfill (H2S Shadow): ${h2sErrCount} error(es) sondeando cierre (${firstH2sErr}); se reintentará.`,
+          this.userId
+        );
       }
     } catch (err: any) {
       const detail = String(err?.message || err || "error desconocido").slice(0, 180);
@@ -7277,6 +7332,9 @@ export class TradingBot {
       const extPosIdle = await client.getOpenPositions("").catch(() => undefined);
       await this.syncExternalPositions(client, cfg, extPosIdle, false);
       this.syncSettlements(client, cfg).catch(() => {});
+      this.resolvePendingMlSnapshots(client).catch((err) => {
+        logEvent("WARN", `ML backfill: error inesperado (${String(err?.message || err).slice(0, 140)}).`, this.userId);
+      });
       await this.manageSavedPositions(client, cfg);
       return;
     }
@@ -7380,6 +7438,9 @@ export class TradingBot {
     const positionsJustSynced = Array.isArray(prefetchedPos);
     await this.syncExternalPositions(client, cfg, prefetchedPos, true);
     this.syncSettlements(client, cfg).catch(() => {});
+    this.resolvePendingMlSnapshots(client).catch((err) => {
+      logEvent("WARN", `ML backfill: error inesperado (${String(err?.message || err).slice(0, 140)}).`, this.userId);
+    });
 
     await this.manageSavedPositions(
       client,
@@ -8021,7 +8082,6 @@ export class TradingBot {
             obSource: primaryObSource,
           }
         );
-        this.resolvePendingMlSnapshots(client).catch(() => {});
         scanSummary.push(buildScanItem(primarySeries, ticker, minutesLeft, yesAsk, noAsk, curSpreadCents, primaryAnalysis, "open"));
         const primaryEdge =
           primaryAnalysis.decision === "yes"

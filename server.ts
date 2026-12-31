@@ -32,6 +32,7 @@ import {
   getGlobalMlModel,
   getLocalDateInfo,
   getMemoryDiagnostics,
+  getMlDatasetStats,
   pruneDatabaseCaches,
   getOpenPositions,
   getPersistenceDiagnostics,
@@ -8638,12 +8639,20 @@ const server =
         let adminWsDisconnectedSinceMs = 0;
         startRuntimeMonitor({
           sweepIntervalMs: 2 * 60_000,
+          stdoutHeartbeatIntervalMs: 15 * 60_000,
           rssSoftReliefThresholdMb: 250,
           rssWarnThresholdMb: 380,
           lagWarnP95Ms: 250,
           wsDisconnectWarnSec: 60,
           alertCooldownMs: 20 * 60_000,
           onMemoryPressure: runMemoryPressureRelief,
+          heartbeatSummary: () => {
+            const adminBot = botManager.getBot(1);
+            const mlStats = getMlDatasetStats();
+            const cbStatus = coinbaseBotManager.getBot(1).getStatus();
+            const cbCycle = cbStatus.lastCycleAtIso ? cbStatus.lastCycleAtIso.slice(11, 19) + "Z" : "none";
+            return `kalshi=${adminBot.running ? "ON" : "OFF"}(ws=${adminBot.wsConnected ? "UP" : "DOWN"}) ml=${mlStats.labeled_snapshots}ok/${mlStats.pending_snapshots}pend cb=${cbStatus.running ? cbStatus.mode.toUpperCase() : "OFF"}(last=${cbCycle})`;
+          },
           healthProbe: () => {
             const adminBot = botManager.getBot(1);
             if (!adminBot.running) {
