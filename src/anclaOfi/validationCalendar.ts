@@ -73,6 +73,8 @@ export interface Day10CheckpointReport {
     diskProjectedMbPerDay: number | null;
     diskGuardTriggered: boolean;
     dataGapsTotal: number;
+    nonCriticalDataGapsTotal?: number;
+    discardedRestIndexTicks?: number;
     fillRatePct: number;
     brierScore: number | null;
     realizedNetPnlUsd: number;
@@ -252,6 +254,8 @@ export function evaluateFase2Validation(input: {
   diskProjectedMbPerDay: number | null;
   diskGuardTriggered: boolean;
   dataGapsTotal: number;
+  nonCriticalDataGapsTotal?: number;
+  discardedRestIndexTicks?: number;
   paperMetrics: PaperSimMetrics;
 }): Fase2EvaluationReport {
   const { calendar, nowMs, paperMetrics } = input;
@@ -334,6 +338,12 @@ export function evaluateFase2Validation(input: {
       diskProjectedMbPerDay: input.diskProjectedMbPerDay,
       diskGuardTriggered: input.diskGuardTriggered,
       dataGapsTotal: input.dataGapsTotal,
+      ...(input.nonCriticalDataGapsTotal !== undefined
+        ? { nonCriticalDataGapsTotal: input.nonCriticalDataGapsTotal }
+        : {}),
+      ...(input.discardedRestIndexTicks !== undefined
+        ? { discardedRestIndexTicks: input.discardedRestIndexTicks }
+        : {}),
       fillRatePct: paperMetrics.fillRatePct,
       brierScore: paperMetrics.brierScore,
       realizedNetPnlUsd: paperMetrics.realizedNetPnlUsd,

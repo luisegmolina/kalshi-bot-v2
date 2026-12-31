@@ -1358,6 +1358,63 @@ export class PortfolioRiskSupervisor {
   // PRE-TRADE GATE EVALUATION (FAIL-CLOSED ON COINBASE, FAIL-OPEN ON KALSHI)
   // ==========================================================================
 
+  /**
+   * Evaluates Coinbase kill switches strictly for PAPER mode (ignoring Kalshi LIVE PnL and
+   * LIVE-latched circuit breakers, while still honoring Admin Master & Manual Pause).
+   */
+  getCoinbasePaperKillSwitchStatus(
+    userId: number,
+    telemetry?: PortfolioLiveTelemetryInput
+  ): { blocked: boolean; code: GlobalRiskRejectCode; reason: string; paperTodayUsd: number; paperWeekUsd: number } {
+    const uid = Math.trunc(userId);
+    const t = telemetry || this.telemetryProviders.get(uid)?.();
+    const nowMs = t?.nowMs !== undefined && Number.isFinite(t.nowMs) ? t.nowMs : Date.now();
+    const state = this.getUserState(uid, nowMs);
+    const { budget } = validatePortfolioBudgetConfig(state.budget);
+    const adminMaster = this.getAdminMasterSwitch();
+
+    const paperTodayUsd = Number((((Number(t?.s1TodayPnlUsd) || 0) + (Number(t?.s2TodayPnlUsd) || 0))).toFixed(2));
+    const paperWeekUsd = Number((((Number(t?.s1WeekPnlUsd) || 0) + (Number(t?.s2WeekPnlUsd) || 0))).toFixed(2));
+
+    if (adminMaster.paused) {
+      return {
+        blocked: true,
+        code: "ADMIN_MASTER_KILL_SWITCH",
+        reason: adminMaster.reason,
+        paperTodayUsd,
+        paperWeekUsd,
+      };
+    }
+    if (state.manualPauseAll) {
+      return {
+        blocked: true,
+        code: "MANUAL_PAUSE_ALL",
+        reason: state.manualPauseReason || "Pausa manual global activa.",
+        paperTodayUsd,
+        paperWeekUsd,
+      };
+    }
+    if (paperWeekUsd <= -budget.weeklyLossLimitUsd + 1e-9) {
+      return {
+        blocked: true,
+        code: "WEEKLY_LOSS_PAUSED",
+        reason: `Pausa semanal PAPER (-${(budget.weeklyLossLimitPct * 100).toFixed(1)}%): PnL Coinbase Paper $${paperWeekUsd.toFixed(2)} <= -$${budget.weeklyLossLimitUsd.toFixed(2)}.`,
+        paperTodayUsd,
+        paperWeekUsd,
+      };
+    }
+    if (paperTodayUsd <= -budget.dailyLossLimitUsd + 1e-9) {
+      return {
+        blocked: true,
+        code: "DAILY_LOSS_KILL_SWITCH",
+        reason: `Kill-Switch diario PAPER (-${(budget.dailyLossLimitPct * 100).toFixed(1)}%): PnL Coinbase Paper $${paperTodayUsd.toFixed(2)} <= -$${budget.dailyLossLimitUsd.toFixed(2)}.`,
+        paperTodayUsd,
+        paperWeekUsd,
+      };
+    }
+    return { blocked: false, code: "OK", reason: "", paperTodayUsd, paperWeekUsd };
+  }
+
   canOpenCoinbaseEntry(params: {
     userId: number;
     system: CoinbaseSubSystemOwner;
@@ -1366,6 +1423,8 @@ export class PortfolioRiskSupervisor {
     notionalUsd: number;
     requiredMarginUsd: number;
     clientOrderId: string;
+    contracts?: number;
+    mode?: "paper" | "live";
     telemetry?: PortfolioLiveTelemetryInput;
   }): GlobalRiskGateDecision {
     try {
@@ -1403,8 +1462,19 @@ export class PortfolioRiskSupervisor {
 
       const snap = this.evaluatePortfolio(uid, t);
 
-      // 2. Global circuit breakers (Admin Master, Manual Pause, -7% Weekly, -3% Daily)
-      if (snap.entriesBlockedAllSystems) {
+      // 2. Circuit breakers:
+      // - In PAPER mode, evaluate Coinbase PAPER PnL ONLY (decoupled from Kalshi LIVE losses).
+      // - In LIVE mode (or default), keep consolidated global coupling (S1 + S2 + Kalshi LIVE).
+      if (params.mode === "paper") {
+        const paperKs = this.getCoinbasePaperKillSwitchStatus(uid, t);
+        if (paperKs.blocked) {
+          return {
+            allowed: false,
+            code: paperKs.code,
+            reason: paperKs.reason,
+          };
+        }
+      } else if (snap.entriesBlockedAllSystems) {
         return {
           allowed: false,
           code: snap.activeBlockCode,
@@ -1446,13 +1516,20 @@ export class PortfolioRiskSupervisor {
         };
       }
 
-      // 5. Anti-correlation directional shield (65% of total capital across S1 + S2 + Kalshi)
+      // 5. Anti-correlation directional shield (65% of total capital across S1 + S2 + Kalshi).
+      // Exception: allow exactly 1 minimum contract when starting from flat (curNet === 0 && no open Coinbase exposure),
+      // provided SL risk & leverage/margin checks above already passed. Multi-contract & stacked exposure keep strict 65% cap.
       const beta = Math.max(0.1, Number(snap.budget.betaWeights[params.asset] ?? 1.0));
       const signedDelta = (params.side === "LONG" ? 1 : -1) * params.notionalUsd * beta;
       const curNet = snap.exposure.netSignedCryptoUsd;
       const nextNet = curNet + signedDelta;
+      const isSingleMinContractFromFlat =
+        params.contracts === 1 &&
+        Math.abs(curNet) < 1e-6 &&
+        snap.exposure.grossCoinbaseNotionalUsd < 1e-6;
 
       if (
+        !isSingleMinContractFromFlat &&
         Math.abs(nextNet) > snap.budget.maxDirectionalExposureUsd + 1e-6 &&
         Math.abs(nextNet) > Math.abs(curNet)
       ) {

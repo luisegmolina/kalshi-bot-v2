@@ -42,16 +42,23 @@ export interface CfmContractFeasibilityRow {
   s2MaxAllowedRiskWithRoundingUsd: number;
   fitsS1RiskRule: boolean;
   fitsS2RiskRule: boolean;
+  /** Strategy & Supervisor leverage + directional shield parity checks for 1 minimum contract from flat. */
+  fitsS1Leverage: boolean;
+  fitsS2Leverage: boolean;
+  fitsSupervisorLeverage: boolean;
+  fitsMarginUtilization: boolean;
+  fitsDirectionalShieldRaw: boolean;
+  fitsDirectionalShield1CtFlat: boolean;
   /** Minimum capital required strictly by overnight margin (80% utilization buffer). */
   minCapitalMarginLongUsd: number;
   minCapitalMarginShortUsd: number;
   /** Minimum capital allocated to S1/S2 so 1 contract respects risk% × rounding overshoot. */
   minCapitalS1RiskUsd: number;
   minCapitalS2RiskUsd: number;
-  /** Realistic minimum recommended capital to trade 1 contract safely in LIVE (max of margin & risk). */
+  /** Realistic minimum recommended capital to trade 1 contract safely in LIVE (max of margin, risk & leverage). */
   minRealisticLiveCapitalS1Usd: number;
   minRealisticLiveCapitalS2Usd: number;
-  /** True only when 1 ct satisfies BOTH overnight margin AND strategy risk rule (incl. rounding <= 1.50x). */
+  /** True only when 1 ct satisfies overnight margin, utilization, risk rule, leverage AND supervisor shield parity. */
   readyForLiveValidationS1: boolean;
   readyForLiveValidationS2: boolean;
   readyForLiveValidationAny: boolean;
@@ -154,6 +161,11 @@ export function computeCfmMarginFeasibility(params: {
   products?: Partial<Record<CryptoAssetSymbol, CfmProductSpec>>;
   priceSource?: CfmMarginFeasibilityReport["priceSource"];
   maxMarginUtilizationPct?: number;
+  totalCapitalUsd?: number;
+  cryptoCapitalUsd?: number;
+  maxCryptoLeverage?: number;
+  maxDirectionalExposurePct?: number;
+  betaWeights?: Partial<Record<CryptoAssetSymbol, number>>;
   assumedStopPctByAssetS1?: Partial<Record<CryptoAssetSymbol, number>>;
   assumedStopPctByAssetS2?: Partial<Record<CryptoAssetSymbol, number>>;
   s2MaxRoundingOvershoot?: number;
@@ -173,7 +185,20 @@ export function computeCfmMarginFeasibility(params: {
   const s2RiskPct = Math.max(0.001, Number(params.rules?.s2?.maxTotalRiskPct) || 0.005);
   const s1Overshoot = Math.max(1.0, Number(params.rules?.s1?.maxRoundingRiskOvershoot) || 1.5);
   const s2Overshoot = Math.max(1.0, Number(params.s2MaxRoundingOvershoot) || 1.5);
+  const s1MaxLev = Math.max(0.5, Number(params.rules?.s1?.maxEffectiveLeverage) || 2.0);
+  const s2MaxLev = Math.max(0.5, Number(params.rules?.s2?.maxEffectiveLeverage) || 1.5);
   const maxMarginUtil = Math.min(0.95, Math.max(0.25, Number(params.maxMarginUtilizationPct) || 0.8));
+  const totalCapForShield =
+    params.totalCapitalUsd !== undefined && Number.isFinite(Number(params.totalCapitalUsd)) && Number(params.totalCapitalUsd) > 0
+      ? Number(params.totalCapitalUsd)
+      : avail;
+  const cryptoCapForLev =
+    params.cryptoCapitalUsd !== undefined && Number.isFinite(Number(params.cryptoCapitalUsd)) && Number(params.cryptoCapitalUsd) > 0
+      ? Number(params.cryptoCapitalUsd)
+      : s1Cap + s2Cap;
+  const maxCryptoLev = Math.max(0.5, Number(params.maxCryptoLeverage) || 2.0);
+  const maxDirPct = Math.min(1.0, Math.max(0.1, Number(params.maxDirectionalExposurePct) || 0.65));
+  const defaultBetas: Record<CryptoAssetSymbol, number> = { BTC: 1.0, ETH: 1.2, SOL: 1.4 };
 
   const defaultStopPctS1 = Math.max(0.008, Number(params.rules?.s1?.minStructuralStopPct) || 0.0045);
   const defaultStopPctS2 = Math.max(0.006, Number(params.rules?.s2?.minHardStopPct) || 0.0055);
@@ -236,16 +261,48 @@ export function computeCfmMarginFeasibility(params: {
     const fitsS2RiskRule =
       s2MaxAllowedRiskWithRoundingUsd > 0 && est1CtStopRiskS2Usd <= s2MaxAllowedRiskWithRoundingUsd + 0.001;
 
+    // Parity with sizeBreakoutPosition / evaluateRangeMakerQuotes AND PortfolioRiskSupervisor.canOpenCoinbaseEntry()
+    const fitsS1Leverage = s1Cap > 0 && notionalPerCtUsd <= s1Cap * s1MaxLev + 0.01;
+    const fitsS2Leverage = s2Cap > 0 && notionalPerCtUsd <= s2Cap * s2MaxLev + 0.01;
+    const fitsSupervisorLeverage = cryptoCapForLev > 0 && notionalPerCtUsd <= cryptoCapForLev * maxCryptoLev + 0.01;
+    const fitsMarginUtilization = avail > 0 && overnightMarginLongPerCtUsd / avail <= maxMarginUtil + 1e-6;
+    const beta = Math.max(0.1, Number(params.betaWeights?.[asset] ?? defaultBetas[asset]));
+    const maxDirectionalExposureUsd = totalCapForShield * maxDirPct;
+    const fitsDirectionalShieldRaw =
+      totalCapForShield > 0 && notionalPerCtUsd * beta <= maxDirectionalExposureUsd + 0.01;
+    // Matches canOpenCoinbaseEntry() single-contract flat exception: 1 ct from curNet===0 passes shield
+    // provided leverage & margin utilization limits are respected.
+    const fitsDirectionalShield1CtFlat =
+      fitsDirectionalShieldRaw || (fitsSupervisorLeverage && fitsMarginUtilization);
+
     const minCapitalMarginLongUsd = round2(overnightMarginLongPerCtUsd / maxMarginUtil);
     const minCapitalMarginShortUsd = round2(overnightMarginShortPerCtUsd / maxMarginUtil);
     const minCapitalS1RiskUsd = round2(est1CtStopRiskS1Usd / (s1RiskPct * s1Overshoot));
     const minCapitalS2RiskUsd = round2(est1CtStopRiskS2Usd / (s2RiskPct * s2Overshoot));
+    const minCapitalS1LevUsd = round2(notionalPerCtUsd / s1MaxLev);
+    const minCapitalS2LevUsd = round2(notionalPerCtUsd / s2MaxLev);
 
-    const minRealisticLiveCapitalS1Usd = round2(Math.max(minCapitalMarginLongUsd, minCapitalS1RiskUsd));
-    const minRealisticLiveCapitalS2Usd = round2(Math.max(minCapitalMarginLongUsd, minCapitalS2RiskUsd));
+    const minRealisticLiveCapitalS1Usd = round2(
+      Math.max(minCapitalMarginLongUsd, minCapitalS1RiskUsd, minCapitalS1LevUsd)
+    );
+    const minRealisticLiveCapitalS2Usd = round2(
+      Math.max(minCapitalMarginLongUsd, minCapitalS2RiskUsd, minCapitalS2LevUsd)
+    );
 
-    const readyForLiveValidationS1 = fitsOvernightLong && fitsS1RiskRule;
-    const readyForLiveValidationS2 = fitsOvernightLong && fitsS2RiskRule;
+    const readyForLiveValidationS1 =
+      fitsOvernightLong &&
+      fitsMarginUtilization &&
+      fitsS1RiskRule &&
+      fitsS1Leverage &&
+      fitsSupervisorLeverage &&
+      fitsDirectionalShield1CtFlat;
+    const readyForLiveValidationS2 =
+      fitsOvernightLong &&
+      fitsMarginUtilization &&
+      fitsS2RiskRule &&
+      fitsS2Leverage &&
+      fitsSupervisorLeverage &&
+      fitsDirectionalShield1CtFlat;
     const readyForLiveValidationAny = readyForLiveValidationS1 || readyForLiveValidationS2;
 
     let status: CfmFeasibilityAssetStatus = "INSUFICIENTE_MARGEN";
@@ -254,7 +311,14 @@ export function computeCfmMarginFeasibility(params: {
       status = "OK_OVERNIGHT";
       if (readyForLiveValidationAny) {
         const strats = [readyForLiveValidationS1 ? "S1" : null, readyForLiveValidationS2 ? "S2" : null].filter(Boolean).join("/");
-        reasonEs = `LISTO PARA VALIDAR EN LIVE (${strats}): cubre margen overnight${fitsOvernightShort ? " Long/Short" : " Long"} y respeta la regla de riesgo SL.`;
+        const shieldNote = !fitsDirectionalShieldRaw
+          ? " (1 ct desde flat; escudo 65% aplica para exposición adicional)"
+          : "";
+        reasonEs = `LISTO PARA VALIDAR EN LIVE (${strats}): cubre margen overnight${fitsOvernightShort ? " Long/Short" : " Long"}, riesgo SL y tope de apalancamiento${shieldNote}.`;
+      } else if (fitsS1RiskRule && (!fitsS1Leverage || !fitsSupervisorLeverage)) {
+        reasonEs = `Cubre margen y riesgo SL S1, pero 1 ct ($${notionalPerCtUsd.toFixed(0)}) excede el tope de apalancamiento (${s1MaxLev.toFixed(1)}x S1 = $${(s1Cap * s1MaxLev).toFixed(0)} / ${maxCryptoLev.toFixed(1)}x cripto = $${(cryptoCapForLev * maxCryptoLev).toFixed(0)}).`;
+      } else if (fitsS1RiskRule && !fitsMarginUtilization) {
+        reasonEs = `Cubre margen overnight, pero 1 ct excede utilización máx de margen (${(maxMarginUtil * 100).toFixed(0)}%).`;
       } else {
         reasonEs = fitsOvernightShort
           ? "Cubre margen overnight Long/Short para 1 ct, pero 1 ct excede el tope de riesgo SL (S1/S2)."
@@ -313,6 +377,12 @@ export function computeCfmMarginFeasibility(params: {
       s2MaxAllowedRiskWithRoundingUsd,
       fitsS1RiskRule,
       fitsS2RiskRule,
+      fitsS1Leverage,
+      fitsS2Leverage,
+      fitsSupervisorLeverage,
+      fitsMarginUtilization,
+      fitsDirectionalShieldRaw,
+      fitsDirectionalShield1CtFlat,
       minCapitalMarginLongUsd,
       minCapitalMarginShortUsd,
       minCapitalS1RiskUsd,

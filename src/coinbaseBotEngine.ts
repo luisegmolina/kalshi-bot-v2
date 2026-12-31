@@ -846,10 +846,20 @@ export class CoinbaseUserBot {
         }
       }
 
-      const snapOverview = portfolioRiskSupervisor.evaluatePortfolio(
-        this.userId,
-        this.buildLiveSupervisorTelemetry(nowSec * 1000)
-      );
+      const liveTelemetry = this.buildLiveSupervisorTelemetry(nowSec * 1000);
+      const snapOverview = portfolioRiskSupervisor.evaluatePortfolio(this.userId, liveTelemetry);
+      const paperKillSwitch =
+        cfg.mode === "paper"
+          ? portfolioRiskSupervisor.getCoinbasePaperKillSwitchStatus(this.userId, liveTelemetry)
+          : null;
+      const overlayTodayPnlUsd =
+        cfg.mode === "paper"
+          ? Number((snapOverview.pnl.s1TodayUsd + snapOverview.pnl.s2TodayUsd).toFixed(2))
+          : snapOverview.pnl.consolidatedTodayUsd;
+      const overlayWeekPnlUsd =
+        cfg.mode === "paper"
+          ? Number((snapOverview.pnl.s1WeekUsd + snapOverview.pnl.s2WeekUsd).toFixed(2))
+          : snapOverview.pnl.consolidatedWeekUsd;
       const supState = portfolioRiskSupervisor.getUserState(this.userId, nowSec * 1000);
       const liveScale = this.getEffectiveLiveSizeScale(nowSec * 1000);
       const effCap = resolveEffectiveCoinbaseBudgetCapital({
@@ -934,11 +944,16 @@ export class CoinbaseUserBot {
           lastSlExitBarTs: this.lastSlBarTsS1.get(asset) ?? null,
         });
         const activeExecBlocker = this.lastExecutionBlockerByAsset.get(asset);
-        if (snapOverview.entriesBlockedAllSystems) {
-          this.latestPrimaryBlocker.set(
-            asset,
-            snapOverview.activeBlockReason || `Bloqueo Supervisor: ${snapOverview.activeBlockCode}`
-          );
+        const modeKillBlocked =
+          cfg.mode === "paper"
+            ? Boolean(paperKillSwitch?.blocked)
+            : snapOverview.entriesBlockedAllSystems;
+        const modeKillReason =
+          cfg.mode === "paper"
+            ? paperKillSwitch?.reason || `Bloqueo Supervisor PAPER: ${paperKillSwitch?.code || ""}`
+            : snapOverview.activeBlockReason || `Bloqueo Supervisor: ${snapOverview.activeBlockCode}`;
+        if (modeKillBlocked) {
+          this.latestPrimaryBlocker.set(asset, modeKillReason);
         } else if (activeExecBlocker && activeExecBlocker.expiresAtMs > nowSec * 1000) {
           this.latestPrimaryBlocker.set(asset, activeExecBlocker.message);
         } else {
@@ -1221,9 +1236,9 @@ export class CoinbaseUserBot {
                 side: regimeDec.s1Direction,
                 candles15m: c15.candles,
                 hourlyFundingRate: observedHourlyFundingRate,
-                consolidatedTodayPnlUsd: snapOverview.pnl.consolidatedTodayUsd,
+                consolidatedTodayPnlUsd: overlayTodayPnlUsd,
                 dailyLossLimitUsd: snapOverview.budget.dailyLossLimitUsd,
-                consolidatedWeekPnlUsd: snapOverview.pnl.consolidatedWeekUsd,
+                consolidatedWeekPnlUsd: overlayWeekPnlUsd,
                 weeklyLossLimitUsd: snapOverview.budget.weeklyLossLimitUsd,
                 config: activeRules.quantOverlays,
               })
@@ -1317,9 +1332,9 @@ export class CoinbaseUserBot {
               side: q2.side,
               candles15m: c15.candles,
               hourlyFundingRate: observedHourlyFundingRate,
-              consolidatedTodayPnlUsd: snapOverview.pnl.consolidatedTodayUsd,
+              consolidatedTodayPnlUsd: overlayTodayPnlUsd,
               dailyLossLimitUsd: snapOverview.budget.dailyLossLimitUsd,
-              consolidatedWeekPnlUsd: snapOverview.pnl.consolidatedWeekUsd,
+              consolidatedWeekPnlUsd: overlayWeekPnlUsd,
               weeklyLossLimitUsd: snapOverview.budget.weeklyLossLimitUsd,
               config: activeRules.quantOverlays,
             });
@@ -1488,6 +1503,8 @@ export class CoinbaseUserBot {
       system: "S1",
       asset,
       side,
+      contracts: sizing.contracts,
+      mode,
       notionalUsd: sizing.notionalUsd,
       requiredMarginUsd: sizing.requiredMarginUsd,
       clientOrderId,
@@ -1626,6 +1643,8 @@ export class CoinbaseUserBot {
         system: "S2",
         asset,
         side: layer.side,
+        contracts: layer.contracts,
+        mode,
         notionalUsd: layer.notionalUsd,
         requiredMarginUsd: reqMargin,
         clientOrderId: coid,

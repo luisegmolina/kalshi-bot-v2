@@ -112,9 +112,11 @@ export class AnclaFase2PaperEngine {
 
   private totalIndexTicks = 0;
   private brtiRealTicks = 0;
+  private discardedRestIndexTicks = 0;
   private brtiLatencySumMs = 0;
   private brtiLatencyCount = 0;
   private dataGapsTotal = 0;
+  private nonCriticalDataGapsTotal = 0;
   private bboUpdatesProcessedForOfi = 0;
 
   constructor(
@@ -250,6 +252,8 @@ export class AnclaFase2PaperEngine {
       diskProjectedMbPerDay: projectedDiskMbPerDay,
       diskGuardTriggered: diskGuard.triggered,
       dataGapsTotal: this.dataGapsTotal,
+      nonCriticalDataGapsTotal: this.nonCriticalDataGapsTotal,
+      discardedRestIndexTicks: this.discardedRestIndexTicks,
       paperMetrics: metrics,
     });
   }
@@ -320,15 +324,6 @@ export class AnclaFase2PaperEngine {
   }
 
   private onIndexTick(ev: IndexTickRecord): void {
-    this.totalIndexTicks += 1;
-    if (ev.source === "KALSHI_WS_CFBENCHMARKS_1S") {
-      this.brtiRealTicks += 1;
-      if (ev.clock_skew_ms !== null && ev.clock_skew_ms >= 0 && ev.clock_skew_ms < 60_000) {
-        this.brtiLatencySumMs += ev.clock_skew_ms;
-        this.brtiLatencyCount += 1;
-      }
-    }
-
     const prev = this.latestAnchor.get(ev.asset);
     // Prefer real 1s BRTI over REST 60s avg or proxy when real 1s BRTI is fresh (<10s)
     const prevIsFreshReal =
@@ -336,8 +331,20 @@ export class AnclaFase2PaperEngine {
       prev.source === "KALSHI_WS_CFBENCHMARKS_1S" &&
       ev.recv_ts_ms - prev.tsMs < 10_000;
 
+    // Discard redundant REST/proxy ticks BEFORE incrementing totalIndexTicks so they do not
+    // artificially dilute brtiRealCoveragePct when 1s WS BRTI_REAL is live and fresh.
     if (prevIsFreshReal && ev.source !== "KALSHI_WS_CFBENCHMARKS_1S") {
+      this.discardedRestIndexTicks += 1;
       return;
+    }
+
+    this.totalIndexTicks += 1;
+    if (ev.source === "KALSHI_WS_CFBENCHMARKS_1S") {
+      this.brtiRealTicks += 1;
+      if (ev.clock_skew_ms !== null && ev.clock_skew_ms >= 0 && ev.clock_skew_ms < 60_000) {
+        this.brtiLatencySumMs += ev.clock_skew_ms;
+        this.brtiLatencyCount += 1;
+      }
     }
 
     this.latestAnchor.set(ev.asset, {
@@ -373,6 +380,18 @@ export class AnclaFase2PaperEngine {
   }
 
   private onDataGap(ev: DataGapRecord): void {
+    // Filter out feeds NOT consumed by Ancla-OFI Fase 2 so they never inflate dataGapsTotal
+    // or contaminate trading windows (kept separately in nonCriticalDataGapsTotal telemetry):
+    // - coinbase_perp_ws (CDE nano futures not used by Ancla-OFI)
+    // - kalshi_live_data (60s REST fallback, redundant while 1s BRTI_REAL WS is active)
+    const isUnusedPerpFeed = ev.feed_id === "coinbase_perp_ws";
+    const isRedundantLiveDataFeed =
+      ev.feed_id === "kalshi_live_data" && this.recorder.getIndexMode().index_mode === "BRTI_REAL";
+    if (isUnusedPerpFeed || isRedundantLiveDataFeed) {
+      this.nonCriticalDataGapsTotal += 1;
+      return;
+    }
+
     this.dataGapsTotal += 1;
     for (const w of ev.affected_windows_15m) this.contaminatedWindows15m.add(w);
     for (const w of ev.affected_windows_1h) this.contaminatedWindows1h.add(w);

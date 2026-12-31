@@ -517,6 +517,15 @@ export class AnclaFase1Recorder {
   private readonly recorderHeapSeries: number[] = [];
   private readonly mainRssSeries: number[] = [];
   private readonly combinedRssSeries: number[] = [];
+  private readonly pollInFlight = new Set<string>();
+
+  private runGuardedPoll(name: string, fn: () => Promise<void>): void {
+    if (!this.running || this.pollInFlight.has(name)) return;
+    this.pollInFlight.add(name);
+    void fn().finally(() => {
+      this.pollInFlight.delete(name);
+    });
+  }
 
   constructor(configOverrides: Partial<Fase1RecorderConfig> = {}) {
     this.config = createDefaultRecorderConfig(configOverrides);
@@ -687,22 +696,22 @@ export class AnclaFase1Recorder {
 
     this.timers.push(
       setInterval(() => {
-        void this.pollKalshiSeriesFees();
+        this.runGuardedPoll("seriesFees", () => this.pollKalshiSeriesFees());
       }, this.config.seriesFeesPollMs),
       setInterval(() => {
-        void this.pollKalshiMarketsMeta();
+        this.runGuardedPoll("marketsMeta", () => this.pollKalshiMarketsMeta());
       }, this.config.marketsMetaPollMs),
       setInterval(() => {
-        void this.pollKalshiL2Orderbooks();
+        this.runGuardedPoll("kalshiL2", () => this.pollKalshiL2Orderbooks());
       }, this.config.kalshiL2PollMs),
       setInterval(() => {
-        void this.pollKalshiPublicTrades();
+        this.runGuardedPoll("kalshiTrades", () => this.pollKalshiPublicTrades());
       }, this.config.kalshiTradesPollMs),
       setInterval(() => {
-        void this.pollKalshiLiveData();
+        this.runGuardedPoll("kalshiLiveData", () => this.pollKalshiLiveData());
       }, this.config.kalshiLiveDataPollMs),
       setInterval(() => {
-        void this.bootstrapCoinbaseRestBooks();
+        this.runGuardedPoll("coinbaseRestBooks", () => this.bootstrapCoinbaseRestBooks());
       }, this.config.coinbaseRestBookPollMs),
       setInterval(() => {
         this.flushCoinbaseTradeBuckets(false);

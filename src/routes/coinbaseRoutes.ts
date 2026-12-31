@@ -540,6 +540,11 @@ export function createCoinbaseRouter(deps: CoinbaseRoutesDeps): Router {
       marginSource,
       s1CapitalUsd: s1BasisUsd,
       s2CapitalUsd: s2BasisUsd,
+      totalCapitalUsd: feasibilityBaseUsd,
+      cryptoCapitalUsd: Number((s1BasisUsd + s2BasisUsd).toFixed(2)),
+      maxCryptoLeverage: overview.budget.maxCryptoLeverage,
+      maxDirectionalExposurePct: overview.budget.maxDirectionalExposurePct,
+      betaWeights: overview.budget.betaWeights,
       rules: rawCfg.strategy_rules,
       prices: {
         BTC: pubMarkets.booksByAsset.BTC?.midPrice || botStatus.regimesByAsset.BTC?.lastPrice || 0,
