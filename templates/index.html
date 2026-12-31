@@ -2093,7 +2093,8 @@
                   <span class="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 font-mono text-[10px] font-bold text-emerald-300">1-Clic: BTC/ETH Élite + Escudos</span>
                 </div>
                 <p class="text-xs text-slate-300 leading-relaxed">
-                  Un clic aplica la configuración ganadora óptima sin cambiar Demo/LIVE ni llaves: solo BTC/ETH (máx. 2 pos · 2.5% Kelly), Smart Maker + Scale-Out 50% + Endgame 1:30 ON, SL manual en Target Break, Pre-Endgame 2:30 OFF y ML local OFF.
+                  Un clic aplica la configuración ganadora óptima sin cambiar Demo/LIVE ni llaves: solo BTC/ETH (máx. 2 pos · 2.5% Kelly), Smart Maker + Scale-Out 50% + Endgame 1:30 ON, SL manual en Target Break y Pre-Endgame 2:30 OFF.
+                  <span class="ml-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-mono text-[10px] font-bold {% if cfg.ml_model_enabled == 1 %}bg-emerald-500/20 border border-emerald-400/45 text-emerald-200{% else %}bg-white/[0.06] border border-white/15 text-slate-300{% endif %}" id="adminBannerMlStatus">ML local: {{ 'ON (Activo)' if cfg.ml_model_enabled == 1 else 'OFF' }}</span>
                 </p>
               </div>
               <div class="flex flex-wrap items-center gap-2 shrink-0">
@@ -2161,22 +2162,22 @@
                 <div class="flex flex-wrap items-center gap-2">
                   <h2 class="text-sm font-bold text-white">1. Kalshi 15m (Entradas, Riesgo y Escudos)</h2>
                   <button type="button" class="help-btn" onclick="event.preventDefault(); event.stopPropagation(); openHelp('motor_config')">?</button>
-                  <span class="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 font-mono text-[10px] font-bold">Edge 7/8/5¢ · Piso 42/50¢</span>
+                  <span id="cfgSec1EdgeFloorBadge" class="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 font-mono text-[10px] font-bold">Edge M/T/Slip {{ cfg.edge_min_maker_cents if cfg.edge_min_maker_cents is not none else 7 }}/{{ cfg.edge_min_taker_cents if cfg.edge_min_taker_cents is not none else 8 }}/{{ cfg.anti_slippage_min_edge_cents if cfg.anti_slippage_min_edge_cents is not none else 5 }}¢ (Global ≥{{ cfg.min_edge_cents or 10 }}¢) · Piso {{ cfg.price_floor_maker_cents if cfg.price_floor_maker_cents is not none else 42 }}/{{ cfg.price_floor_taker_cents if cfg.price_floor_taker_cents is not none else 50 }}¢</span>
                 </div>
                 <span class="font-mono text-[10px] text-slate-400 group-open:text-sky-300">Expandir / Contraer</span>
               </summary>
               <div class="p-4 sm:p-5 pt-4 border-t border-white/[0.07] space-y-4">
-                <p class="text-[11px] text-slate-400">Reglas validadas en servidor antes de persistir: anti-slippage nunca negativo, piso Maker &le; piso Taker y lote base congelado para proteger el riesgo.</p>
+                <p class="text-[11px] text-slate-400">Fuente única de Edge en runtime: el motor exige siempre <strong class="text-slate-200">max(Edge Mínimo global Sec. 3, piso Maker/Taker Sec. 1)</strong>. Anti-slippage nunca negativo, piso Maker &le; piso Taker y lote base congelado para proteger el riesgo.</p>
                 <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                   <div>
                     <label for="cfg_edge_min_maker_cents" class="block text-[11px] text-emerald-300 font-semibold mb-1">Edge mín Maker (¢)</label>
-                    <input type="text" inputmode="decimal" autocomplete="off" name="edge_min_maker_cents" id="cfg_edge_min_maker_cents" value="{{ cfg.edge_min_maker_cents if cfg.edge_min_maker_cents is not none else 7 }}" class="field font-mono tabular-nums" />
-                    <span class="text-[10px] text-slate-500">Default: 7¢ (0–40)</span>
+                    <input type="text" inputmode="decimal" autocomplete="off" name="edge_min_maker_cents" id="cfg_edge_min_maker_cents" value="{{ cfg.edge_min_maker_cents if cfg.edge_min_maker_cents is not none else 7 }}" oninput="syncConfigVisualHints()" class="field font-mono tabular-nums" />
+                    <span class="text-[10px] text-slate-500">Piso rol: 7¢ (efectivo ≥ max Sec.3)</span>
                   </div>
                   <div>
                     <label for="cfg_edge_min_taker_cents" class="block text-[11px] text-sky-300 font-semibold mb-1">Edge mín Taker (¢)</label>
-                    <input type="text" inputmode="decimal" autocomplete="off" name="edge_min_taker_cents" id="cfg_edge_min_taker_cents" value="{{ cfg.edge_min_taker_cents if cfg.edge_min_taker_cents is not none else 8 }}" class="field font-mono tabular-nums" />
-                    <span class="text-[10px] text-slate-500">Default: 8¢ (0–40)</span>
+                    <input type="text" inputmode="decimal" autocomplete="off" name="edge_min_taker_cents" id="cfg_edge_min_taker_cents" value="{{ cfg.edge_min_taker_cents if cfg.edge_min_taker_cents is not none else 8 }}" oninput="syncConfigVisualHints()" class="field font-mono tabular-nums" />
+                    <span class="text-[10px] text-slate-500">Piso rol: 8¢ (efectivo ≥ max Sec.3)</span>
                   </div>
                   <div>
                     <label for="cfg_anti_slippage_min_edge_cents" class="block text-[11px] text-amber-300 font-semibold mb-1">Anti-slippage Edge mín (¢)</label>
@@ -2249,7 +2250,7 @@
 
                 <div>
                   <label class="block text-xs text-slate-300 mb-1" data-es="6.º Modelo ML Local (+EV)" data-en="6th Local ML Model (+EV)">6.º Modelo ML Local (+EV)</label>
-                  <select name="ml_model_enabled" id="cfg_ml_model_enabled" class="field font-mono">
+                  <select name="ml_model_enabled" id="cfg_ml_model_enabled" onchange="syncConfigVisualHints()" class="field font-mono">
                     <option value="0" {% if cfg.ml_model_enabled != 1 %}selected{% endif %}>Apagado (5 modelos matemáticos)</option>
                     <option value="1" {% if cfg.ml_model_enabled == 1 %}selected{% endif %}>Activo (Consenso + Filtro +EV)</option>
                   </select>
@@ -2258,6 +2259,7 @@
                 <div>
                   <label class="block text-xs text-slate-300 mb-1">Confianza Mínima IA (%)</label>
                   <input type="text" inputmode="decimal" autocomplete="off" name="ai_min_confidence" id="cfg_ai_min_confidence" value="{{ cfg.ai_min_confidence }}" class="field font-mono tabular-nums" />
+                  <p class="text-[10px] text-slate-500 mt-0.5">Solo modos IA (IA+Quant / Gemini); no bloquea Autómata 15m ni ante 429.</p>
                 </div>
 
                 <div>
@@ -2267,16 +2269,16 @@
 
                 <div>
                   <label class="block text-xs text-slate-300 mb-1">Modo de Entrada</label>
-                  <select name="maker_entry" id="cfg_maker_entry" class="field">
-                    <option value="0" {% if not cfg.maker_entry %}selected{% endif %}>IOC Inmediata (Alta velocidad)</option>
-                    <option value="1" {% if cfg.maker_entry %}selected{% endif %}>Limit Maker (1.75% fee)</option>
+                  <select name="maker_entry" id="cfg_maker_entry" onchange="syncConfigVisualHints()" class="field">
+                    <option value="0" {% if not cfg.maker_entry %}selected{% endif %}>Smart Maker post_only + Respaldo IOC (Recomendado)</option>
+                    <option value="1" {% if cfg.maker_entry %}selected{% endif %}>Limit Maker Puro (Sin respaldo IOC · 1.75% fee)</option>
                   </select>
                 </div>
 
                 <div>
-                  <label class="block text-xs text-slate-300 mb-1">Timeout Maker (2–30 s)</label>
-                  <input type="text" inputmode="decimal" autocomplete="off" name="maker_timeout_sec" id="cfg_maker_timeout_sec" value="{{ cfg.maker_timeout_sec }}" class="field font-mono tabular-nums" />
-                  <p class="text-[10px] text-slate-500 mt-0.5">Espera Smart Maker antes del fallback IOC (ej. 2.5 o 6 s).</p>
+                  <label class="block text-xs text-slate-300 mb-1">Timeout Maker (1–30 s)</label>
+                  <input type="text" inputmode="decimal" autocomplete="off" name="maker_timeout_sec" id="cfg_maker_timeout_sec" value="{{ cfg.maker_timeout_sec }}" oninput="syncConfigVisualHints()" class="field font-mono tabular-nums" />
+                  <p class="text-[10px] text-slate-500 mt-0.5">Espera real de Smart Maker post_only antes del respaldo IOC (ej. 2.5 s).</p>
                 </div>
 
                 <div>
@@ -2358,8 +2360,9 @@
 
               <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
                 <div>
-                  <label class="block text-[11px] text-slate-400 mb-1">Edge Mínimo (¢)</label>
-                  <input type="text" inputmode="decimal" autocomplete="off" name="min_edge_cents" id="cfg_min_edge_cents" value="{{ cfg.min_edge_cents }}" class="field font-mono tabular-nums" />
+                  <label class="block text-[11px] text-slate-400 mb-1">Edge Mínimo Global (¢)</label>
+                  <input type="text" inputmode="decimal" autocomplete="off" name="min_edge_cents" id="cfg_min_edge_cents" value="{{ cfg.min_edge_cents }}" oninput="syncConfigVisualHints()" class="field font-mono tabular-nums" />
+                  <div id="cfgEffectiveEdgeHint" class="text-[10px] font-mono text-emerald-300/90 mt-0.5">Efectivo: ≥{{ cfg.min_edge_cents if (cfg.min_edge_cents or 0) >= (cfg.edge_min_taker_cents or 8) else (cfg.edge_min_taker_cents or 8) }}¢ (max Sec.3/Sec.1)</div>
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Spread Máx (¢)</label>
@@ -2374,8 +2377,9 @@
                   <input type="text" inputmode="numeric" autocomplete="off" name="max_price_cents" id="cfg_max_price_cents" value="{{ cfg.max_price_cents }}" class="field font-mono tabular-nums" />
                 </div>
                 <div>
-                  <label class="block text-[11px] text-slate-400 mb-1">Minutos Mín</label>
-                  <input type="text" inputmode="decimal" autocomplete="off" name="min_minutes_left" id="cfg_min_minutes_left" value="{{ cfg.min_minutes_left }}" class="field font-mono tabular-nums" />
+                  <label class="block text-[11px] text-slate-400 mb-1">Minutos Mín (Mid-Round)</label>
+                  <input type="text" inputmode="decimal" autocomplete="off" name="min_minutes_left" id="cfg_min_minutes_left" value="{{ cfg.min_minutes_left }}" oninput="syncMidRoundMinMinutes('min')" class="field font-mono tabular-nums" />
+                  <div class="text-[10px] font-mono text-slate-500 mt-0.5">Sincronizado con Escudo A2</div>
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Minutos Máx</label>
@@ -2478,9 +2482,10 @@
                   <input type="text" inputmode="numeric" autocomplete="off" name="max_daily_trades_per_series" id="cfg_max_daily_trades_per_series" value="{{ cfg.max_daily_trades_per_series or 18 }}" class="field font-mono tabular-nums" />
                 </div>
 
-                <div title="Tope de pérdida neta diaria realizada (no cuenta capital invertido)">
+                <div title="Tope configurado de gasto diario; cuando Candados % Saldo está activo se aplica min(config, 65% del saldo real, mín $60)">
                   <label class="block text-[11px] text-slate-400 mb-1">Gasto Diario Máx ($)</label>
-                  <input type="text" inputmode="decimal" autocomplete="off" name="max_daily_spend_usd" id="cfg_max_daily_spend_usd" value="{{ cfg.max_daily_spend_usd }}" class="field font-mono tabular-nums" />
+                  <input type="text" inputmode="decimal" autocomplete="off" name="max_daily_spend_usd" id="cfg_max_daily_spend_usd" value="{{ cfg.max_daily_spend_usd }}" oninput="syncConfigVisualHints()" class="field font-mono tabular-nums" />
+                  <div id="cfgEffectiveDailySpendHint" class="text-[10px] font-mono text-amber-300/90 mt-0.5">Tope config: ${{ cfg.max_daily_spend_usd }}</div>
                 </div>
                 <div>
                   <label class="block text-[11px] text-slate-400 mb-1">Pérdida Diaria Máx ($)</label>
@@ -2522,10 +2527,10 @@
                     <div>
                       <div class="text-xs font-bold text-violet-300 font-mono uppercase tracking-wider mb-2">5 Propulsores +EV &amp; Escudos Inteligentes</div>
                       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-                        <div title="En spreads de 2–4¢ prueba primero Limit Maker Post-Only a Bid+1¢ por 1.5s (ahorra 75% fee) con respaldo IOC automático">
-                          <label class="block text-[11px] text-slate-300 mb-1">1. Smart Maker 1.5s</label>
-                          <select name="smart_maker_first_enabled" id="cfg_smart_maker_first_enabled" class="field">
-                            <option value="1" {% if cfg.smart_maker_first_enabled != 0 %}selected{% endif %}>Activo (Ahorra 75% Fee)</option>
+                        <div id="wrapSmartMakerPropulsor" title="Prueba primero Limit Maker Post-Only a Bid+1¢ durante el Timeout Maker configurado (ahorra 75% fee) con respaldo IOC automático">
+                          <label id="lblSmartMakerTimeout" class="block text-[11px] text-slate-300 mb-1">1. Smart Maker {{ cfg.maker_timeout_sec if cfg.maker_timeout_sec is not none else 2.5 }}s</label>
+                          <select name="smart_maker_first_enabled" id="cfg_smart_maker_first_enabled" onchange="syncConfigVisualHints()" class="field">
+                            <option value="1" {% if cfg.smart_maker_first_enabled != 0 %}selected{% endif %}>Activo (Post-Only 1.º · Ahorra 75% Fee)</option>
                             <option value="0" {% if cfg.smart_maker_first_enabled == 0 %}selected{% endif %}>Desactivado</option>
                           </select>
                         </div>
@@ -2570,9 +2575,9 @@
                             <option value="0" {% if cfg.midround_gamma_shield_enabled == 0 %}selected{% endif %}>Desactivado</option>
                           </select>
                         </div>
-                        <div title="Prohíbe abrir entradas normales TP/SL cuando falten menos de estos minutos (por defecto 4.0m). Los últimos 1.9m–0.65m quedan reservados solo para Endgame Élite 1:30">
-                          <label class="block text-[11px] text-slate-300 mb-1">A2. Corte Mín Mid-Round (min)</label>
-                          <input type="text" inputmode="decimal" autocomplete="off" name="midround_min_minutes" id="cfg_midround_min_minutes" value="{{ cfg.midround_min_minutes if cfg.midround_min_minutes is not none else 4.0 }}" class="field font-mono tabular-nums" />
+                        <div title="Corte mínimo Mid-Round sincronizado con Minutos Mín (Sec. 3). El motor exige max(Minutos Mín, A2); los últimos 1.9m–0.65m quedan para Endgame Élite 1:30">
+                          <label class="block text-[11px] text-slate-300 mb-1">A2. Corte Mín Mid-Round (min · espejo Sec. 3)</label>
+                          <input type="text" inputmode="decimal" autocomplete="off" name="midround_min_minutes" id="cfg_midround_min_minutes" value="{{ cfg.midround_min_minutes if cfg.midround_min_minutes is not none else 2.8 }}" oninput="syncMidRoundMinMinutes('midround')" class="field font-mono tabular-nums" />
                         </div>
                         <div title="Exige ≥0.25× ATR cuando quedan ≤8.5m (zona gamma) y solo ≥0.10× ATR en inicio de ronda (>8.5m) para no bloquear rupturas tempranas baratas (50¢–58¢)">
                           <label class="block text-[11px] text-slate-300 mb-1">A3. Colchón Strike ≤8.5m (×ATR)</label>
@@ -2591,10 +2596,10 @@
                     <div class="pt-3 border-t border-white/[0.07]">
                       <div class="text-xs font-bold text-amber-300 font-mono uppercase tracking-wider mb-2">Motores Alpha &amp; Candados Proporcionales por Saldo</div>
                       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-                        <div title="Auto-escala Stop Día (4.5%), Candado Dinámico (+4.0%) y Meta Día (+8.7%) proporcionalmente a tu saldo real actual en Kalshi">
+                        <div title="Auto-escala Gasto Día (65%, mín $60), Stop Día (4.5%), Candado Dinámico (+4.0%) y Meta Día (+8.7%) proporcionalmente a tu saldo real actual en Kalshi">
                           <label class="block text-[11px] text-emerald-300 font-semibold mb-1">1. Candados % Saldo</label>
-                          <select name="auto_scale_daily_locks" id="cfg_auto_scale_daily_locks" class="field">
-                            <option value="1" {% if cfg.auto_scale_daily_locks == 1 %}selected{% endif %}>Activo (4.5% / 4.0% / 8.7%)</option>
+                          <select name="auto_scale_daily_locks" id="cfg_auto_scale_daily_locks" onchange="syncConfigVisualHints()" class="field">
+                            <option value="1" {% if cfg.auto_scale_daily_locks == 1 %}selected{% endif %}>Activo (Auto-escala por saldo)</option>
                             <option value="0" {% if cfg.auto_scale_daily_locks != 1 %}selected{% endif %}>USD Fijos Manuales</option>
                           </select>
                         </div>
@@ -2752,10 +2757,10 @@
                       <option value="0" {% if cfg.sprint2_strict_price_floor_enabled == 0 %}selected{% endif %}>Desactivado (0)</option>
                     </select>
                   </div>
-                  <div title="Aísla y desactiva las salidas guiadas por Gemini AI (histórico -$4.83) mientras no exista predicción válida ni cuota activa.">
-                    <label class="block text-[11px] text-emerald-300 font-semibold mb-1">S3. Aislar salidas Gemini AI</label>
+                  <div title="Aísla salidas y multiplicadores de Gemini AI para que la ejecución local siga operando al 100% incluso si AI Studio devuelve 429.">
+                    <label class="block text-[11px] text-emerald-300 font-semibold mb-1">S3. Aislar Gemini AI (Inmune a 429)</label>
                     <select name="sprint2_isolate_gemini_exits_enabled" id="cfg_sprint2_isolate_gemini_exits_enabled" onchange="updateSprint2BadgeCount()" class="field">
-                      <option value="1" {% if cfg.sprint2_isolate_gemini_exits_enabled != 0 %}selected{% endif %}>Activo (1 · Recomendado)</option>
+                      <option value="1" {% if cfg.sprint2_isolate_gemini_exits_enabled != 0 %}selected{% endif %}>Activo (1 · 100% Local sin bloqueo 429)</option>
                       <option value="0" {% if cfg.sprint2_isolate_gemini_exits_enabled == 0 %}selected{% endif %}>Desactivado (0)</option>
                     </select>
                   </div>
@@ -2773,18 +2778,18 @@
                       <option value="0" {% if cfg.sprint2_markout_logging_enabled == 0 %}selected{% endif %}>Desactivado (0)</option>
                     </select>
                   </div>
-                  <div title="Experimental (OFF por defecto): Fase A (14.2m→11.0m) Maker post_only puro con 0 chase, confluencia ≥2/4 o spread ≥2¢ y escudo anti-flujo tóxico (>0.03% en <1s).">
-                    <label class="block text-[11px] text-amber-300 font-semibold mb-1">S6. Fase A Maker-Only (14.2→11.0m)</label>
+                  <div title="Solo SHADOW (0 órdenes reales): evalúa Fase A (14.2m→11.0m) sin alterar la ventana LIVE (≤11.0m) hasta validar markout real.">
+                    <label class="block text-[11px] text-amber-300 font-semibold mb-1">S6. Fase A Maker-Only (14.2→11.0m · SHADOW)</label>
                     <select name="sprint2_phase_a_maker_enabled" id="cfg_sprint2_phase_a_maker_enabled" onchange="updateSprint2BadgeCount()" class="field">
-                      <option value="0" {% if cfg.sprint2_phase_a_maker_enabled != 1 %}selected{% endif %}>Desactivado (0 · Experimental)</option>
-                      <option value="1" {% if cfg.sprint2_phase_a_maker_enabled == 1 %}selected{% endif %}>Activo (1)</option>
+                      <option value="0" {% if cfg.sprint2_phase_a_maker_enabled != 1 %}selected{% endif %}>Desactivado (0)</option>
+                      <option value="1" {% if cfg.sprint2_phase_a_maker_enabled == 1 %}selected{% endif %}>Shadow (1 · 0 órdenes reales)</option>
                     </select>
                   </div>
-                  <div title="Experimental (OFF por defecto): Fase D (01:00→00:00) TWAP-60s determinista (empate ≥ favorece YES, proxy 3 exchanges) con Taker 0¢ slip si ventaja neta > +2.5¢.">
-                    <label class="block text-[11px] text-amber-300 font-semibold mb-1">S7. Fase D TWAP-60s (01:00→00:00)</label>
+                  <div title="Solo SHADOW (0 bloqueo LIVE): evalúa Fase D (01:00→00:00) TWAP-60s sin interferir con Endgame LIVE hasta validar markout real.">
+                    <label class="block text-[11px] text-amber-300 font-semibold mb-1">S7. Fase D TWAP-60s (01:00→00:00 · SHADOW)</label>
                     <select name="sprint2_phase_d_twap_enabled" id="cfg_sprint2_phase_d_twap_enabled" onchange="updateSprint2BadgeCount()" class="field">
-                      <option value="0" {% if cfg.sprint2_phase_d_twap_enabled != 1 %}selected{% endif %}>Desactivado (0 · Experimental)</option>
-                      <option value="1" {% if cfg.sprint2_phase_d_twap_enabled == 1 %}selected{% endif %}>Activo (1)</option>
+                      <option value="0" {% if cfg.sprint2_phase_d_twap_enabled != 1 %}selected{% endif %}>Desactivado (0)</option>
+                      <option value="1" {% if cfg.sprint2_phase_d_twap_enabled == 1 %}selected{% endif %}>Shadow (1 · 0 órdenes reales)</option>
                     </select>
                   </div>
                   <div title="Solo reporte Shadow OOS (OFF por defecto): calcula métricas out-of-sample sin alterar entradas reales; la calibración Platt en vivo se controla exclusivamente mediante use_calibrated_prob_live.">
@@ -3046,8 +3051,8 @@
                 </div>
                 <div>
                   <label for="cbCfgTrailR" class="block text-[11px] text-amber-300 font-semibold mb-1">TRAIL_STOP act. (R)</label>
-                  <input type="number" step="0.1" min="0.5" max="4.0" id="cbCfgTrailR" value="1.5" class="field font-mono tabular-nums" />
-                  <span class="text-[10px] text-slate-500">Default: +1.5R</span>
+                  <input type="number" step="0.05" min="0.5" max="4.0" id="cbCfgTrailR" value="1.55" class="field font-mono tabular-nums" />
+                  <span class="text-[10px] text-slate-500">Default: +1.55R</span>
                 </div>
                 <div>
                   <label for="cbCfgRiskS1Pct" class="block text-[11px] text-slate-200 font-semibold mb-1">Riesgo / trade S1 (%)</label>
@@ -3066,6 +3071,10 @@
                   <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" id="cbCfgS1BTC" checked class="accent-emerald-400 h-4 w-4" /> BTC</label>
                   <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" id="cbCfgS1ETH" checked class="accent-emerald-400 h-4 w-4" /> ETH</label>
                   <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" id="cbCfgS1SOL" checked class="accent-emerald-400 h-4 w-4" /> SOL</label>
+                  <span class="text-[10px] uppercase text-indigo-300 ml-2">Overlays Defensivos:</span>
+                  <label class="inline-flex items-center gap-1.5 cursor-pointer" title="EWMA Volatility Targeting (sincronizado con Motor & Riesgo)"><input type="checkbox" id="cbCfgQoVolEnabled" checked class="accent-indigo-400 h-4 w-4" /> EWMA Vol</label>
+                  <label class="inline-flex items-center gap-1.5 cursor-pointer" title="Funding Crowding Guard (sincronizado con Motor & Riesgo)"><input type="checkbox" id="cbCfgQoFundingEnabled" checked class="accent-indigo-400 h-4 w-4" /> Funding Guard</label>
+                  <label class="inline-flex items-center gap-1.5 cursor-pointer" title="Soft Drawdown Throttle (sincronizado con Motor & Riesgo)"><input type="checkbox" id="cbCfgQoDdEnabled" checked class="accent-indigo-400 h-4 w-4" /> Soft DD</label>
                 </div>
                 <button type="submit" id="btnCbCentralSave" class="px-5 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-[#04101d] font-bold text-xs cursor-pointer transition-colors">
                   Guardar cambios

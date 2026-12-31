@@ -428,6 +428,8 @@ export interface PersistedSupervisorUserState {
   paperCapitalUsd?: number | null;
   /** Optional lower cap chosen by user in LIVE mode (`null` = auto-use 100% of real available USD balance). */
   liveCapitalCapUsd?: number | null;
+  /** One-time V2.192 migration marker ensuring legacy 4%/50% rows upgrade once to 3%/65% without overriding explicit user saves. */
+  migratedBudget65_3V2192?: boolean;
   updatedAtIso: string;
 }
 
@@ -810,6 +812,7 @@ export class PortfolioRiskSupervisor {
       betaWeights: { ...res.budget.betaWeights },
     };
     this.reconcileCircuitBreakersWithUpdatedBudget(uid, state, res.budget, nowMs);
+    state.migratedBudget65_3V2192 = true;
     state.updatedAtIso = new Date(nowMs).toISOString();
     this.storage.saveUserState(uid, state);
     return res;

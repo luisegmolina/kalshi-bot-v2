@@ -1156,6 +1156,24 @@ export function isBasisProneCategory(category: string): boolean {
 }
 
 /**
+ * Single source of truth uniting Sec. 3 `min_edge_cents` and Sec. 1 `edge_min_maker_cents` / `edge_min_taker_cents`.
+ * Strictly takes the stricter threshold (`max(min_edge_cents, roleFloor)`) so neither Maker nor Taker
+ * ever silently loosens below the global floor (e.g. +10¢ in `smart_15m_automaton`) or the per-role floor (7¢/8¢).
+ */
+export function resolveUnifiedMinEdgeCents(
+  cfg: Partial<BotConfig> | null | undefined,
+  opts?: { isMaker?: boolean }
+): number {
+  const globalMin = Math.max(0, Number(cfg?.min_edge_cents ?? 5));
+  const rawRole = opts?.isMaker ? cfg?.edge_min_maker_cents : cfg?.edge_min_taker_cents;
+  const roleMin =
+    rawRole !== undefined && rawRole !== null && Number.isFinite(Number(rawRole))
+      ? Math.max(0, Number(rawRole))
+      : globalMin;
+  return Math.max(globalMin, roleMin);
+}
+
+/**
  * Scale-aware market regime classifier shared across live bot analysis and AI/Copilot endpoints.
  */
 export function resolveEffectiveMinAtrPct(params: {
@@ -1545,7 +1563,7 @@ export async function analyzeMarket(params: {
   const strategy = rawStrategyMode;
   const rsiOb = Number(cfg.rsi_overbought ?? 72);
   const rsiOs = Number(cfg.rsi_oversold ?? 28);
-  const minEdge = Number(cfg.min_edge_cents ?? 5);
+  const minEdge = resolveUnifiedMinEdgeCents(cfg, { isMaker: useMakerEdge });
   const maxSpread = Math.trunc(Number(cfg.max_spread_cents ?? 6));
   const minAtr = effMinAtr;
   const maxAtr = effMaxAtr;
@@ -2116,7 +2134,11 @@ export async function analyzeMarket(params: {
     if (atrPct < minAtr) {
       reason = `Autómata 15m: volatilidad baja (ATR=${atrPct.toFixed(3)}% < ${minAtr.toFixed(3)}%). Esperando movimiento.`;
     } else if (mLeft > cfgMaxAutomatonM) {
-      reason = `Autómata 15m [Fase 1 · Apertura ${mLeft.toFixed(1)}m]: esperando ventana configurada (≤${cfgMaxAutomatonM.toFixed(1)}m) y asentamiento del libro.`;
+      const s6ShadowNote =
+        Number(cfg.sprint2_phase_a_maker_enabled ?? 0) === 1 && mLeft <= 14.2
+          ? " (S6 Fase A en Shadow · sin órdenes reales hasta validar markout)"
+          : "";
+      reason = `Autómata 15m [Fase 1 · Apertura ${mLeft.toFixed(1)}m]: esperando ventana configurada (≤${cfgMaxAutomatonM.toFixed(1)}m) y asentamiento del libro.${s6ShadowNote}`;
     } else if (mLeft <= 2.6 && rawCfgMinAutomatonM <= 2.8) {
       // Fase 3 (<=2.6m): delegated to Pre-Endgame Convergence (1.93m..3.55m) & Endgame 1:30 Harvester (0.65m..1.92m)
       // or aligned 60m Macro continuation if book still offers clean +EV outside Endgame.

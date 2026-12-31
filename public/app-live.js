@@ -718,6 +718,7 @@ window.__stratLabel = window.__stratLabel || function (m) {
       }
       onSizingModeChange();
       updateSprint2BadgeCount(c);
+      syncConfigVisualHints(c);
     }
 
     const SPRINT2_FLAG_KEYS = [
@@ -749,8 +750,107 @@ window.__stratLabel = window.__stratLabel || function (m) {
           ? "px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 font-mono text-[10px] font-bold"
           : "px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-mono text-[10px] font-bold";
     }
+
+    function syncMidRoundMinMinutes(source) {
+      const strat = document.getElementById("cfg_strategy_mode")?.value || "";
+      if (strat === "endgame_safe") return;
+      const minEl = document.getElementById("cfg_min_minutes_left");
+      const midEl = document.getElementById("cfg_midround_min_minutes");
+      if (!minEl || !midEl) return;
+      if (source === "min" && document.activeElement !== midEl) {
+        midEl.value = minEl.value;
+      } else if (source === "midround" && document.activeElement !== minEl) {
+        minEl.value = midEl.value;
+      }
+    }
+
+    function syncConfigVisualHints(cfgOrLimits) {
+      const src = cfgOrLimits || {};
+      const mlVal =
+        src.ml_model_enabled !== undefined
+          ? Number(src.ml_model_enabled)
+          : Number(document.getElementById("cfg_ml_model_enabled")?.value ?? 0);
+      const mlBanner = document.getElementById("adminBannerMlStatus");
+      if (mlBanner) {
+        const isOn = mlVal === 1;
+        mlBanner.textContent = isOn ? "ML local: ON (Activo)" : "ML local: OFF";
+        mlBanner.className =
+          "ml-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-mono text-[10px] font-bold " +
+          (isOn
+            ? "bg-emerald-500/20 border border-emerald-400/45 text-emerald-200"
+            : "bg-white/[0.06] border border-white/15 text-slate-300");
+      }
+
+      const smTimeoutRaw =
+        src.maker_timeout_sec !== undefined
+          ? Number(src.maker_timeout_sec)
+          : Number(document.getElementById("cfg_maker_timeout_sec")?.value ?? 2.5);
+      const smTimeout = Number.isFinite(smTimeoutRaw) && smTimeoutRaw > 0 ? smTimeoutRaw : 2.5;
+      const smLbl = document.getElementById("lblSmartMakerTimeout");
+      if (smLbl) {
+        smLbl.textContent = `1. Smart Maker ${Number(smTimeout.toFixed(1))}s`;
+      }
+
+      const globalEdge = Number(
+        document.getElementById("cfg_min_edge_cents")?.value ?? src.min_edge_cents ?? 10
+      );
+      const makerEdge = Number(
+        document.getElementById("cfg_edge_min_maker_cents")?.value ?? src.edge_min_maker_cents ?? 7
+      );
+      const takerEdge = Number(
+        document.getElementById("cfg_edge_min_taker_cents")?.value ?? src.edge_min_taker_cents ?? 8
+      );
+      const slipEdge = Number(document.getElementById("cfg_anti_slippage_min_edge_cents")?.value ?? 5);
+      const floorMaker = Number(document.getElementById("cfg_price_floor_maker_cents")?.value ?? 42);
+      const floorTaker = Number(document.getElementById("cfg_price_floor_taker_cents")?.value ?? 50);
+      const isPureMaker = Number(document.getElementById("cfg_maker_entry")?.value ?? src.maker_entry ?? 0) === 1;
+      const effEdge = Math.max(
+        Number.isFinite(globalEdge) ? globalEdge : 10,
+        isPureMaker
+          ? Number.isFinite(makerEdge) ? makerEdge : 7
+          : Number.isFinite(takerEdge) ? takerEdge : 8
+      );
+      const edgeHint = document.getElementById("cfgEffectiveEdgeHint");
+      if (edgeHint) {
+        edgeHint.textContent = `Efectivo: ≥${effEdge}¢ (max Sec.3/Sec.1)`;
+      }
+      const sec1Badge = document.getElementById("cfgSec1EdgeFloorBadge");
+      if (sec1Badge) {
+        sec1Badge.textContent = `Edge M/T/Slip ${makerEdge}/${takerEdge}/${slipEdge}¢ (Efectivo ≥${effEdge}¢) · Piso ${floorMaker}/${floorTaker}¢`;
+      }
+
+      const spendHint = document.getElementById("cfgEffectiveDailySpendHint");
+      if (spendHint) {
+        const cfgSpend = Number(
+          src.configured_max_daily_spend_usd ??
+            document.getElementById("cfg_max_daily_spend_usd")?.value ??
+            100
+        );
+        const effLocks = src.effective_daily_locks || null;
+        const autoScaleOn =
+          effLocks !== null
+            ? Boolean(effLocks.auto_scaled)
+            : Number(document.getElementById("cfg_auto_scale_daily_locks")?.value ?? src.auto_scale_daily_locks ?? 0) === 1;
+        const effSpend =
+          effLocks && Number.isFinite(Number(effLocks.max_daily_spend_usd))
+            ? Number(effLocks.max_daily_spend_usd)
+            : src.max_daily_spend_usd !== undefined && src.configured_max_daily_spend_usd !== undefined
+            ? Number(src.max_daily_spend_usd)
+            : cfgSpend;
+        if (autoScaleOn && Number.isFinite(effSpend) && effSpend > 0 && Math.abs(effSpend - cfgSpend) >= 0.01) {
+          spendHint.textContent = `Efectivo hoy: $${effSpend.toFixed(0)} (auto-escala · tope config: $${cfgSpend.toFixed(0)})`;
+        } else if (autoScaleOn && Number.isFinite(cfgSpend)) {
+          spendHint.textContent = `Efectivo hoy: $${effSpend.toFixed(0)} (auto-escala activo · config: $${cfgSpend.toFixed(0)})`;
+        } else if (Number.isFinite(cfgSpend)) {
+          spendHint.textContent = `Efectivo hoy: $${cfgSpend.toFixed(0)} (USD fijo)`;
+        }
+      }
+    }
     if (typeof window !== "undefined") {
-      window.addEventListener("DOMContentLoaded", () => updateSprint2BadgeCount());
+      window.addEventListener("DOMContentLoaded", () => {
+        updateSprint2BadgeCount();
+        syncConfigVisualHints();
+      });
     }
 
     function onStrategyModeSelectChange() {
@@ -5415,7 +5515,10 @@ window.__stratLabel = window.__stratLabel || function (m) {
             ? `${enLen}/${totalCatLen} ${tr("activas", "active")}`
             : `${totalCatLen} series`;
         }
-        if (j.cfg_limits) highlightActiveCapitalTier(j.cfg_limits);
+        if (j.cfg_limits) {
+          highlightActiveCapitalTier(j.cfg_limits);
+          syncConfigVisualHints(j.cfg_limits);
+        }
         renderTwap60sHud(j.twap_60s || null);
         if (j.compound_planner) renderCompoundPlannerUi(j.compound_planner);
         const maxDailyCapHdr = j.cfg_limits?.max_daily_spend_usd != null

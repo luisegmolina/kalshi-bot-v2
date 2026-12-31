@@ -2206,6 +2206,20 @@ export function initDb(): void {
       mutated = true;
     }
   }
+  // One-time V2.192 migration: unify legacy persisted 4%/50% portfolio supervisor rows to canonical 3%/65% defaults
+  for (const [, st] of portfolioSupervisorStatesMap.entries()) {
+    if (!st || !st.budget || st.migratedBudget65_3V2192) continue;
+    const isLegacy4And50 =
+      Math.abs(Number(st.budget.dailyLossLimitPct) - 0.04) < 1e-6 &&
+      Math.abs(Number(st.budget.maxDirectionalExposurePct) - 0.5) < 1e-6;
+    if (isLegacy4And50) {
+      st.budget.dailyLossLimitPct = 0.03;
+      st.budget.maxDirectionalExposurePct = 0.65;
+      st.updatedAtIso = new Date().toISOString();
+    }
+    st.migratedBudget65_3V2192 = true;
+    mutated = true;
+  }
   let mlPrunedOnBoot = false;
   if (!isTestRuntime() && mlDatasetList.length > 0) {
     if (pruneLegacyInvalidMlRecords() > 0) {

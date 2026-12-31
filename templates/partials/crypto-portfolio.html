@@ -16,7 +16,7 @@
           <span class="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 font-mono text-[10px] font-bold text-emerald-300 uppercase">Portafolio Maestro</span>
           <span id="pfSupervisorBadge" class="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-500/35 font-mono text-[10px] font-bold text-sky-200 uppercase">CARGANDO SUPERVISOR…</span>
         </div>
-        <h2 class="text-base sm:text-lg font-extrabold text-white mt-1" data-cb-i18n="pf_title">Ecosistema Multi-Bot Gobernado ($7,000 Default)</h2>
+        <h2 id="pfHeaderTitle" class="text-base sm:text-lg font-extrabold text-white mt-1" data-cb-i18n="pf_title">Ecosistema Multi-Bot Gobernado</h2>
         <p id="pfHeaderAllocSubtitle" class="text-xs text-slate-400 mt-0.5" data-cb-i18n="pf_subtitle">Supervisión unificada de riesgo sobre S1 Tendencia Coinbase (45%), S2 Maker Rango Coinbase (30%) y S3 Kalshi 15m (25%) sin degradar Kalshi.</p>
       </div>
 
@@ -142,14 +142,17 @@
         <div>
           <label class="block text-[11px] text-slate-400 mb-1">Kill Switch Diario (%)</label>
           <input type="number" id="pfInputDailyLossPct" step="0.5" min="0.5" max="25" value="3.0" oninput="window.CryptoPortfolioUI && window.CryptoPortfolioUI.markBudgetDirty()" class="field font-mono" />
+          <div class="text-[10px] font-mono text-slate-500 mt-0.5">Default supervisor: 3.0%</div>
         </div>
         <div>
           <label class="block text-[11px] text-slate-400 mb-1">Pausa Semanal (%)</label>
           <input type="number" id="pfInputWeeklyLossPct" step="0.5" min="1" max="50" value="7.0" oninput="window.CryptoPortfolioUI && window.CryptoPortfolioUI.markBudgetDirty()" class="field font-mono" />
+          <div class="text-[10px] font-mono text-slate-500 mt-0.5">Default supervisor: 7.0%</div>
         </div>
         <div>
           <label class="block text-[11px] text-slate-400 mb-1">Escudo Correlación (%)</label>
           <input type="number" id="pfInputCorrCapPct" step="1" min="10" max="100" value="65" oninput="window.CryptoPortfolioUI && window.CryptoPortfolioUI.markBudgetDirty()" class="field font-mono" />
+          <div class="text-[10px] font-mono text-slate-500 mt-0.5">Default supervisor: 65%</div>
         </div>
         <div class="flex items-end">
           <button type="submit" id="btnPfSaveBudget" class="w-full py-2 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04140c] font-bold text-xs cursor-pointer transition-colors">

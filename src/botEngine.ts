@@ -87,6 +87,7 @@ import {
   kalshiOrderFeeUsd,
   kalshiTakerFeeCents,
   preRoundContext,
+  resolveUnifiedMinEdgeCents,
 } from "./marketAnalyzer.js";
 import { classifyMlBlockingFilter, resolveMlRoundStart, resolveMlSnapshotQuotes, validateMlQuotes } from "./mlDataset.js";
 import { ML_BACKFILL_DEFAULTS, runMlOutcomeBackfillForClient } from "./mlBackfill.js";
@@ -9382,7 +9383,7 @@ export class TradingBot {
         : 1 - calProbYes
       : rawFairSideProb;
 
-    // Sprint 2 Phase D (01:00 -> 00:00) deterministic TWAP-60s mathematical lock gate (flag-gated)
+    // Sprint 2 S7 Phase D (01:00 -> 00:00) TWAP-60s: strictly SHADOW observer while 0 real markouts exist (never blocks/alters LIVE Endgame)
     const isSprint2PhaseDWindow =
       Number(cfg.sprint2_phase_d_twap_enabled ?? 0) === 1 &&
       isEndgameEntry &&
@@ -9406,11 +9407,11 @@ export class TradingBot {
           contracts: 1,
           phase: "phase_d_twap",
         });
-        if (!phaseDPlan.shouldEnter || phaseDPlan.side !== decision) {
-          logEvent("INFO", `Sprint 2 Fase D TWAP-60s bloqueó ${execTicker}: ${phaseDPlan.reasonEs}`, this.userId);
-          return 0;
-        }
-        logEvent("INFO", `🔒 ${phaseDPlan.reasonEs} [${execTicker}]`, this.userId);
+        logEvent(
+          "INFO",
+          `[S7 SHADOW] Fase D TWAP-60s evaluó ${execTicker} (sin alterar LIVE): ${phaseDPlan.shouldEnter && phaseDPlan.side === decision ? "APROBADO" : "OMITIDO"} — ${phaseDPlan.reasonEs}`,
+          this.userId
+        );
       }
     }
 
@@ -9485,9 +9486,13 @@ export class TradingBot {
     }
     if (trackFunnel) recordFunnelStep(this.automatonFunnel, chosen.series, "price_band");
 
-    const baseConfiguredEdgeCents = plannedIsMakerPostOnly
-      ? Number(cfg.edge_min_maker_cents ?? mktCfg.min_edge_cents ?? 7)
-      : Number(cfg.edge_min_taker_cents ?? mktCfg.min_edge_cents ?? 8);
+    const baseConfiguredEdgeCents = resolveUnifiedMinEdgeCents(
+      {
+        ...cfg,
+        min_edge_cents: Number(mktCfg.min_edge_cents ?? cfg.min_edge_cents ?? 5),
+      },
+      { isMaker: plannedIsMakerPostOnly }
+    );
     const plannedIsMakerApplied = Boolean(plannedIsMakerPostOnly && plannedMakerLimitPx < askPrice);
     const plannedSideFeeCents = plannedIsMakerApplied
       ? kalshiMakerFeeCents(plannedEvalPriceCents)
@@ -9680,7 +9685,13 @@ export class TradingBot {
       noAsk: decision === "no" ? askPrice : chosen.noAsk,
       fairSideProb,
       edgeCents: liveSideEdgeCents,
-      minEdgeCents: Number(mktCfg.min_edge_cents ?? cfg.min_edge_cents ?? 5),
+      minEdgeCents: resolveUnifiedMinEdgeCents(
+        {
+          ...cfg,
+          min_edge_cents: Number(mktCfg.min_edge_cents ?? cfg.min_edge_cents ?? 5),
+        },
+        { isMaker: plannedIsMakerPostOnly }
+      ),
       candles: Array.isArray(execAnalysis?.candles_tail) ? execAnalysis.candles_tail : null,
       atrPct: Number.isFinite(execAnalysis?.atr_pct) ? Number(execAnalysis.atr_pct) : null,
       obiImbalance: Number.isFinite(execAnalysis?.orderbook_flow?.obi)
@@ -9920,35 +9931,31 @@ export class TradingBot {
         const sprint2PhaseAEnabled = Number(cfg.sprint2_phase_a_maker_enabled ?? 0) === 1;
         const isSprint2PhaseAWindow =
           sprint2PhaseAEnabled && !isEndgameEntry && chosen.minutesLeft > 11.0 && chosen.minutesLeft <= 14.2;
-        const phaseAPlan = isSprint2PhaseAWindow
-          ? this.evaluateSprint2PhaseAGate({
-              cfg,
-              minutesLeft: chosen.minutesLeft,
-              side: decision,
-              bidCents: freshBid,
-              askCents: askPrice,
-              rawProbYes: rawProbYesForCal,
-              confluenceCount: Number(execAnalysis?.confluence_count ?? 2),
-              obiAligned: Boolean(execAnalysis?.l2_imbalance_aligned),
-              leadLagAligned: Boolean(execAnalysis?.lead_lag_aligned),
-              inventoryNetContracts:
-                this.openPositions[execTicker]?.side === decision ? this.openPositions[execTicker].contracts : 0,
-              contracts,
-            })
-          : null;
-        if (isSprint2PhaseAWindow && phaseAPlan && !phaseAPlan.shouldQuote) {
-          recordPostSlipBlock("sprint2_phase_a_skip");
-          logEvent("INFO", `Sprint 2 Fase A Maker-Only omitió ${execTicker}: ${phaseAPlan.reasonEs}`, this.userId);
-          return 0;
+        // S6 Fase A Maker-Only operates strictly in SHADOW mode until real markout is validated (0 live interference)
+        if (isSprint2PhaseAWindow) {
+          const phaseAShadowPlan = this.evaluateSprint2PhaseAGate({
+            cfg,
+            minutesLeft: chosen.minutesLeft,
+            side: decision,
+            bidCents: freshBid,
+            askCents: askPrice,
+            rawProbYes: rawProbYesForCal,
+            confluenceCount: Number(execAnalysis?.confluence_count ?? 2),
+            obiAligned: Boolean(execAnalysis?.l2_imbalance_aligned),
+            leadLagAligned: Boolean(execAnalysis?.lead_lag_aligned),
+            inventoryNetContracts:
+              this.openPositions[execTicker]?.side === decision ? this.openPositions[execTicker].contracts : 0,
+            contracts,
+          });
+          logEvent(
+            "INFO",
+            `[S6 SHADOW] Fase A Maker-Only evaluó ${execTicker} (${chosen.minutesLeft.toFixed(1)}m · sin órdenes reales): ${phaseAShadowPlan.shouldQuote ? `cotizaría @ ${phaseAShadowPlan.quotePriceCents}¢` : "OMITIDO"} — ${phaseAShadowPlan.reasonEs}`,
+            this.userId
+          );
         }
-        const useMaker = isSprint2PhaseAWindow
-          ? true
-          : !isEndgameEntry && Boolean(Number(cfg.maker_entry || 0)) && askPrice - freshBid >= 2;
+        const useMaker = !isEndgameEntry && Boolean(Number(cfg.maker_entry || 0)) && askPrice - freshBid >= 2;
         if (useMaker) {
-          const makerPx =
-            isSprint2PhaseAWindow && phaseAPlan?.shouldQuote
-              ? phaseAPlan.quotePriceCents
-              : Math.min(askPrice - 1, freshBid + 1);
+          const makerPx = Math.min(askPrice - 1, freshBid + 1);
           const makerTimeout = isSprint2PhaseAWindow
             ? Math.max(3, Math.min(10, Math.trunc(Number(cfg.maker_timeout_sec || 6))))
             : Math.max(4, Math.min(30, Math.trunc(Number(cfg.maker_timeout_sec || 10))));
@@ -10210,9 +10217,10 @@ export class TradingBot {
                 if (trackFunnel) recordFunnelStep(this.automatonFunnel, chosen.series, "smart_maker_filled");
                 res = smRes;
                 orderObj = smRes.response?.order || smRes.response || {};
+                const smTimeoutLabel = `${(Math.max(100, Number(smartMakerPlan.waitMs || 2500)) / 1000).toFixed(1)}s`;
                 logEvent(
                   "INFO",
-                  `✨ ${isEndgameEntry ? "Endgame Maker-Snipe 1.2s" : "Smart Maker 1.5s"} llenó ${smartMakerFilledCount}/${contracts}x ${decision.toUpperCase()} en ${execTicker} @ ${smPx}¢ (ahorro ~+${smartMakerPlan.feeSavingsPerContractCents.toFixed(1)}¢/ct · 1.75% fee).`,
+                  `✨ ${isEndgameEntry ? "Endgame Maker-Snipe 1.2s" : `Smart Maker ${smTimeoutLabel}`} llenó ${smartMakerFilledCount}/${contracts}x ${decision.toUpperCase()} en ${execTicker} @ ${smPx}¢ (ahorro ~+${smartMakerPlan.feeSavingsPerContractCents.toFixed(1)}¢/ct · 1.75% fee).`,
                   this.userId
                 );
               } else if (trackFunnel) {

@@ -733,6 +733,11 @@
       "S1 $" + ov.budget.s1CapitalUsd.toFixed(0) + " · S2 $" + ov.budget.s2CapitalUsd.toFixed(0) + " · S3 $" + ov.budget.s3CapitalUsd.toFixed(0)
     );
 
+    setTxt(
+      "pfHeaderTitle",
+      "Ecosistema Multi-Bot Gobernado (" + fmtAbsUsd(ov.budget.totalCapitalUsd) + ")"
+    );
+
     const todayEl = document.getElementById("pfTodayPnlVal");
     if (todayEl) {
       todayEl.textContent = fmtUsd(ov.pnl.consolidatedTodayUsd) + " (" + ov.pnl.consolidatedTodayPct.toFixed(2) + "%)";
@@ -1073,7 +1078,7 @@
     const cbAdxS2 = document.getElementById("cbCfgAdxS2");
     if (cbAdxS2 && cfg.strategy_rules?.regime) cbAdxS2.value = cfg.strategy_rules.regime.rangeMaxAdx1h ?? 20;
     const cbTrailR = document.getElementById("cbCfgTrailR");
-    if (cbTrailR && cfg.strategy_rules?.s1) cbTrailR.value = cfg.strategy_rules.s1.trailActivationR ?? 1.5;
+    if (cbTrailR && cfg.strategy_rules?.s1) cbTrailR.value = cfg.strategy_rules.s1.trailActivationR ?? 1.55;
     const cbRiskS1 = document.getElementById("cbCfgRiskS1Pct");
     if (cbRiskS1 && cfg.strategy_rules?.s1) cbRiskS1.value = Number(((cfg.strategy_rules.s1.riskPerTradePct ?? 0.0125) * 100).toFixed(2));
     const cbRiskS2 = document.getElementById("cbCfgRiskS2Pct");
@@ -1084,6 +1089,13 @@
     if (cBtc) cBtc.checked = cfg.s1_btc_enabled !== false;
     if (cEth) cEth.checked = cfg.s1_eth_enabled !== false;
     if (cSol) cSol.checked = cfg.s1_sol_enabled !== false;
+    const qoSec6 = cfg.strategy_rules?.quantOverlays || {};
+    const cQoVol = document.getElementById("cbCfgQoVolEnabled");
+    const cQoFund = document.getElementById("cbCfgQoFundingEnabled");
+    const cQoDd = document.getElementById("cbCfgQoDdEnabled");
+    if (cQoVol) cQoVol.checked = qoSec6.volTargetEnabled !== false;
+    if (cQoFund) cQoFund.checked = qoSec6.fundingGuardEnabled !== false;
+    if (cQoDd) cQoDd.checked = qoSec6.drawdownThrottleEnabled !== false;
 
     if (payload.empirical_backtest_summary && !activeBacktestJobId && !hasCustomBacktestResult) {
       renderBacktestSummaryUi(payload.empirical_backtest_summary);
@@ -1573,6 +1585,13 @@
         patchedRules.s1.trailActivationR = Math.max(beTriggerR, trailR);
         patchedRules.s1.riskPerTradePct = riskS1Pct / 100;
         patchedRules.s2.maxTotalRiskPct = riskS2Pct / 100;
+        patchedRules.quantOverlays = patchedRules.quantOverlays || {};
+        const cQoVol = document.getElementById("cbCfgQoVolEnabled");
+        const cQoFund = document.getElementById("cbCfgQoFundingEnabled");
+        const cQoDd = document.getElementById("cbCfgQoDdEnabled");
+        if (cQoVol) patchedRules.quantOverlays.volTargetEnabled = Boolean(cQoVol.checked);
+        if (cQoFund) patchedRules.quantOverlays.fundingGuardEnabled = Boolean(cQoFund.checked);
+        if (cQoDd) patchedRules.quantOverlays.drawdownThrottleEnabled = Boolean(cQoDd.checked);
 
         await apiJson("/api/coinbase/rules", { method: "POST", body: JSON.stringify({ rules: patchedRules }) });
         await apiJson("/api/portfolio/config", {
