@@ -1556,7 +1556,7 @@ export async function analyzeMarket(params: {
       ml_filter_blocked: false,
       ml_filter_reason: null as string | null,
       ai_prediction: null as AiPrediction | null,
-      candles_tail: candles.slice(-12),
+      candles_tail: candles.slice(-30),
     };
   }
 
@@ -2870,7 +2870,7 @@ export async function analyzeMarket(params: {
     noAsk: no_ask,
     fairSideProb: qdiFairSideProb,
     edgeCents: qdiEdgeCents,
-    minEdgeCents: Number(cfg.min_edge_cents ?? 5),
+    minEdgeCents: resolveUnifiedMinEdgeCents(cfg, { isMaker: useMakerEdge }),
     candles,
     atrPct,
     obiImbalance: orderbookFlow?.obi ?? null,
@@ -2932,7 +2932,7 @@ export async function analyzeMarket(params: {
     ml_filter_reason: mlFilterReason,
     quant_decision: quantDecision,
     ai_prediction: aiPrediction,
-    candles_tail: candles.slice(-12),
+    candles_tail: candles.slice(-30),
   };
 }
 

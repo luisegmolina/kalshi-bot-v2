@@ -17,7 +17,9 @@ import { kalshiRoundedFeeCentsPerContract } from "./sprint2Engines.js";
 export type HoldShadowAsset = "BTC" | "ETH" | "OTHER";
 export type HoldShadowPriceBucket = "<50¢" | "50¢–59¢" | "60¢–69¢" | "70¢+";
 export type HoldShadowExitType = "SL" | "TRAIL" | "HARVEST" | "SETTLE" | "TP" | "BE" | "THETA" | "OTHER";
-export type HoldShadowRecordKind = "trade" | "approved_signal";
+export type HoldShadowRecordKind = "trade" | "approved_signal" | "qdi_high_iv_shadow";
+export type QdiHighIvShadowClass = "NONE" | "LAGGED_BOOK_EV" | "TRUE_HIGH_IV";
+export type QdiHighIvShadowAction = "blocked" | "allowed_lagged_ev";
 
 export const HOLD_SHADOW_MIN_SAMPLE_SIZE = 50;
 export const MAX_HOLD_TO_SETTLEMENT_SHADOW_RECORDS = 600;
@@ -38,6 +40,11 @@ export interface HoldToSettlementShadowRecord {
   entry_exec_type: "maker" | "taker";
   entry_fee_usd: number;
   iv_rv_ratio: number | null;
+  fair_iv_rv_ratio?: number | null;
+  rv_sample_bars?: number | null;
+  edge_cents?: number | null;
+  qdi_high_iv_class?: QdiHighIvShadowClass | null;
+  qdi_high_iv_action?: QdiHighIvShadowAction | null;
   p_raw: number | null;
   p_used: number | null;
   price_bucket: HoldShadowPriceBucket;
@@ -96,6 +103,29 @@ export interface HoldShadowBreakdownRow {
   premature_sl_pct: number | null;
 }
 
+export interface QdiHighIvShadowBucketSummary {
+  total: number;
+  settled: number;
+  pending: number;
+  wins: number;
+  losses: number;
+  win_rate_pct: number | null;
+  virtual_pnl_usd: number;
+  avg_iv_rv_ratio: number | null;
+  avg_fair_iv_rv_ratio: number | null;
+  avg_edge_cents: number | null;
+  avg_rv_sample_bars: number | null;
+}
+
+export interface QdiHighIvShadowCalibrationSummary {
+  total_records: number;
+  settled_records: number;
+  pending_records: number;
+  lagged_book_ev_allowed: QdiHighIvShadowBucketSummary;
+  true_high_iv_blocked: QdiHighIvShadowBucketSummary;
+  recent_events: HoldToSettlementShadowRecord[];
+}
+
 export interface HoldToSettlementShadowSummary {
   n: number;
   min_sample_size: number;
@@ -115,6 +145,7 @@ export interface HoldToSettlementShadowSummary {
   by_exit_type: HoldShadowBreakdownRow[];
   by_price_bucket: HoldShadowBreakdownRow[];
   recent_pairs: HoldToSettlementShadowRecord[];
+  qdi_high_iv_shadow?: QdiHighIvShadowCalibrationSummary;
 }
 
 function roundTo(v: number, digits: number): number {
@@ -225,6 +256,11 @@ export function createHoldToSettlementShadowRecord(input: {
   createdAt?: string;
   closeTime?: string | null;
   ivRvRatio?: number | null;
+  fairIvRvRatio?: number | null;
+  rvSampleBars?: number | null;
+  edgeCents?: number | null;
+  qdiHighIvClass?: QdiHighIvShadowClass | null;
+  qdiHighIvAction?: QdiHighIvShadowAction | null;
   pRaw?: number | null;
   pUsed?: number | null;
   orderId?: string | null;
@@ -257,6 +293,13 @@ export function createHoldToSettlementShadowRecord(input: {
     entry_exec_type: isMaker ? "maker" : "taker",
     entry_fee_usd: feeUsd,
     iv_rv_ratio: input.ivRvRatio != null && Number.isFinite(Number(input.ivRvRatio)) ? roundTo(Number(input.ivRvRatio), 3) : null,
+    fair_iv_rv_ratio:
+      input.fairIvRvRatio != null && Number.isFinite(Number(input.fairIvRvRatio)) ? roundTo(Number(input.fairIvRvRatio), 3) : null,
+    rv_sample_bars:
+      input.rvSampleBars != null && Number.isFinite(Number(input.rvSampleBars)) ? Math.max(0, Math.trunc(Number(input.rvSampleBars))) : null,
+    edge_cents: input.edgeCents != null && Number.isFinite(Number(input.edgeCents)) ? roundTo(Number(input.edgeCents), 2) : null,
+    qdi_high_iv_class: input.qdiHighIvClass ?? null,
+    qdi_high_iv_action: input.qdiHighIvAction ?? null,
     p_raw: input.pRaw != null && Number.isFinite(Number(input.pRaw)) ? roundTo(Number(input.pRaw), 4) : null,
     p_used: input.pUsed != null && Number.isFinite(Number(input.pUsed)) ? roundTo(Number(input.pUsed), 4) : null,
     price_bucket: classifyHoldShadowPriceBucket(entryPriceCents),
@@ -568,6 +611,8 @@ export function computeHoldToSettlementSummary(
     .slice(0, recentLimit)
     .map((r) => ({ ...r }));
 
+  const qdiHighIvShadow = summarizeQdiHighIvShadow(scoped, Math.min(20, recentLimit));
+
   return {
     n,
     min_sample_size: HOLD_SHADOW_MIN_SAMPLE_SIZE,
@@ -589,5 +634,58 @@ export function computeHoldToSettlementSummary(
     by_exit_type: byExitType,
     by_price_bucket: byPriceBucket,
     recent_pairs: recentPairs,
+    qdi_high_iv_shadow: qdiHighIvShadow,
+  };
+}
+
+function summarizeQdiHighIvBucket(rows: ReadonlyArray<HoldToSettlementShadowRecord>): QdiHighIvShadowBucketSummary {
+  const settled = rows.filter((r) => r.virtual_settled && r.virtual_pnl_usd !== null);
+  const wins = settled.filter((r) => r.virtual_won === true).length;
+  const losses = settled.filter((r) => r.virtual_won === false).length;
+  const virtualPnl = roundTo(settled.reduce((acc, r) => acc + Number(r.virtual_pnl_usd || 0), 0), 2);
+  const avgNum = (vals: Array<number | null | undefined>, digits = 2): number | null => {
+    const clean = vals.filter((v): v is number => v != null && Number.isFinite(Number(v))).map(Number);
+    if (clean.length === 0) return null;
+    return roundTo(clean.reduce((a, b) => a + b, 0) / clean.length, digits);
+  };
+  return {
+    total: rows.length,
+    settled: settled.length,
+    pending: rows.length - settled.length,
+    wins,
+    losses,
+    win_rate_pct: settled.length > 0 ? roundTo((wins / settled.length) * 100, 1) : null,
+    virtual_pnl_usd: virtualPnl,
+    avg_iv_rv_ratio: avgNum(rows.map((r) => r.iv_rv_ratio), 2),
+    avg_fair_iv_rv_ratio: avgNum(rows.map((r) => r.fair_iv_rv_ratio), 2),
+    avg_edge_cents: avgNum(rows.map((r) => r.edge_cents), 2),
+    avg_rv_sample_bars: avgNum(rows.map((r) => r.rv_sample_bars), 1),
+  };
+}
+
+export function summarizeQdiHighIvShadow(
+  records: ReadonlyArray<HoldToSettlementShadowRecord>,
+  recentLimit = 20
+): QdiHighIvShadowCalibrationSummary {
+  const shadowRows = records.filter((r) => r.record_kind === "qdi_high_iv_shadow");
+  const settledCount = shadowRows.filter((r) => r.virtual_settled).length;
+  const laggedAllowed = shadowRows.filter(
+    (r) => r.qdi_high_iv_class === "LAGGED_BOOK_EV" || r.qdi_high_iv_action === "allowed_lagged_ev"
+  );
+  const trueBlocked = shadowRows.filter(
+    (r) => r.qdi_high_iv_class === "TRUE_HIGH_IV" || r.qdi_high_iv_action === "blocked"
+  );
+  const recentEvents = shadowRows
+    .slice()
+    .sort((a, b) => b.ts_ms - a.ts_ms)
+    .slice(0, Math.max(1, Math.min(50, Math.trunc(recentLimit))))
+    .map((r) => ({ ...r }));
+  return {
+    total_records: shadowRows.length,
+    settled_records: settledCount,
+    pending_records: shadowRows.length - settledCount,
+    lagged_book_ev_allowed: summarizeQdiHighIvBucket(laggedAllowed),
+    true_high_iv_blocked: summarizeQdiHighIvBucket(trueBlocked),
+    recent_events: recentEvents,
   };
 }

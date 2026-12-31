@@ -2517,8 +2517,8 @@ export class TradingBot {
     }
     if (aggressive) {
       pruned += this.markoutTracker.trimTo(120);
-      if (this.lastAnalysis && Array.isArray((this.lastAnalysis as any).candles_tail) && (this.lastAnalysis as any).candles_tail.length > 20) {
-        (this.lastAnalysis as any).candles_tail = (this.lastAnalysis as any).candles_tail.slice(-20);
+      if (this.lastAnalysis && Array.isArray((this.lastAnalysis as any).candles_tail) && (this.lastAnalysis as any).candles_tail.length > 30) {
+        (this.lastAnalysis as any).candles_tail = (this.lastAnalysis as any).candles_tail.slice(-30);
         pruned++;
       }
     }
@@ -9710,6 +9710,43 @@ export class TradingBot {
         logEvent("INFO", msg, this.userId);
       }
     };
+    // Persist deduplicated QDI High-IV calibration shadow telemetry (30-bar RV, raw vs fair IV/RV, edge,
+    // and auto-resolved settlement outcome) for both TRUE_HIGH_IV blocks and LAGGED_BOOK_EV rescues.
+    if (
+      qdiEval.applied &&
+      qdiEval.highIvShadow?.triggered &&
+      !this.isAdminDemoShadow &&
+      Number(cfg.hold_to_settlement_shadow_enabled ?? 1) !== 0
+    ) {
+      const hivAction = qdiEval.highIvShadow.action === "allowed_lagged_ev" ? "allowed_lagged_ev" : "blocked";
+      const hivClass = qdiEval.highIvShadow.classification;
+      const closeTimeIso =
+        this.openPositions[execTicker]?.close_time ||
+        (typeof execAnalysis?.close_time === "string" ? execAnalysis.close_time : null) ||
+        new Date(Date.now() + Math.max(1, chosen.minutesLeft) * 60_000).toISOString();
+      appendHoldToSettlementShadowRecord(
+        this.userId,
+        createHoldToSettlementShadowRecord({
+          recordKind: "qdi_high_iv_shadow",
+          mode: cfg.mode === "live" ? "live" : "demo",
+          ticker: execTicker,
+          side: decision,
+          entryPriceCents: plannedEvalPriceCents,
+          contracts: Math.max(1, Math.trunc(Number(cfg.contracts_per_trade || 3))),
+          entryExecType: plannedIsMakerApplied ? "maker" : "taker",
+          closeTime: closeTimeIso,
+          ivRvRatio: qdiEval.ivRv.ivRvRatio ?? null,
+          fairIvRvRatio: qdiEval.ivRv.fairIvRvRatio ?? null,
+          rvSampleBars: qdiEval.ivRv.rvSampleBars ?? null,
+          edgeCents: liveSideEdgeCents,
+          qdiHighIvClass: hivClass,
+          qdiHighIvAction: hivAction,
+          pRaw: Number.isFinite(rawFairSideProb) ? rawFairSideProb : null,
+          pUsed: Number.isFinite(fairSideProb) ? fairSideProb : null,
+          orderId: `qdi-hiv-${execTicker}-${decision}-${hivClass}-${hivAction}`,
+        })
+      );
+    }
     if (qdiEval.applied && !qdiEval.allowed) {
       const qdiReasonKey =
         qdiEval.ivRv.regime === "ADVERSE_HIGH_IV" &&
@@ -10786,6 +10823,10 @@ export class TradingBot {
             entryFeeUsd: entryFeeSnapshot.totalRoundedFeeUsd,
             closeTime: this.openPositions[execTicker]?.close_time || null,
             ivRvRatio: qdiEval?.ivRv?.ivRvRatio ?? null,
+            fairIvRvRatio: qdiEval?.ivRv?.fairIvRvRatio ?? null,
+            rvSampleBars: qdiEval?.ivRv?.rvSampleBars ?? null,
+            edgeCents: liveSideEdgeCents,
+            qdiHighIvClass: qdiEval?.ivRv?.highIvClassification ?? null,
             pRaw: Number.isFinite(rawFairSideProb) ? rawFairSideProb : null,
             pUsed: Number.isFinite(fairSideProb) ? fairSideProb : null,
             orderId: res.order_id || null,

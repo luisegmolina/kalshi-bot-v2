@@ -33,14 +33,34 @@ export type IvRvRegime =
   | "VOL_BURST_SHOCK"
   | "NEUTRAL";
 
+export type HighIvClassification = "NONE" | "LAGGED_BOOK_EV" | "TRUE_HIGH_IV";
+
 export interface IvRvSurfaceResult {
   impliedSigma1mPct: number | null;
   ewmaSigma1mPct: number;
   slowSigma1mPct: number;
+  rvSampleBars: number;
   ivRvRatio: number | null;
+  fairImpliedSigma1mPct?: number | null;
+  fairIvRvRatio?: number | null;
+  edgeInflationFactor?: number | null;
+  highIvClassification?: HighIvClassification;
   volBurstRatio: number;
   bookSpotDivergence: boolean;
   regime: IvRvRegime;
+}
+
+export interface QdiHighIvShadowTelemetry {
+  triggered: boolean;
+  classification: HighIvClassification;
+  wouldBlockStrict: boolean;
+  action: "blocked" | "allowed_lagged_ev" | "none";
+  rawIvRvRatio: number | null;
+  fairIvRvRatio: number | null;
+  edgeInflationFactor: number | null;
+  rvSampleBars: number;
+  edgeCents: number;
+  sideAskCents: number;
 }
 
 export interface SpotMicroOrderflowResult {
@@ -105,6 +125,7 @@ export interface QuantDecisionResult {
   ivRv: IvRvSurfaceResult;
   flow: SpotMicroOrderflowResult;
   session: SessionAdaptiveProfile;
+  highIvShadow?: QdiHighIvShadowTelemetry;
   summaryTag: string;
   reasonEs: string;
 }
@@ -205,13 +226,14 @@ export function normalInv(pRaw: number): number {
 export function computeEwmaRealizedSigma1mPct(
   candles?: QdiCandle[] | null,
   fallbackAtrPct?: number | null
-): { ewmaSigma1mPct: number; slowSigma1mPct: number; volBurstRatio: number } {
+): { ewmaSigma1mPct: number; slowSigma1mPct: number; volBurstRatio: number; rvSampleBars: number } {
   const fallbackSigma = Math.max(0.02, Number(fallbackAtrPct || 0.12) / 1.6);
   if (!Array.isArray(candles) || candles.length < 4) {
     return {
       ewmaSigma1mPct: roundTo(fallbackSigma, 4),
       slowSigma1mPct: roundTo(fallbackSigma, 4),
       volBurstRatio: 1.0,
+      rvSampleBars: 0,
     };
   }
 
@@ -249,6 +271,7 @@ export function computeEwmaRealizedSigma1mPct(
       ewmaSigma1mPct: roundTo(fallbackSigma, 4),
       slowSigma1mPct: roundTo(fallbackSigma, 4),
       volBurstRatio: 1.0,
+      rvSampleBars: barVars.length,
     };
   }
 
@@ -274,6 +297,7 @@ export function computeEwmaRealizedSigma1mPct(
     ewmaSigma1mPct: roundTo(ewmaSigma1mPct, 4),
     slowSigma1mPct: roundTo(slowSigma1mPct, 4),
     volBurstRatio: roundTo(volBurstRatio, 2),
+    rvSampleBars: barVars.length,
   };
 }
 
@@ -349,7 +373,12 @@ export function computeImpliedVsRealizedVolSurface(params: {
     impliedSigma1mPct,
     ewmaSigma1mPct: rv.ewmaSigma1mPct,
     slowSigma1mPct: rv.slowSigma1mPct,
+    rvSampleBars: rv.rvSampleBars,
     ivRvRatio,
+    fairImpliedSigma1mPct: null,
+    fairIvRvRatio: null,
+    edgeInflationFactor: null,
+    highIvClassification: ivRvRatio !== null && ivRvRatio > 1.3 ? "TRUE_HIGH_IV" : "NONE",
     volBurstRatio: rv.volBurstRatio,
     bookSpotDivergence,
     regime,
@@ -608,14 +637,103 @@ export function evaluateQuantDecisionIntelligence(params: QuantDecisionParams): 
   const adverseBookSpotDivergence = ivRv.bookSpotDivergence && !spotAlignedWithSide;
   const favorableBookSpotDivergence = ivRv.bookSpotDivergence && spotAlignedWithSide;
 
+  const sideAskCents =
+    params.side === "yes"
+      ? Number(params.yesAsk ?? params.yesBid ?? 0)
+      : Number(params.noAsk ?? params.noBid ?? 0);
+
+  // Decompose raw book-inverted IV/RV into true fair-model vol mismatch vs mechanical edge inflation (z_fair / z_book):
+  //   ivRvRatio = (z_fair / z_book) * (sigma_fair / sigma_RV)
+  // On a cheap ITM binary (e.g. 54c-60c) with genuine +10c lead-lag edge, z_book is small so raw ivRvRatio inflates >2.0x
+  // purely because the book lags spot — NOT because market makers are pricing extreme volatility.
+  const spotNum = Number(params.spotPrice);
+  const strikeNum = Number(params.targetPrice);
+  const tMinNum = Number(params.minutesLeft);
+  const signedLogDist =
+    Number.isFinite(spotNum) && spotNum > 0 && Number.isFinite(strikeNum) && strikeNum > 0
+      ? params.yesIsAbove === false
+        ? Math.log(strikeNum / spotNum)
+        : Math.log(spotNum / strikeNum)
+      : 0;
+  const sideSignedLogDist = params.side === "yes" ? signedLogDist : -signedLogDist;
+  let fairImpliedSigma1mPct: number | null = null;
+  let fairIvRvRatio: number | null = null;
+  let edgeInflationFactor: number | null = null;
+  if (
+    sideSignedLogDist >= 0.00015 &&
+    bookMidSideProb !== null &&
+    bookMidSideProb > 0.505 &&
+    bookMidSideProb < 0.98 &&
+    Number.isFinite(params.fairSideProb) &&
+    params.fairSideProb > 0.51 &&
+    params.fairSideProb < 0.99 &&
+    Number.isFinite(tMinNum) &&
+    tMinNum >= 0.35
+  ) {
+    const zBook = Math.abs(normalInv(bookMidSideProb));
+    const zFair = Math.abs(normalInv(clamp(params.fairSideProb, 0.02, 0.98)));
+    if (zBook >= 0.1 && zFair >= 0.1) {
+      edgeInflationFactor = roundTo(clamp(zFair / zBook, 0.2, 8.0), 2);
+      const rawFairImp = (Math.abs(sideSignedLogDist) / (zFair * Math.sqrt(tMinNum))) * 100;
+      if (Number.isFinite(rawFairImp) && rawFairImp > 0.003 && rawFairImp < 5.0) {
+        fairImpliedSigma1mPct = roundTo(rawFairImp, 4);
+        const fairBaselineSigma = Math.max(0.01, ivRv.ewmaSigma1mPct, ivRv.slowSigma1mPct);
+        fairIvRvRatio = roundTo(clamp(rawFairImp / fairBaselineSigma, 0.15, 5.0), 2);
+      }
+    }
+  }
+
+  // Strictly separate genuine cheap ITM lagged-book (+EV) from true adverse High-IV traps:
+  // Keeps expensive 61c+ traps, fading/flat flow, wick traps, vol-burst shocks, and high fairIvRvRatio strictly as TRUE_HIGH_IV.
+  const isCheapItmLaggedBookEv =
+    ivRv.regime === "ADVERSE_HIGH_IV" &&
+    ivRv.ivRvRatio !== null &&
+    ivRv.ivRvRatio > 1.3 &&
+    !adverseBookSpotDivergence &&
+    !flow.isFadingWickTrap &&
+    ivRv.volBurstRatio < 1.55 &&
+    bookMidSideProb !== null &&
+    bookMidSideProb > 0.505 &&
+    sideAskCents > 0 &&
+    sideAskCents <= 60 &&
+    edgeCents + 1e-6 >= minEdge &&
+    flow.leadLagEdgeCents >= 8.0 &&
+    flow.flowScore >= 0.25 &&
+    flow.bodyPressure >= 0.1 &&
+    edgeInflationFactor !== null &&
+    edgeInflationFactor >= 1.5 &&
+    fairIvRvRatio !== null &&
+    fairIvRvRatio <= 2.0;
+
+  const highIvClassification: HighIvClassification =
+    ivRv.regime === "ADVERSE_HIGH_IV" && ivRv.ivRvRatio !== null && ivRv.ivRvRatio > 1.3
+      ? isCheapItmLaggedBookEv
+        ? "LAGGED_BOOK_EV"
+        : "TRUE_HIGH_IV"
+      : "NONE";
+
+  const enrichedIvRv: IvRvSurfaceResult = {
+    ...ivRv,
+    fairImpliedSigma1mPct,
+    fairIvRvRatio,
+    edgeInflationFactor,
+    highIvClassification,
+  };
+
   let extraEdge = sessionExtraEdge;
-  if (ivRv.regime === "ADVERSE_HIGH_IV") {
-    const ratio = ivRv.ivRvRatio ?? 0;
-    if (ratio >= 2.5) extraEdge += 5.0;
-    else if (ratio >= 2.0) extraEdge += 4.0;
-    else if (ratio >= 1.5) extraEdge += 2.5;
-    else extraEdge += 1.5;
-  } else if (ivRv.regime === "VOL_BURST_SHOCK") {
+  if (enrichedIvRv.regime === "ADVERSE_HIGH_IV") {
+    if (highIvClassification === "LAGGED_BOOK_EV") {
+      // Do not stack a false-positive +1.5c..+5.0c IV surcharge when raw IV/RV is inflated by z_fair/z_book lag;
+      // preserve the full unified minEdge (10c) + session profile, adding only a +0.5c caution if fairIvRvRatio > 1.50.
+      if (fairIvRvRatio !== null && fairIvRvRatio > 1.5) extraEdge += 0.5;
+    } else {
+      const ratio = enrichedIvRv.ivRvRatio ?? 0;
+      if (ratio >= 2.5) extraEdge += 5.0;
+      else if (ratio >= 2.0) extraEdge += 4.0;
+      else if (ratio >= 1.5) extraEdge += 2.5;
+      else extraEdge += 1.5;
+    }
+  } else if (enrichedIvRv.regime === "VOL_BURST_SHOCK") {
     extraEdge += 1.5;
   }
   if (adverseBookSpotDivergence) {
@@ -624,7 +742,7 @@ export function evaluateQuantDecisionIntelligence(params: QuantDecisionParams): 
   if (flow.isFadingWickTrap) {
     extraEdge += 2.0;
   }
-  if ((ivRv.regime === "CALIBRATED_FAVORABLE" && flow.flowScore >= 0.2) || (favorableBookSpotDivergence && flow.flowScore >= 0.15)) {
+  if ((enrichedIvRv.regime === "CALIBRATED_FAVORABLE" && flow.flowScore >= 0.2) || (favorableBookSpotDivergence && flow.flowScore >= 0.15)) {
     extraEdge = Math.max(0, extraEdge - 0.5);
   }
   extraEdge = roundTo(Math.max(0, extraEdge), 2);
@@ -638,14 +756,19 @@ export function evaluateQuantDecisionIntelligence(params: QuantDecisionParams): 
   else if (session.session === "weekend") score -= 18;
   else if (session.session === "overnight") score -= 14;
 
-  if (ivRv.regime === "CALIBRATED_FAVORABLE") score += 14;
-  else if (ivRv.regime === "ADVERSE_HIGH_IV") {
-    const ratio = ivRv.ivRvRatio ?? 0;
-    if (ratio >= 2.5) score -= 28;
-    else if (ratio >= 2.0) score -= 22;
-    else if (ratio >= 1.5) score -= 18;
-    else score -= 14;
-  } else if (ivRv.regime === "VOL_BURST_SHOCK") {
+  if (enrichedIvRv.regime === "CALIBRATED_FAVORABLE") score += 14;
+  else if (enrichedIvRv.regime === "ADVERSE_HIGH_IV") {
+    if (highIvClassification === "LAGGED_BOOK_EV") {
+      // Mild conservative penalty only (based on fairIvRvRatio, not book-lagged raw IV/RV)
+      score -= fairIvRvRatio !== null && fairIvRvRatio > 1.5 ? 6 : 2;
+    } else {
+      const ratio = enrichedIvRv.ivRvRatio ?? 0;
+      if (ratio >= 2.5) score -= 28;
+      else if (ratio >= 2.0) score -= 22;
+      else if (ratio >= 1.5) score -= 18;
+      else score -= 14;
+    }
+  } else if (enrichedIvRv.regime === "VOL_BURST_SHOCK") {
     score -= 12;
   }
   if (adverseBookSpotDivergence) {
@@ -661,11 +784,33 @@ export function evaluateQuantDecisionIntelligence(params: QuantDecisionParams): 
 
   const isLowQualitySession =
     session.session === "overnight" || session.session === "weekend" || session.session === "evening";
-  const ivLabel = ivRv.ivRvRatio !== null ? `IV/RV ${ivRv.ivRvRatio.toFixed(2)}x` : `Burst ${ivRv.volBurstRatio.toFixed(2)}x`;
-  const sideAskCents =
-    params.side === "yes"
-      ? Number(params.yesAsk ?? params.yesBid ?? 0)
-      : Number(params.noAsk ?? params.noBid ?? 0);
+  const ivLabel =
+    enrichedIvRv.ivRvRatio !== null
+      ? highIvClassification === "LAGGED_BOOK_EV" && fairIvRvRatio !== null
+        ? `LagEV rawIV/RV ${enrichedIvRv.ivRvRatio.toFixed(2)}x·fair ${fairIvRvRatio.toFixed(2)}x`
+        : `IV/RV ${enrichedIvRv.ivRvRatio.toFixed(2)}x`
+      : `Burst ${enrichedIvRv.volBurstRatio.toFixed(2)}x`;
+
+  const rawWouldBlockStrictHighIv =
+    enrichedIvRv.regime === "ADVERSE_HIGH_IV" &&
+    enrichedIvRv.ivRvRatio !== null &&
+    enrichedIvRv.ivRvRatio > 2.0 &&
+    (isLowQualitySession ||
+      (enrichedIvRv.ivRvRatio >= 2.5 && (flow.flowScore < 0.5 || edgeCents + 1e-6 < minEdge + 6.0)) ||
+      (sideAskCents >= 60 && (flow.flowScore < 0.5 || edgeCents + 1e-6 < minEdge + 5.5)));
+
+  const buildHighIvShadow = (action: "blocked" | "allowed_lagged_ev" | "none"): QdiHighIvShadowTelemetry => ({
+    triggered: rawWouldBlockStrictHighIv || highIvClassification === "LAGGED_BOOK_EV",
+    classification: highIvClassification,
+    wouldBlockStrict: rawWouldBlockStrictHighIv,
+    action,
+    rawIvRvRatio: enrichedIvRv.ivRvRatio,
+    fairIvRvRatio,
+    edgeInflationFactor,
+    rvSampleBars: enrichedIvRv.rvSampleBars,
+    edgeCents: roundTo(edgeCents, 2),
+    sideAskCents: roundTo(sideAskCents, 2),
+  });
 
   // Hard Rejection Gates
   if (adverseBookSpotDivergence && (flow.flowScore < 0 || params.minutesLeft < 5.0 || flow.isFadingWickTrap)) {
@@ -677,19 +822,20 @@ export function evaluateQuantDecisionIntelligence(params: QuantDecisionParams): 
       effectiveExtraMinEdgeCents: extraEdge,
       requiredMinEdgeCents,
       sizeMultiplier: 0,
-      ivRv,
+      ivRv: enrichedIvRv,
       flow,
       session,
+      highIvShadow: buildHighIvShadow("none"),
       summaryTag: `QDI: REJECT (${metaQualityScore}/100 · DivBookSpot · ${session.sessionTag})`,
       reasonEs: `Filtro QDI bloqueó divergencia adversa Libro-Spot (libro Kalshi rezagado mientras Spot ya perdió el Strike, flujo ${flow.flowScore.toFixed(2)}, ${params.minutesLeft.toFixed(1)}m rest.).`,
     };
   }
 
-  // Extreme IV/RV surface protection:
-  // - Reject IV/RV > 2.00x unconditionally in low-quality sessions (evening/overnight/weekend, e.g. 19:52 CST 2.89x rapid SL).
-  // - Reject IV/RV >= 2.50x unless backed by exceptional directional flow (>= +0.50) AND huge excess edge (>= +6.0¢) in US session.
-  // - Reject IV/RV > 2.00x on expensive 60¢+ entries unless backed by strong directional flow (>= +0.50) AND excess edge (>= +5.5¢).
-  if (ivRv.regime === "ADVERSE_HIGH_IV" && ivRv.ivRvRatio !== null && ivRv.ivRvRatio > 2.0) {
+  // Extreme IV/RV surface protection (applied ONLY to TRUE_HIGH_IV — never false-positive LAGGED_BOOK_EV):
+  // - Reject TRUE_HIGH_IV > 2.00x unconditionally in low-quality sessions (evening/overnight/weekend, e.g. 19:52 CST 2.89x rapid SL).
+  // - Reject TRUE_HIGH_IV >= 2.50x unless backed by exceptional directional flow (>= +0.50) AND huge excess edge (>= +6.0¢) in US session.
+  // - Reject TRUE_HIGH_IV > 2.00x on expensive 60¢+ entries unless backed by strong directional flow (>= +0.50) AND excess edge (>= +5.5¢).
+  if (highIvClassification === "TRUE_HIGH_IV" && enrichedIvRv.ivRvRatio !== null && enrichedIvRv.ivRvRatio > 2.0) {
     if (isLowQualitySession) {
       return {
         applied: true,
@@ -699,14 +845,15 @@ export function evaluateQuantDecisionIntelligence(params: QuantDecisionParams): 
         effectiveExtraMinEdgeCents: extraEdge,
         requiredMinEdgeCents,
         sizeMultiplier: 0,
-        ivRv,
+        ivRv: enrichedIvRv,
         flow,
         session,
+        highIvShadow: buildHighIvShadow("blocked"),
         summaryTag: `QDI: REJECT (${metaQualityScore}/100 · ${ivLabel} · ${session.sessionTag})`,
         reasonEs: `Filtro QDI bloqueó sobreprecio extremo de IV (${ivLabel} > 2.00x${sideAskCents > 0 ? ` @ ${sideAskCents}¢` : ""}) en sesión ${session.sessionTag}: alto riesgo de SL rápido.`,
       };
     }
-    if (ivRv.ivRvRatio >= 2.5 && (flow.flowScore < 0.5 || edgeCents + 1e-6 < minEdge + 6.0)) {
+    if (enrichedIvRv.ivRvRatio >= 2.5 && (flow.flowScore < 0.5 || edgeCents + 1e-6 < minEdge + 6.0)) {
       return {
         applied: true,
         allowed: false,
@@ -715,9 +862,10 @@ export function evaluateQuantDecisionIntelligence(params: QuantDecisionParams): 
         effectiveExtraMinEdgeCents: extraEdge,
         requiredMinEdgeCents,
         sizeMultiplier: 0,
-        ivRv,
+        ivRv: enrichedIvRv,
         flow,
         session,
+        highIvShadow: buildHighIvShadow("blocked"),
         summaryTag: `QDI: REJECT (${metaQualityScore}/100 · ${ivLabel} · ${session.sessionTag})`,
         reasonEs: `Filtro QDI bloqueó sobreprecio extremo de IV (${ivLabel} >= 2.50x${sideAskCents > 0 ? ` @ ${sideAskCents}¢` : ""}, edge ${edgeCents.toFixed(1)}¢ vs req ≥${(minEdge + 6.0).toFixed(1)}¢, flujo ${flow.flowScore >= 0 ? "+" : ""}${flow.flowScore.toFixed(2)}): alto riesgo de SL rápido.`,
       };
@@ -731,16 +879,17 @@ export function evaluateQuantDecisionIntelligence(params: QuantDecisionParams): 
         effectiveExtraMinEdgeCents: extraEdge,
         requiredMinEdgeCents,
         sizeMultiplier: 0,
-        ivRv,
+        ivRv: enrichedIvRv,
         flow,
         session,
+        highIvShadow: buildHighIvShadow("blocked"),
         summaryTag: `QDI: REJECT (${metaQualityScore}/100 · ${ivLabel} · ${session.sessionTag})`,
         reasonEs: `Filtro QDI bloqueó C_REDUCE en entrada alta (${sideAskCents}¢) con ${ivLabel} > 2.00x (edge ${edgeCents.toFixed(1)}¢ vs req ≥${(minEdge + 5.5).toFixed(1)}¢, flujo ${flow.flowScore >= 0 ? "+" : ""}${flow.flowScore.toFixed(2)}, sesión ${session.sessionTag}).`,
       };
     }
   }
 
-  if (ivRv.regime === "ADVERSE_HIGH_IV" && isLowQualitySession && (flow.isFadingWickTrap || flow.flowScore < -0.15)) {
+  if (highIvClassification === "TRUE_HIGH_IV" && isLowQualitySession && (flow.isFadingWickTrap || flow.flowScore < -0.15)) {
     return {
       applied: true,
       allowed: false,
@@ -749,15 +898,16 @@ export function evaluateQuantDecisionIntelligence(params: QuantDecisionParams): 
       effectiveExtraMinEdgeCents: extraEdge,
       requiredMinEdgeCents,
       sizeMultiplier: 0,
-      ivRv,
+      ivRv: enrichedIvRv,
       flow,
       session,
+      highIvShadow: buildHighIvShadow("blocked"),
       summaryTag: `QDI: REJECT (${metaQualityScore}/100 · ${ivLabel} · ${session.sessionTag})`,
       reasonEs: `Filtro QDI bloqueó trampa adversa (${ivLabel}, flujo ${flow.flowScore >= 0 ? "+" : ""}${flow.flowScore.toFixed(2)}${flow.isFadingWickTrap ? " mecha rechazo" : ""}, sesión ${session.sessionTag}, score ${metaQualityScore}/100).`,
     };
   }
 
-  if (ivRv.regime === "VOL_BURST_SHOCK" && flow.flowScore < -0.1) {
+  if (enrichedIvRv.regime === "VOL_BURST_SHOCK" && flow.flowScore < -0.1) {
     return {
       applied: true,
       allowed: false,
@@ -766,11 +916,12 @@ export function evaluateQuantDecisionIntelligence(params: QuantDecisionParams): 
       effectiveExtraMinEdgeCents: extraEdge,
       requiredMinEdgeCents,
       sizeMultiplier: 0,
-      ivRv,
+      ivRv: enrichedIvRv,
       flow,
       session,
-      summaryTag: `QDI: REJECT (${metaQualityScore}/100 · Burst ${ivRv.volBurstRatio.toFixed(2)}x · ${session.sessionTag})`,
-      reasonEs: `Filtro QDI bloqueó estallido de volatilidad EWMA (${ivRv.volBurstRatio.toFixed(2)}x) con flujo spot en contra (${flow.flowScore.toFixed(2)}).`,
+      highIvShadow: buildHighIvShadow("none"),
+      summaryTag: `QDI: REJECT (${metaQualityScore}/100 · Burst ${enrichedIvRv.volBurstRatio.toFixed(2)}x · ${session.sessionTag})`,
+      reasonEs: `Filtro QDI bloqueó estallido de volatilidad EWMA (${enrichedIvRv.volBurstRatio.toFixed(2)}x) con flujo spot en contra (${flow.flowScore.toFixed(2)}).`,
     };
   }
 
@@ -783,9 +934,10 @@ export function evaluateQuantDecisionIntelligence(params: QuantDecisionParams): 
       effectiveExtraMinEdgeCents: extraEdge,
       requiredMinEdgeCents,
       sizeMultiplier: 0,
-      ivRv,
+      ivRv: enrichedIvRv,
       flow,
       session,
+      highIvShadow: buildHighIvShadow(rawWouldBlockStrictHighIv ? "blocked" : "none"),
       summaryTag: `QDI: REJECT (${metaQualityScore}/100 · ${ivLabel} · ${session.sessionTag})`,
       reasonEs: `Filtro QDI exigió edge ≥${requiredMinEdgeCents.toFixed(1)}¢ (${session.sessionTag} + ${ivLabel}${flow.isFadingWickTrap ? " + mecha rechazo" : ""}), actual ${edgeCents.toFixed(1)}¢.`,
     };
@@ -800,9 +952,10 @@ export function evaluateQuantDecisionIntelligence(params: QuantDecisionParams): 
       effectiveExtraMinEdgeCents: extraEdge,
       requiredMinEdgeCents,
       sizeMultiplier: 0,
-      ivRv,
+      ivRv: enrichedIvRv,
       flow,
       session,
+      highIvShadow: buildHighIvShadow(rawWouldBlockStrictHighIv ? "blocked" : "none"),
       summaryTag: `QDI: REJECT (${metaQualityScore}/100 · ${ivLabel} · ${session.sessionTag})`,
       reasonEs: `Filtro Meta-Labeling QDI descartó entrada de baja calidad (${metaQualityScore}/100 · ${ivLabel} · ${session.sessionTag}).`,
     };
@@ -814,13 +967,17 @@ export function evaluateQuantDecisionIntelligence(params: QuantDecisionParams): 
 
   let tier: MetaQualityTier;
   let rawMult: number;
-  if (metaQualityScore >= 78 && ivRv.regime !== "ADVERSE_HIGH_IV" && !adverseBookSpotDivergence && !flow.isFadingWickTrap) {
+  if (highIvClassification === "LAGGED_BOOK_EV") {
+    // Conservative sizing while calibrating LAGGED_BOOK_EV with real settled telemetry (never boost size > 0.85x)
+    tier = fairIvRvRatio !== null && fairIvRvRatio <= 1.35 && metaQualityScore >= 55 ? "B" : "C_REDUCE";
+    rawMult = Math.min(tier === "B" ? 0.85 : 0.75, sessionMultForSizing * 0.85);
+  } else if (metaQualityScore >= 78 && enrichedIvRv.regime !== "ADVERSE_HIGH_IV" && !adverseBookSpotDivergence && !flow.isFadingWickTrap) {
     tier = "A+";
     rawMult = sessionMultForSizing * 1.08;
-  } else if (metaQualityScore >= 62 && ivRv.regime !== "ADVERSE_HIGH_IV" && ivRv.regime !== "VOL_BURST_SHOCK" && !adverseBookSpotDivergence) {
+  } else if (metaQualityScore >= 62 && enrichedIvRv.regime !== "ADVERSE_HIGH_IV" && enrichedIvRv.regime !== "VOL_BURST_SHOCK" && !adverseBookSpotDivergence) {
     tier = "A";
     rawMult = sessionMultForSizing;
-  } else if (metaQualityScore >= 48 && ivRv.regime !== "ADVERSE_HIGH_IV" && ivRv.regime !== "VOL_BURST_SHOCK" && !adverseBookSpotDivergence) {
+  } else if (metaQualityScore >= 48 && enrichedIvRv.regime !== "ADVERSE_HIGH_IV" && enrichedIvRv.regime !== "VOL_BURST_SHOCK" && !adverseBookSpotDivergence) {
     tier = "B";
     rawMult = sessionMultForSizing * 0.9;
   } else {
@@ -839,9 +996,10 @@ export function evaluateQuantDecisionIntelligence(params: QuantDecisionParams): 
     effectiveExtraMinEdgeCents: extraEdge,
     requiredMinEdgeCents,
     sizeMultiplier,
-    ivRv,
+    ivRv: enrichedIvRv,
     flow,
     session,
+    highIvShadow: buildHighIvShadow(highIvClassification === "LAGGED_BOOK_EV" ? "allowed_lagged_ev" : "none"),
     summaryTag,
     reasonEs: "",
   };
@@ -866,10 +1024,19 @@ export function formatPlattQdiTraceLog(params: {
   const edgeSign = params.edgeFinalCents >= 0 ? "+" : "";
   const edgeStr = `${edgeSign}${params.edgeFinalCents.toFixed(1)}¢`;
   const plattTag = params.plattLive ? "Platt:LIVE" : "Platt:OFF";
+  const rvTag = params.qdi.ivRv.rvSampleBars > 0 ? ` · rv=${params.qdi.ivRv.rvSampleBars}b` : "";
+  const fairTag =
+    params.qdi.ivRv.fairIvRvRatio != null
+      ? ` · fairIV/RV=${params.qdi.ivRv.fairIvRvRatio.toFixed(2)}x`
+      : "";
+  const clsTag =
+    params.qdi.ivRv.highIvClassification && params.qdi.ivRv.highIvClassification !== "NONE"
+      ? ` · ${params.qdi.ivRv.highIvClassification}`
+      : "";
   const ivLabel =
     params.qdi.ivRv.ivRvRatio !== null
-      ? `IV/RV=${params.qdi.ivRv.ivRvRatio.toFixed(2)}x`
-      : `Burst=${params.qdi.ivRv.volBurstRatio.toFixed(2)}x`;
+      ? `IV/RV=${params.qdi.ivRv.ivRvRatio.toFixed(2)}x${fairTag}${rvTag}${clsTag}`
+      : `Burst=${params.qdi.ivRv.volBurstRatio.toFixed(2)}x${rvTag}`;
 
   if (!params.qdi.allowed) {
     const gate = params.gateReasonCode || (params.edgeFinalCents < params.qdi.requiredMinEdgeCents ? "qdi_edge_gate" : "qdi_quality_gate");
